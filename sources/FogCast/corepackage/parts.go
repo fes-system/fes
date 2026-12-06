@@ -36,7 +36,7 @@ func PartsShell(inspection Inspection, payload []byte) (expansion.PartsShell, er
 	// its core ID: the ST cartridge bus on an ST firmware package, or the
 	// Coleco CPU bus on a Coleco application package.
 	st := declaresInterface(d, expansion.AtariStSlot) && d.Format == 3 && d.ROM != nil && d.ROM.Role == "firmware"
-	coleco := declaresInterface(d, expansion.ColecoSlot) && (d.Format == 2 || colecoLinkedPartsShell(d))
+	coleco := DeclaresColecoBus(d) && (d.Format == 2 || colecoLinkedPartsShell(d))
 	if st && coleco {
 		return expansion.PartsShell{}, errors.New("parts require one CPU bus socket")
 	}
@@ -80,6 +80,12 @@ func PartsShell(inspection Inspection, payload []byte) (expansion.PartsShell, er
 		return expansion.PartsShell{}, errors.New("parts require explicitly declared video and CPU sockets")
 	}
 	return expansion.PartsShell{PackageID: inspection.PackageID, BuildID: d.Build.ID, Payload: payload, Layout: layout}, nil
+}
+
+// DeclaresColecoBus reports a package that declares the Coleco CPU bus
+// socket: the Coleco application shell, whatever its core ID.
+func DeclaresColecoBus(d Descriptor) bool {
+	return declaresInterface(d, expansion.ColecoSlot)
 }
 
 func declaresInterface(d Descriptor, id string) bool {
