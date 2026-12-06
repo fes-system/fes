@@ -878,9 +878,21 @@ def fpga_cores(path):
     return CORES, 'unclassified FPGA/shared graph input; all core families'
 
 
-# Unit benches: simulation-only families that test one shared library unit.
-# A PR touching that unit runs its bench, not every machine that includes it.
-LIBRARY_BENCHES = frozenset({'application', 'z80', 'sdram', 'de25-x87'})
+# Unit benches: simulation-only families that test shared library units, and
+# the exact shared inputs each one compiles (tests/test_affected.py checks every
+# name against the bench's own recipe). A PR touching one of these runs its
+# bench, not every machine that includes the unit.
+COMMON = 'cores/fes-common/'
+BENCH_INPUTS = {
+    'application': frozenset({COMMON + 'rtl/fes_application_gp.v', COMMON + 'rtl/fes_audio_i2s.v'}),
+    'z80': frozenset(COMMON + 'rtl/z80/' + name for name in (
+        'fes_z80_alu.sv', 'fes_z80_bus.sv', 'fes_z80_engine.sv', 'fes_z80_fast.sv', 'fes_z80_nmos.sv')),
+    'sdram': frozenset({COMMON + 'rtl/sdram/fes_sdram.v', COMMON + 'rtl/sdram/fes_sdram_de25.v',
+                        COMMON + 'sim/sdram/fes_sdram_chip.v', COMMON + 'sim/sdram/fes_sdram_bench.v'}),
+    'de25-x87': frozenset(COMMON + 'rtl/i386/' + name for name in (
+        'fes_x87_pkg.sv', 'fes_x87_fast.sv', 'fes_x87_slow.sv', 'fes_x87_core.sv',
+        'fes_x87_round.sv', 'fes_x87_pipe.sv')),
+}
 # DE25 board directories and the family that owns each one.
 DE25_BOARD_OWNERS = {
     'ramtest': 'de25-ramtest', 'ramtest_managed': 'de25-ramtest', 'pcp5': 'pcp5',
@@ -902,20 +914,17 @@ def path_owner(path):
 def pr_cores(path, consumers):
     """Narrow a path's consumers to what a change needs before merge.
 
-    Cores build and simulate independently: a change runs its owning core and
-    the bench of any shared unit it touches. A shared unit with no bench runs
-    one consumer as a smoke check. Every other consumer is covered by the
-    nightly full suite, which plans from no base and so selects all cores.
+    A change in a core's own directory runs that core. A shared input that a
+    unit bench compiles runs that bench. Either way every other consumer is
+    left to the nightly full suite, which plans from no base and selects all
+    cores. A shared input with neither keeps every consumer, so the PR still
+    simulates something that compiles it; unclassified inputs stay broad.
     """
-    if consumers == CORES:
-        return consumers  # unclassified input: fail broad
+    relative = Path(path).relative_to(MODULE_ROOTS['fpga']).as_posix()
     owner = path_owner(path)
     narrowed = tuple(core for core in consumers
-                     if core == owner or core in LIBRARY_BENCHES)
-    if narrowed or not consumers:
-        return narrowed
-    return consumers[:1]
-
+                     if core == owner or relative in BENCH_INPUTS.get(core, ()))
+    return narrowed or consumers
 
 def changed_paths(root, base, head='HEAD'):
     def git(*args):

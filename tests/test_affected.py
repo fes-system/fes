@@ -10,7 +10,7 @@ from pathlib import Path, PurePosixPath
 import unittest
 from unittest.mock import patch
 
-from scripts.affected import (changed_paths, plan, fpga_cores, LANES, CORES, MODULE_ROOTS,
+from scripts.affected import (changed_paths, plan, fpga_cores, BENCH_INPUTS, LANES, CORES, MODULE_ROOTS,
                                FPGA_SOFTWARE_TESTS, PARENT_ROOTS, CI_BROAD_INPUTS,
                                tamago_fogcast_input, tamago_fogcast_packages)
 
@@ -1339,12 +1339,8 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
                 self.assertFalse(plan([relative])['lanes']['fpga'])
 
 
-if __name__ == '__main__':
-    unittest.main()
-
-
 class PullRequestNarrowingTests(unittest.TestCase):
-    """A PR simulates its own core and touched benches; the nightly covers consumers."""
+    """A PR simulates its own core and verified benches; the nightly covers consumers."""
 
     def cores(self, path):
         return plan(['sources/misteross/' + path])['cores']
@@ -1355,21 +1351,41 @@ class PullRequestNarrowingTests(unittest.TestCase):
         self.assertEqual(self.cores('boards/de25nano/spectrum/derive.py'), ['spectrum'])
         self.assertEqual(self.cores('boards/de25nano/atari-st/derive.py'), ['atari-st'])
 
-    def test_shared_unit_with_a_bench_selects_the_bench(self):
+    def test_shared_unit_a_bench_compiles_selects_the_bench(self):
         self.assertEqual(self.cores('cores/fes-common/rtl/z80/fes_z80_engine.sv'), ['z80'])
         self.assertEqual(self.cores('cores/fes-common/rtl/sdram/fes_sdram.v'), ['sdram'])
         self.assertEqual(self.cores('cores/fes-common/rtl/i386/fes_x87_core.sv'), ['de25-x87'])
         self.assertEqual(self.cores('cores/fes-common/rtl/fes_audio_i2s.v'), ['application'])
 
-    def test_shared_unit_without_a_bench_selects_one_consumer(self):
-        self.assertEqual(self.cores('cores/fes-common/rtl/coleco_vdp.sv'), ['coleco'])
-        self.assertEqual(self.cores('cores/fes-common/rtl/i386/fes_i386_tlb.sv'), ['pc386'])
-        self.assertEqual(len(self.cores('boards/de25nano/scanout/fes_de25_scanout.v')), 1)
+    def test_shared_unit_no_bench_compiles_keeps_every_consumer(self):
+        for path in ('cores/fes-common/rtl/coleco_vdp.sv', 'cores/fes-common/rtl/fes_display_plane.v',
+                     'cores/fes-common/rtl/fes_audio_output.v', 'cores/fes-common/rtl/i386/fes_i386_tlb.sv',
+                     'cores/fes-common/rtl/sdram/fes_sdram_de25_avalon.v',
+                     'cores/fes-common/rtl/i386/fes_x87_trans.sv'):
+            with self.subTest(path=path):
+                self.assertEqual(self.cores(path), graph(['sources/misteross/' + path])['cores'])
+
+    def test_bench_inputs_are_compiled_by_their_bench(self):
+        root = Path(__file__).resolve().parents[1] / 'sources/misteross'
+        recipes = {'application': ['scripts/sim_fes_application.py'], 'z80': ['scripts/sim_fes_z80.py'],
+                   'sdram': ['scripts/sim_fes_sdram.py'], 'de25-x87': ['boards/de25nano/x87/build.py']}
+        self.assertEqual(set(recipes), set(BENCH_INPUTS))
+        for bench, paths in BENCH_INPUTS.items():
+            text = ''.join((root / name).read_text() for name in recipes[bench])
+            for path in paths:
+                with self.subTest(bench=bench, path=path):
+                    self.assertTrue((root / path).is_file())
+                    self.assertIn(PurePosixPath(path).name, text)
+                    self.assertIn(bench, fpga_cores('sources/misteross/' + path)[0])
 
     def test_reason_names_the_cores_the_nightly_covers(self):
-        reasons = plan(['sources/misteross/cores/fes-common/rtl/coleco_vdp.sv'])['reasons']
+        reasons = plan(['sources/misteross/cores/fes-coleco/rtl/coleco_machine.sv'])['reasons']
         self.assertTrue(reasons[0].endswith('nightly covers sg1000, sms'), reasons)
 
     def test_unclassified_inputs_still_select_every_core(self):
         self.assertEqual(set(self.cores('cores/fes-common/generated/fes_application.vh')), set(CORES))
         self.assertEqual(set(plan(['<new-branch>'])['cores']), set(CORES))
+
+
+if __name__ == '__main__':
+    unittest.main()

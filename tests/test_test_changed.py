@@ -326,15 +326,18 @@ class TestChangedTest(unittest.TestCase):
         self.assertEqual([c["argv"][c["argv"].index("-p") + 1] for c in fpga],
                          list(test_changed.affected.FPGA_SOFTWARE_TESTS))
 
-    def test_unbenched_shared_unit_runs_one_consumer(self):
+    def test_vdp_change_runs_each_shared_consumer_and_oss_lane(self):
         self.change("sources/misteross/cores/fes-common/rtl/coleco_vdp.sv")
         result = self.plan()
         targets = [c["argv"][1] for c in result["commands"]
                    if c["lane"] == "fpga" and c["argv"][0] == "make"]
-        # The VDP has no bench: Coleco smoke-tests it, SG-1000 and SMS run nightly.
-        self.assertEqual(set(targets), {"sim-fes-coleco",
+        # No unit bench compiles the VDP, so every consumer still runs.
+        self.assertEqual(set(targets), {"sim-fes-coleco", "sim-fes-sg1000",
                                       "sim-fes-native-video", "sim-fes-coleco-native",
-                                      "sim-fes-native-socket", "sim-fes-coleco-session"})
+                                      "sim-fes-native-socket", "sim-fes-coleco-session",
+                                      "sim-fes-sg1000-oss", "sim-fes-sg1000-rom-link",
+                                      "sim-fes-sg1000-gp-audio",
+                                      "sim-fes-sms", "sim-fes-sms-oss"})
 
     def test_staged_and_untracked_changes_are_included_without_mutation(self):
         self.change("sources/FogCast/new.go")
