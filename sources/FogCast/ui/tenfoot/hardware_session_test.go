@@ -35,7 +35,7 @@ func TestHardwareRoomRejectsChangedPlayIdentity(t *testing.T) {
 		"idle":       func(s *hostclient.SessionResult) { s.State = "idle" },
 	} {
 		t.Run(name, func(t *testing.T) {
-			app := NewApp(nil, 1280, 720, 20)
+			app := newTestApp(nil, 1280, 720, 20)
 			app.session = hardwareBoundSession()
 			if !app.roomSessionMatchesLocked(action) {
 				t.Fatal("matching play rejected")
@@ -67,7 +67,7 @@ func TestHardwareStopPreservesOrdinaryPackageFreeAndDevelopmentStop(t *testing.T
 				_, _ = io.WriteString(w, `{"state":"idle"}`)
 			}))
 			defer server.Close()
-			app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
+			app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
 			app.session, app.stopPhase = session, "stopping"
 			app.doStop(context.Background(), ClientStampNow(), session, false)
 			if calls != 1 || app.session.State != "idle" || app.retryStopLock {
@@ -101,7 +101,7 @@ func TestHardwareBoundStopSaveFailureKeepsPlayUntilRetry(t *testing.T) {
 		_, _ = io.WriteString(w, `{"state":"idle"}`)
 	}))
 	defer server.Close()
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
 	app.session, app.stopPhase = prior, "stopping"
 	app.doStop(context.Background(), ClientStampNow(), prior, false)
 	if !app.retryStopLock || !app.gpuParked || !samePlayHIDSession(prior, app.session) || app.retryStopCode != "SAVE_FAILED" {
@@ -147,7 +147,7 @@ func TestHardwareStopSessionChangedAllowsFreshExplicitStop(t *testing.T) {
 		_, _ = io.WriteString(w, `{"state":"idle"}`)
 	}))
 	defer server.Close()
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
 	app.session, app.stopExpected, app.stopPhase = prior, prior, "stopping"
 	app.retryStopLock = true
 	app.sessionKick = make(chan struct{}, 1)
@@ -174,7 +174,7 @@ func TestHardwareStopSessionChangedAllowsFreshExplicitStop(t *testing.T) {
 // A previous Sinclair visit must not choose the setup controls for another
 // running core, or retain that core when a second session begins.
 func TestPlayingSystemRoomReplacesStaleWorkshopSelection(t *testing.T) {
-	app := NewApp(nil, 1280, 720, 20)
+	app := newTestApp(nil, 1280, 720, 20)
 	app.mu.Lock()
 	defer app.mu.Unlock()
 	app.roomsIndex = rooms.NewIndex(rooms.Examples())
@@ -209,7 +209,7 @@ end
 func TestActiveSinclairWorkbenchUsesCapturedLaunchOutsideFilteredShelf(t *testing.T) {
 	for _, coreID := range []string{"fes.zx80", "fes.ts1000", "fes.ts1500"} {
 		t.Run(coreID, func(t *testing.T) {
-			app := NewApp(nil, 1280, 720, 20)
+			app := newTestApp(nil, 1280, 720, 20)
 			app.roomsIndex = rooms.NewIndex([]rooms.Pack{
 				testRoomPack(t, hardwareRoomID, activeSetupIdentityScript),
 				testRoomPack(t, systemRoomID, activeSetupIdentityScript),
@@ -257,7 +257,7 @@ func TestAdoptedSinclairWorkbenchReadsActivePackageOutsideShelf(t *testing.T) {
 				json.NewEncoder(w).Encode(map[string]any{"package_id": prior.CorePackage.PackageID, "descriptor": map[string]any{"core": map[string]string{"id": coreID}}})
 			}))
 			defer server.Close()
-			app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
+			app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
 			app.roomsIndex = rooms.NewIndex([]rooms.Pack{
 				testRoomPack(t, hardwareRoomID, activeSetupIdentityScript),
 				testRoomPack(t, systemRoomID, activeSetupIdentityScript),
@@ -303,7 +303,7 @@ func TestActiveWorkbenchDiscardsLookupAfterSessionReplacement(t *testing.T) {
 			contexts := make(chan context.Context, 1)
 			httpClient := *server.Client()
 			httpClient.Transport = playingSetupLookupTransport{base: http.DefaultTransport, contexts: contexts}
-			app := NewApp(NewClient(server.URL, &httpClient), 1280, 720, 20)
+			app := newTestApp(NewClient(server.URL, &httpClient), 1280, 720, 20)
 			app.roomsIndex = rooms.NewIndex(rooms.Examples())
 			app.session = prior
 			app.mu.Lock()
@@ -354,7 +354,7 @@ func TestActiveWorkbenchLookupDeadlineLeavesExplicitRetry(t *testing.T) {
 		json.NewEncoder(w).Encode(map[string]any{"package_id": prior.CorePackage.PackageID, "descriptor": map[string]any{"core": map[string]string{"id": "fes.ts1000"}}})
 	}))
 	defer server.Close()
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
 	app.roomsIndex = rooms.NewIndex([]rooms.Pack{testRoomPack(t, hardwareRoomID, activeSetupIdentityScript)})
 	app.session = prior
 	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
@@ -395,7 +395,7 @@ func TestCapturedWorkbenchIdentityRequiresReturnedLaunchPackage(t *testing.T) {
 				writeKitDisplaySession(w, active)
 			}))
 			defer server.Close()
-			app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
+			app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
 			game := hostclient.Game{ID: active.GameID, CoreID: "fes.zx80", PackageID: active.CorePackage.PackageID}
 			if !samePackage {
 				game.PackageID = strings.Repeat("b", 64)
@@ -436,7 +436,7 @@ func TestHardwareStopReattachedPackageWithoutGameIDIsGenerationBound(t *testing.
 		_, _ = io.WriteString(w, `{"state":"idle"}`)
 	}))
 	defer server.Close()
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
 	app.session, app.stopPhase = session, "stopping"
 	app.doStop(context.Background(), ClientStampNow(), session, true)
 	if calls != 1 || app.session.State != "idle" {
@@ -450,7 +450,7 @@ func TestHardwareStopWithMissingSessionIDNeverPostsUnbound(t *testing.T) {
 	calls := 0
 	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { calls++ }))
 	defer server.Close()
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
 	app.session, app.stopPhase = session, "stopping"
 	app.doStop(context.Background(), ClientStampNow(), session, true)
 	if calls != 0 || app.stopPhase != "host" {

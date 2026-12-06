@@ -55,7 +55,7 @@ func TestTenfootPrefsRoundTrip(t *testing.T) {
 
 func TestAppSafeAreaNudgePersists(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "tenfoot.json")
-	app := NewApp(nil, 1280, 720, 10)
+	app := newTestApp(nil, 1280, 720, 10)
 	app.SetPrefsPath(path)
 	app.SetSafeAreaPct(0.05)
 	app.HandleCommand(CmdSafeAreaIn, app.lastInput)
@@ -83,7 +83,7 @@ func TestPersistingASettingKeepsPadProfiles(t *testing.T) {
 	if err := saveTenfootPrefs(path, tenfootPrefs{Controllers: map[string]inputmap.Profile{guid: saved}}); err != nil {
 		t.Fatal(err)
 	}
-	app := NewApp(nil, 1280, 720, 10)
+	app := newTestApp(nil, 1280, 720, 10)
 	app.SetPrefsPath(path)
 	app.SetSafeAreaPct(0.05)
 	app.HandleCommand(CmdSafeAreaIn, app.lastInput)

@@ -625,13 +625,13 @@ func TestDefaultOfficialSourceAndChannelURLs(t *testing.T) {
 	if len(stable.PublicKey) != ed25519.PublicKeySize {
 		t.Fatalf("public key len = %d", len(stable.PublicKey))
 	}
-	if got := stable.ResolvedBaseURL(); got != "https://catalog.fes-project.org/v2/stable" {
+	if got := stable.ResolvedBaseURL(); got != "https://catalog.fes-system.org/v2/stable" {
 		t.Fatalf("stable URL = %q", got)
 	}
-	if got := DefaultOfficialSource("experimental").ResolvedBaseURL(); got != "https://catalog.fes-project.org/v2/experimental" {
+	if got := DefaultOfficialSource("experimental").ResolvedBaseURL(); got != "https://catalog.fes-system.org/v2/experimental" {
 		t.Fatalf("experimental URL = %q", got)
 	}
-	if got := DefaultOfficialSource("NIGHTLY").ResolvedBaseURL(); got != "https://catalog.fes-project.org/v2/nightly" {
+	if got := DefaultOfficialSource("NIGHTLY").ResolvedBaseURL(); got != "https://catalog.fes-system.org/v2/nightly" {
 		t.Fatalf("nightly URL = %q", got)
 	}
 }

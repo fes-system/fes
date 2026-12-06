@@ -1,7 +1,7 @@
 # Official Catalog v2 publish spec
 
 `official.toml` is the publisher spec for the official FES catalog
-(`org.fes.official`, served from `https://catalog.fes-project.org/v2/{channel}`,
+(`org.fes.official`, served from `https://catalog.fes-system.org/v2/{channel}`,
 pinned key in `sources/FogCast/corecatalog/official.go`).
 
 It records per core only what a sealed `.fcore` does not carry: `release_scope`,

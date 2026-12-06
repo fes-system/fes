@@ -60,7 +60,7 @@ func TestScreenshotHandlesClampSkipAndDedupe(t *testing.T) {
 func TestCloseDetailDropsScreenshotInflight(t *testing.T) {
 	t.Parallel()
 	handle := strings.Repeat("ab", 32)
-	app := NewApp(nil, 800, 600, 10)
+	app := newTestApp(nil, 800, 600, 10)
 	app.games = []hostclient.Game{availableGame("snes-mario", "Mario", "snes")}
 	app.grid.SetCount(1)
 	app.details["snes-mario"] = shared.FocusDetail{ScreenshotIDs: []string{handle}}
@@ -157,7 +157,7 @@ func TestCloseDetailCancelsScreenshotHTTPAndUnblocksCoverWork(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -236,7 +236,7 @@ func TestWorkerRejectsStaleScreenshotJobBeforeIO(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -265,7 +265,7 @@ func TestWorkerRejectsStaleScreenshotJobBeforeIO(t *testing.T) {
 func TestPresentationResultClearsEmptyShotIDs(t *testing.T) {
 	t.Parallel()
 	handle := strings.Repeat("ab", 32)
-	app := NewApp(nil, 800, 600, 10)
+	app := newTestApp(nil, 800, 600, 10)
 	app.games = []hostclient.Game{availableGame("snes-mario", "Mario", "snes")}
 	app.grid.SetCount(1)
 	app.applyResult(workResult{
@@ -307,7 +307,7 @@ func TestPresentationResultClearsEmptyShotIDs(t *testing.T) {
 func TestScreenshotDeadlineIsTerminalButCancelIsNot(t *testing.T) {
 	t.Parallel()
 	handle := strings.Repeat("ab", 32)
-	app := NewApp(nil, 800, 600, 10)
+	app := newTestApp(nil, 800, 600, 10)
 	app.games = []hostclient.Game{availableGame("snes-mario", "Mario", "snes")}
 	app.grid.SetCount(1)
 	app.details["snes-mario"] = shared.FocusDetail{ScreenshotIDs: []string{handle}}
@@ -504,7 +504,7 @@ func TestAppFocusDetailDecodesStudioPlayersAndScreenshots(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -574,7 +574,7 @@ func TestAppDetailFocusEnterLeaveDoesNotStealBindings(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -687,7 +687,7 @@ func TestAppOfflinePresentationOmitsIncompleteDetail(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -748,7 +748,7 @@ func TestAppDetailOpensBeforeScreenshotsArrive(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {

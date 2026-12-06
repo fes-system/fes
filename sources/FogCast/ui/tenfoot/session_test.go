@@ -72,7 +72,7 @@ func TestAppPollsSessionParksAndStops(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 
@@ -161,7 +161,7 @@ func TestAppSessionPollObservesExternalStopAndPark(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -191,7 +191,7 @@ func TestGPUParkRejectsPreParkCoverResults(t *testing.T) {
 	freshHandle := strings.Repeat("cd", 32)
 	staleImg := image.NewRGBA(image.Rect(0, 0, 2, 2))
 	freshImg := image.NewRGBA(image.Rect(0, 0, 4, 4))
-	app := NewApp(nil, 800, 600, 10)
+	app := newTestApp(nil, 800, 600, 10)
 	parent, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	app.ctx = parent
@@ -299,7 +299,7 @@ func TestAppStopKeyboardBindingAndBlockedLaunch(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -496,7 +496,7 @@ func startSessionApp(t *testing.T, mu *sync.Mutex, sessionJSON *string, sessionG
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -537,7 +537,7 @@ func TestAppDoesNotInventGameIDForGameLessActiveSession(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -591,7 +591,7 @@ func TestAppDoesNotKeepLaunchGameIDWhenPollOmitsIt(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -626,7 +626,7 @@ func TestAppFillsGameIDFromLaunchResponseOnly(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -667,7 +667,7 @@ func TestAppStatusPrefersStopErrorAndProgressOverLaunchOK(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -810,7 +810,7 @@ func TestAppPollsSessionEventsIntoSofaList(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -870,7 +870,7 @@ func TestAppKitLeaseStripFromSelectedTarget(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -929,7 +929,7 @@ func TestAppSaveFailedStopLockoutRetryAndClear(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -1000,7 +1000,7 @@ func TestAppHistoricalSaveFailedDoesNotLockIdleSession(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -1044,7 +1044,7 @@ func TestShellExitReleasesIdleRetainedLease(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	defer app.Stop()
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -1090,11 +1090,11 @@ func TestShellExitDoesNotReleaseActiveOrUnownedSession(t *testing.T) {
 	t.Cleanup(server.Close)
 	client := NewClient(server.URL, server.Client())
 
-	active := NewApp(client, 800, 600, 10)
+	active := newTestApp(client, 800, 600, 10)
 	active.session.State = "active"
 	active.Stop()
 
-	idle := NewApp(client, 800, 600, 10)
+	idle := newTestApp(client, 800, 600, 10)
 	idle.session.State = "idle"
 	idle.Stop()
 
@@ -1107,7 +1107,7 @@ func TestShellExitDoesNotReleaseActiveOrUnownedSession(t *testing.T) {
 }
 
 func TestActiveSessionKeepsRetainedIdleLease(t *testing.T) {
-	app := NewApp(nil, 800, 600, 10)
+	app := newTestApp(nil, 800, 600, 10)
 	app.retainedIdleLease = true
 	for _, state := range []string{"active", "launching"} {
 		app.applySessionLocked(hostclient.SessionResult{State: state, GameID: "nes-still", System: "nes"})
@@ -1193,7 +1193,7 @@ func assertShellExitReleasesRetainedGrant(t *testing.T, promote bool) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	defer app.Stop()
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -1273,7 +1273,7 @@ func TestShellExitDoesNotEmptyBodyStopPromotedPlay(t *testing.T) {
 				}
 			}))
 			t.Cleanup(server.Close)
-			app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+			app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 			app.retainedIdleLease = true
 			app.session.State = "idle"
 			app.Stop()
@@ -1311,7 +1311,7 @@ func TestShellExitReleasesInFlightSoftStop(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.session.State = "active"
 	app.session.GameID = "snes-mario"
 	app.Press(CmdBack, time.Now())
@@ -1403,7 +1403,7 @@ func assertShellExitReleaseRetries(t *testing.T, respond func(http.ResponseWrite
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.retainedIdleLease = true
 	app.session.State = "idle"
 	app.Stop()
@@ -1459,7 +1459,7 @@ func TestAppSaveFailedEventLocksLaunchUntilStop(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -1518,7 +1518,7 @@ func TestSettingsReleaseKitFreesAnIdleLeaseAndLaunchesAgain(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -1592,7 +1592,7 @@ func TestSettingsReleaseKitLeavesARunningGameAndAFreeKit(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(func() {
 		app.mu.Lock()
@@ -1686,7 +1686,7 @@ func TestSettingsReleaseKitDoesNotStopAMenuLaunchAfterIdleObservation(t *testing
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	t.Cleanup(unblockRelease)

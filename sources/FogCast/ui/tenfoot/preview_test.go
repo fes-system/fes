@@ -61,7 +61,7 @@ func TestAppSessionPreviewStartsAndTearsDown(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 
@@ -138,7 +138,7 @@ func TestAppPreviewUnavailableDoesNotBlockLaunchOrStop(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -189,7 +189,7 @@ func TestAppPreviewMissingRouteIsGraceful(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -236,7 +236,7 @@ func TestGPUParkCancelsPreviewStream(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 
@@ -291,7 +291,7 @@ func TestAppCloseTearsDownPreview(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 640, 480, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 640, 480, 10)
 	app.Start(t.Context())
 	app.mu.Lock()
 	app.session.State = "active"
@@ -331,7 +331,7 @@ func TestPreviewStopsForGPUNeedingOverlayAndAttract(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	app.mu.Lock()
@@ -358,7 +358,7 @@ func TestPreviewStopsForGPUNeedingOverlayAndAttract(t *testing.T) {
 
 func TestPreviewNotStartedWithoutAppStart(t *testing.T) {
 	t.Parallel()
-	app := NewApp(nil, 800, 600, 10)
+	app := newTestApp(nil, 800, 600, 10)
 	app.session.State = "active"
 	app.syncGPUParkLocked()
 	if app.previewLive || app.previewCancel != nil {

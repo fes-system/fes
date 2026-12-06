@@ -108,7 +108,7 @@ func TestAppSettingsFamilyFoldersAcceptSuggestionScanClearAndOSK(t *testing.T) {
 	server := httptest.NewServer(fh.handler())
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
 	app.games = []hostclient.Game{{ID: "g0", Title: "Game"}}
 	app.grid.SetCount(1)
 
@@ -283,7 +283,7 @@ func TestSetupFoldersOpensSettingsFoldersAndResumesOnBack(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	dir := t.TempDir()
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
 	app.SetPrefsPath(filepath.Join(dir, "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
 	app.SetHomeRooms(true)
@@ -366,7 +366,7 @@ func TestPairedModeHidesFamilyFoldersAndRejectsRoomServices(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	pairedClient := &Client{Client: hostclient.NewClient(server.URL, server.Client()), paired: true}
-	app := NewApp(pairedClient, 1280, 720, 4)
+	app := newTestApp(pairedClient, 1280, 720, 4)
 
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
@@ -426,7 +426,7 @@ func TestSettingsFoldersDefersRescanDuringActiveGeneration(t *testing.T) {
 	server := httptest.NewServer(fh.handler())
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
 	app.games = []hostclient.Game{{ID: "g0", Title: "Game"}}
 	app.grid.SetCount(1)
 
@@ -527,7 +527,7 @@ func TestSettingsFoldersConsumesScanProducedByPatch(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
 	app.games = []hostclient.Game{{ID: "g0", Title: "Game"}}
 	app.grid.SetCount(1)
 
@@ -604,7 +604,7 @@ func TestSettingsFoldersDefersRoomResumeUntilPendingSaveSettles(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	dir := t.TempDir()
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
 	app.SetPrefsPath(filepath.Join(dir, "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
 	app.SetHomeRooms(true)
@@ -713,7 +713,7 @@ func TestSettingsFoldersReusesCompletedPatchScanWhenPriorGenWasStaleRunning(t *t
 	}))
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
 	app.games = []hostclient.Game{{ID: "g0", Title: "Game"}}
 	app.grid.SetCount(1)
 
@@ -798,7 +798,7 @@ func TestSettingsFoldersDefersRoomResumeUntilInFlightRescanStarts(t *testing.T) 
 	t.Cleanup(server.Close)
 
 	dir := t.TempDir()
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
 	app.SetPrefsPath(filepath.Join(dir, "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
 	app.SetHomeRooms(true)
@@ -903,7 +903,7 @@ func TestSettingsFoldersIgnoresStaleInitialScanStatus(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
 	app.games = []hostclient.Game{{ID: "g0", Title: "Game"}}
 	app.grid.SetCount(1)
 
@@ -1030,7 +1030,7 @@ func TestSettingsFoldersRefetchesPersistedRootsAfterPatchScanError(t *testing.T)
 	}))
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
 	app.games = []hostclient.Game{{ID: "g0", Title: "Game"}}
 	app.grid.SetCount(1)
 
@@ -1120,7 +1120,7 @@ func TestSettingsFoldersAcceptsRestartedHostLowerGeneration(t *testing.T) {
 	server := httptest.NewServer(fh.handler())
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
 	app.games = []hostclient.Game{{ID: "g0", Title: "Game"}}
 	app.grid.SetCount(1)
 
@@ -1255,7 +1255,7 @@ func TestSettingsFoldersDefersRoomResumeThroughUnchangedPatchScanFallback(t *tes
 	t.Cleanup(server.Close)
 
 	dir := t.TempDir()
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
 	app.SetPrefsPath(filepath.Join(dir, "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
 	app.SetHomeRooms(true)
@@ -1358,7 +1358,7 @@ func TestSettingsFoldersClearFamilyRefreshesScanStatus(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
 	app.games = []hostclient.Game{{ID: "g0", Title: "Game"}}
 	app.grid.SetCount(1)
 
@@ -1447,7 +1447,7 @@ func TestSettingsFoldersManualSaveLibrariesRefreshesScanSummary(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
 	app.games = []hostclient.Game{{ID: "g0", Title: "Game"}}
 	app.grid.SetCount(1)
 
@@ -1545,7 +1545,7 @@ func TestSettingsFoldersClearsStaleScanWhenPatchScanFailsWithoutNewGeneration(t 
 	}))
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
 	app.games = []hostclient.Game{{ID: "g0", Title: "Game"}}
 	app.grid.SetCount(1)
 
@@ -1609,7 +1609,7 @@ func TestSetupFoldersRowSelectFocusesMatchingFamilyInSettings(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	dir := t.TempDir()
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
 	app.SetPrefsPath(filepath.Join(dir, "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
 	app.SetHomeRooms(true)

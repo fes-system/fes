@@ -66,7 +66,7 @@ func TestKitHostLocalKeyboardBlockedDuringStopAndRetry(t *testing.T) {
 				}, nil
 			})
 			client := NewClient("http://kit-host.test", &http.Client{Transport: transport})
-			app := NewApp(client, 1280, 720, 20)
+			app := newTestApp(client, 1280, 720, 20)
 			feed := &transitionPadFeed{}
 			app.localCores = &fakeLocalCores{}
 			app.localFeed = feed

@@ -26,7 +26,7 @@ func TestPlayMouseFractionsButtonsAndCapability(t *testing.T) {
 		w.Write([]byte(`{}`))
 	}))
 	defer server.Close()
-	a := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
+	a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
 	a.session = hostclient.SessionResult{State: "active", CoreMouse: true, Input: &hostclient.SessionInput{State: "attached", Ready: true}}
 	if !a.HandlePlayMouseMotion(1, .4, -.2) || !a.HandlePlayMouseMotion(1, .7, -.9) {
 		t.Fatal("capture")

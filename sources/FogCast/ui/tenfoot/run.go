@@ -12,6 +12,7 @@ import (
 	"fmt"
 
 	"github.com/DeanoC/FogCast/hostclient"
+	"github.com/DeanoC/FogCast/internal/coreinfo"
 	"github.com/DeanoC/FogCast/ui/gfx"
 	"github.com/DeanoC/FogCast/ui/localfeed"
 	"github.com/DeanoC/FogCast/ui/rooms"
@@ -393,6 +394,9 @@ func configuredApp(opts Options) (*App, error) {
 	app.SetReducedMotion(opts.ReducedMotion)
 	app.SetSurround(opts.Surround)
 	app.SetAllCores(opts.AllCores)
+	if prefs := opts.prefsPath(); prefs != "" {
+		app.coreInfo = coreinfo.New(filepath.Join(filepath.Dir(prefs), "core-info"))
+	}
 	app.ConfigureAttract(opts.NoAttract, opts.attractForced())
 	app.configureCatalogService(opts)
 	// menu-display is the kit entry.

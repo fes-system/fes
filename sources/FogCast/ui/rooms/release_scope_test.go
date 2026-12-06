@@ -21,7 +21,7 @@ function load()
 end
 function draw() end`
 	for _, releaseOnly := range []bool{true, false} {
-		r := newRoom(t, memPack(t, "release-scope", src, nil), Options{Local: fake, ReleaseOnly: releaseOnly})
+		r := newRoom(t, memPack(t, "release-scope", src, nil), Options{Local: fake, ReleaseOnly: releaseOnly, Released: testReleased})
 		if err := r.Load(); err != nil {
 			t.Fatal(err)
 		}
@@ -52,7 +52,7 @@ function draw() end`
 }
 
 func TestReleaseOnlyHardwareLeavesOutHeldBackCores(t *testing.T) {
-	r := newRoom(t, memPack(t, "release-hardware", "function load() end function draw() end", nil), Options{ReleaseOnly: true})
+	r := newRoom(t, memPack(t, "release-hardware", "function load() end function draw() end", nil), Options{ReleaseOnly: true, Released: testReleased})
 	if err := r.Load(); err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +72,7 @@ func TestReleaseOnlyRoomKeepsTheCoreItWasOpenedFor(t *testing.T) {
 	src := `systems = require "systems"
 function load() end
 function draw() end`
-	r := newRoom(t, memPack(t, "release-initial", src, nil), Options{ReleaseOnly: true, InitialCoreID: "fes.apple2"})
+	r := newRoom(t, memPack(t, "release-initial", src, nil), Options{ReleaseOnly: true, Released: testReleased, InitialCoreID: "fes.apple2"})
 	if err := r.Load(); err != nil {
 		t.Fatal(err)
 	}

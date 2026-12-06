@@ -74,7 +74,7 @@ func TestNativeRepeatClearAndOverflowFailClosed(t *testing.T) {
 }
 
 func TestNativeRepeatDoesNotOverridePadRearmOrHoldGate(t *testing.T) {
-	a := NewApp(nil, 1280, 720, 10)
+	a := newTestApp(nil, 1280, 720, 10)
 	defer a.Stop()
 	now := time.Unix(100, 0)
 	a.repeat.Down(CmdLeft, now)

@@ -58,7 +58,7 @@ end
 
 func newLiveHardwareApp(t *testing.T, h *tapeHost) *App {
 	t.Helper()
-	app := NewApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex([]rooms.Pack{testRoomPack(t, hardwareRoomID, liveHardwareTestScript)}), "")
 	app.Start(t.Context())
@@ -174,7 +174,7 @@ func TestColecoHomeAndF12OpenColecoSelectorWithoutLiveMedia(t *testing.T) {
 	}}
 	for _, key := range []string{"home", "f12"} {
 		t.Run(key, func(t *testing.T) {
-			app := NewApp(nil, 1280, 720, 20)
+			app := newTestApp(nil, 1280, 720, 20)
 			t.Cleanup(app.Stop)
 			app.SetRooms(rooms.NewIndex([]rooms.Pack{
 				testRoomPack(t, hardwareRoomID, `
@@ -232,7 +232,7 @@ func TestColecoSelectorSkipsPlayingSetupPackageResolution(t *testing.T) {
 		http.NotFound(w, r)
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
 	t.Cleanup(app.Stop)
 	app.SetRooms(rooms.NewIndex([]rooms.Pack{
 		testRoomPack(t, colecoArcadeRoomID, "function load() end\nfunction draw() end"),
@@ -260,7 +260,7 @@ func TestColecoSelectorSkipsPlayingSetupPackageResolution(t *testing.T) {
 }
 
 func TestColecoHomeReportsUnavailableSelector(t *testing.T) {
-	app := NewApp(nil, 1280, 720, 20)
+	app := newTestApp(nil, 1280, 720, 20)
 	t.Cleanup(app.Stop)
 	app.mu.Lock()
 	app.session = hostclient.SessionResult{
@@ -278,7 +278,7 @@ func TestColecoHomeReportsUnavailableSelector(t *testing.T) {
 }
 
 func TestColecoF12ReportsUnavailableSelector(t *testing.T) {
-	app := NewApp(nil, 1280, 720, 20)
+	app := newTestApp(nil, 1280, 720, 20)
 	t.Cleanup(app.Stop)
 	app.mu.Lock()
 	app.session = hostclient.SessionResult{
@@ -329,7 +329,7 @@ func TestColecoSelectorShowsStopGuidanceAndCannotLaunchWhileRunning(t *testing.T
 	}))
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), "") // Uses the production embedded coleco-arcade/main.lua.
 	t.Cleanup(app.Stop)
@@ -520,7 +520,7 @@ func TestColecoTabOpensInstalledColecoShelfWhileIdle(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), "")
 	app.Start(t.Context())
@@ -683,7 +683,7 @@ func TestSinclairWorkbenchLibraryUsesSelectedCoreFilter(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), "")
 	app.Start(t.Context())
@@ -750,7 +750,7 @@ function load()
 end
 function draw() gfx.rect(0, 0, 10, 10, "#fff") end
 `)
-	app := NewApp(nil, 1280, 720, 20)
+	app := newTestApp(nil, 1280, 720, 20)
 	app.SetRooms(rooms.NewIndex([]rooms.Pack{pack}), "")
 	t.Cleanup(app.Stop)
 	app.mu.Lock()
@@ -775,7 +775,7 @@ function draw() gfx.rect(0, 0, 10, 10, "#fff") end
 }
 
 func TestPlayingRoomLabelUsesColecoSessionPredicate(t *testing.T) {
-	app := NewApp(nil, 1280, 720, 20)
+	app := newTestApp(nil, 1280, 720, 20)
 	app.mu.Lock()
 	app.session = hostclient.SessionResult{
 		System: "other",
@@ -1065,7 +1065,7 @@ func TestHardwareRoomEntryReleasesHeldKeysBeforeMenu(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	t.Cleanup(release)
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex([]rooms.Pack{testRoomPack(t, hardwareRoomID, liveHardwareTestScript)}), "")
 	app.mu.Lock()
@@ -1125,7 +1125,7 @@ func TestHardwareRoomQueuedInputDoesNotReachReplacementSession(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	t.Cleanup(release)
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
 	t.Cleanup(app.Stop)
 	app.mu.Lock()
 	app.session = hostclient.SessionResult{ID: "same-host", State: "active", GameID: "first", Input: &hostclient.SessionInput{Ready: true}, CorePackage: &hostclient.SessionCorePackage{PackageID: strings.Repeat("a", 64), Generation: 1}}
@@ -1170,7 +1170,7 @@ func TestF12OpensSetupRoomWithoutLiveMedia(t *testing.T) {
 		_, _ = io.WriteString(w, `{}`)
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex([]rooms.Pack{testRoomPack(t, hardwareRoomID, liveHardwareTestScript)}), "")
 	app.mu.Lock()

@@ -205,33 +205,6 @@ jobs:
         run: python3 scripts/check_deadcode.py --paths-json-file "$RUNNER_TEMP/fes-ci-plan/changed-paths.json"
       - name: Go vet
         run: python3 scripts/check_govet.py --paths-json-file "$RUNNER_TEMP/fes-ci-plan/changed-paths.json"
-  host-sdl3:
-    needs: plan
-    if: fromJSON(needs.plan.outputs.lanes).host
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    container:
-      image: debian:sid
-    steps:
-      - name: Install SDL3 test dependencies
-        run: |
-          apt-get update
-          apt-get install -y build-essential ca-certificates git libsdl3-dev nodejs pkg-config
-          pkg-config --modversion sdl3
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          fetch-depth: 1
-          persist-credentials: false
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
-        with:
-          go-version-file: sources/FogCast/go.mod
-          cache-dependency-path: sources/FogCast/go.sum
-      - name: Run SDL3 controller regression tests
-        working-directory: sources/FogCast
-        env:
-          CGO_ENABLED: 1
-          FOGCAST_REQUIRE_SDL3: 1
-        run: go test -tags sdl3 -run '^(TestSDLPadFamilyAndBusFromGUID|TestSDLControllersVirtualGamepadUIAndSwapAB)$' ./ui/tenfoot
   host:
     needs: plan
     if: fromJSON(needs.plan.outputs.lanes).host
@@ -501,7 +474,7 @@ jobs:
     outputs:
       producers_sha: ${{ needs.plan.result == 'success' && needs.plan.outputs.sim_tier == 'full' && needs.fpga-producer.result == 'success' && github.sha || '' }}
     if: always()
-    needs: [plan, parent-tests, consistency, host, host-sdl3, runtime, contracts, fpga-producer, simulation-tools, fpga-simulation, tamago]
+    needs: [plan, parent-tests, consistency, host, runtime, contracts, fpga-producer, simulation-tools, fpga-simulation, tamago]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

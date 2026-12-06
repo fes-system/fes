@@ -156,7 +156,7 @@ func TestNativeManagedSmokeOrNoInputNeverDials(t *testing.T) {
 func TestConfiguredSDLKitNoInputCannotFallbackToHost(t *testing.T) {
 	for _, smoke := range []bool{false, true} {
 		opts := managedNativeKeyboardOptions(Options{GFX: "sdl", KitHost: true, Input: "none", Smoke: smoke, APIBase: "test-invalid://unused"}, "1")
-		a, err := configuredApp(opts)
+		a, err := configuredTestApp(opts)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -181,7 +181,7 @@ func TestConfiguredSDLKitNoInputCannotFallbackToHost(t *testing.T) {
 func TestConfiguredKitHostWindowUsesFeedWithoutMenuPlane(t *testing.T) {
 	for _, backend := range []string{"sdl", "linuxfb"} {
 		t.Run(backend, func(t *testing.T) {
-			a, err := configuredApp(Options{GFX: backend, KitHost: true, NativeKeyboardV2: true, APIBase: "test-invalid://unused", Width: 1280, Height: 720})
+			a, err := configuredTestApp(Options{GFX: backend, KitHost: true, NativeKeyboardV2: true, APIBase: "test-invalid://unused", Width: 1280, Height: 720})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -222,7 +222,7 @@ func TestConfiguredKitHostWindowUsesFeedWithoutMenuPlane(t *testing.T) {
 			}
 		})
 		t.Run(backend+"-unmanaged", func(t *testing.T) {
-			a, err := configuredApp(Options{GFX: backend, KitHost: true, APIBase: "test-invalid://unused", Width: 1280, Height: 720})
+			a, err := configuredTestApp(Options{GFX: backend, KitHost: true, APIBase: "test-invalid://unused", Width: 1280, Height: 720})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -232,7 +232,7 @@ func TestConfiguredKitHostWindowUsesFeedWithoutMenuPlane(t *testing.T) {
 			}
 		})
 	}
-	a, err := configuredApp(Options{GFX: "sdl", APIBase: "test-invalid://unused", Width: 1280, Height: 720})
+	a, err := configuredTestApp(Options{GFX: "sdl", APIBase: "test-invalid://unused", Width: 1280, Height: 720})
 	if err != nil {
 		t.Fatal(err)
 	}

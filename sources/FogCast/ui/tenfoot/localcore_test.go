@@ -20,14 +20,14 @@ const tenfootPongID = "0123456789abcdef0123456789abcdef0123456789abcdef012345678
 
 func TestHostModeLeavesKitUnset(t *testing.T) {
 	prefs := filepath.Join(t.TempDir(), "prefs.json")
-	host, err := configuredApp(Options{GFX: "sdl", APIBase: "http://127.0.0.1:9", PrefsPath: prefs})
+	host, err := configuredTestApp(Options{GFX: "sdl", APIBase: "http://127.0.0.1:9", PrefsPath: prefs})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if host.localCores != nil || host.localFeed != nil {
 		t.Fatal("host mode constructed a local-control client")
 	}
-	kit, err := configuredApp(Options{GFX: "menu-display", APIBase: "http://127.0.0.1:9", PrefsPath: filepath.Join(t.TempDir(), "kit.json")})
+	kit, err := configuredTestApp(Options{GFX: "menu-display", APIBase: "http://127.0.0.1:9", PrefsPath: filepath.Join(t.TempDir(), "kit.json")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,7 +45,7 @@ func TestHostModeLeavesKitUnset(t *testing.T) {
 	if !pack.Valid() {
 		t.Fatal("example.fes-cores missing")
 	}
-	app := NewApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "home.json"))
 	app.SetRooms(rooms.NewIndex([]rooms.Pack{pack}), "")
 	app.SetHomeRooms(true)
@@ -175,7 +175,7 @@ func TestPresentHoldLateAdoptionPausesAfterStaleFailure(t *testing.T) {
 
 func TestKitSessionPadStaysLocalWhenTheFeedFails(t *testing.T) {
 	h := newRoomHost(t)
-	app := NewApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
 	feed := &errPadFeed{}
 	app.SetKitLocal(&fakeLocalCores{}, feed)
 	app.mu.Lock()

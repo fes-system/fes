@@ -34,6 +34,17 @@ var (
 
 const SupportedUIAPI = 1
 
+// RecordInstalledCores refreshes the catalog sources and records the entry
+// of each core in installed (core id to package id) that they name, for the
+// target platform (empty when unknown); see Manager.RecordInstalledCores.
+func (a *RoomsAdapter) RecordInstalledCores(ctx context.Context, installed map[string]string, platform string) {
+	if a == nil || a.Manager == nil || len(installed) == 0 {
+		return
+	}
+	a.Manager.RefreshSources(ctx)
+	_ = a.Manager.RecordInstalledCores(installed, platform)
+}
+
 func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.CatalogSnapshot, error) {
 	if a == nil || a.Manager == nil {
 		return rooms.CatalogSnapshot{}, errors.New("catalog manager unavailable")
