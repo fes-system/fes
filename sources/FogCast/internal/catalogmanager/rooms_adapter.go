@@ -65,6 +65,9 @@ func (a *RoomsAdapter) Snapshot(ctx context.Context, refresh bool) (rooms.Catalo
 			installedCores = m
 		}
 	}
+	if refresh && capabilitiesAvailable {
+		_ = a.Manager.RecordInstalledCores(installedCores, caps.Platform)
+	}
 	installedRooms := map[string]rooms.Pack{}
 	if a.Manager.roomsDir != "" {
 		if packs, err := rooms.LoadDir(a.Manager.roomsDir); err == nil {

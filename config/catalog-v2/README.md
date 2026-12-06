@@ -1,0 +1,50 @@
+# Official Catalog v2 publish spec
+
+`official.toml` is the publisher spec for the official FES catalog
+(`org.fes.official`, served from `https://catalog.fes-project.org/v2/{channel}`,
+pinned key in `sources/FogCast/corecatalog/official.go`).
+
+It records per core only what a sealed `.fcore` does not carry: `release_scope`,
+`standing`, `core_class`, licence and media hints. `core_id`, version, platform,
+programming profile, ABI and interfaces are read from each archive at publish
+time, and a spec value that disagrees with the archive fails the publish.
+
+## Release scope
+
+`release_scope` is the release plan as catalog data (fes-system/fes#1):
+
+- `v1`: the first release families (ZX81, Spectrum, C64, Atari ST).
+- `v2`: the PC lane (PC/XT, PC 386).
+- `held-back`: listed only under Show all cores.
+
+Tenfoot shows a core by default only when its saved catalog entry says `v1` or
+`v2`. A core with no catalog entry (sideloaded) is held back.
+
+Kits must run kit software that reads `release_scope` (fes-system/fes#11 and
+later) before the catalog sets it. Older kits reject the whole index on unknown
+fields.
+
+## Publishing
+
+1. Stage verified `.fcore` archives at the `archive` paths, relative to this
+   file (`fcore/de10_nano/<core_id>.fcore`). A core without a produced
+   archive must be removed from the spec for that publish. Archives are not
+   committed.
+2. From `sources/FogCast`:
+
+   ```sh
+   go run ./cmd/fes-catalog-publish publish \
+     --spec ../../config/catalog-v2/official.toml \
+     --key <official signing key> \
+     --output <catalog output dir>
+   go run ./cmd/fes-catalog-publish verify ...
+   ```
+
+   Set `channel` (`stable`, `experimental`, `nightly`) for the feed you publish.
+3. Upload the output directory to the channel's base URL.
+
+DE25 entries are added as separate `[[cores]]` rows with their own archive
+once DE25 packages are published.
+
+`config/core-library.toml` is the older v1 local catalog. Keep labels and
+standing in step with it until that catalog is retired.
