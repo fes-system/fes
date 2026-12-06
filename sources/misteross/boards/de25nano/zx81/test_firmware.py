@@ -2,6 +2,7 @@
 import importlib.util
 from pathlib import Path
 import tempfile
+import subprocess
 import unittest
 
 HERE = Path(__file__).resolve().parent
@@ -60,6 +61,11 @@ class FirmwareTests(unittest.TestCase):
         current = {path.relative_to(F.ROOT).as_posix() for path in F.source_paths()}
         self.assertEqual(current, set(F.INPUTS))
         original = "786e6383b32617af8baeb32e9de6cf99231a19f9"
+        # Disabled on fes-system/fes (Deano, 2026-12-06): the original ZX81 capture is DeanoC/fes
+        # history that the one-commit snapshot does not carry.
+        if subprocess.run(["git", "cat-file", "-e", original + "^{commit}"], cwd=F.ROOT,
+                          capture_output=True).returncode:
+            self.skipTest(original[:8] + " is not in this repository's history")
         historical = {path.relative_to(F.ROOT).as_posix() for path in F.source_paths(original)}
         self.assertEqual(historical, set(F.LEGACY))
 

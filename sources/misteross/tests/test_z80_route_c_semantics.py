@@ -66,6 +66,11 @@ class RouteCZ80SemanticsTests(unittest.TestCase):
     def test_pinned_main_named_state_programs_pass_nmos_and_fast(self):
         repo = ROOT.parents[1]
         main_ref = "MERGE_HEAD" if (repo / ".git" / "MERGE_HEAD").exists() else "01db9555b3d1e77d7bbf1a7b81d733d98a341999"
+        # Disabled on fes-system/fes (Deano, 2026-12-06): the pinned main is
+        # DeanoC/fes history that the one-commit snapshot does not carry.
+        if subprocess.run(["git", "cat-file", "-e", main_ref + "^{commit}"], cwd=repo,
+                          capture_output=True).returncode:
+            self.skipTest("pinned main " + main_ref + " is not in this repository's history")
         main = subprocess.check_output(
             ["git", "show", f"{main_ref}:sources/misteross/cores/fes-common/rtl/z80/fes_z80_engine.sv"],
             cwd=repo, text=True)

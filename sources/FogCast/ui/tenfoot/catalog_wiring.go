@@ -22,6 +22,7 @@ import (
 	"github.com/DeanoC/FogCast/corepackage"
 	"github.com/DeanoC/FogCast/hostclient"
 	"github.com/DeanoC/FogCast/internal/catalogmanager"
+	"github.com/DeanoC/FogCast/internal/coreinfo"
 	"github.com/DeanoC/FogCast/internal/systems"
 	"github.com/DeanoC/FogCast/protocol"
 	"github.com/DeanoC/FogCast/ui/rooms"
@@ -87,6 +88,10 @@ func (a *App) configureCatalogService(opts Options) {
 	if cacheDir != "" {
 		a.SetThumbCache(corecatalog.NewThumbnailCache(cacheDir, 0))
 	}
+	var coreInfo *coreinfo.Store
+	if prefs != "" {
+		coreInfo = coreinfo.New(filepath.Join(filepath.Dir(prefs), "core-info"))
+	}
 	sources, err := loadCatalogSources(sourcesPath, opts.UpdateChannel)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "tenfoot: catalog sources %s: %v\n", sourcesPath, err)
@@ -104,6 +109,7 @@ func (a *App) configureCatalogService(opts Options) {
 			CacheDir:       cacheDir,
 		},
 		Cores:     hostCoreInstaller{client: hc},
+		CoreInfo:  coreInfo,
 		RoomsDir:  opts.RoomsDir,
 		ThemesDir: opts.ThemesDir,
 		Sources:   sources,

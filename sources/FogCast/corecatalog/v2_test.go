@@ -262,6 +262,13 @@ func TestDecodeIndexV2RejectsInvalidDocuments(t *testing.T) {
 			mutate: func(m map[string]any) { m["schema_version"] = 1 },
 		},
 		{
+			name: "bad-release-scope",
+			mutate: func(m map[string]any) {
+				cores := m["cores"].([]any)
+				cores[0].(map[string]any)["release_scope"] = "v3"
+			},
+		},
+		{
 			name: "bad-core-namespace",
 			mutate: func(m map[string]any) {
 				cores := m["cores"].([]any)
@@ -548,5 +555,26 @@ func TestABIMinorRulesAndPerABIInterfaceScoping(t *testing.T) {
 		if got[id] != wantStatus {
 			t.Errorf("%s status = %q, want %q", id, got[id], wantStatus)
 		}
+	}
+}
+
+func TestDecodeIndexV2ReadsReleaseScope(t *testing.T) {
+	raw, _ := sampleIndexV2JSON(t)
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	cores := m["cores"].([]any)
+	cores[0].(map[string]any)["release_scope"] = "v1"
+	data, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	idx, err := DecodeIndexV2(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if idx.Cores[0].ReleaseScope != ReleaseV1 || idx.Cores[1].ReleaseScope != "" {
+		t.Fatalf("release scopes = %q, %q", idx.Cores[0].ReleaseScope, idx.Cores[1].ReleaseScope)
 	}
 }
