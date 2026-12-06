@@ -13,7 +13,10 @@ import (
 
 	lua "github.com/yuin/gopher-lua"
 
+	"github.com/DeanoC/FogCast/corecatalog"
 	"github.com/DeanoC/FogCast/hostclient"
+	"github.com/DeanoC/FogCast/internal/coreinfo"
+	"github.com/DeanoC/FogCast/internal/coreinfo/coreinfotest"
 	"github.com/DeanoC/FogCast/internal/localcores"
 	"github.com/DeanoC/FogCast/internal/testwait"
 )
@@ -1193,5 +1196,75 @@ func TestHomeResumeStaggersFamilyQueries(t *testing.T) {
 	}
 	if d := r.Destination(); d.Status != "2 games" || d.Availability != AvailReady {
 		t.Fatalf("unexpected destination after staggered resume: %+v", d)
+	}
+}
+
+// A core installed while Home is open (Get More) joins its family once Home
+// resumes: systems rebuilds from the saved catalog entries on reload.
+func TestHomeResumePicksUpNewPresentations(t *testing.T) {
+	var mu sync.Mutex
+	installed := false
+	presented := func() []corecatalog.CoreV2 {
+		mu.Lock()
+		defer mu.Unlock()
+		var out []corecatalog.CoreV2
+		for _, c := range coreinfotest.Cores() {
+			if c.CoreID == "fes.atari-st" && !installed {
+				continue
+			}
+			out = append(out, c)
+		}
+		coreinfo.SortPresented(out)
+		return out
+	}
+	r := loadHome(t, Options{CorePresentations: presented})
+	if err := r.CheckGlobal(`require("systems").by_id["fes.atari-st"] == nil`); err != nil {
+		t.Fatalf("Atari ST listed before install: %v", err)
+	}
+	mu.Lock()
+	installed = true
+	mu.Unlock()
+	r.Resume()
+	if err := r.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.CheckGlobal(`(function()
+		if require("systems").by_id["fes.atari-st"] == nil then return false end
+		for _, f in ipairs(require("families").list) do
+			if f.id == "fes.atari-st" then return true end
+		end
+		return false
+	end)()`); err != nil {
+		t.Fatalf("Atari ST missing after resume: %v", err)
+	}
+}
+
+// An installed computer with no catalog presentation keeps a family tile of
+// its own and a computer room, not the console browser.
+func TestHomeListsBareComputersAsFamilies(t *testing.T) {
+	local := &fakeLocalCores{cores: []localcores.Core{
+		{CoreID: "community.zx-clone", PackageID: strings.Repeat("a", 64), Name: "ZX Clone", ABI: "fes.computer", Needs: "none", Launchable: true},
+		{CoreID: "community.console", PackageID: strings.Repeat("b", 64), Name: "Console", ABI: "fes.application", Needs: "none", Launchable: true},
+	}}
+	none := func() []corecatalog.CoreV2 { return nil }
+	r := loadHome(t, Options{Local: local, CorePresentations: none})
+	stepUntil(t, r, func(Frame) bool {
+		return r.CheckGlobal(`require("systems").by_id["community.zx-clone"] ~= nil`) == nil
+	})
+	if err := r.CheckGlobal(`(function()
+		local systems, F = require("systems"), require("families")
+		if systems.by_id["community.console"] ~= nil then return false end
+		local found = false
+		for _, f in ipairs(F.list) do
+			if f.id == "community.zx-clone" and f.label == "ZX Clone" then found = true end
+		end
+		if not found then return false end
+		local consoles = F.extra_cores()
+		for _, c in ipairs(consoles) do
+			if c.core_id == "community.zx-clone" then return false end
+		end
+		return true
+	end)()`); err != nil {
+		t.Fatalf("bare computer family: %v", err)
 	}
 }

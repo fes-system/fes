@@ -99,6 +99,7 @@ func (r *Instance) coresTable(cores []localcores.Core) *lua.LTable {
 		row.RawSetString("package_id", lua.LString(c.PackageID))
 		row.RawSetString("core_id", lua.LString(c.CoreID))
 		row.RawSetString("name", lua.LString(r.coreName(c.CoreID, c.Name)))
+		row.RawSetString("abi", lua.LString(c.ABI))
 		row.RawSetString("needs", lua.LString(c.Needs))
 		row.RawSetString("launchable", lua.LBool(c.Launchable))
 		row.RawSetString("block", lua.LString(c.Block))

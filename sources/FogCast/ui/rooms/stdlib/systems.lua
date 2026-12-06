@@ -4,8 +4,9 @@
 -- navigation. model is the short name Home lists under a family. drive names
 -- the disk drive and facts are the fixed things the core screen lists; both
 -- are display text only. shelf says the core screen offers "Your disks".
--- A core without a catalog presentation is not listed here; Home shows it
--- through kit.cores instead, and row/family below stand in for it.
+-- An installed computer without a catalog presentation gets a bare row
+-- (add_bare, from Home's kit.cores read); other cores without one are not
+-- listed here, and row/family below stand in for them.
 --
 -- Families organize the workbench: a family is the catalog family_id and
 -- family_label. Each variant retains its real core ID; this never changes
@@ -13,36 +14,79 @@
 --
 -- Held-back cores are left out unless the launcher shows all
 -- cores (room.core_shown).
-local shown, by_id, ids, families, family_by_core, by_family = {}, {}, {}, {}, {}, {}
-for _, row in ipairs(room.core_presentations()) do
-  if room.core_shown(row.id) then
-    shown[#shown+1] = row
-    by_id[row.id] = row
-    ids[#ids+1] = row.id
-    local group_id = row.family_id or row.id
-    local family = by_family[group_id]
-    if not family then
-      family = {id=group_id, label=row.family_label or row.label, variants={}}
-      families[#families+1] = family
-      by_family[group_id] = family
-    end
-    family.variants[#family.variants+1] = row
-    family_by_core[row.id] = family
+local M = {rows={}, by_id={}, ids={}, families={}, family_by_core={}}
+-- bare: installed computers (kit.cores rows with the fes.computer ABI) that
+-- have no catalog presentation, core id -> name. They get a row and a family
+-- of their own after the presented ones, so they keep a computer tile and
+-- computer screens rather than falling to the console browser.
+local bare = {}
+
+local function clear(t) for k in pairs(t) do t[k] = nil end end
+
+local by_family = {}
+local function add(row)
+  M.rows[#M.rows+1] = row
+  M.by_id[row.id] = row
+  M.ids[#M.ids+1] = row.id
+  local group_id = row.family_id or row.id
+  local family = by_family[group_id]
+  if not family then
+    family = {id=group_id, label=row.family_label or row.label, variants={}}
+    M.families[#M.families+1] = family
+    by_family[group_id] = family
   end
+  family.variants[#family.variants+1] = row
+  M.family_by_core[row.id] = family
 end
--- row and family never fail: a core with no catalog presentation (sideloaded,
--- or a kit with no catalog store) gets a bare row named by room.core_name and
--- a family of its own.
-local function row(id)
-  local found = by_id[id]
-  if found then return found end
-  local name = room.core_name(id)
+
+local function bare_row(id, name)
+  if not name or name == "" then name = room.core_name(id) end
   return {id=id, label=name, mark=name, model=name}
 end
-local function family(id)
-  local found = family_by_core[id]
-  if found then return found end
-  local bare = row(id)
-  return {id=id, label=bare.label, variants={bare}}
+
+-- refresh rebuilds every table in place from room.core_presentations(), so
+-- a core installed while a room was open (Get More) appears once the room
+-- refreshes. Holders of these tables see the new contents. It reports
+-- whether anything changed; an unchanged catalog costs one call.
+local seen_version, bare_changed = nil, true
+function M.refresh()
+  local version = room.core_presentations_version()
+  if version == seen_version and not bare_changed then return false end
+  seen_version, bare_changed = version, false
+  clear(M.rows); clear(M.by_id); clear(M.ids); clear(M.families); clear(M.family_by_core); clear(by_family)
+  for _, row in ipairs(room.core_presentations()) do
+    if room.core_shown(row.id) then add(row) end
+  end
+  local extra = {}
+  for id in pairs(bare) do
+    if not M.by_id[id] and room.core_shown(id) then extra[#extra+1] = id end
+  end
+  table.sort(extra)
+  for _, id in ipairs(extra) do add(bare_row(id, bare[id])) end
+  return true
 end
-return {rows=shown, by_id=by_id, ids=ids, families=families, family_by_core=family_by_core, row=row, family=family}
+
+-- add_bare records an installed computer with no presentation. It reports
+-- whether the tables changed.
+function M.add_bare(id, name)
+  if M.by_id[id] or bare[id] ~= nil then return false end
+  bare[id] = name or ""
+  bare_changed = true
+  M.refresh()
+  return M.by_id[id] ~= nil
+end
+
+-- row and family never fail: a core with no row gets a bare one named by
+-- room.core_name and a family of its own.
+function M.row(id)
+  return M.by_id[id] or bare_row(id)
+end
+function M.family(id)
+  local found = M.family_by_core[id]
+  if found then return found end
+  local row = M.row(id)
+  return {id=id, label=row.label, variants={row}}
+end
+
+M.refresh()
+return M

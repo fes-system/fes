@@ -90,9 +90,11 @@ function M.hash(s)
   return h
 end
 
--- Families, in order.
+-- Families, in order. build_list refills list in place, so Home's
+-- reference stays current when systems refreshes.
 local list = {}
-do
+local function build_list()
+  for i = #list, 1, -1 do list[i] = nil end
   local placed = {}
   for _, art in ipairs(DEFAULTS) do
     for _, family in ipairs(systems.families) do
@@ -113,6 +115,7 @@ do
     end
   end
 end
+build_list()
 M.list = list
 
 -- Data. A table per source; nil while it is still loading.
@@ -376,6 +379,20 @@ function M.ground(core_id, fallback)
   return GROUNDS[(M.hash(key) % #GROUNDS) + 1]
 end
 
+-- One library read per family; start_reload replaces them.
+local requests = {}
+
+-- families_added rebuilds the family list after systems gained bare rows,
+-- and queues a library read for each family that has none yet.
+local function families_added()
+  build_list()
+  local have = {}
+  for _, req in ipairs(requests) do have[req.family.id] = true end
+  for _, f in ipairs(list) do
+    if not have[f.id] then requests[#requests + 1] = { family = f, retries = 0, queued = true } end
+  end
+end
+
 local kit_generation = 0
 local function load_kit()
   kit_generation = kit_generation + 1
@@ -390,11 +407,18 @@ local function load_kit()
     if gen ~= kit_generation then return end
     kit_error = err ~= nil
     kit_rows = {}
+    local added = false
     if not err then
       for _, r in ipairs(rows or {}) do
-        if r.core_id and r.core_id ~= "" then kit_rows[r.core_id] = r end
+        if r.core_id and r.core_id ~= "" then
+          kit_rows[r.core_id] = r
+          -- An installed computer with no catalog presentation still gets
+          -- a family tile and computer screens.
+          if r.abi == "fes.computer" and systems.add_bare(r.core_id, r.name) then added = true end
+        end
       end
     end
+    if added then families_added() end
     on_change()
   end)
 end
@@ -442,7 +466,6 @@ end
 -- family's row limit. A title counts once; its editions never add a count.
 local library_generation = 0
 local retry_enabled = false
-local requests = {}
 local RETRY_DELAYS = { 1, 2, 4 }
 local next_retry = nil
 
@@ -536,6 +559,9 @@ local function start_reload(stagger)
   for _, req in ipairs(requests) do
     if req.cancel then req.cancel() end
   end
+  -- Cores installed while Home was away (Get More) bring their catalog
+  -- presentation with them.
+  if systems.refresh() then build_list() end
   machines, titles, capped, known, overfull, library_err = nil, nil, {}, {}, {}, nil
   load_kit()
   load_hardware()

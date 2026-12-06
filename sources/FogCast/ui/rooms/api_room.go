@@ -1,6 +1,9 @@
 package rooms
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"strconv"
 	"strings"
 
@@ -49,6 +52,13 @@ func (r *Instance) installRoom() *lua.LTable {
 	// and facts ({label, value} pairs). stdlib/systems.lua builds its rows
 	// from it.
 	t.RawSetString("core_presentations", L.NewFunction(r.luaCorePresentations))
+	// room.core_presentations_version() changes whenever
+	// room.core_presentations() would answer differently, so a room can skip
+	// rebuilding its tables when nothing was installed or changed.
+	t.RawSetString("core_presentations_version", L.NewFunction(func(L *lua.LState) int {
+		L.Push(lua.LString(r.corePresentationsVersion()))
+		return 1
+	}))
 	// room.core_name(core_id) names a core from its catalog entry, else its
 	// core id.
 	t.RawSetString("core_name", L.NewFunction(func(L *lua.LState) int {
@@ -338,6 +348,19 @@ func (r *Instance) roomPads(L *lua.LState) int {
 	L.Push(list)
 	L.Push(lua.LNumber(r.padsGen))
 	return 2
+}
+
+// corePresentationsVersion digests the presented cores and their copy.
+func (r *Instance) corePresentationsVersion() string {
+	if r.opts.CorePresentations == nil {
+		return ""
+	}
+	raw, err := json.Marshal(r.opts.CorePresentations())
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:8])
 }
 
 func (r *Instance) luaCorePresentations(L *lua.LState) int {

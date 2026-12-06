@@ -478,13 +478,16 @@ a launch is not Completed.
 
 On a host launcher `kit` is nil. When the launcher injects a client,
 `kit.cores(function(rows, err) end)` lists installed cores on a later tick.
-Each row is `{package_id, core_id, name, needs, launchable, block, inputs}`.
+Each row is `{package_id, core_id, name, abi, needs, launchable, block, inputs}`;
+`abi` is the package's ABI id (`fes.computer`, `fes.application`).
 Planned v1 and v2 cores, including PC/XT and PC 386, are shown by default.
 Show all cores adds held-back cores; a room also retains the core it was opened
 for. `hardware.read` machines and computers, and the `systems` stdlib table,
 follow the same rule. Visibility does not change a core's quality tier.
-`name` is the plain model name for a registered first-party core, or the supplied
-manifest name for an unknown core. The local-control protocol retains raw
+`name` is the core's catalog label, or the supplied manifest name for a core
+with no saved catalog entry. Home gives each `fes.computer` row with no catalog
+`presentation` a bare `systems` row and family of its own (`systems.add_bare`),
+and `systems.refresh()` rebuilds the tables in place when Home reloads. The local-control protocol retains raw
 metadata; this is the room presentation adapter. `needs` is `none`, `media`, `firmware`, `parts`
 or `unsupported`. `block` is empty when `launchable` is true. `inputs` lists
 `keyboard` when the package requires `fes.keyboard.hid`, or when it requires
