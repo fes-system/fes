@@ -82,3 +82,24 @@ func TestFirmwareFileComesFromRecordedEntry(t *testing.T) {
 		t.Fatal("firmware file did not follow the recorded entry")
 	}
 }
+
+func TestPresentedListsEntriesWithPresentationInOrder(t *testing.T) {
+	s := New(t.TempDir())
+	for _, c := range []corecatalog.CoreV2{
+		{CoreID: "fes.spectrum", Presentation: &corecatalog.PresentationV2{Order: 110}},
+		{CoreID: "fes.zx81", Presentation: &corecatalog.PresentationV2{Order: 10}},
+		{CoreID: "fes.pong"},
+	} {
+		if err := s.Put(Entry{Core: c}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := s.Presented()
+	if len(got) != 2 || got[0].CoreID != "fes.zx81" || got[1].CoreID != "fes.spectrum" {
+		t.Fatalf("Presented = %+v", got)
+	}
+	var none *Store
+	if none.Presented() != nil {
+		t.Fatal("nil store presented cores")
+	}
+}

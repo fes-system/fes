@@ -207,7 +207,12 @@ safe content area; `0,0` is its top-left), `room.time` (seconds since
 load), `room.reduced_motion` (boolean; the launcher reduced-motion
 preference), `room.core_shown(core_id)` (true for every ID when Show all cores
 is on; otherwise true for planned v1 and v2 cores and the nonempty core the
-room was opened for, and false for an empty or other held-back ID), `room.setup` (first-run setup:
+room was opened for, and false for an empty or other held-back ID),
+`room.core_presentations()` (the installed cores whose saved catalog entry has
+a `presentation`, in its `order`: `id`, `label`, `family_id`, `family_label`,
+`mark`, `model`, `media`, `disk`, `cassette`, `hint`, `drive`, `shelf` and
+`facts` as `{label, value}` rows; `stdlib/systems.lua` builds its families from
+it), `room.core_name(core_id)` (the catalog label, else the core id), `room.setup` (first-run setup:
 `step` and `steps` for a setup room, 0 outside setup; `unfinished` after Skip
 setup and before Finish; `skipped`, the step ids not done yet),
 `room.pads()` (the kit's attached pads, players first, and a number that

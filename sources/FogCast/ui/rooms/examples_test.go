@@ -314,7 +314,7 @@ func BenchmarkInstalledCoreRoomOneInstalledCore(b *testing.B) {
 		}
 	}
 	fake := &fakeLocalCores{cores: []localcores.Core{{PackageID: coreZXID, CoreID: "fes.zx81", Name: "Sinclair ZX81", Launchable: true}}}
-	r, err := New(pack, Options{Local: fake, Width: 1280, Height: 720, Budget: DefaultBudget()})
+	r, err := New(pack, withPresentations(Options{Local: fake, Width: 1280, Height: 720, Budget: DefaultBudget()}))
 	if err != nil {
 		b.Fatal(err)
 	}

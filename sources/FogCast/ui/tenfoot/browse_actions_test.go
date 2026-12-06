@@ -282,7 +282,7 @@ func TestReadyHomeActionsDoNotWaitForUnrelatedLibraryLoad(t *testing.T) {
 			app.roomsIndex = index
 			app.localCores, app.localFeed = fake, &fakePadFeed{}
 			w, h := app.roomContentSizeLocked(pack.ID)
-			inst, err := rooms.New(pack, rooms.Options{Width: w, Height: h, Index: index, Local: fake, Services: hardwareRenderServices{}, Budget: hardwareRenderTestBudget()})
+			inst, err := rooms.New(pack, rooms.Options{Width: w, Height: h, Index: index, Local: fake, Services: hardwareRenderServices{}, Budget: hardwareRenderTestBudget(), CoreName: app.coreInfo.Name, CorePresentations: app.coreInfo.Presented})
 			if err != nil {
 				t.Fatal(err)
 			}

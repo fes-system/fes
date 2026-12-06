@@ -19,7 +19,10 @@ import (
 
 	lua "github.com/yuin/gopher-lua"
 
+	"github.com/DeanoC/FogCast/corecatalog"
 	"github.com/DeanoC/FogCast/hostclient"
+	"github.com/DeanoC/FogCast/internal/coreinfo"
+	"github.com/DeanoC/FogCast/internal/coreinfo/coreinfotest"
 	"github.com/DeanoC/FogCast/internal/localcores"
 	"github.com/DeanoC/FogCast/ui/gfx"
 )
@@ -139,6 +142,7 @@ func newRoom(t testing.TB, p Pack, opts Options) *Instance {
 		opts.Width, opts.Height = 1280, 720
 	}
 	opts.Stderr = &bytes.Buffer{}
+	opts = withPresentations(opts)
 	if opts.Budget.Frame == 0 {
 		opts.Budget = Budget{Load: 2 * time.Second, Frame: 2 * time.Second, Input: 2 * time.Second}
 	}
@@ -148,6 +152,19 @@ func newRoom(t testing.TB, p Pack, opts Options) *Instance {
 	}
 	t.Cleanup(r.Close)
 	return r
+}
+
+// withPresentations gives a test room the catalog presentation rows a kit
+// would have saved for its installed cores, unless the test set its own.
+func withPresentations(opts Options) Options {
+	if opts.CorePresentations == nil {
+		opts.CorePresentations = func() []corecatalog.CoreV2 {
+			cores := coreinfotest.Cores()
+			coreinfo.SortPresented(cores)
+			return cores
+		}
+	}
+	return opts
 }
 
 // stepUntil ticks until pred is true or the deadline passes, giving async

@@ -99,3 +99,42 @@ func sortedIDs(set map[string]bool) []string {
 	sort.Strings(ids)
 	return ids
 }
+
+// Presented returns the recorded entries that carry a presentation block,
+// ordered by presentation order, then core id. Rooms build their machine
+// rows from it. A nil store, or one that cannot be read, returns none.
+func (s *Store) Presented() []corecatalog.CoreV2 {
+	if s == nil {
+		return nil
+	}
+	ids, err := s.coreIDs()
+	if err != nil {
+		return nil
+	}
+	var out []corecatalog.CoreV2
+	for _, id := range ids {
+		if e, ok, err := s.Get(id); err == nil && ok && e.Core.Presentation != nil {
+			out = append(out, e.Core)
+		}
+	}
+	SortPresented(out)
+	return out
+}
+
+// SortPresented orders cores by presentation order, then core id.
+func SortPresented(cores []corecatalog.CoreV2) {
+	sort.SliceStable(cores, func(i, j int) bool {
+		a, b := cores[i], cores[j]
+		ao, bo := 0, 0
+		if a.Presentation != nil {
+			ao = a.Presentation.Order
+		}
+		if b.Presentation != nil {
+			bo = b.Presentation.Order
+		}
+		if ao != bo {
+			return ao < bo
+		}
+		return a.CoreID < b.CoreID
+	})
+}

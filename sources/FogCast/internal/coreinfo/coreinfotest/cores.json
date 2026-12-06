@@ -1,0 +1,666 @@
+[
+ {
+  "core_id": "fes.pong",
+  "label": "Pong",
+  "system": "pong",
+  "family_id": "fes.pong",
+  "standing": "supported",
+  "release_scope": "held-back",
+  "presentation": {
+   "family_label": "Pong",
+   "order": 220,
+   "mark": "PONG",
+   "media": "No media required",
+   "hint": "Paddle settings and best rally are saved."
+  }
+ },
+ {
+  "core_id": "fes.zx81",
+  "label": "Sinclair ZX81",
+  "system": "zx81",
+  "family_id": "zx81",
+  "standing": "supported",
+  "release_scope": "v1",
+  "description": "PAL · 8 KiB BASIC · 1 KiB RAM",
+  "media_profile": {
+   "firmware_file": "an 8 KiB ZX81 BASIC ROM"
+  },
+  "presentation": {
+   "family_label": "Sinclair ZX81",
+   "order": 10,
+   "mark": "ZX81",
+   "model": "ZX81",
+   "media": "Cassette .p",
+   "hint": "Type LOAD \"\", then RUN.",
+   "facts": [
+    {
+     "label": "Memory",
+     "value": "1K, or 16K with the RAM pack"
+    },
+    {
+     "label": "Saves",
+     "value": "SAVE keeps your program as a new cassette"
+    }
+   ]
+  }
+ },
+ {
+  "core_id": "fes.zx80",
+  "label": "Sinclair ZX80",
+  "system": "zx81",
+  "family_id": "zx81",
+  "standing": "experimental",
+  "release_scope": "v1",
+  "description": "PAL · 4 KiB BASIC · 1 KiB RAM",
+  "media_profile": {
+   "firmware_file": "a 4 KiB ZX80 BASIC ROM"
+  },
+  "presentation": {
+   "family_label": "Sinclair ZX81",
+   "order": 20,
+   "mark": "ZX80",
+   "model": "ZX80",
+   "media": "Cassette .p",
+   "hint": "Choose a saved program before starting."
+  }
+ },
+ {
+  "core_id": "fes.ts1000",
+  "label": "Timex Sinclair 1000",
+  "system": "zx81",
+  "family_id": "zx81",
+  "standing": "experimental",
+  "release_scope": "v1",
+  "description": "NTSC · 8 KiB BASIC · 2 KiB RAM",
+  "media_profile": {
+   "firmware_file": "an 8 KiB ZX81 or TS1000 ROM"
+  },
+  "presentation": {
+   "family_label": "Sinclair ZX81",
+   "order": 30,
+   "mark": "TS1000",
+   "model": "TS1000",
+   "media": "Cassette .p",
+   "hint": "Type LOAD \"\", then RUN."
+  }
+ },
+ {
+  "core_id": "fes.ts1500",
+  "label": "Timex Sinclair 1500",
+  "system": "zx81",
+  "family_id": "zx81",
+  "standing": "experimental",
+  "release_scope": "v1",
+  "description": "NTSC · 8 KiB BASIC · 16 KiB RAM",
+  "media_profile": {
+   "firmware_file": "an 8 KiB TS1500 ROM"
+  },
+  "presentation": {
+   "family_label": "Sinclair ZX81",
+   "order": 40,
+   "mark": "TS1500",
+   "model": "TS1500",
+   "media": "Cassette .p",
+   "hint": "Type LOAD \"\", then RUN."
+  }
+ },
+ {
+  "core_id": "fes.coleco",
+  "label": "ColecoVision",
+  "system": "coleco",
+  "family_id": "fes.coleco",
+  "standing": "supported",
+  "release_scope": "held-back",
+  "presentation": {
+   "family_label": "ColecoVision",
+   "order": 190,
+   "mark": "COLECO",
+   "media": "Linked cartridge",
+   "hint": "Select the cartridge ROM in system setup."
+  }
+ },
+ {
+  "core_id": "fes.apple2",
+  "label": "Apple II",
+  "system": "apple2",
+  "family_id": "fes.apple2",
+  "standing": "experimental",
+  "release_scope": "held-back",
+  "presentation": {
+   "family_label": "Apple II",
+   "order": 150,
+   "mark": "APPLE II",
+   "media": "Disk .dsk / .do",
+   "hint": "Drive  ·  Disk II  ·  unit 0"
+  }
+ },
+ {
+  "core_id": "fes.c64",
+  "label": "Commodore 64",
+  "system": "c64",
+  "family_id": "fes.c64",
+  "standing": "experimental",
+  "release_scope": "v1",
+  "media_profile": {
+   "firmware_file": "one 36 KiB image: BASIC, KERNAL and character ROMs, then the 1541 drive ROM"
+  },
+  "presentation": {
+   "family_label": "Commodore 64",
+   "order": 50,
+   "mark": "C64",
+   "model": "C64 PAL",
+   "media": "Disk .d64",
+   "hint": "Drive  ·  1541  ·  unit 0",
+   "drive": "Drive 8",
+   "facts": [
+    {
+     "label": "Memory",
+     "value": "64K"
+    },
+    {
+     "label": "Sound",
+     "value": "SID 6581"
+    },
+    {
+     "label": "Joysticks",
+     "value": "Pad 1 is port 2, pad 2 is port 1"
+    },
+    {
+     "label": "Drives",
+     "value": "One 1541 disk drive. No tape or cartridge yet"
+    }
+   ]
+  }
+ },
+ {
+  "core_id": "fes.c64-ntsc",
+  "label": "Commodore 64 (NTSC)",
+  "system": "c64",
+  "family_id": "fes.c64",
+  "standing": "experimental",
+  "release_scope": "held-back",
+  "media_profile": {
+   "firmware_file": "one 36 KiB image: BASIC, KERNAL and character ROMs, then the 1541 drive ROM"
+  },
+  "presentation": {
+   "family_label": "Commodore 64",
+   "order": 70,
+   "mark": "C64",
+   "model": "C64 NTSC",
+   "media": "Disk .d64",
+   "hint": "Drive  ·  1541  ·  unit 0",
+   "drive": "Drive 8",
+   "facts": [
+    {
+     "label": "Memory",
+     "value": "64K"
+    },
+    {
+     "label": "Sound",
+     "value": "SID 6581"
+    },
+    {
+     "label": "Joysticks",
+     "value": "Pad 1 is port 2, pad 2 is port 1"
+    },
+    {
+     "label": "Drives",
+     "value": "One 1541 disk drive. No tape or cartridge yet"
+    }
+   ]
+  }
+ },
+ {
+  "core_id": "fes.c64-early-ntsc",
+  "label": "Commodore 64 (early NTSC)",
+  "system": "c64",
+  "family_id": "fes.c64",
+  "standing": "experimental",
+  "release_scope": "held-back",
+  "media_profile": {
+   "firmware_file": "one 36 KiB image: BASIC, KERNAL and character ROMs, then the 1541 drive ROM"
+  },
+  "presentation": {
+   "family_label": "Commodore 64",
+   "order": 60,
+   "mark": "C64",
+   "model": "C64 early NTSC",
+   "media": "Disk .d64",
+   "hint": "Drive  ·  1541  ·  unit 0",
+   "drive": "Drive 8",
+   "facts": [
+    {
+     "label": "Memory",
+     "value": "64K"
+    },
+    {
+     "label": "Sound",
+     "value": "SID 6581"
+    },
+    {
+     "label": "Joysticks",
+     "value": "Pad 1 is port 2, pad 2 is port 1"
+    },
+    {
+     "label": "Drives",
+     "value": "One 1541 disk drive. No tape or cartridge yet"
+    }
+   ]
+  }
+ },
+ {
+  "core_id": "fes.c64-pal-n",
+  "label": "Drean Commodore 64 (PAL-N)",
+  "system": "c64",
+  "family_id": "fes.c64",
+  "standing": "experimental",
+  "release_scope": "held-back",
+  "media_profile": {
+   "firmware_file": "one 36 KiB image: BASIC, KERNAL and character ROMs, then the 1541 drive ROM"
+  },
+  "presentation": {
+   "family_label": "Commodore 64",
+   "order": 80,
+   "mark": "C64",
+   "model": "C64 PAL-N",
+   "media": "Disk .d64",
+   "hint": "Drive  ·  1541  ·  unit 0",
+   "drive": "Drive 8",
+   "facts": [
+    {
+     "label": "Memory",
+     "value": "64K"
+    },
+    {
+     "label": "Sound",
+     "value": "SID 6581"
+    },
+    {
+     "label": "Joysticks",
+     "value": "Pad 1 is port 2, pad 2 is port 1"
+    },
+    {
+     "label": "Drives",
+     "value": "One 1541 disk drive. No tape or cartridge yet"
+    }
+   ]
+  }
+ },
+ {
+  "core_id": "fes.c64c",
+  "label": "Commodore 64C (PAL)",
+  "system": "c64",
+  "family_id": "fes.c64",
+  "standing": "experimental",
+  "release_scope": "held-back",
+  "media_profile": {
+   "firmware_file": "one 36 KiB image: BASIC, KERNAL and character ROMs, then the 1541 drive ROM"
+  },
+  "presentation": {
+   "family_label": "Commodore 64",
+   "order": 90,
+   "mark": "C64",
+   "model": "C64C PAL",
+   "media": "Disk .d64",
+   "hint": "Drive  ·  1541  ·  unit 0",
+   "drive": "Drive 8",
+   "facts": [
+    {
+     "label": "Memory",
+     "value": "64K"
+    },
+    {
+     "label": "Sound",
+     "value": "SID 8580"
+    },
+    {
+     "label": "Joysticks",
+     "value": "Pad 1 is port 2, pad 2 is port 1"
+    },
+    {
+     "label": "Drives",
+     "value": "One 1541 disk drive. No tape or cartridge yet"
+    }
+   ]
+  }
+ },
+ {
+  "core_id": "fes.c64c-ntsc",
+  "label": "Commodore 64C (NTSC)",
+  "system": "c64",
+  "family_id": "fes.c64",
+  "standing": "experimental",
+  "release_scope": "held-back",
+  "media_profile": {
+   "firmware_file": "one 36 KiB image: BASIC, KERNAL and character ROMs, then the 1541 drive ROM"
+  },
+  "presentation": {
+   "family_label": "Commodore 64",
+   "order": 100,
+   "mark": "C64",
+   "model": "C64C NTSC",
+   "media": "Disk .d64",
+   "hint": "Drive  ·  1541  ·  unit 0",
+   "drive": "Drive 8",
+   "facts": [
+    {
+     "label": "Memory",
+     "value": "64K"
+    },
+    {
+     "label": "Sound",
+     "value": "SID 8580"
+    },
+    {
+     "label": "Joysticks",
+     "value": "Pad 1 is port 2, pad 2 is port 1"
+    },
+    {
+     "label": "Drives",
+     "value": "One 1541 disk drive. No tape or cartridge yet"
+    }
+   ]
+  }
+ },
+ {
+  "core_id": "fes.spectrum",
+  "label": "ZX Spectrum 48K",
+  "system": "spectrum",
+  "family_id": "spectrum",
+  "standing": "experimental",
+  "release_scope": "v1",
+  "media_profile": {
+   "firmware_file": "a 16 KiB 48K ROM"
+  },
+  "presentation": {
+   "family_label": "ZX Spectrum",
+   "order": 110,
+   "mark": "48K",
+   "model": "48K",
+   "media": "Tape or snapshot",
+   "hint": "Tape .tzx / .tap / .pzx / .csw; snapshot .z80 / .sna",
+   "facts": [
+    {
+     "label": "Memory",
+     "value": "48K"
+    },
+    {
+     "label": "Sound",
+     "value": "Beeper"
+    },
+    {
+     "label": "Joysticks",
+     "value": "Pad 1 is Kempston, pad 2 is Sinclair"
+    },
+    {
+     "label": "Saves",
+     "value": "Tape saving is not available yet"
+    }
+   ]
+  }
+ },
+ {
+  "core_id": "fes.spectrum128",
+  "label": "ZX Spectrum 128K",
+  "system": "spectrum",
+  "family_id": "spectrum",
+  "standing": "experimental",
+  "release_scope": "v1",
+  "media_profile": {
+   "firmware_file": "a 32 KiB 128K or +2 ROM (ROM 0, then ROM 1)"
+  },
+  "presentation": {
+   "family_label": "ZX Spectrum",
+   "order": 120,
+   "mark": "128K",
+   "model": "128K/+2",
+   "media": "Tape or snapshot",
+   "hint": "Tape .tzx / .tap / .pzx / .csw; snapshot .z80 / .sna",
+   "facts": [
+    {
+     "label": "Memory",
+     "value": "128K"
+    },
+    {
+     "label": "Saves",
+     "value": "Tape saving is not available yet"
+    }
+   ]
+  }
+ },
+ {
+  "core_id": "fes.spectrum-plus3",
+  "label": "ZX Spectrum +3",
+  "system": "spectrum",
+  "family_id": "spectrum",
+  "standing": "experimental",
+  "release_scope": "v1",
+  "media_profile": {
+   "firmware_file": "a 64 KiB +2A or +3 ROM (ROMs 0 to 3)"
+  },
+  "presentation": {
+   "family_label": "ZX Spectrum",
+   "order": 130,
+   "mark": "+3",
+   "model": "+2A/+3",
+   "media": "Tape, snapshot or disk",
+   "disk": "Disk .dsk",
+   "cassette": "Tape or snapshot",
+   "hint": "Disk .dsk; snapshot .z80 / .sna",
+   "drive": "Drive A",
+   "facts": [
+    {
+     "label": "Memory",
+     "value": "128K"
+    },
+    {
+     "label": "Sound",
+     "value": "Beeper and AY"
+    },
+    {
+     "label": "Joysticks",
+     "value": "Pad 1 is Kempston, pad 2 is Sinclair"
+    },
+    {
+     "label": "Drives",
+     "value": "Cassette and one 3-inch drive. No drive B"
+    },
+    {
+     "label": "Saves",
+     "value": "Tape saving is not available yet"
+    }
+   ]
+  }
+ },
+ {
+  "core_id": "fes.pentagon",
+  "label": "Pentagon 128",
+  "system": "spectrum",
+  "family_id": "spectrum",
+  "standing": "experimental",
+  "release_scope": "v1",
+  "media_profile": {
+   "firmware_file": "a 48 KiB image: the 128K ROMs, then TR-DOS"
+  },
+  "presentation": {
+   "family_label": "ZX Spectrum",
+   "order": 140,
+   "mark": "128",
+   "model": "Pentagon",
+   "media": "Tape, snapshot or disk",
+   "disk": "Disk .trd",
+   "cassette": "Tape or snapshot",
+   "hint": "Disk .trd; tape .tzx / .tap / .pzx / .csw",
+   "drive": "Drive A",
+   "facts": [
+    {
+     "label": "Memory",
+     "value": "128K"
+    },
+    {
+     "label": "Saves",
+     "value": "Tape saving is not available yet"
+    }
+   ]
+  }
+ },
+ {
+  "core_id": "fes.ramtest",
+  "label": "RAM Tester",
+  "system": "ramtest",
+  "family_id": "fes.ramtest",
+  "standing": "supported",
+  "release_scope": "held-back",
+  "presentation": {
+   "family_label": "RAM Tester",
+   "order": 230,
+   "mark": "RAM",
+   "media": "No media required",
+   "hint": "Memory testing utility."
+  }
+ },
+ {
+  "core_id": "fes.riscv",
+  "label": "RISC-V",
+  "system": "riscv",
+  "family_id": "fes.riscv",
+  "standing": "experimental",
+  "release_scope": "held-back",
+  "presentation": {
+   "family_label": "RISC-V",
+   "order": 240,
+   "mark": "RISC-V",
+   "media": "No media required",
+   "hint": "Start the installed demonstration."
+  }
+ },
+ {
+  "core_id": "fes.atari-st",
+  "label": "Atari ST",
+  "system": "atari-st",
+  "family_id": "fes.atari-st",
+  "standing": "experimental",
+  "release_scope": "v1",
+  "media_profile": {
+   "firmware_file": "a 192 KiB TOS image"
+  },
+  "presentation": {
+   "family_label": "Atari ST",
+   "order": 160,
+   "mark": "ST",
+   "model": "520ST",
+   "media": "Disk .st",
+   "hint": "Drive A  ·  raw .st disk",
+   "drive": "Drive A",
+   "shelf": true,
+   "facts": [
+    {
+     "label": "Memory",
+     "value": "512K"
+    },
+    {
+     "label": "Joysticks",
+     "value": "Pad 1 is joystick 1, pad 2 is joystick 0"
+    },
+    {
+     "label": "Drives",
+     "value": "Drive A. No drive B or hard disk"
+    },
+    {
+     "label": "Saves",
+     "value": "A disk keeps its changes when you stop or swap it"
+    }
+   ]
+  }
+ },
+ {
+  "core_id": "fes.pcxt-dos",
+  "label": "PC/XT",
+  "system": "pcxt",
+  "family_id": "fes.pcxt-dos",
+  "standing": "experimental",
+  "release_scope": "v2",
+  "presentation": {
+   "family_label": "PC/XT",
+   "order": 170,
+   "mark": "XT",
+   "model": "PC/XT",
+   "media": "Disk .img",
+   "hint": "Drive A  ·  360 KiB floppy image",
+   "drive": "Drive A",
+   "shelf": true,
+   "facts": [
+    {
+     "label": "Firmware",
+     "value": "Built in: GLaBIOS"
+    },
+    {
+     "label": "Memory",
+     "value": "640K"
+    },
+    {
+     "label": "Picture",
+     "value": "CGA"
+    },
+    {
+     "label": "Sound",
+     "value": "PC speaker"
+    },
+    {
+     "label": "Drives",
+     "value": "Drive A, 360K. No hard disk"
+    },
+    {
+     "label": "Saves",
+     "value": "A disk keeps its changes when you stop"
+    }
+   ]
+  }
+ },
+ {
+  "core_id": "fes.pc386",
+  "label": "PC 386",
+  "system": "pc386",
+  "family_id": "fes.pc386",
+  "standing": "experimental",
+  "release_scope": "v2",
+  "presentation": {
+   "family_label": "PC 386",
+   "order": 180,
+   "mark": "386",
+   "model": "386",
+   "media": "Hard disk .img",
+   "hint": "Choose a machine setup and hard disk image"
+  }
+ },
+ {
+  "core_id": "fes.sms",
+  "label": "Sega Master System",
+  "system": "sms",
+  "family_id": "fes.sms",
+  "standing": "experimental",
+  "release_scope": "held-back",
+  "presentation": {
+   "family_label": "Sega Master System",
+   "order": 200,
+   "mark": "SMS",
+   "media": "Linked cartridge",
+   "hint": "Select the cartridge ROM in system setup."
+  }
+ },
+ {
+  "core_id": "fes.sg1000",
+  "label": "Sega SG-1000",
+  "system": "sg1000",
+  "family_id": "fes.sg1000",
+  "standing": "experimental",
+  "release_scope": "held-back",
+  "presentation": {
+   "family_label": "Sega SG-1000",
+   "order": 210,
+   "mark": "SG-1000",
+   "media": "Linked cartridge",
+   "hint": "Select the cartridge ROM in system setup."
+  }
+ }
+]
