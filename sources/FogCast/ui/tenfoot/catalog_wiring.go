@@ -22,7 +22,6 @@ import (
 	"github.com/DeanoC/FogCast/corepackage"
 	"github.com/DeanoC/FogCast/hostclient"
 	"github.com/DeanoC/FogCast/internal/catalogmanager"
-	"github.com/DeanoC/FogCast/internal/coreinfo"
 	"github.com/DeanoC/FogCast/internal/systems"
 	"github.com/DeanoC/FogCast/protocol"
 	"github.com/DeanoC/FogCast/ui/rooms"
@@ -88,10 +87,6 @@ func (a *App) configureCatalogService(opts Options) {
 	if cacheDir != "" {
 		a.SetThumbCache(corecatalog.NewThumbnailCache(cacheDir, 0))
 	}
-	var coreInfo *coreinfo.Store
-	if prefs != "" {
-		coreInfo = coreinfo.New(filepath.Join(filepath.Dir(prefs), "core-info"))
-	}
 	sources, err := loadCatalogSources(sourcesPath, opts.UpdateChannel)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "tenfoot: catalog sources %s: %v\n", sourcesPath, err)
@@ -109,7 +104,7 @@ func (a *App) configureCatalogService(opts Options) {
 			CacheDir:       cacheDir,
 		},
 		Cores:     hostCoreInstaller{client: hc},
-		CoreInfo:  coreInfo,
+		CoreInfo:  a.coreInfo,
 		RoomsDir:  opts.RoomsDir,
 		ThemesDir: opts.ThemesDir,
 		Sources:   sources,
@@ -293,6 +288,29 @@ func (a *App) configureCatalogService(opts Options) {
 	}
 
 	a.SetCatalogService(adapter)
+	backfillCtx, stopBackfill := context.WithTimeout(context.Background(), coreInfoBackfillTimeout)
+	if a.coreInfo != nil {
+		// Record entries for cores installed before entries were kept, so
+		// release scope is right without first opening the catalog room.
+		// A kit host's inventory is set up after this, and either listing
+		// can fail while the target starts, so retry until it answers.
+		kitHost := opts.KitHost
+		go func() {
+			defer stopBackfill()
+			for {
+				installed, platform, err := a.installedCoresForCoreInfo(backfillCtx, adapter, kitHost)
+				if err == nil {
+					adapter.RecordInstalledCores(backfillCtx, installed, platform)
+					return
+				}
+				select {
+				case <-backfillCtx.Done():
+					return
+				case <-time.After(coreInfoBackfillRetry):
+				}
+			}
+		}()
+	}
 	sourcesSvc := &catalogSourcesAdapter{
 		mgr:         mgr,
 		sourcesPath: sourcesPath,
@@ -304,7 +322,10 @@ func (a *App) configureCatalogService(opts Options) {
 	}
 	a.SetCatalogSourcesService(sourcesSvc)
 	a.mu.Lock()
-	a.catalogClose = mgr.Close
+	a.catalogClose = func() error {
+		stopBackfill()
+		return mgr.Close()
+	}
 	a.catalogSetChannel = sourcesSvc.SetChannel
 	a.mu.Unlock()
 }
@@ -797,4 +818,44 @@ func saveCatalogSources(path string, states []catalogmanager.SourceState) error 
 	}
 	cleanup = false
 	return nil
+}
+
+const (
+	coreInfoBackfillTimeout = 5 * time.Minute
+	coreInfoBackfillRetry   = 5 * time.Second
+)
+
+// installedCoresForCoreInfo lists installed cores (core id to package id)
+// and the target platform. A kit host reads its own inventory and leaves the
+// platform empty, so entries are matched by package id; a paired launcher
+// asks the target for both.
+func (a *App) installedCoresForCoreInfo(ctx context.Context, adapter *catalogmanager.RoomsAdapter, kitHost bool) (map[string]string, string, error) {
+	a.mu.Lock()
+	local := a.localCores
+	a.mu.Unlock()
+	if !kitHost {
+		installed, err := adapter.InstalledCores(ctx)
+		if err != nil {
+			return nil, "", err
+		}
+		caps, err := adapter.Capabilities(ctx)
+		if err != nil {
+			return nil, "", err
+		}
+		return installed, caps.Platform, nil
+	}
+	if local == nil {
+		return nil, "", errors.New("kit inventory unavailable")
+	}
+	cores, err := local.List(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	out := make(map[string]string, len(cores))
+	for _, c := range cores {
+		if c.CoreID != "" && c.PackageID != "" {
+			out[c.CoreID] = c.PackageID
+		}
+	}
+	return out, "", nil
 }

@@ -35,7 +35,7 @@ func TestFilterOverlaySelectionRefreshAndClearKeepsBrowseState(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -147,7 +147,7 @@ func TestEmptyFacetsStillAllowClearAndAny(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {

@@ -236,7 +236,7 @@ func TestWorkshopStartMachineSucceedsThroughPairedHostAPI(t *testing.T) {
 		t.Fatalf("installed ZX81 setup over host API = %+v, %v", setup, err)
 	}
 
-	app := NewApp(client, 1280, 720, 20)
+	app := newTestApp(client, 1280, 720, 20)
 	app.SetPrefsPath(t.TempDir() + "/tenfoot.json")
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), "")
 	app.Start(t.Context())

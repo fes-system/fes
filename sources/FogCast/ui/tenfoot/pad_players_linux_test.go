@@ -46,7 +46,7 @@ func pipeKind(fd int) InputKind {
 }
 
 func runningLocalCoreApp(feed localPadSender) *App {
-	a := NewApp(nil, 1280, 720, 10)
+	a := newTestApp(nil, 1280, 720, 10)
 	a.mu.Lock()
 	a.session.State = "active"
 	a.localCores = &fakeLocalCores{}
@@ -65,7 +65,7 @@ func TestAutoInputGivesPadsPortsInConnectionOrder(t *testing.T) {
 	}
 	defer inputs.close()
 	inputs.kindOf = pipeKind
-	app := NewApp(nil, 1280, 720, 10)
+	app := newTestApp(nil, 1280, 720, 10)
 	for i := 0; i < 3; i++ {
 		if err := inputs.openPath(app, pipePad(t, dir, fmt.Sprintf("event%d", i))); err != nil {
 			t.Fatal(err)
@@ -330,7 +330,7 @@ func TestFixturePadDoesNotReplaySuppressedOrChordDirections(t *testing.T) {
 func TestFixturePadMenuDirectionIsNotRepressed(t *testing.T) {
 	dir := t.TempDir()
 	inputs := fixturePadInputs(t, dir)
-	app := NewApp(nil, 1280, 720, 10)
+	app := newTestApp(nil, 1280, 720, 10)
 	if err := inputs.openPath(app, pipePad(t, dir, "fixture0")); err != nil {
 		t.Fatal(err)
 	}
@@ -357,7 +357,7 @@ func TestFixturePadMenuDirectionIsNotRepressed(t *testing.T) {
 func TestFixturePadArrivingLaterKeepsConnectionOrder(t *testing.T) {
 	dir := t.TempDir()
 	inputs := fixturePadInputs(t, dir)
-	app := NewApp(nil, 1280, 720, 10)
+	app := newTestApp(nil, 1280, 720, 10)
 	for _, name := range []string{"event0", "fixture0", "fixture1"} {
 		if err := inputs.openPath(app, pipePad(t, dir, name)); err != nil {
 			t.Fatal(err)

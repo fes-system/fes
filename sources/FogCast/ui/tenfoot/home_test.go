@@ -38,7 +38,7 @@ func TestHomeSelectorsHideInternalRoomsAndKeepInstalledRooms(t *testing.T) {
 	const external = "community.favorite"
 	const reservedExternal = "example.custom"
 	const missingExternal = "community.missing"
-	app := NewApp(nil, 1280, 720, 10)
+	app := newTestApp(nil, 1280, 720, 10)
 	app.roomsIndex = rooms.NewIndex([]rooms.Pack{
 		testRoomPack(t, installedCoresHomeID, testRoomScript),
 		testRoomPack(t, "example.computers", testRoomScript),
@@ -283,7 +283,7 @@ func TestHomeLoadsPinnedRoomsFromPrefs(t *testing.T) {
 		testRoomPack(t, "arcade", testRoomScript),
 		testRoomPack(t, "mushroom", "function draw() gfx.rect(0,0,10,10,'#fff') end"),
 	})
-	app := NewApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
 	app.SetPrefsPath(path)
 	app.SetRooms(index, "")
 	app.SetHomeRooms(true)

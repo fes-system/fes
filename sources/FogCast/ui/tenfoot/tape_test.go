@@ -137,7 +137,7 @@ func TestAppActiveZX81OpensTapePickerAndArms(t *testing.T) {
 	}
 	h := newTapeHost(t)
 	h.computerTape = true
-	app := NewApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
@@ -214,7 +214,7 @@ func TestAppTapePickerSurfacesBusyReject(t *testing.T) {
 	h.busy = true
 	h.computerTape = true
 	h.mediaName = "first.p"
-	app := NewApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
@@ -246,7 +246,7 @@ func TestAppTapePickerSurfacesBusyReject(t *testing.T) {
 
 func TestAppTapePickerEjectClearsMailbox(t *testing.T) {
 	h := newTapeHost(t)
-	app := NewApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
@@ -269,7 +269,7 @@ func TestAppTapePickerEjectClearsMailbox(t *testing.T) {
 func TestAppTapePickerEjectRetriesBusyAndKeepsSession(t *testing.T) {
 	h := newTapeHost(t)
 	h.clearBusyLeft = 2
-	app := NewApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
@@ -292,7 +292,7 @@ func TestAppTapePickerEjectUnavailableKeepsSession(t *testing.T) {
 	h.clearUnavailable = true
 	h.computerTape = true
 	h.mediaName = "old.p"
-	app := NewApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
@@ -318,7 +318,7 @@ func TestAppTapePickerEjectBusyRejectionKeepsMediaName(t *testing.T) {
 	h.clearBusyLeft = 3
 	h.computerTape = true
 	h.mediaName = "old.p"
-	app := NewApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
@@ -341,7 +341,7 @@ func TestAppTapePickerEjectRetryAfterUncertainAttemptClearsName(t *testing.T) {
 	h.computerTape = true
 	h.mediaName = "old.p"
 	h.clearErrorSequence = []bool{false, true, true}
-	app := NewApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
@@ -367,7 +367,7 @@ func TestDismissedTapeArmDoesNotReviveSession(t *testing.T) {
 	h := newTapeHost(t)
 	h.armStarted = make(chan struct{}, 1)
 	h.armRelease = make(chan struct{})
-	app := NewApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)

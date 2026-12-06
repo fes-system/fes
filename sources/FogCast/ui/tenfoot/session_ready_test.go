@@ -24,7 +24,7 @@ func TestPausedSessionReadinessRequiresFreshAppliedHostAndRenderProgress(t *test
 		}
 		return kitHostResponse(r, 200, `{"id":"play","state":"active","game_id":"pong","target_id":"kit","core_package":{"package_id":"`+strings.Repeat("a", 64)+`","generation":7}}`), nil
 	})}
-	app := NewApp(NewClient("http://host.invalid", client), 1280, 720, 50)
+	app := newTestApp(NewClient("http://host.invalid", client), 1280, 720, 50)
 	app.kitHost = true
 	defer app.Stop()
 	exists := func(want bool) {

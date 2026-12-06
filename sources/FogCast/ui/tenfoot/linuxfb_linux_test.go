@@ -151,7 +151,7 @@ func TestTenfootSuperFamicomPadNormalizationAndVirtualFilter(t *testing.T) {
 	}
 }
 func TestFramebufferKeyboardUsesTextInsteadOfShortcuts(t *testing.T) {
-	a := NewApp(nil, 1280, 720, 10)
+	a := newTestApp(nil, 1280, 720, 10)
 	a.HandleCommand(CmdSearch, time.Now())
 	in := nativeInput{}
 	for _, code := range []uint16{16, 30, 2} {
@@ -179,7 +179,7 @@ func TestFramebufferKeyboardUsesTextInsteadOfShortcuts(t *testing.T) {
 	}
 }
 func TestFramebufferControllerBackAndSettings(t *testing.T) {
-	a := NewApp(nil, 1280, 720, 10)
+	a := newTestApp(nil, 1280, 720, 10)
 	in := nativeInput{}
 	inputs := &nativeInputs{devices: []*nativeInput{&in}}
 	in.button(a, ButtonEast, 1, time.Now())
@@ -202,7 +202,7 @@ func TestFramebufferControllerBackAndSettings(t *testing.T) {
 }
 
 func TestFramebufferLoopDropsTraceWhenItReturns(t *testing.T) {
-	app := NewApp(nil, 320, 240, 4)
+	app := newTestApp(nil, 320, 240, 4)
 	dev, err := gfx.NewSoftware(320, 240)
 	if err != nil {
 		t.Fatal(err)
@@ -271,7 +271,7 @@ func TestFramebufferLoopDropsTraceWhenItReturns(t *testing.T) {
 }
 
 func TestLateDisplayTickDoesNotCountSchedulerDelayAsPoll(t *testing.T) {
-	app := NewApp(nil, 320, 240, 4)
+	app := newTestApp(nil, 320, 240, 4)
 	dev, err := gfx.NewSoftware(320, 240)
 	if err != nil {
 		t.Fatal(err)
@@ -322,7 +322,7 @@ func TestFramebufferFullAppLoop(t *testing.T) {
 	server := framebufferFixture(t)
 	// The catalog fixture is Pong, which is held back from v1.
 	opts := Options{APIBase: server.URL, Width: 640, Height: 480, Smoke: true, AllCores: true, PrefsPath: t.TempDir() + "/prefs.json"}.normalized()
-	app, err := configuredApp(opts)
+	app, err := configuredTestApp(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -428,7 +428,7 @@ func TestFramebufferLocalDisplay(t *testing.T) {
 }
 
 func TestFramebufferControllerHoldUsesSharedGate(t *testing.T) {
-	a := NewApp(nil, 1280, 720, 10)
+	a := newTestApp(nil, 1280, 720, 10)
 	in := &nativeInput{}
 	inputs := &nativeInputs{devices: []*nativeInput{in}}
 	now := time.Now()
@@ -465,7 +465,7 @@ func TestFramebufferPollPreservesPartialRecordsAndQuickTaps(t *testing.T) {
 	}
 	in := &nativeInput{fd: fd}
 	inputs := &nativeInputs{devices: []*nativeInput{in}}
-	a := NewApp(nil, 1280, 720, 10)
+	a := newTestApp(nil, 1280, 720, 10)
 	event := nativeTestEvent(1, 24, 1) // o opens Settings.
 	writer.Write(event[:7])
 	if _, err := inputs.poll(a, time.Now()); err != nil {
@@ -505,7 +505,7 @@ func TestFramebufferPollPreservesQuickAxisTap(t *testing.T) {
 	mapper := controller.NewMapper(superFamicomPad(map[uint16]controller.Range{0: {Min: -1, Max: 1}}))
 	in := &nativeInput{fd: fd, mapper: mapper}
 	inputs := &nativeInputs{devices: []*nativeInput{in}}
-	a := NewApp(nil, 1280, 720, 10)
+	a := newTestApp(nil, 1280, 720, 10)
 	a.mu.Lock()
 	a.games = []hostclient.Game{{ID: "a", Title: "A"}, {ID: "b", Title: "B"}}
 	a.grid.Count, a.grid.Columns = 2, 2
@@ -539,7 +539,7 @@ func TestFramebufferDpadRoutesToLocalCoreAndMenu(t *testing.T) {
 		{"axis", func(in *nativeInput, a *App, n time.Time) { in.axis(a, remoteinput.AxisLeftY, 32767, n) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			a := NewApp(nil, 1280, 720, 10)
+			a := newTestApp(nil, 1280, 720, 10)
 			feed := &localPadRecorder{}
 			a.mu.Lock()
 			a.games = []hostclient.Game{{ID: "a", Title: "A"}, {ID: "b", Title: "B"}}
@@ -618,7 +618,7 @@ func TestAutoInputRejectsVirtualGamepadIdentity(t *testing.T) {
 	}
 }
 func TestFramebufferControllerLongHold(t *testing.T) {
-	a := NewApp(nil, 1280, 720, 10)
+	a := newTestApp(nil, 1280, 720, 10)
 	in := &nativeInput{}
 	inputs := &nativeInputs{devices: []*nativeInput{in}}
 	now := time.Now()
@@ -681,7 +681,7 @@ func TestAutoInputDisconnectCancelsHeldAction(t *testing.T) {
 	writer.Close()
 	in := &nativeInput{fd: fd, kind: InputGamepad}
 	inputs := &nativeInputs{devices: []*nativeInput{in}, automatic: true}
-	app := NewApp(nil, 1280, 720, 10)
+	app := newTestApp(nil, 1280, 720, 10)
 	now := time.Now()
 	in.button(app, ButtonNorth, 1, now)
 	inputs.applyButtons(app, now)
@@ -697,7 +697,7 @@ func TestAutoInputDisconnectCancelsHeldAction(t *testing.T) {
 }
 
 func TestNativeInputSeedPrefersGamepad(t *testing.T) {
-	a := NewApp(nil, 1280, 720, 10)
+	a := newTestApp(nil, 1280, 720, 10)
 	inputs := &nativeInputs{devices: []*nativeInput{{fd: 10, kind: InputKeyboard}, {fd: 11, kind: InputGamepad}}}
 	inputs.seed(a)
 	if got := a.Affinity(); got.Kind != InputGamepad || got.ID != 11 {
@@ -713,7 +713,7 @@ func TestNativeInputLocalDiscovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer inputs.close()
-	a := NewApp(nil, 1280, 720, 10)
+	a := newTestApp(nil, 1280, 720, 10)
 	inputs.seed(a)
 	t.Logf("classified %d supported nodes; startup owner %s; no events read", len(inputs.devices), a.Affinity().Kind)
 }
@@ -738,7 +738,7 @@ func TestExplicitInputDisconnectStaysStrict(t *testing.T) {
 	fd := int(reader.Fd())
 	unix.SetNonblock(fd, true)
 	inputs := &nativeInputs{devices: []*nativeInput{{fd: fd}}}
-	if _, err := inputs.poll(NewApp(nil, 1280, 720, 10), time.Now()); err == nil {
+	if _, err := inputs.poll(newTestApp(nil, 1280, 720, 10), time.Now()); err == nil {
 		t.Fatal("explicit input disconnect did not fail")
 	}
 }
@@ -766,7 +766,7 @@ func TestAutoDroppedEventsKeepOtherDeviceHeld(t *testing.T) {
 	lost := &nativeInput{fd: fd, kind: InputGamepad}
 	other := &nativeInput{fd: otherFD, kind: InputGamepad}
 	inputs := &nativeInputs{devices: []*nativeInput{lost, other}, automatic: true}
-	a := NewApp(nil, 1280, 720, 10)
+	a := newTestApp(nil, 1280, 720, 10)
 	inputs.seed(a)
 	now := time.Now()
 	other.button(a, ButtonDPadRight, 1, now)
@@ -799,7 +799,7 @@ func TestAutoInputNoNodesStaysLive(t *testing.T) {
 	if inputs == nil || !inputs.automatic || len(inputs.devices) != 0 {
 		t.Fatalf("inputs automatic=%v devices=%d", inputs != nil && inputs.automatic, len(inputs.devices))
 	}
-	app := NewApp(nil, 1280, 720, 10)
+	app := newTestApp(nil, 1280, 720, 10)
 	if quit, err := inputs.poll(app, inputs.lastScan); err != nil || quit {
 		t.Fatalf("poll = %v %v", quit, err)
 	}
@@ -815,7 +815,7 @@ func TestAutoInputHotplugRescanIsBounded(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer inputs.close()
-	app := NewApp(nil, 1280, 720, 10)
+	app := newTestApp(nil, 1280, 720, 10)
 
 	reader, writer, err := os.Pipe()
 	if err != nil {
@@ -1056,7 +1056,7 @@ func TestEvdevF12OpensZX81SelectorWithoutPFiles(t *testing.T) {
 }
 
 func TestIdleF12LeavesTheMenuAlone(t *testing.T) {
-	app := NewApp(nil, 1280, 720, 10)
+	app := newTestApp(nil, 1280, 720, 10)
 	_, poll := pollNative(t, nativeTestEvent(1, nativeKeyF12, 1), nativeTestEvent(1, nativeKeyF12, 0))
 	poll(app)
 	snap := app.Snapshot()
@@ -1066,7 +1066,7 @@ func TestIdleF12LeavesTheMenuAlone(t *testing.T) {
 }
 
 func TestGuideAndF12LeaveTheMenuAloneWithNoCore(t *testing.T) {
-	a := NewApp(nil, 1280, 720, 10)
+	a := newTestApp(nil, 1280, 720, 10)
 	_, poll := pollNative(t, nativeTestEvent(1, 316, 1), nativeTestEvent(1, 316, 0))
 	poll(a)
 	if !a.Snapshot().Settings.Open {
@@ -1091,7 +1091,7 @@ func TestMappedGuideFollowsTheDB(t *testing.T) {
 		return mapper
 	}
 	t.Run("BTN_MODE is not Guide on this pad", func(t *testing.T) {
-		a := NewApp(nil, 1280, 720, 10)
+		a := newTestApp(nil, 1280, 720, 10)
 		inputs, poll := pollNative(t, nativeTestEvent(1, 316, 1), nativeTestEvent(1, 316, 0))
 		inputs.devices[0].mapper = genericDualSense(t)
 		poll(a)
@@ -1100,7 +1100,7 @@ func TestMappedGuideFollowsTheDB(t *testing.T) {
 		}
 	})
 	t.Run("mapped Guide opens Settings", func(t *testing.T) {
-		a := NewApp(nil, 1280, 720, 10)
+		a := newTestApp(nil, 1280, 720, 10)
 		inputs, poll := pollNative(t, nativeTestEvent(1, 300, 1), nativeTestEvent(1, 300, 0))
 		inputs.devices[0].mapper = genericDualSense(t)
 		poll(a)
@@ -1118,7 +1118,7 @@ func TestEscapeAfterRoomReturnKeepsLegacySession(t *testing.T) {
 	for _, tc := range []struct{ inputReady, hid bool }{{true, false}, {false, false}, {false, true}} {
 		t.Run(fmt.Sprintf("input-ready-%t-hid-%t", tc.inputReady, tc.hid), func(t *testing.T) {
 			var rec stopRecorder
-			app := NewApp(NewClient(rec.server(t).URL, nil), 1280, 720, 20)
+			app := newTestApp(NewClient(rec.server(t).URL, nil), 1280, 720, 20)
 			t.Cleanup(app.Stop)
 			app.SetRooms(rooms.NewIndex([]rooms.Pack{testRoomPack(t, "esc-test", "function load() end\nfunction draw() end")}), "")
 			app.mu.Lock()

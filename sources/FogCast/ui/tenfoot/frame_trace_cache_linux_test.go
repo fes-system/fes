@@ -19,7 +19,7 @@ func TestFrameTraceObservesProductionFrameCache(t *testing.T) {
 	defer display.Close()
 	display.SetChangeDriven(true)
 	cache := gfx.NewFrameCache(display)
-	app := NewApp(nil, 1280, 720, 20)
+	app := newTestApp(nil, 1280, 720, 20)
 	trace, stop := startFrameTrace(context.Background(), app, display, cache, "test")
 	paint := func(color gfx.Color) {
 		cache.BeginFrame()

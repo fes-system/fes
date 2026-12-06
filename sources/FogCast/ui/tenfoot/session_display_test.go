@@ -70,7 +70,7 @@ func (f *transitionPadFeed) CloseBound(localfeed.Binding) {}
 
 func kitDisplayApp(t *testing.T, server *httptest.Server) (*App, *transitionPadFeed) {
 	t.Helper()
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex([]rooms.Pack{testRoomPack(t, hardwareRoomID, liveHardwareTestScript)}), "")
 	feed := &transitionPadFeed{}
@@ -1087,7 +1087,7 @@ func TestKitTapePickerArmsSavedZX81ProgramWithoutReimport(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.mu.Lock()
 	app.session = prior

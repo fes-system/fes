@@ -42,7 +42,7 @@ func TestRuntimeSessionRejectsOutOfOrderSuccessAndFailure(t *testing.T) {
 	for _, oldError := range []bool{false, true} {
 		t.Run(map[bool]string{false: "old-success", true: "old-error"}[oldError], func(t *testing.T) {
 			transport := &runtimeSessionTransport{firstStarted: make(chan struct{}), releaseFirst: make(chan struct{}), firstError: oldError}
-			app := NewApp(NewClient("http://unused.invalid", &http.Client{Transport: transport}), 1280, 720, 20)
+			app := newTestApp(NewClient("http://unused.invalid", &http.Client{Transport: transport}), 1280, 720, 20)
 			defer app.Stop()
 			pkg := strings.Repeat("c", 64)
 			app.mu.Lock()
@@ -72,7 +72,7 @@ func TestRuntimeSessionRejectsOutOfOrderSuccessAndFailure(t *testing.T) {
 }
 
 func TestRuntimeSessionMissingIdentityQuarantinesV2Only(t *testing.T) {
-	app := NewApp(nil, 1280, 720, 20)
+	app := newTestApp(nil, 1280, 720, 20)
 	defer app.Stop()
 	app.mu.Lock()
 	app.delegatedV2Active = true
@@ -86,7 +86,7 @@ func TestRuntimeSessionMissingIdentityQuarantinesV2Only(t *testing.T) {
 
 func TestRuntimeSessionChangedOrMissingAgentQuarantinesGuestAndShowsStatus(t *testing.T) {
 	for _, next := range []string{"", strings.Repeat("f", 32)} {
-		a := NewApp(nil, 1280, 720, 20)
+		a := newTestApp(nil, 1280, 720, 20)
 		id := &protocol.RuntimeInputIdentity{Kind: protocol.RuntimeInputDevelopment, RuntimeInstance: strings.Repeat("a", 32), Generation: 1}
 		a.mu.Lock()
 		a.kitHost = true
@@ -186,7 +186,7 @@ func TestSamePlayHIDSessionTreatsMissingRuntimeIdentityAsUnobserved(t *testing.T
 func TestRuntimeSessionIdentityGapKeepsPlayUntilIdentityChanges(t *testing.T) {
 	first, next := strings.Repeat("a", 32), strings.Repeat("b", 32)
 	transport := &runtimeSessionSequence{bodies: []string{runtimeSessionBody(first), runtimeSessionBody(""), runtimeSessionBody(first), runtimeSessionBody(""), runtimeSessionBody(next)}}
-	app := NewApp(NewClient("http://unused.invalid", &http.Client{Transport: transport}), 1280, 720, 20)
+	app := newTestApp(NewClient("http://unused.invalid", &http.Client{Transport: transport}), 1280, 720, 20)
 	defer app.Stop()
 	app.mu.Lock()
 	app.delegatedV2Active = true
@@ -240,7 +240,7 @@ func TestRuntimeSessionIdentityGapKeepsPlayUntilIdentityChanges(t *testing.T) {
 
 // An identity is dropped only together with the play it identified.
 func TestRuntimeSessionUncarriedIdentityEndsPlay(t *testing.T) {
-	app := NewApp(nil, 1280, 720, 20)
+	app := newTestApp(nil, 1280, 720, 20)
 	defer app.Stop()
 	app.mu.Lock()
 	defer app.mu.Unlock()
@@ -259,7 +259,7 @@ func TestRuntimeSessionUncarriedIdentityEndsPlay(t *testing.T) {
 // A gap longer than the observation window fails input closed, as a failed
 // session read does, without ending the play.
 func TestRuntimeSessionKeptIdentityExpiresForInputOnly(t *testing.T) {
-	app := NewApp(nil, 1280, 720, 20)
+	app := newTestApp(nil, 1280, 720, 20)
 	defer app.Stop()
 	pkg := strings.Repeat("c", 64)
 	app.mu.Lock()
@@ -301,7 +301,7 @@ func (r *runtimeHealthTransport) RoundTrip(req *http.Request) (*http.Response, e
 
 func TestRuntimeHealthRejectsOutOfOrderBootObservation(t *testing.T) {
 	transport := &runtimeHealthTransport{firstStarted: make(chan struct{}), releaseFirst: make(chan struct{})}
-	app := NewApp(NewClient("http://unused.invalid", &http.Client{Transport: transport}), 1280, 720, 20)
+	app := newTestApp(NewClient("http://unused.invalid", &http.Client{Transport: transport}), 1280, 720, 20)
 	defer app.Stop()
 	app.mu.Lock()
 	app.delegatedV2Active = true

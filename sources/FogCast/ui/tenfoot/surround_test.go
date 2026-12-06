@@ -108,7 +108,7 @@ func TestUnchangedSurroundIsReusedByTheFrameCache(t *testing.T) {
 
 // A failed Stop keeps its parked retry page instead of the cabinet.
 func TestSurroundGivesWayToStopAndItsRetry(t *testing.T) {
-	app := NewApp(nil, 1280, 720, 20)
+	app := newTestApp(nil, 1280, 720, 20)
 	t.Cleanup(app.Stop)
 	display, err := gfx.NewMenuDisplayWithPresenter(&countingSessionMenu{})
 	if err != nil {
@@ -134,7 +134,7 @@ func TestSurroundGivesWayToStopAndItsRetry(t *testing.T) {
 
 func TestSurroundSettingTogglesAndPersists(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "tenfoot.json")
-	app := NewApp(nil, 1280, 720, 20)
+	app := newTestApp(nil, 1280, 720, 20)
 	t.Cleanup(app.Stop)
 	app.SetPrefsPath(path)
 	app.SetSurround(true)
@@ -221,7 +221,7 @@ func TestKitRoomOverTheMachineIsAnOverlay(t *testing.T) {
 // Only a running session's kit plane with confirmed launcher focus is an
 // overlay; host windows, a shown or closed plane and an uncertain one are not.
 func TestRoomOverlayNeedsTheFocusedKitPlaneOfARunningMachine(t *testing.T) {
-	app := NewApp(nil, 1280, 720, 20)
+	app := newTestApp(nil, 1280, 720, 20)
 	t.Cleanup(app.Stop)
 	display, err := gfx.NewMenuDisplayWithPresenter(&countingSessionMenu{})
 	if err != nil {

@@ -109,7 +109,7 @@ func TestHardwareRoomNativeRender(t *testing.T) {
 				if scene == "no-artwork" {
 					selectedPack.FS = hardwareMissingArtwork{pack.FS}
 				}
-				app := NewApp(nil, size.w, size.h, 20)
+				app := newTestApp(nil, size.w, size.h, 20)
 				app.session = *data.Session
 				app.roomDuringPlay = scene == "running" || scene == "overlay"
 				if scene == "overlay" {
@@ -247,7 +247,7 @@ func TestHardwareRoomReturnRefreshesProductionLua(t *testing.T) {
 		Machines: []hostclient.HardwareMachine{{GameID: current.GameID, Title: "ZX81", PackageID: current.CorePackage.PackageID, Ready: true, Socket: hostclient.HardwareSocket{ID: "rear", Supported: true}}},
 		Session:  &current,
 	}}
-	app := NewApp(nil, 1280, 720, 20)
+	app := newTestApp(nil, 1280, 720, 20)
 	app.roomsIndex = index
 	inst, err := rooms.New(pack, rooms.Options{Width: 1280, Height: 668, Services: services, Index: index, Budget: hardwareRenderTestBudget()})
 	if err != nil {

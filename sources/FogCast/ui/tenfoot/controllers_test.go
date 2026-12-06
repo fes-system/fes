@@ -20,7 +20,7 @@ const testPadGUID = "030000005e0400008e02000014010000"
 // Controllers open on it.
 func controllersApp(t *testing.T) *App {
 	t.Helper()
-	app := NewApp(nil, 1280, 720, 100)
+	app := newTestApp(nil, 1280, 720, 100)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	return openControllersApp(t, app)
 }
@@ -76,7 +76,7 @@ func savedProfileForGUID(t *testing.T, app *App, guid string) (inputmap.Profile,
 }
 
 func TestControllersListedOnlyWithAPad(t *testing.T) {
-	app := NewApp(nil, 1280, 720, 100)
+	app := newTestApp(nil, 1280, 720, 100)
 	app.HandleCommand(CmdSettings, time.Now())
 	for _, row := range app.Snapshot().Settings.Rows {
 		if row.Label == "Controllers" {
@@ -144,7 +144,7 @@ func TestControllersFailedPreferenceWriteDoesNotApplyProfile(t *testing.T) {
 		t.Fatal(err)
 	}
 	store := &testPreferenceStore{data: data, writeErr: errors.New("flush failed")}
-	app := NewApp(nil, 1280, 720, 100)
+	app := newTestApp(nil, 1280, 720, 100)
 	if err := app.SetPreferenceStore(store); err != nil {
 		t.Fatal(err)
 	}
@@ -599,7 +599,7 @@ func TestControllersLearnStick(t *testing.T) {
 }
 
 func TestControllersTestedBadgeAndSettingsSummary(t *testing.T) {
-	app := NewApp(nil, 1280, 720, 100)
+	app := newTestApp(nil, 1280, 720, 100)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.SetPadInfo(7, PadInfo{
 		Name: "USB gamepad", GUID: "0300cb231f08000001e4000010010000",
@@ -649,7 +649,7 @@ func TestControllersTestedBadgeAndSettingsSummary(t *testing.T) {
 }
 
 func TestControllersHidesLearnWhenPadSetsNoLearn(t *testing.T) {
-	app := NewApp(nil, 1280, 720, 100)
+	app := newTestApp(nil, 1280, 720, 100)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.SetPadInfo(7, PadInfo{
 		Name: "Xbox 360 Controller", GUID: testPadGUID,
@@ -706,7 +706,7 @@ func TestControllersHidesLearnWhenPadSetsNoLearn(t *testing.T) {
 }
 
 func TestControllersSettingsChordDefaultToggleAndPrompts(t *testing.T) {
-	app := NewApp(nil, 1280, 720, 100)
+	app := newTestApp(nil, 1280, 720, 100)
 	prefsPath := filepath.Join(t.TempDir(), "tenfoot.json")
 	app.SetPrefsPath(prefsPath)
 	const snesGUID = "0300cb231f08000001e4000010010000"

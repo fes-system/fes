@@ -211,7 +211,7 @@ func TestTraceViewFollowsDrawnFrame(t *testing.T) {
 }
 
 func TestTickClearsLuaTimingWhenRoomDoesNotStep(t *testing.T) {
-	app := NewApp(nil, 320, 240, 4)
+	app := newTestApp(nil, 320, 240, 4)
 	app.mu.Lock()
 	app.frameLua = rooms.StepTiming{Async: time.Millisecond, Update: 2 * time.Millisecond, Draw: 5 * time.Millisecond, Total: 8 * time.Millisecond}
 	app.attractActive = true

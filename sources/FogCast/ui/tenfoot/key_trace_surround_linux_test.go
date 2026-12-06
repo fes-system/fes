@@ -224,7 +224,7 @@ func TestDiagnosticSurroundIsSessionBoundAndExpires(t *testing.T) {
 	s := computerTapeDisplaySession()
 	s.ID, s.GameID, s.Target, s.TargetID, s.FlightID = "session", "game", "kit", "target", "flight"
 	s.Input = &hostclient.SessionInput{Ready: true}
-	a := NewApp(NewClient("http://localhost", nil), 1280, 720, 20)
+	a := newTestApp(NewClient("http://localhost", nil), 1280, 720, 20)
 	a.kitHost, a.surround, a.menuDisplay, a.session = true, true, &gfx.MenuDisplay{}, s
 	a.sessionDisplay = protocol.SessionDisplayShown
 	a.frameTrace = newFrameTrace()
@@ -270,7 +270,7 @@ func TestDiagnosticSurroundRejectsStaleAndWrongSessionRequests(t *testing.T) {
 	s := computerTapeDisplaySession()
 	s.ID, s.GameID, s.Target, s.TargetID, s.FlightID = "session", "game", "kit", "target", "flight"
 	s.Input = &hostclient.SessionInput{Ready: true}
-	a := NewApp(NewClient("http://localhost", nil), 1280, 720, 20)
+	a := newTestApp(NewClient("http://localhost", nil), 1280, 720, 20)
 	a.kitHost, a.surround, a.menuDisplay, a.session = true, true, &gfx.MenuDisplay{}, s
 	a.sessionDisplay = protocol.SessionDisplayShown
 	a.frameTrace = newFrameTrace()

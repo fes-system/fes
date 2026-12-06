@@ -16,7 +16,7 @@ import (
 func workerApp(t *testing.T) (*App, nativeGuestBinding, localhid.DeviceID) {
 	t.Helper()
 	s, b, id := nativeGuestTestSource(t)
-	a := NewApp(nil, 1280, 720, 20)
+	a := newTestApp(nil, 1280, 720, 20)
 	t.Cleanup(a.Stop)
 	a.mu.Lock()
 	a.delegatedV2Active = true
@@ -45,7 +45,7 @@ func TestNativeKeyboardAwaitRetirementDoesNotTreatTimeoutAsNeutral(t *testing.T)
 }
 
 func TestNativeKeyboardAwaitRetirementWaitsForPadDrain(t *testing.T) {
-	a := NewApp(nil, 1280, 720, 20)
+	a := newTestApp(nil, 1280, 720, 20)
 	defer a.Stop()
 	a.mu.Lock()
 	a.nativePadRetiring = true

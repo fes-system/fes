@@ -25,7 +25,7 @@ func TestPairedSDLKeyboardNavigationRemainsAvailable(t *testing.T) {
 }
 
 func TestSDLKitRemovalCannotQueueOldKeyboardDuringDisplayTransition(t *testing.T) {
-	app := NewApp(NewClient("http://127.0.0.1:1", nil), 1280, 720, 20)
+	app := newTestApp(NewClient("http://127.0.0.1:1", nil), 1280, 720, 20)
 	defer app.Stop()
 	feed := &fakePadFeed{}
 	app.SetKitLocal(&fakeLocalCores{}, feed)

@@ -191,7 +191,7 @@ func selectStorageKind(t *testing.T, a *App, kind string) {
 	a.HandleCommand(CmdSelect, time.Now())
 }
 func TestPairedKitSettingsRemembersUSBFolderWithoutHostSettings(t *testing.T) {
-	app := NewApp(&Client{Client: hostclient.NewClient("http://127.0.0.1:1", nil), paired: true}, 1280, 720, 20)
+	app := newTestApp(&Client{Client: hostclient.NewClient("http://127.0.0.1:1", nil), paired: true}, 1280, 720, 20)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	manager := pickerDriveManager(t)
 	app.driveManager = manager
@@ -257,7 +257,7 @@ func TestRemoteDriveBIOSPickerImportsExactBytes(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)

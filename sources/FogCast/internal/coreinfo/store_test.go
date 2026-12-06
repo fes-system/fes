@@ -62,3 +62,31 @@ func TestGetToleratesNewerFieldsAndRejectsMismatch(t *testing.T) {
 		t.Fatal("Get accepted an entry for another core")
 	}
 }
+
+func TestReleasedFollowsRecordedScope(t *testing.T) {
+	s := New(t.TempDir())
+	for id, scope := range map[string]corecatalog.ReleaseScope{
+		"fes.zx81": corecatalog.ReleaseV1, "fes.pc386": corecatalog.ReleaseV2,
+		"fes.sms": corecatalog.ReleaseHeldBack, "fes.pong": "",
+	} {
+		if err := s.Put(Entry{Core: corecatalog.CoreV2{CoreID: id, ReleaseScope: scope}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for id, want := range map[string]bool{"fes.zx81": true, "fes.pc386": true, "fes.sms": false, "fes.pong": false, "fes.c64": false} {
+		if got := s.Released(id); got != want {
+			t.Errorf("Released(%s) = %v, want %v", id, got, want)
+		}
+	}
+	var none *Store
+	if none.Released("fes.zx81") {
+		t.Error("nil store released a core")
+	}
+	// A later install changes the answer without a restart.
+	if err := s.Put(Entry{Core: corecatalog.CoreV2{CoreID: "fes.sms", ReleaseScope: corecatalog.ReleaseV1}}); err != nil {
+		t.Fatal(err)
+	}
+	if !s.Released("fes.sms") {
+		t.Error("Released did not see the newer entry")
+	}
+}

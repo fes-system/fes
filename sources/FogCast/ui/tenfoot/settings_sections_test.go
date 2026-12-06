@@ -31,7 +31,7 @@ func pairedKitSettingsApp(t *testing.T) *App {
 	t.Helper()
 	server := httptest.NewServer(http.NotFoundHandler())
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
 	app.client.paired = true
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.SetSafeAreaPct(DefaultSafeAreaPct)
@@ -225,7 +225,7 @@ func TestSettingsFirmwareListsEachFamilyAndOpensItsCard(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(bundled)
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
 	app.client.paired = true
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	now := time.Now()
@@ -282,7 +282,7 @@ func TestSettingsSectionsNativeRender(t *testing.T) {
 			// Pair the fixture before Start publishes the client to pollSession.
 			// Settings asks this paired host for no library settings.
 			client.paired = true
-			app := NewApp(client, size.w, size.h, 50)
+			app := newTestApp(client, size.w, size.h, 50)
 			app.SetPrefsPath(filepath.Join(dir, "tenfoot.json"))
 			app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
 			app.SetHomeRooms(true)
@@ -373,7 +373,7 @@ func TestSettingsCloseDropsAFirmwareCardStillLoading(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	t.Cleanup(func() { close(release) })
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 4)
 	app.client.paired = true
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	now := time.Now()

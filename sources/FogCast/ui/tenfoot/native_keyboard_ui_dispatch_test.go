@@ -101,7 +101,7 @@ func (f uiOnlyTransport) RoundTrip(r *http.Request) (*http.Response, error) { re
 
 func TestNativeUIOnlyStopQuarantinesWithoutLegacyKeyboardWrite(t *testing.T) {
 	client := &http.Client{Transport: uiOnlyTransport(func(*http.Request) (*http.Response, error) { return nil, errors.New("offline test") })}
-	a := NewApp(NewClient("http://example.invalid", client), 1280, 720, 20)
+	a := newTestApp(NewClient("http://example.invalid", client), 1280, 720, 20)
 	defer a.Stop()
 	id := rawDeviceID(1)
 	a.mu.Lock()
@@ -136,7 +136,7 @@ func TestNativeUIOnlyStopQuarantinesWithoutLegacyKeyboardWrite(t *testing.T) {
 }
 
 func TestNativeUIOnlyRejectsQuarantinedAndStaleActions(t *testing.T) {
-	a := NewApp(nil, 1280, 720, 20)
+	a := newTestApp(nil, 1280, 720, 20)
 	defer a.Stop()
 	id := rawDeviceID(1)
 	a.mu.Lock()
@@ -192,7 +192,7 @@ func TestNativeUIOnlyRejectsQuarantinedAndStaleActions(t *testing.T) {
 func TestNativeUIPhysicalReleaseRetiresRepeatWithoutDispatch(t *testing.T) {
 	for _, delayedToken := range []bool{false, true} {
 		t.Run(map[bool]string{false: "consumed", true: "stale-token"}[delayedToken], func(t *testing.T) {
-			a := NewApp(nil, 1280, 720, 20)
+			a := newTestApp(nil, 1280, 720, 20)
 			defer a.Stop()
 			id := rawDeviceID(1)
 			now := time.Unix(100, 0)
@@ -235,7 +235,7 @@ func TestNativeUIPhysicalReleaseRetiresRepeatWithoutDispatch(t *testing.T) {
 }
 
 func TestNativeUIOSKMovementUsesOnlySharedRepeater(t *testing.T) {
-	a := NewApp(nil, 1280, 720, 20)
+	a := newTestApp(nil, 1280, 720, 20)
 	defer a.Stop()
 	id := rawDeviceID(1)
 	now := time.Unix(100, 0)

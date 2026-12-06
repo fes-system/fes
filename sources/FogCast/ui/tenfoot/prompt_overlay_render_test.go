@@ -209,7 +209,7 @@ func TestOverlayFootersRenderTheConnectedPadsGlyphs(t *testing.T) {
 	for _, panel := range panels {
 		for _, family := range families {
 			t.Run(panel.name+"/"+family.name, func(t *testing.T) {
-				app := NewApp(nil, 1280, 720, 100)
+				app := newTestApp(nil, 1280, 720, 100)
 				snap := app.Snapshot()
 				snap.Grid.Safe = insetsFromPct(1280, 720, DefaultSafeAreaPct)
 				snap.Grid.Layout(1280, 720)
