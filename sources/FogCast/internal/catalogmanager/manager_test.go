@@ -331,6 +331,9 @@ func TestManagerEndToEndCoresRoomsThemesAndCancel(t *testing.T) {
 	if snap := waitForJob(t, mgr, jLocal.ID); snap.Phase != PhaseReady || snap.PackageID == "" {
 		t.Fatalf("local rbf job = %+v", snap)
 	}
+	if recorded, ok, err := coreInfo.Get(loadedIdx.Cores[1].CoreID); err != nil || !ok || recorded.PackageID != waitForJob(t, mgr, jLocal.ID).PackageID {
+		t.Fatalf("recorded local rbf catalog entry = %+v, %v, %v", recorded, ok, err)
+	}
 
 	sels, err := kitStore.Selections(context.Background())
 	if err != nil || len(sels) != 2 {
