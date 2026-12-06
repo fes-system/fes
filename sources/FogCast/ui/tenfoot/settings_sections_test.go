@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -391,5 +392,34 @@ func TestSettingsCloseDropsAFirmwareCardStillLoading(t *testing.T) {
 	defer app.mu.Unlock()
 	if app.firmwareCard.Loading || app.firmwareCard.Open {
 		t.Fatal("closing Settings kept the firmware card request")
+	}
+}
+
+// Settings lists the catalog families whose shown models name a user
+// firmware file, in catalog order; Show all cores adds held-back models, and
+// a kit with no catalog store lists none.
+func TestSettingsFirmwareFamiliesComeFromTheCatalog(t *testing.T) {
+	app := newTestApp(nil, 1280, 720, 4)
+	got := app.settingsFirmwareFamiliesLocked()
+	want := []settingsFirmwareFamily{
+		{"zx81", "Sinclair ZX81", []string{"fes.zx81", "fes.zx80", "fes.ts1000", "fes.ts1500"}},
+		{"spectrum", "ZX Spectrum", []string{"fes.spectrum", "fes.spectrum128", "fes.spectrum-plus3", "fes.pentagon"}},
+		{"fes.atari-st", "Atari ST", []string{"fes.atari-st"}},
+		{"fes.c64", "Commodore 64", []string{"fes.c64"}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("families = %+v, want %+v", got, want)
+	}
+	app.allCores = true
+	if all := app.settingsFirmwareFamiliesLocked(); len(all) != 4 || len(all[3].Cores) != 6 {
+		t.Fatalf("all cores = %+v", all)
+	}
+	app.coreInfo = nil
+	if none := app.settingsFirmwareFamiliesLocked(); len(none) != 0 {
+		t.Fatalf("no catalog store = %+v", none)
+	}
+	app.settingsFirmware = settingsFirmware{Known: true}
+	if got := app.settingsFirmwareSummaryLocked(); got != "No systems need firmware files" {
+		t.Fatalf("summary = %q", got)
 	}
 }

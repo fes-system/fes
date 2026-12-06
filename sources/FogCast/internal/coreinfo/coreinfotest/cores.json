@@ -128,7 +128,7 @@
   "release_scope": "held-back",
   "presentation": {
    "family_label": "Apple II",
-   "order": 150,
+   "order": 180,
    "mark": "APPLE II",
    "media": "Disk .dsk / .do",
    "hint": "Drive  ·  Disk II  ·  unit 0"
@@ -146,7 +146,7 @@
   },
   "presentation": {
    "family_label": "Commodore 64",
-   "order": 50,
+   "order": 100,
    "mark": "C64",
    "model": "C64 PAL",
    "media": "Disk .d64",
@@ -184,7 +184,7 @@
   },
   "presentation": {
    "family_label": "Commodore 64",
-   "order": 70,
+   "order": 120,
    "mark": "C64",
    "model": "C64 NTSC",
    "media": "Disk .d64",
@@ -222,7 +222,7 @@
   },
   "presentation": {
    "family_label": "Commodore 64",
-   "order": 60,
+   "order": 110,
    "mark": "C64",
    "model": "C64 early NTSC",
    "media": "Disk .d64",
@@ -260,7 +260,7 @@
   },
   "presentation": {
    "family_label": "Commodore 64",
-   "order": 80,
+   "order": 130,
    "mark": "C64",
    "model": "C64 PAL-N",
    "media": "Disk .d64",
@@ -298,7 +298,7 @@
   },
   "presentation": {
    "family_label": "Commodore 64",
-   "order": 90,
+   "order": 140,
    "mark": "C64",
    "model": "C64C PAL",
    "media": "Disk .d64",
@@ -336,7 +336,7 @@
   },
   "presentation": {
    "family_label": "Commodore 64",
-   "order": 100,
+   "order": 150,
    "mark": "C64",
    "model": "C64C NTSC",
    "media": "Disk .d64",
@@ -374,7 +374,7 @@
   },
   "presentation": {
    "family_label": "ZX Spectrum",
-   "order": 110,
+   "order": 50,
    "mark": "48K",
    "model": "48K",
    "media": "Tape or snapshot",
@@ -411,7 +411,7 @@
   },
   "presentation": {
    "family_label": "ZX Spectrum",
-   "order": 120,
+   "order": 60,
    "mark": "128K",
    "model": "128K/+2",
    "media": "Tape or snapshot",
@@ -440,7 +440,7 @@
   },
   "presentation": {
    "family_label": "ZX Spectrum",
-   "order": 130,
+   "order": 70,
    "mark": "+3",
    "model": "+2A/+3",
    "media": "Tape, snapshot or disk",
@@ -484,7 +484,7 @@
   },
   "presentation": {
    "family_label": "ZX Spectrum",
-   "order": 140,
+   "order": 80,
    "mark": "128",
    "model": "Pentagon",
    "media": "Tape, snapshot or disk",
@@ -546,7 +546,7 @@
   },
   "presentation": {
    "family_label": "Atari ST",
-   "order": 160,
+   "order": 90,
    "mark": "ST",
    "model": "520ST",
    "media": "Disk .st",
@@ -582,7 +582,7 @@
   "release_scope": "v2",
   "presentation": {
    "family_label": "PC/XT",
-   "order": 170,
+   "order": 160,
    "mark": "XT",
    "model": "PC/XT",
    "media": "Disk .img",
@@ -626,7 +626,7 @@
   "release_scope": "v2",
   "presentation": {
    "family_label": "PC 386",
-   "order": 180,
+   "order": 170,
    "mark": "386",
    "model": "386",
    "media": "Hard disk .img",

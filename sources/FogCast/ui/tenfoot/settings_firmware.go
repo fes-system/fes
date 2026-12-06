@@ -10,17 +10,41 @@ import (
 	"github.com/DeanoC/FogCast/ui/rooms"
 )
 
-// settingsFirmwareFamilies are the v1 families in Home's order, with the
-// family IDs and labels the workbenches give the firmware card
-// (stdlib/systems.lua).
-var settingsFirmwareFamilies = []struct {
+// settingsFirmwareFamily is one Settings firmware row: a catalog family
+// with the shown models whose entry names a user-supplied firmware file.
+type settingsFirmwareFamily struct {
 	ID, Label string
 	Cores     []string
-}{
-	{"zx81", "Sinclair ZX81", []string{"fes.zx81", "fes.zx80", "fes.ts1000", "fes.ts1500"}},
-	{"spectrum", "ZX Spectrum", []string{"fes.spectrum", "fes.spectrum128", "fes.spectrum-plus3", "fes.pentagon"}},
-	{"fes.atari-st", "Atari ST", []string{"fes.atari-st"}},
-	{"fes.c64", "Commodore 64", []string{"fes.c64"}},
+}
+
+// settingsFirmwareFamiliesLocked lists the families, in catalog order, with
+// the family IDs and labels the workbenches give the firmware card
+// (stdlib/systems.lua builds both from the same presentations). A core is
+// listed when the current view shows it and its saved entry says which
+// firmware file a user supplies; a kit with no catalog store lists none.
+func (a *App) settingsFirmwareFamiliesLocked() []settingsFirmwareFamily {
+	var families []settingsFirmwareFamily
+	index := map[string]int{}
+	for _, core := range a.coreInfo.Presented() {
+		if core.MediaProfile.FirmwareFile == "" || (!a.allCores && !a.coreReleased(core.CoreID)) {
+			continue
+		}
+		id := core.FamilyID
+		if id == "" {
+			id = core.CoreID
+		}
+		i, ok := index[id]
+		if !ok {
+			label := core.Presentation.FamilyLabel
+			if label == "" {
+				label = core.Label
+			}
+			i, index[id] = len(families), len(families)
+			families = append(families, settingsFirmwareFamily{ID: id, Label: label})
+		}
+		families[i].Cores = append(families[i].Cores, core.CoreID)
+	}
+	return families
 }
 
 // settingsFirmware is the host's bundled firmware list, fetched as Settings
@@ -56,8 +80,9 @@ func (a *App) fetchSettingsFirmwareLocked() {
 }
 
 func (a *App) settingsFirmwareRowsLocked() []SettingsRow {
-	rows := make([]SettingsRow, 0, len(settingsFirmwareFamilies))
-	for i, family := range settingsFirmwareFamilies {
+	families := a.settingsFirmwareFamiliesLocked()
+	rows := make([]SettingsRow, 0, len(families))
+	for i, family := range families {
 		rows = append(rows, SettingsRow{ID: fmt.Sprintf("firmware-%d", i), Label: family.Label, Value: a.settingsFirmwareValueLocked(family.Cores)})
 	}
 	return rows
@@ -103,9 +128,13 @@ func (a *App) settingsFirmwareSummaryLocked() string {
 	if !a.settingsFirmware.Known || a.settingsFirmware.Err {
 		return a.settingsFirmwareValueLocked(nil)
 	}
+	families := a.settingsFirmwareFamiliesLocked()
+	if len(families) == 0 {
+		return "No systems need firmware files"
+	}
 	var needs []string
 	partial := 0
-	for _, family := range settingsFirmwareFamilies {
+	for _, family := range families {
 		switch value := a.settingsFirmwareValueLocked(family.Cores); {
 		case value == "Needs your files":
 			needs = append(needs, family.Label)
@@ -126,9 +155,10 @@ func (a *App) settingsFirmwareSummaryLocked() string {
 // Settings, as the workbench's Firmware button does. Closing it returns to
 // Settings.
 func (a *App) openSettingsFirmwareCardLocked(index int) {
-	if index < 0 || index >= len(settingsFirmwareFamilies) {
+	families := a.settingsFirmwareFamiliesLocked()
+	if index < 0 || index >= len(families) {
 		return
 	}
-	family := settingsFirmwareFamilies[index]
+	family := families[index]
 	a.openFirmwareCardLocked(rooms.Action{CoreID: family.Cores[0], FamilyID: family.ID, FamilyLabel: family.Label, CoreIDs: family.Cores})
 }
