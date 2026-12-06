@@ -48,7 +48,10 @@ once DE25 packages are published.
 
 `family_id` groups variants of one machine; kits list the installed members
 of the `zx81` family in the ZX81 setup picker with `description` as each
-one's detail line (video standard, BASIC size, RAM). `label` is the name kits show for an installed core (Home, the core library,
+one's detail line (video standard, BASIC size, RAM). `media_profile.firmware_file` says, in words, which firmware file a user
+supplies when FES cannot ship it; the firmware card shows it. Kit software
+before this field rejects an index that sets it (strict decode), so publish it
+only once kits run a build that reads it. `label` is the name kits show for an installed core (Home, the core library,
 setup), so it is the plain machine name, without "FES" or variant packaging
 detail. `config/core-library.toml` is the older v1 local catalog; keep
 standing in step with it until that catalog is retired.

@@ -5270,8 +5270,10 @@ the detail line, and a package's standing in that room is its entry's
 `standing`. With no entries (TamaGo, or nothing installed from a catalog) the
 picker lists the family by core id (`zx81family.CoreIDs`). `internal/zx81family`
 otherwise keeps only the behaviour checks (rear expansion socket, ROM BASIC
-SAVE) until they move to a declared interface. Proposed
-(fes-system/fes#1): firmware copy follows, in place of the Tenfoot tables.
+SAVE) until they move to a declared interface. The firmware card's "needs a
+... ROM" copy is the entry's `media_profile.firmware_file`
+(`coreinfo.Store.FirmwareFile`); bundled ROM ids and sizes and the setup button
+names stay in Tenfoot until they move to declared interfaces.
 
 `internal/catalogpublish` and `cmd/fes-catalog-publish` (`keygen`, `publish`,
 `verify`) provide standalone host tooling (with exclusive no-replace `keygen`

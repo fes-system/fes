@@ -45,6 +45,7 @@ archive = "fcore/de10_nano/fes.zx81.fcore"
   extensions = [".p", ".o"]
   requires_media = false
   supports_saves = false
+  firmware_file = "an 8 KiB ZX81 BASIC ROM"
 
 [[cores]]
 core_id = "fes.zx80"
@@ -62,6 +63,7 @@ archive = "fcore/de10_nano/fes.zx80.fcore"
   extensions = [".p", ".o"]
   requires_media = false
   supports_saves = false
+  firmware_file = "a 4 KiB ZX80 BASIC ROM"
 
 [[cores]]
 core_id = "fes.ts1000"
@@ -79,6 +81,7 @@ archive = "fcore/de10_nano/fes.ts1000.fcore"
   extensions = [".p", ".o"]
   requires_media = false
   supports_saves = false
+  firmware_file = "an 8 KiB ZX81 or TS1000 ROM"
 
 [[cores]]
 core_id = "fes.ts1500"
@@ -96,6 +99,7 @@ archive = "fcore/de10_nano/fes.ts1500.fcore"
   extensions = [".p", ".o"]
   requires_media = false
   supports_saves = false
+  firmware_file = "an 8 KiB TS1500 ROM"
 
 [[cores]]
 core_id = "fes.coleco"
@@ -141,6 +145,7 @@ archive = "fcore/de10_nano/fes.c64.fcore"
   extensions = [".d64"]
   requires_media = false
   supports_saves = false
+  firmware_file = "one 36 KiB image: BASIC, KERNAL and character ROMs, then the 1541 drive ROM"
 
 [[cores]]
 core_id = "fes.c64-ntsc"
@@ -156,6 +161,7 @@ archive = "fcore/de10_nano/fes.c64-ntsc.fcore"
   extensions = [".d64"]
   requires_media = false
   supports_saves = false
+  firmware_file = "one 36 KiB image: BASIC, KERNAL and character ROMs, then the 1541 drive ROM"
 
 [[cores]]
 core_id = "fes.c64-early-ntsc"
@@ -171,6 +177,7 @@ archive = "fcore/de10_nano/fes.c64-early-ntsc.fcore"
   extensions = [".d64"]
   requires_media = false
   supports_saves = false
+  firmware_file = "one 36 KiB image: BASIC, KERNAL and character ROMs, then the 1541 drive ROM"
 
 [[cores]]
 core_id = "fes.c64-pal-n"
@@ -186,6 +193,7 @@ archive = "fcore/de10_nano/fes.c64-pal-n.fcore"
   extensions = [".d64"]
   requires_media = false
   supports_saves = false
+  firmware_file = "one 36 KiB image: BASIC, KERNAL and character ROMs, then the 1541 drive ROM"
 
 [[cores]]
 core_id = "fes.c64c"
@@ -201,6 +209,7 @@ archive = "fcore/de10_nano/fes.c64c.fcore"
   extensions = [".d64"]
   requires_media = false
   supports_saves = false
+  firmware_file = "one 36 KiB image: BASIC, KERNAL and character ROMs, then the 1541 drive ROM"
 
 [[cores]]
 core_id = "fes.c64c-ntsc"
@@ -216,6 +225,7 @@ archive = "fcore/de10_nano/fes.c64c-ntsc.fcore"
   extensions = [".d64"]
   requires_media = false
   supports_saves = false
+  firmware_file = "one 36 KiB image: BASIC, KERNAL and character ROMs, then the 1541 drive ROM"
 
 [[cores]]
 core_id = "fes.spectrum"
@@ -231,6 +241,7 @@ archive = "fcore/de10_nano/fes.spectrum.fcore"
   extensions = [".tzx", ".tap", ".pzx", ".csw", ".z80", ".sna", ".szx", ".dsk", ".trd", ".scl"]
   requires_media = false
   supports_saves = false
+  firmware_file = "a 16 KiB 48K ROM"
 
 [[cores]]
 core_id = "fes.spectrum128"
@@ -246,6 +257,7 @@ archive = "fcore/de10_nano/fes.spectrum128.fcore"
   extensions = [".tzx", ".tap", ".pzx", ".csw", ".z80", ".sna", ".szx", ".dsk", ".trd", ".scl"]
   requires_media = false
   supports_saves = false
+  firmware_file = "a 32 KiB 128K or +2 ROM (ROM 0, then ROM 1)"
 
 [[cores]]
 core_id = "fes.spectrum-plus3"
@@ -261,6 +273,7 @@ archive = "fcore/de10_nano/fes.spectrum-plus3.fcore"
   extensions = [".tzx", ".tap", ".pzx", ".csw", ".z80", ".sna", ".szx", ".dsk", ".trd", ".scl"]
   requires_media = false
   supports_saves = false
+  firmware_file = "a 64 KiB +2A or +3 ROM (ROMs 0 to 3)"
 
 [[cores]]
 core_id = "fes.pentagon"
@@ -276,6 +289,7 @@ archive = "fcore/de10_nano/fes.pentagon.fcore"
   extensions = [".tzx", ".tap", ".pzx", ".csw", ".z80", ".sna", ".szx", ".dsk", ".trd", ".scl"]
   requires_media = false
   supports_saves = false
+  firmware_file = "a 48 KiB image: the 128K ROMs, then TR-DOS"
 
 [[cores]]
 core_id = "fes.ramtest"
@@ -321,6 +335,7 @@ archive = "fcore/de10_nano/fes.atari-st.fcore"
   extensions = [".st"]
   requires_media = false
   supports_saves = false
+  firmware_file = "a 192 KiB TOS image"
 
 [[cores]]
 core_id = "fes.pcxt-dos"

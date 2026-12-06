@@ -14,29 +14,6 @@ import (
 	"github.com/DeanoC/FogCast/ui/rooms"
 )
 
-const c64FirmwareFile = "one 36 KiB image: BASIC, KERNAL and character ROMs, then the 1541 drive ROM"
-
-// userFirmwareFiles says which file a user supplies when FES cannot ship a
-// model's firmware. A model with neither this nor bundled firmware gets no
-// card.
-var userFirmwareFiles = map[string]string{
-	"fes.zx81":           "an 8 KiB ZX81 BASIC ROM",
-	"fes.zx80":           "a 4 KiB ZX80 BASIC ROM",
-	"fes.ts1000":         "an 8 KiB ZX81 or TS1000 ROM",
-	"fes.ts1500":         "an 8 KiB TS1500 ROM",
-	"fes.spectrum":       "a 16 KiB 48K ROM",
-	"fes.spectrum128":    "a 32 KiB 128K or +2 ROM (ROM 0, then ROM 1)",
-	"fes.spectrum-plus3": "a 64 KiB +2A or +3 ROM (ROMs 0 to 3)",
-	"fes.pentagon":       "a 48 KiB image: the 128K ROMs, then TR-DOS",
-	"fes.c64":            c64FirmwareFile,
-	"fes.c64-pal-n":      c64FirmwareFile,
-	"fes.c64-ntsc":       c64FirmwareFile,
-	"fes.c64-early-ntsc": c64FirmwareFile,
-	"fes.c64c":           c64FirmwareFile,
-	"fes.c64c-ntsc":      c64FirmwareFile,
-	"fes.atari-st":       "a 192 KiB TOS image",
-}
-
 // firmwareCardContent is the card's copy for one family.
 type firmwareCardContent struct {
 	Kicker    string
@@ -71,6 +48,10 @@ type FirmwareCardSnapshot struct {
 type firmwareCardModel struct {
 	CoreID, Label, ROMID string
 	Size                 int64
+	// FirmwareFile is the file a user supplies when FES cannot ship the
+	// model's firmware, from the core's saved catalog entry. A model with
+	// neither this nor bundled firmware gets no card.
+	FirmwareFile string
 }
 
 // bundledFirmwareContracts mirrors the named ROM IDs and exact source sizes
@@ -86,8 +67,8 @@ var bundledFirmwareContracts = map[string]struct {
 	"fes.atari-st":       {ROMID: "atari-st-firmware", Size: 192 * 1024},
 }
 
-func firmwareCardModelForCore(coreID, label string) firmwareCardModel {
-	model := firmwareCardModel{CoreID: coreID, Label: label}
+func firmwareCardModelForCore(coreID, label, firmwareFile string) firmwareCardModel {
+	model := firmwareCardModel{CoreID: coreID, Label: label, FirmwareFile: firmwareFile}
 	if contract, ok := bundledFirmwareContracts[coreID]; ok {
 		model.ROMID, model.Size = contract.ROMID, contract.Size
 	}
@@ -105,7 +86,7 @@ func firmwareCardCopy(familyLabel, selectedCoreID string, models []firmwareCardM
 			builtInLabels = append(builtInLabels, m.Label)
 			continue
 		}
-		if file, ok := userFirmwareFiles[m.CoreID]; ok {
+		if file := strings.TrimSpace(m.FirmwareFile); file != "" {
 			needs = append(needs, m.Label+" needs "+file+".")
 		}
 	}
@@ -209,7 +190,7 @@ func (a *App) openFirmwareCardLocked(action rooms.Action) {
 	}
 	models := make([]firmwareCardModel, 0, len(coreIDs))
 	for _, id := range coreIDs {
-		models = append(models, firmwareCardModelForCore(id, a.coreInfo.Name(id, "")))
+		models = append(models, firmwareCardModelForCore(id, a.coreInfo.Name(id, ""), a.coreInfo.FirmwareFile(id)))
 	}
 	a.firmwareCard.Gen++
 	gen := a.firmwareCard.Gen

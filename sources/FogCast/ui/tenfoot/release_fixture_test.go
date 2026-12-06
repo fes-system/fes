@@ -47,6 +47,28 @@ var zx81Fixture = map[string][2]string{
 	"fes.ts1500": {"NTSC · 8 KiB BASIC · 16 KiB RAM", "experimental"},
 }
 
+const c64FirmwareFile = "one 36 KiB image: BASIC, KERNAL and character ROMs, then the 1541 drive ROM"
+
+// firmwareFixture is each core's catalog firmware_file: the file a user
+// supplies when FES cannot ship the firmware.
+var firmwareFixture = map[string]string{
+	"fes.zx81":           "an 8 KiB ZX81 BASIC ROM",
+	"fes.zx80":           "a 4 KiB ZX80 BASIC ROM",
+	"fes.ts1000":         "an 8 KiB ZX81 or TS1000 ROM",
+	"fes.ts1500":         "an 8 KiB TS1500 ROM",
+	"fes.spectrum":       "a 16 KiB 48K ROM",
+	"fes.spectrum128":    "a 32 KiB 128K or +2 ROM (ROM 0, then ROM 1)",
+	"fes.spectrum-plus3": "a 64 KiB +2A or +3 ROM (ROMs 0 to 3)",
+	"fes.pentagon":       "a 48 KiB image: the 128K ROMs, then TR-DOS",
+	"fes.c64":            c64FirmwareFile,
+	"fes.c64-pal-n":      c64FirmwareFile,
+	"fes.c64-ntsc":       c64FirmwareFile,
+	"fes.c64-early-ntsc": c64FirmwareFile,
+	"fes.c64c":           c64FirmwareFile,
+	"fes.c64c-ntsc":      c64FirmwareFile,
+	"fes.atari-st":       "a 192 KiB TOS image",
+}
+
 var releaseFixtureDir string
 
 func TestMain(m *testing.M) {
@@ -69,6 +91,7 @@ func recordReleaseFixture(store *coreinfo.Store) {
 			scope = corecatalog.ReleaseHeldBack
 		}
 		core := corecatalog.CoreV2{CoreID: id, Label: label, ReleaseScope: scope}
+		core.MediaProfile.FirmwareFile = firmwareFixture[id]
 		if zx81, ok := zx81Fixture[id]; ok {
 			core.FamilyID, core.Description, core.Standing = zx81FamilyID, zx81[0], corecatalog.CoreStanding(zx81[1])
 		}
