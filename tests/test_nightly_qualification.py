@@ -14,12 +14,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import nightly_qualification as nightly
 
 
-BUILD_KEY = nightly.build_key
+COMPATIBLE = {"abi": {"id": "fes.application", "major": 1, "minor": 0}, "interfaces": [],
+              "target": {"platform": "de10_nano", "programming_profile": "fes-gp-v1"}}
 
 
 def SOURCE_KEY(source, recipe):
-    # The batch tests replace build_key with a fixture; keep the real one here.
-    return nightly.acceptance_key(BUILD_KEY(source, recipe), recipe)
+    return nightly.acceptance_key("a fixed package build", recipe)
 
 
 class NightlyTest(unittest.TestCase):
@@ -45,8 +45,17 @@ class NightlyTest(unittest.TestCase):
                    if argv[0] == "git" else self.fail("unexpected external command"))
         self.patch(nightly.recipes, "load_recipes", side_effect=lambda board: {
             core: nightly.recipes.recipe_for(core) for core in self.keys} if board == "de10-nano" else {})
-        self.patch(nightly, "build_key", side_effect=lambda source, recipe: self.keys[recipe.core_id])
+        # Commits (by fixture SHA) that changed something each core owns.
+        self.changes = {}
+        self.patch(nightly.core_ownership, "owned_changes", side_effect=lambda recipe, built, head, root: [
+            "owned@" + change for change in self.changes.get(recipe.core_id, ()) if built < change <= head])
+        self.manifest = dict(COMPATIBLE)
+        self.patch(nightly, "package_manifest", side_effect=self.package_manifest)
         self.patch(nightly.core_dev, "prepare", side_effect=self.prepare)
+
+    def package_manifest(self, directory):
+        (directory / "core.fcore").stat()  # The real reader opens the archive.
+        return self.manifest
 
     def patch(self, obj, name, **kwargs):
         p = patch.object(obj, name, **kwargs)
@@ -154,7 +163,8 @@ class NightlyTest(unittest.TestCase):
     def test_batch_failure_retry_and_compatible_fallback(self):
         previous = self.seed()
         self.sha = "2" * 40
-        self.keys["fes.pong"] = "changed shared RTL"
+        self.keys["fes.pong"] = "changed pong RTL"
+        self.changes["fes.pong"] = [self.sha]
         self.assertEqual(self.run_batch(), 1)
         identity = next(i for i, r in self.requests() if r.get("main") == self.sha)
         self.answer(identity, outcome="FAIL")
@@ -178,6 +188,7 @@ class NightlyTest(unittest.TestCase):
         previous = self.seed()
         self.sha = "2" * 40
         self.keys = {"fes.menu": "new menu", "fes.pong": "new pong"}
+        self.changes = {"fes.menu": [self.sha], "fes.pong": [self.sha]}
         self.families["pong"] = "failure"
         self.assertEqual(self.run_batch(), 1)
         for identity, request in self.requests():
@@ -255,16 +266,68 @@ class NightlyTest(unittest.TestCase):
         self.assertEqual(nightly.digest((root / "menu-package/core.rbf").read_bytes()),
                          receipt["selection"]["payload_sha256"])
 
-    def test_record_digest_does_not_trigger_a_rebuild_on_unrelated_commit(self):
+    def test_build_identity_is_commit_and_recipe_but_not_acceptance(self):
         recipe = nightly.recipes.recipe_for("fes.menu")
-        record = {"repository": "fes", "source_path": "sources/misteross", "revision": "1"*40, "identities": {"design":"v1", "record": "a"*64}, "source_inputs": {"rtl": "v1"}}
-        with patch.object(nightly.bundle, "canonical_package_record", side_effect=lambda *a, **kw: nightly.encoded(record)):
-            original = SOURCE_KEY
-            first = original(self.store, recipe)
-            record.update(revision="2"*40, identities={"design":"v1", "record":"b"*64})
-            self.assertEqual(first, original(self.store, recipe))
-            record["identities"]["design"] = "v2"
-            self.assertNotEqual(first, original(self.store, recipe))
+        first = nightly.build_identity("1" * 40, recipe)
+        self.assertEqual(first, nightly.build_identity("1" * 40, replace(recipe, hil_kits=("A",))))
+        self.assertNotEqual(first, nightly.build_identity("2" * 40, recipe))
+        self.assertNotEqual(first, nightly.build_identity("1" * 40, replace(recipe, producer_arguments=("--x",))))
+
+    def test_shared_change_keeps_every_existing_package(self):
+        previous = self.seed()
+        builds = list(self.built)
+        self.sha = "2" * 40  # main moved, but nothing these cores own changed
+        self.families["pong"] = "failure"  # and a failing sim cannot hold back a kept package
+        self.assertEqual(self.run_batch(), 0)
+        self.assertEqual(self.built, builds)
+        cells = nightly.read(self.store / "state.json")["cells"]
+        self.assertTrue(all(cell["built"] == "1" * 40 and "pending" not in cell for cell in cells.values()))
+        self.assertEqual(nightly.read(self.store / "state.json")["releases"]["kit"]["current"], previous)
+
+    def test_owned_change_rebuilds_only_that_core(self):
+        self.seed()
+        self.sha = "2" * 40
+        self.changes["fes.pong"] = [self.sha]
+        self.keys["fes.pong"] = "new pong"
+        self.assertEqual(self.run_batch(), 1)
+        self.assertEqual(self.built[-1], ("2" * 40, "fes.pong"))
+        self.assertNotIn(("2" * 40, "fes.menu"), self.built)
+        # Still awaiting its kit verdict on the next night: no second rebuild.
+        self.sha = "3" * 40
+        self.assertEqual(self.run_batch(), 1)
+        self.assertNotIn(("3" * 40, "fes.pong"), self.built)
+
+    def test_failed_preparation_is_retried_the_next_night(self):
+        self.seed()
+        self.sha = "2" * 40
+        self.changes["fes.pong"] = [self.sha]
+        self.keys["fes.pong"] = "new pong"
+        prepare = nightly.core_dev.prepare.side_effect
+        nightly.core_dev.prepare.side_effect = RuntimeError("route failed")
+        self.assertEqual(self.run_batch(), 1)
+        cell = nightly.read(self.store / "state.json")["cells"]["de10-nano/fes.pong"]
+        self.assertIn("route failed", cell["pending"]["error"])
+        nightly.core_dev.prepare.side_effect = prepare
+        self.sha = "3" * 40
+        self.assertEqual(self.run_batch(), 1)  # Prepared again, now awaiting its kit verdict.
+        self.assertEqual(self.built[-1], ("3" * 40, "fes.pong"))
+
+    def test_incompatible_contract_major_or_request_rebuilds(self):
+        self.seed()
+        self.sha = "2" * 40
+        self.manifest = dict(COMPATIBLE, abi={"id": "fes.application", "major": 0, "minor": 9})
+        self.run_batch()
+        self.assertIn(("2" * 40, "fes.menu"), self.built)
+        self.assertIn(("2" * 40, "fes.pong"), self.built)
+        self.manifest = dict(COMPATIBLE)
+        self.sha = "3" * 40
+        receipt = self.store / "simulation-fixture.json"
+        receipt.write_bytes(nightly.encoded(dict(main=self.sha, producers_sha=self.sha, families=self.families,
+                                                 pcxt_com="success",
+                                                 run_url="https://github.com/DeanoC/fes/actions/runs/1/attempts/1")))
+        nightly.batch(self.store, self.sha, self.config, receipt, {"de10-nano/fes.menu"})
+        self.assertIn(("3" * 40, "fes.menu"), self.built)
+        self.assertNotIn(("3" * 40, "fes.pong"), self.built)
 
     def test_changed_hil_requires_new_kit_verdict_for_identical_archive(self):
         self.seed()
@@ -283,7 +346,7 @@ class NightlyTest(unittest.TestCase):
         # The package inputs did not move, so acceptance reruns on the package
         # already built for them instead of rebuilding it, under today's policy.
         self.assertEqual(self.built, builds)
-        self.assertEqual(request["build"], "fes.pong")
+        self.assertEqual(request["build"], nightly.build_identity("1" * 40, original))
         self.assertEqual((request["main"], request["policy_main"]), ("1" * 40, policy))
         self.assertNotIn("replaces", request)
         self.answer(binding, kit="A")
@@ -291,15 +354,17 @@ class NightlyTest(unittest.TestCase):
         pending = nightly.read(self.store / "state.json")["cells"]["de10-nano/fes.pong"]["pending"]
         self.assertIn("missing registered HIL check", pending["error"])
 
-    def test_retry_staged_refuses_a_request_superseded_by_a_newer_one(self):
+    def test_retry_staged_refuses_a_request_superseded_by_a_newer_build(self):
         self.seed()
         self.sha = "2" * 40
+        self.changes["fes.pong"] = ["2" * 40, "3" * 40]
         self.keys["fes.pong"] = "pong at 2"
         self.assertEqual(self.run_batch(), 1)
         older = next(i for i, r in self.requests() if r.get("core") == "fes.pong" and r["main"] == "2" * 40)
         self.sha = "3" * 40
         self.keys["fes.pong"] = "pong at 3"
         self.assertEqual(self.run_batch(), 1)
+        self.assertIn(("3" * 40, "fes.pong"), self.built)
         with self.assertRaisesRegex(ValueError, "newer request is pending"):
             nightly.retry_staged(self.store, older, self.config)
 
@@ -347,13 +412,9 @@ class NightlyTest(unittest.TestCase):
                 target.write_text("old")
             script.write_text("old")
             original = SOURCE_KEY(self.store, recipe)
-            build = BUILD_KEY(self.store, recipe)
             self.assertNotEqual(original, SOURCE_KEY(self.store, replace(recipe, hil_kits=("A",))))
-            self.assertEqual(build, BUILD_KEY(self.store, replace(recipe, hil_kits=("A",))))
             script.write_text("new")
             self.assertNotEqual(original, SOURCE_KEY(self.store, recipe))
-            # Acceptance requirements never move the package's build key.
-            self.assertEqual(build, BUILD_KEY(self.store, recipe))
 
     def test_hil_worker_and_smoke_adapter_bytes_change_input_key(self):
         recipe = nightly.recipes.recipe_for("fes.menu")
