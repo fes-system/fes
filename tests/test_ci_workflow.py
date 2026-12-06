@@ -217,12 +217,8 @@ class ParentWorkflowTests(unittest.TestCase):
 
     def test_host_workflow_delegates_build_and_ui_selection_and_keeps_test_shards(self):
         workflow = (Path(__file__).resolve().parents[1] / '.github/workflows/check.yml').read_text()
-        sdl3 = workflow.split('  host-sdl3:\n', 1)[1].split('  host:\n', 1)[0]
-        self.assertIn(
-            'apt-get install -y build-essential ca-certificates git libsdl3-dev nodejs pkg-config',
-            sdl3)
-        self.assertIn('FOGCAST_REQUIRE_SDL3: 1', sdl3)
-        self.assertIn('go test -tags sdl3 -run ', sdl3)
+        # The SDL3 build is unmaintained and out of CI until it is picked up again.
+        self.assertNotIn('host-sdl3', workflow)
         host = workflow.split('  host:\n', 1)[1].split('  runtime:\n', 1)[0]
         self.assertIn('if: matrix.shard == 3\n        run: sudo apt-get update && sudo apt-get install -y ripgrep', host)
         script = textwrap.dedent(re.search(r'        run: \|\n(.*)', host, re.S).group(1))
@@ -425,7 +421,7 @@ class ParentWorkflowTests(unittest.TestCase):
         self.assertIn('bash scripts/ci_tamago.sh out/embedded-base-tools/tamago "$RUNNER_TEMP/tamago-build"', job)
         self.assertIn('python3 scripts/tamago_ci.py --output out/tamago-ci', job)
         self.assertIn('hashFiles(\'platform/embedded/tamago/toolchain.lock.toml\')', job)
-        self.assertIn('needs: [plan, parent-tests, consistency, host, host-sdl3, runtime, contracts, fpga-producer, simulation-tools, fpga-simulation, tamago]', integration)
+        self.assertIn('needs: [plan, parent-tests, consistency, host, runtime, contracts, fpga-producer, simulation-tools, fpga-simulation, tamago]', integration)
 
     def test_govet_step_forwards_paths_to_real_selector(self):
         repository = Path(__file__).resolve().parents[1]
