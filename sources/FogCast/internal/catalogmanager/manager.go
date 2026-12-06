@@ -14,6 +14,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
@@ -463,6 +464,78 @@ func (m *Manager) recordCoreInfo(sourceID, packageID string, entry corecatalog.C
 		return fmt.Errorf("catalog manager: core installed but its catalog entry was not recorded: %w", err)
 	}
 	return nil
+}
+
+// RecordInstalledCores records the catalog entry of installed cores that
+// were not installed through this manager, such as factory cores or cores
+// installed before entries were kept. installed maps core id to package id.
+// platform is the target's platform. For each core the first loaded index
+// with a matching entry wins (see installedEntry), but an entry recorded from
+// one source is only refreshed from that same source.
+func (m *Manager) RecordInstalledCores(installed map[string]string, platform string) error {
+	if m.coreInfo == nil || len(installed) == 0 {
+		return nil
+	}
+	states := m.Sources()
+	var errs []error
+	for coreID, packageID := range installed {
+		existing, have, err := m.coreInfo.Get(coreID)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		for _, st := range states {
+			if st.Index == nil || (have && existing.SourceID != st.Source.ID) {
+				continue
+			}
+			entry, ok := installedEntry(*st.Index, coreID, packageID, platform)
+			if !ok {
+				continue
+			}
+			next := coreinfo.Entry{SourceID: st.Source.ID, PackageID: packageID, Core: entry}
+			if have && reflect.DeepEqual(existing, next) {
+				break
+			}
+			if err := m.coreInfo.Put(next); err != nil {
+				errs = append(errs, err)
+			}
+			break
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// installedEntry picks the index entry for an installed core. An index may
+// list one core id per platform, so the entry naming the installed package
+// wins, then the single entry for the target's platform. With no platform
+// known, only an index with a single entry for the core id is used.
+func installedEntry(idx corecatalog.IndexV2, coreID, packageID, platform string) (corecatalog.CoreV2, bool) {
+	var candidates []corecatalog.CoreV2
+	for _, entry := range idx.Cores {
+		if entry.CoreID != coreID {
+			continue
+		}
+		if packageID != "" && entry.Artifact.PackageID == packageID {
+			return entry, true
+		}
+		candidates = append(candidates, entry)
+	}
+	if platform == "" {
+		if len(candidates) == 1 {
+			return candidates[0], true
+		}
+		return corecatalog.CoreV2{}, false
+	}
+	var match []corecatalog.CoreV2
+	for _, entry := range candidates {
+		if entry.Compatibility.Platform == platform {
+			match = append(match, entry)
+		}
+	}
+	if len(match) == 1 {
+		return match[0], true
+	}
+	return corecatalog.CoreV2{}, false
 }
 
 func coreArtifactDigest(entry corecatalog.CoreV2) string {
