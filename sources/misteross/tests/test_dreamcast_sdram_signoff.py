@@ -1,4 +1,4 @@
-"""Verify that the wave RAM timing review can be sealed without losing precision."""
+"""Verify Dreamcast source bindings and wave RAM timing signoff."""
 import json
 from pathlib import Path
 import tempfile
@@ -10,6 +10,20 @@ from scripts.fes_build_common import BuildError
 
 
 class DreamcastSdramSignoffTests(unittest.TestCase):
+    def test_texture_source_still_matches_the_divider_review(self):
+        source = (Path(__file__).resolve().parents[1] /
+                  'cores/fes-common/rtl/holly/fes_holly_texture.sv')
+        name = 'dreamcast/fes_holly_texture.sv'
+        with tempfile.TemporaryDirectory() as temp:
+            project = Path(temp)
+            (project / name).parent.mkdir()
+            (project / name).write_bytes(source.read_bytes())
+            expected = signoff.SOURCES[name]
+            signoff.verify_reviewed_source(project, name, expected)
+            (project / name).write_bytes(source.read_bytes() + b'\n')
+            with self.assertRaisesRegex(BuildError, 'reviewed compiled source changed'):
+                signoff.verify_reviewed_source(project, name, expected)
+
     def test_exact_fitted_pin_and_bridge_checks_serialize(self):
         dq = [f'DRAM_DQ[{i}]' for i in range(16)]
         outputs = dq + [f'DRAM_ADDR[{i}]' for i in range(11)] + [

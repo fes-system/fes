@@ -248,10 +248,11 @@ def build(args, scanout, archive, output):
                 gdrom=args.gdrom, live_video=args.live_video, wip=args.wip,
                 native_aica=args.native_aica, aica_sdram=args.aica_sdram)
             if args.package:
-                # Reject stale exact wrapper bindings before spending a Pro slot
-                # on fitting. The fitted database is still checked at signoff.
-                signoff.verify_wrappers(local.parent, gdrom=args.gdrom, live_video=args.live_video, wip=args.wip,
-                                        native_aica=args.native_aica, aica_sdram=args.aica_sdram)
+                # Check the reviewed wrappers and sampler before spending a Pro
+                # slot on fitting. Signoff still checks the fitted database.
+                signoff.verify_project_sources(local.parent, gdrom=args.gdrom, live_video=args.live_video,
+                                               wip=args.wip, native_aica=args.native_aica,
+                                               aica_sdram=args.aica_sdram)
             (output / "build-inputs.json").write_bytes(record)
             (output / "execution.json").write_text(json.dumps(execution, indent=2, sort_keys=True) + "\n")
             version = identities["quartus"].split(" sha256:")[0]
