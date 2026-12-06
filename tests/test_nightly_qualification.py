@@ -365,7 +365,7 @@ class NightlyTest(unittest.TestCase):
         self.keys["fes.pong"] = "pong at 3"
         self.assertEqual(self.run_batch(), 1)
         self.assertIn(("3" * 40, "fes.pong"), self.built)
-        with self.assertRaisesRegex(ValueError, "newer build is pending"):
+        with self.assertRaisesRegex(ValueError, "newer request is pending"):
             nightly.retry_staged(self.store, older, self.config)
 
     def test_retry_staged_completes_for_a_retained_package(self):

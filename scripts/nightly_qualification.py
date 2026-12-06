@@ -592,6 +592,7 @@ def batch(store, sha, config, simulations=None, requested=()):
             for core, recipe in registered.items():
                 name = board + "/" + core
                 cell = state["cells"].setdefault(name, {})
+                key = None
                 try:
                     pending = cell.get("pending") or {}
                     base = pending.get("base") or (cell.get("build") and
@@ -616,7 +617,8 @@ def batch(store, sha, config, simulations=None, requested=()):
                                                 previous_main=cell.get("main"), **base)
                     print(f"{name}: qualified {identity}", flush=True)
                 except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as error:
-                    cell["pending"] = dict(cell.get("pending") or {}, main=sha, error=str(error))
+                    cell["pending"] = dict(cell.get("pending") or {}, main=sha, error=str(error),
+                                           **({"inputs": key} if key else {}))
                     print(f"{name}: {error}", file=sys.stderr, flush=True)
                     failed = True
                 write(state_path, encoded(state))
@@ -656,10 +658,12 @@ def publish_releases(store, sha, config, state, registry):
     return failed
 
 
-def require_pending_build(cell, original):
-    base = (cell.get("pending") or {}).get("base")
-    if base and base["build"] != original["build"]:
-        raise ValueError("a newer build is pending for this cell; retry its request instead")
+def require_pending_request(cell, original):
+    """Only the cell's current pending build and request may be retried."""
+    pending = cell.get("pending") or {}
+    base = pending.get("base")
+    if (base and base["build"] != original["build"]) or pending.get("inputs", original["inputs"]) != original["inputs"]:
+        raise ValueError("a newer request is pending for this cell; retry it instead")
 
 
 def retry_staged(store, binding, config):
@@ -679,7 +683,7 @@ def retry_staged(store, binding, config):
     recipe = registry[board][core]
     # Preserve the old logical production slot. A new kit policy has its own
     # request, evidence and state key even when the archive is byte-identical.
-    require_pending_build(read(store / "state.json")["cells"][board + "/" + core], original)
+    require_pending_request(read(store / "state.json")["cells"][board + "/" + core], original)
     args = (store, sha, recipe, None, original["build"], original["inputs"], None)
     replacement = qualify(*args, replaces=binding, spool_only=True)
     if not (store / "verdicts" / replacement).is_file():
@@ -694,7 +698,7 @@ def retry_staged(store, binding, config):
         checkpoint = cell.get("pending", {}).get("main", sha)
         if state["main"] != checkpoint:
             raise ValueError("nightly checkpoint changed since the staged request")
-        require_pending_build(cell, original)
+        require_pending_request(cell, original)
         obj = qualify(*args, replaces=binding)
         if cell.get("object") != obj:
             cell.update(object=obj, main=checkpoint, previous_main=cell.get("main"),
