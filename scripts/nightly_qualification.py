@@ -273,6 +273,9 @@ def rebuild_reasons(store, sha, recipe, base, requested, registry):
     if changed:
         reasons.append("owned paths changed: " + ", ".join(changed[:5]) + (" ..." if len(changed) > 5 else ""))
     candidate = store / "candidates" / digest(encoded([recipe.board, recipe.core_id, base["build"]]))
+    if not candidate.exists():
+        # Preparation failed (a route failure or tool outage): build again.
+        return [*reasons, "package not prepared"]
     reasons.extend(core_ownership.incompatibilities(package_manifest(candidate), registry))
     return reasons
 

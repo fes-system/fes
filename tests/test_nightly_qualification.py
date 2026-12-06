@@ -50,8 +50,12 @@ class NightlyTest(unittest.TestCase):
         self.patch(nightly.core_ownership, "owned_changes", side_effect=lambda recipe, built, head, root: [
             "owned@" + change for change in self.changes.get(recipe.core_id, ()) if built < change <= head])
         self.manifest = dict(COMPATIBLE)
-        self.patch(nightly, "package_manifest", side_effect=lambda directory: self.manifest)
+        self.patch(nightly, "package_manifest", side_effect=self.package_manifest)
         self.patch(nightly.core_dev, "prepare", side_effect=self.prepare)
+
+    def package_manifest(self, directory):
+        (directory / "core.fcore").stat()  # The real reader opens the archive.
+        return self.manifest
 
     def patch(self, obj, name, **kwargs):
         p = patch.object(obj, name, **kwargs)
@@ -278,6 +282,21 @@ class NightlyTest(unittest.TestCase):
         self.sha = "3" * 40
         self.assertEqual(self.run_batch(), 1)
         self.assertNotIn(("3" * 40, "fes.pong"), self.built)
+
+    def test_failed_preparation_is_retried_the_next_night(self):
+        self.seed()
+        self.sha = "2" * 40
+        self.changes["fes.pong"] = [self.sha]
+        self.keys["fes.pong"] = "new pong"
+        prepare = nightly.core_dev.prepare.side_effect
+        nightly.core_dev.prepare.side_effect = RuntimeError("route failed")
+        self.assertEqual(self.run_batch(), 1)
+        cell = nightly.read(self.store / "state.json")["cells"]["de10-nano/fes.pong"]
+        self.assertIn("route failed", cell["pending"]["error"])
+        nightly.core_dev.prepare.side_effect = prepare
+        self.sha = "3" * 40
+        self.assertEqual(self.run_batch(), 1)  # Prepared again, now awaiting its kit verdict.
+        self.assertEqual(self.built[-1], ("3" * 40, "fes.pong"))
 
     def test_incompatible_contract_major_or_request_rebuilds(self):
         self.seed()
