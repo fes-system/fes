@@ -33,7 +33,10 @@ rebuild decision needs no per-file hashes. The build identity is that commit
 plus the recipe. The acceptance key adds the HIL requirements (kits,
 registered check, worker and smoke adapters): a change there re-runs
 acceptance on the package already built and asks the farm for a new verdict,
-with no Quartus or nextpnr run.
+with no Quartus or nextpnr run. When the package's own commit predates the
+current worker, adapters or checker, its request names the newest commit that
+changed them as `policy_main`, and the kit runs those executables against the
+old bytes.
 
 Simulation results gate only cells being rebuilt. The job records every
 simulation family's result from the run (`scripts/nightly_simulations.py`), and

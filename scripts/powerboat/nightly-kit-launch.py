@@ -54,8 +54,10 @@ def launch(binding):
         subprocess.run([*git, "merge-base", "--is-ancestor", head, "origin/main"], check=True)
         policy_head = request.get("policy_main", head)
         if "policy_main" in request:
-            if not re.fullmatch("[0-9a-f]{40}", policy_head) or not re.fullmatch("[0-9a-f]{64}", request.get("replaces", "")):
-                raise ValueError("invalid replacement policy")
+            # A superseded gate or a retained package names a newer policy main.
+            if not re.fullmatch("[0-9a-f]{40}", policy_head) or (
+                    "replaces" in request and not re.fullmatch("[0-9a-f]{64}", request["replaces"])):
+                raise ValueError("invalid policy revision")
             subprocess.run([*git, "merge-base", "--is-ancestor", head, policy_head], check=True)
             subprocess.run([*git, "merge-base", "--is-ancestor", policy_head, "origin/main"], check=True)
     with tempfile.TemporaryDirectory(dir=BASE) as tmp, ExitStack() as cleanup:

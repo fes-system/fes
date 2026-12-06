@@ -283,16 +283,33 @@ class NightlyTest(unittest.TestCase):
         self.patch(nightly.recipes, "load_recipes", side_effect=lambda board: {
             "fes.pong": changed} if board == "de10-nano" else {})
         builds = list(self.built)
+        self.sha = "2" * 40  # The acceptance change landed on a later main.
+        policy = "4" * 40
+        self.patch(nightly, "git", side_effect=lambda *args: {"rev-parse": self.sha, "rev-list": policy}.get(args[0], ""))
+        self.patch(nightly, "is_ancestor", side_effect=lambda older, newer: (older, newer) == ("1" * 40, policy))
         self.assertEqual(self.run_batch(), 1)
         binding, request = next((i, r) for i, r in self.requests() if r.get("hil", {}).get("kits") == ["A"])
         # The package inputs did not move, so acceptance reruns on the package
-        # already built for them instead of rebuilding it.
+        # already built for them instead of rebuilding it, under today's policy.
         self.assertEqual(self.built, builds)
         self.assertEqual(request["build"], nightly.build_identity("1" * 40, original))
+        self.assertEqual((request["main"], request["policy_main"]), ("1" * 40, policy))
+        self.assertNotIn("replaces", request)
         self.answer(binding, kit="A")
         self.assertEqual(self.run_batch(), 1)
         pending = nightly.read(self.store / "state.json")["cells"]["de10-nano/fes.pong"]["pending"]
         self.assertIn("missing registered HIL check", pending["error"])
+
+    def test_policy_revision_is_stable_and_absent_when_unchanged(self):
+        hil = dict(check=None, worker_sha256="w", smoke_adapters={"adapter.py": "a"})
+        built, later, policy = "1" * 40, "3" * 40, "2" * 40
+        self.patch(nightly, "git", side_effect=lambda *args: policy if args[0] == "rev-list" else "")
+        self.patch(nightly, "is_ancestor", side_effect=lambda older, newer: (older, newer) == (built, policy))
+        self.assertEqual(nightly.policy_revision(built, later, hil), policy)
+        self.assertIsNone(nightly.policy_revision(built, built, hil))
+        nightly.is_ancestor.side_effect = lambda older, newer: (older, newer) == (policy, built)
+        self.assertIsNone(nightly.policy_revision(built, later, hil))  # Executables predate the package.
+        self.assertIsNone(nightly.policy_revision(built, later, dict(check=None, kits=["N/A"])))
 
     def test_hil_checker_bytes_and_kit_order_change_input_key(self):
         script = self.store / "registered.py"
