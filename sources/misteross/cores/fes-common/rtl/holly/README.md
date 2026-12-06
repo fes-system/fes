@@ -45,6 +45,11 @@ a strip pointer and six-bit triangle mask to the programmed list's object
 pointer block. A full block links to an additional block allocated from
 TA_NEXT_OPB. STARTRENDER walks the BIOS region array and fetches the
 referenced strips using PARAM_BASE. The current strip is buffered on chip.
+The TA's User Tile Clip control packet sets an inclusive rectangle in tile
+coordinates. A polygon header selects clipping off, keep inside, or keep
+outside. Clipping filters the object pointer lists. As with other offscreen
+strips, the current binner still stores the ISP parameters for fully clipped
+strips.
 For an untextured XYZ+ARGB background strip, the region walker fetches the three
 packed colors through the ISP background tag at the start of the render.
 Each cleared region draws the background at the programmed reciprocal depth

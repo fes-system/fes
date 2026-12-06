@@ -11,6 +11,9 @@ module fes_holly_bin (
     input logic [3:0] strip_size,
     input logic [31:0] isp, tsp, tcw, vertex_word,
     input logic [7:0][15:0] vx, vy,
+    input logic [1:0] user_clip_mode,
+    input logic [5:0] user_xmin, user_xmax,
+    input logic [3:0] user_ymin, user_ymax,
     output logic [2:0] read_vertex, read_field,
     output logic strip_ready, idle, fault, progress,
     output logic [23:0] itp, next_opb,
@@ -53,7 +56,10 @@ module fes_holly_bin (
         assign below_y[i] = y < $signed({1'b0, ty, 9'd8});
         assign above_y[i] = y > $signed({1'b0, ty, 9'd504});
     end
-    assign intersects = !((&below_x) || (&above_x) || (&below_y) || (&above_y));
+    wire inside_clip = tx >= user_xmin && tx <= user_xmax &&
+                       ty >= {2'b0,user_ymin} && ty <= {2'b0,user_ymax};
+    wire include_tile = !user_clip_mode[1] || inside_clip != user_clip_mode[0];
+    assign intersects = include_tile && !((&below_x) || (&above_x) || (&below_y) || (&above_y));
     assign idle = state == IDLE;
     assign strip_ready = state == FINISH;
     assign fault = state == FAILED;

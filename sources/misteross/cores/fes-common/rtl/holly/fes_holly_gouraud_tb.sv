@@ -151,7 +151,11 @@ module fes_holly_gouraud_tb;
         reg_write('h22,32'h3f800000);
         reg_write('h23,32'h01001001);
         // Three-vertex group limit forces the TA to retain the last two vertices.
-        packet('{32'h80800002, 32'h88800000, 32'h20800000, 0, 0, 0, 0, 0});
+        // The pad word is ignored. The first header keeps tiles 0 and 1 even
+        // after the rectangle is changed for subsequent polygons.
+        packet('{32'h20000000, 0, 0, 32'hffffffff, 0, 0, 1, 0});
+        packet('{32'h80820002, 32'h88800000, 32'h20800000, 0, 0, 0, 0, 0});
+        packet('{32'h20000000, 0, 0, 0, 1, 0, 1, 0});
         packet('{32'he0000000, 32'h41800000, 0, 32'h3f800002, 0, 0, COLOR_0, 0});
         packet('{32'he0000000, 32'h42400000, 0, 32'h3f800002, 0, 0, COLOR_1, 0});
         packet('{32'he0000000, 32'h41800000, 32'h41800000, 32'h3f800002, 0, 0, COLOR_2, 0});
@@ -159,13 +163,13 @@ module fes_holly_gouraud_tb;
         packet('{default:0});
         // Live BIOS translucent header. Colors vary across a 16x16
         // rectangle covering the left half of the opaque Gouraud strip.
-        packet('{32'h828c0002, 32'hc8800000, 32'h949024db, 0, 0, 0, 0, 0});
+        packet('{32'h828f0002, 32'hc8800000, 32'h949024db, 0, 0, 0, 0, 0});
         packet('{32'he0000000, 32'h41800000, 0, 32'h3f800002, 0, 0, 32'h10e01020, 0});
         packet('{32'he0000000, 32'h42000000, 0, 32'h3f800002, 0, 0, 32'h90601060, 0});
         packet('{32'he0000000, 32'h41800000, 32'h41800000, 32'h3f800002, 0, 0, 32'h50e09060, 0});
         packet('{32'hf0000000, 32'h42000000, 32'h41800000, 32'h3f800002, 0, 0, 32'hd06090a0, 0});
         // Frame 95 header. Each triangle takes its newest vertex's ARGB.
-        packet('{32'h828c0000, 32'hc8800000, 32'h949024db, 32'hbf4b96e5, 0, 0, 0, 0});
+        packet('{32'h828e0000, 32'hc8800000, 32'h949024db, 32'hbf4b96e5, 0, 0, 0, 0});
         packet('{32'he0000000, 32'h42000000, 0, 32'h3f800002, 0, 0, 32'hffff0000, 0});
         packet('{32'he0000000, 32'h42400000, 0, 32'h3f800002, 0, 0, 32'hff0000ff, 0});
         packet('{32'he0000000, 32'h42000000, 32'h41800000, 32'h3f800002, 0, 0, 32'h4080e020, 0});
@@ -183,7 +187,9 @@ module fes_holly_gouraud_tb;
         list_init = 1;
         @(negedge clk);
         list_init = 0;
-        packet('{32'h80800002, 32'h88800000, 32'h20800000, 0, 0, 0, 0, 0});
+        // LIST_INIT does not replace the user rectangle. Tile 0 is still
+        // outside the rectangle set in the previous context.
+        packet('{32'h80830002, 32'h88800000, 32'h20800000, 0, 0, 0, 0, 0});
         packet('{32'he0000000, 0, 0, 32'h3f800000, 0, 0, COLOR_0, 0});
         packet('{32'he0000000, 32'h41800000, 0, 32'h3f800000, 0, 0, COLOR_1, 0});
         packet('{32'hf0000000, 0, 32'h41800000, 32'h3f800000, 0, 0, COLOR_2, 0});
@@ -192,6 +198,7 @@ module fes_holly_gouraud_tb;
         wait (frame_done);
         @(negedge clk);
         assert (progress == 5 && lists == 3 && primitive_count == 6 && written == 3072);
+        assert (scene_ram['h1400] == 32'h40200000);
         assert (overlapped);
         $display("Gouraud, dither and translucent strips with a stalled tile drain PASS");
         $finish;

@@ -13,6 +13,9 @@ module fes_holly_bin_tb;
     logic [3:0] strip_size=3;
     logic [31:0] isp='hc0000000,tsp='h20800000,tcw=0,vertex_word;
     logic [7:0][15:0] vx='0,vy='0;
+    logic [1:0] user_clip_mode=0;
+    logic [5:0] user_xmin=0,user_xmax=0;
+    logic [3:0] user_ymin=0,user_ymax=0;
     logic strip_ready,idle,fault,progress,valid,write,ready;
     logic [23:0] itp,next_opb;
     logic [22:0] address;
@@ -71,6 +74,33 @@ module fes_holly_bin_tb;
         assert (ram['h480]==(32'h40200000 | ('h100+9*15)));
         assert (itp=='h658 && ram['h481]=='hf0000000);
     endtask
+    task automatic exercise_clip(input logic [1:0] mode);
+        clip_x=1;
+        clip_y=1;
+        ol_base='h1020;
+        ol_limit='h1fff;
+        alloc=1;
+        user_xmin=1;
+        user_xmax=1;
+        user_ymin=0;
+        user_ymax=0;
+        user_clip_mode=mode;
+        vx[1]=16'd1024;
+        vy[2]=16'd1024;
+        init=1;
+        @(negedge clk);
+        init=0;
+        do @(negedge clk); while (!idle);
+        submit();
+        assert (!fault);
+        for (int tile=0;tile<4;tile++) begin
+            bit include_tile;
+            include_tile = mode == 0 || (mode == 2 ? tile == 1 : tile != 1);
+            assert (ram['h408+tile*8] == (include_tile ? 32'h40200100 : 32'hf0000000))
+                else $fatal(1, "Clip mode %0d tile %0d include=%0d OPB=%h", mode, tile,
+                            include_tile, ram['h408+tile*8]);
+        end
+    endtask
     initial begin
         repeat (3) @(negedge clk);
         reset=0;
@@ -78,7 +108,10 @@ module fes_holly_bin_tb;
         vy[2]=16'd160;
         exercise(0);
         exercise(1);
-        $display("Native ISP words, OPB links, list continuation and allocation cursors PASS");
+        exercise_clip(0);
+        exercise_clip(2);
+        exercise_clip(3);
+        $display("Native ISP words, OPB links, allocation, continuation and user tile clip PASS");
         $finish;
     end
 endmodule

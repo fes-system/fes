@@ -1,6 +1,6 @@
 // Collect little-endian 32-byte TA parameters and assemble native ISP parameter strips.
 module fes_holly_ta (
-    input  logic clk, reset,
+    input  logic clk, reset, new_list,
     input  logic valid, last,
     output logic ready, idle,
     input  logic [31:0] data,
@@ -13,6 +13,9 @@ module fes_holly_ta (
     output logic [31:0] vertex_word,
     output logic [31:0] isp, tsp, tcw,
     output logic [7:0][15:0] vx, vy,
+    output logic [1:0] user_clip_mode,
+    output logic [5:0] user_xmin, user_xmax,
+    output logic [3:0] user_ymin, user_ymax,
     output logic [4:0] list_done,
     output logic fault
 );
@@ -27,6 +30,7 @@ module fes_holly_ta (
     logic [8:0] vertex_intensity;
     logic [24:0] scaled_intensity;
     logic [31:0] face_color, decoded_argb, intensity_color;
+    logic [19:0] user_clip_rect;
     logic [6:0][31:0] vertices [8];
     assign vertex_word = vertices[read_vertex][read_field];
 
@@ -51,27 +55,28 @@ module fes_holly_ta (
         endcase
     endfunction
 
-    assign ready = state == RECEIVE && !reset;
+    wire reset_packet = reset || new_list;
+    assign ready = state == RECEIVE && !reset_packet;
     assign idle = state == RECEIVE && beat == 0;
-    assign strip_valid = state == EMIT && !reset;
+    assign strip_valid = state == EMIT && !reset_packet;
     assign next_strip_limit = strip_length(words[0][19:18]);
-    assign opaque_mode = ((words[0] & 32'h0703_00ff) inside {32'h0, 32'h10, 32'h2}) && list == 0 &&
+    assign opaque_mode = ((words[0] & 32'h0700_00ff) inside {32'h0, 32'h10, 32'h2}) && list == 0 &&
                         (words[1][31:29] inside {3'd4, 3'd6}) &&
                         words[1][28:27] <= 1 && !words[1][26] &&
                         (words[2] & 32'hfff0_0000) == 32'h2080_0000;
     // Packed untextured ARGB with source-alpha/inverse-source-alpha blending.
-    assign translucent_mode = list == 2 && ((words[0] & 32'h0003_00ff) inside {32'h00, 32'h02}) &&
+    assign translucent_mode = list == 2 && (words[0][7:0] inside {8'h00, 8'h02}) &&
                               (words[1][31:29] inside {3'd4, 3'd6}) &&
                               words[1][28:27] <= 1 && !words[1][26] &&
                               (words[2] & 32'hfff0_0000) == 32'h9490_0000;
     // 32-bit UV intensity or packed Gouraud polygons, direct 16-bit texels, modulate alpha,
     // source-alpha / inverse-source-alpha into the primary tile buffer.
     assign texture_mode = ((list == 2 && (words[2] & 32'hfff8_1000) == 32'h9490_0000 &&
-                            ((words[0] & 32'h0003_00ff) inside {32'h28, 32'h0a, 32'h0e})) ||
+                            (words[0][7:0] inside {8'h28, 8'h0a, 8'h0e})) ||
                            (list == 4 && ((words[2] & 32'hfff8_1000) inside {32'h9490_0000, 32'h2090_0000}) &&
-                            (words[0] & 32'h0003_00ff) == 32'h0a) ||
+                            words[0][7:0] == 8'h0a) ||
                            (list == 0 && (words[2] & 32'hfff8_1000) == 32'h2088_0000 &&
-                            (words[0] & 32'h0003_00ff) == 32'h0a)) &&
+                            words[0][7:0] == 8'h0a)) &&
                           (words[1][31:29] inside {3'd4, 3'd6}) &&
                           words[1][28:27] <= 1 && !words[1][26] &&
                           words[2][14:13] <= 1 && words[2][7:6] == 3 &&
@@ -90,6 +95,14 @@ module fes_holly_ta (
                             scaled_y == 26'($signed(scaled_y[15:0])) &&
                             scaled_z[25:24] == 0;
 
+    // The control rectangle persists until updated. Each polygon header
+    // snapshots it for the strips that follow, independently of global clip.
+    always_ff @(posedge clk) begin
+        if (reset) user_clip_rect <= {6'd0, 6'd39, 4'd0, 4'd14};
+        else if (!new_list && state == INTERPRET && strip_size == 0 && words[0][31:29] == 1)
+            user_clip_rect <= {words[4][5:0], words[6][5:0], words[5][3:0], words[7][3:0]};
+    end
+
     // Reset invalidates the packet, header and strip in the control block.
     // The next complete packet and strip refill their storage before use.
     // An EMIT strip remains untouched until the binner finishes reading it.
@@ -100,6 +113,8 @@ module fes_holly_ta (
                 // Dummy headers in empty lists do not need renderable modes.
                 submit_mode <= opaque_mode || texture_mode || translucent_mode;
                 textured <= texture_mode;
+                user_clip_mode <= words[0][17:16];
+                {user_xmin, user_xmax, user_ymin, user_ymax} <= user_clip_rect;
                 isp <= {words[1][31:26], words[0][3:0], words[1][21:0]};
                 tsp <= words[2];
                 tcw <= words[3];
@@ -134,7 +149,7 @@ module fes_holly_ta (
 
     always_ff @(posedge clk) begin
         list_done <= 0;
-        if (reset) begin
+        if (reset_packet) begin
             state <= RECEIVE;
             beat <= 0;
             list <= 0;
@@ -168,6 +183,7 @@ module fes_holly_ta (
                             fault <= 1;
                             strip_size <= 0;
                         end
+                        1: if (strip_size != 0) fault <= 1;
                         4: if (strip_size == 0) begin
                             list <= list_open ? list : words[0][26:24];
                             list_open <= 1;

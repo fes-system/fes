@@ -71,6 +71,9 @@ module fes_holly_frame #(
     logic [2:0] list,read_vertex,read_field;
     logic [3:0] strip_size;
     logic [7:0][15:0] vx,vy;
+    logic [1:0] user_clip_mode;
+    logic [5:0] user_xmin, user_xmax;
+    logic [3:0] user_ymin, user_ymax;
     logic [31:0] isp,tsp,tcw,vertex_word;
     logic [22:0] bin_address,region_address;
     logic region_valid,clear_tile,draw,write_tile,region_done,region_fault,accepted;
@@ -132,9 +135,10 @@ module fes_holly_frame #(
         end
     end
     fes_holly_ta decoder (
-        .clk,.reset(reset || ta_reset || reset_lists),.valid(decoder_valid),.last(ta_last),
+        .clk,.reset(reset || ta_reset),.new_list(reset_lists),.valid(decoder_valid),.last(ta_last),
         .ready(decoder_ready),.idle(ta_idle),.data(ta_data),.strip_valid,.strip_ready,
-        .strip_size,.list,.textured,.read_vertex,.read_field,.vertex_word,.isp,.tsp,.tcw,.vx,.vy,.list_done,.fault(ta_fault)
+        .strip_size,.list,.textured,.read_vertex,.read_field,.vertex_word,.isp,.tsp,.tcw,.vx,.vy,
+        .user_clip_mode,.user_xmin,.user_xmax,.user_ymin,.user_ymax,.list_done,.fault(ta_fault)
     );
     fes_holly_bin binning (
         .clk,.reset(reset || ta_reset),.init(reset_lists && init_pending),
@@ -142,7 +146,8 @@ module fes_holly_frame #(
         .ol_base(pending.ol_base), .ol_limit(pending.ol_limit), .isp_base(pending.isp_base),
         .isp_limit(pending.isp_limit), .opb_init(pending.opb_init), .clip_x(pending.clip_x),
         .clip_y(pending.clip_y), .alloc(pending.alloc),.strip_valid,.strip_ready,.strip_size,.list,.textured,
-        .read_vertex,.read_field,.vertex_word,.isp,.tsp,.tcw,.vx,.vy,.idle(bin_idle),.fault(bin_fault),
+        .read_vertex,.read_field,.vertex_word,.isp,.tsp,.tcw,.vx,.vy,
+        .user_clip_mode,.user_xmin,.user_xmax,.user_ymin,.user_ymax,.idle(bin_idle),.fault(bin_fault),
         .progress(parameter_progress),.itp,.next_opb,.valid(bin_valid),.write(bin_write),.address(bin_address),
         .wdata(bin_wdata),.ready(scene_valid && scene_ready && bin_owner && !bin_cancelled),.rdata(scene_rdata)
     );
