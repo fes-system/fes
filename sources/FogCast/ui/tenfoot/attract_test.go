@@ -53,7 +53,7 @@ func TestAppEntersAttractAndDismissesOnInput(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -100,7 +100,7 @@ func TestAppSkipsAttractWhileSessionActive(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -134,7 +134,7 @@ func TestAppSkipsAttractWhenDisabledOrModal(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 	app.SetAttractDisabled(true)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
@@ -203,7 +203,7 @@ func TestAppAttractSelectLaunchesLaunchableItem(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -313,7 +313,7 @@ func TestAppHydratesHostIdleBeforeEnteringAttract(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -364,7 +364,7 @@ func TestAppPlaysVideoOnlyAttractEntries(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 	app.openAttractVideo = func(context.Context, *Client, string) (attractPlayer, error) {
 		return &fakeAttractPlayer{img: frame, started: time.Now()}, nil
 	}
@@ -412,7 +412,7 @@ func TestAppFallsBackToStillWhenAttractVideoFails(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 	app.openAttractVideo = func(context.Context, *Client, string) (attractPlayer, error) {
 		return nil, errAttractVideoUnavailable
 	}
@@ -460,7 +460,7 @@ func TestAppFallsBackToStillWhenAttractVideoEndsBeforeFirstFrame(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 	app.openAttractVideo = func(context.Context, *Client, string) (attractPlayer, error) {
 		return &fakeAttractPlayer{endAfter: time.Nanosecond, started: time.Now().Add(-time.Second)}, nil
 	}
@@ -504,7 +504,7 @@ func TestAppDismissTearsDownAttractVideo(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 	app.openAttractVideo = func(context.Context, *Client, string) (attractPlayer, error) {
 		return &fakeAttractPlayer{img: frame, started: time.Now(), closed: &closed}, nil
 	}
@@ -569,7 +569,7 @@ func TestAppCancelsInFlightAttractVideoFetchOnDismiss(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 	app.openAttractVideo = func(ctx context.Context, client *Client, handle string) (attractPlayer, error) {
 		_, err := client.FetchVideoFile(ctx, handle)
 		return nil, err
@@ -660,7 +660,7 @@ func TestAppDoesNotRestartAttractVideoFetchBeforeFirstFrame(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 	app.openAttractVideo = func(ctx context.Context, client *Client, handle string) (attractPlayer, error) {
 		_, err := client.FetchVideoFile(ctx, handle)
 		return nil, err
@@ -750,7 +750,7 @@ func TestAppShowsStillRowAfterFailedVideoOnly(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 	app.openAttractVideo = func(context.Context, *Client, string) (attractPlayer, error) {
 		return nil, errAttractVideoUnavailable
 	}
@@ -798,7 +798,7 @@ func TestAppHidesAttractWhenVideoOnlyFailsWithoutStill(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 	app.openAttractVideo = func(ctx context.Context, _ *Client, handle string) (attractPlayer, error) {
 		if opens.Add(1) == 1 {
 			gotHandle <- handle
@@ -911,7 +911,7 @@ func TestPendingSouthHoldDoesNotLaunchAttractItem(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -975,7 +975,7 @@ func TestAppSkipsAttractWhileLaunchInFlight(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -997,7 +997,7 @@ func TestAppSkipsAttractWhileLaunchInFlight(t *testing.T) {
 
 func TestAttractBlockedIgnoresRejectedHostLaunchPhase(t *testing.T) {
 	t.Parallel()
-	app := NewApp(NewClient("", nil), 1280, 720, 10)
+	app := newTestApp(NewClient("", nil), 1280, 720, 10)
 	if app.attractBlockedLocked() {
 		t.Fatal("idle app blocked attract")
 	}
@@ -1051,7 +1051,7 @@ func TestAppAllowsAttractAfterRejectedHostLaunch(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -1100,7 +1100,7 @@ func TestAppRefreshesDecreasedHostIdleBeforeCachedDeadline(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -1151,7 +1151,7 @@ func TestAppFallsBackWhenAttractArtworkFails(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -1196,7 +1196,7 @@ func TestAppBacksOffWhenAttractArtworkExhausted(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -1236,7 +1236,7 @@ func TestAppBacksOffWhenAttractArtworkExhausted(t *testing.T) {
 func TestPumpAttractVideoIgnoresIdleFrame(t *testing.T) {
 	t.Parallel()
 	first := image.NewRGBA(image.Rect(0, 0, 2, 2))
-	app := NewApp(NewClient("", nil), 1280, 720, 10)
+	app := newTestApp(NewClient("", nil), 1280, 720, 10)
 	app.attractActive = true
 	app.attractVideo = true
 	app.attractPlayer = &seqAttractPlayer{frames: []*image.RGBA{first, nil, nil}}
@@ -1257,7 +1257,7 @@ func TestTickAttractSkipsCatchUpVideoAfterPlaybackCap(t *testing.T) {
 	first := image.NewRGBA(image.Rect(0, 0, 2, 2))
 	later := image.NewRGBA(image.Rect(0, 0, 2, 2))
 	player := &seqAttractPlayer{frames: []*image.RGBA{first, later, later}}
-	app := NewApp(NewClient("", nil), 1280, 720, 10)
+	app := newTestApp(NewClient("", nil), 1280, 720, 10)
 	t.Cleanup(app.Stop)
 	app.attractActive = true
 	app.attractVideo = true
@@ -1302,7 +1302,7 @@ func (s *seqAttractPlayer) Close() {}
 func TestAppStopClosesQueuedAttractVideo(t *testing.T) {
 	t.Parallel()
 	var closed atomic.Bool
-	app := NewApp(NewClient("", nil), 1280, 720, 10)
+	app := newTestApp(NewClient("", nil), 1280, 720, 10)
 	app.attractResults <- attractResult{
 		player: &fakeAttractPlayer{closed: &closed},
 		video:  true,
@@ -1351,7 +1351,7 @@ func TestAppRestartsAttractVideoFromCachedFile(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 	app.openAttractVideo = func(context.Context, *Client, string) (attractPlayer, error) {
 		fetches.Add(1)
 		return &fileAttractPlayer{
@@ -1431,7 +1431,7 @@ func TestAppRestartsSingleAttractVideoWhenClipEnds(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 	app.openAttractVideo = func(context.Context, *Client, string) (attractPlayer, error) {
 		opens.Add(1)
 		return &fakeAttractPlayer{img: frame, endAfter: 20 * time.Millisecond, started: time.Now()}, nil

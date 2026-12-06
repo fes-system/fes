@@ -35,7 +35,7 @@ func TestMenuDisplayForces720p(t *testing.T) {
 	}
 	opts := Options{Width: 640, Height: 480, APIBase: "http://127.0.0.1:9", PrefsPath: filepath.Join(t.TempDir(), "prefs.json")}.normalized()
 	opts = sizedOptions(opts, dev)
-	app, err := configuredApp(opts)
+	app, err := configuredTestApp(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +96,7 @@ func TestTenfootMenuDisplayIsChangeDrivenAnd720p(t *testing.T) {
 	defer dev.Close()
 	opts := Options{Width: 640, Height: 480, APIBase: "http://127.0.0.1:9", PrefsPath: filepath.Join(t.TempDir(), "prefs.json")}.normalized()
 	opts = sizedOptions(opts, dev)
-	app, err := configuredApp(opts)
+	app, err := configuredTestApp(opts)
 	if err != nil {
 		t.Fatal(err)
 	}

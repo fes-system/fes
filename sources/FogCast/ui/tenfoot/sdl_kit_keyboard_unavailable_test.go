@@ -21,7 +21,7 @@ func TestConfiguredAppOnlyDisablesKitLocalKeyboardOnSDLWindows(t *testing.T) {
 		{"linuxfb", true, false}, {"menu-display", true, false}, {"sdl", false, false},
 	} {
 		t.Run(tc.backend+map[bool]string{true: "-kit", false: "-paired"}[tc.kit], func(t *testing.T) {
-			app, err := configuredApp(Options{GFX: tc.backend, KitHost: tc.kit, APIBase: "http://127.0.0.1:1", PrefsPath: filepath.Join(t.TempDir(), "prefs.json"), Width: 1280, Height: 720})
+			app, err := configuredTestApp(Options{GFX: tc.backend, KitHost: tc.kit, APIBase: "http://127.0.0.1:1", PrefsPath: filepath.Join(t.TempDir(), "prefs.json"), Width: 1280, Height: 720})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -34,7 +34,7 @@ func TestConfiguredAppOnlyDisablesKitLocalKeyboardOnSDLWindows(t *testing.T) {
 }
 
 func TestSDLKitLocalLegacyKeyboardCannotForwardGuestInput(t *testing.T) {
-	app := NewApp(NewClient("http://127.0.0.1:1", nil), 1280, 720, 20)
+	app := newTestApp(NewClient("http://127.0.0.1:1", nil), 1280, 720, 20)
 	defer app.Stop()
 	feed := &boundKeyboardRecorder{}
 	app.SetKitLocal(&fakeLocalCores{}, feed)
@@ -58,7 +58,7 @@ func TestSDLKitLocalLegacyKeyboardCannotForwardGuestInput(t *testing.T) {
 }
 
 func TestSDLKitGuestQueueDropsKeyboardButKeepsPadAndMouse(t *testing.T) {
-	app := NewApp(NewClient("http://127.0.0.1:1", nil), 1280, 720, 20)
+	app := newTestApp(NewClient("http://127.0.0.1:1", nil), 1280, 720, 20)
 	defer app.Stop()
 	feed := &fakePadFeed{}
 	app.SetKitLocal(&fakeLocalCores{}, feed)
@@ -83,7 +83,7 @@ func TestSDLKitGuestQueueDropsKeyboardButKeepsPadAndMouse(t *testing.T) {
 }
 
 func TestSDLKitLocalKeyboardUnavailableIsVisibleAndCannotBind(t *testing.T) {
-	app := NewApp(NewClient("http://127.0.0.1:1", nil), 1280, 720, 20)
+	app := newTestApp(NewClient("http://127.0.0.1:1", nil), 1280, 720, 20)
 	defer app.Stop()
 	feed := &boundKeyboardRecorder{}
 	app.SetKitLocal(&fakeLocalCores{}, feed)

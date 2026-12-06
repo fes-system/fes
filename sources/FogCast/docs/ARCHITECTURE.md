@@ -5231,8 +5231,8 @@ and `POST /v1/core-packages/prune`, with typed wrappers on
 `RoomV2`, `ThemeV2`, `SoftwareV2`) verified by Ed25519 signature
 (`VerifyIndexV2`). `CoreV2.ReleaseScope` (`release_scope`: `v1`, `v2`,
 `held-back`, or empty for held back) carries release scope as catalog data;
-publish specs set it per core. Tenfoot does not read it yet: release scope
-still comes from `internal/release` (see fes-system/fes#1). `RemoteClient` enforces `idx.Channel == src.Channel`,
+publish specs set it per core, and Tenfoot reads it from the saved entry
+(below). `RemoteClient` enforces `idx.Channel == src.Channel`,
 isolates cached manifests per `sources/<source_id>/<channel>`, and checks
 `CoreV2` metadata (`PackageID`, core ID, version, platform, programming
 profile, ABI, required interfaces, and `system` when present in the archive;
@@ -5261,14 +5261,18 @@ entry of each installed core (factory cores, cores installed before entries
 were kept) that a loaded index names. Where an index lists a core for several
 platforms, the entry naming the installed package wins, then the single entry
 for the target's platform; an ambiguous match records nothing. An entry from
-one source is only refreshed from that same source. Nothing
-reads these entries yet; Tenfoot still takes release scope and names from
-`internal/release` and `internal/corenames`.
+one source is only refreshed from that same source. Tenfoot also records them
+in the background at startup: a kit host from its own inventory (matching by
+package id), a paired launcher from the target's packages and platform.
 
-Proposed (fes-system/fes#1): the launcher reads release scope, name, family
-and firmware copy from the recorded entry, offline, in place of tables keyed
-by core id, and a core with no recorded entry falls back to its package
-descriptor.
+Release scope comes from these entries (`coreinfo.Store.Released`): Home,
+recents, the core library and rooms opened without Show all cores list a core
+only when its saved entry says `v1` or `v2`. A core with no entry is held
+back. A Tenfoot with no catalog store (no preferences directory, or TamaGo,
+which has no catalog wiring yet) cannot save entries, so it lists every core.
+
+Proposed (fes-system/fes#1): names, family and firmware copy come from the
+same entry in place of `internal/corenames` and the Tenfoot tables.
 
 `internal/catalogpublish` and `cmd/fes-catalog-publish` (`keygen`, `publish`,
 `verify`) provide standalone host tooling (with exclusive no-replace `keygen`

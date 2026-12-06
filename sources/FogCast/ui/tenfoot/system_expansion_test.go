@@ -63,7 +63,7 @@ func TestSystemExpansionSelectsOnlyMatchingSocketWithSavedCardCAS(t *testing.T) 
 		}
 	}))
 	defer server.Close()
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 	app.ctx = context.Background()
 	app.mu.Lock()
 	app.openSystemExpansionsLocked(rooms.Action{GameID: "apple2", CoreID: "fes.apple2", PackageID: pkg})

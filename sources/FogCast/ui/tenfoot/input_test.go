@@ -549,7 +549,7 @@ func TestHoldGateReleaseOnLongPressThresholdDoesNotSelect(t *testing.T) {
 }
 
 func catalogApp(n int) *App {
-	app := NewApp(nil, 1280, 720, n)
+	app := newTestApp(nil, 1280, 720, n)
 	app.games = make([]hostclient.Game, n)
 	for i := 0; i < n; i++ {
 		app.games[i] = hostclient.Game{ID: "g" + strconv.Itoa(i), Title: "Game"}

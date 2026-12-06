@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/DeanoC/FogCast/hostclient"
+	"github.com/DeanoC/FogCast/internal/coreinfo"
 	"github.com/DeanoC/FogCast/internal/localhid"
 	"github.com/DeanoC/FogCast/protocol"
 	"github.com/DeanoC/FogCast/remoteinput"
@@ -166,12 +167,12 @@ type App struct {
 	// padProfiles is the saved profiles by GUID, read on first use.
 	// padProfilesUnread is a preferences file that could not be read, so a
 	// save would lose what it holds.
-	padProfiles       map[string]inputmap.Profile
-	padProfilesUnread bool
-	padProfileGen     uint64
-	padStateGen       uint64 // room.pads() changes: attach, leave, press, release, save
-	controllers       controllersState
-	repeat            Repeater
+	padProfiles          map[string]inputmap.Profile
+	padProfilesUnread    bool
+	padProfileGen        uint64
+	padStateGen          uint64 // room.pads() changes: attach, leave, press, release, save
+	controllers          controllersState
+	repeat               Repeater
 	theme                theme.Theme
 	themeSpec            string
 	themesDir            string
@@ -186,127 +187,127 @@ type App struct {
 	catalogClose         func() error
 	catalogSetChannel    func(string)
 	thumbCache           ArtworkThumbCache
-	jobs              chan workItem
-	results           chan workResult
-	maxGames          int
-	pageLimit         int
+	jobs                 chan workItem
+	results              chan workResult
+	maxGames             int
+	pageLimit            int
 
-	platforms              []hostclient.Platform
-	platformID             string
-	libraryCoreIDs         []string
-	shelfQuery             hostclient.GameListQuery
-	shelfQuerySet          bool
-	shelfGames             []hostclient.Game
-	sort                   string
-	searchField            shared.TextField
-	searchOpen             bool
-	searchPending          bool
-	searchDue              time.Time
-	details                map[string]shared.FocusDetail
-	shots                  map[string]*shotSlot
-	shotIDs                map[string][]string
-	detailOpen             bool
-	libraryDetail          hostclient.Game
-	detailRemoveID         string
-	detailRemoveError      string
-	detailRemoveBusy       bool
-	detailRemoveGeneration uint64
-	carouselIndex          int
-	shotGen                int
-	shotCtx                context.Context
-	shotCancel             context.CancelFunc
-	loadGen                int
-	loadFinishedGen        int
-	loadFinishedOK         bool
-	keepFocusID            string
-	keepFocusIndex         int
-	navDirty               bool
-	platformErr            string
-	platformKick           chan struct{}
-	loadCancel             context.CancelFunc
-	jobCtx                 context.Context
-	collectionID           string
-	collections            []hostclient.Collection
-	collectionsErr         string
-	collectionsLoaded      bool
-	collectionsKick        chan struct{}
-	viewPickerOpen         bool
-	viewPickerIndex        int
-	nameEntry              nameEntryKind
-	nameEntryID            string
-	nameField              shared.TextField
-	collectionBusy         bool
-	membershipBusy         bool
-	collectionManageOpen   bool
-	collectionManageIndex  int
-	collectionManageID     string
-	collectionManageName   string
-	collectionConfirmOpen  bool
-	filtersOpen            bool
-	filterPane             int
-	filterIndex            int
-	filterGen              int
-	filtersLoading         bool
-	filterStatus           string
-	filterGenre            string
-	filterYear             string
-	filterRegion           string
-	hidePrerelease         bool
-	hideHacks              bool
-	facets                 hostclient.FacetValues
-	settingsOpen           bool
-	settingsScopeChanged   bool
-	settingsIndex          int
-	settingsGen            int
-	settingsWriteGen       int
-	settingsPatchSeq       int
-	settingsAppliedSeq     int
-	settingsLoading        bool
-	settingsBusy           bool
-	settingsHydrated       bool
-	settingsStatus         string
-	settingsDraftIdle      int
-	settingsDraftRegions   []string
-	settingsDraftTarget    string
-	settingsDraftTargets   []settingsTargetDraft
-	settingsTargetsDirty   bool
-	settingsDraftLibraries  []hostclient.LibraryRoot
-	settingsLibrariesDirty  bool
+	platforms                 []hostclient.Platform
+	platformID                string
+	libraryCoreIDs            []string
+	shelfQuery                hostclient.GameListQuery
+	shelfQuerySet             bool
+	shelfGames                []hostclient.Game
+	sort                      string
+	searchField               shared.TextField
+	searchOpen                bool
+	searchPending             bool
+	searchDue                 time.Time
+	details                   map[string]shared.FocusDetail
+	shots                     map[string]*shotSlot
+	shotIDs                   map[string][]string
+	detailOpen                bool
+	libraryDetail             hostclient.Game
+	detailRemoveID            string
+	detailRemoveError         string
+	detailRemoveBusy          bool
+	detailRemoveGeneration    uint64
+	carouselIndex             int
+	shotGen                   int
+	shotCtx                   context.Context
+	shotCancel                context.CancelFunc
+	loadGen                   int
+	loadFinishedGen           int
+	loadFinishedOK            bool
+	keepFocusID               string
+	keepFocusIndex            int
+	navDirty                  bool
+	platformErr               string
+	platformKick              chan struct{}
+	loadCancel                context.CancelFunc
+	jobCtx                    context.Context
+	collectionID              string
+	collections               []hostclient.Collection
+	collectionsErr            string
+	collectionsLoaded         bool
+	collectionsKick           chan struct{}
+	viewPickerOpen            bool
+	viewPickerIndex           int
+	nameEntry                 nameEntryKind
+	nameEntryID               string
+	nameField                 shared.TextField
+	collectionBusy            bool
+	membershipBusy            bool
+	collectionManageOpen      bool
+	collectionManageIndex     int
+	collectionManageID        string
+	collectionManageName      string
+	collectionConfirmOpen     bool
+	filtersOpen               bool
+	filterPane                int
+	filterIndex               int
+	filterGen                 int
+	filtersLoading            bool
+	filterStatus              string
+	filterGenre               string
+	filterYear                string
+	filterRegion              string
+	hidePrerelease            bool
+	hideHacks                 bool
+	facets                    hostclient.FacetValues
+	settingsOpen              bool
+	settingsScopeChanged      bool
+	settingsIndex             int
+	settingsGen               int
+	settingsWriteGen          int
+	settingsPatchSeq          int
+	settingsAppliedSeq        int
+	settingsLoading           bool
+	settingsBusy              bool
+	settingsHydrated          bool
+	settingsStatus            string
+	settingsDraftIdle         int
+	settingsDraftRegions      []string
+	settingsDraftTarget       string
+	settingsDraftTargets      []settingsTargetDraft
+	settingsTargetsDirty      bool
+	settingsDraftLibraries    []hostclient.LibraryRoot
+	settingsLibrariesDirty    bool
 	settingsFoldersFromRoom   bool
 	settingsFoldersChanged    bool
 	settingsPendingResumeSeq  int
 	settingsPendingScanResume bool
-	settingsSuggestions     []hostclient.LibraryFolderSuggestion
-	settingsScan            hostclient.LibraryScanStatus
-	settingsScanReqSeq      uint64
-	settingsScanAppliedSeq  uint64
-	settingsScanInFlight    bool
-	settingsScanQueued      bool
-	settingsScanPollAt      time.Time
-	settingsFamilyOSKSystem string
-	settingsRegionIndex     int
-	settingsOSKKind        settingsOSKKind
-	settingsOSKIndex       int
-	settingsOSKIsAdd       bool
-	settingsOSKField       shared.TextField
-	hostSettings           hostclient.LibrarySettings
-	attractPrefEnabled     bool
-	attractForcedOff       bool
-	favoriteBusy           bool
-	hold                   HoldGate
-	session                hostclient.SessionResult
-	playingSetupSession    hostclient.SessionResult
-	playingSetupCoreID     string
-	playingSetupPending    bool
-	playingSetupRequest    uint64
-	playingSetupCancel     context.CancelFunc
-	playingSetupRoom       *rooms.Instance
-	sessionTitle           string
-	resolvedSessionTitle   string
-	resolvedSessionGameID  string
-	sessionTitlePending    bool
-	sessionTitleRequest    uint64
-	sessionTitleNext       time.Time
+	settingsSuggestions       []hostclient.LibraryFolderSuggestion
+	settingsScan              hostclient.LibraryScanStatus
+	settingsScanReqSeq        uint64
+	settingsScanAppliedSeq    uint64
+	settingsScanInFlight      bool
+	settingsScanQueued        bool
+	settingsScanPollAt        time.Time
+	settingsFamilyOSKSystem   string
+	settingsRegionIndex       int
+	settingsOSKKind           settingsOSKKind
+	settingsOSKIndex          int
+	settingsOSKIsAdd          bool
+	settingsOSKField          shared.TextField
+	hostSettings              hostclient.LibrarySettings
+	attractPrefEnabled        bool
+	attractForcedOff          bool
+	favoriteBusy              bool
+	hold                      HoldGate
+	session                   hostclient.SessionResult
+	playingSetupSession       hostclient.SessionResult
+	playingSetupCoreID        string
+	playingSetupPending       bool
+	playingSetupRequest       uint64
+	playingSetupCancel        context.CancelFunc
+	playingSetupRoom          *rooms.Instance
+	sessionTitle              string
+	resolvedSessionTitle      string
+	resolvedSessionGameID     string
+	sessionTitlePending       bool
+	sessionTitleRequest       uint64
+	sessionTitleNext          time.Time
 	// retainedIdleLease is set when this shell's Soft-stop kept an idle kit
 	// grant, and when a kit Select+Start release failed while that grant may
 	// still be renewing. A later active or relaunched play does not clear it:
@@ -370,14 +371,17 @@ type App struct {
 	devLoadPhase           string
 	devLoadMessage         string
 
-	roomsIndex          *rooms.Index
-	roomsDir            string
-	homeRooms           bool
-	homeRoom            string
-	gfxBackend          string
-	pinnedRooms         []string
-	reducedMotion       bool
-	allCores            bool // cores outside the v1 release are listed
+	roomsIndex    *rooms.Index
+	roomsDir      string
+	homeRooms     bool
+	homeRoom      string
+	gfxBackend    string
+	pinnedRooms   []string
+	reducedMotion bool
+	allCores      bool // cores outside the v1 release are listed
+	// coreInfo holds installed cores' catalog entries; release scope comes
+	// from there. Nil when Tenfoot has no preferences directory.
+	coreInfo            *coreinfo.Store
 	homeRecents         []hostclient.Game
 	homeRecentsErr      string
 	homeRecentsLoaded   bool
@@ -724,6 +728,17 @@ func (a *App) padProfile(guid string) (inputmap.Profile, error) {
 		return inputmap.Profile{}, fmt.Errorf("%s: %w", a.preferenceSourceLocked(), err)
 	}
 	return prefs.Controllers[guid], nil
+}
+
+// coreReleased reports whether the default (not "all cores") view lists a
+// core: its recorded catalog entry puts it in a planned release, and a core
+// with no entry is held back. An app with no catalog store (TamaGo, which has
+// no catalog wiring yet) cannot record entries, so it lists every core.
+func (a *App) coreReleased(coreID string) bool {
+	if a.coreInfo == nil {
+		return true
+	}
+	return a.coreInfo.Released(coreID)
 }
 
 // NewApp builds a launcher model bound to the host API client.

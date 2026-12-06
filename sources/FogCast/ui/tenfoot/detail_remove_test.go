@@ -15,7 +15,7 @@ import (
 )
 
 func removeTestApp(client *Client) *App {
-	app := NewApp(client, 1280, 720, 10)
+	app := newTestApp(client, 1280, 720, 10)
 	app.games = []hostclient.Game{{ID: "core-a", Title: "A", CoreID: "fes.zx81", PackageID: strings.Repeat("a", 64)}, {ID: "core-b", Title: "B", CoreID: "fes.zx81", PackageID: strings.Repeat("b", 64)}}
 	app.grid.SetCount(len(app.games))
 	app.detailOpen = true

@@ -98,7 +98,7 @@ func TestChoosingOneDiskOfASetKeepsTheWholeSetThenAddDiskExtendsIt(t *testing.T)
 	_, id1 := d64(t, dir, "Copper Canyon (Disk 1 of 2).d64", 1)
 	extra, id3 := d64(t, dir, "Copper Canyon Extras.d64", 3)
 	capability := protocol.CoreMediaCapability{Role: "disk", MinBytes: protocol.C64DiskBytes, MaxBytes: protocol.C64DiskBytes, Extensions: []string{".d64"}}
-	a := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 	a.ctx = context.Background()
 	a.coreLibrary = coreLibraryState{Open: true, Online: true, HardwareMode: "system-media", HardwareGameID: "copper", HardwarePackageID: pkg, ExpectedMediaID: prior, PickID: "media:disk",
 		Setup: &hostclient.CoreSetup{Capabilities: protocol.CoreMediaCapabilities{Media: []protocol.CoreMediaCapability{capability}}}}
@@ -143,7 +143,7 @@ func TestNextDiskPutsTheSetDiskInTheRunningMachine(t *testing.T) {
 	h := newTapeHost(t)
 	h.computerTape = true
 	h.mediaName = "CANYON1.P"
-	app := NewApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
@@ -172,7 +172,7 @@ func TestMediaPickerSetDiskRowPutsTheDiskIn(t *testing.T) {
 	h := newTapeHost(t)
 	h.computerTape = true
 	h.mediaName = "CANYON1.P"
-	app := NewApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
@@ -206,7 +206,7 @@ func TestMediaPickerListsTheRunningSetOnASpectrumDeck(t *testing.T) {
 	h.setEntry = &hostclient.CoreEntry{GameID: "fpga-zx81", CoreID: "fes.spectrum", PackageID: h.pkg, MediaRole: "cassette",
 		MediaID: strings.Repeat("1", 64), MediaName: "Game (Tape 1 of 2).tap",
 		MoreMedia: []hostclient.SetMedia{{MediaID: strings.Repeat("2", 64), MediaName: "Game (Tape 2 of 2).tap"}}}
-	app := NewApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)

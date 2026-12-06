@@ -70,7 +70,7 @@ func startHomeLoungeOn(t *testing.T, host *roomHost, dir string, cores rooms.Loc
 		host.pairedLeaseBody = pairedLease[0]
 		client.paired = true
 	}
-	app := NewApp(client, w, h, 50)
+	app := newTestApp(client, w, h, 50)
 	app.SetAllCores(allCores)
 	app.SetPrefsPath(filepath.Join(dir, "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())

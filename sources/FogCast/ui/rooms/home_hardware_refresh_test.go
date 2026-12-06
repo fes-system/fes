@@ -25,7 +25,7 @@ func TestHomeQueuesHardwareRefreshAcrossRepeatedResume(t *testing.T) {
 				release:         make(chan struct{}),
 			}
 			defer svc.releaseFirst()
-			r := loadHome(t, Options{Services: svc, ReleaseOnly: true})
+			r := loadHome(t, Options{Services: svc, ReleaseOnly: true, Released: testReleased})
 			select {
 			case <-svc.started:
 			case <-time.After(testwait.Timeout):

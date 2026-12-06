@@ -134,10 +134,11 @@ type Options struct {
 	// Setup is the first-run setup position the room is opened at, shown to
 	// scripts as room.setup.
 	Setup Setup
-	// ReleaseOnly leaves out held-back cores (release.Shown).
-	// The launcher sets it unless its Show all cores preference is on; a
-	// change applies to rooms opened after it.
+	// ReleaseOnly leaves out held-back cores: those Released does not report.
 	ReleaseOnly bool
+	// Released reports whether a core's catalog entry puts it in a planned
+	// release. Nil releases nothing.
+	Released func(coreID string) bool
 	// InitialGameID carries the selected library entry into a nested setup
 	// room. Direct room opens leave it empty and use saved room navigation.
 	InitialGameID string

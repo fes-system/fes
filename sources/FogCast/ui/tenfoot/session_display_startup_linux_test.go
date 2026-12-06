@@ -38,7 +38,7 @@ func (s *startupReads) StartupStatus(context.Context) (menudisplay.StartupStatus
 }
 func startupApp(t *testing.T) *App {
 	t.Helper()
-	app := NewApp(nil, 1280, 720, 20)
+	app := newTestApp(nil, 1280, 720, 20)
 	app.SetRooms(rooms.NewIndex([]rooms.Pack{testRoomPack(t, colecoArcadeRoomID, "function load() end\nfunction draw() end")}), "")
 	app.SetMenuDisplay(&gfx.MenuDisplay{})
 	app.mu.Lock()

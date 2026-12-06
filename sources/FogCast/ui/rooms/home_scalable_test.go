@@ -21,6 +21,7 @@ func TestHomeScalableShowsConsoleShelfAndCatalogRoute(t *testing.T) {
 		Catalog:     &fakeCatalogSvc{},
 		Services:    &fakeServices{},
 		ReleaseOnly: true,
+		Released:    testReleased,
 		Width:       1280,
 		Height:      720,
 	})

@@ -254,7 +254,7 @@ def verify_retained(fes_root, fogcast, record, assembly_revision=None, *, archit
 
 def provision_platform(root, fogcast, env):
     root = Path(root)
-    _, appliance_dir = selected_appliance(fogcast)
+    fogcast_root, appliance_dir = selected_appliance(fogcast)
     platform_dir = root / 'platform'
     if not (platform_dir / 'go.mod').is_file() or platform_dir.is_symlink():
         raise ValueError('FES platform module is missing')
@@ -269,6 +269,10 @@ def provision_platform(root, fogcast, env):
         if download_env.get('GOPROXY') == 'off':
             download_env.pop('GOPROXY')
         subprocess.run([str(go_bin), 'mod', 'download'], cwd=platform_dir, env=download_env, check=True)
+        # platform-test compiles a FogCast fixture (internal/softwareagent) with
+        # GOPROXY=off, so FogCast's own modules must be in the cache as well.
+        subprocess.run([str(go_bin), 'mod', 'download'], cwd=fogcast_root,
+                       env=dict(download_env, GOWORK='off'), check=True)
 
 
 def test_platform(root, fogcast, env):

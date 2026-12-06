@@ -50,7 +50,7 @@ func assertStopRetainsLease(t *testing.T, body string) {
 
 func kitLeaseApp(t *testing.T, server *httptest.Server, session hostclient.SessionResult) *App {
 	t.Helper()
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
 	app.SetKitLocal(&fakeLocalCores{}, &fakePadFeed{})
 	app.mu.Lock()
 	app.session = session

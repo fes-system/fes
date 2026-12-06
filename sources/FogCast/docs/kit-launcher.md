@@ -70,8 +70,12 @@ listener serves no library settings, so the host's rows (libraries, targets,
 video preference, idle, regions) are left out there.
 
 Home, first-run setup, the rooms and the core catalog view list the planned v1
-and v2 cores by default, including PC/XT and PC 386 (`internal/release`, recorded
-in `docs/support-matrix.md` as v1, v2 or held back). PC 386 remains in
+and v2 cores by default, including PC/XT and PC 386. Release scope is catalog
+data: each installed core's saved catalog entry (`internal/coreinfo`) carries
+`release_scope`, set by the official catalog spec
+(`config/catalog-v2/official.toml`). A core with no saved entry (sideloaded, or
+installed while the catalog was unreachable) is held back. A build with no
+catalog store, such as TamaGo, lists every installed core. PC 386 remains in
 development. Settings › About & help › Diagnostics › Show all cores,
 `tenfoot.json` `all_cores`, or
 `FOGCAST_TENFOOT_ALL_CORES=1` lists every core for development and HIL.

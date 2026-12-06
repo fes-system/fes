@@ -611,7 +611,7 @@ func newRoomApp(t *testing.T, h *roomHost, index *rooms.Index, homeRooms bool, p
 	if len(paired) > 0 && paired[0] {
 		client.paired = true
 	}
-	app := NewApp(client, 1280, 720, 50)
+	app := newTestApp(client, 1280, 720, 50)
 	app.SetPrefsPath(t.TempDir() + "/tenfoot.json")
 	app.SetRooms(index, "")
 	app.SetHomeRooms(homeRooms)

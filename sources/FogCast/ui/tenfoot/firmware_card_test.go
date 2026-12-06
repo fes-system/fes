@@ -181,7 +181,7 @@ func TestFirmwareCardIsShownOncePerFamily(t *testing.T) {
 	if err := saveTenfootPrefs(prefs, tenfootPrefs{SafeAreaPct: 0.05, Layout: "grid", Theme: "night"}); err != nil {
 		t.Fatal(err)
 	}
-	a := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 	a.ctx = context.Background()
 	a.SetPrefsPath(prefs)
 	a.mu.Lock()
@@ -212,7 +212,7 @@ func TestFirmwareCardIsShownOncePerFamily(t *testing.T) {
 	}
 
 	// A later launch reads the record and asks the host nothing.
-	b := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	b := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 	b.ctx = context.Background()
 	b.SetPrefsPath(prefs)
 	before := calls.Load()
@@ -238,7 +238,7 @@ func TestFirmwareCardIsShownOncePerFamily(t *testing.T) {
 func TestFirmwareCardBackDoesNotRecordFamily(t *testing.T) {
 	server, _ := firmwareCardHost(t, http.StatusOK, []protocol.BundledFirmware{testEmuTOS})
 	prefs := filepath.Join(t.TempDir(), "tenfoot.json")
-	a := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 	a.ctx = context.Background()
 	a.SetPrefsPath(prefs)
 	a.mu.Lock()
@@ -261,7 +261,7 @@ func TestFirmwareCardFailsClosed(t *testing.T) {
 	// An older host has no route: the card names the user's file and claims
 	// no built-in firmware.
 	server, _ := firmwareCardHost(t, http.StatusNotFound, nil)
-	a := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 	a.ctx = context.Background()
 	a.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	a.mu.Lock()
@@ -276,7 +276,7 @@ func TestFirmwareCardFailsClosed(t *testing.T) {
 
 	// A host that cannot be asked shows nothing, and nothing is recorded.
 	failing, _ := firmwareCardHost(t, http.StatusInternalServerError, nil)
-	b := NewApp(NewClient(failing.URL, failing.Client()), 1280, 720, 10)
+	b := newTestApp(NewClient(failing.URL, failing.Client()), 1280, 720, 10)
 	b.ctx = context.Background()
 	b.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	b.mu.Lock()
@@ -294,7 +294,7 @@ func TestPCFirmwareNeedsNoSeparateROMSelection(t *testing.T) {
 	for _, tc := range []struct{ coreID, label string }{{"fes.pcxt-dos", "PC/XT"}, {"fes.pc386", "PC 386"}} {
 		t.Run(tc.coreID, func(t *testing.T) {
 			server, _ := firmwareCardHost(t, http.StatusOK, nil)
-			a := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+			a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 			t.Cleanup(a.Stop)
 			a.ctx = context.Background()
 			a.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
@@ -324,7 +324,7 @@ func TestFirmwareCardRequestIsDroppedAfterRoomChanges(t *testing.T) {
 		releaseOnce.Do(func() { close(release) })
 		server.Close()
 	}()
-	a := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 	a.ctx = context.Background()
 	a.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	a.room = &rooms.Instance{}
@@ -352,7 +352,7 @@ func TestFirmwareCardRequestIsDroppedAfterRoomChanges(t *testing.T) {
 }
 
 func TestFirmwareCardPointerBlocksRoomTargetsAndOutsideClickBacksOut(t *testing.T) {
-	a := NewApp(nil, 1280, 720, 10)
+	a := newTestApp(nil, 1280, 720, 10)
 	content, ok := firmwareCardCopy("Atari ST", "fes.atari-st", []firmwareCardModel{firmwareCardModelForCore("fes.atari-st", "Atari ST")}, []protocol.BundledFirmware{testEmuTOS}, false)
 	if !ok {
 		t.Fatal("firmware card copy unavailable")
