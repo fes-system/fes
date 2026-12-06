@@ -2156,19 +2156,11 @@ refreshes. Sinclair setup queues a refresh requested during a read and
 performs it after the current snapshot arrives.
 Missing saved-home IDs use the existing fallback without replacement aliases.
 
-`internal/corenames` supplies plain display names for registered first-party
-core IDs. Unknown systems retain their supplied name; this table does not admit
-packages or media. Installed-core protocol metadata stays verbatim. The room
-adapters project machine names and recognize only known model aliases followed
-by reserved HIL issue/timestamp or generated semantic-version/8-hex suffixes.
-A private UI matcher recognizes the historical generated-label shape; package
-admission and version validation stay unchanged.
-Genuine game/custom titles, raw catalog rows/candidates, stored titles and all
-launch/ROM/media/expansion/session identities remain intact. Classify and saved
-edition projections retain that same visible name. Native Library paints only
-visible row titles through the helper; Snapshot keeps its shared raw catalog,
-without a full-catalog naming pass. Setup default titles use the exact core ID's
-plain name, while installed-version rows retain actual version/hash detail.
+A core's display name is its saved catalog label (`coreinfo.Store.Name`),
+else the package's own name, else the core id; Tenfoot passes the same lookup
+to rooms as `Options.CoreName`. Library titles are shown as stored: there is no
+projection of old generated setup titles. Installed-version rows retain actual
+version/hash detail.
 
 Tenfoot's shared Library and Details chrome uses the warm FES paper, ink and
 forest-green action roles, proportional Go faces, opaque title plates and a
@@ -5271,8 +5263,9 @@ only when its saved entry says `v1` or `v2`. A core with no entry is held
 back. A Tenfoot with no catalog store (no preferences directory, or TamaGo,
 which has no catalog wiring yet) cannot save entries, so it lists every core.
 
-Proposed (fes-system/fes#1): names, family and firmware copy come from the
-same entry in place of `internal/corenames` and the Tenfoot tables.
+Names come from the same entries (see above). Proposed (fes-system/fes#1):
+family and firmware copy follow, in place of `internal/zx81family` and the
+Tenfoot tables.
 
 `internal/catalogpublish` and `cmd/fes-catalog-publish` (`keygen`, `publish`,
 `verify`) provide standalone host tooling (with exclusive no-replace `keygen`
@@ -5361,8 +5354,7 @@ as well as the `example.catalog` (`Get More`) room. `ui/rooms` adds scalable
 built-in game rooms (`example.console` and `example.arcade` using
 `core_class`/`system_group`/`system_menu_label` and launch-with-system-menu
 options alongside `example.fes-cores`), `internal/systems/suggest.go` maps core
-extensions to library folder suggestions, and `internal/corenames` normalizes
-core/system family metadata.
+extensions to library folder suggestions.
 
 ### Windowed game queries
 Large game-core libraries paginate server-side rather than fetching full lists

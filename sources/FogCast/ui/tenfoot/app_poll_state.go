@@ -130,7 +130,7 @@ func (a *App) sessionSnapshotLocked() SessionSnapshot {
 		found := false
 		for _, game := range a.games {
 			if game.ID == a.session.GameID {
-				title = displayGameTitle(game)
+				title = game.Title
 				found = true
 				break
 			}

@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/internal/corenames"
 	"github.com/DeanoC/FogCast/internal/zx81family"
 	"github.com/DeanoC/FogCast/protocol"
 	"github.com/DeanoC/FogCast/storage"
@@ -156,11 +155,11 @@ func (a *App) coreLibrarySnapshotLocked() FirmwarePickerSnapshot {
 		} else if variant, ok := zx81family.ByID(s.FilterCoreID); ok {
 			title = variant.Label
 		} else {
-			title = corenames.Name(s.FilterCoreID, "")
+			title = a.coreInfo.Name(s.FilterCoreID, "")
 		}
 	}
 	if s.Ref != nil {
-		title = "Set up " + corenames.Name(s.Ref.CoreID, s.Label)
+		title = "Set up " + a.coreInfo.Name(s.Ref.CoreID, s.Label)
 	}
 	if s.PickID != "" {
 		title = "Choose " + strings.TrimPrefix(strings.TrimPrefix(s.PickID, "rom:"), "media:")
@@ -457,8 +456,8 @@ func (a *App) handleCoreLibraryLocked(cmd Command) {
 		s.Setup = nil
 		s.Index = 0
 		s.ROMs = map[string]string{}
-		s.Title = corenames.Name(r.CoreID, r.Label)
-		s.Label = corenames.Name(r.CoreID, r.Label)
+		s.Title = a.coreInfo.Name(r.CoreID, r.Label)
+		s.Label = a.coreInfo.Name(r.CoreID, r.Label)
 		s.MediaID = ""
 		s.MediaRole = ""
 		s.SetDisks = nil

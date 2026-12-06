@@ -121,7 +121,7 @@ archive = "fcore/de10_nano/fes.apple2.fcore"
 
 [[cores]]
 core_id = "fes.c64"
-label = "Commodore 64 (PAL)"
+label = "Commodore 64"
 system = "c64"
 core_class = "computer"
 standing = "experimental"
@@ -226,7 +226,7 @@ archive = "fcore/de10_nano/fes.spectrum.fcore"
 
 [[cores]]
 core_id = "fes.spectrum128"
-label = "ZX Spectrum 128K/+2"
+label = "ZX Spectrum 128K"
 system = "spectrum"
 core_class = "computer"
 standing = "experimental"
@@ -241,7 +241,7 @@ archive = "fcore/de10_nano/fes.spectrum128.fcore"
 
 [[cores]]
 core_id = "fes.spectrum-plus3"
-label = "ZX Spectrum +2A/+3"
+label = "ZX Spectrum +3"
 system = "spectrum"
 core_class = "computer"
 standing = "experimental"
@@ -286,7 +286,7 @@ archive = "fcore/de10_nano/fes.ramtest.fcore"
 
 [[cores]]
 core_id = "fes.riscv"
-label = "FES RISC-V"
+label = "RISC-V"
 system = "riscv"
 core_class = "utility"
 standing = "experimental"
@@ -301,7 +301,7 @@ archive = "fcore/de10_nano/fes.riscv.fcore"
 
 [[cores]]
 core_id = "fes.atari-st"
-label = "Atari 520ST"
+label = "Atari ST"
 system = "atari-st"
 core_class = "computer"
 standing = "experimental"
@@ -316,7 +316,7 @@ archive = "fcore/de10_nano/fes.atari-st.fcore"
 
 [[cores]]
 core_id = "fes.pcxt-dos"
-label = "FES PC/XT FreeDOS"
+label = "PC/XT"
 system = "pcxt"
 core_class = "computer"
 standing = "experimental"
@@ -331,7 +331,7 @@ archive = "fcore/de10_nano/fes.pcxt-dos.fcore"
 
 [[cores]]
 core_id = "fes.pc386"
-label = "FES pc386"
+label = "PC 386"
 system = "pc386"
 core_class = "computer"
 standing = "experimental"
