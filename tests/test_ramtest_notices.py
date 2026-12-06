@@ -85,7 +85,7 @@ class RamtestNoticesTest(unittest.TestCase):
                 'git@github.com:fes-system/fes.git',
                 'ssh://git@github.com/fes-system/fes',
                 'ssh://git@github.com/fes-system/fes.git',
-                'https://GITHUB.COM/deanoc/FES'):
+                'https://GITHUB.COM/FES-SYSTEM/FES'):
             with self.subTest(repository=repository):
                 path.write_text(original.replace(notices.REPOSITORY, repository))
                 self.assertEqual(notices.source_notice(self.package), expected)
@@ -101,7 +101,8 @@ class RamtestNoticesTest(unittest.TestCase):
                 'https://example.com/DeanoC/fes.git',
                 'https://github.com/fes-system/fes.git/extra',
                 'https://github.com/fes-system/fes.git?other',
-                'git@github.com:DeanoC/fes-other'):
+                'git@github.com:DeanoC/fes-other',
+                'https://github.com/DeanoC/fes.git'):
             with self.subTest(repository=repository):
                 path.write_text(original.replace(notices.REPOSITORY, repository))
                 with self.assertRaises(ValueError):
