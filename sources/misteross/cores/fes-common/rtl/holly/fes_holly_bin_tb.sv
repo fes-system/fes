@@ -8,7 +8,7 @@ module fes_holly_bin_tb;
     logic [22:0] ol_base='h1020, ol_limit, isp_base='h400, isp_limit='hfff, opb_init='h1800;
     logic [5:0] clip_x=0, clip_y=0;
     logic [20:0] alloc;
-    logic strip_valid=0, textured=0;
+    logic strip_valid=0, textured=0, shadow=0;
     logic [2:0] list=0, read_vertex, read_field;
     logic [3:0] strip_size=3;
     logic [31:0] isp='hc0000000,tsp='h20800000,tcw=0,vertex_word;

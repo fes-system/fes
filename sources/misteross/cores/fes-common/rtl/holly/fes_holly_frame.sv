@@ -67,7 +67,7 @@ module fes_holly_frame #(
     logic six_words,pending_six,continuation,continue_pending;
     logic [7:0] alpha_ref, pending_alpha_ref, active_alpha_ref;
     logic punch_through;
-    logic strip_valid, strip_ready, textured, bin_idle, bin_fault, bin_valid, bin_write;
+    logic strip_valid, strip_ready, textured, shadow, bin_idle, bin_fault, bin_valid, bin_write;
     logic [2:0] list,read_vertex,read_field;
     logic [3:0] strip_size;
     logic [7:0][15:0] vx,vy;
@@ -137,7 +137,7 @@ module fes_holly_frame #(
     fes_holly_ta decoder (
         .clk,.reset(reset || ta_reset),.new_list(reset_lists),.valid(decoder_valid),.last(ta_last),
         .ready(decoder_ready),.idle(ta_idle),.data(ta_data),.strip_valid,.strip_ready,
-        .strip_size,.list,.textured,.read_vertex,.read_field,.vertex_word,.isp,.tsp,.tcw,.vx,.vy,
+        .strip_size,.list,.textured,.shadow,.read_vertex,.read_field,.vertex_word,.isp,.tsp,.tcw,.vx,.vy,
         .user_clip_mode,.user_xmin,.user_xmax,.user_ymin,.user_ymax,.list_done,.fault(ta_fault)
     );
     fes_holly_bin binning (
@@ -145,7 +145,7 @@ module fes_holly_frame #(
         .continuation(reset_lists && continue_pending),
         .ol_base(pending.ol_base), .ol_limit(pending.ol_limit), .isp_base(pending.isp_base),
         .isp_limit(pending.isp_limit), .opb_init(pending.opb_init), .clip_x(pending.clip_x),
-        .clip_y(pending.clip_y), .alloc(pending.alloc),.strip_valid,.strip_ready,.strip_size,.list,.textured,
+        .clip_y(pending.clip_y), .alloc(pending.alloc),.strip_valid,.strip_ready,.strip_size,.list,.textured,.shadow,
         .read_vertex,.read_field,.vertex_word,.isp,.tsp,.tcw,.vx,.vy,
         .user_clip_mode,.user_xmin,.user_xmax,.user_ymin,.user_ymax,.idle(bin_idle),.fault(bin_fault),
         .progress(parameter_progress),.itp,.next_opb,.valid(bin_valid),.write(bin_write),.address(bin_address),

@@ -8,7 +8,7 @@ module fes_holly_ta (
     input logic strip_ready,
     output logic [3:0] strip_size,
     output logic [2:0] list,
-    output logic textured,
+    output logic textured, shadow,
     input logic [2:0] read_vertex, read_field,
     output logic [31:0] vertex_word,
     output logic [31:0] isp, tsp, tcw,
@@ -99,10 +99,14 @@ module fes_holly_ta (
     wire sprite_supported = list == 0 && words[0][7:0] == 0 &&
         (words[1][31:29] == 0 || ((words[1][31:29] inside {3'd4, 3'd6}) &&
          words[1][28:27] <= 1 && !words[1][26] && (words[2] & 32'hfff0_0000) == 32'h2080_0000));
-    assign opaque_mode = ((words[0] & 32'h0700_00ff) inside {32'h0, 32'h10, 32'h2}) && list == 0 &&
-                        (words[1][31:29] inside {3'd4, 3'd6}) &&
+    wire opaque_intensity = (words[0] & 32'h0700_007f) == 32'h22;
+    // Opaque replacement with table fog or disabled fog. Keep TSP intact so
+    // a renderer implementing the fog table can use the original selection.
+    assign opaque_mode = list == 0 && (words[1][31:29] inside {3'd4, 3'd6}) &&
                         words[1][28:27] <= 1 && !words[1][26] &&
-                        (words[2] & 32'hfff0_0000) == 32'h2080_0000;
+                        (opaque_intensity ? (words[2] & 32'hff70_0000) == 32'h2000_0000 :
+                         (((words[0] & 32'h0700_00ff) inside {32'h0, 32'h10, 32'h2}) &&
+                          (words[2] & 32'hfff0_0000) == 32'h2080_0000));
     // Packed untextured ARGB with source-alpha/inverse-source-alpha blending.
     assign translucent_mode = list == 2 && (words[0][7:0] inside {8'h00, 8'h02}) &&
                               (words[1][31:29] inside {3'd4, 3'd6}) &&
@@ -236,6 +240,7 @@ module fes_holly_ta (
                 // Dummy headers in empty lists do not need renderable modes.
                 submit_mode <= sprite_header ? sprite_supported : opaque_mode || texture_mode || translucent_mode;
                 textured <= !sprite_header && texture_mode;
+                shadow <= !sprite_header && words[0][7];
                 sprite_mode <= sprite_header;
                 sprite_never <= words[1][31:29] == 0;
                 user_clip_mode <= words[0][17:16];

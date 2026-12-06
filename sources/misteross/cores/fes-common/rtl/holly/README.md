@@ -104,7 +104,12 @@ uploads still invalidate all groups in one clock. The cache
 registers the hit decision after checking concurrent writes. It can accept
 the next address as it returns a hit, one lookup every two clocks. Opaque untextured polygons also support packed RGB Gouraud shading. The native parameters retain each vertex’s float coordinates, optional UVs and packed ARGB. For each
 covered pixel, the rasterizer interpolates the channels with the edge weights
-before RGB565 conversion. Translucent flat untextured strips blend the last vertex’s packed ARGB for each triangle. Translucent untextured packed Gouraud strips also
+before RGB565 conversion. Opaque untextured Gouraud intensity strips also use
+this path. The TA scales face RGB by each vertex intensity and keeps face
+alpha, then writes packed ARGB. It retains the table-fog selection in TSP and
+the shadow flag in the object pointer, but does not apply fog or modifier
+volume shadows. Translucent flat untextured strips blend the last vertex’s
+packed ARGB for each triangle. Translucent untextured packed Gouraud strips also
 interpolate vertex alpha and blend the ARGB result directly into the tile. For textured Gouraud polygons, the sampler uses
 the normalized reciprocal-depth weights to interpolate ARGB during UV division,
 then modulates the filtered texel. For packed offset-color header `0x828c000e`,

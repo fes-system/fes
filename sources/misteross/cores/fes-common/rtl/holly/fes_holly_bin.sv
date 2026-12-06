@@ -6,7 +6,7 @@ module fes_holly_bin (
     input logic [22:0] ol_base, ol_limit, isp_base, isp_limit, opb_init,
     input logic [5:0] clip_x, clip_y,
     input logic [20:0] alloc,
-    input logic strip_valid, textured,
+    input logic strip_valid, textured, shadow,
     input logic [2:0] list,
     input logic [3:0] strip_size,
     input logic [31:0] isp, tsp, tcw, vertex_word,
@@ -86,7 +86,7 @@ module fes_holly_bin (
                 wdata = {8'he0,new_block};
                 valid = !new_block[23] && (sizes[20] ? new_block >= limit_ol : new_cursor-1 <= limit_ol);
             end
-            APPEND: wdata = {1'b0, mask_bits, 1'b0, vertex_skip,
+            APPEND: wdata = {1'b0, mask_bits, shadow, vertex_skip,
                              21'((strip_start - origin) >> 2)};
             TERMINATE: ;
             default: valid = 0;
