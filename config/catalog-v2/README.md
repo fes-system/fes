@@ -46,6 +46,12 @@ fields.
 DE25 entries are added as separate `[[cores]]` rows with their own archive
 once DE25 packages are published.
 
+`[cores.presentation]` is the launcher's machine copy: family label, Home
+order, badge (`mark`), short `model`, media and start `hint`, disk drive and
+the fixed `facts` the machine screen lists. Like `firmware_file`, older kit
+software rejects an index that sets it, so keep it out of the live catalog
+until kits run a build that reads it.
+
 `family_id` groups variants of one machine; kits list the installed members
 of the `zx81` family in the ZX81 setup picker with `description` as each
 one's detail line (video standard, BASIC size, RAM). `media_profile.firmware_file` says, in words, which firmware file a user

@@ -163,6 +163,65 @@ type CoreV2 struct {
 	Compatibility CompatibilityV2 `json:"compatibility"`
 	MediaProfile  MediaProfileV2  `json:"media_profile"`
 	Artifact      ArtifactV2      `json:"artifact"`
+	// Presentation is the launcher's machine copy for this core. Optional:
+	// a launcher shows a core without it by label alone.
+	Presentation *PresentationV2 `json:"presentation,omitempty"`
+}
+
+// PresentationV2 is how a launcher presents a core on Home and its machine
+// screen: display text only. It never affects admission, media or launch.
+// The toml tags let a publish spec carry it unchanged.
+type PresentationV2 struct {
+	// FamilyLabel names the core's family (family_id) on Home, for example
+	// "ZX Spectrum" for every Spectrum model.
+	FamilyLabel string `json:"family_label,omitempty" toml:"family_label"`
+	// Order places the core among the catalog's cores (lower first); Home
+	// lists families in the order of their first core.
+	Order int `json:"order,omitempty" toml:"order"`
+	// Mark is the short badge, Model the short model name within a family.
+	Mark  string `json:"mark,omitempty" toml:"mark"`
+	Model string `json:"model,omitempty" toml:"model"`
+	// Media says what the machine loads; Disk and Cassette split it for a
+	// machine with both. Hint is the one-line start help. Drive names the
+	// disk drive. Shelf offers "Your disks".
+	Media    string   `json:"media,omitempty" toml:"media"`
+	Disk     string   `json:"disk,omitempty" toml:"disk"`
+	Cassette string   `json:"cassette,omitempty" toml:"cassette"`
+	Hint     string   `json:"hint,omitempty" toml:"hint"`
+	Drive    string   `json:"drive,omitempty" toml:"drive"`
+	Shelf    bool     `json:"shelf,omitempty" toml:"shelf"`
+	Facts    []FactV2 `json:"facts,omitempty" toml:"facts"`
+}
+
+// FactV2 is one fixed fact the machine screen lists, such as Memory: 48K.
+type FactV2 struct {
+	Label string `json:"label" toml:"label"`
+	Value string `json:"value" toml:"value"`
+}
+
+const maxPresentationFacts = 12
+
+func validatePresentationV2(p PresentationV2) error {
+	if p.Order < 0 || p.Order > 9999 {
+		return errors.New("order out of range")
+	}
+	for name, v := range map[string]string{"family_label": p.FamilyLabel, "mark": p.Mark, "model": p.Model, "media": p.Media, "disk": p.Disk, "cassette": p.Cassette, "hint": p.Hint, "drive": p.Drive} {
+		if err := cleanText(v, false, 128, false); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+	}
+	if len(p.Facts) > maxPresentationFacts {
+		return errors.New("too many facts")
+	}
+	for _, f := range p.Facts {
+		if err := cleanText(f.Label, true, 32, false); err != nil {
+			return fmt.Errorf("fact label: %w", err)
+		}
+		if err := cleanText(f.Value, true, 128, false); err != nil {
+			return fmt.Errorf("fact value: %w", err)
+		}
+	}
+	return nil
 }
 
 type RoomV2 struct {
@@ -410,6 +469,11 @@ func validateCoreV2(c CoreV2) error {
 	}
 	if err := validateMediaProfileV2(c.MediaProfile); err != nil {
 		return fmt.Errorf("media_profile: %w", err)
+	}
+	if c.Presentation != nil {
+		if err := validatePresentationV2(*c.Presentation); err != nil {
+			return fmt.Errorf("presentation: %w", err)
+		}
 	}
 	if err := validateArtifactV2(c.Artifact); err != nil {
 		return fmt.Errorf("artifact: %w", err)

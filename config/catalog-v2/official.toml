@@ -18,6 +18,7 @@ channel = "stable"
 core_id = "fes.pong"
 label = "Pong"
 system = "pong"
+family_id = "fes.pong"
 core_class = "console"
 standing = "supported"
 release_scope = "held-back"
@@ -28,6 +29,13 @@ archive = "fcore/de10_nano/fes.pong.fcore"
   extensions = []
   requires_media = false
   supports_saves = false
+
+  [cores.presentation]
+  family_label = "Pong"
+  order = 220
+  mark = "PONG"
+  media = "No media required"
+  hint = "Paddle settings and best rally are saved."
 
 [[cores]]
 core_id = "fes.zx81"
@@ -47,6 +55,22 @@ archive = "fcore/de10_nano/fes.zx81.fcore"
   supports_saves = false
   firmware_file = "an 8 KiB ZX81 BASIC ROM"
 
+  [cores.presentation]
+  family_label = "Sinclair ZX81"
+  order = 10
+  mark = "ZX81"
+  model = "ZX81"
+  media = "Cassette .p"
+  hint = "Type LOAD \"\", then RUN."
+
+  [[cores.presentation.facts]]
+  label = "Memory"
+  value = "1K, or 16K with the RAM pack"
+
+  [[cores.presentation.facts]]
+  label = "Saves"
+  value = "SAVE keeps your program as a new cassette"
+
 [[cores]]
 core_id = "fes.zx80"
 label = "Sinclair ZX80"
@@ -64,6 +88,14 @@ archive = "fcore/de10_nano/fes.zx80.fcore"
   requires_media = false
   supports_saves = false
   firmware_file = "a 4 KiB ZX80 BASIC ROM"
+
+  [cores.presentation]
+  family_label = "Sinclair ZX81"
+  order = 20
+  mark = "ZX80"
+  model = "ZX80"
+  media = "Cassette .p"
+  hint = "Choose a saved program before starting."
 
 [[cores]]
 core_id = "fes.ts1000"
@@ -83,6 +115,14 @@ archive = "fcore/de10_nano/fes.ts1000.fcore"
   supports_saves = false
   firmware_file = "an 8 KiB ZX81 or TS1000 ROM"
 
+  [cores.presentation]
+  family_label = "Sinclair ZX81"
+  order = 30
+  mark = "TS1000"
+  model = "TS1000"
+  media = "Cassette .p"
+  hint = "Type LOAD \"\", then RUN."
+
 [[cores]]
 core_id = "fes.ts1500"
 label = "Timex Sinclair 1500"
@@ -101,10 +141,19 @@ archive = "fcore/de10_nano/fes.ts1500.fcore"
   supports_saves = false
   firmware_file = "an 8 KiB TS1500 ROM"
 
+  [cores.presentation]
+  family_label = "Sinclair ZX81"
+  order = 40
+  mark = "TS1500"
+  model = "TS1500"
+  media = "Cassette .p"
+  hint = "Type LOAD \"\", then RUN."
+
 [[cores]]
 core_id = "fes.coleco"
 label = "ColecoVision"
 system = "coleco"
+family_id = "fes.coleco"
 core_class = "console"
 standing = "supported"
 release_scope = "held-back"
@@ -116,10 +165,18 @@ archive = "fcore/de10_nano/fes.coleco.fcore"
   requires_media = true
   supports_saves = false
 
+  [cores.presentation]
+  family_label = "ColecoVision"
+  order = 190
+  mark = "COLECO"
+  media = "Linked cartridge"
+  hint = "Select the cartridge ROM in system setup."
+
 [[cores]]
 core_id = "fes.apple2"
 label = "Apple II"
 system = "apple2"
+family_id = "fes.apple2"
 core_class = "computer"
 standing = "experimental"
 release_scope = "held-back"
@@ -131,10 +188,18 @@ archive = "fcore/de10_nano/fes.apple2.fcore"
   requires_media = false
   supports_saves = false
 
+  [cores.presentation]
+  family_label = "Apple II"
+  order = 150
+  mark = "APPLE II"
+  media = "Disk .dsk / .do"
+  hint = "Drive  ·  Disk II  ·  unit 0"
+
 [[cores]]
 core_id = "fes.c64"
 label = "Commodore 64"
 system = "c64"
+family_id = "fes.c64"
 core_class = "computer"
 standing = "experimental"
 release_scope = "v1"
@@ -147,10 +212,36 @@ archive = "fcore/de10_nano/fes.c64.fcore"
   supports_saves = false
   firmware_file = "one 36 KiB image: BASIC, KERNAL and character ROMs, then the 1541 drive ROM"
 
+  [cores.presentation]
+  family_label = "Commodore 64"
+  order = 50
+  mark = "C64"
+  model = "C64 PAL"
+  media = "Disk .d64"
+  hint = "Drive  ·  1541  ·  unit 0"
+  drive = "Drive 8"
+
+  [[cores.presentation.facts]]
+  label = "Memory"
+  value = "64K"
+
+  [[cores.presentation.facts]]
+  label = "Sound"
+  value = "SID 6581"
+
+  [[cores.presentation.facts]]
+  label = "Joysticks"
+  value = "Pad 1 is port 2, pad 2 is port 1"
+
+  [[cores.presentation.facts]]
+  label = "Drives"
+  value = "One 1541 disk drive. No tape or cartridge yet"
+
 [[cores]]
 core_id = "fes.c64-ntsc"
 label = "Commodore 64 (NTSC)"
 system = "c64"
+family_id = "fes.c64"
 core_class = "computer"
 standing = "experimental"
 release_scope = "held-back"
@@ -163,10 +254,36 @@ archive = "fcore/de10_nano/fes.c64-ntsc.fcore"
   supports_saves = false
   firmware_file = "one 36 KiB image: BASIC, KERNAL and character ROMs, then the 1541 drive ROM"
 
+  [cores.presentation]
+  family_label = "Commodore 64"
+  order = 70
+  mark = "C64"
+  model = "C64 NTSC"
+  media = "Disk .d64"
+  hint = "Drive  ·  1541  ·  unit 0"
+  drive = "Drive 8"
+
+  [[cores.presentation.facts]]
+  label = "Memory"
+  value = "64K"
+
+  [[cores.presentation.facts]]
+  label = "Sound"
+  value = "SID 6581"
+
+  [[cores.presentation.facts]]
+  label = "Joysticks"
+  value = "Pad 1 is port 2, pad 2 is port 1"
+
+  [[cores.presentation.facts]]
+  label = "Drives"
+  value = "One 1541 disk drive. No tape or cartridge yet"
+
 [[cores]]
 core_id = "fes.c64-early-ntsc"
 label = "Commodore 64 (early NTSC)"
 system = "c64"
+family_id = "fes.c64"
 core_class = "computer"
 standing = "experimental"
 release_scope = "held-back"
@@ -179,10 +296,36 @@ archive = "fcore/de10_nano/fes.c64-early-ntsc.fcore"
   supports_saves = false
   firmware_file = "one 36 KiB image: BASIC, KERNAL and character ROMs, then the 1541 drive ROM"
 
+  [cores.presentation]
+  family_label = "Commodore 64"
+  order = 60
+  mark = "C64"
+  model = "C64 early NTSC"
+  media = "Disk .d64"
+  hint = "Drive  ·  1541  ·  unit 0"
+  drive = "Drive 8"
+
+  [[cores.presentation.facts]]
+  label = "Memory"
+  value = "64K"
+
+  [[cores.presentation.facts]]
+  label = "Sound"
+  value = "SID 6581"
+
+  [[cores.presentation.facts]]
+  label = "Joysticks"
+  value = "Pad 1 is port 2, pad 2 is port 1"
+
+  [[cores.presentation.facts]]
+  label = "Drives"
+  value = "One 1541 disk drive. No tape or cartridge yet"
+
 [[cores]]
 core_id = "fes.c64-pal-n"
 label = "Drean Commodore 64 (PAL-N)"
 system = "c64"
+family_id = "fes.c64"
 core_class = "computer"
 standing = "experimental"
 release_scope = "held-back"
@@ -195,10 +338,36 @@ archive = "fcore/de10_nano/fes.c64-pal-n.fcore"
   supports_saves = false
   firmware_file = "one 36 KiB image: BASIC, KERNAL and character ROMs, then the 1541 drive ROM"
 
+  [cores.presentation]
+  family_label = "Commodore 64"
+  order = 80
+  mark = "C64"
+  model = "C64 PAL-N"
+  media = "Disk .d64"
+  hint = "Drive  ·  1541  ·  unit 0"
+  drive = "Drive 8"
+
+  [[cores.presentation.facts]]
+  label = "Memory"
+  value = "64K"
+
+  [[cores.presentation.facts]]
+  label = "Sound"
+  value = "SID 6581"
+
+  [[cores.presentation.facts]]
+  label = "Joysticks"
+  value = "Pad 1 is port 2, pad 2 is port 1"
+
+  [[cores.presentation.facts]]
+  label = "Drives"
+  value = "One 1541 disk drive. No tape or cartridge yet"
+
 [[cores]]
 core_id = "fes.c64c"
 label = "Commodore 64C (PAL)"
 system = "c64"
+family_id = "fes.c64"
 core_class = "computer"
 standing = "experimental"
 release_scope = "held-back"
@@ -211,10 +380,36 @@ archive = "fcore/de10_nano/fes.c64c.fcore"
   supports_saves = false
   firmware_file = "one 36 KiB image: BASIC, KERNAL and character ROMs, then the 1541 drive ROM"
 
+  [cores.presentation]
+  family_label = "Commodore 64"
+  order = 90
+  mark = "C64"
+  model = "C64C PAL"
+  media = "Disk .d64"
+  hint = "Drive  ·  1541  ·  unit 0"
+  drive = "Drive 8"
+
+  [[cores.presentation.facts]]
+  label = "Memory"
+  value = "64K"
+
+  [[cores.presentation.facts]]
+  label = "Sound"
+  value = "SID 8580"
+
+  [[cores.presentation.facts]]
+  label = "Joysticks"
+  value = "Pad 1 is port 2, pad 2 is port 1"
+
+  [[cores.presentation.facts]]
+  label = "Drives"
+  value = "One 1541 disk drive. No tape or cartridge yet"
+
 [[cores]]
 core_id = "fes.c64c-ntsc"
 label = "Commodore 64C (NTSC)"
 system = "c64"
+family_id = "fes.c64"
 core_class = "computer"
 standing = "experimental"
 release_scope = "held-back"
@@ -227,10 +422,36 @@ archive = "fcore/de10_nano/fes.c64c-ntsc.fcore"
   supports_saves = false
   firmware_file = "one 36 KiB image: BASIC, KERNAL and character ROMs, then the 1541 drive ROM"
 
+  [cores.presentation]
+  family_label = "Commodore 64"
+  order = 100
+  mark = "C64"
+  model = "C64C NTSC"
+  media = "Disk .d64"
+  hint = "Drive  ·  1541  ·  unit 0"
+  drive = "Drive 8"
+
+  [[cores.presentation.facts]]
+  label = "Memory"
+  value = "64K"
+
+  [[cores.presentation.facts]]
+  label = "Sound"
+  value = "SID 8580"
+
+  [[cores.presentation.facts]]
+  label = "Joysticks"
+  value = "Pad 1 is port 2, pad 2 is port 1"
+
+  [[cores.presentation.facts]]
+  label = "Drives"
+  value = "One 1541 disk drive. No tape or cartridge yet"
+
 [[cores]]
 core_id = "fes.spectrum"
 label = "ZX Spectrum 48K"
 system = "spectrum"
+family_id = "spectrum"
 core_class = "computer"
 standing = "experimental"
 release_scope = "v1"
@@ -243,10 +464,35 @@ archive = "fcore/de10_nano/fes.spectrum.fcore"
   supports_saves = false
   firmware_file = "a 16 KiB 48K ROM"
 
+  [cores.presentation]
+  family_label = "ZX Spectrum"
+  order = 110
+  mark = "48K"
+  model = "48K"
+  media = "Tape or snapshot"
+  hint = "Tape .tzx / .tap / .pzx / .csw; snapshot .z80 / .sna"
+
+  [[cores.presentation.facts]]
+  label = "Memory"
+  value = "48K"
+
+  [[cores.presentation.facts]]
+  label = "Sound"
+  value = "Beeper"
+
+  [[cores.presentation.facts]]
+  label = "Joysticks"
+  value = "Pad 1 is Kempston, pad 2 is Sinclair"
+
+  [[cores.presentation.facts]]
+  label = "Saves"
+  value = "Tape saving is not available yet"
+
 [[cores]]
 core_id = "fes.spectrum128"
 label = "ZX Spectrum 128K"
 system = "spectrum"
+family_id = "spectrum"
 core_class = "computer"
 standing = "experimental"
 release_scope = "v1"
@@ -259,10 +505,27 @@ archive = "fcore/de10_nano/fes.spectrum128.fcore"
   supports_saves = false
   firmware_file = "a 32 KiB 128K or +2 ROM (ROM 0, then ROM 1)"
 
+  [cores.presentation]
+  family_label = "ZX Spectrum"
+  order = 120
+  mark = "128K"
+  model = "128K/+2"
+  media = "Tape or snapshot"
+  hint = "Tape .tzx / .tap / .pzx / .csw; snapshot .z80 / .sna"
+
+  [[cores.presentation.facts]]
+  label = "Memory"
+  value = "128K"
+
+  [[cores.presentation.facts]]
+  label = "Saves"
+  value = "Tape saving is not available yet"
+
 [[cores]]
 core_id = "fes.spectrum-plus3"
 label = "ZX Spectrum +3"
 system = "spectrum"
+family_id = "spectrum"
 core_class = "computer"
 standing = "experimental"
 release_scope = "v1"
@@ -275,10 +538,42 @@ archive = "fcore/de10_nano/fes.spectrum-plus3.fcore"
   supports_saves = false
   firmware_file = "a 64 KiB +2A or +3 ROM (ROMs 0 to 3)"
 
+  [cores.presentation]
+  family_label = "ZX Spectrum"
+  order = 130
+  mark = "+3"
+  model = "+2A/+3"
+  media = "Tape, snapshot or disk"
+  disk = "Disk .dsk"
+  cassette = "Tape or snapshot"
+  hint = "Disk .dsk; snapshot .z80 / .sna"
+  drive = "Drive A"
+
+  [[cores.presentation.facts]]
+  label = "Memory"
+  value = "128K"
+
+  [[cores.presentation.facts]]
+  label = "Sound"
+  value = "Beeper and AY"
+
+  [[cores.presentation.facts]]
+  label = "Joysticks"
+  value = "Pad 1 is Kempston, pad 2 is Sinclair"
+
+  [[cores.presentation.facts]]
+  label = "Drives"
+  value = "Cassette and one 3-inch drive. No drive B"
+
+  [[cores.presentation.facts]]
+  label = "Saves"
+  value = "Tape saving is not available yet"
+
 [[cores]]
 core_id = "fes.pentagon"
 label = "Pentagon 128"
 system = "spectrum"
+family_id = "spectrum"
 core_class = "computer"
 standing = "experimental"
 release_scope = "v1"
@@ -291,10 +586,30 @@ archive = "fcore/de10_nano/fes.pentagon.fcore"
   supports_saves = false
   firmware_file = "a 48 KiB image: the 128K ROMs, then TR-DOS"
 
+  [cores.presentation]
+  family_label = "ZX Spectrum"
+  order = 140
+  mark = "128"
+  model = "Pentagon"
+  media = "Tape, snapshot or disk"
+  disk = "Disk .trd"
+  cassette = "Tape or snapshot"
+  hint = "Disk .trd; tape .tzx / .tap / .pzx / .csw"
+  drive = "Drive A"
+
+  [[cores.presentation.facts]]
+  label = "Memory"
+  value = "128K"
+
+  [[cores.presentation.facts]]
+  label = "Saves"
+  value = "Tape saving is not available yet"
+
 [[cores]]
 core_id = "fes.ramtest"
 label = "RAM Tester"
 system = "ramtest"
+family_id = "fes.ramtest"
 core_class = "utility"
 standing = "supported"
 release_scope = "held-back"
@@ -306,10 +621,18 @@ archive = "fcore/de10_nano/fes.ramtest.fcore"
   requires_media = false
   supports_saves = false
 
+  [cores.presentation]
+  family_label = "RAM Tester"
+  order = 230
+  mark = "RAM"
+  media = "No media required"
+  hint = "Memory testing utility."
+
 [[cores]]
 core_id = "fes.riscv"
 label = "RISC-V"
 system = "riscv"
+family_id = "fes.riscv"
 core_class = "utility"
 standing = "experimental"
 release_scope = "held-back"
@@ -321,10 +644,18 @@ archive = "fcore/de10_nano/fes.riscv.fcore"
   requires_media = false
   supports_saves = false
 
+  [cores.presentation]
+  family_label = "RISC-V"
+  order = 240
+  mark = "RISC-V"
+  media = "No media required"
+  hint = "Start the installed demonstration."
+
 [[cores]]
 core_id = "fes.atari-st"
 label = "Atari ST"
 system = "atari-st"
+family_id = "fes.atari-st"
 core_class = "computer"
 standing = "experimental"
 release_scope = "v1"
@@ -337,10 +668,37 @@ archive = "fcore/de10_nano/fes.atari-st.fcore"
   supports_saves = false
   firmware_file = "a 192 KiB TOS image"
 
+  [cores.presentation]
+  family_label = "Atari ST"
+  order = 160
+  mark = "ST"
+  model = "520ST"
+  media = "Disk .st"
+  hint = "Drive A  ·  raw .st disk"
+  drive = "Drive A"
+  shelf = true
+
+  [[cores.presentation.facts]]
+  label = "Memory"
+  value = "512K"
+
+  [[cores.presentation.facts]]
+  label = "Joysticks"
+  value = "Pad 1 is joystick 1, pad 2 is joystick 0"
+
+  [[cores.presentation.facts]]
+  label = "Drives"
+  value = "Drive A. No drive B or hard disk"
+
+  [[cores.presentation.facts]]
+  label = "Saves"
+  value = "A disk keeps its changes when you stop or swap it"
+
 [[cores]]
 core_id = "fes.pcxt-dos"
 label = "PC/XT"
 system = "pcxt"
+family_id = "fes.pcxt-dos"
 core_class = "computer"
 standing = "experimental"
 release_scope = "v2"
@@ -352,10 +710,45 @@ archive = "fcore/de10_nano/fes.pcxt-dos.fcore"
   requires_media = false
   supports_saves = false
 
+  [cores.presentation]
+  family_label = "PC/XT"
+  order = 170
+  mark = "XT"
+  model = "PC/XT"
+  media = "Disk .img"
+  hint = "Drive A  ·  360 KiB floppy image"
+  drive = "Drive A"
+  shelf = true
+
+  [[cores.presentation.facts]]
+  label = "Firmware"
+  value = "Built in: GLaBIOS"
+
+  [[cores.presentation.facts]]
+  label = "Memory"
+  value = "640K"
+
+  [[cores.presentation.facts]]
+  label = "Picture"
+  value = "CGA"
+
+  [[cores.presentation.facts]]
+  label = "Sound"
+  value = "PC speaker"
+
+  [[cores.presentation.facts]]
+  label = "Drives"
+  value = "Drive A, 360K. No hard disk"
+
+  [[cores.presentation.facts]]
+  label = "Saves"
+  value = "A disk keeps its changes when you stop"
+
 [[cores]]
 core_id = "fes.pc386"
 label = "PC 386"
 system = "pc386"
+family_id = "fes.pc386"
 core_class = "computer"
 standing = "experimental"
 release_scope = "v2"
@@ -366,3 +759,11 @@ archive = "fcore/de10_nano/fes.pc386.fcore"
   extensions = []
   requires_media = false
   supports_saves = false
+
+  [cores.presentation]
+  family_label = "PC 386"
+  order = 180
+  mark = "386"
+  model = "386"
+  media = "Hard disk .img"
+  hint = "Choose a machine setup and hard disk image"
