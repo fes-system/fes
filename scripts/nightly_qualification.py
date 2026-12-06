@@ -520,6 +520,7 @@ def batch(store, sha, config, simulations=None):
             for core, recipe in registered.items():
                 name = board + "/" + core
                 cell = state["cells"].setdefault(name, {})
+                key = None
                 try:
                     build = build_key(source, recipe)
                     key = acceptance_key(build, recipe)
@@ -530,7 +531,7 @@ def batch(store, sha, config, simulations=None):
                                                 previous_main=cell.get("main"))
                     print(f"{name}: qualified {identity}", flush=True)
                 except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as error:
-                    cell["pending"] = dict(main=sha, error=str(error))
+                    cell["pending"] = dict(main=sha, inputs=key, error=str(error))
                     print(f"{name}: {error}", file=sys.stderr, flush=True)
                     failed = True
                 write(state_path, encoded(state))
@@ -570,6 +571,12 @@ def publish_releases(store, sha, config, state, registry):
     return failed
 
 
+def require_pending_request(cell, original):
+    """Only the cell's current pending request may be retried."""
+    if cell.get("pending", {}).get("inputs", original["inputs"]) != original["inputs"]:
+        raise ValueError("a newer request is pending for this cell; retry it instead")
+
+
 def retry_staged(store, binding, config):
     """Spool a replacement kit gate; replay its trusted verdict after restore."""
     original = read(store / "requests" / hex_digest(binding))["request"]
@@ -587,6 +594,7 @@ def retry_staged(store, binding, config):
     recipe = registry[board][core]
     # Preserve the old logical production slot. A new kit policy has its own
     # request, evidence and state key even when the archive is byte-identical.
+    require_pending_request(read(store / "state.json")["cells"][board + "/" + core], original)
     args = (store, sha, recipe, None, original["build"], original["inputs"], None)
     replacement = qualify(*args, replaces=binding, spool_only=True)
     if not (store / "verdicts" / replacement).is_file():
@@ -601,6 +609,7 @@ def retry_staged(store, binding, config):
         checkpoint = cell.get("pending", {}).get("main", sha)
         if state["main"] != checkpoint:
             raise ValueError("nightly checkpoint changed since the staged request")
+        require_pending_request(cell, original)
         obj = qualify(*args, replaces=binding)
         if cell.get("object") != obj:
             cell.update(object=obj, main=checkpoint, previous_main=cell.get("main"),

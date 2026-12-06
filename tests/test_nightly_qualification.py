@@ -244,6 +244,18 @@ class NightlyTest(unittest.TestCase):
         pending = nightly.read(self.store / "state.json")["cells"]["de10-nano/fes.pong"]["pending"]
         self.assertIn("missing registered HIL check", pending["error"])
 
+    def test_retry_staged_refuses_a_request_superseded_by_a_newer_one(self):
+        self.seed()
+        self.sha = "2" * 40
+        self.keys["fes.pong"] = "pong at 2"
+        self.assertEqual(self.run_batch(), 1)
+        older = next(i for i, r in self.requests() if r.get("core") == "fes.pong" and r["main"] == "2" * 40)
+        self.sha = "3" * 40
+        self.keys["fes.pong"] = "pong at 3"
+        self.assertEqual(self.run_batch(), 1)
+        with self.assertRaisesRegex(ValueError, "newer request is pending"):
+            nightly.retry_staged(self.store, older, self.config)
+
     def test_retry_staged_completes_for_a_retained_package(self):
         self.seed()
         original = nightly.recipes.recipe_for("fes.pong")
