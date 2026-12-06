@@ -85,6 +85,7 @@ class NightlyKitWorkerTest(unittest.TestCase):
             "main": head,
             "board": board,
             "core": core,
+            "build": f"{self.config_count:064x}",
             "inputs": f"{self.config_count:064x}",
             "package_id": "c" * 64,
             "prepared_sha256": "d" * 64,

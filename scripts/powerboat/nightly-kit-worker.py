@@ -103,7 +103,7 @@ def accept(binding):
             return report.read_bytes()
         if len(list(folder.glob("*/failed"))) >= 2:
             raise ValueError("two failed kit attempts require operator investigation")
-        slot = sha(canonical([board, core, req["inputs"]]))
+        slot = sha(canonical([board, core, req["build"]]))
         build = folder / ("main-" + head[:8])
         if not build.exists():
             with tempfile.TemporaryDirectory(dir=folder) as staging:
