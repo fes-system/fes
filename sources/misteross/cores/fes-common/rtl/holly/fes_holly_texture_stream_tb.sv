@@ -16,7 +16,7 @@ module fes_holly_texture_stream_tb;
     logic linear_texture, packed_gouraud, half_offset, stall, vq, mipmapped;
     logic [2:0][31:0] face;
     logic [2:0][23:0] offset;
-    int sent, received, clock_count, test_batch;
+    int sent, received, clock_count, test_batch, vq_quads;
     logic active;
     logic [31:0] expected [SAMPLES];
 
@@ -147,8 +147,10 @@ module fes_holly_texture_stream_tb;
         if (!active) begin
             sent <= 0;
             received <= 0;
+            vq_quads <= 0;
         end else begin
             if (fragment_valid && fragment_ready) sent <= sent + 1;
+            if (vq && dut.quad_response) vq_quads <= vq_quads + 1;
             if (color_valid && color_ready) begin
                 assert (received < sent && color == expected[received])
                     else $fatal(1, "batch %d bilinear=%b result %d wanted %h got %h",
@@ -166,7 +168,7 @@ module fes_holly_texture_stream_tb;
     initial begin
         repeat (3) @(negedge clk);
         reset = 0;
-        for (int batch = 0; batch <= 438; ++batch) begin
+        for (int batch = 0; batch <= 440; ++batch) begin
             int start_cycle;
             test_batch = batch;
             stall = batch != 0 && batch != 257;
@@ -198,9 +200,23 @@ module fes_holly_texture_stream_tb;
                 u = {3{batch == 257 ? 18'd2560 : 18'd7808}};
                 v = {3{batch == 257 ? 18'd2560 : 18'd5632}};
             end
+            // Same VQ 2x2 at (0.25, 0.25), then across the 2x2 boundary
+            // at (1.75, 0.25). The latter also uses mip-base and stalls.
+            if (batch >= 439) begin
+                material = {1'b1, 4'b0, 6'b0, 32'hffffffff, 20'h203};
+                stall = batch == 440;
+                linear_texture = 0;
+                vq = 1;
+                mipmapped = batch == 440;
+                half_offset = 0;
+                packed_gouraud = 0;
+                u = {3{batch == 439 ? 18'd512 : 18'd3584}};
+                v = {3{18'd512}};
+            end
             for (int n = 0; n < SAMPLES; ++n) begin
                 for (int i = 0; i < 3; ++i)
-                    weight_set[n][i] = n % 17 == 0 ? 0 : 35'({$urandom,$urandom} >> ($urandom_range(0,25)));
+                    weight_set[n][i] = batch >= 439 ? (35'd1 << 30) :
+                                       n % 17 == 0 ? 0 : 35'({$urandom,$urandom} >> ($urandom_range(0,25)));
                 expected[n] = predict(weight_set[n]);
             end
             start_cycle = clock_count;
@@ -215,6 +231,12 @@ module fes_holly_texture_stream_tb;
                 $display("48 same-line bilinear lookups retired in %0d clocks", clock_count - start_cycle);
                 assert (clock_count - start_cycle <= 380)
                     else $fatal(1, "bilinear first-tap lookahead stalled the same-line stream");
+            end
+            if (batch >= 439) begin
+                assert (vq_quads == (batch == 439 ? SAMPLES : 0))
+                    else $fatal(1, "VQ quad used for %0d out of %0d samples in batch %0d", vq_quads, SAMPLES, batch);
+                $display("48 VQ bilinear lookups retired in %0d clocks (%0d gathered quads)",
+                         clock_count - start_cycle, vq_quads);
             end
             active = 0;
             @(negedge clk);

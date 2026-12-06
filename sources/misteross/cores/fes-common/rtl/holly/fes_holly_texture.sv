@@ -67,6 +67,8 @@ module fes_holly_texture (
     logic [21:0] direct_word_base;
     logic [7:0] vq_code;
     logic [1:0] vq_lane;
+    logic vq_quad;
+    logic [3:1][1:0] vq_quad_lanes;
     logic [3:1][15:0] adjacent_texels;
     logic quad_mode;
     logic [3:1][3:0] quad_offsets;
@@ -120,9 +122,10 @@ module fes_holly_texture (
     wire take_bilinear = bilinear_stream && bilinear_valid[4] && filter_accept;
     wire take_uv = take_full || take_bilinear;
     wire direct_texel = point_response || (sample_state == FETCH && texel_valid && !bilinear);
-    wire quad_response = sample_state == FETCH && texel_valid && quad_mode;
+    wire filter_quad = vq ? vq_quad : quad_mode;
+    wire quad_response = sample_state == FETCH && texel_valid && filter_quad;
     wire horizontal_pair = sample_state == FETCH && bilinear && texel_valid &&
-                           (quad_mode || response_tap[0]);
+                           (filter_quad || response_tap[0]);
     logic [5:0] fraction, inverse_fraction;
     logic [7:0] filtered_lane [4];
     (* multstyle = "dsp" *) logic [13:0] filter_product_a [4], filter_product_b [4];
@@ -565,13 +568,28 @@ module fes_holly_texture (
     wire vq_request = sample_state == FETCH && (vq_state == VQ_INDEX || vq_state == VQ_TEXEL);
     wire [21:0] vq_address = vq_state == VQ_INDEX ? vq_index_byte[22:1] :
                             {material[19:0],2'b0} + {12'b0,vq_code,vq_lane};
+    wire [3:1][3:0] vq_quad_offsets;
+    for (genvar lane = 1; lane <= 3; ++lane) begin : vq_neighbor
+        assign vq_quad_offsets[lane] = {vq_address[3:2], vq_quad_lanes[lane]};
+    end
     assign texel_valid = cache_texel_valid && (!vq || vq_state == VQ_TEXEL_WAIT);
     always_ff @(posedge clk) begin
-        if (reset || !vq || sample_state != FETCH) vq_state <= VQ_ADDRESS;
-        else case (vq_state)
+        if (reset || !vq || sample_state != FETCH) begin
+            vq_state <= VQ_ADDRESS;
+            vq_quad <= 0;
+        end else case (vq_state)
             VQ_ADDRESS: begin
                 vq_index_byte <= vq_index_base + {5'b0,vq_index[19:2]};
                 vq_lane <= vq_index[1:0];
+                // Twiddled VQ shares one index across a 2x2 block. Its
+                // four codebook lanes are aligned within one cache line.
+                // Use wrapped coordinates so clamp, flip and edge behavior
+                // stays identical to the separate-tap path.
+                vq_quad <= bilinear && !linear_texture && response_tap == 0 &&
+                           vq_u[9:1] == right_u[9:1] && vq_v[9:1] == lower_v[9:1];
+                vq_quad_lanes[1] <= {right_u[0], vq_v[0]};
+                vq_quad_lanes[2] <= {vq_u[0], lower_v[0]};
+                vq_quad_lanes[3] <= {right_u[0], lower_v[0]};
                 vq_state <= VQ_INDEX;
             end
             VQ_INDEX: if (cache_ready) vq_state <= VQ_INDEX_WAIT;
@@ -590,7 +608,8 @@ module fes_holly_texture (
         .request_valid(vq ? vq_request : point_mode ? point_request : address_valid[2] && sample_state == FETCH),
         .request_ready(cache_ready), .request_address(vq ? vq_address :
                                                     point_mode ? point_requests[point_request_read] : word_address),
-        .request_quad(!vq && !point_mode && quad_mode), .request_adjacent(quad_offsets),
+        .request_quad(vq ? vq_quad && vq_state == VQ_TEXEL : !point_mode && quad_mode),
+        .request_adjacent(vq ? vq_quad_offsets : quad_offsets),
         .response_valid(cache_texel_valid), .response_data(texel), .response_adjacent(adjacent_texels),
         .read_valid, .read_ready, .read_address, .read_data
     );
@@ -612,9 +631,9 @@ module fes_holly_texture (
     // second row. Release the fetch slot when both rows enter the vertical
     // stage, so filtering and shading can finish during the next lookup.
     assign filter_a = sample_state == QUAD_ROW1 ? quad_row1[0] :
-                      quad_mode ? expanded_texel : left_texel;
+                      filter_quad ? expanded_texel : left_texel;
     assign filter_b = sample_state == QUAD_ROW1 ? quad_row1[1] :
-                      quad_mode ? expand_texel(adjacent_texels[1], texture_format) : expanded_texel;
+                      filter_quad ? expand_texel(adjacent_texels[1], texture_format) : expanded_texel;
     assign inverse_fraction = 6'd32 - fraction;
     assign fraction = {1'b0, fraction_u};
     always_ff @(posedge clk) begin

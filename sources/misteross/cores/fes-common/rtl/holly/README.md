@@ -83,7 +83,9 @@ packed UVs before writing the vertex words. The sampler supports twiddled or
 linear ARGB1555, RGB565 and ARGB4444 textures with power-of-two dimensions
 and natural pitch, point or bilinear filtering, and modulate-alpha shading.
 For twiddled VQ textures it reads the index then the selected codebook
-halfword through the same coherent cache. Mip chains use their largest
+halfword through the same coherent cache. Bilinear taps within one wrapped
+2×2 block share the index lookup and gather all four codebook lanes at once.
+Mip chains use their largest
 stored level. Per-fragment LOD selection is not implemented.
 The sampler computes perspective UVs
 from raster edge weights and reciprocal depth. Registered normalization and
