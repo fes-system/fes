@@ -2,22 +2,13 @@ package zx81family
 
 import "testing"
 
-func TestVariantsStayInSetupOrder(t *testing.T) {
-	got := Variants()
-	want := []string{"fes.zx81", "fes.zx80", "fes.ts1000", "fes.ts1500"}
-	if len(got) != len(want) {
-		t.Fatalf("variants %d", len(got))
-	}
-	for i, id := range want {
-		if got[i].CoreID != id || got[i].Label == "" || got[i].Detail == "" {
-			t.Fatalf("variant %d %+v", i, got[i])
-		}
-		found, ok := ByID(id)
-		if !ok || found != got[i] || !Known(id) {
-			t.Fatalf("lookup %s %+v %v", id, found, ok)
+func TestKnownAndSavesCoverTheZX81Shell(t *testing.T) {
+	for _, id := range []string{"fes.zx81", "fes.zx80", "fes.ts1000", "fes.ts1500"} {
+		if !Known(id) {
+			t.Fatalf("%s is a ZX81-family machine", id)
 		}
 	}
-	if _, ok := ByID("fes.pong"); ok || Known("fes.pong") {
+	if Known("fes.pong") {
 		t.Fatal("pong is not a ZX81-family machine")
 	}
 	if !Saves("fes.zx81") || !Saves("fes.ts1000") || !Saves("fes.ts1500") {

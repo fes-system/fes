@@ -149,7 +149,7 @@ class DE25MenuPackageTests(unittest.TestCase):
 
     def prepare_async_fit(self):
         revision, captured, identities, execution = self.prepare_repository()
-        record = producer.create_build_record(self.root, 'https://github.com/DeanoC/fes', revision,
+        record = producer.create_build_record(self.root, 'https://github.com/fes-system/fes', revision,
                                                identities, execution, captured)
         # These retained reports predate the numerical video-output profile.
         # Keep that historical fixture explicit; production records select it.
@@ -381,7 +381,7 @@ class DE25MenuPackageTests(unittest.TestCase):
     def test_canonical_record_verifies_immutable_source_and_binds_tool_execution_bytes(self):
         revision, captured, identities, execution = self.prepare_repository()
         def record(ids=identities, run=execution, selected=revision):
-            return producer.create_build_record(self.root, 'https://github.com/DeanoC/fes', selected, ids, run, captured)
+            return producer.create_build_record(self.root, 'https://github.com/fes-system/fes', selected, ids, run, captured)
         original = record()
         self.assertEqual(json.loads(original)['parameters']['reset_release_timing'],
                          producer.TIMED_RESET_RELEASE)
@@ -401,14 +401,14 @@ class DE25MenuPackageTests(unittest.TestCase):
 
     def test_shared_producer_api_keeps_native_record_and_explicit_tool_identity(self):
         revision, captured, identities, execution = self.prepare_repository()
-        expected = producer.create_build_record(self.root, 'https://github.com/DeanoC/fes',
+        expected = producer.create_build_record(self.root, 'https://github.com/fes-system/fes',
             revision, identities, execution, captured)
         builder = SimpleNamespace(capture=lambda selected: captured if selected == revision else None)
         paths = {name: self.root / name for name in identities}
         with patch.object(producer, 'scanout', return_value=builder), \
                 patch.object(producer, 'authenticate_tools', return_value=(paths, identities)) as authenticate, \
                 patch.dict(os.environ, {'QUARTUS_ROOTDIR': '/explicit-pro'}):
-            actual = producer.create_build_record(self.root, 'https://github.com/DeanoC/fes', revision,
+            actual = producer.create_build_record(self.root, 'https://github.com/fes-system/fes', revision,
                 identities, execution=execution, identity_version=2)
             self.assertEqual(actual, expected)
             tools = producer._authenticate_tools(self.root, cache_root=self.root / 'unrelated-oss-cache')
@@ -417,7 +417,7 @@ class DE25MenuPackageTests(unittest.TestCase):
             self.assertEqual({name: tool.identity for name, tool in tools.items()}, identities)
         for version in (1, True, 2.0):
             with self.subTest(identity_version=version), self.assertRaises(producer.BuildError):
-                producer.create_build_record(self.root, 'https://github.com/DeanoC/fes', revision,
+                producer.create_build_record(self.root, 'https://github.com/fes-system/fes', revision,
                     identities, execution=execution, captured=captured, identity_version=version)
 
     def test_shared_clean_source_check_cannot_change_pinned_inputs(self):
@@ -442,7 +442,7 @@ class DE25MenuPackageTests(unittest.TestCase):
 
     def test_manifest_selects_only_the_real_de25_menu_contract(self):
         revision, captured, identities, execution = self.prepare_repository()
-        record = producer.create_build_record(self.root, 'https://github.com/DeanoC/fes', revision, identities, execution, captured)
+        record = producer.create_build_record(self.root, 'https://github.com/fes-system/fes', revision, identities, execution, captured)
         payload = self.root / 'core.rbf'
         payload.write_bytes(b'candidate payload')
         fields = tomllib.loads(producer.manifest(record, payload).decode())

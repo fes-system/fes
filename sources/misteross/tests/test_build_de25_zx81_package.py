@@ -56,7 +56,7 @@ class ZX81ProducerTests(unittest.TestCase):
         self.execution={'toolchain':'quartus','fixture':True}
 
     def record(self):
-        return producer.create_build_record(self.root,'https://github.com/DeanoC/fes',self.revision,
+        return producer.create_build_record(self.root,'https://github.com/fes-system/fes',self.revision,
                                              self.tools,self.execution,self.captured)
 
     def test_record_binds_standard_machine_and_allocated_memory_bridge(self):
@@ -71,7 +71,7 @@ class ZX81ProducerTests(unittest.TestCase):
         self.assertFalse(value['parameters']['expansion_socket'])
         self.assertEqual(value['parameters']['reset_timing_policy'],producer.common.TIMED_RESET_RELEASE)
         changed=dict(self.tools,quartus='changed actual compiler')
-        other=producer.create_build_record(self.root,'https://github.com/DeanoC/fes',self.revision,changed,self.execution,self.captured)
+        other=producer.create_build_record(self.root,'https://github.com/fes-system/fes',self.revision,changed,self.execution,self.captured)
         self.assertEqual(build_identity(record),build_identity(other))
         self.assertNotEqual(json.loads(record)['identities']['toolchain'],json.loads(other)['identities']['toolchain'])
         name='sources/misteross/cores/fes-common/rtl/z80/engine.sv';self.captured[name]=b'changed'
@@ -212,7 +212,7 @@ class ZX81ProducerTests(unittest.TestCase):
         ids=set()
         for key in producer.MODELS:
             with self.subTest(model=key):
-                raw=producer.create_build_record(self.root,'https://github.com/DeanoC/fes',self.revision,
+                raw=producer.create_build_record(self.root,'https://github.com/fes-system/fes',self.revision,
                                                  self.tools,self.execution,self.captured,model=key)
                 fields=verify_record_source_at_revision(self.root,raw)
                 machine=producer.MACHINES[key]
@@ -228,7 +228,7 @@ class ZX81ProducerTests(unittest.TestCase):
                     producer.manifest(json.dumps(changed).encode(),payload)
         self.assertEqual(len(ids),4)
         with self.assertRaisesRegex(producer.BuildError,'must be one of'):
-            producer.create_build_record(self.root,'https://github.com/DeanoC/fes',self.revision,
+            producer.create_build_record(self.root,'https://github.com/fes-system/fes',self.revision,
                                          self.tools,self.execution,self.captured,model='zx82')
 
     def test_model_selection_refuses_before_any_build(self):
@@ -249,7 +249,7 @@ class ZX81ProducerTests(unittest.TestCase):
 
     def test_static_record_has_independent_control_identity_and_no_constant_pcm_policy(self):
         def record(controller='1' * 32, placement='X2 Y7 X26 Y12'):
-            return static.create_build_record(self.root, 'https://github.com/DeanoC/fes', self.revision,
+            return static.create_build_record(self.root, 'https://github.com/fes-system/fes', self.revision,
                 self.tools, self.execution, self.captured, control_build_id=controller,
                 placement=placement, routing='X1 Y6 X27 Y13')
         raw = record(); fields = verify_record_source_at_revision(self.root, raw)
@@ -268,7 +268,7 @@ class ZX81ProducerTests(unittest.TestCase):
         with self.assertRaises(producer.BuildError): record(placement='X2 Y7 X26 Y12; ignored')
 
     def test_static_manifest_post_fit_seals_do_not_change_the_functional_id(self):
-        record = static.create_build_record(self.root, 'https://github.com/DeanoC/fes', self.revision,
+        record = static.create_build_record(self.root, 'https://github.com/fes-system/fes', self.revision,
             self.tools, self.execution, self.captured, control_build_id='1' * 32,
             placement='X2 Y7 X26 Y12', routing='X1 Y6 X27 Y13')
         base = self.root / 'core.rbf'; base.write_bytes(b'synthetic base, never deploy')

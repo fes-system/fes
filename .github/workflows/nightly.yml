@@ -6,6 +6,11 @@ on:
   schedule:
     - cron: '17 1 * * *'
   workflow_dispatch:
+    inputs:
+      rebuild:
+        description: Space-separated board/core cells to rebuild even though nothing they own changed (e.g. de10-nano/fes.zx81)
+        required: false
+        default: ''
 permissions:
   contents: read
 jobs:
@@ -14,8 +19,11 @@ jobs:
   pcxt-com:
     # Configure this environment to allow protected main only before enabling
     # this job. A dispatchable workflow on another ref must not use this host.
+    # The local runners are not part of GitHub CI yet (Deano, 2026-12-06): this
+    # job and qualification stay off until the FES_LOCAL_RUNNERS variable is
+    # set to 'true' on the repository or organization.
     if: >-
-      github.repository == 'DeanoC/fes' && github.ref == 'refs/heads/main' &&
+      vars.FES_LOCAL_RUNNERS == 'true' && github.repository == 'fes-system/fes' && github.ref == 'refs/heads/main' &&
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     environment: pcxt-nightly-main
     runs-on: [self-hosted, linux, x64, chip-3090]
@@ -122,7 +130,7 @@ jobs:
   qualification:
     needs: [regression, pcxt-com]
     if: >-
-      !cancelled() && github.repository == 'DeanoC/fes' && github.ref == 'refs/heads/main' &&
+      !cancelled() && vars.FES_LOCAL_RUNNERS == 'true' && github.repository == 'fes-system/fes' && github.ref == 'refs/heads/main' &&
       needs.regression.outputs.producers_sha == github.sha
     environment: pcxt-nightly-main
     permissions:
@@ -148,6 +156,7 @@ jobs:
         env:
           PRODUCERS_SHA: ${{ needs.regression.outputs.producers_sha }}
           GH_TOKEN: ${{ github.token }}
+          REBUILD: ${{ inputs.rebuild }}
           PCXT_COM: ${{ needs.pcxt-com.result }}
           STORE: ${{ vars.FES_QUALIFICATION_STORE }}
           CONFIG: ${{ vars.FES_QUALIFICATION_CONFIG }}
@@ -168,7 +177,12 @@ jobs:
             --slurpfile families "$families" \
             --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" \
             '{main:$main,producers_sha:$producers,families:$families[0],pcxt_com:$com,run_url:$url}' > "$receipt"
-          python3 scripts/nightly_qualification.py --store "$STORE" run --config "$CONFIG" --sha "$GITHUB_SHA" --simulations "$receipt"
+          rebuild=()
+          for cell in $REBUILD; do
+            [[ "$cell" =~ ^de(10|25)-nano/fes\.[a-z0-9-]+$ ]] || { echo "invalid rebuild cell: $cell" >&2; exit 1; }
+            rebuild+=(--rebuild "$cell")
+          done
+          python3 scripts/nightly_qualification.py --store "$STORE" run --config "$CONFIG" --sha "$GITHUB_SHA" --simulations "$receipt" "${rebuild[@]}"
   report:
     # Lander owns nightly triage: open or update one tracking issue on failure.
     # A cancelled run is not a regression, so it files nothing.
@@ -199,5 +213,5 @@ jobs:
             gh issue comment "$number" --body "$body"
           else
             gh label create nightly-regression --color B60205 --description 'Nightly full regression failure' 2>/dev/null || true
-            gh issue create --title "$title" --label nightly-regression --label lane:lander --body "$body"
+            gh issue create --title "$title" --label nightly-regression --body "$body"
           fi

@@ -162,7 +162,7 @@ revision=subprocess.check_output(['git','-C',str(root),'rev-parse','HEAD'],text=
 current={'inputs':source_input_closure(root,source_roots_for_inputs(inputs),policy=POLICY),
          'source_roots':source_roots_for_inputs(inputs),'source_closure_policy':POLICY,
          'tools':{'yosys':'synthetic validated fixture'},'execution':{'version':1,'gpu_device':0},'revision':revision,'map':layout.MAP}
-record=(shell_producer.create_build_record(root,'https://github.com/DeanoC/fes.git',revision,current['tools'],execution=current['execution']) if st else shell_producer.create_build_record(root,'https://github.com/DeanoC/fes.git',revision,current['tools'],current['execution'],**options))
+record=(shell_producer.create_build_record(root,'https://github.com/fes-system/fes.git',revision,current['tools'],execution=current['execution']) if st else shell_producer.create_build_record(root,'https://github.com/fes-system/fes.git',revision,current['tools'],current['execution'],**options))
 base=LoadedRbf(die=SX120F,header=bytes(header_nbytes(SX120F)),cram=bytearray((SX120F.cram_sx*SX120F.cram_sy+7)//8),compressed=True)
 base_bytes=rbf_save(base,compressed=True)
 evidence={'build_id':build_identity(record),'rbf':{'sha256':sha(base_bytes),'size':len(base_bytes)}}
@@ -176,7 +176,7 @@ if st:
     evidence['rom']={'id':rom_id,'role':rom_role,'source_size':rom_size,'file':'rom-map.json','size':len(rom_map),'sha256':sha(rom_map)}
 else:
     evidence['rom_map']={'file':'rom-map.json','size':len(rom_map),'sha256':sha(rom_map)}
-manifest=(shell_producer._manifest(record,evidence,'https://github.com/DeanoC/fes.git',revision,current['tools']) if st else shell_producer.manifest(record,evidence,'https://github.com/DeanoC/fes.git',revision,current['tools'],**options))
+manifest=(shell_producer._manifest(record,evidence,'https://github.com/fes-system/fes.git',revision,current['tools']) if st else shell_producer.manifest(record,evidence,'https://github.com/fes-system/fes.git',revision,current['tools'],**options))
 package_id=package_identity(manifest,base_bytes,rom_map,format_version=3 if st else 4)
 package=output/package_id; package.mkdir()
 for name,value in [('manifest.toml',manifest),('core.rbf',base_bytes)]: (package/name).write_bytes(value)

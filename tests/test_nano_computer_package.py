@@ -24,7 +24,7 @@ def inputs(model='zx81'):
   computer={'hps_initialization':'HPS FIRST'},
   rom_transport=rom_transport.selection(True,model),package_contract='fes.computer')
 def record(i):
- return seal.make_record(i,'1'*40,'https://github.com/DeanoC/fes',{'quartus-version':'synthetic fixture; no Quartus execution'})
+ return seal.make_record(i,'1'*40,'https://github.com/fes-system/fes',{'quartus-version':'synthetic fixture; no Quartus execution'})
 '''
 
 

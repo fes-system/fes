@@ -94,7 +94,7 @@ class NightlyKitWorkerTest(unittest.TestCase):
         }
         simulation = {
             "main": head,
-            "run_url": "https://github.com/DeanoC/fes/actions/runs/1/attempts/1",
+            "run_url": "https://github.com/fes-system/fes/actions/runs/1/attempts/1",
         }
         simulation_raw = json.dumps(simulation).encode()
         self.request["simulations_sha256"] = worker.sha(simulation_raw)

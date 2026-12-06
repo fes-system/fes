@@ -46,7 +46,9 @@ fields.
 DE25 entries are added as separate `[[cores]]` rows with their own archive
 once DE25 packages are published.
 
-`media_profile.firmware_file` says, in words, which firmware file a user
+`family_id` groups variants of one machine; kits list the installed members
+of the `zx81` family in the ZX81 setup picker with `description` as each
+one's detail line (video standard, BASIC size, RAM). `media_profile.firmware_file` says, in words, which firmware file a user
 supplies when FES cannot ship it; the firmware card shows it. Kit software
 before this field rejects an index that sets it (strict decode), so publish it
 only once kits run a build that reads it. `label` is the name kits show for an installed core (Home, the core library,

@@ -1,0 +1,109 @@
+"""Decide when a built core package must be rebuilt (the OS + app model).
+
+An existing .fcore stays in use until one of these holds:
+
+* something the core owns changed since the commit it was built from
+  (config/core-ownership.toml plus its producer script, toolchain lock and
+  recipe entry);
+* an interface it declares is no longer offered at the same major version
+  (ABI, its interfaces, fabric contracts, and the target programming profile
+  in sources/mister-packages/packages); a minor bump stays compatible;
+* someone asked for a rebuild.
+
+Shared RTL, generators and board infrastructure reach a core the next time it
+is built, like a statically linked library. Provenance is the repository and
+the commit a package was built from; no per-file hashes are needed to decide.
+"""
+import dataclasses
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import tomllib
+
+ROOT = Path(__file__).resolve().parents[1]
+OWNERSHIP = ROOT / "config/core-ownership.toml"
+CONTRACTS = ROOT / "sources/mister-packages/packages"
+MISTEROSS = "sources/misteross"
+# Acceptance requirements and machine-local locations never rebuild a package.
+NON_BUILD_RECIPE_FIELDS = frozenset({"hil_check", "hil_kits", "cache_root"})
+
+
+def _ownership(path=OWNERSHIP):
+    data = tomllib.loads(path.read_text())
+    if data.get("version") != 1:
+        raise ValueError("unsupported core ownership version")
+    return data
+
+
+def owned_paths(recipe, ownership=None):
+    """Repository-relative paths whose change rebuilds this board/core cell."""
+    data = _ownership() if ownership is None else ownership
+    cores = data.get("cores", {})
+    if recipe.core_id not in cores:
+        raise ValueError("no ownership recorded for " + recipe.core_id)
+    board = data.get("boards", {}).get(recipe.board, {})
+    paths = {*cores[recipe.core_id], *board.get(recipe.core_id, ()),
+             recipe.producer_script, recipe.lock_path}
+    if any(not isinstance(path, str) or not path or path.startswith("/") or ".." in Path(path).parts
+           for path in paths):
+        raise ValueError("invalid owned path for " + recipe.core_id)
+    return sorted(MISTEROSS + "/" + path for path in paths)
+
+
+def recipe_digest(recipe):
+    """Digest of the recipe fields that decide what is built."""
+    fields = {key: value for key, value in dataclasses.asdict(recipe).items()
+              if key not in NON_BUILD_RECIPE_FIELDS}
+    raw = json.dumps(fields, sort_keys=True, separators=(",", ":"), default=str).encode()
+    return hashlib.sha256(raw).hexdigest()
+
+
+def owned_changes(recipe, built, head, root=ROOT):
+    """Owned paths changed between the commit a package was built from and head."""
+    result = subprocess.run(["git", "-C", str(root), "diff", "--name-only", "--no-renames",
+                             built, head, "--", *owned_paths(recipe)],
+                            check=True, capture_output=True, text=True)
+    return [line for line in result.stdout.splitlines() if line]
+
+
+def _yaml(path):
+    import yaml  # PyYAML; the contract files are YAML, read only here.
+    return yaml.safe_load(path.read_text())
+
+
+def contract_registry(root=CONTRACTS):
+    """Offered contracts: majors by ABI, interface and fabric id; profiles by platform."""
+    abis, interfaces, profiles = {}, {}, {}
+    for path in sorted((root / "abi").glob("*.yaml")):
+        abi = _yaml(path)
+        abis[abi["id"]] = abi["major"]
+        for interface in abi.get("interfaces") or ():
+            interfaces.setdefault(interface["id"], set()).add(interface["major"])
+    for path in sorted((root / "fabric").glob("*.yaml")):
+        fabric = _yaml(path)
+        interfaces.setdefault(fabric["id"], set()).add(fabric["major"])
+    for path in sorted((root / "programming").glob("*.yaml")):
+        registry = _yaml(path)
+        for profile in registry.get("profiles") or ():
+            profiles[(registry["platform"], profile["id"])] = {
+                (abi["id"], abi["major"]) for abi in profile.get("abis") or ()}
+    return dict(abis=abis, interfaces=interfaces, profiles=profiles)
+
+
+def incompatibilities(manifest, registry):
+    """Why the current platform no longer offers what this package declares."""
+    problems = []
+    abi = manifest["abi"]
+    if registry["abis"].get(abi["id"]) != abi["major"]:
+        problems.append(f"ABI {abi['id']} {abi['major']}.x is no longer offered")
+    for interface in manifest.get("interfaces") or ():
+        if interface["major"] not in registry["interfaces"].get(interface["id"], ()):
+            problems.append(f"interface {interface['id']} {interface['major']}.x is no longer offered")
+    target = manifest["target"]
+    profile = registry["profiles"].get((target["platform"], target.get("programming_profile")))
+    if profile is None:
+        problems.append(f"programming profile {target.get('programming_profile')} is gone from {target['platform']}")
+    elif (abi["id"], abi["major"]) not in profile:
+        problems.append(f"programming profile {target['programming_profile']} no longer takes {abi['id']} {abi['major']}.x")
+    return problems

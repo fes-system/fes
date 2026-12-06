@@ -40,6 +40,9 @@ type Store struct {
 	io    sync.Mutex
 	mu    sync.Mutex
 	cache map[string]cached
+	// ids is every core id with an entry, read from the directory once and
+	// kept current by Put.
+	ids map[string]bool
 }
 
 type cached struct {
@@ -98,6 +101,9 @@ func (s *Store) Put(e Entry) error {
 	}
 	s.mu.Lock()
 	s.cache[e.Core.CoreID] = cached{entry: e, ok: true}
+	if s.ids != nil {
+		s.ids[e.Core.CoreID] = true
+	}
 	s.mu.Unlock()
 	return nil
 }

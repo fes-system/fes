@@ -67,10 +67,16 @@ def normalize_known_origin(origin):
         return None
     match = re.fullmatch(
         r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)"
-        r"DeanoC/([A-Za-z0-9_.-]+?)(?:\.git)?", origin, re.IGNORECASE)
-    repositories = {name.lower(): name for name in ("fes", *COMPONENTS)}
-    if match and match[1].lower() in repositories:
-        return "https://github.com/DeanoC/" + repositories[match[1].lower()] + ".git"
+        r"(DeanoC|fes-system)/([A-Za-z0-9_.-]+?)(?:\.git)?", origin, re.IGNORECASE)
+    if not match:
+        return origin
+    owner, name = match[1].lower(), match[2].lower()
+    # FES itself lives in fes-system; its former DeanoC home is not first-party.
+    if owner == "fes-system" and name == "fes":
+        return "https://github.com/fes-system/fes.git"
+    repositories = {component.lower(): component for component in COMPONENTS}
+    if owner == "deanoc" and name in repositories:
+        return "https://github.com/DeanoC/" + repositories[name] + ".git"
     return origin
 
 
