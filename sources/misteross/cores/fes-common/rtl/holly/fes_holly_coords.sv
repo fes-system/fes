@@ -58,9 +58,7 @@ package fes_holly_coords;
         return significand >> (126 - exponent);
     endfunction
 
-    function automatic logic signed [17:0] uv_fixed(input logic [31:0] bits);
-        logic signed [25:0] value;
-        value = scaled(bits, 14);
+    function automatic logic signed [17:0] clamp_uv(input logic signed [25:0] value);
         if (value > 26'sd131071)
             return 18'sd131071;
         if (value < -26'sd131072)

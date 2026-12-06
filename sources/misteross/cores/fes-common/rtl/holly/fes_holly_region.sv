@@ -32,7 +32,8 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15) (
     import fes_holly_coords::*;
     typedef enum logic [4:0] {IDLE, REGION, CLEAR, POINTER, OBJECT, SELECT_TRI,
         HEADER, VERTEX, DRAW, NEXT_LIST, WRITEOUT, NEXT_REGION, FINISH, FAILED, BG_HEADER, BG_COLOR, BG_FIRST, BG_SECOND,
-        SORT_Z, SORT_KEY, SORT_INSERT, SORT_STORE, SORT_DISPATCH, SORT_VERTEX, TAG_START, TAG_SCAN, TAG_FLUSH, TAG_LOAD} state_t;
+        SORT_Z, SORT_KEY, SORT_INSERT, SORT_STORE, SORT_DISPATCH, SORT_VERTEX, TAG_START, TAG_SCAN, TAG_FLUSH, TAG_LOAD,
+        UV_RANGE, UV_BASE, UV_REBASE} state_t;
     state_t state;
     logic [22:0] region_ptr, object_ptr, block_ptr, word_ptr;
     logic [22:0] origin;
@@ -49,6 +50,24 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15) (
     localparam logic signed [31:0] NORMAL_MAX = (1 << 25)-1;
     localparam logic signed [31:0] NORMAL_MIN_X = -(1 << 25) + ((TILES_X-1) << 19);
     localparam logic signed [31:0] NORMAL_MIN_Y = -(1 << 25) + ((TILES_Y-1) << 19);
+    logic [2:0][25:0] wide_u, wide_v;
+    logic [2:0] over_u, over_v;
+    logic uv_axis;
+    logic [1:0] uv_point;
+    logic signed [25:0] minimum_uv, maximum_uv, uv_origin;
+    wire signed [25:0] decoded_uv = scaled(parameter_data, 14);
+    wire over_uv = decoded_uv[25:18] != {8{decoded_uv[17]}};
+    wire repeat_u = !tsp[16] && (|over_u);
+    wire repeat_v = !tsp[15] && (|over_v);
+    wire signed [25:0] axis_uv = $signed(uv_axis ? wide_v[uv_point] : wide_u[uv_point]);
+    // Choose the even integer nearest the center of the triangle's UV range.
+    // Translating all vertices together preserves perspective interpolation
+    // and both ordinary wrapping and two-period mirrored wrapping.
+    wire signed [10:0] centered_uv = 11'((27'(minimum_uv) + 27'(maximum_uv) + 27'sd32768) >>> 16);
+    for (genvar i = 0; i < 3; i++) begin : narrow_uv
+        assign u[i] = clamp_uv($signed(wide_u[i]));
+        assign v[i] = clamp_uv($signed(wide_v[i]));
+    end
     logic [2:0][31:0] z;
     // A common binary exponent cancels in the perspective divide. Keep the
     // SH-4 vertex precision independently of the tile depth-buffer format.
@@ -350,9 +369,14 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15) (
                         exponent[vertex_index] <= parameter_data[30:23];
                         significand[vertex_index] <= {|parameter_data[30:23], parameter_data[22:0]};
                     end
-                    3: if (isp[25]) u[vertex_index] <= uv_fixed(parameter_data);
-                       else colors[vertex_index] <= parameter_data;
-                    4: v[vertex_index] <= uv_fixed(parameter_data);
+                    3: if (isp[25]) begin
+                        wide_u[vertex_index] <= decoded_uv;
+                        over_u[vertex_index] <= over_uv;
+                    end else colors[vertex_index] <= parameter_data;
+                    4: begin
+                        wide_v[vertex_index] <= decoded_uv;
+                        over_v[vertex_index] <= over_uv;
+                    end
                     5: colors[vertex_index] <= parameter_data;
                     6: offsets[vertex_index] <= parameter_data[23:0];
                     default: ;
@@ -360,8 +384,32 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15) (
                 if (field_index == skip+3'd2) begin
                     field_index <= 0;
                     vertex_index <= vertex_index + 1'b1;
-                    if (vertex_index == 2) state <= DRAW;
+                    if (vertex_index == 2) begin
+                        uv_axis <= !repeat_u;
+                        uv_point <= 0;
+                        state <= isp[25] && skip >= 3 && (repeat_u || repeat_v) ? UV_RANGE : DRAW;
+                    end
                 end else field_index <= field_index + 1'b1;
+            end
+            UV_RANGE: begin
+                if (uv_point == 0 || axis_uv < minimum_uv) minimum_uv <= axis_uv;
+                if (uv_point == 0 || axis_uv > maximum_uv) maximum_uv <= axis_uv;
+                uv_point <= uv_point + 1'b1;
+                if (uv_point == 2) state <= UV_BASE;
+            end
+            UV_BASE: begin
+                uv_origin <= {centered_uv,15'b0};
+                uv_point <= 0;
+                state <= UV_REBASE;
+            end
+            UV_REBASE: begin
+                if (uv_axis) wide_v[uv_point] <= axis_uv - uv_origin;
+                else wide_u[uv_point] <= axis_uv - uv_origin;
+                if (uv_point == 2) begin
+                    uv_point <= 0;
+                    state <= !uv_axis && repeat_v ? UV_RANGE : DRAW;
+                    uv_axis <= 1;
+                end else uv_point <= uv_point + 1'b1;
             end
             DRAW: if (accepted) begin
                 if (resolving) state <= exhausted ? TAG_FLUSH : TAG_SCAN;

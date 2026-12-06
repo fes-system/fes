@@ -219,6 +219,40 @@ module fes_holly_texture_tb;
             else $fatal(1, "source-alpha/one blending produced %h", pixels[1][1]);
     endtask
 
+    task automatic check_mirrored_uv_range();
+        logic [15:0] baseline_pixels[32][32];
+        logic [31:0] u0, u1, v0, v1;
+        format_test = 0;
+        white_texture = 0;
+        for (int shifted=0; shifted<2; shifted++) begin
+            list_init = 1;
+            texture_invalidate = 1;
+            @(negedge clk);
+            list_init = 0;
+            texture_invalidate = 0;
+            // Same perspective triangle, mirrored on both axes. The second
+            // render adds +10 U and -12 V to all three unwrapped vertices.
+            packet('{32'h828c000a,32'hc8800000,32'h949620c0,32'h10000020,0,0,0,0});
+            u0 = shifted != 0 ? 32'h41200000 : 0;
+            u1 = shifted != 0 ? 32'h41300000 : 32'h3f800000;
+            v0 = shifted != 0 ? 32'hc1400000 : 0;
+            v1 = shifted != 0 ? 32'hc1300000 : 32'h3f800000;
+            packet('{32'he0000000,0,0,32'h3f800000,u0,v0,32'hffffffff,0});
+            packet('{32'he0000000,32'h41800000,0,32'h40000000,u1,v0,32'hffffffff,0});
+            packet('{32'hf0000000,0,32'h41800000,32'h3f800000,u0,v1,32'hffffffff,0});
+            packet('{default:0});
+            render_frame();
+            assert (primitive_count == 1 && pixels[1][1] != pixels[6][6]);
+            for (int y=0; y<32; y++) for (int x=0; x<32; x++) begin
+                if (shifted == 0) baseline_pixels[y][x] = pixels[y][x];
+                else assert (pixels[y][x] == baseline_pixels[y][x])
+                    else $fatal(1, "Mirrored UV rebasing changed pixel (%0d,%0d): %h != %h",
+                                x, y, pixels[y][x], baseline_pixels[y][x]);
+            end
+        end
+        $display("Perspective texture repeat survives UV outside the interpolator range PASS");
+    endtask
+
     task automatic overlap_triangle(input bit near_face);
         logic [31:0] z;
         z = near_face ? 32'h40000000 : 32'h3f800000;
@@ -440,6 +474,7 @@ module fes_holly_texture_tb;
             check_direct_format(layout_index[0], 2, 16'hacf3, 16'h8544);
         end
         check_split_intensity_and_additive();
+        check_mirrored_uv_range();
         check_visibility(0);
         check_visibility(1);
         $display("Opaque resolve shaded only visible pixels in both draw orders");
