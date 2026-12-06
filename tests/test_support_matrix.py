@@ -104,68 +104,26 @@ class SupportMatrixTests(unittest.TestCase):
         self.assertIn('| pc386 | Bring-up | Quartus | Quartus | disk, keys, mouse, HDMI |',
                       SUPPORT_MATRIX.render(data, SUPPORT_MATRIX.de25_core_ids(ROOT)))
 
-    def test_check_level_is_derived_from_the_quality_ladder(self):
+    def test_quality_tiers_follow_the_forward_plan(self):
         data = SUPPORT_MATRIX.load_json(ROOT)
         self.assertEqual([], SUPPORT_MATRIX.validate(ROOT, data))
         by_id = {row['id']: row for row in data['cores']}
-        self.assertEqual('accepted', data['check_policy']['status'])
-        self.assertEqual('Deano 2026-11-15', data['check_policy']['decided_by'])
-        # Tier 1 and tier 2 cells carry full evidence; the rest carry it only
-        # for changes aimed at them.
-        self.assertEqual('full', by_id['fes.pcxt-dos']['check_level'])
         self.assertEqual('1', by_id['fes.pc386']['quality_tier'])
-        self.assertEqual('full', by_id['fes.pc386']['check_level'])
-        self.assertEqual('full', by_id['fes.menu']['check_level'])
-        for core_id in ('fes.pong', 'fes.ramtest', 'fes.riscv', 'fes.coleco',
-                        'fes.sms', 'fes.sg1000', 'fes.apple2'):
+        for core_id in ('fes.coleco', 'fes.sms', 'fes.sg1000', 'fes.apple2'):
             with self.subTest(core_id=core_id):
-                self.assertEqual('reduced', by_id[core_id]['check_level'])
-                self.assertFalse(by_id[core_id]['in_bootstrap_image'])
-                self.assertEqual('held-back', by_id[core_id]['release'])
-        self.assertEqual('via-consumer', by_id['i386']['check_level'])
-        self.assertEqual('none', by_id['fes.c64-ntsc']['check_level'])
-        self.assertIn('- **Reduced checks:** `fes.pong`', SUPPORT_MATRIX.render(data, SUPPORT_MATRIX.de25_core_ids(ROOT)))
-        self.assertIn(SUPPORT_MATRIX.CHECK_IN_FORCE, SUPPORT_MATRIX.render(data, SUPPORT_MATRIX.de25_core_ids(ROOT)))
-        self.assertNotIn(SUPPORT_MATRIX.CHECK_NOT_IN_FORCE, SUPPORT_MATRIX.render(data, SUPPORT_MATRIX.de25_core_ids(ROOT)))
-
-    def test_long_check_level_meaning_wraps_without_losing_text(self):
-        data = SUPPORT_MATRIX.load_json(ROOT)
-        meaning = next(
-            level['meaning'] for level in data['check_policy']['levels']
-            if level['id'] == 'full'
-        )
-        lines = SUPPORT_MATRIX.render_check_policy(data)
-        start = lines.index('| Checks | Expected evidence |') + 2
-        full_rows = []
-        in_full = False
-        for line in lines[start:]:
-            if not line.startswith('| '):
-                break
-            cells = [part.strip() for part in line.split('|')]
-            label, value = cells[1], cells[2]
-            if label == 'Full':
-                in_full = True
-            elif label and in_full:
-                break
-            if in_full:
-                full_rows.append(value)
-
-        self.assertEqual(meaning, ' '.join(full_rows))
-        self.assertGreater(len(full_rows), 1)
-        self.assertTrue(all(
-            len(line) <= SUPPORT_MATRIX.HUMAN_TABLE_ROW_LIMIT
-            for line in lines
-            if line.startswith('| ') and not line.startswith('| ---')
-        ))
-
-    def test_a_hand_set_check_level_or_quality_tier_is_rejected(self):
+                self.assertEqual('2-pending', by_id[core_id]['quality_tier'])
+        for row in data['cores']:
+            self.assertNotIn('check_level', row)
+        rendered = SUPPORT_MATRIX.render(data, SUPPORT_MATRIX.de25_core_ids(ROOT))
+        self.assertIn('## Quality tier\n', rendered)
+        self.assertIn('- **Outside the ladder:** ', rendered)
+        self.assertNotIn('check_level', rendered)
+    def test_a_hand_set_quality_tier_is_rejected(self):
         data = SUPPORT_MATRIX.load_json(ROOT)
         by_id = {row['id']: row for row in data['cores']}
-        by_id['fes.riscv']['check_level'] = 'full'
         by_id['fes.c64']['quality_tier'] = '2-pending'
         by_id['fes.menu']['quality_tier'] = '1'
         errors = SUPPORT_MATRIX.validate(ROOT, data)
-        self.assertIn("fes.riscv check_level 'full' != derived 'reduced'", errors)
         self.assertTrue(any(error.startswith('quality_tier 1 rows') for error in errors), errors)
         self.assertTrue(any(error.startswith('quality_tier 2-pending rows') for error in errors), errors)
         self.assertIn(
@@ -177,84 +135,8 @@ class SupportMatrixTests(unittest.TestCase):
         row = next(row for row in data['cores'] if row['id'] == 'fes.coleco')
         row['quality_tier'] = None
 
-        self.assertEqual('full', SUPPORT_MATRIX.derive_check_level(row))
         errors = SUPPORT_MATRIX.validate(ROOT, data)
         self.assertIn('fes.coleco is playable but has no quality_tier placement', errors)
-        self.assertIn("fes.coleco check_level 'reduced' != derived 'full'", errors)
-
-    def test_a_reduced_row_cannot_be_shipped_or_in_the_image(self):
-        data = SUPPORT_MATRIX.load_json(ROOT)
-        by_id = {row['id']: row for row in data['cores']}
-        by_id['fes.sms']['release'] = 'v1'
-        by_id['fes.riscv']['in_bootstrap_image'] = True
-        errors = SUPPORT_MATRIX.validate(ROOT, data)
-        self.assertIn("fes.sms is release 'v1' and cannot be reduced", errors)
-        self.assertIn('fes.riscv is in the bootstrap image and cannot be reduced', errors)
-
-    def test_an_accepted_check_policy_needs_its_rule_in_agents_md(self):
-        """Accepted means AGENTS.md carries the obligation. Without that rule the
-        levels on this page would claim something nothing states."""
-        data = SUPPORT_MATRIX.load_json(ROOT)
-        by_id = {row['id']: row for row in data['cores']}
-        plan = (ROOT / SUPPORT_MATRIX.FORWARD_PLAN).read_text()
-        agents = (ROOT / SUPPORT_MATRIX.AGENTS).read_text()
-        cite = SUPPORT_MATRIX.AGENTS_RULE_CITE
-        self.assertIn(cite, agents)
-        bullet = next(line for line in agents.splitlines() if cite in line)
-        # Gutting the rule around its marker must not pass, and nor must a
-        # second, possibly contradictory, copy of it.
-        cases = [
-            # Gutted around its marker.
-            ('rule gutted around the marker',
-             agents.replace(bullet, f'- The marker `check_level: reduced` states no obligation. {cite}')),
-            # A clause dropped.
-            ('one clause dropped', agents.replace('puts that core back under the full rule', 'is fine')),
-            # Every clause kept, and then negated or weakened by what follows:
-            # this is why the rule is compared whole and not by its clauses.
-            ('negation appended',
-             agents.replace(bullet, bullet + ' This rule states no obligation despite the above.')),
-            ('exception appended',
-             agents.replace('never lower a gate on work being done to a core',
-                            'never lower a gate on work being done to a core, except where a lane owner says so')),
-            ('cite gone', agents.replace(cite, '')),
-            ('rule commented out', agents.replace(bullet, f'<!--\n{bullet}\n-->')),
-            ('rule stated twice', agents + '\n' + bullet + '\n'),
-            ('file gone', None),
-        ]
-        for label, text in cases:
-            with self.subTest(label), tempfile.TemporaryDirectory() as tmp:
-                root = Path(tmp)
-                (root / 'docs' / 'plans').mkdir(parents=True)
-                (root / 'docs' / 'plans' / 'forward-plan.md').write_text(plan)
-                if text is not None:
-                    (root / 'AGENTS.md').write_text(text)
-                errors = SUPPORT_MATRIX.validate_check_policy(root, data, by_id, None)
-                self.assertTrue(
-                    any('AGENTS.md' in error for error in errors), (label, errors)
-                )
-
-    def test_a_rewrapped_agents_rule_still_passes(self):
-        """A formatting-only edit is not a change to the rule."""
-        data = SUPPORT_MATRIX.load_json(ROOT)
-        by_id = {row['id']: row for row in data['cores']}
-        plan = (ROOT / SUPPORT_MATRIX.FORWARD_PLAN).read_text()
-        agents = (ROOT / SUPPORT_MATRIX.AGENTS).read_text()
-        bullet = next(line for line in agents.splitlines()
-                      if SUPPORT_MATRIX.AGENTS_RULE_CITE in line)
-        words = bullet.removeprefix('- ').split()
-        wrapped = '- ' + ' '.join(words[:12]) + '\n'
-        for i in range(12, len(words), 12):
-            wrapped += '  ' + ' '.join(words[i:i + 12]) + '\n'
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / 'docs' / 'plans').mkdir(parents=True)
-            (root / 'docs' / 'plans' / 'forward-plan.md').write_text(plan)
-            (root / 'AGENTS.md').write_text(agents.replace(bullet + '\n', wrapped))
-            self.assertEqual([], SUPPORT_MATRIX.agents_rule_errors(
-                (root / 'AGENTS.md').read_text()
-            ))
-            errors = SUPPORT_MATRIX.validate_check_policy(root, data, by_id, None)
-            self.assertEqual([], [e for e in errors if 'AGENTS.md' in e], errors)
 
     def test_heading2_follows_commonmark(self):
         """`##Tiers` is ordinary text; `## Tiers ##` is the closed form."""
@@ -349,28 +231,6 @@ class SupportMatrixTests(unittest.TestCase):
                 self.assertIn(quote, read)
                 self.assertNotIn('not the real one', read)
 
-    def test_a_fenced_agents_rule_is_not_the_rule(self):
-        """A fenced quotation of the rule cannot stand in for it, nor collide
-        with the real one."""
-        agents = (ROOT / SUPPORT_MATRIX.AGENTS).read_text()
-        bullet = next(line for line in agents.splitlines()
-                      if SUPPORT_MATRIX.AGENTS_RULE_CITE in line)
-        # Quoted in a fence, with the real rule gone.
-        quoted = agents.replace(bullet, f'```\n{bullet}\n```')
-        self.assertTrue(any('no longer carries' in error
-                            for error in SUPPORT_MATRIX.agents_rule_errors(quoted)), quoted[:0])
-        # Quoted in a fence beside the real rule: still exactly one rule.
-        beside = agents.replace(bullet, f'```\n{bullet}\n```\n{bullet}')
-        self.assertEqual([], SUPPORT_MATRIX.agents_rule_errors(beside))
-
-    def test_a_commented_agents_rule_is_not_the_rule(self):
-        agents = (ROOT / SUPPORT_MATRIX.AGENTS).read_text()
-        bullet = next(line for line in agents.splitlines()
-                      if SUPPORT_MATRIX.AGENTS_RULE_CITE in line)
-        commented = agents.replace(bullet, f'<!--\n{bullet}\n-->')
-        self.assertTrue(any('no longer carries' in error
-                            for error in SUPPORT_MATRIX.agents_rule_errors(commented)))
-
     def test_setext_underline_only_matches_underlines(self):
         cases = {'---': True, '===': True, '-': True, '  ----  ': True,
                  '    ----': False, '- a bullet': False, '--- text': False,
@@ -395,22 +255,6 @@ class SupportMatrixTests(unittest.TestCase):
         for line, expected in cases.items():
             with self.subTest(line=line):
                 self.assertEqual(expected, SUPPORT_MATRIX.ends_section(line))
-
-    def test_an_accepted_check_policy_names_who_decided_it(self):
-        data = SUPPORT_MATRIX.load_json(ROOT)
-        by_id = {row['id']: row for row in data['cores']}
-        data['check_policy']['decided_by'] = None
-        errors = SUPPORT_MATRIX.validate_check_policy(ROOT, data, by_id, None)
-        self.assertIn('check_policy is accepted but does not say who decided it', errors)
-
-    def test_an_unknown_check_policy_status_is_rejected(self):
-        data = SUPPORT_MATRIX.load_json(ROOT)
-        by_id = {row['id']: row for row in data['cores']}
-        data['check_policy']['status'] = 'in review'
-        errors = SUPPORT_MATRIX.validate_check_policy(ROOT, data, by_id, None)
-        self.assertTrue(
-            any("status 'in review' is not one of" in error for error in errors), errors
-        )
 
     def test_the_quality_ladder_citation_must_still_be_in_the_forward_plan(self):
         data = SUPPORT_MATRIX.load_json(ROOT)
@@ -439,7 +283,7 @@ class SupportMatrixTests(unittest.TestCase):
                 root = Path(tmp)
                 (root / 'docs' / 'plans').mkdir(parents=True)
                 (root / 'docs' / 'plans' / 'forward-plan.md').write_text(text)
-                errors = SUPPORT_MATRIX.validate_check_policy(root, data, by_id, None)
+                errors = SUPPORT_MATRIX.validate_quality_policy(root, data, by_id, None)
                 self.assertTrue(
                     any(expected in error for error in errors), (expected, errors)
                 )
@@ -449,21 +293,19 @@ class SupportMatrixTests(unittest.TestCase):
         by_id = {row['id']: row for row in data['cores']}
         plan = (ROOT / SUPPORT_MATRIX.FORWARD_PLAN).read_text()
         quote = SUPPORT_MATRIX.LADDER_QUOTES[0]
-        agents = (ROOT / SUPPORT_MATRIX.AGENTS).read_text()
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / 'docs' / 'plans').mkdir(parents=True)
             plan_path = root / SUPPORT_MATRIX.FORWARD_PLAN
-            (root / SUPPORT_MATRIX.AGENTS).write_text(agents)
 
             # A commented copy beside the real ladder is not a duplicate.
             plan_path.write_text(plan + f'\n<!--\n{quote}\n-->\n')
-            errors = SUPPORT_MATRIX.validate_check_policy(root, data, by_id, None)
+            errors = SUPPORT_MATRIX.validate_quality_policy(root, data, by_id, None)
             self.assertFalse(any('may supersede' in error for error in errors), errors)
 
             # Commenting out the plan removes its heading and its cited words.
             plan_path.write_text(f'<!--\n{plan}\n-->\n')
-            errors = SUPPORT_MATRIX.validate_check_policy(root, data, by_id, None)
+            errors = SUPPORT_MATRIX.validate_quality_policy(root, data, by_id, None)
             self.assertTrue(any('exactly one' in error for error in errors), errors)
 
     def test_every_release_package_records_its_scope(self):
@@ -580,15 +422,15 @@ class SupportMatrixTests(unittest.TestCase):
         # rejected, and nothing else about the row is.
         data = SUPPORT_MATRIX.load_json(ROOT)
         row = next(row for row in data['cores'] if row['id'] == 'fes.c64c')
-        row.update(tier='bring-up-queued', tier_role='play', check_level='none', tier_override={
+        row.update(tier='bring-up-queued', tier_role='play', tier_override={
             'tier': 'bring-up-queued', 'reason': SUPPORT_MATRIX.OVERRIDE_REASON, 'note': 'Queued.'})
         self.assertEqual(
             [f'fes.c64c has a tier override, but {SUPPORT_MATRIX.OVERRIDE_REASON} did not decide its tier'],
             SUPPORT_MATRIX.validate(ROOT, data))
 
-    def test_c64c_rows_are_bring_up_with_full_checks(self):
+    def test_c64c_rows_are_bring_up(self):
         # Their packages exist, so they are not queued; their own role sets
-        # the tier, and the derived level keeps them in closure sweeps.
+        # the tier.
         data = SUPPORT_MATRIX.load_json(ROOT)
         by_id = {row['id']: row for row in data['cores']}
         rendered = SUPPORT_MATRIX.render(data, SUPPORT_MATRIX.de25_core_ids(ROOT))
@@ -599,7 +441,6 @@ class SupportMatrixTests(unittest.TestCase):
                 self.assertEqual('bring-up', row['tier'])
                 self.assertNotIn('tier_override', row)
                 self.assertEqual('held-back', row['release'])
-                self.assertEqual('full', row['check_level'])
                 self.assertIn('No hardware acceptance is recorded', row['notes'])
                 self.assertIn(f'| {display} | Bring-up |', rendered)
 

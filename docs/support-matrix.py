@@ -156,29 +156,8 @@ QUALITY_TIER_IDS = {
     '2-pending': frozenset({'fes.coleco', 'fes.sms', 'fes.sg1000', 'fes.apple2'}),
     'utility': frozenset({'fes.pong', 'fes.ramtest', 'fes.riscv'}),
 }
-CHECK_LEVELS = frozenset({'full', 'reduced', 'via-consumer', 'none'})
 HUMAN_TABLE_ROW_LIMIT = 180
-CHECK_PROPOSED = 'proposed'
-CHECK_ACCEPTED = 'accepted'
-CHECK_STATUSES = frozenset({CHECK_PROPOSED, CHECK_ACCEPTED})
-CHECK_HEADINGS = {
-    CHECK_PROPOSED: 'Quality tier and checks (proposed)',
-    CHECK_ACCEPTED: 'Quality tier and checks',
-}
-CHECK_NOT_IN_FORCE = 'Proposed, not in force.'
-CHECK_IN_FORCE = 'In force.'
-# The obligation itself lives in AGENTS.md. While the matrix says accepted,
-# that rule has to be there: this is the phrase it is written with.
-AGENTS = Path('AGENTS.md')
-# Its unique citation finds the bullet. The rule is then compared whole, on
-# normalised whitespace: testing for clauses would pass a bullet that keeps
-# every clause and appends an exception or a negation to them. Rewording the
-# rule in AGENTS.md means updating this constant in the same change, which is
-# the point: the matrix cannot say accepted against a rule that moved under it.
-AGENTS_RULE_CITE = '(#1863, accepted 2026-11-15)'
-AGENTS_RULE = (
-    "For a core the support matrix records at `check_level: reduced`, that same closure change owes only the first of those three: its netlist comparison is still measured and recorded exactly as the rule above says, and the RBF reproduction, the timing and seal gate and the HIL are not expected of it. A netlist that is not byte-identical puts that core back under the full rule, as does any change that touches the core's own RTL, programs, toolchain lock or placement recipe, and as does any change that ships it. The levels are derived in `docs/support-matrix.py` from the quality ladder in `docs/plans/forward-plan.md` and are listed in [the support matrix](docs/support-matrix.md): they say which cores a sweep is not about, and they never lower a gate on work being done to a core, which the rule above this one still forbids. (#1863, accepted 2026-11-15)"
-)
+QUALITY_HEADING = 'Quality tier'
 AS_OF = '2026-10-29'
 # The shared rows' last_rtl_* signals were derived from DeanoC/fes history at
 # its main tip on AS_OF (8f06961a9). That history did not move to fes-system/fes
@@ -388,28 +367,6 @@ def markdown_list_item(lines: list[str], index: int) -> str | None:
     return ' '.join(' '.join(item).split())
 
 
-def derive_check_level(row: dict) -> str:
-    """Proposed per-change evidence level. From the role and the quality ladder.
-
-    Shared RTL is checked through the packages that embed it; a row with no
-    built artifact has nothing to check; bootstrap firmware always carries its
-    own evidence. A known reduced ladder placement carries reduced evidence;
-    missing or unknown placements fail closed at full evidence until classified.
-    """
-    if row['tier_role'] == 'shared':
-        return 'via-consumer'
-    if row['tier_role'] == 'reference' or row['tier'] == 'bring-up-queued':
-        return 'none'
-    if row['tier_role'] == 'firmware':
-        return 'full'
-    quality = row.get('quality_tier')
-    if quality == '1':
-        return 'full'
-    if quality in QUALITY_TIER_IDS:
-        return 'reduced'
-    return 'full'
-
-
 def effective_tier(row: dict) -> str:
     """Displayed tier. A recorded override replaces the derived result."""
     override = row.get('tier_override')
@@ -594,7 +551,7 @@ def render(data: dict, de25_ids: set[str]) -> str:
         names = [row['label'] for row in data['cores'] if row.get('release') == scope]
         lines.append(f"- **{title}:** {', '.join(names)}")
     lines += render_de25_progress(data)
-    lines += render_check_policy(data)
+    lines += render_quality_policy(data)
     lines += [
         '',
         '## Open',
@@ -772,11 +729,10 @@ def de25_receipt_errors(root: Path, core_id: str, kind: str, record, expected: d
     ]
 
 
-def render_check_policy(data: dict) -> list[str]:
-    """The quality ladder and the proposed per-change evidence level."""
-    policy = data['check_policy']
-    heading = CHECK_HEADINGS[policy['status']]
-    lines = ['', f'## {heading}', '']
+def render_quality_policy(data: dict) -> list[str]:
+    """The quality ladder."""
+    policy = data['quality_policy']
+    lines = ['', f'## {QUALITY_HEADING}', '']
     lines += [paragraph for note in policy['note'] for paragraph in (cell(note), '')]
     lines += [
         '| Quality tier | Meaning |',
@@ -784,17 +740,10 @@ def render_check_policy(data: dict) -> list[str]:
     ]
     for item in policy['quality_tiers']:
         lines.append(f"| {cell(item['label'])} | {cell(item['meaning'])} |")
-    lines += ['', '| Checks | Expected evidence |', '| --- | --- |']
-    for item in policy['levels']:
-        lines += table_entry_rows(item['label'], item['meaning'])
     lines.append('')
     for item in policy['quality_tiers']:
         names = [row['label'] for row in data['cores'] if row.get('quality_tier') == item['id']]
         lines.append(f"- **{item['label']}:** {', '.join(names) or 'none'}")
-    lines.append('')
-    for item in policy['levels']:
-        names = [row['label'] for row in data['cores'] if row.get('check_level') == item['id']]
-        lines.append(f"- **{item['label']} checks:** {', '.join(names) or 'none'}")
     return lines
 
 
@@ -1180,7 +1129,7 @@ def validate(root: Path, data: dict) -> list[str]:
     for phrase in (POLICY_CITE, QUARTUS_PRIMARY, DE25_CELL, 'empty-library status'):
         if phrase not in policy:
             errors.append(f'policy section is missing {phrase!r}')
-    errors += validate_check_policy(root, data, by_id, rendered)
+    errors += validate_quality_policy(root, data, by_id, rendered)
     errors += validate_de25_progress(root, data, by_id)
     coleco = by_id.get('fes.coleco') or {}
     coleco_notes = coleco.get('notes') or ''
@@ -1190,45 +1139,16 @@ def validate(root: Path, data: dict) -> list[str]:
     return errors
 
 
-def agents_rule_errors(text: str) -> list[str]:
-    """Check the accepted rule is still in AGENTS.md, whole.
-
-    The citation identifies the one bullet, and every clause of the rule has to
-    be in that bullet, so the policy cannot stay accepted while the rule around
-    the marker has been weakened or removed.
-    """
-    lines = outside_markdown(text.splitlines())
-    cited = [i for i, line in enumerate(lines) if AGENTS_RULE_CITE in line]
-    if not cited:
-        return [
-            f'{AGENTS} no longer carries the rule cited {AGENTS_RULE_CITE}; the check policy '
-            'cannot say accepted while nothing states the obligation'
-        ]
-    if len(cited) > 1:
-        return [f'{AGENTS} states {AGENTS_RULE_CITE} {len(cited)} times; one of them may contradict the other']
-    found = markdown_list_item(lines, cited[0])
-    if found is None:
-        return [f'{AGENTS} rule {AGENTS_RULE_CITE} is not in a list item; the hard rules are a list']
-    if found != AGENTS_RULE:
-        return [
-            f'{AGENTS} rule {AGENTS_RULE_CITE} is not the rule this page was accepted against; '
-            're-read it and update AGENTS_RULE in the same change'
-        ]
-    return []
-
-
-def validate_check_policy(root: Path, data: dict, by_id: dict, rendered: str | None) -> list[str]:
-    """The ladder is a citation and the check level is derived from it.
+def validate_quality_policy(root: Path, data: dict, by_id: dict, rendered: str | None) -> list[str]:
+    """The ladder is a citation.
 
     The quality tier must match the forward plan's decided sets, and the
-    forward plan must still say so in those words. The check level must be
-    derived, never hand-set, and while the proposal is unaccepted the rendered
-    page must say that it is not in force.
+    forward plan must still say so in those words.
     """
     errors = []
-    policy = data.get('check_policy')
+    policy = data.get('quality_policy')
     if not policy:
-        return ['support-matrix.json has no check_policy block']
+        return ['support-matrix.json has no quality_policy block']
     plan = root / FORWARD_PLAN
     if not plan.is_file():
         errors.append(f'{FORWARD_PLAN} is missing, so the quality ladder has no source')
@@ -1266,33 +1186,15 @@ def validate_check_policy(root: Path, data: dict, by_id: dict, rendered: str | N
                     'so a pending quality_tier may have been decided'
                 )
     if policy.get('ladder_source') != str(FORWARD_PLAN):
-        errors.append(f'check_policy ladder_source must be {FORWARD_PLAN}')
-    status = policy.get('status')
-    if status not in CHECK_STATUSES:
-        errors.append(f'check_policy status {status!r} is not one of {sorted(CHECK_STATUSES)}')
-    elif status == CHECK_PROPOSED and policy.get('decided_by'):
-        errors.append('check_policy is proposed but records a decided_by')
-    elif status == CHECK_ACCEPTED:
-        # Accepted means a rule exists in AGENTS.md. Without it the levels on
-        # this page would claim an obligation nothing carries.
-        if not str(policy.get('decided_by') or '').strip():
-            errors.append('check_policy is accepted but does not say who decided it')
-        agents = root / AGENTS
-        if not agents.is_file():
-            errors.append(f'{AGENTS} is missing, so the accepted check policy has no rule')
-        else:
-            errors += agents_rule_errors(agents.read_text())
-    level_ids = [item['id'] for item in policy.get('levels') or []]
-    if set(level_ids) != CHECK_LEVELS or len(level_ids) != len(CHECK_LEVELS):
-        errors.append(f'check_policy levels {sorted(level_ids)} != {sorted(CHECK_LEVELS)}')
+        errors.append(f'quality_policy ladder_source must be {FORWARD_PLAN}')
     tier_ids = [item['id'] for item in policy.get('quality_tiers') or []]
     if set(tier_ids) != set(QUALITY_TIER_IDS) or len(tier_ids) != len(QUALITY_TIER_IDS):
-        errors.append(f'check_policy quality_tiers {sorted(tier_ids)} != {sorted(QUALITY_TIER_IDS)}')
-    for item in (policy.get('levels') or []) + (policy.get('quality_tiers') or []):
+        errors.append(f'quality_policy quality_tiers {sorted(tier_ids)} != {sorted(QUALITY_TIER_IDS)}')
+    for item in policy.get('quality_tiers') or []:
         if not str(item.get('label') or '').strip() or not str(item.get('meaning') or '').strip():
-            errors.append(f"check_policy entry {item.get('id')!r} needs a label and a meaning")
+            errors.append(f"quality_policy entry {item.get('id')!r} needs a label and a meaning")
     if not policy.get('note'):
-        errors.append('check_policy needs its note prose')
+        errors.append('quality_policy needs its note prose')
 
     for quality, expected in QUALITY_TIER_IDS.items():
         recorded = {cid for cid, row in by_id.items() if row.get('quality_tier') == quality}
@@ -1311,36 +1213,13 @@ def validate_check_policy(root: Path, data: dict, by_id: dict, rendered: str | N
             errors.append(f'{cid} is playable but has no quality_tier placement')
         if cid not in laddered and quality is not None:
             errors.append(f'{cid} is not on the forward plan\'s ladder but records quality_tier {quality!r}')
-        if 'check_level' not in row:
-            errors.append(f'{cid} has no check_level')
-            continue
-        derived = derive_check_level(row)
-        if row['check_level'] != derived:
-            errors.append(f"{cid} check_level {row['check_level']!r} != derived {derived!r}")
-        if row['check_level'] == 'reduced':
-            if not str(row.get('check_note') or '').strip() and quality == 'utility':
-                errors.append(f'{cid} is reduced as a utility and needs a check_note')
-            if row.get('in_bootstrap_image'):
-                errors.append(f'{cid} is in the bootstrap image and cannot be reduced')
-            if row.get('release') not in (None, 'held-back'):
-                errors.append(f"{cid} is release {row.get('release')!r} and cannot be reduced")
-        # The ladder and the proposal must not move the freshness tier.
+        # The ladder must not move the freshness tier.
         shifted = dict(row)
         shifted['quality_tier'] = '1' if quality != '1' else '3'
-        shifted['check_level'] = 'full' if row['check_level'] != 'full' else 'reduced'
         if derive_tier(shifted) != derive_tier(row) or effective_tier(shifted) != effective_tier(row):
-            errors.append(f'{cid} freshness tier changes when the quality tier or check level changes')
-    if rendered is not None:
-        heading = CHECK_HEADINGS.get(status)
-        if heading and f'## {heading}\n' not in rendered:
-            errors.append(f'human page is missing the {heading!r} section')
-        if status == CHECK_PROPOSED and CHECK_NOT_IN_FORCE not in rendered:
-            errors.append(f'human page must say {CHECK_NOT_IN_FORCE!r} while the check policy is proposed')
-        if status == CHECK_ACCEPTED:
-            if CHECK_NOT_IN_FORCE in rendered:
-                errors.append('human page still calls the accepted check policy a proposal')
-            if CHECK_IN_FORCE not in rendered:
-                errors.append(f'human page must say {CHECK_IN_FORCE!r} once the check policy is accepted')
+            errors.append(f'{cid} freshness tier changes when the quality tier changes')
+    if rendered is not None and f'## {QUALITY_HEADING}\n' not in rendered:
+        errors.append(f'human page is missing the {QUALITY_HEADING!r} section')
     return errors
 
 
