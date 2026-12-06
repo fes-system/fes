@@ -14,6 +14,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
@@ -463,6 +464,53 @@ func (m *Manager) recordCoreInfo(sourceID, packageID string, entry corecatalog.C
 		return fmt.Errorf("catalog manager: core installed but its catalog entry was not recorded: %w", err)
 	}
 	return nil
+}
+
+// RecordInstalledCores records the catalog entry of installed cores that
+// were not installed through this manager, such as factory cores or cores
+// installed before entries were kept. installed maps core id to package id.
+// For each core the first loaded index that names it wins, but an entry
+// recorded from one source is only refreshed from that same source.
+func (m *Manager) RecordInstalledCores(installed map[string]string) error {
+	if m.coreInfo == nil || len(installed) == 0 {
+		return nil
+	}
+	states := m.Sources()
+	var errs []error
+	for coreID, packageID := range installed {
+		existing, have, err := m.coreInfo.Get(coreID)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		for _, st := range states {
+			if st.Index == nil || (have && existing.SourceID != st.Source.ID) {
+				continue
+			}
+			entry, ok := indexCore(*st.Index, coreID)
+			if !ok {
+				continue
+			}
+			next := coreinfo.Entry{SourceID: st.Source.ID, PackageID: packageID, Core: entry}
+			if have && reflect.DeepEqual(existing, next) {
+				break
+			}
+			if err := m.coreInfo.Put(next); err != nil {
+				errs = append(errs, err)
+			}
+			break
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func indexCore(idx corecatalog.IndexV2, coreID string) (corecatalog.CoreV2, bool) {
+	for _, entry := range idx.Cores {
+		if entry.CoreID == coreID {
+			return entry, true
+		}
+	}
+	return corecatalog.CoreV2{}, false
 }
 
 func coreArtifactDigest(entry corecatalog.CoreV2) string {
