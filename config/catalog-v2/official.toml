@@ -1,5 +1,5 @@
 # Catalog v2 publish spec for the official FES catalog
-# (publisher org.fes.official, served at catalog.fes-project.org/v2/{channel}).
+# (publisher org.fes.official, served at catalog.fes-system.org/v2/{channel}).
 # Input to `fes-catalog-publish publish --spec`; see README.md beside it.
 #
 # Per core this holds only what a .fcore descriptor does not: release scope,

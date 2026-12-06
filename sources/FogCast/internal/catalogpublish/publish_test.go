@@ -372,7 +372,7 @@ file = "fes-de10.img"
 id = "os-de25-ext"
 version = "1.0.0"
 platform = "de25_nano"
-url = "https://downloads.fes-project.org/os/de25.img"
+url = "https://downloads.fes-system.org/os/de25.img"
 sha256 = %q
 size = 4096
 `, ins.Descriptor.Target.Platform, ins.Descriptor.Target.ProgrammingProfile, strings.Repeat("a", 64))
@@ -570,13 +570,13 @@ func TestPublishBlobURLPrefixKeepsVideoPartPathsRelative(t *testing.T) {
 		SpecPath:      specPath,
 		OutputDir:     feedDir,
 		PrivateKey:    priv,
-		BlobURLPrefix: "https://cdn.fes-project.org/",
+		BlobURLPrefix: "https://cdn.fes-system.org/",
 	})
 	if err != nil {
 		t.Fatalf("Publish(json + prefix): %v", err)
 	}
 	art := res.Index.Cores[0].Artifact
-	if !strings.HasPrefix(art.URL, "https://cdn.fes-project.org/blobs/sha256/") {
+	if !strings.HasPrefix(art.URL, "https://cdn.fes-system.org/blobs/sha256/") {
 		t.Fatalf("expected prefixed URL, got %q", art.URL)
 	}
 	if len(art.VideoParts) != 1 || strings.HasPrefix(art.VideoParts[0].ArchivePath, "https://") {
