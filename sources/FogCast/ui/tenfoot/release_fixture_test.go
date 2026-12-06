@@ -38,6 +38,15 @@ var labelFixture = map[string]string{
 	"fes.ramtest": "RAM Tester", "fes.riscv": "RISC-V",
 }
 
+// zx81Fixture is the catalog family data of the machines built from the
+// ZX81 shell: detail line (description) and standing.
+var zx81Fixture = map[string][2]string{
+	"fes.zx81":   {"PAL · 8 KiB BASIC · 1 KiB RAM", "supported"},
+	"fes.zx80":   {"PAL · 4 KiB BASIC · 1 KiB RAM", "experimental"},
+	"fes.ts1000": {"NTSC · 8 KiB BASIC · 2 KiB RAM", "experimental"},
+	"fes.ts1500": {"NTSC · 8 KiB BASIC · 16 KiB RAM", "experimental"},
+}
+
 var releaseFixtureDir string
 
 func TestMain(m *testing.M) {
@@ -51,15 +60,19 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// recordReleaseFixture records the catalog entries (label and release scope)
-// of the first-party cores in store.
+// recordReleaseFixture records the catalog entries (label, release scope and
+// ZX81 family data) of the first-party cores in store.
 func recordReleaseFixture(store *coreinfo.Store) {
 	for id, label := range labelFixture {
 		scope := releaseFixture[id]
 		if scope == "" {
 			scope = corecatalog.ReleaseHeldBack
 		}
-		if err := store.Put(coreinfo.Entry{SourceID: corecatalog.OfficialSourceID, Core: corecatalog.CoreV2{CoreID: id, Label: label, ReleaseScope: scope}}); err != nil {
+		core := corecatalog.CoreV2{CoreID: id, Label: label, ReleaseScope: scope}
+		if zx81, ok := zx81Fixture[id]; ok {
+			core.FamilyID, core.Description, core.Standing = zx81FamilyID, zx81[0], corecatalog.CoreStanding(zx81[1])
+		}
+		if err := store.Put(coreinfo.Entry{SourceID: corecatalog.OfficialSourceID, Core: core}); err != nil {
 			panic(err)
 		}
 	}

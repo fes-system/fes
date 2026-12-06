@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/internal/zx81family"
 	"github.com/DeanoC/FogCast/protocol"
 	"github.com/DeanoC/FogCast/storage"
 	"github.com/DeanoC/FogCast/ui/rooms"
@@ -71,10 +70,16 @@ func (a *App) coreLibraryRowsLocked() []FirmwarePickerRow {
 	}
 	if s.Ref == nil {
 		if s.InstalledSetup && s.SetupFamilyPicker && s.FilterCoreID == "" {
-			for _, variant := range zx81family.Variants() {
-				add(variant.Label+" · "+variant.Detail, "variant:"+variant.CoreID)
+			if family := a.coreInfo.Family(zx81FamilyID); len(family) != 0 {
+				for _, e := range family {
+					label := e.Core.Label
+					if detail := strings.TrimSpace(e.Core.Description); detail != "" {
+						label += " · " + detail
+					}
+					add(label, "variant:"+e.Core.CoreID)
+				}
+				return rows
 			}
-			return rows
 		}
 		add("Refresh systems", "refresh")
 		if s.InstalledSetup {
@@ -152,8 +157,6 @@ func (a *App) coreLibrarySnapshotLocked() FirmwarePickerSnapshot {
 	if s.InstalledSetup && s.Ref == nil {
 		if s.FilterCoreID == "" {
 			title = "ZX81 family"
-		} else if variant, ok := zx81family.ByID(s.FilterCoreID); ok {
-			title = variant.Label
 		} else {
 			title = a.coreInfo.Name(s.FilterCoreID, "")
 		}
@@ -417,7 +420,7 @@ func (a *App) handleCoreLibraryLocked(cmd Command) {
 	}
 	if strings.HasPrefix(row.Kind, "variant:") {
 		id := strings.TrimPrefix(row.Kind, "variant:")
-		if _, ok := zx81family.ByID(id); !ok {
+		if !a.coreInfo.InFamily(id, zx81FamilyID) {
 			return
 		}
 		s.FilterCoreID = id

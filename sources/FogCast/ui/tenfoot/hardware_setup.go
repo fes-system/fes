@@ -21,6 +21,11 @@ type hardwareExpansionFamily struct {
 	inProgress         bool
 }
 
+// zx81FamilyID is the catalog family_id of the machines built from the ZX81
+// shell. The setup family picker lists the installed members from their
+// saved catalog entries.
+const zx81FamilyID = "zx81"
+
 var hardwareExpansionFamilies = []hardwareExpansionFamily{
 	{"16K RAM", "Memory expansion for the Sinclair ZX81 rear connector. Select a compatible RAM archive.", false},
 	{"Zon X", "Zon X sound expansion. Implementation is in progress.", true},
@@ -294,11 +299,8 @@ func (a *App) refreshInstalledCoreSetupLocked() {
 	var cores []hostclient.AvailableCore
 	skipped := 0
 	standing := "installed"
-	if variant, ok := zx81family.ByID(coreID); ok && variant.CoreID != "fes.zx81" {
-		standing = "experimental"
-	}
-	if coreID == "fes.zx81" {
-		standing = "supported"
+	if e, ok, err := a.coreInfo.Get(coreID); err == nil && ok && e.Core.Standing != "" {
+		standing = string(e.Core.Standing)
 	}
 	a.coreLibraryAsyncLocked(func(ctx context.Context) error {
 		library, err := a.client.CoreLibrary(ctx)
