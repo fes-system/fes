@@ -282,7 +282,7 @@ func (d Destination) Set() bool {
 func displayDestination(d Destination) Destination {
 	if game, ok := d.Game(); ok {
 		game.Title = d.Label
-		d.Label = preparedGameTitle(game)
+		d.Label = game.Title
 	}
 	return d
 }

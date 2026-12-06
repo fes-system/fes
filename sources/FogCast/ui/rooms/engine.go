@@ -139,6 +139,9 @@ type Options struct {
 	// Released reports whether a core's catalog entry puts it in a planned
 	// release. Nil releases nothing.
 	Released func(coreID string) bool
+	// CoreName names a core from its catalog entry, falling back to the
+	// package's own name. Nil uses the package name.
+	CoreName func(coreID, fallback string) string
 	// InitialGameID carries the selected library entry into a nested setup
 	// room. Direct room opens leave it empty and use saved room navigation.
 	InitialGameID string

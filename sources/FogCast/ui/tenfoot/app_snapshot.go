@@ -489,7 +489,7 @@ func (a *App) focusDetailLocked() shared.FocusDetail {
 
 func (a *App) detailForGameLocked(game hostclient.Game) shared.FocusDetail {
 	detail := shared.FocusDetail{
-		Title:    displayGameTitle(game),
+		Title:    game.Title,
 		Platform: a.platformLabelLocked(game.System),
 		Year:     strings.TrimSpace(game.Year),
 		Genre:    strings.TrimSpace(game.Genre),

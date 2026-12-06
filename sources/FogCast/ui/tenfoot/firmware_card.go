@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/corenames"
 	"github.com/DeanoC/FogCast/protocol"
 	"github.com/DeanoC/FogCast/ui/gfx"
 	"github.com/DeanoC/FogCast/ui/rooms"
@@ -202,7 +201,7 @@ func (a *App) openFirmwareCardLocked(action rooms.Action) {
 	}
 	label := strings.TrimSpace(action.FamilyLabel)
 	if label == "" {
-		label = corenames.Name(action.CoreID, "")
+		label = a.coreInfo.Name(action.CoreID, "")
 	}
 	coreIDs := action.CoreIDs
 	if len(coreIDs) == 0 {
@@ -210,7 +209,7 @@ func (a *App) openFirmwareCardLocked(action rooms.Action) {
 	}
 	models := make([]firmwareCardModel, 0, len(coreIDs))
 	for _, id := range coreIDs {
-		models = append(models, firmwareCardModelForCore(id, corenames.Name(id, "")))
+		models = append(models, firmwareCardModelForCore(id, a.coreInfo.Name(id, "")))
 	}
 	a.firmwareCard.Gen++
 	gen := a.firmwareCard.Gen

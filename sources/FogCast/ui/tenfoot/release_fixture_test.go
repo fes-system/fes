@@ -22,6 +22,22 @@ var releaseFixture = map[string]corecatalog.ReleaseScope{
 	"fes.pc386": corecatalog.ReleaseV2, "fes.pcxt-dos": corecatalog.ReleaseV2,
 }
 
+// labelFixture is each first-party core's catalog label.
+var labelFixture = map[string]string{
+	"fes.zx81": "Sinclair ZX81", "fes.zx80": "Sinclair ZX80",
+	"fes.ts1000": "Timex Sinclair 1000", "fes.ts1500": "Timex Sinclair 1500",
+	"fes.c64": "Commodore 64", "fes.c64-early-ntsc": "Commodore 64 (early NTSC)",
+	"fes.c64-pal-n": "Drean Commodore 64 (PAL-N)", "fes.c64-ntsc": "Commodore 64 (NTSC)",
+	"fes.c64c": "Commodore 64C (PAL)", "fes.c64c-ntsc": "Commodore 64C (NTSC)",
+	"fes.spectrum": "ZX Spectrum 48K", "fes.spectrum128": "ZX Spectrum 128K",
+	"fes.spectrum-plus3": "ZX Spectrum +3", "fes.pentagon": "Pentagon 128",
+	"fes.apple2": "Apple II", "fes.atari-st": "Atari ST",
+	"fes.pcxt-dos": "PC/XT", "fes.pc386": "PC 386",
+	"fes.coleco": "ColecoVision", "fes.sms": "Sega Master System",
+	"fes.sg1000": "Sega SG-1000", "fes.pong": "Pong",
+	"fes.ramtest": "RAM Tester", "fes.riscv": "RISC-V",
+}
+
 var releaseFixtureDir string
 
 func TestMain(m *testing.M) {
@@ -35,10 +51,15 @@ func TestMain(m *testing.M) {
 	os.Exit(code)
 }
 
-// recordReleaseFixture records the release plan in store.
+// recordReleaseFixture records the catalog entries (label and release scope)
+// of the first-party cores in store.
 func recordReleaseFixture(store *coreinfo.Store) {
-	for id, scope := range releaseFixture {
-		if err := store.Put(coreinfo.Entry{SourceID: corecatalog.OfficialSourceID, Core: corecatalog.CoreV2{CoreID: id, ReleaseScope: scope}}); err != nil {
+	for id, label := range labelFixture {
+		scope := releaseFixture[id]
+		if scope == "" {
+			scope = corecatalog.ReleaseHeldBack
+		}
+		if err := store.Put(coreinfo.Entry{SourceID: corecatalog.OfficialSourceID, Core: corecatalog.CoreV2{CoreID: id, Label: label, ReleaseScope: scope}}); err != nil {
 			panic(err)
 		}
 	}

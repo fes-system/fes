@@ -191,7 +191,7 @@ func (a *App) roomPickerRowsLocked() []RoomPickerRow {
 		if id == "" {
 			continue
 		}
-		label := strings.TrimSpace(displayGameTitle(game))
+		label := strings.TrimSpace(game.Title)
 		if label == "" {
 			label = id
 		}

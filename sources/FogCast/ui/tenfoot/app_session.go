@@ -99,13 +99,13 @@ func (a *App) startLaunchGameWithPackageLocked(game hostclient.Game, packageID, 
 	}
 	a.launchPackageID = packageID
 	a.launchExpectedPackageID = expectedPackageID
-	a.sessionTitle = displayGameTitle(game)
+	a.sessionTitle = game.Title
 	a.cancelPlayHIDLocked()
 	a.launchLeaseRefusal = false
 	a.launch = LaunchSnapshot{
 		GameID:    game.ID,
 		Phase:     "launching",
-		Message:   "launching " + displayGameTitle(game),
+		Message:   "launching " + game.Title,
 		StartedAt: time.Now(),
 	}
 	if a.room != nil {
@@ -144,7 +144,7 @@ func launchBlockReason(game hostclient.Game) string {
 
 func libraryPlayDestination(game hostclient.Game) rooms.Destination {
 	state, matches := rooms.ClassifyGames([]hostclient.Game{game}, "")
-	d := rooms.Destination{Kind: rooms.KindGame, Availability: state, Matches: matches, GameID: game.ID, Label: displayGameTitle(game), System: game.System}
+	d := rooms.Destination{Kind: rooms.KindGame, Availability: state, Matches: matches, GameID: game.ID, Label: game.Title, System: game.System}
 	d.FillCopy()
 	return d
 }

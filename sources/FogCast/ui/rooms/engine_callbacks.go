@@ -236,6 +236,17 @@ func (r *Instance) coreShown(coreID string) bool {
 		(coreID != "" && coreID == r.opts.InitialCoreID)
 }
 
+// coreName is the display name of an installed core.
+func (r *Instance) coreName(coreID, packageName string) string {
+	if r.opts.CoreName != nil {
+		return r.opts.CoreName(coreID, packageName)
+	}
+	if packageName != "" {
+		return packageName
+	}
+	return coreID
+}
+
 // ReleaseOnly reports whether the room was opened hiding held-back cores.
 func (r *Instance) ReleaseOnly() bool { return r.opts.ReleaseOnly }
 

@@ -9,7 +9,6 @@ import (
 	"strings"
 
 	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/internal/corenames"
 	"github.com/DeanoC/FogCast/internal/zx81family"
 	"github.com/DeanoC/FogCast/protocol"
 	"github.com/DeanoC/FogCast/storage"
@@ -286,7 +285,7 @@ func (a *App) refreshInstalledCoreSetupLocked() {
 	if coreID == "" {
 		return
 	}
-	label := corenames.Name(coreID, "")
+	label := a.coreInfo.Name(coreID, "")
 	s.Online = false
 	s.Ref = nil
 	s.Setup = nil
@@ -322,7 +321,7 @@ func (a *App) refreshInstalledCoreSetupLocked() {
 				skipped++
 				continue
 			}
-			packageLabel := corenames.Name(coreID, p.Name)
+			packageLabel := a.coreInfo.Name(coreID, p.Name)
 			if packageLabel == "" {
 				packageLabel = coreID
 			}

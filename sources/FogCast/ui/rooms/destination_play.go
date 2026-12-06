@@ -206,7 +206,7 @@ func ApplyForeignLease(d Destination, foreign bool) Destination {
 	d.NextAction = ""
 	if state == AvailReady && len(choices) == 1 {
 		d.GameID = choices[0].ID
-		if title := strings.TrimSpace(preparedGameTitle(choices[0])); title != "" {
+		if title := strings.TrimSpace(choices[0].Title); title != "" {
 			d.Label = title
 		}
 		if system := strings.TrimSpace(choices[0].System); system != "" {
@@ -254,7 +254,7 @@ func matchingGames(games []hostclient.Game, query string) []hostclient.Game {
 			out = append(out, g)
 			continue
 		}
-		if display := preparedGameTitle(g); display != g.Title && strings.Contains(normalizeTitle(display), q) {
+		if display := g.Title; display != g.Title && strings.Contains(normalizeTitle(display), q) {
 			out = append(out, g)
 		}
 	}
@@ -272,7 +272,7 @@ func exactTitleMatches(games []hostclient.Game, query string) []hostclient.Game 
 			out = append(out, g)
 			continue
 		}
-		if display := preparedGameTitle(g); display != g.Title && normalizeTitle(display) == q {
+		if display := g.Title; display != g.Title && normalizeTitle(display) == q {
 			out = append(out, g)
 		}
 	}
@@ -307,7 +307,7 @@ func ApplyEditionPreference(d Destination, gameID string) Destination {
 		}
 		d.GameID = g.ID
 		d.Matches = []hostclient.Game{g}
-		d.Label = preparedGameTitle(g)
+		d.Label = g.Title
 		d.System = g.System
 		state, picked := ClassifyGames([]hostclient.Game{g}, "")
 		d.Availability = state

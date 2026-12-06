@@ -318,7 +318,7 @@ func drawRoomChoice(dev gfx.Device, snap Snapshot, labels map[string]gpuTexture,
 			th := drawTheme(snap)
 			fillRect(dev, float32(x+8), float32(rowY), 6, float32(panel.RowH-4), th.Highlight.R, th.Highlight.G, th.Highlight.B, th.Highlight.A)
 		}
-		label := strings.TrimSpace(displayGameTitle(rows[idx]))
+		label := strings.TrimSpace(rows[idx].Title)
 		if label == "" {
 			label = rows[idx].ID
 		}

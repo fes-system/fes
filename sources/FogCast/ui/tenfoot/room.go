@@ -519,6 +519,7 @@ func (a *App) newRoomInstanceLocked(pack rooms.Pack, initialGameID string, initi
 		ReducedMotion:          a.reducedMotion,
 		ReleaseOnly:            !a.allCores,
 		Released:               a.coreReleased,
+		CoreName:               a.coreInfo.Name,
 		Setup:                  a.roomSetupLocked(pack.ID),
 		InitialGameID:          initialGameID,
 		InitialCoreID:          coreID,
