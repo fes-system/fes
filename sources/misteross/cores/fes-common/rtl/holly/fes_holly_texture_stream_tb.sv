@@ -21,7 +21,7 @@ module fes_holly_texture_stream_tb;
     logic [15:0] test_index_data;
     logic [2:0][31:0] face;
     logic [2:0][23:0] offset;
-    int sent, received, clock_count, test_batch, vq_quads, block_reuses;
+    int sent, received, clock_count, test_batch, vq_quads, vq_pairs, block_reuses;
     logic active;
     logic [31:0] expected [SAMPLES];
 
@@ -155,10 +155,12 @@ module fes_holly_texture_stream_tb;
             sent <= 0;
             received <= 0;
             vq_quads <= 0;
+            vq_pairs <= 0;
             block_reuses <= 0;
         end else begin
             if (fragment_valid && fragment_ready) sent <= sent + 1;
-            if (vq && dut.quad_response) vq_quads <= vq_quads + 1;
+            if (vq && dut.quad_response && dut.vq_quad) vq_quads <= vq_quads + 1;
+            if (vq && dut.quad_response && dut.vq_second_half) vq_pairs <= vq_pairs + 1;
             if (dut.vq_block_reuse) block_reuses <= block_reuses + 1;
             if (color_valid && color_ready) begin
                 assert (received < sent && color == expected[received])
@@ -177,7 +179,7 @@ module fes_holly_texture_stream_tb;
     initial begin
         repeat (3) @(negedge clk);
         reset = 0;
-        for (int batch = 0; batch <= 443; ++batch) begin
+        for (int batch = 0; batch <= 445; ++batch) begin
             int start_cycle;
             test_batch = batch;
             stall = batch != 0 && batch != 257;
@@ -224,7 +226,7 @@ module fes_holly_texture_stream_tb;
             end
             // Warm an index, change its code, then change codebook data at
             // that code's address. Each write must expire both local buffers.
-            if (batch >= 441) begin
+            if (batch inside {[441:443]}) begin
                 material[62] = 0;
                 u = '0;
                 v = '0;
@@ -249,6 +251,16 @@ module fes_holly_texture_stream_tb;
                     else $fatal(1, "VRAM write did not expire the saved VQ data");
                 test_vram_write = 0;
             end
+            if (batch >= 444) begin
+                // Crossing only Y is also a pair. Crossing both axes still
+                // needs four blocks and must not enter the gather path.
+                test_index_override = 0;
+                test_book_override = 0;
+                stall = 1;
+                mipmapped = 1;
+                u = {3{batch == 444 ? 18'd512 : 18'd3584}};
+                v = {3{18'd3584}};
+            end
             for (int n = 0; n < SAMPLES; ++n) begin
                 for (int i = 0; i < 3; ++i)
                     weight_set[n][i] = batch >= 439 ? (35'd1 << 30) :
@@ -268,13 +280,15 @@ module fes_holly_texture_stream_tb;
                 assert (clock_count - start_cycle <= 380)
                     else $fatal(1, "bilinear first-tap lookahead stalled the same-line stream");
             end
-            if (batch inside {439, 440}) begin
+            if (batch inside {439, 440, 444, 445}) begin
                 assert (vq_quads == (batch == 439 ? SAMPLES : 0))
                     else $fatal(1, "VQ quad used for %0d out of %0d samples in batch %0d", vq_quads, SAMPLES, batch);
-                $display("48 VQ bilinear lookups retired in %0d clocks (%0d gathered quads)",
-                         clock_count - start_cycle, vq_quads);
+                assert (vq_pairs == ((batch inside {440, 444}) ? SAMPLES : 0))
+                    else $fatal(1, "VQ pair used for %0d out of %0d samples in batch %0d", vq_pairs, SAMPLES, batch);
+                $display("48 VQ bilinear lookups retired in %0d clocks (%0d one-block, %0d two-block)",
+                         clock_count - start_cycle, vq_quads, vq_pairs);
             end
-            if (batch >= 441)
+            if (batch inside {[441:443]})
                 assert (block_reuses == SAMPLES - 1)
                     else $fatal(1, "expected one VQ block reload after the write, got %0d cached samples", block_reuses);
             active = 0;

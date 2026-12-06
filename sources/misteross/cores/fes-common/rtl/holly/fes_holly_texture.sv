@@ -69,7 +69,10 @@ module fes_holly_texture (
     logic [21:0] direct_word_base;
     logic [21:2] vq_book_address;
     logic [1:0] vq_lane;
-    logic vq_quad;
+    logic vq_quad, vq_pair, vq_pair_x;
+    logic [15:0] vq_pair_tl, vq_pair_other;
+    wire vq_first_half = vq && vq_pair && response_tap == 0;
+    wire vq_second_half = vq && vq_pair && response_tap != 0;
     logic [3:1][1:0] vq_quad_lanes;
     logic [3:1][15:0] adjacent_texels;
     logic quad_mode;
@@ -124,7 +127,7 @@ module fes_holly_texture (
     wire take_bilinear = bilinear_stream && bilinear_valid[4] && filter_accept;
     wire take_uv = take_full || take_bilinear;
     wire direct_texel = point_response || (sample_state == FETCH && texel_valid && !bilinear);
-    wire filter_quad = vq ? vq_quad : quad_mode;
+    wire filter_quad = vq ? vq_quad || vq_second_half : quad_mode;
     wire quad_response = sample_state == FETCH && texel_valid && filter_quad;
     wire horizontal_pair = sample_state == FETCH && bilinear && texel_valid &&
                            (filter_quad || response_tap[0]);
@@ -566,6 +569,8 @@ module fes_holly_texture (
     // coherent cache. Only the codebook response advances the filter tap.
     wire [9:0] vq_u = wrap_coord(sample_u + 15'(response_tap[0]), width_mask, width_log, clamp_u, flip_u);
     wire [9:0] vq_v = wrap_coord(sample_v + 15'(response_tap[1]), height_mask, height_log, clamp_v, flip_v);
+    wire same_vq_column = vq_u[9:1] == right_u[9:1];
+    wire same_vq_row = vq_v[9:1] == lower_v[9:1];
     wire [19:0] vq_index = texture_index(vq_u, vq_v);
     logic vq_memo_valid;
     logic [22:1] vq_memo_address;
@@ -635,6 +640,7 @@ module fes_holly_texture (
         if (reset || !vq || sample_state != FETCH) begin
             vq_state <= VQ_ADDRESS;
             vq_quad <= 0;
+            vq_pair <= 0;
         end else case (vq_state)
             VQ_ADDRESS: begin
                 vq_index_byte <= vq_index_base + {5'b0,vq_index[19:2]};
@@ -643,8 +649,11 @@ module fes_holly_texture (
                 // four codebook lanes are aligned within one cache line.
                 // Use wrapped coordinates so clamp, flip and edge behavior
                 // stays identical to the separate-tap path.
-                vq_quad <= bilinear && !linear_texture && response_tap == 0 &&
-                           vq_u[9:1] == right_u[9:1] && vq_v[9:1] == lower_v[9:1];
+                vq_quad <= bilinear && !linear_texture && response_tap == 0 && same_vq_column && same_vq_row;
+                if (response_tap == 0) begin
+                    vq_pair <= bilinear && !linear_texture && (same_vq_column != same_vq_row);
+                    vq_pair_x <= !same_vq_column;
+                end
                 vq_quad_lanes[1] <= {right_u[0], vq_v[0]};
                 vq_quad_lanes[2] <= {vq_u[0], lower_v[0]};
                 vq_quad_lanes[3] <= {right_u[0], lower_v[0]};
@@ -692,10 +701,17 @@ module fes_holly_texture (
     // A gathered quad feeds its first row on arrival, then its captured
     // second row. Release the fetch slot when both rows enter the vertical
     // stage, so filtering and shading can finish during the next lookup.
+    // Crossing one VQ block boundary supplies two taps from each response.
+    // Reassemble the same four lanes before horizontal interpolation.
+    wire [15:0] pair_other = vq_pair_x ? adjacent_texels[2] : adjacent_texels[1];
+    wire [15:0] quad_tl = vq_second_half ? vq_pair_tl : texel;
+    wire [15:0] quad_tr = vq_second_half ? (vq_pair_x ? texel : vq_pair_other) : adjacent_texels[1];
+    wire [15:0] quad_bl = vq_second_half ? (vq_pair_x ? vq_pair_other : texel) : adjacent_texels[2];
+    wire [15:0] quad_br = vq_second_half ? pair_other : adjacent_texels[3];
     assign filter_a = sample_state == QUAD_ROW1 ? quad_row1[0] :
-                      filter_quad ? expanded_texel : left_texel;
+                      filter_quad ? expand_texel(quad_tl, texture_format) : left_texel;
     assign filter_b = sample_state == QUAD_ROW1 ? quad_row1[1] :
-                      filter_quad ? expand_texel(adjacent_texels[1], texture_format) : expanded_texel;
+                      filter_quad ? expand_texel(quad_tr, texture_format) : expanded_texel;
     assign inverse_fraction = 6'd32 - fraction;
     assign fraction = {1'b0, fraction_u};
     always_ff @(posedge clk) begin
@@ -812,7 +828,7 @@ module fes_holly_texture (
     end
 
     always_ff @(posedge clk) begin
-        first_row_pending <= !reset && horizontal_pair && !response_tap[1];
+        first_row_pending <= !reset && horizontal_pair && (filter_quad || !response_tap[1]);
         if (first_row_pending)
             for (int i = 0; i < 4; ++i) row0[8*i+:8] <= filtered_lane[i];
         if (reset) begin
@@ -825,9 +841,13 @@ module fes_holly_texture (
                     response_tap <= response_tap + 1'b1;
                     if (!bilinear) begin
                         sample_state <= SHADE;
+                    end else if (vq_first_half) begin
+                        vq_pair_tl <= texel;
+                        vq_pair_other <= pair_other;
+                        response_tap <= vq_pair_x ? 2'd1 : 2'd2;
                     end else if (quad_response) begin
-                        quad_row1[0] <= expand_texel(adjacent_texels[2], texture_format);
-                        quad_row1[1] <= expand_texel(adjacent_texels[3], texture_format);
+                        quad_row1[0] <= expand_texel(quad_bl, texture_format);
+                        quad_row1[1] <= expand_texel(quad_br, texture_format);
                         sample_state <= QUAD_ROW1;
                     end else if (&response_tap) begin
                         sample_state <= ROW_SUM;
