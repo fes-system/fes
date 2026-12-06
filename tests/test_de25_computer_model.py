@@ -15,6 +15,10 @@ spec.loader.exec_module(model)
 CAPTURED = '79d616e85e19d65f0d645b67a85ffe7e142dcdfc'
 
 
+# Disabled on fes-system/fes (Deano, 2026-12-06): the captured revision is
+# DeanoC/fes history, including the ZX81 ROM files deliberately left out of
+# the one-commit snapshot, so this can never run here.
+@unittest.skip('needs DeanoC/fes history at 79d616e8 (with ROM files) that the fes-system snapshot does not carry')
 class ComputerModelTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
