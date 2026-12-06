@@ -33,7 +33,7 @@ module fes_holly_opaque_tb;
     wire [2:0][23:0] texture_depth = 0;
     logic unused_dividing;
     logic [27:0] unused_tag_data;
-    fes_holly_opaque dut (.draw_bank(1'b0), .drain_bank(1'b0), .drain_read(1'b0), .drain_address(10'd0), .visibility(1'b0), .resolve(1'b0), .sorted_translucent(1'b0), .punch_through(1'b0), .alpha_ref(8'hff), .primitive_tag(27'd0), .tag_read(1'b0), .tag_address(10'd0), .tag_data(unused_tag_data), .span_first(10'd0), .span_last_x(5'd31), .perspective_dividing(unused_dividing), .*);
+    fes_holly_opaque dut (.draw_bank(1'b0), .drain_bank(1'b0), .drain_read(1'b0), .drain_address(10'd0), .visibility(1'b0), .resolve(1'b0), .sorted_translucent(1'b0), .punch_through(1'b0), .wide_coordinates(1'b0), .alpha_ref(8'hff), .primitive_tag(27'd0), .tag_read(1'b0), .tag_address(10'd0), .tag_data(unused_tag_data), .span_first(10'd0), .span_last_x(5'd31), .perspective_dividing(unused_dividing), .*);
 
     typedef struct packed {
         logic signed [15:0] x, y;

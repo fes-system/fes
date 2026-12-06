@@ -32,6 +32,20 @@ package fes_holly_coords;
         return bits[31] ? -rounded : rounded;
     endfunction
 
+    // Keep the 14 subpixel bits until the region walker has seen all three
+    // vertices. Near-plane intersections can project far outside the viewport.
+    function automatic logic signed [31:0] screen_fixed_wide(input logic [31:0] bits);
+        logic [7:0] exponent;
+        logic [32:0] twice_magnitude;
+        logic signed [31:0] rounded;
+        exponent = bits[30:23];
+        if (exponent < 112) return 0;
+        if (exponent >= 144) return bits[31] ? 32'sh80000000 : 32'sh7fffffff;
+        twice_magnitude = {1'b1, bits[22:0], 9'b0} >> (144 - exponent);
+        rounded = 32'((twice_magnitude + 1'b1) >> 1);
+        return bits[31] ? -rounded : rounded;
+    endfunction
+
     // Convert positive guest reciprocal W to unsigned Q8.24 for the depth plane.
     function automatic logic [31:0] depth_fixed(input logic [31:0] bits);
         logic [7:0] exponent;

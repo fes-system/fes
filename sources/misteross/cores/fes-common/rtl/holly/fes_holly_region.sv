@@ -1,5 +1,5 @@
 // Walk the software-built region array, then the TA's linked object lists.
-module fes_holly_region (
+module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15) (
     input logic clk, reset, start,
     input logic [22:0] region_base,
     input logic [3:0] render_context,
@@ -21,6 +21,7 @@ module fes_holly_region (
     input logic [27:0] tag_data,
     input logic accepted,
     output logic [5:0] tile_x, tile_y,
+    output logic wide_coordinates,
     output logic [268:0] triangle,
     output logic [71:0] material,
     output logic [2:0][23:0] texture_depth,
@@ -42,7 +43,12 @@ module fes_holly_region (
     logic six, presort, last_region, no_writeout;
     logic [31:0] isp,tsp,tcw;
     logic [2:0][31:0] colors;
-    logic [2:0][25:0] x,y;
+    logic signed [2:0][31:0] x,y;
+    logic [2:0] wide_x, wide_y;
+    wire signed [31:0] screen_coordinate = screen_fixed_wide(parameter_data);
+    localparam logic signed [31:0] NORMAL_MAX = (1 << 25)-1;
+    localparam logic signed [31:0] NORMAL_MIN_X = -(1 << 25) + ((TILES_X-1) << 19);
+    localparam logic signed [31:0] NORMAL_MIN_Y = -(1 << 25) + ((TILES_Y-1) << 19);
     logic [2:0][31:0] z;
     // A common binary exponent cancels in the perspective divide. Keep the
     // SH-4 vertex precision independently of the tile depth-buffer format.
@@ -96,8 +102,16 @@ module fes_holly_region (
     wire [77:0] bg_x = second ? {BG_RIGHT,BG_LEFT,BG_RIGHT} : {BG_LEFT,BG_RIGHT,BG_LEFT};
     wire [77:0] bg_y = second ? {BG_BOTTOM,BG_BOTTOM,26'd0} : {BG_BOTTOM,26'd0,26'd0};
     wire [15:0] bg_flat = {bg_colors[2][23:19],bg_colors[2][15:10],bg_colors[2][7:3]};
+    // One scale for both axes and every tile of a triangle. Large triangles
+    // trade six subpixel bits for range without growing the edge multipliers.
+    assign wide_coordinates = !bg && (|wide_x || |wide_y);
+    wire [2:0][25:0] raster_x, raster_y;
+    for (genvar i = 0; i < 3; i++) begin : raster_coord
+        assign raster_x[i] = wide_coordinates ? x[i][31:6] : x[i][25:0];
+        assign raster_y[i] = wide_coordinates ? y[i][31:6] : y[i][25:0];
+    end
     assign triangle = bg ? {1'b1,bg_flat,{3{bg_z}},bg_y,bg_x}
-                         : {isp[31:29]==6,flat_rgb,z,y,x};
+                         : {isp[31:29]==6,flat_rgb,z,raster_y,raster_x};
     // Bits 71:69 carry additive blend, mip chain and VQ respectively.
     assign material = bg ? {9'b0,bg_gouraud,10'b0,(bg_gouraud ? bg_color0 : bg_colors[2]),20'b0} :
                        {list_word == 3 && tsp[28:26] == 1,tcw[31:30],
@@ -323,8 +337,14 @@ module fes_holly_region (
             VERTEX: if (parameter_ready) begin
                 word_ptr <= word_ptr + 4;
                 case (field_index)
-                    0: x[vertex_index] <= screen_fixed(parameter_data);
-                    1: y[vertex_index] <= screen_fixed(parameter_data);
+                    0: begin
+                        x[vertex_index] <= screen_coordinate;
+                        wide_x[vertex_index] <= screen_coordinate > NORMAL_MAX || screen_coordinate < NORMAL_MIN_X;
+                    end
+                    1: begin
+                        y[vertex_index] <= screen_coordinate;
+                        wide_y[vertex_index] <= screen_coordinate > NORMAL_MAX || screen_coordinate < NORMAL_MIN_Y;
+                    end
                     2: begin
                         z[vertex_index] <= depth_fixed(parameter_data);
                         exponent[vertex_index] <= parameter_data[30:23];

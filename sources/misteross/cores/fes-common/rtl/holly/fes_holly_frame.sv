@@ -79,6 +79,7 @@ module fes_holly_frame #(
     logic [22:0] bin_address,region_address;
     logic region_valid,clear_tile,draw,write_tile,region_done,region_fault,accepted;
     logic [2:0] x_below, x_above, y_below, y_above;
+    logic stored_wide, tile_wide;
     logic outside_tile;
     logic signed [2:0][27:0] local_x, local_y;
     logic signed [2:0][25:0] tile_vertex_x, tile_vertex_y;
@@ -152,12 +153,12 @@ module fes_holly_frame #(
         .progress(parameter_progress),.itp,.next_opb,.valid(bin_valid),.write(bin_write),.address(bin_address),
         .wdata(bin_wdata),.ready(scene_valid && scene_ready && bin_owner && !bin_cancelled),.rdata(scene_rdata)
     );
-    fes_holly_region regions (
+    fes_holly_region #(.TILES_X(TILES_X), .TILES_Y(TILES_Y)) regions (
         .clk,.reset,.start(frame_begin),.region_base(pending_region),.render_context(pending_render_context),
         .six_words(pending_six),.feed_presort(pending_feed_presort),.background_tag(pending_background_tag),.background_depth(pending_background_depth),.valid(region_valid),.address(region_address),.ready(scene_valid && scene_ready && !bin_owner),
         .rdata(scene_rdata),.clear_argb,.clear_depth,.clear_tile,.draw,.write_tile,.done(region_done),.fault(region_fault),
         .accepted,.sorted_translucent,.punch_through,.raster_idle(tile_cmd_ready),.tag_read,.tag_address,.tag_data,.span_first,.span_last_x,.visibility,.resolve,.primitive_tag,.tile_x,.tile_y,.triangle(stored),.texture_depth, .material(stored_material),.argb(stored_argb),.offset_rgb(stored_offset),
-        .u(stored_uv[107:54]),.v(stored_uv[53:0])
+        .wide_coordinates(stored_wide),.u(stored_uv[107:54]),.v(stored_uv[53:0])
     );
     assign accepted = (state == CLEAR_TILE && tile_cmd_ready) || (state == ISSUE && tile_cmd_ready && !bank_conflict) ||
                       (state == BOUNDS && outside_tile) || seal_tile;
@@ -169,17 +170,22 @@ module fes_holly_frame #(
         if (value < -28'sd33554432) return 26'sh2000000;
         return value[25:0];
     endfunction
+    wire signed [27:0] tile_origin_x = stored_wide ? $signed({9'b0, tile_x, 13'b0}) : $signed({3'b0, tile_x, 19'b0});
+    wire signed [27:0] tile_origin_y = stored_wide ? $signed({9'b0, tile_y, 13'b0}) : $signed({3'b0, tile_y, 19'b0});
+    wire signed [27:0] first_center = tile_wide ? 28'sd128 : 28'sd8192;
+    wire signed [27:0] last_center = tile_wide ? 28'sd8064 : 28'sd516096;
+    always_ff @(posedge clk) if (state == POSITION) tile_wide <= stored_wide;
     for (genvar i = 0; i < 3; ++i) begin : vertex
         always_ff @(posedge clk) if (state == POSITION) begin
-            local_x[i] <= 28'($signed(stored[26*i+:26])) - $signed({3'b0, tile_x, 19'b0});
-            local_y[i] <= 28'($signed(stored[78+26*i+:26])) - $signed({3'b0, tile_y, 19'b0});
+            local_x[i] <= 28'($signed(stored[26*i+:26])) - tile_origin_x;
+            local_y[i] <= 28'($signed(stored[78+26*i+:26])) - tile_origin_y;
         end
         assign tile_vertex_x[i] = guard_band(local_x[i]);
         assign tile_vertex_y[i] = guard_band(local_y[i]);
-        assign x_below[i] = $signed(local_x[i]) < 28'sd8192;
-        assign x_above[i] = $signed(local_x[i]) > 28'sd516096;
-        assign y_below[i] = $signed(local_y[i]) < 28'sd8192;
-        assign y_above[i] = $signed(local_y[i]) > 28'sd516096;
+        assign x_below[i] = $signed(local_x[i]) < first_center;
+        assign x_above[i] = $signed(local_x[i]) > last_center;
+        assign y_below[i] = $signed(local_y[i]) < first_center;
+        assign y_above[i] = $signed(local_y[i]) > last_center;
     end
     assign outside_tile = (&x_below) || (&x_above) || (&y_below) || (&y_above);
 
@@ -227,7 +233,7 @@ module fes_holly_frame #(
         .cmd_x(5'd0), .cmd_y(5'd0), .cmd_color(state == ISSUE ? stored[267:252] : 16'd0),
         .visibility, .resolve, .sorted_translucent, .punch_through, .alpha_ref(active_alpha_ref),
         .tag_read, .tag_address, .tag_data, .span_first, .span_last_x, .primitive_tag, .clear_argb, .clear_depth, .cmd_depth_equal(stored[268]),
-        .tri_x(tile_vertex_x), .tri_y(tile_vertex_y), .tri_depth(stored[251:156]),
+        .tri_x(tile_vertex_x), .tri_y(tile_vertex_y), .tri_depth(stored[251:156]), .wide_coordinates(tile_wide),
         .tri_u(stored_uv[107:54]), .tri_v(stored_uv[53:0]), .tri_argb(stored_argb), .tri_offset(stored_offset), .texture_depth, .material(stored_material),
         .texture_half_offset, .texture_invalidate, .texture_write, .texture_write_word, .texture_write_span,
         .texture_valid, .texture_ready, .texture_address, .texture_data,

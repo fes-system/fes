@@ -17,6 +17,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
     input logic [4:0] span_last_x,
     input  logic [26:0] primitive_tag,
     input  logic signed [2:0][25:0] tri_x, tri_y,
+    input  logic wide_coordinates,
     input  logic [2:0][31:0] tri_depth,
     input  logic [2:0][23:0] texture_depth,
     input  logic signed [2:0][17:0] tri_u, tri_v,
@@ -78,7 +79,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
 
     fes_holly_triangle triangle (
         .clk, .reset, .tri_valid(submit_triangle), .clip_rows(!resolve_pass), .skip_depth(resolve_pass), .span_first(resolve ? span_first : 10'd0), .span_last_x, .tri_ready, .tri_x, .tri_y, .tri_depth,
-        .fragment_valid, .fragment_ready,
+        .fragment_valid, .fragment_ready, .wide_coordinates,
         .fragment_x, .fragment_y, .fragment_depth, .triangle_area, .fragment_weights
     );
 

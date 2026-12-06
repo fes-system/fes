@@ -1,8 +1,8 @@
-// Generates covered fragments for one tile. Vertices use signed 12.14
-// coordinates relative to the tile, with unsigned 32-bit reciprocal depth.
+// Generates covered fragments for one tile. Vertices use signed 12.14 or
+// 18.8 tile-local coordinates, with unsigned 32-bit reciprocal depth.
 module fes_holly_triangle (
     input  logic clk, reset,
-    input  logic tri_valid, clip_rows, skip_depth,
+    input  logic tri_valid, clip_rows, skip_depth, wide_coordinates,
     input logic [9:0] span_first,
     input logic [4:0] span_last_x,
     output logic tri_ready,
@@ -15,7 +15,7 @@ module fes_holly_triangle (
     output logic [34:0] triangle_area,
     output logic [2:0][34:0] fragment_weights
 );
-    typedef logic signed [40:0] edge_t;
+    typedef logic signed [46:0] edge_t;
     typedef logic signed [68:0] numerator_t;
     typedef logic signed [80:0] plane_t;
     typedef enum logic [3:0] {
@@ -25,6 +25,7 @@ module fes_holly_triangle (
     state_t state;
 
     logic signed [2:0][25:0] vx, vy;
+    logic wide;
     logic [2:0][31:0] vz;
     logic signed [26:0] dx [3], dy [3], ox [3], oy [3];
     logic signed [26:0] area_x, area_y;
@@ -54,17 +55,21 @@ module fes_holly_triangle (
     // Use all subpixel weight bits for triangles whose area fits the
     // interpolation interface. An inside edge is bounded by the area.
     logic large_area;
+    wire wider_weights = wide && (|area[46:41]);
+    wire [34:0] divided_area = wider_weights ? area[46:12] : area[40:6];
     always_ff @(posedge clk)
         if (state == DEPTH_PRODUCTS && coefficient == 0)
-            large_area <= |area[40:35];
-    assign triangle_area = large_area ? area[40:6] : area[34:0];
+            large_area <= |area[46:35];
+    assign triangle_area = large_area ? divided_area : area[34:0];
     assign tri_ready = state == IDLE && !reset;
     assign fragment_valid = state == WALK && (&covered) && !reset;
     assign advance = state == WALK && (!fragment_valid || fragment_ready);
     logic [9:0] first_pixel;
     logic [4:0] last_x;
-    wire signed [26:0] center_x = $signed({8'b0,first_pixel[4:0],1'b1,13'b0});
-    wire signed [26:0] center_y = $signed({8'b0,first_pixel[9:5],1'b1,13'b0});
+    wire signed [26:0] center_x = wide ? $signed({14'b0,first_pixel[4:0],1'b1,7'b0}) :
+                                        $signed({8'b0,first_pixel[4:0],1'b1,13'b0});
+    wire signed [26:0] center_y = wide ? $signed({14'b0,first_pixel[9:5],1'b1,7'b0}) :
+                                        $signed({8'b0,first_pixel[9:5],1'b1,13'b0});
     assign new_row = &fragment_x;
     assign next_row_depth = depth_row + depth_dy;
     // Q12 coefficients each truncate toward zero. Saturate after interpolation.
@@ -73,8 +78,8 @@ module fes_holly_triangle (
     // Restoring radix four. The numerator has one leading zero, which
     // permits 41 identical steps for the signed 81-bit coefficient.
     assign shifted_remainder = {remainder, quotient[81:80]};
-    assign trial_one = {1'b0, shifted_remainder} - {3'b0, area[40:6]};
-    assign trial_two = {1'b0, shifted_remainder} - {2'b0, area[40:6], 1'b0};
+    assign trial_one = {1'b0, shifted_remainder} - {3'b0, divided_area};
+    assign trial_two = {1'b0, shifted_remainder} - {2'b0, divided_area, 1'b0};
     assign trial_three = {1'b0, shifted_remainder} - {1'b0, three_areas};
     always_comb begin
         if (!trial_three[37]) begin
@@ -132,24 +137,27 @@ module fes_holly_triangle (
     for (genvar i = 0; i < 3; ++i) begin : edges
         localparam int NEXT = (i + 1) % 3;
         localparam int OPPOSITE = (i + 2) % 3;
-        assign fragment_weights[OPPOSITE] = large_area ? edge_value[i][40:6] : edge_value[i][34:0];
-        assign covered[i] = !edge_value[i][40] && (edge_value[i] != 0 || top_left[i]);
-        assign weight[i] = coefficient == 0 ? edge_origin[i][40:6] :
-                           coefficient == 1 ? edge_dx[i][40:6] : edge_dy[i][40:6];
+        function automatic logic [34:0] scale_weight(input logic [46:6] value);
+            return wider_weights ? value[46:12] : value[40:6];
+        endfunction
+        assign fragment_weights[OPPOSITE] = large_area ? scale_weight(edge_value[i][46:6]) : edge_value[i][34:0];
+        assign covered[i] = !edge_value[i][46] && (edge_value[i] != 0 || top_left[i]);
+        assign weight[i] = scale_weight(coefficient == 0 ? edge_origin[i][46:6] :
+                                        coefficient == 1 ? edge_dx[i][46:6] : edge_dy[i][46:6]);
 
         edge_t probe, stride, row_delta, edge_offset;
-        wire flipped = area[40];
+        wire flipped = area[46];
         wire falling = flipped ? edge_dx[i] > 0 : edge_dx[i] < 0;
         wire edge_t oriented_origin = flipped ? -edge_origin[i] : edge_origin[i];
         wire inclusive = top_left[i] ^ flipped;
-        assign lower[i] = edge_dx[i][40] ? 6'd0 : boundary[i];
-        assign upper[i] = edge_dx[i][40] ? boundary[i] : 6'd32;
-        assign move_right[i] = boundary[i] < 32 && probe[40];
+        assign lower[i] = edge_dx[i][46] ? 6'd0 : boundary[i];
+        assign upper[i] = edge_dx[i][46] ? boundary[i] : 6'd32;
+        assign move_right[i] = boundary[i] < 32 && probe[46];
         assign move_left[i] = boundary[i] != 0 && probe >= stride;
         always_ff @(posedge clk) begin
             // Both increments are invariant under winding normalization.
             // They can track the edge coefficients without a stage enable.
-            stride <= edge_dx[i][40] ? -edge_dx[i] : edge_dx[i];
+            stride <= edge_dx[i][46] ? -edge_dx[i] : edge_dx[i];
             row_delta <= (flipped ^ falling) ? -edge_dy[i] : edge_dy[i];
             if (!scanning) begin
                 boundary[i] <= 0;
@@ -185,21 +193,23 @@ module fes_holly_triangle (
                 products_y[i] <= dy[i] * ox[i];
             end
             if (state == EDGE_COEFFICIENTS) begin
-                edge_origin[i] <= edge_t'((setup_edge_t'(products_x[i]) - setup_edge_t'(products_y[i])) >>> 14);
+                setup_edge_t unscaled_origin;
+                unscaled_origin = setup_edge_t'(products_x[i]) - setup_edge_t'(products_y[i]);
+                edge_origin[i] <= wide ? unscaled_origin[54:8] : edge_t'(unscaled_origin >>> 14);
                 edge_dx[i] <= -edge_t'(dy[i]);
                 edge_dy[i] <= edge_t'(dx[i]);
                 // Y grows down; top and left edges include pixels on the edge.
                 top_left[i] <= dy[i] < 0 || (dy[i] == 0 && dx[i] > 0);
             end
             if (state == ORIENT) begin
-                if (area[40]) begin
+                if (area[46]) begin
                     edge_origin[i] <= -edge_origin[i];
                     edge_dx[i] <= -edge_dx[i];
                     edge_dy[i] <= -edge_dy[i];
                     top_left[i] <= !top_left[i];
                 end
-                edge_row[i] <= area[40] ? -edge_origin[i] : edge_origin[i];
-                edge_value[i] <= area[40] ? -edge_origin[i] : edge_origin[i];
+                edge_row[i] <= area[46] ? -edge_origin[i] : edge_origin[i];
+                edge_value[i] <= area[46] ? -edge_origin[i] : edge_origin[i];
             end
             if (state == DEPTH_PRODUCTS)
                 depth_product[i] <= weight[i] * $signed({1'b0, vz[OPPOSITE]});
@@ -224,16 +234,19 @@ module fes_holly_triangle (
             area_a <= dx[0] * area_y;
             area_b <= dy[0] * area_x;
         end
-        if (state == EDGE_COEFFICIENTS)
-            area <= edge_t'((setup_edge_t'(area_a) - setup_edge_t'(area_b)) >>> 14);
-        if (state == ORIENT && area[40])
+        if (state == EDGE_COEFFICIENTS) begin
+            setup_edge_t unscaled_area;
+            unscaled_area = setup_edge_t'(area_a) - setup_edge_t'(area_b);
+            area <= wide ? unscaled_area[54:8] : edge_t'(unscaled_area >>> 14);
+        end
+        if (state == ORIENT && area[46])
             area <= -area;
         if (state == DEPTH_SUM)
             depth_numerator <= depth_product[0] + depth_product[1] + depth_product[2];
         if (state == DIVIDE_LOAD) begin
             negative <= depth_numerator[68];
             quotient <= {1'b0, (depth_numerator[68] ? -depth_numerator : depth_numerator), 12'b0};
-            three_areas <= {2'b0,area[40:6]} + {1'b0,area[40:6],1'b0};
+            three_areas <= {2'b0,divided_area} + {1'b0,divided_area,1'b0};
             remainder <= 0;
             divide_step <= 40;
         end
@@ -276,6 +289,7 @@ module fes_holly_triangle (
         end else begin
             case (state)
                 IDLE: if (tri_valid) begin
+                    wide <= wide_coordinates;
                     first_pixel <= span_first;
                     last_x <= span_last_x;
                     vx <= tri_x;

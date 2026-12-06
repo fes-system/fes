@@ -26,10 +26,11 @@ module fes_holly_sort_tb;
     logic [31:0] unused_clear_argb, unused_clear_depth;
     logic unused_visibility, unused_resolve, sorted_translucent, punch_through;
     logic [26:0] unused_tag;
-    logic unused_read;
+    logic unused_read, unused_wide;
     logic [9:0] unused_address, unused_first;
     logic [4:0] unused_last;
     fes_holly_region dut(.region_base(23'd0), .render_context(4'd0),
+                         .wide_coordinates(unused_wide),
                          .clear_argb(unused_clear_argb), .clear_depth(unused_clear_depth), .visibility(unused_visibility), .resolve(unused_resolve), .primitive_tag(unused_tag), .raster_idle(1'b1), .tag_read(unused_read), .tag_address(unused_address), .tag_data(28'd0), .span_first(unused_first), .span_last_x(unused_last), .background_tag(27'd0), .background_depth(32'd0), .*);
     always @(posedge clk) begin
         if (reset) cycle <= 0;
