@@ -4609,15 +4609,18 @@ requirement to insert media. The library can also format a blank FAT12 `.st`
 (`POST /api/v1/library/atari-st-disks`) and bind it as that title's drive A.
 Binding requires a format-3 firmware package with `fes.computer` 1.0 and
 required `fes.media.atari-st-floppy` and `fes.media.atari-st-floppy-write` 1.0.
-The launch path selects on those interfaces, not on the core ID; the disk
-shelves below are still keyed by core ID. Store-only creation does not inspect
+The launch path selects on those interfaces, not on the core ID, and so do
+the disk shelves below. Store-only creation does not inspect
 or require a package.
-The disk shelves (`/api/v1/library/disk-shelves/{core_id}`), one each for
-the Atari ST and the PC/XT, list the disks made on the kit and the game disks
-with saved changes, and make, copy, revert, rename and delete them. A family
-table in `fogcast/disk_shelf.go` names each shelf's core, drive unit and how
-it makes a new disk: a blank ST disk (`atarist`), or a blank or FreeDOS
-PC/XT disk (`pcdisk`, the FreeDOS one copied from the bundled disk). A disk
+The disk shelves (`/api/v1/library/disk-shelves/{core_id}`), one per core
+whose installed package declares a writable ST or PC/XT floppy, list the
+disks made on the kit and the game disks with saved changes, and make, copy,
+revert, rename and delete them. `shelfFamilyFor` in `fogcast/disk_shelf.go`
+reads the core's installed packages (in package-ID order) and picks the
+drive from the first that declares one; the response's `drive` tells
+Tenfoot and the client what disks the shelf takes. A drive table names each
+drive's unit and how it makes a new disk: a blank ST disk (`atarist`), or a blank or FreeDOS
+PC/XT disk (`pcdisk`, the FreeDOS one copied from the core's bundled disk). A disk
 made here is a library entry with a `shelf_disks` row in the catalog (schema
 25), removed with its entry. Its saved changes are the kit's record for that
 entry, read through the kit agent's saved-record routes; every shelf change

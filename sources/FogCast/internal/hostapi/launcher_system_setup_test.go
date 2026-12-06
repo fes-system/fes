@@ -47,7 +47,7 @@ func (s *pairedSystemSetupService) shelfDisk(ctx context.Context, title string) 
 }
 func (s *pairedSystemSetupService) DiskShelf(ctx context.Context, _ string) (fogcast.DiskShelf, error) {
 	s.shelfDisk(ctx, "")
-	return fogcast.DiskShelf{Target: "kit-b", KeptKnown: true, Disks: []fogcast.ShelfDisk{}}, nil
+	return fogcast.DiskShelf{Drive: fogcast.ShelfDriveAtariSt, Target: "kit-b", KeptKnown: true, Disks: []fogcast.ShelfDisk{}}, nil
 }
 func (s *pairedSystemSetupService) NewShelfDisk(ctx context.Context, _ string, req fogcast.ShelfNewDisk) (fogcast.ShelfDisk, error) {
 	return s.shelfDisk(ctx, req.Title), nil
@@ -88,23 +88,23 @@ func TestPairedLauncherPublishedSetupAndDiskShelfUseCapturedKit(t *testing.T) {
 	if _, err := client.CoreSetup(ctx, ref.SourceID, ref.CoreID, ref.PackageID); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := client.DiskShelf(ctx, hostclient.AtariStShelfCore); err != nil {
+	if _, err := client.DiskShelf(ctx, "fes.atari-st"); err != nil {
 		t.Fatal(err)
 	}
-	disk, err := client.NewShelfDisk(ctx, hostclient.AtariStShelfCore, hostclient.NewShelfDiskRequest{Title: "Work", PackageID: ref.PackageID})
+	disk, err := client.NewShelfDisk(ctx, "fes.atari-st", hostclient.NewShelfDiskRequest{Drive: hostclient.ShelfDriveAtariSt, Title: "Work", PackageID: ref.PackageID})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := client.CopyShelfDisk(ctx, hostclient.AtariStShelfCore, "work", "Spare"); err != nil {
+	if _, err := client.CopyShelfDisk(ctx, "fes.atari-st", "work", "Spare"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := client.RevertShelfDisk(ctx, hostclient.AtariStShelfCore, "work", strings.Repeat("e", 64)); err != nil {
+	if _, err := client.RevertShelfDisk(ctx, "fes.atari-st", "work", strings.Repeat("e", 64)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := client.RenameShelfDisk(ctx, hostclient.AtariStShelfCore, "work", "", "Letters"); err != nil {
+	if _, err := client.RenameShelfDisk(ctx, "fes.atari-st", "work", "", "Letters"); err != nil {
 		t.Fatal(err)
 	}
-	if err := client.DeleteShelfDisk(ctx, hostclient.AtariStShelfCore, "work", ""); err != nil {
+	if err := client.DeleteShelfDisk(ctx, "fes.atari-st", "work", ""); err != nil {
 		t.Fatal(err)
 	}
 	if strings.Join(service.shelfTargets, ",") != "kit-b,kit-b,kit-b,kit-b,kit-b,kit-b" {

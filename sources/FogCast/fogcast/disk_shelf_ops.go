@@ -31,7 +31,7 @@ func (s *Service) shelfDiskLocked(ctx context.Context, family shelfFamily, gameI
 	if err != nil {
 		return shelfDisk{}, err
 	}
-	entry = s.shelfEntry(entry)
+	entry = s.shelfEntry(family.drive, entry)
 	id := family.identity(entry)
 	if !family.holds(entry) || !id.Valid() {
 		return shelfDisk{}, errShelfDisk
@@ -170,7 +170,7 @@ func (s *Service) deleteShelfDiskLocked(ctx context.Context, disk shelfDisk) (bo
 }
 
 func (s *Service) withShelfDisk(parent context.Context, coreID, gameID string, act func(context.Context, shelfDisk) (ShelfDisk, error)) (ShelfDisk, error) {
-	family, err := shelfFamilyFor(coreID)
+	family, err := s.shelfFamilyFor(parent, coreID)
 	if err != nil {
 		return ShelfDisk{}, err
 	}
