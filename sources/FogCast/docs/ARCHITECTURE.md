@@ -5229,7 +5229,10 @@ and `POST /v1/core-packages/prune`, with typed wrappers on
 ### Catalog v2, MiSTer RBF wrapping, and Tenfoot wiring
 `corecatalog` defines the signed Catalog v2 manifest (`IndexV2`, `CoreV2`,
 `RoomV2`, `ThemeV2`, `SoftwareV2`) verified by Ed25519 signature
-(`VerifyIndexV2`). `RemoteClient` enforces `idx.Channel == src.Channel`,
+(`VerifyIndexV2`). `CoreV2.ReleaseScope` (`release_scope`: `v1`, `v2`,
+`held-back`, or empty for held back) carries release scope as catalog data;
+publish specs set it per core. Tenfoot does not read it yet: release scope
+still comes from `internal/release` (see fes-system/fes#1). `RemoteClient` enforces `idx.Channel == src.Channel`,
 isolates cached manifests per `sources/<source_id>/<channel>`, and checks
 `CoreV2` metadata (`PackageID`, core ID, version, platform, programming
 profile, ABI, required interfaces, and `system` when present in the archive;
