@@ -85,6 +85,8 @@ and natural pitch, point or bilinear filtering, and modulate-alpha shading.
 For twiddled VQ textures it reads the index then the selected codebook
 halfword through the same coherent cache. Bilinear taps within one wrapped
 2×2 block share the index lookup and gather all four codebook lanes at once.
+The most recent index halfword can supply either adjacent index byte and
+is discarded on any VRAM write or texture-cache invalidation.
 Mip chains use their largest
 stored level. Per-fragment LOD selection is not implemented.
 The sampler computes perspective UVs

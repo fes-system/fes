@@ -1,5 +1,6 @@
 module fes_holly_texture_stream_tb;
     localparam int SAMPLES = 48;
+    localparam int VQ_TEST_INDEX = 4 * 'h203 + 1024;
     logic clk;
     logic reset = 1;
     logic fragment_valid, fragment_ready, color_valid, color_ready, dividing;
@@ -14,6 +15,8 @@ module fes_holly_texture_stream_tb;
     logic [62:0] material;
     logic [1:0] texture_format;
     logic linear_texture, packed_gouraud, half_offset, stall, vq, mipmapped;
+    logic test_index_write = 0, test_index_override = 0;
+    logic [15:0] test_index_data;
     logic [2:0][31:0] face;
     logic [2:0][23:0] offset;
     int sent, received, clock_count, test_batch, vq_quads;
@@ -31,7 +34,7 @@ module fes_holly_texture_stream_tb;
 
     fes_holly_texture dut (
         .perspective_dividing(dividing), .clk, .reset,
-        .invalidate_all(1'b0), .write_valid(1'b0), .write_word(23'b0), .write_span(3'b0),
+        .invalidate_all(1'b0), .write_valid(test_index_write), .write_word(23'(VQ_TEST_INDEX / 2)), .write_span(3'b0),
         .fragment_valid, .fragment_ready, .weights, .depth, .u, .v, .material,
         .texture_format, .linear_texture, .packed_gouraud, .half_offset, .vq, .mipmapped,
         .vertex_colors(face), .vertex_offsets(offset),
@@ -39,11 +42,12 @@ module fes_holly_texture_stream_tb;
     );
 
     function automatic logic [15:0] memory_texel(input int address);
+        if (test_index_override && address == VQ_TEST_INDEX) return test_index_data;
         return 16'(((address << 1)*17573) ^ (address >> 4));
     endfunction
     for (genvar i = 0; i < 16; ++i) begin : memory_beat
         wire [21:0] address = read_address[22:1] + 22'(i);
-        assign read_data[16*i+:16] = 16'(((int'(address) << 1)*17573) ^ (int'(address) >> 4));
+        assign read_data[16*i+:16] = memory_texel(int'(address));
     end
 
     // Model the fixed-point weight precision, then use mathematical signed
@@ -168,7 +172,7 @@ module fes_holly_texture_stream_tb;
     initial begin
         repeat (3) @(negedge clk);
         reset = 0;
-        for (int batch = 0; batch <= 440; ++batch) begin
+        for (int batch = 0; batch <= 442; ++batch) begin
             int start_cycle;
             test_batch = batch;
             stall = batch != 0 && batch != 257;
@@ -213,6 +217,23 @@ module fes_holly_texture_stream_tb;
                 u = {3{batch == 439 ? 18'd512 : 18'd3584}};
                 v = {3{18'd512}};
             end
+            // Warm a VQ index, change its contents through the VRAM write
+            // snoop, then demand different codebook pixels at the same UV.
+            if (batch >= 441) begin
+                material[62] = 0;
+                u = '0;
+                v = '0;
+                if (batch == 442) begin
+                    assert (dut.vq_memo_valid && dut.vq_memo_address == 22'(VQ_TEST_INDEX))
+                        else $fatal(1, "VQ index was not cached before the write");
+                end
+                test_index_override = 1;
+                test_index_data = batch == 441 ? 16'h4411 : 16'h44ff;
+                test_index_write = 1;
+                @(negedge clk);
+                assert (!dut.vq_memo_valid) else $fatal(1, "VRAM write did not expire the saved VQ index");
+                test_index_write = 0;
+            end
             for (int n = 0; n < SAMPLES; ++n) begin
                 for (int i = 0; i < 3; ++i)
                     weight_set[n][i] = batch >= 439 ? (35'd1 << 30) :
@@ -232,7 +253,7 @@ module fes_holly_texture_stream_tb;
                 assert (clock_count - start_cycle <= 380)
                     else $fatal(1, "bilinear first-tap lookahead stalled the same-line stream");
             end
-            if (batch >= 439) begin
+            if (batch inside {439, 440}) begin
                 assert (vq_quads == (batch == 439 ? SAMPLES : 0))
                     else $fatal(1, "VQ quad used for %0d out of %0d samples in batch %0d", vq_quads, SAMPLES, batch);
                 $display("48 VQ bilinear lookups retired in %0d clocks (%0d gathered quads)",

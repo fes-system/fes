@@ -565,7 +565,22 @@ module fes_holly_texture (
     wire [9:0] vq_u = wrap_coord(sample_u + 15'(response_tap[0]), width_mask, width_log, clamp_u, flip_u);
     wire [9:0] vq_v = wrap_coord(sample_v + 15'(response_tap[1]), height_mask, height_log, clamp_v, flip_v);
     wire [19:0] vq_index = texture_index(vq_u, vq_v);
-    wire vq_request = sample_state == FETCH && (vq_state == VQ_INDEX || vq_state == VQ_TEXEL);
+    logic vq_memo_valid;
+    logic [22:1] vq_memo_address;
+    logic [15:0] vq_memo_data;
+    wire vq_memo_hit = vq_memo_valid && !invalidate_all && !write_valid &&
+                       vq_memo_address == vq_index_byte[22:1];
+    wire vq_request = sample_state == FETCH && ((vq_state == VQ_INDEX && !vq_memo_hit) || vq_state == VQ_TEXEL);
+    // Neighboring blocks often use the same index halfword. Keep both bytes
+    // in one register and drop them on any VRAM write or cache invalidation.
+    always_ff @(posedge clk) begin
+        if (reset || invalidate_all || write_valid) vq_memo_valid <= 0;
+        else if (vq && sample_state == FETCH && vq_state == VQ_INDEX_WAIT && cache_texel_valid) begin
+            vq_memo_valid <= 1;
+            vq_memo_address <= vq_index_byte[22:1];
+            vq_memo_data <= texel;
+        end
+    end
     wire [21:0] vq_address = vq_state == VQ_INDEX ? vq_index_byte[22:1] :
                             {material[19:0],2'b0} + {12'b0,vq_code,vq_lane};
     wire [3:1][3:0] vq_quad_offsets;
@@ -592,7 +607,10 @@ module fes_holly_texture (
                 vq_quad_lanes[3] <= {right_u[0], lower_v[0]};
                 vq_state <= VQ_INDEX;
             end
-            VQ_INDEX: if (cache_ready) vq_state <= VQ_INDEX_WAIT;
+            VQ_INDEX: if (vq_memo_hit) begin
+                vq_code <= vq_index_byte[0] ? vq_memo_data[15:8] : vq_memo_data[7:0];
+                vq_state <= VQ_TEXEL;
+            end else if (cache_ready) vq_state <= VQ_INDEX_WAIT;
             VQ_INDEX_WAIT: if (cache_texel_valid) begin
                 vq_code <= vq_index_byte[0] ? texel[15:8] : texel[7:0];
                 vq_state <= VQ_TEXEL;
