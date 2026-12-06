@@ -78,8 +78,8 @@ func configuredTestApp(opts Options) (*App, error) {
 func TestStrictReleaseScopeHidesCoresWithoutEntries(t *testing.T) {
 	app := NewApp(nil, 1280, 720, 10)
 	t.Cleanup(app.Stop)
-	if app.coreReleased("fes.zx81") {
-		t.Fatal("an app with no saved entries listed fes.zx81 by default")
+	if !app.coreReleased("fes.zx81") || !app.coreReleased("fes.sms") {
+		t.Fatal("an app with no catalog store (TamaGo) filtered its cores")
 	}
 	app.coreInfo = coreinfo.New(t.TempDir())
 	if app.coreReleased("fes.zx81") {

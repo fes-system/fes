@@ -5267,8 +5267,9 @@ package id), a paired launcher from the target's packages and platform.
 
 Release scope comes from these entries (`coreinfo.Store.Released`): Home,
 recents, the core library and rooms opened without Show all cores list a core
-only when its saved entry says `v1` or `v2`. A core with no entry, or a
-Tenfoot with no preferences directory, is held back.
+only when its saved entry says `v1` or `v2`. A core with no entry is held
+back. A Tenfoot with no catalog store (no preferences directory, or TamaGo,
+which has no catalog wiring yet) cannot save entries, so it lists every core.
 
 Proposed (fes-system/fes#1): names, family and firmware copy come from the
 same entry in place of `internal/corenames` and the Tenfoot tables.

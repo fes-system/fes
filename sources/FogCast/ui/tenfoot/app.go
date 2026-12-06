@@ -730,14 +730,18 @@ func (a *App) padProfile(guid string) (inputmap.Profile, error) {
 	return prefs.Controllers[guid], nil
 }
 
-// NewApp builds a launcher model bound to the host API client.
 // coreReleased reports whether the default (not "all cores") view lists a
-// core: its recorded catalog entry puts it in a planned release. A core with
-// no entry, or an app with no store, is held back.
+// core: its recorded catalog entry puts it in a planned release, and a core
+// with no entry is held back. An app with no catalog store (TamaGo, which has
+// no catalog wiring yet) cannot record entries, so it lists every core.
 func (a *App) coreReleased(coreID string) bool {
+	if a.coreInfo == nil {
+		return true
+	}
 	return a.coreInfo.Released(coreID)
 }
 
+// NewApp builds a launcher model bound to the host API client.
 func NewApp(client *Client, width, height, maxGames int) *App {
 	if client == nil {
 		client = NewClient("", nil)
