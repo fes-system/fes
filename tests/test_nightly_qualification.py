@@ -112,6 +112,20 @@ class NightlyTest(unittest.TestCase):
             nightly.qualify(*args[:4], "missing", "missing", None, replaces=binding)
         self.assertEqual(self.built, builds)
 
+    def test_superseded_gate_replaces_a_retained_package_request(self):
+        self.run_batch()
+        binding, original = next((b, r) for b, r in self.requests() if r["core"] == "fes.menu")
+        # Re-spool the staged request as a retained-package request under an older policy.
+        retained = dict(original, policy_main="4" * 40)
+        binding = nightly.digest(nightly.encoded(retained))
+        nightly.write(self.store / "requests" / binding, nightly.encoded(dict(request=retained, locations={})))
+        recipe = nightly.recipes.recipe_for("fes.menu")
+        args = self.store, original["main"], recipe, None, original["build"], original["inputs"], None
+        self.sha = "2" * 40  # Corrected policy.
+        replacement = nightly.qualify(*args, replaces=binding, spool_only=True)
+        request = nightly.read(self.store / "requests" / replacement)["request"]
+        self.assertEqual(request, dict(original, replaces=binding, policy_main=self.sha))
+
     def seed(self):
         self.assertEqual(self.run_batch(), 1)
         for identity, request in self.requests():
