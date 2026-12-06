@@ -20,7 +20,7 @@ import core_dev_accept
 
 HEX40 = re.compile('[0-9a-f]{40}\\Z')
 HEX64 = re.compile('[0-9a-f]{64}\\Z')
-REPOSITORY = 'https://github.com/fes-system/fes.git'
+REPOSITORY = 'https://github.com/DeanoC/fes.git'
 
 
 def unique_pairs(pairs):

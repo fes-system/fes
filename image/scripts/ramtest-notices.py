@@ -11,7 +11,7 @@ IMAGE = Path(__file__).resolve().parents[1]
 REPO = IMAGE.parent
 LICENSE = IMAGE / 'licenses/fes.ramtest/COPYING'
 RAMTEST_LOCK = REPO / 'sources/misteross/cores/fes-ramtest/toolchain.lock'
-REPOSITORY = 'https://github.com/fes-system/fes.git'
+REPOSITORY = 'https://github.com/DeanoC/fes.git'
 
 
 def reject_target_symlinks(target, path):
@@ -27,7 +27,7 @@ def reject_target_symlinks(target, path):
 def is_fes_repository(repository):
     return re.fullmatch(
         r'(?:https://(?i:github\.com)/|git@(?i:github\.com):|ssh://git@(?i:github\.com)/)'
-        r'(?i:fes-system/fes)(?:\.git)?/?', repository) is not None
+        r'(?i:DeanoC/fes)(?:\.git)?/?', repository) is not None
 
 
 def ramtest_nextpnr_pin():

@@ -436,7 +436,7 @@ def record_simulations(store, sha, receipt):
     value = read(receipt or path)
     if (value.get("main") != sha or value.get("full_simulations_and_producers_sha") != sha or
             value.get("pcxt_com") != "success" or
-            not re.fullmatch(r"https://github\.com/fes-system/fes/actions/runs/[0-9]+/attempts/[0-9]+",
+            not re.fullmatch(r"https://github\.com/DeanoC/fes/actions/runs/[0-9]+/attempts/[0-9]+",
                              value.get("run_url", ""))):
         raise ValueError("missing full simulation evidence for the frozen main SHA")
     if not path.exists():

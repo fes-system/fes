@@ -15,7 +15,7 @@ jobs:
     # Configure this environment to allow protected main only before enabling
     # this job. A dispatchable workflow on another ref must not use this host.
     if: >-
-      github.repository == 'fes-system/fes' && github.ref == 'refs/heads/main' &&
+      github.repository == 'DeanoC/fes' && github.ref == 'refs/heads/main' &&
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     environment: pcxt-nightly-main
     runs-on: [self-hosted, linux, x64, chip-3090]
@@ -122,7 +122,7 @@ jobs:
   qualification:
     needs: [regression, pcxt-com]
     if: >-
-      !cancelled() && github.repository == 'fes-system/fes' && github.ref == 'refs/heads/main' &&
+      !cancelled() && github.repository == 'DeanoC/fes' && github.ref == 'refs/heads/main' &&
       needs.regression.outputs.simulated_sha == github.sha && needs.pcxt-com.result == 'success'
     environment: pcxt-nightly-main
     runs-on: [self-hosted, linux, x64, "${{ vars.FES_QUALIFICATION_RUNNER || 'fes-build' }}"]

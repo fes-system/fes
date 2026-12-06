@@ -93,7 +93,7 @@ for spec in menu:fes.menu zx81:fes.zx81; do
   bash "$Q/seal-remote.sh" "$pr" "$HEAD" "de25:$core" core
   grep -q '^DONE ' "$build/core-build.result"
   run="$Q/runs/baseline-$name-${HEAD:0:8}-D25-$(date +%Y%m%d-%H%M%S)"
-  LW_REPO=fes-system/fes LW_PR=0 LW_HEAD="$HEAD" \
+  LW_REPO=DeanoC/fes LW_PR=0 LW_HEAD="$HEAD" \
     /home/deano/lander-watch/bin/lw-start "d25-baseline-$name-${HEAD:0:8}" 10800 -- \
     env /bin/bash "$Q/hil-de25-core.sh" D25 "$pr" "$HEAD" "$build" "$run" > "$E/$name-watcher-dir.txt"
   watcher=$(cat "$E/$name-watcher-dir.txt")

@@ -23,7 +23,7 @@ import optional_cores
 from module_sources import normalize_known_origin
 
 MISTEROSS_REPOSITORY = "https://github.com/DeanoC/misteross.git"
-FES_REPOSITORY = "https://github.com/fes-system/fes.git"
+FES_REPOSITORY = "https://github.com/DeanoC/fes.git"
 HEX40 = re.compile(r"[0-9a-f]{40}\Z")
 HEX64 = re.compile(r"[0-9a-f]{64}\Z")
 
