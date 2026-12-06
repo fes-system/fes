@@ -31,6 +31,7 @@ module fes_holly_bin (
     logic [5:0] tx, ty, xmax, ymax;
     logic [2:0] init_list, tri_index;
     logic [1:0] header_word, size_code;
+    logic [2:0] writing_vertex;
     logic [5:0] mask_bits;
     logic [4:0] slot_index;
     logic [20:0] sizes;
@@ -69,6 +70,10 @@ module fes_holly_bin (
     // ISP bit 24 adds a packed offset color after the base color.
     wire modifier = list inside {3'd1, 3'd3};
     wire [2:0] vertex_skip = modifier ? 3'd0 : textured ? (isp[24] ? 3'd4 : 3'd3) : 3'd1;
+    wire last_vertex_word = read_field == vertex_skip + 3'd2;
+    // The TA vertex RAM is synchronous. On the final accepted word of a
+    // vertex, request the next one so there is no bubble at the scene port.
+    assign read_vertex = writing_vertex + 3'(state == VERTICES && valid && ready && last_vertex_word);
     always_comb begin
         valid = 1;
         write = 1;
@@ -141,6 +146,7 @@ module fes_holly_bin (
             IDLE: if (strip_valid) begin
                 strip_start <= itp;
                 header_word <= 0;
+                writing_vertex <= 0;
                 state <= size_code == 0 ? FAILED : HEADER;
             end
             HEADER, VERTICES: if (!valid) state <= FAILED;
@@ -149,13 +155,12 @@ module fes_holly_bin (
                 if (state == HEADER) begin
                     if (modifier || header_word == 2) begin
                         read_field <= 0;
-                        read_vertex <= 0;
                         state <= VERTICES;
                     end else header_word <= header_word + 1'b1;
-                end else if (read_field == vertex_skip + 3'd2) begin
+                end else if (last_vertex_word) begin
                     read_field <= 0;
-                    read_vertex <= read_vertex + 1'b1;
-                    if (4'(read_vertex)+1'b1 == strip_size) begin
+                    writing_vertex <= writing_vertex + 1'b1;
+                    if (4'(writing_vertex)+1'b1 == strip_size) begin
                         tx <= 0;
                         ty <= 0;
                         tri_index <= 0;

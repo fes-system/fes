@@ -57,8 +57,8 @@ module fes_holly_gouraud_tb;
             assert (!fault && !texture_valid);
             if (parameter_progress) begin
                 progress <= progress + 1;
-                if (progress == 4) begin
-                    assert (itp == 24'h10003c);
+                if (progress >= 4) begin
+                    assert (32'(itp) == 'h100000 + (progress-3)*60);
                 end else begin
                     assert (32'(itp) == (progress < 2 ? (progress+1)*60 : 196 + (progress-2)*76));
                 end
@@ -190,15 +190,24 @@ module fes_holly_gouraud_tb;
         // LIST_INIT does not replace the user rectangle. Tile 0 is still
         // outside the rectangle set in the previous context.
         packet('{32'h80830002, 32'h88800000, 32'h20800000, 0, 0, 0, 0, 0});
-        packet('{32'he0000000, 0, 0, 32'h3f800000, 0, 0, COLOR_0, 0});
-        packet('{32'he0000000, 32'h41800000, 0, 32'h3f800000, 0, 0, COLOR_1, 0});
-        packet('{32'hf0000000, 0, 32'h41800000, 32'h3f800000, 0, 0, COLOR_2, 0});
+        // Ten vertices at a three-vertex group limit wrap the TA's strip
+        // slots. Let only the first three groups touch the tile so its
+        // object pointer block does not have to grow during this fixture.
+        for (int i=0; i<10; i++) begin
+            packet('{i == 9 ? 32'hf0000000 : 32'he0000000,
+                i == 1 ? 32'h41800000 : i >= 3 ? 32'hc1800000 : 32'd0,
+                i == 2 ? 32'h41800000 : 32'd0, 32'h3f800000, 0, 0, 32'hff000000 | 32'(i), 0});
+        end
         packet('{default:0});
         assert (!finished && !frame_done);
         wait (frame_done);
         @(negedge clk);
-        assert (progress == 5 && lists == 3 && primitive_count == 6 && written == 3072);
+        assert (progress == 12 && lists == 3 && primitive_count == 6 && written == 3072);
         assert (scene_ram['h1400] == 32'h40200000);
+        for (int strip=0; strip<8; strip++)
+            for (int vertex=0; vertex<3; vertex++)
+                assert (scene_ram['h1006+strip*15+vertex*4] == (32'hff000000 | 32'(strip+vertex)))
+                    else $fatal(1, "Retained vertex mismatch in strip %0d slot %0d", strip, vertex);
         assert (overlapped);
         $display("Gouraud, dither and translucent strips with a stalled tile drain PASS");
         $finish;

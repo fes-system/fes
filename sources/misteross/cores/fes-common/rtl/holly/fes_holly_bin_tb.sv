@@ -25,7 +25,9 @@ module fes_holly_bin_tb;
     int cycles;
     assign ready=cycles%4!=0;
     assign rdata=ram[address[12:2]];
-    assign vertex_word=32'h12340000 | (32'(read_vertex)<<8) | 32'(read_field);
+    logic [2:0] vertex_q;
+    always_ff @(posedge clk) vertex_q <= read_vertex;
+    assign vertex_word=32'h12340000 | (32'(vertex_q)<<8) | 32'(read_field);
     wire unused_fields = &{1'b0,progress,address};
     always_ff @(posedge clk) begin
         if (reset)

@@ -36,8 +36,11 @@ module fes_holly_ta (
     logic [31:0] face_color, decoded_argb, intensity_color;
     logic [31:0] face_offset, decoded_offset, intensity_offset;
     logic [19:0] user_clip_rect;
-    logic [6:0][31:0] vertices [8];
-    assign vertex_word = vertices[read_vertex][read_field];
+    (* ramstyle = "M20K, no_rw_check" *) logic [6:0][31:0] vertices [8];
+    logic [6:0][31:0] vertex_q, sprite_d, sprite_payload, polygon_payload;
+    logic [2:0] strip_base;
+    logic read_sprite_d;
+    assign vertex_word = read_sprite_d ? sprite_d[read_field] : vertex_q[read_field];
 
     logic sprite_mode, sprite_never, sprite_second;
     logic [6:0][31:0] sprite_first;
@@ -102,6 +105,28 @@ module fes_holly_ta (
     wire sprite_header = words[0][31:29] == 5;
     wire global_header = words[0][31:29] == 4 || sprite_header;
     wire modifier_mode = list inside {3'd1, 3'd3};
+    wire sprite_d_store = sprite_mode && !modifier_mode && sprite_point == 0;
+    assign polygon_payload = {decoded_offset, decoded_argb,
+        uv16 ? {words[4][15:0],16'd0} : words[5],
+        textured ? (uv16 ? {words[4][31:16],16'd0} : words[4]) : decoded_argb,
+        words[3], words[2], words[1]};
+    assign sprite_payload = {32'd0, textured ? face_color : 32'd0,
+        textured ? {vert_uv[15:0],16'd0} : 32'd0,
+        textured ? {vert_uv[31:16],16'd0} : face_color, vert_z, vert_y, vert_x};
+
+    // Keep the last pair of a continued strip in place and advance the ring
+    // base instead of copying two wide vertices. The binner prefetches one
+    // row while writing the preceding vertex or final header word.
+    wire [2:0] write_vertex = strip_base + (state == VERTEX ? strip_size[2:0] : 3'(sprite_point));
+    wire [2:0] read_slot = strip_base + read_vertex;
+    always_ff @(posedge clk) begin
+        if (state == VERTEX || (state == SPRITE_STORE && !sprite_d_store))
+            vertices[write_vertex] <= state == VERTEX ? polygon_payload : sprite_payload;
+        vertex_q <= vertices[read_slot];
+        read_sprite_d <= sprite_mode && !modifier_mode && read_vertex == 0;
+        if (reset_packet || (state == RETAIN && strip_end)) strip_base <= 0;
+        else if (state == RETAIN) strip_base <= strip_base + (strip_size[2:0] - 3'd2);
+    end
     wire untextured_sprite = (list inside {3'd0, 3'd2, 3'd4}) && words[0][7:0] == 0 &&
         (words[1][31:29] == 0 || (list == 0 && (words[1][31:29] inside {3'd4, 3'd6}) &&
          words[1][28:27] <= 1 && !words[1][26] && (words[2] & 32'hfff0_0000) == 32'h2080_0000));
@@ -307,32 +332,24 @@ module fes_holly_ta (
                 decoded_offset <= intensity_mode ? intensity_offset : words[7];
             end
             VERTEX: begin
-                vertices[strip_size[2:0]] <= {decoded_offset, decoded_argb,
-                                               uv16 ? {words[4][15:0],16'd0} : words[5],
-                                               textured ? (uv16 ? {words[4][31:16],16'd0} : words[4]) : decoded_argb,
-                                               words[3], words[2], words[1]};
                 vx[strip_size[2:0]] <= bin_coord(scaled_x);
                 vy[strip_size[2:0]] <= bin_coord(scaled_y);
                 finite_vertex[strip_size[2:0]] <= finite_position;
             end
             SPRITE_STORE: begin
-                // The raw float positions remain selected while storing.
-                vertices[3'(sprite_point)] <= {32'd0, textured ? face_color : 32'd0,
-                    textured ? {vert_uv[15:0],16'd0} : 32'd0,
-                    textured ? {vert_uv[31:16],16'd0} : face_color, vert_z, vert_y, vert_x};
+                // Only corner D is subsequently patched by the sprite plane.
+                if (sprite_d_store) sprite_d <= sprite_payload;
                 vx[3'(sprite_point)] <= bin_coord(scaled_x);
                 vy[3'(sprite_point)] <= bin_coord(scaled_y);
                 finite_vertex[3'(sprite_point)] <= finite_position;
             end
             SPRITE_WRITE: case (sprite_plane)
-                PLANE_Z: vertices[0][2] <= fourth_attribute;
-                PLANE_U: vertices[0][3] <= fourth_attribute;
-                PLANE_V: vertices[0][4] <= fourth_attribute;
+                PLANE_Z: sprite_d[2] <= fourth_attribute;
+                PLANE_U: sprite_d[3] <= fourth_attribute;
+                PLANE_V: sprite_d[4] <= fourth_attribute;
                 default: ;
             endcase
             RETAIN: begin
-                vertices[0] <= vertices[3'(strip_size-2)];
-                vertices[1] <= vertices[3'(strip_size-1)];
                 vx[0] <= vx[3'(strip_size-2)];
                 vx[1] <= vx[3'(strip_size-1)];
                 vy[0] <= vy[3'(strip_size-2)];
