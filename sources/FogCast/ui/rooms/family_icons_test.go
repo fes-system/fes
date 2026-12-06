@@ -111,7 +111,7 @@ func TestV1ScreensRenderFamilyIconsWithPreservedAspect(t *testing.T) {
 	f := stepUntil(t, welcome, func(f Frame) bool { return strings.Contains(frameText(f), "Welcome to FES") })
 	checkOps(t, "welcome", f, 64)
 
-	ready := newRoom(t, examplePack(t, "example.setup-ready"), Options{Services: &homeServices{}, ReleaseOnly: true})
+	ready := newRoom(t, examplePack(t, "example.setup-ready"), Options{Services: &homeServices{}, ReleaseOnly: true, Released: testReleased})
 	if err := ready.Load(); err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +119,7 @@ func TestV1ScreensRenderFamilyIconsWithPreservedAspect(t *testing.T) {
 	f = stepUntil(t, ready, func(f Frame) bool { return strings.Contains(frameText(f), "Not on this kit") })
 	checkOps(t, "setup-ready", f, 0)
 
-	folders := newRoom(t, examplePack(t, "example.setup-folders"), Options{Services: &homeServices{}, ReleaseOnly: true})
+	folders := newRoom(t, examplePack(t, "example.setup-folders"), Options{Services: &homeServices{}, ReleaseOnly: true, Released: testReleased})
 	if err := folders.Load(); err != nil {
 		t.Fatal(err)
 	}
@@ -135,7 +135,7 @@ func TestV1ScreensRenderFamilyIconsWithPreservedAspect(t *testing.T) {
 		{"fes.atari-st", "stdlib:icons/atari-st.png"},
 		{"fes.c64", "stdlib:icons/c64.png"},
 	} {
-		core := loadCoreScreen(t, &homeServices{}, "", tc.coreID, Options{ReleaseOnly: true})
+		core := loadCoreScreen(t, &homeServices{}, "", tc.coreID, Options{ReleaseOnly: true, Released: testReleased})
 		cf := stepUntil(t, core, func(f Frame) bool { return countKinds(f)[OpImage] > 0 })
 		core.Close()
 		found := false
@@ -153,7 +153,7 @@ func TestV1ScreensRenderFamilyIconsWithPreservedAspect(t *testing.T) {
 func TestHomeNotReadyFamilyStatesHaveActionableCopy(t *testing.T) {
 	// Checking state must not emit title-specific CheckingStatus copy.
 	rChecking := newRoom(t, examplePack(t, "example.fes-cores"), Options{
-		Services: &homeServices{}, Local: &fakeLocalCores{listErr: localcores.ErrWarming}, ReleaseOnly: true,
+		Services: &homeServices{}, Local: &fakeLocalCores{listErr: localcores.ErrWarming}, ReleaseOnly: true, Released: testReleased,
 	})
 	if err := rChecking.Load(); err != nil {
 		t.Fatal(err)
@@ -173,7 +173,7 @@ func TestHomeNotReadyFamilyStatesHaveActionableCopy(t *testing.T) {
 		{PackageID: strings.Repeat("b", 64), CoreID: "fes.spectrum", Needs: "other", Block: "In use"},
 		{PackageID: strings.Repeat("c", 64), CoreID: "fes.c64", Needs: "firmware"},
 	}}
-	r := loadHome(t, Options{Services: svc, Local: local, ReleaseOnly: true})
+	r := loadHome(t, Options{Services: svc, Local: local, ReleaseOnly: true, Released: testReleased})
 	defer r.Close()
 	f := stepUntil(t, r, func(f Frame) bool {
 		return strings.Contains(frameText(f), "Display setup incomplete") && r.Destination().Availability != AvailChecking
@@ -192,7 +192,7 @@ func TestHomeNotReadyFamilyStatesHaveActionableCopy(t *testing.T) {
 
 	// Kit error state reports human-readable error.
 	rErr := loadHome(t, Options{
-		Services: &homeServices{}, Local: &fakeLocalCores{listErr: errors.New("boom")}, ReleaseOnly: true,
+		Services: &homeServices{}, Local: &fakeLocalCores{listErr: errors.New("boom")}, ReleaseOnly: true, Released: testReleased,
 	})
 	defer rErr.Close()
 	stepUntil(t, rErr, func(f Frame) bool {

@@ -129,7 +129,7 @@ func retryHome(t *testing.T, failures ...error) (*Instance, *retryHomeServices) 
 	local := &fakeLocalCores{cores: []localcores.Core{{
 		PackageID: coreZXID, CoreID: "fes.zx81", Name: "ZX81", Needs: "none", Launchable: true,
 	}}}
-	return loadHome(t, Options{Services: s, Local: local, ReleaseOnly: true}), s
+	return loadHome(t, Options{Services: s, Local: local, ReleaseOnly: true, Released: testReleased}), s
 }
 
 func TestHomeRetriesTransientFamilyReadsWhileOpen(t *testing.T) {
@@ -251,7 +251,7 @@ func TestHomeRetriesOnlyFailedTransientFamily(t *testing.T) {
 	s := &mixedRetryHomeServices{}
 	s.games = []hostclient.Game{machineEntry("catalog-machine", "fes.zx81", ""), titleEntry("zx81-game", "fes.zx81")}
 	s.computers = []hostclient.ShelfComputer{computerEntry("zx81-machine", "fes.zx81", "")}
-	r := loadHome(t, Options{Services: s, ReleaseOnly: true})
+	r := loadHome(t, Options{Services: s, ReleaseOnly: true, Released: testReleased})
 	stepHomeRetryUntil(t, r, func() bool {
 		zx, c64 := s.counts()
 		d := r.Destination()
@@ -266,7 +266,7 @@ func TestHomeRetriesOnlyFailedTransientFamily(t *testing.T) {
 func TestHomeCloseCancelsRetryInFlight(t *testing.T) {
 	s := &retryHomeServices{coreID: "fes.zx81", failures: []error{context.DeadlineExceeded},
 		blockCall: 2, entered: make(chan struct{}), canceled: make(chan struct{})}
-	r := loadHome(t, Options{Services: s, ReleaseOnly: true})
+	r := loadHome(t, Options{Services: s, ReleaseOnly: true, Released: testReleased})
 	stepHomeRetryUntil(t, r, func() bool {
 		select {
 		case <-s.entered:
@@ -314,7 +314,7 @@ func TestHomeReloadCancelsInFlightRetry(t *testing.T) {
 		blockCall: 2, entered: make(chan struct{}), canceled: make(chan struct{})}
 	s.games = []hostclient.Game{machineEntry("catalog-machine", "fes.zx81", "")}
 	s.computers = []hostclient.ShelfComputer{computerEntry("zx81-machine", "fes.zx81", "")}
-	r := loadHome(t, Options{Services: s, ReleaseOnly: true})
+	r := loadHome(t, Options{Services: s, ReleaseOnly: true, Released: testReleased})
 	stepHomeRetryUntil(t, r, func() bool {
 		select {
 		case <-s.entered:
@@ -381,7 +381,7 @@ func TestHomeReloadIgnoresLateOldRetryResult(t *testing.T) {
 	s.games = []hostclient.Game{machineEntry("catalog-machine", "fes.zx81", ""), titleEntry("new-title", "fes.zx81")}
 	s.computers = []hostclient.ShelfComputer{computerEntry("new-machine", "fes.zx81", "")}
 	defer s.unblock()
-	r := loadHome(t, Options{Services: s, ReleaseOnly: true})
+	r := loadHome(t, Options{Services: s, ReleaseOnly: true, Released: testReleased})
 	stepHomeRetryUntil(t, r, func() bool {
 		select {
 		case <-s.entered:
@@ -416,7 +416,7 @@ func TestHomeFamilyRetryPreservesHardwareAdmission(t *testing.T) {
 			s.games = []hostclient.Game{machineEntry("catalog-machine", "fes.zx81", ""),
 				titleEntry("admitted-machine", "fes.zx81"), titleEntry("game", "fes.zx81")}
 			local := &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.zx81", Needs: "none", Launchable: true}}}
-			r := loadHome(t, Options{Services: s, Local: local, ReleaseOnly: true})
+			r := loadHome(t, Options{Services: s, Local: local, ReleaseOnly: true, Released: testReleased})
 			deadline := time.Now().Add(testwait.Timeout)
 			for !homeSettled(r) && time.Now().Before(deadline) {
 				r.Step(r.last)
