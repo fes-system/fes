@@ -27,7 +27,7 @@ from scripts.export_core_package import build_identity
 from tests.test_pc386_quartus import CLOCK_TABLE, MET, UNCONSTRAINED, FIT_SUMMARY
 
 ROOT = Path(__file__).resolve().parents[1]
-REPOSITORY = 'https://github.com/DeanoC/fes.git'
+REPOSITORY = 'https://github.com/fes-system/fes.git'
 # The CPU netlist the synthetic seal was built from. A test regenerates it by
 # writing these bytes where the seal's Yosys would.
 NETLIST = b'// synthetic fes_i386_cpu netlist\n'

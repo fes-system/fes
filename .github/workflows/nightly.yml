@@ -19,8 +19,11 @@ jobs:
   pcxt-com:
     # Configure this environment to allow protected main only before enabling
     # this job. A dispatchable workflow on another ref must not use this host.
+    # The local runners are not part of GitHub CI yet (Deano, 2026-12-06): this
+    # job and qualification stay off until the FES_LOCAL_RUNNERS variable is
+    # set to 'true' on the repository or organization.
     if: >-
-      github.repository == 'DeanoC/fes' && github.ref == 'refs/heads/main' &&
+      vars.FES_LOCAL_RUNNERS == 'true' && github.repository == 'fes-system/fes' && github.ref == 'refs/heads/main' &&
       (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     environment: pcxt-nightly-main
     runs-on: [self-hosted, linux, x64, chip-3090]
@@ -127,7 +130,7 @@ jobs:
   qualification:
     needs: [regression, pcxt-com]
     if: >-
-      !cancelled() && github.repository == 'DeanoC/fes' && github.ref == 'refs/heads/main' &&
+      !cancelled() && vars.FES_LOCAL_RUNNERS == 'true' && github.repository == 'fes-system/fes' && github.ref == 'refs/heads/main' &&
       needs.regression.outputs.producers_sha == github.sha
     environment: pcxt-nightly-main
     permissions:
@@ -210,5 +213,5 @@ jobs:
             gh issue comment "$number" --body "$body"
           else
             gh label create nightly-regression --color B60205 --description 'Nightly full regression failure' 2>/dev/null || true
-            gh issue create --title "$title" --label nightly-regression --label lane:lander --body "$body"
+            gh issue create --title "$title" --label nightly-regression --body "$body"
           fi

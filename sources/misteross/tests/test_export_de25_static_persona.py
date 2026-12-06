@@ -139,7 +139,7 @@ func main() {
         (project / 'artifacts.json').write_text(json.dumps(self.descriptor))
         (project / self.persona['path']).write_bytes(self.payload)
         return [
-            mock.patch.object(exporter, '_require_clean_source', return_value=('https://github.com/DeanoC/fes', 'a' * 40)),
+            mock.patch.object(exporter, '_require_clean_source', return_value=('https://github.com/fes-system/fes', 'a' * 40)),
             mock.patch.object(exporter, 'script_imports', return_value=[]),
             mock.patch.object(exporter, 'source_input_closure', return_value={exporter.RECIPE: 'b' * 64}),
             mock.patch.object(exporter, 'qualified_inputs', return_value=(self.package, b'{}', project, self.descriptor, {})),
@@ -189,7 +189,7 @@ func main() {
             source = stack.enter_context(contexts[0])
             for context in contexts[1:]:
                 stack.enter_context(context)
-            selected = ('https://github.com/DeanoC/fes', 'a' * 40)
+            selected = ('https://github.com/fes-system/fes', 'a' * 40)
             source.side_effect = [selected, selected, (selected[0], 'c' * 40)]
             destination = self.work / 'exports'
             with self.assertRaisesRegex(exporter.BuildError, 'source changed'):

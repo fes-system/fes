@@ -66,7 +66,7 @@ def compiler_reads_now(path: str) -> list[str]:
 
 def v2_record() -> dict:
     record = producer.create_build_record(
-        producer.ROOT, 'https://github.com/DeanoC/fes.git', 'a' * 40,
+        producer.ROOT, 'https://github.com/fes-system/fes.git', 'a' * 40,
         {'quartus': 'pinned quartus', 'yosys': 'pinned yosys'}, execution={'toolchain': 'quartus', 'files': {}})
     return json.loads(record)
 

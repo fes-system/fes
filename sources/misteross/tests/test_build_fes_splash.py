@@ -228,7 +228,7 @@ class SplashProducerTests(unittest.TestCase):
                 path.write_bytes((ROOT / relative).read_bytes())
             tools = {name: board.AuthenticatedTool(Path("/auth") / name, name)
                      for name in ("yosys", "nextpnr-mistral", "mistral")}
-            identity = ("https://github.com/DeanoC/fes.git", "a" * 40)
+            identity = ("https://github.com/fes-system/fes.git", "a" * 40)
 
             def run(command, cwd, log, **kwargs):
                 (root / splash.OUTPUT_RELATIVE / "core.rbf").write_bytes(b"ok")

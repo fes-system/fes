@@ -125,7 +125,8 @@ class ParentWorkflowTests(unittest.TestCase):
         report = nightly.split('  report:\n', 1)[1]
         self.assertEqual(workflow_events(repository / '.github/workflows/nightly.yml'),
                          {'schedule', 'workflow_dispatch'})
-        for condition in ("github.repository == 'DeanoC/fes'", "github.ref == 'refs/heads/main'",
+        for condition in ("vars.FES_LOCAL_RUNNERS == 'true'", "github.repository == 'fes-system/fes'",
+                          "github.ref == 'refs/heads/main'",
                           "github.event_name == 'schedule'", "github.event_name == 'workflow_dispatch'"):
             self.assertIn(condition, job)
         self.assertIn('environment: pcxt-nightly-main', job)
@@ -140,6 +141,8 @@ class ParentWorkflowTests(unittest.TestCase):
         self.assertNotIn('sudo ', job)
         self.assertIn('needs: [regression, pcxt-com, qualification]', report)
         self.assertIn("needs.regression.result == 'failure' || needs.pcxt-com.result == 'failure'", report)
+        # Labels are not set up on fes-system/fes; filing must not depend on one it lacks.
+        self.assertNotIn('lane:lander', report)
         for tier in ('smoke', 'full'):
             self.assertNotIn('sim-fes-pcxt-com',
                              [row['target'] for row in simulation_matrix(['pcxt'], tier)['include']])
@@ -148,7 +151,8 @@ class ParentWorkflowTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1] / '.github/workflows'
         nightly = (root / 'nightly.yml').read_text()
         job = nightly.split('  qualification:\n', 1)[1].split('  report:\n', 1)[0]
-        for text in ("github.ref == 'refs/heads/main'", "needs.regression.outputs.producers_sha == github.sha",
+        for text in ("vars.FES_LOCAL_RUNNERS == 'true'",
+                     "github.ref == 'refs/heads/main'", "needs.regression.outputs.producers_sha == github.sha",
                      "ref: ${{ github.sha }}", 'actions: read', 'python3 -m scripts.nightly_simulations',
                      "environment: pcxt-nightly-main", 'cancel-in-progress: false', '--sha "$GITHUB_SHA"'):
             self.assertIn(text, job)

@@ -26,7 +26,7 @@ from boards.de25nano.producers import build_spectrum_package as spectrum
 from boards.de25nano.spectrum import native_hps
 
 ROOT = Path(__file__).resolve().parents[1]
-REPOSITORY = 'https://github.com/DeanoC/fes'
+REPOSITORY = 'https://github.com/fes-system/fes'
 SHELL = {'fes.video.fixed-720p60', 'fes.keyboard.hid', 'fes.gamepad.ports', 'fes.audio.pcm-s16-stereo-48k',
          'fes.video.session-display', 'fes.fabric.video.display-plane', 'fes.fabric.de25-scanout',
          'fes.fabric.firmware-upload'}

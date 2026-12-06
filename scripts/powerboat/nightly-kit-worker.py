@@ -124,11 +124,11 @@ def accept(binding):
         if (manifest["target"]["platform"], manifest["core"]["id"]) != (board.replace("-", "_"), core):
             raise ValueError("sealed core targets a different cell")
         simulation = json.loads((build / "simulations.json").read_bytes())
-        url = re.fullmatch(r"https://github\.com/DeanoC/fes/actions/runs/([0-9]+)/attempts/([0-9]+)",
+        url = re.fullmatch(r"https://github\.com/fes-system/fes/actions/runs/([0-9]+)/attempts/([0-9]+)",
                            simulation["run_url"])
         if not url or simulation.get("main") != head:
             raise ValueError("missing main nightly simulation receipt")
-        path = f"repos/DeanoC/fes/actions/runs/{url[1]}/attempts/{url[2]}"
+        path = f"repos/fes-system/fes/actions/runs/{url[1]}/attempts/{url[2]}"
         workflow = json.loads(subprocess.check_output(["gh", "api", path]))
         if (workflow["head_sha"], workflow["head_branch"], workflow["path"]) != (
                 head, "main", ".github/workflows/nightly.yml") or workflow["event"] not in ("schedule", "workflow_dispatch"):
@@ -171,7 +171,7 @@ def accept(binding):
                 attempts[kit] = attempts.get(kit, 0) + 1
                 evidence = run / (kit if attempts[kit] == 1 else f"{kit}-attempt-{attempts[kit]}")
                 evidence.mkdir()
-                env = dict(os.environ, HIL_KIND="core", LW_REPO="DeanoC/fes", LW_PR="main", LW_HEAD=head)
+                env = dict(os.environ, HIL_KIND="core", LW_REPO="fes-system/fes", LW_PR="main", LW_HEAD=head)
                 worker = QUEUE / ("hil-de25-watch.sh" if kit == "D25" else "hil-core.sh")
                 if checker:
                     env["C_SERIES"] = "6:8"
@@ -238,7 +238,7 @@ if __name__ == "__main__":
         for name in ("hil-core.sh", "hil-de25-watch.sh", "kits/kssh"):
             if not os.access(QUEUE / name, os.X_OK):
                 sys.exit("HILQ executable missing: " + name)
-        subprocess.run(["gh", "api", "--silent", "repos/DeanoC/fes/actions/workflows/nightly.yml"], check=True)
+        subprocess.run(["gh", "api", "--silent", "repos/fes-system/fes/actions/workflows/nightly.yml"], check=True)
         print("Powerboat can read the runner store, access nightly CI and invoke both HILQ drivers")
     else:
         sys.stdout.buffer.write(accept(sys.argv[1]))

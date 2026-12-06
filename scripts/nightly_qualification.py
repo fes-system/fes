@@ -542,7 +542,7 @@ def record_simulations(store, sha, receipt):
             not isinstance(families, dict) or not families or
             any(status not in ("success", "failure") for status in families.values()) or
             not isinstance(value.get("pcxt_com"), str) or
-            not re.fullmatch(r"https://github\.com/DeanoC/fes/actions/runs/[0-9]+/attempts/[0-9]+",
+            not re.fullmatch(r"https://github\.com/fes-system/fes/actions/runs/[0-9]+/attempts/[0-9]+",
                              value.get("run_url", ""))):
         raise ValueError("missing nightly simulation evidence for the frozen main SHA")
     # Candidates carry their own copy of the receipt, so a fresh receipt for

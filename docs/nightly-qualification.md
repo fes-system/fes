@@ -57,6 +57,11 @@ files needs PyYAML on the qualification runner.
 
 ## Configure the worker
 
+The self-hosted `pcxt-com` and `qualification` jobs run only when the Actions
+variable `FES_LOCAL_RUNNERS` is `true`. It is unset on fes-system/fes for now:
+the local runners are not part of GitHub CI yet, so the nightly runs only the
+GitHub-hosted regression and no core is qualified.
+
 Use the repository variable `FES_QUALIFICATION_RUNNER` to select a provisioned
 self-hosted runner label (default `fes-build`). Choose a worker with the
 authenticated toolchains required for cache misses. Set the following Actions

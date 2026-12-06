@@ -90,7 +90,7 @@ class NightlyTest(unittest.TestCase):
         receipt = self.store / "simulation-fixture.json"
         receipt.write_bytes(nightly.encoded(dict(main=self.sha, producers_sha=self.sha,
                                                  families=self.families, pcxt_com="success",
-                                                 run_url="https://github.com/DeanoC/fes/actions/runs/1/attempts/1")))
+                                                 run_url="https://github.com/fes-system/fes/actions/runs/1/attempts/1")))
         return nightly.batch(self.store, self.sha, self.config, receipt)
 
     def requests(self):
@@ -324,7 +324,7 @@ class NightlyTest(unittest.TestCase):
         receipt = self.store / "simulation-fixture.json"
         receipt.write_bytes(nightly.encoded(dict(main=self.sha, producers_sha=self.sha, families=self.families,
                                                  pcxt_com="success",
-                                                 run_url="https://github.com/DeanoC/fes/actions/runs/1/attempts/1")))
+                                                 run_url="https://github.com/fes-system/fes/actions/runs/1/attempts/1")))
         nightly.batch(self.store, self.sha, self.config, receipt, {"de10-nano/fes.menu"})
         self.assertIn(("3" * 40, "fes.menu"), self.built)
         self.assertNotIn(("3" * 40, "fes.pong"), self.built)
