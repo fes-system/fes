@@ -1,4 +1,4 @@
-// Collect little-endian 32-byte TA parameters and assemble native ISP parameter strips.
+// Collect little-endian TA parameters and assemble ISP parameter strips.
 module fes_holly_ta (
     input  logic clk, reset, new_list,
     input  logic valid, last,
@@ -19,7 +19,9 @@ module fes_holly_ta (
     output logic [4:0] list_done,
     output logic fault
 );
-    typedef enum logic [2:0] {RECEIVE, INTERPRET, CONVERT, VERTEX, EMIT, RETAIN} state_t;
+    typedef enum logic [3:0] {RECEIVE, INTERPRET, CONVERT, VERTEX, EMIT, RETAIN,
+        SPRITE_CONVERT, SPRITE_STORE, SPRITE_DIFF, SPRITE_PRODUCTS, SPRITE_WEIGHTS,
+        SPRITE_WEIGHT_DEPTH, SPRITE_DIV_LOAD, SPRITE_DIV, SPRITE_Z} state_t;
     state_t state;
     logic [31:0] words [8];
     logic [2:0] beat;
@@ -33,6 +35,26 @@ module fes_holly_ta (
     logic [19:0] user_clip_rect;
     logic [6:0][31:0] vertices [8];
     assign vertex_word = vertices[read_vertex][read_field];
+
+    logic sprite_mode, sprite_never, sprite_second;
+    logic [6:0][31:0] sprite_first;
+    logic [1:0] sprite_point;
+    logic [31:0] vert_x, vert_y, vert_z;
+    logic [3:0][25:0] sprite_x, sprite_y;
+    logic [3:1][31:0] sprite_z;
+    logic signed [26:0] abx, aby, acx, acy, adx, ady;
+    logic signed [32:0] abz, acz;
+    logic signed [53:0] cross_products [6];
+    logic signed [54:0] area, weight_b, weight_c;
+    logic signed [87:0] depth_products [3];
+    logic [2:0] product_index;
+    logic signed [26:0] cross_lhs, cross_rhs;
+    logic signed [54:0] depth_lhs;
+    logic signed [32:0] depth_rhs;
+    logic [89:0] quotient;
+    logic [54:0] denominator, remainder;
+    logic [6:0] divide_left;
+    logic negative_depth;
 
     import fes_holly_coords::*;
 
@@ -55,11 +77,28 @@ module fes_holly_ta (
         endcase
     endfunction
 
+    // Pack unsigned Q8.24 as the guest-format float read by the region walker.
+    function automatic logic [31:0] depth_float(input logic [31:0] fixed_depth);
+        logic [4:0] msb;
+        logic [22:0] fraction;
+        msb = 0;
+        for (int i = 0; i < 32; i++)
+            if (fixed_depth[i]) msb = 5'(i);
+        fraction = msb >= 23 ? 23'(fixed_depth >> (msb - 5'd23))
+                             : 23'(fixed_depth << (5'd23 - msb));
+        return fixed_depth == 0 ? 32'd0 : {1'b0, ({3'b0,msb} + 8'd103), fraction};
+    endfunction
+
     wire reset_packet = reset || new_list;
     assign ready = state == RECEIVE && !reset_packet;
-    assign idle = state == RECEIVE && beat == 0;
+    assign idle = state == RECEIVE && beat == 0 && !sprite_second;
     assign strip_valid = state == EMIT && !reset_packet;
     assign next_strip_limit = strip_length(words[0][19:18]);
+    wire sprite_header = words[0][31:29] == 5;
+    wire global_header = words[0][31:29] == 4 || sprite_header;
+    wire sprite_supported = list == 0 && words[0][7:0] == 0 &&
+        (words[1][31:29] == 0 || ((words[1][31:29] inside {3'd4, 3'd6}) &&
+         words[1][28:27] <= 1 && !words[1][26] && (words[2] & 32'hfff0_0000) == 32'h2080_0000));
     assign opaque_mode = ((words[0] & 32'h0700_00ff) inside {32'h0, 32'h10, 32'h2}) && list == 0 &&
                         (words[1][31:29] inside {3'd4, 3'd6}) &&
                         words[1][28:27] <= 1 && !words[1][26] &&
@@ -95,11 +134,95 @@ module fes_holly_ta (
                             scaled_y == 26'($signed(scaled_y[15:0])) &&
                             scaled_z[25:24] == 0;
 
+    // TA supplies A.xyz, B.xyz, C.xyz, and D.xy in two 32-byte transfers.
+    // Strip order D,C,A,B gives coverage of both halves on the A-C diagonal.
+    always_comb begin
+        {vert_x, vert_y, vert_z} = {words[1], words[2], words[3]};
+        if (state inside {SPRITE_CONVERT, SPRITE_STORE}) case (sprite_point)
+            0: {vert_x, vert_y, vert_z} = {words[2], words[3], sprite_first[2]};
+            1: {vert_x, vert_y, vert_z} = {sprite_first[6], words[0], words[1]};
+            2: {vert_x, vert_y, vert_z} = {sprite_first[0], sprite_first[1], sprite_first[2]};
+            3: {vert_x, vert_y, vert_z} = {sprite_first[3], sprite_first[4], sprite_first[5]};
+        endcase
+    end
+    wire signed [89:0] depth_numerator = 90'(depth_products[0]) +
+                                         90'(depth_products[1]) + 90'(depth_products[2]);
+    wire [55:0] divide_shifted = {remainder, quotient[89]};
+    wire divide_bit = divide_shifted >= {1'b0,denominator};
+    wire [55:0] divide_remainder = divide_bit ? divide_shifted - {1'b0,denominator} : divide_shifted;
+    wire [31:0] fourth_depth = negative_depth ? 32'd0 : (|quotient[89:32] ? 32'hffff_ffff : quotient[31:0]);
+    always_comb begin
+        case (product_index)
+            0: {cross_lhs,cross_rhs} = {abx,acy};
+            1: {cross_lhs,cross_rhs} = {aby,acx};
+            2: {cross_lhs,cross_rhs} = {adx,acy};
+            3: {cross_lhs,cross_rhs} = {ady,acx};
+            4: {cross_lhs,cross_rhs} = {abx,ady};
+            default: {cross_lhs,cross_rhs} = {aby,adx};
+        endcase
+        case (product_index)
+            0: {depth_lhs,depth_rhs} = {area,1'b0,sprite_z[2]};
+            1: {depth_lhs,depth_rhs} = {weight_b,abz};
+            default: {depth_lhs,depth_rhs} = {weight_c,acz};
+        endcase
+    end
+    // Reconstruct ZD = ZA + (ZB-ZA)*cross(AD,AC)/area
+    //                      + (ZC-ZA)*cross(AB,AD)/area.
+    // Only varying-depth sprites need the restoring divider.
+    always_ff @(posedge clk) begin
+        case (state)
+            SPRITE_CONVERT: begin
+                sprite_x[sprite_point] <= screen_fixed(vert_x);
+                sprite_y[sprite_point] <= screen_fixed(vert_y);
+                if (sprite_point != 0) sprite_z[sprite_point] <= depth_fixed(vert_z);
+            end
+            SPRITE_DIFF: begin
+                abx <= $signed({sprite_x[3][25],sprite_x[3]}) - $signed({sprite_x[2][25],sprite_x[2]});
+                aby <= $signed({sprite_y[3][25],sprite_y[3]}) - $signed({sprite_y[2][25],sprite_y[2]});
+                acx <= $signed({sprite_x[1][25],sprite_x[1]}) - $signed({sprite_x[2][25],sprite_x[2]});
+                acy <= $signed({sprite_y[1][25],sprite_y[1]}) - $signed({sprite_y[2][25],sprite_y[2]});
+                adx <= $signed({sprite_x[0][25],sprite_x[0]}) - $signed({sprite_x[2][25],sprite_x[2]});
+                ady <= $signed({sprite_y[0][25],sprite_y[0]}) - $signed({sprite_y[2][25],sprite_y[2]});
+                abz <= $signed({1'b0,sprite_z[3]}) - $signed({1'b0,sprite_z[2]});
+                acz <= $signed({1'b0,sprite_z[1]}) - $signed({1'b0,sprite_z[2]});
+                product_index <= 0;
+            end
+            SPRITE_PRODUCTS: begin
+                cross_products[product_index] <= cross_lhs * cross_rhs;
+                product_index <= product_index + 1'b1;
+            end
+            SPRITE_WEIGHTS: begin
+                area <= 55'(cross_products[0]) - 55'(cross_products[1]);
+                weight_b <= 55'(cross_products[2]) - 55'(cross_products[3]);
+                weight_c <= 55'(cross_products[4]) - 55'(cross_products[5]);
+                product_index <= 0;
+            end
+            SPRITE_WEIGHT_DEPTH: begin
+                depth_products[product_index[1:0]] <= depth_lhs * depth_rhs;
+                product_index <= product_index + 1'b1;
+            end
+            SPRITE_DIV_LOAD: begin
+                denominator <= area[54] ? -area : area;
+                quotient <= depth_numerator[89] ? -depth_numerator : depth_numerator;
+                negative_depth <= area[54] != depth_numerator[89];
+                remainder <= 0;
+                divide_left <= 7'd89;
+            end
+            SPRITE_DIV: begin
+                quotient <= {quotient[88:0],divide_bit};
+                remainder <= divide_remainder[54:0];
+                divide_left <= divide_left - 1'b1;
+            end
+            default: ;
+        endcase
+    end
+
     // The control rectangle persists until updated. Each polygon header
     // snapshots it for the strips that follow, independently of global clip.
     always_ff @(posedge clk) begin
         if (reset) user_clip_rect <= {6'd0, 6'd39, 4'd0, 4'd14};
-        else if (!new_list && state == INTERPRET && strip_size == 0 && words[0][31:29] == 1)
+        else if (!new_list && state == INTERPRET && !sprite_second &&
+                 strip_size == 0 && words[0][31:29] == 1)
             user_clip_rect <= {words[4][5:0], words[6][5:0], words[5][3:0], words[7][3:0]};
     end
 
@@ -109,22 +232,25 @@ module fes_holly_ta (
     always_ff @(posedge clk) begin
         case (state)
             RECEIVE: if (valid) words[beat] <= data;
-            CONVERT: if (words[0][31:29] == 4) begin
+            CONVERT, SPRITE_CONVERT: if (state == CONVERT && global_header) begin
                 // Dummy headers in empty lists do not need renderable modes.
-                submit_mode <= opaque_mode || texture_mode || translucent_mode;
-                textured <= texture_mode;
+                submit_mode <= sprite_header ? sprite_supported : opaque_mode || texture_mode || translucent_mode;
+                textured <= !sprite_header && texture_mode;
+                sprite_mode <= sprite_header;
+                sprite_never <= words[1][31:29] == 0;
                 user_clip_mode <= words[0][17:16];
                 {user_xmin, user_xmax, user_ymin, user_ymax} <= user_clip_rect;
                 isp <= {words[1][31:26], words[0][3:0], words[1][21:0]};
                 tsp <= words[2];
                 tcw <= words[3];
                 intensity_mode <= words[0][5];
-                face_color <= {channel(words[4]), channel(words[5]), channel(words[6]), channel(words[7])};
+                face_color <= sprite_header ? words[4] :
+                    {channel(words[4]), channel(words[5]), channel(words[6]), channel(words[7])};
                 float_color_mode <= words[0][4];
             end else begin
-                scaled_x <= scaled(words[1], 4);
-                scaled_y <= scaled(words[2], 4);
-                scaled_z <= scaled(words[3], 16);
+                scaled_x <= scaled(vert_x, 4);
+                scaled_y <= scaled(vert_y, 4);
+                scaled_z <= scaled(vert_z, 16);
                 decoded_argb <= float_color_mode ?
                     {channel(words[4]), channel(words[5]), channel(words[6]), channel(words[7])} :
                     intensity_mode ? intensity_color : words[6];
@@ -135,6 +261,13 @@ module fes_holly_ta (
                 vx[strip_size[2:0]] <= scaled_x[15:0];
                 vy[strip_size[2:0]] <= scaled_y[15:0];
             end
+            SPRITE_STORE: begin
+                // The raw float positions remain selected while storing.
+                vertices[3'(sprite_point)] <= {96'd0, face_color, vert_z, vert_y, vert_x};
+                vx[3'(sprite_point)] <= scaled_x[15:0];
+                vy[3'(sprite_point)] <= scaled_y[15:0];
+            end
+            SPRITE_Z: vertices[0][2] <= depth_float(fourth_depth);
             RETAIN: begin
                 vertices[0] <= vertices[3'(strip_size-2)];
                 vertices[1] <= vertices[3'(strip_size-1)];
@@ -158,6 +291,7 @@ module fes_holly_ta (
             strip_size <= 0;
             strip_limit <= 3;
             fault <= 0;
+            sprite_second <= 0;
         end else begin
             case (state)
                 RECEIVE: if (valid) begin
@@ -172,7 +306,13 @@ module fes_holly_ta (
                 end
                 INTERPRET: begin
                     state <= RECEIVE;
-                    case (words[0][31:29])
+                    if (sprite_second) begin
+                        sprite_second <= 0;
+                        if (!sprite_never) begin
+                            sprite_point <= 0;
+                            state <= SPRITE_CONVERT;
+                        end
+                    end else case (words[0][31:29])
                         0: if (strip_size == 0) begin
                             if (list <= 4)
                                 list_done[list] <= 1;
@@ -184,22 +324,47 @@ module fes_holly_ta (
                             strip_size <= 0;
                         end
                         1: if (strip_size != 0) fault <= 1;
-                        4: if (strip_size == 0) begin
+                        4,5: if (strip_size == 0) begin
                             list <= list_open ? list : words[0][26:24];
                             list_open <= 1;
                             header <= 1;
-                            if (words[0][23])
+                            if (!sprite_header && words[0][23])
                                 strip_limit <= next_strip_limit;
                             state <= CONVERT;
                         end else fault <= 1;
                         7: if (header && submit_mode) begin
                             strip_end <= words[0][28];
-                            state <= CONVERT;
+                            if (!sprite_mode) state <= CONVERT;
+                            else if (words[0][28]) begin
+                                for (int i = 0; i < 7; i++) sprite_first[i] <= words[i+1];
+                                sprite_second <= 1;
+                            end else fault <= 1;
                         end else fault <= 1;
                         default: fault <= 1;
                     endcase
                 end
-                CONVERT: state <= words[0][31:29] == 4 ? RECEIVE : VERTEX;
+                CONVERT: state <= global_header ? RECEIVE : VERTEX;
+                SPRITE_CONVERT: state <= SPRITE_STORE;
+                SPRITE_STORE: if (!position_valid) begin
+                    fault <= 1;
+                    state <= RECEIVE;
+                end else if (sprite_point != 3) begin
+                    sprite_point <= sprite_point + 1'b1;
+                    state <= SPRITE_CONVERT;
+                end else if (sprite_z[1] == sprite_z[2] && sprite_z[3] == sprite_z[2]) begin
+                    strip_size <= 4;
+                    state <= EMIT;
+                end else state <= SPRITE_DIFF;
+                SPRITE_DIFF: state <= SPRITE_PRODUCTS;
+                SPRITE_PRODUCTS: if (product_index == 5) state <= SPRITE_WEIGHTS;
+                SPRITE_WEIGHTS: state <= SPRITE_WEIGHT_DEPTH;
+                SPRITE_WEIGHT_DEPTH: if (product_index == 2) state <= area == 0 ? RECEIVE : SPRITE_DIV_LOAD;
+                SPRITE_DIV_LOAD: state <= SPRITE_DIV;
+                SPRITE_DIV: if (divide_left == 0) state <= SPRITE_Z;
+                SPRITE_Z: begin
+                    strip_size <= 4;
+                    state <= EMIT;
+                end
                 VERTEX: if (!position_valid) begin
                     fault <= 1;
                     strip_size <= 0;
@@ -223,5 +388,5 @@ module fes_holly_ta (
             endcase
         end
     end
-    wire unused_fields = &{1'b0, scaled_z[23:0]};
+    wire unused_fields = &{1'b0, scaled_z[23:0], divide_remainder[55]};
 endmodule

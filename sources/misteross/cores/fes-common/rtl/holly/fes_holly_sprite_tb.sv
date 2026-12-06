@@ -1,0 +1,102 @@
+module fes_holly_sprite_tb;
+    logic clk = 0, reset = 1;
+    always #5 clk <= !clk;
+
+    logic ta_reset = 0, list_init = 0, start = 0, ta_valid = 0, ta_last = 0;
+    logic [3:0] list_context = 0, render_context = 0;
+    logic ta_ready;
+    logic [31:0] ta_data = 0;
+    logic [4:0] list_done;
+    logic parameter_progress;
+`include "fes_holly_scene_tb.svh"
+    logic [19:0] primitive_count;
+    logic frame_begin, frame_valid, frame_done, fault;
+    logic frame_ready, texture_half_offset = 1, texture_valid, texture_ready = 1;
+    logic texture_invalidate = 0, texture_write = 0;
+    logic [24:2] texture_write_word = 0;
+    logic [2:0] texture_write_span = 0;
+    logic [255:0] texture_data = 0;
+    logic [28:0] texture_address;
+    logic [9:0] frame_x;
+    logic [8:0] frame_y;
+    logic [15:0] frame_color;
+    logic perspective_dividing;
+    wire unused = &{1'b0,frame_begin,texture_address,perspective_dividing};
+    fes_holly_frame #(.TILES_X(2), .TILES_Y(1)) dut (.*);
+
+    int cycle = 0, pixels = 0, strips = 0, lists = 0;
+    bit seen[32][64];
+    assign frame_ready = cycle % 7 != 0;
+    always_ff @(posedge clk) begin
+        cycle <= cycle + 1;
+        assert (cycle < 50000);
+        if (!reset) begin
+            assert (!fault && !texture_valid);
+            if (parameter_progress) strips <= strips + 1;
+            if (|list_done) begin
+                assert (list_done == 1);
+                lists <= lists + 1;
+            end
+            if (frame_valid && frame_ready) begin
+                int x, y;
+                logic [15:0] expected;
+                x = int'(frame_x);
+                y = int'(frame_y);
+                expected = y >= 4 && y < 20 &&
+                    ((x < 28 && 8*(2*x+1-8) >= 3*(2*y+1-8)) || (x >= 36 && x < 60))
+                    ? 16'hf800 : 16'h0000;
+                assert (x < 64 && y < 32 && !seen[y][x]);
+                assert (frame_color == expected)
+                    else $fatal(1, "Sprite pixel (%0d,%0d) got %h expected %h",x,y,frame_color,expected);
+                seen[y][x] <= 1;
+                pixels <= pixels + 1;
+            end
+        end
+    end
+
+    task automatic packet(input logic [31:0] words[8]);
+        for (int i=0; i<8; i++) begin
+            @(negedge clk);
+            ta_valid = 1;
+            ta_last = i == 7;
+            ta_data = words[i];
+            do @(posedge clk); while (!ta_ready);
+        end
+        @(negedge clk);
+        ta_valid = 0;
+        ta_last = 0;
+    endtask
+
+    initial begin
+        repeat (3) @(negedge clk);
+        reset = 0;
+        configure_scene(2);
+        // The City Escape mode must consume the whole sprite even when it
+        // does not draw. Set green and make the test geometry visible.
+        packet('{32'ha0800000,32'h01000000,32'h00800440,0,32'hff00ff00,0,0,0});
+        packet('{32'hf0000000,0,0,32'h3f800000,32'h42800000,0,32'h3f800000,32'h42800000});
+        repeat (2) @(negedge clk);
+        assert (!dut.ta_idle && itp == 0);
+        packet('{32'h42000000,32'h3f800000,0,32'h42000000,0,0,0,0});
+        // Arbitrary fourth corner. A=(4,4,1), B=(28,4,2), C=(28,20,3),
+        // D=(10,20) implies ZD=2.25, not ZA+ZC-ZB.
+        packet('{32'ha0800000,32'hc0000000,32'h20800000,0,32'hffff0000,0,0,0});
+        packet('{32'hf0000000,32'h40800000,32'h40800000,32'h3f800000,
+                 32'h41e00000,32'h40800000,32'h40000000,32'h41e00000});
+        packet('{32'h41a00000,32'h40400000,32'h41200000,32'h41a00000,0,0,0,0});
+        // A second sprite under the same header takes the constant-Z path.
+        packet('{32'hf0000000,32'h42100000,32'h40800000,32'h3f800000,
+                 32'h42700000,32'h40800000,32'h3f800000,32'h42700000});
+        packet('{32'h41a00000,32'h3f800000,32'h42100000,32'h41a00000,0,0,0,0});
+        packet('{default:0});
+        start = 1;
+        @(negedge clk);
+        start = 0;
+        wait (frame_done);
+        @(negedge clk);
+        assert (pixels == 2048 && strips == 2 && lists == 1 && primitive_count == 4);
+        assert (itp == 152 && scene_ram[5] == 32'h40100000 && scene_ram[24] == 32'h3f800000);
+        $display("TA sprite pair consumption, varying and constant depth, and both quad halves PASS");
+        $finish;
+    end
+endmodule

@@ -50,6 +50,11 @@ coordinates. A polygon header selects clipping off, keep inside, or keep
 outside. Clipping filters the object pointer lists. As with other offscreen
 strips, the current binner still stores the ISP parameters for fully clipped
 strips.
+Opaque, flat untextured sprite headers supply packed ARGB and a 64-byte
+vertex parameter per quad. For the existing opaque render states the TA emits
+a two-triangle strip and derives the fourth reciprocal depth from the other
+three vertices when they differ. Depth-never sprites consume both halves
+without emitting a strip. Textured and translucent sprites are not supported.
 For an untextured XYZ+ARGB background strip, the region walker fetches the three
 packed colors through the ISP background tag at the start of the render.
 Each cleared region draws the background at the programmed reciprocal depth
