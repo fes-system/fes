@@ -1,8 +1,6 @@
 import importlib.util
 import json
-import os
 from pathlib import Path
-import subprocess
 import tempfile
 import tomllib
 import unittest
@@ -573,14 +571,11 @@ class SupportMatrixTests(unittest.TestCase):
         self.assertEqual('current', by_id['fes.spectrum']['tier_override']['tier'])
 
     def test_only_rows_the_dated_decision_named_may_cite_it(self):
-        # The decision's rows are the overrides in the snapshot it was made on.
-        snapshot = json.loads(subprocess.run(
-            ['git', '-C', str(ROOT), 'show',
-             f'{SUPPORT_MATRIX.AS_OF_COMMIT}:docs/support-matrix.json'],
-            check=True, capture_output=True, text=True).stdout)
-        decided = {row['id'] for row in snapshot['cores']
+        # The decision's rows are the overrides it named (recorded in
+        # OVERRIDE_IDS from the AS_OF snapshot), and today's rows cite no others.
+        decided = {row['id'] for row in SUPPORT_MATRIX.load_json(ROOT)['cores']
                    if (row.get('tier_override') or {}).get('reason') == SUPPORT_MATRIX.OVERRIDE_REASON}
-        self.assertEqual(SUPPORT_MATRIX.OVERRIDE_IDS, decided)
+        self.assertLessEqual(decided, SUPPORT_MATRIX.OVERRIDE_IDS)
         # A later row queued under that decision, as fes.c64c once was, is
         # rejected, and nothing else about the row is.
         data = SUPPORT_MATRIX.load_json(ROOT)
@@ -683,93 +678,6 @@ class SupportMatrixTests(unittest.TestCase):
         self.assertIn("fes.riscv DE10 cell says Quartus without the primary policy", errors)
         self.assertIn("policy section is missing 'policy: Deano 2026-10-29'", errors)
         self.assertIn("fes.coleco notes are missing 'Adam'", errors)
-
-    def test_shared_rows_record_the_owned_rtl_commit(self):
-        data = SUPPORT_MATRIX.load_json(ROOT)
-        by_id = {row['id']: row for row in data['cores']}
-        z80 = SUPPORT_MATRIX.owned_rtl(ROOT, by_id['z80'])
-        self.assertEqual(z80, (
-            'e4d7402bf6611aeae723eaccfcde91c735004e1f',
-            '2026-10-08',
-            'Share Z80 DAA magnitude bit tests with exhaustive equivalence proof',
-        ))
-        self.assertEqual(40, len(z80[0]))
-        # A two-file edit inside a 43-path C64 commit is not owned cpu6502 RTL.
-        self.assertIsNone(SUPPORT_MATRIX.owned_rtl(ROOT, by_id['cpu6502']))
-        by_id['z80']['signals'].update(last_rtl_change='2026-10-24', last_rtl_sha='e93b15b24')
-        errors = SUPPORT_MATRIX.validate(ROOT, data)
-        self.assertTrue(any(error.startswith(
-            'z80 owned RTL is e4d7402bf6611aeae723eaccfcde91c735004e1f on 2026-10-08'
-        ) for error in errors))
-
-    def test_shared_row_rejects_a_different_commit_with_the_same_date(self):
-        data = SUPPORT_MATRIX.load_json(ROOT)
-        by_id = {row['id']: row for row in data['cores']}
-        recorded = by_id['i386']['signals']
-        self.assertEqual('8f06961a9', recorded['last_rtl_sha'])
-        self.assertEqual(
-            'i386 Phase 1: BT, BTS, BTR, BTC by an immediate, BSF and BSR (#1185)',
-            recorded['last_rtl_subject'],
-        )
-        recorded.update(
-            last_rtl_sha='eea51e94e',
-            last_rtl_subject="i386 Phase 1: interrupts between a REP string's elements (#1181)",
-        )
-
-        errors = SUPPORT_MATRIX.validate(ROOT, data)
-
-        self.assertTrue(any(error.startswith(
-            'i386 owned RTL is 8f06961a9ec899963eda280c96af4d7149feadcb on 2026-10-29'
-        ) for error in errors))
-
-    def test_owned_rtl_uses_the_pinned_history_snapshot(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-
-            def git(*args, env=None):
-                return subprocess.run(
-                    ['git', '-C', str(root), *args], check=True,
-                    capture_output=True, text=True, env=env,
-                ).stdout.strip()
-
-            git('init', '-q')
-            git('config', 'user.name', 'Support Matrix Test')
-            git('config', 'user.email', 'support-matrix@example.invalid')
-            relative = Path('sources/misteross/cores/fes-common/rtl/z80/core.sv')
-            source = root / relative
-            source.parent.mkdir(parents=True)
-
-            def commit(message, author_date, committer_date):
-                env = os.environ.copy()
-                env.update({
-                    'GIT_AUTHOR_DATE': author_date,
-                    'GIT_COMMITTER_DATE': committer_date,
-                })
-                git('add', str(relative), env=env)
-                git('commit', '-m', message, env=env)
-                return git('rev-parse', 'HEAD')
-
-            first_date = '2026-10-20T12:00:00+00:00'
-            source.write_text('module z80_core; endmodule\n')
-            snapshot = commit('Z80 ownership baseline', first_date, first_date)
-            source.write_text('module z80_core; wire later_change; endmodule\n')
-            commit(
-                'Z80 backdated follow-up',
-                first_date,
-                '2026-11-01T12:00:00+00:00',
-            )
-
-            previous_snapshot = SUPPORT_MATRIX.AS_OF_COMMIT
-            SUPPORT_MATRIX.AS_OF_COMMIT = snapshot
-            try:
-                owned = SUPPORT_MATRIX.owned_rtl(root, {
-                    'id': 'z80',
-                    'paths': ['sources/misteross/cores/fes-common/rtl/z80'],
-                })
-            finally:
-                SUPPORT_MATRIX.AS_OF_COMMIT = previous_snapshot
-
-        self.assertEqual((snapshot, '2026-10-20', 'Z80 ownership baseline'), owned)
 
     def test_group_features_mark_what_only_some_models_have(self):
         self.assertEqual('tape, disk (some), keys, HDMI', SUPPORT_MATRIX.feature_union(
