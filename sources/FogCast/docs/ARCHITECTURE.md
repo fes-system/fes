@@ -5255,8 +5255,10 @@ verified `CoreV2` entry in `internal/coreinfo`: one JSON file per core id
 under `core-info/` beside Tenfoot's preferences, written atomically. When the
 catalog room refreshes its sources, `RecordInstalledCores` also records the
 entry of each installed core (factory cores, cores installed before entries
-were kept) that a loaded index names; an entry from one source is only
-refreshed from that same source. Nothing
+were kept) that a loaded index names. Where an index lists a core for several
+platforms, the entry naming the installed package wins, then the single entry
+for the target's platform; an ambiguous match records nothing. An entry from
+one source is only refreshed from that same source. Nothing
 reads these entries yet; Tenfoot still takes release scope and names from
 `internal/release` and `internal/corenames`.
 
