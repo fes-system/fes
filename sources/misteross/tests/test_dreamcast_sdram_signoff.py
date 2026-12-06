@@ -10,6 +10,30 @@ from scripts.fes_build_common import BuildError
 
 
 class DreamcastSdramSignoffTests(unittest.TestCase):
+    def test_pvr_advisories_require_fitted_nonnegative_same_clock_paths(self):
+        target = signoff.PVR_MACHINE + 'pvr_mem_address[26]~1_R6_X65_Y17_N0_I16_dff'
+        other = signoff.PVR_MACHINE + 'pvr_bus|ready'
+        self.assertIsNotNone(signoff.PVR_TENSION_NAME.fullmatch(target))
+        self.assertIsNone(signoff.PVR_TENSION_NAME.fullmatch(other))
+        d = signoff.BUS
+        rows = []
+        for corner in sorted(MODELS):
+            for kind in ('setup', 'hold'):
+                rows.append((corner, target, '-from', kind, target, other, '0.012', d, d))
+                rows.append((corner, target, '-to', kind, other, target, '0.026', d, d))
+        with tempfile.TemporaryDirectory() as temp:
+            reports = Path(temp)
+            path = reports / 'pvr-tension.tsv'
+            data = ''.join('\t'.join(row) + '\n' for row in rows)
+            path.write_text(data)
+            self.assertEqual(signoff.verify_pvr_tension(reports, [target]), {target: '0.012'})
+            for invalid in (data.replace('\t0.012\t', '\t-0.012\t', 1),
+                            data.replace(d, signoff.REF, 1),
+                            '\n'.join(data.splitlines()[1:]) + '\n'):
+                path.write_text(invalid)
+                with self.assertRaises(BuildError):
+                    signoff.verify_pvr_tension(reports, [target])
+
     def test_texture_source_still_matches_the_divider_review(self):
         source = (Path(__file__).resolve().parents[1] /
                   'cores/fes-common/rtl/holly/fes_holly_texture.sv')

@@ -7,7 +7,26 @@ create_timing_netlist
 read_sdc
 update_timing_netlist
 
+proc exact_register {name} {
+    set matches {}
+    foreach_in_collection reg [get_registers -nowarn $name] {
+        if {[get_node_info -name $reg] eq $name} {lappend matches $reg}
+    }
+    if {[llength $matches] != 1} {error "expected just one fitted register named $name"}
+    return [lindex $matches 0]
+}
+
 set guest dreamcast_guest
+set cal_meta {dreamcast_guest|calibration_sync[0]}
+set cal_fanout [open [file join $output bank-b-ready.tsv] w]
+foreach_in_collection load [get_fanouts [exact_register $cal_meta]] {
+    puts $cal_fanout [join [list $cal_meta [get_node_info -name $load]] "\t"]
+}
+close $cal_fanout
+
+set pvr_tension [dict create]
+foreach name [lrange $quartus(args) 2 end] {dict set pvr_tension $name [exact_register $name]}
+set pvr_timing [open [file join $output pvr-tension.tsv] w]
 set jtag "$guest|memory|loader_jtag|loader_jtag"
 set stream "$jtag|jtag_phy_embedded_in_jtag_master|normal.jtag_dc_streaming"
 set chains [dict create \
@@ -94,6 +113,20 @@ foreach_in_collection corner $corners {
     set_operating_conditions $corner
     update_timing_netlist
     set model [get_operating_conditions_info -display_name $corner]
+    dict for {name reg} $pvr_tension {
+        foreach direction {-from -to} {
+            foreach kind {setup hold} {
+                set paths [get_timing_paths -$kind $direction $reg -npaths 1]
+                if {[get_collection_size $paths] != 1} {error "missing $kind $direction $name at $model"}
+                foreach_in_collection path $paths {
+                    puts $pvr_timing [join [list $model $name $direction $kind \
+                        [get_node_info -name [get_path_info -from $path]] [get_node_info -name [get_path_info -to $path]] \
+                        [get_path_info -slack $path] [get_clock_info -name [get_path_info -from_clock $path]] \
+                        [get_clock_info -name [get_path_info -to_clock $path]]] "\t"]
+                }
+            }
+        }
+    }
     dict for {name pattern} $chains {
         set reg [get_registers $pattern]
         foreach kind {recovery removal} {
@@ -114,6 +147,7 @@ foreach_in_collection corner $corners {
         }
     }
 }
+close $pvr_timing
 close $timing
 if {$wave_enabled} {close $wave_timing}
 delete_timing_netlist

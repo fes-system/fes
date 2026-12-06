@@ -199,6 +199,15 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
     (local / "clocks.sdc").write_text(clocks)
     assignments.append(f'set_global_assignment -name OPTIMIZATION_MODE "{OPTIMIZATION_MODE}"')
     assignments.append("set_global_assignment -name SDC_FILE dreamcast/clocks.sdc")
+    # Keep both calibration synchronizer stages intact. In a dense fit
+    # Quartus otherwise replicates stage 1, giving stage 0 two destinations.
+    assignments.extend((
+        "set_instance_assignment -name PRESERVE_FOR_DEBUG_ENABLE ON -to dreamcast_guest",
+        "set_instance_assignment -name PRESERVE_FOR_DEBUG ON -to {dreamcast_guest|calibration_sync[0]}",
+        "set_instance_assignment -name PRESERVE_FOR_DEBUG ON -to {dreamcast_guest|calibration_sync[1]}",
+        "set_global_assignment -name SDC_FILE dreamcast/bank-b-ready.sdc",
+    ))
+    shutil.copyfile(dreamcast.HERE / "bank-b-ready.sdc", local / "bank-b-ready.sdc")
     if gdrom:
         shutil.copyfile(dreamcast.HERE / "gdrom-resets.sdc", local / "gdrom-resets.sdc")
         assignments.append("set_global_assignment -name SDC_FILE dreamcast/gdrom-resets.sdc")
