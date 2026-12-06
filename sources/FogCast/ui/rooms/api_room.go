@@ -1,6 +1,9 @@
 package rooms
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"strconv"
 	"strings"
 
@@ -41,6 +44,25 @@ func (r *Instance) installRoom() *lua.LTable {
 	// held-back cores except for the core this room was opened for.
 	t.RawSetString("core_shown", L.NewFunction(func(L *lua.LState) int {
 		L.Push(lua.LBool(r.coreShown(L.CheckString(1))))
+		return 1
+	}))
+	// room.core_presentations() lists the installed cores whose catalog
+	// entry carries machine copy, in catalog order: id, label, family_id,
+	// family_label, mark, model, media, disk, cassette, hint, drive, shelf
+	// and facts ({label, value} pairs). stdlib/systems.lua builds its rows
+	// from it.
+	t.RawSetString("core_presentations", L.NewFunction(r.luaCorePresentations))
+	// room.core_presentations_version() changes whenever
+	// room.core_presentations() would answer differently, so a room can skip
+	// rebuilding its tables when nothing was installed or changed.
+	t.RawSetString("core_presentations_version", L.NewFunction(func(L *lua.LState) int {
+		L.Push(lua.LString(r.corePresentationsVersion()))
+		return 1
+	}))
+	// room.core_name(core_id) names a core from its catalog entry, else its
+	// core id.
+	t.RawSetString("core_name", L.NewFunction(func(L *lua.LState) int {
+		L.Push(lua.LString(r.coreName(L.CheckString(1), "")))
 		return 1
 	}))
 	// room.pads() lists the kit's attached pads, players first, and a
@@ -326,4 +348,57 @@ func (r *Instance) roomPads(L *lua.LState) int {
 	L.Push(list)
 	L.Push(lua.LNumber(r.padsGen))
 	return 2
+}
+
+// corePresentationsVersion digests the presented cores and their copy.
+func (r *Instance) corePresentationsVersion() string {
+	if r.opts.CorePresentations == nil {
+		return ""
+	}
+	raw, err := json.Marshal(r.opts.CorePresentations())
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:8])
+}
+
+func (r *Instance) luaCorePresentations(L *lua.LState) int {
+	out := L.NewTable()
+	if r.opts.CorePresentations == nil {
+		L.Push(out)
+		return 1
+	}
+	for _, c := range r.opts.CorePresentations() {
+		p := c.Presentation
+		if p == nil {
+			continue
+		}
+		row := L.NewTable()
+		for k, v := range map[string]string{
+			"id": c.CoreID, "label": c.Label, "family_id": c.FamilyID, "family_label": p.FamilyLabel,
+			"mark": p.Mark, "model": p.Model, "media": p.Media, "disk": p.Disk,
+			"cassette": p.Cassette, "hint": p.Hint, "drive": p.Drive,
+		} {
+			if v != "" {
+				row.RawSetString(k, lua.LString(v))
+			}
+		}
+		if p.Shelf {
+			row.RawSetString("shelf", lua.LTrue)
+		}
+		if len(p.Facts) != 0 {
+			facts := L.NewTable()
+			for _, f := range p.Facts {
+				pair := L.NewTable()
+				pair.Append(lua.LString(f.Label))
+				pair.Append(lua.LString(f.Value))
+				facts.Append(pair)
+			}
+			row.RawSetString("facts", facts)
+		}
+		out.Append(row)
+	}
+	L.Push(out)
+	return 1
 }

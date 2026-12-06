@@ -3644,9 +3644,18 @@ PC 386 has quality tier 1 on DE10 with documented gameplay timing exceptions;
 release-plan scopes and board-specific acceptance are independent of this
 visibility.
 **Show all cores**, available through Settings, `tenfoot.json` `all_cores`, or
-`FOGCAST_TENFOOT_ALL_CORES=1`, adds the remaining families in `systems.lua`
-order and restores the Library and Systems routes. The host Library remains
+`FOGCAST_TENFOOT_ALL_CORES=1`, adds the remaining families in catalog
+presentation order and restores the Library and Systems routes. The host Library remains
 complete in either scope.
+
+The families and their per-core copy (mark, model, media hints, drive,
+facts) come from each installed core's saved catalog entry: Tenfoot passes
+`coreinfo.Store.Presented` as `rooms.Options.CorePresentations`, Lua reads it
+as `room.core_presentations()`, and `stdlib/systems.lua` groups the rows by
+`family_id`. A core whose entry has no `presentation` (or a kit with no
+catalog store) gets no family row; Home still lists it from `kit.cores`, and
+`systems.row`/`systems.family` give rooms a bare row named by
+`room.core_name`.
 
 A family tile summarizes its models and readiness. Its Open action enters the
 family's core screen (`example.core`), or the matching workbench for a family

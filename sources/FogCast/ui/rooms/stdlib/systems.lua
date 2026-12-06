@@ -1,71 +1,92 @@
--- Registered playable systems. Package manifests remain the authority for
--- admission, media size and launch support; these labels guide navigation.
--- model is the short name Home lists under a family. drive names the disk
--- drive and facts are the fixed things the core screen lists; both are
--- display text only. shelf says the core screen offers "Your disks".
-local function c64(id, label, model, sid)
-  return {id=id, label=label, mark="C64", model=model, media="Disk .d64", hint="Drive  ·  1541  ·  unit 0", drive="Drive 8", facts={{"Memory","64K"},{"Sound","SID " .. sid},{"Joysticks","Pad 1 is port 2, pad 2 is port 1"},{"Drives","One 1541 disk drive. No tape or cartridge yet"}}}
-end
-local rows = {
-  {id="fes.zx81", label="Sinclair ZX81", mark="ZX81", model="ZX81", media="Cassette .p", hint="Type LOAD \"\", then RUN.", facts={{"Memory","1K, or 16K with the RAM pack"},{"Saves","SAVE keeps your program as a new cassette"}}},
-  {id="fes.zx80", label="Sinclair ZX80", mark="ZX80", model="ZX80", media="Cassette .p", hint="Choose a saved program before starting."},
-  {id="fes.ts1000", label="Timex Sinclair 1000", mark="TS1000", model="TS1000", media="Cassette .p", hint="Type LOAD \"\", then RUN."},
-  {id="fes.ts1500", label="Timex Sinclair 1500", mark="TS1500", model="TS1500", media="Cassette .p", hint="Type LOAD \"\", then RUN."},
-  c64("fes.c64", "Commodore 64", "C64 PAL", "6581"),
-  c64("fes.c64-early-ntsc", "Commodore 64 (early NTSC)", "C64 early NTSC", "6581"),
-  c64("fes.c64-ntsc", "Commodore 64 (NTSC)", "C64 NTSC", "6581"),
-  c64("fes.c64-pal-n", "Drean Commodore 64 (PAL-N)", "C64 PAL-N", "6581"),
-  c64("fes.c64c", "Commodore 64C (PAL)", "C64C PAL", "8580"),
-  c64("fes.c64c-ntsc", "Commodore 64C (NTSC)", "C64C NTSC", "8580"),
-  {id="fes.spectrum", label="ZX Spectrum 48K", mark="48K", model="48K", media="Tape or snapshot", hint="Tape .tzx / .tap / .pzx / .csw; snapshot .z80 / .sna", facts={{"Memory","48K"},{"Sound","Beeper"},{"Joysticks","Pad 1 is Kempston, pad 2 is Sinclair"},{"Saves","Tape saving is not available yet"}}},
-  {id="fes.spectrum128", label="ZX Spectrum 128K", mark="128K", model="128K/+2", media="Tape or snapshot", hint="Tape .tzx / .tap / .pzx / .csw; snapshot .z80 / .sna", facts={{"Memory","128K"},{"Saves","Tape saving is not available yet"}}},
-  {id="fes.spectrum-plus3", label="ZX Spectrum +3", mark="+3", model="+2A/+3", media="Tape, snapshot or disk", disk="Disk .dsk", cassette="Tape or snapshot", hint="Disk .dsk; snapshot .z80 / .sna", drive="Drive A", facts={{"Memory","128K"},{"Sound","Beeper and AY"},{"Joysticks","Pad 1 is Kempston, pad 2 is Sinclair"},{"Drives","Cassette and one 3-inch drive. No drive B"},{"Saves","Tape saving is not available yet"}}},
-  {id="fes.pentagon", label="Pentagon 128", mark="128", model="Pentagon", media="Tape, snapshot or disk", disk="Disk .trd", cassette="Tape or snapshot", hint="Disk .trd; tape .tzx / .tap / .pzx / .csw", drive="Drive A", facts={{"Memory","128K"},{"Saves","Tape saving is not available yet"}}},
-  {id="fes.apple2", label="Apple II", mark="APPLE II", media="Disk .dsk / .do", hint="Drive  ·  Disk II  ·  unit 0"},
-  {id="fes.atari-st", label="Atari ST", mark="ST", model="520ST", media="Disk .st", hint="Drive A  ·  raw .st disk", drive="Drive A", shelf=true, facts={{"Memory","512K"},{"Joysticks","Pad 1 is joystick 1, pad 2 is joystick 0"},{"Drives","Drive A. No drive B or hard disk"},{"Saves","A disk keeps its changes when you stop or swap it"}}},
-  {id="fes.pcxt-dos", label="PC/XT", mark="XT", model="PC/XT", media="Disk .img", hint="Drive A  ·  360 KiB floppy image", drive="Drive A", shelf=true, facts={{"Firmware","Built in: GLaBIOS"},{"Memory","640K"},{"Picture","CGA"},{"Sound","PC speaker"},{"Drives","Drive A, 360K. No hard disk"},{"Saves","A disk keeps its changes when you stop"}}},
-  {id="fes.pc386", label="PC 386", mark="386", model="386", media="Hard disk .img", hint="Choose a machine setup and hard disk image"},
-  {id="fes.coleco", label="ColecoVision", mark="COLECO", media="Linked cartridge", hint="Select the cartridge ROM in system setup."},
-  {id="fes.sms", label="Sega Master System", mark="SMS", media="Linked cartridge", hint="Select the cartridge ROM in system setup."},
-  {id="fes.sg1000", label="Sega SG-1000", mark="SG-1000", media="Linked cartridge", hint="Select the cartridge ROM in system setup."},
-  {id="fes.pong", label="Pong", mark="PONG", media="No media required", hint="Paddle settings and best rally are saved."},
-  {id="fes.ramtest", label="RAM Tester", mark="RAM", media="No media required", hint="Memory testing utility."},
-  {id="fes.riscv", label="RISC-V", mark="RISC-V", media="No media required", hint="Start the installed demonstration."},
-}
--- Families organize the workbench. Each variant retains its real core ID;
--- this table never changes package, media or expansion compatibility.
-local groups = {
-  ["fes.c64-early-ntsc"] = {id="fes.c64", label="Commodore 64"},
-  ["fes.c64-ntsc"] = {id="fes.c64", label="Commodore 64"},
-  ["fes.c64-pal-n"] = {id="fes.c64", label="Commodore 64"},
-  ["fes.c64c"] = {id="fes.c64", label="Commodore 64"},
-  ["fes.c64c-ntsc"] = {id="fes.c64", label="Commodore 64"},
-  ["fes.zx81"] = {id="zx81", label="Sinclair ZX81"},
-  ["fes.zx80"] = {id="zx81", label="Sinclair ZX81"},
-  ["fes.ts1000"] = {id="zx81", label="Sinclair ZX81"},
-  ["fes.ts1500"] = {id="zx81", label="Sinclair ZX81"},
-  ["fes.spectrum"] = {id="spectrum", label="ZX Spectrum"},
-  ["fes.spectrum128"] = {id="spectrum", label="ZX Spectrum"},
-  ["fes.spectrum-plus3"] = {id="spectrum", label="ZX Spectrum"},
-  ["fes.pentagon"] = {id="spectrum", label="ZX Spectrum"},
-}
+-- Installed playable systems, from each core's saved catalog entry
+-- (room.core_presentations, in catalog order). Package manifests remain the
+-- authority for admission, media size and launch support; these labels guide
+-- navigation. model is the short name Home lists under a family. drive names
+-- the disk drive and facts are the fixed things the core screen lists; both
+-- are display text only. shelf says the core screen offers "Your disks".
+-- An installed computer without a catalog presentation gets a bare row
+-- (add_bare, from Home's kit.cores read); other cores without one are not
+-- listed here, and row/family below stand in for them.
+--
+-- Families organize the workbench: a family is the catalog family_id and
+-- family_label. Each variant retains its real core ID; this never changes
+-- package, media or expansion compatibility.
+--
 -- Held-back cores are left out unless the launcher shows all
 -- cores (room.core_shown).
-local shown, by_id, ids, families, family_by_core, by_family = {}, {}, {}, {}, {}, {}
-for _, row in ipairs(rows) do
-  if room.core_shown(row.id) then
-    shown[#shown+1] = row
-    by_id[row.id] = row
-    ids[#ids+1] = row.id
-    local group = groups[row.id] or {id=row.id, label=row.label}
-    local family = by_family[group.id]
-    if not family then
-      family = {id=group.id, label=group.label, variants={}}
-      families[#families+1] = family
-      by_family[group.id] = family
-    end
-    family.variants[#family.variants+1] = row
-    family_by_core[row.id] = family
+local M = {rows={}, by_id={}, ids={}, families={}, family_by_core={}}
+-- bare: installed computers (kit.cores rows with the fes.computer ABI) that
+-- have no catalog presentation, core id -> name. They get a row and a family
+-- of their own after the presented ones, so they keep a computer tile and
+-- computer screens rather than falling to the console browser.
+local bare = {}
+
+local function clear(t) for k in pairs(t) do t[k] = nil end end
+
+local by_family = {}
+local function add(row)
+  M.rows[#M.rows+1] = row
+  M.by_id[row.id] = row
+  M.ids[#M.ids+1] = row.id
+  local group_id = row.family_id or row.id
+  local family = by_family[group_id]
+  if not family then
+    family = {id=group_id, label=row.family_label or row.label, variants={}}
+    M.families[#M.families+1] = family
+    by_family[group_id] = family
   end
+  family.variants[#family.variants+1] = row
+  M.family_by_core[row.id] = family
 end
-return {rows=shown, by_id=by_id, ids=ids, families=families, family_by_core=family_by_core}
+
+local function bare_row(id, name)
+  if not name or name == "" then name = room.core_name(id) end
+  return {id=id, label=name, mark=name, model=name}
+end
+
+-- refresh rebuilds every table in place from room.core_presentations(), so
+-- a core installed while a room was open (Get More) appears once the room
+-- refreshes. Holders of these tables see the new contents. It reports
+-- whether anything changed; an unchanged catalog costs one call.
+local seen_version, bare_changed = nil, true
+function M.refresh()
+  local version = room.core_presentations_version()
+  if version == seen_version and not bare_changed then return false end
+  seen_version, bare_changed = version, false
+  clear(M.rows); clear(M.by_id); clear(M.ids); clear(M.families); clear(M.family_by_core); clear(by_family)
+  for _, row in ipairs(room.core_presentations()) do
+    if room.core_shown(row.id) then add(row) end
+  end
+  local extra = {}
+  for id in pairs(bare) do
+    if not M.by_id[id] and room.core_shown(id) then extra[#extra+1] = id end
+  end
+  table.sort(extra)
+  for _, id in ipairs(extra) do add(bare_row(id, bare[id])) end
+  return true
+end
+
+-- add_bare records an installed computer with no presentation. It reports
+-- whether the tables changed.
+function M.add_bare(id, name)
+  if M.by_id[id] or bare[id] ~= nil then return false end
+  bare[id] = name or ""
+  bare_changed = true
+  M.refresh()
+  return M.by_id[id] ~= nil
+end
+
+-- row and family never fail: a core with no row gets a bare one named by
+-- room.core_name and a family of its own.
+function M.row(id)
+  return M.by_id[id] or bare_row(id)
+end
+function M.family(id)
+  local found = M.family_by_core[id]
+  if found then return found end
+  local row = M.row(id)
+  return {id=id, label=row.label, variants={row}}
+end
+
+M.refresh()
+return M

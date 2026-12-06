@@ -673,7 +673,7 @@ func TestHardwareRoomSelectsCassetteBeforeLaunchAndGatesLiveHDMIControls(t *test
 	s = hardwareData(true)
 	index := NewIndex(Examples())
 	pack, _ := index.Find("example.hardware")
-	r, err := New(pack, Options{Width: 1120, Height: 630, Services: s, SessionDisplayRequired: true, Budget: Budget{Load: 2 * time.Second, Frame: 2 * time.Second, Input: 2 * time.Second}})
+	r, err := New(pack, withPresentations(Options{Width: 1120, Height: 630, Services: s, SessionDisplayRequired: true, Budget: Budget{Load: 2 * time.Second, Frame: 2 * time.Second, Input: 2 * time.Second}}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -693,7 +693,7 @@ func TestKitHardwareRoomOffersTapeForObservedSessionDisplay(t *testing.T) {
 	s.value.Session.CorePackage.ActiveInterfaces = append(s.value.Session.CorePackage.ActiveInterfaces,
 		hostclient.SessionCoreInterface{ID: "fes.video.session-display", Major: 1},
 		hostclient.SessionCoreInterface{ID: "fes.memory.hps-ddr", Major: 1})
-	r, err := New(examplePack(t, "example.hardware"), Options{Width: 1120, Height: 630, Services: s, SessionDisplayRequired: true, Budget: Budget{Load: 2 * time.Second, Frame: 2 * time.Second, Input: 2 * time.Second}})
+	r, err := New(examplePack(t, "example.hardware"), withPresentations(Options{Width: 1120, Height: 630, Services: s, SessionDisplayRequired: true, Budget: Budget{Load: 2 * time.Second, Frame: 2 * time.Second, Input: 2 * time.Second}}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -718,7 +718,7 @@ func TestKitHardwareRoomOffersTapeForComputerTapeUnit(t *testing.T) {
 		{ID: "fes.memory.hps-ddr", Major: 1},
 		{ID: "fes.video.session-display", Major: 1},
 	}
-	r, err := New(examplePack(t, "example.hardware"), Options{Width: 1120, Height: 630, Services: s, SessionDisplayRequired: true, Budget: Budget{Load: 2 * time.Second, Frame: 2 * time.Second, Input: 2 * time.Second}})
+	r, err := New(examplePack(t, "example.hardware"), withPresentations(Options{Width: 1120, Height: 630, Services: s, SessionDisplayRequired: true, Budget: Budget{Load: 2 * time.Second, Frame: 2 * time.Second, Input: 2 * time.Second}}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -739,7 +739,7 @@ func TestKitHardwareRoomHidesComputerTapeWithoutPlane(t *testing.T) {
 	tape := protocol.Zx81TapeInterface()
 	s.value.Session.CorePackage.ABI = hostclient.SessionCoreABI{ID: "fes.computer", Major: 1}
 	s.value.Session.CorePackage.ActiveInterfaces = []hostclient.SessionCoreInterface{{ID: tape.ID, Major: tape.Major, Minor: tape.Minor}}
-	r, err := New(examplePack(t, "example.hardware"), Options{Width: 1120, Height: 630, Services: s, SessionDisplayRequired: true, Budget: Budget{Load: 2 * time.Second, Frame: 2 * time.Second, Input: 2 * time.Second}})
+	r, err := New(examplePack(t, "example.hardware"), withPresentations(Options{Width: 1120, Height: 630, Services: s, SessionDisplayRequired: true, Budget: Budget{Load: 2 * time.Second, Frame: 2 * time.Second, Input: 2 * time.Second}}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1314,10 +1314,10 @@ func BenchmarkHardwareRoomSettledDraw(b *testing.B) {
 	if !pack.Valid() {
 		b.Fatal("example.hardware missing")
 	}
-	r, err := New(pack, Options{
+	r, err := New(pack, withPresentations(Options{
 		Width: w, Height: h, Services: hardwareData(true),
 		Budget: Budget{Load: 2 * time.Second, Frame: 2 * time.Second, Input: 2 * time.Second},
-	})
+	}))
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -1363,10 +1363,10 @@ func BenchmarkHardwareRoomRedraw(b *testing.B) {
 			break
 		}
 	}
-	r, err := New(pack, Options{
+	r, err := New(pack, withPresentations(Options{
 		Width: w, Height: h, Services: hardwareData(true),
 		Budget: Budget{Load: 2 * time.Second, Frame: 2 * time.Second, Input: 2 * time.Second},
-	})
+	}))
 	if err != nil {
 		b.Fatal(err)
 	}

@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/DeanoC/FogCast/corecatalog"
 	"github.com/DeanoC/FogCast/hostclient"
 	"github.com/DeanoC/FogCast/internal/localcores"
 	"github.com/DeanoC/FogCast/ui/theme"
@@ -142,6 +143,9 @@ type Options struct {
 	// CoreName names a core from its catalog entry, falling back to the
 	// package's own name. Nil uses the package name.
 	CoreName func(coreID, fallback string) string
+	// CorePresentations lists installed cores whose catalog entry carries a
+	// presentation block, in catalog order. Nil lists none.
+	CorePresentations func() []corecatalog.CoreV2
 	// InitialGameID carries the selected library entry into a nested setup
 	// room. Direct room opens leave it empty and use saved room navigation.
 	InitialGameID string
