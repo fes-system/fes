@@ -75,7 +75,7 @@ class NightlyTest(unittest.TestCase):
         receipt = self.store / "simulation-fixture.json"
         receipt.write_bytes(nightly.encoded(dict(main=self.sha, full_simulations_and_producers_sha=self.sha,
                                                  pcxt_com="success",
-                                                 run_url="https://github.com/DeanoC/fes/actions/runs/1/attempts/1")))
+                                                 run_url="https://github.com/fes-system/fes/actions/runs/1/attempts/1")))
         return nightly.batch(self.store, self.sha, self.config, receipt)
 
     def requests(self):

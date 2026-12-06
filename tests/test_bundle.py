@@ -31,7 +31,7 @@ class BundleTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             source = make_snapshot(temporary)
             subprocess.run(["git", "-C", str(source), "remote", "add", "origin",
-                            "https://github.com/DeanoC/fes.git"], check=True)
+                            "https://github.com/fes-system/fes.git"], check=True)
             for core_id, region in (("fes.c64c", "pal"), ("fes.c64c-ntsc", "ntsc")):
                 with self.subTest(core_id=core_id):
                     recipe = module.recipe_for(core_id)
@@ -48,7 +48,7 @@ class BundleTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             source = make_snapshot(temporary)
             subprocess.run(["git", "-C", source, "remote", "add", "origin",
-                            "https://github.com/DeanoC/fes.git"], check=True)
+                            "https://github.com/fes-system/fes.git"], check=True)
             record = json.loads(module.canonical_package_record(
                 source, recipe=module.recipe_for("fes.pcxt-dos"), selection_only=True))
             self.assertTrue(record["parameters"]["selection_only"])
@@ -60,7 +60,7 @@ class BundleTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             source = make_snapshot(temporary)
             subprocess.run(["git", "-C", source, "remote", "add", "origin",
-                            "https://github.com/DeanoC/fes.git"], check=True)
+                            "https://github.com/fes-system/fes.git"], check=True)
             record = json.loads(module.canonical_package_record(
                 source, recipe=module.recipe_for("fes.pc386", board="de25-nano"), selection_only=True))
             self.assertTrue(record["parameters"]["selection_only"])
@@ -94,7 +94,7 @@ class BundleTest(unittest.TestCase):
             fake_record = json.dumps({
                 "format": 2,
                 "parameters": {"identity_policy": "design-v1"},
-                "repository": "https://github.com/DeanoC/fes.git",
+                "repository": "https://github.com/fes-system/fes.git",
                 "revision": "a" * 40,
                 "source_inputs": {"boards/de25nano/producers/build_pc386_package.py": "0" * 64},
                 "source_path": "sources/misteross",
@@ -146,7 +146,7 @@ MACHINE = FakeMachine()
 
 
 def _require_clean_source(root, **options):
-    return "https://github.com/DeanoC/fes.git", "a" * 40
+    return "https://github.com/fes-system/fes.git", "a" * 40
 
 
 def _authenticate_tools(root, *, cache_root=None):
@@ -203,7 +203,7 @@ def create_build_record(root, repository, revision, tools, execution, **options)
                 }
                 expected_record = (json.dumps({
                     "format": 2,
-                    "repository": "https://github.com/DeanoC/fes.git",
+                    "repository": "https://github.com/fes-system/fes.git",
                     "revision": "a" * 40,
                     "source_inputs": {"boards/de25nano/producers/build_pc386_package.py": "0" * 64},
                     "tools": {
@@ -230,7 +230,7 @@ from pathlib import Path
 from boards.de25nano.producers import build_menu_package as producer
 from boards.de25nano.package.core_package import package_identity
 root=Path.cwd(); output=Path(sys.argv[1]); revision=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
-record=producer.create_build_record(root,'https://github.com/DeanoC/fes',revision,
+record=producer.create_build_record(root,'https://github.com/fes-system/fes',revision,
     {n:'parser-fixture' for n in ('quartus','qsys','ipgenerate','pfg')}, {'toolchain':'quartus'})
 payload=output/'fixture.rbf'; payload.write_bytes(b'parser fixture, not FPGA configuration')
 manifest=producer.manifest(record,payload); identity=package_identity(manifest,payload.read_bytes())
@@ -272,7 +272,7 @@ from types import SimpleNamespace
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from scripts.functional_execution import execution_environment as base_environment
 def _require_clean_source(root, **options):
-    return 'https://github.com/DeanoC/fes.git', 'a' * 40
+    return 'https://github.com/fes-system/fes.git', 'a' * 40
 def _authenticate_tools(root, **options):
     return {'quartus': SimpleNamespace(path=Path('/bin/true'), identity='fixture')}
 def execution_environment(home, tools, *, license_file=None):
@@ -428,7 +428,7 @@ for core_id, module_name, script, options in json.loads(sys.argv[1]):
         """Producers default gpu_router to HIP; CUDA must be passed explicitly."""
         module = self.module()
         payload = (
-            b'{"format":2,"repository":"https://github.com/DeanoC/fes.git",'
+            b'{"format":2,"repository":"https://github.com/fes-system/fes.git",'
             b'"revision":"cccccccccccccccccccccccccccccccccccccccc",'
             b'"source_inputs":{"x":"y"},"source_path":"sources/misteross"}\n'
         )
@@ -449,7 +449,7 @@ for core_id, module_name, script, options in json.loads(sys.argv[1]):
         """HIP keeps the historical authenticate() shape: no --gpu-router flag."""
         module = self.module()
         payload = (
-            b'{"format":2,"repository":"https://github.com/DeanoC/fes.git",'
+            b'{"format":2,"repository":"https://github.com/fes-system/fes.git",'
             b'"revision":"cccccccccccccccccccccccccccccccccccccccc",'
             b'"source_inputs":{"x":"y"},"source_path":"sources/misteross"}\n'
         )
@@ -515,7 +515,7 @@ for core_id, module_name, script, options in json.loads(sys.argv[1]):
             store = source / 'build/packages'
             store.mkdir(parents=True)
             identity = 'a' * 64
-            record = b'{"format":2,"repository":"https://github.com/DeanoC/fes.git","revision":"cccccccccccccccccccccccccccccccccccccccc","source_inputs":{"x":"y"},"source_path":"sources/misteross"}\n'
+            record = b'{"format":2,"repository":"https://github.com/fes-system/fes.git","revision":"cccccccccccccccccccccccccccccccccccccccc","source_inputs":{"x":"y"},"source_path":"sources/misteross"}\n'
             sidecar = store / f'{identity}.build-inputs.json'
             sidecar.write_bytes(record)
             sidecar.chmod(0o444)
@@ -567,7 +567,7 @@ for core_id, module_name, script, options in json.loads(sys.argv[1]):
                 store = source / 'build/packages'
                 store.mkdir(parents=True)
                 identity = 'a' * 64
-                record = b'{"format":2,"repository":"https://github.com/DeanoC/fes.git","revision":"cccccccccccccccccccccccccccccccccccccccc","source_inputs":{"x":"y"},"source_path":"sources/misteross"}\n'
+                record = b'{"format":2,"repository":"https://github.com/fes-system/fes.git","revision":"cccccccccccccccccccccccccccccccccccccccc","source_inputs":{"x":"y"},"source_path":"sources/misteross"}\n'
                 sidecar = store / f'{identity}.build-inputs.json'
                 sidecar.write_bytes(record)
                 sidecar.chmod(0o444)
@@ -683,7 +683,7 @@ tools = {"mistral": "test fixture", "nextpnr-mistral": "test fixture", "yosys": 
 toolchain = "; ".join(f"{name} {tools[name]}" for name in sorted(tools))
 record = encode_build_record({
     "format": 2,
-    "repository": "https://github.com/DeanoC/fes.git",
+    "repository": "https://github.com/fes-system/fes.git",
     "revision": revision,
     "source_path": "sources/misteross",
     "source_roots": source_roots,
@@ -709,7 +709,7 @@ manifest_fields["roms"][1].update(source_size=16384, source_offset=8192)
 manifest_fields["rom_map"].update(size=len(rom_map_bytes), sha256=rom_map_sha256)
 manifest_fields["build"].update(
     id=build_identity(record),
-    repository="https://github.com/DeanoC/fes.git",
+    repository="https://github.com/fes-system/fes.git",
     revision=revision,
     recipe_sha256=source_inputs[recipe_path],
     toolchain=toolchain,
@@ -746,7 +746,7 @@ print(json.dumps({"package": str(package), "record": str(record_path), "rom_map_
             source = Path(temporary)
             store = source / 'build/packages'
             identity = 'a' * 64
-            record = b'{"format":2,"repository":"https://github.com/DeanoC/fes.git","revision":"cccccccccccccccccccccccccccccccccccccccc","source_inputs":{"x":"y"},"source_path":"sources/misteross"}\n'
+            record = b'{"format":2,"repository":"https://github.com/fes-system/fes.git","revision":"cccccccccccccccccccccccccccccccccccccccc","source_inputs":{"x":"y"},"source_path":"sources/misteross"}\n'
             inspected = {
                 'package_id': identity,
                 'manifest': {'core': {'id': 'fes.pong'},
@@ -780,7 +780,7 @@ print(json.dumps({"package": str(package), "record": str(record_path), "rom_map_
                 (source / 'build').mkdir(parents=True)
                 ambient.mkdir()
                 identity = 'a' * 64
-                record = b'{"format":2,"repository":"https://github.com/DeanoC/fes.git","revision":"cccccccccccccccccccccccccccccccccccccccc","source_inputs":{"x":"y"},"source_path":"sources/misteross"}\n'
+                record = b'{"format":2,"repository":"https://github.com/fes-system/fes.git","revision":"cccccccccccccccccccccccccccccccccccccccc","source_inputs":{"x":"y"},"source_path":"sources/misteross"}\n'
                 if link == 'store':
                     store = ambient / 'packages'
                     store.mkdir()
@@ -898,7 +898,7 @@ assert lock == expected == pnr_recipe.lock_path(Path.cwd(), sys.argv[5]).resolve
         module = self.module()
         with tempfile.TemporaryDirectory() as temporary:
             source = Path(temporary)
-            payload = b'{"format":2,"repository":"https://github.com/DeanoC/fes.git","revision":"cccccccccccccccccccccccccccccccccccccccc","source_inputs":{"x":"y"},"source_path":"sources/misteross"}\n'
+            payload = b'{"format":2,"repository":"https://github.com/fes-system/fes.git","revision":"cccccccccccccccccccccccccccccccccccccccc","source_inputs":{"x":"y"},"source_path":"sources/misteross"}\n'
             caller = {'KEEP': '1', 'PATH': '/bin'}
             sentinel = os.environ.get('FES_TOOLCHAIN_CACHE_ROOT')
             with patch.object(module, 'authenticate_misteross_origin'), \
@@ -915,7 +915,7 @@ assert lock == expected == pnr_recipe.lock_path(Path.cwd(), sys.argv[5]).resolve
 
     def test_selection_only_rejects_unmarked_legacy_producer_record(self):
         module = self.module()
-        payload = b'{"format":2,"repository":"https://github.com/DeanoC/fes.git","revision":"cccccccccccccccccccccccccccccccccccccccc","source_inputs":{"x":"y"},"source_path":"sources/misteross"}\n'
+        payload = b'{"format":2,"repository":"https://github.com/fes-system/fes.git","revision":"cccccccccccccccccccccccccccccccccccccccc","source_inputs":{"x":"y"},"source_path":"sources/misteross"}\n'
         with patch.object(module, 'authenticate_misteross_origin'), \
              patch.object(module.subprocess, 'check_output', return_value=payload):
             with self.assertRaisesRegex(ValueError, 'does not support selection-only'):
@@ -927,7 +927,7 @@ assert lock == expected == pnr_recipe.lock_path(Path.cwd(), sys.argv[5]).resolve
             source = Path(temporary)
             store = source / 'build/packages'
             identity = 'a' * 64
-            record = b'{"format":2,"repository":"https://github.com/DeanoC/fes.git","revision":"cccccccccccccccccccccccccccccccccccccccc","source_inputs":{"x":"y"},"source_path":"sources/misteross"}\n'
+            record = b'{"format":2,"repository":"https://github.com/fes-system/fes.git","revision":"cccccccccccccccccccccccccccccccccccccccc","source_inputs":{"x":"y"},"source_path":"sources/misteross"}\n'
             fields = module.artifact_cache.identity.with_identities(
                 dict(json.loads(record), tools={}, parameters={}))
             record = module.artifact_cache.identity.canonical(fields) + b'\n'
@@ -1068,7 +1068,7 @@ assert lock == expected == pnr_recipe.lock_path(Path.cwd(), sys.argv[5]).resolve
             source = Path(temporary)
             store = source / 'build/packages'
             identity = 'a' * 64
-            record = b'{"format":2,"repository":"https://github.com/DeanoC/fes.git","revision":"cccccccccccccccccccccccccccccccccccccccc","source_inputs":{"x":"y"},"source_path":"sources/misteross"}\n'
+            record = b'{"format":2,"repository":"https://github.com/fes-system/fes.git","revision":"cccccccccccccccccccccccccccccccccccccccc","source_inputs":{"x":"y"},"source_path":"sources/misteross"}\n'
             inspected = {
                 'package_id': identity,
                 'manifest': {'core': {'id': 'fes.pong'},

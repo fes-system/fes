@@ -21,7 +21,7 @@ from scripts.export_core_package import encode_build_record, source_input_closur
 from scripts.input_identity import with_identities
 
 def _require_clean_source(root, **options):
-    return 'https://github.com/DeanoC/fes.git', subprocess.check_output(
+    return 'https://github.com/fes-system/fes.git', subprocess.check_output(
         ['git', 'rev-parse', 'HEAD'], cwd=root, text=True).strip()
 
 def _authenticate_tools(root, **options):
@@ -67,7 +67,7 @@ class DesignCacheTests(unittest.TestCase):
         self.git('init', '-q')
         self.git('config', 'user.name', 'Fixture')
         self.git('config', 'user.email', 'fixture@example.invalid')
-        self.git('remote', 'add', 'origin', 'https://github.com/DeanoC/fes.git')
+        self.git('remote', 'add', 'origin', 'https://github.com/fes-system/fes.git')
         self.commit()
         program = '''
 import hashlib,json,tomllib,sys

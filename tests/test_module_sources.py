@@ -266,8 +266,8 @@ class ModuleSourcesTest(unittest.TestCase):
         (producer / "README.md").write_text("FPGA source\n")
         self.commit(self.root, "producer module")
         revision = git(self.root, "rev-parse", "HEAD")
-        for origin in ("git@github.com:DeanoC/fes.git", "ssh://git@github.com/DeanoC/fes.git",
-                       "https://github.com/DeanoC/fes"):
+        for origin in ("git@github.com:fes-system/fes.git", "ssh://git@github.com/fes-system/fes.git",
+                       "https://github.com/fes-system/fes"):
             with self.subTest(origin=origin):
                 git(self.root, "remote", "set-url", "origin", origin)
                 identity = module_sources.describe(self.root, "misteross")
@@ -285,14 +285,17 @@ class ModuleSourcesTest(unittest.TestCase):
                 self.assertEqual(git(self.root, "remote", "get-url", "origin"), origin)
 
     def test_origin_normalization_only_recognizes_known_first_party_urls(self):
-        for name in ("fes", *module_sources.COMPONENTS):
-            expected = f"https://github.com/DeanoC/{name}.git"
-            for origin in (expected, expected[:-4], f"git@github.com:DeanoC/{name}.git",
-                           f"ssh://git@github.com/DeanoC/{name}.git"):
+        for owner, name in (("fes-system", "fes"), *(("DeanoC", component) for component in module_sources.COMPONENTS)):
+            expected = f"https://github.com/{owner}/{name}.git"
+            for origin in (expected, expected[:-4], f"git@github.com:{owner}/{name}.git",
+                           f"ssh://git@github.com/{owner}/{name}.git"):
                 self.assertEqual(module_sources.normalize_known_origin(origin), expected)
+        # FES's former DeanoC home and components under the new owner are not first-party.
         for origin in (None, "/local/source", "https://example.invalid/fes.git",
                        "https://github.com/fork/fes.git", "https://github.com/DeanoC/unknown.git",
-                       "https://github.com/DeanoC/fes.git/", "https://github.com/DeanoC/fes.git?x"):
+                       "https://github.com/DeanoC/fes.git", "git@github.com:DeanoC/fes.git",
+                       "https://github.com/fes-system/FogCast.git",
+                       "https://github.com/fes-system/fes.git/", "https://github.com/fes-system/fes.git?x"):
             self.assertEqual(module_sources.normalize_known_origin(origin), origin)
 
     def test_snapshot_changes_are_rejected_without_cleanup(self):

@@ -23,7 +23,7 @@ class RamtestNoticesTest(unittest.TestCase):
         (self.package / 'core.rbf').write_bytes(payload)
         (self.package / 'manifest.toml').write_text(
             '[core]\nid = "fes.ramtest"\n[payload]\nsha256 = "' + hashlib.sha256(payload).hexdigest()
-            + '"\n[build]\nrepository = "https://github.com/DeanoC/fes.git"\nrevision = "' + '1' * 40 + '"\n')
+            + '"\n[build]\nrepository = "https://github.com/fes-system/fes.git"\nrevision = "' + '1' * 40 + '"\n')
         self.destination = self.target / 'usr/share/mister-runtime/core-notices/fes.ramtest' / self.package.name
         self.addCleanup(self.make_writable)
 
@@ -35,7 +35,7 @@ class RamtestNoticesTest(unittest.TestCase):
         notices.process('install', self.target, self.package)
         text = (self.destination / 'SOURCE.md').read_text()
         self.assertIn('Exact producing commit: ' + '1' * 40, text)
-        self.assertIn('https://github.com/DeanoC/fes/archive/' + '1' * 40 + '.tar.gz', text)
+        self.assertIn('https://github.com/fes-system/fes/archive/' + '1' * 40 + '.tar.gz', text)
         # The producing commit's lock_path is authoritative. The notice also
         # names the current per-core lock and pin, plus the older lock paths.
         self.assertIn('lock_path in config/core-recipes.toml at that commit', text)
@@ -79,12 +79,12 @@ class RamtestNoticesTest(unittest.TestCase):
         original = path.read_text()
         expected = notices.source_notice(self.package)
         for repository in (
-                'https://github.com/DeanoC/fes',
-                'https://github.com/DeanoC/fes.git/',
-                'git@github.com:DeanoC/fes',
-                'git@github.com:DeanoC/fes.git',
-                'ssh://git@github.com/DeanoC/fes',
-                'ssh://git@github.com/DeanoC/fes.git',
+                'https://github.com/fes-system/fes',
+                'https://github.com/fes-system/fes.git/',
+                'git@github.com:fes-system/fes',
+                'git@github.com:fes-system/fes.git',
+                'ssh://git@github.com/fes-system/fes',
+                'ssh://git@github.com/fes-system/fes.git',
                 'https://GITHUB.COM/deanoc/FES'):
             with self.subTest(repository=repository):
                 path.write_text(original.replace(notices.REPOSITORY, repository))
@@ -99,8 +99,8 @@ class RamtestNoticesTest(unittest.TestCase):
                 'https://github.com/DeanoC/misteross.git',
                 'https://github.com/another/fes.git',
                 'https://example.com/DeanoC/fes.git',
-                'https://github.com/DeanoC/fes.git/extra',
-                'https://github.com/DeanoC/fes.git?other',
+                'https://github.com/fes-system/fes.git/extra',
+                'https://github.com/fes-system/fes.git?other',
                 'git@github.com:DeanoC/fes-other'):
             with self.subTest(repository=repository):
                 path.write_text(original.replace(notices.REPOSITORY, repository))

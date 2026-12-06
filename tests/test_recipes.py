@@ -794,7 +794,7 @@ class RecipeResolverTest(unittest.TestCase):
         recipe = recipes.recipe_for("fes.sms")
         with tempfile.TemporaryDirectory() as temporary:
             source = Path(temporary)
-            payload = b'{"format":2,"repository":"https://github.com/DeanoC/fes.git","revision":"cccccccccccccccccccccccccccccccccccccccc","source_inputs":{"x":"y"},"source_path":"sources/misteross"}\n'
+            payload = b'{"format":2,"repository":"https://github.com/fes-system/fes.git","revision":"cccccccccccccccccccccccccccccccccccccccc","source_inputs":{"x":"y"},"source_path":"sources/misteross"}\n'
             caller = {"ROCM_PATH": "/opt/rocm", "HIPCC": "/opt/rocm/bin/hipcc", "PYTHON": "python3"}
             with patch.object(module, "authenticate_misteross_origin"), \
                  patch.object(module.subprocess, "check_output", return_value=payload) as check:
@@ -818,7 +818,7 @@ class RecipeResolverTest(unittest.TestCase):
             store = source / "build/packages"
             store.mkdir(parents=True)
             identity = "a" * 64
-            record = b'{"format":2,"repository":"https://github.com/DeanoC/fes.git","revision":"cccccccccccccccccccccccccccccccccccccccc","source_inputs":{"x":"y"},"source_path":"sources/misteross"}\n'
+            record = b'{"format":2,"repository":"https://github.com/fes-system/fes.git","revision":"cccccccccccccccccccccccccccccccccccccccc","source_inputs":{"x":"y"},"source_path":"sources/misteross"}\n'
             sidecar = store / f"{identity}.build-inputs.json"
             sidecar.write_bytes(record)
             sidecar.chmod(0o444)
@@ -852,7 +852,7 @@ class RecipeResolverTest(unittest.TestCase):
             source = Path(temporary)
             store = source / "build/packages"
             identity = "a" * 64
-            record = b'{"format":2,"repository":"https://github.com/DeanoC/fes.git","revision":"cccccccccccccccccccccccccccccccccccccccc","source_inputs":{"x":"y"},"source_path":"sources/misteross"}\n'
+            record = b'{"format":2,"repository":"https://github.com/fes-system/fes.git","revision":"cccccccccccccccccccccccccccccccccccccccc","source_inputs":{"x":"y"},"source_path":"sources/misteross"}\n'
             payload_sha = __import__("hashlib").sha256(b"payload").hexdigest()
             inspected = {
                 "package_id": identity,
@@ -893,7 +893,7 @@ class RecipeResolverTest(unittest.TestCase):
             store = source / "build/packages"
             store.mkdir(parents=True)
             identity = "a" * 64
-            record = b'{"format":2,"repository":"https://github.com/DeanoC/fes.git","revision":"cccccccccccccccccccccccccccccccccccccccc","source_inputs":{"x":"y"},"source_path":"sources/misteross"}\n'
+            record = b'{"format":2,"repository":"https://github.com/fes-system/fes.git","revision":"cccccccccccccccccccccccccccccccccccccccc","source_inputs":{"x":"y"},"source_path":"sources/misteross"}\n'
             sidecar = store / f"{identity}.build-inputs.json"
             sidecar.write_bytes(record)
             sidecar.chmod(0o444)

@@ -111,7 +111,7 @@ class SourceObserverCleanupTest(unittest.TestCase):
                 children[0].wait(timeout=5)
 
     def test_historical_source_wrapper_preserves_cleanup_failure(self):
-        args=SimpleNamespace(source_repository='DeanoC/fes',source_base='main',source_pr=None,
+        args=SimpleNamespace(source_repository='fes-system/fes',source_base='main',source_pr=None,
             source_main=False,source_commit='a'*40,source_tool_commit='b'*40,
             source_observed_tip='c'*40,source_minimum_tip='c'*40,source_diff_sha256='d'*64)
         failure=p.SourceCleanupError('cleanup unverified')

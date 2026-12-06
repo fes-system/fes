@@ -81,7 +81,7 @@ class VerifySealTest(unittest.TestCase):
         from scripts.input_identity import with_identities
         source_inputs = {path: hashlib.sha256(data).hexdigest() for path, data in SOURCES.items()}
         fields = with_identities({
-            'format': 2, 'repository': 'https://github.com/DeanoC/fes.git', 'revision': self.head,
+            'format': 2, 'repository': 'https://github.com/fes-system/fes.git', 'revision': self.head,
             'source_path': 'sources/misteross', 'source_roots': sorted(SOURCES), 'source_inputs': source_inputs,
             'recipe': 'scripts/build_fes_pc386_quartus.py',
             'recipe_sha256': source_inputs['scripts/build_fes_pc386_quartus.py'],

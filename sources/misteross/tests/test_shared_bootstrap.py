@@ -577,7 +577,7 @@ class SharedBootstrapEnvironmentTests(unittest.TestCase):
                 "FES_TOOLCHAIN_HIP_ARCHITECTURES": "gfx1100;gfx1201",
                 "ROCM_PATH": "/opt/rocm",
                 "HIPCC": "hipcc",
-                "REPO": "DeanoC/fes",
+                "REPO": "fes-system/fes",
                 "COMMIT": "not-a-pin",
                 "ORDER": "not-a-pin",
                 "TOOLS": "not-a-tool-list",

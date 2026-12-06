@@ -105,7 +105,7 @@ class PCXTQuartusPackageTests(unittest.TestCase):
         self.assertEqual(len(font), 4096)
         self.assertEqual(len(mda), 4096)
         record = producer.create_build_record(
-            producer.ROOT, 'https://github.com/DeanoC/fes.git', 'a' * 40,
+            producer.ROOT, 'https://github.com/fes-system/fes.git', 'a' * 40,
             {'quartus': 'pinned', 'yosys': 'pinned'},
             execution={'toolchain': 'quartus', 'files': {}},
             identity_version=2)
@@ -118,7 +118,7 @@ class PCXTQuartusPackageTests(unittest.TestCase):
         recipe = next(r for r in registry['recipes'] if r['core_id'] == 'fes.pcxt-dos')
         options = recipe.get('producer_options', {})
         self.assertEqual(options, {})
-        arguments = (producer.ROOT, 'https://github.com/DeanoC/fes.git', 'a' * 40,
+        arguments = (producer.ROOT, 'https://github.com/fes-system/fes.git', 'a' * 40,
                      {'quartus': 'pinned', 'yosys': 'pinned'})
         execution = {'toolchain': 'quartus', 'files': {}}
         resolver = producer.create_build_record(*arguments, execution=execution, **options)
@@ -210,7 +210,7 @@ class PCXTQuartusPackageTests(unittest.TestCase):
         self.assertEqual(tools['yosys'], producer.Tool(
             yosys.resolve(), 'Yosys 0.47 (git sha1 3a5accbd7, clang) sha256:' + lock.yosys_sha256))
         record = producer.create_build_record(
-            producer.ROOT, 'https://github.com/DeanoC/fes.git', 'a' * 40,
+            producer.ROOT, 'https://github.com/fes-system/fes.git', 'a' * 40,
             {name: tool.identity for name, tool in tools.items()},
             execution={'toolchain': 'quartus', 'files': {}})
         self.assertNotIn('quartus_lock', json.loads(record))
@@ -294,7 +294,7 @@ class PCXTQuartusPackageTests(unittest.TestCase):
                     producer.execution_inputs(paths, env)
 
     def test_interrupted_compile_retries_in_a_new_preserved_attempt(self):
-        record = producer.create_build_record(producer.ROOT, 'https://github.com/DeanoC/fes.git',
+        record = producer.create_build_record(producer.ROOT, 'https://github.com/fes-system/fes.git',
             'a'*40, {'quartus': 'pinned', 'yosys': 'pinned'}, execution={'toolchain': 'quartus'})
         with tempfile.TemporaryDirectory(prefix='pcxt-retry-') as directory:
             root = Path(directory)
@@ -321,7 +321,7 @@ class PCXTQuartusPackageTests(unittest.TestCase):
 
     def test_quartus_has_a_distinct_functional_identity_without_gpu_inputs(self):
         execution = {'toolchain': 'quartus', 'files': {}}
-        record = producer.create_build_record(producer.ROOT, 'https://github.com/DeanoC/fes.git',
+        record = producer.create_build_record(producer.ROOT, 'https://github.com/fes-system/fes.git',
             'a'*40, {'quartus': 'pinned quartus', 'yosys': 'pinned yosys'}, execution=execution)
         fields = json.loads(record)
         self.assertEqual(fields['format'], 2)
@@ -390,7 +390,7 @@ class PCXTQuartusPackageTests(unittest.TestCase):
     def test_the_record_binds_the_front_end_its_device_family_and_its_digests(self):
         execution = {'toolchain': 'quartus', 'files': {}}
         fields = json.loads(producer.create_build_record(
-            producer.ROOT, 'https://github.com/DeanoC/fes.git', 'a' * 40,
+            producer.ROOT, 'https://github.com/fes-system/fes.git', 'a' * 40,
             {'quartus': 'pinned quartus', 'yosys': 'pinned yosys'}, execution=execution))
         parameters = fields['parameters']
         self.assertEqual(parameters['front_end'], 'yosys')
@@ -465,7 +465,7 @@ class PCXTQuartusPackageTests(unittest.TestCase):
                                        producer.ROOT / 'unused-library', package_profile=True)
 
     def test_dos_manifest_declares_runtime_floppy(self):
-        record = producer.create_build_record(producer.ROOT, 'https://github.com/DeanoC/fes.git',
+        record = producer.create_build_record(producer.ROOT, 'https://github.com/fes-system/fes.git',
             'a'*40, {'quartus': 'pinned', 'yosys': 'pinned'},
             execution={'toolchain': 'quartus'})
         with tempfile.TemporaryDirectory(prefix='pcxt-dos-manifest-') as directory:

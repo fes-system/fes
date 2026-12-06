@@ -125,7 +125,7 @@ class ParentWorkflowTests(unittest.TestCase):
         report = nightly.split('  report:\n', 1)[1]
         self.assertEqual(workflow_events(repository / '.github/workflows/nightly.yml'),
                          {'schedule', 'workflow_dispatch'})
-        for condition in ("github.repository == 'DeanoC/fes'", "github.ref == 'refs/heads/main'",
+        for condition in ("github.repository == 'fes-system/fes'", "github.ref == 'refs/heads/main'",
                           "github.event_name == 'schedule'", "github.event_name == 'workflow_dispatch'"):
             self.assertIn(condition, job)
         self.assertIn('environment: pcxt-nightly-main', job)

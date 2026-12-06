@@ -20,7 +20,7 @@ sha256 = "%s"
 
 [build]
 id = "0123456789abcdef0123456789abcdef"
-repository = "https://github.com/DeanoC/fes"
+repository = "https://github.com/fes-system/fes"
 revision = "%s"
 toolchain = "nextpnr"
 '''
@@ -100,7 +100,7 @@ class NightlyDecisionTests(unittest.TestCase):
         # An earlier commit's cached package differs only in build.revision/repository.
         self.assertEqual(functional_manifest_sha256(MANIFEST % ('a' * 64, '2' * 40)), original)
         self.assertEqual(functional_manifest_sha256(
-            (MANIFEST % ('a' * 64, '1' * 40)).replace('DeanoC/fes', 'DeanoC/misteross')), original)
+            (MANIFEST % ('a' * 64, '1' * 40)).replace('fes-system/fes', 'DeanoC/misteross')), original)
         for changed in (MANIFEST % ('b' * 64, '1' * 40),
                         (MANIFEST % ('a' * 64, '1' * 40)).replace('format = 3', 'format = 2'),
                         (MANIFEST % ('a' * 64, '1' * 40)).replace('0123456789abcdef', 'fedcba9876543210', 1),

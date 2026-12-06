@@ -378,7 +378,7 @@ def write_package(root: Path, rbf_path: Path, archive_path: Path, lock: QuartusL
         ],
         "build": {
             "id": BUILD_ID,
-            "repository": "https://github.com/DeanoC/fes",
+            "repository": "https://github.com/fes-system/fes",
             "revision": revision,
             "recipe_sha256": recipe,
             "toolchain": f"quartus {lock.release}",
