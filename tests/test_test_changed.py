@@ -58,17 +58,16 @@ class TestChangedTest(unittest.TestCase):
                    if c["lane"] == "fpga" and c["argv"][0] == "make"]
         self.assertEqual(targets, ["sim-fes-atari-st"])
 
-    def test_original_z80_changes_select_cpu_and_machine_consumers(self):
+    def test_original_z80_changes_select_its_bench_not_machine_consumers(self):
         self.change("sources/misteross/cores/fes-common/rtl/z80/fes_z80_engine.sv")
         self.change("sources/misteross/cores/fes-common/sim/z80/cpu_tb.cpp")
         self.change("sources/misteross/scripts/sim_fes_z80.py")
         result = self.plan()
-        self.assertEqual(set(result["impact"]["cores"]), {"sg1000", "spectrum", "z80", "zx81"})
+        # SG-1000, Spectrum and ZX81 consume the Z80; the nightly suite covers them.
+        self.assertEqual(result["impact"]["cores"], ["z80"])
         targets = [c["argv"][1] for c in result["commands"]
                    if c["lane"] == "fpga" and c["argv"][0] == "make"]
-        self.assertEqual(set(targets), {"sim-fes-z80", "sim-fes-sg1000", "sim-fes-sg1000-oss",
-                                        "sim-fes-sg1000-rom-link", "sim-fes-sg1000-gp-audio",
-                                        "sim-fes-spectrum", "sim-fes-zx81"})
+        self.assertEqual(set(targets), {"sim-fes-z80"})
         self.assertEqual({lane for lane, enabled in result["impact"]["lanes"].items() if enabled},
                          {"parent", "fpga"})
 
@@ -79,13 +78,13 @@ class TestChangedTest(unittest.TestCase):
         self.assertIn("sys.executable", source)
         self.assertIn("shutil.which", source)
 
-    def test_shared_menu_scanout_selects_idle_and_session_simulations(self):
+    def test_menu_scanout_selects_only_its_owning_core(self):
+        # Session-display consumers of the MENU scanout run in the nightly suite.
         self.change("sources/misteross/cores/fes-menu/rtl/fes_menu_video.v")
         result = self.plan()
-        self.assertEqual(result["impact"]["cores"], ["c64", "coleco", "menu", "pc386", "pcp5", "spectrum", "zx81"])
-        for target in ("sim-fes-c64", "sim-fes-menu", "sim-fes-spectrum", "sim-fes-zx81", "sim-fes-coleco-session",
-                       "sim-fes-pc386", "sim-fes-pcp5"):
-            self.assertTrue(any(target in c["argv"] for c in result["commands"]))
+        self.assertEqual(result["impact"]["cores"], ["menu"])
+        self.assertTrue(any("sim-fes-menu" in c["argv"] for c in result["commands"]))
+        self.assertFalse(any("sim-fes-zx81" in c["argv"] for c in result["commands"]))
 
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -327,17 +326,15 @@ class TestChangedTest(unittest.TestCase):
         self.assertEqual([c["argv"][c["argv"].index("-p") + 1] for c in fpga],
                          list(test_changed.affected.FPGA_SOFTWARE_TESTS))
 
-    def test_vdp_change_runs_each_shared_consumer_and_oss_lane(self):
+    def test_unbenched_shared_unit_runs_one_consumer(self):
         self.change("sources/misteross/cores/fes-common/rtl/coleco_vdp.sv")
         result = self.plan()
         targets = [c["argv"][1] for c in result["commands"]
                    if c["lane"] == "fpga" and c["argv"][0] == "make"]
-        self.assertEqual(set(targets), {"sim-fes-coleco", "sim-fes-sg1000",
+        # The VDP has no bench: Coleco smoke-tests it, SG-1000 and SMS run nightly.
+        self.assertEqual(set(targets), {"sim-fes-coleco",
                                       "sim-fes-native-video", "sim-fes-coleco-native",
-                                      "sim-fes-native-socket", "sim-fes-coleco-session",
-                                      "sim-fes-sg1000-oss", "sim-fes-sg1000-rom-link",
-                                      "sim-fes-sg1000-gp-audio",
-                                      "sim-fes-sms", "sim-fes-sms-oss"})
+                                      "sim-fes-native-socket", "sim-fes-coleco-session"})
 
     def test_staged_and_untracked_changes_are_included_without_mutation(self):
         self.change("sources/FogCast/new.go")

@@ -878,6 +878,45 @@ def fpga_cores(path):
     return CORES, 'unclassified FPGA/shared graph input; all core families'
 
 
+# Unit benches: simulation-only families that test one shared library unit.
+# A PR touching that unit runs its bench, not every machine that includes it.
+LIBRARY_BENCHES = frozenset({'application', 'z80', 'sdram', 'de25-x87'})
+# DE25 board directories and the family that owns each one.
+DE25_BOARD_OWNERS = {
+    'ramtest': 'de25-ramtest', 'ramtest_managed': 'de25-ramtest', 'pcp5': 'pcp5',
+    'dreamcast': 'sh4', 'x87': 'de25-x87', 'spectrum': 'spectrum', 'atari-st': 'atari-st',
+    'c64': 'c64', 'pcxt': 'pcxt', 'pc386': 'pc386', 'zx81': 'zx81', 'zx81-hps': 'zx81',
+}
+
+
+def path_owner(path):
+    """The core family whose own directory holds path, or None for shared units."""
+    parts = Path(path).relative_to(MODULE_ROOTS['fpga']).parts
+    if len(parts) >= 3 and parts[0] == 'cores' and parts[1] in CORE_DIRECTORIES:
+        return CORE_DIRECTORIES[parts[1]][0]
+    if len(parts) >= 4 and parts[:2] == ('boards', 'de25nano'):
+        return DE25_BOARD_OWNERS.get(parts[2])
+    return None
+
+
+def pr_cores(path, consumers):
+    """Narrow a path's consumers to what a change needs before merge.
+
+    Cores build and simulate independently: a change runs its owning core and
+    the bench of any shared unit it touches. A shared unit with no bench runs
+    one consumer as a smoke check. Every other consumer is covered by the
+    nightly full suite, which plans from no base and so selects all cores.
+    """
+    if consumers == CORES:
+        return consumers  # unclassified input: fail broad
+    owner = path_owner(path)
+    narrowed = tuple(core for core in consumers
+                     if core == owner or core in LIBRARY_BENCHES)
+    if narrowed or not consumers:
+        return narrowed
+    return consumers[:1]
+
+
 def changed_paths(root, base, head='HEAD'):
     def git(*args):
         return subprocess.check_output(['git', '-C', str(root), *args])
@@ -1061,7 +1100,11 @@ def plan(paths):
         elif owner == 'fpga':
             selected.update(('parent', 'fpga'))
             consumers, reason = fpga_cores(path)
-            cores.update(consumers)
+            narrowed = pr_cores(path, consumers)
+            cores.update(narrowed)
+            deferred = [core for core in consumers if core not in narrowed]
+            if deferred:
+                reason += '; nightly covers ' + ', '.join(deferred)
             reasons.append(f'{path}: {reason}')
         elif owner == 'runtime' and path.startswith(MODULE_ROOTS['runtime'] + '/src/native/dreamcast/'):
             selected.update(('parent', 'runtime', 'fpga'))
