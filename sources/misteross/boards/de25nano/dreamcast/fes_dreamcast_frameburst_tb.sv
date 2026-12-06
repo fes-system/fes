@@ -206,6 +206,44 @@ module fes_dreamcast_frameburst_tb;
         wready = 0;
     endtask
 
+    task automatic competing_reads();
+        // The system just won the previous turn. Keep a VRAM miss and a
+        // cached CPU read pending together. The former goes first, but the
+        // latter still wins the next turn with VRAM continuously requesting.
+        fb = 0;
+        writing = 0;
+        address = 29'h04000400;
+        sys_address = 24'h104;
+        valid = 1;
+        sys_valid = 1;
+        for (int i=0; i<3; i++) begin
+            if (i == 1) begin
+                do begin
+                    @(posedge clk);
+                    assert (!arvalid && !ready && !wave_ready && !loader_ready);
+                end while (!sys_ready);
+                @(negedge clk);
+                assert (sys_rvalid && sys_data == 32'h11223344);
+                sys_valid = 0;
+            end else begin
+                do begin
+                    @(posedge clk);
+                    assert (!sys_ready && !wave_ready && !loader_ready);
+                end while (!arvalid);
+                assert (araddr == 25'h400);
+                @(negedge clk); rvalid = 1;
+                @(posedge clk); assert (rready);
+                @(negedge clk); rvalid = 0;
+                do begin
+                    @(posedge clk);
+                    assert (!sys_ready && !wave_ready && !loader_ready);
+                end while (!ready);
+                @(negedge clk);
+            end
+        end
+        valid = 0;
+    endtask
+
     initial begin
         reset = 1;
         repeat (2) @(negedge clk);
@@ -252,6 +290,8 @@ module fes_dreamcast_frameburst_tb;
         ram_write(1);
         read_beat[63:32] = 32'h11223344;
         ram_read(24'h104, 1, 32'h11223344);
+        competing_reads();
+        $display("PASS independent response routing and fair continuous RAM/VRAM requests");
         aica_read(19'h7ffff, 1, 7);
         aica_read(19'h7fffe, 0, 6);
         aica_read(19'h7fff0, 1, 32'hcafe1234);

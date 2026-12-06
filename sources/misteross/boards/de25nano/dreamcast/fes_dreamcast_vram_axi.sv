@@ -44,7 +44,8 @@ module fes_dreamcast_vram_axi (
     state_t state;
     logic [22:2] vram_word;
     logic [24:2] word_address, captured_address;
-    logic system_owner, loader_owner, wave_owner, grant_wave, grant_system, selected_write;
+    logic system_owner, vram_owner, loader_owner, wave_owner, grant_wave, grant_system, selected_write;
+    logic last_system, last_wave;
     logic wave_request, wave_cache_hit, wave_fast_ready, wave_bus_ready;
     logic [3:0] selected_mask;
     logic [31:0] selected_data;
@@ -91,9 +92,11 @@ module fes_dreamcast_vram_axi (
     // The linear aperture places the two 4 MiB banks end to end.
     // In the interleaved aperture each bank contributes a four-byte word.
     assign vram_word = address[24] ? {address[21:2], address[22]} : address[22:2];
-    // Alternate simultaneous requests. Keep the owner until its response.
-    assign grant_wave = wave_request && ((!sys_valid && !valid) || !wave_owner);
-    assign grant_system = !grant_wave && sys_valid && (!valid || !system_owner);
+    // Arbitration history survives loader/wave traffic. Keep it separate
+    // from the active reply's one-hot route so that the reply and RAM-refill
+    // controls do not also drive the next AXI request's wide select tree.
+    assign grant_wave = wave_request && ((!sys_valid && !valid) || !last_wave);
+    assign grant_system = !grant_wave && sys_valid && (!valid || !last_system);
     assign word_address = loader_valid ? loader_word :
                           grant_wave ? {4'b0110, wave_word} : // 0x00c00000–0x00dfffff.
                           !grant_system ? {2'b0, vram_word} :
@@ -114,9 +117,9 @@ module fes_dreamcast_vram_axi (
     assign idle = !reset && state == IDLE;
     assign loader_started = idle && memory_ready && loader_valid;
     assign loader_ready = !reset && state == DONE && loader_owner;
-    assign ready = !reset && state == DONE && !loader_owner && !wave_owner && !system_owner;
-    assign sys_ready = !reset && state == DONE && !loader_owner && !wave_owner && system_owner;
-    assign wave_bus_ready = !reset && state == DONE && !loader_owner && wave_owner;
+    assign ready = !reset && state == DONE && vram_owner;
+    assign sys_ready = !reset && state == DONE && system_owner;
+    assign wave_bus_ready = !reset && state == DONE && wave_owner;
     assign wave_ready = wave_fast_ready || wave_bus_ready;
     assign sys_rdata = rdata;
     always_ff @(posedge clk)
@@ -135,7 +138,7 @@ module fes_dreamcast_vram_axi (
                  (loader_valid || grant_system) && word_address[23:5] == ram_line_tag)
             ram_line_valid <= 0;
         else if (state == READ_REPLY && axi_rvalid && axi_rlast && axi_rresp == 0 &&
-                 !fault && captured_address[24] && system_owner && !loader_owner) begin
+                 !fault && captured_address[24] && system_owner) begin
             ram_line <= axi_rdata;
             ram_line_tag <= captured_address[23:5];
             ram_line_valid <= 1;
@@ -155,7 +158,7 @@ module fes_dreamcast_vram_axi (
     wire loader_writes_wave = loader_started && loader_write && loader_word[24:21] == 4'b0110;
     wire wave_lookup = wave_valid && !wave_write && !wave_looked_up && !loader_valid;
     wire wave_refill = state == READ_REPLY && axi_rvalid && axi_rlast && axi_rresp == 0 &&
-                       !fault && wave_owner && !loader_owner;
+                       !fault && wave_owner;
     assign wave_cache_hit = wave_line_valid_q && wave_line_q[267:256] == wave_word[20:9];
     assign wave_request = wave_valid && (wave_write || (wave_looked_up && !wave_cache_hit));
     assign wave_fast_ready = !reset && memory_ready && wave_valid && !wave_write && wave_looked_up &&
@@ -192,18 +195,23 @@ module fes_dreamcast_vram_axi (
         if (reset) begin
             state <= IDLE;
             system_owner <= 0;
+            vram_owner <= 0;
             loader_owner <= 0;
             wave_owner <= 0;
+            last_system <= 0;
+            last_wave <= 0;
             fault <= 0;
             burst <= 0;
             split_row <= 0;
         end else begin
             case (state)
                 IDLE: if ((valid || sys_valid || wave_request || loader_valid) && memory_ready) begin
-                    if (!loader_valid && !grant_wave)
-                        system_owner <= grant_system;
+                    if (!loader_valid && !grant_wave) last_system <= grant_system;
+                    if (!loader_valid) last_wave <= grant_wave;
+                    system_owner <= !loader_valid && grant_system;
+                    vram_owner <= !loader_valid && !grant_wave && !grant_system;
                     loader_owner <= loader_valid;
-                    if (!loader_valid) wave_owner <= grant_wave;
+                    wave_owner <= !loader_valid && grant_wave;
                     programming <= 0;
                     erasing <= 0;
                     if (valid && framebuffer_write && !grant_system && !grant_wave && !loader_valid) begin
