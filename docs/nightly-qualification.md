@@ -1,8 +1,16 @@
 # Nightly core qualification
 
 The qualification job in the [nightly workflow](../.github/workflows/nightly.yml)
-takes the event's main SHA after full core simulations, FPGA producer checks
-and the PC/XT COM run pass. It uses the protected main runner environment.
+takes the event's main SHA after the full-tier plan and FPGA producer checks
+pass. Simulation results gate each cell separately: the job records every
+simulation family's result from that run (`scripts/nightly_simulations.py`),
+and a cell qualifies only when the families it depends on passed
+(`SIMULATION_FAMILIES` in `scripts/nightly_qualification.py`: its own family
+plus the benches of shared units it compiles; an unlisted core needs every
+family). The PC/XT COM run gates only `fes.pcxt-dos`. A held-back cell keeps
+its previous qualified object, and the other cells qualify as usual. A later
+run's receipt for the same SHA replaces a failing one, so a rerun can unblock
+held-back cells; a fully passing receipt is kept. It uses the protected main runner environment.
 A missed night leaves the previous selections readable. The next run compares
 each registered board/core product recipe with its last successful inputs.
 
