@@ -22,7 +22,8 @@ module fes_holly_ta (
 );
     typedef enum logic [3:0] {RECEIVE, INTERPRET, CONVERT, VERTEX, EMIT, RETAIN,
         SPRITE_CONVERT, SPRITE_STORE, SPRITE_DIFF, SPRITE_PRODUCTS, SPRITE_WEIGHTS,
-        SPRITE_WEIGHT_DEPTH, SPRITE_DIV_LOAD, SPRITE_DIV, SPRITE_Z} state_t;
+        SPRITE_PLANE, SPRITE_WEIGHT_PLANE, SPRITE_DIV_LOAD, SPRITE_DIV, SPRITE_WRITE} state_t;
+    typedef enum logic [1:0] {PLANE_Z, PLANE_U, PLANE_V} plane_t;
     state_t state;
     logic [31:0] words [8];
     logic [2:0] beat;
@@ -41,22 +42,23 @@ module fes_holly_ta (
     logic sprite_mode, sprite_never, sprite_second;
     logic [6:0][31:0] sprite_first;
     logic [1:0] sprite_point;
-    logic [31:0] vert_x, vert_y, vert_z;
+    logic [31:0] vert_x, vert_y, vert_z, vert_uv;
     logic [3:0][25:0] sprite_x, sprite_y;
     logic [3:1][31:0] sprite_z;
     logic signed [26:0] abx, aby, acx, acy, adx, ady;
-    logic signed [32:0] abz, acz;
+    plane_t sprite_plane;
+    logic signed [32:0] plane_vertex, plane_a, plane_ab, plane_ac;
     logic signed [53:0] cross_products [6];
     logic signed [54:0] area, weight_b, weight_c;
-    logic signed [87:0] depth_products [3];
+    logic signed [87:0] plane_products [3];
     logic [2:0] product_index;
     logic signed [26:0] cross_lhs, cross_rhs;
-    logic signed [54:0] depth_lhs;
-    logic signed [32:0] depth_rhs;
+    logic signed [54:0] plane_lhs;
+    logic signed [32:0] plane_rhs;
     logic [89:0] quotient;
     logic [54:0] denominator, remainder;
     logic [6:0] divide_left;
-    logic negative_depth;
+    logic negative_plane;
 
     import fes_holly_coords::*;
 
@@ -79,16 +81,17 @@ module fes_holly_ta (
         endcase
     endfunction
 
-    // Pack unsigned Q8.24 as the guest-format float read by the region walker.
-    function automatic logic [31:0] depth_float(input logic [31:0] fixed_depth);
+    // Pack a Q8.24 Z or signed UV with 18 fractional bits as a guest float.
+    function automatic logic [31:0] plane_float(input logic [31:0] fixed_value,
+                                               input logic is_negative, is_depth);
         logic [4:0] msb;
         logic [22:0] fraction;
         msb = 0;
         for (int i = 0; i < 32; i++)
-            if (fixed_depth[i]) msb = 5'(i);
-        fraction = msb >= 23 ? 23'(fixed_depth >> (msb - 5'd23))
-                             : 23'(fixed_depth << (5'd23 - msb));
-        return fixed_depth == 0 ? 32'd0 : {1'b0, ({3'b0,msb} + 8'd103), fraction};
+            if (fixed_value[i]) msb = 5'(i);
+        fraction = msb >= 23 ? 23'(fixed_value >> (msb - 5'd23))
+                             : 23'(fixed_value << (5'd23 - msb));
+        return fixed_value == 0 ? 32'd0 : {is_negative, ({3'b0,msb} + (is_depth ? 8'd103 : 8'd109)), fraction};
     endfunction
 
     wire reset_packet = reset || new_list;
@@ -99,9 +102,10 @@ module fes_holly_ta (
     wire sprite_header = words[0][31:29] == 5;
     wire global_header = words[0][31:29] == 4 || sprite_header;
     wire modifier_mode = list inside {3'd1, 3'd3};
-    wire sprite_supported = (list inside {3'd0, 3'd2, 3'd4}) && words[0][7:0] == 0 &&
+    wire untextured_sprite = (list inside {3'd0, 3'd2, 3'd4}) && words[0][7:0] == 0 &&
         (words[1][31:29] == 0 || (list == 0 && (words[1][31:29] inside {3'd4, 3'd6}) &&
          words[1][28:27] <= 1 && !words[1][26] && (words[2] & 32'hfff0_0000) == 32'h2080_0000));
+    wire textured_sprite = words[0][7:0] == 8'h09 && texture_mode;
     wire opaque_replace = (words[2] & 32'hff70_0000) == 32'h2000_0000;
     // Opaque replacement with table fog or disabled fog. Keep TSP intact so
     // a renderer implementing the fog table can use the original selection.
@@ -117,7 +121,7 @@ module fes_holly_ta (
     // Single-volume packed and intensity polygons with direct or VQ texture
     // data. The sampler uses the highest stored image of a mip chain.
     wire texture_object = (words[0][6:0] inside {7'h08, 7'h09, 7'h0a, 7'h0b,
-                                                 7'h0e, 7'h0f, 7'h28, 7'h2a, 7'h2e});
+                                                 7'h0e, 7'h0f, 7'h28, 7'h2a, 7'h2b, 7'h2e});
     assign texture_mode = ((list == 0 && opaque_replace) ||
                            (list == 2 && ((words[2] & 32'hff70_1000) inside {32'h9410_0000, 32'h8410_0000})) ||
                            (list == 4 && ((words[2] & 32'hfff8_1000) inside {32'h9490_0000, 32'h2090_0000}))) &&
@@ -153,6 +157,7 @@ module fes_holly_ta (
     // Strip order D,C,A,B gives coverage of both halves on the A-C diagonal.
     always_comb begin
         {vert_x, vert_y, vert_z} = {words[1], words[2], words[3]};
+        vert_uv = 0;
         if (state inside {SPRITE_CONVERT, SPRITE_STORE}) begin
             if (modifier_mode) case (sprite_point)
                 0: {vert_x, vert_y, vert_z} = {sprite_first[0], sprite_first[1], sprite_first[2]};
@@ -161,19 +166,29 @@ module fes_holly_ta (
             endcase
             else case (sprite_point)
                 0: {vert_x, vert_y, vert_z} = {words[2], words[3], sprite_first[2]};
-                1: {vert_x, vert_y, vert_z} = {sprite_first[6], words[0], words[1]};
-                2: {vert_x, vert_y, vert_z} = {sprite_first[0], sprite_first[1], sprite_first[2]};
-                3: {vert_x, vert_y, vert_z} = {sprite_first[3], sprite_first[4], sprite_first[5]};
+                1: {vert_x, vert_y, vert_z, vert_uv} = {sprite_first[6], words[0], words[1], words[7]};
+                2: {vert_x, vert_y, vert_z, vert_uv} = {sprite_first[0], sprite_first[1], sprite_first[2], words[5]};
+                3: {vert_x, vert_y, vert_z, vert_uv} = {sprite_first[3], sprite_first[4], sprite_first[5], words[6]};
             endcase
         end
     end
-    wire signed [89:0] depth_numerator = 90'(depth_products[0]) +
-                                         90'(depth_products[1]) + 90'(depth_products[2]);
+    wire signed [89:0] plane_numerator = 90'(plane_products[0]) +
+                                         90'(plane_products[1]) + 90'(plane_products[2]);
     wire [55:0] divide_shifted = {remainder, quotient[89]};
     wire divide_bit = divide_shifted >= {1'b0,denominator};
     wire [55:0] divide_remainder = divide_bit ? divide_shifted - {1'b0,denominator} : divide_shifted;
-    wire [31:0] fourth_depth = negative_depth ? 32'd0 : (|quotient[89:32] ? 32'hffff_ffff : quotient[31:0]);
+    wire [31:0] fourth_magnitude = (sprite_plane == PLANE_Z && negative_plane) ? 32'd0 :
+                                   (|quotient[89:32] ? 32'hffff_ffff : quotient[31:0]);
+    wire [31:0] fourth_attribute = plane_float(fourth_magnitude, negative_plane, sprite_plane == PLANE_Z);
     always_comb begin
+        logic [31:0] depth, packed_uv;
+        case (product_index)
+            0: {depth, packed_uv} = {sprite_z[2], words[5]};
+            1: {depth, packed_uv} = {sprite_z[3], words[6]};
+            default: {depth, packed_uv} = {sprite_z[1], words[7]};
+        endcase
+        plane_vertex = sprite_plane == PLANE_Z ? $signed({1'b0, depth}) :
+                       33'(scaled({(sprite_plane == PLANE_U ? packed_uv[31:16] : packed_uv[15:0]),16'd0}, 18));
         case (product_index)
             0: {cross_lhs,cross_rhs} = {abx,acy};
             1: {cross_lhs,cross_rhs} = {aby,acx};
@@ -183,14 +198,13 @@ module fes_holly_ta (
             default: {cross_lhs,cross_rhs} = {aby,adx};
         endcase
         case (product_index)
-            0: {depth_lhs,depth_rhs} = {area,1'b0,sprite_z[2]};
-            1: {depth_lhs,depth_rhs} = {weight_b,abz};
-            default: {depth_lhs,depth_rhs} = {weight_c,acz};
+            0: {plane_lhs,plane_rhs} = {area,plane_a};
+            1: {plane_lhs,plane_rhs} = {weight_b,plane_ab};
+            default: {plane_lhs,plane_rhs} = {weight_c,plane_ac};
         endcase
     end
-    // Reconstruct ZD = ZA + (ZB-ZA)*cross(AD,AC)/area
-    //                      + (ZC-ZA)*cross(AB,AD)/area.
-    // Only varying-depth sprites need the restoring divider.
+    // Reconstruct the fourth corner on the same screen-space Z, U and V
+    // planes as A/B/C. Reuse the cross products and divider for each plane.
     always_ff @(posedge clk) begin
         case (state)
             SPRITE_CONVERT: begin
@@ -205,8 +219,6 @@ module fes_holly_ta (
                 acy <= $signed({sprite_y[1][25],sprite_y[1]}) - $signed({sprite_y[2][25],sprite_y[2]});
                 adx <= $signed({sprite_x[0][25],sprite_x[0]}) - $signed({sprite_x[2][25],sprite_x[2]});
                 ady <= $signed({sprite_y[0][25],sprite_y[0]}) - $signed({sprite_y[2][25],sprite_y[2]});
-                abz <= $signed({1'b0,sprite_z[3]}) - $signed({1'b0,sprite_z[2]});
-                acz <= $signed({1'b0,sprite_z[1]}) - $signed({1'b0,sprite_z[2]});
                 product_index <= 0;
             end
             SPRITE_PRODUCTS: begin
@@ -219,14 +231,22 @@ module fes_holly_ta (
                 weight_c <= 55'(cross_products[4]) - 55'(cross_products[5]);
                 product_index <= 0;
             end
-            SPRITE_WEIGHT_DEPTH: begin
-                depth_products[product_index[1:0]] <= depth_lhs * depth_rhs;
+            SPRITE_PLANE: begin
+                case (product_index)
+                    0: plane_a <= plane_vertex;
+                    1: plane_ab <= plane_vertex - plane_a;
+                    default: plane_ac <= plane_vertex - plane_a;
+                endcase
+                product_index <= product_index == 2 ? 3'd0 : product_index + 1'b1;
+            end
+            SPRITE_WEIGHT_PLANE: begin
+                plane_products[product_index[1:0]] <= plane_lhs * plane_rhs;
                 product_index <= product_index + 1'b1;
             end
             SPRITE_DIV_LOAD: begin
                 denominator <= area[54] ? -area : area;
-                quotient <= depth_numerator[89] ? -depth_numerator : depth_numerator;
-                negative_depth <= area[54] != depth_numerator[89];
+                quotient <= plane_numerator[89] ? -plane_numerator : plane_numerator;
+                negative_plane <= area[54] != plane_numerator[89];
                 remainder <= 0;
                 divide_left <= 7'd89;
             end
@@ -235,6 +255,7 @@ module fes_holly_ta (
                 remainder <= divide_remainder[54:0];
                 divide_left <= divide_left - 1'b1;
             end
+            SPRITE_WRITE: product_index <= 0;
             default: ;
         endcase
     end
@@ -260,8 +281,8 @@ module fes_holly_ta (
             end
             CONVERT, SPRITE_CONVERT: if (state == CONVERT && global_header) begin
                 // Dummy headers in empty lists do not need renderable modes.
-                submit_mode <= sprite_header ? sprite_supported : modifier_mode || opaque_mode || texture_mode || translucent_mode;
-                textured <= !sprite_header && texture_mode;
+                submit_mode <= sprite_header ? untextured_sprite || textured_sprite : modifier_mode || opaque_mode || texture_mode || translucent_mode;
+                textured <= sprite_header ? textured_sprite : texture_mode;
                 shadow <= !sprite_header && words[0][7];
                 sprite_mode <= sprite_header;
                 sprite_never <= words[1][31:29] == 0;
@@ -296,12 +317,19 @@ module fes_holly_ta (
             end
             SPRITE_STORE: begin
                 // The raw float positions remain selected while storing.
-                vertices[3'(sprite_point)] <= {96'd0, face_color, vert_z, vert_y, vert_x};
+                vertices[3'(sprite_point)] <= {32'd0, textured ? face_color : 32'd0,
+                    textured ? {vert_uv[15:0],16'd0} : 32'd0,
+                    textured ? {vert_uv[31:16],16'd0} : face_color, vert_z, vert_y, vert_x};
                 vx[3'(sprite_point)] <= bin_coord(scaled_x);
                 vy[3'(sprite_point)] <= bin_coord(scaled_y);
                 finite_vertex[3'(sprite_point)] <= finite_position;
             end
-            SPRITE_Z: vertices[0][2] <= depth_float(fourth_depth);
+            SPRITE_WRITE: case (sprite_plane)
+                PLANE_Z: vertices[0][2] <= fourth_attribute;
+                PLANE_U: vertices[0][3] <= fourth_attribute;
+                PLANE_V: vertices[0][4] <= fourth_attribute;
+                default: ;
+            endcase
             RETAIN: begin
                 vertices[0] <= vertices[3'(strip_size-2)];
                 vertices[1] <= vertices[3'(strip_size-1)];
@@ -394,18 +422,33 @@ module fes_holly_ta (
                     sprite_point <= sprite_point + 1'b1;
                     state <= SPRITE_CONVERT;
                 end else if (sprite_z[1] == sprite_z[2] && sprite_z[3] == sprite_z[2]) begin
-                    strip_size <= 4;
-                    state <= EMIT;
-                end else state <= SPRITE_DIFF;
+                    if (textured) begin
+                        sprite_plane <= PLANE_U;
+                        state <= SPRITE_DIFF;
+                    end else begin
+                        strip_size <= 4;
+                        state <= EMIT;
+                    end
+                end else begin
+                    sprite_plane <= PLANE_Z;
+                    state <= SPRITE_DIFF;
+                end
                 SPRITE_DIFF: state <= SPRITE_PRODUCTS;
                 SPRITE_PRODUCTS: if (product_index == 5) state <= SPRITE_WEIGHTS;
-                SPRITE_WEIGHTS: state <= SPRITE_WEIGHT_DEPTH;
-                SPRITE_WEIGHT_DEPTH: if (product_index == 2) state <= area == 0 ? RECEIVE : SPRITE_DIV_LOAD;
+                SPRITE_WEIGHTS: state <= SPRITE_PLANE;
+                SPRITE_PLANE: if (area == 0) state <= RECEIVE;
+                              else if (product_index == 2) state <= SPRITE_WEIGHT_PLANE;
+                SPRITE_WEIGHT_PLANE: if (product_index == 2) state <= SPRITE_DIV_LOAD;
                 SPRITE_DIV_LOAD: state <= SPRITE_DIV;
-                SPRITE_DIV: if (divide_left == 0) state <= SPRITE_Z;
-                SPRITE_Z: begin
-                    strip_size <= 4;
-                    state <= EMIT;
+                SPRITE_DIV: if (divide_left == 0) state <= SPRITE_WRITE;
+                SPRITE_WRITE: begin
+                    if (textured && sprite_plane != PLANE_V) begin
+                        sprite_plane <= sprite_plane == PLANE_Z ? PLANE_U : PLANE_V;
+                        state <= SPRITE_PLANE;
+                    end else begin
+                        strip_size <= 4;
+                        state <= EMIT;
+                    end
                 end
                 VERTEX: begin
                     strip_size <= strip_size + 1'b1;

@@ -192,6 +192,20 @@ module fes_holly_texture_tb;
         list_init = 1;
         @(negedge clk);
         list_init = 0;
+        // UV16 + intensity without offset uses an inline face color. Word 5
+        // is padding, word 6 remains base intensity, and word 7 is ignored.
+        packet('{32'h808c002b,32'hc8800000,32'h208800c0,32'h10000020,
+                 32'h3f800000,32'h3f800000,0,0});
+        packet('{32'he0000000,0,0,32'h3f800000,32'h3f003e80,32'h7fc00000,32'h3f000000,32'h3f800000});
+        packet('{32'he0000000,32'h41000000,0,32'h3f800000,32'h3f003e80,32'h7fc00000,32'h3f000000,32'h3f800000});
+        packet('{32'hf0000000,0,32'h41000000,32'h3f800000,32'h3f003e80,32'h7fc00000,32'h3f000000,32'h3f800000});
+        packet('{default:0});
+        render_frame();
+        assert (primitive_count == 1 && pixels[1][1] == 16'h7800 && pixels[31][31] == 0)
+            else $fatal(1, "UV16 base intensity produced %h", pixels[1][1]);
+        list_init = 1;
+        @(negedge clk);
+        list_init = 0;
         // Three source-alpha/one layers should saturate red and not green.
         packet('{32'h828c000a,32'hc8800000,32'h849000c0,32'h10000020,0,0,0,0});
         for (int i=0; i<3; ++i) begin
