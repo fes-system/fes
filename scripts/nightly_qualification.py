@@ -215,7 +215,13 @@ def release_admission_identity():
     return dict(worker_sha256=worker, policy_sha256=policy)
 
 
-def cell_key(source, recipe):
+def build_key(source, recipe):
+    """Identify everything that decides a cell's prepared package bytes.
+
+    Acceptance requirements are deliberately absent: a changed HIL check, kit
+    order, worker or smoke adapter re-runs acceptance on the already built
+    package instead of rebuilding it.
+    """
     record = json.loads(bundle.canonical_package_record(
         source, env=recipes.producer_environment(recipe=recipe), recipe=recipe, selection_only=True))
     # The canonical reader already validated all identity projections. Recording
@@ -223,11 +229,20 @@ def cell_key(source, recipe):
     identities = dict(record["identities"])
     del identities["record"]
     inputs = {"producer": identities, "product_options": recipe.producer_arguments,
-              "hil": hil_requirements(recipe), "profiles": recipe.video_profiles, "route": recipe.pnr, "quartus": recipe.quartus}
+              "profiles": recipe.video_profiles, "route": recipe.pnr, "quartus": recipe.quartus}
     if recipe.video_profiles:
         # Independent companion producers are outside the shell's source closure.
         inputs["companions"] = git("rev-parse", "HEAD:sources/misteross")
     return digest(encoded(inputs))
+
+
+def acceptance_key(build, recipe):
+    """Identify a cell's qualification: its package inputs plus how it is accepted."""
+    return digest(encoded({"build": build, "hil": hil_requirements(recipe)}))
+
+
+def cell_key(source, recipe):
+    return acceptance_key(build_key(source, recipe), recipe)
 
 
 def materialize_menu(root, receipt):
@@ -256,10 +271,12 @@ def artifact_identity(prepared):
             prepared.get("video_parts", {}).get("sha256"))
 
 
-def qualify(store, sha, recipe, accept, key, previous, *, replaces=None, spool_only=False):
+def qualify(store, sha, recipe, accept, build, key, previous, *, replaces=None, spool_only=False):
     # Keep the prepared bytes for an offline HIL worker and retry an identical
     # input without moving the evidence request to the next day's main SHA.
-    slot = digest(encoded([recipe.board, recipe.core_id, key]))
+    # The slot follows the build key alone, so a changed acceptance requirement
+    # reuses the prepared package and only asks for a new kit verdict.
+    slot = digest(encoded([recipe.board, recipe.core_id, build]))
     candidate = store / "candidates" / slot
     if not candidate.exists():
         if replaces is not None:
@@ -294,7 +311,7 @@ def qualify(store, sha, recipe, accept, key, previous, *, replaces=None, spool_o
             return previous
     request = dict(hil=hil, main=result["sources"]["misteross"], board=recipe.board, core=recipe.core_id,
                    package_id=result["package_id"], prepared_sha256=provenance["prepared_sha256"],
-                   archive_sha256=provenance["archive_sha256"], inputs=key,
+                   archive_sha256=provenance["archive_sha256"], build=build, inputs=key,
                    simulations_sha256=digest((candidate / "simulations.json").read_bytes()))
     if replaces is not None:
         original = read(store / "requests" / hex_digest(replaces))["request"]
@@ -478,10 +495,11 @@ def batch(store, sha, config, simulations=None):
                 name = board + "/" + core
                 cell = state["cells"].setdefault(name, {})
                 try:
-                    key = cell_key(source, recipe)
+                    build = build_key(source, recipe)
+                    key = acceptance_key(build, recipe)
                     if key == cell.get("key") and "pending" not in cell:
                         continue
-                    identity = qualify(store, sha, recipe, config.get("accept"), key, cell.get("object"))
+                    identity = qualify(store, sha, recipe, config.get("accept"), build, key, cell.get("object"))
                     state["cells"][name] = dict(key=key, object=identity, main=sha,
                                                 previous_main=cell.get("main"))
                     print(f"{name}: qualified {identity}", flush=True)
@@ -543,7 +561,7 @@ def retry_staged(store, binding, config):
     recipe = registry[board][core]
     # Preserve the old logical production slot. A new kit policy has its own
     # request, evidence and state key even when the archive is byte-identical.
-    args = (store, sha, recipe, None, original["inputs"], None)
+    args = (store, sha, recipe, None, original["build"], original["inputs"], None)
     replacement = qualify(*args, replaces=binding, spool_only=True)
     if not (store / "verdicts" / replacement).is_file():
         print("awaiting farm verdict for " + replacement, flush=True)
