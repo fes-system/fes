@@ -5285,7 +5285,16 @@ otherwise keeps only the behaviour checks (rear expansion socket, ROM BASIC
 SAVE) until they move to a declared interface. The firmware card's "needs a
 ... ROM" copy is the entry's `media_profile.firmware_file`
 (`coreinfo.Store.FirmwareFile`); bundled ROM ids and sizes and the setup button
-names stay in Tenfoot until they move to declared interfaces.
+names stay in Tenfoot until they move to declared interfaces. Settings ›
+Firmware lists one row per family from the same entries
+(`settingsFirmwareFamiliesLocked`): every saved core whose entry has a
+`presentation` block and a
+`media_profile.firmware_file`, grouped by `family_id` and labelled with its
+`presentation.family_label`, in presentation order, filtered by release scope
+like Home unless Show all cores is on. With no entries carrying
+`firmware_file` (TamaGo, a kit whose catalog has not published it yet, or
+nothing installed from a catalog) the section lists no families and says no
+systems need firmware files.
 
 `internal/catalogpublish` and `cmd/fes-catalog-publish` (`keygen`, `publish`,
 `verify`) provide standalone host tooling (with exclusive no-replace `keygen`
