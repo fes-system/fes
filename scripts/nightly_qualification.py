@@ -208,6 +208,27 @@ def hil_requirements(recipe):
     return requirements
 
 
+def is_ancestor(older, newer):
+    return subprocess.run(["git", "-C", ROOT, "merge-base", "--is-ancestor", older, newer]).returncode == 0
+
+
+def policy_revision(built, sha, hil):
+    """Where the kit finds today's acceptance executables for a retained package.
+
+    None when the package's own main already has them. Otherwise the newest
+    commit that touched them, so retries on later nights keep one request.
+    """
+    paths = [*hil.get("smoke_adapters", {})]
+    if "worker_sha256" in hil:
+        paths.append(HIL_WORKER_PATH)
+    if hil["check"]:
+        paths.append(hil["check"])
+    newest = git("rev-list", "-1", sha, "--", *paths) if paths and built != sha else ""
+    if not newest or is_ancestor(newest, built):
+        return None
+    return newest if is_ancestor(built, newest) else sha
+
+
 def release_admission_identity():
     """Identify the worker and local code/config that decide release compatibility."""
     worker = source_identities((ADMISSION_WORKER_PATH,))[ADMISSION_WORKER_PATH]
@@ -215,7 +236,13 @@ def release_admission_identity():
     return dict(worker_sha256=worker, policy_sha256=policy)
 
 
-def cell_key(source, recipe):
+def build_key(source, recipe):
+    """Identify everything that decides a cell's prepared package bytes.
+
+    Acceptance requirements are deliberately absent: a changed HIL check, kit
+    order, worker or smoke adapter re-runs acceptance on the already built
+    package instead of rebuilding it.
+    """
     record = json.loads(bundle.canonical_package_record(
         source, env=recipes.producer_environment(recipe=recipe), recipe=recipe, selection_only=True))
     # The canonical reader already validated all identity projections. Recording
@@ -223,11 +250,20 @@ def cell_key(source, recipe):
     identities = dict(record["identities"])
     del identities["record"]
     inputs = {"producer": identities, "product_options": recipe.producer_arguments,
-              "hil": hil_requirements(recipe), "profiles": recipe.video_profiles, "route": recipe.pnr, "quartus": recipe.quartus}
+              "profiles": recipe.video_profiles, "route": recipe.pnr, "quartus": recipe.quartus}
     if recipe.video_profiles:
         # Independent companion producers are outside the shell's source closure.
         inputs["companions"] = git("rev-parse", "HEAD:sources/misteross")
     return digest(encoded(inputs))
+
+
+def acceptance_key(build, recipe):
+    """Identify a cell's qualification: its package inputs plus how it is accepted."""
+    return digest(encoded({"build": build, "hil": hil_requirements(recipe)}))
+
+
+def cell_key(source, recipe):
+    return acceptance_key(build_key(source, recipe), recipe)
 
 
 def materialize_menu(root, receipt):
@@ -256,10 +292,12 @@ def artifact_identity(prepared):
             prepared.get("video_parts", {}).get("sha256"))
 
 
-def qualify(store, sha, recipe, accept, key, previous, *, replaces=None, spool_only=False):
+def qualify(store, sha, recipe, accept, build, key, previous, *, replaces=None, spool_only=False):
     # Keep the prepared bytes for an offline HIL worker and retry an identical
     # input without moving the evidence request to the next day's main SHA.
-    slot = digest(encoded([recipe.board, recipe.core_id, key]))
+    # The slot follows the build key alone, so a changed acceptance requirement
+    # reuses the prepared package and only asks for a new kit verdict.
+    slot = digest(encoded([recipe.board, recipe.core_id, build]))
     candidate = store / "candidates" / slot
     if not candidate.exists():
         if replaces is not None:
@@ -294,12 +332,17 @@ def qualify(store, sha, recipe, accept, key, previous, *, replaces=None, spool_o
             return previous
     request = dict(hil=hil, main=result["sources"]["misteross"], board=recipe.board, core=recipe.core_id,
                    package_id=result["package_id"], prepared_sha256=provenance["prepared_sha256"],
-                   archive_sha256=provenance["archive_sha256"], inputs=key,
+                   archive_sha256=provenance["archive_sha256"], build=build, inputs=key,
                    simulations_sha256=digest((candidate / "simulations.json").read_bytes()))
+    policy = policy_revision(request["main"], sha, hil)
+    if policy:
+        request["policy_main"] = policy
     if replaces is not None:
         original = read(store / "requests" / hex_digest(replaces))["request"]
         if (digest(encoded(original)) != replaces or original["main"] != sha
-                or dict(request, hil=original["hil"]) != original):
+                # A retained package's original names an older policy_main;
+                # the replacement binds the corrected policy instead.
+                or dict(request, hil=original["hil"]) != {k: v for k, v in original.items() if k != "policy_main"}):
             raise ValueError("superseded request does not match the staged candidate")
         request["replaces"] = replaces
         request["policy_main"] = git("rev-parse", "HEAD")
@@ -477,16 +520,18 @@ def batch(store, sha, config, simulations=None):
             for core, recipe in registered.items():
                 name = board + "/" + core
                 cell = state["cells"].setdefault(name, {})
+                key = None
                 try:
-                    key = cell_key(source, recipe)
+                    build = build_key(source, recipe)
+                    key = acceptance_key(build, recipe)
                     if key == cell.get("key") and "pending" not in cell:
                         continue
-                    identity = qualify(store, sha, recipe, config.get("accept"), key, cell.get("object"))
+                    identity = qualify(store, sha, recipe, config.get("accept"), build, key, cell.get("object"))
                     state["cells"][name] = dict(key=key, object=identity, main=sha,
                                                 previous_main=cell.get("main"))
                     print(f"{name}: qualified {identity}", flush=True)
                 except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as error:
-                    cell["pending"] = dict(main=sha, error=str(error))
+                    cell["pending"] = dict(main=sha, inputs=key, error=str(error))
                     print(f"{name}: {error}", file=sys.stderr, flush=True)
                     failed = True
                 write(state_path, encoded(state))
@@ -526,6 +571,12 @@ def publish_releases(store, sha, config, state, registry):
     return failed
 
 
+def require_pending_request(cell, original):
+    """Only the cell's current pending request may be retried."""
+    if cell.get("pending", {}).get("inputs", original["inputs"]) != original["inputs"]:
+        raise ValueError("a newer request is pending for this cell; retry it instead")
+
+
 def retry_staged(store, binding, config):
     """Spool a replacement kit gate; replay its trusted verdict after restore."""
     original = read(store / "requests" / hex_digest(binding))["request"]
@@ -543,7 +594,8 @@ def retry_staged(store, binding, config):
     recipe = registry[board][core]
     # Preserve the old logical production slot. A new kit policy has its own
     # request, evidence and state key even when the archive is byte-identical.
-    args = (store, sha, recipe, None, original["inputs"], None)
+    require_pending_request(read(store / "state.json")["cells"][board + "/" + core], original)
+    args = (store, sha, recipe, None, original["build"], original["inputs"], None)
     replacement = qualify(*args, replaces=binding, spool_only=True)
     if not (store / "verdicts" / replacement).is_file():
         print("awaiting farm verdict for " + replacement, flush=True)
@@ -551,16 +603,20 @@ def retry_staged(store, binding, config):
     with (store / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         state = read(store / "state.json")
-        if state["main"] != sha:
-            raise ValueError("nightly checkpoint changed since the staged request")
-        obj = qualify(*args, replaces=binding)
         cell = state["cells"][board + "/" + core]
+        # The nightly that staged the request; a retained package's artifact
+        # main is older than it.
+        checkpoint = cell.get("pending", {}).get("main", sha)
+        if state["main"] != checkpoint:
+            raise ValueError("nightly checkpoint changed since the staged request")
+        require_pending_request(cell, original)
+        obj = qualify(*args, replaces=binding)
         if cell.get("object") != obj:
-            cell.update(object=obj, main=sha, previous_main=cell.get("main"),
+            cell.update(object=obj, main=checkpoint, previous_main=cell.get("main"),
                         key=digest(encoded([original["inputs"], hil_requirements(recipe)])))
         cell.pop("pending", None)
         write(store / "state.json", encoded(state))
-        return int(publish_releases(store, sha, config, state, registry))
+        return int(publish_releases(store, checkpoint, config, state, registry))
 
 
 
