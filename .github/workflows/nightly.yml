@@ -126,8 +126,12 @@ jobs:
     needs: [regression, pcxt-com]
     if: >-
       !cancelled() && vars.FES_LOCAL_RUNNERS == 'true' && github.repository == 'fes-system/fes' && github.ref == 'refs/heads/main' &&
-      needs.regression.outputs.simulated_sha == github.sha && needs.pcxt-com.result == 'success'
+      needs.regression.outputs.producers_sha == github.sha
     environment: pcxt-nightly-main
+    permissions:
+      contents: read
+      # Reads this run's fpga-simulation job results for the per-family receipt.
+      actions: read
     runs-on: [self-hosted, linux, x64, "${{ vars.FES_QUALIFICATION_RUNNER || 'fes-build' }}"]
     timeout-minutes: 1440
     concurrency:
@@ -145,7 +149,8 @@ jobs:
       - name: Qualify frozen main and publish release selections
         working-directory: qualification
         env:
-          SIMULATED_SHA: ${{ needs.regression.outputs.simulated_sha }}
+          PRODUCERS_SHA: ${{ needs.regression.outputs.producers_sha }}
+          GH_TOKEN: ${{ github.token }}
           PCXT_COM: ${{ needs.pcxt-com.result }}
           STORE: ${{ vars.FES_QUALIFICATION_STORE }}
           CONFIG: ${{ vars.FES_QUALIFICATION_CONFIG }}
@@ -155,12 +160,17 @@ jobs:
           : "${STORE:?configure FES_QUALIFICATION_STORE}" "${CONFIG:?configure FES_QUALIFICATION_CONFIG}"
           : "${FES_CACHE_ROOT:?configure the durable FES_QUALIFICATION_CACHE}"
           receipt=$(mktemp "$RUNNER_TEMP/fes-full-sims-XXXXXXXX.json")
+          families=$(mktemp "$RUNNER_TEMP/fes-sim-families-XXXXXXXX.json")
           (while sleep 60; do echo "Core qualification still running at $(date -u +%FT%TZ) for $GITHUB_SHA"; done) &
           heartbeat=$!
-          trap 'kill "$heartbeat" 2>/dev/null || true; wait "$heartbeat" 2>/dev/null || true; rm -f -- "$receipt"' EXIT
-          jq -n --arg main "$GITHUB_SHA" --arg sims "$SIMULATED_SHA" --arg com "$PCXT_COM" \
+          trap 'kill "$heartbeat" 2>/dev/null || true; wait "$heartbeat" 2>/dev/null || true; rm -f -- "$receipt" "$families"' EXIT
+          # Each cell needs only its own simulation families; one failing
+          # family holds back the cells that compile it, not every core.
+          python3 -m scripts.nightly_simulations --output "$families"
+          jq -n --arg main "$GITHUB_SHA" --arg producers "$PRODUCERS_SHA" --arg com "$PCXT_COM" \
+            --slurpfile families "$families" \
             --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" \
-            '{main:$main,full_simulations_and_producers_sha:$sims,pcxt_com:$com,run_url:$url}' > "$receipt"
+            '{main:$main,producers_sha:$producers,families:$families[0],pcxt_com:$com,run_url:$url}' > "$receipt"
           python3 scripts/nightly_qualification.py --store "$STORE" run --config "$CONFIG" --sha "$GITHUB_SHA" --simulations "$receipt"
   report:
     # Lander owns nightly triage: open or update one tracking issue on failure.

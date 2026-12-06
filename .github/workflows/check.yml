@@ -10,9 +10,9 @@ on:
   # former weekly schedule.
   workflow_call:
     outputs:
-      simulated_sha:
-        description: Frozen revision whose full core simulations and FPGA producer checks passed
-        value: ${{ jobs.integration.outputs.simulated_sha }}
+      producers_sha:
+        description: Frozen revision whose full-tier plan and FPGA producer checks passed; per-family simulation results come from the run's fpga-simulation jobs
+        value: ${{ jobs.integration.outputs.producers_sha }}
 permissions:
   contents: read
 concurrency:
@@ -472,7 +472,7 @@ jobs:
           if-no-files-found: warn
   integration:
     outputs:
-      simulated_sha: ${{ needs.plan.result == 'success' && needs.plan.outputs.sim_tier == 'full' && needs.fpga-simulation.result == 'success' && needs.fpga-producer.result == 'success' && github.sha || '' }}
+      producers_sha: ${{ needs.plan.result == 'success' && needs.plan.outputs.sim_tier == 'full' && needs.fpga-producer.result == 'success' && github.sha || '' }}
     if: always()
     needs: [plan, parent-tests, consistency, host, runtime, contracts, fpga-producer, simulation-tools, fpga-simulation, tamago]
     runs-on: ubuntu-24.04
