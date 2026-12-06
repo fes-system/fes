@@ -454,7 +454,8 @@ SIMULATION_FAMILIES = {
                                                        "fes.pentagon")},
 }
 BOARD_SIMULATION_FAMILIES = {
-    ("de10-nano", "fes.ramtest"): ("ramtest", "sdram"),
+    # The DE10 top instantiates fes_application_gp and fes_video_720p.
+    ("de10-nano", "fes.ramtest"): ("ramtest", "sdram", "application", "pong"),
     ("de25-nano", "fes.ramtest"): ("de25-ramtest", "sdram"),
 }
 
@@ -487,9 +488,16 @@ def record_simulations(store, sha, receipt):
             not re.fullmatch(r"https://github\.com/DeanoC/fes/actions/runs/[0-9]+/attempts/[0-9]+",
                              value.get("run_url", ""))):
         raise ValueError("missing nightly simulation evidence for the frozen main SHA")
-    if not path.exists():
+    # Candidates carry their own copy of the receipt, so a fresh receipt for
+    # the same SHA may replace a failing one; a fully passing one is kept.
+    if not path.exists() or (receipt and not passed(read(path))):
         write(path, encoded(value))
     return read(path)
+
+
+def passed(receipt):
+    return (all(status == "success" for status in receipt["families"].values()) and
+            receipt["pcxt_com"] == "success")
 
 
 def batch(store, sha, config, simulations=None):
