@@ -475,7 +475,7 @@ func (a *App) applyRoomDestinationConfirmLocked() bool {
 	case rooms.ConfirmLaunchKitCartridge:
 		if game, ok := dest.Game(); ok {
 			if a.kitHost {
-				a.startKitHostEntryLocked("", game.ID, displayGameTitle(game))
+				a.startKitHostEntryLocked("", game.ID, game.Title)
 			} else {
 				a.startLaunchGameLocked(game)
 			}

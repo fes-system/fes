@@ -12,9 +12,11 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import tomllib
 
 import bundle
 import core_dev
+import core_ownership
 from core_dev_accept import candidate_arguments
 import recipes
 
@@ -236,30 +238,46 @@ def release_admission_identity():
     return dict(worker_sha256=worker, policy_sha256=policy)
 
 
-def build_key(source, recipe):
-    """Identify everything that decides a cell's prepared package bytes.
-
-    Acceptance requirements are deliberately absent: a changed HIL check, kit
-    order, worker or smoke adapter re-runs acceptance on the already built
-    package instead of rebuilding it.
-    """
-    record = json.loads(bundle.canonical_package_record(
-        source, env=recipes.producer_environment(recipe=recipe), recipe=recipe, selection_only=True))
-    # The canonical reader already validated all identity projections. Recording
-    # identity includes the commit; design, toolchain and evidence do not.
-    identities = dict(record["identities"])
-    del identities["record"]
-    inputs = {"producer": identities, "product_options": recipe.producer_arguments,
-              "profiles": recipe.video_profiles, "route": recipe.pnr, "quartus": recipe.quartus}
-    if recipe.video_profiles:
-        # Independent companion producers are outside the shell's source closure.
-        inputs["companions"] = git("rev-parse", "HEAD:sources/misteross")
-    return digest(encoded(inputs))
+def build_identity(sha, recipe):
+    """A package build: the commit it is built from plus the recipe that builds it."""
+    return digest(encoded({"built": sha, "recipe": core_ownership.recipe_digest(recipe)}))
 
 
 def acceptance_key(build, recipe):
-    """Identify a cell's qualification: its package inputs plus how it is accepted."""
+    """Identify a cell's qualification: the package build plus how it is accepted."""
     return digest(encoded({"build": build, "hil": hil_requirements(recipe)}))
+
+
+def package_manifest(directory):
+    with tarfile.open(directory / "core.fcore", "r:") as archive:
+        member = archive.getmember("manifest.toml")
+        if not member.isfile() or not 0 < member.size <= 1 << 20:
+            raise ValueError("invalid package manifest member")
+        return tomllib.loads(archive.extractfile(member).read().decode("utf-8"))
+
+
+def rebuild_reasons(store, sha, recipe, base, requested, registry):
+    """Why this cell's package must be rebuilt at sha; empty keeps the package.
+
+    `base` is the build the cell holds (or is still qualifying): its commit,
+    recipe digest and candidate directory. Shared inputs are not consulted.
+    """
+    if base is None:
+        return ["no package built yet"]
+    reasons = []
+    if recipe.board + "/" + recipe.core_id in requested:
+        reasons.append("rebuild requested")
+    if base["recipe"] != core_ownership.recipe_digest(recipe):
+        reasons.append("recipe changed")
+    changed = core_ownership.owned_changes(recipe, base["built"], sha, root=ROOT)
+    if changed:
+        reasons.append("owned paths changed: " + ", ".join(changed[:5]) + (" ..." if len(changed) > 5 else ""))
+    candidate = store / "candidates" / digest(encoded([recipe.board, recipe.core_id, base["build"]]))
+    if not candidate.exists():
+        # Preparation failed (a route failure or tool outage): build again.
+        return [*reasons, "package not prepared"]
+    reasons.extend(core_ownership.incompatibilities(package_manifest(candidate), registry))
+    return reasons
 
 
 def materialize_menu(root, receipt):
@@ -539,7 +557,7 @@ def passed(receipt):
             receipt["pcxt_com"] == "success")
 
 
-def batch(store, sha, config, simulations=None):
+def batch(store, sha, config, simulations=None, requested=()):
     for key in ("accept", "admit"):
         if key not in config:
             continue
@@ -569,27 +587,38 @@ def batch(store, sha, config, simulations=None):
         source = ROOT / "sources/misteross"
         failed = False
         registry = {board: recipes.load_recipes(board=board) for board in recipes.BOARDS}
+        contracts = core_ownership.contract_registry()
         for board, registered in registry.items():
             for core, recipe in registered.items():
                 name = board + "/" + core
                 cell = state["cells"].setdefault(name, {})
                 key = None
                 try:
-                    blocker = simulation_blocker(receipt, recipe)
-                    if blocker:
-                        # Keep this cell's previous qualified object; other
-                        # cells qualify independently of this failure.
-                        raise ValueError(blocker)
-                    build = build_key(source, recipe)
-                    key = acceptance_key(build, recipe)
-                    if key == cell.get("key") and "pending" not in cell:
+                    pending = cell.get("pending") or {}
+                    base = pending.get("base") or (cell.get("build") and
+                                                   {key: cell[key] for key in ("build", "built", "recipe")})
+                    reasons = rebuild_reasons(store, sha, recipe, base, requested, contracts)
+                    if reasons:
+                        blocker = simulation_blocker(receipt, recipe)
+                        if blocker:
+                            # Keep this cell's previous qualified object; other
+                            # cells qualify independently of this failure.
+                            raise ValueError(blocker)
+                        print(f"{name}: rebuilding: {'; '.join(reasons)}", flush=True)
+                        base = dict(build=build_identity(sha, recipe), built=sha,
+                                    recipe=core_ownership.recipe_digest(recipe))
+                    key = acceptance_key(base["build"], recipe)
+                    if not reasons and key == cell.get("key") and not pending:
                         continue
-                    identity = qualify(store, sha, recipe, config.get("accept"), build, key, cell.get("object"))
+                    cell["pending"] = dict(pending, base=base)
+                    identity = qualify(store, sha, recipe, config.get("accept"), base["build"], key,
+                                       cell.get("object"))
                     state["cells"][name] = dict(key=key, object=identity, main=sha,
-                                                previous_main=cell.get("main"))
+                                                previous_main=cell.get("main"), **base)
                     print(f"{name}: qualified {identity}", flush=True)
                 except (ValueError, OSError, RuntimeError, subprocess.SubprocessError) as error:
-                    cell["pending"] = dict(main=sha, inputs=key, error=str(error))
+                    cell["pending"] = dict(cell.get("pending") or {}, main=sha, error=str(error),
+                                           **({"inputs": key} if key else {}))
                     print(f"{name}: {error}", file=sys.stderr, flush=True)
                     failed = True
                 write(state_path, encoded(state))
@@ -630,8 +659,10 @@ def publish_releases(store, sha, config, state, registry):
 
 
 def require_pending_request(cell, original):
-    """Only the cell's current pending request may be retried."""
-    if cell.get("pending", {}).get("inputs", original["inputs"]) != original["inputs"]:
+    """Only the cell's current pending build and request may be retried."""
+    pending = cell.get("pending") or {}
+    base = pending.get("base")
+    if (base and base["build"] != original["build"]) or pending.get("inputs", original["inputs"]) != original["inputs"]:
         raise ValueError("a newer request is pending for this cell; retry it instead")
 
 
@@ -671,7 +702,8 @@ def retry_staged(store, binding, config):
         obj = qualify(*args, replaces=binding)
         if cell.get("object") != obj:
             cell.update(object=obj, main=checkpoint, previous_main=cell.get("main"),
-                        key=digest(encoded([original["inputs"], hil_requirements(recipe)])))
+                        key=digest(encoded([original["inputs"], hil_requirements(recipe)])),
+                        **((cell.get("pending") or {}).get("base") or {}))
         cell.pop("pending", None)
         write(store / "state.json", encoded(state))
         return int(publish_releases(store, checkpoint, config, state, registry))
@@ -686,6 +718,8 @@ def main():
     run.add_argument("--sha", required=True)
     run.add_argument("--simulations", type=Path, help="trusted nightly CI receipt; retries use the stored receipt")
     run.add_argument("--config", type=Path, required=True)
+    run.add_argument("--rebuild", action="append", default=[], metavar="BOARD/CORE",
+                     help="rebuild this cell at --sha even though nothing it owns changed")
     retry = commands.add_parser("retry-staged")
     retry.add_argument("--request", required=True)
     retry.add_argument("--config", required=True, type=Path)
@@ -699,7 +733,7 @@ def main():
     args = parser.parse_args()
     store = args.store.resolve()
     if args.command == "run":
-        return batch(store, args.sha, read(args.config), args.simulations)
+        return batch(store, args.sha, read(args.config), args.simulations, set(args.rebuild))
     if args.command == "retry-staged":
         return retry_staged(store, args.request, read(args.config))
     if args.command == "record":
