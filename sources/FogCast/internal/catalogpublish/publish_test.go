@@ -282,6 +282,7 @@ published_at = "2026-12-01T00:00:00Z"
 system = "coleco"
 core_class = "computer"
 standing = "tier1"
+release_scope = "held-back"
 license = "BSD-3-Clause"
 icon = "icon.png"
 archive = "coleco.fcore"
@@ -395,6 +396,9 @@ size = 4096
 		t.Fatalf("unexpected counts: cores=%d rooms=%d themes=%d sw=%d os=%d",
 			len(res.Index.Cores), len(res.Index.Rooms), len(res.Index.Themes),
 			len(res.Index.KitSoftware), len(res.Index.OSImages))
+	}
+	if res.Index.Cores[0].ReleaseScope != corecatalog.ReleaseHeldBack || res.Index.Cores[1].ReleaseScope != "" {
+		t.Fatalf("release scopes = %q, %q", res.Index.Cores[0].ReleaseScope, res.Index.Cores[1].ReleaseScope)
 	}
 	if res.Index.KitSoftware[0].ID != swID || res.Index.KitSoftware[0].Version != "2.0.0" {
 		t.Fatalf("unexpected software entry: %+v", res.Index.KitSoftware[0])

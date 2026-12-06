@@ -1,0 +1,345 @@
+# Catalog v2 publish spec for the official FES catalog
+# (publisher org.fes.official, served at catalog.fes-project.org/v2/{channel}).
+# Input to `fes-catalog-publish publish --spec`; see README.md beside it.
+#
+# Per core this holds only what a .fcore descriptor does not: release scope,
+# standing, class, licence and media hints. core_id, version, platform,
+# programming profile, ABI and interfaces come from each archive. Archives
+# are not in Git: stage verified .fcore files at the `archive` paths
+# (relative to this file) before publishing.
+#
+# release_scope: v1 and v2 cores are listed by default; held-back cores
+# only under Show all cores. A core with no catalog entry is held back.
+
+publisher_id = "org.fes.official"
+channel = "stable"
+
+[[cores]]
+core_id = "fes.pong"
+label = "Pong"
+system = "pong"
+core_class = "console"
+standing = "supported"
+release_scope = "held-back"
+license = "GPL-3.0-or-later"
+archive = "fcore/de10_nano/fes.pong.fcore"
+
+  [cores.media_profile]
+  extensions = []
+  requires_media = false
+  supports_saves = false
+
+[[cores]]
+core_id = "fes.zx81"
+label = "Sinclair ZX81"
+system = "zx81"
+core_class = "computer"
+standing = "supported"
+release_scope = "v1"
+license = "GPL-3.0-or-later"
+archive = "fcore/de10_nano/fes.zx81.fcore"
+
+  [cores.media_profile]
+  extensions = [".p", ".o"]
+  requires_media = false
+  supports_saves = false
+
+[[cores]]
+core_id = "fes.zx80"
+label = "Sinclair ZX80"
+system = "zx81"
+core_class = "computer"
+standing = "experimental"
+release_scope = "v1"
+license = "GPL-3.0-or-later"
+archive = "fcore/de10_nano/fes.zx80.fcore"
+
+  [cores.media_profile]
+  extensions = [".p", ".o"]
+  requires_media = false
+  supports_saves = false
+
+[[cores]]
+core_id = "fes.ts1000"
+label = "Timex Sinclair 1000"
+system = "zx81"
+core_class = "computer"
+standing = "experimental"
+release_scope = "v1"
+license = "GPL-3.0-or-later"
+archive = "fcore/de10_nano/fes.ts1000.fcore"
+
+  [cores.media_profile]
+  extensions = [".p", ".o"]
+  requires_media = false
+  supports_saves = false
+
+[[cores]]
+core_id = "fes.ts1500"
+label = "Timex Sinclair 1500"
+system = "zx81"
+core_class = "computer"
+standing = "experimental"
+release_scope = "v1"
+license = "GPL-3.0-or-later"
+archive = "fcore/de10_nano/fes.ts1500.fcore"
+
+  [cores.media_profile]
+  extensions = [".p", ".o"]
+  requires_media = false
+  supports_saves = false
+
+[[cores]]
+core_id = "fes.coleco"
+label = "ColecoVision"
+system = "coleco"
+core_class = "console"
+standing = "supported"
+release_scope = "held-back"
+license = "GPL-3.0-or-later"
+archive = "fcore/de10_nano/fes.coleco.fcore"
+
+  [cores.media_profile]
+  extensions = []
+  requires_media = true
+  supports_saves = false
+
+[[cores]]
+core_id = "fes.apple2"
+label = "Apple II"
+system = "apple2"
+core_class = "computer"
+standing = "experimental"
+release_scope = "held-back"
+license = "GPL-3.0-or-later"
+archive = "fcore/de10_nano/fes.apple2.fcore"
+
+  [cores.media_profile]
+  extensions = []
+  requires_media = false
+  supports_saves = false
+
+[[cores]]
+core_id = "fes.c64"
+label = "Commodore 64 (PAL)"
+system = "c64"
+core_class = "computer"
+standing = "experimental"
+release_scope = "v1"
+license = "GPL-3.0-or-later"
+archive = "fcore/de10_nano/fes.c64.fcore"
+
+  [cores.media_profile]
+  extensions = [".d64"]
+  requires_media = false
+  supports_saves = false
+
+[[cores]]
+core_id = "fes.c64-ntsc"
+label = "Commodore 64 (NTSC)"
+system = "c64"
+core_class = "computer"
+standing = "experimental"
+release_scope = "held-back"
+license = "GPL-3.0-or-later"
+archive = "fcore/de10_nano/fes.c64-ntsc.fcore"
+
+  [cores.media_profile]
+  extensions = [".d64"]
+  requires_media = false
+  supports_saves = false
+
+[[cores]]
+core_id = "fes.c64-early-ntsc"
+label = "Commodore 64 (early NTSC)"
+system = "c64"
+core_class = "computer"
+standing = "experimental"
+release_scope = "held-back"
+license = "GPL-3.0-or-later"
+archive = "fcore/de10_nano/fes.c64-early-ntsc.fcore"
+
+  [cores.media_profile]
+  extensions = [".d64"]
+  requires_media = false
+  supports_saves = false
+
+[[cores]]
+core_id = "fes.c64-pal-n"
+label = "Drean Commodore 64 (PAL-N)"
+system = "c64"
+core_class = "computer"
+standing = "experimental"
+release_scope = "held-back"
+license = "GPL-3.0-or-later"
+archive = "fcore/de10_nano/fes.c64-pal-n.fcore"
+
+  [cores.media_profile]
+  extensions = [".d64"]
+  requires_media = false
+  supports_saves = false
+
+[[cores]]
+core_id = "fes.c64c"
+label = "Commodore 64C (PAL)"
+system = "c64"
+core_class = "computer"
+standing = "experimental"
+release_scope = "held-back"
+license = "GPL-3.0-or-later"
+archive = "fcore/de10_nano/fes.c64c.fcore"
+
+  [cores.media_profile]
+  extensions = [".d64"]
+  requires_media = false
+  supports_saves = false
+
+[[cores]]
+core_id = "fes.c64c-ntsc"
+label = "Commodore 64C (NTSC)"
+system = "c64"
+core_class = "computer"
+standing = "experimental"
+release_scope = "held-back"
+license = "GPL-3.0-or-later"
+archive = "fcore/de10_nano/fes.c64c-ntsc.fcore"
+
+  [cores.media_profile]
+  extensions = [".d64"]
+  requires_media = false
+  supports_saves = false
+
+[[cores]]
+core_id = "fes.spectrum"
+label = "ZX Spectrum 48K"
+system = "spectrum"
+core_class = "computer"
+standing = "experimental"
+release_scope = "v1"
+license = "GPL-3.0-or-later"
+archive = "fcore/de10_nano/fes.spectrum.fcore"
+
+  [cores.media_profile]
+  extensions = [".tzx", ".tap", ".pzx", ".csw", ".z80", ".sna", ".szx", ".dsk", ".trd", ".scl"]
+  requires_media = false
+  supports_saves = false
+
+[[cores]]
+core_id = "fes.spectrum128"
+label = "ZX Spectrum 128K/+2"
+system = "spectrum"
+core_class = "computer"
+standing = "experimental"
+release_scope = "v1"
+license = "GPL-3.0-or-later"
+archive = "fcore/de10_nano/fes.spectrum128.fcore"
+
+  [cores.media_profile]
+  extensions = [".tzx", ".tap", ".pzx", ".csw", ".z80", ".sna", ".szx", ".dsk", ".trd", ".scl"]
+  requires_media = false
+  supports_saves = false
+
+[[cores]]
+core_id = "fes.spectrum-plus3"
+label = "ZX Spectrum +2A/+3"
+system = "spectrum"
+core_class = "computer"
+standing = "experimental"
+release_scope = "v1"
+license = "GPL-3.0-or-later"
+archive = "fcore/de10_nano/fes.spectrum-plus3.fcore"
+
+  [cores.media_profile]
+  extensions = [".tzx", ".tap", ".pzx", ".csw", ".z80", ".sna", ".szx", ".dsk", ".trd", ".scl"]
+  requires_media = false
+  supports_saves = false
+
+[[cores]]
+core_id = "fes.pentagon"
+label = "Pentagon 128"
+system = "spectrum"
+core_class = "computer"
+standing = "experimental"
+release_scope = "v1"
+license = "GPL-3.0-or-later"
+archive = "fcore/de10_nano/fes.pentagon.fcore"
+
+  [cores.media_profile]
+  extensions = [".tzx", ".tap", ".pzx", ".csw", ".z80", ".sna", ".szx", ".dsk", ".trd", ".scl"]
+  requires_media = false
+  supports_saves = false
+
+[[cores]]
+core_id = "fes.ramtest"
+label = "RAM Tester"
+system = "ramtest"
+core_class = "utility"
+standing = "supported"
+release_scope = "held-back"
+license = "GPL-3.0-or-later"
+archive = "fcore/de10_nano/fes.ramtest.fcore"
+
+  [cores.media_profile]
+  extensions = []
+  requires_media = false
+  supports_saves = false
+
+[[cores]]
+core_id = "fes.riscv"
+label = "FES RISC-V"
+system = "riscv"
+core_class = "utility"
+standing = "experimental"
+release_scope = "held-back"
+license = "GPL-3.0-or-later"
+archive = "fcore/de10_nano/fes.riscv.fcore"
+
+  [cores.media_profile]
+  extensions = []
+  requires_media = false
+  supports_saves = false
+
+[[cores]]
+core_id = "fes.atari-st"
+label = "Atari 520ST"
+system = "atari-st"
+core_class = "computer"
+standing = "experimental"
+release_scope = "v1"
+license = "GPL-3.0-or-later"
+archive = "fcore/de10_nano/fes.atari-st.fcore"
+
+  [cores.media_profile]
+  extensions = [".st"]
+  requires_media = false
+  supports_saves = false
+
+[[cores]]
+core_id = "fes.pcxt-dos"
+label = "FES PC/XT FreeDOS"
+system = "pcxt"
+core_class = "computer"
+standing = "experimental"
+release_scope = "v2"
+license = "GPL-3.0-or-later"
+archive = "fcore/de10_nano/fes.pcxt-dos.fcore"
+
+  [cores.media_profile]
+  extensions = [".img", ".ima"]
+  requires_media = false
+  supports_saves = false
+
+[[cores]]
+core_id = "fes.pc386"
+label = "FES pc386"
+system = "pc386"
+core_class = "computer"
+standing = "experimental"
+release_scope = "v2"
+license = "GPL-3.0-or-later"
+archive = "fcore/de10_nano/fes.pc386.fcore"
+
+  [cores.media_profile]
+  extensions = []
+  requires_media = false
+  supports_saves = false

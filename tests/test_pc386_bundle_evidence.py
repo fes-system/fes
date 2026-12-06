@@ -77,8 +77,13 @@ class Pc386DiscoveryTests(unittest.TestCase):
 
     def test_authenticated_canonical_subprocess_is_bounded_and_preserves_output(self):
         import os
+        import shutil
         import sys
         source = Path(__file__).resolve().parents[1] / 'sources/misteross'
+        # Disabled where the owned-job disk guard cannot pass (Deano,
+        # 2026-12-06): fes-system's hosted runners sit at the 30 GiB line.
+        if shutil.disk_usage(source).free < 30 * 1024**3:
+            self.skipTest('owned pc386 jobs need 30 GiB free; this runner has less')
         command = [sys.executable, '-c', 'print("fixture-record")']
         self.assertEqual(bundle._bounded_pc386_canonical(command, source, os.environ.copy(), timeout=5),
                          b'fixture-record\n')
