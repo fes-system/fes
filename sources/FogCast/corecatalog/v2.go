@@ -48,6 +48,17 @@ const (
 	StandingDiagnostic   CoreStanding = "diagnostic"
 )
 
+// ReleaseScope is a core's place in the release plan. Launchers list v1 and
+// v2 cores by default and held-back cores only under Show all cores. An
+// entry without a scope is held back.
+type ReleaseScope string
+
+const (
+	ReleaseV1       ReleaseScope = "v1"
+	ReleaseV2       ReleaseScope = "v2"
+	ReleaseHeldBack ReleaseScope = "held-back"
+)
+
 type ArtifactKind string
 
 const (
@@ -139,6 +150,7 @@ type CoreV2 struct {
 	SystemGroup   string          `json:"system_group,omitempty"`
 	Origin        CoreOrigin      `json:"origin"`
 	Standing      CoreStanding    `json:"standing"`
+	ReleaseScope  ReleaseScope    `json:"release_scope,omitempty"`
 	Version       string          `json:"version"`
 	License       string          `json:"license"`
 	Homepage      string          `json:"homepage,omitempty"`
@@ -366,6 +378,11 @@ func validateCoreV2(c CoreV2) error {
 	case StandingTier1, StandingSupported, StandingExperimental, StandingDiagnostic:
 	default:
 		return errors.New("invalid standing")
+	}
+	switch c.ReleaseScope {
+	case "", ReleaseV1, ReleaseV2, ReleaseHeldBack:
+	default:
+		return errors.New("invalid release_scope")
 	}
 	if !semverRE.MatchString(c.Version) {
 		return errors.New("version must be full SemVer")

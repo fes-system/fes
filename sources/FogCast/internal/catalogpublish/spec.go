@@ -67,6 +67,7 @@ type CoreSpec struct {
 	SystemGroup   string            `toml:"system_group" json:"system_group,omitempty"`
 	Origin        string            `toml:"origin" json:"origin,omitempty"`
 	Standing      string            `toml:"standing" json:"standing"`
+	ReleaseScope  string            `toml:"release_scope" json:"release_scope,omitempty"`
 	Version       string            `toml:"version" json:"version,omitempty"`
 	License       string            `toml:"license" json:"license"`
 	Homepage      string            `toml:"homepage" json:"homepage,omitempty"`

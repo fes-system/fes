@@ -182,6 +182,7 @@ Key schema changes from catalog v1:
 - **Namespaced IDs:** Lift the `^fes\.` regex restriction in `corecatalog` to admit `fes.*`, `mister.*`, and `community.*` core IDs while retaining strict lowercase `[a-z0-9.-]` validation and size caps.
 - **Dual artifact union:** `artifact.kind` is either `"fcore"` (`url`, `sha256`, `size`, `package_id`, optional `video_parts[]`) or `"mister-rbf-recipe"` (`upstream_url`, `rbf_sha256`, `rbf_size`, `target_device`, optional `mirror_urls[]`).
 - **UI classification:** `core_class` (`computer` | `console` | `handheld` | `arcade` | `utility`) and `system_group` (e.g. `"arcade"` for future multi-RBF grouping) drive UI presentation without hard-coding core IDs in Lua or Go.
+- **Release scope:** optional `release_scope` (`v1` | `v2` | `held-back`) is a core's place in the release plan (decided 2026-12-05: catalog data looked up by core id, not the sealed descriptor). Launchers list `v1` and `v2` cores by default and the rest only under Show all cores; an entry without it is held back. Kits ship the reader before the official catalog sets it, because `DecodeIndexV2` rejects unknown fields.
 - **Rooms & themes entries:** Include `id`, `title`, `author`, `version`, `min_ui_api`, `description`, `preview_images[]`, `url`, `sha256`, and `size`.
 
 ### Runtime compatibility filtering

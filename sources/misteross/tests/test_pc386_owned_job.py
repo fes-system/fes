@@ -3,6 +3,7 @@ import contextlib
 import io
 import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 import sys
@@ -32,7 +33,18 @@ def wait_dead(pid):
     return not alive(pid)
 
 
+# The 30 GiB launch floor is tested explicitly below. Other tests must not
+# depend on the host's free space (GitHub runners sit near 30 GiB).
+PLENTY = 'import shutil; _real = shutil.disk_usage; shutil.disk_usage = lambda p: _real(p)._replace(free=500 * 1024 ** 3); '
+
+
 class OwnedJobTests(unittest.TestCase):
+    def setUp(self):
+        plenty = shutil.disk_usage('/')._replace(free=500 * 1024 ** 3)
+        patcher = mock.patch.object(pc386_owned_job.shutil, 'disk_usage', return_value=plenty)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_path_inventory_catches_any_selectable_executable_change(self):
         import pc386_execution
         with tempfile.TemporaryDirectory() as temp:
@@ -135,7 +147,7 @@ class OwnedJobTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             marker = Path(temp) / 'pid'
             inner = ('import os,sys,time; open(sys.argv[1],"w").write(str(os.getpid())); time.sleep(60)')
-            supervisor = ('import sys; sys.path.insert(0, "cores/fes-pc386/tools"); from pc386_owned_job import run; '
+            supervisor = (PLENTY + 'import sys; sys.path.insert(0, "cores/fes-pc386/tools"); from pc386_owned_job import run; '
                           'run([sys.executable,"-c",sys.argv[1],sys.argv[2]], '
                           'cwd=".",timeout=60,label="nested",heartbeat=.1)')
             parent = subprocess.Popen([sys.executable, '-c', supervisor, inner, str(marker)],
