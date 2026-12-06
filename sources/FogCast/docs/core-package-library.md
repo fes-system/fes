@@ -783,13 +783,19 @@ is not overwritten.
 A shelf is one computer's disks a person made on the kit, plus its game disks
 that have saved changes. A game disk that was only played is not on it.
 There is one shelf per computer, named by its core ID, so a disk is never
-offered to another computer: `fes.atari-st` and `fes.pcxt-dos` have one.
-Any other core answers `UNSUPPORTED_OPERATION`. Saved changes live on a kit,
+offered to another computer. A core has a shelf when one of its installed
+packages declares a writable floppy the host can make disks for: the ST
+floppy (`fes.media.atari-st-floppy` with `-write`, on a format-3 firmware
+package) or the PC/XT floppy (`fes.media.pcxt-floppy` with `-write`). The
+core ID itself is not checked, so a new core that declares one of these gets
+a shelf without a host change. Any other core answers
+`UNSUPPORTED_OPERATION`. Saved changes live on a kit,
 not in the host library, so a shelf is read for one kit: the session's
 target, or the selected one.
 
-`GET /api/v1/library/disk-shelves/{core_id}` returns `target`, `target_id`,
-`kept_known` and `disks`. Each disk has `game_id`, `title`, `package_id`,
+`GET /api/v1/library/disk-shelves/{core_id}` returns `drive`
+(`atari-st-floppy` or `pcxt-floppy`, the floppy those packages declare),
+`target`, `target_id`, `kept_known` and `disks`. Each disk has `game_id`, `title`, `package_id`,
 `media_id`, `size`, `made`, `kept`, `kept_revision` and `in_drive`.
 
 - `made` is true for a new disk or a copy.
@@ -808,7 +814,7 @@ only the disks made here are listed.
 
 | Request | Body | Does |
 | --- | --- | --- |
-| `POST /api/v1/library/disk-shelves/{core_id}` | `title`, `package_id`; for an ST disk optional `tracks`, `heads`, `sectors`; for a PC/XT disk `contents` | Makes a new disk under that name for an installed package of that core. Answers 201. |
+| `POST /api/v1/library/disk-shelves/{core_id}` | `title`, `package_id`; for an ST-floppy shelf optional `tracks`, `heads`, `sectors`; for a PC/XT-floppy shelf `contents` | Makes a new disk under that name for an installed package of that core. Answers 201. |
 | `POST .../disk-shelves/{core_id}/{game_id}/copy` | `title` | Makes a new disk from the disk as it stands: its saved changes when it has any, otherwise its image. Answers 201. |
 | `POST .../disk-shelves/{core_id}/{game_id}/revert` | `expected_revision` | Discards the saved changes, so the disk is again the image it was imported or made as. |
 | `POST .../disk-shelves/{core_id}/{game_id}/rename` | `expected_revision`, `title` | Renames a disk made here. |

@@ -52,12 +52,6 @@ var diskShelfSizes = []diskShelfSize{
 
 var pcxtShelfSize = diskShelfSize{Label: "360K"}
 
-// diskShelfFormat is the package media format each shelf's disks are.
-var diskShelfFormat = map[string]string{
-	hostclient.AtariStShelfCore: "atari-st-floppy",
-	hostclient.PcxtShelfCore:    "pcxt-floppy",
-}
-
 func (s diskShelfSize) bytes() int64 {
 	return int64(s.Tracks) * int64(s.Heads) * int64(s.Sectors) * 512
 }
@@ -106,7 +100,8 @@ func diskShelfError(err error) error {
 }
 
 func (a *App) openDiskShelfLocked(action rooms.Action) {
-	if _, shelf := diskShelfFormat[action.CoreID]; a.client == nil || protocol.ValidateDigest(action.PackageID) != nil || !shelf {
+	// The host says whether the core has a shelf, and which drive it is.
+	if a.client == nil || protocol.ValidateDigest(action.PackageID) != nil || strings.TrimSpace(action.CoreID) == "" {
 		a.status = "Refresh the computer's screen."
 		return
 	}
@@ -137,7 +132,7 @@ func (a *App) loadDiskShelfLocked(during, after string) {
 		if caps, err = a.client.PackageMediaCapabilities(ctx, pkg); err != nil {
 			return diskShelfError(err)
 		}
-		if core == hostclient.PcxtShelfCore {
+		if shelf.Drive == hostclient.ShelfDrivePcxt {
 			// A host that can't say has no FreeDOS disk to copy.
 			if disks, err := a.client.BundledDisks(ctx); err == nil {
 				for _, d := range disks {
@@ -150,10 +145,10 @@ func (a *App) loadDiskShelfLocked(during, after string) {
 		s.Online = true
 		s.Shelf.Shelf, s.Shelf.Loaded = shelf, true
 		for _, m := range caps.Media {
-			if m.Role != protocol.DiskRole || m.Format != diskShelfFormat[core] {
+			if m.Role != protocol.DiskRole || m.Format != shelf.Drive {
 				continue
 			}
-			if core == hostclient.PcxtShelfCore {
+			if shelf.Drive == hostclient.ShelfDrivePcxt {
 				s.Shelf.Sizes = []diskShelfSize{pcxtShelfSize}
 				if freeDOS {
 					s.Shelf.Contents = append(s.Shelf.Contents, diskShelfContents{"Starts FreeDOS", hostclient.ShelfContentsFreeDOS})
@@ -174,7 +169,7 @@ func (a *App) loadDiskShelfLocked(during, after string) {
 			s.Status = after
 		case !shelf.KeptKnown:
 			s.Status = "Can't check for saved changes right now, so only disks made here are listed."
-		case len(shelf.Disks) == 0 && core == hostclient.PcxtShelfCore:
+		case len(shelf.Disks) == 0 && shelf.Drive == hostclient.ShelfDrivePcxt:
 			s.Status = "A new disk can start FreeDOS, or be blank for your files. The files in your games folder are never changed."
 		case len(shelf.Disks) == 0:
 			s.Status = "A new disk is a blank disk to save your work on. The files in your games folder are never changed."
@@ -407,7 +402,7 @@ func (a *App) makeDiskShelfDiskLocked() {
 		size = st.Sizes[st.NewSize]
 	}
 	core, pkg := st.CoreID, st.PackageID
-	req := hostclient.NewShelfDiskRequest{Title: name, PackageID: pkg, Tracks: size.Tracks, Heads: size.Heads, Sectors: size.Sectors}
+	req := hostclient.NewShelfDiskRequest{Drive: st.Shelf.Drive, Title: name, PackageID: pkg, Tracks: size.Tracks, Heads: size.Heads, Sectors: size.Sectors}
 	if len(st.Contents) > 0 {
 		req.Contents = st.Contents[st.NewContents%len(st.Contents)].Value
 	}

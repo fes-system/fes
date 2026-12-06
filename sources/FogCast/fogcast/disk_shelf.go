@@ -16,38 +16,75 @@ import (
 	"github.com/DeanoC/FogCast/protocol"
 )
 
-const (
-	atariStCoreID = "fes.atari-st"
-	pcxtCoreID    = "fes.pcxt-dos"
-)
-
 // What a new shelf disk holds.
 const (
 	ShelfContentsBlank   = "blank"
 	ShelfContentsFreeDOS = "freedos"
 )
 
-// shelfFamily is one computer's shelf: one per family, so a disk is never
-// offered to another computer (core screens decision 3). unit is the drive
-// its disks go in, which keys what a kit saves for them.
+// Shelf drives: the package media format a shelf's disks are, named by the
+// writable floppy interface a core's package declares.
+const (
+	ShelfDriveAtariSt = "atari-st-floppy"
+	ShelfDrivePcxt    = "pcxt-floppy"
+)
+
+// shelfFamily is one computer's shelf: one per core ID, so a disk is never
+// offered to another computer (core screens decision 3). drive is the
+// floppy its installed packages declare; unit is the drive its disks go in,
+// which keys what a kit saves for them.
 type shelfFamily struct {
 	coreID string
+	drive  string
 	unit   uint8
 	// image makes a new disk for an installed package of this core.
 	image func(s *Service, ctx context.Context, descriptor corepackage.Descriptor, req ShelfNewDisk) ([]byte, error)
 }
 
-var shelfFamilies = map[string]shelfFamily{
-	atariStCoreID: {coreID: atariStCoreID, unit: protocol.AtariStFloppyUnit, image: newAtariStShelfImage},
-	pcxtCoreID:    {coreID: pcxtCoreID, unit: protocol.PcxtFloppyUnit, image: newPcxtShelfImage},
+type shelfDriveSpec struct {
+	unit  uint8
+	image func(s *Service, ctx context.Context, descriptor corepackage.Descriptor, req ShelfNewDisk) ([]byte, error)
 }
 
-func shelfFamilyFor(coreID string) (shelfFamily, error) {
-	family, ok := shelfFamilies[coreID]
-	if !ok {
+var shelfDrives = map[string]shelfDriveSpec{
+	ShelfDriveAtariSt: {unit: protocol.AtariStFloppyUnit, image: newAtariStShelfImage},
+	ShelfDrivePcxt:    {unit: protocol.PcxtFloppyUnit, image: newPcxtShelfImage},
+}
+
+// shelfDriveOf is the writable floppy a package declares, if any.
+func shelfDriveOf(d corepackage.Descriptor) (string, bool) {
+	switch {
+	case corepackage.ValidateWritableAtariStLibraryDiskPackage(d) == nil:
+		return ShelfDriveAtariSt, true
+	case pcxtWritableFloppyPackage(d):
+		return ShelfDrivePcxt, true
+	}
+	return "", false
+}
+
+// shelfFamilyFor finds coreID's shelf from its installed packages: a core
+// has a shelf when one of them declares a writable floppy the host can make
+// disks for. Packages are read in package-ID order, so a core whose
+// packages declare different floppies always gets the same one.
+func (s *Service) shelfFamilyFor(ctx context.Context, coreID string) (shelfFamily, error) {
+	if s.corePackages == nil {
 		return shelfFamily{}, errShelfFamily
 	}
-	return family, nil
+	values, err := s.corePackages.List(ctx)
+	if err != nil {
+		return shelfFamily{}, canonicalError(protocol.CodeInternal, safeContextError(err))
+	}
+	sort.Slice(values, func(i, j int) bool { return values[i].PackageID < values[j].PackageID })
+	for _, value := range values {
+		if value.Descriptor.Core.ID != coreID {
+			continue
+		}
+		if drive, ok := shelfDriveOf(value.Descriptor); ok {
+			spec := shelfDrives[drive]
+			return shelfFamily{coreID: coreID, drive: drive, unit: spec.unit, image: spec.image}, nil
+		}
+	}
+	return shelfFamily{}, errShelfFamily
 }
 
 // What the kit holds for a shelf disk beside its imported image.
@@ -79,6 +116,9 @@ type ShelfDisk struct {
 // kit, so KeptKnown is false when that kit could not be asked; the shelf
 // then lists only the disks made here, each with Kept "unknown".
 type DiskShelf struct {
+	// Drive is the floppy the core's packages declare: ShelfDriveAtariSt
+	// or ShelfDrivePcxt. It says what disks the shelf makes and takes.
+	Drive     string      `json:"drive"`
 	Target    string      `json:"target"`
 	TargetID  string      `json:"target_id"`
 	KeptKnown bool        `json:"kept_known"`
@@ -183,11 +223,11 @@ func shelfKept(record protocol.MediaRecord) (string, string) {
 // is written to it under that image, so the shelf treats the title as a game
 // disk with that image: listed once it has changes, copied and taken back to
 // the original like one, never renamed or deleted (Deano, 21 November 2026).
-func (s *Service) shelfEntry(entry catalog.CoreEntry) catalog.CoreEntry {
-	if entry.CoreID != pcxtCoreID || entry.MediaID != "" {
+func (s *Service) shelfEntry(drive string, entry catalog.CoreEntry) catalog.CoreEntry {
+	if drive != ShelfDrivePcxt || entry.MediaID != "" {
 		return entry
 	}
-	if boot, ok := s.bundledDisk(pcxtCoreID); ok && boot.Size == protocol.PcxtFloppyBytes {
+	if boot, ok := s.bundledDisk(entry.CoreID); ok && boot.Size == protocol.PcxtFloppyBytes {
 		entry.MediaRole, entry.MediaID = protocol.DiskRole, boot.MediaID
 	}
 	return entry
@@ -235,7 +275,7 @@ func statusHoldsDisk(status protocol.Status, gameID string) bool {
 // like every other target read; when a launch or stop holds admission
 // beyond the request timeout, the shelf answers with saved changes unknown.
 func (s *Service) DiskShelf(parent context.Context, coreID string) (DiskShelf, error) {
-	family, err := shelfFamilyFor(coreID)
+	family, err := s.shelfFamilyFor(parent, coreID)
 	if err != nil {
 		return DiskShelf{}, err
 	}
@@ -261,11 +301,11 @@ func (s *Service) DiskShelf(parent context.Context, coreID string) (DiskShelf, e
 	}
 	var entries []catalog.CoreEntry
 	for _, entry := range all {
-		if entry = s.shelfEntry(entry); family.holds(entry) {
+		if entry = s.shelfEntry(family.drive, entry); family.holds(entry) {
 			entries = append(entries, entry)
 		}
 	}
-	shelf := DiskShelf{Disks: []ShelfDisk{}}
+	shelf := DiskShelf{Drive: family.drive, Disks: []ShelfDisk{}}
 	records := map[string]protocol.MediaRecord{}
 	var running protocol.Status
 	if kit, err := s.shelfKit(ctx); admitErr == nil && err == nil {
@@ -418,7 +458,7 @@ func (s *Service) dropNewShelfDiskLocked(ctx context.Context, gameID string) err
 // name. Each disk gets its own serial number, so it is its own library
 // medium and never meets another disk's saved changes.
 func (s *Service) NewShelfDisk(parent context.Context, coreID string, req ShelfNewDisk) (ShelfDisk, error) {
-	family, err := shelfFamilyFor(coreID)
+	family, err := s.shelfFamilyFor(parent, coreID)
 	if err != nil {
 		return ShelfDisk{}, err
 	}
@@ -499,7 +539,7 @@ func newPcxtShelfImage(s *Service, ctx context.Context, descriptor corepackage.D
 	if req.Contents != ShelfContentsFreeDOS {
 		return pcdisk.Blank(label, serial)
 	}
-	boot, err := s.bundledDiskImage(ctx, pcxtCoreID)
+	boot, err := s.bundledDiskImage(ctx, descriptor.Core.ID)
 	if err != nil {
 		return nil, err
 	}

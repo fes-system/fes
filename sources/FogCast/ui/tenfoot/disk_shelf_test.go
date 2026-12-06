@@ -99,7 +99,7 @@ func (h *shelfHost) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if disks == nil {
 			disks = []hostclient.ShelfDisk{}
 		}
-		json.NewEncoder(w).Encode(hostclient.DiskShelf{Target: "kit", KeptKnown: h.keptKnown, Disks: disks})
+		json.NewEncoder(w).Encode(hostclient.DiskShelf{Drive: format, Target: "kit", KeptKnown: h.keptKnown, Disks: disks})
 		return
 	}
 	if !strings.HasPrefix(r.URL.Path, base) || r.Method != http.MethodPost {
