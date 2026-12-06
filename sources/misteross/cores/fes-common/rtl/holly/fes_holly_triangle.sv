@@ -20,7 +20,8 @@ module fes_holly_triangle (
     typedef logic signed [80:0] plane_t;
     typedef enum logic [3:0] {
         IDLE, EDGE_DELTA, EDGE_PRODUCTS, EDGE_COEFFICIENTS, ORIENT,
-        DEPTH_PRODUCTS, DEPTH_SUM, DIVIDE_LOAD, DIVIDE, DIVIDE_SAVE, ROW_BOUNDS, ROW_OFFSET, ROW_START, WALK
+        DEPTH_PRODUCTS, DEPTH_SUM, DIVIDE_LOAD, DIVIDE_PREFIX, DIVIDE, DIVIDE_SAVE,
+        ROW_BOUNDS, ROW_OFFSET, ROW_START, WALK
     } state_t;
     state_t state;
 
@@ -57,6 +58,7 @@ module fes_holly_triangle (
     logic large_area;
     wire wider_weights = wide && (|area[46:41]);
     wire [34:0] divided_area = wider_weights ? area[46:12] : area[40:6];
+    wire prefix_fits = !(|quotient[81:69]) && quotient[68:34] < divided_area;
     always_ff @(posedge clk)
         if (state == DEPTH_PRODUCTS && coefficient == 0)
             large_area <= |area[46:35];
@@ -250,6 +252,15 @@ module fes_holly_triangle (
             remainder <= 0;
             divide_step <= 40;
         end
+        // If the high 48 dividend bits are less than the divisor, the first
+        // 24 radix-four digits are zero. Seed their exact remainder and run
+        // the same recurrence for the remaining bits. The full path covers
+        // coefficients with a larger magnitude, including far-off origins.
+        if (state == DIVIDE_PREFIX && prefix_fits) begin
+            quotient <= {quotient[33:0],48'd0};
+            remainder <= quotient[68:34];
+            divide_step <= 16;
+        end
         if (state == DIVIDE) begin
             quotient <= {quotient[79:0], quotient_digit};
             remainder <= next_remainder;
@@ -307,7 +318,8 @@ module fes_holly_triangle (
                 end
                 DEPTH_PRODUCTS: state <= skip_depth ? WALK : DEPTH_SUM;
                 DEPTH_SUM: state <= DIVIDE_LOAD;
-                DIVIDE_LOAD: state <= depth_numerator == 0 ? DIVIDE_SAVE : DIVIDE;
+                DIVIDE_LOAD: state <= depth_numerator == 0 ? DIVIDE_SAVE : DIVIDE_PREFIX;
+                DIVIDE_PREFIX: state <= DIVIDE;
                 DIVIDE: if (divide_step == 0)
                     state <= DIVIDE_SAVE;
                 DIVIDE_SAVE: begin

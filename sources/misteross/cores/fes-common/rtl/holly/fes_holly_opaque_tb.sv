@@ -34,6 +34,11 @@ module fes_holly_opaque_tb;
     logic unused_dividing;
     logic [27:0] unused_tag_data;
     fes_holly_opaque dut (.draw_bank(1'b0), .drain_bank(1'b0), .drain_read(1'b0), .drain_address(10'd0), .visibility(1'b0), .resolve(1'b0), .sorted_translucent(1'b0), .punch_through(1'b0), .wide_coordinates(1'b0), .alpha_ref(8'hff), .primitive_tag(27'd0), .tag_read(1'b0), .tag_address(10'd0), .tag_data(unused_tag_data), .span_first(10'd0), .span_last_x(5'd31), .perspective_dividing(unused_dividing), .*);
+    int short_divides, full_divides;
+    always_ff @(posedge clk) if (!reset && dut.triangle.state == dut.triangle.DIVIDE_PREFIX) begin
+        if (dut.triangle.prefix_fits) short_divides <= short_divides + 1;
+        else full_divides <= full_divides + 1;
+    end
 
     typedef struct packed {
         logic signed [15:0] x, y;
@@ -169,6 +174,7 @@ module fes_holly_opaque_tb;
         submit('{-32768, -16000, 1134}, '{32767, 79, 400},
                '{-32768, 32767, 23}, 16'habcd);
         verify_tile();
+        assert (short_divides > 0 && full_divides > 0);
         $display("Opaque triangle raster and tile readback passed");
         $finish;
     end
