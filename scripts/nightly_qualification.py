@@ -208,6 +208,27 @@ def hil_requirements(recipe):
     return requirements
 
 
+def is_ancestor(older, newer):
+    return subprocess.run(["git", "-C", ROOT, "merge-base", "--is-ancestor", older, newer]).returncode == 0
+
+
+def policy_revision(built, sha, hil):
+    """Where the kit finds today's acceptance executables for a retained package.
+
+    None when the package's own main already has them. Otherwise the newest
+    commit that touched them, so retries on later nights keep one request.
+    """
+    paths = [*hil.get("smoke_adapters", {})]
+    if "worker_sha256" in hil:
+        paths.append(HIL_WORKER_PATH)
+    if hil["check"]:
+        paths.append(hil["check"])
+    newest = git("rev-list", "-1", sha, "--", *paths) if paths and built != sha else ""
+    if not newest or is_ancestor(newest, built):
+        return None
+    return newest if is_ancestor(built, newest) else sha
+
+
 def release_admission_identity():
     """Identify the worker and local code/config that decide release compatibility."""
     worker = source_identities((ADMISSION_WORKER_PATH,))[ADMISSION_WORKER_PATH]
@@ -313,6 +334,9 @@ def qualify(store, sha, recipe, accept, build, key, previous, *, replaces=None, 
                    package_id=result["package_id"], prepared_sha256=provenance["prepared_sha256"],
                    archive_sha256=provenance["archive_sha256"], build=build, inputs=key,
                    simulations_sha256=digest((candidate / "simulations.json").read_bytes()))
+    policy = policy_revision(request["main"], sha, hil)
+    if policy:
+        request["policy_main"] = policy
     if replaces is not None:
         original = read(store / "requests" / hex_digest(replaces))["request"]
         if (digest(encoded(original)) != replaces or original["main"] != sha

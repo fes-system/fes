@@ -15,7 +15,10 @@ requirements (kits, registered check, worker and smoke adapters). A changed
 build key runs the existing authenticated core-dev resolver. A change to the
 acceptance requirements alone reuses the package already prepared for that
 build key and only asks the farm for a new verdict, so no Quartus or nextpnr
-run happens. A prepared candidate survives a failed or delayed kit run. An
+run happens. When the retained package's own main predates the current
+worker, adapters or checker, its request names the newest commit that changed
+them as `policy_main`, and the kit runs those executables against the old
+bytes. A prepared candidate survives a failed or delayed kit run. An
 unchanged retry uses its original SHA and package identity. Different inputs
 prepare a new candidate. Candidates enter the qualified store only after
 applicable hardware acceptance. Initial startup visits every registered cell.
