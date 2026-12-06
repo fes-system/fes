@@ -24,6 +24,7 @@ import (
 	"github.com/DeanoC/FogCast/corecatalog"
 	"github.com/DeanoC/FogCast/corepackage"
 	"github.com/DeanoC/FogCast/internal/catalogmanager/kitinstaller"
+	"github.com/DeanoC/FogCast/internal/coreinfo"
 	"github.com/DeanoC/FogCast/internal/kitpackages"
 	"github.com/DeanoC/FogCast/ui/gfx"
 	"github.com/DeanoC/FogCast/ui/rooms"
@@ -274,6 +275,7 @@ func TestManagerEndToEndCoresRoomsThemesAndCancel(t *testing.T) {
 	}
 	roomsDir := filepath.Join(tmpBase, "rooms")
 	themesDir := filepath.Join(tmpBase, "themes")
+	coreInfo := coreinfo.New(filepath.Join(tmpBase, "core-info"))
 
 	mgr, err := New(Config{
 		Remote: &corecatalog.RemoteClient{
@@ -281,6 +283,7 @@ func TestManagerEndToEndCoresRoomsThemesAndCancel(t *testing.T) {
 			CacheDir:   filepath.Join(tmpBase, "cache"),
 		},
 		Cores:     kitinstaller.KitStoreInstaller{Store: kitStore},
+		CoreInfo:  coreInfo,
 		RoomsDir:  roomsDir,
 		ThemesDir: themesDir,
 		Sources: []corecatalog.Source{{
@@ -314,6 +317,10 @@ func TestManagerEndToEndCoresRoomsThemesAndCancel(t *testing.T) {
 	}
 	if snap := waitForJob(t, mgr, jCore.ID); snap.Phase != PhaseReady || snap.PackageID != fcoreIns.PackageID {
 		t.Fatalf("fcore job = %+v", snap)
+	}
+	recorded, ok, err := coreInfo.Get(loadedIdx.Cores[0].CoreID)
+	if err != nil || !ok || recorded.SourceID != "official" || recorded.PackageID != fcoreIns.PackageID || recorded.Core.Label != loadedIdx.Cores[0].Label {
+		t.Fatalf("recorded catalog entry = %+v, %v, %v", recorded, ok, err)
 	}
 
 	// 2. Local RBF match -> wrap -> install.

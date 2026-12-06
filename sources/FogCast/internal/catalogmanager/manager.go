@@ -23,6 +23,7 @@ import (
 
 	"github.com/DeanoC/FogCast/corecatalog"
 	"github.com/DeanoC/FogCast/corepackage"
+	"github.com/DeanoC/FogCast/internal/coreinfo"
 	"github.com/DeanoC/FogCast/ui/rooms"
 	"github.com/DeanoC/FogCast/ui/theme"
 )
@@ -76,8 +77,10 @@ type CoreInstaller interface {
 }
 
 type Config struct {
-	Remote      *corecatalog.RemoteClient
-	Cores       CoreInstaller
+	Remote *corecatalog.RemoteClient
+	Cores  CoreInstaller
+	// CoreInfo, when set, records each installed core's catalog entry.
+	CoreInfo    *coreinfo.Store
 	RoomsDir    string
 	ThemesDir   string
 	WorkDir     string
@@ -98,6 +101,7 @@ type stagingLock struct {
 type Manager struct {
 	remote      *corecatalog.RemoteClient
 	cores       CoreInstaller
+	coreInfo    *coreinfo.Store
 	roomsDir    string
 	themesDir   string
 	workDir     string
@@ -150,6 +154,7 @@ func New(cfg Config) (*Manager, error) {
 	return &Manager{
 		remote:      remote,
 		cores:       cfg.Cores,
+		coreInfo:    cfg.CoreInfo,
 		roomsDir:    strings.TrimSpace(cfg.RoomsDir),
 		themesDir:   strings.TrimSpace(cfg.ThemesDir),
 		workDir:     workDir,
@@ -437,6 +442,11 @@ func (m *Manager) EnqueueCore(sourceID string, entry corecatalog.CoreV2) (JobSna
 		m.updateJobProgress(id, PhaseInstalling, ins.Descriptor.Payload.Size, ins.Descriptor.Payload.Size)
 		if err := m.cores.InstallAndSelect(ctx, entry.CoreID, archive, ins, videoParts); err != nil {
 			return err
+		}
+		if m.coreInfo != nil {
+			if err := m.coreInfo.Put(coreinfo.Entry{SourceID: sourceID, PackageID: ins.PackageID, Core: entry}); err != nil {
+				return fmt.Errorf("catalog manager: core installed but its catalog entry was not recorded: %w", err)
+			}
 		}
 		m.setJobPackageID(id, ins.PackageID)
 		_ = os.RemoveAll(tmpDir)
