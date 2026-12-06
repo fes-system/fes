@@ -61,11 +61,13 @@ module fes_holly_texture (
     logic [22:1] word_address;
     logic [15:0] texel;
     logic cache_texel_valid;
+    logic [15:0] cache_texel;
+    logic [3:1][15:0] cache_adjacent;
     typedef enum logic [2:0] {VQ_ADDRESS, VQ_INDEX, VQ_INDEX_WAIT, VQ_TEXEL, VQ_TEXEL_WAIT} vq_state_t;
     vq_state_t vq_state;
     logic [22:0] vq_index_base, vq_index_byte;
     logic [21:0] direct_word_base;
-    logic [7:0] vq_code;
+    logic [21:2] vq_book_address;
     logic [1:0] vq_lane;
     logic vq_quad;
     logic [3:1][1:0] vq_quad_lanes;
@@ -570,7 +572,6 @@ module fes_holly_texture (
     logic [15:0] vq_memo_data;
     wire vq_memo_hit = vq_memo_valid && !invalidate_all && !write_valid &&
                        vq_memo_address == vq_index_byte[22:1];
-    wire vq_request = sample_state == FETCH && ((vq_state == VQ_INDEX && !vq_memo_hit) || vq_state == VQ_TEXEL);
     // Neighboring blocks often use the same index halfword. Keep both bytes
     // in one register and drop them on any VRAM write or cache invalidation.
     always_ff @(posedge clk) begin
@@ -582,12 +583,54 @@ module fes_holly_texture (
         end
     end
     wire [21:0] vq_address = vq_state == VQ_INDEX ? vq_index_byte[22:1] :
-                            {material[19:0],2'b0} + {12'b0,vq_code,vq_lane};
-    wire [3:1][3:0] vq_quad_offsets;
-    for (genvar lane = 1; lane <= 3; ++lane) begin : vq_neighbor
-        assign vq_quad_offsets[lane] = {vq_address[3:2], vq_quad_lanes[lane]};
+                            {vq_book_address, vq_lane};
+
+    // A footprint crossing a 2x2 boundary can alternate between two
+    // codebook entries. Cache the complete aligned blocks locally so a
+    // later tap or fragment need not issue another texture-cache lookup.
+    logic [1:0] vq_block_valid;
+    logic [1:0][21:2] vq_block_tag;
+    logic [1:0][3:0][15:0] vq_block_data;
+    logic vq_block_recent;
+    wire [1:0] vq_block_hit;
+    for (genvar way = 0; way < 2; ++way) begin : vq_block_ways
+        assign vq_block_hit[way] = vq_block_valid[way] && vq_book_address == vq_block_tag[way];
     end
-    assign texel_valid = cache_texel_valid && (!vq || vq_state == VQ_TEXEL_WAIT);
+    wire vq_block_reuse = vq && sample_state == FETCH && vq_state == VQ_TEXEL &&
+                            (|vq_block_hit) && !write_valid && !invalidate_all;
+    wire vq_block_fill = vq && sample_state == FETCH && vq_state == VQ_TEXEL_WAIT && cache_texel_valid;
+    wire vq_block_way = vq_block_hit[1];
+    wire vq_block_replace = vq_block_valid[0] && (!vq_block_valid[1] || !vq_block_recent);
+    wire vq_request = sample_state == FETCH && ((vq_state == VQ_INDEX && !vq_memo_hit) ||
+                                                (vq_state == VQ_TEXEL && !vq_block_reuse));
+
+    // The cache returns the requested lane first and the other three
+    // relative to it. Save the block in codebook order so taps can use it
+    // after wrap or mirror changes their order.
+    wire [3:0][15:0] vq_rotated = {cache_adjacent, cache_texel};
+    wire [3:0][15:0] vq_block_return;
+    wire [3:1][3:0] vq_quad_offsets;
+    for (genvar lane = 0; lane < 4; ++lane) begin : vq_unrotate
+        assign vq_block_return[lane] = vq_rotated[2'(lane) ^ vq_lane];
+    end
+    for (genvar lane = 1; lane <= 3; ++lane) begin : vq_neighbor
+        assign vq_quad_offsets[lane] = {vq_book_address[3:2], vq_lane ^ 2'(lane)};
+        assign adjacent_texels[lane] = !vq ? cache_adjacent[lane] :
+            vq_block_reuse ? vq_block_data[vq_block_way][vq_quad_lanes[lane]] :
+            vq_rotated[vq_quad_lanes[lane] ^ vq_lane];
+    end
+    assign texel = vq_block_reuse ? vq_block_data[vq_block_way][vq_lane] : cache_texel;
+    assign texel_valid = vq ? vq_block_reuse || vq_block_fill : cache_texel_valid;
+    always_ff @(posedge clk) begin
+        if (reset || invalidate_all || write_valid) vq_block_valid <= 0;
+        else if (vq_block_fill) begin
+            vq_block_valid[vq_block_replace] <= 1;
+            vq_block_tag[vq_block_replace] <= vq_book_address;
+            vq_block_data[vq_block_replace] <= vq_block_return;
+            vq_block_recent <= vq_block_replace;
+        end else if (vq_block_reuse)
+            vq_block_recent <= vq_block_way;
+    end
     always_ff @(posedge clk) begin
         if (reset || !vq || sample_state != FETCH) begin
             vq_state <= VQ_ADDRESS;
@@ -608,14 +651,15 @@ module fes_holly_texture (
                 vq_state <= VQ_INDEX;
             end
             VQ_INDEX: if (vq_memo_hit) begin
-                vq_code <= vq_index_byte[0] ? vq_memo_data[15:8] : vq_memo_data[7:0];
+                vq_book_address <= material[19:0] + 20'(vq_index_byte[0] ? vq_memo_data[15:8] : vq_memo_data[7:0]);
                 vq_state <= VQ_TEXEL;
             end else if (cache_ready) vq_state <= VQ_INDEX_WAIT;
             VQ_INDEX_WAIT: if (cache_texel_valid) begin
-                vq_code <= vq_index_byte[0] ? texel[15:8] : texel[7:0];
+                vq_book_address <= material[19:0] + 20'(vq_index_byte[0] ? cache_texel[15:8] : cache_texel[7:0]);
                 vq_state <= VQ_TEXEL;
             end
-            VQ_TEXEL: if (cache_ready) vq_state <= VQ_TEXEL_WAIT;
+            VQ_TEXEL: if (vq_block_reuse) vq_state <= VQ_ADDRESS;
+                      else if (cache_ready) vq_state <= VQ_TEXEL_WAIT;
             VQ_TEXEL_WAIT: if (cache_texel_valid) vq_state <= VQ_ADDRESS;
             default: vq_state <= VQ_ADDRESS;
         endcase
@@ -626,9 +670,9 @@ module fes_holly_texture (
         .request_valid(vq ? vq_request : point_mode ? point_request : address_valid[2] && sample_state == FETCH),
         .request_ready(cache_ready), .request_address(vq ? vq_address :
                                                     point_mode ? point_requests[point_request_read] : word_address),
-        .request_quad(vq ? vq_quad && vq_state == VQ_TEXEL : !point_mode && quad_mode),
+        .request_quad(vq ? vq_state == VQ_TEXEL : !point_mode && quad_mode),
         .request_adjacent(vq ? vq_quad_offsets : quad_offsets),
-        .response_valid(cache_texel_valid), .response_data(texel), .response_adjacent(adjacent_texels),
+        .response_valid(cache_texel_valid), .response_data(cache_texel), .response_adjacent(cache_adjacent),
         .read_valid, .read_ready, .read_address, .read_data
     );
 

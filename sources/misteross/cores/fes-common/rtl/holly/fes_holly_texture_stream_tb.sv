@@ -1,6 +1,7 @@
 module fes_holly_texture_stream_tb;
     localparam int SAMPLES = 48;
     localparam int VQ_TEST_INDEX = 4 * 'h203 + 1024;
+    localparam int VQ_TEST_BOOK = 4 * ('h203 + 'h80);
     logic clk;
     logic reset = 1;
     logic fragment_valid, fragment_ready, color_valid, color_ready, dividing;
@@ -15,11 +16,12 @@ module fes_holly_texture_stream_tb;
     logic [62:0] material;
     logic [1:0] texture_format;
     logic linear_texture, packed_gouraud, half_offset, stall, vq, mipmapped;
-    logic test_index_write = 0, test_index_override = 0;
+    logic test_vram_write = 0, test_index_override = 0, test_book_override = 0;
+    logic [22:0] test_write_word;
     logic [15:0] test_index_data;
     logic [2:0][31:0] face;
     logic [2:0][23:0] offset;
-    int sent, received, clock_count, test_batch, vq_quads;
+    int sent, received, clock_count, test_batch, vq_quads, block_reuses;
     logic active;
     logic [31:0] expected [SAMPLES];
 
@@ -34,7 +36,7 @@ module fes_holly_texture_stream_tb;
 
     fes_holly_texture dut (
         .perspective_dividing(dividing), .clk, .reset,
-        .invalidate_all(1'b0), .write_valid(test_index_write), .write_word(23'(VQ_TEST_INDEX / 2)), .write_span(3'b0),
+        .invalidate_all(1'b0), .write_valid(test_vram_write), .write_word(test_write_word), .write_span(3'b0),
         .fragment_valid, .fragment_ready, .weights, .depth, .u, .v, .material,
         .texture_format, .linear_texture, .packed_gouraud, .half_offset, .vq, .mipmapped,
         .vertex_colors(face), .vertex_offsets(offset),
@@ -43,6 +45,7 @@ module fes_holly_texture_stream_tb;
 
     function automatic logic [15:0] memory_texel(input int address);
         if (test_index_override && address == VQ_TEST_INDEX) return test_index_data;
+        if (test_book_override && address == VQ_TEST_BOOK) return 16'h7654;
         return 16'(((address << 1)*17573) ^ (address >> 4));
     endfunction
     for (genvar i = 0; i < 16; ++i) begin : memory_beat
@@ -152,9 +155,11 @@ module fes_holly_texture_stream_tb;
             sent <= 0;
             received <= 0;
             vq_quads <= 0;
+            block_reuses <= 0;
         end else begin
             if (fragment_valid && fragment_ready) sent <= sent + 1;
             if (vq && dut.quad_response) vq_quads <= vq_quads + 1;
+            if (dut.vq_block_reuse) block_reuses <= block_reuses + 1;
             if (color_valid && color_ready) begin
                 assert (received < sent && color == expected[received])
                     else $fatal(1, "batch %d bilinear=%b result %d wanted %h got %h",
@@ -172,7 +177,7 @@ module fes_holly_texture_stream_tb;
     initial begin
         repeat (3) @(negedge clk);
         reset = 0;
-        for (int batch = 0; batch <= 442; ++batch) begin
+        for (int batch = 0; batch <= 443; ++batch) begin
             int start_cycle;
             test_batch = batch;
             stall = batch != 0 && batch != 257;
@@ -217,8 +222,8 @@ module fes_holly_texture_stream_tb;
                 u = {3{batch == 439 ? 18'd512 : 18'd3584}};
                 v = {3{18'd512}};
             end
-            // Warm a VQ index, change its contents through the VRAM write
-            // snoop, then demand different codebook pixels at the same UV.
+            // Warm an index, change its code, then change codebook data at
+            // that code's address. Each write must expire both local buffers.
             if (batch >= 441) begin
                 material[62] = 0;
                 u = '0;
@@ -227,12 +232,22 @@ module fes_holly_texture_stream_tb;
                     assert (dut.vq_memo_valid && dut.vq_memo_address == 22'(VQ_TEST_INDEX))
                         else $fatal(1, "VQ index was not cached before the write");
                 end
-                test_index_override = 1;
-                test_index_data = batch == 441 ? 16'h4411 : 16'h44ff;
-                test_index_write = 1;
+                if (batch == 443) begin
+                    assert ((dut.vq_block_valid[0] && dut.vq_block_tag[0] == 20'(VQ_TEST_BOOK / 4)) ||
+                            (dut.vq_block_valid[1] && dut.vq_block_tag[1] == 20'(VQ_TEST_BOOK / 4)))
+                        else $fatal(1, "VQ block was not cached before the write");
+                    test_book_override = 1;
+                    test_write_word = 23'(VQ_TEST_BOOK / 2);
+                end else begin
+                    test_index_override = 1;
+                    test_index_data = batch == 441 ? 16'h4411 : 16'h4480;
+                    test_write_word = 23'(VQ_TEST_INDEX / 2);
+                end
+                test_vram_write = 1;
                 @(negedge clk);
-                assert (!dut.vq_memo_valid) else $fatal(1, "VRAM write did not expire the saved VQ index");
-                test_index_write = 0;
+                assert (!dut.vq_memo_valid && dut.vq_block_valid == 0)
+                    else $fatal(1, "VRAM write did not expire the saved VQ data");
+                test_vram_write = 0;
             end
             for (int n = 0; n < SAMPLES; ++n) begin
                 for (int i = 0; i < 3; ++i)
@@ -259,6 +274,9 @@ module fes_holly_texture_stream_tb;
                 $display("48 VQ bilinear lookups retired in %0d clocks (%0d gathered quads)",
                          clock_count - start_cycle, vq_quads);
             end
+            if (batch >= 441)
+                assert (block_reuses == SAMPLES - 1)
+                    else $fatal(1, "expected one VQ block reload after the write, got %0d cached samples", block_reuses);
             active = 0;
             @(negedge clk);
         end
