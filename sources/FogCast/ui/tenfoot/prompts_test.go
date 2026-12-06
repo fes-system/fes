@@ -77,7 +77,7 @@ func TestPadPromptsLeaveProseAlone(t *testing.T) {
 
 func TestHeaderHintUsesTheAffinityPadsGlyphs(t *testing.T) {
 	t.Parallel()
-	app := NewApp(nil, 1280, 720, 100)
+	app := newTestApp(nil, 1280, 720, 100)
 	app.SetPadInfo(7, PadInfo{Family: gfx.PromptPlayStation})
 	app.AttachInput(InputGamepad, 7)
 	words := app.Snapshot()

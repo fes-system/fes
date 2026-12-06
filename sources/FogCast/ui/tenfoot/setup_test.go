@@ -23,7 +23,7 @@ func startFirstRun(t *testing.T, dir string, w, h int) *App {
 
 func startFirstRunWithHost(t *testing.T, host *roomHost, dir string, w, h int) *App {
 	t.Helper()
-	app := NewApp(NewClient(host.server.URL, host.server.Client()), w, h, 50)
+	app := newTestApp(NewClient(host.server.URL, host.server.Client()), w, h, 50)
 	app.SetPrefsPath(filepath.Join(dir, "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
 	app.SetHomeRooms(true)
@@ -177,7 +177,7 @@ func TestKitRoomsHomeEnablesTheFirstRunGate(t *testing.T) {
 		{"sdl", "rooms", false},
 	} {
 		opts := Options{GFX: tc.gfx, APIBase: "http://127.0.0.1:9", Home: tc.home, HomeSet: true, PrefsPath: filepath.Join(t.TempDir(), "tenfoot.json")}.normalized()
-		app, err := configuredApp(opts)
+		app, err := configuredTestApp(opts)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -408,7 +408,7 @@ func TestSetupBlockedStatusClearsWhenSessionStops(t *testing.T) {
 }
 
 func TestSetupWaitsForRunningOrStartingSessionPreservesLibraryStatus(t *testing.T) {
-	app := NewApp(nil, 1280, 720, 50)
+	app := newTestApp(nil, 1280, 720, 50)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
 	app.mu.Lock()

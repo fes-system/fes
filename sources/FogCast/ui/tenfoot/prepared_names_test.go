@@ -19,7 +19,7 @@ func TestPreparedNamesStayDisplayOnlyAcrossLibraryDetailsAndSession(t *testing.T
 	custom.ID, custom.CoreID, custom.Title = "custom", "fes.zx81", "My ZX81 HIL790"
 	ordinary := game
 	ordinary.ID, ordinary.System = "ordinary", "coleco"
-	app := NewApp(nil, 1280, 720, 20)
+	app := newTestApp(nil, 1280, 720, 20)
 	app.games = []hostclient.Game{game, custom, ordinary}
 	app.grid.SetCount(3)
 	app.detailOpen = true

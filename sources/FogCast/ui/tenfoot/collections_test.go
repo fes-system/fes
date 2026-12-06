@@ -50,7 +50,7 @@ func TestAppCyclesLibraryViewsAgainstHostAPI(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -119,7 +119,7 @@ func TestAppViewPickerSelectsCollection(t *testing.T) {
 		http.NotFound(w, r)
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -183,7 +183,7 @@ func TestAppFavoriteToggleAndErrorRevert(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -249,7 +249,7 @@ func TestAppUnfavoriteReloadsFavoritesView(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -337,7 +337,7 @@ func TestAppFavoriteAddReloadsFavoritesView(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -393,7 +393,7 @@ func TestAppKeepsFiltersInsideCollection(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -468,7 +468,7 @@ func TestAppRecentsDefaultsToLastPlayedOrder(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -542,7 +542,7 @@ func TestAppRecentlyAddedDefaultsToAddedSort(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -693,7 +693,7 @@ func TestAppCollectionMembershipToggleAndErrorRevert(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -763,7 +763,7 @@ func TestAppRemoveFromCustomCollectionReloadsView(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	// Six steps from All land on the custom collection only after it has
@@ -847,7 +847,7 @@ func TestAppAddToCustomCollectionReloadsView(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -909,7 +909,7 @@ func TestAppHidesCreateUntilCollectionsLoad(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -951,7 +951,7 @@ func TestAppHidesCreateWhenCollectionListFails(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -1032,7 +1032,7 @@ func TestAppCreateRenameDeleteCollectionWithOSK(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -1114,7 +1114,7 @@ func TestAppNameOSKCancelKeepsPicker(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -1138,7 +1138,7 @@ func TestAppNameOSKCancelKeepsPicker(t *testing.T) {
 
 func TestAppDeleteWhileBusyKeepsConfirm(t *testing.T) {
 	t.Parallel()
-	app := NewApp(nil, 800, 600, 10)
+	app := newTestApp(nil, 800, 600, 10)
 	app.mu.Lock()
 	app.viewPickerOpen = true
 	app.collectionManageOpen = true
@@ -1159,7 +1159,7 @@ func TestAppDeleteWhileBusyKeepsConfirm(t *testing.T) {
 
 func TestAppReservedCollectionRejectsRenameDelete(t *testing.T) {
 	t.Parallel()
-	app := NewApp(nil, 800, 600, 10)
+	app := newTestApp(nil, 800, 600, 10)
 	app.mu.Lock()
 	app.deleteCollectionLocked("favorites")
 	if !strings.Contains(app.status, "cannot be deleted") {

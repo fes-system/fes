@@ -107,7 +107,7 @@ func TestRunPlatformRendersAndNavigatesRealApp(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer device.Close()
-	app := NewApp(platformFixtureClient(), 640, 480, 10)
+	app := newTestApp(platformFixtureClient(), 640, 480, 10)
 	app.SetAttractDisabled(true)
 	app.SetPrefsPath(t.TempDir() + "/preferences.json")
 	platform := &navigationPlatform{app: app, device: device}
@@ -172,7 +172,7 @@ func (invalidTimePlatform) Present(context.Context, Snapshot) error {
 func TestRunPlatformRejectsMissingTime(t *testing.T) {
 	device, _ := gfx.NewSoftware(640, 480)
 	defer device.Close()
-	app := NewApp(platformFixtureClient(), 640, 480, 10)
+	app := newTestApp(platformFixtureClient(), 640, 480, 10)
 	if err := RunPlatform(t.Context(), app, device, invalidTimePlatform{}); err == nil {
 		t.Fatal("zero platform time was accepted")
 	}
@@ -220,7 +220,7 @@ func TestRunPlatformExitPathsStopAppAndKeepDevice(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			device, _ := gfx.NewSoftware(640, 480)
 			defer device.Close()
-			app := NewApp(platformFixtureClient(), 640, 480, 10)
+			app := newTestApp(platformFixtureClient(), 640, 480, 10)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			if tc.cancel {
@@ -247,7 +247,7 @@ func TestRunPlatformExitPathsStopAppAndKeepDevice(t *testing.T) {
 func TestRunPlatformRejectsRegressingTimeBeforeSecondPresent(t *testing.T) {
 	device, _ := gfx.NewSoftware(640, 480)
 	defer device.Close()
-	app := NewApp(platformFixtureClient(), 640, 480, 10)
+	app := newTestApp(platformFixtureClient(), 640, 480, 10)
 	stamp := time.Unix(10000, 0)
 	platform := &scriptedPlatform{inputs: []PlatformInput{{At: stamp}, {At: stamp.Add(-time.Millisecond)}}}
 	if err := RunPlatform(t.Context(), app, device, platform); err == nil {

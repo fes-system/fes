@@ -41,7 +41,7 @@ func TestVideoPreferenceUsesHouseholdPatchAndUpdatesOnlyAfterSuccess(t *testing.
 				_ = json.NewEncoder(w).Encode(map[string]any{"attract_idle_seconds": 60, "preferred_regions": []string{"usa"}, "video_profile": profile})
 			}))
 			defer server.Close()
-			app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 1)
+			app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 1)
 			now := time.Now()
 			app.HandleCommand(CmdSettings, now)
 			waitSnapshot(t, app, func(snap Snapshot) bool { return snap.Settings.Open && !snap.Settings.Loading })

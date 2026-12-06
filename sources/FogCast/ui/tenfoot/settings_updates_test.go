@@ -34,7 +34,7 @@ func TestSettingsUpdatesThemeChannelAndCatalogOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	app := NewApp(nil, 1280, 720, 10)
+	app := newTestApp(nil, 1280, 720, 10)
 	app.SetPrefsPath(prefsPath)
 	app.SetThemesDir(themesDir)
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), "")
@@ -254,7 +254,7 @@ func TestConfiguredAppWiresCatalogServiceAndAppliesTheme(t *testing.T) {
 	}
 
 	themesDir := filepath.Join(dir, "themes")
-	app, err := configuredApp(Options{
+	app, err := configuredTestApp(Options{
 		APIBase:         hostSrv.URL,
 		PrefsPath:       prefsPath,
 		ThemesDir:       themesDir,
@@ -408,7 +408,7 @@ func TestSettingsUpdatesLiveCountsAndUpdateAllCompatible(t *testing.T) {
 		},
 	}
 
-	app := NewApp(nil, 1280, 720, 10)
+	app := newTestApp(nil, 1280, 720, 10)
 	app.SetCatalogService(svc)
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
@@ -540,7 +540,7 @@ func TestSettingsUpdatesExcludesAmbiguousCrossSourceTargets(t *testing.T) {
 		},
 	}
 
-	app := NewApp(nil, 1280, 720, 10)
+	app := newTestApp(nil, 1280, 720, 10)
 	app.SetCatalogService(svc)
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
@@ -682,7 +682,7 @@ func TestSettingsUpdatesSurfacesSourceRefreshFailure(t *testing.T) {
 	}
 	defer mgr.Close()
 
-	app := NewApp(nil, 1280, 720, 10)
+	app := newTestApp(nil, 1280, 720, 10)
 	app.SetCatalogService(&catalogmanager.RoomsAdapter{Manager: mgr})
 	now := time.Now()
 	app.HandleCommand(CmdSettings, now)
@@ -743,7 +743,7 @@ func TestSettingsCatalogSourcesLifecyclePersistence(t *testing.T) {
 	}
 	defer mgr.Close()
 
-	app := NewApp(nil, 1280, 720, 10)
+	app := newTestApp(nil, 1280, 720, 10)
 	app.SetPrefsPath(filepath.Join(dir, "tenfoot.json"))
 	app.SetCatalogService(&fakeUpdatesCatalogSvc{})
 	sourcesSvc := &catalogSourcesAdapter{
@@ -865,7 +865,7 @@ func TestThemeChangeTenSecondRevertAndConfirm(t *testing.T) {
 	if err := saveTenfootPrefs(prefsPath, tenfootPrefs{Theme: theme.NameDefault}); err != nil {
 		t.Fatal(err)
 	}
-	app := NewApp(nil, 1280, 720, 10)
+	app := newTestApp(nil, 1280, 720, 10)
 	app.SetPrefsPath(prefsPath)
 
 	t0 := time.Date(2026, 12, 2, 10, 0, 0, 0, time.UTC)
@@ -925,7 +925,7 @@ func TestCatalogApplyThemeTenSecondConfirmAndRevert(t *testing.T) {
 	if err := saveTenfootPrefs(prefsPath, tenfootPrefs{Theme: theme.NameDefault}); err != nil {
 		t.Fatal(err)
 	}
-	app := NewApp(nil, 1280, 720, 10)
+	app := newTestApp(nil, 1280, 720, 10)
 	app.SetPrefsPath(prefsPath)
 
 	svc := &catalogmanager.RoomsAdapter{

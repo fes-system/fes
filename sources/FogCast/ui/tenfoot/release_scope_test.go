@@ -16,7 +16,7 @@ import (
 )
 
 func TestCoreLibraryListsOnlyReleaseCoresUnlessAllShown(t *testing.T) {
-	app := NewApp(nil, 1280, 720, 10)
+	app := newTestApp(nil, 1280, 720, 10)
 	t.Cleanup(app.Stop)
 	app.coreLibrary = coreLibraryState{Open: true, Online: true, Cores: []hostclient.AvailableCore{
 		{CoreReference: hostclient.CoreReference{CoreID: "fes.c64"}, Label: "C64"},
@@ -45,7 +45,7 @@ func TestCoreLibraryListsOnlyReleaseCoresUnlessAllShown(t *testing.T) {
 }
 
 func TestHomeRecentsHideGamesForCoresOutsideTheRelease(t *testing.T) {
-	app := NewApp(nil, 1280, 720, 10)
+	app := newTestApp(nil, 1280, 720, 10)
 	t.Cleanup(app.Stop)
 	app.mu.Lock()
 	app.homeRecentsLoaded = true
@@ -102,7 +102,7 @@ func TestHomeRecentsPaginatePastHeldBackCores(t *testing.T) {
 	}))
 	defer server.Close()
 
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 	t.Cleanup(app.Stop)
 	app.mu.Lock()
 	app.homeRecentsGen = 1
@@ -154,7 +154,7 @@ func TestHomeRecentsKeepVisibleGamesWhenLaterPageFails(t *testing.T) {
 	}))
 	defer server.Close()
 
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 	t.Cleanup(app.Stop)
 	app.mu.Lock()
 	app.homeRecentsGen = 1
@@ -178,7 +178,7 @@ func TestHomeRecentsKeepVisibleGamesWhenLaterPageFails(t *testing.T) {
 
 func TestAllCoresSettingTogglesAndPersists(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "tenfoot.json")
-	app := NewApp(nil, 1280, 720, 20)
+	app := newTestApp(nil, 1280, 720, 20)
 	t.Cleanup(app.Stop)
 	app.SetPrefsPath(path)
 	now := time.Now()

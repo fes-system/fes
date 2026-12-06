@@ -732,10 +732,10 @@ func (a *App) padProfile(guid string) (inputmap.Profile, error) {
 
 // NewApp builds a launcher model bound to the host API client.
 // coreReleased reports whether the default (not "all cores") view lists a
-// core: its recorded catalog entry puts it in a planned release. Without a
-// store there is no release data to filter by, so every core is listed.
+// core: its recorded catalog entry puts it in a planned release. A core with
+// no entry, or an app with no store, is held back.
 func (a *App) coreReleased(coreID string) bool {
-	return a.coreInfo == nil || a.coreInfo.Released(coreID)
+	return a.coreInfo.Released(coreID)
 }
 
 func NewApp(client *Client, width, height, maxGames int) *App {

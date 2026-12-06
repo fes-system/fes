@@ -14,7 +14,7 @@ import (
 )
 
 func pointerCatalog(n int) *App {
-	app := NewApp(nil, 1280, 720, n)
+	app := newTestApp(nil, 1280, 720, n)
 	app.games = make([]hostclient.Game, n)
 	for i := 0; i < n; i++ {
 		app.games[i] = availableGame("g"+strconv.Itoa(i), "Game "+strconv.Itoa(i), "snes")
@@ -69,7 +69,7 @@ func TestPointerClickLaunchesWithoutController(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -143,7 +143,7 @@ func TestPointerClickDetailLaunches(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -188,7 +188,7 @@ func TestPointerSearchHoverClickConfirms(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {

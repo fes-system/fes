@@ -499,7 +499,7 @@ func (a *App) loadHomeRecents(ctx context.Context, gen int) {
 			continue
 		}
 		for _, game := range page {
-			if !allCores && game.CoreID != "" && coreInfo != nil && !coreInfo.Released(game.CoreID) {
+			if !allCores && game.CoreID != "" && !coreInfo.Released(game.CoreID) {
 				continue
 			}
 			games = append(games, game)

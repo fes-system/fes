@@ -112,7 +112,7 @@ func TestClientPostUIEvent(t *testing.T) {
 }
 
 func TestDebugHUDOffByDefaultAndPaintsWhenEnabled(t *testing.T) {
-	app := NewApp(nil, 1280, 720, 4)
+	app := newTestApp(nil, 1280, 720, 4)
 	if app.Snapshot().DebugHUD.Enabled {
 		t.Fatal("debug HUD on by default")
 	}

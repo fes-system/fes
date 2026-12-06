@@ -106,7 +106,7 @@ func TestKitHostForeignOwnerSessionProjectsToBoundKeyboard(t *testing.T) {
 	handler := hostapi.New(service, hostapi.WithRemoteInput(input), hostapi.WithRemoteInputFactory(func(string) (host.RemoteInputController, error) { return input, nil }))
 	server := httptest.NewServer(handler)
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
 	feed := &grantedProjectionFeed{manager: manager, pkg: service.pkg}
 	app.SetKitLocal(&fakeLocalCores{}, feed)
 	t.Cleanup(app.Stop)

@@ -14,7 +14,7 @@ import (
 // not queue cover work that competes with the room's Lua thread.
 func TestOpenRoomDoesNotPrefetchHiddenGridCovers(t *testing.T) {
 	h := newRoomHost(t)
-	app := NewApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), "")
 	app.ctx = t.Context()
 	mario := availableGame("snes-mario", "Mario", "snes")
@@ -61,7 +61,7 @@ func TestOpenRoomDoesNotPrefetchHiddenGridCovers(t *testing.T) {
 // markers, keeps other queued work, and the grid asks again when it returns.
 func TestReturnFromLibraryDropsQueuedGridCoverWork(t *testing.T) {
 	h := newRoomHost(t)
-	app := NewApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), "")
 	app.ctx = t.Context()
 	mario := availableGame("snes-mario", "Mario", "snes")
@@ -109,7 +109,7 @@ func TestOpenInstalledRoomDropsQueuedGridCoverWork(t *testing.T) {
 	root := t.TempDir()
 	pack := installedTestRoom(t, root, "inst", "Installed", "function draw() gfx.text('x', 1, 1) end")
 	h := newRoomHost(t)
-	app := NewApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex([]rooms.Pack{pack}), root)
 	app.ctx = t.Context()
@@ -149,7 +149,7 @@ func TestOpenInstalledRoomDropsQueuedGridCoverWork(t *testing.T) {
 
 func TestOpenRoomDropsQueuedGridCoverWork(t *testing.T) {
 	h := newRoomHost(t)
-	app := NewApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), "")
 	app.ctx = t.Context()
 	mario := availableGame("snes-mario", "Mario", "snes")

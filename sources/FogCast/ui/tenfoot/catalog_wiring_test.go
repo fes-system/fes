@@ -183,7 +183,7 @@ func TestCatalogWiringLiveDE25CapabilitiesSelectionAndVideoParts(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	app, err := configuredApp(Options{
+	app, err := configuredTestApp(Options{
 		APIBase:      srv.URL,
 		PrefsPath:    filepath.Join(t.TempDir(), "tenfoot.json"),
 		ThemesDir:    filepath.Join(t.TempDir(), "themes"),
@@ -288,7 +288,7 @@ func TestCatalogWiringLiveDE25CapabilitiesSelectionAndVideoParts(t *testing.T) {
 	sourcesFile := filepath.Join(t.TempDir(), "sources.json")
 	_ = writeTestFile(sourcesFile, srcJSON)
 
-	app2, err := configuredApp(Options{
+	app2, err := configuredTestApp(Options{
 		APIBase:            srv.URL,
 		PrefsPath:          filepath.Join(t.TempDir(), "tenfoot.json"),
 		CatalogSourcesPath: sourcesFile,

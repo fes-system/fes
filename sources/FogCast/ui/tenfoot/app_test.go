@@ -57,7 +57,7 @@ func TestAppNavigatesAndLaunchesThroughHostAPI(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 
@@ -131,7 +131,7 @@ func TestAppRecordsHostLaunchErrorWithoutTransportFailure(t *testing.T) {
 		http.NotFound(w, r)
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	deadline := time.Now().Add(testwait.Timeout)
@@ -266,7 +266,7 @@ func TestAppRejectsUnavailableTitlesWithoutHostLaunch(t *testing.T) {
 				http.NotFound(w, r)
 			}))
 			t.Cleanup(server.Close)
-			app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+			app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 			app.Start(t.Context())
 			t.Cleanup(app.Stop)
 			// Confirm is ignored while the catalog load is still in progress,
@@ -319,7 +319,7 @@ func TestAppEvictsDecodedCoversOutsidePrefetchWindow(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 80)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 80)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 
@@ -404,7 +404,7 @@ func TestAppLoadsCatalogCoverWithoutPresentationRoundTrip(t *testing.T) {
 		releasePresentation()
 		server.Close()
 	})
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -454,7 +454,7 @@ func TestAppCyclesPlatformAndSortAgainstHostAPI(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -506,7 +506,7 @@ func TestAppSearchQueriesHost(t *testing.T) {
 		http.NotFound(w, r)
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -581,7 +581,7 @@ func TestAppOSKTypesSearchQueryAndDoneCloses(t *testing.T) {
 		http.NotFound(w, r)
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -649,7 +649,7 @@ func TestAppOSKIgnoresLayoutAndPagesCharset(t *testing.T) {
 		http.NotFound(w, r)
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -712,7 +712,7 @@ func TestAppReloadClearsPendingSearch(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -777,7 +777,7 @@ func TestAppFocusDetailUsesPresentation(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -842,7 +842,7 @@ func TestAppBacksOffFailedPresentationRetries(t *testing.T) {
 				}
 			}))
 			t.Cleanup(server.Close)
-			app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+			app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 			app.Start(t.Context())
 			t.Cleanup(app.Stop)
 			waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -919,7 +919,7 @@ func TestAppDoesNotRequeueFailedArtwork(t *testing.T) {
 				}
 			}))
 			t.Cleanup(server.Close)
-			app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+			app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 			app.Start(t.Context())
 			t.Cleanup(app.Stop)
 			waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -978,7 +978,7 @@ func TestAppDoesNotRequeueFailedArtworkDuringOfflineDetailRetry(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -1076,7 +1076,7 @@ func TestAppAdoptsChangedPresentationCoverWhenReady(t *testing.T) {
 				}
 			}))
 			t.Cleanup(server.Close)
-			app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+			app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 			app.Start(t.Context())
 			t.Cleanup(app.Stop)
 			waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -1184,7 +1184,7 @@ func TestAppAdoptsChangedPresentationCoverOnRetry(t *testing.T) {
 				}
 			}))
 			t.Cleanup(server.Close)
-			app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+			app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 			app.Start(t.Context())
 			t.Cleanup(app.Stop)
 			waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -1262,7 +1262,7 @@ func TestAppRetriesPresentationDetailsAfterFailedFetch(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -1310,7 +1310,7 @@ func TestAppRetriesPresentationDetailsAfterOfflineState(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -1365,7 +1365,7 @@ func TestAppRetriesReadyPresentationWithoutAttribution(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -1416,7 +1416,7 @@ func TestAppCachesDisabledPresentationWithoutRetry(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -1471,7 +1471,7 @@ func TestAppCachesTerminalPresentationWithLocalMediaWithoutRetry(t *testing.T) {
 				}
 			}))
 			t.Cleanup(server.Close)
-			app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+			app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 			app.Start(t.Context())
 			t.Cleanup(app.Stop)
 			waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -1543,7 +1543,7 @@ func TestRestoreCatalogFocusKeepsIDThenClamps(t *testing.T) {
 
 func TestApplyCatalogPageRetainsNavDirtyAfterReturnToRestoredIndex(t *testing.T) {
 	t.Parallel()
-	app := NewApp(nil, 1280, 720, 10)
+	app := newTestApp(nil, 1280, 720, 10)
 	page1 := []hostclient.Game{availableGame("a", "A", "snes")}
 	page2 := []hostclient.Game{availableGame("a", "A", "snes"), availableGame("b", "B", "snes")}
 	app.loading = true
@@ -1606,7 +1606,7 @@ func TestAppKeepsFocusAcrossPaginatedReload(t *testing.T) {
 		})
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 	app.pageLimit = 1
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
@@ -1686,7 +1686,7 @@ func TestAppPaginationKeepsQueryWhileSearchPending(t *testing.T) {
 		})
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 	app.pageLimit = 1
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
@@ -1782,7 +1782,7 @@ func TestAppKeepsUserNavDuringInitialPagination(t *testing.T) {
 		})
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 	app.pageLimit = 1
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
@@ -1862,7 +1862,7 @@ func TestAppKeepsUserNavDuringPaginatedReload(t *testing.T) {
 		})
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 	app.pageLimit = 1
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
@@ -1928,7 +1928,7 @@ func TestAppBlocksLaunchWhileCatalogReloading(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -2004,7 +2004,7 @@ func TestAppClampsFocusWhenReloadedIDMissing(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 	app.pageLimit = 1
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
@@ -2058,7 +2058,7 @@ func TestAppSelectClosesSearchFlushesBeforeLaunch(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -2132,7 +2132,7 @@ func TestAppCancelsSupersededCatalogRequest(t *testing.T) {
 		})
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -2190,7 +2190,7 @@ func TestAppCancelsSupersededCoverWork(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	deadline := time.Now().Add(testwait.Timeout)
@@ -2261,7 +2261,7 @@ func TestAppCancelsSupersededPresentationWork(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	deadline := time.Now().Add(testwait.Timeout)
@@ -2332,7 +2332,7 @@ func TestGPUParkCancelsInFlightPresentationWork(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	deadline := time.Now().Add(testwait.Timeout)
@@ -2374,7 +2374,7 @@ presentationStarted:
 
 func TestReplaceLoadContextDrainsJobsAndCancelsMediaContext(t *testing.T) {
 	t.Parallel()
-	app := NewApp(nil, 800, 600, 10)
+	app := newTestApp(nil, 800, 600, 10)
 	parent, cancel := context.WithCancel(t.Context())
 	t.Cleanup(cancel)
 	app.ctx = parent
@@ -2442,7 +2442,7 @@ func TestWorkerRejectsStaleMediaJobBeforeIO(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -2504,7 +2504,7 @@ func TestAppOverlappingReloadKeepsPreClearFocus(t *testing.T) {
 		})
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -2582,7 +2582,7 @@ func TestAppKeepsFocusWhenCyclingDuringPartialReload(t *testing.T) {
 		})
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 	app.pageLimit = 1
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
@@ -2665,7 +2665,7 @@ func TestAppRecapturesFocusWhenUserMovesDuringPartialReload(t *testing.T) {
 		})
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 	app.pageLimit = 1
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
@@ -2751,7 +2751,7 @@ func TestAppRecapturesFocusWhenUserReturnsToRestoredIndex(t *testing.T) {
 		})
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 	app.pageLimit = 1
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
@@ -2842,7 +2842,7 @@ func TestAppKeepsUserNavWhenReturningToClampedIndexDuringPagination(t *testing.T
 		})
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 	app.pageLimit = 1
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
@@ -2905,7 +2905,7 @@ func TestAppRetriesFailedPlatformListAndSurfacesStatus(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {
@@ -2946,7 +2946,7 @@ func TestAppBacksOffFailedPlatformListRetriesUntilShoulderKick(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 800, 600, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 800, 600, 10)
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
 	waitSnapshot(t, app, func(snap Snapshot) bool {

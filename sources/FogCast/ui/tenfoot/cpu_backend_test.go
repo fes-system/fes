@@ -14,7 +14,7 @@ import (
 )
 
 func cpuSceneApp() *App {
-	app := NewApp(nil, 1280, 720, 100)
+	app := newTestApp(nil, 1280, 720, 100)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel() // A command used by the pixel test cannot contact a real host.
 	app.ctx = ctx

@@ -278,7 +278,7 @@ func TestReadyHomeActionsDoNotWaitForUnrelatedLibraryLoad(t *testing.T) {
 			index := rooms.NewIndex(rooms.Examples())
 			pack, _ := index.Find(installedCoresHomeID)
 			fake := &fakeLocalCores{cores: homeFixtureCores()}
-			app := NewApp(nil, size[0], size[1], 50)
+			app := newTestApp(nil, size[0], size[1], 50)
 			app.roomsIndex = index
 			app.localCores, app.localFeed = fake, &fakePadFeed{}
 			w, h := app.roomContentSizeLocked(pack.ID)

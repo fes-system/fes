@@ -294,7 +294,10 @@ func (a *App) configureCatalogService(opts Options) {
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 			defer cancel()
-			adapter.RecordInstalledCores(ctx)
+			installed, platform, err := a.installedCoresForCoreInfo(ctx, adapter)
+			if err == nil {
+				adapter.RecordInstalledCores(ctx, installed, platform)
+			}
 		}()
 	}
 	sourcesSvc := &catalogSourcesAdapter{
@@ -801,4 +804,39 @@ func saveCatalogSources(path string, states []catalogmanager.SourceState) error 
 	}
 	cleanup = false
 	return nil
+}
+
+// installedCoresForCoreInfo lists installed cores (core id to package id)
+// and the target platform. A kit host reads its own inventory and leaves the
+// platform empty, so entries are matched by package id; a paired launcher
+// asks the target for both.
+func (a *App) installedCoresForCoreInfo(ctx context.Context, adapter *catalogmanager.RoomsAdapter) (map[string]string, string, error) {
+	a.mu.Lock()
+	kit, local := a.kitHost, a.localCores
+	a.mu.Unlock()
+	if !kit {
+		installed, err := adapter.InstalledCores(ctx)
+		if err != nil {
+			return nil, "", err
+		}
+		caps, err := adapter.Capabilities(ctx)
+		if err != nil {
+			return nil, "", err
+		}
+		return installed, caps.Platform, nil
+	}
+	if local == nil {
+		return nil, "", errors.New("kit inventory unavailable")
+	}
+	cores, err := local.List(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	out := make(map[string]string, len(cores))
+	for _, c := range cores {
+		if c.CoreID != "" && c.PackageID != "" {
+			out[c.CoreID] = c.PackageID
+		}
+	}
+	return out, "", nil
 }

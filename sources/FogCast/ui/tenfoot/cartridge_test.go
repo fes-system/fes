@@ -335,7 +335,7 @@ func TestColecoGuideFocusNotStartedLeavesPlayInputAvailable(t *testing.T) {
 // A keypad machine keeps Select: it is the Coleco's keypad * key. Home or
 // Guide opens its controls, and the hint names Guide.
 func TestKeypadMachineKeepsSelect(t *testing.T) {
-	app := NewApp(nil, 1280, 720, 20)
+	app := newTestApp(nil, 1280, 720, 20)
 	t.Cleanup(app.Stop)
 	app.SetKitLocal(&fakeLocalCores{}, &fakePadFeed{})
 	app.mu.Lock()

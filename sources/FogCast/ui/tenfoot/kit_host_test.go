@@ -36,7 +36,7 @@ func TestKitHostUsesUnpairedHostInventoryInsteadOfEmbeddedCatalog(t *testing.T) 
 		_ = json.NewEncoder(w).Encode(map[string]any{"cores": []localcores.Core{pkg}})
 	}))
 	defer host.Close()
-	app, err := configuredApp(Options{
+	app, err := configuredTestApp(Options{
 		GFX: "menu-display", KitHost: true, APIBase: host.URL,
 		APIToken: "paired-token", TargetID: "paired-target",
 		PrefsPath: filepath.Join(t.TempDir(), "tenfoot.json"), Width: 1280, Height: 720,
@@ -71,7 +71,7 @@ func TestKitHostStartupAndActiveSessionHoldDisplay(t *testing.T) {
 		}
 	}))
 	defer host.Close()
-	app, err := configuredApp(Options{GFX: "menu-display", KitHost: true, APIBase: host.URL, PrefsPath: filepath.Join(t.TempDir(), "tenfoot.json")})
+	app, err := configuredTestApp(Options{GFX: "menu-display", KitHost: true, APIBase: host.URL, PrefsPath: filepath.Join(t.TempDir(), "tenfoot.json")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +126,7 @@ func TestKitHostMenuBecomesReadyWhenHostSessionIsIdleWithoutTargetID(t *testing.
 	readyFile := filepath.Join(t.TempDir(), "launcher-ready.json")
 	t.Setenv("FES_SOFTWARE_READY_FILE", readyFile)
 	t.Setenv("FES_SOFTWARE_BUNDLE_ID", "test-bundle")
-	app := NewApp(NewClient("http://kit-host.invalid", httpClient), 1280, 720, 50)
+	app := newTestApp(NewClient("http://kit-host.invalid", httpClient), 1280, 720, 50)
 	app.kitHost, app.hostPresentsPaused, app.hostAwaitStatus = true, true, true
 	logs := make(chan string, 16)
 	app.kitMenuReadyLogf = func(format string, args ...any) { logs <- fmt.Sprintf(format, args...) }
@@ -214,7 +214,7 @@ func TestKitHostNeverReportsMenuReadyWhenSessionEndpointStaysUnavailable(t *test
 	readyFile := filepath.Join(t.TempDir(), "launcher-ready.json")
 	t.Setenv("FES_SOFTWARE_READY_FILE", readyFile)
 	t.Setenv("FES_SOFTWARE_BUNDLE_ID", "test-bundle")
-	app := NewApp(NewClient("http://kit-host.invalid", httpClient), 1280, 720, 50)
+	app := newTestApp(NewClient("http://kit-host.invalid", httpClient), 1280, 720, 50)
 	app.kitHost, app.hostPresentsPaused, app.hostAwaitStatus = true, true, true
 	logs := make(chan string, 16)
 	app.kitMenuReadyLogf = func(format string, args ...any) { logs <- fmt.Sprintf(format, args...) }
@@ -299,7 +299,7 @@ func TestKitHostStartupAndActiveSessionDoNotPresentOverGame(t *testing.T) {
 	}
 	defer dev.Close()
 	dev.SetChangeDriven(true)
-	app := NewApp(nil, 1280, 720, 50)
+	app := newTestApp(nil, 1280, 720, 50)
 	defer app.Stop()
 	app.SetMenuDisplay(dev)
 	app.kitHost, app.hostPresentsPaused, app.hostAwaitStatus = true, true, true
@@ -359,7 +359,7 @@ func TestKitHostWaitsForDisplayHandoffBeforeLaunching(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
 	defer app.Stop()
 	app.kitHost = true
 	app.menuDisplay = &gfx.MenuDisplay{}
@@ -398,7 +398,7 @@ func TestKitHostLostLaunchReplyWaitsForHostStatus(t *testing.T) {
 		http.NotFound(w, r)
 	}))
 	defer server.Close()
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
 	defer app.Stop()
 	app.kitHost = true
 	app.menuDisplay = &gfx.MenuDisplay{}
@@ -454,7 +454,7 @@ func TestKitHostPreparesCartridgeBeforeLaunchingHostEntry(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
 	defer app.Stop()
 	app.kitHost = true
 	app.mu.Lock()
@@ -497,7 +497,7 @@ func TestKitHostReattachedTitleLookupDoesNotBlockOrOverwriteReplacement(t *testi
 		}
 	}))
 	defer server.Close()
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
 	defer app.Stop()
 	app.kitHost = true
 	app.mu.Lock()
@@ -542,7 +542,7 @@ func TestKitHostReattachedTitleRetriesAfterHostFailure(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(hostclient.Game{ID: "game", Title: "Cartridge"})
 	}))
 	defer server.Close()
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
 	defer app.Stop()
 	app.kitHost = true
 	session := hostclient.SessionResult{ID: "session", State: "active", GameID: "game"}
@@ -582,7 +582,7 @@ func TestKitHostReattachedSessionWithoutGameIDDoesNotInventTitle(t *testing.T) {
 		http.Error(w, "unexpected", http.StatusInternalServerError)
 	}))
 	defer server.Close()
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
 	defer app.Stop()
 	app.kitHost = true
 	app.mu.Lock()
@@ -614,7 +614,7 @@ func TestKitHostReattachesAfterHostAndLauncherRestart(t *testing.T) {
 	}))
 	defer host.Close()
 	newLauncher := func() *App {
-		app, err := configuredApp(Options{GFX: "menu-display", KitHost: true, APIBase: host.URL, PrefsPath: filepath.Join(t.TempDir(), "tenfoot.json")})
+		app, err := configuredTestApp(Options{GFX: "menu-display", KitHost: true, APIBase: host.URL, PrefsPath: filepath.Join(t.TempDir(), "tenfoot.json")})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -670,7 +670,7 @@ func TestKitHostStartupAcceptsTerminalSessionStates(t *testing.T) {
 				_ = json.NewEncoder(w).Encode(map[string]string{"state": tc.state})
 			}))
 			defer host.Close()
-			app, err := configuredApp(Options{GFX: "menu-display", KitHost: true, APIBase: host.URL, PrefsPath: filepath.Join(t.TempDir(), "tenfoot.json")})
+			app, err := configuredTestApp(Options{GFX: "menu-display", KitHost: true, APIBase: host.URL, PrefsPath: filepath.Join(t.TempDir(), "tenfoot.json")})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -737,7 +737,7 @@ func TestKitHostRoomConfirmPreparesAndLaunchesHostEntry(t *testing.T) {
 			if err := room.Load(); err != nil {
 				t.Fatal(err)
 			}
-			app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
+			app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
 			defer app.Stop()
 			app.SetKitLocal(&fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.sms"}}}, &fakePadFeed{})
 			app.kitHost, app.room = true, room
