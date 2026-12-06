@@ -22,7 +22,6 @@ import (
 	"github.com/DeanoC/FogCast/corepackage"
 	"github.com/DeanoC/FogCast/hostclient"
 	"github.com/DeanoC/FogCast/internal/catalogmanager"
-	"github.com/DeanoC/FogCast/internal/coreinfo"
 	"github.com/DeanoC/FogCast/internal/systems"
 	"github.com/DeanoC/FogCast/protocol"
 	"github.com/DeanoC/FogCast/ui/rooms"
@@ -88,10 +87,6 @@ func (a *App) configureCatalogService(opts Options) {
 	if cacheDir != "" {
 		a.SetThumbCache(corecatalog.NewThumbnailCache(cacheDir, 0))
 	}
-	var coreInfo *coreinfo.Store
-	if prefs != "" {
-		coreInfo = coreinfo.New(filepath.Join(filepath.Dir(prefs), "core-info"))
-	}
 	sources, err := loadCatalogSources(sourcesPath, opts.UpdateChannel)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "tenfoot: catalog sources %s: %v\n", sourcesPath, err)
@@ -109,7 +104,7 @@ func (a *App) configureCatalogService(opts Options) {
 			CacheDir:       cacheDir,
 		},
 		Cores:     hostCoreInstaller{client: hc},
-		CoreInfo:  coreInfo,
+		CoreInfo:  a.coreInfo,
 		RoomsDir:  opts.RoomsDir,
 		ThemesDir: opts.ThemesDir,
 		Sources:   sources,
@@ -293,6 +288,15 @@ func (a *App) configureCatalogService(opts Options) {
 	}
 
 	a.SetCatalogService(adapter)
+	if a.coreInfo != nil {
+		// Record entries for cores installed before entries were kept, so
+		// release scope is right without first opening the catalog room.
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			adapter.RecordInstalledCores(ctx)
+		}()
+	}
 	sourcesSvc := &catalogSourcesAdapter{
 		mgr:         mgr,
 		sourcesPath: sourcesPath,

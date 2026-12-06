@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/internal/release"
 	"github.com/DeanoC/FogCast/ui/rooms"
 )
 
@@ -390,7 +389,7 @@ func (a *App) launchRecentFromHomeLocked(id string) {
 func (a *App) shownRecentsLocked() []hostclient.Game {
 	shown := make([]hostclient.Game, 0, len(a.homeRecents))
 	for _, game := range a.homeRecents {
-		if game.CoreID == "" || release.Shown(game.CoreID, a.allCores) {
+		if game.CoreID == "" || a.allCores || a.coreReleased(game.CoreID) {
 			shown = append(shown, game)
 		}
 	}
@@ -450,6 +449,7 @@ func (a *App) loadHomeRecents(ctx context.Context, gen int) {
 	a.mu.Lock()
 	client := a.client
 	allCores := a.allCores
+	coreInfo := a.coreInfo
 	current := gen == a.homeRecentsGen
 	a.mu.Unlock()
 	if !current {
@@ -499,7 +499,7 @@ func (a *App) loadHomeRecents(ctx context.Context, gen int) {
 			continue
 		}
 		for _, game := range page {
-			if !allCores && game.CoreID != "" && !release.Shown(game.CoreID, false) {
+			if !allCores && game.CoreID != "" && coreInfo != nil && !coreInfo.Released(game.CoreID) {
 				continue
 			}
 			games = append(games, game)

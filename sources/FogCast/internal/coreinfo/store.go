@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sync"
 
 	"github.com/DeanoC/FogCast/corecatalog"
 )
@@ -28,14 +29,24 @@ type Entry struct {
 	Core      corecatalog.CoreV2 `json:"core"`
 }
 
-// Store is a directory of entries, one file per core id.
+// Store is a directory of entries, one file per core id. Reads are cached in
+// memory, because the launcher asks for release scope while drawing; this
+// process is the only writer.
 type Store struct {
 	dir string
+
+	mu    sync.Mutex
+	cache map[string]cached
+}
+
+type cached struct {
+	entry Entry
+	ok    bool
 }
 
 // New returns a store rooted at dir. The directory is created on first Put.
 func New(dir string) *Store {
-	return &Store{dir: dir}
+	return &Store{dir: dir, cache: map[string]cached{}}
 }
 
 func (s *Store) path(coreID string) (string, error) {
@@ -77,7 +88,13 @@ func (s *Store) Put(e Entry) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), p)
+	if err := os.Rename(tmp.Name(), p); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.cache[e.Core.CoreID] = cached{entry: e, ok: true}
+	s.mu.Unlock()
+	return nil
 }
 
 // Get returns the recorded entry for coreID. ok is false when the core has
@@ -88,8 +105,15 @@ func (s *Store) Get(coreID string) (Entry, bool, error) {
 	if err != nil {
 		return Entry{}, false, err
 	}
+	s.mu.Lock()
+	c, hit := s.cache[coreID]
+	s.mu.Unlock()
+	if hit {
+		return c.entry, c.ok, nil
+	}
 	data, err := os.ReadFile(p)
 	if errors.Is(err, fs.ErrNotExist) {
+		s.remember(coreID, Entry{}, false)
 		return Entry{}, false, nil
 	}
 	if err != nil {
@@ -102,5 +126,31 @@ func (s *Store) Get(coreID string) (Entry, bool, error) {
 	if e.Core.CoreID != coreID {
 		return Entry{}, false, fmt.Errorf("coreinfo: %s: entry names core %q", coreID, e.Core.CoreID)
 	}
+	s.remember(coreID, e, true)
 	return e, true, nil
+}
+
+func (s *Store) remember(coreID string, e Entry, ok bool) {
+	s.mu.Lock()
+	s.cache[coreID] = cached{entry: e, ok: ok}
+	s.mu.Unlock()
+}
+
+// Released reports whether a core's recorded catalog entry puts it in a
+// planned release (v1 or v2). A core with no entry is held back: it was
+// sideloaded, or its catalog sets no scope. A nil store holds nothing.
+func (s *Store) Released(coreID string) bool {
+	if s == nil {
+		return false
+	}
+	e, ok, err := s.Get(coreID)
+	if err != nil || !ok {
+		return false
+	}
+	switch e.Core.ReleaseScope {
+	case corecatalog.ReleaseV1, corecatalog.ReleaseV2:
+		return true
+	default:
+		return false
+	}
 }
