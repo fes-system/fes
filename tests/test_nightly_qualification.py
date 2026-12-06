@@ -27,6 +27,7 @@ class NightlyTest(unittest.TestCase):
         self.config = {"releases": {"kit": self.release}}
         self.keys = {core: core for core in self.release["cores"]}
         self.built = []
+        self.families = dict.fromkeys(("menu", "application", "pong"), "success")
         quiet_output = redirect_stdout(io.StringIO())
         quiet_output.__enter__()
         self.addCleanup(quiet_output.__exit__, None, None, None)
@@ -73,8 +74,8 @@ class NightlyTest(unittest.TestCase):
 
     def run_batch(self):
         receipt = self.store / "simulation-fixture.json"
-        receipt.write_bytes(nightly.encoded(dict(main=self.sha, full_simulations_and_producers_sha=self.sha,
-                                                 pcxt_com="success",
+        receipt.write_bytes(nightly.encoded(dict(main=self.sha, producers_sha=self.sha,
+                                                 families=self.families, pcxt_com="success",
                                                  run_url="https://github.com/DeanoC/fes/actions/runs/1/attempts/1")))
         return nightly.batch(self.store, self.sha, self.config, receipt)
 
@@ -153,6 +154,31 @@ class NightlyTest(unittest.TestCase):
         self.assertEqual(self.run_batch(), 0)
         self.assertNotEqual(nightly.read(self.store / "state.json")["releases"]["kit"]["current"], previous)
         self.assertEqual(self.built, [("1"*40,"fes.menu"), ("1"*40,"fes.pong"), ("2"*40,"fes.pong")])
+
+    def test_failing_family_holds_back_only_its_cells(self):
+        previous = self.seed()
+        self.sha = "2" * 40
+        self.keys = {"fes.menu": "new menu", "fes.pong": "new pong"}
+        self.families["pong"] = "failure"
+        self.assertEqual(self.run_batch(), 1)
+        for identity, request in self.requests():
+            if request.get("main") == self.sha and request.get("core") == "fes.menu":
+                self.answer(identity)
+        self.assertEqual(self.run_batch(), 1)  # Pong still held back
+        cells = nightly.read(self.store / "state.json")["cells"]
+        self.assertIn("pong", cells["de10-nano/fes.pong"]["pending"]["error"])
+        self.assertEqual(cells["de10-nano/fes.pong"]["main"], "1" * 40)  # previous object kept
+        self.assertNotIn("pending", cells["de10-nano/fes.menu"])
+        # MENU rebuilt and qualified on its own; Pong was not rebuilt.
+        self.assertEqual(self.built[-1], ("2" * 40, "fes.menu"))
+        self.assertNotIn(("2" * 40, "fes.pong"), self.built)
+        self.assertEqual(nightly.read(self.store / "state.json")["releases"]["kit"]["current"], previous)
+
+    def test_pcxt_com_gates_only_the_pcxt_cell(self):
+        receipt = dict(families={"pcxt": "success", "application": "success", "menu": "success"},
+                       pcxt_com="failure")
+        self.assertIsNone(nightly.simulation_blocker(receipt, nightly.recipes.recipe_for("fes.menu")))
+        self.assertIn("COM", nightly.simulation_blocker(receipt, nightly.recipes.recipe_for("fes.pcxt-dos")))
 
     def test_new_software_needs_its_own_admission_and_corruption_fails_closed(self):
         previous = self.seed()
