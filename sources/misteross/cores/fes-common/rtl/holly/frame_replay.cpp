@@ -1,6 +1,7 @@
 // Feed captured bus words to the RTL ingress without decoding TA parameters.
 #include "Vfes_holly_frame.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -47,19 +48,35 @@ void tick(Vfes_holly_frame& renderer) {
 
 // A captured initialization may precede a STARTRENDER for the previous bank.
 // Service that render from the saved VRAM while the new TA stream waits.
-int replay_scene(Vfes_holly_frame& r, const std::string& prefix) {
+int replay_scene(Vfes_holly_frame& r, const std::string& prefix, const char* output) {
     std::ifstream events(prefix + ".events");
     if (!events) throw std::runtime_error("Cannot open scene event log");
     events >> std::hex;
     r.frame_ready = 1;
     r.texture_ready = 1;
     unsigned words = 0;
+    std::vector<uint16_t> frame(width * height);
+    std::vector<bool> seen(frame.size());
+    unsigned pixels = 0, renders = 0, completed = 0;
     auto advance = [&] {
         r.eval();
+        if (output && r.frame_begin) {
+            std::fill(seen.begin(), seen.end(), false);
+            pixels = 0;
+        }
+        if (output && r.frame_valid) {
+            const unsigned x = r.frame_x, y = r.frame_y;
+            if (x >= width || y >= height || seen[y * width + x])
+                throw std::runtime_error("Unexpected or repeated pixel in scene render");
+            seen[y * width + x] = true;
+            frame[y * width + x] = r.frame_color;
+            ++pixels;
+        }
         if (r.texture_valid) {
             read_texture_line(r);
         }
         tick(r);
+        if (output && r.frame_done) ++completed;
         if (r.fault)
             throw std::runtime_error("Captured Holly fault after " + std::to_string(words) +
                                      " TA words (" + std::to_string(words / 8) + " full packets)");
@@ -87,6 +104,7 @@ int replay_scene(Vfes_holly_frame& r, const std::string& prefix) {
             if (a == 0x20) r.texture_half_offset = (b >> 2) & 1;
             r.list_init = a == 0x51;
             r.start = a == 5;
+            if (r.start) ++renders;
             advance();
             r.reg_valid = r.list_init = r.start = 0;
         } else if (tag == 'T') {
@@ -105,26 +123,37 @@ int replay_scene(Vfes_holly_frame& r, const std::string& prefix) {
         } else throw std::runtime_error("Unknown scene event");
     }
     if (!events.eof()) throw std::runtime_error("Malformed scene event");
+    if (output && !renders) throw std::runtime_error("Scene contains no STARTRENDER");
     for (unsigned wait=0; wait<100000000; ++wait) {
         advance();
-        if (r.ta_ready && wait >= 32) {
+        if (r.ta_ready && wait >= 32 && (!output || completed == renders)) {
             std::cout << "Accepted " << words << " captured TA words without a fault\n";
+            if (output) {
+                if (pixels != frame.size())
+                    throw std::runtime_error("Incomplete scene render: " + std::to_string(pixels) + " pixels");
+                std::ofstream file(output, std::ios::binary);
+                if (!file.write(reinterpret_cast<const char*>(frame.data()), frame.size() * sizeof(frame[0])))
+                    throw std::runtime_error("Cannot write scene image");
+                std::cout << "Rendered " << pixels << " pixels after " << clocks << " replay cycles\n";
+            }
             return 0;
         }
     }
-    throw std::runtime_error("Scene drain timeout");
+    throw std::runtime_error("Scene drain timeout after " + std::to_string(clocks) +
+                             " cycles, " + std::to_string(completed) + "/" +
+                             std::to_string(renders) + " renders and " + std::to_string(pixels) + " pixels");
 }
 } // namespace
 
 int main(int argc, char** argv) {
     const bool snapshot = argc == 4 && std::string(argv[1]) == "--snapshot";
-    if (!snapshot && argc != 2 && argc != 3 && argc != 10 && argc != 11 && argc != 12) {
-        std::cerr << "Usage: frame_replay --snapshot capture-prefix frame.rgb565\n       frame_replay --scene capture-prefix\n       frame_replay frame.rgb565 [vram64.bin [isp region ol ol_limit isp_limit next_opb alloc [fb_w_ctrl [pt_alpha_ref]]]] < packets.hex\n";
+    const bool scene = (argc == 3 || argc == 4) && std::string(argv[1]) == "--scene";
+    if (!scene && !snapshot && argc != 2 && argc != 3 && argc != 10 && argc != 11 && argc != 12) {
+        std::cerr << "Usage: frame_replay --snapshot capture-prefix frame.rgb565\n       frame_replay --scene capture-prefix [frame.rgb565]\n       frame_replay frame.rgb565 [vram64.bin [isp region ol ol_limit isp_limit next_opb alloc [fb_w_ctrl [pt_alpha_ref]]]] < packets.hex\n";
         return 1;
     }
 
     try {
-        const bool scene = argc == 3 && std::string(argv[1]) == "--scene";
         if (argc >= 3) {
             std::ifstream input((scene || snapshot) ? std::string(argv[2])+".vram64" : argv[2], std::ios::binary);
             if (!input.read(reinterpret_cast<char*>(vram.data()), vram.size()) ||
@@ -152,7 +181,7 @@ int main(int argc, char** argv) {
         renderer.reset = 0;
         renderer.eval();
 
-        if (scene) return replay_scene(renderer, argv[2]);
+        if (scene) return replay_scene(renderer, argv[2], argc == 4 ? argv[3] : nullptr);
 
         unsigned words = 0;
         auto reg = [&](unsigned word, uint32_t value) {

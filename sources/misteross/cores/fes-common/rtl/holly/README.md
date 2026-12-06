@@ -50,11 +50,16 @@ coordinates. A polygon header selects clipping off, keep inside, or keep
 outside. Clipping filters the object pointer lists. As with other offscreen
 strips, the current binner still stores the ISP parameters for fully clipped
 strips.
+Non-finite vertices mask only the triangles that reference them, including
+across strip splits. Large finite coordinates saturate to the tile guard
+band rather than faulting. This is not full clipping of triangles that cross
+that guard band.
 Opaque, flat untextured sprite headers supply packed ARGB and a 64-byte
 vertex parameter per quad. For the existing opaque render states the TA emits
 a two-triangle strip and derives the fourth reciprocal depth from the other
 three vertices when they differ. Depth-never sprites consume both halves
-without emitting a strip. Textured and translucent sprites are not supported.
+without emitting a strip. Visible textured and translucent sprites are not
+supported.
 For an untextured XYZ+ARGB background strip, the region walker fetches the three
 packed colors through the ISP background tag at the start of the render.
 Each cleared region draws the background at the programmed reciprocal depth
@@ -71,10 +76,16 @@ and the framebuffer interrupt still waits for the last accepted VRAM write.
 
 The tile store retains eight bits per channel through opaque shading and translucent blending.
 At RGB565 writeout it applies a 4×4 ordered dither when the BIOS sets FB_W_CTRL bit 3.
-STARTRENDER latches this setting for the frame. The TA accepts
-flat intensity and packed ARGB Gouraud polygons with floating-point UVs in the translucent list,
-twiddled or linear ARGB1555, RGB565 and ARGB4444 textures with power-of-two dimensions and natural pitch, point or bilinear filtering, modulate-alpha
-shading and source-alpha blending. The sampler computes perspective UVs
+STARTRENDER latches this setting for the frame. The TA accepts packed and
+intensity color for the supported opaque and translucent polygons, including
+packed 16-bit UVs and two-packet base/offset intensity headers. It expands
+packed UVs before writing the vertex words. The sampler supports twiddled or
+linear ARGB1555, RGB565 and ARGB4444 textures with power-of-two dimensions
+and natural pitch, point or bilinear filtering, and modulate-alpha shading.
+For twiddled VQ textures it reads the index then the selected codebook
+halfword through the same coherent cache. Mip chains use their largest
+stored level. Per-fragment LOD selection is not implemented.
+The sampler computes perspective UVs
 from raster edge weights and reciprocal depth. Registered normalization and
 DSP stages prepare successive fragments in parallel. For point samples with
 constant shade, a seven-stage radix-four U/V pipeline preserves the exact
@@ -121,13 +132,17 @@ submission order breaking ties. The autosorted pass compares reciprocal depth
 with greater-or-equal and keeps the opaque depth through blending. The walker
 keeps 16 entries per batch and
 rescans the region’s VRAM list when another batch is needed. Intersecting
-translucent triangles can still require per-pixel ordering.
+translucent triangles can still require per-pixel ordering. The translucent
+pass supports source-alpha/inverse-source-alpha and saturating
+source-alpha/one blending.
 Six-word regions visit the punch-through list after opaque resolve and before
 translucency. Packed, directly textured punch-through polygons use the same
 sampler. `PT_ALPHA_REF` is latched at STARTRENDER. Fragments below the threshold
 change neither color nor depth. Accepted fragments are opaque and write depth
-using a greater-or-equal test. Modifier geometry and other blend modes remain
-outside this diagnostic's subset.
+using a greater-or-equal test. The TA bins modifier-volume triangles into
+their own lists and reports list completion. The region walker skips those
+lists until modifier-volume shadow rendering is implemented. Fog, shadow
+rendering and other blend modes remain outside this subset.
 The framebuffer writer snapshots the programmed window at STARTRENDER,
 applies its clipping and stride, and shares the external PVR memory port
 with texture reads and CPU and DMA traffic. The host diagnostic backs
@@ -172,9 +187,20 @@ records the initial register settings and subsequent PVR register writes and
 accepted TA words with their SH-4 cycle numbers. External VRAM writes after
 list initialization are outside the journal. After the probe exits, replay
 the surviving submission using `Vfes_holly_frame --scene scene` from the
-`frame-replay-model` build. Exit code 2 and the Holly fault trace identify a
+`frame-replay-model` build. Add an RGB565 output filename to require the
+journal's renders to finish and write the last complete 640×480 frame.
+Exit code 2 and the Holly fault trace identify a
 reproduced renderer failure. Compare the fault flags, state and packet words
 with the original BIOS run.
+
+For a single-context Flycast STARTRENDER capture, save the raw TA packet
+buffer as `capture.ta-<context>`, the PVR register image as
+`capture.pvr_regs`, and the 8 MiB VRAM in 64-bit aperture order as
+`capture.vram64`. Run `python3 scene_from_flycast.py capture scene` and
+`Vfes_holly_frame --scene scene frame.rgb565`. This reconstructs the TA
+lists from the raw packets against the captured guest VRAM. If the guest
+background overlaps the replay's ISP allocation, the converter advances the
+replay ISP cursor past that block to preserve the original background.
 
 Use `frame_replay --snapshot capture-prefix output.rgb565` to render the region lists already stored in a captured VRAM image with its saved PVR registers.
 

@@ -13,6 +13,7 @@ module fes_holly_ta (
     output logic [31:0] vertex_word,
     output logic [31:0] isp, tsp, tcw,
     output logic [7:0][15:0] vx, vy,
+    output logic [7:0] finite_vertex,
     output logic [1:0] user_clip_mode,
     output logic [5:0] user_xmin, user_xmax,
     output logic [3:0] user_ymin, user_ymax,
@@ -25,13 +26,14 @@ module fes_holly_ta (
     state_t state;
     logic [31:0] words [8];
     logic [2:0] beat;
-    logic list_open, header, submit_mode, float_color_mode, intensity_mode, strip_end;
+    logic list_open, header, submit_mode, float_color_mode, intensity_mode, uv16, strip_end;
+    logic color_second;
     logic [3:0] strip_limit, next_strip_limit;
-    logic opaque_mode, texture_mode, translucent_mode, position_valid;
-    logic signed [25:0] scaled_x, scaled_y, scaled_z;
-    logic [8:0] vertex_intensity;
-    logic [24:0] scaled_intensity;
+    logic opaque_mode, texture_mode, translucent_mode, finite_position;
+    logic signed [25:0] scaled_x, scaled_y;
+    logic [8:0] vertex_intensity, offset_intensity;
     logic [31:0] face_color, decoded_argb, intensity_color;
+    logic [31:0] face_offset, decoded_offset, intensity_offset;
     logic [19:0] user_clip_rect;
     logic [6:0][31:0] vertices [8];
     assign vertex_word = vertices[read_vertex][read_field];
@@ -91,63 +93,79 @@ module fes_holly_ta (
 
     wire reset_packet = reset || new_list;
     assign ready = state == RECEIVE && !reset_packet;
-    assign idle = state == RECEIVE && beat == 0 && !sprite_second;
+    assign idle = state == RECEIVE && beat == 0 && !sprite_second && !color_second;
     assign strip_valid = state == EMIT && !reset_packet;
     assign next_strip_limit = strip_length(words[0][19:18]);
     wire sprite_header = words[0][31:29] == 5;
     wire global_header = words[0][31:29] == 4 || sprite_header;
-    wire sprite_supported = list == 0 && words[0][7:0] == 0 &&
-        (words[1][31:29] == 0 || ((words[1][31:29] inside {3'd4, 3'd6}) &&
+    wire modifier_mode = list inside {3'd1, 3'd3};
+    wire sprite_supported = (list inside {3'd0, 3'd2, 3'd4}) && words[0][7:0] == 0 &&
+        (words[1][31:29] == 0 || (list == 0 && (words[1][31:29] inside {3'd4, 3'd6}) &&
          words[1][28:27] <= 1 && !words[1][26] && (words[2] & 32'hfff0_0000) == 32'h2080_0000));
-    wire opaque_intensity = (words[0] & 32'h0700_007f) == 32'h22;
+    wire opaque_replace = (words[2] & 32'hff70_0000) == 32'h2000_0000;
     // Opaque replacement with table fog or disabled fog. Keep TSP intact so
     // a renderer implementing the fog table can use the original selection.
     assign opaque_mode = list == 0 && (words[1][31:29] inside {3'd4, 3'd6}) &&
                         words[1][28:27] <= 1 && !words[1][26] &&
-                        (opaque_intensity ? (words[2] & 32'hff70_0000) == 32'h2000_0000 :
-                         (((words[0] & 32'h0700_00ff) inside {32'h0, 32'h10, 32'h2}) &&
-                          (words[2] & 32'hfff0_0000) == 32'h2080_0000));
+                        ((words[0] & 32'h0700_007f) inside {32'h0, 32'h10, 32'h2, 32'h12, 32'h22}) &&
+                        opaque_replace;
     // Packed untextured ARGB with source-alpha/inverse-source-alpha blending.
     assign translucent_mode = list == 2 && (words[0][7:0] inside {8'h00, 8'h02}) &&
                               (words[1][31:29] inside {3'd4, 3'd6}) &&
                               words[1][28:27] <= 1 && !words[1][26] &&
                               (words[2] & 32'hfff0_0000) == 32'h9490_0000;
-    // 32-bit UV intensity or packed Gouraud polygons, direct 16-bit texels, modulate alpha,
-    // source-alpha / inverse-source-alpha into the primary tile buffer.
-    assign texture_mode = ((list == 2 && (words[2] & 32'hfff8_1000) == 32'h9490_0000 &&
-                            (words[0][7:0] inside {8'h28, 8'h0a, 8'h0e})) ||
-                           (list == 4 && ((words[2] & 32'hfff8_1000) inside {32'h9490_0000, 32'h2090_0000}) &&
-                            words[0][7:0] == 8'h0a) ||
-                           (list == 0 && (words[2] & 32'hfff8_1000) == 32'h2088_0000 &&
-                            words[0][7:0] == 8'h0a)) &&
+    // Single-volume packed and intensity polygons with direct or VQ texture
+    // data. The sampler uses the highest stored image of a mip chain.
+    wire texture_object = (words[0][6:0] inside {7'h08, 7'h09, 7'h0a, 7'h0b,
+                                                 7'h0e, 7'h0f, 7'h28, 7'h2a, 7'h2e});
+    assign texture_mode = ((list == 0 && opaque_replace) ||
+                           (list == 2 && ((words[2] & 32'hff70_1000) inside {32'h9410_0000, 32'h8410_0000})) ||
+                           (list == 4 && ((words[2] & 32'hfff8_1000) inside {32'h9490_0000, 32'h2090_0000}))) &&
+                          texture_object &&
                           (words[1][31:29] inside {3'd4, 3'd6}) &&
                           words[1][28:27] <= 1 && !words[1][26] &&
                           words[2][14:13] <= 1 && words[2][7:6] == 3 &&
-                          words[3][31:30] == 0 && words[3][29:27] <= 3'd2 &&
+                          (!(|words[3][31:30]) || !words[3][26]) && words[3][29:27] <= 3'd2 &&
                           words[3][25:21] == 0;
-    assign scaled_intensity = magnitude(words[6][30:0], 8);
-    assign vertex_intensity = words[6][31] ? 9'd0 :
-                              |scaled_intensity[24:8] ? 9'd256 : {1'b0, scaled_intensity[7:0]};
+    function automatic logic [8:0] intensity_factor(input logic [31:0] value);
+        logic [24:0] scaled_component;
+        scaled_component = magnitude(value[30:0], 8);
+        return value[31] ? 9'd0 : |scaled_component[24:8] ? 9'd256 : {1'b0, scaled_component[7:0]};
+    endfunction
+    assign vertex_intensity = intensity_factor(words[6]);
+    assign offset_intensity = intensity_factor(words[7]);
     assign intensity_color[31:24] = face_color[31:24];
+    assign intensity_offset[31:24] = face_offset[31:24];
     for (genvar lane = 0; lane < 3; ++lane) begin : intensity
-        (* multstyle = "dsp" *) logic [16:0] product;
+        (* multstyle = "dsp" *) logic [16:0] product, offset_product;
         assign product = face_color[lane*8+:8] * vertex_intensity;
+        assign offset_product = face_offset[lane*8+:8] * offset_intensity;
         assign intensity_color[lane*8+:8] = 8'(product >> 8);
+        assign intensity_offset[lane*8+:8] = 8'(offset_product >> 8);
     end
-    assign position_valid = scaled_x == 26'($signed(scaled_x[15:0])) &&
-                            scaled_y == 26'($signed(scaled_y[15:0])) &&
-                            scaled_z[25:24] == 0;
+    function automatic logic [15:0] bin_coord(input logic signed [25:0] value);
+        if (value > 26'sd32767) return 16'h7fff;
+        if (value < -26'sd32768) return 16'h8000;
+        return value[15:0];
+    endfunction
 
     // TA supplies A.xyz, B.xyz, C.xyz, and D.xy in two 32-byte transfers.
     // Strip order D,C,A,B gives coverage of both halves on the A-C diagonal.
     always_comb begin
         {vert_x, vert_y, vert_z} = {words[1], words[2], words[3]};
-        if (state inside {SPRITE_CONVERT, SPRITE_STORE}) case (sprite_point)
-            0: {vert_x, vert_y, vert_z} = {words[2], words[3], sprite_first[2]};
-            1: {vert_x, vert_y, vert_z} = {sprite_first[6], words[0], words[1]};
-            2: {vert_x, vert_y, vert_z} = {sprite_first[0], sprite_first[1], sprite_first[2]};
-            3: {vert_x, vert_y, vert_z} = {sprite_first[3], sprite_first[4], sprite_first[5]};
-        endcase
+        if (state inside {SPRITE_CONVERT, SPRITE_STORE}) begin
+            if (modifier_mode) case (sprite_point)
+                0: {vert_x, vert_y, vert_z} = {sprite_first[0], sprite_first[1], sprite_first[2]};
+                1: {vert_x, vert_y, vert_z} = {sprite_first[3], sprite_first[4], sprite_first[5]};
+                default: {vert_x, vert_y, vert_z} = {sprite_first[6], words[0], words[1]};
+            endcase
+            else case (sprite_point)
+                0: {vert_x, vert_y, vert_z} = {words[2], words[3], sprite_first[2]};
+                1: {vert_x, vert_y, vert_z} = {sprite_first[6], words[0], words[1]};
+                2: {vert_x, vert_y, vert_z} = {sprite_first[0], sprite_first[1], sprite_first[2]};
+                3: {vert_x, vert_y, vert_z} = {sprite_first[3], sprite_first[4], sprite_first[5]};
+            endcase
+        end
     end
     wire signed [89:0] depth_numerator = 90'(depth_products[0]) +
                                          90'(depth_products[1]) + 90'(depth_products[2]);
@@ -225,7 +243,7 @@ module fes_holly_ta (
     // snapshots it for the strips that follow, independently of global clip.
     always_ff @(posedge clk) begin
         if (reset) user_clip_rect <= {6'd0, 6'd39, 4'd0, 4'd14};
-        else if (!new_list && state == INTERPRET && !sprite_second &&
+        else if (!new_list && state == INTERPRET && !sprite_second && !color_second &&
                  strip_size == 0 && words[0][31:29] == 1)
             user_clip_rect <= {words[4][5:0], words[6][5:0], words[5][3:0], words[7][3:0]};
     end
@@ -236,41 +254,52 @@ module fes_holly_ta (
     always_ff @(posedge clk) begin
         case (state)
             RECEIVE: if (valid) words[beat] <= data;
+            INTERPRET: if (color_second) begin
+                face_color <= {channel(words[0]), channel(words[1]), channel(words[2]), channel(words[3])};
+                face_offset <= {channel(words[4]), channel(words[5]), channel(words[6]), channel(words[7])};
+            end
             CONVERT, SPRITE_CONVERT: if (state == CONVERT && global_header) begin
                 // Dummy headers in empty lists do not need renderable modes.
-                submit_mode <= sprite_header ? sprite_supported : opaque_mode || texture_mode || translucent_mode;
+                submit_mode <= sprite_header ? sprite_supported : modifier_mode || opaque_mode || texture_mode || translucent_mode;
                 textured <= !sprite_header && texture_mode;
                 shadow <= !sprite_header && words[0][7];
                 sprite_mode <= sprite_header;
                 sprite_never <= words[1][31:29] == 0;
                 user_clip_mode <= words[0][17:16];
                 {user_xmin, user_xmax, user_ymin, user_ymax} <= user_clip_rect;
-                isp <= {words[1][31:26], words[0][3:0], words[1][21:0]};
+                isp <= modifier_mode ? words[1] : {words[1][31:26], words[0][3:0], words[1][21:0]};
                 tsp <= words[2];
                 tcw <= words[3];
                 intensity_mode <= words[0][5];
+                uv16 <= words[0][0];
                 face_color <= sprite_header ? words[4] :
                     {channel(words[4]), channel(words[5]), channel(words[6]), channel(words[7])};
                 float_color_mode <= words[0][4];
             end else begin
                 scaled_x <= scaled(vert_x, 4);
                 scaled_y <= scaled(vert_y, 4);
-                scaled_z <= scaled(vert_z, 16);
+                finite_position <= vert_x[30:23] != 8'hff && vert_y[30:23] != 8'hff &&
+                                   vert_z[30:23] != 8'hff;
                 decoded_argb <= float_color_mode ?
                     {channel(words[4]), channel(words[5]), channel(words[6]), channel(words[7])} :
                     intensity_mode ? intensity_color : words[6];
+                decoded_offset <= intensity_mode ? intensity_offset : words[7];
             end
-            VERTEX: if (position_valid) begin
-                vertices[strip_size[2:0]] <= {words[7], decoded_argb, words[5], textured ? words[4] : decoded_argb,
+            VERTEX: begin
+                vertices[strip_size[2:0]] <= {decoded_offset, decoded_argb,
+                                               uv16 ? {words[4][15:0],16'd0} : words[5],
+                                               textured ? (uv16 ? {words[4][31:16],16'd0} : words[4]) : decoded_argb,
                                                words[3], words[2], words[1]};
-                vx[strip_size[2:0]] <= scaled_x[15:0];
-                vy[strip_size[2:0]] <= scaled_y[15:0];
+                vx[strip_size[2:0]] <= bin_coord(scaled_x);
+                vy[strip_size[2:0]] <= bin_coord(scaled_y);
+                finite_vertex[strip_size[2:0]] <= finite_position;
             end
             SPRITE_STORE: begin
                 // The raw float positions remain selected while storing.
                 vertices[3'(sprite_point)] <= {96'd0, face_color, vert_z, vert_y, vert_x};
-                vx[3'(sprite_point)] <= scaled_x[15:0];
-                vy[3'(sprite_point)] <= scaled_y[15:0];
+                vx[3'(sprite_point)] <= bin_coord(scaled_x);
+                vy[3'(sprite_point)] <= bin_coord(scaled_y);
+                finite_vertex[3'(sprite_point)] <= finite_position;
             end
             SPRITE_Z: vertices[0][2] <= depth_float(fourth_depth);
             RETAIN: begin
@@ -280,6 +309,8 @@ module fes_holly_ta (
                 vx[1] <= vx[3'(strip_size-1)];
                 vy[0] <= vy[3'(strip_size-2)];
                 vy[1] <= vy[3'(strip_size-1)];
+                finite_vertex[0] <= finite_vertex[3'(strip_size-2)];
+                finite_vertex[1] <= finite_vertex[3'(strip_size-1)];
             end
             default: ;
         endcase
@@ -297,6 +328,7 @@ module fes_holly_ta (
             strip_limit <= 3;
             fault <= 0;
             sprite_second <= 0;
+            color_second <= 0;
         end else begin
             case (state)
                 RECEIVE: if (valid) begin
@@ -311,9 +343,10 @@ module fes_holly_ta (
                 end
                 INTERPRET: begin
                     state <= RECEIVE;
-                    if (sprite_second) begin
+                    if (color_second) color_second <= 0;
+                    else if (sprite_second) begin
                         sprite_second <= 0;
-                        if (!sprite_never) begin
+                        if (!sprite_mode || !sprite_never) begin
                             sprite_point <= 0;
                             state <= SPRITE_CONVERT;
                         end
@@ -339,7 +372,7 @@ module fes_holly_ta (
                         end else fault <= 1;
                         7: if (header && submit_mode) begin
                             strip_end <= words[0][28];
-                            if (!sprite_mode) state <= CONVERT;
+                            if (!sprite_mode && !modifier_mode) state <= CONVERT;
                             else if (words[0][28]) begin
                                 for (int i = 0; i < 7; i++) sprite_first[i] <= words[i+1];
                                 sprite_second <= 1;
@@ -348,11 +381,15 @@ module fes_holly_ta (
                         default: fault <= 1;
                     endcase
                 end
-                CONVERT: state <= global_header ? RECEIVE : VERTEX;
+                CONVERT: begin
+                    if (!sprite_header && global_header && texture_mode && words[0][5:4] == 2 && words[0][2])
+                        color_second <= 1;
+                    state <= global_header ? RECEIVE : VERTEX;
+                end
                 SPRITE_CONVERT: state <= SPRITE_STORE;
-                SPRITE_STORE: if (!position_valid) begin
-                    fault <= 1;
-                    state <= RECEIVE;
+                SPRITE_STORE: if (modifier_mode && sprite_point == 2) begin
+                    strip_size <= 3;
+                    state <= EMIT;
                 end else if (sprite_point != 3) begin
                     sprite_point <= sprite_point + 1'b1;
                     state <= SPRITE_CONVERT;
@@ -370,11 +407,7 @@ module fes_holly_ta (
                     strip_size <= 4;
                     state <= EMIT;
                 end
-                VERTEX: if (!position_valid) begin
-                    fault <= 1;
-                    strip_size <= 0;
-                    state <= RECEIVE;
-                end else begin
+                VERTEX: begin
                     strip_size <= strip_size + 1'b1;
                     if ((strip_end || strip_size + 4'd1 == strip_limit) && strip_size >= 2) begin
                         state <= EMIT;
@@ -393,5 +426,5 @@ module fes_holly_ta (
             endcase
         end
     end
-    wire unused_fields = &{1'b0, scaled_z[23:0], divide_remainder[55]};
+    wire unused_fields = &{1'b0, divide_remainder[55]};
 endmodule

@@ -12,7 +12,7 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
     input  logic [4:0]         cmd_x, cmd_y,
     input  logic [15:0]        cmd_color,
     input  logic [31:0]        cmd_depth,
-    input  logic               cmd_depth_equal, cmd_blend, cmd_keep_depth,
+    input  logic               cmd_depth_equal, cmd_blend, cmd_keep_depth, cmd_additive,
     input  logic [31:0]        cmd_argb,
     input  logic signed [31:0] cmd_dx, cmd_dy,
     input  logic               draw_bank, drain_bank, drain_read,
@@ -109,6 +109,7 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
         wire unused_color = &{1'b0, cmd_color};
         logic [31:0] source_argb, blended;
         logic [8:0] source_factor, destination_factor;
+        logic additive;
         // Top-down framebuffer coordinates. A tile spans eight whole dither periods.
         localparam logic [3:0] THRESHOLD [16] = '{
             5, 13, 7, 15, 9, 1, 11, 3, 6, 14, 4, 12, 10, 2, 8, 0
@@ -126,16 +127,18 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
         assign unused_bits = &{1'b0,threshold[0],red[2:0],green[1:0],blue[2:0]};
         assign write_color = state == BLEND_WRITE ? blended : source_argb;
         assign source_factor = {1'b0, source_argb[31:24]} + 9'(&source_argb[31:24]);
-        assign destination_factor = 9'd256 - source_factor;
+        assign destination_factor = additive ? 9'd256 : 9'd256 - source_factor;
 
         always_ff @(posedge clk) if (accepted) begin
             blend <= cmd_blend;
+            additive <= cmd_additive;
             source_argb <= cmd_argb;
         end
         for (genvar i = 0; i < 4; ++i) begin : channels
             // Each product truncates before the two terms are added.
             (* multstyle = "dsp" *) logic [16:0] source_product, destination_product;
-            assign blended[i*8+:8] = 8'(source_product >> 8) + 8'(destination_product >> 8);
+            wire [8:0] sum = 9'(source_product >> 8) + 9'(destination_product >> 8);
+            assign blended[i*8+:8] = sum[8] ? 8'hff : sum[7:0];
             always_ff @(posedge clk) if (state == BLEND_PRODUCTS) begin
                 source_product <= source_argb[i*8+:8] * source_factor;
                 destination_product <= read_color[draw_bank][i*8+:8] * destination_factor;
@@ -154,7 +157,7 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
         always_ff @(posedge clk) if (accepted) color <= cmd_color;
         logic unused;
         assign tag_data = 0;
-        assign unused = &{1'b0, tag_read, tag_address, primitive_tag, cmd_blend, cmd_argb, dither, draw_bank, drain_bank, drain_read, drain_address};
+        assign unused = &{1'b0, tag_read, tag_address, primitive_tag, cmd_blend, cmd_argb, dither, draw_bank, drain_bank, drain_read, drain_address, cmd_additive};
         assign pixel_color = tile_read[15:0];
         assign write_color = color;
         assign blend = 0;

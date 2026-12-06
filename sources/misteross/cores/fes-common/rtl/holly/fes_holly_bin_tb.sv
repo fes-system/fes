@@ -13,6 +13,7 @@ module fes_holly_bin_tb;
     logic [3:0] strip_size=3;
     logic [31:0] isp='hc0000000,tsp='h20800000,tcw=0,vertex_word;
     logic [7:0][15:0] vx='0,vy='0;
+    logic [7:0] finite_vertex='1;
     logic [1:0] user_clip_mode=0;
     logic [5:0] user_xmin=0,user_xmax=0;
     logic [3:0] user_ymin=0,user_ymax=0;
@@ -101,6 +102,34 @@ module fes_holly_bin_tb;
                             include_tile, ram['h408+tile*8]);
         end
     endtask
+    task automatic exercise_geometry();
+        clip_x=0;
+        clip_y=0;
+        ol_base='h1020;
+        ol_limit='h1fff;
+        alloc=1;
+        user_clip_mode=0;
+        strip_size=4;
+        finite_vertex=8'b11111110;
+        init=1;
+        @(negedge clk);
+        init=0;
+        do @(negedge clk); while (!idle);
+        submit();
+        // The non-finite vertex excludes only triangle 0, not the strip.
+        assert (!fault && ram['h408]==32'h20200100);
+        list=1;
+        strip_size=3;
+        finite_vertex='1;
+        alloc='h10;
+        init=1;
+        @(negedge clk);
+        init=0;
+        do @(negedge clk); while (!idle);
+        submit();
+        assert (!fault && ram['h408]==32'h80000100 && itp=='h428);
+        assert (ram['h100]==isp && ram['h101]=='h12340000 && ram['h109]=='h12340202);
+    endtask
     initial begin
         repeat (3) @(negedge clk);
         reset=0;
@@ -111,7 +140,8 @@ module fes_holly_bin_tb;
         exercise_clip(0);
         exercise_clip(2);
         exercise_clip(3);
-        $display("Native ISP words, OPB links, allocation, continuation and user tile clip PASS");
+        exercise_geometry();
+        $display("Native ISP words, OPB links, clipping, finite masks and modifier triangles PASS");
         $finish;
     end
 endmodule

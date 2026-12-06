@@ -1,4 +1,4 @@
-// Sample a direct-color 16-bit texture through the 64-bit VRAM aperture.
+// Sample direct-color or VQ 16-bit texels through the 64-bit VRAM aperture.
 // Texture coordinates are signed Q14. Weight each one by edge * reciprocal W
 // before dividing by the sum, so interpolation works on perspective geometry.
 module fes_holly_texture (
@@ -13,7 +13,7 @@ module fes_holly_texture (
     input  logic signed [2:0][17:0] u, v,
     input  logic [62:0] material,
     input  logic [1:0] texture_format,
-    input  logic linear_texture, packed_gouraud, half_offset,
+    input  logic linear_texture, packed_gouraud, half_offset, vq, mipmapped,
     input  logic [2:0][31:0] vertex_colors,
     input  logic [2:0][23:0] vertex_offsets,
     output logic read_valid,
@@ -35,8 +35,9 @@ module fes_holly_texture (
     wire constant_shade = vertex_colors[0] == vertex_colors[1] && vertex_colors[0] == vertex_colors[2] &&
                           vertex_offsets[0] == vertex_offsets[1] && vertex_offsets[0] == vertex_offsets[2];
     wire interpolate_shade = packed_gouraud && !constant_shade;
-    wire point_mode = !bilinear && !interpolate_shade;
-    wire bilinear_stream = bilinear && !interpolate_shade;
+    wire use_full = interpolate_shade || vq;
+    wire point_mode = !vq && !bilinear && !interpolate_shade;
+    wire bilinear_stream = !vq && bilinear && !interpolate_shade;
     logic [3:0] divide_digit;
     logic [25:0] divisor, load_divisor;
     logic [27:0] triple_divisor;
@@ -59,6 +60,13 @@ module fes_holly_texture (
     logic advance_address, cache_ready, texel_valid;
     logic [22:1] word_address;
     logic [15:0] texel;
+    logic cache_texel_valid;
+    typedef enum logic [2:0] {VQ_ADDRESS, VQ_INDEX, VQ_INDEX_WAIT, VQ_TEXEL, VQ_TEXEL_WAIT} vq_state_t;
+    vq_state_t vq_state;
+    logic [22:0] vq_index_base, vq_index_byte;
+    logic [21:0] direct_word_base;
+    logic [7:0] vq_code;
+    logic [1:0] vq_lane;
     logic [3:1][15:0] adjacent_texels;
     logic quad_mode;
     logic [3:1][3:0] quad_offsets;
@@ -188,7 +196,7 @@ module fes_holly_texture (
 
     assign {bilinear, flip_u, flip_v, clamp_u, clamp_v} = material[62:58];
     assign width_log = 4'd3 + {1'b0, material[57:55]};
-    assign height_log = 4'd3 + {1'b0, material[54:52]};
+    assign height_log = mipmapped ? width_log : 4'd3 + {1'b0, material[54:52]};
     assign minor_log = width_log < height_log ? width_log : height_log;
     assign width_mask = (10'b1 << width_log) - 1'b1;
     assign height_mask = (10'b1 << height_log) - 1'b1;
@@ -250,8 +258,8 @@ module fes_holly_texture (
     uv_sum_t u_pair, v_pair, u_tail, v_tail, u_sum, v_sum;
     logic [25:0] weight_pair, denominator;
     wire full_ready = divider_state == DIVIDER_IDLE || take_full;
-    wire start_full = setup_valid[6] && interpolate_shade && full_ready;
-    assign setup_advance = !setup_valid[6] || (interpolate_shade ? full_ready : stream_advance);
+    wire start_full = setup_valid[6] && use_full && full_ready;
+    assign setup_advance = !setup_valid[6] || (use_full ? full_ready : stream_advance);
     assign fragment_ready = setup_advance && !reset;
     assign color_valid = !reset && (point_mode ? point_buffered != 0 : output_pending);
     assign color = point_mode ? point_colors[point_read_slot] : filtered_color;
@@ -392,7 +400,7 @@ module fes_holly_texture (
         point_address_zero <= point_index_zero;
         point_index <= linear_texture ? ((20'(point_v) << width_log) | 20'(point_u)) :
                        point_morton | (20'(point_major) >> minor_log << {minor_log, 1'b0});
-        point_address <= {material[19:0], 2'b0} + {2'b0, point_index};
+        point_address <= direct_word_base + {2'b0, point_index};
     end
     always_ff @(posedge clk) begin
         if (reset) begin
@@ -513,7 +521,7 @@ module fes_holly_texture (
         first_right <= wrap_coord($signed(bilinear_u[0][19:5]) + 15'sd1, width_mask, width_log, clamp_u, flip_u);
         first_lower <= wrap_coord($signed(bilinear_v[0][19:5]) + 15'sd1, height_mask, height_log, clamp_v, flip_v);
         first_index <= texture_index(first_u, first_v);
-        first_quad <= !linear_texture && material[1:0] == 0 &&
+        first_quad <= !linear_texture && direct_word_base[3:0] == 0 &&
                       first_u[9:2] == first_right[9:2] && first_v[9:2] == first_lower[9:2];
         first_offsets[1] <= {first_right[1], first_v[1], first_right[0], first_v[0]};
         first_offsets[2] <= {first_u[1], first_lower[1], first_u[0], first_lower[0]};
@@ -527,14 +535,63 @@ module fes_holly_texture (
     wire [9:0] right_u = wrap_coord(sample_u + 15'sd1, width_mask, width_log, clamp_u, flip_u);
     wire [9:0] lower_v = wrap_coord(sample_v + 15'sd1, height_mask, height_log, clamp_v, flip_v);
     wire [2:0] tap_count = bilinear && !quad_mode ? 3'd4 : 3'd1;
-    assign advance_address = sample_state == FETCH && (!address_valid[2] || cache_ready);
+    assign advance_address = !vq && sample_state == FETCH && (!address_valid[2] || cache_ready);
+
+    // The highest stored level follows all smaller levels. A direct image
+    // has four halfwords for every byte in the equivalent VQ index layout.
+    function automatic logic [16:0] mip_blocks(input logic [2:0] size);
+        case (size)
+            0: return 17'h00006;
+            1: return 17'h00016;
+            2: return 17'h00056;
+            3: return 17'h00156;
+            4: return 17'h00556;
+            5: return 17'h01556;
+            6: return 17'h05556;
+            default: return 17'h15556;
+        endcase
+    endfunction
+    wire [16:0] mip_offset = mipmapped ? mip_blocks(material[57:55]) : 17'd0;
+    always_ff @(posedge clk) begin
+        direct_word_base <= {material[19:0],2'b0} + {3'b0,mip_offset,2'b0};
+        vq_index_base <= {material[19:0],3'b0} + 23'd2048 + {6'b0,mip_offset};
+    end
+
+    // One byte indexes a 2x2 codebook entry. Both reads use the same
+    // coherent cache. Only the codebook response advances the filter tap.
+    wire [9:0] vq_u = wrap_coord(sample_u + 15'(response_tap[0]), width_mask, width_log, clamp_u, flip_u);
+    wire [9:0] vq_v = wrap_coord(sample_v + 15'(response_tap[1]), height_mask, height_log, clamp_v, flip_v);
+    wire [19:0] vq_index = texture_index(vq_u, vq_v);
+    wire vq_request = sample_state == FETCH && (vq_state == VQ_INDEX || vq_state == VQ_TEXEL);
+    wire [21:0] vq_address = vq_state == VQ_INDEX ? vq_index_byte[22:1] :
+                            {material[19:0],2'b0} + {12'b0,vq_code,vq_lane};
+    assign texel_valid = cache_texel_valid && (!vq || vq_state == VQ_TEXEL_WAIT);
+    always_ff @(posedge clk) begin
+        if (reset || !vq || sample_state != FETCH) vq_state <= VQ_ADDRESS;
+        else case (vq_state)
+            VQ_ADDRESS: begin
+                vq_index_byte <= vq_index_base + {5'b0,vq_index[19:2]};
+                vq_lane <= vq_index[1:0];
+                vq_state <= VQ_INDEX;
+            end
+            VQ_INDEX: if (cache_ready) vq_state <= VQ_INDEX_WAIT;
+            VQ_INDEX_WAIT: if (cache_texel_valid) begin
+                vq_code <= vq_index_byte[0] ? texel[15:8] : texel[7:0];
+                vq_state <= VQ_TEXEL;
+            end
+            VQ_TEXEL: if (cache_ready) vq_state <= VQ_TEXEL_WAIT;
+            VQ_TEXEL_WAIT: if (cache_texel_valid) vq_state <= VQ_ADDRESS;
+            default: vq_state <= VQ_ADDRESS;
+        endcase
+    end
 
     fes_holly_texture_cache cache (
         .clk, .reset, .invalidate_all, .write_valid, .write_word, .write_span,
-        .request_valid(point_mode ? point_request : address_valid[2] && sample_state == FETCH),
-        .request_ready(cache_ready), .request_address(point_mode ? point_requests[point_request_read] : word_address),
-        .request_quad(!point_mode && quad_mode), .request_adjacent(quad_offsets),
-        .response_valid(texel_valid), .response_data(texel), .response_adjacent(adjacent_texels),
+        .request_valid(vq ? vq_request : point_mode ? point_request : address_valid[2] && sample_state == FETCH),
+        .request_ready(cache_ready), .request_address(vq ? vq_address :
+                                                    point_mode ? point_requests[point_request_read] : word_address),
+        .request_quad(!vq && !point_mode && quad_mode), .request_adjacent(quad_offsets),
+        .response_valid(cache_texel_valid), .response_data(texel), .response_adjacent(adjacent_texels),
         .read_valid, .read_ready, .read_address, .read_data
     );
 
@@ -660,7 +717,7 @@ module fes_holly_texture (
                 // Morton block. Compare wrapped coordinates so flips,
                 // clamping and edges retain the same address semantics.
                 if (request_count == 0) begin
-                    quad_mode <= bilinear && !linear_texture && material[1:0] == 0 &&
+                    quad_mode <= bilinear && !linear_texture && direct_word_base[3:0] == 0 &&
                                  next_u[9:2] == right_u[9:2] && next_v[9:2] == lower_v[9:2];
                     quad_offsets[1] <= {right_u[1], next_v[1], right_u[0], next_v[0]};
                     quad_offsets[2] <= {next_u[1], lower_v[1], next_u[0], lower_v[0]};
@@ -669,7 +726,7 @@ module fes_holly_texture (
                 request_count <= request_count + 1'b1;
             end
             texel_index <= texture_index(wrapped_u, wrapped_v);
-            word_address <= {material[19:0], 2'b0} + {2'b0, texel_index};
+            word_address <= direct_word_base + {2'b0, texel_index};
         end
     end
 

@@ -22,7 +22,7 @@ module fes_holly_region (
     input logic accepted,
     output logic [5:0] tile_x, tile_y,
     output logic [268:0] triangle,
-    output logic [68:0] material,
+    output logic [71:0] material,
     output logic [2:0][23:0] texture_depth,
     output logic [2:1][31:0] argb,
     output logic [2:0][23:0] offset_rgb,
@@ -98,7 +98,10 @@ module fes_holly_region (
     wire [15:0] bg_flat = {bg_colors[2][23:19],bg_colors[2][15:10],bg_colors[2][7:3]};
     assign triangle = bg ? {1'b1,bg_flat,{3{bg_z}},bg_y,bg_x}
                          : {isp[31:29]==6,flat_rgb,z,y,x};
-    assign material = bg ? {6'b0,bg_gouraud,10'b0,(bg_gouraud ? bg_color0 : bg_colors[2]),20'b0} : {list_word == 1 && isp[25],tcw[28:27],tcw[26],isp[25] ? isp[23] : list_word == 3,
+    // Bits 71:69 carry additive blend, mip chain and VQ respectively.
+    assign material = bg ? {9'b0,bg_gouraud,10'b0,(bg_gouraud ? bg_color0 : bg_colors[2]),20'b0} :
+                       {list_word == 3 && tsp[28:26] == 1,tcw[31:30],
+                       list_word == 1 && isp[25],tcw[28:27],tcw[26],isp[25] ? isp[23] : list_word == 3,
                        isp[25],isp[25] ? tsp[13] : isp[23],tsp[18:15],tsp[5:0],
                        isp[23] ? colors[0] : colors[2],tcw[19:0]};
     logic [2:0][23:0] offsets;
@@ -136,7 +139,9 @@ module fes_holly_region (
     wire hit = parameter_valid[word_ptr[9:2]] && parameter_q[44:32] == word_ptr[22:10];
     wire parameter_ready = lookup ? lookup_ready && (hit || ready) : ready;
     wire [31:0] parameter_data = lookup && hit ? parameter_q[31:0] : rdata;
+    wire modifier_list = list_word inside {3'd2,3'd4};
     assign valid = (state inside {REGION, POINTER, OBJECT, HEADER, VERTEX, BG_HEADER, BG_COLOR, SORT_Z})
+                   && !(state == POINTER && modifier_list)
                    && (!lookup || (lookup_ready && !hit));
     always_ff @(posedge clk) begin
         lookup_valid <= lookup && !reset;
@@ -211,7 +216,10 @@ module fes_holly_region (
                 state <= rdata[30] ? POINTER : CLEAR;
             end
             CLEAR: if (accepted) state <= bg_enabled && !fold_background ? BG_FIRST : POINTER;
-            POINTER: if (ready) begin
+            // These native lists are retained in VRAM. Apply their effect
+            // once the rasterizer has per-pixel modifier volume state.
+            POINTER: if (modifier_list) state <= NEXT_LIST;
+            else if (ready) begin
                 object_ptr <= rdata[22:0];
                 state <= rdata[31] ? NEXT_LIST : OBJECT;
             end

@@ -143,8 +143,10 @@ module fes_holly_texture_tb;
     endfunction
 
     task automatic check_direct_format(input logic linear, input logic [2:0] fmt,
-                                       input logic [15:0] texel, expected_pixel, input bit opaque = 0);
+                                       input logic [15:0] texel, expected_pixel,
+                                       input bit opaque = 0, packed_uv = 0);
         int previous_reads;
+        logic [31:0] u_word;
         previous_reads = reads;
         format_test = 1;
         linear_layout = linear;
@@ -154,18 +156,53 @@ module fes_holly_texture_tb;
         @(negedge clk);
         list_init = 0;
         texture_invalidate = 0;
-        packet('{opaque ? 32'h808c000a : 32'h828c000a, 32'hc8800000,
+        packet('{(opaque ? 32'h808c000a : 32'h828c000a) | 32'(packed_uv), 32'hc8800000,
                  opaque ? 32'h208800c8 : 32'h949000c8,
                  {2'b0, fmt, linear, 26'h20}, 0, 0, 0, 0});
         // All three vertices sample (9/16, 2/8) with white modulation.
-        packet('{32'he0000000, 0, 0, 32'h3f800000, 32'h3f100000, 32'h3e800000, '1, 0});
-        packet('{32'he0000000, 32'h41000000, 0, 32'h3f800000, 32'h3f100000, 32'h3e800000, '1, 0});
-        packet('{32'hf0000000, 0, 32'h41000000, 32'h3f800000, 32'h3f100000, 32'h3e800000, '1, 0});
+        u_word = packed_uv ? 32'h3f103e80 : 32'h3f100000;
+        packet('{32'he0000000, 0, 0, 32'h3f800000, u_word, 32'h3e800000, '1, 0});
+        packet('{32'he0000000, 32'h41000000, 0, 32'h3f800000, u_word, 32'h3e800000, '1, 0});
+        packet('{32'hf0000000, 0, 32'h41000000, 32'h3f800000, u_word, 32'h3e800000, '1, 0});
         packet('{default:0});
         render_frame();
         assert (reads == previous_reads + 1 && primitive_count == 1 && pixels[1][1] == expected_pixel)
             else $fatal(1, "layout %d format %d texel %h got %h expected %h",
                         linear, fmt, texel, pixels[1][1], expected_pixel);
+    endtask
+
+    task automatic check_split_intensity_and_additive();
+        format_test = 0;
+        white_texture = 1;
+        list_init = 1;
+        texture_invalidate = 1;
+        @(negedge clk);
+        list_init = 0;
+        texture_invalidate = 0;
+        // Type 2 supplies both face colors in the second header transfer.
+        packet('{32'h808c00ae,32'hc8800000,32'h208800c0,32'h10000020,0,0,0,0});
+        packet('{32'h3f800000,32'h3f800000,0,0,32'h3f800000,0,32'h3f800000,0});
+        packet('{32'he0000000,0,0,32'h3f800000,0,0,32'h3f000000,32'h3f000000});
+        packet('{32'he0000000,32'h41000000,0,32'h3f800000,0,0,32'h3f000000,32'h3f000000});
+        packet('{32'hf0000000,0,32'h41000000,32'h3f800000,0,0,32'h3f000000,32'h3f000000});
+        packet('{default:0});
+        render_frame();
+        assert (primitive_count == 1 && pixels[1][1] == 16'h7be0)
+            else $fatal(1, "split intensity produced %h", pixels[1][1]);
+        list_init = 1;
+        @(negedge clk);
+        list_init = 0;
+        // Three source-alpha/one layers should saturate red and not green.
+        packet('{32'h828c000a,32'hc8800000,32'h849000c0,32'h10000020,0,0,0,0});
+        for (int i=0; i<3; ++i) begin
+            packet('{32'he0000000,0,0,32'h3f800000,0,0,32'h80ff4000,0});
+            packet('{32'he0000000,32'h41000000,0,32'h3f800000,0,0,32'h80ff4000,0});
+            packet('{32'hf0000000,0,32'h41000000,32'h3f800000,0,0,32'h80ff4000,0});
+        end
+        packet('{default:0});
+        render_frame();
+        assert (primitive_count == 3 && pixels[1][1] == 16'hfae0)
+            else $fatal(1, "source-alpha/one blending produced %h", pixels[1][1]);
     endtask
 
     task automatic overlap_triangle(input bit near_face);
@@ -384,9 +421,11 @@ module fes_holly_texture_tb;
             check_direct_format(layout_index[0], 0, 16'hacf3, 16'h59d3);
             check_direct_format(layout_index[0], 0, 16'h2cf3, 16'h0000);
             check_direct_format(layout_index[0], 1, 16'h2cf3, 16'h2cf3);
+            check_direct_format(layout_index[0], 1, 16'h2cf3, 16'h2cf3, 1, 1);
             check_direct_format(layout_index[0], 0, 16'h7fff, 16'hffff, 1);
             check_direct_format(layout_index[0], 2, 16'hacf3, 16'h8544);
         end
+        check_split_intensity_and_additive();
         check_visibility(0);
         check_visibility(1);
         $display("Opaque resolve shaded only visible pixels in both draw orders");

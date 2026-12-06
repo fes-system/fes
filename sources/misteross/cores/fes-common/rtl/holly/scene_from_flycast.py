@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+"""Reassemble an offline Holly replay from Flycast's STARTRENDER state."""
+
+import argparse
+import shutil
+import struct
+from pathlib import Path
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("capture", type=Path, help="prefix of .pvr_regs, .vram64 and .ta-<context>")
+    parser.add_argument("scene", type=Path, help="new prefix for .events and .vram64")
+    args = parser.parse_args()
+    capture, scene = args.capture, args.scene
+    files = sorted(capture.parent.glob(capture.name + ".ta-*"))
+    if len(files) != 1:
+        parser.error("expected a single TA context")
+    packets = files[0].read_bytes()
+    vram = Path(str(capture) + ".vram64")
+    pvr = Path(str(capture) + ".pvr_regs").read_bytes()
+    if not packets or len(packets) % 32 or vram.stat().st_size != 8 << 20 or len(pvr) < 512:
+        parser.error("expected aligned TA packets, 8 MiB VRAM and a PVR register image")
+    regs = list(struct.unpack_from("<128I", pvr))
+
+    # Flycast does not write the TA's ISP parameters into guest VRAM.
+    # Its STARTRENDER snapshot does contain the CPU's background strip,
+    # sometimes at the address where this replay begins reconstructing ISP
+    # data. Leave that block intact and let Holly generate its pointers from
+    # the next aligned position in the same ISP allocation.
+    bg = regs[0x23]
+    original_isp = regs[0x4A]
+    if ((bg >> 24) & 7) == 1:
+        bg_start = (regs[8] & 0x700000) + (((bg >> 3) & 0x1FFFFF) * 4)
+        bg_end = bg_start + 60 + (bg & 7) * 16
+        if original_isp < bg_end and bg_start <= regs[0x4C]:
+            relocated = (bg_end + 31) & ~31
+            if relocated >= regs[0x4C] or (relocated ^ original_isp) & 0x700000:
+                parser.error("background overlaps the ISP allocation without room in its bank")
+            regs[0x4A] = relocated
+            print(f"Preserved guest background at {bg_start:#08x}; replay ISP starts at {relocated:#08x}")
+
+    shutil.copyfile(vram, Path(str(scene) + ".vram64"))
+    with Path(str(scene) + ".events").open("w") as events:
+        for index, value in enumerate(regs):
+            if index not in (5, 0x51, 0x58):
+                print(f"S {index:x} {value:x}", file=events)
+        print("R 2 51 80000000", file=events)
+        for index, (word,) in enumerate(struct.iter_unpack("<I", packets)):
+            print(f"T {4 + 2*index:x} {word:x} {int(index % 8 == 7)}", file=events)
+        print(f"R {4 + len(packets)//2:x} 5 1", file=events)
+
+
+if __name__ == "__main__":
+    main()

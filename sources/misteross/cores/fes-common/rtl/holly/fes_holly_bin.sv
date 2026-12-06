@@ -11,6 +11,7 @@ module fes_holly_bin (
     input logic [3:0] strip_size,
     input logic [31:0] isp, tsp, tcw, vertex_word,
     input logic [7:0][15:0] vx, vy,
+    input logic [7:0] finite_vertex,
     input logic [1:0] user_clip_mode,
     input logic [5:0] user_xmin, user_xmax,
     input logic [3:0] user_ymin, user_ymax,
@@ -36,7 +37,7 @@ module fes_holly_bin (
     logic [7:0] block_bytes;
     logic [23:0] tile_head, new_block, new_cursor;
     logic intersects;
-    logic [2:0] below_x, above_x, below_y, above_y;
+    logic [2:0] below_x, above_x, below_y, above_y, finite_triangle;
     logic [23:0] limit_isp, limit_ol, origin;
     assign size_code = 2'(sizes >> (4 * (state == INIT_LIST ? init_list : list)));
     // A list's allocation size is fixed throughout a tile initialization or
@@ -55,16 +56,19 @@ module fes_holly_bin (
         assign above_x[i] = x > $signed({1'b0, tx, 9'd504});
         assign below_y[i] = y < $signed({1'b0, ty, 9'd8});
         assign above_y[i] = y > $signed({1'b0, ty, 9'd504});
+        assign finite_triangle[i] = finite_vertex[tri_index+3'(i)];
     end
     wire inside_clip = tx >= user_xmin && tx <= user_xmax &&
                        ty >= {2'b0,user_ymin} && ty <= {2'b0,user_ymax};
     wire include_tile = !user_clip_mode[1] || inside_clip != user_clip_mode[0];
-    assign intersects = include_tile && !((&below_x) || (&above_x) || (&below_y) || (&above_y));
+    assign intersects = (&finite_triangle) && include_tile &&
+                        !((&below_x) || (&above_x) || (&below_y) || (&above_y));
     assign idle = state == IDLE;
     assign strip_ready = state == FINISH;
     assign fault = state == FAILED;
     // ISP bit 24 adds a packed offset color after the base color.
-    wire [2:0] vertex_skip = textured ? (isp[24] ? 3'd4 : 3'd3) : 3'd1;
+    wire modifier = list inside {3'd1, 3'd3};
+    wire [2:0] vertex_skip = modifier ? 3'd0 : textured ? (isp[24] ? 3'd4 : 3'd3) : 3'd1;
     always_comb begin
         valid = 1;
         write = 1;
@@ -86,7 +90,7 @@ module fes_holly_bin (
                 wdata = {8'he0,new_block};
                 valid = !new_block[23] && (sizes[20] ? new_block >= limit_ol : new_cursor-1 <= limit_ol);
             end
-            APPEND: wdata = {1'b0, mask_bits, shadow, vertex_skip,
+            APPEND: wdata = {modifier ? 7'b1000000 : {1'b0,mask_bits}, shadow, vertex_skip,
                              21'((strip_start - origin) >> 2)};
             TERMINATE: ;
             default: valid = 0;
@@ -143,7 +147,7 @@ module fes_holly_bin (
             else if (ready) begin
                 itp <= itp + 4;
                 if (state == HEADER) begin
-                    if (header_word == 2) begin
+                    if (modifier || header_word == 2) begin
                         read_field <= 0;
                         read_vertex <= 0;
                         state <= VERTICES;

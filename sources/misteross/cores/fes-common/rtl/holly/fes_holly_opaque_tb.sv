@@ -20,7 +20,7 @@ module fes_holly_opaque_tb;
     logic [2:1][31:0] tri_argb = '0;
     logic [2:0][23:0] tri_offset = '0;
     logic signed [2:0][17:0] tri_u = '0, tri_v = '0;
-    logic [68:0] material = '0;
+    logic [71:0] material = '0;
     logic texture_half_offset = 0, texture_ready = 0;
     logic [255:0] texture_data = '0;
     logic texture_invalidate = 0, texture_write = 0;

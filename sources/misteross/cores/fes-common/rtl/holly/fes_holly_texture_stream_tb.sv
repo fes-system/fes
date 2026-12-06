@@ -13,7 +13,7 @@ module fes_holly_texture_stream_tb;
     logic signed [2:0][17:0] u, v;
     logic [62:0] material;
     logic [1:0] texture_format;
-    logic linear_texture, packed_gouraud, half_offset, stall;
+    logic linear_texture, packed_gouraud, half_offset, stall, vq, mipmapped;
     logic [2:0][31:0] face;
     logic [2:0][23:0] offset;
     int sent, received, clock_count, test_batch;
@@ -33,7 +33,7 @@ module fes_holly_texture_stream_tb;
         .perspective_dividing(dividing), .clk, .reset,
         .invalidate_all(1'b0), .write_valid(1'b0), .write_word(23'b0), .write_span(3'b0),
         .fragment_valid, .fragment_ready, .weights, .depth, .u, .v, .material,
-        .texture_format, .linear_texture, .packed_gouraud, .half_offset,
+        .texture_format, .linear_texture, .packed_gouraud, .half_offset, .vq, .mipmapped,
         .vertex_colors(face), .vertex_offsets(offset),
         .read_valid, .read_ready, .read_address, .read_data, .color_valid, .color_ready, .color
     );
@@ -56,7 +56,7 @@ module fes_holly_texture_stream_tb;
     endfunction
 
     function automatic logic [31:0] lookup(input int column, row, dw, dh);
-        int x, y, minor, upper, texel;
+        int x, y, minor, upper, texel, base_word, mip_block_count;
         logic [15:0] word_at;
         x = wrap(column, 1 << dw, material[59], material[61]);
         y = wrap(row, 1 << dh, material[58], material[60]);
@@ -68,7 +68,17 @@ module fes_holly_texture_stream_tb;
             for (int i = 0; i < minor; ++i)
                 texel |= (((x >> i) & 1) << (2*i+1)) | (((y >> i) & 1) << (2*i));
         end
-        word_at = memory_texel((texel + 4*int'(material[19:0])) & 32'h003fffff);
+        base_word = 4*int'(material[19:0]);
+        // Sum the smaller levels, including the three padding texels before
+        // 1x1. VQ uses one byte per four texels and a 2048-byte codebook.
+        mip_block_count = mipmapped ? ((1 << (2 * dw)) + 8) / 12 : 0;
+        if (vq) begin
+            logic [15:0] indices;
+            logic [7:0] code;
+            indices = memory_texel((base_word + 1024 + mip_block_count/2 + texel/8) & 32'h003fffff);
+            code = (texel & 4) != 0 ? indices[15:8] : indices[7:0];
+            word_at = memory_texel((base_word + int'(code)*4 + (texel & 3)) & 32'h003fffff);
+        end else word_at = memory_texel((base_word + mip_block_count*4 + texel) & 32'h003fffff);
         case (texture_format)
             0: return {{8{word_at[15]}}, word_at[14:10], word_at[14:12],
                        word_at[9:5], word_at[9:7], word_at[4:0], word_at[4:2]};
@@ -103,7 +113,7 @@ module fes_holly_texture_stream_tb;
             nv += wn * longint'($signed(v[i]));
         end
         dw = int'(material[57:55]) + 3;
-        dh = int'(material[54:52]) + 3;
+        dh = mipmapped ? dw : int'(material[54:52]) + 3;
         x = ((d == 0 ? 0 : int'(nu / d)) << dw) >>> 9;
         y = ((d == 0 ? 0 : int'(nv / d)) << dh) >>> 9;
         if (material[62] && half_offset) begin
@@ -156,13 +166,16 @@ module fes_holly_texture_stream_tb;
     initial begin
         repeat (3) @(negedge clk);
         reset = 0;
-        for (int batch = 0; batch <= 384; ++batch) begin
+        for (int batch = 0; batch <= 438; ++batch) begin
             int start_cycle;
             test_batch = batch;
             stall = batch != 0 && batch != 257;
             material = {batch > 256 && (batch % 5 != 0), 4'($urandom), 6'($urandom),
                         32'($urandom), 20'($urandom)};
             linear_texture = 1'($urandom);
+            vq = batch > 384 && (batch % 3 != 0);
+            mipmapped = batch > 384 && (batch % 2 == 0 || !vq);
+            if (vq || mipmapped) linear_texture = 0;
             half_offset = 1'($urandom);
             texture_format = 2'($urandom_range(0,2));
             packed_gouraud = 1'($urandom);
@@ -206,7 +219,7 @@ module fes_holly_texture_stream_tb;
             active = 0;
             @(negedge clk);
         end
-        $display("PASS ordered point and bilinear samples with signed UVs and downstream stalls (last divide=%b)", dividing);
+        $display("PASS ordered point/bilinear, VQ and mip-base samples with signed UVs and stalls (last divide=%b)", dividing);
         $finish;
     end
 endmodule

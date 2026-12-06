@@ -41,7 +41,7 @@ module fes_holly_frame #(
     logic [2:1][31:0] stored_argb;
     logic [2:0][23:0] stored_offset;
     logic [107:0] stored_uv;
-    logic [68:0] stored_material;
+    logic [71:0] stored_material;
     logic [3:0] pending_render_context;
     logic [19:0] counts [8];
     logic [5:0] tile_x, tile_y;
@@ -71,13 +71,14 @@ module fes_holly_frame #(
     logic [2:0] list,read_vertex,read_field;
     logic [3:0] strip_size;
     logic [7:0][15:0] vx,vy;
+    logic [7:0] finite_vertex;
     logic [1:0] user_clip_mode;
     logic [5:0] user_xmin, user_xmax;
     logic [3:0] user_ymin, user_ymax;
     logic [31:0] isp,tsp,tcw,vertex_word;
     logic [22:0] bin_address,region_address;
     logic region_valid,clear_tile,draw,write_tile,region_done,region_fault,accepted;
-    logic [2:0] x_below, x_above, y_below, y_above, in_range;
+    logic [2:0] x_below, x_above, y_below, y_above;
     logic outside_tile;
     logic signed [2:0][27:0] local_x, local_y;
     logic signed [2:0][25:0] tile_vertex_x, tile_vertex_y;
@@ -137,7 +138,7 @@ module fes_holly_frame #(
     fes_holly_ta decoder (
         .clk,.reset(reset || ta_reset),.new_list(reset_lists),.valid(decoder_valid),.last(ta_last),
         .ready(decoder_ready),.idle(ta_idle),.data(ta_data),.strip_valid,.strip_ready,
-        .strip_size,.list,.textured,.shadow,.read_vertex,.read_field,.vertex_word,.isp,.tsp,.tcw,.vx,.vy,
+        .strip_size,.list,.textured,.shadow,.read_vertex,.read_field,.vertex_word,.isp,.tsp,.tcw,.vx,.vy,.finite_vertex,
         .user_clip_mode,.user_xmin,.user_xmax,.user_ymin,.user_ymax,.list_done,.fault(ta_fault)
     );
     fes_holly_bin binning (
@@ -146,7 +147,7 @@ module fes_holly_frame #(
         .ol_base(pending.ol_base), .ol_limit(pending.ol_limit), .isp_base(pending.isp_base),
         .isp_limit(pending.isp_limit), .opb_init(pending.opb_init), .clip_x(pending.clip_x),
         .clip_y(pending.clip_y), .alloc(pending.alloc),.strip_valid,.strip_ready,.strip_size,.list,.textured,.shadow,
-        .read_vertex,.read_field,.vertex_word,.isp,.tsp,.tcw,.vx,.vy,
+        .read_vertex,.read_field,.vertex_word,.isp,.tsp,.tcw,.vx,.vy,.finite_vertex,
         .user_clip_mode,.user_xmin,.user_xmax,.user_ymin,.user_ymax,.idle(bin_idle),.fault(bin_fault),
         .progress(parameter_progress),.itp,.next_opb,.valid(bin_valid),.write(bin_write),.address(bin_address),
         .wdata(bin_wdata),.ready(scene_valid && scene_ready && bin_owner && !bin_cancelled),.rdata(scene_rdata)
@@ -161,19 +162,24 @@ module fes_holly_frame #(
     assign accepted = (state == CLEAR_TILE && tile_cmd_ready) || (state == ISSUE && tile_cmd_ready && !bank_conflict) ||
                       (state == BOUNDS && outside_tile) || seal_tile;
 
+    // Keep outlying coordinates in the supported tile-local guard band.
+    // The tile rejection below still uses the unclamped coordinates.
+    function automatic logic signed [25:0] guard_band(input logic signed [27:0] value);
+        if (value > 28'sd33554431) return 26'sh1ffffff;
+        if (value < -28'sd33554432) return 26'sh2000000;
+        return value[25:0];
+    endfunction
     for (genvar i = 0; i < 3; ++i) begin : vertex
         always_ff @(posedge clk) if (state == POSITION) begin
             local_x[i] <= 28'($signed(stored[26*i+:26])) - $signed({3'b0, tile_x, 19'b0});
             local_y[i] <= 28'($signed(stored[78+26*i+:26])) - $signed({3'b0, tile_y, 19'b0});
         end
-        assign tile_vertex_x[i] = local_x[i][25:0];
-        assign tile_vertex_y[i] = local_y[i][25:0];
+        assign tile_vertex_x[i] = guard_band(local_x[i]);
+        assign tile_vertex_y[i] = guard_band(local_y[i]);
         assign x_below[i] = $signed(local_x[i]) < 28'sd8192;
         assign x_above[i] = $signed(local_x[i]) > 28'sd516096;
         assign y_below[i] = $signed(local_y[i]) < 28'sd8192;
         assign y_above[i] = $signed(local_y[i]) > 28'sd516096;
-        assign in_range[i] = local_x[i][27:25] inside {3'b000, 3'b111} &&
-                             local_y[i][27:25] inside {3'b000, 3'b111};
     end
     assign outside_tile = (&x_below) || (&x_above) || (&y_below) || (&y_above);
 
@@ -307,8 +313,7 @@ module fes_holly_frame #(
                 CLEAR_TILE: if (tile_cmd_ready) state <= REGIONS;
                 POSITION: state <= BOUNDS;
                 BOUNDS: if (outside_tile) state <= REGIONS;
-                        else if (&in_range) state <= ISSUE;
-                        else frame_fault <= 1;
+                        else state <= ISSUE;
                 ISSUE: if (tile_cmd_ready && !bank_conflict) state <= REGIONS;
                 FINISH: if (!draining) begin
                     frame_done <= 1;
