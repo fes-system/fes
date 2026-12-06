@@ -2,33 +2,53 @@
 
 The qualification job in the [nightly workflow](../.github/workflows/nightly.yml)
 takes the event's main SHA after the full-tier plan and FPGA producer checks
-pass. Simulation results gate each cell separately: the job records every
-simulation family's result from that run (`scripts/nightly_simulations.py`),
-and a cell qualifies only when the families it depends on passed
+pass. It uses the protected main runner environment. A missed night leaves the
+previous selections readable.
+
+## When a core is rebuilt
+
+Cores are applications on the FES OS (Deano, 2026-12-06). A cell's built
+package stays in use, and is never rebuilt just because main moved, until
+one of these holds (`scripts/core_ownership.py`):
+
+* Something the core owns changed between the commit its package was built
+  from and tonight's SHA: the paths in
+  [config/core-ownership.toml](../config/core-ownership.toml), its producer
+  script and toolchain lock, or its recipe entry.
+* The platform no longer offers an interface the package declares at the same
+  major version: its ABI, its interfaces and fabric contracts, or its target
+  programming profile (`sources/mister-packages/packages`). A minor bump stays
+  compatible and rebuilds nothing.
+* Someone asks: dispatch the nightly with `rebuild` set to cells such as
+  `de10-nano/fes.zx81`, or run with `--rebuild BOARD/CORE`.
+
+Shared RTL, generators and board infrastructure behave like a statically
+linked library: a change there reaches a core the next time that core is
+built. The nightly still runs every core's full simulations, and a failure
+files the nightly regression issue, so breakage is flagged without rebuilding
+or withdrawing any package.
+
+Provenance is the repository and the commit a package was built from; the
+rebuild decision needs no per-file hashes. The build identity is that commit
+plus the recipe. The acceptance key adds the HIL requirements (kits,
+registered check, worker and smoke adapters): a change there re-runs
+acceptance on the package already built and asks the farm for a new verdict,
+with no Quartus or nextpnr run.
+
+Simulation results gate only cells being rebuilt. The job records every
+simulation family's result from the run (`scripts/nightly_simulations.py`), and
+a rebuild proceeds only when the families that core depends on passed
 (`SIMULATION_FAMILIES` in `scripts/nightly_qualification.py`: its own family
 plus the benches of shared units it compiles; an unlisted core needs every
 family). The PC/XT COM run gates only `fes.pcxt-dos`. A held-back cell keeps
-its previous qualified object, and the other cells qualify as usual. It uses the protected main runner environment.
-A missed night leaves the previous selections readable. The next run compares
-each registered board/core product recipe with its last successful inputs.
+its previous qualified object, and the other cells qualify as usual.
 
-The worker derives the producer's canonical selection record. It includes
-source closure, tool/constraint/recipe inputs and evidence dependencies.
-Video companions currently use the whole misteross tree as a conservative
-invalidation key. Each cell has two keys. The build key covers everything
-that decides the prepared package bytes; the acceptance key adds the HIL
-requirements (kits, registered check, worker and smoke adapters). A changed
-build key runs the existing authenticated core-dev resolver. A change to the
-acceptance requirements alone reuses the package already prepared for that
-build key and only asks the farm for a new verdict, so no Quartus or nextpnr
-run happens. A prepared candidate survives a failed or delayed kit run. An
-unchanged retry uses its original SHA and package identity. Different inputs
-prepare a new candidate. Candidates enter the qualified store only after
-applicable hardware acceptance. Initial startup visits every registered cell.
-The shared-RTL and D12 closure-only merge deferrals in
-[AGENTS.md](../AGENTS.md#shared-rtl-under-d12) apply only after this job has
-produced a first baseline. Until then, those PRs need normal pre-merge
-exact-head kit HIL.
+A rebuild runs the existing authenticated core-dev resolver at tonight's SHA.
+A prepared candidate survives a failed or delayed kit run, and later nights
+keep qualifying that same candidate until something the core owns changes
+again. Candidates enter the qualified store only after applicable hardware
+acceptance. Initial startup builds every registered cell. Reading the contract
+files needs PyYAML on the qualification runner.
 
 ## Configure the worker
 
