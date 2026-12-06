@@ -878,6 +878,54 @@ def fpga_cores(path):
     return CORES, 'unclassified FPGA/shared graph input; all core families'
 
 
+# Unit benches: simulation-only families that test shared library units, and
+# the exact shared inputs each one compiles (tests/test_affected.py checks every
+# name against the bench's own recipe). A PR touching one of these runs its
+# bench, not every machine that includes the unit.
+COMMON = 'cores/fes-common/'
+BENCH_INPUTS = {
+    'application': frozenset({COMMON + 'rtl/fes_application_gp.v', COMMON + 'rtl/fes_audio_i2s.v'}),
+    'z80': frozenset(COMMON + 'rtl/z80/' + name for name in (
+        'fes_z80_alu.sv', 'fes_z80_bus.sv', 'fes_z80_engine.sv', 'fes_z80_fast.sv', 'fes_z80_nmos.sv')),
+    'sdram': frozenset({COMMON + 'rtl/sdram/fes_sdram.v', COMMON + 'rtl/sdram/fes_sdram_de25.v',
+                        COMMON + 'sim/sdram/fes_sdram_chip.v', COMMON + 'sim/sdram/fes_sdram_bench.v'}),
+    'de25-x87': frozenset(COMMON + 'rtl/i386/' + name for name in (
+        'fes_x87_pkg.sv', 'fes_x87_fast.sv', 'fes_x87_slow.sv', 'fes_x87_core.sv',
+        'fes_x87_round.sv', 'fes_x87_pipe.sv')),
+}
+# DE25 board directories and the family that owns each one.
+DE25_BOARD_OWNERS = {
+    'ramtest': 'de25-ramtest', 'ramtest_managed': 'de25-ramtest', 'pcp5': 'pcp5',
+    'dreamcast': 'sh4', 'x87': 'de25-x87', 'spectrum': 'spectrum', 'atari-st': 'atari-st',
+    'c64': 'c64', 'pcxt': 'pcxt', 'pc386': 'pc386', 'zx81': 'zx81', 'zx81-hps': 'zx81',
+}
+
+
+def path_owner(path):
+    """The core family whose own directory holds path, or None for shared units."""
+    parts = Path(path).relative_to(MODULE_ROOTS['fpga']).parts
+    if len(parts) >= 3 and parts[0] == 'cores' and parts[1] in CORE_DIRECTORIES:
+        return CORE_DIRECTORIES[parts[1]][0]
+    if len(parts) >= 4 and parts[:2] == ('boards', 'de25nano'):
+        return DE25_BOARD_OWNERS.get(parts[2])
+    return None
+
+
+def pr_cores(path, consumers):
+    """Narrow a path's consumers to what a change needs before merge.
+
+    A change in a core's own directory runs that core. A shared input that a
+    unit bench compiles runs that bench. Either way every other consumer is
+    left to the nightly full suite, which plans from no base and selects all
+    cores. A shared input with neither keeps every consumer, so the PR still
+    simulates something that compiles it; unclassified inputs stay broad.
+    """
+    relative = Path(path).relative_to(MODULE_ROOTS['fpga']).as_posix()
+    owner = path_owner(path)
+    narrowed = tuple(core for core in consumers
+                     if core == owner or relative in BENCH_INPUTS.get(core, ()))
+    return narrowed or consumers
+
 def changed_paths(root, base, head='HEAD'):
     def git(*args):
         return subprocess.check_output(['git', '-C', str(root), *args])
@@ -1061,7 +1109,11 @@ def plan(paths):
         elif owner == 'fpga':
             selected.update(('parent', 'fpga'))
             consumers, reason = fpga_cores(path)
-            cores.update(consumers)
+            narrowed = pr_cores(path, consumers)
+            cores.update(narrowed)
+            deferred = [core for core in consumers if core not in narrowed]
+            if deferred:
+                reason += '; nightly covers ' + ', '.join(deferred)
             reasons.append(f'{path}: {reason}')
         elif owner == 'runtime' and path.startswith(MODULE_ROOTS['runtime'] + '/src/native/dreamcast/'):
             selected.update(('parent', 'runtime', 'fpga'))
