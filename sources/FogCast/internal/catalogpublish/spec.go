@@ -47,6 +47,7 @@ type MediaProfileSpec struct {
 	SystemMenuLabel  string   `toml:"system_menu_label" json:"system_menu_label,omitempty"`
 	SupportsSaves    bool     `toml:"supports_saves" json:"supports_saves"`
 	FirmwareRequired []string `toml:"firmware_required" json:"firmware_required,omitempty"`
+	FirmwareFile     string   `toml:"firmware_file" json:"firmware_file,omitempty"`
 	SuggestedFolders []string `toml:"suggested_folders" json:"suggested_folders,omitempty"`
 }
 

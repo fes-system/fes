@@ -35,3 +35,14 @@ func TestNameUsesRecordedLabelThenPackageName(t *testing.T) {
 		t.Errorf("nil store Name = %q", got)
 	}
 }
+
+func TestFirmwareFileComesFromRecordedEntry(t *testing.T) {
+	s := New(t.TempDir())
+	if err := s.Put(Entry{Core: corecatalog.CoreV2{CoreID: "fes.atari-st", MediaProfile: corecatalog.MediaProfileV2{FirmwareFile: "a 192 KiB TOS image"}}}); err != nil {
+		t.Fatal(err)
+	}
+	var none *Store
+	if s.FirmwareFile("fes.atari-st") != "a 192 KiB TOS image" || s.FirmwareFile("fes.pong") != "" || none.FirmwareFile("fes.atari-st") != "" {
+		t.Fatal("firmware file did not follow the recorded entry")
+	}
+}

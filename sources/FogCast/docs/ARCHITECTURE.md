@@ -5263,9 +5263,11 @@ only when its saved entry says `v1` or `v2`. A core with no entry is held
 back. A Tenfoot with no catalog store (no preferences directory, or TamaGo,
 which has no catalog wiring yet) cannot save entries, so it lists every core.
 
-Names come from the same entries (see above). Proposed (fes-system/fes#1):
-family and firmware copy follow, in place of `internal/zx81family` and the
-Tenfoot tables.
+Names come from the same entries (see above). The firmware card's "needs a ... ROM" copy is the
+entry's `media_profile.firmware_file` (`coreinfo.Store.FirmwareFile`); bundled
+ROM ids and sizes and the setup button names stay in Tenfoot until they move to
+declared interfaces. Proposed (fes-system/fes#1): the ZX81 family follows, in
+place of `internal/zx81family`.
 
 `internal/catalogpublish` and `cmd/fes-catalog-publish` (`keygen`, `publish`,
 `verify`) provide standalone host tooling (with exclusive no-replace `keygen`

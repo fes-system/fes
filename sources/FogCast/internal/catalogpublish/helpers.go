@@ -32,6 +32,7 @@ func normalizeMediaProfile(m MediaProfileSpec) corecatalog.MediaProfileV2 {
 		SystemMenuLabel:  strings.TrimSpace(m.SystemMenuLabel),
 		SupportsSaves:    m.SupportsSaves,
 		FirmwareRequired: fw,
+		FirmwareFile:     strings.TrimSpace(m.FirmwareFile),
 		SuggestedFolders: dirs,
 	}
 }

@@ -116,6 +116,10 @@ type MediaProfileV2 struct {
 	SystemMenuLabel  string   `json:"system_menu_label,omitempty"`
 	SupportsSaves    bool     `json:"supports_saves"`
 	FirmwareRequired []string `json:"firmware_required"`
+	// FirmwareFile says, in words, the firmware file a user supplies when
+	// FES cannot ship it (for example "a 16 KiB 48K ROM"). Empty when the
+	// core needs none.
+	FirmwareFile     string   `json:"firmware_file,omitempty"`
 	SuggestedFolders []string `json:"suggested_folders"`
 }
 
@@ -446,6 +450,9 @@ func validateMediaProfileV2(m MediaProfileV2) error {
 		if err := cleanText(fw, true, 128, false); err != nil {
 			return fmt.Errorf("firmware_required: %w", err)
 		}
+	}
+	if err := cleanText(m.FirmwareFile, false, 160, false); err != nil {
+		return fmt.Errorf("firmware_file: %w", err)
 	}
 	for _, dir := range m.SuggestedFolders {
 		if !validPath(dir) {

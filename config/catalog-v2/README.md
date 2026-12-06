@@ -46,7 +46,10 @@ fields.
 DE25 entries are added as separate `[[cores]]` rows with their own archive
 once DE25 packages are published.
 
-`label` is the name kits show for an installed core (Home, the core library,
+`media_profile.firmware_file` says, in words, which firmware file a user
+supplies when FES cannot ship it; the firmware card shows it. Kit software
+before this field rejects an index that sets it (strict decode), so publish it
+only once kits run a build that reads it. `label` is the name kits show for an installed core (Home, the core library,
 setup), so it is the plain machine name, without "FES" or variant packaging
 detail. `config/core-library.toml` is the older v1 local catalog; keep
 standing in step with it until that catalog is retired.
