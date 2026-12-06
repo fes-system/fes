@@ -44,7 +44,9 @@ a rebuild proceeds only when the families that core depends on passed
 (`SIMULATION_FAMILIES` in `scripts/nightly_qualification.py`: its own family
 plus the benches of shared units it compiles; an unlisted core needs every
 family). The PC/XT COM run gates only `fes.pcxt-dos`. A held-back cell keeps
-its previous qualified object, and the other cells qualify as usual.
+its previous qualified object, and the other cells qualify as usual. A later
+run's receipt for the same SHA replaces a failing one, so a rerun can unblock
+held-back cells; a fully passing receipt is kept.
 
 A rebuild runs the existing authenticated core-dev resolver at tonight's SHA.
 A prepared candidate survives a failed or delayed kit run, and later nights

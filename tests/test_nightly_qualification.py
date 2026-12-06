@@ -186,6 +186,27 @@ class NightlyTest(unittest.TestCase):
         self.assertNotIn(("2" * 40, "fes.pong"), self.built)
         self.assertEqual(nightly.read(self.store / "state.json")["releases"]["kit"]["current"], previous)
 
+    def test_fresh_passing_receipt_replaces_a_failing_one(self):
+        self.families["pong"] = "failure"
+        self.run_batch()
+        stored = self.store / "simulations" / self.sha
+        self.assertEqual(nightly.read(stored)["families"]["pong"], "failure")
+        self.families["pong"] = "success"
+        self.run_batch()
+        self.assertEqual(nightly.read(stored)["families"]["pong"], "success")
+        self.families["pong"] = "failure"  # A later flaky run keeps the passing receipt.
+        self.run_batch()
+        self.assertEqual(nightly.read(stored)["families"]["pong"], "success")
+
+    def test_de10_ramtest_gates_on_its_shared_unit_families(self):
+        recipe = nightly.recipes.recipe_for("fes.ramtest", board="de10-nano")
+        receipt = dict(families=dict.fromkeys(("ramtest", "sdram", "application", "pong"), "success"),
+                       pcxt_com="success")
+        self.assertIsNone(nightly.simulation_blocker(receipt, recipe))
+        for family in ("application", "pong"):
+            failing = dict(receipt, families=dict(receipt["families"], **{family: "failure"}))
+            self.assertIn(family, nightly.simulation_blocker(failing, recipe))
+
     def test_pcxt_com_gates_only_the_pcxt_cell(self):
         receipt = dict(families={"pcxt": "success", "application": "success", "menu": "success"},
                        pcxt_com="failure")
