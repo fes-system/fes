@@ -448,16 +448,65 @@ def load_lock(store, identity):
     return json.loads(raw)
 
 
+# Simulation families (scripts/ci_simulations.py) each core's package depends
+# on: its own family plus the benches of shared units it compiles (the
+# consumer edges in scripts/affected.py). A failing family holds back only
+# these cells; an unlisted core needs every family.
+_AUDIO = ("application",)
+SIMULATION_FAMILIES = {
+    "fes.menu": ("menu", "application"),
+    "fes.pong": ("pong",),
+    "fes.riscv": ("riscv", "pong", "application"),
+    "fes.coleco": ("coleco", *_AUDIO),
+    "fes.sms": ("sms", "coleco", *_AUDIO),
+    "fes.sg1000": ("sg1000", "coleco", "z80", *_AUDIO),
+    "fes.apple2": ("apple2", *_AUDIO),
+    "fes.atari-st": ("atari-st", *_AUDIO),
+    "fes.pcxt-dos": ("pcxt", *_AUDIO),
+    "fes.pc386": ("pc386", "pcp5", "de25-x87", *_AUDIO),
+    **{core: ("zx81", "z80", *_AUDIO) for core in ("fes.zx81", "fes.zx80", "fes.ts1000", "fes.ts1500")},
+    **{core: ("c64", *_AUDIO) for core in ("fes.c64", "fes.c64-ntsc", "fes.c64-early-ntsc", "fes.c64-pal-n",
+                                           "fes.c64c", "fes.c64c-ntsc")},
+    **{core: ("spectrum", "z80", *_AUDIO) for core in ("fes.spectrum", "fes.spectrum128", "fes.spectrum-plus3",
+                                                       "fes.pentagon")},
+}
+BOARD_SIMULATION_FAMILIES = {
+    ("de10-nano", "fes.ramtest"): ("ramtest", "sdram"),
+    ("de25-nano", "fes.ramtest"): ("de25-ramtest", "sdram"),
+}
+
+
+def simulation_families(recipe, known):
+    families = BOARD_SIMULATION_FAMILIES.get((recipe.board, recipe.core_id),
+                                             SIMULATION_FAMILIES.get(recipe.core_id))
+    return tuple(families) if families is not None else tuple(sorted(known))
+
+
+def simulation_blocker(receipt, recipe):
+    """Name what holds this cell back, or None when its own simulations passed."""
+    families = receipt["families"]
+    failed = [family for family in simulation_families(recipe, families) if families.get(family) != "success"]
+    if failed:
+        return "full simulations did not pass for " + ", ".join(failed)
+    if recipe.core_id == "fes.pcxt-dos" and receipt["pcxt_com"] != "success":
+        return "PC/XT COM simulation did not pass"
+    return None
+
+
 def record_simulations(store, sha, receipt):
     path = store / "simulations" / sha
     value = read(receipt or path)
-    if (value.get("main") != sha or value.get("full_simulations_and_producers_sha") != sha or
-            value.get("pcxt_com") != "success" or
+    families = value.get("families")
+    if (value.get("main") != sha or value.get("producers_sha") != sha or
+            not isinstance(families, dict) or not families or
+            any(status not in ("success", "failure") for status in families.values()) or
+            not isinstance(value.get("pcxt_com"), str) or
             not re.fullmatch(r"https://github\.com/DeanoC/fes/actions/runs/[0-9]+/attempts/[0-9]+",
                              value.get("run_url", ""))):
-        raise ValueError("missing full simulation evidence for the frozen main SHA")
+        raise ValueError("missing nightly simulation evidence for the frozen main SHA")
     if not path.exists():
         write(path, encoded(value))
+    return read(path)
 
 
 def batch(store, sha, config, simulations=None):
@@ -481,7 +530,7 @@ def batch(store, sha, config, simulations=None):
         (store / name).mkdir(parents=True, exist_ok=True)
     with (store / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        record_simulations(store, sha, simulations)
+        receipt = record_simulations(store, sha, simulations)
         state_path = store / "state.json"
         state = read(state_path) if state_path.exists() else dict(cells={}, releases={})
         if state.get("main"):
@@ -495,6 +544,11 @@ def batch(store, sha, config, simulations=None):
                 name = board + "/" + core
                 cell = state["cells"].setdefault(name, {})
                 try:
+                    blocker = simulation_blocker(receipt, recipe)
+                    if blocker:
+                        # Keep this cell's previous qualified object; other
+                        # cells qualify independently of this failure.
+                        raise ValueError(blocker)
                     build = build_key(source, recipe)
                     key = acceptance_key(build, recipe)
                     if key == cell.get("key") and "pending" not in cell:

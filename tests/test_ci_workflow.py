@@ -144,19 +144,22 @@ class ParentWorkflowTests(unittest.TestCase):
             self.assertNotIn('sim-fes-pcxt-com',
                              [row['target'] for row in simulation_matrix(['pcxt'], tier)['include']])
 
-    def test_qualification_requires_combined_simulations_and_frozen_main(self):
+    def test_qualification_requires_per_family_simulations_and_frozen_main(self):
         root = Path(__file__).resolve().parents[1] / '.github/workflows'
         nightly = (root / 'nightly.yml').read_text()
         job = nightly.split('  qualification:\n', 1)[1].split('  report:\n', 1)[0]
-        for text in ("github.ref == 'refs/heads/main'", "needs.regression.outputs.simulated_sha == github.sha",
-                     "needs.pcxt-com.result == 'success'", "ref: ${{ github.sha }}",
+        for text in ("github.ref == 'refs/heads/main'", "needs.regression.outputs.producers_sha == github.sha",
+                     "ref: ${{ github.sha }}", 'actions: read', 'python3 -m scripts.nightly_simulations',
                      "environment: pcxt-nightly-main", 'cancel-in-progress: false', '--sha "$GITHUB_SHA"'):
             self.assertIn(text, job)
+        # A failing family or PC/XT COM holds back only the cells that need it.
+        self.assertNotIn("needs.pcxt-com.result == 'success'", job)
         self.assertLess(job.index('run: rm -rf -- qualification'), job.index('path: qualification'))
         workflow = (root / 'check.yml').read_text()
-        for text in ("needs.plan.outputs.sim_tier == 'full'", "needs.fpga-simulation.result == 'success'",
-                     "needs.fpga-producer.result == 'success'"):
-            self.assertIn(text, workflow)
+        output = workflow.split('      producers_sha: ${{ needs.plan', 1)[1].split('\n', 1)[0]
+        for text in ("needs.plan.outputs.sim_tier == 'full'", "needs.fpga-producer.result == 'success'"):
+            self.assertIn(text, output)
+        self.assertNotIn('fpga-simulation', output)
 
     def test_pcxt_com_preflight_and_cleanup_are_scoped(self):
         nightly = (Path(__file__).resolve().parents[1] / '.github/workflows/nightly.yml').read_text()
