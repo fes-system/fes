@@ -681,17 +681,20 @@ def retry_staged(store, binding, config):
     with (store / "lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         state = read(store / "state.json")
-        if state["main"] != sha:
+        cell = state["cells"][board + "/" + core]
+        # The nightly that staged the request; a retained package's artifact
+        # main is older than it.
+        checkpoint = cell.get("pending", {}).get("main", sha)
+        if state["main"] != checkpoint:
             raise ValueError("nightly checkpoint changed since the staged request")
         obj = qualify(*args, replaces=binding)
-        cell = state["cells"][board + "/" + core]
         if cell.get("object") != obj:
-            cell.update(object=obj, main=sha, previous_main=cell.get("main"),
+            cell.update(object=obj, main=checkpoint, previous_main=cell.get("main"),
                         key=digest(encoded([original["inputs"], hil_requirements(recipe)])),
                         **((cell.get("pending") or {}).get("base") or {}))
         cell.pop("pending", None)
         write(store / "state.json", encoded(state))
-        return int(publish_releases(store, sha, config, state, registry))
+        return int(publish_releases(store, checkpoint, config, state, registry))
 
 
 

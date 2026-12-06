@@ -354,6 +354,27 @@ class NightlyTest(unittest.TestCase):
         pending = nightly.read(self.store / "state.json")["cells"]["de10-nano/fes.pong"]["pending"]
         self.assertIn("missing registered HIL check", pending["error"])
 
+    def test_retry_staged_completes_for_a_retained_package(self):
+        self.seed()
+        original = nightly.recipes.recipe_for("fes.pong")
+        changed = replace(original, hil_kits=("A",))
+        self.patch(nightly.recipes, "load_recipes", side_effect=lambda board: {
+            "fes.pong": changed} if board == "de10-nano" else {})
+        self.sha = "2" * 40
+        policy = "4" * 40
+        self.patch(nightly, "git", side_effect=lambda *args: {"rev-parse": self.sha, "rev-list": policy}.get(args[0], ""))
+        self.patch(nightly, "is_ancestor", side_effect=lambda older, newer: (older, newer) == ("1" * 40, policy))
+        self.assertEqual(self.run_batch(), 1)
+        binding = next(i for i, r in self.requests() if r.get("hil", {}).get("kits") == ["A"])
+        self.assertEqual(nightly.retry_staged(self.store, binding, self.config), 4)
+        replacement = next(i for i, r in self.requests() if r.get("replaces") == binding)
+        self.answer(replacement, kit="A")
+        nightly.retry_staged(self.store, binding, self.config)
+        state = nightly.read(self.store / "state.json")
+        cell = state["cells"]["de10-nano/fes.pong"]
+        self.assertNotIn("pending", cell)
+        self.assertEqual(cell["main"], self.sha)  # The staging nightly, not the artifact's main.
+
     def test_policy_revision_is_stable_and_absent_when_unchanged(self):
         hil = dict(check=None, worker_sha256="w", smoke_adapters={"adapter.py": "a"})
         built, later, policy = "1" * 40, "3" * 40, "2" * 40
