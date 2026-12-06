@@ -5229,7 +5229,10 @@ and `POST /v1/core-packages/prune`, with typed wrappers on
 ### Catalog v2, MiSTer RBF wrapping, and Tenfoot wiring
 `corecatalog` defines the signed Catalog v2 manifest (`IndexV2`, `CoreV2`,
 `RoomV2`, `ThemeV2`, `SoftwareV2`) verified by Ed25519 signature
-(`VerifyIndexV2`). `RemoteClient` enforces `idx.Channel == src.Channel`,
+(`VerifyIndexV2`). `CoreV2.ReleaseScope` (`release_scope`: `v1`, `v2`,
+`held-back`, or empty for held back) carries release scope as catalog data;
+publish specs set it per core. Tenfoot does not read it yet: release scope
+still comes from `internal/release` (see fes-system/fes#1). `RemoteClient` enforces `idx.Channel == src.Channel`,
 isolates cached manifests per `sources/<source_id>/<channel>`, and checks
 `CoreV2` metadata (`PackageID`, core ID, version, platform, programming
 profile, ABI, required interfaces, and `system` when present in the archive;
@@ -5248,6 +5251,24 @@ installs (`Core`, `Room`, `Theme`) and exposes `RoomsAdapter` for
 source, item and digest, retaining partial bytes across failed or canceled
 jobs so HTTPS retries can resume; successful installs remove their staging
 files.
+
+After a core installs and is selected from a catalog (a downloaded `.fcore`
+or a local `.rbf` matched to a catalog recipe), `catalogmanager` records the
+verified `CoreV2` entry in `internal/coreinfo`: one JSON file per core id
+under `core-info/` beside Tenfoot's preferences, written atomically. When the
+catalog room refreshes its sources, `RecordInstalledCores` also records the
+entry of each installed core (factory cores, cores installed before entries
+were kept) that a loaded index names. Where an index lists a core for several
+platforms, the entry naming the installed package wins, then the single entry
+for the target's platform; an ambiguous match records nothing. An entry from
+one source is only refreshed from that same source. Nothing
+reads these entries yet; Tenfoot still takes release scope and names from
+`internal/release` and `internal/corenames`.
+
+Proposed (fes-system/fes#1): the launcher reads release scope, name, family
+and firmware copy from the recorded entry, offline, in place of tables keyed
+by core id, and a core with no recorded entry falls back to its package
+descriptor.
 
 `internal/catalogpublish` and `cmd/fes-catalog-publish` (`keygen`, `publish`,
 `verify`) provide standalone host tooling (with exclusive no-replace `keygen`

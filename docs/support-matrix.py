@@ -17,7 +17,6 @@ import ast
 import json
 from pathlib import Path
 import re
-import subprocess
 import tomllib
 
 ROOT_FILES = {
@@ -181,15 +180,15 @@ AGENTS_RULE = (
     "For a core the support matrix records at `check_level: reduced`, that same closure change owes only the first of those three: its netlist comparison is still measured and recorded exactly as the rule above says, and the RBF reproduction, the timing and seal gate and the HIL are not expected of it. A netlist that is not byte-identical puts that core back under the full rule, as does any change that touches the core's own RTL, programs, toolchain lock or placement recipe, and as does any change that ships it. The levels are derived in `docs/support-matrix.py` from the quality ladder in `docs/plans/forward-plan.md` and are listed in [the support matrix](docs/support-matrix.md): they say which cores a sweep is not about, and they never lower a gate on work being done to a core, which the rule above this one still forbids. (#1863, accepted 2026-11-15)"
 )
 AS_OF = '2026-10-29'
-# Main's first-parent tip at the end of AS_OF. Keep the history snapshot fixed
-# so later merges with backdated author dates cannot change the matrix.
-AS_OF_COMMIT = '8f06961a9ec899963eda280c96af4d7149feadcb'
+# The shared rows' last_rtl_* signals were derived from DeanoC/fes history at
+# its main tip on AS_OF (8f06961a9). That history did not move to fes-system/fes
+# (one-commit snapshot), so they are recorded data now, not recomputed.
 WINDOW_START = '2026-08-30'
 RECENT_CUTOFF = '2026-10-16'
 MEDIA_GENS = frozenset({'live', 'linked-rom', 'old', 'none', 'sim', 'diagnostic'})
 TIER_ROLES = frozenset({'firmware', 'shared', 'demo', 'reference', 'bring-up', 'play'})
 OVERRIDE_REASON = 'Deano 2026-10-29'
-# The rows that decision set a tier for: the overrides in the AS_OF_COMMIT
+# The rows that decision set a tier for: the overrides in the AS_OF
 # matrix. A row added later takes its tier from its role and signals; it cannot
 # cite a decision that did not name it.
 OVERRIDE_IDS = frozenset({
@@ -409,36 +408,6 @@ def derive_check_level(row: dict) -> str:
     if quality in QUALITY_TIER_IDS:
         return 'reduced'
     return 'full'
-
-
-def _git(root: Path, *args: str) -> str:
-    return subprocess.run(['git', '-C', str(root), *args], check=True,
-                          capture_output=True, text=True).stdout
-
-
-def owned_rtl(root: Path, row: dict) -> tuple[str, str, str] | None:
-    """Newest owned-RTL commit in the window for a shared row, as tier_rules defines it.
-
-    Owned: the subject names the core, or the core holds at least half of the
-    commit's RTL paths and at least two files. A one-file edit holding less
-    than half of another commit's RTL paths is never owned. Returns
-    (full sha, author date, subject), or None.
-    """
-    name = row['id'].removeprefix('fes.').lower()
-    log = _git(root, 'log', AS_OF_COMMIT, '--format=%H%x00%as%x00%s', '--', *row['paths'])
-    for line in log.splitlines():
-        sha, date, subject = line.split('\0', 2)
-        if not WINDOW_START <= date <= AS_OF:
-            continue
-        files = _git(root, 'show', '--format=', '--name-only', sha).split()
-        rtl = [path for path in files if '/rtl/' in path]
-        mine = [path for path in rtl if any(path.startswith(prefix + '/') for prefix in row['paths'])]
-        half = 2 * len(mine) >= len(rtl)
-        if len(mine) == 1 and not half:
-            continue
-        if name in subject.lower() or (half and len(mine) >= 2):
-            return sha, date, subject
-    return None
 
 
 def effective_tier(row: dict) -> str:
@@ -1153,33 +1122,6 @@ def validate(root: Path, data: dict) -> list[str]:
     for core_id, (path, _title) in DETAILS.items():
         if not (root / path).is_file():
             errors.append(f'{core_id} detail doc is missing: {path}')
-    for row in rows:
-        if row.get('tier_role') != 'shared' or not row.get('paths'):
-            continue
-        signals = row.get('signals') or {}
-        try:
-            owned = owned_rtl(root, row)
-        except (OSError, subprocess.CalledProcessError) as error:
-            errors.append(f"{row['id']} owned-RTL history is unreadable: {error}")
-            continue
-        recorded = signals.get('last_rtl_change')
-        if owned is None:
-            if recorded or signals.get('last_rtl_sha'):
-                errors.append(f"{row['id']} records owned RTL {signals.get('last_rtl_sha')} but none qualifies in the window")
-        else:
-            recorded_sha = signals.get('last_rtl_sha') or ''
-            recorded_subject = signals.get('last_rtl_subject')
-            if (
-                recorded != owned[1]
-                or not recorded_sha
-                or not owned[0].startswith(recorded_sha)
-                or (recorded_subject and recorded_subject != owned[2])
-            ):
-                errors.append(
-                    f"{row['id']} owned RTL is {owned[0]} on {owned[1]} ({owned[2]}), "
-                    f"recorded {recorded_sha or '<missing>'} on "
-                    f"{recorded or '<missing>'} ({recorded_subject or '<missing>'})"
-                )
     try:
         rendered = render(data, de25_core_ids(root))
     except (IndexError, KeyError, TypeError, ValueError, SyntaxError) as error:

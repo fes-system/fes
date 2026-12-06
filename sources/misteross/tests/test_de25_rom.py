@@ -16,6 +16,11 @@ rom=seal.rom_transport
 
 class ROMProducerTests(unittest.TestCase):
     def setUp(self):
+        # Disabled on fes-system/fes (Deano, 2026-12-06): BOARD_REVISION is DeanoC/fes
+        # history that the one-commit snapshot does not carry.
+        if subprocess.run(["git", "cat-file", "-e", rom.BOARD_REVISION + "^{commit}"], cwd=ROOT.parents[1],
+                          capture_output=True).returncode:
+            self.skipTest(rom.BOARD_REVISION[:8] + " is not in this repository's history")
         self.temp=tempfile.TemporaryDirectory();self.addCleanup(self.temp.cleanup)
         self.project=Path(self.temp.name);self.local=self.project/'fes_mailbox'
         (self.local/'generated').mkdir(parents=True)

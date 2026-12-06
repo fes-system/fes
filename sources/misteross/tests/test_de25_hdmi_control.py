@@ -18,6 +18,11 @@ hdmi=importlib.util.module_from_spec(spec);spec.loader.exec_module(hdmi)
 
 class HDMIControlTests(unittest.TestCase):
     def test_wrapper_derivation_requires_the_reviewed_source(self):
+        # Disabled on fes-system/fes (Deano, 2026-12-06): the reviewed board revision is DeanoC/fes
+        # history that the one-commit snapshot does not carry.
+        if subprocess.run(["git", "cat-file", "-e", "79d616e85e19d65f0d645b67a85ffe7e142dcdfc^{commit}"], cwd=ROOT,
+                          capture_output=True).returncode:
+            self.skipTest("79d616e8 is not in this repository's history")
         source=subprocess.check_output(['git','show','79d616e85e19d65f0d645b67a85ffe7e142dcdfc:'+hdmi.BOARD_SOURCE],cwd=ROOT)
         self.assertIn(b'.HDMI_TX_INT(hdmi_irq_sync[1])',hdmi.board(source))
         with self.assertRaises(ValueError):hdmi.board(source+b'changed\n')
