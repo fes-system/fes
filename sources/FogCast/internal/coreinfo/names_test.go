@@ -1,6 +1,7 @@
 package coreinfo
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/DeanoC/FogCast/corecatalog"
@@ -33,5 +34,40 @@ func TestNameUsesRecordedLabelThenPackageName(t *testing.T) {
 	var none *Store
 	if got := none.Name("fes.zx81", "ZX81 package"); got != "ZX81 package" {
 		t.Errorf("nil store Name = %q", got)
+	}
+}
+
+func TestFamilyListsRecordedMembersByLabel(t *testing.T) {
+	dir := t.TempDir()
+	s := New(dir)
+	for _, c := range []corecatalog.CoreV2{
+		{CoreID: "fes.zx81", FamilyID: "zx81", Label: "Sinclair ZX81", Standing: corecatalog.StandingSupported},
+		{CoreID: "fes.ts1000", FamilyID: "zx81", Label: "Timex Sinclair 1000", Standing: corecatalog.StandingExperimental},
+		{CoreID: "fes.spectrum", FamilyID: "spectrum", Label: "ZX Spectrum 48K"},
+	} {
+		if err := s.Put(Entry{SourceID: corecatalog.OfficialSourceID, Core: c}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A second store reads the same directory back.
+	reread := New(dir)
+	for _, store := range []*Store{s, reread} {
+		got := store.Family("zx81")
+		if len(got) != 2 || got[0].Core.CoreID != "fes.zx81" || got[1].Core.CoreID != "fes.ts1000" {
+			t.Fatalf("Family(zx81) = %+v", got)
+		}
+	}
+	if err := reread.Put(Entry{Core: corecatalog.CoreV2{CoreID: "fes.zx80", FamilyID: "zx81", Label: "Sinclair ZX80", Standing: corecatalog.StandingExperimental}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := reread.Family("zx81"); len(got) != 3 || got[0].Core.CoreID != "fes.zx81" || got[1].Core.CoreID != "fes.zx80" {
+		t.Fatalf("Family after Put = %+v", got)
+	}
+	if !reread.InFamily("fes.ts1000", "zx81") || reread.InFamily("fes.spectrum", "zx81") {
+		t.Fatal("InFamily disagrees with recorded family_id")
+	}
+	var none *Store
+	if none.Family("zx81") != nil || New(filepath.Join(dir, "missing")).Family("zx81") != nil {
+		t.Fatal("empty stores listed family members")
 	}
 }

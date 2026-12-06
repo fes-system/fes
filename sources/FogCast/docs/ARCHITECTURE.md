@@ -5263,9 +5263,15 @@ only when its saved entry says `v1` or `v2`. A core with no entry is held
 back. A Tenfoot with no catalog store (no preferences directory, or TamaGo,
 which has no catalog wiring yet) cannot save entries, so it lists every core.
 
-Names come from the same entries (see above). Proposed (fes-system/fes#1):
-family and firmware copy follow, in place of `internal/zx81family` and the
-Tenfoot tables.
+Names come from the same entries (see above). So does the ZX81 setup family
+picker: `coreinfo.Store.Family("zx81")` lists the installed cores whose entry
+has `family_id` `zx81`, best standing first, each with its `description` as
+the detail line, and a package's standing in that room is its entry's
+`standing`. With no entries (TamaGo, or nothing installed from a catalog) the
+picker lists the family by core id (`zx81family.CoreIDs`). `internal/zx81family`
+otherwise keeps only the behaviour checks (rear expansion socket, ROM BASIC
+SAVE) until they move to a declared interface. Proposed
+(fes-system/fes#1): firmware copy follows, in place of the Tenfoot tables.
 
 `internal/catalogpublish` and `cmd/fes-catalog-publish` (`keygen`, `publish`,
 `verify`) provide standalone host tooling (with exclusive no-replace `keygen`
