@@ -14,7 +14,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import nightly_qualification as nightly
 
 
-SOURCE_KEY = nightly.cell_key
+BUILD_KEY = nightly.build_key
+
+
+def SOURCE_KEY(source, recipe):
+    # The batch tests replace build_key with a fixture; keep the real one here.
+    return nightly.acceptance_key(BUILD_KEY(source, recipe), recipe)
 
 
 class NightlyTest(unittest.TestCase):
@@ -40,7 +45,7 @@ class NightlyTest(unittest.TestCase):
                    if argv[0] == "git" else self.fail("unexpected external command"))
         self.patch(nightly.recipes, "load_recipes", side_effect=lambda board: {
             core: nightly.recipes.recipe_for(core) for core in self.keys} if board == "de10-nano" else {})
-        self.patch(nightly, "cell_key", side_effect=lambda source, recipe: self.keys[recipe.core_id])
+        self.patch(nightly, "build_key", side_effect=lambda source, recipe: self.keys[recipe.core_id])
         self.patch(nightly.core_dev, "prepare", side_effect=self.prepare)
 
     def patch(self, obj, name, **kwargs):
@@ -94,7 +99,7 @@ class NightlyTest(unittest.TestCase):
         self.run_batch()
         binding, original = next((b, r) for b, r in self.requests() if r["core"] == "fes.menu")
         recipe = nightly.recipes.recipe_for("fes.menu")
-        args = self.store, self.sha, recipe, None, original["inputs"], None
+        args = self.store, self.sha, recipe, None, original["build"], original["inputs"], None
         builds = list(self.built)
         self.sha = "2" * 40  # Later corrected policy, same staged artifact.
         replacement = nightly.qualify(*args, replaces=binding, spool_only=True)
@@ -105,8 +110,22 @@ class NightlyTest(unittest.TestCase):
         obj = nightly.qualify(*args, replaces=binding)
         self.assertEqual(nightly.read(self.store / "objects" / obj / "qualification.json")["request"], request)
         with self.assertRaisesRegex(ValueError, "candidate missing"):
-            nightly.qualify(*args[:4], "missing", None, replaces=binding)
+            nightly.qualify(*args[:4], "missing", "missing", None, replaces=binding)
         self.assertEqual(self.built, builds)
+
+    def test_superseded_gate_replaces_a_retained_package_request(self):
+        self.run_batch()
+        binding, original = next((b, r) for b, r in self.requests() if r["core"] == "fes.menu")
+        # Re-spool the staged request as a retained-package request under an older policy.
+        retained = dict(original, policy_main="4" * 40)
+        binding = nightly.digest(nightly.encoded(retained))
+        nightly.write(self.store / "requests" / binding, nightly.encoded(dict(request=retained, locations={})))
+        recipe = nightly.recipes.recipe_for("fes.menu")
+        args = self.store, original["main"], recipe, None, original["build"], original["inputs"], None
+        self.sha = "2" * 40  # Corrected policy.
+        replacement = nightly.qualify(*args, replaces=binding, spool_only=True)
+        request = nightly.read(self.store / "requests" / replacement)["request"]
+        self.assertEqual(request, dict(original, replaces=binding, policy_main=self.sha))
 
     def seed(self):
         self.assertEqual(self.run_batch(), 1)
@@ -240,7 +259,6 @@ class NightlyTest(unittest.TestCase):
         recipe = nightly.recipes.recipe_for("fes.menu")
         record = {"repository": "fes", "source_path": "sources/misteross", "revision": "1"*40, "identities": {"design":"v1", "record": "a"*64}, "source_inputs": {"rtl": "v1"}}
         with patch.object(nightly.bundle, "canonical_package_record", side_effect=lambda *a, **kw: nightly.encoded(record)):
-            # cell_key is replaced with a fixture for the batch tests.
             original = SOURCE_KEY
             first = original(self.store, recipe)
             record.update(revision="2"*40, identities={"design":"v1", "record":"b"*64})
@@ -255,14 +273,67 @@ class NightlyTest(unittest.TestCase):
         changed = replace(original, hil_kits=("A",), hil_check="scripts/pcxt_dos_hil_acceptance.py")
         self.patch(nightly.recipes, "load_recipes", side_effect=lambda board: {
             "fes.pong": changed} if board == "de10-nano" else {})
-        self.patch(nightly, "cell_key", return_value="new acceptance requirements")
+        builds = list(self.built)
+        self.sha = "2" * 40  # The acceptance change landed on a later main.
+        policy = "4" * 40
+        self.patch(nightly, "git", side_effect=lambda *args: {"rev-parse": self.sha, "rev-list": policy}.get(args[0], ""))
+        self.patch(nightly, "is_ancestor", side_effect=lambda older, newer: (older, newer) == ("1" * 40, policy))
         self.assertEqual(self.run_batch(), 1)
-        binding, request = next((i, r) for i, r in self.requests() if r.get("inputs") == "new acceptance requirements")
-        self.assertEqual(request["hil"]["kits"], ["A"])
+        binding, request = next((i, r) for i, r in self.requests() if r.get("hil", {}).get("kits") == ["A"])
+        # The package inputs did not move, so acceptance reruns on the package
+        # already built for them instead of rebuilding it, under today's policy.
+        self.assertEqual(self.built, builds)
+        self.assertEqual(request["build"], "fes.pong")
+        self.assertEqual((request["main"], request["policy_main"]), ("1" * 40, policy))
+        self.assertNotIn("replaces", request)
         self.answer(binding, kit="A")
         self.assertEqual(self.run_batch(), 1)
         pending = nightly.read(self.store / "state.json")["cells"]["de10-nano/fes.pong"]["pending"]
         self.assertIn("missing registered HIL check", pending["error"])
+
+    def test_retry_staged_refuses_a_request_superseded_by_a_newer_one(self):
+        self.seed()
+        self.sha = "2" * 40
+        self.keys["fes.pong"] = "pong at 2"
+        self.assertEqual(self.run_batch(), 1)
+        older = next(i for i, r in self.requests() if r.get("core") == "fes.pong" and r["main"] == "2" * 40)
+        self.sha = "3" * 40
+        self.keys["fes.pong"] = "pong at 3"
+        self.assertEqual(self.run_batch(), 1)
+        with self.assertRaisesRegex(ValueError, "newer request is pending"):
+            nightly.retry_staged(self.store, older, self.config)
+
+    def test_retry_staged_completes_for_a_retained_package(self):
+        self.seed()
+        original = nightly.recipes.recipe_for("fes.pong")
+        changed = replace(original, hil_kits=("A",))
+        self.patch(nightly.recipes, "load_recipes", side_effect=lambda board: {
+            "fes.pong": changed} if board == "de10-nano" else {})
+        self.sha = "2" * 40
+        policy = "4" * 40
+        self.patch(nightly, "git", side_effect=lambda *args: {"rev-parse": self.sha, "rev-list": policy}.get(args[0], ""))
+        self.patch(nightly, "is_ancestor", side_effect=lambda older, newer: (older, newer) == ("1" * 40, policy))
+        self.assertEqual(self.run_batch(), 1)
+        binding = next(i for i, r in self.requests() if r.get("hil", {}).get("kits") == ["A"])
+        self.assertEqual(nightly.retry_staged(self.store, binding, self.config), 4)
+        replacement = next(i for i, r in self.requests() if r.get("replaces") == binding)
+        self.answer(replacement, kit="A")
+        nightly.retry_staged(self.store, binding, self.config)
+        state = nightly.read(self.store / "state.json")
+        cell = state["cells"]["de10-nano/fes.pong"]
+        self.assertNotIn("pending", cell)
+        self.assertEqual(cell["main"], self.sha)  # The staging nightly, not the artifact's main.
+
+    def test_policy_revision_is_stable_and_absent_when_unchanged(self):
+        hil = dict(check=None, worker_sha256="w", smoke_adapters={"adapter.py": "a"})
+        built, later, policy = "1" * 40, "3" * 40, "2" * 40
+        self.patch(nightly, "git", side_effect=lambda *args: policy if args[0] == "rev-list" else "")
+        self.patch(nightly, "is_ancestor", side_effect=lambda older, newer: (older, newer) == (built, policy))
+        self.assertEqual(nightly.policy_revision(built, later, hil), policy)
+        self.assertIsNone(nightly.policy_revision(built, built, hil))
+        nightly.is_ancestor.side_effect = lambda older, newer: (older, newer) == (policy, built)
+        self.assertIsNone(nightly.policy_revision(built, later, hil))  # Executables predate the package.
+        self.assertIsNone(nightly.policy_revision(built, later, dict(check=None, kits=["N/A"])))
 
     def test_hil_checker_bytes_and_kit_order_change_input_key(self):
         script = self.store / "registered.py"
@@ -276,9 +347,13 @@ class NightlyTest(unittest.TestCase):
                 target.write_text("old")
             script.write_text("old")
             original = SOURCE_KEY(self.store, recipe)
+            build = BUILD_KEY(self.store, recipe)
             self.assertNotEqual(original, SOURCE_KEY(self.store, replace(recipe, hil_kits=("A",))))
+            self.assertEqual(build, BUILD_KEY(self.store, replace(recipe, hil_kits=("A",))))
             script.write_text("new")
             self.assertNotEqual(original, SOURCE_KEY(self.store, recipe))
+            # Acceptance requirements never move the package's build key.
+            self.assertEqual(build, BUILD_KEY(self.store, recipe))
 
     def test_hil_worker_and_smoke_adapter_bytes_change_input_key(self):
         recipe = nightly.recipes.recipe_for("fes.menu")

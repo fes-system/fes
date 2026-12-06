@@ -17,8 +17,16 @@ each registered board/core product recipe with its last successful inputs.
 The worker derives the producer's canonical selection record. It includes
 source closure, tool/constraint/recipe inputs and evidence dependencies.
 Video companions currently use the whole misteross tree as a conservative
-invalidation key. A changed cell runs the existing authenticated core-dev
-resolver. A prepared candidate survives a failed or delayed kit run. An
+invalidation key. Each cell has two keys. The build key covers everything
+that decides the prepared package bytes; the acceptance key adds the HIL
+requirements (kits, registered check, worker and smoke adapters). A changed
+build key runs the existing authenticated core-dev resolver. A change to the
+acceptance requirements alone reuses the package already prepared for that
+build key and only asks the farm for a new verdict, so no Quartus or nextpnr
+run happens. When the retained package's own main predates the current
+worker, adapters or checker, its request names the newest commit that changed
+them as `policy_main`, and the kit runs those executables against the old
+bytes. A prepared candidate survives a failed or delayed kit run. An
 unchanged retry uses its original SHA and package identity. Different inputs
 prepare a new candidate. Candidates enter the qualified store only after
 applicable hardware acceptance. Initial startup visits every registered cell.

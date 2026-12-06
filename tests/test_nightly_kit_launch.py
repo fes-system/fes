@@ -90,3 +90,8 @@ class FrozenWorkerTest(unittest.TestCase):
             request["policy_main"] = git("rev-parse", "HEAD")
             request["hil"]["worker_sha256"] = hashlib.sha256(worker.read_bytes()).hexdigest()
             self.assertNotEqual(launch().returncode, 0)
+            # A retained package requalified under a newer policy carries no replaces.
+            git("switch", "-q", "main")
+            request.pop("replaces")
+            request["policy_main"] = policy
+            self.assertEqual(launch().stdout, b"corrected:artifact")

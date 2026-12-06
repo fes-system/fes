@@ -10,12 +10,17 @@ from pathlib import Path, PurePosixPath
 import unittest
 from unittest.mock import patch
 
-from scripts.affected import (changed_paths, plan, LANES, CORES, MODULE_ROOTS,
+from scripts.affected import (changed_paths, plan, fpga_cores, BENCH_INPUTS, LANES, CORES, MODULE_ROOTS,
                                FPGA_SOFTWARE_TESTS, PARENT_ROOTS, CI_BROAD_INPUTS,
                                tamago_fogcast_input, tamago_fogcast_packages)
 
 
 from scripts.affected import native_compatibility_input
+
+
+def graph(paths):
+    """The full consumer graph of FPGA paths, as the nightly suite covers it."""
+    return {'cores': sorted({core for path in paths for core in fpga_cores(path)[0]})}
 
 
 SOURCE_VIEW_TOOL = 'sources/misteross/tools/source_view.py'
@@ -381,7 +386,7 @@ class AffectedTests(unittest.TestCase):
                             ('build.py', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcxt', 'spectrum', 'zx81']),
                             ('quartus.lock', ['atari-st', 'c64', 'de25-ramtest', 'menu', 'pc386', 'pcxt', 'spectrum', 'zx81'])):
             with self.subTest(path=path):
-                self.assertEqual(sorted(plan([board + path])['cores']), cores)
+                self.assertEqual(sorted(graph([board + path])['cores']), cores)
 
     def test_de25_exception_does_not_narrow_other_boards_or_shared_changes(self):
         de25 = ['sources/mister-packages/packages/board/de25_nano.yaml',
@@ -427,7 +432,7 @@ class AffectedTests(unittest.TestCase):
         import json
         closures = json.loads((Path(__file__).resolve().parents[1] /
                                'sources/misteross/scripts/source_closures.json').read_text())
-        self.assertEqual(plan(['sources/misteross/cores/fes-common/rtl/sdram/fes_sdram.v'])['cores'],
+        self.assertEqual(graph(['sources/misteross/cores/fes-common/rtl/sdram/fes_sdram.v'])['cores'],
                          ['de25-ramtest', 'ramtest', 'sdram', 'sh4'])
         for name, cores in (
                 ('rtl/sdram/fes_sdram_de25.v', ['de25-ramtest', 'sdram', 'sh4']),
@@ -435,14 +440,14 @@ class AffectedTests(unittest.TestCase):
                 ('sim/sdram/fes_sdram_chip.v', ['ramtest', 'sdram', 'sh4']),
                 ('sim/sdram/fes_sdram_bench.v', ['ramtest', 'sdram', 'sh4'])):
             with self.subTest(name=name):
-                self.assertEqual(plan(['sources/misteross/cores/fes-common/' + name])['cores'], cores)
+                self.assertEqual(graph(['sources/misteross/cores/fes-common/' + name])['cores'], cores)
         for path in ('cores/fes-common/rtl/sdram/fes_sdram_de10.v',
                      'cores/fes-common/rtl/sdram/parts.toml',
                      'cores/fes-common/sim/sdram/fes_sdram_tb.cpp'):
             with self.subTest(path=path):
-                self.assertEqual(plan(['sources/misteross/' + path])['cores'], ['ramtest', 'sdram'])
-        self.assertEqual(plan(['sources/misteross/scripts/sim_fes_sdram.py'])['cores'], ['sdram'])
-        self.assertEqual(plan(['sources/misteross/boards/de25nano/ramtest_managed/model_clocks.py'])['cores'],
+                self.assertEqual(graph(['sources/misteross/' + path])['cores'], ['ramtest', 'sdram'])
+        self.assertEqual(graph(['sources/misteross/scripts/sim_fes_sdram.py'])['cores'], ['sdram'])
+        self.assertEqual(graph(['sources/misteross/boards/de25nano/ramtest_managed/model_clocks.py'])['cores'],
                          ['de25-ramtest', 'sdram'])
         compiled = {'cores/fes-common/rtl/sdram/fes_sdram.v', 'cores/fes-common/rtl/sdram/fes_sdram_de10.v'}
         for producer, roots in closures.items():
@@ -540,8 +545,7 @@ class AffectedTests(unittest.TestCase):
         self.assertEqual(result['cores'], [])
         self.assertFalse(any(result['test_modes'].values()))
         mixed = plan([definition, 'sources/misteross/cores/fes-menu/rtl/fes_menu_video.v'])
-        self.assertIn('menu', mixed['cores'])
-        self.assertIn('zx81', mixed['cores'])
+        self.assertEqual(mixed['cores'], ['menu'])
 
     def test_parent_owned_roots_select_only_the_parent_lane(self):
         self.assertEqual(PARENT_ROOTS,
@@ -793,7 +797,7 @@ class AffectedTests(unittest.TestCase):
         for path, consumers in cases.items():
             with self.subTest(path=path):
                 result = plan(['sources/misteross/' + path])
-                self.assertEqual(set(result['cores']), consumers)
+                self.assertEqual(set(graph(['sources/misteross/' + path])['cores']), consumers)
                 self.assertEqual({lane for lane, selected in result['lanes'].items() if selected},
                                  {'parent', 'fpga'})
 
@@ -827,7 +831,7 @@ class AffectedTests(unittest.TestCase):
         for path, consumers in cases.items():
             with self.subTest(path=path):
                 result = plan(['sources/misteross/' + path])
-                self.assertEqual(set(result['cores']), consumers)
+                self.assertEqual(set(graph(['sources/misteross/' + path])['cores']), consumers)
                 self.assertTrue(result['lanes']['fpga'])
                 self.assertTrue(result['lanes']['parent'])
 
@@ -877,7 +881,7 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
         self.assertIn('cores/fes-pc386/rtl/pc386_vga.sv', inputs)
         for source in inputs:
             with self.subTest(source=source):
-                self.assertIn('pcp5', plan(['sources/misteross/' + source])['cores'])
+                self.assertIn('pcp5', graph(['sources/misteross/' + source])['cores'])
 
     def test_pcp5_selects_shared_paging_and_x87_simulation_inputs(self):
         # A dependency-only edit must select PCP5 without any PCP5 path in the diff.
@@ -893,7 +897,7 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
         }
         for path, cores in inputs.items():
             with self.subTest(path=path):
-                self.assertEqual(set(plan([i386 + path])['cores']), cores)
+                self.assertEqual(set(graph([i386 + path])['cores']), cores)
 
     def test_i386_rtl_selects_pc386_consumer(self):
         for path in ('fes_i386_qalign.sv', 'fes_i386_cpu.sv', 'new_cpu_unit.sv'):
@@ -989,7 +993,7 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
             self.assertTrue(references, core)
             for path in references:
                 with self.subTest(core=core, path=path):
-                    self.assertIn(core, plan(['sources/misteross/' + path])['cores'],
+                    self.assertIn(core, graph(['sources/misteross/' + path])['cores'],
                                   'new consumer requires a planner dependency rule')
 
     def test_docs_only_reports_explicit_skips_and_metadata(self):
@@ -1333,6 +1337,54 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
                          'sources/libmister-runtime/src/native/de25_computer.cpp.orig'):
             with self.subTest(path=relative):
                 self.assertFalse(plan([relative])['lanes']['fpga'])
+
+
+class PullRequestNarrowingTests(unittest.TestCase):
+    """A PR simulates its own core and verified benches; the nightly covers consumers."""
+
+    def cores(self, path):
+        return plan(['sources/misteross/' + path])['cores']
+
+    def test_core_change_selects_only_that_core(self):
+        self.assertEqual(self.cores('cores/fes-coleco/rtl/coleco_machine.sv'), ['coleco'])
+        self.assertEqual(self.cores('cores/fes-pong/rtl/pixel_pll.v'), ['pong'])
+        self.assertEqual(self.cores('boards/de25nano/spectrum/derive.py'), ['spectrum'])
+        self.assertEqual(self.cores('boards/de25nano/atari-st/derive.py'), ['atari-st'])
+
+    def test_shared_unit_a_bench_compiles_selects_the_bench(self):
+        self.assertEqual(self.cores('cores/fes-common/rtl/z80/fes_z80_engine.sv'), ['z80'])
+        self.assertEqual(self.cores('cores/fes-common/rtl/sdram/fes_sdram.v'), ['sdram'])
+        self.assertEqual(self.cores('cores/fes-common/rtl/i386/fes_x87_core.sv'), ['de25-x87'])
+        self.assertEqual(self.cores('cores/fes-common/rtl/fes_audio_i2s.v'), ['application'])
+
+    def test_shared_unit_no_bench_compiles_keeps_every_consumer(self):
+        for path in ('cores/fes-common/rtl/coleco_vdp.sv', 'cores/fes-common/rtl/fes_display_plane.v',
+                     'cores/fes-common/rtl/fes_audio_output.v', 'cores/fes-common/rtl/i386/fes_i386_tlb.sv',
+                     'cores/fes-common/rtl/sdram/fes_sdram_de25_avalon.v',
+                     'cores/fes-common/rtl/i386/fes_x87_trans.sv'):
+            with self.subTest(path=path):
+                self.assertEqual(self.cores(path), graph(['sources/misteross/' + path])['cores'])
+
+    def test_bench_inputs_are_compiled_by_their_bench(self):
+        root = Path(__file__).resolve().parents[1] / 'sources/misteross'
+        recipes = {'application': ['scripts/sim_fes_application.py'], 'z80': ['scripts/sim_fes_z80.py'],
+                   'sdram': ['scripts/sim_fes_sdram.py'], 'de25-x87': ['boards/de25nano/x87/build.py']}
+        self.assertEqual(set(recipes), set(BENCH_INPUTS))
+        for bench, paths in BENCH_INPUTS.items():
+            text = ''.join((root / name).read_text() for name in recipes[bench])
+            for path in paths:
+                with self.subTest(bench=bench, path=path):
+                    self.assertTrue((root / path).is_file())
+                    self.assertIn(PurePosixPath(path).name, text)
+                    self.assertIn(bench, fpga_cores('sources/misteross/' + path)[0])
+
+    def test_reason_names_the_cores_the_nightly_covers(self):
+        reasons = plan(['sources/misteross/cores/fes-coleco/rtl/coleco_machine.sv'])['reasons']
+        self.assertTrue(reasons[0].endswith('nightly covers sg1000, sms'), reasons)
+
+    def test_unclassified_inputs_still_select_every_core(self):
+        self.assertEqual(set(self.cores('cores/fes-common/generated/fes_application.vh')), set(CORES))
+        self.assertEqual(set(plan(['<new-branch>'])['cores']), set(CORES))
 
 
 if __name__ == '__main__':
