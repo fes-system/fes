@@ -1845,6 +1845,8 @@ class JobsTests(unittest.TestCase):
             jobs.ADMISSION_WAITERS = {str(root / "wait")!r}
             jobs.ADMISSION_RETRY_SECONDS = 0.2
             jobs._mem_available_kib = lambda: 8 * 1024 ** 2
+            plenty = jobs.shutil.disk_usage("/")._replace(free=500 * 1024 ** 3)
+            jobs.shutil.disk_usage = lambda _path: plenty
             jobs.run("lite", "", ["sh", "-c", "echo x >> {done}; sleep 2"], sample_seconds=0.2)
             """)
         waiters = [subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.DEVNULL,
