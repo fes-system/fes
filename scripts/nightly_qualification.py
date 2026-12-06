@@ -225,9 +225,44 @@ def cell_key(source, recipe):
     inputs = {"producer": identities, "product_options": recipe.producer_arguments,
               "hil": hil_requirements(recipe), "profiles": recipe.video_profiles, "route": recipe.pnr, "quartus": recipe.quartus}
     if recipe.video_profiles:
-        # Independent companion producers are outside the shell's source closure.
-        inputs["companions"] = git("rev-parse", "HEAD:sources/misteross")
+        # Independent companion producers are outside the shell's source closure;
+        # key them on the closure those producers record for themselves.
+        inputs["companions"] = digest(encoded(companion_closure(source, recipe)))
     return digest(encoded(inputs))
+
+
+# Runs inside sources/misteross, whose `scripts` package shadows this repo's.
+_COMPANION_CLOSURE = r"""
+import json, sys
+from pathlib import Path
+sys.path.insert(0, '.')
+from scripts.export_core_package import source_input_closure, POLICY
+from scripts.functional_execution import source_roots_for_inputs
+from scripts.input_identity import input_role
+if sys.argv[1] == 'fes.atari-st':
+    from scripts import build_atari_st_video_part as producer
+    sets = (producer.INPUTS,)
+else:
+    # The package's profile picks socket or native parts; key on both.
+    from scripts import build_video_part as producer
+    sets = (producer.INPUTS, producer.NATIVE_INPUTS)
+closure = {}
+for inputs in sets:
+    closure.update(source_input_closure(Path('.'), source_roots_for_inputs(inputs), policy=POLICY))
+print(json.dumps({path: value for path, value in sorted(closure.items())
+                  if input_role(path) != 'packaging'}))
+"""
+
+
+def companion_closure(source, recipe):
+    """The design and toolchain inputs of a cell's video companion producers."""
+    if recipe.core_id not in ("fes.coleco", "fes.atari-st"):
+        raise ValueError("no video companion producer registered for " + recipe.core_id)
+    result = subprocess.run([sys.executable, "-I", "-B", "-c", _COMPANION_CLOSURE, recipe.core_id],
+                            cwd=source, stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=False)
+    if result.returncode:
+        raise ValueError("video companion closure failed: " + result.stderr.decode(errors="replace").strip())
+    return json.loads(result.stdout)
 
 
 def materialize_menu(root, receipt):

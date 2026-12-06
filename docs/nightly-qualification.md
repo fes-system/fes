@@ -8,8 +8,9 @@ each registered board/core product recipe with its last successful inputs.
 
 The worker derives the producer's canonical selection record. It includes
 source closure, tool/constraint/recipe inputs and evidence dependencies.
-Video companions currently use the whole misteross tree as a conservative
-invalidation key. A changed cell runs the existing authenticated core-dev
+Video companions (Coleco and Atari ST) add the design and toolchain inputs
+their own part producers record (`companion_closure`), so an edit to another
+core's sources does not rebuild them. A changed cell runs the existing authenticated core-dev
 resolver. A prepared candidate survives a failed or delayed kit run. An
 unchanged retry uses its original SHA and package identity. Different inputs
 prepare a new candidate. Candidates enter the qualified store only after

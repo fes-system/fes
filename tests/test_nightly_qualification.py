@@ -323,3 +323,16 @@ class NightlyTest(unittest.TestCase):
         self.run_batch()
         self.assertTrue(any("different request" in cell["pending"]["error"]
                             for cell in nightly.read(self.store / "state.json")["cells"].values()))
+
+
+class CompanionClosureTest(unittest.TestCase):
+    def test_video_companions_key_on_their_own_producer_closure(self):
+        source = Path(__file__).resolve().parents[1] / "sources/misteross"
+        for core, own in (("fes.coleco", "cores/fes-coleco/"), ("fes.atari-st", "cores/fes-atari-st/")):
+            closure = nightly.companion_closure(source, nightly.recipes.recipe_for(core))
+            self.assertTrue(any(path.startswith(own) for path in closure), core)
+            # Another core's own sources no longer rebuild this cell's companions.
+            self.assertFalse(any(path.startswith("cores/fes-zx81/") for path in closure), core)
+            self.assertNotIn("scripts/core_package.py", closure)  # packaging role
+        with self.assertRaisesRegex(ValueError, "no video companion producer"):
+            nightly.companion_closure(source, nightly.recipes.recipe_for("fes.menu"))
