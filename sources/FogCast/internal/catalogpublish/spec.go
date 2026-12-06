@@ -59,23 +59,24 @@ type VideoPartSpec struct {
 
 // CoreSpec describes either a first-party .fcore package or an upstream MiSTer RBF recipe.
 type CoreSpec struct {
-	CoreID        string            `toml:"core_id" json:"core_id,omitempty"`
-	System        string            `toml:"system" json:"system,omitempty"`
-	FamilyID      string            `toml:"family_id" json:"family_id,omitempty"`
-	Label         string            `toml:"label" json:"label,omitempty"`
-	Description   string            `toml:"description" json:"description,omitempty"`
-	CoreClass     string            `toml:"core_class" json:"core_class"`
-	SystemGroup   string            `toml:"system_group" json:"system_group,omitempty"`
-	Origin        string            `toml:"origin" json:"origin,omitempty"`
-	Standing      string            `toml:"standing" json:"standing"`
-	ReleaseScope  string            `toml:"release_scope" json:"release_scope,omitempty"`
-	Version       string            `toml:"version" json:"version,omitempty"`
-	License       string            `toml:"license" json:"license"`
-	Homepage      string            `toml:"homepage" json:"homepage,omitempty"`
-	ReleaseNotes  string            `toml:"release_notes" json:"release_notes,omitempty"`
-	Icon          string            `toml:"icon" json:"icon,omitempty"`
-	Compatibility CompatibilitySpec `toml:"compatibility" json:"compatibility"`
-	MediaProfile  MediaProfileSpec  `toml:"media_profile" json:"media_profile"`
+	CoreID        string                      `toml:"core_id" json:"core_id,omitempty"`
+	System        string                      `toml:"system" json:"system,omitempty"`
+	FamilyID      string                      `toml:"family_id" json:"family_id,omitempty"`
+	Label         string                      `toml:"label" json:"label,omitempty"`
+	Description   string                      `toml:"description" json:"description,omitempty"`
+	CoreClass     string                      `toml:"core_class" json:"core_class"`
+	SystemGroup   string                      `toml:"system_group" json:"system_group,omitempty"`
+	Origin        string                      `toml:"origin" json:"origin,omitempty"`
+	Standing      string                      `toml:"standing" json:"standing"`
+	ReleaseScope  string                      `toml:"release_scope" json:"release_scope,omitempty"`
+	Version       string                      `toml:"version" json:"version,omitempty"`
+	License       string                      `toml:"license" json:"license"`
+	Homepage      string                      `toml:"homepage" json:"homepage,omitempty"`
+	ReleaseNotes  string                      `toml:"release_notes" json:"release_notes,omitempty"`
+	Icon          string                      `toml:"icon" json:"icon,omitempty"`
+	Compatibility CompatibilitySpec           `toml:"compatibility" json:"compatibility"`
+	MediaProfile  MediaProfileSpec            `toml:"media_profile" json:"media_profile"`
+	Presentation  *corecatalog.PresentationV2 `toml:"presentation" json:"presentation,omitempty"`
 
 	Kind       string          `toml:"kind" json:"kind,omitempty"`
 	Archive    string          `toml:"archive" json:"archive,omitempty"`

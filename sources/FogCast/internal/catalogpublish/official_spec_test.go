@@ -60,3 +60,25 @@ func TestOfficialSpecMatchesReleaseScopeAndValidates(t *testing.T) {
 		}
 	}
 }
+
+func TestOfficialSpecCarriesPresentation(t *testing.T) {
+	path := filepath.Join("..", "..", "..", "..", "config", "catalog-v2", "official.toml")
+	if _, err := os.Stat(path); err != nil {
+		t.Skipf("official spec not in this checkout: %v", err)
+	}
+	spec, err := LoadSpec(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	orders := map[int]string{}
+	for _, c := range spec.Cores {
+		p := c.Presentation
+		if p == nil || p.FamilyLabel == "" || p.Order == 0 || p.Mark == "" {
+			t.Fatalf("%s: presentation %+v", c.CoreID, p)
+		}
+		if other, dup := orders[p.Order]; dup {
+			t.Fatalf("%s and %s share order %d", c.CoreID, other, p.Order)
+		}
+		orders[p.Order] = c.CoreID
+	}
+}
