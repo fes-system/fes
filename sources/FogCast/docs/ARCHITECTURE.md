@@ -5249,6 +5249,18 @@ source, item and digest, retaining partial bytes across failed or canceled
 jobs so HTTPS retries can resume; successful installs remove their staging
 files.
 
+After a core installs and is selected from a catalog (a downloaded `.fcore`
+or a local `.rbf` matched to a catalog recipe), `catalogmanager` records the
+verified `CoreV2` entry in `internal/coreinfo`: one JSON file per core id
+under `core-info/` beside Tenfoot's preferences, written atomically. Nothing
+reads these entries yet; Tenfoot still takes release scope and names from
+`internal/release` and `internal/corenames`.
+
+Proposed (fes-system/fes#1): the launcher reads release scope, name, family
+and firmware copy from the recorded entry, offline, in place of tables keyed
+by core id, and a core with no recorded entry falls back to its package
+descriptor.
+
 `internal/catalogpublish` and `cmd/fes-catalog-publish` (`keygen`, `publish`,
 `verify`) provide standalone host tooling (with exclusive no-replace `keygen`
 file creation unless `--force` is set) to inspect and validate `.fcore`
