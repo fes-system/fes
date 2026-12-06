@@ -1,0 +1,334 @@
+// Generates covered fragments for one tile. Vertices use signed 12.14
+// coordinates relative to the tile, with unsigned 32-bit reciprocal depth.
+module fes_holly_triangle (
+    input  logic clk, reset,
+    input  logic tri_valid, clip_rows, skip_depth,
+    input logic [9:0] span_first,
+    input logic [4:0] span_last_x,
+    output logic tri_ready,
+    input  logic signed [2:0][25:0] tri_x, tri_y,
+    input  logic [2:0][31:0] tri_depth,
+    output logic fragment_valid,
+    input  logic fragment_ready,
+    output logic [4:0] fragment_x, fragment_y,
+    output logic [31:0] fragment_depth,
+    output logic [34:0] triangle_area,
+    output logic [2:0][34:0] fragment_weights
+);
+    typedef logic signed [40:0] edge_t;
+    typedef logic signed [68:0] numerator_t;
+    typedef logic signed [80:0] plane_t;
+    typedef enum logic [3:0] {
+        IDLE, EDGE_DELTA, EDGE_PRODUCTS, EDGE_COEFFICIENTS, ORIENT,
+        DEPTH_PRODUCTS, DEPTH_SUM, DIVIDE_LOAD, DIVIDE, DIVIDE_SAVE, ROW_BOUNDS, ROW_OFFSET, ROW_START, WALK
+    } state_t;
+    state_t state;
+
+    logic signed [2:0][25:0] vx, vy;
+    logic [2:0][31:0] vz;
+    logic signed [26:0] dx [3], dy [3], ox [3], oy [3];
+    logic signed [26:0] area_x, area_y;
+    (* multstyle = "dsp" *) logic signed [53:0] products_x [3], products_y [3];
+    (* multstyle = "dsp" *) logic signed [53:0] area_a, area_b;
+    typedef logic signed [54:0] setup_edge_t;
+    edge_t area, edge_origin [3], edge_dx [3], edge_dy [3];
+    logic [2:0] top_left, covered;
+    edge_t edge_row [3], edge_value [3];
+    logic [1:0] coefficient;
+    logic signed [34:0] weight [3];
+    (* multstyle = "dsp" *) numerator_t depth_product [3];
+    numerator_t depth_numerator;
+
+    logic [81:0] quotient;
+    logic [34:0] remainder;
+    logic [36:0] three_areas, shifted_remainder;
+    logic [37:0] trial_one, trial_two, trial_three;
+    wire unused_carries = &{1'b0, trial_one[36:35], trial_two[36:35], trial_three[36:35]};
+    logic [5:0] divide_step;
+    logic [1:0] quotient_digit;
+    logic [34:0] next_remainder;
+    logic negative;
+    plane_t signed_quotient, depth_row, depth_value, depth_dx, depth_dy, next_row_depth;
+    logic advance, new_row;
+
+    // Use all subpixel weight bits for triangles whose area fits the
+    // interpolation interface. An inside edge is bounded by the area.
+    logic large_area;
+    always_ff @(posedge clk)
+        if (state == DEPTH_PRODUCTS && coefficient == 0)
+            large_area <= |area[40:35];
+    assign triangle_area = large_area ? area[40:6] : area[34:0];
+    assign tri_ready = state == IDLE && !reset;
+    assign fragment_valid = state == WALK && (&covered) && !reset;
+    assign advance = state == WALK && (!fragment_valid || fragment_ready);
+    logic [9:0] first_pixel;
+    logic [4:0] last_x;
+    wire signed [26:0] center_x = $signed({8'b0,first_pixel[4:0],1'b1,13'b0});
+    wire signed [26:0] center_y = $signed({8'b0,first_pixel[9:5],1'b1,13'b0});
+    assign new_row = &fragment_x;
+    assign next_row_depth = depth_row + depth_dy;
+    // Q12 coefficients each truncate toward zero. Saturate after interpolation.
+    assign fragment_depth = depth_value[80] ? 32'b0 :
+                            (|depth_value[79:44] ? 32'hffff_ffff : depth_value[43:12]);
+    // Restoring radix four. The numerator has one leading zero, which
+    // permits 41 identical steps for the signed 81-bit coefficient.
+    assign shifted_remainder = {remainder, quotient[81:80]};
+    assign trial_one = {1'b0, shifted_remainder} - {3'b0, area[40:6]};
+    assign trial_two = {1'b0, shifted_remainder} - {2'b0, area[40:6], 1'b0};
+    assign trial_three = {1'b0, shifted_remainder} - {1'b0, three_areas};
+    always_comb begin
+        if (!trial_three[37]) begin
+            quotient_digit = 3;
+            next_remainder = trial_three[34:0];
+        end else if (!trial_two[37]) begin
+            quotient_digit = 2;
+            next_remainder = trial_two[34:0];
+        end else if (!trial_one[37]) begin
+            quotient_digit = 1;
+            next_remainder = trial_one[34:0];
+        end else begin
+            quotient_digit = 0;
+            next_remainder = shifted_remainder[34:0];
+        end
+    end
+    assign signed_quotient = negative ? -plane_t'(quotient[80:0]) : plane_t'(quotient[80:0]);
+
+    // While the depth divider is busy, find each half-plane's transition
+    // on all 32 scanlines. At x, probe is negative inside the prefix:
+    // excluded pixels for a rising edge, included pixels for a falling edge.
+    // The transition moves monotonically across successive rows.
+    logic scanning;
+    logic [4:0] scan_y;
+    logic [5:0] boundary [3], lower [3], upper [3];
+    logic [2:0] move_left, move_right;
+    wire row_found = !(|move_left) && !(|move_right);
+    wire [5:0] lower01 = lower[0] > lower[1] ? lower[0] : lower[1];
+    wire [5:0] upper01 = upper[0] < upper[1] ? upper[0] : upper[1];
+    wire [5:0] left_x = lower01 > lower[2] ? lower01 : lower[2];
+    wire [5:0] end_x = upper01 < upper[2] ? upper01 : upper[2];
+    logic [11:0] row_bounds [32];
+    wire [5:0] row_left, row_end;
+    assign {row_left,row_end} = row_bounds[fragment_y];
+    logic [4:0] offset_bits;
+    logic [2:0] offset_count;
+    plane_t depth_offset;
+    wire end_row = clip_rows ? fragment_x == last_x : new_row;
+    wire empty_row = state == ROW_BOUNDS && !scanning && row_left >= row_end;
+    wire step_y = (advance && end_row) || empty_row;
+
+    always_ff @(posedge clk) begin
+        // Park the scan coordinates at the origin between triangles.
+        if (!scanning) scan_y <= 0;
+        else if (row_found) scan_y <= scan_y + 1'b1;
+        if (reset) scanning <= 0;
+        else if (state == ORIENT) begin
+            scanning <= clip_rows && (area >= 64 || area <= -64);
+        end else if (scanning && row_found) begin
+            row_bounds[scan_y] <= {left_x,end_x};
+            if (&scan_y) scanning <= 0;
+        end
+    end
+
+    for (genvar i = 0; i < 3; ++i) begin : edges
+        localparam int NEXT = (i + 1) % 3;
+        localparam int OPPOSITE = (i + 2) % 3;
+        assign fragment_weights[OPPOSITE] = large_area ? edge_value[i][40:6] : edge_value[i][34:0];
+        assign covered[i] = !edge_value[i][40] && (edge_value[i] != 0 || top_left[i]);
+        assign weight[i] = coefficient == 0 ? edge_origin[i][40:6] :
+                           coefficient == 1 ? edge_dx[i][40:6] : edge_dy[i][40:6];
+
+        edge_t probe, stride, row_delta, edge_offset;
+        wire flipped = area[40];
+        wire falling = flipped ? edge_dx[i] > 0 : edge_dx[i] < 0;
+        wire edge_t oriented_origin = flipped ? -edge_origin[i] : edge_origin[i];
+        wire inclusive = top_left[i] ^ flipped;
+        assign lower[i] = edge_dx[i][40] ? 6'd0 : boundary[i];
+        assign upper[i] = edge_dx[i][40] ? boundary[i] : 6'd32;
+        assign move_right[i] = boundary[i] < 32 && probe[40];
+        assign move_left[i] = boundary[i] != 0 && probe >= stride;
+        always_ff @(posedge clk) begin
+            // Both increments are invariant under winding normalization.
+            // They can track the edge coefficients without a stage enable.
+            stride <= edge_dx[i][40] ? -edge_dx[i] : edge_dx[i];
+            row_delta <= (flipped ^ falling) ? -edge_dy[i] : edge_dy[i];
+            if (!scanning) begin
+                boundary[i] <= 0;
+                // Rising: E for an inclusive edge, E-1 for an exclusive one.
+                // Falling: complement that integer to invert membership.
+                if (falling)
+                    probe <= inclusive ? ~oriented_origin : -oriented_origin;
+                else
+                    probe <= inclusive ? oriented_origin : oriented_origin - 1'b1;
+            end else begin
+                if (move_right[i]) begin
+                    probe <= probe + stride;
+                    boundary[i] <= boundary[i] + 1'b1;
+                end else if (move_left[i]) begin
+                    probe <= probe - stride;
+                    boundary[i] <= boundary[i] - 1'b1;
+                end else if (row_found) probe <= probe + row_delta;
+            end
+            if (state == ROW_BOUNDS) edge_offset <= 0;
+            if (state == ROW_OFFSET)
+                edge_offset <= (edge_offset <<< 1) + (offset_bits[4] ? edge_dx[i] : '0);
+        end
+
+        always_ff @(posedge clk) begin
+            if (state == EDGE_DELTA) begin
+                dx[i] <= 27'($signed(vx[NEXT])) - 27'($signed(vx[i]));
+                dy[i] <= 27'($signed(vy[NEXT])) - 27'($signed(vy[i]));
+                ox[i] <= center_x - 27'($signed(vx[i]));
+                oy[i] <= center_y - 27'($signed(vy[i]));
+            end
+            if (state == EDGE_PRODUCTS) begin
+                products_x[i] <= dx[i] * oy[i];
+                products_y[i] <= dy[i] * ox[i];
+            end
+            if (state == EDGE_COEFFICIENTS) begin
+                edge_origin[i] <= edge_t'((setup_edge_t'(products_x[i]) - setup_edge_t'(products_y[i])) >>> 14);
+                edge_dx[i] <= -edge_t'(dy[i]);
+                edge_dy[i] <= edge_t'(dx[i]);
+                // Y grows down; top and left edges include pixels on the edge.
+                top_left[i] <= dy[i] < 0 || (dy[i] == 0 && dx[i] > 0);
+            end
+            if (state == ORIENT) begin
+                if (area[40]) begin
+                    edge_origin[i] <= -edge_origin[i];
+                    edge_dx[i] <= -edge_dx[i];
+                    edge_dy[i] <= -edge_dy[i];
+                    top_left[i] <= !top_left[i];
+                end
+                edge_row[i] <= area[40] ? -edge_origin[i] : edge_origin[i];
+                edge_value[i] <= area[40] ? -edge_origin[i] : edge_origin[i];
+            end
+            if (state == DEPTH_PRODUCTS)
+                depth_product[i] <= weight[i] * $signed({1'b0, vz[OPPOSITE]});
+            if (state == ROW_START) edge_value[i] <= edge_row[i] + edge_offset;
+            if (advance || empty_row) begin
+                if (step_y) begin
+                    edge_row[i] <= edge_row[i] + edge_dy[i];
+                    edge_value[i] <= edge_row[i] + edge_dy[i];
+                end else begin
+                    edge_value[i] <= edge_value[i] + edge_dx[i];
+                end
+            end
+        end
+    end
+
+    always_ff @(posedge clk) begin
+        if (state == EDGE_DELTA) begin
+            area_x <= 27'($signed(vx[2])) - 27'($signed(vx[0]));
+            area_y <= 27'($signed(vy[2])) - 27'($signed(vy[0]));
+        end
+        if (state == EDGE_PRODUCTS) begin
+            area_a <= dx[0] * area_y;
+            area_b <= dy[0] * area_x;
+        end
+        if (state == EDGE_COEFFICIENTS)
+            area <= edge_t'((setup_edge_t'(area_a) - setup_edge_t'(area_b)) >>> 14);
+        if (state == ORIENT && area[40])
+            area <= -area;
+        if (state == DEPTH_SUM)
+            depth_numerator <= depth_product[0] + depth_product[1] + depth_product[2];
+        if (state == DIVIDE_LOAD) begin
+            negative <= depth_numerator[68];
+            quotient <= {1'b0, (depth_numerator[68] ? -depth_numerator : depth_numerator), 12'b0};
+            three_areas <= {2'b0,area[40:6]} + {1'b0,area[40:6],1'b0};
+            remainder <= 0;
+            divide_step <= 40;
+        end
+        if (state == DIVIDE) begin
+            quotient <= {quotient[79:0], quotient_digit};
+            remainder <= next_remainder;
+            divide_step <= divide_step - 1'b1;
+        end
+        if (state == DIVIDE_SAVE) begin
+            case (coefficient)
+                0: begin
+                    depth_row <= signed_quotient;
+                    depth_value <= signed_quotient;
+                end
+                1: depth_dx <= signed_quotient;
+                2: depth_dy <= signed_quotient;
+                default: ;
+            endcase
+        end
+        if (state == ROW_BOUNDS) depth_offset <= 0;
+        if (state == ROW_OFFSET)
+            depth_offset <= (depth_offset <<< 1) + (offset_bits[4] ? depth_dx : '0);
+        if (state == ROW_START) depth_value <= depth_row + depth_offset;
+        if (advance || empty_row) begin
+            if (step_y) begin
+                depth_row <= next_row_depth;
+                depth_value <= next_row_depth;
+            end else begin
+                depth_value <= depth_value + depth_dx;
+            end
+        end
+    end
+
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            state <= IDLE;
+            fragment_x <= 0;
+            fragment_y <= 0;
+            coefficient <= 0;
+        end else begin
+            case (state)
+                IDLE: if (tri_valid) begin
+                    first_pixel <= span_first;
+                    last_x <= span_last_x;
+                    vx <= tri_x;
+                    vy <= tri_y;
+                    vz <= tri_depth;
+                    state <= EDGE_DELTA;
+                end
+                EDGE_DELTA: state <= EDGE_PRODUCTS;
+                EDGE_PRODUCTS: state <= EDGE_COEFFICIENTS;
+                EDGE_COEFFICIENTS: state <= ORIENT;
+                ORIENT: begin
+                    coefficient <= 0;
+                    {fragment_y,fragment_x} <= first_pixel;
+                    state <= (area > -64 && area < 64) ? IDLE : DEPTH_PRODUCTS;
+                end
+                DEPTH_PRODUCTS: state <= skip_depth ? WALK : DEPTH_SUM;
+                DEPTH_SUM: state <= DIVIDE_LOAD;
+                DIVIDE_LOAD: state <= depth_numerator == 0 ? DIVIDE_SAVE : DIVIDE;
+                DIVIDE: if (divide_step == 0)
+                    state <= DIVIDE_SAVE;
+                DIVIDE_SAVE: begin
+                    coefficient <= coefficient + 1'b1;
+                    state <= coefficient == 2 ? (clip_rows ? ROW_BOUNDS : WALK) : DEPTH_PRODUCTS;
+                end
+                ROW_BOUNDS: if (!scanning) begin
+                    if (empty_row) begin
+                        fragment_y <= fragment_y + 1'b1;
+                        if (&fragment_y) state <= IDLE;
+                    end else begin
+                        fragment_x <= row_left[4:0];
+                        last_x <= row_end[4:0] - 1'b1;
+                        offset_bits <= row_left[4:0];
+                        offset_count <= 4;
+                        state <= row_left == 0 ? ROW_START : ROW_OFFSET;
+                    end
+                end
+                ROW_OFFSET: begin
+                    offset_bits <= offset_bits << 1;
+                    offset_count <= offset_count - 1'b1;
+                    if (offset_count == 0) state <= ROW_START;
+                end
+                ROW_START: state <= WALK;
+                WALK: if (advance) begin
+                    fragment_x <= fragment_x + 1'b1;
+                    if (skip_depth && fragment_x == last_x) state <= IDLE;
+                    else if (end_row) begin
+                        fragment_y <= fragment_y + 1'b1;
+                        if (&fragment_y) state <= IDLE;
+                        else if (clip_rows) state <= ROW_BOUNDS;
+                    end
+                end
+                default: state <= IDLE;
+            endcase
+        end
+    end
+endmodule

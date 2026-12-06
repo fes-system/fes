@@ -1,0 +1,78 @@
+{
+  "classification": "Exact-source focused P5 x87 integer store simulation and SAT, not physical timing or hardware acceptance",
+  "source_revision": "1d71a59c95dec1eb5838bdc0486d01d2c77bc4ae",
+  "control_revision": "556bd51b1777dab48529a66889e05b718bb7df63",
+  "rtl_sha256": "70ef8b5417fe59411cbac7b4b2685264b35fa775109ddc8118dcaac0003eb13a",
+  "sat": {
+    "result": "pass",
+    "inputs": "All 80-bit ST0 payloads, x87 control words, operand validity and m32/m64 width",
+    "outputs": "Signed store data, invalid result and sentinel, exception flags, and C1"
+  },
+  "structural_proxy": {
+    "k4": {
+      "lut_count": [
+        76,
+        64
+      ],
+      "logic_depth": [
+        6,
+        5
+      ]
+    },
+    "k6": {
+      "lut_count": [
+        53,
+        48
+      ],
+      "logic_depth": [
+        5,
+        4
+      ]
+    },
+    "note": "Generic LUT mapping of the isolated invalid guard, not Agilex 5 area or timing"
+  },
+  "focused": {
+    "profiles": [
+      "target100",
+      "bringup"
+    ],
+    "tests": [
+      "x87 executor signed and invalid-integer stores, status, deferred qword precision and FRNDINT"
+    ],
+    "result": "pass"
+  },
+  "quake_executable_sha256": "7cdb244122cc607cc6f162524bfcac60f6d11d8ca2ff07473d6cd962311161fb",
+  "quake_rows_exact_match_vs_late_admission": [
+    "matched target100 replay paging=True scalar clocks=995 pairs=0",
+    "matched target100 replay paging=True paired clocks=951 pairs=47",
+    "matched target100 replay paging=False scalar clocks=931 pairs=0",
+    "matched target100 replay paging=False paired clocks=860 pairs=47",
+    "matched target100 no-wait paging=True scalar clocks=953 pairs=0",
+    "matched target100 no-wait paging=True paired clocks=885 pairs=47",
+    "matched target100 no-wait paging=False scalar clocks=881 pairs=0",
+    "matched target100 no-wait paging=False paired clocks=811 pairs=47",
+    "matched bringup replay paging=True scalar clocks=902 pairs=0",
+    "matched bringup replay paging=True paired clocks=866 pairs=47",
+    "matched bringup replay paging=False scalar clocks=817 pairs=0",
+    "matched bringup replay paging=False paired clocks=798 pairs=47",
+    "matched bringup no-wait paging=True scalar clocks=852 pairs=0",
+    "matched bringup no-wait paging=True paired clocks=820 pairs=47",
+    "matched bringup no-wait paging=False scalar clocks=770 pairs=0",
+    "matched bringup no-wait paging=False paired clocks=740 pairs=47"
+  ],
+  "full_boot": false,
+  "logs_sha256": {
+    "/data/projects/fes-pcp5-fistp-band-guard-QHaJnx/sat.log": "6f26aaf790f111237e5faabbef3149bd4f1999970a9858d3ad8b4bc48b4ced44",
+    "/data/projects/fes-pcp5-fistp-band-guard-QHaJnx/candidate-k4.log": "461fb00d8e085d1ae8b3331f6bd593a24cfe9dc824d6be1130e1c6dba2572272",
+    "/data/projects/fes-pcp5-fistp-band-guard-QHaJnx/candidate-k6.log": "250f13568912112463cbc421a94dc5abefa26b5ac4439b17025a0887216c3e5f",
+    "/data/projects/fes-pcp5-fistp-band-guard-QHaJnx/original-k4.log": "d5f53c6caaf2726035721c1353a0464917a4704e776e99b932830dfab4bcce52",
+    "/data/projects/fes-pcp5-fistp-band-guard-QHaJnx/original-k6.log": "72ecfc14f8638958f295451402ae833b87315c86d49253cab8f37c9951fb4dbc",
+    "/data/projects/fes-pcp5-fistp-band-guard-QHaJnx/target100-exec.log": "3f63ccad5b1983bb3fb09ab40206e17454955b695f08613beabd08b9b4b8bc49",
+    "/data/projects/fes-pcp5-fistp-band-guard-QHaJnx/bringup-exec.log": "9f8b0479d8c4025163a7cb18030f4e8031a171f86ec8f0b7d12c5665e64602df",
+    "/home/deano/fes/out/cache/pcp5-100/fistp-band-exact.dx8yim/matches.log": "43809ef9d05b23a11c3a3da8637223da00d8e95b8324b5fef0d7028e89192596",
+    "/home/deano/fes/out/cache/pcp5-100/fistp-band-exact.dx8yim/target100-replay.log": "66a3a3b801127bacc9090a759127e8162ac8b33cef971c29edece96654a34511",
+    "/home/deano/fes/out/cache/pcp5-100/fistp-band-exact.dx8yim/bringup-replay.log": "9ae54a9007443fa1747644649497f3999686dad115ecb2b866464454ea59bbfd",
+    "/home/deano/fes/out/cache/pcp5-100/fistp-band-exact.dx8yim/target100-no-wait.log": "b95798a5fc15ec0d230d956d5900023cb30b7509082ec7ddca4d33309f43731b",
+    "/home/deano/fes/out/cache/pcp5-100/fistp-band-exact.dx8yim/bringup-no-wait.log": "c8c4de8eb9d49949bdf1a3046e409c151f6e620d9bc43ac1f249d5b664399b0d"
+  }
+}

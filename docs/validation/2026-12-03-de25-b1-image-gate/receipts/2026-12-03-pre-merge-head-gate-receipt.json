@@ -1,0 +1,66 @@
+{
+  "baseline_rebase": {
+    "baseline_state_sha256": "293647cc1efb60fdac9d9e07034b535c05a30a5a49fe3c7d69bdc90a9e9b910e",
+    "boot_id": "398fee8c-270d-42dc-b797-8e0b2cf5f6f9",
+    "previous_record": "/home/deano/fes-hil/baselines/current-restore-de25.before-b1-image-gate-20261203T130655Z.json"
+  },
+  "bundle": "f33e0412bdaae8fc5167d8b563c8af88ac0c60e8c270184ba524605240c54a0c",
+  "finished_at": "2026-12-03T13:06:55.939722+00:00",
+  "gate": "de25-b1-image-gate",
+  "gate_error": null,
+  "image_a": "cacaa8daef0e15e39f4d59e7d4e8a3903b0e7db6cc960a4c64df063b602e6f20",
+  "image_b": "2f6d524c6354adeda1f8c3092663d57149625e4fcd9b6e02ea8e54f66d14a5a9",
+  "kit": "de25-j8g",
+  "passed": true,
+  "pr": "B1 gate rerun (fes#2329; A2+N baseline from main de5d12e2)",
+  "release_b": "/data/claude-b1-gate-ecd1d566/src/out/de25-nano/appliance/releases/2f6d524c6354adeda1f8c3092663d57149625e4fcd9b6e02ea8e54f66d14a5a9/407c62c2af8253931565e9a6655e75bbcdcbc4cb3639f6526010a9cefd91abb3-1pass",
+  "release_b_version": "0.2.0-dev.b1gate.de5d12e2.b",
+  "restore_first_attempt": {
+    "cause": "private host still reported the G3 trial boot 55cce0b2 while the kernel was on fallback boot 398fee8c",
+    "error": "GateError: host and kernel disagree on boot ID",
+    "fix": "gate 6f7842e2 waits for the host to follow the kernel boot"
+  },
+  "restore_verified": true,
+  "schema": 1,
+  "serial": "TRWU8J8G",
+  "source_revision": "e6bbdd6507b09a1b48aa41d22fa2eab96fca2aec",
+  "started_at": "2026-12-03T12:56:44.359239+00:00",
+  "steps": {
+    "g1_update": {
+      "before_boot_id": "64beb4d6-e391-4580-85aa-557d4128eac1",
+      "boot_id": "1766513b-c7d2-4bfd-8ec5-eca0be89a3a8",
+      "good": "2f6d524c6354adeda1f8c3092663d57149625e4fcd9b6e02ea8e54f66d14a5a9",
+      "passed": true,
+      "previous": "cacaa8daef0e15e39f4d59e7d4e8a3903b0e7db6cc960a4c64df063b602e6f20",
+      "seconds": 132.8
+    },
+    "g2_rollback": {
+      "before_boot_id": "1766513b-c7d2-4bfd-8ec5-eca0be89a3a8",
+      "boot_id": "002fcd13-7bbe-4f8b-9db8-0e5b9ee1cc46",
+      "confirm_to_software_settled_seconds": 48.5,
+      "good": "cacaa8daef0e15e39f4d59e7d4e8a3903b0e7db6cc960a4c64df063b602e6f20",
+      "issue_1469": "post-confirm software refresh settled without acknowledge",
+      "passed": true,
+      "previous": "2f6d524c6354adeda1f8c3092663d57149625e4fcd9b6e02ea8e54f66d14a5a9",
+      "seconds": 97.2
+    },
+    "g3_watchdog": {
+      "fallback_boot_id": "398fee8c-270d-42dc-b797-8e0b2cf5f6f9",
+      "fallback_seen_after_seconds": 277.1,
+      "good": "cacaa8daef0e15e39f4d59e7d4e8a3903b0e7db6cc960a4c64df063b602e6f20",
+      "passed": true,
+      "previous": "2f6d524c6354adeda1f8c3092663d57149625e4fcd9b6e02ea8e54f66d14a5a9",
+      "seconds": 302.8,
+      "trial_boot_id": "55cce0b2-18ca-4450-9135-35e75da24898",
+      "trial_seen_after_seconds": 41.2,
+      "uart_cold_reset": true
+    },
+    "p0": {
+      "boot_id": "64beb4d6-e391-4580-85aa-557d4128eac1",
+      "good": "cacaa8daef0e15e39f4d59e7d4e8a3903b0e7db6cc960a4c64df063b602e6f20",
+      "passed": true,
+      "previous": "a1c51ac341ea39a429d97300a71d57a10dfce8e980d221b3c786db583d65467d"
+    }
+  },
+  "target_id": "e2a51a4f-bae2-4041-a4e4-51f6774d4e45"
+}

@@ -1,0 +1,1143 @@
+{
+  "chip_ns": {
+    "tAC": 6.0,
+    "tIH": 0.8,
+    "tIS": 1.5,
+    "tOH": 2.5
+  },
+  "fit": {
+    "project": "build/fes-ramtest-quartus-100/project",
+    "rbf_sha256": "58ade0ac0be3227c1d45d76d1496fc4c9088dab4a78a5d8e5cc32d0b3bfbd345",
+    "sta_report_sha256": "fe3b9784e6d659475856589ca3e1130f395e09c6d0ef8e1a580ccfa210f75a43"
+  },
+  "gates": {
+    "1_coverage": "pass",
+    "2_constraints_bite": {
+      "read": {
+        "corner": "7_slow_1100mv_100c",
+        "raised_rmax_ns": 7.359999999999999,
+        "setup_slack_ns": -0.1
+      },
+      "result": "pass",
+      "write_data": {
+        "corner": "7_slow_1100mv_-40c",
+        "raised_dmax_ns": 2.144,
+        "setup_slack_ns": -0.1
+      }
+    },
+    "3_word_binding_control": {
+      "one_edge_early_round_trip_ns": {
+        "7_slow_1100mv_-40c": [
+          -5.712,
+          -2.309
+        ],
+        "7_slow_1100mv_100c": [
+          -5.966,
+          -2.74
+        ],
+        "MIN_fast_1100mv_-40c": [
+          -4.018,
+          0.179
+        ],
+        "MIN_fast_1100mv_100c": [
+          -4.443,
+          -0.229
+        ]
+      },
+      "result": "fail"
+    },
+    "4_declared_flight_window": {
+      "flights_ns": {
+        "clock": [
+          0.0,
+          1.0
+        ],
+        "out": [
+          0.0,
+          1.0
+        ],
+        "return": [
+          0.0,
+          1.0
+        ]
+      },
+      "ncs_inverter_allowance_ns": {
+        "7_slow_1100mv_-40c": 2.284,
+        "7_slow_1100mv_100c": 2.296,
+        "MIN_fast_1100mv_-40c": 2.267,
+        "MIN_fast_1100mv_100c": 2.284
+      },
+      "result": "fail"
+    }
+  },
+  "read_multicycle": 2,
+  "runs": {
+    "bite": {
+      "7_slow_1100mv_-40c | command | hold": {
+        "from": "fes_sdram_de10:sdram|a_p[1]",
+        "paths": 21,
+        "slack_ns": 3.194,
+        "to": "SDRAM_A[1]"
+      },
+      "7_slow_1100mv_-40c | command | setup": {
+        "from": "fes_sdram_de10:sdram|a_p[9]",
+        "paths": 21,
+        "slack_ns": 0.041,
+        "to": "SDRAM_A[9]"
+      },
+      "7_slow_1100mv_-40c | ncs | hold": {
+        "from": "fes_sdram_de10:sdram|ncs_p",
+        "paths": 1,
+        "slack_ns": 3.495,
+        "to": "SDRAM_nCS"
+      },
+      "7_slow_1100mv_-40c | ncs | setup": {
+        "from": "fes_sdram_de10:sdram|ncs_p",
+        "paths": 1,
+        "slack_ns": 1.14,
+        "to": "SDRAM_nCS"
+      },
+      "7_slow_1100mv_-40c | read | hold": {
+        "from": "SDRAM_DQ[2]",
+        "paths": 16,
+        "slack_ns": -4.288,
+        "to": "fes_sdram_de10:sdram|dq_capture[2]"
+      },
+      "7_slow_1100mv_-40c | read | setup": {
+        "from": "SDRAM_DQ[9]",
+        "paths": 16,
+        "slack_ns": 0.331,
+        "to": "fes_sdram_de10:sdram|dq_capture[9]"
+      },
+      "7_slow_1100mv_-40c | write_data | hold": {
+        "from": "fes_sdram_de10:sdram|dq_out_p[3]",
+        "paths": 16,
+        "slack_ns": 3.611,
+        "to": "SDRAM_DQ[3]"
+      },
+      "7_slow_1100mv_-40c | write_data | setup": {
+        "from": "fes_sdram_de10:sdram|dq_out_p[1]",
+        "paths": 16,
+        "slack_ns": -0.1,
+        "to": "SDRAM_DQ[1]"
+      },
+      "7_slow_1100mv_-40c | write_oe | hold": {
+        "from": "fes_sdram_de10:sdram|dq_oe_p",
+        "paths": 16,
+        "slack_ns": 3.755,
+        "to": "SDRAM_DQ[0]"
+      },
+      "7_slow_1100mv_-40c | write_oe | setup": {
+        "from": "fes_sdram_de10:sdram|dq_oe_p~_Duplicate_1",
+        "paths": 16,
+        "slack_ns": -0.175,
+        "to": "SDRAM_DQ[1]"
+      },
+      "7_slow_1100mv_100c | command | hold": {
+        "from": "fes_sdram_de10:sdram|a_p[1]",
+        "paths": 21,
+        "slack_ns": 3.132,
+        "to": "SDRAM_A[1]"
+      },
+      "7_slow_1100mv_100c | command | setup": {
+        "from": "fes_sdram_de10:sdram|a_p[3]",
+        "paths": 21,
+        "slack_ns": 0.07,
+        "to": "SDRAM_A[3]"
+      },
+      "7_slow_1100mv_100c | ncs | hold": {
+        "from": "fes_sdram_de10:sdram|ncs_p",
+        "paths": 1,
+        "slack_ns": 3.418,
+        "to": "SDRAM_nCS"
+      },
+      "7_slow_1100mv_100c | ncs | setup": {
+        "from": "fes_sdram_de10:sdram|ncs_p",
+        "paths": 1,
+        "slack_ns": 1.152,
+        "to": "SDRAM_nCS"
+      },
+      "7_slow_1100mv_100c | read | hold": {
+        "from": "SDRAM_DQ[2]",
+        "paths": 16,
+        "slack_ns": -4.034,
+        "to": "fes_sdram_de10:sdram|dq_capture[2]"
+      },
+      "7_slow_1100mv_100c | read | setup": {
+        "from": "SDRAM_DQ[12]",
+        "paths": 16,
+        "slack_ns": -0.1,
+        "to": "fes_sdram_de10:sdram|dq_capture[12]"
+      },
+      "7_slow_1100mv_100c | write_data | hold": {
+        "from": "fes_sdram_de10:sdram|dq_out_p[3]",
+        "paths": 16,
+        "slack_ns": 3.569,
+        "to": "SDRAM_DQ[3]"
+      },
+      "7_slow_1100mv_100c | write_data | setup": {
+        "from": "fes_sdram_de10:sdram|dq_out_p[13]",
+        "paths": 16,
+        "slack_ns": -0.053,
+        "to": "SDRAM_DQ[13]"
+      },
+      "7_slow_1100mv_100c | write_oe | hold": {
+        "from": "fes_sdram_de10:sdram|dq_oe_p",
+        "paths": 16,
+        "slack_ns": 3.691,
+        "to": "SDRAM_DQ[0]"
+      },
+      "7_slow_1100mv_100c | write_oe | setup": {
+        "from": "fes_sdram_de10:sdram|dq_oe_p~_Duplicate_10",
+        "paths": 16,
+        "slack_ns": -0.149,
+        "to": "SDRAM_DQ[10]"
+      },
+      "MIN_fast_1100mv_-40c | command | hold": {
+        "from": "fes_sdram_de10:sdram|a_p[1]",
+        "paths": 21,
+        "slack_ns": 3.652,
+        "to": "SDRAM_A[1]"
+      },
+      "MIN_fast_1100mv_-40c | command | setup": {
+        "from": "fes_sdram_de10:sdram|a_p[9]",
+        "paths": 21,
+        "slack_ns": 0.629,
+        "to": "SDRAM_A[9]"
+      },
+      "MIN_fast_1100mv_-40c | ncs | hold": {
+        "from": "fes_sdram_de10:sdram|ncs_p",
+        "paths": 1,
+        "slack_ns": 3.8,
+        "to": "SDRAM_nCS"
+      },
+      "MIN_fast_1100mv_-40c | ncs | setup": {
+        "from": "fes_sdram_de10:sdram|ncs_p",
+        "paths": 1,
+        "slack_ns": 1.123,
+        "to": "SDRAM_nCS"
+      },
+      "MIN_fast_1100mv_-40c | read | hold": {
+        "from": "SDRAM_DQ[2]",
+        "paths": 16,
+        "slack_ns": -5.982,
+        "to": "fes_sdram_de10:sdram|dq_capture[2]"
+      },
+      "MIN_fast_1100mv_-40c | read | setup": {
+        "from": "SDRAM_DQ[9]",
+        "paths": 16,
+        "slack_ns": 2.819,
+        "to": "fes_sdram_de10:sdram|dq_capture[9]"
+      },
+      "MIN_fast_1100mv_-40c | write_data | hold": {
+        "from": "fes_sdram_de10:sdram|dq_out_p[3]",
+        "paths": 16,
+        "slack_ns": 3.848,
+        "to": "SDRAM_DQ[3]"
+      },
+      "MIN_fast_1100mv_-40c | write_data | setup": {
+        "from": "fes_sdram_de10:sdram|dq_out_p[1]",
+        "paths": 16,
+        "slack_ns": 0.573,
+        "to": "SDRAM_DQ[1]"
+      },
+      "MIN_fast_1100mv_-40c | write_oe | hold": {
+        "from": "fes_sdram_de10:sdram|dq_oe_p",
+        "paths": 16,
+        "slack_ns": 3.899,
+        "to": "SDRAM_DQ[0]"
+      },
+      "MIN_fast_1100mv_-40c | write_oe | setup": {
+        "from": "fes_sdram_de10:sdram|dq_oe_p~_Duplicate_1",
+        "paths": 16,
+        "slack_ns": 0.553,
+        "to": "SDRAM_DQ[1]"
+      },
+      "MIN_fast_1100mv_100c | command | hold": {
+        "from": "fes_sdram_de10:sdram|a_p[1]",
+        "paths": 21,
+        "slack_ns": 3.612,
+        "to": "SDRAM_A[1]"
+      },
+      "MIN_fast_1100mv_100c | command | setup": {
+        "from": "fes_sdram_de10:sdram|a_p[9]",
+        "paths": 21,
+        "slack_ns": 0.623,
+        "to": "SDRAM_A[9]"
+      },
+      "MIN_fast_1100mv_100c | ncs | hold": {
+        "from": "fes_sdram_de10:sdram|ncs_p",
+        "paths": 1,
+        "slack_ns": 3.781,
+        "to": "SDRAM_nCS"
+      },
+      "MIN_fast_1100mv_100c | ncs | setup": {
+        "from": "fes_sdram_de10:sdram|ncs_p",
+        "paths": 1,
+        "slack_ns": 1.14,
+        "to": "SDRAM_nCS"
+      },
+      "MIN_fast_1100mv_100c | read | hold": {
+        "from": "SDRAM_DQ[5]",
+        "paths": 16,
+        "slack_ns": -5.557,
+        "to": "fes_sdram_de10:sdram|dq_capture[5]"
+      },
+      "MIN_fast_1100mv_100c | read | setup": {
+        "from": "SDRAM_DQ[12]",
+        "paths": 16,
+        "slack_ns": 2.411,
+        "to": "fes_sdram_de10:sdram|dq_capture[12]"
+      },
+      "MIN_fast_1100mv_100c | write_data | hold": {
+        "from": "fes_sdram_de10:sdram|dq_out_p[0]",
+        "paths": 16,
+        "slack_ns": 3.851,
+        "to": "SDRAM_DQ[0]"
+      },
+      "MIN_fast_1100mv_100c | write_data | setup": {
+        "from": "fes_sdram_de10:sdram|dq_out_p[13]",
+        "paths": 16,
+        "slack_ns": 0.573,
+        "to": "SDRAM_DQ[13]"
+      },
+      "MIN_fast_1100mv_100c | write_oe | hold": {
+        "from": "fes_sdram_de10:sdram|dq_oe_p",
+        "paths": 16,
+        "slack_ns": 3.895,
+        "to": "SDRAM_DQ[0]"
+      },
+      "MIN_fast_1100mv_100c | write_oe | setup": {
+        "from": "fes_sdram_de10:sdram|dq_oe_p~_Duplicate_13",
+        "paths": 16,
+        "slack_ns": 0.527,
+        "to": "SDRAM_DQ[13]"
+      }
+    },
+    "declared_flight": {
+      "7_slow_1100mv_-40c | command | hold": {
+        "from": "fes_sdram_de10:sdram|a_p[1]",
+        "paths": 21,
+        "slack_ns": 2.194,
+        "to": "SDRAM_A[1]"
+      },
+      "7_slow_1100mv_-40c | command | setup": {
+        "from": "fes_sdram_de10:sdram|a_p[9]",
+        "paths": 21,
+        "slack_ns": 1.185,
+        "to": "SDRAM_A[9]"
+      },
+      "7_slow_1100mv_-40c | ncs | hold": {
+        "from": "fes_sdram_de10:sdram|ncs_p",
+        "paths": 1,
+        "slack_ns": 2.495,
+        "to": "SDRAM_nCS"
+      },
+      "7_slow_1100mv_-40c | ncs | setup": {
+        "from": "fes_sdram_de10:sdram|ncs_p",
+        "paths": 1,
+        "slack_ns": 2.284,
+        "to": "SDRAM_nCS"
+      },
+      "7_slow_1100mv_-40c | read | hold": {
+        "from": "SDRAM_DQ[2]",
+        "paths": 16,
+        "slack_ns": -4.288,
+        "to": "fes_sdram_de10:sdram|dq_capture[2]"
+      },
+      "7_slow_1100mv_-40c | read | setup": {
+        "from": "SDRAM_DQ[9]",
+        "paths": 16,
+        "slack_ns": 5.691,
+        "to": "fes_sdram_de10:sdram|dq_capture[9]"
+      },
+      "7_slow_1100mv_-40c | write_data | hold": {
+        "from": "fes_sdram_de10:sdram|dq_out_p[3]",
+        "paths": 16,
+        "slack_ns": 2.611,
+        "to": "SDRAM_DQ[3]"
+      },
+      "7_slow_1100mv_-40c | write_data | setup": {
+        "from": "fes_sdram_de10:sdram|dq_out_p[1]",
+        "paths": 16,
+        "slack_ns": 1.044,
+        "to": "SDRAM_DQ[1]"
+      },
+      "7_slow_1100mv_-40c | write_oe | hold": {
+        "from": "fes_sdram_de10:sdram|dq_oe_p",
+        "paths": 16,
+        "slack_ns": 2.755,
+        "to": "SDRAM_DQ[0]"
+      },
+      "7_slow_1100mv_-40c | write_oe | setup": {
+        "from": "fes_sdram_de10:sdram|dq_oe_p~_Duplicate_1",
+        "paths": 16,
+        "slack_ns": 0.969,
+        "to": "SDRAM_DQ[1]"
+      },
+      "7_slow_1100mv_100c | command | hold": {
+        "from": "fes_sdram_de10:sdram|a_p[1]",
+        "paths": 21,
+        "slack_ns": 2.132,
+        "to": "SDRAM_A[1]"
+      },
+      "7_slow_1100mv_100c | command | setup": {
+        "from": "fes_sdram_de10:sdram|a_p[3]",
+        "paths": 21,
+        "slack_ns": 1.214,
+        "to": "SDRAM_A[3]"
+      },
+      "7_slow_1100mv_100c | ncs | hold": {
+        "from": "fes_sdram_de10:sdram|ncs_p",
+        "paths": 1,
+        "slack_ns": 2.418,
+        "to": "SDRAM_nCS"
+      },
+      "7_slow_1100mv_100c | ncs | setup": {
+        "from": "fes_sdram_de10:sdram|ncs_p",
+        "paths": 1,
+        "slack_ns": 2.296,
+        "to": "SDRAM_nCS"
+      },
+      "7_slow_1100mv_100c | read | hold": {
+        "from": "SDRAM_DQ[2]",
+        "paths": 16,
+        "slack_ns": -4.034,
+        "to": "fes_sdram_de10:sdram|dq_capture[2]"
+      },
+      "7_slow_1100mv_100c | read | setup": {
+        "from": "SDRAM_DQ[12]",
+        "paths": 16,
+        "slack_ns": 5.26,
+        "to": "fes_sdram_de10:sdram|dq_capture[12]"
+      },
+      "7_slow_1100mv_100c | write_data | hold": {
+        "from": "fes_sdram_de10:sdram|dq_out_p[3]",
+        "paths": 16,
+        "slack_ns": 2.569,
+        "to": "SDRAM_DQ[3]"
+      },
+      "7_slow_1100mv_100c | write_data | setup": {
+        "from": "fes_sdram_de10:sdram|dq_out_p[13]",
+        "paths": 16,
+        "slack_ns": 1.091,
+        "to": "SDRAM_DQ[13]"
+      },
+      "7_slow_1100mv_100c | write_oe | hold": {
+        "from": "fes_sdram_de10:sdram|dq_oe_p",
+        "paths": 16,
+        "slack_ns": 2.691,
+        "to": "SDRAM_DQ[0]"
+      },
+      "7_slow_1100mv_100c | write_oe | setup": {
+        "from": "fes_sdram_de10:sdram|dq_oe_p~_Duplicate_10",
+        "paths": 16,
+        "slack_ns": 0.995,
+        "to": "SDRAM_DQ[10]"
+      },
+      "MIN_fast_1100mv_-40c | command | hold": {
+        "from": "fes_sdram_de10:sdram|a_p[1]",
+        "paths": 21,
+        "slack_ns": 2.652,
+        "to": "SDRAM_A[1]"
+      },
+      "MIN_fast_1100mv_-40c | command | setup": {
+        "from": "fes_sdram_de10:sdram|a_p[9]",
+        "paths": 21,
+        "slack_ns": 1.773,
+        "to": "SDRAM_A[9]"
+      },
+      "MIN_fast_1100mv_-40c | ncs | hold": {
+        "from": "fes_sdram_de10:sdram|ncs_p",
+        "paths": 1,
+        "slack_ns": 2.8,
+        "to": "SDRAM_nCS"
+      },
+      "MIN_fast_1100mv_-40c | ncs | setup": {
+        "from": "fes_sdram_de10:sdram|ncs_p",
+        "paths": 1,
+        "slack_ns": 2.267,
+        "to": "SDRAM_nCS"
+      },
+      "MIN_fast_1100mv_-40c | read | hold": {
+        "from": "SDRAM_DQ[2]",
+        "paths": 16,
+        "slack_ns": -5.982,
+        "to": "fes_sdram_de10:sdram|dq_capture[2]"
+      },
+      "MIN_fast_1100mv_-40c | read | setup": {
+        "from": "SDRAM_DQ[9]",
+        "paths": 16,
+        "slack_ns": 8.179,
+        "to": "fes_sdram_de10:sdram|dq_capture[9]"
+      },
+      "MIN_fast_1100mv_-40c | write_data | hold": {
+        "from": "fes_sdram_de10:sdram|dq_out_p[3]",
+        "paths": 16,
+        "slack_ns": 2.848,
+        "to": "SDRAM_DQ[3]"
+      },
+      "MIN_fast_1100mv_-40c | write_data | setup": {
+        "from": "fes_sdram_de10:sdram|dq_out_p[1]",
+        "paths": 16,
+        "slack_ns": 1.717,
+        "to": "SDRAM_DQ[1]"
+      },
+      "MIN_fast_1100mv_-40c | write_oe | hold": {
+        "from": "fes_sdram_de10:sdram|dq_oe_p",
+        "paths": 16,
+        "slack_ns": 2.899,
+        "to": "SDRAM_DQ[0]"
+      },
+      "MIN_fast_1100mv_-40c | write_oe | setup": {
+        "from": "fes_sdram_de10:sdram|dq_oe_p~_Duplicate_1",
+        "paths": 16,
+        "slack_ns": 1.697,
+        "to": "SDRAM_DQ[1]"
+      },
+      "MIN_fast_1100mv_100c | command | hold": {
+        "from": "fes_sdram_de10:sdram|a_p[1]",
+        "paths": 21,
+        "slack_ns": 2.612,
+        "to": "SDRAM_A[1]"
+      },
+      "MIN_fast_1100mv_100c | command | setup": {
+        "from": "fes_sdram_de10:sdram|a_p[9]",
+        "paths": 21,
+        "slack_ns": 1.767,
+        "to": "SDRAM_A[9]"
+      },
+      "MIN_fast_1100mv_100c | ncs | hold": {
+        "from": "fes_sdram_de10:sdram|ncs_p",
+        "paths": 1,
+        "slack_ns": 2.781,
+        "to": "SDRAM_nCS"
+      },
+      "MIN_fast_1100mv_100c | ncs | setup": {
+        "from": "fes_sdram_de10:sdram|ncs_p",
+        "paths": 1,
+        "slack_ns": 2.284,
+        "to": "SDRAM_nCS"
+      },
+      "MIN_fast_1100mv_100c | read | hold": {
+        "from": "SDRAM_DQ[5]",
+        "paths": 16,
+        "slack_ns": -5.557,
+        "to": "fes_sdram_de10:sdram|dq_capture[5]"
+      },
+      "MIN_fast_1100mv_100c | read | setup": {
+        "from": "SDRAM_DQ[12]",
+        "paths": 16,
+        "slack_ns": 7.771,
+        "to": "fes_sdram_de10:sdram|dq_capture[12]"
+      },
+      "MIN_fast_1100mv_100c | write_data | hold": {
+        "from": "fes_sdram_de10:sdram|dq_out_p[0]",
+        "paths": 16,
+        "slack_ns": 2.851,
+        "to": "SDRAM_DQ[0]"
+      },
+      "MIN_fast_1100mv_100c | write_data | setup": {
+        "from": "fes_sdram_de10:sdram|dq_out_p[13]",
+        "paths": 16,
+        "slack_ns": 1.717,
+        "to": "SDRAM_DQ[13]"
+      },
+      "MIN_fast_1100mv_100c | write_oe | hold": {
+        "from": "fes_sdram_de10:sdram|dq_oe_p",
+        "paths": 16,
+        "slack_ns": 2.895,
+        "to": "SDRAM_DQ[0]"
+      },
+      "MIN_fast_1100mv_100c | write_oe | setup": {
+        "from": "fes_sdram_de10:sdram|dq_oe_p~_Duplicate_13",
+        "paths": 16,
+        "slack_ns": 1.671,
+        "to": "SDRAM_DQ[13]"
+      }
+    },
+    "one_edge_early": {
+      "7_slow_1100mv_-40c | command | hold": {
+        "from": "fes_sdram_de10:sdram|a_p[1]",
+        "paths": 21,
+        "slack_ns": 3.194,
+        "to": "SDRAM_A[1]"
+      },
+      "7_slow_1100mv_-40c | command | setup": {
+        "from": "fes_sdram_de10:sdram|a_p[9]",
+        "paths": 21,
+        "slack_ns": 2.185,
+        "to": "SDRAM_A[9]"
+      },
+      "7_slow_1100mv_-40c | ncs | hold": {
+        "from": "fes_sdram_de10:sdram|ncs_p",
+        "paths": 1,
+        "slack_ns": 3.495,
+        "to": "SDRAM_nCS"
+      },
+      "7_slow_1100mv_-40c | ncs | setup": {
+        "from": "fes_sdram_de10:sdram|ncs_p",
+        "paths": 1,
+        "slack_ns": 3.284,
+        "to": "SDRAM_nCS"
+      },
+      "7_slow_1100mv_-40c | read | hold": {
+        "from": "SDRAM_DQ[2]",
+        "paths": 16,
+        "slack_ns": 5.712,
+        "to": "fes_sdram_de10:sdram|dq_capture[2]"
+      },
+      "7_slow_1100mv_-40c | read | setup": {
+        "from": "SDRAM_DQ[9]",
+        "paths": 16,
+        "slack_ns": -2.309,
+        "to": "fes_sdram_de10:sdram|dq_capture[9]"
+      },
+      "7_slow_1100mv_-40c | write_data | hold": {
+        "from": "fes_sdram_de10:sdram|dq_out_p[3]",
+        "paths": 16,
+        "slack_ns": 3.611,
+        "to": "SDRAM_DQ[3]"
+      },
+      "7_slow_1100mv_-40c | write_data | setup": {
+        "from": "fes_sdram_de10:sdram|dq_out_p[1]",
+        "paths": 16,
+        "slack_ns": 2.044,
+        "to": "SDRAM_DQ[1]"
+      },
+      "7_slow_1100mv_-40c | write_oe | hold": {
+        "from": "fes_sdram_de10:sdram|dq_oe_p",
+        "paths": 16,
+        "slack_ns": 3.755,
+        "to": "SDRAM_DQ[0]"
+      },
+      "7_slow_1100mv_-40c | write_oe | setup": {
+        "from": "fes_sdram_de10:sdram|dq_oe_p~_Duplicate_1",
+        "paths": 16,
+        "slack_ns": 1.969,
+        "to": "SDRAM_DQ[1]"
+      },
+      "7_slow_1100mv_100c | command | hold": {
+        "from": "fes_sdram_de10:sdram|a_p[1]",
+        "paths": 21,
+        "slack_ns": 3.132,
+        "to": "SDRAM_A[1]"
+      },
+      "7_slow_1100mv_100c | command | setup": {
+        "from": "fes_sdram_de10:sdram|a_p[3]",
+        "paths": 21,
+        "slack_ns": 2.214,
+        "to": "SDRAM_A[3]"
+      },
+      "7_slow_1100mv_100c | ncs | hold": {
+        "from": "fes_sdram_de10:sdram|ncs_p",
+        "paths": 1,
+        "slack_ns": 3.418,
+        "to": "SDRAM_nCS"
+      },
+      "7_slow_1100mv_100c | ncs | setup": {
+        "from": "fes_sdram_de10:sdram|ncs_p",
+        "paths": 1,
+        "slack_ns": 3.296,
+        "to": "SDRAM_nCS"
+      },
+      "7_slow_1100mv_100c | read | hold": {
+        "from": "SDRAM_DQ[2]",
+        "paths": 16,
+        "slack_ns": 5.966,
+        "to": "fes_sdram_de10:sdram|dq_capture[2]"
+      },
+      "7_slow_1100mv_100c | read | setup": {
+        "from": "SDRAM_DQ[12]",
+        "paths": 16,
+        "slack_ns": -2.74,
+        "to": "fes_sdram_de10:sdram|dq_capture[12]"
+      },
+      "7_slow_1100mv_100c | write_data | hold": {
+        "from": "fes_sdram_de10:sdram|dq_out_p[3]",
+        "paths": 16,
+        "slack_ns": 3.569,
+        "to": "SDRAM_DQ[3]"
+      },
+      "7_slow_1100mv_100c | write_data | setup": {
+        "from": "fes_sdram_de10:sdram|dq_out_p[13]",
+        "paths": 16,
+        "slack_ns": 2.091,
+        "to": "SDRAM_DQ[13]"
+      },
+      "7_slow_1100mv_100c | write_oe | hold": {
+        "from": "fes_sdram_de10:sdram|dq_oe_p",
+        "paths": 16,
+        "slack_ns": 3.691,
+        "to": "SDRAM_DQ[0]"
+      },
+      "7_slow_1100mv_100c | write_oe | setup": {
+        "from": "fes_sdram_de10:sdram|dq_oe_p~_Duplicate_10",
+        "paths": 16,
+        "slack_ns": 1.995,
+        "to": "SDRAM_DQ[10]"
+      },
+      "MIN_fast_1100mv_-40c | command | hold": {
+        "from": "fes_sdram_de10:sdram|a_p[1]",
+        "paths": 21,
+        "slack_ns": 3.652,
+        "to": "SDRAM_A[1]"
+      },
+      "MIN_fast_1100mv_-40c | command | setup": {
+        "from": "fes_sdram_de10:sdram|a_p[9]",
+        "paths": 21,
+        "slack_ns": 2.773,
+        "to": "SDRAM_A[9]"
+      },
+      "MIN_fast_1100mv_-40c | ncs | hold": {
+        "from": "fes_sdram_de10:sdram|ncs_p",
+        "paths": 1,
+        "slack_ns": 3.8,
+        "to": "SDRAM_nCS"
+      },
+      "MIN_fast_1100mv_-40c | ncs | setup": {
+        "from": "fes_sdram_de10:sdram|ncs_p",
+        "paths": 1,
+        "slack_ns": 3.267,
+        "to": "SDRAM_nCS"
+      },
+      "MIN_fast_1100mv_-40c | read | hold": {
+        "from": "SDRAM_DQ[2]",
+        "paths": 16,
+        "slack_ns": 4.018,
+        "to": "fes_sdram_de10:sdram|dq_capture[2]"
+      },
+      "MIN_fast_1100mv_-40c | read | setup": {
+        "from": "SDRAM_DQ[9]",
+        "paths": 16,
+        "slack_ns": 0.179,
+        "to": "fes_sdram_de10:sdram|dq_capture[9]"
+      },
+      "MIN_fast_1100mv_-40c | write_data | hold": {
+        "from": "fes_sdram_de10:sdram|dq_out_p[3]",
+        "paths": 16,
+        "slack_ns": 3.848,
+        "to": "SDRAM_DQ[3]"
+      },
+      "MIN_fast_1100mv_-40c | write_data | setup": {
+        "from": "fes_sdram_de10:sdram|dq_out_p[1]",
+        "paths": 16,
+        "slack_ns": 2.717,
+        "to": "SDRAM_DQ[1]"
+      },
+      "MIN_fast_1100mv_-40c | write_oe | hold": {
+        "from": "fes_sdram_de10:sdram|dq_oe_p",
+        "paths": 16,
+        "slack_ns": 3.899,
+        "to": "SDRAM_DQ[0]"
+      },
+      "MIN_fast_1100mv_-40c | write_oe | setup": {
+        "from": "fes_sdram_de10:sdram|dq_oe_p~_Duplicate_1",
+        "paths": 16,
+        "slack_ns": 2.697,
+        "to": "SDRAM_DQ[1]"
+      },
+      "MIN_fast_1100mv_100c | command | hold": {
+        "from": "fes_sdram_de10:sdram|a_p[1]",
+        "paths": 21,
+        "slack_ns": 3.612,
+        "to": "SDRAM_A[1]"
+      },
+      "MIN_fast_1100mv_100c | command | setup": {
+        "from": "fes_sdram_de10:sdram|a_p[9]",
+        "paths": 21,
+        "slack_ns": 2.767,
+        "to": "SDRAM_A[9]"
+      },
+      "MIN_fast_1100mv_100c | ncs | hold": {
+        "from": "fes_sdram_de10:sdram|ncs_p",
+        "paths": 1,
+        "slack_ns": 3.781,
+        "to": "SDRAM_nCS"
+      },
+      "MIN_fast_1100mv_100c | ncs | setup": {
+        "from": "fes_sdram_de10:sdram|ncs_p",
+        "paths": 1,
+        "slack_ns": 3.284,
+        "to": "SDRAM_nCS"
+      },
+      "MIN_fast_1100mv_100c | read | hold": {
+        "from": "SDRAM_DQ[5]",
+        "paths": 16,
+        "slack_ns": 4.443,
+        "to": "fes_sdram_de10:sdram|dq_capture[5]"
+      },
+      "MIN_fast_1100mv_100c | read | setup": {
+        "from": "SDRAM_DQ[12]",
+        "paths": 16,
+        "slack_ns": -0.229,
+        "to": "fes_sdram_de10:sdram|dq_capture[12]"
+      },
+      "MIN_fast_1100mv_100c | write_data | hold": {
+        "from": "fes_sdram_de10:sdram|dq_out_p[0]",
+        "paths": 16,
+        "slack_ns": 3.851,
+        "to": "SDRAM_DQ[0]"
+      },
+      "MIN_fast_1100mv_100c | write_data | setup": {
+        "from": "fes_sdram_de10:sdram|dq_out_p[13]",
+        "paths": 16,
+        "slack_ns": 2.717,
+        "to": "SDRAM_DQ[13]"
+      },
+      "MIN_fast_1100mv_100c | write_oe | hold": {
+        "from": "fes_sdram_de10:sdram|dq_oe_p",
+        "paths": 16,
+        "slack_ns": 3.895,
+        "to": "SDRAM_DQ[0]"
+      },
+      "MIN_fast_1100mv_100c | write_oe | setup": {
+        "from": "fes_sdram_de10:sdram|dq_oe_p~_Duplicate_13",
+        "paths": 16,
+        "slack_ns": 2.671,
+        "to": "SDRAM_DQ[13]"
+      }
+    },
+    "zero_flight": {
+      "7_slow_1100mv_-40c | command | hold": {
+        "from": "fes_sdram_de10:sdram|a_p[1]",
+        "paths": 21,
+        "slack_ns": 3.194,
+        "to": "SDRAM_A[1]"
+      },
+      "7_slow_1100mv_-40c | command | setup": {
+        "from": "fes_sdram_de10:sdram|a_p[9]",
+        "paths": 21,
+        "slack_ns": 2.185,
+        "to": "SDRAM_A[9]"
+      },
+      "7_slow_1100mv_-40c | ncs | hold": {
+        "from": "fes_sdram_de10:sdram|ncs_p",
+        "paths": 1,
+        "slack_ns": 3.495,
+        "to": "SDRAM_nCS"
+      },
+      "7_slow_1100mv_-40c | ncs | setup": {
+        "from": "fes_sdram_de10:sdram|ncs_p",
+        "paths": 1,
+        "slack_ns": 3.284,
+        "to": "SDRAM_nCS"
+      },
+      "7_slow_1100mv_-40c | read | hold": {
+        "from": "SDRAM_DQ[2]",
+        "paths": 16,
+        "slack_ns": -4.288,
+        "to": "fes_sdram_de10:sdram|dq_capture[2]"
+      },
+      "7_slow_1100mv_-40c | read | setup": {
+        "from": "SDRAM_DQ[9]",
+        "paths": 16,
+        "slack_ns": 7.691,
+        "to": "fes_sdram_de10:sdram|dq_capture[9]"
+      },
+      "7_slow_1100mv_-40c | write_data | hold": {
+        "from": "fes_sdram_de10:sdram|dq_out_p[3]",
+        "paths": 16,
+        "slack_ns": 3.611,
+        "to": "SDRAM_DQ[3]"
+      },
+      "7_slow_1100mv_-40c | write_data | setup": {
+        "from": "fes_sdram_de10:sdram|dq_out_p[1]",
+        "paths": 16,
+        "slack_ns": 2.044,
+        "to": "SDRAM_DQ[1]"
+      },
+      "7_slow_1100mv_-40c | write_oe | hold": {
+        "from": "fes_sdram_de10:sdram|dq_oe_p",
+        "paths": 16,
+        "slack_ns": 3.755,
+        "to": "SDRAM_DQ[0]"
+      },
+      "7_slow_1100mv_-40c | write_oe | setup": {
+        "from": "fes_sdram_de10:sdram|dq_oe_p~_Duplicate_1",
+        "paths": 16,
+        "slack_ns": 1.969,
+        "to": "SDRAM_DQ[1]"
+      },
+      "7_slow_1100mv_100c | command | hold": {
+        "from": "fes_sdram_de10:sdram|a_p[1]",
+        "paths": 21,
+        "slack_ns": 3.132,
+        "to": "SDRAM_A[1]"
+      },
+      "7_slow_1100mv_100c | command | setup": {
+        "from": "fes_sdram_de10:sdram|a_p[3]",
+        "paths": 21,
+        "slack_ns": 2.214,
+        "to": "SDRAM_A[3]"
+      },
+      "7_slow_1100mv_100c | ncs | hold": {
+        "from": "fes_sdram_de10:sdram|ncs_p",
+        "paths": 1,
+        "slack_ns": 3.418,
+        "to": "SDRAM_nCS"
+      },
+      "7_slow_1100mv_100c | ncs | setup": {
+        "from": "fes_sdram_de10:sdram|ncs_p",
+        "paths": 1,
+        "slack_ns": 3.296,
+        "to": "SDRAM_nCS"
+      },
+      "7_slow_1100mv_100c | read | hold": {
+        "from": "SDRAM_DQ[2]",
+        "paths": 16,
+        "slack_ns": -4.034,
+        "to": "fes_sdram_de10:sdram|dq_capture[2]"
+      },
+      "7_slow_1100mv_100c | read | setup": {
+        "from": "SDRAM_DQ[12]",
+        "paths": 16,
+        "slack_ns": 7.26,
+        "to": "fes_sdram_de10:sdram|dq_capture[12]"
+      },
+      "7_slow_1100mv_100c | write_data | hold": {
+        "from": "fes_sdram_de10:sdram|dq_out_p[3]",
+        "paths": 16,
+        "slack_ns": 3.569,
+        "to": "SDRAM_DQ[3]"
+      },
+      "7_slow_1100mv_100c | write_data | setup": {
+        "from": "fes_sdram_de10:sdram|dq_out_p[13]",
+        "paths": 16,
+        "slack_ns": 2.091,
+        "to": "SDRAM_DQ[13]"
+      },
+      "7_slow_1100mv_100c | write_oe | hold": {
+        "from": "fes_sdram_de10:sdram|dq_oe_p",
+        "paths": 16,
+        "slack_ns": 3.691,
+        "to": "SDRAM_DQ[0]"
+      },
+      "7_slow_1100mv_100c | write_oe | setup": {
+        "from": "fes_sdram_de10:sdram|dq_oe_p~_Duplicate_10",
+        "paths": 16,
+        "slack_ns": 1.995,
+        "to": "SDRAM_DQ[10]"
+      },
+      "MIN_fast_1100mv_-40c | command | hold": {
+        "from": "fes_sdram_de10:sdram|a_p[1]",
+        "paths": 21,
+        "slack_ns": 3.652,
+        "to": "SDRAM_A[1]"
+      },
+      "MIN_fast_1100mv_-40c | command | setup": {
+        "from": "fes_sdram_de10:sdram|a_p[9]",
+        "paths": 21,
+        "slack_ns": 2.773,
+        "to": "SDRAM_A[9]"
+      },
+      "MIN_fast_1100mv_-40c | ncs | hold": {
+        "from": "fes_sdram_de10:sdram|ncs_p",
+        "paths": 1,
+        "slack_ns": 3.8,
+        "to": "SDRAM_nCS"
+      },
+      "MIN_fast_1100mv_-40c | ncs | setup": {
+        "from": "fes_sdram_de10:sdram|ncs_p",
+        "paths": 1,
+        "slack_ns": 3.267,
+        "to": "SDRAM_nCS"
+      },
+      "MIN_fast_1100mv_-40c | read | hold": {
+        "from": "SDRAM_DQ[2]",
+        "paths": 16,
+        "slack_ns": -5.982,
+        "to": "fes_sdram_de10:sdram|dq_capture[2]"
+      },
+      "MIN_fast_1100mv_-40c | read | setup": {
+        "from": "SDRAM_DQ[9]",
+        "paths": 16,
+        "slack_ns": 10.179,
+        "to": "fes_sdram_de10:sdram|dq_capture[9]"
+      },
+      "MIN_fast_1100mv_-40c | write_data | hold": {
+        "from": "fes_sdram_de10:sdram|dq_out_p[3]",
+        "paths": 16,
+        "slack_ns": 3.848,
+        "to": "SDRAM_DQ[3]"
+      },
+      "MIN_fast_1100mv_-40c | write_data | setup": {
+        "from": "fes_sdram_de10:sdram|dq_out_p[1]",
+        "paths": 16,
+        "slack_ns": 2.717,
+        "to": "SDRAM_DQ[1]"
+      },
+      "MIN_fast_1100mv_-40c | write_oe | hold": {
+        "from": "fes_sdram_de10:sdram|dq_oe_p",
+        "paths": 16,
+        "slack_ns": 3.899,
+        "to": "SDRAM_DQ[0]"
+      },
+      "MIN_fast_1100mv_-40c | write_oe | setup": {
+        "from": "fes_sdram_de10:sdram|dq_oe_p~_Duplicate_1",
+        "paths": 16,
+        "slack_ns": 2.697,
+        "to": "SDRAM_DQ[1]"
+      },
+      "MIN_fast_1100mv_100c | command | hold": {
+        "from": "fes_sdram_de10:sdram|a_p[1]",
+        "paths": 21,
+        "slack_ns": 3.612,
+        "to": "SDRAM_A[1]"
+      },
+      "MIN_fast_1100mv_100c | command | setup": {
+        "from": "fes_sdram_de10:sdram|a_p[9]",
+        "paths": 21,
+        "slack_ns": 2.767,
+        "to": "SDRAM_A[9]"
+      },
+      "MIN_fast_1100mv_100c | ncs | hold": {
+        "from": "fes_sdram_de10:sdram|ncs_p",
+        "paths": 1,
+        "slack_ns": 3.781,
+        "to": "SDRAM_nCS"
+      },
+      "MIN_fast_1100mv_100c | ncs | setup": {
+        "from": "fes_sdram_de10:sdram|ncs_p",
+        "paths": 1,
+        "slack_ns": 3.284,
+        "to": "SDRAM_nCS"
+      },
+      "MIN_fast_1100mv_100c | read | hold": {
+        "from": "SDRAM_DQ[5]",
+        "paths": 16,
+        "slack_ns": -5.557,
+        "to": "fes_sdram_de10:sdram|dq_capture[5]"
+      },
+      "MIN_fast_1100mv_100c | read | setup": {
+        "from": "SDRAM_DQ[12]",
+        "paths": 16,
+        "slack_ns": 9.771,
+        "to": "fes_sdram_de10:sdram|dq_capture[12]"
+      },
+      "MIN_fast_1100mv_100c | write_data | hold": {
+        "from": "fes_sdram_de10:sdram|dq_out_p[0]",
+        "paths": 16,
+        "slack_ns": 3.851,
+        "to": "SDRAM_DQ[0]"
+      },
+      "MIN_fast_1100mv_100c | write_data | setup": {
+        "from": "fes_sdram_de10:sdram|dq_out_p[13]",
+        "paths": 16,
+        "slack_ns": 2.717,
+        "to": "SDRAM_DQ[13]"
+      },
+      "MIN_fast_1100mv_100c | write_oe | hold": {
+        "from": "fes_sdram_de10:sdram|dq_oe_p",
+        "paths": 16,
+        "slack_ns": 3.895,
+        "to": "SDRAM_DQ[0]"
+      },
+      "MIN_fast_1100mv_100c | write_oe | setup": {
+        "from": "fes_sdram_de10:sdram|dq_oe_p~_Duplicate_13",
+        "paths": 16,
+        "slack_ns": 2.671,
+        "to": "SDRAM_DQ[13]"
+      }
+    }
+  },
+  "tolerated_flight_ns": {
+    "by_corner": {
+      "7_slow_1100mv_-40c": {
+        "command": [
+          -3.194,
+          2.185
+        ],
+        "ncs": [
+          -3.495,
+          3.284
+        ],
+        "read": [
+          4.288,
+          7.691
+        ],
+        "write_data": [
+          -3.611,
+          2.044
+        ],
+        "write_oe": [
+          -3.755,
+          1.969
+        ]
+      },
+      "7_slow_1100mv_100c": {
+        "command": [
+          -3.132,
+          2.214
+        ],
+        "ncs": [
+          -3.418,
+          3.296
+        ],
+        "read": [
+          4.034,
+          7.26
+        ],
+        "write_data": [
+          -3.569,
+          2.091
+        ],
+        "write_oe": [
+          -3.691,
+          1.995
+        ]
+      },
+      "MIN_fast_1100mv_-40c": {
+        "command": [
+          -3.652,
+          2.773
+        ],
+        "ncs": [
+          -3.8,
+          3.267
+        ],
+        "read": [
+          5.982,
+          10.179
+        ],
+        "write_data": [
+          -3.848,
+          2.717
+        ],
+        "write_oe": [
+          -3.899,
+          2.697
+        ]
+      },
+      "MIN_fast_1100mv_100c": {
+        "command": [
+          -3.612,
+          2.767
+        ],
+        "ncs": [
+          -3.781,
+          3.284
+        ],
+        "read": [
+          5.557,
+          9.771
+        ],
+        "write_data": [
+          -3.851,
+          2.717
+        ],
+        "write_oe": [
+          -3.895,
+          2.671
+        ]
+      }
+    },
+    "note": "read: C + R; writes, command and nCS: D - C; zero-flight run"
+  },
+  "unconstrained_sdram_ports": {
+    "bite": [],
+    "declared": [],
+    "early": [],
+    "zero": []
+  }
+}

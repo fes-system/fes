@@ -1,0 +1,79 @@
+{
+  "classification": "DE25 executable P5 fixed-clock diagnostic; no seal or hardware acceptance",
+  "machine_clock_hz": 61437908,
+  "seed": 2,
+  "quartus": "Version 26.3.0 Build 114 10/14/2026 SC Pro Edition",
+  "hardware_acceptance": false,
+  "attempts": [
+    {
+      "revision": "97ab105c89c8703bc8819b7c66bb66f3c559b1ea",
+      "result": "timing-miss",
+      "path": "operand-hold select through fetch byte alignment into U/V integer writeback",
+      "summary_rows": 166,
+      "negative_rows": 1,
+      "timing": {
+        "routed_period_ns": {
+          "fes_machine_pll|machine_pll_outclk0": 16.276,
+          "fes_machine_pll|machine_pll_outclk1": 81.382,
+          "fes_video_inst|video_clock|iopll_0_outclk0": 13.468
+        },
+        "machine_slack_ns": {
+          "setup": -0.748,
+          "hold": 0.0
+        },
+        "restricted_fmax_reported_mhz": 58.74,
+        "all_summary_rows_nonnegative": false,
+        "sta_summary_sha256": "9f6005674e7ce193b9d106138eb2d2fd6c83efba48ef55d860d32c054d2b5da8"
+      },
+      "resources": {
+        "alms": {
+          "used": 42708.7,
+          "available": 46800
+        },
+        "m20ks": {
+          "used": 130,
+          "available": 358
+        },
+        "dsps": {
+          "used": 29,
+          "available": 188
+        },
+        "memory_bits": {
+          "used": 1665914,
+          "available": 7331840
+        }
+      },
+      "artifacts": {
+        "directory": "/data/projects/fes-pcp5-front-recovery/97ab105c89/seed2",
+        "fit_record_sha256": "4d6c78ac0cd346318a86e2468288dc32320593a304fba913cbc5abed8bad098c",
+        "sta_report_sha256": "41120c74156ebb06bbf3de236d98afc886472e782ba3818fa9c9af7b5b5e347c",
+        "leased_result_sha256": "32da6280ee12f6d1e97736550c9fb6f046a5362632e0f68ef7001e2cdc5bcd8d"
+      }
+    },
+    {
+      "revision": "4faa4dc682e93cff4819e78d0d2897ef6a79f66d",
+      "result": "not-run-lease-cap",
+      "lease_cap_minutes": 100,
+      "clock_hz": 61437908,
+      "routed": false,
+      "prior_offset_mux_removed": true,
+      "preparation": {
+        "directory": "/data/projects/fes-pcp5-front-recovery/4faa4dc682/seed2",
+        "record_sha256": "f59be9188cf4ef0d3f32b6d3cb25f49e4789e282284d9613b501d40a300d8e5c"
+      },
+      "lease": {
+        "directory": "/data/projects/fes-pcp5-front-recovery/4faa4dc682/lease",
+        "result_sha256": "7b2e9060946a52b0469724a6bbb1d18bfe96038352c7a80c33b40d4fb0cbe8c2"
+      },
+      "host_evidence": {
+        "directory": "/home/deano/fes/out/cache/pcp5-front-recovery",
+        "identical_replay_rows_to_first_attempt": 12,
+        "sha256": {
+          "onehot-final.log": "bfb00aad9f9815c6f964ef3a56f36dcb5124837e44241c95745d48163e112398",
+          "onehot-final-no-wait.log": "2d82bed1563288c171a30bcfba34ac2b10f4f207a0541a9110ffd99b8dc5ee9b",
+          "onehot-focused.log": "776269c9b9ef528c99e39c6d7fc7fdf749b6085e1f657a7820c383b12c7f7c18"
+        }
+      }
+    }
+  ]
+}

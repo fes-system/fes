@@ -1,0 +1,108 @@
+{
+  "classification": "de25-lean-at-executable-pcp5-boot-area-diagnostic",
+  "arm": "boot",
+  "motherboard_revision": "dd158c082da6cf2456127a334262f6781c50fd56",
+  "engine_sources_sha256": {
+    "fes_x87_pkg.sv": "86334f83339b10b47598044b74b510bac5829d52f7cbd4eb379570d2f90dd64d",
+    "fes_x87_fast.sv": "48f5155ef4ce38f255928503d63b65d57d0625c69907df87bf34e1965625a230",
+    "fes_x87_slow.sv": "45f43d52b5a92c24e99c47a613b1a8c588bd449391d2df9461441aa02ea4e369",
+    "fes_x87_core.sv": "08d51ddbfc2ac9457e84f374cedf695b1b5eb4d027b20870c23193839aff3405",
+    "fes_x87_round.sv": "e642ba79dde9d898ad20259ae6ec5961ed2bfc4001f32ad2c3d3df2a84d70b01",
+    "pcp5_uv.sv": "1188c0ab21e293c5f4804b928a2b51ef9bdba61ebd485280ff87beb5d1a6afff",
+    "pcp5_fp.sv": "152f365cb3da9121b3147bf25a6cb94fc3563e5bc176593b1ab1e820fc5f9a22",
+    "pcp5_exec.sv": "2b4b34a606ea37e1ff78d52bac5b761d9109a1f06e5e2b402cec8ac126d02709",
+    "pcp5_ram.sv": "e97332c8cd3a3fc580b7d45757ac268e8fdf6d9e61ff48312a92d66fe32c9f13",
+    "pcp5_cached_exec.sv": "614c035e8a22618e4be3295abad383921075c4444b2c536d5924e185176c44aa",
+    "pcp5_boot16.sv": "90178eb3e4d71a9d3df7560dd5ca9f949994a9070a3343540ff5d1452fb23581",
+    "pcp5_system_exec.sv": "f986d5cd025ee1c89949ed940610a9ccf15e5e72a86e95a35f1e95d234685cbc",
+    "pcp5_at_memory.sv": "858707f332e419eca7d87e836a60deec1ec19e198462c3fa07bda0f1a307c2d6",
+    "pcp5_at_cpu.sv": "67a6db4abdbe613e0aecc03c4a7488d54c77d706b4cf73ac8f67e14ffbd345a1"
+  },
+  "at_connection_sha256": "7bae51750542a75512e663a027faade584a135e6a71951d6e8af72810106f767",
+  "at_adaptor_sha256": "c8fd96e7e2452fb89165d0a678d5304021b49275ed3669a364344b5eda218064",
+  "lean_derivation_sha256": "9950b8054b98ab7ccd48dfc6355d3dd52861dceb8e47b8fde9c2369396941628",
+  "driver_sha256": "b13445e77f8e4e0a306785350da12c5852cfe20c90d06321b71a1f0266d3024b",
+  "fit_driver_sha256": "f2ac4208801cadde02c46fe81e0e7778b7bf4d3c1cbb7ce341b7e597f9f2f04d",
+  "machine_clock_hz": 111904762,
+  "seed": 2,
+  "hardware_acceptance": false,
+  "build_id": "c8610e837022300e5852d4ba7b18c75f",
+  "derived_motherboard_sha256": {
+    "pc386_machine.sv": "998b3a7efb6d42ac77d38960335dd83c0139000dd6be9dd412e3031c94e2e792",
+    "pc386_system.sv": "7eebe0454e66e128556534ac1a179d3a383e1f3eb1863b694fc44114cf8806bd",
+    "pc386_at_core.sv": "b4df4d0b1e648447eaf344601b8b8d07429fd8a8957a5533225fd188f8db2c71",
+    "pc386_dma2_registers.sv": "48759565d770f75be2b4acd5c652d4c3b387f1c9d8ff7219757c712f4344245a",
+    "pc386_presenter.sv": "7437e4b680112d6d8e5fb7ecf5a0a65f92ba937148b9bfbdfe1550703bdf8167",
+    "pc386_rtc.sv": "26368c6e59b856d422da14890dd0bdf1f153f65883c4426edbe7d31206fc3114"
+  },
+  "machine_netlist_sha256": "0c02d36aa773861c97f3821d5fb229669a61647d81064edd4ad8e30863aff07d",
+  "fitted_qsf_sha256": "162db83cc7baab1fbb9465da7adc60eaf8e647bf0982c7727ac53c59c1a2f993",
+  "quartus": "Version 26.3.0 Build 114 10/14/2026 SC Pro Edition",
+  "resources": {
+    "alms": {
+      "used": 28680.9,
+      "available": 46800
+    },
+    "m20ks": {
+      "used": 122,
+      "available": 358
+    },
+    "dsps": {
+      "used": 29,
+      "available": 188
+    },
+    "memory_bits": {
+      "used": 1564538,
+      "available": 7331840
+    }
+  },
+  "timing": {
+    "machine_slack_ns": {
+      "setup": -5.427,
+      "hold": 0.0
+    },
+    "restricted_fmax_reported_mhz": 69.62,
+    "all_summary_rows_nonnegative": false,
+    "sta_summary_sha256": "82c3c38e20126faca9e2ea963cbade48035330081a10763d7ca19b10badce902"
+  },
+  "fit_summary_sha256": "54b90dc09cdb987d3dfb3001df3d897ab673e3c3feba12fa973ebc6d110a8e9e",
+  "route_evidence": {
+    "raw_receipt_sha256": "58bd54c5cf1ade65a9b903a28c70f9b4b7f003f3d12f8807c95958ac769a7ac3",
+    "fitted_qsf_sha256": "162db83cc7baab1fbb9465da7adc60eaf8e647bf0982c7727ac53c59c1a2f993",
+    "fitter_detail_sha256": "86145b516dcda386b31fe47c7b1d1c41896f4f85d63f5179683b98decb1c8353",
+    "timequest_detail_sha256": "cab5c1b2772d24a6ade1c7c93f5519c081b400e7b064b1bfa445fd55b59fffed",
+    "worst_machine_setup_path": {
+      "from": "soc_inst|subsys_periph|fes_scanout|fes_scanout|system|cpu|engine|scalar|ip[3]~RTMDUPLICATE_Duplicate",
+      "to": "soc_inst|subsys_periph|fes_scanout|fes_scanout|system|cpu|memory|fetch|shift_right_0~1207_BLOCK_INPUT_MUX_PASSTHROUGH_X48_Y24_N0_I1_dff",
+      "data_delay_ns": 14.411,
+      "corner": "Slow fix4 0C Model",
+      "logic_levels": 21,
+      "selected_nodes_in_order_relative_to_cpu": [
+        "memory|fetch|insn_bytes[0]~6|combout",
+        "engine|fast|has_operand|combout",
+        "engine|fast|base[2]~0|combout",
+        "engine|scalar|add_55~56|sumout",
+        "engine|scalar|add_56~41|sumout",
+        "engine|scalar|add_101~76|sumout",
+        "engine|scalar|range_error~12|combout",
+        "engine|fast|integer_pipes|pc[4]~RTMUX|combout",
+        "memory|fetch|line_buf~463|combout",
+        "memory|fetch|shift_right_0~1207|sumout"
+      ]
+    }
+  },
+  "comparison": {
+    "previous_receipt": "boot-seed2.json",
+    "previous_receipt_sha256": "4f90fb7ef37e7416750cfe1370ebf9eac2e8f45c1ba0dc490ff947fa3dc0107e",
+    "previous_revision": "6f135359d6a35870ce30486950cec424994d6e5d",
+    "previous_build_id": "17a5273da02ab0a14ff4678cf825014a",
+    "identical_machine_netlist_sha256": "0c02d36aa773861c97f3821d5fb229669a61647d81064edd4ad8e30863aff07d",
+    "staged_file_count": 66,
+    "changed_staged_files": [
+      "fes_mailbox/pcp5_boot16.sv",
+      "fes_mailbox/pcp5_fp.sv",
+      "fes_mailbox/pcp5_ram.sv",
+      "fes_mailbox/pcp5_system_exec.sv"
+    ]
+  }
+}

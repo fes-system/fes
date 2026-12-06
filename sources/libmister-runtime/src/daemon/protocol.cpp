@@ -1,0 +1,648 @@
+// Copyright 2026 FogCast contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "native/mister_pce_cd.hpp"
+#include "daemon/protocol_internal.hpp"
+
+#include "native/atari_st_geometry.hpp"
+#include "native/generated/fes_application.hpp"
+#include "native/generated/fes_computer.hpp"
+#include "native/generated/fes_simple_computer.hpp"
+#include "native/media_data.hpp"
+
+namespace mister {
+namespace daemon {
+namespace {
+
+using detail::BoundedInteger;
+using detail::Find;
+using detail::Generation;
+using detail::HasOnly;
+using detail::HexID32;
+using detail::Invalid;
+using detail::IsValidGameSlug;
+using detail::PackageID;
+using detail::Path;
+using detail::ReadMenuList;
+using detail::ReadMenuRects;
+using detail::ReadMenuSpans;
+using detail::StringMember;
+
+Error ParseDreamcastLoad(const json::Value& root, Request* parsed)
+{
+	Error error;
+	const char* const fields[] = {"protocol", "operation", "package_path", "package_id",
+		"bios_path", "gdi_path", "flash_path"};
+	if (!HasOnly(root, fields, 7, &error)) return error;
+	const std::string *path = nullptr, *id = nullptr, *bios = nullptr, *gdi = nullptr, *flash = nullptr;
+	if (!StringMember(root, "package_path", &path, &error) ||
+		!StringMember(root, "package_id", &id, &error) ||
+		!StringMember(root, "bios_path", &bios, &error) ||
+		!StringMember(root, "gdi_path", &gdi, &error) ||
+		(Find(root, "flash_path") && !StringMember(root, "flash_path", &flash, &error)))
+		return error;
+	if (!Path(*path) || !PackageID(*id) || !Path(*bios) || !Path(*gdi) || (flash && !Path(*flash)))
+		return Invalid("invalid local Dreamcast launch request");
+	parsed->operation = Operation::load_dreamcast_core;
+	parsed->package_path = *path;
+	parsed->package_id = *id;
+	parsed->dreamcast = {*bios, *gdi, flash ? *flash : ""};
+	return {};
+}
+
+Error ParseConfigureMenu(const json::Value& root, Request* parsed)
+{
+	Error error;
+	const char* const fields[] = {"protocol", "operation", "package_path", "package_id"};
+	if (!HasOnly(root, fields, 4, &error)) return error;
+	const std::string *path = nullptr, *id = nullptr;
+	if (!StringMember(root, "package_path", &path, &error) ||
+		!StringMember(root, "package_id", &id, &error))
+		return error;
+	if (!Path(*path) || !PackageID(*id)) return Invalid("invalid menu package request");
+	parsed->operation = Operation::configure_menu;
+	parsed->package_path = *path;
+	parsed->package_id = *id;
+	return {};
+}
+
+Error ParseSessionDisplay(const json::Value& root, Request* parsed)
+{
+	Error error;
+	const char* const fields[] = {"protocol", "operation", "expected_package_id",
+		"expected_generation", "visible", "focus"};
+	if (!HasOnly(root, fields, 6, &error)) return error;
+	const std::string *id = nullptr, *focus = nullptr;
+	const auto* visible = Find(root, "visible");
+	if (!StringMember(root, "expected_package_id", &id, &error) ||
+		!StringMember(root, "focus", &focus, &error))
+		return error;
+	// A closed plane always leaves input with the machine.
+	if (!PackageID(*id) || !Generation(Find(root, "expected_generation"), &parsed->expected_generation) ||
+		!visible || visible->type != json::Type::boolean || (*focus != "machine" && *focus != "launcher") ||
+		(*focus == "launcher" && !visible->boolean_value))
+		return Invalid("invalid session display binding, visibility or focus");
+	parsed->operation = Operation::session_display;
+	parsed->expected_package_id = *id;
+	parsed->visible = visible->boolean_value;
+	parsed->launcher_focus = *focus == "launcher";
+	return {};
+}
+
+Error ParseMenuFrameRequest(const json::Value& root, const std::string& operation, Request* parsed)
+{
+	Error error;
+	const bool grant = operation == "menu_frame_grant";
+	const char* const fields[] = {"protocol", "operation", "expected_generation", "frame_mapping"};
+	if (!HasOnly(root, fields, grant ? 4 : 3, &error)) return error;
+	if (const auto* mapping = Find(root, "frame_mapping")) {
+		if (mapping->type != json::Type::boolean) return Invalid("frame_mapping must be boolean");
+		parsed->frame_mapping = mapping->boolean_value;
+	}
+	if (!Generation(Find(root, "expected_generation"), &parsed->expected_generation))
+		return Invalid("menu frame needs a nonzero generation");
+	parsed->operation = grant ? Operation::menu_frame_grant : Operation::menu_frame_begin;
+	return {};
+}
+
+Error ParseMenuFrameCommit(const json::Value& root, Request* parsed)
+{
+	Error error;
+	const char* const fields[] = {"protocol", "operation", "generation", "slot",
+		"written", "list", "uploaded"};
+	if (!HasOnly(root, fields, 7, &error)) return error;
+	const auto* slot = Find(root, "slot");
+	if (!Generation(Find(root, "generation"), &parsed->expected_generation) ||
+		!BoundedInteger(slot, 0, native::generated::FesApplicationMenuSlotCount - 1))
+		return Invalid("menu commit needs a nonzero generation and a slot");
+	parsed->menu_slot = static_cast<std::uint8_t>(slot->integer_value);
+	const auto* written = Find(root, "written");
+	const auto* list = Find(root, "list");
+	const auto* uploaded = Find(root, "uploaded");
+	// The blitter draws a list frame's slot, so it has no CPU-written regions.
+	if (list && written) return Invalid("menu commit names written regions or a list, not both");
+	if (uploaded && !list) return Invalid("menu uploads need a list");
+	if (written) {
+		error = ReadMenuRects(*written, &parsed->menu_draw.written);
+		if (!error.ok()) return error;
+	}
+	if (list) {
+		error = ReadMenuList(*list, &parsed->menu_draw);
+		if (!error.ok()) return error;
+	}
+	if (uploaded) {
+		error = ReadMenuSpans(*uploaded, &parsed->menu_draw.uploaded);
+		if (!error.ok()) return error;
+	}
+	parsed->operation = Operation::menu_frame_commit;
+	return {};
+}
+
+Error ParseSimpleLifecycle(const json::Value& root, const std::string& operation, Request* parsed)
+{
+	Error error;
+	const char* const fields[] = {"protocol", "operation"};
+	if (!HasOnly(root, fields, 2, &error)) return error;
+	parsed->operation = Operation::status;
+	if (operation == "stop") parsed->operation = Operation::stop;
+	if (operation == "stop_dreamcast") parsed->operation = Operation::stop_dreamcast;
+	if (operation == "recover_idle") parsed->operation = Operation::recover_idle;
+	return {};
+}
+
+Error ParseSetController(const json::Value& root, Request* parsed)
+{
+	Error error;
+	const char* const fields[] = {"protocol", "operation", "package_id",
+		"expected_generation", "port", "buttons", "keypad"};
+	if (!HasOnly(root, fields, 7, &error)) return error;
+	const std::string* package = nullptr;
+	if (!StringMember(root, "package_id", &package, &error)) return error;
+	const auto* generation = Find(root, "expected_generation");
+	const auto* port = Find(root, "port");
+	const auto* buttons = Find(root, "buttons");
+	const auto* keypad = Find(root, "keypad");
+	using namespace native::generated;
+	if (!PackageID(*package) || !generation || generation->type != json::Type::integer ||
+		generation->integer_value <= 0 || !port || port->type != json::Type::integer ||
+		port->integer_value < 0 || port->integer_value >= FesApplicationControllerPortCount ||
+		!buttons || buttons->type != json::Type::integer || buttons->integer_value < 0 ||
+		buttons->integer_value > FesApplicationControllerButtonMask ||
+		!keypad || keypad->type != json::Type::integer || keypad->integer_value < 0 ||
+		keypad->integer_value > FesApplicationControllerKeypadMask)
+		return Invalid("invalid controller snapshot");
+	parsed->operation = Operation::set_controller;
+	parsed->package_id = *package;
+	parsed->expected_generation = static_cast<std::uint64_t>(generation->integer_value);
+	parsed->controller_port = static_cast<std::uint8_t>(port->integer_value);
+	parsed->controller_buttons = static_cast<std::uint16_t>(buttons->integer_value);
+	parsed->controller_keypad = static_cast<std::uint16_t>(keypad->integer_value);
+	return {};
+}
+
+Error ParseSetKeyboard(const json::Value& root, Request* parsed)
+{
+	Error error;
+	const char* const fields[] = {"protocol", "operation", "runtime_instance",
+		"package_id", "expected_generation", "matrix"};
+	if (!HasOnly(root, fields, 6, &error)) return error;
+	const std::string* package = nullptr;
+	const std::string* instance = nullptr;
+	if (!StringMember(root, "package_id", &package, &error)) return error;
+	if (!StringMember(root, "runtime_instance", &instance, &error)) return error;
+	const json::Value* matrix = Find(root, "matrix");
+	if (!HexID32(*instance) ||
+		(!package->empty() && !PackageID(*package)) ||
+		!Generation(Find(root, "expected_generation"), &parsed->expected_generation) ||
+		matrix == nullptr || matrix->type != json::Type::integer ||
+		matrix->integer_value < 0 ||
+		static_cast<std::uint64_t>(matrix->integer_value) > 0xffffffffffull)
+		return Invalid("keyboard matrix must be a 40-bit integer");
+	parsed->operation = Operation::set_keyboard;
+	parsed->runtime_instance = *instance;
+	parsed->package_id = *package;
+	parsed->keyboard_matrix = static_cast<std::uint64_t>(matrix->integer_value);
+	return {};
+}
+
+Error ParseLoadMediaStream(const json::Value& root, Request* parsed)
+{
+	Error error;
+	const char* const fields[] = {"protocol", "operation", "path",
+		"expected_package_id", "expected_generation", "size",
+		"game_id", "base_media_id", "data_root"};
+	if (!HasOnly(root, fields, 9, &error)) return error;
+	if (Find(root, "game_id") || Find(root, "base_media_id") || Find(root, "data_root")) {
+		const std::string *game = nullptr, *base = nullptr, *directory = nullptr;
+		if (!StringMember(root, "game_id", &game, &error) ||
+			!StringMember(root, "base_media_id", &base, &error) ||
+			!StringMember(root, "data_root", &directory, &error))
+			return error;
+		if (!native::ValidLibraryGameID(*game) || !PackageID(*base) || !Path(*directory))
+			return Invalid("invalid library cartridge binding");
+		parsed->media_query.game_id = *game;
+		parsed->media_query.base_media_id = *base;
+		parsed->media_query.data_root = *directory;
+	}
+	const std::string* path = nullptr;
+	const std::string* package = nullptr;
+	if (!StringMember(root, "path", &path, &error) ||
+		!StringMember(root, "expected_package_id", &package, &error))
+		return error;
+	const auto* size = Find(root, "size");
+	if (!Path(*path) || !PackageID(*package) ||
+		!Generation(Find(root, "expected_generation"), &parsed->expected_generation) ||
+		!size || size->type != json::Type::integer ||
+		size->integer_value < native::generated::FesSimpleComputerMediaStreamMinBytes ||
+		size->integer_value > (parsed->media_query.game_id.empty() ? native::generated::FesSimpleComputerMediaStreamMaxBytes : native::kPceCdMaximumBytes))
+		return Invalid("invalid media stream path, binding or size");
+	parsed->operation = Operation::load_media_stream;
+	parsed->media_path = *path;
+	parsed->expected_package_id = *package;
+	parsed->media_size = static_cast<std::uint32_t>(size->integer_value);
+	return {};
+}
+
+Error ParseSendMouseRelative(const json::Value& root, Request* parsed)
+{
+	Error error;
+	const char* const fields[] = {"protocol", "operation", "package_id",
+		"expected_generation", "dx", "dy", "buttons"};
+	if (!HasOnly(root, fields, 7, &error)) return error;
+	const std::string* package = nullptr;
+	if (!StringMember(root, "package_id", &package, &error)) return error;
+	const auto* dx = Find(root, "dx");
+	const auto* dy = Find(root, "dy");
+	const auto* buttons = Find(root, "buttons");
+	if (!PackageID(*package) ||
+		!Generation(Find(root, "expected_generation"), &parsed->expected_generation) ||
+		!BoundedInteger(dx, -32768, 32767) || !BoundedInteger(dy, -32768, 32767) ||
+		!BoundedInteger(buttons, 0, 3))
+		return Invalid("invalid relative mouse report");
+	parsed->operation = Operation::send_mouse_relative;
+	parsed->package_id = *package;
+	parsed->mouse_dx = static_cast<std::int16_t>(dx->integer_value);
+	parsed->mouse_dy = static_cast<std::int16_t>(dy->integer_value);
+	parsed->mouse_buttons = static_cast<std::uint8_t>(buttons->integer_value);
+	return {};
+}
+
+Error ParseSetKeyboardHid(const json::Value& root, Request* parsed)
+{
+	using namespace native::generated;
+	Error error;
+	const char* const fields[] = {"protocol", "operation", "runtime_instance", "package_id",
+		"expected_generation", "rows"};
+	if (!HasOnly(root, fields, 6, &error)) return error;
+	const std::string* package = nullptr;
+	const std::string* instance = nullptr;
+	if (!StringMember(root, "package_id", &package, &error)) return error;
+	if (!StringMember(root, "runtime_instance", &instance, &error)) return error;
+	const auto* rows = Find(root, "rows");
+	if (!HexID32(*instance) ||
+		!PackageID(*package) ||
+		!Generation(Find(root, "expected_generation"), &parsed->expected_generation) ||
+		rows == nullptr || rows->type != json::Type::array ||
+		rows->array.size() != FesComputerKeyboardRowCount)
+		return Invalid("invalid keyboard HID snapshot");
+	for (std::size_t row = 0; row < rows->array.size(); ++row) {
+		if (!BoundedInteger(&rows->array[row], 0, FesComputerKeyboardRowMask))
+			return Invalid("invalid keyboard HID snapshot");
+		parsed->keyboard_rows[row] = static_cast<std::uint16_t>(rows->array[row].integer_value);
+	}
+	if ((parsed->keyboard_rows[0] & FesComputerKeyboardReservedRow0Mask) != 0 ||
+		(parsed->keyboard_rows[FesComputerKeyboardModifierRow] &
+			~FesComputerKeyboardModifierMask) != 0)
+		return Invalid("invalid keyboard HID snapshot");
+	parsed->operation = Operation::set_keyboard_hid;
+	parsed->runtime_instance = *instance;
+	parsed->package_id = *package;
+	return {};
+}
+
+Error ParseZx81TapeOperation(const json::Value& root, bool capture, Request* parsed)
+{
+	Error error;
+	const char* const ack_fields[] = {"protocol", "operation",
+		"expected_package_id", "expected_generation"};
+	const char* const capture_fields[] = {"protocol", "operation", "path",
+		"expected_package_id", "expected_generation"};
+	if (!(capture ? HasOnly(root, capture_fields, 5, &error)
+				  : HasOnly(root, ack_fields, 4, &error)))
+		return error;
+	if (capture) {
+		const std::string* path = nullptr;
+		if (!StringMember(root, "path", &path, &error)) return error;
+		const std::string* package = nullptr;
+		if (!StringMember(root, "expected_package_id", &package, &error)) return error;
+		if (!Path(*path) || !PackageID(*package) ||
+			!Generation(Find(root, "expected_generation"), &parsed->expected_generation))
+			return Invalid("invalid ZX81 tape capture");
+		parsed->operation = Operation::capture_zx81_tape;
+		parsed->media_path = *path;
+		parsed->expected_package_id = *package;
+		return {};
+	}
+	const std::string* package = nullptr;
+	if (!StringMember(root, "expected_package_id", &package, &error)) return error;
+	if (!PackageID(*package) ||
+		!Generation(Find(root, "expected_generation"), &parsed->expected_generation))
+		return Invalid("invalid ZX81 tape acknowledgement");
+	parsed->operation = Operation::acknowledge_zx81_tape;
+	parsed->expected_package_id = *package;
+	return {};
+}
+
+Error ParseMediaUnitOperation(const json::Value& root, const std::string& operation, Request* parsed)
+{
+	using namespace native::generated;
+	Error error;
+	const bool library = operation == "insert_library_media";
+	const bool save = operation == "save_media";
+	const bool insert = operation == "insert_media" || library;
+	const char* const insert_fields[] = {"protocol", "operation", "path",
+		"expected_package_id", "expected_generation", "unit", "size"};
+	const char* const eject_fields[] = {"protocol", "operation",
+		"expected_package_id", "expected_generation", "unit"};
+	const char* const library_fields[] = {"protocol", "operation", "path", "expected_package_id",
+		"expected_generation", "unit", "size", "data_root", "game_id", "base_media_id", "write_protected"};
+	if (!(library ? HasOnly(root, library_fields, 11, &error)
+				  : insert ? HasOnly(root, insert_fields, 7, &error)
+						   : HasOnly(root, eject_fields, 5, &error)))
+		return error;
+	const std::string* package = nullptr;
+	if (!StringMember(root, "expected_package_id", &package, &error)) return error;
+	const auto* unit = Find(root, "unit");
+	if (!PackageID(*package) ||
+		!Generation(Find(root, "expected_generation"), &parsed->expected_generation) ||
+		!BoundedInteger(unit, 0, FesComputerMediaUnitCount - 1))
+		return Invalid("invalid media unit binding");
+	if (insert) {
+		const std::string* path = nullptr;
+		if (!StringMember(root, "path", &path, &error)) return error;
+		const auto* size = Find(root, "size");
+		if (!Path(*path) ||
+			!BoundedInteger(size, FesComputerMediaMinBytes, FesComputerMediaMaxBytes))
+			return Invalid("invalid media unit path or size");
+		parsed->media_path = *path;
+		parsed->media_size = static_cast<std::uint32_t>(size->integer_value);
+	}
+	if (library) {
+		const std::string *root_path = nullptr, *game = nullptr, *base = nullptr;
+		if (!StringMember(root, "data_root", &root_path, &error) ||
+			!StringMember(root, "game_id", &game, &error) ||
+			!StringMember(root, "base_media_id", &base, &error))
+			return error;
+		if (!Path(*root_path) || !PackageID(*base) || game->empty() || game->size() > 256)
+			return Invalid("invalid library media identity");
+		// Unit 0 is the PC/XT or Atari ST drive; units 1 and 2 are
+		// pc386's A: and B: (fes.media.pc-floppy).
+		const bool pc_floppy = unit->integer_value == FesComputerPcFloppyUnitA ||
+			unit->integer_value == FesComputerPcFloppyUnitB;
+		if (!IsValidGameSlug(*game))
+			return Invalid("invalid library game identity");
+		if (pc_floppy ? !native::PcFloppySizeAdmitted(parsed->media_size)
+					  : unit->integer_value != 0 ||
+						(parsed->media_size != native::generated::FesComputerPcxtFloppyBytes &&
+							!native::InferAtariStGeometry(parsed->media_size)))
+			return Invalid("invalid library disk geometry or identity");
+		if (const auto* protect = Find(root, "write_protected")) {
+			if (!pc_floppy) return Invalid("write_protected is for pc386 floppy drives");
+			if (protect->type != json::Type::boolean) return Invalid("write_protected must be boolean");
+			parsed->media_binding.write_protected = protect->boolean_value;
+		}
+		parsed->data_root = *root_path;
+		parsed->media_binding.game_id = *game;
+		parsed->media_binding.base_media_id = *base;
+		parsed->media_binding.unit = static_cast<std::uint8_t>(unit->integer_value);
+	}
+	parsed->operation = library ? Operation::insert_library_media
+		: save ? Operation::save_media
+		: insert ? Operation::insert_media : Operation::eject_media;
+	parsed->expected_package_id = *package;
+	parsed->media_unit = static_cast<std::uint8_t>(unit->integer_value);
+	return {};
+}
+
+Error ParseMediaDataOperation(const json::Value& root, const std::string& operation, Request* parsed)
+{
+	// A saved media record named by its identity, with no package:
+	// the namespace a library launch of that game and disk binds.
+	// export_media_data also names the new file the image is written to.
+	Error error;
+	const bool exporting = operation == "export_media_data";
+	const bool discard = operation == "discard_media_data" || exporting;
+	const char* const fields[] = {"protocol", "operation", "data_root", "core_id", "game_id",
+		"base_media_id", "unit", "expected_revision", "path"};
+	if (!HasOnly(root, fields, exporting ? 9 : discard ? 8 : 7, &error)) return error;
+	const std::string *root_path = nullptr, *core = nullptr, *game = nullptr, *base = nullptr;
+	if (!StringMember(root, "data_root", &root_path, &error) ||
+		!StringMember(root, "core_id", &core, &error) ||
+		!StringMember(root, "game_id", &game, &error) ||
+		!StringMember(root, "base_media_id", &base, &error))
+		return error;
+	// The store's own identity rules, kept here so parsing does not
+	// link the store.
+	bool core_ok = !core->empty() && core->size() <= 96 && core->front() >= 'a' && core->front() <= 'z';
+	for (char c : *core)
+		core_ok = core_ok && ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+			c == '.' || c == '_' || c == '-');
+	if (!Path(*root_path) || !BoundedInteger(Find(root, "unit"), 0, 0) || !core_ok ||
+		!native::ValidLibraryGameID(*game) || !PackageID(*base))
+		return Invalid("invalid media-data identity");
+	if (discard) {
+		const std::string* revision = nullptr;
+		if (!StringMember(root, "expected_revision", &revision, &error)) return error;
+		if (!PackageID(*revision))
+			return Invalid("expected_revision must be exactly 64 lowercase hexadecimal characters");
+		parsed->expected_revision = *revision;
+	}
+	parsed->media_query.data_root = *root_path;
+	parsed->media_query.core_id = *core;
+	parsed->media_query.game_id = *game;
+	parsed->media_query.base_media_id = *base;
+	if (exporting) {
+		const std::string* path = nullptr;
+		if (!StringMember(root, "path", &path, &error)) return error;
+		if (!Path(*path))
+			return Invalid("path must be an absolute path of at most 4095 bytes");
+		parsed->media_path = *path;
+	}
+	parsed->operation = exporting ? Operation::export_media_data
+		: discard ? Operation::discard_media_data : Operation::inspect_media_data;
+	return {};
+}
+
+Error ParseLoadMedia(const json::Value& root, Request* parsed)
+{
+	Error error;
+	const char* const fields_path[] = {"protocol", "operation", "path"};
+	const char* const fields_bound[] = {"protocol", "operation", "path",
+		"expected_package_id", "expected_generation"};
+	const bool bound = Find(root, "expected_package_id") != nullptr ||
+		Find(root, "expected_generation") != nullptr;
+	if (!(bound ? HasOnly(root, fields_bound, 5, &error)
+				: HasOnly(root, fields_path, 3, &error)))
+		return error;
+	const std::string* path = nullptr;
+	if (!StringMember(root, "path", &path, &error)) return error;
+	if (!Path(*path))
+		return Invalid("path must be an absolute path of at most 4095 bytes");
+	parsed->operation = Operation::load_media;
+	parsed->media_path = *path;
+	if (bound) {
+		const std::string* package = nullptr;
+		if (!StringMember(root, "expected_package_id", &package, &error))
+			return error;
+		if (!PackageID(*package) ||
+			!Generation(Find(root, "expected_generation"), &parsed->expected_generation))
+			return Invalid("invalid media package or generation");
+		parsed->expected_package_id = *package;
+	}
+	return {};
+}
+
+Error ParseReplaceLiveMedia(const json::Value& root, Request* parsed)
+{
+	Error error;
+	const char* const fields[] = {"protocol", "operation", "path",
+		"expected_package_id", "expected_generation"};
+	if (!HasOnly(root, fields, 5, &error)) return error;
+	const std::string* path = nullptr;
+	const std::string* package = nullptr;
+	if (!StringMember(root, "path", &path, &error) ||
+		!StringMember(root, "expected_package_id", &package, &error))
+		return error;
+	if (!Path(*path) || !PackageID(*package) ||
+		!Generation(Find(root, "expected_generation"), &parsed->expected_generation))
+		return Invalid("invalid live media path, binding or generation");
+	parsed->operation = Operation::replace_live_media;
+	parsed->media_path = *path;
+	parsed->expected_package_id = *package;
+	return {};
+}
+
+Error ParseClearMedia(const json::Value& root, Request* parsed)
+{
+	Error error;
+	const char* const fields[] = {
+		"protocol", "operation", "expected_package_id", "expected_generation"};
+	if (!HasOnly(root, fields, 4, &error)) return error;
+	const std::string* package = nullptr;
+	if (!StringMember(root, "expected_package_id", &package, &error))
+		return error;
+	if (!PackageID(*package) ||
+		!Generation(Find(root, "expected_generation"), &parsed->expected_generation))
+		return Invalid("invalid clear media binding or generation");
+	parsed->operation = Operation::clear_media;
+	parsed->expected_package_id = *package;
+	return {};
+}
+
+Error ParseNativeCapture(const json::Value& root, NativeCaptureAction action, Request* parsed)
+{
+	const bool start = action == NativeCaptureAction::start;
+	const char* const fields[] = {"protocol", "operation", "capture_id", "package_id", "core_generation", "runtime_instance",
+		"address", "port", "ticket"};
+	Error error;
+	const std::string *id, *package, *instance;
+	auto& capture = parsed->capture;
+	if (!HasOnly(root, fields, start ? 9 : 6, &error) ||
+		!StringMember(root, "capture_id", &id, &error) || !StringMember(root, "package_id", &package, &error) ||
+		!StringMember(root, "runtime_instance", &instance, &error))
+		return error;
+	if (!HexID32(*instance) || !PackageID(*id) || !PackageID(*package) ||
+		!Generation(Find(root, "core_generation"), &capture.generation))
+		return Invalid("invalid native capture binding");
+	if (start) {
+		const std::string *address, *ticket;
+		if (!StringMember(root, "address", &address, &error) || !StringMember(root, "ticket", &ticket, &error))
+			return error;
+		const auto* port = Find(root, "port");
+		if (!PackageID(*ticket) || !port || port->type != json::Type::integer ||
+			port->integer_value < 1 || port->integer_value > 65535)
+			return Invalid("invalid native capture endpoint");
+		capture.address = *address;
+		capture.ticket = *ticket;
+		capture.port = static_cast<std::uint16_t>(port->integer_value);
+	}
+	capture.instance = *instance;
+	capture.id = *id;
+	capture.package_id = *package;
+	capture.action = action;
+	parsed->operation = Operation::native_capture;
+	return {};
+}
+
+Error ParseProtocol2Operation(const json::Value& root, const std::string& operation, Request* parsed)
+{
+	if (operation == "native_capture_start") return ParseNativeCapture(root, NativeCaptureAction::start, parsed);
+	if (operation == "native_capture_status") return ParseNativeCapture(root, NativeCaptureAction::status, parsed);
+	if (operation == "native_capture_stop") return ParseNativeCapture(root, NativeCaptureAction::stop, parsed);
+	if (operation == "native_capture_abort") return ParseNativeCapture(root, NativeCaptureAction::abort, parsed);
+	if (operation == "configure_menu")
+		return ParseConfigureMenu(root, parsed);
+	if (operation == "session_display")
+		return ParseSessionDisplay(root, parsed);
+	if (operation == "menu_frame_grant" || operation == "menu_frame_begin")
+		return ParseMenuFrameRequest(root, operation, parsed);
+	if (operation == "menu_frame_commit")
+		return ParseMenuFrameCommit(root, parsed);
+	if (operation == "status" || operation == "stop" || operation == "stop_dreamcast" || operation == "recover_idle")
+		return ParseSimpleLifecycle(root, operation, parsed);
+	if (operation == "load_parts_core" || operation == "load_parts_library_core" ||
+		operation == "inspect_parts_core")
+		return detail::ParsePartsCoreRequest(root, operation, parsed);
+	if (operation == "load_composed_core")
+		return detail::ParseComposedCoreRequest(root, operation, parsed);
+	if (operation == "load_rom_core" || operation == "load_rom_library_core" ||
+		operation == "load_rom_composed_core")
+		return detail::ParseRomCoreRequest(root, operation, parsed);
+	if (operation == "load_initialized_core" || operation == "load_initialized_library_core" ||
+		operation == "load_initialized_composed_core")
+		return detail::ParseInitializedCoreRequest(root, operation, parsed);
+	if (operation == "load_dreamcast_core") return ParseDreamcastLoad(root, parsed);
+	if (operation == "inspect_core" || operation == "load_core")
+		return detail::ParseInspectOrLoadCoreRequest(root, operation, parsed);
+	if (operation == "load_library_core" || operation == "inspect_core_data" ||
+		operation == "update_core_settings")
+		return detail::ParseLibraryCoreOrDataRequest(root, operation, parsed);
+	if (operation == "set_controller")
+		return ParseSetController(root, parsed);
+	if (operation == "set_keyboard")
+		return ParseSetKeyboard(root, parsed);
+	if (operation == "load_media_stream")
+		return ParseLoadMediaStream(root, parsed);
+	if (operation == "send_mouse_relative")
+		return ParseSendMouseRelative(root, parsed);
+	if (operation == "set_keyboard_hid")
+		return ParseSetKeyboardHid(root, parsed);
+	if (operation == "acknowledge_zx81_tape" || operation == "capture_zx81_tape")
+		return ParseZx81TapeOperation(root, operation == "capture_zx81_tape", parsed);
+	if (operation == "insert_media" || operation == "eject_media" ||
+		operation == "insert_library_media" || operation == "save_media")
+		return ParseMediaUnitOperation(root, operation, parsed);
+	if (operation == "inspect_media_data" || operation == "discard_media_data" ||
+		operation == "export_media_data")
+		return ParseMediaDataOperation(root, operation, parsed);
+	if (operation == "load_media")
+		return ParseLoadMedia(root, parsed);
+	if (operation == "replace_live_media")
+		return ParseReplaceLiveMedia(root, parsed);
+	if (operation == "clear_media")
+		return ParseClearMedia(root, parsed);
+	if (operation == "load_development_rbf")
+		return detail::ParseDevelopmentRbfRequest(root, operation, parsed);
+	return Invalid("unknown operation");
+}
+
+} // namespace
+
+Error ParseRequest(const std::string& line, Request* request)
+{
+	if (request == nullptr) return Invalid("missing output request");
+	json::Value root;
+	std::string message;
+	if (!json::Parse(line, &root, &message)) return Invalid(message);
+	if (root.type != json::Type::object) return Invalid("request must be an object");
+
+	const json::Value* protocol = Find(root, "protocol");
+	if (protocol == nullptr) return Invalid("request requires protocol");
+	if (protocol->type != json::Type::integer) return Invalid("protocol must be an integer");
+	request->protocol = protocol->integer_value;
+	const json::Value* operation = Find(root, "operation");
+	if (operation == nullptr || operation->type != json::Type::string)
+		return Invalid("request requires operation");
+
+	Request parsed;
+	parsed.protocol = protocol->integer_value;
+	if (parsed.protocol != 2)
+		return {ErrorCode::unsupported_protocol, "only protocol 2 is supported", "request"};
+	Error error = ParseProtocol2Operation(root, operation->string_value, &parsed);
+	if (!error.ok()) return error;
+	*request = parsed;
+	return {};
+}
+
+} // namespace daemon
+} // namespace mister

@@ -1,0 +1,195 @@
+{
+  "revision": "a62a995bbc04601c8f7203f28aad3594d3532623",
+  "machine_clock_hz": 61437908,
+  "whole_board_rtl": {
+    "classification": "P5 whole-board RTL simulation",
+    "scope": "early original demo1 keyboard and DOS-return control, no timedemo score",
+    "result": "returned-to-dos",
+    "guest_markers": [
+      "DOS",
+      "DPMI",
+      "EXIT"
+    ],
+    "dos_prompt": {
+      "cycle": 2553606144,
+      "text": "C:\\MARKS\\QUAKES>"
+    },
+    "frame_gates": 19,
+    "menu_input_cycle": 2365359458,
+    "keyboard_callback": [
+      {
+        "cycle": 2365421616,
+        "linear_pc": "10ee0006"
+      },
+      {
+        "cycle": 2365422464,
+        "linear_pc": "10ee004b"
+      },
+      {
+        "cycle": 2365422606,
+        "linear_pc": "10ee0053"
+      }
+    ],
+    "final_cpu_status": {
+      "running": "1",
+      "halted": "0",
+      "stopped": "0",
+      "a20m": "1",
+      "intr": "0",
+      "governed": "0",
+      "post": "77",
+      "cpu_resets": "0",
+      "retired": "290298135",
+      "cs": "f000",
+      "vector": "16",
+      "eip": "000053a7",
+      "frames_shown": "2485",
+      "scanout_underflows": "0",
+      "capture_drops": "0",
+      "present_underflows": "0",
+      "plane_underflows": "0",
+      "samples": "1988448",
+      "dma_cycles": "117899",
+      "opl2_samples": "2059601"
+    },
+    "boot_sha256": "dac63499fe44cf4857243c8576b0f157ed275cebcb7dc5ac19c5c8ecbe599f50",
+    "binary_sha256": "d7a493ec402f37b422412737789776fb204530742195f6bdc5342a261ceefef5",
+    "input_rechecked": true,
+    "exit_code": 0,
+    "end": "END quake-finished cycles=2553606144 seconds=41.564",
+    "score": null
+  },
+  "original_keyboard_callback_triplets": 10,
+  "route": {
+    "classification": "de25-lean-at-executable-pcp5-boot-area-diagnostic",
+    "seed": 2,
+    "quartus": "Version 26.3.0 Build 114 10/14/2026 SC Pro Edition",
+    "timing": {
+      "routed_period_ns": {
+        "fes_machine_pll|machine_pll_outclk0": 16.276,
+        "fes_machine_pll|machine_pll_outclk1": 81.382,
+        "fes_video_inst|video_clock|iopll_0_outclk0": 13.468
+      },
+      "machine_slack_ns": {
+        "setup": 0.191,
+        "hold": 0.002
+      },
+      "restricted_fmax_reported_mhz": 62.17,
+      "all_summary_rows_nonnegative": true,
+      "sta_summary_sha256": "195d021993634574af0a27dd3c4a431e55ddd1fb2e225fe81d02e35a9747655e",
+      "summary_rows": 166,
+      "negative_summary_rows": 0
+    },
+    "resources": {
+      "alms": {
+        "used": 42661.9,
+        "available": 46800
+      },
+      "m20ks": {
+        "used": 130,
+        "available": 358
+      },
+      "dsps": {
+        "used": 29,
+        "available": 188
+      },
+      "memory_bits": {
+        "used": 1665914,
+        "available": 7331840
+      }
+    },
+    "route_evidence": {
+      "host": "powerboat",
+      "raw_fit_receipt_sha256": "abe4e1efc27c91008b7af755b42c404457e1bbc69227424e7a8c00c4395e63a4",
+      "sof_sha256": "8c4b9cf003822ee1ba9604cb6ce5e204898bdf24bcf460c6106b43cb086e29b8",
+      "fit_report_sha256": "296070541afbc3b56beb3a1d9c0d723659132174ff76ccda02a15391e8ae9ac0",
+      "sta_report_sha256": "86a6adadf646e12ce6563ebe8cbba09f267c98df96726abbdefd5c1c96502645",
+      "machine_setup_path": {
+        "from": "soc_inst|subsys_periph|fes_scanout|fes_scanout|system|cpu|engine|scalar|cs_base[1]~RTM_19",
+        "to": "soc_inst|subsys_periph|fes_scanout|fes_scanout|system|cpu|engine|scalar|cs_base[1]~RTM_83DUPLICATE_Duplicate_960",
+        "corner": "Slow fix4a 0C Model",
+        "data_delay_ns": 16.127,
+        "logic_levels": 27
+      }
+    },
+    "signoff_review": {
+      "rules": 85,
+      "failed_rules": [
+        {
+          "id": "CDC-50001",
+          "severity": "High",
+          "violations": 67,
+          "waived": 0
+        },
+        {
+          "id": "CDC-50002",
+          "severity": "High",
+          "violations": 6,
+          "waived": 0
+        },
+        {
+          "id": "TMC-20012",
+          "severity": "High",
+          "violations": 5,
+          "waived": 0
+        },
+        {
+          "id": "TMC-20011",
+          "severity": "High",
+          "violations": 2,
+          "waived": 0
+        },
+        {
+          "id": "RDC-50003",
+          "severity": "Medium",
+          "violations": 3,
+          "waived": 0
+        },
+        {
+          "id": "TMC-20602",
+          "severity": "Low",
+          "violations": 8156,
+          "waived": 0
+        },
+        {
+          "id": "CDC-50102",
+          "severity": "Low",
+          "violations": 1,
+          "waived": 0
+        },
+        {
+          "id": "FLP-40006",
+          "severity": "Low",
+          "violations": 1,
+          "waived": 0
+        },
+        {
+          "id": "LNT-30010",
+          "severity": "Low",
+          "violations": 1,
+          "waived": 0
+        }
+      ],
+      "signoff_report_sha256": "289479a3dec8a026b21444621141cd76f693ab0fe698c2b27f1e20c048e9d7d7",
+      "unreviewed": 9,
+      "waived": 0,
+      "package_timing_admission": false
+    }
+  },
+  "focused_paged_read_latency": {
+    "requests": 256,
+    "same_line_reads_clocks": 768,
+    "same_line_writes_clocks": 1024,
+    "same_line_mixed_clocks": 896
+  },
+  "evidence_sha256": {
+    "route_receipt": "46bb0c213a83c41a999e3cb474c134239f1de19a5e054642363710437c1fe2a2",
+    "focused_simulation": "b66eeba589c2bd72cabbf4d9fcb534909e07c11e49ecd61ed06ed81a13b5e4ed",
+    "result.json": "ad2bdcf47c0367033f4d7ecac129446ab861d831e7dbb8de7b3ba7e0038aa464",
+    "quake-build.json": "d695a944544e00306fc23b08bb0f805a6cc8658ec05529d141224e1667ee8ed8",
+    "machine.log": "c23eb87ee2d45f77e95d6d0f1a444f537ca4c257f556a65998b3558d6de0d457",
+    "qconsole.log": "511976185c17c07ba6bedb38422ebf52099c2b5004a9b54a336d5f2084c7bbaf",
+    "last.ppm": "2af5a7ca3ef6ffbf3f8f6e9d41573f156713b8a120bb53c30e3b01938bb530f2"
+  },
+  "hardware_acceptance": false
+}

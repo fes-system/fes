@@ -1,0 +1,439 @@
+// SPDX-License-Identifier: MIT
+// Physical PC/AT memory bus for the DE25 machine. The CPU presents an
+// unaligned value and a low-justified byte mask. The legacy VGA port takes
+// aligned words with lane enables. DMA addresses bypass the CPU's A20 mask.
+module pcp5_at_memory #(
+    parameter bit EMS = 0,
+    parameter logic [31:0] RAM_BASE = 32'h3400_0000,
+`ifdef PCP5_HIGH_CLOCK
+    parameter bit FETCH_PIPELINE = 1
+`else
+    parameter bit FETCH_PIPELINE = 0
+`endif
+) (
+    input logic clk, reset, hold, a20m,
+    input logic paging, tlb_flush, fetch_user, data_user, write_protect, page_size_extensions,
+    input logic [19:0] directory,
+    input logic [4:0] fetch_required,
+    output logic fetch_page_fault, cpu_fault, fetch_invalidate,
+    output logic [31:0] fault_linear,
+    output logic [3:0] fault_code,
+    output logic idle, cpu_inflight,
+    input logic [31:0] pc,
+    // The architectural components of linear pc. They are compared before
+    // the CS-base addition when admitting a previously staged fetch fault.
+    input logic [31:0] fetch_eip, fetch_base,
+    output logic [127:0] insn_bytes,
+`ifdef PCP5_HIGH_CLOCK
+    input logic [4:0] scalar_fetch_low,
+    output logic [71:0] scalar_meta_bytes,
+`endif
+    output logic [4:0] insn_count,
+    output logic [55:0] insn_tail,
+    output logic [5:0] insn_extent,
+    output logic insn_any, insn_full, insn_locked,
+    output logic [4:0] insn_held_count,
+    output logic fetch_mmio, fetch_class_ready, fetch_executable,
+    input logic cpu_valid, cpu_write, cpu_write_intent,
+    input logic [31:0] cpu_addr, cpu_wdata,
+    // A nonzero span translates the complete access before the first
+    // physical beat, even though its write data arrives one dword at a time.
+    input logic [3:0] cpu_be,
+    input logic [6:0] cpu_span,
+    output logic cpu_ready,
+    output logic [31:0] cpu_rdata,
+    input logic dma_valid, dma_write,
+    input logic [23:0] dma_addr,
+    input logic [7:0] dma_wdata,
+    output logic dma_done,
+    output logic [7:0] dma_rdata,
+    output logic mmio_valid, mmio_write,
+    output logic [17:0] mmio_addr,
+    output logic [31:0] mmio_wdata,
+    output logic [3:0] mmio_be,
+    input logic mmio_ready, mmio_rvalid,
+    input logic [31:0] mmio_rdata,
+    output logic [27:0] av_address,
+    output logic av_read, av_write,
+    output logic [15:0] av_be,
+    output logic [127:0] av_wdata,
+    input logic av_wait, av_rvalid,
+    input logic [127:0] av_rdata
+);
+    function automatic logic [31:0] physical(input logic [31:0] address, input logic mask20);
+        if (&address[31:16]) return {16'h000f,address[15:0]};
+        return {address[31:21],address[20] && !mask20,address[19:0]};
+    endfunction
+    typedef enum logic [1:0] {RAM, ROM, DEVICE, OPEN_BUS} kind_t;
+    function automatic kind_t kind(input logic [31:0] address);
+        if (|address[31:24]) return OPEN_BUS;
+        if (address[23:16] == 8'h0a || address[23:16] == 8'h0b ||
+            (EMS && address[23:16] == 8'h0e)) return DEVICE;
+        if (address[23:16] == 8'h0f || address[23:15] == 9'h018) return ROM;
+        return RAM;
+    endfunction
+
+    logic fetch_request, cache_if_ready, store_pulse, cache_idle;
+    logic [27:0] fetch_line, store_line, ram_line;
+    logic [127:0] cache_if_data;
+    logic prior_a20;
+    always_ff @(posedge clk) prior_a20 <= a20m;
+    wire translation_flush = tlb_flush || prior_a20 != a20m;
+    // All accepted RAM writes share this pulse, including DMA and the page
+    // walker. Drop unissued snapshots conservatively without new ITLB/tag
+    // logic in the issue path. An issued group owns its snapshot until reply.
+    assign fetch_invalidate = translation_flush || store_pulse;
+    wire [1:0][31:0] fetch_linear = {{pc[31:4]+28'd1,4'd0},{pc[31:4],4'd0}};
+    logic pending_cpu, request_write, request_write_access, request_early_dword;
+    logic [31:0] request_addr, request_data;
+    logic [3:0] request_be;
+    logic [6:0] request_span;
+    wire [1:0][31:0] data_linear = {{request_addr[31:12]+20'd1,12'd0},request_addr};
+    wire [31:0] operand_address = paging ? request_addr : cpu_addr;
+    wire [31:0] operand_data = paging ? request_data : cpu_wdata;
+    wire [3:0] operand_be = paging ? request_be : cpu_be;
+    wire operand_write = paging ? request_write : cpu_write;
+    wire [31:0] physical_operand = paging ? data_phys[0] : cpu_addr;
+    wire request_available = paging ? pending_cpu : cpu_valid;
+    always_ff @(posedge clk) begin
+        if (reset) pending_cpu <= 0;
+        else if (pending_cpu && cpu_ready) pending_cpu <= 0;
+        else if (!pending_cpu && paging && !hold && cpu_valid) begin
+            pending_cpu <= 1;
+            request_write <= cpu_write;
+            // A read-modify-write checks write access before reading its
+            // operand. Only the subsequent explicit write changes its data.
+            request_write_access <= cpu_write || cpu_write_intent;
+            request_early_dword <= !cpu_write && !cpu_write_intent && cpu_be==4'hf &&
+                                   cpu_addr[1:0]==0 && cpu_span==0;
+            request_addr <= cpu_addr;
+            request_data <= cpu_wdata;
+            request_be <= cpu_be;
+            request_span <= cpu_span;
+        end
+    end
+    logic [1:0][31:0] fetch_phys, data_phys;
+    logic [1:0] fetch_hit, fetch_denied, data_hit, data_denied;
+    wire [31:0] live_head = physical(fetch_phys[0],a20m);
+    wire [31:0] live_ahead = physical(fetch_phys[1],a20m);
+    wire live_head_mmio = kind(live_head) == DEVICE;
+    logic [31:0] head, ahead;
+    logic head_valid, ahead_valid, head_denied, ahead_denied, head_classified;
+    logic [31:0] if_fault_linear;
+    logic [3:0] if_fault_code;
+    if (FETCH_PIPELINE) begin : staged_fetch
+        // Register TLB results at page granularity. Offset bits still follow
+        // the current PC, so a warm page needs no edge per instruction or
+        // line. At a boundary, the former ahead page can be the new head.
+        logic [1:0][19:0] linear_page, preceding_page, physical_page;
+        logic [1:0] translated, denied, mmio_page;
+        logic stage_paging, stage_user;
+        wire ahead_crosses_page = &pc[11:4];
+        wire [19:0] page_before_pc = pc[31:12] - 20'd1;
+        // A PE/CR3 change with paging disabled does not change the
+        // identity map or device class. Keep an already classified head
+        // visible to interrupt admission on that edge. A20 always matters.
+        wire stage_flush = (paging && tlb_flush) || prior_a20 != a20m;
+        always_ff @(posedge clk) begin
+            if (reset || stage_flush) translated <= 0;
+            else begin
+                linear_page <= {fetch_linear[1][31:12],fetch_linear[0][31:12]};
+                preceding_page <= {ahead_crosses_page ? pc[31:12] : page_before_pc,page_before_pc};
+                physical_page <= {live_ahead[31:12],live_head[31:12]};
+                translated <= fetch_hit;
+                denied <= fetch_denied;
+                mmio_page <= {kind(live_ahead) == DEVICE,live_head_mmio};
+                stage_paging <= paging;
+                stage_user <= fetch_user;
+            end
+        end
+        wire same_context = stage_paging == paging && (!paging || stage_user == fetch_user) &&
+                            !stage_flush && !reset;
+        // PC is CS base plus EIP modulo 32 bits. A matching page tag tells
+        // us the only possible carry into each sum bit. Verify those carries
+        // in parallel rather than putting the linear address adder before the
+        // head permission check. Offsets and all physical addresses still use PC.
+        wire low_page_carry = fetch_eip[11:0] > ~fetch_base[11:0];
+        wire [1:0] head_page_match;
+        for (genvar n=0; n<2; n++) begin : head_match
+            wire [19:0] carry_in = linear_page[n] ^ fetch_base[31:12] ^ fetch_eip[31:12];
+            wire [19:0] consistent;
+            assign consistent[0] = carry_in[0] == low_page_carry;
+            for (genvar b=0; b<19; b++) begin : carry_check
+                wire carry_out = fetch_base[12+b] == fetch_eip[12+b] ? fetch_base[12+b] : !linear_page[n][b];
+                assign consistent[b+1] = carry_in[b+1] == carry_out;
+            end
+            assign head_page_match[n] = &consistent;
+        end
+        wire head_first = translated[0] && head_page_match[0];
+        wire head_second = translated[1] && head_page_match[1];
+        // If the next line crosses a page, compare its saved predecessor to
+        // this page. The live next-line adder does not feed window admission.
+        wire ahead_first = ahead_crosses_page ? translated[0] && preceding_page[0] == pc[31:12] : head_first;
+        wire ahead_second = ahead_crosses_page ? translated[1] && preceding_page[1] == pc[31:12] : head_second;
+        assign head_classified = same_context && (head_first || head_second);
+        assign head_denied = head_classified && (head_first ? denied[0] : denied[1]);
+        assign ahead_denied = same_context && (ahead_first || ahead_second) &&
+                              (ahead_first ? denied[0] : denied[1]);
+        assign head_valid = head_classified && !head_denied;
+        assign ahead_valid = same_context && (ahead_first || ahead_second) && !ahead_denied;
+        assign head = {head_first ? physical_page[0] : physical_page[1],fetch_linear[0][11:0]};
+        assign ahead = {ahead_first ? physical_page[0] : physical_page[1],fetch_linear[1][11:0]};
+        assign fetch_mmio = head_valid && (head_first ? mmio_page[0] : mmio_page[1]);
+    end else begin : live_fetch
+        assign head = live_head;
+        assign ahead = live_ahead;
+        assign head_classified = fetch_hit[0];
+        assign head_valid = fetch_hit[0] && !fetch_denied[0];
+        assign ahead_valid = fetch_hit[1] && !fetch_denied[1];
+        assign head_denied = fetch_denied[0];
+        assign ahead_denied = fetch_denied[1];
+        assign fetch_mmio = head_valid && live_head_mmio;
+    end
+    wire kind_t if_kind = kind({fetch_line,4'd0});
+    assign fetch_executable = head_valid && !fetch_mmio;
+    // Speculative lookahead must never read side-effecting VGA registers.
+    // The core exposes execution from that aperture as an unsupported fetch.
+    wire if_cached = if_kind == RAM || if_kind == ROM;
+    pcp5_fetch_window fetch (
+        .clk,.reset,.pc,.head(head[31:4]),.ahead(ahead[31:4]),.head_valid,.ahead_valid,
+`ifdef PCP5_HIGH_CLOCK
+        .scalar_fetch_low,.scalar_meta_bytes,
+`endif
+        .snoop(1'b0),.snoop_line(28'd0),.store_pulse,.store_line,
+        .data_valid(cpu_valid),.data_ready(cpu_ready),
+        .if_valid(fetch_request),.requested_line(fetch_line),
+        .if_ready(if_cached ? cache_if_ready : if_kind == OPEN_BUS),
+        .if_data(if_cached ? cache_if_data : {128{1'b1}}),.insn_bytes,.insn_count,.insn_tail,.insn_extent,
+        .insn_any,.insn_full,.insn_locked,.insn_held_count
+    );
+
+    typedef enum logic [1:0] {AVAILABLE, TRANSFER, MMIO_RESPONSE, CPU_READ_RESPONSE} phase_t;
+    phase_t phase;
+    logic master_dma, master_walk, store, mask_a20, split, paged_split;
+    wire owns_cpu = !master_dma && !master_walk;
+    wire take_dma = dma_valid && !hold;
+    wire [1:0] last_byte = operand_be[2] ? 2'd3 : operand_be[1] ? 2'd1 : 2'd0;
+    wire [12:0] operand_end = {1'b0,operand_address[11:0]} + {11'd0,last_byte};
+    wire crosses_page = operand_end[12];
+    wire first_denied = data_denied[0];
+    wire [6:0] request_last = request_span!=0 ? request_span-1'b1 :
+                              request_be[2] ? 7'd3 : request_be[1] ? 7'd1 : 7'd0;
+    wire [12:0] request_end = {1'b0,request_addr[11:0]} + {6'd0,request_last};
+    wire second_denied = !first_denied && request_end[12] && data_denied[1];
+    wire lookup_denied = first_denied || second_denied;
+    wire checked_operand = !paging || (data_hit[0] && (!request_end[12] || data_hit[1]) && !lookup_denied);
+    logic walk_request, walk_fetch, walk_response, walk_fault, walk_ready, walk_pending, walk_is_if;
+    logic walker_valid, walker_write, walker_ready;
+    logic [31:0] walk_linear, walk_fault_linear, walker_addr, walker_write_data;
+    logic [3:0] walker_fault_code;
+    logic page_fault_cached;
+    logic [31:0] accepted_if_pc;
+    logic accepted_if_user, failed_if_user;
+    logic [31:0] failed_if_pc;
+    logic [19:0] failed_if_page;
+    logic [3:0] failed_if_code;
+    always_ff @(posedge clk) begin
+        if (reset || translation_flush || !paging) page_fault_cached <= 0;
+        else if (walk_response && walk_fault && walk_is_if &&
+                 (!FETCH_PIPELINE || (accepted_if_pc == pc && accepted_if_user == fetch_user))) begin
+            page_fault_cached <= 1;
+            failed_if_pc <= pc;
+            failed_if_page <= walk_fault_linear[31:12];
+            failed_if_code <= walker_fault_code;
+            failed_if_user <= fetch_user;
+        end else if (failed_if_pc != pc || (FETCH_PIPELINE && failed_if_user != fetch_user))
+            page_fault_cached <= 0;
+        if (walk_request && walk_ready) begin
+            walk_is_if <= walk_fetch;
+            if (walk_fetch) begin
+                accepted_if_pc <= pc;
+                accepted_if_user <= fetch_user;
+            end
+        end
+    end
+    // Keep an absent instruction page only for the current attempt. A handler
+    // can install the mapping and return without reloading CR3.
+    wire current_fetch_fault = page_fault_cached && failed_if_pc == pc &&
+                               (!FETCH_PIPELINE || failed_if_user == fetch_user);
+    wire fault_at_head = current_fetch_fault && failed_if_page == fetch_linear[0][31:12];
+    wire fault_at_ahead = current_fetch_fault && failed_if_page == fetch_linear[1][31:12];
+    wire need_ahead = head_valid && fetch_required != 0 && insn_count != 0 && insn_count < fetch_required;
+    wire want_head = !fetch_hit[0] && !fault_at_head;
+    wire want_ahead = need_ahead && !fetch_hit[1] && !fault_at_ahead;
+    wire target_data = pending_cpu && !lookup_denied && !checked_operand;
+    assign walk_fetch = !target_data;
+    assign walk_request = paging && (phase==AVAILABLE) &&
+                          (target_data || (!hold && !dma_valid && !cpu_valid && !pending_cpu &&
+                           (want_head || want_ahead)));
+    assign walk_linear = walk_fetch ? (want_head ? pc : fetch_linear[1]) :
+                                      (data_hit[0] ? data_linear[1] : request_addr);
+    pcp5_page_map map (
+        .clk,.reset,.flush(translation_flush),.enabled(paging),.write_protect,.page_size_extensions,.directory,
+        .fetch_linear,.data_linear,.fetch_user,.data_user,.data_write(request_write_access),
+        .fetch_hit,.data_hit,.fetch_denied,.data_denied,.fetch_physical(fetch_phys),.data_physical(data_phys),
+        .walk_request,.walk_fetch,.walk_linear,.walk_ready,.walk_pending,.walk_response,.walk_fault,
+        .fault_linear(walk_fault_linear),.fault_code(walker_fault_code),
+        .mem_valid(walker_valid),.mem_write(walker_write),.mem_addr(walker_addr),.mem_wdata(walker_write_data),
+        .mem_ready(walker_ready),.mem_rdata(cpu_rdata)
+    );
+    wire data_walk_fault = walk_response && walk_fault && !walk_is_if;
+    wire head_fault = paging && (head_denied || fault_at_head);
+    wire ahead_fault = paging && need_ahead && (ahead_denied || fault_at_ahead);
+    wire [31:0] live_if_fault_linear = head_fault ? pc : fetch_linear[1];
+    wire [3:0] live_if_fault_code = (head_fault ? head_denied : ahead_denied) ?
+                                    {1'b0,fetch_user,1'b0,1'b1} : failed_if_code;
+    if (FETCH_PIPELINE) begin : staged_fault
+        // Lookahead is only a fault when the current packet asks for the
+        // missing bytes. Match the architectural EIP and code base in
+        // parallel so PC relocation is not on the fault/interrupt path.
+        // A segment:EIP alias must be requalified from the current fetch.
+        // CR2 still takes the exact linear address from the staged result.
+        logic valid, user_mode;
+        logic [31:0] fault_eip, fault_base, saved_linear;
+        logic [3:0] saved_code;
+        always_ff @(posedge clk) begin
+            if (reset || fetch_invalidate || !paging) valid <= 0;
+            else begin
+                valid <= head_fault || ahead_fault;
+                if (head_fault || ahead_fault) begin
+                    fault_eip <= fetch_eip;
+                    fault_base <= fetch_base;
+                    user_mode <= fetch_user;
+                    saved_linear <= live_if_fault_linear;
+                    saved_code <= live_if_fault_code;
+                end
+            end
+        end
+        assign fetch_page_fault = valid && fault_eip == fetch_eip && fault_base == fetch_base &&
+                                  user_mode == fetch_user &&
+                                  paging && !fetch_invalidate && !reset;
+        assign if_fault_linear = saved_linear;
+        assign if_fault_code = saved_code;
+    end else begin : live_fault
+        assign fetch_page_fault = head_fault || ahead_fault;
+        assign if_fault_linear = live_if_fault_linear;
+        assign if_fault_code = live_if_fault_code;
+    end
+    assign fetch_class_ready = head_classified || fetch_page_fault;
+    assign cpu_fault = phase==AVAILABLE && pending_cpu && (lookup_denied || data_walk_fault);
+    assign fault_linear = cpu_fault ?
+        (data_walk_fault ? walk_fault_linear : second_denied ? data_linear[1] : request_addr) :
+        if_fault_linear;
+    assign fault_code = cpu_fault ? (data_walk_fault ? walker_fault_code : {1'b0,data_user,request_write_access,1'b1}) :
+        if_fault_code;
+    assign cpu_inflight = (phase != AVAILABLE && !master_dma) || walk_pending || pending_cpu;
+    logic [1:0] index;
+    logic [3:0] enables;
+    logic [31:0] raw, wdata, assembled;
+    logic [19:0] second_page;
+    // Each CPU operand is at most four bytes. Split on a 4 KiB boundary
+    // before translating either side. VGA takes one dword address and four
+    // ordered byte enables. Requests crossing that word use the byte walker.
+    wire crosses_word = (operand_be[2] && |operand_address[1:0]) ||
+                        (operand_be[1] && &operand_address[1:0]);
+    wire [31:0] sequential_byte = raw + {30'd0,index};
+    wire [31:0] byte_address = paged_split && sequential_byte[12]!=raw[12] ?
+                              {second_page,sequential_byte[11:0]} : sequential_byte;
+    wire [31:0] pa = physical(byte_address,mask_a20);
+    wire kind_t region = kind(pa);
+    wire [7:0] byte_wdata = 8'(wdata >> {index,3'd0});
+    wire [3:0] remaining = enables >> index;
+    wire last = !split || remaining[3:1] == 0;
+    wire cacheable = region == RAM || (region == ROM && !store);
+    logic ram_ready;
+    logic [31:0] ram_rdata;
+    assign mmio_addr = pa[19:2];
+    assign mmio_be = (split ? 4'b0001 : enables) << pa[1:0];
+    assign mmio_write = store;
+    assign mmio_valid = phase == TRANSFER && region == DEVICE;
+    assign mmio_wdata = split ? {4{byte_wdata}} : (wdata << {pa[1:0],3'd0});
+    wire mmio_accept = mmio_valid && mmio_ready;
+    wire mmio_finished = (mmio_accept && (store || mmio_rvalid)) ||
+                         (phase == MMIO_RESPONSE && mmio_rvalid);
+    wire finished = mmio_finished ||
+                    (phase == TRANSFER && (cacheable ? ram_ready : region != DEVICE));
+    wire [31:0] mmio_value = mmio_rdata >> {pa[1:0],3'd0};
+    wire [31:0] value = cacheable ? ram_rdata :
+                        region == DEVICE ? mmio_value : 32'hffff_ffff;
+    wire [31:0] result = split ? assembled | ({24'd0,value[7:0]} << {index,3'd0}) : value;
+    // A single cache transfer already returns registered data. Latch the
+    // other CPU reads before writeback so VGA lane alignment, open-bus
+    // selection and cross-page assembly do not feed scalar execute directly.
+    wire stage_read = !master_dma && !store && (split || !cacheable);
+    assign cpu_rdata = phase == CPU_READ_RESPONSE ? assembled : ram_rdata;
+    assign dma_rdata = result[7:0];
+    wire completed_master = phase==CPU_READ_RESPONSE || (finished && last && !stage_read);
+    assign cpu_ready = cpu_fault || (completed_master && owns_cpu);
+    assign walker_ready = completed_master && master_walk;
+    assign dma_done = finished && last && master_dma;
+    // An acknowledge is sampled at the edge ending TRANSFER. A held request
+    // can repeat only when its master presents the next transaction.
+    always_ff @(posedge clk) begin
+        if (reset) phase <= AVAILABLE;
+        else case (phase)
+            AVAILABLE: if (walker_valid || take_dma ||
+                           ((pending_cpu || !hold) && request_available && checked_operand && !cpu_fault)) begin
+                phase <= TRANSFER;
+                master_dma <= take_dma;
+                master_walk <= !take_dma && walker_valid;
+                store <= take_dma ? dma_write : walker_valid ? walker_write : operand_write;
+                mask_a20 <= !take_dma && a20m;
+                raw <= take_dma ? {8'd0,dma_addr} : walker_valid ? walker_addr : physical_operand;
+                enables <= take_dma ? 4'd1 : walker_valid ? 4'hf : operand_be;
+                wdata <= take_dma ? {24'd0,dma_wdata} : walker_valid ? walker_write_data : operand_data;
+                paged_split <= paging && crosses_page && !take_dma && !walker_valid;
+                second_page <= data_phys[1][31:12];
+                // A valid CPU operand has a contiguous mask 1, 3 or F.
+                split <= !take_dma && !walker_valid && crosses_word && (crosses_page ||
+                                       kind(physical(physical_operand,a20m)) == DEVICE);
+                index <= 0;
+                assembled <= 0;
+            end
+            TRANSFER, MMIO_RESPONSE: begin
+                if (mmio_accept && !store && !mmio_rvalid) phase <= MMIO_RESPONSE;
+                if (finished) begin
+                    if (last && stage_read) begin
+                        assembled <= result;
+                        phase <= CPU_READ_RESPONSE;
+                    end else if (last) phase <= AVAILABLE;
+                    else begin
+                        phase <= TRANSFER;
+                        index <= index + 1'b1;
+                        assembled <= result;
+                    end
+                end
+            end
+            CPU_READ_RESPONSE: phase <= AVAILABLE;
+            default: phase <= AVAILABLE;
+        endcase
+    end
+    assign idle = phase == AVAILABLE && cache_idle && !walk_pending && !pending_cpu;
+    assign av_address = RAM_BASE[31:4] + ram_line;
+    // Paged operands, page walks and DMA already have held addresses and
+    // can start the cache lookup at arbitration. Unpaged CPU requests use
+    // the registered TRANSFER address so decode and effective-address
+    // generation end before the synchronous cache lookup.
+    wire [31:0] paged_lookup_addr = physical(data_phys[0],a20m);
+    // An aligned dword cannot cross a line or page. On the CPU grant edge,
+    // reuse an already warm synchronous lookup only after translation,
+    // permissions and RAM arbitration have selected this exact address.
+    wire early_cpu_read = phase==AVAILABLE && pending_cpu && paging && request_early_dword &&
+                          !take_dma && !walker_valid && !cpu_fault && data_hit[0] &&
+                          !data_denied[0] && kind(paged_lookup_addr)==RAM;
+    wire [31:0] lookup_addr = phase != AVAILABLE ? pa :
+        take_dma ? {8'd0,dma_addr} :
+        walker_valid ? physical(walker_addr,a20m) :
+        paging ? paged_lookup_addr : pa;
+    pcp5_ram ram (
+        .clk,.reset,.idle(cache_idle),
+        .if_valid(fetch_request && if_cached && !hold),.if_line(fetch_line),
+        .if_ready(cache_if_ready),.if_data(cache_if_data),
+        .d_valid(phase == TRANSFER && cacheable),.d_write(store),.d_addr(pa),.d_prefetch_line(lookup_addr[31:4]),
+        .d_early_read(early_cpu_read),.d_early_word(request_addr[3:2]),
+        .d_wdata(split ? {24'd0,byte_wdata} : wdata),.d_be(split ? 4'd1 : enables),
+        .d_ready(ram_ready),.d_rdata(ram_rdata),
+        .snoop(1'b0),.snoop_line(28'd0),.store_pulse,.store_line,
+        .av_address(ram_line),.av_read,.av_write,.av_be,.av_wdata,.av_wait,.av_rvalid,.av_rdata
+    );
+endmodule

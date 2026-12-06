@@ -1,0 +1,153 @@
+# What fes_i386_cpu does with each directed 486 case against the level-4
+# oracle: "agree", or its first mismatch as lockstep_tb prints it,
+# "stop @<eip>.<field> <oracle> <rtl>". scripts/test_fes_i486_lockstep.py
+# fails when a run differs from this list; write it with --write-expected.
+# The CPU is a 386, so a stop here is a 486 feature not built yet.
+bswap stop @102a.unexpected-exception 0 6
+bswap-esp stop @1006.unexpected-exception 0 6
+xadd-r32 stop @100c.unexpected-exception 0 6
+xadd-r16 stop @1006.unexpected-exception 0 6
+xadd-r8 stop @1004.unexpected-exception 0 6
+xadd-m8 stop @1007.unexpected-exception 0 6
+xadd-m8-lock stop @1007.unexpected-exception 0 6
+xadd-r8-lock agree
+xadd-m16 stop @1009.unexpected-exception 0 6
+xadd-m16-lock stop @1009.unexpected-exception 0 6
+xadd-r16-lock agree
+xadd-m32 stop @100f.unexpected-exception 0 6
+xadd-m32-lock stop @100f.unexpected-exception 0 6
+xadd-r32-lock agree
+cmpxchg-r8-lock agree
+cmpxchg-r8-equal stop @1006.unexpected-exception 0 6
+cmpxchg-m8-equal stop @1009.unexpected-exception 0 6
+cmpxchg-m8-equal-lock stop @1009.unexpected-exception 0 6
+cmpxchg-r8-unequal stop @1006.unexpected-exception 0 6
+cmpxchg-m8-unequal stop @1009.unexpected-exception 0 6
+cmpxchg-m8-unequal-lock stop @1009.unexpected-exception 0 6
+cmpxchg-r16-lock agree
+cmpxchg-r16-equal stop @1009.unexpected-exception 0 6
+cmpxchg-m16-equal stop @100c.unexpected-exception 0 6
+cmpxchg-m16-equal-lock stop @100c.unexpected-exception 0 6
+cmpxchg-r16-unequal stop @1009.unexpected-exception 0 6
+cmpxchg-m16-unequal stop @100c.unexpected-exception 0 6
+cmpxchg-m16-unequal-lock stop @100c.unexpected-exception 0 6
+cmpxchg-r32-lock agree
+cmpxchg-r32-equal stop @1012.unexpected-exception 0 6
+cmpxchg-m32-equal stop @1015.unexpected-exception 0 6
+cmpxchg-m32-equal-lock stop @1015.unexpected-exception 0 6
+cmpxchg-r32-unequal stop @1012.unexpected-exception 0 6
+cmpxchg-m32-unequal stop @1015.unexpected-exception 0 6
+cmpxchg-m32-unequal-lock stop @1015.unexpected-exception 0 6
+cmpxchg-a6 agree
+invd stop @1000.unexpected-exception 0 6
+wbinvd stop @1000.unexpected-exception 0 6
+invlpg stop @1000.unexpected-exception 0 6
+invlpg-reg agree
+invd-cpl3 stop @104d.vector d 6
+wbinvd-cpl3 stop @104d.vector d 6
+invlpg-cpl3 stop @104d.vector d 6
+cr0-read stop @1000.eax 60050030 7ffffff0
+cr0-write-ones stop @1009.ebx 6005003e 7ffffffe
+cr0-write-zero stop @1006.cr0 10 60050020
+cr0-nw-without-cd stop @1006.exception d ff
+lmsw-keeps-ne stop @1006.cr0 30 60050030
+wp-clear-user-readonly stop @1039.cr0 e0040031 e0050031
+wp-set-user-readonly stop @103e.exception e ff
+wp-set-supervisor-readonly stop @103e.exception e ff
+wp-set-writable stop @104e.edx e0050031 fffffff1
+ac-toggle stop @100f.eflags 40002 2
+id-toggle stop @100f.eflags 200002 2
+ac-fault-dword stop @1046.eflags 40002 2
+ac-fault-word stop @1046.eflags 40002 2
+ac-fault-dword-at-2 stop @1046.eflags 40002 2
+ac-fault-push stop @1046.eflags 40002 2
+ac-aligned stop @1046.eflags 40002 2
+ac-byte stop @1046.eflags 40002 2
+ac-am-clear stop @1031.cr0 60010031 60050031
+ac-flag-clear agree
+ac-cpl0 stop @1034.eflags 40002 2
+cpuid-0 stop @1003.unexpected-exception 0 6
+cpuid-1 stop @1006.unexpected-exception 0 6
+mov-tr3 stop @1006.unexpected-exception 0 6
+mov-tr4 agree
+mov-tr5 agree
+mov-tr6 agree
+mov-tr7 agree
+mov-cr4-read agree
+mov-cr4-write agree
+xadd-same-r32 stop @1006.unexpected-exception 0 6
+xadd-hi8 stop @1003.unexpected-exception 0 6
+cmpxchg-eax-eax stop @1006.unexpected-exception 0 6
+cmpxchg-src-eax-equal stop @100c.unexpected-exception 0 6
+cmpxchg-src-eax-unequal stop @100c.unexpected-exception 0 6
+cmpxchg-hi8-equal stop @1005.unexpected-exception 0 6
+cmpxchg-hi8-unequal stop @1005.unexpected-exception 0 6
+cmpxchg-m32-readonly stop @104f.vector e 6
+cmpxchg-m32-notpresent stop @104f.vector e 6
+xadd-m32-notpresent stop @104f.vector e 6
+invlpg-remap stop @105c.unexpected-exception 0 6
+invlpg-past-limit stop @1000.unexpected-exception 0 6
+invlpg-notpresent stop @103e.unexpected-exception 0 6
+ac-popfd-then-load stop @1055.eflags 40002 2
+ac-popfd-clears stop @1046.eflags 40002 2
+ac-movsd-destination stop @1046.eflags 40002 2
+ac-movsd-source stop @1046.eflags 40002 2
+ac-movsd-aligned stop @1046.eflags 40002 2
+ac-delivery-odd-esp0 stop @1046.eflags 40002 2
+ac-delivery-same-privilege stop @1046.eflags 40002 2
+ac-exception-delivery-same-privilege stop @1046.eflags 40002 2
+ac-xadd-m32 stop @1046.eflags 40002 2
+ac-lfs-at-2 stop @1046.eflags 40002 2
+ac-lfs-aligned stop @1046.eflags 40002 2
+ac-bound-aligned stop @1046.eflags 40002 2
+ac-bound-at-2 stop @1046.eflags 40002 2
+ac-sgdt-at-2 stop @1046.eflags 40002 2
+ac-sgdt-aligned stop @1046.eflags 40002 2
+ac-real-int-clears stop @100b.eflags 40002 2
+ac-pm-int-keeps stop @1046.eflags 40002 2
+bswap-r16 stop @1006.unexpected-exception 0 6
+cpuid-2 stop @1006.unexpected-exception 0 6
+dr6-bit12 agree
+xadd-m16-mmio stop @100e.unexpected-exception 0 6
+cmpxchg-m16-mmio-equal stop @1011.unexpected-exception 0 6
+cmpxchg-m16-mmio-unequal stop @1011.unexpected-exception 0 6
+ud-xbts agree
+ud-ibts agree
+ud-xbts-mem agree
+ud-0fff agree
+ud-ud2 agree
+ud-0f05 agree
+ud-rdtsc agree
+ud-0fc7 agree
+ud-fe2 agree
+ud-fe7-mem agree
+ud-ff7 agree
+ud-ff3-reg agree
+ud-ff5-reg agree
+ud-les-reg agree
+ud-lds-reg agree
+ud-lea-reg agree
+ud-bound-reg agree
+ud-lss-reg agree
+ud-lfs-reg agree
+ud-grp7-5 agree
+ud-grp7-7-reg agree
+ud-sgdt-reg agree
+ud-lidt-reg agree
+ud-grp6-6 agree
+ud-bt0 agree
+ud-bt3-mem agree
+ud-mov-cr1 agree
+ud-mov-cr4 agree
+ud-mov-tr0 agree
+ud-pop-8f1 agree
+ud-mov-c6-1 agree
+ud-mov-c7-7-mem agree
+ud-mov-sreg6 agree
+ud-lock-0fff agree
+ud-lock-fe2-mem agree
+ud-prefixed-xbts agree
+ud-rep-0f0b agree
+ud-lock-icebp agree
+ud-lock-umov-mem agree
+ud-lock-tr6 agree

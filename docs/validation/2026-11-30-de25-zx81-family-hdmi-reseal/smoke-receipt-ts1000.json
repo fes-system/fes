@@ -1,0 +1,68 @@
+{
+  "kit_serial": "TRWU8J8G",
+  "kit_id": "de25-j8g",
+  "core_id": "fes.ts1000",
+  "model": "ts1000",
+  "package_id": "507877601e87a654ee15ad4957a524a6e939b9e3f32d48fc31a69897a6b56060",
+  "package_sha256": "93806b63b7f2fb9f8f1ed59f7ebc5ed81633e366df226b2ee4823b4308448ef7",
+  "rbf_sha256": "cdd21687726972b5c3c609913ac49c5c82aa802681f400bb85a769a63627ef80",
+  "build_id": "eedd1a651a880c227f35498a163ac8c9",
+  "classification": "de25-zx81-package-candidate",
+  "package_timing_admission": true,
+  "source_revision": "ca42c48070686b4580ff59ee743b0348b3f2417e",
+  "toolchain": "Quartus Pro 26.3",
+  "verdict": "PASS",
+  "date": "2026-11-30",
+  "hil_revision": "13eff0c06d663342b5fa8bd76583ddf92b746e19",
+  "runner": "scripts/powerboat/hil-de25-core.sh at the exact main head (kit/zx81fam-kit-h3.sh)",
+  "claim": {
+    "evidence": "powerboat:/data/de25-zx81fam/H3",
+    "in_use": "2026-11-30T16:53:42+02:00",
+    "free": "2026-11-30T17:09:38+02:00"
+  },
+  "kit_environment": {
+    "image_sha256": "a1c51ac341ea39a429d97300a71d57a10dfce8e980d221b3c786db583d65467d",
+    "boot_id": "7fe4f294-65e1-48d7-a6a7-f74d70355ed7",
+    "tested_kit_sw_bundle": "93c908b034fe088f5fa54e23b1ed4e88303099ffcccc72500e90d9d07069900c",
+    "mister_runtime_sha256": "ca182e8175f2e881b011ee3775265bf749e9a4da560388211b6ea6e1122348f5",
+    "restored_baseline_kit_sw_bundle": "cbf468031a31e6af75f385ced40b03f7d255bdf580c44353fb5518bf9736a1f6"
+  },
+  "checks": {
+    "basic_saves": "PASS",
+    "boot_screen": "PASS",
+    "conformance": "PASS",
+    "core_install": "PASS",
+    "core_video": "PASS",
+    "home_after_stop": "PASS",
+    "home_renders": "PASS",
+    "host_ready": "PASS",
+    "idle_after_stop": "PASS",
+    "input_attached": "PASS",
+    "keyboard_reaches_core": "PASS",
+    "launch_active": "PASS",
+    "relaunch": "PASS",
+    "save_listed": "PASS",
+    "saved_program_lists": "PASS",
+    "saved_tape_loads": "PASS",
+    "saved_tape_mounts": "PASS",
+    "saves_before": "PASS",
+    "session_core": "PASS",
+    "session_game": "PASS",
+    "stop_keeps_save": "PASS",
+    "tape_loads": "PASS",
+    "tape_mounts": "PASS"
+  },
+  "restore": {
+    "de25_restore": "PASS",
+    "boot_id_unchanged": true,
+    "menu_on_hdmi": "PASS"
+  },
+  "black_frames": {
+    "rule": "peak luma <= 40 (#2453); the capture is limited range, so black reads 16 and every still here reads 235 or 255",
+    "stills": "0 of 31",
+    "boot_frames_peak_luma": [
+      235,
+      235
+    ]
+  }
+}

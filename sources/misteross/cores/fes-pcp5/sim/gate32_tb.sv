@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: MIT
+module gate32_tb;
+    logic clk = 0;
+    always #1 clk = ~clk;
+    logic reset = 1, start = 0, iret = 0, iret_wide = 1, ready, done, fault, unsupported;
+    logic [7:0] vector = 8'h21;
+    logic software = 1, external_event = 0, fault_event = 0, push_error = 0;
+    logic [31:0] error_code = 32'h32408165;
+    logic [1:0] cpl = 0;
+    logic [31:0] eip = 32'h12345678, esp = 32'h8000, eflags = 32'h0001_4347;
+    logic [15:0] cs = 8;
+    logic [31:0] ss_base = 0, ss_limit = '1;
+    logic ss_big = 1, ss_expand_down = 0;
+    logic [31:0] idtr_base = 32'h2000, gdtr_base = 32'h1000, ldtr_base = 0, ldtr_limit = 0;
+    logic [15:0] idtr_limit = 'h7ff, gdtr_limit = 'h17;
+    logic ldtr_valid = 0;
+    logic [31:0] next_eip, next_esp, next_flags, next_cs_base, next_cs_limit;
+    logic [15:0] next_cs, next_cs_ar;
+    logic [4:0] fault_vector;
+    logic [31:0] fault_error;
+    logic mem_valid, mem_write, mem_user, mem_lock;
+    logic [31:0] mem_addr, mem_wdata, mem_rdata = 0;
+    logic [3:0] mem_be;
+    logic mem_ready = 0, mem_fault = 0;
+    logic [31:0] mem_fault_error = 0;
+    logic [15:0] ss=16, tr=24, next_ss, next_ss_ar;
+    logic tr_valid=0, tr_is_32=1, change_stack;
+    logic [31:0] tr_base=0, tr_limit=0, next_ss_base, next_ss_limit;
+    pcp5_gate32 gate(.*);
+
+    byte unsigned ram [0:65535];
+    function automatic logic [31:0] word_at(input logic [31:0] addr);
+        return {ram[addr+3],ram[addr+2],ram[addr+1],ram[addr]};
+    endfunction
+    task automatic put(input logic [31:0] addr, data);
+        for (int i=0;i<4;i++) ram[addr+i]=data[8*i+:8];
+    endtask
+    localparam logic [31:0] GATE = 32'h2108;
+    int writes;
+    logic inject_page_fault=0;
+    logic [31:0] fault_address=0;
+    int upper_ss_reads;
+    task automatic perform();
+        assert (ready);
+        start = 1;
+        writes = 0; upper_ss_reads=0;
+        @(negedge clk);
+        start = 0;
+        for (int cycle=0; cycle<200 && !done; cycle++) begin
+            if (mem_valid) begin
+                logic [31:0] held_address, held_data;
+                logic held_write;
+                assert (!mem_user && mem_addr < 32'hfffc)
+                    else $fatal(1,"bad bus request");
+                held_address = mem_addr;
+                held_data = mem_wdata;
+                held_write = mem_write;
+                @(negedge clk);
+                assert (mem_valid && mem_addr == held_address && mem_write == held_write &&
+                        (!held_write || mem_wdata == held_data))
+                    else $fatal(1,"lost held request");
+                mem_rdata = word_at(mem_addr);
+                if (!mem_write && (mem_addr==32'h7008 || (iret && cpl==0 && esp==32'h5000 && mem_addr==32'h5010))) begin
+                    assert (mem_be==3) else $fatal(1,"TSS or outer SS read beyond selector");
+                    ++upper_ss_reads;
+                end
+                mem_fault=inject_page_fault && mem_addr==fault_address;
+                mem_fault_error=3;
+                if (mem_write && !mem_fault) begin
+                    for (int i=0;i<4;i++) if (mem_be[i]) ram[mem_addr+i]=mem_wdata[8*i+:8];
+                    writes++;
+                end
+                mem_ready = 1;
+                @(negedge clk);
+                mem_ready = 0; mem_fault=0;
+            end else @(negedge clk);
+        end
+        assert (done) else $fatal(1,"gate transaction timed out");
+    endtask
+
+    initial begin
+        repeat (2) @(negedge clk);
+        reset = 0;
+        @(negedge clk);
+        put(32'h1008,32'h0000ffff);
+        put(32'h100c,32'h00cf9a00); // present DPL0 32-bit code, A initially clear
+        put(GATE,32'h00085678);
+        put(GATE+4,32'h12348e00);
+        perform();
+        assert (!fault && !unsupported && next_eip == eip && next_cs == cs &&
+                next_esp == esp-12 && next_flags == (eflags & ~32'h34300) &&
+                writes == 4 && word_at('h7ff4) == eip && word_at('h7ff8) == {16'd0,cs} &&
+                word_at('h7ffc) == eflags && ram['h100d] == 8'h9b)
+            else $fatal(1,"wrong interrupt entry state or frame");
+        esp = next_esp;
+        eflags = next_flags;
+        iret = 1;
+        perform();
+        assert (!fault && !unsupported && writes == 0 && next_esp == 32'h8000 &&
+                next_flags == word_at('h7ffc) && next_eip == 32'h12345678 && next_cs == 8)
+            else $fatal(1,"wrong same-privilege IRETD result");
+        iret = 0;
+        esp = next_esp;
+        eflags = next_flags & ~32'h10000;
+        software = 0;
+        push_error = 1; fault_event = 1;
+        put(GATE+4,32'h12348f00);
+        perform();
+        assert (!fault && !unsupported && writes == 4 && next_esp == esp-16 &&
+                word_at('h7ffc) == (eflags | 32'h10000) && word_at('h7ff0) == error_code && next_flags == (eflags & ~32'h34100))
+            else $fatal(1,"wrong trap gate/error-code frame");
+        external_event = 1;
+        idtr_limit = 'h10f;
+        put(GATE+4,32'h12340e00);
+        perform();
+        assert (fault && fault_vector == 11 && fault_error == 'h10b && writes == 0)
+            else $fatal(1,"missing IDT #NP with EXT");
+        idtr_limit = 'h10e;
+        perform();
+        assert (fault && fault_vector == 13 && fault_error == 'h10b && writes == 0)
+            else $fatal(1,"IDT bounds fault");
+        idtr_limit = 'h7ff;
+        put(GATE+4,32'h12348e00);
+        put(32'h100c,32'h00409a00); // offset exceeds target limit
+        perform();
+        assert (fault && fault_vector == 13 && writes == 0 && ram['h100d] == 8'h9a)
+            else $fatal(1,"target limit fault updated A or made a frame: fault=%d vector=%d writes=%d A=%h",fault,fault_vector,writes,ram['h100d]);
+        software = 1;
+        external_event = 0;
+        push_error = 0; fault_event = 0;
+        eip = 'h5678;
+        esp = 32'habcd8000;
+        eflags = 32'h00240347;
+        ss_limit = 'hffff;
+        ss_big = 0;
+        put(GATE,32'h00081122);
+        put(GATE+4,32'h00008600);
+        put('h8000,32'h5aa5_0110);
+        perform();
+        assert (!fault && !unsupported && next_eip == 'h1122 && next_cs == cs &&
+                next_esp == 32'habcd7ffa && next_flags == (eflags & ~32'h34300) &&
+                writes == 4 && word_at('h7ffa) == 32'h00085678 &&
+                word_at('h7ffe) == 32'h01100347 && word_at('h8000) == 32'h5aa50110)
+            else $fatal(1,"incorrect word interrupt frame or wrapping stack");
+        esp = next_esp;
+        eflags = next_flags;
+        iret = 1;
+        iret_wide = 0;
+        perform();
+        assert (!fault && !unsupported && writes == 0 && next_esp == 32'habcd8000 &&
+                next_flags == 32'h00240347 && next_eip == eip && next_cs == cs)
+            else $fatal(1,"wrong same-privilege IRET result");
+        iret = 0;
+        software = 0;
+        esp = next_esp;
+        eflags = next_flags;
+        push_error = 1;
+        put(GATE+4,32'h00008700);
+        perform();
+        assert (!fault && !unsupported && writes == 4 && next_esp == 32'habcd7ff8 &&
+                word_at('h7ff8) == 32'h56788165 && next_flags == (eflags & ~32'h34100))
+            else $fatal(1,"wrong word trap gate error frame");
+        iret=0; iret_wide=1; cpl=3; cs='h1b; ss='h23; esp='h6200; ss_big=1; eflags='h3202;
+        push_error=0; fault_event=1; gdtr_limit='h27; tr='h28; tr_base='h7000; tr_valid=1;
+        put('h100c,'h00409b00); put('h1010,'h0000ffff); put('h1014,'h00409300);
+        put('h1018,'h0000ffff); put('h101c,'h0040fb00);
+        put('h1020,'h0000ffff); put('h1024,'h0040f300);
+        put(GATE,'h00081234); put(GATE+4,'h0000ee00); put('h7004,'h5014); put('h7008,'h10);
+        tr_limit=10; perform();
+        assert (fault && fault_vector==10 && fault_error=='h28 && writes==0) else $fatal(1,"short TSS");
+        tr_limit='h67;
+        inject_page_fault=1; fault_address='h7008; perform();
+        assert (fault && fault_vector==14 && fault_error==3 && writes==0) else $fatal(1,"SS0 paging");
+        fault_address='h7004; perform();
+        assert (fault && fault_vector==14 && writes==0 && upper_ss_reads==1) else $fatal(1,"ESP0 paging order");
+        inject_page_fault=0;
+        put('h7008,'h13); perform();
+        assert (fault && fault_vector==10 && fault_error=='h10 && writes==0) else $fatal(1,"TSS stack RPL");
+        put('h7008,'h10); put('h1014,'h00401300); perform();
+        assert (fault && fault_vector==12 && fault_error=='h10 && writes==0) else $fatal(1,"absent TSS stack");
+        put('h1014,'h00409300); perform();
+        assert (!fault && !unsupported && change_stack && next_esp=='h5000 && next_ss=='h10 &&
+                next_cs==8 && writes==5 && word_at('h5010)=={16'd0,ss} && word_at('h500c)==esp)
+            else $fatal(1,"inner frame");
+        cpl=0; cs=8; ss='h10; esp='h5000; iret=1;
+        put('h5010,0); perform();
+        assert (fault && fault_vector==13 && fault_error==0 && writes==0) else $fatal(1,"null outer SS");
+        put('h5010,'h23); put('h1024,'h00407300); perform();
+        assert (fault && fault_vector==12 && fault_error=='h20 && writes==0) else $fatal(1,"absent outer SS");
+        put('h1024,'h0040f300); inject_page_fault=1; fault_address='h500c; perform();
+        assert (fault && fault_vector==14 && fault_error==3 && upper_ss_reads==1 && writes==0)
+            else $fatal(1,"outer ESP accessed before SS validation");
+        inject_page_fault=0; perform();
+        assert (!fault && !unsupported && change_stack && next_ss=='h23 && next_esp=='h6200 &&
+                writes==0 && upper_ss_reads==1) else $fatal(1,"outer restore");
+        $display("PASS same-privilege 16-bit and 32-bit protected interrupt/trap gates and returns");
+        $finish;
+    end
+endmodule

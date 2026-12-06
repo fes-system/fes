@@ -1,0 +1,16 @@
+/.worktrees/
+/artifacts/
+/dist/
+/bin/
+/mister-agent
+/build/cache/
+/build/output/
+/.cache/
+/local-games/
+/private-roms/
+*.secret.toml
+*.sqlite3
+*.sqlite3-shm
+*.sqlite3-wal
+/local-fogcast/
+/artifacts/remote-play/

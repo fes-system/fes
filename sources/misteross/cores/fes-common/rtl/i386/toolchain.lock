@@ -1,0 +1,29 @@
+[tool.yosys]
+repo = "https://github.com/DeanoC/yosys.git"
+commit = "d273c1cb774f70d58c890745ac1b7dd106d32a26"
+order = 10
+rationale = "DeanoC/yosys d273c1cb774f70d58c890745ac1b7dd106d32a26, the squash of yosys#81, moves hashlib rehashing to insert and fixes the multithreaded OPT_CLEAN crash (#77). It is shared with cores/fes-pc386/toolchain.lock so the CPU lockstep and pc386 seal use one Yosys. Full old/new CPU lockstep, the i386 frontend suite, OPT_CLEAN multithread regression, and the pc386 Quartus producer were checked; generated names and pass ordering may differ, so functional equivalence is the gate. Previous pin e240a4653bb6578e0b267f730128f8a5dac28483 (#1581 D2/S4). The shared toolchain.lock stays at 3a5accbd. Pair with nextpnr bd7a1c0d and Mistral 8fcc4cb4."
+
+[tool.mistral]
+repo = "https://github.com/DeanoC/mistral.git"
+commit = "8fcc4cb41c51f8918f1d3ad70def2febcbf20d8f"
+order = 20
+rationale = "DeanoC fork master 8fcc4cb4, as cores/fes-spectrum/toolchain.lock pins it; required by nextpnr bd7a1c0d."
+
+[tool.nextpnr]
+repo = "https://github.com/DeanoC/nextpnr.git"
+commit = "bd7a1c0d2e1a36ff64ad303edffac87fdabd66bb"
+order = 30
+rationale = "DeanoC/nextpnr main commit bd7a1c0d (squash merge of #292), the newest authenticated nextpnr, with the corrected LUT-input and M10K timing models. The i386 design takes its timing figures from it (docs/i386-cpu-design.md, the compiler row). Pair with Mistral 8fcc4cb4 (required)."
+
+[tool.verilator]
+repo = "https://github.com/verilator/verilator.git"
+commit = "bbb60a403932a9f695cb6ff001ceb73de6ad9234"
+order = 40
+rationale = "Verilator v5.054 (2026-11-01), the newest tagged release. The i386 simulations (scripts/i386_verilator.py) take Verilator from this lock's slot only. The previous pin, 5e4151e3, was an untagged 5.051 development snapshot that stopped with an internal error at fes_i386_seq.sv:317, so lockstep evidence had used the system 5.020 and 5.032. v5.054 builds the RTL lockstep testbench with no warnings and gives the same report as system 5.032, trace hashes included (#1648). v5.054 checks case assertions by default, which 5.032 did not; the Yosys netlist builds pass --no-assert-case because Yosys marks every $pmux parallel_case."
+
+[tool.openfpgaloader]
+repo = "https://github.com/trabucayre/openFPGALoader.git"
+commit = "0c5ebaab1fa63c9d9c684abc0b8e68546ea8ea86"
+order = 50
+rationale = "Current DE10-Nano programmer baseline sampled 2026-08-26."

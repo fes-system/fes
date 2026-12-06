@@ -1,0 +1,55 @@
+{
+  "classification": "Exact-source focused P5 signed FISTP and frontend IRQ simulation and SAT, not physical timing or hardware acceptance",
+  "source_revision": "63696b54041fe574e2412d70cde533418695b257",
+  "fistp_revision": "3ed2002d2",
+  "sat": [
+    "Same output words, invalid sentinels, exception flags and C1 for both signed store widths",
+    "Identical actual IRQ boundary and frontage block under AT fetch classification"
+  ],
+  "focused": {
+    "profiles": [
+      "target100",
+      "bringup"
+    ],
+    "tests": [
+      "signed FISTP and deferred precision",
+      "AT IRQ and restart",
+      "staged fetch and MMIO priority"
+    ],
+    "result": "pass"
+  },
+  "quake_executable_sha256": "7cdb244122cc607cc6f162524bfcac60f6d11d8ca2ff07473d6cd962311161fb",
+  "quake_rows_exact_match_vs_late_admission": [
+    "matched target100 replay paging=True scalar clocks=995 pairs=0",
+    "matched target100 replay paging=True paired clocks=951 pairs=47",
+    "matched target100 replay paging=False scalar clocks=931 pairs=0",
+    "matched target100 replay paging=False paired clocks=860 pairs=47",
+    "matched target100 no-wait paging=True scalar clocks=953 pairs=0",
+    "matched target100 no-wait paging=True paired clocks=885 pairs=47",
+    "matched target100 no-wait paging=False scalar clocks=881 pairs=0",
+    "matched target100 no-wait paging=False paired clocks=811 pairs=47",
+    "matched bringup replay paging=True scalar clocks=902 pairs=0",
+    "matched bringup replay paging=True paired clocks=866 pairs=47",
+    "matched bringup replay paging=False scalar clocks=817 pairs=0",
+    "matched bringup replay paging=False paired clocks=798 pairs=47",
+    "matched bringup no-wait paging=True scalar clocks=852 pairs=0",
+    "matched bringup no-wait paging=True paired clocks=820 pairs=47",
+    "matched bringup no-wait paging=False scalar clocks=770 pairs=0",
+    "matched bringup no-wait paging=False paired clocks=740 pairs=47"
+  ],
+  "full_boot": false,
+  "logs_sha256": {
+    "/home/deano/fes/out/cache/pcp5-100/fistp-irq-exact.kv01Ym/focused-target100.log": "2f11b022db68983d49db64f0348b9eac916c31358a88199e2017f78bc94c900f",
+    "/home/deano/fes/out/cache/pcp5-100/fistp-irq-exact.kv01Ym/focused-bringup.log": "30a5bf2230d49c770ee00af627ec47ae62dc0e09c6e4ad041394c0a3cfcb9df6",
+    "/data/projects/fes-pcp5-fistp-signed-result-fCxqAJ/target100-exec.log": "ca3b31281b931b22f62ac2f9f872bb6559b26df1b3977448eee1b6fed9682faf",
+    "/data/projects/fes-pcp5-fistp-signed-result-fCxqAJ/bringup-exec.log": "3387757fe9eee58fe9ed5425160c4d04dd2af964e3c4ad857ad572afc71b0790",
+    "/data/projects/fes-pcp5-fistp-signed-result-fCxqAJ/sat.log": "f264972dca8e75a487210b824b1922aae817303cf6e74a7dffb97dd2766fc562",
+    "/home/deano/fes/out/cache/pcp5-100/front-irq-eligibility/exact-sat.log": "54262120cca6c0d2d963e9ee2295b63c9c65afc2304f56e6a21124fcce42eac3",
+    "/data/projects/fes-pcp5-fistp-signed-result-fCxqAJ/signed_fistp_miter.sv": "32d2598a0594a1a2dceb2133a32000f97eaf412d13ed28b89eee53a9f7ce4126",
+    "/home/deano/fes/out/cache/pcp5-100/front-irq-eligibility/front_irq_proof.sv": "b3b9da1057c42140eeb5ab4631d79d0cc685ab4b6864b21101f79fb719cd40a4",
+    "/home/deano/fes/out/cache/pcp5-100/fistp-irq-exact.kv01Ym/target100-replay.log": "59994bf8add9e65199d4cf61b10ffbe677f123106bce6766fe0812cd3831e2af",
+    "/home/deano/fes/out/cache/pcp5-100/fistp-irq-exact.kv01Ym/target100-no-wait.log": "1c2a98774b2461c906afb8039d5ce39d5ae4373a4d748ef8a8a5125ba2c2d2af",
+    "/home/deano/fes/out/cache/pcp5-100/fistp-irq-exact.kv01Ym/bringup-replay.log": "45f1ee1c27479f4103f4b12b010e340818a85dfad36e4f6b4e77cea929f87b8e",
+    "/home/deano/fes/out/cache/pcp5-100/fistp-irq-exact.kv01Ym/bringup-no-wait.log": "5a4055d0213342be976a3aafe0ae9ec3c3a9c11dd7ffee3eac91c1cd85114abb"
+  }
+}

@@ -1,0 +1,282 @@
+[
+  {
+    "name": "ready",
+    "game": {
+      "id": "fixture-game",
+      "title": "Fixture",
+      "system": "snes",
+      "state": "available",
+      "root_online": true,
+      "launchable": true
+    },
+    "block": "",
+    "reason": ""
+  },
+  {
+    "name": "missing-matching-video",
+    "game": {
+      "id": "fixture-game",
+      "title": "Fixture",
+      "system": "coleco",
+      "state": "available",
+      "root_online": true,
+      "launchable": true,
+      "firmware_required": true,
+      "firmware_ready": true,
+      "rom_required": true,
+      "rom_ready": true,
+      "video_required": true
+    },
+    "block": "missing_video",
+    "reason": "Needs a matching video part"
+  },
+  {
+    "name": "missing-core-package",
+    "game": {
+      "id": "fixture-game",
+      "title": "Fixture",
+      "system": "coleco",
+      "state": "available",
+      "root_online": true,
+      "launchable": true,
+      "package_unavailable": true
+    },
+    "block": "missing_package",
+    "reason": "Needs the installed core package"
+  },
+  {
+    "name": "matching-video-ready",
+    "game": {
+      "id": "fixture-game",
+      "title": "Fixture",
+      "system": "coleco",
+      "state": "available",
+      "root_online": true,
+      "launchable": true,
+      "firmware_required": true,
+      "firmware_ready": true,
+      "rom_required": true,
+      "rom_ready": true,
+      "video_required": true,
+      "video_ready": true
+    },
+    "block": "",
+    "reason": ""
+  },
+  {
+    "name": "browse-only",
+    "game": {
+      "id": "fixture-game",
+      "title": "Fixture",
+      "system": "snes",
+      "state": "available",
+      "root_online": true,
+      "launchable": false
+    },
+    "block": "browse_only",
+    "reason": "This platform is browse-only on this host."
+  },
+  {
+    "name": "missing",
+    "game": {
+      "id": "fixture-game",
+      "title": "Fixture",
+      "system": "snes",
+      "state": "missing",
+      "root_online": true,
+      "launchable": true
+    },
+    "block": "source_offline",
+    "reason": "This game’s source is offline."
+  },
+  {
+    "name": "offline",
+    "game": {
+      "id": "fixture-game",
+      "title": "Fixture",
+      "system": "snes",
+      "state": "available",
+      "root_online": false,
+      "launchable": true
+    },
+    "block": "source_offline",
+    "reason": "This game’s source is offline."
+  },
+  {
+    "name": "invalid",
+    "game": {
+      "id": "fixture-game",
+      "title": "Fixture",
+      "system": "snes",
+      "state": "invalid",
+      "root_online": true,
+      "launchable": true
+    },
+    "block": "unreadable",
+    "reason": "This ROM can’t be read."
+  },
+  {
+    "name": "scanning",
+    "game": {
+      "id": "fixture-game",
+      "title": "Fixture",
+      "system": "snes",
+      "state": "scanning",
+      "root_online": true,
+      "launchable": true
+    },
+    "block": "not_ready",
+    "reason": "This game isn’t ready to launch."
+  },
+  {
+    "name": "missing-launchable",
+    "game": {
+      "id": "fixture-game",
+      "title": "Fixture",
+      "system": "snes",
+      "state": "available",
+      "root_online": true
+    },
+    "block": "browse_only",
+    "reason": "This platform is browse-only on this host."
+  },
+  {
+    "name": "missing-root-online",
+    "game": {
+      "id": "fixture-game",
+      "title": "Fixture",
+      "system": "snes",
+      "state": "available",
+      "launchable": true
+    },
+    "block": "source_offline",
+    "reason": "This game’s source is offline."
+  },
+  {
+    "name": "missing-state",
+    "game": {
+      "id": "fixture-game",
+      "title": "Fixture",
+      "system": "snes",
+      "root_online": true,
+      "launchable": true
+    },
+    "block": "not_ready",
+    "reason": "This game isn’t ready to launch."
+  },
+  {
+    "name": "browse-precedence",
+    "game": {
+      "id": "fixture-game",
+      "title": "Fixture",
+      "system": "snes",
+      "state": "missing",
+      "root_online": false,
+      "launchable": false
+    },
+    "block": "browse_only",
+    "reason": "This platform is browse-only on this host."
+  },
+  {
+    "name": "offline-precedence",
+    "game": {
+      "id": "fixture-game",
+      "title": "Fixture",
+      "system": "snes",
+      "state": "invalid",
+      "root_online": false,
+      "launchable": true
+    },
+    "block": "source_offline",
+    "reason": "This game’s source is offline."
+  },
+  {
+    "name": "expansion-unready",
+    "game": {
+      "id": "fixture-game",
+      "title": "Fixture",
+      "system": "zx81",
+      "state": "available",
+      "root_online": true,
+      "launchable": true,
+      "expansion_id": "zx81-16k"
+    },
+    "block": "missing_expansion",
+    "reason": "Needs an expansion"
+  },
+  {
+    "name": "expansion-ready",
+    "game": {
+      "id": "fixture-game",
+      "title": "Fixture",
+      "system": "zx81",
+      "state": "available",
+      "root_online": true,
+      "launchable": true,
+      "expansion_id": "zx81-16k",
+      "expansion_ready": true
+    },
+    "block": "",
+    "reason": ""
+  },
+  {
+    "name": "slot-expansion-unready",
+    "game": {
+      "id": "fixture-game",
+      "title": "Fixture",
+      "system": "zx81",
+      "state": "available",
+      "root_online": true,
+      "launchable": true,
+      "slot_expansions": [
+        {
+          "slot": 1,
+          "expansion_id": "a",
+          "ready": true
+        },
+        {
+          "slot": 2,
+          "expansion_id": "b",
+          "ready": false
+        }
+      ]
+    },
+    "block": "missing_expansion",
+    "reason": "Needs an expansion"
+  },
+  {
+    "name": "slot-expansions-ready",
+    "game": {
+      "id": "fixture-game",
+      "title": "Fixture",
+      "system": "zx81",
+      "state": "available",
+      "root_online": true,
+      "launchable": true,
+      "slot_expansions": [
+        {
+          "slot": 1,
+          "expansion_id": "a",
+          "ready": true
+        }
+      ]
+    },
+    "block": "",
+    "reason": ""
+  },
+  {
+    "name": "expansion-before-firmware",
+    "game": {
+      "id": "fixture-game",
+      "title": "Fixture",
+      "system": "zx81",
+      "state": "available",
+      "root_online": true,
+      "launchable": true,
+      "expansion_id": "zx81-16k",
+      "firmware_required": true
+    },
+    "block": "missing_expansion",
+    "reason": "Needs an expansion"
+  }
+]

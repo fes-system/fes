@@ -1,0 +1,155 @@
+{
+  "raw_log_archive": "ARCHIVE.md",
+  "classification": "Host simulation of the lean P5 AT motherboard, DOS boot and program launch on the original DOSBench image",
+  "dut_revision": "4402e241f91b9ee6648a8bc452131da2e6371a63",
+  "clock_hz": 61437908,
+  "verilator": "5.054",
+  "disk_sha256": "e69a4cb6462a79c47f55adef11d41c652481017dd541ae980cf27beed5e4823c",
+  "disk_sectors": 80640,
+  "chs": "80/16/63",
+  "source_disk_file_writes": false,
+  "guest_files_sha256": {
+    "CWSDPMI.EXE": "0a890815df6cbdc052915a856c16944cedec825267e7b6e453c351a0cdc695f2",
+    "QUAKE.EXE": "7cdb244122cc607cc6f162524bfcac60f6d11d8ca2ff07473d6cd962311161fb",
+    "ID1/PAK0.PAK": "35a9c55e5e5a284a159ad2a62e0e8def23d829561fe2f54eb402dbc0a9a946af"
+  },
+  "observer_patch": "dosbench-paged-instruction-observer.patch",
+  "observer_sha256": "e8b6a2dbc8144c0eb617956b9de57c1d50c122477969ac81d17ffd708c75b783",
+  "scalar_rtl_sha256": "b9663f417d80089127beb01dd95d61fe3b060e71ea79d1bd98d9dfdb381725c1",
+  "diagnostic_executable_sha256": "3d44ba71780bc17587b7bc1a4e681e35718e56e95e2da8afec937ae2e8942761",
+  "environment": {
+    "FES_PCP5_DEFAULT_ENTER": "1",
+    "FES_PCP5_UNMODIFIED_DISK": "1",
+    "FES_PCP5_QUAKE_LAUNCH": "1"
+  },
+  "build": "python3 cores/fes-pcp5/sim/at_system.py --clock bringup --build-only --jobs 5",
+  "run": "build/sim/fes-pcp5/machine/obj/Vpc386_system --disk <original DOSBench> --clock-hz 61437908 --limit-seconds 12 --exercise-input 0",
+  "directory": "sources/misteross",
+  "raw_log": "original-dosbench-user-rep.log",
+  "raw_log_sha256": "47a1b4792556a476a03d66329f22ee38f8030393f9189538461ac4f35cd8f4a2",
+  "observations": [
+    "BOOT-KEY Enter at default CONFIG menu cycles=45613056",
+    "CR0-PE 1 cycles=64818864 retired=9146143 c802:00000464",
+    "CR0-PE 0 cycles=64818944 retired=9146148 c802:0000046f",
+    "PROMPT 93270912",
+    "TYPED 96342816 cd \\marks\\quakes|",
+    "TYPED 104828928 cwsdpmi -p -s-|",
+    "EXTENDER-RETURNED cycles=115126272 prompt=C:\\MARKS\\QUAKES>",
+    "TYPED 115126272 quake -nosound -nocdaudio +vid_mode 0 +timedemo demo1|",
+    "CR0-PE 1 cycles=142921280 retired=20637861 0eba:00002b04",
+    "CR0-PE 0 cycles=142924624 retired=20637952 0eba:00002bd7",
+    "CR0-PE 1 cycles=142926976 retired=20638238 0eba:00002b04",
+    "CR0-PE 0 cycles=142928496 retired=20638325 0eba:00002bd7",
+    "CR0-PE 1 cycles=142930144 retired=20638628 0eba:00002b04",
+    "CR0-PE 0 cycles=142931712 retired=20638718 0eba:00002bd7",
+    "CR0-PE 1 cycles=142935664 retired=20639193 0eba:00002b04",
+    "CR0-PE 0 cycles=142937360 retired=20639286 0eba:00002bd7",
+    "CR0-PE 1 cycles=142939024 retired=20639500 0eba:00002b04",
+    "CR0-PE 0 cycles=142940560 retired=20639590 0eba:00002bd7",
+    "CR0-PE 1 cycles=142942256 retired=20639824 0eba:00002b04",
+    "CR0-PE 0 cycles=142943760 retired=20639912 0eba:00002bd7",
+    "CR0-PE 1 cycles=142945296 retired=20640139 0eba:00002b04",
+    "CR0-PE 0 cycles=142946928 retired=20640227 0eba:00002bd7",
+    "CR0-PE 1 cycles=142948352 retired=20640441 0eba:00002b04",
+    "CR0-PE 0 cycles=142949856 retired=20640528 0eba:00002bd7",
+    "CR0-PE 1 cycles=142951392 retired=20640762 0eba:00002b04",
+    "CR0-PE 0 cycles=142952928 retired=20640850 0eba:00002bd7",
+    "CR0-PE 1 cycles=142954384 retired=20641077 0eba:00002b04",
+    "CR0-PE 0 cycles=142955936 retired=20641162 0eba:00002bd7",
+    "CR0-PE 1 cycles=142965344 retired=20642315 0eba:00002b04",
+    "CR0-PE 0 cycles=142968672 retired=20642460 0eba:00002bd7",
+    "CR0-PE 1 cycles=142977680 retired=20643486 0eba:00002b04",
+    "CR0-PE 0 cycles=142980928 retired=20643639 0eba:00002bd7",
+    "CR0-PE 1 cycles=144213792 retired=20685906 0eba:00002b04"
+  ],
+  "final_status": "STATUS running=1 halted=0 stopped=1 a20m=0 intr=0 governed=0 post=77 cpu_resets=0 retired=20685972 cs=0087 vector=13 eip=000003d8 frames_shown=130 scanout_underflows=0 capture_drops=0 present_underflows=0 plane_underflows=0 samples=104598 dma_cycles=0 opl2_samples=108341",
+  "final_linear": "EXECUTION linear=0001bc98 fetch=0001bc98 CR0=e0000019 CR3=0007e000 CS.base=0001b8c0",
+  "final_ram": "GUEST-RAM 0001bc98 67 f3 66 a5 07 1f 66 03 0e 36 06 75 98 c3 80 f8",
+  "end": "END stopped cycles=144215568 seconds=2.347",
+  "exit_code": 1,
+  "timedemo_fps": null,
+  "observer_base_revision": "ac27c61cee4c6d26257b57c4cc5d9bb61bdf0c9f",
+  "reproduction_observer_input": "Before applying observer_patch, restore only sources/misteross/cores/fes-pc386/sim/system_tb.cpp from observer_base_revision. The synthesizable RTL comes from dut_revision.",
+  "result": "The original DOSBench game passed the previous extender PUSHF, reached the user-mode Quake loader and stopped at address32 REP MOVSD (0087:03D8). Terminal RTL records paging and the original instruction bytes.",
+  "game_executable_offset": "0x5d8",
+  "classification_note": "The independent native stock-extender fixture single-steps this same 0087:03D8 instruction and delivers a user-write demand page fault (#PF error 6). The terminal RTL capture identifies the call site, without sampling CR2 or the gate state.",
+  "reference_disk": "See standard-cwsdpmi-transition-reference.json for the hash of the separate native control image.",
+  "native_reference": [
+    {
+      "stage": "first-copy",
+      "eip": "000003d8",
+      "cs": [
+        "0087",
+        "0001d9c0",
+        "0000ffff",
+        "0000fa00"
+      ],
+      "ss": [
+        "008f",
+        "0001d9c0",
+        "0000ffff",
+        "0040f300"
+      ],
+      "esp": "0000076a",
+      "esi": "00000000",
+      "edi": "00001000",
+      "ecx": "00003c00",
+      "ds": [
+        "00b7",
+        "0007ee30",
+        "0000efff",
+        "0000f300"
+      ],
+      "es": [
+        "00af",
+        "10000000",
+        "000dffff",
+        "004df300"
+      ],
+      "cr0": "e0000019",
+      "cr2": "00000000",
+      "cr3": "0007d000",
+      "idt14": "000170d8: 0x00183ab8 0x0000ee00",
+      "stack": "0001e12a: 0x008f008f 0x1d8c0316 0x3a43078d 0x52414d5c\r\n0001e13a: 0x515c534b 0x454b4155",
+      "bytes": "0001dd98: 0x67 0xf3 0x66 0xa5 0x07 0x1f 0x66 0x03"
+    },
+    {
+      "stage": "first-step",
+      "eip": "00003ab8",
+      "cs": [
+        "0018",
+        "00010ca0",
+        "0000ffff",
+        "00009a00"
+      ],
+      "ss": [
+        "0020",
+        "000168e0",
+        "0000ffff",
+        "00409300"
+      ],
+      "esp": "0000384a",
+      "esi": "00000000",
+      "edi": "00001000",
+      "ecx": "00003c00",
+      "ds": [
+        "00b7",
+        "0007ee30",
+        "0000efff",
+        "0000f300"
+      ],
+      "es": [
+        "00af",
+        "10000000",
+        "000dffff",
+        "004df300"
+      ],
+      "cr0": "e0000019",
+      "cr2": "10001000",
+      "cr3": "0007d000",
+      "idt14": "000170d8: 0x00183ab8 0x0000ee00",
+      "stack": "0001a12a: 0x00000006 0x000003d8 0x00000087 0x00013206\r\n0001a13a: 0x0000076a 0x0000008f",
+      "bytes": "00014758: 0x1e 0xe8 0xc4 0x03 0x1e 0xe8 0xc0 0x03"
+    }
+  ]
+}

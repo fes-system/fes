@@ -1,0 +1,58 @@
+{
+  "classification": "Exact-source focused P5 scalar metadata simulation and SAT, not physical timing or hardware acceptance",
+  "source_revision": "7e0fcbf335ce5c343aeee5805a3ca195de76e774",
+  "changed_files_sha256": {
+    "sources/misteross/cores/fes-pcp5/rtl/pcp5_at_cpu.sv": "d2a34e437ccf8aaca13da01df5fccd626139426ff8f2831917457227b33450ac",
+    "sources/misteross/cores/fes-pcp5/rtl/pcp5_at_memory.sv": "f1811cd68c0d9a133f55afdd415aaa8cc1632b05552512efeec4de4f52c3263e",
+    "sources/misteross/cores/fes-pcp5/rtl/pcp5_cached_exec.sv": "9f1e99f6e6a3253133555237c1019f4416ad76c8a26ed66b7f41ab73ac9b7ab4",
+    "sources/misteross/cores/fes-pcp5/rtl/pcp5_system_exec.sv": "7146446defc37e1ae1c03e69ea3f671544d42013ed9804cf18b5cdae27b54a07",
+    "sources/misteross/cores/fes-pcp5/sim/scalar_fetch_tb.sv": "c32b0f71c313d8acf84ee37ea938240648bd6a031e361c4b734d78f9e2b5e062"
+  },
+  "sat": {
+    "metadata_width": "Nine raw bytes imply the same register selectors and saved address shape as the complete 128-bit input for arbitrary bytes, PE and CS.D. An eight-byte negative control yields a counterexample with four leading and three post-REP prefixes.",
+    "tap_owner": "The private scalar-PC tap matches low 72 bits of the original aligned window whenever scalar can capture. A held packet always uses its saved 72 bits regardless of owner.",
+    "result": "pass"
+  },
+  "focused": {
+    "profiles": [
+      "target100",
+      "bringup"
+    ],
+    "tests": [
+      "at-irq",
+      "scalar-fetch"
+    ],
+    "result": "pass"
+  },
+  "quake_executable_sha256": "7cdb244122cc607cc6f162524bfcac60f6d11d8ca2ff07473d6cd962311161fb",
+  "quake_rows_exact_match_vs_late_admission": [
+    "matched target100 replay paging=True scalar clocks=995 pairs=0",
+    "matched target100 replay paging=True paired clocks=951 pairs=47",
+    "matched target100 replay paging=False scalar clocks=931 pairs=0",
+    "matched target100 replay paging=False paired clocks=860 pairs=47",
+    "matched target100 no-wait paging=True scalar clocks=953 pairs=0",
+    "matched target100 no-wait paging=True paired clocks=885 pairs=47",
+    "matched target100 no-wait paging=False scalar clocks=881 pairs=0",
+    "matched target100 no-wait paging=False paired clocks=811 pairs=47",
+    "matched bringup replay paging=True scalar clocks=902 pairs=0",
+    "matched bringup replay paging=True paired clocks=866 pairs=47",
+    "matched bringup replay paging=False scalar clocks=817 pairs=0",
+    "matched bringup replay paging=False paired clocks=798 pairs=47",
+    "matched bringup no-wait paging=True scalar clocks=852 pairs=0",
+    "matched bringup no-wait paging=True paired clocks=820 pairs=47",
+    "matched bringup no-wait paging=False scalar clocks=770 pairs=0",
+    "matched bringup no-wait paging=False paired clocks=740 pairs=47"
+  ],
+  "full_boot": false,
+  "logs_sha256": {
+    "/home/deano/fes/out/cache/pcp5-100/scalar-metadata-tap.mNvuBN/metadata-sat.log": "899ff3b92019aa5081bb1b23e2e3918ddcafcc980723c19da6c019e9834b9085",
+    "/home/deano/fes/out/cache/pcp5-100/scalar-metadata-tap.mNvuBN/owner-sat.log": "83fde4b958ce830fe6d5a1da66613c80bae9400824893febb5aa1f76d83582cf",
+    "/home/deano/fes/out/cache/pcp5-100/scalar-metadata-tap.mNvuBN/target100.log": "5a03dfca7118b1387d688617832a29607c4adaab7f196339af80f7218305ddd4",
+    "/home/deano/fes/out/cache/pcp5-100/scalar-metadata-tap.mNvuBN/bringup.log": "d5214026a2bf98bad414789b4c202ec4468b23940210691fdf6f8427182f057d",
+    "/home/deano/fes/out/cache/pcp5-100/scalar-meta-exact.J7dDZW/matches.log": "43809ef9d05b23a11c3a3da8637223da00d8e95b8324b5fef0d7028e89192596",
+    "/home/deano/fes/out/cache/pcp5-100/scalar-meta-exact.J7dDZW/target100-replay.log": "30d43d5e7659ef3acc8f453a180d3fa859acea71d6ef93fef09ff25f334fd92b",
+    "/home/deano/fes/out/cache/pcp5-100/scalar-meta-exact.J7dDZW/bringup-replay.log": "71a614b7a2f352af96be686c78115659d5935891573c0814c2f42da419f7e4b9",
+    "/home/deano/fes/out/cache/pcp5-100/scalar-meta-exact.J7dDZW/target100-no-wait.log": "945bf76fb85e7d6f48ffff2bb6bc7882aa1810f206b0b00d7ef20a54397e0e0a",
+    "/home/deano/fes/out/cache/pcp5-100/scalar-meta-exact.J7dDZW/bringup-no-wait.log": "e0a059204b6a793e865ab4ffa662a20a7bd06b4ece90c3ba005f84d2fafbf0bc"
+  }
+}

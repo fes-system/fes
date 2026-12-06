@@ -1,0 +1,159 @@
+{
+  "base": "729f95da99268808d0f9d29d8bf2b49e647acd34",
+  "c64nativepal": {
+    "audio_reference_in_closure": true,
+    "build_id": "b42cf079950656378f91d4b18d05d758",
+    "closure_files": 132,
+    "closure_files_changed_since_base": [
+      "boards/de25nano/scanout/audio_reference.py"
+    ],
+    "closure_sha256": "6cec16d5952892bdcfc0b691f8219ac2395d7330964e56083c7c73f00f62df03",
+    "model": "nativepal",
+    "producer": "build_c64_package"
+  },
+  "c64pal": {
+    "audio_reference_in_closure": true,
+    "build_id": "c09107ccdff7658f7c69fec0b87aacad",
+    "closure_files": 128,
+    "closure_files_changed_since_base": [
+      "boards/de25nano/scanout/audio_reference.py"
+    ],
+    "closure_sha256": "09f287eae5e950c1b85373979c48329bb29be2fef52432baf864c2538b10377e",
+    "model": "pal",
+    "producer": "build_c64_package"
+  },
+  "menu": {
+    "audio_reference_in_closure": false,
+    "build_id": "dfb8dfb18757a349f8ca5f9a5bd7fc7c",
+    "closure_files": 66,
+    "closure_files_changed_since_base": [],
+    "closure_sha256": "5ebaff9a4c97075a0493b2f09bea5c8537787832ec2baed456a93509cbf5f0f2",
+    "model": null,
+    "producer": "build_menu_package"
+  },
+  "pc386486dx": {
+    "audio_reference_in_closure": true,
+    "build_id": "61b2354537df188249a55df77af360d5",
+    "closure_files": 223,
+    "closure_files_changed_since_base": [
+      "boards/de25nano/scanout/audio_reference.py"
+    ],
+    "closure_sha256": "e0f3863594ba62aa0c271c2b4c1449178254969ee4331442812e58b255218957",
+    "model": "486dx",
+    "producer": "build_pc386_package"
+  },
+  "pc386486sx": {
+    "audio_reference_in_closure": true,
+    "build_id": "432af748ebd87955b0cefbd8a8a03acb",
+    "closure_files": 223,
+    "closure_files_changed_since_base": [
+      "boards/de25nano/scanout/audio_reference.py"
+    ],
+    "closure_sha256": "81aaa847f85c375f499148c36d4da20507ef66452a2ae32ce2c499f5ed8c9c54",
+    "model": "486sx",
+    "producer": "build_pc386_package"
+  },
+  "pcxt": {
+    "audio_reference_in_closure": true,
+    "build_id": "549b77ec143a063e7ca34727e892fe6a",
+    "closure_files": 162,
+    "closure_files_changed_since_base": [
+      "boards/de25nano/scanout/audio_reference.py"
+    ],
+    "closure_sha256": "f0b873eb118c62be2b862b7733df64b9ff1168e0f1dffc50887fba138c22fc8c",
+    "model": "xt",
+    "producer": "build_pcxt_package"
+  },
+  "ramtest": {
+    "audio_reference_in_closure": true,
+    "build_id": "aac3ea3aad940ac744b696dce7f3584e",
+    "closure_files": 104,
+    "closure_files_changed_since_base": [
+      "boards/de25nano/ramtest_managed/build.py",
+      "boards/de25nano/ramtest_managed/machine_pll_sdram.ip",
+      "boards/de25nano/ramtest_managed/model_clocks.py",
+      "boards/de25nano/scanout/audio_reference.py"
+    ],
+    "closure_sha256": "cec1d595c3c0343e5f15c802055ce70f5de9556dfad368d46300b2d51441cdfc",
+    "model": "sdram",
+    "producer": "build_ramtest_package"
+  },
+  "revision": "f045bbdc19d80dfe276e752369a9d7f9e011bf4c",
+  "spectrum128": {
+    "audio_reference_in_closure": true,
+    "build_id": "f937b982147bce12890e59e61c2c64c5",
+    "closure_files": 120,
+    "closure_files_changed_since_base": [
+      "boards/de25nano/scanout/audio_reference.py"
+    ],
+    "closure_sha256": "8277fbad24837394f7431f878d973ac3cd1d054f04e223e3deb2913c3792c2bf",
+    "model": "128",
+    "producer": "build_spectrum_package"
+  },
+  "spectrum48": {
+    "audio_reference_in_closure": true,
+    "build_id": "6cfb06f797ccba744d27baa6e8359188",
+    "closure_files": 120,
+    "closure_files_changed_since_base": [
+      "boards/de25nano/scanout/audio_reference.py"
+    ],
+    "closure_sha256": "8277fbad24837394f7431f878d973ac3cd1d054f04e223e3deb2913c3792c2bf",
+    "model": "48",
+    "producer": "build_spectrum_package"
+  },
+  "spectrumnative48": {
+    "audio_reference_in_closure": true,
+    "build_id": "4b8b45248fb1790798c48f57b4229f53",
+    "closure_files": 121,
+    "closure_files_changed_since_base": [
+      "boards/de25nano/scanout/audio_reference.py"
+    ],
+    "closure_sha256": "696613c464ff7556d8201c29ab15948d6443895dfb864e80d7e017831b10a5ec",
+    "model": "native48",
+    "producer": "build_spectrum_package"
+  },
+  "spectrumpentagon": {
+    "audio_reference_in_closure": true,
+    "build_id": "89d2fc3151a0b6d9c8f5b19a24e3670d",
+    "closure_files": 120,
+    "closure_files_changed_since_base": [
+      "boards/de25nano/scanout/audio_reference.py"
+    ],
+    "closure_sha256": "8277fbad24837394f7431f878d973ac3cd1d054f04e223e3deb2913c3792c2bf",
+    "model": "pentagon",
+    "producer": "build_spectrum_package"
+  },
+  "spectrumplus3": {
+    "audio_reference_in_closure": true,
+    "build_id": "2ba89bedca3de4088e81996232b235d1",
+    "closure_files": 120,
+    "closure_files_changed_since_base": [
+      "boards/de25nano/scanout/audio_reference.py"
+    ],
+    "closure_sha256": "8277fbad24837394f7431f878d973ac3cd1d054f04e223e3deb2913c3792c2bf",
+    "model": "plus3",
+    "producer": "build_spectrum_package"
+  },
+  "st": {
+    "audio_reference_in_closure": true,
+    "build_id": "85ad7e25df82bab508a52f1ebc04de20",
+    "closure_files": 127,
+    "closure_files_changed_since_base": [
+      "boards/de25nano/scanout/audio_reference.py"
+    ],
+    "closure_sha256": "00f39cb6c5833c3064758d01d46ca12dee0b505f6d334e1312d600723bfe25fd",
+    "model": "520st",
+    "producer": "build_atari_st_package"
+  },
+  "zx81": {
+    "audio_reference_in_closure": true,
+    "build_id": "2372899e3af1a1cd9fc956ea1c613c36",
+    "closure_files": 136,
+    "closure_files_changed_since_base": [
+      "boards/de25nano/scanout/audio_reference.py"
+    ],
+    "closure_sha256": "33462b7726b399d7aea5cb3f81f6107da9a00e15070925f971e0159e0a5b7181",
+    "model": null,
+    "producer": "build_zx81_package"
+  }
+}

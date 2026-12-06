@@ -1,0 +1,85 @@
+{
+  "classification": "Source-bound DE25 P5 100 MHz timing candidate, focused simulation and prepared netlist only",
+  "rtl_revision": "e09d5b0a0bcd3bd5c7b507b486eb6f7b7505c2ea",
+  "profiles": {
+    "bringup": {
+      "clock_hz": 61437908,
+      "clocks": {
+        "paged_periodic": {
+          "scalar": 902,
+          "paired": 866
+        },
+        "flat_periodic": {
+          "scalar": 817,
+          "paired": 798
+        },
+        "paged_no_backpressure": {
+          "scalar": 852,
+          "paired": 820
+        },
+        "flat_no_backpressure": {
+          "scalar": 770,
+          "paired": 740
+        }
+      },
+      "log_sha256": {
+        "frozen-bringup-focused.log": "f1e4b782adfa8e59f3622946c6c6716322de69a7a488f432708be3ae9635581f",
+        "frozen-bringup-replay.log": "31abe2ad57d25263ccd9b1cab1fb4e6fd52b7039f7a8f2e08479710879d2d8bf",
+        "frozen-bringup-no-wait.log": "7faaadb6ce9288f73f912caa6d82a9262d518a5ee211bcc37c57009fc4d2b7d0"
+      }
+    },
+    "target100": {
+      "clock_hz": 101075269,
+      "clocks": {
+        "paged_periodic": {
+          "scalar": 995,
+          "paired": 951
+        },
+        "flat_periodic": {
+          "scalar": 931,
+          "paired": 860
+        },
+        "paged_no_backpressure": {
+          "scalar": 953,
+          "paired": 885
+        },
+        "flat_no_backpressure": {
+          "scalar": 881,
+          "paired": 811
+        }
+      },
+      "log_sha256": {
+        "frozen-target100-focused.log": "1b67fd5b975416177db0986bad4b5a9f55158964b6643bc9d4e62be82a8277a4",
+        "frozen-target100-replay.log": "7dc09a41d52e9593c358c967b30a0fdb30c1515a284b793951aa90b6260c419c",
+        "frozen-target100-no-wait.log": "e5cdb0b600386c4f28e9ae09591e3135b50a3af07f785108863f4f64d5b22095"
+      }
+    }
+  },
+  "replay_checks": {
+    "retired_instructions": 173,
+    "uv_pairs": 47,
+    "operand_reads": 67,
+    "operand_writes": 30
+  },
+  "evidence_directory": "/home/deano/fes/out/cache/pcp5-100",
+  "prepared_clock": {
+    "record": "/home/deano/fes/out/cache/pcp5-100/staged/e09d5b0a0bcd/shell-fit.json",
+    "sha256": "5a26d278c035da7f0e37fa4c8ca8a7e25b58574f93832ce15fc0f477e7a6a281",
+    "clock_hz": 101075269,
+    "seed": 2,
+    "c0_divider": 31,
+    "pll_ip_sha256": "341f552fd30551d11a20c8efaaae98e7685b958f51fcfd4dadaa21bb5ac5a5cc",
+    "macro": "PCP5_HIGH_CLOCK",
+    "reviewed_reset_parent_sha256": null,
+    "netlist_sha256": "3ce42ae8076d41ed079cc8c5972869ad5320815dc5a9d6480e53e41072b2a2f5"
+  },
+  "parent_preflight": {
+    "transport_commit": "9269b25cc6016ff33d4239c304b338240ad68a61",
+    "source_commit": "cb77a1dadfd201070a1f970c52bfdbc42f157886",
+    "ref": "refs/heads/codex/pcp5-fit-100",
+    "dispatch_log": "/home/deano/fes/out/cache/pcp5-100/parent-dispatch.log"
+  },
+  "timequest_closed": false,
+  "full_guest_boot_run": false,
+  "hardware_acceptance": false
+}

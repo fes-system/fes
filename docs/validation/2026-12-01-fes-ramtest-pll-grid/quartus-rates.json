@@ -1,0 +1,146 @@
+{
+ "50": {
+  "capture_phase_line": "capture phase 9167 ps (requested 9167 ps)",
+  "capture_clock_row": {
+   "period_ns": "20.000",
+   "rise_ns": "9.167",
+   "phase_deg": "165.0"
+  },
+  "memory_slack_lines": [
+   "memory setup slack 3.568 ns",
+   "memory setup slack 13.014 ns",
+   "memory hold slack 0.245 ns",
+   "memory hold slack 2.072 ns",
+   "memory setup slack 3.930 ns",
+   "memory setup slack 13.052 ns",
+   "memory hold slack 0.236 ns",
+   "memory hold slack 2.092 ns",
+   "memory setup slack 5.946 ns",
+   "memory setup slack 15.971 ns",
+   "memory hold slack 0.134 ns",
+   "memory hold slack 0.990 ns",
+   "memory setup slack 6.890 ns",
+   "memory setup slack 16.563 ns",
+   "memory hold slack 0.115 ns",
+   "memory hold slack 0.938 ns"
+  ],
+  "build_error": null,
+  "slow_100c_fmax": {},
+  "rbf_written": true
+ },
+ "100": {
+  "capture_phase_line": "capture phase 9167 ps (requested 9167 ps)",
+  "capture_clock_row": {
+   "period_ns": "10.000",
+   "rise_ns": "9.167",
+   "phase_deg": "330.0"
+  },
+  "memory_slack_lines": [
+   "memory setup slack 0.814 ns",
+   "memory setup slack 2.689 ns",
+   "memory hold slack 0.252 ns",
+   "memory hold slack 2.239 ns",
+   "memory setup slack 0.806 ns",
+   "memory setup slack 2.811 ns",
+   "memory hold slack 0.244 ns",
+   "memory hold slack 2.228 ns",
+   "memory setup slack 3.176 ns",
+   "memory setup slack 5.512 ns",
+   "memory hold slack 0.135 ns",
+   "memory hold slack 1.086 ns",
+   "memory setup slack 3.500 ns",
+   "memory setup slack 6.200 ns",
+   "memory hold slack 0.118 ns",
+   "memory hold slack 1.029 ns"
+  ],
+  "build_error": null,
+  "slow_100c_fmax": {},
+  "rbf_written": true
+ },
+ "120": {
+  "capture_phase_line": "capture phase 694 ps (requested 694 ps)",
+  "capture_clock_row": {
+   "period_ns": "8.333",
+   "rise_ns": "0.694",
+   "phase_deg": "30.0"
+  },
+  "memory_slack_lines": [
+   "memory setup slack 0.606 ns",
+   "memory setup slack 0.961 ns",
+   "memory hold slack 0.344 ns",
+   "memory hold slack 2.185 ns",
+   "memory setup slack 0.686 ns",
+   "memory setup slack 0.976 ns",
+   "memory hold slack 0.265 ns",
+   "memory hold slack 2.194 ns",
+   "memory setup slack 4.083 ns",
+   "memory setup slack 4.637 ns",
+   "memory hold slack 0.159 ns",
+   "memory hold slack 1.048 ns",
+   "memory setup slack 4.759 ns",
+   "memory setup slack 4.886 ns",
+   "memory hold slack 0.123 ns",
+   "memory hold slack 0.989 ns"
+  ],
+  "build_error": null,
+  "slow_100c_fmax": {},
+  "rbf_written": true
+ },
+ "133": {
+  "capture_phase_line": "capture phase 1562 ps (requested 1562 ps)",
+  "capture_clock_row": {
+   "period_ns": "7.500",
+   "rise_ns": "1.562",
+   "phase_deg": "75.0"
+  },
+  "memory_slack_lines": [
+   "memory setup slack 0.164 ns",
+   "memory setup slack 1.344 ns",
+   "memory hold slack 0.245 ns",
+   "memory hold slack 2.144 ns",
+   "memory setup slack 0.328 ns",
+   "memory setup slack 1.386 ns",
+   "memory hold slack 0.239 ns",
+   "memory hold slack 2.134 ns",
+   "memory setup slack 3.333 ns",
+   "memory setup slack 4.391 ns",
+   "memory hold slack 0.134 ns",
+   "memory hold slack 1.044 ns",
+   "memory setup slack 3.719 ns",
+   "memory setup slack 4.613 ns",
+   "memory hold slack 0.117 ns",
+   "memory hold slack 0.981 ns"
+  ],
+  "build_error": null,
+  "slow_100c_fmax": {},
+  "rbf_written": true
+ },
+ "143": {
+  "capture_phase_line": "capture phase 2042 ps (requested 2042 ps)",
+  "capture_clock_row": {
+   "period_ns": "7.000",
+   "rise_ns": "2.042",
+   "phase_deg": "105.0"
+  },
+  "memory_slack_lines": [
+   "memory setup slack -0.613 ns"
+  ],
+  "build_error": "BuildError: memory setup slack is -0.613 ns: ; ram_clock|pll|general[0].gpll~PLL_OUTPUT_COUNTER|divclk   ; -0.613 ; -7.585        ;",
+  "slow_100c_fmax": {},
+  "rbf_written": false
+ },
+ "167": {
+  "capture_phase_line": "capture phase 3000 ps (requested 3000 ps)",
+  "capture_clock_row": {
+   "period_ns": "6.000",
+   "rise_ns": "3.000",
+   "phase_deg": "180.0"
+  },
+  "memory_slack_lines": [
+   "memory setup slack -1.589 ns"
+  ],
+  "build_error": "BuildError: memory setup slack is -1.589 ns: ; ram_clock|pll|general[0].gpll~PLL_OUTPUT_COUNTER|divclk   ; -1.589 ; -154.742      ;",
+  "slow_100c_fmax": {},
+  "rbf_written": false
+ }
+}

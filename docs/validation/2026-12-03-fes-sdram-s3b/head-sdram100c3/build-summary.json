@@ -1,0 +1,10 @@
+{
+  "build_id": "35714bd2fac500445a2d79f562613974",
+  "classification": "de25-ramtest_managed-package-candidate",
+  "hardware_acceptance": false,
+  "model": "sdram100c3",
+  "normal_kit_acceptance": false,
+  "package_timing_admission": true,
+  "rbf_sha256": "203db8c7212ff30d5c1442e262865a1ae8734c43970eefe3d467c37bca37503c",
+  "revision": "a1c0547d457709dadc513415a28d8d8afcf3773b"
+}

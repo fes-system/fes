@@ -1,0 +1,64 @@
+{
+  "source": "466db6a63a7635c5c4d519205002136677b7f13a",
+  "bundle": "bc4f04d39d06651ceea12b11dc5ef4af69f492266bf7e4294f5d5339e1a0dba5",
+  "image": "179affbbd949d38652742a35735acf5cc9754043ab70157aa51b6cc6a1eed018",
+  "kit": "A",
+  "discs": {
+    "Bin/Cue": {
+      "trial": "lunar-cue-final",
+      "game": "segacd-lunar-the-silver-star-sega-cd-u-3851bd540f0c",
+      "menu": "idle",
+      "data_track_starts": 20,
+      "cd_audio": [
+        {
+          "track": 3,
+          "windows": 17,
+          "mean_correlation": 0.9713772941176471
+        }
+      ]
+    },
+    "CHD": {
+      "trial": "lunar-chd-save",
+      "game": "segacd-lunar-593fad5167c1",
+      "menu": "idle",
+      "data_track_starts": 20,
+      "cd_audio": [
+        {
+          "track": 3,
+          "windows": 17,
+          "mean_correlation": 0.9733781764705883
+        }
+      ]
+    },
+    "CHD relaunch": {
+      "trial": "lunar-chd-save-relaunch",
+      "game": "segacd-lunar-593fad5167c1",
+      "menu": "idle"
+    }
+  },
+  "pong": {
+    "Bin/Cue": {
+      "trial": "lunar-cue-final-pong",
+      "cycles": 2
+    },
+    "CHD": {
+      "trial": "lunar-chd-save-pong",
+      "cycles": 2
+    }
+  },
+  "package": "1ba9e252d0a9dfbd77dbfb4fa1a1fda75fd17df4e2fca8df5bf44444486e06fd",
+  "stock_rbf_sha256": "520967fd70297bc05a440e82ef2fbe5e079ba4be7a69aae109e9e72e0029d15c",
+  "backup_ram": {
+    "bytes": 8192,
+    "record_sha256": "1e8d2011498dbecbb5090675aa94b0483d0278f94f2661113ce240c7779e0ab5",
+    "disc_stream_sha256": "a5536f840ceaf2e86ada652edd98ec49019f89ea909db8e733d23797b1b9a486",
+    "saved": "lunar-chd-save/action-12.jpg",
+    "continue": "lunar-chd-save-relaunch/action-08.jpg",
+    "loaded": "lunar-chd-save-relaunch/action-11.jpg",
+    "retained_exactly": true
+  },
+  "baseline_restore": [
+    "sw gen 1213 selected 7121d09df76d215fa31dfc4a9cbf34976ecdfb951adcc2b2027fc7a43fdaa956 active 7121d09df76d215fa31dfc4a9cbf34976ecdfb951adcc2b2027fc7a43fdaa956 no-pending",
+    "idle"
+  ]
+}

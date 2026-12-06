@@ -1,0 +1,739 @@
+# Divergence list for the i386 lockstep oracle (Bochs at CPU level 3, see
+# scripts/fes_i386_oracle.py). Every case where the oracle disagrees with a
+# corpus, or the two corpora disagree with each other, has an entry here naming
+# the case that decides it. The FES CPU follows the side named by `follow`;
+# results the 386 manual leaves undefined follow the corpora. The runners fail
+# on a failure no entry covers and on an entry that no longer matches.
+#
+# [[vectors]]  SingleStepTests/80386 (scripts/test_fes_i386_vectors.py).
+#   opcodes  MOO stems without 66/67 prefixes ("*" for any), with optional
+#   when     predicates on the instruction (see PREDICATES in the runner);
+#   files    exact MOO stems; or
+#   cases    named tests, as [<file>#<index>, <hash>] pairs.
+#   fields   the failing keys the entry accounts for ("*" for any). A failure is
+#            covered when the applicable entries together account for every key.
+#   deciding_case / deciding_hash  the test that decides the entry.
+#   oracle / corpus  what each side does.
+#
+# [[test386]]  test386.asm (scripts/test_fes_i386_test386.py). A "branch" or
+#   "fault" entry names a failed check by the linear address and listing text of
+#   its instruction; the runner steps over exactly that check. An "ee" entry
+#   names a POST EEh line of test386-EE-reference.txt.
+#
+# [[corpora]]  test386 TEST_UNDEF cases that SingleStepTests states with the same
+#   inputs contradict.
+#
+# [[lockstep]]  The whole-CPU lockstep's rules (lockstep_tb.cpp) where the FES
+#   CPU follows the 386 and the oracle does not: the rule that adopts or checks
+#   the difference, the directed cases that show it, and the 386 source.
+#   The x87-* entries are the transcendental rule's (trans_compare, the
+#   x87trans suite, #1958), where the unit follows the 387 ("387"): each is
+#   accepted as exactly the difference stated, the RTL's side is asserted,
+#   and the oracle then takes it.
+#
+# [[x87]]  Where the oracle's 387, fitted as on an AT board by its adapter
+#   (Oracle::set_at_coprocessor in bochs_oracle.cpp), follows the 386, 387 and
+#   AT and Bochs does not: the adapter rule, the cases in x87_tb.cpp that show
+#   it, and the sources. "open" leaves Bochs's behaviour until a later slice
+#   or a real 386 and 387 decide.
+
+[[vectors]]
+id = "bit-test-of"
+title = "BT, BTS, BTR and BTC write OF"
+opcodes = [
+    "0FA3", "0FAB", "0FB3", "0FBB", "0FBA.4", "0FBA.5", "0FBA.6", "0FBA.7",
+]
+fields = ["eflags.OF", "stack.flags.OF"]
+deciding_case = "0FA3#0"
+deciding_hash = "bd8740ce8a64fa6f38aaf6e12cae59a245097f2c"
+oracle = "Bochs leaves OF unchanged."
+corpus = "The 386EX changes OF (test386 documents it as the RCR result with CF=0). Undefined in the 386 manual; the 386EX result decides."
+follow = "corpus"
+# 35960 failures; deciding case 'bt [ss:bp+di],dx'
+
+[[vectors]]
+id = "mul-flags"
+title = "MUL's undefined SF, ZF, AF and PF"
+opcodes = ["F6.4", "F7.4"]
+fields = [
+    "eflags.SF", "eflags.ZF", "eflags.AF", "eflags.PF", "stack.flags.SF", "stack.flags.ZF",
+    "stack.flags.AF", "stack.flags.PF",
+]
+deciding_case = "66F7.4#0"
+deciding_hash = "04b53e743435f93006e57e05393eca4c68a6836c"
+oracle = "Bochs sets SF, ZF and PF from the low half of the product and clears AF."
+corpus = "The 386EX produces other values, including on a faulting memory operand, where they reach the pushed FLAGS. Undefined in the 386 manual; the 386EX result decides."
+follow = "corpus"
+# 11375 failures; deciding case 'mul dword [ss:bp+di+24h]'
+
+[[vectors]]
+id = "imul-flags"
+title = "IMUL's undefined SF, ZF, AF and PF"
+opcodes = ["0FAF", "69", "6B", "F6.5", "F7.5"]
+fields = [
+    "eflags.SF", "eflags.ZF", "eflags.AF", "eflags.PF", "stack.flags.SF", "stack.flags.ZF",
+    "stack.flags.AF", "stack.flags.PF",
+]
+deciding_case = "0FAF#0"
+deciding_hash = "f1fcfd3b77802ef13a83b9c6d6bb31f5ee547010"
+oracle = "Bochs sets SF, ZF and PF from the low half of the product and clears AF."
+corpus = "The 386EX produces other values, including on a faulting memory operand. Undefined in the 386 manual; the 386EX result decides."
+follow = "corpus"
+# 33722 failures; deciding case 'imul si,[ds:bx+di+127Ah]'
+
+[[vectors]]
+id = "div-flags"
+title = "DIV and IDIV change all six arithmetic flags"
+opcodes = ["F6.6", "F6.7", "F7.6", "F7.7"]
+fields = [
+    "eflags.CF", "eflags.PF", "eflags.AF", "eflags.ZF", "eflags.SF", "eflags.OF",
+    "stack.flags.CF", "stack.flags.PF", "stack.flags.AF", "stack.flags.ZF", "stack.flags.SF", "stack.flags.OF",
+]
+deciding_case = "66F7.6#0"
+deciding_hash = "80aa01b69b161fad5eabba1db056b657384846a8"
+oracle = "Bochs leaves the flags unchanged, so a divide error pushes the original FLAGS."
+corpus = "The 386EX changes them, and a divide error pushes the changed FLAGS. Undefined in the 386 manual; the 386EX result decides."
+follow = "corpus"
+# 27997 failures; deciding case 'div esp'
+
+[[vectors]]
+id = "bsf-bsr-flags"
+title = "BSF and BSR flags other than ZF"
+opcodes = ["0FBC", "0FBD"]
+fields = [
+    "eflags.CF", "eflags.PF", "eflags.AF", "eflags.SF", "eflags.OF", "stack.flags.CF",
+    "stack.flags.PF", "stack.flags.AF", "stack.flags.SF", "stack.flags.OF",
+]
+deciding_case = "0FBC#0"
+deciding_hash = "0d4b254243091943ebb5b5792fb76951865c72b2"
+oracle = "Bochs sets CF, OF and AF to 0 and SF and PF as for a logical result."
+corpus = "The 386EX produces other values. Undefined in the 386 manual; the 386EX result decides."
+follow = "corpus"
+# 13734 failures; deciding case 'bsf ax,[ss:bp-3D51h]'
+
+[[vectors]]
+id = "aaa-aas-flags"
+title = "AAA and AAS SF, ZF, PF and OF"
+opcodes = ["37", "3F"]
+fields = [
+    "eflags.SF", "eflags.ZF", "eflags.PF", "eflags.OF", "stack.flags.SF", "stack.flags.ZF",
+    "stack.flags.PF", "stack.flags.OF",
+]
+deciding_case = "37#2"
+deciding_hash = "a8d535df04481c786619947e24e9f677c40c5428"
+oracle = "Bochs computes them from the adjusted AL."
+corpus = "The 386EX follows the i386 formulas test386 documents (SF and OF from the unadjusted AL). Undefined in the 386 manual; the 386EX result decides."
+follow = "corpus"
+# 3362 failures; deciding case 'aaa'
+
+[[vectors]]
+id = "daa-das-of"
+title = "DAA and DAS OF"
+opcodes = ["27", "2F"]
+fields = ["eflags.OF", "stack.flags.OF"]
+deciding_case = "27#2"
+deciding_hash = "5372de9ec0f21f7ac2b535e97e3cdcfbe8d326b2"
+oracle = "Bochs clears OF."
+corpus = "The 386EX sets OF from the result, as test386 documents. Undefined in the 386 manual; the 386EX result decides."
+follow = "corpus"
+# 1086 failures; deciding case 'daa'
+
+[[vectors]]
+id = "aad-flags"
+title = "AAD CF, OF and AF"
+opcodes = ["D5"]
+fields = [
+    "eflags.CF", "eflags.OF", "eflags.AF", "stack.flags.CF", "stack.flags.OF", "stack.flags.AF",
+]
+deciding_case = "D5#0"
+deciding_hash = "9c52a2e0e9e838d55f08f56ba0141af5b9e07806"
+oracle = "Bochs clears CF, OF and AF."
+corpus = "The 386EX sets them as for the 8-bit ADD that forms AL, as test386 documents. Undefined in the 386 manual; the 386EX result decides."
+follow = "corpus"
+# 1711 failures; deciding case 'aad 32h'
+
+[[vectors]]
+id = "aam-zero-flags"
+title = "AAM 0 changes the flags before its divide error"
+opcodes = ["D4"]
+when = ["imm8=0"]
+fields = [
+    "eflags.CF", "eflags.PF", "eflags.AF", "eflags.ZF", "eflags.SF", "eflags.OF",
+    "stack.flags.CF", "stack.flags.PF", "stack.flags.AF", "stack.flags.ZF", "stack.flags.SF", "stack.flags.OF",
+]
+deciding_case = "D4#56"
+deciding_hash = "6b00e0df24d4e7b0ce6ed4f679ff281d79a956f9"
+oracle = "Bochs raises the divide error with the flags unchanged."
+corpus = "The 386EX changes SF, ZF, PF (and others) first, and the divide error pushes the changed FLAGS. Undefined in the 386 manual; the 386EX result decides."
+follow = "corpus"
+# 12 failures; deciding case 'aam 0'
+
+[[vectors]]
+id = "shift-af"
+title = "Shifts with a nonzero count write AF"
+opcodes = [
+    "C0.4", "C0.5", "C0.6", "C0.7", "C1.4", "C1.5", "C1.6", "C1.7",
+    "D0.4", "D0.5", "D0.6", "D0.7", "D1.4", "D1.5", "D1.6", "D1.7",
+    "D2.4", "D2.5", "D2.6", "D2.7", "D3.4", "D3.5", "D3.6", "D3.7",
+    "0FA4", "0FA5", "0FAC", "0FAD",
+]
+when = ["count>0"]
+fields = ["eflags.AF", "stack.flags.AF"]
+deciding_case = "0FA4#0"
+deciding_hash = "93383b21bd45da0ab6d7446656b8c8a1c3c79257"
+oracle = "Bochs clears AF."
+corpus = "The 386EX sets AF to 1 (test386 documents this for SHL and SHR), including on a faulting memory operand. Undefined in the 386 manual; the 386EX result decides."
+follow = "corpus"
+# 187784 failures; deciding case 'shld [ss:bp+si+1Bh],ax,A4h'
+
+[[vectors]]
+id = "shift-rotate-of"
+title = "Shifts and rotates by more than one write OF"
+opcodes = [
+    "C0.4", "C0.5", "C0.6", "C0.7", "C1.4", "C1.5", "C1.6", "C1.7",
+    "D0.4", "D0.5", "D0.6", "D0.7", "D1.4", "D1.5", "D1.6", "D1.7",
+    "D2.4", "D2.5", "D2.6", "D2.7", "D3.4", "D3.5", "D3.6", "D3.7",
+    "C0.0", "C0.1", "C0.2", "C0.3", "C1.0", "C1.1", "C1.2", "C1.3",
+    "D0.0", "D0.1", "D0.2", "D0.3", "D1.0", "D1.1", "D1.2", "D1.3",
+    "D2.0", "D2.1", "D2.2", "D2.3", "D3.0", "D3.1", "D3.2", "D3.3",
+    "0FA4", "0FA5", "0FAC", "0FAD",
+]
+when = ["count>1"]
+fields = ["eflags.OF", "stack.flags.OF"]
+deciding_case = "67C0.2#13"
+deciding_hash = "3d8c3c96a30f8a6208071337b2c082dd4d2f5cda"
+oracle = "Bochs computes OF with the count-of-one rule (the result MSB XOR CF)."
+corpus = "The 386EX produces OF from the result as test386 documents (RCL and RCR set it at counts 9 and 17). Undefined in the 386 manual; the 386EX result decides."
+follow = "corpus"
+# 3894 failures; deciding case 'rcl byte [ds:edi+ecx*1+4A1Ah],5Bh'
+
+[[vectors]]
+id = "shift-cf-wide-count"
+title = "Shifts by at least the operand width write CF"
+opcodes = [
+    "C0.4", "C0.5", "C0.6", "C0.7", "C1.4", "C1.5", "C1.6", "C1.7",
+    "D0.4", "D0.5", "D0.6", "D0.7", "D1.4", "D1.5", "D1.6", "D1.7",
+    "D2.4", "D2.5", "D2.6", "D2.7", "D3.4", "D3.5", "D3.6", "D3.7",
+]
+when = ["count>=width"]
+fields = ["eflags.CF", "stack.flags.CF"]
+deciding_case = "67C0.4#2"
+deciding_hash = "409a8086b60bc776b6aca0e5795707be4b97bdc2"
+oracle = "Bochs computes CF as the last bit shifted out."
+corpus = "The 386EX produces the CF test386 documents (the operand bit at counts 8, 16 and 24 for bytes, 0 beyond): for a byte SHL or SAL, bit 0 at 16 and 24; for SHR, bit 7. Undefined in the 386 manual; the 386EX result decides."
+follow = "corpus"
+# 853 failures; deciding case 'shl bl,B0h'
+
+[[vectors]]
+id = "double-shift-wide-count"
+title = "16-bit SHLD and SHRD by more than 16"
+opcodes = ["0FA4", "0FA5", "0FAC", "0FAD"]
+when = ["count>width"]
+fields = ["*"]
+deciding_case = "0FA4#1"
+deciding_hash = "d517c0305c853613ebdc8dc01d68f24e35eee37e"
+oracle = "Bochs shifts the 32-bit concatenation and keeps the low word."
+corpus = "The 386EX shifts the 48-bit dst:src:src left (SHLD) or src:src:dst right (SHRD) and keeps the top or bottom 16 bits, with CF the last bit shifted out, OF by the same rule as at smaller counts and AF set (fes_i386_shift). The 386 manual leaves both undefined; the 386EX result decides."
+follow = "corpus"
+# 8231 failures; deciding case 'shld [ss:bp+36DCh],bp,94h'
+
+[[vectors]]
+id = "invalid-sib-scales-base"
+title = "SIB index 100b with a nonzero scale scales the base"
+opcodes = ["*"]
+when = ["invalid-sib"]
+fields = ["*"]
+deciding_case = "6700#20"
+deciding_hash = "898259a6c7d2c4bf8a7ad58f8a5b7c7cdd5ea1c3"
+oracle = "Bochs ignores the scale when the SIB index field is 100b (no index)."
+corpus = "The 386EX applies the scale to the base register, as the corpus README and test386 document, so the access, its fault and every result that depends on it differ. The 386 manual lists these SIB rows without comment."
+follow = "corpus"
+# 6874 failures; deciding case 'add [ds:eax-183Bh],bl'
+
+[[vectors]]
+id = "popad-esp-high-word"
+title = "POPAD with a 16-bit stack loads the high word of ESP"
+opcodes = ["61"]
+when = ["opsize32"]
+fields = ["esp"]
+deciding_case = "6661#0"
+deciding_hash = "2c2b3ccba3ae932b8ae842cf03537265b1954ce8"
+oracle = "Bochs discards the popped ESP image."
+corpus = "The 386EX loads ESP from the popped image and then replaces the low word with SP, as test386 documents. The 386 manual says the value is discarded; the 386EX result decides."
+follow = "corpus"
+# 2205 failures; deciding case 'popad'
+
+[[vectors]]
+id = "stack-wrap-partial-transfer"
+title = "PUSHAD and POPA/POPAD that wrap the stack fault part way"
+opcodes = ["60", "61"]
+when = ["slot-straddles-wrap"]
+fields = ["*"]
+deciding_case = "61#681"
+deciding_hash = "b5ba6eb2b4fbce54a1c8cc367a1635a6228e24b7"
+oracle = "Bochs raises #SS before transferring anything (POPA) or after pushing from the top down (PUSHAD)."
+corpus = "The 386EX transfers from the lowest stack address upward until a slot crosses the segment limit, then raises #SS: PUSHAD has stored EDI and ESI, POPA/POPAD has loaded DI, SI and BP."
+follow = "corpus"
+# 11 failures; deciding case 'popa'
+
+[[vectors]]
+id = "interrupt-vector-before-push"
+title = "A real-mode interrupt reads its vector before pushing"
+opcodes = ["*"]
+when = ["frame-over-vector"]
+fields = ["*"]
+deciding_case = "62#1752"
+deciding_hash = "a19a3795eb2ce05998222f3d573de35023293c0b"
+oracle = "Bochs pushes FLAGS, CS and IP first, so a stack that overlaps the vector table corrupts the vector it then reads."
+corpus = "The 386EX reads the vector first. Each case has SP so low that the frame overwrites the vector."
+follow = "corpus"
+# 5 failures; deciding case 'bound bx,[fs:bx-48h]'
+
+[[vectors]]
+id = "idiv-unchecked-overflow"
+title = "IDIV overflows that the 386EX's check lets through"
+opcodes = ["F6.7", "F7.7"]
+when = ["idiv-unchecked-overflow"]
+fields = ["*"]
+deciding_case = "67F6.7#375"
+deciding_hash = "c30147a2fb7f67459cb7a1a4c888b670edd838f5"
+oracle = "Bochs raises #DE for every quotient outside the signed range."
+corpus = "The 386EX divides a negative dividend's one's complement by the divisor's magnitude, a bit per step, and checks the quotient, with the one more the complement owes, for its sign's range. On an overflowing dividend the steps leave a garbage quotient, and where it passes (80h for an 8-bit divide with the signs differing) the instruction completes without #DE: AL=80h and AH = the sign of AX over the low seven bits of AL (fes_i386_muldiv). No corpus case says whether the check comes before or after the one more; FES takes after, where Bochs agrees."
+follow = "corpus"
+# 9 failures; deciding case 'idiv cl'
+
+[[vectors]]
+id = "lock-ud-before-length-gp"
+title = "An invalid LOCK raises #UD before the 15-byte limit"
+cases = [
+    ["676669#893", "da646bc2f54b486322e87289c404b7c18576804b"],
+    ["676669#1641", "482c1191d94cc642f3a876213a2513e233b52429"],
+    ["676681.7#302", "0a2f398f90e9c619e30d35ac2fb985083d100779"],
+    ["676681.7#1082", "2f61ea81af106722fa9c8b442d21bb090c466308"],
+    ["676681.7#2365", "40f7cc9a28386ee8a34b335e19c6d351a5fe0e9e"],
+    ["6766C7#252", "3da336203fcba052ec3663c743dc4058a2287bde"],
+    ["6766F7.0#665", "1863b2c5c5ae2186cf7456fb8fac534ddd43125d"],
+    ["6766F7.0#1933", "225744781a91884ddc8c01be919d9713f7176bf4"],
+    ["6766F7.1#664", "0acf0b182bf2d9db70393f86bc91e47474a660b3"],
+    ["6766F7.1#1932", "f3aa99637b5f6368936546fba0bde6ba95b28df0"],
+]
+fields = ["*"]
+deciding_case = "676681.7#302"
+deciding_hash = "0a2f398f90e9c619e30d35ac2fb985083d100779"
+oracle = "Bochs raises #GP for an instruction longer than 15 bytes."
+corpus = "The 386EX raises #UD (invalid LOCK) for these 16- and 17-byte instructions. No corpus test is longer than 15 bytes with a valid LOCK."
+follow = "corpus"
+# 10 failures; deciding case '(bad) lock cmp dword [fs:esi+76E01AA1h],C4A3A217h'
+
+[[vectors]]
+id = "rep-overwrites-own-encoding"
+title = "A REP string store over its own encoding"
+cases = [
+    ["67A5#442", "d8b3564f727b41848d9e0e243363bf05a45cf078"],
+    ["6766A5#442", "83e700d32ec2f8b24b2d6868508f6f035622497a"],
+    ["67AB#458", "82e4dc7d0031b8d567e3146c754acbad3287c3de"],
+    ["6766AB#458", "6b2abc067357767515f08c87818ee8164e3110b7"],
+]
+fields = ["*"]
+deciding_case = "6766A5#442"
+deciding_hash = "83e700d32ec2f8b24b2d6868508f6f035622497a"
+oracle = "Bochs restarts the REP after storing over its decoded bytes and re-decodes them."
+corpus = "The 386EX completes the instruction it decoded, as both FES self-modifying-code profiles require for the current instruction."
+follow = "corpus"
+# 4 failures; deciding case 'a32 es rep movsd'
+
+[[vectors]]
+id = "386ex-port-22h"
+title = "Port 22h is a 386EX on-chip register"
+cases = [
+    ["66E5#190", "29c9c6b39824411334d44d57db62504bb4807fc6"],
+    ["66E5#254", "ab010dbcc86182e4ce40933f61f0864ddfd38bab"],
+    ["66E5#340", "f9d9686381f6845b06163938406074037c1768a2"],
+    ["66E5#348", "c923d58b0eca0d62696e03e56c9fd46ae645bee6"],
+    ["66E5#422", "62f9cffa058135d552793d2e2505fc93e353ffad"],
+    ["E5#422", "4fb5d80f331625dd650d55e8a1ab9d1da3b38784"],
+]
+fields = ["eax"]
+deciding_case = "66E5#190"
+deciding_hash = "29c9c6b39824411334d44d57db62504bb4807fc6"
+oracle = "Bochs reads all ones (the test bus answers no port)."
+corpus = "The 386EX returns 7Fh from its on-chip REMAPCFG register at port 22h. That is a 386EX peripheral, not CPU behaviour; the FES machine owns its I/O map."
+follow = "oracle"
+# 6 failures; deciding case 'in eax,1Fh'
+
+[[test386]]
+id = "popad-esp-high-word"
+title = "POPAD with a 16-bit stack loads the high word of ESP"
+post = 0x09
+kind = "branch"
+listing = "jne error"
+address = 0xF380B
+deciding_case = "POST 09 testPushPopAll32 16: cmp esp, 0xDEAD0000 after POPAD"
+oracle = "Bochs keeps the high word of ESP."
+corpus = "test386 expects the high word from the popped ESP image, as the 386EX does; see vectors entry popad-esp-high-word."
+follow = "corpus"
+
+[[test386]]
+id = "invalid-sib-scales-base"
+title = "LEA with SIB index 100b and a nonzero scale scales the base"
+post = 0x0E
+kind = "branch"
+listing = "call C_SEG_PROT32:error"
+address = 0x2604D
+bytes = "9abbff0000d000"
+deciding_case = "POST 0E LEA with SIB bytes 60-67, A0-A7 and E0-E7 (tests/lea_p.asm copies its check routine to RAM)"
+oracle = "Bochs ignores the scale when the SIB index field is 100b."
+corpus = "test386 expects the scaled base, as the 386EX does; see vectors entry invalid-sib-scales-base."
+follow = "corpus"
+
+[[test386]]
+id = "arpl-no-write-no-fault"
+title = "ARPL that needs no adjustment neither writes nor faults"
+post = 0x17
+kind = "fault"
+listing = "arpl [0x20000], bx"
+address = 0xFB655
+deciding_case = "POST 17 arpl [0x20000], bx with DS read-only and the RPL already large enough"
+oracle = "Bochs raises #GP because the destination segment is read-only, before deciding whether to write."
+corpus = "test386 expects no write and no fault: the 386 manual writes the destination only when it raises the RPL. ARPL is protected-mode only, so SingleStepTests (real mode) has no case; test386 decides."
+follow = "corpus"
+
+[[test386]]
+id = "aaa-aas-flags"
+title = "AAA and AAS SF, ZF, PF and OF"
+post = 0xE0
+kind = "branch"
+listing = "jne error"
+origins = [
+    "testBCDflags   aaa, 0x007A, 0,           PS_CF|PS_AF|PS_SF|PS_OF",
+    "testBCDflags   aaa, 0x007B, PS_AF,       PS_CF|PS_PF|PS_AF|PS_SF|PS_OF",
+    "testBCDflags   aas, 0x0000, PS_AF,       PS_CF|PS_PF|PS_AF|PS_SF",
+    "testBCDflags   aas, 0x0680, PS_AF,       PS_CF|PS_AF|PS_OF",
+]
+deciding_case = "testBCDflags   aaa, 0x007A, 0,           PS_CF|PS_AF|PS_SF|PS_OF"
+oracle = "Bochs computes them from the adjusted AL."
+corpus = "test386 TEST_UNDEF expects the i386 result (its README cites a 386SX check); SingleStepTests agrees wherever the two overlap; see vectors entry aaa-aas-flags."
+follow = "corpus"
+
+[[test386]]
+id = "aad-flags"
+title = "AAD CF, OF and AF"
+post = 0xE0
+kind = "branch"
+listing = "jne error"
+origins = [
+    "testBCDflags   aad, 0x0D8E, 0,           PS_CAO",
+    "testBCDflags   aad, 0x0106, 0,           PS_AF",
+    "testBCDflags   aad, 0x01F7, 0,           PS_CF|PS_AF",
+]
+deciding_case = "testBCDflags   aad, 0x0D8E, 0,           PS_CAO"
+oracle = "Bochs clears CF, OF and AF."
+corpus = "test386 TEST_UNDEF expects the flags of the 8-bit ADD that forms AL; SingleStepTests has no AAD state with these inputs. See vectors entry aad-flags."
+follow = "corpus"
+
+[[test386]]
+id = "daa-das-of"
+title = "DAA and DAS OF"
+post = 0xE0
+kind = "branch"
+listing = "jne error"
+origins = [
+    "testBCDflags   daa, 0x001A, PS_CF,       PS_CF|PS_AF|PS_SF|PS_OF",
+    "testBCDflags   das, 0x0080, PS_AF,       PS_AF|PS_OF",
+]
+deciding_case = "testBCDflags   daa, 0x001A, PS_CF,       PS_CF|PS_AF|PS_SF|PS_OF"
+oracle = "Bochs clears OF."
+corpus = "test386 TEST_UNDEF expects the i386 result (its README cites a 386SX check); SingleStepTests agrees wherever the two overlap; see vectors entry daa-das-of."
+follow = "corpus"
+
+[[test386]]
+id = "shl-shr-flags"
+title = "SHL and SHR AF, OF and wide-count CF"
+post = 0xE0
+kind = "branch"
+listing = "jne error"
+origins = [
+    "testShiftBFlags   shr, 0x81,   1,  0,     PS_CF|PS_AF|PS_OF",
+    "testShiftBFlags   shr, 0x82,   2,  0,     PS_CF|PS_AF",
+    "testShiftBFlags   shr, 0x80,   8,  0,     PS_CF|PS_PF|PS_AF|PS_ZF",
+    "testShiftBFlags   shr, 0x00,   8,  PS_CF, PS_PF|PS_AF|PS_ZF",
+    "testShiftBFlags   shr, 0x80,   16, 0,     PS_CF|PS_PF|PS_AF|PS_ZF",
+    "testShiftBFlags   shr, 0x00,   16, PS_CF, PS_PF|PS_AF|PS_ZF",
+    "testShiftBFlags   shr, 0x80,   24, 0,     PS_CF|PS_PF|PS_AF|PS_ZF",
+    "testShiftBFlags   shr, 0x00,   24, PS_CF, PS_PF|PS_AF|PS_ZF",
+    "testShiftWFlags   shr, 0x8000, 16, 0,     PS_CF|PS_PF|PS_AF|PS_ZF",
+    "testShiftWFlags   shr, 0x0000, 16, PS_CF, PS_PF|PS_AF|PS_ZF",
+    "testShiftBFlags   shl, 0x81, 1,  0,     PS_CF|PS_AF|PS_OF",
+    "testShiftBFlags   shl, 0x41, 2,  0,     PS_CF|PS_AF|PS_OF",
+    "testShiftBFlags   shl, 0x01, 8,  0,     PS_CF|PS_PF|PS_AF|PS_ZF|PS_OF",
+    "testShiftBFlags   shl, 0x00, 8,  PS_CF, PS_PF|PS_AF|PS_ZF",
+    "testShiftBFlags   shl, 0x01, 16, 0,     PS_CF|PS_PF|PS_AF|PS_ZF|PS_OF",
+    "testShiftBFlags   shl, 0x00, 16, PS_CF, PS_PF|PS_AF|PS_ZF",
+    "testShiftBFlags   shl, 0x01, 24, 0,     PS_CF|PS_PF|PS_AF|PS_ZF|PS_OF",
+    "testShiftBFlags   shl, 0x00, 24, PS_CF, PS_PF|PS_AF|PS_ZF",
+    "testShiftWFlags   shl, 0x01, 16, 0,     PS_CF|PS_PF|PS_AF|PS_ZF|PS_OF",
+    "testShiftWFlags   shl, 0x00, 16, PS_CF, PS_PF|PS_AF|PS_ZF",
+]
+deciding_case = "testShiftBFlags   shr, 0x81,   1,  0,     PS_CF|PS_AF|PS_OF"
+oracle = "Bochs clears AF, computes OF with the count-of-one rule and CF as the last bit out."
+corpus = "test386 TEST_UNDEF expects the i386 result (its README cites a 386SX check); SingleStepTests agrees wherever the two overlap; see vectors entries shift-af, shift-rotate-of and shift-cf-wide-count."
+follow = "corpus"
+
+[[test386]]
+id = "bit-test-of"
+title = "BT, BTS, BTR and BTC write OF"
+post = 0xE0
+kind = "branch"
+listing = "jne error"
+origins = [
+    "testBittestFlags   0x01, 1, 0,     PS_OF",
+    "testBittestFlags   0x01, 1, PS_CF, PS_OF",
+    "testBittestFlags   0x01, 2, 0,     PS_OF",
+    "testBittestFlags   0x01, 2, PS_CF, PS_OF",
+]
+deciding_case = "testBittestFlags   0x01, 1, 0,     PS_OF"
+oracle = "Bochs leaves OF unchanged."
+corpus = "test386 TEST_UNDEF expects the i386 result (its README cites a 386SX check); SingleStepTests agrees wherever the two overlap; see vectors entry bit-test-of."
+follow = "corpus"
+
+[[test386]]
+id = "rcl-rcr-count-9-17"
+title = "RCL and RCR set OF at counts 9 and 17"
+post = 0xE0
+kind = "branch"
+listing = "jne error"
+origins = [
+    "testShiftBFlags   rcr, 0,    9, PS_CF|PS_OF, PS_CF",
+    "testShiftBFlags   rcr, 0x40, 9, 0,           PS_OF",
+    "testShiftWFlags   rcr, 0,      17, PS_CF|PS_OF, PS_CF",
+    "testShiftWFlags   rcr, 0x4000, 17, 0,           PS_OF",
+    "testShiftBFlags   rcl, 0x80, 9, 0,           PS_OF",
+    "testShiftBFlags   rcl, 0x80, 9, PS_CF|PS_OF, PS_CF",
+    "testShiftWFlags   rcl, 0x8000, 17, 0,           PS_OF",
+    "testShiftWFlags   rcl, 0x8000, 17, PS_CF|PS_OF, PS_CF",
+]
+deciding_case = "testShiftBFlags   rcr, 0,    9, PS_CF|PS_OF, PS_CF"
+oracle = "Bochs computes OF with the count-of-one rule."
+corpus = "test386 TEST_UNDEF expects the i386 result (its README cites a 386SX check); SingleStepTests agrees wherever the two overlap; see vectors entry shift-rotate-of."
+follow = "corpus"
+# [[corpora]] has no entries: wherever a SingleStepTests state has the inputs
+# of a test386 TEST_UNDEF case, the two agree.
+
+[[lockstep]]
+id = "arpl-page-read"
+title = "ARPL's memory load translates as a read"
+rule = "arpl_page_rtl"
+cases = ["pg-arpl-np-read", "pg-arpl-no-adjust", "pg-arpl-r3-ro-no-adjust", "pg-arpl-r3-ro-adjust", "pg-arpl-adjust", "pg-arpl-r3-adjust"]
+oracle = "Bochs reads ARPL's memory operand with read_RMW_virtual_word, translating the initial access as a write even if ARPL does not change the RPL."
+i386 = "The 386 microcode reads with RD_W and performs a separate WR_R only when it raises the RPL. The directed paging cases run the RTL alone and check the #PF error code, A/D bits and result, because Bochs differs."
+source = "reenigne/x86_microcode 80386/microcode_notes.txt ARPL mw entry 16AAh: RD_W at 6AA, WR_R at 6B0 and ARPL_FAILED at 6B3; see also test386 arpl-no-write-no-fault."
+follow = "386"
+
+[[lockstep]]
+id = "dr6-sticky"
+title = "A #DB leaves DR6's bits set"
+rule = "dr6_rule"
+cases = ["db-ibp-g0-sticky", "db-gd-sticky", "db-ibp-rf", "db-dbp-twice"]
+oracle = "Bochs's exception() clears B0-B3, bit 12 and BT before it sets the new #DB's bits (DR6 &= FFFF6FF0h)."
+i386 = "The 386 never clears DR6: its microcode only ORs bits in (GD_HIT 3A3 BD, SINGLE_STEP 93F BS, the task switch's 7E0 BT), and the debug unit sets B0-B3 on a match."
+source = "80386 Programmer's Reference Manual 12.2.3 (the bits of DR6 are never cleared by the processor); reenigne/x86_microcode 80386/microcode_notes.txt 3A3, 93F, 7E0."
+follow = "386"
+
+[[lockstep]]
+id = "db-frame-rf"
+title = "A #DB fault's EFLAGS image keeps RF"
+rule = "db_rf_rule"
+cases = ["dr-gd-rf"]
+oracle = "Bochs clears RF before an instruction runs, so GD's #DB from the instruction after an IRETD that set RF pushes RF clear."
+i386 = "The 386 clears RF only as an instruction completes, and its #DB (BREAKPOINT_CMN to INTERRUPT_X) skips FAULT's setting of RF, so it pushes EFLAGS as it is: RF set."
+source = "80386 Programmer's Reference Manual 12.3.1.1 (RF cleared at the successful completion of an instruction); reenigne/x86_microcode 80386/microcode_notes.txt 890-899 (FAULT sets RF), 943-94E (BREAKPOINT_CMN goes to INTERRUPT_X)."
+
+[[lockstep]]
+id = "ud-0f0d"
+title = "0F 0D is #UD"
+rule = "ud_rtl"
+encodings = ["0F0D"]
+oracle = "Bochs at CPU level 3 decodes 0F 0D as NOP Ev (a later CPU's prefetch hint) and runs it."
+i386 = "The 386's decoder sends 0F 0C-0F 0F to its #UD entry whatever follows."
+source = "reenigne/x86_microcode 80386/decoder23.txt (?000011????11 illegal), microcode_notes.txt 82B (#UD: goto FAULT)."
+follow = "386"
+
+[[lockstep]]
+id = "ud-invlpg"
+title = "0F 01 /7 is #UD (INVLPG is the 486's)"
+rule = "ud_rtl"
+encodings = ["0F01.7 memory"]
+oracle = "Bochs at CPU level 3 runs 0F 01 /7 with a memory operand as INVLPG."
+i386 = "The 386's group 7 has no /7: its decoder sends it to the #UD entry with either operand."
+source = "reenigne/x86_microcode 80386/decoder23.txt (0F 01 reg 7, register and memory: illegal), microcode_notes.txt 82B; 80386 Programmer's Reference Manual, group 7 (SGDT-LMSW only); INVLPG is new in the i486."
+follow = "386"
+
+[[lockstep]]
+id = "icebp-gd"
+title = "ICEBP clears DR7.GD"
+rule = "icebp-gd"
+cases = ["u-real-icebp-gd", "u-pm-icebp-gd", "u-pm-icebp-gd-np"]
+oracle = "Bochs's INT1 delivers vector 1 through interrupt() as a privileged software interrupt, which leaves DR7 as it is; only exception() clears GD for a #DB."
+i386 = "The 386's ICEBP (93C) goes to BREAKPOINT_CMN, which clears GD (94C) before INTERRUPT_X reads the gate, as for every #DB. It sets no DR6 bit, on both sides."
+source = "reenigne/x86_microcode 80386/microcode_notes.txt 93C-93E (ICEBP), 943-94E (BREAKPOINT_CMN: DR7 &= DFFFh, then INTERRUPT_X)."
+follow = "386"
+
+[[lockstep]]
+id = "umov"
+title = "UMOV (0F 10-13) is MOV"
+rule = "umov"
+cases = ["u-pm-umov-rm8-r8", "u-pm-umov-mem-store", "u-r3-umov-gp", "pg-umov-r3-store"]
+oracle = "Bochs at CPU level 3 raises #UD for 0F 10-13 (its later CPUs' SSE moves)."
+i386 = "The 386's decoder sends UMOV to MOV's own entries, register and memory forms (88h-8Bh's), so outside ICE mode it is MOV. FES has no ICE. The testbench steps the oracle on the MOV, a REP prefix in the 0Fh's place."
+source = "reenigne/x86_microcode 80386/decoder23.txt (\"UMOV rm,r\", \"UMOV r,rm\" with MOV's entries 0A and 0B), decode2.txt 28-2F."
+follow = "386"
+
+[[lockstep]]
+id = "mov-tr"
+title = "MOV to and from TR4-TR7 runs, either ModRM form"
+rule = "mov-tr"
+cases = ["u-pm-tr-all", "u-pm-tr-mem-modrm", "u-r3-tr-all", "u-v86-iopl3-tr-read", "u-pm-tr-gd"]
+oracle = "Bochs at CPU level 3 raises #UD for 0F 24 and 0F 26 (MOV_RdTd and MOV_TdRd are not implemented)."
+i386 = "The 386's decoder routes TR4-TR7 with a register or a memory ModRM to 391 (MOV TRn, r32) and 3B6 (MOV r32, TRn), which raise #GP(0) in protected mode at CPL above 0 and check no GD; TR0-TR3 to #UD. FES keeps what each is written (TR6's TLB test is not built, docs/i386-cpu-design.md). The testbench keeps the same four values for the oracle, and steps it on MOV r32, CR0 (#GP(0)) above CPL 0."
+source = "reenigne/x86_microcode 80386/decoder23.txt (MOV TRn rows), decode2.txt 49, 4B, 5D, 5F, microcode_notes.txt 391-397, 3B6-3BC; 80386 Programmer's Reference Manual 12.3 (TR6, TR7)."
+follow = "386"
+
+[[lockstep]]
+id = "x87-operand-probe"
+title = "An x87 operand across a page or a limit moves nothing before it faults"
+rule = "x87_probe_rule, x87_partial_rule, x87_ad_rule"
+cases = ["pg-x87-straddle", "pg-x87-straddle-mid", "pg-x87-first-absent", "pg-x87-both-absent", "pg-x87-first-absent-fresh", "pg-x87-limit16-fstp64", "pg-x87-limit32-fstp80", "pg-x87-limit32-fst64"]
+oracle = "Bochs translates a multi-byte operand from its first page, so a #PF on the second page names that page's first byte (CR2 11000h for an operand at 10FFCh), or the operand's first byte when both pages fault. It moves an m80 as a qword then a word, each checked alone, so an FSTP m80 whose word faults has written its first eight bytes (FSTP m80 at 10FF8h with page 11000h absent, and at DS:FFF8h with DS's limit FFFFh). With the first page absent it faults there with nothing of the second page touched. Measured: the probe rule took 15 CR2s, the partial rule 2 stores and the A/D rule 7 PDE or PTE bytes in the paging cases."
+i386 = "The 386 checks an m80 load's and every store's last byte, then its first, before any of the operand moves (CR B and CW B: 'perform access/limit/paging checks ... but don't actually do' the access), so the fault is restartable, nothing is stored, and a #PF on the second page names the last byte (11005h for an m80 at 10FFCh, 11003h for an m64 store). An m32 or m64 load moves upwards with no probe, as Bochs's does. The RTL probes an m80 load and every m64 and m80 store the same way and moves the parts upwards; its single-access m16 and m32 forms fault as one access, as Bochs's do. The lockstep takes the RTL's CR2 only where it is the operand's last byte and Bochs's the second page's first byte or the operand's first byte (x87_probe_rule), and the RTL's bytes back only where Bochs wrote an m80 store's first eight and the RTL none (x87_partial_rule), and the A and D bits the probe set in the second page's PDE and PTE where the first page then faulted (x87_ad_rule; the 386's probe walks the second page first, a store's as a write); the cases' #PF handler logs CR2, the error code and a marker each fault leaves, which the bench checks against the 386's rule on the RTL alone."
+source = "reenigne/x86_microcode 80386/microcode_notes.txt: FPU_LOAD_CORE 4FC-4FE and FPU_STORE_CORE 562-564 (the probes), the last byte's offset at 4D5, 4DD, 53A, 53E and 542 (IND_DELTA 9, 7, 3, 1), FPU_LD3264_COR 52A-531 (an m32 or m64 load: no probe, upwards); fields.txt busop 08h and 0Ch (CW B and CR B); 80386 Programmer's Reference Manual 11.1.5.2 (both ends checked before the operand moves)."
+follow = "386"
+
+[[lockstep]]
+id = "x87-pointers-on-fault"
+title = "A faulting ESC leaves the x87 pointers and the opcode"
+rule = "x87_fault_rule"
+cases = ["pg-x87-straddle", "pg-x87-straddle-mid", "pg-x87-first-absent", "pg-x87-both-absent", "pg-x87-first-absent-fresh", "pg-x87-limit16-fstp64", "pg-x87-limit32-fstp80", "pg-x87-limit32-fst64", "pg-x87-ro-fstp64"]
+oracle = "Bochs writes the instruction and data pointers and the opcode before a store's memory access, so a store whose operand faults leaves them naming it; a load's it writes after the access, as the 386 does, and there the lockstep compares them as they are. Measured: 35 deliveries in the paging cases, every one a store's."
+i386 = "The 386 keeps the pointers and the opcode itself (CSOPCD, FSVeIP and OPROFF, which FNSTENV and FNSAVE store) and writes them once the operand has moved, so a fault leaves the last completed ESC's. The RTL writes them as the ESC's last uop retires. The lockstep gives the oracle back what it had where the RTL kept it."
+source = "reenigne/x86_microcode 80386/microcode_notes.txt 502-50C (an m80 or m16 load), 532-534 (an m32 or m64 load) and 56B-575 (a store), each after its transfer."
+follow = "386"
+
+[[lockstep]]
+id = "x87-operand-wrap"
+title = "An x87 operand past FFFFh under a 16-bit address size faults"
+rule = "rtl_alone"
+cases = ["pg-x87-limit16-fld80", "pg-x87-limit16-fstp80", "pg-x87-wrap-biglimit"]
+oracle = "Bochs moves an m80 as a qword then a word and wraps the word's offset by the address size, so under a 16-bit address size an m80 at FFF8h in a segment of limit FFFFh loads or stores its top word at 0000h and completes. Under a 4 GiB limit the RTL does the same, and pg-x87-wrap-biglimit runs it in lockstep."
+i386 = "The 386 adds the probe's offset (the operand's last byte) with a 32-bit ALU (BITS32 on the IND add at 4D5, 4DD, 53A, 53E and 542), so the probe of an m80 at FFF8h is at 10001h, past the limit, and #GP(0) (or #SS(0)) comes before a byte moves. The RTL raises it when an m80's or an m64 store's probe wraps and its unwrapped offset is past the limit (m1_xwrap); under a larger limit the probe is in it and the parts wrap by the address size, as Bochs's do. The 386 manual's 11.1.5.2 describes an operand that wraps such a limit, with exception 9 when bytes between its ends are not accessible; no path in the 386's microcode delivers vector 9 (its fault entries are #PF, #GP, #SS, #NP, #TS, #DF and the rest by number), and the RTL raises none. The two cases run on the RTL alone and check #GP(0), TOP and the operand's bytes. Open until a real 386 and 387 settle it: the BITS32 reading is the notes' own question."
+source = "reenigne/x86_microcode 80386/microcode_notes.txt 4D5-546 (BITS32 on the probe's add), 85B-87F (FAULT_ERR_CODE: vector 9 plus a base, none of 0 found) and small_pla.txt (the fault entries); 80386 Programmer's Reference Manual 9.8.9 and 11.1.5.2."
+follow = "open"
+
+[[lockstep]]
+id = "x87-trig-infinity-c2"
+title = "FSIN, FCOS, FSINCOS and FPTAN of an infinity set C2"
+rule = "trans_compare"
+cases = ["fsin-special", "fcos-special", "fsincos-special", "fptan-special"]
+oracle = "Bochs raises invalid and returns the indefinite with C2 clear, as the build host's x87 does. Measured: 8 retirements (4 forms, both signs); FSIN from status 3000h gives 3001h on the oracle."
+i386 = "The 387 raises invalid, returns the QNaN indefinite and sets C2. The RTL does (3401h in that example); what FSINCOS and FPTAN push is the oracle's and compared exactly. The lockstep requires C2 set on the RTL and everything else equal, then sets C2 on the oracle."
+source = "80387 Programmer's Reference Manual 231917-001, Table 3-10 (p.3-21): 'FCOS, FPTAN, FSIN, FSINCOS: operand is infinity -- Return the QNaN indefinite; set C2'; docs/validation/2026-11-17-de25-x87-transcendentals/rules.md TRIG4."
+follow = "387"
+
+[[lockstep]]
+id = "x87-fyl2xp1-below-minus-one"
+title = "FYL2XP1 of an operand more negative than -1 is invalid"
+rule = "trans_compare"
+cases = ["fyl2xp1-below-minus-one"]
+oracle = "Bochs returns a finite value with PE (or, for a zero ST(1), a result with no flag at all) and no invalid, as the build host's x87 does: neither checks the operand's range. Measured: 20 retirements, ST(0) of -1.5, -2, -1e10 and -1 - 1 ulp against ST(1) of 1, -1, 2.5 and both zeros."
+i386 = "The 387 raises invalid and returns the indefinite. The RTL does, popping, with C1 clear; the lockstep requires IE, the indefinite in the new ST(0) and no other flag raised, then gives the oracle that register and those flags. Applied only where ST(0) is a normal value below -1 and ST(1) a normal value or a zero."
+source = "80387 Programmer's Reference Manual 231917-001, Table 3-10 (p.3-21): 'FYL2XP1: operand more negative than -1'; rules.md LOG5."
+follow = "387"
+
+[[lockstep]]
+id = "x87-fyl2xp1-minus-one"
+title = "FYL2XP1 of exactly -1 is the logarithm of zero"
+rule = "trans_compare"
+cases = ["fyl2xp1-minus-one"]
+oracle = "Bochs returns a finite value with PE, or for a zero ST(1) a result with no flag at all, and neither zero divide nor invalid. Measured: 5 retirements, ST(1) of 1, -1, 2.5 and both zeros."
+i386 = "The manual defines FYL2XP1 only for |ST| < 1 - sqrt(2)/2 and calls the rest undefined, apart from the invalid case below -1. The RTL takes ST + 1 = 0 as FYL2X takes a zero: zero divide and an infinity of the sign opposite to ST(1)'s, or invalid and the indefinite when ST(1) is a zero, with C1 clear. The lockstep requires exactly that on the RTL. This is the RTL's rule where the manual gives none, not a reading of the 387."
+source = "80387 Programmer's Reference Manual 231917-001, 4.6.8 (p.4-19), Table 3-3 (p.3-8) and 3.2.3 (FYL2X of a zero); rules.md LOG3, LOG5; method.md amendment 2, item 5."
+follow = "387"
+
+[[lockstep]]
+id = "x87-denormal-underflow"
+title = "FYL2X and FPATAN with a denormal ST(1) and a tiny result flag underflow"
+rule = "trans_compare"
+cases = ["fyl2x-special-denormal", "fyl2x-special-ndenormal", "fpatan-special-denormal", "fpatan-special-ndenormal", "fpatan-denormal-rc0", "fpatan-denormal-rc1", "fpatan-denormal-rc2", "fpatan-denormal-rc3"]
+oracle = "Bochs sets PE and DE and leaves UE clear where its own product or quotient is exact. Measured over the suite's denormal cases, one instruction a case (FES_I386_TRANS_SPLIT): 16 instances, FYL2X with ST(1) 0000:0000000012345678 or 8000:7FFFFFFFFFFFFFFF and ST(0) 2.0 or 0.5 (4), and FPATAN with ST(1) 0000:0000000012345678 and ST(0) 0.5, 1.0 or 2.0, or 1.5 or 3.0 under each of the four rounding modes, or ST(1) 8000:7FFFFFFFFFFFFFFF and ST(0) 1.0 (12): status 3022h on the oracle, 3032h on the RTL. FYL2XP1 and the one-operand forms were not seen to differ this way."
+i386 = "A transcendental is inexact by definition, and masked underflow is flagged when the result is tiny and inexact, so the 387 sets UE with PE. The RTL does, and so does the build host's x87 (Intel Core Ultra 7 270K Plus) on all 16 instances. The lockstep requires UE on the RTL and then sets it on the oracle. Applied only to FYL2X and FPATAN with a denormal ST(1), a normal ST(0) and a denormal result."
+source = "80387 Programmer's Reference Manual 231917-001, 3.2.5.2 (p.3-24) and 3.2.6 (p.3-25); rules.md G6, G12."
+follow = "387"
+
+[[lockstep]]
+id = "x87-fpatan-quotient-underflow"
+title = "FPATAN flags no underflow when its result is a normal value"
+rule = "trans_compare"
+cases = ["fpatan-special-ndenormal", "fpatan-denormal-rc0", "fpatan-denormal-rc1", "fpatan-denormal-rc2", "fpatan-denormal-rc3"]
+oracle = "Bochs sets UE when its own ST(1) / ST(0) is tiny and inexact, though the result is not: with a negative ST(0) the result is beside pi. Measured: 29 instances, ST(1) a denormal, a pseudo-denormal or the smallest normal value and ST(0) -2, -3 or -1e10, the last two under every rounding mode; for example ST(1) 8000:7FFFFFFFFFFFFFFF, ST(0) -2: result C000:C90FDAA22168C235 on both, status 3232h on the oracle, 3222h on the RTL."
+i386 = "Underflow is of the result: flagged when the result is tiny and inexact. A result beside pi is not tiny, so the 387 leaves UE as it was. The RTL does, and so does the build host's x87 on all 29 instances. The lockstep requires UE clear on the RTL and then clears it on the oracle. Applied only to FPATAN with a negative normal ST(0) and a normal result."
+source = "80387 Programmer's Reference Manual 231917-001, 3.2.5.2 (p.3-24); rules.md G12."
+follow = "387"
+
+[[lockstep]]
+id = "x87-denormal-flag-intermediate"
+title = "FYL2X, FPATAN and FYL2XP1 of normal operands raise no denormal exception"
+rule = "trans_compare"
+cases = ["fyl2x-denormal-rc0", "fpatan-denormal-rc0", "fyl2xp1-denormal-rc0", "fyl2x-denormal-rc1", "fpatan-denormal-rc1", "fyl2xp1-denormal-rc1", "fyl2x-denormal-rc2", "fpatan-denormal-rc2", "fyl2xp1-denormal-rc2", "fyl2x-denormal-rc3", "fpatan-denormal-rc3", "fyl2xp1-denormal-rc3"]
+oracle = "Bochs sets DE when a denormal arises in its own working, with neither operand a denormal. Measured: 36 instances, each with ST(1) the smallest normal value 0001:8000000000000000 and a normal ST(0), under every rounding mode (FYL2X 8, FPATAN 16, FYL2XP1 12); for example FYL2X with ST(0) 1.5: flags 32h on the oracle, 30h on the RTL."
+i386 = "The 387's denormal exception is raised for a denormal operand. With both operands normal values the RTL leaves DE as it was, and so does the build host's x87 on all 36 instances. The lockstep requires DE clear on the RTL and then clears it on the oracle. Applied to the three two-operand forms with both operands normal values, which is wider than what was measured (ST(1) the smallest normal value): with no denormal operand a DE the oracle raises is this difference whatever the operands."
+source = "80387 Programmer's Reference Manual 231917-001, 3.2.4 (p.3-22) and Appendix C.2; rules.md G9."
+follow = "387"
+
+[[x87]]
+id = "at-error-path"
+title = "An unmasked x87 exception takes IRQ 13, not FERR# and IGNNE#"
+rule = "set_at_coprocessor"
+cases = ["if1", "held-nmi", "off"]
+oracle = "Bochs at CPU level 3 models a 486's MS-DOS compatibility path (cpu/fpu/ferr.cc): a waiting ESC with an error pending asserts FERR# and sleeps until IGNNE# or an interrupt. With its no-op FERR# device the machine never sees IRQ 13, and the sleep runs inside a step until an interrupt the bench raises only between steps, so the step never returns."
+i386 = "On an AT the CPU's ERROR# input is tied inactive; the 387's ERROR# drives IRQ 13 on the slave PIC and, going active, clocks a flip-flop that holds BUSY# active until software writes port F0h. The adapter drives x87_irq13 from the status word's ES, latches BUSY# on its rise, and holds a waiting ESC or WAIT before it runs while the latch is set; with it clear, an ESC runs on whatever ES says (IGNNE# held active), so there is no exception 16."
+source = "80387 Programmer's Reference Manual 231917-001, Appendix F.1-F.2; IBM PC AT Technical Reference 6183355, 'NMI and Coprocessor Controls' (1-38) and Section 2 (2-4, 2-5); 80386 Hardware Reference Manual (1987) 5.1."
+follow = "386"
+
+[[x87]]
+id = "held-esc-restarts"
+title = "The ESC that waits on the latch runs after the interrupt"
+rule = "set_at_coprocessor"
+cases = ["if1", "held-nmi", "no-wait", "nm-first"]
+oracle = "Bochs enters its wait from inside the ESC's handler, after the decode loop has advanced RIP past it, and commits that RIP when it longjmps out; after the wake the waiting instruction is skipped."
+i386 = "A 386 waiting for BUSY# has not started the ESC, and the AT design relies on the IRQ 13 handler running 'before any other 80287 instructions may begin': the interrupt's frame returns to the waiting ESC, which then runs. The adapter holds before the instruction's handler (fes_bx_before_execution), so the held step retires nothing and a frame taken while held returns to it."
+source = "80387 Programmer's Reference Manual 231917-001, Appendix F.1; 80386 Hardware Reference Manual 5.1 (BUSY# must be inactive before the 386 starts the coprocessor instruction)."
+follow = "386"
+
+[[x87]]
+id = "no-wait-forms-wait-busy"
+title = "FNSTSW, FNSTCW, FNSTENV and FNSAVE wait for BUSY#"
+rule = "set_at_coprocessor"
+cases = ["fnstsw", "fsetpm", "no-wait"]
+oracle = "Bochs's no-wait forms never wait (they skip FPU_check_pending_exceptions); FNINIT and FNCLEX likewise."
+i386 = "The 386 waits for BUSY# before every ESC but FNINIT and FNCLEX; the no-wait forms skip only the ERROR# check. So with the AT's latch set they hold too, and FNINIT and FNCLEX run (FNCLEX drops ERROR# and IRQ 13; the latch stays until F0h)."
+source = "80386 Hardware Reference Manual 5.1 ('When the 80386 encounters any coprocessor instruction except FNINIT and FNCLEX, the BUSY# input must be inactive'); 80387 Programmer's Reference Manual 231917-001, 6.1.1 and Appendix C (the 80387 treats FSETPM as FNOP). Appendix F.1's list of FINIT, FSETPM and FCLEX passing the latch is the 80286/80287 AT's, where FSETPM is a real 80287 instruction; on a 386 FSETPM is an ESC like any other and waits for BUSY#, so it holds on the latch."
+follow = "386"
+
+[[x87]]
+id = "f1-reset"
+title = "OUT F1h resets the 387"
+rule = "set_at_coprocessor"
+cases = ["f1-reset"]
+oracle = "Bochs has no port F1h."
+i386 = "An 8-bit OUT to F1h resets the coprocessor. A 387 after RESET is as after FNINIT but with the invalid-operation mask clear and IE and ES set, so ERROR# is active: control word 037Eh, status word 8081h with B mirroring ES, every tag empty. The 387 is not busy, so the latch does not set; IRQ 13 rises. The x87 pointers are the CPU's and stay."
+source = "IBM PC AT Technical Reference 6183355, 'NMI and Coprocessor Controls' (1-38); 80387 Programmer's Reference Manual 231917-001, 4.8.1 (FINIT) and Appendix C.1 (RESET and ERROR#)."
+follow = "386"
+
+[[x87]]
+id = "cpu-reset-387-state"
+title = "The 387's state after a CPU reset"
+rule = "reset"
+cases = []
+oracle = "Bochs's CPU reset leaves its 387 with control word 0040h, status word 0 and every tag valid (i387_t::reset), a later CPU's RESET state, and sets CR0.ET whenever the x87 is built."
+i386 = "A 387's own RESET gives 037Eh, 8081h and every tag empty with ERROR# active, with B mirroring ES, and the 386 sets ET from ERROR# after RESET. Whether an AT's CPU-only resets (8042, port 92h, shutdown) reach the 387 is the board's wiring, which the sources here do not settle; F1h is the AT's documented 387 reset. The adapter keeps Bochs's state at reset until the identity's slice decides."
+source = "80387 Programmer's Reference Manual 231917-001, Appendix C.1 and 6.2.2 (ET from ERROR# after RESET); 80386 Hardware Reference Manual 3.7.2 and 5.4.1.1."
+follow = "open"

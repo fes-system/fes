@@ -1,0 +1,161 @@
+{
+  "classification": "matched DE25 PCP5 cache lookup diagnostic route",
+  "hardware_acceptance": false,
+  "reference_receipt": "boot-fb9e9b34-seed2.json",
+  "source_comparison": {
+    "base_git": "fb9e9b34fa59307a8b816fee6464745a5216909c",
+    "applied_git": "2c45c39fef5d4ef51a9f23766becad98d93f3ab2",
+    "parent_git": "2f01de2cc251c0346e3ff66967c7c88af9571934",
+    "patch_sha256": "49ecbb1d4d2939fbe5b9cb8ca294ff1cc804157393d2113c131e53a95c2c4964",
+    "control_raw_receipt_sha256": "0a6ffbd0f9c041ad734159de137f9f2681de2d656623101a1d6560e528891284",
+    "control_measurement_sha256": "80fdafa53a876eddc3b5edd54c960c4c3d6568b9634ee41232f5101f55004bcc",
+    "build_id": "eaf6b2c048184986e367847dcb6d41a4",
+    "seed": 2,
+    "machine_clock_hz": 111904762,
+    "project_file_count": 155,
+    "reference_manifest_sha256": "19ae0520d2a5f490c6923184a60297250feea0d2f88f150615b7c07d63587f1f",
+    "experiment_manifest_sha256": "4ece9b18d8ff856fb9c3d49dad11fed1f24b70bf1f9c292a14fd6b2ef7368135",
+    "tracked_staged_source_count": 66,
+    "initial_qsf_sha256": "e0b013636e504901159520fb9ef18bff9a9cc6b1407cf0f55cb4515614d0c697",
+    "reference_routed_qsf_sha256": "162db83cc7baab1fbb9465da7adc60eaf8e647bf0982c7727ac53c59c1a2f993",
+    "machine_netlist_sha256": "ffe22359a6fe6abefdaaeef20fb10f8220deaa8870e5049e67cace06db6cf7bf",
+    "sdc_file_count": 6,
+    "sdc_manifest_sha256": "77f12dbaae8004960889b9e50476b7a78a7f80a0780c7ea17826bdc36c006aad",
+    "changed_inputs": {
+      "fes_mailbox/pcp5_at_memory.sv": {
+        "reference": "abca86c8f7eed4c3eb876a6ecca63dd9aabcf23afe1a7f457fec310f7afb68f6",
+        "experiment": "54b627783b6146aa5f2565d3ae0d11e6c69caa56ce441e9b57070ed207a8b2ab"
+      },
+      "fes_mailbox/pcp5_cached_exec.sv": {
+        "reference": "614c035e8a22618e4be3295abad383921075c4444b2c536d5924e185176c44aa",
+        "experiment": "fe0319dfeeb929ba723f036905505eb292fe8f27ea81a7800249d3ad659f6d51"
+      },
+      "fes_mailbox/pcp5_ram.sv": {
+        "reference": "720dfa5337a01640365a9fd4f6e50aa1a45eafcb286524664cdb21588d6f43ae",
+        "experiment": "f8fd5cf73c5493c01d68b95f05a8ecf4dc304a431779cb5a8024cb34c30f2df1"
+      }
+    },
+    "fixed_reference_inputs": {
+      "upstream-preparation-inputs.json": "d2c44dfaf3301b1efeeb28e2a9c02b981a9db78d43c41d3b4c20428e753092ab",
+      "combined/hps/vendor-inputs.json": "ce04b2ae52aa1a79354d7e24d61ee05f697baf37417a135849263b218ad7e286",
+      "combined/hps/managed-debug-constraints.json": "551989427b35444dd51abefef4cf2567f9852244ffc1421a6ba497586ffa6e1d"
+    },
+    "routed_sdc_file_count": 24,
+    "routed_sdc_manifest_sha256": "a56f5513acafa4373d78351386469b5776d9a3c145170f3181a6dde57f6772ac"
+  },
+  "execution": {
+    "host": "chip-30x0-ai-dev",
+    "quartus": "Version 26.3.0 Build 114 10/14/2026 SC Pro Edition",
+    "machine_clock_hz": 111904762,
+    "seed": 2,
+    "fitted_qsf_sha256": "162db83cc7baab1fbb9465da7adc60eaf8e647bf0982c7727ac53c59c1a2f993",
+    "cap_minutes": 160,
+    "lease": "3090 Quartus Pro slot"
+  },
+  "resources": {
+    "alms": {
+      "used": 29464.4,
+      "available": 46800
+    },
+    "m20ks": {
+      "used": 123,
+      "available": 358
+    },
+    "dsps": {
+      "used": 29,
+      "available": 188
+    },
+    "memory_bits": {
+      "used": 1564794,
+      "available": 7331840
+    }
+  },
+  "timing": {
+    "machine_slack_ns": {
+      "setup": -5.688,
+      "hold": 0.001
+    },
+    "restricted_fmax_reported_mhz": 68.38,
+    "all_summary_rows_nonnegative": false,
+    "sta_summary_sha256": "cf2f6f5582f10f987afeb6fde0e8081789007cd49972dc62eeaed0fea42172ca"
+  },
+  "critical_machine_setup_path": {
+    "from": "soc_inst|subsys_periph|fes_scanout|fes_scanout|system|cpu|memory|reduce_and_2~2_C4_X64_Y25_N0_I9_dff",
+    "to": "soc_inst|subsys_periph|fes_scanout|fes_scanout|system|cpu|engine|fast|integer_pipes|i272~1_BLOCK_INPUT_MUX_PASSTHROUGH_X53_Y31_N0_I70_dff",
+    "data_delay_ns": 14.694,
+    "corner": "Slow fix4 0C Model",
+    "logic_levels": 25,
+    "stages": [
+      "AT memory region and read-data selection",
+      "scalar arithmetic and instruction-pointer selection",
+      "fetch line alignment shifter",
+      "fast integer decode"
+    ]
+  },
+  "report_sha256": {
+    "raw_fit_receipt": "ac664a917d99862eb4bdb624e34a97161cd8b181b3dc356a76ee5820ba02dc91",
+    "fit_summary": "d5409ea8e22b1e53b69fb28312bd85c3e914cb7d2867deae3a96c7d1cdd0e715",
+    "fitter_detail": "166a3e9582fbabc4f03a7ecad4ad749389b1aeb1a7dd8b4a1f23eb63afbb6290",
+    "sta_detail": "88550a6396ad8041e5180ce0e27438810e86892a0aec11e4f4d3618662101df9",
+    "control_sof": "543a422dd962141d0e04646b8210f4d8449c153d01b8f695423ce43bd26bbe52",
+    "candidate_sof": "84c9b22cf11628a20f33c7f6db426f25ba0574c1bbbf5fb772083434116807d5"
+  },
+  "delta_against_reference": {
+    "alms": -1344.6,
+    "m20ks": 0,
+    "dsps": 0,
+    "setup_ns": 1.597,
+    "hold_ns": -0.002,
+    "reported_restricted_fmax_mhz": 6.73
+  },
+  "staging": {
+    "attempts_before_routing": [
+      "Qsys integration stopped before synthesis because the archived script referenced the original absolute project path.",
+      "The first private mount stopped before Qsys because its /dev/null was not writable."
+    ],
+    "completed_run": "A private bind mount exposed the candidate at the original absolute path, with /dev bound from the host. The official leased job completed route and STA.",
+    "generated_hps_ip_restore": {
+      "utc": "2026-12-02T13:19:36.235180+00:00",
+      "file": "hps_subsys/ip/hps_subsys/agilex_hps.ip",
+      "before_failed_qsys_sha256": null,
+      "after_failed_qsys_sha256": "5518dc905156f967e73be4e08379cdda7553fd724b4a359a492dc8f41e3f68ff",
+      "restored_sha256": "73823a3fb35969465e7c1be6d76f7968c0595874635d7ff80263ab87ea7229f9",
+      "source": "private unchanged control HPS inputs generated by Qsys 26.3 under the original staging path; matches independently archived Powerboat boot-dd158c08-s2 generated IP",
+      "uid": 1001,
+      "gid": 1001,
+      "mode": "0o664",
+      "unchanged_reference_reports": {
+        "golden_top.qsf": "162db83cc7baab1fbb9465da7adc60eaf8e647bf0982c7727ac53c59c1a2f993",
+        "output_files/golden_top.fit.rpt": "29830b56ec6a7dd7515b5121a65392bd5d32b50210f75455d44f13141132f018",
+        "output_files/golden_top.fit.summary": "3332b6c496368eec13c08aea81cac055c3040f852b228ace6df7abce54bc6168",
+        "output_files/golden_top.sta.rpt": "ce6dfc9e7d9294bb98a90916b14258a536ef8dc94aaf500e5f24257adfd3dc5d",
+        "output_files/golden_top.sta.summary": "b3f99854a2d14f0c9905fc42ac6d02c60a855f381be6f908c767538df3f5a440"
+      }
+    },
+    "missing_generated_control_scratch": {
+      "observed": "After staging, these two files listed in the prior build manifest were absent in the live generated HPS scratch directory. Their state before staging was not recorded. The old manifest retains their hashes.",
+      "files": {
+        "hps_subsys/ip/hps_subsys/agilex_hps/agilex_hps.sopcinfo": "b5aab6594a5988e41a56630e1960039a6d50fa3ba94295b9c04068b151dc7361",
+        "hps_subsys/ip/hps_subsys/agilex_hps/intel_sundancemesa_hps_100/synth/agilex_hps_intel_sundancemesa_hps_100_i2l443y.sdc": "c53df63e8434bd17abbaf58ecba294c6bda5e81fd7955fcff4689f1d070c9a76"
+      }
+    },
+    "control_build_report_hashes_verified": 19,
+    "generated_manifest_comparison": {
+      "matched_paths": 421,
+      "equal_sdc_files": 24,
+      "different_sopcinfo_files": 350,
+      "bootloader_handoff": {
+        "path": "output_files/hps_bootloader_handoff.bin",
+        "control_sha256": "ea3e278385b78a3f6178dbc8c26b7de51017100c8fca807ed01a8b35574e0126",
+        "candidate_sha256": "a17de6f2dbf5f4e93643b50b4c8291a33f930064f9a43bad3ece24e9c3dda04a",
+        "size_bytes_each": 1629,
+        "differing_byte_offsets": [
+          1624,
+          1625,
+          1626,
+          1627
+        ]
+      }
+    }
+  }
+}

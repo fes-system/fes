@@ -1,0 +1,57 @@
+{
+  "hardware_diagnostics": {
+    "fes-pcp5-quake-consoleclock.hQZ4tm": {
+      "path": "/data/projects/fes-pcp5-quake-consoleclock.hQZ4tm/kit",
+      "outcome": "FAIL",
+      "reason": "Quake readiness matched the echoed FreeDOS launch line before the engine accepted input.",
+      "ready_frame_sha256": "a5254d0ca00666b230bf2873a43dcce26bf4896f2abee30fc2c227a1003df663",
+      "ready_frame": "quake_sound_off-ready-01.png",
+      "capture_sha256": {
+        "quake_sound_off-demo-before.png": "aa75d94065ed13ce47062848a49bd6db803e6a03531897d312630eb54cbfdd87",
+        "quake_sound_off-demo-after.png": "aa75d94065ed13ce47062848a49bd6db803e6a03531897d312630eb54cbfdd87"
+      },
+      "frame_delta": 0.0,
+      "error": "Quake demo frames did not change",
+      "kit_restore_passed": true,
+      "kit_restore_checks": 21,
+      "restore_sha256": "5ec2c90221211fb435f0274efa611df6305840cf0f12391dd35122335bcfc0f4",
+      "result_sha256": "59429c5d83f82af3a90aaf34a50459ccee2c882cd50ee778a6a68f3ff2e92e46"
+    },
+    "fes-pcp5-quake-consolecheck.eKtsdm": {
+      "path": "/data/projects/fes-pcp5-quake-consolecheck.eKtsdm/kit",
+      "outcome": "FAIL",
+      "reason": "The running DOS engine played demo1 with the interactive console overlay open. The gameplay movement gate rejected it.",
+      "ready_frame_sha256": "4861b7b24c404dabdf813298c66886c59b534e3767b1db8e914722151e75e438",
+      "ready_frame": "quake_sound_off-ready-04.png",
+      "capture_sha256": {
+        "quake_sound_off-demo-before.png": "a83dcd1a147c7b384f35b26e621c7fdddd362ae7bf98e1b07cc6d80a7b5087b6",
+        "quake_sound_off-demo-after.png": "3f225c7ecfc44e2dcd8179cfbdc6200908e2708a2fba8ae322dd083d96eb5ba5"
+      },
+      "frame_delta": 0.004816743827160494,
+      "error": "Quake demo frames did not change",
+      "kit_restore_passed": true,
+      "kit_restore_checks": 21,
+      "restore_sha256": "5ec2c90221211fb435f0274efa611df6305840cf0f12391dd35122335bcfc0f4",
+      "result_sha256": "9cf3bf0b3cd6e78025dbb9ccabe40e8126a99751325f8a9afebbedeef82e9d09"
+    }
+  },
+  "corrected_sequence_host_emulator": {
+    "path": "/data/projects/fes-pcp5-quake-guestconsole.9RIKPB",
+    "environment": "QEMU 10 Pentium TCG, -icount shift=4,sleep=off, sound disabled",
+    "scored_as_pcp5": false,
+    "command_bound_to_scored_demo": true,
+    "scored_guest_log": {
+      "frames": 969,
+      "seconds": 40.3,
+      "fps": 24.0,
+      "mode": "320x200"
+    },
+    "capture_sha256": {
+      "demo3.ppm": "1057d65955ec7d58ca5219c9b3465b8e3641f9096549e63dd4813f78181527c7",
+      "demo9.ppm": "035d51fc5f14cd51a3a5d37ec6fa61d003000c1eb7ad65797214e7f2caf6fb4f"
+    },
+    "frame_delta": 0.07025,
+    "guest_log_sha256": "6e5e5e48c8d5c4d7fd986679142df435c3b51dc59dcfde3d7808eabdfd1e7c30",
+    "driver_sha256": "09b43e9a1c06d1ab9aff8d762d855df1f4f8ad0cd2e5f451d52e1c266e57e3b4"
+  }
+}

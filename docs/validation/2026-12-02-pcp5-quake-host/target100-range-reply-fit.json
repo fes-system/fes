@@ -1,0 +1,50 @@
+{
+  "classification": "DE25 P5 101 MHz early range and three-mailbox diagnostic fit, hold passed, setup failed, not sealed or deployed",
+  "rtl_and_clock_source_revision": "1e92e05f31eb5acae4000c2833b4792d59ca9c0b",
+  "transport_revision": "d9bba9126f4c7ffd7c17e74ed2367cbbe8b95e54",
+  "clock_hz": 101075269,
+  "seed": 2,
+  "quartus": "Version 26.3.0 Build 114 10/14/2026 SC Pro Edition",
+  "build_id": "1d329b80b45cac85c4092732484d276a",
+  "hardware_acceptance": false,
+  "timequest_closed": false,
+  "machine_period_ns": 9.893,
+  "machine_setup_slack_ns": -4.344,
+  "machine_setup_tns_ns": -31469.999,
+  "machine_hold_slack_ns": 0.001,
+  "machine_hold_tns_ns": 0.000,
+  "restricted_fmax_reported_mhz": 70.24,
+  "timing_summary_rows": 166,
+  "negative_timing_summary_rows": 1,
+  "alms_used": 42960.9,
+  "alms_available": 46800,
+  "m20ks_used": 134,
+  "fitted_dual_clock_mailboxes_m20ks": {
+    "pixel_counts_payload": 2,
+    "machine_presenter_fetch_payload": 1,
+    "reply_payload": 1
+  },
+  "setup_path": {
+    "source": "fast|integer_pipes|pc[0]",
+    "destination": "scalar|phase[5]~RTM_11",
+    "data_delay_ns": 14.516,
+    "path_family": "fast EIP plus CS base, staged page fault qualification and IRQ boundary through fast decode to scalar acceptance",
+    "independent_x87_setup_ns": -4.305,
+    "independent_scalar_setup_ns": -4.074,
+    "scalar_queries": "Three slow published corners, phase[6] to scalar registers and CR0.PE, exact post-route database, unchanged SDC"
+  },
+  "leased_cloud_run": "/data/projects/fes-quartus/runs/d9bba9126f4c-20261205T114648Z-pcp5-101mhz-reply-range-fixed-seed2-848480",
+  "retained_cloud_database": "/data/projects/fes-quartus/retained/pcp5-d9bba9126f4c",
+  "retained_evidence": {
+    "directory": "/home/deano/fes/out/cache/pcp5-100/cloud-seed2-d9bba9126f4c",
+    "sha256": {
+      "golden_top.fit.rpt": "4ba43b435e5583200420a1449e288899630e0228df9a7c68dafe6bb605b5a48b",
+      "golden_top.fit.summary": "51d1013399455d13b724452a1e74b8678ea927608bb927ba4dcd4d2a7fb5f047",
+      "golden_top.sta.rpt": "5b980272fc8ffe2603ba2528086b0862d3cfa9d20bd7ff6908448c63bde40ba6",
+      "golden_top.sta.summary": "600c98c64c6bdd32a2dfddd8626c6be5d77453f6a130bc9b520c374f260b1b73",
+      "scalar-paths/scalar-phase-2.rpt": "e3aa339bfd99e7ebc430a41637afb64df7d3a4e92bc7e8cba27cf49f63d6314b",
+      "scalar-paths/scalar-cr0-2.rpt": "83bb01be509cd6bb7330ffe52acd44d0f98a0a69f886355aeedf8413ccc94543",
+      "shell-fit.json": "dc2438973b05c2b10cd5edc70602ef43a354ef715ee760c363558017cbdcd085"
+    }
+  }
+}

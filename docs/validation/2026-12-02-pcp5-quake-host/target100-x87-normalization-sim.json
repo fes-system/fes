@@ -1,0 +1,69 @@
+{
+  "classification": "Exact-source focused P5 normalization simulation and SAT, not physical timing or hardware acceptance",
+  "source_revision": "7e2064de947c5a740308ee6cd70ecf02f759ba4b",
+  "sat": "Same shift count and normalized magnitude for all 64-bit inputs, including zero",
+  "focused": {
+    "profiles": [
+      "target100",
+      "bringup"
+    ],
+    "tests": [
+      "direct executor both profiles",
+      "target100 AT IRQ and restart"
+    ],
+    "result": "pass"
+  },
+  "lut6_proxy": {
+    "count_only": {
+      "levels_before": 9,
+      "levels_after": 4,
+      "count_before": 64,
+      "count_after": 69
+    },
+    "counter_plus_packed_barrel": {
+      "levels_before": 11,
+      "levels_after": 7,
+      "count_before": 288,
+      "count_after": 261
+    },
+    "counter_plus_separate_barrel_outputs": {
+      "levels_before": 11,
+      "levels_after": 7,
+      "count_before": 332,
+      "count_after": 485
+    },
+    "physical_area_or_timing_claim": false
+  },
+  "quake_executable_sha256": "7cdb244122cc607cc6f162524bfcac60f6d11d8ca2ff07473d6cd962311161fb",
+  "quake_rows_exact_match_vs_late_admission": [
+    "matched target100 replay paging=True scalar clocks=995 pairs=0",
+    "matched target100 replay paging=True paired clocks=951 pairs=47",
+    "matched target100 replay paging=False scalar clocks=931 pairs=0",
+    "matched target100 replay paging=False paired clocks=860 pairs=47",
+    "matched target100 no-wait paging=True scalar clocks=953 pairs=0",
+    "matched target100 no-wait paging=True paired clocks=885 pairs=47",
+    "matched target100 no-wait paging=False scalar clocks=881 pairs=0",
+    "matched target100 no-wait paging=False paired clocks=811 pairs=47",
+    "matched bringup replay paging=True scalar clocks=902 pairs=0",
+    "matched bringup replay paging=True paired clocks=866 pairs=47",
+    "matched bringup replay paging=False scalar clocks=817 pairs=0",
+    "matched bringup replay paging=False paired clocks=798 pairs=47",
+    "matched bringup no-wait paging=True scalar clocks=852 pairs=0",
+    "matched bringup no-wait paging=True paired clocks=820 pairs=47",
+    "matched bringup no-wait paging=False scalar clocks=770 pairs=0",
+    "matched bringup no-wait paging=False paired clocks=740 pairs=47"
+  ],
+  "full_boot": false,
+  "logs_sha256": {
+    "/home/deano/fes/out/cache/pcp5-100/x87-normalization-count/exact/target100.log": "06b66a8826d952e0df7e612c156588bc7e6066bb9919d49fcfdbcf0bc2c89dc2",
+    "/home/deano/fes/out/cache/pcp5-100/x87-normalization-count/exact/bringup.log": "a8ef8b77e49d2b5c0d0a7126f7aefd523ee13c614d08a246b08b395b5e6ef211",
+    "/home/deano/fes/out/cache/pcp5-100/x87-normalization-count/exact/exact-sat.log": "8c189bb716df8d9c5f3774a8efa5f191d20a9c10ff98e06b057b3a7f66d444b7",
+    "/home/deano/fes/out/cache/pcp5-100/x87-normalization-count/exact/normalization_exact.sv": "5c88b9088a1af69a933c93bd3b338ec315fba398839af1ab68895521b489e129",
+    "/home/deano/fes/out/cache/pcp5-100/x87-normalization-count/exact/exact-lut6-sensitivity.log": "05d68218e8fa20dc19e0bcaeb9c40e72f159e0d338bdc49e2de8b24bd7ef22f1",
+    "/home/deano/fes/out/cache/pcp5-100/x87-normalization-count/exact/frozen-rtl.sha256": "68b85f3b712797396d104a8ecd5e04522c0d439d78020d9cce2c7c6fa25db85a",
+    "/home/deano/fes/out/cache/pcp5-100/x87-norm8-exact.2eTOU3/target100-replay.log": "013e5c8b61f8007ccd41ea9308ad56fece088406fd61433393b30f58ad46fbd0",
+    "/home/deano/fes/out/cache/pcp5-100/x87-norm8-exact.2eTOU3/target100-no-wait.log": "07a2f4f8910711fc2c41456401daa6f80a48b016a7a0a23785736d2a652d46d8",
+    "/home/deano/fes/out/cache/pcp5-100/x87-norm8-exact.2eTOU3/bringup-replay.log": "15b05829d27f5372c67009fecbb32f65fdf8ccfa8f74d1363e83ee2ed74533a9",
+    "/home/deano/fes/out/cache/pcp5-100/x87-norm8-exact.2eTOU3/bringup-no-wait.log": "dd21ca34694da922f89ed97726b0717d1de87e43a3bd53b811d1e0158cc052d0"
+  }
+}

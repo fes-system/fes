@@ -1,0 +1,200 @@
+{
+  "release": "FreeDOS 1.4 packages at their FreeDOS-v1.4 tags; the kernel and SHARE built from FDOS/kernel release ke2046's source",
+  "tag": "FreeDOS-v1.4",
+  "packages": {
+    "kernel": {
+      "release": "https://github.com/FDOS/kernel/releases/tag/ke2046",
+      "version": "2046, 386 FAT12/FAT16 build with WIN31SUPPORT, built from source with the fes#1777 patch",
+      "license": "GPL-2.0 (upstream: v2 or later)",
+      "archives": {
+        "ke2046s.zip": {
+          "url": "https://github.com/FDOS/kernel/releases/download/ke2046/ke2046s.zip",
+          "sha256": "0ea71c9276aba7e1e371f42e8e17d4e9223ac4bedeacccce3ee700fc2866c5e3"
+        }
+      },
+      "files": {
+        "ke2046s.zip/SOURCE/ke2046/boot/boot.asm": "5ac89704061cc0f27a9cb58706f05be37cc6515a9ea3d465f31850b0c400201c",
+        "ke2046s.zip/SOURCE/ke2046/boot/magic.mac": "1bd189937f73fb87c239e54a89db57038f8d3a2cbd6b465b7f21327211ed9b9d",
+        "ke2046s.zip/SOURCE/ke2046/kernel/int2f.asm": "d1b48d46147f32951ee67dcb8a52c2ea6d02fa0a01c590a0a2fec3d7f54ded37",
+        "ke2046s.zip/SOURCE/ke2046/hdr/version.h": "bd38e66d28be664b9ba20f5695df5a4f8f4dcd4de2fb0f7f48abdc33fd19797d",
+        "ke2046s.zip/SOURCE/ke2046/COPYING": "2ec21c4f10e9fc6bafbc619cf905424162a0b6443e482d599a6d0d7718e9ae58"
+      },
+      "source_tree": "ke2046s.zip/SOURCE/ke2046",
+      "build": {
+        "toolchain": "openwatcom",
+        "patches": [
+          "cores/fes-pc386/sim/freedos-patches/ke2046-share-is-file-open-si.patch",
+          "cores/fes-pc386/sim/freedos-patches/ke2046-fixed-build-date.patch"
+        ],
+        "command": [
+          "make",
+          "all",
+          "COMPILER=owlinux",
+          "XCPU=386",
+          "XFAT=16",
+          "XUPX=",
+          "ALLCFLAGS=-DWIN31SUPPORT",
+          "NASMFLAGS=-DWIN31SUPPORT"
+        ],
+        "output": "bin/kernel.sys",
+        "sha256": "a356b365ab069b692aeb2360718d8b3a802c994e23e7e63ea282c12a2c916302"
+      },
+      "upstream_issue": "https://github.com/FDOS/kernel/issues/276",
+      "boot_asm": "ke2046s.zip/SOURCE/ke2046/boot/boot.asm",
+      "license_file": "ke2046s.zip/SOURCE/ke2046/COPYING"
+    },
+    "freecom": {
+      "repository": "https://gitlab.com/FreeDOS/base/freecom.git",
+      "commit": "5df932d608cc9ba6a4bc830627cad7bd2da70d8e",
+      "version": "0.86a",
+      "license": "GPL-2.0",
+      "files": {
+        "BIN/COMMAND.COM": "077808379e896476f7f69d62e6c8989d8fc23e8ef58d1c8492db1ac106784107",
+        "LICENSE": "e6f390535d95dc536feb9750189daeb6efe6cd4922826a3885411c3d547a58a5"
+      }
+    },
+    "fdisk": {
+      "repository": "https://gitlab.com/FreeDOS/base/fdisk.git",
+      "commit": "30606901591b949457ee506a13a65090db79a6a2",
+      "version": "1.4.3",
+      "license": "GPL-2.0",
+      "files": {
+        "SOURCE/FDISK/bootnorm.c": "0dcfe2855b9c1b99a4fe995454ae9b31eb97d7aa76feef41998f3769e4131503",
+        "LICENSE": "1b74ca46888e48fb3825350bb1b95d1954624f25de15ca2f9a8c800a5b320bab"
+      }
+    },
+    "himemx": {
+      "repository": "https://gitlab.com/FreeDOS/base/himemx.git",
+      "commit": "6a47f8469d4d7c8add7237bd3bb8abe1b9ea29f2",
+      "version": "3.38",
+      "license": "Public domain (Japheth's changes) over FD Himem, GPL and/or Artistic",
+      "files": {
+        "BIN/HimemX.exe": "abd7a5f5cae2a3a34e577e20097076062dd9177bb754058b35d754537d32fbbd",
+        "LICENSE": "0f01c95da3a84a7c77bda6b21d05df1bd36290e0f11e678d1124ea7dffd6da5f"
+      }
+    },
+    "jemm": {
+      "repository": "https://gitlab.com/FreeDOS/base/jemm.git",
+      "commit": "31c8c5f33eed57b1bdee17359f8f2efa1d6c8b8e",
+      "version": "5.85",
+      "license": "UMBM public domain; JEMM386 and JEMMEX partly Artistic License (DOC/JEMM/Readme.txt, section 9)",
+      "files": {
+        "BIN/UMBM.EXE": "cde451ef834d24d1e317521635fecd307dda87b79fa23d3cd19d645615f2e839",
+        "DOC/JEMM/Readme.txt": "54281883f6f29adf239e475e2eb2d3b1fdb12903b91c1704a9bd782d7c70d9e5",
+        "DOC/JEMM/Artistic.txt": "47e9026e597eb214ec7e9c0a5fe72311b67a81d26bcf4a3cfa6ab21eb8ffeca0"
+      }
+    },
+    "ctmouse": {
+      "repository": "https://gitlab.com/FreeDOS/base/ctmouse.git",
+      "commit": "39339c705aa22578da11eb999a1404fc8013a3ab",
+      "version": "2.1b4",
+      "license": "GPL-2.0",
+      "files": {
+        "BIN/CTMOUSE.EXE": "822cf550c9e19a22785722d2306aa08ede10ff20bfe931d5a81a15f77c5f363e",
+        "LICENSE": "75050be5fedb1f8c255dafc662bde92525bbdc92eb7e2361b63e27ca9080d91c"
+      }
+    },
+    "mem": {
+      "repository": "https://gitlab.com/FreeDOS/base/mem.git",
+      "commit": "ca0bf88a055d44d2f4eb778e5274ec4eae2fd12c",
+      "version": "1.12",
+      "license": "GPL-2.0",
+      "files": {
+        "BIN/MEM.EXE": "6f850921e0fdd40ad172099ec126831c17397e250963402fb03f4eb7c79dc9f4",
+        "LICENSE": "596cc0ba0061eb8e45ac8e93e2fdc8c84613272c0fec69491a81a951934f3dfe"
+      }
+    },
+    "share": {
+      "release": "https://github.com/FDOS/kernel/releases/tag/ke2046",
+      "version": "FDOS/kernel ke2046's share submodule (FDOS/share 47f3d425), with is_file_open (INT 2Fh 10A6h)",
+      "license": "GPL (src/share.c: GNU GPL; COPYING from the kernel source archive)",
+      "archives": {
+        "ke2046s.zip": {
+          "url": "https://github.com/FDOS/kernel/releases/download/ke2046/ke2046s.zip",
+          "sha256": "0ea71c9276aba7e1e371f42e8e17d4e9223ac4bedeacccce3ee700fc2866c5e3"
+        }
+      },
+      "files": {
+        "ke2046s.zip/SOURCE/ke2046/share/src/share.c": "8c6e36cd361a2971130efdfecb5754ae1feb00510120d273e5fb000a2b195525",
+        "ke2046s.zip/SOURCE/ke2046/COPYING": "2ec21c4f10e9fc6bafbc619cf905424162a0b6443e482d599a6d0d7718e9ae58"
+      },
+      "source_tree": "ke2046s.zip/SOURCE/ke2046/share",
+      "build": {
+        "toolchain": "ia16",
+        "patches": [],
+        "command": [
+          "make",
+          "-C",
+          "src",
+          "UPXARGS=true"
+        ],
+        "environment": {
+          "COMPILER": "gcc",
+          "CC": "ia16-elf-gcc",
+          "CFLAGS": "-mtsr -Wall -fpack-struct -mcmodel=tiny -c -Os -o",
+          "EXTRA_OBJS": "gcc_help.obj tnyprntf.obj kitten.obj",
+          "LD": "ia16-elf-gcc",
+          "LDFLAGS": "-mtsr share.obj ${EXTRA_OBJS} -o share.com -li86 -Wl,-Map=share.map"
+        },
+        "output": "src/share.com",
+        "sha256": "58469cef9be7d921d8a9fef37238f815d2842d2a063cff53f4e76d14fba2ff03"
+      },
+      "upstream_issue": "https://github.com/FDOS/share/issues/27",
+      "license_file": "ke2046s.zip/SOURCE/ke2046/COPYING"
+    }
+  },
+  "toolchains": {
+    "openwatcom": {
+      "version": "Open Watcom v2 2026-07-13 Build",
+      "license": "Sybase Open Watcom Public License 1.0 (license.txt)",
+      "archives": [
+        {
+          "name": "ow-snapshot.tar.xz",
+          "urls": [
+            "https://github.com/open-watcom/open-watcom-v2/releases/download/2026-07-13-Build/ow-snapshot.tar.xz",
+            "https://github.com/DeanoC/fes-pc386-toolchains/releases/download/v1/35e9c56ca93234ba0b8b596387815399317ea0548aeac1318f0674dca3921314-ow-snapshot.tar.xz"
+          ],
+          "sha256": "35e9c56ca93234ba0b8b596387815399317ea0548aeac1318f0674dca3921314"
+        }
+      ]
+    },
+    "ia16": {
+      "version": "gcc-ia16-elf 6.3.0-20260612.00, binutils 2.39-20260423.22, newlib 2.4.0-20260316.15, libi86 20260727 (tkchia/build-ia16 noble)",
+      "license": "GPL-3.0 (gcc, binutils); newlib and libi86 BSD-style",
+      "archives": [
+        {
+          "name": "binutils-ia16-elf_2.39-20260423.22-ppa260423231~noble_amd64.deb",
+          "urls": [
+            "https://ppa.launchpadcontent.net/tkchia/build-ia16/ubuntu/pool/main/b/binutils-ia16-elf/binutils-ia16-elf_2.39-20260423.22-ppa260423231~noble_amd64.deb",
+            "https://github.com/DeanoC/fes-pc386-toolchains/releases/download/v1/01112d3b45ac9ab04a750488caadb8c4855d99d95c7713c807dc34649c8c7c88-binutils-ia16-elf_2.39-20260423.22-ppa260423231.noble_amd64.deb"
+          ],
+          "sha256": "01112d3b45ac9ab04a750488caadb8c4855d99d95c7713c807dc34649c8c7c88"
+        },
+        {
+          "name": "gcc-ia16-elf_6.3.0-20260612.00-ppa260612104~noble_amd64.deb",
+          "urls": [
+            "https://ppa.launchpadcontent.net/tkchia/build-ia16/ubuntu/pool/main/g/gcc-ia16-elf/gcc-ia16-elf_6.3.0-20260612.00-ppa260612104~noble_amd64.deb",
+            "https://github.com/DeanoC/fes-pc386-toolchains/releases/download/v1/4a23a16d38366398b9c540745ccc46537d152517f96a324cf69c3d71db67e62d-gcc-ia16-elf_6.3.0-20260612.00-ppa260612104.noble_amd64.deb"
+          ],
+          "sha256": "4a23a16d38366398b9c540745ccc46537d152517f96a324cf69c3d71db67e62d"
+        },
+        {
+          "name": "libi86-ia16-elf_20260727-stage1gcc6.3.0-20260612.00-binutils2.39-20260423.22-ppa260727151~noble_amd64.deb",
+          "urls": [
+            "https://ppa.launchpadcontent.net/tkchia/build-ia16/ubuntu/pool/main/libi/libi86-ia16-elf/libi86-ia16-elf_20260727-stage1gcc6.3.0-20260612.00-binutils2.39-20260423.22-ppa260727151~noble_amd64.deb",
+            "https://github.com/DeanoC/fes-pc386-toolchains/releases/download/v1/233605e2175b8a30446f9acc6cef5b610d3c65b8ce091e7495269aa142b0d14c-libi86-ia16-elf_20260727-stage1gcc6.3.0-20260612.00-binutils2.39-20260423.22-ppa260727151.noble_amd64.deb"
+          ],
+          "sha256": "233605e2175b8a30446f9acc6cef5b610d3c65b8ce091e7495269aa142b0d14c"
+        },
+        {
+          "name": "libnewlib-ia16-elf_2.4.0-20260316.15-stage1gcc6.3.0-20260612.00-binutils2.39-20260423.22-ppa260612104~noble_amd64.deb",
+          "urls": [
+            "https://ppa.launchpadcontent.net/tkchia/build-ia16/ubuntu/pool/main/libn/libnewlib-ia16-elf/libnewlib-ia16-elf_2.4.0-20260316.15-stage1gcc6.3.0-20260612.00-binutils2.39-20260423.22-ppa260612104~noble_amd64.deb",
+            "https://github.com/DeanoC/fes-pc386-toolchains/releases/download/v1/b6e88fbd5cd6cb40cebba748e6c39efb41f13b466ba71ebef77412bd2b81b0ba-libnewlib-ia16-elf_2.4.0-20260316.15-stage1gcc6.3.0-20260612.00-binutils2.39-20260423.22-ppa260612104.noble_amd64.deb"
+          ],
+          "sha256": "b6e88fbd5cd6cb40cebba748e6c39efb41f13b466ba71ebef77412bd2b81b0ba"
+        }
+      ]
+    }
+  }
+}

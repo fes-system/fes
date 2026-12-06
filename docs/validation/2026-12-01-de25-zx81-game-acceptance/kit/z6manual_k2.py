@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""z6manual_k2.py RUN (claim K2; z6manual.py from K1 with the K2 hold, a 20 s cadence capture after RUN, and Z6_OUT): Z6 on Kit D25 driven from the analysis host: each screen is a hold grab, cropped and
+point-sampled to 256x192 on Powerboat (ffmpeg neighbor), decoded here with the open ZX80 character set; answers
+are typed through the hold's zx op. Writes z6-RUN.json next to this script's runs."""
+import json, re, subprocess, sys, time, os
+RUN = sys.argv[1]
+HOLD = '/data/de25-zx81-corpus/K2/hold'
+KIT = '/data/claude-zx81corpus/eightyone'
+OUT = os.environ.get('Z6_OUT', os.getcwd())   # analysis-host directory for grabs and the run JSON
+def ssh(c): return subprocess.run(['ssh', 'powerboat', c], capture_output=True, text=True, check=True).stdout
+def op(*ops):
+    q = ' '.join("'" + json.dumps(o) + "'" for o in ops)
+    out = ssh(f'cd /data/de25-zx81-corpus && kit2/cmd.py K2/hold {q}')
+    return [json.loads(l) for l in out.splitlines() if l.strip()]
+def screen(name):
+    op({'op': 'grab', 'name': name})
+    ssh(f'cd {HOLD}/fr && ffmpeg -v error -y -i {name}.png -vf "crop=768:576:577:286,scale=256:192:flags=neighbor,format=gray" {name}.pgm')
+    subprocess.run(['scp', '-q', f'powerboat:{HOLD}/fr/{name}.pgm', f'{OUT}/{name}.pgm'], check=True)
+    out = subprocess.run(['docker', 'run', '--rm', '--network', 'none', '-v', f'{OUT}:/o', '-v', f'{KIT}/kit:/k:ro',
+                          '-v', f'{KIT}/cs:/cs:ro', 'fes-eightyone-wine:3', 'python3', '/k/zxstate.py', 'grid', f'/o/{name}.pgm',
+                          '/cs/open80.cs', '--zx80'], capture_output=True, text=True, check=True).stdout
+    return [l[1:-1] for l in out.splitlines()]
+def typ(v):
+    keys = [['shift', 'j'] if ch == '-' else ch for ch in str(v)] + ['Return']
+    op({'op': 'zx', 'keys': keys, 'gap': 0.4})
+    time.sleep(1.5)
+pk = {l.split()[0]: l.split()[1].rsplit('/', 1)[1][:-6] for l in ssh(f'cat {HOLD}/packages').splitlines()}
+st = json.loads(ssh(f'cat {HOLD}/cases.json'))
+mid = st.get('media', {}).get('cmwd-add.o')
+if not mid:
+    mid = json.loads(op({'op': 'cli', 'args': ['core-media-install', '/data/de25-zx81-corpus/private/cmwd-add.o']})[-1]['result']['out'])['media_id']
+rec = {'run': RUN}
+g = json.loads(op({'op': 'cli', 'args': ['core-entry', f'ZX corpus K2 z6 r{RUN}', pk['fes.zx81-zx80'], 'cassette', mid]})[-1]['result']['out'])['game_id']
+rec['game_id'] = g
+rec['launch'] = op({'op': 'launch', 'game_id': g}, {'op': 'sleep', 's': 20})[0]['result']
+op({'op': 'zx', 'keys': ['w', 'Return']}, {'op': 'sleep', 's': 12})
+rec['loaded'] = [l for l in screen(f'm{RUN}-loaded') if l.strip()][:3]
+op({'op': 'zx', 'keys': ['r', 'Return']}, {'op': 'sleep', 's': 3})
+rec['video'] = op({'op': 'video_start', 'name': f'z6r{RUN}-cadence', 's': 20})[-1].get('result')
+time.sleep(22)
+rec['video_stop'] = op({'op': 'video_stop'})[-1].get('result')
+rec['answers'] = []
+for kind in ('right', 'wrong'):
+    s = '\n'.join(screen(f'm{RUN}-{kind}-q'))
+    m = re.search(r'WHAT IS \((-?\d+)([+-])(\d+)I\) \+ \((-?\d+)([+-])(\d+)I\)', s)
+    if not m:
+        rec['answers'].append({'kind': kind, 'error': 'no sum', 'screen': s.splitlines()}); break
+    a, bs, b, c, ds, d = m.groups()
+    E = int(a) + int(c); F = int(b) * (1 if bs == '+' else -1) + int(d) * (1 if ds == '+' else -1)
+    re_ans = E if kind == 'right' else E + 1
+    typ(re_ans); typ(F); time.sleep(2)
+    after = [l.strip() for l in screen(f'm{RUN}-{kind}-a') if l.strip()]
+    rec['answers'].append({'kind': kind, 'sum': m.group(0), 'expected': [E, F], 'answered': [re_ans, F], 'screen_after': after})
+    op({'op': 'zx', 'keys': ['Return']}); time.sleep(2)
+rec['stop'] = op({'op': 'stop'}, {'op': 'sleep', 's': 5}, {'op': 'session'})[-1]['result'].get('state')
+op({'op': 'launch', 'game_id': g}, {'op': 'sleep', 's': 20})
+rec['relaunch_boot'] = [l for l in screen(f'm{RUN}-relaunch-boot') if l.strip()]
+op({'op': 'zx', 'keys': ['w', 'Return']}, {'op': 'sleep', 's': 12}, {'op': 'zx', 'keys': ['a', 'Return']}, {'op': 'sleep', 's': 3})
+rec['relaunch_list'] = [l for l in screen(f'm{RUN}-relaunch-list') if l.strip()][:4]
+rec['stop2'] = op({'op': 'stop'}, {'op': 'sleep', 's': 5}, {'op': 'session'})[-1]['result'].get('state')
+json.dump(rec, open(f'{OUT}/z6-r{RUN}.json', 'w'), indent=1)
+print(json.dumps(rec, indent=1))

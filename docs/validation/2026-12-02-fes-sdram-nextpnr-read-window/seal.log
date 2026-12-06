@@ -1,0 +1,3 @@
+MAKEFLAGS= MFLAGS= python3 scripts/build_fes_ramtest.py --cache-root "/home/deano/fes/out/cache/misteross-toolchains" --gpu-router "HIP"
+/home/deano/fes-scratch/fes-sdram-read-window/sources/misteross/build/packages/9ac0f618f743f518d554a013fd33349417dffb866517ff465ac59aa3e9d43f68
+SEAL EXIT 0

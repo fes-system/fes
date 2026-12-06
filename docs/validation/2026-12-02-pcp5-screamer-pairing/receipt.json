@@ -1,0 +1,183 @@
+{
+  "run_directory": "/data/projects/fes-pcp5-screamer-native.Q7JfXi",
+  "sample": "DOS Screamer retail race, QEMU one instruction per translation block",
+  "inputs": {
+    "disk": "bea5fe8ab95301790ff72bdd57100715e40e78e692ac41a13b06f87ae52dbf8a",
+    "qemu": "b1bdc29d5a168c95f68f168b22e48e763b9e8b1bb5ad3e1f9daa05782fec7e98",
+    "bios": "4ee65f3d02c5e37c3c358618334de65c5b161fac6504aaacd39675eb4ecb80ca",
+    "vgabios": "88277c3ebff60fe83696d99d44b7eee4426112ee1763c87347c30a5b75781932",
+    "plugin_header": "ceca12f3ba448340b38223617b1c66d7b92e0e0d78687d1e108c42287542836e",
+    "plugin_source": "cc3da9e34413f6918a4ef1965f7734cebd31d2a1f4e5e04d0ae9a33e84e194c1"
+  },
+  "template_sha256": {
+    "menu": "aa8d9e60a486d6ea761414d50cd69e9e937a428fcefcac8fad16917283cf2de3",
+    "name": "824008958ad8cc7f992262dbcaecddc55da252552e8b08b910976b51fce6eb24",
+    "track": "ac9bd15017f3a6e89c11a972c1d506a40b7dd33737a6236a0eaa20bf3eaed3df",
+    "car": "69e19fbbf68dfb68da43c417b165290a624e0217ee4f55bd040514875cfcd48e",
+    "load": "3f49b1bf44a08131c5e09a511c200f46a2a23e0cdce86e267d03b7eb238cfd99"
+  },
+  "source_sha256": {
+    "screamer_replay.cpp": "31e813c1c26d956bb3cf448226ef60b76a6903f0589126df315f44c6d6446171",
+    "screamer_replay.py": "934aadb314a9b6bbeb36dc14728c2c029cfff5facd5c0d363cfb944960045df8",
+    "screamer_trace.c": "cc3da9e34413f6918a4ef1965f7734cebd31d2a1f4e5e04d0ae9a33e84e194c1",
+    "screamer_trace.py": "3c04be988667237ff3f91915e23c9798a439cc173155e8a04b509a4670c9339e"
+  },
+  "capture_paths_sha256": {
+    "AUTOEXEC.BAT": "8598cd5acee518c2d13067e36d03c0cae9a3dad28de6cab7a5277bfcdf50097c",
+    "command.json": "8a8cb6b8070ae500d34ce3214b2ed35ad7fc49148f20ce5d9f6b0ea870e2cb55",
+    "inputs.json": "cc22f895e8dbd87dd19e30a16f4f764c117f204c9f45fe85c9236950869850a7",
+    "navigation.json": "9ff1a7574e78e989b59aecfad85c6bbdcfc0441d8971a5ebce141406487f5165",
+    "trace.so": "a0234cd5d942c01a0e3d58ee86b6419a3f5bbb94f09960473b0d240207c45d18",
+    "instructions.txt": "91eb4079329c27e38cc8c77390704aefbeb3f34f4f4158897cbec0a204e35764",
+    "menu.ppm": "79e23e876eef28b988f6218075f97684ee9f14e8aca3511a2203106c60b20f85",
+    "name.ppm": "f597636e6bb1e1d9e779c6a4921f15180038f98a5b261ad4fc4febb773310c25",
+    "track.ppm": "5a897300476d99138e2e805267ccce9d8a6e5146ee90709a94b1e24bd856cf4e",
+    "car.ppm": "fda4e3568a3109d2dddc5710bbadd86c8b8698ef036856808f3280505869be91",
+    "load.ppm": "501f2c0d7a2cd2a4f73a7e18d08a957d751f691661f54cb96c0d985d801ef5c5"
+  },
+  "tested_replay_receipt_sha256": "60a20e1f198a3130d2b8c54452b6f8dbcd6a3802133608406befd55948c0a7f5",
+  "navigation": [
+    {
+      "page": "menu",
+      "distance": 9.230571331213088
+    },
+    {
+      "page": "name",
+      "distance": 8.956262868794754
+    },
+    {
+      "page": "track",
+      "distance": 2.245655880463367
+    },
+    {
+      "page": "car",
+      "distance": 11.02036396772065
+    },
+    {
+      "page": "load",
+      "distance": 0.0
+    }
+  ],
+  "hud_events": [
+    {
+      "value": 15,
+      "blit": 226
+    },
+    {
+      "value": 14,
+      "blit": 290
+    },
+    {
+      "value": 13,
+      "blit": 299
+    },
+    {
+      "value": 12,
+      "blit": 308
+    },
+    {
+      "value": 11,
+      "blit": 318
+    },
+    {
+      "value": 10,
+      "blit": 328
+    },
+    {
+      "value": 9,
+      "blit": 338
+    }
+  ],
+  "qemu": [
+    "/home/deano/.codex/worktrees/5a63/fes/out/dev/dx-pop/screamer/tools/sysroot/usr/bin/qemu-system-i386",
+    "-machine",
+    "pc",
+    "-accel",
+    "tcg,one-insn-per-tb=on",
+    "-cpu",
+    "pentium",
+    "-m",
+    "16",
+    "-nodefaults",
+    "-no-reboot",
+    "-nic",
+    "none",
+    "-display",
+    "none",
+    "-qmp",
+    "stdio",
+    "-bios",
+    "/home/deano/.codex/worktrees/5a63/fes/out/dev/dx-pop/screamer/tools/sysroot/usr/share/seabios/bios.bin",
+    "-device",
+    "VGA,romfile=/home/deano/.codex/worktrees/5a63/fes/out/dev/dx-pop/screamer/tools/sysroot/usr/share/seabios/vgabios-stdvga.bin",
+    "-audiodev",
+    "none,id=none",
+    "-device",
+    "sb16,audiodev=none",
+    "-drive",
+    "file=/data/projects/fes-pcp5-screamer-native.Q7JfXi/run/disk.img,format=raw,if=ide,index=0",
+    "-rtc",
+    "base=1996-01-01T12:00:00,clock=vm",
+    "-boot",
+    "c",
+    "-icount",
+    "shift=5,sleep=off",
+    "-plugin",
+    "/data/projects/fes-pcp5-screamer-native.Q7JfXi/run/trace.so,out=/data/projects/fes-pcp5-screamer-native.Q7JfXi/run/instructions.txt"
+  ],
+  "replay": {
+    "trace_sha256": "91eb4079329c27e38cc8c77390704aefbeb3f34f4f4158897cbec0a204e35764",
+    "windows": [
+      {
+        "window": 1,
+        "records": 16386,
+        "offered": 1127,
+        "verified_pairs": 1127,
+        "distinct_sites": 273,
+        "forwarded_flags": 555,
+        "alu": 542,
+        "loads": 505,
+        "stores": 80
+      },
+      {
+        "window": 2,
+        "records": 16386,
+        "offered": 3133,
+        "verified_pairs": 3133,
+        "distinct_sites": 98,
+        "forwarded_flags": 1670,
+        "alu": 1531,
+        "loads": 1332,
+        "stores": 270
+      },
+      {
+        "window": 3,
+        "records": 16386,
+        "offered": 3257,
+        "verified_pairs": 3257,
+        "distinct_sites": 73,
+        "forwarded_flags": 1780,
+        "alu": 1599,
+        "loads": 1385,
+        "stores": 273
+      }
+    ],
+    "negative_controls": [
+      "wrong_countdown",
+      "wrong_store_value"
+    ],
+    "reference_revision": "30cfd566ecc8deb33e56e801e32b444a7041b6d2",
+    "reference_build_key": "90ad0e29c2c3b4f4",
+    "reference_inputs": {
+      "adapter.o": "12b5b563bf4aa8e97faa5778819e06ac8d28e4e197291f43cc9796920fc0136b",
+      "paramtree.o": "6b8ba5842ba2bfe611cc7268c331fff50214859a164c95895d966de277893e44",
+      "libcpu.a": "27dd9776411fad8cf9ce214cfd9bfe18c1aa520729139a16e4f08b0f9a94fc6f",
+      "libfpu.a": "3157ea2ea589426f4f380a1a63da5e62ccf810d00d0bfd810f4770ebd561919f",
+      "libsoftfloat.a": "c0d1318e2292947480185502a9bba65b26aac46500e3ee9dfdad6dbe019fe4a7",
+      "libcpudb.a": "a23b0a203229e68174a10d8d02254e8a339d33817ac8b2e8d729eba633571494"
+    },
+    "rtl_sha256": "1188c0ab21e293c5f4804b928a2b51ef9bdba61ebd485280ff87beb5d1a6afff",
+    "replay_sha256": "31e813c1c26d956bb3cf448226ef60b76a6903f0589126df315f44c6d6446171",
+    "platform_sha256": "f7963e76cdbed0af9dd08d1eda06cf39b4e67eba460d8feb2727b2394e2b8e26"
+  }
+}

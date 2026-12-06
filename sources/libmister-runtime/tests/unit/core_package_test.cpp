@@ -1,0 +1,1589 @@
+// Copyright 2026 FogCast contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "de25_standard_descriptor.hpp"
+#include "native/core_package.hpp"
+#include "native/core_driver.hpp"
+#include "native/de25_core_contract.hpp"
+#include "native/sha256.hpp"
+
+#include <algorithm>
+#include <assert.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <array>
+#include <cerrno>
+#include <cstdint>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace {
+
+const char* const kFixtures = "tests/fixtures/core-bundle-v2";
+
+std::string ReadFile(const std::string& path)
+{
+	std::ifstream input(path, std::ios::binary);
+	assert(input.good());
+	return std::string(std::istreambuf_iterator<char>(input),
+		std::istreambuf_iterator<char>());
+}
+
+void WriteFile(const std::string& path, const std::string& bytes)
+{
+	const int descriptor = open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
+	assert(descriptor >= 0);
+	std::size_t offset = 0;
+	while (offset < bytes.size()) {
+		const ssize_t count = write(descriptor, bytes.data() + offset,
+			bytes.size() - offset);
+		assert(count > 0);
+		offset += static_cast<std::size_t>(count);
+	}
+	assert(close(descriptor) == 0);
+}
+
+struct TempDirectory {
+	TempDirectory()
+	{
+		char pattern[] = "/tmp/libmister-core-package.XXXXXX";
+		char* created = mkdtemp(pattern);
+		assert(created != nullptr);
+		path = created;
+	}
+	TempDirectory(const TempDirectory&) = delete;
+	TempDirectory& operator=(const TempDirectory&) = delete;
+	TempDirectory(TempDirectory&& other) noexcept
+		: path(std::move(other.path)), entries(std::move(other.entries))
+	{
+		other.path.clear();
+	}
+	~TempDirectory()
+	{
+		if (path.empty()) return;
+		for (const std::string& name : entries) {
+			const std::string entry = path + "/" + name;
+			struct stat metadata = {};
+			if (lstat(entry.c_str(), &metadata) != 0) continue;
+			if (S_ISDIR(metadata.st_mode)) assert(rmdir(entry.c_str()) == 0);
+			else assert(unlink(entry.c_str()) == 0);
+		}
+		assert(rmdir(path.c_str()) == 0);
+	}
+	void Add(const std::string& name, const std::string& bytes)
+	{
+		WriteFile(path + "/" + name, bytes);
+		entries.push_back(name);
+	}
+	std::string path;
+	std::vector<std::string> entries;
+};
+
+TempDirectory PackageFromFixture(const std::string& manifest)
+{
+	TempDirectory package;
+	package.Add("manifest.toml", ReadFile(std::string(kFixtures) +
+		"/manifests/" + manifest + ".toml"));
+	package.Add("core.rbf", ReadFile(std::string(kFixtures) +
+		"/payloads/" + (manifest == "invalid-empty-payload" ?
+		"empty.rbf" : "fes-fixture.rbf")));
+	return package;
+}
+
+std::string Digest(const std::string& input, const std::vector<std::size_t>& chunks)
+{
+	mister::native::Sha256 hash;
+	std::size_t offset = 0;
+	for (const std::size_t chunk : chunks) {
+		assert(chunk <= input.size() - offset);
+		hash.Update(input.data() + offset, chunk);
+		offset += chunk;
+	}
+	assert(offset == input.size());
+	return mister::native::Sha256Hex(hash.Final());
+}
+
+void TestSha256StandardVectorsAndStreaming()
+{
+	struct Vector { std::string input, expected; };
+	const std::vector<Vector> vectors = {
+		{"", "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"},
+		{"abc", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"},
+		{std::string(55, 'a'), "9f4390f8d30c2dd92ec9f095b65e2b9ae9b0a925a5258e241c9f1e910f734318"},
+		{std::string(56, 'a'), "b35439a4ac6f0948b6d6f9e3c6af0f5f590ce20f1bde7090ef7970686ec6738a"},
+		{std::string(64, 'a'), "ffe054fe7ae0cb6dc65c3af9b61d5209f439851db43d0ba5997337df154668eb"},
+		{std::string(65, 'a'), "635361c48bb9eab14198e76ea8ab7f1a41685d6ad62aa9146d301d4f17eb0ae0"},
+	};
+	for (const Vector& vector : vectors) {
+		assert(Digest(vector.input, {vector.input.size()}) == vector.expected);
+		std::vector<std::size_t> chunks(vector.input.size(), 1);
+		assert(Digest(vector.input, chunks) == vector.expected);
+	}
+}
+
+void TestAllSharedFixturesAndExactIdentity()
+{
+	struct Valid { const char* name; const char* id; };
+	const std::vector<Valid> valid = {
+		{"valid-basic", "b131f98291e946c63d94a4b73f13f7ef9efe1bafda9f96ae1a13a2bff5f2a2f0"},
+		{"valid-semver-prerelease-build", "03e7a0f933040eb392f73e14e37c4be9fa710249e47a24e49d67bc764a7e20a9"},
+		{"valid-unknown-abi", "033fd02cab5ca1533d617e9adecbb2e975182672aebf669b9b9b7485f2a5d4ae"},
+		{"valid-multibyte-bounds", "4e96d5f93d7c3477f8107e1a708e64c0daf607e8f6b628b9edfd15b784779d34"},
+		{"valid-literal-strings", "5b3ec8ce5c12e347f1cce73ea858090c5204777a666d864a5b30672a34cbf2ab"},
+		{"valid-dotted-keys", "ee3cedac57cfa50585540b8a8909aedb636a09c36dd9240b82a48305ae8b1a83"},
+		{"valid-inline-tables", "ab48a770796990d08f3e8ba0404335af2f99cd06c4f6b1790f4e03db62f6b299"},
+	};
+	for (const Valid& fixture : valid) {
+		TempDirectory package = PackageFromFixture(fixture.name);
+		mister::native::OpenedCorePackage opened;
+		const mister::Error error = mister::native::OpenCorePackage(
+			package.path, fixture.id, &opened);
+		if (!error.ok()) fprintf(stderr, "%s: %s\n", fixture.name, error.message.c_str());
+		assert(error.ok());
+		assert(opened.package_id == fixture.id);
+		assert(opened.payload.fd() >= 0 && opened.payload.size() == 12);
+		assert(opened.manifest_bytes == ReadFile(package.path + "/manifest.toml"));
+	}
+
+	const std::vector<std::string> invalid = {
+		"invalid-missing-field", "invalid-wrong-type", "invalid-unknown-field",
+		"invalid-duplicate-key", "invalid-duplicate-interface", "invalid-utf8",
+		"invalid-empty-name", "invalid-oversized-name-utf8",
+		"invalid-oversized-description-utf8", "invalid-boolean-size",
+		"invalid-boolean-version", "invalid-float-size", "invalid-float-version",
+		"invalid-payload-file", "invalid-payload-digest", "invalid-payload-size",
+		"invalid-control-character", "invalid-malformed-repository",
+		"invalid-malformed-repository-uri", "invalid-malformed-revision",
+		"invalid-oversized-manifest", "invalid-empty-payload",
+	};
+	for (const std::string& fixture : invalid) {
+		TempDirectory package = PackageFromFixture(fixture);
+		mister::native::OpenedCorePackage opened;
+		const mister::Error error = mister::native::OpenCorePackage(
+			package.path, "", &opened);
+		if (error.code != mister::ErrorCode::invalid_request)
+			fprintf(stderr, "%s unexpectedly admitted: %s\n", fixture.c_str(), error.message.c_str());
+		assert(error.code == mister::ErrorCode::invalid_request);
+		assert(opened.payload.fd() == -1);
+	}
+}
+
+void TestDescriptorFieldsAndCompatibilityAreSeparate()
+{
+	TempDirectory package = PackageFromFixture("valid-basic");
+	mister::native::OpenedCorePackage opened;
+	assert(mister::native::OpenCorePackage(package.path,
+		"b131f98291e946c63d94a4b73f13f7ef9efe1bafda9f96ae1a13a2bff5f2a2f0",
+		&opened).ok());
+	const mister::native::CoreDescriptor& descriptor = opened.descriptor;
+	assert(descriptor.format == 2 && descriptor.core.id == "fes.pong");
+	assert(descriptor.core.name == "FES Pong" && descriptor.core.system.empty());
+	assert(descriptor.target.platform == "de10_nano");
+	assert(descriptor.target.device == "5CSEBA6U23I7");
+	assert(descriptor.target.programming_profile == "fes-gp-v1");
+	assert(descriptor.payload.file == "core.rbf" && descriptor.payload.size == 12);
+	assert(descriptor.abi.id == "fes.simple-game");
+	assert(descriptor.abi.major == 1 && descriptor.abi.minor == 0);
+	assert(descriptor.interfaces.size() == 2);
+	assert(descriptor.build.id == "0123456789abcdef0123456789abcdef");
+	assert(mister::native::CheckCoreCompatibility(descriptor).ok());
+
+	TempDirectory future = PackageFromFixture("valid-unknown-abi");
+	mister::native::OpenedCorePackage unknown;
+	assert(mister::native::OpenCorePackage(future.path, "", &unknown).ok());
+	assert(mister::native::CheckCoreCompatibility(unknown.descriptor).code ==
+		mister::ErrorCode::unsupported_abi);
+
+	auto incompatible = descriptor;
+	incompatible.abi.minor = 1;
+	assert(!mister::native::CheckCoreCompatibility(incompatible).ok());
+	incompatible = descriptor;
+	incompatible.target.platform = "vendor.board";
+	assert(!mister::native::CheckCoreCompatibility(incompatible).ok());
+	incompatible = descriptor;
+	incompatible.target.programming_profile = "development-contained-v1";
+	assert(mister::native::CheckCoreCompatibility(incompatible).code ==
+		mister::ErrorCode::unsupported_programming_profile);
+	incompatible = descriptor;
+	incompatible.target.programming_profile = "mister-v1";
+	incompatible.abi = {"mister", 1, 0};
+	incompatible.interfaces.clear();
+	assert(mister::native::CheckCoreCompatibility(incompatible).code ==
+		mister::ErrorCode::unsupported_programming_profile);
+	incompatible.abi.minor = 1;
+	assert(!mister::native::CheckCoreCompatibility(incompatible).ok());
+	incompatible = descriptor;
+	incompatible.interfaces[0].major = 2;
+	assert(!mister::native::CheckCoreCompatibility(incompatible).ok());
+	incompatible = descriptor;
+	incompatible.interfaces[0].minor = 1;
+	assert(!mister::native::CheckCoreCompatibility(incompatible).ok());
+	incompatible = descriptor;
+	incompatible.interfaces.push_back({"vendor.optional", 7, 9, false});
+	assert(mister::native::CheckCoreCompatibility(incompatible).ok());
+	incompatible = descriptor;
+	incompatible.interfaces.erase(incompatible.interfaces.begin());
+	assert(!mister::native::CheckCoreCompatibility(incompatible).ok());
+}
+
+void TestSimpleComputerCompatibilityRequiresKeyboardVideoAndMedia()
+{
+	mister::native::CoreDescriptor descriptor;
+	descriptor.target.platform = "de10_nano";
+	descriptor.target.device = "5CSEBA6U23I7";
+	descriptor.target.programming_profile = "fes-gp-v1";
+	descriptor.abi = {"fes.simple-computer", 1, 0};
+	descriptor.interfaces = {
+		{"fes.keyboard", 1, 0, true},
+		{"fes.video.fixed-720p60", 1, 0, true},
+		{"fes.media.blob", 1, 0, true},
+	};
+	assert(mister::native::CheckCoreCompatibility(descriptor).ok());
+	auto missing = descriptor;
+	missing.interfaces.pop_back();
+	assert(!mister::native::CheckCoreCompatibility(missing).ok());
+	auto linked_cartridge = missing;
+	linked_cartridge.format = 3;
+	linked_cartridge.rom.role = "cartridge";
+	assert(mister::native::CheckCoreCompatibility(linked_cartridge).ok());
+	linked_cartridge.rom.role = "firmware";
+	assert(!mister::native::CheckCoreCompatibility(linked_cartridge).ok());
+	auto gamepad = descriptor;
+	gamepad.interfaces.push_back({"fes.gamepad", 1, 0, true});
+	assert(!mister::native::CheckCoreCompatibility(gamepad).ok());
+	auto stream = descriptor;
+	stream.interfaces.push_back({"fes.media.blob-stream", 1, 0, true});
+	assert(mister::native::CheckCoreCompatibility(stream).ok());
+	stream.interfaces.back().major = 2;
+	assert(!mister::native::CheckCoreCompatibility(stream).ok());
+	stream.interfaces.back().required = false;
+	assert(mister::native::CheckCoreCompatibility(stream).ok());
+	stream.interfaces.back() = {"fes.media.blob-stream", 1, 0, true};
+	stream.interfaces.erase(stream.interfaces.begin() + 2);
+	assert(!mister::native::CheckCoreCompatibility(stream).ok()); // legacy remains required
+	auto audio = descriptor;
+	audio.interfaces.push_back({"fes.audio.pcm-s16-stereo-48k", 1, 0, true});
+	assert(mister::native::CheckCoreCompatibility(audio).ok());
+	audio.interfaces.back().required = false;
+	assert(!mister::native::CheckCoreCompatibility(audio).ok());
+	audio.interfaces.back() = {"fes.audio.pcm-s16-stereo-48k", 2, 0, true};
+	assert(!mister::native::CheckCoreCompatibility(audio).ok());
+ auto display=descriptor;
+ display.interfaces.push_back({"fes.video.session-display",1,0,true});
+ assert(!mister::native::CheckCoreCompatibility(display).ok());
+ display.interfaces.push_back({"fes.memory.hps-ddr",1,0,true});
+ // A plane from before the shared display plane is refused before
+ // programming, and the shared plane is not a display on its own.
+ assert(mister::native::CheckCoreCompatibility(display).code==mister::ErrorCode::unsupported_interface);
+ auto plane_only=descriptor;
+ plane_only.interfaces.push_back({"fes.memory.hps-ddr",1,0,true});
+ plane_only.interfaces.push_back({"fes.fabric.video.display-plane",1,0,true});
+ assert(mister::native::CheckCoreCompatibility(plane_only).code==mister::ErrorCode::unsupported_interface);
+ display.interfaces.push_back({"fes.fabric.video.display-plane",1,0,true});
+ assert(mister::native::CheckCoreCompatibility(display).ok());
+ for(unsigned i=3;i<6;++i) {
+  auto invalid=display;invalid.interfaces[i].required=false;
+  assert(!mister::native::CheckCoreCompatibility(invalid).ok());
+  invalid=display;invalid.interfaces[i].minor=1;
+  assert(!mister::native::CheckCoreCompatibility(invalid).ok());
+ }
+}
+
+void TestLinkedCartridgeRejectsResetHeldMediaContracts()
+{
+	mister::CoreDescriptor descriptor;
+	descriptor.format = 3;
+	descriptor.rom.role = "cartridge";
+	descriptor.target = {"de10_nano", "5CSEBA6U23I7", "fes-gp-v1"};
+	descriptor.abi = {"fes.application", 1, 0};
+	descriptor.interfaces = {{"fes.video.fixed-720p60", 1, 0, true}};
+	assert(mister::native::CheckCoreCompatibility(descriptor).ok());
+	auto game = descriptor;
+	game.abi = {"fes.simple-game", 1, 0};
+	game.interfaces.push_back({"fes.gamepad", 1, 0, true});
+	game.interfaces.push_back({"fes.firmware.blob", 1, 0, true});
+	assert(mister::native::CheckCoreCompatibility(game).code == mister::ErrorCode::unsupported_interface);
+	descriptor.interfaces.push_back({"fes.media.blob", 1, 0, true});
+	assert(mister::native::CheckCoreCompatibility(descriptor).code == mister::ErrorCode::unsupported_interface);
+	descriptor.rom.role = "firmware";
+	assert(mister::native::CheckCoreCompatibility(descriptor).ok());
+	descriptor.rom.role = "cartridge";
+	descriptor.abi = {"fes.simple-computer", 1, 0};
+	descriptor.interfaces.push_back({"fes.keyboard", 1, 0, true});
+	assert(mister::native::CheckCoreCompatibility(descriptor).ok());
+	descriptor.interfaces.push_back({"fes.media.blob-stream", 1, 0, true});
+	assert(mister::native::CheckCoreCompatibility(descriptor).code == mister::ErrorCode::unsupported_interface);
+	descriptor.rom.role = "firmware";
+	assert(mister::native::CheckCoreCompatibility(descriptor).ok());
+}
+
+void TestDeveloperVideoSocketCompatibility() {
+ for (const auto* marker : {"fes.fabric.video.raster-rgb888", "fes.fabric.video.native-pixels"}) {
+ mister::CoreDescriptor d;
+ d.format=2;d.core.id="fes.coleco";d.target={"de10_nano","5CSEBA6U23I7","fes-gp-v1"};d.abi={"fes.application",1,0};
+ d.interfaces={{"fes.video.fixed-720p60",1,0,true},{"fes.expansion.coleco-bus",2,0,false},{marker,1,0,false}};
+ assert(mister::native::CheckCoreCompatibility(d).ok());
+ auto changed=d;changed.core.id="fes.other";assert(!mister::native::CheckCoreCompatibility(changed).ok());
+ changed=d;changed.format=3;assert(!mister::native::CheckCoreCompatibility(changed).ok());
+ changed.rom.role="cartridge";changed.rom.source_size=16384;
+ assert(!mister::native::CheckCoreCompatibility(changed).ok());
+ changed=d;changed.format=4;assert(!mister::native::CheckCoreCompatibility(changed).ok());
+ changed.roms={{"coleco-bios","firmware",8192,0},{"coleco-cart","cartridge",16384,8192}};
+ assert(mister::native::CheckCoreCompatibility(changed).ok());
+ changed.roms[1].source_size=131072;assert(!mister::native::CheckCoreCompatibility(changed).ok());
+ changed.roms[1].source_size=16384;changed.roms[0].role="cartridge";
+ assert(!mister::native::CheckCoreCompatibility(changed).ok());
+ changed=d;changed.interfaces.back().required=true;assert(!mister::native::CheckCoreCompatibility(changed).ok());
+ changed=d;changed.interfaces.back().minor=1;assert(!mister::native::CheckCoreCompatibility(changed).ok());
+ changed=d;changed.interfaces.back().major=2;assert(!mister::native::CheckCoreCompatibility(changed).ok());
+ changed=d;changed.interfaces[1].major=1;assert(!mister::native::CheckCoreCompatibility(changed).ok());
+ changed=d;changed.interfaces[1].required=true;assert(!mister::native::CheckCoreCompatibility(changed).ok());
+ changed=d;changed.interfaces.push_back(d.interfaces.back());assert(!mister::native::CheckCoreCompatibility(changed).ok());
+ changed=d;changed.interfaces.push_back({std::string(marker)=="fes.fabric.video.native-pixels" ?
+  "fes.fabric.video.raster-rgb888" : "fes.fabric.video.native-pixels",1,0,false});
+ assert(!mister::native::CheckCoreCompatibility(changed).ok());
+ changed=d;changed.interfaces.push_back({"unknown.operational.capability",1,0,true});assert(!mister::native::CheckCoreCompatibility(changed).ok());
+ if (std::string(marker)=="fes.fabric.video.native-pixels") {
+  changed=d;changed.abi={"fes.simple-game",1,0};assert(!mister::native::CheckCoreCompatibility(changed).ok());
+ }
+ }
+}
+
+// A running application machine, such as the Coleco native shell, may carry
+// the shared session plane. It needs HPS DDR and the display plane, and it is
+// never also the idle MENU's display.
+void TestApplicationSessionDisplayCompatibility()
+{
+ mister::CoreDescriptor d;
+ d.format=4;d.roms={{"coleco-bios","firmware",8192,0},{"coleco-cart","cartridge",16384,8192}};d.core.id="fes.coleco";
+ d.target={"de10_nano","5CSEBA6U23I7","fes-gp-v1"};d.abi={"fes.application",1,0};
+ d.interfaces={{"fes.video.fixed-720p60",1,0,true},{"fes.expansion.coleco-bus",2,0,false},
+  {"fes.fabric.video.native-pixels",1,0,false},{"fes.memory.hps-ddr",1,0,true},
+  {"fes.video.session-display",1,0,true},{"fes.fabric.video.display-plane",1,0,true}};
+ assert(mister::native::CheckCoreCompatibility(d).ok());
+ for(std::size_t i=3;i<6;++i) {
+  auto changed=d;changed.interfaces.erase(changed.interfaces.begin()+i);
+  assert(mister::native::CheckCoreCompatibility(changed).code==mister::ErrorCode::unsupported_interface);
+  changed=d;changed.interfaces[i].required=false;
+  assert(mister::native::CheckCoreCompatibility(changed).code==mister::ErrorCode::unsupported_interface);
+  changed=d;changed.interfaces[i].minor=1;
+  assert(mister::native::CheckCoreCompatibility(changed).code==mister::ErrorCode::unsupported_interface);
+ }
+ auto menu=d;menu.interfaces.push_back({"fes.video.menu-display",1,0,true});
+ assert(mister::native::CheckCoreCompatibility(menu).code==mister::ErrorCode::unsupported_interface);
+}
+
+void TestApplicationCompatibilityComposesInterfaces()
+{
+	mister::native::CoreDescriptor descriptor;
+	descriptor.target.platform = "de10_nano";
+	descriptor.target.device = "5CSEBA6U23I7";
+	descriptor.target.programming_profile = "fes-gp-v1";
+	descriptor.abi = {"fes.application", 1, 0};
+	descriptor.interfaces = {{"fes.video.fixed-720p60", 1, 0, true}};
+	assert(mister::native::CheckCoreCompatibility(descriptor).ok());
+	{
+		auto menu = descriptor;
+		menu.interfaces.push_back({"fes.memory.hps-ddr",1,0,true});
+		menu.interfaces.push_back({"fes.video.menu-display",1,0,true});
+		assert(mister::native::CheckCoreCompatibility(menu).ok());
+		menu.interfaces.back().required=false;
+		assert(!mister::native::CheckCoreCompatibility(menu).ok());
+		menu.interfaces.back().required=true;
+		auto blitter = menu;
+		blitter.interfaces.push_back({"fes.video.menu-blitter",1,0,true});
+		assert(mister::native::CheckCoreCompatibility(blitter).ok());
+		// Firmware may declare any blitter minor up to the runtime's.
+		blitter.interfaces.back().minor=1;
+		assert(mister::native::CheckCoreCompatibility(blitter).ok());
+		blitter.interfaces.back().minor=2;
+		assert(!mister::native::CheckCoreCompatibility(blitter).ok());
+		blitter.interfaces.back().minor=0;
+		blitter.interfaces.back().required=false;
+		assert(!mister::native::CheckCoreCompatibility(blitter).ok());
+		blitter.interfaces.back().required=true;
+		blitter.interfaces.erase(blitter.interfaces.begin()+2);
+		assert(!mister::native::CheckCoreCompatibility(blitter).ok());
+		menu.interfaces.erase(menu.interfaces.begin()+1);
+		assert(!mister::native::CheckCoreCompatibility(menu).ok());
+	}
+	{
+		auto ports = descriptor;
+		ports.interfaces.push_back({"fes.keypad.ports", 1, 0, true});
+		assert(!mister::native::CheckCoreCompatibility(ports).ok());
+		ports.interfaces.push_back({"fes.gamepad.ports", 1, 0, true});
+		assert(mister::native::CheckCoreCompatibility(ports).ok());
+		ports.interfaces.push_back({"fes.gamepad", 1, 0, true});
+		assert(!mister::native::CheckCoreCompatibility(ports).ok());
+	}
+	descriptor.interfaces.push_back({"fes.gamepad", 1, 0, true});
+	assert(mister::native::CheckCoreCompatibility(descriptor).ok());
+	descriptor.interfaces.push_back({"fes.audio.pcm-s16-stereo-48k", 1, 0, true});
+	assert(mister::native::CheckCoreCompatibility(descriptor).ok());
+	descriptor.interfaces.back().required = false;
+	assert(!mister::native::CheckCoreCompatibility(descriptor).ok());
+	descriptor.interfaces.back().required = true;
+	descriptor.interfaces.back().minor = 1;
+	assert(!mister::native::CheckCoreCompatibility(descriptor).ok());
+	descriptor.interfaces.back().required = false;
+	assert(mister::native::CheckCoreCompatibility(descriptor).ok());
+	descriptor.interfaces.pop_back();
+	descriptor.interfaces.push_back({"fes.media.blob-stream", 1, 0, true});
+	assert(!mister::native::CheckCoreCompatibility(descriptor).ok());
+	descriptor.interfaces.push_back({"fes.media.blob", 1, 0, true});
+	assert(mister::native::CheckCoreCompatibility(descriptor).ok());
+	auto optional = descriptor;
+	optional.interfaces.back().required = false;
+	assert(!mister::native::CheckCoreCompatibility(optional).ok());
+	auto firmware = descriptor;
+	firmware.interfaces.push_back({"fes.firmware.blob", 1, 0, false});
+	assert(mister::native::CheckCoreCompatibility(firmware).ok());
+	firmware.interfaces.back().required = true;
+	assert(!mister::native::CheckCoreCompatibility(firmware).ok());
+	firmware.interfaces.back().minor = 1;
+	assert(!mister::native::CheckCoreCompatibility(firmware).ok());
+	firmware.interfaces.back().required = false;
+	assert(mister::native::CheckCoreCompatibility(firmware).ok());
+	// HPS DDR is operational: required when declared, like every other operational interface.
+	auto memory = descriptor;
+	memory.interfaces.push_back({"fes.memory.hps-ddr", 1, 0, true});
+	assert(mister::native::CheckCoreCompatibility(memory).ok());
+	memory.interfaces.back().required = false;
+	assert(mister::native::CheckCoreCompatibility(memory).code ==
+		mister::ErrorCode::unsupported_interface);
+	memory.interfaces.back().minor = 1;
+	assert(mister::native::CheckCoreCompatibility(memory).ok());
+	memory.interfaces.back().required = true;
+	assert(mister::native::CheckCoreCompatibility(memory).code ==
+		mister::ErrorCode::unsupported_interface);
+	for (const char* abi : {"fes.simple-game", "fes.computer"}) {
+		auto other = memory;
+		other.abi = {abi, 1, 0};
+		other.interfaces = {{"fes.video.fixed-720p60", 1, 0, true},
+			{"fes.memory.hps-ddr", 1, 0, true}};
+		if (other.abi.id == "fes.simple-game") {
+			other.interfaces.push_back({"fes.gamepad", 1, 0, true});
+			assert(mister::native::CheckCoreCompatibility(other).code ==
+				mister::ErrorCode::unsupported_interface);
+		} else {
+			assert(mister::native::CheckCoreCompatibility(other).ok());
+		}
+	}
+	descriptor.interfaces.push_back({"vendor.extension", 9, 9, false});
+	assert(mister::native::CheckCoreCompatibility(descriptor).ok());
+	descriptor.interfaces.back().required = true;
+	assert(!mister::native::CheckCoreCompatibility(descriptor).ok());
+	descriptor.interfaces.pop_back();
+	descriptor.interfaces.push_back({"fes.keyboard", 1, 0, true});
+	assert(!mister::native::CheckCoreCompatibility(descriptor).ok());
+	descriptor.interfaces.pop_back();
+	descriptor.interfaces.erase(descriptor.interfaces.begin());
+	assert(!mister::native::CheckCoreCompatibility(descriptor).ok());
+}
+
+void TestDirectoryAdmissionAndRetainedPayload()
+{
+	TempDirectory rooted = PackageFromFixture("valid-basic");
+	mister::native::OpenedCorePackage rooted_opened;
+	assert(mister::native::OpenCorePackage({"/tmp"}, rooted.path, "",
+		&rooted_opened).ok());
+	assert(mister::native::OpenCorePackage({"/usr/share/mister-runtime/core-packages"},
+		rooted.path, "", &rooted_opened).code ==
+		mister::ErrorCode::invalid_package);
+	assert(mister::native::OpenCorePackage({rooted.path}, rooted.path,
+		"", &rooted_opened).code == mister::ErrorCode::invalid_package);
+	assert(mister::native::OpenCorePackage({"/tmp"},
+		"/tmp/../tmp/" + rooted.path.substr(5), "", &rooted_opened).code ==
+		mister::ErrorCode::invalid_package);
+	assert(mister::native::OpenCorePackage({"/tmp"}, rooted.path + "/",
+		"", &rooted_opened).code == mister::ErrorCode::invalid_package);
+	TempDirectory symlink_root;
+	assert(symlink(rooted.path.c_str(),
+		(symlink_root.path + "/linked").c_str()) == 0);
+	symlink_root.entries.push_back("linked");
+	assert(mister::native::OpenCorePackage({symlink_root.path},
+		symlink_root.path + "/linked", "", &rooted_opened).code ==
+		mister::ErrorCode::invalid_package);
+
+	TempDirectory extra = PackageFromFixture("valid-basic");
+	extra.Add("unexpected", "x");
+	mister::native::OpenedCorePackage opened;
+	assert(mister::native::OpenCorePackage(extra.path, "", &opened).code ==
+		mister::ErrorCode::invalid_request);
+
+	TempDirectory symlink_package;
+	assert(symlink((std::string(kFixtures) + "/manifests/valid-basic.toml").c_str(),
+		(symlink_package.path + "/manifest.toml").c_str()) == 0);
+	symlink_package.entries.push_back("manifest.toml");
+	symlink_package.Add("core.rbf", "fes-fixture\n");
+	assert(mister::native::OpenCorePackage(symlink_package.path, "", &opened).code ==
+		mister::ErrorCode::invalid_request);
+
+	TempDirectory fifo_package;
+	fifo_package.Add("manifest.toml", ReadFile(std::string(kFixtures) +
+		"/manifests/valid-basic.toml"));
+	assert(mkfifo((fifo_package.path + "/core.rbf").c_str(), 0600) == 0);
+	fifo_package.entries.push_back("core.rbf");
+	assert(mister::native::OpenCorePackage(fifo_package.path, "", &opened).code ==
+		mister::ErrorCode::invalid_request);
+
+	TempDirectory retained = PackageFromFixture("valid-basic");
+	assert(mister::native::OpenCorePackage(retained.path, "", &opened).ok());
+	const int retained_fd = opened.payload.fd();
+	assert(rename((retained.path + "/core.rbf").c_str(),
+		(retained.path + "/original.rbf").c_str()) == 0);
+	retained.entries[1] = "original.rbf";
+	retained.Add("core.rbf", "replacement\n");
+	char bytes[12] = {};
+	assert(pread(retained_fd, bytes, sizeof(bytes), 0) == 12);
+	assert(std::string(bytes, sizeof(bytes)) == "fes-fixture\n");
+}
+
+void TestExpectedIdentityAndParserExceptions()
+{
+	TempDirectory package = PackageFromFixture("valid-basic");
+	mister::native::OpenedCorePackage opened;
+	assert(mister::native::OpenCorePackage(package.path,
+		std::string(64, '0'), &opened).code == mister::ErrorCode::invalid_request);
+	assert(opened.payload.fd() == -1);
+
+	std::string manifest = ReadFile(package.path + "/manifest.toml");
+	const std::string marker = "name = \"FES Pong\"";
+	const std::size_t position = manifest.find(marker);
+	assert(position != std::string::npos);
+	std::string nested = "name = ";
+	for (int depth = 0; depth < 70; ++depth) nested += "[";
+	nested += "\"FES Pong\"";
+	for (int depth = 0; depth < 70; ++depth) nested += "]";
+	manifest.replace(position, marker.size(), nested);
+	assert(unlink((package.path + "/manifest.toml").c_str()) == 0);
+	package.entries.erase(package.entries.begin());
+	package.Add("manifest.toml", manifest);
+	const mister::Error error = mister::native::OpenCorePackage(package.path, "", &opened);
+	assert(error.code == mister::ErrorCode::invalid_request);
+	assert(error.message.find("parse") != std::string::npos);
+}
+
+void TestRepositoryMatchesSharedRfc3986Contract()
+{
+	const std::string original = "https://example.invalid/fes-pong";
+	struct Case { const char* repository; bool valid; };
+	const std::vector<Case> cases = {
+		{"https://example.invalid/repo@rev", true},
+		{"https://example.invalid/a?x=@ok#f/@", true},
+		{"https://[::1]/repo", true},
+		{"https://[v1.alpha]/repo", true},
+		{"https://:80/path", true},
+		{"https://example.invalid:/path", true},
+		{"https://", false},
+		{"https:///path", false},
+		{"https://?q", false},
+		{"https://#fragment", false},
+		{"https://example.invalid/path[bad]", false},
+		{"https://example.invalid/a#b#c", false},
+		{"https://example.invalid:port/path", false},
+		{"https://example.invalid/%zz", false},
+		{"https://[", false},
+		{"https://user@example.invalid/repo", false},
+	};
+	for (const Case& item : cases) {
+		TempDirectory package = PackageFromFixture("valid-basic");
+		std::string manifest = ReadFile(package.path + "/manifest.toml");
+		const std::size_t position = manifest.find(original);
+		assert(position != std::string::npos);
+		manifest.replace(position, original.size(), item.repository);
+		assert(unlink((package.path + "/manifest.toml").c_str()) == 0);
+		package.entries.erase(package.entries.begin());
+		package.Add("manifest.toml", manifest);
+		mister::native::OpenedCorePackage opened;
+		const mister::Error error = mister::native::OpenCorePackage(package.path, "", &opened);
+		if (error.ok() != item.valid)
+			fprintf(stderr, "repository parity mismatch for %s: %s\n",
+				item.repository, error.message.c_str());
+		assert(error.ok() == item.valid);
+	}
+}
+
+void TestCoreSystemPresenceIsValidatedAndFesGpRequiresOmission()
+{
+	const std::string marker = "version = \"0.1.0\"";
+	{
+		TempDirectory package = PackageFromFixture("valid-basic");
+		std::string manifest = ReadFile(package.path + "/manifest.toml");
+		const std::size_t position = manifest.find(marker);
+		assert(position != std::string::npos);
+		manifest.insert(position + marker.size(), "\nsystem = \"\"");
+		assert(unlink((package.path + "/manifest.toml").c_str()) == 0);
+		package.entries.erase(package.entries.begin());
+		package.Add("manifest.toml", manifest);
+		mister::native::OpenedCorePackage opened;
+		assert(mister::native::OpenCorePackage(package.path, "", &opened).code ==
+			mister::ErrorCode::invalid_request);
+	}
+	{
+		TempDirectory package = PackageFromFixture("valid-basic");
+		std::string manifest = ReadFile(package.path + "/manifest.toml");
+		const std::size_t position = manifest.find(marker);
+		assert(position != std::string::npos);
+		manifest.insert(position + marker.size(), "\nsystem = \"pong\"");
+		assert(unlink((package.path + "/manifest.toml").c_str()) == 0);
+		package.entries.erase(package.entries.begin());
+		package.Add("manifest.toml", manifest);
+		mister::native::OpenedCorePackage opened;
+		assert(mister::native::OpenCorePackage(package.path, "", &opened).ok());
+		assert(opened.descriptor.core.system == "pong");
+		assert(mister::native::CheckCoreCompatibility(opened.descriptor).code ==
+			mister::ErrorCode::unsupported_abi);
+	}
+}
+
+void TestMissingOrNonTableCoreIsRejectedWithoutChangingResult()
+{
+	auto expect_invalid = [](const std::string& manifest) {
+		TempDirectory package = PackageFromFixture("valid-basic");
+		assert(unlink((package.path + "/manifest.toml").c_str()) == 0);
+		package.entries.erase(package.entries.begin());
+		package.Add("manifest.toml", manifest);
+		mister::native::OpenedCorePackage opened;
+		opened.descriptor.core.id = "unchanged-core";
+		opened.manifest_bytes = "unchanged-manifest";
+		opened.package_id = "unchanged-package";
+		const mister::Error error =
+			mister::native::OpenCorePackage(package.path, "", &opened);
+		assert(error.code == mister::ErrorCode::invalid_request);
+		assert(opened.descriptor.core.id == "unchanged-core");
+		assert(opened.manifest_bytes == "unchanged-manifest");
+		assert(opened.payload.fd() == -1);
+		assert(opened.package_id == "unchanged-package");
+	};
+
+	const std::string original = ReadFile(std::string(kFixtures) +
+		"/manifests/valid-basic.toml");
+	const std::size_t core_begin = original.find("[core]\n");
+	const std::size_t core_end = original.find("[target]\n", core_begin);
+	assert(core_begin != std::string::npos && core_end != std::string::npos);
+	std::string missing = original;
+	missing.erase(core_begin, core_end - core_begin);
+	expect_invalid(missing);
+	std::string non_table = original;
+	non_table.replace(core_begin, core_end - core_begin, "core = \"not-a-table\"\n\n");
+	expect_invalid(non_table);
+}
+
+void TestSharedFormat3IdentityAndManifestFixtures()
+{
+	const std::string root = "tests/fixtures/core-bundle-v3/";
+	struct Case { const char* name; const char* map; const char* identity; bool structural; };
+	const std::vector<Case> cases = {
+		{"valid-basic", "maps/valid-basic.json", "4485543fd9c97cee6177e17300e6d6f5fe46aed9ac90a2ba0dc4663c042ee752", true},
+		{"valid-cartridge", "maps/valid-basic.json", "99dc4eeb0cd0f4a95ec394af59e57a06ea7d342afd733573b200b5f183eea313", true},
+		{"valid-literal-rom", "maps/valid-basic.json", "d038cd4a27b4b3cf806831bf084632412acf578b11b43722399b995c7d636928", true},
+		{"invalid-missing-rom", "maps/valid-basic.json", "", false},
+		{"invalid-rom-role", "maps/valid-basic.json", "", false},
+		{"invalid-rom-id", "maps/valid-basic.json", "", false},
+		{"invalid-rom-file", "maps/valid-basic.json", "", false},
+		{"invalid-rom-size", "maps/valid-basic.json", "", false},
+		{"invalid-rom-digest", "maps/valid-basic.json", "", false},
+		{"invalid-source-size-true", "maps/valid-basic.json", "", false},
+		{"invalid-source-size-1024-0", "maps/valid-basic.json", "", false},
+		{"invalid-source-size-1025", "maps/valid-basic.json", "", false},
+		{"invalid-source-size-0", "maps/valid-basic.json", "", false},
+		{"invalid-source-size-263168", "maps/valid-basic.json", "", false},
+		{"invalid-rom-unknown-field", "maps/valid-basic.json", "", false},
+		{"invalid-rom-missing-field", "maps/valid-basic.json", "", false},
+		{"invalid-v2-with-rom", "maps/valid-basic.json", "", false},
+		{"invalid-map-format", "maps/invalid-map-format.json", "", true},
+		{"invalid-map-boolean-format", "maps/invalid-map-boolean-format.json", "", true},
+		{"invalid-map-device", "maps/invalid-map-device.json", "", true},
+		{"invalid-map-encoding", "maps/invalid-map-encoding.json", "", true},
+		{"invalid-map-base", "maps/invalid-map-base.json", "", true},
+		{"invalid-map-source-size", "maps/invalid-map-source-size.json", "", true},
+		{"invalid-map-unknown", "maps/invalid-map-unknown.json", "", true},
+		{"invalid-map-missing", "maps/invalid-map-missing.json", "", true},
+		{"invalid-map-blocks-empty", "maps/invalid-map-blocks-empty.json", "", true},
+		{"invalid-map-blocks-null", "maps/invalid-map-blocks-null.json", "", true},
+		{"invalid-map-block-unknown", "maps/invalid-map-block-unknown.json", "", true},
+		{"invalid-map-bel-empty", "maps/invalid-map-bel-empty.json", "", true},
+		{"invalid-map-bel-large", "maps/invalid-map-bel-large.json", "", true},
+		{"invalid-map-offset", "maps/invalid-map-offset.json", "", true},
+		{"invalid-map-words", "maps/invalid-map-words.json", "", true},
+		{"invalid-map-word-null", "maps/invalid-map-word-null.json", "", true},
+		{"invalid-map-word-length", "maps/invalid-map-word-length.json", "", true},
+		{"invalid-map-duplicate-bit", "maps/invalid-map-duplicate-bit.json", "", true},
+		{"invalid-map-low-bit", "maps/invalid-map-low-bit.json", "", true},
+		{"invalid-map-high-bit", "maps/invalid-map-high-bit.json", "", true},
+		{"invalid-map-boolean-bit", "maps/invalid-map-boolean-bit.json", "", true},
+		{"invalid-map-float-bit", "maps/invalid-map-float-bit.json", "", true},
+		{"invalid-map-duplicate-key", "maps/invalid-map-duplicate-key.json", "", true},
+		{"invalid-map-trailing", "maps/invalid-map-trailing.json", "", true},
+		{"invalid-map-utf8", "maps/invalid-map-utf8.json", "", true},
+		{"invalid-map-null", "maps/invalid-map-null.json", "", true},
+	};
+	for (const auto& fixture : cases) {
+		TempDirectory package;
+		package.Add("manifest.toml", ReadFile(root + "manifests/" + fixture.name + ".toml"));
+		package.Add("core.rbf", ReadFile(root + "payloads/fes-fixture.rbf"));
+		package.Add("rom-map.json", ReadFile(root + fixture.map));
+		mister::native::OpenedCorePackage opened;
+		const auto error = mister::native::OpenCorePackage(package.path, fixture.identity, &opened);
+		if (error.ok() != fixture.structural)
+			fprintf(stderr, "%s: %s\n", fixture.name, error.message.c_str());
+		assert(error.ok() == fixture.structural);
+		// Semantic map validation belongs to the target agent; compatibility
+		// inspection is independent from receipt-bound activation.
+		if (error.ok()) {
+			assert(mister::native::RecheckCorePackage(opened).ok());
+			assert(mister::native::CheckCoreCompatibility(opened.descriptor).ok());
+		}
+	}
+}
+
+void TestNanoHeldROMInspectionDoesNotGrantCompatibility()
+{
+	const std::string root = "tests/fixtures/core-bundle-v3/";
+	for (const int bytes : {4096, 8192}) {
+		const std::string name = "valid-nano-" + std::to_string(bytes);
+		TempDirectory package;
+		package.Add("manifest.toml", ReadFile(root + "manifests/" + name + ".toml"));
+		package.Add("core.rbf", ReadFile(root + "payloads/fes-fixture.rbf"));
+		package.Add("rom-map.json", ReadFile(root + "maps/" + name + ".json"));
+		mister::native::OpenedCorePackage opened;
+		assert(mister::native::OpenCorePackage(package.path, "", &opened).ok());
+		assert(mister::native::RecheckCorePackage(opened).ok());
+		assert(mister::native::CheckCoreCompatibility(opened.descriptor).code == mister::ErrorCode::unsupported_target);
+	}
+}
+
+void TestSharedFormat4TwoSourceFixture()
+{
+	const std::string root = "tests/fixtures/core-bundle-v4/";
+	const std::string manifest = ReadFile(root + "manifests/valid-basic.toml");
+	const std::string payload = ReadFile(root + "payloads/fes-fixture.rbf");
+	const std::string map = ReadFile(root + "maps/valid-basic.json");
+	TempDirectory package;
+	package.Add("manifest.toml", manifest);
+	package.Add("core.rbf", payload);
+	package.Add("rom-map.json", map);
+	mister::native::OpenedCorePackage opened;
+	const auto error = mister::native::OpenCorePackage(package.path,
+		"ed3e0c4b53492ed40c930ec8dd60b445a50072de529eb71013ae0a10e28b21ba", &opened);
+	assert(error.ok());
+	assert(opened.descriptor.format == 4);
+	assert(opened.descriptor.roms.size() == 2);
+	assert(opened.descriptor.roms[0].role == "firmware");
+	assert(opened.descriptor.roms[1].role == "cartridge");
+	assert(mister::native::RecheckCorePackage(opened).ok());
+	for (unsigned changed = 0; changed < 3; ++changed) {
+		TempDirectory tampered;
+		std::string member[] = {manifest, payload, map};
+		member[changed][member[changed].size() - 1] ^= 1;
+		tampered.Add("manifest.toml", member[0]);
+		tampered.Add("core.rbf", member[1]);
+		tampered.Add("rom-map.json", member[2]);
+		mister::native::OpenedCorePackage ignored;
+		assert(!mister::native::OpenCorePackage(tampered.path, "", &ignored).ok());
+	}
+}
+
+void TestFormat3IdentityAndRetainedMap()
+{
+	const std::string map = "{\"fixture\":true}\n";
+	const std::string payload = ReadFile(std::string(kFixtures) + "/payloads/fes-fixture.rbf");
+	std::string manifest = ReadFile(std::string(kFixtures) + "/manifests/valid-basic.toml");
+	manifest.replace(manifest.find("format = 2"), 10, "format = 3");
+	manifest += "\n[rom]\nid = \"bios.main\"\nrole = \"firmware\"\nsource_size = 8192\n"
+		"file = \"rom-map.json\"\nsize = " + std::to_string(map.size()) +
+		"\nsha256 = \"" + Digest(map, {map.size()}) + "\"\n";
+	auto identity = [&](const std::string& domain) {
+		std::string bytes = domain;
+		for (const auto& part : {manifest, payload, map}) {
+			for (unsigned i = 0; i < 8; ++i)
+				bytes.push_back(static_cast<char>(static_cast<std::uint64_t>(part.size()) >> (8 * i)));
+			bytes += part;
+		}
+		return Digest(bytes, {bytes.size()});
+	};
+	TempDirectory package;
+	package.Add("manifest.toml", manifest);
+	package.Add("core.rbf", payload);
+	package.Add("rom-map.json", map);
+	mister::native::OpenedCorePackage opened;
+	assert(mister::native::OpenCorePackage(package.path, identity("FES-CORE-PACKAGE-3\n"), &opened).ok());
+	assert(opened.descriptor.format == 3 && opened.descriptor.rom.source_size == 8192);
+	assert(opened.descriptor.rom.id == "bios.main" && opened.rom_map.fd() >= 0);
+	assert(mister::native::CheckCoreCompatibility(opened.descriptor).ok());
+	assert(!mister::native::OpenCorePackage(package.path, identity("FES-CORE-PACKAGE-2\n"), &opened).ok());
+	package.Add("extra", "x");
+	assert(!mister::native::OpenCorePackage(package.path, "", &opened).ok());
+	assert(unlink((package.path + "/extra").c_str()) == 0);
+	int fd = open((package.path + "/rom-map.json").c_str(), O_WRONLY);
+	assert(fd >= 0 && pwrite(fd, "!", 1, 0) == 1 && close(fd) == 0);
+	assert(!mister::native::RecheckCorePackage(opened).ok());
+	assert(!mister::native::OpenCorePackage(package.path, "", &opened).ok());
+	assert(unlink((package.path + "/rom-map.json").c_str()) == 0);
+	assert(!mister::native::OpenCorePackage(package.path, "", &opened).ok());
+	WriteFile(package.path + "/rom-map.json", map);
+	assert(mister::native::OpenCorePackage(package.path, "", &opened).ok());
+	assert(unlink((package.path + "/rom-map.json").c_str()) == 0);
+	WriteFile(package.path + "/rom-map.json", "replacement");
+	assert(mister::native::RecheckCorePackage(opened).ok()); // retained descriptor
+	assert(unlink((package.path + "/rom-map.json").c_str()) == 0);
+	WriteFile(package.path + "/rom-map.json", map);
+	for (const auto& mutation : std::vector<std::pair<std::string, std::string>>{
+		{"id = \"bios.main\"", "id = \"BIOS\""}, {"role = \"firmware\"", "role = \"other\""},
+		{"source_size = 8192", "source_size = 1025"}, {"source_size = 8192", "source_size = true"},
+		{"source_size = 8192", "source_size = 0"}, {"source_size = 8192", "source_size = 263168"},
+		{"file = \"rom-map.json\"", "file = \"other.json\""},
+		{"[rom]", "[rom]\nextra = 1"}, {"source_size = 8192\n", ""}}) {
+		std::string bad = manifest;
+		bad.replace(bad.find(mutation.first), mutation.first.size(), mutation.second);
+		assert(unlink((package.path + "/manifest.toml").c_str()) == 0);
+		WriteFile(package.path + "/manifest.toml", bad);
+		assert(!mister::native::OpenCorePackage(package.path, "", &opened).ok());
+	}
+}
+
+void TestComputerCompatibilityComposesRecognizedInterfaces()
+{
+	using Interface = mister::CoreInterface;
+	mister::CoreDescriptor descriptor;
+	descriptor.format = 2;
+	descriptor.target = {"de10_nano", "5CSEBA6U23I7", "fes-gp-v1"};
+	descriptor.abi = {"fes.computer", 1, 0};
+	descriptor.interfaces = {{"fes.video.fixed-720p60", 1, 0, true},
+		{"fes.keyboard.hid", 1, 0, true}, {"fes.gamepad.ports", 1, 0, true},
+		{"fes.audio.pcm-s16-stereo-48k", 1, 0, true}, {"fes.media.apple2-floppy", 1, 0, true},
+		{"fes.expansion.apple2-bus", 1, 0, false}};
+	assert(mister::native::CheckCoreCompatibility(descriptor).ok());
+	mister::VersionedContract layout{"unset", 9, 9};
+	assert(mister::native::CorePersistenceLayout(descriptor, &layout).ok() && layout.id.empty());
+	auto check = [](const mister::CoreDescriptor& candidate) {
+		return mister::native::CheckCoreCompatibility(candidate);
+	};
+	// Video alone is a complete computer; everything else composes independently.
+	auto video = descriptor;
+	video.interfaces = {{"fes.video.fixed-720p60", 1, 0, true}};
+	assert(check(video).ok());
+	// Atari ST uses the same computer ABI with one exact floppy interface.
+	auto atari = descriptor;
+	atari.interfaces[4].id = "fes.media.atari-st-floppy";
+	atari.interfaces[5].id = "fes.expansion.atari-st-bus";
+	assert(check(atari).ok());
+    auto extended = atari;
+    extended.interfaces.push_back({"fes.media.atari-st-floppy-geometry", 1, 0, true});
+    assert(check(extended).ok());
+    for(unsigned bad=0;bad<4;++bad) {
+        auto malformed=extended;
+        if(bad==0) malformed.interfaces.back().required=false;
+        if(bad==1) malformed.interfaces.back().minor=1;
+        if(bad==2) malformed.interfaces.back().major=2;
+        if(bad==3) malformed.interfaces.erase(malformed.interfaces.begin()+4);
+        assert(check(malformed).code==mister::ErrorCode::unsupported_interface);
+    }
+
+	auto zx81_tape = video;
+	zx81_tape.interfaces.push_back({"fes.media.zx81-tape", 1, 0, true});
+	assert(check(zx81_tape).ok());
+	// Sealed ZX81 producer manifest: required DDR, session display and its
+	// shared plane, plus the optional rear bus. Session display without DDR,
+	// or 1.5.0's opaque plane without the shared plane, is rejected.
+	auto zx81 = video;
+	zx81.interfaces.push_back({"fes.keyboard.hid", 1, 0, true});
+	zx81.interfaces.push_back({"fes.gamepad.ports", 1, 0, true});
+	zx81.interfaces.push_back({"fes.audio.pcm-s16-stereo-48k", 1, 0, true});
+	zx81.interfaces.push_back({"fes.media.zx81-tape", 1, 0, true});
+	zx81.interfaces.push_back({"fes.video.session-display", 1, 0, true});
+	assert(check(zx81).code == mister::ErrorCode::unsupported_interface);
+	zx81.interfaces.push_back({"fes.memory.hps-ddr", 1, 0, true});
+	auto opaque = zx81;
+	opaque.interfaces.push_back({"fes.expansion.zx81-bus", 2, 0, false});
+	assert(check(opaque).code == mister::ErrorCode::unsupported_interface);
+	zx81.interfaces.push_back({"fes.fabric.video.display-plane", 1, 0, true});
+	zx81.interfaces.push_back({"fes.expansion.zx81-bus", 2, 0, false});
+	assert(check(zx81).ok());
+	// Sealed Spectrum producer manifest: its tape is the 2.0 PZX deck, so the
+	// 1.0 .tap unit, or a newer minor, is refused.
+	auto spectrum = video;
+	for (const char* id : {"fes.keyboard.hid", "fes.gamepad.ports", "fes.audio.pcm-s16-stereo-48k",
+		"fes.memory.hps-ddr", "fes.video.session-display", "fes.fabric.video.display-plane"})
+		spectrum.interfaces.push_back({id, 1, 0, true});
+	spectrum.interfaces.push_back({"fes.media.spectrum-tape", 2, 0, true});
+	spectrum.interfaces.push_back({"fes.expansion.spectrum-bus", 1, 0, false});
+	assert(check(spectrum).ok());
+	auto spectrum_tape = spectrum;
+	spectrum_tape.interfaces[spectrum_tape.interfaces.size() - 2].major = 1;
+	assert(check(spectrum_tape).code == mister::ErrorCode::unsupported_interface);
+	spectrum_tape = spectrum;
+	spectrum_tape.interfaces[spectrum_tape.interfaces.size() - 2].minor = 1;
+	assert(check(spectrum_tape).code == mister::ErrorCode::unsupported_interface);
+	// The Pentagon adds the unit-1 disk; it needs the cassette and HPS DDR and
+	// must be required. Its controller sub-interfaces are optional host data.
+	auto pentagon = spectrum;
+	pentagon.interfaces.push_back({"fes.media.spectrum-disk", 1, 0, true});
+	pentagon.interfaces.push_back({"fes.media.spectrum-disk-trdos", 1, 0, false});
+	assert(check(pentagon).ok());
+	auto disk_optional = pentagon;
+	disk_optional.interfaces[disk_optional.interfaces.size() - 2].required = false;
+	assert(check(disk_optional).code == mister::ErrorCode::unsupported_interface);
+	for (const char* removed : {"fes.media.spectrum-tape", "fes.memory.hps-ddr"}) {
+		auto lone = pentagon;
+		for (auto it = lone.interfaces.begin(); it != lone.interfaces.end(); ++it)
+			if (it->id == removed) {
+				lone.interfaces.erase(it);
+				break;
+			}
+		if (std::string(removed) == "fes.memory.hps-ddr")
+			for (auto it = lone.interfaces.begin(); it != lone.interfaces.end(); ++it)
+				if (it->id == "fes.video.session-display") {
+					lone.interfaces.erase(it);
+					break;
+				}
+		const auto result = check(lone);
+		assert(result.code == mister::ErrorCode::unsupported_interface);
+	}
+	auto zx81_write = zx81;
+	zx81_write.interfaces.push_back({"fes.media.zx81-tape-write", 1, 0, true});
+	assert(check(zx81_write).ok());
+	auto write_without_tape = zx81_write;
+	for (auto it = write_without_tape.interfaces.begin(); it != write_without_tape.interfaces.end(); ++it) {
+		if (it->id == "fes.media.zx81-tape") {
+			write_without_tape.interfaces.erase(it);
+			break;
+		}
+	}
+	assert(check(write_without_tape).code == mister::ErrorCode::unsupported_interface);
+	auto plane_only = zx81;
+	plane_only.interfaces.erase(plane_only.interfaces.end() - 4);
+	assert(check(plane_only).code == mister::ErrorCode::unsupported_interface);
+	for (std::size_t index = zx81.interfaces.size() - 4; index < zx81.interfaces.size() - 1; ++index) {
+		auto invalid = zx81;
+		invalid.interfaces[index].required = false;
+		assert(check(invalid).code == mister::ErrorCode::unsupported_interface);
+		invalid = zx81;
+		invalid.interfaces[index].minor = 1;
+		assert(check(invalid).code == mister::ErrorCode::unsupported_interface);
+	}
+	for (const char* medium : {"fes.media.apple2-floppy", "fes.media.c64-disk", "fes.media.spectrum-tape", "fes.media.zx81-tape"}) {
+		auto mixed = atari;
+		mixed.interfaces.push_back({medium, static_cast<std::uint16_t>(std::string(medium) == "fes.media.spectrum-tape" ? 2 : 1), 0, true});
+		assert(check(mixed).code == mister::ErrorCode::unsupported_interface);
+	}
+	auto atari_optional = atari;
+	atari_optional.interfaces[4].required = false;
+	assert(check(atari_optional).code == mister::ErrorCode::unsupported_interface);
+	atari.interfaces[5].required = true;
+	assert(check(atari).code == mister::ErrorCode::unsupported_interface);
+	auto missing = descriptor;
+	missing.interfaces.erase(missing.interfaces.begin());
+	assert(check(missing).code == mister::ErrorCode::unsupported_interface);
+	// Recognized operational interfaces must be required when declared.
+	for (std::size_t index = 0; index < 5; ++index) {
+		auto optional = descriptor;
+		optional.interfaces[index].required = false;
+		assert(check(optional).code == mister::ErrorCode::unsupported_interface);
+		auto newer = descriptor;
+		newer.interfaces[index].minor = 1;
+		assert(check(newer).code == mister::ErrorCode::unsupported_interface);
+		newer.interfaces[index].required = false;
+		// An unsupported version that is optional grants nothing; video is still required.
+		assert(check(newer).ok() == (index != 0));
+	}
+	// The slot bus is manifest-only and must be optional.
+	auto bus = descriptor;
+	bus.interfaces.back().required = true;
+	assert(check(bus).code == mister::ErrorCode::unsupported_interface);
+	bus.interfaces.back() = Interface{"fes.expansion.apple2-bus", 2, 0, false};
+	assert(check(bus).ok());
+	bus.interfaces.back().required = true;
+	assert(check(bus).code == mister::ErrorCode::unsupported_interface);
+	// Unknown optional declarations are ignored; unknown required ones fail.
+	for (const auto* id : {"vendor.extension", "fes.gamepad", "fes.keyboard",
+		"fes.media.blob", "fes.expansion.coleco-bus"}) {
+		auto unknown = descriptor;
+		unknown.interfaces.push_back({id, 1, 0, false});
+		assert(check(unknown).ok());
+		unknown.interfaces.back().required = true;
+		assert(check(unknown).code == mister::ErrorCode::unsupported_interface);
+	}
+	// ABI 1.1 admits the 1.0 interfaces and adds identity word 16's bits;
+	// those bits need the 1.1 identity.
+	auto minor = descriptor;
+	minor.abi.minor = 1;
+	assert(check(minor).ok());
+	minor.abi.minor = 2;
+	assert(check(minor).code == mister::ErrorCode::unsupported_abi);
+	auto pcxt = video;
+	pcxt.abi.minor = 1;
+	pcxt.interfaces.push_back({"fes.media.pcxt-floppy", 1, 0, true});
+	assert(check(pcxt).ok());
+	// PC/XT floppy capability bit 20 is in identity word 16, so the ABI 1.0
+	// identity cannot carry it even though the media interface itself is 1.0.
+	pcxt.abi.minor = 0;
+	assert(check(pcxt).code == mister::ErrorCode::unsupported_abi);
+	pcxt.abi.minor = 1;
+	// The ATA unit needs DDR, and persistent machine words need their paired
+	// layout; declaring either alone remains unsupported.
+	for (const char* id : {"fes.media.ata-disk", "fes.persistence.words",
+		"fes.pc386.machine"}) {
+		auto unsupported = pcxt;
+		unsupported.interfaces.push_back({id, 1, 0, true});
+		assert(check(unsupported).code == mister::ErrorCode::unsupported_interface);
+	}
+	auto clock = pcxt;
+	clock.interfaces.push_back({"fes.rtc.wall-clock", 1, 0, true});
+	assert(check(clock).ok());
+	pcxt.interfaces.back().required = false;
+	assert(check(pcxt).code == mister::ErrorCode::unsupported_interface);
+	pcxt.interfaces.back().required = true;
+	pcxt.interfaces.push_back({"fes.media.apple2-floppy", 1, 0, true});
+	assert(check(pcxt).code == mister::ErrorCode::unsupported_interface);
+	{
+		// The hard disk is a unit-0 medium whose image lives in HPS DDR.
+		auto disk = descriptor;
+		disk.abi.minor = 1;
+		disk.interfaces.erase(std::remove_if(disk.interfaces.begin(), disk.interfaces.end(),
+			[](const Interface& i) { return i.id == "fes.media.apple2-floppy"; }), disk.interfaces.end());
+		disk.interfaces.push_back({"fes.media.ata-disk", 1, 0, true});
+		assert(check(disk).code == mister::ErrorCode::unsupported_interface);
+		disk.interfaces.push_back({"fes.memory.hps-ddr", 1, 0, true});
+		assert(check(disk).ok());
+		disk.abi.minor = 0;
+		assert(check(disk).code == mister::ErrorCode::unsupported_abi);
+		disk.abi.minor = 1;
+		disk.interfaces.push_back({"fes.media.apple2-floppy", 1, 0, true});
+		assert(check(disk).code == mister::ErrorCode::unsupported_interface);
+	}
+	for (const auto* id : {"fes.rtc.wall-clock"}) {
+		auto high = descriptor;
+		high.abi.minor = 1;
+		high.interfaces.push_back({id, 1, 0, true});
+		assert(check(high).ok());
+		high.interfaces.back().required = false;
+		assert(check(high).code == mister::ErrorCode::unsupported_interface);
+		high.interfaces.back().required = true;
+		high.abi.minor = 0;
+		assert(check(high).code == mister::ErrorCode::unsupported_abi);
+	}
+	{
+		auto paired = descriptor;
+		paired.abi.minor = 1;
+		paired.interfaces.push_back({"fes.persistence.words", 1, 0, true});
+		paired.interfaces.push_back({"fes.pc386.machine", 1, 0, true});
+		assert(check(paired).ok());
+		auto words_only = paired;
+		words_only.interfaces.pop_back();
+		assert(check(words_only).code == mister::ErrorCode::unsupported_interface);
+		auto layout_only = paired;
+		layout_only.interfaces.erase(layout_only.interfaces.end() - 2);
+		assert(check(layout_only).code == mister::ErrorCode::unsupported_interface);
+		auto duplicate_layout = paired;
+		duplicate_layout.interfaces.push_back({"fes.pc386.machine", 1, 0, true});
+		assert(check(duplicate_layout).code == mister::ErrorCode::unsupported_interface);
+	}
+	auto system = descriptor;
+	system.core.system = "apple2";
+	assert(check(system).code == mister::ErrorCode::unsupported_abi);
+	auto major = descriptor;
+	major.abi.major = 2;
+	assert(check(major).code == mister::ErrorCode::unsupported_abi);
+	// Only a firmware ROM links: there is no media gate to hold a cartridge.
+	auto firmware = descriptor;
+	firmware.format = 3;
+	firmware.rom.role = "firmware";
+	assert(check(firmware).ok());
+	firmware.rom.role = "cartridge";
+	assert(check(firmware).code == mister::ErrorCode::unsupported_abi);
+	auto two_sources = descriptor;
+	two_sources.format = 4;
+	assert(check(two_sources).code == mister::ErrorCode::unsupported_abi);
+	auto contained = descriptor;
+	contained.target.programming_profile = "development-contained-v1";
+	assert(check(contained).code == mister::ErrorCode::unsupported_programming_profile);
+}
+
+void TestComputerFirmwarePackageAdmission()
+{
+	const std::string map = "{\"fixture\":true}\n";
+	std::string manifest = ReadFile(std::string(kFixtures) + "/manifests/valid-basic.toml");
+	manifest.replace(manifest.find("format = 2"), 10, "format = 3");
+	manifest.replace(manifest.find("fes.simple-game"), 15, "fes.computer");
+	manifest.replace(manifest.find("fes.gamepad"), 11, "fes.keyboard.hid");
+	manifest += "\n[[interfaces]]\nid = \"fes.media.apple2-floppy\"\nmajor = 1\nminor = 0\nrequired = true\n"
+		"\n[[interfaces]]\nid = \"fes.expansion.apple2-bus\"\nmajor = 1\nminor = 0\nrequired = false\n"
+		"\n[rom]\nid = \"apple2-firmware\"\nrole = \"firmware\"\nsource_size = 16384\n"
+		"file = \"rom-map.json\"\nsize = " + std::to_string(map.size()) +
+		"\nsha256 = \"" + Digest(map, {map.size()}) + "\"\n";
+	TempDirectory package;
+	package.Add("manifest.toml", manifest);
+	package.Add("core.rbf", ReadFile(std::string(kFixtures) + "/payloads/fes-fixture.rbf"));
+	package.Add("rom-map.json", map);
+	mister::native::OpenedCorePackage opened;
+	assert(mister::native::OpenCorePackage(package.path, "", &opened).ok());
+	assert(opened.descriptor.abi.id == "fes.computer" && opened.descriptor.format == 3);
+	assert(opened.descriptor.rom.id == "apple2-firmware" && opened.descriptor.rom.source_size == 16384);
+	assert(mister::native::CheckCoreCompatibility(opened.descriptor).ok());
+	std::string cartridge = manifest;
+	cartridge.replace(cartridge.find("role = \"firmware\""), 17, "role = \"cartridge\"");
+	TempDirectory rejected;
+	rejected.Add("manifest.toml", cartridge);
+	rejected.Add("core.rbf", ReadFile(std::string(kFixtures) + "/payloads/fes-fixture.rbf"));
+	rejected.Add("rom-map.json", map);
+	assert(mister::native::OpenCorePackage(rejected.path, "", &opened).ok());
+	assert(mister::native::CheckCoreCompatibility(opened.descriptor).code ==
+		mister::ErrorCode::unsupported_abi);
+}
+
+void TestDe25StandardProfileBindsSharedDriverAndRejectsOtherMemory() {
+ using namespace mister;using namespace mister::native;
+ auto d=mister_test::De25StandardDescriptor();
+ ContainedCoreDriver shared,contained,bram;
+ CoreDriverRegistry selected(&shared,contained,&bram,NativePlatform::de25_nano);
+ CoreDriverRegistry missing(nullptr,contained,&bram,NativePlatform::de25_nano);
+ ProgrammingProfile profile;CoreDriver* driver=nullptr;
+ assert(selected.Resolve(d,&profile,&driver).ok()&&profile==ProgrammingProfile::de25_linux_computer_v1&&driver==&shared);
+ assert(!missing.Resolve(d,&profile,&driver).ok()&&!driver);
+ assert(!CheckCoreCompatibility(d).ok());
+ for(unsigned failure=0;failure<9;++failure) {
+  auto bad=d;
+  if(failure==0)bad.interfaces[8]={"fes.memory.hps-ddr",1,0,true};
+  if(failure==1)bad.interfaces[8].minor=0;
+  if(failure==2)bad.interfaces[2].required=false;
+  if(failure==3)bad.interfaces[3]=bad.interfaces[0];
+  if(failure==4)bad.target.programming_profile="de25-hps-first-v1";
+  if(failure==5)bad.abi.minor=1;
+  if(failure==6)bad.core.id="fes.c64";
+  if(failure==7)bad.build.id.assign(32,'0');
+  if(failure==8)bad.format=3;
+  assert(!selected.Resolve(bad,&profile,&driver).ok()&&!driver);
+ }
+}
+
+// The standard shell's firmware machines: format 3 with the upload interface
+// and the image size their endpoint takes, on the unchanged computer profile.
+void TestDe25StandardProfileAdmitsSpectrumModelsAtariStC64AndPcxt()
+{
+ using namespace mister;using namespace mister::native;
+ ContainedCoreDriver shared,contained,bram;
+ CoreDriverRegistry registry(&shared,contained,&bram,NativePlatform::de25_nano);
+ auto spectrum128=mister_test::De25SpectrumDescriptor(32768,"fes.spectrum128");
+ const CoreDescriptor machines[]={mister_test::De25SpectrumDescriptor(16384),
+  mister_test::De25SpectrumDescriptor(32768),spectrum128,
+  mister_test::De25SpectrumDiskDescriptor("fes.spectrum-plus3",65536),
+  mister_test::De25SpectrumDiskDescriptor("fes.pentagon",49152),mister_test::De25AtariStDescriptor(),
+  mister_test::De25C64Descriptor(),mister_test::De25PcxtDescriptor()};
+ for(const auto& d:machines) {
+  const bool st=d.core.id=="fes.atari-st", pcxt=d.core.id=="fes.pcxt-dos";
+  const bool disk=d.core.id=="fes.spectrum-plus3"||d.core.id=="fes.pentagon";
+  const bool c64=d.core.id=="fes.c64";
+  const bool spectrum=d.core.id.rfind("fes.spectrum",0)==0||d.core.id=="fes.pentagon";
+  const bool plus3=d.core.id=="fes.spectrum-plus3", paged=spectrum&&d.core.id!="fes.spectrum";
+  const unsigned snapshots=spectrum?1u+paged+plus3:0u;
+  assert(d.interfaces.size()==(st||pcxt?12u:disk?11u:9u)+snapshots);
+  assert(CheckDe25StandardComputerContract(d).ok());
+  assert(CheckCoreCompatibility(d,NativePlatform::de25_nano).ok());
+  // Neither machine exists for the Cyclone V runtime under this target.
+  assert(CheckCoreCompatibility(d).code==ErrorCode::unsupported_target);
+  ProgrammingProfile profile;CoreDriver* driver=nullptr;
+  assert(registry.Resolve(d,&profile,&driver).ok()&&
+   profile==ProgrammingProfile::de25_linux_computer_v1&&driver==&shared);
+  for(unsigned failure=0;failure<21;++failure) {
+   auto bad=d;
+   if(failure==0)bad.interfaces.pop_back();                       // no firmware interface
+   if(failure==1)bad.interfaces.back().required=false;
+   if(failure==2)bad.interfaces.back().minor=1;
+   if(failure==3)bad.format=2;                                    // no sealed ROM requirement
+   if(failure==4)bad.rom.role="cartridge";
+   if(failure==5)bad.rom.source_size=st||disk||c64||pcxt||d.core.id=="fes.spectrum128"?16384:8192; // not this endpoint's image
+   if(failure==6)bad.rom.source_size+=1024;
+   if(failure==7)bad.interfaces.push_back({"fes.memory.hps-ddr",1,0,true});
+   if(failure==8)bad.interfaces.push_back({st?"fes.media.spectrum-tape":"fes.mouse.relative",
+    static_cast<std::uint16_t>(st?2:1),0,true});                  // another machine's interface
+   if(failure==9)bad.interfaces[7].major=static_cast<std::uint16_t>(bad.interfaces[7].major+1);
+   if(failure==10)bad.core.id=st||c64?"fes.spectrum":"fes.atari-st";  // another machine's set
+   if(failure==11)bad.target.programming_profile="de25-linux-static-computer-v1";
+   if(failure==12)bad.interfaces[6].minor=2;                      // scanout 1.2
+   if(failure==13)bad.interfaces.back()=bad.interfaces.front();
+   if(failure==14)bad.abi.minor=pcxt?0:1;                        // not this machine's fes.computer minor
+   // The disk unit and its controller belong to their models: firmware upload
+   // is last, the controller before it and the disk unit before that.
+   const char* other=d.core.id=="fes.pentagon"?"fes.media.spectrum-disk-plus3":"fes.media.spectrum-disk-trdos";
+   if(failure==15) {
+    if(disk)bad.interfaces.erase(bad.interfaces.end()-3);       // controller without its unit
+    else bad.interfaces.insert(bad.interfaces.end()-1,{"fes.media.spectrum-disk",1,0,true});
+   }
+   if(failure==16) {
+    if(disk)bad.interfaces.erase(bad.interfaces.end()-2);       // unit without its controller
+    else bad.interfaces.insert(bad.interfaces.end()-1,{"fes.media.spectrum-disk-plus3",1,0,false});
+   }
+   if(failure==17) {
+    if(disk)bad.interfaces.end()[-2].required=true;               // the controller stays optional
+    else bad.interfaces.insert(bad.interfaces.end()-1,{"fes.media.spectrum-disk-trdos",1,0,false});
+   }
+   if(failure==18) {
+    if(disk)bad.interfaces.end()[-2].id=other;                    // the other model's controller
+    else {                                                       // a disk model's whole set
+     bad.interfaces.insert(bad.interfaces.end()-1,{"fes.media.spectrum-disk",1,0,true});
+     bad.interfaces.insert(bad.interfaces.end()-1,{"fes.media.spectrum-disk-plus3",1,0,false});
+    }
+   }
+   // The snapshot formats stay optional and belong to their models: the
+   // first follows the cassette, and only the +3 restores +2A/+3 snapshots.
+   if(failure==19) {
+    if(spectrum)bad.interfaces[8].required=true;
+    else bad.interfaces.insert(bad.interfaces.end()-1,{"fes.media.spectrum-snapshot",1,0,false});
+   }
+   if(failure==20) {
+    if(plus3)bad.interfaces.erase(bad.interfaces.begin()+10);
+    else bad.interfaces.insert(bad.interfaces.end()-1,{"fes.media.spectrum-snapshot-plus3",1,0,false});
+   }
+   const Error error=CheckCoreCompatibility(bad,NativePlatform::de25_nano);
+   if(error.ok())fprintf(stderr,"%s failure %u admitted\n",d.core.id.c_str(),failure);
+   assert(!error.ok()&&!CheckDe25StandardComputerContract(bad).ok());
+  }
+ }
+ // The ZX81 has no firmware endpoint: it stays format 2 and cannot borrow one.
+ auto zx81=mister_test::De25StandardDescriptor();
+ assert(CheckCoreCompatibility(zx81,NativePlatform::de25_nano).ok());
+ auto with_upload=zx81;mister_test::De25FirmwareRequirement(&with_upload,8192);
+ assert(!CheckCoreCompatibility(with_upload,NativePlatform::de25_nano).ok());
+ auto format3=zx81;format3.format=3;format3.rom=with_upload.rom;
+ assert(!CheckCoreCompatibility(format3,NativePlatform::de25_nano).ok());
+ // Its models share the shell and cassette; only the ZX81 has the static bus,
+ // and the ZX80 has no tape write.
+ for(const char* id:{"fes.zx80","fes.ts1000","fes.ts1500"}) {
+  const bool zx80=std::string(id)=="fes.zx80";
+  auto model=mister_test::De25StandardDescriptor(id);
+  assert(model.interfaces.size()==(zx80?8u:9u));
+  assert(CheckDe25StandardComputerContract(model).ok());
+  assert(CheckCoreCompatibility(model,NativePlatform::de25_nano).ok());
+  ProgrammingProfile profile;CoreDriver* driver=nullptr;
+  assert(registry.Resolve(model,&profile,&driver).ok()&&
+   profile==ProgrammingProfile::de25_linux_computer_v1&&driver==&shared);
+  auto other=mister_test::De25StandardDescriptor(zx80?"fes.zx81":"fes.zx80");other.core.id=id;
+  assert(!CheckDe25StandardComputerContract(other).ok());
+  auto upload=model;mister_test::De25FirmwareRequirement(&upload,zx80?4096:8192);
+  assert(!CheckDe25StandardComputerContract(upload).ok());
+  auto static_model=model;static_model.format=5;
+  static_model.target.programming_profile="de25-linux-static-computer-v1";
+  static_model.interfaces.push_back({"fes.expansion.zx81-bus",2,0,false});
+  assert(!CheckDe25StandardComputerContract(static_model).ok());
+ }
+}
+
+std::string MapDigest(const std::string& bytes)
+{
+ mister::native::Sha256 hash;hash.Update(bytes.data(),bytes.size());
+ return mister::native::Sha256Hex(hash.Final());
+}
+
+// pc386 on the standard shell: fes.computer 1.1, a mouse and no gamepad, its
+// memory a window in HPS DDR. The package contract admits it; loading it still
+// needs an HPS DDR layout the DE25 runtime does not report yet.
+void TestDe25StandardProfileAdmitsRamtestWithoutMemoryAuthority()
+{
+ using namespace mister; using namespace mister::native;
+ auto d=mister_test::De25StandardShellDescriptor("fes.ramtest");
+ assert(CheckDe25StandardComputerContract(d).ok());
+ assert(CheckCoreCompatibility(d,NativePlatform::de25_nano).ok());
+ auto bad=d; bad.interfaces.push_back({"fes.memory.hps-ddr",1,0,true});
+ assert(!CheckDe25StandardComputerContract(bad).ok());
+ bad=d; bad.interfaces.push_back({"fes.fabric.de25-hps-window",1,0,true});
+ assert(!CheckDe25StandardComputerContract(bad).ok());
+ bad=d; bad.interfaces.pop_back();
+ assert(!CheckDe25StandardComputerContract(bad).ok());
+ bad=d; bad.format=3;
+ assert(!CheckDe25StandardComputerContract(bad).ok());
+}
+
+void TestDe25StandardProfileAdmitsPc386Contract()
+{
+ using namespace mister;using namespace mister::native;
+ ContainedCoreDriver shared,contained,bram;
+ CoreDriverRegistry registry(&shared,contained,&bram,NativePlatform::de25_nano);
+ const auto d=mister_test::De25Pc386Descriptor();
+ assert(d.interfaces.size()==14);
+ assert(CheckDe25StandardComputerContract(d).ok());
+ assert(CheckCoreCompatibility(d,NativePlatform::de25_nano).ok());
+ assert(CheckCoreCompatibility(d).code==ErrorCode::unsupported_target);
+ ProgrammingProfile profile;CoreDriver* driver=nullptr;
+ assert(registry.Resolve(d,&profile,&driver).ok()&&
+  profile==ProgrammingProfile::de25_linux_computer_v1&&driver==&shared);
+ const std::size_t window=11,paged=12,scanout=13;
+ assert(d.interfaces[window].id=="fes.fabric.de25-hps-window");
+ assert(d.interfaces[paged].id=="fes.fabric.de25-ata-paged");
+ for(unsigned failure=0;failure<15;++failure) {
+  auto bad=d;
+  if(failure==0)bad.abi.minor=0;                                         // the 1.0 ABI lacks its interfaces
+  if(failure==1)bad.interfaces.push_back({"fes.gamepad.ports",1,0,true});  // not in its shell
+  if(failure==2)bad.interfaces.erase(bad.interfaces.begin()+window);     // no window
+  if(failure==3)bad.interfaces[window].minor=1;
+  if(failure==4)bad.interfaces[window].required=false;
+  if(failure==5)bad.interfaces.erase(bad.interfaces.begin()+7);          // no ATA disk
+  if(failure==6)bad.interfaces.push_back({"fes.media.pc-floppy",1,0,true});
+  if(failure==7)bad.interfaces[scanout].minor=2;                         // scanout 1.2
+  if(failure==8)bad.format=3;
+  if(failure==9)bad.core.id="fes.atari-st";                              // another machine's set
+  if(failure==10)bad.interfaces[8]=bad.interfaces[0];                    // a repeat for a missing one
+  if(failure==11)bad.target.programming_profile="de25-linux-static-computer-v1";
+  if(failure==12)bad.interfaces.erase(bad.interfaces.begin()+paged);     // no paged ATA
+  if(failure==13)bad.interfaces[paged].minor=1;
+  if(failure==14)bad.interfaces[paged].required=false;
+  const Error error=CheckCoreCompatibility(bad,NativePlatform::de25_nano);
+  if(error.ok())fprintf(stderr,"pc386 failure %u admitted\n",failure);
+  assert(!error.ok()&&!CheckDe25StandardComputerContract(bad).ok());
+ }
+ auto capture=d;
+ capture.interfaces.push_back({"fes.capture.pc386-native",1,0,false});
+ assert(CheckDe25StandardComputerContract(capture).ok());
+ assert(CheckCoreCompatibility(capture,NativePlatform::de25_nano).ok());
+ assert(registry.Resolve(capture,&profile,&driver).ok()&&driver==&shared);
+ for(unsigned fault=0;fault<5;++fault) {
+  auto bad=capture;
+  if(fault==0)bad.interfaces.back().required=true;
+  if(fault==1)bad.interfaces.back().major=2;
+  if(fault==2)bad.interfaces.back().minor=1;
+  if(fault==3)bad.interfaces.push_back(bad.interfaces.back());
+  if(fault==4)bad.interfaces.erase(bad.interfaces.begin()+window);
+  assert(!CheckDe25StandardComputerContract(bad).ok());
+ }
+ // The pc386 window and recording marker cannot be borrowed by another machine.
+ auto st=mister_test::De25AtariStDescriptor();
+ auto with_capture=st;with_capture.interfaces.push_back(capture.interfaces.back());
+ assert(!CheckDe25StandardComputerContract(with_capture).ok());
+ auto windowed=st;windowed.interfaces.push_back({"fes.fabric.de25-hps-window",1,0,true});
+ assert(!CheckDe25StandardComputerContract(windowed).ok());
+ auto padless=st;
+ for(auto i=padless.interfaces.begin();i!=padless.interfaces.end();++i)
+  if(i->id=="fes.gamepad.ports"){padless.interfaces.erase(i);break;}
+ assert(!CheckDe25StandardComputerContract(padless).ok());
+}
+
+// The sealed map of a firmware-upload package: the shared fixtures, and maps
+// whose bytes are sealed correctly but say something else.
+void TestFirmwareUploadMapIsCheckedAgainstTheSealedPackage()
+{
+ using namespace mister::native;
+ const std::string root="tests/fixtures/core-bundle-v3/";
+ const std::string payload=ReadFile(root+"payloads/fes-fixture.rbf");
+ auto open=[&](const std::string& manifest,const std::string& map,OpenedCorePackage* opened) {
+  TempDirectory package;
+  package.Add("manifest.toml",manifest);package.Add("core.rbf",payload);package.Add("rom-map.json",map);
+  return OpenCorePackage(package.path,"",opened);
+ };
+ for(const int bytes:{1024,16384,32768,196608,262144}) {
+  const std::string name="valid-nano-upload-"+std::to_string(bytes);
+  OpenedCorePackage opened;
+  assert(open(ReadFile(root+"manifests/"+name+".toml"),ReadFile(root+"maps/"+name+".json"),&opened).ok());
+  assert(opened.descriptor.format==3&&opened.descriptor.rom.role=="firmware"&&
+   opened.descriptor.rom.source_size==static_cast<std::uint64_t>(bytes));
+  assert(RecheckCorePackage(opened).ok()&&CheckFirmwareUploadMap(opened).ok());
+ }
+ for(const char* name:{"invalid-map-nano-upload-encoding","invalid-map-nano-upload-size",
+   "invalid-map-nano-upload-address","invalid-map-nano-upload-device","valid-nano-4096","valid-basic"}) {
+  OpenedCorePackage opened;
+  assert(open(ReadFile(root+"manifests/"+std::string(name)+".toml"),
+   ReadFile(root+"maps/"+std::string(name)+".json"),&opened).ok());
+  if(CheckFirmwareUploadMap(opened).ok())fprintf(stderr,"%s map admitted\n",name);
+  assert(CheckFirmwareUploadMap(opened).code==mister::ErrorCode::invalid_package);
+ }
+ const std::string manifest=ReadFile(root+"manifests/valid-nano-upload-16384.toml");
+ const std::string good=ReadFile(root+"maps/valid-nano-upload-16384.json");
+ auto sealed=[&](const std::string& map) {
+  std::string text=manifest;
+  const auto size=text.rfind("size = ");
+  text.replace(size,text.find('\n',size)-size,"size = "+std::to_string(map.size()));
+  const auto digest=text.rfind("sha256 = \"");
+  text.replace(digest+10,64,MapDigest(map));
+  return text;
+ };
+ auto changed=[&](const std::string& from,const std::string& to) {
+  std::string map=good;const auto at=map.find(from);assert(at!=std::string::npos);
+  map.replace(at,from.size(),to);return map;
+ };
+ const std::string variants[]={
+  changed("\"format\":1","\"format\":true"),changed("\"format\":1","\"format\":2"),
+  changed("\"format\":1","\"format\":1,\"format\":1"),changed("16384}","16384.0}"),
+  changed("16384}","\"16384\"}"),changed("16384}","16384,\"blocks\":[]}"),
+  changed("\"format\":1,",""),good+"{}",changed("gp-firmware-upload-v1","gp-firmware-upload-v2"),
+  changed("e7bbf8fe","00000000"),std::string(1025,' ')+good,"null\n","[]\n"};
+ for(const auto& map:variants) {
+  OpenedCorePackage opened;
+  assert(open(sealed(map),map,&opened).ok());
+  if(CheckFirmwareUploadMap(opened).ok())fprintf(stderr,"map admitted: %s\n",map.c_str());
+  assert(!CheckFirmwareUploadMap(opened).ok());
+ }
+ // The same bytes with other JSON spacing are the same map.
+ OpenedCorePackage spaced;
+ const std::string relaxed=changed("{\"format\":1,","{ \"format\" : 1 ,\n ");
+ assert(open(sealed(relaxed),relaxed,&spaced).ok()&&CheckFirmwareUploadMap(spaced).ok());
+}
+
+void TestDe25StaticProfileRequiresOptionalVersionTwoSocket()
+{
+ using namespace mister;using namespace mister::native;
+ auto d=mister_test::De25StandardDescriptor();
+ d.format=5;d.target.programming_profile="de25-linux-static-computer-v1";
+ d.interfaces.push_back({"fes.expansion.zx81-bus",2,0,false});
+ if(!De25StaticEnabled()) {
+  assert(!CheckDe25StandardComputerContract(d).ok());return;
+ }
+ assert(CheckDe25StandardComputerContract(d).ok());
+ ContainedCoreDriver shared,contained,bram;
+ CoreDriverRegistry registry(&shared,contained,&bram,NativePlatform::de25_nano);
+ ProgrammingProfile profile;CoreDriver* driver=nullptr;
+ assert(registry.Resolve(d,&profile,&driver).ok()&&
+  profile==ProgrammingProfile::de25_linux_static_computer_v1&&driver==&shared);
+ for(unsigned variant=0;variant<9;++variant) {
+  auto bad=d;
+  if(variant==0)bad.interfaces.pop_back();
+  if(variant==1)bad.interfaces.back().major=1;
+  if(variant==2)bad.interfaces.back().minor=1;
+  if(variant==3)bad.interfaces.back().required=true;
+  if(variant==4)bad.interfaces.back().id="fes.memory.hps-ddr";
+  if(variant==5)bad.interfaces.back()=bad.interfaces.front();
+  if(variant==6)bad.interfaces.push_back(bad.interfaces.back());
+  if(variant==7)bad.interfaces.front().required=false;
+  if(variant==8)bad.target.programming_profile="de25-linux-computer-v1";
+  assert(!CheckDe25StandardComputerContract(bad).ok());
+ }
+}
+
+void TestExplicitDe25ProfileAndDriverBinding()
+{
+	using namespace mister; using namespace mister::native;
+	TempDirectory package;
+	std::string manifest = ReadFile(std::string(kFixtures) + "/manifests/valid-basic.toml");
+	auto replace = [&](const std::string& before, const std::string& after) {
+		auto at = manifest.find(before); assert(at != std::string::npos);
+		manifest.replace(at, before.size(), after);
+	};
+	replace("de10_nano", "de25_nano"); replace("5CSEBA6U23I7", "A5EB013BB23BE4SCS");
+	replace("fes-gp-v1", "de25-hps-first-v1"); replace("fes.simple-game", "fes.computer");
+	replace("fes.gamepad", "fes.keyboard.hid");
+	manifest += "\n[[interfaces]]\nid = \"fes.media.zx81-tape\"\nmajor = 1\nminor = 0\nrequired = true\n";
+	package.Add("manifest.toml", manifest);
+	package.Add("core.rbf", ReadFile(std::string(kFixtures) + "/payloads/fes-fixture.rbf"));
+	OpenedCorePackage opened; assert(OpenCorePackage(package.path, "", &opened).ok());
+	const auto& descriptor = opened.descriptor;
+	assert(CheckCoreCompatibility(descriptor).code == ErrorCode::unsupported_target);
+	assert(CheckCoreCompatibility(descriptor, NativePlatform::de25_nano).ok());
+	ContainedCoreDriver gp, contained, de25;
+	CoreDriverRegistry normal(&gp, contained, &de25);
+	CoreDriverRegistry selected(&gp, contained, &de25, NativePlatform::de25_nano);
+	CoreDriverRegistry missing(&gp, contained, nullptr, NativePlatform::de25_nano);
+	ProgrammingProfile profile; CoreDriver* driver = &gp;
+	assert(!normal.Resolve(descriptor, &profile, &driver).ok() && driver == nullptr);
+	assert(selected.Resolve(descriptor, &profile, &driver).ok());
+	assert(profile == ProgrammingProfile::de25_hps_first_v1 && driver == &de25);
+	assert(!missing.Resolve(descriptor, &profile, &driver).ok() && driver == nullptr);
+	assert(!normal.Resolve(ProgrammingProfile::de25_hps_first_v1));
+	assert(!selected.Resolve(ProgrammingProfile::fes_gp_v1));
+	assert(!selected.Resolve(ProgrammingProfile::development_contained_v1));
+	for (unsigned variant = 0; variant < 11; ++variant) {
+		auto bad = descriptor;
+		if (variant == 0) bad.target.device = "A5EB013BB23BE4R1";
+		if (variant == 1) bad.target.platform = "de10_nano";
+		if (variant == 2) bad.target.programming_profile = "fes-gp-v1";
+		if (variant == 3) bad.target.programming_profile = "development-contained-v1";
+		if (variant == 4) bad.abi.minor = 1;
+		if (variant == 5) bad.interfaces[0].required = false;
+		if (variant == 6) bad.interfaces.push_back({"fes.memory.hps-ddr", 1, 0, true});
+		if (variant == 7) bad.interfaces[1] = bad.interfaces[0];
+		if (variant == 8) bad.build.id.assign(32, '0');
+		if (variant == 9) bad.format = 3;
+		if (variant == 10) bad.core.system = "legacy";
+		driver = &de25;
+		assert(!selected.Resolve(bad, &profile, &driver).ok() && driver == nullptr);
+	}
+	assert(!CheckCoreCompatibility(descriptor, static_cast<NativePlatform>(255)).ok());
+}
+
+void TestStaticPackageSharedStructuralCorpus()
+{
+ const std::string root = "tests/fixtures/core-bundle-v5/";
+ const char* names[] = {"valid-basic", "invalid-platform", "invalid-device", "invalid-profile", "invalid-filename", "invalid-default-id", "invalid-float-id", "invalid-float-size", "invalid-empty-size", "invalid-size-binding", "invalid-hash-binding", "invalid-zero-controller", "invalid-zero-root", "invalid-zero-interface", "invalid-zero-clock", "invalid-zero-pof", "invalid-unknown-field", "invalid-mixed-rom", "invalid-missing-static"};
+ std::string identity = ReadFile(root + "identities/valid-basic.sha256");
+ assert(identity.size() == 65 && identity.back() == '\n'); identity.pop_back();
+ for (const auto* name : names) {
+  TempDirectory package;
+  package.Add("manifest.toml", ReadFile(root + "manifests/" + name + ".toml"));
+  package.Add("core.rbf", ReadFile(root + "payloads/base.rbf"));
+  package.Add("persona.rbf", ReadFile(root + "payloads/persona.rbf"));
+  mister::native::OpenedCorePackage opened;
+  const bool valid = std::string(name) == "valid-basic";
+  const auto result = mister::native::OpenCorePackage(package.path, valid ? identity : "", &opened);
+  if (result.ok() != valid) fprintf(stderr, "static fixture %s: %s\n", name, result.message.c_str());
+  assert(result.ok() == valid);
+  if (valid) {
+   assert(opened.package_id == identity && opened.persona.size() == opened.descriptor.static_expansion.size);
+   assert(mister::native::RecheckCorePackage(opened).ok());
+   // This structural two-interface fixture is insufficient for the exact
+   // standard-computer contract even in a qualification build.
+   assert(mister::native::CheckCoreCompatibility(opened.descriptor, mister::native::NativePlatform::de25_nano).code ==
+    (mister::native::De25StaticEnabled() ? mister::ErrorCode::unsupported_abi : mister::ErrorCode::unsupported_programming_profile));
+   const int fd = open((package.path + "/persona.rbf").c_str(), O_WRONLY);
+   assert(fd >= 0); const char changed = 'x'; assert(pwrite(fd, &changed, 1, 0) == 1); assert(close(fd) == 0);
+   assert(!mister::native::RecheckCorePackage(opened).ok());
+  }
+ }
+}
+
+} // namespace
+
+int main()
+{
+	{
+		mister::CoreDescriptor trial;
+		trial.format = 2;
+		trial.core.id = "mister.megadrive";
+		trial.target = {"de10_nano", "5CSEBA6U23I7", "mister-megadrive-v1"};
+		trial.abi = {"fes.application", 1, 0};
+		trial.payload.size = 4296864;
+		trial.payload.sha256 = "0cd43ea2c96e726999f04924713ca090ae73829f3ab08109c6b552cebeba0839";
+		for (const auto* id : {"fes.audio.pcm-s16-stereo-48k", "fes.gamepad", "fes.media.blob", "fes.video.fixed-720p60"})
+			trial.interfaces.push_back({id, 1, 0, true});
+		assert(mister::native::CheckCoreCompatibility(trial).ok());
+		trial.interfaces.push_back({"fes.media.blob-stream", 1, 0, true});
+		assert(mister::native::CheckCoreCompatibility(trial).ok());
+		assert(!mister::native::CheckCoreCompatibility(trial, mister::native::NativePlatform::de25_nano).ok());
+		trial.payload.sha256[0] = '1';
+		assert(!mister::native::CheckCoreCompatibility(trial).ok());
+	}
+
+ TestStaticPackageSharedStructuralCorpus();
+	TestExplicitDe25ProfileAndDriverBinding();
+ TestDe25StandardProfileBindsSharedDriverAndRejectsOtherMemory();
+ TestDe25StaticProfileRequiresOptionalVersionTwoSocket();
+	TestDe25StandardProfileAdmitsSpectrumModelsAtariStC64AndPcxt();
+	TestDe25StandardProfileAdmitsRamtestWithoutMemoryAuthority();
+	TestDe25StandardProfileAdmitsPc386Contract();
+ TestFirmwareUploadMapIsCheckedAgainstTheSealedPackage();
+	TestNanoHeldROMInspectionDoesNotGrantCompatibility();
+	TestComputerCompatibilityComposesRecognizedInterfaces();
+	TestComputerFirmwarePackageAdmission();
+	TestSharedFormat4TwoSourceFixture();
+	TestSharedFormat3IdentityAndManifestFixtures();
+	TestFormat3IdentityAndRetainedMap();
+	TestLinkedCartridgeRejectsResetHeldMediaContracts();
+	TestDeveloperVideoSocketCompatibility();
+	TestApplicationCompatibilityComposesInterfaces();
+	TestApplicationSessionDisplayCompatibility();
+	TestSha256StandardVectorsAndStreaming();
+	TestAllSharedFixturesAndExactIdentity();
+	TestDescriptorFieldsAndCompatibilityAreSeparate();
+	TestSimpleComputerCompatibilityRequiresKeyboardVideoAndMedia();
+	TestDirectoryAdmissionAndRetainedPayload();
+	TestExpectedIdentityAndParserExceptions();
+	TestRepositoryMatchesSharedRfc3986Contract();
+	TestCoreSystemPresenceIsValidatedAndFesGpRequiresOmission();
+	TestMissingOrNonTableCoreIsRejectedWithoutChangingResult();
+	puts("core_package_test: all groups passed");
+	return 0;
+}

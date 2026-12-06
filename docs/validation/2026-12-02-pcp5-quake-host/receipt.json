@@ -1,0 +1,1847 @@
+{
+  "fixture": {
+    "base_sha256": "e69a4cb6462a79c47f55adef11d41c652481017dd541ae980cf27beed5e4823c",
+    "boot_sha256": "dac63499fe44cf4857243c8576b0f157ed275cebcb7dc5ac19c5c8ecbe599f50",
+    "system_disk_sha256": "ebe980026a3fe6fd771a4a3303c9de052248b149dd82b0f4189623f4579a8b7e",
+    "kernel_source_disk_sha256": "ebe980026a3fe6fd771a4a3303c9de052248b149dd82b0f4189623f4579a8b7e",
+    "kernel_bytes": 68386,
+    "kernel_sha256": "a356b365ab069b692aeb2360718d8b3a802c994e23e7e63ea282c12a2c916302",
+    "dpmi_host": "CWSDPR0",
+    "dpmi_sha256": "f94bf7a4ecb9748a12b9e12ff43deb182116000ef116590638841332214ae1a4",
+    "guest": {
+      "quake_exe_sha256": "7cdb244122cc607cc6f162524bfcac60f6d11d8ca2ff07473d6cd962311161fb",
+      "mode0_cfg_sha256": "21749242ed4ce16260ae563eef471c1cc735cc5a71832b0956bbaf6a16fead49",
+      "pak0_sha256": "35a9c55e5e5a284a159ad2a62e0e8def23d829561fe2f54eb402dbc0a9a946af",
+      "demo1_sha256": "893e5279e3a84fed0416a1101dfc2b6bca1ebd28787323daa8e22cefe54883c1"
+    },
+    "autoexec_sha256": "5991417dceb5e01f3be54690c05d8d6166dd6b5964d89ed059f81e62317a036c",
+    "marker_sha256": "edc05ad2215bc3f6239c84ddd8a00076464366c4bb6876923884bdd1ff127529",
+    "clock_hz": 61437908,
+    "geometry": [
+      65,
+      16,
+      63
+    ],
+    "dos_config_sha256": "e06684cc23e224a9e223667d1eb2bf4f856d6bbc9e2ead94f6fdafb234ab5cee"
+  },
+  "qemu": {
+    "classification": "QEMU host reference",
+    "hardware_acceptance": false,
+    "fpga_fps": null,
+    "guest": {
+      "frames": 969,
+      "seconds": 18.8,
+      "fps": 51.7,
+      "mode": "320x200",
+      "sound": "SB2 DMA1 11025 Hz"
+    },
+    "gate_count": 971,
+    "message_count": 975,
+    "audio": {
+      "rate_hz": 44100,
+      "channels": 2,
+      "sample_frames": 1220892,
+      "frame_gate_wav_offsets": [
+        1421312,
+        4640768
+      ],
+      "trimmed_100ms_windows": 162,
+      "loud_windows": 158
+    },
+    "sha256": {
+      "qemu-system-i386": "b1bdc29d5a168c95f68f168b22e48e763b9e8b1bb5ad3e1f9daa05782fec7e98",
+      "bios.bin": "0f831b5a0900940d80815e6815ac5afb6b582c6f117f4d4dcd30577fe06b73a4",
+      "vgabios-stdvga.bin": "8522568e32a33b2f5649109260fec70b0b2cd0d80a6216ac7af6a1041c102e02",
+      "qemu-plugin.h": "ceca12f3ba448340b38223617b1c66d7b92e0e0d78687d1e108c42287542836e",
+      "quake_frame_trace.c": "46e086b315cd4ede7c9620969c1a6423693d913c5e00147090ecc0541aa39d4a",
+      "frames.so": "735b91fa3145f34f1d4081c63d1e4c8ef5fa62a980768e3fbb8a7ecbd19d2678",
+      "boot.img": "dac63499fe44cf4857243c8576b0f157ed275cebcb7dc5ac19c5c8ecbe599f50",
+      "fixture.json": "aeef593b2143faa5dbf9a7497dd831d049562b05e1c7f0acbbcb4822adafeece",
+      "frames.txt": "80e964ce2e13a183cdf291c0c7ad0bc4b59e999acc7de8b73ab9e7d166823841",
+      "guest.regs": "5f5ff11b5f9b349fbd602e168cca35adc33b7cccf93a3042bb24446e6d7dce54",
+      "bda.txt": "7c7a6bdf4c7fb2d74cb4c0994719ca1d76a0aaca04268d4c6e088e768b857e69",
+      "score.ppm": "464885961713bde5b5004306ec99605b2d991ce370341cf9b0995f9d762d6dca",
+      "audio.wav": "d6e6c43699a634ce2d86e2bde54dfd47a6547f41678ce6f87230f93d544b3b58",
+      "qconsole.log": "345b2b421a478ce0fa40d18acde4f0bf9f476ca7038db7b32847c08508a9ded2",
+      "saved.img": "b8c8e385c89d28f552fa4876aff898a6537fdba279bd4fd3ab269cc72dd05557",
+      "command.json": "d9a111f81b8fc338c8c60d16ffc6af3e7246ec70b3e8b02a5ac69e4f84806e74"
+    },
+    "guest_registers": {
+      "CS": "00a4",
+      "CS_base": "10000000",
+      "CS_limit": "00efffff",
+      "CPL": 0,
+      "IOPL": 3,
+      "DS_ES_SS": "00ac base 10000000 limit ffffffff",
+      "FS_GS": "00cc base 00000000 limit 00ffffff",
+      "CR0": "e0000011",
+      "CR3": "00036000",
+      "CR4": "00000010",
+      "A20": true
+    },
+    "expected_dos_markers": [
+      "DOS",
+      "DPMI",
+      "EXIT"
+    ],
+    "game_frame_ordinals": [
+      0,
+      970
+    ],
+    "bios_video_mode_at_0449": "13",
+    "inputs_manifest_sha256": "cc9a0106747d7decccbe2ebce1bd5a63b4ebe292e907fd5515eb2f98f418e67c",
+    "game_context": {
+      "cs": "00a4",
+      "cr0": "e0000011",
+      "cr3": "00036000",
+      "cr4": "00000010",
+      "cpl": 0,
+      "cs_base": "10000000",
+      "cs_limit": "00efffff",
+      "iopl": 3
+    },
+    "dpmi_entry": {
+      "command_sha256": "e24ee5477bc446e216db82b80ee8b0426169c468cc8c6079ab3b46669c72b254",
+      "input_sha256": "dac63499fe44cf4857243c8576b0f157ed275cebcb7dc5ac19c5c8ecbe599f50",
+      "guest_observations": [
+        {
+          "event": "original DJGPP MZ stub entry",
+          "file_offset_in_original_quake_exe": "0254",
+          "linear": "0002bb44",
+          "cs": "2baf",
+          "eip": "00000054",
+          "cr0": "60000010",
+          "cr3": "00000000",
+          "cr4": "00000000",
+          "ss": "2baf 0002baf0 0000ffff 00009300",
+          "esp": "00000770",
+          "qmp_registers_sha256": "3713a2886e849cd35ed0719f52c64d770ef9e0300519224b3a7f95e330ce8f5b"
+        },
+        {
+          "event": "DPMI installation query AX=1687h",
+          "file_offset_in_original_quake_exe": "02de",
+          "linear": "0002bbce",
+          "cs": "2baf",
+          "eip": "000000de",
+          "cr0": "60000010",
+          "cr3": "00000000",
+          "cr4": "00000000",
+          "ss": "2baf 0002baf0 0000ffff 00009300",
+          "esp": "0000076c",
+          "qmp_registers_sha256": "f374c292b79b24be6d8abf8ced597614186ae57110b38a7ce5baa09988a83842"
+        },
+        {
+          "event": "call the returned real-mode entry point with AX=1",
+          "file_offset_in_original_quake_exe": "042f",
+          "linear": "0002bd1f",
+          "cs": "2baf",
+          "eip": "0000022f",
+          "cr0": "60000010",
+          "cr3": "00000000",
+          "cr4": "00000000",
+          "ss": "2baf 0002baf0 0000ffff 00009300",
+          "esp": "00000770",
+          "qmp_registers_sha256": "53ff1c295eacb241e165a9399e8e4c0dd7c714db3597a5f2f99e4d31dcfc63a8"
+        },
+        {
+          "event": "CWSDPR0 sets CR0.PE",
+          "file_offset_in_original_quake_exe": null,
+          "linear": "00023e61",
+          "cs": "216b",
+          "eip": "000027b1",
+          "cr0": "60000010",
+          "cr3": "00000000",
+          "cr4": "00000000",
+          "ss": "25c6 00025c60 0000ffff 00009300",
+          "esp": "00005d60",
+          "qmp_registers_sha256": "9738248ecf52fc03d04cefa0d8eedb5306be26d8643498eca77ae30377d2598e"
+        },
+        {
+          "event": "far jump to 32-bit TSS selector 0060",
+          "file_offset_in_original_quake_exe": null,
+          "linear": "00023ee9",
+          "cs": "0018",
+          "eip": "00002839",
+          "cr0": "e0000011",
+          "cr3": "00036000",
+          "cr4": "00000010",
+          "ss": "0020 00025c60 0000ffff 00409300",
+          "esp": "00005d60",
+          "qmp_registers_sha256": "ffb3617a1e0142cbaf07dfb8d4782a57d48dbb1a14bca2ded2be8481ad680ff1"
+        },
+        {
+          "event": "INT 31h AX=0000 CX=1, allocate one LDT descriptor",
+          "file_offset_in_original_quake_exe": "044c",
+          "linear": "0002bd3c",
+          "cs": "0084",
+          "eip": "0000024c",
+          "cr0": "e0000019",
+          "cr3": "00036000",
+          "cr4": "00000010",
+          "ss": "008c 0002baf0 0000ffff 00409200",
+          "esp": "00000770",
+          "qmp_registers_sha256": "df3da85a449df7e979ac75ea5d557adf0328dc82a709d71ec7b2d58d70406198"
+        },
+        {
+          "event": "DPMI interrupt handler",
+          "file_offset_in_original_quake_exe": null,
+          "linear": "000251bd",
+          "cs": "0028",
+          "eip": "00003b0d",
+          "cr0": "e0000019",
+          "cr3": "00036000",
+          "cr4": "00000010",
+          "ss": "008c 0002baf0 0000ffff 00409200",
+          "esp": "00000764",
+          "qmp_registers_sha256": "7c65f0c368b4e49bec2a06d6f4e46be91e44060724fe25c0df99ff2d16fb63f7"
+        },
+        {
+          "event": "DPMI returns AX=00A4 and ESP=00000770",
+          "file_offset_in_original_quake_exe": "044e",
+          "linear": "0002bd3e",
+          "cs": "0084",
+          "eip": "0000024e",
+          "cr0": "e0000019",
+          "cr3": "00036000",
+          "cr4": "00000010",
+          "ss": "008c 0002baf0 0000ffff 00409300",
+          "esp": "00000770",
+          "qmp_registers_sha256": "811da1aab54e80e9372415648f53beed3452b40e90fc005d41d012578da7cdc7"
+        },
+        {
+          "event": "jmp far m16:32 through FS:[0620]",
+          "file_offset_in_original_quake_exe": "0538",
+          "linear": "0002be28",
+          "cs": "0084",
+          "eip": "00000338",
+          "cr0": "e0000019",
+          "cr3": "00036000",
+          "cr4": "00000010",
+          "ss": "008c 0002baf0 0000ffff 00409300",
+          "esp": "00000770",
+          "operand": "0002c110: 0xa8 0x10 0x00 0x00 0xa4 0x00",
+          "target": "00a4:000010a8",
+          "qmp_registers_sha256": "5ee67713aaccb114cc8e3d6df1f68e381f0a3c4b66bd29f7dd9c2a0773b87bad"
+        },
+        {
+          "event": "32-bit far return from a 16-bit thunk",
+          "file_offset_in_original_quake_exe": null,
+          "linear": "00037078",
+          "cs": "00c4",
+          "eip": "00000068",
+          "cr0": "e0000019",
+          "cr3": "00036000",
+          "cr4": "00000010",
+          "ss": "008c 0002baf0 0000ffff 00409300",
+          "esp": "0000074c",
+          "operand": "0002c23c: 0x00001358 0x000000a4 0x00110901 0x000000c4",
+          "target": "00a4:00001358",
+          "qmp_registers_sha256": "62e0dac482c0a37dbbd84dfe5d7bfdca71dccb67d5b9a1d4b06c3ce8f43bc41d"
+        }
+      ],
+      "idt_31h": {
+        "address": "00026648",
+        "low_dword": "00283b0d",
+        "high_dword": "0000ee00",
+        "gate_type": "32-bit interrupt gate, DPL 3",
+        "caller": "CPL 0, CS.D 0, SS.B 1"
+      },
+      "far_transfer_command_sha256": "9074713d37d39f0a3339a072c0895bc32be2b50bb7b5bb96af61ddb8823d2cd8",
+      "monitor_stack": {
+        "path_sha256": "ccd9ca8ebdc029ddeeff43b5cd19546291c7af01720a2d3432e7139f67129ffb",
+        "command_sha256": "9f19e9b196fb03292f6c76238793915d8595082f9e9c26abf011bbcf73d3e555",
+        "pushfw": {
+          "linear": "000251f7",
+          "eflags": "00003046",
+          "ss": "0030",
+          "ss_base": "00025c60",
+          "esp_before": "0000136c",
+          "esp_after": "0000136a",
+          "word_stored": "3046"
+        },
+        "popfw": {
+          "linear": "0002521b",
+          "esp_after": "0000136c",
+          "eflags_after": "00003046"
+        },
+        "lss_esp": {
+          "linear": "0002521c",
+          "operand_linear": "0002522c",
+          "operand_bytes": "6c0700008c00",
+          "ss_after": "008c",
+          "ss_base_after": "0002baf0",
+          "esp_after": "0000076c"
+        }
+      },
+      "client_startup": {
+        "path_sha256": "b88d8655bee15d4d7f826920bfb3787f017f29e12a408c435e9e2b991582c516",
+        "command_sha256": "b96d5fe4c38cbbd6bd271f56618d1f61655859dff8cd2eb14e6c002ca1ccc0f1",
+        "instructions_sha256": "9599b57aee4437a3974a97fb27e05e62bd9f03cc80217207cd1719d30b0dc30e",
+        "filter": "Original protected linear [100010a8,10002000) through first instruction at 10001358",
+        "qemu_instruction_callbacks": 153,
+        "distinct_consecutive_pc_rows": 152,
+        "cs": "00a4",
+        "cs_base": "10000000",
+        "cs_limit": "000dffff",
+        "ds": "00ac",
+        "ss": "008c",
+        "ss_base": "0002baf0",
+        "esp_before_push_ds": "00000770",
+        "esp_after_push_ds": "0000076c",
+        "es_after_pop": "00ac",
+        "esp_after_pop_es": "00000770",
+        "first_high_int31": "100010ec",
+        "first_high_int31_ax": "0507"
+      },
+      "first_x87": {
+        "instruction": "FNINIT, DB E3",
+        "client_file_offset": "00051d6c",
+        "relevant_segment_fields": "selector base inclusive limit access in QEMU register dump",
+        "first_attempt": {
+          "eip": "0005256c",
+          "eflags": "00003246",
+          "cr0": "e0000019",
+          "cs": "00a4 10000000 0011ffff 00c09b00",
+          "ss": "00ac 10000000 0011ffff 00c09300",
+          "ds": "00ac 10000000 0011ffff 00c09300",
+          "es": "00ac 10000000 0011ffff 00c09300",
+          "qmp_sha256": "10217f15fd7365cfa52aeb7cd47251006b5efc583764f5a35fc9aa84da2e419d"
+        },
+        "next_instruction": "0018:3B82 CLTS, followed by IRETD",
+        "device_not_available_handler": {
+          "eip": "00003b82",
+          "eflags": "00003046",
+          "cr0": "e0000019",
+          "cs": "0018 000216b0 0000ffff 00009a00",
+          "ss": "00ac 10000000 0011ffff 00c09300",
+          "ds": "00ac 10000000 0011ffff 00c09300",
+          "es": "00ac 10000000 0011ffff 00c09300",
+          "qmp_sha256": "273e7696eb918e11f9cfa29873ff6971bdf308b27856fa0c89c92cfc74577d04"
+        },
+        "retried_client_instruction": {
+          "eip": "0005256c",
+          "eflags": "00013246",
+          "cr0": "e0000011",
+          "cs": "00a4 10000000 0011ffff 00c09b00",
+          "ss": "00ac 10000000 0011ffff 00c09300",
+          "ds": "00ac 10000000 0011ffff 00c09300",
+          "es": "00ac 10000000 0011ffff 00c09300",
+          "qmp_sha256": "54eecbea4f30ae54dbef67ad4c4ec96357b63d802ab805460f3ec6ba14212a01"
+        },
+        "following_client_instruction": {
+          "eip": "0005256e",
+          "eflags": "00003246",
+          "cr0": "e0000011",
+          "cs": "00a4 10000000 0011ffff 00c09b00",
+          "ss": "00ac 10000000 0011ffff 00c09300",
+          "ds": "00ac 10000000 0011ffff 00c09300",
+          "es": "00ac 10000000 0011ffff 00c09300",
+          "qmp_sha256": "86ab036e93444d1d0a801559c6bd0d7350a81e092ad696b8bfcfe5e183b9d376"
+        },
+        "command_sha256": "f621f8a455fbe22d35eba92d4e2c67faf6325a04fda96e37c68802a25a6358a5"
+      },
+      "full_client_data_segments": {
+        "operation": "INT 31h AX=0008h, BX=00ACh, CX:DX=FFFFFFFFh",
+        "before": {
+          "eip": "0004e70f",
+          "eflags": "00003246",
+          "cr0": "e0000011",
+          "cs": "00a4 10000000 00efffff 00c09b00",
+          "ss": "00ac 10000000 00efffff 00c09300",
+          "ds": "00ac 10000000 00efffff 00c09300",
+          "es": "00ac 10000000 00efffff 00c09300",
+          "qmp_sha256": "7fbf40402a9bb3a77afa858187e3c1b684f8a543996e4c326845d5dffef99a45"
+        },
+        "after": {
+          "eip": "0004e711",
+          "eflags": "00003246",
+          "cr0": "e0000019",
+          "cs": "00a4 10000000 00efffff 00c09b00",
+          "ss": "00ac 10000000 ffffffff 00cf9300",
+          "ds": "00ac 10000000 ffffffff 00cf9300",
+          "es": "00ac 10000000 ffffffff 00cf9300",
+          "qmp_sha256": "ce378f6219e6af059e3ed99a97b6ffb3f290f428b3312c4847191ff4adc18ea8"
+        },
+        "command_sha256": "1dfaa589c2d3517876b6b891d1ab7888016bbde26aef812df6c8af0a93ac7b7c",
+        "earlier_limits_for_selector_00ac": [
+          "0011ffff",
+          "0012ffff",
+          "00efffff"
+        ],
+        "request_log_sha256": "748f3e055e3336f201d81d81622064ef7a9132ad657e38f74965daeee53d1115"
+      },
+      "client_far_call": {
+        "linear": "10001352",
+        "instruction": "CALL FAR m16:32, DS:[5C070h]",
+        "operand_linear": "1005c070",
+        "operand_bytes": "12000000c400",
+        "source": {
+          "eip": "00001352",
+          "eflags": "00003006",
+          "cr0": "e0000019",
+          "cs": "00a4 10000000 000dffff 004d9b00",
+          "ss": "008c 0002baf0 0000ffff 00409300",
+          "ds": "00ac 10000000 000dffff 004d9300",
+          "es": "00ac 10000000 000dffff 004d9300",
+          "qmp_sha256": "6ceed67f5829e2c6d0e061d940d645fc1e1487bb7d1411311635a756472e4d7a"
+        },
+        "destination": {
+          "eip": "00000012",
+          "eflags": "00003006",
+          "cr0": "e0000019",
+          "cs": "00c4 00037010 0000026f 00009a00",
+          "ss": "008c 0002baf0 0000ffff 00409300",
+          "ds": "00ac 10000000 000dffff 004d9300",
+          "es": "00ac 10000000 000dffff 004d9300",
+          "qmp_sha256": "6c506000bd3f6192dac11c8b2685dd59a70f3cd7f310c7abfd416f2050dd1441"
+        },
+        "esp_before": "00000754",
+        "esp_after": "0000074c",
+        "frame_linear": "0002c23c",
+        "return_frame": [
+          "00001358",
+          "000000a4"
+        ],
+        "stack_dump_sha256": "09a9b0af1ba392bc4f4a1803b87e5a59f175ed9c0245adc60b8876531ddfb39e",
+        "command_sha256": "fc1671f134ad9370e1cb893c787abdc18442d58059ef45f35ec21f5ea6eae15b"
+      }
+    },
+    "tsc_disabled_control": {
+      "cpu_argument": "pentium,apic=off,tsc=off",
+      "changed_qemu_option": "tsc=off",
+      "same_game_boot_sha256": "dac63499fe44cf4857243c8576b0f157ed275cebcb7dc5ac19c5c8ecbe599f50",
+      "result_sha256": "fbd37be4bb811a3e533b9f67abe4563f534137cc974e9ab9bc68e9eabe8dc77e",
+      "command_sha256": "0021c74cb1b849088aa1f1d6e9746c741064feb53e99f26c4ef15baedd472096",
+      "frames_sha256": "46da59ff62429d18b08a6413ea96af7fa1bd4d208ac5a64141f5e6e0b52b3937",
+      "registers_sha256": "2699023c159c06732a3d94295f3190dae6216ab5b38a58a08a4c7db69591aebd",
+      "qconsole_sha256": "058a608ffb0e7a3c44a7e5c36ecdbc64ab2a04cb82a9bc2c12d9cada45acd5d8",
+      "wav_sha256": "afb67f37fbe7c4cf92588a5612afacc2f4556b64cd69354c6231252e380c5d89",
+      "guest": {
+        "frames": 969,
+        "seconds": 12.1,
+        "fps": 80.2,
+        "mode": "320x200",
+        "sound": "SB2 DMA1 11025 Hz"
+      },
+      "game_context": {
+        "cs": "00a4",
+        "cr0": "e0000011",
+        "cr3": "00036000",
+        "cr4": "00000000",
+        "cpl": 0,
+        "cs_base": "10000000",
+        "cs_limit": "00efffff",
+        "iopl": 3
+      },
+      "gate_count": 971,
+      "message_count": 975,
+      "audio": {
+        "rate_hz": 44100,
+        "channels": 2,
+        "sample_frames": 679060,
+        "frame_gate_wav_offsets": [
+          335872,
+          2494464
+        ],
+        "trimmed_100ms_windows": 102,
+        "loud_windows": 102
+      }
+    },
+    "x87_profile": {
+      "classification": "QEMU TCG instruction execution callbacks in the locked original COFF .text during the timedemo",
+      "text_linear_half_open": [
+        "100010a8",
+        "1005b200"
+      ],
+      "window": "After original frame gate EDX=0 through immediately before original gate EDX=970",
+      "counts_include_retries": true,
+      "raw_form_key": "x87 escape byte (D8h through DFh), followed by ModR/M byte",
+      "separate_fwait_excluded": true,
+      "guest_frames": 969,
+      "original_frame_gates": 971,
+      "original_successful_message_reads": 975,
+      "callbacks": 411321579,
+      "mnemonics_descending": {
+        "fxch": 79563853,
+        "fmuls": 52175044,
+        "flds": 47959790,
+        "faddp": 37634692,
+        "fmul": 21292775,
+        "fld": 20792997,
+        "fildl": 19727450,
+        "fistpl": 17406377,
+        "fadds": 16754036,
+        "fstps": 12346191,
+        "fnstsw": 12038064,
+        "fstp": 8113316,
+        "fsts": 6760154,
+        "fldcw": 6152006,
+        "fsubs": 6066279,
+        "fcoms": 5091886,
+        "fmulp": 3965885,
+        "fsubrp": 3784775,
+        "fdiv": 3758650,
+        "fcomp": 2635824,
+        "fnstcw": 2594185,
+        "fsubp": 2496780,
+        "fldl": 2128227,
+        "fcom": 1998485,
+        "fsubr": 1679113,
+        "fimull": 1493439,
+        "fdivr": 1488781,
+        "fsub": 1348588,
+        "fldz": 1160004,
+        "fcomps": 1147513,
+        "fsubrs": 1130581,
+        "fldt": 1091415,
+        "fstpt": 1091171,
+        "fdivrs": 1082167,
+        "fisubl": 715650,
+        "fchs": 679475,
+        "fdivrp": 466702,
+        "fcompp": 463082,
+        "fistl": 408216,
+        "fstpl": 320924,
+        "fdivp": 263805,
+        "fiaddl": 207910,
+        "fdivs": 204262,
+        "fld1": 160046,
+        "fistpll": 142880,
+        "fildll": 142115,
+        "fucompp": 134286,
+        "fucom": 115185,
+        "frndint": 106507,
+        "fsin": 95209,
+        "fucomp": 93531,
+        "fadd": 92596,
+        "fcos": 88419,
+        "fsqrt": 77297,
+        "ficoml": 64059,
+        "fmull": 60058,
+        "fdivl": 55059,
+        "fcoml": 53860,
+        "fcompl": 52890,
+        "fsubrl": 31092,
+        "faddl": 27756,
+        "fidivl": 15914,
+        "fabs": 14793,
+        "fsubl": 5851,
+        "fstl": 4850,
+        "ficompl": 3839,
+        "fisubrl": 1940,
+        "fidivrl": 1026,
+        "fptan": 2
+      },
+      "profile_sha256": "41b26eeac4d59c7878b2f62d22d04c4bea4cb334a573ee9aabd4142222916955",
+      "plugin_source_sha256": "365155573497c48bf4fa3405c28c2b60571f629e96363691a5fd67c6e3a73238",
+      "plugin_binary_sha256": "33ed69bc0e0de1b0c01d1f47b32d8f3cd7c75450d017e28ceb15899414fe3200",
+      "verified_result_sha256": "d7d57d9294b4fd28cb61218260e8bec63917839bda0ccf6f3a09fd16f23ba1ba",
+      "guest_disk_sha256": "dac63499fe44cf4857243c8576b0f157ed275cebcb7dc5ac19c5c8ecbe599f50",
+      "first_exec_callbacks": [
+        "1005256c fninit",
+        "1005256c fninit",
+        "10052573 fnstsw (%esi)",
+        "1005257a fnstcw (%esi)",
+        "10052588 fld1",
+        "1005258a fldz",
+        "1005258c fdivrp %st(1)",
+        "1005258e fld %st(0)",
+        "10052590 fchs",
+        "10052592 fcompp",
+        "10052594 fnstsw (%esi)",
+        "1005259c fninit"
+      ]
+    },
+    "estimated_20fps_instruction_budget": {
+      "scope": "QEMU TCG per-instruction execution counts between original demo gates EDX 0 and 970, not RTL retirements",
+      "coff_text_linear_half_open": [
+        "100010a8",
+        "1005b200"
+      ],
+      "qemu_instruction_callbacks_in_original_text": 2541327389,
+      "qemu_instruction_callbacks_elsewhere": 66164325,
+      "total_callbacks": 2607491714,
+      "x87_callbacks_in_original_text": 411245314,
+      "rep_string_callbacks_in_original_text": 2704172,
+      "clock_hz": 61437908,
+      "target_fps": 20,
+      "scored_frames": 969,
+      "cycles_available_for_scored_frames": 2976666642.6,
+      "observed_stream_callbacks_per_available_clock": 0.875977,
+      "original_text_callbacks_per_available_clock": 0.853749,
+      "raw_input_sha256": "dac63499fe44cf4857243c8576b0f157ed275cebcb7dc5ac19c5c8ecbe599f50",
+      "raw_scoreboard_sha256": "4af24e0864ecba51f5de5e1e7685939284be3af1b7c177703ebae31f7577c3e0",
+      "reference_result_sha256": "04ddfbf935e20f049f4cd1eefe57742c2d722ef04c02f64fce72875e9ac00e1e",
+      "plugin_source_sha256": "33b1d8be3bb176d7ee9ccebd2a240748d1a4046b8fda3e11860f4e4f93aba5bd",
+      "plugin_sha256": "1ad6673d45ed1e4f139e78a056f09732d72b137a7f21d971f2931e7d5f4b6ded",
+      "independent_replay_with_committed_profiler": {
+        "fixture_sha256": "dac63499fe44cf4857243c8576b0f157ed275cebcb7dc5ac19c5c8ecbe599f50",
+        "original_game_scored_frames": 969,
+        "verified_frame_gates": 971,
+        "verified_messages": 975,
+        "coff_text_callbacks": 2548062531,
+        "other_callbacks": 43998497,
+        "rep_string_callbacks_in_text": 2758693,
+        "x87_callbacks_in_text": 411301010,
+        "fxch_callbacks": 79555705,
+        "observed_stream_callbacks_per_available_clock": 0.870793,
+        "source_sha256": "9397a03a6a01f576e7bafb3f7298427754430057503c4031478afbc2a140c0ff",
+        "raw_profile_sha256": "9b57bec03ed242faf39a66cafb1ce85dc0826cec2151580dada75876aa5b8c84",
+        "result_sha256": "40b46894388307017d0efed6e3bdba91d05e80f536ba931537507ac20c0657e2"
+      }
+    }
+  },
+  "p5_rtl": [
+    {
+      "fixture": "Games configuration and locked FreeDOS kernel",
+      "cpu_revision": null,
+      "boot_sha256": "0ad885899b820aa61a167b782d98a027f9829f22e3b8513e975e298ad8fb384d",
+      "binary_sha256": "faace49369e597d354936b1f52a31eab4bfd3d75442e70e773046be9201ef81b",
+      "build_receipt_sha256": "4e7dd5344fe8967e9317d420c71202190fe3a508a101c9f609d0631e33a53ea6",
+      "log_sha256": "3ae71770737aa1fc0ede364be36550a78c20d1fadfd7c55ab56db60db2815544",
+      "guest_markers": [],
+      "cs": "0295",
+      "eip": "0000018b",
+      "retired": 56448728,
+      "end": "END stopped cycles=291427072 seconds=4.743",
+      "raw_stop": null
+    },
+    {
+      "fixture": "simple FreeDOS kernel and original startup FILES=20",
+      "cpu_revision": null,
+      "boot_sha256": "8c144aabe55f8b73cb5dde3393f83f397468d4fa4df842f1bbe07cb35693b14d",
+      "binary_sha256": "faace49369e597d354936b1f52a31eab4bfd3d75442e70e773046be9201ef81b",
+      "build_receipt_sha256": "4e7dd5344fe8967e9317d420c71202190fe3a508a101c9f609d0631e33a53ea6",
+      "log_sha256": "2eef3e98b32253a136f69b52d4e69273585407d6ddeb51798b206771e422b4ab",
+      "guest_markers": [],
+      "cs": "05fb",
+      "eip": "00008391",
+      "retired": 30284376,
+      "end": "END stopped cycles=160819520 seconds=2.618",
+      "raw_stop": {
+        "physical_hex": "0e341",
+        "bytes_hex": "c166f2048146f20e018b56ee8b5ef289"
+      },
+      "raw_replay": {
+        "scalar_git_revision": "1d4875be02c6e561083d2fed250d799b2611c87d",
+        "binary_sha256": "de4eb3e7b2e165cd6687e8222fe3f0b860c178f8ac01d8960de0ab0bcf1b3d32",
+        "machine_log_sha256": "b2490b9dde8c157e165c3ee0addae8f7c5ae1da630570ae6dbe7b91f907b7614",
+        "matching_earlier_retirement_and_cycle_counts": true,
+        "instruction": "SHL word [BP-0Eh],4"
+      }
+    },
+    {
+      "fixture": "simple FreeDOS, FILES=20, CWSDPR0",
+      "cpu_revision": "7e558e2e3a476e89b93d08b5669dab77a7c8e030",
+      "boot_sha256": "81379096bd6c95397b9abb7b59ad8caa368637de1b767ee618bf31cec23068d6",
+      "binary_sha256": "38e3d2b6e967a7b908647ea45752c76016ed55a885c5e603893534179a92c8d2",
+      "build_receipt_sha256": "28a1882ce76568c0a8582c56fec4d92d0776811d966424bbd1eb31b77039a4f4",
+      "log_sha256": "4bd8ec63b6209f28a9c28c1f865cb3bc80fcdc6feb62ca95535e60972df59e79",
+      "guest_markers": [
+        "DOS"
+      ],
+      "cs": "2146",
+      "eip": "00002a32",
+      "retired": 29254090,
+      "end": "END stopped cycles=162556192 seconds=2.646",
+      "raw_stop": {
+        "physical_hex": "23e92",
+        "bytes_hex": "660fbbf06650669d669c66586633c366"
+      }
+    },
+    {
+      "fixture": "simple FreeDOS, FILES=30, original CWSDPR0",
+      "cpu_revision": "ac27c61cee4c6d26257b57c4cc5d9bb61bdf0c9f",
+      "boot_sha256": "dac63499fe44cf4857243c8576b0f157ed275cebcb7dc5ac19c5c8ecbe599f50",
+      "binary_sha256": "cb4a026bc4add3dded4ce4f60e5c53e5dd9227cb80d023bf29993c5c7245819b",
+      "build_receipt_sha256": "9ee92c73a713841f708efd877bc41cc3a0155a6afda54b0eb288538b7a335b02",
+      "log_sha256": "5b3d25d25b6df60a6bde9fcabd8dab12814e26ed2e73bfa899f0bcfde027592f",
+      "guest_markers": [
+        "DOS"
+      ],
+      "cs": "216b",
+      "eip": "0000018b",
+      "retired": 29349147,
+      "end": "END stopped cycles=163464896 seconds=2.661",
+      "raw_stop": {
+        "physical_hex": "2183b",
+        "bytes_hex": "0fa5c233db0fa5d8c38bdac1fb0f0fad"
+      },
+      "instruction": "SHLD DX,AX,CL",
+      "independent_control": {
+        "cpu_revision": "c90c4b3ae13d7ef749b785fab1f3bb802fbf7cf4",
+        "boot_sha256": "dac63499fe44cf4857243c8576b0f157ed275cebcb7dc5ac19c5c8ecbe599f50",
+        "binary_sha256": "6a5ba41e37f6b10080a2fd5f51d9517ab59f8941dc73a5069368469f379b1684",
+        "log_sha256": "f1844bcd7aa0d5a80188ee309761da74938f70f28e90b22c433f7ee08bc54155",
+        "retired": 29349147,
+        "end": "END stopped cycles=163464896 seconds=2.661",
+        "linear": "0002183b",
+        "cr0": "60000010",
+        "cr3": "00000000",
+        "cr4": "00000000",
+        "fetch_valid_bytes": 5,
+        "instruction_bytes_le": "0fa5c233db"
+      }
+    },
+    {
+      "fixture": "same simple FILES=30 original ring-0 fixture as QEMU",
+      "cpu_revision": "95b5a7e6a1bff04ef4b3c4a9891d8329b8344901",
+      "boot_sha256": "dac63499fe44cf4857243c8576b0f157ed275cebcb7dc5ac19c5c8ecbe599f50",
+      "binary_sha256": "52000818495ad55b50d1726c15d4000219983934e3f9100366192fb2eb2ab8ec",
+      "build_receipt_sha256": "2b1c0b9d05cae6df7fbe0bf4775eb90c4405e091b52f84e961ae2f6119543140",
+      "log_sha256": "7d9b58ab8307778e40193b0a8c45c978dd6e1c44ff6554f8c57a4c7014d37e69",
+      "guest_markers": [
+        "DOS",
+        "DPMI"
+      ],
+      "cs": "0028",
+      "eip": "000035a4",
+      "last_vector": "31",
+      "retired": 29712641,
+      "end": "END stopped cycles=165890144 seconds=2.700",
+      "instruction_from_matching_native_reference": "PUSH DS inside the CPL0 DPMI interrupt handler",
+      "rtl_control_registers": null,
+      "rtl_fps": null
+    },
+    {
+      "fixture": "same simple FILES=30 original ring-0 fixture as QEMU",
+      "cpu_revision": "3ca3107f908f72b20a88121e111bfacf264622e4",
+      "boot_sha256": "dac63499fe44cf4857243c8576b0f157ed275cebcb7dc5ac19c5c8ecbe599f50",
+      "binary_sha256": "895c01c98d178228e76c7c9963d2f987f27af0296f29d2c2efa42e4ceb7e0fd7",
+      "build_receipt_sha256": "b8cf4b4c16470a2eed5ea647e32a924150d2d75cc105306806ce18685619ebb4",
+      "machine_log_sha256": "7774963e929e27d48a28d986a1c66afa8789dc6cbcc7bff2d47ce9e9f15633cb",
+      "guest_markers": [
+        "DOS",
+        "DPMI"
+      ],
+      "retired": 29782188,
+      "last_vector": "2a",
+      "end": "END stopped cycles=166299024 seconds=2.707",
+      "stopped_cpu": {
+        "cs": "0028",
+        "eip": "00003b47",
+        "linear": "000251f7",
+        "cr0": "e0000019",
+        "cr3": "00036000",
+        "cr4": "00000000",
+        "fetch_valid_bytes": 16,
+        "instruction_bytes_le": "9c1e665666576651b930008ed966be6a"
+      },
+      "instruction": "PUSHFW in the protected CWSDPR0 monitor, CS.D=0 and SS.B=1 in the matching QEMU reference",
+      "rtl_fps": null,
+      "independent_replay": {
+        "cpu_revision": "c0faadeee01804f6f73fedf956caeaf8ff4a286c",
+        "binary_sha256": "004ced41cab0f2277917452b6ee0518085d80a9faaa40d47693fece35d65ddae",
+        "build_receipt_sha256": "570efd1fb4f9a2c0c03268110e52306670843e37aa8d51d3a8b032f2cee80833",
+        "machine_log_sha256": "709b8e2a26ec23aec377f54ac8748f16fc141ba9693b1a5dca57f2c2cbcac514",
+        "result_sha256": "960480990da46831b76964e1899bf9f5683c5c37130a696916172c46fcace249",
+        "same_stop_instruction_retirements_and_clock_count": true,
+        "original_first_dpmi_service": {
+          "request": {
+            "cs": "0084",
+            "eip": "0000024c",
+            "cs_base": "0002baf0",
+            "cs_ar": "009b",
+            "ss": "008c",
+            "ss_base": "0002baf0",
+            "ss_ar": "4093",
+            "esp": "00000770",
+            "eax": "00010000",
+            "ecx": "00000001",
+            "cr0": "e0000019",
+            "cr3": "00036000",
+            "cr4": "00000000"
+          },
+          "handler": {
+            "cs": "0028",
+            "eip": "00003b0d",
+            "cs_base": "000216b0",
+            "esp": "00000764"
+          }
+        }
+      }
+    },
+    {
+      "fixture": "same simple FILES=30 original ring-0 fixture as QEMU",
+      "cpu_revision": "3edd9f9b008c4d56d3e79d5c0453a9570fac57dc",
+      "boot_sha256": "dac63499fe44cf4857243c8576b0f157ed275cebcb7dc5ac19c5c8ecbe599f50",
+      "binary_sha256": "4625dffd2c1bec6a1f3fae2593b2093f783ca532d2ddadeb467299afcfd9f809",
+      "build_receipt_sha256": "5dc6397e87adb66d228118c6edd2a40cd179007ff7147397b9335faab992aacf",
+      "machine_log_sha256": "b5137bfeb5aefb0b7608d2c5cb51730ddcbfffe45df854f2db0da9620a844465",
+      "result_sha256": "268922f4cb15fabbbaa8caa2a762764e68d68c2f914da1e911b50bbeb90fe2b0",
+      "guest_markers": [
+        "DOS",
+        "DPMI"
+      ],
+      "first_dpmi_service": {
+        "request": {
+          "cs": "0084",
+          "eip": "0000024c",
+          "cs_base": "0002baf0",
+          "cs_ar": "009b",
+          "ss": "008c",
+          "ss_base": "0002baf0",
+          "ss_ar": "4093",
+          "esp": "00000770",
+          "eax": "00010000",
+          "ecx": "00000001",
+          "cr0": "e0000019",
+          "cr3": "00036000",
+          "cr4": "00000000"
+        },
+        "handler": {
+          "cs": "0028",
+          "eip": "00003b0d",
+          "cs_base": "000216b0",
+          "esp": "00000764"
+        }
+      },
+      "retired": 30052150,
+      "last_vector": "31",
+      "end": "END stopped cycles=176787616 seconds=2.878",
+      "stopped_cpu": {
+        "cs": "00a4",
+        "eip": "0000113c",
+        "linear": "1000113c",
+        "cr0": "e0000019",
+        "cr3": "00036000",
+        "cr4": "00000000",
+        "fetch_valid_bytes": 4,
+        "instruction_bytes_le": "0fb71d0c"
+      },
+      "original_quake_exe_file_offset": "0000093c",
+      "complete_instruction_from_independent_native_trace": "0F B7 1D 0C C0 05 00, MOVZX EBX,word [0005C00Ch]",
+      "rtl_fps": null
+    },
+    {
+      "fixture": "same simple FILES=30 original ring-0 fixture as QEMU",
+      "cpu_revision": "05a87f65f030419a1ffb320e2903390dbfe9c3b0",
+      "boot_sha256": "dac63499fe44cf4857243c8576b0f157ed275cebcb7dc5ac19c5c8ecbe599f50",
+      "binary_sha256": "31871fc635a782f392987bf4ac300e9892c79194805075b3baca19e727567faa",
+      "build_receipt_sha256": "59f0f4a783e3e99f3d87aa3e25d273316e9c30c6dd0b44ad5a28f3142fd14c2a",
+      "machine_log_sha256": "e79e4703202384eba9a935aa84f90fd5a3d239a71826e5d23530bb807b41b964",
+      "result_sha256": "087996336181977792c537fe3d46d13a6c6bb0003f8ca06e988d12356ea66db4",
+      "guest_markers": [
+        "DOS",
+        "DPMI"
+      ],
+      "retired": 30080274,
+      "last_vector": "31",
+      "end": "END stopped cycles=176970976 seconds=2.880",
+      "stopped_cpu": {
+        "cs": "00a4",
+        "eip": "0004d41f",
+        "linear": "1004d41f",
+        "cr0": "e0000019",
+        "cr3": "00036000",
+        "cr4": "00000000",
+        "fetch_valid_bytes": 16,
+        "instruction_bytes_le": "6a01e88612000083c40483f8ff750c66"
+      },
+      "original_quake_exe_file_offset": "0004cc1f",
+      "instruction": "PUSH +1, signed imm8 in original 32-bit client",
+      "rtl_fps": null
+    },
+    {
+      "fixture": "same simple FILES=30 original ring-0 fixture as QEMU",
+      "cpu_revision": "dd015e1b524f8c47214a4d42e0db205d472c3a85",
+      "boot_sha256": "dac63499fe44cf4857243c8576b0f157ed275cebcb7dc5ac19c5c8ecbe599f50",
+      "binary_sha256": "9547bc93f0f31b0bcc13ea6d5ef5e75e2f20fdf75025da44e95444ef93e2d421",
+      "build_receipt_sha256": "3da2ddbc38706f20db0fb85d23071f53a69870c93088e566d7d9d50695ca90f9",
+      "machine_log_sha256": "a9310f54e48b238c3bd7e4b46667591609d9bb530b4107f6d17935bd61e9cb54",
+      "result_sha256": "146d99dac2496eea32209354f91edd39be3a1f839e92b340baa02ac345504196",
+      "guest_markers": [
+        "DOS",
+        "DPMI"
+      ],
+      "retired": 30114808,
+      "last_vector": "07",
+      "end": "END stopped cycles=177248080 seconds=2.885",
+      "stopped_cpu": {
+        "cs": "00a4",
+        "eip": "000515b4",
+        "linear": "100515b4",
+        "cr0": "e0000011",
+        "cr3": "00036000",
+        "cr4": "00000000",
+        "fetch_valid_bytes": 16,
+        "instruction_bytes_le": "ffd083c30439f37cf58d65f85b5ec9c3"
+      },
+      "original_quake_exe_file_offset": "00050db4",
+      "instruction": "CALL EAX, original client constructor loop",
+      "rtl_fps": null,
+      "qconsole_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "fixture": "same simple FILES=30 original ring-0 fixture as QEMU",
+      "cpu_revision": "7aed75268423eba9e0e50c9a98dc558123b1196a",
+      "boot_sha256": "dac63499fe44cf4857243c8576b0f157ed275cebcb7dc5ac19c5c8ecbe599f50",
+      "binary_sha256": "e1d09c9639fd814f708638c7da77ab24f18187faabbb650b7f97931d1fff0d2f",
+      "build_receipt_sha256": "4543ac0357b937555302a8341fe07ce56e700c0b5c31f7d1c1987c6d3bf6ddfa",
+      "machine_log_sha256": "554c02aad4cb6bc27fca37faa7a49b8b82a1a3060d1bdb4fe1853815ed38ed08",
+      "qconsole_sha256": "ea373313f1010257ab08dc6ad41e66e4b307c357eec9053cbd5686823df8688c",
+      "result_sha256": "42664e87df476a0913d052734dc13babd2921298de6ef1d88f663cd26d89c81a",
+      "guest_markers": [
+        "DOS",
+        "DPMI"
+      ],
+      "retired": 229568398,
+      "last_vector": "07",
+      "end": "END stopped cycles=2253969312 seconds=36.687",
+      "stopped_cpu": {
+        "cs": "00a4",
+        "eip": "0003bd78",
+        "linear": "1003bd78",
+        "cr0": "e0000011",
+        "cr3": "00036000",
+        "cr4": "00000000",
+        "fetch_valid_bytes": 16,
+        "instruction_bytes_le": "df7c240cd96c24188b7c240c8b500c8d"
+      },
+      "original_quake_exe_file_offset": "0003b578",
+      "instruction": "FISTP qword [ESP+0Ch] (DF 7C 24 0C)",
+      "rtl_fps": null,
+      "demo_anchors": [
+        {
+          "kind": "message",
+          "board_clock": 1937946249,
+          "edx": 0
+        },
+        {
+          "kind": "message",
+          "board_clock": 2251922880,
+          "edx": 3434
+        },
+        {
+          "kind": "message",
+          "board_clock": 2253165078,
+          "edx": 3838
+        },
+        {
+          "kind": "message",
+          "board_clock": 2253399818,
+          "edx": 597
+        },
+        {
+          "kind": "gate",
+          "board_clock": 2253413560,
+          "edx": 0
+        },
+        {
+          "kind": "message",
+          "board_clock": 2253415998,
+          "edx": 0
+        }
+      ],
+      "vga_raster_sha256": "2cbfe51460ff23eaff63dfc0b5a76a39b751ddbd7ed33d6dc7ca0d477c88e63b",
+      "timedemo_gate_read_pairs_observed": 1
+    }
+  ],
+  "p5_frame_rate": 5.8,
+  "hardware_acceptance": false,
+  "host_compiler_comparison": {
+    "cpu_revision": "ac27c61cee4c6d26257b57c4cc5d9bb61bdf0c9f",
+    "simulated_hz": 61437908,
+    "seed": 0,
+    "guest_limit_seconds": 0.3,
+    "options": [
+      "-O3",
+      "-O3 -march=native -flto=2; link -flto=2"
+    ],
+    "results": [
+      {
+        "label": "stock",
+        "returncode": 1,
+        "cpu": 71.414199,
+        "wall": 72.61218275781721,
+        "log_sha256": "14ff09a319e560c87e99cd7b452ea2865f665232efd0df91eb4c1292b32cdd68",
+        "end": "END limit cycles=18431373 seconds=0.300",
+        "binary_sha256": "cb4a026bc4add3dded4ce4f60e5c53e5dd9227cb80d023bf29993c5c7245819b"
+      },
+      {
+        "label": "native-lto",
+        "returncode": 1,
+        "cpu": 55.069486000000005,
+        "wall": 55.2935571228154,
+        "log_sha256": "14ff09a319e560c87e99cd7b452ea2865f665232efd0df91eb4c1292b32cdd68",
+        "end": "END limit cycles=18431373 seconds=0.300",
+        "binary_sha256": "0aebe35631b07eed4082ebd12285a79bbc555477d3a8e569b367c442a8461aa1"
+      }
+    ]
+  },
+  "standard_cwsdpmi_qemu": {
+    "fixture_boot_sha256": "97f0e8fdc1f3ff75bf0826cc78f7993d97433cb5dc2bfab857ee7e88191bb3b8",
+    "dpmi_sha256": "0a890815df6cbdc052915a856c16944cedec825267e7b6e453c351a0cdc695f2",
+    "measurement": {
+      "classification": "QEMU host reference",
+      "hardware_acceptance": false,
+      "fpga_fps": null,
+      "guest": {
+        "frames": 969,
+        "seconds": 11.8,
+        "fps": 82.2,
+        "mode": "320x200",
+        "sound": "SB2 DMA1 11025 Hz"
+      },
+      "game_context": {
+        "cs": "00a7",
+        "cr0": "e0000011",
+        "cr3": "0007e000",
+        "cr4": "00000000",
+        "cpl": 3,
+        "cs_base": "10000000",
+        "cs_limit": "00f3ffff",
+        "iopl": 3
+      },
+      "gate_count": 971,
+      "message_count": 975,
+      "audio": {
+        "rate_hz": 44100,
+        "channels": 2,
+        "sample_frames": 658159,
+        "frame_gate_wav_offsets": [
+          299008,
+          2392064
+        ],
+        "trimmed_100ms_windows": 98,
+        "loud_windows": 98
+      },
+      "sha256": {
+        "qemu-system-i386": "b1bdc29d5a168c95f68f168b22e48e763b9e8b1bb5ad3e1f9daa05782fec7e98",
+        "bios.bin": "0f831b5a0900940d80815e6815ac5afb6b582c6f117f4d4dcd30577fe06b73a4",
+        "vgabios-stdvga.bin": "8522568e32a33b2f5649109260fec70b0b2cd0d80a6216ac7af6a1041c102e02",
+        "qemu-plugin.h": "ceca12f3ba448340b38223617b1c66d7b92e0e0d78687d1e108c42287542836e",
+        "quake_frame_trace.c": "46e086b315cd4ede7c9620969c1a6423693d913c5e00147090ecc0541aa39d4a",
+        "frames.so": "735b91fa3145f34f1d4081c63d1e4c8ef5fa62a980768e3fbb8a7ecbd19d2678",
+        "boot.img": "97f0e8fdc1f3ff75bf0826cc78f7993d97433cb5dc2bfab857ee7e88191bb3b8",
+        "fixture.json": "909353c2574ebd0682d8417150bac7797094d8f3e429c3bb9a98b3c512026086",
+        "frames.txt": "49cc49714921293548178973da8992eafcc843e358d3acea32094b0563a5c5f7",
+        "guest.regs": "53033c18f30ed2b9c934b45751e8cb63dd437179cb55f785f6b1fa4a92354bb4",
+        "bda.txt": "7c7a6bdf4c7fb2d74cb4c0994719ca1d76a0aaca04268d4c6e088e768b857e69",
+        "score.ppm": "428c25c0947a128b705262d45940b5a079ef2338b9b933eca449e1cfba7fa67c",
+        "audio.wav": "4e609d5c150470548e45b4fc9026f3de381d1b8b619407be92e3a984f0b52dd4",
+        "qconsole.log": "64c576ebb6e9beff760cd26a5ce9ed7cdf095013103b8e30cb0ccfe2cf80766d",
+        "saved.img": "5d6e7e84911658a9569e234cf23091ed828635d16af6d234ec2a0c1b87a06757",
+        "command.json": "f03f7067555631c626b74740bf6d162eb5d59b5a0414396be35a830604943459"
+      }
+    }
+  },
+  "native_demo_decode": {
+    "model_revision": "7aed75268423eba9e0e50c9a98dc558123b1196a",
+    "mode": "32-bit protected original executable .text, valid full writable DS/ES/SS at client base 10000000h; no operand execution or retirement",
+    "native_guest": {
+      "frames": 969,
+      "seconds": 18.1,
+      "fps": 53.5,
+      "mode": "320x200",
+      "sound": "SB2 DMA1 11025 Hz"
+    },
+    "game_context": {
+      "cs": "00a4",
+      "cr0": "e0000011",
+      "cr3": "00036000",
+      "cr4": "00000010",
+      "cpl": 0,
+      "cs_base": "10000000",
+      "cs_limit": "00efffff",
+      "iopl": 3
+    },
+    "gates": 971,
+    "messages": 975,
+    "loud_audio_windows": 161,
+    "interior_audio_windows": 161,
+    "distinct_pc_encoding_pairs": 20631,
+    "original_text_callbacks": 2537163682,
+    "unclassified_pairs": 15,
+    "unclassified_callbacks": 14269901,
+    "recognized_length_disagreements": 0,
+    "first_visits": [
+      {
+        "pc": "1003bd78",
+        "bytes": "df7c240c",
+        "frame": 0,
+        "first_callback": 68382,
+        "callbacks": 3971
+      },
+      {
+        "pc": "1003e260",
+        "bytes": "c1c810",
+        "frame": 0,
+        "first_callback": 545037,
+        "callbacks": 1975792
+      },
+      {
+        "pc": "1003e29a",
+        "bytes": "c1c810",
+        "frame": 0,
+        "first_callback": 545055,
+        "callbacks": 1975792
+      },
+      {
+        "pc": "1003e2d4",
+        "bytes": "c1c810",
+        "frame": 0,
+        "first_callback": 545073,
+        "callbacks": 1975792
+      },
+      {
+        "pc": "1003e30d",
+        "bytes": "c1c810",
+        "frame": 0,
+        "first_callback": 545091,
+        "callbacks": 1975792
+      },
+      {
+        "pc": "1003e41c",
+        "bytes": "c1c810",
+        "frame": 0,
+        "first_callback": 1274004,
+        "callbacks": 2418048
+      },
+      {
+        "pc": "1003e455",
+        "bytes": "c1c810",
+        "frame": 0,
+        "first_callback": 1274022,
+        "callbacks": 2418048
+      },
+      {
+        "pc": "1002ddb9",
+        "bytes": "c1c910",
+        "frame": 0,
+        "first_callback": 3342184,
+        "callbacks": 155785
+      },
+      {
+        "pc": "1002e06e",
+        "bytes": "c1cd10",
+        "frame": 0,
+        "first_callback": 3342260,
+        "callbacks": 236990
+      },
+      {
+        "pc": "1002de7f",
+        "bytes": "c1cd10",
+        "frame": 0,
+        "first_callback": 3345745,
+        "callbacks": 526433
+      },
+      {
+        "pc": "1003e567",
+        "bytes": "c1c810",
+        "frame": 1,
+        "first_callback": 5460801,
+        "callbacks": 462596
+      },
+      {
+        "pc": "10032f50",
+        "bytes": "0fab7c2418",
+        "frame": 19,
+        "first_callback": 39055138,
+        "callbacks": 3402
+      },
+      {
+        "pc": "1003537c",
+        "bytes": "df3c24",
+        "frame": 68,
+        "first_callback": 139029162,
+        "callbacks": 138793
+      },
+      {
+        "pc": "100131f3",
+        "bytes": "c1c810",
+        "frame": 73,
+        "first_callback": 161147062,
+        "callbacks": 74
+      },
+      {
+        "pc": "10013283",
+        "bytes": "c1cd10",
+        "frame": 73,
+        "first_callback": 161147102,
+        "callbacks": 2593
+      }
+    ],
+    "frame_samples": [
+      {
+        "frame": 0,
+        "distinct_forms": 13867,
+        "original_callbacks": 3780528,
+        "missing_forms": 10,
+        "missing_callbacks": 71374
+      },
+      {
+        "frame": 120,
+        "distinct_forms": 16028,
+        "original_callbacks": 5304906,
+        "missing_forms": 15,
+        "missing_callbacks": 62163
+      },
+      {
+        "frame": 360,
+        "distinct_forms": 12399,
+        "original_callbacks": 1589937,
+        "missing_forms": 9,
+        "missing_callbacks": 1381
+      },
+      {
+        "frame": 600,
+        "distinct_forms": 13456,
+        "original_callbacks": 2996296,
+        "missing_forms": 11,
+        "missing_callbacks": 31668
+      },
+      {
+        "frame": 840,
+        "distinct_forms": 12361,
+        "original_callbacks": 2635231,
+        "missing_forms": 5,
+        "missing_callbacks": 1811
+      },
+      {
+        "frame": 969,
+        "distinct_forms": 13012,
+        "original_callbacks": 2111820,
+        "missing_forms": 5,
+        "missing_callbacks": 311
+      }
+    ],
+    "sha256": {
+      "ring0-demo-decodes-correct/result.json": "d9764779a72bce7feb77d04f39f771756ef87f270aafaa5c2f0f8ce11f9ac73b",
+      "ring0-demo-decodes-correct/command.json": "c54d5bbb4fbbe0eb4c12dfd2b5717103d73dbcc32bde0fc2aa4bb4bb68c918b5",
+      "ring0-demo-decodes-correct/executed.txt": "d86788e47509b777ad3f107b49dd3e506aa3356a1039e6626483b48a2246e3b5",
+      "ring0-demo-decodes-correct/frames.txt": "5f91f42a15789531b6dc328360feb35d30bca9dc0f8424592d09ab7d8bd78b2e",
+      "ring0-demo-decodes-correct/qconsole.log": "31a3c0270966a84a3094095c8fc4974c2ab8de883add120239788561c2ef5e64",
+      "demo-decode-profiler/observer.c": "cc5e31620de3ddb2f194fda02b7457b333e33e8436a2df7b706b5d48fa7f490b",
+      "demo-decode-profiler/observer.so": "3662c50335af1c9246b2514932525bc80b30e7944a0d0b0892a610e9cf28e0c6",
+      "demo-audit-7aed/assess.py": "41e91f60be694dc79315578be9020757fdf8641ae632e0b5e5d000c787fa9bf8",
+      "demo-audit-7aed/probe.sv": "598a6fe3b0544095f72ccec7f3c61cf2df3e09d871152621ab96420124f3a9f3",
+      "demo-audit-7aed/inputs.hex": "3ca5a1ff82d44eb3a12e5bf7bd8a249e00cb4c3717373955258d8860a941a4d4",
+      "demo-audit-7aed/result.txt": "7c0ce8d6e9d68ae49240ee810e48138f90b2becd438e354588110e2172687ef8",
+      "demo-audit-7aed/matched.json": "703f29c71424ac41e629ce02143aa3274257ba3a8798f2ddb41f04eafe044898"
+    },
+    "followup_decoder_replays": [
+      {
+        "revision": "8602bf60dbc1c3bb672d715e78ab71d1daca5340",
+        "original_demo_address_encodings": 20631,
+        "missing_demo_encodings": 1,
+        "missing_demo_callbacks": 3402,
+        "recognized_demo_length_disagreements": 0,
+        "startup_first_visited_addresses": 19798,
+        "startup_bounded_addresses": 3350,
+        "startup_missing_or_length_disagreements": 0,
+        "sha256": {
+          "native-coverage-8602bf60db/inputs.hex": "3ca5a1ff82d44eb3a12e5bf7bd8a249e00cb4c3717373955258d8860a941a4d4",
+          "native-coverage-8602bf60db/result.txt": "2dd82d1365bcc26717d1979606c503c4ed22b84f76351d0bc30ea1b03fb9ed9a",
+          "native-coverage-8602bf60db/matched.json": "f1094f11b111f64ed1298a2570b63530e339ec8bf24ccb62f576d9b1515c7486",
+          "native-coverage-8602bf60db/startup.hex": "70f047951f427cf6bbf942494f3965b0fee4f01a30158add10d00b33b21dda75",
+          "native-coverage-8602bf60db/startup.json": "4babaa90df9a31b19d5c883ccc5a0c6a29308360ef2d78fb0219da6af5566e46",
+          "native-coverage-8602bf60db/probe.sv": "598a6fe3b0544095f72ccec7f3c61cf2df3e09d871152621ab96420124f3a9f3",
+          "ring0-first-frame-modes/startup.txt": "a220d7d317531869db4ed38810ab57bfbb7b716831d5a8daaeb7d2726ebc5dfd",
+          "client-first-frame-modes.c": "9afa79746b4eb1337f8ec18e671c29bad1eb6cc0a3f0335709147ab1fd468a42",
+          "quick-demo-audit.py": "a80f0055e97e39224b0ef35a6611fbc33d6eb25d29dc16d708f759943c33e7ec"
+        }
+      },
+      {
+        "revision": "0ff834ef839184adb4d7488f00d0b00cc6878f9f",
+        "original_demo_address_encodings": 20631,
+        "missing_demo_encodings": 0,
+        "missing_demo_callbacks": 0,
+        "recognized_demo_length_disagreements": 0,
+        "startup_first_visited_addresses": 19798,
+        "startup_bounded_addresses": 3350,
+        "startup_missing_or_length_disagreements": 0,
+        "sha256": {
+          "native-coverage-0ff834ef83/inputs.hex": "3ca5a1ff82d44eb3a12e5bf7bd8a249e00cb4c3717373955258d8860a941a4d4",
+          "native-coverage-0ff834ef83/result.txt": "b37e6399cb6de516ea71f1ba1ad7c570b7c31685f9c4401086f83f05fa89aab1",
+          "native-coverage-0ff834ef83/matched.json": "346db49d0124cd8d6572e865cf89240198b52a1bf7085ea1676fda35d9bc9e9b",
+          "native-coverage-0ff834ef83/startup.hex": "70f047951f427cf6bbf942494f3965b0fee4f01a30158add10d00b33b21dda75",
+          "native-coverage-0ff834ef83/startup.json": "4babaa90df9a31b19d5c883ccc5a0c6a29308360ef2d78fb0219da6af5566e46",
+          "native-coverage-0ff834ef83/probe.sv": "598a6fe3b0544095f72ccec7f3c61cf2df3e09d871152621ab96420124f3a9f3",
+          "ring0-first-frame-modes/startup.txt": "a220d7d317531869db4ed38810ab57bfbb7b716831d5a8daaeb7d2726ebc5dfd",
+          "client-first-frame-modes.c": "9afa79746b4eb1337f8ec18e671c29bad1eb6cc0a3f0335709147ab1fd468a42",
+          "quick-demo-audit.py": "a80f0055e97e39224b0ef35a6611fbc33d6eb25d29dc16d708f759943c33e7ec"
+        }
+      }
+    ],
+    "fistp_qword_first_operands": {
+      "control_word": "0c7f",
+      "reference": "original R0 QEMU, single-step at original guest EIP and read original SS:ESP memory before and after; independent level-5 Bochs and P5 test for each converted value",
+      "observations": [
+        {
+          "linear": "1003bd78",
+          "extended_sign_exponent": "400b",
+          "extended_significand": "9b13ff0000000000",
+          "memory_linear": "1010b858",
+          "stored_qword": "0000000000001362",
+          "top_before": 7,
+          "top_after": 0
+        },
+        {
+          "linear": "1003537c",
+          "extended_sign_exponent": "400e",
+          "extended_significand": "86e0000000000000",
+          "memory_linear": "100e074c",
+          "stored_qword": "00000000000086e0",
+          "top_before": 5,
+          "top_after": 6
+        }
+      ],
+      "sha256": {
+        "path.json": "61f804468fb3bec9adc3c51d3694483986d173732478d53e0ee768a8eb8f5c5d",
+        "command.json": "249fd97cca0ba28974ae992f711f6eeaa9701aed8e4e280c3ead3ee2b38399bf",
+        "1003bd78.regs": "1975f66f3984c79d8c0313b61ac7a46fb9c45aff08e68659cbe4c494191b1223",
+        "1003bd78-after.regs": "ab0f27f84be9812b4f672334ab8e80415cb0e010a75db408e165cc43be4fb85f",
+        "1003537c.regs": "9ff89c8f2846598a6353af17ca73bbe6df08ec506bda4cdbc5c43d8ccd6f4f85",
+        "1003537c-after.regs": "326be045637557de526393a7e9f4e12c68491020902282a2149e72d6ee2228d8"
+      }
+    },
+    "separate_startup_cost": {
+      "interval": "32-bit original Quake client entry through immediately before the first verified native demo gate EDX=0; QEMU instruction callbacks in original text only",
+      "unique_pc_encodings": 19810,
+      "original_callbacks": 171570824,
+      "checksum_loops": [
+        {
+          "first_pc": "10045694",
+          "last_pc": "100456b0",
+          "instructions": 8,
+          "iterations": 1126228,
+          "original_callbacks": 9009824,
+          "first_callback": 17126
+        },
+        {
+          "first_pc": "10044d60",
+          "last_pc": "10044d7e",
+          "instructions": 8,
+          "iterations": 14467072,
+          "original_callbacks": 115736576,
+          "first_callback": 9028466
+        }
+      ],
+      "sha256": {
+        "ring0-startup-counts/startup.txt": "819762119add43803ce2046853330f66045e6265b0505f538be9ff59b214af30",
+        "ring0-startup-counts/command.json": "35753a25187406783fa8b391cf8727fb28515b4c629b1faa92c73d20dea60d5f",
+        "ring0-startup-counts/10003ab3.regs": "15f1b4cce98563b66d631346dfae444dfc8a5802cc5a4028fd9b86f797095be8",
+        "startup-phase-profile/observer.c": "3f09e6eed05180b77cd8038cb930dffaf743e57c8b4e01f088e8f35271a56bb6",
+        "startup-phase-profile/observer.so": "ef0a8ab42c8e9f7108b969b42022e998eaaf87363bcb3b963e31a0a33ef197fe",
+        "ring0-fistp64-contexts/10045694.regs": "a6e7f48106f8a0822d16a28c1b69563f1e1dfc95fbe7e86df8547ecd00b6a68d"
+      }
+    }
+  },
+  "native_data_demand": {
+    "source": "QEMU per-original-instruction execution and post-access physical-memory callbacks between EDX gates 0 through 970; at most one RAM-touch count per instruction execution, regardless of access count, unaligned width, or REP",
+    "core_revision": "0ff834ef839184adb4d7488f00d0b00cc6878f9f",
+    "guest": {
+      "frames": 969,
+      "seconds": 43.7,
+      "fps": 22.2,
+      "mode": "320x200",
+      "sound": "SB2 DMA1 11025 Hz"
+    },
+    "game_context": {
+      "cs": "00a4",
+      "cr0": "e0000011",
+      "cr3": "00036000",
+      "cr4": "00000000",
+      "cpl": 0,
+      "cs_base": "10000000",
+      "cs_limit": "00efffff",
+      "iopl": 3
+    },
+    "audible_windows": 417,
+    "interior_audio_windows": 417,
+    "gates": 971,
+    "messages": 975,
+    "memory": {
+      "gates": 971,
+      "original": 2540928506,
+      "with_data": 1269762985,
+      "ram_ins": 1269762985,
+      "video_ins": 194000,
+      "other_ins": 0,
+      "ram_read": 944390860,
+      "ram_write": 392637826,
+      "video_read": 0,
+      "video_write": 15520000
+    },
+    "ram_filter": "QEMU physical non-MMIO RAM below A0000h or 100000h..FFFFFFh. Always excludes VGA and firmware. An instruction touching ordinary RAM and VGA counts in both region buckets.",
+    "warm_paged_port": {
+      "case": "256 consecutive aligned dwords; TLB and data cache warm; no Avalon wait states, no competing bus master; four addresses in one line",
+      "reads": {
+        "clocks": 1024,
+        "min_service_clocks": 4,
+        "max_service_clocks": 4
+      },
+      "writes": {
+        "clocks": 1024,
+        "min_service_clocks": 4,
+        "max_service_clocks": 4
+      },
+      "alternating": {
+        "clocks": 1024,
+        "min_service_clocks": 4,
+        "max_service_clocks": 4
+      }
+    },
+    "workload_projection": {
+      "clock_hz": 61437908,
+      "score_frames": 969,
+      "target_fps": 20,
+      "available_clocks_per_ram_touching_instruction": 2.344269503650715,
+      "at_least_three_serial_clocks_per_cacheable_request_fps_ceiling": 15.628463357671432,
+      "measured_four_clock_warm_pattern_only_fps_ceiling": 11.721347518253573,
+      "semantic_limit": "Bounds apply to this native instruction/memory stream if the P5 consumes at least one serial AT RAM request per RAM-touching instruction. Cache misses, other code, VGA and DMA can only add to that accounting. No observed P5 timedemo score."
+    },
+    "sha256": {
+      "ring0-real-memory/command.json": "9f8c8001bcd8b9d72f4e8426e80079e389362052d8491a77b7f039b687e69e02",
+      "ring0-real-memory/result.json": "20576378662fa53b0c2e70c1912e519cacc362c44be572df9167075aba73de9d",
+      "ring0-real-memory/memory.txt": "9fe346d94660da6e29a49d030443dc407ade615dd56ef970f3499e0e601bdb15",
+      "ring0-real-memory/frames.txt": "b5fe40ad883bb9945bad15560d133dc54488f4e03c59c06bf0a641ae6ac1b216",
+      "ring0-real-memory/qconsole.log": "452e319502d0198671656895163ff03c7078ef676852ae51be5bc96a62cc48f3",
+      "ring0-real-memory/guest.regs": "d17c4b3e2479e14d07a563f852bc84ec2085c98628120f381b10134be7ca8bf4",
+      "memory-phase-profile/observer.c": "104f0a93ced08766a96d9604ca966ad9f198ac997f48f251b37b42be803953ea",
+      "memory-phase-profile/observer.so": "6af2185d5fff0236b5b818a08ba09504c4283f7f3dafd318439584ff66a3f081",
+      "memory-phase-profile/warm-ram.cpp": "100ed9e73c8dc3cb49cf5cee1324cd48ea66e47c9fe66c4290bdb6d3df17dc83",
+      "memory-phase-profile/ram-run.log": "0b55865dfd945393438e7da69918618006ebbb2034c82f87166343a4510368e7"
+    },
+    "repeat_with_line_locality": {
+      "guest": {
+        "frames": 969,
+        "seconds": 53.0,
+        "fps": 18.3,
+        "mode": "320x200",
+        "sound": "SB2 DMA1 11025 Hz"
+      },
+      "game_context": {
+        "cs": "00a4",
+        "cr0": "e0000011",
+        "cr3": "00036000",
+        "cr4": "00000000",
+        "cpl": 0,
+        "cs_base": "10000000",
+        "cs_limit": "00efffff",
+        "iopl": 3
+      },
+      "loud_windows": 490,
+      "interior_windows": 511,
+      "counters": {
+        "gates": 971,
+        "original": 2539570948,
+        "with_data": 1269784476,
+        "ram_ins": 1269784476,
+        "video_ins": 194000,
+        "other_ins": 0,
+        "ram_read": 943655088,
+        "ram_write": 392371637,
+        "video_read": 0,
+        "video_write": 15520000,
+        "ram_read_lines": 945486755,
+        "ram_write_lines": 392914030,
+        "ram_read_hits": 903501840,
+        "ram_write_hits": 257072389,
+        "ram_bytes_read": 3218998128,
+        "ram_bytes_written": 1397930965,
+        "vga_bytes_written": 62080000
+      },
+      "read_line_hit_fraction": 0.9555943911662729,
+      "assumptions": "A cold 1,024-entry direct-mapped physical tag array with 16-byte lines models read allocation and write-no-allocation. Ordinary RAM callbacks in original game text drive it. It does not model other code, DMA, tag-port collisions, or bus clocks.",
+      "postscore_recovery": "After the score, the console received uit followed by pending y. A separate ordinary guest Backspace/quit/Enter/y sequence recovered EXIT; the complete gate interval and guest score preceded recovery.",
+      "sha256": {
+        "ring0-ram-locality/result.json": "4fd48586a7ea9498f527fa2f0587cd65f89f2411c9b697993fe580f3db81667d",
+        "ring0-ram-locality/command.json": "e4b5c432ac01827616feab2da575fc66b84cbbd939a5c32b707a2ce5126cc731",
+        "ring0-ram-locality/memory.txt": "1b8f1e2758080c2d48ff6e43b6c65d7970af262f794456871299e817fa57027c",
+        "ring0-ram-locality/frames.txt": "41006e11d942d5aa4ed0558f34cbb215440637773bd59c7101e48f1c4581768f",
+        "ring0-ram-locality/console-recovery.json": "a97ec78d2346d880db90f4e98575f57ba1d1e1460f3f44b4170239d944574c4f",
+        "ring0-ram-locality/after-quit-attempt.ppm": "8c179405c2a933ec713569b13e7e1dab6c9f2813043564e962c9360680baf20b",
+        "ring0-ram-locality/qconsole.log": "3ad606843f0f5d340051d5ee6711af9234c48d3ee35c915ab81079fa7e457a34",
+        "memory-locality-profile/observer.c": "d4783f6fb1dca492fb810fd8179eee548aec4902fffbb72f80afef2457f457f1",
+        "memory-locality-profile/observer.so": "3e6d7d798588179f5c104cbe0102c6824bb8e2264fc9fd8daf599ac4bf249292"
+      }
+    }
+  },
+  "postscore_input_recovery": {
+    "driver": "After the exact gate/message/ordinal sequence and score, allow one second for the console. Retry unanswered quit after three seconds; clear pending partial command with HID Backspace; actual guest EXIT required. Keep the first score observation as the confidence bound.",
+    "controlled_qemu": {
+      "fault_injection": "A private copy of the driver omitted the first q only after it observed the real original game score. The normal unmodified runner rechecked the completed artifacts.",
+      "attempts": [
+        "QUIT",
+        "RETRY_QUIT"
+      ],
+      "guest": {
+        "frames": 969,
+        "seconds": 14.6,
+        "fps": 66.4,
+        "mode": "320x200",
+        "sound": "SB2 DMA1 11025 Hz"
+      },
+      "markers": [
+        "DOS",
+        "DPMI",
+        "EXIT"
+      ],
+      "audible_windows": 126,
+      "interior_windows": 126
+    },
+    "motherboard_command_check": "A private native link of the 0ff model with the changed C++ bench accepted two QUIT controller commands through the AT HID sender and rejected FINISH without an original guest EXIT marker. The test sent commands after disk verification with a 1 MHz host polling timebase to exercise the command handler; it did not run a P5 timedemo.",
+    "sha256": {
+      "ring0-postscore-missing-q/result.json": "8aa5dc1a343d2f5d720263bde814438236cd3692f6c8230b14ca596dcf1fb7ef",
+      "ring0-postscore-missing-q/command.json": "e06dc8869f4a949e6f40bed4732376a1a5e3d8b0d3ec1a380ad77ae9a6776f76",
+      "ring0-postscore-missing-q/frames.txt": "7728471853edb910e432c85c762b6aef4ba5715eeb6db46234510672b606cb9c",
+      "ring0-postscore-missing-q/qconsole.log": "8561e9fa585f9b520d66c4f381b1eda99df1262612694002f25b05c93a64caff",
+      "ring0-postscore-missing-q/postscore-input.txt": "671cce0b1b7dfbd6e7e09ac76f4c959643a6d19c4803c74a97de33239d156ead",
+      "ring0-postscore-missing-q/injected-drop.txt": "b62062c1cb86b06378b10e3afc1a42c125929b16f89d4a5c6ed10698dbfbeb00",
+      "postscore-recovery/quake_qemu.py": "647fdbd19dd0f52c9bdfcc997fea8b2f3ee8f2f855d74c1bb77fc6a943ded075",
+      "postscore-recovery/board-final-command-check.log": "1eab2d84878fd56d7ac3c7c496b652ebff4972feeb95e77c4715db6410cfd40e"
+    }
+  },
+  "p5_second_checksum_checkpoint": {
+    "fixture_boot_sha256": "dac63499fe44cf4857243c8576b0f157ed275cebcb7dc5ac19c5c8ecbe599f50",
+    "seed": 0,
+    "clock_hz": 61437908,
+    "captures": [
+      {
+        "revision": "7aed75268423eba9e0e50c9a98dc558123b1196a",
+        "cpu_binary_sha256": "e1d09c9639fd814f708638c7da77ab24f18187faabbb650b7f97931d1fff0d2f",
+        "build_receipt_sha256": "4543ac0357b937555302a8341fe07ce56e700c0b5c31f7d1c1987c6d3bf6ddfa"
+      },
+      {
+        "revision": "0ff834ef839184adb4d7488f00d0b00cc6878f9f",
+        "cpu_binary_sha256": "e2bc8c8772c8e604507851a43ffe1ef20a0952df547c389d9c2c3749d6b6d79b",
+        "build_receipt_sha256": "9911d8ed33b9387b9f4272e4a46fc88b4813b2c0faa9882befb84bfc21983580"
+      }
+    ],
+    "byte_identical_machine_log_prefix": {
+      "bytes": 2798,
+      "sha256": "227f56a05892e14da9de4e8af79b220ffe09e222865bedecd435766dd161e396",
+      "final_line": "QUAKE-POLL 307189540 0"
+    },
+    "guest_cs": "00a4",
+    "guest_eip": "00044d65",
+    "retired": 40810157,
+    "clocks": 307189540,
+    "description": "Two distinct native P5 motherboard binaries started at reset and independently passed the bounded original startup memory walk, stopping the observation at the same poll in the second checksum loop before any game-frame marker."
+  },
+  "p5_demo_signon_checkpoint": {
+    "cpu_revisions": [
+      "7aed75268423eba9e0e50c9a98dc558123b1196a",
+      "0ff834ef839184adb4d7488f00d0b00cc6878f9f"
+    ],
+    "clock_hz": 61437908,
+    "seed": 0,
+    "fixture_boot_sha256": "dac63499fe44cf4857243c8576b0f157ed275cebcb7dc5ac19c5c8ecbe599f50",
+    "byte_identical_machine_log_prefix": {
+      "bytes": 20157,
+      "sha256": "bb127f121ed37e3a226a72bd5fc93a05b3426f06ac57f44f7de00fb3d6c40c0c",
+      "final_line": "QUAKE-ANCHOR message 1937946249 0"
+    },
+    "byte_identical_guest_fat_qconsole_prefix": {
+      "bytes": 442,
+      "sha256": "7871cf19556494c3fe5ba6998846b353894c2e086279f3b02b868e1179bf41b5",
+      "final_line": "Playing demo from demo1.dem."
+    },
+    "guest_video": [
+      320,
+      200
+    ],
+    "guest_sound": {
+      "device": "Sound Blaster 2",
+      "dma_channel": 1,
+      "sampling_rate_hz": 11025
+    },
+    "first_audible_startup_window": {
+      "clocks": [
+        1864697890,
+        1870840610
+      ],
+      "vga_modes_hex": [
+        "13",
+        "13"
+      ],
+      "samples": 4800,
+      "dma_transfers": 442,
+      "sum_squared_signed_pcm": 34407955281
+    },
+    "basis": "Independently observed at the first original CL_GetDemoMessage successful-read retirement. Startup audio precedes scored frames."
+  },
+  "p5_original_gameplay_opening": {
+    "cpu_revision": "0ff834ef839184adb4d7488f00d0b00cc6878f9f",
+    "fixture_boot_sha256": "dac63499fe44cf4857243c8576b0f157ed275cebcb7dc5ac19c5c8ecbe599f50",
+    "model_sha256": "e2bc8c8772c8e604507851a43ffe1ef20a0952df547c389d9c2c3749d6b6d79b",
+    "clock_hz": 61437908,
+    "wait_seed": 0,
+    "verified_signon_reads": 4,
+    "gate_and_read_ordinals_seen": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11
+    ],
+    "machine_log_prefix_through_read_11": {
+      "bytes": 25891,
+      "sha256": "9d5750f01547639c1066cb8e3d10bc9b434d5503dfb68090009848a1835476f2"
+    },
+    "sampled_gate_ordinals": [
+      1,
+      11
+    ],
+    "sampled_gate_board_clocks": [
+      2267268670,
+      2346002905
+    ],
+    "board_clocks_per_interval": [
+      9813118,
+      8116890,
+      8050652,
+      7962461,
+      7870919,
+      7792518,
+      7743164,
+      7383082,
+      7135771,
+      6865660
+    ],
+    "mean_clocks_per_interval": 7873423.5,
+    "opening_intervals_per_guest_second": 7.803201237682693,
+    "captured_vga_raster": {
+      "board_clock": 2334640504,
+      "previous_gate": 9,
+      "raw_ppm_sha256": "aa75c136548d0659a4a25f813ca245e704b73781d1c55a8549faab75906c70ca",
+      "observed": "Unobscured Necropolis level, player weapon, torch and status bar."
+    },
+    "full_timedemo_score": null,
+    "checkpoint_100": {
+      "prefix_through_message": 100,
+      "machine_log_prefix_bytes": 43616,
+      "machine_log_prefix_sha256": "b935f1af0790fdecf5c5e4739995ec2601f05ecf177f9ed30ca97bbf772c2da0",
+      "frame_gate_cycles": [
+        2267268670,
+        3230433945
+      ],
+      "post_initial_intervals": 99,
+      "opening_intervals_per_guest_second": 6.314962810510377,
+      "first_and_last_interior_cpu_poll": [
+        [
+          2273202596,
+          "00a4:0003e239",
+          234939523
+        ],
+        [
+          3225490170,
+          "00a4:0003abff",
+          471669197
+        ]
+      ],
+      "observed_interior_retirements": 236729674,
+      "observed_interior_clocks": 952287574,
+      "completed_demo_pcm_windows": 158,
+      "loud_mode13_dma_windows": 87,
+      "native_full_demo_original_callbacks": 2537163682,
+      "native_completed_before_this_gate_bounds": [
+        239623334,
+        255516390
+      ],
+      "reference_dynamic_trace_sha256": "d86788e47509b777ad3f107b49dd3e506aa3356a1039e6626483b48a2246e3b5",
+      "original_16_pixel_loop": {
+        "linear_range_half_open": [
+          "0x100110fb",
+          "0x100113c5"
+        ],
+        "full_native_callbacks": 353006512,
+        "actual_interior_pc_samples": 12,
+        "all_interior_pc_samples": 63
+      },
+      "original_8_pixel_span_fixture": {
+        "linear_range_half_open": [
+          "0x100107fb",
+          "0x10010a15"
+        ],
+        "full_native_callbacks": 0
+      },
+      "reference_frame_trace_sha256": "5f91f42a15789531b6dc328360feb35d30bca9dc0f8424592d09ab7d8bd78b2e",
+      "matching_gate_or_message_edx_pairs": 206
+    },
+    "complete_20_fps_budget_exceeded": {
+      "prefix_through_message": 241,
+      "machine_log_prefix_bytes": 80653,
+      "machine_log_prefix_sha256": "29849283d13eeecce98bcb3cf937b06e209496d34076946e07e9842d1708cdb7",
+      "frame_gate_cycles": [
+        2267268670,
+        5252205655
+      ],
+      "post_initial_intervals": 240,
+      "opening_intervals_per_guest_second": 4.93983557914205,
+      "completed_demo_pcm_windows": 487,
+      "loud_mode13_dma_windows": 382,
+      "elapsed_board_clocks": 2984936985,
+      "board_hz": 61437908,
+      "maximum_whole_board_clocks_at_20_fps": 2976666642,
+      "reached_seconds": 48.58461302100326,
+      "full_timedemo_score": null
+    }
+  },
+  "p5_original_16_pixel_golden": {
+    "rtl_revision": "d6afbe668733ab538dee7227244511f4a0476a31",
+    "qemu_cpu": "pentium,apic=off",
+    "source_fixture_sha256": "dac63499fe44cf4857243c8576b0f157ed275cebcb7dc5ac19c5c8ecbe599f50",
+    "exe_sha256": "7cdb244122cc607cc6f162524bfcac60f6d11d8ca2ff07473d6cd962311161fb",
+    "first_original_frame": 0,
+    "reference_start_linear_hex": "100110fb",
+    "reference_after_branch_linear_hex": "100113c5",
+    "exe_offset_half_open_hex": [
+      "000108fb",
+      "00010bc5"
+    ],
+    "instructions": 173,
+    "pixels": 16,
+    "guest_cr0": "e0000011",
+    "guest_cr3": "00036000",
+    "guest_cr4": "00000010",
+    "guest_cs_and_ds_base": "10000000",
+    "retired_eip_fnv1a64_le32": "e3485aabfc0cce6a",
+    "reference_artifact_sha256": {
+      "unmodified_block_bytes": "d81478e73168917b5a46e1ae36ef28659ce94d4d703448c273f4b542ffb01024",
+      "entry_registers": "622a17088adc12f3e8d0b9d86b4ee4d6e19bcb240bca28653c4e7b36281c5613",
+      "final_registers": "e52c32fac2a0de78696c1778acf28be0e726f3a3f256ddfb9be1fc80db2c23dd",
+      "ordered_pc_and_data_accesses": "975c064cb2880dd741eb02513d7ba3a5eb305b74a4cbc30d53f8200cb6ba1e36",
+      "initial_pixels_with_guards": "b455219c20bf181e94ae53e7957ca75541bd47f92619ee3be2faed4fa1faae71",
+      "final_pixels_with_guards": "fdc08c977991d97017f7cc1ebc6112b6f9fcfda584f51b897737937742cd63a0"
+    },
+    "at_translation": "Flat CS and DS, unpaged, identical original offsets and executed bytes. The RTL boots its AT memory path before running the group.",
+    "avalon_behavior": "One cache-span wait pattern from the existing AT harness in both runs.",
+    "scalar": {
+      "board_clocks": 778,
+      "retired": 173,
+      "pairs": 0,
+      "integer_during_pending_x87": 4
+    },
+    "paired": {
+      "board_clocks": 742,
+      "retired": 173,
+      "pairs": 47,
+      "integer_during_pending_x87": 3
+    },
+    "scope": "One observed original 16-pixel execution, independent of the complete timedemo."
+  },
+  "p5_original_timedemo": {
+    "cpu_revision": "0ff834ef839184adb4d7488f00d0b00cc6878f9f",
+    "clock_hz": 61437908,
+    "seed": 0,
+    "classification": "P5 whole-board RTL simulation",
+    "timedemo_result": "guest scored all 969 frames",
+    "score": {
+      "frames": 969,
+      "seconds": 168.3,
+      "fps": 5.8,
+      "mode": "320x200",
+      "sound": "SB2 DMA1 11025 Hz"
+    },
+    "hardware_acceptance": false,
+    "runner_result": "incomplete",
+    "runner_boundary": "score observed",
+    "runner_exit_code": 1,
+    "post_score": {
+      "stopped_cpu": {
+        "cs": "00a4",
+        "eip": "00ee0006",
+        "linear": "10ee0006",
+        "cr0": "e0000011",
+        "cr3": "00036000",
+        "cr4": "00000000",
+        "fetch_valid_bytes": 16,
+        "instruction_bytes_le": "6066b8b4008ed8ff050810ee00833d04"
+      },
+      "last_vector": "89",
+      "retired": 2826685665,
+      "clocks_after_score_observation": 61975,
+      "guest_exit_marker": false,
+      "additional_input_attempts": 0
+    },
+    "host_process_affinity": {
+      "changed_after_gate": 867,
+      "from": "0-23",
+      "to": "0-7",
+      "record_sha256": "5cb7b5b04d80346399bcd88dc79a190ca5523a4cb71fbfaf918606fcc1c08a40"
+    },
+    "binary_sha256": "e2bc8c8772c8e604507851a43ffe1ef20a0952df547c389d9c2c3749d6b6d79b",
+    "fixture_sha256": "dac63499fe44cf4857243c8576b0f157ed275cebcb7dc5ac19c5c8ecbe599f50",
+    "build_receipt_sha256": "9911d8ed33b9387b9f4272e4a46fc88b4813b2c0faa9882befb84bfc21983580",
+    "machine_log_sha256": "13baabdd031087b8e679b0239845e3988eb659511c3e679d42c5ac82cd93c34a",
+    "guest_written_disk_sha256": "ed6c0167ab5f0c5def71ab5b33e56ccda64bc9ea7d99d32e4981b9e0ffea007b",
+    "guest_qconsole_sha256": "f8a819e244d9931df8c2ebbd56605d837a0ae0f1bb8c99a0b40ad328258476fe",
+    "result_sha256": "d0d4cb8a7b154128846b3d41a7a9726380c11d8a3706b55acd675a2bf7a3b130",
+    "score_raster_sha256": "8c7ed78917cd3d4be90dc8d6e2545139b72398d3a4c8df3bea6d3f55b1b89d38",
+    "final_raster_sha256": "8c7ed78917cd3d4be90dc8d6e2545139b72398d3a4c8df3bea6d3f55b1b89d38",
+    "guest_markers": [
+      "DOS",
+      "DPMI"
+    ],
+    "game_context": {
+      "cs": "00a4",
+      "cr0": "e0000011",
+      "cr3": "00036000",
+      "cr4": "00000000",
+      "cpl": 0
+    },
+    "result_end": "END stopped cycles=12610192592 seconds=205.251",
+    "fixture_files_rechecked_on_output_disk": {
+      "quake_exe_sha256": "7cdb244122cc607cc6f162524bfcac60f6d11d8ca2ff07473d6cd962311161fb",
+      "mode0_cfg_sha256": "21749242ed4ce16260ae563eef471c1cc735cc5a71832b0956bbaf6a16fead49",
+      "pak0_sha256": "35a9c55e5e5a284a159ad2a62e0e8def23d829561fe2f54eb402dbc0a9a946af",
+      "demo1_sha256": "893e5279e3a84fed0416a1101dfc2b6bca1ebd28787323daa8e22cefe54883c1"
+    },
+    "original_dpmi_rechecked_on_output_disk": "f94bf7a4ecb9748a12b9e12ff43deb182116000ef116590638841332214ae1a4",
+    "gameplay_raster_sha256": "6ca9fd4e767aae1a6ee8b66debb823593cb79d2f41c880149526a2b1f53e8516",
+    "reference_anchor_file_sha256": "5f91f42a15789531b6dc328360feb35d30bca9dc0f8424592d09ab7d8bd78b2e",
+    "all_reference_anchor_tuples_matched": 1946,
+    "ordered_kind_edx_sha256": "b347195b9af3905354e0db70f7d1d5fea0254d32ace201f645992104d7b552c2",
+    "frame_gates": 971,
+    "successful_messages": 975,
+    "frame_gate_cycles": [
+      2253413560,
+      12609686488
+    ],
+    "score_observed_cycle": 12610130617,
+    "timedemo_upper_seconds": 168.57209814175314,
+    "complete_pcm_windows": 1684,
+    "audible_dma_windows": 1463,
+    "dma_cycles_in_complete_windows": 1850228,
+    "meets_20_fps_this_run": false,
+    "post_initial_969_intervals": {
+      "start_gate": 1,
+      "end_gate": 970,
+      "start_cycle": 2267268670,
+      "end_cycle": 12609686488,
+      "clocks": 10342417818,
+      "seconds": 168.3393552072118,
+      "frames_per_second": 5.756229723033222
+    },
+    "interior_retirement_polls": {
+      "count": 673,
+      "first": [
+        2273202596,
+        "00a4:0003e239",
+        234939523
+      ],
+      "last": [
+        12594771140,
+        "00a4:000306ff",
+        2822560093
+      ],
+      "board_clocks": 10321568544,
+      "retired": 2587620570,
+      "instructions_per_clock": 0.25070032320854974
+    },
+    "guest_qconsole_file": "guest-qconsole.txt",
+    "guest_qconsole_bytes": 904,
+    "guest_score_line": "969 frames 168.3 seconds   5.8 fps",
+    "score_raster_note": "FAT read triggered capture. The raster still shows the last rendered game scene."
+  }
+}

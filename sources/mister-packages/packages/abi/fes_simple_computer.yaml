@@ -1,0 +1,286 @@
+schema: mister-packages.v1
+kind: abi
+id: fes.simple-computer
+description: >-
+  FES general-purpose HPS/FPGA mailbox for a standalone simple computer.
+  Transport bits match fes.simple-game; ABI tag 2, keyboard rows, and a
+  bounded media blob are distinct. Media begin/data/commit do not require
+  execution reset held; launch-time hold-reset is runtime policy for the
+  primary bind. Media begin with eject index and argument 0 clears
+  readiness. This file does not contain MMIO or lifecycle programming
+  instructions.
+major: 1
+minor: 0
+tag: 2
+constants:
+  - name: FesSimpleComputerSignature
+    value: 0xf5000000
+  - name: FesSimpleComputerRequestMask
+    value: 0x80000000
+  - name: FesSimpleComputerOpcodeMask
+    value: 0x7f000000
+  - name: FesSimpleComputerIndexMask
+    value: 0x00ff0000
+  - name: FesSimpleComputerArgumentMask
+    value: 0x0000ffff
+  - name: FesSimpleComputerAckMask
+    value: 0x00800000
+  - name: FesSimpleComputerErrorMask
+    value: 0x00400000
+  - name: FesSimpleComputerResponseMask
+    value: 0x0000ffff
+  - name: FesSimpleComputerIdentityMagic0
+    value: 0x4546
+  - name: FesSimpleComputerIdentityMagic1
+    value: 0x3153
+  - name: FesSimpleComputerTransportMajor
+    value: 1
+  - name: FesSimpleComputerTransportMinor
+    value: 0
+  - name: FesSimpleComputerAbiTag
+    value: 2
+  - name: FesSimpleComputerAbiMajor
+    value: 1
+  - name: FesSimpleComputerAbiMinor
+    value: 0
+  - name: FesSimpleComputerIdentityMagic0Index
+    value: 0
+  - name: FesSimpleComputerIdentityMagic1Index
+    value: 1
+  - name: FesSimpleComputerIdentityTransportMajorIndex
+    value: 2
+  - name: FesSimpleComputerIdentityTransportMinorIndex
+    value: 3
+  - name: FesSimpleComputerIdentityAbiTagIndex
+    value: 4
+  - name: FesSimpleComputerIdentityAbiMajorIndex
+    value: 5
+  - name: FesSimpleComputerIdentityAbiMinorIndex
+    value: 6
+  - name: FesSimpleComputerIdentityCapabilitiesIndex
+    value: 7
+  - name: FesSimpleComputerIdentityBuildIDStartIndex
+    value: 8
+  - name: FesSimpleComputerIdentityWordCount
+    value: 16
+  - name: FesSimpleComputerOpcodeIdentity
+    value: 1
+  - name: FesSimpleComputerOpcodeExecution
+    value: 2
+  - name: FesSimpleComputerOpcodeKeyboard
+    value: 3
+  - name: FesSimpleComputerOpcodeMediaBegin
+    value: 4
+  - name: FesSimpleComputerOpcodeMediaData
+    value: 5
+  - name: FesSimpleComputerOpcodeMediaCommit
+    value: 6
+  - name: FesSimpleComputerControlIndex
+    value: 0
+  - name: FesSimpleComputerExecutionHoldReset
+    value: 0
+  - name: FesSimpleComputerExecutionRelease
+    value: 1
+  - name: FesSimpleComputerErrorInvalidOpcode
+    value: 1
+  - name: FesSimpleComputerErrorInvalidIndex
+    value: 2
+  - name: FesSimpleComputerErrorInvalidArgument
+    value: 3
+  - name: FesSimpleComputerErrorInvalidState
+    value: 4
+  - name: FesSimpleComputerKeyboardRowCount
+    value: 8
+  - name: FesSimpleComputerKeyboardRowMask
+    value: 0x1f
+  - name: FesSimpleComputerKeyboardNeutralRow
+    value: 0x1f
+  - name: FesSimpleComputerMediaMinBytes
+    value: 1
+  - name: FesSimpleComputerMediaMaxBytes
+    value: 16384
+  - name: FesSimpleComputerMediaDataPairIndex
+    value: 0
+  - name: FesSimpleComputerMediaDataTailIndex
+    value: 1
+  - name: FesSimpleComputerMediaEjectIndex
+    value: 1
+  - name: FesSimpleComputerOpcodeMediaStreamInfo
+    value: 7
+  - name: FesSimpleComputerOpcodeMediaStreamBegin
+    value: 8
+  - name: FesSimpleComputerOpcodeMediaStreamChunk
+    value: 9
+  - name: FesSimpleComputerOpcodeMediaStreamData
+    value: 10
+  - name: FesSimpleComputerOpcodeMediaStreamCommit
+    value: 11
+  - name: FesSimpleComputerOpcodeMediaStreamAbort
+    value: 12
+  - name: FesSimpleComputerMediaStreamMinBytes
+    value: 1
+  - name: FesSimpleComputerMediaStreamGuaranteedMaxBytes
+    value: 32768
+  - name: FesSimpleComputerMediaStreamMaxBytes
+    value: 33554432
+  - name: FesSimpleComputerMediaStreamChunkMaxBytes
+    value: 512
+  - name: FesSimpleComputerMediaStreamInfoMinLoIndex
+    value: 0
+  - name: FesSimpleComputerMediaStreamInfoMinHiIndex
+    value: 1
+  - name: FesSimpleComputerMediaStreamInfoMaxLoIndex
+    value: 2
+  - name: FesSimpleComputerMediaStreamInfoMaxHiIndex
+    value: 3
+  - name: FesSimpleComputerMediaStreamInfoChunkMaxIndex
+    value: 4
+  - name: FesSimpleComputerMediaStreamBeginTotalLoIndex
+    value: 0
+  - name: FesSimpleComputerMediaStreamBeginTotalHiIndex
+    value: 1
+  - name: FesSimpleComputerMediaStreamBeginCRC32LoIndex
+    value: 2
+  - name: FesSimpleComputerMediaStreamBeginCRC32HiIndex
+    value: 3
+  - name: FesSimpleComputerMediaStreamChunkOffsetLoIndex
+    value: 0
+  - name: FesSimpleComputerMediaStreamChunkOffsetHiIndex
+    value: 1
+  - name: FesSimpleComputerMediaStreamChunkLengthIndex
+    value: 2
+  - name: FesSimpleComputerMediaStreamCRC32Initial
+    value: 0xffffffff
+  - name: FesSimpleComputerMediaStreamCRC32Polynomial
+    value: 0xedb88320
+  - name: FesSimpleComputerMediaStreamCRC32FinalXor
+    value: 0xffffffff
+  # fes.memory.hps-ddr 1.0. The core owns these HPS DDR3 bytes, the MiSTer
+  # core DDRAM window. Linux boots with mem=511M memmap=513M$511M and never
+  # allocates them; the kernel framebuffer below 0x30000000 is not included.
+  - name: FesSimpleComputerHpsDdrWindowBase
+    value: 0x30000000
+  - name: FesSimpleComputerHpsDdrWindowBytes
+    value: 0x10000000
+  # fpga2sdram cfg_* inputs of the MiSTer sysmem layout. U-Boot latches the
+  # boot splash's copy with staticcfg.applycfg; a core must drive the same
+  # values. Port 0: 128-bit Avalon-MM, command 0, data FIFOs 0 and 1.
+  # Port 1: 64-bit, command 1, FIFO 2. Port 2: 64-bit, command 2, FIFO 3.
+  - name: FesSimpleComputerHpsDdrCfgPortWidth
+    value: 0x016
+  - name: FesSimpleComputerHpsDdrCfgCportType
+    value: 0x03f
+  - name: FesSimpleComputerHpsDdrCfgCportWfifoMap
+    value: 0x000d0
+  - name: FesSimpleComputerHpsDdrCfgCportRfifoMap
+    value: 0x000d0
+  - name: FesSimpleComputerHpsDdrCfgWfifoCportMap
+    value: 0x2100
+  - name: FesSimpleComputerHpsDdrCfgRfifoCportMap
+    value: 0x2100
+  - name: FesSimpleComputerHpsDdrCfgAxiMmSelect
+    value: 0x00
+  - name: FesSimpleComputerHpsDdrMaxBurst
+    value: 128
+  # fes.video.session-display 1.0: fixed, runtime-owned reserved DDR slots.
+  - name: FesSimpleComputerOpcodeMenuInfo
+    value: 18
+  - name: FesSimpleComputerOpcodeMenuConfigure
+    value: 19
+  - name: FesSimpleComputerOpcodeMenuControl
+    value: 20
+  - name: FesSimpleComputerOpcodeMenuSubmit
+    value: 21
+  - name: FesSimpleComputerMenuWidth
+    value: 1280
+  - name: FesSimpleComputerMenuHeight
+    value: 720
+  - name: FesSimpleComputerMenuStride
+    value: 5120
+  - name: FesSimpleComputerMenuFrameBytes
+    value: 3686400
+  - name: FesSimpleComputerMenuSlotBytes
+    value: 4194304
+  - name: FesSimpleComputerMenuSlotCount
+    value: 2
+  - name: FesSimpleComputerMenuPixelFormat
+    value: 1
+  - name: FesSimpleComputerMenuLayout
+    value: 1
+  - name: FesSimpleComputerMenuStateConfigured
+    value: 1
+  - name: FesSimpleComputerMenuStateEnabled
+    value: 2
+  - name: FesSimpleComputerMenuStatePending
+    value: 4
+  - name: FesSimpleComputerMenuStateQuiesced
+    value: 8
+  - name: FesSimpleComputerMenuStateFaulted
+    value: 16
+  - name: FesSimpleComputerMenuControlQuiesce
+    value: 0
+  - name: FesSimpleComputerMenuControlEnable
+    value: 1
+  - name: FesSimpleComputerMenuSubmitSequenceLoIndex
+    value: 0
+  - name: FesSimpleComputerMenuSubmitSequenceHiIndex
+    value: 1
+  - name: FesSimpleComputerMenuSubmitCommitIndex
+    value: 2
+  - name: FesSimpleComputerMenuInfoWidthIndex
+    value: 0
+  - name: FesSimpleComputerMenuInfoHeightIndex
+    value: 1
+  - name: FesSimpleComputerMenuInfoStrideIndex
+    value: 2
+  - name: FesSimpleComputerMenuInfoFrameBytesLoIndex
+    value: 3
+  - name: FesSimpleComputerMenuInfoFrameBytesHiIndex
+    value: 4
+  - name: FesSimpleComputerMenuInfoSlotBytesLoIndex
+    value: 5
+  - name: FesSimpleComputerMenuInfoSlotBytesHiIndex
+    value: 6
+  - name: FesSimpleComputerMenuInfoPixelFormatIndex
+    value: 7
+  - name: FesSimpleComputerMenuInfoSlotCountIndex
+    value: 8
+  - name: FesSimpleComputerMenuInfoStateIndex
+    value: 9
+  - name: FesSimpleComputerMenuInfoSequenceLoIndex
+    value: 10
+  - name: FesSimpleComputerMenuInfoSequenceHiIndex
+    value: 11
+  - name: FesSimpleComputerMenuInfoUnderflowsLoIndex
+    value: 12
+  - name: FesSimpleComputerMenuInfoUnderflowsHiIndex
+    value: 13
+interfaces:
+  - id: fes.keyboard
+    major: 1
+    minor: 0
+    capability_bit: 0
+  - id: fes.video.fixed-720p60
+    major: 1
+    minor: 0
+    capability_bit: 1
+  - id: fes.media.blob
+    major: 1
+    minor: 0
+    capability_bit: 2
+  - id: fes.media.blob-stream
+    major: 1
+    minor: 0
+    capability_bit: 3
+  - id: fes.audio.pcm-s16-stereo-48k
+    major: 1
+    minor: 0
+    capability_bit: 4
+  - id: fes.memory.hps-ddr
+    major: 1
+    minor: 0
+    capability_bit: 8
+  - id: fes.video.session-display
+    major: 1
+    minor: 0
+    capability_bit: 9

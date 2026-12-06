@@ -1,0 +1,35 @@
+{
+ "kit_serial": "TRWU8J8G",
+ "kit_id": "de25-j8g",
+ "core_id": "fes.ts1500",
+ "model": "ts1500",
+ "package_id": "c8e5ded8e0ef480f1d36d0205df17285dcd4b879b92e87af4b26beb7113d5cf7",
+ "package_sha256": "14b71d74af42368e2bf7a50dc20d9c9452c07e6a71211a4df19551716ccaca9d",
+ "source_revision": "b041c4adf311c1fbbb55a17eae010eceb5270845",
+ "date": "2026-12-05",
+ "conformance": "PASS",
+ "corpus": "PASS",
+ "persistence": "PASS",
+ "persistence_checks": [
+  "conformance (claim K12s10-a1): a BASIC program SAVEd to the shelf tape, listed in the library, kept over Stop, then loaded and listed after relaunch"
+ ],
+ "verdict": "PASS",
+ "record": "docs/validation/2026-12-05-de25-zx81-family-k12/summary.md",
+ "smoke": "docs/validation/2026-12-05-de25-zx81-family-k12/smoke-receipt-ts1500.json",
+ "kit_runs": "docs/validation/2026-12-05-de25-zx81-family-k12/kit-runs.json",
+ "corpus_plan": "docs/plans/zx81-game-corpus.md (cases Z5)",
+ "cases": {
+  "Z5": {
+   "r1": "PASS",
+   "r2": "PASS",
+   "verdict": "PASS"
+  }
+ },
+ "black_frames": {
+  "rule": "peak luma <= 7 (#2453)",
+  "stills": "1 of 1144 smoke, conformance and hold stills: K12s7 fes.ts1500 20-home-after-stop.png (the smoke home_after_stop failure)",
+  "cadence_videos": "0 of 16800 frames (14 cadence videos, 20 s, 60 fps encodes)",
+  "in_play_windows": "0 of 6600 raw frames (11 runs, 20 s each at the capture rate; ../2026-12-01-de25-zx81-game-acceptance/kit/livecheck.py)"
+ },
+ "audio": "silent in every counted run (../2026-12-01-de25-zx81-game-acceptance/kit/audiocheck.py limits: peak 1000, RMS 300)"
+}

@@ -1,0 +1,12 @@
+# fes.ramtest only, read after constraints.qsf (which PC/XT shares and which
+# stays as it is): every remaining SDRAM register goes in its IO cell, as on
+# Quartus, so placement can't move a launch or capture point
+# (DeanoC/nextpnr#135). DQML/DQMH output registers override the shared
+# file's OFF; each DQ pin packs its input (capture clock), output and
+# output-enable registers (memory clock). The PHY has one plain register per
+# pin for this; the shared output enable is copied per pad.
+set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to SDRAM_DQML
+set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to SDRAM_DQMH
+set_instance_assignment -name FAST_INPUT_REGISTER ON -to SDRAM_DQ[*]
+set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to SDRAM_DQ[*]
+set_instance_assignment -name FAST_OUTPUT_ENABLE_REGISTER ON -to SDRAM_DQ[*]

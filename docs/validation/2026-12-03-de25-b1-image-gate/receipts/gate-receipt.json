@@ -1,0 +1,66 @@
+{
+  "schema": 1,
+  "gate": "de25-b1-image-gate",
+  "result": "PASS",
+  "kit": "de25-j8g",
+  "serial": "TRWU8J8G",
+  "merge_head": "6f7abf6891ea02cd65b78427e0ba0e4b7351f29d",
+  "merge_head_kind": "unpublished local merge of main into PR head",
+  "main_sha": "632775aee1ca99d3ae9726f6aa79dee5a50b26ae",
+  "pr": 2608,
+  "pr_head": "364c49d9fb0b3d2e2c8ee42a27028360d2388c66",
+  "started_at": "2026-12-04T06:36:31.331951Z",
+  "finished_at": "2026-12-04T06:46:24.566734Z",
+  "release_b": {
+    "version": "0.2.0-dev.b1gate.de5d12e2.b",
+    "path": "/data/claude-b1-gate-ecd1d566/src/out/de25-nano/appliance/releases/2f6d524c6354adeda1f8c3092663d57149625e4fcd9b6e02ea8e54f66d14a5a9/407c62c2af8253931565e9a6655e75bbcdcbc4cb3639f6526010a9cefd91abb3-1pass",
+    "package_manifest_sha256": "407c62c2af8253931565e9a6655e75bbcdcbc4cb3639f6526010a9cefd91abb3",
+    "evidence_json_sha256": "dafa52a8d98f0f46783e6f4f7b5e995d4eb7c9f37a6f01fb3897bde68d6fb034",
+    "image_b_rootfs_sha256": "2f6d524c6354adeda1f8c3092663d57149625e4fcd9b6e02ea8e54f66d14a5a9",
+    "image_b_provenance_revision": "de5d12e2c24cc3cb17e6d92e0ed47f52dc852211",
+    "kernel_sha256": "2499921aa962d4478d1f08b3e4f804b6b23589c449c1a7bc07cce770fdeeaa98"
+  },
+  "baseline_and_bundle": {
+    "image_a_sha256": "cacaa8daef0e15e39f4d59e7d4e8a3903b0e7db6cc960a4c64df063b602e6f20",
+    "bundle_sha256": "f33e0412bdaae8fc5167d8b563c8af88ac0c60e8c270184ba524605240c54a0c"
+  },
+  "steps": {
+    "p0": {
+      "passed": true,
+      "boot_id": "6de118fa-ee96-4074-991b-0faa6d6436ff"
+    },
+    "g1_update_a_to_b_confirm": {
+      "passed": true,
+      "seconds": 103.9,
+      "boot_id": "4647c8fb-2dd6-4602-b728-9865db92b5e1"
+    },
+    "g2_rollback_b_to_a_confirm": {
+      "passed": true,
+      "seconds": 89.9,
+      "boot_id": "906a5180-809a-43be-ae28-bc7e2aca9cb9"
+    },
+    "g3_unconfirmed_trial_watchdog_fallback": {
+      "passed": true,
+      "seconds": 299.0,
+      "trial_seen_after_seconds": 40.3,
+      "fallback_seen_after_seconds": 276.0,
+      "uart_cold_reset": true,
+      "trial_boot_id": "225bec61-8dfc-4ee2-b0a4-58c297baebdf",
+      "fallback_boot_id": "895bd840-01ee-499e-a03c-3fbdcfb65132"
+    },
+    "restore_verified": true
+  },
+  "evidence_paths": [
+    "/home/deano/fes-hil/k2608-hil-6f7abf68/verdict.json",
+    "/home/deano/fes-hil/k2608-hil-6f7abf68/gate/out/gate-receipt.json",
+    "/home/deano/fes-hil/k2608-hil-6f7abf68/gate/out/image-gate-restore-receipt.json",
+    "/home/deano/fes-hil/k2608-hil-6f7abf68/gate/out/restore-verification.json",
+    "/home/deano/fes-hil/k2608-hil-6f7abf68/gate/out/g1-observations.json",
+    "/home/deano/fes-hil/k2608-hil-6f7abf68/gate/out/g2-observations.json",
+    "/home/deano/fes-hil/k2608-hil-6f7abf68/gate/out/g3-observations.json",
+    "/home/deano/fes-hil/k2608-hil-6f7abf68/gate/out/g3-uart.json",
+    "/home/deano/fes-hil/k2608-hil-6f7abf68/gate/logs"
+  ],
+  "source_revision": "6f7abf6891ea02cd65b78427e0ba0e4b7351f29d",
+  "supersedes_receipt": "receipts/2026-12-03-pre-merge-head-gate-receipt.json"
+}

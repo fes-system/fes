@@ -1,0 +1,1092 @@
+{
+ "modules": {
+  "top": {
+   "cells": {
+    "SDRAM_A_MISTRAL_OB_PAD": {
+     "connections": {
+      "CLK": [
+       3597
+      ],
+      "I": [
+       179976
+      ],
+      "PAD": [
+       3369
+      ]
+     },
+     "port_directions": {
+      "CLK": "input",
+      "I": "input",
+      "PAD": "output"
+     },
+     "type": "MISTRAL_SDROUT"
+    },
+    "SDRAM_A_MISTRAL_OB_PAD_1": {
+     "connections": {
+      "CLK": [
+       3597
+      ],
+      "I": [
+       179964
+      ],
+      "PAD": [
+       3372
+      ]
+     },
+     "port_directions": {
+      "CLK": "input",
+      "I": "input",
+      "PAD": "output"
+     },
+     "type": "MISTRAL_SDROUT"
+    },
+    "SDRAM_A_MISTRAL_OB_PAD_10": {
+     "connections": {
+      "CLK": [
+       3597
+      ],
+      "I": [
+       180060
+      ],
+      "PAD": [
+       3375
+      ]
+     },
+     "port_directions": {
+      "CLK": "input",
+      "I": "input",
+      "PAD": "output"
+     },
+     "type": "MISTRAL_SDROUT"
+    },
+    "SDRAM_A_MISTRAL_OB_PAD_11": {
+     "connections": {
+      "CLK": [
+       3597
+      ],
+      "I": [
+       180000
+      ],
+      "PAD": [
+       3378
+      ]
+     },
+     "port_directions": {
+      "CLK": "input",
+      "I": "input",
+      "PAD": "output"
+     },
+     "type": "MISTRAL_SDROUT"
+    },
+    "SDRAM_A_MISTRAL_OB_PAD_12": {
+     "connections": {
+      "CLK": [
+       3597
+      ],
+      "I": [
+       180012
+      ],
+      "PAD": [
+       3381
+      ]
+     },
+     "port_directions": {
+      "CLK": "input",
+      "I": "input",
+      "PAD": "output"
+     },
+     "type": "MISTRAL_SDROUT"
+    },
+    "SDRAM_A_MISTRAL_OB_PAD_2": {
+     "connections": {
+      "CLK": [
+       3597
+      ],
+      "I": [
+       180024
+      ],
+      "PAD": [
+       3384
+      ]
+     },
+     "port_directions": {
+      "CLK": "input",
+      "I": "input",
+      "PAD": "output"
+     },
+     "type": "MISTRAL_SDROUT"
+    },
+    "SDRAM_A_MISTRAL_OB_PAD_3": {
+     "connections": {
+      "CLK": [
+       3597
+      ],
+      "I": [
+       179940
+      ],
+      "PAD": [
+       3387
+      ]
+     },
+     "port_directions": {
+      "CLK": "input",
+      "I": "input",
+      "PAD": "output"
+     },
+     "type": "MISTRAL_SDROUT"
+    },
+    "SDRAM_A_MISTRAL_OB_PAD_4": {
+     "connections": {
+      "CLK": [
+       3597
+      ],
+      "I": [
+       180048
+      ],
+      "PAD": [
+       3390
+      ]
+     },
+     "port_directions": {
+      "CLK": "input",
+      "I": "input",
+      "PAD": "output"
+     },
+     "type": "MISTRAL_SDROUT"
+    },
+    "SDRAM_A_MISTRAL_OB_PAD_5": {
+     "connections": {
+      "CLK": [
+       3597
+      ],
+      "I": [
+       179952
+      ],
+      "PAD": [
+       3393
+      ]
+     },
+     "port_directions": {
+      "CLK": "input",
+      "I": "input",
+      "PAD": "output"
+     },
+     "type": "MISTRAL_SDROUT"
+    },
+    "SDRAM_A_MISTRAL_OB_PAD_6": {
+     "connections": {
+      "CLK": [
+       3597
+      ],
+      "I": [
+       180072
+      ],
+      "PAD": [
+       3396
+      ]
+     },
+     "port_directions": {
+      "CLK": "input",
+      "I": "input",
+      "PAD": "output"
+     },
+     "type": "MISTRAL_SDROUT"
+    },
+    "SDRAM_A_MISTRAL_OB_PAD_7": {
+     "connections": {
+      "CLK": [
+       3597
+      ],
+      "I": [
+       179928
+      ],
+      "PAD": [
+       3399
+      ]
+     },
+     "port_directions": {
+      "CLK": "input",
+      "I": "input",
+      "PAD": "output"
+     },
+     "type": "MISTRAL_SDROUT"
+    },
+    "SDRAM_A_MISTRAL_OB_PAD_8": {
+     "connections": {
+      "CLK": [
+       3597
+      ],
+      "I": [
+       180036
+      ],
+      "PAD": [
+       3402
+      ]
+     },
+     "port_directions": {
+      "CLK": "input",
+      "I": "input",
+      "PAD": "output"
+     },
+     "type": "MISTRAL_SDROUT"
+    },
+    "SDRAM_A_MISTRAL_OB_PAD_9": {
+     "connections": {
+      "CLK": [
+       3597
+      ],
+      "I": [
+       179988
+      ],
+      "PAD": [
+       3405
+      ]
+     },
+     "port_directions": {
+      "CLK": "input",
+      "I": "input",
+      "PAD": "output"
+     },
+     "type": "MISTRAL_SDROUT"
+    },
+    "SDRAM_BA_MISTRAL_OB_PAD": {
+     "connections": {
+      "CLK": [
+       3597
+      ],
+      "I": [
+       180084
+      ],
+      "PAD": [
+       3408
+      ]
+     },
+     "port_directions": {
+      "CLK": "input",
+      "I": "input",
+      "PAD": "output"
+     },
+     "type": "MISTRAL_SDROUT"
+    },
+    "SDRAM_BA_MISTRAL_OB_PAD_1": {
+     "connections": {
+      "CLK": [
+       3597
+      ],
+      "I": [
+       180096
+      ],
+      "PAD": [
+       3411
+      ]
+     },
+     "port_directions": {
+      "CLK": "input",
+      "I": "input",
+      "PAD": "output"
+     },
+     "type": "MISTRAL_SDROUT"
+    },
+    "SDRAM_CKE_MISTRAL_OB_PAD": {
+     "connections": {
+      "CLK": [
+       3597
+      ],
+      "I": [
+       180108
+      ],
+      "PAD": [
+       3262
+      ]
+     },
+     "port_directions": {
+      "CLK": "input",
+      "I": "input",
+      "PAD": "output"
+     },
+     "type": "MISTRAL_SDROUT"
+    },
+    "SDRAM_DQMH_MISTRAL_OB_PAD": {
+     "connections": {
+      "CLK": [
+       3597
+      ],
+      "I": [
+       180120
+      ],
+      "PAD": [
+       3265
+      ]
+     },
+     "port_directions": {
+      "CLK": "input",
+      "I": "input",
+      "PAD": "output"
+     },
+     "type": "MISTRAL_SDROUT"
+    },
+    "SDRAM_DQML_MISTRAL_OB_PAD": {
+     "connections": {
+      "CLK": [
+       3597
+      ],
+      "I": [
+       180132
+      ],
+      "PAD": [
+       3266
+      ]
+     },
+     "port_directions": {
+      "CLK": "input",
+      "I": "input",
+      "PAD": "output"
+     },
+     "type": "MISTRAL_SDROUT"
+    },
+    "SDRAM_DQ_MISTRAL_IO_PAD": {
+     "connections": {
+      "CLK": [
+       3597
+      ],
+      "CLKIN": [
+       178540
+      ],
+      "I": [
+       184799
+      ],
+      "OE": [
+       184738
+      ],
+      "PAD": [
+       3424
+      ],
+      "Q": [
+       183855
+      ]
+     },
+     "parameters": {
+      "IOREG_IN": "00000000000000000000000000000001",
+      "IOREG_OE": "00000000000000000000000000000001",
+      "IOREG_OUT": "00000000000000000000000000000001"
+     },
+     "port_directions": {
+      "CLK": "input",
+      "CLKIN": "input",
+      "I": "input",
+      "OE": "input",
+      "PAD": "inout",
+      "Q": "output"
+     },
+     "type": "MISTRAL_SDRIO"
+    },
+    "SDRAM_DQ_MISTRAL_IO_PAD_1": {
+     "connections": {
+      "CLK": [
+       3597
+      ],
+      "CLKIN": [
+       178540
+      ],
+      "I": [
+       184759
+      ],
+      "OE": [
+       184738
+      ],
+      "PAD": [
+       3429
+      ],
+      "Q": [
+       183867
+      ]
+     },
+     "parameters": {
+      "IOREG_IN": "00000000000000000000000000000001",
+      "IOREG_OE": "00000000000000000000000000000001",
+      "IOREG_OUT": "00000000000000000000000000000001"
+     },
+     "port_directions": {
+      "CLK": "input",
+      "CLKIN": "input",
+      "I": "input",
+      "OE": "input",
+      "PAD": "inout",
+      "Q": "output"
+     },
+     "type": "MISTRAL_SDRIO"
+    },
+    "SDRAM_DQ_MISTRAL_IO_PAD_10": {
+     "connections": {
+      "CLK": [
+       3597
+      ],
+      "CLKIN": [
+       178540
+      ],
+      "I": [
+       184819
+      ],
+      "OE": [
+       184738
+      ],
+      "PAD": [
+       3434
+      ],
+      "Q": [
+       183879
+      ]
+     },
+     "parameters": {
+      "IOREG_IN": "00000000000000000000000000000001",
+      "IOREG_OE": "00000000000000000000000000000001",
+      "IOREG_OUT": "00000000000000000000000000000001"
+     },
+     "port_directions": {
+      "CLK": "input",
+      "CLKIN": "input",
+      "I": "input",
+      "OE": "input",
+      "PAD": "inout",
+      "Q": "output"
+     },
+     "type": "MISTRAL_SDRIO"
+    },
+    "SDRAM_DQ_MISTRAL_IO_PAD_11": {
+     "connections": {
+      "CLK": [
+       3597
+      ],
+      "CLKIN": [
+       178540
+      ],
+      "I": [
+       184769
+      ],
+      "OE": [
+       184738
+      ],
+      "PAD": [
+       3439
+      ],
+      "Q": [
+       183891
+      ]
+     },
+     "parameters": {
+      "IOREG_IN": "00000000000000000000000000000001",
+      "IOREG_OE": "00000000000000000000000000000001",
+      "IOREG_OUT": "00000000000000000000000000000001"
+     },
+     "port_directions": {
+      "CLK": "input",
+      "CLKIN": "input",
+      "I": "input",
+      "OE": "input",
+      "PAD": "inout",
+      "Q": "output"
+     },
+     "type": "MISTRAL_SDRIO"
+    },
+    "SDRAM_DQ_MISTRAL_IO_PAD_12": {
+     "connections": {
+      "CLK": [
+       3597
+      ],
+      "CLKIN": [
+       178540
+      ],
+      "I": [
+       184879
+      ],
+      "OE": [
+       184738
+      ],
+      "PAD": [
+       3444
+      ],
+      "Q": [
+       183903
+      ]
+     },
+     "parameters": {
+      "IOREG_IN": "00000000000000000000000000000001",
+      "IOREG_OE": "00000000000000000000000000000001",
+      "IOREG_OUT": "00000000000000000000000000000001"
+     },
+     "port_directions": {
+      "CLK": "input",
+      "CLKIN": "input",
+      "I": "input",
+      "OE": "input",
+      "PAD": "inout",
+      "Q": "output"
+     },
+     "type": "MISTRAL_SDRIO"
+    },
+    "SDRAM_DQ_MISTRAL_IO_PAD_13": {
+     "connections": {
+      "CLK": [
+       3597
+      ],
+      "CLKIN": [
+       178540
+      ],
+      "I": [
+       184849
+      ],
+      "OE": [
+       184738
+      ],
+      "PAD": [
+       3449
+      ],
+      "Q": [
+       183915
+      ]
+     },
+     "parameters": {
+      "IOREG_IN": "00000000000000000000000000000001",
+      "IOREG_OE": "00000000000000000000000000000001",
+      "IOREG_OUT": "00000000000000000000000000000001"
+     },
+     "port_directions": {
+      "CLK": "input",
+      "CLKIN": "input",
+      "I": "input",
+      "OE": "input",
+      "PAD": "inout",
+      "Q": "output"
+     },
+     "type": "MISTRAL_SDRIO"
+    },
+    "SDRAM_DQ_MISTRAL_IO_PAD_14": {
+     "connections": {
+      "CLK": [
+       3597
+      ],
+      "CLKIN": [
+       178540
+      ],
+      "I": [
+       184839
+      ],
+      "OE": [
+       184738
+      ],
+      "PAD": [
+       3454
+      ],
+      "Q": [
+       183927
+      ]
+     },
+     "parameters": {
+      "IOREG_IN": "00000000000000000000000000000001",
+      "IOREG_OE": "00000000000000000000000000000001",
+      "IOREG_OUT": "00000000000000000000000000000001"
+     },
+     "port_directions": {
+      "CLK": "input",
+      "CLKIN": "input",
+      "I": "input",
+      "OE": "input",
+      "PAD": "inout",
+      "Q": "output"
+     },
+     "type": "MISTRAL_SDRIO"
+    },
+    "SDRAM_DQ_MISTRAL_IO_PAD_15": {
+     "connections": {
+      "CLK": [
+       3597
+      ],
+      "CLKIN": [
+       178540
+      ],
+      "I": [
+       184869
+      ],
+      "OE": [
+       184738
+      ],
+      "PAD": [
+       3459
+      ],
+      "Q": [
+       183939
+      ]
+     },
+     "parameters": {
+      "IOREG_IN": "00000000000000000000000000000001",
+      "IOREG_OE": "00000000000000000000000000000001",
+      "IOREG_OUT": "00000000000000000000000000000001"
+     },
+     "port_directions": {
+      "CLK": "input",
+      "CLKIN": "input",
+      "I": "input",
+      "OE": "input",
+      "PAD": "inout",
+      "Q": "output"
+     },
+     "type": "MISTRAL_SDRIO"
+    },
+    "SDRAM_DQ_MISTRAL_IO_PAD_2": {
+     "connections": {
+      "CLK": [
+       3597
+      ],
+      "CLKIN": [
+       178540
+      ],
+      "I": [
+       184829
+      ],
+      "OE": [
+       184738
+      ],
+      "PAD": [
+       3464
+      ],
+      "Q": [
+       183951
+      ]
+     },
+     "parameters": {
+      "IOREG_IN": "00000000000000000000000000000001",
+      "IOREG_OE": "00000000000000000000000000000001",
+      "IOREG_OUT": "00000000000000000000000000000001"
+     },
+     "port_directions": {
+      "CLK": "input",
+      "CLKIN": "input",
+      "I": "input",
+      "OE": "input",
+      "PAD": "inout",
+      "Q": "output"
+     },
+     "type": "MISTRAL_SDRIO"
+    },
+    "SDRAM_DQ_MISTRAL_IO_PAD_3": {
+     "connections": {
+      "CLK": [
+       3597
+      ],
+      "CLKIN": [
+       178540
+      ],
+      "I": [
+       184779
+      ],
+      "OE": [
+       184738
+      ],
+      "PAD": [
+       3469
+      ],
+      "Q": [
+       183963
+      ]
+     },
+     "parameters": {
+      "IOREG_IN": "00000000000000000000000000000001",
+      "IOREG_OE": "00000000000000000000000000000001",
+      "IOREG_OUT": "00000000000000000000000000000001"
+     },
+     "port_directions": {
+      "CLK": "input",
+      "CLKIN": "input",
+      "I": "input",
+      "OE": "input",
+      "PAD": "inout",
+      "Q": "output"
+     },
+     "type": "MISTRAL_SDRIO"
+    },
+    "SDRAM_DQ_MISTRAL_IO_PAD_4": {
+     "connections": {
+      "CLK": [
+       3597
+      ],
+      "CLKIN": [
+       178540
+      ],
+      "I": [
+       184809
+      ],
+      "OE": [
+       184738
+      ],
+      "PAD": [
+       3474
+      ],
+      "Q": [
+       183975
+      ]
+     },
+     "parameters": {
+      "IOREG_IN": "00000000000000000000000000000001",
+      "IOREG_OE": "00000000000000000000000000000001",
+      "IOREG_OUT": "00000000000000000000000000000001"
+     },
+     "port_directions": {
+      "CLK": "input",
+      "CLKIN": "input",
+      "I": "input",
+      "OE": "input",
+      "PAD": "inout",
+      "Q": "output"
+     },
+     "type": "MISTRAL_SDRIO"
+    },
+    "SDRAM_DQ_MISTRAL_IO_PAD_5": {
+     "connections": {
+      "CLK": [
+       3597
+      ],
+      "CLKIN": [
+       178540
+      ],
+      "I": [
+       184889
+      ],
+      "OE": [
+       184738
+      ],
+      "PAD": [
+       3479
+      ],
+      "Q": [
+       183987
+      ]
+     },
+     "parameters": {
+      "IOREG_IN": "00000000000000000000000000000001",
+      "IOREG_OE": "00000000000000000000000000000001",
+      "IOREG_OUT": "00000000000000000000000000000001"
+     },
+     "port_directions": {
+      "CLK": "input",
+      "CLKIN": "input",
+      "I": "input",
+      "OE": "input",
+      "PAD": "inout",
+      "Q": "output"
+     },
+     "type": "MISTRAL_SDRIO"
+    },
+    "SDRAM_DQ_MISTRAL_IO_PAD_6": {
+     "connections": {
+      "CLK": [
+       3597
+      ],
+      "CLKIN": [
+       178540
+      ],
+      "I": [
+       184789
+      ],
+      "OE": [
+       184738
+      ],
+      "PAD": [
+       3484
+      ],
+      "Q": [
+       183999
+      ]
+     },
+     "parameters": {
+      "IOREG_IN": "00000000000000000000000000000001",
+      "IOREG_OE": "00000000000000000000000000000001",
+      "IOREG_OUT": "00000000000000000000000000000001"
+     },
+     "port_directions": {
+      "CLK": "input",
+      "CLKIN": "input",
+      "I": "input",
+      "OE": "input",
+      "PAD": "inout",
+      "Q": "output"
+     },
+     "type": "MISTRAL_SDRIO"
+    },
+    "SDRAM_DQ_MISTRAL_IO_PAD_7": {
+     "connections": {
+      "CLK": [
+       3597
+      ],
+      "CLKIN": [
+       178540
+      ],
+      "I": [
+       184899
+      ],
+      "OE": [
+       184738
+      ],
+      "PAD": [
+       3489
+      ],
+      "Q": [
+       184011
+      ]
+     },
+     "parameters": {
+      "IOREG_IN": "00000000000000000000000000000001",
+      "IOREG_OE": "00000000000000000000000000000001",
+      "IOREG_OUT": "00000000000000000000000000000001"
+     },
+     "port_directions": {
+      "CLK": "input",
+      "CLKIN": "input",
+      "I": "input",
+      "OE": "input",
+      "PAD": "inout",
+      "Q": "output"
+     },
+     "type": "MISTRAL_SDRIO"
+    },
+    "SDRAM_DQ_MISTRAL_IO_PAD_8": {
+     "connections": {
+      "CLK": [
+       3597
+      ],
+      "CLKIN": [
+       178540
+      ],
+      "I": [
+       184859
+      ],
+      "OE": [
+       184738
+      ],
+      "PAD": [
+       3494
+      ],
+      "Q": [
+       184023
+      ]
+     },
+     "parameters": {
+      "IOREG_IN": "00000000000000000000000000000001",
+      "IOREG_OE": "00000000000000000000000000000001",
+      "IOREG_OUT": "00000000000000000000000000000001"
+     },
+     "port_directions": {
+      "CLK": "input",
+      "CLKIN": "input",
+      "I": "input",
+      "OE": "input",
+      "PAD": "inout",
+      "Q": "output"
+     },
+     "type": "MISTRAL_SDRIO"
+    },
+    "SDRAM_DQ_MISTRAL_IO_PAD_9": {
+     "connections": {
+      "CLK": [
+       3597
+      ],
+      "CLKIN": [
+       178540
+      ],
+      "I": [
+       184749
+      ],
+      "OE": [
+       184738
+      ],
+      "PAD": [
+       3499
+      ],
+      "Q": [
+       184035
+      ]
+     },
+     "parameters": {
+      "IOREG_IN": "00000000000000000000000000000001",
+      "IOREG_OE": "00000000000000000000000000000001",
+      "IOREG_OUT": "00000000000000000000000000000001"
+     },
+     "port_directions": {
+      "CLK": "input",
+      "CLKIN": "input",
+      "I": "input",
+      "OE": "input",
+      "PAD": "inout",
+      "Q": "output"
+     },
+     "type": "MISTRAL_SDRIO"
+    },
+    "SDRAM_nCAS_MISTRAL_OB_PAD": {
+     "connections": {
+      "CLK": [
+       3597
+      ],
+      "I": [
+       180144
+      ],
+      "PAD": [
+       3267
+      ]
+     },
+     "port_directions": {
+      "CLK": "input",
+      "I": "input",
+      "PAD": "output"
+     },
+     "type": "MISTRAL_SDROUT"
+    },
+    "SDRAM_nCS_MISTRAL_OB_PAD": {
+     "connections": {
+      "CLK": [
+       3597
+      ],
+      "I": [
+       180156
+      ],
+      "PAD": [
+       3268
+      ]
+     },
+     "port_directions": {
+      "CLK": "input",
+      "I": "input",
+      "PAD": "output"
+     },
+     "type": "MISTRAL_SDROUT"
+    },
+    "SDRAM_nRAS_MISTRAL_OB_PAD": {
+     "connections": {
+      "CLK": [
+       3597
+      ],
+      "I": [
+       180168
+      ],
+      "PAD": [
+       3269
+      ]
+     },
+     "port_directions": {
+      "CLK": "input",
+      "I": "input",
+      "PAD": "output"
+     },
+     "type": "MISTRAL_SDROUT"
+    },
+    "SDRAM_nWE_MISTRAL_OB_PAD": {
+     "connections": {
+      "CLK": [
+       3597
+      ],
+      "I": [
+       180180
+      ],
+      "PAD": [
+       3270
+      ]
+     },
+     "port_directions": {
+      "CLK": "input",
+      "I": "input",
+      "PAD": "output"
+     },
+     "type": "MISTRAL_SDROUT"
+    }
+   },
+   "ports": {
+    "SDRAM_A": {
+     "bits": [
+      3369,
+      3372,
+      3384,
+      3387,
+      3390,
+      3393,
+      3396,
+      3399,
+      3402,
+      3405,
+      3375,
+      3378,
+      3381
+     ],
+     "direction": "output"
+    },
+    "SDRAM_BA": {
+     "bits": [
+      3408,
+      3411
+     ],
+     "direction": "output"
+    },
+    "SDRAM_CKE": {
+     "bits": [
+      3262
+     ],
+     "direction": "output"
+    },
+    "SDRAM_DQ": {
+     "bits": [
+      3424,
+      3429,
+      3464,
+      3469,
+      3474,
+      3479,
+      3484,
+      3489,
+      3494,
+      3499,
+      3434,
+      3439,
+      3444,
+      3449,
+      3454,
+      3459
+     ],
+     "direction": "inout"
+    },
+    "SDRAM_DQMH": {
+     "bits": [
+      3265
+     ],
+     "direction": "output"
+    },
+    "SDRAM_DQML": {
+     "bits": [
+      3266
+     ],
+     "direction": "output"
+    },
+    "SDRAM_nCAS": {
+     "bits": [
+      3267
+     ],
+     "direction": "output"
+    },
+    "SDRAM_nCS": {
+     "bits": [
+      3268
+     ],
+     "direction": "output"
+    },
+    "SDRAM_nRAS": {
+     "bits": [
+      3269
+     ],
+     "direction": "output"
+    },
+    "SDRAM_nWE": {
+     "bits": [
+      3270
+     ],
+     "direction": "output"
+    }
+   }
+  }
+ }
+}

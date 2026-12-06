@@ -1,0 +1,112 @@
+{
+  "evidence": "Host QEMU TCG software reference",
+  "qemu_version": "10.0.13 (Debian 1:10.0.13+ds-0+deb13u1)",
+  "qemu_sha256": "b1bdc29d5a168c95f68f168b22e48e763b9e8b1bb5ad3e1f9daa05782fec7e98",
+  "cpu": "pentium,apic=off",
+  "machine": "pc,hpet=off",
+  "ram_mib": 16,
+  "system_bios_sha256": "0f831b5a0900940d80815e6815ac5afb6b582c6f117f4d4dcd30577fe06b73a4",
+  "vga_option_rom_sha256_at_c0000": "8522568e32a33b2f5649109260fec70b0b2cd0d80a6216ac7af6a1041c102e02",
+  "dos_boot": {
+    "disk_sha256": "ebe980026a3fe6fd771a4a3303c9de052248b149dd82b0f4189623f4579a8b7e",
+    "snapshot": true,
+    "guest_screen": [
+      "Booting from Hard Disk...",
+      "FreeDOS kernel - GIT (build 2046 OEM:0xfd)",
+      "FreeCom version 0.86 - WATCOMC - XMS_Swap",
+      "C:\\>"
+    ],
+    "text_memory_sha256": "45c220b8554417f06a162962115eef885f898ae3cedd8ab223617bf261915928",
+    "firmware_first_dispatches": [
+      {
+        "physical": "000c68e0",
+        "bytes": "f3a4",
+        "instruction": "rep movsb (%si), %es:(%di)"
+      },
+      {
+        "physical": "000c3620",
+        "bytes": "f7d1",
+        "instruction": "notw %cx"
+      },
+      {
+        "physical": "000c3625",
+        "bytes": "f2ae",
+        "instruction": "repne scasb %es:(%di), %al"
+      },
+      {
+        "physical": "000f0112",
+        "bytes": "6651",
+        "instruction": "pushl %ecx"
+      },
+      {
+        "physical": "000f0116",
+        "bytes": "e306",
+        "instruction": "jcxz 0xf011e"
+      },
+      {
+        "physical": "000f011a",
+        "bytes": "d1d8",
+        "instruction": "rcrw $1, %ax"
+      },
+      {
+        "physical": "000f2de3",
+        "bytes": "f36d",
+        "instruction": "rep insw %dx, %es:(%di)"
+      },
+      {
+        "physical": "000f2ded",
+        "bytes": "8c4628",
+        "instruction": "movw %es, 0x28(%bp)"
+      },
+      {
+        "physical": "000f0136",
+        "bytes": "f7f3",
+        "instruction": "divw %bx"
+      },
+      {
+        "physical": "00007c00",
+        "bytes": "fa",
+        "instruction": "cli"
+      }
+    ],
+    "first_pc_trace_sha256": "d55e85f095efdbbd4f6789c9f1985513416399c13d561a63f99cd85999b9a770"
+  },
+  "quake": {
+    "benchmark_disk_original_sha256": "e69a4cb6462a79c47f55adef11d41c652481017dd541ae980cf27beed5e4823c",
+    "private_boot_disk_sha256": "a923fc0c811756c1433378c314896160c1d4ad12ca3f62f13fcd9b3afc22e0db",
+    "autoexec_crlf_sha256": "bea5f1d6777e951726eb17a3820de5307e7fa08bf19a3aef2815f912e7b3a6bf",
+    "autoexec": [
+      "@ECHO OFF",
+      "CD \\MARKS\\QUAKES",
+      "CWSDPMI -p -s-",
+      "QUAKE -nosound -nocdaudio +exec mode0.cfg +timedemo demo1"
+    ],
+    "dos_geometry": [
+      80,
+      16,
+      63
+    ],
+    "fixture": {
+      "quake_exe_sha256": "7cdb244122cc607cc6f162524bfcac60f6d11d8ca2ff07473d6cd962311161fb",
+      "mode0_cfg_sha256": "21749242ed4ce16260ae563eef471c1cc735cc5a71832b0956bbaf6a16fead49",
+      "pak0_sha256": "35a9c55e5e5a284a159ad2a62e0e8def23d829561fe2f54eb402dbc0a9a946af",
+      "demo1_sha256": "893e5279e3a84fed0416a1101dfc2b6bca1ebd28787323daa8e22cefe54883c1"
+    },
+    "cwsdpmi_sha256": "0a890815df6cbdc052915a856c16944cedec825267e7b6e453c351a0cdc695f2",
+    "guest_registers": {
+      "cs": "00a7",
+      "cs_base": "10000000",
+      "eip": "00014774",
+      "cpl": 3,
+      "cr0": "e0000011",
+      "cr3": "0007d000",
+      "a20": true
+    },
+    "register_dump_sha256": "759e621a68b67aad107ce3e4b1760a3e205dd06020e6aaef46243eb5715db21b",
+    "qmp_screendump_sha256": "074a759be9c8b19b2dddc0607eeea92ff973194538121015162543e7ed8bc802",
+    "source_disk_rechecked_after_run": true,
+    "sound": false,
+    "guest_console": "969 frames 10.8 seconds 89.4 fps",
+    "fpga_fps": null
+  }
+}

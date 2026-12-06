@@ -1,0 +1,9 @@
+#!/bin/sh
+# kssh-cm D25 [-i] CMD: ~/lander-hilq/kits/kssh with one reused connection (ControlMaster, 120 s persist), so the
+# corpus runner opens one authenticated session to the kit instead of a new handshake per call.
+K=$1; shift; N=-n; [ "$1" = -i ] && { N=; shift; }
+[ "$K" = D25 ] || { echo "kit?"; exit 2; }
+D=/data/de25-zx81-corpus/kit2/kssh-cm.d; mkdir -p -m 700 $D
+sshpass -p 1 ssh $N -o ConnectTimeout=8 -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=$D/known_hosts -o LogLevel=ERROR \
+  -o PubkeyAuthentication=no -o PreferredAuthentications=password \
+  -o ControlMaster=auto -o ControlPath=$D/cm-%C -o ControlPersist=120 root@192.168.10.119 "$@"

@@ -1,0 +1,65 @@
+{
+  "kit_serial": "TRWU8J8G",
+  "kit_id": "de25-j8g",
+  "core_id": "fes.pcxt-dos",
+  "package_id": "3c9dc0b2fe8dcdada8358e47743c2ec8e15e0535bfa2850c83afe65d33a213d1",
+  "package_sha256": "9bdd51815d305748f2699443b835290ea530320eb6047a7ffa11757da414c32a",
+  "conformance": "PASS",
+  "date": "2026-11-30",
+  "tested_head": "2601daba3a85bac099914341c36e5619f19a15e8",
+  "spec": "config/de25-conformance.json cores[fes.pcxt-dos]",
+  "tool": "scripts/de25_conformance.py at the tested head",
+  "smoke_receipt": "docs/validation/2026-11-30-de25-pcxt-sealed/smoke-receipt.json",
+  "steps": {
+    "input_attached": {
+      "verdict": "PASS",
+      "detail": "the HID keyboard session was attached before the first step"
+    },
+    "freedos_disk_made": {
+      "verdict": "PASS",
+      "detail": "shelf-new made a FreeDOS disk for the package from the library image",
+      "frame": "frames/f00-freedos_disk_made.png"
+    },
+    "floppy_mounts": {
+      "verdict": "PASS",
+      "covers": [
+        "fes.media.pcxt-floppy"
+      ],
+      "detail": "insert-library-disk rc=0; unit fes.media.pcxt-floppy ready"
+    },
+    "freedos_boots": {
+      "verdict": "PASS",
+      "covers": [
+        "fes.keyboard.hid",
+        "fes.audio.pcm-s16-stereo-48k"
+      ],
+      "detail": "Ctrl+Alt+Del over HID; the OCR input frame shows the warm POST, the FreeDOS kernel, FreeCOM 0.86 and A:\\> (frames/f02-freedos_boots-ocr-input.png); tesseract found FreeDOS (f02-freedos_boots.ocr.txt); HDMI audio peak RMS 4122 (minimum 300), 7 loud windows of 675",
+      "frame": "frames/f02-freedos_boots-ocr-input.png",
+      "post_frame": "frames/f02-freedos_boots.png",
+      "ocr_text": "f02-freedos_boots.ocr.txt"
+    },
+    "dos_writes": {
+      "verdict": "PASS",
+      "detail": "typed `md fes` and Enter; the screen changed by 0.00128 (minimum 0.0003); the frame shows `A:\\>md fes` then a fresh `A:\\>` prompt",
+      "frame": "frames/f03-dos_writes.png"
+    },
+    "floppy_saves": {
+      "verdict": "PASS",
+      "covers": [
+        "fes.media.pcxt-floppy-write"
+      ],
+      "detail": "save-disk rc=0 while the session was active"
+    },
+    "save_kept": {
+      "verdict": "PASS",
+      "covers": [
+        "fes.media.pcxt-floppy-write"
+      ],
+      "detail": "the shelf kept the disk's changes as a new revision"
+    }
+  },
+  "pending": [],
+  "not_applicable": {},
+  "restore_verified": true,
+  "restore_checks_passed": "21/21"
+}

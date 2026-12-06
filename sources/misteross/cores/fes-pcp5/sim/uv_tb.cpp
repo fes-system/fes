@@ -1,0 +1,278 @@
+#include "uv_sim.h"
+
+static void issue_and_flags() {
+    // mov eax,1 / mov ebx,2; add eax,ebx / inc edx; cmp eax,3 / jne bad
+    Machine m({0xb8,1,0,0,0, 0xbb,2,0,0,0, 0x01,0xd8, 0x42,
+               0x83,0xf8,3, 0x75,2, 0x90,0xf4,0xf4});
+    m.step(4);
+    check(m.cpu.pc == 0 && m.cpu.retire_count == 0, "truncated immediate");
+    m.step();
+    check(m.cpu.retire_count == 2 && m.reg(0)==1 && m.reg(3)==2, "independent integer writes");
+    m.step();
+    check(m.cpu.retire_count == 2 && m.reg(0)==3 && m.reg(2)==1, "ALU pair");
+    m.step();
+    check(m.cpu.retire_count==2 && m.cpu.pc==18 && (m.cpu.eflags & 0x40), "forward compare to branch");
+    m.run();
+    check(m.cpu.pc==19 && m.retired==std::vector<unsigned>({0,5,10,12,13,16,18}), "retirement order");
+
+    Machine taken({0x31,0xc0, 0x0f,0x84,3,0,0,0, 0xb0,1,0xf4, 0xb0,2,0xf4});
+    taken.run();
+    check(taken.reg(0)==2 && taken.retired==std::vector<unsigned>({0,2,11}), "near taken Jcc");
+    Machine prefix({0x0f,0x85,0,0,0,0,0x66,0xe5,0x80}); // Word IN uses the system sequencer.
+    prefix.step(1);
+    check(!prefix.cpu.stopped && prefix.cpu.pc==0, "incomplete extended opcode");
+    prefix.run();
+    check(prefix.cpu.pc==6, "prefix side exit");
+    Machine divide({0xf7,0xf3,0xf4});
+    divide.step(1);
+    check(!divide.cpu.stopped && !divide.cpu.retire_count, "scalar divide needs the second opcode byte");
+    divide.step(2);
+    check(divide.cpu.stopped && divide.cpu.pc==0 && !divide.cpu.retire_count, "scalar divide lost its restart address");
+}
+
+static void addressing_and_faults() {
+    // EAX=0x12345678, EBX=100, ESI=2; [ebx+esi*4-1] is byte address 107.
+    Bytes code{0xb8,0x78,0x56,0x34,0x12, 0xbb,100,0,0,0, 0xbe,2,0,0,0,
+               0x89,0x44,0xb3,0xff, 0x41, 0x8b,0x54,0xb3,0xff,
+               0x8d,0x7c,0xb3,0xff, 0x88,0x64,0xb3,0xff, 0x8a,0x2d,107,0,0,0,
+               0xb0,0xaa,0x89,0xc2, 0xf4};
+    Machine m(code);
+    m.run();
+    check(m.writes==2 && m.mem[107]==0x56 && m.mem[110]==0x12, "unaligned SIB and AH store");
+    check(m.reg(0)==0x123456aa && m.reg(2)==0x123456aa, "byte write merge and alias interlock");
+    check(m.reg(1)==0x5601 && m.reg(7)==107, "AH/CH aliases and LEA");
+    m.cpu.ea_base_reg=3; m.cpu.ea_index_reg=6;
+    m.cpu.scalar_read_a=0; m.cpu.scalar_read_b=7; m.cpu.eval();
+    check(m.cpu.ea_base_data==100 && m.cpu.ea_index_data==2 &&
+          m.cpu.scalar_a==0x123456aa && m.cpu.scalar_b==107, "independent scalar and EA reads from shared GPRs");
+
+    Machine both({0x89,0x03,0x89,0x0b,0xf4});
+    both.step();
+    check(both.cpu.retire_count==1 && both.writes==1, "single memory operation per pair");
+    both.step();
+    check(both.cpu.retire_count==1 && both.writes==2, "second ordered memory op");
+    Machine ustore({0x89,0x05,200,0,0,0, 0x41, 0xf4});
+    ustore.step();
+    check(ustore.mem_u==1 && ustore.writes==1, "U memory paired with V integer");
+    Machine vstore({0x41,0x89,0x03,0xf4});
+    vstore.step();
+    check(vstore.mem_v==1 && vstore.writes==1, "V memory paired with U integer");
+
+    Machine vf({0x40,0x89,0x0b,0xf4});
+    vf.step(16,false);
+    check(vf.cpu.mem_valid && vf.cpu.mem_write && vf.reg(0)==0 && vf.cpu.pc==0, "pair held during wait");
+    vf.step(16,true,true);
+    check(vf.cpu.stop_reason==2 && vf.cpu.pc==1 && vf.reg(0)==1 && vf.writes==0 &&
+          vf.cpu.retire_count==1 && vf.cpu.retire_pc0==0, "precise second-slot fault");
+    vf.resume(1); vf.step();
+    check(vf.writes==1 && vf.reg(0)==1, "retry V without replaying U");
+    Machine uf({0x8b,0x03,0x41,0xf4});
+    uf.step(16,true,true);
+    check(uf.cpu.stop_reason==2 && uf.cpu.pc==0 && uf.cpu.retire_count==0 && uf.reg(1)==0,
+          "U fault squashes pair");
+    uf.resume(0); uf.mem[0]=42; uf.step();
+    check(uf.reg(0)==42 && uf.reg(1)==1, "retry both on U fault");
+    Machine canceled({0x89,0x03,0xf4});
+    canceled.step(16,false);
+    canceled.resume(2);
+    check(canceled.writes==0, "redirect cancels pending store");
+}
+
+static void writable_instruction_bytes() {
+    // Region 0..6 stores over V's opcode (7) or immediate (8).
+    for (unsigned target : {7u, 8u}) {
+        Machine m({0xc6,0x05,uint8_t(target),0,0,0,0x40, 0xb0,0xaa,0xf4});
+        m.step();
+        check(m.cpu.retire_count==1 && m.cpu.pc==7 && m.writes==1, "U store must suppress stale V");
+        m.code[target]=m.mem[target]; // model refetched bytes after the physical write
+        m.step();
+        check(m.reg(0)==(target==7?1:0x40), "refetched replacement opcode/immediate");
+    }
+    Machine before({0xc7,0x05,7,0,0,0,0,0,0,0, 0x40,0xf4});
+    before.step(); // address 7 starts in U and spans into V at address 10
+    check(before.cpu.retire_count==1 && before.reg(0)==0, "wide write crosses into V");
+    Machine after({0xc6,0x05,8,0,0,0,0xff, 0x40,0xf4});
+    after.step();
+    check(after.cpu.retire_count==2 && after.reg(0)==1, "nonoverlapping byte store allows V");
+}
+
+static void external_architecture() {
+    Machine m({0x40,0xf4});
+    m.cpu.scalar_gpr_we=1; m.cpu.scalar_gpr_addr=0; m.cpu.scalar_gpr_data=0x12345678;
+    m.cpu.scalar_flags_we=1; m.cpu.scalar_flags_data=0x10203;
+    m.step();
+    check(m.cpu.pc==0 && m.cpu.retire_count==0 && m.reg(0)==0x12345678 && m.cpu.eflags==0x10203,
+          "scalar write/flag port must hold the issue window");
+    m.cpu.scalar_gpr_we=0; m.cpu.scalar_flags_we=0;
+    m.step();
+    check(m.cpu.retire_count==1 && m.reg(0)==0x12345679 && (m.cpu.eflags&0x201)==0x201,
+          "integer execution must see external state, INC must preserve carry and IF");
+    check(!(m.cpu.eflags&0x10000), "successful integer retirement did not clear the resume flag");
+}
+
+static void shifts_and_memory_alu() {
+    Machine m({0xc7,0x05,17,0,0,0, 0xff,0xff,0xff,0xff, // MOV [17],-1
+               0xb8,1,0,0,0, 0x03,0x05,17,0,0,0, // ADD EAX,[17], CF=1
+               0x19,0xc9, // SBB ECX,ECX => -1
+               0x13,0x05,17,0,0,0, // ADC EAX,[17] => 0, CF=1
+               0x1b,0x15,17,0,0,0, // SBB EDX,[17] => 0, CF=1
+               0xbb,0,0,0,0x80, 0xd1,0xeb, // SHR EBX,1
+               0xc1,0xe3,1, 0xc1,0xfb,31, // SHL then SAR
+               0x83,0x3d,17,0,0,0,0xff, // CMP [17],-1
+               0x75,1, 0xf4,0x40});
+    m.run();
+    check(m.reg(0)==0 && m.reg(1)==0xffffffff && m.reg(2)==0, "memory ADC/SBB with carry");
+    check(m.reg(3)==0xffffffff && (m.cpu.eflags & 0x40), "SHR/SHL/SAR, memory CMP");
+    Machine zero({0x31,0xc0,0xc1,0xe0,32,0xf4});
+    zero.run();
+    check(zero.cpu.eflags==0x46,"zero shift count preserves flags");
+}
+
+struct State {
+    std::array<uint32_t,8> g{};
+    uint32_t flags=2;
+    uint32_t next=0;
+};
+
+static uint32_t alu(State& s, unsigned op, uint32_t a, uint32_t b) {
+    const uint64_t c=(op==2 || op==3) ? (s.flags & 1) : 0;
+    const bool subtract=op==3 || op==5 || op==7;
+    bool carry=false, overflow=false, adjust=false;
+    uint32_t value;
+    if (op==1 || op==4 || op==6) {
+        value=op==1 ? a|b : (op==4 ? a&b : a^b);
+    } else {
+        const uint64_t rhs=uint64_t(b)+c;
+        const int64_t sa=int32_t(a), sb=int32_t(b);
+        const int64_t exact=subtract ? sa-sb-int64_t(c) : sa+sb+int64_t(c);
+        value=subtract ? uint32_t(a-rhs) : uint32_t(a+rhs);
+        carry=subtract ? a<rhs : uint64_t(a)+rhs>0xffffffff;
+        overflow=exact>INT32_MAX || exact<INT32_MIN;
+        adjust=(a^b^value)&0x10;
+    }
+    bool even=true;
+    for (unsigned i=0;i<8;++i) if (value & (1u<<i)) even=!even;
+    s.flags=2 | carry | (even<<2) | (adjust<<4) | ((value==0)<<6) |
+            ((value>>31)<<7) | (overflow<<11);
+    return value;
+}
+
+static void randomized_oracle(bool pairing) {
+    std::mt19937 rng(0x50435035);
+    State s;
+    Bytes stream;
+    std::vector<State> accepted;
+    for (int i=0;i<6000;++i) {
+        unsigned dst=rng()%8, src=rng()%8, op=rng()%8;
+        uint32_t immediate=rng();
+        switch (rng()%5) {
+        case 0:
+            stream.push_back(0xb8+dst); append32(stream, immediate);
+            s.g[dst]=immediate;
+            break;
+        case 1: {
+            stream.push_back(0xb0+dst); stream.push_back(uint8_t(immediate));
+            unsigned off=dst>=4 ? 8 : 0;
+            dst&=3;
+            s.g[dst]=(s.g[dst]&~(255u<<off)) | ((immediate&255)<<off);
+            break;
+        }
+        case 2:
+            stream.push_back(0x89); stream.push_back(0xc0|(src<<3)|dst);
+            s.g[dst]=s.g[src];
+            break;
+        default: {
+            stream.push_back((op<<3)|1); stream.push_back(0xc0|(src<<3)|dst);
+            uint32_t value=alu(s,op,s.g[dst],s.g[src]);
+            if (op!=7) s.g[dst]=value;
+            break;
+        }}
+        s.next=stream.size();
+        accepted.push_back(s);
+    }
+    stream.push_back(0xf4);
+    Machine m(stream,pairing);
+    unsigned count=0;
+    while (count < accepted.size()) {
+        m.step();
+        check(m.cpu.retire_count && m.cpu.retire_count <= (pairing?2:1), "random retirement count");
+        count+=m.cpu.retire_count;
+        const State& expected=accepted.at(count-1);
+        check(m.cpu.pc==expected.next && m.cpu.eflags==expected.flags,"random PC and flags");
+        for (unsigned reg=0;reg<8;++reg)
+            check(m.reg(reg)==expected.g[reg],"random register state");
+    }
+    check(!pairing || m.pairs>100, "random double issues");
+}
+
+static void stack_restart() {
+    Machine m({0xbc,0x00,0x02,0,0, 0xe8,1,0,0,0, 0xf4, 0xc3});
+    m.step();
+    check(m.cpu.pc==5 && m.reg(4)==0x200, "CALL paired before stack initialization");
+    m.step(4);
+    check(!m.cpu.retire_count && !m.writes, "truncated CALL touched the stack");
+    for (unsigned i=0; i<3; ++i) {
+        m.step(16,false);
+        check(m.cpu.mem_valid && m.cpu.mem_addr==0x1fc && m.cpu.mem_wdata==10 &&
+              !m.cpu.retire_count && m.reg(4)==0x200, "CALL changed during wait");
+    }
+    m.step(16,true,true);
+    check(m.cpu.stop_reason==2 && m.cpu.pc==5 && !m.writes && m.reg(4)==0x200, "faulted CALL committed");
+    m.resume(5); m.step();
+    check(m.cpu.pc==11 && m.reg(4)==0x1fc && m.writes==1, "CALL retry");
+    m.step(16,true,true);
+    check(m.cpu.stop_reason==2 && m.cpu.pc==11 && m.reg(4)==0x1fc, "faulted RET committed");
+    m.resume(11); m.step();
+    check(m.cpu.pc==10 && m.reg(4)==0x200 && m.writes==1, "RET retry");
+
+    Machine wrap({0xbc,1,0,0,0,0x54});
+    wrap.step(); wrap.step();
+    check(wrap.cpu.stop_reason==2 && !wrap.cpu.mem_valid && wrap.cpu.pc==5 &&
+          !wrap.writes && wrap.reg(4)==1, "stack store crossed the segment limit");
+}
+
+static void stack_frame_and_indirect_control() {
+    Machine frame({0xbd,0x04,0x02,0,0,    // mov ebp,204h
+                   0xbc,0xfe,0x01,0,0,    // mov esp,1FEh
+                   0xfd,0xc9,0xfc,0xf4}); // std; leave; cld
+    frame.mem[0x204]=0x57;
+    frame.mem[0x206]=0x30;
+    frame.step();
+    frame.step();
+    check(frame.cpu.pc==11 && (frame.cpu.eflags&0x400), "STD preserves flags except DF");
+    frame.step(16,true,true);
+    check(frame.cpu.stop_reason==2 && frame.reg(5)==0x204 && frame.reg(4)==0x1fe &&
+          frame.cpu.pc==11 && (frame.cpu.eflags&0x400), "LEAVE fault leaves frame intact");
+    frame.resume(11);
+    frame.run();
+    check(frame.reg(4)==0x208 && frame.reg(5)==0x300057 && !(frame.cpu.eflags&0x400),
+          "LEAVE restores EBP and updates ESP, CLD clears DF");
+
+    // CALL EBX pushes the correct continuation. RET transfers to an indirect
+    // jump through a memory pointer, without pairing the fall-through.
+    Machine branch({0xbc,0x00,0x03,0,0,0xbb,0x0e,0,0,0,0xff,0xd3,
+                    0xeb,0x03,0x41,0xc3,0xf4,0xff,0x25,0x20,0x03,0,0,0x42,0xf4});
+    branch.mem[0x320]=0x18;
+    branch.run();
+    check(branch.cpu.pc==24 && branch.reg(1)==1 && branch.reg(2)==0 &&
+          branch.reg(4)==0x300 && branch.mem[0x2fc]==12 && branch.writes==1,
+          "indirect control transfer or call frame");
+}
+
+int main() {
+    try {
+        issue_and_flags();
+        addressing_and_faults();
+        writable_instruction_bytes();
+        external_architecture();
+        shifts_and_memory_alu();
+        stack_restart();
+        stack_frame_and_indirect_control();
+        randomized_oracle(false);
+        randomized_oracle(true);
+        std::puts("PASS PCP5 U/V integer issue: precise faults, original x86, 12000 differential instructions");
+    } catch (const std::exception& error) {
+        std::fprintf(stderr,"FAIL: %s\n",error.what());
+        return 1;
+    }
+}

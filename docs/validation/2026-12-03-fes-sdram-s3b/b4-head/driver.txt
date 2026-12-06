@@ -1,0 +1,3 @@
+START lander-hilq D25 fes#2658 @ 1e0dd45b638cbba82ce4d73f5aa1328f33ca2b6c
+restored MENU verified in /home/deano/fes-scratch/fes-sdram-s3b-b4head/run-20261205T151717Z/out/restore-menu.wvyEJb/1.png (OCR /home/deano/fes-scratch/fes-sdram-s3b-b4head/run-20261205T151717Z/out/restore-menu.wvyEJb/1.txt)
+restore verified; J8G released FREE (baseline verified)

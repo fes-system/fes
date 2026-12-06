@@ -1,0 +1,57 @@
+{
+  "observations": [
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram/fr/10-core.png",
+      "ok": false,
+      "detail": "SDRAM 128 MiB running; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram/fr/11-core.png",
+      "ok": false,
+      "detail": "SDRAM 128 MiB running; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram/fr/ramtest-000.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram/fr/ramtest-001.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    }
+  ],
+  "identity": [
+    "b207f594-8a1c-44b9-99bc-5828f3d6786a",
+    "0cae958c-2bc9-412f-9734-4d88c9bbe6a2",
+    "de25",
+    "e2a51a4f-bae2-4041-a4e4-51f6774d4e45",
+    "fpga-hilq-core-2658-112535-cd4158664699",
+    "aa796dc232b59af648fbb528d11d39e274c3c75dc988a9cee86fe7a104ec20f5",
+    "e6d0489959a3fcbf0d3aff1da2bf9e07",
+    1,
+    "c831d0444d9f424e520fe29a726f3233",
+    "66fa2bc7b57d9fb425ba17495d8b2ae0",
+    "895bd840-01ee-499e-a03c-3fbdcfb65132"
+  ],
+  "final_identity": [
+    "b207f594-8a1c-44b9-99bc-5828f3d6786a",
+    "0cae958c-2bc9-412f-9734-4d88c9bbe6a2",
+    "de25",
+    "e2a51a4f-bae2-4041-a4e4-51f6774d4e45",
+    "fpga-hilq-core-2658-112535-cd4158664699",
+    "aa796dc232b59af648fbb528d11d39e274c3c75dc988a9cee86fe7a104ec20f5",
+    "e6d0489959a3fcbf0d3aff1da2bf9e07",
+    1,
+    "c831d0444d9f424e520fe29a726f3233",
+    "66fa2bc7b57d9fb425ba17495d8b2ae0",
+    "895bd840-01ee-499e-a03c-3fbdcfb65132"
+  ],
+  "running_seen": true,
+  "stable_pass": true,
+  "bound": true
+}

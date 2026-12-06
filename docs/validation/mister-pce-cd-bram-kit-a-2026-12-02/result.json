@@ -1,0 +1,52 @@
+{
+  "source": "6497c580f2d714abed6dfe1edf837bf69bfccb3e",
+  "bundle": "f7e326f49310bb37f70fca7fd8a1b7fdb95bea5e64fc85118f3515a3f54100ba",
+  "image": "179affbbd949d38652742a35735acf5cc9754043ab70157aa51b6cc6a1eed018",
+  "rbf_sha256": "06e07d5a73737d2b7a37c8b9a9fb95f6fe25acfde2a2a0e03b9936df66067988",
+  "control": {
+    "source": "607cbcebef1bee95351b517d2ed1f485bbe58c50",
+    "game": "Ys Book I & II",
+    "stopped_to_menu": true,
+    "same_frame_after_slot_confirmation": true,
+    "record_present_after_stop": false
+  },
+  "validated": {
+    "game": "Ys Book I & II",
+    "mode": "BIN/CUE",
+    "slot": "1 \u2014 Minea Town",
+    "initial_stop_and_relaunch": true,
+    "in_game_load": true,
+    "save": {
+      "game": "pcecd-ys-book-i-and-ii-kit-a-bram-08dae8c90852",
+      "release_record_size": 2211,
+      "media_sha256": "ff633494eecbcd9fab9a4e60179dd279c4513a02f54813e93434945c2fe7d693",
+      "backup_before": "absent",
+      "backup_bytes": 2048,
+      "payload_sha256": "0f43c34cf61f118d9b2ea74d120c20b885ef6f79f50584b9ef05e6669a9b9408",
+      "record_sha256": "8d77494bdb4b8c3616d6ae4519838aeea0bb56aab545ac82574b4ecc435d5613",
+      "bytes_not_erased": 71
+    },
+    "reload": {
+      "game": "pcecd-ys-book-i-and-ii-kit-a-bram-08dae8c90852",
+      "release_record_size": 2211,
+      "media_sha256": "ff633494eecbcd9fab9a4e60179dd279c4513a02f54813e93434945c2fe7d693",
+      "backup_before": "present",
+      "backup_bytes": 2048,
+      "payload_sha256": "0f43c34cf61f118d9b2ea74d120c20b885ef6f79f50584b9ef05e6669a9b9408",
+      "record_sha256": "8d77494bdb4b8c3616d6ae4519838aeea0bb56aab545ac82574b4ecc435d5613",
+      "bytes_not_erased": 71
+    },
+    "isolated_chd": {
+      "game": "pcecd-doraemon-nobita-no-dorabian-night-jp-3236563c7388",
+      "release_record_size": 0,
+      "media_sha256": "73113d4d7eb7e0c5394da720fd187da48be49b9cc80ccfb30178cebf1af8538e",
+      "backup_before": "absent"
+    },
+    "hucard_two_cycles_sha256": "28b9fcd1694271a11d2ddb01a0692f2f9cd740910ba05290a2f64aaf20c9d3a7",
+    "pong_launch_stop_cycles": 2
+  },
+  "baseline_restore": [
+    "sw gen 1240 selected 77d3133f54ffe8903e4c0d25ebd7059d2089171a563f87a3bd328067ff1b3170 active 77d3133f54ffe8903e4c0d25ebd7059d2089171a563f87a3bd328067ff1b3170 no-pending",
+    "idle"
+  ]
+}

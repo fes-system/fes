@@ -1,0 +1,47 @@
+{
+  "classification": "Exact-source focused P5 trig simulation, not physical timing or hardware acceptance",
+  "source_revision": "7e2cf094fbd259820053b8b4823cdadbf41b00d2",
+  "capture_rule": "At the existing trig launch, before the child first consumes the operand in its initialization state. The serialized x87 stack cannot change during the calculation.",
+  "focused": {
+    "profiles": [
+      "target100",
+      "bringup"
+    ],
+    "tests": [
+      "successive signed FSIN",
+      "FCOS zero",
+      "reset and restart of in-flight FCOS"
+    ],
+    "result": "pass",
+    "sequence_clocks_each": 999
+  },
+  "quake_executable_sha256": "7cdb244122cc607cc6f162524bfcac60f6d11d8ca2ff07473d6cd962311161fb",
+  "quake_rows_exact_match_vs_late_admission": [
+    "matched target100 replay paging=True scalar clocks=995 pairs=0",
+    "matched target100 replay paging=True paired clocks=951 pairs=47",
+    "matched target100 replay paging=False scalar clocks=931 pairs=0",
+    "matched target100 replay paging=False paired clocks=860 pairs=47",
+    "matched target100 no-wait paging=True scalar clocks=953 pairs=0",
+    "matched target100 no-wait paging=True paired clocks=885 pairs=47",
+    "matched target100 no-wait paging=False scalar clocks=881 pairs=0",
+    "matched target100 no-wait paging=False paired clocks=811 pairs=47",
+    "matched bringup replay paging=True scalar clocks=902 pairs=0",
+    "matched bringup replay paging=True paired clocks=866 pairs=47",
+    "matched bringup replay paging=False scalar clocks=817 pairs=0",
+    "matched bringup replay paging=False paired clocks=798 pairs=47",
+    "matched bringup no-wait paging=True scalar clocks=852 pairs=0",
+    "matched bringup no-wait paging=True paired clocks=820 pairs=47",
+    "matched bringup no-wait paging=False scalar clocks=770 pairs=0",
+    "matched bringup no-wait paging=False paired clocks=740 pairs=47"
+  ],
+  "full_boot": false,
+  "logs_sha256": {
+    "/data/projects/fes-pcp5-trig-snapshot-7dJxRj/target100-exec.log": "3b5530cefa3fe474e94c1f383745d87edbd6514b15a8a7868fb596b6a1309066",
+    "/data/projects/fes-pcp5-trig-snapshot-7dJxRj/bringup-exec.log": "f6f580781e1771ed1160bc80bb5dafd4b647eaa321ceef620896efd4b0fb3171",
+    "/data/projects/fes-pcp5-trig-snapshot-7dJxRj/source.txt": "36a96e8930a3c54112f5de956119a466cb4f37ea80b0ba7134e50b675e35258a",
+    "/home/deano/fes/out/cache/pcp5-100/trig-snapshot-exact.ha5rGL/target100-replay.log": "f44a6601d364bd70fc74bd80de74cbaf73772b1f81b890f22043cbe95b3ac6ba",
+    "/home/deano/fes/out/cache/pcp5-100/trig-snapshot-exact.ha5rGL/target100-no-wait.log": "6b1da636d1ca0214d938faeb0788bf8e60562141c7f8be061cf1769e1fa0bb4e",
+    "/home/deano/fes/out/cache/pcp5-100/trig-snapshot-exact.ha5rGL/bringup-replay.log": "71cb2fdcb53ce9b6b0aae551a399315e6c76d249c586614893ebb69fa1d3699a",
+    "/home/deano/fes/out/cache/pcp5-100/trig-snapshot-exact.ha5rGL/bringup-no-wait.log": "f93129c9828e4e846e4ff764ee05f7663bbb4817e46a4f31e0ae3b0cf3df8459"
+  }
+}

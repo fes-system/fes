@@ -1,0 +1,23 @@
+[
+  {
+    "at": 0.1,
+    "boot_id": "002fcd13-7bbe-4f8b-9db8-0e5b9ee1cc46",
+    "good": "cacaa8daef0e15e39f4d59e7d4e8a3903b0e7db6cc960a4c64df063b602e6f20",
+    "image": "cacaa8daef0e15e39f4d59e7d4e8a3903b0e7db6cc960a4c64df063b602e6f20",
+    "trial": false
+  },
+  {
+    "at": 41.2,
+    "boot_id": "55cce0b2-18ca-4450-9135-35e75da24898",
+    "good": "cacaa8daef0e15e39f4d59e7d4e8a3903b0e7db6cc960a4c64df063b602e6f20",
+    "image": "2f6d524c6354adeda1f8c3092663d57149625e4fcd9b6e02ea8e54f66d14a5a9",
+    "trial": true
+  },
+  {
+    "at": 277.1,
+    "boot_id": "398fee8c-270d-42dc-b797-8e0b2cf5f6f9",
+    "good": "cacaa8daef0e15e39f4d59e7d4e8a3903b0e7db6cc960a4c64df063b602e6f20",
+    "image": "cacaa8daef0e15e39f4d59e7d4e8a3903b0e7db6cc960a4c64df063b602e6f20",
+    "trial": false
+  }
+]

@@ -1,0 +1,110 @@
+{
+  "classification": "Native QEMU client context and bounded host RTL differential for the original Quake memory BTS.",
+  "native_engine": "QEMU TCG pentium,apic=off. Same CWSDPMI r1 and Quake on the separate auto-launch control disk.",
+  "qemu_executable_sha256": "b1bdc29d5a168c95f68f168b22e48e763b9e8b1bb5ad3e1f9daa05782fec7e98",
+  "control_disk_sha256": "a923fc0c811756c1433378c314896160c1d4ad12ca3f62f13fcd9b3afc22e0db",
+  "quake_exe_sha256": "7cdb244122cc607cc6f162524bfcac60f6d11d8ca2ff07473d6cd962311161fb",
+  "file_offset": "0x32750",
+  "method": "GDB execution breakpoint at linear 10032F50h. Capture before and after one processor step.",
+  "states": [
+    {
+      "stage": "quake-bts",
+      "cpl": "3",
+      "cs": [
+        "00a7",
+        "10000000",
+        "00f1ffff",
+        "00c0fb00"
+      ],
+      "ds": [
+        "00af",
+        "10000000",
+        "ffffffff",
+        "00cff300"
+      ],
+      "ss": [
+        "00af",
+        "10000000",
+        "ffffffff",
+        "00cff300"
+      ],
+      "eip": "00032f50",
+      "efl": "00003287",
+      "cr0": "e0000011",
+      "cr3": "0007d000",
+      "cr4": "00000000",
+      "bytes": "10032f50: 0x0f 0xab 0x7c 0x24 0x18 0x83 0x44 0x24",
+      "bts_effective": "0x100ec398",
+      "bts_dword": "100ec398: 0x00000000",
+      "gprs": {
+        "eax": "00000020",
+        "ebx": "00000000",
+        "ecx": "000b7f00",
+        "edx": "000b48c0",
+        "esp": "000ec380",
+        "ebp": "000b48c0",
+        "esi": "42800000",
+        "edi": "00000000"
+      }
+    },
+    {
+      "stage": "quake-bts-retired",
+      "cpl": "3",
+      "cs": [
+        "00a7",
+        "10000000",
+        "00f1ffff",
+        "00c0fb00"
+      ],
+      "ds": [
+        "00af",
+        "10000000",
+        "ffffffff",
+        "00cff300"
+      ],
+      "ss": [
+        "00af",
+        "10000000",
+        "ffffffff",
+        "00cff300"
+      ],
+      "eip": "00032f55",
+      "efl": "00003286",
+      "cr0": "e0000011",
+      "cr3": "0007d000",
+      "cr4": "00000000",
+      "bytes": "10032f55: 0x83 0x44 0x24 0x10 0x18 0x83 0xc3 0x18",
+      "bts_effective": "0x100ec398",
+      "bts_dword": "100ec398: 0x00000001",
+      "gprs": {
+        "eax": "00000020",
+        "ebx": "00000000",
+        "ecx": "000b7f00",
+        "edx": "000b48c0",
+        "esp": "000ec380",
+        "ebp": "000b48c0",
+        "esi": "42800000",
+        "edi": "00000000"
+      }
+    }
+  ],
+  "trace_receipt": "../2026-12-02-pcp5-quake-host/receipt.json",
+  "trace_frame_first_seen": 19,
+  "trace_first_callback": 39055138,
+  "trace_total_callbacks": 3402,
+  "oracle": {
+    "dut_revision": "d5cf3bf2db02138259036f6a5563265451c03dab",
+    "command": "python3 cores/fes-pcp5/sim/bochs5.py --mode-controls --jobs 4",
+    "working_directory": "sources/misteross",
+    "verilator": "5.054",
+    "cpu": "Bochs Pentium level 5",
+    "programs": 249,
+    "status": "pass",
+    "coverage": [
+      "Captured original instruction bytes, registers, condition flags and addressed dword on the full-segment path",
+      "Signed register bit-index extremes at 16-bit and 32-bit operand widths, EA16/32, SIB, SS/DS/FS, address-size and operand-size prefixes",
+      "Illegal locked register form and held LOCK from RMW read to accepted store, with contending byte DMA",
+      "Segment and page limit faults, permission on split-page writes, fully flat bit string crossing FFFFFFFFh to zero, and nonzero-base protection ordering"
+    ]
+  }
+}

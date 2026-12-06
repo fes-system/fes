@@ -1,0 +1,118 @@
+package rooms
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/DeanoC/FogCast/hostclient"
+)
+
+type windowedFakeServices struct {
+	fakeServices
+	muWin      sync.Mutex
+	winQueries []GameWindowQuery
+}
+
+func (w *windowedFakeServices) QueryWindow(ctx context.Context, q GameWindowQuery) (GameWindowPage, error) {
+	w.muWin.Lock()
+	w.winQueries = append(w.winQueries, q)
+	w.muWin.Unlock()
+	return fallbackQueryWindow(ctx, &w.fakeServices, q, 2000)
+}
+
+func TestLibraryWindowFallbackAndDirectServices(t *testing.T) {
+	var games []hostclient.Game
+	for i := 0; i < 500; i++ {
+		letter := string(rune('A' + (i % 26)))
+		if i < 10 {
+			letter = "1"
+		}
+		title := fmt.Sprintf("%s Hero %03d", letter, i)
+		g := hostclient.Game{
+			ID:         fmt.Sprintf("md-%03d", i),
+			Title:      title,
+			System:     "megadrive",
+			State:      "available",
+			RootOnline: true,
+			Launchable: true,
+			Favorite:   i%10 == 0,
+			PlayCount:  int64((i % 5) / 4),
+		}
+		games = append(games, g)
+	}
+
+	script := `
+		local pages = {}
+		function load()
+			library.window({ platform = "megadrive", limit = 24, offset = 0 }, function(p, err)
+				assert(not err, err)
+				pages.all = p
+				library.window({ platform = "megadrive", limit = 12, letter = "M" }, function(m, err2)
+					assert(not err2, err2)
+					pages.letter_m = m
+					library.window({ platform = "megadrive", limit = 24, favorites_only = true }, function(fav, err3)
+						assert(not err3, err3)
+						pages.fav = fav
+						library.window({ platform = "megadrive", limit = 24, played_only = true }, function(pl, err4)
+							assert(not err4, err4)
+							pages.played = pl
+							store.set("done", {
+								all_len = #pages.all.games,
+								all_total = pages.all.total,
+								hash_off = pages.all.letter_offsets["#"],
+								m_off = pages.letter_m.offset,
+								m_first = pages.letter_m.games[1].title,
+								fav_total = pages.fav.total,
+								played_total = pages.played.total,
+							})
+						end)
+					end)
+				end)
+			end)
+		end
+		function draw() gfx.paint({{"c", "#000000"}}) end
+	`
+
+	for name, svc := range map[string]Services{
+		"fallback": &fakeServices{games: games},
+		"windowed": &windowedFakeServices{fakeServices: fakeServices{games: games}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pack := memPack(t, "test.library-window", script, nil)
+			r := newRoom(t, pack, Options{Services: svc, Width: 640, Height: 480})
+			if err := r.Load(); err != nil {
+				t.Fatal(err)
+			}
+			stepUntil(t, r, func(Frame) bool {
+				return r.store.values["done"] != nil
+			})
+			if r.Err() != nil {
+				t.Fatal(r.Err())
+			}
+			got, ok := r.store.values["done"].(map[string]any)
+			if !ok {
+				t.Fatalf("done = %T", r.store.values["done"])
+			}
+			if int(got["all_len"].(float64)) != 24 || int(got["all_total"].(float64)) != 500 {
+				t.Fatalf("all slice = %v", got)
+			}
+			if int(got["hash_off"].(float64)) != 0 {
+				t.Fatalf("# offset = %v", got["hash_off"])
+			}
+			if !strings.HasPrefix(got["m_first"].(string), "M") {
+				t.Fatalf("letter M first title = %v", got["m_first"])
+			}
+			if int(got["fav_total"].(float64)) != 50 {
+				t.Fatalf("favorites total = %v, want 50", got["fav_total"])
+			}
+			if int(got["played_total"].(float64)) != 100 {
+				t.Fatalf("played total = %v, want 100", got["played_total"])
+			}
+			r.Step(time.Now())
+		})
+	}
+}

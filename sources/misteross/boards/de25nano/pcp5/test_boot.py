@@ -1,0 +1,177 @@
+"""The executable fit and Verilator use the same board and CPU connections."""
+from fractions import Fraction
+from hashlib import sha256
+import importlib.util
+import json
+from pathlib import Path
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from boards.de25nano.pcp5 import clocks, fit_boot as boot, fit_shell as fit, lean
+
+
+class BootTests(unittest.TestCase):
+    def test_staged_display_reply_requires_derived_hardware_and_both_records(self):
+        source, derived = b"shared display crossing", b"private dual-clock RAM crossing"
+        name = "fes_display_cdc.v"
+        relative = "fes_mailbox/" + name
+        record = {"staged_source_sha256": {relative: fit.sha(derived)},
+                  "derivations": {name: {"upstream_sha256": fit.sha(source), "sha256": fit.sha(derived)}}}
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp)
+            hps = output / "combined/hps"
+            staged = hps / "project" / relative
+            staged.parent.mkdir(parents=True)
+            staged.write_bytes(derived)
+            documents = hps / "inputs.json", output / "snapshot.json"
+            for path in documents:
+                path.write_text(json.dumps({boot.pc.board.RECORD: record}))
+            boot.verify_staged_display_reply(output, name, source, derived)
+            staged.write_bytes(source)
+            with self.assertRaisesRegex(ValueError, "staged the wrong display reply"):
+                boot.verify_staged_display_reply(output, name, source, derived)
+            staged.write_bytes(derived)
+            for path in documents:
+                original = path.read_text()
+                path.write_text(original.replace(fit.sha(derived), fit.sha(source), 1))
+                with self.assertRaisesRegex(ValueError, "recorded the wrong display reply RTL in " + path.name):
+                    boot.verify_staged_display_reply(output, name, source, derived)
+                path.write_text(original)
+
+    def test_bringup_uses_the_reviewed_pll_and_real_time_at_rates(self):
+        pc = boot.pc
+        perf = pc.model_clock(boot.fit.MODEL)
+        with clocks.select(pc, 'bringup') as slow:
+            time_bases = pc.guest_rates(boot.fit.MODEL)
+            self.assertEqual(slow['hz'], 61437908)
+            self.assertEqual(fit.sha((boot.HERE / clocks.BRINGUP['pll_ip']).read_bytes()), clocks.BRINGUP['pll_ip_sha256'])
+            self.assertEqual(slow['pll_parameters']['gui_output_clock_frequency0'], '61.437908')
+            self.assertEqual(slow['pll_parameters']['gui_output_clock_frequency1'], perf['pll_parameters']['gui_output_clock_frequency1'])
+            self.assertEqual(slow['parent_sha256'], clocks.BRINGUP['parent_sha256'])
+            for name, rate in pc.sealer.GUEST_RATES.items():
+                ratio = Fraction(time_bases[name+'_N'], time_bases[name+'_D'])
+                self.assertEqual(ratio * slow['clock'], pc.VCO / pc.CLOCKS.AUDIO_C / 256 if name=='AUDIO' else rate)
+            self.assertEqual(time_bases['ATA_RESET_CLOCKS'], 615)
+        self.assertEqual(pc.model_clock(boot.fit.MODEL), perf)
+
+    def test_target100_uses_the_slowest_divider_above_100mhz_and_same_audio(self):
+        pc = boot.pc
+        dx = boot.fit.MODEL
+        normal_define = pc.MODELS[dx]
+        with clocks.select(pc, 'target100') as target:
+            self.assertEqual(pc.MODELS[dx], 'PCP5_HIGH_CLOCK')
+            self.assertEqual(target['clock'], pc.VCO / 31)
+            self.assertGreaterEqual(target['clock'], 100_000_000)
+            self.assertLess(pc.VCO / 32, 100_000_000)
+            self.assertEqual(target['hz'], 101075269)
+            self.assertEqual(target['pll_parameters']['gui_output_clock_frequency1'], '12.287582')
+            data = (boot.HERE / clocks.TARGET100['pll_ip']).read_bytes()
+            self.assertEqual(fit.sha(data), clocks.TARGET100['pll_ip_sha256'])
+            base = (boot.HERE / clocks.BRINGUP['pll_ip']).read_bytes()
+            self.assertEqual(data, base.replace(b'>61.437908<', b'>101.075269<'))
+            time_bases = pc.guest_rates(dx)
+            for name, rate in pc.sealer.GUEST_RATES.items():
+                ratio = Fraction(time_bases[name+'_N'], time_bases[name+'_D'])
+                self.assertEqual(ratio * target['clock'], pc.VCO / pc.CLOCKS.AUDIO_C / 256 if name=='AUDIO' else rate)
+        self.assertEqual(pc.MODELS[dx], normal_define)
+        self.assertEqual(clocks.DEFAULT_PROFILE, 'bringup')
+
+    def test_parent_review_accepts_the_interconnect_name_only(self):
+        def digest(data):
+            return sha256(data).hexdigest()
+
+        old = clocks.REFERENCE_WINDOW
+        new = b'peripheral_subsys_altera_mm_interconnect_1920_ab12cd3'
+        parent = b'  ' + old + b' mm_interconnect_4 (\n'
+        window = b'module ' + old + b' (input clk); endmodule\n'
+        names = SimpleNamespace(PARENT='parent.v', ORIGINAL_SHA256={'reset.v': digest(b'reset')})
+        with tempfile.TemporaryDirectory() as temp, \
+                patch.dict(clocks.BRINGUP, {'parent_sha256': digest(parent)}), \
+                patch.object(clocks, 'REFERENCE_WINDOW_SHA256', digest(window)):
+            project = Path(temp)
+            candidate_parent = parent.replace(old, new)
+            (project / names.PARENT).write_bytes(candidate_parent)
+            (project / 'reset.v').write_bytes(b'reset')
+            candidate_window = project / clocks.WINDOW_FOLDER / (new.decode() + '.v')
+            candidate_window.parent.mkdir(parents=True)
+            candidate_window.write_bytes(window.replace(old, new))
+            observed = clocks.review_generated_parent(project, names)
+            self.assertEqual(observed['parent_sha256'], digest(candidate_parent))
+            self.assertEqual(observed['window_module'], new.decode())
+            for path, error in ((project / names.PARENT, 'Qsys parent differs'),
+                                (candidate_window, 'Qsys window interconnect differs'),
+                                (project / 'reset.v', 'generated reset input differs')):
+                original = path.read_bytes()
+                path.write_bytes(original + b'changed')
+                with self.assertRaisesRegex(ValueError, error):
+                    clocks.review_generated_parent(project, names)
+                path.write_bytes(original)
+
+    def test_routed_machine_and_media_clocks_match_the_selected_profile(self):
+        report = ("; fes_machine_pll|machine_pll_outclk0 ; Generated ; 16.277 ; 61.44 MHz ;\n"
+                  "; fes_machine_pll|machine_pll_outclk1 ; Generated ; 81.382 ; 12.29 MHz ;\n"
+                  "; fes_video_inst|video_clock|iopll_0_outclk0 ; Generated ; 13.468 ; 74.25 MHz ;\n")
+        periods = fit.routed_clock_periods(report, 61437908)
+        self.assertEqual(len(periods), 3)
+        with self.assertRaisesRegex(ValueError, "unexpected period"):
+            fit.routed_clock_periods(report, 111904762)
+        with self.assertRaisesRegex(ValueError, "missing routed PLL"):
+            fit.routed_clock_periods(report.splitlines(keepends=True)[0], 61437908)
+        with self.assertRaisesRegex(ValueError, "unexpected period"):
+            fit.routed_clock_periods(report.replace("81.382", "80.000"), 61437908)
+        self.assertEqual(fit.routed_clock_periods(report.replace("16.277", "9.894"), 101075269)
+                         ["fes_machine_pll|machine_pll_outclk0"], 9.894)
+
+    def test_component_checkout_finds_all_synthesizable_cpu_sources(self):
+        selected = boot.cpu_files("HEAD")
+        rtl = fit.MODULE / "cores/fes-pcp5/rtl"
+        self.assertEqual(set(selected), {path.name for path in rtl.glob("*.sv")})
+        self.assertIn("pcp5_divide.sv", selected)
+        self.assertEqual(selected[:len(boot.AT_FILES)], boot.AT_FILES)
+
+    def test_sim_and_physical_motherboard_equivalence(self):
+        path = fit.MODULE / "cores/fes-pcp5/sim/at_system.py"
+        spec = importlib.util.spec_from_file_location("pcp5_fit_sim_comparison", path)
+        sim = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sim)
+        with tempfile.TemporaryDirectory() as temp:
+            directory = Path(temp)
+            sim_files = {path.name: path for path in sim.sources(directory / "simulation")}
+            self.assertLess(list(sim_files).index("pcp5_fp.sv"), list(sim_files).index("pcp5_exec.sv"))
+            pc = fit.pc
+            names = ("machine", "system", "at_core", "ata", "rtc", "presenter")
+            keys = [pc.DERIVE, pc.BOARD + "pc386/pc386_de25_ata_paged.sv",
+                    pc.MISTEROSS + "cores/fes-common/rtl/fes_computer_storage.v",
+                    *(pc.MISTEROSS + f"cores/fes-pc386/rtl/pc386_{name}.sv" for name in names)]
+            sources = {k: (fit.MODULE.parents[1] / k).read_bytes() for k in keys}
+            # Use the hardware producer's independent motherboard derivation.
+            # The P5 adapter replaces the DX-specific system, CPU and cache.
+            files, _, _ = pc.elaboration(sources, "486sx")
+            files[pc.DX_READ_CACHE] = b"unused"
+            self.assertNotIn("pc386_disk.sv", sim_files)
+            dma2 = "cores/fes-pc386/rtl/pc386_dma2_registers.sv"
+            self.assertIn(dma2, pc.sealer.MACHINE_SOURCES)
+            self.assertEqual(sim_files[Path(dma2).name], fit.MODULE / dma2)
+            cpu = {"pcp5_at_cpu.sv": sim_files["pcp5_at_cpu.sv"].read_bytes()}
+            digests = {}
+
+            def elaborate(_, files, model, old_declaration):
+                self.assertNotIn(fit.pc.DX_READ_CACHE, files)
+                self.assertNotIn(b"shell_stimulus", old_declaration)
+                self.assertIn(b"(* blackbox *) module pcp5_at_cpu #(", files["pcp5_at_cpu_decl.sv"])
+                for name, digest in digests.items():
+                    self.assertEqual(fit.sha(sim_files[name].read_bytes()), digest, name)
+                return b"  pcp5_at_cpu #()", {}
+
+            boot.boot_netlist(sources, files, fit.MODEL, b"module fes_i486dx_cpu #(parameter X=0)(input logic clk\n);\nendmodule\n",
+                              connect=sim.at_machine.connect, bus=sim.at_machine.CONNECTION.read_bytes(), core=cpu,
+                              lean_configure=lean.configure, elaborate=elaborate, derivations=digests)
+            self.assertEqual(set(digests), {"pc386_system.sv", "pc386_machine.sv", "pc386_rtc.sv",
+                                            "pc386_at_core.sv", "pc386_presenter.sv", "pc386_ata.sv",
+                                            "fes_computer_storage.v", "pc386_de25_ata_paged.sv"})
+
+
+if __name__ == "__main__":
+    unittest.main()

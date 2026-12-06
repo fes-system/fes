@@ -1,0 +1,50 @@
+{
+  "classification": "Exact-source focused P5 admission and LOOP simulation and SAT, not physical timing or hardware acceptance",
+  "x87_suppression_revision": "7f44178e73108b8973c15eddde0c27abe197096e",
+  "scalar_loop_revision": "3b70e582ccfc51d2f82fed8bea198e5f8e0af8b5",
+  "sat": [
+    "Supported x87 admission, qualified memory, retirement, and pop control",
+    "wide LOOP target limit for all 32-bit IPs, prefix counts, and relative bytes"
+  ],
+  "directed_suppression_tests": [
+    "unsupported m32 FISTP with PE unmasked does not request or retire",
+    "m64 FISTP stores and pops and raises the deferred PE at WAIT",
+    "FRNDINT signaling NaN regression remains"
+  ],
+  "quake_executable_sha256": "7cdb244122cc607cc6f162524bfcac60f6d11d8ca2ff07473d6cd962311161fb",
+  "quake_rows_exact_match_vs_late_admission_for_each_cut": [
+    "matched target100 replay paging=True scalar clocks=995 pairs=0",
+    "matched target100 replay paging=True paired clocks=951 pairs=47",
+    "matched target100 replay paging=False scalar clocks=931 pairs=0",
+    "matched target100 replay paging=False paired clocks=860 pairs=47",
+    "matched target100 no-wait paging=True scalar clocks=953 pairs=0",
+    "matched target100 no-wait paging=True paired clocks=885 pairs=47",
+    "matched target100 no-wait paging=False scalar clocks=881 pairs=0",
+    "matched target100 no-wait paging=False paired clocks=811 pairs=47",
+    "matched bringup replay paging=True scalar clocks=902 pairs=0",
+    "matched bringup replay paging=True paired clocks=866 pairs=47",
+    "matched bringup replay paging=False scalar clocks=817 pairs=0",
+    "matched bringup replay paging=False paired clocks=798 pairs=47",
+    "matched bringup no-wait paging=True scalar clocks=852 pairs=0",
+    "matched bringup no-wait paging=True paired clocks=820 pairs=47",
+    "matched bringup no-wait paging=False scalar clocks=770 pairs=0",
+    "matched bringup no-wait paging=False paired clocks=740 pairs=47"
+  ],
+  "full_boot": false,
+  "logs_sha256": {
+    "/data/projects/fes-pcp5-suppression-exact-KTLTgn/target100-exec.log": "295a97af450987c917de75baf93b2e19030ef3b05e9bac31eb6242cecad87b8e",
+    "/data/projects/fes-pcp5-suppression-exact-KTLTgn/bringup-exec.log": "bf4d0d6da5116cd8cbabc7740292c923587c1e858569a2d907cb3d2d06f4a3e9",
+    "/home/deano/fes/out/cache/pcp5-100/scalar-loop-limit.OvOC3i/target100.log": "bc59b3a1ed662d42f9785946f405be14c2d744a6ab50d7fa57765faac37b326b",
+    "/home/deano/fes/out/cache/pcp5-100/scalar-loop-limit.OvOC3i/bringup.log": "8677d6cf4f1980a52726d91c96b82006b01f38298e03e37bf7a1c77ac8011892",
+    "/data/projects/fes-pcp5-suppression-exact-KTLTgn/sat.log": "86b9f485396f424ef1774d012bc03140ee2f5be24b70f0b69f1acfa74bc69f5b",
+    "/home/deano/fes/out/cache/pcp5-100/scalar-loop-limit.OvOC3i/sat.log": "53218c43cb3915b7ee4d7b840c4050b30336e5bcd68129b0c84c722a11943118",
+    "/home/deano/fes/out/cache/pcp5-100/x87-suppression-exact.XIErpD/target100-replay.log": "23424fac99b1c95af35724862729e6714242c357c7303678b20177820ac5007d",
+    "/home/deano/fes/out/cache/pcp5-100/x87-suppression-exact.XIErpD/target100-no-wait.log": "a0b968609833235d804f88e1717d88b2eb5b105d0ecd9b92d62e7ae4632da0d2",
+    "/home/deano/fes/out/cache/pcp5-100/x87-suppression-exact.XIErpD/bringup-replay.log": "af276f64b11fead307ec262b75cda141f4db3badc14d3cd48143c9d6660a4cc4",
+    "/home/deano/fes/out/cache/pcp5-100/x87-suppression-exact.XIErpD/bringup-no-wait.log": "64db2c9564ca0afb6a05922dec9f7f4f677051d235b6b041641f5c821ffe23ca",
+    "/home/deano/fes/out/cache/pcp5-100/scalar-loop-exact.Oywluq/target100-replay.log": "1636cf4ee7770de21dce167db15f7bdbedad6db046c7f7cc085fb5c690cbf3bd",
+    "/home/deano/fes/out/cache/pcp5-100/scalar-loop-exact.Oywluq/target100-no-wait.log": "632c6a74d655971a0756b64182438cc31e1c22f96814808238e5cbe288a27897",
+    "/home/deano/fes/out/cache/pcp5-100/scalar-loop-exact.Oywluq/bringup-replay.log": "3138f596abfbd3634ea5c3728b28401a456b94f7737237c022821dd926ed3a9b",
+    "/home/deano/fes/out/cache/pcp5-100/scalar-loop-exact.Oywluq/bringup-no-wait.log": "d32a22635f738d3cc7e55ae99d9803fbc17261bd563b0cda099ce7aceabfea81"
+  }
+}

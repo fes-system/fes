@@ -1,0 +1,10 @@
+mister-packages fdc4ece2e1fa87035ddca8cd147c621e7edcce3b
+merged_from_PR https://github.com/DeanoC/mister-packages/pull/9
+prior_published_identical c8c8dfd1fcb0503ac92baf6b365d93e8d26a0854
+SHARED — dated publication pin retained for the unchanged media-stream contract and exchanges
+media-stream.md sha256 aed93f66983d6edf09d4f1ea926027ebc700e95af266ae3872a2840aec9a79cb
+exchanges.json sha256 3b186ea15c6cbed8c682f09c7a17824a03afaefae12d264ae17282461d8e854f
+fes_simple_computer_schema sources/mister-packages/packages/abi/fes_simple_computer.yaml
+fes_simple_computer_regeneration FES 75d734f40c5ed7068ba9685c9d93b8a41564abe8
+SHARED — header includes MediaEjectIndex, audio capability bit 4, HPS DDR and session-display definitions
+fes_simple_computer.vh sha256 e6828a75c8edcfa947ee55e33e0223a629b0ad9b0463b2f584f20d8224c77ab2

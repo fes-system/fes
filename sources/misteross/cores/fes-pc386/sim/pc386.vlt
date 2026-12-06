@@ -1,0 +1,24 @@
+`verilator_config
+// Vendor-scoped waivers only; the pc386 RTL stays under fatal lint.
+lint_off -rule WIDTH -file "*/vendor/kf825*/*.sv"
+lint_off -rule UNUSEDSIGNAL -file "*/vendor/kf825*/*.sv"
+lint_off -rule COMBDLY -file "*/vendor/kf825*/*.sv"
+lint_off -rule VARHIDDEN -file "*/vendor/kf8253/*.sv"
+// The imported chips assert reset asynchronously; the AT core drives the
+// machine reset synchronously and holds it for several clocks.
+lint_off -rule SYNCASYNCNET -file "*/rtl/pc386_at_core.sv" -match "*reset*"
+// opl2_fpga is lint-clean only under Vivado's defaults.
+lint_off -rule WIDTH -file "*/vendor/opl2_fpga/*.sv"
+lint_off -rule UNUSEDPARAM -file "*/vendor/opl2_fpga/*.sv"
+lint_off -rule UNUSEDSIGNAL -file "*/vendor/opl2_fpga/*.sv"
+lint_off -rule GENUNNAMED -file "*/vendor/opl2_fpga/*.sv"
+lint_off -rule EOFNEWLINE -file "*/vendor/opl2_fpga/*.sv"
+lint_off -rule ASCRANGE -file "*/vendor/opl2_fpga/control_operators.sv"
+lint_off -rule PINCONNECTEMPTY -file "*/vendor/opl2_fpga/control_operators.sv"
+lint_off -rule LATCH -file "*/vendor/opl2_fpga/envelope_generator.sv"
+lint_off -rule UNOPTFLAT -file "*/vendor/opl2_fpga/channels.sv"
+lint_off -rule SYNCASYNCNET -file "*/rtl/pc386_machine.sv" -match "*reset*"
+lint_off -rule SYNCASYNCNET -file "*/rtl/pc386_system.sv" -match "*reset*"
+// The shared display plane leaves its scanout's own raster outputs open.
+lint_off -rule PINCONNECTEMPTY -file "*/fes-common/rtl/fes_display_plane.v"
+lint_off -rule PINCONNECTEMPTY -file "*/fes-menu/rtl/fes_menu_video.v"

@@ -1,0 +1,10 @@
+{
+  "after_boot_id": "398fee8c-270d-42dc-b797-8e0b2cf5f6f9",
+  "before_boot_id": "64beb4d6-e391-4580-85aa-557d4128eac1",
+  "command": "de25-image-gate",
+  "final_image_sha256": "cacaa8daef0e15e39f4d59e7d4e8a3903b0e7db6cc960a4c64df063b602e6f20",
+  "gate_receipt": "/data/claude-b1-gate-ecd1d566/rerun-20261203T145644/out/gate-receipt.json",
+  "schema": 1,
+  "serial": "TRWU8J8G",
+  "target_id": "e2a51a4f-bae2-4041-a4e4-51f6774d4e45"
+}

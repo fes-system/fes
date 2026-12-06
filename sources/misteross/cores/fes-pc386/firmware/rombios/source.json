@@ -1,0 +1,54 @@
+{
+  "repository": "https://github.com/bochs-emu/Bochs",
+  "commit": "30cfd566ecc8deb33e56e801e32b444a7041b6d2",
+  "tag": "REL_3_1_FINAL",
+  "license": "LGPL-2.1-or-later",
+  "local_changes": [
+    "2026-10-26 rombios.h: BX_PCIBIOS, BX_APM and BX_PNPBIOS set to 0; pc386 has no PCI bus, APM or PnP. rombios.c: the POST call to pci_set_pam_regs_ro is built only with BX_PCIBIOS, as it does not assemble without it.",
+    "2026-10-26 rombios.c: INT 16h AH=03h AL=00h/05h sets the typematic rate and delay through keyboard command F3h; INT 16h AH=09h reports AX=0300h and 0305h as supported.",
+    "2026-11-01 rombios.c: POST gates A20 off for the OS through both pc386 controls, the 8042 output port (D0h, then D1h with bit 1 clear and bit 0 set) and port 92h bit 1; set_enable_a20 drives both and INT 15h AX=2402h reports the state memory sees (get_enable_a20, a wrap test at 500h).",
+    "2026-11-03 rombios.c: INT 15h C2xx runs with the keyboard interface disabled (ADh) and enables it again (AEh) on every exit. A byte already in the 8042's output buffer first goes to INT 09h or INT 74h with interrupts on, and is discarded if no handler takes it; the command byte read (20h) skips aux bytes. A key byte mid-exchange no longer hangs the mouse services.",
+    "2026-11-03 rombios.c, rombios.h: POST programs PIT counter 1, the refresh timer, as an AT BIOS does (binary, LSB only, mode 2, count 18 = 15.09 us), so port 61h bit 4 toggles and INT 15h AH=86h returns; rombios.h names port 41h PORT_PIT_COUNTER1.",
+    "2026-11-03 rombios.c, rombios.h: POST programs PIT counter 2, the speaker timer, in the mode an AT BIOS's POST beep leaves it (binary, LSB then MSB, mode 3) with the IBM BIOS BEEP routine's count 0533h with port 61h's gate and speaker bits off, so games that write only a count to port 42h get mode 3; rombios.h names port 42h PORT_PIT_COUNTER2.",
+    "2026-11-08 rombios.c: the ROM carries a BIOS identification line after the copyright, 'Compatible: IBM PC/AT 1984, FES pc386 BIOS.', in the shape of a period AT BIOS's copyright line (a 198x year, a separator, a capitalised name ending in a full stop). SpeedSys 4.78 finds the BIOS vendor by such a year; with none it leaves DS at F000h and its speed test sorts the VGA ROM for ever (#1557).",
+    "2026-11-12 rombios.c: INT 13h AH=08h reports the highest cylinder below the AT's diagnostic cylinder, the parameter table's count less two, as the IBM PC/AT BIOS does; AH=15h already left that cylinder out of the size. Windows' WDCTRL compares the two and failed at phase 3 (#1719). A one-cylinder disk reserves no cylinder in either, where AH=08h would have underflowed and AH=15h reported no sectors.",
+    "2026-11-13 rombios.c: the INT 75h handler (IRQ 13, the coprocessor error) keeps AX and writes 00h to port F0h, as the IBM PC/AT BIOS's INT_287 does; it clobbered AX with the EOI value, and FreeDOS's interrupt-stack switcher, which keeps its stack size in AX across the handler, then moved its stack pool onto the MCB chain (#1768).",
+    "2026-11-13 rombios.c, rombios.h: INT 13h AH=15h reports a change line (AH=02h) for a drive whose CMOS 10h type is 2-5, as the IBM PC/AT BIOS's DISK_TYPE returns CHGLN for an 80-track drive and NOCHGLN for a 40-track one, and AH=16h answers from the controller's DIR: it selects the drive and its motor as floppy_prepare_controller does, reads 3F7h bit 7, and on a change clears the drive's recalibration bit in 40:3E and the \"media type established\" bit of its media state at 40:90, then returns AH=06h with CF. Types 0 and 1 keep the old answers. Upstream always reported no change line, so DOS treated the drives as XT-style and assumed a change after two idle seconds. rombios.h names port 3F7h PORT_FD_DIR. floppy_drive_recal steps the head in one cylinder before the Recalibrate when the change line is active, because a drive clears that line only on a step pulse with a disk in it and RECALIBRATE issues step pulses only while TRK0 is low (82077SL datasheet 290410-001, RECALIBRATE; the 82077AA's superset), so a head already at cylinder 0 would leave the line set for ever. (fes#1694, removable media F2) The IBM PC/AT BIOS's own diskette listing (5170 BIOS source, DSKETTE.ASM) settles these: DISK_CHANGE reads 3F7h through READ_DSKCHNG, which turns the motor on, and answers 06h, 00h or a timeout for an absent drive, while MED_CHANGE resets the change signal with a seek to cylinder 1 and back to 0.",
+    "2026-11-27 rombios.c: POST takes a reset with the 8042's system flag (status bit 2) clear as a power-on and ignores the CMOS 0Fh shutdown status, still clearing it, as the IBM PC/AT BIOS's POST does (TEST1.ASM, CHECK FOR PROCESSOR SHUTDOWN: IN AL,STATUS_PORT / TEST AL,SYS_FLAG / JMP SHUT0). keyboard_init writes command byte 65h, not 61h, so the flag stays set after POST, as the IBM BIOS's 45h and 4Dh keep it, and a CPU reset after POST still resumes through its shutdown status. A pc386 record keeps CMOS across launches, so a status a DOS extender left in 0Fh before a Stop (09h under DOS/4GW) made the next launch's POST panic or resume into cleared memory, with a black screen (fes#2353).",
+    "2026-12-04 rombios.c: ata_cmd_data_io calls await_ide(NOT_BSY, iobase1, IDE_TIMEOUT) unconditionally before reading status after each sector transfer, instead of only on reads (ioflag == 0). Upstream skipped the wait on writes, assuming a host write buffer cleared BSY before the status read; DE25 demand-paged ATA holds BSY after the last sector word until the sector write RPC completes so RPC errors propagate to ATA ERR, so skipping !BSY made writes see BSY=1 and fail with error 6/7 (INT 13h AH=0Ch, FreeDOS 'sector not found', fes#2635)."
+  ],
+  "files": [
+    {
+      "path": "rombios.c",
+      "upstream_path": "bochs/bios/rombios.c",
+      "sha256": "5fcd66945262ee32c2a9d844128e6c970a32d898b0ab4643e41b90e1e6fa684a",
+      "upstream_sha256": "1684aa54044872c8faf59dae2d6a465cb5fe1274f3c8ff0112f27e7eaea21703"
+    },
+    {
+      "path": "rombios.h",
+      "upstream_path": "bochs/bios/rombios.h",
+      "sha256": "e8372692b736210b7a7286b6c5290ac486db6908cd54d3f7e01b1195afa3828c",
+      "upstream_sha256": "ef0eec27bfac0c88540182728220ca0df837ce9fb45a7291ca7791ef0bd17f5a"
+    },
+    {
+      "path": "apmbios.S",
+      "upstream_path": "bochs/bios/apmbios.S",
+      "sha256": "af9f36c078f2709db7f65385f4eefddfae0f3c5558aff6eb8a4ffa265222d137"
+    },
+    {
+      "path": "biossums.c",
+      "upstream_path": "bochs/bios/biossums.c",
+      "sha256": "751f5d72f7c3299f6c3e3fe7f3dc4734a935fa4248d67c0f7d40f311df40182d"
+    },
+    {
+      "path": "bxversion.h.in",
+      "upstream_path": "bochs/bxversion.h.in",
+      "sha256": "6ea58f1a4a14f3475a0060e6f393c8a574fde873deb9155c0e2d68c8f3784abb"
+    },
+    {
+      "path": "COPYING",
+      "upstream_path": "bochs/COPYING",
+      "sha256": "1e71c5e18d5a0e3723bf07314404f07b27c38fcdeae2a4b1f3088477baf61efa"
+    }
+  ]
+}

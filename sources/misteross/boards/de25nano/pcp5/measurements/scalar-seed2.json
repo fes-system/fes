@@ -1,0 +1,65 @@
+{
+  "classification": "de25-at-shell-live-cpu-boundary-area-diagnostic",
+  "motherboard_revision": "dcb81c53e19700b66bd7412c95a8964e30408ca7",
+  "seed": 2,
+  "arm": "scalar",
+  "engine_sources_sha256": {
+    "fes_x87_pkg.sv": "86334f83339b10b47598044b74b510bac5829d52f7cbd4eb379570d2f90dd64d",
+    "fes_x87_fast.sv": "48f5155ef4ce38f255928503d63b65d57d0625c69907df87bf34e1965625a230",
+    "fes_x87_slow.sv": "45f43d52b5a92c24e99c47a613b1a8c588bd449391d2df9461441aa02ea4e369",
+    "fes_x87_core.sv": "08d51ddbfc2ac9457e84f374cedf695b1b5eb4d027b20870c23193839aff3405",
+    "fes_x87_round.sv": "e642ba79dde9d898ad20259ae6ec5961ed2bfc4001f32ad2c3d3df2a84d70b01",
+    "pcp5_uv.sv": "1188c0ab21e293c5f4804b928a2b51ef9bdba61ebd485280ff87beb5d1a6afff",
+    "pcp5_fp.sv": "fe055daf554709263974436e9301b9f935c1089e2c8dc70cc96ccf753498017b",
+    "pcp5_exec.sv": "c0ff1366ff159488879bf4f0ce467fbefe76e6cc111ba5034ac6ef6c70fb468c",
+    "pcp5_ram.sv": "88737c89f140a6e88f289b946a53b745172d7fe0f1991892ccb86ce2217bde5d",
+    "pcp5_cached_exec.sv": "18b286a09d05d856a8efe59adcc4718ee0f666dc7ff8dd7f175aa24330f0958c"
+  },
+  "fixture_sha256": "4949736ae2df6575905670996bf475b86407b7b6169734fe029feccc8144e37a",
+  "driver_sha256": "51c964494497f32d689e954f4f9893e0218f611535208da5485634a7dd4edf5f",
+  "machine_clock_hz": 111904762,
+  "hardware_acceptance": false,
+  "build_id": "b3604aaafd6ddfeac3be27024cc257b9",
+  "machine_netlist_sha256": "312b68ef515073c8e835ecb4bd8ebd4974bbc3c824e0b5c58fc459db589f72a5",
+  "quartus": "Version 26.3.0 Build 114 10/14/2026 SC Pro Edition",
+  "resources": {
+    "alms": {
+      "used": 26636.3,
+      "available": 46800
+    },
+    "m20ks": {
+      "used": 123,
+      "available": 358
+    },
+    "dsps": {
+      "used": 30,
+      "available": 188
+    },
+    "memory_bits": {
+      "used": 1568634,
+      "available": 7331840
+    }
+  },
+  "timing": {
+    "machine_slack_ns": {
+      "setup": -7.907,
+      "hold": 0.001
+    },
+    "restricted_fmax_reported_mhz": 59.37,
+    "all_summary_rows_nonnegative": false,
+    "sta_summary_sha256": "c7e1197035690e21eec9a8fb10590d4dd2ea5970c92cd331ee4851b66d58a8d4"
+  },
+  "fit_summary_sha256": "68bdf91f2826f855d77e32f4bfb6fc4e332b73334e70520513cd8bd61695dd85",
+  "route_evidence": {
+    "raw_receipt_sha256": "5eff0be4ccd324761bc8aa650e35339a200788b51f2c1ccacc0cef5763810d98",
+    "fitted_qsf_sha256": "162db83cc7baab1fbb9465da7adc60eaf8e647bf0982c7727ac53c59c1a2f993",
+    "fitter_detail_sha256": "42e637b7de08d275b8983c1c36d00a37ea84455c089e955da62f11c5b8058581",
+    "timequest_detail_sha256": "2801355756b55d435ceb7594c464aa0dfe46bd16411365d3780a7019a3b782f2",
+    "worst_machine_setup_path": {
+      "from": "soc_inst|subsys_periph|fes_scanout|fes_scanout|system|cpu_fit_engine|line_buf_rtl_0|auto_generated|altera_syncram_impl1|ram_block2a0~ram2mlab_port_b_address_0",
+      "to": "soc_inst|subsys_periph|fes_scanout|fes_scanout|system|cpu_fit_engine|exec|floats|arithmetic|dispatch.b[49]",
+      "data_delay_ns": 17.113,
+      "corner": "Slow fix4a 0C Model"
+    }
+  }
+}

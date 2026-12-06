@@ -1,0 +1,41 @@
+{
+  "dev86": {
+    "repository": "https://codeberg.org/jbruchon/dev86",
+    "revision": "0b72e907f7a282aaa777a768b8b688e41c77fc93",
+    "tag": "v1.0.1",
+    "mirror": {
+      "url": "https://github.com/DeanoC/dev86/releases/download/v1.0.1/dev86-0b72e907f7a282aaa777a768b8b688e41c77fc93.git.tar.gz",
+      "sha256": "f96e95431f47f14b3086f8e3e7fe3e844c8c130e45ab800bbc88a0a013a1f4c2"
+    },
+    "license": "GPL-2.0"
+  },
+  "rombios": {
+    "build_date": "11/03/26",
+    "bxversion": {
+      "VERSION": "3.1",
+      "VER_DEV": "0",
+      "REL_STRING": "FES pc386 build of REL_3_1_FINAL",
+      "REL_TIMESTAMP": "2026-11-03"
+    }
+  },
+  "vgabios": {
+    "version": "0.9d",
+    "date": "26 Oct 2026"
+  },
+  "images": {
+    "bios": {
+      "file": "pc386-bios.bin",
+      "bytes": 65536,
+      "sha256": "2d59449be70b0e76248625e35cbebbfb883d5d19f39370751704dd606c4c5ca1"
+    },
+    "vgabios": {
+      "file": "pc386-vgabios.bin",
+      "bytes": 32768,
+      "sha256": "387b64350e011b794ee868edb8813383fbd7875ea4607b5b5d3f804d690be242"
+    }
+  },
+  "rom_hex": {
+    "file": "pc386-rom.hex",
+    "sha256": "02dc00d4c9f8421e5844e89897ce4ff06b5295de350ab1825ffe583216914825"
+  }
+}

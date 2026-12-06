@@ -1,0 +1,88 @@
+{
+  "core_id": "mister.megadrive",
+  "package_id": "df7ad4eb534510c16095ec9c67f2e4869a361d60cb23a21e3fe5823ff6ad67d4",
+  "host_binary_sha256": "bf2bffff5122b3d0847611e1dc321e53edabcf2dcd4ab30a502b5fec95c7f4c6",
+  "library_media": {
+    "media_id": "5bf6f73fe1d7af1d79d995936adbcb11b2cdfb4d664e77616a3c37a010c12c14",
+    "role": "blob",
+    "sha256": "5bf6f73fe1d7af1d79d995936adbcb11b2cdfb4d664e77616a3c37a010c12c14",
+    "size": 4194304
+  },
+  "provenance": {
+    "active_bundle": {
+      "fogcast": "74bc2342a8af7be4f04fc40afdeb279cdad627d1",
+      "runtime": "74bc2342a8af7be4f04fc40afdeb279cdad627d1"
+    },
+    "base_artifacts": {
+      "agent_revision": "74bc2342a8af7be4f04fc40afdeb279cdad627d1",
+      "agent_sha256": "9d45a221428c1099a7edcaf65c33cf8df9992e909e207ab94e301cba3295c039",
+      "idle_sha256": "64f1f16daedba4ed19179bd5d7c6f3eb3058a688d15441c8c8d89e113060f182",
+      "image_sha256": "179affbbd949d38652742a35735acf5cc9754043ab70157aa51b6cc6a1eed018",
+      "kit_sha256": "7ccb59e718a8583d8300c4307a4107dd00e4d2d52988e39c745eb45f516a782d",
+      "record_sha256": "613b596e26fee19d3673ea533cbc08c3ca5283854036e7f6f7acb0181cc823c3",
+      "runtime_commit": "f4fff82d9b84c6586b10e26f054a847fcedec22a"
+    },
+    "host_revision": "74bc2342a8af7be4f04fc40afdeb279cdad627d1"
+  },
+  "software_identity": {
+    "active_bundle": "f359d737c574469f145ff31a3edfc597cc2045458dd71eeca25c878099f5a1fe",
+    "base_identity": "179affbbd949d38652742a35735acf5cc9754043ab70157aa51b6cc6a1eed018",
+    "host_api": "v1",
+    "target_api": "v1"
+  },
+  "cycles": [
+    {
+      "name": "initial",
+      "game_id": "fpga-duke-nukem-3d-7fed713f8b3f",
+      "diagnostics": [
+        {
+          "events_acknowledged": 2,
+          "events_requested": 2,
+          "frame_delta": 7,
+          "frames_after": 1217,
+          "frames_before": 1210,
+          "input_session_id": "425b36dbafe19776",
+          "interface": {
+            "id": "fes.gamepad",
+            "major": 1,
+            "minor": 0
+          },
+          "sha256": "59cc7d28d68e4241459f3340022b8fa1f63ba0b14d9d2d7b69030a9a3b41f8ae"
+        }
+      ]
+    },
+    {
+      "name": "restart",
+      "game_id": "fpga-duke-nukem-3d-7fed713f8b3f",
+      "diagnostics": [
+        {
+          "events_acknowledged": 2,
+          "events_requested": 2,
+          "frame_delta": 7,
+          "frames_after": 364,
+          "frames_before": 357,
+          "input_session_id": "3e736cb08a4ee255",
+          "interface": {
+            "id": "fes.gamepad",
+            "major": 1,
+            "minor": 0
+          },
+          "sha256": "59cc7d28d68e4241459f3340022b8fa1f63ba0b14d9d2d7b69030a9a3b41f8ae"
+        }
+      ]
+    }
+  ],
+  "sram": {
+    "size": 65536,
+    "sha256": "e0e4578b9552bd58b6b3126b66de53e6ca8af1902e2feb47c7d7a312f9f478d2"
+  },
+  "stop": {
+    "state": "idle",
+    "core": null,
+    "menu_display": {
+      "available": true,
+      "package_id": "789eadbe0f226bcd3301a68932f1385278f0fd8977879873efa056b92fcf32f8"
+    },
+    "active_package": null
+  }
+}

@@ -1,0 +1,817 @@
+#!/usr/bin/env python3
+"""Prepare the DE25 Dreamcast LPDDR4 board diagnostic and its AXI simulation."""
+from argparse import ArgumentParser
+from hashlib import sha256
+from importlib.util import module_from_spec, spec_from_file_location
+import json
+from pathlib import Path
+import re
+import shutil
+import sys
+from zipfile import ZipFile
+
+HERE = Path(__file__).resolve().parent
+MISTEROSS = HERE.parents[2]
+if str(MISTEROSS) not in sys.path:
+    sys.path.insert(0, str(MISTEROSS))
+
+from scripts.quartus_tools import quartus_lease  # noqa: E402
+
+RTL = MISTEROSS / "cores/fes-common/rtl"
+PROJECT = "de25nano_dreamcast"
+SYSTEM = "fes_de25_dreamcast_system"
+AXI = "fes_dreamcast_vram_axi"
+LOADER = "fes_dreamcast_loader"
+HPS_BOOT = "fes_dreamcast_hps_boot"
+PVR_TABLES = "fes_dreamcast_pvr_tables"
+GDROM = "fes_dreamcast_gdrom"
+AICA_TRACE = "fes_dreamcast_aica_trace"
+AICA_RTL = ("fes_aica_boot", "fes_aica_boot_io", "fes_aica_arm_boot")
+WAVE = "fes_dreamcast_wave_sdram"
+SDRAM_RTL = ("fes_sdram.v", "fes_sdram_de25.v")
+SDRAM_PHY = {
+    "phy_initialized": ("input", ""), "req_valid": ("output", ""), "req_write": ("output", ""),
+    "req_addr": ("output", "[22:0]"), "req_wdata": ("output", "[127:0]"), "req_be": ("output", "[15:0]"),
+    "req_ready": ("input", ""), "rd_valid": ("input", ""), "wr_ack": ("input", ""),
+    "phy_busy": ("input", ""), "rd_data": ("input", "[127:0]"),
+}
+SDRAM_PINS = {
+    "DRAM_CLK": ("output", ""), "DRAM_CKE": ("output", ""), "DRAM_ADDR": ("output", "[12:0]"),
+    "DRAM_BA": ("output", "[1:0]"), "DRAM_CS_n": ("output", "[1:0]"), "DRAM_RAS_n": ("output", ""),
+    "DRAM_CAS_n": ("output", ""), "DRAM_WE_n": ("output", ""), "DRAM_DQ": ("inout", "[15:0]"),
+    "DRAM_UDQM": ("output", ""), "DRAM_LDQM": ("output", ""),
+}
+MENU_CONTROLLER = "fes_dreamcast_menu_controller"
+SCANOUT = "fes_dreamcast_scanout"
+VIDEO_READ = "fes_dreamcast_video_read"
+LIVE_VIDEO = {
+    "video_pixel_clk": ("input", ""), "video_vs": ("input", ""),
+    "video_stream_ready": ("input", ""),
+    "guest_video_select": ("output", ""), "guest_video_de": ("output", ""),
+    "guest_video_rgb": ("output", "[23:0]"),
+}
+GDROM_RTC = 2427285600
+CORE = "fes_sh4_bram_system"
+PREFIX = "emif_lpddr4b_"
+OVERRIDE = {"ext_mem_valid", "ext_mem_ready", "ext_mem_rvalid", "ext_mem_rdata",
+            "pvr_mem_ready", "pvr_mem_rdata", "pvr_mem_valid", "pvr_mem_write",
+            "pvr_mem_address", "pvr_mem_mask", "pvr_mem_wdata", "pvr_mem_pio", "pvr_mem_last"}
+
+
+def load(path, name):
+    spec = spec_from_file_location(name, path)
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def ports(path, end=");"):
+    text = path.read_text() if isinstance(path, Path) else path
+    header = text.split(end, 1)[0]
+    declarations = {}
+    for match in re.finditer(r"^\s*(input|output|inout)\s+(?:logic|wire)?\s*(\[[^\]]+\])?\s*([^;/\n]+)", header, re.M):
+        direction, width, names = match.groups()
+        for name in names.strip().rstrip(",").split(","):
+            name = name.strip()
+            if not re.fullmatch(r"\w+", name) or name in declarations:
+                raise ValueError(f"Unexpected port declaration {name!r}")
+            declarations[name] = direction, width or ""
+    if not declarations:
+        raise ValueError("Missing module ports")
+    return declarations
+
+
+def declare(name, direction, width):
+    return " ".join(part for part in (direction, "wire", width, name) if part)
+
+
+def header(name, signals):
+    return f"module {name}(\n" + ",\n".join(
+        f"    {declare(port, *spec)}" for port, spec in signals.items()) + "\n);\n"
+
+
+def wire(name, spec):
+    return "    wire " + (spec[1] + " " if spec[1] else "") + name + ";\n"
+
+
+def instance(module, name, connections, parameters=""):
+    return f"    {module}{parameters} {name} (\n" + ",\n".join(
+        f"        .{port}({signal})" for port, signal in connections.items()) + "\n    );\n"
+
+
+def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, board_gdrom=False,
+                   menu_controller=False, hps_boot=False, native_aica=False, aica_sdram=False):
+    if hps_boot and not (board_loader and board_gdrom):
+        raise ValueError("The HPS boot aperture needs the board loader and GD-ROM window")
+    if native_aica and not board_gdrom:
+        raise ValueError("The fabric AICA diagnostic needs the board GD-ROM endpoint")
+    if aica_sdram and not native_aica:
+        raise ValueError("The board SDRAM route needs fabric AICA")
+    core = ports(RTL / "sh4" / (CORE + ".sv"))
+    adapter = ports(HERE / (AXI + ".sv"))
+    exposed_axi = {name: spec for name, spec in adapter.items() if name.startswith("axi_")}
+    loader = ports(HERE / (LOADER + ".sv")) if board_loader else {}
+    host = {name: spec for name, spec in loader.items() if name.startswith("host_")}
+    extras = {"memory_ready": ("input", ""), "vram_fault": ("output", ""), **exposed_axi}
+    if board_loader:
+        extras["memory_reset"] = ("input", "")
+    if aica_sdram:
+        extras.update(sdram_clk=("input", ""), sdram_reset=("input", ""))
+        extras.update({"sdram_" + name: spec for name, spec in SDRAM_PHY.items()})
+    gdrom = ports(HERE / (GDROM + ".sv")) if board_gdrom else {}
+    media = {"gdrom_" + name.removeprefix("host_"): spec
+             for name, spec in gdrom.items() if name.startswith("host_")}
+    exposed_core = {name: spec for name, spec in core.items() if name not in (
+        "trace_c2dma", "trace_render", "trace_video_events", "framebuffer_write", "framebuffer_pixels",
+        "framebuffer_last_lane", "texture_line")}
+    if board_gdrom:
+        extras["scanout_latch"] = ("input", "")
+        extras["scanout_239_enable"] = ("output", "")
+    text = header(SYSTEM, {**exposed_core, **extras, **host, **media})
+    text += wire("trace_c2dma" if board_gdrom else "unused_trace_c2dma", core["trace_c2dma"])
+    text += wire("trace_render" if board_gdrom else "unused_trace_render", core["trace_render"])
+    text += wire("trace_video_events" if board_gdrom else "unused_trace_video_events", core["trace_video_events"])
+    for name in ("framebuffer_write", "framebuffer_pixels", "framebuffer_last_lane", "texture_line"):
+        text += wire(name, core[name])
+    for name in sorted(OVERRIDE):
+        text += wire("core_" + name, core[name])
+    text += """
+    wire select_vram = core_pvr_mem_address[28:24] == 5'h04 ||
+                       core_pvr_mem_address[28:24] == 5'h05;
+    // Other external addresses (including the GD drive) retain their device bus.
+    wire select_ram = ext_mem_addr[28:26] == 3'b011;
+    wire select_rom = ext_mem_addr[28:21] == 0;
+    wire select_flash = ext_mem_addr[28:17] == 12'h010;
+    wire select_system = select_ram || select_rom || select_flash;
+    // The SH-4 handles operand RAM internally while it is enabled. Requests
+    // in its window that reach this bus complete with zero or discard writes.
+    wire select_disabled_ocr = ext_mem_addr[31:26] == 6'b011111;
+    reg disabled_ocr_rvalid;
+    always @(posedge clk)
+        disabled_ocr_rvalid <= !reset && core_ext_mem_valid &&
+                               select_disabled_ocr && !(|ext_mem_wstrb);
+    wire external_ready = select_disabled_ocr || ext_mem_ready;
+    wire external_rvalid = disabled_ocr_rvalid || ext_mem_rvalid;
+    wire [31:0] external_rdata = disabled_ocr_rvalid ? 32'b0 : ext_mem_rdata;
+    wire system_ready, system_rvalid;
+    wire [31:0] system_rdata;
+    assign ext_mem_valid = core_ext_mem_valid && !select_system && !select_disabled_ocr;
+    assign core_ext_mem_ready = select_system ? system_ready : external_ready;
+    assign core_ext_mem_rvalid = system_rvalid || external_rvalid;
+    assign core_ext_mem_rdata = system_rvalid ? system_rdata : external_rdata;
+    wire vram_ready;
+    wire [31:0] vram_rdata;
+"""
+    if board_loader:
+        text += """
+    wire select_pvr_table, pvr_table_ready;
+    wire [31:0] pvr_table_rdata;
+    assign pvr_mem_valid = core_pvr_mem_valid && !select_vram && !select_pvr_table;
+    assign core_pvr_mem_ready = select_vram ? vram_ready : select_pvr_table ? pvr_table_ready : pvr_mem_ready;
+    assign core_pvr_mem_rdata = select_vram ? vram_rdata : select_pvr_table ? pvr_table_rdata : pvr_mem_rdata;
+"""
+        text += instance(PVR_TABLES, "pvr_tables", {
+            "clk": "clk", "reset": "reset || memory_reset",
+            "valid": "core_pvr_mem_valid", "write": "core_pvr_mem_write",
+            "address": "core_pvr_mem_address[28:2]", "mask": "core_pvr_mem_mask", "wdata": "core_pvr_mem_wdata",
+            "selected": "select_pvr_table", "ready": "pvr_table_ready", "rdata": "pvr_table_rdata",
+        })
+    else:
+        text += """
+    assign pvr_mem_valid = core_pvr_mem_valid && !select_vram;
+    assign core_pvr_mem_ready = select_vram ? vram_ready : pvr_mem_ready;
+    assign core_pvr_mem_rdata = select_vram ? vram_rdata : pvr_mem_rdata;
+"""
+    wave_ports = {name: "'0" for name in adapter if name.startswith("wave_") and adapter[name][0] == "input"}
+    for name in ("wave_ready", "wave_rdata"):
+        wave_ports[name] = name if native_aica and not aica_sdram else "unused_" + name
+        text += wire(wave_ports[name], adapter[name])
+    if native_aica and not aica_sdram:
+        for name, spec in adapter.items():
+            if name in wave_ports and spec[0] == "input":
+                text += wire(name, spec)
+                wave_ports[name] = name
+    aica_ports = wave_ports
+    if aica_sdram:
+        aica_ports = {name: name for name in wave_ports}
+        for name in aica_ports:
+            text += wire(name, adapter[name])
+    if board_gdrom:
+        text = text.replace("""    assign ext_mem_valid = core_ext_mem_valid && !select_system && !select_disabled_ocr;
+    assign core_ext_mem_ready = select_system ? system_ready : external_ready;
+    assign core_ext_mem_rvalid = system_rvalid || external_rvalid;
+    assign core_ext_mem_rdata = system_rvalid ? system_rdata : external_rdata;
+""", """\
+    wire select_gdrom = ext_mem_addr[28:8] == 21'h005f70;
+    wire gd_pio_ready, gd_pio_rvalid, gd_input_valid, gd_input_ready, gd_g2_ready;
+    wire [1:0] gd_irq;
+    wire [31:0] gd_pio_rdata, gd_input_data, gd_g2_rdata;
+    assign ext_mem_valid = core_ext_mem_valid && !select_system && !select_gdrom && !select_disabled_ocr;
+    assign core_ext_mem_ready = select_system ? system_ready : select_gdrom ? gd_pio_ready : external_ready;
+    assign core_ext_mem_rvalid = system_rvalid || gd_pio_rvalid || external_rvalid;
+    assign core_ext_mem_rdata = system_rvalid ? system_rdata : gd_pio_rvalid ? gd_pio_rdata : external_rdata;
+""")
+    for name in ("pvr_mem_address", "pvr_mem_mask", "pvr_mem_wdata", "pvr_mem_write",
+                 "pvr_mem_pio", "pvr_mem_last"):
+        text += f"    assign {name} = core_{name};\n"
+    parameters = ".EXTERNAL_MEMORY(1), .INTERNAL_HOLLY(1), .DOUBLE_CPU_CLOCK(1)"
+    if board_loader:
+        parameters += ", .ONE_HOT_STAGE(1)"
+    if rtc_power_on_seconds:
+        parameters += f", .AICA_RTC_POWER_ON_SECONDS(32'd{rtc_power_on_seconds})"
+    machine_ports = {name: "core_" + name if name in OVERRIDE else name for name in core}
+    if not board_gdrom:
+        machine_ports["trace_render"] = "unused_trace_render"
+        machine_ports["trace_c2dma"] = "unused_trace_c2dma"
+        machine_ports["trace_video_events"] = "unused_trace_video_events"
+    loader_ports = {name: "'0" for name in adapter if name.startswith("loader_") and adapter[name][0] == "input"}
+    if board_loader:
+        loader_memory = {"memory_valid": "loader_valid", "memory_write": "loader_write",
+                         "memory_word": "loader_word", "memory_mask": "loader_mask",
+                         "memory_wdata": "loader_wdata", "memory_done": "loader_ready",
+                         "memory_started": "loader_started", "memory_idle": "idle"}
+        loader_ports = {name: name for name in loader_memory.values()}
+        for name in loader_ports:
+            text += wire(name, adapter[name])
+        text += "    wire running;\n"
+        boot_host = {name: name for name in host}
+        if hps_boot:
+            boot_host = {name: "boot_" + name for name in host}
+            for name, spec in host.items():
+                text += wire(boot_host[name], spec)
+            text += """
+    wire hps_boot_selected, hps_boot_owner, hps_boot_read, hps_boot_write;
+    wire hps_boot_rvalid, hps_boot_wvalid, media_rvalid, media_wvalid;
+    wire [31:0] hps_boot_addr, hps_boot_data, hps_boot_result, media_result;
+    assign boot_host_address = hps_boot_owner ? hps_boot_addr : host_address;
+    assign boot_host_writedata = hps_boot_owner ? hps_boot_data : host_writedata;
+    assign boot_host_byteenable = hps_boot_owner ? 4'hf : host_byteenable;
+    assign boot_host_read = hps_boot_owner ? hps_boot_read : host_read;
+    assign boot_host_write = hps_boot_owner ? hps_boot_write : host_write;
+    assign host_waitrequest = hps_boot_owner || boot_host_waitrequest;
+    assign host_readdatavalid = !hps_boot_owner && boot_host_readdatavalid;
+    assign host_readdata = boot_host_readdata;
+    assign gdrom_readdatavalid = hps_boot_rvalid || media_rvalid;
+    assign gdrom_writeresponsevalid = hps_boot_wvalid || media_wvalid;
+    assign gdrom_readdata = hps_boot_rvalid ? hps_boot_result : media_result;
+"""
+            text += instance(HPS_BOOT, "hps_boot", {
+                "clk": "clk", "reset": "reset", "address": "gdrom_address",
+                "read": "gdrom_read", "write": "gdrom_write", "mask": "gdrom_byteenable",
+                "wdata": "gdrom_writedata", "selected": "hps_boot_selected", "owner": "hps_boot_owner",
+                "rvalid": "hps_boot_rvalid", "wvalid": "hps_boot_wvalid", "rdata": "hps_boot_result",
+                "loader_address": "hps_boot_addr", "loader_wdata": "hps_boot_data",
+                "loader_read": "hps_boot_read", "loader_write": "hps_boot_write",
+                "loader_wait": "boot_host_waitrequest", "loader_valid": "boot_host_readdatavalid",
+                "loader_rdata": "boot_host_readdata", "loader_busy": "host_read || host_write || running",
+            })
+        machine_ports["reset"] = "reset || memory_reset || !memory_ready || !running"
+        loader_ready, loader_data = "memory_ready", "vram_rdata"
+        if aica_sdram:
+            # The loader's wave-clear token shares a logical namespace with
+            # the old adapter, not its physical Bank B backing. Keep the
+            # selected target through completion, after Avalon drops valid.
+            text += """
+    wire loader_sdram = loader_word[24:21] == 4'b0110;
+    wire sdram_initialized, sdram_idle, sdram_started, sdram_done;
+    wire [31:0] sdram_rdata;
+    wire select_sdram_loader = loader_valid && loader_sdram;
+    reg sdram_loader_owner;
+    always @(posedge clk)
+        if (reset) sdram_loader_owner <= 0;
+        else if (sdram_started) sdram_loader_owner <= select_sdram_loader;
+    assign wave_ready = sdram_done && !sdram_loader_owner;
+    assign wave_rdata = sdram_rdata;
+    wire boot_memory_ready = memory_ready && sdram_initialized;
+"""
+            text += instance(WAVE, "wave_memory", {
+                "clk": "clk", "reset": "reset", "sdram_clk": "sdram_clk", "sdram_reset": "sdram_reset",
+                "valid": "select_sdram_loader || wave_valid",
+                "write": "select_sdram_loader ? loader_write : wave_write",
+                "word_address": "select_sdram_loader ? loader_word[20:2] : wave_word",
+                "mask": "select_sdram_loader ? loader_mask : wave_mask",
+                "wdata": "select_sdram_loader ? loader_wdata : wave_wdata",
+                "started": "sdram_started", "done": "sdram_done", "idle": "sdram_idle",
+                "initialized": "sdram_initialized", "rdata": "sdram_rdata",
+                **{name: "sdram_" + name for name in SDRAM_PHY},
+            })
+            loader_ports["loader_valid"] = "loader_valid && !loader_sdram"
+            loader_memory.update(
+                memory_started="loader_started || (sdram_started && select_sdram_loader)",
+                memory_done="loader_ready || (sdram_done && sdram_loader_owner)",
+                memory_idle="idle && sdram_idle",
+            )
+            # The loader registers SDRAM readiness into running and drops it
+            # if either memory stops. Do not send the raw wave PHY status to
+            # the entire console's reset tree.
+            loader_ready = "boot_memory_ready"
+            loader_data = "sdram_loader_owner && sdram_done ? sdram_rdata : vram_rdata"
+        text += instance(LOADER, "boot_loader", {
+            "clk": "clk", "reset": "reset", "memory_reset": "memory_reset",
+            "memory_ready": loader_ready, "memory_fault": "vram_fault",
+            "fb_control": "pvr_fb_read_control", "fb_size": "pvr_fb_read_size",
+            "fb_address": "pvr_fb_read_address", "fb_field": "pvr_field_number",
+            "running": "running", "memory_rdata": loader_data, **loader_memory,
+            **boot_host,
+        }, " #(.CLEAR_WAVE(1))" if native_aica else "")
+    else:
+        for name in ("loader_started", "loader_ready", "idle"):
+            loader_ports[name] = "unused_" + name
+            text += wire(loader_ports[name], adapter[name])
+    if board_gdrom:
+        if not board_loader:
+            raise ValueError("The board GD-ROM endpoint needs the firmware loader")
+        machine_ports.update(gd_dmarq="gd_input_valid", gd_rx_valid="gd_input_valid",
+                             gd_rx_data="gd_input_data", gd_rx_ready="gd_input_ready",
+                             g2_ready="gd_g2_ready", g2_rdata="gd_g2_rdata",
+                             g2_hardware_trigger="{g2_hardware_trigger[3:1], 1'b1}",
+                             holly_external_level="holly_external_level | {2'b0, gd_irq}")
+        # The HPS AICA storage has no full FIFO. The G2 bridge still waits
+        # for each real mailbox acknowledgment before retiring a word.
+        text += "    wire unused_external_aica_trigger = g2_hardware_trigger[0];\n"
+        text += "    assign gd_rx_ready = gd_input_ready;\n"
+        text += "    wire unused_external_devices = &{1'b0, gd_dmarq, gd_rx_valid, gd_rx_data, g2_ready, g2_rdata};\n"
+        controller = {}
+        for port in ("maple_tx_ready", "maple_rx_valid", "maple_rx_last", "maple_rx_data"):
+            signal = "guest_" + port if menu_controller else "unused_" + port
+            text += wire(signal, gdrom[port])
+            controller[port] = signal
+            if menu_controller:
+                machine_ports[port] = signal
+        for port in ("maple_tx_valid", "maple_tx_last", "maple_cancel", "maple_port", "maple_tx_operation", "maple_tx_data", "maple_rx_ready"):
+            controller[port] = port if menu_controller else "'0"
+        if menu_controller:
+            text += """
+    wire unused_external_controller = &{1'b0, maple_tx_ready, maple_rx_valid, maple_rx_last, maple_rx_data};
+"""
+        gd_g2 = {name: name for name in ("g2_valid", "g2_pio", "g2_write", "g2_address", "g2_mask", "g2_wdata")}
+        aica_trace = dict.fromkeys(("aica_native", "aica_running", "aica_fault", "aica_release",
+                                    "aica_pc", "aica_mailbox", "aica_fault_op"), "'0")
+        gd_g2_ready, gd_g2_rdata = "gd_g2_ready", "gd_g2_rdata"
+        if native_aica:
+            text += """
+    wire aica_selected, aica_ready, aica_main_irq, aica_reset, aica_fault;
+    wire [31:0] aica_rdata, aica_pc, aica_mailbox, aica_fault_op;
+    wire mailbox_g2_ready;
+    wire [31:0] mailbox_g2_rdata;
+    wire aica_release = aica_selected && aica_ready && g2_valid && g2_pio && g2_write &&
+                        (&g2_mask) && g2_address == 29'h00702c00 && g2_wdata == 32'h00000300;
+    assign gd_g2_ready = aica_selected ? aica_ready : mailbox_g2_ready;
+    assign gd_g2_rdata = aica_selected ? aica_rdata : mailbox_g2_rdata;
+"""
+            text += instance(AICA_RTL[0], "aica", {
+                "clk": "clk", "reset": machine_ports["reset"], **gd_g2,
+                "g2_selected": "aica_selected", "g2_ready": "aica_ready", "g2_rdata": "aica_rdata",
+                "main_irq": "aica_main_irq", "arm_reset": "aica_reset",
+                "arm_fault": "aica_fault", "arm_pc": "aica_pc", "arm_mailbox": "aica_mailbox",
+                "arm_fault_op": "aica_fault_op", **aica_ports,
+            })
+            machine_ports["holly_external_level"] = "holly_external_level | {2'b0, aica_main_irq, gd_irq[0]}"
+            text += "    wire unused_aica_mailbox_irq = gd_irq[1];\n"
+            gd_g2["g2_valid"] = "g2_valid && !aica_selected"
+            gd_g2_ready, gd_g2_rdata = "mailbox_g2_ready", "mailbox_g2_rdata"
+            aica_trace = {name: name for name in aica_trace}
+            aica_trace.update(aica_native="1'b1", aica_running="running && !aica_reset")
+        text += instance(GDROM, "gdrom", {
+            **controller,
+            "clk": "clk", "reset": "reset", "running": "running && !memory_reset && memory_ready",
+            "cpu_clk": "cpu_clk", "trace_retired_pc": "retired_pc", "trace_fault_pc": "fault_pc",
+            "trace_fault": "fault", "trace_bus_address": "ext_mem_addr", "trace_bus_rdata": "core_ext_mem_rdata",
+            "trace_render": "trace_render", "scanout_latch": "scanout_latch",
+            "trace_video_events": "trace_video_events", "trace_fb_control": "pvr_fb_read_control",
+            "trace_fb_size": "pvr_fb_read_size", "scanout_239_enable": "scanout_239_enable",
+            "scanout_address": "pvr_fb_read_address", "scanout_field": "pvr_field_number",
+            "trace_c2dma": "trace_c2dma",
+            "trace_bus_flags": "{" + ", ".join((
+                "core_ext_mem_valid ? ext_mem_rmask : 4'b0", "core_ext_mem_valid ? ext_mem_wstrb : 4'b0",
+                "running", "memory_ready", "core_pvr_mem_ready && core_pvr_mem_valid", "core_pvr_mem_valid",
+                "axi_rready", "axi_rvalid", "axi_arready && axi_arvalid", "axi_arvalid",
+                "system_rvalid", "system_ready", "core_ext_mem_valid && select_gdrom",
+                "core_ext_mem_valid && select_flash", "core_ext_mem_valid && select_system",
+                "g2_valid && g2_write", "g2_valid && g2_pio", "gd_g2_ready", "g2_valid",
+                "core_ext_mem_rvalid", "core_ext_mem_valid && core_ext_mem_ready", "core_ext_mem_valid",
+            )) + "}",
+            "pio_valid": "core_ext_mem_valid && select_gdrom", "pio_address": "ext_mem_addr[28:0]",
+            "pio_mask": "(|ext_mem_wstrb) ? ext_mem_wstrb : ext_mem_rmask",
+            "pio_write": "|ext_mem_wstrb", "pio_wdata": "ext_mem_wdata",
+            "pio_ready": "gd_pio_ready", "pio_rvalid": "gd_pio_rvalid", "pio_rdata": "gd_pio_rdata",
+            **gd_g2, **aica_trace,
+            "g2_ready": gd_g2_ready, "g2_rdata": gd_g2_rdata,
+            "irq": "gd_irq", "dma_valid": "gd_input_valid", "dma_ready": "gd_input_ready", "dma_data": "gd_input_data",
+            **{"host_" + name.removeprefix("gdrom_"): name for name in media},
+            **({
+            "host_read": "gdrom_read && !hps_boot_selected",
+            "host_write": "gdrom_write && !hps_boot_selected",
+            "host_readdata": "media_result", "host_readdatavalid": "media_rvalid",
+            "host_writeresponsevalid": "media_wvalid",
+            } if hps_boot else {}),
+        })
+    text += instance(CORE, "machine", machine_ports, f" #({parameters})")
+    text += instance(AXI, "vram", {
+        "clk": "clk", "reset": "reset || memory_reset" if board_loader else "reset",
+        "memory_ready": "memory_ready",
+        "framebuffer_write": "framebuffer_write", "framebuffer_pixels": "framebuffer_pixels",
+        "framebuffer_last_lane": "framebuffer_last_lane",
+        "valid": "core_pvr_mem_valid && select_vram", "write": "core_pvr_mem_write",
+        "address": "core_pvr_mem_address", "mask": "core_pvr_mem_mask", "wdata": "core_pvr_mem_wdata",
+        "sys_valid": "core_ext_mem_valid && select_system", "sys_ram": "select_ram",
+        "sys_flash": "select_flash", "sys_address": "ext_mem_addr[23:0]",
+        "sys_mask": "ext_mem_wstrb", "sys_wdata": "ext_mem_wdata",
+        "sys_ready": "system_ready", "sys_rvalid": "system_rvalid", "sys_rdata": "system_rdata",
+        "ready": "vram_ready", "fault": "vram_fault", "rdata": "vram_rdata", "read_line": "texture_line",
+        **loader_ports, **wave_ports, **{name: name for name in exposed_axi},
+    })
+    (directory / (SYSTEM + ".sv")).write_text(text + "endmodule\n")
+    return exposed_core, {**extras, **host, **media}
+
+
+def board_top(directory, core, extras, vendor, *, managed=False, live_video=False, aica_sdram=False):
+    emif = ports(vendor["EMIF_Qsys/EMIF_Qsys_bb.v"])
+    lpddr = dict(re.findall(r"\.(" + PREFIX + r"(?:mem|oct|ref_clk)\w*)\s*\(\s*(LPDDR4B_\w+)\s*\)",
+                            vendor["golden_top.v"]))
+    if len(lpddr) != 12:
+        raise ValueError("FPGA LPDDR4 port map changed")
+    physical = {"CLOCK0_50": ("input", ""), **{pin: emif[name] for name, pin in lpddr.items()}}
+    if aica_sdram:
+        physical.update(SDRAM_PINS)
+    outputs = {name: spec for name, spec in core.items() if spec[0] == "output"}
+    outputs["vram_fault"] = ("output", "")
+    virtual = {} if managed else outputs
+    if managed:
+        physical["ninit_done"] = ("input", "")
+    media = {name: spec for name, spec in extras.items() if name.startswith("gdrom_")}
+    if media:
+        media.update(gdrom_clk=("output", ""), gdrom_reset_n=("output", ""))
+    video = LIVE_VIDEO if live_video else {}
+    text = header(PROJECT, {**physical, **virtual, **media, **video})
+    if not managed:
+        text += "    wire ninit_done;\n    agilex_reset_release configuration_reset (.ninit_done(ninit_done));\n"
+    text += """
+    wire clk, cpu_clk, pll_locked, fabric_reset_n, calibration_reset_n;
+    wire calibrated, controller_ready;
+    (* async_reg = "true" *) reg [1:0] calibration_sync;
+    (* async_reg = "true" *) reg [1:0] controller_sync;
+
+    reg peripheral_tick;
+    always @(posedge clk)
+        if (!fabric_reset_n) peripheral_tick <= 0;
+        else peripheral_tick <= !peripheral_tick;
+
+    always @(posedge clk) begin
+        if (!fabric_reset_n) begin
+            calibration_sync <= 0;
+            controller_sync <= 0;
+        end else begin
+            calibration_sync <= {calibration_sync[0], calibrated};
+            controller_sync <= {controller_sync[0], controller_ready};
+        end
+    end
+    wire memory_ready = calibration_sync[1] && controller_sync[1];
+
+    machine_pll fabric_pll (.refclk(CLOCK0_50), .rst(ninit_done), .outclk_0(cpu_clk), .outclk_1(clk), .locked(pll_locked));
+    fes_de25_top_reset fabric_reset (
+        .clk(clk), .ninit_done(ninit_done), .pll_locked(pll_locked), .reset_n(fabric_reset_n)
+    );
+    fes_de25_top_reset calibration_reset (
+        .clk(CLOCK0_50), .ninit_done(ninit_done), .pll_locked(1'b1), .reset_n(calibration_reset_n)
+    );
+"""
+    if media:
+        text += """
+    assign gdrom_clk = clk;
+    assign gdrom_reset_n = fabric_reset_n;
+    // The retail BIOS tests the shared pull-up on VA0 PORT0/PORT1.
+    wire [19:0] gpio_out, gpio_oe;
+    wire va0_gpio_pair_low = |(gpio_oe[1:0] & ~gpio_out[1:0]);
+    wire [19:0] gpio_in = {18'h3ffff, {2{!va0_gpio_pair_low}}};
+    reg [6:0] pvr_phase;
+    reg [26:0] rtc_phase;
+    wire pvr_reference_tick = pvr_phase >= 7'd73;
+    wire rtc_tick = rtc_phase >= 27'd99967232;
+    // Preserve video timing and the AICA RTC reference while headless.
+    always @(posedge clk) begin
+        if (!fabric_reset_n) begin
+            pvr_phase <= 0;
+            rtc_phase <= 0;
+        end else begin
+            pvr_phase <= pvr_reference_tick ? pvr_phase - 7'd73 : pvr_phase + 7'd27;
+            rtc_phase <= rtc_tick ? rtc_phase - 27'd99967232 : rtc_phase + 27'd32768;
+        end
+    end
+"""
+    if aica_sdram:
+        text += """
+    wire wave_reset_n, dram_dq_oe;
+    wire [15:0] dram_dq_o;
+    wire [12:0] wave_dram_address;
+    // The 2 MiB aperture and the initialization commands never use A11/12.
+    assign DRAM_ADDR = {2'b0, wave_dram_address[10:0]};
+    assign DRAM_DQ = dram_dq_oe ? dram_dq_o : 16'bz;
+    fes_de25_top_reset wave_reset (
+        .clk(CLOCK0_50), .ninit_done(ninit_done), .pll_locked(pll_locked), .reset_n(wave_reset_n)
+    );
+"""
+        for name, spec in SDRAM_PHY.items():
+            text += wire("sdram_" + name, spec)
+        text += instance("fes_sdram_de25", "wave_phy", {
+            # The shared PHY now takes a separate capture clock. At 50 MHz
+            # use the same falling edge, also driven out to the SDRAM chips.
+            "clk": "CLOCK0_50", "cap_clk": "~CLOCK0_50", "reset": "!wave_reset_n",
+            "ready": "sdram_phy_initialized",
+            **{name: "sdram_" + name for name in SDRAM_PHY if name not in ("phy_initialized", "phy_busy")},
+            "stop": "1'b0", "busy": "sdram_phy_busy",
+            **{role: "DRAM_" + pin for role, pin in (
+                ("dram_clk", "CLK"), ("dram_cke", "CKE"), ("dram_ba", "BA"),
+                ("dram_cs_n", "CS_n"), ("dram_ras_n", "RAS_n"), ("dram_cas_n", "CAS_n"), ("dram_we_n", "WE_n"))},
+            "dram_addr": "wave_dram_address", "dram_dqm": "{DRAM_UDQM, DRAM_LDQM}",
+            "dq_i": "DRAM_DQ", "dq_o": "dram_dq_o", "dq_oe": "dram_dq_oe",
+        }, " #(.CLK_PS(20000), .BURST(8), .READ_SAMPLE_PS(20000), .CAPTURE_PS(10000))")
+    for name, spec in extras.items():
+        if name.startswith(("axi_", "host_")):
+            text += wire(name, spec)
+    # The headless readback guest uses no external devices. Give idle inputs
+    # defined levels until the board has media, video and controller endpoints.
+    console_ports = {name: "'0" for name, (direction, _) in core.items() if direction == "input"}
+    for name in ("gpio_in", "sci_rxd", "scif_rxd", "scif_cts_n", "holly_frame_ready"):
+        console_ports[name] = "'1"
+    if managed:
+        console_ports.update({name: "" for name in outputs})
+    if media:
+        console_ports.update(pvr_reference_tick="pvr_reference_tick", rtc_tick="rtc_tick",
+                             gpio_in="gpio_in", gpio_out="gpio_out", gpio_oe="gpio_oe")
+    if live_video:
+        text += "    wire scanout_latch, scanout_239_enable;\n"
+        for name in ("pvr_fb_read_control", "pvr_fb_read_size", "pvr_fb_read_address"):
+            text += wire(name, core[name])
+            console_ports[name] = name
+    text += instance(SYSTEM, "console", {
+        **console_ports,
+        **({"scanout_latch": "scanout_latch" if live_video else "1'b0",
+            "scanout_239_enable": "scanout_239_enable" if live_video else ""} if media else {}),
+        "clk": "clk", "cpu_clk": "cpu_clk", "bus_tick": "1'b1",
+        "peripheral_tick": "peripheral_tick", "watchdog_tick": "peripheral_tick",
+        "reset": "!fabric_reset_n",
+        "memory_ready": "memory_ready", "memory_reset": "!controller_sync[1]",
+        **({"sdram_clk": "CLOCK0_50", "sdram_reset": "!wave_reset_n",
+            **{"sdram_" + name: "sdram_" + name for name in SDRAM_PHY}} if aica_sdram else {}),
+        **{name: name for name in virtual},
+        **{name: name for name in extras if name.startswith(("axi_", "host_", "gdrom_"))},
+    })
+    axi_prefix = PREFIX + "s0_axi4_"
+    lite_prefix = PREFIX + "s0_axi4lite_"
+    addr_constants = {"awaddr": "{5'b0, axi_awaddr}", "araddr": "{5'b0, axi_araddr}",
+                      "awsize": "3'd5", "arsize": "3'd5", "awburst": "2'b01",
+                      "arburst": "2'b01"}
+    emif_ports = {"fabric100_clk": "clk", "control50_clk": "CLOCK0_50",
+                  "reset_reset_n": "fabric_reset_n",
+                  lite_prefix + "reset_n_reset_n": "calibration_reset_n",
+                  axi_prefix + "ctrl_ready_reset_n": "controller_ready", **lpddr,
+                  **{"loader_" + name.removeprefix("host_"): name for name in extras if name.startswith("host_")}}
+    cal_ports = {"axil_driver_clk": "CLOCK0_50", "axil_driver_rst_n": "calibration_reset_n",
+                 "cal_done_rst_n": "calibrated"}
+    for name, (direction, width) in emif.items():
+        if name in emif_ports:
+            continue
+        if name.startswith(axi_prefix):
+            field = name.removeprefix(axi_prefix)
+            if "axi_" + field in extras or field in addr_constants:
+                emif_ports[name] = addr_constants.get(field, "axi_" + field)
+            else:
+                emif_ports[name] = "'0" if direction == "input" else ""
+        elif name.startswith(lite_prefix) and field_for_lite(name, lite_prefix):
+            field = name.removeprefix(lite_prefix)
+            signal = "cal_" + field
+            text += wire(signal, (direction, width))
+            emif_ports[name] = signal
+            cal_ports["axil_driver_" + field] = signal
+    if live_video:
+        # Keep the existing guest write channel and route only the AXI AR/R
+        # handshakes through the framebuffer reader's arbiter.
+        read_signals = {
+            "araddr": "memory_address", "arlen": "memory_length", "arvalid": "memory_valid",
+            "arready": "memory_ready", "rvalid": "memory_response_valid",
+            "rready": "memory_response_ready",
+        }
+        for signal in read_signals:
+            net = "video_axi_" + signal
+            text += wire(net, emif[axi_prefix + signal] if signal == "arlen" else extras["axi_" + signal])
+            emif_ports[axi_prefix + signal] = "{5'b0, " + net + "}" if signal == "araddr" else net
+        text += """\
+    wire video_read, video_ready, video_fault;
+    wire [22:4] video_address;
+    wire [7:0] video_beats_after_first;
+    wire [127:0] video_pixels;
+    wire video_memory_reset = !fabric_reset_n || !controller_sync[1];
+"""
+        text += instance(VIDEO_READ, "video_read_port", {
+            "clk": "clk", "reset": "video_memory_reset",
+            "guest_address": "axi_araddr", "guest_valid": "axi_arvalid",
+            "guest_ready": "axi_arready", "guest_response_ready": "axi_rready",
+            "guest_response_valid": "axi_rvalid",
+            **{name: name for name in ("video_read", "video_address", "video_beats_after_first", "video_ready", "video_fault", "video_pixels")},
+            **{port: "video_axi_" + signal for signal, port in read_signals.items()},
+            "memory_last": "axi_rlast", "memory_response": "axi_rresp", "memory_data": "axi_rdata",
+        })
+        text += instance(SCANOUT, "scanout", {
+            "scanout_latch": "scanout_latch", "memory_clk": "clk", "memory_reset": "video_memory_reset",
+            "scanout_239_enable": "scanout_239_enable",
+            "fb_enable": "pvr_fb_read_control[0]", "fb_depth": "pvr_fb_read_control[3:2]",
+            "fb_size": "pvr_fb_read_size[29:0]", "fb_address": "pvr_fb_read_address",
+            "memory_read": "video_read", "memory_address": "video_address",
+            "memory_beats_after_first": "video_beats_after_first",
+            "memory_ready": "video_ready", "memory_fault": "video_fault", "memory_pixels": "video_pixels",
+            "pixel_clk": "video_pixel_clk", "hdmi_vs": "video_vs", "pixel_stream_ready": "video_stream_ready",
+            "video_select": "guest_video_select", "video_de": "guest_video_de", "video_rgb": "guest_video_rgb",
+        })
+    if len(cal_ports) != 22:
+        raise ValueError(f"Unexpected calibration AXI-Lite port count {len(cal_ports)}")
+    text += instance("dreamcast_emif_b", "memory", emif_ports)
+    text += instance("axil_driver_calibration", "calibration", cal_ports, " #(.AXIL_DRIVER_ADDRESS_WIDTH(27))")
+    (directory / (PROJECT + ".sv")).write_text(text + "endmodule\n")
+    return physical, virtual, media
+
+
+def field_for_lite(name, prefix):
+    return name.removeprefix(prefix) not in {"clock_clk", "reset_n_reset_n"}
+
+
+def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=False, native_aica=False,
+            aica_sdram=False, hps_boot=False):
+    ramtest = load(HERE.parent / "ramtest/build.py", "de25_ramtest_tools")
+    hps = load(HERE.parent / "hps/build.py", "de25_hps_tools")
+    display = load(HERE.parent / "display/build.py", "de25_display_tools")
+    if hps.digest(archive) != hps.lock()["archive"]["sha256"]:
+        raise ValueError("Vendor archive differs from the locked DE25 reference")
+    core, extras = prepare_system(directory, GDROM_RTC if board_gdrom else 0,
+                                  board_loader=True, board_gdrom=board_gdrom, menu_controller=board_gdrom,
+                                  hps_boot=hps_boot, native_aica=native_aica, aica_sdram=aica_sdram)
+    with ZipFile(archive) as source:
+        vendor_bytes = {name: source.read(ramtest.VENDOR_PREFIX + name) for name in (
+            *ramtest.VENDOR_FILES, "golden_top.qsf", "EMIF_Qsys/EMIF_Qsys_bb.v", "agilex_reset_release.ip")}
+    # Reuse the board's two-output, zero-phase I/O PLL wrapper and update
+    # its requested frequencies and exported interface metadata together.
+    pll = (HERE.parent / "machine/machine_pll.ip").read_bytes()
+    for old, new in ((b"52.222222", b"200.0"), (b"12.287582", b"100.0"),
+                     (b"52222222", b"200000000"), (b"12287582", b"100000000")):
+        if old not in pll:
+            raise ValueError("Two-output PLL template changed")
+        pll = pll.replace(old, new)
+    params = display.pll_parameters(pll)
+    expected = {"gui_number_of_clocks": "2", "gui_output_clock_frequency0": "200.0",
+                "gui_output_clock_frequency1": "100.0", "gui_phase_shift0": "0.0",
+                "gui_phase_shift1": "0.0", "gui_reference_clock_frequency": "50.0"}
+    if any(params.get(k) != v for k, v in expected.items()):
+        raise ValueError("Invalid Dreamcast PLL configuration")
+    (directory / "machine_pll.ip").write_bytes(pll)
+    for name in (*ramtest.VENDOR_FILES, "agilex_reset_release.ip"):
+        if name == "golden_top.v":
+            continue
+        output = directory / name
+        output.parent.mkdir(parents=True, exist_ok=True)
+        data = vendor_bytes[name]
+        if name.endswith((".ip", ".qsys")):
+            data = data.replace(b"A5EB013BB23BE4SR1", b"A5EB013BB23BE4SCS")
+        if name == "ip/EMIF_Qsys/EMIF_Qsys_reset_in.ip":
+            # The IP's clock metadata must match the replacement fabric clock.
+            if data.count(b">310000000<") != 1 or data.count(b"&gt;310000000&lt;") != 1:
+                raise ValueError("Vendor reset clock metadata changed")
+            data = data.replace(b">310000000<", b">100000000<")
+            data = data.replace(b"&gt;310000000&lt;", b"&gt;100000000&lt;")
+        output.write_bytes(data)
+    script = (HERE.parent / "ramtest/emif-b.tcl").read_text()
+    script = script.replace("save_system @EMIF_SYSTEM@", "source loader-jtag.tcl\nsave_system @EMIF_SYSTEM@")
+    script = script.replace("@EMIF_SOURCE@", "EMIF_Qsys.qsys").replace("@EMIF_SYSTEM@", "dreamcast_emif_b.qsys")
+    (directory / "prepare-emif.tcl").write_text(script)
+    shutil.copyfile(HERE / "loader-jtag.tcl", directory / "loader-jtag.tcl")
+    physical, virtual, media = board_top(directory, core, extras, {key: data.decode() for key, data in vendor_bytes.items()},
+                                  managed=managed, live_video=live_video, aica_sdram=aica_sdram)
+    files = [PROJECT + ".sv", SYSTEM + ".sv", AXI + ".sv", LOADER + ".sv", PVR_TABLES + ".sv",
+             "fes_dreamcast_flash.sv", "fes_de25_top_reset.v", "axil_driver_calibration.sv"]
+    if board_gdrom:
+        for module in (GDROM, AICA_TRACE, MENU_CONTROLLER, *((HPS_BOOT,) if hps_boot else ())):
+            name = module + ".sv"
+            files.append(name)
+            shutil.copyfile(HERE / name, directory / name)
+    if live_video:
+        for module in (SCANOUT, VIDEO_READ):
+            name = module + ".sv"
+            files.append(name)
+            shutil.copyfile(HERE / name, directory / name)
+    if native_aica:
+        for module in AICA_RTL:
+            name = module + ".sv"
+            files.append(name)
+            shutil.copyfile(RTL / "sh4" / name, directory / name)
+    if aica_sdram:
+        name = WAVE + ".sv"
+        files.extend((name, *SDRAM_RTL))
+        shutil.copyfile(HERE / name, directory / name)
+        for name in SDRAM_RTL:
+            shutil.copyfile(RTL / "sdram" / name, directory / name)
+    shutil.copyfile(HERE / "fes_dreamcast_flash.sv", directory / "fes_dreamcast_flash.sv")
+    shutil.copyfile(HERE / (AXI + ".sv"), directory / (AXI + ".sv"))
+    shutil.copyfile(HERE / (LOADER + ".sv"), directory / (LOADER + ".sv"))
+    shutil.copyfile(HERE / (PVR_TABLES + ".sv"), directory / (PVR_TABLES + ".sv"))
+    shutil.copyfile(HERE.parent / "hps/fes_de25_top_reset.v", directory / "fes_de25_top_reset.v")
+    shutil.copyfile(HERE / "clocks.sdc", directory / "clocks.sdc")
+    rtl_files = re.findall(r"^set_global_assignment -name SYSTEMVERILOG_FILE (\S+)$",
+                           (RTL / "sh4" / (CORE + ".qsf")).read_text(), re.M)
+    for name in (*rtl_files, "fes_sh4_fsca.hex"):
+        origin = "holly" if name.startswith("fes_holly") else "sh4"
+        shutil.copyfile(RTL / origin / name, directory / name)
+    pins = []
+    for line in vendor_bytes["golden_top.qsf"].decode().splitlines():
+        match = re.search(r" -to (\w+)(?:\[\d+\])?(?:\s|$)", line)
+        if match and match[1] in physical:
+            pins.append(line)
+    if not all(any(re.search(rf" -to {pin}(?:\[|\s|$)", line) for line in pins)
+               for pin in physical if pin != "ninit_done"):
+        raise ValueError("Missing pinned DE25 LPDDR4 pin assignments")
+    b_ip = ramtest.emif_b_ip(directory / "EMIF_Qsys.qsys")
+    qsf = [
+        'set_global_assignment -name FAMILY "Agilex 5"',
+        'set_global_assignment -name DEVICE A5EB013BB23BE4SCS',
+        f'set_global_assignment -name TOP_LEVEL_ENTITY {PROJECT}',
+        'set_global_assignment -name NUM_PARALLEL_PROCESSORS 8',
+        'set_global_assignment -name PROJECT_OUTPUT_DIRECTORY output_files',
+        'set_global_assignment -name STRATIXV_CONFIGURATION_SCHEME "ACTIVE SERIAL X4"',
+        'set_global_assignment -name DEVICE_INITIALIZATION_CLOCK OSC_CLK_1_125MHZ',
+        'set_global_assignment -name SDC_FILE clocks.sdc',
+        'set_global_assignment -name QSYS_FILE dreamcast_emif_b.qsys',
+        *(f'set_global_assignment -name IP_FILE {name}' for name in
+          ("machine_pll.ip", "agilex_reset_release.ip", b_ip, "ip/EMIF_Qsys/EMIF_Qsys_reset_in.ip")),
+        *(f'set_global_assignment -name {"VERILOG" if name.endswith(".v") else "SYSTEMVERILOG"}_FILE {name}'
+          for name in (*files, *rtl_files)),
+        *pins,
+        *(f'set_instance_assignment -name VIRTUAL_PIN ON -to {name}{"[*]" if width else ""}'
+          for name, (_, width) in virtual.items()),
+    ]
+    (directory / (PROJECT + ".qsf")).write_text("\n".join(qsf) + "\n")
+    (directory / (PROJECT + ".qpf")).write_text(f'PROJECT_REVISION = "{PROJECT}"\n')
+    (directory / "inputs.json").write_text(json.dumps({
+        "vendor_sha256": hps.digest(archive),
+        "reference": ramtest.VENDOR_PREFIX,
+        "source_sha256": {name: sha256((directory / name).read_bytes()).hexdigest()
+                          for name in (*files, *rtl_files, "fes_sh4_fsca.hex", "clocks.sdc", "prepare-emif.tcl", "loader-jtag.tcl",
+                                       "machine_pll.ip", PROJECT + ".qsf")},
+    }, indent=2) + "\n")
+    return hps, physical, media
+
+
+def main():
+    parser = ArgumentParser(description=__doc__)
+    parser.add_argument("action", choices=("sim", "project", "build"))
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--vendor-archive", type=Path)
+    parser.add_argument("--quartus-root", default="/data/altera_pro/26.3/quartus")
+    parser.add_argument("--rtc-power-on-seconds", type=int, default=0,
+                        help="Initial AICA RTC value for simulation, in seconds since 1950-01-01")
+    parser.add_argument("--board-loader", action="store_true", help="Include the board loader in simulation")
+    parser.add_argument("--board-gdrom", action="store_true", help="Simulate the board GD-ROM mailbox and boot loader")
+    parser.add_argument("--native-aica", action="store_true", help="Simulate the fabric AICA boot endpoint")
+    parser.add_argument("--aica-sdram", action="store_true", help="Use the board SDRAM wave-memory route in simulation")
+    parser.add_argument("--menu-controller", action="store_true", help="Use the physical shell's Maple endpoint in simulation")
+    parser.add_argument("--hps-boot", action="store_true", help="Simulate the opt-in HPS firmware loader")
+    args = parser.parse_args()
+    if args.hps_boot and (args.action != "sim" or not args.board_gdrom):
+        parser.error("--hps-boot requires sim --board-gdrom")
+    if args.menu_controller and (args.action != "sim" or not args.board_gdrom):
+        parser.error("--menu-controller requires sim --board-gdrom")
+    if args.native_aica and (args.action != "sim" or not args.board_gdrom):
+        parser.error("--native-aica requires sim --board-gdrom")
+    if args.aica_sdram and not args.native_aica:
+        parser.error("--aica-sdram requires --native-aica")
+    if not 0 <= args.rtc_power_on_seconds <= 0xffffffff:
+        parser.error("--rtc-power-on-seconds must fit in 32 unsigned bits")
+    output = args.output.resolve()
+    if args.action == "sim":
+        output.mkdir(parents=True, exist_ok=True)
+        prepare_system(output, args.rtc_power_on_seconds, board_loader=args.board_loader or args.board_gdrom,
+                       board_gdrom=args.board_gdrom, menu_controller=args.menu_controller, native_aica=args.native_aica,
+                       aica_sdram=args.aica_sdram, hps_boot=args.hps_boot)
+        return
+    if args.board_gdrom:
+        parser.error("--board-gdrom is only supported in simulation")
+    if args.rtc_power_on_seconds:
+        parser.error("--rtc-power-on-seconds is only supported in simulation")
+    if args.vendor_archive is None:
+        parser.error("--vendor-archive is required for a board project")
+    output.mkdir(parents=True, exist_ok=False)
+    hps, _, _ = prepare(output, args.vendor_archive)
+    if args.action == "build":
+        with quartus_lease("pro", label=PROJECT):
+            tools = load(HERE.parent / "build.py", "de25_quartus_tools")
+            tool, version = tools.locate_quartus(args.quartus_root)
+            (output / "quartus-version.txt").write_text(version + "\n")
+            hps.run_logged([tool.parents[2] / "qsys/bin/qsys-script",
+                            f"--quartus-project={PROJECT}", "--script=prepare-emif.tcl"],
+                           output, output / "emif-generation.log")
+            if not (output / "dreamcast_emif_b.qsys").is_file():
+                raise ValueError("Platform Designer did not produce the B system")
+            hps.run_logged([tool.with_name("quartus_ipgenerate"), "--generate_project_ip_files",
+                            "--synthesis=verilog", PROJECT], output, output / "ip-generation.log")
+            hps.run_logged([tool, "--flow", "compile", PROJECT], output, output / "compile.log")
+
+
+if __name__ == "__main__":
+    main()

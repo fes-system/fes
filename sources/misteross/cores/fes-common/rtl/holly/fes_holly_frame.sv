@@ -1,0 +1,329 @@
+module fes_holly_frame #(
+    parameter int TILES_X = 20,
+    parameter int TILES_Y = 15
+) (
+    output logic perspective_dividing,
+    input  logic clk, reset, ta_reset, list_init, start,
+    input  logic [3:0] render_context,
+    input  logic ta_valid, ta_last,
+    output logic ta_ready,
+    input  logic [31:0] ta_data,
+    output logic [4:0] list_done,
+    output logic parameter_progress,
+    output logic [23:0] itp, next_opb,
+    input logic reg_valid,
+    input logic [6:0] reg_word,
+    input logic [31:0] reg_data,
+    output logic scene_valid, scene_write,
+    output logic [22:0] scene_address,
+    output logic [31:0] scene_wdata,
+    input logic scene_ready,
+    input logic [31:0] scene_rdata,
+    output logic [19:0] primitive_count,
+    output logic frame_begin, frame_valid, frame_done, fault,
+    input  logic frame_ready, texture_half_offset, texture_invalidate, texture_write,
+    input  logic [24:2] texture_write_word,
+    input  logic [2:0] texture_write_span,
+    output logic texture_valid,
+    input  logic texture_ready,
+    output logic [28:0] texture_address,
+    input  logic [255:0] texture_data,
+    output logic [9:0] frame_x,
+    output logic [8:0] frame_y,
+    output logic [15:0] frame_color
+);
+    typedef enum logic [2:0] {COLLECT, REGIONS, CLEAR_TILE, POSITION, BOUNDS, ISSUE, FINISH} state_t;
+    state_t state;
+    logic start_pending, init_pending, reset_lists, frame_fault, ta_fault;
+    logic ta_idle, decoder_ready, decoder_valid;
+    logic [268:0] stored;
+    logic [2:0][23:0] texture_depth;
+    logic [2:1][31:0] stored_argb;
+    logic [2:0][23:0] stored_offset;
+    logic [107:0] stored_uv;
+    logic [68:0] stored_material;
+    logic [3:0] pending_render_context;
+    logic [19:0] counts [8];
+    logic [5:0] tile_x, tile_y;
+    logic draw_bank, drain_bank, draining, reads_done;
+    logic [4:0] drain_x;
+    logic [3:0] drain_y;
+    logic [9:0] read_address, output_address;
+    logic drain_read;
+    wire bank_conflict = draining && draw_bank == drain_bank;
+    wire seal_tile = state == REGIONS && write_tile && tile_cmd_ready && !draining;
+    typedef struct packed {
+        logic [22:0] ol_base, ol_limit, isp_base, isp_limit, opb_init;
+        logic [5:0] clip_x, clip_y;
+        logic [20:0] alloc;
+    } allocation_t;
+    allocation_t programmed, pending;
+    logic [22:0] region_base, pending_region;
+    logic [26:0] background_tag, pending_background_tag;
+    logic [31:0] background_depth, pending_background_depth;
+    logic [2:0] submit_context, active_context;
+    logic dither, pending_dither, active_dither;
+    logic feed_presort, pending_feed_presort;
+    logic six_words,pending_six,continuation,continue_pending;
+    logic [7:0] alpha_ref, pending_alpha_ref, active_alpha_ref;
+    logic punch_through;
+    logic strip_valid, strip_ready, textured, bin_idle, bin_fault, bin_valid, bin_write;
+    logic [2:0] list,read_vertex,read_field;
+    logic [3:0] strip_size;
+    logic [7:0][15:0] vx,vy;
+    logic [31:0] isp,tsp,tcw,vertex_word;
+    logic [22:0] bin_address,region_address;
+    logic region_valid,clear_tile,draw,write_tile,region_done,region_fault,accepted;
+    logic [2:0] x_below, x_above, y_below, y_above, in_range;
+    logic outside_tile;
+    logic signed [2:0][27:0] local_x, local_y;
+    logic signed [2:0][25:0] tile_vertex_x, tile_vertex_y;
+    logic tile_cmd_valid, tile_cmd_ready, tile_pixel_valid, tile_pixel_ready;
+    logic [1:0] tile_cmd;
+    logic [31:0] unused_pixel_depth;
+    logic visibility, resolve, sorted_translucent;
+    logic [31:0] clear_argb, clear_depth;
+    logic [26:0] primitive_tag;
+    logic tag_read;
+    logic [9:0] tag_address, span_first;
+    logic [4:0] span_last_x;
+    logic [27:0] tag_data;
+
+    assign continuation = reg_valid && reg_word == 7'h58 && reg_data[31];
+    // The BIOS alternates parameter banks. Keep same-context submissions
+    // behind rasterization, including a pending initialization of that bank.
+    wire list_pending = init_pending || continue_pending;
+    wire [2:0] init_context = init_pending ? pending.isp_base[22:20] : submit_context;
+    assign reset_lists = bin_idle && list_pending &&
+                         (state == COLLECT || init_context != active_context);
+    wire collect_words = (state == COLLECT || submit_context != active_context) &&
+                         bin_idle && !list_pending && !list_init && !continuation &&
+                         !(start_pending && ta_idle);
+    assign decoder_valid = ta_valid && collect_words;
+    assign ta_ready = decoder_ready && collect_words;
+    assign fault = ta_fault || bin_fault || region_fault || frame_fault;
+    // Packet idle is independent of reset so it cannot gate the packet store.
+    assign frame_begin = !reset && !ta_reset && state == COLLECT && start_pending && ta_idle && bin_idle &&
+                         !reset_lists && !list_init && !continuation;
+    assign primitive_count = counts[state == COLLECT ? pending_render_context[2:0] : active_context];
+
+    // Latch each scene-memory transaction until acknowledged. Alternate owners
+    // on contention. A TA reset can cancel its consumer while the write drains.
+    logic bin_owner, bin_cancelled;
+    logic [31:0] bin_wdata;
+    wire choose_bin = bin_valid && !ta_reset && (!region_valid || !bin_owner);
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            scene_valid <= 0;
+            bin_owner <= 0;
+            bin_cancelled <= 0;
+        end else if (!scene_valid) begin
+            if (choose_bin || region_valid) begin
+                scene_valid <= 1;
+                bin_owner <= choose_bin;
+                bin_cancelled <= 0;
+                scene_address <= choose_bin ? bin_address : region_address;
+                scene_write <= choose_bin && bin_write;
+                scene_wdata <= bin_wdata;
+            end
+        end else begin
+            if (ta_reset && bin_owner) bin_cancelled <= 1;
+            if (scene_ready) scene_valid <= 0;
+        end
+    end
+    fes_holly_ta decoder (
+        .clk,.reset(reset || ta_reset || reset_lists),.valid(decoder_valid),.last(ta_last),
+        .ready(decoder_ready),.idle(ta_idle),.data(ta_data),.strip_valid,.strip_ready,
+        .strip_size,.list,.textured,.read_vertex,.read_field,.vertex_word,.isp,.tsp,.tcw,.vx,.vy,.list_done,.fault(ta_fault)
+    );
+    fes_holly_bin binning (
+        .clk,.reset(reset || ta_reset),.init(reset_lists && init_pending),
+        .continuation(reset_lists && continue_pending),
+        .ol_base(pending.ol_base), .ol_limit(pending.ol_limit), .isp_base(pending.isp_base),
+        .isp_limit(pending.isp_limit), .opb_init(pending.opb_init), .clip_x(pending.clip_x),
+        .clip_y(pending.clip_y), .alloc(pending.alloc),.strip_valid,.strip_ready,.strip_size,.list,.textured,
+        .read_vertex,.read_field,.vertex_word,.isp,.tsp,.tcw,.vx,.vy,.idle(bin_idle),.fault(bin_fault),
+        .progress(parameter_progress),.itp,.next_opb,.valid(bin_valid),.write(bin_write),.address(bin_address),
+        .wdata(bin_wdata),.ready(scene_valid && scene_ready && bin_owner && !bin_cancelled),.rdata(scene_rdata)
+    );
+    fes_holly_region regions (
+        .clk,.reset,.start(frame_begin),.region_base(pending_region),.render_context(pending_render_context),
+        .six_words(pending_six),.feed_presort(pending_feed_presort),.background_tag(pending_background_tag),.background_depth(pending_background_depth),.valid(region_valid),.address(region_address),.ready(scene_valid && scene_ready && !bin_owner),
+        .rdata(scene_rdata),.clear_argb,.clear_depth,.clear_tile,.draw,.write_tile,.done(region_done),.fault(region_fault),
+        .accepted,.sorted_translucent,.punch_through,.raster_idle(tile_cmd_ready),.tag_read,.tag_address,.tag_data,.span_first,.span_last_x,.visibility,.resolve,.primitive_tag,.tile_x,.tile_y,.triangle(stored),.texture_depth, .material(stored_material),.argb(stored_argb),.offset_rgb(stored_offset),
+        .u(stored_uv[107:54]),.v(stored_uv[53:0])
+    );
+    assign accepted = (state == CLEAR_TILE && tile_cmd_ready) || (state == ISSUE && tile_cmd_ready && !bank_conflict) ||
+                      (state == BOUNDS && outside_tile) || seal_tile;
+
+    for (genvar i = 0; i < 3; ++i) begin : vertex
+        always_ff @(posedge clk) if (state == POSITION) begin
+            local_x[i] <= 28'($signed(stored[26*i+:26])) - $signed({3'b0, tile_x, 19'b0});
+            local_y[i] <= 28'($signed(stored[78+26*i+:26])) - $signed({3'b0, tile_y, 19'b0});
+        end
+        assign tile_vertex_x[i] = local_x[i][25:0];
+        assign tile_vertex_y[i] = local_y[i][25:0];
+        assign x_below[i] = $signed(local_x[i]) < 28'sd8192;
+        assign x_above[i] = $signed(local_x[i]) > 28'sd516096;
+        assign y_below[i] = $signed(local_y[i]) < 28'sd8192;
+        assign y_above[i] = $signed(local_y[i]) > 28'sd516096;
+        assign in_range[i] = local_x[i][27:25] inside {3'b000, 3'b111} &&
+                             local_y[i][27:25] inside {3'b000, 3'b111};
+    end
+    assign outside_tile = (&x_below) || (&x_above) || (&y_below) || (&y_above);
+
+    // Keep at most one completed tile queued. A clear can immediately
+    // switch to the free color bank. A no-clear region must reuse the
+    // current colors, so it waits if that bank is still being drained.
+    assign tile_cmd_valid = !reset && (state == CLEAR_TILE || (state == ISSUE && !bank_conflict));
+    assign tile_cmd = state == ISSUE ? 2'd1 : 2'd0;
+    assign frame_x = {drain_x, output_address[4:0]};
+    assign frame_y = {drain_y, output_address[9:5]};
+    assign frame_valid = draining && tile_pixel_valid;
+    assign tile_pixel_ready = draining && frame_ready;
+    assign drain_read = draining && !reads_done && (!tile_pixel_valid || frame_ready);
+
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            draw_bank <= 0;
+            draining <= 0;
+            reads_done <= 0;
+        end else begin
+            if (state == CLEAR_TILE && tile_cmd_ready && bank_conflict)
+                draw_bank <= !draw_bank;
+            if (seal_tile) begin
+                drain_bank <= draw_bank;
+                drain_x <= tile_x[4:0];
+                drain_y <= tile_y[3:0];
+                draining <= 1;
+                reads_done <= 0;
+                read_address <= 0;
+            end else if (draining) begin
+                if (drain_read) begin
+                    output_address <= read_address;
+                    read_address <= read_address + 1'b1;
+                    reads_done <= &read_address;
+                end
+                if (frame_valid && frame_ready && (&output_address))
+                    draining <= 0;
+            end
+        end
+    end
+
+    fes_holly_opaque #(.TEXTURES(1)) raster (
+        .perspective_dividing,
+        .clk, .reset, .dither(active_dither), .cmd_valid(tile_cmd_valid), .cmd_ready(tile_cmd_ready), .cmd_op(tile_cmd),
+        .cmd_x(5'd0), .cmd_y(5'd0), .cmd_color(state == ISSUE ? stored[267:252] : 16'd0),
+        .visibility, .resolve, .sorted_translucent, .punch_through, .alpha_ref(active_alpha_ref),
+        .tag_read, .tag_address, .tag_data, .span_first, .span_last_x, .primitive_tag, .clear_argb, .clear_depth, .cmd_depth_equal(stored[268]),
+        .tri_x(tile_vertex_x), .tri_y(tile_vertex_y), .tri_depth(stored[251:156]),
+        .tri_u(stored_uv[107:54]), .tri_v(stored_uv[53:0]), .tri_argb(stored_argb), .tri_offset(stored_offset), .texture_depth, .material(stored_material),
+        .texture_half_offset, .texture_invalidate, .texture_write, .texture_write_word, .texture_write_span,
+        .texture_valid, .texture_ready, .texture_address, .texture_data,
+        .draw_bank, .drain_bank, .drain_read, .drain_address(read_address),
+        .pixel_valid(tile_pixel_valid), .pixel_ready(tile_pixel_ready),
+        .pixel_color(frame_color), .pixel_depth(unused_pixel_depth)
+    );
+
+    always_ff @(posedge clk) begin
+        frame_done <= 0;
+        if (reset) begin
+            state <= COLLECT;
+            start_pending <= 0;
+            init_pending <= 0;
+            continue_pending <= 0;
+            six_words <= 0;
+            feed_presort <= 0;
+            dither <= 0;
+            background_tag <= 0;
+            background_depth <= 0;
+            alpha_ref <= 8'hff;
+            frame_fault <= 0;
+            for (int i=0;i<8;i++) counts[i] <= 0;
+        end else begin
+            if (reg_valid) case (reg_word)
+                7'h0b: region_base <= reg_data[22:0];
+                7'h12: dither <= reg_data[3] && reg_data[2:0] == 1;
+                7'h1f: six_words <= reg_data[21];
+                7'h22: background_depth <= fes_holly_coords::depth_fixed(reg_data);
+                7'h23: background_tag <= reg_data[26:0];
+                7'h26: feed_presort <= reg_data[0];
+                7'h47: alpha_ref <= reg_data[7:0];
+                7'h49: programmed.ol_base <= reg_data[22:0];
+                7'h4a: programmed.isp_base <= reg_data[22:0];
+                7'h4b: programmed.ol_limit <= reg_data[22:0];
+                7'h4c: programmed.isp_limit <= reg_data[22:0];
+                7'h4f: {programmed.clip_y,programmed.clip_x} <= {reg_data[21:16],reg_data[5:0]};
+                7'h50: programmed.alloc <= reg_data[20:0];
+                7'h59: programmed.opb_init <= reg_data[22:0];
+                default: ;
+            endcase
+            if (start) begin
+                start_pending <= 1;
+                pending_render_context <= render_context;
+                pending_region <= region_base;
+                pending_background_tag <= background_tag;
+                pending_background_depth <= background_depth;
+                pending_six <= six_words;
+                pending_feed_presort <= feed_presort;
+                pending_dither <= dither;
+                pending_alpha_ref <= alpha_ref;
+            end
+            if (reset_lists) begin
+                init_pending <= 0;
+                continue_pending <= 0;
+                if (init_pending) begin
+                    counts[pending.isp_base[22:20]] <= 0;
+                    submit_context <= pending.isp_base[22:20];
+                end
+            end
+            if (list_init || continuation) begin
+                if ((init_pending || continue_pending) && !reset_lists) frame_fault <= 1;
+                pending <= programmed;
+                init_pending <= list_init;
+                continue_pending <= continuation;
+            end
+            if (strip_ready) counts[submit_context] <= counts[submit_context] + 20'(strip_size) - 2;
+            case (state)
+                COLLECT: if (frame_begin) begin
+                    start_pending <= start;
+                    active_context <= pending_render_context[2:0];
+                    active_dither <= pending_dither;
+                    active_alpha_ref <= pending_alpha_ref;
+                    state <= REGIONS;
+                end
+                REGIONS: if (region_done)
+                    state <= FINISH;
+                else if (clear_tile || draw || write_tile) begin
+                    if (32'(tile_x) >= TILES_X || 32'(tile_y) >= TILES_Y) frame_fault <= 1;
+                    if (clear_tile) state <= CLEAR_TILE;
+                    else if (draw) state <= POSITION;
+                end
+                CLEAR_TILE: if (tile_cmd_ready) state <= REGIONS;
+                POSITION: state <= BOUNDS;
+                BOUNDS: if (outside_tile) state <= REGIONS;
+                        else if (&in_range) state <= ISSUE;
+                        else frame_fault <= 1;
+                ISSUE: if (tile_cmd_ready && !bank_conflict) state <= REGIONS;
+                FINISH: if (!draining) begin
+                    frame_done <= 1;
+                    state <= COLLECT;
+                end
+                default: state <= COLLECT;
+            endcase
+        end
+    end
+    wire unused_fields = &{1'b0, reg_data[30:23]};
+`ifdef VERILATOR
+    assert property (@(posedge clk) disable iff (reset)
+        frame_valid && !frame_ready |=> frame_valid && $stable({frame_x, frame_y, frame_color}));
+    // Report at the falling edge, before the host stops on the sticky fault.
+    always @(negedge clk) begin
+        if (!reset && fault)
+            $display("Holly fault ta=%0d bin=%0d region=%0d frame=%0d list=%0d strip=%0d submit=%0d isp=%08x tsp=%08x tcw=%08x packet=%08x %08x %08x %08x %08x %08x %08x %08x",
+                     ta_fault,bin_fault,region_fault,frame_fault,list,strip_size,decoder.submit_mode,
+                     isp,tsp,tcw,decoder.words[0],decoder.words[1],decoder.words[2],decoder.words[3],
+                     decoder.words[4],decoder.words[5],decoder.words[6],decoder.words[7]);
+    end
+`endif
+endmodule

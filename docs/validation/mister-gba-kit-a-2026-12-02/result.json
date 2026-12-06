@@ -1,0 +1,189 @@
+{
+  "source": "714b43d530213e37d40f034c2b6ed38b368aed88",
+  "image": "179affbbd949d38652742a35735acf5cc9754043ab70157aa51b6cc6a1eed018",
+  "bundle": "e0098315243fa71614c7802c8ef33747f478bab012cd81e312b6dbe8c288ffcf",
+  "package": "9f02066faca0f7665044029807e8bc6b670c5bff842dc7254a5ee2408f1c0dc1",
+  "rbf_sha256": "401d070cc9c0076998fbc66acd5cb7b0c1178ded573bc44b4c35b76a00181820",
+  "diagnostic_sha256": "5d706aa31b515ac95b7b1e9de061f6e811eadaac5261a66cd58f952ac1d4ec18",
+  "hardware": [
+    {
+      "session_evidence": "1297750a-6805-4f31-b83a-5524dbc626d2-1",
+      "observed": {
+        "rgb_regions": [
+          [
+            50,
+            0,
+            589,
+            89
+          ],
+          [
+            50,
+            90,
+            589,
+            179
+          ],
+          [
+            50,
+            180,
+            589,
+            269
+          ]
+        ],
+        "keys": {
+          "primary": {
+            "A": 254.0,
+            "B": 1.0,
+            "Select": 1.0,
+            "Start": 254.0,
+            "Right": 254.0,
+            "Left": 1.0,
+            "Up": 254.0,
+            "Down": 1.0,
+            "R": 254.0,
+            "L": 1.0
+          },
+          "secondary": {
+            "A": 1.0,
+            "B": 254.0,
+            "Select": 254.0,
+            "Start": 1.0,
+            "Right": 1.0,
+            "Left": 254.0,
+            "Up": 1.0,
+            "Down": 254.0,
+            "R": 1.0,
+            "L": 254.0
+          },
+          "neutral": {
+            "A": 1.0,
+            "B": 1.0,
+            "Select": 1.0,
+            "Start": 1.0,
+            "Right": 1.0,
+            "Left": 1.0,
+            "Up": 1.0,
+            "Down": 1.0,
+            "R": 1.0,
+            "L": 1.0
+          },
+          "released": {
+            "A": 1.0,
+            "B": 1.0,
+            "Select": 1.0,
+            "Start": 1.0,
+            "Right": 1.0,
+            "Left": 1.0,
+            "Up": 1.0,
+            "Down": 1.0,
+            "R": 1.0,
+            "L": 1.0
+          }
+        },
+        "audio": {
+          "left": {
+            "rms": 1627.0,
+            "frequency_hz": 440,
+            "marker_amplitude": 996.2
+          },
+          "right": {
+            "rms": 1627.0,
+            "frequency_hz": 440,
+            "marker_amplitude": 996.2
+          }
+        }
+      }
+    },
+    {
+      "session_evidence": "80f77591-6394-485f-bcbd-938a18387cf8-2",
+      "observed": {
+        "rgb_regions": [
+          [
+            50,
+            0,
+            589,
+            89
+          ],
+          [
+            50,
+            90,
+            589,
+            179
+          ],
+          [
+            50,
+            180,
+            589,
+            269
+          ]
+        ],
+        "keys": {
+          "primary": {
+            "A": 254.0,
+            "B": 1.0,
+            "Select": 1.0,
+            "Start": 254.0,
+            "Right": 254.0,
+            "Left": 1.0,
+            "Up": 254.0,
+            "Down": 1.0,
+            "R": 254.0,
+            "L": 1.0
+          },
+          "secondary": {
+            "A": 1.0,
+            "B": 254.0,
+            "Select": 254.0,
+            "Start": 1.0,
+            "Right": 1.0,
+            "Left": 254.0,
+            "Up": 1.0,
+            "Down": 254.0,
+            "R": 1.0,
+            "L": 254.0
+          },
+          "neutral": {
+            "A": 1.0,
+            "B": 1.0,
+            "Select": 1.0,
+            "Start": 1.0,
+            "Right": 1.0,
+            "Left": 1.0,
+            "Up": 1.0,
+            "Down": 1.0,
+            "R": 1.0,
+            "L": 1.0
+          },
+          "released": {
+            "A": 1.0,
+            "B": 1.0,
+            "Select": 1.0,
+            "Start": 1.0,
+            "Right": 1.0,
+            "Left": 1.0,
+            "Up": 1.0,
+            "Down": 1.0,
+            "R": 1.0,
+            "L": 1.0
+          }
+        },
+        "audio": {
+          "left": {
+            "rms": 1627.0,
+            "frequency_hz": 440,
+            "marker_amplitude": 996.0
+          },
+          "right": {
+            "rms": 1627.0,
+            "frequency_hz": 440,
+            "marker_amplitude": 996.0
+          }
+        }
+      }
+    }
+  ],
+  "pong_launch_stop_cycles": 2,
+  "baseline_restore": [
+    "sw gen 1246 selected 77d3133f54ffe8903e4c0d25ebd7059d2089171a563f87a3bd328067ff1b3170 active 77d3133f54ffe8903e4c0d25ebd7059d2089171a563f87a3bd328067ff1b3170 no-pending",
+    "idle"
+  ]
+}

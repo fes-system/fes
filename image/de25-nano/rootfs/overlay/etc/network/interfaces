@@ -1,0 +1,8 @@
+auto lo
+iface lo inet loopback
+
+# The Terasic device tree's ethernet0 alias is eth0 without userspace renaming.
+auto eth0
+iface eth0 inet dhcp
+    # Keep trying after the initial discovery window while boot continues.
+    udhcpc_opts -b

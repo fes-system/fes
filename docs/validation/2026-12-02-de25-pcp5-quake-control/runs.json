@@ -1,0 +1,122 @@
+[
+  {
+    "run_directory": "/data/projects/fes-pcp5-quake-control.NP78qr/kit",
+    "source": "3dd77a8461f69963d81b7d8e4b02fbd16599bf79",
+    "package_id": "e01958f06cdc91eac5fd47de787751a55ea2353029376b2c565bd89794c5b695",
+    "package_sha256": "3933663e39ad7d1175b0a5dfd03af686fb5956843c13b0c0c1ba8a3892803cca",
+    "kit_serial": "TRWU8J8G",
+    "disk_id": "e69a4cb6462a79c47f55adef11d41c652481017dd541ae980cf27beed5e4823c",
+    "fixture": {
+      "demo1_sha256": "893e5279e3a84fed0416a1101dfc2b6bca1ebd28787323daa8e22cefe54883c1",
+      "mode0_cfg_sha256": "21749242ed4ce16260ae563eef471c1cc735cc5a71832b0956bbaf6a16fead49",
+      "pak0_sha256": "35a9c55e5e5a284a159ad2a62e0e8def23d829561fe2f54eb402dbc0a9a946af",
+      "quake_exe_sha256": "7cdb244122cc607cc6f162524bfcac60f6d11d8ca2ff07473d6cd962311161fb"
+    },
+    "result_json_sha256": "cf62c1a42023fdb338173ed2ea9225d2fe538a8ef61a23f082afc92b922d15a4",
+    "restore_sha256": "5ec2c90221211fb435f0274efa611df6305840cf0f12391dd35122335bcfc0f4",
+    "restore_checks": 21,
+    "restored": true,
+    "verdict": "PASS",
+    "sound_on": {
+      "command": "quake -condebug -nocdaudio +exec mode0.cfg +timedemo demo1",
+      "delta_sha256": "6b845141f96a056438adda4d3da062fc17ac568c3aa3c1d6a69e2ea60a2cac80",
+      "fps": 11.6,
+      "frames": 969,
+      "game_id": "fpga-d25-pc-hil-quake-sound-on-f62d24f0008f-e4e1928785fc",
+      "host_launch_to_result_upper_bound_seconds": 119.38918225700036,
+      "log_sha256": "961f3983f4e485138830ce3084f78ebd849c42ab289ba1acc46b64e53b334752",
+      "mode": "320x200",
+      "seconds": 83.7,
+      "soundinfo": {
+        "samplebits": 8,
+        "samples": 4096,
+        "speed": 11025,
+        "stereo": 0
+      },
+      "frame_delta": 0.25114390432098765,
+      "loud_windows": 105,
+      "windows": 105,
+      "audio_sha256": "c382d37ad97622a6894818543212f7b4ea0f9468bed8d1d818d4f783db171fdf"
+    },
+    "sound_off": {
+      "command": "quake -condebug -nosound -nocdaudio +exec mode0.cfg +timedemo demo1",
+      "delta_sha256": "da3597876a01ad343267eed9c31e6c5e6b9cb90b3f68b1a17026ad0adee9ed63",
+      "fps": 12.0,
+      "frames": 969,
+      "game_id": "fpga-d25-pc-hil-quake-sound-off-f62d24f0008f-279ca5202fe7",
+      "host_launch_to_result_upper_bound_seconds": 114.44203191297129,
+      "log_sha256": "6f219cbcdfe82db2ace6c1f6288a134261080cae05eb7cceb1ff4f5efc0c79ec",
+      "mode": "320x200",
+      "seconds": 80.8,
+      "frame_delta": 0.1271064814814815,
+      "loud_windows": 0,
+      "windows": 105,
+      "audio_sha256": "feec2008dec399067bd45fd3655a06e18c160b5f5d2b4d5e0a8a67d98a294cf1"
+    }
+  },
+  {
+    "run_directory": "/data/projects/fes-pcp5-quake-calibrated.i1Tt9I/kit",
+    "source": "3dd77a8461f69963d81b7d8e4b02fbd16599bf79",
+    "package_id": "e01958f06cdc91eac5fd47de787751a55ea2353029376b2c565bd89794c5b695",
+    "package_sha256": "3933663e39ad7d1175b0a5dfd03af686fb5956843c13b0c0c1ba8a3892803cca",
+    "kit_serial": "TRWU8J8G",
+    "disk_id": "e69a4cb6462a79c47f55adef11d41c652481017dd541ae980cf27beed5e4823c",
+    "fixture": {
+      "demo1_sha256": "893e5279e3a84fed0416a1101dfc2b6bca1ebd28787323daa8e22cefe54883c1",
+      "mode0_cfg_sha256": "21749242ed4ce16260ae563eef471c1cc735cc5a71832b0956bbaf6a16fead49",
+      "pak0_sha256": "35a9c55e5e5a284a159ad2a62e0e8def23d829561fe2f54eb402dbc0a9a946af",
+      "quake_exe_sha256": "7cdb244122cc607cc6f162524bfcac60f6d11d8ca2ff07473d6cd962311161fb"
+    },
+    "result_json_sha256": "7624d07b582bf61964effe5fddaf5229abbd45927e13550936007a0b39f0b7c3",
+    "restore_sha256": "5ec2c90221211fb435f0274efa611df6305840cf0f12391dd35122335bcfc0f4",
+    "restore_checks": 21,
+    "restored": true,
+    "verdict": "PASS",
+    "sound_on": {
+      "clock_calibration": {
+        "difference_seconds": 0.5820105052553117,
+        "guest_seconds": 146,
+        "host_seconds": 145.4179894947447
+      },
+      "command": "quake -condebug -nocdaudio +exec mode0.cfg +timedemo demo1",
+      "delta_sha256": "947040125efae04bc3f40be7f25d565c932094f5e7cdc9ed1592bcea8a2b2985",
+      "fps": 11.6,
+      "frames": 969,
+      "game_id": "fpga-d25-pc386-hil-quake-sound-on-3f294f6a71af-72b8005f5a46",
+      "host_launch_to_result_upper_bound_seconds": 104.4434636477381,
+      "log_sha256": "61a1b729d6156c317abd503753aae5bb37db42b8685f73e64b1265be37bbbe03",
+      "mode": "320x200",
+      "seconds": 83.7,
+      "soundinfo": {
+        "samplebits": 8,
+        "samples": 4096,
+        "speed": 11025,
+        "stereo": 0
+      },
+      "frame_delta": 0.025461033950617284,
+      "loud_windows": 99,
+      "windows": 99,
+      "audio_sha256": "e1e1815e56454fad20b4dbe2f17babd9d73d547e7941d83e35317c9b96b79d92"
+    },
+    "sound_off": {
+      "clock_calibration": {
+        "difference_seconds": 0.8045083987526596,
+        "guest_seconds": 133,
+        "host_seconds": 132.19549160124734
+      },
+      "command": "quake -condebug -nosound -nocdaudio +exec mode0.cfg +timedemo demo1",
+      "delta_sha256": "f471efefa1a0b602515038477366bf40cc177ea9265eb9d0fec6aba06971b20c",
+      "fps": 12.0,
+      "frames": 969,
+      "game_id": "fpga-d25-pc386-hil-quake-sound-off-3f294f6a71af-460709715ed5",
+      "host_launch_to_result_upper_bound_seconds": 92.03553748782724,
+      "log_sha256": "6f219cbcdfe82db2ace6c1f6288a134261080cae05eb7cceb1ff4f5efc0c79ec",
+      "mode": "320x200",
+      "seconds": 80.8,
+      "frame_delta": 0.023777006172839506,
+      "loud_windows": 0,
+      "windows": 100,
+      "audio_sha256": "17d7361d58042a689eb4cc19e3f2a3c219682de709566ee83a865812389594fa"
+    }
+  }
+]

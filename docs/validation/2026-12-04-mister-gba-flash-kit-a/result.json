@@ -1,0 +1,59 @@
+{
+  "kit": "A",
+  "source_commit": "a466d37779ad7f567f50437ac720fb9dc3cd38d3",
+  "bundle": "7b2ae7a11494019f151c2ce0ee07e0967d9daf40f767d2e43b25afe1afb9f615",
+  "base_image": "179affbbd949d38652742a35735acf5cc9754043ab70157aa51b6cc6a1eed018",
+  "rbf_sha256": "401d070cc9c0076998fbc66acd5cb7b0c1178ded573bc44b4c35b76a00181820",
+  "package_id": "9f02066faca0f7665044029807e8bc6b670c5bff842dc7254a5ee2408f1c0dc1",
+  "flash": {
+    "game_id": "fpga-firered-a466d3777-flash-kit-a-flash-1fcc1994917a",
+    "rom_sha256": "729041b940afe031302d630fdbe57c0c145f3f7b6d9b8eca5e98678d0ca4d059",
+    "payload_bytes": 131072,
+    "layout": "mister.gba.flash",
+    "payload_sha256": "6f7565bea921dcf470a5e0f87ba41c41c5189a558d3a1d1b8a0bb4e2f0ebd617",
+    "record_sha256": "24145b22e78de39596f0fe846d5dcb25c2811faaa5723121e6608bae3813a139",
+    "identical_record_at_relaunch": true,
+    "generations": [
+      1,
+      2
+    ],
+    "both_stops_returned_to_native_menu": true,
+    "observed_game_checkpoint": "FireRed Rev 1, Continue player AAA in Pallet Town at the saved position beside the rug",
+    "frames": {
+      "flash-save-prompt.jpg": "b1e20a293f106ab9fbb54bfab2a059b9298dc6bcb78a6ae013cfc312ae2b1523",
+      "flash-saving.jpg": "e2043e022721a9e4e881b37bec0b326a4ba677a16fc9b56374c8e9c2c9e474db",
+      "flash-menu.jpg": "1ce7446e79a4344ab06817f5fbfec76d80c8dfd127274842788143c0a2e15028",
+      "flash-continue.jpg": "435deb2a2d13dcd0792f93b9bc4d5ffaee9b189dba844ba0305d44b536aacb1b",
+      "flash-loaded.jpg": "7513e7ab1a8231846af378efd8985b74eb5d9dff6a21e0bcc9540fb54d3f827c"
+    },
+    "non_erased_bytes_by_64k_bank": [
+      64741,
+      48618
+    ]
+  },
+  "sram": {
+    "game_id": "fpga-wario-land-4-a466d3777-flash-kit-a-sram-187b426dec64",
+    "rom_sha256": "d16c7bf6e62bb84049fff1b387108fbd1e6e2cd38ca994ab5310dd9cbf9ba414",
+    "payload_bytes": 32768,
+    "layout": "mister.gba.sram",
+    "payload_sha256": "2cf8db4ec9d6fc1ee13976b3ab283b529e1df08bd46e704bcc88ba1ee77408b4",
+    "record_sha256": "d987a546fa7eb523179aa0b7648348f28ec0c3d0c6b7a5a79ada105327667400",
+    "identical_record_at_relaunch": true,
+    "generations": [
+      3,
+      4
+    ],
+    "both_stops_returned_to_native_menu": true,
+    "observed_game_checkpoint": "Wario Land 4 File B on Hard loaded into Entry Passage",
+    "frames": {
+      "sram-empty-slots.jpg": "36f8f7488b75f7c264929ea2a6a8873afd743856892ff7561c691af962f7f646",
+      "sram-menu.jpg": "414fb4483a8aba6b4eb7aee512e03f0894b2860ff66afb88e62007c27878ee86",
+      "sram-file-b-hard.jpg": "c3eaeb188f0473c1db567a54dddec372381c1896fa7f1555488deb18cf254fcb",
+      "sram-loaded.jpg": "7fc9450bc222c3f2f8f3cc9c9ba07bf910488418ed06f9c9807e2e72f4d42693"
+    },
+    "non_erased_bytes_by_64k_bank": [
+      32768
+    ]
+  },
+  "baseline_restored": true
+}

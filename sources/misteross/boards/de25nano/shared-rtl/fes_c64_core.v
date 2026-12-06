@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+`include "fes_computer.vh"
+`include "c64_bus.vh"
+// Commodore 64 machine, control and media for a board without linked ROM
+// lanes (fes.computer 1.0 with
+// fes.fabric.firmware-upload). The machine sources are the DE10 core's; this
+// replaces its shell. clk_sys is the machine's 52.224 MHz. The 36 KiB of
+// firmware arrives through the mailbox front end before execution can be
+// released. The D64 uses the board SDRAM through the media port. Both
+// cartridge sockets are vacant. The machine hands its pixel-clock picture
+// to the session display.
+// Board wrappers own clocks, HPS transport, HDMI and audio serialization.
+// No FPGA-family primitive belongs here.
+module fes_c64_core #(
+    parameter [127:0] BUILD_ID = 128'd0
+) (
+    input wire clk_sys, pixel_clk, reset_hold,
+    input wire [31:0] gpo,
+    output wire [31:0] gpi,
+    output wire exec_reset,
+`ifdef FES_DE25_NATIVE_C64
+    output reg [31:0] fetch_count = 32'd0,
+    output reg [15:0] fetch_address = 16'd0,
+`endif
+    output wire [27:0] machine_video,
+    output wire signed [15:0] audio_sample,
+    output wire display_request,
+    output wire [6:0] display_opcode,
+    output wire [7:0] display_index,
+    output wire [15:0] display_argument,
+    input wire display_response_valid, display_response_error,
+    input wire [15:0] display_response_data,
+    input wire display_quiesced,
+    // Board SDRAM, one halfword a command (fes_de25_sdram).
+    input wire sdram_reset,
+    output wire [31:0] sdram_address,
+    output wire sdram_read, sdram_write,
+    output wire [15:0] sdram_writedata,
+    output wire [1:0] sdram_byteenable,
+    input wire sdram_waitrequest,
+    input wire [15:0] sdram_readdata,
+    input wire sdram_readdatavalid, sdram_writeresponsevalid
+);
+    localparam [31:0] FIRMWARE_BYTES = 32'd36864;
+    // One register drives the machine's reset input, so the mailbox's execution
+    // hold and the transport level each reach a single register.
+    (* preserve, dont_merge *) reg machine_reset = 1'b1;
+    always @(posedge clk_sys) machine_reset <= exec_reset || reset_hold;
+    wire [31:0] mailbox_gpo, mailbox_gpi;
+    wire [15:0] firmware_write_addr, firmware_write_data;
+    wire [1:0] firmware_write_enable;
+    fes_firmware_upload #(.AW(16), .BYTES(FIRMWARE_BYTES)) firmware (
+        .clk(clk_sys), .gpo(gpo), .gpi(gpi),
+        .mailbox_gpo(mailbox_gpo), .mailbox_gpi(mailbox_gpi), .exec_reset(exec_reset),
+        .ready(), .write_addr(firmware_write_addr), .write_data(firmware_write_data),
+        .write_enable(firmware_write_enable), .write_ready(1'b1)
+    );
+
+    wire [143:0] keyboard_rows;
+    wire [15:0] controller_buttons;
+    wire [17:0] media_write_addr;
+    wire [15:0] media_write_data;
+    wire [1:0] media_write_enable, unit0_state;
+    wire media_write_ready;
+    fes_computer_mailbox_core #(
+        .ENABLE_KEYBOARD(1), .ENABLE_PORTS(1), .ENABLE_AUDIO(1), .ENABLE_C64_DISK(1),
+        .ENABLE_SESSION_DISPLAY(1), .ENABLE_HPS_DDR_WINDOW(0),
+        .ENABLE_MEDIA_BACKPRESSURE(1),
+        .MEDIA_AW(18),
+        .UNIT0_MIN(`FES_COMPUTER_C64_DISK_BYTES),
+        .UNIT0_MAX(`FES_COMPUTER_C64_DISK_BYTES)
+    ) gp_mailbox (
+        .clk(clk_sys), .gpo(mailbox_gpo), .build_id(BUILD_ID), .gpi(mailbox_gpi),
+        .exec_reset(exec_reset), .keyboard_rows(keyboard_rows),
+        .controller_buttons(controller_buttons),
+        .mouse_valid(), .mouse_dx(), .mouse_dy(), .mouse_buttons(), .mouse_ready(1'b0),
+        .media_write_busy(1'b0), .media_changed(1'b0), .media_reset(1'b0), .media_frozen(),
+        .media_read_req(), .media_read_addr(), .media_read_ready(1'b0), .media_read_data(8'd0),
+        .save_ready(1'b0), .save_busy(1'b0), .save_size(15'd0),
+        .media_write_addr(media_write_addr), .media_write_data(media_write_data),
+        .media_write_enable(media_write_enable), .media_write_unit(),
+        .media_write_ready(media_write_ready),
+        .unit0_state(unit0_state), .unit0_size(),
+        .unit1_state(), .unit1_size(),
+        .display_request(display_request), .display_opcode(display_opcode),
+        .display_index(display_index), .display_argument(display_argument),
+        .display_response_valid(display_response_valid),
+        .display_response_error(display_response_error),
+        .display_response_data(display_response_data),
+        .display_quiesced(display_quiesced),
+        .storage_request(), .storage_opcode(), .storage_index(), .storage_argument(),
+        .storage_response_valid(1'b0), .storage_response_error(1'b0), .storage_response_data(16'd0),
+        .execution_accepted()
+    );
+
+    wire disk_fetch, disk_fetch_ready;
+    wire [17:0] disk_addr;
+    wire [7:0] disk_byte;
+    fes_media_sdram #(.BASE(32'd0), .AW(18)) media_store (
+        .clk(clk_sys), .reset(sdram_reset),
+        .write_addr(media_write_addr), .write_data(media_write_data),
+        .write_enable(media_write_enable), .write_ready(media_write_ready),
+        .stream_enable(1'b0), .stream_bytes(19'd0),
+        .stream_valid(), .stream_data(), .stream_take(1'b0),
+        .fetch(disk_fetch), .fetch_addr(disk_addr),
+        .fetch_ready(disk_fetch_ready), .fetch_data(disk_byte),
+        .address(sdram_address), .read(sdram_read), .write(sdram_write),
+        .writedata(sdram_writedata), .byteenable(sdram_byteenable),
+        .waitrequest(sdram_waitrequest), .readdata(sdram_readdata),
+        .readdatavalid(sdram_readdatavalid), .writeresponsevalid(sdram_writeresponsevalid)
+    );
+
+    wire [7:0] red, green, blue;
+    wire machine_de, machine_hs, machine_vs;
+`ifdef FES_DE25_NATIVE_C64
+    wire decoded;
+    wire [15:0] decoded_address;
+    always @(posedge clk_sys) begin
+        if (!exec_reset && !reset_hold && decoded) begin
+            fetch_count <= fetch_count + 1'b1;
+            fetch_address <= decoded_address;
+        end
+    end
+`endif
+    /* verilator lint_off PINCONNECTEMPTY */
+    c64_machine machine (
+        .clk_sys(clk_sys), .reset(machine_reset),
+        .keyboard_rows(keyboard_rows), .controller_buttons(controller_buttons),
+        .disk_addr(disk_addr), .disk_byte(disk_byte),
+        .disk_fetch(disk_fetch), .disk_fetch_ready(disk_fetch_ready),
+        .disk_ready(!sdram_reset && unit0_state == 2'(`FES_COMPUTER_MEDIA_STATE_READY)),
+        .slot1_request(), .slot2_request(),
+        .slot1_response(`C64_BUS_RSP'd0), .slot2_response(`C64_BUS_RSP'd0),
+        .video_clk(pixel_clk),
+        .red(red), .green(green), .blue(blue), .de(machine_de), .hsync(machine_hs), .vsync(machine_vs),
+        .audio_sample(audio_sample),
+        .debug_stage(), .debug_error(), .debug_iec(), .debug_pc(),
+`ifdef FES_DE25_NATIVE_C64
+        .decoded(decoded), .decoded_address(decoded_address),
+`endif
+        .firmware_write_addr(firmware_write_addr), .firmware_write_data(firmware_write_data),
+        .firmware_write_enable(firmware_write_enable)
+    );
+    /* verilator lint_on PINCONNECTEMPTY */
+    assign machine_video = {1'b1, machine_vs, machine_hs, machine_de, red, green, blue};
+endmodule

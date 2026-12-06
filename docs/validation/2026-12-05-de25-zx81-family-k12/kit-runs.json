@@ -1,0 +1,836 @@
+{
+ "record": "docs/validation/2026-12-05-de25-zx81-family-k12/summary.md",
+ "plan": "docs/plans/zx81-game-corpus.md",
+ "board": "DE25 (Kit D25, de25-j8g, TRWU8J8G)",
+ "dates": [
+  "2026-12-04",
+  "2026-12-05"
+ ],
+ "head": "2a1033399bb299cfca3e5c7e388250b4bf0ab436",
+ "seal_revision": "b041c4adf311c1fbbb55a17eae010eceb5270845",
+ "packages": {
+  "fes.zx81": {
+   "slug": "fes.zx81-zx81",
+   "package_id": "d51365060e15db22cd100722c2f8fb0728a8ebf0d50eb0304cabfa8110b2cc25",
+   "package_sha256": "496f2cde93edac478554bf38b1cd755a75bc2971145d69abbc7e7b51bb7bcdb8",
+   "rbf_sha256": "91b207c131524371658bc3d0ed15991d48e80d28ecbe31ccbe3ed947bc491572",
+   "build_id": "b8791f6bf709889d6f7cedf7da17e819",
+   "source_revision": "b041c4adf311c1fbbb55a17eae010eceb5270845"
+  },
+  "fes.zx80": {
+   "slug": "fes.zx81-zx80",
+   "package_id": "96c7a8e173b059eb72fcbe7e47cc116baaab0963bdaf0901b1db3cc5f190ef82",
+   "package_sha256": "f406b30391c764d1e446922822297591fdd261431c8a5ef2ae4e3c0fdbc34aa5",
+   "rbf_sha256": "3e41f520af2ec98fc71b8cef836951ed757e9993301e0a91dad96ff55a60216b",
+   "build_id": "98f0fc60315cf7a34eeeef3490936e12",
+   "source_revision": "b041c4adf311c1fbbb55a17eae010eceb5270845"
+  },
+  "fes.ts1000": {
+   "slug": "fes.zx81-ts1000",
+   "package_id": "4d6a2029acb0a4e2dff4cf7ccbcb77659df0b780e01aeae12b260a9f401d1d8f",
+   "package_sha256": "45c2bba0805a175452c9b47101fd0d3206aec8d374985df0b78b178076db0763",
+   "rbf_sha256": "83c084f373e4448b8a84396af394294f39dcdbd808c95ed1a728cfa123f6c5a9",
+   "build_id": "75df1abdd87e5263738598b8ef618833",
+   "source_revision": "b041c4adf311c1fbbb55a17eae010eceb5270845"
+  },
+  "fes.ts1500": {
+   "slug": "fes.zx81-ts1500",
+   "package_id": "c8e5ded8e0ef480f1d36d0205df17285dcd4b879b92e87af4b26beb7113d5cf7",
+   "package_sha256": "14b71d74af42368e2bf7a50dc20d9c9452c07e6a71211a4df19551716ccaca9d",
+   "rbf_sha256": "b562c1942ce1394bb37fff432252dbecde8850f19e3c6d50a77e25374b8a032f",
+   "build_id": "92e62a11da82dc0191bf0af90ecd333e",
+   "source_revision": "b041c4adf311c1fbbb55a17eae010eceb5270845"
+  }
+ },
+ "claims": [
+  {
+   "id": "K12-a1",
+   "evidence": "powerboat:/data/de25-zx81-corpus/K12-a1",
+   "in_use": "2026-12-04T20:50:41+02:00",
+   "free": "2026-12-04T21:26:05+02:00",
+   "hold": [
+    "2026-12-04T21:07:06+02:00",
+    "2026-12-04T21:25:37+02:00"
+   ],
+   "head": "2a1033399bb299cfca3e5c7e388250b4bf0ab436",
+   "verdict": "PASS",
+   "restore": "PASS",
+   "kit": {
+    "image_sha256": "cacaa8daef0e15e39f4d59e7d4e8a3903b0e7db6cc960a4c64df063b602e6f20",
+    "boot_id_before": "895bd840-01ee-499e-a03c-3fbdcfb65132",
+    "boot_id_after": "895bd840-01ee-499e-a03c-3fbdcfb65132",
+    "tested_bundle": "3124a86a357b460bcb767ee7495782bf9fa71f08b619c0c157d543d386900359",
+    "restored_bundle": "f33e0412bdaae8fc5167d8b563c8af88ac0c60e8c270184ba524605240c54a0c",
+    "runtime_sha256": "0e8b6397ef98473f11be96eb647990a65852b98d000ef7da64d3037387faae48"
+   },
+   "smoke": {
+    "fes.zx81": "PASS",
+    "fes.zx80": "PASS",
+    "fes.ts1000": "PASS",
+    "fes.ts1500": "PASS"
+   },
+   "conformance": {
+    "fes.zx81": "PASS",
+    "fes.zx80": "PASS",
+    "fes.ts1000": "PASS",
+    "fes.ts1500": "PASS"
+   },
+   "status": "smoke, conformance, restore; Z1 r1 counted. Z2 r1 not counted (calibration dropped a key, crop misaligned). Paused for Deano at a safe point after Z2 r1."
+  },
+  {
+   "id": "K12s1-a1",
+   "evidence": "powerboat:/data/de25-zx81-corpus/K12s1-a1",
+   "in_use": "2026-12-05T12:12:55+02:00",
+   "free": "2026-12-05T12:55:41+02:00",
+   "hold": [
+    "2026-12-05T12:29:31+02:00",
+    "2026-12-05T12:55:09+02:00"
+   ],
+   "head": "2a1033399bb299cfca3e5c7e388250b4bf0ab436",
+   "verdict": "PASS",
+   "restore": "PASS",
+   "kit": {
+    "image_sha256": "cacaa8daef0e15e39f4d59e7d4e8a3903b0e7db6cc960a4c64df063b602e6f20",
+    "boot_id_before": "895bd840-01ee-499e-a03c-3fbdcfb65132",
+    "boot_id_after": "895bd840-01ee-499e-a03c-3fbdcfb65132",
+    "tested_bundle": "3124a86a357b460bcb767ee7495782bf9fa71f08b619c0c157d543d386900359",
+    "restored_bundle": "f33e0412bdaae8fc5167d8b563c8af88ac0c60e8c270184ba524605240c54a0c",
+    "runtime_sha256": "0e8b6397ef98473f11be96eb647990a65852b98d000ef7da64d3037387faae48"
+   },
+   "smoke": {
+    "fes.zx81": "PASS",
+    "fes.zx80": "PASS",
+    "fes.ts1000": "PASS",
+    "fes.ts1500": "PASS"
+   },
+   "conformance": {
+    "fes.zx81": "PASS",
+    "fes.zx80": "PASS",
+    "fes.ts1000": "PASS",
+    "fes.ts1500": "PASS"
+   },
+   "status": "smoke, conformance, restore; Z6 r1, r2"
+  },
+  {
+   "id": "K12s4-a1",
+   "evidence": "powerboat:/data/de25-zx81-corpus/K12s4-a1",
+   "in_use": "2026-12-05T14:44:04+02:00",
+   "free": "2026-12-05T15:21:32+02:00",
+   "hold": [
+    "2026-12-05T15:00:36+02:00",
+    "2026-12-05T15:21:05+02:00"
+   ],
+   "head": "2a1033399bb299cfca3e5c7e388250b4bf0ab436",
+   "verdict": "PASS",
+   "restore": "PASS",
+   "kit": {
+    "image_sha256": "cacaa8daef0e15e39f4d59e7d4e8a3903b0e7db6cc960a4c64df063b602e6f20",
+    "boot_id_before": "895bd840-01ee-499e-a03c-3fbdcfb65132",
+    "boot_id_after": "895bd840-01ee-499e-a03c-3fbdcfb65132",
+    "tested_bundle": "3124a86a357b460bcb767ee7495782bf9fa71f08b619c0c157d543d386900359",
+    "restored_bundle": "f33e0412bdaae8fc5167d8b563c8af88ac0c60e8c270184ba524605240c54a0c",
+    "runtime_sha256": "0e8b6397ef98473f11be96eb647990a65852b98d000ef7da64d3037387faae48"
+   },
+   "smoke": {
+    "fes.zx81": "PASS",
+    "fes.zx80": "PASS",
+    "fes.ts1000": "PASS",
+    "fes.ts1500": "PASS"
+   },
+   "conformance": {
+    "fes.zx81": "PASS",
+    "fes.zx80": "PASS",
+    "fes.ts1000": "PASS",
+    "fes.ts1500": "PASS"
+   },
+   "status": "smoke, conformance, restore; Z2 r1, r2 (rerun)"
+  },
+  {
+   "id": "K12s6-a1",
+   "evidence": "powerboat:/data/de25-zx81-corpus/K12s6-a1",
+   "in_use": "2026-12-05T16:40:01+02:00",
+   "free": "2026-12-05T17:17:15+02:00",
+   "hold": [
+    "2026-12-05T16:56:32+02:00",
+    "2026-12-05T17:16:48+02:00"
+   ],
+   "head": "2a1033399bb299cfca3e5c7e388250b4bf0ab436",
+   "verdict": "PASS",
+   "restore": "PASS",
+   "kit": {
+    "image_sha256": "cacaa8daef0e15e39f4d59e7d4e8a3903b0e7db6cc960a4c64df063b602e6f20",
+    "boot_id_before": "895bd840-01ee-499e-a03c-3fbdcfb65132",
+    "boot_id_after": "895bd840-01ee-499e-a03c-3fbdcfb65132",
+    "tested_bundle": "3124a86a357b460bcb767ee7495782bf9fa71f08b619c0c157d543d386900359",
+    "restored_bundle": "f33e0412bdaae8fc5167d8b563c8af88ac0c60e8c270184ba524605240c54a0c",
+    "runtime_sha256": "0e8b6397ef98473f11be96eb647990a65852b98d000ef7da64d3037387faae48"
+   },
+   "smoke": {
+    "fes.zx81": "PASS",
+    "fes.zx80": "PASS",
+    "fes.ts1000": "PASS",
+    "fes.ts1500": "PASS"
+   },
+   "conformance": {
+    "fes.zx81": "PASS",
+    "fes.zx80": "PASS",
+    "fes.ts1000": "PASS",
+    "fes.ts1500": "PASS"
+   },
+   "status": "smoke, conformance, restore; Z3 r1 (rerun), r2"
+  },
+  {
+   "id": "K12s7-a1",
+   "evidence": "powerboat:/data/de25-zx81-corpus/K12s7-a1",
+   "in_use": "2026-12-05T17:28:08+02:00",
+   "free": "2026-12-05T18:05:03+02:00",
+   "hold": [
+    "2026-12-05T17:44:26+02:00",
+    "2026-12-05T18:04:30+02:00"
+   ],
+   "head": "2a1033399bb299cfca3e5c7e388250b4bf0ab436",
+   "verdict": "FAIL",
+   "restore": "PASS",
+   "kit": {
+    "image_sha256": "cacaa8daef0e15e39f4d59e7d4e8a3903b0e7db6cc960a4c64df063b602e6f20",
+    "boot_id_before": "895bd840-01ee-499e-a03c-3fbdcfb65132",
+    "boot_id_after": "895bd840-01ee-499e-a03c-3fbdcfb65132",
+    "tested_bundle": "3124a86a357b460bcb767ee7495782bf9fa71f08b619c0c157d543d386900359",
+    "restored_bundle": "f33e0412bdaae8fc5167d8b563c8af88ac0c60e8c270184ba524605240c54a0c",
+    "runtime_sha256": "0e8b6397ef98473f11be96eb647990a65852b98d000ef7da64d3037387faae48"
+   },
+   "smoke": {
+    "fes.zx81": "PASS",
+    "fes.zx80": "PASS",
+    "fes.ts1000": "PASS",
+    "fes.ts1500": "FAIL"
+   },
+   "conformance": {
+    "fes.zx81": "PASS",
+    "fes.zx80": "PASS",
+    "fes.ts1000": "PASS",
+    "fes.ts1500": "PASS"
+   },
+   "status": "conformance and restore PASS; fes.ts1500 smoke FAIL (home_after_stop black, once); Z4 r1, r2"
+  },
+  {
+   "id": "K12s8-a1",
+   "evidence": "powerboat:/data/de25-zx81-corpus/K12s8-a1",
+   "in_use": "2026-12-05T18:16:14+02:00",
+   "free": "2026-12-05T18:53:53+02:00",
+   "hold": [
+    "2026-12-05T18:32:46+02:00",
+    "2026-12-05T18:53:25+02:00"
+   ],
+   "head": "2a1033399bb299cfca3e5c7e388250b4bf0ab436",
+   "verdict": "PASS",
+   "restore": "PASS",
+   "kit": {
+    "image_sha256": "cacaa8daef0e15e39f4d59e7d4e8a3903b0e7db6cc960a4c64df063b602e6f20",
+    "boot_id_before": "895bd840-01ee-499e-a03c-3fbdcfb65132",
+    "boot_id_after": "895bd840-01ee-499e-a03c-3fbdcfb65132",
+    "tested_bundle": "3124a86a357b460bcb767ee7495782bf9fa71f08b619c0c157d543d386900359",
+    "restored_bundle": "f33e0412bdaae8fc5167d8b563c8af88ac0c60e8c270184ba524605240c54a0c",
+    "runtime_sha256": "0e8b6397ef98473f11be96eb647990a65852b98d000ef7da64d3037387faae48"
+   },
+   "smoke": {
+    "fes.zx81": "PASS",
+    "fes.zx80": "PASS",
+    "fes.ts1000": "PASS",
+    "fes.ts1500": "PASS"
+   },
+   "conformance": {
+    "fes.zx81": "PASS",
+    "fes.zx80": "PASS",
+    "fes.ts1000": "PASS",
+    "fes.ts1500": "PASS"
+   },
+   "status": "smoke, conformance, restore; Z5 r1"
+  },
+  {
+   "id": "K12s9-a1",
+   "evidence": "powerboat:/data/de25-zx81-corpus/K12s9-a1",
+   "in_use": "2026-12-05T19:04:51+02:00",
+   "free": "2026-12-05T19:42:17+02:00",
+   "hold": [
+    "2026-12-05T19:21:25+02:00",
+    "2026-12-05T19:41:50+02:00"
+   ],
+   "head": "2a1033399bb299cfca3e5c7e388250b4bf0ab436",
+   "verdict": "PASS",
+   "restore": "PASS",
+   "kit": {
+    "image_sha256": "cacaa8daef0e15e39f4d59e7d4e8a3903b0e7db6cc960a4c64df063b602e6f20",
+    "boot_id_before": "895bd840-01ee-499e-a03c-3fbdcfb65132",
+    "boot_id_after": "895bd840-01ee-499e-a03c-3fbdcfb65132",
+    "tested_bundle": "3124a86a357b460bcb767ee7495782bf9fa71f08b619c0c157d543d386900359",
+    "restored_bundle": "f33e0412bdaae8fc5167d8b563c8af88ac0c60e8c270184ba524605240c54a0c",
+    "runtime_sha256": "0e8b6397ef98473f11be96eb647990a65852b98d000ef7da64d3037387faae48"
+   },
+   "smoke": {
+    "fes.zx81": "PASS",
+    "fes.zx80": "PASS",
+    "fes.ts1000": "PASS",
+    "fes.ts1500": "PASS"
+   },
+   "conformance": {
+    "fes.zx81": "PASS",
+    "fes.zx80": "PASS",
+    "fes.ts1000": "PASS",
+    "fes.ts1500": "PASS"
+   },
+   "status": "smoke, conformance, restore; Z5 r2"
+  },
+  {
+   "id": "K12s10-a1",
+   "evidence": "powerboat:/data/de25-zx81-corpus/K12s10-a1",
+   "in_use": "2026-12-05T20:00:37+02:00",
+   "free": "2026-12-05T20:37:51+02:00",
+   "hold": [
+    "2026-12-05T20:17:15+02:00",
+    "2026-12-05T20:37:22+02:00"
+   ],
+   "head": "2a1033399bb299cfca3e5c7e388250b4bf0ab436",
+   "verdict": "PASS",
+   "restore": "PASS",
+   "kit": {
+    "image_sha256": "cacaa8daef0e15e39f4d59e7d4e8a3903b0e7db6cc960a4c64df063b602e6f20",
+    "boot_id_before": "895bd840-01ee-499e-a03c-3fbdcfb65132",
+    "boot_id_after": "895bd840-01ee-499e-a03c-3fbdcfb65132",
+    "tested_bundle": "3124a86a357b460bcb767ee7495782bf9fa71f08b619c0c157d543d386900359",
+    "restored_bundle": "f33e0412bdaae8fc5167d8b563c8af88ac0c60e8c270184ba524605240c54a0c",
+    "runtime_sha256": "0e8b6397ef98473f11be96eb647990a65852b98d000ef7da64d3037387faae48"
+   },
+   "smoke": {
+    "fes.zx81": "PASS",
+    "fes.zx80": "PASS",
+    "fes.ts1000": "PASS",
+    "fes.ts1500": "PASS"
+   },
+   "conformance": {
+    "fes.zx81": "PASS",
+    "fes.zx80": "PASS",
+    "fes.ts1000": "PASS",
+    "fes.ts1500": "PASS"
+   },
+   "status": "smoke, conformance, restore; Z1 r2, Z4 r3"
+  }
+ ],
+ "not_counted": [
+  {
+   "id": "K11-a1",
+   "evidence": "powerboat:/data/de25-zx81-corpus/K11-a1",
+   "date": "2026-12-04",
+   "status": "NOTSTARTED: the exact-head FogCast at 6a51bd1f could not open the host library (schema 28); no kit change; released FREE after a read-only baseline check (restore verifier + MENU)"
+  },
+  {
+   "id": "K12s3-a1",
+   "evidence": "powerboat:/data/de25-zx81-corpus/K12s3-a1",
+   "date": "2026-12-05",
+   "status": "smoke, conformance and restore PASS; its Z2 r2 and Z3 r1 are not counted: calibration dropped a key (ZX81 sx 2.909, TS1000 sy 0), so the closed-loop and frame reads used a misaligned crop"
+  },
+  {
+   "id": "K12s5-a1",
+   "evidence": "powerboat:/data/de25-zx81-corpus/K12s5-a1",
+   "date": "2026-12-05",
+   "status": "NOTSTARTED: the before-snapshot ssh to the kit timed out in the banner exchange; no kit change; released FREE after a read-only baseline check"
+  }
+ ],
+ "cases": {
+  "Z1": {
+   "r1": {
+    "claim": "K12-a1",
+    "model": "zx81",
+    "package_id": "d51365060e15db22cd100722c2f8fb0728a8ebf0d50eb0304cabfa8110b2cc25",
+    "started": "2026-12-04T21:09:56+0200",
+    "done": "2026-12-04T21:17:41+0200",
+    "play": {
+     "result": {
+      "presses": 734
+     },
+     "frames": 9908,
+     "seconds": 335.3
+    },
+    "stop": "idle",
+    "stop2": "idle",
+    "audio": {
+     "seconds": 337,
+     "max_peak": 249,
+     "max_rms": 7.8,
+     "silent": true
+    },
+    "objective": {
+     "restarts_after_loss": 16,
+     "restart_t": [
+      16,
+      31,
+      46,
+      62,
+      78,
+      101,
+      123,
+      144,
+      162,
+      180,
+      204,
+      226,
+      245,
+      265,
+      290,
+      309
+     ],
+     "score_left_zero_t": [
+      315
+     ],
+     "inputs": "o/p move and q/w rotate (pattern oqoopwppp)"
+    },
+    "verdict": "PASS"
+   },
+   "r2": {
+    "claim": "K12s10-a1",
+    "model": "zx81",
+    "package_id": "d51365060e15db22cd100722c2f8fb0728a8ebf0d50eb0304cabfa8110b2cc25",
+    "started": "2026-12-05T20:21:43+0200",
+    "done": "2026-12-05T20:29:29+0200",
+    "play": {
+     "result": {
+      "presses": 734
+     },
+     "frames": 9909,
+     "seconds": 335.3
+    },
+    "stop": "idle",
+    "stop2": "idle",
+    "audio": {
+     "seconds": 337,
+     "max_peak": 0,
+     "max_rms": 0,
+     "silent": true
+    },
+    "objective": {
+     "restarts_after_loss": 16,
+     "restart_t": [
+      18,
+      37,
+      60,
+      77,
+      101,
+      118,
+      132,
+      145,
+      167,
+      191,
+      213,
+      228,
+      249,
+      272,
+      291,
+      316
+     ],
+     "score_left_zero_t": [
+      157,
+      301
+     ],
+     "inputs": "o/p move and q/w rotate (pattern oqoopwppp)"
+    },
+    "verdict": "PASS"
+   }
+  },
+  "Z2": {
+   "r1": {
+    "claim": "K12s4-a1",
+    "model": "zx81",
+    "package_id": "d51365060e15db22cd100722c2f8fb0728a8ebf0d50eb0304cabfa8110b2cc25",
+    "started": "2026-12-05T15:05:20+0200",
+    "done": "2026-12-05T15:13:12+0200",
+    "play": {
+     "result": {
+      "crossings": 19,
+      "deaths": 40,
+      "bottoms": 0,
+      "max_row": 9,
+      "deliberate_death": true,
+      "R": 0.06,
+      "delta": 0,
+      "steps": 201,
+      "period": 0.07906,
+      "missed_ticks": 121,
+      "dir_flips": 0
+     },
+     "frames": 10123,
+     "seconds": 342.53
+    },
+    "stop": "idle",
+    "stop2": "idle",
+    "audio": {
+     "seconds": 343,
+     "max_peak": 0,
+     "max_rms": 0,
+     "silent": true
+    },
+    "verdict": "PASS"
+   },
+   "r2": {
+    "claim": "K12s4-a1",
+    "model": "zx81",
+    "package_id": "d51365060e15db22cd100722c2f8fb0728a8ebf0d50eb0304cabfa8110b2cc25",
+    "started": "2026-12-05T15:13:13+0200",
+    "done": "2026-12-05T15:21:04+0200",
+    "play": {
+     "result": {
+      "crossings": 27,
+      "deaths": 40,
+      "bottoms": 0,
+      "max_row": 9,
+      "deliberate_death": true,
+      "R": 0.06,
+      "delta": 0,
+      "steps": 194,
+      "period": 0.07903,
+      "missed_ticks": 239,
+      "dir_flips": 0
+     },
+     "frames": 10080,
+     "seconds": 341.01
+    },
+    "stop": "idle",
+    "stop2": "idle",
+    "audio": {
+     "seconds": 342,
+     "max_peak": 0,
+     "max_rms": 0,
+     "silent": true
+    },
+    "verdict": "PASS"
+   }
+  },
+  "Z3": {
+   "r1": {
+    "claim": "K12s6-a1",
+    "model": "ts1000",
+    "package_id": "4d6a2029acb0a4e2dff4cf7ccbcb77659df0b780e01aeae12b260a9f401d1d8f",
+    "started": "2026-12-05T17:01:17+0200",
+    "done": "2026-12-05T17:09:01+0200",
+    "play": {
+     "result": {
+      "presses": 734
+     },
+     "frames": 9907,
+     "seconds": 335.3
+    },
+    "stop": "idle",
+    "stop2": "idle",
+    "audio": {
+     "seconds": 337,
+     "max_peak": 415,
+     "max_rms": 9.3,
+     "silent": true
+    },
+    "objective": {
+     "restarts_after_loss": 17,
+     "restart_t": [
+      7,
+      33,
+      50,
+      72,
+      91,
+      109,
+      129,
+      150,
+      166,
+      183,
+      204,
+      226,
+      248,
+      264,
+      285,
+      305,
+      327
+     ],
+     "score_left_zero_t": [
+      19,
+      64
+     ],
+     "inputs": "o/p move and q/w rotate (pattern oqoopwppp)"
+    },
+    "verdict": "PASS"
+   },
+   "r2": {
+    "claim": "K12s6-a1",
+    "model": "ts1000",
+    "package_id": "4d6a2029acb0a4e2dff4cf7ccbcb77659df0b780e01aeae12b260a9f401d1d8f",
+    "started": "2026-12-05T17:09:02+0200",
+    "done": "2026-12-05T17:16:47+0200",
+    "play": {
+     "result": {
+      "presses": 734
+     },
+     "frames": 9909,
+     "seconds": 335.3
+    },
+    "stop": "idle",
+    "stop2": "idle",
+    "audio": {
+     "seconds": 337,
+     "max_peak": 0,
+     "max_rms": 0,
+     "silent": true
+    },
+    "objective": {
+     "restarts_after_loss": 16,
+     "restart_t": [
+      5,
+      24,
+      44,
+      65,
+      87,
+      109,
+      131,
+      153,
+      175,
+      200,
+      222,
+      242,
+      260,
+      280,
+      303,
+      325
+     ],
+     "score_left_zero_t": [],
+     "inputs": "o/p move and q/w rotate (pattern oqoopwppp)"
+    },
+    "verdict": "PARTIAL: no line cleared"
+   }
+  },
+  "Z4": {
+   "r1": {
+    "claim": "K12s7-a1",
+    "model": "ts1000",
+    "package_id": "4d6a2029acb0a4e2dff4cf7ccbcb77659df0b780e01aeae12b260a9f401d1d8f",
+    "started": "2026-12-05T17:48:46+0200",
+    "done": "2026-12-05T17:56:36+0200",
+    "play": {
+     "result": {
+      "crossings": 0,
+      "deaths": 39,
+      "bottoms": 0,
+      "max_row": 1,
+      "deliberate_death": true,
+      "R": 0.1168,
+      "delta": 0,
+      "steps": 211,
+      "period": 0.06669,
+      "missed_ticks": 0,
+      "dir_flips": 0
+     },
+     "frames": 10089,
+     "seconds": 341.33
+    },
+    "stop": "idle",
+    "stop2": "idle",
+    "audio": {
+     "seconds": 343,
+     "max_peak": 0,
+     "max_rms": 0,
+     "silent": true
+    },
+    "verdict": "PARTIAL: no crossing"
+   },
+   "r2": {
+    "claim": "K12s7-a1",
+    "model": "ts1000",
+    "package_id": "4d6a2029acb0a4e2dff4cf7ccbcb77659df0b780e01aeae12b260a9f401d1d8f",
+    "started": "2026-12-05T17:56:37+0200",
+    "done": "2026-12-05T18:04:29+0200",
+    "play": {
+     "result": {
+      "crossings": 8,
+      "deaths": 37,
+      "bottoms": 0,
+      "max_row": 7,
+      "deliberate_death": true,
+      "R": 0.1251,
+      "delta": 0,
+      "steps": 203,
+      "period": 0.06689,
+      "missed_ticks": 91,
+      "dir_flips": 0
+     },
+     "frames": 10103,
+     "seconds": 341.75
+    },
+    "stop": "idle",
+    "stop2": "idle",
+    "audio": {
+     "seconds": 344,
+     "max_peak": 0,
+     "max_rms": 0,
+     "silent": true
+    },
+    "verdict": "PASS"
+   },
+   "r3": {
+    "claim": "K12s10-a1",
+    "model": "ts1000",
+    "package_id": "4d6a2029acb0a4e2dff4cf7ccbcb77659df0b780e01aeae12b260a9f401d1d8f",
+    "started": "2026-12-05T20:29:30+0200",
+    "done": "2026-12-05T20:37:21+0200",
+    "play": {
+     "result": {
+      "crossings": 0,
+      "deaths": 37,
+      "bottoms": 0,
+      "max_row": 1,
+      "deliberate_death": true,
+      "R": 0.1168,
+      "delta": 0,
+      "steps": 210,
+      "period": 0.06669,
+      "missed_ticks": 80,
+      "dir_flips": 0
+     },
+     "frames": 10081,
+     "seconds": 341.02
+    },
+    "stop": "idle",
+    "stop2": "idle",
+    "audio": {
+     "seconds": 342,
+     "max_peak": 0,
+     "max_rms": 0,
+     "silent": true
+    },
+    "verdict": "PARTIAL: no crossing"
+   }
+  },
+  "Z5": {
+   "r1": {
+    "claim": "K12s8-a1",
+    "model": "ts1500",
+    "package_id": "c8e5ded8e0ef480f1d36d0205df17285dcd4b879b92e87af4b26beb7113d5cf7",
+    "started": "2026-12-05T18:37:32+0200",
+    "done": "2026-12-05T18:53:24+0200",
+    "play": {
+     "result": {
+      "taps": 837,
+      "stills": 71
+     },
+     "frames": 24000,
+     "seconds": 805.01
+    },
+    "stop": "idle",
+    "stop2": "idle",
+    "audio": {
+     "seconds": 806,
+     "max_peak": 0,
+     "max_rms": 0,
+     "silent": true
+    },
+    "objective": {
+     "games": 61,
+     "game_over": 60,
+     "front_end_returns": 32,
+     "new_hiscore_at_s": [
+      37.9
+     ],
+     "front_end_share": 0.064,
+     "outside_front_end_s": 749
+    },
+    "verdict": "PASS"
+   },
+   "r2": {
+    "claim": "K12s9-a1",
+    "model": "ts1500",
+    "package_id": "c8e5ded8e0ef480f1d36d0205df17285dcd4b879b92e87af4b26beb7113d5cf7",
+    "started": "2026-12-05T19:25:59+0200",
+    "done": "2026-12-05T19:41:50+0200",
+    "play": {
+     "result": {
+      "taps": 831,
+      "stills": 72
+     },
+     "frames": 24000,
+     "seconds": 805.01
+    },
+    "stop": "idle",
+    "stop2": "idle",
+    "audio": {
+     "seconds": 806,
+     "max_peak": 0,
+     "max_rms": 0,
+     "silent": true
+    },
+    "objective": {
+     "games": 60,
+     "game_over": 59,
+     "front_end_returns": 38,
+     "new_hiscore_at_s": [
+      23.5
+     ],
+     "front_end_share": 0.074,
+     "outside_front_end_s": 741
+    },
+    "verdict": "PASS"
+   }
+  },
+  "Z6": {
+   "r1": {
+    "claim": "K12s1-a1",
+    "play_seconds": 304.3,
+    "sums": 17,
+    "kinds": "right and wrong in turn",
+    "judged_correctly": 16,
+    "not_screen_checked": 1,
+    "not_screen_checked_why": "the third sum: its screen record was taken while the cadence video was recorded",
+    "first_two_match_eightyone": true,
+    "stop": "idle",
+    "stop2": "idle",
+    "relaunch": "cold boot, tape LOAD again, LIST shows the program",
+    "verdict": "PASS",
+    "audio": {
+     "seconds": 305,
+     "max_peak": 180,
+     "max_rms": 6.9,
+     "silent": true
+    }
+   },
+   "r2": {
+    "claim": "K12s1-a1",
+    "play_seconds": 309.5,
+    "sums": 17,
+    "kinds": "right and wrong in turn",
+    "judged_correctly": 16,
+    "not_screen_checked": 1,
+    "not_screen_checked_why": "the third sum: its screen record was taken while the cadence video was recorded",
+    "first_two_match_eightyone": true,
+    "stop": "idle",
+    "stop2": "idle",
+    "relaunch": "cold boot, tape LOAD again, LIST shows the program",
+    "verdict": "PASS",
+    "audio": {
+     "seconds": 311,
+     "max_peak": 0,
+     "max_rms": 0,
+     "silent": true
+    }
+   }
+  }
+ },
+ "case_verdicts": {
+  "Z1": "PASS",
+  "Z2": "PASS",
+  "Z3": "INCONCLUSIVE",
+  "Z4": "INCONCLUSIVE",
+  "Z5": "PASS",
+  "Z6": "PASS"
+ },
+ "black_frames": {
+  "rule": "peak luma <= 7 (#2453)",
+  "stills": "1 of 1144 smoke, conformance and hold stills: K12s7 fes.ts1500 20-home-after-stop.png (the smoke home_after_stop failure)",
+  "cadence_videos": "0 of 16800 frames (14 cadence videos, 20 s, 60 fps encodes)",
+  "in_play_windows": "0 of 6600 raw frames (11 runs, 20 s each at the capture rate; ../2026-12-01-de25-zx81-game-acceptance/kit/livecheck.py)"
+ },
+ "issues": {
+  "#2659": "TS1000 drops typed keys (every TS1000 calibration line in K12; Z4 r1, r3)"
+ }
+}

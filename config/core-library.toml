@@ -1,0 +1,134 @@
+version = 1
+source_id = "fes-first-party"
+
+[[cores]]
+core_id = "fes.pong"
+label = "Pong"
+system = "pong"
+standing = "supported"
+
+[[cores]]
+core_id = "fes.zx81"
+label = "Sinclair ZX81"
+system = "zx81"
+standing = "supported"
+
+[[cores]]
+core_id = "fes.zx80"
+label = "Sinclair ZX80"
+system = "zx81"
+standing = "experimental"
+
+[[cores]]
+core_id = "fes.ts1000"
+label = "Timex Sinclair 1000"
+system = "zx81"
+standing = "experimental"
+
+[[cores]]
+core_id = "fes.ts1500"
+label = "Timex Sinclair 1500"
+system = "zx81"
+standing = "experimental"
+
+[[cores]]
+core_id = "fes.coleco"
+label = "ColecoVision"
+system = "coleco"
+standing = "supported"
+
+[[cores]]
+core_id = "fes.apple2"
+label = "Apple II"
+system = "apple2"
+standing = "experimental"
+
+[[cores]]
+core_id = "fes.c64"
+label = "Commodore 64 (PAL)"
+system = "c64"
+standing = "experimental"
+
+[[cores]]
+core_id = "fes.c64-ntsc"
+label = "Commodore 64 (NTSC)"
+system = "c64"
+standing = "experimental"
+
+[[cores]]
+core_id = "fes.c64-early-ntsc"
+label = "Commodore 64 (early NTSC)"
+system = "c64"
+standing = "experimental"
+
+[[cores]]
+core_id = "fes.c64-pal-n"
+label = "Drean Commodore 64 (PAL-N)"
+system = "c64"
+standing = "experimental"
+
+[[cores]]
+core_id = "fes.c64c"
+label = "Commodore 64C (PAL)"
+system = "c64"
+standing = "experimental"
+
+[[cores]]
+core_id = "fes.c64c-ntsc"
+label = "Commodore 64C (NTSC)"
+system = "c64"
+standing = "experimental"
+
+[[cores]]
+core_id = "fes.spectrum"
+label = "ZX Spectrum 48K"
+system = "spectrum"
+standing = "experimental"
+
+[[cores]]
+core_id = "fes.spectrum128"
+label = "ZX Spectrum 128K/+2"
+system = "spectrum"
+standing = "experimental"
+
+[[cores]]
+core_id = "fes.spectrum-plus3"
+label = "ZX Spectrum +2A/+3"
+system = "spectrum"
+standing = "experimental"
+
+[[cores]]
+core_id = "fes.pentagon"
+label = "Pentagon 128"
+system = "spectrum"
+standing = "experimental"
+
+[[cores]]
+core_id = "fes.ramtest"
+label = "RAM Tester"
+system = "ramtest"
+standing = "supported"
+
+[[cores]]
+core_id = "fes.riscv"
+label = "FES RISC-V"
+system = "riscv"
+standing = "experimental"
+
+[[cores]]
+core_id = "fes.atari-st"
+label = "Atari 520ST"
+system = "atari-st"
+standing = "experimental"
+
+[[cores]]
+core_id = "fes.pcxt-dos"
+label = "FES PC/XT FreeDOS"
+system = "pcxt"
+standing = "experimental"
+
+[[cores]]
+core_id = "fes.pc386"
+label = "FES pc386"
+system = "pc386"
+standing = "experimental"

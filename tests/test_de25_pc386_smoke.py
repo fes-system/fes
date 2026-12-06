@@ -1,0 +1,282 @@
+import io
+import json
+from pathlib import Path
+import sys
+import tarfile
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import Mock, call, patch
+
+from scripts import de25_conformance  # Adds the sibling scripts directory to sys.path.
+from scripts import de25_pc386_smoke as smoke
+
+
+class Pc386SmokeTests(unittest.TestCase):
+    def test_dos_command_clears_input_without_changing_normal_command(self):
+        run = smoke.Smoke.__new__(smoke.Smoke)
+        run.keys = Mock()
+        with patch.object(smoke.time, "sleep"):
+            run.dos_command("cls")
+            run.command("quit")
+        self.assertEqual(run.keys.call_args_list, [
+            call("escape"), call("c", "l", "s", "enter"), call("q", "u", "i", "t", "enter"),
+        ])
+
+    def test_quake_console_does_not_clear_dos_input_until_after_exit(self):
+        run = smoke.Smoke.__new__(smoke.Smoke)
+        run.entry = Mock(return_value="bench")
+        run.boot = Mock()
+        run.dos_command = Mock()
+        run.command = Mock()
+        run.keys = Mock()
+        run.wait_for = Mock(return_value={})
+        run.record = Mock()
+        run.stop = Mock()
+        with patch.object(smoke.time, "sleep"):
+            run.quake()
+        self.assertEqual(run.command.call_args_list, [call("vid_describecurrentmode"), call("quit")])
+        self.assertEqual(run.dos_command.call_args_list, [
+            call("cd marks"), call("cd quakes"), call(smoke.QUAKE_COMMAND), call("cls"),
+            call(r"type id1\qconsole.log"),
+        ])
+        run.keys.assert_called_once_with("y")
+
+    def test_timedemo_requires_complete_consistent_result_and_mode(self):
+        score = "969 frames 122.6 seconds   7.9 fps"
+        mode = "\nlvid_describecurrentmode\n320x200"
+        self.assertEqual(smoke.timedemo_result(score + mode),
+                         {"frames": 969, "seconds": 122.6, "fps": 7.9, "mode": "320x200"})
+        self.assertIsNone(smoke.timedemo_result(score))
+        self.assertIsNone(smoke.timedemo_result("320x200\n" + score + mode.replace("320x200", "640x480")))
+        for text in ("6 frames 1.0 seconds 6.0 fps", "969 frames 123.6 seconds 7.9 fps",
+                     "969 frames 0.0 seconds 7.9 fps", "969 frames 122.6 seconds"):
+            with self.subTest(text=text):
+                self.assertIsNone(smoke.timedemo_result(text + mode))
+
+    def test_timedemo_completion_uses_frame_count_and_elapsed_time(self):
+        self.assertTrue(smoke.timedemo_visible("969 FRAMES 116, 25 SECONDS 8. 3 FPS /"))
+        self.assertTrue(smoke.timedemo_visible("969 frames 122.6 seconds 7.9 fps"))
+        self.assertFalse(smoke.timedemo_visible("96 frames 10.1 seconds 9.5 fps"))
+        self.assertFalse(smoke.timedemo_visible("969 frames"))
+        self.assertIsNone(smoke.timedemo_result("969 frames 116.2 seconds"))
+
+    def test_model_is_bound_to_package_manifest(self):
+        for model, description in (("486sx", "Standard DE25 pc386: CPU as a 486SX (I486 = 1)"),
+                                   ("486dx", "Standard DE25 pc386: the i486DX (387 on)")):
+            with self.subTest(model=model), tempfile.TemporaryDirectory() as tmp:
+                package = Path(tmp) / "test.fcore"
+                content = (f'[core]\nid = "fes.pc386"\ndescription = "{description}"\n'
+                           '[target]\nplatform = "de25_nano"\n[build]\nrevision = "head"\n').encode()
+                with tarfile.open(package, "w") as archive:
+                    member = tarfile.TarInfo("manifest.toml")
+                    member.size = len(content)
+                    archive.addfile(member, io.BytesIO(content))
+                self.assertEqual(smoke.package_contract(package, "head", f"fes.pc386-{model}"), (model, False))
+                with self.assertRaisesRegex(RuntimeError, "disagrees"):
+                    smoke.package_contract(package, "head", "fes.pc386-other")
+                with self.assertRaisesRegex(RuntimeError, "revision"):
+                    smoke.package_contract(package, "base", f"fes.pc386-{model}")
+
+    def test_pcp5_contract_never_uses_the_native_486sx_capture(self):
+        case = {'build': {'revision': 'head'}, 'target': {'platform': 'de25_nano'},
+                'core': {'id': 'fes.pcp5'}}
+        with patch.object(smoke.tarfile, 'open'), patch.object(smoke.tomllib, 'loads', return_value=case):
+            self.assertEqual(smoke.package_contract(None, 'head', 'fes.pcp5'), ('pcp5', False))
+            with self.assertRaisesRegex(RuntimeError, 'pcp5 package and slug'):
+                smoke.package_contract(None, 'head', 'fes.pc386')
+            case['interfaces'] = [smoke.CAPTURE]
+            with self.assertRaisesRegex(RuntimeError, 'fixed DE25 486SX contract'):
+                smoke.package_contract(None, 'head', 'fes.pcp5')
+            case['core'] = {'id': 'fes.pc386', 'description': '486SX'}
+            self.assertEqual(smoke.package_contract(None, 'head', 'fes.pc386-486sx'), ('486sx', True))
+
+    def test_only_fixed_read_only_capture_views_with_no_setup_fd(self):
+        maps = ("reader 22 456\n"
+                "00100000-00700000 r--s 00a00000 00:01 123 [anon_inode:fes-de25-window]\n"
+                "00800000-00811000 r--s 01005000 00:01 123 [anon_inode:fes-de25-window]\n")
+        self.assertEqual(smoke.capture_views(maps)["start_ticks"], 456)
+        for wrong in ("", maps.replace("r--s", "rw-s"), maps + "fd anon_inode:fes-de25-window\n",
+                      maps.replace("01005000", "00000000"), maps + "reader 30 543\n"):
+            with self.subTest(wrong=wrong), self.assertRaises(RuntimeError):
+                smoke.capture_views(wrong)
+
+
+class QuakeBenchmarkTests(unittest.TestCase):
+    def test_completed_measurement_does_not_pass_hil(self):
+        for model in ("486dx", "pcp5"):
+            with self.subTest(model=model), tempfile.TemporaryDirectory() as temporary:
+                out = Path(temporary)
+                package = out / ("a" * 64 + ".fcore")
+                package.write_bytes(b"mock package")
+                run = smoke.Smoke.__new__(smoke.Smoke)
+                run.package = package.stem
+                run.launched = False
+                run.cli = Mock(return_value={"package_id": package.stem})
+                run.quake = Mock()
+
+                def make_run(args, receipt):
+                    run.args, run.receipt = args, receipt
+                    return run
+
+                argv = ["smoke", "--quake-pair", "--package", str(package), "--head", "head",
+                        "--slug", f"fes.{model}", "--drives", str(out), "--api", "mock",
+                        "--fogcast", "mock", "--target-id", "mock", "--out", str(out)]
+                with patch.object(sys, "argv", argv), \
+                     patch.object(smoke, "package_contract", return_value=(model, False)), \
+                     patch.object(smoke, "Smoke", side_effect=make_run), \
+                     patch.object(smoke.benchmark, "fixture_inputs", return_value={}), \
+                     patch("builtins.print"):
+                    self.assertEqual(smoke.main(), 3)
+
+                receipt = json.loads((out / "result.json").read_text())
+                self.assertEqual(run.quake.call_args_list, [call("sound_off"), call("sound_on")])
+                self.assertEqual(receipt["benchmark_mode"], "measurement")
+                self.assertTrue(receipt["measurement_completed"])
+                self.assertFalse(receipt["pass"])
+                self.assertNotIn("quake_20fps", receipt["checks"])
+
+    def test_pcp5_quake_uses_dos_escape_only_before_the_console(self):
+        run = smoke.Smoke.__new__(smoke.Smoke)
+        run.args = SimpleNamespace(console_timing=False)
+        run.receipt = {'model': 'pcp5'}
+        run.entry = Mock(return_value='bench')
+        run.boot = Mock()
+        run.command = Mock(return_value=10.0)
+        run.dos_command = Mock(return_value=4.0)
+        run.keys = Mock()
+        run.wait_for = Mock(side_effect=[{}, {'captured_by_monotonic': 58.0}, {}])
+        run.record = Mock()
+        run.stop = Mock()
+        run.sample_quake_audio = Mock(return_value=4)
+        run.record_quake_arm = Mock()
+        run.quake('sound_on')
+        start = smoke.QUAKE_SOUND_ON.removesuffix(' +timedemo demo1') + ' +map start +toggleconsole +echo benchready'
+        self.assertEqual(run.dos_command.call_args_list, [call('cd marks'), call('cd quakes'),
+                                                          call('time /t > clocka.log', timestamp=True), call(start),
+                                                          call('time /t > clockb.log', timestamp=True)])
+        self.assertEqual(run.command.call_args_list, [call(smoke.benchmark.CONSOLE_DEMO, timestamp=True),
+                                                      call('soundinfo'), call('vid_describecurrentmode'), call('quit')])
+        run.stop.assert_called_once_with('quake_sound_on_stop')
+        run.record_quake_arm.assert_called_once_with('quake_sound_on', 'bench', start, 48.0, 4, True,
+                                                     4.0, 4.0, True)
+
+    def test_quake_arms_stop_and_persist_before_the_next_launch(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            events = []
+            run = smoke.Smoke.__new__(smoke.Smoke)
+            run.args = SimpleNamespace(console_timing=False, out=Path(temporary), drives=Path(temporary))
+            run.receipt = {'model': 'pcp5'}
+            run.entry = Mock(return_value='bench')
+
+            def launch(game, name):
+                events.append('launch')
+                run.launched = True
+
+            run.boot = Mock(side_effect=launch)
+            run.dos_command = Mock(return_value=4.0)
+            run.command = Mock(return_value=10.0)
+            run.keys = Mock()
+
+            def wait_for(name, read, seconds, *, timestamp=False):
+                if name.endswith('-console'):
+                    return {'captured_by_monotonic': 58.0}
+                return {}
+
+            run.wait_for = Mock(side_effect=wait_for)
+            run.record = Mock()
+            run.sample_quake_audio = Mock(side_effect=[0, 4])
+            run.launched = False
+            stop_state = {'polls': 0}
+
+            def host_req(path, data=None, timeout=45):
+                if path == '/api/v1/session/stop':
+                    events.append('stop')
+                    stop_state['polls'] = 0
+                    return {}
+                stop_state['polls'] += 1
+                if stop_state['polls'] == 1:
+                    events.append('stop_wait')
+                    return {'state': 'stopping'}
+                events.append('stopped')
+                return {'state': 'idle'}
+
+            run.host = SimpleNamespace(req=Mock(side_effect=host_req))
+            raw = (b'benchready\n]toggleconsole;timedemo demo1\nPlaying demo from demo1.dem.\n'
+                   b'969 frames 48.4 seconds 20.0 fps\nvid_describecurrentmode\n320x200\n')
+            saved_reads = {'count': 0}
+
+            def saved_logs(*args):
+                events.append('read_record')
+                saved_reads['count'] += 1
+                if saved_reads['count'] == 1:
+                    raise ValueError('saved ATA record failed its identity or checksum')
+                events.append('record_persisted')
+                return (raw, b'clock-a', b'clock-b'), 'delta'
+
+            with patch.object(smoke.benchmark, 'saved_logs', side_effect=saved_logs), \
+                 patch.object(smoke.benchmark, 'clock_calibration', return_value={}), \
+                 patch.object(smoke.benchmark, 'sound_info', return_value={}), \
+                 patch.object(smoke.time, 'sleep'):
+                run.quake('sound_off')
+                run.quake('sound_on')
+
+            self.assertEqual(events, [
+                'launch', 'stop', 'stop_wait', 'stopped', 'read_record', 'read_record', 'record_persisted',
+                'launch', 'stop', 'stop_wait', 'stopped', 'read_record', 'record_persisted',
+            ])
+
+    def test_quake_ready_waits_for_engine_console(self):
+        self.assertFalse(smoke.quake_console_ready("C:\\>quake +echo benchready"))
+        self.assertFalse(smoke.quake_console_ready("toggleconsole +echo benchready"))
+        self.assertTrue(smoke.quake_console_ready("BEN CHREADY — = ir |"))
+        self.assertFalse(smoke.quake_console_ready("benchreadyx"))
+
+    def test_finished_demo_is_bound_to_a_full_screen_console_command(self):
+        lines = ["benchready ", "]toggleconsole;timedemo demo1", "Playing demo from demo1.dem.",
+                 "969 frames 48.4 seconds 20.0 fps"]
+        self.assertTrue(smoke.bound_console_demo("\n".join(lines)))
+        for invalid in (lines[:1] + ["]timedemo demo1"] + lines[2:], lines + lines[2:],
+                        [lines[1], lines[0], *lines[2:]], [*lines[:2], lines[-1]]):
+            self.assertFalse(smoke.bound_console_demo("\n".join(invalid)))
+        self.assertEqual(de25_conformance.key_tap(smoke.DOS_KEYS[";"]), (0x1033, 0))
+
+    def test_inputs_differ_only_by_sound(self):
+        self.assertEqual(smoke.QUAKE_COMMAND.split(), [
+            "quake", "-condebug", "-nosound", "-nocdaudio", "+exec", "mode0.cfg", "+timedemo", "demo1"])
+        self.assertEqual(smoke.QUAKE_COMMAND.replace(" -nosound", ""), smoke.QUAKE_SOUND_ON)
+
+    def test_sound_requires_guest_sb2_and_post_run_dma(self):
+        header = "Using DMA channel 1\nVersion 2 SB startup\n"
+        dma = "   0 stereo\n4096 samples\n 8 samplebits\n11025 speed\n"
+        valid = header + "]soundinfo\n" + dma
+        self.assertEqual(smoke.benchmark.sound_info(valid)["speed"], 11025)
+        for bad in (header + dma, valid.replace("11025", "0"), valid.replace("channel 1", "channel 5"),
+                    valid.replace("0 stereo", "1 stereo"), valid.replace("]soundinfo", "]unknown")):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                smoke.benchmark.sound_info(bad)
+
+    def test_free_dos_clock_wraps_and_refuses_drift(self):
+        first = b"Current time is 11:59:13.37 pm"
+        last = b"Current time is 12:00:48.01 am"
+        self.assertEqual(smoke.benchmark.clock_calibration(first, last, 95.7)["guest_seconds"], 95)
+        for start, end, wall in ((first, last, 99), (first, last, 2), (b"27:00:00", last, 95),
+                                 (first, b"invalid", 95)):
+            with self.subTest(start=start), self.assertRaises(ValueError):
+                smoke.benchmark.clock_calibration(start, end, wall)
+
+    def test_performance_requires_two_unambiguous_scores(self):
+        row = {"frames": 969, "seconds": 48.4, "fps": 20.0, "mode": "320x200"}
+        row.update(game_id="first", guest_console_command=smoke.benchmark.CONSOLE_DEMO, loud_windows=80,
+                   soundinfo={"samplebits": 8, "samples": 4096, "speed": 11025, "stereo": 0},
+                   clock_calibration={"host_seconds": 95.6})
+        row["host_timedemo_upper_seconds"] = 48.44
+        repeat = {**row, "game_id": "second"}
+        self.assertTrue(smoke.benchmark.met_target([row, repeat]))
+        self.assertFalse(smoke.benchmark.met_target([row, row]))
+        self.assertFalse(smoke.benchmark.met_target([row]))
+        for change in ({"frames": 968}, {"seconds": 48.5}, {"fps": 19.9}, {"mode": "640x480"},
+                       {"host_timedemo_upper_seconds": 48.6}, {"host_timedemo_upper_seconds": 0}, {"loud_windows": 0},
+                       {"soundinfo": {}}, {"guest_console_command": "timedemo demo1"}, {"clock_calibration": {}}):
+            with self.subTest(change=change):
+                self.assertFalse(smoke.benchmark.met_target([row, {**repeat, **change}]))

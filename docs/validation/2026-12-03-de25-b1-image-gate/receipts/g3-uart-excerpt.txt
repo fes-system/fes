@@ -1,0 +1,21 @@
+[   97.229968] watchdog: watchdog0: watchdog did not stop!
+Reset state: Cold
+WDT:   Not starting watchdog@10d00200
+U-Boot 2025.01-gd0f8813fd6bf (Jun 27 2025 - 09:44:12 +0800)socfpga_agilex5
+WDT:   Not starting watchdog@10d00200
+WDT:   Not starting watchdog@10d00300
+WDT:   Not starting watchdog@10d00400
+WDT:   Not starting watchdog@10d00500
+WDT:   Not starting watchdog@10d00600
+[    0.000000] Fallback order for Node 0: 0 
+[  194.839835] watchdog: watchdog0: watchdog did not stop!
+fes-boot: read durable confirmation: context deadline exceeded
+Reset state: Cold
+WDT:   Not starting watchdog@10d00200
+U-Boot 2025.01-gd0f8813fd6bf (Jun 27 2025 - 09:44:12 +0800)socfpga_agilex5
+WDT:   Not starting watchdog@10d00200
+WDT:   Not starting watchdog@10d00300
+WDT:   Not starting watchdog@10d00400
+WDT:   Not starting watchdog@10d00500
+WDT:   Not starting watchdog@10d00600
+[    0.000000] Fallback order for Node 0: 0 

@@ -1,0 +1,29 @@
+[tool.yosys]
+repo = "https://github.com/DeanoC/yosys.git"
+commit = "3a5accbd78c526ab7bae32640044a2e062a3cfc9"
+order = 10
+rationale = "DeanoC/yosys main commit 3a5accbd (squash merge of #25: forwards A_SIGNED/B_SIGNED on MISTRAL_MUL cells); its CMake build retains the #20 inferred tri-state top-level pad mapping, native Cyclone V M10K support, fpga2sdram blackbox and #21 Cyclone V control block atom blackboxes. Paired with current DeanoC/nextpnr 1eecf877 and Mistral 8fcc4cb4. Previous pin 5391eeb1 (merge of #20: intel_alm maps inferred tri-state top-level pads to MISTRAL_IO, splitting shared tri-state drivers per pad)."
+
+[tool.mistral]
+repo = "https://github.com/DeanoC/mistral.git"
+commit = "8fcc4cb41c51f8918f1d3ad70def2febcbf20d8f"
+order = 20
+rationale = "DeanoC fork master 8fcc4cb4 (squash merge of #11: cyclonev sets every bit of known redundant multi-bit booleans such as GPIO slew_rate_slow, advertised as MISTRAL_MULTIBIT_BOOL_SET, which nextpnr #118 needs for slow slew; distinct per-bit fields such as HIP.VC_ENABLE are left alone). Keeps the indexed-node routing API (rnode_coords/pnode_coords/xycoords labels, rnode_index handles) plus the fixes current DeanoC nextpnr needs on it: implemented rnode_unlink (PR #9, MISTRAL_RNODE_UNLINK), timing target-position mask and restored hashed pnode/rnode lookups (PR #10). Carries the physical routing-mux, inverter and block-mux CRAM footprints (18db2489, af2ade0a) the FES shell/cart CRAM fence uses, and everything from b28e30a3. Fixed commit, not a moving branch; pair with nextpnr 1eecf877. Previous pin 7ed06e21."
+
+[tool.nextpnr]
+repo = "https://github.com/DeanoC/nextpnr.git"
+commit = "1eecf87722419c35f0519204fffaf99974cfb076"
+order = 30
+rationale = "DeanoC/nextpnr main commit 1eecf877 (squash merge of #267, issue #236: model the terminal LUT input mux, include the terminal GOUT delay in critical-cohort timing, and rank opt-in private pins against setup deadlines); also includes #268/#269 (heap placer checks congestion capacity per constrained region). Pair with Yosys 3a5accbd and Mistral 8fcc4cb4 (required). Previous candidate pin 5558fe25 (#267 branch, without the GOUT and heap-region changes). Production shell/cart/seal qualification on this pin is required before promotion."
+
+[tool.verilator]
+repo = "https://github.com/verilator/verilator.git"
+commit = "5e4151e3e0c8ecf11d9845a93495f37a31b2f667"
+order = 40
+rationale = "Current lint and simulation baseline sampled 2026-08-26."
+
+[tool.openfpgaloader]
+repo = "https://github.com/trabucayre/openFPGALoader.git"
+commit = "0c5ebaab1fa63c9d9c684abc0b8e68546ea8ea86"
+order = 50
+rationale = "Current DE10-Nano programmer baseline sampled 2026-08-26."

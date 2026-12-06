@@ -1,0 +1,958 @@
+// SPDX-License-Identifier: MIT
+// Non-speculative, masked x87 fast path. Stack names change at dispatch;
+// arithmetic results use the physical destination captured before FXCH/pop.
+// Only the head of the queue applies condition codes and sticky exceptions.
+package pcp5_fp_format_pkg;
+    typedef enum logic [2:0] {REAL32, REAL64, REAL80, INT16, INT32, INT64} format_t;
+
+    function automatic format_t decode_format(input logic [7:0] op, rm_byte);
+        if (rm_byte[7:6] == 3) return REAL32;
+        case (op)
+            8'hda: return INT32;
+            8'hdc: return REAL64;
+            8'hde: return INT16;
+            8'hdb: begin
+                if (rm_byte[5:3] == 0) return INT32;
+                if (rm_byte[5:3] inside {3'd5,3'd7}) return REAL80;
+            end
+            8'hdd: if (rm_byte[5:3] inside {3'd0,3'd2,3'd3}) return REAL64;
+            8'hdf: begin
+                if (rm_byte[5:3] == 0) return INT16;
+                if (rm_byte[5:3] inside {3'd5,3'd7}) return INT64;
+            end
+            default: ;
+        endcase
+        return REAL32;
+    endfunction
+endpackage
+
+module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
+    input logic clk, reset,
+    input logic [7:0] opcode, modrm,
+    input logic [7:0] format_opcode, format_modrm,
+    input pcp5_fp_format_pkg::format_t predecoded_format,
+    input logic predecoded_qword_store,
+    input logic [31:0] mem_rdata,
+    input logic [47:0] mem_upper,
+    input logic [223:0] env_read,
+    input logic [2:0] env_index,
+    input logic [31:0] instruction_offset, data_offset,
+    input logic [15:0] code_selector, data_selector,
+    input logic issue, register_issue,
+    output logic supported, ready, busy, error_pending, waits_for_error,
+    output logic [3:0] mem_be,
+    output logic [2:0] mem_extra_words,
+    output logic mem_store, mem_env, mem_load_env,
+    output logic [6:0] operand_span,
+    output logic [31:0] mem_wdata,
+    output logic [47:0] mem_upper_wdata,
+    output logic [15:0] status, control_word,
+    output logic [79:0] st0,
+    output logic st0_valid
+);
+    import fes_x87_pkg::*;
+    import fes_x87_trans_pkg::*;
+    import pcp5_fp_format_pkg::*;
+    typedef enum logic [4:0] {
+        INVALID, LOAD, EXCHANGE, ARITH, STORE_INT, LOAD_CONTROL, STORE_CONTROL,
+        INIT, CLEAR_FLAGS, WAIT_FP, STORE_STATUS, SIGN_CHANGE, STORE_REAL, STORE_REGISTER, ROUND_INTEGER, STORE_REAL80,
+        LOAD_ENV, STORE_ENV, TRIG
+    } action_t;
+    action_t action;
+    op_t operation;
+    logic [79:0] regs [8];
+    logic [2:0] names [8];
+    logic [7:0] valid, pending;
+    logic [2:0] top, index, src0, srci, destination, push_reg;
+    logic memory, pop, reverse_args, compare_op, compare_pop2, to_i;
+    format_t format;
+    logic load_copy, load_one, load_zero;
+
+    assign memory = modrm[7:6] != 3;
+    assign index = top + modrm[2:0];
+    assign src0 = names[top];
+    assign srci = names[index];
+    assign push_reg = names[top - 3'd1];
+    assign destination = to_i ? srci : src0;
+
+    assign format = PREDECODED_FORMAT ? predecoded_format : decode_format(format_opcode,format_modrm);
+
+    always_comb begin
+        action = INVALID;
+        operation = OP_ADD;
+        pop = 0;
+        reverse_args = 0;
+        compare_op = 0;
+        compare_pop2 = 0;
+        to_i = 0;
+        load_copy = 0;
+        load_one = 0;
+        load_zero = 0;
+        case (opcode)
+            8'h9b: action = WAIT_FP;
+            8'hd8, 8'hda, 8'hdc, 8'hde: begin
+                if (memory || opcode != 8'hda) begin
+                    action = ARITH;
+                    to_i = !memory && opcode != 8'hd8;
+                    pop = !memory && opcode == 8'hde;
+                    case (modrm[5:3])
+                        0: operation = OP_ADD;
+                        1: operation = OP_MUL;
+                        2, 3: begin
+                            compare_op = 1;
+                            to_i = 0;
+                            operation = OP_CMP;
+                            pop = modrm[5:3] == 3;
+                            compare_pop2 = opcode == 8'hde && modrm == 8'hd9;
+                            if (opcode != 8'hd8 && !memory && !compare_pop2) action = INVALID;
+                        end
+                        4, 5: begin
+                            operation = OP_SUB;
+                            reverse_args = modrm[3] ^ to_i;
+                        end
+                        6, 7: begin
+                            operation = OP_DIV;
+                            reverse_args = modrm[3] ^ to_i;
+                        end
+                    endcase
+                end else if (modrm == 8'he9) begin // FUCOMPP ST(0), ST(1)
+                    action = ARITH;
+                    operation = OP_UCMP;
+                    compare_op = 1;
+                    pop = 1;
+                    compare_pop2 = 1;
+                end
+            end
+            8'hd9: begin
+                if (memory) begin
+                    case (modrm[5:3])
+                        0: action = LOAD;
+                        2, 3: begin action = STORE_REAL; pop = modrm[3]; end
+                        4: action = LOAD_ENV;
+                        5: action = LOAD_CONTROL;
+                        6: action = STORE_ENV;
+                        7: action = STORE_CONTROL;
+                        default: ;
+                    endcase
+                end else if (modrm[7:3] == 5'b11000) begin
+                    action = LOAD;
+                    load_copy = 1;
+                end else if (modrm[7:3] == 5'b11001) begin
+                    action = EXCHANGE;
+                end else begin
+                    case (modrm)
+                        8'he0, 8'he1: action = SIGN_CHANGE;
+                        8'he8: begin action = LOAD; load_one = 1; end
+                        8'hee: begin action = LOAD; load_zero = 1; end
+                        8'hfa: begin action = ARITH; operation = OP_SQRT; end
+                        8'hf2,8'hfb,8'hfe,8'hff: action = TRIG;
+                        8'hfc: action = ROUND_INTEGER;
+                        default: ;
+                    endcase
+                end
+            end
+            8'hdb: begin
+                if (!memory && modrm == 8'he3) action = INIT;
+                if (!memory && modrm == 8'he2) action = CLEAR_FLAGS;
+                if (memory && (modrm[5:3] inside {3'd0,3'd5})) action = LOAD;
+                if (memory && modrm[5:3] == 7) begin action = STORE_REAL80; pop = 1; end
+                if (memory && (modrm[5:3] == 2 || modrm[5:3] == 3)) begin
+                    action = STORE_INT;
+                    pop = modrm[3];
+                end
+            end
+            8'hdd: begin
+                if (memory && modrm[5:3] == 0) action = LOAD;
+                if (memory && (modrm[5:3] inside {3'd2,3'd3})) begin
+                    action = STORE_REAL;
+                    pop = modrm[3];
+                end
+                if (memory && modrm[5:3] == 7) action = STORE_STATUS;
+                if (!memory && modrm[5:4] == 2'b01) begin // FST/FSTP ST(i)
+                    action = STORE_REGISTER;
+                    pop = modrm[3];
+                end
+                if (!memory && modrm[5:4] == 2'b10) begin // FUCOM / FUCOMP ST(i)
+                    action = ARITH;
+                    operation = OP_UCMP;
+                    compare_op = 1;
+                    pop = modrm[3];
+                end
+            end
+            8'hdf: begin
+                if (modrm == 8'he0) action = STORE_STATUS; // FNSTSW AX
+                if (memory && (modrm[5:3] inside {3'd0,3'd5})) action = LOAD;
+                if (memory && modrm[5:3] == 7) begin action = STORE_INT; pop = 1; end
+            end
+            default: ;
+        endcase
+    end
+
+    // Widen real/integer operands exactly. A raw extended-real load
+    // preserves its complete 80-bit encoding, including special values.
+    wire [63:0] raw64 = {mem_upper[31:0],mem_rdata};
+    wire integer_format = format inside {INT16,INT32,INT64};
+    wire sign_real = format == REAL64 ? raw64[63] : mem_rdata[31];
+    wire [10:0] exponent_real = format == REAL64 ? raw64[62:52] : {3'd0,mem_rdata[30:23]};
+    wire special_real = format == REAL64 ? &raw64[62:52] : &mem_rdata[30:23];
+    wire [62:0] fraction_real = format == REAL64 ? {raw64[51:0],11'd0} :
+                                                    {mem_rdata[22:0],40'd0};
+    wire [63:0] integer_value = format == INT64 ? raw64 :
+                                format == INT16 ? {{48{mem_rdata[15]}},mem_rdata[15:0]} :
+                                                  {{32{mem_rdata[31]}},mem_rdata};
+    // Narrow integers use the low bits of the same modular negation.
+    wire [63:0] negated_raw64;
+`ifdef PCP5_HIGH_CLOCK
+    // Two's-complement negation flips each bit above the lowest set bit.
+    // Reduce whole lower bytes in parallel with the local bit prefix.
+    wire [7:0] byte_nonzero;
+    for (genvar n=0; n<8; n++) begin : negate_byte
+        assign byte_nonzero[n] = |raw64[8*n+:8];
+        wire lower_bytes_nonzero;
+        if (n == 0) assign lower_bytes_nonzero = 0;
+        else assign lower_bytes_nonzero = |byte_nonzero[n-1:0];
+        for (genvar b=0; b<8; b++) begin : negate_bit
+            wire lower_bits_nonzero;
+            if (b == 0) assign lower_bits_nonzero = 0;
+            else assign lower_bits_nonzero = |raw64[8*n+:b];
+            assign negated_raw64[8*n+b] = raw64[8*n+b] ^ (lower_bytes_nonzero || lower_bits_nonzero);
+        end
+    end
+`else
+    assign negated_raw64 = -raw64;
+`endif
+    logic [63:0] load_magnitude;
+    always_comb begin
+        case (format)
+            INT16: load_magnitude = {48'd0,mem_rdata[15] ? negated_raw64[15:0] : mem_rdata[15:0]};
+            INT32: load_magnitude = {32'd0,mem_rdata[31] ? negated_raw64[31:0] : mem_rdata};
+            INT64: load_magnitude = raw64[63] ? negated_raw64 : raw64;
+            default: load_magnitude = {1'b0,fraction_real};
+        endcase
+    end
+`ifdef PCP5_HIGH_CLOCK
+    function automatic logic [2:0] load_byte_lzc(input logic [7:0] b);
+        casez (b)
+            8'b1???????: load_byte_lzc = 3'd0;
+            8'b01??????: load_byte_lzc = 3'd1;
+            8'b001?????: load_byte_lzc = 3'd2;
+            8'b0001????: load_byte_lzc = 3'd3;
+            8'b00001???: load_byte_lzc = 3'd4;
+            8'b000001??: load_byte_lzc = 3'd5;
+            8'b0000001?: load_byte_lzc = 3'd6;
+            8'b00000001: load_byte_lzc = 3'd7;
+            default: load_byte_lzc = 3'd0;
+        endcase
+    endfunction
+    // Count within each byte in parallel, then use only the highest nonzero
+    // byte's count. No byte selected leaves a zero magnitude unshifted.
+    wire [5:0] load_shift;
+    wire [7:0] load_byte_nonzero, load_byte_first;
+    wire [5:0] load_shift_piece [8];
+    for (genvar n=0; n<8; n++) begin : load_shift_byte
+        wire [7:0] chunk = load_magnitude[8*n+:8];
+        assign load_byte_nonzero[n] = |chunk;
+        assign load_byte_first[n] = load_byte_nonzero[n] && !(|(load_byte_nonzero & (8'hfe << n)));
+        localparam [2:0] coarse_shift = 3'(7-n);
+        assign load_shift_piece[n] = {6{load_byte_first[n]}} & {coarse_shift,load_byte_lzc(chunk)};
+    end
+    for (genvar b=0; b<6; b++) begin : load_shift_bit
+        wire [7:0] terms;
+        for (genvar n=0; n<8; n++) assign terms[n] = load_shift_piece[n][b];
+        assign load_shift[b] = |terms;
+    end
+`else
+    wire [5:0] load_shift = normalization_shift(load_magnitude);
+`endif
+    wire [63:0] normalized_magnitude = load_magnitude << load_shift;
+    wire [14:0] real_bias = format == REAL64 ? 15'd15360 : 15'd16256;
+    logic [79:0] memory_value;
+    logic [5:0] operand_flags;
+    always_comb begin
+        memory_value = '0;
+        operand_flags = '0;
+        if (integer_format) begin
+            if (integer_value != 0)
+                memory_value = {integer_value[63],15'd16446 - 15'(load_shift),normalized_magnitude};
+        end else if (format == REAL80) begin
+            memory_value = {mem_upper,mem_rdata};
+        end else if (exponent_real == 0) begin
+            memory_value[79] = sign_real;
+            if (fraction_real != 0) begin
+                memory_value[78:64] = real_bias + 15'd1 - 15'(load_shift);
+                memory_value[63:0] = normalized_magnitude;
+                operand_flags[1] = 1;
+            end
+        end else if (special_real) begin
+            memory_value = {sign_real,15'h7fff,1'b1,fraction_real};
+            if (fraction_real != 0 && !fraction_real[62]) begin
+                operand_flags[0] = 1;
+                if (action == LOAD) memory_value[62] = 1;
+            end
+        end else begin
+            memory_value = {sign_real,real_bias + 15'(exponent_real),1'b1,fraction_real};
+        end
+    end
+
+    // Eight outstanding operations. Fast completions may pass an older
+    // divide; only the associated physical value bypasses retirement order.
+    logic [2:0] head, tail, result_dest [8];
+    logic [3:0] count;
+    logic [7:0] done, writes_value, writes_cc;
+    logic [5:0] incoming_flags [8];
+    logic [6:0] flags [8], sticky;  // SF and the six exception bits
+    logic [2:0] cc [8], condition_codes;
+    logic [7:0] increments, writes_c1;
+    logic c1, raw_valid, result_valid, arith_ready, retire;
+    logic deferred_pop, deferred_pop_two;
+    logic trig_active, trig_push, trig_cosine, trig_done, trig_req, trig_zero, trig_sign;
+    logic trig_denormal;
+    logic [2:0] trig_slot, trig_backend_op;
+    logic [66:0] trig_significand;
+    logic signed [17:0] trig_exponent;
+    logic [79:0] trig_left, trig_right, trig_second;
+    raw_t raw, round_input;
+    result_t result;
+    wire [2:0] result_slot = result.slot[2:0];
+    wire [2:0] returned = result_dest[result_slot];
+    wire [5:0] unmasked = ~control_word[5:0];
+    // Quake's DOS runtime unmasks invalid operations and divide by zero.
+    // These exceptions suppress the result and any associated stack pop.
+    wire serial = |unmasked;
+    wire masks_supported = (unmasked & 6'b111010) == 0;
+    wire [5:0] result_flags = result.flags | incoming_flags[result_slot];
+    wire result_unmasked = |(result_flags & unmasked);
+    wire returning_value = result_valid && !trig_active && writes_value[result_slot];
+    wire commit_forward = returning_value && !result_unmasked;
+`ifdef PCP5_HIGH_CLOCK
+    // When an exception is unmasked, ready already waits for the queue to
+    // drain. Only masked dispatch consumes a same-cycle return. Keep result
+    // flags out of its operand bypass while preserving exception-aware commit.
+    wire dispatch_forward = returning_value && !serial;
+`else
+    wire dispatch_forward = commit_forward;
+`endif
+
+    function automatic logic available(input logic [2:0] tag);
+        return !pending[tag] || (dispatch_forward && returned == tag);
+    endfunction
+    function automatic logic [79:0] read_reg(input logic [2:0] tag);
+        return dispatch_forward && returned == tag ? result.value : regs[tag];
+    endfunction
+
+    logic [79:0] arg0, argi, lhs, rhs;
+    assign arg0 = read_reg(src0);
+    assign argi = memory ? memory_value : read_reg(srci);
+    assign lhs = to_i ? argi : arg0;
+    assign rhs = to_i ? arg0 : argi;
+    assign busy = count != 0;
+    assign retire = busy && done[head];
+    wire pending_error = |(sticky[5:0] & unmasked);
+    assign error_pending = pending_error;
+    assign status = {pending_error,condition_codes[2],top,condition_codes[1],c1,condition_codes[0],pending_error,sticky};
+    wire st0_forward = commit_forward && returned == src0;
+    assign st0 = st0_forward ? result.value : regs[src0];
+    assign st0_valid = valid[src0] && (!pending[src0] || st0_forward);
+
+    wire trig_wants_push = modrm inside {8'hf2,8'hfb};
+    wire trig_range = arg0[78:64] >= 15'd16446 && arg0[78:64] != 15'h7fff;
+    wire trig_calculate = action == TRIG && !is_zero(arg0) && !trig_range;
+    wire trig_start = issue && trig_calculate;
+    wire [3:0] trig_instruction = modrm == 8'hf2 ? TR_FPTAN : modrm == 8'hfb ? TR_FSINCOS :
+                                  modrm == 8'hfe ? TR_FSIN : TR_FCOS;
+    logic [79:0] trig_operand;
+`ifdef PCP5_HIGH_CLOCK
+    // The microsequencer samples only the instruction on start. Its first
+    // operand read is in S_INIT, after this snapshot, and x87 issue stays
+    // busy until the microsequence and its final rounding complete.
+    always_ff @(posedge clk) if (trig_start) trig_operand <= arg0;
+`else
+    assign trig_operand = arg0;
+`endif
+    wire [5:0] trig_shift = normalization_shift(trig_operand[63:0]);
+    wire signed [17:0] trig_input_exp = (trig_operand[78:64] == 0 ? 18'sd1 : $signed({3'd0,trig_operand[78:64]}))
+                                        - 18'sd16383 - $signed({12'd0,trig_shift});
+    localparam logic [79:0] ONE = 80'h3fff8000000000000000;
+
+    // Transcendentals borrow the integer-significand arithmetic backend.
+    // Their internal operations are private to the microsequence.
+    fes_x87_trans trig (
+        .clk,.reset,.cancel(1'b0),.start(trig_start),.instruction(trig_instruction),.rc(control_word[11:10]),
+        .xs(trig_operand[79]),.xe(trig_input_exp),.xm(trig_operand[63:0] << trig_shift),
+        .ys(1'b0),.ye(18'sd0),.ym(64'd0),.bcd(72'd0),
+        .req_valid(trig_req),.req_ready(arith_ready),.req_op(trig_backend_op),.req_a(trig_left),.req_b(trig_right),
+        .raw_valid(raw_valid && trig_active),.raw,.busy(),.done(trig_done),.fin_zero(trig_zero),.fin_sign(trig_sign),
+        .fin_exp(trig_exponent),.fin_sig(trig_significand),.second_mode(),.second(trig_second),
+        .prem_q(),.prem_part(),.rnd_pe(),.rnd_c1()
+    );
+    always_comb begin
+        round_input = raw;
+        if (trig_active) begin
+            round_input = '0;
+            round_input.slot = {1'b0,trig_slot};
+            round_input.pc = 2'b11;
+            round_input.rc = control_word[11:10];
+            round_input.sign = trig_sign;
+            round_input.exponent = trig_exponent;
+            round_input.significand = trig_significand;
+            round_input.special = trig_zero;
+            round_input.value = {trig_sign,79'd0};
+            round_input.flags = {1'b1,3'd0,trig_denormal,1'b0};
+        end
+    end
+
+    logic [31:0] last_ip, last_data;
+    logic [15:0] last_cs, last_ds;
+    logic [10:0] last_opcode;
+    function automatic logic [1:0] register_tag(input logic [2:0] name);
+        logic [79:0] value;
+        value = regs[name];
+        if (!valid[name]) return 2'b11;
+        if (is_zero(value)) return 2'b01;
+        if (value[63] && value[78:64] != 0 && value[78:64] != 15'h7fff) return 2'b00;
+        return 2'b10;
+    endfunction
+    logic [15:0] tag_word;
+    always_comb begin
+        for (int i=0; i<8; i++) tag_word[2*i+:2] = register_tag(names[i]);
+    end
+    assign mem_load_env = action == LOAD_ENV;
+    assign mem_env = mem_load_env || action == STORE_ENV;
+
+    // FIST(P) m32/m64 round once, then test the signed destination range.
+    // Use the packet's saved width before the live action decode. Direct
+    // executors without registered geometry still derive it locally.
+    wire qword_integer_store = PREDECODED_FORMAT ? predecoded_qword_store :
+                               action == STORE_INT && format == INT64;
+    logic [63:0] integer_magnitude;
+    logic [5:0] int_flags;
+    logic [63:0] int_result;
+    logic int_increment, round_increment, guard_bit, lower_bits;
+    logic [6:0] distance;
+    assign distance = arg0[78:64] < 15'd16382 ? 7'd65 :
+                   arg0[78:64] >= 15'd16446 ? 7'd0 : 7'(15'd16446 - arg0[78:64]);
+    assign integer_magnitude = arg0[63:0] >> distance;
+`ifdef PCP5_HIGH_CLOCK
+    // Determine the guard at distance-1 and sticky below it without
+    // building a shifter just to reduce its output. Split the discarded
+    // region at byte boundaries and decode the intra-byte masks once.
+    wire [3:0] discard_byte = distance[6:3];
+    wire [2:0] discard_bit = distance[2:0];
+    wire [6:0] guard_pick;
+    wire [5:0] sticky_mask;
+    wire [7:0] byte_guard, byte_sticky;
+    for (genvar b = 0; b < 7; b++) begin : discard_bit_masks
+        assign guard_pick[b] = discard_bit == 3'(b+1);
+        if (b < 6) assign sticky_mask[b] = discard_bit > 3'(b+1);
+    end
+    for (genvar n = 0; n < 8; n++) begin : discard_bytes
+        wire here = discard_byte == 4'(n);
+        wire below = discard_byte > 4'(n);
+        wire next_byte = discard_byte == 4'(n+1);
+        wire boundary_msb = arg0[8*n+7];
+        wire [6:0] byte_low = arg0[8*n+:7];
+        // At an exact byte boundary the preceding byte supplies its
+        // top bit to guard. Beyond bit 63, all significand bits are sticky.
+        assign byte_guard[n] = (here && |(byte_low & guard_pick)) ||
+                               (next_byte && discard_bit == 0 && boundary_msb);
+        assign byte_sticky[n] = (here && |(byte_low[5:0] & sticky_mask)) ||
+                                (below && |byte_low) ||
+                                ((discard_byte > 4'(n+1) || (next_byte && discard_bit != 0)) && boundary_msb);
+    end
+    assign guard_bit = |byte_guard;
+    assign lower_bits = |byte_sticky;
+`else
+    logic [63:0] discarded;
+`endif
+    always_comb begin
+`ifndef PCP5_HIGH_CLOCK
+        discarded = distance >= 64 ? arg0[63:0] : arg0[63:0] << (7'd64 - distance);
+        guard_bit = distance <= 64 && discarded[63];
+        lower_bits = distance > 64 ? |discarded : |discarded[62:0];
+`endif
+        case (control_word[11:10])
+            0: round_increment = guard_bit && (lower_bits || integer_magnitude[0]);
+            1: round_increment = arg0[79] && (guard_bit || lower_bits);
+            2: round_increment = !arg0[79] && (guard_bit || lower_bits);
+            default: round_increment = 0;
+        endcase
+    end
+
+    wire [63:0] rounded_magnitude = integer_magnitude + 64'(round_increment);
+    wire invalid_integer_operand = !valid[src0] || is_unsupported(arg0);
+`ifdef PCP5_HIGH_CLOCK
+    // Test the signed bounds on the unshifted extended-real significand.
+    wire [14:0] int_exponent = arg0[78:64];
+    wire [63:0] int_significand = arg0[63:0];
+    wire [1:0] int_rc = control_word[11:10];
+    wire int_negative = arg0[79];
+    // At -2^31, nearest-even accepts MIN-1/2, but round-down rejects any
+    // fraction. At -2^63 the significand is already integral.
+    wire upper_mag_nonzero = |int_significand[62:32];
+    wire lower_tail_nonzero = |int_significand[30:0];
+    wire low32_nonzero = int_significand[31] || lower_tail_nonzero;
+    wire negative_limit_out = upper_mag_nonzero ||
+                             ((qword_integer_store || int_rc == 1) && low32_nonzero) ||
+                             (int_rc == 0 && int_significand[31] && lower_tail_nonzero);
+    // The largest positive integer is odd, so nearest-even rejects the
+    // half-way case. For m64 this is the only value below +2^63 that can
+    // round out. For m32, round-up additionally rejects any fraction above MAX.
+    wire positive_below_out = (&int_significand[63:33]) &&
+                             ((qword_integer_store && (int_rc == 0 || int_rc == 2) && (&int_significand[32:0])) ||
+                              (!qword_integer_store && (((int_rc == 0 || int_rc == 2) && int_significand[32]) ||
+                                                         (int_rc == 2 && low32_nonzero))));
+    // Biased exponents at 2^31 and 2^63 are 401Eh and 403Eh. Bit 5 selects
+    // the band. Within that band, low bits 11 are above the limit, 10 are
+    // at it, and 01 is the only rounding-sensitive exponent below it.
+    wire high_exp = |int_exponent[13:6];
+    wire mode_equal = int_exponent[5] == qword_integer_store;
+    wire [2:0] at_band = {int_exponent[14], !high_exp, &int_exponent[4:2]};
+    wire low_out = (&int_exponent[1:0]) ||
+                   (int_exponent[1:0] == 2'b10 && (!int_negative || negative_limit_out)) ||
+                   (int_exponent[1:0] == 2'b01 && !int_negative && positive_below_out);
+    wire invalid_integer = invalid_integer_operand ||
+                           (int_exponent[14] && (high_exp || (int_exponent[5] && !qword_integer_store))) ||
+                           ((&at_band) && mode_equal && low_out);
+`else
+    wire invalid_int32 = invalid_integer_operand || arg0[78:64] > 15'd16414 ||
+                         |rounded_magnitude[63:32] ||
+                         (rounded_magnitude[31] && (!arg0[79] || |rounded_magnitude[30:0]));
+    wire invalid_int64 = invalid_integer_operand || arg0[78:64] > 15'd16446 ||
+                         (rounded_magnitude[63] && (!arg0[79] || |rounded_magnitude[62:0]));
+    wire invalid_integer = qword_integer_store ? invalid_int64 : invalid_int32;
+`endif
+
+`ifdef PCP5_HIGH_CLOCK
+    // Form the incremented signed base in parallel with guard/sticky.
+    // For a negative result, -(m+r) is ~m+1 when r=0 and ~m when r=1.
+    wire [63:0] signed_base = integer_magnitude ^ {64{arg0[79]}};
+    wire [63:0] signed_plus_one = signed_base + 64'd1;
+    wire signed_increment = arg0[79] ^ round_increment;
+`endif
+    always_comb begin
+        int_increment = round_increment;
+        int_flags = {guard_bit || lower_bits,5'b0};
+`ifdef PCP5_HIGH_CLOCK
+        int_result = signed_increment ? signed_plus_one : signed_base;
+`else
+        int_result = arg0[79] ? -rounded_magnitude : rounded_magnitude;
+`endif
+        if (invalid_integer) begin
+            int_result = qword_integer_store ? 64'h8000000000000000 : 64'h80000000;
+            int_flags = 6'd1;
+            int_increment = 0;
+        end
+    end
+
+    logic [79:0] integral_value;
+    logic [6:0] integral_flags;
+    logic integral_up;
+    always_comb begin
+        logic [63:0] unit, rounded_significand;
+        logic rounded_carry;
+`ifdef PCP5_HIGH_CLOCK
+        logic [63:0] fraction_mask, increment_source, rounded_up;
+        logic use_rounded_up;
+        unit = 64'd1 << distance;
+        // Precompute the next integral significand before the guard/sticky
+        // decision. Filling the low bits with ones makes +1 advance by unit.
+        fraction_mask = unit - 1'b1;
+        increment_source = arg0[63:0] | fraction_mask;
+        rounded_up = increment_source + 1'b1;
+        use_rounded_up = round_increment && distance < 7'd64;
+        rounded_significand = use_rounded_up ? rounded_up : arg0[63:0] & ~fraction_mask;
+        // Exponent rollover does not have to wait for the increment carry.
+        rounded_carry = use_rounded_up && (&increment_source);
+`else
+        logic [64:0] rounded;
+        unit = 64'd1 << distance;
+        rounded = {1'b0,arg0[63:0] & ~(unit - 1)} + (round_increment ? {1'b0,unit} : 65'd0);
+        rounded_significand = rounded[63:0];
+        rounded_carry = rounded[64];
+`endif
+        integral_value = arg0;
+        integral_up = 0;
+        integral_flags = 0;
+        if (!valid[src0] || is_unsupported(arg0)) begin
+            integral_value = 80'hffffc000000000000000;
+            integral_flags = !valid[src0] ? 7'h41 : 7'h01;
+        end else if (is_snan(arg0)) begin
+            integral_value[62] = 1;
+            integral_flags = 1;
+        end else if (arg0[78:64] < 15'd16446 && arg0[63:0] != 0) begin
+            integral_up = round_increment;
+            integral_flags[5] = guard_bit || lower_bits;
+            integral_flags[1] = arg0[78:64] == 0;
+            if (arg0[78:64] < 15'd16383)
+                integral_value = round_increment ? {arg0[79],15'h3fff,64'h8000000000000000} : {arg0[79],79'd0};
+            else if (rounded_carry)
+                integral_value = {arg0[79],arg0[78:64] + 15'd1,64'h8000000000000000};
+            else integral_value[63:0] = rounded_significand;
+        end
+    end
+
+    // The FST/FSTP store rounds to the destination format under RC.
+    // The executive precision-control setting affects arithmetic only.
+    logic [31:0] real32_result;
+    logic [63:0] real64_result;
+    logic [6:0] real32_flags, real64_flags;
+    logic real32_increment, real64_increment;
+    pcp5_narrow_real #(.EXP_BITS(8),.FRAC_BITS(23)) narrow32 (
+        .value(arg0),.valid(valid[src0]),.round_control(control_word[11:10]),
+        .stored(real32_result),.flags(real32_flags),.incremented(real32_increment)
+    );
+    pcp5_narrow_real #(.EXP_BITS(11),.FRAC_BITS(52)) narrow64 (
+        .value(arg0),.valid(valid[src0]),.round_control(control_word[11:10]),
+        .stored(real64_result),.flags(real64_flags),.incremented(real64_increment)
+    );
+    wire wide_real_store = format == REAL64;
+    wire [6:0] real_store_flags = wide_real_store ? real64_flags : real32_flags;
+    wire real_store_increment = wide_real_store ? real64_increment : real32_increment;
+
+    wire empty_copy = action == STORE_REGISTER && !valid[src0];
+    wire empty_compare = compare_op && !memory && (!valid[src0] || !valid[srci]);
+    wire [79:0] raw_store = valid[src0] ? arg0 : 80'hffffc000000000000000;
+    wire empty_extended_store = action == STORE_REAL80 && !valid[src0];
+    wire dispatch_stack_fault = empty_compare || empty_copy || empty_extended_store ||
+                                (qword_integer_store && !valid[src0]);
+    wire [6:0] nonreal_dispatch_flags = dispatch_stack_fault ? 7'h41 :
+                                       action == ROUND_INTEGER ? integral_flags :
+                                       {1'b0,action == STORE_INT ? int_flags :
+                                        action == LOAD && memory ? operand_flags : 6'd0};
+    wire [6:0] dispatch_flags = action == STORE_REAL && !dispatch_stack_fault ?
+                                real_store_flags : nonreal_dispatch_flags;
+    // FISTP m64 still stores and pops for unmasked precision. It reports
+    // that exception at the next waiting x87 instruction.
+`ifdef PCP5_HIGH_CLOCK
+    // Dispatch only suppresses supported instructions for flags they can
+    // unmask. Preserve all conversion flags independently for the ROB.
+    wire converted_real_invalid = !valid[src0] || is_unsupported(arg0) || is_snan(arg0);
+    wire dispatch_unmasked = action == STORE_INT ? invalid_integer && unmasked[0] :
+                             (action == STORE_REAL || action == ROUND_INTEGER) ? converted_real_invalid && unmasked[0] :
+                             dispatch_stack_fault ? unmasked[0] :
+                             action == LOAD && memory && (|(operand_flags & unmasked));
+`else
+    wire dispatch_unmasked = qword_integer_store ? invalid_int64 && unmasked[0] :
+                             |(dispatch_flags[5:0] & unmasked);
+`endif
+    wire await_arithmetic = serial && action == ARITH && !empty_compare;
+    wire nonwaiting = action inside {STORE_STATUS,STORE_CONTROL,STORE_ENV,INIT,CLEAR_FLAGS};
+    assign waits_for_error = pending_error && action != INVALID && !nonwaiting;
+    // Segment bounds depend on the encoded operand. An unmasked store
+    // exception suppresses its request but does not select a different span.
+    logic [3:0] operand_be;
+    wire [2:0] operand_extra_words = mem_env ? 3'd6 : format == REAL80 ? 3'd2 :
+                                     (format == REAL64 || format == INT64) ? 3'd1 : 3'd0;
+    assign operand_span = mem_load_env ? 7'd28 :
+                          !mem_env && env_index==0 && operand_extra_words!=0 ? 7'd8 :
+                          (!mem_env && env_index==2) || operand_be==3 ? 7'd2 : 7'd4;
+    always_comb begin
+        supported = action != INVALID;
+        ready = count < 8 && !trig_active && (!serial || !busy);
+        operand_be = 0;
+        mem_store = 0;
+        mem_wdata = 0;
+        mem_upper_wdata = 0;
+        case (action)
+            LOAD: begin
+                supported = !valid[push_reg] && (!load_copy || valid[srci]) && masks_supported;
+                ready &= available(push_reg) && (!load_copy || available(srci));
+                if (memory) operand_be = format == INT16 ? 4'h3 : 4'hf;
+            end
+            EXCHANGE: supported = valid[src0] && valid[srci];
+            ARITH: begin
+                supported = masks_supported && (empty_compare ||
+                            (valid[src0] && (memory || operation == OP_SQRT || valid[srci])));
+                ready &= empty_compare || (arith_ready && available(src0) &&
+                         (memory || operation == OP_SQRT || available(srci)));
+                if (memory) operand_be = format == INT16 ? 4'h3 : 4'hf;
+            end
+            STORE_INT, STORE_REAL: begin
+                supported = qword_integer_store || ((action == STORE_REAL || valid[src0]) && masks_supported);
+                ready &= !valid[src0] || available(src0);
+                operand_be = 4'hf;
+                mem_store = 1;
+                mem_wdata = action == STORE_INT ? int_result[31:0] : wide_real_store ? real64_result[31:0] : real32_result;
+                if (qword_integer_store) mem_upper_wdata = {16'd0,int_result[63:32]};
+                else if (wide_real_store) mem_upper_wdata = {16'd0,real64_result[63:32]};
+            end
+            STORE_REAL80: begin
+                supported = masks_supported;
+                ready &= empty_extended_store || available(src0);
+                operand_be = 4'hf;
+                mem_store = 1;
+                mem_wdata = raw_store[31:0];
+                mem_upper_wdata = raw_store[79:32];
+            end
+            STORE_REGISTER: begin
+                supported = masks_supported;
+                ready &= (empty_copy || available(src0)) && available(srci);
+            end
+            ROUND_INTEGER: begin supported = masks_supported; ready &= available(src0); end
+            TRIG: begin
+                supported = masks_supported && valid[src0] && !is_unsupported(arg0) && !is_inf(arg0) && !is_nan(arg0) &&
+                            (!trig_wants_push || !valid[push_reg] || trig_range);
+                ready &= !busy && available(src0) && (!trig_wants_push || available(push_reg));
+            end
+            SIGN_CHANGE: begin supported = valid[src0]; ready &= available(src0); end
+            LOAD_CONTROL, STORE_CONTROL, STORE_STATUS: begin
+                ready &= !busy;
+                operand_be = memory ? 4'b0011 : 4'b0000;
+                mem_store = memory && action != LOAD_CONTROL;
+                mem_wdata = {16'b0, action == STORE_STATUS ? status : control_word};
+            end
+            LOAD_ENV: begin
+                ready &= !busy;
+                operand_be = 4'hf;
+            end
+            STORE_ENV: begin
+                ready &= !busy;
+                operand_be = 4'hf;
+                mem_store = 1;
+                case (env_index)
+                    0: mem_wdata = {16'hffff,control_word};
+                    1: mem_wdata = {16'hffff,status};
+                    2: mem_wdata = {16'hffff,tag_word};
+                    3: mem_wdata = last_ip;
+                    4: mem_wdata = {5'd0,last_opcode,last_cs};
+                    5: mem_wdata = last_data;
+                    default: mem_wdata = {16'hffff,last_ds};
+                endcase
+            end
+            WAIT_FP, INIT, CLEAR_FLAGS: ready &= !busy;
+            default: ;
+        endcase
+        mem_be = operand_be;
+        mem_extra_words = operand_extra_words;
+        if (waits_for_error) supported = 0;
+        if (dispatch_unmasked && (action inside {STORE_INT,STORE_REAL,STORE_REAL80})) begin
+            mem_be = 0;
+            mem_extra_words = 0;
+            mem_store = 0;
+        end
+    end
+
+    fes_x87_core #(.PIPELINED(1)) arithmetic (
+        .clk, .reset, .flush(1'b0),
+        .req_valid(trig_active ? trig_req : issue && action == ARITH && !empty_compare),
+        .ext_ready(count < 8), .req_ready(arith_ready),
+        .req_op(trig_active ? op_t'(trig_backend_op) : operation),
+        .req_a(trig_active ? trig_left : reverse_args ? rhs : lhs),
+        .req_b(trig_active ? trig_right : reverse_args ? lhs : rhs),
+        .req_pc(trig_active ? 2'b11 : control_word[9:8]),
+        .req_rc(trig_active ? 2'b00 : control_word[11:10]),
+        .req_slot({1'b0,tail}), .raw_valid, .raw
+    );
+    fes_x87_round rounding(.clk, .reset, .flush(1'b0), .in_valid(trig_active ? trig_done : raw_valid),
+                           .raw(round_input), .out_valid(result_valid), .res(result));
+
+    always_ff @(posedge clk) begin
+        if (reset || (register_issue && action == INIT)) begin
+            control_word <= 16'h037f;
+            top <= 0;
+            sticky <= 0;
+            condition_codes <= 0;
+            c1 <= 0;
+            pending <= 0;
+            valid <= 0;
+            done <= 0;
+            head <= 0;
+            tail <= 0;
+            count <= 0;
+            deferred_pop <= 0;
+            deferred_pop_two <= 0;
+            trig_active <= 0;
+            last_ip <= 0; last_data <= 0; last_cs <= 0; last_ds <= 0; last_opcode <= 0;
+            if (reset) for (int i = 0; i < 8; i++) names[i] <= 3'(i);
+        end else begin
+            if (retire) begin
+                sticky <= sticky | flags[head];
+                if (writes_c1[head]) c1 <= increments[head];
+                if (writes_cc[head]) condition_codes <= cc[head];
+                head <= head + 1'b1;
+            end
+            case ({issue,retire})
+                2'b10: count <= count + 1'b1;
+                2'b01: count <= count - 1'b1;
+                default: ;
+            endcase
+            if (result_valid && trig_active) begin
+                trig_active <= 0;
+                regs[src0] <= result.value;
+                if (trig_push) begin
+                    valid[push_reg] <= 1;
+                    regs[push_reg] <= trig_cosine ? trig_second : ONE;
+                    top <= top-1'b1;
+                end
+                done[trig_slot] <= 1;
+                flags[trig_slot] <= {1'b0,result.flags};
+                increments[trig_slot] <= result.incremented;
+            end else if (result_valid) begin
+                if (writes_value[result_slot]) pending[returned] <= 0;
+                if (commit_forward) regs[returned] <= result.value;
+                done[result_slot] <= 1;
+                flags[result_slot] <= {1'b0,result_flags};
+                cc[result_slot] <= result.cc;
+                increments[result_slot] <= result.incremented && !result_unmasked;
+                if (result_unmasked) writes_cc[result_slot] <= 0;
+                if (deferred_pop && !result_unmasked) begin
+                    valid[src0] <= 0;
+                    if (deferred_pop_two) valid[names[top+3'd1]] <= 0;
+                    top <= top + (deferred_pop_two ? 3'd2 : 3'd1);
+                end
+                deferred_pop <= 0;
+            end
+            // These two dispatch results belong to register instructions.
+            // They can share the result port without waiting for operand memory.
+            if (register_issue && empty_compare) cc[tail] <= 3'b111;
+            if (register_issue && action == TRIG)
+                cc[tail] <= {condition_codes[2],trig_range,condition_codes[0]};
+            if (issue) begin
+                if (action inside {LOAD,EXCHANGE,ARITH,STORE_INT,SIGN_CHANGE,STORE_REAL,STORE_REGISTER,
+                                   ROUND_INTEGER,STORE_REAL80,TRIG}) begin
+                    last_ip <= instruction_offset;
+                    last_cs <= code_selector;
+                    last_opcode <= {opcode[2:0],modrm};
+                    if (memory) begin
+                        last_data <= data_offset;
+                        last_ds <= data_selector;
+                    end
+                end
+                done[tail] <= (action != ARITH || empty_compare) && !trig_calculate;
+                incoming_flags[tail] <= memory && action == ARITH ? operand_flags : 6'b0;
+                flags[tail] <= dispatch_flags;
+                writes_cc[tail] <= (compare_op && !dispatch_unmasked) || action == TRIG;
+                writes_c1[tail] <= action inside {ARITH,LOAD,EXCHANGE,SIGN_CHANGE,STORE_INT,STORE_REAL,
+                                                 STORE_REGISTER,ROUND_INTEGER,STORE_REAL80,TRIG};
+                increments[tail] <= action == STORE_REAL ? real_store_increment :
+                                    action == ROUND_INTEGER ? integral_up : action == STORE_INT && int_increment;
+                writes_value[tail] <= action == ARITH && !compare_op;
+                result_dest[tail] <= destination;
+                tail <= tail + 1'b1;
+                if (await_arithmetic) begin
+                    deferred_pop <= pop;
+                    deferred_pop_two <= compare_pop2;
+                end
+                if (!dispatch_unmasked) case (action)
+                    LOAD: begin
+                        valid[push_reg] <= 1;
+                        regs[push_reg] <= load_one ? 80'h3fff8000000000000000 :
+                                          load_zero ? 80'd0 : load_copy ? argi : memory_value;
+                        top <= top - 1'b1;
+                    end
+                    EXCHANGE: begin names[top] <= srci; names[index] <= src0; end
+                    STORE_REGISTER: begin
+                        valid[srci] <= 1;
+                        regs[srci] <= empty_copy ? 80'hffffc000000000000000 : arg0;
+                    end
+                    ROUND_INTEGER: begin
+                        valid[src0] <= 1;
+                        regs[src0] <= integral_value;
+                    end
+                    SIGN_CHANGE: regs[src0] <= {modrm[0] ? 1'b0 : !arg0[79],arg0[78:0]};
+                    ARITH: if (!compare_op) pending[destination] <= 1;
+                    TRIG: if (trig_calculate) begin
+                        trig_active <= 1;
+                        trig_slot <= tail;
+                        trig_push <= trig_wants_push;
+                        trig_cosine <= modrm == 8'hfb;
+                        trig_denormal <= is_denormal(arg0);
+                    end else if (!trig_range) begin
+                        if (modrm == 8'hff) regs[src0] <= ONE;
+                        if (trig_wants_push) begin
+                            valid[push_reg] <= 1;
+                            regs[push_reg] <= ONE;
+                            top <= top-1'b1;
+                        end
+                    end
+                    LOAD_CONTROL: control_word <= (mem_rdata[15:0] & 16'h1f3f) | 16'h0040;
+                    STORE_ENV: control_word[5:0] <= 6'h3f;
+                    LOAD_ENV: begin
+                        control_word <= (env_read[15:0] & 16'h1f3f) | 16'h0040;
+                        sticky <= env_read[38:32];
+                        top <= env_read[45:43];
+                        {condition_codes[2],condition_codes[1],c1,condition_codes[0]}
+                            <= {env_read[46],env_read[42:40]};
+                        for (int i=0; i<8; i++) valid[names[i]] <= env_read[64+2*i+:2] != 2'b11;
+                        last_ip <= env_read[127:96];
+                        last_cs <= env_read[143:128];
+                        last_opcode <= env_read[154:144];
+                        last_data <= env_read[191:160];
+                        last_ds <= env_read[207:192];
+                    end
+                    CLEAR_FLAGS: sticky <= 0;
+                    default: ;
+                endcase
+                if (pop && !await_arithmetic && !dispatch_unmasked) begin
+                    valid[src0] <= 0;
+                    if (compare_pop2) valid[names[top + 3'd1]] <= 0;
+                    top <= top + (compare_pop2 ? 3'd2 : 3'd1);
+                end
+            end
+        end
+    end
+endmodule
+
+
+// Round the extended operand to a binary32/binary64 memory representation.
+module pcp5_narrow_real #(
+    parameter int EXP_BITS = 8,
+    parameter int FRAC_BITS = 23
+) (
+    input logic [79:0] value,
+    input logic valid,
+    input logic [1:0] round_control,
+    output logic [EXP_BITS+FRAC_BITS:0] stored,
+    output logic [6:0] flags,
+    output logic incremented
+);
+    import fes_x87_pkg::*;
+    localparam int MAG_BITS = EXP_BITS+FRAC_BITS;
+    localparam int SHIFT_BITS = $clog2(FRAC_BITS+3);
+    localparam int RETAINED = FRAC_BITS+3;
+    localparam logic [14:0] TARGET_BIAS = (15'd1 << (EXP_BITS-1)) - 1'b1;
+    localparam logic [14:0] BIAS_DELTA = 15'd16383 - TARGET_BIAS;
+    localparam logic [14:0] MIN_NORMAL = BIAS_DELTA + 1'b1;
+    localparam logic [14:0] MAX_NORMAL = 15'd16383 + TARGET_BIAS;
+    always_comb begin
+        logic [14:0] exponent;
+        logic [RETAINED-1:0] aligned;
+        logic [SHIFT_BITS-1:0] shift;
+        logic [EXP_BITS-1:0] biased;
+        logic subnormal, discarded_bits, directed_up, overflow_to_inf, tiny;
+        exponent = value[78:64];
+        subnormal = exponent < MIN_NORMAL;
+        biased = subnormal ? '0 : EXP_BITS'(exponent - BIAS_DELTA);
+        shift = !subnormal ? '0 : exponent < MIN_NORMAL - 15'(FRAC_BITS+1) ?
+                SHIFT_BITS'(FRAC_BITS+2) : SHIFT_BITS'(MIN_NORMAL-exponent);
+        // Keep the implicit bit, explicit fraction, guard and sticky.
+        aligned = {value[63:62-FRAC_BITS], |value[61-FRAC_BITS:0]};
+        for (int k = 0; k < SHIFT_BITS; k++)
+            if (shift[k]) aligned = (aligned >> (1 << k)) |
+                RETAINED'(|(aligned & ((RETAINED'(1) << (1 << k)) - 1'b1)));
+        discarded_bits = |aligned[1:0];
+        directed_up = (round_control == 1 && value[79]) || (round_control == 2 && !value[79]);
+        overflow_to_inf = directed_up || round_control == 0;
+        incremented = round_control == 0 ? aligned[1] && (aligned[0] || aligned[2]) :
+                                            directed_up && discarded_bits;
+        stored = {value[79], ({biased,aligned[FRAC_BITS+1:2]} + MAG_BITS'(incremented))};
+        // Tininess is tested after rounding with an unbounded exponent.
+        tiny = subnormal && !(exponent == BIAS_DELTA && (&value[63:63-FRAC_BITS]) &&
+               (round_control==0 ? value[62-FRAC_BITS] : directed_up && (|value[62-FRAC_BITS:0])));
+        flags = {1'b0,discarded_bits,tiny && discarded_bits,4'b0};
+        if (!valid || is_unsupported(value)) begin
+            stored = {1'b1,{EXP_BITS{1'b1}},1'b1,{(FRAC_BITS-1){1'b0}}};
+            flags = {!valid,6'd1};
+            incremented = 0;
+        end else if (exponent == 15'h7fff) begin
+            stored = {value[79],{EXP_BITS{1'b1}},is_nan(value),value[61:63-FRAC_BITS]};
+            flags = {6'b0,is_snan(value)};
+            incremented = 0;
+        end else if (exponent > MAX_NORMAL || (exponent == MAX_NORMAL && (&value[63:63-FRAC_BITS]) && incremented)) begin
+            stored = {value[79],overflow_to_inf ? {{EXP_BITS{1'b1}},{FRAC_BITS{1'b0}}} :
+                           {{(EXP_BITS-1){1'b1}},1'b0,{FRAC_BITS{1'b1}}}};
+            flags = 7'h28;
+            incremented = overflow_to_inf;
+        end
+    end
+endmodule

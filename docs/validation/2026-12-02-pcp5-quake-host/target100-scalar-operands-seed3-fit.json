@@ -1,0 +1,63 @@
+{
+  "classification": "Exact 101 MHz P5 diagnostic board fit, not sealed or deployed",
+  "rtl_and_clock_source_revision": "832f5cddb9086be4b6e1b1d502ef8d19f640f444",
+  "transport_revision": "afea9cf6dea81d2b2bdd3fbee24f8fa720d51a3b",
+  "clock_hz": 101075269,
+  "seed": 3,
+  "quartus": "Version 26.3.0 Build 114 10/14/2026 SC Pro Edition",
+  "build_id": "61aa3e20428a870b0ea4dc84b44e40d0",
+  "leased_run": "/data/projects/fes-quartus/runs/afea9cf6dea8-20261205T134038Z-pcp5-101mhz-scalar-operands-seed3-b10f50",
+  "hardware_acceptance": false,
+  "machine_period_ns": 9.893,
+  "machine_slack_ns": {
+    "setup": -3.28,
+    "hold": 0.001
+  },
+  "restricted_fmax_reported_mhz": 75.91,
+  "timequest_closed": false,
+  "timing_summary_rows": 166,
+  "negative_timing_summary_rows": [
+    {
+      "type": "Setup",
+      "clock": "fes_machine_pll|machine_pll_outclk0",
+      "slack_ns": -3.28,
+      "tns_ns": -23714.052,
+      "corner": "Slow fix4 0C Model",
+      "failing_endpoints": 15796
+    }
+  ],
+  "resources": {
+    "alms": {
+      "used": 43117.2,
+      "available": 46800
+    },
+    "m20ks": {
+      "used": 134,
+      "available": 358
+    },
+    "dsps": {
+      "used": 29,
+      "available": 188
+    },
+    "memory_bits": {
+      "used": 1666144,
+      "available": 7331840
+    }
+  },
+  "retained_reports": {
+    "/home/deano/fes/out/cache/pcp5-100/cloud-seed3-afea9cf6dea8/golden_top.fit.retime.rpt": "538d961f96593ddbfd2654d5a9db91e233fb0df7b83f549206ca6e0db7a768b8",
+    "/home/deano/fes/out/cache/pcp5-100/cloud-seed3-afea9cf6dea8/golden_top.fit.rpt": "8e5f76910fc6b702a4053de195d7d942c5a890e9f7834d2b621edf0611731164",
+    "/home/deano/fes/out/cache/pcp5-100/cloud-seed3-afea9cf6dea8/golden_top.fit.summary": "12b8bc5baa611388563986488b1252b91d2f18cae013f5b45cdb2936bed08676",
+    "/home/deano/fes/out/cache/pcp5-100/cloud-seed3-afea9cf6dea8/golden_top.sta.rpt": "3fc73da64f2c1c7366cf12eab0ee1a995ad45b0656a6d525dc491f1a18fba6fc",
+    "/home/deano/fes/out/cache/pcp5-100/cloud-seed3-afea9cf6dea8/golden_top.sta.summary": "2fc04de9933dc580ab3083bb776971739afe403e4572a7443549c61eba1a7dec",
+    "/home/deano/fes/out/cache/pcp5-100/cloud-seed3-afea9cf6dea8/shell-fit.json": "7d48b8b60cf5017ca3e051591fdc0cbef5db0e084cbe1a5fb2e35ccde3ead9f3"
+  },
+  "retained_cloud_database": "/data/projects/fes-quartus/retained/pcp5-afea9cf6dea8-seed3",
+  "critical_path": {
+    "source": "engine|boot_bytes[51]~BLOCK_INPUT_MUX_PASSTHROUGH_X50_Y33_N0_I12_dff",
+    "sink": "memory|map|walk|pde_addr[26]~ENA_dff",
+    "data_delay_ns": 13.122,
+    "logic_levels": 22,
+    "cone": "scalar instruction address shape, length and range checks into memory arbitration and page-walk address enable"
+  }
+}

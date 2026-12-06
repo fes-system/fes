@@ -1,0 +1,29 @@
+--- /data/de25-pc386-accepted-run/full-corpus/run_corpus.py	2026-11-29 15:04:04.428180081 +0200
++++ run_corpus.py	2026-11-29 23:53:45.182666823 +0200
+@@ -708,7 +708,7 @@
+     shutil.rmtree(wfw_out, ignore_errors=True)
+     cmd = [
+         sys.executable,
+-        "/data/de25-pc386-accepted-run/src/sources/misteross/scripts/pc386_wfw_kit_acceptance.py",
++        os.environ["HOLD_SRC"] + "/sources/misteross/scripts/pc386_wfw_kit_acceptance.py",
+         "--kit", "D25",
+         "--owner", args.owner,
+         "--status-file", str(args.status_file),
+@@ -1049,7 +1049,7 @@
+     global _DOOM_STCFN_GLYPHS
+     if _DOOM_STCFN_GLYPHS is not None:
+         return _DOOM_STCFN_GLYPHS
+-    wad_path = Path("/data/de25-pc386-accepted-run/full-corpus/tmp/DOOM.WAD")
++    wad_path = Path(os.environ["HOLD_WAD"])
+     wad = wad_path.read_bytes()
+     nlumps, dirofs = struct.unpack_from("<II", wad, 4)
+     lumps = {}
+@@ -1767,7 +1767,7 @@
+     ctl.play(conf_game)
+     time.sleep(2.0)
+     conf_out = out / "conformance-2424"
+-    tool = Path("/data/de25-pc386-accepted-run/src/scripts/de25_conformance.py")
++    tool = Path(os.environ["HOLD_SRC"]) / "scripts/de25_conformance.py"
+     cp = subprocess.run([
+         sys.executable, str(tool),
+         "--core", CORE_ID,

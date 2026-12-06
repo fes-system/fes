@@ -1,0 +1,48 @@
+{
+  "classification": "DE25 P5 101 MHz staged fault, x87 store and scalar stack diagnostic fit, hold passed, setup failed, not sealed or deployed",
+  "rtl_and_clock_source_revision": "8d3bf68123f26de51b381f8df43a6ba7ccbe0383",
+  "transport_revision": "bc95087f771b6afc0831f57643be701802600856",
+  "clock_hz": 101075269,
+  "seed": 2,
+  "quartus": "Version 26.3.0 Build 114 10/14/2026 SC Pro Edition",
+  "build_id": "8a673260a23ed63ec5e4d294bf9425c1",
+  "hardware_acceptance": false,
+  "timequest_closed": false,
+  "machine_period_ns": 9.893,
+  "machine_setup_slack_ns": -4.273,
+  "machine_setup_tns_ns": -31995.551,
+  "machine_hold_slack_ns": 0.004,
+  "machine_hold_tns_ns": 0.000,
+  "restricted_fmax_reported_mhz": 70.59,
+  "timing_summary_rows": 166,
+  "negative_timing_summary_rows": 1,
+  "alms_used": 42885.1,
+  "alms_available": 46800,
+  "m20ks_used": 134,
+  "fitted_dual_clock_mailboxes_m20ks": {
+    "pixel_counts_payload": 2,
+    "machine_presenter_fetch_payload": 1,
+    "reply_payload": 1
+  },
+  "setup_path": {
+    "source": "scalar|cs_base[16]~DUPLICATE",
+    "destination": "fast|integer_pipes|gpr[5][25]~DUPLICATEENA_dff",
+    "data_delay_ns": 14.081,
+    "path_family": "staged fetch-head match and IRQ boundary through x87 prefix decode and operand preparation to the U/V register enable",
+    "reverse_scalar_phase_to_fast_pc_setup_ns": -4.260,
+    "independent_scalar_setup_ns": -3.977
+  },
+  "leased_cloud_run": "/data/projects/fes-quartus/runs/bc95087f771b-20261205T122408Z-pcp5-101mhz-three-cuts-seed2-0305c8",
+  "retained_cloud_database": "/data/projects/fes-quartus/retained/pcp5-bc95087f771b",
+  "retained_evidence": {
+    "directory": "/home/deano/fes/out/cache/pcp5-100/cloud-seed2-bc95087f771b",
+    "sha256": {
+      "golden_top.fit.rpt": "9b04ca7b1b8978b702a7881e8d20895058d31bafb08f0c5fb88f16b109a4e3f0",
+      "golden_top.fit.summary": "755602692a771eefc69b18dd9709c7d2548cc3549ff0bb2fa01048ef56678510",
+      "golden_top.sta.rpt": "ef9c6750c709b5dfea351d48084614b5f6dc0dd34a06b0f948fd29b6fca90bbe",
+      "golden_top.sta.summary": "3f4cb89e4a5e873aa8ac179d2d83cf72bff2f69b8fa8172bfe6f2a07bfc3745a",
+      "scalar-paths/scalar-phase-1.rpt": "2ce54b3da61b6b2ed0d1c2c0612bdbabe7af6896be5be2efc4a2e3151d02bc26",
+      "shell-fit.json": "3d00676f462c707f1a0e82723091d162b2c7a7f36da1f13814cc1f77a0de7148"
+    }
+  }
+}

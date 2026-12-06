@@ -1,0 +1,221 @@
+Info: Initialising bels...
+Info: Initialising routing graph...
+Info:     imported 2740019 wires and 25465239 pips
+Info: constraining clock net 'FPGA_CLK1_50' to 50.00 MHz
+Info: FES locking scaffold routing...
+Info: FES scaffold locked 34503 cells and routing on 35999 nets.
+
+Info: Device utilisation:
+Info: 	        MISTRAL_COMB:   11639/  83820    13%
+Info: 	          MISTRAL_FF:   13794/ 167640     8%
+Info: 	      MISTRAL_MUL9X9:       0/    336     0%
+Info: 	    MISTRAL_MUL18X18:       0/    112     0%
+Info: 	    MISTRAL_MUL27X27:       0/    112     0%
+Info: 	    MISTRAL_MUL18X19:       0/    112     0%
+Info: 	MISTRAL_MUL18X19_COMBINED:       0/    112     0%
+Info: 	          MISTRAL_IO:      70/    472    14%
+Info: 	          altera_pll:       2/      6    33%
+Info: 	      MISTRAL_CLKENA:       3/      8    37%
+Info: 	  MISTRAL_CLKENA_PLL:       0/      8     0%
+Info: 	 cyclonev_oscillator:       0/      1     0%
+Info: 	cyclonev_hps_interface_mpu_general_purpose:       1/      1   100%
+Info: 	cyclonev_hps_interface_peripheral_i2c:       1/      4    25%
+Info: 	cyclonev_hps_interface_fpga2sdram:       1/      1   100%
+Info: 	        MISTRAL_M10K:       0/    553     0%
+Info: 	cyclonev_chipidblock:       0/      1     0%
+Info: 	   cyclonev_crcblock:       0/      1     0%
+Info: 	 cyclonev_opregblock:       0/      1     0%
+Info: 	       cyclonev_jtag:       0/      1     0%
+
+Info: Running signoff timing analysis...
+
+Info: Critical path report for clock 'ram_clock.clocks[1]' (posedge -> posedge):
+Info:       type curr  total name
+Info:   clk-skew  0.22  0.22 Net ram_clock.clocks[1] (8,0) -> (37,26)
+Info:                          Sink sdram.sample_on_clk_fall.dq_hold_MISTRAL_FF_Q_7.CLK
+Info:                          Defined in:
+Info:                               cores/fes-ramtest/rtl/ram_pll.v:52.16-52.22
+Info:   clk-to-q  0.87  1.09 Source SDRAM_DQ_MISTRAL_IO_PAD_13.Q
+Info:    routing  3.84  4.93 Net sdram.dq_capture[13] (8,0) -> (37,26)
+Info:                          Sink sdram.sample_on_clk_fall.dq_hold_MISTRAL_FF_Q_7$ROUTETHRU.A
+Info:                          Defined in:
+Info:                               cores/fes-common/rtl/sdram/fes_sdram_de10.v:104.16-104.26
+Info:      logic  0.24  5.17 Source sdram.sample_on_clk_fall.dq_hold_MISTRAL_FF_Q_7$ROUTETHRU.Q
+Info:    routing  0.00  5.17 Net sdram.sample_on_clk_fall.dq_hold_MISTRAL_FF_Q_7$ROUTETHRU$conn$Q (37,26) -> (37,26)
+Info:                          Sink sdram.sample_on_clk_fall.dq_hold_MISTRAL_FF_Q_7.DATAIN
+Info:      setup -0.20  4.98 Source sdram.sample_on_clk_fall.dq_hold_MISTRAL_FF_Q_7.DATAIN
+Info: 0.91 ns logic, 4.07 ns routing
+
+Info: Critical path report for clock 'ram_clock.clocks[0]' (posedge -> posedge):
+Info:       type curr  total name
+Info:   clk-skew  0.05  0.05 Net ram_clock.clocks[0] (36,52) -> (37,28)
+Info:                          Sink sdram_test.lat_left_MISTRAL_FF_Q_3.CLK
+Info:                          Defined in:
+Info:                               cores/fes-ramtest/rtl/ram_pll.v:52.16-52.22
+Info:   clk-to-q  0.73  0.78 Source sdram_test.timed_out_MISTRAL_ALUT2_A_Q_MISTRAL_FF_Q.Q
+Info:    routing  3.37  4.14 Net scan_stopped_MISTRAL_FF_Q_ENA_MISTRAL_ALUT5_Q_E[2] (36,52) -> (3,6)
+Info:                          Sink sdram_test.pattern_bump_MISTRAL_ALUT4_D_5_Q_MISTRAL_ALUT2_Q.A
+Info:                          Defined in:
+Info:                               /home/deano/fes/out/cache/misteross-toolchains/tools/yosys/15eb8bab9f750f7c0f88f4ac975c3502ac056da770c3c1d62810e2282d09150c/install/bin/../share/yosys/intel_alm/common/alm_map.v:7.19-7.20
+Info:      logic  0.65  4.79 Source sdram_test.pattern_bump_MISTRAL_ALUT4_D_5_Q_MISTRAL_ALUT2_Q.Q
+Info:    routing  3.69  8.49 Net sdram_test.pattern_bump_MISTRAL_ALUT4_D_1_Q[0] (3,6) -> (37,28)
+Info:                          Sink sdram_test.lat_left_MISTRAL_FF_Q_ENA_MISTRAL_ALUT6_Q.D
+Info:                          Defined in:
+Info:                               /home/deano/fes/out/cache/misteross-toolchains/tools/yosys/15eb8bab9f750f7c0f88f4ac975c3502ac056da770c3c1d62810e2282d09150c/install/bin/../share/yosys/intel_alm/common/alm_map.v:7.19-7.20
+Info:      logic  0.65  9.13 Source sdram_test.lat_left_MISTRAL_FF_Q_ENA_MISTRAL_ALUT6_Q.Q
+Info:    routing  0.74  9.87 Net sdram_test.lat_left_MISTRAL_FF_Q_ENA (37,28) -> (37,28)
+Info:                          Sink sdram_test.lat_left_MISTRAL_FF_Q_3.ENA
+Info:      setup -0.20  9.68 Source sdram_test.lat_left_MISTRAL_FF_Q_3.ENA
+Info: 1.83 ns logic, 7.85 ns routing
+
+Info: Critical path report for clock 'display.pixel_clk' (posedge -> posedge):
+Info:       type curr  total name
+Info:   clk-skew  0.01  0.01 Net display.pixel_clk (27,39) -> (29,46)
+Info:                          Sink display.sdram1_ch_t_MISTRAL_FF_Q_4.CLK
+Info:                          Defined in:
+Info:                               cores/fes-ramtest/rtl/ram_display.v:15.16-15.25
+Info:   clk-to-q  0.73  0.75 Source display.col_s_MISTRAL_FF_Q_2.Q
+Info:    routing  1.46  2.20 Net display.byte_ch_t_MISTRAL_FF_Q_6_DATAIN_MISTRAL_ALUT4_Q_D_MISTRAL_ALUT5_Q_C_MISTRAL_ALUT4_Q_C[3] (27,39) -> (27,36)
+Info:                          Sink display.q_reading_MISTRAL_ALUT4_A_Q_MISTRAL_ALUT2_Q_B_MISTRAL_ALUT5_Q_E_MISTRAL_ALUT_ARITH_SO_1_CI_MISTRAL_ALUT_ARITH_CO_SO_MISTRAL_ALUT_ARITH_SO_2_CI_MISTRAL_ALUT_ARITH_CO_CI_MISTRAL_ALUT_ARITH_CO.A
+Info:                          Defined in:
+Info:                               /home/deano/fes/out/cache/misteross-toolchains/tools/yosys/15eb8bab9f750f7c0f88f4ac975c3502ac056da770c3c1d62810e2282d09150c/install/bin/../share/yosys/intel_alm/common/alm_map.v:7.19-7.20
+Info:      logic  1.08  3.28 Source display.q_reading_MISTRAL_ALUT4_A_Q_MISTRAL_ALUT2_Q_B_MISTRAL_ALUT5_Q_E_MISTRAL_ALUT_ARITH_SO_1_CI_MISTRAL_ALUT_ARITH_CO_SO_MISTRAL_ALUT_ARITH_SO_2_CI_MISTRAL_ALUT_ARITH_CO_CI_MISTRAL_ALUT_ARITH_CO.CO
+Info:    routing  0.00  3.28 Net display.q_reading_MISTRAL_ALUT4_A_Q_MISTRAL_ALUT2_Q_B_MISTRAL_ALUT5_Q_E_MISTRAL_ALUT_ARITH_SO_1_CI_MISTRAL_ALUT_ARITH_CO_SO_MISTRAL_ALUT_ARITH_SO_2_CI_MISTRAL_ALUT_ARITH_CO_CI (27,36) -> (27,36)
+Info:                          Sink display.q_reading_MISTRAL_ALUT4_A_Q_MISTRAL_ALUT2_Q_B_MISTRAL_ALUT5_Q_E_MISTRAL_ALUT_ARITH_SO_1_CI_MISTRAL_ALUT_ARITH_CO_SO_MISTRAL_ALUT_ARITH_SO_2_CI_MISTRAL_ALUT_ARITH_CO.CI
+Info:                          Defined in:
+Info:                               cores/fes-ramtest/rtl/ram_display.v:590.19-590.33
+Info:                               /home/deano/fes/out/cache/misteross-toolchains/tools/yosys/15eb8bab9f750f7c0f88f4ac975c3502ac056da770c3c1d62810e2282d09150c/install/bin/../share/yosys/intel_alm/common/arith_alm_map.v:58.7-63.6
+Info:                               /home/deano/fes/out/cache/misteross-toolchains/tools/yosys/15eb8bab9f750f7c0f88f4ac975c3502ac056da770c3c1d62810e2282d09150c/install/bin/../share/yosys/intel_alm/common/alm_sim.v:189.112-189.114
+Info:      logic  0.04  3.32 Source display.q_reading_MISTRAL_ALUT4_A_Q_MISTRAL_ALUT2_Q_B_MISTRAL_ALUT5_Q_E_MISTRAL_ALUT_ARITH_SO_1_CI_MISTRAL_ALUT_ARITH_CO_SO_MISTRAL_ALUT_ARITH_SO_2_CI_MISTRAL_ALUT_ARITH_CO.CO
+Info:    routing  0.00  3.32 Net display.q_reading_MISTRAL_ALUT4_A_Q_MISTRAL_ALUT2_Q_B_MISTRAL_ALUT5_Q_E_MISTRAL_ALUT_ARITH_SO_1_CI_MISTRAL_ALUT_ARITH_CO_SO_MISTRAL_ALUT_ARITH_SO_2_CI (27,36) -> (27,36)
+Info:                          Sink display.q_reading_MISTRAL_ALUT4_A_Q_MISTRAL_ALUT2_Q_B_MISTRAL_ALUT5_Q_E_MISTRAL_ALUT_ARITH_SO_1_CI_MISTRAL_ALUT_ARITH_CO_SO_MISTRAL_ALUT_ARITH_SO_2.CI
+Info:                          Defined in:
+Info:                               cores/fes-ramtest/rtl/ram_display.v:590.19-590.33
+Info:                               /home/deano/fes/out/cache/misteross-toolchains/tools/yosys/15eb8bab9f750f7c0f88f4ac975c3502ac056da770c3c1d62810e2282d09150c/install/bin/../share/yosys/intel_alm/common/arith_alm_map.v:58.7-63.6
+Info:                               /home/deano/fes/out/cache/misteross-toolchains/tools/yosys/15eb8bab9f750f7c0f88f4ac975c3502ac056da770c3c1d62810e2282d09150c/install/bin/../share/yosys/intel_alm/common/alm_sim.v:189.112-189.114
+Info:      logic  0.37  3.69 Source display.q_reading_MISTRAL_ALUT4_A_Q_MISTRAL_ALUT2_Q_B_MISTRAL_ALUT5_Q_E_MISTRAL_ALUT_ARITH_SO_1_CI_MISTRAL_ALUT_ARITH_CO_SO_MISTRAL_ALUT_ARITH_SO_2.SO
+Info:    routing  1.37  5.06 Net display.failed_now_MISTRAL_ALUT5_Q_E_MISTRAL_ALUT6_C_D_MISTRAL_ALUT5_Q_1_A_MISTRAL_ALUT2_B_Q_MISTRAL_ALUT3_Q_C_MISTRAL_ALUT6_E_Q_MISTRAL_ALUT5_E_Q_MISTRAL_ALUT6_F_Q_MISTRAL_ALUT5_Q_1_E_MISTRAL_ALUT5_Q_E[2] (27,36) -> (28,41)
+Info:                          Sink display.sdram0_ch_t_MISTRAL_FF_Q_5_DATAIN_MISTRAL_ALUT5_Q_E_MISTRAL_ALUT4_Q_B_MISTRAL_ALUT4_A.C
+Info:                          Defined in:
+Info:                               /home/deano/fes/out/cache/misteross-toolchains/tools/yosys/15eb8bab9f750f7c0f88f4ac975c3502ac056da770c3c1d62810e2282d09150c/install/bin/../share/yosys/intel_alm/common/alm_map.v:7.19-7.20
+Info:      logic  0.46  5.52 Source display.sdram0_ch_t_MISTRAL_FF_Q_5_DATAIN_MISTRAL_ALUT5_Q_E_MISTRAL_ALUT4_Q_B_MISTRAL_ALUT4_A.Q
+Info:    routing  1.75  7.26 Net display.failed_now_MISTRAL_ALUT5_Q_E_MISTRAL_ALUT3_C_Q_MISTRAL_ALUT6_F_B_MISTRAL_ALUT3_A_Q_MISTRAL_ALUT6_Q_1_E_MISTRAL_ALUT4_D_Q_MISTRAL_ALUT5_Q_E[2] (28,41) -> (30,50)
+Info:                          Sink display.sdram1_ch_t_MISTRAL_FF_Q_3_DATAIN_MISTRAL_ALUT6_Q_F_MISTRAL_ALUT2_Q_B_MISTRAL_ALUT5_Q_E_MISTRAL_ALUT5_Q.C
+Info:                          Defined in:
+Info:                               /home/deano/fes/out/cache/misteross-toolchains/tools/yosys/15eb8bab9f750f7c0f88f4ac975c3502ac056da770c3c1d62810e2282d09150c/install/bin/../share/yosys/intel_alm/common/alm_map.v:7.19-7.20
+Info:      logic  0.65  7.92 Source display.sdram1_ch_t_MISTRAL_FF_Q_3_DATAIN_MISTRAL_ALUT6_Q_F_MISTRAL_ALUT2_Q_B_MISTRAL_ALUT5_Q_E_MISTRAL_ALUT5_Q.Q
+Info:    routing  0.10  8.02 Net display.sdram1_ch_t_MISTRAL_FF_Q_3_DATAIN_MISTRAL_ALUT6_Q_F_MISTRAL_ALUT2_Q_B_MISTRAL_ALUT5_Q_E[4] (30,50) -> (30,50)
+Info:                          Sink display.sdram1_ch_t_MISTRAL_FF_Q_3_DATAIN_MISTRAL_ALUT6_Q_F_MISTRAL_ALUT2_Q_B_MISTRAL_ALUT5_Q.E
+Info:                          Defined in:
+Info:                               /home/deano/fes/out/cache/misteross-toolchains/tools/yosys/15eb8bab9f750f7c0f88f4ac975c3502ac056da770c3c1d62810e2282d09150c/install/bin/../share/yosys/intel_alm/common/alm_map.v:7.19-7.20
+Info:      logic  0.24  8.26 Source display.sdram1_ch_t_MISTRAL_FF_Q_3_DATAIN_MISTRAL_ALUT6_Q_F_MISTRAL_ALUT2_Q_B_MISTRAL_ALUT5_Q.Q
+Info:    routing  1.16  9.42 Net display.sdram1_ch_t_MISTRAL_FF_Q_3_DATAIN_MISTRAL_ALUT6_Q_F_MISTRAL_ALUT2_Q_B[1] (30,50) -> (28,50)
+Info:                          Sink display.sdram1_ch_t_MISTRAL_FF_Q_3_DATAIN_MISTRAL_ALUT6_Q_F_MISTRAL_ALUT2_Q.B
+Info:                          Defined in:
+Info:                               /home/deano/fes/out/cache/misteross-toolchains/tools/yosys/15eb8bab9f750f7c0f88f4ac975c3502ac056da770c3c1d62810e2282d09150c/install/bin/../share/yosys/intel_alm/common/alm_map.v:7.19-7.20
+Info:      logic  0.24  9.66 Source display.sdram1_ch_t_MISTRAL_FF_Q_3_DATAIN_MISTRAL_ALUT6_Q_F_MISTRAL_ALUT2_Q.Q
+Info:    routing  0.10  9.76 Net display.sdram1_ch_t_MISTRAL_FF_Q_3_DATAIN_MISTRAL_ALUT6_Q_F[1] (28,50) -> (28,50)
+Info:                          Sink display.sdram1_ch_t_MISTRAL_FF_Q_3_DATAIN_MISTRAL_ALUT6_Q_F_MISTRAL_ALUT2_B.B
+Info:                          Defined in:
+Info:                               /home/deano/fes/out/cache/misteross-toolchains/tools/yosys/15eb8bab9f750f7c0f88f4ac975c3502ac056da770c3c1d62810e2282d09150c/install/bin/../share/yosys/intel_alm/common/alm_map.v:7.19-7.20
+Info:      logic  0.23  9.99 Source display.sdram1_ch_t_MISTRAL_FF_Q_3_DATAIN_MISTRAL_ALUT6_Q_F_MISTRAL_ALUT2_B.Q
+Info:    routing  1.44  11.44 Net display.sdram1_ch_t_MISTRAL_FF_Q_3_DATAIN_MISTRAL_ALUT6_Q_F_MISTRAL_ALUT2_B_Q[3] (28,50) -> (27,46)
+Info:                          Sink display.sdram1_ch_t_MISTRAL_FF_Q_4_DATAIN_MISTRAL_ALUT6_Q.D
+Info:                          Defined in:
+Info:                               /home/deano/fes/out/cache/misteross-toolchains/tools/yosys/15eb8bab9f750f7c0f88f4ac975c3502ac056da770c3c1d62810e2282d09150c/install/bin/../share/yosys/intel_alm/common/alm_map.v:7.19-7.20
+Info:      logic  0.65  12.08 Source display.sdram1_ch_t_MISTRAL_FF_Q_4_DATAIN_MISTRAL_ALUT6_Q.Q
+Info:    routing  0.53  12.61 Net display.sdram1_ch_t_MISTRAL_FF_Q_4_DATAIN (27,46) -> (29,46)
+Info:                          Sink display.sdram1_ch_t_MISTRAL_FF_Q_4$ROUTETHRU.A
+Info:      logic  0.23  12.84 Source display.sdram1_ch_t_MISTRAL_FF_Q_4$ROUTETHRU.Q
+Info:    routing  0.00  12.84 Net display.sdram1_ch_t_MISTRAL_FF_Q_4$ROUTETHRU$conn$Q (29,46) -> (29,46)
+Info:                          Sink display.sdram1_ch_t_MISTRAL_FF_Q_4.DATAIN
+Info:      setup -0.20  12.64 Source display.sdram1_ch_t_MISTRAL_FF_Q_4.DATAIN
+Info: 4.72 ns logic, 7.92 ns routing
+
+Info: Critical path report for cross-domain path '<async>' -> 'posedge ram_clock.clocks[0]':
+Info:       type curr  total name
+Info:     source  0.00  0.00 Source ram_clock.pll.locked
+Info:    routing  1.77  1.77 Net ram_clock.locked (0,31) -> (2,51)
+Info:                          Sink ram_clock.locked_MISTRAL_ALUT2_A.A
+Info:                          Defined in:
+Info:                               /home/deano/fes/out/cache/misteross-toolchains/tools/yosys/15eb8bab9f750f7c0f88f4ac975c3502ac056da770c3c1d62810e2282d09150c/install/bin/../share/yosys/intel_alm/common/alm_map.v:7.19-7.20
+Info:      logic  0.51  2.28 Source ram_clock.locked_MISTRAL_ALUT2_A.Q
+Info:    routing  0.50  2.78 Net ram_clock.locked_MISTRAL_ALUT2_A_Q (2,51) -> (2,51)
+Info:                          Sink ram_clock.locked_MISTRAL_ALUT2_A_Q_MISTRAL_FF_DATAIN_1$ROUTETHRU.A
+Info:                          Defined in:
+Info:                               /home/deano/fes/out/cache/misteross-toolchains/tools/yosys/15eb8bab9f750f7c0f88f4ac975c3502ac056da770c3c1d62810e2282d09150c/install/bin/../share/yosys/intel_alm/common/alm_map.v:7.19-7.20
+Info:      logic  0.23  3.01 Source ram_clock.locked_MISTRAL_ALUT2_A_Q_MISTRAL_FF_DATAIN_1$ROUTETHRU.Q
+Info:    routing  0.00  3.01 Net ram_clock.locked_MISTRAL_ALUT2_A_Q_MISTRAL_FF_DATAIN_1$ROUTETHRU$conn$Q (2,51) -> (2,51)
+Info:                          Sink ram_clock.locked_MISTRAL_ALUT2_A_Q_MISTRAL_FF_DATAIN_1.DATAIN
+Info:      setup -0.20  2.81 Source ram_clock.locked_MISTRAL_ALUT2_A_Q_MISTRAL_FF_DATAIN_1.DATAIN
+Info: 0.54 ns logic, 2.27 ns routing
+
+Info: Critical path report for cross-domain path 'posedge display.pixel_clk' -> 'posedge ram_clock.clocks[0]':
+Info:       type curr  total name
+Info:   clk-to-q  0.73  0.73 Source app_buttons_MISTRAL_FF_Q_1.Q
+Info:    routing  0.42  1.15 Net app_buttons[3] (3,52) -> (3,52)
+Info:                          Sink stop_level_MISTRAL_ALUT5_Q_E_MISTRAL_ALUT4_Q.A
+Info:                          Defined in:
+Info:                               cores/fes-ramtest/rtl/top.v:78.16-78.27
+Info:      logic  0.70  1.85 Source stop_level_MISTRAL_ALUT5_Q_E_MISTRAL_ALUT4_Q.Q
+Info:    routing  0.49  2.34 Net stop_level_MISTRAL_ALUT5_Q_E[4] (3,52) -> (3,52)
+Info:                          Sink stop_level_MISTRAL_ALUT5_Q.E
+Info:                          Defined in:
+Info:                               /home/deano/fes/out/cache/misteross-toolchains/tools/yosys/15eb8bab9f750f7c0f88f4ac975c3502ac056da770c3c1d62810e2282d09150c/install/bin/../share/yosys/intel_alm/common/alm_map.v:7.19-7.20
+Info:      logic  0.23  2.56 Source stop_level_MISTRAL_ALUT5_Q.Q
+Info:    routing  0.39  2.95 Net stop_level (3,52) -> (2,52)
+Info:                          Sink stop_sync_MISTRAL_FF_Q$ROUTETHRU.A
+Info:                          Defined in:
+Info:                               cores/fes-ramtest/rtl/top.v:197.10-197.20
+Info:      logic  0.22  3.18 Source stop_sync_MISTRAL_FF_Q$ROUTETHRU.Q
+Info:    routing  0.00  3.18 Net stop_sync_MISTRAL_FF_Q$ROUTETHRU$conn$Q (2,52) -> (2,52)
+Info:                          Sink stop_sync_MISTRAL_FF_Q.DATAIN
+Info:      setup -0.20  2.98 Source stop_sync_MISTRAL_FF_Q.DATAIN
+Info: 1.69 ns logic, 1.29 ns routing
+
+Info: Critical path report for cross-domain path 'posedge ram_clock.clocks[0]' -> 'posedge display.pixel_clk':
+Info:       type curr  total name
+Info:   clk-to-q  0.73  0.73 Source ddr1_status_MISTRAL_FF_Q_76.Q
+Info:    routing  2.42  3.15 Net ddr1_status[71] (22,41) -> (24,31)
+Info:                          Sink display.ddr1_sync0_MISTRAL_FF_Q_110$ROUTETHRU.A
+Info:                          Defined in:
+Info:                               cores/fes-ramtest/rtl/top.v:309.31-309.42
+Info:      logic  0.24  3.39 Source display.ddr1_sync0_MISTRAL_FF_Q_110$ROUTETHRU.Q
+Info:    routing  0.00  3.39 Net display.ddr1_sync0_MISTRAL_FF_Q_110$ROUTETHRU$conn$Q (24,31) -> (24,31)
+Info:                          Sink display.ddr1_sync0_MISTRAL_FF_Q_110.DATAIN
+Info:      setup -0.20  3.19 Source display.ddr1_sync0_MISTRAL_FF_Q_110.DATAIN
+Info: 0.77 ns logic, 2.42 ns routing
+
+Info: Max frequency for clock 'ram_clock.clocks[1]': 200.92 MHz (PASS at 100.00 MHz)
+Info: Max frequency for clock 'ram_clock.clocks[0]': 103.33 MHz (PASS at 100.00 MHz)
+Info: Max frequency for clock   'display.pixel_clk': 79.10 MHz (PASS at 74.25 MHz)
+
+Info: Max delay <async>                     -> posedge ram_clock.clocks[0]: 2.81 ns
+Info: Max delay posedge display.pixel_clk   -> posedge ram_clock.clocks[0]: 2.98 ns
+Info: Max delay posedge ram_clock.clocks[0] -> posedge display.pixel_clk  : 3.19 ns
+
+Info: Slack histogram:
+Info:  legend: * represents 64 endpoint(s)
+Info:          + represents [1,64) endpoint(s)
+Info: [   322,    938) |+
+Info: [   938,   1554) |****+
+Info: [  1554,   2170) |*************+
+Info: [  2170,   2786) |**********************+
+Info: [  2786,   3402) |********************************+
+Info: [  3402,   4018) |*************************************************+
+Info: [  4018,   4634) |************************************************************ 
+Info: [  4634,   5250) |****************************************************+
+Info: [  5250,   5866) |********************************+
+Info: [  5866,   6482) |*************************+
+Info: [  6482,   7098) |*************************+
+Info: [  7098,   7714) |***************************+
+Info: [  7714,   8330) |**********************+
+Info: [  8330,   8946) |*************+
+Info: [  8946,   9562) |*+
+Info: [  9562,  10178) |*+
+Info: [ 10178,  10794) |***+
+Info: [ 10794,  11410) |*********+
+Info: [ 11410,  12026) |*********+
+Info: [ 12026,  12642) |****+
+
+Info: Program finished normally.

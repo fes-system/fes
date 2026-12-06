@@ -1,0 +1,224 @@
+{
+  "classification": "diagnostic replay of the sealed checkpoint; CPU, no route; not seal or hardware evidence",
+  "rbf_sha256": "b005861a98cd1864b698cbc5c009ac3f1dc93c339cbc256f1ff4a2bac6d4d4c8",
+  "nextpnr_sha256": "176964eebbd95d40bf0a324bb7d790ab2430e58c9819b5d3bc5d135fe01b0ee3",
+  "inputs_sha256": {
+    "routed.json": "531b172d9b78ac018e1801109578e64f1ad05232a6a2dd3e47a87f01e474de9b",
+    "clocks.sdc": "3ba280ad420fee63a546a7c5cda15fc6c480de58cad398c67af2e62d1e296041"
+  },
+  "baseline_fmax": {
+    "display.pixel_clk": {
+      "achieved": 78.33307647705078,
+      "constraint": 74.25006866455078
+    },
+    "ram_clock.clocks[0]": {
+      "achieved": 100.83695220947266,
+      "constraint": 100
+    },
+    "ram_clock.clocks[1]": {
+      "achieved": 223.51364135742188,
+      "constraint": 100
+    }
+  },
+  "read_run_fmax": {
+    "display.pixel_clk": {
+      "achieved": 76.84623718261719,
+      "constraint": 74.25006866455078
+    },
+    "ram_clock.clocks[0]": {
+      "achieved": 98.12580108642578,
+      "constraint": 100
+    },
+    "ram_clock.clocks[1]": {
+      "achieved": 212.35931396484375,
+      "constraint": 100
+    }
+  },
+  "clock_at_pad_ns": [
+    1.244,
+    6.79
+  ],
+  "input_buffer_ns": [
+    0.0,
+    0.0
+  ],
+  "input_delay_ns": {
+    "model": [
+      -6.256,
+      2.79
+    ],
+    "bite": [
+      -6.256,
+      3.581
+    ],
+    "late_clock": [
+      -0.71,
+      2.79
+    ]
+  },
+  "gates": {
+    "R1_integrity": "pass",
+    "R2_coverage": "pass",
+    "R3_bite": "pass",
+    "R4_window_model": "fail"
+  },
+  "model": {
+    "paths": 16,
+    "checked": 16,
+    "worst_setup_ns": 0.691,
+    "worst_hold_ns": -1.596
+  },
+  "model_paths": [
+    {
+      "net": "SDRAM_DQ[0]",
+      "cell": "SDRAM_DQ_MISTRAL_IO_PAD",
+      "setup_checked": true,
+      "setup_slack_ns": 0.7129999995231628,
+      "hold_checked": true,
+      "hold_slack_ns": -1.5210000276565552
+    },
+    {
+      "net": "SDRAM_DQ[1]",
+      "cell": "SDRAM_DQ_MISTRAL_IO_PAD_1",
+      "setup_checked": true,
+      "setup_slack_ns": 0.7730000019073486,
+      "hold_checked": true,
+      "hold_slack_ns": -1.5829999446868896
+    },
+    {
+      "net": "SDRAM_DQ[10]",
+      "cell": "SDRAM_DQ_MISTRAL_IO_PAD_10",
+      "setup_checked": true,
+      "setup_slack_ns": 0.7319999933242798,
+      "hold_checked": true,
+      "hold_slack_ns": -1.5920000076293945
+    },
+    {
+      "net": "SDRAM_DQ[11]",
+      "cell": "SDRAM_DQ_MISTRAL_IO_PAD_11",
+      "setup_checked": true,
+      "setup_slack_ns": 0.7239999771118164,
+      "hold_checked": true,
+      "hold_slack_ns": -1.534000039100647
+    },
+    {
+      "net": "SDRAM_DQ[12]",
+      "cell": "SDRAM_DQ_MISTRAL_IO_PAD_12",
+      "setup_checked": true,
+      "setup_slack_ns": 0.7200000286102295,
+      "hold_checked": true,
+      "hold_slack_ns": -1.5789999961853027
+    },
+    {
+      "net": "SDRAM_DQ[13]",
+      "cell": "SDRAM_DQ_MISTRAL_IO_PAD_13",
+      "setup_checked": true,
+      "setup_slack_ns": 0.7319999933242798,
+      "hold_checked": true,
+      "hold_slack_ns": -1.5920000076293945
+    },
+    {
+      "net": "SDRAM_DQ[14]",
+      "cell": "SDRAM_DQ_MISTRAL_IO_PAD_14",
+      "setup_checked": true,
+      "setup_slack_ns": 0.7070000171661377,
+      "hold_checked": true,
+      "hold_slack_ns": -1.562999963760376
+    },
+    {
+      "net": "SDRAM_DQ[15]",
+      "cell": "SDRAM_DQ_MISTRAL_IO_PAD_15",
+      "setup_checked": true,
+      "setup_slack_ns": 0.6990000009536743,
+      "hold_checked": true,
+      "hold_slack_ns": -1.559000015258789
+    },
+    {
+      "net": "SDRAM_DQ[2]",
+      "cell": "SDRAM_DQ_MISTRAL_IO_PAD_2",
+      "setup_checked": true,
+      "setup_slack_ns": 0.7609999775886536,
+      "hold_checked": true,
+      "hold_slack_ns": -1.5959999561309814
+    },
+    {
+      "net": "SDRAM_DQ[3]",
+      "cell": "SDRAM_DQ_MISTRAL_IO_PAD_3",
+      "setup_checked": true,
+      "setup_slack_ns": 0.7129999995231628,
+      "hold_checked": true,
+      "hold_slack_ns": -1.5210000276565552
+    },
+    {
+      "net": "SDRAM_DQ[4]",
+      "cell": "SDRAM_DQ_MISTRAL_IO_PAD_4",
+      "setup_checked": true,
+      "setup_slack_ns": 0.7200000286102295,
+      "hold_checked": true,
+      "hold_slack_ns": -1.5789999961853027
+    },
+    {
+      "net": "SDRAM_DQ[5]",
+      "cell": "SDRAM_DQ_MISTRAL_IO_PAD_5",
+      "setup_checked": true,
+      "setup_slack_ns": 0.7730000019073486,
+      "hold_checked": true,
+      "hold_slack_ns": -1.5829999446868896
+    },
+    {
+      "net": "SDRAM_DQ[6]",
+      "cell": "SDRAM_DQ_MISTRAL_IO_PAD_6",
+      "setup_checked": true,
+      "setup_slack_ns": 0.718999981880188,
+      "hold_checked": true,
+      "hold_slack_ns": -1.5779999494552612
+    },
+    {
+      "net": "SDRAM_DQ[7]",
+      "cell": "SDRAM_DQ_MISTRAL_IO_PAD_7",
+      "setup_checked": true,
+      "setup_slack_ns": 0.6909999847412109,
+      "hold_checked": true,
+      "hold_slack_ns": -1.5540000200271606
+    },
+    {
+      "net": "SDRAM_DQ[8]",
+      "cell": "SDRAM_DQ_MISTRAL_IO_PAD_8",
+      "setup_checked": true,
+      "setup_slack_ns": 0.7239999771118164,
+      "hold_checked": true,
+      "hold_slack_ns": -1.534000039100647
+    },
+    {
+      "net": "SDRAM_DQ[9]",
+      "cell": "SDRAM_DQ_MISTRAL_IO_PAD_9",
+      "setup_checked": true,
+      "setup_slack_ns": 0.718999981880188,
+      "hold_checked": true,
+      "hold_slack_ns": -1.5290000438690186
+    }
+  ],
+  "bite": {
+    "paths": 16,
+    "checked": 16,
+    "worst_setup_ns": -0.1,
+    "worst_hold_ns": -1.596
+  },
+  "late_clock_outside_model": {
+    "paths": 16,
+    "checked": 16,
+    "worst_setup_ns": 0.691,
+    "worst_hold_ns": 3.95
+  },
+  "tolerated_round_trip_ns": {
+    "model": [
+      1.596,
+      0.691
+    ],
+    "late_clock_outside_model": [
+      -3.95,
+      0.691
+    ]
+  },
+  "script_sha256": "42a6b61f20bf92228771e959b19bd43d80a07d32a29068b94e37c89df1095122"
+}

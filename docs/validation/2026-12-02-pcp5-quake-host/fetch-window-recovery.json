@@ -1,0 +1,113 @@
+{
+  "classification": "Focused P5 RTL simulation only",
+  "clock_hz": 61437908,
+  "base": "5dfde53aa902b6619541067f1c2083b0858a13bf",
+  "full_guest_boot": false,
+  "hardware_acceptance": false,
+  "baseline_replay": {
+    "revision": "a62a995bbc04601c8f7203f28aad3594d3532623",
+    "result_sha256": "dace90c6a3c42b281ebbb56397c1e0ad20ea99507e2aea77ffd8ce30613242cb"
+  },
+  "case": "Original 16-pixel span and matched controls, same executable, translated page backing and wait pattern",
+  "retirement_positive_control": "Two resident paged U/V issue groups on consecutive clock edges. Prior RTL matches state and fails only the new clock assertion.",
+  "raw_artifacts": {
+    "directory": "/home/deano/fes/out/cache/pcp5-front-recovery",
+    "sha256": {
+      "final-replay.log": "8a0e9992b9ceb59f572c1c17cec4a28affb002b1697de618f2c29ab33bd6ae18",
+      "final-replay-no-wait.log": "8d4139dfde49004d47be7566640f188f4bec07bbc06826752c4a0ab733d3fed1",
+      "focused-final.log": "1c74734e37f3bf50fb99f65ca33d9bac5856ae51f18c8391a303851cd61528dc",
+      "test-agent/control-throughput.log": "b09cc143c9861f03e1fc20b4e70d1071bea00e3dd07799b8e100193313bee806",
+      "final-replay/at-span/Vat_span_probe": "c4e8cfc00b98999e27f76c569bd9aa987f1195abbf2e24ab3c1bc9834e7fa7a1"
+    }
+  },
+  "replays": [
+    {
+      "paging": true,
+      "avalon_backpressure": true,
+      "issue_mode": "scalar",
+      "before_clocks": 965,
+      "after_clocks": 902,
+      "before_packet_gaps": 175,
+      "after_packet_gaps": 84,
+      "retirements": 173,
+      "uv_pairs": 0
+    },
+    {
+      "paging": true,
+      "avalon_backpressure": true,
+      "issue_mode": "paired",
+      "before_clocks": 894,
+      "after_clocks": 866,
+      "before_packet_gaps": 129,
+      "after_packet_gaps": 87,
+      "retirements": 173,
+      "uv_pairs": 47
+    },
+    {
+      "paging": false,
+      "avalon_backpressure": true,
+      "issue_mode": "scalar",
+      "before_clocks": 891,
+      "after_clocks": 817,
+      "before_packet_gaps": 175,
+      "after_packet_gaps": 88,
+      "retirements": 173,
+      "uv_pairs": 0
+    },
+    {
+      "paging": false,
+      "avalon_backpressure": true,
+      "issue_mode": "paired",
+      "before_clocks": 812,
+      "after_clocks": 798,
+      "before_packet_gaps": 129,
+      "after_packet_gaps": 89,
+      "retirements": 173,
+      "uv_pairs": 47
+    },
+    {
+      "paging": true,
+      "avalon_backpressure": false,
+      "issue_mode": "scalar",
+      "before_clocks": 907,
+      "after_clocks": 852,
+      "before_packet_gaps": 175,
+      "after_packet_gaps": 84,
+      "retirements": 173,
+      "uv_pairs": 0
+    },
+    {
+      "paging": true,
+      "avalon_backpressure": false,
+      "issue_mode": "paired",
+      "before_clocks": 845,
+      "after_clocks": 820,
+      "before_packet_gaps": 129,
+      "after_packet_gaps": 87,
+      "retirements": 173,
+      "uv_pairs": 47
+    },
+    {
+      "paging": false,
+      "avalon_backpressure": false,
+      "issue_mode": "scalar",
+      "before_clocks": 837,
+      "after_clocks": 770,
+      "before_packet_gaps": 175,
+      "after_packet_gaps": 88,
+      "retirements": 173,
+      "uv_pairs": 0
+    },
+    {
+      "paging": false,
+      "avalon_backpressure": false,
+      "issue_mode": "paired",
+      "before_clocks": 773,
+      "after_clocks": 740,
+      "before_packet_gaps": 129,
+      "after_packet_gaps": 89,
+      "retirements": 173,
+      "uv_pairs": 47
+    }
+  ]
+}

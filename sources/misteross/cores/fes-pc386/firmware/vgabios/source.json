@@ -1,0 +1,61 @@
+{
+  "repository": "https://github.com/bochs-emu/VGABIOS",
+  "commit": "12d978bd86fe88ee6b8620b0f1e91c7fb81bc2e6",
+  "tag": "v0_9d",
+  "license": "LGPL-2.1-or-later",
+  "local_changes": [
+    "2026-11-05 vgabios.c: biosfn_scroll's graphics scroll-down loops (planar, CGA and linear) stop once the unsigned row passes row 0, as the text loop does, and before using that row; with top row 0 (INT 10h AH=07h, CH=00h, as Ultima VII: The Black Gate calls it) they looped forever, moving video memory (#1493).",
+    "2026-11-08 vgabios.c: INT 10h AH=00h keeps every register but AL (ES, DS and all general registers saved around biosfn_set_video_mode), as IBM's VGA BIOS does; upstream saved only DS, BX, CX and AX, so the mode set returned with DX changed and MicroProse's MGRAPHIC.EXE, which keeps the requested mode in DL, judged mode 13h unsupported (Darklands, #1553).",
+    "2026-12-03 VBE (#2217): vbe.c and vbe.h vendored for the -DVBE build. vgabios.c: pci_get_lfb_addr returns no PCI LFB at once under VBE, since pc386 has no PCI, and the VGA BIOS's POST does not print VBE's banner, so the boot screen is the same with and without DISPI. vbe.h: VBE_DISPI_LFB_PHYSICAL_ADDRESS is 03E00000h, the top 2 MiB of the CPU's 64 MiB physical space. vbe.c: mode_info_check_mode rejects 4-bit planar modes, which pc386's VBE does not support yet (docs/pc386-machine-design.md, \"VBE\"), 4F02h refuses a listed mode that mode_info_check_mode rejects, and 4F04h's restore loop skips VIRT HEIGHT within itself instead of jumping into the save loop and re-enables DISPI with NOCLEARMEM, keeping VRAM."
+  ],
+  "files": [
+    {
+      "path": "vgabios.c",
+      "upstream_path": "vgabios/vgabios.c",
+      "sha256": "37336d8689d30e6af3f1e66c6b0398848a1c72e4eb8e2959eac918b7709eba00",
+      "upstream_sha256": "9da3ce70bdf29103224d6110b1eef8bba378824d3bc19aaa572164dd1f2bfe73"
+    },
+    {
+      "path": "vgabios.h",
+      "upstream_path": "vgabios/vgabios.h",
+      "sha256": "317615641c6fbe0c117a67c983161466307c646012971d8d27d7bd4bb2f62747"
+    },
+    {
+      "path": "vbe.c",
+      "upstream_path": "vgabios/vbe.c",
+      "sha256": "98875dca7801a40703eddcd07fed58c2e03ae0d0c3db3e9f26df5d5ae15ff076",
+      "upstream_sha256": "10162f92ac0f887f1bc9c1f5c29e1053ec0da9b2c8f6553a351201e01b7dd232"
+    },
+    {
+      "path": "vbe.h",
+      "upstream_path": "vgabios/vbe.h",
+      "sha256": "8dfa8393278fc30c47fd883479e8baec2fcd4374eba4370065bff6a097d49734",
+      "upstream_sha256": "a922dbb0e85f987843332338246d03a769061c13c3b25269d26652e4373b881a"
+    },
+    {
+      "path": "vgatables.h",
+      "upstream_path": "vgabios/vgatables.h",
+      "sha256": "612daa56548040986e06144db7046c71a6adeeff61b01a6f2fedd6fb27ae44bd"
+    },
+    {
+      "path": "vgafonts.h",
+      "upstream_path": "vgabios/vgafonts.h",
+      "sha256": "c5605521efeac3ae9c9568b9d314a1f4b443b1d298b479dad25d5dcefeeca0b4"
+    },
+    {
+      "path": "biossums.c",
+      "upstream_path": "vgabios/biossums.c",
+      "sha256": "838bd4671cf5fa7fb845012be942cd5efb78ff2bde0f9119295534b69ca3e272"
+    },
+    {
+      "path": "COPYING",
+      "upstream_path": "vgabios/COPYING",
+      "sha256": "c43e067abce73ca284383f4f905316e7cad6dd9aaf69f02ee961b6dfbc4de3c2"
+    },
+    {
+      "path": "README",
+      "upstream_path": "vgabios/README",
+      "sha256": "8ba8fc480f37165e4441f4060e1b5601c155fc94f819b883c39d4ff231c6a2fe"
+    }
+  ]
+}

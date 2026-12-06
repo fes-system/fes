@@ -1,0 +1,54 @@
+{
+  "classification": "Exact-source focused P5 simulation and cone proofs, not physical timing or hardware acceptance",
+  "source_revision": "2c946084889b49cf03b2add01d743718ebccab64",
+  "sat": "Inductive equivalence of page walker with unchanged active requests, responses, writes and resets",
+  "raw_scalar_branch_checks": {
+    "samples": 1658880,
+    "recognized_branches": 472320,
+    "unexpected_raw_bus_strobes": 0
+  },
+  "focused": {
+    "profiles": [
+      "target100",
+      "bringup"
+    ],
+    "tests": [
+      "at-irq",
+      "scalar-fetch",
+      "page-walk",
+      "page-map"
+    ],
+    "result": "pass"
+  },
+  "quake_executable_sha256": "7cdb244122cc607cc6f162524bfcac60f6d11d8ca2ff07473d6cd962311161fb",
+  "quake_rows_exact_match_vs_late_admission": [
+    "matched target100 replay paging=True scalar clocks=995 pairs=0",
+    "matched target100 replay paging=True paired clocks=951 pairs=47",
+    "matched target100 replay paging=False scalar clocks=931 pairs=0",
+    "matched target100 replay paging=False paired clocks=860 pairs=47",
+    "matched target100 no-wait paging=True scalar clocks=953 pairs=0",
+    "matched target100 no-wait paging=True paired clocks=885 pairs=47",
+    "matched target100 no-wait paging=False scalar clocks=881 pairs=0",
+    "matched target100 no-wait paging=False paired clocks=811 pairs=47",
+    "matched bringup replay paging=True scalar clocks=902 pairs=0",
+    "matched bringup replay paging=True paired clocks=866 pairs=47",
+    "matched bringup replay paging=False scalar clocks=817 pairs=0",
+    "matched bringup replay paging=False paired clocks=798 pairs=47",
+    "matched bringup no-wait paging=True scalar clocks=852 pairs=0",
+    "matched bringup no-wait paging=True paired clocks=820 pairs=47",
+    "matched bringup no-wait paging=False scalar clocks=770 pairs=0",
+    "matched bringup no-wait paging=False paired clocks=740 pairs=47"
+  ],
+  "full_boot": false,
+  "logs_sha256": {
+    "/home/deano/fes/out/cache/pcp5-100/walk-admission-exact.fDGisG/focused-target100.log": "510a9f8b65a34eb426e802d12ec411d61acde6377e5350698b98826dd66f5bde",
+    "/home/deano/fes/out/cache/pcp5-100/walk-admission-exact.fDGisG/focused-bringup.log": "205016d0dcf2d0d9497580f71cfe1bd4183b8ea6e86a06cd596e3468684ab7d1",
+    "/home/deano/fes/out/cache/pcp5-100/page-walk-pde-capture/formal/miter_invariant.sv": "4abdcd75471c2e6bcf7bff4d45abe6c46ff0e467fb482d44a94ecc03f04fc29c",
+    "/home/deano/fes/out/cache/pcp5-100/page-walk-pde-capture/formal/yosys-invariant.log": "8ee911889bdcdc163f1d7e57477c2a29cbcbbefdaabbed895cd130b8ff7df89a",
+    "/home/deano/fes/out/cache/pcp5-100/scalar-branch-bus.GMQCgz/decode-probe.log": "594540ce40a00976c513394981d8fd647504a9660eb0c61beedf179342e7a3ae",
+    "/home/deano/fes/out/cache/pcp5-100/walk-admission-exact.fDGisG/target100-replay.log": "bcecf834c767719d4265061868bfd64e27b1747574f6cf7fbdbf9d6ddcf7e912",
+    "/home/deano/fes/out/cache/pcp5-100/walk-admission-exact.fDGisG/target100-no-wait.log": "f619aa060cc2bf68d17399da538d525c1accef68957097f349ca5de9386d887c",
+    "/home/deano/fes/out/cache/pcp5-100/walk-admission-exact.fDGisG/bringup-replay.log": "0681870f9294711631ddbb38b4ceb5559f1d03879b1e1fa6128df5c569e909f2",
+    "/home/deano/fes/out/cache/pcp5-100/walk-admission-exact.fDGisG/bringup-no-wait.log": "8f7edda55aaaeb6b25e2b3750338caf688d202b44bd87bc2337db4fd85f5e02b"
+  }
+}

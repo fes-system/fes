@@ -1,0 +1,128 @@
+package protocol
+
+import "github.com/DeanoC/FogCast/protocol/internal/generated"
+
+const MaxDeclaredMediaStreamBytes int64 = int64(generated.FesSimpleComputerMediaStreamGuaranteedMaxBytes)
+
+func MediaStreamInterface() RuntimeContract {
+	return RuntimeContract{ID: generated.FesSimpleComputerInterfaceMediaBlobStreamID, Major: generated.FesSimpleComputerInterfaceMediaBlobStreamMajor, Minor: generated.FesSimpleComputerInterfaceMediaBlobStreamMinor}
+}
+
+const MaxMediaStreamBytes int64 = int64(generated.FesSimpleComputerMediaStreamMaxBytes)
+
+const PceCDPlatform System = "pcecd"
+const MegaCDPlatform System = "segacd"
+const MegaCDProfile = "mister-megacd-v1"
+const (
+	GbaDiagnosticROMBytes = 32 << 10
+	GbaRetailROMBytes     = 8 << 20
+	GbaFlashROMBytes      = 16 << 20
+)
+
+func IsDirectCDPlatform(system System) bool {
+	return system == PceCDPlatform || system == MegaCDPlatform
+}
+
+const PceCDMaxBytes int64 = 900 << 20
+
+// StreamTransportLimit admits larger, content-bound streams at the wire
+// boundary. The active package independently controls its actual capacity.
+func (b DevelopmentMediaBinding) StreamTransportLimit() int64 {
+	if b.GameID != "" {
+		return PceCDMaxBytes
+	}
+	return MaxMediaStreamBytes
+}
+
+const maxLargeCartridgeStreamBytes int64 = 4 << 20
+
+type MediaStreamCapability struct {
+	Interface  RuntimeContract `json:"interface"`
+	MinBytes   uint32          `json:"min_bytes"`
+	MaxBytes   uint32          `json:"max_bytes"`
+	ChunkBytes uint32          `json:"chunk_bytes"`
+}
+
+func (c *MediaStreamCapability) Valid() bool {
+	return c.validWithin(MaxMediaStreamBytes)
+}
+
+func (c *MediaStreamCapability) ValidForProfile(profile string) bool {
+	if profile == "mister-pce-v1" || profile == MegaCDProfile {
+		return c.validWithin(PceCDMaxBytes)
+	}
+	return c.Valid()
+}
+
+func (c *MediaStreamCapability) validWithin(maximum int64) bool {
+	return c != nil && c.Interface == MediaStreamInterface() &&
+		c.MinBytes == generated.FesSimpleComputerMediaStreamMinBytes &&
+		c.MaxBytes >= generated.FesSimpleComputerMediaStreamGuaranteedMaxBytes && int64(c.MaxBytes) <= maximum &&
+		c.ChunkBytes == generated.FesSimpleComputerMediaStreamChunkMaxBytes
+}
+
+func (b DevelopmentMediaBinding) AcceptsSize(s Status, size int64) bool {
+	if !b.Matches(s) || size < 1 {
+		return false
+	}
+	if !b.Stream {
+		return size <= MaxDevelopmentMediaBytes
+	}
+	c := s.CorePackage.MediaStream
+	maxBytes := int64(c.MaxBytes)
+	declaredMax := mediaStreamProfileMaximum(s.CorePackage.ProgrammingProfile)
+	if s.CorePackage.ProgrammingProfile == "mister-pce-v1" && b.GameID != "" {
+		declaredMax = PceCDMaxBytes
+	}
+	if s.CorePackage.ProgrammingProfile == MegaCDProfile && b.GameID == "" {
+		return false
+	}
+	if s.CorePackage.ProgrammingProfile == "mister-gba-v1" {
+		if b.GameID == "" {
+			if size != GbaDiagnosticROMBytes {
+				return false
+			}
+		} else if size != GbaRetailROMBytes && size != GbaFlashROMBytes {
+			return false
+		}
+	}
+	maxBytes = min(maxBytes, declaredMax)
+	return size >= int64(c.MinBytes) && size <= maxBytes && size <= b.StreamTransportLimit()
+}
+
+func MediaStreamCapable(p *CorePackageStatus) bool {
+	if !DevelopmentMediaCapable(p) || !p.MediaStream.ValidForProfile(p.ProgrammingProfile) {
+		return false
+	}
+	for _, i := range p.ActiveInterfaces {
+		if (RuntimeContract{ID: i.ID, Major: i.Major, Minor: i.Minor}) == MediaStreamInterface() {
+			return true
+		}
+	}
+	return false
+}
+
+func mediaStreamProfileMaximum(profile string) int64 {
+	if profile == "mister-megadrive-v1" || profile == "mister-snes-v1" {
+		return maxLargeCartridgeStreamBytes
+	}
+	if profile == "mister-gameboy-v1" {
+		return 64 << 10
+	}
+	if profile == MegaCDProfile {
+		return PceCDMaxBytes
+	}
+	if profile == "mister-pce-v1" {
+		return 1 << 20
+	}
+	if profile == "mister-nes-v1" {
+		return 16 + 40*1024
+	}
+	if profile == "mister-gba-v1" {
+		return GbaFlashROMBytes
+	}
+	if profile == "mister-sms-v1" {
+		return 512 << 10
+	}
+	return MaxDeclaredMediaStreamBytes
+}

@@ -1,0 +1,105 @@
+# Licensing and third-party notices
+
+FES first-party source is licensed under **GPL-3.0-or-later** ([LICENSE](../../LICENSE),
+[forward plan decision 3](../plans/forward-plan.md#decisions)). Files carry their
+own `SPDX-License-Identifier`; many first-party RTL files say
+`GPL-2.0-or-later` or `MIT`, both of which combine with GPL-3.0-or-later.
+Linux kernel modules under `image/kernel/` are `GPL-2.0` / `GPL-2.0-only`, as the
+kernel requires. Third-party code keeps its own licence.
+
+This page is the [#387](https://github.com/DeanoC/fes/issues/387) audit: what
+FES ships, under which licence, whether the licence text travels with it, and
+where its corresponding source comes from. It was taken on 5 December 2026
+against `main` `c160aebc`. [Gaps](#gaps) lists what is not yet compliant.
+
+## Rules for new code
+
+- Vendored third-party code lives in a directory named `vendor/` or
+  `third_party/`, or in a directory listed in the tables below. That directory
+  holds the upstream licence file and a README or `upstream.json` naming the
+  upstream URL and exact commit.
+- Every such directory is listed in this page. `scripts/check_third_party.py`
+  fails CI when a `vendor/` or `third_party/` directory has no licence file or no
+  row here, or when a row names a path that no longer exists.
+- A shipped artifact that contains GPL, LGPL or similar code carries that
+  licence text and a corresponding-source notice naming a public, durable URL
+  and exact commit (see `image/licenses/fes.ramtest/` for the pattern).
+- No ROM, BIOS or firmware image goes into Git unless its licence permits
+  redistribution and that licence is recorded here. User-supplied firmware stays
+  outside Git (see [v1 firmware licensing](../plans/v1-firmware-licensing.md)).
+
+## Third-party code in FPGA cores
+
+These are compiled into RBF bitstreams and sealed `.fcore` packages.
+
+| Path | Component | Licence | Upstream | Used by |
+| --- | --- | --- | --- | --- |
+| `sources/misteross/cores/fes-common/rtl/fx68k` | FX68K 68000 (Jorge Cwik) | GPL-3.0-or-later | [ijor/fx68k](https://github.com/ijor/fx68k) `0602ee46` | Atari ST |
+| `sources/misteross/cores/fes-common/rtl/tv80` | TV80 Z80 (Guy Hutchison, after Daniel Wallner's T80) | MIT-style | OpenCores tv80 | Coleco, SMS |
+| `sources/misteross/cores/fes-common/rtl/cpu6502` | verilog-6502 (Arlet Ottens) | Permissive, notice must be kept | [Arlet/verilog-6502](https://github.com/Arlet/verilog-6502) `e930327f` | Apple II, C64 |
+| `sources/misteross/cores/fes-common/rtl/t80pa.v` | T80pa wrapper (Sorgelig) | MIT (SPDX header) | MiSTer T80 | Coleco, SMS |
+| `sources/misteross/cores/fes-zx81/rtl/t80` | T80 VHDL (Daniel Wallner, Sorgelig) | BSD-style; synthesized forms must reproduce the notice | MiSTer-devel/ZX81_MiSTer `9b24af6d` | retained, not compiled by any producer |
+| `sources/misteross/cores/fes-common/vendor/kf8253` | KF8253 PIT | MIT | [spark2k06/PCXT_MiSTer](https://github.com/spark2k06/PCXT_MiSTer) `af4f8a98` | PC/XT, pc386 |
+| `sources/misteross/cores/fes-common/vendor/kf8259` | KF8259 PIC | MIT | same | PC/XT, pc386 |
+| `sources/misteross/cores/fes-pcxt/vendor/kf8255` | KF8255 PPI | MIT | same | PC/XT |
+| `sources/misteross/cores/fes-pcxt/vendor/mcl86` | MCL86 8088 (Ted Fried) | MIT files; GPL-3.0 for the unmarked microcode image | same, `rtl/8088` | PC/XT |
+| `sources/misteross/cores/fes-pc386/vendor/nuked-opl3` | Nuked-OPL3 (reference model) | LGPL-2.1-or-later | [nukeykt/Nuked-OPL3](https://github.com/nukeykt/Nuked-OPL3) `765ec962` | pc386 simulation only |
+| `sources/misteross/cores/fes-pc386/vendor/opl2_fpga` | opl2_fpga (Greg Taylor) | LGPL-3.0-or-later | [gtaylormb/opl2_fpga_MiSTer](https://github.com/gtaylormb/opl2_fpga_MiSTer) `451e5b0b` | pc386 |
+| `sources/misteross/cores/fes-c64/rtl/c64_sid.COPYING` (and the SID files beside it) | reSID-derived SID model and tables (Dag Lem) | GPL-2.0-or-later | reSID | C64 |
+| `sources/misteross/cores/fes-atari-st/data`, `sources/misteross/cores/fes-atari-st/rtl/st_ym_mix_rom.sv` | YM2149 tables from Hatari and Paulo Simoes | GPL-2.0-or-later | Hatari v2.5.0, recorded in `data/source.json` | Atari ST |
+
+## Firmware and media in Git
+
+| Path | Component | Licence | Text in repo | Shipped in |
+| --- | --- | --- | --- | --- |
+| `sources/misteross/cores/fes-pcxt/firmware/GLABIOS_0.4.2_8X.ROM` | GLaBIOS 0.4.2 (fonts CC-BY-SA-4.0) | GPL-3.0 | yes | PC/XT package |
+| `sources/misteross/cores/fes-pcxt/firmware/cga-font-8x8.bin`, `sources/misteross/cores/fes-pcxt/firmware/mda-font-8x14.bin` | CGA/MDA fonts from VGABios | public domain (stated upstream) | notices file | PC/XT package |
+| `sources/misteross/cores/fes-pcxt/firmware/freedos-1.4-xt-360.img` | FreeDOS kernel 2043 + FreeCOM 0.86a | GPL-2.0-or-later / GPL-2.0 | yes | bundled disk |
+| `sources/misteross/cores/fes-pc386/firmware/rombios` | Bochs ROM BIOS | LGPL-2.1-or-later | yes | pc386 package |
+| `sources/misteross/cores/fes-pc386/firmware/vgabios` | LGPL VGABios | LGPL-2.1-or-later | yes | pc386 package |
+| `sources/FogCast/internal/zx81tapes/assets` | three ZX81 tapes | GPL-3.0 and MIT | yes | kit software |
+| `sources/FogCast/ui/controller/gamecontrollerdb.txt` | SDL GameControllerDB | zlib | yes | kit software |
+| `image/firmware/rtl_bt`, `platform/embedded/tamago/bt/hci/firmware` | Realtek Bluetooth firmware | redistributable binary, `LICENCE.rtlwifi_firmware.txt` | yes | base image, TamaGo |
+
+Bundled firmware outside Git (Spectrum ROMs under Amstrad's 1999 permission,
+EmuTOS 1.4 under GPL-2.0-only) is covered by [bundled firmware](../bundled-firmware.md).
+
+## Third-party code in kit software and base OS
+
+| Path or source | Component | Licence | Shipped in |
+| --- | --- | --- | --- |
+| `sources/libmister-runtime/third_party/toml11` | toml11 | MIT | runtime |
+| `platform/embedded/entry/vendor/puff` | puff from zlib (Mark Adler) | zlib | TamaGo entry |
+| `platform/embedded/firmware/nano_jitter_vendor` | jitterentropy (Stephan Mueller) | BSD-3-Clause or GPL-2.0 | DE25 firmware |
+| `platform/embedded/firmware` (TF-A patches) | Trusted Firmware-A (Arm, Intel, Altera) | BSD-3-Clause | DE25 firmware |
+| `sources/FogCast/go.mod`, `platform/go.mod`, `platform/embedded/tamago/go.mod` (Go modules) | tamago, gvisor, modernc sqlite, gopher-lua, go-smb2, dnssd, mdns, miekg/dns, golang.org/x/*, others | BSD-2/3-Clause, MIT, Apache-2.0 | kit software, TamaGo |
+| Buildroot packages (`image/buildroot`) | Linux, BusyBox, C library, BlueZ, util-linux, ntfs-3g, dropbear, curl, zlib, libpng, freetype, imlib2 | GPL-2.0, LGPL, BSD, MIT and others | DE10 and DE25 Linux images |
+| Upstream MiSTer RBFs | fetched on the kit from MiSTer-devel by recipe; FES does not redistribute them | GPL | not shipped by FES |
+
+## Gaps
+
+None of these block publishing source. They block shipping a v1 image or
+package that is compliant.
+
+1. **No core package carries notices.** Only `fes.ramtest` ships its licence
+   text and a source notice (`image/licenses/fes.ramtest/`). Every other
+   `.fcore` containing GPL or LGPL RTL (all first-party cores; FX68K makes the
+   Atari ST package GPL-3.0) needs its licence text and an exact-commit
+   corresponding-source notice. The TV80, T80pa and verilog-6502 permission
+   notices must also travel with the synthesized form. Proposed fix: generate `NOTICE` and
+   `SOURCE.md` into every package from the rows above, as
+   `image/scripts/ramtest-notices.py` does for RAM Tester.
+2. **Source URLs point at `DeanoC/fes`.** `image/licenses/fes.ramtest/SOURCE.md`
+   and any future notice name `github.com/DeanoC/fes`, which goes private at the
+   cutover ([ADR 0005](../adr/0005-new-org-fresh-repositories.md)). Notices must
+   point at the public `fes-system` repository, and sealed packages that already
+   name the old URL need resealing or a durable mirror.
+3. **No Buildroot legal-info.** The Linux images ship GPL packages (kernel,
+   BusyBox, BlueZ, util-linux, ntfs-3g) without licence texts or a source
+   offer. Add `make legal-info` to the image build and publish its sources
+   archive beside each image release.
+4. **No kit-software notices.** Bundles ship Go and C++ binaries with no
+   third-party licence file. Generate one from `go.mod` and `third_party/` at
+   bundle build time.
+5. **EmuTOS source offer.** GPL-2.0 §3 needs `emutos-src-1.4.tar.gz` offered
+   from the release page ([#1356](https://github.com/DeanoC/fes/issues/1356)).

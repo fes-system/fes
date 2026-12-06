@@ -1,0 +1,45 @@
+{
+  "classification": "DE25 P5 101 MHz address-path-only diagnostic fit, TimeQuest failed, not sealed or deployed",
+  "rtl_and_clock_source_revision": "b5c47d885c0abc4f03a0e33223a2fe889095eebd",
+  "transport_revision": "7d29783de69068c5a6c4033b958f8f745485cac9",
+  "clock_hz": 101075269,
+  "clock_profile": "target100",
+  "seed": 2,
+  "quartus": "Version 26.3.0 Build 114 10/14/2026 SC Pro Edition",
+  "build_id": "4f89b6b3bb66823cbe8c991000866716",
+  "hardware_acceptance": false,
+  "timequest_closed": false,
+  "machine_period_ns": 9.893,
+  "machine_setup_slack_ns": -5.327,
+  "machine_setup_tns_ns": -41956.803,
+  "machine_hold_slack_ns": -2.740,
+  "restricted_fmax_reported_mhz": 65.7,
+  "timing_summary_rows": 166,
+  "negative_timing_summary_rows": 2,
+  "alms_used": 42947.8,
+  "alms_available": 46800,
+  "m20ks_used": 130,
+  "dsps_used": 29,
+  "setup_path": {
+    "source": "fast|floats|rounding|res.flags[2]~_Duplicate",
+    "destination": "front_window[90]~ENA_dff",
+    "data_delay_ns": 15.231,
+    "top_ten_setup_paths_same_source": true,
+    "all_nine_failing_multi_adder_bus_paths_same_source": true
+  },
+  "hold_mailbox_change_included": false,
+  "leased_cloud_run": "/data/projects/fes-quartus/runs/7d29783de690-20261205T104654Z-pcp5-101mhz-ea-seed2-849b9f",
+  "retained_evidence": {
+    "directory": "/home/deano/fes/out/cache/pcp5-100/cloud-seed2-7d29783de690",
+    "sha256": {
+      "golden_top.fit.retime.rpt": "13c70c0fbd13e09bee73727269bb08ef773f5d148c72f6c989440f970a38c547",
+      "golden_top.fit.rpt": "0658c24e03a0c78a6d93ffe6e73bdbdf9975dc90e7fe7ace96740ae56fb38860",
+      "golden_top.fit.summary": "6afbed85fd765bf6b5840ce78ff5004e0a90b284434166c2171e37442743ffe0",
+      "golden_top.sta.rpt": "9ff65d7c9cf7a7504219644896bd7a0f369475689126b05b353b214079961657",
+      "golden_top.sta.summary": "b14e26cafdacd254118daec95714596927aee86a21f0035044a0a39b49d8eb1e",
+      "peak-rss.json": "61469aa5cf841bfa408bd6346b47e1a1745086c9a7515ad722e60cc249a6dc82",
+      "result.json": "10bd5625d070ae8b1928f65c07a298028dea25a3a85d18793616d01f8c0f608e",
+      "shell-fit.json": "142622d3df6765c9dbf55cd64f20df3bf063f34090684e28baa4457771c3c949"
+    }
+  }
+}

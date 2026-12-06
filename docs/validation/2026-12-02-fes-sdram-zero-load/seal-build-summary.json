@@ -1,0 +1,137 @@
+{
+ "build_id": "8ab1b672334d4f80c8235799e8422520",
+ "hps_ddr": {
+  "cfg": {
+   "cfg_axi_mm_select": "0x0",
+   "cfg_cport_rfifo_map": "0xd0",
+   "cfg_cport_type": "0x3f",
+   "cfg_cport_wfifo_map": "0xd0",
+   "cfg_port_width": "0x16",
+   "cfg_rfifo_cport_map": "0x2100",
+   "cfg_wfifo_cport_map": "0x2100"
+  },
+  "idle": false,
+  "interface": "fes.memory.hps-ddr",
+  "major": 1,
+  "minor": 0
+ },
+ "rbf": {
+  "sha256": "b1a8c0f479ce1c3ee7c61aa41b486f5becc1df2f13c98a4524ef1ddd617aaad5",
+  "size": 2346954
+ },
+ "route": {
+  "gpu_backend": "hip",
+  "placer_heap_timingweight": 300,
+  "placer_seed": 2,
+  "status": "pass",
+  "unrouted": false
+ },
+ "sdram_pad_registers": {
+  "count": 38,
+  "dq": 16,
+  "outputs": 22,
+  "pads": {
+   "SDRAM_A[0]": "SDRAM_A_MISTRAL_OB_PAD",
+   "SDRAM_A[10]": "SDRAM_A_MISTRAL_OB_PAD_10",
+   "SDRAM_A[11]": "SDRAM_A_MISTRAL_OB_PAD_11",
+   "SDRAM_A[12]": "SDRAM_A_MISTRAL_OB_PAD_12",
+   "SDRAM_A[1]": "SDRAM_A_MISTRAL_OB_PAD_1",
+   "SDRAM_A[2]": "SDRAM_A_MISTRAL_OB_PAD_2",
+   "SDRAM_A[3]": "SDRAM_A_MISTRAL_OB_PAD_3",
+   "SDRAM_A[4]": "SDRAM_A_MISTRAL_OB_PAD_4",
+   "SDRAM_A[5]": "SDRAM_A_MISTRAL_OB_PAD_5",
+   "SDRAM_A[6]": "SDRAM_A_MISTRAL_OB_PAD_6",
+   "SDRAM_A[7]": "SDRAM_A_MISTRAL_OB_PAD_7",
+   "SDRAM_A[8]": "SDRAM_A_MISTRAL_OB_PAD_8",
+   "SDRAM_A[9]": "SDRAM_A_MISTRAL_OB_PAD_9",
+   "SDRAM_BA[0]": "SDRAM_BA_MISTRAL_OB_PAD",
+   "SDRAM_BA[1]": "SDRAM_BA_MISTRAL_OB_PAD_1",
+   "SDRAM_CKE": "SDRAM_CKE_MISTRAL_OB_PAD",
+   "SDRAM_DQMH": "SDRAM_DQMH_MISTRAL_OB_PAD",
+   "SDRAM_DQML": "SDRAM_DQML_MISTRAL_OB_PAD",
+   "SDRAM_DQ[0]": "SDRAM_DQ_MISTRAL_IO_PAD",
+   "SDRAM_DQ[10]": "SDRAM_DQ_MISTRAL_IO_PAD_10",
+   "SDRAM_DQ[11]": "SDRAM_DQ_MISTRAL_IO_PAD_11",
+   "SDRAM_DQ[12]": "SDRAM_DQ_MISTRAL_IO_PAD_12",
+   "SDRAM_DQ[13]": "SDRAM_DQ_MISTRAL_IO_PAD_13",
+   "SDRAM_DQ[14]": "SDRAM_DQ_MISTRAL_IO_PAD_14",
+   "SDRAM_DQ[15]": "SDRAM_DQ_MISTRAL_IO_PAD_15",
+   "SDRAM_DQ[1]": "SDRAM_DQ_MISTRAL_IO_PAD_1",
+   "SDRAM_DQ[2]": "SDRAM_DQ_MISTRAL_IO_PAD_2",
+   "SDRAM_DQ[3]": "SDRAM_DQ_MISTRAL_IO_PAD_3",
+   "SDRAM_DQ[4]": "SDRAM_DQ_MISTRAL_IO_PAD_4",
+   "SDRAM_DQ[5]": "SDRAM_DQ_MISTRAL_IO_PAD_5",
+   "SDRAM_DQ[6]": "SDRAM_DQ_MISTRAL_IO_PAD_6",
+   "SDRAM_DQ[7]": "SDRAM_DQ_MISTRAL_IO_PAD_7",
+   "SDRAM_DQ[8]": "SDRAM_DQ_MISTRAL_IO_PAD_8",
+   "SDRAM_DQ[9]": "SDRAM_DQ_MISTRAL_IO_PAD_9",
+   "SDRAM_nCAS": "SDRAM_nCAS_MISTRAL_OB_PAD",
+   "SDRAM_nCS": "SDRAM_nCS_MISTRAL_OB_PAD",
+   "SDRAM_nRAS": "SDRAM_nRAS_MISTRAL_OB_PAD",
+   "SDRAM_nWE": "SDRAM_nWE_MISTRAL_OB_PAD"
+  }
+ },
+ "sdram_read_hold": {
+  "chip_ns": {
+   "tAC": 6.0,
+   "tOH": 2.5
+  },
+  "classification": "nextpnr read hold only; read setup, writes and commands are gated by the Quartus check build",
+  "clock_at_pad_ns": [
+   3.0840001106262207,
+   5.570000171661377
+  ],
+  "declared_load": "0P",
+  "flight_ns": [
+   0.1,
+   0.7
+  ],
+  "input_delay_ns": [
+   -4.216,
+   2.971
+  ],
+  "paths": 16,
+  "profile": "QUARTUS_17_0_2_RAMTEST",
+  "reasons": [],
+  "result": "pass",
+  "worst_hold_ns": 0.444,
+  "worst_setup_ns_not_gated": 0.51
+ },
+ "status": "pass",
+ "timing": {
+  "capture": {
+   "achieved_mhz": 228.8348388671875,
+   "clock": "ram_clock.clocks[1]",
+   "constraint_mhz": 100.0,
+   "requested_mhz": 100.0,
+   "status": "pass"
+  },
+  "memory": {
+   "achieved_mhz": 100.73536682128906,
+   "clock": "ram_clock.clocks[0]",
+   "constraint_mhz": 100.0,
+   "requested_mhz": 100.0,
+   "status": "pass"
+  },
+  "pixel": {
+   "achieved_mhz": 82.72666931152344,
+   "clock": "display.pixel_clk",
+   "constraint_mhz": 74.25006866455078,
+   "requested_mhz": 74.25,
+   "status": "pass"
+  },
+  "reference": {
+   "clock": "FPGA_CLK1_50",
+   "constraint_mhz": 50.0,
+   "evidence": "boards/de10nano/clocks.sdc and routed PLL",
+   "requested_mhz": 50.0,
+   "status": "pass"
+  },
+  "status": "pass"
+ },
+ "tools": {
+  "mistral": "commit=8fcc4cb41c51f8918f1d3ad70def2febcbf20d8f; sha256=33c5a43965d7719b558602a74e460afe28528c67bd59dae25e47b3c42e132bf8",
+  "nextpnr-mistral": "commit=219c260ed3e98e5788cb31e943822915bfe0496f; sha256=31ba536c3ffce2a45461c84161fa508298a4779a7677c75f5061d1e5f4ffa025; gpu-router=HIP; hip-architectures=gfx1100;gfx1201",
+  "yosys": "commit=d273c1cb774f70d58c890745ac1b7dd106d32a26; sha256=fd0fc55551ddf15accd339cc73922a6e3831923c62c0104650978e89f87321e7"
+ }
+}

@@ -1,0 +1,330 @@
+// Shared Dreamcast memory in FPGA-side LPDDR4. Drain queued framebuffer tile rows
+// into AXI bursts of up to four physically interleaved 256-bit beats.
+module fes_dreamcast_vram_axi (
+    input  logic clk, reset, memory_ready,
+    input  logic valid, write, framebuffer_write,
+    input  logic [511:0] framebuffer_pixels,
+    input  logic [4:0] framebuffer_last_lane,
+    input  logic [28:0] address,
+    input  logic [3:0] mask,
+    input  logic [31:0] wdata,
+    output logic ready, fault,
+    output logic [31:0] rdata,
+    output logic [255:0] read_line,
+    input  logic sys_valid, sys_ram, sys_flash,
+    input  logic [23:0] sys_address,
+    input  logic [3:0] sys_mask,
+    input  logic [31:0] sys_wdata,
+    output logic sys_ready, sys_rvalid,
+    output logic [31:0] sys_rdata,
+    input  logic wave_valid, wave_write,
+    input  logic [20:2] wave_word,
+    input  logic [3:0] wave_mask,
+    input  logic [31:0] wave_wdata,
+    output logic wave_ready,
+    output logic [31:0] wave_rdata,
+    input  logic loader_valid, loader_write,
+    input  logic [24:2] loader_word,
+    input  logic [3:0] loader_mask,
+    input  logic [31:0] loader_wdata,
+    output logic loader_started, loader_ready, idle,
+    output logic [24:0] axi_awaddr, axi_araddr,
+    output logic axi_awvalid, axi_arvalid, axi_wvalid,
+    input  logic axi_awready, axi_arready, axi_wready,
+    output logic [7:0] axi_awlen,
+    output logic axi_wlast,
+    output logic [255:0] axi_wdata,
+    output logic [31:0] axi_wstrb,
+    input  logic axi_bvalid, axi_rvalid, axi_rlast,
+    input  logic [1:0] axi_bresp, axi_rresp,
+    input  logic [255:0] axi_rdata,
+    output logic axi_bready, axi_rready
+);
+    typedef enum logic [2:0] {IDLE, WRITE_BEAT, WRITE_REPLY, READ_ADDR, READ_REPLY, READ_WORD, DONE, ROW_START} state_t;
+    state_t state;
+    logic [22:2] vram_word;
+    logic [24:2] word_address, captured_address;
+    logic system_owner, loader_owner, wave_owner, grant_wave, grant_system, selected_write;
+    logic wave_request, wave_cache_hit, wave_fast_ready, wave_bus_ready;
+    logic [3:0] selected_mask;
+    logic [31:0] selected_data;
+    logic aw_pending, w_pending;
+
+    // Each 32-pixel row spans up to 64 linear bytes. Physical VRAM interleaves
+    // the two banks by 32-bit word: a beat carries eight pixels of this bank.
+    // Holly holds this request, including its payload, until the final B response.
+    wire [3:0][7:0][15:0] row_pixels = framebuffer_pixels;
+    logic [22:6] row_group;
+    logic [4:0] first_lane, last_lane;
+    wire [1:0] first_beat = first_lane[4:3], last_beat = last_lane[4:3];
+    logic [1:0] send_beat;
+    logic burst, split_row;
+
+    // WSTRB protects the opposite bank and clipped pixels. Replicating the
+    // payload into both bank lanes keeps the data path independent of bank.
+    function automatic logic [255:0] beat_data(input logic [1:0] index);
+        for (int i=0; i<4; i++)
+            beat_data[i*64+:64] = {2{{row_pixels[index][2*i+1], row_pixels[index][2*i]}}};
+    endfunction
+    function automatic logic [31:0] beat_mask(input logic [1:0] index);
+        for (int i=0; i<4; i++) begin
+            logic [3:0] bytes_enabled;
+            logic [4:0] even_lane, odd_lane;
+            even_lane = {index, 3'(2*i)};
+            odd_lane = even_lane + 1'b1;
+            bytes_enabled = {{2{odd_lane >= first_lane && odd_lane <= last_lane}},
+                             {2{even_lane >= first_lane && even_lane <= last_lane}}};
+            beat_mask[i*8+:8] = row_group[22] ? {bytes_enabled, 4'b0} : {4'b0, bytes_enabled};
+        end
+    endfunction
+
+    logic flash_program, flash_erase, flash_id, programming, erasing;
+    logic [11:0] first_line, last_line, erase_end;
+    logic [31:0] program_data;
+    fes_dreamcast_flash flash (
+        .clk, .reset,
+        .command_valid(state == IDLE && memory_ready && !loader_valid && grant_system && sys_flash && selected_write),
+        .word_address(sys_address[16:2]), .byte_enable(sys_mask), .data(sys_wdata),
+        .id_mode(flash_id), .program_byte(flash_program), .erase(flash_erase), .first_line, .last_line
+    );
+
+    // The linear aperture places the two 4 MiB banks end to end.
+    // In the interleaved aperture each bank contributes a four-byte word.
+    assign vram_word = address[24] ? {address[21:2], address[22]} : address[22:2];
+    // Alternate simultaneous requests. Keep the owner until its response.
+    assign grant_wave = wave_request && ((!sys_valid && !valid) || !wave_owner);
+    assign grant_system = !grant_wave && sys_valid && (!valid || !system_owner);
+    assign word_address = loader_valid ? loader_word :
+                          grant_wave ? {4'b0110, wave_word} : // 0x00c00000–0x00dfffff.
+                          !grant_system ? {2'b0, vram_word} :
+                          sys_ram ? {1'b1, sys_address[23:2]} :
+                                    {3'b010, sys_address[21:2]};
+    assign selected_write = loader_valid ? loader_write : grant_wave ? wave_write : grant_system ? |sys_mask : write;
+    assign selected_mask = loader_valid ? loader_mask : grant_wave ? wave_mask : grant_system ? sys_mask : mask;
+    assign selected_data = loader_valid ? loader_wdata : grant_wave ? wave_wdata : grant_system ? sys_wdata : wdata;
+    assign axi_awaddr = {captured_address[24:5], 5'b0};
+    assign axi_araddr = axi_awaddr;
+    assign axi_awlen = burst ? {6'b0, (last_beat - first_beat)} : 8'b0;
+    assign axi_wlast = !burst || send_beat == last_beat;
+    assign axi_awvalid = !reset && state == WRITE_BEAT && aw_pending;
+    assign axi_wvalid = !reset && state == WRITE_BEAT && w_pending;
+    assign axi_bready = !reset && state == WRITE_REPLY;
+    assign axi_arvalid = !reset && state == READ_ADDR;
+    assign axi_rready = !reset && state == READ_REPLY;
+    assign idle = !reset && state == IDLE;
+    assign loader_started = idle && memory_ready && loader_valid;
+    assign loader_ready = !reset && state == DONE && loader_owner;
+    assign ready = !reset && state == DONE && !loader_owner && !wave_owner && !system_owner;
+    assign sys_ready = !reset && state == DONE && !loader_owner && !wave_owner && system_owner;
+    assign wave_bus_ready = !reset && state == DONE && !loader_owner && wave_owner;
+    assign wave_ready = wave_fast_ready || wave_bus_ready;
+    assign sys_rdata = rdata;
+    always_ff @(posedge clk)
+        sys_rvalid <= !reset && sys_ready && sys_mask == 0;
+
+    // System readers (CPU and DMA) share the same physical main RAM. Keep
+    // the full beat across unrelated texture, scanout and loader traffic.
+    logic ram_line_valid;
+    logic [23:5] ram_line_tag;
+    logic [7:0][31:0] ram_line;
+    wire ram_line_hit = ram_line_valid && ram_line_tag == sys_address[23:5];
+    always_ff @(posedge clk) begin
+        if (reset)
+            ram_line_valid <= 0;
+        else if (state == IDLE && memory_ready && selected_write && word_address[24] &&
+                 (loader_valid || grant_system) && word_address[23:5] == ram_line_tag)
+            ram_line_valid <= 0;
+        else if (state == READ_REPLY && axi_rvalid && axi_rlast && axi_rresp == 0 &&
+                 !fault && captured_address[24] && system_owner && !loader_owner) begin
+            ram_line <= axi_rdata;
+            ram_line_tag <= captured_address[23:5];
+            ram_line_valid <= 1;
+        end
+    end
+
+    // Keep hot ARM code and its command/data lines resident together. A read
+    // hit retires on a separate path without taking a shared AXI owner slot.
+    // The AICA port holds its address until ready, and writes stay ordered
+    // through the shared arbiter rather than updating the cache speculatively.
+    (* ramstyle = "M20K" *) logic [267:0] wave_lines [0:15];
+    logic [267:0] wave_line_q;
+    logic [15:0] wave_valid_lines;
+    logic wave_looked_up, wave_line_valid_q;
+    wire [3:0] wave_index = wave_word[8:5];
+    wire [3:0] fill_index = captured_address[8:5];
+    wire loader_writes_wave = loader_started && loader_write && loader_word[24:21] == 4'b0110;
+    wire wave_lookup = wave_valid && !wave_write && !wave_looked_up && !loader_valid;
+    wire wave_refill = state == READ_REPLY && axi_rvalid && axi_rlast && axi_rresp == 0 &&
+                       !fault && wave_owner && !loader_owner;
+    assign wave_cache_hit = wave_line_valid_q && wave_line_q[267:256] == wave_word[20:9];
+    assign wave_request = wave_valid && (wave_write || (wave_looked_up && !wave_cache_hit));
+    assign wave_fast_ready = !reset && memory_ready && wave_valid && !wave_write && wave_looked_up &&
+                             wave_cache_hit && !loader_valid;
+    assign wave_rdata = wave_fast_ready ? wave_line_q[{1'b0, wave_word[4:2], 5'b0}+:32] : rdata;
+
+    always_ff @(posedge clk) begin
+        if (wave_lookup) begin
+            wave_line_q <= wave_lines[wave_index];
+            wave_line_valid_q <= wave_valid_lines[wave_index];
+        end
+        if (wave_refill)
+            wave_lines[fill_index] <= {captured_address[20:9], axi_rdata};
+    end
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            wave_valid_lines <= 0;
+            wave_looked_up <= 0;
+        end else begin
+            if (!wave_valid || wave_ready || loader_writes_wave)
+                wave_looked_up <= 0;
+            else if (wave_lookup)
+                wave_looked_up <= 1;
+            if (loader_writes_wave)
+                wave_valid_lines[loader_word[8:5]] <= 0;
+            else if (state == IDLE && memory_ready && !loader_valid && grant_wave && wave_write)
+                wave_valid_lines[wave_index] <= 0;
+            else if (wave_refill)
+                wave_valid_lines[fill_index] <= 1;
+        end
+    end
+
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            state <= IDLE;
+            system_owner <= 0;
+            loader_owner <= 0;
+            wave_owner <= 0;
+            fault <= 0;
+            burst <= 0;
+            split_row <= 0;
+        end else begin
+            case (state)
+                IDLE: if ((valid || sys_valid || wave_request || loader_valid) && memory_ready) begin
+                    if (!loader_valid && !grant_wave)
+                        system_owner <= grant_system;
+                    loader_owner <= loader_valid;
+                    if (!loader_valid) wave_owner <= grant_wave;
+                    programming <= 0;
+                    erasing <= 0;
+                    if (valid && framebuffer_write && !grant_system && !grant_wave && !loader_valid) begin
+                        row_group <= address[22:6];
+                        first_lane <= address[5:1];
+                        split_row <= framebuffer_last_lane < address[5:1];
+                        last_lane <= framebuffer_last_lane < address[5:1] ? 5'd31 : framebuffer_last_lane;
+                        state <= ROW_START;
+                    end else if (!loader_valid && grant_system && sys_flash && selected_write) begin
+                        captured_address <= word_address;
+                        state <= DONE;
+                        if (flash_program) begin
+                            programming <= 1;
+                            program_data <= sys_wdata;
+                            axi_wstrb <= {28'b0, sys_mask} << {word_address[4:2], 2'b0};
+                            state <= READ_ADDR;
+                        end else if (flash_erase) begin
+                            erasing <= 1;
+                            erase_end <= last_line;
+                            captured_address <= {word_address[24:17], first_line, 3'b0};
+                            axi_wstrb <= '1;
+                            axi_wdata <= '1;
+                            aw_pending <= 1;
+                            w_pending <= 1;
+                            state <= WRITE_BEAT;
+                        end
+                    end else if (!loader_valid && grant_system && sys_flash && flash_id) begin
+                        rdata <= {8'h00, 7'b0, sys_address[16:13] == 4'hd, 16'hb004};
+                        state <= DONE;
+                    end else if (!loader_valid && !grant_wave &&
+                                 ((!grant_system && (address[23] || !(address[28:24] inside {5'h04, 5'h05}) || address[1:0] != 0)) ||
+                                  (grant_system && (sys_address[1:0] != 0 || (selected_write && !sys_ram))))) begin
+                        rdata <= '1;
+                        state <= DONE;
+                    end else begin
+                        captured_address <= word_address;
+                        if (selected_write) begin
+                            axi_wdata <= {8{selected_data}};
+                            axi_wstrb <= {28'b0, selected_mask} << {word_address[4:2], 2'b0};
+                            aw_pending <= 1;
+                            w_pending <= 1;
+                            state <= WRITE_BEAT;
+                        end else if (!loader_valid && grant_system && sys_ram && ram_line_hit) begin
+                            rdata <= ram_line[sys_address[4:2]];
+                            state <= DONE;
+                        end else begin
+                            state <= READ_ADDR;
+                        end
+                    end
+                end
+                ROW_START: begin
+                    captured_address <= {2'b0, row_group[21:6], first_beat, 3'b0};
+                    burst <= 1;
+                    send_beat <= first_beat;
+                    axi_wdata <= beat_data(first_beat);
+                    axi_wstrb <= beat_mask(first_beat);
+                    aw_pending <= 1;
+                    w_pending <= 1;
+                    state <= WRITE_BEAT;
+                end
+                WRITE_BEAT: begin
+                    if (axi_awready)
+                        aw_pending <= 0;
+                    if (axi_wready && w_pending) begin
+                        if (axi_wlast)
+                            w_pending <= 0;
+                        else begin
+                            send_beat <= send_beat + 1'b1;
+                            axi_wdata <= beat_data(send_beat + 1'b1);
+                            axi_wstrb <= beat_mask(send_beat + 1'b1);
+                        end
+                    end
+                    if ((!aw_pending || axi_awready) && (!w_pending || (axi_wready && axi_wlast)))
+                        state <= WRITE_REPLY;
+                end
+                WRITE_REPLY: if (axi_bvalid) begin
+                    fault <= fault || axi_bresp != 0;
+                    if (burst) begin
+                        burst <= 0;
+                        if (split_row) begin
+                            row_group <= row_group + 1'b1;
+                            first_lane <= 0;
+                            last_lane <= framebuffer_last_lane;
+                            split_row <= 0;
+                            state <= ROW_START;
+                        end else state <= DONE;
+                    end else if (erasing && captured_address[16:5] != erase_end && axi_bresp == 0) begin
+                        // Chip erase skips the factory-protected 8 KiB sector.
+                        captured_address[16:5] <= captured_address[16:5] == 12'hcff ?
+                                                  12'he00 : captured_address[16:5] + 1'b1;
+                        aw_pending <= 1;
+                        w_pending <= 1;
+                        state <= WRITE_BEAT;
+                    end else state <= DONE;
+                end
+                READ_ADDR: if (axi_arready)
+                    state <= READ_REPLY;
+                READ_REPLY: if (axi_rvalid) begin
+                    if (axi_rresp != 0 || !axi_rlast) begin
+                        fault <= 1;
+                        read_line <= '1;
+                    end else begin
+                        read_line <= axi_rdata;
+                    end
+                    if (axi_rlast)
+                        state <= programming && (axi_rresp != 0 || fault) ? DONE : READ_WORD;
+                end
+                READ_WORD: begin
+                    if (programming) begin
+                        axi_wdata <= {8{program_data & read_line[{captured_address[4:2], 5'b0}+:32]}};
+                        aw_pending <= 1;
+                        w_pending <= 1;
+                        state <= WRITE_BEAT;
+                    end else begin
+                        rdata <= read_line[{captured_address[4:2], 5'b0}+:32];
+                        state <= DONE;
+                    end
+                end
+                DONE: state <= IDLE;
+                default: state <= IDLE;
+            endcase
+        end
+    end
+endmodule

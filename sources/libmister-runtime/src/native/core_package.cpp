@@ -1,0 +1,1378 @@
+// Copyright 2026 FogCast contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "native/core_package.hpp"
+#include "daemon/json.hpp"
+#include "native/de25_core_contract.hpp"
+#include "native/generated/de25_nano_programming.hpp"
+
+#include "native/generated/de10_nano_programming.hpp"
+#include "native/generated/fes_gp.hpp"
+#include "native/generated/fes_simple_computer.hpp"
+#include "native/generated/fes_application.hpp"
+#include "native/generated/fes_computer.hpp"
+#include "native/generated/fes_display_plane.hpp"
+#include "native/sha256.hpp"
+
+#include <toml.hpp>
+
+#include <arpa/inet.h>
+#include <dirent.h>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cerrno>
+#include <cstring>
+#include <initializer_list>
+#include <limits>
+#include <set>
+#include <sstream>
+#include <utility>
+
+namespace mister {
+namespace native {
+namespace {
+
+constexpr std::uint64_t kMaximumManifestSize = 65536;
+constexpr std::uint64_t kMaximumPayloadSize = 32u * 1024u * 1024u;
+
+Error Invalid(const std::string& message)
+{
+	return {ErrorCode::invalid_request, message};
+}
+
+class DirectoryDescriptor {
+public:
+	explicit DirectoryDescriptor(int descriptor) : descriptor_(descriptor) {}
+	~DirectoryDescriptor() { if (descriptor_ >= 0) close(descriptor_); }
+	DirectoryDescriptor(const DirectoryDescriptor&) = delete;
+	DirectoryDescriptor& operator=(const DirectoryDescriptor&) = delete;
+	int get() const { return descriptor_; }
+private:
+	int descriptor_;
+};
+
+Error CheckDirectoryEntries(int directory, unsigned format)
+{
+	const int scan_descriptor = openat(directory, ".",
+		O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+	if (scan_descriptor < 0) return Invalid("cannot inspect package directory");
+	DIR* scan = fdopendir(scan_descriptor);
+	if (scan == nullptr) {
+		close(scan_descriptor);
+		return Invalid("cannot inspect package directory");
+	}
+	std::set<std::string> names;
+	errno = 0;
+	while (dirent* entry = readdir(scan)) {
+		const std::string name(entry->d_name);
+		if (name != "." && name != "..") names.insert(name);
+		errno = 0;
+	}
+	const int scan_error = errno;
+	closedir(scan);
+	if (scan_error != 0) return Invalid("cannot inspect package directory");
+	std::set<std::string> expected = {"core.rbf", "manifest.toml"};
+	if (format == 3 || format == 4) expected.insert("rom-map.json");
+	if (format == 5) expected.insert("persona.rbf");
+	if (names != expected)
+		return Invalid("package directory members do not match manifest format");
+	return {};
+}
+
+Error ReadArtifact(const Artifact& artifact, std::string* bytes)
+{
+	if (artifact.size() > std::numeric_limits<std::size_t>::max())
+		return Invalid("package member is too large for this runtime");
+	std::string content(static_cast<std::size_t>(artifact.size()), '\0');
+	std::size_t offset = 0;
+	while (offset < content.size()) {
+		const ssize_t count = pread(artifact.fd(), &content[offset],
+			content.size() - offset, static_cast<off_t>(offset));
+		if (count < 0 && errno == EINTR) continue;
+		if (count <= 0) return Invalid("incomplete package member read");
+		offset += static_cast<std::size_t>(count);
+	}
+	*bytes = std::move(content);
+	return {};
+}
+
+Error HashArtifact(const Artifact& artifact, Sha256* hash)
+{
+	std::array<unsigned char, 16384> buffer = {};
+	std::uint64_t offset = 0;
+	while (offset < artifact.size()) {
+		const std::size_t wanted = static_cast<std::size_t>(
+			std::min<std::uint64_t>(buffer.size(), artifact.size() - offset));
+		const ssize_t count = pread(artifact.fd(), buffer.data(), wanted,
+			static_cast<off_t>(offset));
+		if (count < 0 && errno == EINTR) continue;
+		if (count <= 0) return Invalid("incomplete payload read");
+		hash->Update(buffer.data(), static_cast<std::size_t>(count));
+		offset += static_cast<std::size_t>(count);
+	}
+	return {};
+}
+
+void HashLittleEndian64(Sha256* hash, std::uint64_t value)
+{
+	std::uint8_t bytes[8] = {};
+	for (unsigned index = 0; index < 8; ++index)
+		bytes[index] = static_cast<std::uint8_t>(value >> (index * 8));
+	hash->Update(bytes, sizeof(bytes));
+}
+
+bool ValidUtf8Text(const std::string& value, std::size_t maximum,
+	bool allow_empty)
+{
+	if ((!allow_empty && value.empty()) || value.size() > maximum) return false;
+	for (std::size_t index = 0; index < value.size();) {
+		const unsigned char first = static_cast<unsigned char>(value[index]);
+		std::size_t continuation = 0;
+		std::uint32_t codepoint = 0;
+		if (first <= 0x7f) {
+			codepoint = first;
+		} else if (first >= 0xc2 && first <= 0xdf) {
+			continuation = 1;
+			codepoint = first & 0x1fu;
+		} else if (first >= 0xe0 && first <= 0xef) {
+			continuation = 2;
+			codepoint = first & 0x0fu;
+		} else if (first >= 0xf0 && first <= 0xf4) {
+			continuation = 3;
+			codepoint = first & 0x07u;
+		} else {
+			return false;
+		}
+		if (index + continuation >= value.size()) return false;
+		for (std::size_t offset = 1; offset <= continuation; ++offset) {
+			const unsigned char byte = static_cast<unsigned char>(value[index + offset]);
+			if ((byte & 0xc0u) != 0x80u) return false;
+			codepoint = (codepoint << 6) | (byte & 0x3fu);
+		}
+		if ((continuation == 1 && codepoint < 0x80u) ||
+			(continuation == 2 && codepoint < 0x800u) ||
+			(continuation == 3 && codepoint < 0x10000u) ||
+			(codepoint >= 0xd800u && codepoint <= 0xdfffu) ||
+			codepoint > 0x10ffffu || codepoint <= 0x1fu ||
+			(codepoint >= 0x7fu && codepoint <= 0x9fu))
+			return false;
+		index += continuation + 1;
+	}
+	return true;
+}
+
+bool ValidIdentifier(const std::string& value)
+{
+	if (value.empty() || value.size() > 96 || value[0] < 'a' || value[0] > 'z')
+		return false;
+	for (const unsigned char byte : value) {
+		if (!((byte >= 'a' && byte <= 'z') || (byte >= '0' && byte <= '9') ||
+			byte == '_' || byte == '.' || byte == '-')) return false;
+	}
+	return true;
+}
+
+bool ValidHex(const std::string& value, std::size_t length, bool lowercase_only)
+{
+	if (value.size() != length) return false;
+	for (const unsigned char byte : value) {
+		if (byte >= '0' && byte <= '9') continue;
+		if (byte >= 'a' && byte <= 'f') continue;
+		if (!lowercase_only && byte >= 'A' && byte <= 'F') continue;
+		return false;
+	}
+	return true;
+}
+
+bool ValidSemverIdentifier(const std::string& value, bool prerelease)
+{
+	if (value.empty()) return false;
+	bool numeric = true;
+	for (const unsigned char byte : value) {
+		if (!((byte >= '0' && byte <= '9') || (byte >= 'A' && byte <= 'Z') ||
+			(byte >= 'a' && byte <= 'z') || byte == '-')) return false;
+		if (byte < '0' || byte > '9') numeric = false;
+	}
+	return !(prerelease && numeric && value.size() > 1 && value[0] == '0');
+}
+
+bool ValidSemver(const std::string& value)
+{
+	std::size_t build = value.find('+');
+	if (build != std::string::npos && value.find('+', build + 1) != std::string::npos)
+		return false;
+	const std::string without_build = value.substr(0, build);
+	const std::string build_text = build == std::string::npos ? "" : value.substr(build + 1);
+	std::size_t prerelease = without_build.find('-');
+	const std::string release = without_build.substr(0, prerelease);
+	const std::string prerelease_text = prerelease == std::string::npos ? "" :
+		without_build.substr(prerelease + 1);
+	std::vector<std::string> release_parts;
+	std::size_t start = 0;
+	while (start <= release.size()) {
+		const std::size_t end = release.find('.', start);
+		release_parts.push_back(release.substr(start, end - start));
+		if (end == std::string::npos) break;
+		start = end + 1;
+	}
+	if (release_parts.size() != 3) return false;
+	for (const std::string& part : release_parts) {
+		if (part.empty() || (part.size() > 1 && part[0] == '0')) return false;
+		for (const unsigned char byte : part)
+			if (byte < '0' || byte > '9') return false;
+	}
+	auto valid_list = [](const std::string& text, bool pre) {
+		if (text.empty()) return false;
+		std::size_t begin = 0;
+		while (begin <= text.size()) {
+			const std::size_t end = text.find('.', begin);
+			if (!ValidSemverIdentifier(text.substr(begin, end - begin), pre)) return false;
+			if (end == std::string::npos) break;
+			begin = end + 1;
+		}
+		return true;
+	};
+	if (prerelease != std::string::npos && !valid_list(prerelease_text, true)) return false;
+	if (build != std::string::npos && !valid_list(build_text, false)) return false;
+	return true;
+}
+
+bool UriUnreserved(unsigned char byte)
+{
+	return (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') ||
+		(byte >= '0' && byte <= '9') || std::strchr("-._~", byte);
+}
+
+bool UriSubDelimiter(unsigned char byte)
+{
+	return std::strchr("!$&'()*+,;=", byte);
+}
+
+bool ValidUriComponent(const std::string& value, bool allow_colon_at,
+	bool allow_slash_question)
+{
+	for (std::size_t index = 0; index < value.size(); ++index) {
+		const unsigned char byte = static_cast<unsigned char>(value[index]);
+		if (UriUnreserved(byte) || UriSubDelimiter(byte) ||
+			(allow_colon_at && (byte == ':' || byte == '@')) ||
+			(allow_slash_question && (byte == '/' || byte == '?'))) continue;
+		if (byte != '%' || index + 2 >= value.size() ||
+			!ValidHex(value.substr(index + 1, 2), 2, false)) return false;
+		index += 2;
+	}
+	return true;
+}
+
+bool ValidAuthority(const std::string& authority)
+{
+	if (authority.empty() || authority.find('@') != std::string::npos) return false;
+	auto valid_port = [](const std::string& port) {
+		for (const unsigned char byte : port)
+			if (byte < '0' || byte > '9') return false;
+		return true;
+	};
+	if (authority[0] == '[') {
+		const std::size_t right = authority.find(']');
+		if (right == std::string::npos || right <= 1 ||
+			authority.find('[', 1) != std::string::npos ||
+			authority.find(']', right + 1) != std::string::npos ||
+			(right + 1 != authority.size() && authority[right + 1] != ':')) return false;
+		const std::string address = authority.substr(1, right - 1);
+		unsigned char binary[16] = {};
+		bool valid_address = inet_pton(AF_INET6, address.c_str(), binary) == 1;
+		if (!valid_address && address.size() > 3 && address[0] == 'v') {
+			const std::size_t dot = address.find('.');
+			valid_address = dot > 1 && dot + 1 < address.size() &&
+				ValidHex(address.substr(1, dot - 1), dot - 1, false);
+			for (std::size_t index = dot + 1; valid_address && index < address.size(); ++index) {
+				const unsigned char byte = static_cast<unsigned char>(address[index]);
+				valid_address = UriUnreserved(byte) || UriSubDelimiter(byte) || byte == ':';
+			}
+		}
+		return valid_address && (right + 1 == authority.size() ||
+			valid_port(authority.substr(right + 2)));
+	}
+	if (authority.find('[') != std::string::npos ||
+		authority.find(']') != std::string::npos) return false;
+	const std::size_t colon = authority.rfind(':');
+	if (colon != std::string::npos && authority.find(':') != colon) return false;
+	const std::string host = authority.substr(0, colon);
+	return ValidUriComponent(host, false, false) &&
+		(colon == std::string::npos || valid_port(authority.substr(colon + 1)));
+}
+
+bool ValidRepository(const std::string& value)
+{
+	const std::string scheme = "https://";
+	if (value.compare(0, scheme.size(), scheme) != 0) return false;
+	const std::size_t authority_end = value.find_first_of("/?#", scheme.size());
+	const std::size_t end = authority_end == std::string::npos ? value.size() : authority_end;
+	if (!ValidAuthority(value.substr(scheme.size(), end - scheme.size()))) return false;
+
+	const std::size_t fragment = value.find('#', end);
+	if (fragment != std::string::npos && value.find('#', fragment + 1) != std::string::npos)
+		return false;
+	std::size_t query = value.find('?', end);
+	if (fragment != std::string::npos && query > fragment) query = std::string::npos;
+	const std::size_t path_end = std::min(query == std::string::npos ? value.size() : query,
+		fragment == std::string::npos ? value.size() : fragment);
+	const std::string path = value.substr(end, path_end - end);
+	if ((!path.empty() && path[0] != '/') || !ValidUriComponent(path, true, true))
+		return false;
+	if (query != std::string::npos) {
+		const std::size_t query_end = fragment == std::string::npos ? value.size() : fragment;
+		if (!ValidUriComponent(value.substr(query + 1, query_end - query - 1), true, true))
+			return false;
+	}
+	return fragment == std::string::npos ||
+		ValidUriComponent(value.substr(fragment + 1), true, true);
+}
+
+Error CheckKeys(const toml::table& table,
+	std::initializer_list<const char*> required,
+	std::initializer_list<const char*> optional = {})
+{
+	std::set<std::string> allowed;
+	for (const char* key : required) allowed.insert(key);
+	for (const char* key : optional) allowed.insert(key);
+	for (const auto& item : table)
+		if (allowed.count(item.first) == 0) return Invalid("unknown manifest field: " + item.first);
+	for (const char* key : required)
+		if (table.count(key) == 0) return Invalid(std::string("missing manifest field: ") + key);
+	return {};
+}
+
+const toml::value* Field(const toml::table& table, const char* key)
+{
+	const auto found = table.find(key);
+	return found == table.end() ? nullptr : &found->second;
+}
+
+Error TableField(const toml::table& parent, const char* key, const toml::table** output)
+{
+	const toml::value* value = Field(parent, key);
+	if (value == nullptr || !value->is_table())
+		return Invalid(std::string("manifest field must be a table: ") + key);
+	*output = &value->as_table(std::nothrow);
+	return {};
+}
+
+Error StringField(const toml::table& table, const char* key, std::string* output)
+{
+	const toml::value* value = Field(table, key);
+	if (value == nullptr || !value->is_string())
+		return Invalid(std::string("manifest field must be a string: ") + key);
+	*output = value->as_string(std::nothrow).str;
+	return {};
+}
+
+Error IntegerField(const toml::table& table, const char* key, std::int64_t* output)
+{
+	const toml::value* value = Field(table, key);
+	if (value == nullptr || !value->is_integer())
+		return Invalid(std::string("manifest field must be an integer: ") + key);
+	*output = value->as_integer(std::nothrow);
+	return {};
+}
+
+Error ContractFields(const toml::table& table, VersionedContract* contract)
+{
+	Error error = CheckKeys(table, {"id", "major", "minor"});
+	std::int64_t major = 0, minor = 0;
+	if (error.ok()) error = StringField(table, "id", &contract->id);
+	if (error.ok()) error = IntegerField(table, "major", &major);
+	if (error.ok()) error = IntegerField(table, "minor", &minor);
+	if (!error.ok()) return error;
+	if (!ValidIdentifier(contract->id) || major < 1 || major > 65535 ||
+		minor < 0 || minor > 65535) return Invalid("invalid versioned contract");
+	contract->major = static_cast<std::uint16_t>(major);
+	contract->minor = static_cast<std::uint16_t>(minor);
+	return {};
+}
+
+Error ParseManifest(const std::string& bytes, CoreDescriptor* descriptor)
+{
+	try {
+		std::istringstream input(bytes);
+		const toml::value root_value = toml::parse(input, "manifest.toml");
+		if (!root_value.is_table()) return Invalid("manifest root must be a table");
+		const toml::table& root = root_value.as_table(std::nothrow);
+		std::int64_t format = 0;
+		Error error = IntegerField(root, "format", &format);
+		if (!error.ok()) return error;
+		if (format != 2 && format != 3 && format != 4 && format != 5) return Invalid("unsupported core manifest format");
+		error = format == 3 ? CheckKeys(root,
+			{"format", "core", "target", "payload", "abi", "interfaces", "build", "rom"}) :
+			format == 4 ? CheckKeys(root,
+			{"format", "core", "target", "payload", "abi", "interfaces", "build", "roms", "rom_map"}) :
+			format == 5 ? CheckKeys(root,
+			{"format", "core", "target", "payload", "abi", "interfaces", "build", "static_expansion"}) :
+			CheckKeys(root, {"format", "core", "target", "payload", "abi", "interfaces", "build"});
+		if (!error.ok()) return error;
+		CoreDescriptor candidate;
+		candidate.format = static_cast<std::uint16_t>(format);
+		if (format == 3) {
+			const toml::table* rom = nullptr;
+			error = TableField(root, "rom", &rom);
+			if (error.ok()) error = CheckKeys(*rom, {"id", "role", "source_size", "file", "size", "sha256"});
+			std::int64_t source_size = 0, size = 0;
+			if (error.ok()) error = StringField(*rom, "id", &candidate.rom.id);
+			if (error.ok()) error = StringField(*rom, "role", &candidate.rom.role);
+			if (error.ok()) error = IntegerField(*rom, "source_size", &source_size);
+			if (error.ok()) error = StringField(*rom, "file", &candidate.rom.file);
+			if (error.ok()) error = IntegerField(*rom, "size", &size);
+			if (error.ok()) error = StringField(*rom, "sha256", &candidate.rom.sha256);
+			if (!error.ok()) return error;
+			if (!ValidIdentifier(candidate.rom.id) ||
+				(candidate.rom.role != "firmware" && candidate.rom.role != "cartridge") ||
+				source_size < 1024 || source_size > 262144 || source_size % 1024 != 0 ||
+				candidate.rom.file != "rom-map.json" || size < 1 ||
+				size > static_cast<std::int64_t>(kMaximumPayloadSize) ||
+				!ValidHex(candidate.rom.sha256, 64, true)) return Invalid("invalid ROM map metadata");
+			candidate.rom.source_size = static_cast<std::uint64_t>(source_size);
+			candidate.rom.size = static_cast<std::uint64_t>(size);
+		}
+		if (format == 4) {
+			const toml::value* roms = Field(root, "roms");
+			if (roms == nullptr || !roms->is_array() || roms->as_array(std::nothrow).size() != 2)
+				return Invalid("format 4 requires two ROM source tables");
+			std::int64_t total = 0;
+			for (const toml::value& entry : roms->as_array(std::nothrow)) {
+				if (!entry.is_table()) return Invalid("ROM source must be a table");
+				const toml::table& table = entry.as_table(std::nothrow);
+				error = CheckKeys(table, {"id", "role", "source_size", "source_offset"});
+				std::int64_t size = 0, offset = 0;
+				CoreRomRequirement source;
+				if (error.ok()) error = StringField(table, "id", &source.id);
+				if (error.ok()) error = StringField(table, "role", &source.role);
+				if (error.ok()) error = IntegerField(table, "source_size", &size);
+				if (error.ok()) error = IntegerField(table, "source_offset", &offset);
+				if (!error.ok()) return error;
+				const bool first = candidate.roms.empty();
+				if (!ValidIdentifier(source.id) ||
+					source.role != (first ? "firmware" : "cartridge") ||
+					(!first && source.id == candidate.roms.front().id) ||
+					size < 1024 || size > 262144 || size % 1024 != 0 || offset != total)
+					return Invalid("invalid ordered ROM source metadata");
+				source.source_size = static_cast<std::uint64_t>(size);
+				source.source_offset = static_cast<std::uint64_t>(offset);
+				candidate.roms.push_back(std::move(source));
+				total += size;
+			}
+			if (total > 262144) return Invalid("combined ROM source exceeds 256 KiB");
+			const toml::table* rom_map = nullptr;
+			error = TableField(root, "rom_map", &rom_map);
+			if (error.ok()) error = CheckKeys(*rom_map, {"file", "size", "sha256"});
+			std::int64_t size = 0;
+			if (error.ok()) error = StringField(*rom_map, "file", &candidate.rom_map.file);
+			if (error.ok()) error = IntegerField(*rom_map, "size", &size);
+			if (error.ok()) error = StringField(*rom_map, "sha256", &candidate.rom_map.sha256);
+			if (!error.ok()) return error;
+			if (candidate.rom_map.file != "rom-map.json" || size < 1 ||
+				size > static_cast<std::int64_t>(kMaximumPayloadSize) ||
+				!ValidHex(candidate.rom_map.sha256, 64, true))
+				return Invalid("invalid format-4 ROM map metadata");
+			candidate.rom_map.size = static_cast<std::uint64_t>(size);
+		}
+		if (format == 5) {
+			const toml::table* table = nullptr;
+			auto& selected = candidate.static_expansion;
+			error = TableField(root, "static_expansion", &table);
+			if (error.ok()) error = CheckKeys(*table, {"file", "size", "sha256", "control_build_id", "hardware_id", "root_qdb_sha256", "interface_sha256", "clock_reset_sha256", "pof0_hash"});
+			std::int64_t size = 0, hardware_id = 0;
+			if (error.ok()) error = StringField(*table, "file", &selected.file);
+			if (error.ok()) error = IntegerField(*table, "size", &size);
+			if (error.ok()) error = IntegerField(*table, "hardware_id", &hardware_id);
+			if (error.ok()) error = StringField(*table, "sha256", &selected.sha256);
+			if (error.ok()) error = StringField(*table, "control_build_id", &selected.control_build_id);
+			if (error.ok()) error = StringField(*table, "root_qdb_sha256", &selected.root_qdb_sha256);
+			if (error.ok()) error = StringField(*table, "interface_sha256", &selected.interface_sha256);
+			if (error.ok()) error = StringField(*table, "clock_reset_sha256", &selected.clock_reset_sha256);
+			if (error.ok()) error = StringField(*table, "pof0_hash", &selected.pof0_hash);
+			if (!error.ok()) return error;
+			if (selected.file != "persona.rbf" || size < 1 || size > static_cast<std::int64_t>(kMaximumPayloadSize) || hardware_id != 0xc001a001LL ||
+				!ValidHex(selected.control_build_id, 32, true) || selected.control_build_id == std::string(32, '0'))
+				return Invalid("invalid default static persona metadata");
+			for (const auto* digest : {&selected.sha256, &selected.root_qdb_sha256, &selected.interface_sha256, &selected.clock_reset_sha256, &selected.pof0_hash})
+				if (!ValidHex(*digest, 64, true) || *digest == std::string(64, '0')) return Invalid("invalid static base/persona binding");
+			selected.size = static_cast<std::uint64_t>(size);
+			selected.hardware_id = static_cast<std::uint32_t>(hardware_id);
+		}
+		const toml::table *core = nullptr, *target = nullptr, *payload = nullptr;
+		const toml::table *abi = nullptr, *build = nullptr;
+		if ((error = TableField(root, "core", &core)).ok()) error =
+			CheckKeys(*core, {"id", "name", "description", "version"}, {"system"});
+		if (error.ok()) error = StringField(*core, "id", &candidate.core.id);
+		if (error.ok()) error = StringField(*core, "name", &candidate.core.name);
+		if (error.ok()) error = StringField(*core, "description", &candidate.core.description);
+		if (error.ok()) error = StringField(*core, "version", &candidate.core.version);
+		const bool core_system_present = error.ok() && Field(*core, "system") != nullptr;
+		if (error.ok() && core_system_present)
+			error = StringField(*core, "system", &candidate.core.system);
+		if (!error.ok()) return error;
+		if (!ValidIdentifier(candidate.core.id) ||
+			!ValidUtf8Text(candidate.core.name, 128, false) ||
+			!ValidUtf8Text(candidate.core.description, 2048, true) ||
+			!ValidSemver(candidate.core.version) ||
+			(core_system_present && !ValidIdentifier(candidate.core.system)))
+			return Invalid("invalid core metadata");
+
+		if ((error = TableField(root, "target", &target)).ok()) error =
+			CheckKeys(*target, {"platform", "device", "programming_profile"});
+		if (error.ok()) error = StringField(*target, "platform", &candidate.target.platform);
+		if (error.ok()) error = StringField(*target, "device", &candidate.target.device);
+		if (error.ok()) error = StringField(*target, "programming_profile",
+			&candidate.target.programming_profile);
+		if (!error.ok()) return error;
+		if (!ValidIdentifier(candidate.target.platform) ||
+			!ValidUtf8Text(candidate.target.device, kMaximumManifestSize, false) ||
+			!ValidIdentifier(candidate.target.programming_profile))
+			return Invalid("invalid target metadata");
+
+		if ((error = TableField(root, "payload", &payload)).ok()) error =
+			CheckKeys(*payload, {"file", "size", "sha256"});
+		std::int64_t payload_size = 0;
+		if (error.ok()) error = StringField(*payload, "file", &candidate.payload.file);
+		if (error.ok()) error = IntegerField(*payload, "size", &payload_size);
+		if (error.ok()) error = StringField(*payload, "sha256", &candidate.payload.sha256);
+		if (!error.ok()) return error;
+		if (candidate.payload.file != "core.rbf" || payload_size < 1 ||
+			payload_size > static_cast<std::int64_t>(kMaximumPayloadSize) ||
+			!ValidHex(candidate.payload.sha256, 64, true))
+			return Invalid("invalid payload metadata");
+		candidate.payload.size = static_cast<std::uint64_t>(payload_size);
+
+		if ((error = TableField(root, "abi", &abi)).ok())
+			error = ContractFields(*abi, &candidate.abi);
+		if (!error.ok()) return error;
+
+		const toml::value* interfaces = Field(root, "interfaces");
+		if (interfaces == nullptr || !interfaces->is_array())
+			return Invalid("manifest interfaces must be an array");
+		std::set<std::string> interface_ids;
+		for (const toml::value& value : interfaces->as_array(std::nothrow)) {
+			if (!value.is_table()) return Invalid("manifest interface must be a table");
+			const toml::table& table = value.as_table(std::nothrow);
+			error = CheckKeys(table, {"id", "major", "minor", "required"});
+			std::int64_t major = 0, minor = 0;
+			CoreInterface interface;
+			if (error.ok()) error = StringField(table, "id", &interface.id);
+			if (error.ok()) error = IntegerField(table, "major", &major);
+			if (error.ok()) error = IntegerField(table, "minor", &minor);
+			const toml::value* required = Field(table, "required");
+			if (error.ok() && (required == nullptr || !required->is_boolean()))
+				error = Invalid("manifest interface required must be a Boolean");
+			if (!error.ok()) return error;
+			if (!ValidIdentifier(interface.id) || major < 1 || major > 65535 ||
+				minor < 0 || minor > 65535 || !interface_ids.insert(interface.id).second)
+				return Invalid("invalid or duplicate interface contract");
+			interface.major = static_cast<std::uint16_t>(major);
+			interface.minor = static_cast<std::uint16_t>(minor);
+			interface.required = required->as_boolean(std::nothrow);
+			candidate.interfaces.push_back(std::move(interface));
+		}
+
+		if ((error = TableField(root, "build", &build)).ok()) error = CheckKeys(*build,
+			{"id", "repository", "revision", "recipe_sha256", "toolchain"});
+		if (error.ok()) error = StringField(*build, "id", &candidate.build.id);
+		if (error.ok()) error = StringField(*build, "repository", &candidate.build.repository);
+		if (error.ok()) error = StringField(*build, "revision", &candidate.build.revision);
+		if (error.ok()) error = StringField(*build, "recipe_sha256", &candidate.build.recipe_sha256);
+		if (error.ok()) error = StringField(*build, "toolchain", &candidate.build.toolchain);
+		if (!error.ok()) return error;
+		if (!ValidHex(candidate.build.id, 32, true) ||
+			!ValidRepository(candidate.build.repository) ||
+			!ValidHex(candidate.build.revision, 40, false) ||
+			!ValidHex(candidate.build.recipe_sha256, 64, true) ||
+			!ValidUtf8Text(candidate.build.toolchain, 1024, false))
+			return Invalid("invalid build provenance");
+		if (format == 5 && (candidate.target.platform != "de25_nano" || candidate.target.device != "A5EB013BB23BE4SCS" ||
+			candidate.target.programming_profile != "de25-linux-static-computer-v1"))
+			return Invalid("format 5 requires the explicit DE25 static computer target");
+		*descriptor = std::move(candidate);
+		return {};
+	} catch (const std::exception&) {
+		return Invalid("manifest parse failed");
+	} catch (...) {
+		return Invalid("manifest parse failed");
+	}
+}
+
+Error CompatibilityError(ErrorCode code, const char* message,
+	const std::string& expected = {}, const std::string& observed = {})
+{
+	return {code, std::string("incompatible core package: ") + message,
+		"compatibility", expected, observed};
+}
+
+// Session display is the shared premultiplied plane, so a package declares
+// both. A runtime without the plane, or a package from before it, is refused
+// here instead of after programming.
+static_assert(generated::FesDisplayPlaneMajor == 1 && generated::FesDisplayPlaneMinor == 0,
+	"admission accepts fes.fabric.video.display-plane 1.0");
+Error CheckDisplayPlanePairing(bool display, bool plane)
+{
+	if (display == plane) return {};
+	return CompatibilityError(ErrorCode::unsupported_interface, display ?
+		"session display requires the shared display plane" :
+		"display plane requires session display");
+}
+
+} // namespace
+
+Error OpenVerifiedCorePackage(int raw_directory, const std::string& directory,
+	const std::string& expected_id, OpenedCorePackage* result)
+{
+	if (result == nullptr) return Invalid("missing core package output");
+	if (!expected_id.empty() && !ValidHex(expected_id, 64, true))
+		return Invalid("invalid expected package identity");
+	DirectoryDescriptor directory_descriptor(raw_directory);
+	Error error;
+
+	PosixArtifactOpener opener;
+	Artifact manifest;
+	Artifact payload;
+	Artifact rom_map;
+	Artifact persona;
+	error = opener.OpenRelative(directory_descriptor.get(), directory,
+		"manifest.toml", kMaximumManifestSize, &manifest);
+	if (!error.ok()) return Invalid("invalid package manifest file");
+	error = opener.OpenRelative(directory_descriptor.get(), directory,
+		"core.rbf", kMaximumPayloadSize, &payload);
+	if (!error.ok()) return Invalid("invalid package payload file");
+	std::string manifest_bytes;
+	error = ReadArtifact(manifest, &manifest_bytes);
+	if (!error.ok()) return error;
+	CoreDescriptor descriptor;
+	error = ParseManifest(manifest_bytes, &descriptor);
+	if (!error.ok()) return error;
+	error = CheckDirectoryEntries(directory_descriptor.get(), descriptor.format);
+	if (!error.ok()) return error;
+	if (descriptor.format == 3 || descriptor.format == 4) {
+		error = opener.OpenRelative(directory_descriptor.get(), directory,
+			"rom-map.json", kMaximumPayloadSize, &rom_map);
+		if (!error.ok()) return Invalid("invalid ROM map file");
+		Sha256 map_hash;
+		const std::uint64_t expected_size = descriptor.format == 3 ? descriptor.rom.size : descriptor.rom_map.size;
+		const std::string& expected_hash = descriptor.format == 3 ? descriptor.rom.sha256 : descriptor.rom_map.sha256;
+		if (rom_map.size() != expected_size || !HashArtifact(rom_map, &map_hash).ok() ||
+			Sha256Hex(map_hash.Final()) != expected_hash)
+			return Invalid("ROM map size or digest does not match manifest");
+	}
+	if (descriptor.format == 5) {
+		error = opener.OpenRelative(directory_descriptor.get(), directory, "persona.rbf", kMaximumPayloadSize, &persona);
+		if (!error.ok()) return Invalid("invalid default persona file");
+		Sha256 persona_hash;
+		if (persona.size() != descriptor.static_expansion.size || !HashArtifact(persona, &persona_hash).ok() ||
+			Sha256Hex(persona_hash.Final()) != descriptor.static_expansion.sha256)
+			return Invalid("default persona size or digest does not match manifest");
+	}
+	if (descriptor.payload.size != payload.size())
+		return Invalid("payload size does not match manifest");
+	Sha256 payload_hash;
+	error = HashArtifact(payload, &payload_hash);
+	if (!error.ok()) return error;
+	const std::string payload_digest = Sha256Hex(payload_hash.Final());
+	if (payload_digest != descriptor.payload.sha256)
+		return Invalid("payload digest does not match manifest");
+
+	Sha256 package_hash;
+	const std::string domain = descriptor.format == 5 ? "FES-CORE-PACKAGE-5\n" :
+		descriptor.format == 4 ? "FES-CORE-PACKAGE-4\n" :
+		descriptor.format == 3 ? "FES-CORE-PACKAGE-3\n" : "FES-CORE-PACKAGE-2\n";
+	package_hash.Update(domain.data(), domain.size());
+	HashLittleEndian64(&package_hash, manifest_bytes.size());
+	package_hash.Update(manifest_bytes.data(), manifest_bytes.size());
+	HashLittleEndian64(&package_hash, payload.size());
+	error = HashArtifact(payload, &package_hash);
+	if (!error.ok()) return error;
+	if (descriptor.format == 3 || descriptor.format == 4) {
+		HashLittleEndian64(&package_hash, rom_map.size());
+		error = HashArtifact(rom_map, &package_hash);
+		if (!error.ok()) return error;
+	}
+	if (descriptor.format == 5) {
+		HashLittleEndian64(&package_hash, persona.size());
+		error = HashArtifact(persona, &package_hash);
+		if (!error.ok()) return error;
+	}
+	const std::string package_id = Sha256Hex(package_hash.Final());
+	if (!expected_id.empty() && package_id != expected_id)
+		return Invalid("package identity does not match expected identity");
+	error = CheckDirectoryEntries(directory_descriptor.get(), descriptor.format);
+	if (!error.ok()) return error;
+
+	OpenedCorePackage opened;
+	opened.descriptor = std::move(descriptor);
+	opened.manifest_bytes = std::move(manifest_bytes);
+	opened.payload = std::move(payload);
+	opened.rom_map = std::move(rom_map);
+	opened.persona = std::move(persona);
+	opened.package_id = package_id;
+	error = RecheckCorePackage(opened);
+	if (!error.ok()) return Invalid("package changed during admission");
+	*result = std::move(opened);
+	return {};
+}
+
+Error OpenCorePackage(const std::string& directory,
+	const std::string& expected_id, OpenedCorePackage* result)
+{
+	if (result == nullptr) return Invalid("missing core package output");
+	if (directory.empty() || directory.find('\0') != std::string::npos)
+		return Invalid("invalid core package directory");
+	const int raw_directory = open(directory.c_str(),
+		O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+	if (raw_directory < 0) return Invalid("cannot open core package directory");
+	return OpenVerifiedCorePackage(raw_directory, directory, expected_id, result);
+}
+
+Error OpenCorePackage(const std::vector<std::string>& trusted_roots,
+	const std::string& directory, const std::string& expected_id,
+	OpenedCorePackage* result)
+{
+	auto denied = [] {
+		return Error{ErrorCode::invalid_package,
+			"core package path is outside trusted roots", "admission"};
+	};
+	if (result == nullptr)
+		return {ErrorCode::invalid_request, "missing core package output", "request"};
+	if (directory.empty() || directory[0] != '/' ||
+		directory.find('\0') != std::string::npos) return denied();
+	for (std::string root : trusted_roots) {
+		if (root.empty() || root[0] != '/' || root.find('\0') != std::string::npos)
+			continue;
+		while (root.size() > 1 && root.back() == '/') root.pop_back();
+		std::string relative;
+		if (root == "/") relative = directory.substr(1);
+		else if (directory.size() > root.size() &&
+			directory.compare(0, root.size(), root) == 0 &&
+			directory[root.size()] == '/')
+			relative = directory.substr(root.size() + 1);
+		else continue;
+		if (relative.empty() || relative.back() == '/' ||
+			relative.find("//") != std::string::npos) continue;
+		int current = open(root.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW |
+			O_NONBLOCK | O_CLOEXEC);
+		if (current < 0) continue;
+		bool valid = true;
+		std::size_t begin = 0;
+		while (begin < relative.size()) {
+			const std::size_t slash = relative.find('/', begin);
+			const std::string component = relative.substr(begin, slash - begin);
+			if (component.empty() || component == "." || component == "..") {
+				valid = false;
+				break;
+			}
+			const int next = openat(current, component.c_str(),
+				O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+			close(current);
+			current = next;
+			if (current < 0) {
+				valid = false;
+				break;
+			}
+			if (slash == std::string::npos) break;
+			begin = slash + 1;
+		}
+		if (!valid) {
+			if (current >= 0) close(current);
+			continue;
+		}
+		Error error = OpenVerifiedCorePackage(current, directory,
+			expected_id, result);
+		if (!error.ok() && error.phase.empty()) error.phase = "admission";
+		if (!error.ok() && error.code == ErrorCode::invalid_request)
+			error.code = ErrorCode::invalid_package;
+		return error;
+	}
+	return denied();
+}
+
+Error RecheckCorePackage(const OpenedCorePackage& package)
+{
+	auto changed = [] {
+		return Error{ErrorCode::invalid_package,
+			"core package bytes changed after admission", "admission"};
+	};
+	struct stat metadata = {};
+	if (fstat(package.payload.fd(), &metadata) != 0 ||
+		!S_ISREG(metadata.st_mode) || metadata.st_size < 0 ||
+		static_cast<std::uint64_t>(metadata.st_size) != package.payload.size())
+		return changed();
+	Sha256 payload_hash;
+	if (!HashArtifact(package.payload, &payload_hash).ok() ||
+		Sha256Hex(payload_hash.Final()) != package.descriptor.payload.sha256)
+		return changed();
+	Sha256 package_hash;
+	const std::string domain = package.descriptor.format == 5 ? "FES-CORE-PACKAGE-5\n" :
+		package.descriptor.format == 4 ? "FES-CORE-PACKAGE-4\n" :
+		package.descriptor.format == 3 ? "FES-CORE-PACKAGE-3\n" : "FES-CORE-PACKAGE-2\n";
+	package_hash.Update(domain.data(), domain.size());
+	HashLittleEndian64(&package_hash, package.manifest_bytes.size());
+	package_hash.Update(package.manifest_bytes.data(), package.manifest_bytes.size());
+	HashLittleEndian64(&package_hash, package.payload.size());
+	if (!HashArtifact(package.payload, &package_hash).ok()) return changed();
+	if (package.descriptor.format == 3 || package.descriptor.format == 4) {
+		if (fstat(package.rom_map.fd(), &metadata) != 0 || !S_ISREG(metadata.st_mode) ||
+			metadata.st_size < 0 || static_cast<std::uint64_t>(metadata.st_size) != package.rom_map.size() ||
+			package.rom_map.size() != (package.descriptor.format == 3 ?
+				package.descriptor.rom.size : package.descriptor.rom_map.size)) return changed();
+		Sha256 map_hash;
+		if (!HashArtifact(package.rom_map, &map_hash).ok() ||
+			Sha256Hex(map_hash.Final()) != (package.descriptor.format == 3 ?
+				package.descriptor.rom.sha256 : package.descriptor.rom_map.sha256)) return changed();
+		HashLittleEndian64(&package_hash, package.rom_map.size());
+		if (!HashArtifact(package.rom_map, &package_hash).ok()) return changed();
+	}
+	if (package.descriptor.format == 5) {
+		if (fstat(package.persona.fd(), &metadata) != 0 || !S_ISREG(metadata.st_mode) || metadata.st_size < 1 ||
+			static_cast<std::uint64_t>(metadata.st_size) != package.persona.size() || package.persona.size() != package.descriptor.static_expansion.size)
+			return changed();
+		Sha256 persona_hash;
+		if (!HashArtifact(package.persona, &persona_hash).ok() || Sha256Hex(persona_hash.Final()) != package.descriptor.static_expansion.sha256) return changed();
+		HashLittleEndian64(&package_hash, package.persona.size());
+		if (!HashArtifact(package.persona, &package_hash).ok()) return changed();
+	}
+	if (Sha256Hex(package_hash.Final()) != package.package_id)
+		return changed();
+	return {};
+}
+
+Error CheckFirmwareUploadMap(const OpenedCorePackage& package)
+{
+	const auto differs = [] {
+		return Error{ErrorCode::invalid_package,
+			"firmware-upload map differs from the sealed package", "admission"};
+	};
+	const CoreDescriptor& descriptor = package.descriptor;
+	if (descriptor.format != 3 || package.rom_map.size() < 1 || package.rom_map.size() > 1024)
+		return differs();
+	std::string bytes;
+	daemon::json::Value map;
+	if (!ReadArtifact(package.rom_map, &bytes).ok() ||
+		!daemon::json::Parse(bytes, &map, nullptr) ||
+		map.type != daemon::json::Type::object || map.object.size() != 5) return differs();
+	// The reader rejects a repeated key, so five members that each match one
+	// of the five names are exactly those names.
+	for (const auto& member : map.object) {
+		const daemon::json::Value& value = member.second;
+		const bool text = value.type == daemon::json::Type::string;
+		const bool integer = value.type == daemon::json::Type::integer;
+		if (member.first == "format" ? !integer || value.integer_value != 1 :
+			member.first == "device" ? !text || value.string_value != descriptor.target.device :
+			member.first == "encoding" ? !text || value.string_value != kFirmwareUploadMapEncoding :
+			member.first == "base_sha256" ? !text || value.string_value != descriptor.payload.sha256 :
+			member.first == "source_size" ? !integer || value.integer_value < 0 ||
+				static_cast<std::uint64_t>(value.integer_value) != descriptor.rom.source_size :
+			true) return differs();
+	}
+	return {};
+}
+
+Error HashOpenedArtifact(const Artifact& artifact, std::string* digest)
+{
+	struct stat info {};
+	if (fstat(artifact.fd(), &info) != 0 || !S_ISREG(info.st_mode) || info.st_size < 0 ||
+		static_cast<std::uint64_t>(info.st_size) != artifact.size())
+		return {ErrorCode::invalid_request, "programmed bitstream size changed", "admission"};
+	Sha256 hash;
+	const Error error = HashArtifact(artifact, &hash);
+	if (!error.ok()) return error;
+	*digest = Sha256Hex(hash.Final());
+	return {};
+}
+
+Error CheckCoreCompatibility(const CoreDescriptor& descriptor, NativePlatform platform)
+{
+	using namespace generated;
+	if (platform != NativePlatform::de10_nano && platform != NativePlatform::de25_nano)
+		return CompatibilityError(ErrorCode::unsupported_target, "unknown selected runtime platform");
+	const bool de25 = platform == NativePlatform::de25_nano;
+	const char* expected_platform = de25 ? kDe25NanoProgrammingPlatform : kDe10NanoProgrammingPlatform;
+	const char* expected_device = de25 ? kDe25NanoProgrammingDevice : kDe10NanoProgrammingDevice;
+	if (descriptor.target.platform != expected_platform)
+		return CompatibilityError(ErrorCode::unsupported_target,
+			"unsupported target platform", expected_platform, descriptor.target.platform);
+	if (descriptor.target.device != expected_device)
+		return CompatibilityError(ErrorCode::unsupported_target,
+			"unsupported target device", expected_device, descriptor.target.device);
+	if (descriptor.target.programming_profile == "de25-linux-static-computer-v1" && !De25StaticEnabled())
+		return CompatibilityError(ErrorCode::unsupported_programming_profile, "static startup is disabled in this build");
+
+	auto check_pair = [&](const auto& rows) -> Error {
+		bool activatable = false, paired = false;
+		for (const auto& row : rows) {
+			if (descriptor.target.programming_profile != row.profile || row.diagnostic_only) continue;
+			activatable = true;
+			if (row.abi && descriptor.abi.id == row.abi && descriptor.abi.major == row.major)
+				paired = true;
+		}
+		if (!activatable) return CompatibilityError(ErrorCode::unsupported_programming_profile,
+			"unsupported programming profile", "registered profile", descriptor.target.programming_profile);
+		return paired ? Error{} : CompatibilityError(ErrorCode::unsupported_abi,
+			"unsupported profile and ABI pairing");
+	};
+	Error pairing = de25 ? check_pair(kDe25NanoProgrammingProfilePairs) :
+		check_pair(kDe10NanoProgrammingProfilePairs);
+	if (!pairing.ok()) return pairing;
+	if (de25) {
+  if (descriptor.target.programming_profile == "de25-linux-dreamcast-v1")
+   return CheckDe25DreamcastContract(descriptor);
+  if(descriptor.target.programming_profile=="de25-linux-computer-v1" ||
+     descriptor.target.programming_profile=="de25-linux-static-computer-v1")
+   return CheckDe25StandardComputerContract(descriptor);
+  return descriptor.abi.id == FesApplicationABIID ?
+   CheckDe25MenuContract(descriptor) : CheckDe25ComputerContract(descriptor);
+ }
+	struct MisterRelease {
+		const char* profile;
+		const char* core;
+		const char* sha256;
+		std::uint32_t bytes;
+		bool stream_required;
+	};
+	const MisterRelease releases[] = {
+		{"mister-gba-v1", "mister.gba", "401d070cc9c0076998fbc66acd5cb7b0c1178ded573bc44b4c35b76a00181820", 4283264, true},
+		{"mister-megacd-v1", "mister.megacd", "520967fd70297bc05a440e82ef2fbe5e079ba4be7a69aae109e9e72e0029d15c", 4185148, true},
+		{"mister-pce-v1", "mister.pce", "06e07d5a73737d2b7a37c8b9a9fb95f6fe25acfde2a2a0e03b9936df66067988", 4226552, true},
+		{"mister-nes-v1", "mister.nes", "a4c023defa4f7856585e5dba429a3b61aee3e01eb3de2c731bb0036c12f11701", 3282472, true},
+		{"mister-snes-v1", "mister.snes", "0c13347c0939f597ead5f1f835532d4508b10613e82e7316e902eabe712a9c83", 4446024, true},
+		{"mister-megadrive-v1", "mister.megadrive", "0cd43ea2c96e726999f04924713ca090ae73829f3ab08109c6b552cebeba0839", 4296864, false},
+		{"mister-sms-v1", "mister.sms", "8dc408b050a709ecb951503f203b5c2e165c04e565895fdc7b62d07471981f6d", 4073288, true},
+		{"mister-gameboy-v1", "mister.gameboy", "b282728c2bb6f21c49fb39e3cc1c78966a8c1b06fc5ca0ec343eb10e7a4f5bbe", 3782524, true},
+	};
+	for (const auto& release : releases) {
+		if (descriptor.target.programming_profile != release.profile) continue;
+		if (descriptor.format != 2 || descriptor.core.id != release.core ||
+			descriptor.payload.sha256 != release.sha256 || descriptor.payload.size != release.bytes ||
+			descriptor.abi.minor != 0)
+			return CompatibilityError(ErrorCode::unsupported_abi, "unsupported MiSTer cartridge release");
+		const std::set<std::string> expected = {"fes.audio.pcm-s16-stereo-48k", "fes.gamepad",
+			"fes.media.blob", "fes.video.fixed-720p60"};
+		std::set<std::string> observed;
+		for (const auto& item : descriptor.interfaces) {
+			if (!item.required || item.major != 1 || item.minor != 0 || !observed.insert(item.id).second)
+				return CompatibilityError(ErrorCode::unsupported_interface, "invalid MiSTer cartridge interface");
+		}
+		// The original package declares only the legacy blob endpoint.
+		const bool streams = observed.erase("fes.media.blob-stream") != 0;
+		if (observed != expected || (release.stream_required && !streams))
+			return CompatibilityError(ErrorCode::unsupported_interface, "incomplete MiSTer cartridge contract");
+		return {};
+	}
+	unsigned video_socket_count = 0;
+	bool native_pixels_socket = false;
+	for (const auto& interface : descriptor.interfaces) {
+		if (interface.id == "fes.fabric.video.raster-rgb888" ||
+			interface.id == "fes.fabric.video.native-pixels") {
+			++video_socket_count;
+			native_pixels_socket |= interface.id == "fes.fabric.video.native-pixels";
+		}
+	}
+	if (video_socket_count > 1)
+		return CompatibilityError(ErrorCode::unsupported_interface,
+			"video fabric socket declarations must be unique");
+	if (native_pixels_socket && (descriptor.abi.id != FesApplicationABIID ||
+		descriptor.abi.major != 1 || !ColecoVideoShell(descriptor)))
+		return CompatibilityError(ErrorCode::unsupported_interface,
+			"native video fabric socket requires a Coleco application shell");
+	// Linked cartridges arrive in CRAM and have no later media commit. These
+	// mailbox contracts keep Start reset-held, so accepting them would publish
+	// a running session whose core never executes. Firmware ROMs may still use
+	// a separate cartridge/tape/disk delivery and retain their normal lifecycle.
+	if ((descriptor.format == 3 && descriptor.rom.role == "cartridge") ||
+		descriptor.format == 4) {
+		for (const auto& interface : descriptor.interfaces) {
+			if (interface.major == 1 && interface.minor == 0 &&
+				(interface.id == FesApplicationInterfaceMediaBlobStreamID ||
+				 (descriptor.abi.id == FesApplicationABIID &&
+				  descriptor.abi.major == 1 && interface.id == FesApplicationInterfaceMediaBlobID)))
+				return CompatibilityError(ErrorCode::unsupported_interface,
+					"linked cartridge cannot declare a reset-held media mailbox");
+		}
+	}
+	if (descriptor.abi.id == FesApplicationABIID &&
+		descriptor.abi.major == FesApplicationABIMajor) {
+		if (descriptor.abi.minor > FesApplicationABIMinor || !descriptor.core.system.empty())
+			return CompatibilityError(ErrorCode::unsupported_abi,
+				"unsupported FES application ABI or system declaration");
+		bool video = false, blob = false, stream = false, menu = false, blitter = false, ddr = false;
+		bool gamepad = false, ports = false, keypad = false, display = false, plane = false;
+		bool video_socket = false, coleco_bus = false;
+		for (const auto& interface : descriptor.interfaces) {
+			if (interface.id == kDisplayPlaneInterfaceID) {
+				if (!interface.required || interface.major != 1 || interface.minor != 0)
+					return CompatibilityError(ErrorCode::unsupported_interface, "display plane must be required at version 1.0");
+				plane = true;
+				continue;
+			}
+			if (interface.id == "fes.fabric.video.raster-rgb888" ||
+				interface.id == "fes.fabric.video.native-pixels") {
+				if (interface.required || interface.major != 1 || interface.minor != 0)
+					return CompatibilityError(ErrorCode::unsupported_interface, "video fabric socket must be optional at version 1.0");
+				video_socket = true;
+				continue;
+			}
+			if (interface.id == "fes.expansion.coleco-bus" && interface.major == 2 &&
+				interface.minor == 0 && !interface.required) coleco_bus = true;
+			const bool known = interface.id == FesApplicationInterfaceGamepadID ||
+				interface.id == FesApplicationInterfaceGamepadPortsID ||
+				interface.id == FesApplicationInterfaceKeypadPortsID ||
+				interface.id == FesApplicationInterfaceVideoFixed720p60ID ||
+				interface.id == FesApplicationInterfaceMediaBlobID ||
+				interface.id == FesApplicationInterfaceMediaBlobStreamID ||
+				interface.id == FesApplicationInterfaceAudioPcmS16Stereo48kID ||
+				interface.id == FesApplicationInterfaceMemoryHpsDdrID ||
+				interface.id == FesApplicationInterfaceVideoMenuDisplayID ||
+				interface.id == FesApplicationInterfaceVideoMenuBlitterID ||
+				interface.id == FesApplicationInterfaceVideoSessionDisplayID;
+			// The blitter's minors add ops, so a menu may declare any of them.
+			const bool supported = known && interface.major == 1 && (interface.minor == 0 ||
+				(interface.id == FesApplicationInterfaceVideoMenuBlitterID &&
+				 interface.minor <= FesApplicationInterfaceVideoMenuBlitterMinor));
+			if (!supported && interface.required)
+				return CompatibilityError(ErrorCode::unsupported_interface,
+					"required application interface is unsupported");
+			if (!supported) continue;
+			if (!interface.required)
+				return CompatibilityError(ErrorCode::unsupported_interface,
+					"application operational interfaces must be required when declared");
+			if (interface.id == FesApplicationInterfaceVideoFixed720p60ID)
+				video = interface.required;
+			if (interface.id == FesApplicationInterfaceMemoryHpsDdrID) ddr = true;
+			if (interface.id == FesApplicationInterfaceVideoMenuDisplayID) menu = true;
+			if (interface.id == FesApplicationInterfaceVideoMenuBlitterID) blitter = true;
+			if (interface.id == FesApplicationInterfaceVideoSessionDisplayID) display = true;
+			if (interface.id == FesApplicationInterfaceMediaBlobID) blob = true;
+			if (interface.id == FesApplicationInterfaceMediaBlobStreamID) stream = true;
+			if (interface.id == FesApplicationInterfaceGamepadID) gamepad = true;
+			if (interface.id == FesApplicationInterfaceGamepadPortsID) ports = true;
+			if (interface.id == FesApplicationInterfaceKeypadPortsID) keypad = true;
+		}
+		if (video_socket && (!ColecoVideoShell(descriptor) || !coleco_bus))
+			return CompatibilityError(ErrorCode::unsupported_interface, "video fabric socket requires the Coleco bus-2 developer shell");
+		if (blitter && !menu)
+			return CompatibilityError(ErrorCode::unsupported_interface, "menu blitter requires the menu display");
+		// The idle MENU's display and a running machine's session plane are
+		// separate contracts; no package is both.
+		if (display && (!ddr || menu))
+			return CompatibilityError(ErrorCode::unsupported_interface,
+				"session display requires HPS DDR and excludes the menu display");
+		Error pairing = CheckDisplayPlanePairing(display, plane);
+		if (!pairing.ok()) return pairing;
+		if (menu && (!ddr || descriptor.interfaces.size() != (blitter ? 4u : 3u)))
+			return CompatibilityError(ErrorCode::unsupported_interface,
+				"menu display requires exactly fixed video, HPS DDR, menu display and optionally the menu blitter");
+		if ((gamepad && ports) || (keypad && !ports))
+			return CompatibilityError(ErrorCode::unsupported_interface,
+				"controller ports exclude single gamepad and keypad requires ports");
+		if (!video || (stream && !blob))
+			return CompatibilityError(ErrorCode::unsupported_interface,
+				"application requires fixed video and stream requires blob media");
+		return {};
+	}
+	if (descriptor.abi.id == FesComputerABIID &&
+		descriptor.abi.major == FesComputerABIMajor) {
+		if (descriptor.abi.minor > FesComputerABIMinor || !descriptor.core.system.empty())
+			return CompatibilityError(ErrorCode::unsupported_abi,
+				"unsupported FES computer ABI or system declaration");
+		// Execution is released right after identity: there is no media gate
+		// that could hold a linked cartridge, so only a firmware ROM links.
+		if (descriptor.format == 4 ||
+			(descriptor.format == 3 && descriptor.rom.role != "firmware"))
+			return CompatibilityError(ErrorCode::unsupported_abi,
+				"FES computer packages may link only a firmware ROM");
+		bool video = false;
+		bool ddr = false;
+		bool display = false;
+		bool plane = false;
+		bool zx81_tape = false;
+		bool zx81_tape_write = false;
+		bool spectrum_tape = false;
+		bool spectrum_disk = false;
+		bool second_word = false;
+		bool ata_disk = false, pc_floppy = false;
+		int keyboards = 0;
+		int media_units = 0;
+		int buses = 0;
+		for (const auto& interface : descriptor.interfaces) {
+			const bool bus = interface.id == kApple2ExpansionBusID ||
+				interface.id == kC64ExpansionBusID ||
+				interface.id == kAtariStExpansionBusID ||
+				interface.id == kSpectrumExpansionBusID;
+			const bool media = interface.id == FesComputerInterfaceMediaApple2FloppyID ||
+				interface.id == FesComputerInterfaceMediaAtaDiskID ||
+				interface.id == FesComputerInterfaceMediaC64DiskID ||
+				interface.id == FesComputerInterfaceMediaAtariStFloppyID ||
+				interface.id == FesComputerInterfaceMediaPcxtFloppyID ||
+				interface.id == FesComputerInterfaceMediaSpectrumTapeID ||
+				interface.id == FesComputerInterfaceMediaZx81TapeID;
+			const bool known = interface.id == FesComputerInterfaceVideoFixed720p60ID ||
+				interface.id == FesComputerInterfaceKeyboardHidID ||
+				interface.id == FesComputerInterfaceKeyboardEventsID ||
+				interface.id == FesComputerInterfaceMouseRelativeID ||
+				interface.id == FesComputerInterfaceMediaAtariStFloppyWriteID ||
+				interface.id == FesComputerInterfaceMediaPcxtFloppyWriteID ||
+				interface.id == FesComputerInterfaceMediaZx81TapeWriteID ||
+				interface.id == FesComputerInterfaceMediaSpectrumDiskID ||
+                interface.id == FesComputerInterfaceMediaAtariStFloppyGeometryID ||
+				interface.id == FesComputerInterfaceGamepadPortsID ||
+				interface.id == FesComputerInterfaceAudioPcmS16Stereo48kID ||
+				interface.id == FesComputerInterfaceMemoryHpsDdrID ||
+				interface.id == FesComputerInterfaceVideoSessionDisplayID ||
+				interface.id == kDisplayPlaneInterfaceID ||
+				interface.id == FesComputerInterfacePersistenceWordsID ||
+				interface.id == FesComputerInterfacePc386MachineID ||
+				interface.id == FesComputerInterfacePcxtMachineID ||
+				interface.id == FesComputerInterfaceRtcWallClockID ||
+				interface.id == FesComputerInterfaceMediaPcFloppyID ||
+				media;
+			const bool supported = (known || bus) && ComputerInterfaceCurrent(interface);
+			if (!supported && interface.required)
+				return CompatibilityError(ErrorCode::unsupported_interface,
+					"required computer interface is unsupported");
+			if (!supported) continue;
+			if (bus && interface.required)
+				return CompatibilityError(ErrorCode::unsupported_interface,
+					"computer expansion bus must be optional");
+			if (bus) {
+				buses++;
+				continue;
+			}
+			if (!interface.required)
+				return CompatibilityError(ErrorCode::unsupported_interface,
+					"computer operational interfaces must be required when declared");
+			if (interface.id == FesComputerInterfaceVideoFixed720p60ID) video = true;
+			if (interface.id == FesComputerInterfaceMemoryHpsDdrID) ddr = true;
+			if (interface.id == FesComputerInterfaceVideoSessionDisplayID) display = true;
+			if (interface.id == kDisplayPlaneInterfaceID) plane = true;
+			if (media) media_units++;
+			if (interface.id == FesComputerInterfaceMediaZx81TapeID) zx81_tape = true;
+			if (interface.id == FesComputerInterfaceMediaZx81TapeWriteID) zx81_tape_write = true;
+			if (interface.id == FesComputerInterfaceMediaSpectrumTapeID) spectrum_tape = true;
+			if (interface.id == FesComputerInterfaceMediaSpectrumDiskID) spectrum_disk = true;
+			// Capability bits 16..31 are identity word 16, which only 1.1 has.
+			if (interface.id == FesComputerInterfaceMediaAtaDiskID ||
+				interface.id == FesComputerInterfaceMediaPcxtFloppyID ||
+				interface.id == FesComputerInterfaceMediaPcxtFloppyWriteID ||
+				interface.id == FesComputerInterfacePersistenceWordsID ||
+				interface.id == FesComputerInterfacePc386MachineID ||
+				interface.id == FesComputerInterfacePcxtMachineID ||
+				interface.id == FesComputerInterfaceRtcWallClockID ||
+				interface.id == FesComputerInterfaceKeyboardEventsID ||
+				interface.id == FesComputerInterfaceMediaPcFloppyID) second_word = true;
+			if (interface.id == FesComputerInterfaceKeyboardHidID ||
+				interface.id == FesComputerInterfaceKeyboardEventsID) keyboards++;
+			if (interface.id == FesComputerInterfaceMediaAtaDiskID) ata_disk = true;
+			if (interface.id == FesComputerInterfaceMediaPcFloppyID) pc_floppy = true;
+		}
+		if (second_word && descriptor.abi.minor < 1)
+			return CompatibilityError(ErrorCode::unsupported_abi,
+				"computer capability bits 16..31 require ABI 1.1");
+		if (keyboards > 1)
+			return CompatibilityError(ErrorCode::unsupported_interface,
+				"a computer declares one keyboard interface");
+		bool writable = false, geometry = false, st_medium = false, pcxt_medium = false, pcxt_writable = false;
+		for (const auto& interface : descriptor.interfaces) {
+			geometry |= interface.id == FesComputerInterfaceMediaAtariStFloppyGeometryID && interface.required && interface.major == 1 && interface.minor == 0;
+			writable |= interface.id == FesComputerInterfaceMediaAtariStFloppyWriteID && interface.required && interface.major == 1 && interface.minor == 0;
+			st_medium |= interface.id == FesComputerInterfaceMediaAtariStFloppyID && interface.required && interface.major == 1 && interface.minor == 0;
+			pcxt_medium |= interface.id == FesComputerInterfaceMediaPcxtFloppyID && interface.required && interface.major == 1 && interface.minor == 0;
+			pcxt_writable |= interface.id == FesComputerInterfaceMediaPcxtFloppyWriteID && interface.required && interface.major == 1 && interface.minor == 0;
+		}
+		if (display && !ddr)
+			return CompatibilityError(ErrorCode::unsupported_interface,
+				"session display requires HPS DDR");
+		Error pairing = CheckDisplayPlanePairing(display, plane);
+		if (!pairing.ok()) return pairing;
+		if ((writable || geometry) && !st_medium) return CompatibilityError(ErrorCode::unsupported_interface, "Atari ST media extensions require the base floppy interface");
+		if (pcxt_writable && !pcxt_medium) return CompatibilityError(ErrorCode::unsupported_interface, "PC/XT write requires the base floppy interface");
+		if (zx81_tape_write && !zx81_tape)
+			return CompatibilityError(ErrorCode::unsupported_interface,
+				"ZX81 tape write requires the base tape interface");
+		// The unit-1 disk sits beside a Spectrum cassette and keeps its image
+		// in the core's HPS DDR window.
+		if (spectrum_disk && (!spectrum_tape || !ddr))
+			return CompatibilityError(ErrorCode::unsupported_interface,
+				"Spectrum disk requires the Spectrum tape and HPS DDR");
+		// The hard disk's image lives in the core's HPS DDR window.
+		if (ata_disk && !ddr)
+			return CompatibilityError(ErrorCode::unsupported_interface,
+				"ATA disk requires HPS DDR");
+		// The floppy drives sit on units 1 and 2 beside the hard disk and
+		// share its Disk operations; they are not a unit-0 medium.
+		if (pc_floppy && (!ata_disk || !ddr))
+			return CompatibilityError(ErrorCode::unsupported_interface,
+				"PC floppy requires the ATA disk and HPS DDR");
+		if (media_units > 1 || buses > 1)
+			return CompatibilityError(ErrorCode::unsupported_interface,
+				"computer declares more than one unit-0 medium or expansion bus");
+		if (!video)
+			return CompatibilityError(ErrorCode::unsupported_interface,
+				"computer requires fixed video");
+		VersionedContract layout;
+		Error persistence = CorePersistenceLayout(descriptor, &layout);
+		if (!persistence.ok()) return persistence;
+		return {};
+	}
+	if (descriptor.abi.id == FesSimpleComputerABIID &&
+		descriptor.abi.major == FesSimpleComputerABIMajor) {
+		if (descriptor.abi.minor > FesSimpleComputerABIMinor)
+			return CompatibilityError(ErrorCode::unsupported_abi,
+				"ABI minor is newer than the tested driver");
+		if (!descriptor.core.system.empty())
+			return CompatibilityError(ErrorCode::unsupported_abi,
+				"FES GP packages must omit core.system");
+		bool keyboard = false, video = false, media = false, ddr = false, display = false;
+		bool plane = false;
+		for (const CoreInterface& interface : descriptor.interfaces) {
+			if (interface.id == FesSimpleComputerInterfaceKeyboardID) {
+				const bool supported =
+					interface.major == FesSimpleComputerInterfaceKeyboardMajor &&
+					interface.minor <= FesSimpleComputerInterfaceKeyboardMinor;
+				if (!supported && interface.required)
+					return CompatibilityError(ErrorCode::unsupported_interface,
+						"required keyboard interface is unsupported");
+				keyboard = supported && interface.required;
+			} else if (interface.id == FesSimpleComputerInterfaceVideoFixed720p60ID) {
+				const bool supported =
+					interface.major == FesSimpleComputerInterfaceVideoFixed720p60Major &&
+					interface.minor <= FesSimpleComputerInterfaceVideoFixed720p60Minor;
+				if (!supported && interface.required)
+					return CompatibilityError(ErrorCode::unsupported_interface,
+						"required fixed-video interface is unsupported");
+				video = supported && interface.required;
+			} else if (interface.id == FesSimpleComputerInterfaceMediaBlobID) {
+				const bool supported =
+					interface.major == FesSimpleComputerInterfaceMediaBlobMajor &&
+					interface.minor <= FesSimpleComputerInterfaceMediaBlobMinor;
+				if (!supported && interface.required)
+					return CompatibilityError(ErrorCode::unsupported_interface,
+						"required media interface is unsupported");
+				media = supported && interface.required;
+			} else if (interface.id == FesSimpleComputerInterfaceMediaBlobStreamID) {
+				if (interface.required &&
+					(interface.major != FesSimpleComputerInterfaceMediaBlobStreamMajor ||
+					interface.minor != FesSimpleComputerInterfaceMediaBlobStreamMinor))
+					return CompatibilityError(ErrorCode::unsupported_interface,
+						"required media stream interface is unsupported");
+			} else if (interface.id == FesSimpleComputerInterfaceAudioPcmS16Stereo48kID) {
+				if (!interface.required ||
+					interface.major != FesSimpleComputerInterfaceAudioPcmS16Stereo48kMajor ||
+					interface.minor != FesSimpleComputerInterfaceAudioPcmS16Stereo48kMinor)
+					return CompatibilityError(ErrorCode::unsupported_interface,
+						"simple-computer audio must be required at version 1.0");
+			} else if (interface.id == FesSimpleComputerInterfaceMemoryHpsDdrID ||
+				interface.id == FesSimpleComputerInterfaceVideoSessionDisplayID ||
+				interface.id == kDisplayPlaneInterfaceID) {
+				if (!interface.required || interface.major != 1 || interface.minor != 0)
+					return CompatibilityError(ErrorCode::unsupported_interface,
+						"simple-computer DDR, session display and display plane must be required at version 1.0");
+				if (interface.id == FesSimpleComputerInterfaceMemoryHpsDdrID) ddr = true;
+				else if (interface.id == kDisplayPlaneInterfaceID) plane = true;
+				else display = true;
+			} else if (interface.required) {
+				return CompatibilityError(ErrorCode::unsupported_interface,
+					"required interface is unsupported");
+			}
+		}
+		if (display && !ddr)
+			return CompatibilityError(ErrorCode::unsupported_interface,
+				"session display requires HPS DDR");
+		Error pairing = CheckDisplayPlanePairing(display, plane);
+		if (!pairing.ok()) return pairing;
+		const bool linked_cartridge = descriptor.format == 3 &&
+			descriptor.rom.role == "cartridge";
+		if (!keyboard || !video || (!media && !linked_cartridge))
+			return CompatibilityError(ErrorCode::unsupported_interface,
+				"required FES computer interfaces are missing");
+		return {};
+	}
+	if (descriptor.abi.id != FesGpABIID || descriptor.abi.major != FesGpABIMajor)
+		return CompatibilityError(ErrorCode::unsupported_abi,
+			"ABI driver is unavailable");
+	if (descriptor.abi.minor > FesGpABIMinor)
+		return CompatibilityError(ErrorCode::unsupported_abi,
+			"ABI minor is newer than the tested driver");
+	if (!descriptor.core.system.empty())
+		return CompatibilityError(ErrorCode::unsupported_abi,
+			"FES GP packages must omit core.system");
+	bool gamepad = false, video = false;
+	for (const CoreInterface& interface : descriptor.interfaces) {
+		if (interface.id == FesGpInterfaceGamepadID) {
+			const bool supported = interface.major == FesGpInterfaceGamepadMajor &&
+				interface.minor <= FesGpInterfaceGamepadMinor;
+			if (!supported && interface.required)
+				return CompatibilityError(ErrorCode::unsupported_interface,
+					"required gamepad interface is unsupported");
+			gamepad = supported && interface.required;
+		} else if (interface.id == FesGpInterfaceVideoFixed720p60ID) {
+			const bool supported = interface.major == FesGpInterfaceVideoFixed720p60Major &&
+				interface.minor <= FesGpInterfaceVideoFixed720p60Minor;
+			if (!supported && interface.required)
+				return CompatibilityError(ErrorCode::unsupported_interface,
+					"required fixed-video interface is unsupported");
+			video = supported && interface.required;
+		} else if (interface.id == FesGpInterfacePersistenceWordsID ||
+				   interface.id == FesGpInterfacePongProgressID) {
+			if (!interface.required || interface.major != 1 || interface.minor != 0)
+				return CompatibilityError(ErrorCode::unsupported_interface,
+					"unsupported persistence interface version or requirement");
+		} else if (interface.required) {
+			return CompatibilityError(ErrorCode::unsupported_interface,
+				"required interface is unsupported");
+		}
+	}
+	VersionedContract layout;
+	Error persistence = CorePersistenceLayout(descriptor, &layout);
+	if (!persistence.ok())
+		return persistence;
+	if (!gamepad || !video)
+		return CompatibilityError(ErrorCode::unsupported_interface,
+			"required FES GP interfaces are missing");
+	return {};
+}
+
+Error CorePersistenceLayout(const CoreDescriptor& descriptor, VersionedContract* output)
+{
+	if (!output)
+		return {ErrorCode::invalid_request, "missing persistence layout output"};
+	*output = {};
+	// One registered layout per core: Pong's progress on fes.simple-game,
+	// or fes.pc386.machine / fes.pcxt.machine on fes.computer.
+	const bool computer = descriptor.abi.id == generated::FesComputerABIID;
+	bool words = false;
+	unsigned layouts = 0;
+	for (const auto& interface : descriptor.interfaces) {
+		if (interface.id == generated::FesGpInterfacePersistenceWordsID) {
+			if (words || !interface.required ||
+				interface.major != generated::FesGpInterfacePersistenceWordsMajor ||
+				interface.minor != generated::FesGpInterfacePersistenceWordsMinor)
+				return {ErrorCode::unsupported_interface,
+					"unsupported persistence transport declaration", "compatibility"};
+			words = true;
+		}
+		const bool match = computer ?
+			(interface.id == generated::FesComputerInterfacePc386MachineID ||
+			 interface.id == generated::FesComputerInterfacePcxtMachineID) :
+			(interface.id == generated::FesGpInterfacePongProgressID);
+		if (match) {
+			++layouts;
+			if (!interface.required || interface.major != 1 || interface.minor != 0)
+				return {ErrorCode::unsupported_interface,
+					"unsupported persistence layout declaration", "compatibility"};
+			*output = {interface.id, interface.major, interface.minor};
+		}
+	}
+	if ((words && layouts != 1) || (!words && layouts != 0))
+		return {ErrorCode::unsupported_interface,
+			"persistence requires exactly one registered layout", "compatibility"};
+	return {};
+}
+
+} // namespace native
+} // namespace mister

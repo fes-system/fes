@@ -1,0 +1,84 @@
+// Check the guest-visible words and both directions of additional OPB allocation.
+module fes_holly_bin_tb;
+    logic clk, reset=1, init=0, continuation=0;
+    initial begin
+        clk = 0;
+        forever #5 clk = !clk;
+    end
+    logic [22:0] ol_base='h1020, ol_limit, isp_base='h400, isp_limit='hfff, opb_init='h1800;
+    logic [5:0] clip_x=0, clip_y=0;
+    logic [20:0] alloc;
+    logic strip_valid=0, textured=0;
+    logic [2:0] list=0, read_vertex, read_field;
+    logic [3:0] strip_size=3;
+    logic [31:0] isp='hc0000000,tsp='h20800000,tcw=0,vertex_word;
+    logic [7:0][15:0] vx='0,vy='0;
+    logic strip_ready,idle,fault,progress,valid,write,ready;
+    logic [23:0] itp,next_opb;
+    logic [22:0] address;
+    logic [31:0] wdata,rdata;
+    logic [31:0] ram[2048];
+    int cycles;
+    assign ready=cycles%4!=0;
+    assign rdata=ram[address[12:2]];
+    assign vertex_word=32'h12340000 | (32'(read_vertex)<<8) | 32'(read_field);
+    wire unused_fields = &{1'b0,progress,address};
+    always_ff @(posedge clk) begin
+        if (reset)
+            cycles <= 0;
+        else begin
+            cycles <= cycles+1;
+            assert (cycles<20000);
+        end
+        if (valid && ready && write) ram[address[12:2]] <= wdata;
+    end
+    fes_holly_bin dut (.*);
+    task automatic submit;
+        strip_valid=1;
+        do @(negedge clk); while (!strip_ready && !fault);
+        strip_valid=0;
+        @(negedge clk);
+    endtask
+    task automatic exercise(input bit descending);
+        int extra;
+        ol_base='h1020;
+        alloc=descending ? 'h100001 : 1;
+        ol_limit=descending ? 'h1400 : 'h1fff;
+        init=1;
+        @(negedge clk);
+        init=0;
+        do @(negedge clk); while (!idle);
+        assert (ram['h408]=='hf0000000);
+        for (int i=0;i<9;i++) begin
+            submit();
+            assert (!fault && itp==24'('h400+(i+1)*60));
+            assert (ram['h100+i*15]==isp && ram['h101+i*15]==tsp &&
+                    ram['h102+i*15]==tcw && ram['h10e+i*15]=='h12340203);
+        end
+        extra=descending ? 'h17e0 : 'h1800;
+        assert (ram['h40e]==(32'h40200000 | ('h100+6*15)));
+        assert (ram['h40f]==(32'he0000000 | extra));
+        assert (ram[extra/4]==(32'h40200000 | ('h100+7*15)));
+        assert (ram[extra/4+1]==(32'h40200000 | ('h100+8*15)));
+        assert (ram[extra/4+2]=='hf0000000);
+        assert (next_opb==(descending ? 24'h17e0 : 24'h1820));
+        ol_base='h1200;
+        continuation=1;
+        @(negedge clk);
+        continuation=0;
+        do @(negedge clk); while (!idle);
+        submit();
+        assert (ram['h480]==(32'h40200000 | ('h100+9*15)));
+        assert (itp=='h658 && ram['h481]=='hf0000000);
+    endtask
+    initial begin
+        repeat (3) @(negedge clk);
+        reset=0;
+        vx[1]=16'd160;
+        vy[2]=16'd160;
+        exercise(0);
+        exercise(1);
+        $display("Native ISP words, OPB links, list continuation and allocation cursors PASS");
+        $finish;
+    end
+endmodule

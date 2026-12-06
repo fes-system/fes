@@ -1,0 +1,208 @@
+# fes_sdram part tables.
+# Times are datasheet minimums in picoseconds unless named _max. tck_min_ps
+# gives the minimum clock period for each CAS latency. t_ac_ps (access time
+# from CLK, per CAS latency) is a maximum and t_oh_ps (output data hold) a
+# minimum; they bound when a read word is valid at the chip's pins. refi_ps is the
+# controller's refresh interval, at or below refresh_period_ps /
+# refresh_count. A composite takes the most demanding value of the parts
+# it lists. These are device requirements only: board flight times,
+# loading and the FPGA IO window are separate evidence.
+
+[documents.issi-42-45vm16320g]
+title = "ISSI IS42/45VM16320G 512Mb Mobile SDRAM, Rev. 0A, May 2024"
+locked_in = "Terasic DE25-Nano rev. B v1.0.0 resource package, Datasheet/Memory/42-45VM16320G.pdf"
+sha256 = "ca58df0eeb180528fe71bb329feace0ea5cd69435d38a11b4f9fe0abc8cbddf1"
+where = "Table 11 AC characteristics (page 22); power-up and initialization (page 8)"
+
+[documents.etron-em63b165ts]
+title = "Etron EM63B165TS 512Mb SDRAM, Rev. 2.4, Dec. 2023"
+url = "https://etron.com/wp-content/uploads/2022/04/EM63B165TSBM_Rev-2.4.pdf"
+sha256 = "1a9139629c17a1b280f3d88ef1a7b3c0355812cd9933b73230ba733f36dbc7d2"
+where = "Table 16 A.C. operating conditions (page 21); note 11 power-up sequence (page 22)"
+
+[documents.alliance-as4c32m16sb]
+title = "Alliance Memory AS4C32M16SB 512Mb SDRAM B-die, Rev. 1.4, June 2024"
+url = "https://www.alliancememory.com/wp-content/uploads/AllianceMemory_512M_SDRAM_Bdie_AS4C32M16SB-7TXN-6TIN-7BIN__Rev1.4_June2024NK.pdf"
+sha256 = "2cdfcb4b2fab106ae55eb4cb9ea27a60795ed1bb14745c0516d5eb7e836954f6"
+where = "Table 16 A.C. operating conditions (page 22); note 11 power-up sequence (page 23)"
+
+[parts.issi-is42vm16320g-5]
+document = "issi-42-45vm16320g"
+geometry = { row_w = 13, col_w = 10, bank_w = 2 }
+tck_min_ps = { "2" = 8000, "3" = 5000 }
+t_rcd_ps = 18000
+t_rp_ps = 18000
+t_ras_ps = 42000
+t_ras_max_ps = 100000000
+t_rc_ps = 60000
+t_rrd_ps = 12000
+t_wr_ps = 15000
+t_rfc_ps = 80000
+t_mrd_ps = 0
+t_mrd_ck = 2
+refresh_period_ps = 64000000000
+refresh_count = 8192
+refi_ps = 7800000
+t_init_ps = 100000000
+init_cke_low = 0
+init_order = 0
+emrs = { ba = 2, value = 0, meaning = "full drive strength, all-bank PASR" }
+
+[parts.issi-is42vm16320g-6]
+document = "issi-42-45vm16320g"
+geometry = { row_w = 13, col_w = 10, bank_w = 2 }
+tck_min_ps = { "2" = 10000, "3" = 6000 }
+t_rcd_ps = 18000
+t_rp_ps = 18000
+t_ras_ps = 42000
+t_ras_max_ps = 100000000
+t_rc_ps = 60000
+t_rrd_ps = 12000
+t_wr_ps = 15000
+t_rfc_ps = 80000
+t_mrd_ps = 0
+t_mrd_ck = 2
+refresh_period_ps = 64000000000
+refresh_count = 8192
+refi_ps = 7800000
+t_init_ps = 100000000
+init_cke_low = 0
+init_order = 0
+emrs = { ba = 2, value = 0, meaning = "full drive strength, all-bank PASR" }
+
+[parts.issi-is42vm16320g-75]
+document = "issi-42-45vm16320g"
+geometry = { row_w = 13, col_w = 10, bank_w = 2 }
+tck_min_ps = { "2" = 10000, "3" = 7500 }
+t_rcd_ps = 22500
+t_rp_ps = 22500
+t_ras_ps = 45000
+t_ras_max_ps = 100000000
+t_rc_ps = 67500
+t_rrd_ps = 15000
+t_wr_ps = 15000
+t_rfc_ps = 80000
+t_mrd_ps = 0
+t_mrd_ck = 2
+refresh_period_ps = 64000000000
+refresh_count = 8192
+refi_ps = 7800000
+t_init_ps = 100000000
+init_cke_low = 0
+init_order = 0
+emrs = { ba = 2, value = 0, meaning = "full drive strength, all-bank PASR" }
+
+[parts.etron-em63b165ts-6]
+document = "etron-em63b165ts"
+geometry = { row_w = 13, col_w = 10, bank_w = 2 }
+tck_min_ps = { "2" = 10000, "3" = 6000 }
+t_ac_ps = { "2" = 6000, "3" = 5400 }
+t_oh_ps = 2500
+t_rcd_ps = 18000
+t_rp_ps = 18000
+t_ras_ps = 42000
+t_ras_max_ps = 100000000
+t_rc_ps = 60000
+t_rrd_ps = 12000
+t_wr_ps = 12000
+t_rfc_ps = 60000
+t_mrd_ps = 12000
+t_mrd_ck = 0
+refresh_period_ps = 64000000000
+refresh_count = 8192
+refi_ps = 7800000
+t_init_ps = 200000000
+init_cke_low = 1
+init_order = 1
+
+[parts.etron-em63b165ts-7]
+document = "etron-em63b165ts"
+geometry = { row_w = 13, col_w = 10, bank_w = 2 }
+tck_min_ps = { "2" = 10000, "3" = 7000 }
+t_ac_ps = { "2" = 6000, "3" = 6000 }
+t_oh_ps = 2500
+t_rcd_ps = 21000
+t_rp_ps = 21000
+t_ras_ps = 42000
+t_ras_max_ps = 100000000
+t_rc_ps = 63000
+t_rrd_ps = 14000
+t_wr_ps = 14000
+t_rfc_ps = 63000
+t_mrd_ps = 14000
+t_mrd_ck = 0
+refresh_period_ps = 64000000000
+refresh_count = 8192
+refi_ps = 7800000
+t_init_ps = 200000000
+init_cke_low = 1
+init_order = 1
+
+[parts.alliance-as4c32m16sb-6]
+document = "alliance-as4c32m16sb"
+geometry = { row_w = 13, col_w = 10, bank_w = 2 }
+tck_min_ps = { "2" = 10000, "3" = 6000 }
+t_ac_ps = { "2" = 6000, "3" = 5000 }
+t_oh_ps = 2500
+t_rcd_ps = 18000
+t_rp_ps = 18000
+t_ras_ps = 42000
+t_ras_max_ps = 120000000
+t_rc_ps = 60000
+t_rrd_ps = 12000
+t_wr_ps = 12000
+t_rfc_ps = 60000
+t_mrd_ps = 12000
+t_mrd_ck = 0
+refresh_period_ps = 64000000000
+refresh_count = 8192
+refi_ps = 7800000
+t_init_ps = 200000000
+init_cke_low = 1
+init_order = 1
+
+[parts.alliance-as4c32m16sb-7]
+document = "alliance-as4c32m16sb"
+geometry = { row_w = 13, col_w = 10, bank_w = 2 }
+tck_min_ps = { "2" = 10000, "3" = 7000 }
+t_ac_ps = { "2" = 6000, "3" = 5400 }
+t_oh_ps = 2500
+t_rcd_ps = 21000
+t_rp_ps = 21000
+t_ras_ps = 42000
+t_ras_max_ps = 120000000
+t_rc_ps = 63000
+t_rrd_ps = 14000
+t_wr_ps = 14000
+t_rfc_ps = 63000
+t_mrd_ps = 14000
+t_mrd_ck = 0
+refresh_period_ps = 64000000000
+refresh_count = 8192
+refi_ps = 7800000
+t_init_ps = 200000000
+init_cke_low = 1
+init_order = 1
+
+[composites.de10-addon]
+of = ["etron-em63b165ts-6", "etron-em63b165ts-7", "alliance-as4c32m16sb-6", "alliance-as4c32m16sb-7"]
+comment = "Any of the reviewed 3.3 V 512Mb x16 parts on a MiSTer addon. Other families must meet these numbers or be added."
+
+[composites.de25-board]
+of = ["issi-is42vm16320g-5", "issi-is42vm16320g-6", "issi-is42vm16320g-75"]
+comment = "Any locked IS42/45VM16320G grade, until the fitted grade on Kit D25 is read."
+
+[boards.de10-addon]
+part = "de10-addon"
+cs_count = 2
+cs_broadcast = 0
+encoded_cs = 1
+dqm_on_addr = 1
+comment = "One chip-select pin; the second chip's select is inverted on the module. Chip DQML/DQMH are wired to A11/A12."
+
+[boards.de25-board]
+part = "de25-board"
+cs_count = 2
+cs_broadcast = 1
+encoded_cs = 0
+dqm_on_addr = 0

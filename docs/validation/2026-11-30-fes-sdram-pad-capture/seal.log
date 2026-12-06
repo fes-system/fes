@@ -1,0 +1,3 @@
+MAKEFLAGS= MFLAGS= python3 scripts/build_fes_ramtest.py --cache-root "/home/deano/fes/out/cache/misteross-toolchains"
+/home/deano/fes-scratch/fes-sdram-pad-capture/sources/misteross/build/packages/4087a26fa49231673145e6838ba0e68226785dee266fd9b5f1d6cbd1fa6593f2
+exit 0

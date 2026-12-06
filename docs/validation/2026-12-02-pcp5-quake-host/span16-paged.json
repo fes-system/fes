@@ -1,0 +1,293 @@
+{
+  "classification": "Original first-frame Quake 16-pixel AT replay, simulation only",
+  "clock_hz": 61437908,
+  "full_boot": false,
+  "hardware_acceptance": false,
+  "verilator": "Verilator 5.032 2025-01-01 rev (Debian 5.032-1+b2)",
+  "original_exe_sha256": "7cdb244122cc607cc6f162524bfcac60f6d11d8ca2ff07473d6cd962311161fb",
+  "checks": {
+    "retirements": 173,
+    "data_reads": 67,
+    "data_writes": 30,
+    "uv_pairs": 47,
+    "pixels": 16
+  },
+  "paged_context": {
+    "cr0": "e0000011",
+    "cr3": "00036000",
+    "cr4": "00000000",
+    "base": "10000000",
+    "synthetic_physical_backing": true,
+    "page_bytes": 4096,
+    "preset_accessed_dirty": true,
+    "instruction_walks": 1,
+    "data_walks": 3
+  },
+  "avalon": {
+    "read_reply_clocks": 3,
+    "backpressure_phase": "Clocks 0 and 1 of every 7, relative to span entry"
+  },
+  "clock_columns": [
+    "U only",
+    "U/V"
+  ],
+  "l1_hit_columns": [
+    "with backpressure",
+    "without backpressure"
+  ],
+  "overlay_sha256": {
+    "Makefile": "39f2006479b75dbf4b5d2eab51bbe4946d4c9f1c7d1c3b410f8d2cab0072d2c9",
+    "sim/at_span_probe.sv": "dad3a8effcd00c1d332e66f41cb4e94d4055244d3b0d71378569d6631a8f488e",
+    "sim/at_span_tb.cpp": "6a44c8e1ef941be44e67289550807f4029fab5c7aa06436e81a6227de9994ff7",
+    "sim/span16_fixture.h": "e89fd9da814cabf81299344469e0b949fe1cdf20b9808c8aa18a12fd5df053b5",
+    "sim/span_fixture.h": "5eda3e705d3f313f8aa35623c3e767543d48c39e8bf7e2e28443d1bca93eee26"
+  },
+  "raw_matrix": {
+    "directory": "/home/deano/fes/out/cache/pcp5-span16-paged/runs/20261204T211801.073349Z",
+    "matrix_sha256": "ae20b6a56b048e2f3934d9f25adf4e7d9847cb1dcbce615613a8d600957fe1de",
+    "aggregate_sha256": "ef3e1d8fdae5f538c71de2f2fb697cf004f2f4273ce7d8d2850807ccf9d68d84"
+  },
+  "revisions": {
+    "0ff834ef": {
+      "revision": "0ff834ef839184adb4d7488f00d0b00cc6878f9f",
+      "change": "original full timedemo",
+      "binary_sha256": "f7392576857375efc6aae3261dc85cb7031b082b098a434f66db26450fdb3f70",
+      "result_sha256": "b102eea33bec946f110258bfc27f4ebb8e921f7eed0d3d1ab99f14314e5205bc",
+      "log_sha256": "62101b197ddbd337186d3b3ea30976cbb00b400bf072206ecd9a33d0fc71e39e",
+      "paged_stalls": [
+        854,
+        830
+      ],
+      "paged_no_backpressure": [
+        803,
+        773
+      ],
+      "flat_stalls": [
+        776,
+        740
+      ],
+      "flat_no_backpressure": [
+        715,
+        683
+      ],
+      "fetch_packet_gap_clocks": [
+        0,
+        0
+      ],
+      "paired_paged_grant_edge_l1_hits": [
+        0,
+        0
+      ]
+    },
+    "7969dfa57": {
+      "revision": "7969dfa5700bb19d6693cae4ea441ef4f3db1f9b",
+      "change": "pre-fetch-stage with teardown fixes",
+      "binary_sha256": "eae66dd411d76596749924763991f904db42b7bff9b13b42e6fd959292d5ba6a",
+      "result_sha256": "a2fb3e7cf51be626884ee74d0ac583da3ef3e2aeb40d4b44cdb1a47987408f7a",
+      "log_sha256": "fed127fd484103dd6cf91af28d952829fc9594d0fa64b8f4ae3460fba95f23f3",
+      "paged_stalls": [
+        854,
+        830
+      ],
+      "paged_no_backpressure": [
+        803,
+        773
+      ],
+      "flat_stalls": [
+        776,
+        740
+      ],
+      "flat_no_backpressure": [
+        715,
+        683
+      ],
+      "fetch_packet_gap_clocks": [
+        0,
+        0
+      ],
+      "paired_paged_grant_edge_l1_hits": [
+        0,
+        0
+      ]
+    },
+    "ff696d662": {
+      "revision": "ff696d662dfc096c3b189d2bc38c8ebf2b2f27c8",
+      "change": "registered fetch packet, lint-clean",
+      "binary_sha256": "e2dc2864c649899c8fd49a2cdc939d99e7d4e694ba0d8117bed7d6e3210287f1",
+      "result_sha256": "774efc235d32fb20602db0dbddb5ac91bb1428b2542b627f65e43b6e7e4256fc",
+      "log_sha256": "1066d73f45655f652a2c7321bb3af7ce6b055bb5671c5157570a89e9fb24cdf5",
+      "paged_stalls": [
+        965,
+        894
+      ],
+      "paged_no_backpressure": [
+        911,
+        849
+      ],
+      "flat_stalls": [
+        891,
+        812
+      ],
+      "flat_no_backpressure": [
+        837,
+        773
+      ],
+      "fetch_packet_gap_clocks": [
+        175,
+        129
+      ],
+      "paired_paged_grant_edge_l1_hits": [
+        0,
+        0
+      ]
+    },
+    "3a7a771e3": {
+      "revision": "3a7a771e3051f0d4ab170c94d85a6edd11cb9935",
+      "change": "scalar address/displacement retime and FAR CALL, before paged L1 change",
+      "binary_sha256": "1c516eb0f0616c2e2af4b17341fcbf194e37f3d78c80eda82e9cbfeebe167086",
+      "result_sha256": "d62e0f9b9e29f579284e654f3673f00600b4a88b6e24d718491bdfbf75d7a2ee",
+      "log_sha256": "c807cdf57187ae0640130e4f26f155bf86104c589c7280dfbf46b753d0a6043f",
+      "paged_stalls": [
+        965,
+        894
+      ],
+      "paged_no_backpressure": [
+        911,
+        849
+      ],
+      "flat_stalls": [
+        891,
+        812
+      ],
+      "flat_no_backpressure": [
+        837,
+        773
+      ],
+      "fetch_packet_gap_clocks": [
+        175,
+        129
+      ],
+      "paired_paged_grant_edge_l1_hits": [
+        0,
+        0
+      ]
+    },
+    "e548a8a23": {
+      "revision": "e548a8a230cd4e0cc4dca859adada4a90a0244b9",
+      "change": "paged L1 grant-edge read, isolated",
+      "binary_sha256": "b02d805e2c7e189a35b7d47c55336f2f95a7c82086107b8b262923d1ba1316a7",
+      "result_sha256": "9af33942c7da9ee419c5a502fd2ad7dd0e56c48acba7269574b2661d03e6a5e7",
+      "log_sha256": "dcee0da6b47320b53d679d743a1a7bcbfa815d104a3addb3781d835cd8dfd5d5",
+      "paged_stalls": [
+        965,
+        894
+      ],
+      "paged_no_backpressure": [
+        907,
+        845
+      ],
+      "flat_stalls": [
+        891,
+        812
+      ],
+      "flat_no_backpressure": [
+        837,
+        773
+      ],
+      "fetch_packet_gap_clocks": [
+        175,
+        129
+      ],
+      "paired_paged_grant_edge_l1_hits": [
+        3,
+        4
+      ]
+    },
+    "a62a995bbc": {
+      "revision": "a62a995bbc04601c8f7203f28aad3594d3532623",
+      "change": "combined current timedemo source with protected CS16 LODS",
+      "binary_sha256": "ca95fcc511206bef4474680831ff4963856d095b3ccbec3d15896b7ea66fcbff",
+      "result_sha256": "dace90c6a3c42b281ebbb56397c1e0ad20ea99507e2aea77ffd8ce30613242cb",
+      "log_sha256": "099c54907247f0cc20a8aa24a4d7ad42505387e160b1e9975a85fb633d18a0bd",
+      "paged_stalls": [
+        965,
+        894
+      ],
+      "paged_no_backpressure": [
+        907,
+        845
+      ],
+      "flat_stalls": [
+        891,
+        812
+      ],
+      "flat_no_backpressure": [
+        837,
+        773
+      ],
+      "fetch_packet_gap_clocks": [
+        175,
+        129
+      ],
+      "paired_paged_grant_edge_l1_hits": [
+        3,
+        4
+      ]
+    }
+  },
+  "paired_paged_comparisons": [
+    {
+      "revisions": [
+        "7969dfa57",
+        "ff696d662"
+      ],
+      "no_backpressure": false,
+      "net_clocks": 64,
+      "clock_delta_by_bucket": {
+        "fetch_bytes_missing": -12,
+        "fetch_packet_missing": 129,
+        "read_request": -25,
+        "write_request": -23,
+        "x87_scheduler": -5
+      }
+    },
+    {
+      "revisions": [
+        "7969dfa57",
+        "ff696d662"
+      ],
+      "no_backpressure": true,
+      "net_clocks": 76,
+      "clock_delta_by_bucket": {
+        "fetch_bytes_missing": -11,
+        "fetch_packet_missing": 129,
+        "read_request": -29,
+        "write_request": -9,
+        "x87_scheduler": -4
+      }
+    },
+    {
+      "revisions": [
+        "3a7a771e3",
+        "e548a8a23"
+      ],
+      "no_backpressure": false,
+      "net_clocks": 0,
+      "clock_delta_by_bucket": {
+        "fetch_bytes_missing": 2,
+        "read_request": -2
+      }
+    },
+    {
+      "revisions": [
+        "3a7a771e3",
+        "e548a8a23"
+      ],
+      "no_backpressure": true,
+      "net_clocks": -4,
+      "clock_delta_by_bucket": {
+        "read_request": -4
+      }
+    }
+  ]
+}

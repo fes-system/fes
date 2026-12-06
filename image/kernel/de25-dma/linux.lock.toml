@@ -1,0 +1,7 @@
+format = 1
+repository = "https://github.com/terasic/linux-socfpga.git"
+revision = "d7d192a9ddd955fe206aa350afed8f82e368a74c"
+vendor_image_sha256 = "874f75d81f6452406f0f0ea5e0849ea269e92599fe728eb02b1bdbb56ada1aa8"
+vendor_config_sha256 = "3ec2812cffb3c37bf677941283c9b65c3f5620b519cb58a4ded5f230cadbcdf7"
+sdk_sha256 = "7912076c08d93c8d8c28c0ef81bd406abf6b1acb9e01ccac37d44307e39759a7"
+builder_image = "sha256:ea200655b92ab1211bc8b326c6e799815f1d648b2d5e5a6c982f597cb2b9650d"

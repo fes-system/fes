@@ -1,0 +1,10 @@
+id = "example.hardware"
+title = "Sinclair setup"
+author = "FES"
+description = "Set up your ZX81, ZX80 or Timex Sinclair, fit an expansion and choose a cassette before starting."
+version = 1
+main = "main.lua"
+
+[theme]
+background = "#eee8dc"
+accent = "#a43e31"

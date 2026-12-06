@@ -1,0 +1,519 @@
+{
+  "observations": [
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/10-core.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/11-core.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-000.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-001.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-002.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-003.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-004.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-005.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-006.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-007.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-008.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-009.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-010.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-011.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-012.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-013.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-014.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-015.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-016.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-017.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-018.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-019.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-020.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-021.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-022.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-023.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-024.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-025.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-026.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-027.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-028.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-029.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-030.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-031.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-032.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-033.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-034.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-035.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-036.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-037.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-038.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-039.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-040.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-041.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-042.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-043.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-044.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-045.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-046.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-047.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-048.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-049.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-050.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-051.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-052.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-053.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-054.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-055.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-056.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-057.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-058.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-059.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-060.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-061.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-062.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-063.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-064.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-065.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-066.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-067.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-068.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-069.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-070.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-071.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-072.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-073.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-074.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-075.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-076.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-077.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/fes.ramtest.sdram100c3/fr/ramtest-078.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    }
+  ],
+  "identity": [
+    "b207f594-8a1c-44b9-99bc-5828f3d6786a",
+    "fb655f3a-c1d4-4a83-a03f-25acbcab2af0",
+    "de25",
+    "e2a51a4f-bae2-4041-a4e4-51f6774d4e45",
+    "fpga-hilq-core-2658-112702-1bb853b40cdd",
+    "1f5ef1b7423348184a9f3a1201b65d608cf04f6c32c1f447bdfb26b3ae78576c",
+    "094bb9360ca646824f8fe94b9a981d0d",
+    2,
+    "c831d0444d9f424e520fe29a726f3233",
+    "66fa2bc7b57d9fb425ba17495d8b2ae0",
+    "895bd840-01ee-499e-a03c-3fbdcfb65132"
+  ],
+  "final_identity": [
+    "b207f594-8a1c-44b9-99bc-5828f3d6786a",
+    "fb655f3a-c1d4-4a83-a03f-25acbcab2af0",
+    "de25",
+    "e2a51a4f-bae2-4041-a4e4-51f6774d4e45",
+    "fpga-hilq-core-2658-112702-1bb853b40cdd",
+    "1f5ef1b7423348184a9f3a1201b65d608cf04f6c32c1f447bdfb26b3ae78576c",
+    "094bb9360ca646824f8fe94b9a981d0d",
+    2,
+    "c831d0444d9f424e520fe29a726f3233",
+    "66fa2bc7b57d9fb425ba17495d8b2ae0",
+    "895bd840-01ee-499e-a03c-3fbdcfb65132"
+  ],
+  "running_seen": false,
+  "stable_pass": false,
+  "bound": false
+}

@@ -1,0 +1,85 @@
+{
+  "classification": "Exact 101 MHz P5 diagnostic board fit, not sealed or deployed",
+  "rtl_and_clock_source_revision": "799e88c90ef4886624d973305b293bc1e2f22793",
+  "transport_revision": "608a04989fef9fe48c9e54c221a852fea3f4a8b7",
+  "clock_hz": 101075269,
+  "seed": 2,
+  "quartus": "Version 26.3.0 Build 114 10/14/2026 SC Pro Edition",
+  "build_id": "b6bf359f483ad427770c387dacfb9d43",
+  "leased_run": "/data/projects/fes-quartus/runs/608a04989fef-20261205T140425Z-pcp5-101mhz-combined-control-seed2-173293",
+  "hardware_acceptance": false,
+  "machine_period_ns": 9.893,
+  "machine_slack_ns": {
+    "setup": -2.472,
+    "hold": 0.004
+  },
+  "restricted_fmax_reported_mhz": 80.87,
+  "timequest_closed": false,
+  "timing_summary_rows": 166,
+  "negative_timing_summary_rows": [
+    {
+      "type": "Setup",
+      "clock": "fes_machine_pll|machine_pll_outclk0",
+      "slack_ns": -2.472,
+      "tns_ns": -9327.997,
+      "corner": "Slow fix4a 0C Model",
+      "failing_endpoints": 8887
+    }
+  ],
+  "resources": {
+    "alms": {
+      "used": 42945.6,
+      "available": 46800
+    },
+    "m20ks": {
+      "used": 134,
+      "available": 358
+    },
+    "dsps": {
+      "used": 29,
+      "available": 188
+    },
+    "memory_bits": {
+      "used": 1666144,
+      "available": 7331840
+    }
+  },
+  "retained_reports": {
+    "/home/deano/fes/out/cache/pcp5-100/powerboat-seed2-608a04989fef/golden_top.fit.retime.rpt": "b9eff07c7f3557668f51de17344d838bb8bd36ee7706545be8516b15dffdfcfe",
+    "/home/deano/fes/out/cache/pcp5-100/powerboat-seed2-608a04989fef/golden_top.fit.rpt": "2b53006e3e59800d934b649590da69457998b85a71c8b9f5a509bc9b6819a191",
+    "/home/deano/fes/out/cache/pcp5-100/powerboat-seed2-608a04989fef/golden_top.fit.summary": "9527322ee8f0dadb7f810f0829186cf50900af3ab110cabfc6b7f3df0d782a61",
+    "/home/deano/fes/out/cache/pcp5-100/powerboat-seed2-608a04989fef/golden_top.sta.rpt": "5c76d379c489d77a680125b6dfe26879a8f48ed2c55fa72955560fe383ea21a0",
+    "/home/deano/fes/out/cache/pcp5-100/powerboat-seed2-608a04989fef/golden_top.sta.summary": "59b31f4d1b3dce6030df89b006cd2fe740913e47118515d3c31f0c9ae7dd7e9f",
+    "/home/deano/fes/out/cache/pcp5-100/powerboat-seed2-608a04989fef/scalar-paths/fetch-tap-fast-pc-0.rpt": "50bebeebd5c58d19f6dd5567c726f1675cb75c6555be0a496cfcd8f372f9f1a6",
+    "/home/deano/fes/out/cache/pcp5-100/powerboat-seed2-608a04989fef/scalar-paths/fetch-tap-fast-pc-1.rpt": "26038616ceae7becd9002689727aeda08bf1bf52d6876864d5256179a82b092f",
+    "/home/deano/fes/out/cache/pcp5-100/powerboat-seed2-608a04989fef/scalar-paths/fetch-tap-fast-pc-2.rpt": "b96cdd3c85f5cb13d9f1d910e7a372a9154f9f48f9fa0a8fb949d4654f380037",
+    "/home/deano/fes/out/cache/pcp5-100/powerboat-seed2-608a04989fef/scalar-paths/fetch-tap-physical-operand-0.rpt": "2cb7351d1e6de67d8a34446aa3d04de74643462a51341eb0e04d4be9638230bd",
+    "/home/deano/fes/out/cache/pcp5-100/powerboat-seed2-608a04989fef/scalar-paths/fetch-tap-physical-operand-1.rpt": "c44902a0640f179608a2a6ce06df19011db9a40c53d55a2d4d343bf9944eab62",
+    "/home/deano/fes/out/cache/pcp5-100/powerboat-seed2-608a04989fef/scalar-paths/fetch-tap-physical-operand-2.rpt": "4f1c8f5b508218c04087205c7bc4889225fb5b56c860697c508da529f4bf8dcf",
+    "/home/deano/fes/out/cache/pcp5-100/powerboat-seed2-608a04989fef/scalar-paths/fetch-tap-x87-state-0.rpt": "438da259cffa7217d68db054678fdfaca2342f675676092c0852552b07374ec7",
+    "/home/deano/fes/out/cache/pcp5-100/powerboat-seed2-608a04989fef/scalar-paths/fetch-tap-x87-state-1.rpt": "0c486da854e961f6f2aba2adbeacb5bbb45f53d27e598a00424fa6d36238ee64",
+    "/home/deano/fes/out/cache/pcp5-100/powerboat-seed2-608a04989fef/scalar-paths/fetch-tap-x87-state-2.rpt": "e9fdf3571a8fe344033604782266527247b21f5cd4a03924cefe03bd23a52216",
+    "/home/deano/fes/out/cache/pcp5-100/powerboat-seed2-608a04989fef/scalar-paths/scalar-cr0-0.rpt": "5d6202c2abd63432ca56c5e5ca5a4687b0537ee312d4928f629342299a37bb09",
+    "/home/deano/fes/out/cache/pcp5-100/powerboat-seed2-608a04989fef/scalar-paths/scalar-cr0-1.rpt": "cf78ed42040cde09f6703e2393b48c7a4c6cb5c037e7f26c62d316a04a496ab7",
+    "/home/deano/fes/out/cache/pcp5-100/powerboat-seed2-608a04989fef/scalar-paths/scalar-cr0-2.rpt": "f6da33000048104a90bff587d1b19275d6c2a831422d15a6a7361cedd40eff2d",
+    "/home/deano/fes/out/cache/pcp5-100/powerboat-seed2-608a04989fef/scalar-paths/scalar-phase-0.rpt": "f6633fc0e24a85e04f24422a427be77a8a150b8221ac832ce7dc570f63423c3b",
+    "/home/deano/fes/out/cache/pcp5-100/powerboat-seed2-608a04989fef/scalar-paths/scalar-phase-1.rpt": "c36a8ea9d4b61e7fbe5b932c9e35e5180bfbbed9f60f5ce84c1d68025d634d21",
+    "/home/deano/fes/out/cache/pcp5-100/powerboat-seed2-608a04989fef/scalar-paths/scalar-phase-2.rpt": "fefe5466ccc293edb77afecb05f21fbd22c2d327799813c3c1b9cf8707aa16c6",
+    "/home/deano/fes/out/cache/pcp5-100/powerboat-seed2-608a04989fef/shell-fit.json": "2d4f191627c3a54eb882d01876247f0c4641d13db4c6863a431f836067548f66"
+  },
+  "critical_path": {
+    "source": "engine|fast|floats|top[0]~RTMDUPLICATE",
+    "sink": "engine|fast|floats|regs[1][67]~R4_X18_Y19_N0_I14_dff",
+    "cone": "x87 stack selection, integral rounding shifts and aligned significand carry into the written exponent",
+    "stage_direct_observations": [
+      "arg0",
+      "distance",
+      "shift_left_2",
+      "shift_right_0",
+      "discarded",
+      "reduce_or_55",
+      "Mux_101",
+      "add_14"
+    ]
+  }
+}

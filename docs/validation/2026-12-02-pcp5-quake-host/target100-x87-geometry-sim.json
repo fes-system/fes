@@ -1,0 +1,47 @@
+{
+  "classification": "Exact-source focused P5 simulation and decode proof, not physical timing or hardware acceptance",
+  "source_revision": "bf2d935420683d649ad2f021622ab1365a17d248",
+  "sat": "x87 decode equivalent for all 32 input byte bits and independent 5-bit count and room",
+  "focused_at_irq": {
+    "profiles": [
+      "target100",
+      "bringup"
+    ],
+    "result": "pass",
+    "directed_cases": [
+      "66 D9 ending at absent code page",
+      "66 D9 /7 ending before SIB on absent code page"
+    ]
+  },
+  "quake_executable_sha256": "7cdb244122cc607cc6f162524bfcac60f6d11d8ca2ff07473d6cd962311161fb",
+  "quake_rows_exact_match_vs_late_admission": [
+    "matched target100 replay paging=True scalar clocks=995 pairs=0",
+    "matched target100 replay paging=True paired clocks=951 pairs=47",
+    "matched target100 replay paging=False scalar clocks=931 pairs=0",
+    "matched target100 replay paging=False paired clocks=860 pairs=47",
+    "matched target100 no-wait paging=True scalar clocks=953 pairs=0",
+    "matched target100 no-wait paging=True paired clocks=885 pairs=47",
+    "matched target100 no-wait paging=False scalar clocks=881 pairs=0",
+    "matched target100 no-wait paging=False paired clocks=811 pairs=47",
+    "matched bringup replay paging=True scalar clocks=902 pairs=0",
+    "matched bringup replay paging=True paired clocks=866 pairs=47",
+    "matched bringup replay paging=False scalar clocks=817 pairs=0",
+    "matched bringup replay paging=False paired clocks=798 pairs=47",
+    "matched bringup no-wait paging=True scalar clocks=852 pairs=0",
+    "matched bringup no-wait paging=True paired clocks=820 pairs=47",
+    "matched bringup no-wait paging=False scalar clocks=770 pairs=0",
+    "matched bringup no-wait paging=False paired clocks=740 pairs=47"
+  ],
+  "full_boot": false,
+  "logs_sha256": {
+    "/home/deano/fes/out/cache/pcp5-100/x87-geometry-integration.5gPeUw/at-irq-target100.log": "e319d89d3aefc0920e070d985c8d566dd66ac2518c5f0a20ad1fec1b693886b1",
+    "/home/deano/fes/out/cache/pcp5-100/x87-geometry-integration.5gPeUw/at-irq-bringup.log": "97c8bbc1818d7834a97462d5aa4bc7f4b12eccf704eb2a5ef5fdc53ae1df9720",
+    "/home/deano/fes/out/cache/pcp5-100/fp-geometry-proof/geometry.sv": "52985a143036e21949fee29b1107e3766c1737b463189c4cea7fb68c846d1f5a",
+    "/home/deano/fes/out/cache/pcp5-100/fp-geometry-proof/sat.log": "5d2340f339cb68b2f2da291d747ec2126a174d2cc79448f957f006539da7e9e2",
+    "/home/deano/fes/out/cache/pcp5-100/fp-geometry-proof/target100-unit.log": "aa64ee2ab01c05869f9db88b0fb5f82ee2f083156253d77a560d77056da3bafc",
+    "/home/deano/fes/out/cache/pcp5-100/x87-geometry-integration.5gPeUw/target100-replay.log": "7759644776e51020b9f5b36ed42795037f39008af0c95ca2f95ddac0c4706cf9",
+    "/home/deano/fes/out/cache/pcp5-100/x87-geometry-integration.5gPeUw/target100-no-wait.log": "fe988f4f1440f2ca458f50504177f476a2a91193facdf58a13552ecf5894bf28",
+    "/home/deano/fes/out/cache/pcp5-100/x87-geometry-integration.5gPeUw/bringup-replay.log": "1a9df53668f2709279c08f5e45cf83577d294b73c4dc8a6a20703023e026fc05",
+    "/home/deano/fes/out/cache/pcp5-100/x87-geometry-integration.5gPeUw/bringup-no-wait.log": "cb4e0709e82617cf489eb7c29b7165302c54e7e2f754c6a68c4bb0dac1ca0de3"
+  }
+}

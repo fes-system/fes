@@ -1,0 +1,1670 @@
+// SPDX-License-Identifier: MIT
+#include "Vat_irq_probe.h"
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <iostream>
+#include <stdexcept>
+#include <vector>
+
+namespace {
+constexpr unsigned bios = 0xf0000, handler = 0x800;
+constexpr unsigned operand_beat = 0x3400000+(0x4000>>4);
+void check(bool value, const char *message) {
+    if (!value) throw std::runtime_error(message);
+}
+struct Guest {
+    Vat_irq_probe cpu;
+    std::vector<uint8_t> ram = std::vector<uint8_t>(1<<20, 0);
+    std::array<unsigned,4> response{};
+    unsigned clocks=0, response_at=0, acks=0, pulses=0, writes=0, io_writes=0;
+    bool previous_strobe=false, reading_operand=false;
+    bool dma_accepted=false, block_writes=false, block_operand_read=false;
+    uint8_t dma_data=0;
+    Guest(std::initializer_list<uint8_t> program) {
+        put(0xffff0, {0xea,0,0,0,0xf0});
+        put(bios, program);
+        put(8*4, {0,8,0,0});
+        put(handler, {0xb0,0x20,0xe6,0x20,0xcf}); // EOI; IRET
+        cpu.fixture_io=0; cpu.fixture_rdata=0;
+        cpu.manual=1;
+        cpu.reset=1; tick(); cpu.reset=0;
+    }
+    void put(unsigned address, std::initializer_list<uint8_t> bytes) {
+        std::copy(bytes.begin(),bytes.end(),ram.begin()+address);
+    }
+    unsigned word(unsigned a) const { return ram[a] | unsigned(ram[a+1])<<8; }
+    unsigned dword(unsigned a) const { return word(a) | word(a+2)<<16; }
+    void put_dword(unsigned a, unsigned value) {
+        put(a,{uint8_t(value),uint8_t(value>>8),uint8_t(value>>16),uint8_t(value>>24)});
+    }
+    unsigned reg(unsigned index) {
+        cpu.debug_reg=index; cpu.eval(); return cpu.debug_data;
+    }
+    void tick() {
+        check(++clocks<20000,"guest timeout");
+        cpu.clk=0;
+        cpu.av_wait=(clocks%7)==0 || (block_writes && cpu.av_write);
+        cpu.av_rvalid=response_at==clocks;
+        for (unsigned i=0;i<4;i++) cpu.av_rdata[i]=response[i];
+        cpu.eval();
+        if (block_operand_read && cpu.av_read && cpu.av_address==operand_beat) {
+            cpu.av_wait=1;
+            cpu.eval();
+        }
+        // Sample acceptance after driving this cycle's backpressure.
+        dma_accepted=cpu.dma_valid && cpu.dma_done;
+        if (dma_accepted) dma_data=cpu.dma_rdata;
+        if (cpu.inta_ack && cpu.inta_req) ++acks;
+        if (cpu.inta_strobe && !previous_strobe) ++pulses;
+        previous_strobe=cpu.inta_strobe;
+        if (cpu.io_done && cpu.io_valid) ++io_writes;
+        if ((cpu.av_read || cpu.av_write) && !cpu.av_wait) {
+            auto address=(cpu.av_address-0x3400000)<<4;
+            check(address+16<=ram.size(),"guest memory out of range");
+            if (cpu.av_read) {
+                check(response_at<=clocks,"overlapping DDR reads");
+                reading_operand=cpu.av_address==operand_beat;
+                response_at=clocks+(reading_operand ? 18 : 3);
+                response.fill(0);
+            } else ++writes;
+            for (unsigned i=0;i<16;++i) {
+                unsigned shift=8*(i%4);
+                if (cpu.av_read) response[i/4]|=unsigned(ram[address+i])<<shift;
+                else if ((cpu.av_be>>i)&1) ram[address+i]=cpu.av_wdata[i/4]>>shift;
+            }
+        }
+        cpu.clk=1; cpu.eval();
+    }
+    template<typename F> void until(F predicate) {
+        while (!predicate()) {
+            if (cpu.stopped) {
+                std::cerr<<"stopped at "<<std::hex<<cpu.pc<<" reason "<<unsigned(cpu.stop_reason)<<"\n";
+                throw std::runtime_error("unexpected guest stop");
+            }
+            tick();
+        }
+    }
+    void at(unsigned ip) { until([&]{return cpu.pc==bios+ip;}); }
+    void irq(unsigned ip, unsigned base=bios) {
+        until([&]{return cpu.inta_req;});
+        check(cpu.pc==base+ip,"interrupt accepted at incorrect IP");
+        cpu.manual_intr=0; // PIC drops INTR during the INTA sequence.
+        for (int i=0;i<12;i++) {
+            tick();
+            check(cpu.inta_req && cpu.pc==base+ip && !cpu.retire_count,"unstable held INTA");
+        }
+        cpu.manual_ack=1; tick(); tick(); cpu.manual_ack=0; // extended ack
+        check(!cpu.inta_req && acks==1,"duplicate INTA acknowledge");
+    }
+    void entry(unsigned ip, unsigned sp, unsigned flags) {
+        while (cpu.pc!=handler) {
+            check(!cpu.retire_count && !cpu.stopped,"exception entry retired or stopped");
+            tick();
+        }
+        check(!cpu.retire_count && cpu.last_vector==8 && cpu.cs==0 && reg(4)==sp-6,"incorrect vector entry");
+        check(word(sp-6)==ip && word(sp-4)==0xf000 && word(sp-2)==(flags&0xffff),"incorrect interrupt frame");
+        check(!(cpu.eflags&0x300),"interrupt left IF or TF set");
+    }
+    void returned(unsigned ip, unsigned sp, unsigned flags) {
+        at(ip);
+        check(cpu.retire_count==1 && cpu.cs==0xf000 && reg(4)==sp && cpu.eflags==flags,"incorrect IRET restore");
+    }
+};
+
+void pic_timer() {
+    Guest m({0xbc,0x00,0x70, // mov sp,7000h
+             0xb0,0x11,0xe6,0x20,0xb0,0x08,0xe6,0x21,0xb0,0x04,0xe6,0x21,0xb0,0x01,0xe6,0x21,
+             0xb0,0xff,0xe6,0x21, // mask all PIC inputs
+             0xb0,0xfe,0xe6,0x21, // unmask only IRQ0
+             0xfb,0x43,0x90,0xeb,0xfe}); // STI; INC BX; NOP; loop
+    m.cpu.manual=0;
+    m.at(23); m.cpu.irq0=1; m.tick(); m.tick();
+    check(!m.cpu.pic_intr && !m.cpu.inta_req,"PIC mask ignored");
+    m.at(27); // IF still zero, unmasked edge is pending.
+    check(m.cpu.pic_intr && !m.cpu.inta_req && !(m.cpu.eflags&0x200),"CLI/reset masking");
+    m.until([&]{return m.cpu.inta_req;});
+    check(m.cpu.pc==bios+29 && m.reg(3)==1,"STI shadow failed to protect INC");
+    auto flags=m.cpu.eflags;
+    m.until([&]{return m.cpu.inta_ack;});
+    m.cpu.irq0=0; m.tick();
+    m.entry(29,0x7000,flags);
+    m.returned(29,0x7000,flags);
+    check(m.pulses==2 && m.acks==1 && m.io_writes==7,"PIC INTA/EOI count");
+    m.at(30);
+    m.cpu.irq0=1; m.tick(); m.tick();
+    m.until([&]{return m.cpu.inta_ack;}); m.cpu.irq0=0; m.tick();
+    m.entry(30,0x7000,flags);
+    m.returned(30,0x7000,flags);
+    check(m.pulses==4 && m.acks==2 && m.io_writes==8,"IRQ0 after EOI/IRET");
+}
+
+void shadow(std::initializer_list<uint8_t> program,unsigned inject,unsigned expected,unsigned sp=0x7000) {
+    Guest m(program);
+    m.at(inject);
+    m.cpu.manual_intr=1;
+    m.irq(expected);
+    auto flags=m.cpu.eflags;
+    m.entry(expected,sp,flags); m.returned(expected,sp,flags);
+}
+
+void held_access(bool memory) {
+    Guest m({0xbc,0,0x70,0xfb,0x90,0xa1,0,0x40,0x90,0xeb,0xfe});
+    if (!memory) m.put(bios+5,{0xe6,0x80,0x90,0xeb,0xfe});
+    m.put(0x4000,{0x34,0x12});
+    m.until([&]{return memory ? m.reading_operand : bool(m.cpu.io_valid);});
+    m.tick(); m.cpu.manual_intr=1;
+    for (int i=0;i<7;i++) {
+        m.tick();
+        check(!m.cpu.inta_req && m.cpu.pc==bios+5,"IRQ preempted an outstanding access");
+    }
+    unsigned next=memory ? 8 : 7;
+    m.irq(next);
+    check(memory ? m.reg(0)==0x1234 : m.io_writes==1,"held access did not commit exactly once");
+    auto flags=m.cpu.eflags;
+    m.entry(next,0x7000,flags); m.returned(next,0x7000,flags);
+}
+
+// A held DMA request targets the same byte as a split, implicitly locked
+// XCHG. The DMA master must see the committed CPU store or write after it.
+void exchange_dma(bool dma_write) {
+    Guest m({0x66,0xb8,0x78,0x56,0x34,0x12,0x66,0x87,0x06,0x0f,0x40,0xeb,0xfe});
+    m.put(0x400f,{0xad,0xde,0xef,0xbe});
+    m.until([&]{return m.reading_operand;}); // delayed response for the first half
+    m.cpu.dma_addr=0x4010; m.cpu.dma_wdata=0xc7;
+    m.cpu.dma_write=dma_write; m.cpu.dma_valid=1;
+    m.until([&]{return m.dma_accepted;});
+    check(m.cpu.pc==bios+11 && m.reg(0)==0xbeefdeadu && m.cpu.eflags==2,
+          "DMA acquired the bus before XCHG committed");
+    if (!dma_write) check(m.dma_data==0x56,"DMA saw the old XCHG operand");
+    m.cpu.dma_valid=0;
+    check(m.ram[0x400f]==0x78 && m.ram[0x4010]==(dma_write ? 0xc7 : 0x56) &&
+          m.ram[0x4011]==0x34 && m.ram[0x4012]==0x12,"interleaved DMA corrupted XCHG");
+}
+
+void reset_request() {
+    Guest m({0xbc,0,0x70,0xfb,0x90,0xeb,0xfe});
+    m.cpu.manual_intr=1;
+    m.until([&]{return m.cpu.inta_req;});
+    m.cpu.cpu_reset=1; m.cpu.manual_intr=0; m.cpu.manual_ack=1;
+    m.tick(); m.tick();
+    check(!m.cpu.inta_req && !m.acks,"reset acknowledged an orphan INTA");
+    m.cpu.cpu_reset=0; m.tick(); m.cpu.manual_ack=0; m.at(5);
+    check(!m.writes && !m.cpu.last_vector && m.reg(4)==0x7000,"orphan vector changed reset state");
+}
+
+void stopped_irq() {
+    // Leave IF set in each case. Scalar unsupported opcode and VGA fetch have
+    // their own stop reason; protected mode reaches the explicit IDT gate.
+    for (int kind=0;kind<4;kind++) {
+        Guest m({0xbc,0,0x70,0xfb,0x90,0xf4});
+        if (kind==1) m.put(bios+5,{0xea,0,0,0,0xa0});
+        if (kind==2) m.put(bios+5,{0xb8,0,0,0x8e,0xd0,0xbc,0xff,0xff,0x9d});
+        if (kind==3) m.put(bios+5,{0x0f,0x20,0xc0,0x0c,0x01,0x0f,0x22,0xc0,0x90});
+        if (kind==3) m.until([&]{return m.cpu.cr0&1;});
+        else m.until([&]{return bool(m.cpu.stopped);});
+        unsigned pc=m.cpu.pc, reason=(kind==2 || kind==3) ? 3 : 1;
+        m.cpu.manual_intr=1;
+        for (int i=0;i<16;i++) {
+            m.tick();
+            check(m.cpu.pc==pc && m.cpu.stopped && m.cpu.stop_reason==reason &&
+                  !m.cpu.inta_req && !m.cpu.last_vector && !m.writes,"IRQ changed a stopped/protected CPU");
+        }
+    }
+}
+
+void mmio_fetch_irq() {
+    Guest m({0xbc,0,0x70,0xfb,0x90,0xea,0,0,0,0xa0});
+    m.until([&]{return m.cpu.pc==0xa0000;});
+    check(m.cpu.eflags&0x200,"executable-MMIO IRQ test did not leave IF set");
+    // Raise IRQ on entry, before a staged translation samples the device
+    // page. Reusing the older RAM classification here can acknowledge it.
+    m.cpu.manual_intr=1;
+    m.until([&]{return bool(m.cpu.stopped);});
+    for (unsigned i=0; i<4; ++i) {
+        check(m.cpu.pc==0xa0000 && m.cpu.stopped && m.cpu.stop_reason==1 &&
+              !m.cpu.inta_req && !m.cpu.last_vector && !m.writes,
+              "IRQ outranked the newly classified executable-MMIO stop");
+        m.tick();
+    }
+}
+
+void flat_irq() {
+    for (bool request_after_fault : {false,true}) {
+        Guest m({0xfb,0x90,0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+                 0x66,0xea,0,1,0,0,8,0});
+        m.put(0x200,{23,0,0,3,0,0});
+        m.put(0x308,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+        m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0, // final MOV SS hands off
+                     0xbb,1,0,0,0,0xb9,2,0,0,0,0xf4});
+        if (request_after_fault) m.until([&]{return bool(m.cpu.stopped);});
+        else m.until([&]{return m.cpu.pc==0x10b;});
+        m.cpu.manual_intr=1;
+        m.until([&]{return bool(m.cpu.stopped);});
+        for (int i=0;i<4;i++) {
+            m.tick();
+            check(m.cpu.stopped && m.cpu.stop_reason==(request_after_fault ? 1 : 3) &&
+                  m.cpu.pc==(request_after_fault ? 0x115 : 0x110) && !m.cpu.inta_req &&
+                  m.reg(3)==1 && m.reg(1)==(request_after_fault ? 2 : 0),
+                  "protected handoff lost IRQ shadow, paired past it, or replaced a prior fault");
+        }
+    }
+}
+
+void flat_system_reentry(unsigned padding) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{23,0,0,3,0,0});
+    m.put(0x308,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                 0xbb,0x71,0,0,0}); // MOV EBX,71h in U/V
+    std::fill_n(m.ram.begin()+0x110,padding,0x90);
+    m.put(0x110+padding,{0x0f,0x20,0xc2, // MOV EDX,CR0 in the scalar sequencer
+                         0x43,          // INC EBX in U/V
+                         0xfb,0x90,0xfa,// STI; NOP; CLI
+                         0x43,0xf4});   // INC EBX; HLT (diagnostic stop)
+    m.until([&]{return m.cpu.pc==0x10b;});
+    unsigned retired=0;
+    bool saw_if=false;
+    do {
+        m.tick();
+        retired+=m.cpu.retire_count;
+        saw_if|=(m.cpu.eflags&0x200)!=0;
+    } while (!m.cpu.stopped);
+    check(m.cpu.pc==0x118+padding && m.reg(2)==0x60000011 && m.reg(3)==0x73 &&
+          retired==7+padding && saw_if && !(m.cpu.eflags&0x200),
+          "flat system instruction replay did not retire exactly once");
+}
+
+void flat_packet_dma_write() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{23,0,0,3,0,0});
+    m.put(0x308,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    constexpr unsigned loop=0x10b;
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                 0xeb,0xfe,0x43,0xf4}); // JMP to self; INC EBX; HLT
+    m.until([&]{return m.cpu.pc==loop && m.cpu.flat_packet_visible;});
+    unsigned loop_retires=0;
+    for (unsigned i=0;i<8;i++) {
+        m.tick();
+        loop_retires+=m.cpu.retire_count;
+        check(m.cpu.pc==loop,"same-EIP packet changed the loop target");
+    }
+    check(loop_retires>=2,"same-EIP loop did not reacquire its consumed packet");
+
+    // Complete a DMA write exactly on the edge that would issue the old
+    // packet. The replacement jump leaves EIP unchanged until refetch.
+    m.block_writes=true;
+    m.cpu.dma_addr=loop+1; m.cpu.dma_wdata=0;
+    m.cpu.dma_write=1; m.cpu.dma_valid=1;
+    m.until([&]{return m.cpu.av_write && m.cpu.av_wait && m.cpu.flat_packet_visible && (m.clocks+1)%7!=0 &&
+                      (!m.cpu.staged_integer_decode || m.cpu.integer_decode_pending);});
+    m.block_writes=false;
+    m.tick();
+    check(m.dma_accepted && !m.cpu.retire_count && m.cpu.pc==loop && !m.reg(3),
+          "old flat packet issued on the DMA write edge");
+    check(!m.cpu.integer_decode_pending,"DMA write did not discard the staged integer descriptor");
+    m.cpu.dma_valid=0;
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.cpu.pc==loop+3 && m.cpu.stop_reason==1 && m.reg(3)==1,
+          "same-EIP refill failed to execute the DMA replacement exactly once");
+}
+
+void paged_packet_entry(Guest& m, unsigned target, unsigned eax=0) {
+    m.put(0x200,{23,0,0,3,0,0});
+    m.put(0x308,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                 0xb8,0,0x90,0,0,0x0f,0x22,0xd8,      // MOV CR3,9000h
+                 0xb8,0x11,0,0x01,0xe0,0x0f,0x22,0xc0, // MOV CR0,PG|WP|PE
+                 0xb8,0,0,0,0,0xe9,0,0,0,0});       // MOV EAX,imm32; JMP target
+    m.put_dword(0x11c,eax);
+    m.put_dword(0x121,target-0x125);
+    m.put_dword(0x9000,0xa023);
+    m.put_dword(0xa000,0x63); // setup
+    m.put_dword(0xa00c,0x3063); // code
+    m.put_dword(0xa018,0x3063); // writable linear alias of code
+    m.put_dword(0xa01c,0x7063); // data
+}
+
+void paged_packet_throughput() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000;
+    paged_packet_entry(m,start);
+    // Both independent U/V groups fit in the same resident line.
+    m.put(start,{0x43,0x41,0x42,0x40,0xf4}); // INC EBX/ECX, INC EDX/EAX, HLT
+    m.until([&]{return m.cpu.pc==start;});
+    const auto edx=m.reg(2);
+    m.until([&]{return m.cpu.pc==start+2;});
+    check((m.cpu.cr0&0x80000000u) && m.cpu.retire_count==2,
+          "resident paged packet did not retire the first pair");
+    m.tick();
+    if (m.cpu.staged_integer_decode) {
+        check(m.cpu.pc==start+2 && !m.cpu.retire_count && m.cpu.integer_decode_pending,
+              "staged U/V retired before the registered decode boundary");
+        m.tick();
+    }
+    check(m.cpu.pc==start+4 && m.cpu.retire_count==2,
+          "resident paged U/V pair waited for a redundant packet capture");
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.cpu.pc==start+4 && m.cpu.stop_reason==1 &&
+          m.reg(0)==1 && m.reg(1)==1 && m.reg(2)==edx+1 && m.reg(3)==1,
+          "consecutive packet test changed architectural results");
+}
+
+void paged_packet_branch(bool taken, bool split) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    const unsigned start=split ? 0x300f : 0x3000;
+    paged_packet_entry(m,start,taken);
+    m.put(start,{0x85,0xc0,0x75,0x05, // TEST EAX,EAX; JNE start+9
+                 0x43,0xeb,0x06,      // INC EBX; JMP start+13
+                 0xf4,0xf4,
+                 0x41,0xeb,0x01,      // INC ECX; JMP start+13
+                 0xf4,
+                 0x42,0xf4});         // INC EDX; HLT (diagnostic stop)
+    m.until([&]{return m.cpu.pc==start;});
+    check(m.cpu.cr0&0x80000000u,"packet branch ran without paging");
+    const auto edx=m.reg(2);
+    unsigned retired=0;
+    bool branch_paired=false;
+    do {
+        const auto pc=m.cpu.pc;
+        m.tick();
+        retired+=m.cpu.retire_count;
+        if (pc==start && m.cpu.retire_count==2) branch_paired=true;
+    } while (!m.cpu.stopped);
+    check((split || branch_paired) && retired==5 && m.cpu.stop_reason==1 &&
+          m.cpu.pc==start+14 && m.reg(3)==!taken && m.reg(1)==taken && m.reg(2)==edx+1,
+          "fast paged branch paired incorrectly or executed a stale fall-through packet");
+}
+
+void paged_packet_branch_page_end(bool taken) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    paged_packet_entry(m,0x3ffc,taken);
+    m.put(0x3ff8,{0x42,0xf4});         // INC EDX; HLT (diagnostic stop)
+    m.put(0x3ffc,{0x85,0xc0,0x75,0xf8}); // TEST EAX,EAX; JNE 3FF8h
+    // The following page at 4000h is absent. Only the untaken branch may
+    // demand it; a prepared sequential packet cannot raise its fault early.
+    m.until([&]{return m.cpu.pc==0x3ffc;});
+    const auto edx=m.reg(2);
+    unsigned retired=0;
+    do {
+        m.tick();
+        retired+=m.cpu.retire_count;
+    } while (!m.cpu.stopped);
+    check((taken && retired==3 && m.cpu.pc==0x3ff9 && m.cpu.stop_reason==1 && m.reg(2)==edx+1) ||
+          (!taken && retired==2 && m.cpu.pc==0x4000 && m.cpu.stop_reason==2 && m.reg(2)==edx),
+          "paged branch speculated across a missing code page or lost its demanded fetch fault");
+}
+
+void paged_packet_alias_write(bool split) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    const unsigned start=split ? 0x3008 : 0x3004;
+    const auto patch=start+9; // middle of the following MOV's displacement
+    const auto alias=patch+0x3000;
+    paged_packet_entry(m,start);
+    m.put(start,{0xc6,0x05,uint8_t(alias),uint8_t(alias>>8),0,0,4, // MOV byte [alias],4
+                 0x8b,0x1d,0,0x70,0,0, // MOV EBX,[7000h]; changes to 7004h
+                 0x41,0xf4}); // INC ECX; HLT (diagnostic stop)
+    m.put_dword(0x7000,0xdeadbeef);
+    m.put_dword(0x7004,0x12345678);
+    m.until([&]{return m.cpu.pc==start;});
+    check(m.cpu.cr0&0x80000000u,"packet alias store ran without paging");
+    const auto writes=m.writes;
+    m.block_writes=true;
+    m.until([&]{return m.cpu.av_write && m.cpu.av_wait;});
+    for (unsigned i=0;i<5;++i) {
+        m.tick();
+        check(m.cpu.pc==start && !m.cpu.retire_count && !m.ram[patch] && !m.reg(3),
+              "younger instruction executed while its code patch was still held");
+    }
+    m.block_writes=false;
+    unsigned retired=0;
+    do {
+        m.tick();
+        retired+=m.cpu.retire_count;
+    } while (!m.cpu.stopped);
+    check(retired==3 && m.cpu.pc==start+14 && m.cpu.stop_reason==1 &&
+          m.ram[patch]==4 && m.writes==writes+1 && m.reg(3)==0x12345678 && m.reg(1)==1,
+          "paged alias store did not invalidate the next instruction bytes exactly once");
+}
+
+void scalar_same_linear_mode_switch() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,0x10,0});
+    m.put(0x200,{23,0,0,3,0,0});
+    m.put(0x308,{0xff,0xff,0,0,0,0x9a,0,0,0xff,0xff,0,0,0,0x9a,0xcf,0});
+    m.put(0x100,{0xeb,0x1e});
+    // CS.D=1 reads a 16-bit pointer (0008:0120), changing mode at the
+    // same linear head. CS.D=0 reads the same bytes as 0010:00080120.
+    m.put(0x120,{0x66,0xea,0x20,1,8,0,0x10,0});
+    m.put(0x80120,{0xbb,0x78,0x56,0x34,0x12,0xf4});
+    m.until([&]{return m.cpu.pc==0x120 && m.cpu.cs==0x10;});
+    m.until([&]{return m.cpu.pc==0x120 && m.cpu.cs==8;});
+    check(m.cpu.retire_count==1,"same-linear code-mode change did not retire once");
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.cpu.pc==0x80125 && m.cpu.cs==0x10 && m.reg(3)==0x12345678 && m.cpu.stop_reason==1,
+          "same-linear scalar packet lost code width after descriptor change");
+}
+
+void scalar_source_refresh() {
+    Guest m({0xb8,0x20,0,0x40,0x40,0x89,0xc3,0xf4}); // MOV AX,20h; INC AX twice; MOV BX,AX; HLT
+    m.at(0);
+    unsigned retired=0;
+    do {
+        m.tick();
+        retired+=m.cpu.retire_count;
+    } while (!m.cpu.stopped);
+    check(retired==4 && m.cpu.pc==bios+7 && m.reg(0)==0x22 && m.reg(3)==0x22,
+          "scalar register reuse read a stale value after writeback");
+}
+
+void expect_cr0_commit(Guest& m, unsigned head, unsigned next, unsigned value) {
+    const unsigned before=m.cpu.cr0;
+    const unsigned deadline=m.clocks+256;
+    check(m.cpu.pc==head && before!=value && !m.cpu.tlb_flush,"incorrect CR0 commit setup");
+    do {
+        m.tick();
+        if (m.cpu.cr0==before)
+            check(m.cpu.pc==head && !m.cpu.retire_count && !m.cpu.tlb_flush && !m.cpu.stopped,
+                  "CR0 write retired, flushed or stopped before commit");
+    } while (m.cpu.cr0==before && m.clocks<deadline);
+    check(m.cpu.cr0==value && m.cpu.pc==next && m.cpu.retire_count==1 && m.cpu.tlb_flush,
+          "CR0, next EIP, retirement and TLB flush did not commit on the same edge");
+    m.tick();
+    check(!m.cpu.tlb_flush,"control write repeated the TLB flush");
+}
+
+void real_mode_lmsw_commit() {
+    for (bool memory : {false,true}) {
+        Guest m({0xb8,0x0b,0,0x0f,0x01,0xf0,0x43,0xf4}); // MOV AX,0Bh; LMSW AX; INC BX; HLT
+        if (memory) {
+            m.put(bios,{0x0f,0x01,0x36,0,0x40,0x43,0xf4}); // LMSW [4000h]; INC BX; HLT
+            m.put(0x4000,{0x0b,0});
+            auto uncommitted=[&]{return m.cpu.pc==bios && m.cpu.cr0==0x60000010 &&
+                                       !m.cpu.retire_count && !m.cpu.tlb_flush;};
+            auto held_read=[&]{return m.cpu.av_read && m.cpu.av_wait && m.cpu.av_address==operand_beat;};
+            m.block_operand_read=true;
+            m.until(held_read);
+            for (unsigned i=0;i<5;++i) {
+                m.tick();
+                check(held_read() && uncommitted() && !m.reading_operand,
+                      "LMSW lost its held request or committed before the memory grant");
+            }
+            m.block_operand_read=false;
+            m.until([&]{return m.reading_operand;});
+            const auto response=m.response_at; // Deliberately delayed on this line.
+            for (unsigned i=0;i<7;++i) {
+                m.tick();
+                check(m.clocks<response && uncommitted(),"LMSW committed before its memory response");
+            }
+        } else m.at(3);
+        expect_cr0_commit(m,bios+(memory ? 0 : 3),bios+(memory ? 5 : 6),0x6000001b);
+        m.until([&]{return bool(m.cpu.stopped);});
+        check(m.cpu.stop_reason==1 && m.reg(3)==1,"LMSW failed to resume at the next instruction");
+    }
+
+    // The last byte of a real-mode segment cannot supply a whole m16 operand.
+    Guest fault({0x0f,0x01,0x36,0xff,0xff,0x43,0xf4}); // LMSW [FFFFh]; INC BX; HLT
+    fault.put(0xffff,{0x0b});
+    fault.at(0);
+    constexpr unsigned crossing_beat=0x3400000+(0xffff>>4);
+    const unsigned deadline=fault.clocks+256;
+    do {
+        fault.tick();
+        check(fault.cpu.pc==bios && fault.cpu.cr0==0x60000010 && !fault.cpu.retire_count &&
+              !fault.cpu.tlb_flush && !(fault.cpu.av_read && fault.cpu.av_address==crossing_beat),
+              "faulting LMSW issued a read or changed control or retirement state");
+    } while (!fault.cpu.stopped && fault.clocks<deadline);
+    check(fault.cpu.stopped && fault.cpu.stop_reason==3 && !fault.reg(3),"LMSW lost its segment-limit fault");
+}
+
+void paging_control_commit() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    paged_packet_entry(m,0x3000);
+    constexpr unsigned head=0x118, next=0x11b;
+    // The next linear instruction resolves to a different physical page
+    // as soon as PG is committed. A leaked unpaged packet sets EBX to 1.
+    m.put_dword(0xa000,0x5063);
+    m.put(next,{0xbb,1,0,0,0,0xf4});
+    m.put(0x5000+next,{0xbb,2,0,0,0,0xf4});
+    m.until([&]{return m.cpu.pc==head;});
+    check(m.cpu.cr0==0x60000011,"incorrect CR0 before enabling paging");
+    expect_cr0_commit(m,head,next,0xe0010011);
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.cpu.pc==next+5 && m.reg(3)==2 && m.cpu.stop_reason==1,
+          "paging commit reused the unpaged next instruction");
+}
+
+void protected_gate(bool external_irq, bool wide = true) {
+    // Load protected descriptor table, enter protected mode and transfer to
+    // 32-bit code. LIDT runs through the U/V side exit.
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{23,0,0,3,0,0});
+    m.put(0x308,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x210,{0xff,0x07,0,0x09,0,0});
+    m.put(0x940,{0x00,0x03,8,0,0,uint8_t(wide ? 0x8e : 0x86),0,0});
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                 0xbc,0,0x70,0,0,0x0f,0x01,0x1d,0x10,0x02,0,0,
+                 0xfb,0x90,0xcd,0x08,0x43,0xf4});
+    m.put(0x300,{0x41,uint8_t(wide ? 0xcf : 0x66),0xcf}); // INC ECX; IRETD or IRET
+    const unsigned resume_ip=external_irq ? 0x119 : 0x11b;
+    if (external_irq) {
+        m.put(0x119,{0x90,0x90});
+        m.until([&]{return m.cpu.pc==0x118;});
+        m.cpu.manual_intr=1;
+        m.irq(resume_ip,0);
+    }
+    m.until([&]{return m.cpu.pc==0x300;});
+    const unsigned step = wide ? 4 : 2;
+    const unsigned frame = 0x7000-3*step;
+    check(m.cpu.last_vector==8 && m.reg(4)==frame && m.word(frame)==resume_ip &&
+          m.word(frame+step)==8 && (m.word(frame+2*step)&0x200) && !(m.cpu.eflags&0x200),
+          "incorrect protected mode interrupt frame");
+    m.until([&]{return m.cpu.pc==resume_ip && m.reg(4)==0x7000;});
+    check((m.cpu.eflags&0x200) && m.reg(1)==1 &&
+          m.acks==unsigned(external_irq), "protected mode interrupt return or PIC entry retired incorrectly");
+}
+
+void protected_port_io() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{23,0,0,3,0,0});
+    m.put(0x308,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                 0xb8,0x11,0x22,0x33,0x44,0xe4,0x80,
+                 0xba,0xf0,0x01,0,0,0x66,0xed,0xee,0xef,0xf4});
+    m.cpu.fixture_io=1;
+    m.cpu.fixture_rdata=0x5aa5;
+    m.until([&]{return m.cpu.pc==0x112;});
+    check(m.reg(0)==0x443322a5,"protected byte IN changed the upper EAX lanes");
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.reg(0)==0x44335aa5 && m.cpu.pc==0x11b && m.io_writes==4,
+          "protected mode I/O did not preserve width, EIP or return data");
+}
+
+void protected_string_side_exit() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{23,0,0,3,0,0});
+    m.put(0x308,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0, // load flat segments
+                 0xfc,0xbe,0,0x20,1,0,0xbf,0,0x30,1,0,       // CLD; ESI, EDI
+                 0xb9,1,0,0,0,0x66,0xf3,0xa5,                // REP MOVSW
+                 0xb9,1,0,0,0,0xf3,0x66,0xa5,                // same prefixes in reverse
+                 0xb9,2,0,0,0,0xf3,0xa5,                    // REP MOVSD
+                 0xb8,0x5a,0xa5,0xb6,0xc7,0xb9,2,0,0,0,      // EAX marker and ECX
+                 0xf2,0xaa,0xb9,1,0,0,0,0xf3,0xab,0xf4});    // REPNE STOSB; REP STOSD; HLT
+    m.put(0x12000,{0x01,0x23,0x45,0x67,0x89,0xab,0xcd,0xef,0x12,0x34,0x56,0x78});
+    m.put(0x13012,{0x7d});
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.cpu.pc==0x140 && m.cpu.stop_reason==1 && m.reg(1)==0 &&
+          m.reg(6)==0x1200c && m.reg(7)==0x13012,
+          "protected string side exit lost EIP, count or index width");
+    check(m.dword(0x13000)==0x67452301 && m.dword(0x13004)==0xefcdab89 &&
+          m.dword(0x13008)==0x78563412 && m.word(0x1300c)==0x5a5a &&
+          m.dword(0x1300e)==0xc7b6a55a && m.ram[0x13012]==0x7d,
+          "protected string side exit changed the copy, fill or untouched byte");
+}
+
+void protected_memory_stack_side_exit() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{23,0,0,3,0,0});
+    m.put(0x308,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                 0xbc,0,0x70,1,0,0xbd,0x10,0x20,1,0, // ESP and EBP
+                 0xff,0x75,0xf8,0x5a,                   // PUSH [EBP-8]; POP EDX
+                 0xff,0x54,0x24,4,0xf4});              // CALL [ESP+4]; HLT
+    m.put_dword(0x12008,0x76543210);
+    m.put_dword(0x17004,0x250);
+    m.put(0x250,{0xbb,0xef,0xbe,0xad,0xde,0xc3});       // MOV EBX; RET
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.cpu.pc==0x11d && m.cpu.stop_reason==1 && m.reg(4)==0x17000 &&
+          m.reg(2)==0x76543210 && m.reg(3)==0xdeadbeef &&
+          m.dword(0x16ffc)==0x11d,
+          "protected PUSH/CALL side exit lost the source, return address or ESP");
+}
+
+void protected_multiply_side_exit() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{23,0,0,3,0,0});
+    m.put(0x308,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                 0xb9,3,0,0,0,0xb8,0,0,0,0x80,0xf7,0xe1, // MUL ECX, result EDX:EAX
+                 0xba,0x34,0x12,0,0, // keep EAX, pick independent destination
+                 0x69,0x15,0x24,0x25,1,0,0x6d,0x4e,0xc6,0x41, // IMUL EDX,[12524h],imm32
+                 0x0f,0xaf,0x0d,0x24,0x25,1,0,0xf4});         // IMUL ECX,[12524h]; HLT
+    m.put_dword(0x12524,0xfffffff9);
+    m.until([&]{return m.cpu.pc==0x117;});
+    check(m.reg(0)==0x80000000 && m.reg(2)==1 && (m.cpu.eflags&0x801)==0x801,
+          "protected MUL side exit lost the high product or overflow");
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.cpu.pc==0x12d && m.cpu.stop_reason==1 && m.reg(1)==0xffffffeb &&
+          m.reg(2)==uint32_t(0x41c64e6du*-7u) && !(m.cpu.eflags&0x801),
+          "protected IMUL side exits lost an operand, EIP or CF/OF");
+}
+
+void protected_double_shift_side_exit() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{23,0,0,3,0,0});
+    m.put(0x308,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                 0xb8,0xef,0xcd,0xab,0x89,0xba,0x67,0x45,0x23,1,
+                 0x0f,0xa4,0xc2,15,                       // SHLD EDX,EAX,15
+                 0xbe,0x21,0x43,0x65,0x87,0xbb,0x40,0x30,0x20,0x10,
+                 0x0f,0xac,0xf3,27,                       // SHRD EBX,ESI,27
+                 0xb9,4,0,0,0,0x66,0x0f,0xa5,0xd0,0xf4}); // SHLD AX,DX,CL; HLT
+    const uint32_t left=(0x01234567u<<15)|(0x89abcdefu>>17);
+    const uint32_t right=(0x10203040u>>27)|(0x87654321u<<5);
+    const uint32_t word=(0xcdefu<<4)|((left&0xffff)>>12);
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.cpu.pc==0x130 && m.cpu.stop_reason==1 && m.reg(2)==left && m.reg(3)==right &&
+          m.reg(0)==(0x89ab0000u|(word&0xffff)),
+          "protected double-shift side exit lost operands, width or EIP");
+}
+
+void protected_memory_divide_side_exit() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{23,0,0,3,0,0});
+    m.put(0x308,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                 0xbc,0,0x70,1,0,0xb8,20,0,0,0,0x31,0xd2,
+                 0xf7,0x35,0,0x25,1,0,0x89,0xc3, // DIV [12500h]; preserve quotient
+                 0xb8,0xeb,0xff,0xff,0xff,0x99, // EAX=-21; CDQ
+                 0xf7,0x7c,0x24,0x38,0xf4});   // IDIV [ESP+38h]; HLT
+    m.put_dword(0x12500,3);
+    m.put_dword(0x17038,4);
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.cpu.pc==0x129 && m.cpu.stop_reason==1 && m.reg(3)==6 &&
+          m.reg(0)==0xfffffffbu && m.reg(2)==0xffffffffu && m.reg(4)==0x17000,
+          "protected memory divide side exit lost operands, quotient, remainder or EIP");
+}
+
+void protected_far_transfer_side_exit() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{23,0,0,3,0,0});
+    m.put(0x308,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                 0xbc,0,0x70,1,0,0xcb,0xf4}); // ESP; RETF
+    m.put_dword(0x17000,0x230);
+    m.put_dword(0x17004,8);
+    m.put(0x17008,{0xa0,2,8,0}); // Stack for the following operand-size override.
+    m.put(0x230,{0xbb,0x78,0x56,0x34,0x12,0xff,0x2d,0,0x21,1,0,0xf4});
+    m.put(0x12100,{0x80,2,0,0,8,0});
+    m.put(0x280,{0x66,0xca,6,0,0xf4}); // RETF word, remove six parameter bytes.
+    m.put(0x2a0,{0xb8,0xef,0xcd,0xab,0x89,0xff,0x1d,8,0x21,1,0,0xf4});
+    m.put(0x12108,{0,4,0,0,8,0}); // Same-ring far CALL to the final helper.
+    m.put(0x400,{0xb9,0x0d,0xf0,0xad,0x0b,0xcb});
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.cpu.pc==0x2ab && m.cpu.stop_reason==1 && m.cpu.cs==8 &&
+          m.reg(0)==0x89abcdef && m.reg(1)==0x0badf00d && m.reg(3)==0x12345678 && m.reg(4)==0x17012,
+          "protected far transfers lost a target, operand size or stack adjustment");
+}
+
+enum class ImmediateFarCall { Callback, Word, FastWide, FastWord, NotPresent, TargetLimit, SplitFetch,
+                              StackLimit, StackPage, SystemGate };
+
+void protected_immediate_far_call(ImmediateFarCall form) {
+    const bool callback=form==ImmediateFarCall::Callback;
+    const bool word=form==ImmediateFarCall::Word || form==ImmediateFarCall::FastWord;
+    const bool split=form==ImmediateFarCall::SplitFetch;
+    const bool cs16=callback || form==ImmediateFarCall::Word;
+    const bool not_present=form==ImmediateFarCall::NotPresent, limit=form==ImmediateFarCall::TargetLimit;
+    const bool stack_limit=form==ImmediateFarCall::StackLimit, stack_page=form==ImmediateFarCall::StackPage;
+    const bool gate=form==ImmediateFarCall::SystemGate;
+    const unsigned source_base=cs16 ? 0x216b0 : 0;
+    const unsigned ip=cs16 ? 0xe9f : split ? 0x1ffc : 0x140, selector=cs16 ? 0x28 : 8;
+    const unsigned source=source_base+ip, target_base=callback ? 0x10000000 : 0;
+    const unsigned width=word ? 2 : 4;
+    const unsigned target=target_base+(word ? 0x600 : 0xee0000);
+    const unsigned next=source+3+width+(cs16!=word ? 1 : 0);
+    const unsigned sp=stack_page ? 0x7004 : 0x7000;
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{0x2f,0,0,3,0,0});
+    m.put(0x210,{0xff,0x07,0,4,0,0});
+    m.put(0x308,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    if (stack_limit) m.put(0x310,{0xf8,0x6f,0,0,0,0x97,0x40,0}); // expand-down SS
+    m.put(0x320,{0xff,0,0,8,0,0x82,0,0}); // GDT 20h: LDTR at 800h
+    m.put(0x328,{0xff,0xff,0xb0,0x16,2,0x9a,0,0}); // GDT 28h: CS16 at 216B0h
+    m.put(0x8a0,{0xff,0xff,0,0,0,uint8_t(not_present ? 0x1a : 0x9a),
+                 uint8_t(limit ? 0x40 : 0xcf),uint8_t(target_base>>24)}); // LDT A4h: CS32
+    if (gate) m.put(0x8a0,{0,8,8,0,0,0x8c,0,0}); // intentionally unsupported call gate
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0, // load full flat data and stack
+                 0xbc,uint8_t(sp),uint8_t(sp>>8),0,0,            // MOV ESP
+                 0xb8,0x20,0,0,0,0x0f,0x00,0xd0,               // LLDT AX
+                 0x0f,0x01,0x1d,0x10,0x02,0,0,                 // LIDT [210h]
+                 0xb8,0,0x90,0,0,0x0f,0x22,0xd8,               // MOV CR3,9000h
+                 0xb8,0x11,0,1,0xe0,0x0f,0x22,0xc0});          // MOV CR0, PG|WP|PE
+    m.put(0x12f,{0xea,uint8_t(callback ? ip-4 : ip),uint8_t((callback ? ip-4 : ip)>>8),0,0,
+                  uint8_t(selector),0});
+    m.put_dword(0x9000,0xa003);
+    if (!word) {
+        m.put_dword(0x9000+4*(target>>22),0xb003);
+        m.put_dword(0xb000+4*((target>>12)&0x3ff),0x12003);
+    }
+    for (unsigned page : {0u,1u,7u,0xau,0x22u}) m.put_dword(0xa000+page*4,(page<<12)|3);
+    if (!stack_page) m.put_dword(0xa000+6*4,0x6003);
+    m.put(0x458,{0,7,8,0,0,0x8e,0,0}); // #NP
+    m.put(0x468,{0,7,8,0,0,0x8e,0,0}); // #GP
+    if (split) m.put(0x470,{0,7,8,0,0,0x8e,0,0}); // #PF
+    if (callback) {
+        // Captured CWSDPMI CALL encoding. The callback consumes the caller's
+        // prior PUSHFD along with the two CALL dwords via IRETD.
+        m.put(source-4,{0xfb,0xf9,0x66,0x9c,0x66,0x9a,0,0,0xee,0,0xa4,0,0xf4});
+        m.put(0x12000,{0xf8,0xbb,1,0,0,0,0xcf}); // CLC; MOV EBX,1; IRETD
+    } else if (split) {
+        m.put(source,{0x9a,0,0,0xee});
+        m.put(0x8000,{0,0xa4,0,0xf4}); // selector is not yet mapped
+        m.put(0x700,{0x0f,0x20,0xd6,
+                     0xc7,0x05,8,0xa0,0,0,3,0x80,0,0, // map 2000h -> 8000h
+                     0x83,0xc4,4,0xcf}); // discard #PF error and IRETD
+        m.put(0x12000,{0xcb});
+    } else {
+        if (cs16) m.put(source,{0x9a,0,6,0xa4,0,0xf4});
+        else if (word) m.put(source,{0x66,0x9a,0,6,0xa4,0,0xf4});
+        else m.put(source,{0x9a,0,0,0xee,0,0xa4,0,0xf4});
+        if (word) m.put(0x600,{0x66,0xcb});
+        else m.put(0x12000,{0xcb});
+    }
+
+    if (stack_limit || stack_page || gate) {
+        m.put_dword(sp-4,0xdeadbeef);
+        m.put_dword(sp-8,0xcafef00d);
+        // #SS and stack #PF are intentionally undeliverable here, so the
+        // unchanged ESP and first slot aren't masked by an exception frame.
+        m.until([&]{return bool(m.cpu.stopped);});
+        check(m.cpu.pc==source && m.cpu.cs==selector && m.reg(4)==sp && !m.cpu.retire_count &&
+              m.cpu.stop_reason==(gate ? 1 : 3) && m.cpu.pending_exception==(gate ? 0 : stack_limit ? 12 : 14) &&
+              (!stack_page || m.cpu.cr2==sp-8) && m.dword(sp-4)==(gate ? 0xdeadbeefu : selector) &&
+              m.dword(sp-8)==0xcafef00d && !(m.ram[0x8a5]&1),
+              "immediate far CALL partially committed after a stack fault or unsupported gate");
+        return;
+    }
+
+    uint32_t flags=0;
+    if (callback) {
+        m.until([&]{return m.cpu.pc==source-2;});
+        flags=m.cpu.eflags;
+        check((flags&0x201)==0x201,"callback test did not set IF/CF before PUSHFD");
+    }
+    if (not_present || limit || split) {
+        m.until([&]{return m.cpu.pc==0x700;});
+        check(m.cpu.last_vector==(split ? 14 : not_present ? 11 : 13) && !m.cpu.retire_count &&
+              m.reg(4)==sp-16 && m.dword(sp-16)==(not_present ? 0xa4u : 0u) &&
+              m.dword(sp-12)==ip && m.dword(sp-8)==selector && !(m.ram[0x8a5]&1),
+              "immediate far CALL fault retired, changed CS/SP, or accessed the target descriptor");
+        if (!split) return;
+    }
+    m.until([&]{return m.cpu.pc==target;});
+    const unsigned before=sp-(callback ? 4 : 0), frame=before-2*width;
+    auto slot=[&](unsigned addr){return word ? m.word(addr) : m.dword(addr);};
+    check(m.cpu.cs==0xa4 && m.reg(4)==frame && slot(frame)==ip+next-source && slot(frame+width)==selector &&
+          (m.ram[0x8a5]&1), "immediate far CALL selected a wrong target or return frame");
+    if (callback) check(m.dword(before)==flags,"callback CALL did not preserve the PUSHFD image");
+    m.until([&]{return m.cpu.pc==next;});
+    check(m.cpu.cs==selector && m.reg(4)==sp && (!callback || (m.cpu.eflags==flags && m.reg(3)==1)) &&
+          (!split || m.reg(6)==0x2000), "immediate far CALL did not return to the next instruction");
+}
+
+void protected_segment_stack_side_exit() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{31,0,0,3,0,0});
+    m.put(0x308,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0,
+                 0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                 0xbc,0,0x70,1,0,0x1e,0x07,              // ESP; PUSH DS; POP ES
+                 0xb8,24,0,0,0,0x8e,0xe8,0x0f,0xa8,0x0f,0xa1, // GS; PUSH GS; POP FS
+                 0x8c,0xe3,0x66,0x06,0x66,0x1f,0x9c,0x59,0x51,0x9d,0xf4});
+    m.put_dword(0x16ffc,0xa5c3d2e1);
+    m.until([&]{return m.cpu.pc==0x123;});
+    check(m.reg(3)==24 && m.reg(4)==0x17000 && m.dword(0x16ffc)==0x00100018,
+          "protected segment stack side exit lost a selector or stack slot");
+    const unsigned flags=m.cpu.eflags;
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.cpu.pc==0x127 && m.cpu.stop_reason==1 && m.reg(1)==flags && m.reg(3)==24 && m.reg(4)==0x17000 &&
+          m.cpu.eflags==flags && m.dword(0x16ffc)==flags,
+          "protected flag side exit lost EFLAGS, a selector or stack pointer");
+}
+
+void protected_debug_registers() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{23,0,0,5,0,0});
+    m.put(0x508,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                 0xb8,0x34,0x12,0,0,0x0f,0x23,0xc0,0x0f,0x21,0xc1,
+                 0xb8,0x0f,0xe0,0,0,0x0f,0x23,0xf0,0x0f,0x21,0xe2,
+                 0x31,0xc0,0x0f,0x23,0xf8,0x0f,0x21,0xeb,
+                 0xb8,1,0,0,0,0x0f,0x23,0xf8});
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.cpu.pc==0x12e && m.cpu.stop_reason==1 && m.reg(1)==0x1234 &&
+          m.reg(2)==0xffffefff && m.reg(3)==0x400,
+          "debug register aliases or disabled-breakpoint check failed");
+}
+
+void protected_bit_register_side_exit() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{23,0,0,3,0,0});
+    m.put(0x308,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                 0xbb,0x30,1,0,0,0xba,0x24,0,0,0,0x31,0xf6,
+                 0xe9,0xe2,0x0e,0,0}); // JMP 0FFEh
+    m.put(0xffe,{0x0f,0xab,0xde,0x0f,0xa3,0xd3, // Original BTS ESI,EBX and BT EBX,EDX
+                 0x0f,0x92,0xc1,                 // SETC CL in U/V after the scalar BT
+                 0x66,0x0f,0xba,0xfe,0x30,0xf4}); // BTC SI,30h preserves upper ESI
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.cpu.pc==0x100c && m.cpu.stop_reason==1 && (m.reg(1)&0xff)==1 &&
+          m.reg(6)==0x10001 && (m.cpu.eflags&1)==0,
+          "protected BT family lost the operand width, resulting flags, or U/V handoff");
+}
+
+void protected_bit_memory_side_exit() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{23,0,0,3,0,0});
+    m.put(0x308,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                 0xbc,0xe8,0x6f,0,0,0xbf,0xff,0xff,0xff,0xff,
+                 0x0f,0xab,0x7c,0x24,0x18,     // Original BTS [ESP+18h],EDI; bit -1
+                 0x0f,0x92,0xc3,               // SETC BL in U/V after the store
+                 0xbf,33,0,0,0,
+                 0xf0,0x0f,0xab,0x7c,0x24,0x18, // LOCK BTS; bit 33 already set
+                 0x0f,0x92,0xc1,0xf4});
+    m.put_dword(0x7000,0x12ab3478);
+    m.put_dword(0x7004,2);
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.cpu.pc==0x12b && m.cpu.stop_reason==1 && (m.reg(3)&0xff)==0 && (m.reg(1)&0xff)==1 &&
+          m.dword(0x6ffc)==0x80000000 && m.dword(0x7000)==0x12ab3478 && m.dword(0x7004)==2,
+          "protected BTS side exit lost signed indexing, writeback, or carry");
+}
+
+void protected_shift_side_exit() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{23,0,0,3,0,0});
+    m.put(0x308,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                 0xb8,0xef,0xbe,0xce,0x81,0xb9,8,0,0,0,
+                 0x66,0xc1,0xe0,8,0xd3,0xf8,   // Original SHL AX,8 and SAR EAX,CL
+                 0xbc,0,0x70,0,0,
+                 0xc1,0x7c,0x24,0x1c,8,0xf4}); // Original SAR [ESP+1Ch],8
+    m.put_dword(0x701c,0xfff);
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.cpu.pc==0x125 && m.cpu.stop_reason==1 && m.reg(0)==0xff81ceef &&
+          m.dword(0x701c)==0xf && (m.cpu.eflags&0xc5)==0x05,
+          "protected shift side exit lost word lanes, signed result, memory, or flags");
+}
+
+void protected_word_call_side_exit() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{23,0,0,3,0,0});
+    m.put(0x308,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                 0xbc,0,0x70,0,0,0xb8,0,4,0x34,0x12,
+                 0x66,0xff,0xd0,0xf4}); // CALL AX
+    m.put(0x400,{0xf4});
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.cpu.pc==0x400 && m.cpu.stop_reason==1 && m.reg(4)==0x6ffe && m.word(0x6ffe)==0x118,
+          "protected word CALL side exit lost the destination or return address");
+}
+
+enum class ScalarRelative { ShortJcc, Loop, LoopLimit, NearJcc, NearJccLimit, NearJccNotTaken,
+                            NearExactEnd, NearCrossEnd, NearWord, WordCall, WideJump };
+
+void scalar_relative_widths(ScalarRelative form) {
+    const bool word_call=form==ScalarRelative::WordCall, wide_jump=form==ScalarRelative::WideJump;
+    const bool code32=word_call || wide_jump || form==ScalarRelative::NearWord;
+    const bool limited=form==ScalarRelative::NearJccLimit || form==ScalarRelative::NearJccNotTaken;
+    const bool fault=form==ScalarRelative::LoopLimit || form==ScalarRelative::NearJccLimit || form==ScalarRelative::NearCrossEnd;
+    const unsigned base=0x10000, source=code32 ? 0x1ffd8 : form==ScalarRelative::NearExactEnd ? 0xfff9 :
+                                       form==ScalarRelative::NearCrossEnd ? 0xfffa : 0xffd8;
+    const uint8_t src_low=uint8_t(source), src_high=uint8_t(source>>8), src_top=uint8_t(source>>16);
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{23,0,0,3,0,0});
+    m.put(0x308,{0xff,0xff,0,0,1,0x9a,uint8_t(code32 ? 0x41 : limited ? 0 : 1),0,
+                 0xff,0xff,0,0,0,0x92,0xcf,0});
+    // The nonflat code base keeps these branches in the scalar sequencer.
+    if (code32) m.put(base+0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                                  0xbc,0,0x70,0,0,0xea,src_low,src_high,src_top,0,8,0});
+    else m.put(base+0x100,{0xb8,16,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,0xbc,0,0x70,
+                           0xb9,2,0,0x39,0xc0,0x66,0xea,src_low,src_high,0,0,8,0}); // CX=2, ZF=1
+    const unsigned from=base+source;
+    unsigned next=0x10;
+    switch (form) {
+    case ScalarRelative::ShortJcc: m.put(from,{0x66,0x74,0x35}); break; // CS.D, not the override
+    case ScalarRelative::Loop: m.put(from,{0xe2,0x36}); break;          // wrap to 0010h
+    case ScalarRelative::LoopLimit: m.put(from,{0x66,0xe2,0x35}); break;
+    case ScalarRelative::NearJcc:
+    case ScalarRelative::NearJccLimit:
+        m.put(from,{0x66,0x0f,0x84,0x31,0,0,0}); next=0x10010; break;
+    case ScalarRelative::NearJccNotTaken:
+        // The target would exceed the limit, but ZF=1 keeps this JNZ untaken.
+        m.put(from,{0x66,0x0f,0x85,0x31,0,0,0}); next=0xffdf; break;
+    case ScalarRelative::NearExactEnd:
+    case ScalarRelative::NearCrossEnd:
+        // The exact end wraps sequential IP before adding the wide displacement.
+        m.put(from,{0x66,0x0f,0x84,0x20,0,0,0}); next=0x20; break;
+    case ScalarRelative::NearWord:
+        m.put(from,{0x66,0x0f,0x85,0xfd,0xff}); next=0xffda; break; // 1FFDDh-3 wraps to FFDAh
+    case ScalarRelative::WordCall:
+        m.put(from,{0x66,0xe8,0x34,0}); break; // 1FFDCh + 34h wraps to 0010h
+    case ScalarRelative::WideJump:
+        m.put(from,{0xe9,0x33,0xfe,0xff,0xff}); next=0x1fe10; break;
+    }
+    m.until([&]{return m.cpu.pc==from;});
+    m.until([&]{return m.cpu.pc!=from || m.cpu.stopped;});
+    if (fault) check(m.cpu.stopped && m.cpu.stop_reason==3 && !m.cpu.retire_count &&
+                     m.cpu.pc==from && m.reg(4)==0x7000 && m.reg(1)==2,
+                     "invalid relative branch committed registers or advanced EIP");
+    else check(!m.cpu.stopped && m.cpu.pc==base+next && m.cpu.retire_count==1 &&
+               m.reg(4)==(word_call ? 0x6ffeu : 0x7000u) &&
+               (!word_call || m.word(0x6ffe)==0xffdc) && (form!=ScalarRelative::Loop || m.reg(1)==1),
+               "relative branch selected the wrong target width, loop count, or CALL return IP");
+}
+
+void protected_x87_unavailable(bool wait_traps) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{23,0,0,5,0,0});
+    m.put(0x508,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x210,{0xff,0x07,0,6,0,0});
+    m.put(0x638,{0,3,8,0,0,0x8e,0,0}); // Vector 7
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                 0xbc,0,0x70,0,0,0x0f,0x01,0x1d,0x10,0x02,0,0,
+                 0x0f,0x20,0xc0,0x0c,uint8_t(wait_traps ? 0x0a : 0x08),0x0f,0x22,0xc0,
+                 0x9b,0xdb,0xe3,0xf4}); // WAIT; FNINIT
+    m.put(0x300,{0x0f,0x06,0xcf}); // CLTS; IRETD
+    m.until([&]{return m.cpu.pc==0x300;});
+    check(m.cpu.last_vector==7 && m.cpu.retire_count==0 && m.reg(4)==0x6ff4 &&
+          m.dword(0x6ff4)==(wait_traps ? 0x11fu : 0x120u) && m.dword(0x6ff8)==8,
+          "x87 exception frame lost the original WAIT or ESC pointer");
+    m.until([&]{return bool(m.cpu.stopped);});
+    if (m.cpu.pc!=0x122 || m.cpu.stop_reason!=1 || (m.cpu.cr0&8) || m.reg(4)!=0x7000)
+        std::cerr<<"x87 restart pc "<<std::hex<<m.cpu.pc<<" reason "<<unsigned(m.cpu.stop_reason)
+                 <<" CR0 "<<m.cpu.cr0<<" ESP "<<m.reg(4)<<" WAIT trap "<<wait_traps<<"\n";
+    check(m.cpu.pc==0x122 && m.cpu.stop_reason==1 && !(m.cpu.cr0&8) && m.reg(4)==0x7000,
+          "CLTS and IRETD failed to restart the x87 instruction");
+}
+
+enum class BoundedX87 { Normal, DataLimit, StackLimit, DmaIrq, UnavailableBeforeLimit, IrqBeforePrefix, IrqBeforeStatus };
+
+void bounded_x87(BoundedX87 scenario) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x01,0x1e,0x10,2,
+             0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{23,0,0,3,0,0});
+    m.put(0x210,{0xff,7,0,6,0,0});
+    m.put(0x308,{0xff,0xff,0,0,1,0x9a,0x40,0,0xff,0xff,0,0,1,0x92,0x42,0});
+    m.put(0x638,{0,4,8,0,0,0x8e,0,0}); // #NM
+    m.put(0x660,{0x90,4,8,0,0,0x8e,0,0}); // #SS
+    m.put(0x668,{0xa0,4,8,0,0,0x8e,0,0}); // #GP
+    m.put(0x10400,{0x0f,0x06,0xcf}); // CLTS; IRETD
+    m.put(0x10490,{0x0f,0x20,0xd2,0xf4}); // MOV EDX,CR2; HLT
+    m.put(0x104a0,{0x0f,0x20,0xd2,0xf4});
+    m.put(0x10100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,0xbc,0,0x70,0,0});
+    if (scenario==BoundedX87::IrqBeforePrefix || scenario==BoundedX87::IrqBeforeStatus) {
+        const bool prefix=scenario==BoundedX87::IrqBeforePrefix;
+        m.put(0x640,{0xb0,4,8,0,0,0x8e,0,0});
+        m.put(0x104b0,{0xcf}); // IRETD
+        if (prefix) m.put(0x10110,{0xfb,0x90,0x66,0xd9,0x3d,0,0x20,1,0,0xf4}); // STI; NOP; 66 FNSTCW [12000h]
+        else m.put(0x10110,{0xfb,0x90,0xdf,0xe0,0xf4}); // STI; NOP; FNSTSW AX
+        m.put(0x22000,{0x5a,0xa5});
+        m.until([&]{return m.cpu.pc==0x10112 && m.cpu.flat_packet_visible;});
+        check(!m.cpu.bounded_fp_prepared && m.reg(0)==16 && (m.cpu.eflags&0x200),
+              "interrupt test missed the unclaimed x87 head");
+        m.cpu.manual_intr=1;
+        m.cpu.eval();
+        check(!m.cpu.flat_packet_visible && (!m.cpu.staged_integer_decode || m.cpu.speculative_fp_candidate),
+              "IRQ did not mask the permit independently of x87 decode");
+        m.tick();
+        check(m.cpu.inta_req && m.cpu.pc==0x10112 && !m.cpu.retire_count &&
+              !m.cpu.bounded_fp_prepared && !m.cpu.pending_exception && m.reg(0)==16 && m.word(0x22000)==0xa55a,
+              "blocked x87 head prepared, changed AX, faulted, or retired before IRQ");
+        m.irq(0x112,0x10000);
+        m.until([&]{return m.cpu.pc==0x104b0;});
+        check(m.dword(0x16ff4)==0x112 && m.word(0x22000)==0xa55a && m.reg(0)==16,
+              "IRQ frame or held x87 effects changed before IRET");
+        m.until([&]{return bool(m.cpu.stopped);});
+        check(m.cpu.pc==(prefix ? 0x10119u : 0x10114u) && m.cpu.stop_reason==1 &&
+              (prefix ? m.word(0x22000)==0x037f && m.reg(0)==16 : m.reg(0)==0 && m.word(0x22000)==0xa55a),
+              "IRETD did not execute the suspended x87 head");
+        return;
+    }
+    if (scenario==BoundedX87::DmaIrq) {
+        m.put(0x640,{0xb0,4,8,0,0,0x8e,0,0});
+        m.put(0x104b0,{0xcf}); // IRETD
+        m.put(0x10110,{0xfb,0x90,0xd9,0x35,0,0x20,1,0,0xf4}); // STI; NOP; FNSTENV; HLT
+        m.put_dword(0x22018,0x12345678);
+        m.until([&]{return bool(m.cpu.bounded_fp_prepared);});
+        check(m.cpu.pc==0x10112 && (m.cpu.eflags&0x200),"bounded operand prepared at wrong IP");
+        m.cpu.manual_intr=1;
+        m.cpu.dma_addr=0x10113; m.cpu.dma_wdata=0x25; // change FNSTENV to FLDENV
+        m.cpu.dma_write=1; m.cpu.dma_valid=1;
+        m.until([&]{return bool(m.cpu.dma_done);});
+        m.tick(); m.cpu.dma_valid=0;
+        m.irq(0x118,0x10000);
+        m.until([&]{return m.cpu.pc==0x104b0;});
+        check(m.ram[0x10113]==0x25 && m.word(0x22000)==0x037f && m.dword(0x22018)==0xffff0000 &&
+              m.dword(0x16ff4)==0x118 && m.dword(0x16ff8)==8,
+              "IRQ or executable DMA tore the prepared FNSTENV");
+        m.until([&]{return bool(m.cpu.stopped);});
+        check(m.cpu.pc==0x10118 && m.reg(4)==0x7000,"IRETD lost the next instruction");
+        return;
+    }
+    if (scenario==BoundedX87::UnavailableBeforeLimit) {
+        m.put(0x10110,{0x0f,0x20,0xc0,0x0c,8,0x0f,0x22,0xc0,  // raise TS
+                       0xd9,0x3d,0xff,0xff,2,0,0xf4}); // FNSTCW crosses DS limit
+        m.ram[0x3ffff]=0x4f;
+        m.until([&]{return m.cpu.pc==0x10400;});
+        check(m.cpu.last_vector==7 && m.dword(0x16ff4)==0x118 && m.ram[0x3ffff]==0x4f,
+              "bounded prepare outranked #NM");
+        m.until([&]{return bool(m.cpu.stopped);});
+        check(m.cpu.last_vector==13 && m.cpu.pc==0x104a3 && m.dword(0x16ff4)==0x118 &&
+              m.ram[0x3ffff]==0x4f,"retried FNSTCW lost its segment fault");
+        return;
+    }
+    if (scenario==BoundedX87::DataLimit || scenario==BoundedX87::StackLimit) {
+        const bool use_stack=scenario==BoundedX87::StackLimit;
+        m.put(0x10110,{0xb8,0x23,1,0,0,0x0f,0x22,0xd0,0xbd,0xff,0xff,2,0});
+        if (use_stack) m.put(0x1011d,{0x66,0xd9,0x7d,0,0xf4}); // FNSTCW [EBP]
+        else m.put(0x1011d,{0xd9,0x35,0xf0,0xff,2,0,0xf4}); // FNSTENV writes fields through the DS limit
+        m.put_dword(0x3fff0,0xa5c3d2e1);
+        m.ram[0x3ffff]=0x4f;
+        m.ram[0x40000]=0x73;
+        m.until([&]{return bool(m.cpu.stopped);});
+        check(m.cpu.pc==(use_stack ? 0x10493u : 0x104a3u) && m.cpu.last_vector==(use_stack ? 12 : 13) &&
+              m.reg(2)==0x123 && m.dword(0x16ff0)==0 && m.dword(0x16ff4)==0x11d &&
+              m.ram[0x40000]==0x73 && (use_stack ? m.ram[0x3ffff]==0x4f : m.word(0x3fff0)==0x037f),
+              "bounded x87 changed the faulting field or lost the protected segment fault");
+    } else {
+        m.put(0x10110,{0x0f,0x20,0xc0,0x0c,8,0x0f,0x22,0xc0, // raise TS
+                       0xdb,0xe3,0xd9,0x3d,0,0x20,1,0,       // FNINIT; FNSTCW
+                       0xbb,0x71,0x43,0x28,0x16,              // integer operation returns to scalar
+                       0xd9,0xe8,0xd9,0x1d,4,0x20,1,0,        // FLD1; FSTP
+                       0xbd,0x0a,0x20,1,0,0x66,0xd9,0x6d,0xfe,// MOV EBP,1200Ah; FLDCW [EBP-2]
+                       0xba,0,0,0,0,0x66,0xd9,0x7d,0,0xf4}); // scalar MOV; FNSTCW [EBP]; HLT
+        m.put_dword(0x22008,0xa55a0b7f);
+        m.until([&]{return m.cpu.pc==0x10400;});
+        check(m.cpu.last_vector==7 && m.dword(0x16ff4)==0x118,
+              "bounded FNINIT missed the original #NM resume address");
+        m.until([&]{return bool(m.cpu.stopped);});
+        check(m.cpu.pc==0x1013f && m.cpu.stop_reason==1 && !(m.cpu.cr0&8) &&
+              m.dword(0x22008)==0x0b7f0b7f &&
+              m.reg(3)==0x16284371 && m.word(0x22000)==0x037f && m.dword(0x22004)==0x3f800000,
+              "bounded x87 handoff lost the retry, scalar operation or FP state");
+    }
+}
+
+void protected_x87_numeric_error(bool native) {
+    Guest m({0xb0,0x11,0xe6,0x20,0xb0,0x08,0xe6,0x21,0xb0,0x04,0xe6,0x21,
+             0xb0,0x01,0xe6,0x21,0xb0,0xfb,0xe6,0x21, // master IRQ2 cascade
+             0xb0,0x11,0xe6,0xa0,0xb0,0x70,0xe6,0xa1,0xb0,0x02,0xe6,0xa1,
+             0xb0,0x01,0xe6,0xa1,0xb0,0xdf,0xe6,0xa1, // slave IRQ5 (AT IRQ13)
+             0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.cpu.manual=0;
+    m.put(0x200,{23,0,0,5,0,0});
+    m.put(0x508,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x210,{0xff,0x07,0,6,0,0});
+    const unsigned vector=native ? 16 : 0x75;
+    m.put(0x600+8*vector,{0,3,8,0,0,0x8e,0,0});
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                 0xbc,0,0x70,0,0,0x0f,0x01,0x1d,0x10,0x02,0,0,
+                 0x0f,0x20,0xc0,0x0c,uint8_t(native ? 0x20 : 0),0x0f,0x22,0xc0,
+                 0xfb,0x90,0xdb,0xe3,0xd9,0xe8,0xd9,0xee,0xd9,0x2d,0,0x40,0,0,
+                 0xd8,0xf9,0x9b,0xf4}); // Unmask divide-by-zero; FDIVR; WAIT
+    m.put(0x4000,{0x7b,3});
+    if (native) m.put(0x300,{0xdb,0xe2,0xcf});
+    else m.put(0x300,{0xdb,0xe2,0xb0,0x20,0xe6,0xa0,0xe6,0x20,0xcf});
+    m.until([&]{return m.cpu.pc==0x300;});
+    check(m.cpu.last_vector==vector && m.reg(4)==0x6ff4 && m.dword(0x6ff4)==0x12f &&
+          bool(m.cpu.x87_irq13)==!native && m.acks==unsigned(!native),
+          "numeric exception selected the wrong route or restart pointer");
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.cpu.pc==0x130 && m.cpu.stop_reason==1 && m.reg(4)==0x7000 && !m.cpu.x87_irq13,
+          "FNCLEX and IRETD did not release WAIT");
+}
+
+void protected_segment_base(bool short_code) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{23,0,0,5,0,0});
+    m.put(0x508,{uint8_t(short_code ? 0x1a : 0xff),uint8_t(short_code ? 1 : 0xff),
+                 0,0,1,0x9a,0x40,0,0xff,0xff,0,0,1,0x92,0xcf,0});
+    m.put(0x10100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                   0xbc,0,0x70,0,0,0xa1,0,0x40,0,0,0x50,0x5a,
+                   0xbb,0x78,0x56,0x34,0x12,0xf4});
+    m.put_dword(0x14000,0xcafef00d);
+    m.put_dword(0x4000,0xaaaaaaaa);
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.cpu.cs==8 && m.reg(0)==0xcafef00d && m.reg(2)==0xcafef00d &&
+          m.reg(4)==0x7000 && m.dword(0x16ffc)==0xcafef00d && m.dword(0x6ffc)==0,
+          "fast path lost the protected code, data or stack base");
+    check(m.cpu.pc==(short_code ? 0x10117u : 0x1011cu) &&
+          m.cpu.stop_reason==(short_code ? 3u : 1u) &&
+          m.reg(3)==(short_code ? 0u : 0x12345678u),
+          "fast path crossed the protected code segment limit");
+}
+
+void protected_segment_override() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{31,0,0,5,0,0});
+    m.put(0x508,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0,
+                 0xff,0xff,0,0,1,0x92,0x40,0});
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                 0xb8,24,0,0,0,0x8e,0xe0,0x64,0xa1,0,0x40,0,0,
+                 0x64,0x8b,0x35,4,0x40,0,0,0xf4});
+    m.put_dword(0x14000,0xdabc1234);
+    m.put_dword(0x14004,0xcafef00d);
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.cpu.pc==0x11f && m.cpu.stop_reason==1 &&
+          m.reg(0)==0xdabc1234 && m.reg(6)==0xcafef00d,
+          "fast-path side exits did not execute protected FS loads");
+}
+
+void protected_memory_alu() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{23,0,0,5,0,0});
+    m.put(0x508,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                 0xbe,0,0x40,0,0,0x66,0x81,0x26,0xfa,0xff,0x8b,0x06,
+                 0xbb,5,0,0,0,0x01,0x1e,     // ADD [ESI],EBX
+                 0x28,0x5e,1,0x8b,0x06,        // SUB [ESI+1],BL; MOV EAX,[ESI]
+                 0xfe,0x06,0x66,0xff,0x4e,1,0x8b,0x0e,0xf4}); // INC byte; DEC word; MOV ECX,[ESI]
+    m.put_dword(0x4000,0xa5c3037f);
+    m.until([&]{return m.reg(0)==0xa5c3037a;});
+    check(m.dword(0x4000)==0xa5c3037a && !(m.cpu.eflags&0x8c1),
+          "fast-path side exit did not execute protected word AND and preserve the other lanes");
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.cpu.pc==0x12b && m.cpu.stop_reason==1 && m.reg(0)==0xa5c3fe7f &&
+          m.reg(1)==0xa5c3fd80 && m.dword(0x4000)==0xa5c3fd80 && (m.cpu.eflags&0x8d1)==0x81,
+          "fast-path side exit lost protected register-sourced memory arithmetic");
+}
+
+enum class PagedAccess { Data, SplitStore, SplitEnvironment, SplitInteger, Fetch, SplitFetch,
+                         SplitScalarBts, SplitScalarBtsSib, SplitFpPrefix, SplitFpSib };
+
+void protected_ea_range_before_page_walk(bool stack) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{31,0,0,5,0,0});
+    m.put(0x210,{0xff,0x07,0,6,0,0});
+    m.put(0x508,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x518,{0xff,uint8_t(stack ? 0x7f : 0x2f),0,0,uint8_t(stack ? 0 : 2),0x92,0x40,0});
+    m.put(0x660,{0,4,8,0,0,0x8e,0,0}); // #SS
+    m.put(0x668,{0,4,8,0,0,0x8e,0,0}); // #GP
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                 0xbc,0,0x70,0,0,0x0f,0x01,0x1d,0x10,0x02,0,0,
+                 0xb8,0,0x90,0,0,0x0f,0x22,0xd8,
+                 0xb8,0x11,0,1,0xe0,0x0f,0x22,0xc0,
+                 0xb8,24,0,0,0,0x8e,uint8_t(stack ? 0xd0 : 0xd8),
+                 0xbd,0xfe,0x7f,0,0});
+    m.put_dword(0x9000,0xa003);
+    for (unsigned page : {0u,6u,7u}) m.put_dword(0xa000+page*4,(page<<12)|3);
+    m.put_dword(0xa000+0x22*4,0x8003);
+    if (stack) m.put(0x133,{0xff,0x75,0,0xf4}); // PUSH [SS:7FFEh], last byte exceeds SS.limit
+    else m.put(0x133,{0xf7,0x35,0xfe,0x2f,0,0,0xf4}); // DIV [DS:2FFEh], last byte exceeds DS.limit
+    const unsigned operand_pte=0xa000+4*(stack ? 7 : 0x22);
+    m.until([&]{return m.cpu.pc==0x400;});
+    check(m.cpu.last_vector==(stack ? 12 : 13) && m.cpu.cr2==0 && !m.cpu.retire_count &&
+          m.reg(4)==0x6ff0 && m.dword(0x6ff0)==0 && m.dword(0x6ff4)==0x133 &&
+          m.dword(0x6ff8)==8 && !(m.dword(operand_pte)&0x20),
+          "staged EA range fault lost its source IP or walked the operand page");
+}
+
+void protected_lods_irq_epilogue() {
+    constexpr unsigned base=0x216b0, stack_base=0x25c60, sp=0x22e8;
+    constexpr unsigned src=0x27f58, dst=0x26cca;
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0xea,0,1,0x28,0});
+    m.put(0x200,{0x6f,0,0,5,0,0});
+    m.put(0x210,{0xff,7,0,6,0,0});
+    m.put(0x528,{0xff,0xff,0xb0,0x16,2,0x9a,0,0,       // CS16 28h: 216B0h
+                 0xff,0xff,0x60,0x5c,2,0x92,0x40,0,   // SS/ES 30h: 25C60h
+                 0xff,0xff,0,0,0,0x92,0xcf,0,         // DS 38h: flat
+                 0xff,0xff,0,0,0,0x9a,0xcf,0,         // incoming code 40h
+                 0x67,0,0,0x20,0,0x89,0,0});          // outgoing TSS 48h
+    m.put(0x568,{0x67,0,0,0x30,0,0x89,0,0});            // incoming TSS 68h
+    m.put(base+0x100,{0xb8,0x30,0,0x8e,0xc0,0x8e,0xd0,0x66,0xbc,0xe8,0x22,0,0,
+                      0xb8,0x38,0,0x8e,0xd8,0x0f,0x01,0x1e,0x10,2,
+                      0xb8,0x48,0,0x0f,0x00,0xd8,
+                      0x66,0xbf,0xf8,0x22,0,0,0x66,0xbb,0x6a,0x10,0xcd,0xab,
+                      0x66,0xb8,0,0x90,0,0,0x0f,0x22,0xd8,
+                      0x66,0xb8,0x11,0,1,0xe0,0x0f,0x22,0xc0,
+                      0xea,0xa7,0x0e,0x28,0});
+    m.put_dword(0x9000,0xa003);
+    for (unsigned page : {0u,1u,2u,3u,0x21u,0x22u,0x23u,0x26u,0x27u})
+        m.put_dword(0xa000+4*page,(page<<12)|3);
+    // Exact bytes from the original CWSDPMI IRQ epilogue after the callback's IRETD.
+    m.put(0x22557,{0x66,0x58,0x66,0x5e,0x1f,0x0a,0xc0,0x74,0x16,
+                   0x66,0x67,0xad,0x66,0x26,0x67,0x89,0x47,0x2a,
+                   0x67,0xad,0x26,0x67,0x89,0x47,0x20,0x26,0x67,0x83,0x47,0x2e,0x06,
+                   0x06,0x1f,0x66,0x8b,0xf7,0x07,0x66,0x5f,0x66,0xb9,0x19,0,0,0,
+                   0xf3,0x67,0xa5,0x33,0xdb,0xea,0,0,0x68,0});
+    m.put_dword(stack_base+sp,0x00110001);
+    m.put_dword(stack_base+sp+4,0x1c3a);
+    m.put(stack_base+sp+8,{0x38,0,0x30,0});
+    m.put_dword(stack_base+sp+12,0x106a);
+    m.put(0x1c3a,{0xf8,4,0,0xf0,2,0x32});
+    for (unsigned i=0;i<50;++i) m.ram[src+i]=uint8_t(i^0x5a);
+    m.put(0x27f86,{0xff,0xff});
+    m.put_dword(0x301c,0x9000); m.put_dword(0x3020,0x23eee);
+    m.put_dword(0x3024,2); m.put_dword(0x3038,0x7000);
+    m.put_dword(0x3048,0x38); m.put_dword(0x304c,0x40);
+    m.put_dword(0x3050,0x38); m.put_dword(0x3054,0x38);
+    m.put(0x23eee,{0xf4});
+    m.until([&]{return m.cpu.pc==0x22560;});
+    const unsigned flags=m.cpu.eflags;
+    m.until([&]{return m.cpu.pc==0x22563;});
+    check(m.cpu.retire_count==1 && m.reg(0)==0xf00004f8 && m.reg(6)==0x1c3e && m.cpu.eflags==flags,
+          "IRQ LODSD lost the captured EAX/ESI/flags state");
+    m.until([&]{return m.cpu.pc==0x2256b;});
+    check(m.cpu.retire_count==1 && m.reg(0)==0xf0003202 && m.reg(6)==0x1c40 && m.cpu.eflags==flags,
+          "IRQ LODSW lost the upper EAX or advanced ESI by the wrong width");
+    m.until([&]{return m.cpu.pc==0x23eee && m.cpu.cs==0x40 && m.cpu.retire_count;});
+    check(m.dword(0x27f82)==0xf00004f8 && m.word(0x27f78)==0x3202 && m.word(0x27f86)==5 &&
+          std::equal(m.ram.begin()+src,m.ram.begin()+src+50,m.ram.begin()+dst) &&
+          m.dword(0x2020)==0xede && m.dword(0x202c)==0 && m.dword(0x2034)==0xabcd0000 &&
+          m.dword(0x2038)==0x22f8 && m.dword(0x2040)==0x232a && m.dword(0x2044)==0x109c,
+          "IRQ epilogue lost its exact stores, 25-word copy, or outgoing task state");
+}
+
+enum class LodsCase { Wrap, SplitPage, SegmentLimit, StackLimit };
+
+void protected_lods_restart_and_wrap(LodsCase kind) {
+    const bool wrap=kind==LodsCase::Wrap, stack=kind==LodsCase::StackLimit, page=kind==LodsCase::SplitPage;
+    const unsigned index=wrap ? 0x1234ffff : stack ? 0x7ffe : 0x3ffe;
+    constexpr unsigned operation=0x16d;
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0xea,0,1,8,0});
+    m.put(0x200,{0x27,0,0,5,0,0});
+    m.put(0x210,{0xff,7,0,6,0,0});
+    m.put(0x508,{0xff,0xff,0,0,0,0x9a,0,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    m.put(0x518,{0xff,uint8_t(stack ? 0x7f : 0x3f),0,0,0,0x92,0x40,0});
+    m.put(0x520,{0xff,0xff,0,0,0,0x9a,0xcf,0});
+    for (unsigned v : {12u,13u,14u}) m.put(0x600+8*v,{0,4,0x20,0,0,0x8e,0,0});
+    m.put(0x100,{0xb8,0x10,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,0x66,0xbc,0,0x70,0,0,
+                 0x0f,0x01,0x1e,0x10,2,0xb8,uint8_t(wrap || page ? 0x10 : 0x18),0,
+                 0x8e,uint8_t(stack ? 0xd0 : 0xd8),
+                 0x66,0xb8,0,0x90,0,0,0x0f,0x22,0xd8,
+                 0x66,0xb8,0x11,0,1,0xe0,0x0f,0x22,0xc0,0xea,0x60,1,8,0});
+    m.put(0x160,{0x66,0xb8,0x44,0x33,0x22,0x11,0x66,0xbe,
+                 uint8_t(index),uint8_t(index>>8),uint8_t(index>>16),uint8_t(index>>24),0xf9});
+    m.put_dword(0x9000,0xa003);
+    for (unsigned s : {0u,3u,6u,7u,0xau,0xfu}) m.put_dword(0xa000+4*s,(s<<12)|3);
+    if (wrap) {
+        m.put(operation,{0xac,0xfd,0x66,0xbe,2,0,0,0,0x66,0x67,0xad,0xf4});
+        m.put(0xffff,{0xba});
+        m.put_dword(2,0xaabbccdd);
+        m.until([&]{return m.cpu.pc==operation;});
+        const unsigned flags=m.cpu.eflags;
+        m.until([&]{return m.cpu.pc==operation+1;});
+        if (m.cpu.retire_count!=1 || m.reg(0)!=0x112233ba || m.reg(6)!=0x12340000 || m.cpu.eflags!=flags)
+            std::cerr<<std::hex<<"LODSB EAX "<<m.reg(0)<<" ESI "<<m.reg(6)<<" EFLAGS "<<m.cpu.eflags
+                     <<" from "<<flags<<" retired "<<unsigned(m.cpu.retire_count)<<"\n";
+        check(m.cpu.retire_count==1 && m.reg(0)==0x112233ba && m.reg(6)==0x12340000 && m.cpu.eflags==flags,
+              "16-bit LODSB did not wrap SI or preserve EAX and EFLAGS");
+        m.until([&]{return m.cpu.pc==operation+11;});
+        check(m.cpu.retire_count==1 && m.reg(0)==0xaabbccdd && m.reg(6)==0xfffffffe && m.cpu.eflags==(flags|0x400),
+              "DF=1 LODSD did not wrap full ESI or preserve flags");
+        return;
+    }
+    if (stack) m.put(operation,{0x36,0x66,0x67,0xad,0xf4});
+    else m.put(operation,{0x66,0x67,0xad,0xf4});
+    m.put(0x3ffe,{0x78,0x56}); m.put(0x8000,{0x34,0x12});
+    m.put(0x400,{0xc7,0x05,0x10,0xa0,0,0,3,0x80,0,0,0x83,0xc4,4,0xcf});
+    m.until([&]{return m.cpu.pc==operation;});
+    const unsigned flags=m.cpu.eflags;
+    m.until([&]{return m.cpu.pc==0x400;});
+    check(m.cpu.last_vector==(page ? 14 : stack ? 12 : 13) && !m.cpu.retire_count &&
+          m.cpu.cr2==(page ? 0x4000u : 0u) && m.reg(0)==0x11223344 && m.reg(6)==index &&
+          m.reg(4)==0x6ff0 && m.dword(0x6ff0)==0 && m.dword(0x6ff4)==operation &&
+          m.dword(0x6ff8)==8 && m.dword(0x6ffc)==(flags|0x10000) &&
+          (page || !(m.dword(0xa000+4*(index>>12))&0x20)),
+          "LODS fault changed EAX/ESI, walked past a segment limit, or lost its restart frame");
+    if (page) {
+        m.until([&]{return m.cpu.pc==operation+3;});
+        check(m.cpu.retire_count==1 && m.reg(0)==0x12345678 && m.reg(6)==0x4002 &&
+              m.reg(4)==0x7000 && m.cpu.eflags==flags,
+              "split LODSD failed to retry exactly once or clear saved RF");
+    }
+}
+
+void protected_page_fault(PagedAccess access, bool bounded=false) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{23,0,0,5,0,0});
+    m.put(0x508,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    if (bounded) m.ram[0x516]=0x42; // same base and stack, 2FFFFh byte-granularity limit
+    m.put(0x210,{0xff,0x07,0,6,0,0});
+    m.put(0x670,{0,4,8,0,0,0x8e,0,0});
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                 0xbc,0,0x70,0,0,0x0f,0x01,0x1d,0x10,0x02,0,0,
+                 0xb8,0,0x90,0,0,0x0f,0x22,0xd8,   // MOV CR3, 9000h
+                 0xb8,0x11,0,0x01,0xe0,0x0f,0x22,0xc0, // MOV CR0, PG|WP|PE
+                 0xbb,0x78,0x56,0x34,0x12});
+    m.put_dword(0x9000,0xa003);
+    for (unsigned page : {0u,3u,6u,0xau}) m.put_dword(0xa000+page*4,(page<<12)|3);
+    m.put(0x400,{0x0f,0x20,0xd6, // MOV ESI, CR2
+                 0xc7,0x05,0x10,0xa0,0,0,0x03,0x80,0,0, // map 4000h -> 8000h, writable
+                 0x83,0xc4,0x04,0xcf}); // discard #PF error and IRETD
+    const bool bts_sib=access==PagedAccess::SplitScalarBtsSib;
+    const bool split_bts=access==PagedAccess::SplitScalarBts || bts_sib;
+    const bool fp_sib=access==PagedAccess::SplitFpSib;
+    const bool split_fp=access==PagedAccess::SplitFpPrefix || fp_sib;
+    const unsigned fault_ip=access==PagedAccess::Fetch ? 0x4000 :
+                            fp_sib ? 0x3ffd : (access==PagedAccess::SplitFetch || split_fp) ? 0x3ffe :
+                            split_bts ? 0x3ffc :
+                            access==PagedAccess::SplitInteger ? 0x137 : 0x12c;
+    switch (access) {
+    case PagedAccess::Data:
+        m.put(0x12c,{0x8b,0x15,0,0x40,0,0,0xf4}); // MOV EDX,[4000h]
+        m.put_dword(0x8000,0xcafef00d);
+        break;
+    case PagedAccess::SplitStore:
+        m.put(0x12c,{0x89,0x1d,0xfe,0x3f,0,0,0xf4}); // MOV [3FFEh],EBX
+        m.put(0x3ffe,{0xde,0xad});
+        m.put(0x8000,{0xbe,0xef});
+        break;
+    case PagedAccess::SplitEnvironment:
+        m.put(0x12c,{0xd9,0x35,0xf0,0x3f,0,0,0xf4}); // FNSTENV [3FF0h]
+        for (unsigned address=0x3ff0; address<0x4000; address+=4)
+            m.put_dword(address,0xdeadbeef);
+        m.put_dword(0x8000,0xfeedcafe);
+        break;
+    case PagedAccess::SplitInteger:
+        m.put(0x12c,{0xdb,0xe3,0xd9,0xe8,0xd9,0xe0,0xbc,0xf0,0x3f,0,0, // FNINIT; FLD1; FCHS; MOV ESP,3FF0h
+                     0xdf,0x7c,0x24,0x0c,0xdf,0xe0,0xf4}); // FISTP qword [ESP+0Ch]; FNSTSW AX
+        m.put_dword(0x3ffc,0x11223344);
+        m.put_dword(0x8000,0xa1b2c3d4);
+        m.put(0x400,{0xdd,0x3d,0,0x32,0,0,0x0f,0x20,0xd6, // save pre-retry status; MOV ESI,CR2
+                     0xc7,0x05,0x10,0xa0,0,0,0x03,0x80,0,0,0x83,0xc4,4,0xcf});
+        break;
+    case PagedAccess::Fetch:
+        m.put(0x12c,{0xe9,0xcf,0x3e,0,0}); // JMP 4000h
+        m.put(0x8000,{0xb8,0x78,0x56,0x34,0x12,0xf4});
+        break;
+    case PagedAccess::SplitFetch:
+        m.put(0x12c,{0xe9,0xcd,0x3e,0,0}); // JMP 3FFEh
+        m.put(0x3ffe,{0xb8,0x78});
+        m.put(0x8000,{0x56,0x34,0x12,0xf4});
+        break;
+    case PagedAccess::SplitScalarBts:
+    case PagedAccess::SplitScalarBtsSib:
+        // The slow scalar LOCK BTS must wait for its displacement (and optional SIB)
+        // on the absent code page, even though its register and ModR/M are present.
+        m.put(0x12c,{0xbf,3,0,0,0,0xe9,0xc6,0x3e,0,0}); // EDI=3; JMP 3FFCh
+        m.put(0x3ffc,{0xf0,0x0f,0xab,uint8_t(bts_sib ? 0x3c : 0x3d)});
+        if (bts_sib) m.put(0x8000,{0x25,0,0x35,0,0,0xf4}); // no base or index, disp32
+        else m.put(0x8000,{0,0x35,0,0,0xf4}); // [3500h], EDI; HLT
+        m.put_dword(0x3500,0x11223340);
+        break;
+    case PagedAccess::SplitFpPrefix:
+    case PagedAccess::SplitFpSib:
+        // The saved fast tap first sees only 66 D9, or 66 D9 /7 without SIB.
+        // It must demand the missing fetch page before FNSTCW can issue.
+        m.put(0x12c,{0xe9,uint8_t(fp_sib ? 0xcc : 0xcd),0x3e,0,0});
+        if (fp_sib) {
+            m.put(0x3ffd,{0x66,0xd9,0x3c});
+            m.put(0x8000,{0x25,0,0x35,0,0,0xf4}); // no base or index, disp32
+        } else {
+            m.put(0x3ffe,{0x66,0xd9});
+            m.put(0x8000,{0x3d,0,0x35,0,0,0xf4});
+        }
+        m.put_dword(0x3500,0x1122a55a);
+        break;
+    }
+    m.until([&]{return m.cpu.pc==0x400;});
+    const unsigned error=access==PagedAccess::SplitStore || access==PagedAccess::SplitEnvironment ||
+                         access==PagedAccess::SplitInteger ? 2 : 0;
+    const unsigned stack=access==PagedAccess::SplitInteger ? 0x3ff0 : 0x7000;
+    check(m.cpu.last_vector==14 && !m.cpu.retire_count && m.reg(4)==stack-16 &&
+          m.dword(stack-12)==fault_ip && m.dword(stack-8)==8 &&
+          m.dword(stack-16)==error,
+          "incorrect paged fault frame or retirement");
+    if (access==PagedAccess::SplitInteger)
+        check(m.dword(0x3ffc)==0x11223344 && m.dword(0x8000)==0xa1b2c3d4,
+              "FISTP wrote before the second page passed translation");
+    if (access==PagedAccess::SplitStore)
+        check(m.word(0x3ffe)==0xadde && m.word(0x8000)==0xefbe,
+              "split store changed either page before its full translation");
+    if (split_bts)
+        check(m.dword(0x3500)==0x11223340,"scalar locked BTS executed before SIB/displacement-page translation");
+    if (split_fp)
+        check(m.dword(0x3500)==0x1122a55a,"x87 store issued before the ModR/M or SIB fetch fault");
+    if (access==PagedAccess::SplitEnvironment)
+        check(m.word(0x3ff0)==0x037f && m.word(0x3ff4)==0 && m.word(0x3ff8)==0xffff &&
+              m.dword(0x3ffc)!=0xdeadbeef && m.dword(0x8000)==0xfeedcafe,
+              "FNSTENV did not write each valid field before its page fault");
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.reg(4)==stack && m.reg(6)==0x4000 && (m.dword(0xa010)&1),
+          "IRETD lost ESP or page fault linear address");
+    switch (access) {
+    case PagedAccess::Data:
+        check(m.reg(2)==0xcafef00d && m.cpu.pc==0x132,"faulting load did not restart");
+        break;
+    case PagedAccess::SplitStore:
+        check(m.word(0x3ffe)==0x5678 && m.word(0x8000)==0x1234 && m.cpu.pc==0x132,
+              "faulting split store did not restart in physical page order");
+        break;
+    case PagedAccess::SplitEnvironment:
+        check(m.word(0x3ff0)==0x037f && m.word(0x3ff8)==0xffff &&
+              m.dword(0x8000)!=0xfeedcafe && m.cpu.pc==0x132,
+              "FNSTENV did not restart across the repaired page");
+        break;
+    case PagedAccess::SplitInteger:
+        check(m.word(0x3200)==0x3800 && uint16_t(m.reg(0))==0 &&
+              m.dword(0x3ffc)==0xffffffff && m.dword(0x8000)==0xffffffff && m.cpu.pc==0x13d,
+              "retried FISTP did not pop once after writing both physical pages");
+        break;
+    case PagedAccess::Fetch:
+    case PagedAccess::SplitFetch:
+        check(m.reg(0)==0x12345678 && m.cpu.pc==fault_ip+5,"faulting fetch did not restart");
+        break;
+    case PagedAccess::SplitScalarBts:
+    case PagedAccess::SplitScalarBtsSib:
+        check(m.dword(0x3500)==0x11223348 && m.cpu.pc==fault_ip+(bts_sib ? 9 : 8) && !(m.cpu.eflags&1),
+              "retried scalar locked BTS did not preserve the bit index or retire once");
+        break;
+    case PagedAccess::SplitFpPrefix:
+    case PagedAccess::SplitFpSib:
+        check(m.dword(0x3500)==0x1122037f && m.cpu.pc==fault_ip+(fp_sib ? 8 : 7),
+              "retried prefixed FNSTCW did not resume with the complete saved geometry");
+        break;
+    }
+}
+
+void protected_task_jump(bool paged,bool far_memory=false) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{47,0,0,5,0,0});
+    m.put(0x508,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0,
+                 0x67,0,0,0x20,0,0x89,0,0,0x67,0,0,0x30,0,0x89,0,0,
+                 15,0,0,0x40,0,0x82,0,0});
+    constexpr unsigned directory_a=0x9000, table_a=0xa000, directory_b=0xc000, table_b=0xd000;
+    constexpr unsigned marker_a=0xbace0001, marker_b=0xbace0002;
+    const unsigned ldt_page=paged ? 0x14000 : 0x4000;
+    m.put(ldt_page+8,{0xff,0xff,0,0,0,0x9a,0xcf,0}); // Incoming CS uses the new LDT.
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,
+                 0xb8,0x18,0,0,0,0x0f,0x00,0xd8,
+                 0xea,0,0,0,0,0x20,0,0xf4});   // LTR AX; JMP TSS 20h; HLT sentinel
+    m.put(0x300,{0x42,0xea,0,0,0,0,0x18,0});   // INC EDX; JMP back to the old task.
+    const unsigned task_b_entry=paged ? 0x5300 : 0x300;
+    const unsigned task_a_resume=paged ? 0x1112 : far_memory ? 0x18a : 0x11a;
+    if (far_memory) {
+        m.put(0x200,{55,0,0,5,0,0});
+        m.put(0x530,{0xff,0xff,0,0,0,0x9a,0,0}); // private 16-bit monitor code selector
+        m.put(0x113,{0xea,0x80,1,0,0,0x30,0});
+        m.put(0x180,{0x8c,0xdb,0x8e,0xe3,0x66,0x64,0xff,0x2e,0x20,6,0xf4});
+        m.put(0x620,{0xef,0xbe,0xad,0xde,0x20,0}); // task entry uses TSS.EIP, not this offset
+    }
+    if (paged) {
+        m.put_dword(directory_a,table_a|3);
+        m.put_dword(directory_b,table_b|3);
+        for (unsigned table : {table_a,table_b})
+            for (unsigned page : {0u,2u,3u}) m.put_dword(table+4*page,(page<<12)|3); // shared GDT and TSS images
+        m.put_dword(table_a+4*1,0x8003);
+        m.put_dword(table_b+4*1,0xb003); // same code address, different physical instructions
+        m.put_dword(table_b+4*4,ldt_page|3);
+        m.put_dword(table_b+4*5,0x16003); // incoming task entry exists only in B
+        m.put_dword(table_a+4*6,0x1a003);
+        m.put_dword(table_b+4*6,0x1b003);
+        m.put_dword(0x1a000,marker_a); m.put_dword(0x1b000,marker_b);
+        // The JMP task switch reads CR3 from the incoming TSS. Saving the old
+        // task leaves its CR3 image untouched, so the OS initializes both.
+        m.put_dword(0x201c,directory_a); m.put_dword(0x301c,directory_b);
+        m.put(0x113,{0xb8,0,0x90,0,0,0x0f,0x22,0xd8,
+                     0xb8,0x11,0,1,0xe0,0x0f,0x22,0xc0,0xe9});
+        m.put_dword(0x124,0x1100-0x128); // enable paging, then transfer into task A's code page
+        m.put(0x8100,{0x8b,0x1d,0,0x60,0,0,0xb8,0x18,0,0,0,0xea,0,0,0,0,0x20,0,
+                      0x0f,0x20,0xda,0x8b,0x0d,0,0x60,0,0,0xf4}); // read CR3 and A's data again
+        m.put(0x16300,{0x8b,0x1d,0,0x60,0,0,0xe9});
+        m.put_dword(0x16307,0x1180u-0x530bu);
+        m.put(0xb180,{0x42,0x0f,0x20,0xd9,0xea,0,0,0,0,0x18,0}); // INC EDX; MOV ECX,CR3; JMP task A
+        m.put(0x8180,{0xf4}); // catches A's stale instruction mapping in B
+        m.put(0xb112,{0xf4}); // catches B's stale instruction mapping on return
+    }
+    m.put_dword(0x3020,task_b_entry);
+    m.put_dword(0x3024,0x46);
+    m.put_dword(0x3028,0x12345678);
+    m.put_dword(0x3030,0x9abcde00);
+    m.put_dword(0x3038,0x7000);
+    m.put_dword(0x3048,0x10); // ES
+    m.put_dword(0x304c,0x0c); // CS
+    m.put_dword(0x3050,0x10); // SS
+    m.put_dword(0x3054,0x10); // DS
+    m.put_dword(0x3060,0x28); // LDTR
+    m.until([&]{return m.cpu.pc==task_b_entry && m.cpu.retire_count!=0;});
+    check(m.cpu.cs==0x0c && m.reg(0)==0x12345678 && m.reg(2)==0x9abcde00 && m.reg(4)==0x7000 &&
+          (m.cpu.cr0&8) && m.ram[0x51d]==0x89 && m.ram[0x525]==0x8b &&
+          m.dword(0x2020)==task_a_resume && m.dword(0x2028)==0x18 && m.ram[ldt_page+13]==0x9b,
+          "task switch did not install GPR/LDT state and update both task descriptors");
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.cpu.pc==task_a_resume+(paged ? 9u : 0u) && m.cpu.stop_reason==1 && m.cpu.cs==(far_memory ? 0x30 : 8) && m.reg(0)==0x18 &&
+          m.ram[0x51d]==0x8b && m.ram[0x525]==0x89 && m.dword(0x3030)==0x9abcde01,
+          "reverse task switch lost the old resume PC or the new task image");
+    if (paged) {
+        check(m.dword(0x2034)==marker_a && m.reg(3)==marker_a && m.dword(0x3034)==marker_b &&
+              m.reg(1)==marker_a && m.reg(2)==directory_a && m.dword(0x302c)==directory_b &&
+              m.dword(0x3020)==0x118b && m.dword(0x201c)==directory_a && m.dword(0x301c)==directory_b,
+              "task CR3 or cached instruction/data translations survived the wrong address space");
+        check(m.dword(table_a+4*4)==0 && m.dword(table_a+4*5)==0 && (m.dword(table_b+4*4)&0x60)==0x60 &&
+              (m.dword(table_b+4*5)&0x20) && (m.dword(table_a+4)&0x20) && (m.dword(table_b+4)&0x20),
+              "new-task LDT accessed-bit write or code fetches used the wrong page table");
+    }
+}
+
+void level_through_iret() {
+    Guest m({0xbc,0,0x70,0xfb,0x90,0x43,0xeb,0xfe});
+    m.cpu.manual_intr=1;
+    m.until([&]{return m.cpu.inta_req;});
+    auto flags=m.cpu.eflags;
+    m.cpu.manual_ack=1; m.tick(); m.cpu.manual_ack=0;
+    m.entry(5,0x7000,flags); m.returned(5,0x7000,flags);
+    m.until([&]{return m.cpu.inta_req;});
+    check(m.cpu.pc==bios+5 && m.reg(3)==0 && m.acks==1,"held INTR bypassed IF or got a shadow after IRET");
+}
+
+void stack_flags() {
+    Guest m({0xbc,0,0x70,0x66,0x9d,0x66,0x9c,0x9c,0xfa,0x9d,0x90,0xeb,0xfe});
+    m.put(0x7000,{0xff,0xff,0xff,0xff});
+    m.at(5); check(m.cpu.eflags==0x247fd7 && m.reg(4)==0x7004,"POPFD mask");
+    m.at(8);
+    check(m.word(0x7000)==0x7fd7 && m.word(0x7002)==0x24 && m.word(0x6ffe)==0x7fd7,"PUSHFD/PUSHF image");
+    m.at(9); check(!(m.cpu.eflags&0x200),"CLI failed");
+    m.cpu.manual_intr=1;
+    m.irq(10); // POPF enabling IF admits at the very next instruction.
+    check(m.cpu.eflags==0x247fd7 && m.reg(4)==0x7000,"POPF flags/SP");
+    m.entry(10,0x7000,0x247fd7);
+
+    for (unsigned op : {0x9cu,0x9du}) {
+        for (bool wide : {false,true}) {
+            Guest f({0xbc,0,0,0x90});
+            auto sp=op==0x9c ? 1u : 0xffffu;
+            f.put(bios+1,{uint8_t(sp),uint8_t(sp>>8)});
+            f.put(bios+3,{uint8_t(wide ? 0x66 : op),uint8_t(op)});
+            f.until([&]{return bool(f.cpu.stopped);});
+            check(f.cpu.stop_reason==3 && f.cpu.pc==bios+3 && f.reg(4)==sp &&
+                  f.cpu.eflags==2 && !f.writes,"faulting PUSHF/POPF changed state");
+        }
+    }
+}
+}
+int main() {
+    try {
+        pic_timer(); exchange_dma(false); exchange_dma(true);
+        shadow({0xbc,0,0x70,0xfb,0x90,0xfb,0x43,0x90},6,6); // repeated STI with IF set
+        shadow({0xbc,0,0x70,0xfb,0x90,0x8e,0xd0,0x43,0x90},7,8); // MOV SS
+        shadow({0xbc,0,0x70,0xfb,0x90,0x16,0x17,0x43,0x90},7,8); // POP SS
+        shadow({0xbc,0,0x70,0xfb,0x90,0x8e,0xd0,0x8e,0xd0,0x43},7,9); // two SS loads
+        held_access(false); held_access(true);
+        reset_request(); stopped_irq(); mmio_fetch_irq(); flat_irq(); flat_system_reentry(0); flat_system_reentry(14);
+        flat_packet_dma_write();
+        for (bool split : {false,true}) {
+            paged_packet_branch(false,split); paged_packet_branch(true,split);
+            paged_packet_alias_write(split);
+        }
+        paged_packet_branch_page_end(false); paged_packet_branch_page_end(true);
+        scalar_same_linear_mode_switch();
+        scalar_source_refresh();
+        real_mode_lmsw_commit(); paging_control_commit();
+        protected_gate(false); protected_gate(true); protected_gate(false,false); protected_gate(true,false);
+        protected_port_io(); protected_string_side_exit(); protected_memory_stack_side_exit();
+        protected_debug_registers(); protected_bit_register_side_exit(); protected_bit_memory_side_exit();
+        protected_shift_side_exit(); protected_word_call_side_exit();
+        for (auto form : {ScalarRelative::ShortJcc, ScalarRelative::Loop, ScalarRelative::LoopLimit,
+                          ScalarRelative::NearJcc, ScalarRelative::NearJccLimit, ScalarRelative::NearJccNotTaken,
+                          ScalarRelative::NearExactEnd, ScalarRelative::NearCrossEnd, ScalarRelative::NearWord,
+                          ScalarRelative::WordCall, ScalarRelative::WideJump}) scalar_relative_widths(form);
+        protected_multiply_side_exit(); protected_double_shift_side_exit();
+        protected_memory_divide_side_exit(); protected_far_transfer_side_exit();
+        for (auto form : {ImmediateFarCall::Callback, ImmediateFarCall::Word, ImmediateFarCall::FastWide,
+                          ImmediateFarCall::FastWord, ImmediateFarCall::NotPresent, ImmediateFarCall::TargetLimit,
+                          ImmediateFarCall::SplitFetch, ImmediateFarCall::StackLimit,
+                          ImmediateFarCall::StackPage, ImmediateFarCall::SystemGate}) protected_immediate_far_call(form);
+        protected_segment_stack_side_exit();
+        level_through_iret(); stack_flags();
+        protected_x87_unavailable(false); protected_x87_unavailable(true);
+        for (auto scenario : {BoundedX87::Normal, BoundedX87::DataLimit, BoundedX87::StackLimit,
+                              BoundedX87::DmaIrq, BoundedX87::UnavailableBeforeLimit,
+                              BoundedX87::IrqBeforePrefix, BoundedX87::IrqBeforeStatus}) bounded_x87(scenario);
+        protected_x87_numeric_error(false); protected_x87_numeric_error(true);
+        protected_task_jump(false); protected_task_jump(true); protected_task_jump(false,true);
+        protected_segment_base(false);
+        protected_segment_base(true);
+        protected_segment_override();
+        protected_memory_alu();
+        protected_ea_range_before_page_walk(false); protected_ea_range_before_page_walk(true);
+        protected_lods_irq_epilogue();
+        for (auto form : {LodsCase::Wrap, LodsCase::SplitPage, LodsCase::SegmentLimit, LodsCase::StackLimit})
+            protected_lods_restart_and_wrap(form);
+        for (auto access : {PagedAccess::Data, PagedAccess::SplitStore, PagedAccess::SplitEnvironment,
+                            PagedAccess::SplitInteger, PagedAccess::Fetch, PagedAccess::SplitFetch,
+                            PagedAccess::SplitScalarBts, PagedAccess::SplitScalarBtsSib,
+                            PagedAccess::SplitFpPrefix, PagedAccess::SplitFpSib})
+            protected_page_fault(access);
+        protected_page_fault(PagedAccess::SplitEnvironment,true);
+        protected_page_fault(PagedAccess::SplitInteger,true);
+        paged_packet_throughput();
+        std::cout<<"PASS PCP5 AT IRQ and faults: 8259, protected frames, IRET/EOI, held accesses, flags, and paged restart\n";
+    } catch (const std::exception& error) {
+        std::cerr<<"FAIL "<<error.what()<<"\n"; return 1;
+    }
+}

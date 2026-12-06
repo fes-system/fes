@@ -1,0 +1,7 @@
+id = "example.arcade"
+title = "Arcade"
+author = "FES"
+description = "Unified shelf for arcade titles and on-demand arcade cores."
+version = 1
+main = "main.lua"
+destination_panel = "strip"

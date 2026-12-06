@@ -1,0 +1,795 @@
+-- Computer families, readiness and shared presentation for Home and setup.
+--
+-- The families are systems.families: the v1 and PC families in a fixed order
+-- (ZX81, Spectrum, Atari ST, C64, PC/XT, PC 386), then, when the launcher shows all cores,
+-- every other registered family. A family's state comes from the host's
+-- admitted hardware.computers projection for its models, and its game
+-- count from the library's titles with media. A selected cassette does not
+-- remove a machine from Home. kit.cores supplies the independent local shelf.
+--
+-- families.load(on_change) starts the kit, hardware and library reads;
+-- on_change runs after each answer. families.reload() refreshes all three.
+-- A room that waits for more than this module sets families.waiting to
+-- return true until its own data has answered; every family is Checking
+-- until then.
+
+local systems = require "systems"
+
+local M = {}
+
+M.colors = {
+  background = "#F4F0E8",
+  surface = "#FFFCF5",
+  raised = "#E9E6DC",
+  text = "#243631",
+  secondary = "#53625A",
+  divider = "#CECFC0",
+  accent = "#235A46",
+  on_accent = "#FCFCF3",
+  dark = "#22342E",
+}
+local rt = room.theme
+if rt.name ~= "" and rt.name ~= "default" then
+  if rt.background ~= "" then M.colors.background = rt.background end
+  if rt.surface ~= "" then M.colors.surface = rt.surface end
+  if rt.raised ~= "" then M.colors.raised = rt.raised end
+  if rt.text ~= "" then
+    M.colors.text = rt.text
+    M.colors.dark = rt.text
+  end
+  if rt.secondary ~= "" then M.colors.secondary = rt.secondary end
+  if rt.divider ~= "" then M.colors.divider = rt.divider end
+  if rt.accent ~= "" then M.colors.accent = rt.accent end
+  if rt.on_accent ~= "" then M.colors.on_accent = rt.on_accent end
+end
+local C = M.colors
+
+-- Muted motif grounds. A family without its own art picks one by id.
+local GROUNDS = { "#7097A8", "#9690B5", "#E08A63", "#8DB07A", "#D9B45A", "#6E8F80" }
+M.grounds = GROUNDS
+
+-- The default families, in order. The four v1 families use original hardware
+-- icons embedded under stdlib/icons (#1351); other families use a fallback mark.
+-- Family ids are systems.lua's.
+local DEFAULTS = {
+  { id = "zx81", mark = "ZX81", short = "ZX81", ground = "#7097A8", icon = "icons/zx81.png" },
+  { id = "spectrum", mark = "ZX", short = "Spectrum", ground = "#9690B5", icon = "icons/spectrum.png" },
+  { id = "fes.atari-st", mark = "ST", short = "Atari ST", ground = "#8DB07A", icon = "icons/atari-st.png" },
+  { id = "fes.c64", mark = "64", short = "C64", ground = "#E08A63", icon = "icons/c64.png" },
+  { id = "fes.pcxt-dos", mark = "XT", short = "PC/XT", ground = "#D9B45A" },
+  { id = "fes.pc386", mark = "386", short = "PC 386", ground = "#6E8F80" },
+}
+
+-- Rooms by core: the families with a core screen open it; Coleco opens its
+-- arcade room; everything else, PC 386 included, uses the shared system
+-- setup until its core screen is built.
+local SYSTEM_SETUP = "example.system"
+local CORE_SCREEN = { zx81 = true, spectrum = true, ["fes.atari-st"] = true, ["fes.c64"] = true, ["fes.pcxt-dos"] = true }
+local WORKBENCH = {
+  ["fes.coleco"] = "example.coleco-arcade",
+}
+local function room_for(core_id)
+  local family = systems.family_by_core[core_id]
+  if family and CORE_SCREEN[family.id] then return "example.core" end
+  return WORKBENCH[core_id] or SYSTEM_SETUP
+end
+
+function M.room_for(core_id, core_class)
+  if core_class == "arcade" then return "example.arcade" end
+  if core_class == "console" or core_class == "handheld" or string.sub(core_id or "", 1, 7) == "mister." then
+    return "example.console"
+  end
+  return room_for(core_id)
+end
+
+function M.hash(s)
+  local h = 7
+  for i = 1, #(s or "") do
+    h = (h * 31 + string.byte(s, i)) % 1000003
+  end
+  return h
+end
+
+-- Families, in order.
+local list = {}
+do
+  local placed = {}
+  for _, art in ipairs(DEFAULTS) do
+    for _, family in ipairs(systems.families) do
+      if family.id == art.id then
+        list[#list + 1] = { id = family.id, label = family.label, variants = family.variants, art = art }
+        placed[family.id] = true
+        break
+      end
+    end
+  end
+  for _, family in ipairs(systems.families) do
+    if not placed[family.id] then
+      local first = family.variants[1]
+      list[#list + 1] = {
+        id = family.id, label = family.label, variants = family.variants,
+        art = { mark = first.mark, short = family.label, ground = GROUNDS[(M.hash(family.id) % #GROUNDS) + 1] },
+      }
+    end
+  end
+end
+M.list = list
+
+-- Data. A table per source; nil while it is still loading.
+local kit_rows = nil   -- core_id -> kit.cores row
+local kit_error = false
+local machines = nil   -- core_id -> admitted host computer
+local hardware_loaded = false
+local titles = nil     -- family id -> number of titles
+local capped = {}      -- family id -> true when its query hit the row limit
+local known = {}       -- family id -> true when its library read succeeded
+local overfull = {}    -- family id -> machine entries exceeded the query budget
+local library_err = nil
+local on_change = function() end
+
+M.waiting = function() return false end
+
+-- State of one model: "ready", "firmware", "missing" (not on this kit) or
+-- "blocked", with the reason for "blocked".
+local function model_state(core_id)
+  local lib = machines and machines[core_id]
+  if lib then
+    if lib.ready then return "ready" end
+    return "blocked", lib.unavailable_reason ~= "" and lib.unavailable_reason or nil
+  end
+  local kit_row = kit_rows and kit_rows[core_id]
+  if kit_row then
+    if kit_row.launchable then return "ready" end
+    if kit_row.needs == "firmware" then return "firmware" end
+    if kit_row.needs == "unavailable" then return "missing" end
+    return "blocked", kit_row.block ~= "" and kit_row.block or nil
+  end
+  if kit_error then return "blocked", "Can't check this kit" end
+  return "missing"
+end
+
+function M.count_known() return not kit_error and next(overfull) == nil end
+
+-- Host machine readiness, title counts and the independent kit shelf all
+-- settle before the opening focus is chosen.
+function M.settled()
+  return not M.waiting() and kit_rows ~= nil and hardware_loaded and (titles ~= nil or library_err ~= nil)
+end
+
+-- A family's state ("checking", "ready", "firmware", "missing", "blocked"),
+-- with the reason for "blocked" and the model Open starts on.
+function M.state(f)
+  if not M.settled() then
+    -- A ready host machine has already passed admission. It can be opened
+    -- while the independent kit shelf is warming; absence or a blocked host
+    -- entry must still wait for the shelf, which could provide another model.
+    if not M.waiting() and hardware_loaded and (titles ~= nil or library_err ~= nil) and kit_rows == nil and not overfull[f.id] then
+      for _, v in ipairs(f.variants) do
+        local machine = machines and machines[v.id]
+        if machine and machine.ready then return "ready", nil, v.id end
+      end
+    end
+    return "checking", nil, f.variants[1].id
+  end
+  if overfull[f.id] then return "blocked", "Too many systems to check", f.variants[1].id end
+  local firmware, blocked, reason, any = nil, nil, nil, nil
+  for _, v in ipairs(f.variants) do
+    local state, why = model_state(v.id)
+    if state == "ready" then return "ready", nil, v.id end
+    if state == "firmware" and not firmware then firmware = v.id end
+    if state == "blocked" and not blocked then blocked, reason = v.id, why end
+    if state ~= "missing" and not any then any = v.id end
+  end
+  if firmware then return "firmware", nil, firmware end
+  if blocked then return "blocked", reason, blocked end
+  return "missing", nil, any or f.variants[1].id
+end
+
+local LIBRARY_LIMIT = 2000
+-- A query may return 2,000 rows. Process a bounded number of rows or
+-- editions per frame so one answer cannot exhaust the room callback budget.
+-- A 256-row reduction exceeds 12ms of CPU on the Cortex-A9. Keep each
+-- update below that soft budget without changing the callback deadline.
+local FAMILY_BATCH = 64
+
+local function count_line(n, more)
+  if n == 0 and more then return "1+ games" end
+  if more then return n .. "+ games" end
+  if n == 1 then return "1 game" end
+  return n .. " games"
+end
+
+-- The family's game count line, or nil while the library is unknown.
+function M.games(f)
+  if not titles or not known[f.id] then return nil end
+  local n = titles[f.id] or 0
+  if n == 0 and not capped[f.id] then return "No games yet" end
+  return count_line(n, capped[f.id])
+end
+
+-- "4 models: ZX81, ZX80, TS1000, TS1500", or the one model's name.
+function M.models_line(f)
+  if f.models_line then return f.models_line end
+  local names = {}
+  for _, v in ipairs(f.variants) do names[#names + 1] = v.model or v.mark end
+  f.models_line = #names == 1 and names[1] or (#names .. " models: " .. table.concat(names, ", "))
+  return f.models_line
+end
+
+local STATE_WORDS = {
+  ready = "Ready",
+  firmware = "Needs firmware",
+  missing = "Not on this kit",
+  checking = "Checking…",
+}
+
+-- One line per state, naming its models ("Not on this kit: ZX80, TS1000"),
+-- so Details fits the hero.
+function M.details(f)
+  local lines, order, models = {}, {}, {}
+  local settled = M.settled()
+  local family_state = not settled and M.state(f)
+  for _, v in ipairs(f.variants) do
+    local state, why = model_state(v.id)
+    if not settled and not (family_state == "ready" and machines and machines[v.id] and machines[v.id].ready) then
+      state, why = "checking", nil
+    end
+    if overfull[f.id] then state, why = "blocked", "Too many systems to check" end
+    local word = why or STATE_WORDS[state] or "Can't start here"
+    if not models[word] then
+      models[word] = {}
+      order[#order + 1] = word
+    end
+    table.insert(models[word], v.model or v.mark)
+  end
+  for _, word in ipairs(order) do
+    lines[#lines + 1] = word .. ": " .. table.concat(models[word], ", ")
+  end
+  if titles and known[f.id] then
+    lines[#lines + 1] = "In your library: " .. count_line(titles[f.id] or 0, capped[f.id])
+  end
+  return lines
+end
+
+local function blocked_copy(reason)
+  if reason == "Needs a video part" then
+    return "Display setup incomplete", "Check the video setup in Details."
+  end
+  if reason == "Can't check this kit" then
+    return "Can't check this kit", "Wait for the kit to answer, or check Settings."
+  end
+  if reason == "Too many systems to check" then
+    return "Too many systems to check", "The library returned too many entries to check here."
+  end
+  if reason == "In use" then
+    return "In use", "Someone else is playing on this machine."
+  end
+  return reason or "Can't start here", "Open it or view Details for more."
+end
+
+-- The tile's shared state chip and its detail line.
+function M.tile(f)
+  local state, reason = M.state(f)
+  if state == "checking" then return "Checking", "Checking…" end
+  if state == "ready" then return "Ready", M.games(f) or "" end
+  if state == "firmware" then return "Unavailable", "Add your ROM files" end
+  if state == "missing" then return "Unavailable", "Not on this kit" end
+  local line = blocked_copy(reason)
+  return "Unavailable", line
+end
+
+-- Publishes the family as Home's hero destination.
+function M.publish(f)
+  local state, reason, core_id = M.state(f)
+  local availability, headline, explain, needs = "unavailable", "", "", ""
+  if state == "checking" then
+    availability = "checking"
+    headline = "Checking what's on this kit…"
+  elseif state == "ready" then
+    availability = "ready"
+    headline = M.games(f) or "Ready to open"
+    if headline == "No games yet" then
+      explain = #f.variants == 1 and "Open it to start, or add games in Settings." or "Open it to choose a model, or add games in Settings."
+    else
+      explain = "Open it to choose a model and a game."
+    end
+  elseif state == "firmware" then
+    headline = "Add your " .. f.label .. " ROM files to play"
+    explain = "Open it to see which ROM files to add and where they go."
+    needs = "firmware"
+  elseif state == "missing" then
+    headline = "Not installed on this kit"
+    explain = "This kit's software doesn't include it."
+  else
+    headline, explain = blocked_copy(reason)
+  end
+  local machine = machines and machines[core_id]
+  destination.set{
+    kind = "family",
+    label = f.label,
+    room_id = room_for(core_id),
+    core_id = core_id,
+    game_id = machine and machine.game_id or "",
+    availability = availability,
+    status = headline,
+    explain = explain,
+    models = M.models_line(f),
+    needs = needs,
+    details = M.details(f),
+  }
+end
+
+-- How many families are on this kit, once settled.
+function M.on_kit()
+  local n = 0
+  for _, f in ipairs(list) do
+    local state = M.state(f)
+    if state ~= "missing" and state ~= "checking" then n = n + 1 end
+  end
+  return n
+end
+
+-- Dynamic console/arcade cores from kit.cores outside systems.family_by_core.
+function M.extra_cores()
+  local consoles, arcades = {}, {}
+  if not kit_rows then return consoles, arcades end
+  local fb = systems.family_by_core
+  for core_id, r in pairs(kit_rows) do
+    if not fb[core_id] then
+      local is_arcade = string.find(core_id, "arcade", 1, true) ~= nil
+      local label = (r.name and r.name ~= "") and r.name or core_id
+      local short = string.sub(label, 1, 14)
+      local mark = string.upper(string.sub(string.gsub(core_id, "^[%a]+%.", ""), 1, 4))
+      local item = {
+        core_id = core_id,
+        label = label,
+        package_id = r.package_id or "",
+        launchable = r.launchable == true,
+        needs = r.needs or "",
+        block = r.block or "",
+        room_id = is_arcade and "example.arcade" or "example.console",
+        art = {
+          mark = mark ~= "" and mark or "CORE",
+          short = short,
+          ground = GROUNDS[(M.hash(core_id) % #GROUNDS) + 1],
+        },
+      }
+      if is_arcade then
+        arcades[#arcades + 1] = item
+      else
+        consoles[#consoles + 1] = item
+      end
+    end
+  end
+  if #consoles > 1 then table.sort(consoles, function(a, b) return a.core_id < b.core_id end) end
+  if #arcades > 1 then table.sort(arcades, function(a, b) return a.core_id < b.core_id end) end
+  return consoles, arcades
+end
+
+-- The family's motif ground for a core, for title art.
+function M.ground(core_id, fallback)
+  local family = systems.family_by_core[core_id or ""]
+  for _, f in ipairs(list) do
+    if family and f.id == family.id then return f.art.ground end
+  end
+  local key = (core_id and core_id ~= "") and core_id or fallback or ""
+  return GROUNDS[(M.hash(key) % #GROUNDS) + 1]
+end
+
+local kit_generation = 0
+local function load_kit()
+  kit_generation = kit_generation + 1
+  local gen = kit_generation
+  kit_rows = nil
+  kit_error = false
+  if kit == nil or kit.cores == nil then
+    kit_rows = {}
+    return
+  end
+  kit.cores(function(rows, err)
+    if gen ~= kit_generation then return end
+    kit_error = err ~= nil
+    kit_rows = {}
+    if not err then
+      for _, r in ipairs(rows or {}) do
+        if r.core_id and r.core_id ~= "" then kit_rows[r.core_id] = r end
+      end
+    end
+    on_change()
+  end)
+end
+
+-- The host already verifies each computer's package, ABI, firmware, media
+-- and composition. Library titles never stand in for this admission result.
+local hardware_generation = 0
+local hardware_reading = false
+local hardware_refresh_pending = false
+local function read_hardware(gen)
+  hardware_reading = true
+  hardware.read(function(value, err)
+    hardware_reading = false
+    -- A resume can supersede an outstanding read. Wait for its callback
+    -- before requesting the newest snapshot: the bridge admits one read.
+    if hardware_refresh_pending then
+      hardware_refresh_pending = false
+      read_hardware(hardware_generation)
+      return
+    end
+    if gen ~= hardware_generation then return end
+    machines, hardware_loaded = {}, true
+    if not err then
+      for _, computer in ipairs(value.computers or {}) do
+        if computer.core_id and computer.core_id ~= "" then
+          machines[computer.core_id] = computer
+        end
+      end
+    end
+    on_change()
+  end)
+end
+
+local function load_hardware()
+  hardware_loaded = false
+  hardware_generation = hardware_generation + 1
+  if hardware_reading then
+    hardware_refresh_pending = true
+    return
+  end
+  read_hardware(hardware_generation)
+end
+
+-- One query per family keeps a large family's titles from consuming another
+-- family's row limit. A title counts once; its editions never add a count.
+local library_generation = 0
+local retry_enabled = false
+local requests = {}
+local RETRY_DELAYS = { 1, 2, 4 }
+local next_retry = nil
+
+local function schedule_next_retry()
+  next_retry = nil
+  for _, req in ipairs(requests) do
+    if req.due and (not next_retry or req.due < next_retry) then next_retry = req.due end
+  end
+end
+
+-- Retain successful family reads while an unrelated family is unavailable.
+-- A failed title count stays unknown; hardware admission is independent.
+local function publish_library(gen)
+  if gen ~= library_generation then return end
+  for _, req in ipairs(requests) do
+    if not req.answered then return end
+  end
+  local counts, more, answered, oversized, failed = {}, {}, {}, {}, nil
+  for _, req in ipairs(requests) do
+    if req.err then
+      failed = failed or req.err
+      if req.overfull then oversized[req.family.id] = true end
+    else
+      answered[req.family.id] = true
+      counts[req.family.id] = req.count
+      more[req.family.id] = req.more
+    end
+    -- The published summaries are small; release the converted page so a
+    -- settled Home does not retain thousands of Lua rows.
+    req.data = nil
+  end
+  overfull = oversized
+  if failed and not retry_enabled then
+    titles, capped, known, library_err = nil, {}, {}, failed
+  else
+    titles, capped, known, library_err = counts, more, answered, failed
+  end
+  on_change()
+end
+
+local function query_family(req, gen)
+  req.due = nil
+  if not req.ids then
+    local ids = {}
+    for _, v in ipairs(req.family.variants) do ids[#ids + 1] = v.id end
+    req.ids = ids
+  end
+  req.cancel = library.query({ platform = "fpga", core_ids = req.ids, limit = LIBRARY_LIMIT, home_family = true }, function(games, err, transient, more)
+    if gen ~= library_generation then return end
+    req.cancel = nil
+    req.err = err
+    req.overfull = err and more or nil
+    if err and transient and retry_enabled and req.retries < #RETRY_DELAYS then
+      req.answered = true
+      req.retries = req.retries + 1
+      req.due = room.time + RETRY_DELAYS[req.retries]
+    elseif err then
+      req.answered = true
+    else
+      req.answered = false
+      req.data, req.index = games or {}, 1
+      req.pending, req.count = req.data, 0
+      req.more = more or nil
+    end
+    schedule_next_retry()
+    publish_library(gen)
+  end)
+end
+
+-- Count one family's titles across updates. Machine admission comes from
+-- hardware.computers, so neither machine rows nor their editions establish
+-- readiness here. Reload discards any unfinished answer.
+local function process_family(req)
+  for work = 1, FAMILY_BATCH do
+    local g = req.pending[req.index]
+    if not g then
+      req.pending = nil
+      req.answered = true
+      publish_library(library_generation)
+      return
+    end
+    local family = systems.family_by_core[g.core_id or ""]
+    if g.core_entry_kind == "title" and family and family.id == req.family.id then
+      req.count = req.count + 1
+    end
+    req.index = req.index + 1
+  end
+end
+
+local function start_reload(stagger)
+  for _, req in ipairs(requests) do
+    if req.cancel then req.cancel() end
+  end
+  machines, titles, capped, known, overfull, library_err = nil, nil, {}, {}, {}, nil
+  load_kit()
+  load_hardware()
+  on_change()
+  library_generation = library_generation + 1
+  local gen = library_generation
+  requests = {}
+  next_retry = nil
+  for _, f in ipairs(list) do
+    local req = { family = f, retries = 0, queued = stagger or nil }
+    requests[#requests + 1] = req
+    if not stagger then
+      query_family(req, gen)
+    end
+  end
+  if #list == 0 then publish_library(gen) end
+end
+
+function M.reload()
+  start_reload(true)
+end
+
+-- Called only by Home while it is active; no timer or retry worker survives
+-- a closed or suspended room. A reload discards the previous schedule.
+function M.update()
+  for _, req in ipairs(requests) do
+    if req.pending then
+      process_family(req)
+      return
+    end
+  end
+  for _, req in ipairs(requests) do
+    if req.queued then
+      req.queued = nil
+      query_family(req, library_generation)
+      return
+    end
+  end
+  if not next_retry or room.time < next_retry then return end
+  for _, req in ipairs(requests) do
+    if req.due and room.time >= req.due then
+      query_family(req, library_generation)
+      break
+    end
+  end
+  schedule_next_retry()
+end
+
+function M.load(callback, retry)
+  on_change = callback or function() end
+  retry_enabled = retry == true
+  start_reload(false)
+end
+
+-- Drawing ------------------------------------------------------------
+
+function M.outline(x, y, w, h, t, color)
+  gfx.rect(x, y, w, t, color)
+  gfx.rect(x, y + h - t, w, t, color)
+  gfx.rect(x, y, t, h, color)
+  gfx.rect(x + w - t, y, t, h, color)
+end
+
+-- gfx.measure, remembered: the same few labels are measured on every
+-- redraw. Results are kept by weight, then by the size as given, so sizes
+-- gfx.measure would round or clamp to one size are only separate entries.
+-- Dropped when it grows, so changing titles cannot fill it.
+local measured, measured_n = { [false] = {}, [true] = {} }, 0
+function M.measure(text, size, bold)
+  bold = bold and true or false
+  size = size or 18
+  local by_size = measured[bold][size]
+  local m = by_size and by_size[text]
+  if m then return m[1], m[2] end
+  if measured_n >= 256 then
+    measured, measured_n, by_size = { [false] = {}, [true] = {} }, 0, nil
+  end
+  local w, h = gfx.measure(text, size, bold)
+  if not by_size then
+    by_size = {}
+    measured[bold][size] = by_size
+  end
+  by_size[text] = { w, h }
+  measured_n = measured_n + 1
+  return w, h
+end
+
+-- gfx.text with one reused options table: gfx.text reads it during the call.
+local text_opts = {}
+function M.text(str, x, y, size, bold, color, max_w, align)
+  local o = text_opts
+  o.size, o.bold, o.color, o.max_w, o.align = size, bold, color, max_w, align
+  gfx.text(str, x, y, o)
+end
+
+-- A keyboard's keys as one gfx.rects list and its space bar, kept for each
+-- exact x, y, w and h a keyboard was drawn at: marks are redrawn in the same
+-- few places, so their keys are computed once per place. Each width keeps
+-- an array of places, so a new place allocates no hash table.
+local keyboards, keyboards_n = {}, 0   -- w -> { {x, y, h, keys, bar}, ... }
+local function keyboard_keys(x, y, w, h)
+  local placed = keyboards[w]
+  if placed then
+    for i = 1, #placed do
+      local e = placed[i]
+      if e[1] == x and e[2] == y and e[3] == h then return e[4], e[5] end
+    end
+  end
+  -- New places come with a new room size: past 128, start again.
+  if keyboards_n >= 128 then keyboards, keyboards_n, placed = {}, 0, nil end
+  if not placed then
+    placed = {}
+    keyboards[w] = placed
+  end
+  keyboards_n = keyboards_n + 1
+  local keys, n = {}, 0
+  local rows, cols = 4, 10
+  local gap = math.max(2, math.floor(w / 80))
+  local kw = (w - gap * (cols + 1)) / cols
+  local kh = (h - gap * (rows + 1)) / rows
+  for r = 0, rows - 1 do
+    local inset = (r % 2) * kw / 3
+    for c = 0, cols - 1 do
+      local kx = x + gap + c * (kw + gap) + inset
+      if kx + kw <= x + w - gap then
+        keys[n + 1], keys[n + 2], keys[n + 3], keys[n + 4] = kx, y + gap + r * (kh + gap), kw, kh
+        n = n + 4
+      end
+    end
+  end
+  local bar = { x + w * 0.25, y + h - gap - kh, w * 0.5, kh }
+  placed[#placed + 1] = { x, y, h, keys, bar }
+  return keys, bar
+end
+
+function M.keyboard(x, y, w, h, key, ground)
+  local keys, bar = keyboard_keys(x, y, w, h)
+  gfx.rect(x, y, w, h, C.dark)
+  gfx.rects(keys, key)
+  gfx.rect(bar[1], bar[2], bar[3], bar[4], ground)
+end
+
+local loaded_icons = {}
+local function icon_handle(path)
+  if not path or path == "" or not image or not image.stdlib then return nil end
+  local cached = loaded_icons[path]
+  if cached == nil then
+    local handle = image.stdlib(path)
+    loaded_icons[path] = handle or false
+    cached = loaded_icons[path]
+  end
+  if not cached or not cached.ready or cached.err then return nil end
+  return cached
+end
+
+function M.icon(f)
+  return icon_handle(f and f.art and f.art.icon)
+end
+
+function M.icon_for(core_id)
+  local family = systems.family_by_core[core_id or ""]
+  if not family then return nil end
+  for _, f in ipairs(list) do
+    if f.id == family.id then return M.icon(f) end
+  end
+  return nil
+end
+
+local function draw_icon(f, im, x, y, w, h, pad_frac)
+  gfx.rect(x, y, w, h, f.art.ground)
+  local pad_x = w * pad_frac
+  local pad_y = h * pad_frac
+  local bw = math.max(1, w - pad_x * 2)
+  local bh = math.max(1, h - pad_y * 2)
+  local iw, ih = im.w, im.h
+  if iw <= 0 or ih <= 0 then return end
+  local s = math.min(bw / iw, bh / ih)
+  local dw, dh = iw * s, ih * s
+  gfx.image(im, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh)
+end
+
+-- High-contrast dark ink for fallback monograms across light motif grounds.
+local FALLBACK_INK = "#141918"
+
+-- A family's mark: its original hardware icon when present, or its ground,
+-- high-contrast short mark, and keyboard motif for fallback families.
+function M.mark(f, x, y, w, h)
+  local im = M.icon(f)
+  if im then
+    draw_icon(f, im, x, y, w, h, 0.08)
+    return
+  end
+  local art = f.art
+  gfx.rect(x, y, w, h, art.ground)
+  local size = math.max(14, math.min(math.floor(h * 0.30), math.floor(w / (#art.mark * 0.62 + 0.5))))
+  local tw, th = M.measure(art.mark, size, true)
+  local ty = y + h * 0.06
+  M.text(art.mark, x + (w - tw) / 2, ty, size, true, FALLBACK_INK)
+  local ky = ty + th + h * 0.06
+  local kh = math.min(h * 0.32, y + h - ky - h * 0.08)
+  if kh < 8 then return end
+  local kw = math.min(w * 0.74, kh * 3.2)
+  M.keyboard(x + (w - kw) / 2, ky, kw, kh, C.surface, art.ground)
+end
+
+-- A family's mark for smaller cards and compact rows: its original hardware
+-- icon when present, or high-contrast short mark on the family ground.
+function M.plain_mark(f, x, y, w, h, min_size)
+  local im = M.icon(f)
+  if im then
+    draw_icon(f, im, x, y, w, h, 0.06)
+    return
+  end
+  local art = f.art
+  gfx.rect(x, y, w, h, art.ground)
+  local size = math.max(min_size or 20, math.min(math.floor(h * 0.55), math.floor(w / (#art.mark * 0.62 + 0.5))))
+  local tw, th = M.measure(art.mark, size, true)
+  M.text(art.mark, x + (w - tw) / 2, y + (h - th) / 2, size, true, FALLBACK_INK)
+end
+
+-- The shared state chip: Ready filled, Unavailable a raised plate with a
+-- leading bar, Checking outlined.
+function M.chip(label, x, y, size)
+  local tw, th = M.measure(label, size, true)
+  local pad = math.floor(size * 0.55)
+  local h = th + math.floor(size * 0.5)
+  if label == "Ready" then
+    gfx.rect(x, y, tw + pad * 2, h, C.accent)
+    M.text(label, x + pad, y + (h - th) / 2, size, true, C.on_accent)
+  elseif label == "Unavailable" then
+    gfx.rect(x, y, tw + pad * 2 + 5, h, C.raised)
+    gfx.rect(x, y, 5, h, C.dark)
+    M.text(label, x + 5 + pad, y + (h - th) / 2, size, true, C.text)
+  else
+    M.outline(x, y, tw + pad * 2, h, 2, C.secondary)
+    M.text(label, x + pad, y + (h - th) / 2, size, true, C.text)
+  end
+end
+
+-- The FES wordmark and a screen name, as Home's header draws them, from the
+-- left edge m in a header hd.h high. Returns the wordmark's right edge.
+function M.header(m, hh, title)
+  gfx.rect(0, hh - 2, room.width, 2, C.divider)
+  local bar = math.floor(hh * 0.11)
+  local my = math.floor((hh - bar * 4) / 2)
+  gfx.rect(m, my, bar * 3, bar, C.accent)
+  gfx.rect(m, my + bar * 1.5, bar * 3, bar, C.accent)
+  gfx.rect(m, my + bar * 3, bar * 1.6, bar, C.accent)
+  local fw, th = M.measure("FES", 28, true)
+  M.text("FES", m + bar * 3 + 12, (hh - th) / 2, 28, true, C.text)
+  local fx = m + bar * 3 + 12 + fw + 18
+  gfx.rect(fx, hh * 0.3, 2, hh * 0.4, C.divider)
+  local _, rh = M.measure(title, 22)
+  M.text(title, fx + 18, (hh - rh) / 2, 22, nil, C.text)
+end
+
+return M

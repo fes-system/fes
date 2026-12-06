@@ -1,0 +1,290 @@
+// Copyright 2026 FogCast contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "daemon/controller.hpp"
+
+#include <utility>
+
+#include "daemon/protocol.hpp"
+#include "native/diagnostic.hpp"
+
+namespace mister {
+namespace daemon {
+
+Controller::Controller(Runtime& runtime, std::string version)
+	: runtime_(runtime), version_(std::move(version)) {}
+
+std::string Controller::Handle(const std::string& line, Deferred& deferred)
+{
+	deferred = Deferred::none;
+	Request request;
+	const Error parsed = ParseRequest(line, &request);
+	if (!parsed.ok()) return Respond(request.protocol, parsed);
+
+	Error result;
+	CorePackageInspection inspection;
+	CoreData data;
+	const CoreData* core_data = nullptr;
+	MediaDataInspection media;
+	const MediaDataInspection* media_data = nullptr;
+	const CorePackageInspection* inspected = nullptr;
+	bool idle_display_health = false;
+	switch (request.operation) {
+	case Operation::native_capture: {
+		NativeCaptureStatus capture;
+		result = runtime_.NativeCapture(request.capture, &capture);
+		return Respond(request.protocol, result, nullptr, nullptr, nullptr, nullptr, result.ok() ? &capture : nullptr);
+	}
+ case Operation::configure_menu:
+  result=runtime_.ConfigureMenuPackage(request.package_path,request.package_id);break;
+ case Operation::session_display:
+  result=runtime_.SetSessionDisplay(request.expected_package_id,request.expected_generation,request.visible,request.launcher_focus);break;
+ case Operation::menu_frame_grant:
+ case Operation::menu_frame_begin:
+ case Operation::menu_frame_commit:
+  result={ErrorCode::invalid_request,"menu frame requires its own connection exchange","request"};break;
+	case Operation::status:
+		// Every status request paces the idle display's liveness re-read.
+		// The server runs it only once this reply has been sent, so a client
+		// never waits on the reads, let alone on a recovery, and the next
+		// status carries their result.
+		idle_display_health = true;
+		break;
+	case Operation::inspect_core:
+		result = runtime_.InspectCore(request.package_path,
+			request.package_id, &inspection);
+		if (result.ok()) inspected = &inspection;
+		break;
+	case Operation::load_library_core:
+		result =
+			runtime_.LoadLibraryCore(request.package_path, request.package_id, request.data_root,
+				request.game_id, request.has_ata_disk ? &request.ata_disk : nullptr,
+				request.has_initial_media ? &request.initial_media : nullptr,
+				request.floppies.empty() ? nullptr : &request.floppies);
+		EmitFifoConsume("load_library_core", result.ok());
+		break;
+	case Operation::inspect_core_data:
+		result = runtime_.InspectCoreData(request.package_path, request.package_id,
+			request.data_root, request.game_id, &data);
+		if (result.ok())
+			core_data = &data;
+		break;
+	case Operation::update_core_settings:
+		result = runtime_.UpdateCoreSettings(request.package_path, request.package_id,
+			request.data_root, request.game_id, request.expected_revision, request.settings, &data);
+		EmitFifoConsume("update_core_settings", result.ok());
+		if (result.ok())
+			core_data = &data;
+		break;
+	case Operation::inspect_media_data:
+		result = runtime_.InspectMediaData(request.media_query, &media);
+		if (result.ok())
+			media_data = &media;
+		break;
+	case Operation::discard_media_data:
+		result = runtime_.DiscardMediaData(request.media_query, request.expected_revision, &media);
+		if (result.ok())
+			media_data = &media;
+		break;
+	case Operation::export_media_data:
+		result = runtime_.ExportMediaData(request.media_query, request.expected_revision,
+			request.media_path, &media);
+		if (result.ok())
+			media_data = &media;
+		break;
+	case Operation::load_dreamcast_core:
+		result = runtime_.LoadDreamcastCore(request.package_path, request.package_id, request.dreamcast);
+		break;
+	case Operation::load_core:
+		result = runtime_.LoadCore(request.package_path, request.package_id,
+			request.has_initial_media ? &request.initial_media : nullptr);
+		EmitFifoConsume("load_core", result.ok());
+		break;
+	case Operation::load_composed_core:
+	case Operation::load_parts_core:
+		result = runtime_.LoadComposedCore(request.package_path, request.package_id,
+			request.composition_request);
+		EmitFifoConsume(request.operation == Operation::load_parts_core ?
+			"load_parts_core" : "load_composed_core", result.ok());
+		break;
+	case Operation::inspect_parts_core:
+		result = runtime_.InspectPartsCore(request.package_path, request.package_id,
+			request.composition_request, &inspection);
+		if (result.ok()) inspected = &inspection;
+		break;
+	case Operation::load_parts_library_core:
+		result = runtime_.LoadLibraryPartsCore(request.package_path, request.package_id,
+			request.data_root, request.composition_request);
+		EmitFifoConsume("load_parts_library_core", result.ok());
+		break;
+	case Operation::load_rom_core:
+		result = !request.firmware_path.empty() ?
+			runtime_.LoadFirmwareCore(request.package_path, request.package_id, "",
+				request.firmware_path, request.rom_link, request.has_initial_media ? &request.initial_media : nullptr) :
+			request.rom_links.sources.empty() ?
+			runtime_.LoadROMCore(request.package_path, request.package_id,
+				request.programmed_path, request.rom_link, request.has_initial_media ? &request.initial_media : nullptr) :
+			runtime_.LoadROMsCore(request.package_path, request.package_id,
+				request.programmed_path, request.rom_links);
+		break;
+	case Operation::load_rom_library_core:
+		result = !request.firmware_path.empty() ?
+			runtime_.LoadFirmwareCore(request.package_path, request.package_id, request.data_root,
+				request.firmware_path, request.rom_link,
+				request.has_initial_media ? &request.initial_media : nullptr, request.game_id) :
+			request.rom_links.sources.empty() ?
+			runtime_.LoadROMLibraryCore(request.package_path, request.package_id,
+				request.data_root, request.programmed_path, request.rom_link, request.has_initial_media ? &request.initial_media : nullptr) :
+			runtime_.LoadROMsLibraryCore(request.package_path, request.package_id,
+				request.data_root, request.programmed_path, request.rom_links);
+		break;
+	case Operation::load_rom_composed_core:
+		result = request.rom_links.sources.empty() ?
+			runtime_.LoadROMComposedCore(request.package_path, request.package_id,
+				request.composition_request, request.programmed_path, request.rom_link, request.has_initial_media ? &request.initial_media : nullptr) :
+			runtime_.LoadROMsComposedCore(request.package_path, request.package_id,
+				request.composition_request, request.programmed_path, request.rom_links);
+		break;
+	case Operation::load_initialized_core:
+		result = runtime_.LoadInitializedCore(request.package_path, request.package_id,
+			request.programmed_path, request.programmed_sha256);
+		EmitFifoConsume("load_initialized_core", result.ok());
+		break;
+	case Operation::load_initialized_library_core:
+		result = runtime_.LoadInitializedLibraryCore(request.package_path, request.package_id,
+			request.data_root, request.programmed_path, request.programmed_sha256);
+		EmitFifoConsume("load_initialized_library_core", result.ok());
+		break;
+	case Operation::load_initialized_composed_core:
+		result = runtime_.LoadInitializedComposedCore(request.package_path, request.package_id,
+			request.composition_request, request.programmed_path, request.programmed_sha256);
+		EmitFifoConsume("load_initialized_composed_core", result.ok());
+		break;
+	case Operation::set_keyboard:
+		result = runtime_.SetComputerKeyboard(request.runtime_instance, request.package_id, request.expected_generation,
+			request.keyboard_matrix);
+		break;
+	case Operation::set_controller:
+		result = runtime_.SetController(request.package_id, request.expected_generation,
+			request.controller_port, request.controller_buttons, request.controller_keypad);
+		break;
+	case Operation::load_media:
+		result = runtime_.LoadComputerMedia(request.media_path,
+			request.expected_package_id, request.expected_generation);
+		break;
+	case Operation::replace_live_media:
+		result = runtime_.ReplaceLiveComputerMedia(request.media_path,
+			request.expected_package_id, request.expected_generation);
+		break;
+	case Operation::clear_media:
+		result = runtime_.ClearComputerMedia(request.expected_package_id,
+			request.expected_generation);
+		break;
+	case Operation::load_media_stream:
+		result = runtime_.LoadComputerMediaStream(request.media_path,
+			request.expected_package_id, request.expected_generation, request.media_size, request.media_query);
+		break;
+	case Operation::send_mouse_relative:
+		result = runtime_.SendMouseRelative(request.package_id, request.expected_generation,
+			request.mouse_dx, request.mouse_dy, request.mouse_buttons);
+		break;
+	case Operation::set_keyboard_hid:
+		result = runtime_.SetKeyboardHid(request.runtime_instance, request.package_id, request.expected_generation,
+			request.keyboard_rows);
+		break;
+	case Operation::insert_media:
+		result = runtime_.InsertMedia(request.media_path, request.expected_package_id,
+			request.expected_generation, request.media_unit, request.media_size);
+		break;
+	case Operation::insert_library_media:
+        result = runtime_.InsertLibraryMedia(request.media_path, request.expected_package_id,
+            request.expected_generation, request.media_unit, request.media_size,
+            request.data_root, request.media_binding);
+        break;
+    case Operation::save_media:
+        result=runtime_.SaveMedia(request.expected_package_id,request.expected_generation,request.media_unit);
+        break;
+	case Operation::capture_zx81_tape:
+		result = runtime_.CaptureZx81Tape(request.media_path, request.expected_package_id,
+			request.expected_generation);
+		break;
+	case Operation::acknowledge_zx81_tape:
+		result = runtime_.AcknowledgeZx81Tape(request.expected_package_id,
+			request.expected_generation);
+		break;
+	case Operation::eject_media:
+		result = runtime_.EjectMedia(request.expected_package_id,
+			request.expected_generation, request.media_unit);
+		break;
+	case Operation::load_development_rbf:
+		result = runtime_.LoadContainedDevelopmentRBF(request.rbf);
+		EmitFifoConsume("load_development_rbf", result.ok());
+		break;
+	case Operation::stop_dreamcast:
+		result = runtime_.StopDreamcast();
+		break;
+	case Operation::stop:
+		result = runtime_.Stop();
+		EmitFifoConsume("stop", result.ok());
+		break;
+	case Operation::recover_idle:
+		result = runtime_.RecoverIdle();
+		EmitFifoConsume("recover_idle", result.ok());
+		break;
+	}
+	// Composing the reply is not sending it: the health work is handed back
+	// to the server, which runs it after the bytes are on the socket.
+	if (idle_display_health) deferred = Deferred::idle_display_health;
+	return Respond(request.protocol, result, inspected, core_data, nullptr, media_data);
+}
+
+// Runs on the connection thread once the reply has been sent. The reads then
+// cost that client nothing, and a menu frame can only be fenced out by a read
+// that is actually due.
+void Controller::RunDeferred(Deferred deferred)
+{
+	if (deferred == Deferred::idle_display_health) runtime_.CheckIdleDisplayHealth();
+}
+
+std::string Controller::GrantMenuWindow(const Request& request,int* fd)
+{
+ *fd=-1;
+ MenuFrameReply reply;reply.kind=MenuFrameReply::Kind::granted;reply.generation=request.expected_generation;
+ const auto error=runtime_.ShareMenuWindow(request.expected_generation,fd,&reply.blitter,&reply.blitter_minor,request.frame_mapping,&reply.frame_mapping);
+ return Respond(request.protocol,error,nullptr,nullptr,error.ok()?&reply:nullptr);
+}
+std::string Controller::BeginMenuFrame(const Request& request,std::unique_ptr<MenuFrame>* frame)
+{
+ const auto error=runtime_.BeginMenuFrame(request.expected_generation,frame);
+ MenuFrameReply reply;reply.kind=MenuFrameReply::Kind::prepared;reply.generation=request.expected_generation;
+ if(error.ok()) {reply.slot=(*frame)->slot();reply.preparation=(*frame)->preparation();}
+ return Respond(request.protocol,error,nullptr,nullptr,error.ok()?&reply:nullptr);
+}
+std::string Controller::CommitMenuFrame(const Request& request,MenuFrame& frame)
+{
+ Error error;MenuDisplayInfo info;
+ if(request.menu_slot!=frame.slot())error={ErrorCode::invalid_request,"menu commit names another slot than its preparation","request"};
+ frame.SetDraw(request.menu_draw);
+ if(error.ok())error=runtime_.PresentMenuFrame(request.expected_generation,frame,&info);
+ MenuFrameReply reply;reply.generation=request.expected_generation;reply.slot=frame.slot();
+ reply.displayed_sequence=info.displayed_sequence;reply.underflows=info.underflows;
+ reply.clean_us=info.clean_us;reply.blit_us=info.blit_us;reply.submit_us=info.submit_us;reply.scanout_wait_us=info.scanout_wait_us;
+ return Respond(request.protocol,error,nullptr,nullptr,error.ok()?&reply:nullptr);
+}
+
+std::string Controller::InvalidRequest(const std::string& message)
+{
+	return Respond(1, {ErrorCode::invalid_request, message, "request"});
+}
+
+std::string Controller::Respond(std::int64_t protocol, const Error& result,
+	const CorePackageInspection* inspection, const CoreData* data,const MenuFrameReply* frame,
+	const MediaDataInspection* media, const NativeCaptureStatus* capture)
+{
+	Status observed = runtime_.status();
+	if (!result.ok()) observed.error = result;
+	return EncodeResponse(protocol, result.ok(), observed, version_, inspection, data, frame, media, capture);
+}
+
+} // namespace daemon
+} // namespace mister

@@ -1,0 +1,11 @@
+[Unit]
+Description=C64 Lode Runner sustained gameplay acceptance
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/fes/lode-sustained.env
+ExecStart=/bin/bash ${FES_LODE_CHECKOUT}/tests/kit_acceptance/run-lode-sustained.sh
+SuccessExitStatus=75
+TimeoutStartSec=45min
+TimeoutStopSec=5min
+KillMode=mixed

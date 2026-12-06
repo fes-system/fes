@@ -1,0 +1,70 @@
+{
+  "kit_serial": "TRWU8J8G",
+  "kit_id": "de25-j8g",
+  "core_id": "fes.pcxt-dos",
+  "model": "xt",
+  "package_id": "3c9dc0b2fe8dcdada8358e47743c2ec8e15e0535bfa2850c83afe65d33a213d1",
+  "package_sha256": "9bdd51815d305748f2699443b835290ea530320eb6047a7ffa11757da414c32a",
+  "package_path": "powerboat:/data/projects/fes-quartus/runs/3f0965afa5a8-20261129T215018Z-pcxt-hdmi-reseal-c594ad/package/3c9dc0b2fe8dcdada8358e47743c2ec8e15e0535bfa2850c83afe65d33a213d1.fcore",
+  "source_revision": "3f0965afa5a8b4b8900fcee31f2432c316982d00",
+  "smoke_receipt": "docs/validation/2026-11-30-de25-pcxt-sealed/smoke-receipt.json",
+  "date": "2026-11-30",
+  "verdict": "PASS",
+  "conformance": "PASS",
+  "corpus": "PASS",
+  "persistence": "PASS",
+  "record": "docs/validation/2026-11-30-de25-pcxt-closure/summary.md",
+  "tested_head": "af9d79f79b9d82ddd5d44f9a8c8acb04b43d7374",
+  "kit_environment": {
+    "image_sha256": "a1c51ac341ea39a429d97300a71d57a10dfce8e980d221b3c786db583d65467d",
+    "boot_id": "7fe4f294-65e1-48d7-a6a7-f74d70355ed7",
+    "tested_kit_sw_bundle": "e8219e6a6672dd999fa1ccedede6d395074009243ad5a8ced8500cf970ea2cb7",
+    "restored_baseline_kit_sw_bundle": "cbf468031a31e6af75f385ced40b03f7d255bdf580c44353fb5518bf9736a1f6"
+  },
+  "claims": {
+    "C1": {
+      "evidence": "powerboat:/data/claude-pcxt-closure/claim-a1",
+      "in_use": "2026-11-30T22:30:21+02:00",
+      "free": "2026-11-30T22:36:18+02:00",
+      "smoke": "PASS",
+      "conformance": "PASS (7 of 7)",
+      "restore": "PASS (21 of 21)",
+      "hold": "ended after 1.5 min by a driver fault (reply truncation); no case is taken from this claim"
+    },
+    "C2": {
+      "evidence": "powerboat:/data/claude-pcxt-closure/claim-b1",
+      "in_use": "2026-11-30T22:39:31+02:00",
+      "free": "2026-12-01T01:07:16+02:00",
+      "smoke": "PASS",
+      "conformance": "PASS (7 of 7)",
+      "restore": "PASS (21 of 21)",
+      "hold": "2026-11-30T22:43:37+02:00 to 2026-12-01T01:06:47+02:00"
+    }
+  },
+  "conformance_spec": "config/de25-conformance.json fes.pcxt-dos, nothing pending",
+  "corpus_reference": "docs/validation/2026-11-29-de25-pcxt-qualification/plan.md (the DE10 #1529 qualification set: docs/validation/2026-11-07-pcxt-qualification, docs/validation/2026-11-08-pcxt-qualification-reruns); MAME 0.276 ibm5150 rerun for speed and pitch (analysis.json)",
+  "cases": {
+    "1_com_dos": "PASS",
+    "2_save_stop_relaunch_readback": "PASS",
+    "3_unsaved_write_stop_relaunch": "PASS against policy (Stop saves a bound disk)",
+    "4_ctrl_alt_del": "PASS (warm POST, DIR, next launch cold)",
+    "5_paratrooper_2x10min": "PASS",
+    "6_alley_cat_2x10min": "PASS for movement, jumps, lives lost and new games (games 3 and 4); window objective INCONCLUSIVE. Games 1 and 2 never left the joystick prompt (driver tap too short) and are not counted",
+    "7_rogue_play": "PASS for map, movement between rooms and the eight directions key by key (docs/validation/2026-11-30-de25-pcxt-rogue-directions/summary.md, same package); stairs objective INCONCLUSIVE (four tries on Level 1; Level 2 was reached on the previous package)",
+    "8_rogue_save_restore": "PASS",
+    "9_speed_and_pitch_vs_mame": "PASS: Paratrooper +0.08% and +0.22% speed, five tones within 2.6 cents; Alley Cat title tune 112-113 notes within 3.3 cents and fixed gameplay tones within 1.7 cents, same method on kit and MAME",
+    "sdram_100mhz_load": "PASS: FESMEM, 40 min, 153 passes over 444 KB of conventional memory, 0 errors"
+  },
+  "persistence_checks": [
+    "conformance save_kept: FreeDOS write saved to a shelf floppy and kept (both claims)",
+    "case 2: SAVED.TXT read back after save-disk, Stop and a cold relaunch",
+    "case 8: ROGUE.SAV present after save-disk, Stop and relaunch, and restored"
+  ],
+  "open": [
+    "power loss and cold power cycle (need Deano at the kit)",
+    "raw (unbound) insert and repeated relaunch from the TV menu (not in the plan)",
+    "Alley Cat window objective and Rogue stairs on this package (random, inconclusive)",
+    "memory-bound code runs 1.68x slower than MAME (FESMEM 15.8 s vs 9.4 s a pass); not compared with DE10 yet",
+    "a reproducible Quartus compile (#2182)"
+  ]
+}

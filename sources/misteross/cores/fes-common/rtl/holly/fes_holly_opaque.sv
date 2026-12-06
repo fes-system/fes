@@ -1,0 +1,217 @@
+// Tile commands and one triangle at a time.
+module fes_holly_opaque #(parameter bit TEXTURES = 0) (
+    output logic perspective_dividing,
+    input  logic clk, reset, dither,
+    input  logic cmd_valid,
+    output logic cmd_ready,
+    input  logic [1:0] cmd_op,
+    input  logic [4:0] cmd_x, cmd_y,
+    input  logic [15:0] cmd_color,
+    input  logic [31:0] clear_argb, clear_depth,
+    input  logic cmd_depth_equal, visibility, resolve, sorted_translucent, punch_through,
+    input  logic [7:0] alpha_ref,
+    input logic tag_read,
+    input logic [9:0] tag_address,
+    output logic [27:0] tag_data,
+    input logic [9:0] span_first,
+    input logic [4:0] span_last_x,
+    input  logic [26:0] primitive_tag,
+    input  logic signed [2:0][25:0] tri_x, tri_y,
+    input  logic [2:0][31:0] tri_depth,
+    input  logic [2:0][23:0] texture_depth,
+    input  logic signed [2:0][17:0] tri_u, tri_v,
+    input  logic [68:0] material,
+    input  logic [2:1][31:0] tri_argb,
+    input  logic [2:0][23:0] tri_offset,
+    input  logic texture_half_offset, texture_invalidate, texture_write,
+    input  logic [24:2] texture_write_word,
+    input  logic [2:0] texture_write_span,
+    output logic texture_valid,
+    input  logic texture_ready,
+    output logic [28:0] texture_address,
+    input  logic [255:0] texture_data,
+    input  logic draw_bank, drain_bank, drain_read,
+    input  logic [9:0] drain_address,
+    output logic pixel_valid,
+    input  logic pixel_ready,
+    output logic [15:0] pixel_color,
+    output logic [31:0] pixel_depth
+);
+    localparam logic [1:0] TRIANGLE = 1;
+    logic draw, tri_ready, fragment_valid, tile_ready, tile_valid, submit_triangle;
+    logic [4:0] fragment_x, fragment_y;
+    logic [31:0] fragment_depth;
+    logic [15:0] triangle_color;
+    logic triangle_depth_equal;
+    logic [2:0][34:0] fragment_weights;
+    logic [31:0] shaded_color, untextured_argb;
+    logic blend_fragment;
+    logic [34:0] triangle_area;
+    logic gouraud, rgb_valid;
+    logic fragment_ready, shaded_valid, textured, texture_busy, texture_input_ready;
+    logic [4:0] shaded_x, shaded_y;
+    logic [31:0] shaded_depth;
+
+    logic visibility_pass, resolve_pass, sorted_pass, punch_pass;
+    logic [26:0] active_tag;
+    wire shade = !visibility_pass;
+    wire shade_valid = fragment_valid && shade;
+
+    assign draw = (!tri_ready || texture_busy) && !reset;
+    assign cmd_ready = !draw && tile_ready;
+    assign submit_triangle = cmd_valid && cmd_ready && cmd_op == TRIANGLE;
+    wire alpha_pass = !punch_pass || shaded_color[31:24] >= alpha_ref;
+    assign tile_valid = draw ? (visibility_pass ? fragment_valid : textured ? shaded_valid && alpha_pass :
+                        shade_valid && (!gouraud || rgb_valid)) : cmd_valid && cmd_op != TRIANGLE;
+    assign fragment_ready = visibility_pass ? tile_ready : !shade ? 1'b1 : textured ? texture_input_ready : tile_ready && (!gouraud || rgb_valid);
+
+    always_ff @(posedge clk)
+        if (submit_triangle) begin
+            visibility_pass <= TEXTURES && visibility;
+            resolve_pass <= TEXTURES && resolve;
+            sorted_pass <= TEXTURES && sorted_translucent;
+            punch_pass <= TEXTURES && punch_through;
+            active_tag <= primitive_tag;
+            triangle_color <= cmd_color;
+            triangle_depth_equal <= cmd_depth_equal;
+        end
+
+    fes_holly_triangle triangle (
+        .clk, .reset, .tri_valid(submit_triangle), .clip_rows(!resolve_pass), .skip_depth(resolve_pass), .span_first(resolve ? span_first : 10'd0), .span_last_x, .tri_ready, .tri_x, .tri_y, .tri_depth,
+        .fragment_valid, .fragment_ready,
+        .fragment_x, .fragment_y, .fragment_depth, .triangle_area, .fragment_weights
+    );
+
+    if (TEXTURES) begin : texture_raster
+        logic [68:0] active_material;
+        logic signed [2:0][17:0] u, v;
+        logic [2:0][23:0] depth;
+        logic half_offset, sampler_ready, enqueue, dequeue;
+        logic interpolate_color;
+        logic [4:0] pending;
+        logic [3:0] read_slot, write_slot;
+        logic [41:0] positions [16];
+
+        // Keep coordinates in raster order across normalization, division and texture sampling.
+        assign texture_busy = pending != 0;
+        assign texture_input_ready = sampler_ready && !pending[4];
+        assign enqueue = shade_valid && textured && texture_input_ready;
+        assign dequeue = shaded_valid && tile_ready;
+        assign {shaded_x, shaded_y, shaded_depth} = positions[read_slot];
+
+        always_ff @(posedge clk) begin
+            if (reset) begin
+                pending <= 0;
+                read_slot <= 0;
+                write_slot <= 0;
+            end else begin
+                if (enqueue) begin
+                    positions[write_slot] <= {fragment_x, fragment_y, fragment_depth};
+                    write_slot <= write_slot + 1'b1;
+                end
+                if (dequeue)
+                    read_slot <= read_slot + 1'b1;
+                case ({enqueue, dequeue})
+                    2'b10: pending <= pending + 1'b1;
+                    2'b01: pending <= pending - 1'b1;
+                    default: ;
+                endcase
+            end
+        end
+        always_ff @(posedge clk) if (submit_triangle) begin
+            active_material <= material;
+            u <= tri_u;
+            v <= tri_v;
+            depth <= texture_depth;
+            half_offset <= texture_half_offset;
+            // A constant Gouraud color is exact at every sample, even when
+            // raster edge weights have been truncated independently.
+            interpolate_color <= material[62] &&
+                                 (material[51:20] != tri_argb[1] || material[51:20] != tri_argb[2]);
+        end
+        // The walker holds the covered pixel and its edge weights until accepted.
+        // Process RGB MSB first. After each bit, quotient and remainder give
+        // the exact weighted channel prefix divided by the triangle area.
+        logic [2:1][31:0] other_colors;
+        logic [2:0][23:0] offsets;
+        logic [2:0][31:0] colors;
+        assign colors = {other_colors, active_material[51:20]};
+        logic [3:0] step;
+        logic [3:0][7:0] channel;
+        assign untextured_argb = gouraud ? channel : active_material[51:20];
+        assign blend_fragment = textured ? !active_material[68] : active_material[64];
+        assign gouraud = !textured && interpolate_color;
+        assign rgb_valid = step == 8;
+        always_ff @(posedge clk) begin
+            if (submit_triangle) begin
+                other_colors <= tri_argb;
+                offsets <= tri_offset;
+            end
+            if (reset || !fragment_valid || fragment_ready)
+                step <= 0;
+            else if (gouraud && !rgb_valid)
+                step <= step + 1'b1;
+        end
+        for (genvar c = 0; c < 4; ++c) begin : rgb_channel
+            logic [34:0] remainder;
+            logic [36:0] sum, area, twice_area;
+            assign area = {2'b0, triangle_area};
+            assign twice_area = area << 1;
+            always_comb begin
+                sum = step == 0 ? 0 : {1'b0, remainder, 1'b0};
+                for (int vtx = 0; vtx < 3; ++vtx)
+                    if (colors[vtx][8*c + 7-int'(step[2:0])])
+                        sum += {2'b0, fragment_weights[vtx]};
+            end
+            always_ff @(posedge clk) if (shade_valid && gouraud && !rgb_valid) begin
+                if (sum >= twice_area) begin
+                    remainder <= 35'(sum - twice_area);
+                    channel[c] <= (channel[c] << 1) + 8'd2;
+                end else if (sum >= area) begin
+                    remainder <= 35'(sum - area);
+                    channel[c] <= (channel[c] << 1) + 8'd1;
+                end else begin
+                    remainder <= sum[34:0];
+                    channel[c] <= channel[c] << 1;
+                end
+            end
+        end
+        assign textured = active_material[63];
+        fes_holly_texture sampler (
+            .perspective_dividing, .clk, .reset, .invalidate_all(texture_invalidate),
+            .write_valid(texture_write), .write_word(texture_write_word), .write_span(texture_write_span),
+            .fragment_valid(shade_valid && textured && !pending[4]),
+            .fragment_ready(sampler_ready), .weights(fragment_weights),
+            .depth, .u, .v, .texture_format(active_material[67:66]), .linear_texture(active_material[65]),
+            .material(active_material[62:0]), .packed_gouraud(active_material[64]),
+            .vertex_colors(colors), .vertex_offsets(offsets), .half_offset,
+            .read_valid(texture_valid), .read_ready(texture_ready),
+            .read_address(texture_address), .read_data(texture_data),
+            .color_valid(shaded_valid), .color_ready(draw && tile_ready), .color(shaded_color)
+        );
+    end else begin : opaque_only
+        assign perspective_dividing = 0;
+        logic unused;
+        assign unused = &{1'b0, texture_depth, fragment_weights, triangle_area, tri_argb, tri_offset, tri_u, tri_v, material, texture_half_offset,
+                          texture_ready, texture_data, texture_invalidate, texture_write, texture_write_word, texture_write_span};
+        assign {untextured_argb, blend_fragment, gouraud, rgb_valid, textured, shaded_valid, shaded_color, texture_valid, texture_address,
+                texture_busy, texture_input_ready, shaded_x, shaded_y, shaded_depth} = '0;
+    end
+
+    fes_holly_tile #(.BLENDING(TEXTURES), .DEPTH_PLANE(0)) tile_buffer (
+        .clk, .reset, .dither, .cmd_valid(tile_valid), .cmd_ready(tile_ready),
+        .cmd_op(draw ? ((visibility_pass || resolve_pass) ? 2'd3 : TRIANGLE) : cmd_op),
+        .visibility(visibility_pass), .primitive_tag(active_tag), .tag_read, .tag_address, .tag_data,
+        .cmd_x(draw ? (textured && !visibility_pass ? shaded_x : fragment_x) : cmd_x),
+        .cmd_y(draw ? (textured && !visibility_pass ? shaded_y : fragment_y) : cmd_y),
+        .cmd_color(draw ? triangle_color : cmd_color),
+        .cmd_depth_equal(draw && (triangle_depth_equal || sorted_pass || punch_pass)),
+        .cmd_keep_depth(draw && sorted_pass),
+        .cmd_blend(draw && blend_fragment && !punch_pass),
+        .cmd_argb(draw ? (textured ? {punch_pass ? 8'hff : shaded_color[31:24], shaded_color[23:0]} :
+                         untextured_argb) : clear_argb),
+        .cmd_depth(draw ? (textured && !visibility_pass ? shaded_depth : fragment_depth) : clear_depth), .cmd_dx(32'sd0), .cmd_dy(32'sd0),
+        .draw_bank, .drain_bank, .drain_read, .drain_address,
+        .pixel_valid, .pixel_ready, .pixel_color, .pixel_depth
+    );
+endmodule

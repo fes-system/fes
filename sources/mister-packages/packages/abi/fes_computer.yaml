@@ -1,0 +1,733 @@
+schema: mister-packages.v1
+kind: abi
+id: fes.computer
+description: >-
+  FES home-computer mailbox. Fixed video is required; USB HID key state,
+  two controller ports, fixed stereo PCM audio and removable media units are
+  independently declared capabilities. Media units accept chunked CRC32
+  transfers and eject while execution runs, so a medium can be changed without
+  resetting the machine. Transport bits match the other FES GP ABIs. Minor 1
+  adds identity word 16 for capability bits 16..31, the ATA hard disk written
+  into the HPS DDR window, persistence words, a wall clock, the pc386
+  machine layout and the read-only PC/XT floppy.
+major: 1
+minor: 1
+tag: 4
+constants:
+  - name: FesComputerSignature
+    value: 0xf5000000
+  - name: FesComputerRequestMask
+    value: 0x80000000
+  - name: FesComputerOpcodeMask
+    value: 0x7f000000
+  - name: FesComputerIndexMask
+    value: 0x00ff0000
+  - name: FesComputerArgumentMask
+    value: 0x0000ffff
+  - name: FesComputerAckMask
+    value: 0x00800000
+  - name: FesComputerErrorMask
+    value: 0x00400000
+  - name: FesComputerResponseMask
+    value: 0x0000ffff
+  - name: FesComputerIdentityMagic0
+    value: 0x4546
+  - name: FesComputerIdentityMagic1
+    value: 0x3153
+  - name: FesComputerTransportMajor
+    value: 1
+  - name: FesComputerTransportMinor
+    value: 0
+  - name: FesComputerAbiTag
+    value: 4
+  - name: FesComputerAbiMajor
+    value: 1
+  - name: FesComputerAbiMinor
+    value: 1
+  # Existing endpoints continue to identify as 1.0. Extended endpoints
+  # explicitly opt into 1.1 and expose the second capability word.
+  - name: FesComputerExtendedAbiMinor
+    value: 1
+  - name: FesComputerIdentityMagic0Index
+    value: 0
+  - name: FesComputerIdentityMagic1Index
+    value: 1
+  - name: FesComputerIdentityTransportMajorIndex
+    value: 2
+  - name: FesComputerIdentityTransportMinorIndex
+    value: 3
+  - name: FesComputerIdentityAbiTagIndex
+    value: 4
+  - name: FesComputerIdentityAbiMajorIndex
+    value: 5
+  - name: FesComputerIdentityAbiMinorIndex
+    value: 6
+  - name: FesComputerIdentityCapabilitiesIndex
+    value: 7
+  - name: FesComputerIdentityBuildIDStartIndex
+    value: 8
+  - name: FesComputerIdentityWordCount
+    value: 16
+  # ABI 1.1: word 16 carries capability bits 16..31. An endpoint reporting
+  # minor 0 answers words 0..15 and rejects index 16; minor 1 answers 0..16.
+  - name: FesComputerIdentityCapabilitiesHighIndex
+    value: 16
+  - name: FesComputerIdentityExtendedWordCount
+    value: 17
+  - name: FesComputerOpcodeIdentity
+    value: 1
+  - name: FesComputerOpcodeExecution
+    value: 2
+  - name: FesComputerOpcodeKeyboardHid
+    value: 3
+  - name: FesComputerOpcodeControllerButtons
+    value: 4
+  - name: FesComputerOpcodeMediaInfo
+    value: 5
+  - name: FesComputerOpcodeMediaBegin
+    value: 6
+  - name: FesComputerOpcodeMediaChunk
+    value: 7
+  - name: FesComputerOpcodeMediaData
+    value: 8
+  - name: FesComputerOpcodeMediaCommit
+    value: 9
+  - name: FesComputerOpcodeMediaEject
+    value: 10
+  - name: FesComputerOpcodeMouseRelative
+    value: 11
+  - name: FesComputerOpcodeMediaSnapshotInfo
+    value: 12
+  - name: FesComputerOpcodeMediaSnapshotControl
+    value: 13
+  - name: FesComputerOpcodeMediaSnapshotChunk
+    value: 14
+  - name: FesComputerOpcodeMediaSnapshotData
+    value: 15
+  - name: FesComputerOpcodeDiskInfo
+    value: 16
+  - name: FesComputerOpcodeDiskControl
+    value: 17
+  # Same opcode numbers as fes.application / fes.simple-computer menu display.
+  - name: FesComputerOpcodeMenuInfo
+    value: 18
+  - name: FesComputerOpcodeMenuConfigure
+    value: 19
+  - name: FesComputerOpcodeMenuControl
+    value: 20
+  - name: FesComputerOpcodeMenuSubmit
+    value: 21
+  - name: FesComputerOpcodeDiskCommit
+    value: 22
+  - name: FesComputerOpcodeDiskDirty
+    value: 23
+  # fes.persistence.words 1.0, with the fes.simple-game semantics.
+  - name: FesComputerOpcodeDataControl
+    value: 24
+  - name: FesComputerOpcodeDataRead
+    value: 25
+  - name: FesComputerOpcodeDataWrite
+    value: 26
+  - name: FesComputerOpcodeDataInfo
+    value: 27
+  - name: FesComputerOpcodeWallClock
+    value: 28
+  # fes.keyboard.events 1.0. Opcodes 29..32 are fes.fabric.firmware-upload's.
+  - name: FesComputerOpcodeKeyboardEvent
+    value: 33
+  - name: FesComputerOpcodeKeyboardStatus
+    value: 34
+  - name: FesComputerMouseButtonMask
+    value: 3
+  - name: FesComputerMediaSnapshotInfoStride
+    value: 8
+  - name: FesComputerMediaSnapshotFlagsField
+    value: 0
+  - name: FesComputerMediaSnapshotLayoutTagField
+    value: 1
+  - name: FesComputerMediaSnapshotLayoutMajorField
+    value: 2
+  - name: FesComputerMediaSnapshotLayoutMinorField
+    value: 3
+  - name: FesComputerMediaSnapshotSizeLoField
+    value: 4
+  - name: FesComputerMediaSnapshotSizeHiField
+    value: 5
+  - name: FesComputerMediaSnapshotChunkMaxField
+    value: 6
+  - name: FesComputerMediaSnapshotEpochField
+    value: 7
+  - name: FesComputerMediaSnapshotReadyMask
+    value: 1
+  - name: FesComputerMediaSnapshotDirtyMask
+    value: 2
+  - name: FesComputerMediaSnapshotFrozenMask
+    value: 4
+  - name: FesComputerMediaSnapshotBusyMask
+    value: 8
+  - name: FesComputerMediaSnapshotFreeze
+    value: 0
+  - name: FesComputerMediaSnapshotResume
+    value: 1
+  - name: FesComputerMediaSnapshotSaved
+    value: 2
+  - name: FesComputerAtariStFloppyLayoutTag
+    value: 1
+  - name: FesComputerAtariStFloppyLayoutMajor
+    value: 1
+  - name: FesComputerAtariStFloppyLayoutMinor
+    value: 0
+  - name: FesComputerControlIndex
+    value: 0
+  - name: FesComputerExecutionHoldReset
+    value: 0
+  - name: FesComputerExecutionRelease
+    value: 1
+  - name: FesComputerErrorInvalidOpcode
+    value: 1
+  - name: FesComputerErrorInvalidIndex
+    value: 2
+  - name: FesComputerErrorInvalidArgument
+    value: 3
+  - name: FesComputerErrorInvalidState
+    value: 4
+  # USB HID keyboard state. Row r (0..7) carries Keyboard/Keypad page usages
+  # 16r..16r+15 in bits 0..15; usages 0..3 are reserved and must be zero.
+  # Row 8 carries the eight modifier usages 0xe0..0xe7 in bits 0..7.
+  - name: FesComputerKeyboardRowCount
+    value: 9
+  - name: FesComputerKeyboardUsageRows
+    value: 8
+  - name: FesComputerKeyboardModifierRow
+    value: 8
+  - name: FesComputerKeyboardRowMask
+    value: 0xffff
+  - name: FesComputerKeyboardReservedRow0Mask
+    value: 0x000f
+  - name: FesComputerKeyboardModifierMask
+    value: 0x00ff
+  - name: FesComputerKeyboardModifierFirstUsage
+    value: 0xe0
+  # fes.keyboard.events 1.0: one key a request. The index is the key's USB
+  # HID Keyboard/Keypad usage ID, the argument Release or Press. The response
+  # is the status word: whether this event was accepted, whether it is queued
+  # for delivery, and free-running six-bit counts of queued events delivered
+  # to the machine and dropped.
+  - name: FesComputerKeyboardEventRelease
+    value: 0
+  - name: FesComputerKeyboardEventPress
+    value: 1
+  - name: FesComputerKeyboardStatusAcceptedMask
+    value: 0x8000
+  - name: FesComputerKeyboardStatusQueuedMask
+    value: 0x4000
+  - name: FesComputerKeyboardStatusDeliveredMask
+    value: 0x003f
+  - name: FesComputerKeyboardStatusDroppedShift
+    value: 8
+  - name: FesComputerKeyboardStatusDroppedMask
+    value: 0x3f00
+  - name: FesComputerKeyboardStatusCountModulus
+    value: 64
+  - name: FesComputerControllerPortCount
+    value: 2
+  - name: FesComputerControllerButtonMask
+    value: 255
+  # Removable media units. Info index is unit*8+field; Begin and Chunk
+  # index is unit*4+word; Commit and Eject index is the unit.
+  - name: FesComputerMediaUnitCount
+    value: 8
+  - name: FesComputerMediaInfoStride
+    value: 8
+  - name: FesComputerMediaInfoMinLoField
+    value: 0
+  - name: FesComputerMediaInfoMinHiField
+    value: 1
+  - name: FesComputerMediaInfoMaxLoField
+    value: 2
+  - name: FesComputerMediaInfoMaxHiField
+    value: 3
+  - name: FesComputerMediaInfoChunkMaxField
+    value: 4
+  - name: FesComputerMediaInfoStateField
+    value: 5
+  - name: FesComputerMediaStateAbsent
+    value: 0
+  - name: FesComputerMediaStateEmpty
+    value: 1
+  - name: FesComputerMediaStateLoading
+    value: 2
+  - name: FesComputerMediaStateReady
+    value: 3
+  - name: FesComputerMediaHeaderStride
+    value: 4
+  - name: FesComputerMediaBeginTotalLoWord
+    value: 0
+  - name: FesComputerMediaBeginTotalHiWord
+    value: 1
+  - name: FesComputerMediaBeginCRC32LoWord
+    value: 2
+  - name: FesComputerMediaBeginCRC32HiWord
+    value: 3
+  - name: FesComputerMediaChunkOffsetLoWord
+    value: 0
+  - name: FesComputerMediaChunkOffsetHiWord
+    value: 1
+  - name: FesComputerMediaChunkLengthWord
+    value: 2
+  - name: FesComputerMediaMinBytes
+    value: 1
+  - name: FesComputerMediaMaxBytes
+    value: 33554432
+  - name: FesComputerMediaChunkMaxBytes
+    value: 512
+  - name: FesComputerMediaCRC32Initial
+    value: 0xffffffff
+  - name: FesComputerMediaCRC32Polynomial
+    value: 0xedb88320
+  - name: FesComputerMediaCRC32FinalXor
+    value: 0xffffffff
+  # fes.media.apple2-floppy 1.0: unit 0, exactly one 35-track 16-sector
+  # DOS 3.3 order image.
+  - name: FesComputerApple2FloppyUnit
+    value: 0
+  - name: FesComputerApple2FloppyBytes
+    value: 143360
+  # fes.media.spectrum-tape 2.0: unit 0, one PZX 1.0 image of up to 16 MiB,
+  # at least its 10-byte PZXT header. A shell declares one unit-0 medium.
+  # Capability bit 5 is unchanged from 1.0.
+  - name: FesComputerSpectrumTapeUnit
+    value: 0
+  - name: FesComputerSpectrumTapeMinBytes
+    value: 10
+  - name: FesComputerSpectrumTapeMaxBytes
+    value: 16777216
+  # fes.media.zx81-tape 1.0: unit 0, one .p memory image.
+  # Capability bit 11. A shell still declares only one unit-0 medium.
+  - name: FesComputerZx81TapeUnit
+    value: 0
+  - name: FesComputerZx81TapeMinBytes
+    value: 1
+  - name: FesComputerZx81TapeMaxBytes
+    value: 16384
+  # fes.media.zx81-tape-write 1.0 snapshot identity. Tag 2 is not the ST disk.
+  - name: FesComputerZx81TapeLayoutTag
+    value: 2
+  - name: FesComputerZx81TapeLayoutMajor
+    value: 1
+  - name: FesComputerZx81TapeLayoutMinor
+    value: 0
+  # fes.media.c64-disk 1.0: unit 0, exactly one 35-track D64 image.
+  # Capability bit 6. Bit 5 is the Spectrum tape.
+  - name: FesComputerC64DiskUnit
+    value: 0
+  - name: FesComputerC64DiskBytes
+    value: 174848
+  # fes.media.pcxt-floppy 1.0: one 40x2x9x512 raw disk. Writes require
+  # the separately negotiated fes.media.pcxt-floppy-write extension.
+  # It requires the extended 1.1 identity and capability bit 20.
+  - name: FesComputerPcxtFloppyUnit
+    value: 0
+  - name: FesComputerPcxtFloppyBytes
+    value: 368640
+  # Writable PC/XT snapshots are distinct from ST, tape and ATA layouts.
+  - name: FesComputerPcxtFloppyLayoutTag
+    value: 4
+  - name: FesComputerPcxtFloppyLayoutMajor
+    value: 1
+  - name: FesComputerPcxtFloppyLayoutMinor
+    value: 0
+  # fes.media.spectrum-disk 1.0: unit 1, a raw track image (FogCast
+  # internal/spectrumdisks): 8 or 16 KiB slots, a header and at most 86
+  # cylinders of two sides. Capability bit 15. A Spectrum shell may declare it beside
+  # its unit-0 cassette; the package's optional sub-interfaces name the
+  # controller.
+  - name: FesComputerSpectrumDiskUnit
+    value: 1
+  - name: FesComputerSpectrumDiskMinBytes
+    value: 8192
+  - name: FesComputerSpectrumDiskMaxBytes
+    value: 2834432
+  # fes.media.atari-st-floppy 1.0: unit 0, read-only 80x2x9x512 .st image.
+  - name: FesComputerAtariStFloppyUnit
+    value: 0
+  - name: FesComputerAtariStFloppyBytes
+    value: 737280
+  - name: FesComputerAtariStFloppyGeometryMinBytes
+    value: 368640
+  - name: FesComputerAtariStFloppyGeometryMaxBytes
+    value: 839680
+  - name: FesComputerAtariStFloppyGeometryMinTracks
+    value: 80
+  - name: FesComputerAtariStFloppyGeometryMaxTracks
+    value: 82
+  - name: FesComputerAtariStFloppyGeometryMinHeads
+    value: 1
+  - name: FesComputerAtariStFloppyGeometryMaxHeads
+    value: 2
+  - name: FesComputerAtariStFloppyGeometryMinSectors
+    value: 9
+  - name: FesComputerAtariStFloppyGeometryMaxSectors
+    value: 10
+  - name: FesComputerAtariStFloppySectorBytes
+    value: 512
+  - name: FesComputerAtariStFloppyGeometryLayoutMinor
+    value: 1
+  # fes.media.ata-disk 1.0: unit 0, a raw hard-disk image of 1..128 MiB in
+  # whole sectors, written by the runtime into the HPS DDR window at the
+  # offset below. The mailbox carries control, geometry, the CRC-32 and the
+  # dirty map, 16 chunks per DiskDirty word. DiskInfo index is unit*8+field.
+  - name: FesComputerAtaDiskUnit
+    value: 0
+  - name: FesComputerAtaDiskWindowOffset
+    value: 0x08000000
+  - name: FesComputerAtaDiskMinBytes
+    value: 1048576
+  - name: FesComputerAtaDiskMaxBytes
+    value: 134217728
+  - name: FesComputerAtaDiskSectorBytes
+    value: 512
+  - name: FesComputerAtaDiskMinSectors
+    value: 2048
+  - name: FesComputerAtaDiskMaxSectors
+    value: 262144
+  - name: FesComputerAtaDiskChunkBytes
+    value: 65536
+  - name: FesComputerAtaDiskChunkSectors
+    value: 128
+  - name: FesComputerAtaDiskMaxChunks
+    value: 2048
+  - name: FesComputerAtaDiskDirtyWordCount
+    value: 128
+  - name: FesComputerAtaDiskDirtyChunksPerWord
+    value: 16
+  - name: FesComputerAtaDiskMaxCylinders
+    value: 16383
+  - name: FesComputerAtaDiskMaxHeads
+    value: 16
+  - name: FesComputerAtaDiskMaxSectorsPerTrack
+    value: 63
+  - name: FesComputerDiskInfoStride
+    value: 8
+  - name: FesComputerDiskInfoMinLoField
+    value: 0
+  - name: FesComputerDiskInfoMinHiField
+    value: 1
+  - name: FesComputerDiskInfoMaxLoField
+    value: 2
+  - name: FesComputerDiskInfoMaxHiField
+    value: 3
+  - name: FesComputerDiskInfoChunkSectorsField
+    value: 4
+  - name: FesComputerDiskInfoStateField
+    value: 5
+  - name: FesComputerDiskInfoFlagsField
+    value: 6
+  - name: FesComputerDiskInfoEpochField
+    value: 7
+  # States 0..3 are the media unit states; verifying is the core's CRC pass.
+  - name: FesComputerDiskStateVerifying
+    value: 4
+  - name: FesComputerDiskFlagDirtyMask
+    value: 1
+  - name: FesComputerDiskFlagFrozenMask
+    value: 2
+  - name: FesComputerDiskFlagBusyMask
+    value: 4
+  - name: FesComputerDiskFlagErrorMask
+    value: 8
+  - name: FesComputerDiskControlPrepare
+    value: 0
+  - name: FesComputerDiskControlCommit
+    value: 1
+  - name: FesComputerDiskControlEject
+    value: 2
+  - name: FesComputerDiskControlFreeze
+    value: 3
+  - name: FesComputerDiskControlResume
+    value: 4
+  - name: FesComputerDiskControlSaved
+    value: 5
+  - name: FesComputerDiskCommitWordCount
+    value: 8
+  - name: FesComputerDiskCommitSizeLoWord
+    value: 0
+  - name: FesComputerDiskCommitSizeHiWord
+    value: 1
+  - name: FesComputerDiskCommitCylindersWord
+    value: 2
+  - name: FesComputerDiskCommitHeadsWord
+    value: 3
+  - name: FesComputerDiskCommitSectorsPerTrackWord
+    value: 4
+  - name: FesComputerDiskCommitCRC32LoWord
+    value: 5
+  - name: FesComputerDiskCommitCRC32HiWord
+    value: 6
+  - name: FesComputerDiskCommitReservedWord
+    value: 7
+  # fes.media.pc-floppy 1.0: drives A: (unit 1) and B: (unit 2) of a PC
+  # floppy controller beside the unit-0 ATA disk. The runtime writes each
+  # image into the HPS DDR window at the drive's offset; the Disk operations
+  # carry control, geometry and the CRC-32, with DiskCommit indexed
+  # unit*8+word. Unlike the ATA disk, Prepare, Commit and Eject are valid
+  # while execution runs, and DiskCommit word 7 carries write-protect.
+  - name: FesComputerPcFloppyUnitA
+    value: 1
+  - name: FesComputerPcFloppyUnitB
+    value: 2
+  - name: FesComputerPcFloppyWindowOffset
+    value: 0x01800000
+  - name: FesComputerPcFloppyWindowStride
+    value: 0x00400000
+  - name: FesComputerPcFloppyMinBytes
+    value: 163840
+  - name: FesComputerPcFloppyMaxBytes
+    value: 2949120
+  - name: FesComputerPcFloppySectorBytes
+    value: 512
+  - name: FesComputerPcFloppyMaxCylinders
+    value: 80
+  - name: FesComputerPcFloppyMaxHeads
+    value: 2
+  - name: FesComputerPcFloppyMaxSectorsPerTrack
+    value: 36
+  - name: FesComputerDiskCommitWriteProtectMask
+    value: 1
+  # fes.persistence.words 1.0 on this registry. Control index 0.
+  - name: FesComputerDataFreeze
+    value: 0
+  - name: FesComputerDataBegin
+    value: 1
+  - name: FesComputerDataCommit
+    value: 2
+  - name: FesComputerDataResume
+    value: 3
+  - name: FesComputerDataInfoWordCountIndex
+    value: 0
+  - name: FesComputerDataInfoLayoutTagIndex
+    value: 1
+  - name: FesComputerDataInfoLayoutMajorIndex
+    value: 2
+  - name: FesComputerDataInfoLayoutMinorIndex
+    value: 3
+  - name: FesComputerDataMaximumWords
+    value: 256
+  # fes.pc386.machine 1.0: 72 words, settings then CMOS. Tag 3 follows the
+  # snapshot layout tags 1 (ST disk) and 2 (ZX81 tape) in one tag space.
+  - name: FesComputerPc386MachineTag
+    value: 3
+  - name: FesComputerPc386MachineWordCount
+    value: 72
+  - name: FesComputerPc386PresetIndex
+    value: 0
+  - name: FesComputerPc386FrequencyIndex
+    value: 1
+  - name: FesComputerPc386CodeProfileIndex
+    value: 2
+  - name: FesComputerPc386TurboIndex
+    value: 3
+  - name: FesComputerPc386SbBaseIndex
+    value: 4
+  - name: FesComputerPc386SbIrqIndex
+    value: 5
+  - name: FesComputerPc386SbDmaIndex
+    value: 6
+  - name: FesComputerPc386ReservedIndex
+    value: 7
+  - name: FesComputerPc386CmosStartIndex
+    value: 8
+  - name: FesComputerPc386CmosWordCount
+    value: 64
+  # PresetMaxPerformance is the named maximum-performance option (ID 0), not
+  # an upper bound. PresetCount is 8, so valid preset IDs are 0..7.
+  # Presets 1 286-12, 2 386SX-16, 3 386DX-25, 4 386DX-33, 5 386DX-40,
+  # 6 486DX-33, 7 486DX2-66.
+  - name: FesComputerPc386PresetMaxPerformance
+    value: 0
+  - name: FesComputerPc386PresetCount
+    value: 8
+  # Frequency override in units of 100 kHz; 0 keeps the preset's frequency.
+  - name: FesComputerPc386FrequencyMin
+    value: 10
+  - name: FesComputerPc386FrequencyMax
+    value: 1000
+  - name: FesComputerPc386CodeProfileCoherent
+    value: 0
+  - name: FesComputerPc386CodeProfileQueue16
+    value: 1
+  - name: FesComputerPc386TurboPreset
+    value: 0
+  - name: FesComputerPc386TurboMax
+    value: 1
+  - name: FesComputerPc386SbBase220
+    value: 0x220
+  - name: FesComputerPc386SbBase240
+    value: 0x240
+  # IRQ 2, 3, 5 or 7, one bit per IRQ.
+  - name: FesComputerPc386SbIrqMask
+    value: 0xac
+  - name: FesComputerPc386SbIrqDefault
+    value: 7
+  - name: FesComputerPc386SbDma
+    value: 1
+  # fes.pcxt.machine 1.0: 4 settings words on tag 4 (following tag 3, fes.pc386.machine).
+  # Words 2 and 3 are reserved and must be zero.
+  - name: FesComputerPcxtMachineTag
+    value: 4
+  - name: FesComputerPcxtMachineWordCount
+    value: 4
+  - name: FesComputerPcxtVideoCardIndex
+    value: 0
+  - name: FesComputerPcxtMonoTintIndex
+    value: 1
+  - name: FesComputerPcxtReserved0Index
+    value: 2
+  - name: FesComputerPcxtReserved1Index
+    value: 3
+  - name: FesComputerPcxtVideoCardCga
+    value: 0
+  - name: FesComputerPcxtVideoCardMda
+    value: 1
+  - name: FesComputerPcxtVideoCardHercules
+    value: 2
+  - name: FesComputerPcxtVideoCardMax
+    value: 2
+  - name: FesComputerPcxtMonoTintWhite
+    value: 0
+  - name: FesComputerPcxtMonoTintGreen
+    value: 1
+  - name: FesComputerPcxtMonoTintAmber
+    value: 2
+  - name: FesComputerPcxtMonoTintMax
+    value: 2
+  # fes.rtc.wall-clock 1.0: four binary words, staged in order; word 3
+  # applies them. Weekday counts 1 (Sunday) to 7 as the MC146818 does.
+  - name: FesComputerWallClockWordCount
+    value: 4
+  - name: FesComputerWallClockYearWord
+    value: 0
+  - name: FesComputerWallClockMonthDayWord
+    value: 1
+  - name: FesComputerWallClockHourMinuteWord
+    value: 2
+  - name: FesComputerWallClockSecondWeekdayWord
+    value: 3
+  - name: FesComputerWallClockMinYear
+    value: 1980
+  - name: FesComputerWallClockMaxYear
+    value: 2099
+interfaces:
+  - id: fes.video.fixed-720p60
+    major: 1
+    minor: 0
+    capability_bit: 0
+  - id: fes.keyboard.hid
+    major: 1
+    minor: 0
+    capability_bit: 1
+  - id: fes.gamepad.ports
+    major: 1
+    minor: 0
+    capability_bit: 2
+  - id: fes.audio.pcm-s16-stereo-48k
+    major: 1
+    minor: 0
+    capability_bit: 3
+  - id: fes.media.apple2-floppy
+    major: 1
+    minor: 0
+    capability_bit: 4
+  - id: fes.media.spectrum-tape
+    major: 2
+    minor: 0
+    capability_bit: 5
+  - id: fes.media.c64-disk
+    major: 1
+    minor: 0
+    capability_bit: 6
+  - id: fes.media.atari-st-floppy
+    major: 1
+    minor: 0
+    capability_bit: 7
+  - id: fes.mouse.relative
+    major: 1
+    minor: 0
+    capability_bit: 8
+  - id: fes.media.atari-st-floppy-write
+    major: 1
+    minor: 0
+    capability_bit: 9
+  - id: fes.media.atari-st-floppy-geometry
+    major: 1
+    minor: 0
+    capability_bit: 10
+  - id: fes.media.zx81-tape
+    major: 1
+    minor: 0
+    capability_bit: 11
+  # fes.memory.hps-ddr 1.0 and fes.video.session-display 1.0 reuse the
+  # application menu opcodes 18-21 and the reserved DDR slots. They are an
+  # in-session plane: open presents launcher frames, close restores machine
+  # pixels. Bits 12 and 13 stay clear on computers that do not implement them.
+  - id: fes.memory.hps-ddr
+    major: 1
+    minor: 0
+    capability_bit: 12
+  - id: fes.video.session-display
+    major: 1
+    minor: 0
+    capability_bit: 13
+  # Whole-image capture of a BASIC SAVE. Requires fes.media.zx81-tape.
+  # The saved bytes are independent of the loaded cassette.
+  - id: fes.media.zx81-tape-write
+    major: 1
+    minor: 0
+    capability_bit: 14
+  # Removable disk on unit 1, beside a unit-0 cassette.
+  - id: fes.media.spectrum-disk
+    major: 1
+    minor: 0
+    capability_bit: 15
+  # ABI 1.1, identity word 16. The ATA disk keeps its image in the DDR window,
+  # so it requires fes.memory.hps-ddr; the machine layout requires the
+  # persistence transport.
+  - id: fes.media.ata-disk
+    major: 1
+    minor: 0
+    capability_bit: 16
+  - id: fes.persistence.words
+    major: 1
+    minor: 0
+    capability_bit: 17
+  - id: fes.rtc.wall-clock
+    major: 1
+    minor: 0
+    capability_bit: 18
+  - id: fes.pc386.machine
+    major: 1
+    minor: 0
+    capability_bit: 19
+  - id: fes.media.pcxt-floppy
+    major: 1
+    minor: 0
+    capability_bit: 20
+  - id: fes.media.pcxt-floppy-write
+    major: 1
+    minor: 0
+    capability_bit: 21
+  # Drives A: and B: on units 1 and 2, beside fes.media.ata-disk on unit 0,
+  # whose Disk operations they share. Requires fes.memory.hps-ddr.
+  - id: fes.media.pc-floppy
+    major: 1
+    minor: 0
+    capability_bit: 22
+  - id: fes.pcxt.machine
+    major: 1
+    minor: 0
+    capability_bit: 23
+  # Key press and release events; a core declares this or fes.keyboard.hid.
+  - id: fes.keyboard.events
+    major: 1
+    minor: 0
+    capability_bit: 24

@@ -1,0 +1,76 @@
+{
+  "kit_serial": "TRWU8J8G",
+  "kit_id": "de25-j8g",
+  "core_id": "fes.pc386",
+  "model": "486sx",
+  "package_id": "2d525ff3b895a9a3e14d423454733720cb8c7796c24b0e9ed416b842a9188b98",
+  "package_sha256": "644e2362d2246f68175366c14d3606de0de90af2ab8141a8e55d44ba95ed9ac0",
+  "package_size_bytes": 3879424,
+  "core_rbf_size_bytes": 3874816,
+  "rbf_sha256": "ccc1520df340d83971aa02deb7080d99b2a280a74f456a3a09a482ba0f94d872",
+  "build_id": "d77525e43665a3ed61230c102747e3e1",
+  "classification": "de25-pc386-package-candidate",
+  "package_timing_admission": true,
+  "source_revision": "3f0965afa5a8b4b8900fcee31f2432c316982d00",
+  "toolchain": "Quartus Pro 26.3",
+  "seal": {
+    "script": "scripts/powerboat/de25-seal-auto.sh at the source revision, run from a private clone under the Quartus Pro lease (kit/pc386-reseal-seal.sh)",
+    "selection": "de25:fes.pc386@486sx",
+    "all_reported_timing_pass": true,
+    "unreviewed_failed_rules": 0,
+    "worst_setup_slack_ns": {
+      "fes_machine_pll|machine_pll_outclk0": "0.011",
+      "fes_video_inst|video_clock|iopll_0_outclk0": "0.188",
+      "HDMI_TX_CLK": "0.904"
+    },
+    "worst_hold_slack_ns": {
+      "fes_video_inst|video_clock|iopll_0_outclk0": "0.000",
+      "fes_machine_pll|machine_pll_outclk0": "0.001",
+      "HDMI_TX_CLK": "6.140"
+    }
+  },
+  "verdict": "PASS",
+  "date": "2026-11-30",
+  "runner": "scripts/powerboat/hil-de25-core.sh with the operator hold in kit/hil-pc386-reseal.diff",
+  "claim": {
+    "evidence": "powerboat:/data/de25-pc386-reseal/K1-4",
+    "in_use": "2026-11-30T05:25:46+02:00",
+    "free": "2026-11-30T06:09:33+02:00"
+  },
+  "kit_environment": {
+    "boot_id": "7fe4f294-65e1-48d7-a6a7-f74d70355ed7",
+    "tested_kit_sw_bundle": "d771dffe04e826898033bd5a73e96120a65c9b77ada3b155ef6064a577d79de5",
+    "mister_runtime_sha256": "8d58a6b9cc5793420bd53e7806d2aae75147a7ed209da1f9c35ad1a0ca162179",
+    "restored_baseline_kit_sw_bundle": "cbf468031a31e6af75f385ced40b03f7d255bdf580c44353fb5518bf9736a1f6"
+  },
+  "checks": {
+    "freedos": {
+      "generation": 1,
+      "frame": "frames/smoke-freedos.png"
+    },
+    "freedos_relaunch": {
+      "generation": 2
+    },
+    "save_relaunch": {
+      "frame": "frames/smoke-save-relaunch.png"
+    },
+    "doom_e1m1": {
+      "frame_delta": 0.1534,
+      "audio": "peak_rms=2561 loud_windows=5/34",
+      "frame": "frames/smoke-doom-e1m1.png"
+    },
+    "doom_stop": "idle",
+    "freedos_stop": "idle"
+  },
+  "restore": {
+    "passed": true,
+    "checks_passed": "21/21",
+    "boot_id_unchanged": true,
+    "menu_on_hdmi": "PASS",
+    "frame": "frames/restore-menu.png"
+  },
+  "black_frames": {
+    "rule": "peak luma <= 7, full range (#2453); kit/count_black.py",
+    "stills": "15 of 201, all listed in summary.md: 13 first boot polls within 4 s of a launch, 2 Black Gate captures 3 s after JOURNEY ONWARD"
+  }
+}

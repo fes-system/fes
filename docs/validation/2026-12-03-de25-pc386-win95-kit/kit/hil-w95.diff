@@ -1,0 +1,31 @@
+--- scripts/powerboat/hil-de25-core.sh
++++ hil-w95.sh
+@@ -244,7 +244,7 @@
+ assert b['target_id']=='e2a51a4f-bae2-4041-a4e4-51f6774d4e45'
+ PY
+ TAG="lander-hilq D25 fes#$PR @ $HEAD"
+-printf '\n## KIT D25 IN USE (de25-j8g) — owner HILQ, PR %s, head %s, scope exact-head package HIL; evidence %s; started %s.\n' "$PR" "$HEAD" "$D" "$(date -Is)" >> "$STATUS"
++printf '\n## KIT D25 IN USE (de25-j8g) — owner Claude-w95-2548, PR %s, head %s, scope exact-main pc386 486sx package HIL + Windows 95 OSR2.5 boot to the desktop (#2548 step 3, operator hold); evidence %s; started %s.\n' "$PR" "$HEAD" "$D" "$(date -Is)" >> "$STATUS"
+ echo "START $TAG" | tee -a "$D/logs/driver.log"
+ PASS=0; RESTORE=0; HOSTPID=; SWAP_HOME=$D/private-home; API=127.0.0.1:19789
+ fail(){ echo "$*" | tee -a "$D/logs/driver.log"; }
+@@ -419,6 +419,19 @@
+   # Leave the kit idle before the next package.
+   curl --noproxy '*' -sS --max-time 30 -H 'Content-Type: application/json' -d '{"target":"de25"}' "http://$API/api/v1/session/stop" > "$OUT/stop-after-smoke.json" 2>/dev/null || true
+ done
++# OPERATOR HOLD (#2548 step 3): Windows 95 OSR2.5 on the pc386 486SX under this claim, after the smoke
++# and before Stop and restore.
++if [ "$SW_READY" = 1 ]; then
++  echo "operator hold start $(date -Is)" | tee -a "$D/logs/driver.log"
++  set +e
++  HOLD_API="http://$API" HOLD_FOGCAST="$PRIVATE_FOGCAST" HOLD_SRC="$FES_SOURCE" HOLD_PKG="${PKGS[0]}" HOLD_D="$D" \
++    HOLD_TARGET_ID="$TARGET_ID" timeout --kill-after=60s 1800 bash /data/claude-w95-seal/run/w95-hold.sh >"$D/logs/hold.log" 2>&1
++  HOLD_RC=$?
++  set -e
++  echo "operator hold rc=$HOLD_RC $(date -Is)" | tee -a "$D/logs/driver.log"
++  [ "$HOLD_RC" = 0 ] || { fail "operator hold rc=$HOLD_RC"; ALL_PASS=0; }
++  curl --noproxy '*' -sS --max-time 30 -H 'Content-Type: application/json' -d '{"target":"de25"}' "http://$API/api/v1/session/stop" > "$D/out/stop-after-hold.json" 2>/dev/null || true
++fi
+ PASS=$ALL_PASS
+ # Stop is repeated idempotently, then the recorded baseline bundle is reactivated.
+ curl --noproxy '*' -sS --max-time 30 -H 'Content-Type: application/json' -d '{"target":"de25"}' "http://$API/api/v1/session/stop" > "$D/out/stop-final.json" || true

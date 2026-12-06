@@ -1,0 +1,118 @@
+{
+  "classification": "feasibility replay of the sealed checkpoint; CPU, no route; not seal evidence",
+  "core_rbf_sha256": "afca463c148dd4164fd20830303b10868cb553279af90fdf45ea4857267910b7",
+  "routed_json_sha256": "019055808d7486eea199ac151c402c68f949c2edba3daca65c1c7d6634ce9c8f",
+  "nextpnr_sha256": "0dd582cb6f87905cc256f624f37b119c56d60ae95e8a373b5520b61ee8b30b55",
+  "baseline_rbf_sha256": "232f61878eef3d7bce63075e3c7043a87a8c046b2e15fe7dcfcf02db96b12f4f",
+  "baseline_fmax": {
+    "display.pixel_clk": {
+      "achieved": 79.6305160522461,
+      "constraint": 74.25006866455078
+    },
+    "ram_clock.clocks[0]": {
+      "achieved": 102.0199966430664,
+      "constraint": 100
+    },
+    "ram_clock.clocks[1]": {
+      "achieved": 121.06683349609375,
+      "constraint": 100
+    }
+  },
+  "pad_census": {
+    "MISTRAL_SDROUT": 22,
+    "MISTRAL_SDRIO": 16
+  },
+  "clock_at_pad_ns": [
+    3.084,
+    6.79
+  ],
+  "chip_ns": {
+    "tAC": 6.0,
+    "tOH": 2.5,
+    "tIS": 1.5,
+    "tIH": 0.8
+  },
+  "runs": {
+    "zero-flight": {
+      "flight_ns": [
+        0.0,
+        0.0
+      ],
+      "delays_ns": {
+        "read": [
+          -4.416,
+          2.79
+        ],
+        "out": [
+          -7.59,
+          -1.584
+        ]
+      },
+      "rbf_sha256": "232f61878eef3d7bce63075e3c7043a87a8c046b2e15fe7dcfcf02db96b12f4f",
+      "groups": {
+        "read": {
+          "endpoints": 16,
+          "checked": 16,
+          "cells": 16,
+          "worst_setup_ns": 0.691,
+          "worst_hold_ns": 0.244
+        },
+        "write": {
+          "endpoints": 34,
+          "checked": 34,
+          "cells": 18,
+          "worst_setup_ns": -0.338,
+          "worst_hold_ns": -1.376
+        },
+        "command": {
+          "endpoints": 20,
+          "checked": 20,
+          "cells": 20,
+          "worst_setup_ns": -0.189,
+          "worst_hold_ns": -1.489
+        }
+      }
+    },
+    "declared-flight": {
+      "flight_ns": [
+        0.1,
+        0.7
+      ],
+      "delays_ns": {
+        "read": [
+          -4.216,
+          4.19
+        ],
+        "out": [
+          -8.19,
+          -0.984
+        ]
+      },
+      "rbf_sha256": "232f61878eef3d7bce63075e3c7043a87a8c046b2e15fe7dcfcf02db96b12f4f",
+      "groups": {
+        "read": {
+          "endpoints": 16,
+          "checked": 16,
+          "cells": 16,
+          "worst_setup_ns": -0.709,
+          "worst_hold_ns": 0.444
+        },
+        "write": {
+          "endpoints": 34,
+          "checked": 34,
+          "cells": 18,
+          "worst_setup_ns": -0.938,
+          "worst_hold_ns": -1.975
+        },
+        "command": {
+          "endpoints": 20,
+          "checked": 20,
+          "cells": 20,
+          "worst_setup_ns": -0.789,
+          "worst_hold_ns": -2.088
+        }
+      }
+    }
+  },
+  "script_sha256": "fc03a51f0d5f555c0bd3ae704fd5e6bf5830e75eed9e15e56b696b11f001c303"
+}

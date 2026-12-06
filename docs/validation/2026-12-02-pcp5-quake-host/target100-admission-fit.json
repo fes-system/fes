@@ -1,0 +1,40 @@
+{
+  "classification": "DE25 P5 101 MHz late-admission diagnostic fit, hold passed, setup failed, not sealed or deployed",
+  "rtl_and_clock_source_revision": "fb48a0bcee5f6527e18e1af71d45983749e316ba",
+  "transport_revision": "6a586a353ca488a4c1412f3c885c44b0181e7cd5",
+  "clock_hz": 101075269,
+  "seed": 2,
+  "quartus": "Version 26.3.0 Build 114 10/14/2026 SC Pro Edition",
+  "build_id": "efb1949f8aded5aa2f0d1202e74faa77",
+  "hardware_acceptance": false,
+  "timequest_closed": false,
+  "machine_period_ns": 9.893,
+  "machine_setup_slack_ns": -4.728,
+  "machine_setup_tns_ns": -24384.105,
+  "machine_hold_slack_ns": 0.000,
+  "machine_hold_tns_ns": 0.000,
+  "restricted_fmax_reported_mhz": 68.39,
+  "timing_summary_rows": 166,
+  "negative_timing_summary_rows": 1,
+  "alms_used": 42849.5,
+  "alms_available": 46800,
+  "m20ks_used": 134,
+  "setup_path": {
+    "source": "scalar|mem_alu_rm[1]~BLOCK_INPUT_MUX_PASSTHROUGH_X47_Y30_N0_I17_dff",
+    "destination": "scalar|mem_alu_rm[1]~BLOCK_INPUT_MUX_PASSTHROUGH_X47_Y30_N0_I33_dff",
+    "data_delay_ns": 14.852,
+    "path_family": "scalar early address selectors, shared GPR mux, data address formation, bounds and scalar request feedback"
+  },
+  "leased_cloud_run": "/data/projects/fes-quartus/runs/6a586a353ca4-20261205T130058Z-pcp5-101mhz-issue-cut-seed2-ac011d",
+  "retained_cloud_database": "/data/projects/fes-quartus/retained/pcp5-6a586a353ca4",
+  "retained_evidence": {
+    "directory": "/home/deano/fes/out/cache/pcp5-100/cloud-seed2-6a586a353ca4",
+    "sha256": {
+      "golden_top.fit.rpt": "f66053fa5a1b5e7eddbe3b744c60006338aa4c0216a27e5091ff6936ed01b848",
+      "golden_top.sta.rpt": "2d11c4c0eaa25216409d241c12de0a4d8390c9d1b2bc4725455f0ea146cb66d6",
+      "golden_top.sta.summary": "2c205218e47e467330cb50db98f5b9592dd6bd4eb3343aa5d7975e5b29b05be8",
+      "scalar-paths.log": "9fd5a51487343aba454dbf634080acf736291d65b462f1f4b8caf1957d39173d",
+      "shell-fit.json": "05a634acd0157bbea6d10b1498768e584a7d93b33f5bd22441daed4bb5e9a1f5"
+    }
+  }
+}

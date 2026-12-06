@@ -1,0 +1,163 @@
+--- a/sources/misteross/cores/fes-pc386/sim/system_tb.cpp
++++ b/sources/misteross/cores/fes-pc386/sim/system_tb.cpp
+@@ -215,7 +215,8 @@
+         sys_ps = 1e12 / clock_hz;
+         limit = uint64_t(limit_seconds * clock_hz);
+         geometry();
+-        write_test();
++        if (!std::getenv("FES_PCP5_UNMODIFIED_DISK")) write_test();
++        else std::printf("WRITE-TEST disabled for byte-exact guest media\n");
+     }
+ 
+     std::string run() {
+@@ -232,7 +233,25 @@
+                 if (cycles % 16 == 0) watch();
+                 if (cycles > limit) reason = "limit";
+             }
+-            if (reason == "prompt" && do_input_exercise) exercise_input();
++            if (reason == "prompt" && std::getenv("FES_PCP5_QUAKE_LAUNCH")) {
++                booted = true;
++                if (type("cd \\marks\\quakes\n") &&
++                    run_until(2, [&] { return last_row() == "C:\\MARKS\\QUAKES>"; }) &&
++                    type("cwsdpmi -p -s-\n")) {
++                    // Wait for the loader to install, including any mode transitions.
++                    if (run_until(3, [&] { return last_row() == "C:\\MARKS\\QUAKES>"; })) {
++                        std::printf("EXTENDER-RETURNED cycles=%llu prompt=%s\n",
++                                    (unsigned long long)cycles,last_row().c_str());
++                        if (type("quake -nosound -nocdaudio +vid_mode 0 +timedemo demo1\n")) run_until(8);
++                    }
++                }
++                if (reason=="prompt") reason="command-observation-window";
++            } else if (reason=="prompt" && std::getenv("FES_PCP5_ECHO_ONLY")) {
++                booted=true;
++                bool echoed=type(std::string("echo ")+ECHO_TEXT+"\n") &&
++                     run_until(2, [&] {return screen_has(ECHO_TEXT) && last_row()==prompt;});
++                check(echoed,"the keyboard echo printed on the pristine locked guest");
++            } else if (reason == "prompt" && do_input_exercise) exercise_input();
+             if (reason == "prompt") {
+                 // The picture must still be live at the end: four more 720p
+                 // frame times after the exercise, whose rasters the gate counts.
+@@ -587,21 +606,24 @@
+         std::copy(next, next + 9, rows);
+     }
+     bool tap(uint8_t usage, bool shift) {
++        const double interval=std::getenv("FES_PCP5_QUAKE_LAUNCH") ? 0.004 : 0.008;
+         key_rows(usage, shift, true);
+-        if (!run_until(0.008)) return false;
++        if (!run_until(interval)) return false;
+         key_rows(usage, shift, false);
+-        return run_until(0.008);
++        return run_until(interval);
+     }
+     bool type(const std::string &text) {
+         std::string shown = text;
+         std::replace(shown.begin(), shown.end(), '\n', '|');
+         std::printf("TYPED %llu %s\n", (unsigned long long)cycles, shown.c_str());
+         for (char c : text) {
+-            bool shift = (c >= 'A' && c <= 'Z') || c == ':' || c == '!';
++            bool shift = (c >= 'A' && c <= 'Z') || c == ':' || c == '!' || c == '+' || c == '_';
+             char lower = c >= 'A' && c <= 'Z' ? char(c - 'A' + 'a') : c;
+             uint8_t usage = lower >= 'a' && lower <= 'z' ? uint8_t(0x04 + lower - 'a')
+                           : lower >= '1' && lower <= '9' ? uint8_t(0x1e + lower - '1')
+-                          : lower == '!' ? 0x1e : lower == ':' ? 0x33 : lower == ' ' ? 0x2c : lower == '\n' ? 0x28 : 0;
++                          : lower == '!' ? 0x1e : lower == ':' ? 0x33 : lower == ' ' ? 0x2c :
++                            lower == '\\' ? 0x31 : (lower == '-' || lower == '_') ? 0x2d : lower == '+' ? 0x2e :
++                            lower == '.' ? 0x37 : lower == '0' ? 0x27 : lower == '\n' ? 0x28 : 0;
+             if (!usage) throw std::runtime_error("system_tb cannot type that");
+             if (!tap(usage, shift)) return false;
+         }
+@@ -925,8 +947,23 @@
+         return uint64_t(top.status[2 * n]) | uint64_t(top.status[2 * n + 1]) << 32;
+     }
+ 
++    bool last_pe = false, answered_fkeys=false, answered_config_menu=false;
++    uint64_t release_enter=0;
+     void watch() {
++        bool pe = (top.rootp->pc386_de25_sim__DOT__system__DOT__cpu__DOT__engine__DOT__scalar__DOT__cr0 & 1) != 0;
++        if (pe != last_pe) {
++            uint64_t s1 = status(1);
++            std::printf("CR0-PE %d cycles=%llu retired=%llu %04x:%08x\n",pe,
++                (unsigned long long)cycles,(unsigned long long)(status(0)>>32),
++                (unsigned)(s1&65535),(unsigned)(s1>>32));
++            last_pe=pe;
++        }
+         uint64_t s0 = status(0);
++        if (!(cycles & ((1u<<22)-1))) {
++            uint64_t s1=status(1);
++            std::printf("BOOT-TRACE %llu retired=%llu %04x:%08x %s\n",(unsigned long long)cycles,
++                        (unsigned long long)(s0>>32),(unsigned)(s1&65535),(unsigned)(s1>>32),last_row().c_str());
++        }
+         int post = int((s0 >> 8) & 0xff);
+         if (post != last_post) {
+             std::printf("POST %02x %llu\n", post, (unsigned long long)cycles);
+@@ -944,6 +981,22 @@
+         if (s0 & 2) { reason = "stopped"; return; }
+         if ((s0 >> 32) != retired) { retired = s0 >> 32; progress_at = cycles; }
+         else if (cycles - progress_at > uint64_t(clock_hz) * 2) { reason = "stalled"; return; }
++        if (release_enter && cycles>=release_enter) {
++            key_rows(0x28,false,false);
++            release_enter=0;
++        }
++        if (std::getenv("FES_PCP5_DEFAULT_ENTER") && !release_enter && !booted &&
++            !(cycles&0xffffu) && (!answered_fkeys || !answered_config_menu)) {
++            const std::string row=last_row();
++            bool fkeys=!answered_fkeys && row.find("F5 to skip CONFIG.SYS")!=std::string::npos;
++            bool menu=!answered_config_menu && row.find("Select from Menu [0123]")!=std::string::npos;
++            if (fkeys || menu) {
++                std::printf("BOOT-KEY Enter at default %s cycles=%llu\n",fkeys ? "F5/F8 prompt" : "CONFIG menu",(unsigned long long)cycles);
++                key_rows(0x28,false,true);
++                release_enter=cycles+clock_hz/200;
++                answered_fkeys|=fkeys; answered_config_menu|=menu;
++            }
++        }
+         // The screen, every 50 ms: the prompt alone on the last row, twice.
+         if (!booted && cycles - last_screen >= clock_hz / 20) {
+             last_screen = cycles;
+@@ -956,6 +1009,47 @@
+ 
+     void print_status() {
+         uint64_t s0 = status(0), s1 = status(1);
++        const uint32_t csbase=top.rootp->pc386_de25_sim__DOT__system__DOT__cpu__DOT__engine__DOT__scalar__DOT__cs_base;
++        const uint32_t cr0=top.rootp->pc386_de25_sim__DOT__system__DOT__cpu__DOT__engine__DOT__scalar__DOT__cr0;
++        const uint32_t p=csbase+uint32_t(s1>>32);
++        std::printf("EXECUTION linear=%08x fetch=%08x CR0=%08x CR3=%08x CS.base=%08x\n",p,top.rootp->pc386_de25_sim__DOT__system__DOT__cpu__DOT__engine__DOT__fetch_addr,cr0,top.rootp->pc386_de25_sim__DOT__system__DOT__cpu__DOT__engine__DOT__scalar__DOT__cr3,csbase);
++        const auto cr3=top.rootp->pc386_de25_sim__DOT__system__DOT__cpu__DOT__engine__DOT__scalar__DOT__cr3;
++        const auto cr4=top.rootp->pc386_de25_sim__DOT__system__DOT__cpu__DOT__engine__DOT__scalar__DOT__cr4;
++        auto ram_address=[&](uint32_t address) {
++            return address<0xa0000 || (address>=0xc8000 && address<0xf0000) ||
++                   (address>=0x100000 && address<0x1000000);
++        };
++        auto physical_byte=[&](uint32_t address) {
++            return window.byte(pc386::GUEST_OFFSET+(s0&4 ? address&~0x100000u : address));
++        };
++        auto entry=[&](uint32_t address) {
++            if (!ram_address(address) || !ram_address(address+3)) return uint32_t(0);
++            uint32_t value=0;
++            for (unsigned j=0;j<4;++j) value|=uint32_t(physical_byte(address+j))<<(8*j);
++            return value;
++        };
++        uint8_t guest[16]{};
++        bool mapped=true;
++        for (unsigned j=0;j<sizeof(guest);++j) {
++            uint32_t linear=p+j,phys=linear;
++            if (cr0&0x80000000u) {
++                uint32_t pde=entry((cr3&0xfffff000u)+4*(linear>>22));
++                if (!(pde&1)) { mapped=false; break; }
++                if ((pde&0x80) && (cr4&0x10)) phys=(pde&0xffc00000u)|(linear&0x3fffffu);
++                else {
++                    uint32_t pte=entry((pde&0xfffff000u)+4*((linear>>12)&1023));
++                    if (!(pte&1)) { mapped=false; break; }
++                    phys=(pte&0xfffff000u)|(linear&4095);
++                }
++            }
++            if (!ram_address(phys)) { mapped=false; break; }
++            guest[j]=physical_byte(phys);
++        }
++        if (mapped) {
++            std::printf("GUEST-RAM %08x",p);
++            for (unsigned b:guest) std::printf(" %02x",b);
++            std::putchar('\n');
++        }
+         std::printf("STATUS running=%llu halted=%llu stopped=%llu a20m=%llu intr=%llu governed=%llu post=%02llx cpu_resets=%llu "
+                     "retired=%llu cs=%04llx vector=%02llx eip=%08llx frames_shown=%llu scanout_underflows=%llu "
+                     "capture_drops=%llu present_underflows=%llu plane_underflows=%llu samples=%llu "

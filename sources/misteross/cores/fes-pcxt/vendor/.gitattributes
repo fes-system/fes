@@ -1,0 +1,2 @@
+# Preserve pinned upstream EOF bytes while checking other whitespace.
+kf8255/*.sv whitespace=-blank-at-eof

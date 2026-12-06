@@ -1,0 +1,19 @@
+attempt 1 rc=3 verdict=NOTSTARTED 2026-12-03T19:07:30+02:00
+attempt 2 rc=3 verdict=NOTSTARTED 2026-12-03T19:16:42+02:00
+attempt 3 rc=3 verdict=NOTSTARTED 2026-12-03T21:23:34+02:00
+attempt 4 rc=255 verdict= 2026-12-03T21:31:51+02:00
+DONE 2026-12-03T21:31:51+02:00
+attempt 5 rc=3 verdict=NOTSTARTED 2026-12-03T21:35:26+02:00
+attempt 6 rc=3 verdict=NOTSTARTED 2026-12-03T21:41:38+02:00
+attempt 7 rc=3 verdict=NOTSTARTED 2026-12-03T22:08:38+02:00
+attempt 8 rc=3 verdict=NOTSTARTED 2026-12-03T22:26:39+02:00
+attempt 9 rc=1 verdict=FAIL 2026-12-03T22:50:01+02:00
+DONE 2026-12-03T22:50:01+02:00
+attempt 10 rc=1 verdict=FAIL 2026-12-03T23:17:25+02:00
+DONE 2026-12-03T23:17:25+02:00
+attempt 11 rc=1 verdict=FAIL 2026-12-03T23:30:26+02:00
+DONE 2026-12-03T23:30:26+02:00
+attempt 12 rc=0 verdict=PASS 2026-12-03T23:47:19+02:00
+DONE 2026-12-03T23:47:19+02:00
+## KIT D25 IN USE (de25-j8g) — owner Claude-vbe-2217, PR 2599, head df9197d7c38a51dd9d06e1e9f29bbbf822d384e9, scope exact-head pc386 486sx+486dx package HIL + VBE operator hold (Fractint banked, Duke Nukem 3D VESA 2.0; #2217); evidence /data/claude-vbe-seal/run/run-12; started 2026-12-03T23:35:19+02:00.
+## KIT D25 FREE (baseline verified) — de25-j8g; exact-head=df9197d7c38a51dd9d06e1e9f29bbbf822d384e9 package=3a7b8d8d0a3daa2bd12c00a0ff1f02ad420b84b6dc92f923b01573152b8f61b7.fcore,67082a14cfca584d1b0276732986568055c06ad1efb708eedcf640f41ae4b7e9.fcore sha256=4494b363d3938427f0465db8932e3b124a02182d51540799b62b6ac149c5f959,e3b9854cd7215ed687dc99110e8667a38ded55f069bd1ca770a0f0efa7530b31 smoke=PASS restore=PASS; released 2026-12-03T23:47:18+02:00. Evidence /data/claude-vbe-seal/run/run-12

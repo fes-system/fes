@@ -1,0 +1,957 @@
+import hashlib
+import io
+import json
+import struct
+import subprocess
+import tarfile
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from scripts import de25_conformance as conf
+
+# The ST image matches FogCast's atarist.FormatSerial("FES TEST", 80, 2, 9, "FES")
+# byte for byte (checked with a Go test when the fixture was written).
+ATARI_ST_BLANK_SHA256 = "ace18d4f561886b05aa761198e5c1758fcae61d69c2061c36880978b10775b5f"
+
+
+class Fixtures(unittest.TestCase):
+    def test_zx81_p_layout(self):
+        data = conf.zx81_p("FES TAPE OK")
+        d_file, _, vars_, _, e_line = struct.unpack_from("<HHHHH", data, 3)
+        self.assertEqual(d_file, 0x407D)
+        self.assertEqual(0x4009 + len(data), e_line)
+        self.assertEqual(vars_ + 1, e_line)
+        self.assertEqual(data[-1], 0x80)
+        display = data[d_file - 0x4009:vars_ - 0x4009]
+        # Collapsed, as a 1 KiB ZX81 saves it: a full 793-byte display fills
+        # the 1 KiB ZX81 and 2 KiB TS1000, which then refuse keys.
+        self.assertEqual(display, b"\x76" + conf.zx81_text("FES TAPE OK") + b"\x76" * 24)
+        self.assertLess(len(data), 256)
+        nxtlin = struct.unpack_from("<H", data, 0x4029 - 0x4009)[0]
+        self.assertEqual(nxtlin, d_file, "a program-less tape must not autorun")
+
+    def test_zx81_p_full_display(self):
+        # The 16 KiB TS1500 loads the full display; the collapsed one left it blank.
+        data = conf.zx81_p("FES TAPE OK", collapsed=False)
+        d_file, _, vars_, _, e_line = struct.unpack_from("<HHHHH", data, 3)
+        self.assertEqual(0x4009 + len(data), e_line)
+        display = data[d_file - 0x4009:vars_ - 0x4009]
+        self.assertEqual(len(display), 1 + 24 * 33)
+        self.assertEqual(display[1:12], conf.zx81_text("FES TAPE OK"))
+        self.assertEqual(display.count(0x76), 25)
+        self.assertEqual(conf.FIXTURES["zx81-fes-tape-ok-full.p"](), data)
+
+    def test_zx80_o_layout(self):
+        data = conf.zx80_o("FES TAPE OK")
+        vars_, e_line = struct.unpack_from("<HH", data, 0x08)
+        self.assertEqual(0x4000 + len(data), e_line)
+        self.assertEqual(vars_ + 1, e_line)
+        self.assertEqual(data[-1], 0x80)
+        self.assertEqual(struct.unpack_from("<H", data, 0x04)[0], e_line, "P_PTR is the edit line")
+        program = data[0x28:vars_ - 0x4000]
+        self.assertEqual(program, b"\x00\x01\xfe" + conf.zx81_text("FES TAPE OK") + b"\x76")
+        self.assertEqual(data[0], 0xFF, "no report pending")
+        self.assertEqual(struct.unpack_from("<H", data, 0x02)[0], 0xFFFE, "a command, not a running line")
+
+    def test_zx81_text_rejects_unmapped(self):
+        with self.assertRaises(ValueError):
+            conf.zx81_text("OK!")
+
+    def test_spectrum_tap_blocks_and_checksums(self):
+        data = conf.spectrum_tap("FES TAPE OK")
+        blocks, offset = [], 0
+        while offset < len(data):
+            (length,) = struct.unpack_from("<H", data, offset)
+            block = data[offset + 2:offset + 2 + length]
+            x = 0
+            for b in block:
+                x ^= b
+            self.assertEqual(x, 0, "block checksum")
+            blocks.append(block)
+            offset += 2 + length
+        header, body = blocks
+        self.assertEqual((header[0], header[1]), (0x00, 0x00))
+        self.assertEqual(header[2:12], b"FES       ")
+        size, autostart, prog = struct.unpack_from("<HHH", header, 12)
+        self.assertEqual((autostart, size, prog), (10, len(body) - 2, len(body) - 2))
+        self.assertEqual(body[0], 0xFF)
+        # 10 PRINT "FES TAPE OK": BEEP 2,9
+        self.assertIn(b'\xF5"FES TAPE OK":\xD7' + b"2\x0E\x00\x00\x02\x00\x00," + b"9\x0E\x00\x00\x09\x00\x00\x0D", body)
+
+    def test_spectrum_tzx_and_pzx_carry_the_tap_blocks(self):
+        blocks = conf.spectrum_program_blocks("FES TAPE OK")
+        tap = conf.spectrum_tap("FES TAPE OK")
+        self.assertEqual(b"".join(struct.pack("<H", len(b)) + b for b in blocks), tap)
+        tzx = conf.spectrum_tzx("FES TAPE OK")
+        self.assertEqual(tzx[:10], b"ZXTape!\x1a\x01\x14")
+        offset, found = 10, []
+        while offset < len(tzx):
+            self.assertEqual(tzx[offset], 0x10)
+            pause, length = struct.unpack_from("<HH", tzx, offset + 1)
+            self.assertEqual(pause, 1000)
+            found.append(tzx[offset + 5:offset + 5 + length])
+            offset += 5 + length
+        self.assertEqual(found, blocks)
+        pzx = conf.spectrum_pzx("FES TAPE OK")
+        offset, tags, data = 0, [], []
+        while offset < len(pzx):
+            tag, (size,) = pzx[offset:offset + 4], struct.unpack_from("<I", pzx, offset + 4)
+            body = pzx[offset + 8:offset + 8 + size]
+            tags.append(tag)
+            if tag == b"PULS":
+                pilot, length, sync1, sync2 = struct.unpack("<HHHH", body)
+                self.assertEqual((pilot & 0x7FFF, length, sync1, sync2),
+                                 (8063 if not data else 3223, 2168, 667, 735))
+            if tag == b"DATA":
+                bits, tail, p0, p1, *pulses = struct.unpack_from("<IHBBHHHH", body)
+                block = body[16:]
+                self.assertEqual((bits, tail, p0, p1, pulses), (0x80000000 | 8 * len(block), 945, 2, 2,
+                                                                [855, 855, 1710, 1710]))
+                data.append(block)
+            offset += 8 + size
+        self.assertEqual(tags, [b"PZXT"] + [b"PULS", b"DATA", b"PAUS"] * 2)
+        self.assertEqual(data, blocks)
+
+    def test_spectrum_print_code_draws_with_the_rom_font(self):
+        # Interpret the few Z80 instructions the code uses, with a font whose
+        # glyph bytes are their character codes.
+        def run(mem, pc, sp):
+            r = dict(a=0, b=0, c=0, d=0, e=0, h=0, l=0)
+            ports = []
+            hl = lambda: r["h"] << 8 | r["l"]
+            def put_hl(v):
+                r["h"], r["l"] = v >> 8 & 0xFF, v & 0xFF
+            def rel(o):
+                return o - 256 if o > 127 else o
+            for _ in range(100000):
+                op = mem[pc]
+                if op == 0xF3:
+                    pc += 1
+                elif op in (0x01, 0x11, 0x21):
+                    hi, lo = {0x01: "bc", 0x11: "de", 0x21: "hl"}[op]
+                    r[lo], r[hi] = mem[pc + 1], mem[pc + 2]
+                    pc += 3
+                elif op in (0x3E, 0x06, 0x26):
+                    r[{0x3E: "a", 0x06: "b", 0x26: "h"}[op]] = mem[pc + 1]
+                    pc += 2
+                elif op == 0xED and mem[pc + 1] == 0x79:
+                    ports.append((r["b"] << 8 | r["c"], r["a"]))
+                    pc += 2
+                elif op == 0x7E:
+                    r["a"] = mem[hl()]
+                    pc += 1
+                elif op == 0xB7:
+                    pc += 1
+                elif op == 0x28:
+                    pc += 2 + (rel(mem[pc + 1]) if r["a"] == 0 else 0)
+                elif op == 0x18:
+                    if mem[pc + 1] == 0xFE:
+                        return ports
+                    pc += 2 + rel(mem[pc + 1])
+                elif op in (0xE5, 0xD5):
+                    hi, lo = ("h", "l") if op == 0xE5 else ("d", "e")
+                    sp -= 2
+                    mem[sp], mem[sp + 1] = r[lo], r[hi]
+                    pc += 1
+                elif op in (0xE1, 0xD1):
+                    hi, lo = ("h", "l") if op == 0xE1 else ("d", "e")
+                    r[lo], r[hi] = mem[sp], mem[sp + 1]
+                    sp += 2
+                    pc += 1
+                elif op == 0x6F:
+                    r["l"] = r["a"]
+                    pc += 1
+                elif op == 0x29:
+                    put_hl(hl() * 2)
+                    pc += 1
+                elif op == 0x09:
+                    put_hl(hl() + (r["b"] << 8 | r["c"]))
+                    pc += 1
+                elif op == 0x12:
+                    mem[r["d"] << 8 | r["e"]] = r["a"]
+                    pc += 1
+                elif op == 0x23:
+                    put_hl(hl() + 1)
+                    pc += 1
+                elif op in (0x14, 0x1C):
+                    reg = "d" if op == 0x14 else "e"
+                    r[reg] = (r[reg] + 1) & 0xFF
+                    pc += 1
+                elif op == 0x10:
+                    r["b"] = (r["b"] - 1) & 0xFF
+                    pc += 2 + (rel(mem[pc + 1]) if r["b"] else 0)
+                else:
+                    self.fail(f"opcode {op:#x} at {pc:#x}")
+            self.fail("the code never reached its loop")
+
+        def memory():
+            mem = bytearray(65536)
+            for ch in range(32, 128):
+                mem[0x3D00 + (ch - 32) * 8:0x3D00 + (ch - 31) * 8] = bytes([ch]) * 8
+            return mem
+
+        def row_text(mem):
+            # Character row 10: every pixel line holds the glyph byte.
+            base = 0x4000 | 0x0800 | 2 << 5
+            lines = {bytes(mem[base + (k << 8):base + (k << 8) + 32]) for k in range(8)}
+            self.assertEqual(len(lines), 1)
+            return lines.pop().strip(b"\x00")
+
+        sna = conf.spectrum_sna48("FES SNAPSHOT OK")
+        self.assertEqual(len(sna), 27 + 49152)
+        mem = memory()
+        mem[0x4000:] = sna[27:]
+        (sp,) = struct.unpack_from("<H", sna, 23)
+        pc = mem[sp] | mem[sp + 1] << 8
+        self.assertEqual(run(mem, pc, sp + 2), [(0x1FFD, 0x04), (0x7FFD, 0x10)])
+        self.assertEqual(row_text(mem), b"FES SNAPSHOT OK")
+        for machine, mode, p1ffd in (("128", 4, None), ("plus3", 7, 0x04)):
+            z80 = conf.spectrum_z80(machine, "FES PAGED SNAPSHOT OK")
+            (extra,) = struct.unpack_from("<H", z80, 30)
+            pc, hw, p7ffd = struct.unpack_from("<HBB", z80, 32)
+            self.assertEqual((extra, pc, hw, p7ffd), (55 if p1ffd else 54, 0xC000, mode, 0x17))
+            if p1ffd is not None:
+                self.assertEqual(z80[32 + 54], p1ffd)
+            pages, offset = {}, 32 + extra
+            while offset < len(z80):
+                length, page = struct.unpack_from("<HB", z80, offset)
+                self.assertEqual(length, 0xFFFF)
+                pages[page] = z80[offset + 3:offset + 3 + 16384]
+                offset += 3 + 16384
+            self.assertEqual(sorted(pages), list(range(3, 11)))
+            self.assertEqual(pages[8][0x1800:0x1B00], b"\x38" * 768)
+            mem = memory()
+            mem[0xC000:] = pages[10]  # bank 7, which $7FFD = $17 pages in
+            self.assertEqual(run(mem, 0xC000, 0xBF00), [])
+            self.assertEqual(row_text(mem), b"FES PAGED SNAPSHOT OK")
+
+    def test_c64_d64_is_empty_and_formatted(self):
+        data = conf.c64_blank_d64()
+        self.assertEqual(len(data), 174848)
+        bam = data[0x16500:0x16600]
+        self.assertEqual(bam[0:3], bytes([18, 1, 0x41]))
+        free = sum(bam[4 * t] for t in range(1, 36) if t != 18)
+        self.assertEqual(free, 664)
+        for t, sectors in enumerate(conf.C64_TRACK_SECTORS, 1):
+            bits = int.from_bytes(bam[4 * t + 1:4 * t + 4], "little")
+            self.assertEqual(bin(bits).count("1"), bam[4 * t])
+            self.assertLess(bits, 1 << sectors)
+        self.assertEqual(bam[0x90:0x98], b"FES TEST")
+        self.assertEqual(data[0x16600:0x16602], b"\x00\xFF")
+
+    def test_c64_program_d64_holds_a_four_block_prg(self):
+        data = conf.c64_program_d64()
+        self.assertEqual(len(data), 174848)
+        def sector(track, n):
+            start = 256 * (sum(conf.C64_TRACK_SECTORS[:track - 1]) + n)
+            return data[start:start + 256]
+        bam = sector(18, 0)
+        self.assertEqual(sum(bam[4 * t] for t in range(1, 36) if t != 18), 660)
+        self.assertEqual(bam[0x90:0x9B], b"FES PROGRAM")
+        self.assertEqual(bam[0xA2:0xA4], b"PR")
+        self.assertEqual(int.from_bytes(bam[4 * 17 + 1:4 * 17 + 4], "little") & 0b100000000011000000001, 0)
+        entry = sector(18, 1)[2:32]
+        self.assertEqual(entry[0], 0x82)  # a closed PRG
+        self.assertEqual(entry[3:19].rstrip(b"\xA0"), b"FES")
+        self.assertEqual(entry[28:30], b"\x04\x00")
+        # Follow the file's chain the way the drive does.
+        prg, track, n, seen = b"", entry[1], entry[2], []
+        while track:
+            block = sector(track, n)
+            seen.append(n)
+            track, n = block[0], block[1]
+            prg += block[2:] if track else block[2:n + 1]
+        self.assertEqual(seen, [0, 10, 20, 9])
+        self.assertEqual(prg[:2], b"\x01\x08")
+        # Walk the BASIC link chain from $0801: every line, then the 0 end link.
+        address, lines = 0x0801, []
+        while True:
+            at = address - 0x0801 + 2
+            link, = struct.unpack("<H", prg[at:at + 2])
+            if link == 0:
+                break
+            number, = struct.unpack("<H", prg[at + 2:at + 4])
+            body = prg[at + 4:link - 0x0801 + 2 - 1]
+            lines.append((number, body))
+            self.assertEqual(prg[link - 0x0801 + 2 - 1], 0)
+            address = link
+        self.assertEqual(len(prg), at + 2)
+        self.assertEqual([n for n, _ in lines], list(range(1, 14)) + [100])
+        self.assertEqual(lines[-1][1], b'\x99"FES DISK OK"')
+
+    def test_atari_st_blank_matches_fogcast(self):
+        data = conf.atari_st_blank()
+        self.assertEqual(hashlib.sha256(data).hexdigest(), ATARI_ST_BLANK_SHA256)
+        self.assertNotEqual(sum(struct.unpack(">256H", data[:512])) & 0xFFFF, 0x1234)
+
+    def test_plus3_dsk_layout(self):
+        data = conf.plus3_blank_dsk()
+        self.assertTrue(data.startswith(b"EXTENDED CPC DSK File\r\nDisk-Info\r\n"))
+        self.assertEqual((data[48], data[49]), (40, 1))
+        self.assertEqual(len(data), 256 + 40 * (256 + 9 * 512))
+        track0 = data[256:512]
+        self.assertEqual(track0[:12], b"Track-Info\r\n")
+        self.assertEqual([track0[24 + 8 * k + 2] for k in range(9)], list(range(1, 10)))
+        self.assertEqual(set(data[512:512 + 9 * 512]), {0xE5})
+
+    def test_trd_layout(self):
+        data = conf.trdos_blank_trd()
+        self.assertEqual(len(data), 655360)
+        info = data[0x800:0x900]
+        self.assertEqual((info[0xE3], info[0xE4], info[0xE7]), (0x16, 0, 0x10))
+        self.assertEqual(struct.unpack_from("<H", info, 0xE5)[0], 2544)
+
+    def test_every_fixture_is_deterministic(self):
+        for name, make in conf.FIXTURES.items():
+            if make is conf.pc386_freedos:
+                continue  # built by the pc386 FreeDOS builder: test_pc386_freedos
+            self.assertEqual(make(), make(), name)
+
+    def test_pc386_freedos(self):
+        commands = []
+
+        def run(cmd, **kw):
+            commands.append((cmd, kw))
+            if cmd[1:2] == ["scripts/build_pc386_freedos_image.py"]:
+                image = Path(kw["cwd"]) / "build/sim/fes-pc386/freedos.img"
+                image.parent.mkdir(parents=True, exist_ok=True)
+                image.write_bytes(b"disk")
+            return subprocess.CompletedProcess(cmd, 0)
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(conf, "MISTEROSS", Path(tmp)), \
+                mock.patch.object(conf.subprocess, "run", run):
+            self.assertEqual(conf.pc386_freedos(), b"disk")
+        (build, build_kw), *copies = commands
+        self.assertEqual(build[1:], ["scripts/build_pc386_freedos_image.py", "--profile", "boot", "--download"])
+        self.assertTrue(build_kw["check"])
+        self.assertEqual([mcopy[-1] for mcopy, _ in copies], ["::FESBEEP.COM", "::FESMOUSE.COM"])
+        for mcopy, mcopy_kw in copies:
+            self.assertEqual(mcopy[:2], ["mcopy", "-i"])
+            self.assertTrue(mcopy[2].endswith("@@32256"), "the FAT16 partition at sector 63")
+            self.assertTrue(mcopy_kw["check"])
+            self.assertEqual(mcopy_kw["env"]["SOURCE_DATE_EPOCH"], "1793016000", "the builder's file time")
+
+
+class Spec(unittest.TestCase):
+    def write(self, cores):
+        tmp = Path(tempfile.mkdtemp()) / "spec.json"
+        tmp.write_text(json.dumps({"format": 1, "cores": cores}))
+        return tmp
+
+    def test_checked_in_spec_loads(self):
+        spec = conf.load_spec()
+        for core in ("fes.zx81", "fes.spectrum", "fes.spectrum128", "fes.c64", "fes.atari-st"):
+            self.assertIn(core, spec["cores"])
+
+    def test_key_tokens(self):
+        self.assertEqual(conf.key_tap("p"), (0x1013, 0))
+        self.assertEqual(conf.key_tap("shift+2"), (0x101F, 0x02))
+        self.assertEqual(conf.key_tap("ctrl+p"), (0x1013, 0x01))
+        self.assertEqual(conf.key_tap("enter"), (0x1028, 0))
+        for bad in ("hyper+p", "pp", "shift+"):
+            with self.assertRaises(ValueError):
+                conf.key_tap(bad)
+
+    def test_rejects_bad_steps(self):
+        bad = [
+            [{"name": "a", "keys": ["p"], "mouse": [1, 1, 0]}],
+            [{"name": "a"}],
+            [{"keys": ["p"], "expect": {"change": 0.1}}],
+            [{"name": "a", "keys": ["nope"]}],
+            [{"name": "a", "media": ["change-disk", "missing.d64"]}],
+            [{"name": "a", "keys": ["p"], "expect": {"pixels": 1}}],
+            [{"name": "a", "keys": ["p"]}, {"name": "a", "keys": ["q"]}],
+        ]
+        for steps in bad:
+            with self.subTest(steps=steps), self.assertRaises(ValueError):
+                conf.load_spec(self.write({"fes.x": {"steps": steps}}))
+
+    def test_pending_lists_uncovered_media_and_mouse(self):
+        steps = [{"covers": ["fes.media.atari-st-floppy"]}]
+        interfaces = ["fes.keyboard.hid", "fes.media.atari-st-floppy", "fes.media.atari-st-floppy-write",
+                      "fes.mouse.relative", "fes.video.fixed-720p60"]
+        self.assertEqual(conf.pending_interfaces(steps, interfaces),
+                         ["fes.media.atari-st-floppy-write", "fes.mouse.relative"])
+
+    def test_spec_covers_every_declared_kind_for_its_cores(self):
+        audio = "fes.audio.pcm-s16-stereo-48k"
+        # What each sealed DE25 package declares (fes.media/mouse/audio only).
+        declared = {
+            "fes.zx81": [audio, "fes.media.zx81-tape", "fes.media.zx81-tape-write"],
+            "fes.ts1000": [audio, "fes.media.zx81-tape", "fes.media.zx81-tape-write"],
+            "fes.ts1500": [audio, "fes.media.zx81-tape", "fes.media.zx81-tape-write"],
+            "fes.zx80": [audio, "fes.media.zx81-tape"],
+            "fes.spectrum": [audio, "fes.media.spectrum-tape", "fes.media.spectrum-snapshot"],
+            "fes.spectrum128": [audio, "fes.media.spectrum-tape", "fes.media.spectrum-snapshot",
+                                "fes.media.spectrum-snapshot-128"],
+            "fes.spectrum-plus3": [audio, "fes.media.spectrum-tape", "fes.media.spectrum-disk",
+                                   "fes.media.spectrum-disk-plus3", "fes.media.spectrum-snapshot",
+                                   "fes.media.spectrum-snapshot-128", "fes.media.spectrum-snapshot-plus3"],
+            "fes.pentagon": [audio, "fes.media.spectrum-tape", "fes.media.spectrum-disk",
+                             "fes.media.spectrum-disk-trdos", "fes.media.spectrum-snapshot",
+                             "fes.media.spectrum-snapshot-128"],
+            "fes.c64": [audio, "fes.media.c64-disk"],
+            "fes.atari-st": [audio, "fes.mouse.relative", "fes.media.atari-st-floppy",
+                             "fes.media.atari-st-floppy-write", "fes.media.atari-st-floppy-geometry"],
+            "fes.pcxt-dos": [audio, "fes.media.pcxt-floppy", "fes.media.pcxt-floppy-write"],
+            "fes.pc386": [audio, "fes.mouse.relative", "fes.media.ata-disk"],
+        }
+        # Checks not written yet must show as pending, never as covered.
+        pending = {}
+        spec = conf.load_spec()["cores"]
+        self.assertEqual(set(spec), set(declared))
+        for core, interfaces in declared.items():
+            self.assertEqual(conf.pending_interfaces(spec[core]["steps"], interfaces,
+                                                     spec[core].get("not_applicable")),
+                             pending.get(core, []), core)
+        self.assertEqual(list(spec["fes.zx81"]["not_applicable"]), [audio])
+        self.assertEqual(list(spec["fes.zx80"]["not_applicable"]), [audio])
+        # The Timex models run the ZX81's steps, SAVE round trip included.
+        self.assertIs(spec["fes.ts1000"], spec["fes.zx81"])
+        # The TS1500 swaps in the full-display tape and runs the same steps otherwise.
+        swapped = lambda step: {k: ([v[0], "zx81-fes-tape-ok.p"] if k == "media" else v) for k, v in step.items()}
+        self.assertEqual([swapped(s) for s in spec["fes.ts1500"]["steps"]], spec["fes.zx81"]["steps"])
+        self.assertEqual({k: v for k, v in spec["fes.ts1500"].items() if k != "steps"},
+                         {k: v for k, v in spec["fes.zx81"].items() if k != "steps"})
+        # The ZX80 has no tape write or SAVE listing; its only API read gets
+        # the entry's current cassette so selecting it remains retryable.
+        zx80_api = [step["api"] for step in spec["fes.zx80"]["steps"] if "api" in step]
+        self.assertEqual(zx80_api, ["/api/v1/library/core-entries/{game}"])
+        self.assertFalse(any({"saved_tape", "saved_tapes_now"} & set(step.get("expect", {}))
+                             for step in spec["fes.zx80"]["steps"]))
+        # Live change-tape takes only a ZX81 .p: a ZX80 .o is the entry's
+        # cassette, selected before launch as the tenfoot shelf does.
+        zx80 = [step.get("cli", step.get("media", [""]))[0] for step in spec["fes.zx80"]["steps"]]
+        self.assertNotIn("change-tape", zx80)
+        self.assertIn("core-media-select", zx80)
+
+    def test_same_as_names_one_core_with_its_own_steps(self):
+        steps = [{"name": "a", "keys": ["p"]}]
+        spec = conf.load_spec(self.write({"fes.x": {"steps": steps}, "fes.y": {"same_as": "fes.x"}}))
+        self.assertEqual(spec["cores"]["fes.y"]["steps"], steps)
+        for cores in ({"fes.y": {"same_as": "fes.missing"}},
+                      {"fes.x": {"steps": steps}, "fes.y": {"same_as": "fes.x", "steps": steps}},
+                      {"fes.x": {"steps": steps}, "fes.y": {"same_as": "fes.x"}, "fes.z": {"same_as": "fes.y"}}):
+            with self.subTest(cores=cores), self.assertRaisesRegex(ValueError, "same_as"):
+                conf.load_spec(self.write(cores))
+
+    def test_same_as_swaps_named_fixtures_only(self):
+        steps = [{"name": "a", "media": ["change-tape", "zx81-fes-tape-ok.p"]},
+                 {"name": "b", "cli": ["core-media-install", "fixture:zx81-fes-tape-ok.p"]},
+                 {"name": "c", "keys": ["p"]}]
+        swap = {"zx81-fes-tape-ok.p": "zx81-fes-tape-ok-full.p"}
+        spec = conf.load_spec(self.write({"fes.x": {"steps": steps},
+                                          "fes.y": {"same_as": "fes.x", "fixtures": swap}}))
+        self.assertEqual(spec["cores"]["fes.x"]["steps"], steps)
+        y = spec["cores"]["fes.y"]["steps"]
+        self.assertEqual(y[0]["media"], ["change-tape", "zx81-fes-tape-ok-full.p"])
+        self.assertEqual(y[1]["cli"], ["core-media-install", "fixture:zx81-fes-tape-ok-full.p"])
+        self.assertEqual(y[2], steps[2])
+        for bad, why in (({"zx81-fes-tape-ok.p": "missing.p"}, "unknown fixture"),
+                         ({"zx80-fes-tape-ok.o": "zx81-fes-tape-ok-full.p"}, "uses no fixture")):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, why):
+                conf.load_spec(self.write({"fes.x": {"steps": steps}, "fes.y": {"same_as": "fes.x", "fixtures": bad}}))
+
+    def test_key_gap_is_bounded_seconds(self):
+        steps = [{"name": "a", "keys": ["p"]}]
+        spec = conf.load_spec(self.write({"fes.x": {"key_gap": 0.6, "steps": steps}, "fes.y": {"same_as": "fes.x"}}))
+        self.assertEqual(spec["cores"]["fes.y"]["key_gap"], 0.6)
+        for gap in (0.1, 3, True, "0.6"):
+            with self.subTest(gap=gap), self.assertRaisesRegex(ValueError, "key_gap"):
+                conf.load_spec(self.write({"fes.x": {"key_gap": gap, "steps": steps}}))
+
+    def test_zx81_family_paces_keys_and_ts1500_loads_the_full_display(self):
+        cores = conf.load_spec()["cores"]
+        for core in ("fes.zx81", "fes.ts1000", "fes.ts1500"):
+            self.assertGreaterEqual(cores[core]["key_gap"], 0.5, core)
+        media = lambda core: [s["media"][1] for s in cores[core]["steps"] if "media" in s]
+        self.assertEqual(media("fes.zx81"), ["zx81-fes-tape-ok.p"])
+        self.assertEqual(media("fes.ts1000"), ["zx81-fes-tape-ok.p"])
+        self.assertEqual(media("fes.ts1500"), ["zx81-fes-tape-ok-full.p"])
+
+    def test_api_step_shape(self):
+        for step in ({"name": "a", "api": "http://x/api/v1/session"},
+                     {"name": "a", "keys": ["p"], "expect": {"saved_tape": "saved"}},
+                     {"name": "a", "keys": ["p"], "bind": {"game": "game_id"}},
+                     {"name": "a", "api": "/api/v1/x", "expect": {"saved_tape": "saved"}},
+                     {"name": "a", "cli": ["core-hard-disk-install", "fixture:nope.img"]}):
+            path = self.write({"fes.x": {"steps": [step]}})
+            with self.subTest(step=step), self.assertRaises(ValueError):
+                conf.load_spec(path)
+        conf.load_spec(self.write({"fes.x": {"steps": [{"name": "a", "api": "/api/v1/session", "bind": {"g": "game_id"}}]}}))
+
+    def test_not_applicable_needs_a_reason(self):
+        for na in ({"fes.audio.x": "short"}, {"fes.keyboard.hid": "a reason that is long enough here"}):
+            path = self.write({"fes.x": {"not_applicable": na, "steps": [{"name": "a", "keys": ["p"]}]}})
+            with self.subTest(na=na), self.assertRaises(ValueError):
+                conf.load_spec(path)
+
+    def test_text_keys(self):
+        self.assertEqual(conf.expand_keys(["text:poke54276,17", "enter"]),
+                         ["p", "o", "k", "e", "5", "4", "2", "7", "6", "comma", "1", "7", "enter"])
+        self.assertEqual(conf.expand_keys(["text:beep 2,9"])[4], "space")
+        with self.assertRaises(ValueError):
+            conf.expand_keys(['text:load"$"'])
+        self.assertEqual(conf.key_tap("ctrl+alt+delete"), (0x104C, 0x05))
+
+    def test_bind_needs_cli(self):
+        path = self.write({"fes.x": {"steps": [{"name": "a", "keys": ["p"], "bind": {"g": "game_id"}}]}})
+        with self.assertRaises(ValueError):
+            conf.load_spec(path)
+
+    def test_audio_expectation_needs_min_rms(self):
+        for audio in ({"tone_hz": 440}, {"min_rms": 1, "pitch": 2}):
+            path = self.write({"fes.x": {"steps": [{"name": "a", "keys": ["p"], "expect": {"audio": audio}}]}})
+            with self.subTest(audio=audio), self.assertRaises(ValueError):
+                conf.load_spec(path)
+
+    def test_boot_screen_needs_a_known_core(self):
+        step = {"name": "a", "cli": ["launch", "g"], "expect": {"boot_screen": True}}
+        conf.load_spec(self.write({"fes.c64": {"steps": [step]}}))
+        for core, expect in (("fes.x", {"boot_screen": True}), ("fes.c64", {"boot_screen": "yes"})):
+            path = self.write({core: {"steps": [dict(step, expect=expect)]}})
+            with self.subTest(core=core, expect=expect), self.assertRaises(ValueError):
+                conf.load_spec(path)
+
+
+class Audio(unittest.TestCase):
+    def wav(self, seconds, tone=None, amplitude=8000):
+        import math, wave
+        path = Path(tempfile.mkdtemp()) / "a.wav"
+        frames = bytearray()
+        for i in range(int(48000 * seconds)):
+            v = int(amplitude * math.sin(2 * math.pi * tone * i / 48000)) if tone else 0
+            frames += struct.pack("<hh", v, v)
+        with wave.open(str(path), "wb") as f:
+            f.setnchannels(2); f.setsampwidth(2); f.setframerate(48000); f.writeframes(bytes(frames))
+        return path
+
+    def test_tone_at_the_right_rate(self):
+        windows = conf.audio_windows(self.wav(1.0, 807.3))
+        self.assertTrue(all(abs(f - 807.3) < 807.3 * 0.03 for _, f in windows))
+        ok, note = conf.judge_audio(windows, {"tone_hz": 807.3, "tolerance": 0.03, "min_rms": 500})
+        self.assertTrue(ok, note)
+        # The same tone played 5% fast is the wrong rate.
+        ok, note = conf.judge_audio(conf.audio_windows(self.wav(1.0, 847.7)),
+                                    {"tone_hz": 807.3, "tolerance": 0.03, "min_rms": 500})
+        self.assertFalse(ok, note)
+
+    def test_silence_and_quiet_fail(self):
+        self.assertFalse(conf.judge_audio(conf.audio_windows(self.wav(1.0)), {"min_rms": 300})[0])
+        quiet = conf.audio_windows(self.wav(1.0, 440, amplitude=100))
+        self.assertFalse(conf.judge_audio(quiet, {"min_rms": 300})[0])
+        self.assertTrue(conf.judge_audio(conf.audio_windows(self.wav(1.0, 440)), {"min_rms": 300})[0])
+
+    def test_a_short_tone_is_not_held(self):
+        ok, note = conf.judge_audio(conf.audio_windows(self.wav(0.3, 440)),
+                                    {"tone_hz": 440, "min_rms": 500})
+        self.assertFalse(ok, note)
+
+
+class Units(unittest.TestCase):
+    def test_both_reply_shapes(self):
+        unit = {"interface": {"id": "fes.media.pcxt-floppy"}, "state": "ready"}
+        self.assertEqual(conf.media_unit_states({"core_package": {"media_units": [unit]}}),
+                         {"fes.media.pcxt-floppy": "ready"})
+        self.assertEqual(conf.media_unit_states({"CorePackage": {"media_units": [unit]}}),
+                         {"fes.media.pcxt-floppy": "ready"})
+        self.assertEqual(conf.media_unit_states({}), {})
+
+
+class Frames(unittest.TestCase):
+    def test_text_rows_finds_and_splits_rows(self):
+        width, height = 64, 60
+        raw = bytearray(width * height * 3)
+        def stripes(y0, y1):
+            for y in range(y0, y1):
+                for x in range(0, width, 4):
+                    i = (y * width + x) * 3
+                    raw[i:i + 6] = bytes([255]) * 6
+        stripes(2, 12)    # one row
+        stripes(20, 30)   # another
+        stripes(36, 56)   # two rows with no gap between them
+        bands = conf.text_rows(bytes(raw), width, min_edges=4, pad=0)
+        self.assertEqual(bands, [(2, 12), (20, 30), (36, 46), (46, 56)])
+        self.assertEqual(conf.text_rows(bytes(width * height * 3), width), [])
+
+    def test_frame_delta(self):
+        a = bytes(300)
+        self.assertEqual(conf.frame_delta(a, a), 0.0)
+        b = bytes([255]) * 300
+        self.assertEqual(conf.frame_delta(a, b), 1.0)
+        self.assertIsNone(conf.frame_delta(a, bytes(3)))
+        self.assertIsNone(conf.frame_delta(b"", b""))
+
+    def test_normalise(self):
+        self.assertIn(conf.normalise("blocks free"), conf.normalise("664 BLOCKS\nFREE."))
+
+
+def units(state, interface="fes.media.x-disk"):
+    return {"state": "active", "core_package": {"media_units": [
+        {"unit": 0, "interface": {"id": interface, "major": 1, "minor": 0}, "state": state}]}}
+
+
+class FakeHost:
+    def __init__(self, tap_ok=True, cli_rc=0, unit_state="ready", later=None):
+        self.taps, self.calls = [], []
+        self.tap_ok, self.cli_rc, self.unit_state = tap_ok, cli_rc, unit_state
+        self.later = list(later or [])
+
+    def req(self, path):
+        return units(self.later.pop(0) if self.later else self.unit_state)
+
+    def input_session(self):
+        return "s1"
+
+    def tap(self, session_id, token):
+        self.taps.append(token)
+        return {"ok": self.tap_ok}
+
+    replies = {}
+
+    def cli(self, *args):
+        self.calls.append(args)
+        reply = self.replies.get(args[0], units(self.unit_state))
+        return self.cli_rc, reply, "ok"
+
+
+class FakeRecorder:
+    tone = None
+
+    def __init__(self, evidence, kit):
+        self.path = Path(evidence) / "a.wav"
+
+    def start(self):
+        pass
+
+    def stop(self):
+        Audio.wav(Audio(), 1.0, self.tone).replace(self.path)
+
+
+class Run(unittest.TestCase):
+    def run_steps(self, steps, host, frames, ocr_text="", **kw):
+        out = Path(tempfile.mkdtemp())
+        seq = iter(frames)
+        with mock.patch.object(conf, "grab", lambda video, dest: dest.write_bytes(b"png") or True), \
+             mock.patch.object(conf, "rgb", lambda path: next(seq)), \
+             mock.patch.object(conf, "ocr", lambda path: ocr_text), \
+             mock.patch.object(conf.time, "sleep", lambda s: None):
+            return conf.run("fes.x", steps, ["fes.media.x-disk"], host, "/dev/null", out, **kw)
+
+    def test_keys_change_frame_and_idle(self):
+        still, moved = bytes(300), bytes([255]) * 300
+        steps = [{"name": "k", "keys": ["p"], "covers": ["fes.keyboard.hid"],
+                  "expect": {"idle_max": 0.0001, "change": 0.0003}}]
+        # start/idle, idle/after
+        report = self.run_steps(steps, FakeHost(), [still, still, still, moved])
+        self.assertEqual(report["checks"]["k"]["ok"], True, report)
+        self.assertEqual(report["pending"], ["fes.media.x-disk"])
+        report = self.run_steps(steps, FakeHost(), [still, still, still, still])
+        self.assertFalse(report["checks"]["k"]["ok"])
+        report = self.run_steps(steps, FakeHost(), [still, moved, moved, still])
+        self.assertFalse(report["checks"]["k"]["ok"], "a moving screen is not an idle baseline")
+        report = self.run_steps(steps, FakeHost(tap_ok=False), [still, still, still, moved])
+        self.assertFalse(report["checks"]["k"]["ok"])
+
+    def test_media_needs_the_unit_ready(self):
+        steps = [{"name": "m", "media": ["change-disk", "c64-fes-blank.d64"], "covers": ["fes.media.x-disk"]}]
+        host = FakeHost()
+        report = self.run_steps(steps, host, [])
+        self.assertTrue(report["checks"]["m"]["ok"], report)
+        self.assertEqual(report["pending"], [])
+        self.assertEqual(host.calls[0][0], "change-disk")
+        self.assertTrue(host.calls[0][1].endswith("c64-fes-blank.d64"))
+        self.assertTrue(Path(host.calls[0][1]).is_file())
+        loading = FakeHost(unit_state="loading", later=["loading", "ready"])
+        self.assertTrue(self.run_steps(steps, loading, [])["checks"]["m"]["ok"], "loading then ready")
+        self.assertFalse(self.run_steps(steps, FakeHost(unit_state="empty"), [])["checks"]["m"]["ok"])
+        self.assertFalse(self.run_steps(steps, FakeHost(cli_rc=1), [])["checks"]["m"]["ok"])
+        other = [{"name": "m", "media": ["change-disk", "c64-fes-blank.d64"], "covers": ["fes.media.y-disk"]}]
+        self.assertFalse(self.run_steps(other, FakeHost(), [])["checks"]["m"]["ok"], "no unit for the covered kind")
+
+    def test_cli_binds_values_for_later_steps(self):
+        host = FakeHost()
+        host.replies = {"shelf-new": {"game_id": "g1", "media_id": "m1"},
+                        "shelf": {"disks": [{"game_id": "g1", "kept": "changes", "kept_revision": "r1"}]}}
+        steps = [{"name": "made", "cli": ["shelf-new", "{core_id}", "T {stamp}", "{package_id}", "freedos"],
+                  "bind": {"game": "game_id", "media": "media_id"}},
+                 {"name": "in", "cli": ["insert-library-disk", "{game}", "{media}"],
+                  "covers": ["fes.media.x-disk"], "expect": {"units": True}},
+                 {"name": "kept", "cli": ["shelf", "{core_id}"], "expect": {"shelf_kept": "{game}"}}]
+        report = self.run_steps(steps, host, [], package_id="p" * 64)
+        self.assertEqual(report["verdict"], "PASS", report)
+        self.assertEqual(host.calls[0][1], "fes.x")
+        self.assertEqual(host.calls[0][3], "p" * 64)
+        self.assertEqual(host.calls[1], ("insert-library-disk", "g1", "m1"))
+        host.replies["shelf"] = {"disks": [{"game_id": "g1", "kept": "none", "kept_revision": "r1"}]}
+        self.assertFalse(self.run_steps(steps, host, [])["checks"]["kept"]["ok"], "saved but never written")
+        host.replies["shelf"] = {"disks": [{"game_id": "g1"}]}
+        self.assertFalse(self.run_steps(steps, host, [])["checks"]["kept"]["ok"], "nothing kept")
+        host.replies["shelf-new"] = {}
+        self.assertFalse(self.run_steps(steps, host, [])["checks"]["made"]["ok"], "nothing to bind")
+
+    def test_saved_tape_round_trip(self):
+        host = FakeHost()
+        tapes = {"tapes": [{"id": "starter-1", "media_id": "a" * 64},
+                           {"id": "saved-" + "b" * 64, "media_id": "b" * 64},
+                           {"id": "saved-" + "c" * 64, "media_id": "c" * 64}]}
+        host.replies = {"status": {"game_id": "g1"}}
+        sessions = iter(["s1", "s2"])
+        host.input_session = lambda: next(sessions)
+        before = {"tapes": [{"id": "starter-1", "media_id": "a" * 64},
+                            {"id": "saved-" + "b" * 64, "media_id": "b" * 64}]}
+        reads = []
+
+        def req(path):
+            host.calls.append(("GET", path))
+            reads.append(path)
+            return before if len(reads) == 1 else tapes
+        host.req = req
+        steps = [{"name": "game", "cli": ["status"], "bind": {"game": "game_id"}},
+                 {"name": "known", "api": "/api/v1/library/zx81-tapes?game_id={game}",
+                  "expect": {"saved_tapes_now": True}},
+                 {"name": "line", "keys": ["text:rem {nonce}"]},
+                 {"name": "saves", "keys": ["s", "enter"]},
+                 {"name": "listed", "api": "/api/v1/library/zx81-tapes?game_id={game}",
+                  "expect": {"saved_tape": "saved"}},
+                 {"name": "again", "cli": ["launch", "{game}"]},
+                 {"name": "mounts", "cli": ["change-tape", "{saved}"]},
+                 {"name": "loads", "keys": ["j", "enter"]}]
+        report = self.run_steps(steps, host, [])
+        self.assertEqual(report["verdict"], "PASS", report)
+        self.assertEqual(host.taps[:4], ["r", "e", "m", "space"])
+        self.assertTrue(len(host.taps) > 4 and all(t.isdigit() for t in host.taps[4:24]), host.taps)
+        self.assertIn(("GET", "/api/v1/library/zx81-tapes?game_id=g1"), host.calls)
+        self.assertIn(("launch", "g1"), host.calls)
+        self.assertIn(("change-tape", "c" * 64), host.calls, "the newest saved program")
+        reads.clear()
+        tapes["tapes"] = list(before["tapes"])
+        sessions = iter(["s1", "s2"])
+        self.assertFalse(self.run_steps(steps, host, [])["checks"]["listed"]["ok"],
+                         "an earlier run's save is not this run's")
+        reads.clear()
+        tapes["tapes"] = tapes["tapes"][:1]
+        sessions = iter(["s1", "s2"])
+        self.assertFalse(self.run_steps(steps, host, [])["checks"]["listed"]["ok"], "nothing saved")
+        reads.clear()
+        tapes["tapes"] = [{"id": "saved-x", "media_id": "x"}]
+        sessions = iter(["s1", ""])
+        self.assertFalse(self.run_steps(steps, host, [])["checks"]["again"]["ok"], "relaunch without input")
+        host.req = lambda path: {"error": 500, "body": ""}
+        sessions = iter(["s1", "s2"])
+        self.assertFalse(self.run_steps(steps, host, [])["checks"]["listed"]["ok"], "API error")
+
+    def test_cli_fixture_argument(self):
+        host = FakeHost()
+        host.replies = {"core-hard-disk-install": {"media_id": "d" * 64}}
+        steps = [{"name": "made", "cli": ["core-hard-disk-install", "fixture:pc386-freedos.img"],
+                  "bind": {"disk": "media_id"}},
+                 {"name": "chosen", "cli": ["core-media-select", "g1", "{package_id}", "none", "{disk}", "hard-disk"]}]
+        with mock.patch.dict(conf.FIXTURES, {"pc386-freedos.img": lambda: b"\0" * 512}):
+            report = self.run_steps(steps, host, [], package_id="pkg")
+        self.assertEqual(report["verdict"], "PASS", report)
+        install = [c for c in host.calls if c[0] == "core-hard-disk-install"][0]
+        self.assertEqual(Path(install[1]).name, "pc386-freedos.img")
+        self.assertEqual(Path(install[1]).read_bytes(), b"\0" * 512)
+        self.assertIn(("core-media-select", "g1", "pkg", "none", "d" * 64, "hard-disk"), host.calls)
+
+        def broken():
+            raise subprocess.CalledProcessError(1, ["mcopy"], stderr=b"mcopy: no such image")
+        with mock.patch.dict(conf.FIXTURES, {"pc386-freedos.img": broken}):
+            report = self.run_steps(steps, FakeHost(), [])
+        self.assertFalse(report["checks"]["made"]["ok"])
+        self.assertIn("no such image", report["checks"]["made"]["detail"])
+
+    def test_zx80_tape_selection_is_idempotent(self):
+        spec = conf.load_spec()["cores"]["fes.zx80"]["steps"]
+        named = {step.get("name"): step for step in spec if step.get("name")}
+        steps = [named[name] for name in ("session_game", "tape_imported",
+                                          "tape_selection_read", "tape_selected")]
+        tape_id = "a" * 64
+        for entry, expected in (({}, "none"), ({"media_id": tape_id}, tape_id)):
+            with self.subTest(current_media=entry):
+                host = FakeHost()
+                host.replies = {"status": {"game_id": "g1"},
+                                "core-media-install": {"media_id": tape_id}}
+                reads = []
+
+                def req(path):
+                    reads.append(path)
+                    return dict(entry)
+
+                host.req = req
+                with mock.patch.dict(conf.FIXTURES,
+                                     {"zx80-fes-tape-ok.o": lambda: b"ZX80 tape fixture"}):
+                    report = self.run_steps(steps, host, [], package_id="pkg")
+                self.assertEqual(report["verdict"], "PASS", report)
+                self.assertEqual(reads, ["/api/v1/library/core-entries/g1"])
+                self.assertIn(("core-media-select", "g1", "pkg", expected, tape_id, "cassette"),
+                              host.calls)
+
+    def test_fesbeep_com_plays_the_tone_then_exits(self):
+        com = conf.fesbeep_com()
+        self.assertEqual(com[:4], bytes([0xB0, 0xB6, 0xE6, 0x43]), "PIT channel 2, square wave")
+        self.assertEqual(int.from_bytes(com[5:7], "little"), 2712, "1193182 / 440")
+        loop = com.index(bytes([0x26, 0xA1, 0x6C, 0x00]))
+        jb = com.index(bytes([0x72]), loop)
+        self.assertEqual(jb + 2 + int.from_bytes(com[jb + 1:jb + 2], "little", signed=True), loop)
+        self.assertEqual(int.from_bytes(com[jb - 2:jb], "little"), 40)
+        self.assertEqual(com[-5:], bytes([0xB8, 0x00, 0x4C, 0xCD, 0x21]), "exit to DOS")
+
+    def test_fesmouse_com_waits_for_right_and_down_then_exits(self):
+        com = conf.fesmouse_com()
+        org = 0x100
+
+        def at(offset, code):
+            self.assertEqual(com[offset - org:offset - org + len(code)], bytes(code), hex(offset))
+
+        def rel8(offset):
+            return offset + 2 + int.from_bytes(com[offset - org + 1:offset - org + 2], "little", signed=True)
+
+        def word(offset):
+            return int.from_bytes(com[offset - org:offset - org + 2], "little")
+
+        def text(offset):
+            return com[offset - org:com.index(b"$", offset - org)]
+
+        # INT 15h C205 (3-byte packets), C207 (the handler), C200 BH=1 (on), each jc fail.
+        at(0x100, [0xB8, 0x05, 0xC2, 0xB7, 0x03, 0xCD, 0x15])
+        at(0x10B, [0xBB])
+        self.assertEqual(word(0x10C), 0x170, "the handler's offset")
+        at(0x10E, [0xB8, 0x07, 0xC2, 0xCD, 0x15])
+        at(0x115, [0xB8, 0x00, 0xC2, 0xB7, 0x01, 0xCD, 0x15])
+        fail = 0x152
+        self.assertEqual({rel8(o) for o in (0x107, 0x113, 0x11C)}, {fail})
+        self.assertEqual(text(word(fail + 1)), b"MOUSE FAIL\r\n")
+        self.assertEqual(text(word(0x11F)), b"FESMOUSE READY\r\n")
+        # Done when sumx >= 32 (jl) and sumy <= -32 (jg), else until the tick count runs out.
+        sumx, sumy = word(0x131), word(0x138)
+        self.assertEqual((com[0x133 - org], com[0x13A - org]), (0x20, 0xE0))
+        self.assertEqual((com[0x134 - org], com[0x13B - org]), (0x7C, 0x7F))
+        self.assertEqual(text(word(0x13E)), b"MOUSE RIGHT DOWN\r\n")
+        self.assertEqual(word(0x149), 364, "20 s of timer ticks")
+        self.assertEqual(rel8(0x14B), 0x12F, "jb wait")
+        self.assertEqual(text(word(0x14E)), b"MOUSE NONE\r\n")
+        # The handler adds sign-extended X and Y to the two sums, then returns far.
+        self.assertEqual((word(0x184), word(0x196)), (sumx, sumy))
+        self.assertEqual((com[0x17C - org], com[0x18E - org]), (0x10, 0x20), "status X and Y sign bits")
+        self.assertEqual(com[0x19A - org], 0xCB, "retf")
+        self.assertEqual((sumx, sumy), (0x19B, 0x19D))
+        self.assertEqual(com[0x166 - org:0x170 - org], bytes([0x5A, 0xB4, 0x09, 0xCD, 0x21, 0xB8, 0x00, 0x4C,
+                                                                0xCD, 0x21]), "print, exit to DOS")
+
+    def test_audio_expectation_records_the_step(self):
+        steps = [{"name": "t", "keys": ["enter"], "expect": {"audio": {"tone_hz": 440, "min_rms": 500}}}]
+        FakeRecorder.tone = 440
+        report = self.run_steps(steps, FakeHost(), [], kit="D25", recorder=FakeRecorder)
+        self.assertTrue(report["checks"]["t"]["ok"], report)
+        FakeRecorder.tone = 600
+        self.assertFalse(self.run_steps(steps, FakeHost(), [], kit="D25", recorder=FakeRecorder)["checks"]["t"]["ok"])
+        self.assertFalse(self.run_steps(steps, FakeHost(), [], recorder=FakeRecorder)["checks"]["t"]["ok"],
+                         "no kit capture named")
+
+    def test_recorder_stops_when_step_action_raises(self):
+        class TrackingRecorder(FakeRecorder):
+            instances = []
+
+            def __init__(self, evidence, kit):
+                super().__init__(evidence, kit)
+                self.started = False
+                self.stopped = False
+                self.instances.append(self)
+
+            def start(self):
+                self.started = True
+
+            def stop(self):
+                self.stopped = True
+                super().stop()
+
+        class RaisingHost(FakeHost):
+            def tap(self, session_id, token):
+                raise RuntimeError("injected input failure")
+
+        TrackingRecorder.instances.clear()
+        FakeRecorder.tone = 440
+        steps = [{"name": "t", "keys": ["enter"],
+                  "expect": {"audio": {"tone_hz": 440, "min_rms": 500}}}]
+        with self.assertRaisesRegex(RuntimeError, "injected input failure"):
+            self.run_steps(steps, RaisingHost(), [], kit="D25", recorder=TrackingRecorder)
+        self.assertEqual(len(TrackingRecorder.instances), 1)
+        self.assertTrue(TrackingRecorder.instances[0].started)
+        self.assertTrue(TrackingRecorder.instances[0].stopped)
+
+    def test_audio_cleanup_incomplete_aborts_later_steps(self):
+        class IncompleteRecorder(FakeRecorder):
+            def stop(self):
+                error = conf.AudioError("recorder is still running")
+                error.audio_cleanup_incomplete = True
+                raise error
+
+        steps = [
+            {"name": "audio", "cli": ["first"],
+             "expect": {"audio": {"tone_hz": 440, "min_rms": 500}}},
+            {"name": "later", "cli": ["later"]},
+        ]
+        host = FakeHost()
+        report = self.run_steps(steps, host, [], kit="D25", recorder=IncompleteRecorder)
+        self.assertFalse(report["checks"]["audio"]["ok"], report)
+        self.assertIn("audio cleanup incomplete", report["checks"]["audio"]["detail"])
+        self.assertNotIn("later", report["checks"])
+        self.assertEqual(host.calls, [("first",)])
+        self.assertEqual(report["verdict"], "FAIL")
+
+    def test_ocr_expectation(self):
+        steps = [{"name": "o", "keys": ["enter"], "expect": {"ocr": "BLOCKS FREE"}}]
+        self.assertTrue(self.run_steps(steps, FakeHost(), [], "664 blocks free.")["checks"]["o"]["ok"])
+        self.assertFalse(self.run_steps(steps, FakeHost(), [], "?FILE NOT FOUND")["checks"]["o"]["ok"])
+
+    def test_boot_screen_expectation(self):
+        steps = [{"name": "r", "cli": ["launch", "g"], "expect": {"boot_screen": True}}]
+        for seen, decoded in ((True, b"frame"), (False, b"frame"), (True, OSError("unreadable"))):
+            def decode(path):
+                if isinstance(decoded, Exception):
+                    raise decoded
+                return decoded
+            with self.subTest(seen=seen, decoded=decoded), \
+                 mock.patch.dict(conf.de25_boot_screen.CHECKS, {"fes.x": lambda raw: (seen, "READY")}), \
+                 mock.patch.object(conf.de25_boot_screen, "decode", decode):
+                check = self.run_steps(steps, FakeHost(), [])["checks"]["r"]
+            self.assertEqual(check["ok"], seen and not isinstance(decoded, Exception), check)
+            self.assertIn("boot screen", check["detail"])
+
+    def test_unnamed_step_failure_is_reported(self):
+        steps = [{"keys": ["enter"]}, {"name": "o", "keys": ["p"]}]
+        report = self.run_steps(steps, FakeHost(tap_ok=False), [])
+        self.assertIn("step0", report["checks"])
+        self.assertEqual(report["verdict"], "FAIL")
+
+
+class Main(unittest.TestCase):
+    def test_core_without_steps_exits_3(self):
+        tmp = Path(tempfile.mkdtemp())
+        package = tmp / "x.fcore"
+        with tarfile.open(package, "w") as archive:
+            raw = b'[core]\nid = "fes.menu"\n'
+            info = tarfile.TarInfo("manifest.toml")
+            info.size = len(raw)
+            archive.addfile(info, io.BytesIO(raw))
+        with mock.patch("sys.stdout", io.StringIO()):
+            rc = conf.main(["--core", "fes.menu", "--package", str(package), "--api", "http://x",
+                            "--fogcast", "/bin/false", "--video", "/dev/null", "--out", str(tmp / "o")])
+        self.assertEqual(rc, 3)
+
+    def test_package_interfaces(self):
+        tmp = Path(tempfile.mkdtemp())
+        package = tmp / "x.fcore"
+        raw = b'[core]\nid = "fes.c64"\n[[interfaces]]\nid = "fes.media.c64-disk"\nmajor = 1\nminor = 0\n'
+        with tarfile.open(package, "w:gz") as archive:
+            info = tarfile.TarInfo("manifest.toml")
+            info.size = len(raw)
+            archive.addfile(info, io.BytesIO(raw))
+        self.assertEqual(conf.package_interfaces(package), ["fes.media.c64-disk"])
+
+
+if __name__ == "__main__":
+    unittest.main()

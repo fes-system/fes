@@ -1,0 +1,121 @@
+VERILATOR ?= verilator
+PYTHON ?= python3
+VERILATOR_WAIVERS = $(shell $(PYTHON) ../../../../scripts/verilator_waivers.py "$(VERILATOR)")
+QUARTUS_ROOTDIR ?= /data/altera_pro/26.3/quartus
+BUILD_DIR ?= ../../../../../../out/sh4
+BUILD := $(abspath $(BUILD_DIR))
+BIOS_CYCLES ?= 82000000
+TOP := fes_sh4_bram_system
+BIOS_HOLLY ?= 0
+BIOS_RTC_POWER_ON_SECONDS ?= 0
+BIOS_BOARD_GDROM ?= 0
+BIOS_NATIVE_AICA ?= 0
+BIOS_AICA_SDRAM ?= 0
+BIOS_BOARD_LOADER ?= $(BIOS_BOARD_GDROM)
+BIOS_MENU_CONTROLLER ?= 0
+TEST_ONE_HOT_STAGE ?= 0
+LPDDR4_BOARD := ../../../../boards/de25nano/dreamcast
+LPDDR4_TOP := fes_de25_dreamcast_system
+RUNTIME_SRC := $(abspath ../../../../../libmister-runtime/src)
+HOLLY_RTL := $(addprefix ../holly/fes_holly_,tile.sv triangle.sv opaque.sv texture.sv texture_cache.sv coords.sv bin.sv region.sv ta.sv frame.sv framebuffer.sv)
+RTL := fes_sh4_icache.sv fes_sh4_dcache.sv fes_sh4_mmu.sv fes_sh4_integer.sv fes_sh4_multiplier.sv fes_sh4_fpu_regs.sv fes_sh4_fp_arithmetic.sv fes_sh4_fp_dot.sv fes_sh4_fsca.sv fes_sh7091_ubc.sv fes_sh4.sv fes_sh7091_bsc.sv fes_sh7091_gpio.sv fes_sh7091_cpg.sv fes_sh7091_tmu.sv fes_sh7091_intc.sv fes_sh7091_wdt.sv fes_sh7091_rtc.sv fes_sh7091_serial_async.sv fes_sh7091_sci.sv fes_sh7091_scif.sv fes_sh7091_dmac.sv fes_sh7091_bus.sv fes_sh7091.sv fes_dreamcast_c2dma.sv fes_dreamcast_root_bus.sv fes_dreamcast_sort_dma.sv fes_dreamcast_maple.sv fes_dreamcast_g1.sv fes_dreamcast_g2.sv fes_dreamcast_peripheral_bus.sv fes_aica_rtc.sv fes_dreamcast_pvr_dma.sv fes_dreamcast_pvr_config.sv fes_dreamcast_pvr_display.sv $(TOP).sv
+PROJECT := $(TOP).qpf $(TOP).qsf $(TOP).sdc fes_sh4_fsca.hex
+QUARTUS_JOBS := $(abspath ../../../../scripts/quartus_jobs.py)
+
+.PHONY: test fit fit-holly bios-model bios-lpddr4-model bios bios-gdrom-test pvr-display-test
+bios-model:
+	mkdir -p "$(BUILD)/bios"
+	cp fes_sh4_fsca.hex "$(BUILD)/bios"
+	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -Wall --top-module $(TOP) "-GEXTERNAL_MEMORY=1'b1" "-GINTERNAL_HOLLY=1'b$(BIOS_HOLLY)" \
+		-CFLAGS "-DFES_BIOS_INTERNAL_HOLLY=$(BIOS_HOLLY) -I$(RUNTIME_SRC)" \
+		--Mdir "$(BUILD)/bios" $(RTL) $(HOLLY_RTL) "$(abspath bios_probe.cpp)"
+
+bios-lpddr4-model:
+	mkdir -p "$(BUILD)/bios-lpddr4"
+	cp fes_sh4_fsca.hex "$(BUILD)/bios-lpddr4"
+	$(PYTHON) "$(LPDDR4_BOARD)/build.py" sim --output "$(BUILD)/bios-lpddr4" \
+		--rtc-power-on-seconds "$(BIOS_RTC_POWER_ON_SECONDS)" $(if $(filter 1,$(BIOS_BOARD_LOADER)),--board-loader) $(if $(filter 1,$(BIOS_BOARD_GDROM)),--board-gdrom) $(if $(filter 1,$(BIOS_MENU_CONTROLLER)),--menu-controller) $(if $(filter 1,$(BIOS_NATIVE_AICA)),--native-aica) $(if $(filter 1,$(BIOS_AICA_SDRAM)),--aica-sdram)
+	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build --savable -Wall --top-module $(LPDDR4_TOP) \
+		-CFLAGS "-DFES_BIOS_INTERNAL_HOLLY=1 -DFES_BIOS_AXI_VRAM=1 -DFES_BIOS_BOARD_LOADER=$(BIOS_BOARD_LOADER) -DFES_BIOS_BOARD_GDROM=$(BIOS_BOARD_GDROM) -DFES_BIOS_NATIVE_AICA=$(BIOS_NATIVE_AICA) -DFES_BIOS_AICA_SDRAM=$(BIOS_AICA_SDRAM) -I$(RUNTIME_SRC) -I$(abspath $(LPDDR4_BOARD)) -I$(CURDIR)" \
+		--Mdir "$(BUILD)/bios-lpddr4" $(RTL) $(HOLLY_RTL) \
+		"$(LPDDR4_BOARD)/fes_dreamcast_flash.sv" "$(LPDDR4_BOARD)/fes_dreamcast_vram_axi.sv" \
+		$(if $(filter 1,$(BIOS_BOARD_LOADER)),"$(LPDDR4_BOARD)/fes_dreamcast_loader.sv" "$(LPDDR4_BOARD)/fes_dreamcast_pvr_tables.sv") $(if $(filter 1,$(BIOS_BOARD_GDROM)),"$(LPDDR4_BOARD)/fes_dreamcast_gdrom.sv" "$(LPDDR4_BOARD)/fes_dreamcast_aica_trace.sv" "$(LPDDR4_BOARD)/fes_dreamcast_menu_controller.sv") \
+		$(if $(filter 1,$(BIOS_NATIVE_AICA)),fes_aica_boot.sv fes_aica_boot_io.sv fes_aica_arm_boot.sv) \
+		$(if $(filter 1,$(BIOS_AICA_SDRAM)),"$(LPDDR4_BOARD)/fes_dreamcast_wave_sdram.sv") \
+		"$(BUILD)/bios-lpddr4/$(LPDDR4_TOP).sv" "$(abspath bios_probe.cpp)"
+
+bios: bios-model
+	rom="$(BIOS_ROM)"; flash="$(BIOS_FLASH)"; \
+	case "$$rom" in /*) ;; *) rom="$$(pwd)/$$rom";; esac; \
+	if [ -n "$$flash" ]; then \
+		case "$$flash" in /*) ;; *) flash="$$(pwd)/$$flash";; esac; \
+		set -- "$$flash"; \
+	else set --; fi; \
+	cd "$(BUILD)/bios" && ./V$(TOP) "$$rom" "$(BIOS_CYCLES)" "$$@"
+
+bios-gdrom-test:
+	mkdir -p "$(BUILD)"
+	$(CXX) $(CXXFLAGS) -std=c++17 -UNDEBUG -I"$(RUNTIME_SRC)" bios_gdrom_test.cpp -o "$(BUILD)/bios_gdrom_test"
+	"$(BUILD)/bios_gdrom_test" "$(BUILD)/gdrom_task_file.img"
+
+pvr-display-test:
+	mkdir -p "$(BUILD)/display"
+	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -Wall --top-module fes_dreamcast_pvr_display -CFLAGS "-UNDEBUG" \
+		--Mdir "$(BUILD)/display" fes_dreamcast_pvr_display.sv "$(abspath pvr_display_test.cpp)"
+	"$(BUILD)/display/Vfes_dreamcast_pvr_display"
+
+test: bios-gdrom-test pvr-display-test
+	mkdir -p "$(BUILD)"
+	$(VERILATOR) $(VERILATOR_WAIVERS) --binary --timing --assert -Wall --top-module fes_sh4_tb "-GONE_HOT_STAGE=1'b$(TEST_ONE_HOT_STAGE)" \
+		--Mdir "$(BUILD)/sim" $(RTL) $(HOLLY_RTL) fes_sh4_icache_tb.sv fes_sh4_mmu_tb.sv fes_sh4_fp_arithmetic_tb.sv fes_sh7091_bsc_tb.sv fes_sh7091_gpio_tb.sv fes_sh7091_cpg_tb.sv fes_sh7091_tmu_tb.sv fes_sh7091_dmac_tb.sv fes_sh7091_rtc_tb.sv fes_sh7091_scif_tb.sv fes_sh7091_sci_tb.sv fes_sh7091_ubc_tb.sv fes_dreamcast_c2dma_tb.sv fes_dreamcast_root_bus_tb.sv fes_dreamcast_g2_tb.sv fes_dreamcast_peripheral_bus_tb.sv fes_sh4_tb.sv
+	"$(BUILD)/sim/Vfes_sh4_tb"
+
+fit: FIT_DIR = $(BUILD)/fit
+fit-holly: FIT_DIR = $(BUILD)/fit-holly
+fit-holly: FIT_PARAMETERS = set_parameter -name EXTERNAL_MEMORY 1\nset_parameter -name INTERNAL_HOLLY 1\n
+fit fit-holly:
+	mkdir -p "$(FIT_DIR)"
+	cp $(RTL) $(HOLLY_RTL) $(PROJECT) "$(FIT_DIR)"
+	printf '%b' '$(FIT_PARAMETERS)' >> "$(FIT_DIR)/$(TOP).qsf"
+	cd "$(FIT_DIR)" && FES_QUARTUS_RUN_DIR="$(FIT_DIR)" \
+		python3 "$(QUARTUS_JOBS)" run --edition pro --label agilex5-sh4-$@ --cap-minutes 25 -- \
+		"$(QUARTUS_ROOTDIR)/bin/quartus_sh" --flow compile $(TOP)
+
+CROSS_COMPILE ?= sh4-linux-gnu-
+.PHONY: gdrom-read-test
+gdrom-read-test: bios-lpddr4-model
+	$(CROSS_COMPILE)as -little -o "$(BUILD)/gdrom_read.o" gdrom_read.s
+	$(CROSS_COMPILE)objcopy -O binary "$(BUILD)/gdrom_read.o" "$(BUILD)/gdrom_read.bin"
+	python3 gdrom_read_test.py "$(BUILD)" "$(CROSS_COMPILE)nm"
+
+GDROM_ISO_TOOL ?= genisoimage
+# The retail BIOS needs nearly 7 billion cycles before the diagnostic draws.
+# Allow time for a larger application transfer, KOS startup and two renders.
+gdrom-app-boot-test: GDROM_BOOT_CYCLES ?= 8000000000
+GDROM_BOOT_CYCLES ?= 7000000000
+.PHONY: gdrom-boot-test gdrom-app-boot-test
+# Use the same date for the simulated AICA clock and diagnostic flash.
+gdrom-app-boot-test: BIOS_BOARD_GDROM = 1
+gdrom-app-boot-test gdrom-boot-test: BIOS_RTC_POWER_ON_SECONDS = 2427285600
+gdrom-boot-test: $(BUILD)/gdrom_boot_payload.bin
+$(BUILD)/gdrom_boot_payload.bin: gdrom_boot_payload.s
+	mkdir -p "$(BUILD)"
+	$(CROSS_COMPILE)as -little -o "$(BUILD)/gdrom_boot_payload.o" gdrom_boot_payload.s
+	$(CROSS_COMPILE)objcopy -O binary "$(BUILD)/gdrom_boot_payload.o" "$(BUILD)/gdrom_boot_payload.bin"
+gdrom-app-boot-test gdrom-boot-test: bios-lpddr4-model
+	$(CROSS_COMPILE)as -little -o "$(BUILD)/gdrom_bootstrap.o" gdrom_bootstrap.s
+	$(CROSS_COMPILE)objcopy -O binary "$(BUILD)/gdrom_bootstrap.o" "$(BUILD)/gdrom_bootstrap.bin"
+	$(PYTHON) gdrom_boot_test.py "$(BUILD)" "$(BIOS_ROM)" --iso-tool "$(GDROM_ISO_TOOL)" \
+		--cycles "$(GDROM_BOOT_CYCLES)" --rtc-seconds "$(BIOS_RTC_POWER_ON_SECONDS)" $(if $(filter gdrom-app-boot-test,$@),--application "$(APP_BINARY)")
+
+.PHONY: gdrom-quad-fast-test gdrom-quad-boot-test
+gdrom-quad-fast-test gdrom-quad-boot-test: BIOS_BOARD_GDROM = 1
+gdrom-quad-fast-test gdrom-quad-boot-test: BIOS_RTC_POWER_ON_SECONDS = 2427285600
+gdrom-quad-fast-test gdrom-quad-boot-test: bios-lpddr4-model
+	$(CROSS_COMPILE)as -little -o "$(BUILD)/gdrom_quad.o" gdrom_quad.s
+	$(CROSS_COMPILE)objcopy -O binary "$(BUILD)/gdrom_quad.o" "$(BUILD)/gdrom_quad.bin"
+	$(CROSS_COMPILE)as -little -I "$(BUILD)" -o "$(BUILD)/gdrom_quad_start.o" gdrom_quad_start.s
+	$(CROSS_COMPILE)objcopy -O binary "$(BUILD)/gdrom_quad_start.o" "$(BUILD)/gdrom_quad_start.bin"
+	$(CROSS_COMPILE)as -little -o "$(BUILD)/gdrom_bootstrap.o" gdrom_bootstrap.s
+	$(CROSS_COMPILE)objcopy -O binary "$(BUILD)/gdrom_bootstrap.o" "$(BUILD)/gdrom_bootstrap.bin"
+	$(PYTHON) gdrom_quad_test.py "$(BUILD)" $(if $(filter gdrom-quad-boot-test,$@),--bios "$(BIOS_ROM)" --iso-tool "$(GDROM_ISO_TOOL)")

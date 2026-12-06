@@ -1,0 +1,101 @@
+package catalog_test
+
+import (
+	"context"
+	"fmt"
+	"testing"
+
+	"github.com/DeanoC/FogCast/catalog"
+	"github.com/DeanoC/FogCast/protocol"
+)
+
+func TestQueryWindowLargeLibraryBucketsAndGroupedEditions(t *testing.T) {
+	ctx := context.Background()
+	store := openStore(t)
+	root := catalog.Root{ID: "md-main", System: protocol.SystemMegaDrive, Path: "/games/md"}
+	scan, err := store.BeginRootScan(ctx, root)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Seed 1,500 Mega Drive titles across #, A..Z plus grouped multi-region editions for Sonic.
+	const totalRaw = 1500
+	for i := 0; i < totalRaw; i++ {
+		var prefix string
+		if i < 20 {
+			prefix = fmt.Sprintf("3D Title %03d", i)
+		} else {
+			letter := byte('A' + ((i - 20) % 26))
+			prefix = fmt.Sprintf("%c Game %04d", letter, i)
+		}
+		c := candidate(fmt.Sprintf("md-%04d", i), prefix, fmt.Sprintf("%04d.md", i), catalog.SourceKindRaw, catalog.SourceStateAvailable, fingerprintA)
+		c.System = protocol.SystemMegaDrive
+		mustObserve(t, scan, c, catalog.ChangeAdded)
+	}
+	// Add 2 extra region editions that group with Sonic (canonical title "Mega Sonic").
+	for _, ed := range []struct {
+		id, title, rel string
+	}{
+		{"md-sonic-usa", "Mega Sonic (USA)", "sonic-usa.md"},
+		{"md-sonic-eur", "Mega Sonic (Europe)", "sonic-eur.md"},
+		{"md-sonic-jpn", "Mega Sonic (Japan)", "sonic-jpn.md"},
+	} {
+		c := candidate(ed.id, ed.title, ed.rel, catalog.SourceKindRaw, catalog.SourceStateAvailable, fingerprintA)
+		c.System = protocol.SystemMegaDrive
+		mustObserve(t, scan, c, catalog.ChangeAdded)
+	}
+	mustComplete(t, scan)
+
+	page, err := store.QueryWindow(ctx, catalog.WindowQuery{
+		Query: catalog.Query{Platform: protocol.SystemMegaDrive, Limit: 24},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if page.Total != totalRaw+3 {
+		t.Fatalf("total = %d, want %d", page.Total, totalRaw+3)
+	}
+	if len(page.Games) != 24 {
+		t.Fatalf("len(games) = %d, want 24", len(page.Games))
+	}
+	if page.LetterOffsets["#"] != 0 {
+		t.Fatalf("# bucket offset = %d, want 0", page.LetterOffsets["#"])
+	}
+	if page.LetterOffsets["A"] != 20 {
+		t.Fatalf("A bucket offset = %d, want 20", page.LetterOffsets["A"])
+	}
+	if _, ok := page.LetterOffsets["M"]; !ok {
+		t.Fatal("missing M bucket in LetterOffsets")
+	}
+
+	// Jump directly to "M".
+	mPage, err := store.QueryWindow(ctx, catalog.WindowQuery{
+		Query:  catalog.Query{Platform: protocol.SystemMegaDrive, Limit: 24},
+		Letter: "m",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mPage.Offset != page.LetterOffsets["M"] || len(mPage.Games) == 0 {
+		t.Fatalf("jump to M = offset %d (want %d), len %d", mPage.Offset, page.LetterOffsets["M"], len(mPage.Games))
+	}
+	if catalog.LetterBucket(mPage.Games[0].Title) != "M" {
+		t.Fatalf("first title at M = %q", mPage.Games[0].Title)
+	}
+
+	// Verify grouped mode collapses the 3 Mega Sonic editions into 1 row with VariantCount == 3.
+	grouped, err := store.QueryWindow(ctx, catalog.WindowQuery{
+		Query: catalog.Query{
+			Platform: protocol.SystemMegaDrive,
+			Text:     "Mega Sonic",
+			Grouped:  true,
+			Limit:    24,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if grouped.Total != 1 || len(grouped.Games) != 1 || grouped.Games[0].VariantCount != 3 {
+		t.Fatalf("grouped = total=%d games=%+v", grouped.Total, grouped.Games)
+	}
+}

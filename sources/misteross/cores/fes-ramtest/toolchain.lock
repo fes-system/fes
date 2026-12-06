@@ -1,0 +1,29 @@
+[tool.yosys]
+repo = "https://github.com/DeanoC/yosys.git"
+commit = "d273c1cb774f70d58c890745ac1b7dd106d32a26"
+order = 10
+rationale = "DeanoC/yosys d273c1cb77 (squash merge of DeanoC/yosys#81): rehash hashlib on insert, fixing the threaded OPT_CLEAN crash in yosys#77. Validated against previous pin 3a5accbd78 in [2026-11-23-yosys81-shared-lock.md] (2026-11-23)."
+
+[tool.mistral]
+repo = "https://github.com/DeanoC/mistral.git"
+commit = "8fcc4cb41c51f8918f1d3ad70def2febcbf20d8f"
+order = 20
+rationale = "DeanoC fork master 8fcc4cb4 (squash merge of #11: cyclonev sets every bit of known redundant multi-bit booleans such as GPIO slew_rate_slow, advertised as MISTRAL_MULTIBIT_BOOL_SET, which nextpnr #118 needs for slow slew; distinct per-bit fields such as HIP.VC_ENABLE are left alone). Keeps the indexed-node routing API (rnode_coords/pnode_coords/xycoords labels, rnode_index handles) plus the fixes current DeanoC nextpnr needs on it: implemented rnode_unlink (PR #9, MISTRAL_RNODE_UNLINK), timing target-position mask and restored hashed pnode/rnode lookups (PR #10). Carries the physical routing-mux, inverter and block-mux CRAM footprints (18db2489, af2ade0a) the FES shell/cart CRAM fence uses, and everything from b28e30a3. Fixed commit, not a moving branch; pair with nextpnr 9128800f. Previous pin 7ed06e21."
+
+[tool.nextpnr]
+repo = "https://github.com/DeanoC/nextpnr.git"
+commit = "219c260ed3e98e5788cb31e943822915bfe0496f"
+order = 30
+rationale = "DeanoC/nextpnr 219c260e (squash merge of #343: the QUARTUS_17_0_2_RAMTEST late bounds are selected by declared load, so a pad declared at exactly 0 pF takes the unloaded slow-corner bounds; FES #2451 declares the SDRAM addon at 0 pF, as the Quartus check build times it). Also carries #342 (early bounds for registered SDRAM output pads). No new CLI options. Paired with Yosys d273c1cb and Mistral 8fcc4cb4. Previous pin 4087c767; its rationale: squash merge of #340, a 1840 ps early bound for the AD20 SDRAM_CLK forwarder under QUARTUS_17_0_2_RAMTEST, so read hold is checkable; FES #2451 slice 4 gates the tester's read hold on it. Paired with Yosys d273c1cb and Mistral 8fcc4cb4."
+
+[tool.verilator]
+repo = "https://github.com/verilator/verilator.git"
+commit = "5e4151e3e0c8ecf11d9845a93495f37a31b2f667"
+order = 40
+rationale = "Current lint and simulation baseline sampled 2026-08-26."
+
+[tool.openfpgaloader]
+repo = "https://github.com/trabucayre/openFPGALoader.git"
+commit = "0c5ebaab1fa63c9d9c684abc0b8e68546ea8ea86"
+order = 50
+rationale = "Current DE10-Nano programmer baseline sampled 2026-08-26."

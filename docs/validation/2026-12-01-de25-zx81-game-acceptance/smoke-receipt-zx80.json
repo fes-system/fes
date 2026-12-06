@@ -1,0 +1,87 @@
+{
+ "kit_serial": "TRWU8J8G",
+ "kit_id": "de25-j8g",
+ "core_id": "fes.zx80",
+ "model": "zx80",
+ "package_id": "b8c4ae18fb97c3e7a00ee4f7b78264a7f335f198f92dc783afb98be413d5de3d",
+ "package_sha256": "62149db3c8e3f697372e04dbb7edb3f4e9af0bf72f3169b6d4d1f4717bc7ee9c",
+ "rbf_sha256": "345364a5148c4c85c996dc80ae6d2080006706346c1f5e081bb59a0e55a14bd0",
+ "build_id": "dc0e82e31ccd85c779eacc8c309994ee",
+ "classification": "de25-zx81-package-candidate",
+ "package_timing_admission": true,
+ "timing_evidence": "same RBF payload and BUILD_ID as the #2510 package 954cc1ddca27cbd1\u2026 (docs/validation/2026-11-30-de25-zx81-family-hdmi-reseal/smoke-receipt-zx80.json), whose signoff timing admitted it",
+ "source_revision": "732fdf203f0c9dafc5a6421107201ee0723554e1",
+ "head_design_identity": "unchanged: scripts/de25_seal_plan.py --select auto at main 80d394c2 against 732fdf20 selects only MENU",
+ "toolchain": "Quartus Pro 26.3",
+ "verdict": "PASS",
+ "date": "2026-12-01",
+ "hil_revision": "80d394c25746ab37ca28fc12071ea145d850c91a",
+ "runner": "scripts/powerboat/hil-de25-core.sh at the exact main head plus the operator hold (kit/hil-zx-corpus-k2.diff)",
+ "claim": {
+  "evidence": "powerboat:/data/de25-zx81-corpus/K4-a1",
+  "in_use": "2026-12-01T15:36:42+02:00",
+  "free": "2026-12-01T16:40:42+02:00"
+ },
+ "kit_environment": {
+  "image_sha256": "a1c51ac341ea39a429d97300a71d57a10dfce8e980d221b3c786db583d65467d",
+  "boot_id": "c63f5eae-e939-44da-b90e-1bfd2c793154",
+  "tested_kit_sw_bundle": "d2c50b4d1faf83e2bc7d806f80b2f40c0336c91db2e67c2f3641f8f5c14e5dad",
+  "mister_runtime_sha256": "f5765f09c91b04c6419459014f22a44d030a60c49d767b6a8b5b3610a6b020a2",
+  "restored_baseline_kit_sw_bundle": "cbf468031a31e6af75f385ced40b03f7d255bdf580c44353fb5518bf9736a1f6"
+ },
+ "checks": {
+  "boot_screen": "PASS",
+  "conformance": "PASS",
+  "core_install": "PASS",
+  "core_video": "PASS",
+  "home_after_stop": "PASS",
+  "home_renders": "PASS",
+  "host_ready": "PASS",
+  "idle_after_stop": "PASS",
+  "input_attached": "PASS",
+  "keyboard_reaches_core": "PASS",
+  "launch_active": "PASS",
+  "relaunched_tape_loads": "PASS",
+  "relaunched_tape_mounts": "PASS",
+  "session_core": "PASS",
+  "session_game": "PASS",
+  "stop": "PASS",
+  "stop_keeps_tape": "PASS",
+  "tape_imported": "PASS",
+  "tape_loads": "PASS",
+  "tape_mounts": "PASS",
+  "tape_selected": "PASS",
+  "tape_selection_read": "PASS"
+ },
+ "conformance_steps": "PASS",
+ "conformance_pending": [],
+ "restore": {
+  "de25_restore": "PASS",
+  "boot_id_unchanged": true,
+  "menu_on_hdmi": "PASS"
+ },
+ "black_frames": {
+  "rule": "peak luma <= 7 (#2453); every capture frame peaks at 255",
+  "stills": "0 of 28"
+ },
+ "earlier_claim": {
+  "evidence": "powerboat:/data/de25-zx81-corpus/K2-a2",
+  "in_use": "2026-12-01T12:04:41+02:00",
+  "free": "2026-12-01T14:01:51+02:00",
+  "verdict": "PASS"
+ },
+ "earlier_claims": [
+  {
+   "evidence": "powerboat:/data/de25-zx81-corpus/K2-a2",
+   "in_use": "2026-12-01T12:04:41+02:00",
+   "free": "2026-12-01T14:01:51+02:00",
+   "verdict": "PASS"
+  },
+  {
+   "evidence": "powerboat:/data/de25-zx81-corpus/K3-a1",
+   "in_use": "2026-12-01T14:23:28+02:00",
+   "free": "2026-12-01T15:22:18+02:00",
+   "verdict": "PASS"
+  }
+ ]
+}

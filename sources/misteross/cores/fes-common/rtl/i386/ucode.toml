@@ -1,0 +1,1114 @@
+# The i386 microcode routines (scripts/fes_i386_ucode.py builds
+# fes_i386_ucode_pkg.sv and fes_i386_ucode_rom.sv from this). A routine's first uop is decoded by DC, with
+# the instruction; the ROM holds the rest, from its entry (UC_<NAME>) on. Each
+# uop sets fields of fes_i386_pkg's ucode_t; the rest default to zero, and
+# whatever the routine does not set comes from the instruction in dc (operand
+# size, the vector, the ModRM operand). Sizes "osz" follow the operand size.
+#
+# Registers: s1, s2 and d name GPRs; d also names t0 and t1 (the
+# temporaries) or a segment register. a = "t1" takes src1's value from T1;
+# b = "sel" takes src2's from the selector of segment seg, "eip" from the
+# next instruction's EIP. A stack slot (stk = "peek") is ESP plus slot
+# operand-sized slots, -8 to 7, with ESP unmoved; sp_step = true steps ESP
+# past the eight slots, down from a slot below ESP, up from one above.
+# s1 or s2 = "reg" is the instruction's register (the ModRM reg field), which
+# DC's first uop carries in src1, and rm = true addresses the instruction's
+# ModRM operand. bound = true makes a CMP BOUND's check: #BR (vector 5) when
+# src1's value is below src2's, signed; it writes no flags.
+# b = "far" takes src2's value from the far pointer's selector (JMP ptr's),
+# "t1" from T1, "sys" from the system register sys names. plus2 = true
+# addresses the ModRM operand plus 2, wrapped by address size. d also names
+# T2 and T3, and "reg", the instruction's register.
+#
+# Protected mode (fes_i386_cpu, "Protected mode"). desc = "lo" or "hi" reads
+# the low or high dword of the descriptor T0's selector names, at GDTR's
+# base plus the selector's index times 8, or the LDT's for TI=1: "lo" checks
+# the index against the table's limit (#GP(selector)), and for a null
+# selector D drops both reads. dmode = "probe" (LAR, LSL, VERR, VERW) drops
+# them for a selector past its table too, raising nothing; dmode = "gdt"
+# (LLDT, LTR) for a TI=1 selector, which their check refuses. desc = "acc"
+# stores the descriptor's access byte with the accessed bit set, which D
+# drops when the bit is set already or the selector is null; desc = "busy"
+# stores its high dword with the TSS busy bit set (LTR). A uop's segchk
+# raises the staged descriptor's checks first (M1): "data" for DS, ES, FS
+# and GS (SS when the instruction loads SS), "jmp" for a far jump's CS,
+# "call" for a far call's (its offset apart, "off", after the stack's
+# probes), "ret" for RETF's and IRET's with the offset, "gate" for a
+# delivery's gate, "intcs" for its CS with the gate's offset, "ldt" and
+# "tss" for LLDT's and LTR's descriptor: each #GP, #NP or #SS with the
+# selector, #GP(0) for a null SS or CS or an offset past the new limit, or
+# #GP or #NP with the IDT entry. desc = "idtlo" and "idthi" read a
+# delivery's gate at IDTR's base plus the vector times 8, "idtlo" checking
+# it against IDTR's limit. segw = true writes the instruction's segment
+# register (the far jump's: CS) from the descriptor at WB; shadow = true, on
+# the uop that ends a MOV SS or POP SS, starts the interrupt shadow. nochk =
+# true makes POP's step of ESP an access of nothing, checked against nothing.
+# gsz = true gives the uop the gate's operand size; errp = true marks the
+# error code's slot, whose probe and store D drops for a delivery without
+# one, and whose jump's step of ESP is a slot less then. nwrap = true checks
+# a protected-mode far CALL's, RETF's or IRET's stack slot on a 16-bit stack
+# without the 64 KiB wrap, as Bochs does. iimm = true keeps the
+# instruction's immediate (RETF imm16's) rather than the word's. d and b
+# also name T4 (IRET's EFLAGS image). A slot is -16 to 15.
+#
+# Privilege transitions (fes_i386_cpu, "Privilege transitions"). hold =
+# true on a CS check's uop makes WB keep the staged CS descriptor and
+# whether the transfer changes privilege (xp): an IRET to an outer
+# privilege, a delivery to an inner one. xc = "xp" issues the uop only with
+# xp, xc = "same" only without; D turns the other into a NOP. xs = true on a
+# delivery's jump steps ESP two slots further with xp (the old SS and ESP).
+# nstk = true addresses the new stack: the staged SS's base at
+# T5 plus the slot, checked against the staged SS (#SS with its selector).
+# tss = "esp" and "ss" read the new stack's ESP and SS from the TSS for
+# the held CS's DPL, the first checked against TR's limit (#TS with TR's
+# selector); dmode = "ts" makes a descriptor read past its table #TS.
+# desc = "hacc" stores the held CS's accessed bit; xfer = true on the far
+# jump writes CS from the hold, and with xp SS from the staged descriptor
+# and ESP from T5 plus imm (an outer return also nulls ES, DS, FS and GS
+# below the new CPL). d and b also name T5.
+#
+# A protected-mode far CALL (pcall, pcallm): its descriptor's check holds
+# it and says whether it is a call gate (cg). xc = "direct" issues the uop
+# only to a code segment, "gate" only through a call gate, "gsame" only
+# through one to the same privilege; xend = true ends the routine at the
+# uop when its xc keeps it. pm = "load" and "store" are a call gate's
+# parameter copy, which repeats for the gate's count (fes_i386_seq); pm =
+# "below" puts the uop's slot below the parameters, with xp. zx = true
+# stores the old ESP or the return EIP as SP or IP from a 16-bit stack or
+# code segment. pimm = true addresses the stack slot past the instruction's
+# immediate too (RETF imm16's SS and ESP). op = "gate" with imm = 1 splits
+# a call gate (T2 and T3) as GATE splits a delivery's. op = "dr" writes T1
+# into the debug register imm names (iimm, the instruction's).
+#
+# V86 mode (fes_i386_cpu, "V86 mode"). vgo = true on a protected-mode
+# IRET's word makes it and the word after it NOPs for an IRETD at CPL 0
+# whose EFLAGS image (T4) has VM set, and the routine goes on at v86ret
+# (fes_i386_seq). v86 = true on a segment load (cls = "segment", op =
+# "load", d a segment register) gives the segment V86 mode's cache; on the
+# far jump into V86 mode it sets VM and CPL 3, loads ESP from T5 and CS as
+# a V86 segment, with EIP T1's low word; on a delivery's jump out of it
+# (xfer) it clears VM and nulls ES, DS, FS and GS. segchk = "v86cs" raises
+# a delivery's CS checks ("intcs") and #GP(selector) for a CS that is not
+# nonconforming code below CPL 3; "v86dpl" #GP(selector) for one whose DPL
+# is not 0, the selector T0's while T0 still holds it.
+
+# IN and OUT at a CPL above IOPL (allow_io): DC puts the port in T5 (DX, or
+# the imm8). The ROM reads the TSS's I/O permission bitmap's base, the word
+# at 66h, into T4 (#GP(0) for a TSS that is not a 386 one of 104 bytes or
+# more: tss = "iomap"); the bitmap's word for the port into T2, at that base
+# plus the port's byte, #GP(0) past TR's limit (tss = "bitmap"); then the
+# port's bits for the access's size (segchk = "iobm": any set, #GP(0)); then
+# the access the first uop kept (iof).
+[[routine]]
+name = "iochk"
+uops = [
+    { cls = "alu", op = "mov", d = "t4", size = "32", mkind = "load", mbytes = "2", tss = "iomap" },
+    { cls = "alu", op = "mov", d = "t2", size = "32", mkind = "load", mbytes = "2", tss = "bitmap" },
+    { cls = "alu", op = "mov", segchk = "iobm" },
+    { cls = "alu", op = "mov", iof = true },
+]
+
+# The ESC instructions with no 387 (fes_i386_cpu, "ESC with no 387"). rm =
+# true addresses the ModRM operand plus fpn operand-sized fields plus fpj
+# dwords, wrapped by address size: an x87 environment's fields (fpn 0-6),
+# its save image's register dwords (fpn 7, fpj 0-19), or an 8- or 10-byte
+# operand's parts. b = "sys" with sys = "ones" gives all ones, the fields
+# the absent 387 supplies, and "fip", "fcs", "fdp" and "fds" the words of
+# the x87 instruction and data pointers in the layout CR0.PE picks. x87p =
+# "ip" or "ipdp" writes the x87 pointers as the uop retires.
+
+# PUSHA and PUSHAD. Each register goes to its own slot below ESP, from the
+# lowest address up, as the 386EX stores them, and ESP moves only at the
+# last: DC decodes EDI's store at slot -8, and the ROM stores ESI, EBP, ESP
+# (unmoved, so the original), EBX, EDX, ECX and EAX, whose store steps ESP
+# down past the eight slots. Each slot checks its own limit, so a block that
+# wraps the 64 KiB stack misaligned stores the slots below the one that
+# straddles, then raises #SS with ESP unmoved, as the 386EX does (divergence
+# stack-wrap-partial-transfer).
+[[routine]]
+name = "pusha"
+uops = [
+    { cls = "alu", op = "mov", s2 = "esi", mkind = "store", in_a = true, stk = "peek", slot = -7 },
+    { cls = "alu", op = "mov", s2 = "ebp", mkind = "store", in_a = true, stk = "peek", slot = -6 },
+    { cls = "alu", op = "mov", s2 = "esp", mkind = "store", in_a = true, stk = "peek", slot = -5 },
+    { cls = "alu", op = "mov", s2 = "ebx", mkind = "store", in_a = true, stk = "peek", slot = -4 },
+    { cls = "alu", op = "mov", s2 = "edx", mkind = "store", in_a = true, stk = "peek", slot = -3 },
+    { cls = "alu", op = "mov", s2 = "ecx", mkind = "store", in_a = true, stk = "peek", slot = -2 },
+    { cls = "alu", op = "mov", s2 = "eax", mkind = "store", in_a = true, stk = "peek", slot = -1, sp_step = true },
+]
+
+# POPA and POPAD. Each slot from ESP up loads its register, as the 386EX
+# loads them, and ESP moves only at the last: DC decodes DI's load from slot
+# 0, and the ROM loads SI, BP, ESP's slot into T1, BX, DX, CX and AX, whose
+# load steps ESP up past the eight slots. A block that wraps the 64 KiB
+# stack misaligned loads the slots below the one that straddles, ESP's
+# among them, then raises #SS with ESP unmoved (divergence
+# stack-wrap-partial-transfer). POPAD on a 16-bit stack then takes ESP's
+# high word from the image, as the 386EX does (divergence
+# popad-esp-high-word): a 16-bit MOV merges SP into T1 (a = "t1") and
+# writes ESP. D keeps that uop only for POPAD on a 16-bit stack
+# (popad_esp).
+[[routine]]
+name = "popa"
+uops = [
+    { cls = "alu", op = "mov", s1 = "esi", d = "esi", mkind = "load", stk = "peek", slot = 1 },
+    { cls = "alu", op = "mov", s1 = "ebp", d = "ebp", mkind = "load", stk = "peek", slot = 2 },
+    { cls = "alu", op = "mov", d = "t1", size = "32", mkind = "load", stk = "peek", slot = 3 },
+    { cls = "alu", op = "mov", s1 = "ebx", d = "ebx", mkind = "load", stk = "peek", slot = 4 },
+    { cls = "alu", op = "mov", s1 = "edx", d = "edx", mkind = "load", stk = "peek", slot = 5 },
+    { cls = "alu", op = "mov", s1 = "ecx", d = "ecx", mkind = "load", stk = "peek", slot = 6 },
+    { cls = "alu", op = "mov", s1 = "eax", d = "eax", mkind = "load", stk = "peek", slot = 7, sp_step = true },
+    { cls = "alu", op = "mov", a = "t1", s2 = "esp", d = "esp", size = "16", popad_esp = true },
+]
+
+# The vector's offset into T1, then INT's routine. INTO enters here when OF
+# is set: DC decodes a JNO to the next instruction that ends INTO if taken,
+# and the vector is 4. An exception enters here too: WB flushes, and DC takes
+# a NOP that starts this routine with the fault's vector, at length 0, so the
+# IP pushed is the faulting instruction's. INT n and INT3: DC decodes the
+# read of the vector's offset into T1. Real-mode interrupt entry, as the
+# 386EX does it, reads the vector's entry before pushing (divergence
+# interrupt-vector-before-push): the selector into T0, a probe of the three
+# 16-bit slots, FLAGS (IF and TF then clear), CS and the next IP, then the far
+# jump to T0:T1.
+[[routine]]
+name = "vector"
+falls_through = true
+uops = [
+    { cls = "alu", op = "mov", d = "t1", size = "32", mkind = "load", mbytes = "2", ivt = true },
+]
+
+[[routine]]
+name = "int"
+uops = [
+    { cls = "alu", op = "mov", d = "t0", size = "32", mkind = "load", mbytes = "2", ivt = true, sel_part = true },
+    { cls = "alu", op = "mov", mkind = "load", mbytes = "2", stk = "probe", probe = "int" },
+    { cls = "alu", op = "flags", imm = 11, size = "16", mkind = "store", mbytes = "2", in_a = true, stk = "push", rd_cf = true, rd_oszap = true },
+    { cls = "alu", op = "movzx", src_size = "16", size = "16", b = "sel", seg = "cs", mkind = "store", mbytes = "2", in_a = true, stk = "push" },
+    { cls = "alu", op = "mov", size = "16", b = "eip", mkind = "store", mbytes = "2", in_a = true, stk = "push" },
+    { cls = "branch", op = "jmp", far_jmp = true, far_t = true },
+]
+
+# IRET and IRETD. DC decodes the read of the offset, slot 0, into T1; the ROM
+# reads CS's slot into T0, then FLAGS' slot into FLAGS (IRETD's RF too, as
+# Bochs loads it), which first checks the offset against CS's limit
+# (far_chk), then jumps, stepping ESP past the three slots (stk = "retf",
+# slot 3).
+[[routine]]
+name = "iret"
+uops = [
+    { cls = "alu", op = "mov", d = "t0", size = "32", mkind = "load", stk = "peek", slot = 1 },
+    { cls = "alu", op = "flags", imm = 12, mkind = "load", stk = "peek", slot = 2, far_chk = true, far_t = true, wr_cf = true, wr_oszap = true },
+    { cls = "branch", op = "jmp", far_jmp = true, far_t = true, sp_add = true, stk = "retf", slot = 3, iret = true },
+]
+
+# The return to V86 mode (stack_return_to_v86): piret's vgo word goes on
+# here for an IRETD at CPL 0 whose EFLAGS image (T4) has VM set, CS's slot
+# in T0 and the offset's in T1. ESP's slot into T5; a probe of SS's, ES's,
+# DS's and FS's slots, then GS's load, so every slot is read before
+# anything is written, as Bochs reads all six first; FS, DS, ES and SS from
+# their slots (dwords, each selector the low word, without the 64 KiB wrap
+# on a 16-bit stack), each a V86 segment; the flags from T4 (at CPL 0,
+# IOPL, IF and RF too); then the jump, which loads CS (T0) as a V86
+# segment, EIP from T1's low word (Bochs checks no limit) and ESP from T5,
+# and sets VM and CPL 3.
+[[routine]]
+name = "v86ret"
+uops = [
+    { cls = "alu", op = "mov", d = "t5", size = "32", mkind = "load", stk = "peek", slot = 3, nwrap = true },
+    { cls = "alu", op = "mov", mkind = "load", stk = "probe", slot = 4, nwrap = true },
+    { cls = "alu", op = "mov", mkind = "load", stk = "probe", slot = 5, nwrap = true },
+    { cls = "alu", op = "mov", mkind = "load", stk = "probe", slot = 6, nwrap = true },
+    { cls = "alu", op = "mov", mkind = "load", stk = "probe", slot = 7, nwrap = true },
+    { cls = "segment", op = "load", d = "gs", size = "16", mkind = "load", stk = "peek", slot = 8, nwrap = true, v86 = true },
+    { cls = "segment", op = "load", d = "fs", size = "16", mkind = "load", stk = "peek", slot = 7, nwrap = true, v86 = true },
+    { cls = "segment", op = "load", d = "ds", size = "16", mkind = "load", stk = "peek", slot = 6, nwrap = true, v86 = true },
+    { cls = "segment", op = "load", d = "es", size = "16", mkind = "load", stk = "peek", slot = 5, nwrap = true, v86 = true },
+    { cls = "segment", op = "load", d = "ss", size = "16", mkind = "load", stk = "peek", slot = 4, nwrap = true, v86 = true },
+    { cls = "alu", op = "flags", imm = 12, b = "t4", wr_cf = true, wr_oszap = true },
+    { cls = "branch", op = "jmp", far_jmp = true, far_t = true, iret = true, v86 = true },
+]
+
+# IRET and IRETD in V86 mode at IOPL 3 (iret16_stack_return_from_v86 and
+# iret32's; below IOPL 3 DC raises #GP(0)): the real-mode routine, but with
+# no check of the offset against CS's limit (Bochs loads IRETD's whole; past
+# FFFFh the next fetch faults), CS loaded as a V86 segment and the flags by
+# CPL 3: IF, not IOPL or VM.
+[[routine]]
+name = "viret"
+uops = [
+    { cls = "alu", op = "mov", d = "t0", size = "32", mkind = "load", stk = "peek", slot = 1 },
+    { cls = "alu", op = "flags", imm = 12, mkind = "load", stk = "peek", slot = 2, wr_cf = true, wr_oszap = true },
+    { cls = "branch", op = "jmp", far_jmp = true, far_t = true, sp_add = true, stk = "retf", slot = 3, iret = true },
+]
+
+# A delivery from V86 mode (protected_mode_int with v8086_mode()): DC's
+# entry as pvec's, or INT n's and INT3's first uop the gate's low dword
+# (INT n at IOPL 3; below it DC raises #GP(0)). As pint, but its CS must be
+# nonconforming code below CPL 3 (#GP(selector), as the hold's check), whose
+# DPL, after the TSS's stack is read, must be 0 (#GP(selector)), so it
+# always moves to the stack of CPL 0. The stores, at the gate's size, push
+# GS, FS, DS and ES first, then SS, ESP, EFLAGS (VM set), CS, EIP and the
+# error code; the jump clears VM and nulls ES, DS, FS and GS.
+[[routine]]
+name = "vvec"
+falls_through = true
+uops = [
+    { cls = "alu", op = "mov", d = "t1", size = "32", mkind = "load", mbytes = "4", desc = "idtlo" },
+]
+
+[[routine]]
+name = "vint"
+uops = [
+    { cls = "alu", op = "mov", d = "t3", size = "32", mkind = "load", mbytes = "4", desc = "idthi" },
+    { cls = "system", op = "gate", d = "t0", segchk = "gate", tgo = true, tgk = "int" },
+    { cls = "alu", op = "mov", d = "t2", size = "32", mkind = "load", mbytes = "4", desc = "lo" },
+    { cls = "alu", op = "mov", d = "t3", size = "32", mkind = "load", mbytes = "4", desc = "hi" },
+    { cls = "alu", op = "mov", segchk = "v86cs", hold = true },
+    { cls = "alu", op = "mov", d = "t5", size = "32", mkind = "load", tss = "esp" },
+    { cls = "alu", op = "mov", d = "t0", size = "32", mkind = "load", mbytes = "2", tss = "ss", segchk = "v86dpl" },
+    { cls = "alu", op = "mov", d = "t2", size = "32", mkind = "load", mbytes = "4", desc = "lo", dmode = "ts" },
+    { cls = "alu", op = "mov", d = "t3", size = "32", mkind = "load", mbytes = "4", desc = "hi", dmode = "ts" },
+    { cls = "alu", op = "mov", segchk = "ssint" },
+    { cls = "alu", op = "mov", segchk = "hoff" },
+    { cls = "alu", op = "mov", mkind = "load", stk = "probe", slot = -1, gsz = true, nstk = true },
+    { cls = "alu", op = "mov", mkind = "load", stk = "probe", slot = -2, gsz = true, nstk = true },
+    { cls = "alu", op = "mov", mkind = "load", stk = "probe", slot = -3, gsz = true, nstk = true },
+    { cls = "alu", op = "mov", mkind = "load", stk = "probe", slot = -4, gsz = true, nstk = true },
+    { cls = "alu", op = "mov", mkind = "load", stk = "probe", slot = -5, gsz = true, nstk = true },
+    { cls = "alu", op = "mov", mkind = "load", stk = "probe", slot = -6, gsz = true, nstk = true },
+    { cls = "alu", op = "mov", mkind = "load", stk = "probe", slot = -7, gsz = true, nstk = true },
+    { cls = "alu", op = "mov", mkind = "load", stk = "probe", slot = -8, gsz = true, nstk = true },
+    { cls = "alu", op = "mov", mkind = "load", stk = "probe", slot = -9, gsz = true, nstk = true },
+    { cls = "alu", op = "mov", mkind = "load", stk = "probe", slot = -10, gsz = true, errp = true, nstk = true },
+    { cls = "alu", op = "movzx", src_size = "16", b = "sel", seg = "gs", mkind = "store", in_a = true, stk = "peek", slot = -1, gsz = true, nstk = true },
+    { cls = "alu", op = "movzx", src_size = "16", b = "sel", seg = "fs", mkind = "store", in_a = true, stk = "peek", slot = -2, gsz = true, nstk = true },
+    { cls = "alu", op = "movzx", src_size = "16", b = "sel", seg = "ds", mkind = "store", in_a = true, stk = "peek", slot = -3, gsz = true, nstk = true },
+    { cls = "alu", op = "movzx", src_size = "16", b = "sel", seg = "es", mkind = "store", in_a = true, stk = "peek", slot = -4, gsz = true, nstk = true },
+    { cls = "alu", op = "movzx", src_size = "16", b = "sel", seg = "ss", mkind = "store", in_a = true, stk = "peek", slot = -5, gsz = true, nstk = true },
+    { cls = "alu", op = "mov", s2 = "esp", mkind = "store", in_a = true, stk = "peek", slot = -6, gsz = true, nstk = true },
+    { cls = "alu", op = "flags", imm = 13, mkind = "store", in_a = true, stk = "peek", slot = -7, gsz = true, rd_cf = true, rd_oszap = true, nstk = true },
+    { cls = "alu", op = "movzx", src_size = "16", b = "sel", seg = "cs", mkind = "store", in_a = true, stk = "peek", slot = -8, gsz = true, nstk = true },
+    { cls = "alu", op = "mov", b = "eip", mkind = "store", in_a = true, stk = "peek", slot = -9, gsz = true, nstk = true },
+    { cls = "alu", op = "mov", b = "sys", sys = "err", mkind = "store", in_a = true, stk = "peek", slot = -10, gsz = true, errp = true, nstk = true },
+    { cls = "alu", op = "mov", size = "8", mkind = "store", mbytes = "1", in_a = true, desc = "hacc" },
+    { cls = "alu", op = "mov", size = "8", mkind = "store", mbytes = "1", in_a = true, desc = "acc" },
+    { cls = "branch", op = "jmp", far_jmp = true, far_t = true, segw = true, sp_add = true, stk = "retf", slot = -8, gsz = true, errp = true, xs = true, xfer = true, v86 = true },
+]
+
+# INS and OUTS under the I/O permission bitmap: in V86 mode, or at a CPL
+# above IOPL (allow_io, once before a REP's first element, its count 0
+# too). DC decodes the string's first uop as a NOP that starts this
+# routine: DX into T5, then iochk's reads of the bitmap's base and the
+# port's word and its check for the element's size; then the string's
+# first uop, which starts the string (iof, fes_i386_seq).
+[[routine]]
+name = "iostr"
+uops = [
+    { cls = "alu", op = "mov", s2 = "edx", d = "t5", size = "32" },
+    { cls = "alu", op = "mov", d = "t4", size = "32", mkind = "load", mbytes = "2", tss = "iomap" },
+    { cls = "alu", op = "mov", d = "t2", size = "32", mkind = "load", mbytes = "2", tss = "bitmap" },
+    { cls = "alu", op = "mov", segchk = "iobm" },
+    { cls = "special", iof = true },
+]
+
+# BOUND. DC decodes the load of the upper bound, past the lower by the
+# operand size and wrapped by address size, into T1, with the register in
+# src1. The ROM loads the lower bound and compares the register with it,
+# then compares T1 with the register: each raises #BR when its first operand
+# is below its second, signed. Both loads check their limits before either
+# compare, as the 386EX does: a bound past the limit raises #GP(0) or #SS(0)
+# even when the register is outside the other. The fault pushes BOUND's own
+# IP, and BOUND writes no register or flag.
+[[routine]]
+name = "bound"
+uops = [
+    { cls = "alu", op = "cmp", s1 = "reg", mkind = "load", rm = true, bound = true },
+    { cls = "alu", op = "cmp", a = "t1", s2 = "reg", bound = true },
+]
+
+# MOV CRn, r32 and LMSW: DC puts the source in T1; the write, at WB, jumps
+# to the next instruction, so every instruction after it decodes and reads
+# CR0 anew. D raises #GP(0) for a CR0 with PG set and PE clear, and stops a
+# CR0 with both set as not built: paging is not.
+[[routine]]
+name = "wcr0"
+uops = [
+    { cls = "system", op = "cr0", b = "t1" },
+]
+
+[[routine]]
+name = "wcr2"
+uops = [
+    { cls = "system", op = "cr2", b = "t1" },
+]
+
+[[routine]]
+name = "wcr3"
+uops = [
+    { cls = "system", op = "cr3", b = "t1" },
+]
+
+# MOV DRn, r32: DC puts the register in T1 and the debug register's number
+# in imm, which the write keeps (iimm).
+[[routine]]
+name = "wdr"
+uops = [
+    { cls = "system", op = "dr", b = "t1", iimm = true },
+]
+
+[[routine]]
+name = "lmsw"
+uops = [
+    { cls = "system", op = "lmsw", b = "t1" },
+]
+
+# LGDT and LIDT: DC loads the limit's word into T0; the base's dword, 2
+# bytes on, goes into T1, and the table register takes both, its base's top
+# byte cleared at a 16-bit operand size, with a jump to the next
+# instruction. Both reads check their limits before the write.
+[[routine]]
+name = "lgdt"
+uops = [
+    { cls = "alu", op = "mov", d = "t1", size = "32", mkind = "load", mbytes = "4", rm = true, plus2 = true },
+    { cls = "system", op = "gdtr", b = "t1" },
+]
+
+[[routine]]
+name = "lidt"
+uops = [
+    { cls = "alu", op = "mov", d = "t1", size = "32", mkind = "load", mbytes = "4", rm = true, plus2 = true },
+    { cls = "system", op = "idtr", b = "t1" },
+]
+
+# SGDT and SIDT: DC stores the limit's word; the base's dword goes 2 bytes
+# on, all 32 bits whatever the operand size, as Bochs stores it.
+[[routine]]
+name = "sgdt"
+uops = [
+    { cls = "alu", op = "mov", size = "32", mkind = "store", mbytes = "4", in_a = true, rm = true, plus2 = true, b = "sys", sys = "gdtb" },
+]
+
+[[routine]]
+name = "sidt"
+uops = [
+    { cls = "alu", op = "mov", size = "32", mkind = "store", mbytes = "4", in_a = true, rm = true, plus2 = true, b = "sys", sys = "idtb" },
+]
+
+# MOV Sreg, r/m16 in protected mode: DC puts the selector in T0. The
+# descriptor's dwords into T2 and T3, then its checks, the accessed bit and
+# the segment's write.
+[[routine]]
+name = "pseg"
+uops = [
+    { cls = "alu", op = "mov", d = "t2", size = "32", mkind = "load", mbytes = "4", desc = "lo" },
+    { cls = "alu", op = "mov", d = "t3", size = "32", mkind = "load", mbytes = "4", desc = "hi" },
+    { cls = "alu", op = "mov", size = "8", mkind = "store", mbytes = "1", in_a = true, desc = "acc", segchk = "data", segw = true, shadow = true },
+]
+
+# POP Sreg in protected mode: DC reads the selector's word at SS:ESP into T0,
+# ESP unmoved. After the load, ESP steps by the operand size, at the width
+# SS had for the read, as Bochs pops before it loads.
+[[routine]]
+name = "ppop"
+uops = [
+    { cls = "alu", op = "mov", d = "t2", size = "32", mkind = "load", mbytes = "4", desc = "lo" },
+    { cls = "alu", op = "mov", d = "t3", size = "32", mkind = "load", mbytes = "4", desc = "hi" },
+    { cls = "alu", op = "mov", size = "8", mkind = "store", mbytes = "1", in_a = true, desc = "acc", segchk = "data", segw = true },
+    { cls = "alu", op = "mov", mkind = "load", stk = "pop", nochk = true, shadow = true },
+]
+
+# LES, LDS, LSS, LFS and LGS in protected mode: DC loads the selector, past
+# the offset by the operand size, into T0. The offset into T1, the
+# segment's load, then the register from T1.
+[[routine]]
+name = "plptr"
+uops = [
+    { cls = "alu", op = "mov", d = "t1", size = "32", mkind = "load", rm = true },
+    { cls = "alu", op = "mov", d = "t2", size = "32", mkind = "load", mbytes = "4", desc = "lo" },
+    { cls = "alu", op = "mov", d = "t3", size = "32", mkind = "load", mbytes = "4", desc = "hi" },
+    { cls = "alu", op = "mov", size = "8", mkind = "store", mbytes = "1", in_a = true, desc = "acc", segchk = "data", segw = true },
+    { cls = "alu", op = "mov", s1 = "reg", d = "reg", b = "t1" },
+]
+
+# A far JMP in protected mode, at CPL 0 to a code segment (no gates): JMP
+# ptr's offset is in T1 (DC) and its selector goes into T0; JMP m16:16/32's
+# selector is in T0 (DC) and its offset goes into T1. The descriptor's
+# dwords, its checks with the offset's against the new limit and the
+# accessed bit, then the jump, which writes CS from the descriptor, its
+# selector's RPL 0.
+[[routine]]
+name = "pjmp"
+uops = [
+    { cls = "alu", op = "mov", d = "t0", size = "32", b = "far" },
+    { cls = "alu", op = "mov", d = "t2", size = "32", mkind = "load", mbytes = "4", desc = "lo" },
+    { cls = "alu", op = "mov", d = "t3", size = "32", mkind = "load", mbytes = "4", desc = "hi" },
+    { cls = "alu", op = "mov", size = "8", mkind = "store", mbytes = "1", in_a = true, desc = "acc", segchk = "jmp", tgo = true, tgk = "jmp" },
+    { cls = "branch", op = "jmp", far_jmp = true, far_t = true, segw = true },
+]
+
+[[routine]]
+name = "pjmpm"
+uops = [
+    { cls = "alu", op = "mov", d = "t1", size = "32", mkind = "load", rm = true },
+    { cls = "alu", op = "mov", d = "t2", size = "32", mkind = "load", mbytes = "4", desc = "lo" },
+    { cls = "alu", op = "mov", d = "t3", size = "32", mkind = "load", mbytes = "4", desc = "hi" },
+    { cls = "alu", op = "mov", size = "8", mkind = "store", mbytes = "1", in_a = true, desc = "acc", segchk = "jmp", tgo = true, tgk = "jmp" },
+    { cls = "branch", op = "jmp", far_jmp = true, far_t = true, segw = true },
+]
+
+# A protected-mode exception's, INTR's or NMI's delivery, and INT n's
+# (protected_mode_int), through an interrupt or trap gate (fes_i386_cpu,
+# "Protected-mode delivery"). The entry is the NOP the real-mode one is,
+# here; INT n and INT3 start at pint, DC decoding the gate's low dword into
+# T1; INTO's JNO falls into pvec with vector 4. The gate's high dword into
+# T3; GATE raises the gate's checks (M1; a software interrupt's against
+# CPL) and at WB puts its selector in T0 and offset in T1, with its size
+# and kind; the code descriptor's dwords and their checks, which WB holds
+# with xp for a nonconforming CS below CPL, an inner privilege. That reads
+# the new stack's ESP into T5 and SS into T0 from the TSS for CS's DPL,
+# SS's descriptor (#TS past its table) and its checks. Then the offset's
+# check against the held CS's limit; a probe of each slot the delivery
+# pushes, at the gate's size, as Bochs pushes each (with xp on the new
+# stack, two more, for the old SS and ESP, which it pushes first); the
+# stores (with xp on the new stack): with xp the old SS and ESP, then EFLAGS (RF set for a fault, TF
+# and NT cleared, IF for an interrupt gate), CS, EIP and the error code,
+# if the exception has one; CS's accessed bit, with xp SS's; then the far
+# jump, which steps ESP past the pushes, or with xp loads SS and ESP and
+# takes CS's DPL as the CPL.
+[[routine]]
+name = "pvec"
+falls_through = true
+uops = [
+    { cls = "alu", op = "mov", d = "t1", size = "32", mkind = "load", mbytes = "4", desc = "idtlo" },
+]
+
+[[routine]]
+name = "pint"
+uops = [
+    { cls = "alu", op = "mov", d = "t3", size = "32", mkind = "load", mbytes = "4", desc = "idthi" },
+    { cls = "system", op = "gate", d = "t0", segchk = "gate", tgo = true, tgk = "int" },
+    { cls = "alu", op = "mov", d = "t2", size = "32", mkind = "load", mbytes = "4", desc = "lo" },
+    { cls = "alu", op = "mov", d = "t3", size = "32", mkind = "load", mbytes = "4", desc = "hi" },
+    { cls = "alu", op = "mov", segchk = "intcs", hold = true },
+    { cls = "alu", op = "mov", d = "t5", size = "32", mkind = "load", tss = "esp", xc = "xp" },
+    { cls = "alu", op = "mov", d = "t0", size = "32", mkind = "load", mbytes = "2", tss = "ss", xc = "xp" },
+    { cls = "alu", op = "mov", d = "t2", size = "32", mkind = "load", mbytes = "4", desc = "lo", dmode = "ts", xc = "xp" },
+    { cls = "alu", op = "mov", d = "t3", size = "32", mkind = "load", mbytes = "4", desc = "hi", dmode = "ts", xc = "xp" },
+    { cls = "alu", op = "mov", segchk = "ssint", xc = "xp" },
+    { cls = "alu", op = "mov", segchk = "hoff" },
+    { cls = "alu", op = "mov", mkind = "load", stk = "probe", slot = -1, gsz = true, nstk = true, xc = "xp" },
+    { cls = "alu", op = "mov", mkind = "load", stk = "probe", slot = -2, gsz = true, nstk = true, xc = "xp" },
+    { cls = "alu", op = "mov", mkind = "load", stk = "probe", slot = -3, gsz = true, nstk = true, xc = "xp" },
+    { cls = "alu", op = "mov", mkind = "load", stk = "probe", slot = -4, gsz = true, nstk = true, xc = "xp" },
+    { cls = "alu", op = "mov", mkind = "load", stk = "probe", slot = -5, gsz = true, nstk = true, xc = "xp" },
+    { cls = "alu", op = "mov", mkind = "load", stk = "probe", slot = -6, gsz = true, errp = true, nstk = true, xc = "xp" },
+    { cls = "alu", op = "mov", mkind = "load", stk = "probe", slot = -1, gsz = true, xc = "same" },
+    { cls = "alu", op = "mov", mkind = "load", stk = "probe", slot = -2, gsz = true, xc = "same" },
+    { cls = "alu", op = "mov", mkind = "load", stk = "probe", slot = -3, gsz = true, xc = "same" },
+    { cls = "alu", op = "mov", mkind = "load", stk = "probe", slot = -4, gsz = true, errp = true, xc = "same" },
+    { cls = "alu", op = "movzx", src_size = "16", b = "sel", seg = "ss", mkind = "store", in_a = true, stk = "peek", slot = -1, gsz = true, nstk = true, xc = "xp" },
+    { cls = "alu", op = "mov", s2 = "esp", mkind = "store", in_a = true, stk = "peek", slot = -2, gsz = true, nstk = true, xc = "xp" },
+    { cls = "alu", op = "flags", imm = 13, mkind = "store", in_a = true, stk = "peek", slot = -3, gsz = true, rd_cf = true, rd_oszap = true, nstk = true, xc = "xp" },
+    { cls = "alu", op = "movzx", src_size = "16", b = "sel", seg = "cs", mkind = "store", in_a = true, stk = "peek", slot = -4, gsz = true, nstk = true, xc = "xp" },
+    { cls = "alu", op = "mov", b = "eip", mkind = "store", in_a = true, stk = "peek", slot = -5, gsz = true, nstk = true, xc = "xp" },
+    { cls = "alu", op = "mov", b = "sys", sys = "err", mkind = "store", in_a = true, stk = "peek", slot = -6, gsz = true, errp = true, nstk = true, xc = "xp" },
+    { cls = "alu", op = "flags", imm = 13, mkind = "store", in_a = true, stk = "peek", slot = -1, gsz = true, rd_cf = true, rd_oszap = true, xc = "same" },
+    { cls = "alu", op = "movzx", src_size = "16", b = "sel", seg = "cs", mkind = "store", in_a = true, stk = "peek", slot = -2, gsz = true, xc = "same" },
+    { cls = "alu", op = "mov", b = "eip", mkind = "store", in_a = true, stk = "peek", slot = -3, gsz = true, xc = "same" },
+    { cls = "alu", op = "mov", b = "sys", sys = "err", mkind = "store", in_a = true, stk = "peek", slot = -4, gsz = true, errp = true, xc = "same" },
+    { cls = "alu", op = "mov", size = "8", mkind = "store", mbytes = "1", in_a = true, desc = "hacc" },
+    { cls = "alu", op = "mov", size = "8", mkind = "store", mbytes = "1", in_a = true, desc = "acc", xc = "xp" },
+    { cls = "branch", op = "jmp", far_jmp = true, far_t = true, segw = true, sp_add = true, stk = "retf", slot = -4, gsz = true, errp = true, xs = true, xfer = true },
+]
+
+# IRET and IRETD in protected mode (iret_protected): DC reads the EFLAGS
+# slot into T4; the ROM reads CS's slot into T0 and the offset's into T1, in
+# Bochs's order, so a frame past the stack's limit faults before any read;
+# each at SP plus its slot without the 64 KiB wrap on a 16-bit stack, as
+# Bochs reads them. An IRETD at CPL 0 whose image has VM set returns to V86
+# mode (vgo, v86ret). Then CS's descriptor and its checks, which WB holds with xp for a return
+# to an outer privilege (RPL above CPL). That reads SS's word slot into T0,
+# its descriptor and checks against the new CPL, and ESP's slot into T5.
+# Then the offset's check against the held CS's limit with its accessed
+# bit, SS's accessed bit, the flags from T4 (and RF, for IRETD; IF and IOPL
+# by the CPL the IRET runs at), and the jump, which steps ESP past the
+# three slots, or with xp loads SS and ESP and nulls the data segments the
+# new CPL may not use.
+[[routine]]
+name = "piret"
+uops = [
+    { cls = "alu", op = "mov", d = "t0", size = "32", mkind = "load", stk = "peek", slot = 1, nwrap = true },
+    { cls = "alu", op = "mov", d = "t1", size = "32", mkind = "load", stk = "peek", slot = 0, nwrap = true },
+    { cls = "alu", op = "mov", d = "t2", size = "32", mkind = "load", mbytes = "4", desc = "lo", vgo = true },
+    { cls = "alu", op = "mov", d = "t3", size = "32", mkind = "load", mbytes = "4", desc = "hi" },
+    { cls = "alu", op = "mov", segchk = "ret", hold = true },
+    { cls = "alu", op = "mov", d = "t0", size = "32", mkind = "load", mbytes = "2", stk = "peek", slot = 4, nwrap = true, xc = "xp" },
+    { cls = "alu", op = "mov", d = "t2", size = "32", mkind = "load", mbytes = "4", desc = "lo", xc = "xp" },
+    { cls = "alu", op = "mov", d = "t3", size = "32", mkind = "load", mbytes = "4", desc = "hi", xc = "xp" },
+    { cls = "alu", op = "mov", segchk = "ssret", xc = "xp" },
+    { cls = "alu", op = "mov", d = "t5", size = "32", mkind = "load", stk = "peek", slot = 3, nwrap = true, xc = "xp" },
+    { cls = "alu", op = "mov", size = "8", mkind = "store", mbytes = "1", in_a = true, desc = "hacc", segchk = "hoff" },
+    { cls = "alu", op = "mov", size = "8", mkind = "store", mbytes = "1", in_a = true, desc = "acc", xc = "xp" },
+    { cls = "alu", op = "flags", imm = 12, b = "t4", wr_cf = true, wr_oszap = true },
+    { cls = "branch", op = "jmp", far_jmp = true, far_t = true, segw = true, sp_add = true, stk = "retf", slot = 3, iret = true, xfer = true },
+]
+
+# RETF and RETF imm16 in protected mode (return_protected): DC reads CS's
+# slot into T0; the ROM reads the offset's into T1, in Bochs's order, as IRET
+# does, then CS's descriptor and its checks, which WB holds with xp for a
+# return to an outer privilege (RPL above CPL). To the same privilege, the
+# offset's check with the accessed bit and the jump, which ends the routine.
+# With xp, SS's word slot
+# into T0 and ESP's slot into T5, each past the two slots and imm16 (pimm),
+# then SS's descriptor and its checks against the new CPL. Then the
+# offset's check against the held CS's limit with its accessed bit, SS's
+# accessed bit, and the jump, which loads SS and ESP (T5 plus imm16) and
+# nulls the data segments the new CPL may not use.
+[[routine]]
+name = "pretf"
+uops = [
+    { cls = "alu", op = "mov", d = "t1", size = "32", mkind = "load", stk = "peek", slot = 0, nwrap = true },
+    { cls = "alu", op = "mov", d = "t2", size = "32", mkind = "load", mbytes = "4", desc = "lo" },
+    { cls = "alu", op = "mov", d = "t3", size = "32", mkind = "load", mbytes = "4", desc = "hi" },
+    { cls = "alu", op = "mov", segchk = "ret", hold = true },
+    { cls = "alu", op = "mov", size = "8", mkind = "store", mbytes = "1", in_a = true, desc = "hacc", segchk = "hoff", xc = "same" },
+    { cls = "branch", op = "jmp", far_jmp = true, far_t = true, segw = true, sp_add = true, stk = "retf", slot = 2, iimm = true, xfer = true, xc = "same", xend = true },
+    { cls = "alu", op = "mov", d = "t0", size = "32", mkind = "load", mbytes = "2", stk = "peek", slot = 3, nwrap = true, iimm = true, pimm = true, xc = "xp" },
+    { cls = "alu", op = "mov", d = "t5", size = "32", mkind = "load", stk = "peek", slot = 2, nwrap = true, iimm = true, pimm = true, xc = "xp" },
+    { cls = "alu", op = "mov", d = "t2", size = "32", mkind = "load", mbytes = "4", desc = "lo", xc = "xp" },
+    { cls = "alu", op = "mov", d = "t3", size = "32", mkind = "load", mbytes = "4", desc = "hi", xc = "xp" },
+    { cls = "alu", op = "mov", segchk = "ssret", xc = "xp" },
+    { cls = "alu", op = "mov", size = "8", mkind = "store", mbytes = "1", in_a = true, desc = "hacc", segchk = "hoff", xc = "xp" },
+    { cls = "alu", op = "mov", size = "8", mkind = "store", mbytes = "1", in_a = true, desc = "acc", xc = "xp" },
+    { cls = "branch", op = "jmp", far_jmp = true, far_t = true, segw = true, stk = "retf", slot = 2, iimm = true, xfer = true },
+]
+
+# A far CALL in protected mode (call_protected): CALL ptr's offset is in T1
+# (DC) and its selector goes into T0; CALL m16:16/32's selector is in T0
+# (DC) and its offset goes into T1. The descriptor's dwords and its checks,
+# which WB holds: a code segment (direct), or a call gate (gate), whose
+# other system types stop as not built. Direct: a probe of each of the two
+# slots, at SP less its slot without the 64 KiB wrap on a 16-bit stack, as
+# Bochs writes them; the offset's check against the held limit with the
+# accessed bit; CS and the next EIP, each an operand-sized slot; the jump,
+# which steps ESP past them and ends the routine. Through a
+# call gate (call_gate): its selector into T0 and offset into T1, with its
+# size and parameter count; the code descriptor's dwords and checks, which
+# WB holds with xp for a nonconforming CS below CPL, an inner privilege.
+# With xp, the new stack's ESP into T5 and SS into T0 from the TSS for CS's
+# DPL, SS's descriptor (#TS past its table) and its checks; then in Bochs's
+# order on the new stack, at the gate's size: the old SS, the old ESP (SP
+# from a 16-bit stack), each parameter from the old stack's highest down,
+# CS and the return EIP (IP from 16-bit code). The parameter's load and
+# store repeat for the gate's count (pm). Without xp, CS and the next EIP
+# pushed at the gate's size, wrapping as PUSH does. Then the gate's offset
+# against the held limit with the accessed bit, and with xp SS's. The jump
+# writes CS from the hold and steps ESP past the two slots at the gate's
+# size, or with xp loads SS and ESP.
+[[routine]]
+name = "pcall"
+uops = [
+    { cls = "alu", op = "mov", d = "t0", size = "32", b = "far" },
+    { cls = "alu", op = "mov", d = "t2", size = "32", mkind = "load", mbytes = "4", desc = "lo" },
+    { cls = "alu", op = "mov", d = "t3", size = "32", mkind = "load", mbytes = "4", desc = "hi" },
+    { cls = "alu", op = "mov", segchk = "call", hold = true, tgo = true, tgk = "call" },
+    { cls = "alu", op = "mov", mkind = "load", stk = "probe", slot = -1, nwrap = true, xc = "direct" },
+    { cls = "alu", op = "mov", mkind = "load", stk = "probe", slot = -2, nwrap = true, xc = "direct" },
+    { cls = "alu", op = "mov", size = "8", mkind = "store", mbytes = "1", in_a = true, desc = "hacc", segchk = "hoff", xc = "direct" },
+    { cls = "alu", op = "movzx", src_size = "16", b = "sel", seg = "cs", mkind = "store", in_a = true, stk = "peek", slot = -1, xc = "direct" },
+    { cls = "alu", op = "mov", b = "eip", mkind = "store", in_a = true, stk = "peek", slot = -2, xc = "direct" },
+    { cls = "branch", op = "jmp", far_jmp = true, far_t = true, segw = true, sp_add = true, stk = "retf", slot = -2, gsz = true, xfer = true, xc = "direct", xend = true },
+    { cls = "system", op = "gate", imm = 1, d = "t0", xc = "gate" },
+    { cls = "alu", op = "mov", d = "t2", size = "32", mkind = "load", mbytes = "4", desc = "lo", xc = "gate" },
+    { cls = "alu", op = "mov", d = "t3", size = "32", mkind = "load", mbytes = "4", desc = "hi", xc = "gate" },
+    { cls = "alu", op = "mov", segchk = "intcs", hold = true, xc = "gate" },
+    { cls = "alu", op = "mov", d = "t5", size = "32", mkind = "load", tss = "esp", xc = "xp" },
+    { cls = "alu", op = "mov", d = "t0", size = "32", mkind = "load", mbytes = "2", tss = "ss", xc = "xp" },
+    { cls = "alu", op = "mov", d = "t2", size = "32", mkind = "load", mbytes = "4", desc = "lo", dmode = "ts", xc = "xp" },
+    { cls = "alu", op = "mov", d = "t3", size = "32", mkind = "load", mbytes = "4", desc = "hi", dmode = "ts", xc = "xp" },
+    { cls = "alu", op = "mov", segchk = "ssint", xc = "xp" },
+    { cls = "alu", op = "movzx", src_size = "16", b = "sel", seg = "ss", mkind = "store", in_a = true, stk = "peek", slot = -1, gsz = true, nstk = true, xc = "xp" },
+    { cls = "alu", op = "mov", s2 = "esp", mkind = "store", in_a = true, stk = "peek", slot = -2, gsz = true, nstk = true, zx = true, xc = "xp" },
+    { cls = "alu", op = "mov", d = "t4", size = "32", mkind = "load", stk = "peek", gsz = true, nwrap = true, pm = "load", xc = "xp" },
+    { cls = "alu", op = "mov", b = "t4", mkind = "store", in_a = true, stk = "peek", gsz = true, nstk = true, pm = "store", xc = "xp" },
+    { cls = "alu", op = "movzx", src_size = "16", b = "sel", seg = "cs", mkind = "store", in_a = true, stk = "peek", slot = -3, gsz = true, nstk = true, pm = "below", xc = "xp" },
+    { cls = "alu", op = "mov", b = "eip", mkind = "store", in_a = true, stk = "peek", slot = -4, gsz = true, nstk = true, pm = "below", zx = true, xc = "xp" },
+    { cls = "alu", op = "movzx", src_size = "16", b = "sel", seg = "cs", mkind = "store", in_a = true, stk = "peek", slot = -1, gsz = true, xc = "gsame" },
+    { cls = "alu", op = "mov", b = "eip", mkind = "store", in_a = true, stk = "peek", slot = -2, gsz = true, xc = "gsame" },
+    { cls = "alu", op = "mov", size = "8", mkind = "store", mbytes = "1", in_a = true, desc = "hacc", segchk = "hoff", xc = "gate" },
+    { cls = "alu", op = "mov", size = "8", mkind = "store", mbytes = "1", in_a = true, desc = "acc", xc = "xp" },
+    { cls = "branch", op = "jmp", far_jmp = true, far_t = true, segw = true, sp_add = true, stk = "retf", slot = -2, gsz = true, pm = "below", xs = true, xfer = true },
+]
+
+[[routine]]
+name = "pcallm"
+uops = [
+    { cls = "alu", op = "mov", d = "t1", size = "32", mkind = "load", rm = true },
+    { cls = "alu", op = "mov", d = "t2", size = "32", mkind = "load", mbytes = "4", desc = "lo" },
+    { cls = "alu", op = "mov", d = "t3", size = "32", mkind = "load", mbytes = "4", desc = "hi" },
+    { cls = "alu", op = "mov", segchk = "call", hold = true, tgo = true, tgk = "call" },
+    { cls = "alu", op = "mov", mkind = "load", stk = "probe", slot = -1, nwrap = true, xc = "direct" },
+    { cls = "alu", op = "mov", mkind = "load", stk = "probe", slot = -2, nwrap = true, xc = "direct" },
+    { cls = "alu", op = "mov", size = "8", mkind = "store", mbytes = "1", in_a = true, desc = "hacc", segchk = "hoff", xc = "direct" },
+    { cls = "alu", op = "movzx", src_size = "16", b = "sel", seg = "cs", mkind = "store", in_a = true, stk = "peek", slot = -1, xc = "direct" },
+    { cls = "alu", op = "mov", b = "eip", mkind = "store", in_a = true, stk = "peek", slot = -2, xc = "direct" },
+    { cls = "branch", op = "jmp", far_jmp = true, far_t = true, segw = true, sp_add = true, stk = "retf", slot = -2, gsz = true, xfer = true, xc = "direct", xend = true },
+    { cls = "system", op = "gate", imm = 1, d = "t0", xc = "gate" },
+    { cls = "alu", op = "mov", d = "t2", size = "32", mkind = "load", mbytes = "4", desc = "lo", xc = "gate" },
+    { cls = "alu", op = "mov", d = "t3", size = "32", mkind = "load", mbytes = "4", desc = "hi", xc = "gate" },
+    { cls = "alu", op = "mov", segchk = "intcs", hold = true, xc = "gate" },
+    { cls = "alu", op = "mov", d = "t5", size = "32", mkind = "load", tss = "esp", xc = "xp" },
+    { cls = "alu", op = "mov", d = "t0", size = "32", mkind = "load", mbytes = "2", tss = "ss", xc = "xp" },
+    { cls = "alu", op = "mov", d = "t2", size = "32", mkind = "load", mbytes = "4", desc = "lo", dmode = "ts", xc = "xp" },
+    { cls = "alu", op = "mov", d = "t3", size = "32", mkind = "load", mbytes = "4", desc = "hi", dmode = "ts", xc = "xp" },
+    { cls = "alu", op = "mov", segchk = "ssint", xc = "xp" },
+    { cls = "alu", op = "movzx", src_size = "16", b = "sel", seg = "ss", mkind = "store", in_a = true, stk = "peek", slot = -1, gsz = true, nstk = true, xc = "xp" },
+    { cls = "alu", op = "mov", s2 = "esp", mkind = "store", in_a = true, stk = "peek", slot = -2, gsz = true, nstk = true, zx = true, xc = "xp" },
+    { cls = "alu", op = "mov", d = "t4", size = "32", mkind = "load", stk = "peek", gsz = true, nwrap = true, pm = "load", xc = "xp" },
+    { cls = "alu", op = "mov", b = "t4", mkind = "store", in_a = true, stk = "peek", gsz = true, nstk = true, pm = "store", xc = "xp" },
+    { cls = "alu", op = "movzx", src_size = "16", b = "sel", seg = "cs", mkind = "store", in_a = true, stk = "peek", slot = -3, gsz = true, nstk = true, pm = "below", xc = "xp" },
+    { cls = "alu", op = "mov", b = "eip", mkind = "store", in_a = true, stk = "peek", slot = -4, gsz = true, nstk = true, pm = "below", zx = true, xc = "xp" },
+    { cls = "alu", op = "movzx", src_size = "16", b = "sel", seg = "cs", mkind = "store", in_a = true, stk = "peek", slot = -1, gsz = true, xc = "gsame" },
+    { cls = "alu", op = "mov", b = "eip", mkind = "store", in_a = true, stk = "peek", slot = -2, gsz = true, xc = "gsame" },
+    { cls = "alu", op = "mov", size = "8", mkind = "store", mbytes = "1", in_a = true, desc = "hacc", segchk = "hoff", xc = "gate" },
+    { cls = "alu", op = "mov", size = "8", mkind = "store", mbytes = "1", in_a = true, desc = "acc", xc = "xp" },
+    { cls = "branch", op = "jmp", far_jmp = true, far_t = true, segw = true, sp_add = true, stk = "retf", slot = -2, gsz = true, pm = "below", xs = true, xfer = true },
+]
+
+# Task switches (fes_i386_cpu, "Task switches"), in the 386's order where it
+# shows (reenigne/x86_microcode, 80386/microcode_notes.txt 65C-7E4). A far
+# JMP's or CALL's descriptor check, or a delivery's gate (tgo), goes on at
+# tsjg (a JMP or CALL to a task gate: its TSS's selector into T0), tsgate
+# (an interrupt or exception through one) or tsw (a JMP or CALL to a TSS),
+# with the switch's kind (tgk, decoded_t tsk); an IRET with NT set starts at
+# tssave from DC. tsgate reads the TSS's descriptor from the GDT and checks
+# it (TSGATE: null, TI=1 or not an available TSS #GP(selector), not present
+# #NP(selector)). tsw checks the new TSS's limit (#TS with its selector) and
+# the old one's (#TS with TR's), as Bochs's task_switch; reads the new TSS's
+# first and last bytes, so a #PF there comes before anything is written, as
+# Bochs probes them (the 386 has no probe: an exception the RTL makes); and
+# sets the new TSS's busy bit, before the old task is saved, as the 386 does
+# (74B-74C).
+[[routine]]
+name = "tsjg"
+falls_through = true
+uops = [
+    { cls = "system", op = "gate", imm = 1, d = "t0" },
+]
+
+[[routine]]
+name = "tsgate"
+falls_through = true
+uops = [
+    { cls = "alu", op = "mov", d = "t2", size = "32", mkind = "load", mbytes = "4", desc = "lo", dmode = "gdt" },
+    { cls = "alu", op = "mov", d = "t3", size = "32", mkind = "load", mbytes = "4", desc = "hi", dmode = "gdt" },
+    { cls = "alu", op = "mov", segchk = "tsgate" },
+]
+
+[[routine]]
+name = "tsw"
+falls_through = true
+uops = [
+    { cls = "alu", op = "mov", segchk = "tsw" },
+    { cls = "alu", op = "mov", d = "t4", size = "32", mkind = "load", tss = "nfld", tsf = 0 },
+    { cls = "alu", op = "mov", d = "t4", size = "32", mkind = "load", tss = "nfld", tsf = 31 },
+    { cls = "alu", op = "mov", size = "32", mkind = "store", mbytes = "4", in_a = true, desc = "busy" },
+]
+
+# The old task's save, in its TSS's layout (tss fld: TR's TSS, tsf its
+# field): EIP (the next instruction's, or a fault's own), EFLAGS (READ_TSS:
+# RF as a delivery's frame takes it, NT clear for IRET's), the GPRs, and the
+# selectors, FS and GS only in a 386 TSS (IRET's first checks the old TSS's
+# limit, TSOLD, which tsw checks for the others). Then IRET's back link (the
+# 386 saves first, 65F-667): its word at the old TSS's 0 into T0, its descriptor
+# from the GDT (dmode ts: past the table #TS) and TSRET's checks (null, TI=1
+# or not a busy TSS #TS(selector), not present #NP(selector)), then tsw's
+# limits and reads. A nesting switch stores the old TR's selector as the new
+# TSS's back link; JMP and IRET clear the old TSS's busy bit (TRHI, UNBUSY).
+# TR takes the new TSS (TSTR, after which tss fld names it); the new EIP
+# into T1, EFLAGS into T4, the GPRs into their registers (a 286 TSS's words
+# with ones above), CS's selector into T0, the others' into their segments
+# with their caches refused (TSEL; a 286 TSS's FS and GS null), the LDT's
+# selector into T5 and LDTR (TSLDT), a 386 TSS's CR3 into T2 under paging;
+# a 386 TSS's word at 64h, whose bit 0 is the T bit, into T5 (the 386's
+# 781-784; the commit arms its #DB, fes_i386_cpu "Debug traps"),
+# the flags from T4 (LOAD_TSS: NT set too for a nesting switch), and the
+# commit (tcom): a far jump to the new EIP that writes CS's selector, CR3,
+# CR0.TS and DR7's local enables, and after which DC takes tsload or tsv86.
+[[routine]]
+name = "tssave"
+uops = [
+    { cls = "alu", op = "mov", segchk = "tsold", xc = "iret" },
+    { cls = "alu", op = "mov", b = "eip", size = "32", mkind = "store", in_a = true, tss = "fld", tsf = 2 },
+    { cls = "alu", op = "flags", imm = 14, size = "32", mkind = "store", in_a = true, tss = "fld", tsf = 3, rd_cf = true, rd_oszap = true },
+    { cls = "alu", op = "mov", s2 = "eax", size = "32", mkind = "store", in_a = true, tss = "fld", tsf = 4 },
+    { cls = "alu", op = "mov", s2 = "ecx", size = "32", mkind = "store", in_a = true, tss = "fld", tsf = 5 },
+    { cls = "alu", op = "mov", s2 = "edx", size = "32", mkind = "store", in_a = true, tss = "fld", tsf = 6 },
+    { cls = "alu", op = "mov", s2 = "ebx", size = "32", mkind = "store", in_a = true, tss = "fld", tsf = 7 },
+    { cls = "alu", op = "mov", s2 = "esp", size = "32", mkind = "store", in_a = true, tss = "fld", tsf = 8 },
+    { cls = "alu", op = "mov", s2 = "ebp", size = "32", mkind = "store", in_a = true, tss = "fld", tsf = 9 },
+    { cls = "alu", op = "mov", s2 = "esi", size = "32", mkind = "store", in_a = true, tss = "fld", tsf = 10 },
+    { cls = "alu", op = "mov", s2 = "edi", size = "32", mkind = "store", in_a = true, tss = "fld", tsf = 11 },
+    { cls = "alu", op = "movzx", src_size = "16", size = "32", b = "sel", seg = "es", mkind = "store", in_a = true, tss = "fld", tsf = 12 },
+    { cls = "alu", op = "movzx", src_size = "16", size = "32", b = "sel", seg = "cs", mkind = "store", in_a = true, tss = "fld", tsf = 13 },
+    { cls = "alu", op = "movzx", src_size = "16", size = "32", b = "sel", seg = "ss", mkind = "store", in_a = true, tss = "fld", tsf = 14 },
+    { cls = "alu", op = "movzx", src_size = "16", size = "32", b = "sel", seg = "ds", mkind = "store", in_a = true, tss = "fld", tsf = 15 },
+    { cls = "alu", op = "movzx", src_size = "16", size = "32", b = "sel", seg = "fs", mkind = "store", in_a = true, tss = "fld", tsf = 16, xc = "t32" },
+    { cls = "alu", op = "movzx", src_size = "16", size = "32", b = "sel", seg = "gs", mkind = "store", in_a = true, tss = "fld", tsf = 17, xc = "t32" },
+    { cls = "alu", op = "mov", d = "t0", size = "32", mkind = "load", tss = "fld", tsf = 0, xc = "iret" },
+    { cls = "alu", op = "mov", d = "t2", size = "32", mkind = "load", mbytes = "4", desc = "lo", dmode = "ts", xc = "iret" },
+    { cls = "alu", op = "mov", d = "t3", size = "32", mkind = "load", mbytes = "4", desc = "hi", dmode = "ts", xc = "iret" },
+    { cls = "alu", op = "mov", segchk = "tsret", xc = "iret" },
+    { cls = "alu", op = "mov", segchk = "tsw", xc = "iret" },
+    { cls = "alu", op = "mov", d = "t4", size = "32", mkind = "load", tss = "nfld", tsf = 0, xc = "iret" },
+    { cls = "alu", op = "mov", d = "t4", size = "32", mkind = "load", tss = "nfld", tsf = 31, xc = "iret" },
+    { cls = "alu", op = "mov", b = "sys", sys = "tr", size = "32", mkind = "store", in_a = true, tss = "nfld", tsf = 0, xc = "nest" },
+    { cls = "alu", op = "mov", d = "t4", size = "32", mkind = "load", mbytes = "4", desc = "trhi", xc = "unnest" },
+    { cls = "alu", op = "mov", size = "32", mkind = "store", mbytes = "4", in_a = true, desc = "unbusy", xc = "unnest" },
+    { cls = "system", op = "tstr" },
+    { cls = "alu", op = "mov", d = "t1", size = "32", mkind = "load", tss = "fld", tsf = 2 },
+    { cls = "alu", op = "mov", d = "t4", size = "32", mkind = "load", tss = "fld", tsf = 3 },
+    { cls = "alu", op = "mov", d = "eax", size = "32", mkind = "load", tss = "fld", tsf = 4 },
+    { cls = "alu", op = "mov", d = "ecx", size = "32", mkind = "load", tss = "fld", tsf = 5 },
+    { cls = "alu", op = "mov", d = "edx", size = "32", mkind = "load", tss = "fld", tsf = 6 },
+    { cls = "alu", op = "mov", d = "ebx", size = "32", mkind = "load", tss = "fld", tsf = 7 },
+    { cls = "alu", op = "mov", d = "esp", size = "32", mkind = "load", tss = "fld", tsf = 8 },
+    { cls = "alu", op = "mov", d = "ebp", size = "32", mkind = "load", tss = "fld", tsf = 9 },
+    { cls = "alu", op = "mov", d = "esi", size = "32", mkind = "load", tss = "fld", tsf = 10 },
+    { cls = "alu", op = "mov", d = "edi", size = "32", mkind = "load", tss = "fld", tsf = 11 },
+    { cls = "alu", op = "mov", d = "t0", size = "32", mkind = "load", tss = "fld", tsf = 13 },
+    { cls = "segment", op = "tsel", d = "es", mkind = "load", tss = "fld", tsf = 12 },
+    { cls = "segment", op = "tsel", d = "ss", mkind = "load", tss = "fld", tsf = 14 },
+    { cls = "segment", op = "tsel", d = "ds", mkind = "load", tss = "fld", tsf = 15 },
+    { cls = "segment", op = "tsel", d = "fs", mkind = "load", tss = "fld", tsf = 16, xc = "t32" },
+    { cls = "segment", op = "tsel", d = "gs", mkind = "load", tss = "fld", tsf = 17, xc = "t32" },
+    { cls = "segment", op = "tsel", d = "fs", xc = "t16" },
+    { cls = "segment", op = "tsel", d = "gs", xc = "t16" },
+    { cls = "alu", op = "mov", d = "t5", size = "32", mkind = "load", tss = "fld", tsf = 18 },
+    { cls = "system", op = "tsldt" },
+    { cls = "alu", op = "mov", d = "t5", size = "32", mkind = "load", tss = "fld", tsf = 19, xc = "t32" },
+    { cls = "alu", op = "mov", d = "t2", size = "32", mkind = "load", tss = "fld", tsf = 1, xc = "t32pg" },
+    { cls = "alu", op = "flags", imm = 15, size = "32", b = "t4", wr_cf = true, wr_oszap = true },
+    { cls = "branch", op = "jmp", far_jmp = true, far_t = true, tcom = true },
+]
+
+# The new task's descriptors (Bochs's task_switch after its commit, in the
+# 386's order, 7AB-7D6): DC takes this routine, at the new EIP and length 0,
+# right after the commit, so a fault here is the new task's. The LDT from
+# the GDT (null: none; TI=1, past the table, not an LDT or not present,
+# #TS(selector)); SS (TSSS: null, TI or type wrong, RPL or DPL not CS's RPL
+# #TS(selector), then not present #SS(selector)), after which the CPL is
+# CS's RPL (tscpl; Bochs runs these two at CPL 3); CS (TSCS: null, not
+# code, nonconforming with DPL not RPL or conforming with DPL above it
+# #TS(selector), not present #NP(selector)), held; DS, ES, FS and GS
+# (TSDATA: none for null, which keeps the selector alone; not data or
+# readable code, or data or nonconforming code with DPL below CPL or RPL
+# #TS(selector), not present #NP(selector)); each with its accessed bit.
+# Then a delivery's error code, pushed at the new TSS's size; and the jump
+# to the new EIP, which writes CS from the hold. Bochs then checks EIP
+# against CS's limit; the 386 does not (7D0-7E2), and its fetch faults.
+[[routine]]
+name = "tsload"
+uops = [
+    { cls = "alu", op = "mov", d = "t0", size = "32", b = "sys", sys = "ldtr" },
+    { cls = "alu", op = "mov", d = "t2", size = "32", mkind = "load", mbytes = "4", desc = "lo", dmode = "ts", xc = "nnull" },
+    { cls = "alu", op = "mov", d = "t3", size = "32", mkind = "load", mbytes = "4", desc = "hi", dmode = "ts", xc = "nnull" },
+    { cls = "system", op = "tsldtd", segchk = "tsldt", xc = "nnull" },
+    { cls = "alu", op = "mov", d = "t0", size = "32", b = "sel", seg = "ss" },
+    { cls = "alu", op = "mov", d = "t2", size = "32", mkind = "load", mbytes = "4", desc = "lo", dmode = "ts" },
+    { cls = "alu", op = "mov", d = "t3", size = "32", mkind = "load", mbytes = "4", desc = "hi", dmode = "ts" },
+    { cls = "alu", op = "mov", size = "8", mkind = "store", mbytes = "1", in_a = true, desc = "acc", segchk = "tsss", segw = true, wsg = true, seg = "ss", tscpl = true },
+    { cls = "alu", op = "mov", d = "t0", size = "32", b = "sel", seg = "cs" },
+    { cls = "alu", op = "mov", d = "t2", size = "32", mkind = "load", mbytes = "4", desc = "lo", dmode = "ts" },
+    { cls = "alu", op = "mov", d = "t3", size = "32", mkind = "load", mbytes = "4", desc = "hi", dmode = "ts" },
+    { cls = "alu", op = "mov", size = "8", mkind = "store", mbytes = "1", in_a = true, desc = "acc", segchk = "tscs", hold = true },
+    { cls = "alu", op = "mov", d = "t0", size = "32", b = "sel", seg = "ds" },
+    { cls = "alu", op = "mov", d = "t2", size = "32", mkind = "load", mbytes = "4", desc = "lo", dmode = "ts", xc = "nnull" },
+    { cls = "alu", op = "mov", d = "t3", size = "32", mkind = "load", mbytes = "4", desc = "hi", dmode = "ts", xc = "nnull" },
+    { cls = "alu", op = "mov", size = "8", mkind = "store", mbytes = "1", in_a = true, desc = "acc", segchk = "tsdata", segw = true, wsg = true, seg = "ds", xc = "nnull" },
+    { cls = "alu", op = "mov", d = "t0", size = "32", b = "sel", seg = "es" },
+    { cls = "alu", op = "mov", d = "t2", size = "32", mkind = "load", mbytes = "4", desc = "lo", dmode = "ts", xc = "nnull" },
+    { cls = "alu", op = "mov", d = "t3", size = "32", mkind = "load", mbytes = "4", desc = "hi", dmode = "ts", xc = "nnull" },
+    { cls = "alu", op = "mov", size = "8", mkind = "store", mbytes = "1", in_a = true, desc = "acc", segchk = "tsdata", segw = true, wsg = true, seg = "es", xc = "nnull" },
+    { cls = "alu", op = "mov", d = "t0", size = "32", b = "sel", seg = "fs" },
+    { cls = "alu", op = "mov", d = "t2", size = "32", mkind = "load", mbytes = "4", desc = "lo", dmode = "ts", xc = "nnull" },
+    { cls = "alu", op = "mov", d = "t3", size = "32", mkind = "load", mbytes = "4", desc = "hi", dmode = "ts", xc = "nnull" },
+    { cls = "alu", op = "mov", size = "8", mkind = "store", mbytes = "1", in_a = true, desc = "acc", segchk = "tsdata", segw = true, wsg = true, seg = "fs", xc = "nnull" },
+    { cls = "alu", op = "mov", d = "t0", size = "32", b = "sel", seg = "gs" },
+    { cls = "alu", op = "mov", d = "t2", size = "32", mkind = "load", mbytes = "4", desc = "lo", dmode = "ts", xc = "nnull" },
+    { cls = "alu", op = "mov", d = "t3", size = "32", mkind = "load", mbytes = "4", desc = "hi", dmode = "ts", xc = "nnull" },
+    { cls = "alu", op = "mov", size = "8", mkind = "store", mbytes = "1", in_a = true, desc = "acc", segchk = "tsdata", segw = true, wsg = true, seg = "gs", xc = "nnull" },
+    { cls = "alu", op = "mov", b = "sys", sys = "err", mkind = "store", in_a = true, stk = "push", gsz = true, xc = "err" },
+    { cls = "alu", op = "mov", d = "t1", size = "32", b = "eip" },
+    { cls = "branch", op = "jmp", far_jmp = true, far_t = true, segw = true, xfer = true },
+]
+
+# A switch into a V86 task (VM set in the new EFLAGS): the LDT as tsload's;
+# SS, DS, ES, FS and GS from their selectors as V86 segments, with no
+# descriptor read or check; a delivery's error code; then the far jump,
+# which loads CS as one, at CPL 3 (Bochs's task_switch; the 386's 798-7A5).
+[[routine]]
+name = "tsv86"
+uops = [
+    { cls = "alu", op = "mov", d = "t0", size = "32", b = "sys", sys = "ldtr" },
+    { cls = "alu", op = "mov", d = "t2", size = "32", mkind = "load", mbytes = "4", desc = "lo", dmode = "ts", xc = "nnull" },
+    { cls = "alu", op = "mov", d = "t3", size = "32", mkind = "load", mbytes = "4", desc = "hi", dmode = "ts", xc = "nnull" },
+    { cls = "system", op = "tsldtd", segchk = "tsldt", xc = "nnull" },
+    { cls = "segment", op = "load", d = "ss", b = "sel", seg = "ss" },
+    { cls = "segment", op = "load", d = "ds", b = "sel", seg = "ds" },
+    { cls = "segment", op = "load", d = "es", b = "sel", seg = "es" },
+    { cls = "segment", op = "load", d = "fs", b = "sel", seg = "fs" },
+    { cls = "segment", op = "load", d = "gs", b = "sel", seg = "gs" },
+    { cls = "alu", op = "mov", b = "sys", sys = "err", mkind = "store", in_a = true, stk = "push", gsz = true, xc = "err" },
+    { cls = "alu", op = "mov", d = "t0", size = "32", b = "sel", seg = "cs" },
+    { cls = "alu", op = "mov", d = "t1", size = "32", b = "eip" },
+    { cls = "branch", op = "jmp", far_jmp = true, far_t = true },
+]
+
+# LLDT (CPL 0): DC puts the selector in T0. Its descriptor from the GDT
+# (none for a null or TI=1 selector), then LDTR's write from it at WB, which
+# raises the checks first: TI=1, not an LDT, #GP(selector); not present,
+# #NP(selector). A null selector loads an LDTR no TI=1 selector passes.
+[[routine]]
+name = "plldt"
+uops = [
+    { cls = "alu", op = "mov", d = "t2", size = "32", mkind = "load", mbytes = "4", desc = "lo", dmode = "gdt" },
+    { cls = "alu", op = "mov", d = "t3", size = "32", mkind = "load", mbytes = "4", desc = "hi", dmode = "gdt" },
+    { cls = "system", op = "ldtr", segchk = "ldt" },
+]
+
+# LTR (CPL 0): DC puts the selector in T0. Its descriptor from the GDT; the
+# checks (null, #GP(0); TI=1, not an available TSS, #GP(selector); not
+# present, #NP(selector)) with the store of its high dword, the busy bit
+# set, as Bochs stores it; then TR's write.
+[[routine]]
+name = "pltr"
+uops = [
+    { cls = "alu", op = "mov", d = "t2", size = "32", mkind = "load", mbytes = "4", desc = "lo", dmode = "gdt" },
+    { cls = "alu", op = "mov", d = "t3", size = "32", mkind = "load", mbytes = "4", desc = "hi", dmode = "gdt" },
+    { cls = "alu", op = "mov", size = "32", mkind = "store", mbytes = "4", in_a = true, desc = "busy", segchk = "tss" },
+    { cls = "system", op = "tr" },
+]
+
+# LAR, LSL, VERR and VERW: DC puts the selector in T0, the register in src1.
+# Its descriptor's dwords, read only if the selector is not null and within
+# its table; then ZF, and for LAR and LSL the register, from what M1 works
+# out of the staged descriptor: the access rights (descriptor bits 8-23) or
+# the scaled limit when the descriptor passes the instruction's checks, else
+# ZF clear and the register kept.
+[[routine]]
+name = "plar"
+uops = [
+    { cls = "alu", op = "mov", d = "t2", size = "32", mkind = "load", mbytes = "4", desc = "lo", dmode = "probe" },
+    { cls = "alu", op = "mov", d = "t3", size = "32", mkind = "load", mbytes = "4", desc = "hi", dmode = "probe" },
+    { cls = "segment", op = "zf", s1 = "reg", d = "reg", b = "sys", sys = "lar", wr_oszap = true },
+]
+
+[[routine]]
+name = "plsl"
+uops = [
+    { cls = "alu", op = "mov", d = "t2", size = "32", mkind = "load", mbytes = "4", desc = "lo", dmode = "probe" },
+    { cls = "alu", op = "mov", d = "t3", size = "32", mkind = "load", mbytes = "4", desc = "hi", dmode = "probe" },
+    { cls = "segment", op = "zf", s1 = "reg", d = "reg", b = "sys", sys = "lsl", wr_oszap = true },
+]
+
+[[routine]]
+name = "pverr"
+uops = [
+    { cls = "alu", op = "mov", d = "t2", size = "32", mkind = "load", mbytes = "4", desc = "lo", dmode = "probe" },
+    { cls = "alu", op = "mov", d = "t3", size = "32", mkind = "load", mbytes = "4", desc = "hi", dmode = "probe" },
+    { cls = "segment", op = "zf", b = "sys", sys = "verr", wr_oszap = true },
+]
+
+[[routine]]
+name = "pverw"
+uops = [
+    { cls = "alu", op = "mov", d = "t2", size = "32", mkind = "load", mbytes = "4", desc = "lo", dmode = "probe" },
+    { cls = "alu", op = "mov", d = "t3", size = "32", mkind = "load", mbytes = "4", desc = "hi", dmode = "probe" },
+    { cls = "segment", op = "zf", b = "sys", sys = "verw", wr_oszap = true },
+]
+
+# ARPL (protected mode): DC moves the source register into T2, with the
+# destination's register in src1 (rg). The destination's word into T1 (its
+# register, or a load of the operand); then ZF, set when T1's RPL is below
+# T2's, and the destination's write of T1 with T2's RPL, which D drops
+# otherwise: a memory operand then sees neither a store nor a write check,
+# as the 386 manual and test386 have it (divergence arpl-no-write-no-fault).
+[[routine]]
+name = "parplr"
+uops = [
+    { cls = "alu", op = "mov", d = "t1", size = "32", s2 = "reg" },
+    { cls = "segment", op = "zf", size = "16", s1 = "reg", d = "reg", b = "sys", sys = "arpl", wr_oszap = true },
+]
+
+[[routine]]
+name = "parplm"
+uops = [
+    { cls = "alu", op = "mov", d = "t1", size = "32", mkind = "load", mbytes = "2", rm = true },
+    { cls = "segment", op = "zf", size = "16", mkind = "store", mbytes = "2", in_a = true, rm = true, b = "sys", sys = "arpl", wr_oszap = true },
+]
+
+# FNSTENV and FNSAVE with no 387: DC decodes the control word's store of
+# all ones at the operand; the ROM stores the status and tag words' all
+# ones, then the instruction pointer's offset and its selector word, the
+# data pointer's offset and its selector word (b = "sys"; each read in D
+# once every older uop that writes the x87 pointers has retired), in the
+# 387's 16- or 32-bit layout by the operand size, each field operand-sized.
+# FNSAVE then stores the eight registers' 80 bytes as all ones, a dword at
+# a time. Each store checks its own limit, in Bochs's order, so one that
+# faults leaves the fields below it written.
+[[routine]]
+name = "fnstenv"
+uops = [
+    { cls = "alu", op = "mov", mkind = "store", in_a = true, rm = true, fpn = 1, b = "sys", sys = "ones" },
+    { cls = "alu", op = "mov", mkind = "store", in_a = true, rm = true, fpn = 2, b = "sys", sys = "ones" },
+    { cls = "alu", op = "mov", mkind = "store", in_a = true, rm = true, fpn = 3, b = "sys", sys = "fip" },
+    { cls = "alu", op = "mov", mkind = "store", in_a = true, rm = true, fpn = 4, b = "sys", sys = "fcs" },
+    { cls = "alu", op = "mov", mkind = "store", in_a = true, rm = true, fpn = 5, b = "sys", sys = "fdp" },
+    { cls = "alu", op = "mov", mkind = "store", in_a = true, rm = true, fpn = 6, b = "sys", sys = "fds" },
+]
+
+[[routine]]
+name = "fnsave"
+uops = [
+    { cls = "alu", op = "mov", mkind = "store", in_a = true, rm = true, fpn = 1, b = "sys", sys = "ones" },
+    { cls = "alu", op = "mov", mkind = "store", in_a = true, rm = true, fpn = 2, b = "sys", sys = "ones" },
+    { cls = "alu", op = "mov", mkind = "store", in_a = true, rm = true, fpn = 3, b = "sys", sys = "fip" },
+    { cls = "alu", op = "mov", mkind = "store", in_a = true, rm = true, fpn = 4, b = "sys", sys = "fcs" },
+    { cls = "alu", op = "mov", mkind = "store", in_a = true, rm = true, fpn = 5, b = "sys", sys = "fdp" },
+    { cls = "alu", op = "mov", mkind = "store", in_a = true, rm = true, fpn = 6, b = "sys", sys = "fds" },
+    { cls = "alu", op = "mov", size = "32", mkind = "store", mbytes = "4", in_a = true, rm = true, fpn = 7, fpj = 0, b = "sys", sys = "ones" },
+    { cls = "alu", op = "mov", size = "32", mkind = "store", mbytes = "4", in_a = true, rm = true, fpn = 7, fpj = 1, b = "sys", sys = "ones" },
+    { cls = "alu", op = "mov", size = "16", mkind = "store", mbytes = "2", in_a = true, rm = true, fpn = 7, fpj = 2, b = "sys", sys = "ones" },
+    { cls = "alu", op = "mov", size = "32", mkind = "store", mbytes = "4", in_a = true, rm = true, fpn = 7, fpj = 4, b = "sys", sys = "ones" },
+    { cls = "alu", op = "mov", size = "32", mkind = "store", mbytes = "4", in_a = true, rm = true, fpn = 7, fpj = 5, b = "sys", sys = "ones" },
+    { cls = "alu", op = "mov", size = "16", mkind = "store", mbytes = "2", in_a = true, rm = true, fpn = 7, fpj = 6, b = "sys", sys = "ones" },
+    { cls = "alu", op = "mov", size = "32", mkind = "store", mbytes = "4", in_a = true, rm = true, fpn = 7, fpj = 8, b = "sys", sys = "ones" },
+    { cls = "alu", op = "mov", size = "32", mkind = "store", mbytes = "4", in_a = true, rm = true, fpn = 7, fpj = 9, b = "sys", sys = "ones" },
+    { cls = "alu", op = "mov", size = "16", mkind = "store", mbytes = "2", in_a = true, rm = true, fpn = 7, fpj = 10, b = "sys", sys = "ones" },
+    { cls = "alu", op = "mov", size = "32", mkind = "store", mbytes = "4", in_a = true, rm = true, fpn = 7, fpj = 12, b = "sys", sys = "ones" },
+    { cls = "alu", op = "mov", size = "32", mkind = "store", mbytes = "4", in_a = true, rm = true, fpn = 7, fpj = 13, b = "sys", sys = "ones" },
+    { cls = "alu", op = "mov", size = "16", mkind = "store", mbytes = "2", in_a = true, rm = true, fpn = 7, fpj = 14, b = "sys", sys = "ones" },
+    { cls = "alu", op = "mov", size = "32", mkind = "store", mbytes = "4", in_a = true, rm = true, fpn = 7, fpj = 16, b = "sys", sys = "ones" },
+    { cls = "alu", op = "mov", size = "32", mkind = "store", mbytes = "4", in_a = true, rm = true, fpn = 7, fpj = 17, b = "sys", sys = "ones" },
+    { cls = "alu", op = "mov", size = "16", mkind = "store", mbytes = "2", in_a = true, rm = true, fpn = 7, fpj = 18, b = "sys", sys = "ones" },
+    { cls = "alu", op = "mov", size = "32", mkind = "store", mbytes = "4", in_a = true, rm = true, fpn = 7, fpj = 20, b = "sys", sys = "ones" },
+    { cls = "alu", op = "mov", size = "32", mkind = "store", mbytes = "4", in_a = true, rm = true, fpn = 7, fpj = 21, b = "sys", sys = "ones" },
+    { cls = "alu", op = "mov", size = "16", mkind = "store", mbytes = "2", in_a = true, rm = true, fpn = 7, fpj = 22, b = "sys", sys = "ones" },
+    { cls = "alu", op = "mov", size = "32", mkind = "store", mbytes = "4", in_a = true, rm = true, fpn = 7, fpj = 24, b = "sys", sys = "ones" },
+    { cls = "alu", op = "mov", size = "32", mkind = "store", mbytes = "4", in_a = true, rm = true, fpn = 7, fpj = 25, b = "sys", sys = "ones" },
+    { cls = "alu", op = "mov", size = "16", mkind = "store", mbytes = "2", in_a = true, rm = true, fpn = 7, fpj = 26, b = "sys", sys = "ones" },
+    { cls = "alu", op = "mov", size = "32", mkind = "store", mbytes = "4", in_a = true, rm = true, fpn = 7, fpj = 28, b = "sys", sys = "ones" },
+    { cls = "alu", op = "mov", size = "32", mkind = "store", mbytes = "4", in_a = true, rm = true, fpn = 7, fpj = 29, b = "sys", sys = "ones" },
+    { cls = "alu", op = "mov", size = "16", mkind = "store", mbytes = "2", in_a = true, rm = true, fpn = 7, fpj = 30, b = "sys", sys = "ones" },
+]
+
+# FLDENV and FRSTOR with no 387: DC decodes the control word's load; the
+# ROM loads every other field of the layout (FRSTOR the registers' 80 bytes
+# too, a dword at a time) and discards it, so each is read and checked as
+# Bochs reads it. Nothing loads the x87 pointers.
+[[routine]]
+name = "fldenv"
+uops = [
+    { cls = "alu", op = "mov", mkind = "load", rm = true, fpn = 1 },
+    { cls = "alu", op = "mov", mkind = "load", rm = true, fpn = 2 },
+    { cls = "alu", op = "mov", mkind = "load", rm = true, fpn = 3 },
+    { cls = "alu", op = "mov", mkind = "load", rm = true, fpn = 4 },
+    { cls = "alu", op = "mov", mkind = "load", rm = true, fpn = 5 },
+    { cls = "alu", op = "mov", mkind = "load", rm = true, fpn = 6 },
+]
+
+[[routine]]
+name = "frstor"
+uops = [
+    { cls = "alu", op = "mov", mkind = "load", rm = true, fpn = 1 },
+    { cls = "alu", op = "mov", mkind = "load", rm = true, fpn = 2 },
+    { cls = "alu", op = "mov", mkind = "load", rm = true, fpn = 3 },
+    { cls = "alu", op = "mov", mkind = "load", rm = true, fpn = 4 },
+    { cls = "alu", op = "mov", mkind = "load", rm = true, fpn = 5 },
+    { cls = "alu", op = "mov", mkind = "load", rm = true, fpn = 6 },
+    { cls = "alu", op = "mov", size = "32", mkind = "load", mbytes = "4", rm = true, fpn = 7, fpj = 0 },
+    { cls = "alu", op = "mov", size = "32", mkind = "load", mbytes = "4", rm = true, fpn = 7, fpj = 1 },
+    { cls = "alu", op = "mov", size = "16", mkind = "load", mbytes = "2", rm = true, fpn = 7, fpj = 2 },
+    { cls = "alu", op = "mov", size = "32", mkind = "load", mbytes = "4", rm = true, fpn = 7, fpj = 4 },
+    { cls = "alu", op = "mov", size = "32", mkind = "load", mbytes = "4", rm = true, fpn = 7, fpj = 5 },
+    { cls = "alu", op = "mov", size = "16", mkind = "load", mbytes = "2", rm = true, fpn = 7, fpj = 6 },
+    { cls = "alu", op = "mov", size = "32", mkind = "load", mbytes = "4", rm = true, fpn = 7, fpj = 8 },
+    { cls = "alu", op = "mov", size = "32", mkind = "load", mbytes = "4", rm = true, fpn = 7, fpj = 9 },
+    { cls = "alu", op = "mov", size = "16", mkind = "load", mbytes = "2", rm = true, fpn = 7, fpj = 10 },
+    { cls = "alu", op = "mov", size = "32", mkind = "load", mbytes = "4", rm = true, fpn = 7, fpj = 12 },
+    { cls = "alu", op = "mov", size = "32", mkind = "load", mbytes = "4", rm = true, fpn = 7, fpj = 13 },
+    { cls = "alu", op = "mov", size = "16", mkind = "load", mbytes = "2", rm = true, fpn = 7, fpj = 14 },
+    { cls = "alu", op = "mov", size = "32", mkind = "load", mbytes = "4", rm = true, fpn = 7, fpj = 16 },
+    { cls = "alu", op = "mov", size = "32", mkind = "load", mbytes = "4", rm = true, fpn = 7, fpj = 17 },
+    { cls = "alu", op = "mov", size = "16", mkind = "load", mbytes = "2", rm = true, fpn = 7, fpj = 18 },
+    { cls = "alu", op = "mov", size = "32", mkind = "load", mbytes = "4", rm = true, fpn = 7, fpj = 20 },
+    { cls = "alu", op = "mov", size = "32", mkind = "load", mbytes = "4", rm = true, fpn = 7, fpj = 21 },
+    { cls = "alu", op = "mov", size = "16", mkind = "load", mbytes = "2", rm = true, fpn = 7, fpj = 22 },
+    { cls = "alu", op = "mov", size = "32", mkind = "load", mbytes = "4", rm = true, fpn = 7, fpj = 24 },
+    { cls = "alu", op = "mov", size = "32", mkind = "load", mbytes = "4", rm = true, fpn = 7, fpj = 25 },
+    { cls = "alu", op = "mov", size = "16", mkind = "load", mbytes = "2", rm = true, fpn = 7, fpj = 26 },
+    { cls = "alu", op = "mov", size = "32", mkind = "load", mbytes = "4", rm = true, fpn = 7, fpj = 28 },
+    { cls = "alu", op = "mov", size = "32", mkind = "load", mbytes = "4", rm = true, fpn = 7, fpj = 29 },
+    { cls = "alu", op = "mov", size = "16", mkind = "load", mbytes = "2", rm = true, fpn = 7, fpj = 30 },
+]
+
+# The reads of an 8-byte operand (m64real, m64int) and a 10-byte one
+# (m80real, m80bcd) with no 387, discarded: DC decodes the load of the
+# highest part (the dword at 4; the word at 8), and the ROM loads the rest
+# down to the dword at 0, whose uop writes the x87 pointers as it retires,
+# its offset the data pointer's. A fault in any part leaves them unchanged.
+[[routine]]
+name = "frd8"
+uops = [
+    { cls = "alu", op = "mov", size = "32", mkind = "load", mbytes = "4", rm = true, x87p = "ipdp" },
+]
+
+[[routine]]
+name = "frd10"
+uops = [
+    { cls = "alu", op = "mov", size = "32", mkind = "load", mbytes = "4", rm = true, fpj = 1 },
+    { cls = "alu", op = "mov", size = "32", mkind = "load", mbytes = "4", rm = true, x87p = "ipdp" },
+]
+
+# The 387's multi-part operands, which move upwards from the operand as a
+# 386 moves them (#2020). An m64 load (FLD, FILD and the arithmetic forms'
+# m64real): DC decodes the dword at 0, and the ROM reads the dword at 4. An
+# m80 load (FLD m80, FBLD) and every m64 and m80 store (FST, FSTP and FISTP
+# m64, FSTP m80, FBSTP): DC decodes a probe of the operand's last byte (a
+# load whose data nothing uses, a write's check for a store; fes_i386_cpu,
+# "x87 operand probes"), and the ROM moves the dwords at 0 and 4 and an
+# m80's word at 8. The probe and the dword at 0 check both ends before a
+# byte moves, so a fault on either leaves memory and the unit as they were
+# and the instruction restarts. The last uop writes the x87 pointers as it
+# retires; fes_i386_cpu takes the data pointer back to the operand from
+# that uop's chunk (#1877).
+[[routine]]
+name = "xld8"
+uops = [
+    { cls = "alu", op = "mov", size = "32", mkind = "load", mbytes = "4", rm = true, fpj = 1, x87p = "ipdp" },
+]
+
+[[routine]]
+name = "xld10"
+uops = [
+    { cls = "alu", op = "mov", size = "32", mkind = "load", mbytes = "4", rm = true },
+    { cls = "alu", op = "mov", size = "32", mkind = "load", mbytes = "4", rm = true, fpj = 1 },
+    { cls = "alu", op = "mov", size = "16", mkind = "load", mbytes = "2", rm = true, fpj = 2, x87p = "ipdp" },
+]
+
+[[routine]]
+name = "fst8"
+uops = [
+    { cls = "alu", op = "mov", size = "32", mkind = "store", mbytes = "4", in_a = true, rm = true, b = "sys", sys = "ones" },
+    { cls = "alu", op = "mov", size = "32", mkind = "store", mbytes = "4", in_a = true, rm = true, fpj = 1, b = "sys", sys = "ones", x87p = "ipdp" },
+]
+
+[[routine]]
+name = "fst10"
+uops = [
+    { cls = "alu", op = "mov", size = "32", mkind = "store", mbytes = "4", in_a = true, rm = true, b = "sys", sys = "ones" },
+    { cls = "alu", op = "mov", size = "32", mkind = "store", mbytes = "4", in_a = true, rm = true, fpj = 1, b = "sys", sys = "ones" },
+    { cls = "alu", op = "mov", size = "16", mkind = "store", mbytes = "2", in_a = true, rm = true, fpj = 2, b = "sys", sys = "ones", x87p = "ipdp" },
+]

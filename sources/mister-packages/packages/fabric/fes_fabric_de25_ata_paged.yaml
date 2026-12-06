@@ -1,0 +1,44 @@
+schema: mister-packages.v1
+kind: fabric
+id: fes.fabric.de25-ata-paged
+description: >-
+  Demand-paged ATA hard-disk transport for DE25 486 cores over an 8 KiB shared
+  region in the DE25 HPS DDR window (fes.fabric.de25-hps-window 1.0). The core
+  implements the ATA task file and two-sector PIO buffer in RTL and posts 64-bit
+  sector read/write requests in the uncached control page while the runtime
+  service thread serves sectors on demand from the staged base image and
+  fes.ata-disk.delta 1.0 chunks. Admits raw hard-disk images from 1 MiB to
+  2 GiB (4,194,304 512-byte sectors) and carries BIOS CHS translation mode
+  (CMOS 39h: none, LBA, large, r-echs) in DiskCommit word 7 bits 1:0. Requires
+  fes.media.ata-disk 1.0, fes.memory.hps-ddr 1.0 and fes.fabric.de25-hps-window 1.0.
+major: 1
+minor: 0
+constants:
+  - {name: FesDe25AtaPagedMagic, value: 0x44324154}
+  - {name: FesDe25AtaPagedVersion, value: 0x00010000}
+  - {name: FesDe25AtaPagedWindowOffset, value: 0x08000000}
+  - {name: FesDe25AtaPagedWindowBytes, value: 0x2000}
+  - {name: FesDe25AtaPagedControlOffset, value: 0x0000}
+  - {name: FesDe25AtaPagedRequestOffset, value: 0x0000}
+  - {name: FesDe25AtaPagedResponseOffset, value: 0x0008}
+  - {name: FesDe25AtaPagedMagicOffset, value: 0x0010}
+  - {name: FesDe25AtaPagedDataOffset, value: 0x1000}
+  - {name: FesDe25AtaPagedSectorBytes, value: 512}
+  - {name: FesDe25AtaPagedMinBytes, value: 1048576}
+  - {name: FesDe25AtaPagedMaxBytes, value: 0x80000000}
+  - {name: FesDe25AtaPagedMinSectors, value: 2048}
+  - {name: FesDe25AtaPagedMaxSectors, value: 4194304}
+  - {name: FesDe25AtaPagedChunkBytes, value: 65536}
+  - {name: FesDe25AtaPagedChunkSectors, value: 128}
+  - {name: FesDe25AtaPagedMaxChunks, value: 32768}
+  - {name: FesDe25AtaPagedOpRead, value: 0}
+  - {name: FesDe25AtaPagedOpWrite, value: 1}
+  - {name: FesDe25AtaPagedStatusOk, value: 0}
+  - {name: FesDe25AtaPagedStatusIoError, value: 1}
+  - {name: FesDe25AtaPagedStatusOutOfRange, value: 2}
+  - {name: FesDe25AtaPagedStatusCancelled, value: 3}
+  - {name: FesDe25AtaPagedTranslationNone, value: 0}
+  - {name: FesDe25AtaPagedTranslationLba, value: 1}
+  - {name: FesDe25AtaPagedTranslationLarge, value: 2}
+  - {name: FesDe25AtaPagedTranslationRechs, value: 3}
+  - {name: FesDe25AtaPagedTranslationMask, value: 3}

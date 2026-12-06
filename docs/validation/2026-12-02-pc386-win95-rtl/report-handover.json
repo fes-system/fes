@@ -1,0 +1,186 @@
+{
+ "audio": {
+  "hz": 0.0,
+  "peak": 0,
+  "rms": 0.0,
+  "samples": 767999
+ },
+ "audio_samples": 767999,
+ "cmos_shutdown": null,
+ "command": [
+  "build/sim/fes-pc386-level4/machine/obj/Vpc386_machine",
+  "--bios",
+  "build/firmware/pc386/pc386-bios.bin",
+  "--vgabios",
+  "build/firmware/pc386/pc386-vgabios.bin",
+  "--disk",
+  "$FES_PC386_DRIVES/4365ef010f2a13e1f4f4fbf73eb50f8ff96904b9b47849364c95c0231a835c55.img",
+  "--limit-seconds",
+  "16.0",
+  "--type",
+  "win|",
+  "--keys-after-type",
+  "1",
+  "--wav",
+  "build/sim/fes-pc386-level4/game-win95-rtl/win95.wav",
+  "--opl2-log",
+  "build/sim/fes-pc386-level4/game-win95-rtl/win95-opl2.log",
+  "--frames",
+  "build/sim/fes-pc386-level4/game-win95-rtl/frames",
+  "--frame-every",
+  "0.5",
+  "--rtl-at-prompt",
+  "1",
+  "--cpu",
+  "rtl",
+  "--game-launch",
+  "1"
+ ],
+ "cpu_level": 4,
+ "cpu_resets": 0,
+ "debug_counts": {
+  "*** int 15h function AX=5300, BX=0000 not yet supported!": 1,
+  "*** int 15h function AX=f963, BX=4954 not yet supported!": 2,
+  "BIOS BUILD DATE: 11/03/26": 1,
+  "Booting from 0000:7c00": 1,
+  "EISA BIOS not present": 16,
+  "IDE time out": 1,
+  "VGABios ID: vgabios.c 2026-08-07": 1,
+  "ata0-0: PCHS=260/16/63 translation=none LCHS=260/16/63": 1
+ },
+ "ems": {
+  "pages": 128,
+  "reads": 49393,
+  "writes": 128
+ },
+ "end": {
+  "cycles": 1600000023,
+  "reason": "limit",
+  "seconds": 16.0,
+  "steps": 353707658
+ },
+ "exit": 1,
+ "failures": [],
+ "floppy": [],
+ "game": {
+  "bucket": "program",
+  "drive": "win95-osr2",
+  "drive_sha256": "4365ef010f2a13e1f4f4fbf73eb50f8ff96904b9b47849364c95c0231a835c55",
+  "name": "win95",
+  "source": "image",
+  "source_sha256": "4365ef010f2a13e1f4f4fbf73eb50f8ff96904b9b47849364c95c0231a835c55",
+  "title": "Windows 95 OSR2.5, WIN from C:\\> to the desktop"
+ },
+ "game_launch": {
+  "evidence": "screen",
+  "seconds": 5.4
+ },
+ "inta": {
+  "146": 12546
+ },
+ "io": {
+  "isa16 2": {
+   "38": 5098496
+  },
+  "isa8 1": {
+   "74": 351730
+  },
+  "vga-in 1": {
+   "6": 2026
+  },
+  "vga-out 1": {
+   "4": 3696
+  },
+  "vga-out 2": {
+   "7": 2676
+  }
+ },
+ "io_wait": {},
+ "marks": {},
+ "mouse": {
+  "scheduled": 0,
+  "sent": 0
+ },
+ "opl2": {
+  "exact": 795454,
+  "nonzero": 0,
+  "samples": 795454,
+  "writes": 0
+ },
+ "opl2_mismatch": null,
+ "panic": [],
+ "post": [
+  {
+   "code": "00",
+   "cycle": 11834
+  },
+  {
+   "code": "21",
+   "cycle": 2471416
+  },
+  {
+   "code": "31",
+   "cycle": 2571612
+  },
+  {
+   "code": "41",
+   "cycle": 2971812
+  },
+  {
+   "code": "71",
+   "cycle": 3074416
+  },
+  {
+   "code": "77",
+   "cycle": 3174442
+  }
+ ],
+ "present": {},
+ "prompt_cycle": 445012432,
+ "rtl": {
+  "counters": {
+   "oracle_steps": 0,
+   "parked_clocks": 116114134,
+   "pe_entries": 1,
+   "pe_retired": 203329941,
+   "port0_reads": 23982764,
+   "port0_writes": 57122464,
+   "protected_steps": 0,
+   "replays": 1698105,
+   "retired": 247249839,
+   "smc_addresses": 18,
+   "smc_executed": 0,
+   "smc_restarts": 152286,
+   "smc_stores": 72,
+   "store_page_mismatches": 0,
+   "tf_retired": 0,
+   "vga_loads": 101789
+  },
+  "gaps": [],
+  "notes": [],
+  "pmode": [],
+  "smc_events": 18,
+  "stops": []
+ },
+ "rtl_begin": {
+  "cycle": 445012439,
+  "flips": 2
+ },
+ "run": "handover at C:\\>, Verilator --threads 4",
+ "sb": {
+  "commands": 0,
+  "dma": 0,
+  "irqs": 0,
+  "resets": 0
+ },
+ "vga": {
+  "capture_drops": 0,
+  "frames": 11079,
+  "frames_shown": 0,
+  "plane_underflows": 0,
+  "port1_commands": 60612178,
+  "port2_commands": 9892045,
+  "present_underflows": 0,
+  "scanout_underflows": 0
+ }
+}

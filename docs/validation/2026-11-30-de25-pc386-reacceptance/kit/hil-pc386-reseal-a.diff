@@ -1,0 +1,20 @@
+--- hil-pc386-reseal.sh	2026-11-30 00:00:14.154476923 +0200
++++ hil-pc386-reseal-a.sh	2026-11-30 06:20:26.263794164 +0200
+@@ -244,7 +244,7 @@
+ assert b['target_id']=='e2a51a4f-bae2-4041-a4e4-51f6774d4e45'
+ PY
+ TAG="lander-hilq D25 fes#$PR @ $HEAD"
+-printf '\n## KIT D25 IN USE (de25-j8g) — owner Claude-pc386-reseal, PR %s, head %s, scope exact-head pc386 package HIL + conformance + #2405 acceptance corpus (operator hold); evidence %s; started %s.\n' "$PR" "$HEAD" "$D" "$(date -Is)" >> "$STATUS"
++printf '\n## KIT D25 IN USE (de25-j8g) — owner Claude-pc386-reseal, PR %s, head %s, scope exact-head pc386 package HIL + #2405 Phase A persistence + Serpent Isle recording (operator hold); evidence %s; started %s.\n' "$PR" "$HEAD" "$D" "$(date -Is)" >> "$STATUS"
+ echo "START $TAG" | tee -a "$D/logs/driver.log"
+ PASS=0; RESTORE=0; HOSTPID=; SWAP_HOME=$D/private-home; API=127.0.0.1:19789
+ fail(){ echo "$*" | tee -a "$D/logs/driver.log"; }
+@@ -424,7 +424,7 @@
+   set +e
+   HOLD_API="http://$API" HOLD_FOGCAST="$PRIVATE_FOGCAST" HOLD_CONFIG="$SWAP_HOME/.config/fogcast/config.toml" \
+     HOLD_SRC="$FES_SOURCE" HOLD_PKG="${PKGS[0]}" HOLD_D="$D" HOLD_STATUS="$STATUS" \
+-    timeout --kill-after=60s 7500 bash /data/de25-pc386-reseal/pc386-reseal-hold.sh >"$D/logs/hold.log" 2>&1
++    timeout --kill-after=60s 7500 bash /data/de25-pc386-reseal/pc386-reseal-hold-a.sh >"$D/logs/hold.log" 2>&1
+   HOLD_RC=$?
+   set -e
+   echo "operator hold rc=$HOLD_RC $(date -Is)" | tee -a "$D/logs/driver.log"

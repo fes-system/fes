@@ -1,0 +1,83 @@
+{
+  "classification": "Exact 101 MHz P5 diagnostic board fit, not sealed or deployed",
+  "rtl_and_clock_source_revision": "d8326c6d7e207490f9066841b8b89ee0c35c9ad0",
+  "transport_revision": "2cc029895f92bac571a7abcf6b6e1131d426b588",
+  "clock_hz": 101075269,
+  "seed": 2,
+  "quartus": "Version 26.3.0 Build 114 10/14/2026 SC Pro Edition",
+  "build_id": "0d0414db7202975f6a776b1ba0d3ad21",
+  "leased_run": "/data/projects/fes-quartus/runs/2cc029895f92-20261205T144144Z-pcp5-101mhz-frndint-seed2-92ea79",
+  "hardware_acceptance": false,
+  "machine_period_ns": 9.893,
+  "machine_slack_ns": {
+    "setup": -1.924,
+    "hold": 0.0
+  },
+  "restricted_fmax_reported_mhz": 84.62,
+  "timequest_closed": false,
+  "timing_summary_rows": 166,
+  "negative_timing_summary_rows": [
+    {
+      "type": "Setup",
+      "clock": "fes_machine_pll|machine_pll_outclk0",
+      "slack_ns": -1.924,
+      "tns_ns": -6051.051,
+      "corner": "Slow fix4a 0C Model",
+      "failing_endpoints": 8165
+    }
+  ],
+  "resources": {
+    "alms": {
+      "used": 43372.3,
+      "available": 46800
+    },
+    "m20ks": {
+      "used": 134,
+      "available": 358
+    },
+    "dsps": {
+      "used": 29,
+      "available": 188
+    },
+    "memory_bits": {
+      "used": 1666144,
+      "available": 7331840
+    }
+  },
+  "retained_reports": {
+    "/home/deano/fes/out/cache/pcp5-100/cloud-seed2-2cc029895f92/golden_top.fit.retime.rpt": "086d48afb66bb8245c4f87ab47c53dce3ad123ccd24e619a5bbeffe0518d594f",
+    "/home/deano/fes/out/cache/pcp5-100/cloud-seed2-2cc029895f92/golden_top.fit.rpt": "962cb9b38438c2cd64335c5a1244ec212a78ef056a17b5937fecec87a626b2ba",
+    "/home/deano/fes/out/cache/pcp5-100/cloud-seed2-2cc029895f92/golden_top.fit.summary": "a556b347b2e0bb1f5d5ae4da57569575d672d30b482a5bed083053fb36000203",
+    "/home/deano/fes/out/cache/pcp5-100/cloud-seed2-2cc029895f92/golden_top.sta.rpt": "45a8a144b47ff07545bdc52a207c8a60ea543b4ba568e238a7cddd8c1e905cce",
+    "/home/deano/fes/out/cache/pcp5-100/cloud-seed2-2cc029895f92/golden_top.sta.summary": "04e52d2d611ed18d0a3b5449ea71f7971e2baa824636f2cc5e1ad50d8d8564a3",
+    "/home/deano/fes/out/cache/pcp5-100/cloud-seed2-2cc029895f92/scalar-paths/fetch-tap-fast-pc-0.rpt": "89d1385b5011557a710166640a471aa89bd22bef003507b0c95ad76e1bc9f952",
+    "/home/deano/fes/out/cache/pcp5-100/cloud-seed2-2cc029895f92/scalar-paths/fetch-tap-fast-pc-1.rpt": "76f7b9b2579c68424b05b564ea72d5e1f7d634e91e327f20360584cca82d2a13",
+    "/home/deano/fes/out/cache/pcp5-100/cloud-seed2-2cc029895f92/scalar-paths/fetch-tap-fast-pc-2.rpt": "7d6b7f754e8c9a491f92aacc470ba718d6b835cfff34bd70448db6c97b322f05",
+    "/home/deano/fes/out/cache/pcp5-100/cloud-seed2-2cc029895f92/scalar-paths/fetch-tap-physical-operand-0.rpt": "2b34d52f65fb3d8edaaa7ea8f761bb847ef2b023ccb476caa2af7b1066a5e8b4",
+    "/home/deano/fes/out/cache/pcp5-100/cloud-seed2-2cc029895f92/scalar-paths/fetch-tap-physical-operand-1.rpt": "27db790c606777a452d169ae6d2cee3431bf2fb50fb9e96725c84f4e5b50d612",
+    "/home/deano/fes/out/cache/pcp5-100/cloud-seed2-2cc029895f92/scalar-paths/fetch-tap-physical-operand-2.rpt": "5db4184f47af8e40e0d047ba0a91d5b083bdb23d065dc62f77da44ba3b763b94",
+    "/home/deano/fes/out/cache/pcp5-100/cloud-seed2-2cc029895f92/scalar-paths/fetch-tap-x87-state-0.rpt": "6ce1c57775a396bd675fbf9c1e0bdd181fe3b2df75d306bb04072bdeb505dd6e",
+    "/home/deano/fes/out/cache/pcp5-100/cloud-seed2-2cc029895f92/scalar-paths/fetch-tap-x87-state-1.rpt": "2fedd0c37687202187b193fee6d69b640a1b4c30ae3dd5389fe655fe867183fc",
+    "/home/deano/fes/out/cache/pcp5-100/cloud-seed2-2cc029895f92/scalar-paths/fetch-tap-x87-state-2.rpt": "3bbcce23feb07c6985550b5749b5be4a41b2f5f2a51f92bd2fa17b4c2f5f4324",
+    "/home/deano/fes/out/cache/pcp5-100/cloud-seed2-2cc029895f92/scalar-paths/scalar-cr0-0.rpt": "882f13369d2de04ff6f26c1931cf03523c4beed325db3d07185823f9042ce96a",
+    "/home/deano/fes/out/cache/pcp5-100/cloud-seed2-2cc029895f92/scalar-paths/scalar-cr0-1.rpt": "b457ac178b2e1e92417a720965eb24ee679cd1b224a803b92f4023453f347f5f",
+    "/home/deano/fes/out/cache/pcp5-100/cloud-seed2-2cc029895f92/scalar-paths/scalar-cr0-2.rpt": "e72b4826827cd6a10a71a4a124dee53f9394d41969b21dd69ebf6d58f11764a4",
+    "/home/deano/fes/out/cache/pcp5-100/cloud-seed2-2cc029895f92/scalar-paths/scalar-phase-0.rpt": "cfce2589233e3e66acc1ab51df5d8767e71f0ac67d6ac872adadd11f49891837",
+    "/home/deano/fes/out/cache/pcp5-100/cloud-seed2-2cc029895f92/scalar-paths/scalar-phase-1.rpt": "bf32ac30d049ce9a21a1633e78c61c82ef601ac889689aaf701a4e6a555dbf44",
+    "/home/deano/fes/out/cache/pcp5-100/cloud-seed2-2cc029895f92/scalar-paths/scalar-phase-2.rpt": "5449eef7ba7980f4712098d9c5811bbdba030df81c5e0889f75dbd5316434b68",
+    "/home/deano/fes/out/cache/pcp5-100/cloud-seed2-2cc029895f92/shell-fit.json": "ee23b448df999264fffea3ba68c1019c29687ab68e7f5aa2fb18981bab76e708"
+  },
+  "critical_path": {
+    "source": "engine|front_heads[6][1]~_Duplicate_81",
+    "sink": "engine|fast|floats|argi[0]~71xsyn_BLOCK_INPUT_MUX_PASSTHROUGH_X9_Y28_N0_I45_dff",
+    "cone": "selected fetch tap, memory format opcode and decode, operand normalization and converted memory input",
+    "stage_direct_observations": [
+      "format_opcode[0]",
+      "format[2]",
+      "load_shift",
+      "shift_left_0",
+      "memory_value",
+      "argi"
+    ]
+  }
+}

@@ -1,0 +1,49 @@
+{
+  "classification": "Exact-source focused P5 timing control simulator result, not physical timing or hardware acceptance",
+  "source_revision": "6f4ca66ec385610dfedca1f33325d3046466a2db",
+  "normalization_base_revision": "7e2064de947c5a740308ee6cd70ecf02f759ba4b",
+  "changes_from_base": [
+    "4a1e0557d staged fetch head carry consistency",
+    "a6724f894 x87 discarded fraction reductions"
+  ],
+  "focused": {
+    "profiles": [
+      "target100",
+      "bringup"
+    ],
+    "tests": [
+      "at-irq",
+      "at-fetch-timing"
+    ],
+    "result": "pass"
+  },
+  "quake_executable_sha256": "7cdb244122cc607cc6f162524bfcac60f6d11d8ca2ff07473d6cd962311161fb",
+  "quake_rows_exact_match_vs_late_admission": [
+    "matched target100 replay paging=True scalar clocks=995 pairs=0",
+    "matched target100 replay paging=True paired clocks=951 pairs=47",
+    "matched target100 replay paging=False scalar clocks=931 pairs=0",
+    "matched target100 replay paging=False paired clocks=860 pairs=47",
+    "matched target100 no-wait paging=True scalar clocks=953 pairs=0",
+    "matched target100 no-wait paging=True paired clocks=885 pairs=47",
+    "matched target100 no-wait paging=False scalar clocks=881 pairs=0",
+    "matched target100 no-wait paging=False paired clocks=811 pairs=47",
+    "matched bringup replay paging=True scalar clocks=902 pairs=0",
+    "matched bringup replay paging=True paired clocks=866 pairs=47",
+    "matched bringup replay paging=False scalar clocks=817 pairs=0",
+    "matched bringup replay paging=False paired clocks=798 pairs=47",
+    "matched bringup no-wait paging=True scalar clocks=852 pairs=0",
+    "matched bringup no-wait paging=True paired clocks=820 pairs=47",
+    "matched bringup no-wait paging=False scalar clocks=770 pairs=0",
+    "matched bringup no-wait paging=False paired clocks=740 pairs=47"
+  ],
+  "full_boot": false,
+  "logs_sha256": {
+    "/home/deano/fes/out/cache/pcp5-100/norm-fetch-sticky-control.txBhYq/focused-target100.log": "b3e6f5d467ea2322640971009491a4ebd44f8292bc61226859049c4ac9d48762",
+    "/home/deano/fes/out/cache/pcp5-100/norm-fetch-sticky-control.txBhYq/focused-bringup.log": "8e4a3267256a28f103726d3d7988d35492d73618b0cc561be528038aaeace5c2",
+    "/home/deano/fes/out/cache/pcp5-100/norm-fetch-sticky-control.txBhYq/matches.log": "43809ef9d05b23a11c3a3da8637223da00d8e95b8324b5fef0d7028e89192596",
+    "/home/deano/fes/out/cache/pcp5-100/norm-fetch-sticky-control.txBhYq/target100-replay.log": "1c96481ca9e73e1a67e58ad916223a175b3acfeb218041d1c7cc55b036946cb0",
+    "/home/deano/fes/out/cache/pcp5-100/norm-fetch-sticky-control.txBhYq/bringup-replay.log": "382c13520735b61486bb2b60d5bf13081f7cb44fdf3276dccaf5a474c0730b91",
+    "/home/deano/fes/out/cache/pcp5-100/norm-fetch-sticky-control.txBhYq/target100-no-wait.log": "b93b0a93ca9083600bb06e46d9e3aed8064f6fcca3d2764da57d69905df75837",
+    "/home/deano/fes/out/cache/pcp5-100/norm-fetch-sticky-control.txBhYq/bringup-no-wait.log": "32cba74b09a49df70e89c8b34737e62b0b80d48ad15e4a34f3b06aa112db45c0"
+  }
+}

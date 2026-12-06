@@ -1,0 +1,57 @@
+{
+  "observations": [
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4head/run-20261205T151717Z/out/fr/10-core.png",
+      "ok": false,
+      "detail": "SDRAM 128 MiB running; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4head/run-20261205T151717Z/out/fr/11-core.png",
+      "ok": false,
+      "detail": "SDRAM 128 MiB running; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4head/run-20261205T151717Z/out/fr/ramtest-000.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    },
+    {
+      "frame": "/home/deano/fes-scratch/fes-sdram-s3b-b4head/run-20261205T151717Z/out/fr/ramtest-001.png",
+      "ok": true,
+      "detail": "SDRAM 128 MiB pass; FPGA LPDDR and HPS LPDDR not tested",
+      "error": ""
+    }
+  ],
+  "identity": [
+    "5db4426f-6a30-4ac2-8538-4f35f1d4bce4",
+    "3b0cec22-9dca-4cb1-8085-7cb0cb481a2e",
+    "de25",
+    "e2a51a4f-bae2-4041-a4e4-51f6774d4e45",
+    "fpga-hilq-core-2658-171839-131a3ce6e15a",
+    "27ee8a477fb081bae196c108b928d334017a0c2285ce6bd3c35384f0b0380fb0",
+    "2a702ad79863fc3d1fa674a5a8fc3bb3",
+    1,
+    "d19a27aef99c63a390828c38358bcb95",
+    "e128b1538737e5ac1d18d22b3b8d8b22",
+    "895bd840-01ee-499e-a03c-3fbdcfb65132"
+  ],
+  "final_identity": [
+    "5db4426f-6a30-4ac2-8538-4f35f1d4bce4",
+    "3b0cec22-9dca-4cb1-8085-7cb0cb481a2e",
+    "de25",
+    "e2a51a4f-bae2-4041-a4e4-51f6774d4e45",
+    "fpga-hilq-core-2658-171839-131a3ce6e15a",
+    "27ee8a477fb081bae196c108b928d334017a0c2285ce6bd3c35384f0b0380fb0",
+    "2a702ad79863fc3d1fa674a5a8fc3bb3",
+    1,
+    "d19a27aef99c63a390828c38358bcb95",
+    "e128b1538737e5ac1d18d22b3b8d8b22",
+    "895bd840-01ee-499e-a03c-3fbdcfb65132"
+  ],
+  "running_seen": true,
+  "stable_pass": true,
+  "bound": true
+}

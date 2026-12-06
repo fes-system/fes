@@ -1,0 +1,7 @@
+id = "example.console"
+title = "Console"
+author = "FES"
+description = "Game-first library shelf for console and handheld cores."
+version = 1
+main = "main.lua"
+destination_panel = "strip"

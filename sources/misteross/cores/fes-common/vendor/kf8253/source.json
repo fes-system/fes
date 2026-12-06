@@ -1,0 +1,44 @@
+{
+  "repository": "https://github.com/spark2k06/PCXT_MiSTer",
+  "commit": "af4f8a98ae562af0e3f9b86cc3a59673f999d0f6",
+  "license": "MIT",
+  "local_changes": [
+    "Replace serial saturating one/two-step binary/BCD decrement with direct constant-step arithmetic and parallel BCD borrow prefixes; preserve all counter/register timing and behavior.",
+    "Precompute binary and BCD one/two-step decrements between falling count-clock edges. Preserve visible counter/output cycles; inactive/reset candidates clear with count, and selection uses current BCD configuration.",
+    "Precompute scalar terminal-count flags and select period/output conditions in parallel with next-count data; retain current control/preset selection and original count/output cycles.",
+    "8254 read-back (2026-10-26, for pc386): the READ_BACK parameter (default 0, the 8253) adds the read-back control word (bits 7:6 = 11), per-counter count latch and status byte (OUT, null count, RW, mode, BCD); a latched status is read before the count. read_back.patch is the whole change; tests/test_fes_kf8253_read_back.py reverses it to the previous bytes and proves READ_BACK=0 sequentially equivalent to them.",
+    "Control-word pointer reset (2026-11-04, #1471): any control word other than the counter-latch command resets the counter's write and read byte pointers, even when it repeats the current RW field, as on the 8253 and 8254. This changes both READ_BACK settings. control_word_reset.patch is the whole change; tests/test_fes_kf8253_read_back.py reverses it before read_back.patch, and the pc386 devices and PC/XT motherboard benches check the repeated-RW sequences.",
+    "Terminal-count wrap (2026-11-07, #1532): below the step the count wraps to FFFFh (9999 in BCD) instead of holding at zero, as the 8253 and 8254 keep counting after terminal count in modes 0, 1, 4 and 5; inactive decrement candidates clear to the wrapped values. OUT stays high after terminal count in modes 0 and 1 until a new count or trigger, and modes 4 and 5 strobe once per count or trigger. This changes both READ_BACK settings. terminal_count_wrap.patch is the whole change; tests/test_fes_kf8253_read_back.py reverses it first, and the pc386 devices and PC/XT motherboard benches check the wrap and the outputs."
+  ],
+  "files": [
+    {
+      "path": "LICENSE",
+      "upstream_path": "rtl/KFPC-XT/HDL/KF8253/LICENSE",
+      "sha256": "0647c67d2f0ed1f8e79e75febff0906cefa085b1f7418dd1f39efa18406306fc"
+    },
+    {
+      "path": "KF8253.sv",
+      "upstream_path": "rtl/KFPC-XT/HDL/KF8253/HDL/KF8253.sv",
+      "sha256": "8eafce840403773204b3162317d6c773d7352daf2e994a7520161a611427c9e8",
+      "upstream_sha256": "cc0d63e629e6869cbc0dda09497f7a27485ec5111af4ac0c891b2a6ba9242a31"
+    },
+    {
+      "path": "KF8253_Control_Logic.sv",
+      "upstream_path": "rtl/KFPC-XT/HDL/KF8253/HDL/KF8253_Control_Logic.sv",
+      "sha256": "db11635d34159622e43cd996c3ea101b84eb0e3abae4f8ccb9556cf4351a4837",
+      "upstream_sha256": "08fdb53ae2db6d2de5a8b80ba84b2021de9ee6aa01a17890cdd9aa926e6e374b"
+    },
+    {
+      "path": "KF8253_Counter.sv",
+      "upstream_path": "rtl/KFPC-XT/HDL/KF8253/HDL/KF8253_Counter.sv",
+      "sha256": "6ed4511bc210c386ea7d0a3d578e7b1308d1f2e78841fae7511d9e2c3b734b65",
+      "upstream_sha256": "4c7ff9a11fe5d1207548bb3b67de46adb8defa6dd3541a0ab519d61a5b3ab660"
+    },
+    {
+      "path": "KF8253_Definitions.svh",
+      "upstream_path": "rtl/KFPC-XT/HDL/KF8253/HDL/KF8253_Definitions.svh",
+      "sha256": "e6ac7b4eb0c8236f6b7923d38abeab2f9b2ec0b3b652536e53fc1be840fdebbf",
+      "upstream_sha256": "8cee59d4e7f03f3ec8e8319bd5e135c1f8a1fd81506de83bf8cb6f8137047e0d"
+    }
+  ]
+}

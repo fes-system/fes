@@ -1,0 +1,26 @@
+{
+  "classification": "101.075269 MHz generated clock and reset parent preflight only",
+  "observation": {
+    "motherboard_revision": "ba4a2e4ec7d35b765cb226bbbf96a4b0d3e9fbac",
+    "machine_clock_hz": 101075269,
+    "profile": "target100",
+    "quartus": "Version 26.3.0 Build 114 10/14/2026 SC Pro Edition",
+    "fit_and_timing": "not-run",
+    "parent_sha256": "81ef19943a769fe18f6f13271d265dcd92bc96344eb9ea1b5c112dd648fd9328",
+    "window_module": "peripheral_subsys_altera_mm_interconnect_1920_ttql2ty",
+    "window_sha256": "86d83ca21f368aeac44a418026312ef6a13139dadcdd28315dee9adf611bd5b5",
+    "reference_parent_sha256": "10defc9a021d7119aac2bbc793ac0d6913e902b99f85cb29977c452996eeb249",
+    "reference_window_sha256": "3da38be8b37826615cc7484a2ede5429f6181aafac7d390383997e37dfe3dda5",
+    "unchanged_reset_files": 10
+  },
+  "source_record": "/home/deano/fes/out/cache/pcp5-100/parent-local-ba4a2e4ec7d3/clock-parent/clock-parent-observation.json",
+  "source_observation_sha256": "5b1a580f0effdfc923fad27e0f6415eb8de6773c531458d57764d7679a91cc5c",
+  "parent_pin_revision": "9237727de22f59efa12209e01a3e0675295403e6",
+  "route_dispatch": {
+    "transport_commit": "166d2f9b0cddec6f8c578bab9bf74f281faa0b8b",
+    "ref": "refs/heads/codex/pcp5-fit-100",
+    "seed": 2,
+    "dispatcher_log": "/home/deano/fes/out/cache/pcp5-100/fit-cloud.log"
+  },
+  "has_route_evidence": false
+}

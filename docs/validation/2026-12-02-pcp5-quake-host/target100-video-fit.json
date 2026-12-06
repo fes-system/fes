@@ -1,0 +1,51 @@
+{
+  "classification": "DE25 P5 101 MHz address and two-mailbox diagnostic fit, TimeQuest failed, not sealed or deployed",
+  "rtl_and_clock_source_revision": "b41258277877c2e2b2f78e38a16842d1ddfd749c",
+  "transport_revision": "c03c0d95ab34c7dd3a6d356058d559f5aed77b7d",
+  "clock_hz": 101075269,
+  "seed": 2,
+  "quartus": "Version 26.3.0 Build 114 10/14/2026 SC Pro Edition",
+  "build_id": "abcd62385f23e2b8ecc69b4fa16f7584",
+  "hardware_acceptance": false,
+  "timequest_closed": false,
+  "machine_period_ns": 9.893,
+  "machine_setup_slack_ns": -5.749,
+  "machine_setup_tns_ns": -44388.819,
+  "machine_hold_slack_ns": -2.677,
+  "machine_hold_tns_ns": -12.914,
+  "control_machine_hold_tns_ns": -285.335,
+  "timing_summary_rows": 166,
+  "negative_timing_summary_rows": 2,
+  "alms_used": 42898.2,
+  "alms_available": 46800,
+  "m20ks_used": 133,
+  "dual_clock_mailboxes": {
+    "pixel_counts_payload": {"bits": 64, "entries": 2, "m20ks": 2},
+    "machine_presenter_fetch_payload": {"bits": 34, "entries": 2, "m20ks": 1}
+  },
+  "remaining_machine_hold_paths": {
+    "from": "display|crossing|returned_payload",
+    "to": "display|crossing|response_data and response_error",
+    "bit_slack_ns": {"4": -2.677, "6": -2.619, "10": -2.558, "3": -2.555, "16": -2.505}
+  },
+  "setup_path": {
+    "data_delay_ns": 15.617,
+    "path_family": "x87 selected operand and integer conversion exception before fetch-window acceptance",
+    "forwarding_split_included": false
+  },
+  "leased_cloud_run": "/data/projects/fes-quartus/runs/c03c0d95ab34-20261205T110445Z-pcp5-101mhz-mailbox-seed2-9bc48f",
+  "retained_evidence": {
+    "directory": "/home/deano/fes/out/cache/pcp5-100/cloud-seed2-c03c0d95ab34",
+    "sha256": {
+      "golden_top.fit.place.rpt": "c9f40566dae374b0eac6ac7fd621755013a0a55560ec9d17edd65bffbfcc9ae0",
+      "golden_top.fit.retime.rpt": "20197d8d6669840c1e869c1eb68e397a694e3a1c9f958cae1cfca740a7b7619e",
+      "golden_top.fit.rpt": "d2c5b71a67e755af9d736dd207400027c8792f93e14d5e6b858f8ba2ad83a985",
+      "golden_top.fit.summary": "2c9ab48480cb0018eb4fd7cefdc97c15897301f1130f317567b637f39714e7c8",
+      "golden_top.sta.rpt": "70b83572be7b81641ec6e4bffc3e80d37dd5dddd31b56ceecc5f8a7d4f6a65be",
+      "golden_top.sta.summary": "9da4ace54f92ce45e85b1502557598ae312bb82bd3532ac209a472824158011c",
+      "peak-rss.json": "2419fe0f8ad4c1742892cd03e18b83e624eaa28c3ba694a9c513ebbbc07291ce",
+      "result.json": "bb974c36bb15f128fe7b56b41bdd0bfdd3ce0986033fced657f35593340f068a",
+      "shell-fit.json": "618978ebb5671abefcaaa0ea63eca07e36a801d7b0ea957a3ecf39473110ae66"
+    }
+  }
+}

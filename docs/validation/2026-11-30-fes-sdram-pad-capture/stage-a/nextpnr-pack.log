@@ -1,0 +1,160 @@
+Info: Initialising bels...
+Info: Initialising routing graph...
+Info:     imported 2740019 wires and 25465239 pips
+Info: constraining clock net 'FPGA_CLK1_50' to 50.00 MHz
+Info: Constraining IO 'ram_clock.refclk_MISTRAL_IB_O' to pin PIN_V11 (bel MISTRAL_IO.32.0.0)
+Info: Constraining IO 'hdmi_sda_pad' to pin PIN_AA4 (bel MISTRAL_IO.4.0.2)
+Info: Constraining IO 'hdmi_scl_pad' to pin PIN_U10 (bel MISTRAL_IO.6.0.0)
+Info: Constraining IO 'SDRAM_nWE_MISTRAL_OB_PAD' to pin PIN_AA19 (bel MISTRAL_IO.68.0.0)
+Info: Constraining IO 'SDRAM_nRAS_MISTRAL_OB_PAD' to pin PIN_W14 (bel MISTRAL_IO.60.0.0)
+Info: Constraining IO 'SDRAM_nCS_MISTRAL_OB_PAD' to pin PIN_Y18 (bel MISTRAL_IO.89.6.1)
+Info: Constraining IO 'SDRAM_nCAS_MISTRAL_OB_PAD' to pin PIN_AA18 (bel MISTRAL_IO.68.0.1)
+Info: Constraining IO 'SDRAM_DQ_MISTRAL_IO_PAD_9' to pin PIN_AD23 (bel MISTRAL_IO.76.0.0)
+Info: Constraining IO 'SDRAM_DQ_MISTRAL_IO_PAD_8' to pin PIN_AE24 (bel MISTRAL_IO.82.0.0)
+Info: Constraining IO 'SDRAM_DQ_MISTRAL_IO_PAD_7' to pin PIN_AF7 (bel MISTRAL_IO.34.0.2)
+Info: Constraining IO 'SDRAM_DQ_MISTRAL_IO_PAD_6' to pin PIN_AH14 (bel MISTRAL_IO.62.0.3)
+Info: Constraining IO 'SDRAM_DQ_MISTRAL_IO_PAD_5' to pin PIN_D8 (bel MISTRAL_IO.38.81.3)
+Info: Constraining IO 'SDRAM_DQ_MISTRAL_IO_PAD_4' to pin PIN_AH13 (bel MISTRAL_IO.60.0.3)
+Info: Constraining IO 'SDRAM_DQ_MISTRAL_IO_PAD_3' to pin PIN_W12 (bel MISTRAL_IO.40.0.1)
+Info: Constraining IO 'SDRAM_DQ_MISTRAL_IO_PAD_2' to pin PIN_D11 (bel MISTRAL_IO.32.81.1)
+Info: Constraining IO 'SDRAM_DQ_MISTRAL_IO_PAD_15' to pin PIN_AH3 (bel MISTRAL_IO.36.0.2)
+Info: Constraining IO 'SDRAM_DQ_MISTRAL_IO_PAD_14' to pin PIN_AF4 (bel MISTRAL_IO.26.0.3)
+Info: Constraining IO 'SDRAM_DQ_MISTRAL_IO_PAD_13' to pin PIN_AD5 (bel MISTRAL_IO.8.0.2)
+Info: Constraining IO 'SDRAM_DQ_MISTRAL_IO_PAD_12' to pin PIN_AG14 (bel MISTRAL_IO.60.0.2)
+Info: Constraining IO 'SDRAM_DQ_MISTRAL_IO_PAD_11' to pin PIN_AE23 (bel MISTRAL_IO.82.0.1)
+Info: Constraining IO 'SDRAM_DQ_MISTRAL_IO_PAD_10' to pin PIN_AE6 (bel MISTRAL_IO.8.0.3)
+Info: Constraining IO 'SDRAM_DQ_MISTRAL_IO_PAD_1' to pin PIN_E8 (bel MISTRAL_IO.38.81.2)
+Info: Constraining IO 'SDRAM_DQ_MISTRAL_IO_PAD' to pin PIN_V12 (bel MISTRAL_IO.40.0.0)
+Info: Constraining IO 'SDRAM_DQML_MISTRAL_OB_PAD' to pin PIN_AG13 (bel MISTRAL_IO.50.0.0)
+Info: Constraining IO 'SDRAM_DQMH_MISTRAL_OB_PAD' to pin PIN_AF13 (bel MISTRAL_IO.50.0.1)
+Info: Constraining IO 'SDRAM_CLK_MISTRAL_OB_PAD' to pin PIN_AD20 (bel MISTRAL_IO.70.0.1)
+Info: Constraining IO 'SDRAM_CKE_MISTRAL_OB_PAD' to pin PIN_AG10 (bel MISTRAL_IO.54.0.2)
+Info: Constraining IO 'SDRAM_BA_MISTRAL_OB_PAD_1' to pin PIN_AB25 (bel MISTRAL_IO.89.25.3)
+Info: Constraining IO 'SDRAM_BA_MISTRAL_OB_PAD' to pin PIN_Y17 (bel MISTRAL_IO.89.6.0)
+Info: Constraining IO 'SDRAM_A_MISTRAL_OB_PAD_9' to pin PIN_C12 (bel MISTRAL_IO.40.81.1)
+Info: Constraining IO 'SDRAM_A_MISTRAL_OB_PAD_8' to pin PIN_AC22 (bel MISTRAL_IO.84.0.0)
+Info: Constraining IO 'SDRAM_A_MISTRAL_OB_PAD_7' to pin PIN_AC23 (bel MISTRAL_IO.84.0.1)
+Info: Constraining IO 'SDRAM_A_MISTRAL_OB_PAD_6' to pin PIN_AB23 (bel MISTRAL_IO.89.8.3)
+Info: Constraining IO 'SDRAM_A_MISTRAL_OB_PAD_5' to pin PIN_Y19 (bel MISTRAL_IO.89.4.1)
+Info: Constraining IO 'SDRAM_A_MISTRAL_OB_PAD_4' to pin PIN_W11 (bel MISTRAL_IO.32.0.1)
+Info: Constraining IO 'SDRAM_A_MISTRAL_OB_PAD_3' to pin PIN_AA11 (bel MISTRAL_IO.8.0.1)
+Info: Constraining IO 'SDRAM_A_MISTRAL_OB_PAD_2' to pin PIN_AA13 (bel MISTRAL_IO.56.0.1)
+Info: Constraining IO 'SDRAM_A_MISTRAL_OB_PAD_12' to pin PIN_D12 (bel MISTRAL_IO.40.81.0)
+Info: Constraining IO 'SDRAM_A_MISTRAL_OB_PAD_11' to pin PIN_AD17 (bel MISTRAL_IO.62.0.0)
+Info: Constraining IO 'SDRAM_A_MISTRAL_OB_PAD_10' to pin PIN_AB26 (bel MISTRAL_IO.89.23.2)
+Info: Constraining IO 'SDRAM_A_MISTRAL_OB_PAD_1' to pin PIN_AA26 (bel MISTRAL_IO.89.23.3)
+Info: Constraining IO 'SDRAM_A_MISTRAL_OB_PAD' to pin PIN_Y11 (bel MISTRAL_IO.8.0.0)
+Info: Constraining IO 'HDMI_TX_VS_MISTRAL_OB_PAD' to pin PIN_V13 (bel MISTRAL_IO.60.0.1)
+Info: Constraining IO 'HDMI_TX_HS_MISTRAL_OB_PAD' to pin PIN_T8 (bel MISTRAL_IO.4.0.1)
+Info: Constraining IO 'HDMI_TX_D_MISTRAL_OB_PAD_9' to pin PIN_Y4 (bel MISTRAL_IO.2.0.3)
+Info: Constraining IO 'HDMI_TX_D_MISTRAL_OB_PAD_8' to pin PIN_AF10 (bel MISTRAL_IO.34.0.1)
+Info: Constraining IO 'HDMI_TX_D_MISTRAL_OB_PAD_7' to pin PIN_Y5 (bel MISTRAL_IO.2.0.2)
+Info: Constraining IO 'HDMI_TX_D_MISTRAL_OB_PAD_6' to pin PIN_AE11 (bel MISTRAL_IO.30.0.1)
+Info: Constraining IO 'HDMI_TX_D_MISTRAL_OB_PAD_5' to pin PIN_AD10 (bel MISTRAL_IO.26.0.0)
+Info: Constraining IO 'HDMI_TX_D_MISTRAL_OB_PAD_4' to pin PIN_AD11 (bel MISTRAL_IO.30.0.0)
+Info: Constraining IO 'HDMI_TX_D_MISTRAL_OB_PAD_3' to pin PIN_Y8 (bel MISTRAL_IO.2.0.1)
+Info: Constraining IO 'HDMI_TX_D_MISTRAL_OB_PAD_23' to pin PIN_AE8 (bel MISTRAL_IO.30.0.2)
+Info: Constraining IO 'HDMI_TX_D_MISTRAL_OB_PAD_22' to pin PIN_AF9 (bel MISTRAL_IO.30.0.3)
+Info: Constraining IO 'HDMI_TX_D_MISTRAL_OB_PAD_21' to pin PIN_AG6 (bel MISTRAL_IO.34.0.3)
+Info: Constraining IO 'HDMI_TX_D_MISTRAL_OB_PAD_20' to pin PIN_AH6 (bel MISTRAL_IO.40.0.2)
+Info: Constraining IO 'HDMI_TX_D_MISTRAL_OB_PAD_2' to pin PIN_W8 (bel MISTRAL_IO.2.0.0)
+Info: Constraining IO 'HDMI_TX_D_MISTRAL_OB_PAD_19' to pin PIN_AH5 (bel MISTRAL_IO.40.0.3)
+Info: Constraining IO 'HDMI_TX_D_MISTRAL_OB_PAD_18' to pin PIN_AH4 (bel MISTRAL_IO.38.0.3)
+Info: Constraining IO 'HDMI_TX_D_MISTRAL_OB_PAD_17' to pin PIN_AH2 (bel MISTRAL_IO.36.0.3)
+Info: Constraining IO 'HDMI_TX_D_MISTRAL_OB_PAD_16' to pin PIN_AE4 (bel MISTRAL_IO.26.0.2)
+Info: Constraining IO 'HDMI_TX_D_MISTRAL_OB_PAD_15' to pin PIN_AF5 (bel MISTRAL_IO.32.0.2)
+Info: Constraining IO 'HDMI_TX_D_MISTRAL_OB_PAD_14' to pin PIN_AF8 (bel MISTRAL_IO.28.0.3)
+Info: Constraining IO 'HDMI_TX_D_MISTRAL_OB_PAD_13' to pin PIN_AF6 (bel MISTRAL_IO.32.0.3)
+Info: Constraining IO 'HDMI_TX_D_MISTRAL_OB_PAD_12' to pin PIN_AE7 (bel MISTRAL_IO.28.0.2)
+Info: Constraining IO 'HDMI_TX_D_MISTRAL_OB_PAD_11' to pin PIN_AB4 (bel MISTRAL_IO.4.0.3)
+Info: Constraining IO 'HDMI_TX_D_MISTRAL_OB_PAD_10' to pin PIN_AE9 (bel MISTRAL_IO.26.0.1)
+Info: Constraining IO 'HDMI_TX_D_MISTRAL_OB_PAD_1' to pin PIN_AE12 (bel MISTRAL_IO.38.0.0)
+Info: Constraining IO 'HDMI_TX_D_MISTRAL_OB_PAD' to pin PIN_AD12 (bel MISTRAL_IO.38.0.1)
+Info: Constraining IO 'HDMI_TX_DE_MISTRAL_OB_PAD' to pin PIN_AD19 (bel MISTRAL_IO.66.0.1)
+Info: Constraining IO 'HDMI_TX_CLK_MISTRAL_OB_PAD' to pin PIN_AG5 (bel MISTRAL_IO.38.0.2)
+Info: Packed altiobuf bidirectional I/O 'sdram.dq[9].pad' into MISTRAL_IO.76.0.0.
+Info: Packed altiobuf bidirectional I/O 'sdram.dq[8].pad' into MISTRAL_IO.82.0.0.
+Info: Packed altiobuf bidirectional I/O 'sdram.dq[7].pad' into MISTRAL_IO.34.0.2.
+Info: Packed altiobuf bidirectional I/O 'sdram.dq[6].pad' into MISTRAL_IO.62.0.3.
+Info: Packed altiobuf bidirectional I/O 'sdram.dq[5].pad' into MISTRAL_IO.38.81.3.
+Info: Packed altiobuf bidirectional I/O 'sdram.dq[4].pad' into MISTRAL_IO.60.0.3.
+Info: Packed altiobuf bidirectional I/O 'sdram.dq[3].pad' into MISTRAL_IO.40.0.1.
+Info: Packed altiobuf bidirectional I/O 'sdram.dq[2].pad' into MISTRAL_IO.32.81.1.
+Info: Packed altiobuf bidirectional I/O 'sdram.dq[1].pad' into MISTRAL_IO.38.81.2.
+Info: Packed altiobuf bidirectional I/O 'sdram.dq[15].pad' into MISTRAL_IO.36.0.2.
+Info: Packed altiobuf bidirectional I/O 'sdram.dq[14].pad' into MISTRAL_IO.26.0.3.
+Info: Packed altiobuf bidirectional I/O 'sdram.dq[13].pad' into MISTRAL_IO.8.0.2.
+Info: Packed altiobuf bidirectional I/O 'sdram.dq[12].pad' into MISTRAL_IO.60.0.2.
+Info: Packed altiobuf bidirectional I/O 'sdram.dq[11].pad' into MISTRAL_IO.82.0.1.
+Info: Packed altiobuf bidirectional I/O 'sdram.dq[10].pad' into MISTRAL_IO.8.0.3.
+Info: Packed altiobuf bidirectional I/O 'sdram.dq[0].pad' into MISTRAL_IO.40.0.0.
+Info: Packed input output output-enable I/O registers into MISTRAL_IO.76.0.0.
+Info: Packed input output output-enable I/O registers into MISTRAL_IO.82.0.0.
+Info: Packed input output output-enable I/O registers into MISTRAL_IO.34.0.2.
+Info: Packed input output output-enable I/O registers into MISTRAL_IO.62.0.3.
+Info: Packed input output output-enable I/O registers into MISTRAL_IO.38.81.3.
+Info: Packed input output output-enable I/O registers into MISTRAL_IO.60.0.3.
+Info: Packed input output output-enable I/O registers into MISTRAL_IO.40.0.1.
+Info: Packed input output output-enable I/O registers into MISTRAL_IO.32.81.1.
+Info: Packed input output output-enable I/O registers into MISTRAL_IO.36.0.2.
+Info: Packed input output output-enable I/O registers into MISTRAL_IO.26.0.3.
+Info: Packed input output output-enable I/O registers into MISTRAL_IO.8.0.2.
+Info: Packed input output output-enable I/O registers into MISTRAL_IO.60.0.2.
+Info: Packed input output output-enable I/O registers into MISTRAL_IO.82.0.1.
+Info: Packed input output output-enable I/O registers into MISTRAL_IO.8.0.3.
+Info: Packed input output output-enable I/O registers into MISTRAL_IO.38.81.2.
+Info: Packed input output output-enable I/O registers into MISTRAL_IO.40.0.0.
+Warning: Bidirectional I/O registers: pad setup/hold and clock-to-pad timing are uncharacterized; reported fabric Fmax does not establish interface timing closure.
+Info: Packed SDR output register 'sdram.SDRAM_nWE_MISTRAL_FF_Q' into MISTRAL_IO.68.0.0.
+Info: Packed SDR output register 'sdram.SDRAM_nRAS_MISTRAL_FF_Q' into MISTRAL_IO.60.0.0.
+Info: Packed SDR output register 'sdram.SDRAM_nCS_MISTRAL_FF_Q' into MISTRAL_IO.89.6.1.
+Info: Packed SDR output register 'sdram.SDRAM_nCAS_MISTRAL_FF_Q' into MISTRAL_IO.68.0.1.
+Info: Packed SDR output register 'sdram.SDRAM_DQML_MISTRAL_FF_Q' into MISTRAL_IO.50.0.0.
+Info: Packed SDR output register 'sdram.SDRAM_DQMH_MISTRAL_FF_Q' into MISTRAL_IO.50.0.1.
+Info: Packed SDR output register 'sdram.SDRAM_CKE_MISTRAL_FF_Q' into MISTRAL_IO.54.0.2.
+Info: Packed SDR output register 'sdram.SDRAM_BA_MISTRAL_FF_Q_1' into MISTRAL_IO.89.25.3.
+Info: Packed SDR output register 'sdram.SDRAM_BA_MISTRAL_FF_Q' into MISTRAL_IO.89.6.0.
+Info: Packed SDR output register 'sdram.SDRAM_A_MISTRAL_FF_Q_2' into MISTRAL_IO.40.81.1.
+Info: Packed SDR output register 'sdram.SDRAM_A_MISTRAL_FF_Q_6' into MISTRAL_IO.84.0.0.
+Info: Packed SDR output register 'sdram.SDRAM_A_MISTRAL_FF_Q' into MISTRAL_IO.84.0.1.
+Info: Packed SDR output register 'sdram.SDRAM_A_MISTRAL_FF_Q_9' into MISTRAL_IO.89.8.3.
+Info: Packed SDR output register 'sdram.SDRAM_A_MISTRAL_FF_Q_10' into MISTRAL_IO.89.4.1.
+Info: Packed SDR output register 'sdram.SDRAM_A_MISTRAL_FF_Q_7' into MISTRAL_IO.32.0.1.
+Info: Packed SDR output register 'sdram.SDRAM_A_MISTRAL_FF_Q_1' into MISTRAL_IO.8.0.1.
+Info: Packed SDR output register 'sdram.SDRAM_A_MISTRAL_FF_Q_5' into MISTRAL_IO.56.0.1.
+Info: Packed SDR output register 'sdram.SDRAM_A_MISTRAL_FF_Q_4' into MISTRAL_IO.40.81.0.
+Info: Packed SDR output register 'sdram.SDRAM_A_MISTRAL_FF_Q_3' into MISTRAL_IO.62.0.0.
+Info: Packed SDR output register 'sdram.SDRAM_A_MISTRAL_FF_Q_8' into MISTRAL_IO.89.23.2.
+Info: Packed SDR output register 'sdram.SDRAM_A_MISTRAL_FF_Q_11' into MISTRAL_IO.89.23.3.
+Info: Packed SDR output register 'sdram.SDRAM_A_MISTRAL_FF_Q_12' into MISTRAL_IO.8.0.0.
+Warning: SDR output registers: clock-to-pad timing is uncharacterized; reported fabric Fmax does not establish output-interface timing closure.
+Info: Packed DDR clock forwarder 'sdram.clock_out' into MISTRAL_IO.70.0.1 (inverted phase).
+Info: PLL 'video_clock.pll': fractional-N requested 74250000.000000 Hz (output 0), achieved 74249999.832439542 Hz, error -0.00225670649 ppm.
+Info: PLL 'video_clock.pll': 50.000000 MHz -> VCO 445.499999 MHz, fractional-N, M=8 N=1 K=3908420153, counters C6, bel altera_pll.0.14.0
+Info: PLL 'ram_clock.pll': 50.000000 MHz -> VCO 300.000000 MHz, integer, M=12 N=2, counters C6,7, bel altera_pll.0.31.0
+
+Info: Device utilisation:
+Info: 	        MISTRAL_COMB:   11643/  83820    13%
+Info: 	          MISTRAL_FF:   13778/ 167640     8%
+Info: 	      MISTRAL_MUL9X9:       0/    336     0%
+Info: 	    MISTRAL_MUL18X18:       0/    112     0%
+Info: 	    MISTRAL_MUL27X27:       0/    112     0%
+Info: 	    MISTRAL_MUL18X19:       0/    112     0%
+Info: 	MISTRAL_MUL18X19_COMBINED:       0/    112     0%
+Info: 	          MISTRAL_IO:      70/    472    14%
+Info: 	          altera_pll:       2/      6    33%
+Info: 	      MISTRAL_CLKENA:       3/      8    37%
+Info: 	  MISTRAL_CLKENA_PLL:       0/      8     0%
+Info: 	 cyclonev_oscillator:       0/      1     0%
+Info: 	cyclonev_hps_interface_mpu_general_purpose:       1/      1   100%
+Info: 	cyclonev_hps_interface_peripheral_i2c:       1/      4    25%
+Info: 	cyclonev_hps_interface_fpga2sdram:       1/      1   100%
+Info: 	        MISTRAL_M10K:       0/    553     0%
+Info: 	cyclonev_chipidblock:       0/      1     0%
+Info: 	   cyclonev_crcblock:       0/      1     0%
+Info: 	 cyclonev_opregblock:       0/      1     0%
+Info: 	       cyclonev_jtag:       0/      1     0%
+
+2 warnings, 0 errors
+
+Info: Program finished normally.

@@ -1,0 +1,6 @@
+set_input_delay -clock {ram_clock.clocks[0]} -clock_fall -max 2.790 [get_ports {SDRAM_DQ[*]}]
+set_input_delay -clock {ram_clock.clocks[0]} -clock_fall -min -6.256 [get_ports {SDRAM_DQ[*]}]
+set_output_delay -clock {ram_clock.clocks[0]} -clock_fall -max 0.256 [get_ports {SDRAM_DQ[*]}]
+set_output_delay -clock {ram_clock.clocks[0]} -clock_fall -min -7.590 [get_ports {SDRAM_DQ[*]}]
+set_output_delay -clock {ram_clock.clocks[0]} -clock_fall -max 0.256 [get_ports {SDRAM_A[*] SDRAM_BA[*] SDRAM_CKE SDRAM_nRAS SDRAM_nCAS SDRAM_nWE SDRAM_DQML SDRAM_DQMH SDRAM_nCS}]
+set_output_delay -clock {ram_clock.clocks[0]} -clock_fall -min -7.590 [get_ports {SDRAM_A[*] SDRAM_BA[*] SDRAM_CKE SDRAM_nRAS SDRAM_nCAS SDRAM_nWE SDRAM_DQML SDRAM_DQMH SDRAM_nCS}]

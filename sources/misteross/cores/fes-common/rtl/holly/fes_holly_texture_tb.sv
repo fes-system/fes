@@ -1,0 +1,402 @@
+module fes_holly_texture_tb;
+    logic clk = 0, reset = 1;
+    always #5 clk <= !clk;
+
+    logic ta_reset = 0, list_init = 0, start = 0, ta_valid = 0, ta_last = 0;
+    logic [3:0] list_context = 0, render_context = 0;
+    logic ta_ready;
+    logic [31:0] ta_data = 0;
+    logic [4:0] list_done;
+    logic parameter_progress;
+`include "fes_holly_scene_tb.svh"
+    logic [19:0] primitive_count;
+    logic frame_begin, frame_valid, frame_done, fault;
+    logic frame_ready = 1, texture_half_offset = 1, texture_valid, texture_ready;
+    logic texture_invalidate = 0, texture_write = 0;
+    logic [24:2] texture_write_word = '0;
+    logic [2:0] texture_write_span = 0;
+    logic [28:0] texture_address;
+    logic [255:0] texture_data;
+    logic [9:0] frame_x;
+    logic [8:0] frame_y;
+    logic [15:0] frame_color;
+    logic [15:0] pixels[32][32];
+    int cycles = 0, reads = 0, written = 0;
+    int cold_reads;
+    logic overwrite_word = 0, white_texture = 0;
+    localparam logic [28:0] CHANGED_WORD = 29'h0400_0110;
+    logic format_test = 0, linear_layout = 0;
+    logic [15:0] format_texel;
+    logic overlap_test = 0;
+    logic [15:0] first_order[32][32];
+    int shaded_winners = 0, tag_reads = 0;
+    logic stalled = 0;
+    logic [28:0] stalled_address;
+    logic unused;
+    assign unused = &{1'b0, list_done, parameter_progress, 32'(itp), frame_begin};
+
+    logic unused_dividing;
+    fes_holly_frame #(.TILES_X(1), .TILES_Y(1)) dut (.perspective_dividing(unused_dividing), .*);
+
+    // Twiddled 8x8 texture: alpha 8, red follows X, green follows Y.
+    // Adjacent halfwords are adjacent in Y in each Morton pair.
+    for (genvar lane=0; lane<8; lane++) begin : memory_lane
+        wire [28:0] word_address = {texture_address[28:5], 3'(lane), 2'b0};
+        always_comb begin
+            logic [5:0] index;
+            logic [2:0] x, y;
+            index = {word_address[6:2], 1'b0};
+            x = {index[5], index[3], index[1]};
+            y = {index[4], index[2], index[0]};
+            texture_data[lane*32+:32] = {4'h8, 1'b0, x, 1'b0, (y + 3'd1), 4'h0,
+                            4'h8, 1'b0, x, 1'b0, y, 4'h0};
+            if (format_test) begin
+                // In a 16x8 texture, (9,2) is halfword 41 in row order
+                // and halfword 70 in the second 8x8 Morton block.
+                texture_data[lane*32+:32] = linear_layout ? {format_texel, 16'b0} : {16'b0, format_texel};
+            end else if (white_texture)
+                texture_data[lane*32+:32] = 32'hffff_ffff;
+            if (overlap_test)
+                texture_data[lane*32+:32] = word_address == 29'h0400_0100 ? 32'h07e007e0 : 32'hf800f800;
+            if (overwrite_word && word_address == CHANGED_WORD)
+                texture_data[lane*32+:32] = 0;
+        end
+    end
+    assign texture_ready = cycles % 4 == 0;
+
+    always_ff @(posedge clk) begin
+        cycles <= cycles + 1;
+        if (!reset) begin
+            assert (!fault);
+            if (stalled)
+                assert (texture_valid && texture_address == stalled_address);
+            stalled <= texture_valid && !texture_ready;
+            stalled_address <= texture_address;
+            if (overlap_test && dut.tag_read) begin
+                assert (dut.tag_address == tag_reads[9:0]);
+                tag_reads <= tag_reads + 1;
+            end
+            if (overlap_test && dut.raster.texture_raster.enqueue) begin
+                assert (dut.raster.resolve_pass && dut.raster.texture_raster.active_material[19:0] == 20'h20)
+                    else $fatal(1, "hidden opaque fragment reached the texture sampler");
+                shaded_winners <= shaded_winners + 1;
+            end
+            if (texture_valid && texture_ready) begin
+                if (overlap_test) begin
+                    assert (texture_address == 29'h0400_0100);
+                end else if (format_test) begin
+                    assert (texture_address == (linear_layout ? 29'h0400_0140 : 29'h0400_0180));
+                end else begin
+                    assert (texture_address >= 29'h0400_0100 && texture_address < 29'h0400_0180);
+                end
+                assert (texture_address[4:0] == 0);
+                reads <= reads + 1;
+            end
+            if (frame_valid && frame_ready) begin
+                assert (frame_x < 32 && frame_y < 32);
+                pixels[frame_y[4:0]][frame_x[4:0]] <= frame_color;
+                written <= written + 1;
+            end
+        end
+    end
+
+    task automatic packet(input logic [31:0] words[8], input int first_word = 0);
+        for (int i = first_word; i < 8; ++i) begin
+            @(negedge clk);
+            ta_valid = 1;
+            ta_last = i == 7;
+            ta_data = words[i];
+            do @(posedge clk); while (!ta_ready);
+        end
+        @(negedge clk);
+        ta_valid = 0;
+        ta_last = 0;
+    endtask
+
+    task automatic render_frame();
+        @(negedge clk);
+        start = 1;
+        @(negedge clk);
+        start = 0;
+        wait (frame_done);
+        @(negedge clk);
+    endtask
+
+    function automatic logic [15:0] expected(input int x, y);
+        real w, u, v;
+        int tx, ty, fu, fv, red, green;
+        // Vertices (0,0), (8,0), (0,8) have reciprocal depths 1, 2, 1.
+        w = 1.0 + (real'(x) + 0.5) / 8.0;
+        u = ((real'(x) + 0.5) * 2.0 / w) - 0.5;
+        v = ((real'(y) + 0.5) / w) - 0.5;
+        tx = int'($floor(u));
+        ty = int'($floor(v));
+        fu = int'($floor((u - real'(tx)) * 32.0));
+        fv = int'($floor((v - real'(ty)) * 32.0));
+        red = (17 * (tx * (32-fu) + (tx+1) * fu)) / 32;
+        green = (17 * ((ty & 7) * (32-fv) + ((ty+1) & 7) * fv)) / 32;
+        // Half intensity scales face RGB to 127 and keeps alpha.
+        // ARGB4444 alpha expands to 136. Each blend term truncates separately.
+        red = ((red * 127 / 256) * 136) / 256;
+        green = ((green * 127 / 256) * 136) / 256;
+        return {5'(red >> 3), 6'(green >> 2), 5'(255 * 120 / 256 >> 3)};
+    endfunction
+
+    task automatic check_direct_format(input logic linear, input logic [2:0] fmt,
+                                       input logic [15:0] texel, expected_pixel, input bit opaque = 0);
+        int previous_reads;
+        previous_reads = reads;
+        format_test = 1;
+        linear_layout = linear;
+        format_texel = texel;
+        list_init = 1;
+        texture_invalidate = 1;
+        @(negedge clk);
+        list_init = 0;
+        texture_invalidate = 0;
+        packet('{opaque ? 32'h808c000a : 32'h828c000a, 32'hc8800000,
+                 opaque ? 32'h208800c8 : 32'h949000c8,
+                 {2'b0, fmt, linear, 26'h20}, 0, 0, 0, 0});
+        // All three vertices sample (9/16, 2/8) with white modulation.
+        packet('{32'he0000000, 0, 0, 32'h3f800000, 32'h3f100000, 32'h3e800000, '1, 0});
+        packet('{32'he0000000, 32'h41000000, 0, 32'h3f800000, 32'h3f100000, 32'h3e800000, '1, 0});
+        packet('{32'hf0000000, 0, 32'h41000000, 32'h3f800000, 32'h3f100000, 32'h3e800000, '1, 0});
+        packet('{default:0});
+        render_frame();
+        assert (reads == previous_reads + 1 && primitive_count == 1 && pixels[1][1] == expected_pixel)
+            else $fatal(1, "layout %d format %d texel %h got %h expected %h",
+                        linear, fmt, texel, pixels[1][1], expected_pixel);
+    endtask
+
+    task automatic overlap_triangle(input bit near_face);
+        logic [31:0] z;
+        z = near_face ? 32'h40000000 : 32'h3f800000;
+        packet('{32'h808c000a, 32'hc8800000, 32'h208800c8,
+                 near_face ? 32'h08000020 : 32'h08000040, 0, 0, 0, 0});
+        packet('{32'he0000000, 0, 0, z, 0, 0, '1, 0});
+        packet('{32'he0000000, 32'h41000000, 0, z, 0, 0, '1, 0});
+        packet('{32'hf0000000, 0, 32'h41000000, z, 0, 0, '1, 0});
+    endtask
+
+    task automatic check_visibility(input bit near_first);
+        int visible_pixels, samples_before, reads_before, tags_before;
+        tags_before = tag_reads;
+        visible_pixels = 0;
+        samples_before = shaded_winners;
+        reads_before = reads;
+        overlap_test = 1;
+        list_init = 1;
+        texture_invalidate = 1;
+        @(negedge clk);
+        list_init = 0;
+        texture_invalidate = 0;
+        overlap_triangle(near_first);
+        overlap_triangle(!near_first);
+        packet('{default:0});
+        render_frame();
+        for (int y=0; y<32; y++) for (int x=0; x<32; x++) begin
+            if (pixels[y][x] == 16'h07e0) visible_pixels++;
+            else assert (pixels[y][x] == 0);
+            if (near_first) assert (pixels[y][x] == first_order[y][x]);
+            else first_order[y][x] = pixels[y][x];
+        end
+        assert (tag_reads - tags_before == 1024 && visible_pixels > 0 && shaded_winners-samples_before == visible_pixels &&
+                reads-reads_before == 1 && pixels[1][1] == 16'h07e0);
+        overlap_test = 0;
+    endtask
+
+    task automatic check_punch_through();
+        // OP at slot 0, TR at slot 2, PT at slot 4. Set the PT pointer
+        // after configuration, then initialize the three bins together.
+        configure_scene(1);
+        scene_ram['hc05] = 'h1040;
+        reg_write('h50, 'h10101);
+        list_init = 1;
+        texture_invalidate = 1;
+        format_test = 1;
+        linear_layout = 0;
+        format_texel = 16'h80f0;
+        @(negedge clk);
+        list_init = 0;
+        texture_invalidate = 0;
+        packet('{32'h80800000, 32'hc8800000, 32'h20800000, 0, 0, 0, 0, 0});
+        packet('{32'he0000000, 0, 0, 32'h3f000000, 0, 0, 32'hff0000ff, 0});
+        packet('{32'he0000000, 32'h41000000, 0, 32'h3f000000, 0, 0, 32'hff0000ff, 0});
+        packet('{32'hf0000000, 0, 32'h41000000, 32'h3f000000, 0, 0, 32'hff0000ff, 0});
+        packet('{default:0});
+        packet('{32'h82800000, 32'hc8800000, 32'h94900000, 0, 0, 0, 0, 0});
+        packet('{32'he0000000, 0, 0, 32'h3f800000, 0, 0, 32'hffff0000, 0});
+        packet('{32'he0000000, 32'h41000000, 0, 32'h3f800000, 0, 0, 32'hffff0000, 0});
+        packet('{32'hf0000000, 0, 32'h41000000, 32'h3f800000, 0, 0, 32'hffff0000, 0});
+        packet('{default:0});
+        packet('{32'h848c000a, 32'h88800000, 32'h949000c8, 32'h10000020, 0, 0, 0, 0});
+        packet('{32'he0000000, 0, 0, 32'h40000000, 32'h3f100000, 32'h3e800000, '1, 0});
+        packet('{32'he0000000, 32'h41000000, 0, 32'h40000000, 32'h3f100000, 32'h3e800000, '1, 0});
+        packet('{32'hf0000000, 0, 32'h41000000, 32'h40000000, 32'h3f100000, 32'h3e800000, '1, 0});
+        packet('{default:0});
+        // The ARGB4444 alpha nibble 8 expands to 136. Assert both sides
+        // of the comparison and prove that only an accepted texel sets Z.
+        reg_write('h47, 137);
+        render_frame();
+        assert (primitive_count == 3 && pixels[1][1] == 16'hf800 && pixels[31][31] == 0)
+            else $fatal(1, "Punch-through reject writes color or depth: %h", pixels[1][1]);
+        reg_write('h47, 136);
+        render_frame();
+        assert (pixels[1][1] == 16'h07e0 && pixels[31][31] == 0)
+            else $fatal(1, "Equal-alpha punch-through fails to occlude later transparency: %h", pixels[1][1]);
+        $display("Punch-through alpha equality, rejected depth, and three-pass ordering PASS");
+    endtask
+
+    initial begin
+        repeat (3) @(negedge clk);
+        reset = 0;
+        // Abort a partial packet and hold the first word of the next packet
+        // across reset. Only the eight beats after release may reach decode.
+        @(negedge clk);
+        ta_valid = 1;
+        ta_data = 32'he0000000;
+        repeat (3) begin
+            @(posedge clk);
+            assert (ta_ready && list_done == 0) else $fatal(1, "TA rejected the partial packet");
+            @(negedge clk);
+        end
+        ta_reset = 1;
+        ta_data = 0;
+        repeat (2) begin
+            @(posedge clk);
+            assert (!ta_ready && list_done == 0) else $fatal(1, "TA accepted a beat during reset");
+            @(negedge clk);
+        end
+        ta_reset = 0;
+        @(posedge clk);
+        assert (ta_ready && list_done == 0) else $fatal(1, "TA did not accept the first beat after reset");
+        packet('{default:0}, 1);
+        @(negedge clk);
+        assert (list_done == 5'b00001) else $fatal(1, "TA decoded stale packet words after reset");
+        configure_scene(1);
+        packet('{32'h80800000, 32'hc8800000, 32'h20800000, 0, 0, 0, 0, 0});
+        packet('{32'he0000000, 0, 0, 32'h3f000000, 0, 0, 32'hff0000ff, 0});
+        packet('{32'he0000000, 32'h41000000, 0, 32'h3f000000, 0, 0, 32'hff0000ff, 0});
+        packet('{32'hf0000000, 0, 32'h41000000, 32'h3f000000, 0, 0, 32'hff0000ff, 0});
+        packet('{default:0});
+        packet('{32'h82800028, 32'hc8800000, 32'h949120c0, 32'h10000020,
+                 32'h3f800000, 32'h3f800000, 32'h3f800000, 32'h3f800000});
+        packet('{32'he0000000, 0, 0, 32'h3f800000, 0, 0, 32'h3f000000, 0});
+        packet('{32'he0000000, 32'h41000000, 0, 32'h40000000, 32'h3f800000, 0, 32'h3f000000, 0});
+        packet('{32'hf0000000, 0, 32'h41000000, 32'h3f800000, 0, 32'h3f800000, 32'h3f000000, 0});
+        packet('{default:0});
+
+        // TA reset and initialization of the next ISP region must preserve
+        // the first region until it is rendered.
+        @(negedge clk);
+        ta_reset = 1;
+        @(negedge clk);
+        ta_reset = 0;
+        list_context = 4'd3;
+        configure_context();
+        list_init = 1;
+        @(negedge clk);
+        list_init = 0;
+        packet('{32'h80000000, 0, 0, 0, 0, 0, 0, 0});
+        packet('{default:0});
+        render_frame();
+        assert (primitive_count == 2 && written == 1024 && reads > 0 && reads < 32);
+        assert (pixels[1][1] == expected(1, 1))
+            else $fatal(1, "perspective/filter/blend mismatch: %h expected %h", pixels[1][1], expected(1, 1));
+        assert (pixels[0][0] == expected(0, 0))
+            else $fatal(1, "wrap/filter/blend mismatch: %h expected %h", pixels[0][0], expected(0, 0));
+        assert (pixels[31][31] == 0);
+        cold_reads = reads;
+
+        // Collide a write with the first hot lookup for this word. Only
+        // that word should miss, and its two now-transparent taps expose blue.
+        fork
+            begin
+                render_frame();
+            end
+            begin
+                do @(negedge clk); while (!(dut.raster.texture_raster.sampler.cache.state == dut.raster.texture_raster.sampler.cache.LOOKUP &&
+                    dut.raster.texture_raster.sampler.cache.active_address[22:2] == CHANGED_WORD[22:2]));
+                overwrite_word = 1;
+                texture_write_word = CHANGED_WORD[24:2];
+                texture_write = 1;
+                @(negedge clk);
+                texture_write = 0;
+                @(negedge clk);
+                assert (!dut.raster.texture_raster.sampler.cache.response_valid)
+                    else $fatal(1, "Cache returned a stale texel on a concurrent write");
+            end
+        join
+        assert (reads == cold_reads + 1 && written == 2048 && pixels[1][1] == 16'h001f);
+
+        // Raw uploads use a whole-cache invalidation.
+        texture_invalidate = 1;
+        overwrite_word = 0;
+        @(negedge clk);
+        texture_invalidate = 0;
+        render_frame();
+        assert (reads == 2*cold_reads + 1 && written == 3072 && pixels[1][1] == expected(1, 1));
+        // Packed ARGB triangle: depth at the green vertex is twice that
+        // of the red and blue vertices. Sample white to isolate modulation.
+        list_context = 0;
+        configure_context();
+        // The offset mode adds interpolated RGB after modulation and saturates
+        // before alpha blending. Non-offset packets ignore their final word.
+        for (int offset_enabled = 0; offset_enabled <= 1; ++offset_enabled) begin
+            list_init = 1;
+            texture_invalidate = 1;
+            white_texture = 1;
+            @(negedge clk);
+            list_init = 0;
+            texture_invalidate = 0;
+            packet('{offset_enabled != 0 ? 32'h828c000e : 32'h828c000a, 32'hc8800000, 32'h949000c0, 32'h10000020, 0, 0, 0, 0});
+            packet('{32'he0000000, 0, 0, 32'h3f800000, 0, 0, 32'h00ff0000, 32'hff804000});
+            packet('{32'he0000000, 32'h41000000, 0, 32'h40000000, 0, 0, 32'hff00ff00, 32'hffff00a0});
+            packet('{32'hf0000000, 0, 32'h41000000, 32'h3f800000, 0, 0, 32'h800000ff, 32'hff4000ff});
+            packet('{default:0});
+            render_frame();
+            assert (primitive_count == 1 && written == 4096 + offset_enabled*1024);
+            for (int y = 0; y < 7; y++) begin
+                for (int x = 0; x < 7-y; x++) begin
+                    int w0, w1, w2, total, a, r, g, b;
+                    w0 = 14 - 2*x - 2*y;
+                    w1 = (2*x + 1) * 2;
+                    w2 = 2*y + 1;
+                    total = w0 + w1 + w2;
+                    a = (255*w1 + 128*w2) / total;
+                    r = (255*w0/total)*255/256;
+                    g = (255*w1/total)*255/256;
+                    b = (255*w2/total)*255/256;
+                    if (offset_enabled != 0) begin
+                        r += (128*w0 + 255*w1 + 64*w2)/total;
+                        g += 64*w0/total;
+                        b += (160*w1 + 255*w2)/total;
+                    end
+                    r = (r > 255 ? 255 : r)*a/256;
+                    g = (g > 255 ? 255 : g)*a/256;
+                    b = (b > 255 ? 255 : b)*a/256;
+                    assert (pixels[y][x] == {5'(r>>3), 6'(g>>2), 5'(b>>3)})
+                        else $fatal(1, "packed Gouraud pixel (%d,%d) got %h", x, y, pixels[y][x]);
+                end
+            end
+        end
+        for (int layout_index = 0; layout_index < 2; ++layout_index) begin
+            check_direct_format(layout_index[0], 0, 16'hacf3, 16'h59d3);
+            check_direct_format(layout_index[0], 0, 16'h2cf3, 16'h0000);
+            check_direct_format(layout_index[0], 1, 16'h2cf3, 16'h2cf3);
+            check_direct_format(layout_index[0], 0, 16'h7fff, 16'hffff, 1);
+            check_direct_format(layout_index[0], 2, 16'hacf3, 16'h8544);
+        end
+        check_visibility(0);
+        check_visibility(1);
+        $display("Opaque resolve shaded only visible pixels in both draw orders");
+        check_punch_through();
+        $display("Holly textured translucent frame and cache invalidation PASS");
+        $finish;
+    end
+
+    initial begin
+        repeat (200000) @(posedge clk);
+        $fatal(1, "textured frame timed out");
+    end
+endmodule

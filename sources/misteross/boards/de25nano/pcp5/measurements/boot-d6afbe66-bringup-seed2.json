@@ -1,0 +1,219 @@
+{
+  "classification": "de25-lean-at-executable-pcp5-boot-area-diagnostic",
+  "arm": "boot",
+  "motherboard_revision": "d6afbe668733ab538dee7227244511f4a0476a31",
+  "engine_sources_sha256": {
+    "fes_x87_pkg.sv": "86334f83339b10b47598044b74b510bac5829d52f7cbd4eb379570d2f90dd64d",
+    "fes_x87_fast.sv": "48f5155ef4ce38f255928503d63b65d57d0625c69907df87bf34e1965625a230",
+    "fes_x87_slow.sv": "45f43d52b5a92c24e99c47a613b1a8c588bd449391d2df9461441aa02ea4e369",
+    "fes_x87_core.sv": "08d51ddbfc2ac9457e84f374cedf695b1b5eb4d027b20870c23193839aff3405",
+    "fes_x87_round.sv": "e642ba79dde9d898ad20259ae6ec5961ed2bfc4001f32ad2c3d3df2a84d70b01",
+    "fes_x87_trans_pkg.sv": "2e2eecc2574703e5092c2a8e71c5cc031dd850cbca0a2874852a10f5526b699d",
+    "fes_x87_trans_rom.sv": "d6c37873a1b1ea70bb0761513e6a8f80aa3cb9668f76d0cb722cd69b8aab9a8f",
+    "fes_x87_trans.sv": "17f1db1d501c7875b27dbed3fbd3e248b78a768fb234b98c1c659e30d53bd3b7",
+    "fes_i386_pkg.sv": "e0cf123a6358b7266fb4d081e79756f4e52f6618a5a0707729576830b8b430e0",
+    "fes_i386_tlb.sv": "bda833c3c892c0cae4505a128404301b8720c887d4df0f82d258d5634a0f6d12",
+    "pcp5_uv.sv": "d418d27ad8feefe9e712d4e04841cee26b2ba7b75434aba8792c31dc671c84f2",
+    "pcp5_fp.sv": "4c14c0ab256dcd63b9c663f209955d279f3ce5dc687569709c2c6a166d3229ca",
+    "pcp5_exec.sv": "21e0cdb44f2c57b415db8a2e95c962f731cc929313cc6aeb4446d4e2ca1be38a",
+    "pcp5_ram.sv": "f8fd5cf73c5493c01d68b95f05a8ecf4dc304a431779cb5a8024cb34c30f2df1",
+    "pcp5_cached_exec.sv": "2f0a88f0f24bd5d5a076b8d32fc82098c3bf18274772cc82c04bb5f9521637e6",
+    "pcp5_boot16.sv": "4d2bf01a17803ed32fe271db31b5fa662c62a885937a4889f2c2e6552e5e0b0f",
+    "pcp5_system_exec.sv": "f057221ce968faab5e63eb4d4f789ef91f2e03f9ceb9cff69cf785f89d157953",
+    "pcp5_at_memory.sv": "0156ce6841f22c09d0e5fb21bfff4265c00b363c67cd9df88be90952c8c320ee",
+    "pcp5_at_cpu.sv": "fcfeecb267bffc1125bd98ae1ad09b8e68da7aa0cf8c641577cdf53ec80beba6",
+    "pcp5_descriptor.sv": "4202842c62a7864e93c7fc5881f9fd1d9af6b76138d85632e43da902a218985e",
+    "pcp5_divide.sv": "e5ca85077d621d817970dd5b1c8a727350c7c2f454554087ab1e878e8a50ce8b",
+    "pcp5_gate32.sv": "34bc0ecf9a181c86d0924b7b6ff3ed6a82caa139f42165e936e9b9ac93315836",
+    "pcp5_page_map.sv": "ca8f69d6b82b2375c3bce227caa517fef6bae7754f7e8b3f0b5cdc33ccdd5991",
+    "pcp5_page_walk.sv": "1765e0554d12b3762a65e25f91f41cba3b2ecd03ef0faf6b2fe606dc686ee4b5",
+    "pcp5_task32.sv": "b3557ee73c13f0404184aeb0cb8d0747fac7239b23108b6a547690deea049d76"
+  },
+  "at_connection_sha256": "c77a175b0ddca2032dc7cdfdd655cff94de73d52860d466c537f3def7cd954e0",
+  "at_adaptor_sha256": "c8fd96e7e2452fb89165d0a678d5304021b49275ed3669a364344b5eda218064",
+  "lean_derivation_sha256": "9950b8054b98ab7ccd48dfc6355d3dd52861dceb8e47b8fde9c2369396941628",
+  "driver_sha256": "db76ae48a92d2366e2b6b32651707a6a113358b6ac6b9cd33824fed2bd1972f3",
+  "fit_driver_sha256": "d71373c53b06738d47863d0b3bec2bcd167756c3bf5a7bf8df6dd33405706418",
+  "machine_clock_hz": 61437908,
+  "seed": 2,
+  "hardware_acceptance": false,
+  "derived_engine_sources": {
+    "fes_x87_trans_rom.sv": {
+      "source_sha256": "444af655e6a577ea1a73243f757f40c182fd1339f78f5b972c83b7af98fe47b0",
+      "derived_sha256": "d6c37873a1b1ea70bb0761513e6a8f80aa3cb9668f76d0cb722cd69b8aab9a8f",
+      "m10k_to_m20k": 2
+    }
+  },
+  "clock_profile": "bringup",
+  "pll_ip_sha256": "d7fde9016686e6486b102dbc252c49f99397dff5f322fbae0abe04eefe02f5ba",
+  "parent_sha256": "10defc9a021d7119aac2bbc793ac0d6913e902b99f85cb29977c452996eeb249",
+  "guest_rates": {
+    "ISA_N": 51,
+    "ISA_D": 376,
+    "PIT_N": 3213,
+    "PIT_D": 82720,
+    "RTC_N": 9792,
+    "RTC_D": 18359375,
+    "US_N": 153,
+    "US_D": 9400,
+    "DMA_N": 51,
+    "DMA_D": 752,
+    "DOT0_N": 154071,
+    "DOT0_D": 376000,
+    "DOT1_N": 2166633,
+    "DOT1_D": 4700000,
+    "OPL2_N": 1071,
+    "OPL2_D": 1323520,
+    "AUDIO_N": 1,
+    "AUDIO_D": 1280,
+    "GOV_N": 153,
+    "GOV_D": 94000,
+    "ATA_RESET_CLOCKS": 615
+  },
+  "build_id": "c05a89b9f6aebf478e8454c4f16b2050",
+  "derived_motherboard_sha256": {
+    "pc386_machine.sv": "998b3a7efb6d42ac77d38960335dd83c0139000dd6be9dd412e3031c94e2e792",
+    "pc386_system.sv": "63a2d1ea16d2a25ffa511cc4c20c20fc68428372cf7cbb04eb7b4522b8abf060",
+    "pc386_at_core.sv": "b4df4d0b1e648447eaf344601b8b8d07429fd8a8957a5533225fd188f8db2c71",
+    "pc386_dma2_registers.sv": "48759565d770f75be2b4acd5c652d4c3b387f1c9d8ff7219757c712f4344245a",
+    "pc386_presenter.sv": "7437e4b680112d6d8e5fb7ecf5a0a65f92ba937148b9bfbdfe1550703bdf8167",
+    "pc386_rtc.sv": "26368c6e59b856d422da14890dd0bdf1f153f65883c4426edbe7d31206fc3114"
+  },
+  "machine_netlist_sha256": "d98b14056e0a4c03fdfeed1b8bc45db7ebf0566ce9bfd2e039ccb07717118532",
+  "fitted_qsf_sha256": "162db83cc7baab1fbb9465da7adc60eaf8e647bf0982c7727ac53c59c1a2f993",
+  "quartus": "Version 26.3.0 Build 114 10/14/2026 SC Pro Edition",
+  "resources": {
+    "alms": {
+      "used": 42488.5,
+      "available": 46800
+    },
+    "m20ks": {
+      "used": 130,
+      "available": 358
+    },
+    "dsps": {
+      "used": 29,
+      "available": 188
+    },
+    "memory_bits": {
+      "used": 1665914,
+      "available": 7331840
+    }
+  },
+  "timing": {
+    "routed_period_ns": {
+      "fes_machine_pll|machine_pll_outclk0": 16.276,
+      "fes_machine_pll|machine_pll_outclk1": 81.382,
+      "fes_video_inst|video_clock|iopll_0_outclk0": 13.468
+    },
+    "machine_slack_ns": {
+      "setup": -3.012,
+      "hold": 0.005
+    },
+    "restricted_fmax_reported_mhz": 51.85,
+    "all_summary_rows_nonnegative": false,
+    "sta_summary_sha256": "31b686d8885e79e3c32b439edeab341a069c7966eb7010bb2a12ef71b9e08fe7",
+    "summary_rows": 166,
+    "negative_summary_rows": 1
+  },
+  "fit_summary_sha256": "5ff90a9d7751ca64cca2c68057337fde63564ebd9417c3cb8ff7aee535c1d16d",
+  "route_evidence": {
+    "host": "powerboat",
+    "raw_fit_receipt_sha256": "3c95d4ba8958402478e83066532f25c82b7d840f83b13715c09c03dea553cee2",
+    "sof_sha256": "5eac37f36620077e9abf1622cf3bd199873fcc53ab671918ca8626aced56aae9",
+    "fit_report_sha256": "1caefc71279d0fe58dcbf5c583e95546e7ab15e0a1a8323266b605bfe3f4c6b3",
+    "sta_report_sha256": "5718066924f8c4f1c818ce8deb2e5f4b99e2101249a27cfb6077088e1d6c6314",
+    "machine_setup_path": {
+      "from": "soc_inst|subsys_periph|fes_scanout|fes_scanout|system|cpu|engine|scalar|cs_base[1]~RTM_68",
+      "to": "soc_inst|subsys_periph|fes_scanout|fes_scanout|system|cpu|engine|flat_active~RTM",
+      "corner": "Slow fix4a 0C Model",
+      "data_delay_ns": 19.288,
+      "logic_levels": 33
+    }
+  },
+  "signoff_review": {
+    "rules": 85,
+    "failed_rules": [
+      {
+        "id": "CDC-50001",
+        "severity": "High",
+        "violations": 67,
+        "waived": 0
+      },
+      {
+        "id": "CDC-50002",
+        "severity": "High",
+        "violations": 6,
+        "waived": 0
+      },
+      {
+        "id": "TMC-20012",
+        "severity": "High",
+        "violations": 5,
+        "waived": 0
+      },
+      {
+        "id": "TMC-20011",
+        "severity": "High",
+        "violations": 2,
+        "waived": 0
+      },
+      {
+        "id": "TMC-20210",
+        "severity": "Medium",
+        "violations": 22,
+        "waived": 0
+      },
+      {
+        "id": "TMC-20214",
+        "severity": "Medium",
+        "violations": 6,
+        "waived": 0
+      },
+      {
+        "id": "RDC-50003",
+        "severity": "Medium",
+        "violations": 3,
+        "waived": 0
+      },
+      {
+        "id": "TMC-20602",
+        "severity": "Low",
+        "violations": 5132,
+        "waived": 0
+      },
+      {
+        "id": "CDC-50102",
+        "severity": "Low",
+        "violations": 1,
+        "waived": 0
+      },
+      {
+        "id": "FLP-40006",
+        "severity": "Low",
+        "violations": 1,
+        "waived": 0
+      },
+      {
+        "id": "LNT-30010",
+        "severity": "Low",
+        "violations": 1,
+        "waived": 0
+      }
+    ],
+    "signoff_report_sha256": "30f899619113da77ee2c65cd7b59de6d17b1569cb654d4a346b6bcb80e89c7c0",
+    "unreviewed": 11,
+    "waived": 0,
+    "package_timing_admission": false
+  },
+  "same_revision_board_simulation": {
+    "fixture": "locked FreeDOS boot disk with INPUT.COM",
+    "log_sha256": "3ccbd1094a73bde2eb5a69ccba0c5e5ec0bb0367a3999e8623d68bd2af67aef4",
+    "prompt_clocks": 161987136,
+    "echo_observed": "M5:Kb!",
+    "exit_code": 1,
+    "boundary": "FreeCOM, keyboard echo and the complete mouse packet counter were observed. The guest stopped after printing the counter. The retained INPUT.COM contains ROL AX,4 (C1 C0 04) at that stop address.",
+    "disk_sha256": "b65d6ccc55f6bbd76a80a6e3f4b80397b202b9fd1d558744d2865ba284d8a897",
+    "mouse_observed": "MOUSE X=+172 Y=-72 LEFT=2/2 RIGHT=1/1 PACKETS=10"
+  }
+}

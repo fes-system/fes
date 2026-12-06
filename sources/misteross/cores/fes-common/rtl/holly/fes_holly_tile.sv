@@ -1,0 +1,216 @@
+// One 32x32 tile with unsigned reciprocal depth and optional ARGB accumulation.
+module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 1) (
+    input  logic               clk, reset, dither,
+    input  logic               cmd_valid,
+    output logic               cmd_ready,
+    input  logic [1:0]         cmd_op,
+    input  logic               visibility,
+    input  logic [26:0]        primitive_tag,
+    input logic tag_read,
+    input logic [9:0] tag_address,
+    output logic [27:0] tag_data,
+    input  logic [4:0]         cmd_x, cmd_y,
+    input  logic [15:0]        cmd_color,
+    input  logic [31:0]        cmd_depth,
+    input  logic               cmd_depth_equal, cmd_blend, cmd_keep_depth,
+    input  logic [31:0]        cmd_argb,
+    input  logic signed [31:0] cmd_dx, cmd_dy,
+    input  logic               draw_bank, drain_bank, drain_read,
+    input  logic [9:0]         drain_address,
+    output logic               pixel_valid,
+    input  logic               pixel_ready,
+    output logic [15:0]        pixel_color,
+    output logic [31:0]        pixel_depth
+);
+    localparam logic [1:0] CLEAR_TILE = 0, WRITE_FRAGMENT = 1, READ_PIXEL = 2;
+    typedef enum logic [3:0] {IDLE, CLEAR, MULTIPLY, INTERPOLATE, DEPTH_TEST, READOUT, BLEND_PRODUCTS, BLEND_WRITE} state_t;
+    state_t state;
+
+    localparam int COLOR_WIDTH = BLENDING ? 32 : 16;
+    localparam int WIDTH = 32 + COLOR_WIDTH;
+    logic [9:0] address;
+    wire [9:0] command_address = {cmd_y, cmd_x};
+
+    logic [31:0] base_depth;
+    logic depth_equal, keep_depth;
+    logic signed [31:0] dx, dy;
+    (* multstyle = "dsp" *) logic signed [37:0] x_offset, y_offset;
+    logic signed [38:0] depth_sum;
+    logic [31:0] fragment_depth;
+    logic accepted, read_enable, write_enable;
+    logic depth_pass, blend;
+    logic [COLOR_WIDTH-1:0] write_color;
+
+    // Operation 3 accepts one tile-local visibility or resolve fragment per
+    // clock. A triangle visits each pixel once; triangle setup separates
+    // successive visits by different polygons.
+    logic fast_pending, fast_visibility;
+    wire fast_cmd = BLENDING && cmd_op == 3;
+    wire fast_depth_pass = base_depth > pixel_depth ||
+                           (depth_equal && base_depth == pixel_depth);
+    wire fast_write = fast_pending && (!fast_visibility || fast_depth_pass);
+    assign cmd_ready = !reset && ((state == IDLE && (!fast_pending || fast_cmd)) ||
+                                  (state == READOUT && pixel_ready && cmd_op == READ_PIXEL));
+    assign accepted = cmd_valid && cmd_ready;
+    assign read_enable = accepted &&
+                         (cmd_op == WRITE_FRAGMENT || (!BLENDING && cmd_op == READ_PIXEL) || fast_cmd);
+    assign depth_pass = fragment_depth > pixel_depth ||
+                        (depth_equal && fragment_depth == pixel_depth);
+    assign write_enable = !reset && (fast_write || state == CLEAR || state == BLEND_WRITE ||
+                                     (state == DEPTH_TEST && depth_pass && !blend));
+    wire [31:0] write_depth = fast_pending ? (fast_visibility ? base_depth : pixel_depth) :
+                              state == CLEAR ? base_depth :
+                              keep_depth ? pixel_depth : fragment_depth;
+
+    always_ff @(posedge clk) begin
+        fast_pending <= !reset && accepted && fast_cmd;
+        if (accepted) fast_visibility <= visibility;
+    end
+
+    if (BLENDING) begin : alpha_blending
+        (* ramstyle = "M20K, no_rw_check" *) logic [27:0] owners [1024];
+        (* ramstyle = "M20K, no_rw_check" *) logic [31:0] depths [1024];
+        logic [1:0][31:0] read_color;
+        logic [3:0] drain_dither;
+        logic drain_pending;
+
+        // Only the active bank participates in visibility, resolve and
+        // blending. The other bank can stream completed colors independently.
+        for (genvar bank = 0; bank < 2; ++bank) begin : colors
+            (* ramstyle = "M20K, no_rw_check" *) logic [31:0] pixels [1024];
+            wire render_read = read_enable && draw_bank == 1'(bank);
+            wire output_read = drain_read && drain_bank == 1'(bank);
+            always_ff @(posedge clk) begin
+                if (render_read || output_read)
+                    read_color[bank] <= pixels[output_read ? drain_address : command_address];
+                if (write_enable && draw_bank == 1'(bank))
+                    pixels[address] <= write_color;
+            end
+        end
+        always_ff @(posedge clk) begin
+            if (read_enable) pixel_depth <= depths[command_address];
+            if (write_enable) depths[address] <= write_depth;
+            if (drain_read) drain_dither <= {drain_address[6:5], drain_address[1:0]};
+            if (reset) drain_pending <= 0;
+            else if (drain_read || pixel_ready) drain_pending <= drain_read;
+        end
+        assign pixel_valid = drain_pending && !reset;
+`ifdef VERILATOR
+        assert property (@(posedge clk) disable iff (reset)
+            drain_read && draw_bank == drain_bank |-> !read_enable && !write_enable);
+`endif
+
+        logic [26:0] write_tag;
+        always_ff @(posedge clk) begin
+            if (tag_read) tag_data <= owners[tag_address];
+            if (accepted) write_tag <= primitive_tag;
+            if (write_enable) owners[address] <= {fast_pending && fast_visibility, write_tag};
+        end
+        wire unused_color = &{1'b0, cmd_color};
+        logic [31:0] source_argb, blended;
+        logic [8:0] source_factor, destination_factor;
+        // Top-down framebuffer coordinates. A tile spans eight whole dither periods.
+        localparam logic [3:0] THRESHOLD [16] = '{
+            5, 13, 7, 15, 9, 1, 11, 3, 6, 14, 4, 12, 10, 2, 8, 0
+        };
+        logic [3:0] threshold;
+        logic [8:0] red, green, blue;
+        wire [23:0] drain_rgb = read_color[drain_bank][23:0];
+        assign threshold = dither ? THRESHOLD[drain_dither] : 0;
+        assign red   = {1'b0,drain_rgb[23:16]} + 9'(threshold[3:1]);
+        assign green = {1'b0,drain_rgb[15:8]}  + 9'(threshold[3:2]);
+        assign blue  = {1'b0,drain_rgb[7:0]}   + 9'(threshold[3:1]);
+        assign pixel_color = {red[8] ? 5'h1f : red[7:3], green[8] ? 6'h3f : green[7:2],
+                              blue[8] ? 5'h1f : blue[7:3]};
+        logic unused_bits;
+        assign unused_bits = &{1'b0,threshold[0],red[2:0],green[1:0],blue[2:0]};
+        assign write_color = state == BLEND_WRITE ? blended : source_argb;
+        assign source_factor = {1'b0, source_argb[31:24]} + 9'(&source_argb[31:24]);
+        assign destination_factor = 9'd256 - source_factor;
+
+        always_ff @(posedge clk) if (accepted) begin
+            blend <= cmd_blend;
+            source_argb <= cmd_argb;
+        end
+        for (genvar i = 0; i < 4; ++i) begin : channels
+            // Each product truncates before the two terms are added.
+            (* multstyle = "dsp" *) logic [16:0] source_product, destination_product;
+            assign blended[i*8+:8] = 8'(source_product >> 8) + 8'(destination_product >> 8);
+            always_ff @(posedge clk) if (state == BLEND_PRODUCTS) begin
+                source_product <= source_argb[i*8+:8] * source_factor;
+                destination_product <= read_color[draw_bank][i*8+:8] * destination_factor;
+            end
+        end
+    end else begin : opaque_only
+        (* ramstyle = "M20K, no_rw_check" *) logic [WIDTH-1:0] tile [1024];
+        logic [WIDTH-1:0] tile_read;
+        always_ff @(posedge clk) begin
+            if (read_enable) tile_read <= tile[command_address];
+            if (write_enable) tile[address] <= {write_depth, write_color};
+        end
+        assign pixel_depth = tile_read[WIDTH-1:COLOR_WIDTH];
+        assign pixel_valid = state == READOUT && !reset;
+        logic [15:0] color;
+        always_ff @(posedge clk) if (accepted) color <= cmd_color;
+        logic unused;
+        assign tag_data = 0;
+        assign unused = &{1'b0, tag_read, tag_address, primitive_tag, cmd_blend, cmd_argb, dither, draw_bank, drain_bank, drain_read, drain_address};
+        assign pixel_color = tile_read[15:0];
+        assign write_color = color;
+        assign blend = 0;
+    end
+
+
+    // The signed slopes describe a plane relative to the tile origin.
+    // Extend before summing so both positive and negative extremes saturate.
+    always_ff @(posedge clk) begin
+        if (state == MULTIPLY) begin
+            x_offset <= $signed({1'b0, address[4:0]}) * dx;
+            y_offset <= $signed({1'b0, address[9:5]}) * dy;
+        end
+        if (state == INTERPOLATE)
+            depth_sum <= $signed({7'b0, base_depth}) + 39'(x_offset) + 39'(y_offset);
+    end
+    assign fragment_depth = !DEPTH_PLANE ? base_depth : depth_sum[38] ? 32'b0 :
+                            (|depth_sum[37:32] ? 32'hffff_ffff : depth_sum[31:0]);
+
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            state <= IDLE;
+        end else begin
+            case (state)
+                IDLE: if (accepted) begin
+                    address <= cmd_op == CLEAR_TILE ? 10'b0 : {cmd_y, cmd_x};
+                    base_depth <= cmd_depth;
+                    depth_equal <= cmd_depth_equal;
+                    keep_depth <= cmd_keep_depth;
+                    dx <= cmd_dx;
+                    dy <= cmd_dy;
+                    case (cmd_op)
+                        CLEAR_TILE: state <= CLEAR;
+                        WRITE_FRAGMENT: state <= DEPTH_PLANE ? MULTIPLY : DEPTH_TEST;
+                        READ_PIXEL: if (!BLENDING) state <= READOUT;
+                        default: state <= IDLE;
+                    endcase
+                end
+                CLEAR: begin
+                    address <= address + 10'd1;
+                    if (&address)
+                        state <= IDLE;
+                end
+                MULTIPLY: state <= INTERPOLATE;
+                INTERPOLATE: state <= DEPTH_TEST;
+                DEPTH_TEST: state <= blend && depth_pass ? BLEND_PRODUCTS : IDLE;
+                BLEND_PRODUCTS: state <= BLEND_WRITE;
+                BLEND_WRITE: state <= IDLE;
+                READOUT: if (pixel_ready) begin
+                    if (accepted)
+                        address <= {cmd_y, cmd_x};
+                    else
+                        state <= IDLE;
+                end
+                default: state <= IDLE;
+            endcase
+        end
+    end
+endmodule

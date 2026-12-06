@@ -1,0 +1,730 @@
+package tenfoot
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/DeanoC/FogCast/hostclient"
+	"github.com/DeanoC/FogCast/internal/corenames"
+	"github.com/DeanoC/FogCast/internal/release"
+	"github.com/DeanoC/FogCast/internal/zx81family"
+	"github.com/DeanoC/FogCast/protocol"
+	"github.com/DeanoC/FogCast/storage"
+	"github.com/DeanoC/FogCast/ui/rooms"
+	"github.com/DeanoC/FogCast/ui/shared"
+)
+
+type coreLibraryState struct {
+	Open, Busy, Online                                     bool
+	Cancel                                                 context.CancelFunc
+	Gen, Index                                             int
+	Cores                                                  []hostclient.AvailableCore
+	Ref                                                    *hostclient.CoreReference
+	Setup                                                  *hostclient.CoreSetup
+	ROMs                                                   map[string]string
+	Label, Title, Status, Path, PickID, MediaID, MediaRole string
+	Files                                                  []FirmwarePickerRow
+	FilterCoreID, HardwareMode                             string
+	HardwareGameID, HardwarePackageID, HardwareCoreID      string
+	ExpectedMediaID                                        string
+	// SetDisks is the media chosen for a new game, disk by disk, with the
+	// file names: one disk, or a whole set found in the picked folder.
+	SetDisks []importedDisk
+	// AddDisk is the system-media picker adding a disk to the game's set,
+	// in AddDiskRole's drive, rather than choosing its next-start disk.
+	AddDisk           bool
+	AddDiskRole       string
+	InstalledSetup    bool
+	SetupFamilyPicker bool
+	SystemExpansions  systemExpansionState
+	ExpansionFamily   int
+	Tapes             []hostclient.HardwareTape
+	// BuiltIn is the bundled firmware preselected for a ROM, by ROM ID.
+	BuiltIn map[string]protocol.BundledFirmware
+	// Shelf is a computer's disk shelf (Atari ST or PC/XT), shown when
+	// HardwareMode is "disk-shelf".
+	Shelf diskShelfState
+}
+
+func (a *App) coreLibraryRowsLocked() []FirmwarePickerRow {
+	s := &a.coreLibrary
+	if s.PickID != "" {
+		return s.Files
+	}
+	if s.HardwareMode == "disk-shelf" {
+		return a.diskShelfRowsLocked()
+	}
+	if s.HardwareMode == "system-media" {
+		return a.systemMediaRowsLocked()
+	}
+	if s.HardwareMode == "system-expansions" {
+		return a.systemExpansionRowsLocked()
+	}
+	if s.HardwareMode != "" {
+		return a.hardwarePickerRowsLocked()
+	}
+	rows := []FirmwarePickerRow{}
+	add := func(name, kind string) {
+		rows = append(rows, FirmwarePickerRow{Name: name, Kind: kind, Selectable: true})
+	}
+	if s.Ref == nil {
+		if s.InstalledSetup && s.SetupFamilyPicker && s.FilterCoreID == "" {
+			for _, variant := range zx81family.Variants() {
+				add(variant.Label+" · "+variant.Detail, "variant:"+variant.CoreID)
+			}
+			return rows
+		}
+		add("Refresh systems", "refresh")
+		if s.InstalledSetup {
+			add("Browse published systems", "published")
+		}
+		for _, r := range s.Cores {
+			if (s.FilterCoreID != "" && r.CoreID != s.FilterCoreID) || (s.FilterCoreID == "" && !release.Shown(r.CoreID, a.allCores)) {
+				continue
+			}
+			label := r.Label + " · " + r.Standing + " · " + r.ArtifactState
+			if strings.TrimSpace(r.VideoInventoryError) != "" {
+				label += " · " + r.VideoInventoryError
+			}
+			add(label, "system")
+			rows[len(rows)-1].Core = &r
+		}
+		return rows
+	}
+	if s.Setup == nil {
+		add("Install core", "install")
+		return rows
+	}
+	if len(s.Setup.Entries) != 0 {
+		add("Open library", "library")
+	}
+	for _, r := range s.Setup.ROMs {
+		status := "choose file"
+		if fw, ok := s.BuiltIn[r.ID]; ok && s.ROMs[r.ID] == fw.MediaID {
+			status = "built in: " + fw.Name
+		} else if s.ROMs[r.ID] != "" {
+			status = "selected"
+		}
+		add(fmt.Sprintf("%s · %s · %d bytes · %s", r.ID, r.Role, r.SourceSize, status), "rom:"+r.ID)
+	}
+	for _, m := range s.Setup.Capabilities.Media {
+		if m.Role == "blob" || m.Role == "disk" || m.Role == protocol.CassetteRole {
+			status := "choose file"
+			if s.MediaRole == m.Role && s.MediaID != "" {
+				status = "selected"
+			}
+			if m.Role == "blob" && protocol.RequiresCoreMedia(s.Setup.Descriptor) {
+				status = "required · " + status
+			}
+			add(mediaCapabilityLabel(m)+" · "+status, "media:"+m.Role)
+		}
+	}
+	add("Title · "+s.Title, "title")
+	add("Add game to library", "create")
+	return rows
+}
+func (a *App) coreLibrarySnapshotLocked() FirmwarePickerSnapshot {
+	s := &a.coreLibrary
+	if !s.Open {
+		return FirmwarePickerSnapshot{}
+	}
+	title := "Systems"
+	if s.HardwareMode == "system-media" {
+		title = "Media for next start"
+		if s.AddDisk {
+			title = "Add a " + setWord(s.AddDiskRole) + " to this game"
+		}
+	}
+	if s.HardwareMode == "disk-shelf" {
+		title = a.diskShelfTitleLocked()
+	}
+	if s.HardwareMode == "system-expansions" {
+		title = "Expansion for next start"
+	}
+	if s.HardwareMode == "tapes" {
+		title = "Cassette for next start"
+	}
+	if s.HardwareMode == "expansions" {
+		title = "Import expansion"
+	}
+	if s.InstalledSetup && s.Ref == nil {
+		if s.FilterCoreID == "" {
+			title = "ZX81 family"
+		} else if variant, ok := zx81family.ByID(s.FilterCoreID); ok {
+			title = variant.Label
+		} else {
+			title = corenames.Name(s.FilterCoreID, "")
+		}
+	}
+	if s.Ref != nil {
+		title = "Set up " + corenames.Name(s.Ref.CoreID, s.Label)
+	}
+	if s.PickID != "" {
+		title = "Choose " + strings.TrimPrefix(strings.TrimPrefix(s.PickID, "rom:"), "media:")
+	}
+	return FirmwarePickerSnapshot{Open: true, Title: title, Path: a.pickerDisplayPathLocked(s.Path), Rows: a.coreLibraryRowsLocked(), Index: s.Index, Busy: s.Busy, Status: s.Status, Hint: selectWord(a.affinity.current.Kind) + " choose  " + backWord(a.affinity.current.Kind) + " back"}
+}
+func (a *App) openCoreLibraryLocked() {
+	a.resetCoreLibraryLocked()
+	a.refreshCoreLibraryLocked()
+}
+
+func (a *App) resetCoreLibraryLocked() {
+	if a.coreLibrary.Cancel != nil {
+		a.coreLibrary.Cancel()
+		a.coreLibrary.Cancel = nil
+	}
+	a.coreLibrary.Gen++
+	a.coreLibrary.Busy = false
+	a.closeSettingsLocked()
+	a.closeDetailLocked()
+	a.closeFirmwarePickerLocked()
+	a.closeTapePickerLocked()
+	a.coreLibrary.InstalledSetup = false
+	a.coreLibrary.SetupFamilyPicker = false
+	a.coreLibrary.SetDisks = nil
+	a.coreLibrary.AddDisk, a.coreLibrary.AddDiskRole = false, ""
+	a.coreLibrary.HardwareMode = ""
+	a.coreLibrary.HardwareCoreID = ""
+	a.coreLibrary.FilterCoreID = ""
+	a.coreLibrary.Open = true
+	a.coreLibrary.Index = 0
+	a.coreLibrary.Ref = nil
+	a.coreLibrary.Setup = nil
+	a.coreLibrary.PickID = ""
+}
+func (a *App) coreLibraryAsyncLocked(work func(context.Context) error, done func()) {
+	a.coreLibraryAsyncDisksLocked(1, work, done)
+}
+
+// coreLibraryAsyncDisksLocked gives work that imports and keeps a set of
+// disks one ordinary budget per disk: a kit host's library change is slow.
+func (a *App) coreLibraryAsyncDisksLocked(disks int, work func(context.Context) error, done func()) {
+	s := &a.coreLibrary
+	if s.Busy {
+		s.Status = "Please wait for the current library action to finish."
+		return
+	}
+	s.Busy = true
+	s.Gen++
+	gen := s.Gen
+	parent := a.ctx
+	if parent == nil {
+		parent = context.Background()
+	}
+	budget := 2 * time.Minute
+	if s.PickID == "media:"+protocol.HardDiskRole && s.Setup != nil {
+		for _, cap := range s.Setup.Capabilities.Media {
+			if cap.Role == protocol.HardDiskRole {
+				// A host drive streams into the launcher before the upload
+				// completes. Cover both bounded transfers and selection.
+				budget = 2 * hostclient.HardDiskImportBudget(cap.MaxBytes)
+				break
+			}
+		}
+	}
+	if disks > 1 {
+		budget *= time.Duration(disks)
+	}
+	ctx, cancel := context.WithTimeout(parent, budget)
+	s.Cancel = cancel
+	go func() {
+		defer cancel()
+		err := work(ctx)
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if a.coreLibrary.Gen != gen || !a.coreLibrary.Open {
+			return
+		}
+		a.coreLibrary.Busy = false
+		a.coreLibrary.Cancel = nil
+		if err != nil {
+			a.coreLibrary.Status = err.Error()
+			return
+		}
+		done()
+	}()
+}
+func (a *App) refreshCoreLibraryLocked() {
+	a.coreLibrary.Online = false
+	a.coreLibrary.Setup = nil
+	a.coreLibrary.Ref = nil
+	a.coreLibrary.Index = 0
+	a.coreLibrary.Status = "Loading systems…"
+	var rows []hostclient.AvailableCore
+	a.coreLibraryAsyncLocked(func(ctx context.Context) error { var err error; rows, err = a.client.AvailableCores(ctx); return err }, func() {
+		a.coreLibrary.Cores = rows
+		a.coreLibrary.Online = true
+		a.coreLibrary.Status = "Choose a system. Adding a game does not launch it."
+	})
+}
+func setupNamesEntryFirmware(setup hostclient.CoreSetup) bool {
+	for _, r := range setup.ROMs {
+		if r.Binding == "entry" && r.Role == protocol.FirmwareRole {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *App) loadCoreSetupLocked(install bool) {
+	ref := *a.coreLibrary.Ref
+	installedSetup := a.coreLibrary.InstalledSetup
+	var setup hostclient.CoreSetup
+	var bundled []protocol.BundledFirmware
+	a.coreLibraryAsyncLocked(func(ctx context.Context) error {
+		if install {
+			if err := a.client.InstallAvailableCore(ctx, ref); err != nil {
+				return err
+			}
+		}
+		var err error
+		if installedSetup {
+			setup, err = a.client.InstalledCoreSetup(ctx, ref.PackageID)
+		} else {
+			setup, err = a.client.CoreSetup(ctx, ref.SourceID, ref.CoreID, ref.PackageID)
+		}
+		if err == nil && !installedSetup && (setup.LibrarySourceID != ref.LibrarySourceID || setup.PackageID != ref.PackageID || setup.SourceID != ref.SourceID || setup.CoreID != ref.CoreID) {
+			return fmt.Errorf("System changed; refresh and choose again")
+		}
+		if err == nil && setupNamesEntryFirmware(setup) {
+			// Without the list nothing is preselected; the user chooses a file.
+			bundled, _ = a.client.BundledFirmware(ctx)
+		}
+		return err
+	}, func() {
+		if install {
+			for i := range a.coreLibrary.Cores {
+				row := &a.coreLibrary.Cores[i]
+				if row.LibrarySourceID == ref.LibrarySourceID && row.SourceID == ref.SourceID && row.CoreID == ref.CoreID && row.PackageID == ref.PackageID {
+					row.ArtifactState = "installed"
+				}
+			}
+		}
+		a.coreLibrary.Setup = &setup
+		a.coreLibrary.ROMs = map[string]string{}
+		a.coreLibrary.BuiltIn = map[string]protocol.BundledFirmware{}
+		for _, r := range setup.ROMs {
+			if fw, ok := hostclient.BundledFirmwareFor(bundled, setup.CoreID, r.ID, r.SourceSize); ok && r.Binding == "entry" && r.Role == protocol.FirmwareRole {
+				a.coreLibrary.ROMs[r.ID] = fw.MediaID
+				a.coreLibrary.BuiltIn[r.ID] = fw
+			}
+		}
+		a.coreLibrary.Index = 0
+		a.coreLibrary.Status = "Choose the required ROMs, then add the game."
+	})
+}
+func (a *App) handleCoreLibraryLocked(cmd Command) {
+	s := &a.coreLibrary
+	if s.Busy {
+		// A shelf change is several steps on the host. Leaving would cancel
+		// it part way, so the shelf waits for the answer.
+		if s.HardwareMode == "disk-shelf" && s.Shelf.Loaded {
+			return
+		}
+		if cmd == CmdBack || cmd == CmdHome || cmd == CmdSettings {
+			if s.Cancel != nil {
+				s.Cancel()
+				s.Cancel = nil
+			}
+			s.Gen++
+			s.Open = false
+			s.Busy = false
+		}
+		return
+	}
+	if cmd == CmdBack || cmd == CmdHome || cmd == CmdSettings {
+		if cmd == CmdBack && s.HardwareMode == "disk-shelf" && a.diskShelfBackLocked() {
+			return
+		}
+		if s.PickID != "" {
+			s.PickID = ""
+			s.Files = nil
+			s.Path = ""
+			s.Index = 0
+			return
+		}
+		if s.Ref != nil {
+			s.Ref = nil
+			s.Setup = nil
+			s.Index = 0
+			return
+		}
+		if s.InstalledSetup && s.SetupFamilyPicker && s.FilterCoreID != "" {
+			s.FilterCoreID = ""
+			s.Index = 0
+			s.Online = true
+			s.Status = "Choose a ZX81-family machine…"
+			s.Cores = nil
+			return
+		}
+		s.Open = false
+		s.Gen++
+		if a.room != nil {
+			a.room.Resume()
+		}
+		return
+	}
+	rows := a.coreLibraryRowsLocked()
+	n := len(rows)
+	if n == 0 {
+		return
+	}
+	if s.Index < 0 || s.Index >= n {
+		s.Index = 0
+	}
+	switch cmd {
+	case CmdUp, CmdLeft, CmdTabPrev:
+		s.Index = (s.Index + n - 1) % n
+		return
+	case CmdDown, CmdRight, CmdTab:
+		s.Index = (s.Index + 1) % n
+		return
+	case CmdSelect:
+	default:
+		return
+	}
+	row := rows[s.Index]
+	if s.PickID != "" {
+		a.coreLibraryFileLocked(row)
+		return
+	}
+	if s.HardwareMode == "disk-shelf" {
+		a.handleDiskShelfLocked(row)
+		return
+	}
+	if s.HardwareMode == "system-media" {
+		a.handleSystemMediaLocked(row)
+		return
+	}
+	if s.HardwareMode == "system-expansions" {
+		a.handleSystemExpansionLocked(row)
+		return
+	}
+	if s.HardwareMode != "" {
+		a.handleHardwarePickerLocked(row)
+		return
+	}
+	if row.Kind == "published" {
+		variant := s.FilterCoreID
+		a.openCoreLibraryLocked()
+		if variant != "" {
+			a.coreLibrary.FilterCoreID = variant
+		}
+		return
+	}
+	if strings.HasPrefix(row.Kind, "variant:") {
+		id := strings.TrimPrefix(row.Kind, "variant:")
+		if _, ok := zx81family.ByID(id); !ok {
+			return
+		}
+		s.FilterCoreID = id
+		s.Index = 0
+		a.refreshInstalledCoreSetupLocked()
+		return
+	}
+	if row.Kind == "refresh" {
+		if s.InstalledSetup {
+			a.refreshInstalledCoreSetupLocked()
+			return
+		}
+		a.refreshCoreLibraryLocked()
+		return
+	}
+	if !s.Online {
+		s.Status = "Source unavailable. Refresh systems to enable setup."
+		return
+	}
+	if row.Kind == "system" {
+		if row.Core == nil {
+			s.Status = "System changed; refresh and choose again"
+			return
+		}
+		r := *row.Core
+		if r.PackageID == "" || r.ArtifactState == "unavailable" || r.ArtifactState == "unproduced" {
+			s.Status = "No installable package has been published for this system."
+			return
+		}
+		if strings.TrimSpace(r.VideoInventoryError) != "" {
+			s.Status = r.VideoInventoryError
+			return
+		}
+		ref := r.CoreReference
+		s.Ref = &ref
+		s.Setup = nil
+		s.Index = 0
+		s.ROMs = map[string]string{}
+		s.Title = corenames.Name(r.CoreID, r.Label)
+		s.Label = corenames.Name(r.CoreID, r.Label)
+		s.MediaID = ""
+		s.MediaRole = ""
+		s.SetDisks = nil
+		if r.ArtifactState == "installed" {
+			a.loadCoreSetupLocked(false)
+		}
+		return
+	}
+	if row.Kind == "install" {
+		a.loadCoreSetupLocked(true)
+		return
+	}
+	if row.Kind == "library" {
+		if a.sessionStopOfferedLocked() {
+			s.Status = runningMachineLibraryBlockedStatus
+			return
+		}
+		s.Open = false
+		s.Gen++
+		a.closeSettingsLocked()
+		a.openLibraryFromRoomLocked(rooms.Action{})
+		return
+	}
+	if strings.HasPrefix(row.Kind, "rom:") || strings.HasPrefix(row.Kind, "media:") {
+		s.PickID = row.Kind
+		s.Path = ""
+		s.Files = a.storagePickerRootsLocked(a.corePickerPurposeLocked())
+		a.refreshStorageRootsLocked()
+		s.Index = 0
+		return
+	}
+	if row.Kind == "title" {
+		a.settingsOSKKind = settingsOSKCoreTitle
+		a.settingsOSKField = shared.TextField{Buffer: s.Title}
+		a.settingsOSKField.OSK.Reset()
+		return
+	}
+	if row.Kind == "create" {
+		a.createCoreLibraryGameLocked()
+	}
+}
+func (a *App) coreLibraryFileLocked(row FirmwarePickerRow) {
+	s := &a.coreLibrary
+	if row.Kind == firmwarePickerKindOSK {
+		a.settingsOSKKind = settingsOSKCorePath
+		a.settingsOSKField = shared.TextField{Buffer: s.Path}
+		a.settingsOSKField.OSK.Reset()
+		a.settingsOSKField.OSK.CyclePage(1)
+		return
+	}
+	if row.Kind == firmwarePickerKindDir || row.Kind == firmwarePickerKindRoot || row.Kind == firmwarePickerKindParent {
+		a.coreLibraryDirLocked(row.Path)
+		return
+	}
+	if row.Kind == firmwarePickerKindFile {
+		a.importCoreLibraryFileLocked(row.Path)
+	}
+}
+func (a *App) coreLibraryDirLocked(path string) {
+	if path == "" {
+		a.coreLibrary.Path = ""
+		a.coreLibrary.Files = a.storagePickerRootsLocked(a.corePickerPurposeLocked())
+		a.coreLibrary.Index = 0
+		return
+	}
+	if _, _, _, ok := splitDrivePath(path); ok {
+		a.loadDrivePickerDirLocked(path, "core")
+		return
+	}
+	rows, err := listFirmwarePickerDir(path)
+	if err != nil {
+		a.coreLibrary.Status = err.Error()
+		return
+	}
+	for i := range rows {
+		rows[i].Selectable = true
+	}
+	a.coreLibrary.Files = rows
+	a.coreLibrary.Path = filepath.Clean(path)
+	a.coreLibrary.Index = 0
+}
+func (a *App) submitCoreLibraryOSKLocked() {
+	kind := a.settingsOSKKind
+	value := strings.TrimSpace(a.settingsOSKField.Buffer)
+	a.closeSettingsOSKLocked()
+	if kind == settingsOSKCoreTitle {
+		a.coreLibrary.Title = value
+		return
+	}
+	info, err := os.Stat(value)
+	if err != nil {
+		a.coreLibrary.Status = err.Error()
+		return
+	}
+	if info.IsDir() {
+		a.coreLibraryDirLocked(value)
+		return
+	}
+	a.importCoreLibraryFileLocked(value)
+}
+func (a *App) importCoreLibraryFileLocked(path string) {
+	s := &a.coreLibrary
+	if s.HardwareMode == "system-media" {
+		a.importSystemMediaLocked(path)
+		return
+	}
+	if s.HardwareMode == "system-expansions" {
+		a.importSystemExpansionLocked(path)
+		return
+	}
+	if s.HardwareMode != "" {
+		a.importHardwareFileLocked(path)
+		return
+	}
+	if !s.Online || s.Setup == nil {
+		s.Status = "Refresh and choose an installed system."
+		return
+	}
+	pick := s.PickID
+	capabilities := append([]protocol.CoreMediaCapability(nil), s.Setup.Capabilities.Media...)
+	min, max := int64(0), int64(0)
+	for _, r := range s.Setup.ROMs {
+		if pick == "rom:"+r.ID {
+			min = r.SourceSize
+			max = r.SourceSize
+		}
+	}
+	for _, m := range s.Setup.Capabilities.Media {
+		if pick == "media:"+m.Role {
+			min = m.MinBytes
+			max = m.MaxBytes
+		}
+	}
+	role := strings.TrimPrefix(pick, "media:")
+	limit := storage.MaxFileBytes
+	if pick == "media:"+protocol.HardDiskRole {
+		limit = protocol.AtaDiskPagedMaxBytes
+	}
+	if max < 1 || max > limit {
+		s.Status = "Unsupported media requirement"
+		return
+	}
+	manager := a.driveManagerLocked()
+	var media hostclient.CoreMedia
+	var disks []importedDisk
+	admit := func(name string, size int64) error {
+		if size < min || size > max {
+			return fmt.Errorf("Choose a regular file of %d–%d bytes", min, max)
+		}
+		for _, cap := range capabilities {
+			if pick == "media:"+cap.Role && !admitSetupMedia(cap, name, size) {
+				return fmt.Errorf("Choose %s of %d–%d bytes", mediaCapabilityLabel(cap), cap.MinBytes, cap.MaxBytes)
+			}
+		}
+		return nil
+	}
+	// A file named as one disk of a set brings the rest of its folder's set.
+	if role == protocol.DiskRole || role == protocol.CassetteRole {
+		if members := diskSetMembers(s.Files, path); members != nil {
+			a.coreLibraryAsyncDisksLocked(len(members), func(ctx context.Context) error {
+				var err error
+				disks, err = a.importDiskFiles(ctx, manager, role, members, admit)
+				return err
+			}, func() {
+				s.MediaRole, s.MediaID, s.SetDisks = role, disks[0].MediaID, disks
+				s.PickID, s.Path, s.Index, s.Files = "", "", 0, nil
+				s.Status = fmt.Sprintf("All %d %ss of the set imported. Review selections before adding the game.", len(disks), setWord(role))
+			})
+			return
+		}
+	}
+	a.coreLibraryAsyncLocked(func(ctx context.Context) error {
+		f, size, name, err := a.openSetupMediaFile(ctx, manager, path, role)
+		if err != nil {
+			return err
+		}
+		defer f.Close()
+		if size < min || size > max {
+			return fmt.Errorf("Choose a regular file of %d–%d bytes", min, max)
+		}
+		if strings.HasPrefix(pick, "media:") {
+			for _, cap := range capabilities {
+				if pick == "media:"+cap.Role && !admitSetupMedia(cap, name, size) {
+					return fmt.Errorf("Choose %s of %d–%d bytes", mediaCapabilityLabel(cap), cap.MinBytes, cap.MaxBytes)
+				}
+			}
+		}
+		media, err = a.importSetupMedia(ctx, role, size, f)
+		disks = []importedDisk{{MediaID: media.MediaID, Name: name}}
+		return err
+	}, func() {
+		if strings.HasPrefix(pick, "rom:") {
+			s.ROMs[strings.TrimPrefix(pick, "rom:")] = media.MediaID
+		} else {
+			s.MediaRole = strings.TrimPrefix(pick, "media:")
+			s.MediaID = media.MediaID
+			s.SetDisks = disks
+		}
+		s.PickID = ""
+		s.Path = ""
+		s.Index = 0
+		s.Files = nil
+		s.Status = "File imported. Review selections before adding the game."
+	})
+}
+func (a *App) createCoreLibraryGameLocked() {
+	s := &a.coreLibrary
+	if s.Ref == nil || s.Setup == nil || !s.Online {
+		return
+	}
+	if strings.TrimSpace(s.Title) == "" {
+		s.Status = "Enter a game title."
+		return
+	}
+	if protocol.RequiresCoreMedia(s.Setup.Descriptor) && !(s.Setup.Descriptor.ROM != nil && s.Setup.Descriptor.ROM.Role == "cartridge") && (s.MediaRole != "blob" || s.MediaID == "") {
+		s.Status = "Choose required blob media."
+		return
+	}
+	roms := map[string]string{}
+	for _, r := range s.Setup.ROMs {
+		id := s.ROMs[r.ID]
+		if id == "" {
+			s.Status = "Choose " + r.ID
+			return
+		}
+		roms[r.ID] = id
+	}
+	installedSetup, setup := s.InstalledSetup, *s.Setup
+	req := hostclient.CoreSetupRequest{CoreReference: *s.Ref, Title: s.Title, ROMs: roms, MediaRole: s.MediaRole, MediaID: s.MediaID}
+	disks := s.SetDisks
+	if len(disks) == 0 || disks[0].MediaID != s.MediaID || (s.MediaRole != protocol.DiskRole && s.MediaRole != protocol.CassetteRole) {
+		disks = nil
+	}
+	setNote := ""
+	a.coreLibraryAsyncDisksLocked(max(1, len(disks)), func(ctx context.Context) error {
+		var entry hostclient.CoreEntry
+		var err error
+		if installedSetup {
+			entry, err = a.client.CreateInstalledCoreEntry(ctx, setup, req.Title, roms, req.MediaRole, req.MediaID)
+		} else {
+			var result hostclient.CoreSetupResult
+			result, err = a.client.CreateCoreSetupEntry(ctx, req)
+			entry = result.Entry
+		}
+		if err != nil || len(disks) == 0 {
+			return err
+		}
+		// The game is added. Its disk names and the rest of its set are kept
+		// after; an older host that takes neither still has the game.
+		if len(disks) == 1 {
+			_, _ = a.client.SetCoreEntryMediaName(ctx, entry.GameID, entry.PackageID, entry.MediaID, disks[0].Name)
+			return nil
+		}
+		if _, err := a.keepDiskSet(ctx, entry, disks); err != nil {
+			setNote = " Its other " + setWord(req.MediaRole) + "s were not kept: " + err.Error()
+		}
+		return nil
+	}, func() {
+		s.Status = "Game added to the library. Launch checks readiness and executor compatibility." + setNote
+		if installedSetup {
+			s.Status = "Setup added to the library." + setNote
+			if a.room != nil {
+				a.room.Resume()
+			}
+		}
+		a.reloadLocked()
+	})
+}

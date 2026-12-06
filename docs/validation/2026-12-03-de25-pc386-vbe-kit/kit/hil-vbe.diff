@@ -1,0 +1,49 @@
+--- scripts/powerboat/hil-de25-core.sh
++++ hil-vbe.sh
+@@ -244,7 +244,7 @@
+ assert b['target_id']=='e2a51a4f-bae2-4041-a4e4-51f6774d4e45'
+ PY
+ TAG="lander-hilq D25 fes#$PR @ $HEAD"
+-printf '\n## KIT D25 IN USE (de25-j8g) — owner HILQ, PR %s, head %s, scope exact-head package HIL; evidence %s; started %s.\n' "$PR" "$HEAD" "$D" "$(date -Is)" >> "$STATUS"
++printf '\n## KIT D25 IN USE (de25-j8g) — owner Claude-vbe-2217, PR %s, head %s, scope exact-head pc386 486sx+486dx package HIL + VBE operator hold (Fractint banked, Duke Nukem 3D VESA 2.0; #2217); evidence %s; started %s.\n' "$PR" "$HEAD" "$D" "$(date -Is)" >> "$STATUS"
+ echo "START $TAG" | tee -a "$D/logs/driver.log"
+ PASS=0; RESTORE=0; HOSTPID=; SWAP_HOME=$D/private-home; API=127.0.0.1:19789
+ fail(){ echo "$*" | tee -a "$D/logs/driver.log"; }
+@@ -261,7 +261,13 @@
+   fail "exact-head private FogCast API/CLI build failed"; echo NOTSTARTED > "$D/verdict"; exit 3
+ fi
+ PRIVATE_API=$SWAP_HOME/bin/fogcast-api; PRIVATE_FOGCAST=$SWAP_HOME/bin/fogcast
+-AGENT_TOKEN=$(/home/deano/lander-hilq/kits/kssh D25 'grep "^token" /media/fat/fogcast/agent.toml | cut -d= -f2 | xargs')
++# A banner timeout on this read once exited the runner under set -e before any mutation and left the
++# claim standing (#2599 run-4). Retry it; the check below still refuses a bad token.
++AGENT_TOKEN=
++for _try in 1 2 3 4 5; do
++  AGENT_TOKEN=$(/home/deano/lander-hilq/kits/kssh D25 'grep "^token" /media/fat/fogcast/agent.toml | cut -d= -f2 | xargs') && break
++  sleep 20
++done
+ [[ "$AGENT_TOKEN" =~ ^[A-Za-z0-9._~-]{32,256}$ ]] || { fail "could not read valid J8G API credential"; echo NOTSTARTED > "$D/verdict"; exit 3; }
+ # The PC/XT FreeDOS shelf disk is a copy of the host's bundled FreeDOS disk.
+ # Stage only that object, so no bundled ROM changes which firmware the smoke
+@@ -419,6 +425,22 @@
+   # Leave the kit idle before the next package.
+   curl --noproxy '*' -sS --max-time 30 -H 'Content-Type: application/json' -d '{"target":"de25"}' "http://$API/api/v1/session/stop" > "$OUT/stop-after-smoke.json" 2>/dev/null || true
+ done
++# OPERATOR HOLD (#2217): VBE on each pc386 package under this claim, after the smoke and before Stop and
++# restore.
++if [ "$SW_READY" = 1 ]; then
++  for i in "${!PKGS[@]}"; do
++    MODEL=${SLUGS[$i]#fes.pc386-}
++    echo "operator hold start $MODEL $(date -Is)" | tee -a "$D/logs/driver.log"
++    set +e
++    HOLD_API="http://$API" HOLD_FOGCAST="$PRIVATE_FOGCAST" HOLD_SRC="$FES_SOURCE" HOLD_PKG="${PKGS[$i]}" HOLD_D="$D" \
++      HOLD_MODEL="$MODEL" HOLD_TARGET_ID="$TARGET_ID" timeout --kill-after=60s 1200 bash /data/claude-vbe-seal/run/vbe-hold.sh >"$D/logs/hold-$MODEL.log" 2>&1
++    HOLD_RC=$?
++    set -e
++    echo "operator hold $MODEL rc=$HOLD_RC $(date -Is)" | tee -a "$D/logs/driver.log"
++    [ "$HOLD_RC" = 0 ] || { fail "operator hold $MODEL rc=$HOLD_RC"; ALL_PASS=0; }
++    curl --noproxy '*' -sS --max-time 30 -H 'Content-Type: application/json' -d '{"target":"de25"}' "http://$API/api/v1/session/stop" > "$D/out/stop-after-hold-$MODEL.json" 2>/dev/null || true
++  done
++fi
+ PASS=$ALL_PASS
+ # Stop is repeated idempotently, then the recorded baseline bundle is reactivated.
+ curl --noproxy '*' -sS --max-time 30 -H 'Content-Type: application/json' -d '{"target":"de25"}' "http://$API/api/v1/session/stop" > "$D/out/stop-final.json" || true

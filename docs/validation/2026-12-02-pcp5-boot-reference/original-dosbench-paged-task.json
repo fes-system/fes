@@ -1,0 +1,58 @@
+{
+  "raw_log_archive": "ARCHIVE.md",
+  "classification": "Host simulation of the lean P5 AT motherboard, DOS boot and program launch on the original DOSBench image",
+  "dut_revision": "856731e665b1ab73d557beabd8f469ef1816cf9a",
+  "clock_hz": 61437908,
+  "verilator": "5.054",
+  "disk_sha256": "e69a4cb6462a79c47f55adef11d41c652481017dd541ae980cf27beed5e4823c",
+  "disk_sectors": 80640,
+  "chs": "80/16/63",
+  "source_disk_file_writes": false,
+  "guest_files_sha256": {
+    "CWSDPMI.EXE": "0a890815df6cbdc052915a856c16944cedec825267e7b6e453c351a0cdc695f2",
+    "QUAKE.EXE": "7cdb244122cc607cc6f162524bfcac60f6d11d8ca2ff07473d6cd962311161fb",
+    "ID1/PAK0.PAK": "35a9c55e5e5a284a159ad2a62e0e8def23d829561fe2f54eb402dbc0a9a946af"
+  },
+  "observer_patch": "dosbench-quake-launch-observer.patch",
+  "observer_sha256": "6ba1bdba40c34e8e877fb12f98ff5216d99dea88ea3728be30aef8f90e214314",
+  "scalar_rtl_sha256": "7b103891ffd15cc85a4d893a45f227b9a47081a0e16c55a4c707b74a2d1effde",
+  "diagnostic_executable_sha256": "a259246956624c38260eebd098b7944db7bf618a452e6b287573ff4f34097f4f",
+  "environment": {
+    "FES_PCP5_DEFAULT_ENTER": "1",
+    "FES_PCP5_UNMODIFIED_DISK": "1",
+    "FES_PCP5_QUAKE_LAUNCH": "1"
+  },
+  "build": "python3 cores/fes-pcp5/sim/at_system.py --clock bringup --build-only --jobs 5",
+  "run": "build/sim/fes-pcp5/machine/obj/Vpc386_system --disk <original DOSBench> --clock-hz 61437908 --limit-seconds 12 --exercise-input 0",
+  "directory": "sources/misteross",
+  "raw_log": "original-dosbench-paged-task.log",
+  "raw_log_sha256": "c719fff2b48e17b8c76fe56ac8131b4e508e2f9243af35375e6ec0e4977c70ff",
+  "observations": [
+    "BOOT-KEY Enter at default CONFIG menu cycles=45613056",
+    "CR0-PE 1 cycles=64818864 retired=9146143 c802:00000464",
+    "CR0-PE 0 cycles=64818944 retired=9146148 c802:0000046f",
+    "PROMPT 93270912",
+    "TYPED 96342816 cd \\marks\\quakes|",
+    "TYPED 104828928 cwsdpmi -p -s-|",
+    "EXTENDER-RETURNED cycles=115126272 prompt=C:\\MARKS\\QUAKES>",
+    "TYPED 115126272 quake -nosound -nocdaudio +vid_mode 0 +timedemo demo1|",
+    "CR0-PE 1 cycles=142921280 retired=20637861 0eba:00002b04"
+  ],
+  "final_status": "STATUS running=1 halted=0 stopped=1 a20m=0 intr=0 governed=0 post=77 cpu_resets=0 retired=20637895 cs=0018 vector=21 eip=00002b73 frames_shown=129 scanout_underflows=0 capture_drops=0 present_underflows=0 plane_underflows=0 samples=103588 dma_cycles=0 opl2_samples=107294",
+  "final_linear": "EXECUTION linear=00011713 fetch=00011713 CR0=e0000011 CR3=0007e000 CS.base=0000eba0",
+  "final_ram": null,
+  "end": "END stopped cycles=142922208 seconds=2.326",
+  "exit_code": 1,
+  "timedemo_fps": null,
+  "observer_base_revision": "ac27c61cee4c6d26257b57c4cc5d9bb61bdf0c9f",
+  "reproduction_observer_input": "Before applying observer_patch, restore only sources/misteross/cores/fes-pc386/sim/system_tb.cpp from observer_base_revision. The synthesizable RTL comes from dut_revision.",
+  "result": "The standard DOS extender enabled protected mode and paging on the simulated motherboard. It stopped at 0018:2B73, the JMP to the user task in TSS selector 0060.",
+  "extender_identity": {
+    "source": "Mapped EIP in original CWSDPMI.EXE and independently observed QEMU instruction bytes. The RTL witness records CS base, CR0, CR3, linear and fetch addresses. Its passive RAM dump covers unpaged operands.",
+    "image_offset": "0x2b73",
+    "file_offset": "0x2d73",
+    "file_bytes": "ea 00 00 60 00 0f 21 f0 66 a3 78 36 80 3e b2 00",
+    "native_instruction_bytes": "00013813: 0xea 0x00 0x00 0x60 0x00 0x0f 0x21 0xf0",
+    "native_eip": "00002b73"
+  }
+}

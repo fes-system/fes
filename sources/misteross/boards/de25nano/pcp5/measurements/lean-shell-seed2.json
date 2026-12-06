@@ -1,0 +1,60 @@
+{
+  "classification": "de25-at-shell-live-cpu-boundary-area-diagnostic",
+  "motherboard_revision": "dcb81c53e19700b66bd7412c95a8964e30408ca7",
+  "seed": 2,
+  "arm": "lean",
+  "engine_sources_sha256": {},
+  "fixture_sha256": "6a9527df503f9c827d5f7815c104ef5f529d774e9c3babdae29331116b8f16cb",
+  "driver_sha256": "a8cd6e660145deef761276778392e40c817b84c05e7b3be8f8b4ca1c6aa84501",
+  "machine_clock_hz": 111904762,
+  "hardware_acceptance": false,
+  "lean_derivation_sha256": "9950b8054b98ab7ccd48dfc6355d3dd52861dceb8e47b8fde9c2369396941628",
+  "build_id": "3f27af99b287b955b64b06ccd1026075",
+  "machine_netlist_sha256": "e272b7a65ad8d01d30f08143b431ef2200ab8147c0e755a4e03ae06237367bce",
+  "full_shell_comparison": {
+    "identical_staged_files": 51,
+    "control_netlist_sha256": "ace6205af84b54aee0e8e73ff41b4df7b148565b5eaa0f6675a9bd1cc66e15ff",
+    "lean_netlist_sha256": "e272b7a65ad8d01d30f08143b431ef2200ab8147c0e755a4e03ae06237367bce"
+  },
+  "quartus": "Version 26.3.0 Build 114 10/14/2026 SC Pro Edition",
+  "resources": {
+    "alms": {
+      "used": 16328.2,
+      "available": 46800
+    },
+    "m20ks": {
+      "used": 109,
+      "available": 358
+    },
+    "dsps": {
+      "used": 20,
+      "available": 188
+    },
+    "memory_bits": {
+      "used": 1339770,
+      "available": 7331840
+    }
+  },
+  "timing": {
+    "machine_slack_ns": {
+      "setup": 1.109,
+      "hold": 0.0
+    },
+    "restricted_fmax_reported_mhz": 127.76,
+    "all_summary_rows_nonnegative": true,
+    "sta_summary_sha256": "52ce870a0f3d89555e5c284afe5b36986a6760aa2714d363e8e49e4e2e3095ef"
+  },
+  "fit_summary_sha256": "b1700c79db172526183ca9e0adfa6751d83a2587809eaa4e6b1c622173de9bba",
+  "route_evidence": {
+    "raw_receipt_sha256": "5068981eb2367eb43acbb40828e8d4e507342c82544ab738931ac3992512f5bc",
+    "fitted_qsf_sha256": "162db83cc7baab1fbb9465da7adc60eaf8e647bf0982c7727ac53c59c1a2f993",
+    "fitter_detail_sha256": "327e926a9c534a7707646e5f80ecdf2ba86125c139ac726f6788f18cf5f7d6f2",
+    "timequest_detail_sha256": "878ccaedbfceeb267a16d351daa8db90ce9398904e06e3500183987114063cfd",
+    "worst_machine_setup_path": {
+      "from": "soc_inst|subsys_periph|fes_scanout|fes_scanout|window|port2|head~DUPLICATE",
+      "to": "soc_inst|subsys_periph|fes_scanout|fes_scanout|arbiter|writes_owed[7]~DUPLICATE",
+      "data_delay_ns": 7.8,
+      "corner": "Slow fix4 0C Model"
+    }
+  }
+}

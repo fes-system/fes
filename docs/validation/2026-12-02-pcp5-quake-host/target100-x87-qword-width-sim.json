@@ -1,0 +1,60 @@
+{
+  "classification": "Exact-source focused P5 qword width geometry simulation, not physical timing or hardware acceptance",
+  "source_revision": "141cf2097762f64ad7fb47372edf51eeeb19941f",
+  "rtl_sha256": {
+    "pcp5_exec.sv": "e079f7b22744f3e699a639819f834e7fe645ec7710d149388217ed5a6b70dd4a",
+    "pcp5_fp.sv": "51b47523e9daf48e9a66804a506936c538aa71002e3b4688144661b98af508a3"
+  },
+  "exhaustive_decode": {
+    "raw_opcode_and_modrm_combinations": 65536,
+    "prefixed_control_word_combinations": 262144,
+    "held_operand": "Both snapshot causes and altered live decode on an intermediate beat",
+    "result": "pass"
+  },
+  "focused": {
+    "profiles": [
+      "target100",
+      "bringup"
+    ],
+    "tests": [
+      "x87 executor",
+      "bounded and flat FISTP preflight/fault/retry and status",
+      "FLDCW and prefixed FNSTCW on page boundaries",
+      "IRQ before x87 prefix claim"
+    ],
+    "result": "pass"
+  },
+  "quake_executable_sha256": "7cdb244122cc607cc6f162524bfcac60f6d11d8ca2ff07473d6cd962311161fb",
+  "quake_rows_exact_match_vs_late_admission": [
+    "matched target100 replay paging=True scalar clocks=995 pairs=0",
+    "matched target100 replay paging=True paired clocks=951 pairs=47",
+    "matched target100 replay paging=False scalar clocks=931 pairs=0",
+    "matched target100 replay paging=False paired clocks=860 pairs=47",
+    "matched target100 no-wait paging=True scalar clocks=953 pairs=0",
+    "matched target100 no-wait paging=True paired clocks=885 pairs=47",
+    "matched target100 no-wait paging=False scalar clocks=881 pairs=0",
+    "matched target100 no-wait paging=False paired clocks=811 pairs=47",
+    "matched bringup replay paging=True scalar clocks=902 pairs=0",
+    "matched bringup replay paging=True paired clocks=866 pairs=47",
+    "matched bringup replay paging=False scalar clocks=817 pairs=0",
+    "matched bringup replay paging=False paired clocks=798 pairs=47",
+    "matched bringup no-wait paging=True scalar clocks=852 pairs=0",
+    "matched bringup no-wait paging=True paired clocks=820 pairs=47",
+    "matched bringup no-wait paging=False scalar clocks=770 pairs=0",
+    "matched bringup no-wait paging=False paired clocks=740 pairs=47"
+  ],
+  "full_boot": false,
+  "logs_sha256": {
+    "/data/projects/fes-pcp5-qword-sidecar-lDnnyD/miter.result": "8b2ae5c16d08d5331512f4608156adbf0b2de584a2dad5be1092e4dd2cb9b92c",
+    "/data/projects/fes-pcp5-qword-sidecar-lDnnyD/bringup-at.result": "b8e6c0ab2d9054dfc810f3cc6f00553e6704484d158885e31efbed626cdfe8eb",
+    "/data/projects/fes-pcp5-qword-sidecar-lDnnyD/target100-at.result": "b8e6c0ab2d9054dfc810f3cc6f00553e6704484d158885e31efbed626cdfe8eb",
+    "/data/projects/fes-pcp5-qword-sidecar-lDnnyD/bringup-exec.result": "7b70f7149ff8b790280207a4f543058964f1a29773673d04ffd96aeebd01c13f",
+    "/data/projects/fes-pcp5-qword-sidecar-lDnnyD/target100-exec.result": "7b70f7149ff8b790280207a4f543058964f1a29773673d04ffd96aeebd01c13f",
+    "/data/projects/fes-pcp5-qword-sidecar-lDnnyD/source.txt": "4d83c4bf7065bcae8f4325a1501da0c72326c8cd21ea503f4212b87008d9e2db",
+    "/home/deano/fes/out/cache/pcp5-100/x87-qword-sidecar-exact.2XvI3h/matches.log": "43809ef9d05b23a11c3a3da8637223da00d8e95b8324b5fef0d7028e89192596",
+    "/home/deano/fes/out/cache/pcp5-100/x87-qword-sidecar-exact.2XvI3h/target100-replay.log": "a48e90993ec947c0a1ec582d5480779af43fb41925ec5c82cf90e28c68583496",
+    "/home/deano/fes/out/cache/pcp5-100/x87-qword-sidecar-exact.2XvI3h/bringup-replay.log": "cd5a0407397baaaf428da80817d94ae87d4eba5a5606386715759c47d73e026f",
+    "/home/deano/fes/out/cache/pcp5-100/x87-qword-sidecar-exact.2XvI3h/target100-no-wait.log": "965ca01a5c6e050209c9520fecdc2dba1929d5699b46cdfa94e9afcf6df279cb",
+    "/home/deano/fes/out/cache/pcp5-100/x87-qword-sidecar-exact.2XvI3h/bringup-no-wait.log": "6d8429f35e48d61deba9acfde07a92bd0b8acded7f057a0fc7f477ba5100ae57"
+  }
+}

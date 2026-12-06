@@ -1,0 +1,48 @@
+{
+  "classification": "de25-at-shell-live-cpu-boundary-area-diagnostic",
+  "motherboard_revision": "dcb81c53e19700b66bd7412c95a8964e30408ca7",
+  "seed": 2,
+  "arm": "shell",
+  "engine_sources_sha256": {},
+  "fixture_sha256": "6a9527df503f9c827d5f7815c104ef5f529d774e9c3babdae29331116b8f16cb",
+  "driver_sha256": "9d1f99cb842b9dff90c8e9a967e4e577e9cff5d092958c8559517fa99442da06",
+  "machine_clock_hz": 111904762,
+  "hardware_acceptance": false,
+  "build_id": "3f27af99b287b955b64b06ccd1026075",
+  "machine_netlist_sha256": "ace6205af84b54aee0e8e73ff41b4df7b148565b5eaa0f6675a9bd1cc66e15ff",
+  "quartus": "Version 26.3.0 Build 114 10/14/2026 SC Pro Edition",
+  "resources": {
+    "alms": {
+      "used": 17313.5,
+      "available": 46800
+    },
+    "m20ks": {
+      "used": 111,
+      "available": 358
+    },
+    "dsps": {
+      "used": 21,
+      "available": 188
+    },
+    "memory_bits": {
+      "used": 1343866,
+      "available": 7331840
+    }
+  },
+  "timing": {
+    "machine_slack_ns": {
+      "setup": 1.061,
+      "hold": 0.0
+    },
+    "restricted_fmax_reported_mhz": 127.11,
+    "all_summary_rows_nonnegative": true,
+    "sta_summary_sha256": "84b1600eb36a243b5fb8749fb2a786e06dcb5c6462654d6f5cb38c91e4354b85"
+  },
+  "fit_summary_sha256": "bcd29225813b231c21cb803cd0424b6b465f7963e06bb94e843ca8f864cc785b",
+  "route_evidence": {
+    "raw_receipt_sha256": "4684917d32b97804c18561eb402d6358331d1214b3059c8fe796b1383853ac83",
+    "fitted_qsf_sha256": "162db83cc7baab1fbb9465da7adc60eaf8e647bf0982c7727ac53c59c1a2f993",
+    "fitter_detail_sha256": "fa43b02164bf0ab6ac95f82f21b0d17eeaa93c56a403f0c225f9309556aa66e7",
+    "timequest_detail_sha256": "90ff59f6f4cc0a8ffd31a4f64eedc2e39b80443973d42489812e08cbc5f24786"
+  }
+}

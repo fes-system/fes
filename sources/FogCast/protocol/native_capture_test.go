@@ -1,0 +1,58 @@
+package protocol
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestNativeCaptureRequiresExactActiveInterface(t *testing.T) {
+	p := CorePackageStatus{CoreID: "fes.pc386", ProgrammingProfile: "fes-gp-v1", ABI: RuntimeContract{ID: "fes.computer", Major: 1, Minor: 1}}
+	if NativeCaptureCapable(nil) || NativeCaptureCapable(&p) {
+		t.Fatal("absent active capture interface admitted")
+	}
+	for _, i := range []RuntimeInterface{{ID: "fes.pc386.machine", Major: 1}, {ID: "fes.capture.pc386-native", Major: 2}, {ID: "fes.capture.pc386-native", Major: 1, Minor: 1}} {
+		p.ActiveInterfaces = []RuntimeInterface{i}
+		if NativeCaptureCapable(&p) {
+			t.Fatalf("unexpected capture interface accepted: %+v", i)
+		}
+	}
+	p.ActiveInterfaces = []RuntimeInterface{{ID: "fes.capture.pc386-native", Major: 1}}
+	if !NativeCaptureCapable(&p) {
+		t.Fatal("pc386 with active capture 1.0 rejected")
+	}
+	d25 := p
+	d25.ProgrammingProfile = "de25-linux-computer-v1"
+	if !NativeCaptureCapable(&d25) {
+		t.Fatal("standard DE25 pc386 with active capture 1.0 rejected")
+	}
+	d25.ActiveInterfaces = nil
+	if NativeCaptureCapable(&d25) {
+		t.Fatal("DE25 pc386 without active capture 1.0 accepted")
+	}
+	for _, change := range []func(*CorePackageStatus){
+		func(p *CorePackageStatus) { p.CoreID = "" },
+		func(p *CorePackageStatus) { p.CoreID = "fes.pcxt-dos" },
+		func(p *CorePackageStatus) { p.ProgrammingProfile = "fes-de25-computer-v1" },
+		func(p *CorePackageStatus) { p.ABI.ID = "fes.application" },
+		func(p *CorePackageStatus) { p.ABI.Minor = 0 },
+	} {
+		wrong := p
+		change(&wrong)
+		if NativeCaptureCapable(&wrong) {
+			t.Fatal("accepted capture interface on an ineligible package")
+		}
+	}
+}
+
+func TestNativeCaptureRequestBindsValidDigest(t *testing.T) {
+	req := NativeCaptureRequest{Action: "status", CaptureID: strings.Repeat("c", 64), PackageID: strings.Repeat("1", 64), CoreGeneration: 1}
+	if !req.Valid() {
+		t.Fatal("valid package digest rejected")
+	}
+	for _, invalid := range []string{"", "fes.pc386", strings.Repeat("Z", 64), strings.Repeat("1", 63)} {
+		req.PackageID = invalid
+		if req.Valid() {
+			t.Fatal("accepted invalid package digest")
+		}
+	}
+}

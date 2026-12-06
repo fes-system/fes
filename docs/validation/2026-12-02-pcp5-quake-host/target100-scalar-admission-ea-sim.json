@@ -1,0 +1,55 @@
+{
+  "classification": "Exact-source focused P5 scalar admission and x87 address simulation, not physical timing or hardware acceptance",
+  "source_revision": "7fe45be36ab35789f1bcf4eff473d1c710029337",
+  "x87_carry_save_revision": "54b8644f0",
+  "scalar_admission_equivalence_cases": 49152,
+  "x87_address_sat": "Modulo 32-bit effective offset from displacement, selected base, and scaled index",
+  "focused": {
+    "profiles": [
+      "target100",
+      "bringup"
+    ],
+    "tests": [
+      "AT IRQ and restart",
+      "six scalar fetch cases",
+      "direct integer/x87 executor on EA cut"
+    ],
+    "result": "pass"
+  },
+  "quake_executable_sha256": "7cdb244122cc607cc6f162524bfcac60f6d11d8ca2ff07473d6cd962311161fb",
+  "quake_rows_exact_match_vs_late_admission": [
+    "matched target100 replay paging=True scalar clocks=995 pairs=0",
+    "matched target100 replay paging=True paired clocks=951 pairs=47",
+    "matched target100 replay paging=False scalar clocks=931 pairs=0",
+    "matched target100 replay paging=False paired clocks=860 pairs=47",
+    "matched target100 no-wait paging=True scalar clocks=953 pairs=0",
+    "matched target100 no-wait paging=True paired clocks=885 pairs=47",
+    "matched target100 no-wait paging=False scalar clocks=881 pairs=0",
+    "matched target100 no-wait paging=False paired clocks=811 pairs=47",
+    "matched bringup replay paging=True scalar clocks=902 pairs=0",
+    "matched bringup replay paging=True paired clocks=866 pairs=47",
+    "matched bringup replay paging=False scalar clocks=817 pairs=0",
+    "matched bringup replay paging=False paired clocks=798 pairs=47",
+    "matched bringup no-wait paging=True scalar clocks=852 pairs=0",
+    "matched bringup no-wait paging=True paired clocks=820 pairs=47",
+    "matched bringup no-wait paging=False scalar clocks=770 pairs=0",
+    "matched bringup no-wait paging=False paired clocks=740 pairs=47"
+  ],
+  "full_boot": false,
+  "logs_sha256": {
+    "/home/deano/fes/out/cache/pcp5-100/scalar-admission-exact.JIXZED/focused-target100.log": "a2707b1de787e5ab1a4683d4a2952cd5b5f7478dd3ac4b9a54619e9b27ff4b2a",
+    "/home/deano/fes/out/cache/pcp5-100/scalar-admission-exact.JIXZED/focused-bringup.log": "dde8d476f9197ad67c13020336545a2ba8511952288300c43304808fa10ab058",
+    "/data/projects/fes-pcp5-x87-ea-csa-DnvgwC/target100-exec.log": "c5bd0424ff721499df9c8be6661c3bfe6cbea34ae1d2b55e282a71c50e627a6a",
+    "/data/projects/fes-pcp5-x87-ea-csa-DnvgwC/bringup-exec.log": "0ee5552e10613d2a811262ab1f620ea1f69da3324c6207eaa097c27ddf7bc3c7",
+    "/data/projects/fes-pcp5-x87-ea-csa-DnvgwC/sat.log": "89cff620e38cb3d03a381afa6f576b537b08152fb68395d4c21a7a2c1a77aabf",
+    "/data/projects/fes-pcp5-x87-ea-csa-DnvgwC/effective_offset_miter.sv": "68cb585b01b369efb1cd32f4076987fa6dd1f20163ee514c0884fcddf9a68cec",
+    "/data/projects/fes-pcp5-x87-ea-csa-DnvgwC/source.txt": "b6953ee0564a28870cb28a02c94034ab76b7add0a146d1a7dfed4d6494874233",
+    "/home/deano/fes/out/cache/pcp5-100/scalar-admission-split/admission-equivalence.log": "89337cb410f302d008f94bc3d56580643708766dbd7f13c924a9fce770dec492",
+    "/home/deano/fes/out/cache/pcp5-100/scalar-admission-split/bringup-source-equivalence.log": "2d71e0f325254e3ced8c6249e6e13e338c13e92fc95090f53fb6e8bffe04dfe4",
+    "/home/deano/fes/out/cache/pcp5-100/scalar-admission-split/frozen-rtl.sha256": "d853483982a68e27994c33c58411c055edbb4a48be09db55f7b9727111f75e29",
+    "/home/deano/fes/out/cache/pcp5-100/scalar-admission-exact.JIXZED/target100-replay.log": "8661d5fa2467c21d42893d61cc606c2b9a2119e3c999d153c353dc78b762d03e",
+    "/home/deano/fes/out/cache/pcp5-100/scalar-admission-exact.JIXZED/target100-no-wait.log": "8a51661a3e1196937cac4907dad12367c0308ad4eb374ebe93cceb6d1a3e258a",
+    "/home/deano/fes/out/cache/pcp5-100/scalar-admission-exact.JIXZED/bringup-replay.log": "f5eec5ca98d41742bfafe6a5dec6f31dbddeff7b14de05dd721277186f9e45b9",
+    "/home/deano/fes/out/cache/pcp5-100/scalar-admission-exact.JIXZED/bringup-no-wait.log": "dd68e777139751e6d2b2bc49700cdb7972cccdd0beb1294815432b521abfed91"
+  }
+}

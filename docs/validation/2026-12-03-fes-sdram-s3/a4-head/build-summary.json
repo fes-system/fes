@@ -1,0 +1,10 @@
+{
+  "build_id": "dd3dd47f9525216bb33e00cf14e16392",
+  "classification": "de25-ramtest_managed-package-candidate",
+  "hardware_acceptance": false,
+  "model": "sdram",
+  "normal_kit_acceptance": false,
+  "package_timing_admission": true,
+  "rbf_sha256": "2a24cef3db57c4ac6f295304c3d02adb52c0fbcfadea71e96934110d66429aa1",
+  "revision": "1ee25ed8f298298e0a304ddbf14f951b0ce8acd0"
+}

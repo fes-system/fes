@@ -1,0 +1,61 @@
+--- bochs_oracle.cpp
++++ bochs_oracle.cpp
+@@ -19,7 +19,7 @@
+ #include "iodev/iodev.h"
+ #include "memory/memory-bochs.h"
+ #include "pc_system.h"
+-#if BX_CPU_LEVEL == 4
++#if BX_CPU_LEVEL == 5
+ #include "cpu/cpuid.h"
+ // The CPU models' numbers, as cpu/init.cc counts them from cpudb.h.
+ #define bx_define_cpudb(model) bx_cpudb_##model,
+@@ -38,8 +38,8 @@
+ #include <string>
+ #include <utility>
+
+-#if (BX_CPU_LEVEL != 3 && BX_CPU_LEVEL != 4) || !BX_SUPPORT_FPU || BX_SUPPORT_SMP || BX_SUPPORT_X86_64 || !BX_X86_DEBUGGER
+-#error "the FES i386 oracle requires Bochs configured by scripts/fes_i386_oracle.py or scripts/fes_i486_oracle.py"
++#if (BX_CPU_LEVEL != 5) || !BX_SUPPORT_FPU || BX_SUPPORT_SMP || BX_SUPPORT_X86_64 || !BX_X86_DEBUGGER
++#error "PCP5 requires 32-bit, uniprocessor Bochs at CPU level 5"
+ #endif
+
+ // Bochs' decoder (cpu/decoder/fetchdecode32.cc). Opcodes the configured CPU
+@@ -142,22 +142,16 @@
+         static bx_param_bool_c value(nullptr, "fes_false", "", "", 0);
+         return &value;
+     }
+-#if BX_CPU_LEVEL == 4
+-    // Level 4 builds its CPU from a model and two feature lists. Bochs has
+-    // one 486 model, an i486DX4 (cpu/cpudb/intel/i486dx4.cc), which enables
+-    // VME: it is excluded, so CR4 has no writable bit and reads zero, as on
+-    // a 486 without VME, PVI or PSE.
++    // Use the original Pentium model, with its stock feature mask and no MMX.
+     bx_param_enum_c *get_param_enum(const char *, bx_param_c *) override {
+-        static const char *models[] = {"i486dx4", nullptr};
+-        static bx_param_enum_c value(nullptr, "fes_model", "", "", models, bx_cpudb_i486dx4, bx_cpudb_i486dx4);
++        static const char *models[] = {"pentium", nullptr};
++        static bx_param_enum_c value(nullptr, "fes_p5_model", "", "", models, bx_cpudb_pentium, bx_cpudb_pentium);
+         return &value;
+     }
+-    bx_param_string_c *get_param_string(const char *name, bx_param_c *) override {
+-        static bx_param_string_c exclude(nullptr, "fes_exclude", "", "", "vme");
+-        static bx_param_string_c none(nullptr, "fes_none", "", "", "");
+-        return std::strcmp(name, BXPN_CPU_EXCLUDE_FEATURES) ? &none : &exclude;
+-    }
+-#endif
++    bx_param_string_c *get_param_string(const char *, bx_param_c *) override {
++        static bx_param_string_c empty(nullptr, "fes_empty", "", "", "");
++        return &empty;
++    }
+ };
+ FalseParameters parameters;
+
+@@ -420,7 +414,7 @@
+         bus = nullptr;
+     }
+
+-    std::string name() const override { return BX_CPU_LEVEL == 4 ? "bochs-level4" : "bochs-level3"; }
++    std::string name() const override { return "bochs-level5-pentium"; }
+
+     Decoded decode(const uint8_t *bytes, unsigned available, bool code32) const override {
+         Decoded result;

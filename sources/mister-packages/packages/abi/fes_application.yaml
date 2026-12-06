@@ -1,0 +1,378 @@
+schema: mister-packages.v1
+kind: abi
+id: fes.application
+description: >-
+  Composable FES application mailbox. Video is required by v1 admission;
+  gamepad, media and fixed stereo PCM audio are independently declared capabilities.
+major: 1
+minor: 0
+tag: 3
+constants:
+  - name: FesApplicationSignature
+    value: 0xf5000000
+  - name: FesApplicationRequestMask
+    value: 0x80000000
+  - name: FesApplicationOpcodeMask
+    value: 0x7f000000
+  - name: FesApplicationIndexMask
+    value: 0x00ff0000
+  - name: FesApplicationArgumentMask
+    value: 0x0000ffff
+  - name: FesApplicationAckMask
+    value: 0x00800000
+  - name: FesApplicationErrorMask
+    value: 0x00400000
+  - name: FesApplicationResponseMask
+    value: 0x0000ffff
+  - name: FesApplicationIdentityMagic0
+    value: 0x4546
+  - name: FesApplicationIdentityMagic1
+    value: 0x3153
+  - name: FesApplicationTransportMajor
+    value: 1
+  - name: FesApplicationTransportMinor
+    value: 0
+  - name: FesApplicationAbiTag
+    value: 3
+  - name: FesApplicationAbiMajor
+    value: 1
+  - name: FesApplicationAbiMinor
+    value: 0
+  - name: FesApplicationIdentityMagic0Index
+    value: 0
+  - name: FesApplicationIdentityMagic1Index
+    value: 1
+  - name: FesApplicationIdentityTransportMajorIndex
+    value: 2
+  - name: FesApplicationIdentityTransportMinorIndex
+    value: 3
+  - name: FesApplicationIdentityAbiTagIndex
+    value: 4
+  - name: FesApplicationIdentityAbiMajorIndex
+    value: 5
+  - name: FesApplicationIdentityAbiMinorIndex
+    value: 6
+  - name: FesApplicationIdentityCapabilitiesIndex
+    value: 7
+  - name: FesApplicationIdentityBuildIDStartIndex
+    value: 8
+  - name: FesApplicationIdentityWordCount
+    value: 16
+  - name: FesApplicationOpcodeIdentity
+    value: 1
+  - name: FesApplicationOpcodeExecution
+    value: 2
+  - name: FesApplicationOpcodeButtons
+    value: 3
+  - name: FesApplicationOpcodeMediaBegin
+    value: 4
+  - name: FesApplicationOpcodeMediaData
+    value: 5
+  - name: FesApplicationOpcodeMediaCommit
+    value: 6
+  - name: FesApplicationControlIndex
+    value: 0
+  - name: FesApplicationExecutionHoldReset
+    value: 0
+  - name: FesApplicationExecutionRelease
+    value: 1
+  - name: FesApplicationErrorInvalidOpcode
+    value: 1
+  - name: FesApplicationErrorInvalidIndex
+    value: 2
+  - name: FesApplicationErrorInvalidArgument
+    value: 3
+  - name: FesApplicationErrorInvalidState
+    value: 4
+  - name: FesApplicationButtonUp
+    value: 1
+  - name: FesApplicationButtonDown
+    value: 2
+  - name: FesApplicationButtonLeft
+    value: 4
+  - name: FesApplicationButtonRight
+    value: 8
+  - name: FesApplicationButtonA
+    value: 16
+  - name: FesApplicationButtonB
+    value: 32
+  - name: FesApplicationButtonSelect
+    value: 64
+  - name: FesApplicationButtonStart
+    value: 128
+  - name: FesApplicationButtonMask
+    value: 255
+  - name: FesApplicationMediaMinBytes
+    value: 1
+  - name: FesApplicationMediaMaxBytes
+    value: 16384
+  - name: FesApplicationMediaDataPairIndex
+    value: 0
+  - name: FesApplicationMediaDataTailIndex
+    value: 1
+  - name: FesApplicationOpcodeMediaStreamInfo
+    value: 7
+  - name: FesApplicationOpcodeMediaStreamBegin
+    value: 8
+  - name: FesApplicationOpcodeMediaStreamChunk
+    value: 9
+  - name: FesApplicationOpcodeMediaStreamData
+    value: 10
+  - name: FesApplicationOpcodeMediaStreamCommit
+    value: 11
+  - name: FesApplicationOpcodeMediaStreamAbort
+    value: 12
+  - name: FesApplicationMediaStreamMinBytes
+    value: 1
+  - name: FesApplicationMediaStreamGuaranteedMaxBytes
+    value: 32768
+  - name: FesApplicationMediaStreamMaxBytes
+    value: 33554432
+  - name: FesApplicationMediaStreamChunkMaxBytes
+    value: 512
+  - name: FesApplicationMediaStreamInfoMinLoIndex
+    value: 0
+  - name: FesApplicationMediaStreamInfoMinHiIndex
+    value: 1
+  - name: FesApplicationMediaStreamInfoMaxLoIndex
+    value: 2
+  - name: FesApplicationMediaStreamInfoMaxHiIndex
+    value: 3
+  - name: FesApplicationMediaStreamInfoChunkMaxIndex
+    value: 4
+  - name: FesApplicationMediaStreamBeginTotalLoIndex
+    value: 0
+  - name: FesApplicationMediaStreamBeginTotalHiIndex
+    value: 1
+  - name: FesApplicationMediaStreamBeginCRC32LoIndex
+    value: 2
+  - name: FesApplicationMediaStreamBeginCRC32HiIndex
+    value: 3
+  - name: FesApplicationMediaStreamChunkOffsetLoIndex
+    value: 0
+  - name: FesApplicationMediaStreamChunkOffsetHiIndex
+    value: 1
+  - name: FesApplicationMediaStreamChunkLengthIndex
+    value: 2
+  - name: FesApplicationMediaStreamCRC32Initial
+    value: 0xffffffff
+  - name: FesApplicationMediaStreamCRC32Polynomial
+    value: 0xedb88320
+  - name: FesApplicationMediaStreamCRC32FinalXor
+    value: 0xffffffff
+  - name: FesApplicationOpcodeControllerButtons
+    value: 13
+  - name: FesApplicationOpcodeControllerKeypad
+    value: 14
+  - name: FesApplicationControllerPortCount
+    value: 2
+  - name: FesApplicationControllerButtonMask
+    value: 255
+  - name: FesApplicationControllerKeypadMask
+    value: 4095
+  # Opcodes 15–17 are retired and must not be reassigned.
+  # fes.memory.hps-ddr 1.0. The core owns these HPS DDR3 bytes, the MiSTer
+  # core DDRAM window. Linux boots with mem=511M memmap=513M$511M and never
+  # allocates them; the kernel framebuffer below 0x30000000 is not included.
+  - name: FesApplicationHpsDdrWindowBase
+    value: 0x30000000
+  - name: FesApplicationHpsDdrWindowBytes
+    value: 0x10000000
+  # fpga2sdram cfg_* inputs of the MiSTer sysmem layout. U-Boot latches the
+  # boot splash's copy with staticcfg.applycfg; a core must drive the same
+  # values. Port 0: 128-bit Avalon-MM, command 0, data FIFOs 0 and 1.
+  # Port 1: 64-bit, command 1, FIFO 2. Port 2: 64-bit, command 2, FIFO 3.
+  - name: FesApplicationHpsDdrCfgPortWidth
+    value: 0x016
+  - name: FesApplicationHpsDdrCfgCportType
+    value: 0x03f
+  - name: FesApplicationHpsDdrCfgCportWfifoMap
+    value: 0x000d0
+  - name: FesApplicationHpsDdrCfgCportRfifoMap
+    value: 0x000d0
+  - name: FesApplicationHpsDdrCfgWfifoCportMap
+    value: 0x2100
+  - name: FesApplicationHpsDdrCfgRfifoCportMap
+    value: 0x2100
+  - name: FesApplicationHpsDdrCfgAxiMmSelect
+    value: 0x00
+  - name: FesApplicationHpsDdrMaxBurst
+    value: 128
+  # fes.video.menu-display 1.0: fixed, runtime-owned reserved DDR slots.
+  - name: FesApplicationOpcodeMenuInfo
+    value: 18
+  - name: FesApplicationOpcodeMenuConfigure
+    value: 19
+  - name: FesApplicationOpcodeMenuControl
+    value: 20
+  - name: FesApplicationOpcodeMenuSubmit
+    value: 21
+  - name: FesApplicationMenuWidth
+    value: 1280
+  - name: FesApplicationMenuHeight
+    value: 720
+  - name: FesApplicationMenuStride
+    value: 5120
+  - name: FesApplicationMenuFrameBytes
+    value: 3686400
+  - name: FesApplicationMenuSlotBytes
+    value: 4194304
+  - name: FesApplicationMenuSlotCount
+    value: 2
+  - name: FesApplicationMenuPixelFormat
+    value: 1
+  - name: FesApplicationMenuLayout
+    value: 1
+  - name: FesApplicationMenuStateConfigured
+    value: 1
+  - name: FesApplicationMenuStateEnabled
+    value: 2
+  - name: FesApplicationMenuStatePending
+    value: 4
+  - name: FesApplicationMenuStateQuiesced
+    value: 8
+  - name: FesApplicationMenuStateFaulted
+    value: 16
+  - name: FesApplicationMenuControlQuiesce
+    value: 0
+  - name: FesApplicationMenuControlEnable
+    value: 1
+  - name: FesApplicationMenuSubmitSequenceLoIndex
+    value: 0
+  - name: FesApplicationMenuSubmitSequenceHiIndex
+    value: 1
+  - name: FesApplicationMenuSubmitCommitIndex
+    value: 2
+  - name: FesApplicationMenuInfoWidthIndex
+    value: 0
+  - name: FesApplicationMenuInfoHeightIndex
+    value: 1
+  - name: FesApplicationMenuInfoStrideIndex
+    value: 2
+  - name: FesApplicationMenuInfoFrameBytesLoIndex
+    value: 3
+  - name: FesApplicationMenuInfoFrameBytesHiIndex
+    value: 4
+  - name: FesApplicationMenuInfoSlotBytesLoIndex
+    value: 5
+  - name: FesApplicationMenuInfoSlotBytesHiIndex
+    value: 6
+  - name: FesApplicationMenuInfoPixelFormatIndex
+    value: 7
+  - name: FesApplicationMenuInfoSlotCountIndex
+    value: 8
+  - name: FesApplicationMenuInfoStateIndex
+    value: 9
+  - name: FesApplicationMenuInfoSequenceLoIndex
+    value: 10
+  - name: FesApplicationMenuInfoSequenceHiIndex
+    value: 11
+  - name: FesApplicationMenuInfoUnderflowsLoIndex
+    value: 12
+  - name: FesApplicationMenuInfoUnderflowsHiIndex
+    value: 13
+  # fes.video.menu-blitter 1.1: the menu firmware runs command lists from the
+  # window into a menu slot. Lists and the texture heap are window offsets.
+  # 1.1 adds EXPAND.
+  - name: FesApplicationOpcodeMenuBlit
+    value: 22
+  - name: FesApplicationMenuBlitFirstIndex
+    value: 0
+  - name: FesApplicationMenuBlitCountIndex
+    value: 1
+  - name: FesApplicationMenuBlitRunIndex
+    value: 2
+  - name: FesApplicationMenuBlitStateIndex
+    value: 3
+  - name: FesApplicationMenuBlitCompletedIndex
+    value: 4
+  - name: FesApplicationMenuBlitListOffset
+    value: 0x00800000
+  - name: FesApplicationMenuBlitListBytes
+    value: 0x00100000
+  - name: FesApplicationMenuBlitCommandBytes
+    value: 32
+  - name: FesApplicationMenuBlitCommandCount
+    value: 32768
+  - name: FesApplicationMenuBlitHeapOffset
+    value: 0x01000000
+  - name: FesApplicationMenuBlitHeapBytes
+    value: 0x04000000
+  - name: FesApplicationMenuBlitOpEnd
+    value: 0
+  - name: FesApplicationMenuBlitOpFill
+    value: 1
+  - name: FesApplicationMenuBlitOpFillBlend
+    value: 2
+  - name: FesApplicationMenuBlitOpCopy
+    value: 3
+  - name: FesApplicationMenuBlitOpBlend
+    value: 4
+  - name: FesApplicationMenuBlitOpExpand
+    value: 5
+  - name: FesApplicationMenuBlitStateBusy
+    value: 1
+  - name: FesApplicationMenuBlitStateFaulted
+    value: 2
+  - name: FesApplicationMenuBlitStateFaultShift
+    value: 8
+  - name: FesApplicationMenuBlitFaultList
+    value: 1
+  - name: FesApplicationMenuBlitFaultOp
+    value: 2
+  - name: FesApplicationMenuBlitFaultRect
+    value: 3
+  - name: FesApplicationMenuBlitFaultSource
+    value: 4
+  - name: FesApplicationMenuBlitFaultReserved
+    value: 5
+interfaces:
+  - id: fes.gamepad
+    major: 1
+    minor: 0
+    capability_bit: 0
+  - id: fes.video.fixed-720p60
+    major: 1
+    minor: 0
+    capability_bit: 1
+  - id: fes.media.blob
+    major: 1
+    minor: 0
+    capability_bit: 2
+  - id: fes.media.blob-stream
+    major: 1
+    minor: 0
+    capability_bit: 3
+  - id: fes.audio.pcm-s16-stereo-48k
+    major: 1
+    minor: 0
+    capability_bit: 4
+  - id: fes.gamepad.ports
+    major: 1
+    minor: 0
+    capability_bit: 5
+  - id: fes.keypad.ports
+    major: 1
+    minor: 0
+    capability_bit: 6
+  # Capability bit 7 is retired and must not be reassigned.
+  - id: fes.memory.hps-ddr
+    major: 1
+    minor: 0
+    capability_bit: 8
+  - id: fes.video.menu-display
+    major: 1
+    minor: 0
+    capability_bit: 9
+  - id: fes.video.menu-blitter
+    major: 1
+    minor: 1
+    capability_bit: 10
+  # fes.video.session-display 1.0 is the in-session plane a running
+  # application machine blends launcher frames through, as on fes.computer.
+  # It reuses the menu opcodes 18-21 and needs fes.memory.hps-ddr. It is not
+  # fes.video.menu-display, which stays the idle MENU firmware's contract.
+  - id: fes.video.session-display
+    major: 1
+    minor: 0
+    capability_bit: 11

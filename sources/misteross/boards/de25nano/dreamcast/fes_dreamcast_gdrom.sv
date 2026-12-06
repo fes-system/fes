@@ -1,0 +1,368 @@
+// Headless read-only GD-ROM transport. The host polls one ordered PIO request
+// and stages one DMA word at a time. All ports are on the Holly bus clock.
+module fes_dreamcast_gdrom (
+    input  logic clk, reset, running,
+    input  logic cpu_clk,
+    input  logic [31:0] trace_retired_pc, trace_fault_pc,
+    input  logic [3:0] trace_fault,
+    input  logic [27:0] trace_bus_flags,
+    input  logic [31:0] trace_bus_address, trace_bus_rdata,
+    input  logic [95:0] trace_c2dma,
+    input  logic [4:0] trace_render,
+    input  logic [3:0] trace_video_events,
+    input  logic [31:0] trace_fb_control, trace_fb_size,
+    input  logic scanout_latch, scanout_field,
+    input  logic [23:0] scanout_address,
+    output logic scanout_239_enable,
+    input  logic [5:0] host_address,
+    input  logic host_read, host_write,
+    input  logic [3:0] host_byteenable,
+    input  logic [31:0] host_writedata,
+    output logic host_readdatavalid, host_writeresponsevalid,
+    output logic [31:0] host_readdata,
+    input  logic pio_valid,
+    input  logic [28:0] pio_address,
+    input  logic [3:0] pio_mask,
+    input  logic pio_write,
+    input  logic [31:0] pio_wdata,
+    output logic pio_ready, pio_rvalid,
+    output logic [31:0] pio_rdata,
+    input  logic g2_valid, g2_pio, g2_write,
+    input  logic [28:0] g2_address,
+    input  logic [3:0] g2_mask,
+    input  logic [31:0] g2_wdata,
+    output logic g2_ready,
+    output logic [31:0] g2_rdata,
+    input  logic aica_native, aica_running, aica_fault, aica_release,
+    input  logic [31:0] aica_pc, aica_mailbox, aica_fault_op,
+    output logic [1:0] irq,
+    output logic dma_valid,
+    input  logic dma_ready,
+    output logic [31:0] dma_data,
+    input  logic maple_tx_valid, maple_tx_last, maple_cancel, maple_rx_ready,
+    input  logic [1:0] maple_port,
+    input  logic [2:0] maple_tx_operation,
+    input  logic [31:0] maple_tx_data,
+    output logic maple_tx_ready, maple_rx_valid, maple_rx_last,
+    output logic [31:0] maple_rx_data
+);
+    typedef enum logic [1:0] {IDLE, REQUEST, RESPONSE} pio_state_t;
+    pio_state_t state;
+    logic was_running, dma_pending;
+    logic [1:0] irq_pending;
+    logic [15:0] epoch, request_token;
+    logic [6:0] request_info;
+    logic [28:0] request_address;
+    logic [31:0] request_data, pio_reply, dma_staging, consumed;
+    wire host_full_write = host_write && host_byteenable == 4'hf;
+    wire current_epoch = host_writedata[31:16] == epoch;
+    logic [7:0] trace_index;
+    logic [95:0] c2_snapshot;
+    logic [31:0] selected_trace;
+    logic [15:0] menu_buttons, last_menu_buttons;
+    wire select_trace = host_full_write && host_address == 'h2c;
+    wire [31:0] trace_data, trace_status, trace_identity;
+    wire trace_trigger = aica_release || (g2_ready && g2_valid && request_info[5:0] == 6'h3f &&
+                         request_address == 29'h00702c00 && request_data == 32'h00000300);
+
+    fes_dreamcast_aica_trace aica_trace (
+        .clk, .cpu_clk, .reset, .trigger(trace_trigger), .token(request_token),
+        .capture_live(select_trace && host_writedata[7:0] == 8'h80),
+        .retired_pc(trace_retired_pc), .fault_pc(trace_fault_pc), .fault(trace_fault),
+        .bus_flags(trace_bus_flags), .bus_address(trace_bus_address), .bus_rdata(trace_bus_rdata),
+        .g2_address, .g2_wdata, .index(select_trace ? host_writedata[7:0] : trace_index),
+        .data(trace_data), .status(trace_status), .identity(trace_identity)
+    );
+
+    // Capture each HDMI source acquisition, including repeated fields. The host
+    // can distinguish interlace from game buffer flips using the field and address.
+    logic [31:0] ticks, started, frame_seq, write_stalls, texture_stalls, divisions;
+    logic active;
+    logic [24:0] last_address;
+    logic [31:0] scan_tick, scan_seq;
+    logic [5:0][31:0] completed;
+    logic [8:0][31:0] profile_snapshot;
+    always_ff @(posedge clk) begin
+        if (reset || !running) begin
+            ticks <= 0;
+            started <= 0;
+            frame_seq <= 0;
+            active <= 0;
+            completed <= '0;
+            write_stalls <= 0;
+            texture_stalls <= 0;
+            divisions <= 0;
+            last_address <= 0;
+            scan_tick <= 0;
+            scan_seq <= 0;
+        end else begin
+            ticks <= ticks + 1'b1;
+            if (trace_render[0]) begin
+                started <= ticks;
+                frame_seq <= frame_seq + 1'b1;
+                active <= 1;
+                write_stalls <= 0;
+                texture_stalls <= 0;
+                divisions <= 0;
+            end else if (active) begin
+                if (trace_render[2]) write_stalls <= write_stalls + 1'b1;
+                if (trace_render[3]) texture_stalls <= texture_stalls + 1'b1;
+                if (trace_render[4]) divisions <= divisions + 1'b1;
+                if (trace_render[1]) begin
+                    completed <= {divisions, texture_stalls, write_stalls, ticks, started, frame_seq};
+                    active <= 0;
+                end
+            end
+            if (scanout_latch) begin
+                scan_tick <= ticks;
+                scan_seq <= scan_seq + 1'b1;
+                last_address <= {scanout_field, scanout_address};
+            end
+        end
+        if (reset) profile_snapshot <= '0;
+        else if (select_trace && host_writedata[7:0] == 8'h90)
+            profile_snapshot <= {{7'b0,last_address}, scan_tick, scan_seq, completed};
+    end
+
+    // Bits [1:0] denote applied FB_R_CTRL/FB_R_SIZE writes, [3:2] VBlank
+    // out/in IRQ pulses. Keep the first mode writes, even repeated values,
+    // so the host cannot miss a transient mode between polls.
+    logic [15:0] vblank_in_count, vblank_out_count;
+    logic [31:0] vblank_in_tick, vblank_out_tick;
+    logic [4:0] boot_length, boot_committed_length;
+    logic boot_full;
+    // Keep this small diagnostic bank in logic. The slot/value/strobe stage
+    // separates reset-sensitive capture state from the bank's write inputs.
+    (* ramstyle = "logic" *) logic [127:0] boot_history [0:15];
+    (* preserve *) logic boot_pending;
+    (* preserve *) logic [3:0] boot_pending_slot;
+    (* preserve *) logic [127:0] boot_pending_value;
+    logic [4:0][31:0] boot_snapshot;
+    localparam logic [1:0] SCANOUT_239_ON_DEMAND = 2'd2;
+    logic [1:0] scanout_239_mode;
+    logic guest_239_active, saw_239_request, saw_239_latch;
+    logic [15:0] first_239_request_vblank, first_239_latch_vblank;
+    wire guest_239_request = running && trace_fb_control[0] && trace_fb_size[19:10] == 10'd238;
+    assign scanout_239_enable = scanout_239_mode == 2'd1 ||
+                                (scanout_239_mode == SCANOUT_239_ON_DEMAND && guest_239_active);
+    // Reset invalidates every history slot via boot_length. Do not feed the
+    // fabric reset into the RAM write logic: any write on the reset edge can
+    // only hit an unpublished slot and is unreachable after reset.
+    wire boot_history_write = running && was_running && (|trace_video_events[1:0]) && !boot_length[4];
+    always_ff @(posedge clk) begin
+        if (reset) scanout_239_mode <= SCANOUT_239_ON_DEMAND;
+        else if (!running && host_full_write && host_address == 'h30 &&
+                 (host_writedata & 32'hffff_fffc) == 32'h5649_4400 && host_writedata[1:0] != 2'd3)
+            scanout_239_mode <= host_writedata[1:0];
+
+        // The PVR descriptor and scanout reader are in the same clock domain.
+        // Register the guest's request before it reaches framebuffer fetch.
+        guest_239_active <= !reset && guest_239_request;
+        if (reset || (running && !was_running)) begin
+            saw_239_request <= 0;
+            saw_239_latch <= 0;
+            first_239_request_vblank <= 0;
+            first_239_latch_vblank <= 0;
+        end else begin
+            if (guest_239_request && !saw_239_request) begin
+                saw_239_request <= 1;
+                first_239_request_vblank <= vblank_in_count;
+            end
+            if (guest_239_request && scanout_latch && !saw_239_latch) begin
+                saw_239_latch <= 1;
+                first_239_latch_vblank <= vblank_in_count;
+            end
+        end
+
+        if (reset || (running && !was_running)) begin
+            vblank_in_count <= 0;
+            vblank_out_count <= 0;
+            vblank_in_tick <= 0;
+            vblank_out_tick <= 0;
+            boot_length <= 0;
+            boot_committed_length <= 0;
+            boot_full <= 0;
+        end else begin
+            boot_committed_length <= boot_length;
+            if (running) begin
+                if (trace_video_events[2]) begin
+                    vblank_in_count <= vblank_in_count + 1'b1;
+                    vblank_in_tick <= ticks;
+                end
+                if (trace_video_events[3]) begin
+                    vblank_out_count <= vblank_out_count + 1'b1;
+                    vblank_out_tick <= ticks;
+                end
+                if (|trace_video_events[1:0]) begin
+                    if (boot_history_write) boot_length <= boot_length + 1'b1;
+                    else boot_full <= 1;
+                end
+            end
+        end
+        // The last counted event commits on this snapshot edge, before
+        // the host can read any of its words.
+        if (reset) boot_snapshot <= '0;
+        else if (select_trace && host_writedata[7:0] == 8'ha1)
+            boot_snapshot <= {ticks, vblank_out_tick, vblank_in_tick, vblank_in_count, vblank_out_count,
+                              24'b0, running, scanout_239_enable, boot_full, boot_length};
+    end
+
+    always_ff @(posedge clk) begin
+        boot_pending <= boot_history_write;
+        if (boot_history_write) begin
+            boot_pending_slot <= boot_length[3:0];
+            boot_pending_value <= {trace_fb_size, trace_fb_control,
+                vblank_in_count[14:0], vblank_out_count[14:0], trace_video_events[1:0], ticks};
+        end
+        if (boot_pending) boot_history[boot_pending_slot] <= boot_pending_value;
+    end
+
+    always_comb
+        casez (trace_index)
+            8'h88: selected_trace = c2_snapshot[31:0];
+            8'h89: selected_trace = c2_snapshot[63:32];
+            8'h8a: selected_trace = c2_snapshot[95:64];
+            8'h8b: selected_trace = 32'h43324431; // C2D1
+            8'h90,8'h91,8'h92,8'h93,8'h94,8'h95,8'h96,8'h97,8'h98:
+                selected_trace = profile_snapshot[trace_index[3:0]];
+            8'h99: selected_trace = 32'h50524631; // PRF1
+            8'ha0: selected_trace = 32'h56425431; // VBT1
+            8'ha1, 8'ha2, 8'ha3, 8'ha4, 8'ha5:
+                selected_trace = boot_snapshot[trace_index[2:0] - 3'd1];
+            8'ha6: selected_trace = {27'b0, scanout_239_enable, saw_239_latch, saw_239_request, scanout_239_mode};
+            8'ha7: selected_trace = {first_239_request_vblank, first_239_latch_vblank};
+            8'hac: selected_trace = aica_pc;
+            8'had: selected_trace = aica_mailbox;
+            8'hae: selected_trace = {30'b0, aica_fault, aica_running};
+            8'haf: selected_trace = aica_fault_op;
+            8'b11??????: selected_trace = {1'b0, trace_index[5:2]} < boot_committed_length
+                ? boot_history[trace_index[5:2]][{trace_index[1:0],5'b0} +: 32] : '0;
+            default: selected_trace = trace_data;
+        endcase
+
+    fes_dreamcast_menu_controller menu_controller (
+        .clk, .reset(reset || !running), .cancel(maple_cancel),
+        .tx_valid(maple_tx_valid), .tx_last(maple_tx_last), .port_number(maple_port),
+        .tx_operation(maple_tx_operation), .tx_data(maple_tx_data), .tx_ready(maple_tx_ready),
+        .rx_ready(maple_rx_ready), .rx_valid(maple_rx_valid), .rx_last(maple_rx_last), .rx_data(maple_rx_data),
+        .buttons(menu_buttons), .last_buttons(last_menu_buttons)
+    );
+
+    always_ff @(posedge clk)
+        if (reset || !running)
+            menu_buttons <= 0;
+        else if (host_full_write && host_address == 'h3c)
+            menu_buttons <= host_writedata[15:0];
+
+    assign pio_ready = running && state == RESPONSE && !request_info[6];
+    assign g2_ready = running && state == RESPONSE && request_info[6];
+    assign g2_rdata = pio_reply;
+    assign irq = running ? irq_pending : 2'b00;
+    // Fence the DMA queue during a task-file access so the software drive
+    // observes already-accepted words before changing the command or resetting.
+    assign dma_valid = running && dma_pending && state == IDLE && !pio_valid && !g2_valid;
+
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            host_readdatavalid <= 0;
+            host_writeresponsevalid <= 0;
+            host_readdata <= 0;
+            trace_index <= 0;
+            c2_snapshot <= 0;
+        end else begin
+            host_readdatavalid <= host_read;
+            host_writeresponsevalid <= host_write;
+            if (select_trace) begin
+                trace_index <= host_writedata[7:0];
+                if (host_writedata[7:0] == 8'h88)
+                    c2_snapshot <= trace_c2dma;
+            end
+            if (host_read) begin
+                case (host_address)
+                    'h00: host_readdata <= 32'h44434731; // DCG1
+                    'h04: host_readdata <= {epoch, 12'b0, aica_native, dma_pending, state == REQUEST, running};
+                    'h08: host_readdata <= {request_token, 9'b0, request_info};
+                    'h0c: host_readdata <= request_data;
+                    'h1c: host_readdata <= consumed;
+                    'h28: host_readdata <= {3'b0, request_address};
+                    'h30: host_readdata <= selected_trace;
+                    'h34: host_readdata <= trace_status;
+                    'h38: host_readdata <= trace_identity;
+                    'h3c: host_readdata <= {last_menu_buttons, menu_buttons};
+                    default: host_readdata <= 0;
+                endcase
+            end
+        end
+    end
+
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            state <= IDLE;
+            was_running <= 0;
+            epoch <= 0;
+            request_token <= 0;
+            request_info <= 0;
+            request_address <= 0;
+            request_data <= 0;
+            pio_reply <= 0;
+            pio_rvalid <= 0;
+            pio_rdata <= 0;
+            dma_pending <= 0;
+            dma_staging <= 0;
+            dma_data <= 0;
+            consumed <= 0;
+            irq_pending <= 0;
+        end else begin
+            was_running <= running;
+            pio_rvalid <= 0;
+            if (running != was_running)
+                epoch <= epoch + 1'b1;
+            if (!running) begin
+                state <= IDLE;
+                dma_pending <= 0;
+                irq_pending <= 0;
+            end else begin
+                case (state)
+                    IDLE: if (pio_valid || g2_valid) begin
+                        request_token <= request_token + 1'b1;
+                        request_info <= pio_valid ? {2'b01, pio_write, pio_mask} :
+                                                    {1'b1, g2_pio, g2_write, g2_mask};
+                        request_address <= pio_valid ? pio_address : g2_address;
+                        request_data <= pio_valid ? pio_wdata : g2_wdata;
+                        state <= REQUEST;
+                    end
+                    REQUEST: if (host_full_write && host_address == 'h14 &&
+                                 host_writedata[31:16] == request_token) begin
+                        irq_pending <= host_writedata[1:0];
+                        if (host_writedata[2])
+                            dma_pending <= 0;
+                        state <= RESPONSE;
+                    end
+                    RESPONSE: if (request_info[6] ? g2_valid : pio_valid) begin
+                        pio_rvalid <= !request_info[6] && !request_info[4];
+                        pio_rdata <= pio_reply;
+                        state <= IDLE;
+                    end
+                    default: state <= IDLE;
+                endcase
+                if (host_full_write) begin
+                    case (host_address)
+                        'h10: pio_reply <= host_writedata;
+                        'h18: dma_staging <= host_writedata;
+                        'h20: if (current_epoch && !dma_pending && state == IDLE && !pio_valid && !g2_valid) begin
+                            dma_pending <= 1;
+                            dma_data <= dma_staging;
+                        end
+                        'h24: if (current_epoch)
+                            irq_pending <= host_writedata[1:0];
+                        default: ;
+                    endcase
+                end
+                if (dma_valid && dma_ready) begin
+                    dma_pending <= 0;
+                    consumed <= consumed + 1'b1;
+                end
+            end
+        end
+    end
+endmodule

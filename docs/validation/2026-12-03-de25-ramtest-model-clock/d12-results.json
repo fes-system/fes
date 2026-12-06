@@ -1,0 +1,404 @@
+{
+ "c64nativepal": {
+  "b_gates": {
+   "all_reported_timing_pass": true,
+   "failed_rules": 3,
+   "package_timing_admission": true,
+   "signoff_rules": 85,
+   "unreviewed_failed_rules": 0
+  },
+  "build_id_a": "de886f80279da10a75f300b877a76dc5",
+  "build_id_b": "b42cf079950656378f91d4b18d05d758",
+  "f2sdram_slave_name": {
+   "A": [
+    "slave name='parent/subsys_hps.f2sdram_adapter.axi4_sub'"
+   ],
+   "B": [
+    "slave name='parent/subsys_hps.f2sdram_adapter_axi4_sub'"
+   ],
+   "C": [
+    "slave name='parent/subsys_hps.f2sdram_adapter_axi4_sub'"
+   ]
+  },
+  "inputs_differing": [
+   "peripheral_subsys/peripheral_subsys.qsys"
+  ],
+  "inputs_identical": false,
+  "inputs_summary": "c64nativepal: 660 files A, 660 B; only-one-side 0; differing after <OUT>/<SRC>/<ID> normalisation 1",
+  "rbf_sha256": {
+   "A": "047ebe8513a57249efa8d3137710b30c7a2c1eb92e9b44559b24e148226fac80",
+   "B": "f9a298becad3dd68534652d981dc7807bfb70ab39d58b83cd7679b393160cbdb",
+   "C": "047ebe8513a57249efa8d3137710b30c7a2c1eb92e9b44559b24e148226fac80"
+  }
+ },
+ "c64pal": {
+  "b_gates": {
+   "all_reported_timing_pass": true,
+   "failed_rules": 3,
+   "package_timing_admission": true,
+   "signoff_rules": 85,
+   "unreviewed_failed_rules": 0
+  },
+  "build_id_a": "ff46cc0993290805cc9593d802896b55",
+  "build_id_b": "c09107ccdff7658f7c69fec0b87aacad",
+  "f2sdram_slave_name": {
+   "A": [
+    "slave name='parent/subsys_hps.f2sdram_adapter_axi4_sub'"
+   ],
+   "B": [
+    "slave name='parent/subsys_hps.f2sdram_adapter_axi4_sub'"
+   ],
+   "C": [
+    "slave name='parent/subsys_hps.f2sdram_adapter_axi4_sub'"
+   ]
+  },
+  "inputs_differing": [],
+  "inputs_identical": true,
+  "inputs_summary": "c64pal: 753 files A, 753 B; only-one-side 0; differing after <OUT>/<SRC>/<ID> normalisation 0",
+  "rbf_sha256": {
+   "A": "87228ea374760b394301e5e7bc0ba7005efa62c743bfb43963493e60437136ce",
+   "B": "1cb1108e6d24e91aef42686270cdafd8127925b516cbf4632209c27b7b55102d",
+   "C": "87228ea374760b394301e5e7bc0ba7005efa62c743bfb43963493e60437136ce"
+  }
+ },
+ "pc386486dx": {
+  "b_gates": {
+   "all_reported_timing_pass": true,
+   "failed_rules": 9,
+   "package_timing_admission": true,
+   "signoff_rules": 85,
+   "unreviewed_failed_rules": 0
+  },
+  "build_id_a": "c7d8bff141db7883ce013e002afa6c14",
+  "build_id_b": "61b2354537df188249a55df77af360d5",
+  "f2sdram_slave_name": {
+   "A": [
+    "slave name='parent/subsys_hps.f2sdram_adapter_axi4_sub'"
+   ],
+   "B": [
+    "slave name='parent/subsys_hps.f2sdram_adapter_axi4_sub'"
+   ],
+   "C": [
+    "slave name='parent/subsys_hps.f2sdram_adapter_axi4_sub'"
+   ]
+  },
+  "inputs_differing": [
+   "fes_mailbox/pc386_system.v",
+   "peripheral_subsys/ip/peripheral_subsys/peripheral_subsys_fes_scanout/fes_de25_pc386_standard_10/synth/pc386_system.v"
+  ],
+  "inputs_identical": false,
+  "inputs_summary": "pc386486dx: 710 files A, 710 B; only-one-side 0; differing after <OUT>/<SRC>/<ID> normalisation 2",
+  "rbf_sha256": {
+   "A": "d569f1d3a2e095256aea494c64c238c06af390c5bb74e5b7f5e7e367c2868966",
+   "B": "618f50887509fba90b76b6afb45919fdceded81613aadd51ae48d962f6410425",
+   "C": "d569f1d3a2e095256aea494c64c238c06af390c5bb74e5b7f5e7e367c2868966"
+  }
+ },
+ "pc386486sx": {
+  "b_gates": {
+   "all_reported_timing_pass": true,
+   "failed_rules": 8,
+   "package_timing_admission": true,
+   "signoff_rules": 85,
+   "unreviewed_failed_rules": 0
+  },
+  "build_id_a": "a1ffa085323687b3b802ce3449cb9be2",
+  "build_id_b": "432af748ebd87955b0cefbd8a8a03acb",
+  "f2sdram_slave_name": {
+   "A": [
+    "slave name='parent/subsys_hps.f2sdram_adapter_axi4_sub'"
+   ],
+   "B": [
+    "slave name='parent/subsys_hps.f2sdram_adapter_axi4_sub'"
+   ],
+   "C": [
+    "slave name='parent/subsys_hps.f2sdram_adapter_axi4_sub'"
+   ]
+  },
+  "inputs_differing": [
+   "fes_mailbox/pc386_system.v",
+   "peripheral_subsys/ip/peripheral_subsys/peripheral_subsys_fes_scanout/fes_de25_pc386_standard_10/synth/pc386_system.v"
+  ],
+  "inputs_identical": false,
+  "inputs_summary": "pc386486sx: 710 files A, 710 B; only-one-side 0; differing after <OUT>/<SRC>/<ID> normalisation 2",
+  "rbf_sha256": {
+   "A": "f003a69a19e2e57576cc2a1660b2e10f30e86de5b0debab126ff845464a1e38d",
+   "B": "289cf0a0074c868540487601ec5f0f0088e7d3630cadcecb4e6d23ae8d1269b4",
+   "C": "f003a69a19e2e57576cc2a1660b2e10f30e86de5b0debab126ff845464a1e38d"
+  }
+ },
+ "pcxt": {
+  "b_gates": {
+   "all_reported_timing_pass": true,
+   "failed_rules": 3,
+   "package_timing_admission": true,
+   "signoff_rules": 85,
+   "unreviewed_failed_rules": 0
+  },
+  "build_id_a": "13ea9710568bb20b552f8ab165d3bfaa",
+  "build_id_b": "549b77ec143a063e7ca34727e892fe6a",
+  "f2sdram_slave_name": {
+   "A": [
+    "slave name='parent/subsys_hps.f2sdram_adapter_axi4_sub'"
+   ],
+   "A2": [
+    "slave name='parent/subsys_hps.f2sdram_adapter_axi4_sub'"
+   ],
+   "B": [
+    "slave name='parent/subsys_hps.f2sdram_adapter_axi4_sub'"
+   ],
+   "C": [
+    "slave name='parent/subsys_hps.f2sdram_adapter_axi4_sub'"
+   ]
+  },
+  "inputs_differing": [],
+  "inputs_identical": true,
+  "inputs_summary": "pcxt: 819 files A, 819 B; only-one-side 0; differing after <OUT>/<SRC>/<ID> normalisation 0",
+  "rbf_sha256": {
+   "A": "d7b61ae526372e42ca95ab8e5f8b57a50356b13289d718c7d50eb4e4c9b4aa68",
+   "A2": "822f8521f7275d0de882063f4ce379cfeea55c0623164189609f8f296534a52d",
+   "B": "2efd97b06151e51cd6731b01780dd9cbdf88f64728c1556b3bb067e30c6df7bb",
+   "C": "29265aec44bc5269055f21a837fb7faef3908e538e4542e81fecb469dc2cc71f"
+  }
+ },
+ "ramtest": {
+  "b_gates": {
+   "all_reported_timing_pass": true,
+   "failed_rules": 3,
+   "package_timing_admission": true,
+   "signoff_rules": 85,
+   "unreviewed_failed_rules": 0
+  },
+  "build_id_a": "48e1eb95d04171a779e536fa9d6c7b8c",
+  "build_id_b": "aac3ea3aad940ac744b696dce7f3584e",
+  "f2sdram_slave_name": {
+   "A": [
+    "slave name='parent/subsys_hps.f2sdram_adapter_axi4_sub'"
+   ],
+   "B": [
+    "slave name='parent/subsys_hps.f2sdram_adapter_axi4_sub'"
+   ],
+   "C": [
+    "slave name='parent/subsys_hps.f2sdram_adapter_axi4_sub'"
+   ]
+  },
+  "inputs_differing": [],
+  "inputs_identical": true,
+  "inputs_summary": "ramtest: 701 files A, 701 B; only-one-side 0; differing after <OUT>/<SRC>/<ID> normalisation 0",
+  "rbf_sha256": {
+   "A": "b70a0f0d46d6f7af0888c338ff0df9c7f902780a5285c578e97b4d403fe20905",
+   "B": "cbb13dc58c682be92f2e54b00eae9cc80b3c3b0ee12ae9af45dee3addaa07f61",
+   "C": "b70a0f0d46d6f7af0888c338ff0df9c7f902780a5285c578e97b4d403fe20905"
+  }
+ },
+ "spectrum128": {
+  "b_gates": {
+   "all_reported_timing_pass": true,
+   "failed_rules": 3,
+   "package_timing_admission": true,
+   "signoff_rules": 85,
+   "unreviewed_failed_rules": 0
+  },
+  "build_id_a": "0d7db996d460eb90abca58fdd1ec11c6",
+  "build_id_b": "f937b982147bce12890e59e61c2c64c5",
+  "f2sdram_slave_name": {
+   "A": [
+    "slave name='parent/subsys_hps.f2sdram_adapter_axi4_sub'"
+   ],
+   "B": [
+    "slave name='parent/subsys_hps.f2sdram_adapter_axi4_sub'"
+   ],
+   "C": [
+    "slave name='parent/subsys_hps.f2sdram_adapter_axi4_sub'"
+   ]
+  },
+  "inputs_differing": [],
+  "inputs_identical": true,
+  "inputs_summary": "spectrum128: 737 files A, 737 B; only-one-side 0; differing after <OUT>/<SRC>/<ID> normalisation 0",
+  "rbf_sha256": {
+   "A": "52ba099cbc9e9daddf77aa65fea38673258d1240df2a3025cb8349826da55fea",
+   "B": "8b843e594a4301fcfd88ed1a23dfa64356b3ad62ee231742f3680f27e556764b",
+   "C": "52ba099cbc9e9daddf77aa65fea38673258d1240df2a3025cb8349826da55fea"
+  }
+ },
+ "spectrum48": {
+  "b_gates": {
+   "all_reported_timing_pass": true,
+   "failed_rules": 3,
+   "package_timing_admission": true,
+   "signoff_rules": 85,
+   "unreviewed_failed_rules": 0
+  },
+  "build_id_a": "c7eb26881f844787ee7833bb4917e567",
+  "build_id_b": "6cfb06f797ccba744d27baa6e8359188",
+  "f2sdram_slave_name": {
+   "A": [
+    "slave name='parent/subsys_hps.f2sdram_adapter_axi4_sub'"
+   ],
+   "B": [
+    "slave name='parent/subsys_hps.f2sdram_adapter_axi4_sub'"
+   ],
+   "C": [
+    "slave name='parent/subsys_hps.f2sdram_adapter_axi4_sub'"
+   ]
+  },
+  "inputs_differing": [],
+  "inputs_identical": true,
+  "inputs_summary": "spectrum48: 737 files A, 737 B; only-one-side 0; differing after <OUT>/<SRC>/<ID> normalisation 0",
+  "rbf_sha256": {
+   "A": "dd77949e38305b5aa817f70ef5001fa7713dc6680563d1e9c9c9ed57ba0cb96a",
+   "B": "00c85de43feb1c0b808cef954cb2c065fde3fa70680de5c6ad7fe9cc8584eb4c",
+   "C": "dd77949e38305b5aa817f70ef5001fa7713dc6680563d1e9c9c9ed57ba0cb96a"
+  }
+ },
+ "spectrumnative48": {
+  "b_gates": {
+   "all_reported_timing_pass": true,
+   "failed_rules": 3,
+   "package_timing_admission": true,
+   "signoff_rules": 85,
+   "unreviewed_failed_rules": 0
+  },
+  "build_id_a": "2af4266797e7c12ba9b3b68ab5c9b9a7",
+  "build_id_b": "4b8b45248fb1790798c48f57b4229f53",
+  "f2sdram_slave_name": {
+   "A": [
+    "slave name='parent/subsys_hps.f2sdram_adapter.axi4_sub'"
+   ],
+   "B": [
+    "slave name='parent/subsys_hps.f2sdram_adapter.axi4_sub'"
+   ],
+   "C": [
+    "slave name='parent/subsys_hps.f2sdram_adapter_axi4_sub'"
+   ]
+  },
+  "inputs_differing": [],
+  "inputs_identical": true,
+  "inputs_summary": "spectrumnative48: 648 files A, 648 B; only-one-side 0; differing after <OUT>/<SRC>/<ID> normalisation 0",
+  "rbf_sha256": {
+   "A": "7f6cc53da7733fc68e78e4ddb87b2f7d1ecf7d9ee17479144f9a53ede0f78ce3",
+   "B": "f6556c1b97453cc8fdd5a206e2e0390dc0036a681dfa04ccdd0f7e74db8f2ed9",
+   "C": "7f6cc53da7733fc68e78e4ddb87b2f7d1ecf7d9ee17479144f9a53ede0f78ce3"
+  }
+ },
+ "spectrumpentagon": {
+  "b_gates": {
+   "all_reported_timing_pass": true,
+   "failed_rules": 3,
+   "package_timing_admission": true,
+   "signoff_rules": 85,
+   "unreviewed_failed_rules": 0
+  },
+  "build_id_a": "e804c08b490cb7be8b739b43168f826b",
+  "build_id_b": "89d2fc3151a0b6d9c8f5b19a24e3670d",
+  "f2sdram_slave_name": {
+   "A": [
+    "slave name='parent/subsys_hps.f2sdram_adapter_axi4_sub'"
+   ],
+   "B": [
+    "slave name='parent/subsys_hps.f2sdram_adapter_axi4_sub'"
+   ],
+   "C": [
+    "slave name='parent/subsys_hps.f2sdram_adapter_axi4_sub'"
+   ]
+  },
+  "inputs_differing": [],
+  "inputs_identical": true,
+  "inputs_summary": "spectrumpentagon: 737 files A, 737 B; only-one-side 0; differing after <OUT>/<SRC>/<ID> normalisation 0",
+  "rbf_sha256": {
+   "A": "d324eca4f84dafd88045dea5b22030797cfc6724764e6cf135eb7e411242e10c",
+   "B": "cd4cbf31a5e7306e17c8d33b0f53f9cfdcf1fd471c0b7fbe24b4a6fb34a5f14e",
+   "C": "d324eca4f84dafd88045dea5b22030797cfc6724764e6cf135eb7e411242e10c"
+  }
+ },
+ "spectrumplus3": {
+  "b_gates": {
+   "all_reported_timing_pass": true,
+   "failed_rules": 3,
+   "package_timing_admission": true,
+   "signoff_rules": 85,
+   "unreviewed_failed_rules": 0
+  },
+  "build_id_a": "e646e7379b97b014b4ab12243632c0fe",
+  "build_id_b": "2ba89bedca3de4088e81996232b235d1",
+  "f2sdram_slave_name": {
+   "A": [
+    "slave name='parent/subsys_hps.f2sdram_adapter_axi4_sub'"
+   ],
+   "B": [
+    "slave name='parent/subsys_hps.f2sdram_adapter_axi4_sub'"
+   ],
+   "C": [
+    "slave name='parent/subsys_hps.f2sdram_adapter_axi4_sub'"
+   ]
+  },
+  "inputs_differing": [],
+  "inputs_identical": true,
+  "inputs_summary": "spectrumplus3: 737 files A, 737 B; only-one-side 0; differing after <OUT>/<SRC>/<ID> normalisation 0",
+  "rbf_sha256": {
+   "A": "ec5de4d37398b02f33bb0e303226407290ad39ce94a594e4987cbc2d707cdf07",
+   "B": "d6274a925ed88c50afc48eeba489b29c589396894390a11498cb8031afed0d96",
+   "C": "ec5de4d37398b02f33bb0e303226407290ad39ce94a594e4987cbc2d707cdf07"
+  }
+ },
+ "st": {
+  "b_gates": {
+   "all_reported_timing_pass": true,
+   "failed_rules": 3,
+   "package_timing_admission": true,
+   "signoff_rules": 85,
+   "unreviewed_failed_rules": 0
+  },
+  "build_id_a": "d5931333cadaf4990f4554b58d81ae6c",
+  "build_id_b": "85ad7e25df82bab508a52f1ebc04de20",
+  "f2sdram_slave_name": {
+   "A": [
+    "slave name='parent/subsys_hps.f2sdram_adapter_axi4_sub'"
+   ],
+   "B": [
+    "slave name='parent/subsys_hps.f2sdram_adapter_axi4_sub'"
+   ],
+   "C": [
+    "slave name='parent/subsys_hps.f2sdram_adapter_axi4_sub'"
+   ]
+  },
+  "inputs_differing": [],
+  "inputs_identical": true,
+  "inputs_summary": "st: 747 files A, 747 B; only-one-side 0; differing after <OUT>/<SRC>/<ID> normalisation 0",
+  "rbf_sha256": {
+   "A": "3cad9f656b29068b2e4a554fe69b8fa8a78ce07b07fee711a384b6cf32db8c40",
+   "B": "461dde1ce963b87a155a5b6dd935bb6bb79618c141fa105bdb1290be598531b1",
+   "C": "3cad9f656b29068b2e4a554fe69b8fa8a78ce07b07fee711a384b6cf32db8c40"
+  }
+ },
+ "zx81": {
+  "b_gates": {
+   "all_reported_timing_pass": true,
+   "failed_rules": 3,
+   "package_timing_admission": true,
+   "signoff_rules": 85,
+   "unreviewed_failed_rules": 0
+  },
+  "build_id_a": "40537adeb9d134aec13b15febd54e334",
+  "build_id_b": "2372899e3af1a1cd9fc956ea1c613c36",
+  "f2sdram_slave_name": {
+   "A": [
+    "slave name='parent/subsys_hps.f2sdram_adapter_axi4_sub'"
+   ],
+   "B": [
+    "slave name='parent/subsys_hps.f2sdram_adapter_axi4_sub'"
+   ],
+   "C": [
+    "slave name='parent/subsys_hps.f2sdram_adapter_axi4_sub'"
+   ]
+  },
+  "inputs_differing": [],
+  "inputs_identical": true,
+  "inputs_summary": "zx81: 703 files A, 703 B; only-one-side 0; differing after <OUT>/<SRC>/<ID> normalisation 0",
+  "rbf_sha256": {
+   "A": "6d696ddce72abdfed2e1f09cdee7f68d986a983b2ace67fbc6c48b3cb00540d5",
+   "B": "3452d160f4a92e1c2568aa586a25b5fc4de687ceeda712d49a3423d8fe5d706f",
+   "C": "6d696ddce72abdfed2e1f09cdee7f68d986a983b2ace67fbc6c48b3cb00540d5"
+  }
+ }
+}

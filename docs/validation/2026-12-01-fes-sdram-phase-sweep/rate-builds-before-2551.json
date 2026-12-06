@@ -1,0 +1,32 @@
+[
+ {
+  "point": "50mhz",
+  "RAMTEST_MHZ": "50",
+  "exit": 1,
+  "log": "build/sweep-50mhz.log"
+ },
+ {
+  "point": "120mhz",
+  "RAMTEST_MHZ": "120",
+  "exit": 1,
+  "log": "build/sweep-120mhz.log"
+ },
+ {
+  "point": "133mhz",
+  "RAMTEST_MHZ": "133",
+  "exit": 1,
+  "log": "build/sweep-133mhz.log"
+ },
+ {
+  "point": "143mhz",
+  "RAMTEST_MHZ": "143",
+  "exit": 1,
+  "log": "build/sweep-143mhz.log"
+ },
+ {
+  "point": "167mhz",
+  "RAMTEST_MHZ": "167",
+  "exit": 1,
+  "log": "build/sweep-167mhz.log"
+ }
+]

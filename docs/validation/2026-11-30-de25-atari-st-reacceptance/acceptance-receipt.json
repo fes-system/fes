@@ -1,0 +1,88 @@
+{
+  "kit_serial": "TRWU8J8G",
+  "kit_id": "de25-j8g",
+  "core_id": "fes.atari-st",
+  "model": "520st",
+  "package_id": "f3f45ca29bc1bf17c592ccb788f7357e4b3c6a65ce47c05eec85f95f13bf3d88",
+  "package_sha256": "f276c797c1d4d84961459fc287a7920113d1620e1be1a920378d68c01af27ea8",
+  "source_revision": "3f0965afa5a8b4b8900fcee31f2432c316982d00",
+  "date": "2026-11-30",
+  "verdict": "PASS",
+  "conformance": "PASS",
+  "corpus": "PASS",
+  "persistence": "PASS",
+  "record": "docs/validation/2026-11-30-de25-atari-st-reacceptance/summary.md",
+  "claims": {
+    "R1": {
+      "evidence": "powerboat:/data/de25-st-2481/claim-a1",
+      "in_use": "2026-11-30T00:57:38+02:00",
+      "free": "2026-11-30T02:37:03+02:00",
+      "smoke": "PASS",
+      "conformance": "PASS",
+      "restore": "PASS"
+    },
+    "R2": {
+      "evidence": "powerboat:/data/de25-st-2481/claim-b1",
+      "in_use": "2026-11-30T04:18:27+02:00",
+      "free": "2026-11-30T05:17:07+02:00",
+      "smoke": "PASS",
+      "conformance": "PASS",
+      "restore": "PASS"
+    }
+  },
+  "conformance_spec": "config/de25-conformance.json fes.atari-st, nothing pending",
+  "corpus_reference": "docs/validation/2026-11-07-atari-st-game-acceptance/summary.md (Hatari 2.4.1, 520ST, TOS 1.04)",
+  "cases": {
+    "xenon": {
+      "R1": "PASS",
+      "R2": "PASS",
+      "play_minutes": {
+        "R1": 17.7,
+        "R2": 24.8
+      }
+    },
+    "gomoku": {
+      "R1": "PASS",
+      "complete_games": {
+        "R1": 8
+      },
+      "board_play_seconds": {
+        "R1": 1076
+      }
+    },
+    "lurking_horror": {
+      "R1": "PASS",
+      "save_matches_hatari_same_keystrokes": {
+        "R1": "0x1c00 and 6 more seeds"
+      },
+      "disk_differs_only_in": "FES1528.SAV directory time byte"
+    },
+    "terramex_swap": {
+      "R1": "PARTIAL: launch 1 swap and 3.5 min of play seen, then the recorder failed; R2 carries the case",
+      "R2": "PASS",
+      "insert_seconds": {
+        "R1": [
+          15.0,
+          10.6
+        ],
+        "R2": [
+          14.7,
+          16.1
+        ]
+      }
+    }
+  },
+  "persistence_checks": [
+    "conformance save_kept: GEM desktop saved to a shelf floppy and kept",
+    "Lurking Horror FES1528.SAV present after Stop and relaunch, restored twice, sessions 2 and 3 end at 5 of 100 in 42 moves"
+  ],
+  "black_frames": {
+    "rule": "peak luma <= 7 (#2453)",
+    "stills": "0 of 323",
+    "recordings": "no isolated black during play; every black run is a launch or Stop transition or the Terramex screen after the disk 2 swap, which all earlier runs show"
+  },
+  "open": [
+    "long board SDRAM run waits on F6",
+    "audio-clock review (F5)"
+  ]
+}

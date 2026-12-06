@@ -1,0 +1,35 @@
+{
+  "classification": "CPU replay of a sealed checkpoint through the slice 4 gate code; not seal evidence",
+  "core_rbf_sha256": "bec534e083124ea8d1107370c0df968f66df0a77750b5a62a175ae8ff6e4d0c0",
+  "routed_json_sha256": "5c6dc13d321a888de27fbf7390c80c18a1fa5103dc5d50c04e3af5ab4112468a",
+  "nextpnr_sha256": "50422a564b41b59e4cdd920f13ce9f6a5fcc759efe7bacceed29aa8b57622920",
+  "replay_rbf_sha256": "bec534e083124ea8d1107370c0df968f66df0a77750b5a62a175ae8ff6e4d0c0",
+  "gate_module_sha256": "8f69778606757ccc2c59ddbf2208e8e496444822629739c35364bf0accab3ffa",
+  "script_sha256": "8fc40429dcb8b0b4972e3bae6711343ad80d83d57da7c7d17d7d0b1db08ef3c0",
+  "gate": {
+    "result": "pass",
+    "reasons": [],
+    "paths": 16,
+    "worst_hold_ns": 0.444,
+    "worst_setup_ns_not_gated": 0.511,
+    "profile": "QUARTUS_17_0_2_RAMTEST",
+    "declared_load": "0P",
+    "flight_ns": [
+      0.1,
+      0.7
+    ],
+    "chip_ns": {
+      "tAC": 6.0,
+      "tOH": 2.5
+    },
+    "clock_at_pad_ns": [
+      3.084,
+      5.57
+    ],
+    "input_delay_ns": [
+      -4.216,
+      2.97
+    ],
+    "classification": "nextpnr read hold only; read setup, writes and commands are gated by the Quartus check build"
+  }
+}

@@ -1,0 +1,67 @@
+{
+  "kit": "DE10 Kit A",
+  "source": "95959317a6a3f1e4ed42f05dff25e015e112dfd4",
+  "kit_bundle": "f29a495a605ac8002f6524d0346786ba954e8e7848b4eddb38965cec3683e603",
+  "kit_image": "179affbbd949d38652742a35735acf5cc9754043ab70157aa51b6cc6a1eed018",
+  "sms": {
+    "core_id": "mister.sms",
+    "package_id": "129ab7d1dbe0dbf7517c6aa89a45fee6623624394a72efc60cfa9a64243ad335",
+    "library_media": {
+      "media_id": "e35aa1b43844bd51b3573cfa53ba24bc8976e7a895e4aa6b6a4d43b5f2fc34b9",
+      "role": "blob",
+      "sha256": "e35aa1b43844bd51b3573cfa53ba24bc8976e7a895e4aa6b6a4d43b5f2fc34b9",
+      "size": 32768
+    },
+    "frame_deltas": [
+      7,
+      9
+    ]
+  },
+  "upstream_rbf": {
+    "file": "SMS_20260823.rbf",
+    "sha256": "8dc408b050a709ecb951503f203b5c2e165c04e565895fdc7b62d07471981f6d"
+  },
+  "controls": {
+    "input": "remote FES gamepad",
+    "tested": [
+      "up",
+      "down",
+      "left",
+      "right",
+      "fire 1",
+      "fire 2"
+    ],
+    "held_capture_pixel_delta": 2656,
+    "released_capture_pixel_delta": 0
+  },
+  "hdmi_audio": {
+    "sample_rate_hz": 48000,
+    "channels": 2,
+    "tone_hz_per_channel": [
+      440.4,
+      440.4
+    ],
+    "rms_dbfs": -23.288397
+  },
+  "stop_to_menu": {
+    "state": "idle",
+    "core": null,
+    "menu_display": {
+      "available": true,
+      "package_id": "789eadbe0f226bcd3301a68932f1385278f0fd8977879873efa056b92fcf32f8"
+    },
+    "active_package": null
+  },
+  "native_pong": {
+    "core_id": "fes.pong",
+    "package_id": "55497314c644d193638c861800eb6facd592f2413a6a7d27fc3f40744ce57b84",
+    "success": true,
+    "cycles": 2
+  },
+  "restore": {
+    "same_boot": true,
+    "idle": true,
+    "lease_free": true,
+    "baseline_bundle": "4df41b33206abdb937cd963a4e7bf8d2b92c333f43b6dca53127e1b5a568b041"
+  }
+}

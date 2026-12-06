@@ -1,0 +1,28 @@
+{
+ "result": "fail",
+ "reasons": [
+  "read hold slack -0.256 ns is negative"
+ ],
+ "paths": 16,
+ "worst_hold_ns": -0.256,
+ "worst_setup_ns_not_gated": -0.709,
+ "profile": "QUARTUS_17_0_2_RAMTEST",
+ "declared_load": "30P",
+ "flight_ns": [
+  -0.25,
+  0.7
+ ],
+ "chip_ns": {
+  "tAC": 6.0,
+  "tOH": 2.5
+ },
+ "clock_at_pad_ns": [
+  3.084,
+  6.79
+ ],
+ "input_delay_ns": [
+  -4.916,
+  4.19
+ ],
+ "classification": "nextpnr read hold only; read setup, writes and commands are gated by the Quartus check build"
+}

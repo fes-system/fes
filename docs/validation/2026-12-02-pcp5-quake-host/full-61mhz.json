@@ -1,0 +1,100 @@
+{
+  "classification": "P5 whole-board RTL simulation",
+  "hardware_acceptance": false,
+  "revision": "a62a995bbc04601c8f7203f28aad3594d3532623",
+  "clock_hz": 61437908,
+  "seed": 0,
+  "boot_sha256": "dac63499fe44cf4857243c8576b0f157ed275cebcb7dc5ac19c5c8ecbe599f50",
+  "binary_sha256": "d7a493ec402f37b422412737789776fb204530742195f6bdc5342a261ceefef5",
+  "guest_markers": [
+    "DOS",
+    "DPMI",
+    "EXIT"
+  ],
+  "dos_prompt": {
+    "cycle": 14402646016,
+    "text": "C:\\MARKS\\QUAKES>"
+  },
+  "score": {
+    "frames": 969,
+    "seconds": 195.0,
+    "fps": 5.0,
+    "mode": "320x200",
+    "sound": "SB2 DMA1 11025 Hz"
+  },
+  "all_reference_anchor_tuples_matched": 1946,
+  "final_cpu_status": {
+    "running": "1",
+    "halted": "0",
+    "stopped": "0",
+    "a20m": "1",
+    "intr": "0",
+    "governed": "0",
+    "post": "77",
+    "cpu_resets": "0",
+    "retired": "2862754627",
+    "cs": "0620",
+    "vector": "16",
+    "eip": "0000213f",
+    "frames_shown": "14057",
+    "scanout_underflows": "0",
+    "capture_drops": "0",
+    "present_underflows": "0",
+    "plane_underflows": "0",
+    "samples": "11245510",
+    "dma_cycles": "2240127",
+    "opl2_samples": "11647913"
+  },
+  "sha256": {
+    "quake-build.json": "d695a944544e00306fc23b08bb0f805a6cc8658ec05529d141224e1667ee8ed8",
+    "fixture.json": "aeef593b2143faa5dbf9a7497dd831d049562b05e1c7f0acbbcb4822adafeece",
+    "result.json": "8bd536eb565ee8be4b3613b3952c8386ffd7fc3c056377e08acc2c29c0e0d5b9",
+    "saved.img": "e6745bacb7beda86632140862b1aabdb6c8df7e2c8fb3a35be365ea5f38d20b7",
+    "machine.log": "b5f818c81f1fad58bbcce31f01c42becd22b45bfa7954ca6ba5d1151cb41aab9",
+    "qconsole.log": "c1c5521e721e4d8a204ec8dde615d6f83e2002bab8d7fb365b2fd4174ae6d62f",
+    "score.ppm": "16d01c3f61b84ff7ebbad198b241637920bc9654ed0d6bfcf8883683020582a6",
+    "last.ppm": "2af5a7ca3ef6ffbf3f8f6e9d41573f156713b8a120bb53c30e3b01938bb530f2"
+  },
+  "frame_gates": 971,
+  "successful_messages": 975,
+  "frame_gate_cycles": [
+    2277424408,
+    14276750154
+  ],
+  "score_observed_cycle": 14284313610,
+  "timedemo_upper_seconds": 195.43128327221038,
+  "complete_pcm_windows": 1952,
+  "audible_dma_windows": 1696,
+  "dma_cycles_in_complete_windows": 2144685,
+  "meets_20_fps_this_run": false,
+  "post_initial_969_intervals": {
+    "start_gate": 1,
+    "end_gate": 970,
+    "start_cycle": 2293828651,
+    "end_cycle": 14276750154,
+    "clocks": 11982921503,
+    "seconds": 195.04117072150308,
+    "frames_per_second": 4.968181827536419
+  },
+  "baseline_revision": "0ff834ef839184adb4d7488f00d0b00cc6878f9f",
+  "baseline_frame_clocks": 10342417818,
+  "board_clocks_saved_vs_baseline": -1640503685,
+  "board_fps_change_percent": -13.69034825596821,
+  "input_rechecked": true,
+  "runner_result": "completed",
+  "runner_end": "END quake-finished cycles=14402646016 seconds=234.426",
+  "runner_exit_code": 0,
+  "host_controller": {
+    "source_controller_sha256": "59bda1b4a119a5ebf55ad9b807d23a31571b92763041146e6502ae12fdca1267",
+    "host_controller_sha256": "6023da4c45d52b46c59221af629f18093fcd24ca8e9dd75dd0ac23fcdc4f31ed",
+    "controller_delta": "The full run uses the existing FINISH_DOS operation and requires the literal prompt after scoring. No scoring, simulation, asset or pre-score input changes."
+  },
+  "host_run": {
+    "watch_job": "20261204-074553-pcp5-full-timedemo-a62a9",
+    "run_directory": "/home/deano/fes/out/cache/pcp5-timedemo/a62a995bbc-full/run",
+    "started_local": "2026-12-04T07:45:53+02:00",
+    "completed_local": "2026-12-04T23:06:38+02:00"
+  },
+  "board_clock_change_percent": 15.861897226244892,
+  "timing_or_seal_rerun": false
+}

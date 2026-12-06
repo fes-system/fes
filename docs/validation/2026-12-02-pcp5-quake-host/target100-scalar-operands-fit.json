@@ -1,0 +1,50 @@
+{
+  "classification": "DE25 P5 101 MHz scalar operand diagnostic fit, TimeQuest failed, not sealed or deployed",
+  "rtl_and_clock_source_revision": "832f5cddb9086be4b6e1b1d502ef8d19f640f444",
+  "transport_revision": "afea9cf6dea81d2b2bdd3fbee24f8fa720d51a3b",
+  "clock_hz": 101075269,
+  "seed": 2,
+  "quartus": "Version 26.3.0 Build 114 10/14/2026 SC Pro Edition",
+  "build_id": "ee0f8ec7f1cbcaffef7060c88158236f",
+  "hardware_acceptance": false,
+  "timequest_closed": false,
+  "machine_period_ns": 9.893,
+  "machine_setup_slack_ns": -3.771,
+  "machine_setup_tns_ns": -26046.920,
+  "machine_hold_slack_ns": -1.733,
+  "machine_hold_tns_ns": -56.117,
+  "restricted_fmax_reported_mhz": 73.19,
+  "timing_summary_rows": 166,
+  "negative_timing_summary_rows": 7,
+  "other_negative_rows_ns": {
+    "hold video clock": -2.135,
+    "hold HPS fabric clock": -1.521,
+    "hold adv7513_config": -1.395,
+    "hold audio PLL clock": -0.143,
+    "removal adv7513_config": -1.110
+  },
+  "alms_used": 43060.0,
+  "alms_available": 46800,
+  "m20ks_used": 134,
+  "setup_path": {
+    "source": "scalar|machine_status~0xsyn_2_C4_X49_Y28_N0_I11_dff",
+    "destination": "scalar|cs_base[4]~DUPLICATE_BLOCK_INPUT_MUX_PASSTHROUGH_X54_Y40_N0_I23_dff",
+    "independent_fast_front_window_setup_ns": -3.732
+  },
+  "machine_hold_examples": [
+    "window_control|base_lo[26] to base_machine[26]",
+    "gp_crossing|request_payload[19] to machine_gpo[19]"
+  ],
+  "leased_cloud_run": "/data/projects/fes-quartus/runs/afea9cf6dea8-20261205T130953Z-pcp5-101mhz-scalar-operands-seed2-7e99b2",
+  "retained_cloud_database": "/data/projects/fes-quartus/retained/pcp5-afea9cf6dea8",
+  "retained_evidence": {
+    "directory": "/home/deano/fes/out/cache/pcp5-100/cloud-seed2-afea9cf6dea8",
+    "sha256": {
+      "golden_top.fit.rpt": "e6730f15694ed53183a755ceb1de3f5c5b1a1ac63a8a0f27787926f42a1ab14e",
+      "golden_top.sta.rpt": "dd9953a28320c7c852a25c77ea34482de2b3a020e2ef86322f316077ee5c0f4b",
+      "golden_top.sta.summary": "0aeef732c9fd8290a8cb621bad7fae765c149724c7c2d49cf0bba161505b1ca6",
+      "scalar-paths/scalar-phase-2.rpt": "d2c9000c39c343c91c33a9fc863c09ca672515074ce63791fbe910b456d0a96e",
+      "shell-fit.json": "4babf1d955804414c41a83e9171a89aa049cf7cfaaac03e4510b8b0ff0ca7fb0"
+    }
+  }
+}

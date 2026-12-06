@@ -1,0 +1,329 @@
+package rooms
+
+import (
+	"strconv"
+	"strings"
+
+	"github.com/DeanoC/FogCast/protocol"
+
+	lua "github.com/yuin/gopher-lua"
+)
+
+func (r *Instance) installAPI() {
+	L := r.L
+	L.SetGlobal("gfx", r.installGfx())
+	L.SetGlobal("image", r.installImage())
+	L.SetGlobal("library", r.installLibrary())
+	L.SetGlobal("hardware", r.installHardware())
+	L.SetGlobal("rooms", r.installRooms())
+	L.SetGlobal("session", r.installSession())
+	L.SetGlobal("store", r.installStore())
+	L.SetGlobal("destination", r.installDestination())
+	L.SetGlobal("room", r.installRoom())
+	L.SetGlobal("catalog", r.installCatalog())
+	// kit exists only when a local-control client is injected. On the host
+	// the global stays nil, so scripts can tell a kit screen from a host one.
+	if r.opts.Local != nil {
+		L.SetGlobal("kit", r.installKit())
+	}
+}
+
+func (r *Instance) installRoom() *lua.LTable {
+	L := r.L
+	t := L.NewTable()
+	t.RawSetString("id", lua.LString(r.pack.ID))
+	t.RawSetString("title", lua.LString(r.pack.Title))
+	t.RawSetString("width", lua.LNumber(r.opts.Width))
+	t.RawSetString("height", lua.LNumber(r.opts.Height))
+	t.RawSetString("time", lua.LNumber(0))
+	t.RawSetString("reduced_motion", lua.LBool(r.opts.ReducedMotion))
+	// room.core_shown(core_id) follows coreShown: release-only rooms hide
+	// held-back cores except for the core this room was opened for.
+	t.RawSetString("core_shown", L.NewFunction(func(L *lua.LState) int {
+		L.Push(lua.LBool(r.coreShown(L.CheckString(1))))
+		return 1
+	}))
+	// room.pads() lists the kit's attached pads, players first, and a
+	// number that changes whenever they or their held buttons do.
+	t.RawSetString("pads", L.NewFunction(r.roomPads))
+	// room.setup is the first-run setup state: step and steps for a setup
+	// room, unfinished and skipped once setup was skipped.
+	setup := L.NewTable()
+	setup.RawSetString("step", lua.LNumber(r.opts.Setup.Step))
+	setup.RawSetString("steps", lua.LNumber(r.opts.Setup.Steps))
+	setup.RawSetString("unfinished", lua.LBool(r.opts.Setup.Unfinished))
+	skipped := L.NewTable()
+	for _, id := range r.opts.Setup.Skipped {
+		skipped.Append(lua.LString(id))
+	}
+	setup.RawSetString("skipped", skipped)
+	t.RawSetString("setup", setup)
+	// room.release_only is true when the launcher lists only the cores in
+	// this release; Home then leaves out its Library and Systems routes.
+	t.RawSetString("release_only", lua.LBool(r.opts.ReleaseOnly))
+	t.RawSetString("has_catalog", lua.LBool(r.opts.Catalog != nil))
+	t.RawSetString("live_controls", lua.LBool(!r.opts.SessionDisplayRequired))
+	t.RawSetString("overlay", lua.LBool(false))
+	t.RawSetString("initial_game_id", lua.LString(r.opts.InitialGameID))
+	t.RawSetString("initial_core_id", lua.LString(r.opts.InitialCoreID))
+	th := r.opts.Theme
+	colors := L.NewTable()
+	background := FormatHexColor(th.SofaBackground)
+	if r.pack.Theme.Background != "" {
+		background = r.pack.Theme.Background
+	}
+	accent := FormatHexColor(th.Accent)
+	if th.Accent.A == 0 {
+		accent = FormatHexColor(th.Highlight)
+	}
+	if r.pack.Theme.Accent != "" {
+		accent = r.pack.Theme.Accent
+	}
+	surface := FormatHexColor(th.Surface)
+	if th.Surface.A == 0 {
+		surface = FormatHexColor(th.LabelBar)
+	}
+	raised := FormatHexColor(th.Raised)
+	if th.Raised.A == 0 {
+		raised = FormatHexColor(th.HeaderBar)
+	}
+	textColor := FormatHexColor(th.Text)
+	if th.Text.A == 0 {
+		textColor = FormatHexColor(th.Label)
+	}
+	secondary := FormatHexColor(th.Secondary)
+	if th.Secondary.A == 0 {
+		secondary = FormatHexColor(th.Status)
+	}
+	divider := FormatHexColor(th.Divider)
+	if th.Divider.A == 0 {
+		divider = FormatHexColor(th.CoverFrame)
+	}
+	onAccent := FormatHexColor(th.OnAccent)
+	if th.OnAccent.A == 0 {
+		onAccent = FormatHexColor(th.Flash)
+	}
+	colors.RawSetString("name", lua.LString(th.Name))
+	colors.RawSetString("background", lua.LString(background))
+	colors.RawSetString("accent", lua.LString(accent))
+	colors.RawSetString("surface", lua.LString(surface))
+	colors.RawSetString("raised", lua.LString(raised))
+	colors.RawSetString("text", lua.LString(textColor))
+	colors.RawSetString("secondary", lua.LString(secondary))
+	colors.RawSetString("divider", lua.LString(divider))
+	colors.RawSetString("on_accent", lua.LString(onAccent))
+	colors.RawSetString("is_dark", lua.LBool(isDarkHexColor(background)))
+	colors.RawSetString("highlight", lua.LString(FormatHexColor(th.Highlight)))
+	colors.RawSetString("flash", lua.LString(FormatHexColor(th.Flash)))
+	colors.RawSetString("label", lua.LString(FormatHexColor(th.Label)))
+	colors.RawSetString("label_bar", lua.LString(FormatHexColor(th.LabelBar)))
+	colors.RawSetString("status", lua.LString(FormatHexColor(th.Status)))
+	colors.RawSetString("header", lua.LString(FormatHexColor(th.Header)))
+	colors.RawSetString("header_bar", lua.LString(FormatHexColor(th.HeaderBar)))
+	colors.RawSetString("footer_bar", lua.LString(FormatHexColor(th.FooterBar)))
+	colors.RawSetString("cover_frame", lua.LString(FormatHexColor(th.CoverFrame)))
+	t.RawSetString("theme", colors)
+	r.roomTable = t
+	r.setHeroTable()
+	return t
+}
+
+func isDarkHexColor(hex string) bool {
+	c, err := ParseHexColor(hex)
+	if err != nil {
+		return true
+	}
+	luma := (299*int(c.R) + 587*int(c.G) + 114*int(c.B)) / 1000
+	return luma < 128
+}
+
+func (r *Instance) installRooms() *lua.LTable {
+	L := r.L
+	t := L.NewTable()
+	L.SetFuncs(t, map[string]lua.LGFunction{
+		"home": func(L *lua.LState) int {
+			r.actions = append(r.actions, Action{Kind: ActionHome})
+			return 0
+		},
+		"open": func(L *lua.LState) int {
+			id := strings.TrimSpace(L.CheckString(1))
+			if id == "" {
+				L.ArgError(1, "room id required")
+			}
+			if r.opts.Index != nil {
+				if p, ok := r.opts.Index.Find(id); !ok || !p.Valid() {
+					L.RaiseError("rooms.open: unknown room %q", id)
+				}
+			}
+			initialGameID := strings.TrimSpace(optString(L.OptTable(2, nil), "game_id"))
+			r.actions = append(r.actions, Action{Kind: ActionOpenRoom, RoomID: id, InitialGameID: initialGameID, InitialCoreID: strings.TrimSpace(optString(L.OptTable(2, nil), "core_id"))})
+			return 0
+		},
+		"back": func(L *lua.LState) int {
+			r.actions = append(r.actions, Action{Kind: ActionBack})
+			return 0
+		},
+		"open_library": func(L *lua.LState) int {
+			opts := L.OptTable(1, nil)
+			r.actions = append(r.actions, Action{
+				Kind:       ActionOpenLibrary,
+				Platform:   optString(opts, "platform"),
+				CoreIDs:    optStrings(opts, "core_ids"),
+				Collection: optString(opts, "collection"),
+				Layout:     optString(opts, "layout"),
+			})
+			return 0
+		},
+		"list": func(L *lua.LState) int {
+			out := L.NewTable()
+			if r.opts.Index != nil {
+				for _, p := range r.opts.Index.Packs {
+					if !p.Valid() {
+						continue
+					}
+					row := L.NewTable()
+					row.RawSetString("id", lua.LString(p.ID))
+					row.RawSetString("title", lua.LString(p.Title))
+					row.RawSetString("author", lua.LString(p.Author))
+					row.RawSetString("description", lua.LString(p.Description))
+					out.Append(row)
+				}
+			}
+			L.Push(out)
+			return 1
+		},
+	})
+	return t
+}
+
+func (r *Instance) installSession() *lua.LTable {
+	L := r.L
+	t := L.NewTable()
+	L.SetFuncs(t, map[string]lua.LGFunction{
+		"stop": func(L *lua.LState) int {
+			r.actions = append(r.actions, roomSessionAction(L, ActionStop))
+			return 0
+		},
+		"open_tape": func(L *lua.LState) int {
+			r.actions = append(r.actions, roomSessionAction(L, ActionOpenTape))
+			return 0
+		},
+		"change_disk": func(L *lua.LState) int {
+			act := roomSessionAction(L, ActionChangeDisk)
+			act.MediaID, act.MediaName = strings.TrimSpace(L.CheckString(2)), strings.TrimSpace(L.CheckString(3))
+			if protocol.ValidateDigest(act.MediaID) != nil {
+				L.ArgError(2, "media ID must be a digest")
+			}
+			if !protocol.AdmitLiveMediaName(act.MediaName) {
+				L.ArgError(3, "media name is not a disk or tape name")
+			}
+			r.actions = append(r.actions, act)
+			return 0
+		},
+		"resume": func(L *lua.LState) int {
+			r.actions = append(r.actions, Action{Kind: ActionResumeSession})
+			return 0
+		},
+		"launch": func(L *lua.LState) int {
+			id := strings.TrimSpace(L.CheckString(1))
+			if id == "" {
+				L.ArgError(1, "game id required")
+			}
+			packageID, expectedPackageID := strings.TrimSpace(L.OptString(2, "")), strings.TrimSpace(L.OptString(3, ""))
+			if (packageID == "") != (expectedPackageID == "") || (packageID != "" && (protocol.ValidateDigest(packageID) != nil || protocol.ValidateDigest(expectedPackageID) != nil)) {
+				L.ArgError(2, "package and expected package IDs must both be valid digests")
+			}
+			r.actions = append(r.actions, Action{Kind: ActionLaunch, GameID: id, PackageID: packageID, ExpectedPackageID: expectedPackageID})
+			return 0
+		},
+		"state": func(L *lua.LState) int {
+			L.Push(lua.LString(r.sessionState))
+			return 1
+		},
+	})
+	return t
+}
+
+// The host process ID alone is not a play identity. Carry the exact observed
+// target/package/generation and flight through Stop and live-media controls.
+func roomSessionAction(L *lua.LState, kind ActionKind) Action {
+	s := L.CheckTable(1)
+	id := optString(s, "id")
+	generation, err := strconv.ParseUint(optString(s, "generation"), 10, 64)
+	binding := protocol.DevelopmentMediaBinding{PackageID: optString(s, "package_id"), Generation: generation, Target: optString(s, "target"), TargetID: optString(s, "target_id")}
+	if id == "" || err != nil || !binding.Valid() || binding.Target == "" {
+		L.ArgError(1, "expected live session binding required")
+	}
+	return Action{Kind: kind, SessionID: id, GameID: optString(s, "game_id"), FlightID: optString(s, "flight_id"), MediaBinding: binding}
+}
+
+func (r *Instance) installStore() *lua.LTable {
+	L := r.L
+	t := L.NewTable()
+	L.SetFuncs(t, map[string]lua.LGFunction{
+		"get": func(L *lua.LState) int {
+			key := L.CheckString(1)
+			v, ok := r.store.values[key]
+			if !ok {
+				L.Push(L.Get(2))
+				return 1
+			}
+			L.Push(goToLua(L, v))
+			return 1
+		},
+		"set": func(L *lua.LState) int {
+			key := L.CheckString(1)
+			v, ok := luaToGo(L.Get(2), 0)
+			if !ok {
+				L.ArgError(2, "store values must be strings, numbers, booleans or plain tables")
+			}
+			r.store.set(key, v)
+			return 0
+		},
+	})
+	return t
+}
+
+// SetPads replaces what room.pads() lists. gen identifies this list; the
+// launcher passes a new one only when the pads changed.
+func (r *Instance) SetPads(gen uint64, pads []Pad) {
+	r.pads = pads
+	r.padsGen = gen
+}
+
+// PadsGeneration is the gen of the last SetPads, 0 before it.
+func (r *Instance) PadsGeneration() uint64 { return r.padsGen }
+
+func (r *Instance) roomPads(L *lua.LState) int {
+	list := L.NewTable()
+	for _, p := range r.pads {
+		row := L.NewTable()
+		row.RawSetString("player", lua.LNumber(p.Player))
+		row.RawSetString("name", lua.LString(p.Name))
+		row.RawSetString("family", lua.LString(p.Family))
+		row.RawSetString("recognised", lua.LBool(p.Recognised))
+		row.RawSetString("bluetooth", lua.LBool(p.Bluetooth))
+		row.RawSetString("tested", lua.LBool(p.Tested))
+		row.RawSetString("swap_ab", lua.LBool(p.SwapAB))
+		row.RawSetString("mapped", lua.LBool(p.Mapped))
+		glyphs := L.NewTable()
+		for k, v := range p.Glyphs {
+			glyphs.RawSetString(k, lua.LString(v))
+		}
+		row.RawSetString("glyphs", glyphs)
+		sends := L.NewTable()
+		for k, v := range p.Sends {
+			sends.RawSetString(k, lua.LString(v))
+		}
+		row.RawSetString("sends", sends)
+		pressed := L.NewTable()
+		for _, c := range p.Pressed {
+			pressed.RawSetString(c, lua.LTrue)
+		}
+		row.RawSetString("pressed", pressed)
+		list.Append(row)
+	}
+	L.Push(list)
+	L.Push(lua.LNumber(r.padsGen))
+	return 2
+}

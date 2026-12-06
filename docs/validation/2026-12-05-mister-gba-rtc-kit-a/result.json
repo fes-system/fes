@@ -1,0 +1,58 @@
+{
+  "result": "PASS",
+  "kit": "A",
+  "board": "DE10-Nano",
+  "game": "Pok\u00e9mon Emerald (BPEE)",
+  "source": "1f72c11876ec6c5e0574b707fccd7c17b80cd35b",
+  "rom_sha256": "a9dec84dfe7f62ab2220bafaef7479da0929d066ece16a6885f6226db19085af",
+  "stock_rbf": "GBA_20260530.rbf",
+  "rbf_sha256": "401d070cc9c0076998fbc66acd5cb7b0c1178ded573bc44b4c35b76a00181820",
+  "package": "9f02066faca0f7665044029807e8bc6b670c5bff842dc7254a5ee2408f1c0dc1",
+  "bundle": "204ea4ee952651016e664420b1f853567250e8d53807bb26676fdabad238cbbc",
+  "image": "179affbbd949d38652742a35735acf5cc9754043ab70157aa51b6cc6a1eed018",
+  "tenfoot_cycles": [
+    {
+      "id": "bf6d01b5-cbc4-4267-a289-5e6719558108",
+      "generation": 1,
+      "stop_native_menu": true
+    },
+    {
+      "id": "dc191389-c82b-4197-b722-beae40a4fb55",
+      "generation": 2,
+      "stop_native_menu": true
+    }
+  ],
+  "seconds_without_game": 120.32458472251892,
+  "rtc_record": {
+    "layout": "mister.gba.flash-rtc",
+    "flash_size_bytes": 131072,
+    "rtc_sector_size_bytes": 512,
+    "first_record_restored_byte_identically": true,
+    "first_rtc": {
+      "host_epoch": 1796459322,
+      "calendar": "2026-12-05T08:28:42",
+      "weekday": 6,
+      "flash_sha256": "6bf26d98dddf9d7963320a7156c16c5c798a31765038fe2c9a8426d050552119"
+    },
+    "second_rtc": {
+      "host_epoch": 1796459474,
+      "calendar": "2026-12-05T08:31:14",
+      "weekday": 6,
+      "flash_sha256": "6bf26d98dddf9d7963320a7156c16c5c798a31765038fe2c9a8426d050552119"
+    },
+    "rtc_elapsed_seconds": 152.0,
+    "host_elapsed_seconds": 152
+  },
+  "baseline_restored": "## 2026-12-05T10:33:08+02:00 KIT A FREE \u2014 codex MiSTer Game Boy Advance DE10 Flash plus RTC hardware validation 1f72c1187 run emerald-rtc-test local restored baseline image 179affbbd949d38652742a35735acf5cc9754043ab70157aa51b6cc6a1eed018 bundle 4c5c7343e035d0f89305e5aae43ef1b9d7da5b2fad6839552dfb5776adcf195a; same boot, idle and lease free.",
+  "evidence": {
+    "tenfoot-library.png": "83679a381949c960ac3cf43f76317544fd29eea5d63346061ad9c44e28e36559",
+    "emerald-save.jpg": "b30417930401dab847473ecbb0ba453a5ea818ee9d2eee3c72c8b75b70b172d2",
+    "clock-before-stop.jpg": "6444f98d2870877b5b327ce72e7ef2a7a489697d271e9c38a3c17d77f0361dd0",
+    "stop-to-native-menu.jpg": "f16fce7414035fa3b86ab09598d665e8d53f2c3a836bb73ef2b230247e50bc19",
+    "continue-player-abc.jpg": "89629a36c288c1f163c3fa47c03d41c2dfeff68623cf86d7770a02d3e9c2a7c3",
+    "clock-after-relaunch.jpg": "a3b9418588d5580a378a517ede1793cf244997e35492c1e64f5f97eb5aa0c144",
+    "first-save.bin": "d3414a37465ef3b616336b94e25817413102f8fb52619dc46c9af81f7071a18e",
+    "restored-save.bin": "d3414a37465ef3b616336b94e25817413102f8fb52619dc46c9af81f7071a18e",
+    "second-save.bin": "60f4ac119bdedf189d3ec25aeb2f108a675003e547e90adc76e9012c0399cdf1"
+  }
+}

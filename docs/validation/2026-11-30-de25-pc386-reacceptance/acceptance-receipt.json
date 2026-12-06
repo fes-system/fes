@@ -1,0 +1,143 @@
+{
+  "kit_serial": "TRWU8J8G",
+  "kit_id": "de25-j8g",
+  "core_id": "fes.pc386",
+  "model": "486sx",
+  "package_id": "2d525ff3b895a9a3e14d423454733720cb8c7796c24b0e9ed416b842a9188b98",
+  "package_sha256": "644e2362d2246f68175366c14d3606de0de90af2ab8141a8e55d44ba95ed9ac0",
+  "source_revision": "3f0965afa5a8b4b8900fcee31f2432c316982d00",
+  "software_source_revision": "3f0965afa5a8b4b8900fcee31f2432c316982d00",
+  "date": "2026-11-30",
+  "verdict": "PASS",
+  "conformance": "PASS",
+  "corpus": "PASS",
+  "persistence": "PASS",
+  "record": "docs/validation/2026-11-30-de25-pc386-reacceptance/summary.md",
+  "smoke_receipt": "docs/validation/2026-11-30-de25-pc386-reacceptance/smoke-receipt.json",
+  "kit_environment": {
+    "tested_kit_sw_bundle": "d771dffe04e826898033bd5a73e96120a65c9b77ada3b155ef6064a577d79de5",
+    "mister_runtime_sha256": "8d58a6b9cc5793420bd53e7806d2aae75147a7ed209da1f9c35ad1a0ca162179",
+    "restored_baseline_kit_sw_bundle": "cbf468031a31e6af75f385ced40b03f7d255bdf580c44353fb5518bf9736a1f6"
+  },
+  "claims": {
+    "K1": {
+      "evidence": "powerboat:/data/de25-pc386-reseal/K1-4",
+      "in_use": "2026-11-30T05:25:46+02:00",
+      "free": "2026-11-30T06:09:33+02:00",
+      "smoke": "PASS",
+      "conformance": "PASS",
+      "corpus": "PASS",
+      "restore": "PASS"
+    },
+    "A1": {
+      "evidence": "powerboat:/data/de25-pc386-reseal/A1-2",
+      "in_use": "2026-11-30T06:34:34+02:00",
+      "free": "2026-11-30T06:50:51+02:00",
+      "smoke": "PASS",
+      "persistence": "PASS",
+      "serpent_isle_recording": "PASS",
+      "restore": "PASS"
+    }
+  },
+  "checks": {
+    "persistence_rtc_ata": {
+      "claim": "A1",
+      "runner": "Phase A of the #2405 runner (kit/phase_a_only.py)",
+      "initial_revision": "absent",
+      "preset_after_put": 3,
+      "stale_revision_http_status": 409,
+      "preset_kept_after_stop": 3,
+      "preset_after_roundtrip": 0,
+      "expected_utc_date": "2026-11-30",
+      "rtc_ocr_excerpt": "Current date is Mon 11-30-2026",
+      "ata_persist_file_bytes": 17,
+      "ata_delta_chunks": 4,
+      "relaunch_readback": "FESACC-PERSIST",
+      "frames": ["frames/phaseA-rtc.png", "frames/phaseA-ata-relaunch.png"]
+    },
+    "de25_conformance": {
+      "claim": "K1",
+      "tool": "scripts/de25_conformance.py --core fes.pc386",
+      "verdict": "PASS",
+      "pending": [],
+      "speaker_tone": "440.0Hz held 2.1s, peak_rms=8142, median_loud_hz=440",
+      "mouse_moves_pointer": "OCR 'MOUSE RIGHT DOWN'",
+      "dos_writes_delta": 0.1016,
+      "write_kept": "C:\\FESF3>",
+      "frames": ["frames/conf-speaker-tone.png", "frames/conf-mouse-moves-pointer.png", "frames/conf-write-kept.png"]
+    },
+    "corpus": {
+      "claim": "K1",
+      "reference": "docs/validation/2026-11-28-de25-pc386-kit-accepted/summary.md (#2405)",
+      "wfw_3_11": {
+        "program_manager_seconds": 3.4,
+        "mouse_pointer": [208, 63],
+        "mouse_target": [204, 59],
+        "dos_window_readback": "PASS",
+        "notepad_readback": "PASS",
+        "delta_chunks": 10
+      },
+      "ultima7_black_gate": {
+        "cpu_preset": 3,
+        "same_spot_diff_ratio": 0.6532,
+        "save_vs_reload_diff_ratio": 0.4477,
+        "static_roof_diff_ratio": 0.5673,
+        "walk_after_reload_delta": 0.8891,
+        "slot_list_ocr_has_name": true,
+        "flex_name": "fes2405bg",
+        "flex_entries": 174,
+        "flex_mismatches": 0,
+        "delta_chunks": 27
+      },
+      "ultima7_serpent_isle": {
+        "cpu_preset": 0,
+        "same_spot_diff_ratio": 0.1157,
+        "full_reload_diff_ratio": 0.1636,
+        "avatar_crop_300x300_diff_ratio": 0.0101,
+        "slot_list_ocr_has_name": true,
+        "flex_name": "fes2405si",
+        "flex_entries": 178,
+        "flex_mismatches": 0,
+        "delta_chunks": 29
+      },
+      "ultima6": {
+        "save_vs_reload_diff_ratio": 0.006,
+        "lute_thresh": 1500,
+        "lute_notes": 59,
+        "lute_key6_count": 27,
+        "lute_key6_median_hz": 840.41,
+        "lute_key1_count": 25,
+        "lute_key1_median_hz": 499.66,
+        "de10_ref_key6_hz": 840.7,
+        "de10_ref_key1_hz": 499.78,
+        "de10_tier1_waivers": ["#1368", "#1840", "#1853", "#2013"]
+      },
+      "doom_v1_9": {
+        "f3_reload_diff_ratio": 0.0,
+        "e1m1_tally_reached": true,
+        "e1m2_moved_delta": 0.3822,
+        "save_file": "DOOM/DOOMSAV0.DSG",
+        "save_bytes": 25350
+      },
+      "wolfenstein_3d": {
+        "f3_reload_diff_ratio": 0.0,
+        "reached_elevator": true,
+        "e1l1_tally_reached": true,
+        "floor2_pos": [16.5, 61.5, 90],
+        "floor2_moved_delta": 0.2635,
+        "save_file": "WOLF3D/SAVEGAM0.WL6",
+        "save_bytes": 18733
+      }
+    }
+  },
+  "black_frames": {
+    "rule": "peak luma <= 7, full range (#2453); kit/count_black.py",
+    "stills": {
+      "K1": "15 of 201: 13 first boot polls within 4 s of a launch, 2 Black Gate captures 3 s after JOURNEY ONWARD",
+      "A1": "5 of 45: all first boot polls within 4 s of a launch"
+    },
+    "recordings": {
+      "A1 Serpent Isle in world, 480 s": "0 of 14401 frames"
+    }
+  }
+}

@@ -1,0 +1,687 @@
+{
+  "classification": "Host QEMU TCG translated instruction blocks on the standard CWSDPMI r1 DOS reference fixture",
+  "qemu_sha256": "b1bdc29d5a168c95f68f168b22e48e763b9e8b1bb5ad3e1f9daa05782fec7e98",
+  "fixture_disk_sha256": "a923fc0c811756c1433378c314896160c1d4ad12ca3f62f13fcd9b3afc22e0db",
+  "source_disk": "quake-dpmi/disk.img from the DOS reference control",
+  "guest_files_sha256": {
+    "CWSDPMI.EXE": "0a890815df6cbdc052915a856c16944cedec825267e7b6e453c351a0cdc695f2",
+    "QUAKE.EXE": "7cdb244122cc607cc6f162524bfcac60f6d11d8ca2ff07473d6cd962311161fb"
+  },
+  "guest_startup": [
+    "@ECHO OFF",
+    "CD \\MARKS\\QUAKES",
+    "CWSDPMI -p -s-",
+    "QUAKE -nosound -nocdaudio +exec mode0.cfg +timedemo demo1"
+  ],
+  "bios_sha256": "0f831b5a0900940d80815e6815ac5afb6b582c6f117f4d4dcd30577fe06b73a4",
+  "vga_rom_sha256": "8522568e32a33b2f5649109260fec70b0b2cd0d80a6216ac7af6a1041c102e02",
+  "reference": "16 MiB Pentium, APIC off, 80/16/63 ATA, fixed virtual RTC, read-only QEMU -snapshot. Model ran for a 30-second host collection window. QEMU -d in_asm -dfilter 0x0+0x100000 records translated low-memory blocks. Linear load addresses are specific to this DOS startup. The DOSBench board uses its untouched original Games configuration.",
+  "trace_sha256": "64c52170da0090b006e5ab008f75e526c638b54ac210af9baf7dabf26e64f52f",
+  "trace_size": 91845278,
+  "events": [
+    {
+      "event": "Original paragraph shift",
+      "trace_line": 1920168,
+      "linear": "00013742",
+      "bytes": "0f a4 c2 04",
+      "disassembly": "shldw    $4, %ax, %dx"
+    },
+    {
+      "event": "LGDT",
+      "trace_line": 1920240,
+      "linear": "00013792",
+      "bytes": "0f 01 16 6a 3e",
+      "disassembly": "lgdtw    0x3e6a"
+    },
+    {
+      "event": "LIDT",
+      "trace_line": 1920241,
+      "linear": "00013797",
+      "bytes": "0f 01 1e 70 3e",
+      "disassembly": "lidtw    0x3e70"
+    },
+    {
+      "event": "Enable protected mode",
+      "trace_line": 1920244,
+      "linear": "000137A1",
+      "bytes": "0f 22 c0",
+      "disassembly": "movl     %eax, %cr0"
+    },
+    {
+      "event": "Enter 16-bit monitor code",
+      "trace_line": 1920248,
+      "linear": "000137A4",
+      "bytes": "ea 09 2b 18 00",
+      "disassembly": "ljmpw    $0x18:$0x2b09"
+    },
+    {
+      "event": "Install page directory",
+      "trace_line": 1920308,
+      "linear": "000137F9",
+      "bytes": "0f 22 d8",
+      "disassembly": "movl     %eax, %cr3"
+    },
+    {
+      "event": "Enable paging",
+      "trace_line": 1920314,
+      "linear": "00013805",
+      "bytes": "0f 22 c0",
+      "disassembly": "movl     %eax, %cr0"
+    },
+    {
+      "event": "Load task register",
+      "trace_line": 1920323,
+      "linear": "00013810",
+      "bytes": "0f 00 d8",
+      "disassembly": "ltrw     %ax"
+    },
+    {
+      "event": "Jump to task 0060",
+      "trace_line": 1920324,
+      "linear": "00013813",
+      "bytes": "ea 00 00 60 00",
+      "disassembly": "ljmpw    $0x60:$0x0"
+    },
+    {
+      "event": "First protected client DPMI call",
+      "trace_line": 1920339,
+      "linear": "0001DC0C",
+      "bytes": "cd 31",
+      "disassembly": "int      $0x31"
+    },
+    {
+      "event": "Mixed-size stack POP",
+      "trace_line": 1920355,
+      "linear": "00014B23",
+      "bytes": "8f 06 6c 4f",
+      "disassembly": "popw     0x4f6c"
+    },
+    {
+      "event": "Copy saved monitor words",
+      "trace_line": 1921297,
+      "linear": "00014CFA",
+      "bytes": "f3 67 a5",
+      "disassembly": "rep movsw (%esi), %es:(%edi)"
+    },
+    {
+      "event": "Restore monitor words",
+      "trace_line": 1921864,
+      "linear": "00014D22",
+      "bytes": "f3 67 a5",
+      "disassembly": "rep movsw (%esi), %es:(%edi)"
+    },
+    {
+      "event": "Load client stack",
+      "trace_line": 1921876,
+      "linear": "00014D2D",
+      "bytes": "66 2e 0f b2 26 9d 40",
+      "disassembly": "lssl     %cs:0x409d, %esp"
+    },
+    {
+      "event": "Transfer to 0087:048D",
+      "trace_line": 1921884,
+      "linear": "00014D35",
+      "bytes": "66 ea 8d 04 00 00 87 00",
+      "disassembly": "ljmpl    $0x87:$0x48d"
+    },
+    {
+      "event": "Transfer to 00A7:4E871",
+      "trace_line": 1927194,
+      "linear": "00014D35",
+      "bytes": "66 ea 71 e8 04 00 a7 00",
+      "disassembly": "ljmpl    $0xa7:$0x4e871"
+    }
+  ],
+  "breakpoint_capture": {
+    "method": "Repeat the recorded reference image under QEMU -snapshot -S with a Unix GDB remote. Set an execution breakpoint at each listed linear address, continue, and use QMP human-monitor-command info registers and x /2xw IDT.base+0x188. Remove each breakpoint after sampling.",
+    "raw_path_sha256": "c049f73f9898c01b5fb6e353359aa90a1c47537002e48293b09efc1bff45380b",
+    "registers": [
+      {
+        "linear": "00013742",
+        "cs": "10ca",
+        "eip": "00002aa2",
+        "cpl": "0",
+        "ss": "168e",
+        "ss_base": "000168e0",
+        "ss_limit": "0000ffff",
+        "ss_ar": "00009300",
+        "cr0": "60000010",
+        "cr3": "00000000",
+        "cr4": "00000000",
+        "eflags": "00000246",
+        "idt": [
+          "00000000",
+          "0000ffff"
+        ],
+        "idt31": "00000188: 0x00000000 0x00000000",
+        "hmp_register_sha256": "c04a6157bcb81ebcc0732dc44786d0fbc39e836d9b16ddfbebe903bc8c22d137"
+      },
+      {
+        "linear": "000137a1",
+        "cs": "10ca",
+        "eip": "00002b01",
+        "cpl": "0",
+        "ss": "168e",
+        "ss_base": "000168e0",
+        "ss_limit": "0000ffff",
+        "ss_ar": "00009300",
+        "cr0": "60000010",
+        "cr3": "00000000",
+        "cr4": "00000000",
+        "eflags": "00000006",
+        "idt": [
+          "00017068",
+          "000007ff"
+        ],
+        "idt31": "000171f0: 0x002b402e 0x0000ee00",
+        "hmp_register_sha256": "9f357247d74ecb9f4d018dd3cc4bdb67d4069e4f5f445f34a5f4c125c31f87be"
+      },
+      {
+        "linear": "00013805",
+        "cs": "0018",
+        "eip": "00002b65",
+        "cpl": "0",
+        "ss": "0020",
+        "ss_base": "000168e0",
+        "ss_limit": "0000ffff",
+        "ss_ar": "00409300",
+        "cr0": "60000011",
+        "cr3": "0007d000",
+        "cr4": "00000000",
+        "eflags": "00000086",
+        "idt": [
+          "00017068",
+          "000007ff"
+        ],
+        "idt31": "000171f0: 0x002b402e 0x0000ee00",
+        "hmp_register_sha256": "01c94e3a7bb84b0df110d0dab058371198f95988933904b145f3f51dd5d9bc59"
+      },
+      {
+        "linear": "00013813",
+        "cs": "0018",
+        "eip": "00002b73",
+        "cpl": "0",
+        "ss": "0020",
+        "ss_base": "000168e0",
+        "ss_limit": "0000ffff",
+        "ss_ar": "00409300",
+        "cr0": "e0000011",
+        "cr3": "0007d000",
+        "cr4": "00000000",
+        "eflags": "00000086",
+        "idt": [
+          "00017068",
+          "000007ff"
+        ],
+        "idt31": "000171f0: 0x002b402e 0x0000ee00",
+        "hmp_register_sha256": "ff8ccac5547d1d301fdd8c47b4ae5470d443814a11fb4ca7801906b219e86b99"
+      },
+      {
+        "linear": "0001dc0c",
+        "cs": "0087",
+        "eip": "0000024c",
+        "cpl": "3",
+        "ss": "008f",
+        "ss_base": "0001d9c0",
+        "ss_limit": "0000ffff",
+        "ss_ar": "0040f200",
+        "cr0": "e0000019",
+        "cr3": "0007d000",
+        "cr4": "00000000",
+        "eflags": "00003246",
+        "idt": [
+          "00017068",
+          "000007ff"
+        ],
+        "idt31": "000171f0: 0x002b402e 0x0000ee00",
+        "hmp_register_sha256": "11780bea6e45a016b61f0cfa253b420f13a7a043c0aa8160e898e8aaf665dfca"
+      },
+      {
+        "linear": "00014cce",
+        "cs": "002b",
+        "eip": "0000402e",
+        "cpl": "3",
+        "ss": "008f",
+        "ss_base": "0001d9c0",
+        "ss_limit": "0000ffff",
+        "ss_ar": "0040f200",
+        "cr0": "e0000019",
+        "cr3": "0007d000",
+        "cr4": "00000000",
+        "eflags": "00003046",
+        "idt": [
+          "00017068",
+          "000007ff"
+        ],
+        "idt31": "000171f0: 0x002b402e 0x0000ee00",
+        "hmp_register_sha256": "7802044a6beddf15a7477af66f0180c31827c4f4ad242fab2b10f3a9d086f34c"
+      },
+      {
+        "linear": "00014b23",
+        "cs": "002b",
+        "eip": "00003e83",
+        "cpl": "3",
+        "ss": "008f",
+        "ss_base": "0001d9c0",
+        "ss_limit": "0000ffff",
+        "ss_ar": "0040f200",
+        "cr0": "e0000019",
+        "cr3": "0007d000",
+        "cr4": "00000000",
+        "eflags": "00003093",
+        "idt": [
+          "00017068",
+          "000007ff"
+        ],
+        "idt31": "000171f0: 0x002b402e 0x0000ee00",
+        "hmp_register_sha256": "1fa3cdb7b6d8d8eb5ce7f106d443c09e48b681556f675e4ca85079f0c23f0192"
+      },
+      {
+        "linear": "00014cfa",
+        "cs": "002b",
+        "eip": "0000405a",
+        "cpl": "3",
+        "ss": "008f",
+        "ss_base": "0001d9c0",
+        "ss_limit": "0000ffff",
+        "ss_ar": "0040f300",
+        "cr0": "e0000019",
+        "cr3": "0007d000",
+        "cr4": "00000000",
+        "eflags": "00003093",
+        "idt": [
+          "00017068",
+          "000007ff"
+        ],
+        "idt31": "000171f0: 0x002b402e 0x0000ee00",
+        "hmp_register_sha256": "8f9f976f79eb998f7a700818c423672e7419c38a1aab7a0fd4ba466546905ebf"
+      },
+      {
+        "linear": "00014d22",
+        "cs": "002b",
+        "eip": "00004082",
+        "cpl": "3",
+        "ss": "0033",
+        "ss_base": "000168e0",
+        "ss_limit": "0000ffff",
+        "ss_ar": "0040f300",
+        "cr0": "e0000019",
+        "cr3": "0007d000",
+        "cr4": "00000000",
+        "eflags": "00003046",
+        "idt": [
+          "00017068",
+          "000007ff"
+        ],
+        "idt31": "000171f0: 0x002b402e 0x0000ee00",
+        "hmp_register_sha256": "4f64389097aca23304d2dcbd887e28a02dce6a7c5e31c29177fa4dd39db1a2af"
+      },
+      {
+        "linear": "00014d35",
+        "cs": "002b",
+        "eip": "00004095",
+        "cpl": "3",
+        "ss": "008f",
+        "ss_base": "0001d9c0",
+        "ss_limit": "0000ffff",
+        "ss_ar": "0040f300",
+        "cr0": "e0000019",
+        "cr3": "0007d000",
+        "cr4": "00000000",
+        "eflags": "00003246",
+        "idt": [
+          "00017068",
+          "000007ff"
+        ],
+        "idt31": "000171f0: 0x002b402e 0x0000ee00",
+        "hmp_register_sha256": "f57e41933323ad9f72b97738397ee1b99ebc932bddd58fd005008a57a51cb9b6"
+      }
+    ],
+    "first_int31": "The DPL3, 32-bit interrupt gate transfers control from CPL3 0087:024C to CPL3 002B:402E on the same 32-bit stack 008F. The monitor word copies also execute at CPL3."
+  },
+  "task_and_int31": {
+    "method": "QEMU -snapshot with the same Pentium, DOS reference fixture, ROMs and program hashes. Halt at the five linear execution breakpoints in order. At each stop, read selectors, EIP/EFLAGS and control registers from info registers, physical PDE/PTE words via xp and the current linear stack via x. TSS fields come from the GDT descriptor bases. Each breakpoint is removed before continuing.",
+    "breakpoints": [
+      {
+        "linear": "00013813",
+        "cs": "0018",
+        "eip": "00002b73",
+        "ss": "0020",
+        "esp": "0x6fa8",
+        "tr": "0068",
+        "ldtr": "0000",
+        "cpl": 0,
+        "eflags": "00000086",
+        "cr0": "e0000011",
+        "cr3": "0007d000",
+        "bytes": "00013813: 0xea 0x00 0x00 0x60 0x00 0x0f 0x21 0xf0",
+        "pte": {
+          "pc": [
+            "0x7c227",
+            "0x13027"
+          ],
+          "stack": [
+            "0x7c227",
+            "0x1d007"
+          ],
+          "idt31": [
+            "0x7c227",
+            "0x17067"
+          ],
+          "gdt": [
+            "0x7c227",
+            "0x16027"
+          ]
+        }
+      },
+      {
+        "linear": "0001dc0c",
+        "cs": "0087",
+        "eip": "0000024c",
+        "ss": "008f",
+        "esp": "0x770",
+        "tr": "0060",
+        "ldtr": "0078",
+        "cpl": 3,
+        "eflags": "00003246",
+        "cr0": "e0000019",
+        "cr3": "0007d000",
+        "bytes": "0001dc0c: 0xcd 0x31 0x72 0x08 0x89 0x06 0x24 0x06",
+        "pte": {
+          "pc": [
+            "0x7c227",
+            "0x1d067"
+          ],
+          "stack": [
+            "0x7c227",
+            "0x1e007"
+          ],
+          "idt31": [
+            "0x7c227",
+            "0x17067"
+          ],
+          "gdt": [
+            "0x7c227",
+            "0x16027"
+          ]
+        }
+      },
+      {
+        "linear": "00014cce",
+        "cs": "002b",
+        "eip": "0000402e",
+        "ss": "008f",
+        "esp": "0x764",
+        "tr": "0060",
+        "ldtr": "0078",
+        "cpl": 3,
+        "eflags": "00003046",
+        "cr0": "e0000019",
+        "cr3": "0007d000",
+        "bytes": "00014cce: 0x80 0xfc 0x03 0x0f 0x85 0x0f 0xfb 0x3c",
+        "pte": {
+          "pc": [
+            "0x7c227",
+            "0x14007"
+          ],
+          "stack": [
+            "0x7c227",
+            "0x1e067"
+          ],
+          "idt31": [
+            "0x7c227",
+            "0x17067"
+          ],
+          "gdt": [
+            "0x7c227",
+            "0x16027"
+          ]
+        },
+        "pushed_eip_cs_eflags": [
+          "0x24e",
+          "0x87",
+          "0x3246"
+        ]
+      },
+      {
+        "linear": "00014b33",
+        "cs": "002b",
+        "eip": "00003e93",
+        "ss": "008f",
+        "esp": "0x764",
+        "tr": "0060",
+        "ldtr": "0078",
+        "cpl": 3,
+        "eflags": "00003002",
+        "cr0": "e0000019",
+        "cr3": "0007d000",
+        "bytes": "00014b33: 0xea 0x00 0x00 0x70 0x00 0x8b 0x1e 0x88",
+        "pte": {
+          "pc": [
+            "0x7c227",
+            "0x14027"
+          ],
+          "stack": [
+            "0x7c227",
+            "0x1e067"
+          ],
+          "idt31": [
+            "0x7c227",
+            "0x17067"
+          ],
+          "gdt": [
+            "0x7c227",
+            "0x16027"
+          ]
+        },
+        "pushed_eip_cs_eflags": [
+          "0x24e",
+          "0x87",
+          "0x3246"
+        ]
+      },
+      {
+        "linear": "0001dc0e",
+        "cs": "0087",
+        "eip": "0000024e",
+        "ss": "008f",
+        "esp": "0x770",
+        "tr": "0060",
+        "ldtr": "0078",
+        "cpl": 3,
+        "eflags": "00003246",
+        "cr0": "e0000019",
+        "cr3": "0007d000",
+        "bytes": "0001dc0e: 0x72 0x08 0x89 0x06 0x24 0x06 0x31 0xc0",
+        "pte": {
+          "pc": [
+            "0x7c227",
+            "0x1d067"
+          ],
+          "stack": [
+            "0x7c227",
+            "0x1e067"
+          ],
+          "idt31": [
+            "0x7c227",
+            "0x17067"
+          ],
+          "gdt": [
+            "0x7c227",
+            "0x16027"
+          ]
+        }
+      }
+    ],
+    "incoming_task_0060": {
+      "descriptor": [
+        "0xa05200f1",
+        "0x408901"
+      ],
+      "base": "0x1a052",
+      "cr3": "0x7d000",
+      "eip": "0x233",
+      "eflags": "0x3202",
+      "esp": "0x770",
+      "segments": [
+        "0x97",
+        "0x87",
+        "0x8f",
+        "0x8f",
+        "0x0",
+        "0x0",
+        "0x78"
+      ]
+    },
+    "switching_task_0068": {
+      "descriptor": [
+        "0x9f6000f1",
+        "0x40e901"
+      ],
+      "base": "0x19f60",
+      "cr3": "0x7d000",
+      "eip": "0x2b78",
+      "eflags": "0x86",
+      "esp": "0x6fa8",
+      "segments": [
+        "0x20",
+        "0x18",
+        "0x20",
+        "0x20",
+        "0x20",
+        "0x20",
+        "0x78"
+      ]
+    },
+    "int31_gate_dwords": "000171f0: 0x002b402e 0x0000ee00",
+    "interpretation": "At 0018:2B73 the far JMP selects TSS 0060. The first recorded INT 31h enters 002B:402E without changing CPL or SS. The handler later jumps through TSS 0070; the captured return to 0087:024E restores the original user stack and flags. This native sample does not identify every intervening return instruction."
+  },
+  "first_client_fpu": {
+    "method": "On the same native DOS reference image set one GDB execution breakpoint at linear 1005256Ch. Capture registers and guest memory via QMP, remove the breakpoint and single-step the actual FNINIT. Break at the same address after its exception handler, remove the breakpoint and single-step the retry.",
+    "guest_instruction": "QUAKE.EXE file offset 51D6Ch is DB E3 (FNINIT).",
+    "trap": "The bounded CPL3 client has CR0.TS set. The original 32-bit IDT vector 7 gate targets nonconforming ring-0 code, switches SS:ESP from 00AF:0011B0E0 to 0020:0000384E and pushes the five dwords shown below. The handler clears TS and returns to the original instruction with RF set. After the retry EIP advances two and RF clears.",
+    "breakpoints": [
+      {
+        "stage": "first-esc",
+        "cs": [
+          "00a7",
+          "10000000",
+          "0011ffff",
+          "00c0fb00"
+        ],
+        "ss": [
+          "00af",
+          "10000000",
+          "0011ffff",
+          "00c0f300"
+        ],
+        "eip": "0005256c",
+        "esp": "0011b0e0",
+        "efl": "00003246",
+        "cpl": "3",
+        "cr0": "e0000019",
+        "cr3": "0007d000",
+        "cr4": "00000000",
+        "tr": [
+          "0060",
+          "0001a052",
+          "000000f1",
+          "00408900"
+        ],
+        "idt7": "000170a0: 0x001840a3 0x0000ee00",
+        "bytes": "1005256c: 0xdb 0xe3 0x66 0xc7 0x06 0x5a 0x5a 0xdd"
+      },
+      {
+        "stage": "after-first-step",
+        "cs": [
+          "0018",
+          "00010ca0",
+          "0000ffff",
+          "00009a00"
+        ],
+        "ss": [
+          "0020",
+          "000168e0",
+          "0000ffff",
+          "00409300"
+        ],
+        "eip": "000040a3",
+        "esp": "0000384e",
+        "efl": "00003046",
+        "cpl": "0",
+        "cr0": "e0000019",
+        "cr3": "0007d000",
+        "cr4": "00000000",
+        "tr": [
+          "0060",
+          "0001a052",
+          "000000f1",
+          "00408900"
+        ],
+        "idt7": "000170a0: 0x001840a3 0x0000ee00",
+        "bytes": "00014d43: 0x66 0x50 0x0f 0x20 0xc0 0x24 0xf3 0x0f",
+        "handler_stack": "0001a12e: 0x0005256c 0x000000a7 0x00013246 0x0011b0e0\r\n0001a13e: 0x000000af 0x00000000"
+      },
+      {
+        "stage": "retry",
+        "cs": [
+          "00a7",
+          "10000000",
+          "0011ffff",
+          "00c0fb00"
+        ],
+        "ss": [
+          "00af",
+          "10000000",
+          "0011ffff",
+          "00c0f300"
+        ],
+        "eip": "0005256c",
+        "esp": "0011b0e0",
+        "efl": "00013246",
+        "cpl": "3",
+        "cr0": "e0000011",
+        "cr3": "0007d000",
+        "cr4": "00000000",
+        "tr": [
+          "0060",
+          "0001a052",
+          "000000f1",
+          "00408900"
+        ],
+        "idt7": "000170a0: 0x001840a3 0x0000ee00",
+        "bytes": "1005256c: 0xdb 0xe3 0x66 0xc7 0x06 0x5a 0x5a 0xdd"
+      },
+      {
+        "stage": "completed",
+        "cs": [
+          "00a7",
+          "10000000",
+          "0011ffff",
+          "00c0fb00"
+        ],
+        "ss": [
+          "00af",
+          "10000000",
+          "0011ffff",
+          "00c0f300"
+        ],
+        "eip": "0005256e",
+        "esp": "0011b0e0",
+        "efl": "00003246",
+        "cpl": "3",
+        "cr0": "e0000011",
+        "cr3": "0007d000",
+        "cr4": "00000000",
+        "tr": [
+          "0060",
+          "0001a052",
+          "000000f1",
+          "00408900"
+        ],
+        "idt7": "000170a0: 0x001840a3 0x0000ee00",
+        "bytes": "1005256e: 0x66 0xc7 0x06 0x5a 0x5a 0xdd 0x3e 0x80"
+      }
+    ]
+  }
+}

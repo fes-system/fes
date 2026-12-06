@@ -1,0 +1,45 @@
+Console initialized.
+IPX not detected
+Serial driver initialized
+Exe: 02:59:04 Sep 30 1996
+13.7 megabyte heap
+600k surface cache
+320x200
+
+Sound Initialization
+Using DMA channel 1
+Version 2 SB startup
+Sound sampling rate: 11025
+No mouse found
+
+IN_ReadJoystick: no response
+joystick not found
+execing quake.rc
+execing default.cfg
+execing config.cfg
+couldn't exec autoexec.cfg
+execing mode0.cfg
+Playing demo from demo1.dem.
+3 demo(s) in loop
+
+
+
+
+the Necropolis
+You got the shells
+You got the Grenade Launcher
+You receive 25 health
+You get 2 rockets  
+You got the rockets
+You got the nailgun
+You got the nails
+You got the nails
+You receive 15 health
+You receive 15 health
+You got the rockets
+You get 2 rockets  
+You got the nails
+You got the nails
+You receive 25 health
+You got the gold key
+969 frames 168.3 seconds   5.8 fps

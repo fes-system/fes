@@ -1,0 +1,238 @@
+{
+  "classification": "de25-lean-at-executable-pcp5-boot-area-diagnostic",
+  "arm": "boot",
+  "motherboard_revision": "e567293f4c4648a513f08a179c6c0e4a1ef5d510",
+  "engine_sources_sha256": {
+    "fes_x87_pkg.sv": "86334f83339b10b47598044b74b510bac5829d52f7cbd4eb379570d2f90dd64d",
+    "fes_x87_fast.sv": "48f5155ef4ce38f255928503d63b65d57d0625c69907df87bf34e1965625a230",
+    "fes_x87_slow.sv": "45f43d52b5a92c24e99c47a613b1a8c588bd449391d2df9461441aa02ea4e369",
+    "fes_x87_core.sv": "08d51ddbfc2ac9457e84f374cedf695b1b5eb4d027b20870c23193839aff3405",
+    "fes_x87_round.sv": "e642ba79dde9d898ad20259ae6ec5961ed2bfc4001f32ad2c3d3df2a84d70b01",
+    "fes_i386_pkg.sv": "e0cf123a6358b7266fb4d081e79756f4e52f6618a5a0707729576830b8b430e0",
+    "fes_i386_tlb.sv": "bda833c3c892c0cae4505a128404301b8720c887d4df0f82d258d5634a0f6d12",
+    "pcp5_uv.sv": "4b3f5eb9506b88b0b9abd440e99287084f7b721fae34b56a329d65e3b7de7d99",
+    "pcp5_fp.sv": "2bd20ee9a7e3b7c1c5e16431f601190764e49187480103ad65a1775b4fce3f9b",
+    "pcp5_exec.sv": "271259e47cd1ea0ef18cebf594968f20c52ea5d34d633986c872b9341c248b34",
+    "pcp5_ram.sv": "f8fd5cf73c5493c01d68b95f05a8ecf4dc304a431779cb5a8024cb34c30f2df1",
+    "pcp5_cached_exec.sv": "ea97df99d2c5888f02febf4629d04db5c389a77dd43b42b45aa457ac722670a9",
+    "pcp5_boot16.sv": "8edc5a1384a678a079246b6d8918b74c67269d892f39d07b81e260a4229f6aa5",
+    "pcp5_system_exec.sv": "bd0a170bf4c5ff947ed92312e7304578062f9d3ca4fa38be179c4a9effed94ac",
+    "pcp5_at_memory.sv": "3f12ae3216c53dd0768823850a11734f22cc59ecb05ca96e0d4a5500d21ccf5e",
+    "pcp5_at_cpu.sv": "11cfa47446ebd94642a54136474ee3704d47ba9c88c71990fcb87c170a69c94e",
+    "pcp5_divide.sv": "e5ca85077d621d817970dd5b1c8a727350c7c2f454554087ab1e878e8a50ce8b",
+    "pcp5_page_map.sv": "a09df14f1f1fad399d292bed27491250e474ef4d18b8b5887dd13f922a57dc6e",
+    "pcp5_page_walk.sv": "23e37c8e4833c86fa15f0df7fe9a3d3c5fbf572d6b1ace1aba60aca35a964491"
+  },
+  "at_connection_sha256": "e7b55c4138548c76b03b8ca3a54d5316a6aaa141d6dc905d039d3a05783c6b6d",
+  "at_adaptor_sha256": "c8fd96e7e2452fb89165d0a678d5304021b49275ed3669a364344b5eda218064",
+  "lean_derivation_sha256": "9950b8054b98ab7ccd48dfc6355d3dd52861dceb8e47b8fde9c2369396941628",
+  "driver_sha256": "cc205e69f48a7d939f5b9275411f838c31d241f629d0e7a05cb033a22a99d737",
+  "fit_driver_sha256": "dc6715d8185051f6c771ca0601cb11f2f6e145e194a209f1b27c8343a2fc0adc",
+  "machine_clock_hz": 61437908,
+  "seed": 2,
+  "hardware_acceptance": false,
+  "clock_profile": "bringup",
+  "pll_ip_sha256": "d7fde9016686e6486b102dbc252c49f99397dff5f322fbae0abe04eefe02f5ba",
+  "parent_sha256": "10defc9a021d7119aac2bbc793ac0d6913e902b99f85cb29977c452996eeb249",
+  "guest_rates": {
+    "ISA_N": 51,
+    "ISA_D": 376,
+    "PIT_N": 3213,
+    "PIT_D": 82720,
+    "RTC_N": 9792,
+    "RTC_D": 18359375,
+    "US_N": 153,
+    "US_D": 9400,
+    "DMA_N": 51,
+    "DMA_D": 752,
+    "DOT0_N": 154071,
+    "DOT0_D": 376000,
+    "DOT1_N": 2166633,
+    "DOT1_D": 4700000,
+    "OPL2_N": 1071,
+    "OPL2_D": 1323520,
+    "AUDIO_N": 1,
+    "AUDIO_D": 1280,
+    "GOV_N": 153,
+    "GOV_D": 94000,
+    "ATA_RESET_CLOCKS": 615
+  },
+  "build_id": "1b26aaa49a11dc44376bd984ff6f2f52",
+  "derived_motherboard_sha256": {
+    "pc386_machine.sv": "998b3a7efb6d42ac77d38960335dd83c0139000dd6be9dd412e3031c94e2e792",
+    "pc386_system.sv": "03e954c86ddd047b2545a7c11628f1d75002814f9db2af4db6ba2dbd0f29edc7",
+    "pc386_at_core.sv": "b4df4d0b1e648447eaf344601b8b8d07429fd8a8957a5533225fd188f8db2c71",
+    "pc386_dma2_registers.sv": "48759565d770f75be2b4acd5c652d4c3b387f1c9d8ff7219757c712f4344245a",
+    "pc386_presenter.sv": "7437e4b680112d6d8e5fb7ecf5a0a65f92ba937148b9bfbdfe1550703bdf8167",
+    "pc386_rtc.sv": "26368c6e59b856d422da14890dd0bdf1f153f65883c4426edbe7d31206fc3114"
+  },
+  "machine_netlist_sha256": "b2fbbce18d46c12d328dfbda519139cdc1bdf505978e59e310d23ece031f882e",
+  "fitted_qsf_sha256": "162db83cc7baab1fbb9465da7adc60eaf8e647bf0982c7727ac53c59c1a2f993",
+  "quartus": "Version 26.3.0 Build 114 10/14/2026 SC Pro Edition",
+  "resources": {
+    "alms": {
+      "used": 32877.6,
+      "available": 46800
+    },
+    "m20ks": {
+      "used": 123,
+      "available": 358
+    },
+    "dsps": {
+      "used": 29,
+      "available": 188
+    },
+    "memory_bits": {
+      "used": 1564794,
+      "available": 7331840
+    }
+  },
+  "timing": {
+    "routed_period_ns": {
+      "fes_machine_pll|machine_pll_outclk0": 16.276,
+      "fes_machine_pll|machine_pll_outclk1": 81.382,
+      "fes_video_inst|video_clock|iopll_0_outclk0": 13.468
+    },
+    "machine_slack_ns": {
+      "setup": -0.377,
+      "hold": 0.001
+    },
+    "restricted_fmax_reported_mhz": 60.05,
+    "all_summary_rows_nonnegative": false,
+    "sta_summary_sha256": "af183e290ebb7b6fed612bf0a049792ffbdf3e65514736c7ce7fb7b970b4c860"
+  },
+  "fit_summary_sha256": "eac097eadc9463780d833803f2e8153ac680a5da33aa0ded2b6890ec9019f255",
+  "route_evidence": {
+    "host": "powerboat",
+    "raw_fit_receipt_sha256": "213ecd915870d58b54b12d6ac8e8805e380aafb9f6b52526d9065d3cbd948a75",
+    "sof_sha256": "83b6d84c53ebcaa0a7278ee1781561685c74d8e43a628f3bd69800f3571c7b79",
+    "fit_report_sha256": "b345972674608eecd4e2e9d54e666194e7e6583092090b543ce2eb43c77ca087",
+    "sta_report_sha256": "9b774ca91a307e006d953c4c9096fa3b434618d056eaa39ee25badd6b79b2ff0",
+    "machine_setup_path": {
+      "from": "soc_inst|subsys_periph|fes_scanout|fes_scanout|system|cpu|engine|scalar|cs_base[4]~RTM_298_Duplicate_411",
+      "to": "soc_inst|subsys_periph|fes_scanout|fes_scanout|system|cpu|memory|ram|add_2~1hyper_reg",
+      "corner": "Slow fix4 0C Model",
+      "data_delay_ns": 16.34,
+      "logic_levels": 26
+    }
+  },
+  "signoff_review": {
+    "parser": "boards.de25nano.producers.build_menu_package.timing_evidence",
+    "timing_rows": 166,
+    "checks_by_type": {
+      "Setup": 8,
+      "Hold": 8,
+      "Recovery": 6,
+      "Removal": 6,
+      "Setup Data Delay": 4,
+      "Minimum Pulse Width": 29,
+      "Max Skew": 92,
+      "Net Delay": 13
+    },
+    "all_reported_timing_pass": false,
+    "violating_timing_rows": [
+      {
+        "type": "Setup",
+        "clock": "fes_machine_pll|machine_pll_outclk0",
+        "slack_ns": "-0.377",
+        "tns_ns": "-11.398",
+        "corner": "Slow fix4 0C Model"
+      }
+    ],
+    "minimum_slack_ns_by_type": {
+      "Hold": 0.0,
+      "Max Skew": 7.278,
+      "Minimum Pulse Width": 0.22,
+      "Net Delay": 4.032,
+      "Recovery": 6.787,
+      "Removal": 0.011,
+      "Setup": -0.377,
+      "Setup Data Delay": 4.032
+    },
+    "minimum_reported_tns_ns": -11.398,
+    "signoff_rules": 85,
+    "unreviewed_failed_rules": [
+      {
+        "id": "CDC-50001",
+        "severity": "High",
+        "violations": 67,
+        "waived": 0
+      },
+      {
+        "id": "CDC-50002",
+        "severity": "High",
+        "violations": 6,
+        "waived": 0
+      },
+      {
+        "id": "TMC-20012",
+        "severity": "High",
+        "violations": 5,
+        "waived": 0
+      },
+      {
+        "id": "TMC-20011",
+        "severity": "High",
+        "violations": 2,
+        "waived": 0
+      },
+      {
+        "id": "TMC-20209",
+        "severity": "Medium",
+        "violations": 388,
+        "waived": 0
+      },
+      {
+        "id": "TMC-20214",
+        "severity": "Medium",
+        "violations": 6,
+        "waived": 0
+      },
+      {
+        "id": "RDC-50003",
+        "severity": "Medium",
+        "violations": 3,
+        "waived": 0
+      },
+      {
+        "id": "TMC-20602",
+        "severity": "Low",
+        "violations": 805,
+        "waived": 0
+      },
+      {
+        "id": "CDC-50102",
+        "severity": "Low",
+        "violations": 1,
+        "waived": 0
+      },
+      {
+        "id": "FLP-40006",
+        "severity": "Low",
+        "violations": 1,
+        "waived": 0
+      },
+      {
+        "id": "LNT-30010",
+        "severity": "Low",
+        "violations": 1,
+        "waived": 0
+      }
+    ],
+    "waived_violations": 0,
+    "package_timing_admission": false,
+    "reports_sha256": {
+      "golden_top.sta.summary": "af183e290ebb7b6fed612bf0a049792ffbdf3e65514736c7ce7fb7b970b4c860",
+      "golden_top.tq.drc.signoff.rpt": "71ad73a91dec066d14ac55b4d4e232020dc94fffc783bee2ec582bd9d6de4c34"
+    }
+  },
+  "same_revision_board_simulation": {
+    "classification": "whole-board RTL simulation with the writable-directory fixture in the simulated DOS disk",
+    "console_prompt": "C:\\>",
+    "machine_cycles": 165125152,
+    "retired_instructions": 31060912,
+    "stop_cs_eip": "0070:0000015f",
+    "measured_timedemo": false,
+    "log_sha256": "d9e24d9394236698a554ebbeb75bcebe81d94b57eaf1ad191a951eb1f32146fc"
+  }
+}

@@ -1,0 +1,391 @@
+# DE25-Nano Dreamcast LPDDR4 diagnostic
+
+The combined SH-4 and Holly RTL uses the first 8 MiB of FPGA-side LPDDR4
+bank B for texture reads, framebuffer writes, SH-4 PIO, and PVR DMA. Direct
+TA texture uploads join the same port and use the aperture selected by
+LMMODE. The 64-bit aperture interleaves four-byte words from the two Dreamcast
+banks. The 32-bit aperture places those banks end to end. Both views share
+the same LPDDR4 bytes. The upper half of each aperture reads as all ones
+and discards writes.
+
+The PVR memory port also serves 128 fog-table entries at `0x005f8200–0x005f83fc`
+and 1,024 palette entries at `0x005f9000–0x005f9ffc` from local FPGA RAM. Both
+tables honor byte strobes. Fog entries store the low 16 bits and read back
+with zero in the upper halfword. The same endpoint serves the Area-0 mirror
+and PVR DMA.
+
+Holly collects each visible 32-pixel tile row before requesting the shared
+memory port. One queued row holds its address, RGB565 pixels and last lane
+through the final AXI write response. Holly can fill the next row in parallel.
+The AXI master emits masked, interleaved 256-bit beats; a row crossing a
+128-byte physical group uses two bursts under the same request. Frame
+completion waits for the final queued row to drain. Other PVR
+requests use single aligned beats. The adapter handles independent address
+and data handshakes and reports AXI errors through a sticky fault. The FPGA-only board diagnostic uses the pinned Terasic B
+pin map, EMIF memory and PHY settings, and calibration sequence. An I/O PLL
+drives the SH-4 core at 200 MHz and Holly, the external bus, and the AXI
+user port at 100 MHz from CLOCK0_50. The board loader configuration uses
+one-hot SH-4 execution stages to reduce feedback through the state decoder.
+Bus transfers occur on the shared
+rising edge. A divide-by-two enable supplies the 50 MHz peripheral tick. The calibration
+register port uses CLOCK0_50. The core starts after calibration and controller
+readiness. The SH-4 and Holly arbitrate for one AXI master, alternating when both have a
+pending request. The headless board top gives unused external device inputs
+idle values. The system simulation still exposes these interfaces to the
+peripheral models.
+
+| Contents | SH-4 physical address | LPDDR4 bank B byte offset |
+| --- | --- | --- |
+| Video RAM, 8 MiB | Two PVR apertures described above | `0x0000000` |
+| BIOS ROM, 2 MiB | `0x00000000` | `0x0800000` |
+| Settings flash, 128 KiB | `0x00200000` | `0x0a00000` |
+| Work RAM, 16 MiB | `0x0c000000` (mirrored through `0x0fffffff`) | `0x1000000` |
+
+The simulator preloads BIOS and settings bytes into the LPDDR4 model before
+reset release. Fetches, settings reads, byte programming, erases, and RAM reads
+and writes pass through RTL. The BIOS window ignores writes. The flash command
+decoder preserves the protected factory sector. Settings live in volatile
+LPDDR4 for the session.
+
+```sh
+make -C sources/misteross/boards/de25nano/dreamcast sim fit
+```
+
+The simulator runs the same PVR and AXI adapter RTL against a functional
+256-bit user-port model that independently stalls the AXI channels. Run
+`make test-readback` in this directory with GNU SH-4 binutils installed. Set
+`CROSS_COMPILE` if the tools have a different prefix. The test checks that
+the SH-4 guest reaches its pass loop after checking RAM mirrors, ROM write protection, NOR programming, sector and chip
+erase, and both VRAM aliases with byte strobes at the end of the 8 MiB window. Captured-frame guests may submit TA packets, upload textures
+by channel-2 DMA, and use `BIOS_FRAMES` and `BIOS_FRAME_OUT` to record and verify
+framebuffer output.
+
+## Headless board readback
+
+The JTAG-to-Avalon master stages the diagnostic ROM and settings in bank B
+after LPDDR4 calibration. The SH-4 remains in reset until the host verifies
+both images and the cleared result word. After launch, JTAG can read firmware
+and work RAM. The readback guest writes `0x44435244` to SH-4 address
+`0xac040000` after its RAM, flash, VRAM and PVR table checks pass.
+
+For a clean stock boot, call `de25dreamcast::clear_work_ram` on the claimed
+master before launch. The full-word `CLR!` command at offset `0x08` clears
+only bank B `0x01000000–0x01ffffff`. Offset `0x18` reports `0x57524100` plus
+the clear state (`0` idle, `1` busy, `2` complete, `3` failed). The loader
+waits for the last DDR write response, ignores launch during the clear and
+rejects launch after a failed clear. A new successful clear can recover
+from an interruption once DDR is ready again. Do not reconfigure the FPGA
+between clearing or verifying work RAM and starting the stock guest.
+
+Use `make test-wram-clear` to check the full range through the board's AXI
+adapter, including launch fencing, interruption and retry.
+
+Use `make test-loader` to exercise staging, reset release, and the guest result
+through the board loader and the simulated LPDDR4 interface. It withdraws
+Avalon requests after AXI accepts a write or read address, checks that the next
+request gets its own response, and retries across calibration loss and EMIF
+controller reset. After calibration recovers, the guest stays in reset until
+another launch command. The test checks that host writes cannot change
+firmware or the result after launch. Use `make readback-images` to assemble the
+standalone inputs for System Console.
+
+On the claimed board, link System Console to the loaded diagnostic and select
+its `loader_jtag` master service. Pass the exact service path from the linked
+design and the two files from `readback-images`.
+
+```tcl
+source /absolute/path/to/dreamcast/boot.tcl
+puts [de25dreamcast::readback $loader_service /absolute/build/vram_readback.bin /absolute/build/readback-flash.bin]
+```
+
+After the guest enables its framebuffer, `de25dreamcast::capture_field`
+reads the active 16-bit field into a raw little-endian file and returns its
+dimensions, pixel depth, field number, and source stride. It samples the
+display registers in the Holly clock domain and reads VRAM through the
+loader's read-only window at `0x02000000–0x027fffff`.
+
+Set `VENDOR_ARCHIVE` to the locked Terasic ZIP if it is stored elsewhere.
+The board build keeps the generated project, version, Quartus logs and reports
+under `BUILD_DIR`. Use TimeQuest's setup and hold results for the clock target.
+
+## Managed HPS-first build
+
+Use `make fit-managed` from a clean commit to fit the Dreamcast diagnostic
+alongside the regular DE25 MENU and its HPS boot and scanout logic. Linux uses
+the existing MENU interfaces. The Dreamcast bus and JTAG loader reach only
+FPGA-side LPDDR4 bank B. The HPS and its Linux-managed DMA routes come from
+the standard managed shell.
+
+The build retains the fitted SOF, HPS-first split, core RBF and reports under
+`BUILD_DIR/fit-managed/managed/combined/hps`. With `MANAGED_PACKAGE=1` and
+`BUILD_DIR` inside `sources/misteross`, the standard MENU timing and signoff
+gate controls export of the private diagnostic package. The Kit D25 trial
+loads that package through the volatile MENU path and verifies return to the
+recorded baseline.
+
+The sidecar signoff review binds the JTAG and calibration reset inventories,
+their recovery and removal at all four corners, and the Bank B hard-IP
+setup and hold reports to the fitted database. The review also checks the
+listed calibration and divider advisories against their compiled sources.
+Changed rows and unreviewed findings block package export.
+
+## Live HDMI diagnostic
+
+Set `MANAGED_GDROM=1 MANAGED_LIVE_VIDEO=1` on `make fit-managed` to enable
+the Dreamcast viewport in the managed 720p HDMI raster. The guest framebuffer
+appears at its native 640-pixel width. The 480-line progressive RGB565 layout
+is displayed directly. The 238- to 240-line RGB565 and XRGB8888 field layouts
+repeat each selected field line vertically, with unused lines left black.
+XRGB8888 retains all eight bits of each color channel. The viewport samples
+the guest scanout base and format once per HDMI frame and uses two line
+buffers between the 100 MHz memory and HDMI pixel clocks. A missed line
+blanks the remaining picture for that frame. The board keeps its existing
+HDMI transmitter configuration and uses idle MENU until an eligible guest
+framebuffer is available.
+
+The scanout uses a read-only client on the same Bank B AXI read channel as
+the guest. It fetches up to eight 32-byte beats per turn and alternates
+with waiting guest reads between bursts. Each burst stays within a
+256-byte block and decodes each beat into the selected linear VRAM bank.
+Guest writes retain their original path. Run `make test-live-video` for
+a full-raster check of progressive RGB565, 238- and 239-line RGB565 fields, and
+both XRGB8888 fields with delayed memory responses, continuous guest
+read traffic, and framebuffer flips.
+
+After fabric reset, the 239-line scanout gate is off until the guest enables
+a 239-line framebuffer. It turns off when the guest disables the framebuffer
+or picks another height. The PVR's display registers, guest VBlank interrupts,
+and other scanout modes are unchanged.
+
+For a boot comparison on one fitted package, use `gdrom-hps` with
+`--disable-scanout-239`, `--enable-scanout-239`, or `--demand-scanout-239`
+on the leased HPS after loading the package and before releasing the guest.
+The selected policy survives guest stop and ignores writes during a run.
+`--video-boot-report` records the first enabled 239-line request and first
+accepted scanout field separately, even if the early register history fills.
+
+Run `gdrom-hps --video-boot-report` while the guest is running. It reports
+the first 16 applied writes to `FB_R_CTRL` and `FB_R_SIZE`, including repeated
+values, with both registers' resulting values, Holly ticks, and cumulative
+VBlank-in/out IRQ counts. The summary includes the last interrupt tick and
+whether any later writes were omitted. The write mask uses bit 0 for control
+and bit 1 for size. Counts wrap at 16 bits in the summary and 15 bits in
+each row. Ticks are 32-bit at 100 MHz. The trace resets on the next guest
+start and must be read without another trace-selector client running. The
+ordinary GD-ROM and AICA service can run concurrently.
+
+## Headless GDI boot
+
+Set `MANAGED_GDROM=1` for an opt-in managed diagnostic with a read-only
+GD-ROM endpoint. The HPS lightweight bridge maps a private 64-byte window
+at `0x20010400`. Platform Designer crosses the MMIO transactions into the
+100 MHz Holly domain. The endpoint orders the external task-file accesses,
+updates the drive interrupt, and presents one G1 DMA word at a time.
+The host advances the mounted image only after Holly accepts the word.
+Device reset discards staged DMA data and keeps the disc mounted.
+The same mailbox serves the AICA wave RAM, ARM reset, sample timers and
+disconnected modem registers. The HPS diagnostic interprets ARM-state sound
+code from shared wave RAM. The always-available wave RAM asserts the AICA DMA
+request while the mailbox acknowledges each G2 word separately. The host
+advances at most one overdue ARM/timer tick per mailbox poll during a
+GD-ROM DMA read, or up to eight between reads. It retains any remaining
+sample debt instead of skipping timer ticks. On ARM reset release, only new
+sample periods execute the newly released program. This path does not synthesize
+sound. The board supplies the headless PVR and RTC ticks.
+
+Set `MANAGED_GDROM=1 MANAGED_NATIVE_AICA=1` for the experimental
+fabric sound-boot path. The FPGA serves AICA G2 register and wave RAM
+requests and runs an ARM-state boot subset with banked FIQ handling. Its
+44.1 kHz timers run from the 100 MHz fabric clock. The 2 MiB wave RAM is
+shared with the ARM at physical Bank B offsets `0x00c00000–0x00dfffff`.
+The shared AXI adapter holds sixteen 32-byte wave RAM read lines. Hits can
+return while SH-4 or Holly traffic occupies the controller. G2, ARM and
+loader writes still go through the shared arbiter and invalidate that index
+before acknowledging the write.
+The loader's existing clear command clears this range after main RAM, before
+releasing the guest. The HPS still services GD-ROM media and non-AICA G2
+devices, but its AICA interpreter and timer loop are disabled in this mode.
+This path does not implement Thumb, synthesis, mixing or the AICA effects DSP.
+`--boot-trace` reads the fabric ARM PC, fault and wave mailbox for this profile.
+
+For the separate board-SDRAM comparison, add `MANAGED_AICA_SDRAM=1`, or
+`--aica-sdram` to the managed producer with `--native-aica`. Only the 2 MiB
+AICA wave aperture moves. SH-4 main RAM, firmware and Holly VRAM remain on
+FPGA LPDDR4 Bank B. AICA and G2 still share one ordered wave-memory port.
+The loader clears main RAM and then clears wave RAM on its new bus before
+releasing the guest. The SDRAM path retains the same 16-line wave read cache.
+Each miss fills one line in two BL8 commands using the shared DE25 PHY at
+50 MHz. Word writes carry four byte strobes and acknowledge after the
+controller drains the burst. The request, response, and output-pin timing
+remain checked at all fitted corners.
+
+`make test-aica-sdram` drives that path through the real shared controller
+and SDRAM pin models. `BIOS_AICA_SDRAM=1` selects the same bridge with the
+controller's command port modeled in the complete DE25 BIOS simulation.
+This option is a private comparison build, not a catalog or compatibility
+change.
+
+`make test-aica-boot-io` checks timer counts and both interrupt interfaces
+against the corrected headless model, including reset, IRQ latch/acknowledge
+and a host-service gap. `make test-aica-boot` runs a synthetic ARM driver
+through G2 with wave-traffic backpressure. Optionally set `AICA_WAVE_IMAGE` to
+an operator-supplied 2 MiB replay image that posts `EXEC` at wave offset
+`0xf8`. For the complete DE25 AXI simulation, set
+`BIOS_BOARD_GDROM=1 BIOS_NATIVE_AICA=1` on the SH-4 `bios-lpddr4-model` target.
+
+`make test-gdrom-mailbox` drives the Verilated endpoint from the same
+GDI reader used in the diagnostic service and checks PIO and DMA sector
+reads after interrupting a transfer by either device reset path. It also checks
+ARM reset release with timer debt through the mailbox. Use
+`make gdrom-hps HPS_CXX=/path/to/aarch64-g++`
+with the DE25 SDK to build the static Linux service. Pass `--no-disc` to
+serve the BIOS menu with an empty drive while still servicing AICA and G2.
+
+On the claimed kit, confirm the exact GD-ROM diagnostic package is active
+before starting `gdrom-hps` with the generated diagnostic `.gdi` descriptor
+and its three tracks. System Console's `de25dreamcast::readback` accepts the
+expected disc payload as an optional fourth argument after the service,
+retail BIOS and flash paths. It stages the caller's firmware, releases the
+guest, then checks signature `0x46455344` and the loaded payload bytes.
+Use the flash settings from `gdrom-boot-test`, which match the diagnostic
+RTC at power-on. The BIOS and generated media remain local user inputs.
+
+### Diagnostic menu input
+
+The managed GD-ROM wrapper exposes a single Maple controller on port A.
+It consumes transmit frames for the disconnected ports and leaves them to
+time out normally. This endpoint handles enumeration and controller polling
+using a neutral stick and triggers. Use a full 32-bit HPS write to
+`0x2001043c` to set the active-high button mask in bits 15–0. Read the
+same word to check the requested mask in bits 15–0 and the mask sampled by
+the most recent valid GETCOND command in bits 31–16. The mask clears when
+the guest stops. For example, Right is `0x0080` and A is `0x0004`.
+
+The board model keeps its external Maple interface by default. Set
+`BIOS_BOARD_GDROM=1 BIOS_MENU_CONTROLLER=1` on the SH-4
+`bios-lpddr4-model` target to select the same endpoint as the managed kit.
+
+### AICA startup trace
+
+Run the HPS service as `gdrom-hps --boot-trace image.gdi` to timestamp GD-ROM
+commands and DMA transitions alongside AICA reset, sound mailbox changes, ARM
+PC and sample debt. The trace omits bulk wave RAM and GD-ROM payload writes so
+the boot handoff stays visible even during a large upload. This works with the
+same diagnostic bitstream and does not use either HDMI or the FPGA trace selector.
+
+The mailbox records the latest completed G2 PIO word write of `0x300` to
+`0x00702c00`. Read offset `0x38` for the `0xa1ca` identifier and request token.
+Offset `0x34` holds the trigger count in bits 31–16, the number of event slots
+in bits 7–4, the number of timed slots in bits 3–1 and the trigger flag in bit 0.
+Write `(slot * 8) + word` to `0x2c`, then read `0x30`. Slot 0 is the trigger,
+slots 1–11 are the first bus changes and slots 12–15 sample after 32, 1,024,
+32,768 and 1,048,576 Holly clocks. Reading slot 16 in word order latches a
+single live snapshot when word 0 is selected.
+
+| Word | Value |
+| --- | --- |
+| 0 | Latest retired SH-4 PC sampled from the 200 MHz domain |
+| 1 | SH-4 fault PC |
+| 2 | External bus address while the request or response is asserted |
+| 3 | Bus signals and SH-4 fault code |
+| 4 | External bus read data while read-valid is asserted |
+| 5 | Active G2 address |
+| 6 | Active G2 write data |
+| 7 | Holly clocks since the trigger |
+
+Word 3 bits 0–6 carry external valid, ready and read-valid, then G2 valid,
+ready, PIO and write. Bits 7–11 carry system-memory, flash and GD-ROM selects,
+then system ready and read-valid. Bits 12–17 carry AXI ARVALID, accepted AR,
+RVALID and RREADY, then PVR valid and accepted. Bits 18–19 carry memory-ready
+and guest-running. Bits 20–23 and 24–27 carry the external write and read
+masks. Bits 28–31 carry the SH-4 fault code.
+
+### Holly channel-2 DMA trace
+
+Write index `0x88` to mailbox offset `0x2c` to latch the channel-2
+snapshot. Read each word at `0x30` after selecting its index.
+
+| Index | Value |
+| --- | --- |
+| `0x88` | Holly channel-2 DMA and PVR handshakes |
+| `0x89` | SH7091 DMA state and channel-2 configuration |
+| `0x8a` | Last `SB_C2DST` reply on the SH-4 bus |
+| `0x8b` | Snapshot format identifier `0x43324431` (`C2D1`) |
+
+In `0x88`, bits 0–5 indicate a start write, stop write, poll read, busy on
+the last poll, accepted DDT request, and retired device unit. In bits 6–18
+the order is busy, DDT valid, DDT grant, DDT ready, DBREQ masked, channel-2
+device selected, device valid, device write, last device beat, routed device
+ready, channel-2 device ready, channel-2 PVR valid, and PVR owner held.
+Bits 19–20 hold the PVR owner and bits 21–22 hold the selected source.
+Bits 23–26 indicate PVR target ready, PVR valid, PVR memory valid and PVR
+memory ready.
+
+In `0x89`, bits 0–2 indicate unit start, address error in CHECK, and unit
+stop. Bits 3–6 hold the DMA state, 7–8 the selected channel, 9–11 the
+channel-2 queue depth, 12–14 DMAOR bits 0–2, 15 DMAOR bit 15, and 16–31
+CHCR2 bits 0–15.
+
+### Cube frame profiling
+
+On the leased kit, run `gdrom-hps --frame-profile` alongside the media service
+once the cube is rotating. It polls for 60 seconds and prints a CSV row when a
+render completes or the HDMI reader latches its source. It owns the diagnostic
+trace selector during sampling. Other trace clients must run before or afterwards.
+
+All times are unsigned 32-bit ticks of the 100 MHz Holly clock. Subtract modulo
+2³². Frame zero contains no completed render. A new frame number supplies the
+accepted render start, final framebuffer completion, cycles with an unaccepted
+framebuffer write, cycles with an unaccepted external texture read, and cycles
+in the perspective divider's iterative DIVIDE state. These three counters can
+overlap. The independent scan sequence and timestamp identify when HDMI acquired
+its source. Bits 23:0 of field_address are the actual VRAM address and bit 24
+is the guest field. Match both interlaced addresses of each cube buffer when
+counting flips. Sequence gaps identify missed observations.
+
+The private mailbox selector at 0x2c accepts 0x90 to freeze both records. Read
+0x30 after selecting each word 0x90–0x98 in CSV order. Selector 0x99 identifies
+this layout as PRF1.
+
+## Opt-in DE25 WIP package
+
+The managed producer's `--wip` mode (or `make fit-managed MANAGED_WIP=1
+MANAGED_SEED=4`) exports `fes.dreamcast` with the
+`de25-linux-dreamcast-v1` profile only after the normal fit and full package
+signoff. It uses 200 MHz SH-4 and 100 MHz Holly. It neither replaces
+`fes.menu` nor adds a catalog entry. Diagnostic builds retain their JTAG boot
+path. The WIP package stages firmware through the HPS and does not use JTAG.
+
+For the board-SDRAM WIP variant, add
+`MANAGED_NATIVE_AICA=1 MANAGED_AICA_SDRAM=1` to the managed build, or pass
+`--wip --native-aica --aica-sdram` together with `--gdrom --live-video` to
+the producer. The HPS still boots the firmware and services disc requests.
+The FPGA runs the AICA ARM boot subset and uses the board SDRAM for its
+2 MiB wave RAM. This variant does not add a catalog entry.
+
+On the managed Linux DE25 kit, use kit software built from the same revision.
+Stage the sealed core package under the runtime's existing package root (for
+development, `/tmp/fogcast-development/core-packages`). With the ordinary MENU
+idle and the kit claimed, opt in explicitly using the local launch command.
+There is no service override or catalog change:
+
+```sh
+mister-runtime dreamcast-launch /absolute/package/directory PACKAGE_ID /absolute/dc_boot.bin /absolute/disc/disc.gdi
+mister-runtime dreamcast-stop
+```
+
+The BIOS is a user-provided 2 MiB image. An optional final argument names
+a user-provided 128 KiB flash image. Without one, launch starts with erased
+flash; an already configured retail flash image is useful to skip first-boot
+setup. Nothing is written back. Use an ordinary GDI with each track a regular
+file next to the descriptor. Keep those files unchanged during play.
+The runtime opens them read-only before programming and holds those handles
+until Stop. No BIOS, flash or game media is distributed by the build.
+
+Stop holds the SH-4, ends the disc service, drains the managed scanout and
+returns to the selected idle MENU using the normal runtime lifecycle.
+The dedicated Stop refuses to stop a different core. This WIP is intended
+for kit-local use and currently offers HDMI and one digital controller.
+It does not offer mixed audio, VMU, saved flash, disc swapping, or
+automatic recovery of an interrupted WIP daemon. Use Stop before changing
+the software bundle or restarting the service.

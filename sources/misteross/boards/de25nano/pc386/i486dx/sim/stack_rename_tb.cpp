@@ -1,0 +1,379 @@
+// SPDX-License-Identifier: MIT
+// Single-uop ESC sequences at the CPU's D and WB interface. The driver can
+// present a new ESC every clock and retires accepted uops in program order.
+// The Python runner compares all snapshots and store returns with the current
+// 486DX. Report actual issue clocks and queue occupancy separately from state.
+#include "Vfes_i386_x87.h"
+#if QUEUE_DEPTH
+#include "Vfes_i386_x87___024root.h"
+#endif
+#include "verilated.h"
+
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <cstdio>
+#include <deque>
+#include <random>
+#include <stdexcept>
+#include <string>
+
+namespace {
+struct Instruction {
+    unsigned op;
+    unsigned format = 0;
+    uint32_t data = 0;
+    bool store = false;
+    bool wait = false;
+};
+constexpr Instruction fwait{0, 0, 0, false, true};
+constexpr Instruction fstp{0x11d, 1, 0, true}; // FSTP m32real
+constexpr Instruction fnstsw{0x73d, 4, 0, true}; // FNSTSW m16
+constexpr Instruction div_st1{0x0f1};
+Instruction fld(uint32_t bits) { return {0x105, 1, bits}; } // FLD m32real
+Instruction fxch(unsigned i) { return {0x1c8u + i}; }
+Instruction pop_arithmetic(bool multiply, unsigned i) { return {(multiply ? 0x6c8u : 0x6c0u) + i}; }
+
+struct Retirement {
+    unsigned cycle;
+    uint32_t data;
+};
+
+class Bus {
+public:
+    Vfes_i386_x87 top;
+    unsigned cycle = 0, peak = 0, swap_during_arithmetic = 0, push_during_arithmetic = 0;
+    const std::string name;
+
+    explicit Bus(std::string scenario) : name(std::move(scenario)) {
+        top.present = 1;
+        top.reset = 1;
+        top.clk = top.f0 = top.f1 = top.iss = top.iss_fire = top.iss_wait = 0;
+        top.iss_first = top.iss_last = top.iss_op = top.iss_fmt = top.iss_part = 0;
+        top.flush = top.wb = top.wb_last = top.wb_val = top.wb_part = 0;
+        top.wb_opcode_set = top.wb_opcode = 0;
+        tick();
+        tick();
+        top.reset = 0;
+        tick();
+    }
+
+    // The five back-end stages are AG, M1, M2, EX and WB.
+    static constexpr unsigned wb_delay = 5;
+
+    bool tick(const Instruction *next = nullptr, bool allow = true) {
+        const bool retiring = !pending.empty() && pending.front().cycle == cycle;
+        top.wb = top.wb_last = retiring;
+        top.wb_val = retiring ? pending.front().data : 0;
+        top.iss = top.iss_first = top.iss_last = next != nullptr;
+        top.iss_wait = next && next->wait;
+        top.iss_op = next ? next->op : 0;
+        top.iss_fmt = next ? next->format : 0;
+        top.iss_fire = 0;
+        top.eval();
+        const bool fire = next && allow && !top.hold && !top.flush;
+        top.iss_fire = fire;
+        top.eval();
+#if QUEUE_DEPTH
+        swap_during_arithmetic += top.rootp->fes_i486dx_x87__DOT__q_rename_while_arith;
+        push_during_arithmetic += top.rootp->fes_i486dx_x87__DOT__q_push_while_arith;
+#endif
+        if (fire && next->store)
+            std::printf("STORE %s %03x %08x %u\n", name.c_str(), next->op, top.sval, top.nx);
+        top.clk = 1;
+        top.eval();
+        top.clk = 0;
+        top.eval();
+#if QUEUE_DEPTH
+        const unsigned count = top.rootp->fes_i486dx_x87__DOT__q_count;
+        if (count > QUEUE_DEPTH) throw std::runtime_error("queue occupancy out of range");
+        peak = std::max(peak, count);
+#endif
+        if (retiring) pending.pop_front();
+        if (fire && !next->wait) pending.push_back({cycle + wb_delay, next->data});
+        ++cycle;
+        return fire;
+    }
+
+    void issue(const Instruction &next) {
+        for (unsigned n = 0; n < 4096; ++n) if (tick(&next)) return;
+        throw std::runtime_error(name + " timed out issuing opcode " + std::to_string(next.op));
+    }
+
+    void drain() {
+        for (unsigned n = 0; n < 4096; ++n) {
+            tick();
+            if (pending.empty() && !top.busy_o) return;
+        }
+        throw std::runtime_error(name + " did not drain");
+    }
+
+    void setup() {
+        // Push 16, 8, 4, 2 and 32, so ST0 / ST1 takes its actual long divide
+        // path and the following swaps can select distinct independent inputs.
+        for (uint32_t bits : {0x41800000u, 0x41000000u, 0x40800000u, 0x40000000u, 0x42000000u}) {
+            issue(fld(bits));
+            drain();
+        }
+        peak = 0;
+    }
+
+    // A fault or redirect at WB drops all younger uops. The directed
+    // concurrent-input case checks flush priority over an arriving WB.
+    void squash(const Instruction &wrong_path, bool retire_head = false) {
+        if (!retire_head) pending.clear();
+        top.flush = 1;
+        tick(&wrong_path, false);
+        pending.clear();
+        top.flush = 0;
+    }
+
+    void snapshot() {
+        drain();
+        std::printf("STATE %s %04x %04x %04x %03x %u %u", name.c_str(),
+                    top.cw_o, top.sw_o, top.tw_o, top.opcode_o, top.error, top.latched);
+        for (unsigned i = 0; i < 8; ++i) {
+            if (((top.tw_o >> (2 * i)) & 3u) == 3u) {
+                std::printf(" -");
+                continue;
+            }
+            std::printf(" ");
+            for (int byte = 9; byte >= 0; --byte) {
+                const unsigned offset = 80 * i + 8 * byte;
+                std::printf("%02x", unsigned((top.regs_o[offset / 32] >> (offset % 32)) & 255u));
+            }
+        }
+        std::printf("\n");
+    }
+private:
+    std::deque<Retirement> pending;
+};
+
+void burst() {
+    Bus b("burst");
+    b.setup();
+    const unsigned start = b.cycle;
+    b.issue(div_st1);
+    const unsigned divide_accepted = b.cycle - 1;
+    b.issue(fxch(2));
+    const unsigned exchange_accepted = b.cycle - 1;
+    b.issue({0x0cb}); // FMUL ST0,ST3, now independent of the divide
+    b.issue(fxch(3));
+    b.issue(fld(0x3fc00000u)); // FLD 1.5 with two results in flight
+    b.issue({0x0d, 1, 0x3f000000u}); // FMUL m32real by 0.5
+    b.issue(fxch(3));
+    b.issue({0x0c2}); // FADD ST0,ST2: consumes the earlier division
+    b.issue(fwait);
+    b.issue(fnstsw);
+    b.issue(fstp);
+    b.snapshot();
+    std::printf("BURST depth=%u peak=%u first_exchange=%u cycles=%u\n",
+                unsigned(QUEUE_DEPTH), b.peak, exchange_accepted - divide_accepted, b.cycle - start);
+#if QUEUE_DEPTH
+    if (b.peak != QUEUE_DEPTH) throw std::runtime_error("burst did not fill the selected queue");
+#endif
+}
+
+void bypass() {
+    // Each candidate must actually execute a renamed exchange and an FLD
+    // with older arithmetic in flight. Merely accepting both into a FIFO
+    // would yield the same architectural snapshots.
+    Bus b("bypass");
+    b.setup();
+    b.issue(div_st1);
+    b.issue(fxch(2));
+    b.issue(fld(0x41200000u));
+    b.issue(fxch(3));
+    b.issue({0x0c1});
+    b.issue(fstp);
+    b.snapshot();
+    std::printf("BYPASS swaps=%u pushes=%u\n", b.swap_during_arithmetic, b.push_during_arithmetic);
+#if QUEUE_DEPTH
+    if (!b.swap_during_arithmetic || !b.push_during_arithmetic)
+        throw std::runtime_error("the exchange and load did not execute during the older arithmetic");
+#endif
+}
+
+void popping_arithmetic() {
+    for (bool multiply : {false, true}) {
+        for (unsigned i = 0; i < 8; ++i) {
+            Bus b("pop-" + std::to_string(multiply) + "-" + std::to_string(i));
+            for (unsigned k = 0; k < 8; ++k) {
+                b.issue(fld(0x3f800123u + k * 0x0140213u));
+                b.drain();
+            }
+            b.issue(pop_arithmetic(multiply, i));
+            b.issue(fxch(1));
+            b.issue(fld(0x41200000u)); // immediately reuses the popped slot
+            b.issue(fxch(3));
+            b.issue({0x0c2}); // consumes both the new map and the tagged result
+            b.issue(fstp);
+            b.snapshot();
+            std::printf("POP-BYPASS mul=%u i=%u swaps=%u pushes=%u\n",
+                        unsigned(multiply), i, b.swap_during_arithmetic, b.push_during_arithmetic);
+        }
+        // Empty ST(i) must take the original stack-fault behavior. Its
+        // masked result can occupy an empty destination; the TOP pop still
+        // happens exactly once. An unmasked fault preserves both slots.
+        for (bool masked : {false, true}) {
+            Bus b("pop-underflow-" + std::to_string(multiply) + "-" + std::to_string(masked));
+            b.issue(fld(0x40000000u));
+            b.drain();
+            if (!masked) { b.issue({0x12d, 4, 0x037eu}); b.drain(); }
+            b.issue(pop_arithmetic(multiply, 2));
+            b.snapshot();
+            if (!masked && !(b.top.error && b.top.latched))
+                throw std::runtime_error("unmasked pop failed to latch stack underflow");
+        }
+        Bus reset("pop-f1-" + std::to_string(multiply));
+        reset.setup();
+        reset.issue(pop_arithmetic(multiply, 3));
+        for (unsigned k = 0; k < Bus::wb_delay + 4; ++k) reset.tick();
+        reset.top.f1 = 1; reset.tick(); reset.top.f1 = 0;
+        for (unsigned k = 0; k < 32; ++k) reset.tick();
+        reset.issue(fld(0x41200000u));
+        reset.snapshot();
+
+        Bus fault("pop-no-top-" + std::to_string(multiply));
+        fault.issue(pop_arithmetic(multiply, 0));
+        fault.snapshot();
+        Bus flush("pop-squash-" + std::to_string(multiply));
+        flush.setup();
+        flush.issue(pop_arithmetic(multiply, 1));
+        for (unsigned k = 1; k < Bus::wb_delay; ++k) {
+            const auto wrong = fxch(2);
+            flush.tick(&wrong);
+        }
+        flush.squash(fxch(2), true);
+        flush.snapshot();
+        // A committed pop survives a younger flush. Sweep the capture,
+        // bypass and apply cycles with a pending speculative exchange.
+        for (unsigned delay = 0; delay < 16; ++delay) {
+            Bus b("pop-retired-flush-" + std::to_string(multiply) + "-" + std::to_string(delay));
+            b.setup();
+            b.issue(pop_arithmetic(multiply, 3));
+            for (unsigned k = 0; k < Bus::wb_delay + delay; ++k) b.tick();
+            const auto younger = fxch(2);
+            b.tick(&younger);
+            b.squash(younger);
+            b.issue(fld(0x41900000u));
+            b.snapshot();
+        }
+    }
+}
+
+void squashes() {
+    for (unsigned offset = 0; offset < 12; ++offset) {
+        Bus b("flush-" + std::to_string(offset));
+        b.setup();
+        b.issue(div_st1);
+        for (unsigned n = 0; n < Bus::wb_delay; ++n) b.tick();
+        for (unsigned n = 0; n < offset; ++n) b.tick();
+        // The divide already retired. Attempt younger renamed operations;
+        // even the oldest of these remains inside the integer pipeline.
+        for (const Instruction next : {fxch(2), fld(0x3f123456u), fxch(1)}) {
+            if (!b.tick(&next)) break;
+        }
+        b.squash(fxch(3));
+        b.issue(fld(0x3f800000u));
+        b.issue(fstp);
+        b.snapshot();
+    }
+    Bus flush("wb-flush");
+    flush.setup();
+    flush.issue(div_st1);
+    for (unsigned i = 1; i < Bus::wb_delay; ++i) {
+        const auto next = fxch(i);
+        flush.tick(&next);
+    }
+    flush.squash(fxch(1), true);
+    flush.snapshot();
+
+    Bus reset("f1-pending");
+    reset.setup();
+    reset.issue(div_st1);
+    for (unsigned i = 0; i < Bus::wb_delay; ++i) reset.tick();
+    for (const auto next : {fxch(1), fld(0x41200000u), fxch(3)})
+        if (!reset.tick(&next)) break;
+    for (unsigned i = 0; i < Bus::wb_delay + 6; ++i) reset.tick();
+    if (!reset.top.busy_o) throw std::runtime_error("reset did not interrupt a live divide");
+    reset.top.f1 = 1;
+    reset.tick();
+    reset.top.f1 = 0;
+    reset.issue(fld(0x3f800000u)); // A stale tagged response must not write back.
+    for (unsigned i = 0; i < 100; ++i) reset.tick();
+    reset.snapshot();
+}
+
+void exceptions() {
+    Bus fault("unmasked-div0");
+    fault.issue(fld(0)); fault.drain();
+    fault.issue(fld(0x3f800000u)); fault.drain();
+    fault.issue({0x12d, 4, 0x037bu}); fault.drain(); // unmask ZE
+    fault.issue(div_st1);
+    for (unsigned n = 0; n < Bus::wb_delay; ++n) fault.tick();
+    const auto swap = fxch(1);
+    for (unsigned n = 0; n < 100; ++n) {
+        if (fault.tick(&swap)) throw std::runtime_error("younger FXCH passed unmasked division fault");
+    }
+    fault.squash(swap);
+    fault.snapshot();
+    if (!fault.top.error || !fault.top.latched) throw std::runtime_error("divide fault did not reach IRQ13");
+    fault.top.f0 = 1; fault.tick(); fault.top.f0 = 0;
+    fault.issue({0x3e2}); // FNCLEX
+    fault.issue(swap);
+    fault.snapshot();
+
+    Bus empty("empty-stack");
+    empty.issue(fld(0x40000000u));
+    empty.issue(fxch(3)); // masked invalid operation, real-indefinite result
+    empty.issue(fnstsw);
+    empty.snapshot();
+    Bus overflow("overflow-stack");
+    for (unsigned i = 0; i < 9; ++i) overflow.issue(fld(0x3f800000u + i));
+    overflow.snapshot();
+}
+
+void mixed(unsigned seed, bool pops) {
+    Bus b(std::string(pops ? "mixed-pop-" : "mixed-") + std::to_string(seed));
+    b.setup();
+    std::mt19937 random(seed);
+    unsigned used = 5;
+    constexpr std::array<uint32_t, 8> values = {0x7f800000, 0x7f800001, 1, 0x80000000,
+                                                 0x3f800000, 0x41480000, 0x3f7fffdf, 0};
+    for (unsigned n = 0; n < 64; ++n) {
+        const unsigned i = random() % used;
+        const uint32_t value = values[random() % values.size()];
+        switch (random() % (pops ? 12 : 10)) {
+            case 0: case 1: b.issue(fxch(i)); break;
+            case 2: if (used < 8) { b.issue(fld(value)); ++used; } break;
+            case 3: if (used > 1) { b.issue(fstp); --used; } break;
+            case 4: b.issue({0x0c0u + i}); break; // FADD
+            case 5: b.issue({0x0c8u + i}); break; // FMUL
+            case 6: b.issue({0x0f0u + i}); break; // FDIV
+            case 7: b.issue({0x00d, 1, value}); break; // FMUL m32
+            case 8: b.issue({0x1e0}); break; // FCHS, serialized consumer
+            case 9: b.issue(fnstsw); break;
+            case 10: if (used > 1) { b.issue(pop_arithmetic(false, i)); --used; } break;
+            case 11: if (used > 1) { b.issue(pop_arithmetic(true, i)); --used; } break;
+        }
+    }
+    b.snapshot();
+}
+}
+
+int main(int argc, char **argv) {
+    Verilated::commandArgs(argc, argv);
+    try {
+        burst();
+        bypass();
+        popping_arithmetic();
+        squashes();
+        exceptions();
+        for (unsigned i = 1; i <= 64; ++i) { mixed(i, false); mixed(i, true); }
+    } catch (const std::exception &error) {
+        std::fprintf(stderr, "FAIL %s\n", error.what());
+        return 1;
+    }
+    return 0;
+}

@@ -1,0 +1,44 @@
+{
+ "kit_serial": "TRWU8J8G",
+ "kit_id": "de25-j8g",
+ "core_id": "fes.ts1000",
+ "model": "ts1000",
+ "package_id": "4d6a2029acb0a4e2dff4cf7ccbcb77659df0b780e01aeae12b260a9f401d1d8f",
+ "package_sha256": "45c2bba0805a175452c9b47101fd0d3206aec8d374985df0b78b178076db0763",
+ "rbf_sha256": "83c084f373e4448b8a84396af394294f39dcdbd808c95ed1a728cfa123f6c5a9",
+ "build_id": "75df1abdd87e5263738598b8ef618833",
+ "source_revision": "b041c4adf311c1fbbb55a17eae010eceb5270845",
+ "package_timing_admission": true,
+ "timing_evidence": "admitted 75df1abdd87e5263738598b8ef618833 at the PR 2610 reseal of b041c4ad (Quartus Pro 26.3.0 Build 114, under the Quartus lease); the same BUILD_ID was admitted at the 652d282f reseal",
+ "toolchain": "Quartus Pro 26.3",
+ "verdict": "PASS",
+ "date": "2026-12-05",
+ "hil_revision": "2a1033399bb299cfca3e5c7e388250b4bf0ab436",
+ "runner": "scripts/powerboat/hil-de25-core.sh at the head plus the operator hold (kit/hil-zx-corpus-k12.diff)",
+ "claim": {
+  "id": "K12s10-a1",
+  "evidence": "powerboat:/data/de25-zx81-corpus/K12s10-a1",
+  "in_use": "2026-12-05T20:00:37+02:00",
+  "free": "2026-12-05T20:37:51+02:00"
+ },
+ "kit_environment": {
+  "image_sha256": "cacaa8daef0e15e39f4d59e7d4e8a3903b0e7db6cc960a4c64df063b602e6f20",
+  "boot_id_before": "895bd840-01ee-499e-a03c-3fbdcfb65132",
+  "boot_id_after": "895bd840-01ee-499e-a03c-3fbdcfb65132",
+  "tested_bundle": "3124a86a357b460bcb767ee7495782bf9fa71f08b619c0c157d543d386900359",
+  "restored_bundle": "f33e0412bdaae8fc5167d8b563c8af88ac0c60e8c270184ba524605240c54a0c",
+  "runtime_sha256": "0e8b6397ef98473f11be96eb647990a65852b98d000ef7da64d3037387faae48"
+ },
+ "conformance": "PASS",
+ "smoke_by_claim": {
+  "K12-a1": "PASS",
+  "K12s1-a1": "PASS",
+  "K12s4-a1": "PASS",
+  "K12s6-a1": "PASS",
+  "K12s7-a1": "PASS",
+  "K12s8-a1": "PASS",
+  "K12s9-a1": "PASS",
+  "K12s10-a1": "PASS"
+ },
+ "record": "docs/validation/2026-12-05-de25-zx81-family-k12/summary.md"
+}

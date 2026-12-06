@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: MIT
+// Integrated flat-RAM execution path with a 128-bit Avalon memory port.
+// The lookahead holds consecutive lines; a store or DMA snoop invalidates
+// both the resident instruction line and any pending cache refill.
+module pcp5_cached_exec (
+    input logic clk, reset, pair_enable,
+    input logic snoop,
+    input logic [27:0] snoop_line,
+    output logic [27:0] av_address,
+    output logic av_read, av_write,
+    output logic [15:0] av_be,
+    output logic [127:0] av_wdata,
+    input logic av_wait, av_rvalid,
+    input logic [127:0] av_rdata,
+    output logic [31:0] pc,
+    output logic stopped,
+    output logic [1:0] stop_reason, retire_count,
+    output logic [31:0] retire_pc0, retire_pc1,
+    output logic fp_busy
+);
+    logic [127:0] if_data, window_bytes;
+    logic [4:0] window_count;
+    logic [27:0] requested_line, store_line;
+    logic if_ready, if_valid, store_pulse;
+    logic data_valid, data_write, data_ready;
+    logic [31:0] data_addr, data_wdata, data_rdata;
+    logic [3:0] data_be;
+    pcp5_fetch_window fetch (
+        .clk,.reset,.pc,.head(pc[31:4]),.ahead(pc[31:4]+28'd1),.head_valid(1'b1),.ahead_valid(1'b1),
+        .snoop,.snoop_line,.store_pulse,.store_line,.data_valid,.data_ready,
+        .if_valid,.requested_line,.if_ready,.if_data,
+`ifdef PCP5_HIGH_CLOCK
+        .scalar_fetch_low(5'd0),.scalar_meta_bytes(),
+`endif
+        .insn_bytes(window_bytes),.insn_count(window_count),.insn_tail(),.insn_extent(),
+        .insn_any(),.insn_full(),.insn_locked(),.insn_held_count()
+    );
+    pcp5_exec exec (
+        .bounded_x87(1'b0),.fp_cr0(3'd0),.fp_cs(16'd0),.fp_ds(16'd0),.fp_ss(16'd0),
+        .fp_unavailable(),.fp_error_pending(),.fp_error_wait(),.bounded_offset(),.bounded_size(),.fp_mem_ss(),.fp_mem_valid(),
+        .clk,.reset,.pair_enable,.cancel_packet(1'b0),.scalar_active(1'b0),.scalar_read_a(3'd0),.scalar_read_b(3'd0),
+        .scalar_a(),.scalar_b(),.scalar_gpr_we(1'b0),.scalar_flags_we(1'b0),
+        .scalar_gpr_addr(3'd0),.scalar_gpr_data(32'd0),.scalar_flags_data(32'd0),.redirect_valid(1'b0),.redirect_pc(32'd0),
+        .insn_bytes(window_bytes),.insn_count(window_count),.fp_decode_count(window_count),.packet_admit(1'b1),
+        .registered_fp_geometry('0),.registered_u_length(4'd0),
+        .packet_start(),.packet_finish(),.fetch_required(),
+        .pc,.mem_valid(data_valid),.mem_write(data_write),.mem_addr(data_addr),.mem_wdata(data_wdata),
+        .mem_be(data_be),.mem_span(),.mem_ready(data_ready),.mem_fault(1'b0),.mem_rdata(data_rdata),
+        .stopped,.stop_reason,.retire_count,.retire_pc0,.retire_pc1,.eflags(),.debug_reg(3'd0),.debug_data(),
+        .fp_busy,.wide_operand_active(),.fp_st0_valid(),.fp_st0(),.fp_status(),.fp_control()
+    );
+
+    pcp5_ram ram (
+        .clk,.reset,.idle(),.if_valid,.if_line(requested_line),.if_ready,.if_data,
+        .d_valid(data_valid),.d_write(data_write),.d_addr(data_addr),.d_prefetch_line(data_addr[31:4]),.d_wdata(data_wdata),
+        .d_be(data_be),.d_ready(data_ready),.d_rdata(data_rdata),
+        .d_early_read(1'b0),.d_early_word(2'd0),
+        .snoop,.snoop_line,.store_pulse,.store_line,
+        .av_address,.av_read,.av_write,.av_be,.av_wdata,.av_wait,.av_rvalid,.av_rdata
+    );
+endmodule
+
+// Tag both lookahead lines by physical address. The selected execution
+// owner supplies the translated address for each side of a line boundary.
+module pcp5_fetch_window (
+    input logic clk, reset,
+    input logic [31:0] pc,
+    input logic [27:0] head, ahead,
+    input logic head_valid, ahead_valid,
+    input logic snoop, store_pulse, data_valid, data_ready,
+    input logic [27:0] snoop_line, store_line,
+    output logic if_valid,
+    output logic [27:0] requested_line,
+    input logic if_ready,
+    input logic [127:0] if_data,
+`ifdef PCP5_HIGH_CLOCK
+    input logic [4:0] scalar_fetch_low,
+    output logic [71:0] scalar_meta_bytes,
+`endif
+    output logic [127:0] insn_bytes,
+    output logic [4:0] insn_count,
+    output logic [55:0] insn_tail,
+    output logic [5:0] insn_extent,
+    output logic insn_any, insn_full, insn_locked,
+    output logic [4:0] insn_held_count
+);
+    logic [127:0] line_buf [2];
+    logic [27:0] line_tag [2];
+    logic [1:0] line_valid;
+    wire bank = pc[4];
+    wire ahead_bank = !bank;
+    wire have_head = head_valid && line_valid[bank] && line_tag[bank] == head && !(snoop && snoop_line == head);
+    wire have_ahead = ahead_valid && line_valid[!bank] && line_tag[!bank] == ahead && !(snoop && snoop_line == ahead);
+    wire fetch_bank = have_head ? ahead_bank : bank;
+    assign requested_line = have_head ? ahead : head;
+    assign if_valid = have_head ? ahead_valid && !have_ahead : head_valid;
+    wire [255:0] stream = {line_buf[!bank],line_buf[bank]};
+    wire [183:0] window = 184'(stream >> {pc[3:0],3'b000});
+    wire [5:0] window_extent = !have_head ? 6'd0 :
+                               (have_ahead ? 6'd32 : 6'd16) - {2'b0,pc[3:0]};
+    wire [4:0] window_count = window_extent >= 6'd16 ? 5'd16 : window_extent[4:0];
+    wire window_full = have_head && (have_ahead || pc[3:0] == 0);
+    logic locked;
+    logic [127:0] locked_bytes;
+    logic [4:0] locked_count;
+    assign insn_bytes = locked ? locked_bytes : window[127:0];
+`ifdef PCP5_HIGH_CLOCK
+    // The physical banks form a circular 32-byte sequence. A nine-byte
+    // metadata tap starting in bank 1 may wrap into the low bytes of bank 0.
+    wire [319:0] scalar_ring = {line_buf[0][63:0],line_buf[1],line_buf[0]};
+    wire [71:0] scalar_meta_window = 72'(scalar_ring >> {scalar_fetch_low,3'b000});
+    assign scalar_meta_bytes = locked ? locked_bytes[71:0] : scalar_meta_window;
+`endif
+    assign insn_count = locked ? locked_count : window_count;
+    // Live window predicates. A held packet uses the exact saved count
+    // instead, even if the currently addressed lines are different.
+    assign insn_any = have_head;
+    assign insn_full = window_full;
+    assign insn_locked = locked;
+    assign insn_held_count = locked_count;
+    // A held operand may use its old bytes but cannot seed lookahead.
+    assign insn_tail = window[183:128];
+    assign insn_extent = locked ? 6'd0 : window_extent;
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            line_valid <= 0;
+            locked <= 0;
+        end else begin
+            if (if_valid && if_ready) begin
+                line_valid[fetch_bank] <= 1;
+                line_tag[fetch_bank] <= requested_line;
+                line_buf[fetch_bank] <= if_data;
+            end
+            for (int n=0; n<2; n++) begin
+                if ((snoop && (line_tag[n] == snoop_line || (fetch_bank == 1'(n) && requested_line == snoop_line))) ||
+                    (store_pulse && (line_tag[n] == store_line || (fetch_bank == 1'(n) && requested_line == store_line))))
+                    line_valid[n] <= 0;
+            end
+            // Freeze the decoded instruction group across waits, even if
+            // the lookahead completes or the store modifies its own code.
+            if (!locked && data_valid && !data_ready) begin
+                locked_bytes <= window[127:0];
+                locked_count <= window_count;
+                locked <= 1;
+            end else if (data_ready) locked <= 0;
+        end
+    end
+
+endmodule

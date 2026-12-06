@@ -1,0 +1,28 @@
+{
+  "bundle": "cbf468031a31e6af75f385ced40b03f7d255bdf580c44353fb5518bf9736a1f6",
+  "finished_at": "2026-12-01T12:05:05.332737+00:00",
+  "gate": "de25-b1-image-gate",
+  "gate_error": "GateError: g1: software activation fenced (recovery-required)",
+  "image_a": "a1c51ac341ea39a429d97300a71d57a10dfce8e980d221b3c786db583d65467d",
+  "image_b": "87e4a50e20dcdf00669aba61052b11eaf1282d926532606bf84fa91f0ef1bd38",
+  "kit": "de25-j8g",
+  "passed": false,
+  "pr": "B1 gate (fes#2329, closes #1469 evidence)",
+  "release_b": "/data/claude-b1-gate-ecd1d566/src/out/de25-nano/appliance/releases/87e4a50e20dcdf00669aba61052b11eaf1282d926532606bf84fa91f0ef1bd38/d9bf69d575601c6e61032efd3ebab1cfc9b60ec5915826b84dc86ce3231a5f04-1pass",
+  "release_b_version": "0.2.0-dev.b1gate.ecd1d566",
+  "restore_error": "GateError: de25_restore verification failed",
+  "restore_verified": false,
+  "schema": 1,
+  "serial": "TRWU8J8G",
+  "source_revision": "cfd40e17879e1314be5f3f275cb251c94b8503e7",
+  "started_at": "2026-12-01T12:02:22.807231+00:00",
+  "steps": {
+    "p0": {
+      "boot_id": "7fe4f294-65e1-48d7-a6a7-f74d70355ed7",
+      "good": "a1c51ac341ea39a429d97300a71d57a10dfce8e980d221b3c786db583d65467d",
+      "passed": true,
+      "previous": ""
+    }
+  },
+  "target_id": "e2a51a4f-bae2-4041-a4e4-51f6774d4e45"
+}

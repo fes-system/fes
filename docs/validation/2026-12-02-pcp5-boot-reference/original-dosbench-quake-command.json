@@ -1,0 +1,55 @@
+{
+  "raw_log_archive": "ARCHIVE.md",
+  "classification": "Host simulation of the lean P5 AT motherboard, DOS boot and program launch on the original DOSBench image",
+  "dut_revision": "ac27c61cee4c6d26257b57c4cc5d9bb61bdf0c9f",
+  "clock_hz": 61437908,
+  "verilator": "5.054",
+  "disk_sha256": "e69a4cb6462a79c47f55adef11d41c652481017dd541ae980cf27beed5e4823c",
+  "disk_sectors": 80640,
+  "chs": "80/16/63",
+  "source_disk_file_writes": false,
+  "guest_files_sha256": {
+    "CWSDPMI.EXE": "0a890815df6cbdc052915a856c16944cedec825267e7b6e453c351a0cdc695f2",
+    "QUAKE.EXE": "7cdb244122cc607cc6f162524bfcac60f6d11d8ca2ff07473d6cd962311161fb",
+    "ID1/PAK0.PAK": "35a9c55e5e5a284a159ad2a62e0e8def23d829561fe2f54eb402dbc0a9a946af"
+  },
+  "observer_patch": "dosbench-quake-launch-observer.patch",
+  "observer_sha256": "6ba1bdba40c34e8e877fb12f98ff5216d99dea88ea3728be30aef8f90e214314",
+  "scalar_rtl_sha256": "5bbe5ff1cf7d092761b32b6ab7b81f95fa0163c79e6da0942f39fd12df6267fd",
+  "diagnostic_executable_sha256": "f9566c79a03b538105f739c92dc11c9395a02515d3fbabb4d10f1943a0a59349",
+  "environment": {
+    "FES_PCP5_DEFAULT_ENTER": "1",
+    "FES_PCP5_UNMODIFIED_DISK": "1",
+    "FES_PCP5_QUAKE_LAUNCH": "1"
+  },
+  "build": "python3 cores/fes-pcp5/sim/at_system.py --clock bringup --build-only --jobs 5",
+  "run": "build/sim/fes-pcp5/machine/obj/Vpc386_system --disk <original DOSBench> --clock-hz 61437908 --limit-seconds 12 --exercise-input 0",
+  "directory": "sources/misteross",
+  "raw_log": "original-dosbench-quake-command.log",
+  "raw_log_sha256": "e26fe9d389398d19471ca94ddc42813064bb6a345b712cf326e11c517f07d3aa",
+  "observations": [
+    "BOOT-KEY Enter at default CONFIG menu cycles=45613056",
+    "CR0-PE 1 cycles=64818864 retired=9146143 c802:00000464",
+    "CR0-PE 0 cycles=64818944 retired=9146148 c802:0000046f",
+    "PROMPT 93270912",
+    "TYPED 96342816 cd \\marks\\quakes|",
+    "TYPED 104828928 cwsdpmi -p -s-|",
+    "EXTENDER-RETURNED cycles=115126272 prompt=C:\\MARKS\\QUAKES>",
+    "TYPED 115126272 quake -nosound -nocdaudio +vid_mode 0 +timedemo demo1|"
+  ],
+  "final_status": "STATUS running=1 halted=0 stopped=1 a20m=1 intr=0 governed=0 post=77 cpu_resets=0 retired=20637756 cs=0eba vector=21 eip=00002aa2 frames_shown=129 scanout_underflows=0 capture_drops=0 present_underflows=0 plane_underflows=0 samples=103586 dma_cycles=0 opl2_samples=107292",
+  "final_linear": "EXECUTION linear=00011642 fetch=00011642 CR0=60000010 CR3=00000000 CS.base=0000eba0",
+  "final_ram": "GUEST-RAM 00011642 0f a4 c2 04 c1 e0 04 03 06 88 13 83 d2 00 a3 62",
+  "end": "END stopped cycles=142919696 seconds=2.326",
+  "exit_code": 1,
+  "timedemo_fps": null,
+  "extender_identity": {
+    "matched_guest": "CWSDPMI.EXE",
+    "unique_bytes": "0f a4 c2 04 c1 e0 04 03 06 88 13 83 d2 00 a3 62",
+    "file_offset": "0x2ca2",
+    "mz_header_bytes": 512,
+    "image_offset": "0x2aa2"
+  },
+  "result": "The original FreeDOS 2043 Games configuration ran the resident CWSDPMI r1, accepted the complete Quake timedemo command through managed HID, and entered the original extender at its real-mode SHLD DX,AX,4. The screen remained in DOS text mode at this CPU boundary.",
+  "command_on_vga": "SCREEN 23 |C:\\MARKS\\QUAKES>quake -nosound -nocdaudio +vid_mode 0 +timedemo demo1           |"
+}

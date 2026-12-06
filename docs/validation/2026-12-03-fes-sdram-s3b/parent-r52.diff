@@ -1,0 +1,35 @@
+45a46
+> 		input  wire         fes_scanout_sdram_cap_clk,             //                               .cap_clk
+63,72d63
+<     // Every FIFO side uses its own existing parent as the sole asynchronous reset.
+<     // Shared flags retain the original five-edge effective reset release.
+<     wire fes_shared_system_reset, fes_shared_pixel_reset;
+<     fes_de25_fifo_reset_delay write_reset_sync (
+<         .clk(periph_clk_out_clk_clk), .local_reset(~fes_scanout_system_reset_out_reset_reset), .peer_reset(~fes_scanout_pixel_reset_out_reset_reset),
+<         .reset_out(fes_shared_system_reset));
+<     fes_de25_fifo_reset_delay read_reset_sync (
+<         .clk(fes_pixel_clk_out_clk_clk), .local_reset(~fes_scanout_pixel_reset_out_reset_reset), .peer_reset(~fes_scanout_system_reset_out_reset_reset),
+<         .reset_out(fes_shared_pixel_reset));
+< 
+229,230d219
+<         .fes_shared_s0_reset (fes_shared_system_reset),
+<         .fes_shared_m0_reset (fes_shared_pixel_reset),
+280,281d268
+<         .fes_shared_s0_reset (fes_shared_pixel_reset),
+<         .fes_shared_m0_reset (fes_shared_system_reset),
+371c358,359
+< 		.dram_dq_oe                  (fes_scanout_sdram_dq_oe)                                    //  output,    width = 1,             .dq_oe
+---
+> 		.dram_dq_oe                  (fes_scanout_sdram_dq_oe),                                   //  output,    width = 1,             .dq_oe
+> 		.dram_cap_clk                (fes_scanout_sdram_cap_clk)                                  //   input,    width = 1,             .cap_clk
+859,868d846
+< endmodule
+< 
+< // Only peer reset enters the first data stage. Local parent assertion resets
+< // all delay flags and functional state together; its release stays timed.
+< module fes_de25_fifo_reset_delay(input wire clk,local_reset,peer_reset,output wire reset_out);
+< (* preserve, dont_merge, async_reg="true", altera_attribute="-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
+< reg [4:0] release_pipe=5'b11111;
+< always @(posedge clk or posedge local_reset) if(local_reset) release_pipe<=5'b11111;
+<     else release_pipe<={release_pipe[3:0],peer_reset};
+< assign reset_out=release_pipe[4];

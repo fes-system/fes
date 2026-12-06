@@ -1,0 +1,262 @@
+package rooms
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/DeanoC/FogCast/ui/theme"
+)
+
+func TestCatalogRoomRendersFiltersAndTriggersActions(t *testing.T) {
+	pack := examplePack(t, "example.catalog")
+	svc := &fakeCatalogSvc{
+		snap: CatalogSnapshot{
+			Sources: []CatalogSourceItem{{ID: "official", Label: "FES Official", Channel: "stable", Official: true}},
+			Cores: []CatalogCoreItem{
+				{SourceID: "official", CoreID: "fes.zx81", Label: "Sinclair ZX81", CoreClass: "computer", Origin: "fes-native", Standing: "tier1", Version: "1.0.0", Size: 1024, Status: "ready", Installed: true},
+				{SourceID: "official", CoreID: "mister.gameboy", Label: "Game Boy", CoreClass: "handheld", Origin: "mister-rbf", Standing: "supported", Version: "2026.6.3", Size: 3782524, Status: "ready"},
+				{SourceID: "official", CoreID: "mister.saturn", Label: "Sega Saturn", CoreClass: "console", Origin: "mister-rbf", Standing: "experimental", Version: "2026.11.0", Size: 2048, SystemMenuLabel: "Saturn System Menu", Status: "needs-software-update", StatusReason: "Requires kit software update"},
+				{SourceID: "official", CoreID: "community.galaga", Label: "Galaga", CoreClass: "arcade", Origin: "community", Standing: "experimental", Version: "0.9.0", Size: 1024, Status: "ready"},
+			},
+			Rooms: []CatalogPackItem{
+				{SourceID: "official", ID: "example.console", Title: "Console Shelf", Author: "FogCast", Version: "1.0.0", Size: 8192},
+			},
+			Themes: []CatalogPackItem{
+				{SourceID: "official", ID: "paper-light", Title: "Paper Light", Author: "FogCast", Version: "1.0.0", Size: 512, Installed: true},
+			},
+			Jobs: []CatalogJobItem{
+				{ID: "job-active", Kind: "core", TargetID: "mister.sms", Label: "Master System", Phase: "downloading", Downloaded: 50, Total: 100},
+			},
+		},
+	}
+
+	inst := newRoom(t, pack, Options{Width: 1280, Height: 720, Catalog: svc, Index: NewIndex(Examples())})
+	if err := inst.Load(); err != nil {
+		t.Fatal(err)
+	}
+	// Wait until initial catalog.snapshot has arrived and populated list rows.
+	stepUntil(t, inst, func(f Frame) bool { return strings.Contains(frameText(f), "Game Boy") })
+
+	// Move down to Game Boy (second item) and trigger install.
+	if !inst.Input("down") || !inst.Input("select") {
+		t.Fatal("expected core list navigation/select to be handled")
+	}
+	// Move up to filters (item 2 -> item 1 -> filters), switch filter, then return to list.
+	inst.Input("up")
+	inst.Input("up")
+	inst.Input("right")
+	inst.Input("right")
+	inst.Step(time.Now())
+	if inst.Err() != nil {
+		t.Fatal(inst.Err())
+	}
+
+	// Cycle tabs via page_right -> Rooms -> Themes -> Activity.
+	inst.Input("page_right")
+	inst.Input("select") // install room
+	inst.Input("page_right")
+	inst.Input("select") // apply installed theme
+	inst.Input("page_right")
+	inst.Input("select") // cancel active job
+
+	stepUntil(t, inst, func(Frame) bool {
+		svc.mu.Lock()
+		defer svc.mu.Unlock()
+		return len(svc.installed) >= 2 && svc.appliedTheme == "paper-light" && len(svc.canceled) >= 1
+	})
+	if inst.Err() != nil {
+		t.Fatal(inst.Err())
+	}
+}
+
+func TestCatalogRoomDownloadsInstalledThemeUpdate(t *testing.T) {
+	pack := examplePack(t, "example.catalog")
+	svc := &fakeCatalogSvc{snap: CatalogSnapshot{
+		Themes: []CatalogPackItem{{SourceID: "official", ID: "paper-light", Title: "Paper Light", Installed: true, UpdateAvailable: true}},
+	}}
+	inst := newRoom(t, pack, Options{Width: 1280, Height: 720, Catalog: svc, Index: NewIndex(Examples())})
+	if err := inst.Load(); err != nil {
+		t.Fatal(err)
+	}
+	inst.Input("page_right")
+	inst.Input("page_right")
+	stepUntil(t, inst, func(f Frame) bool { return strings.Contains(frameText(f), "Paper Light") })
+	inst.Input("select")
+	stepUntil(t, inst, func(Frame) bool {
+		svc.mu.Lock()
+		defer svc.mu.Unlock()
+		return len(svc.installed) == 1
+	})
+	svc.mu.Lock()
+	defer svc.mu.Unlock()
+	if svc.installed[0] != "theme:official:paper-light" || svc.appliedTheme != "" {
+		t.Fatalf("theme update action: installed=%v applied=%q", svc.installed, svc.appliedTheme)
+	}
+}
+
+func TestCatalogRoomOnboardsDetectedGameFolderAfterInstallReady(t *testing.T) {
+	pack := examplePack(t, "example.catalog")
+	svc := &fakeOnboardingCatalogSvc{
+		fakeCatalogSvc: &fakeCatalogSvc{
+			snap: CatalogSnapshot{
+				CanOnboardFolders: true,
+				Cores: []CatalogCoreItem{
+					{SourceID: "official", CoreID: "mister.gameboy", System: "gb", Label: "Game Boy", CoreClass: "handheld", Version: "1.0", Status: "ready"},
+				},
+				Jobs: []CatalogJobItem{
+					{ID: "job-pre", Kind: "core", TargetID: "fes.zx81", Label: "ZX81", Phase: "ready"},
+					{ID: "job-gb", Kind: "core", TargetID: "mister.gameboy", Label: "Game Boy", Phase: "downloading", Downloaded: 50, Total: 100},
+				},
+			},
+		},
+		foldersByCore: map[string][]CatalogFolderMatch{
+			"mister.gameboy": {
+				{Path: "/media/usb0/games/Gameboy", Label: "usb0/games/Gameboy", System: "gb", GameCount: 18, AlreadyAdded: false},
+				{Path: "/media/usb0/gb", Label: "usb0/gb", System: "gb", GameCount: 4, AlreadyAdded: false},
+			},
+		},
+	}
+
+	inst := newRoom(t, pack, Options{Width: 1280, Height: 720, Catalog: svc, Index: NewIndex(Examples())})
+	if err := inst.Load(); err != nil {
+		t.Fatal(err)
+	}
+	// Initial snapshot seeds pre-existing job-pre=ready without opening onboarding.
+	stepUntil(t, inst, func(f Frame) bool { return strings.Contains(frameText(f), "Game Boy") })
+	if strings.Contains(frameText(inst.Step(time.Now())), "Games found for") {
+		t.Fatal("did not expect onboarding banner for pre-existing ready job")
+	}
+
+	// Transition job-gb -> ready and trigger snapshot poll via update(dt).
+	svc.mu.Lock()
+	svc.snap.Jobs[1].Phase = "ready"
+	svc.mu.Unlock()
+	inst.Step(time.Now().Add(400 * time.Millisecond))
+	stepUntil(t, inst, func(f Frame) bool { return strings.Contains(frameText(f), "Games found for Game Boy") })
+
+	txt := frameText(inst.Step(time.Now()))
+	if !strings.Contains(txt, "Found 18 games in usb0/games/Gameboy") {
+		t.Fatalf("expected detected folder prompt in frame, got:\n%s", txt)
+	}
+
+	// Cycle right to second detected folder, then press select to add and scan it.
+	if !inst.Input("right") {
+		t.Fatal("expected onboarding banner to consume right input")
+	}
+	stepUntil(t, inst, func(f Frame) bool { return strings.Contains(frameText(f), "Found 4 games in usb0/gb") })
+
+	if !inst.Input("select") {
+		t.Fatal("expected onboarding banner to consume select input")
+	}
+	stepUntil(t, inst, func(Frame) bool {
+		svc.mu.Lock()
+		defer svc.mu.Unlock()
+		return len(svc.addedFolders) == 1
+	})
+	svc.mu.Lock()
+	gotAdded := svc.addedFolders[0]
+	svc.mu.Unlock()
+	if gotAdded != "gb:/media/usb0/gb" {
+		t.Fatalf("addedFolders[0] = %q, want gb:/media/usb0/gb", gotAdded)
+	}
+	stepUntil(t, inst, func(f Frame) bool { return !strings.Contains(frameText(f), "Games found for") })
+}
+
+func TestCatalogRoomQueuesMultipleReadyCoresForOnboarding(t *testing.T) {
+	pack := examplePack(t, "example.catalog")
+	svc := &fakeOnboardingCatalogSvc{
+		fakeCatalogSvc: &fakeCatalogSvc{
+			snap: CatalogSnapshot{
+				CanOnboardFolders: true,
+				Cores: []CatalogCoreItem{
+					{SourceID: "official", CoreID: "mister.gameboy", System: "gb", Label: "Game Boy", CoreClass: "handheld", Version: "1.0", Status: "ready"},
+					{SourceID: "official", CoreID: "mister.snes", System: "snes", Label: "Super Nintendo", CoreClass: "console", Version: "1.0", Status: "ready"},
+				},
+				Jobs: []CatalogJobItem{
+					{ID: "job-gb", Kind: "core", TargetID: "mister.gameboy", Label: "Game Boy", Phase: "downloading", Downloaded: 50, Total: 100},
+					{ID: "job-snes", Kind: "core", TargetID: "mister.snes", Label: "Super Nintendo", Phase: "installing", Downloaded: 90, Total: 100},
+				},
+			},
+		},
+		foldersByCore: map[string][]CatalogFolderMatch{
+			"mister.gameboy": {{Path: "/media/usb0/games/Gameboy", Label: "usb0/games/Gameboy", System: "gb", GameCount: 18}},
+			"mister.snes":    {{Path: "/media/usb0/games/SNES", Label: "usb0/games/SNES", System: "snes", GameCount: 9}},
+		},
+	}
+
+	inst := newRoom(t, pack, Options{Width: 1280, Height: 720, Catalog: svc, Index: NewIndex(Examples())})
+	if err := inst.Load(); err != nil {
+		t.Fatal(err)
+	}
+	stepUntil(t, inst, func(f Frame) bool { return strings.Contains(frameText(f), "Game Boy") })
+
+	// Complete both concurrent core installs before the next poll.
+	svc.mu.Lock()
+	svc.snap.Jobs[0].Phase = "ready"
+	svc.snap.Jobs[1].Phase = "ready"
+	svc.mu.Unlock()
+	inst.Step(time.Now().Add(400 * time.Millisecond))
+	stepUntil(t, inst, func(f Frame) bool { return strings.Contains(frameText(f), "Games found for Game Boy") })
+
+	// Dismiss the first core; the second queued core should prompt next.
+	if !inst.Input("back") {
+		t.Fatal("expected onboarding modal to consume back input")
+	}
+	stepUntil(t, inst, func(f Frame) bool { return strings.Contains(frameText(f), "Games found for Super Nintendo") })
+	if !inst.Input("select") {
+		t.Fatal("expected onboarding modal to consume select input")
+	}
+	stepUntil(t, inst, func(Frame) bool {
+		svc.mu.Lock()
+		defer svc.mu.Unlock()
+		return len(svc.addedFolders) == 1
+	})
+	svc.mu.Lock()
+	gotAdded := svc.addedFolders[0]
+	svc.mu.Unlock()
+	if gotAdded != "snes:/media/usb0/games/SNES" {
+		t.Fatalf("addedFolders[0] = %q, want snes:/media/usb0/games/SNES", gotAdded)
+	}
+}
+
+func TestFamiliesColorsFollowActiveTheme(t *testing.T) {
+	check := func(th theme.Theme, wantBG, wantDark string) {
+		t.Helper()
+		pack := memPack(t, "test.families-theme", `
+			local F = require "families"
+			function load() end
+			function draw()
+				gfx.rect(0, 0, 10, 10, F.colors.background)
+				gfx.rect(10, 0, 10, 10, F.colors.dark)
+				gfx.paint({{"c", "#000000"}})
+			end
+		`, nil)
+		r := newRoom(t, pack, Options{Width: 640, Height: 480, Theme: th})
+		if err := r.Load(); err != nil {
+			t.Fatal(err)
+		}
+		f := r.Step(time.Now())
+		if r.Err() != nil {
+			t.Fatal(r.Err())
+		}
+		var got []string
+		for _, op := range f.Ops {
+			if op.Kind == OpRect {
+				got = append(got, FormatHexColor(op.Color))
+			}
+		}
+		if len(got) < 2 || got[0] != wantBG || got[1] != wantDark {
+			t.Fatalf("theme %q colors = %v, want [%q, %q]", th.Name, got, wantBG, wantDark)
+		}
+	}
+
+	def := theme.Default()
+	check(def, "#f4f0e8", "#22342e")
+
+	night := theme.Night()
+	check(night, FormatHexColor(night.SofaBackground), FormatHexColor(night.Text))
+
+	arcade := theme.Arcade()
+	check(arcade, FormatHexColor(arcade.SofaBackground), FormatHexColor(arcade.Text))
+}

@@ -1,0 +1,222 @@
+{
+  "classification": "Exact-source focused P5 simulation, not physical timing or hardware acceptance",
+  "source_revision": "f29dca2392537adc792c2b5f3a2153f8d47b3074",
+  "focused_at_irq_and_scalar_fetch": {
+    "profiles": [
+      "target100",
+      "bringup"
+    ],
+    "result": "pass",
+    "directed_case": "LOCK BTS code-page fault before SIB and displacement, then precise IRETD retry"
+  },
+  "address_shape_check": {
+    "cases": 106496,
+    "result": "pass against old formulas"
+  },
+  "full_boot": false,
+  "quake_executable_sha256": "7cdb244122cc607cc6f162524bfcac60f6d11d8ca2ff07473d6cd962311161fb",
+  "quake_rows_exact_match_vs_late_admission": [
+    {
+      "clock_hz": 101075269,
+      "paging": true,
+      "no_avalon_backpressure": false,
+      "mode": "scalar",
+      "clocks": 995,
+      "retirements": 173,
+      "pairs": 0,
+      "pixels": 16,
+      "data_reads": 67,
+      "data_writes": 30
+    },
+    {
+      "clock_hz": 101075269,
+      "paging": true,
+      "no_avalon_backpressure": false,
+      "mode": "paired",
+      "clocks": 951,
+      "retirements": 173,
+      "pairs": 47,
+      "pixels": 16,
+      "data_reads": 67,
+      "data_writes": 30
+    },
+    {
+      "clock_hz": 101075269,
+      "paging": false,
+      "no_avalon_backpressure": false,
+      "mode": "scalar",
+      "clocks": 931,
+      "retirements": 173,
+      "pairs": 0,
+      "pixels": 16,
+      "data_reads": 67,
+      "data_writes": 30
+    },
+    {
+      "clock_hz": 101075269,
+      "paging": false,
+      "no_avalon_backpressure": false,
+      "mode": "paired",
+      "clocks": 860,
+      "retirements": 173,
+      "pairs": 47,
+      "pixels": 16,
+      "data_reads": 67,
+      "data_writes": 30
+    },
+    {
+      "clock_hz": 101075269,
+      "paging": true,
+      "no_avalon_backpressure": true,
+      "mode": "scalar",
+      "clocks": 953,
+      "retirements": 173,
+      "pairs": 0,
+      "pixels": 16,
+      "data_reads": 67,
+      "data_writes": 30
+    },
+    {
+      "clock_hz": 101075269,
+      "paging": true,
+      "no_avalon_backpressure": true,
+      "mode": "paired",
+      "clocks": 885,
+      "retirements": 173,
+      "pairs": 47,
+      "pixels": 16,
+      "data_reads": 67,
+      "data_writes": 30
+    },
+    {
+      "clock_hz": 101075269,
+      "paging": false,
+      "no_avalon_backpressure": true,
+      "mode": "scalar",
+      "clocks": 881,
+      "retirements": 173,
+      "pairs": 0,
+      "pixels": 16,
+      "data_reads": 67,
+      "data_writes": 30
+    },
+    {
+      "clock_hz": 101075269,
+      "paging": false,
+      "no_avalon_backpressure": true,
+      "mode": "paired",
+      "clocks": 811,
+      "retirements": 173,
+      "pairs": 47,
+      "pixels": 16,
+      "data_reads": 67,
+      "data_writes": 30
+    },
+    {
+      "clock_hz": 61437908,
+      "paging": true,
+      "no_avalon_backpressure": false,
+      "mode": "scalar",
+      "clocks": 902,
+      "retirements": 173,
+      "pairs": 0,
+      "pixels": 16,
+      "data_reads": 67,
+      "data_writes": 30
+    },
+    {
+      "clock_hz": 61437908,
+      "paging": true,
+      "no_avalon_backpressure": false,
+      "mode": "paired",
+      "clocks": 866,
+      "retirements": 173,
+      "pairs": 47,
+      "pixels": 16,
+      "data_reads": 67,
+      "data_writes": 30
+    },
+    {
+      "clock_hz": 61437908,
+      "paging": false,
+      "no_avalon_backpressure": false,
+      "mode": "scalar",
+      "clocks": 817,
+      "retirements": 173,
+      "pairs": 0,
+      "pixels": 16,
+      "data_reads": 67,
+      "data_writes": 30
+    },
+    {
+      "clock_hz": 61437908,
+      "paging": false,
+      "no_avalon_backpressure": false,
+      "mode": "paired",
+      "clocks": 798,
+      "retirements": 173,
+      "pairs": 47,
+      "pixels": 16,
+      "data_reads": 67,
+      "data_writes": 30
+    },
+    {
+      "clock_hz": 61437908,
+      "paging": true,
+      "no_avalon_backpressure": true,
+      "mode": "scalar",
+      "clocks": 852,
+      "retirements": 173,
+      "pairs": 0,
+      "pixels": 16,
+      "data_reads": 67,
+      "data_writes": 30
+    },
+    {
+      "clock_hz": 61437908,
+      "paging": true,
+      "no_avalon_backpressure": true,
+      "mode": "paired",
+      "clocks": 820,
+      "retirements": 173,
+      "pairs": 47,
+      "pixels": 16,
+      "data_reads": 67,
+      "data_writes": 30
+    },
+    {
+      "clock_hz": 61437908,
+      "paging": false,
+      "no_avalon_backpressure": true,
+      "mode": "scalar",
+      "clocks": 770,
+      "retirements": 173,
+      "pairs": 0,
+      "pixels": 16,
+      "data_reads": 67,
+      "data_writes": 30
+    },
+    {
+      "clock_hz": 61437908,
+      "paging": false,
+      "no_avalon_backpressure": true,
+      "mode": "paired",
+      "clocks": 740,
+      "retirements": 173,
+      "pairs": 47,
+      "pixels": 16,
+      "data_reads": 67,
+      "data_writes": 30
+    }
+  ],
+  "logs_sha256": {
+    "/home/deano/fes/out/cache/pcp5-100/scalar-addr-shape-exact.hmZ1cY/target100.log": "ff155863e6b0f1a817399bb9181e2088dffd5bb921419c3e7ff575c52b3344b3",
+    "/home/deano/fes/out/cache/pcp5-100/scalar-addr-shape-exact.hmZ1cY/bringup.log": "b635afa098476a265c159494c9f545949fcec483234a94745cca4db0dc43824d",
+    "/home/deano/fes/out/cache/pcp5-100/scalar-addr-replay.8GNwI2/target100-replay.log": "62752628c6f69393a17e4d89d236b9e2894e073e1c7bdd7d958e9c532176e5b0",
+    "/home/deano/fes/out/cache/pcp5-100/scalar-addr-replay.8GNwI2/target100-no-wait.log": "74f03b2f9ab7b712978673af28a413f3a2ad9f91770b0114a93f48256e77e373",
+    "/home/deano/fes/out/cache/pcp5-100/scalar-addr-replay.8GNwI2/bringup-replay.log": "2eb94678bfa57939bd6a92a7ee79182fa5cef497643e8aeab12f94749ee0d71c",
+    "/home/deano/fes/out/cache/pcp5-100/scalar-addr-replay.8GNwI2/bringup-no-wait.log": "0ae6d0be1bd9ff31babf0159c6a7706e06287d0b81650c99dfe4f3184bb16437",
+    "/home/deano/fes/out/cache/pcp5-100/scalar-addr-shape.VxhNlP/addr_shape_check.sv": "ce406ecdf83b55c98e250318c666a5886b5b1e7da408a93b5f645b95d83044f8",
+    "/home/deano/fes/out/cache/pcp5-100/scalar-addr-shape.VxhNlP/addr_shape_check.log": "9540e05a5a36de8294f0ed45dd73fb226eb5c633273385983744b653accf033a"
+  }
+}

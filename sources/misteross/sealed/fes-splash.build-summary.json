@@ -1,0 +1,158 @@
+{
+  "build_id": "217e6df536d8aa8c0ad243f6f21dd043",
+  "device": "5CSEBA6U23I7",
+  "format2_package": false,
+  "hps_ddr": {
+    "cfg": {
+      "cfg_axi_mm_select": "0x0",
+      "cfg_cport_rfifo_map": "0xd0",
+      "cfg_cport_type": "0x3f",
+      "cfg_cport_wfifo_map": "0xd0",
+      "cfg_port_width": "0x16",
+      "cfg_rfifo_cport_map": "0x2100",
+      "cfg_wfifo_cport_map": "0x2100"
+    },
+    "idle": true,
+    "interface": "fes.memory.hps-ddr",
+    "major": 1,
+    "minor": 0
+  },
+  "inputs": {
+    "boards/de10nano/clocks.sdc": "3ba280ad420fee63a546a7c5cda15fc6c480de58cad398c67af2e62d1e296041",
+    "cores/fes-common/generated/fes_application.vh": "3c62b421fe14b23599a7ee3f91ab1107cdce7a05bfc34dc7890da64289447d9f",
+    "cores/fes-splash/constraints.qsf": "c38882cbba0b0e3050e86f7d2acd7e7b090fb9329e43e2a6c4f438ab7c7df83f",
+    "cores/fes-splash/idle-contract.toml": "15f38a30e636dcbaade06275e53a356181983cf18a70996f06c0cc1fb16fb524",
+    "cores/fes-splash/rtl/fes_splash_core.v": "9740e47e25ffa8a9bd124339bcefd18a48c62ac5500f8d862e5abe435e50a7a6",
+    "cores/fes-splash/rtl/pixel_pll.v": "691a5ad78d887c8b724446e922f4b6ddfb3436326dc3f59bf9037cd7ac649fa4",
+    "cores/fes-splash/rtl/top.v": "90e2eff85da066615e8b408b71fed77ff7de16f499651074598ae7ea3d9c6306",
+    "scripts/build_fes_splash.py": "c07cda4beb7c29470ba605f5ad6bcb1844a5de748838adfeaf39922ae1f10ef3",
+    "scripts/fes_build_common.py": "f86e8af3d5a121515026643d1b4e19c06a89b562b84625839cf89eee110118c8",
+    "scripts/fes_de10nano_evidence.py": "1437ee3c632d68fb58da871dab207cc3006eabfe3a01bf157d1385009bff2b58",
+    "toolchain.lock": "0565a0c63a90c68d0e853c38ad37b17a9317e50b8075e6c43c35592f25ea0fbf"
+  },
+  "rbf": {
+    "sha256": "64f1f16daedba4ed19179bd5d7c6f3eb3058a688d15441c8c8d89e113060f182",
+    "size": 1963321
+  },
+  "resources": {
+    "MISTRAL_BUF": {
+      "available": 0,
+      "used": 10
+    },
+    "MISTRAL_CLKENA": {
+      "available": 8,
+      "used": 1
+    },
+    "MISTRAL_COMB": {
+      "available": 83820,
+      "used": 641
+    },
+    "MISTRAL_FF": {
+      "available": 167640,
+      "used": 29
+    },
+    "MISTRAL_IO": {
+      "available": 472,
+      "used": 31
+    },
+    "MISTRAL_M10K": {
+      "available": 553,
+      "used": 0
+    },
+    "MISTRAL_MUL18X18": {
+      "available": 112,
+      "used": 0
+    },
+    "MISTRAL_MUL18X19": {
+      "available": 112,
+      "used": 0
+    },
+    "MISTRAL_MUL18X19_COMBINED": {
+      "available": 112,
+      "used": 0
+    },
+    "MISTRAL_MUL27X27": {
+      "available": 112,
+      "used": 0
+    },
+    "MISTRAL_MUL9X9": {
+      "available": 336,
+      "used": 0
+    },
+    "altera_pll": {
+      "available": 6,
+      "used": 1
+    },
+    "cyclonev_hps_interface_fpga2sdram": {
+      "available": 1,
+      "used": 1
+    },
+    "cyclonev_hps_interface_mpu_general_purpose": {
+      "available": 1,
+      "used": 0
+    },
+    "cyclonev_hps_interface_peripheral_i2c": {
+      "available": 4,
+      "used": 1
+    },
+    "cyclonev_oscillator": {
+      "available": 1,
+      "used": 0
+    }
+  },
+  "route": {
+    "router": "default",
+    "status": "pass",
+    "unrouted": false
+  },
+  "status": "pass",
+  "synthesis_cells": {
+    "$logic_and": 2,
+    "$specify2": 7,
+    "$specify3": 2,
+    "$specrule": 7,
+    "MISTRAL_ALUT2": 25,
+    "MISTRAL_ALUT3": 42,
+    "MISTRAL_ALUT4": 29,
+    "MISTRAL_ALUT5": 19,
+    "MISTRAL_ALUT6": 10,
+    "MISTRAL_ALUT_ARITH": 511,
+    "MISTRAL_CLKBUF": 1,
+    "MISTRAL_FF": 29,
+    "MISTRAL_IB": 1,
+    "MISTRAL_IO": 2,
+    "MISTRAL_NOT": 11,
+    "MISTRAL_OB": 28,
+    "altera_pll": 1,
+    "cyclonev_hps_interface_fpga2sdram": 1,
+    "cyclonev_hps_interface_peripheral_i2c": 1
+  },
+  "timing": {
+    "pixel": {
+      "achieved_mhz": 236.5743865966797,
+      "clock": "pixel_clk",
+      "constraint_mhz": 74.25006866455078,
+      "requested_mhz": 74.25,
+      "status": "pass"
+    },
+    "reference": {
+      "clock": "FPGA_CLK1_50",
+      "constraint_mhz": 50.0,
+      "evidence": "boards/de10nano/clocks.sdc and routed PLL",
+      "requested_mhz": 50.0,
+      "status": "pass"
+    },
+    "status": "pass"
+  },
+  "tools": {
+    "mistral": "commit=7ed06e21c18b047ec5c6d6a7e85e5ea2c8827039; sha256=d325985fb9c08afb5f11e93d03633f194b664e09119a36c84e79edc18c05a6f2",
+    "nextpnr-mistral": "commit=3d4a5b352b4edb478b744b82cc61333353751a80; sha256=1bba8da803efdfe6d78f103ee76298c7f2fa8755e2aeb59dcd0b6a811b14b061; gpu-router=OFF; hip-architectures=unused",
+    "yosys": "commit=886afa63953e97407153e9f4aae25fcedb639696; sha256=f629cd9dc474d47160c78d9fc7c29ad42909940827c548e58035169e28d98a71"
+  },
+  "top": "top",
+  "user_io": {
+    "core_id": "",
+    "hps_fb": false,
+    "probe": false
+  }
+}

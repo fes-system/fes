@@ -1,0 +1,88 @@
+{
+  "scope": "Pinned Verilator AT memory benchmark, no Avalon wait, warm cache and TLB, aligned dwords within one 16-byte line",
+  "baseline_revision": "3a7a771e3051f0d4ab170c94d85a6edd11cb9935",
+  "candidate_revision": "e548a8a230cd4e0cc4dca859adada4a90a0244b9",
+  "requests_per_case": 256,
+  "cases": {
+    "read": {
+      "baseline_cycles": 1024,
+      "candidate_cycles": 768
+    },
+    "write": {
+      "baseline_cycles": 1024,
+      "candidate_cycles": 1024
+    },
+    "mixed": {
+      "baseline_cycles": 1024,
+      "candidate_cycles": 896
+    }
+  },
+  "unpaged_original_span": {
+    "scalar_clocks": 889,
+    "paired_clocks": 810,
+    "retired_instructions": 173,
+    "paired_groups": 47,
+    "unchanged": true
+  },
+  "modeled_l2": {
+    "scope": "separate native 969-frame trace, direct-mapped write-through read model; no FPGA elapsed-time claim",
+    "l1_capacity_kib": 16,
+    "l1_line_bytes": 16,
+    "l1_hits": 901745129,
+    "l1_misses": 41890822,
+    "l2_capacity_kib": 128,
+    "l2_line_bytes": 16,
+    "l2_hits": 16090478,
+    "l2_ddr_read_beats": 25800344,
+    "l2_hits_with_32_byte_lines": 25738892,
+    "l2_ddr_read_beats_with_32_byte_lines": 32303860
+  },
+  "readback_sha256": {
+    "baseline": "deef9495de6af5ab03529526e496db222c69017eb59787fb8db7237421b8c32a",
+    "candidate": "96a4c1b25fc08edca62813108f06c3742d721cac039e9e837a7e9079dbb3eeb4",
+    "span_baseline": "33fc6b4559cf4692f9d808d2a94a72a2d4617b3ed121197eb926cb05709fd016",
+    "span_candidate": "843ec8e92c5fea1779210e328f638d3816ad02861f6ef857ab2c9a9e1e6fcd1f",
+    "native_model": "690475712dd48f85760d8372e755bd463e25586472d21bb82be076aca84bf024"
+  },
+  "game_score_measured": false,
+  "hardware_acceptance": false,
+  "candidate_fixed_clock_route": {
+    "classification": "de25-lean-at-executable-pcp5-boot-area-diagnostic",
+    "seed": 2,
+    "clock_hz": 61437908,
+    "quartus": "Version 26.3.0 Build 114 10/14/2026 SC Pro Edition",
+    "timing": {
+      "routed_period_ns": {
+        "fes_machine_pll|machine_pll_outclk0": 16.276,
+        "fes_machine_pll|machine_pll_outclk1": 81.382,
+        "fes_video_inst|video_clock|iopll_0_outclk0": 13.468
+      },
+      "machine_slack_ns": {
+        "setup": 0.03,
+        "hold": 0.001
+      },
+      "restricted_fmax_reported_mhz": 61.55,
+      "all_summary_rows_nonnegative": true,
+      "sta_summary_sha256": "b87a08a344204a621f7503cd51e10972f24904326e54a215eac4ef771c66c9e6",
+      "summary_rows": 166,
+      "negative_summary_rows": 0
+    },
+    "route_evidence": {
+      "host": "powerboat",
+      "raw_fit_receipt_sha256": "5f8d83f5cbe0fe88b742f4afa0b2015424999a103572b8122fd888994eff8822",
+      "sof_sha256": "25aa422656cd6f2e345b2e1da54dc65be8401793a64fa652ab5863a054bfd645",
+      "fit_report_sha256": "1475df6f1abd6724acd8589e3fc0408e89236a8f8e855b6556d694afa67d4bfe",
+      "sta_report_sha256": "7e8240eda675bc888dac80d9258c1986470dbe615d2b3d6e8a1ccb3ee8eeb337",
+      "machine_setup_path": {
+        "from": "soc_inst|subsys_periph|fes_scanout|fes_scanout|system|cpu|engine|fast|integer_pipes|i139~0_BLOCK_INPUT_MUX_PASSTHROUGH_X39_Y39_N0_I61_dff",
+        "to": "soc_inst|subsys_periph|fes_scanout|fes_scanout|system|cpu|engine|add_6~31_BLOCK_INPUT_MUX_PASSTHROUGH_X51_Y36_N0_I34_dff",
+        "corner": "Slow fix4a 0C Model",
+        "data_delay_ns": 16.29,
+        "logic_levels": 30
+      }
+    },
+    "unreviewed_design_assistant_rules": 9,
+    "package_timing_admission": false,
+    "raw_receipt_sha256": "8bb6e0f4ceac8ca0cb226c6a17597277a7b9653f0f13e388c3e2c1fcc81eedf1"
+  }
+}

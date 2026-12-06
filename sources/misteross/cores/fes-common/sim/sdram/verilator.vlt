@@ -1,0 +1,11 @@
+`verilator_config
+// Lint Verilator 5.054 raises on this bench that 5.032 accepted.
+// scripts/sim_fes_sdram.py passes this file only to a Verilator that knows
+// the rule (the probe in scripts/verilator_waivers.py).
+//
+// PROCASSINIT: registers declared with an initial value and then assigned in
+// an always block. In the controller that value is the FPGA power-on state;
+// in the models it is the simulation's starting state.
+lint_off -rule PROCASSINIT -file "*/fes-common/rtl/sdram/fes_sdram.v"
+lint_off -rule PROCASSINIT -file "*/fes-common/sim/sdram/fes_sdram_chip.v"
+lint_off -rule PROCASSINIT -file "*/fes-common/sim/sdram/fes_sdram_bench.v"

@@ -1,0 +1,133 @@
+PYTHON ?= python3
+CROSS_COMPILE ?= sh4-linux-gnu-
+QUARTUS_ROOTDIR ?= /data/altera_pro/26.3/quartus
+VENDOR_ARCHIVE ?= /data/fes-vendor/de25/DE25-Nano_revB_v.1.0.0_ResourcePackage.zip
+MANAGED_PACKAGE ?= 0
+MANAGED_SEED ?= 1
+MANAGED_GDROM ?= 0
+MANAGED_NATIVE_AICA ?= 0
+MANAGED_AICA_SDRAM ?= 0
+MANAGED_LIVE_VIDEO ?= 0
+MANAGED_WIP ?= 0
+HPS_CXX ?= aarch64-linux-g++
+VERILATOR ?= verilator
+VERILATOR_WAIVERS = $(shell $(PYTHON) ../../../scripts/verilator_waivers.py "$(VERILATOR)")
+BUILD_DIR ?= ../../../../../out/de25-dreamcast
+BUILD := $(abspath $(BUILD_DIR))
+JOBS := ../../../scripts/quartus_jobs.py
+SH4 := ../../../cores/fes-common/rtl/sh4
+RUNTIME := $(abspath ../../../../libmister-runtime)
+
+.PHONY: project fit fit-managed sim readback-images test-readback test-loader test-wram-clear test-gdrom-mailbox test-aica-boot-io test-aica-boot test-aica-sdram test-live-video test-frameburst gdrom-hps
+project:
+	$(PYTHON) build.py project --output "$(BUILD)/project" --vendor-archive "$(VENDOR_ARCHIVE)"
+
+fit:
+	mkdir -p "$(BUILD)"
+	test "$$(df -BG --output=avail "$(BUILD)" | tail -1 | tr -d ' G')" -ge 30
+	FES_QUARTUS_RUN_DIR="$(BUILD)" $(PYTHON) "$(JOBS)" run --edition pro \
+		--label de25-dreamcast-lpddr4 --cap-minutes 35 -- \
+		$(PYTHON) build.py build --output "$(BUILD)/fit" \
+		--vendor-archive "$(VENDOR_ARCHIVE)" --quartus-root "$(QUARTUS_ROOTDIR)"
+
+fit-managed:
+	mkdir -p "$(BUILD)"
+	FES_QUARTUS_RUN_DIR="$(BUILD)" $(PYTHON) "$(JOBS)" run --edition pro \
+		--label de25-dreamcast-managed --cap-minutes 35 -- \
+		$(PYTHON) managed.py build --output "$(BUILD)/fit-managed" \
+		--vendor-archive "$(VENDOR_ARCHIVE)" --quartus-root "$(QUARTUS_ROOTDIR)" --seed "$(MANAGED_SEED)" \
+		$(if $(filter 1,$(MANAGED_PACKAGE)),--package) $(if $(filter 1,$(MANAGED_GDROM)),--gdrom) \
+		$(if $(filter 1,$(MANAGED_NATIVE_AICA)),--native-aica) \
+		$(if $(filter 1,$(MANAGED_AICA_SDRAM)),--aica-sdram) \
+		$(if $(filter 1,$(MANAGED_LIVE_VIDEO)),--live-video) $(if $(filter 1,$(MANAGED_WIP)),--wip)
+
+test-frameburst:
+	mkdir -p "$(BUILD)/frameburst"
+	$(VERILATOR) --binary --timing --timescale 1ns/1ps --assert -Wall --top-module fes_dreamcast_frameburst_tb \
+		--Mdir "$(BUILD)/frameburst" fes_dreamcast_flash.sv fes_dreamcast_vram_axi.sv fes_dreamcast_frameburst_tb.sv
+	"$(BUILD)/frameburst/Vfes_dreamcast_frameburst_tb"
+
+test-live-video:
+	mkdir -p "$(BUILD)/live-video"
+	$(VERILATOR) --binary --timing --timescale 1ns/1ps --assert -Wall --top-module fes_dreamcast_live_video_tb \
+		--Mdir "$(BUILD)/live-video" fes_dreamcast_scanout.sv fes_dreamcast_video_read.sv fes_dreamcast_live_video_tb.sv
+	"$(BUILD)/live-video/Vfes_dreamcast_live_video_tb"
+
+test-wram-clear:
+	mkdir -p "$(BUILD)/wram-clear"
+	$(VERILATOR) --binary --timing --timescale 1ns/1ps --assert -Wall --top-module fes_dreamcast_wram_clear_tb \
+		--Mdir "$(BUILD)/wram-clear" fes_dreamcast_flash.sv fes_dreamcast_vram_axi.sv fes_dreamcast_loader.sv fes_dreamcast_wram_clear_tb.sv
+	"$(BUILD)/wram-clear/Vfes_dreamcast_wram_clear_tb"
+
+test-gdrom-mailbox:
+	mkdir -p "$(BUILD)/gdrom-mailbox"
+	$(VERILATOR) --cc --exe --build -j 2 -Wall --top-module fes_dreamcast_gdrom \
+		--Mdir "$(BUILD)/gdrom-mailbox" -CFLAGS "-UNDEBUG -I$(RUNTIME)/src" \
+		fes_dreamcast_gdrom.sv fes_dreamcast_aica_trace.sv fes_dreamcast_menu_controller.sv "$(abspath gdrom_mailbox_test.cpp)"
+	"$(BUILD)/gdrom-mailbox/Vfes_dreamcast_gdrom" "$(BUILD)/gdrom-mailbox/diagnostic.gdi"
+
+test-aica-boot-io:
+	mkdir -p "$(BUILD)/aica-boot-io"
+	$(VERILATOR) --cc --exe --build -j 2 -Wall --top-module fes_aica_boot_io \
+		--Mdir "$(BUILD)/aica-boot-io" -CFLAGS "-UNDEBUG -I$(RUNTIME)/src" \
+		"$(SH4)/fes_aica_boot_io.sv" "$(abspath aica_boot_io_test.cpp)"
+	"$(BUILD)/aica-boot-io/Vfes_aica_boot_io"
+
+test-aica-boot:
+	mkdir -p "$(BUILD)/aica-boot"
+	$(VERILATOR) --cc --exe --build -j 2 -Wall --top-module fes_aica_boot \
+		--Mdir "$(BUILD)/aica-boot" -CFLAGS -UNDEBUG \
+		"$(SH4)/fes_aica_boot_io.sv" "$(SH4)/fes_aica_arm_boot.sv" "$(SH4)/fes_aica_boot.sv" \
+		"$(abspath aica_boot_test.cpp)"
+	"$(BUILD)/aica-boot/Vfes_aica_boot" $(if $(AICA_WAVE_IMAGE),"$(AICA_WAVE_IMAGE)")
+
+SDRAM := $(SH4)/../sdram
+SDRAM_SIM := $(SH4)/../../sim/sdram
+test-aica-sdram:
+	mkdir -p "$(BUILD)/aica-sdram"
+	$(VERILATOR) $(VERILATOR_WAIVERS) --binary --timing --timescale 1ps/1ps --assert -Wall -Wno-PINCONNECTEMPTY -Wno-BLKSEQ \
+		-Wno-WIDTHEXPAND -Wno-WIDTHTRUNC -Wno-UNUSEDSIGNAL --top-module fes_dreamcast_wave_sdram_tb \
+		--Mdir "$(BUILD)/aica-sdram" "$(SDRAM)/fes_sdram.v" "$(SDRAM)/fes_sdram_de25.v" \
+		"$(SDRAM_SIM)/fes_sdram_chip.v" "$(SDRAM_SIM)/fes_sdram_bench.v" \
+		fes_dreamcast_wave_sdram.sv fes_dreamcast_wave_sdram_tb.sv
+	"$(BUILD)/aica-sdram/Vfes_dreamcast_wave_sdram_tb"
+
+gdrom-hps:
+	mkdir -p "$(BUILD)"
+	$(HPS_CXX) -std=c++17 -O2 -static -Wall -Wextra -Werror \
+		-I"$(RUNTIME)/src" -I"$(RUNTIME)/include" gdrom_hps.cpp "$(RUNTIME)/src/native/linux/mmio.cpp" \
+		-o "$(BUILD)/gdrom-hps"
+
+sim:
+	$(MAKE) -C "$(SH4)" bios-lpddr4-model BUILD_DIR="$(BUILD)"
+
+readback-images:
+	mkdir -p "$(BUILD)"
+	$(CROSS_COMPILE)as -little -o "$(BUILD)/vram_readback.o" vram_readback.s
+	$(CROSS_COMPILE)objcopy -O binary "$(BUILD)/vram_readback.o" "$(BUILD)/vram_readback.bin"
+	PYTHONPATH="$(SH4)" PYTHONDONTWRITEBYTECODE=1 $(PYTHON) -c \
+		'from pathlib import Path; from gdrom_boot_test import make_flash; import sys; Path(sys.argv[1]).write_bytes(make_flash(0))' \
+		"$(BUILD)/readback-flash.bin"
+
+test-readback: sim readback-images
+	@set -e; \
+	offset=$$($(CROSS_COMPILE)nm "$(BUILD)/vram_readback.o" | awk '$$3 == "pass" {print $$1}'); \
+	pass_pc=$$(printf '%08x' "$$((0xa0000000 + 0x$$offset))"); \
+	status=0; \
+	cd "$(BUILD)/bios-lpddr4"; \
+	./Vfes_de25_dreamcast_system ../vram_readback.bin 250000 > ../readback.log || status=$$?; \
+	cat ../readback.log; \
+	test "$$status" -eq 5; \
+	grep -Eq "last PC $$pass_pc, " ../readback.log
+
+test-loader: readback-images
+	$(MAKE) -C "$(SH4)" bios-lpddr4-model BIOS_BOARD_LOADER=1 BUILD_DIR="$(BUILD)/loader"
+	cd "$(BUILD)/loader/bios-lpddr4" && \
+		./Vfes_de25_dreamcast_system "$(BUILD)/vram_readback.bin" 250000 "$(BUILD)/readback-flash.bin"
+
+.PHONY: test-hps-boot
+test-hps-boot:
+	mkdir -p "$(BUILD)/hps-boot"
+	$(VERILATOR) --binary --timing --timescale 1ns/1ps --assert -Wall --top-module fes_dreamcast_hps_boot_tb \
+		--Mdir "$(BUILD)/hps-boot" fes_dreamcast_loader.sv fes_dreamcast_hps_boot.sv fes_dreamcast_hps_boot_tb.sv
+	"$(BUILD)/hps-boot/Vfes_dreamcast_hps_boot_tb"

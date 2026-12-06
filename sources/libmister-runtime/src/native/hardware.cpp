@@ -1,0 +1,3621 @@
+// Copyright 2026 FogCast contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "native/hardware.hpp"
+#include "native/de25_core_driver.hpp"
+#include "native/de25_ata_paged.hpp"
+#include "native/de25_hps_window.hpp"
+
+#include "native/artifacts.hpp"
+#include "native/sha256.hpp"
+#include "native/core_driver.hpp"
+#include "native/core_package.hpp"
+#include "native/de25_core_contract.hpp"
+#include "native/generated/fes_firmware_upload.hpp"
+#include "native/core_composition.hpp"
+#include "native/ata_disk.hpp"
+#include "native/core_data.hpp"
+#include "native/media_data.hpp"
+#include "native/mister_cartridge.hpp"
+#include "native/diagnostic.hpp"
+#include "native/fes_gp.hpp"
+#include "native/pc386_machine.hpp"
+#include "native/pcxt_machine.hpp"
+#include "native/generated/fes_gp.hpp"
+#include "native/generated/fes_simple_computer.hpp"
+#include "native/generated/fes_application.hpp"
+#include "native/generated/fes_computer.hpp"
+#include "native/generated/fes_display_plane.hpp"
+#include "native/input.hpp"
+#include "native/menu_admission.hpp"
+#include "native/menu_display.hpp"
+#include "native/menu_underflow.hpp"
+#include "native/linux/menu_window.hpp"
+#include <thread>
+#include <fcntl.h>
+#include <unistd.h>
+#include <chrono>
+#include "native/video.hpp"
+#include "native/adv7513.hpp"
+
+#include <algorithm>
+#include <cstring>
+#include <array>
+#include <atomic>
+#include <cctype>
+#include <cerrno>
+#include <cstdlib>
+#include <limits.h>
+#include <limits>
+#include <memory>
+#include <string>
+#include <sys/stat.h>
+#include <vector>
+#include <utility>
+
+namespace mister {
+namespace native {
+namespace {
+
+// The System Card treats the word at 0x8010 as the length of the
+// first entry. The zero-length entry marks the end of an empty directory.
+constexpr std::uint8_t kPceEmptyDirectory[] = {
+	'H', 'U', 'B', 'M', 0x00, 0x88, 0x10, 0x80,
+	0x00, 0x00, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff,
+	0x00, 0x00,
+};
+constexpr unsigned kPceFirstEntryOffset =
+	(kPceEmptyDirectory[6] | (kPceEmptyDirectory[7] << 8)) - 0x8000;
+static_assert(sizeof(kPceEmptyDirectory) <= kPceBackupBytes &&
+	kPceFirstEntryOffset == 0x10 && kPceFirstEntryOffset + 2 == sizeof(kPceEmptyDirectory) &&
+	kPceEmptyDirectory[kPceFirstEntryOffset] == 0 &&
+	kPceEmptyDirectory[kPceFirstEntryOffset + 1] == 0,
+	"fresh PC Engine backup RAM must have an empty System Card directory");
+
+std::uint64_t Deadline(Clock& clock, std::uint32_t duration)
+{
+	const std::uint64_t now = clock.NowMs();
+	if (duration > std::numeric_limits<std::uint64_t>::max() - now)
+		return std::numeric_limits<std::uint64_t>::max();
+	return now + duration;
+}
+
+Error WithPhase(Error error, const char* phase)
+{
+	if (!error.ok() && error.phase.empty()) error.phase = phase;
+	return error;
+}
+
+bool RequiresFesGamepad(const CoreDescriptor& descriptor)
+{
+	for (const CoreInterface& interface : descriptor.interfaces)
+		if (interface.id == generated::FesGpInterfaceGamepadID && interface.required)
+			return true;
+	return false;
+}
+
+std::string Zx81CaptureDirectoryError(const std::string& path, std::string* directory)
+{
+	if (path.empty() || path.size() > 4095 || path.find('\0') != std::string::npos)
+		return "invalid path length or embedded NUL";
+	const std::size_t slash = path.rfind('/');
+	if (slash == std::string::npos || path.substr(slash + 1) != "program.p")
+		return "invalid filename";
+	const std::string parent = path.substr(0, slash);
+	const std::size_t parent_slash = parent.rfind('/');
+	const std::string name = parent.substr(parent_slash == std::string::npos ? 0 : parent_slash + 1);
+	const std::string prefix = "fogcast-zx81-tape-";
+	if (name.compare(0, prefix.size(), prefix) != 0)
+		return "invalid directory prefix";
+	char resolved[PATH_MAX];
+	if (realpath(parent.c_str(), resolved) == nullptr)
+		return "realpath failed (errno " + std::to_string(errno) + ")";
+	if (parent != resolved)
+		return "directory path is not canonical";
+	struct stat info;
+	if (stat(parent.c_str(), &info) != 0)
+		return "stat failed (errno " + std::to_string(errno) + ")";
+	if (!S_ISDIR(info.st_mode)) return "not a directory";
+	if (info.st_uid != geteuid()) return "directory owner mismatch";
+	if ((info.st_mode & 0777) != 0700) return "directory permissions are not 0700";
+	*directory = parent;
+	return {};
+}
+
+bool HasMenu(const CoreDescriptor& descriptor) {
+ for(const auto& interface:descriptor.interfaces)
+  if(interface.id==generated::FesApplicationInterfaceVideoMenuDisplayID)return true;
+ return false;
+}
+bool HasMenuBlitter(const CoreDescriptor& descriptor) {
+ for(const auto& interface:descriptor.interfaces)
+  if(interface.id==generated::FesApplicationInterfaceVideoMenuBlitterID)return true;
+ return false;
+}
+std::uint16_t MenuBlitterMinor(const CoreDescriptor& descriptor) {
+ for(const auto& interface:descriptor.interfaces)
+  if(interface.id==generated::FesApplicationInterfaceVideoMenuBlitterID)return std::uint16_t(interface.minor);
+ return 0;
+}
+bool HasSessionDisplay(const CoreDescriptor& descriptor) {
+ if(descriptor.abi.id!=generated::FesSimpleComputerABIID&&
+  descriptor.abi.id!=generated::FesComputerABIID&&
+  descriptor.abi.id!=generated::FesApplicationABIID)return false;
+ for(const auto& interface:descriptor.interfaces)
+  if((interface.id==generated::FesSimpleComputerInterfaceVideoSessionDisplayID||
+   interface.id==generated::FesComputerInterfaceVideoSessionDisplayID||
+   interface.id==generated::FesApplicationInterfaceVideoSessionDisplayID)&&
+   interface.required&&interface.major==1&&interface.minor==0)return true;
+ return false;
+}
+bool HasNativeVideoSocket(const CoreDescriptor& descriptor)
+{
+	for (const auto& interface : descriptor.interfaces)
+		if (interface.id == "fes.fabric.video.native-pixels") return true;
+	return false;
+}
+} // namespace
+
+#if defined(MISTER_RUNTIME_TESTING)
+std::string Zx81CaptureDirectoryErrorForTest(const std::string& path, std::string* directory)
+{
+	return Zx81CaptureDirectoryError(path, directory);
+}
+#endif
+
+// Kit software packing reads the records from this section of the stripped binary.
+#if defined(__ELF__)
+#define MISTER_MENU_INTERFACE_SECTION __attribute__((section(".fes_menu_interfaces"), used))
+#else
+#define MISTER_MENU_INTERFACE_SECTION __attribute__((used))
+#endif
+#define MISTER_MENU_INTERFACE_RECORD(id, major, minor) id "=" #major "." #minor "\0"
+const char kMenuInterfaceRecords[] MISTER_MENU_INTERFACE_SECTION =
+	MISTER_MENU_INTERFACES(MISTER_MENU_INTERFACE_RECORD);
+
+Error CheckMenu(const CoreDescriptor& descriptor, NativePlatform platform) {
+ if(platform==NativePlatform::de25_nano) {
+  Error error=CheckDe25MenuContract(descriptor);
+  return error.ok()?CheckCoreCompatibility(descriptor,platform):error;
+ }
+ if(descriptor.format!=2||descriptor.core.id!="fes.menu"||!descriptor.core.system.empty()||
+  descriptor.abi.id!=generated::FesApplicationABIID||descriptor.interfaces.size()!=(HasMenuBlitter(descriptor)?4u:3u)||!HasMenu(descriptor))
+  return {ErrorCode::invalid_package,"idle menu requires the described fes.menu video/DDR/menu package","admission"};
+ return CheckCoreCompatibility(descriptor,platform);
+}
+
+namespace {
+
+// Applications and simple computers share the boot-latched DDR port layout.
+bool RequiresHpsDdr(const CoreDescriptor& descriptor)
+{
+	if (descriptor.target.programming_profile == "mister-megadrive-v1" ||
+		descriptor.target.programming_profile == "mister-sms-v1" ||
+		descriptor.target.programming_profile == "mister-gameboy-v1" ||
+		descriptor.target.programming_profile == "mister-snes-v1" ||
+		descriptor.target.programming_profile == "mister-nes-v1" ||
+		descriptor.target.programming_profile == "mister-pce-v1" ||
+		descriptor.target.programming_profile == "mister-megacd-v1" ||
+		descriptor.target.programming_profile == "mister-gba-v1") return true;
+	if (descriptor.abi.id != generated::FesApplicationABIID &&
+		descriptor.abi.id != generated::FesSimpleComputerABIID &&
+		descriptor.abi.id != generated::FesComputerABIID) return false;
+	for (const CoreInterface& interface : descriptor.interfaces)
+		if (interface.id == generated::FesApplicationInterfaceMemoryHpsDdrID &&
+			interface.required &&
+			interface.major == generated::FesApplicationInterfaceMemoryHpsDdrMajor &&
+			interface.minor == generated::FesApplicationInterfaceMemoryHpsDdrMinor)
+			return true;
+	return false;
+}
+
+// The SDR controller keeps the port layout U-Boot latched from its boot
+// core; under any other layout every DDR command is refused.
+Error BootHpsDdrLayoutError()
+{
+	return {ErrorCode::unsupported_interface,
+		"fes.memory.hps-ddr needs the boot core to latch its port layout; "
+		"this card's U-Boot idle core does not"};
+}
+
+// A live layout mismatch is a core that does not implement its declared
+// interface. MMIO failures stay with the FPGA manager's programming phase.
+Error HpsDdrError(Error error)
+{
+	const char* const phase = error.code == ErrorCode::core_mismatch ?
+		"identity" : "programming";
+	return WithPhase(std::move(error), phase);
+}
+
+Error ProgramError(Error error)
+{
+	error.code = ErrorCode::program_failed;
+	if (error.message.empty()) error.message = "FPGA programming failed";
+	return WithPhase(std::move(error), "programming");
+}
+
+void ObserveIdentify(const std::string& expected, const CoreDriverResult& identified)
+{
+	if (identified.error.code == ErrorCode::core_mismatch) {
+		std::vector<DiagnosticField> detail;
+		detail.push_back(DiagnosticString("operation", "identity"));
+		detail.push_back(DiagnosticBool("ok", false));
+		if (!expected.empty())
+			detail.push_back(DiagnosticString("expected", expected));
+		if (!identified.observed_core.empty())
+			detail.push_back(DiagnosticString("observed", identified.observed_core));
+		else if (!identified.error.observed.empty())
+			detail.push_back(DiagnosticString("observed", identified.error.observed));
+		if (!identified.error.expected.empty() && expected.empty())
+			detail.push_back(DiagnosticString("expected", identified.error.expected));
+		EmitDiagnostic(kDiagnosticLayerRuntime, kDiagnosticKindFenceAbi, "error",
+			detail);
+		return;
+	}
+	if (identified.error.ok() && !identified.observed_core.empty())
+		EmitCoreNameChange(expected, identified.observed_core, true);
+}
+
+void ObserveProgram(const char* operation, const NativeResult& programmed)
+{
+	EmitFence(kDiagnosticKindFenceProgram,
+		programmed.error.ok() ? "ok" : "error", operation, programmed.error.ok());
+}
+
+void ObserveHandoff(const char* operation, const Error& error)
+{
+	EmitFence(kDiagnosticKindFenceHandoff, error.ok() ? "ok" : "error",
+		operation, error.ok());
+}
+
+Error CoreIoError(Error error, const char* phase = "transport")
+{
+	error.code = ErrorCode::io_failed;
+	if (error.message.empty()) error.message = "core I/O failed";
+	return WithPhase(std::move(error), phase);
+}
+
+// Standard linear 68000 cartridge address window, without bank switching.
+constexpr std::uint32_t kMegaDriveCartridgeBytes = 4u << 20;
+constexpr std::uint32_t kSmsCartridgeBytes = 512u << 10;
+
+InputRecipe GamepadRecipe(ProgrammingProfile profile)
+{
+	InputRecipe recipe;
+	recipe.player_count = 1;
+	recipe.player_command = static_cast<std::uint16_t>(
+		generated::FesGpOpcodeButtons);
+	recipe.up = generated::FesGpButtonUp;
+	recipe.down = generated::FesGpButtonDown;
+	recipe.left = generated::FesGpButtonLeft;
+	recipe.right = generated::FesGpButtonRight;
+	recipe.a = generated::FesGpButtonA;
+	recipe.b = generated::FesGpButtonB;
+	recipe.select = generated::FesGpButtonSelect;
+	recipe.start = generated::FesGpButtonStart;
+	if (IsMisterCartridgeProfile(profile)) {
+		recipe.player_command = 2;
+		recipe.up = 8; recipe.down = 4; recipe.left = 2; recipe.right = 1;
+		recipe.select = 0;
+		if (profile == ProgrammingProfile::gameboy_mister || profile == ProgrammingProfile::nes_mister ||
+			profile == ProgrammingProfile::pce_mister) {
+			recipe.a = 0x10; recipe.b = 0x20; recipe.select = 0x40; recipe.start = 0x80;
+		} else if (profile == ProgrammingProfile::gba_mister) {
+			recipe.a = 0x10; recipe.b = 0x20; recipe.l = 0x40; recipe.r = 0x80;
+			recipe.select = 0x100; recipe.start = 0x200;
+		} else if (profile == ProgrammingProfile::snes_mister) {
+			recipe.a = 0x10; recipe.b = 0x20; recipe.x = 0x40; recipe.y = 0x80;
+			recipe.l = 0x100; recipe.r = 0x200; recipe.select = 0x400; recipe.start = 0x800;
+		} else if (profile == ProgrammingProfile::sms_mister) {
+			recipe.a = 0x10; recipe.b = 0x20; recipe.start = 0x40;
+		} else {
+			if (profile == ProgrammingProfile::megacd_mister) recipe.start = 0x80;
+			recipe.c = 0x40;
+		}
+	}
+	return recipe;
+}
+
+struct PreparedInitialMedia {
+	ComputerMediaSnapshot base;
+	std::unique_ptr<ComputerMediaSnapshot> restored;
+	std::unique_ptr<MediaDataFile> file;
+	MediaDiskRecord record;
+};
+
+class NativeAdmittedCore final : public AdmittedCorePackage {
+public:
+	NativeAdmittedCore(OpenedCorePackage opened, ProgrammingProfile profile,
+		CoreDriver* driver, CoreDriverContext context)
+		: AdmittedCorePackage({opened.package_id, opened.descriptor.core.id,
+			opened.descriptor.core.system, opened.descriptor}), opened_(std::move(opened)),
+		  profile_(profile), driver_(driver), context_(std::move(context)) {}
+
+	OpenedCorePackage opened_;
+	ProgrammingProfile profile_;
+	CoreDriver* driver_;
+	CoreDriverContext context_;
+	std::unique_ptr<CoreDataFile> data_file_;
+	CoreData data_;
+	std::unique_ptr<OpenedCoreComposition> composition_;
+	std::unique_ptr<OpenedCoreStaticComposition> static_composition_;
+	Artifact programmed_;
+	std::string programmed_sha256_;
+	bool has_programmed_ = false;
+	CoreROMLink rom_link_;
+	CoreROMLinks rom_links_;
+	std::unique_ptr<PreparedInitialMedia> initial_media_;
+	// The verified firmware source of a launch-time upload package.
+	std::unique_ptr<ComputerMediaSnapshot> firmware_;
+	std::unique_ptr<De25DreamcastMedia> dreamcast_;
+	std::unique_ptr<PreparedAtaDisk> ata_disk_;
+	// pc386 launch disks, inserted held after the ATA disk.
+	std::vector<InitialComputerMedia> launch_floppies_;
+	CoreComposition composition() const override { return composition_ ? composition_->info : CoreComposition{}; }
+	CoreStaticComposition static_composition() const override { return static_composition_ ? static_composition_->info : CoreStaticComposition{}; }
+};
+
+} // namespace
+
+NativeHardware::NativeHardware(ArtifactOpener& opener, FpgaManager& fpga,
+	VideoBringup& idle_video, CoreVideoBringup& game_video,
+	InputSession& input, const InputDeviceIdentity& input_identity, Clock& clock,
+	LogSink& log, std::string idle_rbf, NativeTimeouts timeouts,
+	CoreDriver* fes_gp_driver, std::vector<std::string> package_roots,
+	IdleRecipe idle_recipe,MenuDisplay* menu_display,MenuMemory* menu_window,
+	DiskWindow* disk_window, NativePlatform platform, CoreDriver* de25_driver, CoreDriver* de25_menu_driver, CoreDriver* megadrive_driver, CoreDriver* sms_driver, CoreDriver* gameboy_driver, CoreDriver* snes_driver, CoreDriver* nes_driver, CoreDriver* pce_driver, CoreDriver* megacd_driver, CoreDriver* gba_driver, CoreDriver* dreamcast_driver)
+	: menu_display_(menu_display),menu_window_(menu_window),disk_window_(disk_window),opener_(opener), fpga_(fpga), idle_video_(idle_video),
+	  game_video_(game_video), input_(input), input_identity_(input_identity),
+	  clock_(clock), log_(log), idle_rbf_(std::move(idle_rbf)),
+	  idle_recipe_(std::move(idle_recipe)),
+	  timeouts_(timeouts),
+	  platform_(platform), de25_driver_(de25_driver), de25_menu_driver_(de25_menu_driver),
+	  megadrive_driver_(megadrive_driver), sms_driver_(sms_driver), gameboy_driver_(gameboy_driver), snes_driver_(snes_driver), nes_driver_(nes_driver), pce_driver_(pce_driver), megacd_driver_(megacd_driver), gba_driver_(gba_driver), fes_gp_driver_(fes_gp_driver), contained_driver_(),
+	  driver_registry_(fes_gp_driver_, contained_driver_, de25_driver_, platform_, de25_menu_driver_, megadrive_driver_, sms_driver_, gameboy_driver_, snes_driver_, nes_driver_, pce_driver_, megacd_driver_, gba_driver_, dreamcast_driver),
+	  package_roots_(std::move(package_roots)),
+	  active_driver_(nullptr), active_context_(), active_package_(),
+	  fault_sink_mutex_(), fault_sink_(nullptr),
+	  input_open_(false), input_delivery_enabled_() {}
+
+NativeHardware::~NativeHardware()
+{
+	SetFaultSink(nullptr);
+	ForgetAtaDisk();
+	if (input_open_) (void)StopInput(Deadline(clock_, timeouts_.core_io_ms));
+	// The driver is owned by the production adapter and outlives this
+	// lifecycle. Retire its worker before it can call back into this object.
+	if (auto* dreamcast = ResolveDriver(ProgrammingProfile::de25_linux_dreamcast_v1))
+		dreamcast->BeginSession();
+}
+
+void NativeHardware::SetHpsWindow(De25HpsWindow* window)
+{
+	hps_window_ = window;
+}
+
+Error NativeHardware::DuplicateNativeCaptureWindow(int* fd)
+{
+ if (platform_ != NativePlatform::de25_nano || !hps_window_)
+  return {ErrorCode::unsupported_target, "no DE25 HPS capture window", "capture"};
+ return hps_window_->DuplicateForCapture(fd);
+}
+
+// Hand the window back before anything else may be programmed. Normally the
+// driver holds the machine first; where no driver is left (a failed quiesce
+// forgot it, or a load failed after the window opened) the owner's release
+// still clears the grant only while every port is drained. A window that
+// cannot be released keeps the configuration and stays poisoned, so every
+// later replacement is refused too.
+Error NativeHardware::ReleaseHpsWindow(const char* operation, const std::string& system,
+	const std::string& core, bool machine_quiesced, std::uint64_t deadline)
+{
+	if (!hps_window_) return {};
+	const Error paged_error = StopPagedAtaServer();
+	Error error;
+	if (machine_quiesced) error = hps_window_->ReleaseAfterQuiesce(clock_, deadline);
+	else {
+		error = hps_window_->Blocking();
+		if (error.ok() && hps_window_->Ready()) error = hps_window_->Release();
+		else if (error.ok() && paged_error.ok()) return {};
+	}
+	if (error.ok() && !paged_error.ok()) error = paged_error;
+	log_.Write({operation, system, core, "hps_window_release", error});
+	return error;
+}
+
+bool NativeHardware::HpsDdrAvailable() const
+{
+	// The DE25 has no boot layout: only its window owner can offer DDR.
+	if (hps_window_) return hps_window_->OwnerAvailable();
+	return platform_ != NativePlatform::de25_nano && fpga_.BootHpsDdrLayout();
+}
+
+Error NativeHardware::Shutdown()
+{
+    if (platform_ != NativePlatform::de25_nano) return {};
+    if (menu_unsafe_ || !menu_revoke_error_.ok())
+        return {ErrorCode::io_failed, "DE25 shutdown retains an uncertain MENU", "recovery"};
+    if (active_driver_ != nullptr && active_driver_ != de25_menu_driver_)
+        return {ErrorCode::busy, "DE25 process handoff requires idle MENU", "recovery"};
+    const HardwareResult quiesced = QuiesceForReplacement("shutdown", "", "");
+    if (!quiesced.error.ok()) return quiesced.error;
+    const NativeResult released = fpga_.ReleaseConfiguration(Deadline(clock_, timeouts_.core_io_ms));
+    log_.Write({"shutdown", "", "", "configuration_release", released.error});
+    if (!released.error.ok()) return released.error;
+    ForgetActiveCore(); menu_status_ = {}; menu_directory_.clear(); menu_package_id_.clear();
+    return {};
+}
+
+void NativeHardware::SetFaultSink(HardwareFaultSink* sink)
+{
+	std::lock_guard<std::mutex> lock(fault_sink_mutex_);
+	fault_sink_ = sink;
+}
+
+void NativeHardware::ForwardInputFault(std::uint64_t generation, Error error)
+{
+	std::lock_guard<std::mutex> lock(fault_sink_mutex_);
+	if (fault_sink_ != nullptr)
+		fault_sink_->ReportHardwareFault({generation, std::move(error)});
+}
+
+Error NativeHardware::StopInput(std::uint64_t deadline)
+{
+	if (!input_open_) {
+		if (input_identity_verified_)
+			input_identity_verified_->store(false);
+		if (input_delivery_enabled_)
+			input_delivery_enabled_->store(false);
+		input_identity_verified_.reset();
+		input_delivery_enabled_.reset();
+		return {};
+	}
+	const Error error = input_.Stop(deadline);
+	if (input_identity_verified_)
+		input_identity_verified_->store(false);
+	if (input_delivery_enabled_)
+		input_delivery_enabled_->store(false);
+	input_identity_verified_.reset();
+	input_delivery_enabled_.reset();
+	input_open_ = false;
+	return error;
+}
+
+Error NativeHardware::FlushSave()
+{
+	if (cartridge_backup_) {
+		MediaDiskRecord snapshot = cartridge_record_;
+		Error error = active_driver_->ReadBackup(&snapshot.bytes, Deadline(clock_, timeouts_.media_io_ms));
+		if (error.ok() && (cartridge_sync_pending_ || snapshot.bytes != cartridge_record_.bytes)) {
+			error = cartridge_backup_->Persist(snapshot, cartridge_record_.revision, &cartridge_record_);
+			if (error.ok()) {
+				cartridge_sync_pending_ = false;
+			} else if (error.code == ErrorCode::save_failed) {
+				// A successful rename followed by a failed directory sync leaves
+				// this record visible. Retry publication against that revision.
+				MediaDiskRecord visible;
+				if (cartridge_backup_->Read(&visible).ok() && visible.bytes == snapshot.bytes) {
+					cartridge_record_ = std::move(visible);
+					cartridge_sync_pending_ = true;
+				}
+			}
+		}
+		if (!error.ok()) return WithPhase(error, "media_data");
+	}
+	auto* driver = active_driver_ == fes_gp_driver_ ?
+		dynamic_cast<FesGpCoreDriver*>(fes_gp_driver_) : nullptr;
+	if (driver != nullptr && driver->TapeWriteCapable()) {
+		const Error tape = driver->EnsureZx81TapeSaved(Deadline(clock_, timeouts_.media_io_ms));
+		if (!tape.ok()) return tape;
+	}
+    const Error media = FlushMediaSave();
+    if (!media.ok()) return media;
+    const Error floppies = FlushPc386FloppySaves();
+    if (!floppies.ok()) return floppies;
+    const Error disk = FlushAtaDiskSave();
+    if (!disk.ok()) return disk;
+	if (core_data_file_) {
+		if (core_data_flushed_)
+			return {};
+		Error error = StopInput(Deadline(clock_, timeouts_.core_io_ms));
+		if (error.ok() && core_snapshot_.empty())
+			error = active_driver_->CaptureData(
+				active_context_, Deadline(clock_, timeouts_.core_io_ms), &core_snapshot_);
+		const std::size_t words = durable_data_.game_id.empty() ?
+			generated::FesGpPongProgressWordCount :
+			durable_data_.layout.id == generated::FesComputerInterfacePcxtMachineID ?
+			generated::FesComputerPcxtMachineWordCount : generated::FesComputerPc386MachineWordCount;
+		if (error.ok() && core_snapshot_.size() != words)
+			error = {ErrorCode::save_failed, "incomplete core-data snapshot", "core_data"};
+		if (error.ok()) {
+			CoreData snapshot = durable_data_;
+			if (snapshot.game_id.empty()) {
+				snapshot.paddle_speed = core_snapshot_[generated::FesGpPongPaddleSpeedIndex];
+				snapshot.best_rally = core_snapshot_[generated::FesGpPongBestRallyIndex];
+			} else {
+				snapshot.words = core_snapshot_;
+			}
+			// Reopen after uncertain publication; never mistake a cached revision for
+			// the current complete record on retry.
+			CoreData current;
+			error = core_data_file_->Read(&current);
+			if (error.ok())
+				error = core_data_file_->Persist(snapshot, current.revision, &durable_data_);
+		}
+		if (!error.ok()) {
+			error.code = ErrorCode::save_failed;
+			return WithPhase(error, "core_data");
+		}
+		core_data_flushed_ = true;
+		return {};
+	}
+	return {};
+}
+
+Error NativeHardware::FlushFaultSave()
+{
+    // StopInput joins/closes delivery even when its final neutral command
+    // fails on the poisoned mailbox. Capture then explicitly reidentifies
+    // that mailbox; no stale asynchronous writer remains eligible.
+    (void)StopInput(Deadline(clock_, timeouts_.core_io_ms));
+    return FlushSave();
+}
+
+Error NativeHardware::RestoreInput(std::uint64_t generation)
+{
+    if (media_data_file_) {
+        auto* driver = active_driver_ == fes_gp_driver_ ? dynamic_cast<FesGpCoreDriver*>(fes_gp_driver_) : nullptr;
+        if (!driver || generation == 0) return {ErrorCode::io_failed,"active media cannot be resumed","media_data"};
+        // A destructive command may have committed before its response was
+        // lost. Read the state without repeating that command or allowing a
+        // frozen old image to change before its ownership is confirmed.
+        const Error observed = driver->RefreshMediaState(durable_media_.identity.unit, Deadline(clock_,timeouts_.core_io_ms));
+        if (!observed.ok()) return observed;
+        for (const auto& unit : driver->media_units()) if (unit.unit == durable_media_.identity.unit) {
+            if (unit.state == MediaUnitState::empty) { ForgetMediaData(); return {}; }
+            if (unit.state != MediaUnitState::ready)
+                return {ErrorCode::io_failed,"retained media state is unresolved","media_data"};
+        }
+        if (media_image_uncertain_) {
+            std::vector<unsigned char> observed_image;
+            const Error captured = driver->CaptureMedia(durable_media_.identity.unit,clock_,
+                Deadline(clock_,timeouts_.media_io_ms),&observed_image);
+            if (!captured.ok()) return captured;
+            if (observed_image != media_snapshot_)
+                return {ErrorCode::io_failed,"retained media image differs after failed replacement","media_data"};
+        }
+        const Error resumed = driver->ResumeMedia(durable_media_.identity.unit, Deadline(clock_,timeouts_.core_io_ms));
+        if (!resumed.ok()) return resumed;
+        media_image_uncertain_ = false;
+        media_snapshot_.clear(); media_data_flushed_ = false;
+        return {};
+    }
+	for (std::uint8_t unit = generated::FesComputerPcFloppyUnitA; unit <= generated::FesComputerPcFloppyUnitB; ++unit) {
+		// A writable drive may be frozen by a save that failed partway.
+		Pc386Floppy& drive = floppies_[unit - 1];
+		if (!drive.loaded || drive.write_protected || !drive.file) continue;
+		FesGpCoreDriver* driver = Pc386FloppyDriver(unit);
+		if (!driver || generation == 0) return {ErrorCode::io_failed, "active floppy cannot be resumed", "media_data"};
+		const Error resumed = driver->FloppyControl(unit, generated::FesComputerDiskControlResume,
+			Deadline(clock_, timeouts_.core_io_ms));
+		if (!resumed.ok()) return resumed;
+		drive.flushed = false;
+	}
+	if (ata_delta_file_) {
+		auto* driver = active_driver_ == fes_gp_driver_ ? dynamic_cast<FesGpCoreDriver*>(fes_gp_driver_) : nullptr;
+		if (!driver || generation == 0) return {ErrorCode::io_failed, "active ATA disk cannot be resumed", "media_data"};
+		const Error resumed = driver->AtaDiskControl(generated::FesComputerDiskControlResume, Deadline(clock_, timeouts_.core_io_ms));
+		if (!resumed.ok()) return resumed;
+		ata_flushed_ = false;
+	}
+	if (!core_data_file_)
+		return {};
+	if (active_driver_ == nullptr || generation == 0)
+		return {ErrorCode::io_failed,
+			"active persistent data cannot be restored", "core_data"};
+	if (input_open_)
+		return {ErrorCode::io_failed,
+			"active input was not fully stopped", "input"};
+
+	if (core_data_file_) {
+		const Error resumed =
+			active_driver_->ResumeData(active_context_, Deadline(clock_, timeouts_.core_io_ms));
+		if (!resumed.ok())
+			return resumed;
+	}
+	// Some persistent computer packages have no host input recipe. Their
+	// machine record still needs Resume after a failed save, and once it has
+	// resumed the guest may change RAM before the next save attempt.
+	if (!has_active_input_recipe_) {
+		core_snapshot_.clear();
+		core_data_flushed_ = false;
+		return {};
+	}
+	CoreDriver* const driver = active_driver_;
+	const CoreDriverContext context = active_context_;
+	const std::shared_ptr<std::atomic<bool>> identity_verified =
+		std::make_shared<std::atomic<bool>>(false);
+	const std::shared_ptr<std::atomic<bool>> delivery_enabled =
+		std::make_shared<std::atomic<bool>>(!session_display_focused_);
+	Error error = input_.Open(input_identity_, active_input_recipe_,
+		Deadline(clock_, timeouts_.core_io_ms),
+		[driver, context, identity_verified, delivery_enabled](std::uint16_t map,
+			std::uint64_t deadline) {
+			if (!identity_verified->load() ||
+				(map != 0 && !delivery_enabled->load())) return Error{};
+			return driver->SetButtons(context, map, deadline).error;
+		});
+	if (!error.ok()) return WithPhase(std::move(error), "input");
+	input_open_ = true;
+	input_identity_verified_ = identity_verified;
+	input_delivery_enabled_ = delivery_enabled;
+	identity_verified->store(true);
+	error = input_.Neutralize(Deadline(clock_, timeouts_.core_io_ms));
+	if (error.ok()) {
+		error = input_.Start(generation,
+			[this](std::uint64_t reported_generation, Error fault) {
+				ForwardInputFault(reported_generation, std::move(fault));
+			});
+	}
+	if (!error.ok()) {
+		const Error stopped = StopInput(Deadline(clock_, timeouts_.core_io_ms));
+		return WithPhase(stopped.ok() ? std::move(error) : stopped, "input");
+	}
+
+	// The failed write's snapshot described an earlier instant. Once play can
+	// continue, the next save attempt must capture the then-current RAM.
+	core_snapshot_.clear();
+	core_data_flushed_ = false;
+	log_.Write({"restore_input", "", "", "input", {}});
+	return {};
+}
+
+CoreDriver* NativeHardware::ResolveDriver(ProgrammingProfile profile) const
+{
+	return driver_registry_.Resolve(profile);
+}
+
+void NativeHardware::ForgetActiveCore()
+{
+    ForgetMediaData();
+    ForgetAtaDisk();
+    ForgetPc386Floppies();
+	session_display_focused_ = false;
+	active_driver_ = nullptr;
+	active_context_ = {};
+	active_package_.reset();
+	has_active_input_recipe_ = false;
+}
+
+HardwareResult NativeHardware::QuiesceForReplacement(const char* operation,
+	const std::string& system, const std::string& core)
+{
+	if (!game_video_.SupportsPlatform(platform_))
+		return {{ErrorCode::unsupported_target, "core video backend differs from selected platform", "platform"}, false, ""};
+	// A live HPS window goes first: the owner's REAP (the menu's revoke) revokes
+	// the window before the scanout and answers EAGAIN while a guest port still
+	// runs, so the machine is quiesced and its window released before REAP.
+	bool machine_quiesced = false;
+	CoreDriverResult early;
+	if ((hps_window_ && hps_window_->IsOpen()) ||
+		active_context_.expected_core == "fes.dreamcast") {
+		if (active_driver_ != nullptr) {
+			const auto deadline = Deadline(clock_, timeouts_.core_io_ms);
+			early = active_driver_->Quiesce(active_context_, deadline);
+			log_.Write({operation, system, core, "driver_quiesce", early.error});
+			if (early.error.ok()) {
+				early.error = ReleaseHpsWindow(operation, system, core, true, deadline);
+				if (!early.error.ok()) early.mutation_attempted = true;
+			}
+			if (!early.error.ok()) {
+				ObserveHandoff(operation, early.error);
+				if (menu_status_.available) {menu_unsafe_ = true; menu_status_.available = false;
+					menu_directory_.clear(); menu_package_id_.clear();}
+				if (early.mutation_attempted) ForgetActiveCore();
+				return {WithPhase(early.error, "quiesce"), early.mutation_attempted, early.observed_core};
+			}
+			machine_quiesced = true;
+		} else {
+			// With no driver left, the owner itself must prove the window drained.
+			// Retire it before the menu can reap the allocation.
+			const Error released = ReleaseHpsWindow(operation, system, core);
+			if (!released.ok()) {
+				ObserveHandoff(operation, released);
+				return {WithPhase(released, "quiesce"), false, ""};
+			}
+		}
+	}
+	// No process writes the menu window once quiesce or programming begins.
+	const Error revoked = RevokeMenuWindow();
+	if (!revoked.ok()) {
+		ObserveHandoff(operation, revoked);
+		return {WithPhase(revoked, "quiesce"), true, ""};
+	}
+	const VideoQuiesceResult video = game_video_.Quiesce(
+		Deadline(clock_, timeouts_.video_ms));
+	log_.Write({operation, system, core, "hdmi_quiesce", video.error});
+	if (!video.error.ok()) {
+		ObserveHandoff(operation, video.error);
+		return {WithPhase(video.error, "quiesce"),
+			video.mutation_attempted, ""};
+	}
+	if (active_driver_ == nullptr) {
+		const Error blocked = ReleaseHpsWindow(operation, system, core);
+		ObserveHandoff(operation, blocked);
+		return {WithPhase(blocked, "quiesce"), video.mutation_attempted, ""};
+	}
+	CoreDriverResult driver = early;
+	if (!machine_quiesced) {
+		const auto deadline = Deadline(clock_, timeouts_.core_io_ms);
+		driver = active_driver_->Quiesce(active_context_, deadline);
+		log_.Write({operation, system, core, "driver_quiesce", driver.error});
+		if (driver.error.ok()) {
+			driver.error = ReleaseHpsWindow(operation, system, core, true, deadline);
+			if (!driver.error.ok()) driver.mutation_attempted = true;
+		}
+	}
+	ObserveHandoff(operation, driver.error);
+ if(!driver.error.ok()&&menu_status_.available){menu_unsafe_=true;menu_status_.available=false;menu_directory_.clear();menu_package_id_.clear();}
+	if (!driver.error.ok() && driver.mutation_attempted) ForgetActiveCore();
+	return {WithPhase(driver.error, "quiesce"),
+		video.mutation_attempted || driver.mutation_attempted,
+		driver.observed_core};
+}
+
+Error NativeHardware::AdmitCorePackage(const std::string& directory,
+	const std::string& expected_id,
+	std::unique_ptr<AdmittedCorePackage>* output)
+{
+	return AdmitCorePackageInternal(directory, expected_id, false, output);
+}
+
+Error NativeHardware::AdmitCorePackageInternal(const std::string& directory,
+	const std::string& expected_id, bool for_composition,
+	std::unique_ptr<AdmittedCorePackage>* output)
+{
+	if (output == nullptr)
+		return {ErrorCode::invalid_request,
+			"missing admitted package output", "request"};
+	if (expected_id.empty())
+		return {ErrorCode::invalid_request,
+			"package activation requires expected identity", "request"};
+	if (!game_video_.SupportsPlatform(platform_))
+		return {ErrorCode::unsupported_target, "core video backend differs from selected platform", "platform"};
+	OpenedCorePackage opened;
+	Error error = native::OpenCorePackage(package_roots_, directory,
+		expected_id, &opened);
+	if (error.ok()) error = CheckCoreCompatibility(opened.descriptor, platform_);
+	if (error.ok() && opened.descriptor.format == 5 &&
+		(!for_composition || !fpga_.SupportsStaticComposition()))
+		error = {ErrorCode::unsupported_programming_profile,
+			"static startup requires an owned two-image composition backend", "admission"};
+	if (error.ok() && HasNativeVideoSocket(opened.descriptor) && !for_composition)
+		error = {ErrorCode::unsupported_interface,
+			"native video shell requires a video parts composition", "admission"};
+	if (error.ok() && RequiresHpsDdr(opened.descriptor) && !HpsDdrAvailable())
+		error = BootHpsDdrLayoutError();
+	if (error.ok() && HasSessionDisplay(opened.descriptor) && (!menu_display_ || !menu_window_))
+		error = {ErrorCode::unsupported_interface, "session presentation adapter unavailable", "admission"};
+	ProgrammingProfile profile = ProgrammingProfile::development_contained_v1;
+	CoreDriver* driver = nullptr;
+	if (error.ok()) error = driver_registry_.Resolve(opened.descriptor,
+		&profile, &driver);
+	CoreDriverContext context;
+	context.report_fault = [this](std::uint64_t generation, Error fault) {
+		ForwardInputFault(generation, std::move(fault));
+	};
+	if (error.ok()) context.expected_core = opened.descriptor.core.id;
+	if (!error.ok()) return error;
+	context.descriptor = &opened.descriptor;
+	std::unique_ptr<NativeAdmittedCore> admitted(new NativeAdmittedCore(
+		std::move(opened), profile, driver, context));
+	// Rebind the context after moving the retained descriptor.
+	admitted->context_.descriptor = &admitted->opened_.descriptor;
+	*output = std::move(admitted);
+	return {};
+}
+
+Error NativeHardware::AdmitCoreComposition(const std::string& directory,
+	const std::string& id, const CoreCompositionRequest& request,
+	std::unique_ptr<AdmittedCorePackage>* output)
+{
+	if (!output) return {ErrorCode::invalid_request, "missing admitted composition output", "request"};
+	std::unique_ptr<AdmittedCorePackage> package;
+	Error error=AdmitCorePackageInternal(directory,id,true,&package);
+	if (!error.ok()) return error;
+	auto* native=dynamic_cast<NativeAdmittedCore*>(package.get());
+	if (request.has_static_selection) {
+		if (!request.composition.id.empty() || !request.expansion_path.empty() ||
+			!request.payload_path.empty() || !request.expansions.empty() || !request.parts.empty())
+			return {ErrorCode::invalid_request, "static selection mixes composition forms", "admission"};
+		std::unique_ptr<OpenedCoreStaticComposition> selected(new OpenedCoreStaticComposition);
+		error=OpenCoreStaticComposition(package_roots_,native->opened_,request.static_selection,selected.get());
+		if (!error.ok()) return error;
+		native->static_composition_=std::move(selected);
+		*output=std::move(package);return {};
+	}
+	std::unique_ptr<OpenedCoreComposition> composition(new OpenedCoreComposition);
+	error=OpenCoreComposition(package_roots_,native->opened_,request,composition.get());
+	if (!error.ok()) return error;
+	native->composition_=std::move(composition);
+	*output=std::move(package);return {};
+}
+
+Error NativeHardware::InspectCorePackage(const std::string& directory,
+	const std::string& expected_id, CorePackageInspection* output)
+{
+	if (output == nullptr)
+		return {ErrorCode::invalid_request,
+			"missing core package inspection output", "request"};
+	if (!game_video_.SupportsPlatform(platform_))
+		return {ErrorCode::unsupported_target, "core video backend differs from selected platform", "platform"};
+	OpenedCorePackage opened;
+	Error error = native::OpenCorePackage(package_roots_, directory,
+		expected_id, &opened);
+	if (!error.ok()) return error;
+	Error compatibility = CheckCoreCompatibility(opened.descriptor, platform_);
+	if (compatibility.ok() && RequiresHpsDdr(opened.descriptor) &&
+		!HpsDdrAvailable())
+		compatibility = BootHpsDdrLayoutError();
+	if (compatibility.ok() && HasSessionDisplay(opened.descriptor) && (!menu_display_ || !menu_window_))
+		compatibility = {ErrorCode::unsupported_interface, "session presentation adapter unavailable", "admission"};
+	ProgrammingProfile profile = ProgrammingProfile::development_contained_v1;
+	CoreDriver* driver = nullptr;
+	if (compatibility.ok())
+		compatibility = driver_registry_.Resolve(opened.descriptor,
+			&profile, &driver);
+	CorePackageInspection inspection;
+	inspection.package_id = opened.package_id;
+	inspection.descriptor = std::move(opened.descriptor);
+	if (compatibility.ok())
+		compatibility =
+			CorePersistenceLayout(inspection.descriptor, &inspection.persistence_layout);
+	inspection.compatible = compatibility.ok();
+	inspection.compatibility_error = std::move(compatibility);
+	*output = std::move(inspection);
+	return {};
+}
+
+Error NativeHardware::PrepareCoreData(AdmittedCorePackage* package, const std::string& root,
+	const std::string& game_id, CoreData* output)
+{
+	return PrepareCoreDataInternal(package, root, game_id, output, true);
+}
+
+Error NativeHardware::PrepareCoreDataInternal(AdmittedCorePackage* package,
+	const std::string& root, const std::string& game_id, CoreData* output, bool writable)
+{
+	auto admitted = dynamic_cast<NativeAdmittedCore*>(package);
+	if (!admitted || !output)
+		return {ErrorCode::invalid_request, "invalid admitted core-data request"};
+	VersionedContract layout;
+	Error error = CorePersistenceLayout(admitted->opened_.descriptor, &layout);
+	if (!error.ok())
+		return error;
+	const std::string& id = admitted->opened_.descriptor.core.id;
+	// A fes.computer record belongs to one library game; Pong's to its core.
+	const bool per_game = !layout.id.empty() &&
+		admitted->opened_.descriptor.abi.id == generated::FesComputerABIID;
+	if (per_game ? !ValidLibraryGameID(game_id) : !game_id.empty())
+		return {ErrorCode::invalid_request, "core-data game identity does not fit the package", "core_data"};
+	if (core_data_file_ && durable_data_.core_id == id && layout.id.empty())
+		return {ErrorCode::incompatible_data, "active namespace requires persistence", "core_data"};
+	std::unique_ptr<CoreDataFile> file;
+	error = per_game ? CoreDataFile::OpenGame(root, id, game_id, &file, layout.id) :
+		CoreDataFile::Open(root, id, &file);
+	CoreData data;
+	if (error.ok())
+		error = file->Read(&data);
+	if (!error.ok())
+		return error;
+	if (layout.id.empty() && data.revision != "absent")
+		return {
+			ErrorCode::incompatible_data, "existing namespace requires persistence", "core_data"};
+	if (writable && !layout.id.empty()) {
+		error = file->CheckWritable();
+		if (!error.ok())
+			return error;
+	}
+	data.package_id = admitted->info().package_id;
+	data.layout = layout;
+	data.mode = layout.id.empty() ? "volatile" : "persistent";
+	admitted->data_ = data;
+	// Volatile candidates still admit/inspect the namespace, but never retain a
+	// writer or restore target-owned data into a development session.
+	if (!layout.id.empty())
+		admitted->data_file_ = std::move(file);
+	*output = std::move(data);
+	return {};
+}
+Error NativeHardware::RefreshCoreData(AdmittedCorePackage* package, CoreData* output)
+{
+	auto admitted = dynamic_cast<NativeAdmittedCore*>(package);
+	if (!admitted || !output)
+		return {ErrorCode::invalid_request, "invalid core-data refresh"};
+	if (!admitted->data_file_) {
+		*output = admitted->data_;
+		return {};
+	}
+	CoreData data;
+	Error error = admitted->data_file_->Read(&data);
+	if (!error.ok())
+		return error;
+	data.package_id = admitted->info().package_id;
+	admitted->data_ = data;
+	*output = std::move(data);
+	return {};
+}
+Error NativeHardware::InspectCoreData(const std::string& path, const std::string& id,
+	const std::string& root, const std::string& game_id, CoreData* output)
+{
+	std::unique_ptr<AdmittedCorePackage> admitted;
+	// Library parts preflight inspects a native shell's namespace without
+	// activating it. Composition remains mandatory on every native load path.
+	Error error = AdmitCorePackageInternal(path, id, true, &admitted);
+	if (error.ok())
+		error = PrepareCoreDataInternal(admitted.get(), root, game_id, output, false);
+	return error;
+}
+Error NativeHardware::InspectMediaData(const MediaDataQuery& query, MediaDataInspection* output)
+{
+	return native::InspectMediaData(query.data_root,
+		MediaDataIdentity{query.core_id, query.game_id, query.base_media_id, query.unit}, output);
+}
+Error NativeHardware::DiscardMediaData(const MediaDataQuery& query, const std::string& revision,
+	MediaDataInspection* output)
+{
+	return native::DiscardMediaData(query.data_root,
+		MediaDataIdentity{query.core_id, query.game_id, query.base_media_id, query.unit}, revision, output);
+}
+Error NativeHardware::ExportMediaData(const MediaDataQuery& query, const std::string& revision,
+	const std::string& path, MediaDataInspection* output)
+{
+	return native::ExportMediaData(query.data_root,
+		MediaDataIdentity{query.core_id, query.game_id, query.base_media_id, query.unit}, revision, path, output);
+}
+Error NativeHardware::UpdateCoreSettings(const std::string& path, const std::string& id,
+	const std::string& root, const std::string& game_id, const std::string& revision,
+	const CoreSettingsUpdate& update, CoreData* output)
+{
+	if (update.pc386 && update.pcxt)
+		return {ErrorCode::invalid_request, "settings update cannot target two machine layouts", "request"};
+	if (!update.pc386 && !update.pcxt && update.paddle_speed > generated::FesGpPongPaddleSpeedFast)
+		return {ErrorCode::invalid_request, "invalid paddle speed", "request"};
+	std::unique_ptr<AdmittedCorePackage> package;
+	Error error = AdmitCorePackage(path, id, &package);
+	if (!error.ok())
+		return error;
+	VersionedContract layout;
+	error = CorePersistenceLayout(package->info().descriptor, &layout);
+	if (!error.ok())
+		return error;
+	const bool per_game = !layout.id.empty() &&
+		package->info().descriptor.abi.id == generated::FesComputerABIID;
+	if (per_game ? !ValidLibraryGameID(game_id) : !game_id.empty())
+		return {ErrorCode::invalid_request, "core-data game identity does not fit the package", "core_data"};
+	if (active_package_ && active_package_->info().declared_core == package->info().declared_core &&
+		(game_id.empty() || durable_data_.game_id == game_id))
+		return {ErrorCode::busy, "core-data namespace is active", "core_data"};
+	CoreData data;
+	error = PrepareCoreData(package.get(), root, game_id, &data);
+	if (!error.ok())
+		return error;
+	auto admitted = dynamic_cast<NativeAdmittedCore*>(package.get());
+	if (!admitted->data_file_)
+		return {
+			ErrorCode::unsupported_interface, "package has no persistent settings", "core_data"};
+	const bool machine = update.pc386 || update.pcxt;
+	if (machine != !data.game_id.empty() ||
+		(update.pc386 && data.layout.id != generated::FesComputerInterfacePc386MachineID) ||
+		(update.pcxt && data.layout.id != generated::FesComputerInterfacePcxtMachineID))
+		return {ErrorCode::invalid_request, "settings do not match the package's layout", "request"};
+	if (update.pcxt) {
+		data.words = {update.pcxt_machine.video_card, update.pcxt_machine.mono_tint, 0, 0};
+		if (!ValidPcxtMachine(data.words))
+			return {ErrorCode::invalid_request, "invalid pcxt machine settings", "request"};
+	} else if (update.pc386) {
+		// Settings for the next launch; the machine's CMOS words stay.
+		const Pc386MachineSettings& m = update.machine;
+		const std::uint16_t settings[] = {m.preset, m.frequency, m.code_profile, m.turbo,
+			m.sb_base, m.sb_irq, m.sb_dma, 0};
+		std::copy(std::begin(settings), std::end(settings), data.words.begin());
+		if (!ValidPc386Machine(data.words))
+			return {ErrorCode::invalid_request, "invalid pc386 machine settings", "request"};
+	} else {
+		data.paddle_speed = update.paddle_speed;
+	}
+	CoreData published;
+	error = admitted->data_file_->Persist(data, revision, &published);
+	if (error.ok()) {
+		published.package_id = id;
+		*output = std::move(published);
+	}
+	return error;
+}
+
+Capabilities NativeHardware::capabilities() const
+{
+	Capabilities result;
+ if (platform_ == NativePlatform::de25_nano) {
+  if (!game_video_.SupportsPlatform(platform_)) return result;
+  if ((de25_driver_ || fes_gp_driver_) && game_video_.SupportsPlatform(platform_)) {
+   if(de25_driver_)result.programming_profiles.push_back("de25-hps-first-v1");
+   if(fes_gp_driver_&&menu_display_&&menu_window_)
+    result.programming_profiles.push_back("de25-linux-computer-v1");
+   SupportedABI computer;
+   computer.id = generated::FesComputerABIID; computer.major = 1; computer.minor = 0;
+   // The standard shell's PC/XT declares the fes.computer 1.1 floppy.
+   if(fes_gp_driver_&&menu_display_&&menu_window_) computer.minor = generated::FesComputerABIMinor;
+   computer.interfaces = {{generated::FesComputerInterfaceKeyboardHidID, 1, 0},
+    {generated::FesComputerInterfaceMediaZx81TapeID, 1, 0},
+    {generated::FesComputerInterfaceVideoFixed720p60ID, 1, 0}};
+   if(fes_gp_driver_&&menu_display_&&menu_window_) {
+    computer.interfaces.push_back({generated::FesComputerInterfaceGamepadPortsID,1,0});
+    computer.interfaces.push_back({generated::FesComputerInterfaceAudioPcmS16Stereo48kID,1,0});
+    computer.interfaces.push_back({generated::FesComputerInterfaceMediaZx81TapeWriteID,1,0});
+    computer.interfaces.push_back({generated::FesComputerInterfaceVideoSessionDisplayID,1,0});
+    computer.interfaces.push_back({"fes.fabric.video.display-plane",1,0});
+    // The standard shell's machines: every interface the per-core contract
+    // table admits, once each. Firmware upload has no capability bit; a host
+    // reads it here to know this runtime delivers a format-3 source at launch.
+    // A machine in an HPS DDR window is advertised only where the kernel
+    // owner offers a window.
+    for(const auto& core:kDe25StandardCores)
+     for(const auto& interface:core.interfaces) {
+      if(core.hps_window&&!HpsDdrAvailable())break;
+      if(!interface.id)continue;
+      bool listed=false;
+      for(const auto& known:computer.interfaces)listed=listed||known.id==interface.id;
+      if(!listed)computer.interfaces.push_back({interface.id,interface.major,interface.minor});
+     }
+    computer.interfaces.push_back({"fes.fabric.de25-scanout",1,3});
+    if(De25StaticEnabled() && fpga_.SupportsStaticComposition())
+     computer.interfaces.push_back({"fes.expansion.zx81-bus",2,0});
+    std::sort(computer.interfaces.begin(),computer.interfaces.end(),
+     [](const SupportedInterface& a,const SupportedInterface& b){return a.id<b.id;});
+   }
+   result.abis.push_back(std::move(computer));
+  }
+  if (de25_menu_driver_ && menu_display_ && menu_window_) {
+   const bool has_dreamcast = ResolveDriver(ProgrammingProfile::de25_linux_dreamcast_v1) != nullptr;
+   if (has_dreamcast) result.programming_profiles.push_back("de25-linux-dreamcast-v1");
+   result.programming_profiles.push_back("de25-linux-menu-v1");
+   SupportedABI application;
+   application.id = generated::FesApplicationABIID; application.major = 1; application.minor = 0;
+   application.interfaces = {{"fes.fabric.de25-scanout",1,3},
+    {generated::FesApplicationInterfaceVideoFixed720p60ID,1,0},
+	{generated::FesApplicationInterfaceVideoMenuDisplayID,1,0}};
+   if (has_dreamcast) application.interfaces.insert(application.interfaces.begin()+1,
+       {generated::FesApplicationInterfaceGamepadPortsID,1,0});
+   // Protocol 2 requires ascending ABI identities. Driver construction puts
+   // the computer first; the application belongs before it on the wire.
+   result.abis.insert(result.abis.begin(), std::move(application));
+  }
+  if (active_driver_) result.media_units = active_driver_->media_units();
+  // A DE25 machine's ATA disk and bound library disk report as on the DE10.
+  if (active_driver_ && active_driver_ == fes_gp_driver_) {
+   ReportAtaDisk(&result.media_units);
+   ReportDurableMedia(&result.media_units);
+  }
+  if (De25StaticEnabled() && fes_gp_driver_ && menu_display_ && menu_window_ &&
+      fpga_.SupportsStaticComposition())
+   result.programming_profiles.push_back("de25-linux-static-computer-v1");
+  return result;
+ }
+	result.rom_linking = 1;
+	result.programming_profiles = {"development-contained-v1"};
+	// The protocol requires capabilities in ascending order.
+	if (gameboy_driver_ && HpsDdrAvailable())
+		result.programming_profiles.push_back("mister-gameboy-v1");
+	if (gba_driver_ && disk_window_ && HpsDdrAvailable())
+		result.programming_profiles.push_back("mister-gba-v1");
+	if (megacd_driver_ && HpsDdrAvailable())
+		result.programming_profiles.push_back("mister-megacd-v1");
+	if (megadrive_driver_ && HpsDdrAvailable())
+		result.programming_profiles.push_back("mister-megadrive-v1");
+	if (nes_driver_ && HpsDdrAvailable())
+		result.programming_profiles.push_back("mister-nes-v1");
+	if (pce_driver_ && HpsDdrAvailable())
+		result.programming_profiles.push_back("mister-pce-v1");
+	if (sms_driver_ && HpsDdrAvailable())
+		result.programming_profiles.push_back("mister-sms-v1");
+	if (snes_driver_ && HpsDdrAvailable())
+		result.programming_profiles.push_back("mister-snes-v1");
+	if (fes_gp_driver_ != nullptr) {
+		result.programming_profiles.insert(result.programming_profiles.begin() + 1,
+			"fes-gp-v1");
+		SupportedABI fes;
+		fes.id = generated::FesGpABIID;
+		fes.major = generated::FesGpABIMajor;
+		fes.minor = generated::FesGpABIMinor;
+		fes.interfaces = {
+			{generated::FesGpInterfaceGamepadID, generated::FesGpInterfaceGamepadMajor,
+				generated::FesGpInterfaceGamepadMinor},
+			{generated::FesGpInterfaceVideoFixed720p60ID,
+				generated::FesGpInterfaceVideoFixed720p60Major,
+				generated::FesGpInterfaceVideoFixed720p60Minor},
+			{generated::FesGpInterfacePersistenceWordsID,
+				generated::FesGpInterfacePersistenceWordsMajor,
+				generated::FesGpInterfacePersistenceWordsMinor},
+			{generated::FesGpInterfacePongProgressID, generated::FesGpInterfacePongProgressMajor,
+				generated::FesGpInterfacePongProgressMinor}};
+		std::sort(fes.interfaces.begin(), fes.interfaces.end(),
+			[](const SupportedInterface& a, const SupportedInterface& b) { return a.id < b.id; });
+		result.abis.insert(result.abis.begin(), std::move(fes));
+		SupportedABI computer;
+		computer.id = generated::FesSimpleComputerABIID;
+		computer.major = generated::FesSimpleComputerABIMajor;
+		computer.minor = generated::FesSimpleComputerABIMinor;
+		computer.interfaces = {
+			{"fes.expansion.zx81-bus", 1, 0},
+			{generated::FesSimpleComputerInterfaceAudioPcmS16Stereo48kID,
+				generated::FesSimpleComputerInterfaceAudioPcmS16Stereo48kMajor,
+				generated::FesSimpleComputerInterfaceAudioPcmS16Stereo48kMinor},
+			{generated::FesSimpleComputerInterfaceKeyboardID,
+				generated::FesSimpleComputerInterfaceKeyboardMajor,
+				generated::FesSimpleComputerInterfaceKeyboardMinor},
+			{generated::FesSimpleComputerInterfaceVideoFixed720p60ID,
+				generated::FesSimpleComputerInterfaceVideoFixed720p60Major,
+				generated::FesSimpleComputerInterfaceVideoFixed720p60Minor},
+			{generated::FesSimpleComputerInterfaceMediaBlobID,
+				generated::FesSimpleComputerInterfaceMediaBlobMajor,
+				generated::FesSimpleComputerInterfaceMediaBlobMinor},
+			{generated::FesSimpleComputerInterfaceMediaBlobStreamID,
+				generated::FesSimpleComputerInterfaceMediaBlobStreamMajor,
+				generated::FesSimpleComputerInterfaceMediaBlobStreamMinor}};
+		if (fpga_.BootHpsDdrLayout())
+			computer.interfaces.push_back({generated::FesSimpleComputerInterfaceMemoryHpsDdrID,1,0});
+		if (fpga_.BootHpsDdrLayout() && menu_display_ && menu_window_) {
+			computer.interfaces.push_back({generated::FesSimpleComputerInterfaceVideoSessionDisplayID,1,0});
+			computer.interfaces.push_back({kDisplayPlaneInterfaceID,
+				generated::FesDisplayPlaneMajor, generated::FesDisplayPlaneMinor});
+		}
+		std::sort(computer.interfaces.begin(), computer.interfaces.end(),
+			[](const SupportedInterface& a, const SupportedInterface& b) { return a.id < b.id; });
+		result.abis.insert(result.abis.begin(), std::move(computer));
+		SupportedABI application;
+		application.id = generated::FesApplicationABIID;
+		application.major = generated::FesApplicationABIMajor;
+		application.minor = generated::FesApplicationABIMinor;
+		application.interfaces = {
+			{"fes.expansion.coleco-bus", 1, 0},
+			{generated::FesApplicationInterfaceAudioPcmS16Stereo48kID, 1, 0},
+			{generated::FesApplicationInterfaceGamepadID, 1, 0},
+			{generated::FesApplicationInterfaceGamepadPortsID, 1, 0},
+			{generated::FesApplicationInterfaceKeypadPortsID, 1, 0},
+			{generated::FesApplicationInterfaceMediaBlobID, 1, 0},
+			{generated::FesApplicationInterfaceMediaBlobStreamID, 1, 0},
+			{generated::FesApplicationInterfaceVideoFixed720p60ID, 1, 0}};
+		// Advertised only when the boot core latched the port layout.
+		if (fpga_.BootHpsDdrLayout())
+			application.interfaces.push_back(
+				{generated::FesApplicationInterfaceMemoryHpsDdrID, 1, 0});
+		if(fpga_.BootHpsDdrLayout()&&menu_display_&&menu_window_) {
+   application.interfaces.push_back({generated::FesApplicationInterfaceVideoMenuDisplayID,1,0});
+   application.interfaces.push_back({generated::FesApplicationInterfaceVideoMenuBlitterID,1,generated::FesApplicationInterfaceVideoMenuBlitterMinor});
+   application.interfaces.push_back({generated::FesApplicationInterfaceVideoSessionDisplayID,1,0});
+   application.interfaces.push_back({kDisplayPlaneInterfaceID,
+    generated::FesDisplayPlaneMajor, generated::FesDisplayPlaneMinor});
+  }
+		std::sort(application.interfaces.begin(), application.interfaces.end(),
+			[](const SupportedInterface& a, const SupportedInterface& b) { return a.id < b.id; });
+		result.abis.insert(result.abis.begin(), std::move(application));
+		SupportedABI computer_io;
+		computer_io.id = generated::FesComputerABIID;
+		computer_io.major = generated::FesComputerABIMajor;
+		computer_io.minor = 0;
+		computer_io.interfaces = {
+			{kApple2ExpansionBusID, 1, 0},
+			{kAtariStExpansionBusID, 1, 0},
+			{kC64ExpansionBusID, 1, 0},
+			{generated::FesComputerInterfaceAudioPcmS16Stereo48kID,
+				generated::FesComputerInterfaceAudioPcmS16Stereo48kMajor,
+				generated::FesComputerInterfaceAudioPcmS16Stereo48kMinor},
+			{generated::FesComputerInterfaceGamepadPortsID,
+				generated::FesComputerInterfaceGamepadPortsMajor,
+				generated::FesComputerInterfaceGamepadPortsMinor},
+			{generated::FesComputerInterfaceMouseRelativeID,
+				generated::FesComputerInterfaceMouseRelativeMajor,
+				generated::FesComputerInterfaceMouseRelativeMinor},
+			{generated::FesComputerInterfaceKeyboardHidID,
+				generated::FesComputerInterfaceKeyboardHidMajor,
+				generated::FesComputerInterfaceKeyboardHidMinor},
+			{generated::FesComputerInterfaceMediaApple2FloppyID,
+				generated::FesComputerInterfaceMediaApple2FloppyMajor,
+				generated::FesComputerInterfaceMediaApple2FloppyMinor},
+			{generated::FesComputerInterfaceMediaC64DiskID,
+				generated::FesComputerInterfaceMediaC64DiskMajor,
+				generated::FesComputerInterfaceMediaC64DiskMinor},
+			{generated::FesComputerInterfaceMediaAtariStFloppyID,
+				generated::FesComputerInterfaceMediaAtariStFloppyMajor,
+				generated::FesComputerInterfaceMediaAtariStFloppyMinor},
+			{generated::FesComputerInterfaceMediaAtariStFloppyGeometryID, 1, 0},
+            {generated::FesComputerInterfaceMediaAtariStFloppyWriteID,
+                generated::FesComputerInterfaceMediaAtariStFloppyWriteMajor,
+                generated::FesComputerInterfaceMediaAtariStFloppyWriteMinor},
+			{generated::FesComputerInterfaceMediaSpectrumTapeID,
+				generated::FesComputerInterfaceMediaSpectrumTapeMajor,
+				generated::FesComputerInterfaceMediaSpectrumTapeMinor},
+			{generated::FesComputerInterfaceMediaSpectrumDiskID,
+				generated::FesComputerInterfaceMediaSpectrumDiskMajor,
+				generated::FesComputerInterfaceMediaSpectrumDiskMinor},
+			{"fes.media.spectrum-snapshot", 1, 0},
+			{"fes.media.spectrum-snapshot-128", 1, 0},
+			{"fes.media.spectrum-snapshot-plus3", 1, 0},
+			{generated::FesComputerInterfaceMediaZx81TapeID,
+				generated::FesComputerInterfaceMediaZx81TapeMajor,
+				generated::FesComputerInterfaceMediaZx81TapeMinor},
+			{generated::FesComputerInterfaceMediaZx81TapeWriteID,
+				generated::FesComputerInterfaceMediaZx81TapeWriteMajor,
+				generated::FesComputerInterfaceMediaZx81TapeWriteMinor},
+			{kSpectrumExpansionBusID, 1, 0},
+			{generated::FesComputerInterfaceVideoFixed720p60ID,
+				generated::FesComputerInterfaceVideoFixed720p60Major,
+				generated::FesComputerInterfaceVideoFixed720p60Minor}};
+		// DDR follows the latched boot layout. Session display also needs both
+		// presentation adapters, matching admission of each interface. Its
+		// shared plane is advertised with it.
+		if (fpga_.BootHpsDdrLayout())
+			computer_io.interfaces.push_back(
+				{generated::FesComputerInterfaceMemoryHpsDdrID, 1, 0});
+		if (fpga_.BootHpsDdrLayout() && menu_display_ && menu_window_) {
+			computer_io.interfaces.push_back(
+				{generated::FesComputerInterfaceVideoSessionDisplayID, 1, 0});
+			computer_io.interfaces.push_back({kDisplayPlaneInterfaceID,
+				generated::FesDisplayPlaneMajor, generated::FesDisplayPlaneMinor});
+		}
+		std::sort(computer_io.interfaces.begin(), computer_io.interfaces.end(),
+			[](const SupportedInterface& a, const SupportedInterface& b) { return a.id < b.id; });
+		// 1.1 adds identity word 16 and its interfaces. Each minor is its own
+		// entry, so a 1.0 package keeps matching its exact ABI.
+		SupportedABI computer_11 = computer_io;
+		computer_11.minor = generated::FesComputerABIMinor;
+		computer_11.interfaces.push_back({generated::FesComputerInterfacePersistenceWordsID, 1, 0});
+		computer_11.interfaces.push_back({generated::FesComputerInterfacePc386MachineID, 1, 0});
+		computer_11.interfaces.push_back({generated::FesComputerInterfacePcxtMachineID, 1, 0});
+		computer_11.interfaces.push_back({generated::FesComputerInterfaceKeyboardEventsID,
+			generated::FesComputerInterfaceKeyboardEventsMajor,
+			generated::FesComputerInterfaceKeyboardEventsMinor});
+		computer_11.interfaces.push_back({generated::FesComputerInterfaceRtcWallClockID, 1, 0});
+		computer_11.interfaces.push_back({generated::FesComputerInterfaceMediaPcxtFloppyID,
+			generated::FesComputerInterfaceMediaPcxtFloppyMajor,
+			generated::FesComputerInterfaceMediaPcxtFloppyMinor});
+		computer_11.interfaces.push_back({generated::FesComputerInterfaceMediaPcxtFloppyWriteID, 1, 0});
+		if (fpga_.BootHpsDdrLayout() && disk_window_) {
+			computer_11.interfaces.push_back({generated::FesComputerInterfaceMediaAtaDiskID, 1, 0});
+			computer_11.interfaces.push_back({generated::FesComputerInterfaceMediaPcFloppyID, 1, 0});
+		}
+		std::sort(computer_11.interfaces.begin(), computer_11.interfaces.end(),
+			[](const SupportedInterface& a, const SupportedInterface& b) { return a.id < b.id; });
+		result.abis.insert(result.abis.begin(), std::move(computer_11));
+		result.abis.insert(result.abis.begin(), std::move(computer_io));
+		std::sort(result.abis.begin(), result.abis.end(),
+			[](const SupportedABI& a, const SupportedABI& b) {
+				if (a.id != b.id) return a.id < b.id;
+				if (a.major != b.major) return a.major < b.major;
+				return a.minor < b.minor; });
+		const bool sms = sms_driver_ && active_driver_ == sms_driver_;
+		const bool gameboy = gameboy_driver_ && active_driver_ == gameboy_driver_;
+		const bool snes = snes_driver_ && active_driver_ == snes_driver_;
+		const bool nes = nes_driver_ && active_driver_ == nes_driver_;
+		const bool pce = pce_driver_ && active_driver_ == pce_driver_;
+		const bool megacd = megacd_driver_ && active_driver_ == megacd_driver_;
+		const bool gba = gba_driver_ && active_driver_ == gba_driver_;
+		if ((pce || megacd || gba || nes || snes || gameboy || sms || (megadrive_driver_ && active_driver_ == megadrive_driver_)) && active_package_) {
+			for (const auto& item : active_package_->info().descriptor.interfaces) {
+				if (item.id == generated::FesApplicationInterfaceMediaBlobStreamID && item.required) {
+					result.media_stream.interface = {item.id, 1, 0};
+					// The streaming ABI advertises its transport minimum.
+					// The cartridge size is enforced when loading the payload.
+					result.media_stream.min_bytes = generated::FesSimpleComputerMediaStreamMinBytes;
+					result.media_stream.max_bytes = gba ? kGbaFlashRomBytes : (pce || megacd) ? kPceCdMaximumBytes : nes ? kNesMaximumRomBytes : gameboy ? kGameBoyMbc1RomBytes :
+						(sms ? kSmsCartridgeBytes : (snes ? kSnesMaximumRomBytes : kMegaDriveCartridgeBytes));
+					result.media_stream.chunk_bytes = generated::FesSimpleComputerMediaStreamChunkMaxBytes;
+				}
+			}
+		}
+		if (active_driver_) result.media_units = active_driver_->media_units();
+		if (active_driver_ == fes_gp_driver_) {
+			MediaStreamInfo info;
+			const auto* driver = dynamic_cast<FesGpCoreDriver*>(fes_gp_driver_);
+            ReportAtaDisk(&result.media_units);
+            if (driver != nullptr && driver->home_computer() && driver->PcFloppyCapable()) {
+                for (std::uint8_t number = generated::FesComputerPcFloppyUnitA;
+                     number <= generated::FesComputerPcFloppyUnitB; ++number) {
+                    const Pc386Floppy& drive = floppies_[number - 1];
+                    MediaUnitCapability unit;
+                    unit.unit = number;
+                    unit.interface = {generated::FesComputerInterfaceMediaPcFloppyID,
+                        generated::FesComputerInterfaceMediaPcFloppyMajor, generated::FesComputerInterfaceMediaPcFloppyMinor};
+                    unit.min_bytes = generated::FesComputerPcFloppyMinBytes;
+                    unit.max_bytes = generated::FesComputerPcFloppyMaxBytes;
+                    unit.chunk_bytes = generated::FesComputerPcFloppySectorBytes;
+                    unit.state = drive.loaded ? MediaUnitState::ready : MediaUnitState::empty;
+                    unit.saveable = false;
+                    if (drive.file) {
+                        unit.persistence_mode = "persistent"; unit.game_id = drive.identity.game_id;
+                        unit.base_media_id = drive.identity.base_media_id; unit.revision = drive.durable.revision;
+                    }
+                    result.media_units.push_back(unit);
+                }
+            }
+            ReportDurableMedia(&result.media_units);
+			if (driver != nullptr && driver->StreamInfo(&info).ok()) {
+				result.media_stream.interface = {generated::FesSimpleComputerInterfaceMediaBlobStreamID,
+					generated::FesSimpleComputerInterfaceMediaBlobStreamMajor,
+					generated::FesSimpleComputerInterfaceMediaBlobStreamMinor};
+				result.media_stream.min_bytes = info.minimum;
+				result.media_stream.max_bytes = info.maximum;
+				result.media_stream.chunk_bytes = info.chunk_bytes;
+			}
+		}
+	}
+	return result;
+}
+
+Error NativeHardware::SetController(std::uint8_t port, std::uint16_t buttons,
+	std::uint16_t keypad)
+{
+	if (session_display_focused_ && (buttons != 0 || keypad != 0))
+		return {}; // UI focus never sends navigation buttons to the running machine.
+	if (active_driver_ != fes_gp_driver_ || fes_gp_driver_ == nullptr)
+		return {ErrorCode::unsupported_interface, "controller ports are inactive", "input"};
+	return static_cast<FesGpCoreDriver*>(fes_gp_driver_)->SetController(
+		port, buttons, keypad, Deadline(clock_, timeouts_.core_io_ms));
+}
+
+// ReleaseControllers lets go of every controller port. A core without
+// controller ports has nothing to release.
+Error NativeHardware::ReleaseControllers()
+{
+	const std::uint8_t ports = active_package_->info().descriptor.abi.id == generated::FesComputerABIID ?
+		std::uint8_t(generated::FesComputerControllerPortCount) :
+		std::uint8_t(generated::FesApplicationControllerPortCount);
+	for (std::uint8_t port = 0; port < ports; ++port) {
+		const Error error = SetController(port, 0, 0);
+		if (error.code == ErrorCode::unsupported_interface) return {};
+		if (!error.ok()) return error;
+	}
+	return {};
+}
+
+Error NativeHardware::SetComputerKeyboard(std::uint64_t matrix)
+{
+	if (matrix >> 40) return {ErrorCode::invalid_request,"invalid computer keyboard matrix","input"};
+	if (session_display_focused_ && matrix != ((std::uint64_t(1)<<40)-1))
+		return {}; // UI focus never sends navigation keys to the running machine.
+	if (active_driver_ != fes_gp_driver_ || fes_gp_driver_ == nullptr)
+		return {ErrorCode::unsupported_interface,
+			"FES computer is not active", "input"};
+	return static_cast<FesGpCoreDriver*>(fes_gp_driver_)->SetKeyboardMatrix(
+		matrix, Deadline(clock_, timeouts_.core_io_ms));
+}
+
+Error NativeHardware::LoadComputerMedia(const std::string& path)
+{
+	if (active_driver_ == nullptr)
+		return {ErrorCode::unsupported_interface,
+			"FES computer is not active", "request"};
+	std::vector<std::uint8_t> bytes;
+	const Error admitted = ReadComputerMedia(path, &bytes);
+	if (!admitted.ok()) return WithPhase(admitted, "request");
+	return active_driver_->LoadMedia(
+		bytes, Deadline(clock_, timeouts_.core_io_ms));
+}
+
+Error NativeHardware::LoadComputerMediaLive(const std::string& path)
+{
+	if (active_driver_ == nullptr)
+		return {ErrorCode::unsupported_interface,
+			"FES computer is not active", "request"};
+	std::vector<std::uint8_t> bytes;
+	const Error admitted = ReadComputerMedia(path, &bytes);
+	if (!admitted.ok()) return WithPhase(admitted, "request");
+	return active_driver_->LoadMediaLive(
+		bytes, Deadline(clock_, timeouts_.core_io_ms));
+}
+
+Error NativeHardware::ClearComputerMedia()
+{
+	if (active_driver_ == nullptr)
+		return {ErrorCode::unsupported_interface,
+			"FES computer is not active", "request"};
+	return active_driver_->ClearMedia(
+		Deadline(clock_, timeouts_.core_io_ms));
+}
+
+Error NativeHardware::LoadComputerMediaStream(const std::string& path, std::uint32_t size, const MediaDataQuery& cartridge)
+{
+	const bool megadrive = megadrive_driver_ && active_driver_ == megadrive_driver_;
+	const bool sms = sms_driver_ && active_driver_ == sms_driver_;
+	const bool gameboy = gameboy_driver_ && active_driver_ == gameboy_driver_;
+	const bool snes = snes_driver_ && active_driver_ == snes_driver_;
+	const bool nes = nes_driver_ && active_driver_ == nes_driver_;
+	const bool pce = pce_driver_ && active_driver_ == pce_driver_;
+	if (megacd_driver_ && active_driver_ == megacd_driver_)
+		return LoadMegaCd(path, size, cartridge);
+	if (gba_driver_ && active_driver_ == gba_driver_)
+		return LoadGba(path, size, cartridge);
+	const bool mister_cartridge = megadrive || sms || gameboy || snes || nes || pce;
+	auto* driver = dynamic_cast<FesGpCoreDriver*>(active_driver_);
+	if (!cartridge.game_id.empty() && !megadrive && !gameboy && !snes && !nes && !pce)
+		return {ErrorCode::invalid_request, "active core does not support library cartridge saves", "media_data"};
+	if (!mister_cartridge && !driver)
+		return {ErrorCode::unsupported_interface, "computer stream is not active", "request"};
+	MediaStreamInfo info{};
+	Error error;
+	if (mister_cartridge) {
+		info.minimum = pce ? kPceRomBankBytes : nes ? kNesMinimumRomBytes : gameboy ? kGameBoyRomOnlyBytes : (snes ? kSnesMinimumRomBytes : 1);
+		info.maximum = pce && !cartridge.game_id.empty() ? kPceCdMaximumBytes : pce ? kPceMaximumRomBytes : nes ? kNesMaximumRomBytes : gameboy ? kGameBoyMbc1RomBytes : (sms ? kSmsCartridgeBytes : (snes ? kSnesMaximumRomBytes : kMegaDriveCartridgeBytes));
+	} else {
+		error = driver->StreamInfo(&info);
+	}
+	if (!error.ok()) return error;
+	if (size < info.minimum || size > info.maximum)
+		return {ErrorCode::invalid_request, "size exceeds observed media stream capacity", "request"};
+	// One budget includes file snapshot/CRC and every transfer exchange.
+	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
+	ComputerMediaSnapshot snapshot;
+	std::vector<std::uint8_t> bytes;
+	std::unique_ptr<MisterPceCd> disc;
+	auto* pce_cartridge = pce ? dynamic_cast<MisterCartridgeDriver*>(active_driver_) : nullptr;
+	if (pce_cartridge && !cartridge.game_id.empty()) {
+		error = pce_cartridge->OpenRawPceCd(path, size, cartridge.base_media_id, clock_, deadline, &bytes, &disc);
+		if (!error.ok()) return error;
+		if (!disc && size > kPceMaximumRomBytes)
+			return {ErrorCode::invalid_request, "large PC Engine streams require a raw CD image", "request"};
+	}
+	if (!disc) {
+		error = snapshot.Prepare(path, info.minimum, std::min(info.maximum,
+			generated::FesSimpleComputerMediaStreamMaxBytes), clock_, deadline);
+		if (!error.ok()) return WithPhase(error, "request");
+		if (snapshot.size() != size)
+			return {ErrorCode::invalid_request, "media size does not match request", "request"};
+	}
+	if (mister_cartridge) {
+		if (!disc) {
+			bytes.resize(size);
+			error = snapshot.Read(0, bytes.data(), size, clock_, deadline);
+			if (!error.ok()) return WithPhase(error, "request");
+			if (cartridge.game_id.empty()) return active_driver_->LoadMedia(bytes, deadline);
+			Sha256 digest;
+			digest.Update(bytes.data(), bytes.size());
+			if (Sha256Hex(digest.Final()) != cartridge.base_media_id)
+				return {ErrorCode::invalid_request, "library cartridge digest changed", "media_data"};
+		}
+		// RA F8 20 denotes ordinary battery-backed, odd-byte parallel SRAM.
+		// EEPROM and other mapper-specific formats require their own admission.
+		const bool battery = pce || (nes ? IsNesMmc1BatteryCartridge(bytes) : snes ? IsSnesBatteryCartridge(bytes) : gameboy ? IsGameBoyMbc1BatteryCartridge(bytes) :
+			bytes.size() >= 0x1bc && bytes[0x1b0] == 'R' && bytes[0x1b1] == 'A' &&
+			bytes[0x1b2] == 0xf8 && bytes[0x1b3] == 0x20);
+		if (!battery)
+			return active_driver_->LoadMedia(bytes, deadline);
+
+		const MediaDataIdentity id{active_package_->info().descriptor.core.id, cartridge.game_id, cartridge.base_media_id, 0};
+		std::unique_ptr<MediaDataFile> file;
+		MediaDiskRecord record;
+		error = MediaDataFile::Open(cartridge.data_root, id, &file);
+		if (error.ok()) error = file->Read(&record);
+		if (error.ok()) error = file->CheckWritable();
+		if (!error.ok()) return error;
+		if (record.revision == "absent") {
+			record.bytes.assign(pce ? kPceBackupBytes : nes ? kNesBackupBytes : (snes ? kSnesBackupBytes : (gameboy ? kGameBoyBackupBytes : kMegaDriveBackupBytes)), 0xff);
+			if (pce) {
+				// Only the directory prefix is initialized. The rest of the
+				// internal RAM retains the erased value.
+				std::copy(std::begin(kPceEmptyDirectory), std::end(kPceEmptyDirectory),
+					record.bytes.begin());
+			}
+		}
+		error = disc ? pce_cartridge->LoadRawPceCd(bytes,
+			std::move(disc), &record.bytes, deadline) : active_driver_->LoadCartridge(bytes, &record.bytes, deadline);
+		if (error.ok()) {
+			cartridge_backup_ = std::move(file);
+			cartridge_record_ = std::move(record);
+		}
+		return error;
+	}
+	error = driver->LoadMediaStream(snapshot, clock_, deadline);
+	if (!error.ok()) {
+		// Cleanup is independently bounded; a poisoned mailbox performs no writes.
+		const auto cleanup = driver->AbortMediaStream(Deadline(clock_, timeouts_.core_io_ms));
+		if (!cleanup.ok()) {
+			error.message += "; media stream cleanup failed: " + cleanup.message;
+			error.phase = "recovery";
+		}
+	}
+	return error;
+}
+
+Error NativeHardware::LoadGba(const std::string& path, std::uint32_t size,
+	const MediaDataQuery& binding)
+{
+	const bool battery = !binding.game_id.empty();
+	if (!disk_window_ || (battery ? (size != kGbaRetailRomBytes && size != kGbaFlashRomBytes) : size != kGbaDiagnosticBytes))
+		return {ErrorCode::invalid_request, "GBA requires an unbound diagnostic or a bound 8 or 16 MiB cartridge", "request"};
+	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
+	ComputerMediaSnapshot snapshot;
+	auto error = snapshot.Prepare(path, size, size, clock_, deadline);
+	if (!error.ok()) return WithPhase(error, "request");
+	std::vector<std::uint8_t> bytes(size);
+	error = snapshot.Read(0, bytes.data(), bytes.size(), clock_, deadline);
+	if (!error.ok()) return WithPhase(error, "request");
+	auto* driver = dynamic_cast<MisterCartridgeDriver*>(active_driver_);
+	if (!driver) return {ErrorCode::unsupported_interface, "GBA driver is unavailable", "request"};
+
+	std::unique_ptr<MediaDataFile> file;
+	MediaDiskRecord record;
+	if (battery) {
+		const auto backup_size = GbaBackupSize(bytes);
+		if (!backup_size) return {ErrorCode::invalid_request, "unsupported GBA save hardware", "request"};
+		const auto layout = backup_size == kGbaEepromBytes ? MediaDataLayout::gba_eeprom :
+			backup_size == kGbaFlashRtcBytes ? MediaDataLayout::gba_flash_rtc :
+			backup_size == kGbaFlashBytes ? MediaDataLayout::gba_flash : MediaDataLayout::gba_sram;
+		Sha256 digest;
+		digest.Update(bytes.data(), bytes.size());
+		if (Sha256Hex(digest.Final()) != binding.base_media_id)
+			return {ErrorCode::invalid_request, "library cartridge digest changed", "media_data"};
+		const MediaDataIdentity id{active_package_->info().descriptor.core.id, binding.game_id, binding.base_media_id, 0};
+		error = MediaDataFile::Open(binding.data_root, id, &file);
+		if (error.ok()) error = file->Read(&record);
+		if (error.ok()) error = file->CheckWritable();
+		if (!error.ok()) return error;
+		if (record.revision == "absent") {
+			record.layout = layout;
+			record.bytes.assign(backup_size, 0xff);
+		} else if (record.layout != layout || record.bytes.size() != backup_size) {
+			return {ErrorCode::invalid_request, "GBA backup record does not match cartridge save hardware", "media_data"};
+		}
+	}
+
+	// The stock core's FS slot reads the HPS DDR at 0x300c0000.
+	// Revoke the grant to write back the CPU caches before file end.
+	constexpr std::uint32_t rom_offset = 0x000c0000;
+	constexpr std::size_t padding = 4096;
+	static_assert(rom_offset + kGbaFlashRomBytes + padding <= generated::FesApplicationHpsDdrWindowBytes,
+		"GBA ROM must fit the reserved DDR window");
+	error = driver->LoadGba(bytes, [&] {
+		return disk_window_->Access(rom_offset, bytes.size() + padding, [&](unsigned char* memory) -> Error {
+			std::copy(bytes.begin(), bytes.end(), memory);
+			std::fill_n(memory + bytes.size(), padding, 0);
+			return {};
+		});
+	}, battery ? &record.bytes : nullptr, deadline);
+	if (error.ok() && file) {
+		cartridge_backup_ = std::move(file);
+		cartridge_record_ = std::move(record);
+	}
+	return error;
+}
+
+Error NativeHardware::LoadMegaCd(const std::string& path, std::uint32_t size, const MediaDataQuery& binding)
+{
+	if (binding.game_id.empty())
+		return {ErrorCode::invalid_request, "Sega CD requires a bound library disc", "request"};
+	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
+	std::vector<std::uint8_t> bios;
+	std::unique_ptr<RawCdFile> media;
+	auto error = RawCdFile::Open("FESMCD1", kMegaCdBiosBytes, path, size,
+		binding.base_media_id, clock_, deadline, &bios, &media);
+	if (!error.ok()) return error;
+	if (!media || !media->tracks().front().data || media->tracks().front().start != 0)
+		return {ErrorCode::invalid_request, "Sega CD requires a Mode 1 boot track at LBA zero", "request"};
+
+	const MediaDataIdentity id{active_package_->info().descriptor.core.id, binding.game_id, binding.base_media_id, 0};
+	std::unique_ptr<MediaDataFile> file;
+	MediaDiskRecord record;
+	error = MediaDataFile::Open(binding.data_root, id, &file);
+	if (error.ok()) error = file->Read(&record);
+	if (error.ok()) error = file->CheckWritable();
+	if (!error.ok()) return error;
+	if (record.revision == "absent") {
+		record.bytes.assign(kMegaCdBackupBytes, 0);
+		const std::uint8_t footer[] = {
+			'_', '_', '_', '_', '_', '_', '_', '_', '_', '_', '_', 0, 0, 0, 0, 0x40,
+			0, 0x7d, 0, 0x7d, 0, 0x7d, 0, 0x7d, 0, 0, 0, 0, 0, 0, 0, 0,
+			'S', 'E', 'G', 'A', '_', 'C', 'D', '_', 'R', 'O', 'M', 0, 1, 0, 0, 0,
+			'R', 'A', 'M', '_', 'C', 'A', 'R', 'T', 'R', 'I', 'D', 'G', 'E', '_', '_', '_',
+		};
+		std::copy(std::begin(footer), std::end(footer), record.bytes.end() - sizeof(footer));
+	}
+	auto* driver = static_cast<MisterCartridgeDriver*>(active_driver_);
+	error = driver->LoadMegaCd(bios, std::move(media), record.bytes, deadline);
+	if (error.ok()) {
+		cartridge_backup_ = std::move(file);
+		cartridge_record_ = std::move(record);
+	}
+	return error;
+}
+
+Error NativeHardware::SendMouseRelative(std::int16_t dx, std::int16_t dy, std::uint8_t buttons)
+{
+	auto* driver = active_driver_ == fes_gp_driver_ ? dynamic_cast<FesGpCoreDriver*>(fes_gp_driver_) : nullptr;
+	if (!driver) return {ErrorCode::unsupported_interface, "FES computer is not active", "input"};
+	return driver->SendMouseRelative(dx, dy, buttons, Deadline(clock_, timeouts_.core_io_ms));
+}
+
+Error NativeHardware::SetKeyboardHid(const KeyboardHidRows& rows)
+{
+	if (active_driver_ == nullptr)
+		return {ErrorCode::unsupported_interface, "FES computer is not active", "input"};
+	const std::uint64_t deadline = Deadline(clock_, timeouts_.core_io_ms);
+	Error error = active_driver_->SetKeyboardHid(rows, deadline);
+	keyboard_pending_ = false;
+	return error.ok() ? active_driver_->ServiceKeyboard(deadline, &keyboard_pending_) : error;
+}
+
+Error NativeHardware::ServiceKeyboard()
+{
+	keyboard_pending_ = false;
+	if (active_driver_ == nullptr) return {};
+	return active_driver_->ServiceKeyboard(Deadline(clock_, timeouts_.core_io_ms), &keyboard_pending_);
+}
+
+Error NativeHardware::InsertComputerMedia(std::uint8_t unit, const std::string& path,
+	std::uint32_t size)
+{
+	auto* driver = active_driver_;
+	const MediaUnitCapability* info = nullptr;
+	if (driver != nullptr)
+		for (const auto& candidate : driver->media_units())
+			if (candidate.unit == unit) info = &candidate;
+	if (info == nullptr)
+		return {ErrorCode::unsupported_interface, "FES computer media unit is not active", "request"};
+	if (size < info->min_bytes || size > info->max_bytes)
+		return {ErrorCode::invalid_request, "size is outside the observed media unit limits", "request"};
+	// One budget covers the snapshot, CRC and every transfer exchange. Execution
+	// stays released throughout; cleanup has its own bounded deadline.
+	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
+	ComputerMediaSnapshot snapshot;
+	Error error = snapshot.Prepare(path, info->min_bytes, info->max_bytes, clock_, deadline);
+	if (!error.ok()) return WithPhase(error, "request");
+	if (snapshot.size() != size)
+		return {ErrorCode::invalid_request, "media size does not match request", "request"};
+	if (info->interface.id == generated::FesComputerInterfaceMediaAtariStFloppyID) {
+        std::array<unsigned char, 512> boot{};
+        error = snapshot.Read(0, boot.data(), boot.size(), clock_, deadline);
+        if (!error.ok()) return WithPhase(error, "request");
+        if (!AtariStBaseBpbValid(boot.data(), boot.size(), size))
+            return {ErrorCode::invalid_request, "Atari ST base BPB disagrees with geometry", "request"};
+    }
+	error = FlushMediaSave();
+    if (!error.ok()) return error;
+    const Error inserted = driver->InsertMedia(unit,snapshot,clock_,
+        Deadline(clock_,timeouts_.media_io_ms),timeouts_.core_io_ms);
+    // Successful insert or confirmed failure-eject retires the old binding.
+    if (inserted.ok()) ForgetMediaData();
+    else for (const auto& state : driver->media_units())
+        if (state.unit==unit && state.state==MediaUnitState::empty) ForgetMediaData();
+    if (!inserted.ok() && media_data_file_) {
+        media_image_uncertain_ = true;
+        return {ErrorCode::save_failed,inserted.message,"media_data"};
+    }
+    return inserted;
+}
+
+Error NativeHardware::CaptureZx81Tape(const std::string& path)
+{
+	auto* driver = active_driver_ == fes_gp_driver_ ?
+		dynamic_cast<FesGpCoreDriver*>(fes_gp_driver_) : nullptr;
+	if (driver == nullptr || !driver->TapeWriteCapable())
+		return {ErrorCode::unsupported_interface, "ZX81 tape save is inactive", "request"};
+	std::string directory;
+	const std::string destination_error = Zx81CaptureDirectoryError(path, &directory);
+	if (!destination_error.empty())
+		return {ErrorCode::invalid_request, "invalid ZX81 tape capture destination: " + destination_error, "request"};
+	std::vector<unsigned char> bytes;
+	Error error = driver->CaptureZx81Tape(clock_, Deadline(clock_, timeouts_.media_io_ms), &bytes);
+	if (!error.ok()) return error;
+	const int dir_fd = open(directory.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+	if (dir_fd < 0) return {ErrorCode::save_failed, "cannot open ZX81 tape capture directory", "media_data"};
+	struct stat directory_info;
+	if (fstat(dir_fd, &directory_info) != 0 || !S_ISDIR(directory_info.st_mode) ||
+		directory_info.st_uid != geteuid() || (directory_info.st_mode & 0777) != 0700) {
+		close(dir_fd);
+		return {ErrorCode::invalid_request, "unsafe ZX81 tape capture directory", "request"};
+	}
+	const int fd = openat(dir_fd, "program.p",
+		O_CREAT | O_WRONLY | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+	if (fd < 0) {
+		close(dir_fd);
+		return {ErrorCode::save_failed, "cannot create ZX81 tape capture", "media_data"};
+	}
+	std::size_t at = 0;
+	while (at < bytes.size()) {
+		const ssize_t wrote = write(fd, bytes.data() + at, bytes.size() - at);
+		if (wrote < 0 && errno == EINTR) continue;
+		if (wrote <= 0) {
+			close(fd);
+			unlinkat(dir_fd, "program.p", 0);
+			close(dir_fd);
+			return {ErrorCode::save_failed, "cannot write ZX81 tape", "media_data"};
+		}
+		at += static_cast<std::size_t>(wrote);
+	}
+	const bool file_synced = fsync(fd) == 0;
+	const bool file_closed = close(fd) == 0;
+	if (!file_synced || !file_closed || fsync(dir_fd) != 0) {
+		unlinkat(dir_fd, "program.p", 0);
+		close(dir_fd);
+		return {ErrorCode::save_failed, "cannot sync ZX81 tape", "media_data"};
+	}
+	close(dir_fd);
+	return {};
+}
+
+Error NativeHardware::AcknowledgeZx81Tape()
+{
+	auto* driver = active_driver_ == fes_gp_driver_ ?
+		dynamic_cast<FesGpCoreDriver*>(fes_gp_driver_) : nullptr;
+	if (driver == nullptr || !driver->TapeWriteCapable())
+		return {ErrorCode::unsupported_interface, "ZX81 tape save is inactive", "request"};
+	return driver->AcknowledgeZx81Tape(Deadline(clock_, timeouts_.media_io_ms));
+}
+
+Error NativeHardware::EjectComputerMedia(std::uint8_t unit)
+{
+	if (Pc386FloppyDriver(unit)) return EjectPc386Floppy(unit);
+	auto* driver = active_driver_;
+	if (driver == nullptr)
+		return {ErrorCode::unsupported_interface, "FES computer media unit is not active", "request"};
+	bool present = false;
+	for (const auto& candidate : driver->media_units())
+		if (candidate.unit == unit) present = true;
+	if (!present)
+		return {ErrorCode::unsupported_interface, "FES computer media unit is not active", "request"};
+	const Error saved = FlushMediaSave();
+    if (!saved.ok()) return saved;
+    Error ejected = driver->EjectMedia(unit,Deadline(clock_,timeouts_.core_io_ms));
+    if (ejected.ok()) ForgetMediaData();
+    else if (media_data_file_) {
+        ejected.code = ErrorCode::save_failed;
+        ejected.phase = "media_data";
+    }
+    return ejected;
+}
+
+Error NativeHardware::PrepareAtaDisk(AdmittedCorePackage* package, const std::string& game_id,
+	const AtaDiskImage& image)
+{
+	auto admitted = dynamic_cast<NativeAdmittedCore*>(package);
+	if (!admitted) return {ErrorCode::invalid_request, "invalid admitted ATA disk request", "admission"};
+	const CoreDescriptor& descriptor = admitted->opened_.descriptor;
+	bool declared = false;
+	for (const auto& interface : descriptor.interfaces)
+		declared |= interface.id == generated::FesComputerInterfaceMediaAtaDiskID && interface.required;
+	if (!declared || descriptor.abi.id != generated::FesComputerABIID)
+		return {ErrorCode::unsupported_interface, "package has no ATA disk", "admission"};
+	const std::uint32_t max_bytes = DeclaresDe25AtaPaged(descriptor) ?
+		generated::FesDe25AtaPagedMaxBytes : generated::FesComputerAtaDiskMaxBytes;
+	if (!ValidAtaDiskGeometry(image.size, image.cylinders, image.heads, image.sectors_per_track,
+		max_bytes, image.translation))
+		return {ErrorCode::invalid_request, "invalid ATA disk size or geometry", "admission"};
+	auto prepared = std::unique_ptr<PreparedAtaDisk>(new PreparedAtaDisk);
+	prepared->image = image;
+	prepared->identity = {descriptor.core.id, game_id, image.base_media_id, 0};
+	if (!ValidMediaDataIdentity(prepared->identity))
+		return {ErrorCode::invalid_request, "invalid ATA disk binding", "admission"};
+	Error error = AtaBaseImage::Open(image.path, image.size, &prepared->base, max_bytes);
+	if (error.ok()) error = AtaDeltaFile::Open(image.data_root, prepared->identity, image.size, &prepared->file, max_bytes);
+	AtaDiskDelta delta;
+	if (error.ok()) error = prepared->file->Read(&delta);
+	if (error.ok()) error = prepared->file->CheckWritable();
+	if (!error.ok()) return error;
+	admitted->ata_disk_ = std::move(prepared);
+	return {};
+}
+
+// Held, after the ports leave reset: a pc386 load starts from zeroed guest
+// RAM and VRAM, as a cold AT does, so no run inherits the previous run's
+// memory (#1408). A guest reset never comes back here, so it keeps memory.
+Error NativeHardware::ClearPc386GuestMemory()
+{
+	constexpr std::uint64_t kGuestRamOffset = 0x04000000u, kGuestRamBytes = 16u << 20;
+	constexpr std::uint64_t kVramOffset = 0x00800000u, kVramBytes = 256u << 10;
+	constexpr std::size_t kGrant = 4u << 20;
+	const struct { std::uint64_t offset, bytes; } regions[] = {
+		{kGuestRamOffset, kGuestRamBytes}, {kVramOffset, kVramBytes}};
+	Error error;
+	for (const auto& region : regions)
+		for (std::uint64_t at = 0; at < region.bytes && error.ok(); at += kGrant) {
+			const std::size_t span = static_cast<std::size_t>(std::min<std::uint64_t>(kGrant, region.bytes - at));
+			error = disk_window_->Access(region.offset + at, span,
+				[span](unsigned char* window) { std::memset(window, 0, span); return Error{}; });
+		}
+	return error;
+}
+
+// Held, after identity: on DE25 paged ATA, start the on-demand 8 KiB sector
+// server, Prepare, and Commit with CMOS translation flags (no full-image DDR
+// copy). On DE10, Prepare; copy base + delta chunks into DDR while computing
+// the base SHA-256 and image CRC-32; Commit with that CRC.
+Error NativeHardware::LoadAtaDisk(FesGpCoreDriver& driver, PreparedAtaDisk& disk)
+{
+	const std::uint64_t deadline = Deadline(clock_, timeouts_.media_io_ms);
+	Error error = disk.file->Read(&ata_delta_);
+	if (!error.ok()) return error;
+	if (driver.AtaDiskPagedCapable()) {
+		if (!hps_window_)
+			return {ErrorCode::unsupported_interface, "DE25 HPS window is unavailable for paged ATA", "input"};
+		std::unique_ptr<De25PagedAtaServer> server(new De25PagedAtaServer);
+		error = server->Start(*hps_window_, std::move(disk.base), disk.file.get(), ata_delta_,
+			disk.image.size, disk.identity.base_media_id);
+		if (error.ok()) error = driver.AtaDiskControl(generated::FesComputerDiskControlPrepare, deadline);
+		if (error.ok())
+			error = driver.CommitAtaDisk(disk.image.size / generated::FesComputerAtaDiskSectorBytes,
+				disk.image.cylinders, disk.image.heads, disk.image.sectors_per_track, 0, deadline,
+				disk.image.translation);
+		if (!error.ok()) {
+			(void)server->Stop();
+			return error;
+		}
+		ata_paged_server_ = std::move(server);
+		return {};
+	}
+	error = driver.AtaDiskControl(generated::FesComputerDiskControlPrepare, deadline);
+	if (!error.ok()) return error;
+	constexpr std::uint32_t kChunk = generated::FesComputerAtaDiskChunkBytes;
+	constexpr std::uint32_t kGrant = 64 * kChunk;  // 4 MiB a grant
+	Sha256 base_hash;
+	// CRC-32/IEEE a byte at a time: up to 128 MiB per launch on the HPS.
+	std::uint32_t crc_table[256];
+	for (std::uint32_t n = 0; n < 256; ++n) {
+		std::uint32_t c = n;
+		for (unsigned bit = 0; bit < 8; ++bit) c = (c >> 1) ^ ((c & 1u) ? 0xedb88320u : 0u);
+		crc_table[n] = c;
+	}
+	std::uint32_t crc = 0xffffffffu;
+	std::vector<unsigned char> chunk(kChunk), replaced;
+	std::size_t next = 0;
+	for (std::uint32_t offset = 0; offset < disk.image.size && error.ok(); offset += kGrant) {
+		const std::uint32_t span = std::min(kGrant, disk.image.size - offset);
+		// Grants are page aligned; the image is whole sectors, so round up.
+		const std::uint32_t mapped = (span + 4095u) & ~4095u;
+		error = disk_window_->Access(generated::FesComputerAtaDiskWindowOffset + offset, mapped,
+			[&](unsigned char* window) {
+				for (std::uint32_t at = 0; at < span; at += kChunk) {
+					const std::uint32_t index = (offset + at) / kChunk;
+					const std::uint32_t length = AtaDiskChunkLength(disk.image.size, index);
+					Error read = disk.base->Read(offset + at, chunk.data(), length);
+					if (!read.ok()) return read;
+					base_hash.Update(chunk.data(), length);
+					const unsigned char* bytes = chunk.data();
+					if (next < ata_delta_.chunks.size() && ata_delta_.chunks[next].index == index) {
+						read = disk.file->ReadChunk(ata_delta_.chunks[next++], &replaced);
+						if (!read.ok()) return read;
+						bytes = replaced.data();
+					}
+					std::memcpy(window + at, bytes, length);
+					for (std::uint32_t i = 0; i < length; ++i)
+						crc = crc_table[(crc ^ bytes[i]) & 0xffu] ^ (crc >> 8);
+				}
+				return Error{};
+			});
+	}
+	// Phase identity marks the base file itself as wrong; a CRC the core does
+	// not match is input, since the file can be right and the window wrong.
+	if (error.ok() && Sha256Hex(base_hash.Final()) != disk.identity.base_media_id)
+		error = {ErrorCode::corrupt_data, "ATA disk image differs from its base identity", "identity"};
+	if (error.ok())
+		error = driver.CommitAtaDisk(disk.image.size / generated::FesComputerAtaDiskSectorBytes,
+			disk.image.cylinders, disk.image.heads, disk.image.sectors_per_track, crc ^ 0xffffffffu, deadline);
+	return error;
+}
+
+// Freeze; the dirty map; the dirty chunks read from the window and stored;
+// the merged manifest published; Saved. The disk stays frozen after a
+// failure until RestoreInput resumes it.
+Error NativeHardware::FlushAtaDiskSave()
+{
+	if (!ata_delta_file_ || ata_flushed_) return {};
+	auto* driver = active_driver_ == fes_gp_driver_ ? dynamic_cast<FesGpCoreDriver*>(fes_gp_driver_) : nullptr;
+	if (!driver || !driver->AtaDiskCapable() || !disk_window_)
+		return {ErrorCode::save_failed, "active ATA disk cannot be saved", "media_data"};
+	const std::uint64_t deadline = Deadline(clock_, timeouts_.media_io_ms);
+	std::vector<std::uint32_t> dirty;
+	Error error = driver->AtaDiskControl(generated::FesComputerDiskControlFreeze, deadline);
+	// A window that faulted is fatal to its contract: none of its chunks is
+	// stored over the last good save. Freeze fences only the guest's disk
+	// writes, so the other ports run on: the window is checked before the
+	// chunks are read and again before they are published. The disk was
+	// loaded through the window, so it is open here.
+	const auto check_window = [&] {
+		Error checked = hps_window_ ? hps_window_->Blocking() : Error{};
+		if (checked.ok() && hps_window_) checked = hps_window_->Check();
+		return checked;
+	};
+	if (error.ok()) error = check_window();
+	std::vector<AtaDeltaChunk> changed;
+	if (driver->AtaDiskPagedCapable()) {
+		if (error.ok() && !ata_paged_server_)
+			error = {ErrorCode::save_failed, "paged ATA server is not active", "media_data"};
+		if (error.ok()) error = ata_paged_server_->FlushDirty(&changed);
+		if (error.ok()) error = check_window();
+		AtaDiskDelta current;
+		if (error.ok()) error = ata_delta_file_->Read(&current);
+		if (error.ok() && !changed.empty()) {
+			error = ata_delta_file_->Publish(MergeAtaDelta(current, changed), current.revision, &ata_delta_);
+			if (error.ok()) ata_paged_server_->CommitPublished(ata_delta_);
+		}
+	} else {
+		if (error.ok()) error = driver->ReadAtaDirty(deadline, &dirty);
+		constexpr std::uint32_t kChunk = generated::FesComputerAtaDiskChunkBytes;
+		for (std::uint32_t index : dirty) {
+			if (!error.ok()) break;
+			const std::uint32_t length = AtaDiskChunkLength(ata_size_, index);
+			if (!length) { error = {ErrorCode::save_failed, "dirty chunk past the ATA disk image", "media_data"}; break; }
+			std::string sha256;
+			error = disk_window_->Access(generated::FesComputerAtaDiskWindowOffset + std::uint64_t(index) * kChunk,
+				kChunk, [&](unsigned char* window) { return ata_delta_file_->WriteChunk(window, length, &sha256); });
+			if (error.ok()) changed.push_back({index, sha256});
+		}
+		if (error.ok()) error = check_window();
+		AtaDiskDelta current;
+		if (error.ok()) error = ata_delta_file_->Read(&current);
+		if (error.ok() && !changed.empty())
+			error = ata_delta_file_->Publish(MergeAtaDelta(current, changed), current.revision, &ata_delta_);
+	}
+	if (error.ok()) error = driver->AtaDiskControl(generated::FesComputerDiskControlSaved, deadline);
+	if (!error.ok()) {
+		error.code = ErrorCode::save_failed;
+		return WithPhase(error, "media_data");
+	}
+	ata_flushed_ = true;
+	return {};
+}
+
+Error NativeHardware::StopPagedAtaServer()
+{
+	if (!ata_paged_server_) return {};
+	const Error error = ata_paged_server_->Stop();
+	ata_paged_server_.reset();
+	return error;
+}
+
+void NativeHardware::ForgetAtaDisk()
+{
+	(void)StopPagedAtaServer();
+	ata_delta_file_.reset();
+	ata_delta_ = {};
+	ata_identity_ = {};
+	ata_size_ = 0;
+	ata_ready_ = false;
+	ata_flushed_ = false;
+}
+
+// A home computer's ATA disk unit (unit 1 of fes.computer 1.1), first in the
+// list, on both boards.
+void NativeHardware::ReportAtaDisk(std::vector<MediaUnitCapability>* units) const
+{
+	const auto* driver = active_driver_ == fes_gp_driver_ ? dynamic_cast<FesGpCoreDriver*>(fes_gp_driver_) : nullptr;
+	if (driver == nullptr || !driver->home_computer() || !driver->AtaDiskCapable()) return;
+	MediaUnitCapability unit;
+	unit.unit = generated::FesComputerAtaDiskUnit;
+	unit.interface = {generated::FesComputerInterfaceMediaAtaDiskID, 1, 0};
+	unit.min_bytes = generated::FesComputerAtaDiskMinBytes;
+	unit.max_bytes = driver->AtaDiskMaxBytes();
+	unit.chunk_bytes = generated::FesComputerAtaDiskChunkBytes;
+	unit.state = ata_ready_ ? MediaUnitState::ready : MediaUnitState::empty;
+	unit.saveable = false;
+	if (ata_delta_file_) {
+		unit.persistence_mode = "persistent"; unit.game_id = ata_identity_.game_id;
+		unit.base_media_id = ata_identity_.base_media_id; unit.revision = ata_delta_.revision;
+	}
+	units->insert(units->begin(), unit);
+}
+
+// The durable library disk's binding, on the unit that holds it.
+void NativeHardware::ReportDurableMedia(std::vector<MediaUnitCapability>* units) const
+{
+    if (!media_data_file_) return;
+    for (auto& unit : *units) {
+        if (unit.unit == durable_media_.identity.unit) {
+            unit.persistence_mode="persistent"; unit.game_id=durable_media_.identity.game_id;
+            unit.base_media_id=durable_media_.identity.base_media_id; unit.revision=durable_media_.revision;
+        }
+    }
+}
+
+void NativeHardware::ForgetMediaData()
+{
+    cartridge_backup_.reset();
+    cartridge_record_ = {};
+    cartridge_sync_pending_ = false;
+    media_data_file_.reset(); media_snapshot_.clear(); durable_media_={}; media_base_size_=0; media_data_flushed_=false;
+    media_image_uncertain_=false;
+}
+Error NativeHardware::FlushMediaSave()
+{
+    if (!media_data_file_ || media_data_flushed_) return {};
+    auto* driver=active_driver_==fes_gp_driver_ ? dynamic_cast<FesGpCoreDriver*>(fes_gp_driver_) : nullptr;
+    if(!driver) return {ErrorCode::save_failed,"active media snapshot unavailable","media_data"};
+    const auto deadline=Deadline(clock_,timeouts_.media_io_ms);
+    Error error;
+    if(media_snapshot_.empty()) error=driver->CaptureMedia(durable_media_.identity.unit,clock_,deadline,&media_snapshot_);
+    if(error.ok() && media_snapshot_.size()!=media_base_size_)
+        error={ErrorCode::save_failed,"incomplete media snapshot","media_data"};
+    if(error.ok()) {
+        MediaDiskRecord current; error=media_data_file_->Read(&current);
+        if(error.ok() && current.revision!=durable_media_.revision && current.bytes!=media_snapshot_)
+            error={ErrorCode::stale_revision,"media-data revision changed","media_data"};
+        if(error.ok()) {
+            MediaDiskRecord snapshot=durable_media_; snapshot.bytes=media_snapshot_;
+            error=media_data_file_->Persist(snapshot,current.revision,&durable_media_);
+            if(!error.ok() && error.code==ErrorCode::save_failed) {
+                // A rename can succeed before directory sync fails. Retain
+                // that exact visible revision as ours while still reporting
+                // uncertain durability. After Resume, new guest writes can
+                // checkpoint against it instead of appearing concurrent.
+                MediaDiskRecord visible;
+                if(media_data_file_->Read(&visible).ok() && visible.bytes==media_snapshot_)
+                    durable_media_=std::move(visible);
+            }
+        }
+    }
+    if(error.ok()) error=driver->MarkMediaSaved(durable_media_.identity.unit,deadline);
+    if(!error.ok()) { error.code=ErrorCode::save_failed; return WithPhase(error,"media_data"); }
+    media_data_flushed_=true; return {};
+}
+Error NativeHardware::InsertLibraryComputerMedia(std::uint8_t unit,const std::string& path,
+    std::uint32_t size,const std::string& root,const MediaDataBinding& binding)
+{
+    if(binding.unit==unit && Pc386FloppyDriver(unit)) return InsertPc386Floppy(unit,path,size,root,binding);
+    auto* driver=active_driver_==fes_gp_driver_ ? dynamic_cast<FesGpCoreDriver*>(fes_gp_driver_) : nullptr;
+    const bool pcxt = active_context_.descriptor && active_context_.descriptor->core.id == "fes.pcxt-dos";
+    if(!driver || !active_context_.descriptor || unit!=0 || binding.unit!=unit ||
+        (pcxt ? size != generated::FesComputerPcxtFloppyBytes : !AtariStSizeAdmitted(size,driver && driver->MediaGeometryCapable(unit))))
+        return {ErrorCode::unsupported_interface,"library disk unit is unavailable","request"};
+    MediaDataIdentity identity{active_context_.descriptor->core.id,binding.game_id,binding.base_media_id,unit};
+    if(!ValidMediaDataIdentity(identity)) return {ErrorCode::invalid_request,"invalid library disk binding","request"};
+    const auto deadline=Deadline(clock_,timeouts_.media_io_ms);
+    ComputerMediaSnapshot base; Error error=base.Prepare(path,size,size,clock_,deadline);
+    if(!error.ok()) return WithPhase(error,"request");
+    Sha256 source; std::array<std::uint8_t,512> bytes{};
+    for(std::uint32_t offset=0;offset<size && error.ok();offset+=bytes.size()) {
+        error=base.Read(offset,bytes.data(),bytes.size(),clock_,deadline);
+        if(error.ok() && !pcxt && offset==0 && !AtariStBaseBpbValid(bytes.data(),bytes.size(),size))
+            return {ErrorCode::invalid_request,"Atari ST base BPB disagrees with geometry","request"};
+        if(error.ok()) source.Update(bytes.data(),bytes.size());
+    }
+    if(!error.ok()) return WithPhase(error,"request");
+    if(Sha256Hex(source.Final())!=binding.base_media_id)
+        return {ErrorCode::invalid_request,"library disk source digest mismatch","request"};
+    std::unique_ptr<MediaDataFile> incoming;
+    error=MediaDataFile::Open(root,identity,&incoming);
+    MediaDiskRecord record;
+    if(error.ok()) error=incoming->Read(&record);
+    if(!error.ok()) return WithPhase(error,"request");
+    if(!record.bytes.empty() && record.bytes.size()!=size)
+        return {ErrorCode::incompatible_data,"saved disk geometry differs from immutable base","request"};
+    if(!driver->MediaWriteCapable(unit)) {
+        if(record.revision!="absent") return {ErrorCode::incompatible_data,"library disk requires writable media contract","media_data"};
+        return InsertComputerMedia(unit,path,size);
+    }
+    error=incoming->CheckWritable();
+    if(!error.ok()) return WithPhase(error,"request");
+    error=FlushMediaSave();
+    if(!error.ok()) return error;
+    // Outgoing and incoming disk can be the same namespace. Restore the
+    // freshly published bytes, never the earlier preflight record.
+    error=incoming->Read(&record);
+    // Capture and insertion are separately bounded media phases. The old
+    // image stays Frozen/Saved until the next Begin actually changes it.
+    const auto insert_deadline=Deadline(clock_,timeouts_.media_io_ms);
+    ComputerMediaSnapshot restored;
+    if(error.ok() && !record.bytes.empty() && record.bytes.size()!=size)
+        error={ErrorCode::incompatible_data,"saved disk geometry differs from immutable base","request"};
+    if(error.ok() && !record.bytes.empty()) error=restored.PrepareBytes(record.bytes,clock_,insert_deadline);
+    if(!error.ok()) {
+        if(media_data_file_) { error.code=ErrorCode::save_failed;return WithPhase(error,"media_data"); }
+        return WithPhase(error,"request");
+    }
+    error=driver->InsertMedia(unit,record.bytes.empty()?base:restored,clock_,insert_deadline,timeouts_.core_io_ms);
+    if(!error.ok()) {
+        for(const auto& state:driver->media_units())
+            if(state.unit==unit && state.state==MediaUnitState::empty) ForgetMediaData();
+        if(media_data_file_) {
+            media_image_uncertain_=true;
+            return {ErrorCode::save_failed,error.message,"media_data"};
+        }
+        return error;
+    }
+    media_data_file_=std::move(incoming); durable_media_=std::move(record); media_base_size_=size;
+    media_snapshot_.clear(); media_data_flushed_=false; media_image_uncertain_=false;
+    return {};
+}
+
+namespace {
+// The formats fes.media.pc-floppy admits, and which of pc386's drives reads
+// each: A: is a 3.5" 1.44M drive, B: a 5.25" 1.2M one (docs/design/
+// pc386-removable-media.md, D11).
+struct Pc386FloppyFormat { std::uint32_t bytes; std::uint16_t cylinders, heads, sectors; std::uint8_t drives; };
+constexpr std::uint8_t kDriveA = 1, kDriveB = 2;
+const Pc386FloppyFormat kPc386FloppyFormats[] = {
+	{163840, 40, 1, 8, kDriveB}, {184320, 40, 1, 9, kDriveB}, {327680, 40, 2, 8, kDriveB},
+	{368640, 40, 2, 9, kDriveB}, {737280, 80, 2, 9, kDriveA}, {1228800, 80, 2, 15, kDriveB},
+	{1474560, 80, 2, 18, kDriveA}, {1720320, 80, 2, 21, kDriveA}, {2949120, 80, 2, 36, 0}};
+const Pc386FloppyFormat* Pc386FloppyFormatFor(std::uint32_t bytes) {
+	for (const auto& format : kPc386FloppyFormats) if (format.bytes == bytes) return &format;
+	return nullptr;
+}
+std::uint64_t Pc386FloppyWindowOffset(std::uint8_t unit) {
+	return generated::FesComputerPcFloppyWindowOffset +
+		std::uint64_t(unit - generated::FesComputerPcFloppyUnitA) * generated::FesComputerPcFloppyWindowStride;
+}
+std::uint32_t Crc32(const std::vector<unsigned char>& bytes) {
+	std::uint32_t crc = 0xffffffffu;
+	for (unsigned char byte : bytes) {
+		crc ^= byte;
+		for (unsigned bit = 0; bit < 8; ++bit) crc = (crc >> 1) ^ ((crc & 1u) ? 0xedb88320u : 0u);
+	}
+	return crc ^ 0xffffffffu;
+}
+
+bool FloppyStateRejected(const Error& error) {
+	return error.code == ErrorCode::io_failed &&
+		error.message == "FES GP command rejected with response " +
+			std::to_string(generated::FesComputerErrorInvalidState);
+}
+} // namespace
+
+FesGpCoreDriver* NativeHardware::Pc386FloppyDriver(std::uint8_t unit)
+{
+	auto* driver = active_driver_ == fes_gp_driver_ ? dynamic_cast<FesGpCoreDriver*>(fes_gp_driver_) : nullptr;
+	if (!driver || !driver->PcFloppyCapable() || !disk_window_ || !active_context_.descriptor ||
+		(unit != generated::FesComputerPcFloppyUnitA && unit != generated::FesComputerPcFloppyUnitB))
+		return nullptr;
+	return driver;
+}
+
+Error NativeHardware::PreparePc386Floppies(AdmittedCorePackage* package,
+	const std::vector<InitialComputerMedia>& floppies)
+{
+	auto admitted = dynamic_cast<NativeAdmittedCore*>(package);
+	if (!admitted) return {ErrorCode::invalid_request, "invalid admitted floppy request", "admission"};
+	const CoreDescriptor& descriptor = admitted->opened_.descriptor;
+	bool declared = false;
+	for (const auto& interface : descriptor.interfaces)
+		declared |= interface.id == generated::FesComputerInterfaceMediaPcFloppyID && interface.required &&
+			interface.major == generated::FesComputerInterfaceMediaPcFloppyMajor;
+	if (!declared || descriptor.abi.id != generated::FesComputerABIID)
+		return {ErrorCode::unsupported_interface, "package has no pc386 floppy drives", "admission"};
+	if (floppies.size() > 2 || (floppies.size() == 2 && floppies[0].binding.unit == floppies[1].binding.unit))
+		return {ErrorCode::invalid_request, "one launch disk per drive", "admission"};
+	for (const auto& floppy : floppies) {
+		const std::uint8_t unit = floppy.binding.unit;
+		const Pc386FloppyFormat* format = Pc386FloppyFormatFor(floppy.size);
+		if ((unit != generated::FesComputerPcFloppyUnitA && unit != generated::FesComputerPcFloppyUnitB) ||
+			!format || !(format->drives & (unit == generated::FesComputerPcFloppyUnitA ? kDriveA : kDriveB)))
+			return {ErrorCode::invalid_request, "that drive cannot read a disk of this size", "admission"};
+		const MediaDataIdentity identity{descriptor.core.id, floppy.binding.game_id, floppy.binding.base_media_id,
+			kPc386FloppyNamespaceUnit};
+		if (!ValidMediaDataIdentity(identity))
+			return {ErrorCode::invalid_request, "invalid floppy binding", "admission"};
+		// Before programming, so a bad disk never costs the running core:
+		// the image read and its digest checked, a writable disk's record
+		// read and its namespace writable. The held insert does it again.
+		std::vector<unsigned char> image;
+		Error error = ReadPc386FloppyImage(floppy.path, floppy.size, floppy.binding.base_media_id, "admission", &image);
+		if (error.ok() && !floppy.binding.write_protected) {
+			std::unique_ptr<MediaDataFile> file;
+			MediaDiskRecord record;
+			record.identity = identity;
+			record.layout = MediaDataLayout::pc386_floppy;
+			error = MediaDataFile::Open(floppy.data_root, identity, &file);
+			if (error.ok()) error = file->Read(&record);
+			if (error.ok() && !record.bytes.empty() && record.bytes.size() != floppy.size)
+				error = {ErrorCode::incompatible_data, "saved floppy differs in size from its base", "admission"};
+			if (error.ok()) error = file->CheckWritable();
+		}
+		if (!error.ok()) return WithPhase(error, "admission");
+	}
+	admitted->launch_floppies_ = floppies;
+	return {};
+}
+
+// The whole image read, and its SHA-256 checked against the binding's base.
+Error NativeHardware::ReadPc386FloppyImage(const std::string& path, std::uint32_t size,
+	const std::string& base_media_id, const char* phase, std::vector<unsigned char>* image)
+{
+	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
+	ComputerMediaSnapshot base;
+	Error error = base.Prepare(path, size, size, clock_, deadline);
+	image->assign(size, 0);
+	Sha256 source;
+	for (std::uint32_t offset = 0; offset < size && error.ok(); offset += 512) {
+		error = base.Read(offset, image->data() + offset, 512, clock_, deadline);
+		if (error.ok()) source.Update(image->data() + offset, 512);
+	}
+	if (!error.ok()) return WithPhase(error, phase);
+	if (Sha256Hex(source.Final()) != base_media_id)
+		return {ErrorCode::invalid_request, "floppy source digest mismatch", phase};
+	return {};
+}
+
+// A disk into drive A: (unit 1) or B: (unit 2), held or running: the old disk
+// saved and ejected first, then Prepare, the image written through the window,
+// DiskCommit with its CRC, and ready. A writable disk restores its saved image.
+Error NativeHardware::InsertPc386Floppy(std::uint8_t unit, const std::string& path, std::uint32_t size,
+	const std::string& root, const MediaDataBinding& binding)
+{
+	FesGpCoreDriver* driver = Pc386FloppyDriver(unit);
+	if (!driver) return {ErrorCode::unsupported_interface, "floppy drive is unavailable", "request"};
+	const Pc386FloppyFormat* format = Pc386FloppyFormatFor(size);
+	if (!format || !(format->drives & (unit == generated::FesComputerPcFloppyUnitA ? kDriveA : kDriveB)))
+		return {ErrorCode::invalid_request, "that drive cannot read a disk of this size", "request"};
+	MediaDataIdentity identity{active_context_.descriptor->core.id, binding.game_id, binding.base_media_id,
+		kPc386FloppyNamespaceUnit};
+	if (!ValidMediaDataIdentity(identity)) return {ErrorCode::invalid_request, "invalid floppy binding", "request"};
+	// No size fits both drives, so a disk's record has one drive as its writer.
+	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
+	std::vector<unsigned char> image;
+	Error error = ReadPc386FloppyImage(path, size, binding.base_media_id, "request", &image);
+	if (!error.ok()) return error;
+	std::unique_ptr<MediaDataFile> file;
+	MediaDiskRecord record;
+	record.identity = identity;
+	record.layout = MediaDataLayout::pc386_floppy;
+	const auto check_record = [&]() {
+		Error checked = file->Read(&record);
+		if (checked.ok() && !record.bytes.empty() && record.bytes.size() != size)
+			checked = {ErrorCode::incompatible_data, "saved floppy differs in size from its base"};
+		return checked;
+	};
+	const auto incoming_error = [](Error error, const char* phase) {
+		// Record I/O for the incoming disk has no outgoing save to resume.
+		if (error.code == ErrorCode::save_failed) error.code = ErrorCode::io_failed;
+		error.phase = phase;
+		return error;
+	};
+	// A write-protected disk reads its base and binds no record (one writer).
+	if (!binding.write_protected) {
+		error = MediaDataFile::Open(root, identity, &file);
+		if (error.ok()) error = check_record();
+		if (error.ok()) error = file->CheckWritable();
+		if (!error.ok()) return incoming_error(error, "request");
+	}
+	// The disk in the drive goes out first, saved. It may be this same
+	// disk, so the record is read again after: the freshly published bytes.
+	if (floppies_[unit - 1].loaded) {
+		error = EjectPc386Floppy(unit);
+		if (!error.ok()) return error;
+		if (file) error = check_record();
+		if (!error.ok()) return incoming_error(error, "media_data");
+	}
+	if (file && !record.bytes.empty()) image = record.bytes;
+	error = driver->FloppyControl(unit, generated::FesComputerDiskControlPrepare, deadline);
+	if (error.ok()) {
+		const std::size_t mapped = (std::size_t(size) + 4095u) & ~std::size_t(4095u);
+		error = disk_window_->Access(Pc386FloppyWindowOffset(unit), mapped,
+			[&](unsigned char* window) { std::memcpy(window, image.data(), size); return Error{}; });
+	}
+	if (error.ok())
+		error = driver->CommitFloppy(unit, size / 512, format->cylinders, format->heads, format->sectors,
+			Crc32(image), binding.write_protected, deadline);
+	if (!error.ok()) {
+		// Prepare may have been accepted even when its reply, a later transfer,
+		// or the commit verification poll failed. Leave no possibly committed
+		// disk in a drive that has no runtime binding.
+		const Error original = error;
+		driver->FloppyControl(unit, generated::FesComputerDiskControlEject,
+			Deadline(clock_, timeouts_.media_io_ms));
+		return original;
+	}
+	Pc386Floppy& drive = floppies_[unit - 1];
+	drive.loaded = true;
+	drive.write_protected = binding.write_protected;
+	drive.size = size;
+	drive.identity = identity;
+	drive.file = std::move(file);
+	drive.durable = std::move(record);
+	return {};
+}
+
+// A writable disk: Freeze; if dirty, the image read from the window and
+// published; Saved. The drive stays frozen until RestoreInput resumes it or
+// Eject takes the disk out. A write-protected disk has nothing to save.
+Error NativeHardware::SavePc386Floppy(FesGpCoreDriver& driver, std::uint8_t unit, std::uint64_t deadline)
+{
+	Pc386Floppy& drive = floppies_[unit - 1];
+	if (!drive.loaded || drive.write_protected || !drive.file || drive.flushed) return {};
+	Error error = driver.FloppyControl(unit, generated::FesComputerDiskControlFreeze, deadline);
+	std::uint16_t flags = 0;
+	if (error.ok()) error = driver.ReadFloppyFlags(unit, deadline, &flags);
+	if (error.ok() && (flags & generated::FesComputerDiskFlagDirtyMask)) {
+		std::vector<unsigned char> bytes(drive.size);
+		const std::size_t mapped = (std::size_t(drive.size) + 4095u) & ~std::size_t(4095u);
+		error = disk_window_->Access(Pc386FloppyWindowOffset(unit), mapped,
+			[&](unsigned char* window) { std::memcpy(bytes.data(), window, drive.size); return Error{}; });
+		MediaDiskRecord current;
+		if (error.ok()) error = drive.file->Read(&current);
+		if (error.ok() && current.revision != drive.durable.revision && current.bytes != bytes)
+			error = {ErrorCode::stale_revision, "floppy record changed elsewhere", "media_data"};
+		if (error.ok()) {
+			MediaDiskRecord snapshot = drive.durable;
+			snapshot.bytes = std::move(bytes);
+			error = drive.file->Persist(snapshot, current.revision, &drive.durable);
+		}
+	}
+	if (error.ok()) error = driver.FloppyControl(unit, generated::FesComputerDiskControlSaved, deadline);
+	if (!error.ok()) {
+		error.code = ErrorCode::save_failed;
+		return WithPhase(error, "media_data");
+	}
+	drive.flushed = true;
+	return {};
+}
+
+Error NativeHardware::EjectPc386Floppy(std::uint8_t unit)
+{
+	FesGpCoreDriver* driver = Pc386FloppyDriver(unit);
+	if (!driver) return {ErrorCode::unsupported_interface, "floppy drive is unavailable", "request"};
+	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
+	// A failed save returns save_failed; the runtime's recovery resumes
+	// every loaded writable drive, so the disk stays in and running.
+	Error error = SavePc386Floppy(*driver, unit, deadline);
+	if (!error.ok()) return error;
+	error = driver->FloppyControl(unit, generated::FesComputerDiskControlEject, deadline);
+	if (!error.ok()) {
+		const Error eject_error = error;
+		// An accepted Eject empties the RTL drive before its acknowledgement
+		// waits for the FDC to drain. Freeze is a state probe: it succeeds only
+		// for a READY disk. On an empty drive it is rejected; read the flags
+		// after that acknowledged state response before dropping our binding.
+		const std::uint64_t probe_deadline = Deadline(clock_, timeouts_.core_io_ms);
+		const Error state_probe = driver->FloppyControl(unit, generated::FesComputerDiskControlFreeze,
+			probe_deadline);
+		std::uint16_t flags = 0;
+		const Error flags_error = driver->ReadFloppyFlags(unit, probe_deadline, &flags);
+		if (FloppyStateRejected(state_probe) && flags_error.ok() && flags == 0) {
+			floppies_[unit - 1] = Pc386Floppy{};
+			return {};
+		}
+		// A writable drive is still frozen from the save, and the controller's
+		// fence is shared by both drives: report it as a save failure so the
+		// same recovery resumes it and the disk stays in.
+		const Pc386Floppy& drive = floppies_[unit - 1];
+		if (drive.write_protected || !drive.file) {
+			// The probe freezes a still-ready write-protected disk. Restore its
+			// live state because this error path has no writable-save recovery.
+			driver->FloppyControl(unit, generated::FesComputerDiskControlResume,
+				Deadline(clock_, timeouts_.core_io_ms));
+			return eject_error;
+		}
+		error = eject_error;
+		error.code = ErrorCode::save_failed;
+		return WithPhase(error, "media_data");
+	}
+	floppies_[unit - 1] = Pc386Floppy{};
+	return {};
+}
+
+Error NativeHardware::FlushPc386FloppySaves()
+{
+	for (std::uint8_t unit = generated::FesComputerPcFloppyUnitA; unit <= generated::FesComputerPcFloppyUnitB; ++unit) {
+		if (!floppies_[unit - 1].loaded) continue;
+		FesGpCoreDriver* driver = Pc386FloppyDriver(unit);
+		if (!driver) return {ErrorCode::save_failed, "active floppy cannot be saved", "media_data"};
+		const Error error = SavePc386Floppy(*driver, unit, Deadline(clock_, timeouts_.media_io_ms));
+		if (!error.ok()) return error;
+	}
+	return {};
+}
+
+void NativeHardware::ForgetPc386Floppies()
+{
+	for (auto& drive : floppies_) drive = Pc386Floppy{};
+}
+
+Error NativeHardware::PrepareInitialComputerMedia(AdmittedCorePackage* package,
+	const InitialComputerMedia& request)
+{
+	auto* admitted = dynamic_cast<NativeAdmittedCore*>(package);
+	if (!admitted) return {ErrorCode::invalid_request, "invalid admitted package", "admission"};
+	const auto& descriptor = admitted->opened_.descriptor;
+	bool floppy = false, writable = false, geometry = false, pcxt_floppy = false, pcxt_writable = false;
+	for (const auto& interface : descriptor.interfaces) {
+		if (!interface.required || interface.major != 1 || interface.minor != 0) continue;
+		if (interface.id == generated::FesComputerInterfaceMediaAtariStFloppyID) floppy = true;
+		if (interface.id == generated::FesComputerInterfaceMediaAtariStFloppyWriteID) writable = true;
+        if (interface.id == generated::FesComputerInterfaceMediaAtariStFloppyGeometryID) geometry = true;
+		if (interface.id == generated::FesComputerInterfaceMediaPcxtFloppyID) pcxt_floppy = true;
+		if (interface.id == generated::FesComputerInterfaceMediaPcxtFloppyWriteID) pcxt_writable = true;
+	}
+	// The DE10 package links its firmware (format 2); the DE25 one uploads it (format 3).
+	const bool pcxt = (descriptor.format == 2 || (descriptor.format == 3 && descriptor.rom.role == "firmware")) &&
+		descriptor.core.id == "fes.pcxt-dos" && pcxt_floppy && pcxt_writable;
+	const bool st = descriptor.format == 3 && descriptor.rom.role == "firmware" &&
+		descriptor.core.id == "fes.atari-st" && floppy && writable;
+	if ((!st && !pcxt) || descriptor.abi.id != generated::FesComputerABIID)
+		return {ErrorCode::unsupported_interface, "initial disk requires a supported writable floppy", "admission"};
+	MediaDataIdentity identity{descriptor.core.id, request.binding.game_id, request.binding.base_media_id,
+		request.binding.unit};
+	if ((pcxt ? request.size != generated::FesComputerPcxtFloppyBytes : !AtariStSizeAdmitted(request.size, geometry)) || request.binding.unit != 0 || !ValidMediaDataIdentity(identity))
+		return {ErrorCode::invalid_request, "invalid initial disk identity or geometry", "admission"};
+	std::unique_ptr<PreparedInitialMedia> prepared(new PreparedInitialMedia);
+	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
+	Error error = prepared->base.Prepare(request.path, request.size, request.size, clock_, deadline);
+	Sha256 hash;
+	std::array<std::uint8_t, 512> bytes{};
+	for (std::uint32_t offset = 0; offset < request.size && error.ok(); offset += bytes.size()) {
+		error = prepared->base.Read(offset, bytes.data(), bytes.size(), clock_, deadline);
+		if (error.ok() && !pcxt && offset == 0 && !AtariStBaseBpbValid(bytes.data(), bytes.size(), request.size))
+            return {ErrorCode::invalid_request, "Atari ST base BPB disagrees with geometry", "admission"};
+        if (error.ok()) hash.Update(bytes.data(), bytes.size());
+	}
+	if (!error.ok()) return WithPhase(error, "admission");
+	if (Sha256Hex(hash.Final()) != request.binding.base_media_id)
+		return {ErrorCode::invalid_request, "initial disk source digest mismatch", "admission"};
+	error = MediaDataFile::Open(request.data_root, identity, &prepared->file);
+	if (error.ok()) error = prepared->file->Read(&prepared->record);
+	if (error.ok() && !prepared->record.bytes.empty() && prepared->record.bytes.size() != request.size)
+        error = {ErrorCode::incompatible_data, "saved disk geometry differs from immutable base", "admission"};
+	if (error.ok()) error = prepared->file->CheckWritable();
+	if (error.ok() && !prepared->record.bytes.empty()) {
+		prepared->restored.reset(new ComputerMediaSnapshot);
+		error = prepared->restored->PrepareBytes(prepared->record.bytes, clock_, deadline);
+	}
+	if (!error.ok()) return WithPhase(error, "admission");
+	admitted->initial_media_ = std::move(prepared);
+	return {};
+}
+
+Error NativeHardware::RefreshInitialComputerMedia(AdmittedCorePackage* package)
+{
+	auto* admitted = dynamic_cast<NativeAdmittedCore*>(package);
+	if (!admitted || !admitted->initial_media_)
+		return {ErrorCode::invalid_request, "initial disk is not prepared", "admission"};
+	auto& prepared = *admitted->initial_media_;
+	Error error = prepared.file->Read(&prepared.record);
+	if (error.ok() && !prepared.record.bytes.empty() && prepared.record.bytes.size() != prepared.base.size())
+        error = {ErrorCode::incompatible_data, "saved disk geometry differs from immutable base", "admission"};
+	if (error.ok()) {
+		std::unique_ptr<ComputerMediaSnapshot> restored;
+		if (!prepared.record.bytes.empty()) {
+			restored.reset(new ComputerMediaSnapshot);
+			error = restored->PrepareBytes(prepared.record.bytes, clock_, Deadline(clock_, timeouts_.media_io_ms));
+		}
+		if (error.ok()) prepared.restored = std::move(restored);
+	}
+	return WithPhase(error, "admission");
+}
+
+Error NativeHardware::AttachProgrammedBitstream(AdmittedCorePackage* package,
+	const std::string& path, const std::string& sha256)
+{
+	NativeAdmittedCore* admitted = dynamic_cast<NativeAdmittedCore*>(package);
+	if (admitted == nullptr || sha256.size() != 64)
+		return {ErrorCode::invalid_request, "programmed bitstream is invalid", "admission"};
+	if (admitted->opened_.descriptor.format == 5 || admitted->static_composition_)
+		return {ErrorCode::invalid_request, "static composition cannot bind a monolithic bitstream", "admission"};
+	Artifact artifact;
+	Error error = OpenRBFArtifact(path, opener_, &artifact);
+	if (!error.ok()) return error;
+	std::string digest;
+	error = HashOpenedArtifact(artifact, &digest);
+	if (!error.ok() || digest != sha256)
+		return {ErrorCode::invalid_request, "programmed bitstream does not match its receipt", "admission"};
+	admitted->rom_link_ = {};
+	admitted->rom_links_ = {};
+	admitted->programmed_ = std::move(artifact);
+	admitted->programmed_sha256_ = sha256;
+	admitted->has_programmed_ = true;
+	return {};
+}
+
+Error NativeHardware::AttachROMBitstream(AdmittedCorePackage* package,
+	const std::string& path, const CoreROMLink& link)
+{
+	auto* admitted = dynamic_cast<NativeAdmittedCore*>(package);
+	auto digest = [](const std::string& value) {
+		return value.size() == 64 && std::all_of(value.begin(), value.end(),
+			[](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
+	};
+	if (!admitted || admitted->opened_.descriptor.format != 3)
+		return {ErrorCode::invalid_request, "ROM link requires format 3", "admission"};
+	if (DeclaresFirmwareUpload(admitted->opened_.descriptor))
+		return {ErrorCode::invalid_request, "firmware-upload package takes its ROM source, not a linked bitstream", "admission"};
+	const auto& rom = admitted->opened_.descriptor.rom;
+	if (link.rom_id != rom.id || link.map_sha256 != rom.sha256 ||
+		link.source_size != rom.source_size || !digest(link.map_sha256) ||
+		!digest(link.source_sha256) || !digest(link.programmed_sha256) || link.programmed_size == 0)
+		return {ErrorCode::invalid_request, "ROM link does not match package", "admission"};
+	const Error attached = AttachProgrammedBitstream(package, path, link.programmed_sha256);
+	if (!attached.ok()) return attached;
+	if (admitted->programmed_.size() != link.programmed_size) {
+		admitted->has_programmed_ = false;
+		return {ErrorCode::invalid_request, "ROM programmed size does not match receipt", "admission"};
+	}
+	admitted->rom_link_ = link;
+	return {};
+}
+
+Error NativeHardware::AttachFirmwareSource(AdmittedCorePackage* package,
+	const std::string& path, const CoreROMLink& link)
+{
+	auto* admitted = dynamic_cast<NativeAdmittedCore*>(package);
+	auto digest = [](const std::string& value) {
+		return value.size() == 64 && std::all_of(value.begin(), value.end(),
+			[](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
+	};
+	if (!admitted || admitted->opened_.descriptor.format != 3)
+		return {ErrorCode::invalid_request, "firmware upload requires format 3", "admission"};
+	const auto& descriptor = admitted->opened_.descriptor;
+	bool declared = false;
+	for (const auto& interface : descriptor.interfaces)
+		declared = declared || (interface.id == kFirmwareUploadInterfaceID && interface.required &&
+			interface.major == generated::FesFirmwareUploadMajor &&
+			interface.minor == generated::FesFirmwareUploadMinor);
+	if (platform_ != NativePlatform::de25_nano || !declared || descriptor.rom.role != "firmware")
+		return {ErrorCode::unsupported_interface,
+			"package does not declare launch-time firmware upload", "admission"};
+	Error error = CheckFirmwareUploadMap(admitted->opened_);
+	if (!error.ok()) return error;
+	// The payload is not patched, so the receipt's programmed identity is the
+	// package payload's, and its source identity is the file's.
+	const auto& rom = descriptor.rom;
+	if (link.rom_id != rom.id || link.map_sha256 != rom.sha256 ||
+		link.source_size != rom.source_size || !digest(link.source_sha256) ||
+		link.programmed_sha256 != descriptor.payload.sha256 ||
+		link.programmed_size != descriptor.payload.size)
+		return {ErrorCode::invalid_request, "firmware link does not match package", "admission"};
+	if (rom.source_size > generated::FesFirmwareUploadMaxBytes)
+		return {ErrorCode::invalid_request, "firmware exceeds the upload limit", "admission"};
+	const auto size = static_cast<std::uint32_t>(rom.source_size);
+	const auto deadline = Deadline(clock_, timeouts_.media_io_ms);
+	std::unique_ptr<ComputerMediaSnapshot> firmware(new ComputerMediaSnapshot);
+	// The snapshot is a private copy: the bytes hashed here are the bytes sent.
+	error = firmware->Prepare(path, size, size, clock_, deadline);
+	if (!error.ok())
+		return {ErrorCode::invalid_request, "firmware source cannot be admitted at its declared size: " + error.message, "admission"};
+	Sha256 hash;
+	std::array<std::uint8_t, 512> bytes{};
+	for (std::uint32_t offset = 0; offset < size && error.ok(); offset += bytes.size()) {
+		const std::size_t length = std::min<std::size_t>(bytes.size(), size - offset);
+		error = firmware->Read(offset, bytes.data(), length, clock_, deadline);
+		if (error.ok()) hash.Update(bytes.data(), length);
+	}
+	if (!error.ok()) return WithPhase(error, "admission");
+	if (Sha256Hex(hash.Final()) != link.source_sha256)
+		return {ErrorCode::invalid_request, "firmware source digest mismatch", "admission"};
+	admitted->has_programmed_ = false;
+	admitted->rom_links_ = {};
+	admitted->rom_link_ = link;
+	admitted->firmware_ = std::move(firmware);
+	return {};
+}
+
+Error NativeHardware::AttachROMsBitstream(AdmittedCorePackage* package,
+	const std::string& path, const CoreROMLinks& links)
+{
+	auto* admitted = dynamic_cast<NativeAdmittedCore*>(package);
+	auto digest = [](const std::string& value) {
+		return value.size() == 64 && std::all_of(value.begin(), value.end(),
+			[](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
+	};
+	if (!admitted || admitted->opened_.descriptor.format != 4)
+		return {ErrorCode::invalid_request, "two-source ROM link requires format 4", "admission"};
+	const auto& descriptor = admitted->opened_.descriptor;
+	if (links.sources.size() != 2 || descriptor.roms.size() != 2 ||
+		links.map_sha256 != descriptor.rom_map.sha256 || !digest(links.map_sha256) ||
+		!digest(links.programmed_sha256) || links.programmed_size == 0)
+		return {ErrorCode::invalid_request, "two-source ROM link does not match package", "admission"};
+	for (std::size_t i = 0; i < 2; ++i) {
+		const auto& observed = links.sources[i];
+		const auto& required = descriptor.roms[i];
+		if (observed.id != required.id || observed.role != required.role ||
+			observed.source_size != required.source_size || !digest(observed.source_sha256))
+			return {ErrorCode::invalid_request, "ROM source identity does not match package", "admission"};
+	}
+	const Error attached = AttachProgrammedBitstream(package, path, links.programmed_sha256);
+	if (!attached.ok()) return attached;
+	if (admitted->programmed_.size() != links.programmed_size) {
+		admitted->has_programmed_ = false;
+		return {ErrorCode::invalid_request, "ROM programmed size does not match receipt", "admission"};
+	}
+	admitted->rom_links_ = links;
+	return {};
+}
+
+Error NativeHardware::PrepareDreamcast(AdmittedCorePackage* package, const DreamcastLaunchFiles& files)
+{
+	auto* admitted = dynamic_cast<NativeAdmittedCore*>(package);
+	if (!admitted || admitted->profile_ != ProgrammingProfile::de25_linux_dreamcast_v1)
+		return {ErrorCode::unsupported_programming_profile, "not a DE25 Dreamcast WIP package", "admission"};
+	std::unique_ptr<De25DreamcastMedia> media(new De25DreamcastMedia);
+	const Error e = media->Prepare(files, clock_, Deadline(clock_, timeouts_.media_io_ms));
+	if (e.ok()) admitted->dreamcast_ = std::move(media);
+	return e;
+}
+
+Error NativeHardware::RecheckProgrammedBitstream(AdmittedCorePackage* package)
+{
+	auto* admitted = dynamic_cast<NativeAdmittedCore*>(package);
+	if (!admitted) return {ErrorCode::invalid_request, "invalid admitted package", "admission"};
+	if (admitted->profile_ == ProgrammingProfile::de25_linux_dreamcast_v1 && !admitted->dreamcast_)
+		return {ErrorCode::invalid_request, "Dreamcast launch must bind user BIOS and GDI", "admission"};
+	if (admitted->opened_.descriptor.format == 5) {
+		if (!admitted->static_composition_ || admitted->has_programmed_ || admitted->composition_)
+			return {ErrorCode::invalid_request, "static startup requires separate bound images", "admission"};
+		return RecheckCoreStaticComposition(admitted->opened_,*admitted->static_composition_);
+	}
+	// A firmware-upload package programs its own payload and binds the source.
+	const bool upload = DeclaresFirmwareUpload(admitted->opened_.descriptor);
+	if (upload != (admitted->firmware_ != nullptr) || (upload && admitted->has_programmed_))
+		return {ErrorCode::unsupported_abi, "firmware-upload activation requires its bound ROM source alone", "admission"};
+	if (admitted->opened_.descriptor.format == 3 &&
+		((!upload && !admitted->has_programmed_) || admitted->rom_link_.rom_id.empty()))
+		return {ErrorCode::unsupported_abi, "format-3 activation requires a bound ROM link", "admission"};
+	if (admitted->opened_.descriptor.format == 4 &&
+		(!admitted->has_programmed_ || admitted->rom_links_.sources.size() != 2))
+		return {ErrorCode::unsupported_abi, "format-4 activation requires two bound ROM sources", "admission"};
+	if (admitted->has_programmed_) {
+		std::string digest;
+		const Error error = HashOpenedArtifact(admitted->programmed_, &digest);
+		if (!error.ok() || digest != admitted->programmed_sha256_)
+			return {ErrorCode::invalid_request, "programmed bitstream changed after admission", "admission"};
+	}
+	return {};
+}
+
+HardwareResult NativeHardware::LoadCore(std::unique_ptr<AdmittedCorePackage> package,
+	std::uint64_t generation)
+{
+	// MENU remains an idle configuration on DE10. DE25 also uses this package
+	// as its volatile development load; Runtime rejects library launches before
+	// they reach this hardware operation.
+	return LoadCoreInternal(std::move(package),generation,
+		platform_ == NativePlatform::de25_nano);
+}
+
+HardwareResult NativeHardware::LoadCoreInternal(
+ std::unique_ptr<AdmittedCorePackage> package,std::uint64_t generation,bool allow_menu)
+{
+	NativeAdmittedCore* admitted = dynamic_cast<NativeAdmittedCore*>(package.get());
+	if (admitted == nullptr || admitted->driver_ == nullptr)
+		return {{ErrorCode::invalid_request,
+			"invalid admitted core package", "request"}, false, ""};
+	const bool static_load=admitted->opened_.descriptor.format==5;
+	if ((static_load || admitted->static_composition_) &&
+		(!De25StaticEnabled() || platform_ != NativePlatform::de25_nano ||
+		 !static_load || !admitted->static_composition_ || !fpga_.SupportsStaticComposition() ||
+		 admitted->has_programmed_ || admitted->composition_ ||
+		 admitted->profile_ != ProgrammingProfile::de25_linux_static_computer_v1))
+		return {{ErrorCode::unsupported_programming_profile,
+			"static startup requires the enabled owned two-image backend", "admission"},false,""};
+	if (HasNativeVideoSocket(admitted->opened_.descriptor) &&
+		(!admitted->composition_ ||
+		admitted->composition_->info.layout != "fes.coleco-native-video.parts/1"))
+		return {{ErrorCode::unsupported_interface,
+			"native video shell requires a video parts composition", "admission"}, false, ""};
+ const bool menu=HasMenu(admitted->opened_.descriptor);
+ const bool session_display=HasSessionDisplay(admitted->opened_.descriptor);
+ const bool blitter=menu&&HasMenuBlitter(admitted->opened_.descriptor)&&
+  MenuBlitterMinor(admitted->opened_.descriptor)>=kMenuBlitterMinimumMinor;
+ if(menu&&!allow_menu)return {{ErrorCode::unsupported_interface,"menu packages require idle configuration","admission"},false,""};
+ if(menu&&(!menu_display_||!menu_window_))return {{ErrorCode::unsupported_interface,"menu presentation adapter unavailable","admission"},false,""};
+ if(session_display&&(!menu_display_||!menu_window_))return {{ErrorCode::unsupported_interface,"session presentation adapter unavailable","admission"},false,""};
+ if(menu){const auto checked=CheckMenu(admitted->opened_.descriptor,platform_);if(!checked.ok())return {checked,false,""};}
+	Error error = RecheckCorePackage(admitted->opened_);
+	if (error.ok() && admitted->composition_) error=RecheckCoreComposition(*admitted->composition_);
+	if (error.ok()) error = CheckCoreCompatibility(admitted->opened_.descriptor, platform_);
+	if (!error.ok()) return {error, false, ""};
+	ProgrammingProfile checked_profile;
+	CoreDriver* checked_driver = nullptr;
+	error = driver_registry_.Resolve(admitted->opened_.descriptor,
+		&checked_profile, &checked_driver);
+	if (!error.ok() || checked_profile != admitted->profile_ ||
+		checked_driver != admitted->driver_)
+		return {{ErrorCode::unsupported_abi,
+			"admitted core driver changed before activation", "compatibility"},
+			false, ""};
+
+	error = RecheckProgrammedBitstream(package.get());
+	if (!error.ok()) return {error, false, ""};
+	const bool fes_gp = admitted->profile_ == ProgrammingProfile::fes_gp_v1 ||
+  admitted->profile_ == ProgrammingProfile::de25_linux_computer_v1 || static_load;
+	const bool mister_cartridge = IsMisterCartridgeProfile(admitted->profile_);
+	const bool managed = mister_cartridge || fes_gp || admitted->profile_ == ProgrammingProfile::de25_hps_first_v1 ||
+		admitted->profile_ == ProgrammingProfile::de25_linux_menu_v1 ||
+		admitted->profile_ == ProgrammingProfile::de25_linux_dreamcast_v1;
+	const bool fes_gamepad = (fes_gp || mister_cartridge || admitted->profile_ == ProgrammingProfile::de25_linux_dreamcast_v1) &&
+		RequiresFesGamepad(admitted->opened_.descriptor);
+	error = StopInput(Deadline(clock_, timeouts_.core_io_ms));
+	log_.Write({"load_core", admitted->opened_.descriptor.core.system,
+		admitted->opened_.descriptor.core.id, "input_stop", error});
+	if (!error.ok()) return {WithPhase(error, "input"), true, ""};
+	std::shared_ptr<std::atomic<bool>> identity_verified;
+	std::shared_ptr<std::atomic<bool>> input_delivery_enabled;
+	if (fes_gamepad) {
+		identity_verified = std::make_shared<std::atomic<bool>>(false);
+		input_delivery_enabled = std::make_shared<std::atomic<bool>>(true);
+		CoreDriver* const input_driver = admitted->driver_;
+		CoreDriverContext input_context;
+		input_context.generation = generation;
+		error = input_.Open(input_identity_, GamepadRecipe(admitted->profile_),
+			Deadline(clock_, timeouts_.core_io_ms),
+			[input_driver, input_context, identity_verified, input_delivery_enabled](std::uint16_t map,
+				std::uint64_t deadline) {
+				// Identity admission gates every write. Focus suppresses nonzero
+				// snapshots but still permits neutralization.
+				if (!identity_verified->load() ||
+					(map != 0 && !input_delivery_enabled->load())) return Error{};
+				return input_driver->SetButtons(input_context, map, deadline).error;
+			});
+		log_.Write({"load_core", admitted->opened_.descriptor.core.system,
+			admitted->opened_.descriptor.core.id, "input_open", error});
+		if (!error.ok()) return {WithPhase(error, "input"), true, ""};
+		input_open_ = true;
+		input_identity_verified_ = identity_verified;
+		input_delivery_enabled_ = input_delivery_enabled;
+	}
+	const HardwareResult quiesced = QuiesceForReplacement("load_core",
+		admitted->opened_.descriptor.core.system,
+		admitted->opened_.descriptor.core.id);
+	if (!quiesced.error.ok()) {
+		const Error stopped = StopInput(Deadline(clock_, timeouts_.core_io_ms));
+		return {stopped.ok() ? quiesced.error : WithPhase(stopped, "input"),
+			quiesced.mutation_attempted, quiesced.observed_core};
+	}
+ menu_status_={};session_display_focused_=false;
+	const Artifact* bitstream = &admitted->opened_.payload;
+	if (admitted->has_programmed_) bitstream = &admitted->programmed_;
+	else if (admitted->composition_) bitstream = &admitted->composition_->payload;
+	const NativeResult programmed = static_load ?
+		fpga_.ProgramStatic(admitted->opened_.payload,
+			admitted->static_composition_->persona(admitted->opened_),
+			admitted->static_composition_->info, Deadline(clock_, timeouts_.program_ms)) :
+		hps_window_ && RequiresHpsDdr(admitted->opened_.descriptor) ?
+		fpga_.ProgramWindowMachine(*bitstream, admitted->profile_, Deadline(clock_, timeouts_.program_ms)) :
+		fpga_.Program(*bitstream, admitted->profile_, Deadline(clock_, timeouts_.program_ms));
+	ObserveProgram("load_core", programmed);
+	if (!programmed.error.ok()) {
+		const Error stopped = StopInput(Deadline(clock_, timeouts_.core_io_ms));
+		if (programmed.mutation_attempted) ForgetActiveCore();
+		return {stopped.ok() ? ProgramError(programmed.error) :
+			WithPhase(stopped, "input"),
+			quiesced.mutation_attempted || programmed.mutation_attempted, ""};
+	}
+	// Programming retired the former core's disk ownership. Its record remains,
+	// but only explicit insertion may bind the new core to that namespace.
+	ForgetMediaData();
+	ForgetAtaDisk();
+	ForgetPc386Floppies();
+	menu_unsafe_=false;
+	admitted->driver_->BeginSession();
+	admitted->context_.generation = generation;
+	active_driver_ = admitted->driver_;
+	active_package_ = std::move(package);
+	NativeAdmittedCore* retained =
+		dynamic_cast<NativeAdmittedCore*>(active_package_.get());
+	active_context_ = retained->context_;
+	admitted = retained;
+	CoreDriverResult identified = admitted->driver_->Identify(
+		admitted->context_, Deadline(clock_, timeouts_.core_io_ms));
+	ObserveIdentify(admitted->context_.expected_core, identified);
+	if (!identified.error.ok()) {
+		const Error stopped = StopInput(Deadline(clock_, timeouts_.core_io_ms));
+		if (managed && !identified.safe_to_quiesce)
+			ForgetActiveCore();
+		if (!stopped.ok()) identified.error = WithPhase(stopped, "input");
+		else {
+			const char* const phase =
+				identified.error.code == ErrorCode::core_mismatch ?
+				"identity" : "transport";
+			identified.error = WithPhase(std::move(identified.error), phase);
+		}
+		return {identified.error, true, identified.observed_core};
+	}
+	if (RequiresHpsDdr(admitted->opened_.descriptor)) {
+		// Identity proved capability bit 8. The ports leave reset only when the
+		// live fpga2sdram inputs also match, and before execution is released.
+		// On the DE25 the kernel owner grants this build its window instead,
+		// while the machine is still held.
+		// On the DE25 the kernel owner grants this build its window instead,
+		// below, once the session display holds its allocation: the owner
+		// allocates the scanout only while it holds nothing else.
+		if (!hps_window_) {
+			error = fpga_.ReleaseHpsDdrPorts(Deadline(clock_, timeouts_.core_io_ms));
+			log_.Write({"load_core", admitted->opened_.descriptor.core.system,
+				identified.observed_core, "hps_ddr", error});
+			if (!error.ok()) {
+				const Error stopped = StopInput(Deadline(clock_, timeouts_.core_io_ms));
+				return {stopped.ok() ? HpsDdrError(std::move(error)) :
+					WithPhase(stopped, "input"), true, identified.observed_core};
+			}
+		}
+	}
+ if(menu||session_display) {
+  if(session_display)error=menu_window_->BindSession(admitted->opened_.descriptor,Deadline(clock_,timeouts_.core_io_ms));
+  if(error.ok())error=menu_window_->Activate(true,blitter);
+  if(error.ok())menu_underflow_streak_=0;
+  if(error.ok())error=menu_display_->Configure(Deadline(clock_,timeouts_.core_io_ms));
+  if(!error.ok()){menu_unsafe_=true;return {error,true,identified.observed_core};}
+ }
+	if (hps_window_ && RequiresHpsDdr(admitted->opened_.descriptor)) {
+		// The machine is still held: its guest memory is cleared and its disk
+		// loaded through the window next.
+		std::array<std::uint32_t,4> words{};
+		error = De25BuildWords(admitted->opened_.descriptor.build.id, &words);
+		if (error.ok()) error = hps_window_->Open(words);
+		log_.Write({"load_core", admitted->opened_.descriptor.core.system,
+			identified.observed_core, "hps_ddr", error});
+		if (!error.ok()) {
+			const Error stopped = StopInput(Deadline(clock_, timeouts_.core_io_ms));
+			return {stopped.ok() ? HpsDdrError(std::move(error)) :
+				WithPhase(stopped, "input"), true, identified.observed_core};
+		}
+	}
+	auto* const computer = fes_gp ? dynamic_cast<FesGpCoreDriver*>(admitted->driver_) : nullptr;
+	if (computer && computer->Pc386MachineCapable() && RequiresHpsDdr(admitted->opened_.descriptor)) {
+		const std::uint64_t started = clock_.NowMs();
+		error = disk_window_ ? ClearPc386GuestMemory() :
+			Error{ErrorCode::unsupported_interface, "guest memory window is unavailable", "input"};
+		if (error.ok()) error.message = "zeroed in " + std::to_string(clock_.NowMs() - started) + " ms";
+		log_.Write({"load_core", admitted->opened_.descriptor.core.system,
+			identified.observed_core, "guest_memory", error});
+		if (!error.ok()) return {WithPhase(error, "input"), true, identified.observed_core};
+	}
+	if (admitted->data_file_) {
+		const std::vector<std::uint16_t> words = admitted->data_.game_id.empty() ?
+			std::vector<std::uint16_t>{admitted->data_.paddle_speed, admitted->data_.best_rally} :
+			admitted->data_.words;
+		error = admitted->driver_->RestoreData(admitted->context_, words,
+			Deadline(clock_, timeouts_.core_io_ms));
+		if (!error.ok())
+			return {WithPhase(error, "core_data"), true, identified.observed_core};
+	}
+	if (computer && computer->WallClockCapable()) {
+		// The machine's clock starts from the kit's local time at every launch.
+		// An unsynced kit clock gives the record's last time instead, when that
+		// is past the floor, or else the floor (SetWallClock).
+		std::tm local {}, saved {};
+		const bool known = clock_.LocalTime(&local);
+		const bool synced = known && WallClockSynced(local);
+		const bool resumed = known && !synced && admitted->data_file_ &&
+			Pc386RecordClock(admitted->data_.words, &saved) && WallClockSynced(saved);
+		error = known ? computer->SetWallClock(resumed ? saved : local,
+			Deadline(clock_, timeouts_.core_io_ms)) :
+			Error{ErrorCode::io_failed, "kit local time is unavailable", "transport"};
+		if (!error.ok()) return {error, true, identified.observed_core};
+		if (!synced) {
+			error.message = resumed ? "unsynced kit clock: the record's time" : "unsynced kit clock: the floor";
+			log_.Write({"load_core", admitted->opened_.descriptor.core.system,
+				identified.observed_core, "wall_clock", error});
+			error = {};
+		}
+	}
+	if (admitted->ata_disk_) {
+		auto* driver = dynamic_cast<FesGpCoreDriver*>(admitted->driver_);
+		if (!driver || !driver->AtaDiskCapable() || !disk_window_)
+			return {{ErrorCode::unsupported_interface, "ATA disk contract is unavailable", "input"},
+				true, identified.observed_core};
+		error = LoadAtaDisk(*driver, *admitted->ata_disk_);
+		log_.Write({"load_core", admitted->opened_.descriptor.core.system,
+			identified.observed_core, "ata_disk", error});
+		if (!error.ok()) return {WithPhase(error, "input"), true, identified.observed_core};
+		ata_delta_file_ = std::move(admitted->ata_disk_->file);
+		ata_identity_ = admitted->ata_disk_->identity;
+		ata_size_ = admitted->ata_disk_->image.size;
+		ata_ready_ = true;
+		admitted->ata_disk_.reset();
+	}
+	// Held, so the BIOS finds A:'s disk at its first boot read.
+	for (const auto& floppy : admitted->launch_floppies_) {
+		error = InsertPc386Floppy(floppy.binding.unit, floppy.path, floppy.size, floppy.data_root, floppy.binding);
+		log_.Write({"load_core", admitted->opened_.descriptor.core.system,
+			identified.observed_core, "floppy", error});
+		if (!error.ok()) return {WithPhase(error, "input"), true, identified.observed_core};
+	}
+	admitted->launch_floppies_.clear();
+	if (admitted->dreamcast_) {
+		auto* driver = dynamic_cast<De25DreamcastCoreDriver*>(admitted->driver_);
+		error = driver ? driver->Install(std::move(admitted->dreamcast_), Deadline(clock_, timeouts_.media_io_ms)) :
+			Error{ErrorCode::unsupported_interface, "Dreamcast boot loader is unavailable", "transport"};
+		if (!error.ok()) return {WithPhase(error, "transport"), true, identified.observed_core};
+	}
+	if (admitted->firmware_) {
+		// Identity proved the package's build; its endpoint names the image
+		// size. The machine is still held, and stays held until Start below.
+		error = computer && computer->FirmwareUploadDeclared() ?
+			computer->UploadFirmware(*admitted->firmware_, clock_,
+				Deadline(clock_, timeouts_.media_io_ms)) :
+			Error{ErrorCode::unsupported_interface, "firmware upload contract is unavailable", "firmware"};
+		log_.Write({"load_core", admitted->opened_.descriptor.core.system,
+			identified.observed_core, "firmware", error});
+		if (!error.ok()) return {WithPhase(error, "firmware"), true, identified.observed_core};
+		admitted->firmware_.reset();
+	}
+	if (admitted->initial_media_) {
+		auto* driver = dynamic_cast<FesGpCoreDriver*>(admitted->driver_);
+		if (!driver || !driver->MediaWriteCapable(0))
+			return {{ErrorCode::unsupported_interface, "initial disk live write contract is unavailable", "input"},
+				true, identified.observed_core};
+		auto& prepared = *admitted->initial_media_;
+		error = driver->InsertMedia(0, prepared.restored ? *prepared.restored : prepared.base,
+			clock_, Deadline(clock_, timeouts_.media_io_ms), timeouts_.core_io_ms);
+		log_.Write({"load_core", admitted->opened_.descriptor.core.system,
+			identified.observed_core, "initial_media", error});
+		if (!error.ok()) return {WithPhase(error, "input"), true, identified.observed_core};
+		// InsertMedia confirmed ready; execution is still held until Start below.
+		media_data_file_ = std::move(prepared.file);
+		durable_media_ = std::move(prepared.record);
+        media_base_size_ = prepared.base.size();
+		admitted->initial_media_.reset();
+	}
+	if (managed) {
+		if (identity_verified)
+			identity_verified->store(true);
+		bool audio = false;
+		// Application and computer audio are the same interface and contract.
+		const std::string& abi = admitted->opened_.descriptor.abi.id;
+		const char* const audio_id = abi == generated::FesComputerABIID ?
+			generated::FesComputerInterfaceAudioPcmS16Stereo48kID :
+			abi == generated::FesSimpleComputerABIID ?
+			generated::FesSimpleComputerInterfaceAudioPcmS16Stereo48kID :
+			generated::FesApplicationInterfaceAudioPcmS16Stereo48kID;
+		if (abi == generated::FesApplicationABIID || abi == generated::FesComputerABIID ||
+			abi == generated::FesSimpleComputerABIID)
+			for (const auto& interface : admitted->opened_.descriptor.interfaces)
+				if (interface.id == audio_id &&
+					interface.required && interface.major == 1 && interface.minor == 0)
+					audio = true;
+		// Identity already proved the exact declared/live capability set.
+		const auto video_deadline = Deadline(clock_, timeouts_.video_ms);
+		const VideoResult video = (admitted->profile_ == ProgrammingProfile::pce_mister ||
+			admitted->profile_ == ProgrammingProfile::megacd_mister || admitted->profile_ == ProgrammingProfile::gba_mister) ?
+			game_video_.BringUpMister(video_deadline) :
+			game_video_.BringUpSelected(*admitted->driver_, video_deadline, audio);
+		log_.Write({"load_core", admitted->opened_.descriptor.core.system,
+			identified.observed_core, "video", video.error});
+		if (!video.error.ok()) {
+			const Error stopped = StopInput(Deadline(clock_, timeouts_.core_io_ms));
+			return {stopped.ok() ? CoreIoError(video.error, "video") :
+				WithPhase(stopped, "input"),
+				true, identified.observed_core};
+		}
+		if (fes_gamepad) {
+			error = input_.Neutralize(Deadline(clock_, timeouts_.core_io_ms));
+			if (!error.ok()) return {CoreIoError(error, "input"), true,
+				identified.observed_core};
+		}
+		CoreDriverResult started = admitted->driver_->Start(admitted->context_,
+			Deadline(clock_, timeouts_.core_io_ms));
+		if (!started.error.ok()) return {WithPhase(std::move(started.error),
+			"transport"), true, identified.observed_core,
+			(media_data_file_ != nullptr || ata_delta_file_ != nullptr) &&
+				started.execution_may_have_run};
+  if(menu) {
+   error=menu_display_->Enable(Deadline(clock_,timeouts_.core_io_ms));
+   MenuDisplayInfo info;if(error.ok())error=menu_display_->ReadInfo(Deadline(clock_,timeouts_.core_io_ms),&info);
+   // Programming and port reset clear the underflow register (initial value 0;
+   // fes_menu_video.v also clears it on rst). There is no GP clear. A nonzero
+   // count here is a fault in this image, not history from the previous core.
+   if(error.ok()&&(!info.enabled||!info.configured||info.quiesced||info.pending||info.faulted||info.displayed_sequence||info.underflows))
+    error={ErrorCode::io_failed,"menu initial state is not safe black","menu"};
+   if(error.ok()&&info.pixel_format!=generated::FesApplicationMenuPixelFormat)
+    error={ErrorCode::io_failed,"idle menu must scan the XRGB format","menu"};
+   MenuBlitState blit;
+   if(error.ok()&&blitter)error=menu_display_->ReadBlit(Deadline(clock_,timeouts_.core_io_ms),&blit);
+   if(error.ok()&&(blit.busy||blit.faulted||blit.completed))
+    error={ErrorCode::io_failed,"menu blitter initial state is not idle","menu"};
+   if(!error.ok()){menu_unsafe_=true;return {error,true,identified.observed_core};}
+   menu_status_={};menu_status_.available=true;menu_status_.package_id=admitted->opened_.package_id;
+   // The display and the transmitter have just been reprogrammed. The pixel
+   // PLL and the sink's detected mode settle over the following frames, so
+   // the first live read is one whole interval away, not immediate: a read
+   // taken now would call a healthy bring-up lost and spend the bounded
+   // reactivation budget at exactly the moment a kit needs it.
+   menu_health_checked_=true;menu_health_checked_at_=clock_.NowMs();
+   menu_health_sampled_=false;menu_health_read_failed_=false;
+   menu_health_sequence_mismatch_=false;menu_health_settling_.clear();
+   menu_status_.geometry=info.geometry;menu_status_.blitter=blitter;menu_status_.frame_mapping=menu_window_->FrameMapping();menu_slot_=0;
+   menu_status_.blitter_minor=blitter?MenuBlitterMinor(admitted->opened_.descriptor):0;
+  } else if(session_display) {
+   MenuDisplayInfo info;error=menu_display_->ReadInfo(Deadline(clock_,timeouts_.core_io_ms),&info);
+   if(error.ok()&&(!info.configured||info.enabled||!info.quiesced||info.pending||info.faulted||info.displayed_sequence||info.underflows))
+    error={ErrorCode::io_failed,"session display initial state is not drained","menu"};
+   // Admission required the declared shared plane; the live bitstream must be it.
+   if(error.ok()&&info.pixel_format!=generated::FesDisplayPlanePixelFormatPremultipliedRgba)
+    error={ErrorCode::io_failed,"session display must blend premultiplied RGBA","menu"};
+   if(!error.ok())return {error,true,identified.observed_core};
+   menu_status_={};menu_status_.session=true;menu_status_.core_generation=generation;
+   menu_status_.package_id=admitted->opened_.package_id;menu_status_.geometry=info.geometry;
+   menu_status_.frame_mapping=menu_window_->FrameMapping();menu_slot_=0;
+   menu_status_.picture=info.picture;
+  }
+		if (fes_gamepad) {
+			error = input_.Start(generation,
+				[this](std::uint64_t reported_generation, Error fault) {
+					ForwardInputFault(reported_generation, std::move(fault));
+				});
+			if (!error.ok()) return {CoreIoError(error, "input"), true,
+				identified.observed_core};
+		}
+	}
+	if (fes_gamepad) {
+		active_input_recipe_ = GamepadRecipe(admitted->profile_);
+		has_active_input_recipe_ = true;
+	} else {
+		has_active_input_recipe_ = false;
+	}
+	core_data_file_ = std::move(admitted->data_file_);
+	durable_data_ = admitted->data_;
+	core_snapshot_.clear();
+	core_data_flushed_ = false;
+	return {{}, true, identified.observed_core};
+}
+
+Error NativeHardware::SetSessionDisplay(bool visible,bool launcher_focus)
+{
+ if(!active_package_||!HasSessionDisplay(active_package_->info().descriptor)||
+  !menu_status_.session||!menu_display_||!menu_window_)
+  return {ErrorCode::unsupported_interface,"session display is inactive","menu"};
+ if(!visible&&launcher_focus)
+  return {ErrorCode::invalid_request,"a closed session display leaves input with the machine","menu"};
+ const auto deadline=Deadline(clock_,timeouts_.core_io_ms);
+ if(visible) {
+  if(launcher_focus&&!session_display_focused_) {
+   // Neutralize held machine keys and controllers before handing navigation
+   // to the UI. There is no execution hold here: the machine keeps running.
+   const std::string& abi=active_package_->info().descriptor.abi.id;
+   Error error;
+   const bool gamepad=RequiresFesGamepad(active_package_->info().descriptor);
+   if(gamepad&&input_delivery_enabled_) {
+    input_delivery_enabled_->store(false);
+    input_.SetButtonDeliveryEnabled(false);
+    error=input_.Neutralize(deadline);
+   }
+   if(error.ok()&&abi==generated::FesComputerABIID){
+    error=SetKeyboardHid({});
+    if(error.code==ErrorCode::unsupported_interface)error={};
+   }else if(error.ok()&&abi==generated::FesSimpleComputerABIID){
+    error=SetComputerKeyboard((std::uint64_t(1)<<40)-1);
+   }
+   if(error.ok())error=ReleaseControllers();
+   // A shown plane stays up with the machine still holding input.
+   if(!error.ok()) {
+    if(gamepad&&input_delivery_enabled_) {
+     const bool enabled=!session_display_focused_;
+     input_delivery_enabled_->store(enabled);
+     input_.SetButtonDeliveryEnabled(enabled);
+    }
+    return menu_status_.available?error:FailMenuPresent(error);
+   }
+  }
+  // Moving focus on a shown plane keeps its grant and frames.
+  if(menu_status_.available){SetSessionDisplayInputFocus(launcher_focus);return {};}
+  // DE10 regrants retained pixels. A per-frame DE25 allocation starts with
+  // cleared slots and hardware front slot0, while its logical sequence continues.
+  Error error=menu_window_->Activate(false,false);
+  if(error.ok()&&menu_window_->FreshSlotsOnActivate())menu_slot_=0;
+  if(error.ok())error=menu_display_->Enable(deadline);
+  if(!error.ok())return FailMenuPresent(error);
+  SetSessionDisplayInputFocus(launcher_focus);
+  MenuDisplayInfo info;error=menu_display_->ReadInfo(deadline,&info);
+  if(error.ok()&&(!info.enabled||!info.configured||info.quiesced||info.pending||info.faulted||
+   info.displayed_sequence!=menu_status_.displayed_sequence))
+   error={ErrorCode::io_failed,"session display enable did not preserve slot ownership","menu"};
+  if(!error.ok())return FailMenuPresent(error);
+  menu_underflow_streak_=0;menu_status_.available=true;menu_status_.error={};
+  return {};
+ }
+ // The owner retires a scanout allocation with REAP, which retires a live
+ // HPS window first and answers EAGAIN while its guest ports run. A running
+ // window machine therefore keeps its session display until it stops, which
+ // quiesces the machine and releases the window before the menu's revoke.
+	if(hps_window_&&hps_window_->IsOpen())
+  return {ErrorCode::busy,"a running HPS-window machine keeps its session display until it stops","menu"};
+ const Error revoked=RevokeMenuWindow();
+ MenuDisplayInfo info;
+ const Error error=menu_display_->Quiesce(deadline,&active_package_->info().descriptor,&info);
+ menu_status_.available=false;
+ if(!error.ok()||!revoked.ok()){
+  menu_status_.error=revoked.ok()?error:revoked;
+  SetSessionDisplayInputFocus(true);return menu_status_.error;
+ }
+ // Hiding the plane moves the committed sequence too, so the verdict stops
+ // describing it here just as it does on a present.
+ menu_status_.displayed_sequence=info.displayed_sequence;
+ menu_status_.live.scanout_frame=MenuScanoutFrame::unknown;
+ SetSessionDisplayInputFocus(false);menu_underflow_streak_=0;
+ return {};
+}
+
+HardwareResult NativeHardware::ConfigureMenuPackage(const std::string& directory,const std::string& id)
+{
+ std::unique_ptr<AdmittedCorePackage> package;Error error=AdmitCorePackage(directory,id,&package);
+ if(!error.ok())return {error,false,""};
+ error=CheckMenu(package->info().descriptor,platform_);if(!error.ok())return {error,false,""};
+ const auto result=LoadCoreInternal(std::move(package),0,true);
+ if(result.error.ok()){
+  menu_directory_=directory;menu_package_id_=id;
+  menu_underflow_streak_=0;menu_reactivations_=0;menu_reactivation_window_start_=0;
+  // A new configuration is a new display: forget what the old one was
+  // failing with. The program itself set the settle deadline.
+  menu_health_budget_logged_=false;menu_health_reactivated_for_.clear();
+  menu_health_unrecoverable_.clear();
+ }
+ else if(result.mutation_attempted){menu_directory_.clear();menu_package_id_.clear();menu_status_.available=false;menu_status_.error=result.error;}
+ return result;
+}
+HardwareResult NativeHardware::LoadIdle()
+{
+ if(!menu_directory_.empty()) {
+  std::unique_ptr<AdmittedCorePackage> package;Error error=AdmitCorePackage(menu_directory_,menu_package_id_,&package);
+  HardwareResult result;
+  if(error.ok())error=CheckMenu(package->info().descriptor,platform_);
+  if(error.ok())result=LoadCoreInternal(std::move(package),0,true);else result={error,false,""};
+  if(result.error.ok())return result;
+  menu_directory_.clear();menu_package_id_.clear();
+  const auto fallback=LoadSplashIdle();menu_status_.available=false;menu_status_.error=result.error;
+  return fallback;
+ }
+ return LoadSplashIdle();
+}
+HardwareResult NativeHardware::LoadSplashIdle()
+{
+ // The splash recipe programs a Cyclone V image and its Linux-owned I2C
+ // transmitter. DE25 needs its own managed idle package before startup opens.
+ if (platform_ != NativePlatform::de10_nano)
+  return {{ErrorCode::unsupported_interface, "DE25 managed idle profile is unavailable", "admission"}, false, ""};
+	const Error revoked = RevokeMenuWindow();
+	if (!revoked.ok()) return {WithPhase(revoked, "quiesce"), true, ""};
+	// Startup/fault/failed-launch cleanup deliberately has no save side effect.
+	core_data_file_.reset();
+	core_snapshot_.clear();
+	core_data_flushed_ = false;
+	durable_data_ = {};
+	const Error input_error = StopInput(Deadline(clock_, timeouts_.core_io_ms));
+	Artifact artifact;
+	Error error = OpenRBFArtifact(idle_rbf_, opener_, &artifact);
+	log_.Write({"start", "", "", "preflight", error});
+	if (!error.ok()) return {input_error.ok() ? error : input_error, false, ""};
+	const VideoQuiesceResult quiesced = idle_video_.Quiesce(
+		Deadline(clock_, timeouts_.video_ms));
+	error = quiesced.error;
+	log_.Write({"start", "", "", "hdmi_quiesce", error});
+	if (!error.ok()) return {input_error.ok() ? error : input_error,
+		quiesced.mutation_attempted, ""};
+	bool quiesce_mutation = quiesced.mutation_attempted;
+	if (active_driver_ != nullptr && !menu_unsafe_) {
+		const auto deadline = Deadline(clock_, timeouts_.core_io_ms);
+		const CoreDriverResult driver = active_driver_->Quiesce(active_context_, deadline);
+		quiesce_mutation = quiesce_mutation || driver.mutation_attempted;
+		log_.Write({"start", "", "", "driver_quiesce", driver.error});
+		if (driver.error.ok()) {
+			const Error window = ReleaseHpsWindow("start", "", "", true, deadline);
+			if (!window.ok()) return {WithPhase(window, "quiesce"), true, driver.observed_core};
+		}
+  if(!driver.error.ok()) {
+   if(!menu_status_.available)return {input_error.ok()?driver.error:input_error,quiesce_mutation,driver.observed_core};
+   menu_unsafe_=true;menu_status_.error=driver.error;
+  }
+	}
+	{
+		// The idle image replaces a window machine as a core does.
+		const Error blocked = ReleaseHpsWindow("start", "", "");
+		if (!blocked.ok()) return {WithPhase(blocked, "quiesce"), quiesce_mutation, ""};
+	}
+	const NativeResult programmed = fpga_.Program(artifact,
+		idle_recipe_.programming_profile,
+		Deadline(clock_, timeouts_.program_ms));
+	ObserveProgram("start", programmed);
+	error = programmed.error.ok() ? Error{} : ProgramError(programmed.error);
+	log_.Write({"start", "", "", "program", error});
+	if (!error.ok()) {
+		if (programmed.mutation_attempted) ForgetActiveCore();
+		return {input_error.ok() ? error : input_error,
+			quiesce_mutation || programmed.mutation_attempted, ""};
+	}
+ ForgetMediaData();
+ ForgetAtaDisk();
+ ForgetPc386Floppies();
+ menu_unsafe_=false;session_display_focused_=false;
+ if(menu_status_.session)menu_status_={};else menu_status_.available=false;
+	const VideoResult video = idle_video_.BringUp(idle_recipe_,
+		Deadline(clock_, timeouts_.video_ms));
+	if (!video.error.ok())
+		return {input_error.ok() ? CoreIoError(video.error) : input_error,
+			true, video.observed_core};
+	active_driver_ = ResolveDriver(idle_recipe_.programming_profile);
+	active_package_.reset();
+	active_context_ = {};
+	active_context_.expected_core = idle_recipe_.expected_core;
+	has_active_input_recipe_ = false;
+	return {input_error, true, video.observed_core};
+}
+
+
+Error NativeHardware::RevokeMenuWindow()
+{
+ if(!menu_revoke_error_.ok())return menu_revoke_error_;
+ const Error error=menu_window_?menu_window_->Revoke():Error{};
+ if(!error.ok()) {
+  menu_revoke_error_=error;
+  menu_unsafe_=true;menu_status_.available=false;menu_status_.error=error;
+ }
+ return error;
+}
+void NativeHardware::SetSessionDisplayInputFocus(bool launcher_focus)
+{
+ session_display_focused_=launcher_focus;
+ if(input_delivery_enabled_&&active_package_&&
+  RequiresFesGamepad(active_package_->info().descriptor)) {
+  const bool enabled=!launcher_focus;
+  input_delivery_enabled_->store(enabled);
+  input_.SetButtonDeliveryEnabled(enabled);
+ }
+}
+// Reads the live display registers and, when the board owns the
+// transmitter, the ADV7513's link, PLL lock and detected mode. A board with
+// no transmitter has a valid display-only sample; a failed read from an owned
+// transmitter makes the sample incomplete.
+bool NativeHardware::ReadIdleDisplayLive(MenuDisplayLive* live)
+{
+ const auto deadline=Deadline(clock_,timeouts_.core_io_ms);
+ MenuDisplayInfo info;
+ if(!menu_display_->ReadInfo(deadline,&info).ok())return false;
+ live->read=true;
+ live->enabled=info.enabled&&info.configured;
+ live->faulted=info.faulted;live->quiesced=info.quiesced;
+ live->displayed_sequence=info.displayed_sequence;live->underflows_total=info.underflows;
+ VideoLinkHealth link;
+ const Error link_error=game_video_.ReadLinkHealth(deadline,&link);
+ if(!link_error.ok())return link_error.code==ErrorCode::unsupported_interface;
+ live->link=true;
+ live->hot_plug=(link.status&adv7513::kStatusHpd)!=0;
+ live->rx_sense=(link.status&adv7513::kStatusMonitorSense)!=0;
+ live->pll_lock=(link.pll&adv7513::kPllLocked)!=0;
+ live->vic=std::uint8_t(link.vic_raw>>adv7513::kVicShift);
+ return true;
+}
+void NativeHardware::LogIdleDisplayLive(const MenuDisplayLive& live)
+{
+ log_.Write({"menu_display_health","","fes.menu","scanout",
+  {ErrorCode::none,std::string("read=")+(live.read?"1":"0")+
+   " enabled="+(live.enabled?"1":"0")+" faulted="+(live.faulted?"1":"0")+
+   " quiesced="+(live.quiesced?"1":"0")+
+   " displayed_sequence="+std::to_string(live.displayed_sequence)+
+   " scanout_frame="+MenuScanoutFrameName(live.scanout_frame)+
+   " underflows_total="+std::to_string(live.underflows_total)+
+   " link="+(live.link?"1":"0")+" hpd="+(live.hot_plug?"1":"0")+
+   " rx_sense="+(live.rx_sense?"1":"0")+" pll_lock="+(live.pll_lock?"1":"0")+
+   " vic="+std::to_string(live.vic)}});
+}
+// A confirmed present proves only that one frame reached scanout. Nothing
+// re-read the display or the transmitter afterwards, so an idle Home that
+// stopped being scanned out stayed invisible to every log. This is that
+// missing re-read, paced to about once a second and never on a present.
+Error NativeHardware::CheckIdleDisplayHealth()
+{
+ // IdleDisplayHealthDue carries both the idle-menu-only condition and the
+ // pacing, so the runtime can ask the same question without fencing frames.
+ if(!IdleDisplayHealthDue())return {};
+ menu_health_checked_=true;menu_health_checked_at_=clock_.NowMs();
+ MenuDisplayLive live;
+ // A register that could not be read is not evidence of a lost scanout.
+ // Reprogramming the menu because a bus call failed would be its own fault
+ // loop, so an unreadable display or transmitter only logs, once per streak.
+ // It changes nothing published either: the live member stays what the
+ // registers last answered, because overwriting a measured sample with an
+ // unmeasured one would also retract a give-up that is still in force. A
+ // client that had stopped presenting into an abandoned loss would then see
+ // no live reads at all, find its own cached sequence unchanged, call that
+ // healthy and start presenting again -- into the loss the runtime gave up
+ // on.
+ if(!ReadIdleDisplayLive(&live)) {
+  if(!menu_health_read_failed_){menu_health_read_failed_=true;LogIdleDisplayLive(live);}
+  return {};
+ }
+ menu_health_read_failed_=false;
+ std::string lost;
+ if(!live.enabled)lost="menu scanout is disabled";
+ else if(live.faulted)lost="menu scanout reports a fault";
+ else if(live.quiesced)lost="menu scanout is quiesced";
+ else if(live.displayed_sequence!=menu_status_.displayed_sequence)
+  lost="menu scanout no longer shows the committed frame";
+ else if(live.link&&!live.pll_lock)lost="menu pixel PLL is unlocked";
+ else if(live.link&&!live.rx_sense)lost="menu HDMI sink sense is lost";
+ else if(live.link&&live.vic!=adv7513::kVic720p60)lost="menu HDMI mode is not 720p60";
+ // The verdict, published where it was made. live.displayed_sequence and
+ // menu_status_.displayed_sequence were both read inside this one check, so
+ // this is the only place the two can honestly be compared; a client holding
+ // a sample from up to a second ago and its own newest present is comparing
+ // two instants and would call every present a loss.
+ //
+ // It is the comparison itself, not which reason won the chain above. A
+ // disabled, faulted or quiesced display is tested first and would otherwise
+ // publish "matching" -- "scanout is showing the committed frame" -- beside a
+ // sample that says the plane is off, which is false in the log and false to
+ // anything that reads the member. The chain decides recovery; this decides
+ // only what the two sequence numbers said.
+ const bool mismatch=live.displayed_sequence!=menu_status_.displayed_sequence;
+ live.scanout_frame=mismatch?MenuScanoutFrame::mismatched:MenuScanoutFrame::matching;
+ // The raw displayed sequence advances with every present, so including it
+ // here would emit a line on every tick of an animating menu. The log records
+ // it; only a health transition, or the verdict flipping, is a change worth a
+ // line.
+ // The first measured sample after programming is always worth a line: the
+ // reset baseline is all-zero, so a display that reads back all-zero matches
+ // it exactly and would otherwise be logged neither now nor on any identical
+ // later tick.
+ const bool changed=!menu_health_sampled_||live.link!=menu_status_.live.link||
+  live.enabled!=menu_status_.live.enabled||live.faulted!=menu_status_.live.faulted||
+  live.quiesced!=menu_status_.live.quiesced||live.rx_sense!=menu_status_.live.rx_sense||
+  live.hot_plug!=menu_status_.live.hot_plug||live.pll_lock!=menu_status_.live.pll_lock||
+  live.vic!=menu_status_.live.vic||mismatch!=menu_health_sequence_mismatch_;
+ menu_status_.live=live;menu_health_sequence_mismatch_=mismatch;menu_health_sampled_=true;
+ if(changed)LogIdleDisplayLive(live);
+ if(lost.empty()) {
+  // A healthy read ends every streak and clears the latch, so a loss that
+  // really does come back is treated as new.
+  menu_health_budget_logged_=false;menu_health_settling_.clear();
+  menu_health_reactivated_for_.clear();menu_health_unrecoverable_.clear();
+  return {};
+ }
+ // PLL lock, Rx sense and the detected VIC settle over several frames after
+ // the pixel stream restarts. One reading of them is not a lost scanout;
+ // two consecutive readings of the same loss are. The display registers
+ // need no such window: they report their own state immediately.
+ const bool settling=live.link&&(lost=="menu pixel PLL is unlocked"||
+  lost=="menu HDMI sink sense is lost"||lost=="menu HDMI mode is not 720p60");
+ if(settling&&menu_health_settling_!=lost){menu_health_settling_=lost;return {};}
+ if(!settling)menu_health_settling_.clear();
+ // A reactivation that did not clear its own reason will not clear it next
+ // time either. Latch it once rather than reprogramming the idle Home twice
+ // every ten minutes for the rest of the kit's uptime.
+ // Every give-up below publishes itself in the live sample. A client that
+ // sees an unhealthy display and no such flag may present to force recovery;
+ // once the runtime has stopped trying, presenting only spends the budget
+ // this policy is protecting, so the status has to say so.
+ if(lost==menu_health_unrecoverable_){menu_status_.live.recovery_abandoned=true;return {};}
+ if(lost==menu_health_reactivated_for_) {
+  menu_health_unrecoverable_=lost;menu_health_reactivated_for_.clear();
+  menu_status_.live.recovery_abandoned=true;
+  log_.Write({"menu_display_health","","fes.menu","latched",
+   {ErrorCode::none,"reactivation did not clear it, so no further reactivation for: "+lost}});
+  return {};
+ }
+ const Error failure={ErrorCode::io_failed,lost,"menu"};
+ // The bounded budget is the whole recovery policy. Exhausted, the display
+ // stays exactly as it is: a reprogram loop is worse than a black screen
+ // that the kit log now names.
+ if(!MenuReactivationAllowed()) {
+  menu_status_.live.recovery_abandoned=true;
+  if(!menu_health_budget_logged_) {
+   menu_health_budget_logged_=true;
+   log_.Write({"menu_display_health","","fes.menu","budget",
+    {ErrorCode::none,"idle display reactivation budget is exhausted: "+lost}});
+  }
+  return {};
+ }
+ menu_health_budget_logged_=false;menu_health_reactivated_for_=lost;
+ log_.Write({"menu_display_health","","fes.menu","present",failure});
+ return FailMenuPresent(failure);
+}
+// Cheap enough for the runtime to ask before it fences out menu frames: it
+// reads a timestamp and touches no bus. The idle menu only. A session plane
+// belongs to a running machine: its display is owned by that session and is
+// never read or reprogrammed from here.
+bool NativeHardware::IdleDisplayHealthDue() const
+{
+ if(!menu_display_||!menu_status_.available||menu_status_.session||menu_unsafe_||
+  menu_directory_.empty()||active_package_==nullptr)
+  return false;
+ return !menu_health_checked_||clock_.NowMs()-menu_health_checked_at_>=kMenuHealthIntervalMs;
+}
+bool NativeHardware::MenuReactivationAllowed()
+{
+ const auto now=clock_.NowMs();
+ if(menu_reactivation_window_start_==0||now-menu_reactivation_window_start_>=kMenuReactivationWindowMs){
+  menu_reactivation_window_start_=now;menu_reactivations_=0;
+ }
+ return menu_reactivations_<kMenuReactivationLimit;
+}
+Error NativeHardware::FailMenuPresent(const Error& error)
+{
+ if(menu_status_.session) {
+  // Record the publication failure before retirement can add a second error.
+  log_.Write({"session_display","","","present",error});
+  menu_underflow_streak_=0;menu_status_.available=false;
+  // Both RevokeMenuWindow and menu_display_->Quiesce call the owner's REAP
+  // on DE25, which retires a live HPS window first and answers EAGAIN while
+  // its guest ports run, latching revoke_failed and stranding Stop. Keep the
+  // scanout allocation pinned and the plane unavailable until Stop quiesces
+  // the machine and releases the window before the menu's revoke.
+	  if(hps_window_&&hps_window_->IsOpen()) {
+   menu_status_.error=error;
+   SetSessionDisplayInputFocus(true);
+   return menu_status_.error;
+  }
+  const Error revoked=RevokeMenuWindow();
+  menu_status_.error=revoked.ok()?error:revoked;
+  // The only physical recovery is disabling this plane. Never execute hold,
+  // program another core, or spend the idle-menu reactivation budget here.
+  MenuDisplayInfo info;
+  const Error drained=menu_display_->Quiesce(Deadline(clock_,timeouts_.core_io_ms),
+   active_package_?&active_package_->info().descriptor:nullptr,&info);
+  SetSessionDisplayInputFocus(!drained.ok());
+  if(drained.ok()){
+   menu_status_.displayed_sequence=info.displayed_sequence;
+   menu_status_.live.scanout_frame=MenuScanoutFrame::unknown;
+  }
+  if(!drained.ok())menu_status_.error={menu_status_.error.code,menu_status_.error.message+"; session display quiesce failed: "+drained.message,"menu"};
+  return menu_status_.error;
+ }
+ // The runtime's present failure path calls LoadIdle. Keeping the package
+ // selects menu reactivation; clearing it selects splash. The counter resets
+ // on that program, so the streak does not carry into the new image.
+ const Error revoked=RevokeMenuWindow();
+ menu_underflow_streak_=0;menu_status_.available=false;menu_status_.error=revoked.ok()?error:revoked;
+ if(!revoked.ok()){menu_directory_.clear();menu_package_id_.clear();return revoked;}
+ if(!menu_directory_.empty()&&MenuReactivationAllowed()){++menu_reactivations_;return error;}
+ menu_unsafe_=true;menu_directory_.clear();menu_package_id_.clear();return error;
+}
+Error NativeHardware::ShareMenuWindow(int* fd)
+{
+ if(!menu_status_.available||menu_unsafe_||!menu_window_)
+  return {ErrorCode::busy,"menu presentation unavailable","menu"};
+ return menu_window_->Share(fd);
+}
+Error NativeHardware::MenuBackSlot(std::uint8_t* slot) const
+{
+ if(!slot||!menu_status_.available||menu_unsafe_||!menu_display_||!menu_window_)
+  return {ErrorCode::busy,"menu presentation unavailable","menu"};
+ *slot=std::uint8_t(menu_slot_^1);return {};
+}
+Error NativeHardware::PresentMenuSlot(std::uint8_t slot,const MenuDraw& draw,MenuDisplayInfo* output)
+{
+ if(!output||!menu_status_.available||menu_unsafe_||!menu_display_||!menu_window_)
+  return {ErrorCode::busy,"menu presentation unavailable","menu"};
+ // Scanout is reading the other slot, so a wrong slot is a client error,
+ // refused before it can reach the display.
+ if(slot!=std::uint8_t(menu_slot_^1))return {ErrorCode::invalid_request,"menu commit names the displayed slot","menu"};
+ // A list needs the blitter's grant. That grant takes CPU frames until a list
+ // has run, then only lists: a CPU frame's write-back leaves its lines valid
+ // in the PL310, and a CPU write over what the blitter drew could make such a
+ // stale line dirty and evict it over the blitter's pixels.
+ if(draw.blit?!menu_status_.blitter:menu_status_.blitted)
+  return {ErrorCode::invalid_request,draw.blit?"menu grant has no blitter":"menu grant takes only lists after its first list","menu"};
+ const auto deadline=Deadline(clock_,timeouts_.core_io_ms);
+ MenuDisplayInfo info;Error error=menu_display_->ReadInfo(deadline,&info);
+ // History accumulated before this present is not a reason to reject it.
+ const auto baseline=error.ok()?info.underflows:0;
+ if(error.ok()&&(!info.enabled||!info.configured||info.pending||info.quiesced||info.faulted||
+  info.displayed_sequence!=menu_status_.displayed_sequence))
+  error={ErrorCode::io_failed,"menu slot ownership or scanout state changed","menu"};
+ if(error.ok()&&info.displayed_sequence==std::numeric_limits<std::uint32_t>::max())
+  error={ErrorCode::io_failed,"menu sequence exhausted","menu"};
+ const auto sequence=info.displayed_sequence+1;
+ using Steady=std::chrono::steady_clock;
+ const auto micros=[](Steady::time_point from,Steady::time_point to){
+  return std::uint32_t(std::chrono::duration_cast<std::chrono::microseconds>(to-from).count());};
+ MenuBlitState blit;
+ if(error.ok()&&draw.blit) {
+  error=menu_display_->ReadBlit(deadline,&blit);
+  if(error.ok()&&(blit.busy||blit.faulted))error={ErrorCode::io_failed,"menu blitter is not idle","menu"};
+ }
+ // The client wrote through its cached mapping; fpga2sdram bypasses the
+ // caches, so its lines reach DDR before the fabric reads them.
+ const auto clean_start=Steady::now();
+ if(error.ok())error=draw.blit?menu_window_->CleanBlit(draw.first,draw.count,draw.uploaded):menu_window_->Clean(slot,draw.written);
+ const auto blit_start=Steady::now();
+ if(error.ok()&&draw.blit) {
+  const std::uint16_t completed=std::uint16_t(blit.completed+1);
+  error=menu_display_->RunBlit(draw.first,draw.count,slot,deadline);
+  while(error.ok()) {
+   error=menu_display_->ReadBlit(deadline,&blit);if(!error.ok())break;
+   if(blit.faulted){error={ErrorCode::io_failed,"menu blitter fault "+std::to_string(blit.fault),"menu"};break;}
+   if(blit.completed==completed&&!blit.busy)break;
+   if(blit.completed==std::uint16_t(completed-1)&&!blit.busy) {
+    // Completion can land between the separate count and state requests.
+    // Confirm this ambiguous old-count/idle pair before treating it as a fault.
+    MenuBlitState confirmation;
+    error=menu_display_->ReadBlit(deadline,&confirmation);if(!error.ok())break;
+    if(confirmation.faulted){error={ErrorCode::io_failed,"menu blitter fault "+std::to_string(confirmation.fault),"menu"};break;}
+    if(confirmation.completed==completed&&!confirmation.busy){blit=confirmation;break;}
+    if(confirmation.completed==std::uint16_t(completed-1)&&!confirmation.busy) {
+     error={ErrorCode::io_failed,"menu blitter completion does not match its run","menu"};break;
+    }
+    blit=confirmation;
+   }
+   if(blit.completed!=std::uint16_t(completed-1)||!blit.busy){error={ErrorCode::io_failed,"menu blitter completion does not match its run","menu"};break;}
+   if(clock_.NowMs()>=deadline){error={ErrorCode::io_failed,"menu blitter completion timed out","menu"};break;}
+   std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+ }
+ const auto submit_start=Steady::now();
+ if(error.ok())error=menu_display_->Submit(slot,sequence,deadline);
+ const auto wait_start=Steady::now();
+ while(error.ok()) {
+  error=menu_display_->ReadInfo(deadline,&info);if(!error.ok())break;
+  if(!info.enabled||!info.configured||info.quiesced||info.faulted||
+   (info.displayed_sequence!=menu_status_.displayed_sequence&&info.displayed_sequence!=sequence)) {
+   error={ErrorCode::io_failed,"menu completion or scanout fault","menu"};break;
+  }
+  if(info.displayed_sequence==sequence&&!info.pending){
+   const auto delta=info.underflows>=baseline?info.underflows-baseline:info.underflows;
+   // fes_menu_video saturates underflows at 0xffffffff instead of wrapping.
+   // A saturated baseline and a saturated completion both subtract to zero,
+   // which would reset the streak and accept a stuck scanout.
+   const auto saturated=std::numeric_limits<std::uint32_t>::max();
+   if(baseline==saturated||info.underflows==saturated||delta>kMenuUnderflowPresentCap){error={ErrorCode::io_failed,"menu underflow exceeded the per-present cap","menu"};break;}
+   if(delta>0){if(++menu_underflow_streak_>=kMenuUnderflowSustainPresents){error={ErrorCode::io_failed,"menu underflow persisted across presents","menu"};break;}}
+   else menu_underflow_streak_=0;
+   // The committed frame has moved, so the last health check's verdict no
+   // longer speaks to what is on the wire. Dropping it to unknown is one
+   // store next to the one that moves the sequence -- nothing on this path
+   // reads a register or takes a lock for it -- and it drops only the
+   // verdict: the abandoned flag and the enabled/faulted/quiesced facts
+   // stay published, because a client that sees no live reads at all goes
+   // back to presenting into a loss the runtime gave up on.
+   menu_slot_=slot;menu_status_.displayed_sequence=sequence;menu_status_.underflows=delta;info.underflows=delta;
+   menu_status_.live.scanout_frame=MenuScanoutFrame::unknown;
+   if(draw.blit)menu_status_.blitted=true;
+   info.clean_us=micros(clean_start,blit_start);info.blit_us=micros(blit_start,submit_start);
+   info.submit_us=micros(submit_start,wait_start);
+   info.scanout_wait_us=micros(wait_start,Steady::now());
+   *output=info;return {};
+  }
+  if(clock_.NowMs()>=deadline){error={ErrorCode::io_failed,"menu display completion timed out","menu"};break;}
+  std::this_thread::sleep_for(std::chrono::milliseconds(1));
+ }
+ return FailMenuPresent(error);
+}
+
+HardwareResult NativeHardware::LoadContainedDevelopmentRBF(const std::string& rbf,
+	std::uint64_t generation)
+{
+	const auto profile = ProgrammingProfile::development_contained_v1;
+	Artifact artifact;
+	Error error = OpenRBFArtifact(rbf, opener_, &artifact);
+	log_.Write({"load_development_rbf", "", "", "preflight", error});
+	if (!error.ok()) return {WithPhase(error, "admission"), false, ""};
+	const HardwareResult quiesced = QuiesceForReplacement(
+		"load_development_rbf", "", "");
+	error = quiesced.error;
+	if (!error.ok()) return {error, quiesced.mutation_attempted, ""};
+	menu_status_.available=false;
+	const NativeResult programmed = fpga_.Program(artifact,
+		profile,
+		Deadline(clock_, timeouts_.program_ms));
+	ObserveProgram("load_development_rbf", programmed);
+	error = programmed.error.ok() ? Error{} : ProgramError(programmed.error);
+	log_.Write({"load_development_rbf", "", "", "program", error});
+	if (!error.ok()) {
+		if (programmed.mutation_attempted) ForgetActiveCore();
+		return {error, quiesced.mutation_attempted ||
+			programmed.mutation_attempted, ""};
+	}
+
+	ForgetMediaData();
+	ForgetAtaDisk();
+	ForgetPc386Floppies();
+	CoreDriver* driver = ResolveDriver(profile);
+	if (driver == nullptr)
+		return {{ErrorCode::unsupported_abi,
+			"core driver is unavailable", "compatibility"},
+			true, ""};
+	CoreDriverContext context;
+	context.generation = generation;
+	CoreDriverResult identified = driver->Identify(context,
+		Deadline(clock_, timeouts_.core_io_ms));
+	ObserveIdentify(context.expected_core, identified);
+	error = identified.error;
+	if (!error.ok() && error.code == ErrorCode::core_mismatch)
+		error = WithPhase(std::move(error), "identity");
+	else if (!error.ok()) error = CoreIoError(error, "transport");
+	log_.Write({"load_development_rbf", "", identified.observed_core,
+		"probe", error});
+	if (error.ok()) {
+		active_driver_ = driver;
+		active_package_.reset();
+		active_context_ = context;
+		has_active_input_recipe_ = false;
+	}
+	return {error, true, identified.observed_core};
+}
+
+} // namespace native
+} // namespace mister

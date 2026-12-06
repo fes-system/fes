@@ -1,0 +1,51 @@
+config FES_DE25_DMA
+	tristate "FES DE25 DMA ownership diagnostic"
+	depends on MMU && HAS_DMA && OF
+	help
+	  Kernel-owned coherent DMA storage and revocable client mappings.
+	  DE25 production binding always refuses until actual device translation,
+	  firewall and boot/reset lifetime requirements have been established.
+
+config FES_DE25_DMA_KUNIT_TEST
+	bool "KUnit tests for FES DE25 DMA ownership"
+	depends on KUNIT && FES_DE25_DMA=y
+	help
+	  Run the actual allocation, file operations and lifetime code against a
+	  KUnit test device and a private scripted transport under a test kernel.
+	  This does not admit or emulate DE25 hardware.
+
+config FES_DE25_DMA_PLATFORM
+	bool "DE25 permanent Linux DMA owner candidate"
+	depends on FES_DE25_DMA=y && IOMMU_API && OF_OVERLAY
+	default n
+	help
+	  Unfinished physical provider, disabled in ordinary builds. Requires a
+	  permanent base-tree device, translated DMA domain and protected built-in
+	  SMMU/region/manager/bridge suppliers. The current shipping kernel does not
+	  meet this binding contract. This does not enable normal FES admission.
+
+config FES_DE25_SDM_CONTAINMENT
+	bool "DE25 checked SDM stream containment candidate"
+	depends on FES_DE25_DMA_PLATFORM && ARM_SMMU_V3=y && INTEL_STRATIX10_SERVICE=y
+	depends on SENSORS_SOC64=n && INTEL_STRATIX10_RSU=n
+	depends on ALTERA_SOCFPGA_FCS_HAL=n && ALTERA_SOCFPGA_CONFIG=n
+	depends on CRYPTO_DEV_INTEL_FCS=n && CRYPTO_DEV_ALTERA_FCS=n
+	default n
+	help
+	  Unqualified kernel-epoch containment for failed FPGA programming. Close
+	  service admission and request a checked abort STE for the SDM stream.
+	  Retain all failed buffers and the first result; never retry or reopen.
+	  This does not interrupt a stalled secure call, establish DMA retirement
+	  across reset, or authorize buffer reuse or physical failure injection.
+	  This candidate requires exclusive FPGA service ownership: temperature/
+	  voltage monitoring, remote-system-update and FCS clients are excluded.
+
+config FES_DE25_STATIC_EXPANSION
+	bool "DE25 initial static expansion configuration"
+	depends on FES_DE25_DMA_PLATFORM
+	default n
+	help
+	  Defer display ownership until one persona has been configured in the
+	  declared child region of a freshly loaded static-expansion base.
+	  Changes require another full base load. This does not permit persona
+	  updates while a display grant exists or enable runtime package admission.

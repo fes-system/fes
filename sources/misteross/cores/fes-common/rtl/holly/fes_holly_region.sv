@@ -1,0 +1,411 @@
+// Walk the software-built region array, then the TA's linked object lists.
+module fes_holly_region (
+    input logic clk, reset, start,
+    input logic [22:0] region_base,
+    input logic [3:0] render_context,
+    input logic six_words, feed_presort,
+    input logic [26:0] background_tag,
+    input logic [31:0] background_depth,
+    output logic valid,
+    output logic [22:0] address,
+    input logic ready,
+    input logic [31:0] rdata,
+    output logic clear_tile, draw, write_tile, done, fault,
+    output logic [31:0] clear_argb, clear_depth,
+    output logic visibility, resolve, sorted_translucent, punch_through,
+    output logic [26:0] primitive_tag,
+    input logic raster_idle,
+    output logic tag_read,
+    output logic [9:0] tag_address, span_first,
+    output logic [4:0] span_last_x,
+    input logic [27:0] tag_data,
+    input logic accepted,
+    output logic [5:0] tile_x, tile_y,
+    output logic [268:0] triangle,
+    output logic [68:0] material,
+    output logic [2:0][23:0] texture_depth,
+    output logic [2:1][31:0] argb,
+    output logic [2:0][23:0] offset_rgb,
+    output logic [2:0][17:0] u,v
+);
+    import fes_holly_coords::*;
+    typedef enum logic [4:0] {IDLE, REGION, CLEAR, POINTER, OBJECT, SELECT_TRI,
+        HEADER, VERTEX, DRAW, NEXT_LIST, WRITEOUT, NEXT_REGION, FINISH, FAILED, BG_HEADER, BG_COLOR, BG_FIRST, BG_SECOND,
+        SORT_Z, SORT_KEY, SORT_INSERT, SORT_STORE, SORT_DISPATCH, SORT_VERTEX, TAG_START, TAG_SCAN, TAG_FLUSH, TAG_LOAD} state_t;
+    state_t state;
+    logic [22:0] region_ptr, object_ptr, block_ptr, word_ptr;
+    logic [22:0] origin;
+    logic [2:0] list_word, field_index, skip;
+    logic [1:0] vertex_index, header_word;
+    logic [2:0] tri_index;
+    logic [5:0] mask_bits;
+    logic six, presort, last_region, no_writeout;
+    logic [31:0] isp,tsp,tcw;
+    logic [2:0][31:0] colors;
+    logic [2:0][25:0] x,y;
+    logic [2:0][31:0] z;
+    // A common binary exponent cancels in the perspective divide. Keep the
+    // SH-4 vertex precision independently of the tile depth-buffer format.
+    logic [2:0][7:0] exponent;
+    logic [2:0][23:0] significand;
+    wire [7:0] max_ab = exponent[0] > exponent[1] ? exponent[0] : exponent[1];
+    wire [7:0] max_exponent = max_ab > exponent[2] ? max_ab : exponent[2];
+    for (genvar vtx = 0; vtx < 3; vtx++) begin : perspective_depth
+        assign texture_depth[vtx] = significand[vtx] >> (max_exponent - exponent[vtx]);
+    end
+    // The retail BIOS uses an untextured, packed-color background strip.
+    // Fetch its three colors once per render and replay the plane before each
+    // cleared tile's objects. A region that preserves its tile skips the plane.
+    logic [2:0][31:0] bg_colors;
+    logic [22:0] bg_first_color;
+    logic [31:0] bg_z;
+    logic bg_enabled, bg_gouraud, bg_uniform, fold_background;
+    assign clear_argb = fold_background ? bg_colors[2] : 32'hff000000;
+    assign clear_depth = fold_background ? bg_z : 32'd0;
+    wire bg = state inside {BG_FIRST, BG_SECOND};
+    wire second = state == BG_SECOND;
+    wire [31:0] bg_color0 = second ? bg_colors[1] : bg_colors[0];
+    // Sort translucent triangles back to front using their minimum vertex
+    // reciprocal depth. Keep equal keys in submission order. When a tile
+    // exceeds a batch, scan its OPB again for the next keys above the cutoff.
+    localparam int BATCH = 16;
+    typedef struct packed {
+        logic [31:0] depth;
+        logic [23:0] ordinal;
+    } sort_key_t;
+    typedef struct packed {
+        sort_key_t key;
+        logic [22:0] base;
+        logic [2:0] stride_skip, triangle_index;
+    } sort_entry_t;
+    sort_entry_t entries[BATCH];
+    sort_key_t cutoff, candidate;
+    logic [4:0] entry_count, output_index;
+    logic [3:0] insertion;
+    logic [2:0] candidate_triangle;
+    logic auto_sort, more_entries, have_cutoff, drawing_sorted;
+    logic [23:0] scan_ordinal;
+    logic [31:0] minimum_z;
+    wire scan = auto_sort && list_word == 3 && !drawing_sorted;
+    wire [22:0] stride = (23'(skip) + 3) << 2;
+    wire [22:0] first_vertex = block_ptr + 23'd12 + 23'(tri_index) * stride;
+    logic [15:0] flat_rgb;
+    assign flat_rgb = {colors[2][23:19],colors[2][15:10],colors[2][7:3]};
+    // Screen-space corners of the untextured plane in signed 12.14.
+    localparam logic [25:0] BG_LEFT = -26'sd4194304, BG_RIGHT = 26'd14680064, BG_BOTTOM = 26'd7864320;
+    wire [77:0] bg_x = second ? {BG_RIGHT,BG_LEFT,BG_RIGHT} : {BG_LEFT,BG_RIGHT,BG_LEFT};
+    wire [77:0] bg_y = second ? {BG_BOTTOM,BG_BOTTOM,26'd0} : {BG_BOTTOM,26'd0,26'd0};
+    wire [15:0] bg_flat = {bg_colors[2][23:19],bg_colors[2][15:10],bg_colors[2][7:3]};
+    assign triangle = bg ? {1'b1,bg_flat,{3{bg_z}},bg_y,bg_x}
+                         : {isp[31:29]==6,flat_rgb,z,y,x};
+    assign material = bg ? {6'b0,bg_gouraud,10'b0,(bg_gouraud ? bg_color0 : bg_colors[2]),20'b0} : {list_word == 1 && isp[25],tcw[28:27],tcw[26],isp[25] ? isp[23] : list_word == 3,
+                       isp[25],isp[25] ? tsp[13] : isp[23],tsp[18:15],tsp[5:0],
+                       isp[23] ? colors[0] : colors[2],tcw[19:0]};
+    logic [2:0][23:0] offsets;
+    assign offset_rgb = isp[24] && skip == 4 ? offsets : '0;
+    assign argb = bg ? {bg_colors[2], (second ? bg_colors[2] : bg_colors[1])} : colors[2:1];
+    logic resolving, saw_opaque;
+    // Each winner carries its parameter-block address, vertex stride and strip index.
+    assign primitive_tag = {block_ptr[22:2], skip, tri_index};
+    logic [9:0] scan_pixel, run_first;
+    logic [27:0] run_owner;
+    logic [26:0] requested, cached;
+    logic exhausted, cached_valid;
+    wire boundary = tag_data != run_owner || scan_pixel[4:0] == 0;
+    assign tag_read = (state == TAG_START && raster_idle) || (state == TAG_SCAN && !(&scan_pixel));
+    assign tag_address = state == TAG_START ? 10'd0 : scan_pixel + 1'b1;
+    assign visibility = state == DRAW && list_word == 1 && !resolving;
+    assign resolve = state == DRAW && list_word == 1 && resolving;
+    assign clear_tile = state == CLEAR;
+    assign draw = state == DRAW || bg;
+    assign sorted_translucent = state == DRAW && drawing_sorted;
+    assign punch_through = state == DRAW && list_word == 5;
+    assign write_tile = state == WRITEOUT;
+    assign done = state == FINISH;
+    assign fault = state == FAILED;
+    // Visibility already reads the parameters that shading will need. Keep a
+    // tile-local, direct-mapped copy. Resolve misses use the same VRAM port.
+    wire parameter_word = list_word == 1 && (state inside {HEADER, VERTEX});
+    wire lookup = parameter_word && resolving;
+    (* ramstyle = "M20K, no_rw_check" *) logic [44:0] parameters [256];
+    logic [255:0] parameter_valid;
+    logic [44:0] parameter_q;
+    logic [22:2] lookup_word;
+    logic lookup_valid;
+    wire lookup_ready = lookup_valid && lookup_word == word_ptr[22:2];
+    wire hit = parameter_valid[word_ptr[9:2]] && parameter_q[44:32] == word_ptr[22:10];
+    wire parameter_ready = lookup ? lookup_ready && (hit || ready) : ready;
+    wire [31:0] parameter_data = lookup && hit ? parameter_q[31:0] : rdata;
+    assign valid = (state inside {REGION, POINTER, OBJECT, HEADER, VERTEX, BG_HEADER, BG_COLOR, SORT_Z})
+                   && (!lookup || (lookup_ready && !hit));
+    always_ff @(posedge clk) begin
+        lookup_valid <= lookup && !reset;
+        if (lookup) begin
+            lookup_word <= word_ptr[22:2];
+            parameter_q <= parameters[word_ptr[9:2]];
+        end
+        if (reset || state == REGION) parameter_valid <= 0;
+        else if (parameter_word && valid && ready) begin
+            parameter_valid[word_ptr[9:2]] <= 1;
+            parameters[word_ptr[9:2]] <= {word_ptr[22:10], rdata};
+        end
+    end
+    always_comb case (state)
+        REGION: address = region_ptr;
+        POINTER: address = region_ptr + (23'(list_word)<<2);
+        OBJECT: address = object_ptr;
+        default: address = word_ptr;
+    endcase
+
+    always_ff @(posedge clk) begin
+        if (reset) state <= IDLE;
+        else case (state)
+            IDLE: if (start) begin
+                region_ptr <= region_base;
+                origin <= {render_context[2:0],20'd0};
+                six <= six_words;
+                presort <= feed_presort;
+                bg_enabled <= 0;
+                bg_z <= background_depth;
+                word_ptr <= {render_context[2:0],20'd0} + {background_tag[23:3],2'b00};
+                // Three header words, four words per XYZ+ARGB vertex.
+                bg_first_color <= {render_context[2:0],20'd0} + {background_tag[23:3],2'b00}
+                                  + 23'd24 + {16'b0,background_tag[2:0],4'b0};
+                vertex_index <= 0;
+                state <= background_tag[26:24] == 1 ? BG_HEADER : REGION;
+            end
+            BG_HEADER: if (ready) begin
+                bg_enabled <= !rdata[25];
+                bg_gouraud <= rdata[23];
+                word_ptr <= bg_first_color;
+                state <= rdata[25] ? REGION : BG_COLOR;
+            end
+            BG_COLOR: if (ready) begin
+                bg_colors[vertex_index] <= rdata;
+                vertex_index <= vertex_index + 1'b1;
+                word_ptr <= word_ptr + 16;
+                if (vertex_index == 2) begin
+                    bg_uniform <= !bg_gouraud || (bg_colors[0] == bg_colors[1] && bg_colors[1] == rdata);
+                    state <= REGION;
+                end
+            end
+            BG_FIRST: if (accepted) state <= BG_SECOND;
+            BG_SECOND: if (accepted) state <= POINTER;
+            REGION: if (ready) begin
+                auto_sort <= !(six ? rdata[29] : presort);
+                entry_count <= 0;
+                output_index <= 0;
+                scan_ordinal <= 0;
+                have_cutoff <= 0;
+                more_entries <= 0;
+                drawing_sorted <= 0;
+                // Only fold tiles fully covered by the two background triangles.
+                fold_background <= bg_enabled && bg_uniform && rdata[7:2] < 28 && rdata[13:8] < 15;
+                tile_x <= rdata[7:2];
+                tile_y <= rdata[13:8];
+                last_region <= rdata[31];
+                no_writeout <= rdata[28];
+                resolving <= 0;
+                saw_opaque <= 0;
+                list_word <= 1;
+                state <= rdata[30] ? POINTER : CLEAR;
+            end
+            CLEAR: if (accepted) state <= bg_enabled && !fold_background ? BG_FIRST : POINTER;
+            POINTER: if (ready) begin
+                object_ptr <= rdata[22:0];
+                state <= rdata[31] ? NEXT_LIST : OBJECT;
+            end
+            OBJECT: if (ready) begin
+                if (rdata[31:29] == 7) begin
+                    object_ptr <= rdata[22:0];
+                    if (rdata[28]) state <= scan ? SORT_DISPATCH : NEXT_LIST;
+                end else if (!rdata[31] && (list_word inside {1,3,5}) && (rdata[23:21] inside {1,3,4})) begin
+                    object_ptr <= object_ptr + 4;
+                    mask_bits <= rdata[30:25];
+                    skip <= rdata[23:21];
+                    tri_index <= 0;
+                    block_ptr <= origin + {rdata[20:0],2'b00};
+                    word_ptr <= origin + {rdata[20:0],2'b00};
+                    header_word <= 0;
+                    state <= scan ? SELECT_TRI : HEADER;
+                end else state <= FAILED;
+            end
+            HEADER: if (parameter_ready) begin
+                case (header_word)
+                    0: isp <= parameter_data;
+                    1: tsp <= parameter_data;
+                    default: tcw <= parameter_data;
+                endcase
+                word_ptr <= word_ptr + 4;
+                header_word <= header_word + 1'b1;
+                if (header_word == 2) state <= (drawing_sorted || resolving) ? SORT_VERTEX : SELECT_TRI;
+            end
+            SELECT_TRI: if (mask_bits == 0) state <= OBJECT;
+            else if (!mask_bits[5]) begin
+                mask_bits <= mask_bits << 1;
+                tri_index <= tri_index + 1'b1;
+            end else begin
+                word_ptr <= first_vertex + (scan ? 23'd8 : 23'd0);
+                vertex_index <= 0;
+                field_index <= 0;
+                minimum_z <= 32'h7f800000;
+                state <= scan ? SORT_Z : VERTEX;
+            end
+            SORT_Z: if (ready) begin
+                if (rdata < minimum_z) minimum_z <= rdata;
+                vertex_index <= vertex_index + 1'b1;
+                word_ptr <= word_ptr + stride;
+                if (vertex_index == 2) begin
+                    candidate_triangle <= tri_index;
+                    candidate <= {(rdata < minimum_z ? rdata : minimum_z),scan_ordinal};
+                    scan_ordinal <= scan_ordinal + 1'b1;
+                    state <= SORT_KEY;
+                end
+            end
+            SORT_KEY: begin
+                if (have_cutoff && candidate <= cutoff) state <= SELECT_TRI;
+                else if (entry_count == 5'(BATCH) && candidate >= entries[BATCH-1].key) begin
+                    more_entries <= 1;
+                    state <= SELECT_TRI;
+                end else begin
+                    insertion <= entry_count == 5'(BATCH) ? 4'(BATCH-1) : entry_count[3:0];
+                    if (entry_count == 5'(BATCH)) more_entries <= 1;
+                    else entry_count <= entry_count + 1'b1;
+                    state <= SORT_INSERT;
+                end
+                mask_bits <= mask_bits << 1;
+                tri_index <= tri_index + 1'b1;
+            end
+            SORT_INSERT: if (insertion != 0 && entries[insertion-1'b1].key > candidate) begin
+                entries[insertion] <= entries[insertion-1'b1];
+                insertion <= insertion - 1'b1;
+            end else state <= SORT_STORE;
+            SORT_STORE: begin
+                entries[insertion] <= {candidate,block_ptr,skip,candidate_triangle};
+                state <= SELECT_TRI;
+            end
+            SORT_DISPATCH: if (output_index < entry_count) begin
+                block_ptr <= entries[output_index[3:0]].base;
+                word_ptr <= entries[output_index[3:0]].base;
+                skip <= entries[output_index[3:0]].stride_skip;
+                tri_index <= entries[output_index[3:0]].triangle_index;
+                header_word <= 0;
+                drawing_sorted <= 1;
+                output_index <= output_index + 1'b1;
+                state <= HEADER;
+            end else if (more_entries) begin
+                cutoff <= entries[BATCH-1].key;
+                have_cutoff <= 1;
+                entry_count <= 0;
+                output_index <= 0;
+                scan_ordinal <= 0;
+                more_entries <= 0;
+                drawing_sorted <= 0;
+                state <= POINTER;
+            end else begin
+                drawing_sorted <= 0;
+                state <= NEXT_LIST;
+            end
+            SORT_VERTEX: begin
+                word_ptr <= first_vertex;
+                vertex_index <= 0;
+                field_index <= 0;
+                state <= VERTEX;
+            end
+            VERTEX: if (parameter_ready) begin
+                word_ptr <= word_ptr + 4;
+                case (field_index)
+                    0: x[vertex_index] <= screen_fixed(parameter_data);
+                    1: y[vertex_index] <= screen_fixed(parameter_data);
+                    2: begin
+                        z[vertex_index] <= depth_fixed(parameter_data);
+                        exponent[vertex_index] <= parameter_data[30:23];
+                        significand[vertex_index] <= {|parameter_data[30:23], parameter_data[22:0]};
+                    end
+                    3: if (isp[25]) u[vertex_index] <= uv_fixed(parameter_data);
+                       else colors[vertex_index] <= parameter_data;
+                    4: v[vertex_index] <= uv_fixed(parameter_data);
+                    5: colors[vertex_index] <= parameter_data;
+                    6: offsets[vertex_index] <= parameter_data[23:0];
+                    default: ;
+                endcase
+                if (field_index == skip+3'd2) begin
+                    field_index <= 0;
+                    vertex_index <= vertex_index + 1'b1;
+                    if (vertex_index == 2) state <= DRAW;
+                end else field_index <= field_index + 1'b1;
+            end
+            DRAW: if (accepted) begin
+                if (resolving) state <= exhausted ? TAG_FLUSH : TAG_SCAN;
+                else begin
+                    if (visibility) saw_opaque <= 1;
+                    mask_bits <= mask_bits << 1;
+                    tri_index <= tri_index + 1'b1;
+                    state <= drawing_sorted ? SORT_DISPATCH : SELECT_TRI;
+                end
+            end
+            NEXT_LIST: if (list_word == 1 && saw_opaque && !resolving) begin
+                resolving <= 1;
+                state <= TAG_START;
+            end else if (list_word == 4)
+                state <= no_writeout ? NEXT_REGION : WRITEOUT;
+            else begin
+                resolving <= 0;
+                // In a six-word region the PT pointer is stored last, but
+                // its accepted fragments must set depth before transparency.
+                list_word <= list_word == 5 ? 3'd3 :
+                             list_word == 2 && six ? 3'd5 : list_word + 1'b1;
+                state <= POINTER;
+            end
+            TAG_START: if (raster_idle) begin
+                scan_pixel <= 0;
+                run_owner <= 0;
+                cached_valid <= 0;
+                exhausted <= 0;
+                state <= TAG_SCAN;
+            end
+            // Look one owner ahead. The synchronous read port holds its result
+            // while the preceding span fetches parameters or waits for shading.
+            TAG_SCAN: begin
+                scan_pixel <= scan_pixel + 1'b1;
+                exhausted <= &scan_pixel;
+                if (&scan_pixel) state <= TAG_FLUSH;
+                if (boundary) begin
+                    run_first <= scan_pixel;
+                    run_owner <= tag_data;
+                    if (run_owner[27]) begin
+                        requested <= run_owner[26:0];
+                        span_first <= run_first;
+                        span_last_x <= scan_pixel[4:0] - 1'b1;
+                        state <= TAG_LOAD;
+                    end
+                end
+            end
+            TAG_FLUSH: if (run_owner[27]) begin
+                span_first <= run_first;
+                span_last_x <= 31;
+                requested <= run_owner[26:0];
+                run_owner <= 0;
+                state <= TAG_LOAD;
+            end else state <= NEXT_LIST;
+            TAG_LOAD: if (cached_valid && cached == requested) state <= DRAW;
+            else begin
+                {block_ptr[22:2],skip,tri_index} <= requested;
+                block_ptr[1:0] <= 0;
+                word_ptr <= {requested[26:6],2'b00};
+                header_word <= 0;
+                cached <= requested;
+                cached_valid <= 1;
+                state <= HEADER;
+            end
+            WRITEOUT: if (accepted) state <= NEXT_REGION;
+            NEXT_REGION: begin
+                region_ptr <= region_ptr + (six ? 23'd24 : 23'd20);
+                state <= last_region ? FINISH : REGION;
+            end
+            FINISH: state <= IDLE;
+            default: ;
+        endcase
+    end
+    wire unused_fields = &{1'b0, render_context[3],isp,tsp,tcw};
+endmodule

@@ -1,0 +1,38 @@
+[
+  {
+    "active": "cd6733e00daf755124d13a98be82968c853343392d504e9edcac9ba0118d20e1",
+    "at": 120.53471793280914,
+    "boot_id": "e19b6d11-6802-4bb5-869d-de259ba5d128",
+    "good": "87e4a50e20dcdf00669aba61052b11eaf1282d926532606bf84fa91f0ef1bd38",
+    "image": "87e4a50e20dcdf00669aba61052b11eaf1282d926532606bf84fa91f0ef1bd38",
+    "lease": "free",
+    "ready": true,
+    "selected": "",
+    "software_pending": null,
+    "trial": false
+  },
+  {
+    "active": "cd6733e00daf755124d13a98be82968c853343392d504e9edcac9ba0118d20e1",
+    "at": 131.85945105273277,
+    "boot_id": "e19b6d11-6802-4bb5-869d-de259ba5d128",
+    "good": "87e4a50e20dcdf00669aba61052b11eaf1282d926532606bf84fa91f0ef1bd38",
+    "image": "87e4a50e20dcdf00669aba61052b11eaf1282d926532606bf84fa91f0ef1bd38",
+    "lease": "maintenance",
+    "ready": true,
+    "selected": "",
+    "software_pending": null,
+    "trial": false
+  },
+  {
+    "active": "cbf468031a31e6af75f385ced40b03f7d255bdf580c44353fb5518bf9736a1f6",
+    "at": 156.44688496692106,
+    "boot_id": "e19b6d11-6802-4bb5-869d-de259ba5d128",
+    "good": "87e4a50e20dcdf00669aba61052b11eaf1282d926532606bf84fa91f0ef1bd38",
+    "image": "87e4a50e20dcdf00669aba61052b11eaf1282d926532606bf84fa91f0ef1bd38",
+    "lease": "recovery-required",
+    "ready": true,
+    "selected": "",
+    "software_pending": null,
+    "trial": false
+  }
+]

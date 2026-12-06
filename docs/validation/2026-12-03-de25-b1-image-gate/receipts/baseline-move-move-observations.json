@@ -1,0 +1,52 @@
+[
+  {
+    "active": "cbf468031a31e6af75f385ced40b03f7d255bdf580c44353fb5518bf9736a1f6",
+    "boot": "a539ebfe-e6af-413e-8d4f-e0ea02cedb96",
+    "good": "a1c51ac341ea39a429d97300a71d57a10dfce8e980d221b3c786db583d65467d",
+    "image": "a1c51ac341ea39a429d97300a71d57a10dfce8e980d221b3c786db583d65467d",
+    "label": "activate-N-on-A",
+    "lease": "maintenance",
+    "pending_img": "",
+    "ready": true,
+    "selected": "cbf468031a31e6af75f385ced40b03f7d255bdf580c44353fb5518bf9736a1f6",
+    "storage_error": null,
+    "sw_pending": "queued",
+    "t": 0.4,
+    "trial": false
+  },
+  {
+    "error": "fes-update --action status failed: 2026-12-03T14:45:42+02:00 deadline 1m0s (status default)\nfes-update: context deadline exceeded",
+    "label": "activate-N-on-A",
+    "t": 8.9
+  },
+  {
+    "active": "f33e0412bdaae8fc5167d8b563c8af88ac0c60e8c270184ba524605240c54a0c",
+    "boot": "a539ebfe-e6af-413e-8d4f-e0ea02cedb96",
+    "good": "a1c51ac341ea39a429d97300a71d57a10dfce8e980d221b3c786db583d65467d",
+    "image": "a1c51ac341ea39a429d97300a71d57a10dfce8e980d221b3c786db583d65467d",
+    "label": "activate-N-on-A",
+    "lease": "maintenance",
+    "pending_img": "",
+    "ready": true,
+    "selected": "cbf468031a31e6af75f385ced40b03f7d255bdf580c44353fb5518bf9736a1f6",
+    "storage_error": null,
+    "sw_pending": "applying",
+    "t": 14.4,
+    "trial": false
+  },
+  {
+    "active": "f33e0412bdaae8fc5167d8b563c8af88ac0c60e8c270184ba524605240c54a0c",
+    "boot": "a539ebfe-e6af-413e-8d4f-e0ea02cedb96",
+    "good": "a1c51ac341ea39a429d97300a71d57a10dfce8e980d221b3c786db583d65467d",
+    "image": "a1c51ac341ea39a429d97300a71d57a10dfce8e980d221b3c786db583d65467d",
+    "label": "activate-N-on-A",
+    "lease": "free",
+    "pending_img": "",
+    "ready": true,
+    "selected": "f33e0412bdaae8fc5167d8b563c8af88ac0c60e8c270184ba524605240c54a0c",
+    "storage_error": null,
+    "sw_pending": null,
+    "t": 25.4,
+    "trial": false
+  }
+]

@@ -1,0 +1,50 @@
+[
+  {
+    "active": "de9940940689019725084da4d48a4e7f10ad796081d29a7ef08e55a7ac27c097",
+    "at": 87.37487561162561,
+    "boot_id": "1766513b-c7d2-4bfd-8ec5-eca0be89a3a8",
+    "good": "2f6d524c6354adeda1f8c3092663d57149625e4fcd9b6e02ea8e54f66d14a5a9",
+    "image": "2f6d524c6354adeda1f8c3092663d57149625e4fcd9b6e02ea8e54f66d14a5a9",
+    "lease": "free",
+    "ready": true,
+    "selected": "",
+    "software_pending": null,
+    "trial": false
+  },
+  {
+    "active": "de9940940689019725084da4d48a4e7f10ad796081d29a7ef08e55a7ac27c097",
+    "at": 98.314431599807,
+    "boot_id": "1766513b-c7d2-4bfd-8ec5-eca0be89a3a8",
+    "good": "2f6d524c6354adeda1f8c3092663d57149625e4fcd9b6e02ea8e54f66d14a5a9",
+    "image": "2f6d524c6354adeda1f8c3092663d57149625e4fcd9b6e02ea8e54f66d14a5a9",
+    "lease": "maintenance",
+    "ready": true,
+    "selected": "",
+    "software_pending": null,
+    "trial": false
+  },
+  {
+    "active": "f33e0412bdaae8fc5167d8b563c8af88ac0c60e8c270184ba524605240c54a0c",
+    "at": 121.80927683180198,
+    "boot_id": "1766513b-c7d2-4bfd-8ec5-eca0be89a3a8",
+    "good": "2f6d524c6354adeda1f8c3092663d57149625e4fcd9b6e02ea8e54f66d14a5a9",
+    "image": "2f6d524c6354adeda1f8c3092663d57149625e4fcd9b6e02ea8e54f66d14a5a9",
+    "lease": "maintenance",
+    "ready": true,
+    "selected": "f33e0412bdaae8fc5167d8b563c8af88ac0c60e8c270184ba524605240c54a0c",
+    "software_pending": "applying",
+    "trial": false
+  },
+  {
+    "active": "f33e0412bdaae8fc5167d8b563c8af88ac0c60e8c270184ba524605240c54a0c",
+    "at": 132.75679441401735,
+    "boot_id": "1766513b-c7d2-4bfd-8ec5-eca0be89a3a8",
+    "good": "2f6d524c6354adeda1f8c3092663d57149625e4fcd9b6e02ea8e54f66d14a5a9",
+    "image": "2f6d524c6354adeda1f8c3092663d57149625e4fcd9b6e02ea8e54f66d14a5a9",
+    "lease": "free",
+    "ready": true,
+    "selected": "f33e0412bdaae8fc5167d8b563c8af88ac0c60e8c270184ba524605240c54a0c",
+    "software_pending": null,
+    "trial": false
+  }
+]

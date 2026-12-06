@@ -1,0 +1,10 @@
+id = "example.computers"
+title = "Systems"
+author = "FogCast"
+description = "Prepared playable systems, models and editions, with their system setup."
+version = 1
+main = "main.lua"
+
+[theme]
+background = "#141916"
+accent = "#B6E2A1"

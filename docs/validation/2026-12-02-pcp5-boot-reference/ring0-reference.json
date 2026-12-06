@@ -1,0 +1,70 @@
+{
+  "classification": "QEMU Pentium software reference",
+  "fixture": {
+    "base_sha256": "e69a4cb6462a79c47f55adef11d41c652481017dd541ae980cf27beed5e4823c",
+    "boot_sha256": "b7db423c91922a473bc10051b3dc32d008ee0f08970943f9986c377cc4c2d478",
+    "kernel_source_disk_sha256": "e69a4cb6462a79c47f55adef11d41c652481017dd541ae980cf27beed5e4823c",
+    "kernel_bytes": 46256,
+    "kernel_sha256": "932c0c155701eddb7b902f7269a1b2ce31f5c82a6dc195172f2336d18a74e1fb",
+    "dpmi_host": "CWSDPR0",
+    "dpmi_sha256": "f94bf7a4ecb9748a12b9e12ff43deb182116000ef116590638841332214ae1a4",
+    "guest": {
+      "quake_exe_sha256": "7cdb244122cc607cc6f162524bfcac60f6d11d8ca2ff07473d6cd962311161fb",
+      "mode0_cfg_sha256": "21749242ed4ce16260ae563eef471c1cc735cc5a71832b0956bbaf6a16fead49",
+      "pak0_sha256": "35a9c55e5e5a284a159ad2a62e0e8def23d829561fe2f54eb402dbc0a9a946af",
+      "demo1_sha256": "893e5279e3a84fed0416a1101dfc2b6bca1ebd28787323daa8e22cefe54883c1"
+    },
+    "autoexec_sha256": "92af95a8eccf0425b8a6f1979e2c3f0ee4b477d23f7e801ea932c3b6bdd5f050",
+    "marker_sha256": "edc05ad2215bc3f6239c84ddd8a00076464366c4bb6876923884bdd1ff127529",
+    "clock_hz": 61437908,
+    "geometry": [
+      80,
+      16,
+      63
+    ]
+  },
+  "reference_inputs": {
+    "disk_original": "e69a4cb6462a79c47f55adef11d41c652481017dd541ae980cf27beed5e4823c",
+    "disk_boot": "2419bd341dbaca71e21179430e473d6aeb3af100bcbeb6d6eacbac2651145da6",
+    "exe": "7cdb244122cc607cc6f162524bfcac60f6d11d8ca2ff07473d6cd962311161fb",
+    "qemu": "b1bdc29d5a168c95f68f168b22e48e763b9e8b1bb5ad3e1f9daa05782fec7e98",
+    "system_bios": "0f831b5a0900940d80815e6815ac5afb6b582c6f117f4d4dcd30577fe06b73a4",
+    "vgabios": "8522568e32a33b2f5649109260fec70b0b2cd0d80a6216ac7af6a1041c102e02",
+    "autoexec": "b4f068c93a26d0b1677c79c3520ddcfbcf2a944300a5ad62057fc4394b6b31d7"
+  },
+  "launch": [
+    "CWSDPR0 -p -s-",
+    "QUAKE -condebug -nocdaudio +exec mode0.cfg +map start +toggleconsole +echo benchready"
+  ],
+  "guest_commands": [
+    "timedemo demo1",
+    "vid_describecurrentmode",
+    "quit",
+    "y"
+  ],
+  "result": {
+    "frames": 969,
+    "guest_seconds": 10.1,
+    "host_reference_fps": 95.8,
+    "video_mode": "320x200",
+    "nominal_sound_rate_hz": 11025,
+    "sb_dma_channel": 1,
+    "rendered_pcm_bytes": 0
+  },
+  "sample": {
+    "ES": "00ac 10000000 ffffffff 00cf9300 DPL=0 DS   [-WA]",
+    "CS": "00a4 10000000 00ecffff 00c09b00 DPL=0 CS32 [-RA]",
+    "SS": "00ac 10000000 ffffffff 00cf9300 DPL=0 DS   [-WA]",
+    "DS": "00ac 10000000 ffffffff 00cf9300 DPL=0 DS   [-WA]",
+    "FS": "00cc 00000000 00ffffff 00c09300 DPL=0 DS   [-WA]",
+    "GS": "00cc 00000000 00ffffff 00c09300 DPL=0 DS   [-WA]",
+    "LDT": "0078 000156c0 000003ff 00408200 DPL=0 LDT",
+    "TR": "0060 000176a4 000000f1 00408900 DPL=0 TSS32-avl",
+    "GDT": "     00015638 00000087",
+    "IDT": "     00015ac0 000007ff",
+    "CR0": "e0000011 CR2=00000000 CR3=00026000 CR4=00000010"
+  },
+  "console_sha256": "d5d2f239fd976f7dc6e95113705281a0332f353c08d4fc405fdef4ae26dc57c1",
+  "registers_sha256": "ab5a54806e4efcc350185d4f6a90eab842b56e29f4fb78ffe8a4cf9af64c08b4",
+  "pcp5_hardware_acceptance": false
+}

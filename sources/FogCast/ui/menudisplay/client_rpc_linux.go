@@ -1,0 +1,242 @@
+//go:build linux
+
+package menudisplay
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"strings"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+func (c *Client) dial(ctx context.Context) (*net.UnixConn, error) {
+	if c == nil || c.Path == "" {
+		return nil, errors.New("menu runtime socket unavailable")
+	}
+	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", c.Path)
+	if err != nil {
+		return nil, err
+	}
+	u, ok := conn.(*net.UnixConn)
+	if !ok {
+		conn.Close()
+		return nil, errors.New("menu runtime is not a Unix socket")
+	}
+	deadline := time.Now().Add(4 * time.Second)
+	if user, ok := ctx.Deadline(); ok && user.Before(deadline) {
+		deadline = user
+	}
+	if err := u.SetDeadline(deadline); err != nil {
+		u.Close()
+		return nil, err
+	}
+	return u, nil
+}
+
+func send(conn *net.UnixConn, message any, fd int) error {
+	data, err := json.Marshal(message)
+	if err != nil {
+		return err
+	}
+	data = append(data, '\n')
+	var rights []byte
+	if fd >= 0 {
+		rights = unix.UnixRights(fd)
+	}
+	n, _, err := conn.WriteMsgUnix(data, rights, nil)
+	if err != nil {
+		return err
+	}
+	if n != len(data) {
+		return errors.New("short menu request")
+	}
+	return nil
+}
+
+func receive(conn *net.UnixConn) (reply, []int, error) {
+	var line []byte
+	var fds []int
+	bad := func(err error) (reply, []int, error) {
+		for _, fd := range fds {
+			unix.Close(fd)
+		}
+		return reply{}, nil, err
+	}
+	for {
+		var buf [4096]byte
+		var oob [128]byte
+		n, oobn, flags, _, err := conn.ReadMsgUnix(buf[:], oob[:])
+		if err != nil {
+			return bad(err)
+		}
+		if n == 0 {
+			return bad(errors.New("menu response ended before newline"))
+		}
+		if flags&(unix.MSG_TRUNC|unix.MSG_CTRUNC) != 0 {
+			return bad(errors.New("truncated menu response"))
+		}
+		if oobn > 0 {
+			messages, err := unix.ParseSocketControlMessage(oob[:oobn])
+			if err != nil {
+				return bad(err)
+			}
+			for _, control := range messages {
+				if control.Header.Level != unix.SOL_SOCKET || control.Header.Type != unix.SCM_RIGHTS {
+					return bad(errors.New("invalid menu descriptor"))
+				}
+				got, err := unix.ParseUnixRights(&control)
+				if err != nil {
+					return bad(err)
+				}
+				for _, fd := range got {
+					unix.CloseOnExec(fd)
+				}
+				fds = append(fds, got...)
+			}
+			if len(fds) > 1 {
+				return bad(errors.New("too many menu descriptors"))
+			}
+		}
+		line = append(line, buf[:n]...)
+		if len(line) > maxReply {
+			return bad(errors.New("menu response too large"))
+		}
+		if end := bytes.IndexByte(line, '\n'); end >= 0 {
+			if end != len(line)-1 {
+				return bad(errors.New("extra menu response bytes"))
+			}
+			var result reply
+			if err := json.Unmarshal(line[:end], &result); err != nil {
+				return bad(err)
+			}
+			if !result.OK {
+				if result.Error == nil {
+					return bad(errors.New("menu request rejected without an error"))
+				}
+				return bad(fmt.Errorf("menu request rejected: %s %s", result.Error.Code, result.Error.Message))
+			}
+			return result, fds, nil
+		}
+	}
+}
+
+func (c *Client) Status(ctx context.Context) (Status, error) {
+	conn, err := c.dial(ctx)
+	if err != nil {
+		return Status{}, err
+	}
+	defer conn.Close()
+	if err := send(conn, map[string]any{"protocol": 2, "operation": "status"}, -1); err != nil {
+		return Status{}, err
+	}
+	result, fds, err := receive(conn)
+	for _, fd := range fds {
+		unix.Close(fd)
+	}
+	if err != nil {
+		return Status{}, err
+	}
+	if len(fds) != 0 {
+		return Status{}, errors.New("status returned a descriptor")
+	}
+	if result.MenuDisplay == nil {
+		return Status{}, nil
+	}
+	s := *result.MenuDisplay
+	if !s.Available {
+		return s, nil
+	}
+	if s.Generation == 0 || s.Width != Width || s.Height != Height || s.Stride != Stride || s.ByteCount != FrameBytes ||
+		s.SlotBytes != SlotBytes || s.Slots != Slots || s.Format != Format {
+		return Status{}, errors.New("unsupported menu geometry")
+	}
+	return s, nil
+}
+
+// StartupStatus reads runtime state and preserves session focus and display
+// errors for a launcher restarting while a machine remains active.
+func (c *Client) StartupStatus(ctx context.Context) (StartupStatus, error) {
+	conn, err := c.dial(ctx)
+	if err != nil {
+		return StartupStatus{}, err
+	}
+	defer conn.Close()
+	pid, start, err := startupRuntimePeer(conn)
+	if err != nil {
+		return StartupStatus{}, err
+	}
+	if err = send(conn, map[string]any{"protocol": 2, "operation": "status"}, -1); err != nil {
+		return StartupStatus{}, err
+	}
+	result, fds, err := receive(conn)
+	for _, fd := range fds {
+		unix.Close(fd)
+	}
+	if err != nil {
+		return StartupStatus{}, err
+	}
+	if len(fds) != 0 {
+		return StartupStatus{}, errors.New("status returned a descriptor")
+	}
+	if result.State == "" || result.Error != nil {
+		return StartupStatus{}, errors.New("runtime state unavailable")
+	}
+	pidAfter, startAfter, err := startupRuntimePeer(conn)
+	if err != nil || pidAfter != pid || startAfter != start {
+		return StartupStatus{}, errors.New("runtime process changed during startup observation")
+	}
+	observed := StartupStatus{State: result.State, Plane: result.MenuDisplay, RuntimePID: pid, RuntimeStart: start}
+	if result.ActivePackage != nil {
+		observed.PackageID = result.ActivePackage.PackageID
+	}
+	if result.Generation != nil {
+		observed.Generation = *result.Generation
+	}
+	if p := observed.Plane; p != nil {
+		if p.Error != nil {
+			return StartupStatus{}, errors.New("runtime display state unavailable")
+		}
+		if p.Session && (!p.availablePresent || (p.Focus != "machine" && p.Focus != "launcher") || (!p.Available && p.Focus != "machine")) {
+			return StartupStatus{}, errors.New("runtime session plane state incomplete")
+		}
+	}
+	return observed, nil
+}
+
+// startupRuntimePeer uses the already-connected runtime socket, so a
+// reused package/generation from a restarted daemon cannot be silently
+// accepted as the earlier observation.
+func startupRuntimePeer(conn *net.UnixConn) (int, string, error) {
+	raw, err := conn.SyscallConn()
+	if err != nil {
+		return 0, "", err
+	}
+	var cred *unix.Ucred
+	var inner error
+	if err = raw.Control(func(fd uintptr) { cred, inner = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED) }); err != nil {
+		return 0, "", err
+	}
+	if inner != nil || cred == nil || cred.Pid <= 0 || cred.Uid != uint32(os.Geteuid()) {
+		return 0, "", errors.New("runtime peer identity unavailable")
+	}
+	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", cred.Pid))
+	if err != nil {
+		return 0, "", err
+	}
+	end := strings.LastIndexByte(string(data), ')')
+	if end < 0 {
+		return 0, "", errors.New("invalid runtime process stat")
+	}
+	fields := strings.Fields(string(data[end+1:]))
+	if len(fields) < 20 || fields[0] == "Z" || fields[0] == "X" || fields[19] == "" {
+		return 0, "", errors.New("runtime process is not live")
+	}
+	return int(cred.Pid), fields[19], nil
+}

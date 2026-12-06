@@ -1,0 +1,31 @@
+{
+ "kit_serial": "TRWU8J8G",
+ "kit_id": "de25-j8g",
+ "core_id": "fes.zx80",
+ "model": "zx80",
+ "package_id": "96c7a8e173b059eb72fcbe7e47cc116baaab0963bdaf0901b1db3cc5f190ef82",
+ "package_sha256": "f406b30391c764d1e446922822297591fdd261431c8a5ef2ae4e3c0fdbc34aa5",
+ "source_revision": "b041c4adf311c1fbbb55a17eae010eceb5270845",
+ "date": "2026-12-05",
+ "conformance": "PASS",
+ "corpus": "PASS",
+ "verdict": "PASS",
+ "record": "docs/validation/2026-12-05-de25-zx81-family-k12/summary.md",
+ "smoke": "docs/validation/2026-12-05-de25-zx81-family-k12/smoke-receipt-zx80.json",
+ "kit_runs": "docs/validation/2026-12-05-de25-zx81-family-k12/kit-runs.json",
+ "corpus_plan": "docs/plans/zx81-game-corpus.md (cases Z6)",
+ "cases": {
+  "Z6": {
+   "r1": "PASS",
+   "r2": "PASS",
+   "verdict": "PASS"
+  }
+ },
+ "black_frames": {
+  "rule": "peak luma <= 7 (#2453)",
+  "stills": "1 of 1144 smoke, conformance and hold stills: K12s7 fes.ts1500 20-home-after-stop.png (the smoke home_after_stop failure)",
+  "cadence_videos": "0 of 16800 frames (14 cadence videos, 20 s, 60 fps encodes)",
+  "in_play_windows": "0 of 6600 raw frames (11 runs, 20 s each at the capture rate; ../2026-12-01-de25-zx81-game-acceptance/kit/livecheck.py)"
+ },
+ "audio": "silent in every counted run (../2026-12-01-de25-zx81-game-acceptance/kit/audiocheck.py limits: peak 1000, RMS 300)"
+}

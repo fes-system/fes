@@ -1,0 +1,33 @@
+{
+  "classification": "de25-at-shell-live-cpu-boundary-area-diagnostic",
+  "motherboard_revision": "dcb81c53e19700b66bd7412c95a8964e30408ca7",
+  "seed": 2,
+  "arm": "scalar",
+  "engine_sources_sha256": {
+    "fes_x87_pkg.sv": "86334f83339b10b47598044b74b510bac5829d52f7cbd4eb379570d2f90dd64d",
+    "fes_x87_fast.sv": "48f5155ef4ce38f255928503d63b65d57d0625c69907df87bf34e1965625a230",
+    "fes_x87_slow.sv": "45f43d52b5a92c24e99c47a613b1a8c588bd449391d2df9461441aa02ea4e369",
+    "fes_x87_core.sv": "08d51ddbfc2ac9457e84f374cedf695b1b5eb4d027b20870c23193839aff3405",
+    "fes_x87_round.sv": "e642ba79dde9d898ad20259ae6ec5961ed2bfc4001f32ad2c3d3df2a84d70b01",
+    "pcp5_uv.sv": "1188c0ab21e293c5f4804b928a2b51ef9bdba61ebd485280ff87beb5d1a6afff",
+    "pcp5_fp.sv": "fe055daf554709263974436e9301b9f935c1089e2c8dc70cc96ccf753498017b",
+    "pcp5_exec.sv": "2b4b34a606ea37e1ff78d52bac5b761d9109a1f06e5e2b402cec8ac126d02709",
+    "pcp5_ram.sv": "2900d6231e3734fa52dd72a151d93f23ed3fd9739a8bfd713ae1dce20e2e2540",
+    "pcp5_cached_exec.sv": "614c035e8a22618e4be3295abad383921075c4444b2c536d5924e185176c44aa"
+  },
+  "fixture_sha256": "4949736ae2df6575905670996bf475b86407b7b6169734fe029feccc8144e37a",
+  "driver_sha256": "22e2ee57469cf46f1d4974f2f5787ada9ef2713453e27a0fd07ad9822f5f098c",
+  "machine_clock_hz": 111904762,
+  "hardware_acceptance": false,
+  "build_id": "b3604aaafd6ddfeac3be27024cc257b9",
+  "machine_netlist_sha256": "312b68ef515073c8e835ecb4bd8ebd4974bbc3c824e0b5c58fc459db589f72a5",
+  "previous_scalar_comparison": {
+    "changed_engine_sources": [
+      "fes_mailbox/pcp5_cached_exec.sv",
+      "fes_mailbox/pcp5_exec.sv",
+      "fes_mailbox/pcp5_ram.sv"
+    ],
+    "identical_staged_files": 58,
+    "normalized_netlist_sha256": "acfde83ceffdee3c710f97bf7f11d7dfdc605c4d98d840c594c31cf8a5ee7644"
+  }
+}

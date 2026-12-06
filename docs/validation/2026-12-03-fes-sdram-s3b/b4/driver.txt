@@ -1,0 +1,6 @@
+START lander-hilq D25 fes#2658 @ f38e6a01fd6300233f892c3c242dd62341a0d69b
+package 1/2: fes.ramtest.sdram aa796dc232b59af648fbb528d11d39e274c3c75dc988a9cee86fe7a104ec20f5.fcore
+package 2/2: fes.ramtest.sdram100c3 1f5ef1b7423348184a9f3a1201b65d608cf04f6c32c1f447bdfb26b3ae78576c.fcore
+fes.ramtest.sdram100c3 package lifecycle smoke rc=1
+restored MENU verified in /home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/restore-menu.DWsIDb/1.png (OCR /home/deano/fes-scratch/fes-sdram-s3b-b4/run-20261205T092341Z/out/restore-menu.DWsIDb/1.txt)
+restore verified; J8G released FREE (baseline verified)

@@ -1,0 +1,2214 @@
+# FES package producers (format 2: ROM-less cores; format 3: ZX81, SMS,
+# SG-1000, Apple II, C64, Spectrum, Atari ST; format 4: Coleco). Paths are
+# relative to the selected misteross source.
+version = 1
+
+[[recipes]]
+core_id = "fes.menu"
+identity_version = 2
+producer_script = "scripts/build_fes_menu_package.py"
+producer_module = "scripts.build_fes_menu_package"
+authenticate = "_authenticate_tools"
+lock_path = "cores/fes-menu/toolchain.lock"
+gpu_router = "HIP"
+hip_architectures = "gfx1100;gfx1201"
+selection_filename = "fes-menu.package-selection.toml"
+package_dir_env = "FES_MENU_PACKAGE_DIR"
+package_selection_env = "FES_MENU_PACKAGE_SELECTION"
+quartus_role = "no oracle required"
+
+
+[recipes.pnr]
+seeds = [5, 1, 2, 3, 4, 6, 7, 8]
+timing_weights = [10]
+search_weights = [10]
+critexp = 2
+freq = "74.25"
+qsf = "cores/fes-splash/constraints.qsf"
+sdc = "boards/de10nano/clocks.sdc"
+router = "gpu"
+backend = "HIP"
+gpu_device = "lease"
+timeout_s = 1800
+threads = 1
+timing_allow_fail = true
+argv_style = "search"
+extra = []
+unset_env = ["CUDA_VISIBLE_DEVICES", "FES_GPU_IDS", "HIP_VISIBLE_DEVICES", "NEXTPNR_MISTRAL_PLACED_REDUCTION", "NEXTPNR_MISTRAL_PLACED_TIMEOUT", "NEXTPNR_MISTRAL_PLACED_TIMEOUT_REGION", "NEXTPNR_MISTRAL_RETAINED_ENABLE", "OMP_NUM_THREADS", "ROCR_VISIBLE_DEVICES"]
+compress_rbf = true
+detailed_timing_report = true
+clocks = [{ name = "*", mhz = 74.25 }]
+env = { PATH = "<TOOLCHAIN_BIN>:/usr/bin:/bin", HOME = "<PRIVATE_HOME>", LANG = "C", LC_ALL = "C", TZ = "UTC" }
+
+optional_env = {}
+[recipes.pnr.flags]
+randomize_seed = false
+placer = "heap"
+cstrweight = "unset"
+starttemp = "unset"
+pack_only = false
+no_route = false
+no_place = false
+no_pack = false
+ignore_loops = false
+ignore_rel_clk = false
+no_tmdriv = false
+sdf_cvc = false
+no_print_critical_path_source = false
+placer_heap_alpha = 0.1
+placer_heap_beta = 0.9
+placer_heap_cell_placement_timeout = 8
+placer_heap_no_ctrl_set = false
+static_dump_density = false
+parallel_refine = false
+router2_heatmap = "unset"
+tmg_ripup = false
+router2_tmg_ripup = false
+router2_alt_weights = false
+gpu_batches = "unset"
+gpu_cpu = false
+gpu_perf = false
+gpu_telemetry = "unset"
+gpu_opt = []
+timing_report_paths = 1
+seed_racing_contract = false
+fes_scaffold = false
+fes_cart = "unset"
+fes_cart_region = "unset"
+fes_slot_clock = "unset"
+fes_cram_region = "unset"
+mistral_ff4 = false
+mistral_clkb = false
+replicate_enables = 0
+remap_critical = "unset"
+remap_optimize_pins = false
+remap_preserve_ffs = false
+remap_plan = "unset"
+remap_post_plan = "unset"
+remap_comb_critical = "unset"
+remap_comb_candidate = "unset"
+remap_comb_plan = "unset"
+remap_decompose_critical = "unset"
+remap_decompose_candidate = "unset"
+remap_lut_pair_critical = "unset"
+remap_lut_pair_candidate = "unset"
+remap_lut_pair_compose_copy = false
+remap_lut_driver_critical = "unset"
+remap_lut_driver_candidate = "unset"
+remap_candidate = "unset"
+remap_groups = 1
+balance_reduction_root = []
+
+[[recipes]]
+core_id = "fes.pong"
+identity_version = 2
+producer_script = "scripts/build_fes_pong.py"
+producer_module = "scripts.build_fes_pong"
+authenticate = "_authenticate_tools"
+lock_path = "cores/fes-pong/toolchain.lock"
+gpu_router = "HIP"
+hip_architectures = "gfx1100;gfx1201"
+selection_filename = "fes-pong.package-selection.toml"
+package_dir_env = "FES_PONG_PACKAGE_DIR"
+package_selection_env = "FES_PONG_PACKAGE_SELECTION"
+quartus_role = "check only when a twin exists"
+
+
+[recipes.pnr]
+seeds = [1, 2, 3, 4, 5, 6, 7, 8]
+timing_weights = [10]
+search_weights = [10]
+critexp = 2
+freq = "74.25"
+qsf = "cores/fes-pong/constraints.qsf"
+sdc = "boards/de10nano/clocks.sdc"
+router = "gpu"
+backend = "HIP"
+gpu_device = "lease"
+timeout_s = 1800
+threads = 1
+timing_allow_fail = true
+argv_style = "search"
+extra = []
+unset_env = ["CUDA_VISIBLE_DEVICES", "FES_GPU_IDS", "HIP_VISIBLE_DEVICES", "NEXTPNR_MISTRAL_PLACED_REDUCTION", "NEXTPNR_MISTRAL_PLACED_TIMEOUT", "NEXTPNR_MISTRAL_PLACED_TIMEOUT_REGION", "NEXTPNR_MISTRAL_RETAINED_ENABLE", "OMP_NUM_THREADS", "ROCR_VISIBLE_DEVICES"]
+compress_rbf = true
+detailed_timing_report = true
+clocks = [{ name = "*", mhz = 74.25 }]
+env = { PATH = "<TOOLCHAIN_BIN>:/usr/bin:/bin", HOME = "<PRIVATE_HOME>", LANG = "C", LC_ALL = "C", TZ = "UTC" }
+
+optional_env = {}
+[recipes.pnr.flags]
+randomize_seed = false
+placer = "heap"
+cstrweight = "unset"
+starttemp = "unset"
+pack_only = false
+no_route = false
+no_place = false
+no_pack = false
+ignore_loops = false
+ignore_rel_clk = false
+no_tmdriv = false
+sdf_cvc = false
+no_print_critical_path_source = false
+placer_heap_alpha = 0.1
+placer_heap_beta = 0.9
+placer_heap_cell_placement_timeout = 8
+placer_heap_no_ctrl_set = false
+static_dump_density = false
+parallel_refine = false
+router2_heatmap = "unset"
+tmg_ripup = false
+router2_tmg_ripup = false
+router2_alt_weights = false
+gpu_batches = "unset"
+gpu_cpu = false
+gpu_perf = false
+gpu_telemetry = "unset"
+gpu_opt = []
+timing_report_paths = 1
+seed_racing_contract = false
+fes_scaffold = false
+fes_cart = "unset"
+fes_cart_region = "unset"
+fes_slot_clock = "unset"
+fes_cram_region = "unset"
+mistral_ff4 = false
+mistral_clkb = false
+replicate_enables = 0
+remap_critical = "unset"
+remap_optimize_pins = false
+remap_preserve_ffs = false
+remap_plan = "unset"
+remap_post_plan = "unset"
+remap_comb_critical = "unset"
+remap_comb_candidate = "unset"
+remap_comb_plan = "unset"
+remap_decompose_critical = "unset"
+remap_decompose_candidate = "unset"
+remap_lut_pair_critical = "unset"
+remap_lut_pair_candidate = "unset"
+remap_lut_pair_compose_copy = false
+remap_lut_driver_critical = "unset"
+remap_lut_driver_candidate = "unset"
+remap_candidate = "unset"
+remap_groups = 1
+balance_reduction_root = []
+arrival_pin_assignment = false
+isolated_lut_placement = false
+critical_cohort_budget = 0
+critical_cohort_report = "unset"
+critical_cohort_model_out = "unset"
+mistral_dsp_signed_lanes = false
+set = []
+gpu_required = false
+router2_profile = "unset"
+
+[[recipes]]
+core_id = "fes.zx81"
+identity_version = 2
+toolchain = "quartus"
+front_end = "quartus-lite"
+producer_script = "scripts/build_fes_zx81_quartus.py"
+producer_module = "scripts.build_fes_zx81_quartus"
+producer_arguments = ["--model", "zx81"]
+producer_options = { model = "zx81" }
+authenticate = "authenticate_tools"
+lock_path = "cores/fes-zx81/quartus.lock"
+selection_filename = "fes-zx81.package-selection.toml"
+package_dir_env = "FES_ZX81_PACKAGE_DIR"
+package_selection_env = "FES_ZX81_PACKAGE_SELECTION"
+quartus_role = "primary ZX81-family package producer; nextpnr is advisory (config/advisory-pnr-recipes.toml)"
+
+[recipes.quartus]
+version = "Version 17.0.2 Build 602 07/19/2017 SJ Lite Edition"
+edition = "lite"
+device_family = "cyclonev"
+seeds = [1, 2, 3]
+threads = 4
+
+[[recipes]]
+core_id = "fes.zx80"
+identity_version = 2
+toolchain = "quartus"
+front_end = "quartus-lite"
+producer_script = "scripts/build_fes_zx81_quartus.py"
+producer_module = "scripts.build_fes_zx81_quartus"
+producer_arguments = ["--model", "zx80"]
+producer_options = { model = "zx80" }
+authenticate = "authenticate_tools"
+lock_path = "cores/fes-zx81/quartus.lock"
+selection_filename = "fes-zx80.package-selection.toml"
+package_dir_env = "FES_ZX80_PACKAGE_DIR"
+package_selection_env = "FES_ZX80_PACKAGE_SELECTION"
+quartus_role = "primary ZX81-family package producer; nextpnr is advisory (config/advisory-pnr-recipes.toml)"
+
+[recipes.quartus]
+version = "Version 17.0.2 Build 602 07/19/2017 SJ Lite Edition"
+edition = "lite"
+device_family = "cyclonev"
+seeds = [1, 2, 3]
+threads = 4
+
+[[recipes]]
+core_id = "fes.ts1000"
+identity_version = 2
+toolchain = "quartus"
+front_end = "quartus-lite"
+producer_script = "scripts/build_fes_zx81_quartus.py"
+producer_module = "scripts.build_fes_zx81_quartus"
+producer_arguments = ["--model", "ts1000"]
+producer_options = { model = "ts1000" }
+authenticate = "authenticate_tools"
+lock_path = "cores/fes-zx81/quartus.lock"
+selection_filename = "fes-ts1000.package-selection.toml"
+package_dir_env = "FES_TS1000_PACKAGE_DIR"
+package_selection_env = "FES_TS1000_PACKAGE_SELECTION"
+quartus_role = "primary ZX81-family package producer; nextpnr is advisory (config/advisory-pnr-recipes.toml)"
+
+[recipes.quartus]
+version = "Version 17.0.2 Build 602 07/19/2017 SJ Lite Edition"
+edition = "lite"
+device_family = "cyclonev"
+seeds = [1, 2, 3]
+threads = 4
+
+[[recipes]]
+core_id = "fes.ts1500"
+identity_version = 2
+toolchain = "quartus"
+front_end = "quartus-lite"
+producer_script = "scripts/build_fes_zx81_quartus.py"
+producer_module = "scripts.build_fes_zx81_quartus"
+producer_arguments = ["--model", "ts1500"]
+producer_options = { model = "ts1500" }
+authenticate = "authenticate_tools"
+lock_path = "cores/fes-zx81/quartus.lock"
+selection_filename = "fes-ts1500.package-selection.toml"
+package_dir_env = "FES_TS1500_PACKAGE_DIR"
+package_selection_env = "FES_TS1500_PACKAGE_SELECTION"
+quartus_role = "primary ZX81-family package producer; nextpnr is advisory (config/advisory-pnr-recipes.toml)"
+
+[recipes.quartus]
+version = "Version 17.0.2 Build 602 07/19/2017 SJ Lite Edition"
+edition = "lite"
+device_family = "cyclonev"
+seeds = [1, 2, 3]
+threads = 4
+
+[[recipes]]
+core_id = "fes.coleco"
+identity_version = 2
+producer_script = "scripts/build_fes_coleco_socket_v2.py"
+producer_module = "scripts.build_fes_coleco_socket_v2"
+producer_options = { native_video = true }
+video_profiles = ["direct", "scanlines"]
+authenticate = "authenticate_tools"
+lock_path = "cores/fes-coleco/toolchain.lock"
+gpu_router = "HIP"
+hip_architectures = "gfx1100;gfx1201"
+selection_filename = "fes-coleco.package-selection.toml"
+package_dir_env = "FES_COLECO_PACKAGE_DIR"
+package_selection_env = "FES_COLECO_PACKAGE_SELECTION"
+quartus_role = "bring-up/check oracle"
+
+
+[recipes.pnr]
+seeds = [3, 4, 5, 1, 2, 6, 7, 8, 9, 10]
+timing_weights = [2000, 1000]
+search_weights = [2000, 1000]
+critexp = 5
+freq = "74.25"
+qsf = "cores/fes-coleco/constraints-oss.qsf"
+sdc = "cores/fes-coleco/clocks-oss.sdc"
+router = "gpu"
+backend = "HIP"
+gpu_device = "lease"
+timeout_s = 600
+threads = 1
+timing_allow_fail = true
+argv_style = "search"
+extra = []
+unset_env = ["CUDA_VISIBLE_DEVICES", "FES_GPU_IDS", "HIP_VISIBLE_DEVICES", "NEXTPNR_MISTRAL_PLACED_REDUCTION", "NEXTPNR_MISTRAL_PLACED_TIMEOUT", "NEXTPNR_MISTRAL_PLACED_TIMEOUT_REGION", "NEXTPNR_MISTRAL_RETAINED_ENABLE", "OMP_NUM_THREADS", "ROCR_VISIBLE_DEVICES"]
+compress_rbf = true
+detailed_timing_report = true
+clocks = [{ name = "*", mhz = 52.224 }, { name = "*", mhz = 74.25 }, { name = "*", mhz = 12.288 }]
+env = { PATH = "<TOOLCHAIN_BIN>:/usr/bin:/bin", HOME = "<PRIVATE_HOME>", LANG = "C", LC_ALL = "C", TZ = "UTC" }
+
+optional_env = { CUDA_DEVICE_ORDER = "PCI_BUS_ID" }
+[recipes.pnr.flags]
+randomize_seed = false
+placer = "heap"
+cstrweight = "unset"
+starttemp = "unset"
+pack_only = false
+no_route = false
+no_place = false
+no_pack = false
+ignore_loops = false
+ignore_rel_clk = false
+no_tmdriv = false
+sdf_cvc = false
+no_print_critical_path_source = false
+placer_heap_alpha = 0.1
+placer_heap_beta = 0.9
+placer_heap_cell_placement_timeout = 8
+placer_heap_no_ctrl_set = false
+static_dump_density = false
+parallel_refine = false
+router2_heatmap = "unset"
+tmg_ripup = false
+router2_tmg_ripup = false
+router2_alt_weights = false
+gpu_batches = "unset"
+gpu_cpu = false
+gpu_perf = false
+gpu_telemetry = "unset"
+gpu_opt = []
+timing_report_paths = 1
+seed_racing_contract = false
+fes_scaffold = false
+fes_cart = "unset"
+fes_cart_region = "unset"
+fes_slot_clock = "unset"
+fes_cram_region = "unset"
+mistral_ff4 = false
+mistral_clkb = false
+replicate_enables = 0
+remap_critical = "unset"
+remap_optimize_pins = false
+remap_preserve_ffs = false
+remap_plan = "unset"
+remap_post_plan = "unset"
+remap_comb_critical = "unset"
+remap_comb_candidate = "unset"
+remap_comb_plan = "unset"
+remap_decompose_critical = "unset"
+remap_decompose_candidate = "unset"
+remap_lut_pair_critical = "unset"
+remap_lut_pair_candidate = "unset"
+remap_lut_pair_compose_copy = false
+remap_lut_driver_critical = "unset"
+remap_lut_driver_candidate = "unset"
+remap_candidate = "unset"
+remap_groups = 1
+balance_reduction_root = []
+
+[[recipes]]
+core_id = "fes.sms"
+identity_version = 2
+producer_script = "scripts/build_fes_sms_oss.py"
+producer_module = "scripts.build_fes_sms_oss"
+authenticate = "_authenticate_sms_tools"
+lock_path = "cores/fes-sms/toolchain.lock"
+gpu_router = "HIP"
+hip_architectures = "gfx1100;gfx1201"
+selection_filename = "fes-sms.package-selection.toml"
+package_dir_env = "FES_SMS_PACKAGE_DIR"
+package_selection_env = "FES_SMS_PACKAGE_SELECTION"
+quartus_role = "bring-up/check oracle"
+
+
+[recipes.pnr]
+seeds = [3, 10, 12, 2, 4, 5, 7, 1]
+timing_weights = [1000, 300]
+search_weights = [1000, 300]
+critexp = 5
+freq = "74.25"
+qsf = "cores/fes-sms/constraints-oss.qsf"
+sdc = "cores/fes-sms/clocks-oss.sdc"
+router = "gpu"
+backend = "HIP"
+gpu_device = "lease"
+timeout_s = 600
+threads = 1
+timing_allow_fail = true
+argv_style = "search"
+extra = []
+unset_env = ["CUDA_VISIBLE_DEVICES", "FES_GPU_IDS", "HIP_VISIBLE_DEVICES", "NEXTPNR_MISTRAL_PLACED_REDUCTION", "NEXTPNR_MISTRAL_PLACED_TIMEOUT", "NEXTPNR_MISTRAL_PLACED_TIMEOUT_REGION", "NEXTPNR_MISTRAL_RETAINED_ENABLE", "OMP_NUM_THREADS", "ROCR_VISIBLE_DEVICES"]
+compress_rbf = true
+detailed_timing_report = true
+clocks = [{ name = "system_clock.clocks[0]", mhz = 52.224 }, { name = "*", mhz = 74.25 }, { name = "system_clock.clocks[1]", mhz = 12.288 }]
+env = { PATH = "<TOOLCHAIN_BIN>:/usr/bin:/bin", HOME = "<PRIVATE_HOME>", LANG = "C", LC_ALL = "C", TZ = "UTC" }
+
+optional_env = { CUDA_DEVICE_ORDER = "PCI_BUS_ID" }
+[recipes.pnr.flags]
+randomize_seed = false
+placer = "heap"
+cstrweight = "unset"
+starttemp = "unset"
+pack_only = false
+no_route = false
+no_place = false
+no_pack = false
+ignore_loops = false
+ignore_rel_clk = false
+no_tmdriv = false
+sdf_cvc = false
+no_print_critical_path_source = false
+placer_heap_alpha = 0.1
+placer_heap_beta = 0.9
+placer_heap_cell_placement_timeout = 8
+placer_heap_no_ctrl_set = false
+static_dump_density = false
+parallel_refine = false
+router2_heatmap = "unset"
+tmg_ripup = false
+router2_tmg_ripup = false
+router2_alt_weights = false
+gpu_batches = "unset"
+gpu_cpu = false
+gpu_perf = false
+gpu_telemetry = "unset"
+gpu_opt = []
+timing_report_paths = 1
+seed_racing_contract = false
+fes_scaffold = false
+fes_cart = "unset"
+fes_cart_region = "unset"
+fes_slot_clock = "unset"
+fes_cram_region = "unset"
+mistral_ff4 = false
+mistral_clkb = false
+replicate_enables = 0
+remap_critical = "unset"
+remap_optimize_pins = false
+remap_preserve_ffs = false
+remap_plan = "unset"
+remap_post_plan = "unset"
+remap_comb_critical = "unset"
+remap_comb_candidate = "unset"
+remap_comb_plan = "unset"
+remap_decompose_critical = "unset"
+remap_decompose_candidate = "unset"
+remap_lut_pair_critical = "unset"
+remap_lut_pair_candidate = "unset"
+remap_lut_pair_compose_copy = false
+remap_lut_driver_critical = "unset"
+remap_lut_driver_candidate = "unset"
+remap_candidate = "unset"
+remap_groups = 1
+balance_reduction_root = []
+
+[[recipes]]
+core_id = "fes.sg1000"
+identity_version = 2
+producer_script = "scripts/build_fes_sg1000_oss.py"
+producer_module = "scripts.build_fes_sg1000_oss"
+authenticate = "_authenticate_sg1000_tools"
+lock_path = "cores/fes-sg1000/toolchain.lock"
+gpu_router = "HIP"
+hip_architectures = "gfx1100;gfx1201"
+selection_filename = "fes-sg1000.package-selection.toml"
+package_dir_env = "FES_SG1000_PACKAGE_DIR"
+package_selection_env = "FES_SG1000_PACKAGE_SELECTION"
+quartus_role = "bring-up/check oracle"
+
+
+[recipes.pnr]
+seeds = [2, 3, 4, 1, 5, 6, 7, 8, 9, 10]
+timing_weights = [2000, 1000]
+search_weights = [2000, 1000]
+critexp = 5
+freq = "74.25"
+qsf = "cores/fes-sg1000/constraints-oss.qsf"
+sdc = "cores/fes-sg1000/clocks-oss.sdc"
+router = "gpu"
+backend = "HIP"
+gpu_device = "lease"
+timeout_s = 1800
+threads = 1
+timing_allow_fail = true
+argv_style = "search"
+extra = []
+unset_env = ["CUDA_VISIBLE_DEVICES", "FES_GPU_IDS", "HIP_VISIBLE_DEVICES", "NEXTPNR_MISTRAL_PLACED_REDUCTION", "NEXTPNR_MISTRAL_PLACED_TIMEOUT", "NEXTPNR_MISTRAL_PLACED_TIMEOUT_REGION", "NEXTPNR_MISTRAL_RETAINED_ENABLE", "OMP_NUM_THREADS", "ROCR_VISIBLE_DEVICES"]
+compress_rbf = true
+detailed_timing_report = true
+clocks = [{ name = "system_clock.clocks[0]", mhz = 52.224 }, { name = "*", mhz = 74.25 }, { name = "system_clock.clocks[1]", mhz = 12.288 }]
+env = { PATH = "<TOOLCHAIN_BIN>:/usr/bin:/bin", HOME = "<PRIVATE_HOME>", LANG = "C", LC_ALL = "C", TZ = "UTC" }
+
+optional_env = { CUDA_DEVICE_ORDER = "PCI_BUS_ID" }
+[recipes.pnr.flags]
+randomize_seed = false
+placer = "heap"
+cstrweight = "unset"
+starttemp = "unset"
+pack_only = false
+no_route = false
+no_place = false
+no_pack = false
+ignore_loops = false
+ignore_rel_clk = false
+no_tmdriv = false
+sdf_cvc = false
+no_print_critical_path_source = false
+placer_heap_alpha = 0.1
+placer_heap_beta = 0.9
+placer_heap_cell_placement_timeout = 8
+placer_heap_no_ctrl_set = false
+static_dump_density = false
+parallel_refine = false
+router2_heatmap = "unset"
+tmg_ripup = false
+router2_tmg_ripup = false
+router2_alt_weights = false
+gpu_batches = "unset"
+gpu_cpu = false
+gpu_perf = false
+gpu_telemetry = "unset"
+gpu_opt = []
+timing_report_paths = 1
+seed_racing_contract = false
+fes_scaffold = false
+fes_cart = "unset"
+fes_cart_region = "unset"
+fes_slot_clock = "unset"
+fes_cram_region = "unset"
+mistral_ff4 = false
+mistral_clkb = false
+replicate_enables = 0
+remap_critical = "unset"
+remap_optimize_pins = false
+remap_preserve_ffs = false
+remap_plan = "unset"
+remap_post_plan = "unset"
+remap_comb_critical = "unset"
+remap_comb_candidate = "unset"
+remap_comb_plan = "unset"
+remap_decompose_critical = "unset"
+remap_decompose_candidate = "unset"
+remap_lut_pair_critical = "unset"
+remap_lut_pair_candidate = "unset"
+remap_lut_pair_compose_copy = false
+remap_lut_driver_critical = "unset"
+remap_lut_driver_candidate = "unset"
+remap_candidate = "unset"
+remap_groups = 1
+balance_reduction_root = []
+
+[[recipes]]
+core_id = "fes.apple2"
+identity_version = 2
+producer_script = "scripts/build_fes_apple2_oss.py"
+producer_module = "scripts.build_fes_apple2_oss"
+authenticate = "_authenticate_apple2_tools"
+lock_path = "cores/fes-apple2/toolchain.lock"
+# Product default is HIP. A CUDA exploratory route is not HIP seal evidence.
+gpu_router = "HIP"
+hip_architectures = "gfx1100;gfx1201"
+selection_filename = "fes-apple2.package-selection.toml"
+package_dir_env = "FES_APPLE2_PACKAGE_DIR"
+package_selection_env = "FES_APPLE2_PACKAGE_SELECTION"
+quartus_role = "no oracle required"
+
+
+[recipes.pnr]
+seeds = [5, 4, 2, 1, 3, 6, 7, 8, 9, 10]
+timing_weights = [2000]
+search_weights = [2000]
+critexp = 5
+freq = "74.25"
+qsf = "cores/fes-apple2/constraints-oss.qsf"
+sdc = "cores/fes-apple2/clocks-oss.sdc"
+router = "gpu"
+backend = "HIP"
+gpu_device = "lease"
+timeout_s = 600
+threads = 1
+timing_allow_fail = true
+argv_style = "search"
+extra = []
+unset_env = ["CUDA_VISIBLE_DEVICES", "FES_GPU_IDS", "HIP_VISIBLE_DEVICES", "NEXTPNR_MISTRAL_PLACED_REDUCTION", "NEXTPNR_MISTRAL_PLACED_TIMEOUT", "NEXTPNR_MISTRAL_PLACED_TIMEOUT_REGION", "NEXTPNR_MISTRAL_RETAINED_ENABLE", "OMP_NUM_THREADS", "ROCR_VISIBLE_DEVICES"]
+compress_rbf = true
+detailed_timing_report = true
+clocks = [{ name = "*", mhz = 52.224 }, { name = "*", mhz = 74.25 }, { name = "*", mhz = 12.288 }]
+env = { PATH = "<TOOLCHAIN_BIN>:/usr/bin:/bin", HOME = "<PRIVATE_HOME>", LANG = "C", LC_ALL = "C", TZ = "UTC" }
+
+optional_env = { CUDA_DEVICE_ORDER = "PCI_BUS_ID" }
+[recipes.pnr.flags]
+randomize_seed = false
+placer = "heap"
+cstrweight = "unset"
+starttemp = "unset"
+pack_only = false
+no_route = false
+no_place = false
+no_pack = false
+ignore_loops = false
+ignore_rel_clk = false
+no_tmdriv = false
+sdf_cvc = false
+no_print_critical_path_source = false
+placer_heap_alpha = 0.1
+placer_heap_beta = 0.9
+placer_heap_cell_placement_timeout = 8
+placer_heap_no_ctrl_set = false
+static_dump_density = false
+parallel_refine = false
+router2_heatmap = "unset"
+tmg_ripup = false
+router2_tmg_ripup = false
+router2_alt_weights = false
+gpu_batches = "unset"
+gpu_cpu = false
+gpu_perf = false
+gpu_telemetry = "unset"
+gpu_opt = []
+timing_report_paths = 1
+seed_racing_contract = false
+fes_scaffold = false
+fes_cart = "unset"
+fes_cart_region = "unset"
+fes_slot_clock = "unset"
+fes_cram_region = "unset"
+mistral_ff4 = false
+mistral_clkb = false
+replicate_enables = 0
+remap_critical = "unset"
+remap_optimize_pins = false
+remap_preserve_ffs = false
+remap_plan = "unset"
+remap_post_plan = "unset"
+remap_comb_critical = "unset"
+remap_comb_candidate = "unset"
+remap_comb_plan = "unset"
+remap_decompose_critical = "unset"
+remap_decompose_candidate = "unset"
+remap_lut_pair_critical = "unset"
+remap_lut_pair_candidate = "unset"
+remap_lut_pair_compose_copy = false
+remap_lut_driver_critical = "unset"
+remap_lut_driver_candidate = "unset"
+remap_candidate = "unset"
+remap_groups = 1
+balance_reduction_root = []
+
+[[recipes]]
+core_id = "fes.c64"
+identity_version = 2
+producer_script = "scripts/build_fes_c64_oss.py"
+producer_module = "scripts.build_fes_c64_oss"
+producer_arguments = ["--model", "pal"]
+producer_options = { model = "pal" }
+authenticate = "_authenticate_c64_tools"
+lock_path = "cores/fes-c64/toolchain.lock"
+gpu_router = "HIP"
+hip_architectures = "gfx1100;gfx1201"
+selection_filename = "fes-c64.package-selection.toml"
+package_dir_env = "FES_C64_PACKAGE_DIR"
+package_selection_env = "FES_C64_PACKAGE_SELECTION"
+quartus_role = "no oracle required"
+
+
+[recipes.pnr]
+seeds = [5, 4, 2, 1, 3, 6, 7, 8, 9, 10]
+timing_weights = [2000]
+search_weights = [2000]
+critexp = 5
+freq = "74.25"
+qsf = "cores/fes-c64/constraints-oss.qsf"
+sdc = "cores/fes-c64/clocks-oss.sdc"
+router = "gpu"
+backend = "HIP"
+gpu_device = "lease"
+timeout_s = 600
+threads = 1
+timing_allow_fail = true
+argv_style = "search"
+extra = []
+unset_env = ["CUDA_VISIBLE_DEVICES", "FES_GPU_IDS", "HIP_VISIBLE_DEVICES", "NEXTPNR_MISTRAL_PLACED_REDUCTION", "NEXTPNR_MISTRAL_PLACED_TIMEOUT", "NEXTPNR_MISTRAL_PLACED_TIMEOUT_REGION", "NEXTPNR_MISTRAL_RETAINED_ENABLE", "OMP_NUM_THREADS", "ROCR_VISIBLE_DEVICES"]
+compress_rbf = true
+detailed_timing_report = true
+clocks = [{ name = "*", mhz = 52.224 }, { name = "*", mhz = 74.25 }, { name = "*", mhz = 12.288 }]
+env = { PATH = "<TOOLCHAIN_BIN>:/usr/bin:/bin", HOME = "<PRIVATE_HOME>", LANG = "C", LC_ALL = "C", TZ = "UTC" }
+
+optional_env = { CUDA_DEVICE_ORDER = "PCI_BUS_ID" }
+[recipes.pnr.flags]
+randomize_seed = false
+placer = "heap"
+cstrweight = "unset"
+starttemp = "unset"
+pack_only = false
+no_route = false
+no_place = false
+no_pack = false
+ignore_loops = false
+ignore_rel_clk = false
+no_tmdriv = false
+sdf_cvc = false
+no_print_critical_path_source = false
+placer_heap_alpha = 0.1
+placer_heap_beta = 0.9
+placer_heap_cell_placement_timeout = 8
+placer_heap_no_ctrl_set = false
+static_dump_density = false
+parallel_refine = false
+router2_heatmap = "unset"
+tmg_ripup = false
+router2_tmg_ripup = false
+router2_alt_weights = false
+gpu_batches = "unset"
+gpu_cpu = false
+gpu_perf = false
+gpu_telemetry = "unset"
+gpu_opt = []
+timing_report_paths = 1
+seed_racing_contract = false
+fes_scaffold = false
+fes_cart = "unset"
+fes_cart_region = "unset"
+fes_slot_clock = "unset"
+fes_cram_region = "unset"
+mistral_ff4 = false
+mistral_clkb = false
+replicate_enables = 0
+remap_critical = "unset"
+remap_optimize_pins = false
+remap_preserve_ffs = false
+remap_plan = "unset"
+remap_post_plan = "unset"
+remap_comb_critical = "unset"
+remap_comb_candidate = "unset"
+remap_comb_plan = "unset"
+remap_decompose_critical = "unset"
+remap_decompose_candidate = "unset"
+remap_lut_pair_critical = "unset"
+remap_lut_pair_candidate = "unset"
+remap_lut_pair_compose_copy = false
+remap_lut_driver_critical = "unset"
+remap_lut_driver_candidate = "unset"
+remap_candidate = "unset"
+remap_groups = 1
+balance_reduction_root = []
+
+[[recipes]]
+core_id = "fes.c64-ntsc"
+identity_version = 2
+producer_script = "scripts/build_fes_c64_oss.py"
+producer_module = "scripts.build_fes_c64_oss"
+producer_arguments = ["--model", "ntsc"]
+producer_options = { model = "ntsc" }
+authenticate = "_authenticate_c64_tools"
+lock_path = "cores/fes-c64/toolchain.lock"
+gpu_router = "HIP"
+hip_architectures = "gfx1100;gfx1201"
+selection_filename = "fes-c64-ntsc.package-selection.toml"
+package_dir_env = "FES_C64_NTSC_PACKAGE_DIR"
+package_selection_env = "FES_C64_NTSC_PACKAGE_SELECTION"
+quartus_role = "no oracle required"
+
+
+[recipes.pnr]
+seeds = [5, 4, 2, 1, 3, 6, 7, 8, 9, 10]
+timing_weights = [2000]
+search_weights = [2000]
+critexp = 5
+freq = "74.25"
+# The C64 producer adds the two cartridge socket reservations to its pinned base QSF.
+qsf = "build/fes-c64-ntsc-oss/socket.qsf"
+sdc = "cores/fes-c64/clocks-oss.sdc"
+router = "gpu"
+backend = "HIP"
+gpu_device = "lease"
+timeout_s = 600
+threads = 1
+timing_allow_fail = true
+argv_style = "search"
+extra = []
+unset_env = ["CUDA_VISIBLE_DEVICES", "FES_GPU_IDS", "HIP_VISIBLE_DEVICES", "NEXTPNR_MISTRAL_PLACED_REDUCTION", "NEXTPNR_MISTRAL_PLACED_TIMEOUT", "NEXTPNR_MISTRAL_PLACED_TIMEOUT_REGION", "NEXTPNR_MISTRAL_RETAINED_ENABLE", "OMP_NUM_THREADS", "ROCR_VISIBLE_DEVICES"]
+compress_rbf = true
+detailed_timing_report = true
+clocks = [{ name = "*", mhz = 52.224 }, { name = "*", mhz = 74.25 }, { name = "*", mhz = 12.288 }]
+env = { PATH = "<TOOLCHAIN_BIN>:/usr/bin:/bin", HOME = "<PRIVATE_HOME>", LANG = "C", LC_ALL = "C", TZ = "UTC" }
+
+optional_env = { CUDA_DEVICE_ORDER = "PCI_BUS_ID" }
+[recipes.pnr.flags]
+randomize_seed = false
+placer = "heap"
+cstrweight = "unset"
+starttemp = "unset"
+pack_only = false
+no_route = false
+no_place = false
+no_pack = false
+ignore_loops = false
+ignore_rel_clk = false
+no_tmdriv = false
+sdf_cvc = false
+no_print_critical_path_source = false
+placer_heap_alpha = 0.1
+placer_heap_beta = 0.9
+placer_heap_cell_placement_timeout = 8
+placer_heap_no_ctrl_set = false
+static_dump_density = false
+parallel_refine = false
+router2_heatmap = "unset"
+tmg_ripup = false
+router2_tmg_ripup = false
+router2_alt_weights = false
+gpu_batches = "unset"
+gpu_cpu = false
+gpu_perf = false
+gpu_telemetry = "unset"
+gpu_opt = []
+timing_report_paths = 1
+seed_racing_contract = false
+fes_scaffold = false
+fes_cart = "unset"
+fes_cart_region = "unset"
+fes_slot_clock = "unset"
+fes_cram_region = "unset"
+mistral_ff4 = false
+mistral_clkb = false
+replicate_enables = 0
+remap_critical = "unset"
+remap_optimize_pins = false
+remap_preserve_ffs = false
+remap_plan = "unset"
+remap_post_plan = "unset"
+remap_comb_critical = "unset"
+remap_comb_candidate = "unset"
+remap_comb_plan = "unset"
+remap_decompose_critical = "unset"
+remap_decompose_candidate = "unset"
+remap_lut_pair_critical = "unset"
+remap_lut_pair_candidate = "unset"
+remap_lut_pair_compose_copy = false
+remap_lut_driver_critical = "unset"
+remap_lut_driver_candidate = "unset"
+remap_candidate = "unset"
+remap_groups = 1
+balance_reduction_root = []
+
+[[recipes]]
+core_id = "fes.c64-early-ntsc"
+identity_version = 2
+producer_script = "scripts/build_fes_c64_oss.py"
+producer_module = "scripts.build_fes_c64_oss"
+producer_arguments = ["--model", "early-ntsc"]
+producer_options = { model = "early-ntsc" }
+authenticate = "_authenticate_c64_tools"
+lock_path = "cores/fes-c64/toolchain.lock"
+gpu_router = "HIP"
+hip_architectures = "gfx1100;gfx1201"
+selection_filename = "fes-c64-early-ntsc.package-selection.toml"
+package_dir_env = "FES_C64_EARLY_NTSC_PACKAGE_DIR"
+package_selection_env = "FES_C64_EARLY_NTSC_PACKAGE_SELECTION"
+quartus_role = "no oracle required"
+
+
+[recipes.pnr]
+seeds = [5, 4, 2, 1, 3, 6, 7, 8, 9, 10]
+timing_weights = [2000]
+search_weights = [2000]
+critexp = 5
+freq = "74.25"
+# The C64 producer adds the two cartridge socket reservations to its pinned base QSF.
+qsf = "build/fes-c64-early-ntsc-oss/socket.qsf"
+sdc = "cores/fes-c64/clocks-oss.sdc"
+router = "gpu"
+backend = "HIP"
+gpu_device = "lease"
+timeout_s = 600
+threads = 1
+timing_allow_fail = true
+argv_style = "search"
+extra = []
+unset_env = ["CUDA_VISIBLE_DEVICES", "FES_GPU_IDS", "HIP_VISIBLE_DEVICES", "NEXTPNR_MISTRAL_PLACED_REDUCTION", "NEXTPNR_MISTRAL_PLACED_TIMEOUT", "NEXTPNR_MISTRAL_PLACED_TIMEOUT_REGION", "NEXTPNR_MISTRAL_RETAINED_ENABLE", "OMP_NUM_THREADS", "ROCR_VISIBLE_DEVICES"]
+compress_rbf = true
+detailed_timing_report = true
+clocks = [{ name = "*", mhz = 52.224 }, { name = "*", mhz = 74.25 }, { name = "*", mhz = 12.288 }]
+env = { PATH = "<TOOLCHAIN_BIN>:/usr/bin:/bin", HOME = "<PRIVATE_HOME>", LANG = "C", LC_ALL = "C", TZ = "UTC" }
+
+optional_env = { CUDA_DEVICE_ORDER = "PCI_BUS_ID" }
+[recipes.pnr.flags]
+randomize_seed = false
+placer = "heap"
+cstrweight = "unset"
+starttemp = "unset"
+pack_only = false
+no_route = false
+no_place = false
+no_pack = false
+ignore_loops = false
+ignore_rel_clk = false
+no_tmdriv = false
+sdf_cvc = false
+no_print_critical_path_source = false
+placer_heap_alpha = 0.1
+placer_heap_beta = 0.9
+placer_heap_cell_placement_timeout = 8
+placer_heap_no_ctrl_set = false
+static_dump_density = false
+parallel_refine = false
+router2_heatmap = "unset"
+tmg_ripup = false
+router2_tmg_ripup = false
+router2_alt_weights = false
+gpu_batches = "unset"
+gpu_cpu = false
+gpu_perf = false
+gpu_telemetry = "unset"
+gpu_opt = []
+timing_report_paths = 1
+seed_racing_contract = false
+fes_scaffold = false
+fes_cart = "unset"
+fes_cart_region = "unset"
+fes_slot_clock = "unset"
+fes_cram_region = "unset"
+mistral_ff4 = false
+mistral_clkb = false
+replicate_enables = 0
+remap_critical = "unset"
+remap_optimize_pins = false
+remap_preserve_ffs = false
+remap_plan = "unset"
+remap_post_plan = "unset"
+remap_comb_critical = "unset"
+remap_comb_candidate = "unset"
+remap_comb_plan = "unset"
+remap_decompose_critical = "unset"
+remap_decompose_candidate = "unset"
+remap_lut_pair_critical = "unset"
+remap_lut_pair_candidate = "unset"
+remap_lut_pair_compose_copy = false
+remap_lut_driver_critical = "unset"
+remap_lut_driver_candidate = "unset"
+remap_candidate = "unset"
+remap_groups = 1
+balance_reduction_root = []
+
+[[recipes]]
+core_id = "fes.c64-pal-n"
+identity_version = 2
+producer_script = "scripts/build_fes_c64_oss.py"
+producer_module = "scripts.build_fes_c64_oss"
+producer_arguments = ["--model", "pal-n"]
+producer_options = { model = "pal-n" }
+authenticate = "_authenticate_c64_tools"
+lock_path = "cores/fes-c64/toolchain.lock"
+gpu_router = "HIP"
+hip_architectures = "gfx1100;gfx1201"
+selection_filename = "fes-c64-pal-n.package-selection.toml"
+package_dir_env = "FES_C64_PAL_N_PACKAGE_DIR"
+package_selection_env = "FES_C64_PAL_N_PACKAGE_SELECTION"
+quartus_role = "no oracle required"
+
+
+[recipes.pnr]
+seeds = [5, 12, 11, 4, 2, 1, 3, 6, 7, 8, 9, 10]
+timing_weights = [300]
+search_weights = [300]
+critexp = 5
+freq = "74.25"
+# The C64 producer adds the two cartridge socket reservations to its pinned base QSF.
+qsf = "build/fes-c64-pal-n-oss/socket.qsf"
+sdc = "cores/fes-c64/clocks-oss.sdc"
+router = "gpu"
+backend = "HIP"
+gpu_device = "lease"
+timeout_s = 600
+threads = 1
+timing_allow_fail = true
+argv_style = "search"
+extra = []
+unset_env = ["CUDA_VISIBLE_DEVICES", "FES_GPU_IDS", "HIP_VISIBLE_DEVICES", "NEXTPNR_MISTRAL_PLACED_REDUCTION", "NEXTPNR_MISTRAL_PLACED_TIMEOUT", "NEXTPNR_MISTRAL_PLACED_TIMEOUT_REGION", "NEXTPNR_MISTRAL_RETAINED_ENABLE", "OMP_NUM_THREADS", "ROCR_VISIBLE_DEVICES"]
+compress_rbf = true
+detailed_timing_report = true
+clocks = [{ name = "*", mhz = 52.224 }, { name = "*", mhz = 74.25 }, { name = "*", mhz = 12.288 }]
+env = { PATH = "<TOOLCHAIN_BIN>:/usr/bin:/bin", HOME = "<PRIVATE_HOME>", LANG = "C", LC_ALL = "C", TZ = "UTC" }
+
+optional_env = { CUDA_DEVICE_ORDER = "PCI_BUS_ID" }
+[recipes.pnr.flags]
+arrival_pin_assignment = true
+isolated_lut_placement = false
+critical_cohort_budget = 0
+critical_cohort_report = "unset"
+mistral_dsp_signed_lanes = false
+set = []
+gpu_required = false
+critical_cohort_model_out = "unset"
+router2_profile = "unset"
+randomize_seed = false
+placer = "heap"
+cstrweight = "unset"
+starttemp = "unset"
+pack_only = false
+no_route = false
+no_place = false
+no_pack = false
+ignore_loops = false
+ignore_rel_clk = false
+no_tmdriv = false
+sdf_cvc = false
+no_print_critical_path_source = false
+placer_heap_alpha = 0.1
+placer_heap_beta = 0.9
+placer_heap_cell_placement_timeout = 8
+placer_heap_no_ctrl_set = false
+static_dump_density = false
+parallel_refine = false
+router2_heatmap = "unset"
+tmg_ripup = false
+router2_tmg_ripup = false
+router2_alt_weights = false
+gpu_batches = "unset"
+gpu_cpu = false
+gpu_perf = false
+gpu_telemetry = "unset"
+gpu_opt = []
+timing_report_paths = 1
+seed_racing_contract = false
+fes_scaffold = false
+fes_cart = "unset"
+fes_cart_region = "unset"
+fes_slot_clock = "unset"
+fes_cram_region = "unset"
+mistral_ff4 = false
+mistral_clkb = false
+replicate_enables = 0
+remap_critical = "unset"
+remap_optimize_pins = false
+remap_preserve_ffs = false
+remap_plan = "unset"
+remap_post_plan = "unset"
+remap_comb_critical = "unset"
+remap_comb_candidate = "unset"
+remap_comb_plan = "unset"
+remap_decompose_critical = "unset"
+remap_decompose_candidate = "unset"
+remap_lut_pair_critical = "unset"
+remap_lut_pair_candidate = "unset"
+remap_lut_pair_compose_copy = false
+remap_lut_driver_critical = "unset"
+remap_lut_driver_candidate = "unset"
+remap_candidate = "unset"
+remap_groups = 1
+balance_reduction_root = []
+
+[[recipes]]
+core_id = "fes.c64c"
+identity_version = 2
+producer_script = "scripts/build_fes_c64_oss.py"
+producer_module = "scripts.build_fes_c64_oss"
+producer_arguments = ["--model", "pal", "--sid-model", "8580"]
+producer_options = { model = "pal", sid_model = "8580" }
+authenticate = "_authenticate_c64_tools"
+lock_path = "cores/fes-c64/toolchain.lock"
+gpu_router = "HIP"
+hip_architectures = "gfx1100;gfx1201"
+selection_filename = "fes-c64c.package-selection.toml"
+package_dir_env = "FES_C64C_PACKAGE_DIR"
+package_selection_env = "FES_C64C_PACKAGE_SELECTION"
+quartus_role = "no oracle required"
+
+
+[recipes.pnr]
+seeds = [5, 4, 2, 1, 3, 6, 7, 8, 9, 10]
+timing_weights = [2000]
+search_weights = [2000]
+critexp = 5
+freq = "74.25"
+qsf = "build/fes-c64-oss-8580/socket.qsf"
+sdc = "cores/fes-c64/clocks-oss.sdc"
+router = "gpu"
+backend = "HIP"
+gpu_device = "lease"
+timeout_s = 600
+threads = 1
+timing_allow_fail = true
+argv_style = "search"
+extra = []
+unset_env = ["CUDA_VISIBLE_DEVICES", "FES_GPU_IDS", "HIP_VISIBLE_DEVICES", "NEXTPNR_MISTRAL_PLACED_REDUCTION", "NEXTPNR_MISTRAL_PLACED_TIMEOUT", "NEXTPNR_MISTRAL_PLACED_TIMEOUT_REGION", "NEXTPNR_MISTRAL_RETAINED_ENABLE", "OMP_NUM_THREADS", "ROCR_VISIBLE_DEVICES"]
+compress_rbf = true
+detailed_timing_report = true
+clocks = [{ name = "*", mhz = 52.224 }, { name = "*", mhz = 74.25 }, { name = "*", mhz = 12.288 }]
+env = { PATH = "<TOOLCHAIN_BIN>:/usr/bin:/bin", HOME = "<PRIVATE_HOME>", LANG = "C", LC_ALL = "C", TZ = "UTC" }
+
+optional_env = { CUDA_DEVICE_ORDER = "PCI_BUS_ID" }
+[recipes.pnr.flags]
+randomize_seed = false
+placer = "heap"
+cstrweight = "unset"
+starttemp = "unset"
+pack_only = false
+no_route = false
+no_place = false
+no_pack = false
+ignore_loops = false
+ignore_rel_clk = false
+no_tmdriv = false
+sdf_cvc = false
+no_print_critical_path_source = false
+placer_heap_alpha = 0.1
+placer_heap_beta = 0.9
+placer_heap_cell_placement_timeout = 8
+placer_heap_no_ctrl_set = false
+static_dump_density = false
+parallel_refine = false
+router2_heatmap = "unset"
+tmg_ripup = false
+router2_tmg_ripup = false
+router2_alt_weights = false
+gpu_batches = "unset"
+gpu_cpu = false
+gpu_perf = false
+gpu_telemetry = "unset"
+gpu_opt = []
+timing_report_paths = 1
+seed_racing_contract = false
+fes_scaffold = false
+fes_cart = "unset"
+fes_cart_region = "unset"
+fes_slot_clock = "unset"
+fes_cram_region = "unset"
+mistral_ff4 = false
+mistral_clkb = false
+replicate_enables = 0
+remap_critical = "unset"
+remap_optimize_pins = false
+remap_preserve_ffs = false
+remap_plan = "unset"
+remap_post_plan = "unset"
+remap_comb_critical = "unset"
+remap_comb_candidate = "unset"
+remap_comb_plan = "unset"
+remap_decompose_critical = "unset"
+remap_decompose_candidate = "unset"
+remap_lut_pair_critical = "unset"
+remap_lut_pair_candidate = "unset"
+remap_lut_pair_compose_copy = false
+remap_lut_driver_critical = "unset"
+remap_lut_driver_candidate = "unset"
+remap_candidate = "unset"
+remap_groups = 1
+balance_reduction_root = []
+
+[[recipes]]
+core_id = "fes.c64c-ntsc"
+identity_version = 2
+producer_script = "scripts/build_fes_c64_oss.py"
+producer_module = "scripts.build_fes_c64_oss"
+producer_arguments = ["--model", "ntsc", "--sid-model", "8580"]
+producer_options = { model = "ntsc", sid_model = "8580" }
+authenticate = "_authenticate_c64_tools"
+lock_path = "cores/fes-c64/toolchain.lock"
+gpu_router = "HIP"
+hip_architectures = "gfx1100;gfx1201"
+selection_filename = "fes-c64c-ntsc.package-selection.toml"
+package_dir_env = "FES_C64C_NTSC_PACKAGE_DIR"
+package_selection_env = "FES_C64C_NTSC_PACKAGE_SELECTION"
+quartus_role = "no oracle required"
+
+
+[recipes.pnr]
+seeds = [5, 12, 11, 4, 2, 1, 3, 6, 7, 8, 9, 10]
+timing_weights = [300]
+search_weights = [300]
+critexp = 5
+freq = "74.25"
+# The C64 producer adds the two cartridge socket reservations to its pinned base QSF.
+qsf = "build/fes-c64-ntsc-oss-8580/socket.qsf"
+sdc = "cores/fes-c64/clocks-oss.sdc"
+router = "gpu"
+backend = "HIP"
+gpu_device = "lease"
+timeout_s = 600
+threads = 1
+timing_allow_fail = true
+argv_style = "search"
+extra = []
+unset_env = ["CUDA_VISIBLE_DEVICES", "FES_GPU_IDS", "HIP_VISIBLE_DEVICES", "NEXTPNR_MISTRAL_PLACED_REDUCTION", "NEXTPNR_MISTRAL_PLACED_TIMEOUT", "NEXTPNR_MISTRAL_PLACED_TIMEOUT_REGION", "NEXTPNR_MISTRAL_RETAINED_ENABLE", "OMP_NUM_THREADS", "ROCR_VISIBLE_DEVICES"]
+compress_rbf = true
+detailed_timing_report = true
+clocks = [{ name = "*", mhz = 52.224 }, { name = "*", mhz = 74.25 }, { name = "*", mhz = 12.288 }]
+env = { PATH = "<TOOLCHAIN_BIN>:/usr/bin:/bin", HOME = "<PRIVATE_HOME>", LANG = "C", LC_ALL = "C", TZ = "UTC" }
+
+optional_env = { CUDA_DEVICE_ORDER = "PCI_BUS_ID" }
+[recipes.pnr.flags]
+arrival_pin_assignment = true
+isolated_lut_placement = false
+critical_cohort_budget = 0
+critical_cohort_report = "unset"
+mistral_dsp_signed_lanes = false
+set = []
+gpu_required = false
+critical_cohort_model_out = "unset"
+router2_profile = "unset"
+randomize_seed = false
+placer = "heap"
+cstrweight = "unset"
+starttemp = "unset"
+pack_only = false
+no_route = false
+no_place = false
+no_pack = false
+ignore_loops = false
+ignore_rel_clk = false
+no_tmdriv = false
+sdf_cvc = false
+no_print_critical_path_source = false
+placer_heap_alpha = 0.1
+placer_heap_beta = 0.9
+placer_heap_cell_placement_timeout = 8
+placer_heap_no_ctrl_set = false
+static_dump_density = false
+parallel_refine = false
+router2_heatmap = "unset"
+tmg_ripup = false
+router2_tmg_ripup = false
+router2_alt_weights = false
+gpu_batches = "unset"
+gpu_cpu = false
+gpu_perf = false
+gpu_telemetry = "unset"
+gpu_opt = []
+timing_report_paths = 1
+seed_racing_contract = false
+fes_scaffold = false
+fes_cart = "unset"
+fes_cart_region = "unset"
+fes_slot_clock = "unset"
+fes_cram_region = "unset"
+mistral_ff4 = false
+mistral_clkb = false
+replicate_enables = 0
+remap_critical = "unset"
+remap_optimize_pins = false
+remap_preserve_ffs = false
+remap_plan = "unset"
+remap_post_plan = "unset"
+remap_comb_critical = "unset"
+remap_comb_candidate = "unset"
+remap_comb_plan = "unset"
+remap_decompose_critical = "unset"
+remap_decompose_candidate = "unset"
+remap_lut_pair_critical = "unset"
+remap_lut_pair_candidate = "unset"
+remap_lut_pair_compose_copy = false
+remap_lut_driver_critical = "unset"
+remap_lut_driver_candidate = "unset"
+remap_candidate = "unset"
+remap_groups = 1
+balance_reduction_root = []
+
+[[recipes]]
+core_id = "fes.spectrum"
+identity_version = 2
+producer_script = "scripts/build_fes_spectrum_oss.py"
+producer_module = "scripts.build_fes_spectrum_oss"
+producer_arguments = ["--model", "48"]
+producer_options = { model = "48" }
+authenticate = "_authenticate_spectrum_tools"
+lock_path = "cores/fes-spectrum/toolchain.lock"
+gpu_router = "HIP"
+hip_architectures = "gfx1100;gfx1201"
+selection_filename = "fes-spectrum.package-selection.toml"
+package_dir_env = "FES_SPECTRUM_PACKAGE_DIR"
+package_selection_env = "FES_SPECTRUM_PACKAGE_SELECTION"
+quartus_role = "no oracle required"
+
+
+[recipes.pnr]
+seeds = [5, 4, 2, 1, 3, 6, 7, 8, 9, 10]
+timing_weights = [2000]
+search_weights = [2000]
+critexp = 5
+freq = "74.25"
+qsf = "cores/fes-spectrum/constraints-oss.qsf"
+sdc = "cores/fes-spectrum/clocks-oss.sdc"
+router = "gpu"
+backend = "HIP"
+gpu_device = "lease"
+timeout_s = 600
+threads = 1
+timing_allow_fail = true
+argv_style = "search"
+extra = []
+unset_env = ["CUDA_VISIBLE_DEVICES", "FES_GPU_IDS", "HIP_VISIBLE_DEVICES", "NEXTPNR_MISTRAL_PLACED_REDUCTION", "NEXTPNR_MISTRAL_PLACED_TIMEOUT", "NEXTPNR_MISTRAL_PLACED_TIMEOUT_REGION", "NEXTPNR_MISTRAL_RETAINED_ENABLE", "OMP_NUM_THREADS", "ROCR_VISIBLE_DEVICES"]
+compress_rbf = true
+detailed_timing_report = true
+clocks = [{ name = "*", mhz = 52.224 }, { name = "*", mhz = 74.25 }, { name = "*", mhz = 12.288 }]
+env = { PATH = "<TOOLCHAIN_BIN>:/usr/bin:/bin", HOME = "<PRIVATE_HOME>", LANG = "C", LC_ALL = "C", TZ = "UTC" }
+
+optional_env = { CUDA_DEVICE_ORDER = "PCI_BUS_ID" }
+[recipes.pnr.flags]
+randomize_seed = false
+placer = "heap"
+cstrweight = "unset"
+starttemp = "unset"
+pack_only = false
+no_route = false
+no_place = false
+no_pack = false
+ignore_loops = false
+ignore_rel_clk = false
+no_tmdriv = false
+sdf_cvc = false
+no_print_critical_path_source = false
+placer_heap_alpha = 0.1
+placer_heap_beta = 0.9
+placer_heap_cell_placement_timeout = 8
+placer_heap_no_ctrl_set = false
+static_dump_density = false
+parallel_refine = false
+router2_heatmap = "unset"
+tmg_ripup = false
+router2_tmg_ripup = false
+router2_alt_weights = false
+gpu_batches = "unset"
+gpu_cpu = false
+gpu_perf = false
+gpu_telemetry = "unset"
+gpu_opt = []
+timing_report_paths = 1
+seed_racing_contract = false
+fes_scaffold = false
+fes_cart = "unset"
+fes_cart_region = "unset"
+fes_slot_clock = "unset"
+fes_cram_region = "unset"
+mistral_ff4 = false
+mistral_clkb = false
+replicate_enables = 0
+remap_critical = "unset"
+remap_optimize_pins = false
+remap_preserve_ffs = false
+remap_plan = "unset"
+remap_post_plan = "unset"
+remap_comb_critical = "unset"
+remap_comb_candidate = "unset"
+remap_comb_plan = "unset"
+remap_decompose_critical = "unset"
+remap_decompose_candidate = "unset"
+remap_lut_pair_critical = "unset"
+remap_lut_pair_candidate = "unset"
+remap_lut_pair_compose_copy = false
+remap_lut_driver_critical = "unset"
+remap_lut_driver_candidate = "unset"
+remap_candidate = "unset"
+remap_groups = 1
+balance_reduction_root = []
+
+[[recipes]]
+core_id = "fes.spectrum128"
+identity_version = 2
+producer_script = "scripts/build_fes_spectrum_oss.py"
+producer_module = "scripts.build_fes_spectrum_oss"
+producer_arguments = ["--model", "128"]
+producer_options = { model = "128" }
+authenticate = "_authenticate_spectrum_tools"
+lock_path = "cores/fes-spectrum/toolchain.lock"
+gpu_router = "HIP"
+hip_architectures = "gfx1100;gfx1201"
+selection_filename = "fes-spectrum128.package-selection.toml"
+package_dir_env = "FES_SPECTRUM128_PACKAGE_DIR"
+package_selection_env = "FES_SPECTRUM128_PACKAGE_SELECTION"
+quartus_role = "no oracle required"
+
+
+[recipes.pnr]
+seeds = [5, 4, 2, 1, 3, 6, 7, 8, 9, 10]
+timing_weights = [2000]
+search_weights = [2000]
+critexp = 5
+freq = "74.25"
+qsf = "cores/fes-spectrum/constraints-oss.qsf"
+sdc = "cores/fes-spectrum/clocks-oss.sdc"
+router = "gpu"
+backend = "HIP"
+gpu_device = "lease"
+timeout_s = 600
+threads = 1
+timing_allow_fail = true
+argv_style = "search"
+extra = []
+unset_env = ["CUDA_VISIBLE_DEVICES", "FES_GPU_IDS", "HIP_VISIBLE_DEVICES", "NEXTPNR_MISTRAL_PLACED_REDUCTION", "NEXTPNR_MISTRAL_PLACED_TIMEOUT", "NEXTPNR_MISTRAL_PLACED_TIMEOUT_REGION", "NEXTPNR_MISTRAL_RETAINED_ENABLE", "OMP_NUM_THREADS", "ROCR_VISIBLE_DEVICES"]
+compress_rbf = true
+detailed_timing_report = true
+clocks = [{ name = "*", mhz = 52.224 }, { name = "*", mhz = 74.25 }, { name = "*", mhz = 12.288 }]
+env = { PATH = "<TOOLCHAIN_BIN>:/usr/bin:/bin", HOME = "<PRIVATE_HOME>", LANG = "C", LC_ALL = "C", TZ = "UTC" }
+
+optional_env = { CUDA_DEVICE_ORDER = "PCI_BUS_ID" }
+[recipes.pnr.flags]
+randomize_seed = false
+placer = "heap"
+cstrweight = "unset"
+starttemp = "unset"
+pack_only = false
+no_route = false
+no_place = false
+no_pack = false
+ignore_loops = false
+ignore_rel_clk = false
+no_tmdriv = false
+sdf_cvc = false
+no_print_critical_path_source = false
+placer_heap_alpha = 0.1
+placer_heap_beta = 0.9
+placer_heap_cell_placement_timeout = 8
+placer_heap_no_ctrl_set = false
+static_dump_density = false
+parallel_refine = false
+router2_heatmap = "unset"
+tmg_ripup = false
+router2_tmg_ripup = false
+router2_alt_weights = false
+gpu_batches = "unset"
+gpu_cpu = false
+gpu_perf = false
+gpu_telemetry = "unset"
+gpu_opt = []
+timing_report_paths = 1
+seed_racing_contract = false
+fes_scaffold = false
+fes_cart = "unset"
+fes_cart_region = "unset"
+fes_slot_clock = "unset"
+fes_cram_region = "unset"
+mistral_ff4 = false
+mistral_clkb = false
+replicate_enables = 0
+remap_critical = "unset"
+remap_optimize_pins = false
+remap_preserve_ffs = false
+remap_plan = "unset"
+remap_post_plan = "unset"
+remap_comb_critical = "unset"
+remap_comb_candidate = "unset"
+remap_comb_plan = "unset"
+remap_decompose_critical = "unset"
+remap_decompose_candidate = "unset"
+remap_lut_pair_critical = "unset"
+remap_lut_pair_candidate = "unset"
+remap_lut_pair_compose_copy = false
+remap_lut_driver_critical = "unset"
+remap_lut_driver_candidate = "unset"
+remap_candidate = "unset"
+remap_groups = 1
+balance_reduction_root = []
+
+[[recipes]]
+core_id = "fes.spectrum-plus3"
+identity_version = 2
+producer_script = "scripts/build_fes_spectrum_oss.py"
+producer_module = "scripts.build_fes_spectrum_oss"
+producer_arguments = ["--model", "plus3"]
+producer_options = { model = "plus3" }
+authenticate = "_authenticate_spectrum_tools"
+lock_path = "cores/fes-spectrum/toolchain.lock"
+gpu_router = "HIP"
+hip_architectures = "gfx1100;gfx1201"
+selection_filename = "fes-spectrum-plus3.package-selection.toml"
+package_dir_env = "FES_SPECTRUM_PLUS3_PACKAGE_DIR"
+package_selection_env = "FES_SPECTRUM_PLUS3_PACKAGE_SELECTION"
+quartus_role = "no oracle required"
+
+
+[recipes.pnr]
+seeds = [5, 4, 2, 1, 3, 6, 7, 8, 9, 10]
+timing_weights = [2000]
+search_weights = [2000]
+critexp = 5
+freq = "74.25"
+qsf = "cores/fes-spectrum/constraints-oss.qsf"
+sdc = "cores/fes-spectrum/clocks-oss.sdc"
+router = "gpu"
+backend = "HIP"
+gpu_device = "lease"
+timeout_s = 600
+threads = 1
+timing_allow_fail = true
+argv_style = "search"
+extra = []
+unset_env = ["CUDA_VISIBLE_DEVICES", "FES_GPU_IDS", "HIP_VISIBLE_DEVICES", "NEXTPNR_MISTRAL_PLACED_REDUCTION", "NEXTPNR_MISTRAL_PLACED_TIMEOUT", "NEXTPNR_MISTRAL_PLACED_TIMEOUT_REGION", "NEXTPNR_MISTRAL_RETAINED_ENABLE", "OMP_NUM_THREADS", "ROCR_VISIBLE_DEVICES"]
+compress_rbf = true
+detailed_timing_report = true
+clocks = [{ name = "*", mhz = 52.224 }, { name = "*", mhz = 74.25 }, { name = "*", mhz = 12.288 }]
+env = { PATH = "<TOOLCHAIN_BIN>:/usr/bin:/bin", HOME = "<PRIVATE_HOME>", LANG = "C", LC_ALL = "C", TZ = "UTC" }
+
+optional_env = { CUDA_DEVICE_ORDER = "PCI_BUS_ID" }
+[recipes.pnr.flags]
+randomize_seed = false
+placer = "heap"
+cstrweight = "unset"
+starttemp = "unset"
+pack_only = false
+no_route = false
+no_place = false
+no_pack = false
+ignore_loops = false
+ignore_rel_clk = false
+no_tmdriv = false
+sdf_cvc = false
+no_print_critical_path_source = false
+placer_heap_alpha = 0.1
+placer_heap_beta = 0.9
+placer_heap_cell_placement_timeout = 8
+placer_heap_no_ctrl_set = false
+static_dump_density = false
+parallel_refine = false
+router2_heatmap = "unset"
+tmg_ripup = false
+router2_tmg_ripup = false
+router2_alt_weights = false
+gpu_batches = "unset"
+gpu_cpu = false
+gpu_perf = false
+gpu_telemetry = "unset"
+gpu_opt = []
+timing_report_paths = 1
+seed_racing_contract = false
+fes_scaffold = false
+fes_cart = "unset"
+fes_cart_region = "unset"
+fes_slot_clock = "unset"
+fes_cram_region = "unset"
+mistral_ff4 = false
+mistral_clkb = false
+replicate_enables = 0
+remap_critical = "unset"
+remap_optimize_pins = false
+remap_preserve_ffs = false
+remap_plan = "unset"
+remap_post_plan = "unset"
+remap_comb_critical = "unset"
+remap_comb_candidate = "unset"
+remap_comb_plan = "unset"
+remap_decompose_critical = "unset"
+remap_decompose_candidate = "unset"
+remap_lut_pair_critical = "unset"
+remap_lut_pair_candidate = "unset"
+remap_lut_pair_compose_copy = false
+remap_lut_driver_critical = "unset"
+remap_lut_driver_candidate = "unset"
+remap_candidate = "unset"
+remap_groups = 1
+balance_reduction_root = []
+
+[[recipes]]
+core_id = "fes.pentagon"
+identity_version = 2
+producer_script = "scripts/build_fes_spectrum_oss.py"
+producer_module = "scripts.build_fes_spectrum_oss"
+producer_arguments = ["--model", "pentagon"]
+producer_options = { model = "pentagon" }
+authenticate = "_authenticate_spectrum_tools"
+lock_path = "cores/fes-spectrum/toolchain.lock"
+gpu_router = "HIP"
+hip_architectures = "gfx1100;gfx1201"
+selection_filename = "fes-pentagon.package-selection.toml"
+package_dir_env = "FES_PENTAGON_PACKAGE_DIR"
+package_selection_env = "FES_PENTAGON_PACKAGE_SELECTION"
+quartus_role = "no oracle required"
+
+
+[recipes.pnr]
+seeds = [5, 4, 2, 1, 3, 6, 7, 8, 9, 10]
+timing_weights = [2000]
+search_weights = [2000]
+critexp = 5
+freq = "74.25"
+qsf = "cores/fes-spectrum/constraints-oss.qsf"
+sdc = "cores/fes-spectrum/clocks-oss.sdc"
+router = "gpu"
+backend = "HIP"
+gpu_device = "lease"
+timeout_s = 600
+threads = 1
+timing_allow_fail = true
+argv_style = "search"
+extra = []
+unset_env = ["CUDA_VISIBLE_DEVICES", "FES_GPU_IDS", "HIP_VISIBLE_DEVICES", "NEXTPNR_MISTRAL_PLACED_REDUCTION", "NEXTPNR_MISTRAL_PLACED_TIMEOUT", "NEXTPNR_MISTRAL_PLACED_TIMEOUT_REGION", "NEXTPNR_MISTRAL_RETAINED_ENABLE", "OMP_NUM_THREADS", "ROCR_VISIBLE_DEVICES"]
+compress_rbf = true
+detailed_timing_report = true
+clocks = [{ name = "*", mhz = 52.224 }, { name = "*", mhz = 74.25 }, { name = "*", mhz = 12.288 }]
+env = { PATH = "<TOOLCHAIN_BIN>:/usr/bin:/bin", HOME = "<PRIVATE_HOME>", LANG = "C", LC_ALL = "C", TZ = "UTC" }
+
+optional_env = { CUDA_DEVICE_ORDER = "PCI_BUS_ID" }
+[recipes.pnr.flags]
+randomize_seed = false
+placer = "heap"
+cstrweight = "unset"
+starttemp = "unset"
+pack_only = false
+no_route = false
+no_place = false
+no_pack = false
+ignore_loops = false
+ignore_rel_clk = false
+no_tmdriv = false
+sdf_cvc = false
+no_print_critical_path_source = false
+placer_heap_alpha = 0.1
+placer_heap_beta = 0.9
+placer_heap_cell_placement_timeout = 8
+placer_heap_no_ctrl_set = false
+static_dump_density = false
+parallel_refine = false
+router2_heatmap = "unset"
+tmg_ripup = false
+router2_tmg_ripup = false
+router2_alt_weights = false
+gpu_batches = "unset"
+gpu_cpu = false
+gpu_perf = false
+gpu_telemetry = "unset"
+gpu_opt = []
+timing_report_paths = 1
+seed_racing_contract = false
+fes_scaffold = false
+fes_cart = "unset"
+fes_cart_region = "unset"
+fes_slot_clock = "unset"
+fes_cram_region = "unset"
+mistral_ff4 = false
+mistral_clkb = false
+replicate_enables = 0
+remap_critical = "unset"
+remap_optimize_pins = false
+remap_preserve_ffs = false
+remap_plan = "unset"
+remap_post_plan = "unset"
+remap_comb_critical = "unset"
+remap_comb_candidate = "unset"
+remap_comb_plan = "unset"
+remap_decompose_critical = "unset"
+remap_decompose_candidate = "unset"
+remap_lut_pair_critical = "unset"
+remap_lut_pair_candidate = "unset"
+remap_lut_pair_compose_copy = false
+remap_lut_driver_critical = "unset"
+remap_lut_driver_candidate = "unset"
+remap_candidate = "unset"
+remap_groups = 1
+balance_reduction_root = []
+
+[[recipes]]
+core_id = "fes.riscv"
+identity_version = 2
+producer_script = "scripts/build_fes_riscv.py"
+producer_module = "scripts.build_fes_riscv"
+authenticate = "_authenticate_tools"
+lock_path = "cores/fes-riscv/toolchain.lock"
+gpu_router = "HIP"
+hip_architectures = "gfx1100;gfx1201"
+selection_filename = "fes-riscv.package-selection.toml"
+package_dir_env = "FES_RISCV_PACKAGE_DIR"
+package_selection_env = "FES_RISCV_PACKAGE_SELECTION"
+quartus_role = "no oracle required"
+
+
+[recipes.pnr]
+seeds = [1, 2, 3, 4, 5, 6, 7, 8]
+timing_weights = [10]
+search_weights = [10]
+critexp = 2
+freq = "74.25"
+qsf = "cores/fes-pong/constraints.qsf"
+sdc = "boards/de10nano/clocks.sdc"
+router = "gpu"
+backend = "HIP"
+gpu_device = "lease"
+timeout_s = 1800
+threads = 1
+timing_allow_fail = true
+argv_style = "search"
+extra = []
+unset_env = ["CUDA_VISIBLE_DEVICES", "FES_GPU_IDS", "HIP_VISIBLE_DEVICES", "NEXTPNR_MISTRAL_PLACED_REDUCTION", "NEXTPNR_MISTRAL_PLACED_TIMEOUT", "NEXTPNR_MISTRAL_PLACED_TIMEOUT_REGION", "NEXTPNR_MISTRAL_RETAINED_ENABLE", "OMP_NUM_THREADS", "ROCR_VISIBLE_DEVICES"]
+compress_rbf = true
+detailed_timing_report = true
+clocks = [{ name = "*", mhz = 74.25 }]
+env = { PATH = "<TOOLCHAIN_BIN>:/usr/bin:/bin", HOME = "<PRIVATE_HOME>", LANG = "C", LC_ALL = "C", TZ = "UTC" }
+
+optional_env = {}
+[recipes.pnr.flags]
+randomize_seed = false
+placer = "heap"
+cstrweight = "unset"
+starttemp = "unset"
+pack_only = false
+no_route = false
+no_place = false
+no_pack = false
+ignore_loops = false
+ignore_rel_clk = false
+no_tmdriv = false
+sdf_cvc = false
+no_print_critical_path_source = false
+placer_heap_alpha = 0.1
+placer_heap_beta = 0.9
+placer_heap_cell_placement_timeout = 8
+placer_heap_no_ctrl_set = false
+static_dump_density = false
+parallel_refine = false
+router2_heatmap = "unset"
+tmg_ripup = false
+router2_tmg_ripup = false
+router2_alt_weights = false
+gpu_batches = "unset"
+gpu_cpu = false
+gpu_perf = false
+gpu_telemetry = "unset"
+gpu_opt = []
+timing_report_paths = 1
+seed_racing_contract = false
+fes_scaffold = false
+fes_cart = "unset"
+fes_cart_region = "unset"
+fes_slot_clock = "unset"
+fes_cram_region = "unset"
+mistral_ff4 = false
+mistral_clkb = false
+replicate_enables = 0
+remap_critical = "unset"
+remap_optimize_pins = false
+remap_preserve_ffs = false
+remap_plan = "unset"
+remap_post_plan = "unset"
+remap_comb_critical = "unset"
+remap_comb_candidate = "unset"
+remap_comb_plan = "unset"
+remap_decompose_critical = "unset"
+remap_decompose_candidate = "unset"
+remap_lut_pair_critical = "unset"
+remap_lut_pair_candidate = "unset"
+remap_lut_pair_compose_copy = false
+remap_lut_driver_critical = "unset"
+remap_lut_driver_candidate = "unset"
+remap_candidate = "unset"
+remap_groups = 1
+balance_reduction_root = []
+arrival_pin_assignment = false
+isolated_lut_placement = false
+critical_cohort_budget = 0
+critical_cohort_report = "unset"
+critical_cohort_model_out = "unset"
+mistral_dsp_signed_lanes = false
+set = []
+gpu_required = false
+router2_profile = "unset"
+
+[[recipes]]
+core_id = "fes.pcxt-dos"
+identity_version = 2
+toolchain = "quartus"
+front_end = "yosys"
+producer_script = "scripts/build_fes_pcxt_quartus.py"
+producer_module = "scripts.build_fes_pcxt_quartus"
+authenticate = "authenticate_tools"
+lock_path = "cores/fes-pcxt/quartus.lock"
+selection_filename = "fes-pcxt-dos.package-selection.toml"
+package_dir_env = "FES_PCXT_DOS_PACKAGE_DIR"
+package_selection_env = "FES_PCXT_DOS_PACKAGE_SELECTION"
+quartus_role = "FreeDOS SDRAM floppy package producer"
+hil_check = "scripts/pcxt_dos_hil_acceptance.py"
+hil_kits = ["B", "A"]
+
+[recipes.quartus]
+version = "Version 17.0.2 Build 602 07/19/2017 SJ Lite Edition"
+edition = "lite"
+device_family = "cyclonev"
+seeds = [1, 2, 3]
+threads = 2
+
+[[recipes]]
+core_id = "fes.ramtest"
+identity_version = 2
+producer_script = "scripts/build_fes_ramtest.py"
+producer_module = "scripts.build_fes_ramtest"
+authenticate = "_authenticate_tools"
+lock_path = "cores/fes-ramtest/toolchain.lock"
+gpu_router = "HIP"
+hip_architectures = "gfx1100;gfx1201"
+selection_filename = "fes-ramtest.package-selection.toml"
+package_dir_env = "FES_RAMTEST_PACKAGE_DIR"
+package_selection_env = "FES_RAMTEST_PACKAGE_SELECTION"
+quartus_role = "bring-up/check oracle"
+
+
+[recipes.pnr]
+seeds = [2, 6, 1, 3, 4, 5, 7, 8]
+timing_weights = [300]
+search_weights = [300]
+critexp = 5
+freq = "74.25"
+qsf = "build/fes-ramtest-100/constraints.qsf"
+sdc = "boards/de10nano/clocks.sdc"
+router = "gpu"
+backend = "HIP"
+gpu_device = "lease"
+timeout_s = 1800
+threads = 1
+timing_allow_fail = true
+argv_style = "search"
+extra = []
+unset_env = ["CUDA_VISIBLE_DEVICES", "FES_GPU_IDS", "HIP_VISIBLE_DEVICES", "NEXTPNR_MISTRAL_PLACED_REDUCTION", "NEXTPNR_MISTRAL_PLACED_TIMEOUT", "NEXTPNR_MISTRAL_PLACED_TIMEOUT_REGION", "NEXTPNR_MISTRAL_RETAINED_ENABLE", "OMP_NUM_THREADS", "ROCR_VISIBLE_DEVICES"]
+compress_rbf = true
+detailed_timing_report = true
+clocks = [{ name = "display.pixel_clk", mhz = 74.25 }, { name = "ram_clock.clocks[0]", mhz = 100.0 }, { name = "ram_clock.clocks[1]", mhz = 100.0 }]
+env = { PATH = "<TOOLCHAIN_BIN>:/usr/bin:/bin", HOME = "<PRIVATE_HOME>", LANG = "C", LC_ALL = "C", TZ = "UTC" }
+
+optional_env = {}
+[recipes.pnr.flags]
+randomize_seed = false
+placer = "heap"
+cstrweight = "unset"
+starttemp = "unset"
+pack_only = false
+no_route = false
+no_place = false
+no_pack = false
+ignore_loops = false
+ignore_rel_clk = false
+no_tmdriv = false
+sdf_cvc = false
+no_print_critical_path_source = false
+placer_heap_alpha = 0.1
+placer_heap_beta = 0.9
+placer_heap_cell_placement_timeout = 8
+placer_heap_no_ctrl_set = false
+static_dump_density = false
+parallel_refine = false
+router2_heatmap = "unset"
+tmg_ripup = false
+router2_tmg_ripup = false
+router2_alt_weights = false
+gpu_batches = "unset"
+gpu_cpu = false
+gpu_perf = false
+gpu_telemetry = "unset"
+gpu_opt = []
+timing_report_paths = 1
+seed_racing_contract = false
+fes_scaffold = false
+fes_cart = "unset"
+fes_cart_region = "unset"
+fes_slot_clock = "unset"
+fes_cram_region = "unset"
+mistral_ff4 = false
+mistral_clkb = false
+replicate_enables = 0
+remap_critical = "unset"
+remap_optimize_pins = false
+remap_preserve_ffs = false
+remap_plan = "unset"
+remap_post_plan = "unset"
+remap_comb_critical = "unset"
+remap_comb_candidate = "unset"
+remap_comb_plan = "unset"
+remap_decompose_critical = "unset"
+remap_decompose_candidate = "unset"
+remap_lut_pair_critical = "unset"
+remap_lut_pair_candidate = "unset"
+remap_lut_pair_compose_copy = false
+remap_lut_driver_critical = "unset"
+remap_lut_driver_candidate = "unset"
+remap_candidate = "unset"
+remap_groups = 1
+balance_reduction_root = []
+
+[[recipes]]
+core_id = "fes.atari-st"
+identity_version = 2
+video_profiles = ["direct", "scanlines"]
+producer_script = "scripts/build_fes_atari_st_oss.py"
+producer_module = "scripts.build_fes_atari_st_oss"
+authenticate = "_authenticate_atari_st_tools"
+lock_path = "cores/fes-atari-st/toolchain.lock"
+gpu_router = "HIP"
+hip_architectures = "gfx1100;gfx1201"
+selection_filename = "fes-atari-st.package-selection.toml"
+package_dir_env = "FES_ATARI_ST_PACKAGE_DIR"
+package_selection_env = "FES_ATARI_ST_PACKAGE_SELECTION"
+quartus_role = "no oracle required"
+optional = true
+
+[recipes.pnr]
+seeds = [4, 5, 2, 1, 3, 6, 7, 8, 9, 10]
+timing_weights = [2000]
+search_weights = [2000]
+critexp = 5
+freq = "74.25"
+qsf = "cores/fes-atari-st/constraints/constraints-oss.qsf"
+sdc = "cores/fes-atari-st/constraints/clocks-oss.sdc"
+router = "gpu"
+backend = "HIP"
+gpu_device = "lease"
+timeout_s = 1800
+threads = 1
+timing_allow_fail = true
+argv_style = "search"
+extra = []
+unset_env = ["CUDA_VISIBLE_DEVICES", "FES_GPU_IDS", "HIP_VISIBLE_DEVICES", "NEXTPNR_MISTRAL_PLACED_REDUCTION", "NEXTPNR_MISTRAL_PLACED_TIMEOUT", "NEXTPNR_MISTRAL_PLACED_TIMEOUT_REGION", "NEXTPNR_MISTRAL_RETAINED_ENABLE", "OMP_NUM_THREADS", "ROCR_VISIBLE_DEVICES"]
+compress_rbf = true
+detailed_timing_report = true
+clocks = [{ name = "*", mhz = 52.224 }, { name = "*", mhz = 74.25 }, { name = "*", mhz = 12.288 }]
+env = { PATH = "<TOOLCHAIN_BIN>:/usr/bin:/bin", HOME = "<PRIVATE_HOME>", LANG = "C", LC_ALL = "C", TZ = "UTC" }
+
+optional_env = { CUDA_DEVICE_ORDER = "PCI_BUS_ID" }
+[recipes.pnr.flags]
+randomize_seed = false
+placer = "heap"
+cstrweight = "unset"
+starttemp = "unset"
+pack_only = false
+no_route = false
+no_place = false
+no_pack = false
+ignore_loops = false
+ignore_rel_clk = false
+no_tmdriv = false
+sdf_cvc = false
+no_print_critical_path_source = false
+placer_heap_alpha = 0.1
+placer_heap_beta = 0.9
+placer_heap_cell_placement_timeout = 8
+placer_heap_no_ctrl_set = false
+static_dump_density = false
+parallel_refine = false
+router2_heatmap = "unset"
+tmg_ripup = false
+router2_tmg_ripup = false
+router2_alt_weights = false
+gpu_batches = "unset"
+gpu_cpu = false
+gpu_perf = false
+gpu_telemetry = "unset"
+gpu_opt = []
+timing_report_paths = 1
+seed_racing_contract = false
+fes_scaffold = false
+fes_cart = "unset"
+fes_cart_region = "unset"
+fes_slot_clock = "unset"
+fes_cram_region = "unset"
+mistral_ff4 = false
+mistral_clkb = false
+replicate_enables = 0
+remap_critical = "unset"
+remap_optimize_pins = false
+remap_preserve_ffs = false
+remap_plan = "unset"
+remap_post_plan = "unset"
+remap_comb_critical = "unset"
+remap_comb_candidate = "unset"
+remap_comb_plan = "unset"
+remap_decompose_critical = "unset"
+remap_decompose_candidate = "unset"
+remap_lut_pair_critical = "unset"
+remap_lut_pair_candidate = "unset"
+remap_lut_pair_compose_copy = false
+remap_lut_driver_critical = "unset"
+remap_lut_driver_candidate = "unset"
+remap_candidate = "unset"
+remap_groups = 1
+balance_reduction_root = []
+arrival_pin_assignment = false
+isolated_lut_placement = false
+critical_cohort_budget = 0
+critical_cohort_report = "unset"
+critical_cohort_model_out = "unset"
+mistral_dsp_signed_lanes = false
+set = []
+gpu_required = false
+router2_profile = "unset"
+
+[[recipes]]
+core_id = "fes.menu"
+board = "de25-nano"
+toolchain = "quartus"
+front_end = "quartus-pro"
+identity_version = 2
+producer_script = "boards/de25nano/producers/build_menu_package.py"
+producer_module = "boards.de25nano.producers.build_menu_package"
+authenticate = "_authenticate_tools"
+lock_path = "boards/de25nano/quartus.lock"
+selection_filename = "fes-menu.package-selection.toml"
+package_dir_env = "FES_MENU_PACKAGE_DIR"
+package_selection_env = "FES_MENU_PACKAGE_SELECTION"
+quartus_role = "primary DE25 MENU package producer"
+
+[recipes.quartus]
+version = "26.3.0"
+edition = "pro"
+device_family = "agilex5"
+seeds = [1]
+threads = 2
+
+[[recipes]]
+core_id = "fes.zx81"
+board = "de25-nano"
+toolchain = "quartus"
+front_end = "quartus-pro"
+identity_version = 2
+producer_script = "boards/de25nano/producers/build_zx81_package.py"
+producer_module = "boards.de25nano.producers.build_zx81_package"
+authenticate = "_authenticate_tools"
+lock_path = "boards/de25nano/quartus.lock"
+selection_filename = "fes-zx81.package-selection.toml"
+package_dir_env = "FES_ZX81_PACKAGE_DIR"
+package_selection_env = "FES_ZX81_PACKAGE_SELECTION"
+quartus_role = "primary DE25 BRAM ZX81 package producer"
+
+[recipes.quartus]
+version = "26.3.0"
+edition = "pro"
+device_family = "agilex5"
+seeds = [1]
+threads = 2
+
+[[recipes]]
+core_id = "fes.pc386"
+identity_version = 2
+toolchain = "quartus"
+front_end = "yosys"
+producer_script = "cores/fes-pc386/tools/build_pc386_product.py"
+producer_module = "cores.fes_pc386.tools.build_pc386_product"
+producer_arguments = ["--with-lockstep"]
+authenticate = "authenticate_product_tools"
+lock_path = "cores/fes-pc386/quartus.lock"
+selection_filename = "fes-pc386.package-selection.toml"
+package_dir_env = "FES_PC386_PACKAGE_DIR"
+package_selection_env = "FES_PC386_PACKAGE_SELECTION"
+quartus_role = "pc386 machine package producer"
+
+[recipes.quartus]
+version = "Version 17.0.2 Build 602 07/19/2017 SJ Lite Edition"
+edition = "lite"
+device_family = "cyclonev"
+seeds = [1]
+threads = 2
+
+[[recipes]]
+core_id = "fes.spectrum"
+board = "de25-nano"
+toolchain = "quartus"
+front_end = "quartus-pro"
+identity_version = 2
+producer_script = "boards/de25nano/producers/build_spectrum_package.py"
+producer_module = "boards.de25nano.producers.build_spectrum_package"
+authenticate = "_authenticate_tools"
+lock_path = "boards/de25nano/quartus.lock"
+selection_filename = "fes-spectrum.package-selection.toml"
+package_dir_env = "FES_SPECTRUM_PACKAGE_DIR"
+package_selection_env = "FES_SPECTRUM_PACKAGE_SELECTION"
+quartus_role = "primary DE25 SDRAM Spectrum package producer"
+
+[recipes.quartus]
+version = "26.3.0"
+edition = "pro"
+device_family = "agilex5"
+seeds = [1]
+threads = 2
+
+[[recipes]]
+core_id = "fes.atari-st"
+board = "de25-nano"
+toolchain = "quartus"
+front_end = "quartus-pro"
+identity_version = 2
+producer_script = "boards/de25nano/producers/build_atari_st_package.py"
+producer_module = "boards.de25nano.producers.build_atari_st_package"
+authenticate = "_authenticate_tools"
+lock_path = "boards/de25nano/quartus.lock"
+selection_filename = "fes-atari-st.package-selection.toml"
+package_dir_env = "FES_ATARI_ST_PACKAGE_DIR"
+package_selection_env = "FES_ATARI_ST_PACKAGE_SELECTION"
+quartus_role = "primary DE25 SDRAM Atari ST package producer"
+
+[recipes.quartus]
+version = "26.3.0"
+edition = "pro"
+device_family = "agilex5"
+seeds = [1]
+threads = 2
+
+[[recipes]]
+core_id = "fes.c64"
+board = "de25-nano"
+toolchain = "quartus"
+front_end = "quartus-pro"
+identity_version = 2
+producer_script = "boards/de25nano/producers/build_c64_package.py"
+producer_module = "boards.de25nano.producers.build_c64_package"
+authenticate = "_authenticate_tools"
+lock_path = "boards/de25nano/quartus.lock"
+selection_filename = "fes-c64.package-selection.toml"
+package_dir_env = "FES_C64_PACKAGE_DIR"
+package_selection_env = "FES_C64_PACKAGE_SELECTION"
+quartus_role = "primary DE25 block-RAM C64 package producer"
+
+[recipes.quartus]
+version = "26.3.0"
+edition = "pro"
+device_family = "agilex5"
+seeds = [1]
+threads = 2
+
+[[recipes]]
+core_id = "fes.pcxt-dos"
+board = "de25-nano"
+toolchain = "quartus"
+front_end = "quartus-pro"
+identity_version = 2
+producer_script = "boards/de25nano/producers/build_pcxt_package.py"
+producer_module = "boards.de25nano.producers.build_pcxt_package"
+authenticate = "_authenticate_tools"
+lock_path = "boards/de25nano/quartus.lock"
+selection_filename = "fes-pcxt-dos.package-selection.toml"
+package_dir_env = "FES_PCXT_DOS_PACKAGE_DIR"
+package_selection_env = "FES_PCXT_DOS_PACKAGE_SELECTION"
+quartus_role = "primary DE25 SDRAM PC/XT DOS package producer"
+
+[recipes.quartus]
+version = "26.3.0"
+edition = "pro"
+device_family = "agilex5"
+seeds = [1]
+threads = 2
+
+[[recipes]]
+core_id = "fes.ramtest"
+board = "de25-nano"
+toolchain = "quartus"
+front_end = "quartus-pro"
+identity_version = 2
+producer_script = "boards/de25nano/producers/build_ramtest_package.py"
+producer_module = "boards.de25nano.producers.build_ramtest_package"
+authenticate = "_authenticate_tools"
+lock_path = "boards/de25nano/quartus.lock"
+selection_filename = "fes-ramtest.package-selection.toml"
+package_dir_env = "FES_RAMTEST_PACKAGE_DIR"
+package_selection_env = "FES_RAMTEST_PACKAGE_SELECTION"
+quartus_role = "primary DE25 board SDRAM tester"
+
+[recipes.quartus]
+version = "26.3.0"
+edition = "pro"
+device_family = "agilex5"
+seeds = [1]
+threads = 2
+
+[[recipes]]
+core_id = "fes.pc386"
+board = "de25-nano"
+toolchain = "quartus"
+front_end = "yosys"
+identity_version = 2
+producer_script = "boards/de25nano/producers/build_pc386_package.py"
+producer_module = "boards.de25nano.producers.build_pc386_package"
+authenticate = "_authenticate_tools"
+lock_path = "boards/de25nano/quartus.lock"
+selection_filename = "fes-pc386.package-selection.toml"
+package_dir_env = "FES_PC386_PACKAGE_DIR"
+package_selection_env = "FES_PC386_PACKAGE_SELECTION"
+quartus_role = "primary DE25 HPS-window pc386 package producer"
+
+[recipes.quartus]
+version = "26.3.0"
+edition = "pro"
+device_family = "agilex5"
+seeds = [1]
+threads = 2

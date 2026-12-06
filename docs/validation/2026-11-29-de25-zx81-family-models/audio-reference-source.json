@@ -1,0 +1,64 @@
+{
+  "status": "source review refreshed 2026-11-30 against the Qsys-compatible fes_computer.vh include on fes_de25_zx81_standard.v; the 2026-11-29 stock-audio-clock approval remains scoped to the reviewed audio sources and wiring; each model's fresh fit and fitted clock/path review remain required",
+  "pr": 2433,
+  "control_revision": "2440b36439db1e6a33516769a469c57aadee5fca",
+  "previous_builder_sha256": "0a3ad7bee409e656c6206115e12c4ec81e4a45d9274151308fac13e44681bb97",
+  "current_builder_sha256": "13c9da3f916aebe3e8fa9f247fea243354fb1e02f8fbf6d1bf6dc8a72f7fdfbb",
+  "reviewed_audio_source_sha256": {
+    "boards/de25nano/zx81-hps/fes_de25_audio.v": "9f2d1436b75ef1fe489a55ea4139b2f5dcd922072528b6f68d344d851cca6f33",
+    "cores/fes-common/rtl/fes_audio_output.v": "e686a035484907d1690d7e0cd8e91d6ace86146b38bf4d85d4f500690ddfb0dd",
+    "cores/fes-common/rtl/fes_audio_i2s.v": "14c24da8c166a623c41bc0ae57fc26c345ed6c419f825f2ba1f4f5057c4435f4",
+    "boards/de25nano/shared-rtl/fes_zx81_core.v": "eaca7261415f50f11de9774636137a5a1faa219627be778d14cc4781f40635e8",
+    "boards/de25nano/zx81-hps/fes_de25_zx81_standard.v": "d5f43b145dc014b2017e15c43c83bc77fe7f181e4e03e540fbf33bba19547d13",
+    "boards/de25nano/zx81-hps/fes_de25_zx81_standard_hw.tcl": "571eda4cd7e291e70c3604251c175e87c2023b66dc2dfb86410fe31f70ce4e23",
+    "boards/de25nano/zx81-hps/standard-clocks.sdc": "b7a528ac1a1bf0b147c269e83078a405b523698cfd16c1fe62cf028858b431d0"
+  },
+  "reviewed_rtl_changes_since_previous_control": [
+    "fes_zx81_core.v adds a 32-bit UNIT0_MAX parameter defaulting to FES_COMPUTER_ZX81_TAPE_MAX_BYTES and passes that parameter to the mailbox. This permits the DE25 wrapper to provide its board-specific upload cap.",
+    "fes_de25_zx81_standard.v includes fes_computer.vh (Qsys-staged beside the RTL) alongside generated/fes_de25_computer.vh. The ZX80 model selects FES_COMPUTER_ZX81_TAPE_MAX_BYTES - 1, elaborating to 16383; ZX81 and Timex models select FES_DE25_COMPUTER_ZX81_TAPE_MAX_BYTES, elaborating to 16375.",
+    "The ZX80 selection has an ifndef/error guard for FES_COMPUTER_ZX81_TAPE_MAX_BYTES so an absent macro cannot silently elaborate as an all-ones 32-bit value. These changes affect the tape upload size limit only. No other RTL, audio, clock, or compiled audio wiring delta was found against the previous control revision.",
+    "A follow-up changed only the fes_computer.vh include from generated/fes_computer.vh to fes_computer.vh, matching fes_de25_computer.v and fes_de25_zx81_standard_hw.tcl, so Quartus can find the header Qsys emits beside the RTL. No other RTL, audio, clock, or compiled audio wiring delta was found."
+  ],
+  "integration_review_since_control": {
+    "builder_sha256": "13c9da3f916aebe3e8fa9f247fea243354fb1e02f8fbf6d1bf6dc8a72f7fdfbb",
+    "builder_changes_since_control": "none; this is the already-reviewed current builder digest",
+    "compiled_standard_audio_wiring": "unchanged; the compiled top generator and its audio connections are identical to the control revision",
+    "audio_and_clock_payloads": "all seven reviewed audio RTL/SDC payloads are byte-identical to the control revision"
+  },
+  "unchanged_audio_implementation_files": 7,
+  "integration_functions": {
+    "standard_audio_paths": "identical AST",
+    "capture_standard_board": "identical AST",
+    "standard_staged_sources": "identical AST",
+    "generate_standard_board": "identical AST",
+    "prepare_standard_board": "changed: validates the model, appends its zx81_model.vh VERILOG_MACRO to the QSF, stages the model's open ROM, records the model",
+    "verify_standard_board": "changed: requires the QSF model define to equal the recorded model"
+  },
+  "compiled_top_composition_reads_model": false,
+  "exception_scope": {
+    "policy": "de25-standard-stock-audio-clocks-v1",
+    "core_ids": {
+      "fes.zx81": "zx81",
+      "fes.zx80": "zx80",
+      "fes.ts1000": "ts1000",
+      "fes.ts1500": "ts1500"
+    },
+    "added": [
+      "fes.zx80",
+      "fes.ts1000",
+      "fes.ts1500"
+    ],
+    "unchanged_requirements": [
+      "programming_profile de25-linux-computer-v1",
+      "standard_core",
+      "expansion_socket false",
+      "internal_ram_kib 16",
+      "seven audio payload hashes",
+      "compiled audio file hashes",
+      "compiled audio wrapper and constant-PCM wiring",
+      "per-fit fitted clock/path review"
+    ]
+  },
+  "timing_or_exception_scope_changed": "source refresh records only the tape upload cap/include/guard follow-up; model coverage remains ZX81-family-wide, no audio or timing bound changed",
+  "physical_acceptance": false
+}

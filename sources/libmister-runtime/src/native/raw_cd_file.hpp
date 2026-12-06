@@ -1,0 +1,42 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "libmister-runtime/runtime.h"
+
+#include <memory>
+
+namespace mister {
+namespace native {
+
+class Clock;
+
+constexpr std::uint32_t kRawSectorBytes = 2352;
+constexpr std::uint32_t kRawCdMaximumBytes = 900u << 20;
+
+struct CdTrack {
+	std::uint32_t pregap;
+	std::uint32_t start;
+	bool data;
+};
+
+// Holds the verified staged file after the target agent unlinks its path.
+class RawCdFile {
+public:
+	~RawCdFile();
+	static Error Open(const char* magic, std::size_t bios_bytes, const std::string& path,
+		std::uint32_t size, const std::string& digest, Clock&, std::uint64_t deadline,
+		std::vector<std::uint8_t>* bios, std::unique_ptr<RawCdFile>*);
+	bool Read(std::uint32_t lba, std::uint8_t* out, std::size_t size, std::size_t offset = 0) const;
+	const std::vector<CdTrack>& tracks() const { return tracks_; }
+	std::uint32_t sectors() const { return sectors_; }
+
+private:
+	explicit RawCdFile(std::uint32_t sectors) : sectors_(sectors) {}
+	const std::uint32_t sectors_;
+	std::vector<CdTrack> tracks_;
+	int raw_fd_ = -1;
+	std::uint32_t raw_offset_ = 0;
+};
+
+} // namespace native
+} // namespace mister

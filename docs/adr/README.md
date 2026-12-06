@@ -1,0 +1,25 @@
+# Architecture Decision Records (ADRs)
+
+This directory records lasting architectural and project-structure decisions for FES so rationale and trade-offs live outside chat threads, PR descriptions, and monolithic design docs.
+
+## Format and lifecycle
+
+- Copy [0000-template.md](0000-template.md) to `NNNN-short-kebab-title.md`.
+- Status values: **Proposed** -> **Accepted** -> **Superseded** (by `ADR-XXXX`) or **Deprecated**.
+- Keep ADRs short, concrete, and dated; link to the implementing PRs or canonical architecture docs rather than duplicating specs.
+
+## Index
+
+| ADR | Title | Status |
+| --- | --- | --- |
+| [0000](0000-template.md) | ADR Template | Reference |
+| [0001](0001-architecture-decision-records.md) | Use Architecture Decision Records in `docs/adr/` | Accepted |
+| [0002](0002-validation-payload-archival-off-repo.md) | Archive Bulk Validation Payloads Off-Repo on Wizball | Accepted |
+| [0003](0003-tenfoot-sole-interactive-ui.md) | Standardize on Tenfoot as the Sole Interactive UI | Accepted |
+| [0004](0004-de25-tamago-primary-linux-backup.md) | Treat Bare-Metal TamaGo as Primary DE25 OS Path with Linux Backup | Accepted |
+| [0005](0005-new-org-fresh-repositories.md) | Publish FES from Fresh Repositories in a New GitHub Organization | Accepted |
+| [0006](0006-platform-monorepo-and-satellite-repositories.md) | Keep One Platform Monorepo; Split Only Catalog, Website and Toolchain Forks | Accepted |
+| [0007](0007-core-release-is-a-signed-catalog-entry.md) | A Release Is a Signed Catalog Entry with a Readable Version | Accepted |
+| [0008](0008-core-type-abi-lock.md) | Lock Core-Type ABIs: Additive Within a Major, Two Majors Supported | Accepted |
+| [0009](0009-release-channels-and-cadence.md) | Release Channels and Cadence | Accepted |
+| [0010](0010-signing-key-hierarchy.md) | Signing Key Hierarchy | Accepted |

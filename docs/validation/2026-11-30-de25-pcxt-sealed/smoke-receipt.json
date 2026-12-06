@@ -1,0 +1,43 @@
+{
+  "kit_serial": "TRWU8J8G",
+  "kit_id": "de25-j8g",
+  "core_id": "fes.pcxt-dos",
+  "package_id": "3c9dc0b2fe8dcdada8358e47743c2ec8e15e0535bfa2850c83afe65d33a213d1",
+  "package_sha256": "9bdd51815d305748f2699443b835290ea530320eb6047a7ffa11757da414c32a",
+  "verdict": "PASS",
+  "date": "2026-11-30",
+  "source_revision": "3f0965afa5a8b4b8900fcee31f2432c316982d00",
+  "tested_head": "2601daba3a85bac099914341c36e5619f19a15e8",
+  "build_id": "6f5bb323f5ab59efa3710e34550be9d8",
+  "package_timing_admission": true,
+  "rbf_sha256": "64b53ff553b383b28d2d2ab059308d1ba909d425c828aaa0d5726bc0033e4526",
+  "core_rbf_size_bytes": 1957888,
+  "seal_record": "sources/misteross/docs/validation/2026-11-30-de25-pcxt-hdmi-reseal/README.md",
+  "runner": "scripts/powerboat/hil-de25-core.sh at the tested head, with C_CONFORMANCE_TOOL=scripts/de25_conformance.py and an operator hold between the conformance and the restore",
+  "kit_environment": {
+    "image_sha256": "a1c51ac341ea39a429d97300a71d57a10dfce8e980d221b3c786db583d65467d",
+    "boot_id": "7fe4f294-65e1-48d7-a6a7-f74d70355ed7",
+    "tested_kit_sw_bundle": "40932c619800a89042a8d1198ee6efce00a40452cd4eac16911fe93d428a03fc",
+    "tested_agent_revision": "2601daba3a85bac099914341c36e5619f19a15e8",
+    "restored_baseline_kit_sw_bundle": "cbf468031a31e6af75f385ced40b03f7d255bdf580c44353fb5518bf9736a1f6"
+  },
+  "checks": {
+    "host_ready": "PASS",
+    "home_renders": "PASS",
+    "core_install": "PASS",
+    "launch_active": "PASS",
+    "session_core": "PASS",
+    "input_attached": "PASS",
+    "firmware_rom_selected": "PASS",
+    "boot_screen": "PASS: GLaBIOS POST on two frames (frames/smoke-cold-boot.png)",
+    "core_video": "PASS: 1920x1080, stable across two frames",
+    "conformance": "PASS: 7 of 7 steps in the same run (recorded with the FreeDOS conformance evidence)",
+    "idle_after_stop": "PASS",
+    "home_after_stop": "PASS",
+    "restore_verified": true,
+    "restore_checks_passed": "21/21",
+    "restore_after_frame": "frames/menu-after-restore.png",
+    "hdmi_black_frames": "0 HDMI dropouts. 0 of 1800 frames black in a 60 s Paratrooper gameplay capture; 23 of 1797 near-black in a 60 s FreeDOS capture with DIR typed every 7 s, every one inside a DIR scroll burst, where the BIOS clears the CGA video-enable bit (mode register bit 3) for the scroll and the core blanks as a real CGA does (cores/fes-pcxt/expansions/pcxt_display_card.sv); one of them is blank above and drawn below, so the source changed mid-frame; 0 of 62 hold grabs and 0 of 4 runner frames black"
+  },
+  "ledger": "KIT D25 IN USE 2026-11-30T17:14:38+02:00 (owner HILQ, PR 2509); FREE (baseline verified) 2026-11-30T17:30:49+02:00, smoke=PASS restore=PASS"
+}

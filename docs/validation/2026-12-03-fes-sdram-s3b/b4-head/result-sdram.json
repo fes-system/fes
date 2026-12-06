@@ -1,0 +1,123 @@
+{
+  "checks": {
+    "core_install": {
+      "detail": "27ee8a477fb081bae196c108b928d334017a0c2285ce6bd3c35384f0b0380fb0",
+      "ok": true
+    },
+    "core_video": {
+      "detail": "{'w': 1920, 'h': 1080, 'center_sha': '7eb3680242523250', 'bright_frac': 0.0754, 'settled': True, 'attempts': 1, 'settle_s': 0.646, 'elapsed_s': 0.646, 'timed_out': False} / {'w': 1920, 'h': 1080, 'center_sha': '7eb3680242523250', 'bright_frac': 0.0754, 'settled': True, 'attempts': 1, 'settle_s': 0.716, 'elapsed_s': 0.716, 'timed_out': False} (bright_frac info only)",
+      "ok": true
+    },
+    "home_after_stop": {
+      "detail": "{'w': 1920, 'h': 1080, 'center_sha': 'aef856d4318483c5', 'bright_frac': 0.9927}",
+      "ok": true
+    },
+    "home_renders": {
+      "detail": "{'w': 1920, 'h': 1080, 'center_sha': 'aef856d4318483c5', 'bright_frac': 0.9927}",
+      "ok": true
+    },
+    "host_ready": {
+      "detail": "{'version': 'dev', 'revision': 'unknown', 'os': 'linux', 'arch': 'amd64'}",
+      "ok": true
+    },
+    "idle_after_stop": {
+      "detail": "idle",
+      "ok": true
+    },
+    "launch_active": {
+      "detail": "state=active id=5db4426f-6a30-4ac2-8538-4f35f1d4bce4",
+      "ok": true
+    },
+    "ramtest_sdram": {
+      "detail": "fresh 128-MiB SDRAM RUNNING to two PASS frames; both LPDDR banks untested",
+      "ok": true
+    },
+    "session_core": {
+      "detail": "state=active pkg=27ee8a477fb081ba",
+      "ok": true
+    }
+  },
+  "core_id": "fes.ramtest",
+  "descriptor": {
+    "abi": {
+      "id": "fes.computer",
+      "major": 1,
+      "minor": 0
+    },
+    "build": {
+      "id": "2a702ad79863fc3d1fa674a5a8fc3bb3",
+      "recipe_sha256": "3e97581b90acb5f3dd34c55d09c6cf8b280cc51818770a4a6d0f4af27e6fbe4d",
+      "repository": "https://github.com/DeanoC/fes",
+      "revision": "a1c0547d457709dadc513415a28d8d8afcf3773b",
+      "toolchain": "ipgenerate Version 26.3.0 Build 114 10/14/2026 SC Pro Edition sha256:06c1bd805bc078d9636015c472e09a054160c405f3f06b7c555e7a4b6f7d3f14; pfg Version 26.3.0 Build 114 10/14/2026 SC Pro Edition sha256:06c1bd805bc078d9636015c472e09a054160c405f3f06b7c555e7a4b6f7d3f14; qsys Version 26.3.0 Build 114 10/14/2026 SC Pro Edition sha256:a0c811ed4010961b2ae4e92711492a172be969c900709b380f3c66db875d3f75; quartus Version 26.3.0 Build 114 10/14/2026 SC Pro Edition sha256:06c1bd805bc078d9636015c472e09a054160c405f3f06b7c555e7a4b6f7d3f14"
+    },
+    "core": {
+      "description": "DE25 128 MiB board SDRAM test; both LPDDR banks are not tested",
+      "id": "fes.ramtest",
+      "name": "RAM Tester",
+      "version": "1.0.0"
+    },
+    "format": 2,
+    "interfaces": [
+      {
+        "id": "fes.video.fixed-720p60",
+        "major": 1,
+        "minor": 0,
+        "required": true
+      },
+      {
+        "id": "fes.keyboard.hid",
+        "major": 1,
+        "minor": 0,
+        "required": true
+      },
+      {
+        "id": "fes.gamepad.ports",
+        "major": 1,
+        "minor": 0,
+        "required": true
+      },
+      {
+        "id": "fes.audio.pcm-s16-stereo-48k",
+        "major": 1,
+        "minor": 0,
+        "required": true
+      },
+      {
+        "id": "fes.video.session-display",
+        "major": 1,
+        "minor": 0,
+        "required": true
+      },
+      {
+        "id": "fes.fabric.video.display-plane",
+        "major": 1,
+        "minor": 0,
+        "required": true
+      },
+      {
+        "id": "fes.fabric.de25-scanout",
+        "major": 1,
+        "minor": 3,
+        "required": true
+      }
+    ],
+    "payload": {
+      "file": "core.rbf",
+      "sha256": "660cadd7b7c980a75226c907fd2dc17bda2e948d9cfb6536f7aabf7d56a7a898",
+      "size": 1421312
+    },
+    "target": {
+      "device": "A5EB013BB23BE4SCS",
+      "platform": "de25_nano",
+      "programming_profile": "de25-linux-computer-v1"
+    }
+  },
+  "game_id": "fpga-hilq-core-2658-171839-131a3ce6e15a",
+  "head": "1e0dd45b638cbba82ce4d73f5aa1328f33ca2b6c",
+  "kit": "D25",
+  "package": "/home/deano/fes-scratch/fes-sdram-s3b-b4head/b/27ee8a477fb081bae196c108b928d334017a0c2285ce6bd3c35384f0b0380fb0.fcore",
+  "package_id": "27ee8a477fb081bae196c108b928d334017a0c2285ce6bd3c35384f0b0380fb0",
+  "target": "de25",
+  "verdict": "PASS"
+}

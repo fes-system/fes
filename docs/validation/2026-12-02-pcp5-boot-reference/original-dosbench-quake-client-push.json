@@ -1,0 +1,254 @@
+{
+  "raw_log_archive": "ARCHIVE.md",
+  "classification": "Host simulation of the lean P5 AT motherboard, DOS boot and program launch on the original DOSBench image",
+  "dut_revision": "b60b527ce8d885a8ac200c8097e9200e6e1e5aba",
+  "clock_hz": 61437908,
+  "verilator": "5.054",
+  "disk_sha256": "e69a4cb6462a79c47f55adef11d41c652481017dd541ae980cf27beed5e4823c",
+  "disk_sectors": 80640,
+  "chs": "80/16/63",
+  "source_disk_file_writes": false,
+  "guest_files_sha256": {
+    "CWSDPMI.EXE": "0a890815df6cbdc052915a856c16944cedec825267e7b6e453c351a0cdc695f2",
+    "QUAKE.EXE": "7cdb244122cc607cc6f162524bfcac60f6d11d8ca2ff07473d6cd962311161fb",
+    "ID1/PAK0.PAK": "35a9c55e5e5a284a159ad2a62e0e8def23d829561fe2f54eb402dbc0a9a946af"
+  },
+  "observer_patch": "dosbench-gate-state-observer.patch",
+  "observer_sha256": "08d9e219f4c9db3394d06b278416a6ec91c616e7287ac31a06ac6a3d6eae6a2e",
+  "scalar_rtl_sha256": "e365d937d710d8690b976de75686e9eec32a962de23e46ff54b6cbdc059390f1",
+  "diagnostic_executable_sha256": "ffdd472acc9429d9e28b6b2f4511ab5d8a1a3df2e084cc363b99f28ca225f697",
+  "environment": {
+    "FES_PCP5_DEFAULT_ENTER": "1",
+    "FES_PCP5_UNMODIFIED_DISK": "1",
+    "FES_PCP5_QUAKE_LAUNCH": "1"
+  },
+  "build": "python3 cores/fes-pcp5/sim/at_system.py --clock bringup --build-only --jobs 5",
+  "run": "build/sim/fes-pcp5/machine/obj/Vpc386_system --disk <original DOSBench> --clock-hz 61437908 --limit-seconds 12 --exercise-input 0",
+  "directory": "sources/misteross",
+  "raw_log": "original-dosbench-quake-client-push.log",
+  "raw_log_sha256": "97ab8babf00fe38391131491d33b656ec973ea4e3a08de62f0f041e83ec0119f",
+  "observations": [
+    "BOOT-KEY Enter at default CONFIG menu cycles=45613056",
+    "PROMPT 93270912",
+    "TYPED 96342816 cd \\marks\\quakes|",
+    "TYPED 104828928 cwsdpmi -p -s-|",
+    "EXTENDER-RETURNED cycles=115126272 prompt=C:\\MARKS\\QUAKES>",
+    "TYPED 115126272 quake -nosound -nocdaudio +vid_mode 0 +timedemo demo1|"
+  ],
+  "final_status": "STATUS running=1 halted=0 stopped=1 a20m=0 intr=0 governed=0 post=77 cpu_resets=0 retired=21062739 cs=00a7 vector=0e eip=0004d41f frames_shown=141 scanout_underflows=0 capture_drops=0 present_underflows=0 plane_underflows=0 samples=113119 dma_cycles=0 opl2_samples=117167",
+  "final_linear": "EXECUTION linear=1004d41f fetch=1004d41f CR0=e0000019 CR3=0007e000 CS.base=10000000",
+  "final_ram": "GUEST-RAM 1004d41f 6a 01 e8 86 12 00 00 83 c4 04 83 f8 ff 75 0c 66",
+  "end": "END stopped cycles=155122304 seconds=2.525",
+  "exit_code": 1,
+  "timedemo_fps": null,
+  "final_scalar_state": "SCALAR phase=0 int_vector=e current_cpl=3 exception_code=6 cr2=0 ds_sel=af ds_base=10000000 ds_limit=11ffff es_sel=af es_base=10000000 es_limit=11ffff",
+  "observer_base_revision": "ac27c61cee4c6d26257b57c4cc5d9bb61bdf0c9f",
+  "reproduction_observer_input": "Before applying observer_patch, restore only sources/misteross/cores/fes-pc386/sim/system_tb.cpp from observer_base_revision. The synthesizable RTL comes from dut_revision.",
+  "protected_mode_transitions": {
+    "reported": 527,
+    "first": "CR0-PE 1 cycles=64818864 retired=9146143 c802:00000464",
+    "last": "CR0-PE 1 cycles=155121552 retired=21062698 0eba:00002b04",
+    "complete_chronology": "original-dosbench-quake-client-push.log"
+  },
+  "game_identity": {
+    "matched_guest": "QUAKE.EXE",
+    "unique_bytes": "6a 01 e8 86 12 00 00 83 c4 04 83 f8 ff 75 0c 66",
+    "game_file_offset": "0x4cc1f",
+    "cs": "00a7",
+    "eip": "0004d41f",
+    "linear": "1004d41f",
+    "cpl": 3,
+    "cr0": "e0000019",
+    "cr3": "0007e000",
+    "instruction": "PUSH +1 (6A 01), followed by CALL rel32"
+  },
+  "outcome": "The registered user-to-supervisor gate build reaches original paged CPL3 Quake startup beyond the prior DOS extender demand-page stop. The game stopped on an immediate push before benchmark playback. The 141 shown scanouts include the boot and command prompt.",
+  "qemu_reference": {
+    "source": "Original Quake and CWSDPMI r1 on the separate FreeDOS auto-launch reference disk",
+    "disk_sha256": "a923fc0c811756c1433378c314896160c1d4ad12ca3f62f13fcd9b3afc22e0db",
+    "qemu_cpu": "pentium,apic=off",
+    "method": "GDB execution breakpoints at the three client linear addresses followed by a single processor step. The six snapshots record each instruction and its retirement.",
+    "states": [
+      {
+        "stage": "push-one",
+        "cpl": "3",
+        "cs": [
+          "00a7",
+          "10000000",
+          "0011ffff",
+          "00c0fb00"
+        ],
+        "ss": [
+          "00af",
+          "10000000",
+          "0011ffff",
+          "00c0f300"
+        ],
+        "ds": [
+          "00af",
+          "10000000",
+          "0011ffff",
+          "00c0f300"
+        ],
+        "eip": "0004d41f",
+        "esp": "0011b30c",
+        "efl": "00003202",
+        "cr0": "e0000019",
+        "cr3": "0007d000",
+        "bytes": "1004d41f: 0x6a 0x01 0xe8 0x86 0x12 0x00 0x00 0x83",
+        "stack": "1011b30c: 0x000000c7 0x00000000 0x00000000 0x00000000\r\n1011b31c: 0x00000000 0x00000000",
+        "eax": "0011b354"
+      },
+      {
+        "stage": "push-one-retired",
+        "cpl": "3",
+        "cs": [
+          "00a7",
+          "10000000",
+          "0011ffff",
+          "00c0fb00"
+        ],
+        "ss": [
+          "00af",
+          "10000000",
+          "0011ffff",
+          "00c0f300"
+        ],
+        "ds": [
+          "00af",
+          "10000000",
+          "0011ffff",
+          "00c0f300"
+        ],
+        "eip": "0004d421",
+        "esp": "0011b308",
+        "efl": "00003202",
+        "cr0": "e0000019",
+        "cr3": "0007d000",
+        "bytes": "1004d421: 0xe8 0x86 0x12 0x00 0x00 0x83 0xc4 0x04",
+        "stack": "1011b308: 0x00000001 0x000000c7 0x00000000 0x00000000\r\n1011b318: 0x00000000 0x00000000",
+        "eax": "0011b354"
+      },
+      {
+        "stage": "indirect-call",
+        "cpl": "3",
+        "cs": [
+          "00a7",
+          "10000000",
+          "0011ffff",
+          "00c0fb00"
+        ],
+        "ss": [
+          "00af",
+          "10000000",
+          "0011ffff",
+          "00c0f300"
+        ],
+        "ds": [
+          "00af",
+          "10000000",
+          "0011ffff",
+          "00c0f300"
+        ],
+        "eip": "000515b4",
+        "esp": "0011b2f4",
+        "efl": "00003202",
+        "cr0": "e0000011",
+        "cr3": "0007d000",
+        "bytes": "100515b4: 0xff 0xd0 0x83 0xc3 0x04 0x39 0xf3 0x7c",
+        "stack": "1011b2f4: 0x0011d020 0x00000054 0x0011b34c 0x0004d586\r\n1011b304: 0x0011d020 0x0011d020",
+        "eax": "000507e0"
+      },
+      {
+        "stage": "indirect-call-retired",
+        "cpl": "3",
+        "cs": [
+          "00a7",
+          "10000000",
+          "0011ffff",
+          "00c0fb00"
+        ],
+        "ss": [
+          "00af",
+          "10000000",
+          "0011ffff",
+          "00c0f300"
+        ],
+        "ds": [
+          "00af",
+          "10000000",
+          "0011ffff",
+          "00c0f300"
+        ],
+        "eip": "000507e0",
+        "esp": "0011b2f0",
+        "efl": "00003202",
+        "cr0": "e0000011",
+        "cr3": "0007d000",
+        "bytes": "100507e0: 0x55 0x89 0xe5 0x83 0xec 0x34 0x83 0x3d",
+        "stack": "1011b2f0: 0x000515b6 0x0011d020 0x00000054 0x0011b34c\r\n1011b300: 0x0004d586 0x0011d020",
+        "eax": "000507e0"
+      },
+      {
+        "stage": "sib-jump",
+        "cpl": "3",
+        "cs": [
+          "00a7",
+          "10000000",
+          "0012ffff",
+          "00c0fb00"
+        ],
+        "ss": [
+          "00af",
+          "10000000",
+          "0012ffff",
+          "00c0f300"
+        ],
+        "ds": [
+          "00af",
+          "10000000",
+          "0012ffff",
+          "00c0f300"
+        ],
+        "eip": "00053e6c",
+        "esp": "00119ef8",
+        "efl": "00003293",
+        "cr0": "e0000019",
+        "cr3": "0007d000",
+        "bytes": "10053e6c: 0xff 0x24 0x85 0x74 0x3e 0x05 0x00 0x90",
+        "stack": "10119ef8: 0x0011d020 0x00000054 0x000db354 0x00053d14\r\n10119f08: 0x00000000 0x00000000",
+        "eax": "00000034"
+      },
+      {
+        "stage": "sib-jump-retired",
+        "cpl": "3",
+        "cs": [
+          "00a7",
+          "10000000",
+          "0012ffff",
+          "00c0fb00"
+        ],
+        "ss": [
+          "00af",
+          "10000000",
+          "0012ffff",
+          "00c0f300"
+        ],
+        "ds": [
+          "00af",
+          "10000000",
+          "0012ffff",
+          "00c0f300"
+        ],
+        "eip": "00054146",
+        "esp": "00119ef8",
+        "efl": "00003293",
+        "cr0": "e0000019",
+        "cr3": "0007d000",
+        "bytes": "10054146: 0x31 0xdb 0x8b 0x8d 0x78 0xec 0xff 0xff",
+        "stack": "10119ef8: 0x0011d020 0x00000054 0x000db354 0x00053d14\r\n10119f08: 0x00000000 0x00000000",
+        "eax": "00000034"
+      }
+    ]
+  }
+}

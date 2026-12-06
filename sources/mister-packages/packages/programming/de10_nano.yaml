@@ -1,0 +1,66 @@
+schema: mister-packages.v1
+kind: programming_profiles
+id: de10_nano
+description: >-
+  Declarative DE10-Nano programming profile registry. Runtime owns electrical
+  setup, reset ordering, containment and bridge release recipes.
+platform: de10_nano
+device: 5CSEBA6U23I7
+profiles:
+  # After user mode the runtime releases the bridge reset and L3 remap. The SDR
+  # FPGA ports stay in reset unless a fes.memory.hps-ddr core proves its layout.
+  - id: fes-gp-v1
+    diagnostic_only: false
+    abis:
+      - id: fes.simple-game
+        major: 1
+      - id: fes.simple-computer
+        major: 1
+      - id: fes.application
+        major: 1
+      - id: fes.computer
+        major: 1
+  - id: mister-megadrive-v1
+    diagnostic_only: false
+    abis:
+      - id: fes.application
+        major: 1
+  - id: mister-sms-v1
+    diagnostic_only: false
+    abis:
+      - id: fes.application
+        major: 1
+  - id: mister-gameboy-v1
+    diagnostic_only: false
+    abis:
+      - id: fes.application
+        major: 1
+  - id: mister-snes-v1
+    diagnostic_only: false
+    abis:
+      - id: fes.application
+        major: 1
+  - id: mister-nes-v1
+    diagnostic_only: false
+    abis:
+      - id: fes.application
+        major: 1
+  - id: mister-pce-v1
+    diagnostic_only: false
+    abis:
+      - id: fes.application
+        major: 1
+  - id: mister-megacd-v1
+    diagnostic_only: false
+    abis:
+      - id: fes.application
+        major: 1
+  - id: mister-gba-v1
+    diagnostic_only: false
+    abis:
+      - id: fes.application
+        major: 1
+  # Splash, idle, and raw development RBFs stay contained.
+  - id: development-contained-v1
+    diagnostic_only: true
+    abis: []

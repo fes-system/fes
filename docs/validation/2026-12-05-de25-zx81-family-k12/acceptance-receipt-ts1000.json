@@ -1,0 +1,44 @@
+{
+ "kit_serial": "TRWU8J8G",
+ "kit_id": "de25-j8g",
+ "core_id": "fes.ts1000",
+ "model": "ts1000",
+ "package_id": "4d6a2029acb0a4e2dff4cf7ccbcb77659df0b780e01aeae12b260a9f401d1d8f",
+ "package_sha256": "45c2bba0805a175452c9b47101fd0d3206aec8d374985df0b78b178076db0763",
+ "source_revision": "b041c4adf311c1fbbb55a17eae010eceb5270845",
+ "date": "2026-12-05",
+ "conformance": "PASS",
+ "corpus": "INCONCLUSIVE",
+ "persistence": "PASS",
+ "persistence_checks": [
+  "conformance (claim K12s10-a1): a BASIC program SAVEd to the shelf tape, listed in the library, kept over Stop, then loaded and listed after relaunch"
+ ],
+ "verdict": "INCONCLUSIVE",
+ "record": "docs/validation/2026-12-05-de25-zx81-family-k12/summary.md",
+ "smoke": "docs/validation/2026-12-05-de25-zx81-family-k12/smoke-receipt-ts1000.json",
+ "kit_runs": "docs/validation/2026-12-05-de25-zx81-family-k12/kit-runs.json",
+ "corpus_plan": "docs/plans/zx81-game-corpus.md (cases Z3, Z4)",
+ "cases": {
+  "Z3": {
+   "r1": "PASS",
+   "r2": "PARTIAL: no line cleared",
+   "verdict": "INCONCLUSIVE"
+  },
+  "Z4": {
+   "r1": "PARTIAL: no crossing",
+   "r2": "PASS",
+   "r3": "PARTIAL: no crossing",
+   "verdict": "INCONCLUSIVE"
+  }
+ },
+ "black_frames": {
+  "rule": "peak luma <= 7 (#2453)",
+  "stills": "1 of 1144 smoke, conformance and hold stills: K12s7 fes.ts1500 20-home-after-stop.png (the smoke home_after_stop failure)",
+  "cadence_videos": "0 of 16800 frames (14 cadence videos, 20 s, 60 fps encodes)",
+  "in_play_windows": "0 of 6600 raw frames (11 runs, 20 s each at the capture rate; ../2026-12-01-de25-zx81-game-acceptance/kit/livecheck.py)"
+ },
+ "audio": "silent in every counted run (../2026-12-01-de25-zx81-game-acceptance/kit/audiocheck.py limits: peak 1000, RMS 300)",
+ "open": [
+  "Z3 r2 cleared no line (partial); Z4 r1 and r3 made no crossing (partial). Inconclusive under the plan until two runs reach each whole objective. TS1000 drops typed keys: #2659."
+ ]
+}

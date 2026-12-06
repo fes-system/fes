@@ -1,0 +1,42 @@
+{
+  "classification": "P5 whole-board RTL simulation",
+  "scope": "early original demo1 keyboard and DOS-return control, no timedemo score",
+  "result": "returned-to-dos",
+  "revision": "baa64d4e3f61c783a593fb6f5481fc7906c24a62",
+  "clock_hz": 61437908,
+  "protected_keyboard_callback_triplets": 10,
+  "first_callback": [
+    {
+      "cycle": 2319343139,
+      "linear_pc": "10ee0006"
+    },
+    {
+      "cycle": 2319344101,
+      "linear_pc": "10ee004b"
+    },
+    {
+      "cycle": 2319344288,
+      "linear_pc": "10ee0053"
+    }
+  ],
+  "retained_pre_fix_prefix": {
+    "lines": 690,
+    "last_line": "QUAKE-POLL 2319281027 80652",
+    "sha256": "d7c9360e4e17255ab2e8cecbac373285df0b9c26bd641c7981f3ef5cee9ba91f"
+  },
+  "frame_gates": 20,
+  "dos_prompt": {
+    "cycle": 2507530240,
+    "text": "C:\\MARKS\\QUAKES>"
+  },
+  "end": "END quake-finished cycles=2507530240 seconds=40.814",
+  "readback_sha256": {
+    "fixture.json": "aeef593b2143faa5dbf9a7497dd831d049562b05e1c7f0acbbcb4822adafeece",
+    "quake-build.json": "48481a17f0af1ddcc4b2ab0d12ffa009c778f8786fbf682cb86c2b1dffd23018",
+    "result.json": "1267e80645f598acc25cacd9f1a4648caedc59757be42114f577745d0cbbd440",
+    "machine.log": "d797562e7716abb47a6647c78fdef691d288e887b71c823a567aa65a2131d9a9",
+    "qconsole.log": "5ac5ef4d520396f000799c18626b9ca543562c352a4cf2d73588b95f824e4fff",
+    "saved.img": "2eefb7b1b64ce31fdc9e4de42360240a3e31f28eb07c97a9862f36ce1092f82d",
+    "last.ppm": "2af5a7ca3ef6ffbf3f8f6e9d41573f156713b8a120bb53c30e3b01938bb530f2"
+  }
+}

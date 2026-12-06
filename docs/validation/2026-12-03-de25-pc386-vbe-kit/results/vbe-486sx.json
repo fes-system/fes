@@ -1,0 +1,77 @@
+{
+  "drive_sha256": "fa02bcf63511704a6c4137dde489cbd10f486573c2388aac10c0186722a76bfc",
+  "package_id": "3a7b8d8d0a3daa2bd12c00a0ff1f02ad420b84b6dc92f923b01573152b8f61b7",
+  "model": "486sx",
+  "checks": {
+    "vbe_disk": {
+      "game_id": "fpga-d25-pc386-vbe-486sx-6ddaef3722e6-7ef72b757c24",
+      "sha256": "fa02bcf63511704a6c4137dde489cbd10f486573c2388aac10c0186722a76bfc",
+      "geometry": "260/16/63"
+    },
+    "freedos": {
+      "session": "eb5b1a49-d613-4adc-8fb4-26205fe854bc",
+      "generation": 6,
+      "frame": "freedos-03.png"
+    },
+    "fractint_drawn": {
+      "colourful": 0.639,
+      "delta": 0.0,
+      "frame": "fractint-mandel-04.png",
+      "seconds": 12.5
+    },
+    "fractint_status": {
+      "video": "800x600x256",
+      "text": "Video: 800x600x256 SuperVGA/VESA Autodetect Works with most SuperVGA\nCorners: Xx",
+      "frame": "fractint-tab-01.png"
+    },
+    "fractint_restored": {
+      "frame": "fractint-restored.png",
+      "delta": 0.0,
+      "colourful": 0.639
+    },
+    "fractint_exit_prompt": {
+      "text": "Development Version FRACTINT Version 20.04.17 Incremental release Exit from Fractint (y/n)? y",
+      "frame": "fractint-exit-prompt-01.png"
+    },
+    "fractint_exit": {
+      "text": "C:\\>",
+      "frame": "fractint-exit-01.png"
+    },
+    "duke3d": {
+      "colourful": [
+        0.148,
+        0.24,
+        0.24,
+        0.542,
+        0.481,
+        0.481,
+        0.457,
+        0.185
+      ],
+      "deltas": [
+        0.2946,
+        0.0,
+        0.4225,
+        0.3069,
+        0.0,
+        0.4949,
+        0.3732
+      ],
+      "seconds": 59.3,
+      "frames": [
+        "duke3d-00.png",
+        "duke3d-01.png",
+        "duke3d-02.png",
+        "duke3d-03.png",
+        "duke3d-04.png",
+        "duke3d-05.png",
+        "duke3d-06.png",
+        "duke3d-07.png"
+      ]
+    },
+    "vbe_stop": {
+      "state": "idle"
+    }
+  },
+  "pass": true
+}

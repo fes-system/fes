@@ -1,0 +1,46 @@
+{
+  "raw_log_archive": "ARCHIVE.md",
+  "classification": "Host simulation of the lean P5 AT motherboard, DOS boot and program launch on the original DOSBench image",
+  "dut_revision": "9bba6c36bdbd187622c6d21ca8b9693301d15993",
+  "clock_hz": 61437908,
+  "verilator": "5.054",
+  "disk_sha256": "e69a4cb6462a79c47f55adef11d41c652481017dd541ae980cf27beed5e4823c",
+  "disk_sectors": 80640,
+  "chs": "80/16/63",
+  "source_disk_file_writes": false,
+  "guest_files_sha256": {
+    "CWSDPMI.EXE": "0a890815df6cbdc052915a856c16944cedec825267e7b6e453c351a0cdc695f2",
+    "QUAKE.EXE": "7cdb244122cc607cc6f162524bfcac60f6d11d8ca2ff07473d6cd962311161fb",
+    "ID1/PAK0.PAK": "35a9c55e5e5a284a159ad2a62e0e8def23d829561fe2f54eb402dbc0a9a946af"
+  },
+  "observer_patch": "dosbench-cwsdpmi-observer.patch",
+  "observer_sha256": "aa2100f5797a994ca787de4765b1273f431f9b07643fc657025c7a16918b9eaa",
+  "scalar_rtl_sha256": "5bbe5ff1cf7d092761b32b6ab7b81f95fa0163c79e6da0942f39fd12df6267fd",
+  "diagnostic_executable_sha256": "d0a6c9c48dbbb75fe4ae40989b556c6d264a4af7c133ef07ed7fde6b870b83d5",
+  "environment": {
+    "FES_PCP5_DEFAULT_ENTER": "1",
+    "FES_PCP5_UNMODIFIED_DISK": "1",
+    "FES_PCP5_QUAKE_LAUNCH": "1"
+  },
+  "build": "python3 cores/fes-pcp5/sim/at_system.py --clock bringup --build-only --jobs 5",
+  "run": "build/sim/fes-pcp5/machine/obj/Vpc386_system --disk <original DOSBench> --clock-hz 61437908 --limit-seconds 12 --exercise-input 0",
+  "directory": "sources/misteross",
+  "raw_log": "original-dosbench-cwsdpmi-return.log",
+  "raw_log_sha256": "76aa8982730eb46f873d9874adb947b5ec71e753ec05b54163301e3f0471bf9a",
+  "observations": [
+    "BOOT-KEY Enter at default CONFIG menu cycles=45613056",
+    "CR0-PE 1 cycles=64818864 retired=9146143 c802:00000464",
+    "CR0-PE 0 cycles=64818944 retired=9146148 c802:0000046f",
+    "PROMPT 93270912",
+    "TYPED 96342816 cd \\marks\\quakes|",
+    "TYPED 113057792 cwsdpmi -p -s-|",
+    "TYPED 130232320 quake -nosound -nocdaudio +vid_mode 0 +timedemo demo1|"
+  ],
+  "exit_code": 1,
+  "timedemo_fps": null,
+  "scalar_rtl_revision": "ac27c61cee4c6d26257b57c4cc5d9bb61bdf0c9f",
+  "reproduction_scalar_override": "Restore only sources/misteross/cores/fes-pcp5/rtl/pcp5_boot16.sv from scalar_rtl_revision on dut_revision before applying observer_patch and building.",
+  "extender_banner": "BOOT-TRACE 130023424 retired=18674973 1b8c:00009159 CWSDPMI V0.90+ (r1) Copyright (C) 1995 CW Sandmann  ABSOLUTELY NO WARRANTY",
+  "shell_after_extender": "BOOT-TRACE 134217728 retired=19339897 0070:00000219 C:\\MARKS\\QUAKES>quak",
+  "result": "Original CWSDPMI r1 printed its banner and returned control to FreeCOM. The keyboard fixture stopped while composing +vid_mode because underscore had no HID mapping. The emulator had not received Enter for the game command."
+}

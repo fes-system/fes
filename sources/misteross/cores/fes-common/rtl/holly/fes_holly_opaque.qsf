@@ -1,0 +1,13 @@
+set_global_assignment -name FAMILY "Agilex 5"
+set_global_assignment -name DEVICE A5EB013BB23BE4SCS
+set_global_assignment -name TOP_LEVEL_ENTITY fes_holly_opaque
+set_global_assignment -name NUM_PARALLEL_PROCESSORS 2
+set_global_assignment -name PROJECT_OUTPUT_DIRECTORY output_files
+set_global_assignment -name SYSTEMVERILOG_FILE fes_holly_tile.sv
+set_global_assignment -name SYSTEMVERILOG_FILE fes_holly_triangle.sv
+set_global_assignment -name SYSTEMVERILOG_FILE fes_holly_opaque.sv
+set_global_assignment -name SYSTEMVERILOG_FILE fes_holly_texture.sv
+set_global_assignment -name SYSTEMVERILOG_FILE fes_holly_texture_cache.sv
+set_global_assignment -name SDC_FILE fes_holly_opaque.sdc
+set_instance_assignment -name VIRTUAL_PIN ON -to *
+set_instance_assignment -name VIRTUAL_PIN OFF -to clk

@@ -1,0 +1,155 @@
+// Copyright 2026 FogCast contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "daemon/controller.hpp"
+#include "daemon/json.hpp"
+#include "daemon/menu_frame_transport.hpp"
+#include "daemon/protocol.hpp"
+#include "daemon/server.hpp"
+#include "daemon/signal_shutdown.hpp"
+#include "linux/production_hardware.hpp"
+#include "linux/stderr_log.hpp"
+#include "native/diagnostic.hpp"
+
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <memory>
+#include <string>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+#ifndef MISTER_RUNTIME_VERSION
+#define MISTER_RUNTIME_VERSION "unknown"
+#endif
+
+namespace {
+constexpr char kRuntimeSocket[] = "/run/mister-runtime.sock";
+
+int DreamcastCommand(int argc, char** argv, bool launch)
+{
+	using namespace mister::daemon;
+	if ((launch && argc != 6 && argc != 7) || (!launch && argc != 2)) {
+		std::fputs("usage: mister-runtime dreamcast-launch PACKAGE_DIR PACKAGE_ID BIOS GDI [FLASH]\n"
+		           "       mister-runtime dreamcast-stop\n", stderr);
+		return 2;
+	}
+	const std::string request = launch ? EncodeDreamcastLaunch(argv[2], argv[3],
+		{argv[4], argv[5], argc == 7 ? argv[6] : ""}) : "{\"protocol\":2,\"operation\":\"stop_dreamcast\"}";
+	Request parsed;
+	auto e = ParseRequest(request, &parsed);
+	if (!e.ok()) {
+		std::fprintf(stderr, "%s\n", e.message.c_str());
+		return 2;
+	}
+	const int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+	if (fd < 0) { std::perror("runtime socket"); return 1; }
+	sockaddr_un address{};
+	address.sun_family = AF_UNIX;
+	std::memcpy(address.sun_path, kRuntimeSocket, sizeof(kRuntimeSocket));
+	if (connect(fd, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) < 0) {
+		std::perror("connect runtime socket");
+		close(fd);
+		return 1;
+	}
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(4);
+	e = SendFrame(fd, request, -1, deadline);
+	ReceivedFrame reply;
+	if (e.ok()) e = ReceiveFrame(fd, deadline, &reply);
+	close(fd);
+	if (!e.ok()) { std::fprintf(stderr, "%s\n", e.message.c_str()); return 1; }
+	json::Value response;
+	if (!reply.fds.empty() || !json::ParseResponse(reply.line, &response, nullptr)) {
+		std::fputs("invalid runtime response\n", stderr);
+		return 1;
+	}
+	std::puts(reply.line.c_str());
+	for (const auto& member : response.object)
+		if (member.first == "ok" && member.second.type == json::Type::boolean)
+			return member.second.boolean_value ? 0 : 1;
+	return 1;
+}
+}
+
+int main(int argc, char** argv)
+{
+	if (argc >= 2 && std::string(argv[1]) == "dreamcast-launch") return DreamcastCommand(argc, argv, true);
+	if (argc >= 2 && std::string(argv[1]) == "dreamcast-stop") return DreamcastCommand(argc, argv, false);
+	mister::StderrLogSink log;
+	if (argc != 1 && (argc != 4 || std::string(argv[1]) != "--menu-package")) {
+		log.Write({"daemon_arguments", "", "", "failure",
+			{mister::ErrorCode::invalid_request, "expected --menu-package DIRECTORY PACKAGE_ID"}});
+		return 2;
+	}
+	mister::DiagnosticRing ring;
+	mister::DiagnosticFileSink events(ring, mister::kDiagnosticEventsPath);
+	mister::InstallDiagnosticSink(&events);
+
+	struct stat previous = {};
+	const bool restarted = stat(mister::kDiagnosticEventsPath, &previous) == 0 &&
+		previous.st_size > 0;
+	mister::EmitDiagnostic(mister::kDiagnosticLayerRuntime,
+		restarted ? mister::kDiagnosticKindMainAppRestart :
+			mister::kDiagnosticKindMainStart,
+		restarted ? "warn" : "ok",
+		{
+			mister::DiagnosticBool("observed", true),
+			mister::DiagnosticInt("pid", static_cast<std::int64_t>(getpid())),
+		});
+
+	std::unique_ptr<mister::Hardware> hardware;
+	const mister::Error construction =
+		mister::CreateProductionHardware(log, &hardware);
+	if (!construction.ok()) {
+		log.Write({"production_hardware", "", "", "failure", construction});
+		hardware = mister::CreateUnavailableHardware(construction);
+	}
+	if (!hardware) {
+		const mister::Error unavailable = {
+			mister::ErrorCode::io_failed, "production hardware construction returned empty"};
+		log.Write({"production_hardware", "", "", "failure", unavailable});
+		hardware = mister::CreateUnavailableHardware(unavailable);
+	}
+
+	const bool clean_shutdown = mister::RequiresProductionShutdown(*hardware);
+	mister::daemon::ShutdownSignals signals(clean_shutdown);
+	if (!signals.error().ok()) {
+		log.Write({"daemon_start", "", "", "failure", signals.error()});
+		return 1;
+	}
+	mister::Error serving;
+	{
+		mister::Runtime runtime(*hardware, log);
+		const mister::Error startup = argc == 4 ? runtime.Start(argv[2], argv[3]) : runtime.Start();
+		if (!startup.ok())
+			log.Write({"daemon_start", "", "", "failure", startup});
+
+		mister::daemon::Controller controller(runtime, MISTER_RUNTIME_VERSION);
+		mister::daemon::Server server(kRuntimeSocket, controller);
+		mister::daemon::ShutdownWatch watch(signals, server);
+		serving = watch.start_error().ok() ? server.Serve() : watch.start_error();
+		const mister::Error waited = watch.Stop();
+		if (serving.ok() && !waited.ok()) serving = waited;
+	}
+	// All socket workers and Runtime frame peers have ended before retiring
+	// the owned FPGA context. An uncertain context remains for recovery.
+	const mister::Error released = clean_shutdown ? mister::ShutdownProductionHardware(*hardware) : mister::Error{};
+	if (!released.ok()) {
+		log.Write({"daemon_shutdown", "", "", "failure", released});
+		if (serving.ok()) serving = released;
+	}
+	mister::EmitDiagnostic(mister::kDiagnosticLayerRuntime,
+		mister::kDiagnosticKindMainExit, serving.ok() ? "ok" : "warn",
+		{
+			mister::DiagnosticBool("observed", false),
+			mister::DiagnosticInt("pid", static_cast<std::int64_t>(getpid())),
+		});
+	if (!serving.ok()) {
+		log.Write({"serve", "", "", "failure", serving});
+		return 1;
+	}
+	return 0;
+}

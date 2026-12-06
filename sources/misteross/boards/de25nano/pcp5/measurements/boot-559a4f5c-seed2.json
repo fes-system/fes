@@ -1,0 +1,83 @@
+{
+  "classification": "de25-lean-at-executable-pcp5-boot-area-diagnostic",
+  "arm": "boot",
+  "motherboard_revision": "559a4f5c0396e6c583d28cebc7f69060a4d725cb",
+  "engine_sources_sha256": {
+    "fes_x87_pkg.sv": "86334f83339b10b47598044b74b510bac5829d52f7cbd4eb379570d2f90dd64d",
+    "fes_x87_fast.sv": "48f5155ef4ce38f255928503d63b65d57d0625c69907df87bf34e1965625a230",
+    "fes_x87_slow.sv": "45f43d52b5a92c24e99c47a613b1a8c588bd449391d2df9461441aa02ea4e369",
+    "fes_x87_core.sv": "08d51ddbfc2ac9457e84f374cedf695b1b5eb4d027b20870c23193839aff3405",
+    "fes_x87_round.sv": "e642ba79dde9d898ad20259ae6ec5961ed2bfc4001f32ad2c3d3df2a84d70b01",
+    "pcp5_uv.sv": "ebd4f4f747d6d8036ca5c8207ee4f3ff751163ef64c59d3c0de7fa22d6b2c4d2",
+    "pcp5_fp.sv": "152f365cb3da9121b3147bf25a6cb94fc3563e5bc176593b1ab1e820fc5f9a22",
+    "pcp5_exec.sv": "510ba63190f8fb61015990f688cea05ea14b251c3ecaa74e7af01f756431a753",
+    "pcp5_ram.sv": "f8fd5cf73c5493c01d68b95f05a8ecf4dc304a431779cb5a8024cb34c30f2df1",
+    "pcp5_cached_exec.sv": "fe0319dfeeb929ba723f036905505eb292fe8f27ea81a7800249d3ad659f6d51",
+    "pcp5_boot16.sv": "63a26cd367e128823e5912fbc04b1fb329bebd8d1127cbe997b2d1eea76b8944",
+    "pcp5_system_exec.sv": "28cb8df1d8270e6106e1f974504231c26231c9e73d06c137fd98744690cefe56",
+    "pcp5_at_memory.sv": "3f12ae3216c53dd0768823850a11734f22cc59ecb05ca96e0d4a5500d21ccf5e",
+    "pcp5_at_cpu.sv": "11cfa47446ebd94642a54136474ee3704d47ba9c88c71990fcb87c170a69c94e"
+  },
+  "at_connection_sha256": "e7b55c4138548c76b03b8ca3a54d5316a6aaa141d6dc905d039d3a05783c6b6d",
+  "at_adaptor_sha256": "c8fd96e7e2452fb89165d0a678d5304021b49275ed3669a364344b5eda218064",
+  "lean_derivation_sha256": "9950b8054b98ab7ccd48dfc6355d3dd52861dceb8e47b8fde9c2369396941628",
+  "driver_sha256": "b13445e77f8e4e0a306785350da12c5852cfe20c90d06321b71a1f0266d3024b",
+  "fit_driver_sha256": "f2ac4208801cadde02c46fe81e0e7778b7bf4d3c1cbb7ce341b7e597f9f2f04d",
+  "machine_clock_hz": 111904762,
+  "seed": 2,
+  "hardware_acceptance": false,
+  "build_id": "e5550b38f99fe9f815f16b47b5059abf",
+  "derived_motherboard_sha256": {
+    "pc386_machine.sv": "998b3a7efb6d42ac77d38960335dd83c0139000dd6be9dd412e3031c94e2e792",
+    "pc386_system.sv": "03e954c86ddd047b2545a7c11628f1d75002814f9db2af4db6ba2dbd0f29edc7",
+    "pc386_at_core.sv": "b4df4d0b1e648447eaf344601b8b8d07429fd8a8957a5533225fd188f8db2c71",
+    "pc386_dma2_registers.sv": "48759565d770f75be2b4acd5c652d4c3b387f1c9d8ff7219757c712f4344245a",
+    "pc386_presenter.sv": "7437e4b680112d6d8e5fb7ecf5a0a65f92ba937148b9bfbdfe1550703bdf8167",
+    "pc386_rtc.sv": "26368c6e59b856d422da14890dd0bdf1f153f65883c4426edbe7d31206fc3114"
+  },
+  "machine_netlist_sha256": "729699ab2a5ed937bd2abb1d10520f9383366277af41658c6a7f7f60d8d40838",
+  "fitted_qsf_sha256": "162db83cc7baab1fbb9465da7adc60eaf8e647bf0982c7727ac53c59c1a2f993",
+  "quartus": "Version 26.3.0 Build 114 10/14/2026 SC Pro Edition",
+  "resources": {
+    "alms": {
+      "used": 30118.4,
+      "available": 46800
+    },
+    "m20ks": {
+      "used": 123,
+      "available": 358
+    },
+    "dsps": {
+      "used": 29,
+      "available": 188
+    },
+    "memory_bits": {
+      "used": 1564794,
+      "available": 7331840
+    }
+  },
+  "timing": {
+    "machine_slack_ns": {
+      "setup": -5.926,
+      "hold": 0.003
+    },
+    "restricted_fmax_reported_mhz": 67.29,
+    "all_summary_rows_nonnegative": false,
+    "sta_summary_sha256": "dee1b19ccb29555e336971047ce7bd28c80031d3d30e05f0dffa4441b6fad331"
+  },
+  "fit_summary_sha256": "b8036bed4718bbeac9cb9d6f473ace824ccd40cffb398e6fea2a3f75c5d698a1",
+  "route_evidence": {
+    "host": "powerboat",
+    "raw_fit_receipt_sha256": "4ccb40b440f44813f032cd80954c27c08eb6e79d749947960d50d242b379721c",
+    "sof_sha256": "2bdbea2cdae79544cd5bdec8ce1e075fc68f11a912ec522dc0bcbe99c2b746c1",
+    "fit_report_sha256": "04bf8a8dbbdf1d1ffc032b92fd0f103c4e746bf8394d1f040ed9f99c46a4f6a2",
+    "sta_report_sha256": "15f0d8b909820e17e5c196ff06f40e438617cbb6773bbc19cf68cc5ecca89099",
+    "machine_setup_path": {
+      "from": "soc_inst|subsys_periph|fes_scanout|fes_scanout|system|cpu|engine|scalar|ip[4]~RTM_251DUPLICATE",
+      "to": "soc_inst|subsys_periph|fes_scanout|fes_scanout|system|cpu|memory|ram|add_2~1hyper_reg",
+      "corner": "Slow fix4 0C Model",
+      "data_delay_ns": 14.532,
+      "logic_levels": 24
+    }
+  }
+}

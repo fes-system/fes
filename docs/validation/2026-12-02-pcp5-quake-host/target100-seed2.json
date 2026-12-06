@@ -1,0 +1,79 @@
+{
+  "classification": "Exact DE25 P5 101 MHz diagnostic fit, TimeQuest failed, not sealed or deployed",
+  "rtl_and_clock_source_revision": "9237727de22f59efa12209e01a3e0675295403e6",
+  "transport_revision": "166d2f9b0cddec6f8c578bab9bf74f281faa0b8b",
+  "clock_hz": 101075269,
+  "clock_profile": "target100",
+  "seed": 2,
+  "quartus": "Version 26.3.0 Build 114 10/14/2026 SC Pro Edition",
+  "build_id": "370c11f6e7e7708e415537f0b5d4740c",
+  "hardware_acceptance": false,
+  "reset_parent_sha256": "81ef19943a769fe18f6f13271d265dcd92bc96344eb9ea1b5c112dd648fd9328",
+  "pipeline_define": "PCP5_HIGH_CLOCK",
+  "timequest_closed": false,
+  "resources": {
+    "alms": {
+      "used": 43333.7,
+      "available": 46800,
+      "inclusive_hierarchy_estimates": {
+        "pc386_system": 36387.1,
+        "pcp5_at_cpu": 27847.6,
+        "pcp5_boot16": 10062.8,
+        "pcp5_fp": 8093.3,
+        "pcp5_uv": 3422.5
+      }
+    },
+    "m20ks": {
+      "used": 130,
+      "available": 358
+    },
+    "dsps": {
+      "used": 29,
+      "available": 188
+    },
+    "memory_bits": {
+      "used": 1665914,
+      "available": 7331840
+    }
+  },
+  "timing": {
+    "routed_period_ns": {
+      "fes_machine_pll|machine_pll_outclk0": 9.893,
+      "fes_machine_pll|machine_pll_outclk1": 81.382,
+      "fes_video_inst|video_clock|iopll_0_outclk0": 13.468
+    },
+    "machine_slack_ns": {
+      "setup": -5.428,
+      "hold": -2.712
+    },
+    "restricted_fmax_reported_mhz": 65.27,
+    "all_summary_rows_nonnegative": false,
+    "sta_summary_sha256": "3c0f5abf608953c165399a45a566e7fa90520e66f5115dabedd0bfd5b38da607"
+  },
+  "timing_summary_rows": 166,
+  "negative_summary_rows": {
+    "machine_setup_ns": -5.428,
+    "machine_hold_ns": -2.712
+  },
+  "setup_cone": "Scalar phase or fetch packet to shared-register read, scalar frame and limit logic, then fast integer address generation",
+  "hold_crossing": {
+    "launch_clock": "fes_video_inst|video_clock|iopll_0_outclk0",
+    "capture_clock": "fes_machine_pll|machine_pll_outclk0",
+    "source": "pixel_counts_copy[33]",
+    "destination": "pixel_counts_snapshot[33]",
+    "another_violated_video_bundle": "machine_presenter_epoch[1] to machine_presenter_f_epoch[1], -2.696 ns"
+  },
+  "leased_cloud_run": "/data/projects/fes-quartus/runs/166d2f9b0cdd-20261205T101227Z-pcp5-101mhz-seed2-883c1e",
+  "retained_evidence": {
+    "directory": "/home/deano/fes/out/cache/pcp5-100/cloud-seed2-166d2f9b0cdd",
+    "sha256": {
+      "golden_top.fit.rpt": "a24b64c8335a1018b3337a02e18681625b589b77efdb4aa527720f76ba333912",
+      "golden_top.fit.summary": "1cb051699465060f23f3802c39c941f4984c95b3ba0dd52309072f445c0c88db",
+      "golden_top.sta.rpt": "0ee1003a01dd2641d13d8f571e7fff68299dad8df65f3becb589a702abdfa064",
+      "golden_top.sta.summary": "3c0f5abf608953c165399a45a566e7fa90520e66f5115dabedd0bfd5b38da607",
+      "peak-rss.json": "cc08c5bec9044f4de7e5bdc06963e48bd49fc94b227a298ce557cacfe22982ce",
+      "result.json": "00042450475b0925e25733a5f27a99a47a96a4be5e5014df9120e110454dd974",
+      "shell-fit.json": "69a1b9a0e0f028b94668ed8a373d8d6949aadea9ee9d7891aab7bcfafedbe66e"
+    }
+  }
+}

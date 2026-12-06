@@ -1,0 +1,852 @@
+// Standalone diagnostic with a 2 KiB unified memory. While reset is asserted,
+// the loader can write any word. The CPU owns the port after reset.
+module fes_sh4_bram_system #(
+    parameter bit STOP_ON_RESET_EXCEPTION = 0,
+    parameter bit EXTERNAL_MEMORY = 0,
+    parameter bit INTERNAL_HOLLY = 0,
+    parameter bit DOUBLE_CPU_CLOCK = 0,
+    parameter bit ONE_HOT_STAGE = 0,
+    parameter logic [31:0] AICA_RTC_POWER_ON_SECONDS = 0
+) (
+    input  logic        clk, cpu_clk,
+    input  logic        reset, rtc_tick,
+    input  logic        bus_tick, watchdog_tick, peripheral_tick,
+    output logic        ext_mem_valid,
+    input  logic        ext_mem_ready, ext_mem_rvalid,
+    output logic [3:0]  ext_mem_rmask, ext_mem_wstrb,
+    output logic [31:0] ext_mem_addr, ext_mem_wdata,
+    input  logic [31:0] ext_mem_rdata,
+    input  logic        sci_rxd, sci_sck, scif_rxd, scif_cts_n, scif_tick,
+    output logic        sci_txd, sci_txd_enable, sci_sck_out, sci_sck_enable,
+    output logic        scif_txd, scif_txd_enable, scif_rts_n,
+    input  logic [19:0] gpio_in,
+    output logic [19:0] gpio_out, gpio_oe, gpio_pullup,
+    input  logic        ddt_valid,
+    input  logic [1:0]  ddt_kind,
+    input  logic [63:0] ddt_command,
+    output logic        ddt_ready,
+    output logic        device_valid, device_write, device_last,
+    output logic [1:0]  device_channel,
+    output logic [3:0]  device_mask,
+    output logic [31:0] device_wdata,
+    input  logic        device_ready,
+    input  logic [31:0] device_rdata,
+    output logic        pvr_valid, pvr_last, pvr_lmmode,
+    input  logic        pvr_ready,
+    output logic [28:0] pvr_address,
+    output logic [31:0] pvr_data,
+    output logic        pvr_accept,
+    output logic        holly_frame_valid, holly_frame_accept, holly_frame_done, holly_scene_fault,
+    input  logic        holly_frame_ready,
+    output logic [9:0]  holly_frame_x,
+    output logic [19:0] holly_primitive_count,
+    output logic [8:0]  holly_frame_y,
+    output logic [15:0] holly_frame_color,
+    output logic        pvr_mem_valid, pvr_mem_write, pvr_mem_pio, pvr_mem_last,
+    output logic [28:0] pvr_mem_address,
+    output logic [3:0]  pvr_mem_mask,
+    output logic [31:0] pvr_mem_wdata,
+    input  logic        pvr_mem_ready,
+    input  logic [31:0] pvr_mem_rdata,
+    input  logic [255:0] texture_line,
+    output logic [31:0] pvr_sdram_config, pvr_sdram_refresh, pvr_sdram_arb_config,
+    input  logic        pvr_ta_progress,
+    input  logic [31:0] pvr_ta_next_opb, pvr_ta_itp_current,
+    output logic        pvr_render_update,
+    output logic [6:0]  pvr_render_word,
+    output logic [31:0] pvr_render_data,
+    input  logic        pvr_reference_tick,
+    output logic [2:0]  pvr_soft_reset,
+    output logic        pvr_pixel_tick, pvr_hblank, pvr_vblank, pvr_hsync, pvr_vsync, pvr_field_number,
+    output logic [9:0]  pvr_raster_x, pvr_raster_y, pvr_video_start_x, pvr_video_start_y,
+    output logic [31:0] pvr_fb_read_control, pvr_fb_read_size, pvr_video_control, pvr_scaler_control,
+    output logic [3:0]  trace_video_events,
+    output logic [23:0] pvr_fb_read_address, pvr_border_color,
+    input  logic [21:0] holly_normal_event,
+    input  logic [3:0]  holly_external_level,
+    input  logic [31:0] holly_error_event,
+    output logic        dbreq_mask, root_bus_split,
+    output logic [4:0]  bavl_wait,
+    output logic [3:0]  c2_priority,
+    output logic [1:0]  c2_max_burst,
+    output logic        pvr_dma_trigger, g2_dma_trigger,
+    output logic        maple_tx_valid, maple_tx_last, maple_cancel,
+    input  logic        maple_tx_ready,
+    output logic [1:0]  maple_port,
+    output logic [2:0]  maple_tx_operation,
+    output logic [31:0] maple_tx_data, maple_system_control,
+    input  logic        maple_rx_valid, maple_rx_last,
+    output logic        maple_rx_ready,
+    input  logic [31:0] maple_rx_data,
+    output logic        gd_dma_active, gd_dma_read,
+    input  logic        gd_dmarq, gd_rx_valid, gd_tx_ready,
+    output logic        gd_rx_ready, gd_tx_valid,
+    input  logic [31:0] gd_rx_data,
+    output logic [31:0] gd_tx_data,
+    output logic [3:0]  g1_config_write,
+    output logic [5:0]  g1_config_word,
+    output logic [31:0] g1_config_data,
+    input  logic [3:0]  g2_hardware_trigger,
+    output logic        g2_valid, g2_write, g2_pio, g2_last,
+    output logic [1:0]  g2_channel,
+    output logic [28:0] g2_address,
+    output logic [3:0]  g2_mask,
+    output logic [31:0] g2_wdata,
+    input  logic        g2_ready,
+    input  logic [31:0] g2_rdata,
+    input  logic [4:0]  g2_timeout,
+    output logic [31:0] g2_ds_timeout, g2_tr_timeout,
+    output logic [7:0]  g2_modem_timeout, g2_modem_wait,
+    input  logic [3:0]  irq_level,
+    input  logic [11:0] irq_event,
+    input  logic        nmi,
+    input  logic        nmi_while_blocked,
+    output logic        irq_ack,
+    input  logic        load_we,
+    input  logic [8:0]  load_word_addr,
+    input  logic [31:0] load_data,
+    output logic [11:0] frequency_control,
+    output logic        frequency_change,
+    output logic [1:0]  processor_status,
+    output logic        standby, deep_sleep, peripheral_high_z, peripheral_pullup,
+    output logic        retired,
+    output logic [31:0] retired_pc,
+    output logic [3:0]  fault,
+    output logic [31:0] fault_pc,
+    output logic        framebuffer_write,
+    output logic [511:0] framebuffer_pixels,
+    output logic [4:0] framebuffer_last_lane,
+    output logic [4:0] trace_render,
+    output logic [95:0] trace_c2dma
+);
+    // The private RAM has no competing master or read side effects.
+    logic valid, ready, rvalid, unused_mem_lock, cpu_mem_sq, mem_sq;
+    logic cpu_mem_valid, cpu_mem_ready, cpu_mem_rvalid, routed_rvalid;
+    logic [3:0] unused_mem_rmask;
+    logic [3:0] cpu_mem_rmask, cpu_mem_wstrb;
+    logic [1:0] unused_refresh_irq, unused_sdram_command, unused_dreq_ack, unused_watchdog_reset;
+    logic unused_sdram_mode_set, unused_tclk_enable, unused_tclk_output, unused_capture_dma;
+    logic [11:0] unused_sdram_mode_address;
+    logic [31:0] addr, wdata, rdata, memory_rdata;
+    logic [31:0] cpu_mem_addr, cpu_mem_wdata, cpu_mem_rdata;
+    logic [3:0] wstrb;
+    logic c2_selected, c2_rvalid, c2_ddt_valid, c2_busy, c2_device_ready;
+    logic sys_ddt_ready, sys_device_valid, sys_device_write, sys_device_last, sys_device_unit_done, c2_device;
+    logic [1:0] sys_device_channel;
+    logic [3:0] holly_irq_level;
+    logic [11:0] holly_irq_event;
+    logic [31:0] c2_rdata;
+    logic [31:0] trace_channel2, c2_last_reply;
+    logic c2_start_seen, c2_stop_seen, c2_poll_seen, c2_poll_busy, c2_ddt_seen, c2_unit_seen;
+    logic c2_start_address, c2_poll;
+    logic use_holly_irq;
+    logic [28:2] holly_reg_address;
+    logic root_selected, root_rvalid, c2_complete, grant_sort, grant_c2, grant_maple;
+    logic maple_selected, maple_rvalid, maple_complete, maple_address_error, maple_overrun, maple_command_error;
+    logic maple_ddt_valid, maple_device_ready, maple_device, channel0_done;
+    logic [63:0] maple_ddt_command, g1_ddt_command, g2_ddt_command, pvr_ddt_command, internal_ddt_command;
+    logic pvr_dma_selected, pvr_dma_rvalid, grant_pvr, pvr_ddt_valid, pvr_device, pvr_device_ready;
+    logic pvr_pio_selected, pvr_pio_ready, pvr_pio_rvalid, pvr_config_selected, pvr_config_rvalid;
+    logic pvr_dma_mem_valid, pvr_dma_mem_write, pvr_dma_mem_last, pvr_dma_mem_ready, peripheral_selected;
+    logic [28:0] pvr_dma_mem_address;
+    logic pvr_port_valid, pvr_port_write, pvr_port_pio, pvr_port_last, pvr_port_ready;
+    logic [28:0] pvr_port_address;
+    logic [3:0] pvr_port_mask;
+    logic [31:0] pvr_port_wdata;
+    logic [31:0] pvr_pio_rdata, pvr_config_rdata, pvr_dma_mem_wdata, pvr_display_rdata;
+    logic pvr_display_selected, pvr_display_rvalid, pvr_irq_vblank_in, pvr_irq_vblank_out, pvr_irq_hblank;
+    logic [1:0] pvr_fb_read_write;
+    assign trace_video_events = {pvr_irq_vblank_out, pvr_irq_vblank_in, pvr_fb_read_write};
+    logic [1:0] unused_pvr_channel;
+    logic [4:0] unused_pvr_pio_timeout, unused_pvr_dma_timeout;
+    logic pvr_complete, pvr_illegal, pvr_overrun, internal_device, routed_device_ready;
+    logic [31:0] pvr_register_data, pvr_device_rdata, routed_device_rdata;
+    logic g2_selected, g2_rvalid, grant_g2, g2_ddt_valid, g2_device, g2_device_ready;
+    logic [31:0] g2_register_data, g2_device_rdata;
+    logic [3:0] g2_complete, g2_illegal, g2_overrun;
+    logic [4:0] g2_timeout_event, g2_pio_timeout, g2_dma_timeout, g2_fifo_status;
+    logic g2_bus_valid, rtc_selected;
+    logic [31:0] rtc_rdata, g2_bus_rdata;
+    logic g2_pio_write_pending, g2_dma_write_pending;
+    logic [3:0] g2_dma_fifo_status;
+    logic g2_dma_valid, g2_dma_write, g2_dma_last, g2_dma_ready;
+    logic [1:0] g2_dma_channel;
+    logic [28:0] g2_dma_address;
+    logic [31:0] g2_dma_wdata, g2_pio_rdata;
+    logic g2_pio_selected, g2_pio_ready, g2_pio_rvalid;
+    logic g1_selected, g1_rvalid, g1_complete, g1_address_error, g1_overrun, g1_rom_error;
+    logic grant_g1, g1_ddt_valid, g1_device, g1_device_ready;
+    logic [31:0] g1_rdata, g1_device_rdata;
+    logic [21:0] internal_normal_event;
+    logic [21:0] render_events;
+    logic pvr_target_ready, ta_progress;
+    logic [31:0] ta_next_opb, ta_itp_current;
+    logic [31:0] internal_error_event;
+    logic holly_ddt_valid;
+    logic [31:0] maple_rdata, maple_device_rdata;
+    typedef enum logic [2:0] {EXTERNAL_DEVICE, SORT_DEVICE, MAPLE_DEVICE, GD_DEVICE, G2_DEVICE, PVR_DEVICE} channel0_owner_t;
+    channel0_owner_t channel0_owner;
+    logic [31:0] root_rdata;
+    logic sort_selected, sort_rvalid, sort_ddt_valid, unused_sort_busy, sort_device_ready;
+    logic sort_device, sort_complete, sort_parameter_error, holly_selected;
+    logic [31:0] sort_rdata, sort_pvr_data, c2_pvr_data;
+    logic [63:0] sort_ddt_command;
+    logic sort_pvr_valid, sort_pvr_last, c2_pvr_valid, c2_pvr_last, c2_pvr_lmmode;
+    logic [28:0] c2_pvr_address;
+    typedef enum logic [1:0] {PVR_C2, PVR_SORT, PVR_SQ} pvr_source_t;
+    pvr_source_t pvr_owner, pvr_source;
+    logic pvr_owned, sq_ta_selected, sq_ta_valid;
+
+    // Area 0 mirrors Holly's registers in its upper 32 MiB.
+    assign holly_reg_address = {addr[28:26], 1'b0, addr[24:2]};
+
+    always_comb begin
+        internal_normal_event = '0;
+        internal_normal_event[5:3] = {pvr_irq_hblank, pvr_irq_vblank_out, pvr_irq_vblank_in};
+        internal_normal_event[11] = pvr_complete;
+        internal_normal_event[12] = maple_complete;
+        internal_normal_event[14] = g1_complete;
+        internal_normal_event[18:15] = g2_complete;
+        internal_normal_event[19] = c2_complete;
+        internal_normal_event[20] = sort_complete;
+        internal_error_event = '0;
+        internal_error_event[6] = pvr_illegal;
+        internal_error_event[7] = pvr_overrun;
+        internal_error_event[8] = maple_address_error;
+        internal_error_event[9] = maple_overrun;
+        internal_error_event[11] = maple_command_error;
+        internal_error_event[12] = g1_address_error;
+        internal_error_event[13] = g1_overrun;
+        internal_error_event[14] = g1_rom_error;
+        for (int i = 0; i < 4; i++) begin
+            internal_error_event[15 + 2*i] = g2_illegal[i];
+            internal_error_event[16 + 2*i] = g2_overrun[i];
+        end
+        internal_error_event[27:23] = g2_timeout_event | g2_pio_timeout;
+        internal_error_event[28] = sort_parameter_error;
+    end
+
+    fes_dreamcast_root_bus root_bus (
+        .clk, .reset, .reg_valid(valid), .reg_address(holly_reg_address), .reg_wstrb(wstrb), .reg_wdata(wdata),
+        .reg_selected(root_selected), .reg_rvalid(root_rvalid), .reg_rdata(root_rdata),
+        .g2_fifo_status, .normal_event(holly_normal_event | internal_normal_event | render_events),
+        .external_level(holly_external_level), .error_event(holly_error_event | internal_error_event),
+        .irq_level(holly_irq_level), .irq_event(holly_irq_event),
+        .dbreq_mask, .bavl_wait, .c2_priority, .c2_max_burst, .root_bus_split, .pvr_dma_trigger, .g2_dma_trigger
+    );
+
+    fes_dreamcast_sort_dma sort_dma (
+        .clk, .reset, .reg_valid(valid), .reg_address(holly_reg_address), .reg_wstrb(wstrb), .reg_wdata(wdata),
+        .reg_selected(sort_selected), .reg_rvalid(sort_rvalid), .reg_rdata(sort_rdata),
+        .busy(unused_sort_busy), .complete(sort_complete), .parameter_error(sort_parameter_error),
+        .ddt_valid(sort_ddt_valid), .ddt_ready(sys_ddt_ready && grant_sort),
+        .ddt_command(sort_ddt_command), .device_valid(sys_device_valid && sys_device_write && sort_device),
+        .device_last(sys_device_last), .device_ready(sort_device_ready), .device_data(device_wdata),
+        .pvr_valid(sort_pvr_valid), .pvr_last(sort_pvr_last), .pvr_ready(pvr_source == PVR_SORT && pvr_target_ready),
+        .pvr_data(sort_pvr_data)
+    );
+
+    fes_dreamcast_maple maple (
+        .clk, .reset, .peripheral_tick(EXTERNAL_MEMORY ? peripheral_tick : 1'b1), .vblank(holly_normal_event[3] || pvr_irq_vblank_in),
+        .reg_valid(valid), .reg_address(holly_reg_address), .reg_wstrb(wstrb), .reg_wdata(wdata),
+        .reg_selected(maple_selected), .reg_rvalid(maple_rvalid), .reg_rdata(maple_rdata),
+        .complete(maple_complete), .address_error(maple_address_error), .overrun(maple_overrun),
+        .command_error(maple_command_error), .ddt_valid(maple_ddt_valid),
+        .ddt_ready(sys_ddt_ready && grant_maple), .ddt_command(maple_ddt_command),
+        .device_valid(sys_device_valid && maple_device), .device_write(sys_device_write),
+        .device_done(channel0_done && maple_device), .device_ready(maple_device_ready),
+        .device_data(device_wdata), .device_rdata(maple_device_rdata),
+        .tx_valid(maple_tx_valid), .tx_ready(maple_tx_ready), .tx_last(maple_tx_last),
+        .cancel(maple_cancel), .port_number(maple_port), .tx_operation(maple_tx_operation),
+        .tx_data(maple_tx_data), .system_control(maple_system_control),
+        .rx_valid(maple_rx_valid), .rx_last(maple_rx_last), .rx_ready(maple_rx_ready), .rx_data(maple_rx_data)
+    );
+
+    fes_dreamcast_g1 #(.EXTERNAL_ROM(EXTERNAL_MEMORY)) g1 (
+        .rom_read_accepted(valid && ready && holly_reg_address[28:21] == 0 && !gd_dma_active && wstrb == 0),
+        .clk, .reset, .reg_valid(valid), .reg_address(holly_reg_address), .reg_wstrb(wstrb), .reg_wdata(wdata),
+        .reg_selected(g1_selected), .reg_rvalid(g1_rvalid), .reg_rdata(g1_rdata),
+        .complete(g1_complete), .illegal_address(g1_address_error), .overrun(g1_overrun),
+        .rom_access_error(g1_rom_error), .ddt_valid(g1_ddt_valid), .ddt_ready(sys_ddt_ready && grant_g1),
+        .ddt_command(g1_ddt_command), .device_valid(sys_device_valid && g1_device), .device_write(sys_device_write),
+        .device_done(channel0_done && g1_device), .device_ready(g1_device_ready), .device_data(device_wdata),
+        .device_rdata(g1_device_rdata), .dma_active(gd_dma_active), .dma_read(gd_dma_read),
+        .dmarq(gd_dmarq), .rx_valid(gd_rx_valid), .rx_ready(gd_rx_ready), .rx_data(gd_rx_data),
+        .tx_valid(gd_tx_valid), .tx_ready(gd_tx_ready), .tx_data(gd_tx_data),
+        .config_write(g1_config_write), .config_word(g1_config_word), .config_data(g1_config_data)
+    );
+
+    fes_dreamcast_g2 g2 (
+        .clk, .reset, .reg_valid(valid), .reg_address(holly_reg_address), .reg_wstrb(wstrb), .reg_wdata(wdata),
+        .reg_selected(g2_selected), .reg_rvalid(g2_rvalid), .reg_rdata(g2_register_data),
+        .hardware_trigger(g2_hardware_trigger), .interrupt_trigger(g2_dma_trigger),
+        .complete(g2_complete), .illegal_address(g2_illegal), .overrun(g2_overrun), .timeout_event(g2_timeout_event),
+        .ddt_valid(g2_ddt_valid), .ddt_ready(sys_ddt_ready && grant_g2), .ddt_command(g2_ddt_command),
+        .device_valid(sys_device_valid && g2_device), .device_write(sys_device_write),
+        .device_done(channel0_done && g2_device), .device_ready(g2_device_ready), .device_data(device_wdata),
+        .device_rdata(g2_device_rdata), .g2_valid(g2_dma_valid), .g2_write(g2_dma_write), .g2_last(g2_dma_last),
+        .g2_channel(g2_dma_channel), .g2_address(g2_dma_address), .g2_wdata(g2_dma_wdata),
+        .g2_ready(g2_dma_ready), .g2_rdata(g2_bus_rdata), .g2_timeout(g2_dma_timeout), .ds_timeout(g2_ds_timeout), .tr_timeout(g2_tr_timeout),
+        .modem_timeout(g2_modem_timeout), .modem_wait(g2_modem_wait)
+    );
+
+    function automatic logic aica_address(input logic [24:2] address);
+        return address[24:15] == 10'h0e0 ||  // AICA registers
+               address inside {[23'h1c4000:23'h1c4002]} ||     // AICA RTC
+               address[24:23] == 2'b01;     // 2 MiB wave RAM mirrored across 8 MiB
+    endfunction
+
+    assign g2_pio_selected = holly_reg_address[28:26] == 0 &&
+                             (holly_reg_address[24:11] == 14'h0c00 ||
+                              aica_address(holly_reg_address[24:2]) ||
+                              holly_reg_address[24]); // Modem or expansion
+
+    // Programmed writes complete at the endpoint. A DMA unit also counts
+    // as pending while it holds buffered writes and awaits a G2 grant.
+    assign g2_pio_write_pending = g2_pio && g2_bus_valid && g2_write;
+    assign g2_dma_write_pending = g2_dma_valid && g2_dma_write;
+    assign g2_dma_fifo_status = g2_dma_write_pending ? 4'b0001 << g2_dma_channel : 4'b0;
+    assign g2_fifo_status = {g2_pio_write_pending || g2_dma_write_pending,
+                             g2_dma_fifo_status | {3'b0, g2_pio_write_pending && aica_address(g2_address[24:2])}};
+    fes_aica_rtc #(.POWER_ON_SECONDS(AICA_RTC_POWER_ON_SECONDS)) aica_rtc (
+        .clk, .reset, .rtc_tick, .valid(g2_bus_valid), .write(g2_write),
+        .address(g2_address[28:2]), .mask(g2_mask), .wdata(g2_wdata),
+        .selected(rtc_selected), .rdata(rtc_rdata)
+    );
+    logic [28:0] g2_bus_address;
+    assign g2_address = g2_bus_address[28:23] == 6'd1 ?
+                        {8'h04, g2_bus_address[20:0]} : g2_bus_address;
+    assign g2_valid = g2_bus_valid && !rtc_selected;
+    assign g2_bus_rdata = rtc_selected ? rtc_rdata : g2_rdata;
+    fes_dreamcast_peripheral_bus g2_bus (
+        .clk, .reset, .mem_valid(valid), .mem_selected(g2_pio_selected), .mem_address(holly_reg_address),
+        .mem_rmask(unused_mem_rmask), .mem_wstrb(wstrb), .mem_wdata(wdata), .mem_ready(g2_pio_ready),
+        .mem_rvalid(g2_pio_rvalid), .mem_rdata(g2_pio_rdata), .pio_timeout(g2_pio_timeout),
+        .dma_valid(g2_dma_valid), .dma_write(g2_dma_write), .dma_last(g2_dma_last),
+        .dma_channel(g2_dma_channel), .dma_address(g2_dma_address), .dma_wdata(g2_dma_wdata),
+        .dma_ready(g2_dma_ready), .dma_timeout(g2_dma_timeout), .port_valid(g2_bus_valid), .port_write(g2_write),
+        .port_pio(g2_pio), .port_last(g2_last), .port_channel(g2_channel), .port_address(g2_bus_address),
+        .port_mask(g2_mask), .port_wdata(g2_wdata), .port_ready(rtc_selected || g2_ready), .port_rdata(g2_bus_rdata),
+        .port_timeout(rtc_selected ? 5'd0 : g2_timeout)
+    );
+
+    assign pvr_pio_selected = holly_reg_address[28:26] == 1 ||
+                              holly_reg_address[28:12] == 17'h005f9 ||
+                              holly_reg_address[28:9] == 20'h02fc1;
+    fes_dreamcast_peripheral_bus pvr_bus (
+        .clk, .reset, .mem_valid(valid), .mem_selected(pvr_pio_selected),
+        .mem_address(holly_reg_address[28:26] == 1 ? addr[28:2] : holly_reg_address),
+        .mem_rmask(unused_mem_rmask), .mem_wstrb(wstrb), .mem_wdata(wdata), .mem_ready(pvr_pio_ready),
+        .mem_rvalid(pvr_pio_rvalid), .mem_rdata(pvr_pio_rdata), .pio_timeout(unused_pvr_pio_timeout),
+        .dma_valid(pvr_dma_mem_valid), .dma_write(pvr_dma_mem_write), .dma_last(pvr_dma_mem_last),
+        .dma_channel(2'b0), .dma_address(pvr_dma_mem_address), .dma_wdata(pvr_dma_mem_wdata),
+        .dma_ready(pvr_dma_mem_ready), .dma_timeout(unused_pvr_dma_timeout), .port_valid(pvr_port_valid),
+        .port_write(pvr_port_write), .port_pio(pvr_port_pio), .port_last(pvr_port_last), .port_channel(unused_pvr_channel),
+        .port_address(pvr_port_address), .port_mask(pvr_port_mask), .port_wdata(pvr_port_wdata), .port_ready(pvr_port_ready),
+        .port_rdata(pvr_mem_rdata), .port_timeout(5'b0)
+    );
+
+    fes_dreamcast_pvr_config pvr_config (
+        .clk, .reset, .reg_valid(valid), .reg_address(holly_reg_address), .reg_wstrb(wstrb), .reg_wdata(wdata),
+        .reg_selected(pvr_config_selected), .reg_rvalid(pvr_config_rvalid), .reg_rdata(pvr_config_rdata),
+        .sdram_config(pvr_sdram_config), .sdram_refresh(pvr_sdram_refresh), .sdram_arb_config(pvr_sdram_arb_config),
+        .ta_progress, .ta_next_opb_in(ta_next_opb), .ta_itp_current_in(ta_itp_current),
+        .render_update(pvr_render_update), .render_word(pvr_render_word), .render_data(pvr_render_data)
+    );
+
+    fes_dreamcast_pvr_display pvr_display (
+        .clk, .reset, .reference_tick(pvr_reference_tick), .reg_valid(valid), .reg_address(holly_reg_address),
+        .reg_wstrb(wstrb), .reg_wdata(wdata), .reg_selected(pvr_display_selected), .reg_rvalid(pvr_display_rvalid),
+        .reg_rdata(pvr_display_rdata), .soft_reset(pvr_soft_reset), .pixel_tick(pvr_pixel_tick),
+        .hblank(pvr_hblank), .vblank(pvr_vblank), .hsync(pvr_hsync), .vsync(pvr_vsync), .field_number(pvr_field_number),
+        .raster_x(pvr_raster_x), .raster_y(pvr_raster_y), .irq_vblank_in(pvr_irq_vblank_in),
+        .irq_vblank_out(pvr_irq_vblank_out), .irq_hblank(pvr_irq_hblank),
+        .fb_read_write(pvr_fb_read_write),
+        .fb_read_control(pvr_fb_read_control), .fb_read_size(pvr_fb_read_size), .video_control(pvr_video_control),
+        .scaler_control(pvr_scaler_control), .fb_read_address(pvr_fb_read_address), .border_color(pvr_border_color),
+        .video_start_x(pvr_video_start_x), .video_start_y(pvr_video_start_y)
+    );
+
+    fes_dreamcast_pvr_dma pvr_dma (
+        .clk, .reset, .reg_valid(valid), .reg_address(holly_reg_address), .reg_wstrb(wstrb), .reg_wdata(wdata),
+        .reg_selected(pvr_dma_selected), .reg_rvalid(pvr_dma_rvalid), .reg_rdata(pvr_register_data),
+        .interrupt_trigger(pvr_dma_trigger), .complete(pvr_complete), .illegal_address(pvr_illegal), .overrun(pvr_overrun),
+        .ddt_valid(pvr_ddt_valid), .ddt_ready(sys_ddt_ready && grant_pvr), .ddt_command(pvr_ddt_command),
+        .device_valid(sys_device_valid && pvr_device), .device_write(sys_device_write),
+        .device_done(channel0_done && pvr_device), .device_ready(pvr_device_ready), .device_data(device_wdata),
+        .device_rdata(pvr_device_rdata), .pvr_mem_valid(pvr_dma_mem_valid), .pvr_mem_write(pvr_dma_mem_write),
+        .pvr_mem_last(pvr_dma_mem_last), .pvr_mem_address(pvr_dma_mem_address), .pvr_mem_wdata(pvr_dma_mem_wdata),
+        .pvr_mem_ready(pvr_dma_mem_ready), .pvr_mem_rdata
+    );
+
+    fes_dreamcast_c2dma c2dma (
+        .clk, .reset,
+        .reg_valid(valid), .reg_address(holly_reg_address), .reg_wstrb(wstrb), .reg_wdata(wdata), .reg_selected(c2_selected), .reg_rvalid(c2_rvalid), .reg_rdata(c2_rdata),
+        .ddt_valid(c2_ddt_valid), .ddt_ready(sys_ddt_ready && grant_c2),
+        .device_valid(sys_device_valid && sys_device_write && c2_device),
+        .device_last(sys_device_last), .device_ready(c2_device_ready), .device_wdata,
+        .busy(c2_busy), .pvr_valid(c2_pvr_valid), .pvr_last(c2_pvr_last), .pvr_lmmode(c2_pvr_lmmode),
+        .pvr_ready(pvr_source == PVR_C2 && pvr_target_ready), .pvr_address(c2_pvr_address), .pvr_data(c2_pvr_data),
+        .complete(c2_complete)
+    );
+
+    assign c2_device = c2_busy && sys_device_channel == 2;
+    assign sort_device = channel0_owner == SORT_DEVICE && sys_device_channel == 0;
+    assign maple_device = channel0_owner == MAPLE_DEVICE && sys_device_channel == 0;
+    assign g1_device = channel0_owner == GD_DEVICE && sys_device_channel == 0;
+    assign g2_device = channel0_owner == G2_DEVICE && sys_device_channel == 0;
+    assign pvr_device = channel0_owner == PVR_DEVICE && sys_device_channel == 0;
+    assign channel0_done = sys_device_unit_done && sys_device_channel == 0;
+    // The same channel services the internal devices. Keep the selected
+    // endpoint until its read or write has retired, including during a stop.
+    always_ff @(posedge clk)
+        if (reset || channel0_done)
+            channel0_owner <= EXTERNAL_DEVICE;
+        else if (sys_ddt_ready && holly_ddt_valid)
+            channel0_owner <= grant_sort ? SORT_DEVICE : grant_maple ? MAPLE_DEVICE : grant_g1 ? GD_DEVICE : grant_g2 ? G2_DEVICE : PVR_DEVICE;
+
+    assign grant_sort = !dbreq_mask && sort_ddt_valid;
+    assign grant_maple = !dbreq_mask && maple_ddt_valid && !sort_ddt_valid;
+    assign grant_g1 = !dbreq_mask && g1_ddt_valid && !sort_ddt_valid && !maple_ddt_valid;
+    assign grant_g2 = !dbreq_mask && g2_ddt_valid && !(sort_ddt_valid || maple_ddt_valid || g1_ddt_valid);
+    assign grant_pvr = !dbreq_mask && pvr_ddt_valid && !(sort_ddt_valid || maple_ddt_valid || g1_ddt_valid || g2_ddt_valid);
+    assign holly_ddt_valid = grant_sort || grant_maple || grant_g1 || grant_g2 || grant_pvr;
+    assign grant_c2 = !dbreq_mask && c2_ddt_valid && !holly_ddt_valid;
+    assign ddt_ready = sys_ddt_ready && !(grant_c2 || holly_ddt_valid);
+    assign internal_ddt_command = ({64{grant_sort}} & sort_ddt_command) |
+                                  ({64{grant_maple}} & maple_ddt_command) |
+                                  ({64{grant_g1}} & g1_ddt_command) | ({64{grant_g2}} & g2_ddt_command) |
+                                  ({64{grant_pvr}} & pvr_ddt_command);
+    assign internal_device = c2_device || sort_device || maple_device || g1_device || g2_device || pvr_device;
+    assign device_valid = sys_device_valid && !internal_device;
+    assign routed_device_ready = (sort_device && sort_device_ready) || (c2_device && c2_device_ready) ||
+                                 (maple_device && maple_device_ready) || (g1_device && g1_device_ready) ||
+                                 (g2_device && g2_device_ready) || (pvr_device && pvr_device_ready) ||
+                                 (!internal_device && device_ready);
+    assign routed_device_rdata = ({32{maple_device}} & maple_device_rdata) | ({32{g1_device}} & g1_device_rdata) |
+                                 ({32{g2_device}} & g2_device_rdata) | ({32{pvr_device}} & pvr_device_rdata) |
+                                 ({32{!internal_device}} & device_rdata);
+    assign holly_selected = root_selected || c2_selected || sort_selected || maple_selected ||
+                            g1_selected || g2_selected || pvr_dma_selected || pvr_config_selected || pvr_display_selected;
+
+    // Hold the selected source through stalls and to the end of its TA unit.
+    assign sq_ta_selected = mem_sq && addr[28:23] inside {6'h20, 6'h24};
+    assign pvr_source = pvr_owned ? pvr_owner : sort_pvr_valid ? PVR_SORT :
+                        sq_ta_valid ? PVR_SQ : PVR_C2;
+    always_comb begin
+        case (pvr_source)
+            PVR_SQ: begin
+                pvr_valid = sq_ta_valid;
+                pvr_last = &addr[4:2];
+                pvr_data = wdata;
+                pvr_address = addr[28:0];
+            end
+            PVR_SORT: begin
+                pvr_valid = sort_pvr_valid;
+                pvr_last = sort_pvr_last;
+                pvr_data = sort_pvr_data;
+                pvr_address = 29'h1000_0000;
+            end
+            default: begin
+                pvr_valid = c2_pvr_valid;
+                pvr_last = c2_pvr_last;
+                pvr_data = c2_pvr_data;
+                pvr_address = c2_pvr_address;
+            end
+        endcase
+    end
+    assign pvr_lmmode = pvr_source == PVR_C2 && c2_pvr_lmmode;
+    assign pvr_accept = pvr_valid && pvr_target_ready;
+
+    if (INTERNAL_HOLLY) begin : renderer
+        logic ta_selected, direct_selected, renderer_ready, renderer_progress;
+        logic frame_begin, frame_end, pixel_ready;
+        logic writer_valid, writer_ready, select_writer, select_texture;
+        logic select_port, select_direct, direct_ready;
+        logic texture_valid, texture_ready, texture_half_offset;
+        logic [28:0] texture_address;
+        logic texture_write, texture_invalidate;
+        logic [24:2] texture_write_word;
+        logic [28:0] writer_address;
+        logic [4:0] completed_lists;
+        logic [19:0] submitted_primitives;
+        logic scene_valid, scene_write, select_scene;
+        logic [22:0] scene_address;
+        logic [31:0] scene_wdata;
+        logic [23:0] next_opb, itp;
+        logic [3:0] render_context;
+        // SQ and sort both submit TA packets. Only channel 2 supplies a
+        // direct texture upload, including its aperture, address and data.
+        assign ta_selected = pvr_source != PVR_C2 || c2_pvr_address[28:23] inside {6'h20, 6'h24};
+        assign direct_selected = pvr_source == PVR_C2 && c2_pvr_address[28:23] inside {6'h22, 6'h23, 6'h26, 6'h27};
+        // Capture the TA request before its wide packet decoder. The bus
+        // owner holds its beat until the decoder actually accepts it.
+        logic ta_pending, ta_last_word;
+        logic [31:0] ta_word;
+        wire capture_ta = !ta_pending && pvr_valid && ta_selected;
+        always_ff @(posedge clk) begin
+            if (reset || pvr_soft_reset[0] || (ta_pending && renderer_ready)) begin
+                ta_pending <= 0;
+            end else if (capture_ta) begin
+                ta_pending <= 1;
+            end
+            // Only a pending beat is visible. The data holds until acceptance.
+            if (capture_ta) begin
+                ta_last_word <= pvr_last;
+                ta_word <= pvr_data;
+            end
+        end
+        assign pvr_target_ready = ta_selected ? (ta_pending && renderer_ready) :
+                                  direct_selected ? direct_ready : pvr_ready;
+        assign render_events = {completed_lists[4], 10'b0, completed_lists[3:0], 4'b0,
+                                {3{holly_frame_done}}};
+        // Publish the TA allocation cursors on parameter or OPB allocation.
+        assign ta_progress = pvr_ta_progress || renderer_progress;
+        assign ta_next_opb = pvr_ta_progress ? pvr_ta_next_opb : {8'd0,next_opb};
+        assign ta_itp_current = pvr_ta_progress ? pvr_ta_itp_current : {8'd0,itp};
+        assign holly_frame_accept = holly_frame_valid && pixel_ready && holly_frame_ready;
+
+        // Register the winner before driving the shared port. Each client
+        // holds its payload through the ready edge. A waiting CPU request
+        // cannot change another client's address or completion enable.
+        wire port_granted = select_port || select_direct || select_writer || select_texture || select_scene;
+        wire direct_request = c2_pvr_valid && direct_selected;
+        wire port_valid = (select_port && pvr_port_valid) || (select_direct && c2_pvr_valid) ||
+                          (select_writer && writer_valid) || (select_texture && texture_valid) ||
+                          (select_scene && scene_valid);
+        logic port_open;
+        wire port_done = port_open && pvr_mem_ready;
+        always_ff @(posedge clk) begin
+            if (reset)
+                {select_port,select_direct,select_writer,select_texture,select_scene} <= 0;
+            else if (!port_granted) begin
+                if (writer_valid) select_writer <= 1;
+                else if (pvr_port_valid) select_port <= 1;
+                else if (direct_request) select_direct <= 1;
+                else if (texture_valid) select_texture <= 1;
+                else if (scene_valid) select_scene <= 1;
+            end else if (!port_valid || port_done)
+                {select_port,select_direct,select_writer,select_texture,select_scene} <= 0;
+        end
+        assign pvr_mem_write = (select_scene && scene_write) || select_writer || select_direct ||
+                               (select_port && pvr_port_write);
+        assign pvr_mem_pio = select_port && pvr_port_pio;
+        assign pvr_mem_last = select_scene || select_writer || select_texture ||
+                              (select_direct && c2_pvr_last) || (select_port && pvr_port_last);
+        assign pvr_mem_address = ({29{select_scene}} & {6'h0a,scene_address}) |
+                                 ({29{select_writer}} & writer_address) |
+                                 ({29{select_texture}} & texture_address) |
+                                 ({29{select_direct}} & {5'h04 + 5'(c2_pvr_lmmode),c2_pvr_address[23:0]}) |
+                                 ({29{select_port}} & pvr_port_address);
+        assign pvr_mem_mask = {4{select_scene || select_texture || select_direct}} |
+                              ({4{select_port}} & pvr_port_mask);
+        assign pvr_mem_wdata = ({32{select_scene}} & scene_wdata) |
+                               ({32{select_direct}} & c2_pvr_data) | ({32{select_port}} & pvr_port_wdata);
+        assign framebuffer_write = select_writer && writer_valid;
+        assign writer_ready = select_writer && port_done;
+        assign texture_ready = select_texture && port_done;
+        assign direct_ready = select_direct && port_done;
+        assign pvr_port_ready = select_port && port_done;
+
+        // Stage a cache snoop before issuing a write to either VRAM aperture.
+        // With the port held for the write, an invalidated line cannot refill
+        // until that write retires. Unrelated hits and all reads keep their
+        // original timing, and no cache decoder is driven by the live bus.
+        wire snooped_write = pvr_mem_write && (pvr_mem_address[28:24] inside {5'h04, 5'h05});
+        logic snoop_armed;
+        assign port_open = !snooped_write || snoop_armed;
+        assign pvr_mem_valid = port_valid && port_open;
+        // Eight pixels in the linear aperture occupy one physical
+        // 256-bit line. An unaligned 32-pixel row can span five such lines.
+        wire [4:0] writer_first_lane = writer_address[5:1];
+        wire writer_split = framebuffer_last_lane < writer_first_lane;
+        wire [2:0] writer_span = select_writer ?
+            {writer_split, framebuffer_last_lane[4:3]} - {1'b0, writer_first_lane[4:3]} : 3'd0;
+        logic [2:0] texture_write_span;
+        always_ff @(posedge clk) begin
+            texture_write <= 0;
+            if (reset || !port_valid || port_done)
+                snoop_armed <= 0;
+            else if (!snoop_armed && snooped_write) begin
+                snoop_armed <= 1;
+                texture_write <= 1;
+                texture_write_word <= pvr_mem_address[24:2];
+                texture_write_span <= writer_span;
+            end
+        end
+`ifdef VERILATOR
+        assert property (@(posedge clk) disable iff (reset)
+            $rose(pvr_mem_valid && snooped_write) |-> texture_write);
+        assert property (@(posedge clk) disable iff (reset)
+            texture_write && port_valid |-> (pvr_mem_valid && snooped_write &&
+                texture_write_word == pvr_mem_address[24:2] && texture_write_span == writer_span));
+`endif
+        // An internal C2 upload has already snooped its addressed line
+        // before issue, including VRAM mirrors. Retain the conservative
+        // global flush, but don't feed shared-port READY into the sampler's
+        // combinational hit handshake. External raw writes have their own
+        // completion signal and no connection to that shared port.
+        logic direct_flush;
+        always_ff @(posedge clk)
+            direct_flush <= !reset && pvr_valid && !ta_selected && direct_selected && direct_ready;
+        assign texture_invalidate = direct_flush || (pvr_valid && !ta_selected && !direct_selected && pvr_ready);
+
+        always_ff @(posedge clk) begin
+            if (reset) texture_half_offset <= 1;
+            else if (pvr_render_update && pvr_render_word == 7'h20)
+                texture_half_offset <= pvr_render_data[2];
+        end
+
+        always_ff @(posedge clk) begin
+            if (reset) begin
+                render_context <= 0;
+                holly_primitive_count <= 0;
+            end else begin
+                if (frame_begin)
+                    holly_primitive_count <= submitted_primitives;
+                if (pvr_render_update) begin
+                    if (pvr_render_word == 7'h08)
+                        render_context <= pvr_render_data[23:20];
+                end
+            end
+        end
+
+        logic dividing;
+        assign trace_render = {dividing, texture_valid && !texture_ready,
+                               writer_valid && !writer_ready, holly_frame_done, frame_begin};
+        fes_holly_frame frame (
+            .perspective_dividing(dividing),
+            .clk, .reset, .ta_reset(pvr_soft_reset[0]),
+            .list_init(pvr_render_update && pvr_render_word == 7'h51),
+            .render_context,
+            .start(pvr_render_update && pvr_render_word == 7'h05),
+            .ta_valid(ta_pending), .ta_last(ta_last_word),
+            .ta_ready(renderer_ready), .ta_data(ta_word), .list_done(completed_lists),
+            .parameter_progress(renderer_progress), .next_opb, .itp,
+            .reg_valid(pvr_render_update), .reg_word(pvr_render_word), .reg_data(pvr_render_data),
+            .scene_valid, .scene_write, .scene_address, .scene_wdata,
+            .scene_ready(select_scene && port_done), .scene_rdata(pvr_mem_rdata),
+            .primitive_count(submitted_primitives), .fault(holly_scene_fault),
+            .frame_begin, .frame_valid(holly_frame_valid), .frame_done(frame_end),
+            .texture_half_offset, .texture_invalidate, .texture_write, .texture_write_word, .texture_write_span,
+            .texture_valid, .texture_ready, .texture_address, .texture_data(texture_line),
+            .frame_ready(pixel_ready && holly_frame_ready), .frame_x(holly_frame_x),
+            .frame_y(holly_frame_y), .frame_color(holly_frame_color)
+        );
+
+        fes_holly_framebuffer framebuffer (
+            .clk, .reset,
+            .reg_valid(pvr_render_update), .reg_word(pvr_render_word), .reg_data(pvr_render_data[25:0]),
+            .frame_begin, .frame_end, .frame_done(holly_frame_done),
+            .pixel_valid(holly_frame_valid && holly_frame_ready), .pixel_ready,
+            .pixel_x(holly_frame_x), .pixel_y(holly_frame_y), .pixel_color(holly_frame_color),
+            .write_valid(writer_valid), .write_ready(writer_ready), .write_address(writer_address),
+            .write_last_lane(framebuffer_last_lane), .write_pixels(framebuffer_pixels)
+        );
+    end else begin : external_renderer
+        wire unused_texture_line = &{1'b0, texture_line};
+        assign {framebuffer_write, framebuffer_last_lane, framebuffer_pixels} = 0;
+        assign trace_render = 0;
+        logic unused_frame_ready;
+        assign unused_frame_ready = holly_frame_ready;
+        assign pvr_target_ready = pvr_ready;
+        assign render_events = 0;
+        assign ta_progress = pvr_ta_progress;
+        assign ta_next_opb = pvr_ta_next_opb;
+        assign ta_itp_current = pvr_ta_itp_current;
+        assign {pvr_mem_valid, pvr_mem_write, pvr_mem_pio, pvr_mem_last,
+                pvr_mem_address, pvr_mem_mask, pvr_mem_wdata} =
+               {pvr_port_valid, pvr_port_write, pvr_port_pio, pvr_port_last,
+                pvr_port_address, pvr_port_mask, pvr_port_wdata};
+        assign pvr_port_ready = pvr_mem_ready;
+        assign {holly_frame_valid, holly_frame_accept, holly_frame_done, holly_scene_fault, holly_frame_x,
+                holly_primitive_count, holly_frame_y, holly_frame_color} = '0;
+    end
+
+    always_ff @(posedge clk)
+        if (reset) begin
+            pvr_owned <= 0;
+            pvr_owner <= PVR_C2;
+        end else if (pvr_valid) begin
+            pvr_owned <= !(pvr_target_ready && pvr_last);
+            pvr_owner <= pvr_source;
+        end
+    assign device_channel = sys_device_channel;
+    assign device_write = sys_device_write;
+    assign device_last = sys_device_last;
+    assign use_holly_irq = holly_irq_level > irq_level;
+
+    fes_sh7091 #(
+        .RESET_PC(EXTERNAL_MEMORY ? 32'ha000_0000 : 32'b0),
+        .RESET_CCR(EXTERNAL_MEMORY ? 16'b0 : 16'h0103),
+        .DOUBLE_CPU_CLOCK(DOUBLE_CPU_CLOCK), .STOP_ON_RESET_EXCEPTION(STOP_ON_RESET_EXCEPTION),
+        .ONE_HOT_STAGE(ONE_HOT_STAGE)
+    ) system_cpu (
+        .clk, .cpu_clk, .reset, .bus_tick(EXTERNAL_MEMORY ? bus_tick : 1'b1),
+        .watchdog_tick(EXTERNAL_MEMORY ? watchdog_tick : 1'b1), .watchdog_reset(unused_watchdog_reset),
+        .peripheral_tick(EXTERNAL_MEMORY ? peripheral_tick : 1'b1), .rtc_tick, .tclk(1'b0),
+        .sci_rxd, .sci_sck, .sci_txd, .sci_txd_enable, .sci_sck_out, .sci_sck_enable,
+        .scif_rxd, .scif_cts_n, .scif_tick, .scif_txd, .scif_txd_enable, .scif_rts_n,
+        .frequency_control, .frequency_change, .processor_status,
+        .standby, .deep_sleep, .peripheral_high_z, .peripheral_pullup,
+        .gpio_in, .gpio_out, .gpio_oe, .gpio_pullup,
+        .capture_ack(1'b0), .dreq_n(2'b11), .dreq_ack(unused_dreq_ack), .tclk_output_enable(unused_tclk_enable), .tclk_output(unused_tclk_output), .capture_dma(unused_capture_dma),
+        .irq_level(use_holly_irq ? holly_irq_level : irq_level), .irq_event(use_holly_irq ? holly_irq_event : irq_event), .nmi, .nmi_while_blocked, .irq_ack,
+        .ddt_valid(holly_ddt_valid || grant_c2 || ddt_valid),
+        .ddt_kind(holly_ddt_valid ? 2'd0 : grant_c2 ? 2'd2 : ddt_kind),
+        .ddt_command(holly_ddt_valid ? internal_ddt_command : ddt_command),
+        .ddt_ready(sys_ddt_ready), .device_valid(sys_device_valid), .device_write(sys_device_write),
+        .device_last(sys_device_last), .device_unit_done(sys_device_unit_done), .device_channel(sys_device_channel), .device_mask,
+        .device_wdata, .device_ready(routed_device_ready), .device_rdata(routed_device_rdata),
+        .mem_valid(cpu_mem_valid), .mem_lock(unused_mem_lock), .mem_sq(cpu_mem_sq),
+        .mem_rmask(cpu_mem_rmask), .mem_ready(cpu_mem_ready),
+        .mem_addr(cpu_mem_addr), .mem_wstrb(cpu_mem_wstrb), .mem_wdata(cpu_mem_wdata),
+        .mem_rvalid(cpu_mem_rvalid), .mem_rdata(cpu_mem_rdata),
+        .refresh_irq(unused_refresh_irq), .sdram_command(unused_sdram_command),
+        .sdram_mode_set(unused_sdram_mode_set), .sdram_mode_address(unused_sdram_mode_address),
+        .retired, .retired_pc, .fault, .fault_pc, .trace_channel2
+    );
+
+    assign peripheral_selected = g2_pio_selected || pvr_pio_selected || sq_ta_selected;
+    assign ext_mem_valid = EXTERNAL_MEMORY && valid && !holly_selected && !peripheral_selected;
+    assign ext_mem_addr = EXTERNAL_MEMORY ? addr : 0;
+    assign ext_mem_rmask = EXTERNAL_MEMORY ? unused_mem_rmask : 0;
+    assign ext_mem_wstrb = EXTERNAL_MEMORY ? wstrb : 0;
+    assign ext_mem_wdata = EXTERNAL_MEMORY ? wdata : 0;
+    assign ready = (sq_ta_valid && pvr_source == PVR_SQ && pvr_target_ready) ||
+                   (g2_pio_selected && g2_pio_ready) || (pvr_pio_selected && pvr_pio_ready) ||
+                   (!peripheral_selected && (holly_selected || !EXTERNAL_MEMORY || ext_mem_ready));
+    assign routed_rvalid = rvalid || c2_rvalid || sort_rvalid || root_rvalid || maple_rvalid ||
+                           g1_rvalid || g2_rvalid || pvr_dma_rvalid || g2_pio_rvalid ||
+                           pvr_pio_rvalid || pvr_config_rvalid || pvr_display_rvalid;
+    assign rdata = ({32{root_rvalid}} & root_rdata) | ({32{sort_rvalid}} & sort_rdata) |
+                   ({32{c2_rvalid}} & c2_rdata) | ({32{maple_rvalid}} & maple_rdata) |
+                   ({32{g1_rvalid}} & g1_rdata) | ({32{g2_rvalid}} & g2_register_data) |
+                   ({32{pvr_dma_rvalid}} & pvr_register_data) | ({32{g2_pio_rvalid}} & g2_pio_rdata) |
+                   ({32{pvr_pio_rvalid}} & pvr_pio_rdata) | ({32{pvr_config_rvalid}} & pvr_config_rdata) |
+                   ({32{pvr_display_rvalid}} & pvr_display_rdata) |
+                   ({32{rvalid}} & memory_rdata);
+
+    // SB_C2DST is internal to Holly and does not appear on the external trace.
+    // After the read is accepted, keep the same OR-combined reply the CPU sees.
+    assign c2_start_address = holly_reg_address == 27'h017da02;
+    assign trace_c2dma = {c2_last_reply, trace_channel2, 5'b0, pvr_mem_ready, pvr_mem_valid,
+                         pvr_valid, pvr_target_ready, pvr_source, pvr_owner, pvr_owned,
+                         c2_pvr_valid, c2_device_ready, routed_device_ready, sys_device_last,
+                         sys_device_write, sys_device_valid, c2_device, dbreq_mask,
+                         sys_ddt_ready, grant_c2, c2_ddt_valid, c2_busy, c2_unit_seen,
+                         c2_ddt_seen, c2_poll_busy, c2_poll_seen, c2_stop_seen, c2_start_seen};
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            {c2_start_seen, c2_stop_seen, c2_poll_seen, c2_poll_busy, c2_ddt_seen, c2_unit_seen} <= '0;
+            c2_poll <= 0;
+            c2_last_reply <= 0;
+        end else begin
+            c2_poll <= valid && c2_start_address && wstrb == 0;
+            if (valid && c2_start_address && wstrb == 4'hf) begin
+                if (wdata[0])
+                    c2_start_seen <= 1;
+                else
+                    c2_stop_seen <= 1;
+            end
+            if (c2_poll && c2_rvalid) begin
+                c2_poll_seen <= 1;
+                c2_poll_busy <= c2_rdata[0];
+                c2_last_reply <= rdata;
+            end
+            if (grant_c2 && sys_ddt_ready)
+                c2_ddt_seen <= 1;
+            if (c2_device && sys_device_unit_done)
+                c2_unit_seen <= 1;
+        end
+    end
+
+    if (EXTERNAL_MEMORY) begin : external_memory
+        typedef enum logic [1:0] {CAPTURE, SEND, ACKNOWLEDGE} request_state_t;
+        request_state_t request_state;
+        logic [41:0] unused_loader;
+        assign unused_loader = {load_we, load_word_addr, load_data};
+        assign rvalid = ext_mem_rvalid;
+        assign memory_rdata = ext_mem_rdata;
+        // Decode the store queue at capture rather than feeding the SEND
+        // strobe and the physical address back through PVR arbitration.
+        logic sq_request;
+        assign sq_ta_valid = sq_request && !reset;
+        assign valid = request_state == SEND && !reset;
+        assign cpu_mem_ready = request_state == ACKNOWLEDGE && !reset;
+
+        // Cut the address-decode and acceptance loop back to the CPU.
+        // The upstream bus enters its reply state after ACKNOWLEDGE. A
+        // one-cycle downstream read response is registered on that edge.
+        always_ff @(posedge clk) begin
+            cpu_mem_rvalid <= !reset && routed_rvalid;
+            if (routed_rvalid)
+                cpu_mem_rdata <= rdata;
+            if (reset) begin
+                request_state <= CAPTURE;
+                sq_request <= 0;
+            end else begin
+                case (request_state)
+                    CAPTURE: if (cpu_mem_valid) begin
+                        addr <= cpu_mem_addr;
+                        sq_request <= cpu_mem_sq && cpu_mem_addr[28:23] inside {6'h20, 6'h24};
+                        mem_sq <= cpu_mem_sq;
+                        wdata <= cpu_mem_wdata;
+                        wstrb <= cpu_mem_wstrb;
+                        unused_mem_rmask <= cpu_mem_rmask;
+                        request_state <= SEND;
+                    end
+                    SEND: if (ready) begin
+                        sq_request <= 0;
+                        request_state <= ACKNOWLEDGE;
+                    end
+                    ACKNOWLEDGE: request_state <= CAPTURE;
+                    default: request_state <= CAPTURE;
+                endcase
+            end
+        end
+    end else begin : diagnostic_memory
+        logic [32:0] unused_ext_response;
+        logic [31:0] ram_wdata, ram_rdata;
+        logic [3:0] ram_wstrb;
+        logic [8:0] ram_addr;
+        logic ram_read, in_range, read_in_range;
+
+        assign sq_ta_valid = cpu_mem_valid && sq_ta_selected;
+        assign valid = cpu_mem_valid;
+        assign addr = cpu_mem_addr;
+        assign mem_sq = cpu_mem_sq;
+        assign wdata = cpu_mem_wdata;
+        assign wstrb = cpu_mem_wstrb;
+        assign unused_mem_rmask = cpu_mem_rmask;
+        assign cpu_mem_ready = ready;
+        assign cpu_mem_rvalid = routed_rvalid;
+        assign cpu_mem_rdata = rdata;
+        assign unused_ext_response = {ext_mem_rvalid, ext_mem_rdata};
+        assign memory_rdata = read_in_range ? ram_rdata : 32'b0;
+        // The small diagnostic RAM also stands in for the first 2 KiB of
+        // Dreamcast main RAM when a protected Holly DMA accesses that area.
+        assign in_range = (addr[31:11] == 0 || addr[28:11] == 18'h18000) && addr[1:0] == 0;
+        assign ram_addr = reset ? load_word_addr : addr[10:2];
+        assign ram_wdata = reset ? load_data : wdata;
+        assign ram_wstrb = reset ? {4{load_we}} : valid && in_range ? wstrb : 4'b0;
+        assign ram_read = valid && wstrb == 0 && !holly_selected && !peripheral_selected;
+
+        always_ff @(posedge clk) begin
+            rvalid <= ram_read;
+            if (ram_read)
+                read_in_range <= in_range;
+        end
+
+        for (genvar lane = 0; lane < 4; lane++) begin : bytes
+            (* ramstyle = "M20K" *) logic [7:0] bank [0:511];
+
+            always_ff @(posedge clk) begin
+                if (ram_wstrb[lane])
+                    bank[ram_addr] <= ram_wdata[8*lane +: 8];
+                if (ram_read)
+                    ram_rdata[8*lane +: 8] <= bank[ram_addr];
+            end
+        end
+    end
+endmodule

@@ -1,0 +1,55 @@
+{
+  "classification": "Exact-source focused P5 format geometry simulation, not physical timing or hardware acceptance",
+  "source_revision": "2a1bd232648d2848b72593ab9a296059c52a3ffd",
+  "exhaustive_cases": {
+    "opcode_and_modrm": 65536,
+    "prefixed_66_d9_third_byte_count_and_room": 262144,
+    "operand_capture_forms": [
+      "bounded preparation",
+      "first nonfinal beat",
+      "held intermediate beat with changed live bytes"
+    ]
+  },
+  "focused": {
+    "profiles": [
+      "target100",
+      "bringup"
+    ],
+    "tests": [
+      "direct executor both profiles",
+      "target100 AT IRQ and restart"
+    ],
+    "result": "pass"
+  },
+  "quake_executable_sha256": "7cdb244122cc607cc6f162524bfcac60f6d11d8ca2ff07473d6cd962311161fb",
+  "quake_rows_exact_match_vs_late_admission": [
+    "matched target100 replay paging=True scalar clocks=995 pairs=0",
+    "matched target100 replay paging=True paired clocks=951 pairs=47",
+    "matched target100 replay paging=False scalar clocks=931 pairs=0",
+    "matched target100 replay paging=False paired clocks=860 pairs=47",
+    "matched target100 no-wait paging=True scalar clocks=953 pairs=0",
+    "matched target100 no-wait paging=True paired clocks=885 pairs=47",
+    "matched target100 no-wait paging=False scalar clocks=881 pairs=0",
+    "matched target100 no-wait paging=False paired clocks=811 pairs=47",
+    "matched bringup replay paging=True scalar clocks=902 pairs=0",
+    "matched bringup replay paging=True paired clocks=866 pairs=47",
+    "matched bringup replay paging=False scalar clocks=817 pairs=0",
+    "matched bringup replay paging=False paired clocks=798 pairs=47",
+    "matched bringup no-wait paging=True scalar clocks=852 pairs=0",
+    "matched bringup no-wait paging=True paired clocks=820 pairs=47",
+    "matched bringup no-wait paging=False scalar clocks=770 pairs=0",
+    "matched bringup no-wait paging=False paired clocks=740 pairs=47"
+  ],
+  "full_boot": false,
+  "logs_sha256": {
+    "/data/projects/fes-pcp5-format-geometry-Kqs3eV/target100-exec.log": "95952d96f97131949e39ba0f55e029970ef61565b44e5280ae629cba0db7cf0e",
+    "/data/projects/fes-pcp5-format-geometry-Kqs3eV/bringup-exec.log": "4344f9bff110f5ba4c66a959750c4753eb3277d50336661812a11f699f715540",
+    "/data/projects/fes-pcp5-format-geometry-Kqs3eV/miter.log": "c8f1e8d3fe2527f68f179c41dc6a0a513ccc7f28b712a57162dcb6238e9aed33",
+    "/data/projects/fes-pcp5-format-geometry-Kqs3eV/format_geometry_test.sv": "147959cef5bc9d8bff9b26833f8ef94f1f3d5a9343bd4f63840081e36a232e01",
+    "/data/projects/fes-pcp5-format-geometry-Kqs3eV/source.txt": "0181fa603da9c32974509ac26c370f86782ee40c3d353a54e32f065b2900696d",
+    "/home/deano/fes/out/cache/pcp5-100/x87-format-exact.VmwKDh/target100-replay.log": "5a3c76828fe0a0233be82fc521033a83c59b13d8639edcbcfdbca607cd70f72e",
+    "/home/deano/fes/out/cache/pcp5-100/x87-format-exact.VmwKDh/target100-no-wait.log": "2cf1a18907062d5036e19bb24510c4a2e290743bc66efe9650f4f00606e5d757",
+    "/home/deano/fes/out/cache/pcp5-100/x87-format-exact.VmwKDh/bringup-replay.log": "b692b6a106ba6fbc789ebf6d85661e27be6c94f419582c222da620d539d5c964",
+    "/home/deano/fes/out/cache/pcp5-100/x87-format-exact.VmwKDh/bringup-no-wait.log": "4d32cec64d0e6734774c6a0b3160e01f68f5f48636fddce3fb898d7628d1c5be"
+  }
+}

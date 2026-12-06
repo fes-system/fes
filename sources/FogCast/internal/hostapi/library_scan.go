@@ -1,0 +1,115 @@
+package hostapi
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+
+	"github.com/DeanoC/FogCast/fogcast"
+	"github.com/DeanoC/FogCast/protocol"
+)
+
+type libraryScanService interface {
+	StartLibraryScan(context.Context) (fogcast.LibraryScanStatus, error)
+	LibraryScanStatus() fogcast.LibraryScanStatus
+}
+
+type librarySuggestionsService interface {
+	SuggestLibraryFolders(context.Context, protocol.System, []string) ([]fogcast.LibraryFolderSuggestion, error)
+}
+
+func registerLibraryScan(mux *http.ServeMux, service Service) {
+	mux.HandleFunc("POST /api/v1/library/scan", func(w http.ResponseWriter, r *http.Request) {
+		handleStartLibraryScan(w, r, service)
+	})
+	mux.HandleFunc("GET /api/v1/library/scan", func(w http.ResponseWriter, r *http.Request) {
+		handleLibraryScanStatus(w, r, service)
+	})
+	mux.HandleFunc("GET /api/v1/library/suggestions", func(w http.ResponseWriter, r *http.Request) {
+		handleLibrarySuggestions(w, r, service)
+	})
+}
+
+func handleStartLibraryScan(w http.ResponseWriter, r *http.Request, service Service) {
+	if err := rejectBody(w, r); err != nil {
+		writeError(w, http.StatusBadRequest, "BAD_REQUEST", "library scan request body must be empty")
+		return
+	}
+	scanner, ok := service.(libraryScanService)
+	if !ok {
+		writeError(w, http.StatusNotImplemented, "UNSUPPORTED_OPERATION", "library scan is unavailable")
+		return
+	}
+	status, err := scanner.StartLibraryScan(r.Context())
+	if err != nil {
+		writeSessionError(w, err)
+		return
+	}
+	if status.Roots == nil {
+		status.Roots = []fogcast.LibraryScanRoot{}
+	}
+	code := http.StatusOK
+	if status.Running {
+		code = http.StatusAccepted
+	}
+	writeJSON(w, code, status)
+}
+
+func handleLibraryScanStatus(w http.ResponseWriter, r *http.Request, service Service) {
+	if err := rejectBody(w, r); err != nil {
+		writeError(w, http.StatusBadRequest, "BAD_REQUEST", "library scan request body must be empty")
+		return
+	}
+	scanner, ok := service.(libraryScanService)
+	if !ok {
+		writeJSON(w, http.StatusOK, fogcast.LibraryScanStatus{Roots: []fogcast.LibraryScanRoot{}})
+		return
+	}
+	status := scanner.LibraryScanStatus()
+	if status.Roots == nil {
+		status.Roots = []fogcast.LibraryScanRoot{}
+	}
+	writeJSON(w, http.StatusOK, status)
+}
+
+func handleLibrarySuggestions(w http.ResponseWriter, r *http.Request, service Service) {
+	if err := rejectBody(w, r); err != nil {
+		writeError(w, http.StatusBadRequest, "BAD_REQUEST", "library suggestions request body must be empty")
+		return
+	}
+	query := r.URL.Query()
+	for key := range query {
+		if key != "system" {
+			writeError(w, http.StatusBadRequest, "BAD_REQUEST", "unsupported library suggestions query parameter")
+			return
+		}
+	}
+	var system protocol.System
+	if values, hasSystem := query["system"]; hasSystem {
+		if len(values) != 1 || strings.TrimSpace(values[0]) == "" {
+			writeError(w, http.StatusBadRequest, "BAD_REQUEST", "library suggestions system parameter is invalid")
+			return
+		}
+		system = protocol.System(strings.TrimSpace(values[0]))
+	}
+	suggester, ok := service.(librarySuggestionsService)
+	if !ok {
+		writeJSON(w, http.StatusOK, map[string]any{"suggestions": []fogcast.LibraryFolderSuggestion{}})
+		return
+	}
+	suggestions, err := suggester.SuggestLibraryFolders(r.Context(), system, nil)
+	if err != nil {
+		var apiErr *protocol.APIError
+		if errors.As(err, &apiErr) && apiErr.Code == protocol.CodeBadRequest {
+			writeError(w, http.StatusBadRequest, "BAD_REQUEST", "library suggestions system is invalid")
+			return
+		}
+		writeSessionError(w, err)
+		return
+	}
+	if suggestions == nil {
+		suggestions = []fogcast.LibraryFolderSuggestion{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"suggestions": suggestions})
+}

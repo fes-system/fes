@@ -1,0 +1,38 @@
+{
+"clocks": "(52222222, {'gui_number_of_clocks': '2', 'gui_output_clock_frequency0': '52.222222', 'gui_output_clock_frequency1': '12.287582'}, ())",
+"files": {
+"fes_computer_mailbox.v": "aae3cd15990f9f1c5172e53933835ce7b3de25ab58dea15d1423c97534f4946e",
+"fes_de25_computer_transport.v": "89d8273a09f27f0a08578c275d5b284a9428bd0586d998cd1b83cff701324b8e",
+"fes_de25_managed_ram_scan.v": "b4684b319077224aab97455da9b3339b22c426f86aac686f191f922b22a6bf00",
+"fes_de25_ram_scan.v": "393c453dc42ec602cf438f653da7711073d36fc247663b06c3397c57ebce1819",
+"fes_de25_ramtest_hold_guard.v": "905c839399e53c66928b6f6a8f19724726122dcff202705042282329f61ad546",
+"fes_de25_ramtest_standard.v": "2ac83459e9fc488eabd27c16182ab5420a501d4999eb900bc4d0941a783cafc7",
+"fes_de25_ramtest_standard_hw.tcl": "49446a79d173685cb3527cbd37123848796cc47136e2fdbb52f481c9034dabd0",
+"fes_de25_ramtest_video.v": "8ef4a3facd8b9cf4316f9cc43dd11fbfa1f9d4ea94efea6a6ce0de1b0cfc3833",
+"fes_de25_scanout.v": "17ac36dd16ed7243586e581e4e5771ed6b1d1458d51d716500c3af7e4f942f74",
+"fes_de25_sdram.v": "f4bdc295625c13e74b306b06fd8dd0d4b04157072f71fac15c821878a385dcfc",
+"fes_de25_session_display.v": "f4ee93d810eaf5c8d9304da8aa7fa180b8d72095def88e9c9c5289a0851c0753",
+"fes_display_cdc.v": "8a0012f9a9ee44ffb890e290b6f6ec2451eee69311904d351fc113c1bd2333bf",
+"fes_display_plane.v": "7387ecb50004d3df41457007d7045ea036aac874a3927002347a88395016f430",
+"fes_firmware_upload.v": "0ee99dd5effb147d1fb04f1f124fb53115fd4cbe25364234e2e46ce90af5d287",
+"fes_gp_crossing.v": "c157948c8264672efe7be8b8c465b3425cf2f841bad44cfd28254838111d1670",
+"fes_menu_control.v": "869a0cb14d9ef19c107f4a93cc0802b7f55cef4254388ba30b388f6093e3afdd",
+"fes_menu_reader_de25.v": "3b99dd725859650b3956ad7b77e516542427deaa513ad896bab95e306560105c",
+"fes_menu_video.v": "85d1ce39eed152b0a6e3d33801171c40ed6a9ffb3900dca0c4c885483d44261f",
+"fes_video_720p.v": "6d92673855a4930908ae258d847ee99e6984c5ff18110a1131624b9294d6e901",
+"generated/fes_application.vh": "e460d17b0dabc1b55ab16712e9239aadcef3800861b3c049a83e5046a25b9d19",
+"generated/fes_computer.vh": "6d745bd5c3be4c5a258fa90aa6a91c1bef6f49bec524b52ccb14e150ee1b2290",
+"generated/fes_de25_computer.vh": "3ec0922b9e332ec11f0a6102ff7615e23050a3ac8dd685508a6c4fdbd3cff25a",
+"generated/fes_de25_scanout.vh": "4c1e0c23c8be68e6536d259798857abd03ebb9ffaf9f79b945ec1e958a47a558",
+"generated/fes_display_plane.vh": "7c2ea5e7a113c5e9fb5ba419cc61ca272d6accd2fb97e73db50ef350caa4a9a3",
+"generated/fes_firmware_upload.vh": "627cce2d5767871e2e7a383315096ad848ad5f67b7002da65cc3907c35d403f5",
+"ram_font.v": "838ae9a0095e72ccebfc1b75294b3cb4ad13413a3879379df4c93c642a99ee68"
+},
+"pll_bytes": "52890ca22dea5743d009dc5a10035918b54565cd9886c0c201a8022019a8d4b4",
+"record": {
+"sdram_test_base": 0,
+"sdram_test_bytes": 134217728,
+"untested_banks": "hps-lpddr4,fpga-lpddr4"
+},
+"top": "dad824add21a9008f00de979a56073bc76d9ac98a3bb2f500fa5b83a7c58f171"
+}

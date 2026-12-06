@@ -1,0 +1,44 @@
+{
+  "classification": "DE25 P5 101 MHz video mailbox and x87 forwarding diagnostic fit, hold passed, setup failed, not sealed or deployed",
+  "rtl_and_clock_source_revision": "d5a16c4afae24325d5bf373bfdc68fc765161a9e",
+  "transport_revision": "14c1de332a417caf511ba034ab5e490f563845f3",
+  "clock_hz": 101075269,
+  "seed": 2,
+  "quartus": "Version 26.3.0 Build 114 10/14/2026 SC Pro Edition",
+  "build_id": "86ddd030b95f3c68793f954fd95529f2",
+  "hardware_acceptance": false,
+  "timequest_closed": false,
+  "machine_period_ns": 9.893,
+  "machine_setup_slack_ns": -4.712,
+  "machine_setup_tns_ns": -31830.794,
+  "machine_hold_slack_ns": 0.000,
+  "machine_hold_tns_ns": 0.000,
+  "restricted_fmax_reported_mhz": 68.47,
+  "timing_summary_rows": 166,
+  "negative_timing_summary_rows": 1,
+  "alms_used": 43058.3,
+  "alms_available": 46800,
+  "m20ks_used": 133,
+  "setup_path": {
+    "source": "fast|floats|names[3][0]~RTM",
+    "destination": "fast|floats|names[3][0]~RTM",
+    "data_delay_ns": 14.653,
+    "path_family": "x87 stack selection to rounded integer range qualification, operand handshake and stack-name feedback",
+    "independent_scalar_setup_examples_ns": {"phase[6] to i5291": -4.654, "phase[6] to cr0[0]": -4.589}
+  },
+  "early_integer_range_check_included": false,
+  "display_reply_mailbox_included": false,
+  "leased_cloud_run": "/data/projects/fes-quartus/runs/14c1de332a41-20261205T112006Z-pcp5-101mhz-x87-seed2-0b2745",
+  "retained_evidence": {
+    "directory": "/home/deano/fes/out/cache/pcp5-100/cloud-seed2-14c1de332a41",
+    "sha256": {
+      "golden_top.fit.retime.rpt": "f463eed9f09e7b6898183c2495ccc66965ed075b4e136c3700cceb39c966c234",
+      "golden_top.fit.rpt": "7b007591d02dcf06213ef95f028bd29c91787e5b66519c1c69f0cb96826574cd",
+      "golden_top.fit.summary": "10177790f65e57b422bd2f1db78234833cc20275e17cde5e41d78c20b87de02f",
+      "golden_top.sta.rpt": "e737a581bbad5b62c2e46ce02ed45f24f70f80abb1e8beb62a4124740e79cb55",
+      "golden_top.sta.summary": "ad1e1dfb496cc2d5f9256220577a97bd2d1186fcb88ff468e606662aae564e35",
+      "result.json": "d2f7cdfb07fb6d881230b5500cbdf24ada593145c4fab7c3874f60783d80e1d7",
+      "shell-fit-stdout.json": "8094c5cf450ac63364823386ef45ddd3b3943cd59c22eb463289f10b7f2c174e"
+    }
+  }
+}

@@ -1,0 +1,232 @@
+#!/usr/bin/env python3
+"""Exact DE25 MENU package smoke through the volatile development-core API."""
+from pathlib import Path
+import datetime
+import hashlib
+import json
+import os
+import subprocess
+import time
+import urllib.error
+import urllib.request
+
+API = PKG = OUT = VIDEO = FOGCAST = FRAMES = None
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+RESULT = None
+
+
+def settle_frame(capture, is_ready, timeout=10.0, interval=1.0,
+                 clock=time.monotonic, sleep=time.sleep):
+    """Retry failed or not-yet-ready captures and retain the last good file."""
+    started = clock()
+    attempts = 0
+    failed_captures = 0
+    last_frame = None
+    while True:
+        attempts += 1
+        captured = capture()
+        if captured is not None:
+            last_frame = captured
+        else:
+            failed_captures += 1
+        elapsed = max(0.0, clock() - started)
+        if captured is not None and is_ready(captured):
+            result = dict(captured)
+            result.update({'settled': True, 'attempts': attempts,
+                           'settle_s': round(elapsed, 3),
+                           'elapsed_s': round(elapsed, 3), 'timed_out': False})
+            return result
+        remaining = timeout - elapsed
+        if remaining <= 0:
+            if captured is None and failed_captures < 6:
+                sleep(interval)
+                continue
+            result = dict(last_frame) if last_frame is not None else None
+            if result is not None:
+                result.update({'settled': False, 'attempts': attempts,
+                               'settle_s': None, 'elapsed_s': round(elapsed, 3),
+                               'timed_out': True})
+            return result
+        sleep(min(interval, remaining))
+
+
+def core_video_ready(frame, bad_shas, home_shas=()):
+    return (bool(frame) and frame.get('settled') is True and
+            frame.get('w') == 1920 and frame.get('h') == 1080 and
+            frame.get('center_sha') not in set(bad_shas) and
+            frame.get('center_sha') not in set(home_shas))
+
+
+def record(name, ok, detail=''):
+    RESULT['checks'][name] = {'ok': bool(ok), 'detail': detail}
+    print(f"{datetime.datetime.now().isoformat(timespec='seconds')} {name} {'PASS' if ok else 'FAIL'} {detail}", flush=True)
+
+
+def request(path, payload=None):
+    data = json.dumps(payload).encode() if payload is not None else None
+    headers = {'Content-Type': 'application/json'} if data is not None else {}
+    req = urllib.request.Request(API + path, data=data, headers=headers)
+    try:
+        with OPENER.open(req, timeout=90) as response:
+            return response.status, json.loads(response.read())
+    except urllib.error.HTTPError as error:
+        return error.code, json.loads(error.read())
+
+
+def frame(name, attempts=6, capture_timeout=25, settle_visible=True,
+          settle_timeout=10.0):
+    path = FRAMES / f'{name}.png'
+    capture_attempt = 0
+
+    def capture():
+        nonlocal capture_attempt
+        attempt = capture_attempt
+        capture_attempt += 1
+        args = ['timeout', '-k', '1', str(capture_timeout), 'ffmpeg', '-loglevel', 'error', '-y', '-f', 'v4l2']
+        if attempt % 2:
+            args += ['-input_format', 'mjpeg']
+        args += ['-i', VIDEO, '-vf', 'select=gte(n\\,15)', '-frames:v', '1', str(path)]
+        if subprocess.run(args, capture_output=True).returncode == 0 and path.exists() and path.stat().st_size > 2000:
+            raw = subprocess.run(['ffmpeg', '-loglevel', 'error', '-i', str(path), '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], capture_output=True).stdout
+            count = len(raw) // 3
+            width = 1920 if count >= 1920 * 1080 else 1280
+            height = count // width
+            bright = 0
+            total = 0
+            digest = hashlib.sha256()
+            for y in range(height // 4, 3 * height // 4, 4):
+                for x in range(width // 4, 3 * width // 4, 4):
+                    offset = (y * width + x) * 3
+                    pixel = raw[offset:offset + 3]
+                    digest.update(pixel)
+                    bright += sum(pixel) / 3 > 40
+                    total += 1
+            value = {'path': str(path), 'size': path.stat().st_size, 'width': width,
+                     'height': height, 'center_sha': digest.hexdigest()[:16],
+                     'bright_fraction': round(bright / max(1, total), 4)}
+            return value
+        return None
+
+    if not settle_visible:
+        # Safe-black polling must be able to observe a captured black frame.
+        for _ in range(attempts):
+            value = capture()
+            if value is not None:
+                value.update({'settled': True, 'attempts': capture_attempt,
+                              'settle_s': 0.0, 'elapsed_s': 0.0, 'timed_out': False})
+                (OUT / f'{name}.json').write_text(json.dumps(value, indent=2) + '\n')
+                return value
+            if capture_attempt < attempts:
+                time.sleep(1)
+        return None
+
+    bad_shas = {x.strip() for x in os.environ.get('C_BAD_SHAS', 'e6da5040cd854e91').split(',') if x.strip()}
+    value = settle_frame(capture, lambda item: item.get('center_sha') not in bad_shas,
+                         timeout=settle_timeout, interval=1.0)
+    if value is not None:
+        (OUT / f'{name}.json').write_text(json.dumps(value, indent=2) + '\n')
+    return value
+
+
+def is_safe_black(value):
+    return bool(value) and value.get('width') == 1920 and value.get('height') == 1080 and value.get('bright_fraction') == 0
+
+
+def wait_for_safe_black(capture, clock, sleep, timeout=10.0, interval=0.25):
+    """Poll captures until MENU settles to safe black or the wall-clock window expires."""
+    started = clock()
+    attempts = 0
+    last_frame = None
+    while True:
+        attempts += 1
+        captured = capture()
+        if captured is not None:
+            last_frame = captured
+        elapsed = max(0.0, clock() - started)
+        if is_safe_black(captured) and elapsed <= timeout:
+            return {'ok': True, 'frame': last_frame, 'settle_s': round(elapsed, 3),
+                    'elapsed_s': round(elapsed, 3), 'attempts': attempts, 'timed_out': False}
+        remaining = timeout - elapsed
+        if remaining <= 0:
+            return {'ok': False, 'frame': last_frame, 'settle_s': None,
+                    'elapsed_s': round(elapsed, 3), 'attempts': attempts, 'timed_out': True}
+        sleep(min(interval, remaining))
+
+
+def configure_runtime():
+    """Load kit-specific settings only for an actual script run."""
+    global API, PKG, OUT, VIDEO, FOGCAST, FRAMES, RESULT
+    API = os.environ['C_API']
+    PKG = Path(os.environ['C_PKG'])
+    OUT = Path(os.environ['C_OUT'])
+    VIDEO = os.environ['C_VID']
+    FOGCAST = os.environ.get('C_FOGCAST') or str(Path.home() / '.local/bin/fogcast')
+    OUT.mkdir(parents=True, exist_ok=True)
+    FRAMES = OUT / 'frames'
+    FRAMES.mkdir(parents=True, exist_ok=True)
+    RESULT = {'kit': 'D25', 'head': os.environ['C_HEAD'], 'package': str(PKG), 'checks': {}}
+
+
+def run():
+    configure_runtime()
+    try:
+        status, health = request('/api/v1/health')
+        record('private_host_ready', status == 200 and health.get('ready') and health.get('target', {}).get('reachable'), str(health.get('host', '')))
+        home = frame('00-home')
+        record('menu_before_load_visible', bool(home) and home.get('settled') and home['bright_fraction'] > 0.01, str(home))
+        if not RESULT['checks']['private_host_ready']['ok'] or not RESULT['checks']['menu_before_load_visible']['ok']:
+            raise RuntimeError('pre-load menu/host check failed')
+
+        loaded = subprocess.run([FOGCAST, '--api', API, '--json', 'core-load', str(PKG)],
+                                capture_output=True, text=True, timeout=240)
+        (OUT / 'core-load.out').write_text(loaded.stdout + loaded.stderr)
+        record('exact_package_core_load', loaded.returncode == 0, (loaded.stdout + loaded.stderr).strip()[:300])
+        if loaded.returncode != 0:
+            raise RuntimeError('exact package core-load failed')
+        try:
+            load_result = json.loads(loaded.stdout)
+        except json.JSONDecodeError as error:
+            raise RuntimeError(f'core-load did not return JSON: {error}') from error
+        package_id = (load_result.get('core_package') or {}).get('package_id')
+        record('loaded_exact_package_id', package_id == PKG.stem, str(package_id))
+
+        status, session = request('/api/v1/session')
+        core = session.get('core_package') or {}
+        active = status == 200 and session.get('state') == 'active' and session.get('execution') == 'fpga_development' and core.get('package_id') == package_id
+        record('exact_menu_active', active, json.dumps({'state': session.get('state'), 'execution': session.get('execution'), 'package_id': core.get('package_id')}))
+        def capture_loaded():
+            return frame('10-menu-loaded', attempts=1, capture_timeout=2, settle_visible=False)
+
+        settle = wait_for_safe_black(capture_loaded, time.monotonic, time.sleep, timeout=10.0, interval=0.25)
+        active_frame = settle['frame']
+        detail = (f"{active_frame}; settle_s={settle['settle_s']}; attempts={settle['attempts']}" if settle['ok'] else
+                  f"{active_frame}; timeout after {settle['elapsed_s']}s; attempts={settle['attempts']}")
+        record('loaded_menu_safe_black', settle['ok'], detail)
+        # Persist the final poll result alongside the last captured PNG. frame()
+        # writes this JSON on every successful capture; augment it with timing.
+        loaded_json = OUT / '10-menu-loaded.json'
+        value = dict(active_frame or {})
+        value.update({'settle_s': settle['settle_s'], 'attempts': settle['attempts'],
+                      'elapsed_s': settle['elapsed_s'], 'timed_out': settle['timed_out']})
+        loaded_json.write_text(json.dumps(value, indent=2) + '\n')
+    finally:
+        try:
+            stop_status, stopped = request('/api/v1/session/stop', {'target': 'de25'})
+            (OUT / 'stop.json').write_text(json.dumps(stopped, indent=2) + '\n')
+            time.sleep(5)
+            session_status, idle = request('/api/v1/session')
+            idle_ok = session_status == 200 and idle.get('state') == 'idle'
+            record('stop_returns_idle', stop_status == 200 and idle_ok, json.dumps({'stop_status': stop_status, 'state': idle.get('state')}))
+            restored = frame('20-menu-after-stop')
+            record('menu_after_stop_visible', bool(restored) and restored.get('settled') and restored['bright_fraction'] > 0.01, str(restored))
+        except Exception as error:
+            record('stop_restore', False, repr(error))
+        checks = RESULT['checks']
+        RESULT['verdict'] = 'PASS' if checks and all(value['ok'] for value in checks.values()) else 'FAIL'
+        (OUT / 'menu-result.json').write_text(json.dumps(RESULT, indent=2, sort_keys=True) + '\n')
+        print('DE25 MENU ' + RESULT['verdict'], flush=True)
+    return 0 if RESULT['verdict'] == 'PASS' else 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(run())

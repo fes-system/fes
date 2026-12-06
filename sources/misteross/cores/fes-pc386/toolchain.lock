@@ -1,0 +1,29 @@
+[tool.yosys]
+repo = "https://github.com/DeanoC/yosys.git"
+commit = "d273c1cb774f70d58c890745ac1b7dd106d32a26"
+order = 10
+rationale = "DeanoC/yosys d273c1cb774f70d58c890745ac1b7dd106d32a26, the squash of yosys#81, moves hashlib rehashing to insert and fixes the multithreaded OPT_CLEAN crash (#77). rename -unescape and the same-run Quartus netlist flow remain from #75/#76 (#1581 S4). The i386 lock pins the same compiler. Full old/new CPU lockstep, the frontend suite, OPT_CLEAN multithread regression, and this pc386 Quartus producer were checked; generated names and pass ordering may differ, with functional equivalence as the gate. Previous pin e240a4653bb6578e0b267f730128f8a5dac28483. The shared toolchain.lock stays at 3a5accbd. Pair with nextpnr bd7a1c0d and Mistral 8fcc4cb4."
+
+[tool.mistral]
+repo = "https://github.com/DeanoC/mistral.git"
+commit = "8fcc4cb41c51f8918f1d3ad70def2febcbf20d8f"
+order = 20
+rationale = "DeanoC fork master 8fcc4cb4, as the i386 and Spectrum locks pin it; required by nextpnr bd7a1c0d."
+
+[tool.nextpnr]
+repo = "https://github.com/DeanoC/nextpnr.git"
+commit = "bd7a1c0d2e1a36ff64ad303edffac87fdabd66bb"
+order = 30
+rationale = "DeanoC/nextpnr main commit bd7a1c0d (squash merge of #292), the i386 lock's pin and the first one this core routed on: the pc386 M4 diagnostic package was its first routed result (docs/validation/2026-10-28-pc386-m4-diagnostic). That OSS producer was deleted in M5 (#1268); fes.pc386 seals with Quartus, and nextpnr routes of pc386 are parked (#1235). It is the last known good for this core, not a required pin. Pair with Mistral 8fcc4cb4 (required)."
+
+[tool.verilator]
+repo = "https://github.com/verilator/verilator.git"
+commit = "bbb60a403932a9f695cb6ff001ceb73de6ad9234"
+order = 40
+rationale = "Verilator v5.054 (2026-11-01), as the i386 lock pins it (#1581 S3). The previous pin, 5e4151e3, was an untagged 5.051 development snapshot that stops with an internal error at fes_i386_seq.sv:317. No pc386 build or simulation reads this pin: the producer takes only Yosys from this lock's slot, and the pc386 simulations, the i386 CPU in them included, take $(VERILATOR), the system Verilator by default. Only the standalone i386 tests (scripts/i386_verilator.py) take Verilator from a slot, the i386 lock's. The pin keeps this lock's slot on the same Verilator as the i386 lock. The pc386 simulations do not build under v5.054 yet (#1678)."
+
+[tool.openfpgaloader]
+repo = "https://github.com/trabucayre/openFPGALoader.git"
+commit = "0c5ebaab1fa63c9d9c684abc0b8e68546ea8ea86"
+order = 50
+rationale = "Current DE10-Nano programmer baseline sampled 2026-08-26."

@@ -1,0 +1,728 @@
+[
+  {
+    "name": "valid-basic",
+    "manifest": "manifests/valid-basic.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/valid-basic.json",
+    "valid": true,
+    "package_id": "4485543fd9c97cee6177e17300e6d6f5fe46aed9ac90a2ba0dc4663c042ee752"
+  },
+  {
+    "name": "valid-cartridge",
+    "manifest": "manifests/valid-cartridge.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/valid-basic.json",
+    "valid": true,
+    "package_id": "99dc4eeb0cd0f4a95ec394af59e57a06ea7d342afd733573b200b5f183eea313"
+  },
+  {
+    "name": "valid-literal-rom",
+    "manifest": "manifests/valid-literal-rom.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/valid-basic.json",
+    "valid": true,
+    "package_id": "d038cd4a27b4b3cf806831bf084632412acf578b11b43722399b995c7d636928"
+  },
+  {
+    "name": "valid-nano-4096",
+    "manifest": "manifests/valid-nano-4096.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/valid-nano-4096.json",
+    "valid": true,
+    "package_id": "2b030fa2c019a596bcf071b6324e34b43f4be28598bef81dad256bbd3a1d02ef"
+  },
+  {
+    "name": "valid-nano-8192",
+    "manifest": "manifests/valid-nano-8192.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/valid-nano-8192.json",
+    "valid": true,
+    "package_id": "ce02f879ae8f4cfae6c1165a30a12f26b7f021b30e5099aa9a3cd88f4429cba3"
+  },
+  {
+    "name": "invalid-map-nano-format",
+    "manifest": "manifests/invalid-map-nano-format.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-map-nano-format.json",
+    "valid": false,
+    "validation_layer": "rom_map",
+    "reason": "invalid held-ROM map format"
+  },
+  {
+    "name": "invalid-map-nano-source-float",
+    "manifest": "manifests/invalid-map-nano-source-float.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-map-nano-source-float.json",
+    "valid": false,
+    "validation_layer": "rom_map",
+    "reason": "invalid held-ROM map source-float"
+  },
+  {
+    "name": "invalid-map-nano-size",
+    "manifest": "manifests/invalid-map-nano-size.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-map-nano-size.json",
+    "valid": false,
+    "validation_layer": "rom_map",
+    "reason": "invalid held-ROM map size"
+  },
+  {
+    "name": "invalid-map-nano-device",
+    "manifest": "manifests/invalid-map-nano-device.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-map-nano-device.json",
+    "valid": false,
+    "validation_layer": "rom_map",
+    "reason": "invalid held-ROM map device"
+  },
+  {
+    "name": "invalid-map-nano-encoding",
+    "manifest": "manifests/invalid-map-nano-encoding.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-map-nano-encoding.json",
+    "valid": false,
+    "validation_layer": "rom_map",
+    "reason": "invalid held-ROM map encoding"
+  },
+  {
+    "name": "invalid-map-nano-base",
+    "manifest": "manifests/invalid-map-nano-base.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-map-nano-base.json",
+    "valid": false,
+    "validation_layer": "rom_map",
+    "reason": "invalid held-ROM map base"
+  },
+  {
+    "name": "invalid-map-nano-address",
+    "manifest": "manifests/invalid-map-nano-address.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-map-nano-address.json",
+    "valid": false,
+    "validation_layer": "rom_map",
+    "reason": "invalid held-ROM map address"
+  },
+  {
+    "name": "invalid-map-nano-blocks",
+    "manifest": "manifests/invalid-map-nano-blocks.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-map-nano-blocks.json",
+    "valid": false,
+    "validation_layer": "rom_map",
+    "reason": "invalid held-ROM map blocks"
+  },
+  {
+    "name": "invalid-map-nano-null",
+    "manifest": "manifests/invalid-map-nano-null.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-map-nano-null.json",
+    "valid": false,
+    "validation_layer": "rom_map",
+    "reason": "invalid held-ROM map null"
+  },
+  {
+    "name": "invalid-map-nano-duplicate",
+    "manifest": "manifests/invalid-map-nano-duplicate.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-map-nano-duplicate.json",
+    "valid": false,
+    "validation_layer": "rom_map",
+    "reason": "invalid held-ROM map duplicate"
+  },
+  {
+    "name": "invalid-map-nano-trailing",
+    "manifest": "manifests/invalid-map-nano-trailing.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-map-nano-trailing.json",
+    "valid": false,
+    "validation_layer": "rom_map",
+    "reason": "invalid held-ROM map trailing"
+  },
+  {
+    "name": "invalid-map-nano-missing",
+    "manifest": "manifests/invalid-map-nano-missing.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-map-nano-missing.json",
+    "valid": false,
+    "validation_layer": "rom_map",
+    "reason": "invalid held-ROM map missing"
+  },
+  {
+    "name": "invalid-map-nano-oversized",
+    "manifest": "manifests/invalid-map-nano-oversized.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-map-nano-oversized.json",
+    "valid": false,
+    "validation_layer": "rom_map",
+    "reason": "invalid held-ROM map oversized"
+  },
+  {
+    "name": "invalid-nano-role",
+    "manifest": "manifests/invalid-nano-role.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-nano-role.json",
+    "valid": false,
+    "validation_layer": "package",
+    "reason": "invalid Nano ROM declaration role"
+  },
+  {
+    "name": "invalid-nano-size",
+    "manifest": "manifests/invalid-nano-size.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-nano-size.json",
+    "valid": false,
+    "validation_layer": "package",
+    "reason": "invalid Nano ROM declaration size"
+  },
+  {
+    "name": "invalid-nano-optional-interface",
+    "manifest": "manifests/invalid-nano-optional-interface.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-nano-optional-interface.json",
+    "valid": false,
+    "validation_layer": "package",
+    "reason": "invalid Nano ROM declaration optional-interface"
+  },
+  {
+    "name": "invalid-nano-missing-interface",
+    "manifest": "manifests/invalid-nano-missing-interface.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-nano-missing-interface.json",
+    "valid": false,
+    "validation_layer": "package",
+    "reason": "invalid Nano ROM declaration missing-interface"
+  },
+  {
+    "name": "valid-nano-upload-1024",
+    "manifest": "manifests/valid-nano-upload-1024.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/valid-nano-upload-1024.json",
+    "valid": true,
+    "package_id": "699ae3381777924ad592c39ff48fe16b1497786324b5a12b71e0a3453cd838aa"
+  },
+  {
+    "name": "valid-nano-upload-16384",
+    "manifest": "manifests/valid-nano-upload-16384.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/valid-nano-upload-16384.json",
+    "valid": true,
+    "package_id": "608566598d6b1c7a2958a784a018a9bf790c5369aa4230cce47ecc582771a720"
+  },
+  {
+    "name": "valid-nano-upload-32768",
+    "manifest": "manifests/valid-nano-upload-32768.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/valid-nano-upload-32768.json",
+    "valid": true,
+    "package_id": "73e344ef2f53974ffc992d4764531dd6e50b95c25f55f13b886b56de7101140c"
+  },
+  {
+    "name": "valid-nano-upload-49152",
+    "manifest": "manifests/valid-nano-upload-49152.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/valid-nano-upload-49152.json",
+    "valid": true,
+    "package_id": "a463460e44520b3c705f90cd37eba21f792609675219297557b30f1cc28dca28"
+  },
+  {
+    "name": "valid-nano-upload-65536",
+    "manifest": "manifests/valid-nano-upload-65536.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/valid-nano-upload-65536.json",
+    "valid": true,
+    "package_id": "8d4468207d96f1edbfe6360c236b254aff845d391b2f460300eb8708b0948c53"
+  },
+  {
+    "name": "valid-nano-upload-196608",
+    "manifest": "manifests/valid-nano-upload-196608.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/valid-nano-upload-196608.json",
+    "valid": true,
+    "package_id": "74fcc42bac9e9ae92d5baff3a2a5ede35ba44a8ade3e50f1da69e637c9ceb6ad"
+  },
+  {
+    "name": "valid-nano-upload-262144",
+    "manifest": "manifests/valid-nano-upload-262144.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/valid-nano-upload-262144.json",
+    "valid": true,
+    "package_id": "4caf8041bbe8c99b88bad916b114925fe5e90e4962cc6244730037a914f28cfa"
+  },
+  {
+    "name": "invalid-map-nano-upload-encoding",
+    "manifest": "manifests/invalid-map-nano-upload-encoding.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-map-nano-upload-encoding.json",
+    "valid": false,
+    "validation_layer": "rom_map",
+    "reason": "invalid firmware-upload map encoding"
+  },
+  {
+    "name": "invalid-map-nano-upload-size",
+    "manifest": "manifests/invalid-map-nano-upload-size.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-map-nano-upload-size.json",
+    "valid": false,
+    "validation_layer": "rom_map",
+    "reason": "invalid firmware-upload map size"
+  },
+  {
+    "name": "invalid-map-nano-upload-address",
+    "manifest": "manifests/invalid-map-nano-upload-address.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-map-nano-upload-address.json",
+    "valid": false,
+    "validation_layer": "rom_map",
+    "reason": "invalid firmware-upload map address"
+  },
+  {
+    "name": "invalid-map-nano-upload-device",
+    "manifest": "manifests/invalid-map-nano-upload-device.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-map-nano-upload-device.json",
+    "valid": false,
+    "validation_layer": "rom_map",
+    "reason": "invalid firmware-upload map device"
+  },
+  {
+    "name": "invalid-map-nano-held-encoding",
+    "manifest": "manifests/invalid-map-nano-held-encoding.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-map-nano-held-encoding.json",
+    "valid": false,
+    "validation_layer": "rom_map",
+    "reason": "invalid held-ROM map upload encoding"
+  },
+  {
+    "name": "invalid-nano-upload-role",
+    "manifest": "manifests/invalid-nano-upload-role.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-nano-upload-role.json",
+    "valid": false,
+    "validation_layer": "package",
+    "reason": "invalid Nano firmware-upload declaration role"
+  },
+  {
+    "name": "invalid-nano-upload-optional-interface",
+    "manifest": "manifests/invalid-nano-upload-optional-interface.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-nano-upload-optional-interface.json",
+    "valid": false,
+    "validation_layer": "package",
+    "reason": "invalid Nano firmware-upload declaration optional-interface"
+  },
+  {
+    "name": "invalid-nano-upload-minor",
+    "manifest": "manifests/invalid-nano-upload-minor.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-nano-upload-minor.json",
+    "valid": false,
+    "validation_layer": "package",
+    "reason": "invalid Nano firmware-upload declaration minor"
+  },
+  {
+    "name": "invalid-nano-upload-both-interfaces",
+    "manifest": "manifests/invalid-nano-upload-both-interfaces.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-nano-upload-both-interfaces.json",
+    "valid": false,
+    "validation_layer": "package",
+    "reason": "invalid Nano firmware-upload declaration both-interfaces"
+  },
+  {
+    "name": "invalid-nano-upload-held-size",
+    "manifest": "manifests/invalid-nano-upload-held-size.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-nano-upload-held-size.json",
+    "valid": false,
+    "validation_layer": "package",
+    "reason": "invalid Nano firmware-upload declaration held-size"
+  },
+  {
+    "name": "invalid-missing-rom",
+    "manifest": "manifests/invalid-missing-rom.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/valid-basic.json",
+    "valid": false,
+    "validation_layer": "package",
+    "reason": "required ROM declaration absent"
+  },
+  {
+    "name": "invalid-rom-role",
+    "manifest": "manifests/invalid-rom-role.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/valid-basic.json",
+    "valid": false,
+    "validation_layer": "package",
+    "reason": "invalid role"
+  },
+  {
+    "name": "invalid-rom-id",
+    "manifest": "manifests/invalid-rom-id.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/valid-basic.json",
+    "valid": false,
+    "validation_layer": "package",
+    "reason": "invalid identifier"
+  },
+  {
+    "name": "invalid-rom-file",
+    "manifest": "manifests/invalid-rom-file.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/valid-basic.json",
+    "valid": false,
+    "validation_layer": "package",
+    "reason": "noncanonical map file"
+  },
+  {
+    "name": "invalid-rom-size",
+    "manifest": "manifests/invalid-rom-size.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/valid-basic.json",
+    "valid": false,
+    "validation_layer": "package",
+    "reason": "map size mismatch"
+  },
+  {
+    "name": "invalid-rom-digest",
+    "manifest": "manifests/invalid-rom-digest.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/valid-basic.json",
+    "valid": false,
+    "validation_layer": "package",
+    "reason": "map digest mismatch"
+  },
+  {
+    "name": "invalid-source-size-true",
+    "manifest": "manifests/invalid-source-size-true.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/valid-basic.json",
+    "valid": false,
+    "validation_layer": "package",
+    "reason": "invalid source size"
+  },
+  {
+    "name": "invalid-source-size-1024-0",
+    "manifest": "manifests/invalid-source-size-1024-0.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/valid-basic.json",
+    "valid": false,
+    "validation_layer": "package",
+    "reason": "invalid source size"
+  },
+  {
+    "name": "invalid-source-size-1025",
+    "manifest": "manifests/invalid-source-size-1025.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/valid-basic.json",
+    "valid": false,
+    "validation_layer": "package",
+    "reason": "invalid source size"
+  },
+  {
+    "name": "invalid-source-size-0",
+    "manifest": "manifests/invalid-source-size-0.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/valid-basic.json",
+    "valid": false,
+    "validation_layer": "package",
+    "reason": "invalid source size"
+  },
+  {
+    "name": "invalid-source-size-263168",
+    "manifest": "manifests/invalid-source-size-263168.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/valid-basic.json",
+    "valid": false,
+    "validation_layer": "package",
+    "reason": "invalid source size"
+  },
+  {
+    "name": "invalid-rom-unknown-field",
+    "manifest": "manifests/invalid-rom-unknown-field.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/valid-basic.json",
+    "valid": false,
+    "validation_layer": "package",
+    "reason": "unknown ROM key"
+  },
+  {
+    "name": "invalid-rom-missing-field",
+    "manifest": "manifests/invalid-rom-missing-field.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/valid-basic.json",
+    "valid": false,
+    "validation_layer": "package",
+    "reason": "missing ROM role"
+  },
+  {
+    "name": "invalid-v2-with-rom",
+    "manifest": "manifests/invalid-v2-with-rom.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/valid-basic.json",
+    "valid": false,
+    "validation_layer": "package",
+    "reason": "format 2 rejects ROM fields"
+  },
+  {
+    "name": "invalid-map-format",
+    "manifest": "manifests/invalid-map-format.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-map-format.json",
+    "valid": false,
+    "validation_layer": "rom_map",
+    "reason": "invalid ROM map format"
+  },
+  {
+    "name": "invalid-map-boolean-format",
+    "manifest": "manifests/invalid-map-boolean-format.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-map-boolean-format.json",
+    "valid": false,
+    "validation_layer": "rom_map",
+    "reason": "invalid ROM map boolean-format"
+  },
+  {
+    "name": "invalid-map-device",
+    "manifest": "manifests/invalid-map-device.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-map-device.json",
+    "valid": false,
+    "validation_layer": "rom_map",
+    "reason": "invalid ROM map device"
+  },
+  {
+    "name": "invalid-map-encoding",
+    "manifest": "manifests/invalid-map-encoding.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-map-encoding.json",
+    "valid": false,
+    "validation_layer": "rom_map",
+    "reason": "invalid ROM map encoding"
+  },
+  {
+    "name": "invalid-map-base",
+    "manifest": "manifests/invalid-map-base.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-map-base.json",
+    "valid": false,
+    "validation_layer": "rom_map",
+    "reason": "invalid ROM map base"
+  },
+  {
+    "name": "invalid-map-source-size",
+    "manifest": "manifests/invalid-map-source-size.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-map-source-size.json",
+    "valid": false,
+    "validation_layer": "rom_map",
+    "reason": "invalid ROM map source-size"
+  },
+  {
+    "name": "invalid-map-unknown",
+    "manifest": "manifests/invalid-map-unknown.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-map-unknown.json",
+    "valid": false,
+    "validation_layer": "rom_map",
+    "reason": "invalid ROM map unknown"
+  },
+  {
+    "name": "invalid-map-missing",
+    "manifest": "manifests/invalid-map-missing.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-map-missing.json",
+    "valid": false,
+    "validation_layer": "rom_map",
+    "reason": "invalid ROM map missing"
+  },
+  {
+    "name": "invalid-map-blocks-empty",
+    "manifest": "manifests/invalid-map-blocks-empty.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-map-blocks-empty.json",
+    "valid": false,
+    "validation_layer": "rom_map",
+    "reason": "invalid ROM map blocks-empty"
+  },
+  {
+    "name": "invalid-map-blocks-null",
+    "manifest": "manifests/invalid-map-blocks-null.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-map-blocks-null.json",
+    "valid": false,
+    "validation_layer": "rom_map",
+    "reason": "invalid ROM map blocks-null"
+  },
+  {
+    "name": "invalid-map-block-unknown",
+    "manifest": "manifests/invalid-map-block-unknown.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-map-block-unknown.json",
+    "valid": false,
+    "validation_layer": "rom_map",
+    "reason": "invalid ROM map block-unknown"
+  },
+  {
+    "name": "invalid-map-bel-empty",
+    "manifest": "manifests/invalid-map-bel-empty.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-map-bel-empty.json",
+    "valid": false,
+    "validation_layer": "rom_map",
+    "reason": "invalid ROM map bel-empty"
+  },
+  {
+    "name": "invalid-map-bel-large",
+    "manifest": "manifests/invalid-map-bel-large.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-map-bel-large.json",
+    "valid": false,
+    "validation_layer": "rom_map",
+    "reason": "invalid ROM map bel-large"
+  },
+  {
+    "name": "invalid-map-offset",
+    "manifest": "manifests/invalid-map-offset.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-map-offset.json",
+    "valid": false,
+    "validation_layer": "rom_map",
+    "reason": "invalid ROM map offset"
+  },
+  {
+    "name": "invalid-map-words",
+    "manifest": "manifests/invalid-map-words.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-map-words.json",
+    "valid": false,
+    "validation_layer": "rom_map",
+    "reason": "invalid ROM map words"
+  },
+  {
+    "name": "invalid-map-word-null",
+    "manifest": "manifests/invalid-map-word-null.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-map-word-null.json",
+    "valid": false,
+    "validation_layer": "rom_map",
+    "reason": "invalid ROM map word-null"
+  },
+  {
+    "name": "invalid-map-word-length",
+    "manifest": "manifests/invalid-map-word-length.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-map-word-length.json",
+    "valid": false,
+    "validation_layer": "rom_map",
+    "reason": "invalid ROM map word-length"
+  },
+  {
+    "name": "invalid-map-duplicate-bit",
+    "manifest": "manifests/invalid-map-duplicate-bit.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-map-duplicate-bit.json",
+    "valid": false,
+    "validation_layer": "rom_map",
+    "reason": "invalid ROM map duplicate-bit"
+  },
+  {
+    "name": "invalid-map-low-bit",
+    "manifest": "manifests/invalid-map-low-bit.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-map-low-bit.json",
+    "valid": false,
+    "validation_layer": "rom_map",
+    "reason": "invalid ROM map low-bit"
+  },
+  {
+    "name": "invalid-map-high-bit",
+    "manifest": "manifests/invalid-map-high-bit.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-map-high-bit.json",
+    "valid": false,
+    "validation_layer": "rom_map",
+    "reason": "invalid ROM map high-bit"
+  },
+  {
+    "name": "invalid-map-boolean-bit",
+    "manifest": "manifests/invalid-map-boolean-bit.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-map-boolean-bit.json",
+    "valid": false,
+    "validation_layer": "rom_map",
+    "reason": "invalid ROM map boolean-bit"
+  },
+  {
+    "name": "invalid-map-float-bit",
+    "manifest": "manifests/invalid-map-float-bit.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-map-float-bit.json",
+    "valid": false,
+    "validation_layer": "rom_map",
+    "reason": "invalid ROM map float-bit"
+  },
+  {
+    "name": "invalid-map-duplicate-key",
+    "manifest": "manifests/invalid-map-duplicate-key.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-map-duplicate-key.json",
+    "valid": false,
+    "validation_layer": "rom_map",
+    "reason": "invalid ROM map duplicate-key"
+  },
+  {
+    "name": "invalid-map-trailing",
+    "manifest": "manifests/invalid-map-trailing.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-map-trailing.json",
+    "valid": false,
+    "validation_layer": "rom_map",
+    "reason": "invalid ROM map trailing"
+  },
+  {
+    "name": "invalid-map-utf8",
+    "manifest": "manifests/invalid-map-utf8.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-map-utf8.json",
+    "valid": false,
+    "validation_layer": "rom_map",
+    "reason": "invalid ROM map utf8"
+  },
+  {
+    "name": "invalid-map-null",
+    "manifest": "manifests/invalid-map-null.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-map-null.json",
+    "valid": false,
+    "validation_layer": "rom_map",
+    "reason": "invalid ROM map null"
+  },
+  {
+    "name": "invalid-map-duplicate-bel",
+    "manifest": "manifests/invalid-map-duplicate-bel.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-map-duplicate-bel.json",
+    "valid": false,
+    "validation_layer": "rom_map",
+    "reason": "invalid ROM map duplicate-bel"
+  },
+  {
+    "name": "invalid-map-duplicate-source",
+    "manifest": "manifests/invalid-map-duplicate-source.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-map-duplicate-source.json",
+    "valid": false,
+    "validation_layer": "rom_map",
+    "reason": "invalid ROM map duplicate-source"
+  },
+  {
+    "name": "invalid-map-cross-block-bit",
+    "manifest": "manifests/invalid-map-cross-block-bit.toml",
+    "payload": "payloads/fes-fixture.rbf",
+    "rom_map": "maps/invalid-map-cross-block-bit.json",
+    "valid": false,
+    "validation_layer": "rom_map",
+    "reason": "invalid ROM map cross-block-bit"
+  }
+]

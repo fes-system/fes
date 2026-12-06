@@ -1,0 +1,220 @@
+# Dreamcast Holly renderer
+
+The opaque tile backend is the first part of a custom renderer for the
+DE25-Nano. It stores one 32×32 tile in synchronous M20K RAM, with a 16-bit
+RGB565 color and 32-bit unsigned reciprocal depth per pixel. Two registered
+DSP multipliers evaluate the depth plane at a covered pixel. Coordinates
+are tile-local integers from 0 through 31. The calculation is
+`clamp(depth + x * dx + y * dy, 0, 0xffffffff)` with signed 32-bit gradients.
+A greater depth replaces the stored pixel. The command can also select
+greater-or-equal depth testing.
+
+Commands use a ready/valid handshake. Operation 0 clears all pixels to the
+given color and depth in 1,024 clocks. Issue a clear after reset before
+using the tile. Operation 1 submits a covered fragment with constant color
+and a depth plane. It uses one RAM read and takes four clocks between
+accepted commands. Operation 2 reads a pixel. The read result stays valid
+until accepted. The backend accepts one command at a time.
+
+The opaque top accepts three screen-space vertices in signed 12.14 format,
+unsigned Q8.24 reciprocal depth, and one RGB565 color. It uses DSP products
+to set up three edge equations and a depth plane. Coverage samples pixel
+centers, uses a top-left edge rule, accepts either winding, and clips to the
+tile. Depth setup uses a shared iterative divider with 12 fractional bits.
+The walker adds the edge and depth increments per sample and waits for
+the tile buffer before issuing another covered fragment.
+
+Visibility walks the covered span of each tile row, depth-tests its fragments, and stores the winning parameter-block
+address, vertex stride and triangle index in a 1,024-entry M20K tag buffer.
+Opaque resolve reads the tags in tile-row order. Each contiguous run of
+matching valid tags becomes a shading span. The region reader reuses the last
+decoded primitive across spans. A 256-word direct-mapped parameter cache fills
+during visibility and serves subsequent spans. Misses fetch the word from VRAM.
+The walker sets up edge weights at the first pixel center of each span and
+stops at its last pixel. Resolve preserves the depth from visibility.
+The resolved color and depth remain in the tile for translucent blending
+before framebuffer writeout.
+
+The setup is a fixed-point subset. The PowerVR's edge and depth setup
+precision, additional depth modes and tile lists require further work. Native FP32 DSPs are suitable
+for setup operations where their result matches the PowerVR behavior.
+The combined SH-4 diagnostic attaches the TA ingress and frame renderer to
+the SH-4 store queues, channel-2 and Sort-DMA streams. The TA writes ISP/TSP instructions and vertex strips to the
+32-bit VRAM aperture at TA_ISP_BASE. For each intersecting tile it appends
+a strip pointer and six-bit triangle mask to the programmed list's object
+pointer block. A full block links to an additional block allocated from
+TA_NEXT_OPB. STARTRENDER walks the BIOS region array and fetches the
+referenced strips using PARAM_BASE. The current strip is buffered on chip.
+For an untextured XYZ+ARGB background strip, the region walker fetches the three
+packed colors through the ISP background tag at the start of the render.
+Each cleared region draws the background at the programmed reciprocal depth
+before traversing its object lists. The BIOS menu uses Gouraud shading to
+interpolate between the light top edge and the blue bottom edge.
+
+Textured frames use two on-chip 32×32 color banks. The rasterizer seals a
+completed tile with its screen position, then a separate read port streams
+its pixels to the framebuffer packer. The next clear can immediately
+select the other color bank and reuse the single reciprocal-depth and
+visibility-tag stores. A no-clear region waits if it needs the bank
+that is still draining. Render completion waits for the last tile to drain,
+and the framebuffer interrupt still waits for the last accepted VRAM write.
+
+The tile store retains eight bits per channel through opaque shading and translucent blending.
+At RGB565 writeout it applies a 4×4 ordered dither when the BIOS sets FB_W_CTRL bit 3.
+STARTRENDER latches this setting for the frame. The TA accepts
+flat intensity and packed ARGB Gouraud polygons with floating-point UVs in the translucent list,
+twiddled or linear ARGB1555, RGB565 and ARGB4444 textures with power-of-two dimensions and natural pitch, point or bilinear filtering, modulate-alpha
+shading and source-alpha blending. The sampler computes perspective UVs
+from raster edge weights and reciprocal depth. Registered normalization and
+DSP stages prepare successive fragments in parallel. For point samples with
+constant shade, a seven-stage radix-four U/V pipeline preserves the exact
+texel coordinate, including negative values. A two-entry address queue
+keeps cache and VRAM snoop backpressure out of the divider's enable path.
+The sampler reserves output slots before issuing reads. A 16-entry raster
+queue keeps tile positions in order while samples are in flight. For
+constant-shade bilinear samples, two more radix-four stages deliver the full
+signed Q14 coordinates. Before handing the sample to the cache sequencer,
+the perspective stream scales UVs, wraps the first tap and prepares its
+index and quad offsets. The sequencer still wraps and addresses the remaining
+taps for quads that cross a cache line. Varying Gouraud samples use the
+iterative divide to compute UV, color and offset together.
+A 32 KiB direct-mapped M20K cache holds 1,024 aligned 32-byte lines
+from the 64-bit VRAM aperture. Each miss brings in all 16 halfwords of one
+LPDDR4 beat. The sampler gathers all four bilinear taps from one cache response when an
+aligned twiddled sample fits within a 4×4 block. The next sample can start a
+lookup as soon as the current sample's two horizontal rows enter the
+vertical filter. Separate backpressured stages blend the rows and apply
+shade and offset without changing the horizontal or vertical rounding.
+Point samples and bilinear
+samples that straddle a cache line use individual texel lookups. Its validity masks live in RAM. A write through
+either aperture invalidates the affected group of four interleaved lines.
+Framebuffer row writes invalidate the groups of all physical lines they
+touch, including rows that split at a 64-byte aperture boundary. Raw TA
+uploads still invalidate all groups in one clock. The cache
+registers the hit decision after checking concurrent writes. It can accept
+the next address as it returns a hit, one lookup every two clocks. Opaque untextured polygons also support packed RGB Gouraud shading. The native parameters retain each vertex’s float coordinates, optional UVs and packed ARGB. For each
+covered pixel, the rasterizer interpolates the channels with the edge weights
+before RGB565 conversion. Translucent flat untextured strips blend the last vertex’s packed ARGB for each triangle. Translucent untextured packed Gouraud strips also
+interpolate vertex alpha and blend the ARGB result directly into the tile. For textured Gouraud polygons, the sampler uses
+the normalized reciprocal-depth weights to interpolate ARGB during UV division,
+then modulates the filtered texel. For packed offset-color header `0x828c000e`,
+the TA writes a seventh word per vertex in VRAM. The sampler interpolates its
+RGB channels, adds them to the modulated RGB with saturation, and blends the
+result into the tile using the modulated alpha. Presorted translucent regions follow submission order. Autosorted regions
+draw triangles back to front by their minimum vertex reciprocal depth, with
+submission order breaking ties. The autosorted pass compares reciprocal depth
+with greater-or-equal and keeps the opaque depth through blending. The walker
+keeps 16 entries per batch and
+rescans the region’s VRAM list when another batch is needed. Intersecting
+translucent triangles can still require per-pixel ordering.
+Six-word regions visit the punch-through list after opaque resolve and before
+translucency. Packed, directly textured punch-through polygons use the same
+sampler. `PT_ALPHA_REF` is latched at STARTRENDER. Fragments below the threshold
+change neither color nor depth. Accepted fragments are opaque and write depth
+using a greater-or-equal test. Modifier geometry and other blend modes remain
+outside this diagnostic's subset.
+The framebuffer writer snapshots the programmed window at STARTRENDER,
+applies its clipping and stride, and shares the external PVR memory port
+with texture reads and CPU and DMA traffic. The host diagnostic backs
+the shared port with 8 MiB of VRAM.
+
+```sh
+make -C sources/misteross/cores/fes-common/rtl/holly test
+make -C sources/misteross/cores/fes-common/rtl/holly fit
+```
+
+The default fit covers the opaque top. Set `TOP=fes_holly_tile` to
+measure only the tile store. The host-only `ta-replay-model` builds a
+diagnostic for captured, opaque, flat, untextured polygons with packed or
+floating-point color and depth writes. It reads eight hex words per packet
+on standard input and prints the 32×32 RGB565 tile. Optional arguments select
+the tile's screen-space origin and the small-triangle cull threshold.
+The diagnostic uses the decoded fixed-point vertices for culling. A capture
+may end at STARTRENDER with an incomplete strip. The tool reports those
+vertices and rasterizes the completed strips.
+
+`frame-replay-model` builds a separate capture replay. It feeds raw 32-bit
+TA words and packet boundaries to the RTL ingress and captures the native
+frame stream as RGB565. No decoded triangle attributes travel across its
+host interface. For textured captures, pass a second argument containing
+the 8 MiB VRAM image in 64-bit aperture order. The replay reports render
+cycles and accepted external texture read beats. After the VRAM path, seven
+optional integer arguments select the captured register layout in this order:
+TA_ISP_BASE, REGION_BASE, TA_OL_BASE, TA_OL_LIMIT, TA_ISP_LIMIT,
+TA_NEXT_OPB_INIT and TA_ALLOC_CTRL. An eighth argument supplies FB_W_CTRL to reproduce guest framebuffer packing and dithering. Without those arguments the replay sets
+up a 20×15 region array in VRAM for a standalone packet fixture. It uses the reset setting
+for the bilinear half-texel offset, and an optional ninth argument sets the
+punch-through alpha reference for packet captures.
+
+The fit uses the shared Quartus Pro lease and targets 200 MHz on
+`A5EB013BB23BE4SCS`. The clock is the physical pin in the diagnostic. See
+`out/holly/fit/output_files` for utilization and internal timing.
+
+To isolate a fault during a partially submitted scene, run the combined BIOS
+probe with `BIOS_SCENE_OUT=scene`. Each TA_LIST_INIT replaces `scene.vram64`
+and `scene.events` with the initial VRAM and a new journal. The journal
+records the initial register settings and subsequent PVR register writes and
+accepted TA words with their SH-4 cycle numbers. External VRAM writes after
+list initialization are outside the journal. After the probe exits, replay
+the surviving submission using `Vfes_holly_frame --scene scene` from the
+`frame-replay-model` build. Exit code 2 and the Holly fault trace identify a
+reproduced renderer failure. Compare the fault flags, state and packet words
+with the original BIOS run.
+
+Use `frame_replay --snapshot capture-prefix output.rgb565` to render the region lists already stored in a captured VRAM image with its saved PVR registers.
+
+### Mixed-scene diagnostic
+
+`mixed_scene.c` is a KallistiOS payload with three 120-frame phases: a bilinear
+floor, overlapping point-filtered translucent panes, and both together. The
+panes put more than 16 translucent triangles in one tile to force another
+sort batch. `-DHOLLY_FOLIAGE=1` enables a fourth phase with alpha-tested foliage
+in front of the same panes. Colored pass markers and a moving white stripe
+let `mixed_scene_video.py` verify the switch sequence in HDMI captures.
+
+With a configured KallistiOS SDK, use `kos-cc -o mixed.elf mixed_scene.c` and
+`sh-elf-objcopy -O binary mixed.elf mixed.bin`. `mixed_scene_gdi.py` wraps the
+binary with the existing SH-4 diagnostic bootstrap and a caller-supplied
+compatible retail BIOS. It does not include BIOS bytes in the source tree.
+Use the kit's frame-profile CSV with `mixed_scene_profile.py` for phase-level
+render time and actual scanout flips. Sort and bin busy times come separately
+from `frame-walk-profile` replay and are not kit counters.
+
+### Cube tile-walk profile
+
+Build `make frame-walk-profile BUILD_DIR=/tmp/holly-profile` in this directory.
+The resulting frame replay takes the usual packet and VRAM inputs. For these
+640×480 captures the seven layout arguments were `0x300000 0x3e0000 0x380000
+0x3dffff 0x37ffff 0x3a0000 0x303`, followed by RGB565 write control `9`.
+Phases 0, 1 and 2 are visibility, opaque resolve and forward rendering.
+The monitor counts a walker advance once even if the sampler backpressures
+the fragment. The bounding box includes pixel centers at the vertex extrema.
+
+The triangle-order baseline at `ec3e19ec4` measured the following.
+
+| Captured pose | Tiles with resolve work | Positions per pass | Inside box per pass | Covered per pass | Winners shaded | RGB565 pixels differing from Flycast llvmpipe |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 110 | 538,624 | 345,616 | 168,200 | 84,100 | 0 |
+| 2 | 110 | 500,736 | 348,741 | 167,884 | 83,942 | 3 |
+| 120 | 169 | 782,336 | 622,256 | 175,700 | 87,850 | 4 |
+
+The same 120 Flycast cube packet streams replayed through both RTL versions
+produced byte-identical 640×480 RGB565 images. Total frame-replay cycles fell
+from 420,914,240 to 366,143,360 (13.01%). These cycles include the replay
+driver's synthetic memory backpressure. For poses 1, 2 and 120, tile-order
+resolve read 112,640, 112,640 and 173,056 tags and shaded 84,100, 83,942 and
+87,850 winning pixels. All three poses hit in the tile-local parameter cache throughout resolve.
+With scene memory accepting one word every 64 clocks, pose 120 took 3,368,117
+cycles versus 3,973,750 on the triangle-order baseline. A synthetic tile with
+64 small triangles forced 1,344 external resolve reads and matched the baseline
+frame byte for byte.
+
+On Powerboat, Flycast booted the kit cube GDI with the retail BIOS and software
+OpenGL. After the payload signature appeared at guest address 0x8c010000,
+we sampled FB_R_SOF1 and FB_R_SOF2 once per emulated vblank. During steady
+cube rendering, the first-field base alternated between 0x0f6280 and 0x4f6280
+on every one of 302 consecutive transitions. The second-field base stayed
+0x500 bytes above the first. Scanout was enabled and interlaced throughout.
+Flycast reported 3,336,375 emulated SH-4 clocks per field, or 59.95 flips/s
+at 200 MHz. This measures emulator guest cadence. Each flip supplies a new
+buffer for one field of interlaced video.

@@ -1,0 +1,9 @@
+2026-12-05 11:25:31 CHECK host_ready PASS {'version': 'dev', 'revision': 'unknown', 'os': 'linux', 'arch': 'amd64'}
+2026-12-05 11:25:35 CHECK home_renders PASS {'w': 1920, 'h': 1080, 'center_sha': 'aef856d4318483c5', 'bright_frac': 0.9927}
+2026-12-05 11:25:35 CHECK core_install PASS aa796dc232b59af648fbb528d11d39e274c3c75dc988a9cee86fe7a104ec20f5
+2026-12-05 11:25:38 CHECK launch_active PASS state=active id=b207f594-8a1c-44b9-99bc-5828f3d6786a
+2026-12-05 11:26:03 CHECK session_core PASS state=active pkg=aa796dc232b59af6
+2026-12-05 11:26:38 CHECK ramtest_sdram PASS fresh 128-MiB SDRAM RUNNING to two PASS frames; both LPDDR banks untested
+2026-12-05 11:26:38 CHECK core_video PASS {'w': 1920, 'h': 1080, 'center_sha': '7eb3680242523250', 'bright_frac': 0.0754, 'settled': True, 'attempts': 1, 'settle_s': 0.676, 'elapsed_s': 0.676, 'timed_out': False} / {'w': 1920, 'h': 1080, 'center_sha': '7eb3680242523250', 'bright_frac': 0.0754, 'settled': True, 'attempts': 1, 'settle_s': 0.654, 'elapsed_s': 0.654, 'timed_out': False} (bright_frac info only)
+2026-12-05 11:26:58 CHECK home_after_stop PASS {'w': 1920, 'h': 1080, 'center_sha': 'aef856d4318483c5', 'bright_frac': 0.9927}
+2026-12-05 11:26:58 CHECK idle_after_stop PASS idle

@@ -1,0 +1,47 @@
+{
+  "source": "5314baa2b1f56925790b9560a2b510b9c5a5e17a",
+  "main_base": "3093052dac549918f6eda7a7116ee890ac59ddf2",
+  "merged_prs": [
+    "6611551048fcc5aff50075fd3a9ca51e488ea718",
+    "f0129b12ba8da3fb982f74cdf19be6a1843b726c"
+  ],
+  "bundle": "0c1500a1c691be65a1aa72f7fa8c16e3a489041f209c2223d9193aaa1d801f77",
+  "image": "179affbbd949d38652742a35735acf5cc9754043ab70157aa51b6cc6a1eed018",
+  "game_id": "fpga-wario-land-4-5314baa2b-merged-main-hil-376cda0641fa",
+  "core": "9f02066faca0f7665044029807e8bc6b670c5bff842dc7254a5ee2408f1c0dc1",
+  "rbf_sha256": "401d070cc9c0076998fbc66acd5cb7b0c1178ded573bc44b4c35b76a00181820",
+  "rom_sha256": "d16c7bf6e62bb84049fff1b387108fbd1e6e2cd38ca994ab5310dd9cbf9ba414",
+  "first_session": "5bb734f9-8157-4527-822a-bb14b18da7e2-1",
+  "second_session": "76af86ad-96c0-4bc5-accf-2ed01ae26bdc-2",
+  "saved_sram_bytes": 32768,
+  "saved_sram_sha256": "2cf8db4ec9d6fc1ee13976b3ab283b529e1df08bd46e704bcc88ba1ee77408b4",
+  "save_record_sha256": "183ead08013921aa9752f30a6127c6cc02688aae2a24e955b36cf652ebc98397",
+  "record_matched_at_relaunch": true,
+  "checkpoint_observed": {
+    "slot": "B",
+    "difficulty": "Hard",
+    "location": "Entry Passage"
+  },
+  "captures": {
+    "fresh_file_select": {
+      "path": "01-empty-slots.jpg",
+      "sha256": "36f8f7488b75f7c264929ea2a6a8873afd743856892ff7561c691af962f7f646"
+    },
+    "native_menu": {
+      "path": "02-native-menu.jpg",
+      "sha256": "454c24e1d3053e7810d7e22a9f429ed42e309ec581ea48857575aded1b6f40a9"
+    },
+    "restored_file_select": {
+      "path": "03-file-b-hard.jpg",
+      "sha256": "91b09a1cff0ec348186c6eec476e3bcf393b4c99568a13890e5a00c9d700d0dc"
+    },
+    "loaded_entry_passage": {
+      "path": "04-entry-passage.jpg",
+      "sha256": "7fc9450bc222c3f2f8f3cc9c9ba07bf910488418ed06f9c9807e2e72f4d42693"
+    }
+  },
+  "baseline_restore": [
+    "sw gen 1275 selected fb2298b2f145a7129cffdbccc440c5caa8289a8ee906ad8a7d87f52a76314197 active fb2298b2f145a7129cffdbccc440c5caa8289a8ee906ad8a7d87f52a76314197 no-pending",
+    "idle"
+  ]
+}
