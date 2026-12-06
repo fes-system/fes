@@ -44,7 +44,7 @@ func TestHomeRoomOpensAsRootAndHomeClearsStack(t *testing.T) {
 		testRoomPack(t, "main-menu", homeRoomScript),
 		testRoomPack(t, "nested", homeFromNestedScript),
 	})
-	app := NewApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.SetRooms(index, "")
 	app.SetHomeRooms(true)
@@ -139,7 +139,7 @@ func TestHomeRoomLibraryIgnoresHomeRoom(t *testing.T) {
 	index := rooms.NewIndex([]rooms.Pack{
 		testRoomPack(t, "main-menu", homeRoomScript),
 	})
-	app := NewApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.SetRooms(index, "")
 	app.SetHomeRooms(false)
@@ -197,7 +197,7 @@ func TestHomeRoomFallbackPickerAndDiagnostic(t *testing.T) {
 func assertHomeRoomFallback(t *testing.T, id, reason string, index *rooms.Index) {
 	t.Helper()
 	h := newRoomHost(t)
-	app := NewApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.SetRooms(index, "")
 	app.SetHomeRooms(true)
@@ -234,7 +234,7 @@ func TestHomeRoomSurvivesPrefsSave(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	app := NewApp(nil, 1280, 720, 10)
+	app := newTestApp(nil, 1280, 720, 10)
 	app.SetPrefsPath(path)
 	app.SetHomeRooms(true)
 	app.SetSafeAreaPct(0.05)
@@ -304,7 +304,7 @@ func TestConfiguredAppAppliesHomeRoom(t *testing.T) {
 		Width:     1280,
 		Height:    720,
 	}.normalized()
-	app, err := configuredApp(opts)
+	app, err := configuredTestApp(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -348,7 +348,7 @@ func TestInstalledCoresDefaultOpensAndBackKeepsReleaseHome(t *testing.T) {
 	t.Setenv("FOGCAST_HOME_ROOM", "")
 	h := newRoomHost(t)
 	opts := Options{GFX: "menu-display", Home: "rooms", HomeSet: true, PrefsPath: filepath.Join(t.TempDir(), "tenfoot.json")}.normalized()
-	app := NewApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
 	app.SetPrefsPath(opts.PrefsPath)
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
 	app.SetHomeRooms(true)
@@ -368,7 +368,7 @@ func TestInstalledCoresDefaultOpensAndBackKeepsReleaseHome(t *testing.T) {
 func TestInstalledCoresAllCoresBackOpensPicker(t *testing.T) {
 	h := newRoomHost(t)
 	opts := Options{GFX: "menu-display", Home: "rooms", HomeSet: true, PrefsPath: filepath.Join(t.TempDir(), "tenfoot.json")}.normalized()
-	app := NewApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 50)
 	app.SetPrefsPath(opts.PrefsPath)
 	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
 	app.SetHomeRooms(true)
@@ -422,7 +422,7 @@ func TestConfiguredInstalledHomeRecoversStartupList(t *testing.T) {
 	}
 	// Pong is held back from v1, so the fixture lists all cores.
 	opts := Options{GFX: "menu-display", APIBase: h.server.URL, Home: "rooms", HomeSet: true, AllCores: true, PrefsPath: prefs}.normalized()
-	app, err := configuredApp(opts)
+	app, err := configuredTestApp(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -531,7 +531,7 @@ func startUnconfiguredLibraryHome(t *testing.T, gfxName, savedRoom string) (*App
 	if opts.Home != "library" || opts.HomeRoom != savedRoom {
 		t.Fatalf("startup home=%q room=%q", opts.Home, opts.HomeRoom)
 	}
-	app, err := configuredApp(opts)
+	app, err := configuredTestApp(opts)
 	if err != nil {
 		t.Fatal(err)
 	}

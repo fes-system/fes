@@ -22,7 +22,7 @@ func TestFramebufferMouseSYNAtomicCapture(t *testing.T) {
 	defer w.Close()
 	fd := int(r.Fd())
 	unix.SetNonblock(fd, true)
-	a := NewApp(NewClient("http://not-used", nil), 1280, 720, 10)
+	a := newTestApp(NewClient("http://not-used", nil), 1280, 720, 10)
 	feed := &localPadRecorder{}
 	a.localFeed = feed
 	a.session = hostclient.SessionResult{State: "active", CoreMouse: true, Input: &hostclient.SessionInput{State: "attached", Ready: true}}

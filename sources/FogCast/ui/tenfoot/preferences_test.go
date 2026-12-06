@@ -109,7 +109,7 @@ func TestPreferenceStoreRestoresAndPersists(t *testing.T) {
 	if _, err = os.Stat(path); !os.IsNotExist(err) {
 		t.Fatalf("store write touched preference path: %v", err)
 	}
-	restored := NewApp(nil, 1280, 720, 10)
+	restored := newTestApp(nil, 1280, 720, 10)
 	if err = restored.SetPreferenceStore(store); err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +123,7 @@ func TestPreferenceStoreRestoresAndPersists(t *testing.T) {
 }
 
 func TestPreferenceStoreRejectsFailedLoadAndLateInstall(t *testing.T) {
-	app := NewApp(platformFixtureClient(), 1280, 720, 10)
+	app := newTestApp(platformFixtureClient(), 1280, 720, 10)
 	app.SetLayout(LayoutShelf)
 	readFailure := errors.New("storage unavailable")
 	if err := app.SetPreferenceStore(&testPreferenceStore{readErr: readFailure}); !errors.Is(err, readFailure) {
@@ -165,7 +165,7 @@ func TestPreferenceStoreWriteFailureLeavesSavedRecord(t *testing.T) {
 	if store.writeCalls != 1 || !strings.Contains(warning.String(), "flush failed") {
 		t.Fatalf("write attempts=%d warning=%q", store.writeCalls, warning.String())
 	}
-	restored := NewApp(nil, 1280, 720, 10)
+	restored := newTestApp(nil, 1280, 720, 10)
 	if err := restored.SetPreferenceStore(store); err != nil || restored.grid.Mode != LayoutGrid {
 		t.Fatalf("failed write changed saved settings: layout=%v error=%v", restored.grid.Mode, err)
 	}

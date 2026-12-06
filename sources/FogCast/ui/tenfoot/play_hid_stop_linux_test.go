@@ -59,7 +59,7 @@ func stopHIDApp(t *testing.T, local bool) (*App, func() []remoteinput.Event) {
 		app.mu.Unlock()
 		return app, feed.snapshot
 	}
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
 	app.client.paired = true
 	app.kitLeaseHave = true
 	app.kitLease = KitLeaseStatus{State: "free"}
@@ -200,7 +200,7 @@ func TestRetryStopViaKeyboard(t *testing.T) {
 				_, _ = w.Write([]byte(`{"state":"idle"}`))
 			}))
 			defer server.Close()
-			app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
+			app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
 			prior := kitDisplaySession()
 			app.session, app.stopExpected, app.stopPhase, app.retryStopLock = prior, prior, "error", true
 			if app.ConsumePlayHID() || !app.ForwardsPlayHID() {
@@ -426,7 +426,7 @@ func TestStopEntryNeutralizesHeldHIDBeforeFailedStop(t *testing.T) {
 				app.session.Input = nil
 				ownedLocalKeyboardForTest(app)
 			} else {
-				app = NewApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
+				app = newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 20)
 				app.client.paired = true
 				app.kitLeaseHave = true
 				app.kitLease = KitLeaseStatus{State: "free"}

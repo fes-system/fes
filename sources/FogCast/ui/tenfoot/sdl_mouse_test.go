@@ -25,7 +25,7 @@ func TestSDLMouseFocusLossDispatch(t *testing.T) {
 		w.Write([]byte(`{}`))
 	}))
 	defer server.Close()
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 	app.session = hostclient.SessionResult{State: "active", CoreMouse: true, Input: &hostclient.SessionInput{State: "attached", Ready: true}}
 	app.playMice = map[int]*playMouse{1: {x: .8, y: -.4, buttons: 1}}
 	if dispatchSyntheticSDL(app, int(evFocusLost), 0) {

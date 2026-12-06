@@ -41,7 +41,7 @@ func TestSDLControllersVirtualGamepadUIAndSwapAB(t *testing.T) {
 	}
 	defer quitSDLGamepadSubsystem()
 
-	app := NewApp(nil, 1280, 720, 100)
+	app := newTestApp(nil, 1280, 720, 100)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 
 	pads := newSDLPadSet()

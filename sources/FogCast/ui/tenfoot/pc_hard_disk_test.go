@@ -79,7 +79,7 @@ func TestPCHardDiskImportUsesDedicatedRoute(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			a := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+			a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 			t.Cleanup(a.Stop)
 			a.ctx = context.Background()
 			a.coreLibrary = coreLibraryState{Open: true, Online: true, HardwareGameID: "pc", HardwarePackageID: pkg, ExpectedMediaID: prior, PickID: "media:" + protocol.HardDiskRole,

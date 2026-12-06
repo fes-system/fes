@@ -195,7 +195,7 @@ func TestNativeInputsSyncsPlayerLEDsOnYieldAndOverflow(t *testing.T) {
 	if err := ins.openPath(nil, filepath.Join(dir, "event0")); err != nil {
 		t.Fatal(err)
 	}
-	app := NewApp(nil, 1280, 720, 100)
+	app := newTestApp(nil, 1280, 720, 100)
 	ins.publishPads(app)
 	if got := readSysfsTrim(t, filepath.Join(leds0, "xpad0", "brightness")); got != "2" {
 		t.Fatalf("fixture alone = %q, want P1 (2)", got)

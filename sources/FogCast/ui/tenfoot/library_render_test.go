@@ -59,7 +59,7 @@ func libraryFixture() ([]hostclient.Game, map[string]shared.FocusDetail) {
 
 func libraryRenderApp(t *testing.T, w, h int, withArt bool) *App {
 	t.Helper()
-	app := NewApp(nil, w, h, 100)
+	app := newTestApp(nil, w, h, 100)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	app.ctx = ctx
@@ -336,7 +336,7 @@ end
 `)
 	client := NewClient(h.server.URL, h.server.Client())
 	client.paired = len(paired) > 0 && paired[0]
-	app := NewApp(client, 1280, 720, 50)
+	app := newTestApp(client, 1280, 720, 50)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.SetRooms(rooms.NewIndex([]rooms.Pack{pack}), "")
 	app.SetHomeRooms(true)
@@ -745,7 +745,7 @@ func TestOneBackFromTheLibraryNeverOpensTheHomePicker(t *testing.T) {
 // needs a BIOS. Kit state is applied by the caller.
 func coverReadinessApp(t *testing.T, games ...hostclient.Game) *App {
 	t.Helper()
-	app := NewApp(nil, 1280, 720, 100)
+	app := newTestApp(nil, 1280, 720, 100)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	app.ctx = ctx

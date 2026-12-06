@@ -43,7 +43,7 @@ func TestHomeRefreshesKitInventoryOnResumeAndIgnoresOlderRead(t *testing.T) {
 	}
 	var release sync.Once
 	t.Cleanup(func() { release.Do(func() { close(local.release) }) })
-	r := loadHome(t, Options{Services: &homeServices{}, Local: local, ReleaseOnly: true})
+	r := loadHome(t, Options{Services: &homeServices{}, Local: local, ReleaseOnly: true, Released: testReleased})
 	stepUntil(t, r, func(Frame) bool { return homeSettled(r) })
 	if d := r.Destination(); d.Label != "Sinclair ZX81" || d.Availability != AvailUnavailable {
 		t.Fatalf("initial empty inventory: %+v", d)
@@ -114,7 +114,7 @@ func TestHomeFailedRefreshDoesNotShowOldKitWhileReadIsPending(t *testing.T) {
 	local := &heldSecondInventory{started: make(chan struct{}), release: make(chan struct{})}
 	var once sync.Once
 	t.Cleanup(func() { once.Do(func() { close(local.release) }) })
-	r := loadHome(t, Options{Services: svc, Local: local, ReleaseOnly: true})
+	r := loadHome(t, Options{Services: svc, Local: local, ReleaseOnly: true, Released: testReleased})
 	stepUntil(t, r, func(Frame) bool { return homeSettled(r) && r.Destination().GameID == "old-machine" })
 	svc.setLibraryError(errors.New("host offline"))
 	svc.mu.Lock()
@@ -147,7 +147,7 @@ func TestHomeFailedRefreshDoesNotShowOldKitWhileReadIsPending(t *testing.T) {
 func TestHomeUnavailableInventoryIsNotReportedAsNotInstalled(t *testing.T) {
 	svc := &homeServices{fakeServices: fakeServices{err: errors.New("host offline")}}
 	local := &fakeLocalCores{listErr: errors.New("kit offline")}
-	r := loadHome(t, Options{Services: svc, Local: local, ReleaseOnly: true})
+	r := loadHome(t, Options{Services: svc, Local: local, ReleaseOnly: true, Released: testReleased})
 	stepUntil(t, r, func(Frame) bool { return homeSettled(r) })
 	d := r.Destination()
 	if d.Status != "Can't check this kit" || d.Availability == AvailReady {
@@ -161,7 +161,7 @@ func TestHomeUnavailableInventoryIsNotReportedAsNotInstalled(t *testing.T) {
 func TestHomeUsesFreshAdmittedComputerWhenKitInventoryFails(t *testing.T) {
 	svc := &homeServices{computers: []hostclient.ShelfComputer{computerEntry("fresh-machine", "fes.zx81", "")}, fakeServices: fakeServices{games: []hostclient.Game{machineEntry("fresh-machine", "fes.zx81", "")}}}
 	local := &fakeLocalCores{listErr: errors.New("kit offline")}
-	r := loadHome(t, Options{Services: svc, Local: local, ReleaseOnly: true})
+	r := loadHome(t, Options{Services: svc, Local: local, ReleaseOnly: true, Released: testReleased})
 	stepUntil(t, r, func(Frame) bool { return homeSettled(r) && r.Destination().GameID == "fresh-machine" })
 	if d := r.Destination(); d.Availability != AvailReady {
 		t.Fatalf("fresh library machine lost: %+v", d)
@@ -236,7 +236,7 @@ func TestHomeRefreshDoesNotShowOldMachineWhileNewReadsPending(t *testing.T) {
 	local := &failedSecondInventory{done: make(chan struct{})}
 	var release sync.Once
 	t.Cleanup(func() { release.Do(func() { close(svc.release) }) })
-	r := loadHome(t, Options{Services: svc, Local: local, ReleaseOnly: true})
+	r := loadHome(t, Options{Services: svc, Local: local, ReleaseOnly: true, Released: testReleased})
 	stepUntil(t, r, func(Frame) bool { return homeSettled(r) && r.Destination().GameID == "old-machine" })
 	svc.holdMu.Lock()
 	svc.hold = true

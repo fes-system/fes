@@ -172,7 +172,7 @@ func TestOlderAgentSuccessWithoutCallbackIsUncertain(t *testing.T) {
 }
 
 func TestFramebufferStopsInputOnLauncherListenerFailure(t *testing.T) {
-	app := NewApp(nil, 1280, 720, 20)
+	app := newTestApp(nil, 1280, 720, 20)
 	failure := make(chan error, 1)
 	failure <- errors.New("listener exited")
 	app.mu.Lock()

@@ -78,7 +78,7 @@ func TestReadyListsFamiliesAndPublishesFinishAndBack(t *testing.T) {
 		machineEntry("c64", "fes.c64", "rom"),
 	}}}
 	svc.computers = []hostclient.ShelfComputer{computerEntry("zx81", "fes.zx81", "")}
-	r := newRoom(t, examplePack(t, "example.setup-ready"), Options{Services: svc, Local: &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.c64", Needs: "firmware"}}}, ReleaseOnly: true, Setup: Setup{Step: 2, Steps: 2, Skipped: []string{"folders"}}})
+	r := newRoom(t, examplePack(t, "example.setup-ready"), Options{Services: svc, Local: &fakeLocalCores{cores: []localcores.Core{{CoreID: "fes.c64", Needs: "firmware"}}}, ReleaseOnly: true, Released: testReleased, Setup: Setup{Step: 2, Steps: 2, Skipped: []string{"folders"}}})
 	if err := r.Load(); err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +109,7 @@ func TestReadyFailedRefreshClearsStaleFamilyGames(t *testing.T) {
 		PackageID: coreZXID, CoreID: "fes.zx81", Name: "ZX81", Needs: "none", Launchable: true,
 	}}}
 	r := newRoom(t, examplePack(t, "example.setup-ready"), Options{
-		Services: svc, Local: local, ReleaseOnly: true,
+		Services: svc, Local: local, ReleaseOnly: true, Released: testReleased,
 		Setup: Setup{Step: 2, Steps: 2},
 	})
 	if err := r.Load(); err != nil {
@@ -137,7 +137,7 @@ func TestHomeBannerWhileSetupIsUnfinished(t *testing.T) {
 		fakeServices: fakeServices{games: []hostclient.Game{machineEntry("zx81", "fes.zx81", "")}},
 		recents:      []hostclient.Game{titleEntry("lunar", "fes.spectrum")},
 	}
-	r := loadHome(t, Options{Services: svc, ReleaseOnly: true, Setup: Setup{Unfinished: true, Skipped: []string{"ready"}}})
+	r := loadHome(t, Options{Services: svc, ReleaseOnly: true, Released: testReleased, Setup: Setup{Unfinished: true, Skipped: []string{"ready"}}})
 	f := stepUntil(t, r, func(Frame) bool { return homeSettled(r) })
 	text := frameText(f)
 	// The banner holds the Recently played slot, and Home opens on a family.

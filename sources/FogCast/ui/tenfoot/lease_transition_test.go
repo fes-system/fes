@@ -31,7 +31,7 @@ func TestFetchHealthClearsOnlyLeaseRefusals(t *testing.T) {
 			t.Cleanup(server.Close)
 			client := NewClient(server.URL, server.Client())
 			client.paired = true
-			app := NewApp(client, 800, 600, 10)
+			app := newTestApp(client, 800, 600, 10)
 			t.Cleanup(app.Stop)
 			app.fetchHealth(t.Context())
 			app.mu.Lock()

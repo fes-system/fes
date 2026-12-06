@@ -176,7 +176,7 @@ func newShelfAppFor(t *testing.T, h *shelfHost) (*App, *shelfHost) {
 	h.t, h.pkg = t, pkg
 	server := httptest.NewServer(h)
 	t.Cleanup(server.Close)
-	a := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 	a.ctx = context.Background()
 	core := "fes.atari-st"
 	if h.core != "" {
@@ -566,7 +566,7 @@ func TestDiskShelfOnAnOlderHostSaysSo(t *testing.T) {
 	h := &shelfHost{t: t, pkg: pkg, keptKnown: true, oldHost: true, sizes: [2]int64{368640, 839680}}
 	server := httptest.NewServer(h)
 	t.Cleanup(server.Close)
-	a := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
+	a := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 10)
 	a.ctx = context.Background()
 	a.mu.Lock()
 	a.openDiskShelfLocked(rooms.Action{Kind: rooms.ActionHardwareDisks, CoreID: "fes.atari-st", PackageID: pkg})

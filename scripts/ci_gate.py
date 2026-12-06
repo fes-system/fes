@@ -11,7 +11,7 @@ from scripts.parent_tests import parent_partitions
 
 JOB_LANES = {
     'parent-tests': 'parent', 'consistency': 'parent', 'host': 'host',
-    'host-sdl3': 'host', 'runtime': 'runtime', 'contracts': 'contracts',
+    'runtime': 'runtime', 'contracts': 'contracts',
     'fpga-producer': 'fpga', 'tamago': 'tamago',
 }
 

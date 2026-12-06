@@ -67,7 +67,7 @@ func TestKitHomeRefreshesEmptyInventoryWhenTargetBecomesReady(t *testing.T) {
 		t.Fatal(err)
 	}
 	opts := Options{GFX: "menu-display", KitHost: true, APIBase: server.URL, Home: "rooms", HomeSet: true, PrefsPath: prefs}.normalized()
-	app, err := configuredApp(opts)
+	app, err := configuredTestApp(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -221,7 +221,7 @@ func TestKitInventoryIgnoresSupersededRead(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"ready": true, "target": map[string]bool{"reachable": ready.Load(), "ready": ready.Load()}})
 	}))
 	t.Cleanup(server.Close)
-	app := NewApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
+	app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 50)
 	app.kitHost = true
 	cores := &delayedInventoryCores{started: make(chan struct{}), release: make(chan struct{}), returned: make(chan struct{})}
 	app.SetKitLocal(cores, &fakePadFeed{})

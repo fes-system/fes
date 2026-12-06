@@ -189,7 +189,7 @@ func TestAppMissingFirmwareOpensPickerAndBecomesReady(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := newFirmwareHost(t)
-	app := NewApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
@@ -243,7 +243,7 @@ func TestAppMissingFirmwareOpensPickerAndBecomesReady(t *testing.T) {
 
 func TestBusyKitPreservesFirmwareImportAndCatalogBlocks(t *testing.T) {
 	h := newFirmwareHost(t)
-	app := NewApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)
@@ -452,7 +452,7 @@ func TestDismissedFirmwarePickerStillRefreshes(t *testing.T) {
 	h := newFirmwareHost(t)
 	h.importStarted = make(chan struct{}, 1)
 	h.importRelease = make(chan struct{})
-	app := NewApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
+	app := newTestApp(NewClient(h.server.URL, h.server.Client()), 1280, 720, 20)
 	app.SetPrefsPath(filepath.Join(t.TempDir(), "tenfoot.json"))
 	app.Start(t.Context())
 	t.Cleanup(app.Stop)

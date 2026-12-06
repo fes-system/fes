@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/internal/release"
 	lua "github.com/yuin/gopher-lua"
 )
 
@@ -232,7 +231,7 @@ func (r *Instance) SetOverlay(on bool) {
 // ReleaseOnly, then a planned release core, a user-installed external core
 // (mister.* / community.*), or the core the room was opened for.
 func (r *Instance) coreShown(coreID string) bool {
-	return !r.opts.ReleaseOnly || release.Shown(coreID, false) ||
+	return !r.opts.ReleaseOnly || (r.opts.Released != nil && r.opts.Released(coreID)) ||
 		strings.HasPrefix(coreID, "mister.") || strings.HasPrefix(coreID, "community.") ||
 		(coreID != "" && coreID == r.opts.InitialCoreID)
 }

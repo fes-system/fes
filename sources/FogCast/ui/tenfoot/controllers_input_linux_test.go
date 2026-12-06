@@ -198,7 +198,7 @@ func TestLearnerRouteRefreshesDuringPoll(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	app := NewApp(nil, 1280, 720, 100)
+	app := newTestApp(nil, 1280, 720, 100)
 	app.SetPadInfo(fd, PadInfo{Name: "USB Gamepad", GUID: testPadGUID, Player: 1})
 	app.mu.Lock()
 	app.settingsOpen = true
@@ -349,7 +349,7 @@ func TestLearningStartsAfterTheStickComesHome(t *testing.T) {
 }
 
 func TestNativePadSelectStartOpensSettingsWhenNoGuide(t *testing.T) {
-	app := NewApp(nil, 1280, 720, 100)
+	app := newTestApp(nil, 1280, 720, 100)
 	pad := superFamicomPad(nil)
 	in := &nativeInput{
 		fd:            7,
