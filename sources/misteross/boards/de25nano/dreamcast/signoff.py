@@ -39,7 +39,8 @@ CAL_READY = GUEST + 'calibration_sync[1]'
 PVR_MACHINE = GUEST + 'console|machine|'
 PVR_TENSION_NAME = re.compile(re.escape(PVR_MACHINE) +
     r'(?:pvr_bus\|(?:owner\.(?:PIO|DMA|IDLE)|pio_address\[\d+\])|'
-    r'pvr_dma\|pvr_current\[\d+\]|pvr_mem_address\[\d+\]|renderer\.select_port)'
+    r'pvr_dma\|pvr_current\[\d+\]|c2dma\|(?:destination\[\d+\]|lmmode\[[01]\])|'
+    r'pvr_mem_address\[\d+\]|renderer\.select_(?:port|direct|writer|texture|scene))'
     r'(?:~(?:DUPLICATE|(?:DUPLICATE_|\d+_)?'
     r'(?:BLOCK_INPUT_MUX_PASSTHROUGH|R\d+)_X\d+_Y\d+_N\d+_I\d+_dff))?')
 
@@ -388,7 +389,8 @@ def bindings(directory):
         require(path.is_file() and not path.is_symlink() and a.sha(path) == inputs.get(source),
                 'compiled reset/transfer RTL differs from the build record: ' + compiled)
     # The advisory proof below is only for the existing synchronous PVR bus.
-    for source in ('fes_sh4_bram_system.sv', 'fes_dreamcast_peripheral_bus.sv', 'fes_dreamcast_pvr_dma.sv'):
+    for source in ('fes_sh4_bram_system.sv', 'fes_dreamcast_peripheral_bus.sv', 'fes_dreamcast_pvr_dma.sv',
+                   'fes_dreamcast_c2dma.sv'):
         name = 'dreamcast/' + source
         verify_reviewed_source(project, name, inputs.get('cores/fes-common/rtl/sh4/' + source))
     binding = {'fit': a.bindings(directory), 'sources': sources, 'policy_sha256': a.sha(__file__),

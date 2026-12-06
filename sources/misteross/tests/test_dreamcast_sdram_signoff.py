@@ -14,6 +14,8 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
         target = signoff.PVR_MACHINE + 'pvr_mem_address[26]~1_R6_X65_Y17_N0_I16_dff'
         other = signoff.PVR_MACHINE + 'pvr_bus|ready'
         self.assertIsNotNone(signoff.PVR_TENSION_NAME.fullmatch(target))
+        for port in ('c2dma|destination[23]~DUPLICATE', 'c2dma|lmmode[1]', 'renderer.select_texture'):
+            self.assertIsNotNone(signoff.PVR_TENSION_NAME.fullmatch(signoff.PVR_MACHINE + port))
         self.assertIsNone(signoff.PVR_TENSION_NAME.fullmatch(other))
         d = signoff.BUS
         rows = []
