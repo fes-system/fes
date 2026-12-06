@@ -767,4 +767,3 @@ archive = "fcore/de10_nano/fes.pc386.fcore"
   model = "386"
   media = "Hard disk .img"
   hint = "Choose a machine setup and hard disk image"
-
