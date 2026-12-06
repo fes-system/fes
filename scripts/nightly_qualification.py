@@ -354,7 +354,9 @@ def qualify(store, sha, recipe, accept, build, key, previous, *, replaces=None, 
     if replaces is not None:
         original = read(store / "requests" / hex_digest(replaces))["request"]
         if (digest(encoded(original)) != replaces or original["main"] != sha
-                or dict(request, hil=original["hil"]) != original):
+                # A retained package's original names an older policy_main;
+                # the replacement binds the corrected policy instead.
+                or dict(request, hil=original["hil"]) != {k: v for k, v in original.items() if k != "policy_main"}):
             raise ValueError("superseded request does not match the staged candidate")
         request["replaces"] = replaces
         request["policy_main"] = git("rev-parse", "HEAD")
