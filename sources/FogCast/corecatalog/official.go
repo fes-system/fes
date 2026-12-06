@@ -12,9 +12,9 @@ const (
 	// OfficialSourceLabel is the display label for the built-in official catalog source.
 	OfficialSourceLabel = "FES Official"
 	// OfficialCatalogBaseURL is the HTTPS base URL template for the official Catalog v2 feed.
-	OfficialCatalogBaseURL = "https://catalog.fes-project.org/v2/{channel}"
+	OfficialCatalogBaseURL = "https://catalog.fes-system.org/v2/{channel}"
 	// OfficialCatalogPublicKeyHex is the pinned Ed25519 public key for the official catalog feed.
-	OfficialCatalogPublicKeyHex = "e6495aca9051efc74b78af450abd626251ffd34a254d4517b3c72037787e21d6"
+	OfficialCatalogPublicKeyHex = "1baed1704c5c99ee0a269e235d1568bf30f509e64ee5c81c6fd064e97c08e27e"
 )
 
 // DefaultOfficialSource returns the built-in pinned FES official catalog source
