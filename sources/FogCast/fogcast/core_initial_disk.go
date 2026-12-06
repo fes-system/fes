@@ -31,7 +31,7 @@ func (s *Service) pcxtStartDisk(d corepackage.Descriptor, entry catalog.CoreEntr
 	if !pcxtWritableFloppyPackage(d) {
 		return entry
 	}
-	return s.shelfEntry(entry)
+	return s.shelfEntry(ShelfDrivePcxt, entry)
 }
 
 // pcxtWritableFloppyPackage is a PC/XT package whose floppy keeps what is

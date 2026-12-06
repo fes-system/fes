@@ -35,7 +35,11 @@ func (s *shelfAPIService) DiskShelf(_ context.Context, core string) (fogcast.Dis
 	s.calls = append(s.calls, "list "+core)
 	disk := s.disk(core, "Work disk")
 	disk.Kept, disk.KeptRevision, disk.InDrive = fogcast.ShelfKeptChanges, strings.Repeat("ef", 32), true
-	return fogcast.DiskShelf{Target: "kit", TargetID: "kit-id", KeptKnown: true, Disks: []fogcast.ShelfDisk{disk}}, s.err
+	drive := fogcast.ShelfDriveAtariSt
+	if core == "fes.pcxt-dos" {
+		drive = fogcast.ShelfDrivePcxt
+	}
+	return fogcast.DiskShelf{Drive: drive, Target: "kit", TargetID: "kit-id", KeptKnown: true, Disks: []fogcast.ShelfDisk{disk}}, s.err
 }
 
 func (s *shelfAPIService) NewShelfDisk(_ context.Context, core string, req fogcast.ShelfNewDisk) (fogcast.ShelfDisk, error) {
@@ -160,28 +164,28 @@ func TestDiskShelfClient(t *testing.T) {
 	client := hostclient.NewClient(server.URL, server.Client())
 	pkg, revision := strings.Repeat("cd", 32), strings.Repeat("ef", 32)
 
-	shelf, err := client.DiskShelf(ctx, hostclient.AtariStShelfCore)
+	shelf, err := client.DiskShelf(ctx, "fes.atari-st")
 	if err != nil || !shelf.KeptKnown || len(shelf.Disks) != 1 || shelf.Disks[0].KeptRevision != revision || !shelf.Disks[0].InDrive {
 		t.Fatalf("list %+v %v", shelf, err)
 	}
-	disk, err := client.NewShelfDisk(ctx, hostclient.AtariStShelfCore, hostclient.NewShelfDiskRequest{Title: "Work disk 2", PackageID: pkg})
+	disk, err := client.NewShelfDisk(ctx, "fes.atari-st", hostclient.NewShelfDiskRequest{Drive: hostclient.ShelfDriveAtariSt, Title: "Work disk 2", PackageID: pkg})
 	if err != nil || disk.Title != "Work disk 2" || s.made.Tracks != 80 || s.made.Heads != 2 || s.made.Sectors != 9 {
 		t.Fatalf("new %+v %+v %v", disk, s.made, err)
 	}
-	boot, err := client.NewShelfDisk(ctx, hostclient.PcxtShelfCore, hostclient.NewShelfDiskRequest{Title: "Boot", PackageID: pkg, Contents: hostclient.ShelfContentsFreeDOS})
+	boot, err := client.NewShelfDisk(ctx, "fes.pcxt-dos", hostclient.NewShelfDiskRequest{Drive: hostclient.ShelfDrivePcxt, Title: "Boot", PackageID: pkg, Contents: hostclient.ShelfContentsFreeDOS})
 	if err != nil || boot.Size != 368640 || s.made != (fogcast.ShelfNewDisk{Title: "Boot", PackageID: pkg, Contents: "freedos"}) {
 		t.Fatalf("PC/XT new %+v %+v %v", boot, s.made, err)
 	}
 	// The fake answers every request with one disk, so a copy that comes
 	// back as its own source is refused by the client.
-	st := hostclient.AtariStShelfCore
+	st := "fes.atari-st"
 	if _, err := client.CopyShelfDisk(ctx, st, "work-disk", "Spare"); err == nil {
 		t.Fatal("a copy with its source's identity was accepted")
 	}
 	if _, err := client.CopyShelfDisk(ctx, st, "dungeon", "Spare"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := client.RevertShelfDisk(ctx, hostclient.PcxtShelfCore, "work-disk", revision); err != nil {
+	if _, err := client.RevertShelfDisk(ctx, "fes.pcxt-dos", "work-disk", revision); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := client.RenameShelfDisk(ctx, st, "work-disk", "", "Letters"); err != nil {
@@ -199,7 +203,7 @@ func TestDiskShelfClient(t *testing.T) {
 	if _, err := client.RevertShelfDisk(ctx, st, "work-disk", ""); err == nil {
 		t.Fatal("revert without a revision left the client")
 	}
-	if _, err := client.NewShelfDisk(ctx, st, hostclient.NewShelfDiskRequest{Title: "Odd", PackageID: pkg, Tracks: 40, Heads: 1, Sectors: 9}); err == nil {
+	if _, err := client.NewShelfDisk(ctx, st, hostclient.NewShelfDiskRequest{Drive: hostclient.ShelfDriveAtariSt, Title: "Odd", PackageID: pkg, Tracks: 40, Heads: 1, Sectors: 9}); err == nil {
 		t.Fatal("bad geometry left the client")
 	}
 	for _, req := range []hostclient.NewShelfDiskRequest{
@@ -207,16 +211,20 @@ func TestDiskShelfClient(t *testing.T) {
 		{Title: "Odd", PackageID: pkg},                                                      // a PC/XT disk says what it holds
 		{Title: "Odd", PackageID: pkg, Contents: "blank", Tracks: 80, Heads: 2, Sectors: 9}, // and takes no geometry
 	} {
-		core := hostclient.PcxtShelfCore
+		core, drive := "fes.pcxt-dos", hostclient.ShelfDrivePcxt
 		if req.Contents == "freedos" {
-			core = st
+			core, drive = st, hostclient.ShelfDriveAtariSt
 		}
+		req.Drive = drive
 		if _, err := client.NewShelfDisk(ctx, core, req); err == nil {
 			t.Fatalf("%s %+v left the client", core, req)
 		}
 	}
-	if _, err := client.DiskShelf(ctx, "fes.c64"); err == nil {
-		t.Fatal("a shelf for a computer without one was asked for")
+	if _, err := client.NewShelfDisk(ctx, st, hostclient.NewShelfDiskRequest{Title: "Odd", PackageID: pkg}); err == nil {
+		t.Fatal("a new disk with no shelf drive left the client")
+	}
+	if _, err := client.DiskShelf(ctx, "Not a core"); err == nil {
+		t.Fatal("a shelf for a malformed core ID was asked for")
 	}
 	if err := client.DeleteShelfDisk(ctx, st, "work-disk", "abc"); err == nil {
 		t.Fatal("bad revision left the client")

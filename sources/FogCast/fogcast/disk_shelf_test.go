@@ -35,6 +35,18 @@ type shelfKitClient struct {
 	batches           int
 }
 
+// The first-party cores these tests make shelves for.
+const (
+	atariStCoreID = "fes.atari-st"
+	pcxtCoreID    = "fes.pcxt-dos"
+)
+
+// testShelfFamily is the shelf of the first-party core with that drive.
+func testShelfFamily(drive string) shelfFamily {
+	id := map[string]string{ShelfDriveAtariSt: atariStCoreID, ShelfDrivePcxt: pcxtCoreID}[drive]
+	return shelfFamily{coreID: id, drive: drive, unit: shelfDrives[drive].unit, image: shelfDrives[drive].image}
+}
+
 func savedRevision(image []byte) string {
 	sum := sha256.Sum256(append([]byte("record:"), image...))
 	return hex.EncodeToString(sum[:])
@@ -192,7 +204,7 @@ func (f shelfFixture) list(t *testing.T) DiskShelf {
 }
 
 func (f shelfFixture) write(entry catalog.CoreEntry, image []byte) string {
-	f.kit.saved[shelfFamilies[atariStCoreID].identity(entry)] = image
+	f.kit.saved[testShelfFamily(ShelfDriveAtariSt).identity(entry)] = image
 	return savedRevision(image)
 }
 
@@ -334,7 +346,7 @@ func TestDiskShelfListsMadeDisksAndGameDisksWithChanges(t *testing.T) {
 		}
 	}
 	f.kit.fail = nil
-	f.kit.corrupt[shelfFamilies[atariStCoreID].identity(f.game)] = true
+	f.kit.corrupt[testShelfFamily(ShelfDriveAtariSt).identity(f.game)] = true
 	for _, disk := range f.list(t).Disks {
 		if disk.Title == "Dungeon" && (disk.Kept != ShelfKeptDamaged || disk.KeptRevision == "") {
 			t.Fatalf("damaged disk %+v", disk)
@@ -670,7 +682,7 @@ func TestPcxtShelfMakesBlankAndFreeDOSDisks(t *testing.T) {
 	if entry, err = f.s.CoreEntry(ctx, blank.GameID); err != nil {
 		t.Fatal(err)
 	}
-	id := shelfFamilies[pcxtCoreID].identity(entry)
+	id := testShelfFamily(ShelfDrivePcxt).identity(entry)
 	if id.Unit != protocol.PcxtFloppyUnit {
 		t.Fatalf("PC/XT disk keyed under unit %d", id.Unit)
 	}
@@ -853,5 +865,52 @@ func TestComputerPackagesNameThePcxtStartDisk(t *testing.T) {
 		if v, ok := got[pkg]; !ok || v != want || got[f.pkg] != "" {
 			t.Fatalf("bundled=%v start disks %q, want %q for the PC/XT and none for the ST", bundled, got, want)
 		}
+	}
+}
+
+// A shelf follows the floppy a core's package declares, not its core ID: a
+// core with another ID that declares the writable ST floppy gets an ST
+// shelf, and a core whose packages declare no writable floppy has none.
+func TestShelfFollowsTheDeclaredFloppy(t *testing.T) {
+	ctx := context.Background()
+	f := newShelf(t)
+	const cloneID = "community.st-clone"
+	raw := atariLibraryPackage(t, true, true, true, func(text string) string {
+		return strings.ReplaceAll(text, atariStCoreID, cloneID)
+	})
+	inspection, _, err := f.s.ImportCorePackage(ctx, int64(len(raw)), bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inspection.Descriptor.Core.ID != cloneID {
+		t.Fatalf("fixture core %q", inspection.Descriptor.Core.ID)
+	}
+	disk, err := f.s.NewShelfDisk(ctx, cloneID, ShelfNewDisk{Title: "Clone work", PackageID: inspection.PackageID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	shelf, err := f.s.DiskShelf(ctx, cloneID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if shelf.Drive != ShelfDriveAtariSt || len(shelf.Disks) != 1 || shelf.Disks[0].GameID != disk.GameID {
+		t.Fatalf("clone shelf %+v, want its own ST disk", shelf)
+	}
+	if st := f.list(t); st.Drive != ShelfDriveAtariSt {
+		t.Fatalf("ST shelf drive %q", st.Drive)
+	}
+	for _, d := range f.list(t).Disks {
+		if d.GameID == disk.GameID {
+			t.Fatalf("ST shelf lists the clone's disk %+v", d)
+		}
+	}
+	readOnly := atariLibraryPackage(t, true, false, false, func(text string) string {
+		return strings.ReplaceAll(text, atariStCoreID, "community.st-readonly")
+	})
+	if _, _, err := f.s.ImportCorePackage(ctx, int64(len(readOnly)), bytes.NewReader(readOnly)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.s.DiskShelf(ctx, "community.st-readonly"); apiCode(err) != protocol.CodeUnsupportedOperation {
+		t.Fatalf("read-only floppy shelf: %v", err)
 	}
 }
