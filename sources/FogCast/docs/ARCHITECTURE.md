@@ -5268,9 +5268,9 @@ picker: `coreinfo.Store.Family("zx81")` lists the installed cores whose entry
 has `family_id` `zx81`, best standing first, each with its `description` as
 the detail line, and a package's standing in that room is its entry's
 `standing`. With no entries (TamaGo, or nothing installed from a catalog) the
-picker is skipped and the plain installed-systems list shows instead.
-`internal/zx81family` keeps only the behaviour checks (rear expansion socket,
-ROM BASIC SAVE) until they move to a declared interface. Proposed
+picker lists the family by core id (`zx81family.CoreIDs`). `internal/zx81family`
+otherwise keeps only the behaviour checks (rear expansion socket, ROM BASIC
+SAVE) until they move to a declared interface. Proposed
 (fes-system/fes#1): firmware copy follows, in place of the Tenfoot tables.
 
 `internal/catalogpublish` and `cmd/fes-catalog-publish` (`keygen`, `publish`,

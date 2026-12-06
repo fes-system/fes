@@ -5,14 +5,20 @@
 // versioned interface the cores declare (fes-system/fes#1).
 package zx81family
 
+// CoreIDs lists the ZX81-family core ids in setup order. The setup picker
+// uses it only when no catalog entries are saved (TamaGo).
+func CoreIDs() []string {
+	return []string{"fes.zx81", "fes.zx80", "fes.ts1000", "fes.ts1500"}
+}
+
 // Known reports whether coreID is a ZX81-family package.
 func Known(coreID string) bool {
-	switch coreID {
-	case "fes.zx81", "fes.zx80", "fes.ts1000", "fes.ts1500":
-		return true
-	default:
-		return false
+	for _, id := range CoreIDs() {
+		if id == coreID {
+			return true
+		}
 	}
+	return false
 }
 
 // Saves reports whether coreID runs the ZX81 ROM BASIC SAVE path.
