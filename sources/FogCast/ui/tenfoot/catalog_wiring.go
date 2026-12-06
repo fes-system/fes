@@ -288,15 +288,26 @@ func (a *App) configureCatalogService(opts Options) {
 	}
 
 	a.SetCatalogService(adapter)
+	backfillCtx, stopBackfill := context.WithTimeout(context.Background(), coreInfoBackfillTimeout)
 	if a.coreInfo != nil {
 		// Record entries for cores installed before entries were kept, so
 		// release scope is right without first opening the catalog room.
+		// A kit host's inventory is set up after this, and either listing
+		// can fail while the target starts, so retry until it answers.
+		kitHost := opts.KitHost
 		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-			defer cancel()
-			installed, platform, err := a.installedCoresForCoreInfo(ctx, adapter)
-			if err == nil {
-				adapter.RecordInstalledCores(ctx, installed, platform)
+			defer stopBackfill()
+			for {
+				installed, platform, err := a.installedCoresForCoreInfo(backfillCtx, adapter, kitHost)
+				if err == nil {
+					adapter.RecordInstalledCores(backfillCtx, installed, platform)
+					return
+				}
+				select {
+				case <-backfillCtx.Done():
+					return
+				case <-time.After(coreInfoBackfillRetry):
+				}
 			}
 		}()
 	}
@@ -311,7 +322,10 @@ func (a *App) configureCatalogService(opts Options) {
 	}
 	a.SetCatalogSourcesService(sourcesSvc)
 	a.mu.Lock()
-	a.catalogClose = mgr.Close
+	a.catalogClose = func() error {
+		stopBackfill()
+		return mgr.Close()
+	}
 	a.catalogSetChannel = sourcesSvc.SetChannel
 	a.mu.Unlock()
 }
@@ -806,15 +820,20 @@ func saveCatalogSources(path string, states []catalogmanager.SourceState) error 
 	return nil
 }
 
+const (
+	coreInfoBackfillTimeout = 5 * time.Minute
+	coreInfoBackfillRetry   = 5 * time.Second
+)
+
 // installedCoresForCoreInfo lists installed cores (core id to package id)
 // and the target platform. A kit host reads its own inventory and leaves the
 // platform empty, so entries are matched by package id; a paired launcher
 // asks the target for both.
-func (a *App) installedCoresForCoreInfo(ctx context.Context, adapter *catalogmanager.RoomsAdapter) (map[string]string, string, error) {
+func (a *App) installedCoresForCoreInfo(ctx context.Context, adapter *catalogmanager.RoomsAdapter, kitHost bool) (map[string]string, string, error) {
 	a.mu.Lock()
-	kit, local := a.kitHost, a.localCores
+	local := a.localCores
 	a.mu.Unlock()
-	if !kit {
+	if !kitHost {
 		installed, err := adapter.InstalledCores(ctx)
 		if err != nil {
 			return nil, "", err

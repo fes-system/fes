@@ -35,6 +35,9 @@ type Entry struct {
 type Store struct {
 	dir string
 
+	// io serializes writes with cache-miss reads, so a read that started
+	// before a write cannot cache the older file over the newer entry.
+	io    sync.Mutex
 	mu    sync.Mutex
 	cache map[string]cached
 }
@@ -69,6 +72,8 @@ func (s *Store) Put(e Entry) error {
 	if err != nil {
 		return err
 	}
+	s.io.Lock()
+	defer s.io.Unlock()
 	if err := os.MkdirAll(s.dir, 0o755); err != nil {
 		return err
 	}
@@ -105,10 +110,12 @@ func (s *Store) Get(coreID string) (Entry, bool, error) {
 	if err != nil {
 		return Entry{}, false, err
 	}
-	s.mu.Lock()
-	c, hit := s.cache[coreID]
-	s.mu.Unlock()
-	if hit {
+	if c, hit := s.cached(coreID); hit {
+		return c.entry, c.ok, nil
+	}
+	s.io.Lock()
+	defer s.io.Unlock()
+	if c, hit := s.cached(coreID); hit {
 		return c.entry, c.ok, nil
 	}
 	data, err := os.ReadFile(p)
@@ -128,6 +135,13 @@ func (s *Store) Get(coreID string) (Entry, bool, error) {
 	}
 	s.remember(coreID, e, true)
 	return e, true, nil
+}
+
+func (s *Store) cached(coreID string) (cached, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.cache[coreID]
+	return c, ok
 }
 
 func (s *Store) remember(coreID string, e Entry, ok bool) {
