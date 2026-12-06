@@ -4,7 +4,7 @@
     "This page is the board and toolchain matrix. It is taken from `config/core-recipes.toml`, `config/core-library.toml`, `profiles/native-integration-dev.toml`, the per-core `toolchain.lock` files, the misteross producers, and the docs those files point at. A cell that is not in those sources is marked unverified or TBD.",
     "The bootstrap image installs `fes.menu` and the pinned splash bitstream. Every playable core is a catalog install. Library standing `supported` is not a claim that the current bitstream has kit acceptance. Dated notes under `docs/validation/` accept only the artifact they name.",
     "Tiers are derived from the tier role, owned RTL dates and media generation; kit notes are recorded but do not set a tier. Catalog standing is stored on each row as a weak signal and is not an input. The owned-RTL activity snapshot is as of 2026-10-29; role, media and dated kit notes may be updated later. The recent cutoff is 2026-10-16. The window starts 2026-08-30. A tier_override with reason Deano 2026-10-29 replaces the derived tier.",
-    "`quality_tier` on each row records the quality ladder that [the forward plan](plans/forward-plan.md) already decided for DE10-Nano cells. It is not the freshness `tier`, and it is not release scope. `check_level` says how much per-change evidence each row is expected to carry, under the hard rule beside D12 in [AGENTS.md](../AGENTS.md) that Deano accepted on 2026-11-15. It never lowers a gate on work being done to a core."
+    "`quality_tier` on each row records the quality ladder that [the forward plan](plans/forward-plan.md) already decided for DE10-Nano cells. It is not the freshness `tier`, and it is not release scope."
   ],
   "tiers": [
     {
@@ -122,8 +122,7 @@
         "image_role": "bootstrap",
         "catalog_standing": null
       },
-      "quality_tier": null,
-      "check_level": "full"
+      "quality_tier": null
     },
     {
       "id": "splash",
@@ -178,8 +177,7 @@
         "image_role": "idle",
         "catalog_standing": null
       },
-      "quality_tier": null,
-      "check_level": "full"
+      "quality_tier": null
     },
     {
       "id": "fes.pong",
@@ -243,9 +241,7 @@
         "image_role": "none",
         "catalog_standing": "supported"
       },
-      "quality_tier": "utility",
-      "check_level": "reduced",
-      "check_note": "No owned RTL of its own in any window: the newest commit to touch its `rtl/` is `3a1d20fad`, the eight-core repository consolidation of 2026-09-20. The 2026-10-20 lock move (#888) changed no RTL."
+      "quality_tier": "utility"
     },
     {
       "id": "fes.ramtest",
@@ -314,9 +310,7 @@
         "image_role": "none",
         "catalog_standing": "supported"
       },
-      "quality_tier": "utility",
-      "check_level": "reduced",
-      "check_note": "A utility outside the ladder, but under active work (#1832, #1767 on 2026-11-13 and 14): `reduced` exempts only sweeps it is not about."
+      "quality_tier": "utility"
     },
     {
       "id": "fes.zx81",
@@ -387,7 +381,6 @@
         "catalog_standing": "supported"
       },
       "quality_tier": "1",
-      "check_level": "full",
       "quartus_lock": {
         "path": "sources/misteross/cores/fes-zx81/quartus.lock",
         "version": "17.0.2 Build 602"
@@ -458,7 +451,6 @@
         "catalog_standing": "experimental"
       },
       "quality_tier": "1",
-      "check_level": "full",
       "quartus_lock": {
         "path": "sources/misteross/cores/fes-zx81/quartus.lock",
         "version": "17.0.2 Build 602"
@@ -529,7 +521,6 @@
         "catalog_standing": "experimental"
       },
       "quality_tier": "1",
-      "check_level": "full",
       "quartus_lock": {
         "path": "sources/misteross/cores/fes-zx81/quartus.lock",
         "version": "17.0.2 Build 602"
@@ -600,7 +591,6 @@
         "catalog_standing": "experimental"
       },
       "quality_tier": "1",
-      "check_level": "full",
       "quartus_lock": {
         "path": "sources/misteross/cores/fes-zx81/quartus.lock",
         "version": "17.0.2 Build 602"
@@ -684,9 +674,7 @@
         "reason": "Deano 2026-10-29",
         "note": "Work toward Current is in progress and still needs work (media handling and the wider Coleco work)."
       },
-      "quality_tier": "2-pending",
-      "check_level": "reduced",
-      "check_note": "Under active work (native shell and format 4, through 2026-10-28), so `reduced` here exempts only sweeps it is not about. Tier 2 once it meets the port."
+      "quality_tier": "2-pending"
     },
     {
       "id": "fes.sms",
@@ -749,9 +737,7 @@
         "image_role": "none",
         "catalog_standing": null
       },
-      "quality_tier": "2-pending",
-      "check_level": "reduced",
-      "check_note": "Last RTL `162e91d35` (2026-10-06, synchronous cartridge M10K lanes). `565eebdbc` (2026-10-14) is a shared-pin reseal with no RTL. Outside the first-party catalog."
+      "quality_tier": "2-pending"
     },
     {
       "id": "fes.sg1000",
@@ -817,9 +803,7 @@
         "image_role": "none",
         "catalog_standing": null
       },
-      "quality_tier": "2-pending",
-      "check_level": "reduced",
-      "check_note": "Last feature RTL `3afe947c7` (2026-10-06, synchronous cartridge M10K lanes). `c0deb8e39` (2026-11-12) is newer owned RTL but is the application-controller ABI migration, not SG-1000 work."
+      "quality_tier": "2-pending"
     },
     {
       "id": "fes.apple2",
@@ -888,9 +872,7 @@
         "image_role": "none",
         "catalog_standing": "experimental"
       },
-      "quality_tier": "2-pending",
-      "check_level": "reduced",
-      "check_note": "Last feature RTL `03b040d02` (2026-10-06, synchronous firmware and font M10Ks). `e5e63d786` (2026-11-14) is the original-glyph campaign, not Apple II work."
+      "quality_tier": "2-pending"
     },
     {
       "id": "fes.c64",
@@ -961,8 +943,7 @@
         "image_role": "none",
         "catalog_standing": "experimental"
       },
-      "quality_tier": "1",
-      "check_level": "full"
+      "quality_tier": "1"
     },
     {
       "id": "fes.c64-ntsc",
@@ -1016,7 +997,6 @@
         "catalog_standing": "experimental"
       },
       "quality_tier": null,
-      "check_level": "none",
       "tier_override": {
         "tier": "bring-up-queued",
         "reason": "Deano 2026-10-29",
@@ -1074,8 +1054,7 @@
         "image_role": "none",
         "catalog_standing": "experimental"
       },
-      "quality_tier": null,
-      "check_level": "full"
+      "quality_tier": null
     },
     {
       "id": "fes.c64-pal-n",
@@ -1128,8 +1107,7 @@
         "image_role": "none",
         "catalog_standing": "experimental"
       },
-      "quality_tier": null,
-      "check_level": "full"
+      "quality_tier": null
     },
     {
       "id": "fes.c64c",
@@ -1182,8 +1160,7 @@
         "image_role": "none",
         "catalog_standing": "experimental"
       },
-      "quality_tier": null,
-      "check_level": "full"
+      "quality_tier": null
     },
     {
       "id": "fes.c64c-ntsc",
@@ -1236,8 +1213,7 @@
         "image_role": "none",
         "catalog_standing": "experimental"
       },
-      "quality_tier": null,
-      "check_level": "full"
+      "quality_tier": null
     },
     {
       "id": "fes.spectrum",
@@ -1310,8 +1286,7 @@
         "reason": "Deano 2026-10-29",
         "note": "Stays Current. Kit HIL pass on the latest RTL is pending and expected soon."
       },
-      "quality_tier": "1",
-      "check_level": "full"
+      "quality_tier": "1"
     },
     {
       "id": "fes.spectrum128",
@@ -1391,8 +1366,7 @@
           "note": "Same core and the same model as the 128K, with a different ROM. Deano 2026-10-29."
         }
       ],
-      "quality_tier": "1",
-      "check_level": "full"
+      "quality_tier": "1"
     },
     {
       "id": "fes.spectrum-plus3",
@@ -1461,8 +1435,7 @@
         "reason": "Deano 2026-10-29",
         "note": "Stays Current. Kit HIL pass on the latest RTL is pending and expected soon."
       },
-      "quality_tier": "1",
-      "check_level": "full"
+      "quality_tier": "1"
     },
     {
       "id": "fes.pentagon",
@@ -1531,8 +1504,7 @@
         "reason": "Deano 2026-10-29",
         "note": "Stays Current. Kit HIL pass on the latest RTL is pending and expected soon."
       },
-      "quality_tier": "1",
-      "check_level": "full"
+      "quality_tier": "1"
     },
     {
       "id": "fes.atari-st",
@@ -1609,8 +1581,7 @@
         "reason": "Deano 2026-10-29",
         "note": "Stays Current. Kit HIL pass on the latest RTL is pending and expected soon."
       },
-      "quality_tier": "1",
-      "check_level": "full"
+      "quality_tier": "1"
     },
     {
       "id": "fes.atari-ste",
@@ -1660,8 +1631,7 @@
         "image_role": "none",
         "catalog_standing": null
       },
-      "quality_tier": null,
-      "check_level": "none"
+      "quality_tier": null
     },
     {
       "id": "fes.riscv",
@@ -1728,9 +1698,7 @@
         "image_role": "none",
         "catalog_standing": "experimental"
       },
-      "quality_tier": "utility",
-      "check_level": "reduced",
-      "check_note": "A demonstration machine outside the ladder. Its own core directory has had no RTL change since `71d8ce600` (2026-10-05) except the #1714 sweep; `dcfa92c98` (2026-10-21) retimed the shared `fes_rv32_cpu` this row names under `paths`."
+      "quality_tier": "utility"
     },
     {
       "id": "sim.pong",
@@ -1776,8 +1744,7 @@
         "image_role": "none",
         "catalog_standing": null
       },
-      "quality_tier": null,
-      "check_level": "none"
+      "quality_tier": null
     },
     {
       "id": "fes.pcxt-dos",
@@ -1852,8 +1819,7 @@
         "path": "sources/misteross/cores/fes-pcxt/quartus.lock",
         "version": "17.0.2 Build 602"
       },
-      "quality_tier": "1",
-      "check_level": "full"
+      "quality_tier": "1"
     },
     {
       "id": "fes.pc386",
@@ -1924,7 +1890,6 @@
         "catalog_standing": "experimental"
       },
       "quality_tier": "1",
-      "check_level": "full",
       "quartus_role": "pc386 machine package producer",
       "producer_script": "cores/fes-pc386/tools/build_pc386_product.py",
       "quartus_lock": {
@@ -1976,8 +1941,7 @@
         "image_role": "none",
         "catalog_standing": null
       },
-      "quality_tier": null,
-      "check_level": "full"
+      "quality_tier": null
     },
     {
       "id": "i386",
@@ -2033,8 +1997,7 @@
         "image_role": "none",
         "catalog_standing": null
       },
-      "quality_tier": null,
-      "check_level": "via-consumer"
+      "quality_tier": null
     },
     {
       "id": "sh4",
@@ -2080,8 +2043,7 @@
         "image_role": "none",
         "catalog_standing": null
       },
-      "quality_tier": null,
-      "check_level": "via-consumer"
+      "quality_tier": null
     },
     {
       "id": "holly",
@@ -2127,8 +2089,7 @@
         "image_role": "none",
         "catalog_standing": null
       },
-      "quality_tier": null,
-      "check_level": "via-consumer"
+      "quality_tier": null
     },
     {
       "id": "z80",
@@ -2174,8 +2135,7 @@
         "image_role": "none",
         "catalog_standing": null
       },
-      "quality_tier": null,
-      "check_level": "via-consumer"
+      "quality_tier": null
     },
     {
       "id": "cpu6502",
@@ -2221,8 +2181,7 @@
         "image_role": "none",
         "catalog_standing": null
       },
-      "quality_tier": null,
-      "check_level": "via-consumer"
+      "quality_tier": null
     },
     {
       "id": "fx68k",
@@ -2268,8 +2227,7 @@
         "image_role": "none",
         "catalog_standing": null
       },
-      "quality_tier": null,
-      "check_level": "via-consumer"
+      "quality_tier": null
     },
     {
       "id": "tv80",
@@ -2316,8 +2274,7 @@
         "image_role": "none",
         "catalog_standing": null
       },
-      "quality_tier": null,
-      "check_level": "via-consumer"
+      "quality_tier": null
     },
     {
       "id": "sdram",
@@ -2363,8 +2320,7 @@
         "image_role": "none",
         "catalog_standing": null
       },
-      "quality_tier": null,
-      "check_level": "via-consumer"
+      "quality_tier": null
     }
   ],
   "unverified": [
@@ -2401,7 +2357,7 @@
     "Spectrum and Atari ST derive to current. The same override confirms that tier. Their kit HIL pass on the latest RTL is pending and expected soon.",
     "C64 NTSC and Atari STE retain the bring-up-queued override.",
     "Spectrum +2 is a ROM variant of fes.spectrum128 (kind rom). It is the same core and the same model, with a different ROM. Deano 2026-10-29.",
-    "quality_tier and check_level are not inputs to the tier rule. quality_tier cites the forward plan's ladder; check_level is derived from it, from tier_role and from the bring-up-queued tier, which is the one place a tier feeds the check level. check_level carries the hard rule beside D12 in AGENTS.md, accepted by Deano 2026-11-15."
+    "quality_tier is not an input to the tier rule. It cites the forward plan's ladder."
   ],
   "needs_deano": [
     "SMS and SG-1000 are outside the first-party catalog; their development recipes remain registered. Tier aging uses owned RTL on 2026-10-06 and kit diagnostics on 2026-09-29. The catalog flag was not used.",
@@ -2409,12 +2365,8 @@
     "ZX80, TS1000 and TS1500 share the ZX81 shell. Kit notes name fes.zx81 (2026-10-22), not those three. The 2026-10-25 model commit is after that note.",
     "Apple II kit diagnostic is 2026-09-27. Owned RTL is 2026-10-06 (#549). No later kit note was found.",
     "Open issues on each row are title matches, not a full blocker audit.",
-    "ColecoVision is check_level reduced by the ladder (2-pending) while being under active work. Reduced exempts only sweeps it is not about, but if Coleco should carry full evidence for every sweep as well, the ladder has to place it rather than name its condition.",
-    "RAM Tester is outside the ladder as a utility and is under active timing work (#1832, #1767). The same question as Coleco: reduced for sweeps, or full because the memory path is shared.",
+    "RAM Tester is outside the ladder as a utility and is under active timing work (#1832, #1767).",
     "SG-1000's newest owned RTL is an ABI migration (#1755) and Apple II's is the original-glyph campaign (#1819). The owned-RTL rule counts both as core activity, so the freshness tier cannot be read as development activity on either row.",
-    "Does a mechanical RTL sweep count as touching a core? #1714 edited eight RTL files across five cores to remove one obsolete mailbox. Under the wording here it touches each core's own RTL, so every gate applies and reduced buys nothing on it. If sweeps like that should also be exempt, the wording has to say so, and D12 does not cover them because they change RTL.",
-    "Should the 2-pending rows (Coleco, SMS, SG-1000, Apple II) carry full evidence on a closure sweep anyway? They are reduced here because the forward plan names no tier for them until they meet the port.",
-    "Should the per-family representative scoping be a rule as well? On PR #1862 the sibling variants (zx80, ts1000, ts1500, spectrum128, spectrum-plus3, pentagon) were dropped from the route conditions along with the held-back cores; check_level keeps them at full because they are tier 1.",
     "fes.riscv's snapshot last_rtl_change (2026-10-05) reads its core directory only. `dcfa92c98` (2026-10-21) changed `fes_rv32_cpu.sv` in the shared riscv directory that this row holds under `paths`, and the subject names riscv, so whether that commit should move the row to Current inside the same snapshot is open. The owned-RTL check runs on shared rows only, so nothing catches it either way.",
     "Revisit the pending tier 2 placements when the machines meet the port condition in the forward plan.",
     "fes.pc386 has DE10 quality tier 1, a bring-up freshness classification and experimental catalog standing. Each hardware result applies to its recorded artifact."
@@ -2439,40 +2391,11 @@
       ]
     }
   ],
-  "check_policy": {
-    "status": "accepted",
-    "proposed_on": "2026-11-15",
-    "decided_by": "Deano 2026-11-15",
+  "quality_policy": {
     "ladder_source": "docs/plans/forward-plan.md",
     "note": [
-      "In force. Deano accepted it on 2026-11-15, and the rule itself is the hard rule beside D12 in [AGENTS.md](../AGENTS.md): a core at `check_level: reduced` owes a closure sweep only D12's netlist comparison, which is still measured and recorded, and not the RBF reproduction, the timing and seal gate or the HIL. This page is where the levels are listed; AGENTS.md is where the obligation is written. Neither lowers a gate on work being done to a core.",
       "The [forward plan](plans/forward-plan.md) assigns quality tiers per machine and board. Coleco, SMS, SG-1000 and Apple II are tier 2 candidates pending their ports. The freshness tier is derived independently from dates.",
-      "Shared RTL consumed by multiple machines or board variants follows the [D12 shared RTL merge rule](../AGENTS.md#shared-rtl-under-d12). After the protected main nightly qualification has produced a first baseline, affected simulations and synthesis gate source merge, and the frozen nightly candidate carries timing, seal and applicable kit evidence for the combined changes. Until then, shared-RTL PRs need normal pre-merge exact-head kit HIL. Releases may select older compatible qualified artifacts. The same first-baseline gate applies to a D12 closure-only sweep: after that baseline exists, the PR records the netlist comparison pre-merge and defers the RBF reproduction, the timing and seal gate and the HIL to the nightly candidate; a failed netlist comparison keeps every pre-merge gate.",
-      "`check_level` says what a closure-only change owes each row, and the D12 conditions are what it is about. `full`: every change that moves the core's `BUILD_ID` carries that core's own evidence, all three D12 conditions included; after the first nightly baseline, a closure-only sweep (producer, lock or helper, no RTL change) records the netlist comparison pre-merge and defers the RBF reproduction, the timing and seal gate and the HIL to the nightly candidate, and a failed netlist comparison keeps every pre-merge gate. Until that baseline exists, all three conditions stay pre-merge. `reduced`: on a change that does not touch the core's own RTL, programs, lock or placement recipe, the netlist comparison (D12's first condition, which needs no GPU route) is still expected, and the RBF reproduction, the timing and seal gate and the HIL (its second and third, and the reseal the rule falls back to) are not. If that comparison fails, the core counts as touched and keeps every gate, which is what D12 already says. A change aimed at the core, and any change that ships it, keeps every gate. `via-consumer`: the row is RTL, not a package, so its evidence rides with the packages that embed it. `none`: there is no built artifact to carry evidence for yet.",
-      "The cost this answers is a closure sweep, which is what D12 covers: a change with no RTL that moves a core's `BUILD_ID` through its build record or source closure. As of 2026-11-15, PR #1862 edits five producer scripts and one shared helper, touches no RTL, QSF, SDC, lock or placement recipe, and moves the `BUILD_ID` of all 14 cores whose producers import a changed file, so D12 applies to each of them. Its first condition was measured for all 14; Deano scoped the route-based second and third on 2026-11-15 to the firmware plus one representative per affected machine family, leaving `fes.pong`, `fes.ramtest`, `fes.coleco` and `fes.riscv` unmeasured because they are not shipped. This rule is close to that call but not the same one: it drops the same two conditions for the same held-back cores by rule, while it keeps at full the sibling variants that call also dropped (zx80, ts1000, ts1500, spectrum128, spectrum-plus3, pentagon). Whether the representative scoping should be a rule too is a separate question.",
-      "The levels never lower a gate on work being done to a core: a netlist that is not byte-identical, a change that touches the core's own RTL, programs, lock or placement recipe, and any change that ships it, all put that core back under the full rule. AGENTS.md's hard rule against relaxing a timing or seal check stands above this one and is unchanged."
-    ],
-    "levels": [
-      {
-        "id": "full",
-        "label": "Full",
-        "meaning": "Every change that moves the core's `BUILD_ID` carries that core's own evidence. After the first nightly baseline, a closure-only sweep records the netlist comparison pre-merge and defers the RBF, seal and HIL to nightly."
-      },
-      {
-        "id": "reduced",
-        "label": "Reduced",
-        "meaning": "On a sweep the core is not about, its netlist comparison still holds; the RBF repeat, seal gate and HIL do not. A moved netlist keeps every gate."
-      },
-      {
-        "id": "via-consumer",
-        "label": "Via consumer",
-        "meaning": "Not a package. Evidence rides with the packages that embed it."
-      },
-      {
-        "id": "none",
-        "label": "None",
-        "meaning": "No built artifact yet."
-      }
+      "Cores are applications on the FES OS: a built core package stays in use until something the core owns changes, an interface it declares moves to a new major version, or someone asks for a rebuild (see [nightly qualification](nightly-qualification.md#when-a-core-is-rebuilt)). Shared RTL reaches a core when that core is next built, so a change outside a core owes that core no rebuild, reseal or HIL. The quality tier says how much attention a core gets, not what a change owes it."
     ],
     "quality_tiers": [
       {
@@ -2490,9 +2413,7 @@
         "label": "Outside the ladder",
         "meaning": "Utilities and demos: Pong, RAM Tester and RISC-V."
       }
-    ],
-    "decided_on": "2026-11-15",
-    "rule": "AGENTS.md, the hard rule beside D12"
+    ]
   },
   "de25_tier1": {
     "note": [
