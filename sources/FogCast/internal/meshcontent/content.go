@@ -193,11 +193,16 @@ func (e Entry) ContentIDs() []ContentID {
 
 // Validate checks the catalog shape. It does not look at a node, a
 // lease, or a cache.
+// ValidSystem reports whether system is a valid Entry.System browse token.
+func ValidSystem(system string) bool {
+	return token(system, false)
+}
+
 func (e Entry) Validate() error {
 	if err := validTitle(e.TitleID); err != nil {
 		return err
 	}
-	if !token(e.System, false) {
+	if !ValidSystem(e.System) {
 		return fmt.Errorf("%w: system", ErrEntry)
 	}
 	var packages, bios, primary int
