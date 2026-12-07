@@ -42,6 +42,16 @@ module fes_holly_mip_affine_tb;
         submit(2);
         expect_result(2,1);
 
+        // At this footprint D=1 selects two finer levels than the
+        // old quarter-footprint approximation. D=2 is untouched.
+        ddx = {28'sd0,-28'sd512,28'sd512};
+        bias = 1;
+        submit(5);
+        expect_result(5,1);
+        bias = 2;
+        submit(6);
+        expect_result(6,4);
+
         // The first two nearest-level boundaries are sqrt(2) and sqrt(8).
         bias = 4;
         ddx = {28'sd0,-28'sd22,28'sd22}; // 22/16 texels per pixel

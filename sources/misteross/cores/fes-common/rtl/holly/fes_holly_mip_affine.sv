@@ -96,7 +96,9 @@ module fes_holly_mip_affine (
                 max_drop <= 4'd3 + {1'b0,base_size};
                 // Select the nearest mip level. Adding one to the squared
                 // footprint exponent puts each transition at sqrt(2) * 2^n.
-                base_power <= $signed({7'b0,base_size,1'b1}) - 11'sd26;
+                // Match Flycast's approximate D=1 texture LOD bias.
+                base_power <= $signed({7'b0,base_size,1'b1}) -
+                              (bias == 4'd1 ? 11'sd30 : 11'sd26);
                 bias_squared <= bias*bias;
                 tag_q <= tag;
             end
