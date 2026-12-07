@@ -232,9 +232,10 @@ func (s *Service) rebindCoreFirmware(ctx context.Context, entry catalog.CoreEntr
 }
 
 func (s *Service) romLaunchSource(ctx context.Context, entry catalog.CoreEntry, descriptor corepackage.Descriptor, base []byte, initial *corepackage.InitialMedia) (coreLoadSource, error) {
-	// Format 4 is Coleco only: the 8 KiB BIOS with the 16 KiB cartridge
-	// shell or the 128 KiB MegaCart lane.
-	if descriptor.Format == 4 && (descriptor.Core.ID != "fes.coleco" || len(descriptor.ROMs) != 2 || descriptor.ROMs[0].SourceSize != 8192 || (descriptor.ROMs[1].SourceSize != 16384 && descriptor.ROMs[1].SourceSize != 131072)) {
+	// Format 4 is the Coleco shell only, known by its declared Coleco CPU
+	// bus: the 8 KiB BIOS with the 16 KiB cartridge shell or the 128 KiB
+	// MegaCart lane.
+	if descriptor.Format == 4 && (!corepackage.DeclaresColecoBus(descriptor) || len(descriptor.ROMs) != 2 || descriptor.ROMs[0].SourceSize != 8192 || (descriptor.ROMs[1].SourceSize != 16384 && descriptor.ROMs[1].SourceSize != 131072)) {
 		return coreLoadSource{}, romAdmissionError()
 	}
 	selected, rom, err := s.readCoreEntryROM(ctx, entry, descriptor)

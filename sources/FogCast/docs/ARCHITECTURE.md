@@ -256,7 +256,10 @@ not a durable install, authenticated token or physical admission.
 
 `LinkROMs` also accepts selected CPU/video part archives. It retains private
 archive copies, validates each exact asset ID, and uses existing parts admission
-and ROM-input composition. A sealed parts shell requires its selected video
+and ROM-input composition. `corepackage.PartsShell` picks the shell kind from
+the CPU bus socket the package declares (the ST cartridge bus on an ST firmware
+package, the Coleco CPU bus on a Coleco application package), never from its
+core ID. A sealed parts shell requires its selected video
 part; malformed, duplicate, missing and incompatible selections do not publish
 a linked object. The receipt includes the canonical parts tuple and pre-ROM
 overlay identity separately from the final ROM-linked digest. Part archives and

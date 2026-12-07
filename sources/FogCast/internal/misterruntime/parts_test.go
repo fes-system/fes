@@ -168,7 +168,7 @@ func TestPartsStatusRequiresDeclaredShellAndExactUnchangedCapabilities(t *testin
 		"unmarked shell": func(r *Protocol2Response) {
 			r.ActivePackage.Descriptor.Interfaces = r.ActivePackage.Descriptor.Interfaces[:3]
 		},
-		"other core":      func(r *Protocol2Response) { r.ActivePackage.Descriptor.Core.ID = "fes.other" },
+		"no cpu bus":      func(r *Protocol2Response) { r.ActivePackage.Descriptor.Interfaces[2].ID = "fes.other" },
 		"required marker": func(r *Protocol2Response) { r.ActivePackage.Descriptor.Interfaces[3].Required = true },
 		"persistent":      func(r *Protocol2Response) { r.ActivePackage.PersistenceMode = "persistent" },
 		"wrong digest":    func(r *Protocol2Response) { r.ActivePackage.PartsComposition.PayloadSHA256 = strings.Repeat("e", 64) },

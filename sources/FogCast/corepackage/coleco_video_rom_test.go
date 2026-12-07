@@ -298,6 +298,12 @@ func TestColecoVideoShellRejectsFormat3Cartridge(t *testing.T) {
 	if shell, err := PartsShell(inspection, payload); err != nil || shell.Layout != expansion.ColecoNativeVideoLayout {
 		t.Fatalf("format-4 shell: %+v %v", shell, err)
 	}
+	// The shell is chosen by its declared Coleco CPU bus, not its core ID.
+	renamed := inspection
+	renamed.Descriptor.Core.ID = "community.coleco-clone"
+	if shell, err := PartsShell(renamed, payload); err != nil || shell.Layout != expansion.ColecoNativeVideoLayout {
+		t.Fatalf("renamed format-4 shell: %+v %v", shell, err)
+	}
 	for name, change := range map[string]func(*Descriptor){
 		"format 3 cartridge": func(d *Descriptor) {
 			d.Format, d.ROMs, d.ROMMap = 3, nil, nil
@@ -311,7 +317,15 @@ func TestColecoVideoShellRejectsFormat3Cartridge(t *testing.T) {
 			d.ROMs = append([]ROMRequirement(nil), d.ROMs...)
 			d.ROMs[0].SourceSize = 4096
 		},
-		"other core": func(d *Descriptor) { d.Core.ID = "fes.sg1000" },
+		"no Coleco CPU bus": func(d *Descriptor) {
+			var kept []Interface
+			for _, i := range d.Interfaces {
+				if i.ID != expansion.ColecoSlot {
+					kept = append(kept, i)
+				}
+			}
+			d.Interfaces = kept
+		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			candidate := inspection

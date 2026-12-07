@@ -32,8 +32,14 @@ type PartsBundle struct {
 
 func PartsShell(inspection Inspection, payload []byte) (expansion.PartsShell, error) {
 	d := inspection.Descriptor
-	st := d.Format == 3 && d.Core.ID == "fes.atari-st" && d.ROM != nil && d.ROM.Role == "firmware"
-	coleco := d.Core.ID == "fes.coleco" && (d.Format == 2 || colecoLinkedPartsShell(d))
+	// The shell kind follows the CPU bus socket the package declares, not
+	// its core ID: the ST cartridge bus on an ST firmware package, or the
+	// Coleco CPU bus on a Coleco application package.
+	st := declaresInterface(d, expansion.AtariStSlot) && d.Format == 3 && d.ROM != nil && d.ROM.Role == "firmware"
+	coleco := DeclaresColecoBus(d) && (d.Format == 2 || colecoLinkedPartsShell(d))
+	if st && coleco {
+		return expansion.PartsShell{}, errors.New("parts require one CPU bus socket")
+	}
 	abi := "fes.application"
 	if st {
 		abi = "fes.computer"
@@ -74,6 +80,21 @@ func PartsShell(inspection Inspection, payload []byte) (expansion.PartsShell, er
 		return expansion.PartsShell{}, errors.New("parts require explicitly declared video and CPU sockets")
 	}
 	return expansion.PartsShell{PackageID: inspection.PackageID, BuildID: d.Build.ID, Payload: payload, Layout: layout}, nil
+}
+
+// DeclaresColecoBus reports a package that declares the Coleco CPU bus
+// socket: the Coleco application shell, whatever its core ID.
+func DeclaresColecoBus(d Descriptor) bool {
+	return declaresInterface(d, expansion.ColecoSlot)
+}
+
+func declaresInterface(d Descriptor, id string) bool {
+	for _, i := range d.Interfaces {
+		if i.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 // colecoLinkedPartsShell is the ROM-linked Coleco shell: the 8 KiB BIOS and
