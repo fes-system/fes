@@ -12,9 +12,9 @@ import reader_memory
 BOARD_REVISION = '82e60cfbd4cd2c949e63fe8b39760679328a0e78'
 
 CORE_INPUTS = (
-    'sources/misteross/boards/de25nano/shared-rtl/zx81_machine.sv',
-    'sources/misteross/boards/de25nano/shared-rtl/zx81_machine_clock.v',
-    'sources/misteross/boards/de25nano/shared-rtl/fes_computer_mailbox.v',
+    'sources/misteross/cores/fes-zx81/rtl/zx81_machine.sv',
+    'sources/misteross/cores/fes-zx81/rtl/zx81_machine_clock.v',
+    'sources/misteross/cores/fes-common/rtl/fes_computer_mailbox.v',
 )
 FILES = ('fes_de25_rom.sv', 'fes_de25_rom_hw.tcl', 'fes_embedded_rom.sv',
          'fes_embedded_rom_csr.sv', 'generated/fes_embedded_rom.vh')
@@ -82,6 +82,12 @@ def install(project: Path, inputs, sources, script):
     inputs['computer']['source_sha256']['video.v'] = hashlib.sha256(sources[VIDEO_SOURCE]).hexdigest()
     for name in FILES:
         (local/name).write_bytes(sources['sources/misteross/prototypes/de25_board_control/'+name])
+    for path in CORE_INPUTS:
+        if path not in sources:
+            raise ValueError('missing ROM core source: ' + path)
+        target = Path(path).name
+        (local/target).write_bytes(sources[path])
+        inputs['computer']['source_sha256'][target] = hashlib.sha256(sources[path]).hexdigest()
     component = local/'fes_de25_computer_hw.tcl'
     expected = sources[COMPONENT].decode()
     if component.read_text() != expected or 'FES_DE25_EXTERNAL_ROM' in (project/'golden_top.qsf').read_text():
@@ -112,6 +118,11 @@ def verify(project, inputs, sources):
     for name in FILES:
         if (local/name).read_bytes() != sources['sources/misteross/prototypes/de25_board_control/'+name]:
             raise ValueError('ROM source differs: '+name)
+    for path in CORE_INPUTS:
+        target = Path(path).name
+        if (path not in sources or (local/target).read_bytes() != sources[path] or
+                inputs['computer']['source_sha256'].get(target) != hashlib.sha256(sources[path]).hexdigest()):
+            raise ValueError('ROM core source differs: ' + target)
     component = local/'fes_de25_computer_hw.tcl'
     if (component.read_bytes() != sources[COMPONENT]+INTERFACE.encode() or
             inputs['computer']['source_sha256'].get('fes_de25_computer_hw.tcl') != hashlib.sha256(component.read_bytes()).hexdigest()):

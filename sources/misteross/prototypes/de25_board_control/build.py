@@ -587,7 +587,7 @@ def main():
         if quartus_lock not in sources:
             sources[quartus_lock] = git("show", args.board_revision + ":" + quartus_lock).stdout
         overlap = set(sources) & set(overlay)
-        if overlap != (set(rom_transport.CORE_INPUTS) if args.external_rom else set()):
+        if overlap - (set(rom_transport.CORE_INPUTS) if args.external_rom else set()):
             raise ValueError("overlay unexpectedly replaces a captured board source")
         sources.update(overlay)
         selected = {"source_classification": "two-revision-diagnostic",
