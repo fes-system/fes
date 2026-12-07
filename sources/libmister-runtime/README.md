@@ -85,14 +85,15 @@ Software admission does not establish a sealed standard package or hardware
 acceptance. The ZX81-family models use the same shell: `fes.ts1000` and
 `fes.ts1500` declare the ZX81 cassette and SAVE, and `fes.zx80` declares the
 cassette only, with no `fes.media.zx81-tape-write`. None of the three accepts a
-firmware upload or the static expansion profile.
+firmware upload, and only the ZX81 package uses the static expansion profile.
 
 The same profile also admits the ROM-less DE25 `fes.ramtest` board-SDRAM
 test with the standard shell interfaces. This admission does not imply a
 sealed package, LPDDR coverage or hardware acceptance.
 
-The same profile admits seven firmware machines from a per-core contract table
-(`src/native/de25_core_contract.hpp`): `fes.spectrum` and `fes.spectrum128`
+The same profile admits any machine by the interfaces it declares, not by its
+core id (`kDe25MachineInterfaces` in `src/native/de25_core_contract.hpp`; see
+ARCHITECTURE.md). Today's packages are `fes.spectrum` and `fes.spectrum128`
 (the shell plus `fes.media.spectrum-tape` 2.0), `fes.spectrum-plus3` and
 `fes.pentagon` (the same plus `fes.media.spectrum-disk` 1.0 and, optional as on DE10,
 the controller that names the disk format: `fes.media.spectrum-disk-plus3` 1.0 or
@@ -106,15 +107,17 @@ plus relative mouse and the floppy with its write and geometry interfaces),
 `fes.pcxt-dos` (the shell plus `fes.media.pcxt-floppy` 1.0, its writable
 `fes.media.pcxt-floppy-write` 1.0, `fes.persistence.words` 1.0 and
 `fes.pcxt.machine` 1.0, on `fes.computer` 1.1; the other machines
-declare 1.0).
-Each adds `fes.fabric.firmware-upload` 1.0 and uses format 3: an Agilex
+declare 1.0). The same interfaces under another core id, or in another
+combination, are admitted the same way.
+Each firmware machine adds `fes.fabric.firmware-upload` 1.0 and uses format 3: an Agilex
 bitstream is programmed unchanged and the sealed ROM requirement names the
 image its upload endpoint takes (the PC/XT's is the 64 KiB system ROM window,
 4 KiB CGA font, and 4 KiB MDA font). Admission takes the declared size up to
 the upload limit and the launch checks it against the endpoint's FirmwareInfo.
 A package may declare any supported `fes.computer` minor from the lowest that
-has its interfaces. Any other interface set, format or version is refused
-before programming. The DE25 PC/XT's
+has its interfaces. An unknown required interface, a missing shell interface,
+an interface without the ones it extends, or any other format or version is
+refused before programming. The DE25 PC/XT's
 writable floppy restores its bound library disk before CPU release and saves
 it like the DE10 one; its active capabilities report the binding.
 `misteross/boards/de25nano/machine/driver_proof.py` runs this driver and its
