@@ -23,7 +23,7 @@ module fes_dreamcast_sq_stage_tb;
     endtask
     task automatic read_word(input int i,input int salt);
         #1;
-        check_ok(!in_ready && out_valid && selected_source==SQ);
+        check_ok(out_valid && selected_source==SQ);
         check_ok(out_data==32'(salt+i) && out_address=={in_line,5'(4*i)} && out_last==(i==7));
         step(); ++accepted;
     endtask
@@ -81,8 +81,49 @@ module fes_dreamcast_sq_stage_tb;
         read_word(0,500); reset=1; #1; check_ok(!out_valid && !in_ready); step();
         discarded+=7; reset=0; #1;
         check_ok(!out_valid && !order_block && selected_source==C2);
-        check_ok(accepted==17 && discarded==10);
-        $display("PASS SQ stage arbitration, 17 ordered downstream beats, 10 reset-cancelled words, ordered command fence");
+
+        // SQ reserve and repeat claim while external PVR units are pending.
+        // On the real bus PVR ownership persists across bubbles until last;
+        // it does not depend on the stream presenting valid every cycle.
+        ordered_access=1; out_ready=0;
+        for (int i=0;i<8;i++) input_word(i,600);
+        existing_owned=1; existing_owner=SQ; sort_offer=1;
+        in_valid=1; in_data=700; #1;
+        check_ok(!in_ready && selected_source==SQ && order_block);
+        step(); in_valid=0; sort_offer=0;
+        in_line=24'h800013;
+        for (int i=0;i<8;i++) begin
+            in_valid=1; in_data=32'(700+i); #1;
+            check_ok(in_ready && out_valid && order_block && selected_source==SQ);
+            step();
+            // The later Sort offer must not take over a tail that began first.
+            if (i==0) sort_offer=1;
+        end
+        in_data=800; #1;
+        check_ok(!in_ready && order_block); step(); in_valid=0;
+        out_ready=1;
+        in_line=24'h800012;
+        for (int i=0;i<8;i++) read_word(i,600);
+        existing_owned=0; #1;
+        check_ok(selected_source==SQ && order_block);
+        in_line=24'h800013;
+        for (int i=0;i<8;i++) read_word(i,700);
+        #1; check_ok(!order_block && selected_source==SORT);
+        // Model the upstream owner held across another packet's first offer
+        // and across an intervening valid bubble for both DMA sources.
+        in_valid=1;
+        for (int source=0; source<2; source++) begin
+            existing_owned=1; existing_owner=2'(source);
+            for (int grant=0; grant<2; grant++) begin
+                sort_offer=(grant==0); #1;
+                check_ok(!in_ready && selected_source==2'(source) && !out_valid);
+                repeat (3) step();
+            end
+        end
+        existing_owned=0; sort_offer=0; #1;
+        check_ok(in_ready && selected_source==SQ && !order_block);
+        check_ok(accepted==33 && discarded==10);
+        $display("PASS SQ stage arbitration, 33 ordered downstream beats, 10 reset-cancelled words, ordered command fence");
         $finish;
     end
 endmodule

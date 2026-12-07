@@ -12,36 +12,67 @@ module fes_dreamcast_sq_stage (
     output logic [31:0] out_data,
     input logic out_ready
 );
-    typedef enum logic [1:0] {EMPTY, FILL, DRAIN} state_t;
-    state_t state;
-    logic [2:0] lane;
-    logic [28:5] line_address;
-    logic [31:0] words [0:7];
-
-    wire pending = state != EMPTY;
+    // Count only committed packets. The uncommitted tail, if any, owns
+    // write_slot until word seven or a CPU watchdog abort.
+    logic read_slot, write_slot;
+    logic [1:0] committed;
+    logic [2:0] write_lane, read_lane;
+    logic [28:5] line_address [0:1];
+    logic [31:0] words [0:15];
+    wire partial = write_lane != 0;
+    wire pending = committed != 0 || partial;
     assign order_block = pending && ordered_access;
     localparam logic [1:0] C2 = 2'd0, SORT = 2'd1, SQ = 2'd2;
     assign selected_source = existing_owned ? existing_owner : pending ? SQ :
                              sort_offer ? SORT : in_valid ? SQ : C2;
-    assign in_ready = !reset && !abort_partial && !ta_reset && state != DRAIN && selected_source == SQ;
-    assign out_valid = !reset && !ta_reset && state == DRAIN;
-    assign out_last = &lane;
-    assign out_address = {line_address, lane, 2'b00};
-    assign out_data = words[lane];
+    // A waiting Sort source would win the next empty claim in depth one.
+    // Do not jump it at the boundary. A tail already admitted owns its slot.
+    wire defer_new_tail = !partial && committed != 0 && sort_offer;
+    assign in_ready = !reset && !abort_partial && !ta_reset && committed != 2 &&
+                      selected_source == SQ && !defer_new_tail;
+    assign out_valid = !reset && !ta_reset && committed != 0;
+    assign out_last = &read_lane;
+    assign out_address = {line_address[read_slot], read_lane, 2'b00};
+    assign out_data = words[{read_slot, read_lane}];
 
+    wire push = in_valid && in_ready;
+    wire pop = out_valid && out_ready;
+    wire commit_packet = push && (&write_lane);
+    wire release_packet = pop && out_last;
+`ifdef VERILATOR
+    assert property (@(posedge clk) disable iff (reset) committed <= 2);
+    // A reader and a writer never need a vendor-specific collision mode.
+    assert property (@(posedge clk) disable iff (reset)
+        out_valid && push |-> read_slot != write_slot);
+`endif
     always_ff @(posedge clk) begin
-        if (reset || (abort_partial && state == FILL)) begin
-            state <= EMPTY;
-            lane <= 0;
-        end else if (in_valid && in_ready) begin
-            if (state == EMPTY)
-                line_address <= in_line;
-            words[lane] <= in_data;
-            lane <= lane + 3'd1;
-            state <= (&lane) ? DRAIN : FILL;
-        end else if (out_valid && out_ready) begin
-            lane <= lane + 3'd1;
-            if (&lane) state <= EMPTY;
+        if (reset) begin
+            read_slot <= 0;
+            write_slot <= 0;
+            committed <= 0;
+            write_lane <= 0;
+            read_lane <= 0;
+        end else begin
+            case ({commit_packet, release_packet})
+                2'b10: committed <= committed + 2'd1;
+                2'b01: committed <= committed - 2'd1;
+                default: ;
+            endcase
+            if (abort_partial) begin
+                write_lane <= 0;
+            end else if (push) begin
+                if (!partial)
+                    line_address[write_slot] <= in_line;
+                words[{write_slot, write_lane}] <= in_data;
+                write_lane <= write_lane + 3'd1;
+                if (commit_packet)
+                    write_slot <= !write_slot;
+            end
+            if (pop) begin
+                read_lane <= read_lane + 3'd1;
+                if (release_packet)
+                    read_slot <= !read_slot;
+            end
         end
     end
 endmodule

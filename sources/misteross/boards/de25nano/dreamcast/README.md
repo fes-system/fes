@@ -52,10 +52,11 @@ AXI reply ends the stream as an ordinary scalar reply, so the cache can
 request the remaining words individually. DMA and loader writes cannot
 split an accepted line, and existing RAM tag invalidation still applies.
 
-The external-memory Holly system can stage one complete 32-byte SH-4
-store-queue packet. The selected owner retains its turn through the last
-accepted word, including capture and downstream stalls. Guest PVR/TA
-commands wait for the staged packet to reach Holly before they issue.
+The external-memory Holly system stages two 32-byte SH-4 store-queue
+packets. The CPU can fill the next packet while Holly drains the current
+one. The selected owner retains its turn through that packet's last
+accepted word. Ordered guest PVR/TA commands wait for both slots to drain,
+including any packet the CPU has only partially filled.
 Other boards and the private BRAM diagnostic retain the unbuffered path.
 
 The simulator preloads BIOS and settings bytes into the LPDDR4 model before
