@@ -582,5 +582,66 @@ if {[dict size $witness_pairs]} {
     }
 }
 close $alias_file
+proc isp_reset_row {out role args} {
+    puts $out [join [list $role {*}$args] "\t"]
+}
+proc isp_reset_timing {out model purpose kind selector} {
+    set paths [get_timing_paths -$kind {*}$selector -npaths 1]
+    if {[get_collection_size $paths] != 1} {error "missing $purpose $kind ISP-reset path at $model"}
+    foreach_in_collection path $paths {
+        set source [get_node_info -name [get_path_info -from $path]]
+        set sink [get_node_info -name [get_path_info -to $path]]
+        set arrival_pins {}
+        set arrival {}
+        foreach_in_collection point [get_path_info -arrival_points $path] {
+            set ref [get_point_info -node $point]
+            if {$ref eq ""} {continue}
+            set name [get_node_info -name $ref]
+            lappend arrival $name
+            if {[string first "$sink|" $name] == 0} {
+                lappend arrival_pins [lindex [split $name |] end]
+            }
+        }
+        isp_reset_row $out path $model $purpose $kind $source $sink [join $arrival_pins ,] \
+            [get_path_info -slack $path] [get_clock_info -name [get_path_info -from_clock $path]] \
+            [get_clock_info -name [get_path_info -to_clock $path]] [join $arrival ";"]
+    }
+}
+# The soft-reset pin census is separate from the timing races. A launch
+# reaches many control registers, but none may be on an asynchronous pin.
+set isp_witness_alias {dreamcast_guest|console|machine|pvr_display|soft_reset[1]~C4_X99_Y22_N0_I0_dff}
+set isp_witness_out [open [file join $output pvr-soft-reset-witness.tsv] w]
+if {[dict exists $pvr_tension $isp_witness_alias]} {
+    set isp_witness_reg [exact_register $isp_witness_alias]
+    set isp_witness_cell [get_node_info -cell $isp_witness_reg]
+    isp_reset_row $isp_witness_out cell $isp_witness_alias [get_cell_info -wysiwyg_type $isp_witness_cell]
+    foreach_in_collection pin [get_cell_info -in_pins $isp_witness_cell] {
+        foreach_in_collection driver [get_fanins $pin] {
+            isp_reset_row $isp_witness_out root $isp_witness_alias [get_pin_info -suffix $pin] [get_node_info -name $driver]
+        }
+    }
+    foreach_in_collection peer [get_fanouts $isp_witness_reg] {
+        isp_reset_row $isp_witness_out load $isp_witness_alias [get_node_info -name $peer]
+    }
+    set isp_witness_async_pins [get_pins -compatibility_mode -nocase {*|clrn *|prn *|aclr *|aset *|aload *|asdata}]
+    set isp_witness_async_loads [get_fanouts -through $isp_witness_async_pins $isp_witness_reg]
+    isp_reset_row $isp_witness_out async $isp_witness_alias [get_collection_size $isp_witness_async_pins] [get_collection_size $isp_witness_async_loads]
+    foreach_in_collection peer $isp_witness_async_loads {
+        isp_reset_row $isp_witness_out async-load $isp_witness_alias [get_node_info -name $peer]
+    }
+    set isp_witness_data [exact_register {dreamcast_guest|console|machine|pvr_display|write_data[1]}]
+    foreach_in_collection corner $corners {
+        set_operating_conditions $corner
+        update_timing_netlist
+        set model [get_operating_conditions_info -display_name $corner]
+        foreach kind {setup hold} {
+            foreach direction {-from -to} {
+                isp_reset_timing $isp_witness_out $model $direction $kind [list $direction $isp_witness_reg]
+            }
+            isp_reset_timing $isp_witness_out $model data-in $kind [list -from $isp_witness_data -to $isp_witness_reg]
+        }
+    }
+}
+close $isp_witness_out
 delete_timing_netlist
 project_close

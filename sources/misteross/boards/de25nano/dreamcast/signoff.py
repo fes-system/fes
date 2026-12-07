@@ -10,7 +10,7 @@ import subprocess
 from boards.de25nano.scanout import async_inputs as a, machine_findings, video_outputs
 
 HERE = Path(__file__).resolve().parent
-POLICY = 'de25-dreamcast-sidecar-signoff-v13'
+POLICY = 'de25-dreamcast-sidecar-signoff-v14'
 RECIPE = 'boards/de25nano/dreamcast/managed.py'
 GUEST = 'dreamcast_guest|'
 CAL = GUEST + 'calibration|'
@@ -35,15 +35,34 @@ BANK_SDC = 'EMIF_Qsys_emif_ddr4a_0_emif_io96b_lpddr4_510_rplrc7y.sdc'
 SAMPLER = GUEST + 'console|machine|renderer.frame|raster|texture_raster.sampler|'
 DIVIDE_LOAD = SAMPLER + 'full_load'
 TRACE_ALIAS_REPORT = 'trace-alias-witness.tsv'
+SOFT_RESET_REPORT = 'pvr-soft-reset-witness.tsv'
 REPORTS = {'loads.tsv', 'paths.tsv', 'divider.tsv', 'gdrom-release-copy.tsv',
            'pvr-tension.tsv', 'pvr-mux-cones.tsv', 'pvr-c2-cones.tsv', 'bank-b-ready.tsv',
            'trace-snapshot-loads.tsv', 'trace-snapshot-timing.tsv', 'pvr-connection-cones.tsv', 'pvr-connection-timing.tsv',
-           'pvr-capture-pins.tsv', TRACE_ALIAS_REPORT}
+           'pvr-capture-pins.tsv', TRACE_ALIAS_REPORT, SOFT_RESET_REPORT}
 SDRAM_REPORT = 'sdram-paths.tsv'
 CAL_META = GUEST + 'calibration_sync[0]'
 CAL_READY = GUEST + 'calibration_sync[1]'
 PVR_CONSOLE = GUEST + 'console|'
 PVR_MACHINE = PVR_CONSOLE + 'machine|'
+SOFT_RESET_DISPLAY = PVR_MACHINE + 'pvr_display|'
+SOFT_RESET_LOGICAL = SOFT_RESET_DISPLAY + 'soft_reset[1]'
+SOFT_RESET_ALIAS = SOFT_RESET_LOGICAL + '~C4_X99_Y22_N0_I0_dff'
+SOFT_RESET_DATA = SOFT_RESET_DISPLAY + 'write_data[1]'
+SOFT_RESET_REGION = PVR_MACHINE + 'renderer.frame|regions|state[1]'
+SOFT_RESET_IRQ = PVR_MACHINE + 'root_bus|normal_status[2]'
+SOFT_RESET_LOAD_DIGEST = '29835e9bed828609cd5e06097f9f20cae4a83ce2c0b3c6e575a198cf91d73f94'
+# Rated for the existing synchronous display SOFTRESET word, the frame's
+# ISP abort path and its render-event route to the root-bus status bit.
+SOFT_RESET_SOURCES = {
+    'dreamcast/fes_dreamcast_pvr_display.sv': '81e8315b375fa8212b91fc8c2c0452aad628ecb9f1dbcbb2ff9df5b585b9ab26',
+    'dreamcast/fes_sh4_bram_system.sv': '5b5fb62043fd88d097e4c8148d0afc5faf7941fe8afc339e91d521b19f9a6ffe',
+    'dreamcast/fes_holly_frame.sv': 'c43ce0e3a650490e5b9530576c42a7a567d8d597823d503c1f5eb19e5fa6329f',
+    'dreamcast/fes_holly_region.sv': '353e47579e6ace957b9725941e10ca4388527366d09ee28508c00e52cf111a6e',
+    'dreamcast/fes_holly_framebuffer.sv': 'fa5e1f42ef70e21cc917643310c1d74badb48e46fecded75acfa430a5da866f2',
+    'dreamcast/fes_dreamcast_root_bus.sv': 'e775f372e7962a7a1dc5385ff6f001a1fc422b737cce9e00bb94c38b66b1ebc2',
+    'dreamcast/fes_de25_dreamcast_system.sv': '3c86bff577f5b8bf5b0aefe3389643a1d509948170cdd19f0642b93229562f18',
+}
 TRACE_SCOPE = PVR_CONSOLE + 'gdrom|'
 STARTED = TRACE_SCOPE + 'started'
 STARTED_BITS = 'started-bits.tsv'
@@ -592,7 +611,8 @@ def pvr_tension_endpoints(drc):
         return []
     _, rows = machine_findings.table(drc, 'TMC-20602')
     return sorted({row[0] for row in rows
-                   if row[0] == CHANNEL_OWNER_COPY or PVR_TENSION_NAME.fullmatch(row[0]) or PVR_LOCAL_ADVISORY.fullmatch(row[0])
+                   if row[0] in (CHANNEL_OWNER_COPY, SOFT_RESET_ALIAS)
+                   or PVR_TENSION_NAME.fullmatch(row[0]) or PVR_LOCAL_ADVISORY.fullmatch(row[0])
                    or PVR_TRANSFER.fullmatch(row[0]) or PVR_MUX_ALIAS.fullmatch(row[0])})
 
 
@@ -1193,7 +1213,79 @@ def verify_fitted_connections(reports, endpoints, mux_grants, trace_buses=()):
     return links, trace_pairs, verify_channel_owner(neighbors, endpoints)
 
 
-def verify_pvr_tension(reports, endpoints, mux_grants=None, c2_links=(), connections=(), owner_copy=False):
+def verify_soft_reset(reports, endpoints):
+    rows = (reports / SOFT_RESET_REPORT).read_text().splitlines()
+    if SOFT_RESET_ALIAS not in endpoints:
+        require(not rows, 'unscheduled PVR SOFTRESET proof')
+        return {}
+    comb = SOFT_RESET_LOGICAL + '~.comb'
+    roles = {
+        ('-from', 'setup'): (SOFT_RESET_ALIAS, SOFT_RESET_REGION,
+                             PVR_MACHINE + 'renderer.frame|aborting|combout'),
+        ('-from', 'hold'): (SOFT_RESET_ALIAS, SOFT_RESET_IRQ,
+                            PVR_MACHINE + 'root_bus|i945~0|combout'),
+        ('-to', 'setup'): (FABRIC_RELEASE, SOFT_RESET_ALIAS, comb + '|ena'),
+        ('-to', 'hold'): (SOFT_RESET_DATA, SOFT_RESET_ALIAS, comb + '|d'),
+        ('data-in', 'setup'): (SOFT_RESET_DATA, SOFT_RESET_ALIAS, comb + '|d'),
+        ('data-in', 'hold'): (SOFT_RESET_DATA, SOFT_RESET_ALIAS, comb + '|d'),
+    }
+    expected = {(corner, purpose, kind) for corner in video_outputs.MODELS for purpose, kind in roles}
+    roots, fanout, timing = {}, set(), {}
+    cell_seen = async_seen = False
+    for line in rows:
+        row = tuple(line.split('\t'))
+        if len(row) == 3 and row[0] == 'cell':
+            require(not cell_seen and row[1:] == (SOFT_RESET_ALIAS, 'tennm_ff_hipi'), 'wrong fitted SOFTRESET cell')
+            cell_seen = True
+        elif len(row) == 4 and row[0] == 'root':
+            _, node, pin, peer = row
+            peers = roots.setdefault(pin, set())
+            require(node == SOFT_RESET_ALIAS and pin in ('clk', 'd') and peer and peer not in peers,
+                    'unexpected fitted SOFTRESET pin root')
+            peers.add(peer)
+        elif len(row) == 3 and row[0] == 'load':
+            _, node, peer = row
+            require(node == SOFT_RESET_ALIAS and peer.startswith(PVR_CONSOLE) and peer not in fanout,
+                    'unexpected or repeated SOFTRESET load')
+            fanout.add(peer)
+        elif len(row) == 4 and row[0] == 'async':
+            _, node, inventory, count = row
+            require(not async_seen and node == SOFT_RESET_ALIAS and inventory.isdecimal() and int(inventory) > 0
+                    and count == '0', 'unproved or nonempty SOFTRESET asynchronous pin fanout')
+            async_seen = True
+        else:
+            require(len(row) == 11 and row[0] == 'path', 'malformed fitted SOFTRESET path')
+            _, corner, purpose, kind, source, sink, pin, slack, launch, latch, path = row
+            key = corner, purpose, kind
+            require(key in expected and launch == latch == BUS, 'unexpected SOFTRESET path clock or corner')
+            expected_source, expected_sink, waypoint = roles[purpose, kind]
+            points = path.split(';')
+            require((source, sink, pin) == (expected_source, expected_sink, 'd')
+                    and points[:2] == [source, source + '|q']
+                    and points[-2:] == [sink + '|d', sink] and waypoint in points[2:-2],
+                    'wrong fitted SOFTRESET data, abort or render-event path')
+            if sink == SOFT_RESET_ALIAS:
+                require(points[-4:-2] == [waypoint, comb + '|q'], 'missing SOFTRESET bit-one write branch')
+            value = a.number(slack, 'SOFTRESET ' + kind)
+            timing[corner, purpose, kind] = (source, sink, value)
+            expected.remove(key)
+    require(cell_seen and async_seen and not expected, 'incomplete fitted SOFTRESET cell, async inventory or timing')
+    controls = {FABRIC_RELEASE, CAL_READY, CONTROLLER_COPY, PVR_CONSOLE + 'boot_loader|running'}
+    data_roots = controls | {SOFT_RESET_DATA, SOFT_RESET_DISPLAY + 'write_pending'} | {
+        SOFT_RESET_DISPLAY + f'write_slot[{bit}]' for bit in range(8)}
+    require(roots == {'clk': {HOLLY_CLOCK_NODE}, 'd': data_roots}, 'changed SOFTRESET word decode or bit data')
+    digest = hashlib.sha256(('\n'.join(sorted(fanout)) + '\n').encode()).hexdigest()
+    require(len(fanout) == 9171 and digest == SOFT_RESET_LOAD_DIGEST
+            and {SOFT_RESET_REGION, SOFT_RESET_IRQ} <= fanout, 'changed fitted SOFTRESET load inventory')
+    for corner in video_outputs.MODELS:
+        require(timing[corner, 'data-in', 'hold'] == timing[corner, '-to', 'hold'] and
+                timing[corner, '-to', 'setup'][2] <= timing[corner, 'data-in', 'setup'][2],
+                'SOFTRESET bit-one data timing disagrees with its worst paths')
+    return {key: value for key, value in timing.items() if key[1] != 'data-in'}
+
+
+def verify_pvr_tension(reports, endpoints, mux_grants=None, c2_links=(), connections=(), owner_copy=False,
+                        soft_reset_timing=None):
     # Each fitted advisory must have setup and hold in both directions at
     # every corner. The only other clock pair is the related SH-4 issue
     # clock into the named bus-side DMA captures. Never accept a cut or
@@ -1249,6 +1341,10 @@ def verify_pvr_tension(reports, endpoints, mux_grants=None, c2_links=(), connect
         expected.remove(key)
         slack = a.number(slack, 'PVR bus ' + kind)
         require(slack >= 0, 'negative PVR bus path slack')
+        if target == SOFT_RESET_ALIAS:
+            require(soft_reset_timing is not None and
+                    soft_reset_timing.get((corner, direction, kind)) == (source, sink, slack),
+                    'SOFTRESET witness differs from the original worst path')
         minimum[target] = min(minimum.get(target, slack), slack)
     require(not expected, 'missing fitted PVR bus paths')
     require(used_connections == set(connections), 'fitted PVR connection has no matching worst-path report')
@@ -1500,7 +1596,8 @@ def verify(directory, review):
     mux_grants = verify_pvr_mux_cones(reports, pvr)
     c2_links = verify_pvr_c2_cones(reports, pvr)
     connections, trace_connections, owner_copy = verify_fitted_connections(reports, pvr, mux_grants, trace_buses)
-    pvr_timing = verify_pvr_tension(reports, pvr, mux_grants, c2_links, connections, owner_copy)
+    soft_reset = verify_soft_reset(reports, pvr)
+    pvr_timing = verify_pvr_tension(reports, pvr, mux_grants, c2_links, connections, owner_copy, soft_reset)
     timestamp_worst = None
     if needs_started_bits(trace_rows):
         for tree in (Path(directory), output / 'project-inputs'):
@@ -1535,6 +1632,9 @@ def verify(directory, review):
             verify_reviewed_source(tree / 'combined/hps/project', name, digest)
         if trace_aliases:
             for name, digest in TRACE_ALIAS_SOURCES.items():
+                verify_reviewed_source(tree / 'combined/hps/project', name, digest)
+        if soft_reset:
+            for name, digest in SOFT_RESET_SOURCES.items():
                 verify_reviewed_source(tree / 'combined/hps/project', name, digest)
     findings = review_findings(drc, loads, pvr_timing)
     if trace_rows:
