@@ -714,6 +714,8 @@ verify construction and reject old mutation authority.
 
 A sealed DE10-Nano `fes.pc386` package declares the optional interface
 `fes.capture.pc386-native` 1.0 to identify its native capture buffer format.
+The runtime offers the capture to a machine that also declares
+`fes.pc386.machine` 1.x (required), whatever its core ID.
 On 32-bit ARM Linux the `fes-gp-v1` session reports this interface in its
 active capabilities. The runtime checks this capability, runtime instance,
 exact active package ID and core generation on every capture call.
