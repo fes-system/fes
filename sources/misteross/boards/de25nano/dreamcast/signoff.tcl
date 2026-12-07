@@ -216,10 +216,10 @@ foreach_in_collection corner $corners {
     set model [get_operating_conditions_info -display_name $corner]
     dict for {bit nodes} $bit_chains {
         lassign $nodes counter stage retired
-        foreach {role selector} [list data-in [list -from $counter -to $stage] \
+        foreach {role bit_selector} [list data-in [list -from $counter -to $stage] \
                 data-out [list -from $stage -to $retired] worst-in [list -to $stage] worst-out [list -from $stage]] {
             foreach kind {setup hold} {
-                set paths [get_timing_paths -$kind {*}$selector -npaths 1]
+                set paths [get_timing_paths -$kind {*}$bit_selector -npaths 1]
                 if {[get_collection_size $paths] != 1} {error "missing $kind $role timestamp bit $bit at $model"}
                 foreach_in_collection path $paths {
                     puts $bit_timing [join [list $model $bit $role $kind \
