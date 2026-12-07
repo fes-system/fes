@@ -89,8 +89,8 @@ def publisher(args, publisher_bin):
 
 
 def stage(store, spec_path, key, channel_key_dir, root_pubkey, output, publisher_bin=None):
-    output = Path(output).absolute()
-    if output.exists():
+    output = Path(output).absolute().parent.resolve() / Path(output).name
+    if output.exists() or output.is_symlink():
         raise FileExistsError(output)
     for name in CHANNEL_KEY_FILES:
         if not (Path(channel_key_dir) / name).is_file():
@@ -101,15 +101,15 @@ def stage(store, spec_path, key, channel_key_dir, root_pubkey, output, publisher
     with tempfile.TemporaryDirectory(dir=output.parent, prefix=".nightly-") as tmp:
         spec_file = Path(tmp) / "nightly-spec.json"
         spec_file.write_text(json.dumps(spec, indent=2) + "\n")
-        feed = Path(tmp) / "feed"
-        publisher(["publish", "--spec", str(spec_file), "--key", str(key), "--output", str(feed)], publisher_bin)
-        for name in CHANNEL_KEY_FILES:
-            shutil.copyfile(Path(channel_key_dir) / name, feed / name)
-        verified = publisher(["verify", "--dir", str(feed), "--pubkey", root_pubkey, "--delegated",
-                              "--channel", CHANNEL, "--check-blobs"], publisher_bin)
-        feed.rename(output)
+        # The publisher makes output a link to a fresh generation directory.
+        publisher(["publish", "--spec", str(spec_file), "--key", str(key), "--output", str(output)], publisher_bin)
+    feed = output.resolve()
+    for name in CHANNEL_KEY_FILES:
+        shutil.copyfile(Path(channel_key_dir) / name, feed / name)
+    verified = publisher(["verify", "--dir", str(feed), "--pubkey", root_pubkey, "--delegated",
+                          "--channel", CHANNEL, "--check-blobs"], publisher_bin)
     published = {(c["compatibility"]["platform"], c["core_id"]) for c in verified["index"]["cores"]}
-    return dict(output=str(output), index_sha256=verified["index_sha256"],
+    return dict(output=str(output), feed=str(feed), index_sha256=verified["index_sha256"],
                 channel_key_serial=verified["channel_key"]["serial"],
                 channel_key=verified["channel_key"]["public_key_hex"],
                 blobs_checked=verified["blobs_checked"],
@@ -139,7 +139,7 @@ def mirror(remote, local):
 
 def upload(feed, host, origin_root=ORIGIN_ROOT):
     """Upload a staged feed as a new generation, then switch v2/nightly to it."""
-    feed = Path(feed)
+    feed = Path(feed).resolve()
     index_sha = hashlib.sha256((feed / "index.json").read_bytes()).hexdigest()
     for name in ("index.json.sig", *CHANNEL_KEY_FILES):
         if not (feed / name).is_file():

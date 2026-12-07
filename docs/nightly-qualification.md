@@ -171,6 +171,47 @@ older invocation cannot rewind a newer checkpoint. Pending cells, including
 cells outside today's release scope, are visible in `state.json`. Retain the
 objects, verdict evidence and sets used by supported releases and rollback.
 
+### Nightly catalog
+
+Every cell's current qualified object is the official `nightly` channel
+([ADR 0009](adr/0009-release-channels-and-cadence.md)).
+`scripts/nightly_catalog.py` takes each cell with an `object` in
+`state.json`, re-checks its tree identity, PASS evidence and package
+identity, and publishes the rows of
+[`config/catalog-v2/official.toml`](../config/catalog-v2/official.toml) that
+have a qualified cell, pointed at that cell's archive. A qualified cell with
+no official row (and not MENU) is reported as `unlisted` and left out. Spec
+metadata, such as `release_scope`, is unchanged, so held-back cores stay
+held back.
+
+The index is signed with the farm's nightly key, not the pinned key, and
+kits accept it through the channel key certificate
+([catalog README](../config/catalog-v2/README.md#nightly-channel-key)).
+The key and certificate live on Powerboat in `~/.config/fes-catalog/`
+(`nightly-signing.pem`, `nightly-channel-key/`), backed up on wizball at the
+same path. The store lives on chip, so Powerboat mirrors the current objects
+first:
+
+```sh
+python3 scripts/nightly_catalog.py mirror \
+  --remote-store chip-30x0-ai-dev:.local/share/fes-qualification/store \
+  --store ~/fes-scratch/nightly-catalog/store-mirror
+python3 scripts/nightly_catalog.py stage --store ~/fes-scratch/nightly-catalog/store-mirror \
+  --key ~/.config/fes-catalog/nightly-signing.pem \
+  --channel-key ~/.config/fes-catalog/nightly-channel-key \
+  --root-pubkey ~/.config/fes-catalog/official-signing.pub \
+  --output ~/fes-scratch/nightly-catalog/staged/nightly-$(date -u +%Y%m%d)
+```
+
+`stage` verifies the feed against the pinned key through the certificate
+(`verify --delegated --check-blobs`) and prints the index digest and the
+cells it published. `upload --feed DIR --host HOST` copies a staged feed to
+a new `generations/nightly-gen-*` directory on the catalog origin (hard
+links into the previous generation for unchanged blobs) and switches
+`v2/nightly` to it; the previous generation stays for rollback. The origin's
+Caddy site serves `channel-key.json` and its `.sig` with `no-cache`, like the
+index. Upload only from a host that already trusts the origin's SSH host key.
+
 ### Powerboat and chip deployment
 
 The chip build runner keeps the persistent store at
