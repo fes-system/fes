@@ -103,7 +103,8 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
     logic [46:0] mip_area;
     logic signed [2:0][27:0] mip_dx, mip_dy;
     fes_holly_triangle triangle (
-        .clk, .reset, .tri_valid(submit_triangle), .clip_rows(!resolve_pass), .skip_depth(resolve_pass), .span_first(resolve ? span_first : 10'd0), .span_last_x, .tri_ready, .tri_x, .tri_y, .tri_depth,
+        .clk, .reset, .visibility_rows(visibility_pass),
+        .discard_rows(cmd_valid && cmd_ready && cmd_op != TRIANGLE), .tri_valid(submit_triangle), .clip_rows(!resolve_pass), .skip_depth(resolve_pass), .span_first(resolve ? span_first : 10'd0), .span_last_x, .tri_ready, .tri_x, .tri_y, .tri_depth,
         .fragment_valid, .fragment_ready, .wide_coordinates, .mip_setup_valid, .mip_area, .mip_dx, .mip_dy,
         .fragment_x, .fragment_y, .fragment_depth, .triangle_area, .fragment_weights
     );

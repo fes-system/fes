@@ -31,6 +31,10 @@ to the walker while later rows are still being scanned. Rows with the same
 first column reuse the edge and depth offsets. For a new column the offset
 calculation begins at its most significant set bit, with the same integer
 arithmetic and depth rounding.
+Once visibility has visited a complete row, it retains a conservative lower
+bound for that row's stored depth. Later spans skip the per-pixel test when
+their maximum depth is strictly below that bound. The bound is reset between
+tiles and when leaving the visibility pass.
 Opaque resolve reads the tags in tile-row order. Each contiguous run of
 matching valid tags becomes a shading span. A tile holds at most 1,024 of these
 runs, one per pixel in the worst case. Holly groups them into 32 buckets by

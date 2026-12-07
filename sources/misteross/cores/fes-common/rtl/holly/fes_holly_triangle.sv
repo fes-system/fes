@@ -1,7 +1,7 @@
 // Generates covered fragments for one tile. Vertices use signed 12.14 or
 // 18.8 tile-local coordinates, with unsigned 32-bit reciprocal depth.
 module fes_holly_triangle (
-    input  logic clk, reset,
+    input  logic clk, reset, visibility_rows, discard_rows,
     input  logic tri_valid, clip_rows, skip_depth, wide_coordinates,
     input logic [9:0] span_first,
     input logic [4:0] span_last_x,
@@ -129,8 +129,51 @@ module fes_holly_triangle (
     // scan_y is the first row not yet written. Consume older rows without
     // waiting for the scan to finish, never reading the slot being written.
     wire row_available = !scanning || fragment_y < scan_y;
-    wire empty_row = state == ROW_BOUNDS && row_available && row_left >= row_end;
-    wire change_offset = state == ROW_BOUNDS && row_available && row_left < row_end && row_left[4:0] != offset_x;
+    // A complete visibility row guarantees every stored depth is at least
+    // the smallest incoming depth along the row, including failed Z tests.
+    // Discard one 8-bit step of integer depth plus the 12 fractional bits.
+    typedef logic signed [16:0] depth_bucket_t;
+    typedef logic signed [17:0] endpoint_t;
+    wire depth_bucket_t bucket_origin = depth_bucket_t'(depth_row >>> 20);
+    // The opposite endpoint is conservatively evaluated at x=32.
+    wire depth_bucket_t bucket_span = depth_bucket_t'(depth_dx >>> 15);
+    wire range_ok = depth_row[80:36] == {45{depth_row[36]}} &&
+                    depth_dx[80:31] == {50{depth_dx[31]}};
+    wire endpoint_t bucket_end = endpoint_t'(bucket_origin) + endpoint_t'(bucket_span);
+    wire endpoint_t low_bucket = bucket_span[16] ? bucket_end : endpoint_t'(bucket_origin);
+    wire endpoint_t high_bucket = bucket_span[16] ? endpoint_t'(bucket_origin) : bucket_end;
+    logic [15:0] row_floor [32];
+    // A zero entry is the unlearned state. Clear the 32 words serially
+    // during the first triangle's setup. A short setup safely bypasses it.
+    logic [5:0] scrub;
+    wire [15:0] stored_floor = row_floor[fragment_y];
+    wire [15:0] new_floor = low_bucket[17] || low_bucket < 18'sd3 ? 16'd0 :
+                            low_bucket[16] ? 16'hfffd : low_bucket[15:0] - 16'd2;
+    wire skip_hidden_row = visibility_rows && scrub[5] && range_ok && stored_floor != 0 &&
+                           high_bucket < $signed({2'b00,stored_floor});
+    logic learn_full_row;
+    logic [15:0] pending_floor;
+    wire sweeping = !scrub[5];
+    wire retire_floor = advance && end_row && fragment_valid && learn_full_row;
+    always_ff @(posedge clk) begin
+        if (reset || discard_rows || !visibility_rows) begin
+            scrub <= 0;
+            learn_full_row <= 0;
+        end else begin
+            if (sweeping) scrub <= scrub + 1'b1;
+            if (state == ROW_BOUNDS && row_available) begin
+                learn_full_row <= !sweeping && range_ok && row_left == 0 && row_end == 32 &&
+                                  !skip_hidden_row && new_floor != 0;
+                pending_floor <= new_floor;
+            end
+            if (advance && !fragment_valid) learn_full_row <= 0;
+            if (sweeping || retire_floor)
+                row_floor[sweeping ? scrub[4:0] : fragment_y] <= sweeping ? 16'd0 : pending_floor;
+        end
+    end
+
+    wire empty_row = state == ROW_BOUNDS && row_available && (row_left >= row_end || skip_hidden_row);
+    wire change_offset = state == ROW_BOUNDS && row_available && row_left < row_end && !skip_hidden_row && row_left[4:0] != offset_x;
     wire final_row = fragment_y == (clip_rows ? last_row : 5'd31);
     wire step_y = (advance && end_row) || empty_row;
 
