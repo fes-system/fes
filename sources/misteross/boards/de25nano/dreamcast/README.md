@@ -440,6 +440,11 @@ generated FIFO and its parent against the reviewed sources, records the
 original and derived parent digests in `combined/hps/generation.json`, and
 verifies the one-parameter change before and after the compile.
 
+The same build enables inferred RAM for the HPS SDRAM adapter’s 16-entry,
+441-bit AXI read-response FIFO. It checks the generated adapter, interconnect
+and FIFO sources and records the derived wrapper digest. The change applies
+inside the read FIFO wrapper, leaving the adapter and write FIFO settings intact.
+
 On the managed Linux DE25 kit, use kit software built from the same revision.
 Stage the sealed core package under the runtime's existing package root (for
 development, `/tmp/fogcast-development/core-packages`). With the ordinary MENU
