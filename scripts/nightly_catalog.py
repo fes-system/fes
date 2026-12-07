@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""Publish the farm's qualified core packages as the official nightly catalog.
+
+ADR 0009: each board/core cell reaches nightly with every passing farm build.
+`stage` reads the qualification store's current object per cell, re-verifies
+it, signs a nightly index with the farm's nightly key and checks the result
+against the pinned root key through the channel key certificate (ADR 0010).
+`upload` puts a staged feed live as a new generation on the catalog origin.
+"""
+import argparse
+import hashlib
+import json
+from pathlib import Path
+import secrets
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+
+import nightly_qualification as nq
+from core_dev_accept import candidate_arguments
+
+
+ROOT = Path(__file__).resolve().parents[1]
+FOGCAST = ROOT / "sources/FogCast"
+SPEC = ROOT / "config/catalog-v2/official.toml"
+SOURCE_ID = "org.fes.official"
+CHANNEL = "nightly"
+CHANNEL_KEY_FILES = ("channel-key.json", "channel-key.json.sig")
+PLATFORMS = {"de10-nano": "de10_nano", "de25-nano": "de25_nano"}
+ORIGIN_ROOT = "/srv/fes-catalog"
+
+
+def qualified_cells(store):
+    """Map (platform, core_id) to the verified archive of each cell's current object."""
+    state = nq.read(store / "state.json")
+    cells = {}
+    for name, cell in sorted(state["cells"].items()):
+        if "object" not in cell:
+            continue
+        board, core = name.split("/", 1)
+        if board not in PLATFORMS:
+            raise ValueError("unknown board in qualification store: " + board)
+        identity = nq.hex_digest(cell["object"])
+        root = store / "objects" / identity
+        if not root.is_dir() or nq.tree_identity(root) != identity:
+            raise ValueError("missing or corrupt qualified object " + identity)
+        qualification = nq.read(root / "qualification.json")
+        request = qualification["request"]
+        nq.verify_evidence(store, qualification["receipt"])
+        if qualification["receipt"].get("verdict") != "PASS":
+            raise ValueError("qualified object without a PASS verdict: " + identity)
+        provenance = {}
+        candidate_arguments(root / "prepared.json", provenance)
+        if (request["board"], request["core"], request["package_id"], request["prepared_sha256"]) != (
+                board, core, provenance["package_id"], provenance["prepared_sha256"]):
+            raise ValueError("qualification and package identities differ for " + name)
+        prepared = nq.read(root / "prepared.json")
+        cells[(PLATFORMS[board], core)] = dict(
+            object=identity, main=request["main"], package_id=request["package_id"],
+            archive=str(root / prepared["archive"]["path"]), archive_sha256=prepared["archive"]["sha256"])
+    return cells
+
+
+def nightly_spec(spec_path, cells):
+    """The official spec's rows that have a qualified cell, pointed at its archive."""
+    spec = tomllib.loads(Path(spec_path).read_text())
+    if spec.get("publisher_id") != SOURCE_ID:
+        raise ValueError("spec is not the official catalog")
+    rows, used = [], set()
+    for row in spec.get("cores", []):
+        platform = row.get("compatibility", {}).get("platform", "de10_nano")
+        cell = cells.get((platform, row["core_id"]))
+        if cell is None:
+            continue
+        used.add((platform, row["core_id"]))
+        rows.append(dict(row, archive=cell["archive"]))
+    if not rows:
+        raise ValueError("no qualified cell has an official catalog row")
+    unlisted = sorted(f"{p}/{c}" for p, c in set(cells) - used if c != "fes.menu")
+    return dict(publisher_id=SOURCE_ID, channel=CHANNEL, cores=rows), unlisted
+
+
+def publisher(args, publisher_bin):
+    command = [publisher_bin] if publisher_bin else ["go", "run", "./cmd/fes-catalog-publish"]
+    result = subprocess.run(command + args, cwd=FOGCAST, check=True, stdout=subprocess.PIPE, text=True)
+    return json.loads(result.stdout)
+
+
+def stage(store, spec_path, key, channel_key_dir, root_pubkey, output, publisher_bin=None):
+    output = Path(output).absolute()
+    if output.exists():
+        raise FileExistsError(output)
+    for name in CHANNEL_KEY_FILES:
+        if not (Path(channel_key_dir) / name).is_file():
+            raise FileNotFoundError(Path(channel_key_dir) / name)
+    cells = qualified_cells(store)
+    spec, unlisted = nightly_spec(spec_path, cells)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=output.parent, prefix=".nightly-") as tmp:
+        spec_file = Path(tmp) / "nightly-spec.json"
+        spec_file.write_text(json.dumps(spec, indent=2) + "\n")
+        feed = Path(tmp) / "feed"
+        publisher(["publish", "--spec", str(spec_file), "--key", str(key), "--output", str(feed)], publisher_bin)
+        for name in CHANNEL_KEY_FILES:
+            shutil.copyfile(Path(channel_key_dir) / name, feed / name)
+        verified = publisher(["verify", "--dir", str(feed), "--pubkey", root_pubkey, "--delegated",
+                              "--channel", CHANNEL, "--check-blobs"], publisher_bin)
+        feed.rename(output)
+    published = {(c["compatibility"]["platform"], c["core_id"]) for c in verified["index"]["cores"]}
+    return dict(output=str(output), index_sha256=verified["index_sha256"],
+                channel_key_serial=verified["channel_key"]["serial"],
+                channel_key=verified["channel_key"]["public_key_hex"],
+                blobs_checked=verified["blobs_checked"],
+                cores=[dict(platform=p, core_id=c, main=cells[(p, c)]["main"], object=cells[(p, c)]["object"])
+                       for p, c in sorted(published)],
+                unlisted=unlisted)
+
+
+def mirror(remote, local):
+    """Copy a remote store's state and current qualified objects for `stage`."""
+    host, path = remote.split(":", 1)
+    local = Path(local)
+    (local / "objects").mkdir(parents=True, exist_ok=True)
+    (local / "evidence").mkdir(parents=True, exist_ok=True)
+    subprocess.run(["rsync", "-a", f"{host}:{path}/state.json", str(local / "state.json")], check=True)
+    for cell in nq.read(local / "state.json")["cells"].values():
+        if "object" not in cell:
+            continue
+        identity = nq.hex_digest(cell["object"])
+        subprocess.run(["rsync", "-a", "--delete", f"{host}:{path}/objects/{identity}/",
+                        str(local / "objects" / identity) + "/"], check=True)
+        receipt = nq.read(local / "objects" / identity / "qualification.json")["receipt"]
+        evidence = nq.hex_digest(receipt["evidence_sha256"])
+        subprocess.run(["rsync", "-a", f"{host}:{path}/evidence/{evidence}", str(local / "evidence" / evidence)],
+                       check=True)
+
+
+def upload(feed, host, origin_root=ORIGIN_ROOT):
+    """Upload a staged feed as a new generation, then switch v2/nightly to it."""
+    feed = Path(feed)
+    index_sha = hashlib.sha256((feed / "index.json").read_bytes()).hexdigest()
+    for name in ("index.json.sig", *CHANNEL_KEY_FILES):
+        if not (feed / name).is_file():
+            raise FileNotFoundError(feed / name)
+    generation = f"{CHANNEL}-gen-{index_sha[:12]}-{secrets.randbelow(1 << 32)}"
+    live = f"{origin_root}/v2/{CHANNEL}"
+    previous = subprocess.run(["ssh", host, "readlink", live], stdout=subprocess.PIPE, text=True).stdout.strip()
+    link_dest = [f"--link-dest={origin_root}/generations/{Path(previous).name}"] if previous else []
+    subprocess.run(["rsync", "-a", "--chmod=D755,F644", *link_dest, str(feed) + "/",
+                    f"{host}:{origin_root}/generations/{generation}/"], check=True)
+    switch = (f"set -e; cd {origin_root}/v2; ln -sfn ../generations/{generation} .{CHANNEL}.tmp; "
+              f"mv -T .{CHANNEL}.tmp {CHANNEL}; readlink {CHANNEL}")
+    subprocess.run(["ssh", host, switch], check=True)
+    return dict(generation=generation, previous=previous or None, index_sha256=index_sha)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    m = commands.add_parser("mirror", help="copy a remote store's current qualified objects")
+    m.add_argument("--remote-store", required=True, metavar="HOST:PATH")
+    m.add_argument("--store", type=Path, required=True)
+    s = commands.add_parser("stage", help="sign and verify a nightly feed from the qualification store")
+    s.add_argument("--store", type=Path, required=True)
+    s.add_argument("--spec", type=Path, default=SPEC)
+    s.add_argument("--key", type=Path, required=True, help="nightly signing private key")
+    s.add_argument("--channel-key", type=Path, required=True,
+                   help="directory holding channel-key.json and its root signature")
+    s.add_argument("--root-pubkey", required=True, help="pinned official public key (hex or file)")
+    s.add_argument("--output", type=Path, required=True)
+    s.add_argument("--publisher", help="prebuilt fes-catalog-publish binary (default: go run)")
+    u = commands.add_parser("upload", help="make a staged feed the live nightly channel")
+    u.add_argument("--feed", type=Path, required=True)
+    u.add_argument("--host", required=True)
+    u.add_argument("--origin-root", default=ORIGIN_ROOT)
+    args = parser.parse_args()
+    if args.command == "mirror":
+        mirror(args.remote_store, args.store)
+        return 0
+    if args.command == "stage":
+        root_pubkey = args.root_pubkey
+        if Path(root_pubkey).exists():
+            root_pubkey = str(Path(root_pubkey).resolve())
+        result = stage(args.store.resolve(), args.spec.resolve(), args.key.resolve(), args.channel_key.resolve(),
+                       root_pubkey, args.output, args.publisher)
+    else:
+        result = upload(args.feed, args.host, args.origin_root)
+    json.dump(result, sys.stdout, indent=2)
+    print()
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (KeyError, ValueError, OSError, subprocess.SubprocessError) as error:
+        sys.exit("nightly catalog: " + str(error))
