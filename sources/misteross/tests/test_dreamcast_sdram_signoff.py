@@ -101,6 +101,9 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
         alias = root + 'vram|word_address[22]~15xsyn_37_' + tail
         grant = machine + 'renderer.select_direct~DUPLICATE_' + tail
         dma = machine + 'system_cpu|dmac|state[2]~DUPLICATE'
+        fitted_controls = (machine + 'system_cpu|dmac|channel[0]~DUPLICATE',
+                           machine + 'renderer.frame|start_pending',
+                           machine + 'c2dma|lmmode[1]~' + tail)
         region = signoff.PVR_MUX_REGION + 'bg_colors[2][23]'
         bus = signoff.BUS
         self.assertIsNotNone(signoff.PVR_MUX_ALIAS.fullmatch(alias))
@@ -130,12 +133,19 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
             signoff.verify_pvr_mux_cones(reports, [alias])
             path_file.write_text(paths)
             self.assertEqual(signoff.verify_pvr_tension(reports, [alias]), {alias: '0.19'})
+            for peer in fitted_controls:
+                path_file.write_text(paths.replace(dma, peer, 1))
+                self.assertEqual(signoff.verify_pvr_tension(reports, [alias]), {alias: '0.19'})
+                self.assertFalse(signoff.pvr_mux_peer(alias, peer, '-from'))
             for invalid in ('', cones.splitlines()[1], cones.replace(grant, dma),
+                            cones.replace(grant, fitted_controls[0]),
                             cones.replace(region, machine + 'renderer.frame|decoder|ready')):
                 cone_file.write_text(invalid)
                 with self.assertRaisesRegex(BuildError, 'PVR (mux cone|grant or region connection)'):
                     signoff.verify_pvr_mux_cones(reports, [alias])
             for invalid in (paths.replace(dma, machine + 'g1|rom_status[0]', 1),
+                            paths.replace(dma, fitted_controls[0].replace('channel[0]', 'channel[1]'), 1),
+                            paths.replace(dma, fitted_controls[2].replace('lmmode[1]', 'destination[1]'), 1),
                             paths.replace(region, machine + 'renderer.frame|decoder|ready', 1),
                             paths.replace(bus, signoff.CPU, 1),
                             paths.replace('\t0.19\t', '\t-0.01\t', 1)):
@@ -171,6 +181,18 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
         self.assertTrue(signoff.pvr_transfer_peer(pio, signoff.CAL_READY, '-to'))
         self.assertFalse(signoff.pvr_transfer_peer(pio, signoff.CAL_READY, '-from'))
         self.assertFalse(signoff.pvr_transfer_peer(pio, signoff.CAL_META, '-to'))
+        self.assertTrue(signoff.pvr_transfer_peer(pio, boot, '-to'))
+        self.assertFalse(signoff.pvr_transfer_peer(pio, boot, '-from'))
+        self.assertFalse(signoff.pvr_transfer_peer(machine + 'pvr_bus|pending', boot, '-to'))
+        live = root + 'gdrom|aica_trace|live_sample'
+        snoop = machine + 'renderer.snoop_armed'
+        direct = machine + 'renderer.select_direct~DUPLICATE_C4_X71_Y15_N0_I4_dff'
+        self.assertTrue(signoff.pvr_local_peer(direct, live + '[112]', '-from'))
+        self.assertTrue(signoff.pvr_transfer_peer(snoop, live + '[112]', '-from'))
+        self.assertTrue(signoff.pvr_transfer_peer(done, live + '[106]', '-from'))
+        self.assertFalse(signoff.pvr_local_peer(direct, live + '[112]', '-to'))
+        self.assertFalse(signoff.pvr_transfer_peer(snoop, live + '[106]', '-from'))
+        self.assertFalse(signoff.pvr_transfer_peer(done, live + '[112]', '-from'))
         self.assertFalse(signoff.pvr_transfer_peer(done, signoff.CAL_READY, '-to'))
         self.assertTrue(signoff.pvr_local_peer(machine + 'pvr_mem_address[6]', root + 'vram|row_group[19]', '-from'))
         self.assertFalse(signoff.pvr_local_peer(machine + 'pvr_mem_address[6]', root + 'vram|system_owner', '-from'))

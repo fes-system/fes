@@ -69,9 +69,15 @@ PVR_MUX_ALIAS = re.compile(re.escape(PVR_CONSOLE) +
     r'~(?:(?:\d+(?:xsyn_\d+)?|xsyn(?:_\d+)?|DUPLICATE)_)?(?:BLOCK_INPUT_MUX_PASSTHROUGH|C[48]|R\d+)|'
     r'machine\|pvr_mem_address\[(?:[0-9]|1\d|2[0-8])\]~\d+_C[48])_X\d+_Y\d+_N\d+_I\d+_dff')
 PVR_MUX_REGION = PVR_MACHINE + 'renderer.frame|regions|'
+# Quartus can retime the local DMA channel selector, pending frame command,
+# and C2 layout mode into the same shared mux. These RTL sources are bound
+# below. Retain the independent fitted renderer-grant and region-load cone
+# proof, and require these peers to launch on the Holly bus clock.
 PVR_MUX_DATA = re.compile(re.escape(PVR_MACHINE) +
     r'(?:(?:system_cpu\|dmac\|state\[[0-3]\]|pvr_bus\|owner\.(?:IDLE|PIO|DMA)|'
-    r'renderer\.frame\|decoder\|state\[[0-3]\])(?:~DUPLICATE)?|'
+    r'system_cpu\|dmac\|channel\[0\]|renderer\.frame\|(?:decoder\|state\[[0-3]\]|start_pending))'
+    r'(?:~DUPLICATE)?|'
+    r'c2dma\|lmmode\[1\](?:~(?:DUPLICATE|BLOCK_INPUT_MUX_PASSTHROUGH_X\d+_Y\d+_N\d+_I\d+_dff))?|'
     r'renderer\.texture_write_word\[(?:[2-9]|1\d|2[0-4])\]'
     r'(?:~(?:DUPLICATE|(?:DUPLICATE_)?(?:BLOCK_INPUT_MUX_PASSTHROUGH|C[48]|R\d+)'
     r'_X\d+_Y\d+_N\d+_I\d+_dff))?)')
@@ -352,6 +358,16 @@ def pvr_trace_peer(peer):
     return bool(PVR_GDROM_SNAPSHOT.fullmatch(peer) or PVR_VRAM_TRACE.fullmatch(peer))
 
 
+def pvr_live_trace_peer(target, peer):
+    # The source-bound GD-ROM live snapshot also samples the same bus flags.
+    # Bit 112 is PVR valid; bit 106 is system ready, fed by VRAM completion.
+    tracer = PVR_CONSOLE + 'gdrom|aica_trace|live_sample'
+    if peer == tracer + '[112]':
+        return (target.partition('~')[0] in {PVR_MACHINE + 'renderer.select_direct',
+                                              PVR_MACHINE + 'renderer.snoop_armed'})
+    return peer == tracer + '[106]' and target == PVR_CONSOLE + 'vram|state.DONE'
+
+
 def pvr_local_peer(target, peer, direction):
     if peer.startswith(PVR_MACHINE):
         return True
@@ -362,7 +378,7 @@ def pvr_local_peer(target, peer, direction):
         return ((pio_address and peer.removesuffix('~DUPLICATE') in PVR_SYNC_RESET_PEERS) or
                 (bool(PVR_BOOT_GUARD.fullmatch(target)) and peer == PVR_CONSOLE + 'boot_loader|running'))
     if target.startswith(PVR_MACHINE + 'renderer.select_'):
-        return pvr_trace_peer(peer)
+        return pvr_trace_peer(peer) or pvr_live_trace_peer(target, peer)
     if target.startswith(PVR_MACHINE + 'pvr_mem_address['):
         return bool(PVR_VRAM_ROW.fullmatch(peer))
     return False
@@ -371,13 +387,15 @@ def pvr_local_peer(target, peer, direction):
 def pvr_transfer_peer(target, peer, direction):
     if peer.startswith(PVR_MACHINE):
         return True
-    if direction == '-from' and pvr_trace_peer(peer):
+    if direction == '-from' and (pvr_trace_peer(peer) or pvr_live_trace_peer(target, peer)):
         return True
     # C2 and the PIO capture use the same synchronous machine reset. Fit
     # can push it into the capture's clear, enable or data inputs.
     if direction == '-to' and (target.startswith(PVR_MACHINE + 'c2dma|') or
                                target.removesuffix('~DUPLICATE') in PVR_PIO_CAPTURES):
-        return peer.removesuffix('~DUPLICATE') in PVR_SYNC_RESET_PEERS
+        return (peer.removesuffix('~DUPLICATE') in PVR_SYNC_RESET_PEERS or
+                (target.removesuffix('~DUPLICATE') == PVR_MACHINE + 'pvr_bus|pio_write' and
+                 peer == PVR_CONSOLE + 'boot_loader|running'))
     if target.startswith(PVR_CONSOLE + 'pvr_tables|'):
         return peer == PVR_CONSOLE + 'pvr_tables|pending'
     if target.startswith(PVR_CONSOLE + 'vram|'):
