@@ -47,7 +47,7 @@ func (r *Instance) destinationSet(L *lua.LState) int {
 		}
 	}
 	if kind == KindFamily {
-		if !roomIDPattern.MatchString(optString(opts, "room_id")) {
+		if !ValidRoomID(optString(opts, "room_id")) {
 			L.RaiseError("destination.set: family room_id %q is not a room id", optString(opts, "room_id"))
 		}
 		coreID = optString(opts, "core_id")
