@@ -215,6 +215,61 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
         self.assertFalse(signoff.pvr_mux_peer(alias, refill, '-from', {tex}))
         self.assertFalse(signoff.pvr_mux_peer(vram, c2, '-from', {pio}))
 
+    def test_c2_mode_and_vram_mirror_require_matched_fitted_cones(self):
+        root, machine, bus = signoff.PVR_CONSOLE, signoff.PVR_MACHINE, signoff.BUS
+        mode = machine + 'c2dma|lmmode[1]~DUPLICATE'
+        addr = machine + 'c2dma|destination[23]~BLOCK_INPUT_MUX_PASSTHROUGH_X73_Y19_N0_I0_dff'
+        boot = root + 'boot_loader|running'
+        mirror = root + 'vram|Select_476~3_BLOCK_INPUT_MUX_PASSTHROUGH_X79_Y14_N0_I44_dff'
+        grant = machine + 'renderer.select_direct~DUPLICATE_C4_X73_Y19_N0_I8_dff'
+        result = root + 'vram|rdata[4]~.comb'
+        matches = [(mode, '-to', boot, 'source', boot), (addr, '-from', mirror, 'source', addr),
+                   (addr, '-from', mirror, 'grant', grant), (addr, '-from', mirror, 'result', result)]
+        raw = ''.join('\t'.join(row) + '\n' for row in matches)
+        paths = []
+        for corner in sorted(MODELS):
+            for kind in ('setup', 'hold'):
+                paths.extend((
+                    (corner, mode, '-to', kind, boot, mode, '0.20', bus, bus),
+                    (corner, mode, '-from', kind, mode, addr, '0.21', bus, bus),
+                    (corner, addr, '-to', kind, mode, addr, '0.22', bus, bus),
+                    (corner, addr, '-from', kind, addr, mirror, '0.23', bus, bus),
+                ))
+        timing = ''.join('\t'.join(row) + '\n' for row in paths)
+        endpoints = [mode, addr]
+        with tempfile.TemporaryDirectory() as temp:
+            reports = Path(temp)
+            cones = reports / 'pvr-c2-cones.tsv'
+            path = reports / 'pvr-tension.tsv'
+            cones.write_text(raw)
+            path.write_text(timing)
+            links = signoff.verify_pvr_c2_cones(reports, endpoints)
+            self.assertEqual(signoff.verify_pvr_tension(reports, endpoints, c2_links=links),
+                             {mode: '0.20', addr: '0.22'})
+            for invalid in (
+                raw.replace(grant, grant.replace('select_direct', 'select_texture')),
+                raw.replace(result, root + 'vram|state.DONE'),
+                raw.replace(addr, addr.replace('[23]', '[24]'), 1),
+                raw.replace('\t' + boot + '\n', '\t' + boot.replace('|running', '|done') + '\n'),
+                '\n'.join(raw.splitlines()[:-1]) + '\n',
+                raw + raw.splitlines()[1] + '\n',
+            ):
+                cones.write_text(invalid)
+                with self.assertRaises(BuildError):
+                    signoff.verify_pvr_c2_cones(reports, endpoints)
+            for invalid in (
+                timing.replace('\t0.23\t', '\t-0.01\t', 1),
+                timing.replace(f'\t{bus}\t{bus}', f'\t{signoff.REF}\t{bus}', 1),
+                '\n'.join(timing.splitlines()[1:]) + '\n',
+                timing.replace(mirror, mode),
+            ):
+                path.write_text(invalid)
+                with self.assertRaises(BuildError):
+                    signoff.verify_pvr_tension(reports, endpoints, c2_links=links)
+            path.write_text(timing)
+            with self.assertRaises(BuildError):
+                signoff.verify_pvr_tension(reports, endpoints)
+
     def test_pvr_transfer_checks_related_issue_clock_and_narrow_peers(self):
         cpu = signoff.CPU
         bus = signoff.BUS
@@ -298,6 +353,30 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
                 path.write_text(invalid)
                 with self.assertRaises(BuildError):
                     signoff.verify_pvr_tension(reports, targets)
+
+    def test_cpu_send_only_times_into_both_dma_transfer_states(self):
+        cpu, bus, machine = signoff.CPU, signoff.BUS, signoff.PVR_MACHINE
+        send = signoff.PVR_CPU_SEND
+        states = [machine + 'c2dma|state.TRANSFER', machine + 'pvr_dma|state.TRANSFER~DUPLICATE']
+        data = ''.join('\t'.join(row) + '\n'
+                       for corner in sorted(MODELS) for kind in ('setup', 'hold') for target in states
+                       for row in ((corner, target, '-to', kind, send, target, '0.32', cpu, bus),
+                                   (corner, target, '-from', kind, target, machine + 'c2dma|busy', '0.47', bus, bus)))
+        with tempfile.TemporaryDirectory() as temp:
+            reports = Path(temp)
+            path = reports / 'pvr-tension.tsv'
+            path.write_text(data)
+            self.assertEqual(signoff.verify_pvr_tension(reports, states), dict.fromkeys(states, '0.32'))
+            for wrong in (data.replace(send, send.replace('BUS_SEND', 'BUS_REPLY'), 1),
+                          data.replace(cpu, signoff.REF, 1),
+                          data.replace('\t0.32\t', '\t-0.01\t', 1)):
+                path.write_text(wrong)
+                with self.assertRaises(BuildError):
+                    signoff.verify_pvr_tension(reports, states)
+            wrong_state = machine + 'c2dma|state.IDLE'
+            path.write_text(data.replace(states[0], wrong_state))
+            with self.assertRaises(BuildError):
+                signoff.verify_pvr_tension(reports, [wrong_state, states[1]])
 
     def test_exact_fitted_pin_and_bridge_checks_serialize(self):
         dq = [f'DRAM_DQ[{i}]' for i in range(16)]

@@ -124,6 +124,11 @@ proc paths_to_tsv {stream model name kind paths limit} {
 }
 
 set timing [open [file join $output paths.tsv] w]
+set c2_paths [dict create]
+set mode_prefix [format {%sc2dma|lmmode[} $pvr_machine]
+set mirror_prefix [format {%sc2dma|destination[23]} $pvr_machine]
+set boot_running "$guest|console|boot_loader|running"
+set vram_scope "$guest|console|vram|"
 set wave_enabled [file exists dreamcast/aica-sdram.sdc]
 if {$wave_enabled} {
     set wave_timing [open [file join $output sdram-paths.tsv] w]
@@ -151,10 +156,22 @@ foreach_in_collection corner $corners {
                 set paths [get_timing_paths -$kind $direction $reg -npaths 1]
                 if {[get_collection_size $paths] != 1} {error "missing $kind $direction $name at $model"}
                 foreach_in_collection path $paths {
+                    set source [get_path_info -from $path]
+                    set sink [get_path_info -to $path]
+                    set source_name [get_node_info -name $source]
+                    set sink_name [get_node_info -name $sink]
                     puts $pvr_timing [join [list $model $name $direction $kind \
-                        [get_node_info -name [get_path_info -from $path]] [get_node_info -name [get_path_info -to $path]] \
+                        $source_name $sink_name \
                         [get_path_info -slack $path] [get_clock_info -name [get_path_info -from_clock $path]] \
                         [get_clock_info -name [get_path_info -to_clock $path]]] "\t"]
+                    if {$direction eq "-to" && [string first $mode_prefix $name] == 0 &&
+                        $source_name eq $boot_running} {
+                        dict set c2_paths [list $name $direction $source_name] boot
+                    }
+                    if {$direction eq "-from" && [string first $mirror_prefix $name] == 0 &&
+                        [string first $vram_scope $sink_name] == 0} {
+                        dict set c2_paths [list $name $direction $sink_name] mirror
+                    }
                 }
             }
         }
@@ -182,5 +199,39 @@ foreach_in_collection corner $corners {
 close $pvr_timing
 close $timing
 if {$wave_enabled} {close $wave_timing}
+# The path itself must have all the normal corner checks. Independently
+# record its fitted source, direct upload grant and adapter output cone.
+set c2_cones [open [file join $output pvr-c2-cones.tsv] w]
+set grant_prefix "$pvr_machine"
+append grant_prefix renderer.select_direct
+set data_prefix [format {%srdata[} $vram_scope]
+set address_prefix [format {%scaptured_address[} $vram_scope]
+dict for {link route} $c2_paths {
+    lassign $link target direction peer
+    if {$route eq "boot"} {
+        foreach_in_collection node [get_fanins [exact_register $target]] {
+            if {[get_node_info -name $node] eq $peer} {
+                puts $c2_cones [join [list {*}$link source $peer] "\t"]
+            }
+        }
+    } else {
+        set alias [exact_register $peer]
+        foreach_in_collection node [get_fanins $alias] {
+            set name [get_node_info -name $node]
+            if {$name eq $target} {
+                puts $c2_cones [join [list {*}$link source $name] "\t"]
+            } elseif {[string first $grant_prefix $name] == 0} {
+                puts $c2_cones [join [list {*}$link grant $name] "\t"]
+            }
+        }
+        foreach_in_collection node [get_fanouts $alias] {
+            set name [get_node_info -name $node]
+            if {[string first $data_prefix $name] == 0 || [string first $address_prefix $name] == 0} {
+                puts $c2_cones [join [list {*}$link result $name] "\t"]
+            }
+        }
+    }
+}
+close $c2_cones
 delete_timing_netlist
 project_close
