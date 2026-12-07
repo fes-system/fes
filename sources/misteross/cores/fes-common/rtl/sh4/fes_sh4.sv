@@ -1741,7 +1741,9 @@ module fes_sh4 #(
             data_index[2] <= 1'b1;
         end else if (in_stage(stage, DATA_TLB_WAIT) && mmu_response &&
                      !cache_assoc && !mmu_array && !sq_region) begin
-            data_addr <= translated_data_addr;
+            // Even the smallest page preserves the ten-bit offset.
+            // Keep the offset from the original operand capture.
+            data_addr[31:10] <= translated_data_addr[31:10];
             data_region <= classify_operand_region(translated_data_addr[31:26]);
             {ccn_register_page, ubc_register_page} <= classify_p4_page(translated_data_addr[31:6]);
             {cache_array, ic_array, cache_assoc_addr, mmu_array} <=
