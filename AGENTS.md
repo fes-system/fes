@@ -12,7 +12,7 @@ A core's locked nextpnr is only its last known good, not a required pin. If a ne
 
 ## PR workflow: lanes, merge gate, review, stacks, HIL, ops
 
-This section is the shared rulebook for every agent (Codex, Cursor, Claude, Grok Bot) in DeanoC/fes, nextpnr, yosys and mistral.
+This section is the shared rulebook for every agent (Codex, Cursor, Claude, Grok Bot) in fes-system/fes, nextpnr, yosys and mistral.
 
 ### Lanes and labels
 - `lane:lander`: Lander's team drives the PR to merge (fixes, review, CI, HIL).

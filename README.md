@@ -38,7 +38,7 @@ the [forward plan](docs/plans/forward-plan.md). Core ABI, interfaces and
 standing are the [core status](docs/core-status.md) matrix. Boards, toolchains
 and support tiers are the [core support matrix](docs/support-matrix.md).
 
-- [DeepWiki](https://deepwiki.com/DeanoC/fes): Devin-generated guide to the FES codebase.
+- [DeepWiki](https://deepwiki.com/fes-system/fes): Devin-generated guide to the FES codebase.
 - [Getting started](docs/getting-started.md): setup, build choices, running the host and common failures.
 - [Bootable media](docs/bootable-media.md): build, provision and verify a flashable native image.
 - [Development](docs/development.md): worktrees, incremental builds and handoffs.
@@ -75,7 +75,7 @@ command also needs Node.js 18+ and ripgrep for the host UI lane. First-party sou
 are included here; external build dependencies retain their own locks.
 
 ```sh
-git clone git@github.com:DeanoC/fes.git
+git clone git@github.com:fes-system/fes.git
 cd fes
 make check
 make host
