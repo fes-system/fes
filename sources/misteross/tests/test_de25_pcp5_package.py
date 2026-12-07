@@ -184,6 +184,21 @@ class Pcp5ProducerTests(unittest.TestCase):
         self.assertEqual(audio_reference.machine_pll(params),
                          ('boards/de25nano/pcp5/machine_pll_bringup.ip', spec.clocks.BRINGUP['pll_ip_sha256']))
 
+    def test_spec_offers_the_hooks_the_shared_producer_calls(self):
+        spec = pcp5.MACHINE.spec(ROOT)
+        # build_menu_package.authenticate_tools(spec, ...) and machine/board.py read these from the spec.
+        locator = spec.load(spec.HERE.parent / 'build.py', 'de25_pcp5_tool_locator_test')
+        self.assertTrue(hasattr(locator, 'de25_quartus_tools'))
+        for name in ('NAME', 'DIRECTORY', 'CORE_ID', 'COMPONENT', 'SDC', 'ASSIGNMENTS', 'MODELS', 'SOURCES',
+                     'component_files', 'project_files', 'model_clock', 'record_parameters',
+                     'authenticate_front_end', 'board'):
+            with self.subTest(name=name):
+                self.assertTrue(hasattr(spec, name))
+        self.assertEqual(spec.DIRECTORY, pcp5.MACHINE.directory)
+        self.assertEqual(spec.CORE_ID, pcp5.MACHINE.core_id)
+        self.assertTrue(spec.board.per_model_clocks(spec))
+        self.assertTrue(spec.board.has_window(spec))
+
     def test_record_selects_the_reviewed_policy(self):
         spec = pcp5.MACHINE.spec(ROOT)
         parameters = spec.record_parameters(ROOT, 'pcp5')

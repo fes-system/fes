@@ -83,6 +83,8 @@ def guest_rates(model=None):
 
 authenticate_front_end = pc.authenticate_front_end
 project_files = pc.project_files
+# build_menu_package.authenticate_tools loads the board's Quartus locator through the spec.
+load = pc.load
 
 
 def record_parameters(root, model=None):
