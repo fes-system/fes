@@ -94,6 +94,27 @@ func hardwareZX81ContractFixtureWithROMMapAndImage(t *testing.T, rom, sessionDis
 	return tarMembers(members...), firmware
 }
 
+// hardwareMachineFixture is a ROM-less fes.computer package with the given
+// core id that optionally declares the ZX81 cassette unit and rear socket.
+func hardwareMachineFixture(t *testing.T, coreID string, tape, socket bool) []byte {
+	t.Helper()
+	payload := misterossROMFixture(t, "blank.rbf")
+	manifest, err := os.ReadFile("../corepackage/testdata/core-bundle-v2/manifests/valid-basic.toml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := strings.NewReplacer(`id = "fes.pong"`, `id = "`+coreID+`"`, `id = "fes.simple-game"`, `id = "fes.computer"`,
+		`id = "fes.gamepad"`, `id = "fes.keyboard"`, "size = 12", fmt.Sprintf("size = %d", len(payload)),
+		"e7bbf8fe5ebdebeef7f2e70638a0a3494f22ab977e1506386010705a3d43adf1", fmt.Sprintf("%x", sha256.Sum256(payload))).Replace(string(manifest))
+	if tape {
+		text += "\n[[interfaces]]\nid = \"fes.media.zx81-tape\"\nmajor = 1\nminor = 0\nrequired = true\n"
+	}
+	if socket {
+		text += "\n[[interfaces]]\nid = \"fes.expansion.zx81-bus\"\nmajor = 1\nminor = 0\nrequired = false\n"
+	}
+	return tarMembers([2][]byte{[]byte("manifest.toml"), []byte(text)}, [2][]byte{[]byte("core.rbf"), payload})
+}
+
 func hardwareExpansion(t *testing.T, inspection corepackage.Inspection, changes ...func(*expansion.Manifest)) (expansion.Asset, []byte) {
 	t.Helper()
 	cart := misterossROMFixture(t, "blank.rbf")
@@ -502,6 +523,45 @@ func TestHardwareSnapshotSurvivesInvalidUnrelatedPackage(t *testing.T) {
 	view, err := s.Hardware(ctx)
 	if err != nil || len(view) != 1 || !view[0].Ready || view[0].LaunchPackageID != "" {
 		t.Fatalf("unrelated corrupt archive hid the selected ZX81 setup: %+v err=%v", view, err)
+	}
+}
+
+// The hardware room lists a package that declares the ZX81 cassette unit or
+// the rear expansion socket, whatever its core id.
+func TestHardwareListsDeclaredZX81MachineUnderNonZX81CoreID(t *testing.T) {
+	const cloneCoreID = "community.zx81-clone"
+	for _, tc := range []struct {
+		name               string
+		tape, socket, want bool
+	}{
+		{name: "cassette unit", tape: true, want: true},
+		{name: "rear socket", socket: true, want: true},
+		{name: "cassette unit and rear socket", tape: true, socket: true, want: true},
+		{name: "neither", want: false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, _, entry, _ := newCoreEntryLaunchFixture(t, hardwareMachineFixture(t, cloneCoreID, tc.tape, tc.socket), "Clone")
+			if entry.CoreID != cloneCoreID {
+				t.Fatalf("entry core id = %q, want %q", entry.CoreID, cloneCoreID)
+			}
+			view, err := s.Hardware(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !tc.want {
+				if len(view) != 0 {
+					t.Fatalf("package without a ZX81 cassette unit or rear socket listed: %+v", view)
+				}
+				return
+			}
+			if len(view) != 1 {
+				t.Fatalf("snapshot %+v", view)
+			}
+			machine := view[0]
+			if machine.GameID != entry.GameID || machine.CoreID != cloneCoreID || machine.PackageID != entry.PackageID || !machine.PackageReady || machine.Socket.Supported != tc.socket {
+				t.Fatalf("declared ZX81 machine under %s = %+v", cloneCoreID, machine)
+			}
+		})
 	}
 }
 
