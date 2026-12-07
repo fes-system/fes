@@ -10,66 +10,75 @@ from scripts.fes_build_common import BuildError
 
 
 class DreamcastSdramSignoffTests(unittest.TestCase):
-    def test_only_the_two_diagnostic_address_buses_are_pipelining_advisories(self):
-        names = list(signoff.TRACE_ADDRESS_BANKS)
+    def test_only_exact_diagnostic_snapshots_are_pipelining_advisories(self):
+        names = list(signoff.TRACE_SNAPSHOT_BUSES)
         rule = 'FLP-40006 - Pipelining Registers That Might Be Recoverable'
-        drc = (f'; {rule} ; Low ; 2 ; 0 ; resource-usage ;\n'
+        drc = (f'; {rule} ; Low ; 3 ; 0 ; resource-usage ;\n'
                f'\nStatus: FAIL\n; {rule} ;\n'
                '; Bus Name ; Recommended Pipelining Stage Adjustment ; Minimum Average Slack of One Bit Across Bus ; Bus Width ; Waived ;\n' +
-               ''.join(f'; {name} ; -2 ; 8.9 ; {signoff.TRACE_ADDRESS_BANKS[name][1]} ; ;\n' for name in names))
-        self.assertEqual([r[0] for r in signoff.trace_address_rows(drc)], names)
-        self.assertEqual(signoff.trace_address_rows(f'; {rule} ; Low ; 0 ; 0 ; resource-usage ;\n'), [])
+               ''.join(f'; {name} ; -1 ; 8.9 ; {signoff.TRACE_SNAPSHOT_BUSES[name][1]} ; ;\n' for name in names))
+        self.assertEqual([r[0] for r in signoff.trace_snapshot_rows(drc)], names)
+        self.assertEqual(signoff.trace_snapshot_rows(f'; {rule} ; Low ; 0 ; 0 ; resource-usage ;\n'), [])
         for invalid in (
             drc.replace(names[0], names[1]),
             drc.replace(names[0], names[0].replace('gdrom|', 'machine|')),
             drc.replace('25 ;', '24 ;', 1),
-            drc.replace('-2 ;', '-3 ;', 1),
+            drc.replace('-1 ;', '-2 ;', 1),
             drc.replace('8.9 ;', '-0.1 ;', 1),
-            drc.replace('2 ; 0 ; resource', '2 ; 1 ; resource'),
+            drc.replace('3 ; 0 ; resource', '3 ; 1 ; resource'),
             drc.replace('Bus Width', 'Different Width'),
         ):
             with self.assertRaises(BuildError):
-                signoff.trace_address_rows(invalid)
+                signoff.trace_snapshot_rows(invalid)
 
-    def test_trace_address_all_bits_only_feed_pending_snapshot_and_meet_timing(self):
-        names = list(signoff.TRACE_ADDRESS_BANKS)
-        source = signoff.PVR_MACHINE + 'pvr_config|write_slot[0]'
-        pending = signoff.TRACE_ADDRESS_SCOPE + 'fb_pending_sof'
+    def test_trace_bus_bits_only_feed_matching_snapshots_and_meet_timing(self):
+        names = list(signoff.TRACE_SNAPSHOT_BUSES)
+        started = signoff.TRACE_SCOPE + 'started'
+        ticks = signoff.TRACE_SCOPE + 'ticks'
+        source = signoff.PVR_MACHINE + 'pvr_config|write_data[13]'
+        pending = signoff.TRACE_SCOPE + 'fb_pending_sof'
         bus_clk = signoff.BUS
         physical = ''.join(f'register\t{bus}\t{bus}[{i}]\t{bus}[{i}]\n'
-                           f'load\t{bus}\t{bus}[{i}]\t{signoff.TRACE_ADDRESS_SCOPE}{destination}[{i}]\n'
-                           for bus, (destination, width) in signoff.TRACE_ADDRESS_BANKS.items() for i in range(width))
-        sta = ''.join(f'{corner}\t{bus}\t-from\t{kind}\t{bus}[0]\t{signoff.TRACE_ADDRESS_SCOPE}{destination}[0]\t0.19\t{bus_clk}\t{bus_clk}\n'
-                      f'{corner}\t{bus}\t-to\t{kind}\t{source}\t{bus}[13]\t0.98\t{bus_clk}\t{bus_clk}\n'
-                      for bus, (destination, _) in signoff.TRACE_ADDRESS_BANKS.items()
+                           f'load\t{bus}\t{bus}[{i}]\t{signoff.TRACE_SCOPE}{destination}[{i}]\n'
+                           for bus, (destination, width) in signoff.TRACE_SNAPSHOT_BUSES.items() for i in range(width))
+
+        def ingress(bus, kind):
+            if bus == started:
+                return ticks + '[13]' if kind == 'hold' else signoff.PVR_MACHINE + 'pvr_config|write_slot[6]'
+            return source if kind == 'hold' else signoff.RELEASES['fabric'][0]
+
+        sta = ''.join(f'{corner}\t{bus}\t-from\t{kind}\t{bus}[0]\t{signoff.TRACE_SCOPE}{destination}[0]\t0.19\t{bus_clk}\t{bus_clk}\n'
+                      f'{corner}\t{bus}\t-to\t{kind}\t{ingress(bus, kind)}\t{bus}[13]\t0.98\t{bus_clk}\t{bus_clk}\n'
+                      for bus, (destination, _) in signoff.TRACE_SNAPSHOT_BUSES.items()
                       for corner in sorted(MODELS) for kind in ('setup', 'hold'))
         with tempfile.TemporaryDirectory() as temp:
             reports = Path(temp)
-            topology = reports / 'trace-address-loads.tsv'
-            timing = reports / 'trace-address-timing.tsv'
+            topology = reports / 'trace-snapshot-loads.tsv'
+            timing = reports / 'trace-snapshot-timing.tsv'
             topology.write_text(physical)
             timing.write_text(sta)
-            self.assertEqual(signoff.verify_trace_address_buses(reports, names),
+            self.assertEqual(signoff.verify_trace_snapshot_buses(reports, names),
                              {bus: {'setup': '0.19', 'hold': '0.19'} for bus in names})
             for wrong in ('\n'.join(physical.splitlines()[1:]) + '\n',
                           physical.replace(pending + '[0]', pending + '[25]', 1),
                           physical + f'load\t{names[0]}\t{names[0]}[0]\t{signoff.PVR_MACHINE}owner\n'):
                 topology.write_text(wrong)
                 with self.assertRaises(BuildError):
-                    signoff.verify_trace_address_buses(reports, names)
+                    signoff.verify_trace_snapshot_buses(reports, names)
             topology.write_text(physical)
             for wrong in ('\n'.join(sta.splitlines()[1:]) + '\n',
                           sta.replace('\t0.19\t', '\t-0.01\t', 1),
                           sta.replace(bus_clk, signoff.CPU, 1),
+                          sta.replace(ticks + '[13]', ticks + '[14]', 1),
                           sta.replace(source, signoff.PVR_MACHINE + 'pvr_config|read_slot[0]', 1)):
                 timing.write_text(wrong)
                 with self.assertRaises(BuildError):
-                    signoff.verify_trace_address_buses(reports, names)
+                    signoff.verify_trace_snapshot_buses(reports, names)
             timing.write_text('')
             with self.assertRaises(BuildError):
-                signoff.verify_trace_address_buses(reports, names)
+                signoff.verify_trace_snapshot_buses(reports, names)
             topology.write_text('')
-            self.assertEqual(signoff.verify_trace_address_buses(reports, []), {})
+            self.assertEqual(signoff.verify_trace_snapshot_buses(reports, []), {})
 
     def test_managed_wrappers_keep_reviewed_trace_and_pcm_connections(self):
         compiled = 'dreamcast/fes_de25_dreamcast_system.sv'

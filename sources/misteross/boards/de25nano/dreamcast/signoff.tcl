@@ -27,24 +27,25 @@ close $cal_fanout
 set pvr_tension [dict create]
 set mux_count [lindex $quartus(args) 2]
 set trace_count [lindex $quartus(args) 3]
-if {![string is integer -strict $trace_count] || $trace_count < 0 || $trace_count > 2} {
-    error "invalid fitted framebuffer trace bus count"
+if {![string is integer -strict $trace_count] || $trace_count < 0 || $trace_count > 3} {
+    error "invalid fitted render trace snapshot bus count"
 }
-set trace_buses [lrange $quartus(args) 4 [expr {3 + $trace_count}]]
-set candidates [lrange $quartus(args) [expr {4 + $trace_count}] end]
+set trace_end [expr {4 + 2 * $trace_count}]
+set trace_banks [lrange $quartus(args) 4 [expr {$trace_end - 1}]]
+set candidates [lrange $quartus(args) $trace_end end]
 if {![string is integer -strict $mux_count] || $mux_count < 0 || $mux_count > [llength $candidates]} {
     error "invalid fitted PVR mux candidate count"
 }
 foreach name $candidates {dict set pvr_tension $name [exact_register $name]}
 
-# Check only the address buses named by the resource advisory. Their live
-# values belong to the diagnostic latch and must not feed functional logic.
-set trace_loads [open [file join $output trace-address-loads.tsv] w]
-set trace_timing [open [file join $output trace-address-timing.tsv] w]
+# Check only the buses named by the resource advisory. The live address and
+# timestamp values belong to diagnostic latches and may not feed functional logic.
+set trace_loads [open [file join $output trace-snapshot-loads.tsv] w]
+set trace_timing [open [file join $output trace-snapshot-timing.tsv] w]
 set trace_regs [dict create]
-foreach bus $trace_buses {
+foreach {bus width} $trace_banks {
     set collection [get_registers -nowarn "$bus*"]
-    if {[get_collection_size $collection] != 25} {error "unexpected framebuffer trace bus register width: $bus"}
+    if {[get_collection_size $collection] != $width} {error "unexpected render trace bus register width: $bus"}
     dict set trace_regs $bus $collection
     foreach_in_collection reg $collection {
         set name [get_node_info -name $reg]

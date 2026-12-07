@@ -9,7 +9,7 @@ import subprocess
 from boards.de25nano.scanout import async_inputs as a, machine_findings, video_outputs
 
 HERE = Path(__file__).resolve().parent
-POLICY = 'de25-dreamcast-sidecar-signoff-v8'
+POLICY = 'de25-dreamcast-sidecar-signoff-v9'
 RECIPE = 'boards/de25nano/dreamcast/managed.py'
 GUEST = 'dreamcast_guest|'
 CAL = GUEST + 'calibration|'
@@ -35,16 +35,17 @@ SAMPLER = GUEST + 'console|machine|renderer.frame|raster|texture_raster.sampler|
 DIVIDE_LOAD = SAMPLER + 'full_load'
 REPORTS = {'loads.tsv', 'paths.tsv', 'divider.tsv', 'gdrom-release-copy.tsv',
            'pvr-tension.tsv', 'pvr-mux-cones.tsv', 'pvr-c2-cones.tsv', 'bank-b-ready.tsv',
-           'trace-address-loads.tsv', 'trace-address-timing.tsv'}
+           'trace-snapshot-loads.tsv', 'trace-snapshot-timing.tsv'}
 SDRAM_REPORT = 'sdram-paths.tsv'
 CAL_META = GUEST + 'calibration_sync[0]'
 CAL_READY = GUEST + 'calibration_sync[1]'
 PVR_CONSOLE = GUEST + 'console|'
 PVR_MACHINE = PVR_CONSOLE + 'machine|'
-TRACE_ADDRESS_SCOPE = PVR_CONSOLE + 'gdrom|'
-TRACE_ADDRESS_BANKS = {
-    TRACE_ADDRESS_SCOPE + 'fb_sof1': ('fb_pending_sof', 25),
-    TRACE_ADDRESS_SCOPE + 'ta_region': ('ta_pending_region', 23),
+TRACE_SCOPE = PVR_CONSOLE + 'gdrom|'
+TRACE_SNAPSHOT_BUSES = {
+    TRACE_SCOPE + 'fb_sof1': ('fb_pending_sof', 25),
+    TRACE_SCOPE + 'ta_region': ('ta_pending_region', 23),
+    TRACE_SCOPE + 'started': ('retired_raster[1]', 32),
 }
 TRACE_ADDRESS_WRITE = re.compile(re.escape(PVR_MACHINE) +
     r'pvr_config\|(?:write_slot\[[0-6]\]|write_data\[(?:[0-9]|[12]\d|3[01])\])'
@@ -344,7 +345,7 @@ def pvr_tension_endpoints(drc):
                    or PVR_TRANSFER.fullmatch(row[0]) or PVR_MUX_ALIAS.fullmatch(row[0])})
 
 
-def trace_address_rows(drc):
+def trace_snapshot_rows(drc):
     count = unwaived_violations(drc, 'FLP-40006')
     if not count:
         return []
@@ -352,45 +353,52 @@ def trace_address_rows(drc):
     require(columns == ['Bus Name', 'Recommended Pipelining Stage Adjustment',
                         'Minimum Average Slack of One Bit Across Bus', 'Bus Width', 'Waived'] and
             len(rows) == count and all(len(row) == len(columns) for row in rows) and
-            len({row[0] for row in rows}) == count, 'changed render address trace bus finding inventory')
-    require(all(bus in TRACE_ADDRESS_BANKS and stages == '-2' and width == str(TRACE_ADDRESS_BANKS[bus][1]) and
-                not waived and a.number(slack, 'framebuffer trace advisory') >= 0
+            len({row[0] for row in rows}) == count, 'changed render trace snapshot bus finding inventory')
+    require(all(bus in TRACE_SNAPSHOT_BUSES and stages == '-1' and width == str(TRACE_SNAPSHOT_BUSES[bus][1]) and
+                not waived and a.number(slack, 'render trace snapshot advisory') >= 0
                 for bus, stages, slack, width, waived in rows), 'unexpected recoverable pipeline advisory')
     return rows
 
 
-def verify_trace_address_buses(reports, buses):
-    # Each live address bit must feed only its corresponding pending STARTRENDER
-    # snapshot bit. The stages preserve register writes for separate requests
-    # at different times, even though the fitter says the stages have margin.
-    edges = {(bus, f'{bus}[{i}]', f'{TRACE_ADDRESS_SCOPE}{destination}[{i}]')
-             for bus in buses for destination, width in (TRACE_ADDRESS_BANKS[bus],) for i in range(width)}
+def trace_snapshot_input(bus, source, sink):
+    if bus == TRACE_SCOPE + 'started':
+        return (source == sink.replace(TRACE_SCOPE + 'started', TRACE_SCOPE + 'ticks', 1) or
+                source == PVR_MACHINE + 'pvr_config|write_slot[6]')
+    return source == RELEASES['fabric'][0] or TRACE_ADDRESS_WRITE.fullmatch(source) is not None
+
+
+def verify_trace_snapshot_buses(reports, buses):
+    # Each bit may feed only its matching diagnostic snapshot. Address bits
+    # preserve the STARTRENDER registers, and each cycle-counter bit preserves
+    # the retired raster's identity until the framebuffer write completes.
+    edges = {(bus, f'{bus}[{i}]', f'{TRACE_SCOPE}{destination}[{i}]')
+             for bus in buses for destination, width in (TRACE_SNAPSHOT_BUSES[bus],) for i in range(width)}
     roots = {(bus, driver) for bus, driver, _ in edges}
     inventory = {('register', bus, driver, driver) for bus, driver in roots}
     inventory |= {('load', *edge) for edge in edges}
-    for line in (reports / 'trace-address-loads.tsv').read_text().splitlines():
+    for line in (reports / 'trace-snapshot-loads.tsv').read_text().splitlines():
         row = tuple(line.split('\t'))
-        require(row in inventory, 'unexpected load of a render address trace register')
+        require(row in inventory, 'unexpected load of a render trace snapshot register')
         inventory.remove(row)
-    require(not inventory, 'incomplete render address trace register or load inventory')
+    require(not inventory, 'incomplete render trace snapshot register or load inventory')
 
     pending = {(corner, bus, direction, kind) for corner in video_outputs.MODELS for bus in buses
                for direction in ('-from', '-to') for kind in ('setup', 'hold')}
     minimum = {}
-    for line in (reports / 'trace-address-timing.tsv').read_text().splitlines():
+    for line in (reports / 'trace-snapshot-timing.tsv').read_text().splitlines():
         row = line.split('\t')
-        require(len(row) == 9, 'malformed render address trace bus path')
+        require(len(row) == 9, 'malformed render trace snapshot bus path')
         corner, bus, direction, kind, source, sink, slack, launch, latch = row
         key = corner, bus, direction, kind
-        require(key in pending and launch == latch == BUS, 'unexpected render address trace bus clock or corner')
+        require(key in pending and launch == latch == BUS, 'unexpected render trace snapshot bus clock or corner')
         require((direction == '-from' and (bus, source, sink) in edges) or
-                (direction == '-to' and (bus, sink) in roots and TRACE_ADDRESS_WRITE.fullmatch(source)),
-                'render address trace bus path leaves its reviewed endpoints')
-        value = a.number(slack, 'framebuffer trace ' + kind)
-        require(value >= 0, 'negative framebuffer trace slack')
+                (direction == '-to' and (bus, sink) in roots and trace_snapshot_input(bus, source, sink)),
+                'render trace snapshot bus path leaves its reviewed endpoints')
+        value = a.number(slack, 'render trace snapshot ' + kind)
+        require(value >= 0, 'negative render trace snapshot slack')
         minimum[bus, kind] = min(minimum.get((bus, kind), value), value)
         pending.remove(key)
-    require(not pending, 'incomplete framebuffer trace timing coverage')
+    require(not pending, 'incomplete render trace snapshot timing coverage')
     return {bus: {kind: str(minimum[bus, kind]) for kind in ('setup', 'hold')} for bus in buses}
 
 
@@ -747,8 +755,9 @@ def sdram_timing(reports):
 
 def signoff_command(tool, project, reports, pvr, trace_buses):
     aliases = [target for target in pvr if PVR_MUX_ALIAS.fullmatch(target)]
+    trace_banks = [field for bus in trace_buses for field in (bus, str(TRACE_SNAPSHOT_BUSES[bus][1]))]
     return [str(tool), '-t', str(HERE / 'signoff.tcl'), str(project), str(reports), str(len(aliases)),
-            str(len(trace_buses)), *trace_buses, *aliases, *(target for target in pvr if target not in aliases)]
+            str(len(trace_buses)), *trace_banks, *aliases, *(target for target in pvr if target not in aliases)]
 
 
 def collect(directory, review, quartus_sta):
@@ -768,7 +777,7 @@ def collect(directory, review, quartus_sta):
     digest = a.sha(tool)
     drc = (directory / 'combined/hps/project/output_files/golden_top.tq.drc.signoff.rpt').read_text()
     command = signoff_command(tool, copied / 'combined/hps/project', reports, pvr_tension_endpoints(drc),
-                              [row[0] for row in trace_address_rows(drc)])
+                              [row[0] for row in trace_snapshot_rows(drc)])
     with (output / 'quartus-sta.log').open('wb') as stream:
         # Keep every corner and both path directions even when a denser
         # fit reports many more endpoints. The managed job still has its
@@ -788,7 +797,7 @@ def verify(directory, review):
     tool = receipt['command'][0]
     drc = (Path(directory) / 'combined/hps/project/output_files/golden_top.tq.drc.signoff.rpt').read_text()
     pvr = pvr_tension_endpoints(drc)
-    trace_rows = trace_address_rows(drc)
+    trace_rows = trace_snapshot_rows(drc)
     trace_buses = [row[0] for row in trace_rows]
     require(receipt['bindings'] == bindings(directory) and a.sha(tool) == receipt['tool_sha256'] and
             receipt['command'] == signoff_command(tool, output / 'project-inputs/combined/hps/project', reports,
@@ -806,12 +815,12 @@ def verify(directory, review):
     mux_grants = verify_pvr_mux_cones(reports, pvr)
     c2_links = verify_pvr_c2_cones(reports, pvr)
     pvr_timing = verify_pvr_tension(reports, pvr, mux_grants, c2_links)
-    trace_timing = verify_trace_address_buses(reports, trace_buses)
+    trace_timing = verify_trace_snapshot_buses(reports, trace_buses)
     findings = review_findings(drc, loads, pvr_timing)
     if trace_rows:
         findings.append({'id': 'FLP-40006', 'violations': len(trace_rows), 'basis': POLICY, 'rows': trace_rows})
     return {'policy': POLICY, 'receipt_sha256': a.sha(output / 'receipt.json'),
             'reset_rows': reset_rows(drc, aica_sdram), 'findings': findings,
             'worst_slack_ns': timing, 'pvr_tension_worst_slack_ns': pvr_timing,
-            **({'framebuffer_trace_worst_slack_ns': trace_timing} if trace_rows else {}),
+            **({'render_trace_snapshot_worst_slack_ns': trace_timing} if trace_rows else {}),
             **({'aica_sdram_worst_slack_ns': sdram_timing(reports)} if aica_sdram else {})}
