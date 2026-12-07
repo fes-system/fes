@@ -40,7 +40,7 @@ bios-lpddr4-model:
 		--Mdir "$(BUILD)/bios-lpddr4" $(RTL) $(HOLLY_RTL) \
 		"$(LPDDR4_BOARD)/fes_dreamcast_flash.sv" "$(LPDDR4_BOARD)/fes_dreamcast_vram_axi.sv" \
 		$(if $(filter 1,$(BIOS_BOARD_LOADER)),"$(LPDDR4_BOARD)/fes_dreamcast_loader.sv" "$(LPDDR4_BOARD)/fes_dreamcast_pvr_tables.sv") $(if $(filter 1,$(BIOS_BOARD_GDROM)),"$(LPDDR4_BOARD)/fes_dreamcast_gdrom.sv" "$(LPDDR4_BOARD)/fes_dreamcast_aica_trace.sv" "$(LPDDR4_BOARD)/fes_dreamcast_menu_controller.sv") \
-		$(if $(filter 1,$(BIOS_NATIVE_AICA)),fes_aica_boot.sv fes_aica_boot_io.sv fes_aica_arm_boot.sv) \
+		$(if $(filter 1,$(BIOS_NATIVE_AICA)),fes_aica_boot.sv fes_aica_boot_io.sv fes_aica_arm_boot.sv fes_aica_mixer.sv) \
 		$(if $(filter 1,$(BIOS_AICA_SDRAM)),"$(LPDDR4_BOARD)/fes_dreamcast_wave_sdram.sv") \
 		"$(BUILD)/bios-lpddr4/$(LPDDR4_TOP).sv" "$(abspath bios_probe.cpp)"
 

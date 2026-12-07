@@ -4,12 +4,28 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from boards.de25nano.dreamcast import signoff
+from boards.de25nano.dreamcast import build, signoff
 from boards.de25nano.scanout.video_outputs import MODELS
 from scripts.fes_build_common import BuildError
 
 
 class DreamcastSdramSignoffTests(unittest.TestCase):
+    def test_native_aica_managed_wrappers_keep_pcm_disabled(self):
+        compiled = 'dreamcast/fes_de25_dreamcast_system.sv'
+        for wip in (False, True):
+            for aica_sdram in (False, True):
+                with self.subTest(wip=wip, aica_sdram=aica_sdram), tempfile.TemporaryDirectory() as temp:
+                    project = Path(temp)
+                    (project / 'dreamcast').mkdir()
+                    build.prepare_system(project / 'dreamcast', build.GDROM_RTC, board_loader=True, board_gdrom=True,
+                                         menu_controller=True, hps_boot=wip, native_aica=True, aica_sdram=aica_sdram)
+                    wrapper = project / compiled
+                    rtl = wrapper.read_text()
+                    self.assertIn('    fes_aica_boot aica (', rtl)
+                    self.assertIn('.pcm_valid(unused_aica_pcm_valid)', rtl)
+                    expected = signoff.reviewed_sources(True, True, wip, native_aica=True, aica_sdram=aica_sdram)
+                    signoff.verify_reviewed_source(project, compiled, expected[compiled])
+
     def test_pvr_advisories_require_fitted_nonnegative_same_clock_paths(self):
         target = signoff.PVR_MACHINE + 'pvr_mem_address[26]~1_R6_X65_Y17_N0_I16_dff'
         other = signoff.PVR_MACHINE + 'pvr_bus|ready'

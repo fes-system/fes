@@ -26,7 +26,7 @@ HPS_BOOT = "fes_dreamcast_hps_boot"
 PVR_TABLES = "fes_dreamcast_pvr_tables"
 GDROM = "fes_dreamcast_gdrom"
 AICA_TRACE = "fes_dreamcast_aica_trace"
-AICA_RTL = ("fes_aica_boot", "fes_aica_boot_io", "fes_aica_arm_boot")
+AICA_RTL = ("fes_aica_boot", "fes_aica_boot_io", "fes_aica_arm_boot", "fes_aica_mixer")
 WAVE = "fes_dreamcast_wave_sdram"
 SDRAM_RTL = ("fes_sdram.v", "fes_sdram_de25.v")
 SDRAM_PHY = {
@@ -354,6 +354,8 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     wire [31:0] aica_rdata, aica_pc, aica_mailbox, aica_fault_op;
     wire mailbox_g2_ready;
     wire [31:0] mailbox_g2_rdata;
+    wire unused_aica_pcm_valid, unused_aica_pcm_overrun;
+    wire [15:0] unused_aica_pcm_left, unused_aica_pcm_right;
     wire aica_release = aica_selected && aica_ready && g2_valid && g2_pio && g2_write &&
                         (&g2_mask) && g2_address == 29'h00702c00 && g2_wdata == 32'h00000300;
     assign gd_g2_ready = aica_selected ? aica_ready : mailbox_g2_ready;
@@ -365,6 +367,8 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
                 "main_irq": "aica_main_irq", "arm_reset": "aica_reset",
                 "arm_fault": "aica_fault", "arm_pc": "aica_pc", "arm_mailbox": "aica_mailbox",
                 "arm_fault_op": "aica_fault_op", **aica_ports,
+                "pcm_valid": "unused_aica_pcm_valid", "pcm_overrun": "unused_aica_pcm_overrun",
+                "pcm_left": "unused_aica_pcm_left", "pcm_right": "unused_aica_pcm_right",
             })
             machine_ports["holly_external_level"] = "holly_external_level | {2'b0, aica_main_irq, gd_irq[0]}"
             text += "    wire unused_aica_mailbox_irq = gd_irq[1];\n"

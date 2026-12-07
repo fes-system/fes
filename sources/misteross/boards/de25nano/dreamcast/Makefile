@@ -18,7 +18,7 @@ JOBS := ../../../scripts/quartus_jobs.py
 SH4 := ../../../cores/fes-common/rtl/sh4
 RUNTIME := $(abspath ../../../../libmister-runtime)
 
-.PHONY: project fit fit-managed sim readback-images test-readback test-loader test-wram-clear test-gdrom-mailbox test-aica-boot-io test-aica-boot test-aica-sdram test-live-video test-frameburst gdrom-hps
+.PHONY: project fit fit-managed sim readback-images test-readback test-loader test-wram-clear test-gdrom-mailbox test-aica-boot-io test-aica-boot test-aica-mixer test-aica-sdram test-aica-mixer-sdram test-live-video test-frameburst gdrom-hps
 project:
 	$(PYTHON) build.py project --output "$(BUILD)/project" --vendor-archive "$(VENDOR_ARCHIVE)"
 
@@ -73,24 +73,39 @@ test-aica-boot-io:
 		"$(SH4)/fes_aica_boot_io.sv" "$(abspath aica_boot_io_test.cpp)"
 	"$(BUILD)/aica-boot-io/Vfes_aica_boot_io"
 
+AICA_SRC = $(addprefix $(SH4)/,fes_aica_boot_io.sv fes_aica_arm_boot.sv fes_aica_boot.sv fes_aica_mixer.sv)
+
 test-aica-boot:
 	mkdir -p "$(BUILD)/aica-boot"
 	$(VERILATOR) --cc --exe --build -j 2 -Wall --top-module fes_aica_boot \
 		--Mdir "$(BUILD)/aica-boot" -CFLAGS -UNDEBUG \
-		"$(SH4)/fes_aica_boot_io.sv" "$(SH4)/fes_aica_arm_boot.sv" "$(SH4)/fes_aica_boot.sv" \
+		$(AICA_SRC) \
 		"$(abspath aica_boot_test.cpp)"
 	"$(BUILD)/aica-boot/Vfes_aica_boot" $(if $(AICA_WAVE_IMAGE),"$(AICA_WAVE_IMAGE)")
 
+test-aica-mixer:
+	mkdir -p "$(BUILD)/aica-mixer"
+	$(VERILATOR) --assert --cc --exe --build -j 2 -Wall --top-module fes_aica_boot "-GMIX_AUDIO=1'b1" \
+		--Mdir "$(BUILD)/aica-mixer" -CFLAGS -UNDEBUG $(AICA_SRC) "$(abspath aica_mixer_test.cpp)"
+	"$(BUILD)/aica-mixer/Vfes_aica_boot" $(if $(and $(AICA_FLYCAST_STATE),$(AICA_FLYCAST_PCM)),"$(AICA_FLYCAST_STATE)" "$(AICA_FLYCAST_PCM)")
+
 SDRAM := $(SH4)/../sdram
 SDRAM_SIM := $(SH4)/../../sim/sdram
+WAVE_SDRAM_SRC = "$(SDRAM)/fes_sdram.v" "$(SDRAM)/fes_sdram_de25.v" \
+	"$(SDRAM_SIM)/fes_sdram_chip.v" "$(SDRAM_SIM)/fes_sdram_bench.v" \
+	fes_dreamcast_wave_sdram.sv fes_dreamcast_wave_sdram_tb.sv
+WAVE_SDRAM_FLAGS = $(VERILATOR_WAIVERS) --binary --timing --timescale 1ps/1ps --assert -Wall \
+	-Wno-PINCONNECTEMPTY -Wno-BLKSEQ -Wno-WIDTHEXPAND -Wno-WIDTHTRUNC -Wno-UNUSEDSIGNAL \
+	--top-module fes_dreamcast_wave_sdram_tb
 test-aica-sdram:
 	mkdir -p "$(BUILD)/aica-sdram"
-	$(VERILATOR) $(VERILATOR_WAIVERS) --binary --timing --timescale 1ps/1ps --assert -Wall -Wno-PINCONNECTEMPTY -Wno-BLKSEQ \
-		-Wno-WIDTHEXPAND -Wno-WIDTHTRUNC -Wno-UNUSEDSIGNAL --top-module fes_dreamcast_wave_sdram_tb \
-		--Mdir "$(BUILD)/aica-sdram" "$(SDRAM)/fes_sdram.v" "$(SDRAM)/fes_sdram_de25.v" \
-		"$(SDRAM_SIM)/fes_sdram_chip.v" "$(SDRAM_SIM)/fes_sdram_bench.v" \
-		fes_dreamcast_wave_sdram.sv fes_dreamcast_wave_sdram_tb.sv
+	$(VERILATOR) $(WAVE_SDRAM_FLAGS) --Mdir "$(BUILD)/aica-sdram" $(WAVE_SDRAM_SRC)
 	"$(BUILD)/aica-sdram/Vfes_dreamcast_wave_sdram_tb"
+
+test-aica-mixer-sdram:
+	mkdir -p "$(BUILD)/aica-mixer-sdram"
+	$(VERILATOR) $(WAVE_SDRAM_FLAGS) "-GMIX_AUDIO=1'b1" --Mdir "$(BUILD)/aica-mixer-sdram" $(WAVE_SDRAM_SRC) $(AICA_SRC)
+	"$(BUILD)/aica-mixer-sdram/Vfes_dreamcast_wave_sdram_tb"
 
 gdrom-hps:
 	mkdir -p "$(BUILD)"

@@ -1,4 +1,4 @@
-module fes_dreamcast_wave_sdram_tb;
+module fes_dreamcast_wave_sdram_tb #(parameter bit MIX_AUDIO = 0);
     bit clk, sdram_clk, reset = 1, sdram_reset = 1;
     always #5000 clk <= !clk;
     always #10000 sdram_clk <= !sdram_clk;
@@ -15,6 +15,83 @@ module fes_dreamcast_wave_sdram_tb;
     int reads, writes;
 
     fes_dreamcast_wave_sdram dut (.*);
+    if (MIX_AUDIO) begin : playback
+        bit g2_valid, g2_write;
+        logic [28:0] g2_address;
+        logic [31:0] g2_wdata;
+        wire g2_ready, pcm_valid, pcm_overrun;
+        wire signed [15:0] pcm_left, pcm_right;
+        bit check_pcm;
+        int samples, dma_writes, min_period = 100000, max_period;
+        int cycles, previous;
+
+        fes_aica_boot #(.MIX_AUDIO(1)) audio (
+            .clk, .reset, .g2_valid, .g2_pio(1'b1), .g2_write, .g2_address,
+            .g2_mask(4'hf), .g2_wdata, .g2_selected(), .g2_ready, .g2_rdata(),
+            .wave_valid(valid), .wave_write(write), .wave_word(word_address),
+            .wave_mask(mask), .wave_wdata(wdata), .wave_ready(done), .wave_rdata(rdata),
+            .main_irq(), .arm_reset(), .arm_fault(), .arm_pc(), .arm_fault_op(), .arm_mailbox(),
+            .pcm_valid, .pcm_overrun, .pcm_left, .pcm_right
+        );
+
+        task automatic put(input logic [28:0] address, input logic [31:0] data);
+            @(negedge clk);
+            g2_valid = 1;
+            g2_write = 1;
+            g2_address = address;
+            g2_wdata = data;
+            do @(posedge clk); while (!g2_ready);
+            @(negedge clk);
+            g2_valid = 0;
+        endtask
+
+        always @(posedge clk) begin
+            cycles <= cycles + 1;
+            if (check_pcm && pcm_valid) begin
+                assert (pcm_left == 16'sd6408 && pcm_right == 16'sd6408)
+                    else $fatal(1, "AICA SDRAM sample %0d was %0d, %0d", samples, pcm_left, pcm_right);
+                if (samples != 0) begin
+                    if (cycles - previous < min_period) min_period <= cycles - previous;
+                    if (cycles - previous > max_period) max_period <= cycles - previous;
+                end
+                previous <= cycles;
+                samples <= samples + 1;
+            end
+            if (!reset) assert (!pcm_overrun);
+        end
+
+        initial begin
+            repeat (4) @(negedge sdram_clk);
+            @(negedge clk);
+            reset = 0;
+            sdram_reset = 0;
+            wait (initialized);
+            // Deliberately alias all nine wave windows in the bridge cache.
+            // No ARM program or host shortcut supplies these sample bytes.
+            for (int i = 0; i < 9; i++) begin
+                put(29'h0800000 + 29'(i*65536), 32'h02c802c8);
+                put(29'h0800004 + 29'(i*65536), 32'h02c802c8);
+                put(29'h0700000 + 29'(i*128), 32'h4200 | 32'(i));
+                put(29'h070000c + 29'(i*128), 32'd4);
+                put(29'h0700018 + 29'(i*128), 32'h7a00);
+                put(29'h0700024 + 29'(i*128), 32'h0f00);
+            end
+            put(29'h0702800, 32'h000f);
+            put(29'h0700000, 32'hc200);
+            // Discard any result already in flight from before KEYONEX.
+            wait (pcm_valid && pcm_left == 16'sd6408 && pcm_right == 16'sd6408);
+            @(negedge clk);
+            check_pcm = 1;
+            while (samples < 128) begin
+                put(29'h09f0000, 32'(dma_writes));
+                dma_writes++;
+            end
+            assert (dma_writes > 100 && reads >= 18 && reads < 128*9 && violations == 0 && refreshes > 100);
+            $display("PASS %0d nine-voice PCM frames with %0d concurrent G2 writes, %0d SDRAM read bursts, %0d..%0d cycles between valid frames",
+                     samples, dma_writes, reads, min_period, max_period);
+            $finish;
+        end
+    end
     fes_sdram_bench #(
         .CLK_PS(20000), .CAS(2), .BURST(8), .CS_COUNT(2), .DE25_PHY(1),
         .T_RCD_PS(22500), .T_RP_PS(22500), .T_RAS_PS(45000),
@@ -42,6 +119,7 @@ module fes_dreamcast_wave_sdram_tb;
         end
     end
 
+    if (!MIX_AUDIO) begin : memory_only
     task automatic access(input bit wr, input logic [20:2] addr,
                           input logic [31:0] data, input logic [3:0] bytes);
         wait (idle);
@@ -97,5 +175,6 @@ module fes_dreamcast_wave_sdram_tb;
         $display("PASS AICA SDRAM 2 MiB aperture, BL8 pin timing, byte masks, cache hits, eviction, and refresh");
         $finish;
     end
-    initial #400000000 $fatal(1, "AICA SDRAM forward progress timed out");
+    end
+    initial #(MIX_AUDIO ? 5000000000 : 400000000) $fatal(1, "AICA SDRAM forward progress timed out");
 endmodule

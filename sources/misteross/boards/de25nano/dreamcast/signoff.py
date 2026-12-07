@@ -141,12 +141,12 @@ GDROM_WRAPPERS = {
 
 NATIVE_AICA_WRAPPERS = {
     # AICA, its wave port and the diagnostic probes stay on the Holly clock.
-    'dreamcast/fes_de25_dreamcast_system.sv': 'e780c604b5fee8b26a5d6c7d158aa2b1521f31cdb0a273084b86f0363b9c5519',
+    'dreamcast/fes_de25_dreamcast_system.sv': '6a20d53c225f8497870e4e26a38a62fdeee32213705e892385ab0a0dc91a07fa',
 }
-NATIVE_AICA_SOURCES = ('fes_aica_boot.sv', 'fes_aica_boot_io.sv', 'fes_aica_arm_boot.sv')
+NATIVE_AICA_SOURCES = ('fes_aica_boot.sv', 'fes_aica_boot_io.sv', 'fes_aica_arm_boot.sv', 'fes_aica_mixer.sv')
 SDRAM_WRAPPERS = {
     'dreamcast/de25nano_dreamcast.sv': 'b70b5aaea8e05784f4aa6011693adaee542e096dd7ad7f222ebc6af888276ab8',
-    'dreamcast/fes_de25_dreamcast_system.sv': '2a549c6dc7369ecb50a3b00cddd36934df0cefda9f25856e3647140082f9ff2a',
+    'dreamcast/fes_de25_dreamcast_system.sv': '438c31ec70c5f7fd5745f2f65b495a3b2f5c5c1b343e231499e4708824311989',
 }
 SDRAM_RESET = GUEST + 'wave_reset|sync_regs[0]'
 SDRAM_BRIDGE = GUEST + 'console|wave_memory|'
@@ -159,14 +159,16 @@ LIVE_VIDEO_WRAPPERS = {
 # WIP puts firmware open/readback and guest HOLD/RUN on the existing Holly
 # clock, behind the same Avalon bridge. Its separate wrapper retains the
 # diagnostic JTAG path until the runtime claims the firmware loader.
+# The native-AICA wrappers connect only unused PCM outputs. The dry mixer
+# remains disabled in these compiled profiles.
 WIP_WRAPPERS = {
     'dreamcast/fes_de25_dreamcast_system.sv': '9ca97dabf138d3ce9f3603d04df74cc8bf508b749c5badc6b6d81ea96f9f64aa',
 }
 WIP_AICA_WRAPPERS = {
     False: {'dreamcast/fes_de25_dreamcast_system.sv':
-            '23bf443dd1ebecb689b73bb265c2864d5202b6b48c673cc11b61305fb109a249'},
+            'c160e241691ec0260802549a776c8b1e4a7d346c10d86645d7910e5628522d1a'},
     True: {'dreamcast/fes_de25_dreamcast_system.sv':
-           '497797190aed645bdd53b842bfdc20a5ece9fdab345ea208031ee128e425497b'},
+           'ccf2790211eb06fec6fc759f6ae1806c6979e9949e06c852ec4a02e87f58a703'},
 }
 
 ROWS = (

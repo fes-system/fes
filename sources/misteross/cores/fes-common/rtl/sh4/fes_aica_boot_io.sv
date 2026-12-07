@@ -13,7 +13,9 @@ module fes_aica_boot_io (
     output logic [15:0] rdata,
     output logic        arm_reset,
     output logic        arm_fiq,
-    output logic        main_irq
+    output logic        main_irq,
+    output logic        sample_tick,
+    output logic [15:0] audio_control
 );
     logic [26:0] phase;
     wire sample_edge = phase >= 27'd99_955_900;
@@ -24,6 +26,8 @@ module fes_aica_boot_io (
 
     logic [15:0] reset_video, reset_video_next;
     logic [15:0] master, master_next;
+    assign sample_tick = !reset && sample_edge;
+    assign audio_control = master;
     logic [2:0][10:0] timer, timer_next;
     logic [2:0][6:0] prescale, prescale_next;
     logic [10:0] sc_enable, sc_enable_next, mc_enable, mc_enable_next;

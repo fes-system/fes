@@ -210,7 +210,8 @@ before acknowledging the write.
 The loader's existing clear command clears this range after main RAM, before
 releasing the guest. The HPS still services GD-ROM media and non-AICA G2
 devices, but its AICA interpreter and timer loop are disabled in this mode.
-This path does not implement Thumb, synthesis, mixing or the AICA effects DSP.
+Managed bitstreams still run headless. They do not implement Thumb or emit
+mixed PCM. The optional `MIX_AUDIO` RTL path is used by the simulations below.
 `--boot-trace` reads the fabric ARM PC, fault and wave mailbox for this profile.
 
 For the separate board-SDRAM comparison, add `MANAGED_AICA_SDRAM=1`, or
@@ -237,6 +238,18 @@ through G2 with wave-traffic backpressure. Optionally set `AICA_WAVE_IMAGE` to
 an operator-supplied 2 MiB replay image that posts `EXEC` at wave offset
 `0xf8`. For the complete DE25 AXI simulation, set
 `BIOS_BOARD_GDROM=1 BIOS_NATIVE_AICA=1` on the SH-4 `bios-lpddr4-model` target.
+
+`make test-aica-mixer` exercises the optional dry voice engine through the
+native AICA endpoint. It walks 64 slots at 44.1 kHz, with PCM16, PCM8 and
+Yamaha ADPCM decoding, pitch and loop state, key execution, pan, attenuation,
+and the position/loop monitor. An independent 64-word sample cache snoops
+accepted wave writes. `AICA_FLYCAST_STATE` and `AICA_FLYCAST_PCM` optionally
+replay the local City Escape V59 reference checkpoint against signed stereo
+PCM, with no game or firmware data in the test. `make test-aica-mixer-sdram`
+runs the mixer and G2 traffic through the shared SDRAM controller and pin model.
+The engine does not yet model envelopes, the voice low-pass filter, LFO,
+noise, CDDA or the effects DSP. Its PCM valid can move within a sample period,
+so the board audio path still needs an output buffer and rate conversion.
 
 `make test-gdrom-mailbox` drives the Verilated endpoint from the same
 GDI reader used in the diagnostic service and checks PIO and DMA sector
