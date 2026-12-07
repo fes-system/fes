@@ -12,6 +12,88 @@ from scripts.fes_build_common import BuildError
 
 
 class DreamcastSdramSignoffTests(unittest.TestCase):
+
+    def test_retained_directed_witness_rejects_bad_evidence(self):
+        src, dst = 'exact_source', 'exact_sink'
+        bus = signoff.BUS
+        rows = [(c, k, src, dst, '0.182', bus, bus) for c in sorted(MODELS) for k in ('setup', 'hold')]
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            out = d / 'witness.tsv'
+            def verify(samples):
+                out.write_text(''.join('\t'.join(row) + '\n' for row in samples))
+                signoff.footprint_rows(d, out.name, {(src, dst)})
+            verify(rows)
+            c, k, _, _, delta, _, _ = rows[0]
+            alternatives = {
+                'missing': rows[1:],
+                'duplicate': rows + rows[:1],
+                'reversed': [(c, k, dst, src, delta, bus, bus), *rows[1:]],
+                'different source': [(c, k, src + '~DUPLICATE', dst, delta, bus, bus), *rows[1:]],
+                'wrong corner': [('new corner', k, src, dst, delta, bus, bus), *rows[1:]],
+                'wrong clock': [(c, k, src, dst, delta, bus, signoff.CPU), *rows[1:]],
+                'negative': [(c, k, src, dst, '-0.001', bus, bus), *rows[1:]],
+            }
+            for reason, samples in alternatives.items():
+                with self.subTest(reason=reason), self.assertRaises(BuildError):
+                    verify(samples)
+
+    def test_retained_footprint_rejects_qdb_record_drc_and_sof_drift(self):
+        m = signoff
+        # The real verifier also checks the count independently.
+        qdb = {f'{i}.qdb': 'a' * 64 for i in range(518)}
+        digest = hashlib.sha256(json.dumps(qdb, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+        def binding():
+            return {'fit': {'artifacts': {'linux-boot.core.rbf': m.FOOTPRINT_RBF,
+                        'project/output_files/golden_top.tq.drc.signoff.rpt': m.FOOTPRINT_DRC},
+                            'compiled_database': qdb.copy(), 'build_record_sha256': m.FOOTPRINT_RECORD}}
+        with patch.object(m, 'FOOTPRINT_QDB', digest), patch.object(m.a, 'sha', return_value=m.FOOTPRINT_SOF):
+            self.assertTrue(m.footprint_route(Path('.'), binding()))
+            fit = binding()
+            fit['fit']['artifacts']['linux-boot.core.rbf'] = 'ordinary-artifact'
+            self.assertFalse(m.footprint_route(Path('.'), fit))
+            fit = binding()
+            fit['fit']['artifacts']['project/output_files/golden_top.tq.drc.signoff.rpt'] = 'changed'
+            with self.assertRaises(BuildError):
+                m.footprint_route(Path('.'), fit)
+            for field, value in (('build_record_sha256', 'changed'), ('compiled_database', {})):
+                fit = binding()
+                fit['fit'][field] = value
+                with self.subTest(field=field), self.assertRaises(BuildError):
+                    m.footprint_route(Path('.'), fit)
+            with patch.object(m.a, 'sha', return_value='different SOF'), self.assertRaises(BuildError):
+                m.footprint_route(Path('.'), binding())
+
+    def test_retained_pin_coverage_cannot_hide_a_receiving_async_arc_or_load(self):
+        m, src, dst = signoff, signoff.FOOTPRINT_CONTROLLER, 'exact_receiver'
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            graph, out, coverage = (d / n for n in ('graph.tsv', 'out.tsv', 'coverage.tsv'))
+            def write_graph(edge='synchronous', disabled='0'):
+                graph.write_text('\t'.join((src, dst + '|sclr', dst, edge, 'reg', disabled)) + '\n')
+            def write_coverage(latch=m.CPU):
+                coverage.write_text(''.join('\t'.join((c, k, src, src, dst, '0.5', m.BUS, latch)) + '\n'
+                                            for c in sorted(MODELS) for k in ('setup', 'hold')))
+            clocks = m.footprint_report_digest([(src, dst, m.BUS, m.CPU)])
+            with patch.object(m, 'FOOTPRINT_FANOUT', {src: 1}), patch.object(
+                    m, 'FOOTPRINT_ENDPOINT_CLOCKS', clocks):
+                out.write_text(src + '\t' + dst + '\n')
+                write_graph()
+                write_coverage()
+                m.footprint_control_coverage(d)
+                for edge, disabled in (('asynchronous', '0'), ('clock', '0'), ('synchronous', '1')):
+                    write_graph(edge, disabled)
+                    with self.subTest(edge=edge, disabled=disabled), self.assertRaises(BuildError):
+                        m.footprint_control_coverage(d)
+                write_graph()
+                write_coverage(m.BUS)
+                with self.assertRaises(BuildError):
+                    m.footprint_control_coverage(d)
+                write_coverage()
+                out.write_text(src + '\t' + dst + '\n' + src + '\textra_receiver\n')
+                with self.assertRaises(BuildError):
+                    m.footprint_control_coverage(d)
+
     def test_fitted_row_snoop_and_owner_connections_need_complete_evidence(self):
         m, c, bus = signoff.PVR_MACHINE, signoff.PVR_CONSOLE, signoff.BUS
         dma = m + 'c2dma|destination[11]~BLOCK_INPUT_MUX_PASSTHROUGH_X74_Y16_N0_I76_dff'

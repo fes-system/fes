@@ -1,3 +1,443 @@
+# Supplemental audits only for the immutable retained 31bba footprint.
+if {[lindex $quartus(args) 2] eq "retained-pairs"} {
+load_package sta
+cd [lindex $quartus(args) 0]
+set out [lindex $quartus(args) 1]
+project_open golden_top
+create_timing_netlist
+read_sdc
+update_timing_netlist
+set wanted {
+{dreamcast_guest|calibration_sync[0]}
+{dreamcast_guest|calibration_sync[1]}
+{dreamcast_guest|console|boot_loader|running}
+{dreamcast_guest|console|gdrom|aica_trace|event_count[3]}
+{dreamcast_guest|console|gdrom|aica_trace|event_count[3]~DUPLICATE}
+{dreamcast_guest|console|gdrom|fb_pending_sof[24]}
+{dreamcast_guest|console|gdrom|fb_sof1[24]}
+{dreamcast_guest|console|gdrom|retired_raster[1][31]}
+{dreamcast_guest|console|gdrom|started[0]}
+{dreamcast_guest|console|gdrom|started[31]}
+{dreamcast_guest|console|gdrom|ticks[31]}
+{dreamcast_guest|console|machine|c2dma|destination[17]}
+{dreamcast_guest|console|machine|c2dma|state.IDLE}
+{dreamcast_guest|console|machine|c2dma|state.IDLE~DUPLICATE}
+{dreamcast_guest|console|machine|c2dma|state.TRANSFER}
+{dreamcast_guest|console|machine|channel0_owner.PVR_DEVICE}
+{dreamcast_guest|console|machine|pvr_bus|pending}
+{dreamcast_guest|console|machine|pvr_bus|pio_write}
+{dreamcast_guest|console|machine|pvr_config|render_pending}
+{dreamcast_guest|console|machine|pvr_config|write_data[24]}
+{dreamcast_guest|console|machine|pvr_config|write_slot[5]}
+{dreamcast_guest|console|machine|pvr_config|write_slot[5]~BLOCK_INPUT_MUX_PASSTHROUGH_X75_Y24_N0_I34_dff}
+{dreamcast_guest|console|machine|pvr_display|soft_reset[1]}
+{dreamcast_guest|console|machine|pvr_display|soft_reset[1]~R6_X61_Y24_N0_I3_dff}
+{dreamcast_guest|console|machine|pvr_dma|pvr_current[14]}
+{dreamcast_guest|console|machine|pvr_dma|pvr_current[14]~C4_X80_Y16_N0_I22_dff}
+{dreamcast_guest|console|machine|pvr_dma|pvr_current[6]}
+{dreamcast_guest|console|machine|pvr_dma|pvr_current[6]~C4_X79_Y16_N0_I26_dff}
+{dreamcast_guest|console|machine|pvr_dma|pvr_current[9]}
+{dreamcast_guest|console|machine|pvr_dma|pvr_current[9]~C4_X80_Y14_N0_I6_dff}
+{dreamcast_guest|console|machine|pvr_dma|state.TRANSFER}
+{dreamcast_guest|console|machine|renderer.framebuffer|write_address[12]}
+{dreamcast_guest|console|machine|renderer.framebuffer|write_address[17]}
+{dreamcast_guest|console|machine|renderer.framebuffer|write_address[19]}
+{dreamcast_guest|console|machine|renderer.framebuffer|write_address[19]~BLOCK_INPUT_MUX_PASSTHROUGH_X80_Y20_N0_I51_dff}
+{dreamcast_guest|console|machine|renderer.framebuffer|write_address[21]}
+{dreamcast_guest|console|machine|renderer.framebuffer|write_address[9]}
+{dreamcast_guest|console|machine|renderer.framebuffer|write_valid}
+{dreamcast_guest|console|machine|renderer.frame|start_pending}
+{dreamcast_guest|console|machine|renderer.port_bank[2]}
+{dreamcast_guest|console|machine|renderer.select_direct}
+{dreamcast_guest|console|machine|renderer.select_writer}
+{dreamcast_guest|console|machine|renderer.snoop_armed}
+{dreamcast_guest|console|vram|captured_address[12]}
+{dreamcast_guest|console|vram|captured_address[17]}
+{dreamcast_guest|console|vram|captured_address[19]}
+{dreamcast_guest|console|vram|captured_address[21]}
+{dreamcast_guest|console|vram|captured_address[9]}
+{dreamcast_guest|console|vram|ram_line[4][24]}
+{dreamcast_guest|console|vram|row_group[12]}
+{dreamcast_guest|console|vram|row_group[17]}
+{dreamcast_guest|console|vram|row_group[19]}
+{dreamcast_guest|console|vram|row_group[21]}
+{dreamcast_guest|console|vram|row_group[9]}
+{dreamcast_guest|console|vram|state.DONE}
+{dreamcast_guest|controller_sync[0]}
+{dreamcast_guest|controller_sync[1]}
+{dreamcast_guest|controller_sync[1]~DUPLICATE}
+{dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate}
+{dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate_3}
+{dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate_4}
+{dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate_5}
+{dreamcast_guest|fabric_reset|sync_regs[1]}
+{dreamcast_guest|memory|emif_lpddr4b|emif_qsys_emif_ddr4a_0|emif_arch_top|arch_emif_0.arch0_1ch_per_io.arch_0|lock_sync_inst|din_s1}
+{dreamcast_guest|memory|emif_lpddr4b|emif_qsys_emif_ddr4a_0|emif_arch_top|arch_emif_0.arch0_1ch_per_io.arch_0|lock_sync_inst|dreg[0]}
+{dreamcast_guest|memory|emif_lpddr4b|emif_qsys_emif_ddr4a_0|emif_arch_top|arch_emif_0.arch0_1ch_per_io.arch_0|lock_sync_inst|dreg[1]}
+}
+set survey {
+{dreamcast_guest|console|machine|pvr_display|soft_reset[1]}
+{dreamcast_guest|console|machine|pvr_display|soft_reset[1]~R6_X61_Y24_N0_I3_dff}
+{dreamcast_guest|controller_sync[1]}
+{dreamcast_guest|controller_sync[1]~DUPLICATE}
+{dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate}
+{dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate_3}
+{dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate_4}
+{dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate_5}
+}
+set pairs {
+{{dreamcast_guest|calibration_sync[0]} {dreamcast_guest|calibration_sync[1]}}
+{{dreamcast_guest|calibration_sync[1]} {dreamcast_guest|console|machine|pvr_dma|pvr_current[14]~C4_X80_Y16_N0_I22_dff}}
+{{dreamcast_guest|calibration_sync[1]} {dreamcast_guest|console|machine|pvr_dma|pvr_current[6]~C4_X79_Y16_N0_I26_dff}}
+{{dreamcast_guest|calibration_sync[1]} {dreamcast_guest|console|machine|pvr_dma|pvr_current[9]~C4_X80_Y14_N0_I6_dff}}
+{{dreamcast_guest|console|boot_loader|running} {dreamcast_guest|console|machine|renderer.snoop_armed}}
+{{dreamcast_guest|console|machine|c2dma|destination[17]} {dreamcast_guest|console|vram|row_group[17]}}
+{{dreamcast_guest|console|machine|c2dma|state.IDLE~DUPLICATE} {dreamcast_guest|console|gdrom|aica_trace|event_count[3]}}
+{{dreamcast_guest|console|machine|c2dma|state.IDLE~DUPLICATE} {dreamcast_guest|console|gdrom|aica_trace|event_count[3]~DUPLICATE}}
+{{dreamcast_guest|console|machine|c2dma|state.TRANSFER} {dreamcast_guest|console|gdrom|aica_trace|event_count[3]}}
+{{dreamcast_guest|console|machine|c2dma|state.TRANSFER} {dreamcast_guest|console|gdrom|aica_trace|event_count[3]~DUPLICATE}}
+{{dreamcast_guest|console|machine|channel0_owner.PVR_DEVICE} {dreamcast_guest|console|gdrom|aica_trace|event_count[3]}}
+{{dreamcast_guest|console|machine|channel0_owner.PVR_DEVICE} {dreamcast_guest|console|gdrom|aica_trace|event_count[3]~DUPLICATE}}
+{{dreamcast_guest|console|machine|pvr_bus|pending} {dreamcast_guest|console|gdrom|aica_trace|event_count[3]}}
+{{dreamcast_guest|console|machine|pvr_bus|pending} {dreamcast_guest|console|gdrom|aica_trace|event_count[3]~DUPLICATE}}
+{{dreamcast_guest|console|machine|pvr_bus|pio_write} {dreamcast_guest|console|gdrom|aica_trace|event_count[3]}}
+{{dreamcast_guest|console|machine|pvr_bus|pio_write} {dreamcast_guest|console|gdrom|aica_trace|event_count[3]~DUPLICATE}}
+{{dreamcast_guest|console|machine|pvr_config|write_slot[5]~BLOCK_INPUT_MUX_PASSTHROUGH_X75_Y24_N0_I34_dff} {dreamcast_guest|console|gdrom|fb_sof1[24]}}
+{{dreamcast_guest|console|machine|pvr_dma|pvr_current[14]~C4_X80_Y16_N0_I22_dff} {dreamcast_guest|console|vram|row_group[19]}}
+{{dreamcast_guest|console|machine|pvr_dma|state.TRANSFER} {dreamcast_guest|console|gdrom|aica_trace|event_count[3]}}
+{{dreamcast_guest|console|machine|pvr_dma|state.TRANSFER} {dreamcast_guest|console|gdrom|aica_trace|event_count[3]~DUPLICATE}}
+{{dreamcast_guest|console|machine|renderer.framebuffer|write_address[12]} {dreamcast_guest|console|vram|row_group[12]}}
+{{dreamcast_guest|console|machine|renderer.framebuffer|write_address[17]} {dreamcast_guest|console|vram|row_group[17]}}
+{{dreamcast_guest|console|machine|renderer.framebuffer|write_address[19]~BLOCK_INPUT_MUX_PASSTHROUGH_X80_Y20_N0_I51_dff} {dreamcast_guest|console|vram|row_group[19]}}
+{{dreamcast_guest|console|machine|renderer.framebuffer|write_address[21]} {dreamcast_guest|console|vram|row_group[21]}}
+{{dreamcast_guest|console|machine|renderer.framebuffer|write_address[9]} {dreamcast_guest|console|vram|row_group[9]}}
+{{dreamcast_guest|console|machine|renderer.framebuffer|write_valid} {dreamcast_guest|console|vram|ram_line[4][24]}}
+{{dreamcast_guest|console|machine|renderer.frame|start_pending} {dreamcast_guest|console|gdrom|started[0]}}
+{{dreamcast_guest|console|machine|renderer.frame|start_pending} {dreamcast_guest|console|gdrom|started[31]}}
+{{dreamcast_guest|console|machine|renderer.port_bank[2]} {dreamcast_guest|console|gdrom|aica_trace|event_count[3]}}
+{{dreamcast_guest|console|machine|renderer.port_bank[2]} {dreamcast_guest|console|gdrom|aica_trace|event_count[3]~DUPLICATE}}
+{{dreamcast_guest|console|machine|renderer.snoop_armed} {dreamcast_guest|console|gdrom|aica_trace|event_count[3]}}
+{{dreamcast_guest|console|machine|renderer.snoop_armed} {dreamcast_guest|console|gdrom|aica_trace|event_count[3]~DUPLICATE}}
+{{dreamcast_guest|console|vram|state.DONE} {dreamcast_guest|console|gdrom|aica_trace|event_count[3]}}
+{{dreamcast_guest|console|vram|state.DONE} {dreamcast_guest|console|gdrom|aica_trace|event_count[3]~DUPLICATE}}
+{{dreamcast_guest|controller_sync[0]} {dreamcast_guest|controller_sync[1]}}
+{{dreamcast_guest|controller_sync[0]} {dreamcast_guest|controller_sync[1]~DUPLICATE}}
+{{dreamcast_guest|controller_sync[0]} {dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate}}
+{{dreamcast_guest|controller_sync[0]} {dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate_3}}
+{{dreamcast_guest|controller_sync[0]} {dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate_4}}
+{{dreamcast_guest|controller_sync[0]} {dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate_5}}
+{{dreamcast_guest|fabric_reset|sync_regs[1]} {dreamcast_guest|controller_sync[0]}}
+{{dreamcast_guest|memory|emif_lpddr4b|emif_qsys_emif_ddr4a_0|emif_arch_top|arch_emif_0.arch0_1ch_per_io.arch_0|lock_sync_inst|dreg[0]} {dreamcast_guest|memory|emif_lpddr4b|emif_qsys_emif_ddr4a_0|emif_arch_top|arch_emif_0.arch0_1ch_per_io.arch_0|lock_sync_inst|dreg[1]}}
+{{dreamcast_guest|memory|emif_lpddr4b|emif_qsys_emif_ddr4a_0|emif_arch_top|arch_emif_0.arch0_1ch_per_io.arch_0|lock_sync_inst|dreg[1]} {dreamcast_guest|controller_sync[0]}}
+}
+proc emit {fd args} {puts $fd [join $args "\t"]}
+set nd [open [file join $out registers.tsv] w]
+set cones [open [file join $out cones.tsv] w]
+set timed [open [file join $out paths.tsv] w]
+set worst [open [file join $out worst.tsv] w]
+set seen [dict create]
+foreach name $wanted {
+    set regs {}
+    foreach_in_collection r [get_registers -nowarn $name] {
+        if {[get_node_info -name $r] eq $name} {lappend regs $r}
+    }
+    emit $nd $name [llength $regs]
+    if {[llength $regs] > 1} {error "ambiguous exact node $name"}
+    if {![llength $regs]} {continue}
+    set r [lindex $regs 0]
+    dict set seen $name $r
+    foreach dir {IN OUT} {
+        if {$dir eq "IN"} {set nbrs [get_fanins $r]} else {set nbrs [get_fanouts $r]}
+        foreach_in_collection other $nbrs {emit $cones $name $dir [get_node_info -name $other]}
+    }
+}
+close $nd
+close $cones
+# A route-assigned soft-reset register and the controller-ready fanout must be reviewed as implemented.
+set census [open [file join $out census.tsv] w]
+foreach pattern {{dreamcast_guest|controller_sync*} {dreamcast_guest|console|machine|pvr_display|soft_reset*} {dreamcast_guest|console|gdrom|aica_trace|event_count*}} {
+    foreach_in_collection reg [get_registers -nowarn $pattern] {
+        emit $census $pattern [get_node_info -name $reg]
+    }
+}
+close $census
+set corners [get_available_operating_conditions]
+if {[get_collection_size $corners] != 4} {error "unexpected number of corners"}
+proc metric {path} {
+    return [list [get_node_info -name [get_path_info -from $path]] [get_node_info -name [get_path_info -to $path]] [get_path_info -slack $path] [get_clock_info -name [get_path_info -from_clock $path]] [get_clock_info -name [get_path_info -to_clock $path]]]
+}
+foreach_in_collection corner $corners {
+    set_operating_conditions $corner
+    update_timing_netlist
+    set model [get_operating_conditions_info -display_name $corner]
+    foreach pair $pairs {
+        lassign $pair src dst
+        foreach kind {setup hold} {
+            if {![dict exists $seen $src] || ![dict exists $seen $dst]} {emit $timed $model $kind $src $dst MISSING_REGISTER; continue}
+            set paths [get_timing_paths -$kind -from [dict get $seen $src] -to [dict get $seen $dst] -npaths 1 -nworst 1]
+            if {[get_collection_size $paths] != 1} {emit $timed $model $kind $src $dst MISSING_PATH; continue}
+            foreach_in_collection path $paths {emit $timed $model $kind {*}[metric $path]}
+        }
+    }
+    foreach name $survey {
+        if {![dict exists $seen $name]} {continue}
+        foreach dir {-to -from} {
+            foreach kind {setup hold} {
+                set paths [get_timing_paths -$kind $dir [dict get $seen $name] -npaths 1 -nworst 1]
+                if {[get_collection_size $paths] != 1} {emit $worst $model $name $dir $kind MISSING_PATH; continue}
+                foreach_in_collection path $paths {emit $worst $model $name $dir $kind {*}[metric $path]}
+            }
+        }
+    }
+    flush $timed
+    flush $worst
+}
+close $timed
+close $worst
+delete_timing_netlist
+project_close
+exit 0
+}
+if {[lindex $quartus(args) 2] eq "retained-controls"} {
+# Additional routed proof of each emitted control edge at each operating corner.
+load_package sta
+cd [lindex $quartus(args) 0]
+set out [lindex $quartus(args) 1]
+project_open golden_top
+create_timing_netlist
+read_sdc
+update_timing_netlist
+set control {
+{dreamcast_guest|console|machine|pvr_display|soft_reset[1]~R6_X61_Y24_N0_I3_dff}
+{dreamcast_guest|controller_sync[1]}
+{dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate}
+{dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate_1}
+{dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate_2}
+{dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate_3}
+{dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate_4}
+{dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate_5}
+{dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate_6}
+}
+set ingress {
+{dreamcast_guest|calibration_sync[1]}
+{dreamcast_guest|console|boot_loader|running}
+{dreamcast_guest|console|machine|pvr_display|write_data[1]}
+{dreamcast_guest|console|machine|pvr_display|write_pending}
+{dreamcast_guest|console|machine|pvr_display|write_slot[0]}
+{dreamcast_guest|console|machine|pvr_display|write_slot[1]}
+{dreamcast_guest|console|machine|pvr_display|write_slot[2]}
+{dreamcast_guest|console|machine|pvr_display|write_slot[3]}
+{dreamcast_guest|console|machine|pvr_display|write_slot[4]}
+{dreamcast_guest|console|machine|pvr_display|write_slot[5]}
+{dreamcast_guest|console|machine|pvr_display|write_slot[6]}
+{dreamcast_guest|console|machine|pvr_display|write_slot[7]}
+{dreamcast_guest|controller_sync[0]}
+{dreamcast_guest|fabric_reset|sync_regs[1]}
+}
+set pairs {
+{{dreamcast_guest|calibration_sync[1]} {dreamcast_guest|console|machine|pvr_display|soft_reset[1]~R6_X61_Y24_N0_I3_dff}}
+{{dreamcast_guest|console|boot_loader|running} {dreamcast_guest|console|machine|pvr_display|soft_reset[1]~R6_X61_Y24_N0_I3_dff}}
+{{dreamcast_guest|console|machine|pvr_display|write_data[1]} {dreamcast_guest|console|machine|pvr_display|soft_reset[1]~R6_X61_Y24_N0_I3_dff}}
+{{dreamcast_guest|console|machine|pvr_display|write_pending} {dreamcast_guest|console|machine|pvr_display|soft_reset[1]~R6_X61_Y24_N0_I3_dff}}
+{{dreamcast_guest|console|machine|pvr_display|write_slot[0]} {dreamcast_guest|console|machine|pvr_display|soft_reset[1]~R6_X61_Y24_N0_I3_dff}}
+{{dreamcast_guest|console|machine|pvr_display|write_slot[1]} {dreamcast_guest|console|machine|pvr_display|soft_reset[1]~R6_X61_Y24_N0_I3_dff}}
+{{dreamcast_guest|console|machine|pvr_display|write_slot[2]} {dreamcast_guest|console|machine|pvr_display|soft_reset[1]~R6_X61_Y24_N0_I3_dff}}
+{{dreamcast_guest|console|machine|pvr_display|write_slot[3]} {dreamcast_guest|console|machine|pvr_display|soft_reset[1]~R6_X61_Y24_N0_I3_dff}}
+{{dreamcast_guest|console|machine|pvr_display|write_slot[4]} {dreamcast_guest|console|machine|pvr_display|soft_reset[1]~R6_X61_Y24_N0_I3_dff}}
+{{dreamcast_guest|console|machine|pvr_display|write_slot[5]} {dreamcast_guest|console|machine|pvr_display|soft_reset[1]~R6_X61_Y24_N0_I3_dff}}
+{{dreamcast_guest|console|machine|pvr_display|write_slot[6]} {dreamcast_guest|console|machine|pvr_display|soft_reset[1]~R6_X61_Y24_N0_I3_dff}}
+{{dreamcast_guest|console|machine|pvr_display|write_slot[7]} {dreamcast_guest|console|machine|pvr_display|soft_reset[1]~R6_X61_Y24_N0_I3_dff}}
+{{dreamcast_guest|controller_sync[0]} {dreamcast_guest|controller_sync[1]}}
+{{dreamcast_guest|controller_sync[0]} {dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate}}
+{{dreamcast_guest|controller_sync[0]} {dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate_1}}
+{{dreamcast_guest|controller_sync[0]} {dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate_2}}
+{{dreamcast_guest|controller_sync[0]} {dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate_3}}
+{{dreamcast_guest|controller_sync[0]} {dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate_4}}
+{{dreamcast_guest|controller_sync[0]} {dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate_5}}
+{{dreamcast_guest|controller_sync[0]} {dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate_6}}
+{{dreamcast_guest|controller_sync[1]} {dreamcast_guest|console|machine|pvr_display|soft_reset[1]~R6_X61_Y24_N0_I3_dff}}
+{{dreamcast_guest|fabric_reset|sync_regs[1]} {dreamcast_guest|console|machine|pvr_display|soft_reset[1]~R6_X61_Y24_N0_I3_dff}}
+{{dreamcast_guest|fabric_reset|sync_regs[1]} {dreamcast_guest|controller_sync[1]}}
+{{dreamcast_guest|fabric_reset|sync_regs[1]} {dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate}}
+{{dreamcast_guest|fabric_reset|sync_regs[1]} {dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate_1}}
+{{dreamcast_guest|fabric_reset|sync_regs[1]} {dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate_2}}
+{{dreamcast_guest|fabric_reset|sync_regs[1]} {dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate_3}}
+{{dreamcast_guest|fabric_reset|sync_regs[1]} {dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate_4}}
+{{dreamcast_guest|fabric_reset|sync_regs[1]} {dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate_5}}
+{{dreamcast_guest|fabric_reset|sync_regs[1]} {dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate_6}}
+}
+proc name {node} {return [get_node_info -name $node]}
+proc emit {fd args} {puts $fd [join $args "\t"]}
+set regs [dict create]
+set co [open [file join $out subsets.tsv] w]
+array set size {}
+foreach n [concat $control $ingress] {
+    set matches {}
+    foreach_in_collection r [get_registers -nowarn $n] {
+        if {[name $r] eq $n} {lappend matches $r}
+    }
+    if {[llength $matches] != 1} {error "missing or ambiguous control $n"}
+    set r [lindex $matches 0]
+    dict set regs $n $r
+    if {$n ni $control} {continue}
+    foreach edgekind {synch asynch clock} {
+        foreach_in_collection e [get_fanins -$edgekind $r] {emit $co $n IN $edgekind [name $e]}
+        foreach_in_collection e [get_fanouts -$edgekind $r] {emit $co $n OUT $edgekind [name $e]}
+    }
+    set size($n) [get_collection_size [get_fanouts $r]]
+}
+close $co
+set timing [open [file join $out coverage.tsv] w]
+set directed [open [file join $out incoming.tsv] w]
+set corners [get_available_operating_conditions]
+if {[get_collection_size $corners] != 4} {error "unexpected operating corner count"}
+foreach_in_collection c $corners {
+    set_operating_conditions $c
+    update_timing_netlist
+    set model [get_operating_conditions_info -display_name $c]
+    foreach n $control {
+        set r [dict get $regs $n]
+        # One path per actual endpoint; a full duplicated path budget hides nothing.
+        set cap [expr {$size($n)+16}]
+        foreach kind {setup hold recovery removal} {
+            set paths [get_timing_paths -$kind -from $r -npaths $cap -nworst 1]
+            if {[get_collection_size $paths] >= $cap} {error "clipped control coverage $n $kind"}
+            foreach_in_collection path $paths {
+                set src [name [get_path_info -from $path]]
+                set dst [name [get_path_info -to $path]]
+                set launch [get_clock_info -name [get_path_info -from_clock $path]]
+                set latch [get_clock_info -name [get_path_info -to_clock $path]]
+                emit $timing $model $kind $n $src $dst [get_path_info -slack $path] $launch $latch
+            }
+        }
+    }
+    foreach pair $pairs {
+        lassign $pair src dst
+        foreach k {setup hold} {
+            set paths [get_timing_paths -$k -from [dict get $regs $src] -to [dict get $regs $dst] -npaths 1 -nworst 1]
+            if {[get_collection_size $paths] != 1} {emit $directed $model $k $src $dst MISSING;continue}
+            foreach_in_collection q $paths {
+                emit $directed $model $k [name [get_path_info -from $q]] [name [get_path_info -to $q]] [get_path_info -slack $q] [get_clock_info -name [get_path_info -from_clock $q]] [get_clock_info -name [get_path_info -to_clock $q]]
+            }
+        }
+    }
+    flush $timing
+    flush $directed
+}
+close $directed
+close $timing
+delete_timing_netlist
+project_close
+exit 0
+}
+if {[lindex $quartus(args) 2] eq "retained-pins"} {
+# Enumerate raw TimeQuest edges independently of its get_fanouts filters.
+load_package sta
+cd [lindex $quartus(args) 0]
+set out [lindex $quartus(args) 1]
+project_open golden_top
+create_timing_netlist
+read_sdc
+update_timing_netlist
+set control {
+{dreamcast_guest|console|machine|pvr_display|soft_reset[1]~R6_X61_Y24_N0_I3_dff}
+{dreamcast_guest|controller_sync[1]}
+{dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate}
+{dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate_1}
+{dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate_2}
+{dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate_3}
+{dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate_4}
+{dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate_5}
+{dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate_6}
+}
+set ingress {
+{dreamcast_guest|calibration_sync[1]}
+{dreamcast_guest|console|boot_loader|running}
+{dreamcast_guest|console|machine|pvr_display|write_data[1]}
+{dreamcast_guest|console|machine|pvr_display|write_pending}
+{dreamcast_guest|console|machine|pvr_display|write_slot[0]}
+{dreamcast_guest|console|machine|pvr_display|write_slot[1]}
+{dreamcast_guest|console|machine|pvr_display|write_slot[2]}
+{dreamcast_guest|console|machine|pvr_display|write_slot[3]}
+{dreamcast_guest|console|machine|pvr_display|write_slot[4]}
+{dreamcast_guest|console|machine|pvr_display|write_slot[5]}
+{dreamcast_guest|console|machine|pvr_display|write_slot[6]}
+{dreamcast_guest|console|machine|pvr_display|write_slot[7]}
+{dreamcast_guest|controller_sync[0]}
+{dreamcast_guest|fabric_reset|sync_regs[1]}
+}
+set pairs {
+{{dreamcast_guest|calibration_sync[1]} {dreamcast_guest|console|machine|pvr_display|soft_reset[1]~R6_X61_Y24_N0_I3_dff}}
+{{dreamcast_guest|console|boot_loader|running} {dreamcast_guest|console|machine|pvr_display|soft_reset[1]~R6_X61_Y24_N0_I3_dff}}
+{{dreamcast_guest|console|machine|pvr_display|write_data[1]} {dreamcast_guest|console|machine|pvr_display|soft_reset[1]~R6_X61_Y24_N0_I3_dff}}
+{{dreamcast_guest|console|machine|pvr_display|write_pending} {dreamcast_guest|console|machine|pvr_display|soft_reset[1]~R6_X61_Y24_N0_I3_dff}}
+{{dreamcast_guest|console|machine|pvr_display|write_slot[0]} {dreamcast_guest|console|machine|pvr_display|soft_reset[1]~R6_X61_Y24_N0_I3_dff}}
+{{dreamcast_guest|console|machine|pvr_display|write_slot[1]} {dreamcast_guest|console|machine|pvr_display|soft_reset[1]~R6_X61_Y24_N0_I3_dff}}
+{{dreamcast_guest|console|machine|pvr_display|write_slot[2]} {dreamcast_guest|console|machine|pvr_display|soft_reset[1]~R6_X61_Y24_N0_I3_dff}}
+{{dreamcast_guest|console|machine|pvr_display|write_slot[3]} {dreamcast_guest|console|machine|pvr_display|soft_reset[1]~R6_X61_Y24_N0_I3_dff}}
+{{dreamcast_guest|console|machine|pvr_display|write_slot[4]} {dreamcast_guest|console|machine|pvr_display|soft_reset[1]~R6_X61_Y24_N0_I3_dff}}
+{{dreamcast_guest|console|machine|pvr_display|write_slot[5]} {dreamcast_guest|console|machine|pvr_display|soft_reset[1]~R6_X61_Y24_N0_I3_dff}}
+{{dreamcast_guest|console|machine|pvr_display|write_slot[6]} {dreamcast_guest|console|machine|pvr_display|soft_reset[1]~R6_X61_Y24_N0_I3_dff}}
+{{dreamcast_guest|console|machine|pvr_display|write_slot[7]} {dreamcast_guest|console|machine|pvr_display|soft_reset[1]~R6_X61_Y24_N0_I3_dff}}
+{{dreamcast_guest|controller_sync[0]} {dreamcast_guest|controller_sync[1]}}
+{{dreamcast_guest|controller_sync[0]} {dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate}}
+{{dreamcast_guest|controller_sync[0]} {dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate_1}}
+{{dreamcast_guest|controller_sync[0]} {dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate_2}}
+{{dreamcast_guest|controller_sync[0]} {dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate_3}}
+{{dreamcast_guest|controller_sync[0]} {dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate_4}}
+{{dreamcast_guest|controller_sync[0]} {dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate_5}}
+{{dreamcast_guest|controller_sync[0]} {dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate_6}}
+{{dreamcast_guest|controller_sync[1]} {dreamcast_guest|console|machine|pvr_display|soft_reset[1]~R6_X61_Y24_N0_I3_dff}}
+{{dreamcast_guest|fabric_reset|sync_regs[1]} {dreamcast_guest|console|machine|pvr_display|soft_reset[1]~R6_X61_Y24_N0_I3_dff}}
+{{dreamcast_guest|fabric_reset|sync_regs[1]} {dreamcast_guest|controller_sync[1]}}
+{{dreamcast_guest|fabric_reset|sync_regs[1]} {dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate}}
+{{dreamcast_guest|fabric_reset|sync_regs[1]} {dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate_1}}
+{{dreamcast_guest|fabric_reset|sync_regs[1]} {dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate_2}}
+{{dreamcast_guest|fabric_reset|sync_regs[1]} {dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate_3}}
+{{dreamcast_guest|fabric_reset|sync_regs[1]} {dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate_4}}
+{{dreamcast_guest|fabric_reset|sync_regs[1]} {dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate_5}}
+{{dreamcast_guest|fabric_reset|sync_regs[1]} {dreamcast_guest|controller_sync[1]~DUPLICATE_Duplicate_6}}
+}
+proc nn {id} {get_node_info -name $id}
+proc emit {fd args} {puts $fd [join $args "\t"]}
+set fd [open [file join $out graph.tsv] w]
+set out_fd [open [file join $out out.tsv] w]
+foreach n $control {
+    set hits {}
+    foreach_in_collection r [get_registers -nowarn $n] {
+        if {[nn $r] eq $n} {lappend hits $r}
+    }
+    if {[llength $hits] != 1} {error "missing or ambiguous control $n"}
+    set r [lindex $hits 0]
+    foreach_in_collection x [get_fanouts $r] {
+        emit $out_fd $n [nn $x]
+    }
+    set pending [list $r]
+    set seen [dict create]
+    for {set i 0} {$i < [llength $pending]} {incr i} {
+        set p [lindex $pending $i]
+        if {[dict exists $seen $p]} {continue}
+        dict set seen $p 1
+        foreach edge [get_node_info -fanout_edges $p] {
+            set q [get_edge_info -dst $edge]
+            set kind [get_edge_info -type $edge]
+            set qkind [get_node_info -type $q]
+            set disabled [get_edge_info -is_disabled $edge]
+            emit $fd $n [nn $p] [nn $q] $kind $qkind $disabled
+            if {$qkind ni {reg port}} {lappend pending $q}
+        }
+    }
+    if {[dict size $seen] <= 1} {error "empty raw fanout graph $n"}
+    flush $fd
+    flush $out_fd
+}
+close $fd
+close $out_fd
+delete_timing_netlist
+project_close
+exit 0
+}
+
 # Query the fitted reset releases and the one Bank B hard-IP timing exception.
 load_package sta
 cd [lindex $quartus(args) 0]

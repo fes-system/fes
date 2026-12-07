@@ -474,7 +474,7 @@ def trace_snapshot_input(bus, source, sink):
     return source == RELEASES['fabric'][0] or TRACE_ADDRESS_WRITE.fullmatch(source) is not None
 
 
-def verify_trace_snapshot_buses(reports, buses, connections=()):
+def verify_trace_snapshot_buses(reports, buses, connections=(), *, retained=()):
     # Each bit may feed only its matching diagnostic snapshot. Address bits
     # preserve the STARTRENDER registers, and each cycle-counter bit preserves
     # the retired raster's identity until the framebuffer write completes.
@@ -492,6 +492,7 @@ def verify_trace_snapshot_buses(reports, buses, connections=()):
     pending = {(corner, bus, direction, kind) for corner in video_outputs.MODELS for bus in buses
                for direction in ('-from', '-to') for kind in ('setup', 'hold')}
     seen_connections = set()
+    seen_retained = set()
     minimum = {}
     for line in (reports / 'trace-snapshot-timing.tsv').read_text().splitlines():
         row = line.split('\t')
@@ -503,14 +504,18 @@ def verify_trace_snapshot_buses(reports, buses, connections=()):
         extra = direction == '-to' and (bus, sink) in roots and pair in TRACE_CONNECTIONS and pair in connections
         if extra:
             seen_connections.add(pair)
-        require(extra or (direction == '-from' and (bus, source, sink) in edges) or
+        fitted = direction == '-to' and (bus, sink) in roots and pair in retained
+        if fitted:
+            seen_retained.add(pair)
+        require(extra or fitted or (direction == '-from' and (bus, source, sink) in edges) or
                 (direction == '-to' and (bus, sink) in roots and trace_snapshot_input(bus, source, sink)),
                 'render trace snapshot bus path leaves its reviewed endpoints')
         value = a.number(slack, 'render trace snapshot ' + kind)
         require(value >= 0, 'negative render trace snapshot slack')
         minimum[bus, kind] = min(minimum.get((bus, kind), value), value)
         pending.remove(key)
-    require(not pending and seen_connections == set(connections), 'incomplete or unused render trace snapshot timing')
+    require(not pending and seen_connections == set(connections) and seen_retained == set(retained),
+            'incomplete or unused render trace snapshot timing')
     return {bus: {kind: str(minimum[bus, kind]) for kind in ('setup', 'hold')} for bus in buses}
 
 
@@ -828,7 +833,8 @@ def verify_fitted_connections(reports, endpoints, mux_grants, trace_buses=()):
     return links, trace_pairs, verify_channel_owner(neighbors, endpoints)
 
 
-def verify_pvr_tension(reports, endpoints, mux_grants=None, c2_links=(), connections=(), owner_copy=False):
+def verify_pvr_tension(reports, endpoints, mux_grants=None, c2_links=(), connections=(), owner_copy=False,
+                       *, retained=()):
     # Each fitted advisory must have setup and hold in both directions at
     # every corner. The only other clock pair is the related SH-4 issue
     # clock into the named bus-side DMA captures. Never accept a cut or
@@ -843,6 +849,7 @@ def verify_pvr_tension(reports, endpoints, mux_grants=None, c2_links=(), connect
     mux_grants = mux_grants or {}
     used_c2_links = set()
     used_connections = set()
+    used_retained = set()
     minimum = {}
     for line in (reports / 'pvr-tension.tsv').read_text().splitlines():
         row = line.split('\t')
@@ -866,11 +873,15 @@ def verify_pvr_tension(reports, endpoints, mux_grants=None, c2_links=(), connect
         if proved_connection:
             require(same_bus, 'reviewed PVR connection leaves the Holly clock')
             used_connections.add(link)
-        if target in local and not proved_connection:
+        retained_connection = link in retained
+        if retained_connection:
+            require(same_bus and not proved_connection, 'retained footprint path changed clock or meaning')
+            used_retained.add(link)
+        if target in local and not (proved_connection or retained_connection):
             require(same_bus and pvr_local_peer(target, peer, direction),
                     'PVR grant or framebuffer address path leaves the Holly machine')
         transfer = CHANNEL_OWNER if owner_copy and target == CHANNEL_OWNER_COPY else target
-        if PVR_TRANSFER.fullmatch(transfer) and not proved_connection:
+        if PVR_TRANSFER.fullmatch(transfer) and not (proved_connection or retained_connection):
             if same_bus and link in c2_links and pvr_c2_link(*link):
                 used_c2_links.add(link)
             else:
@@ -884,11 +895,12 @@ def verify_pvr_tension(reports, endpoints, mux_grants=None, c2_links=(), connect
         minimum[target] = min(minimum.get(target, slack), slack)
     require(not expected, 'missing fitted PVR bus paths')
     require(used_connections == set(connections), 'fitted PVR connection has no matching worst-path report')
+    require(used_retained == set(retained), 'retained footprint connection has no matching PVR worst path')
     require(used_c2_links == set(c2_links), 'fitted C2 cone has no matching timed path')
     return {name: str(slack) for name, slack in minimum.items()}
 
 
-def review_findings(drc, loads, pvr_endpoints):
+def review_findings(drc, loads, pvr_endpoints, *, retained=()):
     findings = []
     for rule in ('TMC-20021', 'RES-50010', 'TMC-20602', 'LNT-30010'):
         count = unwaived_violations(drc, rule)
@@ -909,7 +921,7 @@ def review_findings(drc, loads, pvr_endpoints):
             control = {RELEASES['fabric'][0], GUEST + 'controller_sync[1]', GUEST + 'calibration_sync[1]',
                        GUEST + 'console|boot_loader|running'}
             require(all(row[0].startswith(prefixes) or row[0].removesuffix('~DUPLICATE') in control or
-                        row[0] in pvr_endpoints
+                        row[0] in pvr_endpoints or row[0] in retained
                         for row in rows), 'an endpoint-tension warning escaped the reviewed sidecar paths')
         else:
             require(len(rows) == 1 and len(rows[0]) == 8, 'unexpected divider control rows')
@@ -1071,6 +1083,234 @@ def signoff_command(tool, project, reports, pvr, trace_buses):
             *(target for target in pvr if target not in aliases)]
 
 
+def retained_proof_description():
+    """Only the fixed DE25 31bba footprint route is eligible for this review."""
+    root = PVR_MACHINE
+    vram = PVR_CONSOLE + 'vram|'
+    drop = TRACE_SCOPE + 'aica_trace|event_count[3]'
+    addresses = {
+        root + 'c2dma|destination[17]': 17,
+        root + 'pvr_dma|pvr_current[14]~C4_X80_Y16_N0_I22_dff': 19,
+        **{root + f'renderer.framebuffer|write_address[{i}]': i for i in (9, 12, 17, 21)},
+        root + 'renderer.framebuffer|write_address[19]~BLOCK_INPUT_MUX_PASSTHROUGH_X80_Y20_N0_I51_dff': 19,
+    }
+    pvr_pairs = {(driver, vram + f'row_group[{bit}]'): '-from' for driver, bit in addresses.items()}
+    # The bus-change detector advances this sidecar-only AICA counter. Both physical
+    # copies must retain identical complete registered input cones and diagnostic loads.
+    event_sources = {root + suffix for suffix in (
+        'c2dma|state.IDLE~DUPLICATE', 'c2dma|state.TRANSFER', 'channel0_owner.PVR_DEVICE',
+        'pvr_bus|pending', 'pvr_bus|pio_write', 'pvr_dma|state.TRANSFER',
+        'renderer.port_bank[2]', 'renderer.snoop_armed')} | {vram + 'state.DONE'}
+    pvr_pairs.update({(driver, sink): '-from' for driver in event_sources for sink in (drop, drop + '~DUPLICATE')})
+    for bit, macro in ((6, 'X79_Y16_N0_I26'), (9, 'X80_Y14_N0_I6'), (14, 'X80_Y16_N0_I22')):
+        pvr_pairs[CAL_READY, root + f'pvr_dma|pvr_current[{bit}]~C4_{macro}_dff'] = '-to'
+    pvr_pairs[root + 'renderer.framebuffer|write_valid', vram + 'ram_line[4][24]'] = '-from'
+    pvr_pairs[PVR_CONSOLE + 'boot_loader|running', root + 'renderer.snoop_armed'] = '-to'
+    trace_pairs = {(root + 'renderer.frame|start_pending', TRACE_SCOPE + f'started[{i}]') for i in (0, 31)}
+    trace_pairs.add((root + 'pvr_config|write_slot[5]~BLOCK_INPUT_MUX_PASSTHROUGH_X75_Y24_N0_I34_dff',
+                     TRACE_SCOPE + 'fb_sof1[24]'))
+    return pvr_pairs, trace_pairs
+
+
+# The fit originally closed 123 numerical timing checks but exposed fitted
+# endpoint roles not present in the existing advisory inventory. Do not select
+# this branch by revision, part, signal pattern, or a caller-provided override.
+FOOTPRINT_RBF = '9e7b8cc8e4fc5394892cf804af2a324b3447a3db6e7ed07547ec01b4b696a5a4'
+FOOTPRINT_SOF = 'e3dfb9bb5d0c9a54843c00f2da8ddfe1e20b02bb71fbcafec9ac1059f8a4579c'
+FOOTPRINT_QDB = '905eda7ac62221c810dceabd16b44ec824b585e16c031c0d7c0df56f1f760e90'
+FOOTPRINT_RECORD = '6a4c4db26bc1b2d58bc4db517572454716d0669e10bee20a23119ddd750de956'
+FOOTPRINT_DRC = '45b97c346ccf7ef2edfbdafe7b5a77e69055e02e811b5ecd8639ba716358d234'
+FOOTPRINT_STA = '06c1bd805bc078d9636015c472e09a054160c405f3f06b7c555e7a4b6f7d3f14'
+FOOTPRINT_STA_BINARY = '6cc616bf4a84adac9101ced743fc451a022d4088a53baeeed6f502d796e7e78a'
+FOOTPRINT_ISP = PVR_MACHINE + 'pvr_display|soft_reset[1]~R6_X61_Y24_N0_I3_dff'
+FOOTPRINT_CONTROLLER = GUEST + 'controller_sync[1]'
+FOOTPRINT_COPIES = tuple(FOOTPRINT_CONTROLLER + '~DUPLICATE_Duplicate' + suffix
+                         for suffix in ('', '_1', '_2', '_3', '_4', '_5', '_6'))
+FOOTPRINT_FANOUT = dict(zip((FOOTPRINT_ISP, FOOTPRINT_CONTROLLER, *FOOTPRINT_COPIES),
+                            (9077, 24618, 14653, 1854, 254, 5067, 6852, 6317, 1703), strict=True))
+FOOTPRINT_ENDPOINT_CLOCKS = '4f08aa764157f68b0bac208f61f1f57005e99c2e3ccd83de43262a7057fa15c4'
+FOOTPRINT_NOMINATIONS = {FOOTPRINT_ISP, *(FOOTPRINT_COPIES[i] for i in (0, 3, 4, 5))}
+FOOTPRINT_PHASES = {
+    'retained-pairs': {'registers.tsv', 'census.tsv', 'cones.tsv', 'paths.tsv', 'worst.tsv'},
+    'retained-controls': {'subsets.tsv', 'coverage.tsv', 'incoming.tsv'},
+    'retained-pins': {'graph.tsv', 'out.tsv'},
+}
+FOOTPRINT_TOPOLOGY = {
+    'registers.tsv': (2, '8d613e301ed4818ec47a79965eca0100b1dd7e19ac9e0d5257634e2b57bd9526'),
+    'census.tsv': (2, '699c6aa1f163fea1479cf80943a7e960f3ef58a15ccdecd8efa427b9b91b7f2f'),
+    'cones.tsv': (3, 'f8f5390568618a7ff0c7dfa9e14337f4af634c1a3508b879e6a31f2a9b221869'),
+    'subsets.tsv': (4, 'b6e433e4c691b25db98f58c5f978df276df5f7a5662e5ec669f4d92e2014f252'),
+    'graph.tsv': (6, 'f5e03c7d594a1e45279bf07b5666af5b0be798cbe5d24f6713059caa854e184f'),
+}
+
+
+def footprint_route(directory, fit):
+    actual = fit['fit']
+    if actual['artifacts']['linux-boot.core.rbf'] != FOOTPRINT_RBF:
+        return False
+    route = json.dumps(actual['compiled_database'], sort_keys=True, separators=(',', ':')).encode()
+    require(len(actual['compiled_database']) == 518 and hashlib.sha256(route).hexdigest() == FOOTPRINT_QDB and
+            actual['build_record_sha256'] == FOOTPRINT_RECORD and
+            actual['artifacts']['project/output_files/golden_top.tq.drc.signoff.rpt'] == FOOTPRINT_DRC and
+            a.sha(Path(directory) / 'combined/hps/project/output_files/golden_top.sof') == FOOTPRINT_SOF,
+            'retained footprint RBF has a different compiled database, SOF, design or advisory report')
+    return True
+
+
+def footprint_report_digest(rows):
+    digest = hashlib.sha256()
+    for row in sorted(rows):
+        digest.update(('\t'.join(row) + '\n').encode())
+    return digest.hexdigest()
+
+
+def footprint_reports(reports, name, width):
+    with (reports / name).open() as stream:
+        for line in stream:
+            row = tuple(line.rstrip('\n').split('\t'))
+            require(len(row) == width and all(row), 'malformed footprint evidence ' + name)
+            yield row
+
+
+def verify_footprint_topology(reports):
+    for name, (width, digest) in FOOTPRINT_TOPOLOGY.items():
+        require(footprint_report_digest(footprint_reports(reports, name, width)) == digest,
+                'changed source-bound footprint topology: ' + name)
+
+
+def verify_footprint_cones(reports, pvr, trace):
+    cones = {}
+    for node, direction, peer in footprint_reports(reports, 'cones.tsv', 3):
+        require(direction in ('IN', 'OUT'), 'unexpected retained footprint cone direction')
+        cones.setdefault((node, direction), set()).add(peer)
+    for source, sink in set(pvr) | trace:
+        require(source in cones.get((sink, 'IN'), ()) and sink in cones.get((source, 'OUT'), ()),
+                'retained footprint connection is not in both fitted endpoint cones')
+    vram = PVR_CONSOLE + 'vram|'
+    # The DMA and framebuffer address drivers share actual fitted grant
+    # inputs. Row 19 was retimed into the snoop path rather than captured_address.
+    for bit, consumer in ((9, 'captured_address[10]'), (12, 'captured_address[13]'),
+                          (17, 'captured_address[18]'), (19, 'region_snoop_line[15]'),
+                          (21, 'captured_address[22]')):
+        row = vram + f'row_group[{bit}]'
+        inputs = {n.partition('~')[0] for n in cones[row, 'IN'] if pvr_mux_grant(n)}
+        require({PVR_MACHINE + 'renderer.select_' + name for name in ('direct', 'writer')} <= inputs and
+                vram + consumer in cones[row, 'OUT'], 'retained VRAM row lost grant or consumer')
+    event = TRACE_SCOPE + 'aica_trace|event_count[3]'
+    replica = event + '~DUPLICATE'
+    require(cones[event, 'IN'] == cones[replica, 'IN'] and len(cones[event, 'IN']) == 792 and
+            all(n.startswith(TRACE_SCOPE) for d in (event, replica) for n in cones[d, 'OUT']) and
+            (len(cones[event, 'OUT']), len(cones[replica, 'OUT'])) == (221, 215),
+            'retained diagnostic event counter has a different fitted role')
+    for _, sink in trace:
+        bus, _, bit = sink.rpartition('[')
+        target, _ = TRACE_SNAPSHOT_BUSES[bus]
+        require(cones[sink, 'OUT'] == {TRACE_SCOPE + target + '[' + bit},
+                'retained trace sample escaped its matching diagnostic bit')
+
+
+def footprint_rows(proof, filename, pairs, *, optional_missing=()):
+    # Holes, duplicated corners, clock changes, negative slack, and even an
+    # otherwise unrelated extra passing pair all reject an exact review.
+    expected = {(corner, kind, source, sink) for source, sink in pairs
+                for corner in video_outputs.MODELS for kind in ('setup', 'hold')}
+    missing = {(corner, kind, source, sink) for source, sink in optional_missing
+               for corner in video_outputs.MODELS for kind in ('setup', 'hold')}
+    with (proof / filename).open() as stream:
+        for line in stream:
+            row = tuple(line.rstrip('\n').split('\t'))
+            key = row[:4]
+            if len(row) == 5 and row[-1] == 'MISSING_REGISTER':
+                require(key in missing, 'unexpected missing fitted register')
+                missing.remove(key)
+                continue
+            require(len(row) == 7 and key in expected and row[-2:] == (BUS, BUS),
+                    'unexpected retained footprint directed timing')
+            expected.remove(key)
+            require(a.number(row[4], 'footprint directed ' + key[1]) > 0,
+                    'nonpositive retained footprint directed timing')
+    require(not expected and not missing, 'missing footprint directed timing')
+
+
+def footprint_control_coverage(reports):
+    ordinary = {name: set() for name in FOOTPRINT_FANOUT}
+    for control, endpoint in footprint_reports(reports, 'out.tsv', 2):
+        require(control in ordinary and endpoint not in ordinary[control], 'unexpected control fanout')
+        ordinary[control].add(endpoint)
+    require({n: len(v) for n, v in ordinary.items()} == FOOTPRINT_FANOUT, 'incomplete control fanout')
+
+    # TimeQuest models the source register-to-its-own-Q arc as asynchronous.
+    # This is not a receiving pin. Continue through intermediates and require
+    # every reached register input to be an enabled synchronous edge.
+    physical = {name: set() for name in FOOTPRINT_FANOUT}
+    for control, pin, endpoint, edge, node_type, disabled in footprint_reports(reports, 'graph.tsv', 6):
+        require(control in physical and disabled == '0', 'unreviewed or disabled footprint timing arc')
+        if node_type in ('reg', 'port'):
+            require(node_type == 'reg' and edge == 'synchronous',
+                    'footprint control reaches a real asynchronous, clock or external endpoint')
+            physical[control].add(endpoint)
+    require(physical == ordinary, 'physical receiving pin census differs from routed fanout')
+
+    expected = {(corner, kind): 1 << idx
+                for idx, (corner, kind) in enumerate((c, k) for c in sorted(video_outputs.MODELS)
+                                                        for k in ('setup', 'hold'))}
+    covered = {}
+    endpoints = {}
+    for corner, kind, control, launch_reg, sink, slack, launch, latch in footprint_reports(reports, 'coverage.tsv', 8):
+        require((corner, kind) in expected and control in ordinary and control == launch_reg and
+                sink in ordinary[control] and launch == BUS and
+                (latch == BUS or (control == FOOTPRINT_CONTROLLER and latch == CPU)),
+                'unexpected footprint control receiving clock, timing kind or endpoint')
+        bit = expected[corner, kind]
+        key = control, sink
+        require(not covered.get(key, 0) & bit, 'duplicate footprint control receiver timing')
+        covered[key] = covered.get(key, 0) | bit
+        require(endpoints.setdefault(key, latch) == latch and a.number(slack, 'control ' + kind) > 0,
+                'nonpositive control timing or inconsistent corner clocks')
+    require(len(covered) == sum(FOOTPRINT_FANOUT.values()) and all(mask == 255 for mask in covered.values()),
+            'incomplete all-corner control receiving pin timing')
+    require(footprint_report_digest((source, sink, BUS, latch) for (source, sink), latch in endpoints.items()) ==
+            FOOTPRINT_ENDPOINT_CLOCKS,
+            'changed exact control receiving clock assignment')
+
+
+def verify_footprint_route(reports, drc):
+    pvr, trace = retained_proof_description()
+    _, nominated = machine_findings.table(drc, 'TMC-20602')
+    require(FOOTPRINT_NOMINATIONS <= {row[0] for row in nominated}, 'missing fitted reset/ready nomination')
+    verify_footprint_topology(reports)
+    verify_footprint_cones(reports, pvr, trace)
+    meta = GUEST + 'controller_sync[0]'
+    cal = GUEST + 'calibration_sync[1]'
+    release = RELEASES['fabric'][0]
+    boot = PVR_CONSOLE + 'boot_loader|running'
+    config = PVR_MACHINE + 'pvr_display|'
+    isp_inputs = {cal, boot, release, FOOTPRINT_CONTROLLER, config + 'write_data[1]', config + 'write_pending',
+                  *(config + f'write_slot[{i}]' for i in range(8))}
+    stages = {FOOTPRINT_CONTROLLER, *FOOTPRINT_COPIES}
+    incoming = {(n, FOOTPRINT_ISP) for n in isp_inputs} | {(s, d) for s in (meta, release) for d in stages}
+    optional = {(meta, FOOTPRINT_CONTROLLER + '~DUPLICATE')}
+
+    # The second synchronizer stages are covered independently below. The
+    # small supplemental pair sweep covers every newly nominated data path
+    # and the canonical controller's original input.
+    guards = set(CONTROLLER_STAGES) | {(CAL_META, CAL_READY)} | {
+        (meta, FOOTPRINT_COPIES[i]) for i in (0, 3, 4, 5)}
+    footprint_rows(reports, 'paths.tsv', set(pvr) | trace | guards, optional_missing=optional)
+    footprint_rows(reports, 'incoming.tsv', incoming)
+    footprint_control_coverage(reports)
+    pvr_links = {(source if side == '-from' else sink, side, sink if side == '-from' else source)
+                 for (source, sink), side in pvr.items()}
+    return pvr_links, trace
+
+
+def footprint_commands(tool, project, reports):
+    require(a.sha(tool) == FOOTPRINT_STA and a.sha(tool.parent.parent / 'linux64/quartus_sta') == FOOTPRINT_STA_BINARY,
+            'retained footprint requires original TimeQuest binary')
+    return [[str(tool), '-t', str(HERE / 'signoff.tcl'), str(project), str(reports), mode]
+            for mode in FOOTPRINT_PHASES]
+
+
 def collect(directory, review, quartus_sta):
     directory = Path(directory).resolve()
     output = Path(review) / 'dreamcast-sidecar'
@@ -1078,6 +1318,7 @@ def collect(directory, review, quartus_sta):
     reports = output / 'reports'
     reports.mkdir()
     fit = bindings(directory)
+    footprint = footprint_route(directory, fit)
     # The common MENU STA queries can write local database state to their
     # own copy. Start this query from the unmodified fitted project.
     copied = output / 'project-inputs'
@@ -1094,10 +1335,19 @@ def collect(directory, review, quartus_sta):
         # fit reports many more endpoints. The managed job still has its
         # own cap in addition to this bounded STA subprocess.
         subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT, check=True, timeout=600)
+    supplemental = footprint_commands(tool, copied / 'combined/hps/project', reports) if footprint else []
+    for extra in supplemental:
+        with (output / (extra[-1] + '.log')).open('wb') as stream:
+            subprocess.run(extra, stdout=stream, stderr=subprocess.STDOUT, check=True, timeout=600)
     require(bindings(directory) == fit and a.sha(tool) == digest, 'fit or tool changed during review')
+    require(not footprint or footprint_route(directory, fit), 'retained route changed')
+    extras = {'footprint_commands': supplemental,
+              'footprint_tool_binary_sha256': FOOTPRINT_STA_BINARY} if footprint else {}
+    names = REPORTS | ({SDRAM_REPORT} if 'sdram_constraints_sha256' in fit else set())
+    if footprint:
+        names = names.union(*FOOTPRINT_PHASES.values())
     receipt = {'bindings': fit, 'tool_sha256': digest, 'command': command,
-               'reports_sha256': {name: a.sha(reports / name) for name in
-                                  REPORTS | ({SDRAM_REPORT} if 'sdram_constraints_sha256' in fit else set())}}
+               'reports_sha256': {name: a.sha(reports / name) for name in names}, **extras}
     (output / 'receipt.json').write_text(json.dumps(receipt, indent=2, sort_keys=True) + '\n')
 
 
@@ -1105,17 +1355,27 @@ def verify(directory, review):
     output = Path(review) / 'dreamcast-sidecar'
     reports = output / 'reports'
     receipt = json.loads((output / 'receipt.json').read_text())
+    fit = bindings(directory)
+    footprint = footprint_route(directory, fit)
     tool = receipt['command'][0]
     drc = (Path(directory) / 'combined/hps/project/output_files/golden_top.tq.drc.signoff.rpt').read_text()
     pvr = pvr_tension_endpoints(drc)
     trace_rows = trace_snapshot_rows(drc)
     trace_buses = [row[0] for row in trace_rows]
-    require(receipt['bindings'] == bindings(directory) and a.sha(tool) == receipt['tool_sha256'] and
+    require(receipt['bindings'] == fit and a.sha(tool) == receipt['tool_sha256'] and
             receipt['command'] == signoff_command(tool, output / 'project-inputs/combined/hps/project', reports,
                                                   pvr, trace_buses),
             'fit, tool or command changed')
     aica_sdram = 'sdram_constraints_sha256' in receipt['bindings']
     names = REPORTS | ({SDRAM_REPORT} if aica_sdram else set())
+    if footprint:
+        names = names.union(*FOOTPRINT_PHASES.values())
+        require(receipt.get('footprint_commands') ==
+                footprint_commands(Path(tool), output / 'project-inputs/combined/hps/project', reports) and
+                receipt.get('footprint_tool_binary_sha256') == FOOTPRINT_STA_BINARY,
+                'changed retained footprint command or tool')
+    else:
+        require('footprint_commands' not in receipt, 'unexpected retained footprint review')
     require({p.name for p in reports.iterdir()} == names and
             all(p.is_file() and not p.is_symlink() for p in reports.iterdir()) and
             receipt['reports_sha256'] == {name: a.sha(reports / name) for name in names}, 'changed fitted reports')
@@ -1126,8 +1386,10 @@ def verify(directory, review):
     mux_grants = verify_pvr_mux_cones(reports, pvr)
     c2_links = verify_pvr_c2_cones(reports, pvr)
     connections, trace_connections, owner_copy = verify_fitted_connections(reports, pvr, mux_grants, trace_buses)
-    pvr_timing = verify_pvr_tension(reports, pvr, mux_grants, c2_links, connections, owner_copy)
-    trace_timing = verify_trace_snapshot_buses(reports, trace_buses, trace_connections)
+    retained_pvr, retained_trace = verify_footprint_route(reports, drc) if footprint else ((), ())
+    pvr_timing = verify_pvr_tension(reports, pvr, mux_grants, c2_links, connections, owner_copy,
+                                    retained=retained_pvr)
+    trace_timing = verify_trace_snapshot_buses(reports, trace_buses, trace_connections, retained=retained_trace)
     trace_sources = {source for source, _ in trace_connections}
     witnessed_sources = {}
     if trace_sources & {CONTROLLER_COPY, CONTROLLER_READY, TRACE_WRITE_SLOT}:
@@ -1141,10 +1403,12 @@ def verify(directory, review):
     for tree in (Path(directory), output / 'project-inputs'):
         for name, digest in witnessed_sources.items():
             verify_reviewed_source(tree / 'combined/hps/project', name, digest)
-    findings = review_findings(drc, loads, pvr_timing)
+    findings = review_findings(drc, loads, pvr_timing, retained=FOOTPRINT_NOMINATIONS if footprint else ())
     if trace_rows:
         findings.append({'id': 'FLP-40006', 'violations': len(trace_rows), 'basis': POLICY, 'rows': trace_rows})
     return {'policy': POLICY, 'receipt_sha256': a.sha(output / 'receipt.json'),
+            **({'retained_footprint': {'pvr_links': len(retained_pvr), 'trace_edges': len(retained_trace),
+                                      'control_receivers': sum(FOOTPRINT_FANOUT.values())}} if footprint else {}),
             'reset_rows': reset_rows(drc, aica_sdram), 'findings': findings,
             'worst_slack_ns': timing, 'pvr_tension_worst_slack_ns': pvr_timing,
             **({'render_trace_snapshot_worst_slack_ns': trace_timing} if trace_rows else {}),
