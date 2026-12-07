@@ -140,6 +140,10 @@ static void paged_l1_latency() {
     put(0x5010,0x107067);   // masked A20 aliases RAM at 7000h
     put(0x5014,0x7063);     // supervisor-only
     put(0x5018,0x7065);     // read-only user
+    put(0x5020,0x8067);     // two VAs select the same predictor entry
+    put(0x5030,0x9067);     // same physical tag, different cache set
+    put(0x8200,0x12345678);
+    put(0x9200,0xabcd9032);
     std::array<uint32_t,4> pattern{0xf3192042,0xe29aa71b,0x276ff890,0x1254a547};
     for (unsigned i=0;i<4;i++) put(0x7200+4*i,pattern[i]);
     put(0x7210,0x235a8d91);
@@ -172,11 +176,11 @@ static void paged_l1_latency() {
     }
 
     auto before=m.clock;
-    check((m.transfer(line+1,3)&0xffff)==((pattern[0]>>8)&0xffff) && m.clock-before==slow_clocks,
-          "halfword did not retain the ordinary response path");
+    check((m.transfer(line+1,3)&0xffff)==((pattern[0]>>8)&0xffff) && m.clock-before==hit_clocks,
+          "contained halfword missed its qualified cache hit");
     before=m.clock;
-    check(m.transfer(line+1,15)==((pattern[0]>>8)|(pattern[1]<<24)) && m.clock-before==slow_clocks,
-          "unaligned dword did not retain the ordinary response path");
+    check(m.transfer(line+1,15)==((pattern[0]>>8)|(pattern[1]<<24)) && m.clock-before==hit_clocks,
+          "contained unaligned dword missed its qualified cache hit");
     before=m.clock;
     check(m.transfer(line,15,false,0,false,4)==pattern[0] && m.clock-before==slow_clocks,
           "explicit-span read did not retain the ordinary response path");
@@ -187,8 +191,8 @@ static void paged_l1_latency() {
     before=m.clock;
     auto reads=m.ram_reads.size();
     for (auto addr:{line,line+16,line,line+16}) {
-        check(m.transfer(addr,15)==(addr==line ? pattern[0] : 0x235a8d91) && m.clock-before==slow_clocks,
-              "different resident line did not retain the ordinary four-clock path");
+        check(m.transfer(addr,15)==(addr==line ? pattern[0] : 0x235a8d91) && m.clock-before==hit_clocks,
+              "alternating resident lines missed their qualified cache hits");
         before=m.clock;
     }
     check(m.ram_reads.size()==reads,"already resident line refetched on a prefetch mismatch");
@@ -245,6 +249,22 @@ static void paged_l1_latency() {
     check(m.cpu_faulted && m.page_fault_at==line+0x6000 && m.page_error==7 &&
           m.ram_reads.size()==reads && m.ram_writes==writes,
           "cached RMW preflight ignored write permission");
+
+    check(m.transfer(line+0x8000,15)==0x12345678 && m.transfer(line+0xc000,15)==0xabcd9032,
+          "failed to warm two differently colored physical pages");
+    const auto resident_reads = m.ram_reads.size();
+    for (unsigned i=0; i<4; ++i) {
+        const bool upper = (i&1) != 0;
+        const uint32_t address = line + (upper ? 0xc000 : 0x8000);
+        const uint32_t expected = upper ? 0xabcd9032 : 0x12345678;
+        before=m.clock;
+        check(m.transfer(address,15)==expected && m.clock-before==slow_clocks,
+              "set misprediction accepted a matching tag from the wrong bank");
+        before=m.clock;
+        check((m.transfer(address+1,1)&255)==((expected>>8)&255) && m.clock-before==hit_clocks,
+              "contained byte did not benefit from the learned physical set");
+    }
+    check(m.ram_reads.size()==resident_reads,"correcting a set prediction caused a DDR refill");
 }
 
 static void paging() {

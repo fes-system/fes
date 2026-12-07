@@ -57,7 +57,12 @@ module pcp5_line_cache #(parameter int INDEX_BITS = 9, parameter bit UPDATE_STOR
                     !(invalidate && invalid_line == request_q);
     assign lookup_done = !reset && request_q == lookup && !collision;
     assign hit = lookup_done && resident;
-    assign prefetch_hit = !reset && !collision && request_q == prefetch && resident;
+    // The ahead read predicts only a RAM set. Check the physical tag and
+    // snoop against the subsequently qualified address before returning data.
+    assign prefetch_hit = !reset && !collision &&
+                          request_q[INDEX_BITS-1:0] == prefetch[INDEX_BITS-1:0] &&
+                          tag_q == prefetch[27:INDEX_BITS] && valid[request_q[INDEX_BITS-1:0]] &&
+                          !(invalidate && invalid_line == prefetch);
 endmodule
 
 // Physical RAM transport. Both pages of a split data write must already be
@@ -75,8 +80,8 @@ module pcp5_ram #(
     input logic d_valid, d_write,
     input logic [31:0] d_addr, d_wdata,
     input logic [27:0] d_prefetch_line,
-    input logic d_early_read,               // an admitted aligned dword at d_prefetch_line
-    input logic [1:0] d_early_word,
+    input logic d_early_read,               // an admitted in-line load at d_prefetch_line
+    input logic [3:0] d_early_offset,
     input logic [3:0] d_be,
     output logic d_ready,
     output logic [31:0] d_rdata,
@@ -91,10 +96,10 @@ module pcp5_ram #(
     input logic av_wait, av_rvalid,
     input logic [127:0] av_rdata
 );
-    typedef enum logic [2:0] {IDLE, SEND_READ, WAIT_DATA, SEND_WRITE, READ_DONE} state_t;
+    typedef enum logic [1:0] {IDLE, SEND_READ, WAIT_DATA, SEND_WRITE} state_t;
     state_t state;
     logic second, read_data_port, discard;
-    logic refill_single;
+    logic refill_single, data_response;
     logic [3:0] refill_offset;
     logic [31:0] low_part;
     logic [27:0] bus_line;
@@ -110,7 +115,7 @@ module pcp5_ram #(
     wire [31:0] high_read = d_line_data[31:0] << ((5'd16-offset)*8);
     wire [159:0] shifted_write = {128'b0,d_wdata} << {offset[3:0],3'b000};
 
-    assign idle = state == IDLE && !second;
+    assign idle = state == IDLE && !second && !data_response;
     assign av_address = bus_line;
     assign av_read = state == SEND_READ && !reset;
     assign av_write = state == SEND_WRITE && !reset;
@@ -123,15 +128,27 @@ module pcp5_ram #(
     // A single-line operand can use the accepted beat on the same edge
     // that fills L1. Split operands still assemble through the cache.
     wire return_refill = fill && read_data_port && refill_single;
-    wire read_hit = state == IDLE && d_valid && !d_write && d_hit;
-    wire early_hit = idle && d_early_read && !d_valid && d_prefetch_hit;
+    // I and D use separate synchronous RAMs. Servicing a D hit never uses
+    // Avalon, even while the I port waits for an instruction refill.
+    wire d_lookup_available = state == IDLE ||
+                             ((state == SEND_READ || state == WAIT_DATA) && !read_data_port);
+    wire read_hit = d_lookup_available && !data_response && d_valid && !d_write && d_hit;
+    wire early_hit = d_lookup_available && !second && !data_response &&
+                     d_early_read && !d_valid && d_prefetch_hit;
     // The placed scalar design's worst path traversed instruction alignment,
     // the effective address, cached data shift and x87 operand conversion
     // inside one edge. A registered response ends the data path here.
-    assign d_ready = !reset && (state == READ_DONE || (store_pulse && (!split || second)));
+    assign d_ready = !reset && (data_response || (store_pulse && (!split || second)));
 
+    // The fetch window captures the accepted beat only for the current physical
+    // request. An intervening invalidation still forces the usual refetch.
+    wire icache_hit;
+    wire [127:0] icache_data;
+    wire fetch_refill = !reset && fill && !read_data_port && if_line == bus_line;
+    assign if_ready = icache_hit || fetch_refill;
+    assign if_data = fetch_refill ? av_rdata : icache_data;
     pcp5_line_cache #(.INDEX_BITS(I_INDEX_BITS)) icache (
-        .clk,.reset,.prefetch(if_line),.lookup(if_line),.lookup_done(i_lookup_done),.hit(if_ready),.prefetch_hit(),.data(if_data),
+        .clk,.reset,.prefetch(if_line),.lookup(if_line),.lookup_done(i_lookup_done),.hit(icache_hit),.prefetch_hit(),.data(icache_data),
         .fill(fill && !read_data_port),.fill_line(bus_line),.fill_data(av_rdata),
         .invalidate(snoop),.invalid_line(snoop_line),.cpu_store(store_pulse),.store_line,.store_be(16'd0),.store_data(128'd0)
     );
@@ -142,14 +159,16 @@ module pcp5_ram #(
         .invalidate(snoop),.invalid_line(snoop_line),.cpu_store(store_pulse),.store_line,.store_be(bus_be),.store_data(bus_wdata)
     );
 
-    wire need_d_fill = d_valid && !d_write && d_lookup_done && !d_hit;
+    wire need_d_fill = !data_response && d_valid && !d_write && d_lookup_done && !d_hit;
     wire need_i_fill = if_valid && i_lookup_done && !if_ready;
     always_ff @(posedge clk) begin
         if (reset) begin
             state <= IDLE;
+            data_response <= 0;
             second <= 0;
             discard <= 0;
         end else begin
+            data_response <= early_hit || (read_hit && (!split || second)) || return_refill;
             if (snoop && snoop_line == bus_line && state != IDLE) discard <= 1;
             if (read_hit || store_pulse) begin
                 second <= split && !second;
@@ -158,20 +177,18 @@ module pcp5_ram #(
                     else low_part <= low_read;
                 end
             end
-            // Return through the existing registered READ_DONE state. If
+            // Return through the registered data response. If
             // prefetch missed, no transaction starts until ordinary d_valid.
-            if (early_hit) d_rdata <= d_line_data[{d_early_word,5'd0} +: 32];
+            if (early_hit) d_rdata <= 32'(d_line_data >> {d_early_offset,3'b0});
             if (return_refill) d_rdata <= 32'(av_rdata >> {refill_offset,3'b000});
             case (state)
                 IDLE: begin
                     discard <= 0;
-                    if (d_valid && d_write) begin
+                    if (!data_response && d_valid && d_write) begin
                         state <= SEND_WRITE;
                         bus_line <= d_line;
                         bus_be <= second ? {12'b0,mask[19:16]} : mask[15:0];
                         bus_wdata <= second ? {96'b0,shifted_write[159:128]} : shifted_write[127:0];
-                    end else if (early_hit || (read_hit && (!split || second))) begin
-                        state <= READ_DONE;
                     end else if (need_d_fill || need_i_fill) begin
                         state <= SEND_READ;
                         read_data_port <= need_d_fill;
@@ -181,10 +198,9 @@ module pcp5_ram #(
                     end
                 end
                 SEND_READ, WAIT_DATA: begin
-                    if (read_response) state <= return_refill ? READ_DONE : IDLE;
+                    if (read_response) state <= IDLE;
                     else if (av_read && !av_wait) state <= WAIT_DATA;
                 end
-                READ_DONE: state <= IDLE;
                 SEND_WRITE: if (!av_wait) state <= IDLE;
                 default: state <= IDLE;
             endcase

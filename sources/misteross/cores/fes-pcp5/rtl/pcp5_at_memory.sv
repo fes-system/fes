@@ -84,7 +84,7 @@ module pcp5_at_memory #(
     // logic in the issue path. An issued group owns its snapshot until reply.
     assign fetch_invalidate = translation_flush || store_pulse;
     wire [1:0][31:0] fetch_linear = {{pc[31:4]+28'd1,4'd0},{pc[31:4],4'd0}};
-    logic pending_cpu, request_write, request_write_access, request_early_dword;
+    logic pending_cpu, request_write, request_write_access, request_early_line;
     logic [31:0] request_addr, request_data;
     logic [3:0] request_be;
     logic [6:0] request_span;
@@ -104,8 +104,9 @@ module pcp5_at_memory #(
             // A read-modify-write checks write access before reading its
             // operand. Only the subsequent explicit write changes its data.
             request_write_access <= cpu_write || cpu_write_intent;
-            request_early_dword <= !cpu_write && !cpu_write_intent && cpu_be==4'hf &&
-                                   cpu_addr[1:0]==0 && cpu_span==0;
+            request_early_line <= !cpu_write && !cpu_write_intent && cpu_span==0 &&
+                                  (cpu_be==4'h1 || (cpu_be==4'h3 && cpu_addr[3:0]!=15) ||
+                                   (cpu_be==4'hf && cpu_addr[3:0]<=12));
             request_addr <= cpu_addr;
             request_data <= cpu_wdata;
             request_be <= cpu_be;
@@ -410,27 +411,38 @@ module pcp5_at_memory #(
     end
     assign idle = phase == AVAILABLE && cache_idle && !walk_pending && !pending_cpu;
     assign av_address = RAM_BASE[31:4] + ram_line;
-    // Paged operands, page walks and DMA already have held addresses and
-    // can start the cache lookup at arbitration. Unpaged CPU requests use
-    // the registered TRANSFER address so decode and effective-address
-    // generation end before the synchronous cache lookup.
+    // Unpaged CPU requests use the registered transfer address. DMA and
+    // page walks select their physical addresses at arbitration.
     wire [31:0] paged_lookup_addr = physical(data_phys[0],a20m);
-    // An aligned dword cannot cross a line or page. On the CPU grant edge,
+    // A contained read cannot cross a line or page. On the CPU grant edge,
     // reuse an already warm synchronous lookup only after translation,
     // permissions and RAM arbitration have selected this exact address.
-    wire early_cpu_read = phase==AVAILABLE && pending_cpu && paging && request_early_dword &&
+    wire early_cpu_read = phase==AVAILABLE && pending_cpu && paging && request_early_line &&
                           !take_dma && !walker_valid && !cpu_fault && data_hit[0] &&
                           !data_denied[0] && kind(paged_lookup_addr)==RAM;
+    // The 16 KiB D-cache index includes two bits above the 4 KiB page
+    // offset. Predict only those two bits while capturing the linear request.
+    // The translated index, physical tag and permissions qualify every reply.
+    logic [1:0] set_color[4];
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            for (int n=0; n<4; n++) set_color[n] <= 2'(n);
+        end else if (early_cpu_read) begin
+            set_color[request_addr[13:12]] <= paged_lookup_addr[13:12];
+        end
+    end
+    wire [31:0] predicted_addr = {cpu_addr[31:14],set_color[cpu_addr[13:12]],cpu_addr[11:0]};
     wire [31:0] lookup_addr = phase != AVAILABLE ? pa :
         take_dma ? {8'd0,dma_addr} :
         walker_valid ? physical(walker_addr,a20m) :
+        paging && !pending_cpu && cpu_valid ? predicted_addr :
         paging ? paged_lookup_addr : pa;
     pcp5_ram ram (
         .clk,.reset,.idle(cache_idle),
         .if_valid(fetch_request && if_cached && !hold),.if_line(fetch_line),
         .if_ready(cache_if_ready),.if_data(cache_if_data),
         .d_valid(phase == TRANSFER && cacheable),.d_write(store),.d_addr(pa),.d_prefetch_line(lookup_addr[31:4]),
-        .d_early_read(early_cpu_read),.d_early_word(request_addr[3:2]),
+        .d_early_read(early_cpu_read),.d_early_offset(request_addr[3:0]),
         .d_wdata(split ? {24'd0,byte_wdata} : wdata),.d_be(split ? 4'd1 : enables),
         .d_ready(ram_ready),.d_rdata(ram_rdata),
         .snoop(1'b0),.snoop_line(28'd0),.store_pulse,.store_line,
