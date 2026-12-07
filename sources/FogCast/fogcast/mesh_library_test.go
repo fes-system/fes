@@ -187,7 +187,7 @@ func TestProjectMeshLibraryROMLessApplication(t *testing.T) {
 		t.Fatalf("entries %+v skipped %+v", entries, skipped)
 	}
 	entry := entries[0]
-	if entry.System != string(catalog.CorePlatform) || !entry.Launchable || len(entry.Execute) != 1 || entry.Execute[0].Kind != meshcontent.ExecuteFPGANative {
+	if entry.System != "riscv" || !entry.Launchable || len(entry.Execute) != 1 || entry.Execute[0].Kind != meshcontent.ExecuteFPGANative {
 		t.Fatalf("application shape %+v", entry)
 	}
 	if len(entry.Slots) != 1 || entry.Slots[0].Kind != meshcontent.SlotPackageABI {
