@@ -42,6 +42,7 @@ module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0, REGISTERED_DECODE = 0) (
         operation_t op;
         logic [2:0] dst, src, base, index;
         logic [1:0] scale;
+        logic [4:0] shift_count;
         logic base_used, index_used, immediate, memory, store, byte_size, word_size, byte_src, word_src;
         logic [31:0] imm, displacement;
         logic writes_reg, memory_left, stack_access, rotate_right;
@@ -77,6 +78,9 @@ module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0, REGISTERED_DECODE = 0) (
         logic [3:0] immediate_bytes, pos, modrm_end;
         logic [127:0] tail;
         d = '0;
+        // U accepts only unprefixed register shifts. D1 shifts by one;
+        // C1 takes its count from the byte immediately after ModR/M.
+        d.shift_count = bytes[4] ? 5'd1 : bytes[20:16];
         operand_prefix = accept_operand_prefix && bytes[7:0] == 8'h66;
         if (operand_prefix) bytes = bytes >> 8;
         op = bytes[7:0];
@@ -459,7 +463,7 @@ module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0, REGISTERED_DECODE = 0) (
         subtract = d.op == SUB || d.op == CMP || d.op == SBB || d.op == DEC || d.op == NEG_OP;
         arithmetic = subtract || d.op == ADD || d.op == ADC || d.op == INC;
         shift = full_lane && (d.op == SHL || d.op == SHR || d.op == SAR);
-        count = b[4:0];
+        count = d.shift_count;
         right_fill = d.rotate_right ? a : {32{d.op == SAR && a[31]}};
         carry = (d.op == ADC || d.op == SBB) && f[0];
         sum = {1'b0,a} + {1'b0, (subtract ? ~b : b)} + {32'b0,(subtract ^ carry)};

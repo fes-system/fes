@@ -126,6 +126,29 @@ static void shifts_and_memory_alu() {
     Machine zero({0x31,0xc0,0xc1,0xe0,32,0xf4});
     zero.run();
     check(zero.cpu.eflags==0x46,"zero shift count preserves flags");
+
+    Machine immediate({0xb8,2,0,0,0, 0xc1,0xe8,0xa2, 0x74,1, 0xf4,0xf4}); // SHR EAX,0xa2 (masked to 2); JZ
+    immediate.step(5);
+    immediate.step(2);
+    check(!immediate.cpu.retire_count && immediate.cpu.pc==5 && immediate.reg(0)==2,
+          "C1 consumed a missing count byte");
+    immediate.step();
+    check(immediate.cpu.retire_count==2 && immediate.cpu.pc==11 && immediate.reg(0)==0,
+          "C1 masked count or forwarded zero flag");
+
+    Machine implicit({0xb8,1,0,0,0, 0xd1,0xc8, 0x72,1, 0xf4,0xf4}); // ROR EAX,1; JC
+    implicit.step(5);
+    implicit.step();
+    check(implicit.cpu.retire_count==2 && implicit.cpu.pc==10 && implicit.reg(0)==0x80000000,
+          "D1 count depended on the following opcode or lost forwarded carry");
+
+    for (const Bytes& code : {Bytes{0x66,0xc1,0xe0,3}, Bytes{0xc1,0x20,3}, Bytes{0xd3,0xe0}}) {
+        Machine unsupported(code);
+        unsupported.step();
+        check(unsupported.cpu.stopped && unsupported.cpu.pc==0 && !unsupported.cpu.retire_count &&
+              !unsupported.cpu.mem_valid && unsupported.cpu.eflags==2,
+              "unsupported shift issued on the fast path");
+    }
 }
 
 struct State {
