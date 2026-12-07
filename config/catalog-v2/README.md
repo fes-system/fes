@@ -43,8 +43,12 @@ fields.
    Set `channel` (`stable`, `experimental`, `nightly`) for the feed you publish.
 3. Upload the output directory to the channel's base URL.
 
-DE25 entries are added as separate `[[cores]]` rows with their own archive
-once DE25 packages are published.
+DE25 entries are separate `[[cores]]` rows with `[cores.compatibility]
+platform = "de25_nano"` and their own archive at
+`fcore/de25_nano/<core_id>.fcore`. A kit lists only the rows for its own
+platform, so a DE25 row repeats its DE10 row with only the archive and
+platform changed. Only cores with a sealed DE25 package (`de25_tier1` in
+`docs/support-matrix.json`) get a DE25 row; stage that exact package.
 
 `[cores.presentation]` is the launcher's machine copy: family label, Home
 order, badge (`mark`), short `model`, media and start `hint`, disk drive,
