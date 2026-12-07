@@ -5324,11 +5324,13 @@ picker: `coreinfo.Store.Family("zx81")` lists the installed cores whose entry
 has `family_id` `zx81`, best standing first, each with its `description` as
 the detail line, and a package's standing in that room is its entry's
 `standing`. With no entries (nothing installed from a catalog, or a TamaGo
-card with no core records) the
-picker lists the family by core id (`zx81family.CoreIDs`). `internal/zx81family`
-otherwise keeps only Tenfoot's setup check (`Known`). The host's hardware room
-lists a machine whose installed package declares `fes.media.zx81-tape` 1.x or
-the ZX81 rear expansion socket, whatever its core id. The firmware card's "needs a
+card with no core records) the picker lists no models; there is no core-id
+fallback. The host's hardware room lists a machine whose installed package
+declares `fes.media.zx81-tape` 1.x or the ZX81 rear expansion socket, whatever
+its core id, and starter tapes go to a package that reads ZX81 `.p` programs.
+A running package returns to the hardware room when its session reports an
+active `fes.media.zx81-tape`, or the `fes.media.blob` cassette of an older
+`fes.simple-computer` ZX81 package; any other core uses the system room. The firmware card's "needs a
 ... ROM" copy is the entry's `media_profile.firmware_file`
 (`coreinfo.Store.FirmwareFile`). Whether a model's firmware is built in comes
 from the host: `GET /api/v1/library/firmware/bundled` marks each image

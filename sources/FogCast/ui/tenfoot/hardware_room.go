@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/internal/zx81family"
 	"github.com/DeanoC/FogCast/protocol"
 	"github.com/DeanoC/FogCast/remoteinput"
 	"github.com/DeanoC/FogCast/ui/gfx"
@@ -134,8 +133,12 @@ const playingColecoSelectorStatus = "Coleco title selector · the machine is sti
 
 // The captured launch or exact active package identifies the running model.
 // A filtered or reloading shelf is not a source of live session identity.
+// A running package with an active cassette unit the hardware room serves
+// plays there, whatever its core id: fes.media.zx81-tape (the ZX81 shell
+// models), or the fes.media.blob cassette of an older fes.simple-computer
+// ZX81 package, which the room's tape picker also loads.
 func (a *App) playingSetupRoomLocked() string {
-	if zx81family.Known(a.playingSetupCoreLocked()) {
+	if a.playingSetupCoreLocked() != "" && hardwareRoomCassetteSession(a.playingSetupSession) {
 		return hardwareRoomID
 	}
 	return systemRoomID
@@ -683,4 +686,13 @@ func drawHardwareRoomButton(dev gfx.Device, snap Snapshot, labels map[string]gpu
 	}
 	fillRect(dev, float32(button.X), float32(button.Y), float32(button.W), float32(button.H), 48, 84, 103, 255)
 	drawLabel(dev, labels, used, "np-hardware", button.X+14, button.Y+11, button.W-28, 18, snap.padHint(playingRoomLabel(snap.Session)+" · "+hardwareRoomWord(snap.Affinity)))
+}
+
+func hardwareRoomCassetteSession(session hostclient.SessionResult) bool {
+	tape := protocol.Zx81TapeInterface()
+	if sessionHasCoreInterface(session, tape.ID, tape.Major) {
+		return true
+	}
+	return session.CorePackage != nil && session.CorePackage.ABI.ID == "fes.simple-computer" &&
+		sessionHasCoreInterface(session, "fes.media.blob", 1)
 }
