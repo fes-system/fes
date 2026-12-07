@@ -48,6 +48,12 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
         )
         for endpoint in covered:
             self.assertIsNotNone(signoff.PVR_LOCAL_ADVISORY.fullmatch(prefix + endpoint))
+        pio_address = prefix + covered[2]
+        fabric_release = signoff.GUEST + 'fabric_reset|sync_regs[1]'
+        self.assertTrue(signoff.pvr_local_peer(pio_address, fabric_release, '-to'))
+        self.assertFalse(signoff.pvr_local_peer(pio_address, fabric_release, '-from'))
+        self.assertFalse(signoff.pvr_local_peer(pio_address, signoff.CAL_META, '-to'))
+        self.assertFalse(signoff.pvr_local_peer(prefix + covered[1], fabric_release, '-to'))
         for endpoint in (
             'renderer.port_bank[5]', 'renderer.framebuffer|write_address[29]',
             'renderer.framebuffer|bursts[0]', 'pvr_bus|pio_address[11]~C2_X76_Y22_N0_I21_dff',

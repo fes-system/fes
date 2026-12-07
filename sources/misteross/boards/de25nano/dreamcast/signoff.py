@@ -356,7 +356,11 @@ def pvr_local_peer(target, peer, direction):
     if peer.startswith(PVR_MACHINE):
         return True
     if direction == '-to':
-        return bool(PVR_BOOT_GUARD.fullmatch(target)) and peer == PVR_CONSOLE + 'boot_loader|running'
+        # The PIO address capture is enabled only out of the synchronous
+        # machine reset, including when Quartus moves the address register.
+        pio_address = target.startswith(PVR_MACHINE + 'pvr_bus|pio_address[')
+        return ((pio_address and peer.removesuffix('~DUPLICATE') in PVR_SYNC_RESET_PEERS) or
+                (bool(PVR_BOOT_GUARD.fullmatch(target)) and peer == PVR_CONSOLE + 'boot_loader|running'))
     if target.startswith(PVR_MACHINE + 'renderer.select_'):
         return pvr_trace_peer(peer)
     if target.startswith(PVR_MACHINE + 'pvr_mem_address['):
