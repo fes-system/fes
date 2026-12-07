@@ -19,7 +19,7 @@ from boards.de25nano.package.export_core_package import (  # noqa: E402
 )
 from boards.de25nano.producers import build_menu_package as menu  # noqa: E402
 from boards.de25nano.scanout import output_reset  # noqa: E402
-from boards.de25nano.scanout.shared_resets import instance_ports  # noqa: E402
+from boards.de25nano.scanout.shared_resets import checked_file, instance_ports  # noqa: E402
 from scripts.input_identity import DESIGN_V2, with_identities  # noqa: E402
 
 ROOT = dreamcast.MISTEROSS
@@ -31,6 +31,14 @@ RESET_SDCS = (
     "dreamcast/ip/EMIF_Qsys/EMIF_Qsys_emif_ddr4a_0/altera_reset_controller_1925/synth/altera_reset_controller.sdc",
     "dreamcast/ip/dreamcast_emif_b/dreamcast_emif_b_loader_jtag/altera_reset_controller_1925/synth/altera_reset_controller.sdc",
 )
+RESPONSE_FIFO_POLICY = "dreamcast-scanout-response-m20k-v1"
+PERIPHERAL = "peripheral_subsys/peripheral_subsys/"
+RESPONSE_FIFO_MODULE = "peripheral_subsys_altera_avalon_sc_fifo_1932_22gxxgi"
+RESPONSE_FIFO_MODEL = PERIPHERAL + f"altera_avalon_sc_fifo_1932/synth/{RESPONSE_FIFO_MODULE}.v"
+RESPONSE_FIFO_PARENT = (PERIPHERAL + "altera_mm_interconnect_1920/synth/"
+                        "peripheral_subsys_altera_mm_interconnect_1920_gskaniy.v")
+RESPONSE_FIFO_MODEL_SHA256 = "59f88c1bf872bc6cdfe2b1852bda13fc4cdb259f8c0d96e64530f71d057ff143"
+RESPONSE_FIFO_PARENT_SHA256 = "e1991140580c5e71f2db4ef713012943097dfdac332242562a7f5108fc384d38"
 
 
 def build_record(scanout, repository, revision, tools, execution, seed, gdrom=False, live_video=False,
@@ -65,7 +73,47 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
                                                  else "fabric-arm-boot-bank-b-v1")
     if aica_sdram:
         fields["parameters"]["dreamcast_scanout_reset"] = output_reset.SPLIT_RELEASE
+    if wip and gdrom and live_video and native_aica and aica_sdram:
+        fields["parameters"]["dreamcast_response_fifo"] = RESPONSE_FIFO_POLICY
     return encode_build_record(with_identities(fields, root=ROOT, policy=DESIGN_V2))
+
+
+def derive_response_fifo(scanout, project, original):
+    # The reviewed parent fixes all ports and parameters of the 274-bit,
+    # 193-entry packet FIFO, including its one-cycle empty latency.
+    model = checked_file(project, RESPONSE_FIFO_MODEL).read_bytes()
+    if (hashlib.sha256(original).hexdigest() != RESPONSE_FIFO_PARENT_SHA256 or
+            hashlib.sha256(model).hexdigest() != RESPONSE_FIFO_MODEL_SHA256):
+        raise ValueError("Dreamcast response FIFO generated source differs")
+    text = original.decode()
+    _, parameters = text.split(f"{RESPONSE_FIFO_MODULE} #(\n")
+    parameters, _ = parameters.split(") fes_mem_cdc_s0_agent_rsp_fifo (")
+    changed = scanout.replace_once(parameters, ".USE_MEMORY_BLOCKS   (0)", ".USE_MEMORY_BLOCKS   (1)")
+    return scanout.replace_once(text, parameters, changed).encode()
+
+
+def response_fifo_storage(scanout, directory, *, apply=False):
+    project = directory / "project"
+    parent = checked_file(project, RESPONSE_FIFO_PARENT)
+    original_path = checked_file(directory, "dreamcast-response-fifo-original.v")
+    original = (parent if apply else original_path).read_bytes()
+    derived = derive_response_fifo(scanout, project, original)
+    generation_path = directory / "generation.json"
+    generation = json.loads(generation_path.read_text())
+    receipt = {"policy": RESPONSE_FIFO_POLICY, "instance": "fes_mem_cdc_s0_agent_rsp_fifo",
+               "path": RESPONSE_FIFO_PARENT, "original_sha256": RESPONSE_FIFO_PARENT_SHA256,
+               "compiled_sha256": hashlib.sha256(derived).hexdigest(), "fifo_source": RESPONSE_FIFO_MODEL,
+               "fifo_source_sha256": RESPONSE_FIFO_MODEL_SHA256}
+    if apply:
+        if "dreamcast_response_fifo" in generation:
+            raise ValueError("Dreamcast response FIFO already selected")
+        with original_path.open("xb") as output:
+            output.write(original)
+        parent.write_bytes(derived)
+        generation["dreamcast_response_fifo"] = receipt
+        generation_path.write_text(json.dumps(generation, indent=2, sort_keys=True) + "\n")
+    elif parent.read_bytes() != derived or generation.get("dreamcast_response_fifo") != receipt:
+        raise ValueError("Dreamcast response FIFO source or generation receipt differs")
 
 
 def integrate_gdrom(scanout, hps, project, top, media):
@@ -268,9 +316,15 @@ def build(args, scanout, archive, output):
             hps.run_logged([tools["qsys"], "--quartus-project=golden_top", "--script=dreamcast/prepare-emif.tcl"],
                            local.parent, output / "emif-generation.log")
             scanout.generate(selected, combined, hps, display, tools["quartus"], version, extra_reset_sdcs=RESET_SDCS)
+            fifo_in_memory = json.loads(record)["parameters"].get("dreamcast_response_fifo") == RESPONSE_FIFO_POLICY
+            if fifo_in_memory:
+                response_fifo_storage(scanout, selected / "combined/hps", apply=True)
+                response_fifo_storage(scanout, selected / "combined/hps")
             if args.gdrom:
                 verify_gdrom_route(local.parent, hps)
             scanout.compile_project(selected, hps, display, tools["quartus"], extra_reset_sdcs=RESET_SDCS)
+            if fifo_in_memory:
+                response_fifo_storage(scanout, selected / "combined/hps")
             if args.gdrom:
                 verify_gdrom_route(local.parent, hps)
             timing_path = output / "timing.json"
