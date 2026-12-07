@@ -168,9 +168,9 @@ func TestFamilyVariantSelectionSurvivesRoomReopen(t *testing.T) {
 	stepUntil(t, r, func(f Frame) bool {
 		return strings.Contains(frameText(f), "ZX Spectrum 128K") && strings.Contains(frameText(f), "Set up this system to begin") && strings.Contains(frameText(f), "Set up system")
 	})
-	r.Activate("system") // Apple II
+	r.Activate("system") // Atari ST, next in catalog order
 	stepUntil(t, r, func(f Frame) bool {
-		return strings.Contains(frameText(f), "Apple II") && strings.Contains(frameText(f), "Set up this system to begin")
+		return strings.Contains(frameText(f), "Atari ST") && strings.Contains(frameText(f), "Set up this system to begin")
 	})
 	r.Close()
 	reopened := open("")
