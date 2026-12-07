@@ -134,11 +134,13 @@ const playingColecoSelectorStatus = "Coleco title selector · the machine is sti
 // The captured launch or exact active package identifies the running model.
 // A filtered or reloading shelf is not a source of live session identity.
 // A running package with an active cassette unit the hardware room serves
-// plays there, whatever its core id: fes.media.zx81-tape (the ZX81 shell
-// models), or the fes.media.blob cassette of an older fes.simple-computer
-// ZX81 package, which the room's tape picker also loads.
+// plays there: fes.media.zx81-tape (the ZX81 shell models), whatever its core
+// id, or the fes.media.blob cassette of an older fes.simple-computer package
+// whose catalog family is zx81, which the room's tape picker also loads. The
+// generic blob alone is not a ZX81 tape (the SMS package declares the same ABI
+// and blob), so without a zx81 catalog entry such a core uses the system room.
 func (a *App) playingSetupRoomLocked() string {
-	if a.playingSetupCoreLocked() != "" && hardwareRoomCassetteSession(a.playingSetupSession) {
+	if core := a.playingSetupCoreLocked(); core != "" && a.hardwareRoomCassetteSessionLocked(core, a.playingSetupSession) {
 		return hardwareRoomID
 	}
 	return systemRoomID
@@ -688,11 +690,12 @@ func drawHardwareRoomButton(dev gfx.Device, snap Snapshot, labels map[string]gpu
 	drawLabel(dev, labels, used, "np-hardware", button.X+14, button.Y+11, button.W-28, 18, snap.padHint(playingRoomLabel(snap.Session)+" · "+hardwareRoomWord(snap.Affinity)))
 }
 
-func hardwareRoomCassetteSession(session hostclient.SessionResult) bool {
+func (a *App) hardwareRoomCassetteSessionLocked(coreID string, session hostclient.SessionResult) bool {
 	tape := protocol.Zx81TapeInterface()
 	if sessionHasCoreInterface(session, tape.ID, tape.Major) {
 		return true
 	}
 	return session.CorePackage != nil && session.CorePackage.ABI.ID == "fes.simple-computer" &&
-		sessionHasCoreInterface(session, "fes.media.blob", 1)
+		sessionHasCoreInterface(session, "fes.media.blob", 1) &&
+		a.coreInfo.InFamily(coreID, zx81FamilyID)
 }

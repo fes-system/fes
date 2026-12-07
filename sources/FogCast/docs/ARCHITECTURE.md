@@ -5330,7 +5330,9 @@ declares `fes.media.zx81-tape` 1.x or the ZX81 rear expansion socket, whatever
 its core id, and starter tapes go to a package that reads ZX81 `.p` programs.
 A running package returns to the hardware room when its session reports an
 active `fes.media.zx81-tape`, or the `fes.media.blob` cassette of an older
-`fes.simple-computer` ZX81 package; any other core uses the system room. The firmware card's "needs a
+`fes.simple-computer` package whose catalog entry has `family_id` `zx81` (the
+blob alone is not a ZX81 tape: the SMS package declares the same ABI and blob);
+any other core, or one with no catalog entry, uses the system room. The firmware card's "needs a
 ... ROM" copy is the entry's `media_profile.firmware_file`
 (`coreinfo.Store.FirmwareFile`). Whether a model's firmware is built in comes
 from the host: `GET /api/v1/library/firmware/bundled` marks each image
