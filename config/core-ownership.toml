@@ -40,7 +40,8 @@ version = 1
 "fes.ramtest" = ["cores/fes-ramtest"]
 "fes.atari-st" = ["cores/fes-atari-st"]
 "fes.pc386" = ["cores/fes-pc386"]
-"fes.pcp5" = ["cores/fes-pcp5"]
+# The P5 links the pc386 BIOS and VGA BIOS that cores/fes-pc386/firmware pins.
+"fes.pcp5" = ["cores/fes-pcp5", "cores/fes-pc386/firmware"]
 
 # Board-specific integration a core owns on that board, added to the above.
 [boards.de25-nano]
