@@ -475,7 +475,7 @@ def needs_started_bits(rows):
     return any(row[0] == STARTED and row[3] == '31' for row in rows)
 
 
-def verify_started_bits(reports, connections=()):
+def verify_started_bits(reports):
     # The advisory counts a subset of the 32 registers already proved by
     # verify_trace_snapshot_buses. Authenticate the individual data paths
     # and the worst paths in each direction, at every corner, in addition.
@@ -518,8 +518,7 @@ def verify_started_bits(reports, connections=()):
         data_in = (source, sink, pin) == (data_inputs[counter], stage, 'd')
         context_in = (source, sink, pin) == (STARTED_CONTEXT, stage, 'ena')
         if role == 'worst-in':
-            paired = sink == stage and (source, sink) in TRACE_CONNECTIONS and (source, sink) in connections
-            expected = data_in or context_in or paired
+            expected = data_in or context_in
         elif role == 'data-in':
             expected = data_in
         elif role == 'context-in':
@@ -1273,7 +1272,7 @@ def verify(directory, review):
         for tree in (Path(directory), output / 'project-inputs'):
             for name, digest in STARTED_SOURCES.items():
                 verify_reviewed_source(tree / 'combined/hps/project', name, digest)
-        timestamp_worst = verify_started_bits(reports, trace_connections)
+        timestamp_worst = verify_started_bits(reports)
     trace_timing = verify_trace_snapshot_buses(reports, trace_buses, trace_connections, timestamp_worst)
     if trace_connections & SHADOW_PAIRS:
         for tree in (Path(directory), output / 'project-inputs'):

@@ -402,6 +402,15 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
             context_in = rows[2].replace(signoff.TRACE_SCOPE + 'ticks[0]', signoff.STARTED_CONTEXT, 1)
             destination.write_text('\n'.join([*rows[:2], context_in.replace('\td\t', '\tena\t'), *rows[3:]]))
             signoff.verify_started_bits(reports)
+            # The full-width bus can prove a decoder path to bit 25 separately.
+            # The partial-width advisory requires the measured per-bit sources.
+            for pin in ('ena', 'unexpected_pin'):
+                invalid = [line.replace(signoff.TRACE_SCOPE + 'ticks[25]', signoff.TRACE_DECODER)
+                           .replace('\td\t', f'\t{pin}\t') if '\t25\tworst-in\tsetup\t' in line else line
+                           for line in rows]
+                destination.write_text('\n'.join(invalid))
+                with self.assertRaisesRegex(BuildError, 'unexpected timestamp bit endpoints'):
+                    signoff.verify_started_bits(reports)
             for invalid in (rows[:-1], rows + rows[:1],
                             [*rows[:2], context_in, *rows[3:]],
                             [*rows[:4], rows[4].replace('\tena\t', '\td\t'), *rows[5:]],
