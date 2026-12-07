@@ -414,8 +414,10 @@ def burst_has_de25_vendor(host: str, timeout: float = 60) -> tuple[bool, str]:
 
     command = [*SSH, host, "python3", "-", remote, digest]
     try:
-        result = subprocess.run(command, input=_VENDOR_CHECK, capture_output=True, text=True,
-                                timeout=max(timeout, 1))
+        # A program this file generated, fed on stdin like the host probe.
+        with quartus_tools.stdin_program():
+            result = subprocess.run(command, input=_VENDOR_CHECK, capture_output=True, text=True,
+                                    timeout=max(timeout, 1))
     except (subprocess.TimeoutExpired, OSError) as error:
         return False, f"could not check {remote} on {host}: {error}"
     if result.returncode != 0:
