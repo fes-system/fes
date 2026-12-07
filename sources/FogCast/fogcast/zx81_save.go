@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/DeanoC/FogCast/catalog"
-	"github.com/DeanoC/FogCast/internal/zx81family"
 	"github.com/DeanoC/FogCast/protocol"
 )
 
@@ -65,7 +64,14 @@ func (s *Service) rememberZX81Program(ctx context.Context, client serviceClient,
 	// ordinary FPGA stops do not depend on a catalog read just to rule out ZX81.
 	if play.system == catalog.CorePlatform {
 		if play.coreID != "" {
-			if !zx81family.Saves(play.coreID) {
+			// The package's declared fes.media.zx81-tape-write says whether
+			// it runs the ROM SAVE path, whatever its core id. A package that
+			// cannot be inspected is checked as the active one below.
+			writes, _, err := s.expectedZX81TapeWrite(ctx, play.packageID)
+			if err != nil {
+				return s.rememberUnboundZX81Program(ctx, client, play)
+			}
+			if !writes {
 				zx81SaveLog(ctx, slog.LevelInfo, "ZX81 SAVE check skipped", play,
 					slog.String("reason", "core_does_not_save"),
 					slog.String("core_id", play.coreID),
@@ -86,8 +92,12 @@ func (s *Service) rememberZX81Program(ctx context.Context, client serviceClient,
 			entries, ok := s.catalog.(zx81CoreEntryCatalog)
 			if ok {
 				entry, err := entries.CoreEntry(ctx, play.gameID)
+				var writes bool
 				if err == nil {
-					if !zx81family.Saves(entry.CoreID) {
+					writes, _, err = s.expectedZX81TapeWrite(ctx, entry.PackageID)
+				}
+				if err == nil {
+					if !writes {
 						zx81SaveLog(ctx, slog.LevelInfo, "ZX81 SAVE check skipped", play,
 							slog.String("reason", "core_does_not_save"),
 							slog.String("core_id", entry.CoreID),

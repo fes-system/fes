@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/DeanoC/FogCast/catalog"
+	"github.com/DeanoC/FogCast/corepackage"
 	"github.com/DeanoC/FogCast/protocol"
 )
 
@@ -91,8 +92,24 @@ func newZX81StopFixture(t *testing.T) (*Service, *zx81RememberClient, *catalog.S
 		}},
 		targets:       []TargetConfig{{Name: "kit", Enabled: true}},
 		targetClients: map[string]serviceClient{"kit": client},
+		corePackages: &sourcePackageFixture{installed: map[string]corepackage.Descriptor{
+			pkg:           zx81StopDescriptor("fes.zx81", true),
+			zx81NoSavePkg: zx81StopDescriptor("fes.zx80", false),
+		}},
 	}
 	return service, client, store, entry
+}
+
+// zx81NoSavePkg is an installed package that plays ZX81-family tapes but does
+// not declare fes.media.zx81-tape-write, so its ROM SAVE is never captured.
+var zx81NoSavePkg = strings.Repeat("b", 64)
+
+func zx81StopDescriptor(coreID string, writes bool) corepackage.Descriptor {
+	interfaces := []corepackage.Interface{{ID: protocol.Zx81TapeInterface().ID, Major: 1, Required: true}}
+	if writes {
+		interfaces = append(interfaces, corepackage.Interface{ID: protocol.Zx81TapeWriteInterface().ID, Major: 1, Required: true})
+	}
+	return corepackage.Descriptor{Core: corepackage.Core{ID: coreID}, ABI: corepackage.Contract{ID: "fes.computer", Major: 1}, Interfaces: interfaces}
 }
 
 func zx81SavePackageStatus(packageID string, generation uint64) *protocol.CorePackageStatus {
@@ -211,6 +228,7 @@ func TestStopSkipsZX80WithoutCapturing(t *testing.T) {
 	service, client, _, _ := newZX81StopFixture(t)
 	play := service.plays["kit"]
 	play.coreID = "fes.zx80"
+	play.packageID = zx81NoSavePkg
 	service.plays["kit"] = play
 	logs := captureZX81SaveLogs(t)
 
@@ -259,7 +277,7 @@ func TestStopPersistsCatalogIdentifiedTimexProgram(t *testing.T) {
 
 func TestStopSkipsCatalogIdentifiedZX80(t *testing.T) {
 	service, client, store, _ := newZX81StopFixture(t)
-	entry, err := store.CreateCoreEntry(context.Background(), "ZX80", "fes.zx80", strings.Repeat("a", 64))
+	entry, err := store.CreateCoreEntry(context.Background(), "ZX80", "fes.zx80", zx81NoSavePkg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -288,6 +306,7 @@ func TestStopDoesNotReadCatalogForLaunchBoundNonZX81Core(t *testing.T) {
 	service.catalog = catalogFailure
 	play := service.plays["kit"]
 	play.coreID = "fes.pong"
+	play.packageID = zx81NoSavePkg
 	service.plays["kit"] = play
 	logs := captureZX81SaveLogs(t)
 
