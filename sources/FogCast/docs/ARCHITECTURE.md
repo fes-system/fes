@@ -232,8 +232,10 @@ policies remain independent; inspection or retention grants no hardware access.
 
 A Nano package that instead requires `fes.fabric.firmware-upload` 1.0 seals the
 `gp-firmware-upload-v1` map, and its ROM source travels to the kit. The ROM
-input envelope admits it for a `de25-linux-computer-v1` `fes.computer` package
-of `fes.spectrum` (16384 or 32768 bytes) or `fes.atari-st` (196608 bytes), with
+input envelope admits it for any `de25-linux-computer-v1` package at a
+`fes.computer` 1.x this host supports (a minor bump is compatible) whose image
+is exactly the ROM `source_size` the sealed package declares, the size its
+producer built the endpoint for; no table names machines or sizes. It carries
 no expansion, slot card or part; an ST launch may carry its library disk. The
 kit stages the source as `firmware.rom` in place of `programmed.rbf`, with a
 receipt whose programmed digest and size are the package payload's, and sends
@@ -769,10 +771,10 @@ passes through the actual Unix client, so a running display cannot conceal an
 unreadable capability reply. Decoder rejection keeps native readiness false.
 Active-package validation accepts the declared DE25 BRAM computer, standard
 `de25-linux-computer-v1` computer and MENU profiles
-with the exact DE25 target, ABI family and observed build/ABI identity. The
-fes.computer minor is per machine (`corepackage.DE25ComputerABI`): 1.1 for the
-PC/XT, whose floppy is a 1.1 interface, and for the pc386, whose ATA disk,
-machine words and wall clock are; 1.0 for every other machine. A DE25 pc386
+with the exact DE25 target, ABI family and observed build/ABI identity. A
+machine may run any `fes.computer` 1.x the host supports
+(`corepackage.SupportedComputerABI`); the PC/XT and pc386 are built at 1.1 for
+their floppy, ATA disk, machine words and wall clock. A DE25 pc386
 session is then checked as the DE10 one is: its ATA disk unit, library disk
 binding and persistent media are board-neutral. A native
 computer status fixture exercises the actual Unix client after FPGA Start;
