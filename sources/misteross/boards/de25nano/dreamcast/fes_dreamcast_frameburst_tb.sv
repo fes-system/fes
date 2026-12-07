@@ -1,12 +1,16 @@
 // Exercise the board adapter directly, independently backpressuring AW, W and B.
 module fes_dreamcast_frameburst_tb;
+    logic [1:0] read_response=0;
+    bit flash_select;
+    logic [31:0] sys_wdata=32'hff;
     bit clk, reset, valid, fb, writing = 1, loader_valid;
     always #5 clk <= !clk;
     logic [31:0][15:0] pixels;
     logic [4:0] last_lane;
     logic [28:0] address;
-    wire [3:0] mask = 0;
-    wire [31:0] data = 0;
+    logic [3:0] mask = 0;
+    logic [31:0] data = 0;
+    bit memory_ready = 1;
     logic [31:0] read_data;
     logic [255:0] read_line;
     localparam logic [255:0] READ_BEAT = {32'd7,32'd6,32'd5,32'd4,32'd3,32'd2,32'd1,32'hcafe1234};
@@ -30,11 +34,11 @@ module fes_dreamcast_frameburst_tb;
     logic wave_ready;
     logic [255:0] read_beat = READ_BEAT;
     fes_dreamcast_vram_axi dut (
-        .clk, .reset, .memory_ready(1'b1), .valid, .write(writing),
+        .clk, .reset, .memory_ready, .valid, .write(writing),
         .framebuffer_write(fb), .framebuffer_pixels(pixels), .framebuffer_last_lane(last_lane), .address, .mask,
         .wdata(data), .ready, .fault, .rdata(read_data), .read_line,
-        .sys_valid, .sys_ram(1'b1), .sys_flash(1'b0), .sys_address,
-        .sys_mask, .sys_wdata(32'hff), .sys_ready,
+        .sys_valid, .sys_ram(!flash_select), .sys_flash(flash_select), .sys_address,
+        .sys_mask, .sys_wdata, .sys_ready,
         .sys_rvalid, .sys_rdata(sys_data),
         .wave_valid, .wave_write, .wave_word, .wave_mask, .wave_wdata, .wave_ready, .wave_rdata,
         .loader_valid, .loader_write, .loader_word, .loader_mask(4'b0001),
@@ -43,8 +47,63 @@ module fes_dreamcast_frameburst_tb;
         .axi_arvalid(arvalid), .axi_wvalid(wvalid), .axi_wlast(wlast), .axi_awready(awready),
         .axi_arready(1'b1), .axi_wready(wready), .axi_wdata(wdata), .axi_wstrb(wstrb),
         .axi_bvalid(bvalid), .axi_rvalid(rvalid), .axi_rlast(1'b1), .axi_bresp('0),
-        .axi_rresp('0), .axi_rdata(read_beat), .axi_bready(bready), .axi_rready(rready)
+        .axi_rresp(read_response), .axi_rdata(read_beat), .axi_bready(bready), .axi_rready(rready)
     );
+
+    task automatic flash_set(input logic [23:0] byte_address, input logic [7:0] value);
+        flash_select = 1;
+        sys_valid = 1;
+        sys_address = {byte_address[23:2],2'b0};
+        sys_mask = 4'b1 << byte_address[1:0];
+        sys_wdata = {24'b0,value} << {byte_address[1:0],3'b0};
+    endtask
+
+    task automatic flash_command(input logic [23:0] byte_address, input logic [7:0] value);
+        flash_set(byte_address, value);
+        do begin
+            @(posedge clk); assert (!arvalid && !awvalid && !wvalid);
+        end while (!sys_ready);
+        @(negedge clk); sys_valid = 0;
+    endtask
+
+    task automatic flash_program(input bit failed);
+        flash_command(24'h200555,8'haa);
+        flash_command(24'h2002aa,8'h55);
+        flash_command(24'h200555,8'ha0);
+        flash_set(24'h200015,8'h53);
+        read_beat[5*32+:32] = 32'h35eb76a0;
+        read_response = failed ? 2 : 0;
+        do @(posedge clk); while (!arvalid);
+        assert (araddr == 25'h0a00000);
+        @(negedge clk); rvalid = 1;
+        @(posedge clk); assert (rready);
+        @(negedge clk); rvalid = 0; read_response = 0;
+        if (!failed) begin
+            do @(posedge clk); while (!wvalid);
+            assert (awvalid && awaddr == 25'h0a00000 && awlen == 0 && wlast &&
+                    wstrb == 32'h00200000 && wdata == {8{32'h00005200}});
+            @(negedge clk); awready=1; wready=1;
+            @(posedge clk);
+            @(negedge clk); awready=0; wready=0; bvalid=1;
+            @(posedge clk); assert (bready);
+            @(negedge clk); bvalid=0;
+        end
+        do begin
+            @(posedge clk); assert (!awvalid && !wvalid && !arvalid);
+        end while (!sys_ready);
+        assert (fault == failed);
+        if (failed) assert (read_line == '1);
+        @(negedge clk); sys_valid=0; flash_select=0; sys_mask=0; sys_wdata=32'hff;
+    endtask
+
+    always @(posedge clk) begin
+        assert (!(dut.line_store && (dut.line_lookup || dut.reply_fetch)));
+        if (dut.line_store) assert (dut.line_address != 9'd257);
+        if (dut.scrub_write) begin
+            assert (dut.line_store && !dut.line_address[8]);
+            assert (!dut.cache_ready && !dut.video_hit);
+        end
+    end
 
     task automatic row(input bit bank, input int first, last);
         address = 29'h05000000 + (bank ? 29'h400000 : 0) + 29'(first*2);
@@ -225,6 +284,13 @@ module fes_dreamcast_frameburst_tb;
                 @(negedge clk);
                 assert (sys_rvalid && sys_data == 32'h11223344);
                 sys_valid = 0;
+            end else if (i == 2) begin
+                do begin
+                    @(posedge clk);
+                    assert (!arvalid && !sys_ready && !wave_ready && !loader_ready);
+                end while (!ready);
+                assert (read_data == 32'hcafe1234);
+                @(negedge clk);
             end else begin
                 do begin
                     @(posedge clk);
@@ -242,6 +308,54 @@ module fes_dreamcast_frameburst_tb;
             end
         end
         valid = 0;
+    endtask
+
+    task automatic vram_read(input logic [28:0] addr, input bit miss, input logic [31:0] expected);
+        address = addr;
+        valid = 1;
+        writing = 0;
+        fb = 0;
+        if (miss) begin
+            do @(posedge clk); while (!arvalid);
+            assert (araddr == (addr[24] ? {2'b0,addr[21:4],5'b0} : {2'b0,addr[22:5],5'b0}));
+            @(negedge clk); rvalid = 1;
+            @(posedge clk); assert (rready);
+            @(negedge clk); rvalid = 0;
+        end
+        do begin
+            @(posedge clk);
+            assert (!arvalid && !loader_ready);
+        end while (!ready);
+        assert (read_data == expected) else $fatal(1,"VRAM %08x got %08x expected %08x", addr, read_data, expected);
+        @(negedge clk); valid = 0;
+    endtask
+
+    task automatic vram_byte_write(input bit loader);
+        address = 29'h05400200;
+        loader_word = (23'h400 >> 2) + 1;
+        loader_write = loader;
+        loader_valid = loader;
+        valid = !loader;
+        writing = 1;
+        fb = 0;
+        mask = 1;
+        data = 32'h42;
+        awready = 1;
+        wready = 1;
+        do @(posedge clk); while (!wvalid);
+        assert (awvalid && awaddr == 25'h400 && wstrb == 32'h10);
+        @(negedge clk); bvalid = 1;
+        @(posedge clk); assert (bready);
+        @(negedge clk); bvalid = 0;
+        do @(posedge clk); while (!(loader ? loader_ready : ready));
+        @(negedge clk);
+        loader_valid = 0;
+        loader_write = 0;
+        valid = 0;
+        writing = 0;
+        awready = 0;
+        wready = 0;
+        mask = 0;
     endtask
 
     initial begin
@@ -290,6 +404,7 @@ module fes_dreamcast_frameburst_tb;
         ram_write(1);
         read_beat[63:32] = 32'h11223344;
         ram_read(24'h104, 1, 32'h11223344);
+        wait (dut.cache_ready); @(negedge clk);
         competing_reads();
         $display("PASS independent response routing and fair continuous RAM/VRAM requests");
         aica_read(19'h7ffff, 1, 7);
@@ -324,6 +439,87 @@ module fes_dreamcast_frameburst_tb;
         ram_read(24'h124, 1, 32'h11223344);
         ram_read(24'h104, 1, 32'h11223344);
         $display("PASS full main-RAM beat reuse, line replacement and CPU/loader write invalidation");
+        // The test changes its fake DRAM contents out of band. Recalibrate
+        // before starting the independent alias checks with the fresh backing data.
+        memory_ready = 0;
+        repeat (3) @(negedge clk);
+        memory_ready = 1;
+        read_beat = READ_BEAT;
+        // A write may win the ordinary memory arbiter while the cache clears a
+        // completely different slot. Both reads must bypass the old contents.
+        vram_byte_write(0);
+        vram_read(29'h05000200, 1, 32'hcafe1234);
+        vram_read(29'h05000200, 1, 32'hcafe1234);
+        vram_byte_write(1);
+        fork
+            row(1,29,38);
+            begin
+                burst(1,29,31,0);
+                burst(1,32,38,1);
+            end
+        join
+        assert (!dut.cache_ready);
+        wait (dut.cache_ready);
+        @(negedge clk);
+        vram_read(29'h05000200, 1, 32'hcafe1234);
+        vram_read(29'h05400200, 0, 1);
+        vram_read(29'h04000404, 0, 1);
+        vram_byte_write(0);
+        read_beat[63:32] = 32'h42;
+        vram_read(29'h05400200, 1, 32'h42);
+        vram_read(29'h05000200, 0, 32'hcafe1234);
+        vram_byte_write(1);
+        read_beat[63:32] = 0;
+        vram_read(29'h04000404, 1, 0);
+        vram_read(29'h05000200, 0, 32'hcafe1234);
+        memory_ready = 0;
+        repeat (3) @(negedge clk);
+        memory_ready = 1;
+        // Reset again mid-scrub and present the first lookup on the last clear
+        // clock. The lookup did not use the RAM and must still miss.
+        repeat (27) @(negedge clk);
+        reset=1; @(negedge clk); reset=0;
+        repeat (255) @(negedge clk);
+        assert (!dut.cache_ready);
+        vram_read(29'h04000404, 1, 0);
+        assert (dut.cache_ready);
+        // Two physical lines coexist, while addresses 8 KiB apart replace one another.
+        vram_read(29'h04000420, 1, 32'hcafe1234);
+        vram_read(29'h04000404, 0, 0);
+        read_beat[31:0] = 32'hf00d1234;
+        vram_read(29'h04002420, 1, 32'hf00d1234);
+        read_beat[31:0] = 32'h12344321;
+        vram_read(29'h04000420, 1, 32'h12344321);
+        vram_read(29'h04000404, 0, 0);
+        // A split row crosses from physical beat 3 to beat 4. Masked writes
+        // still change the beat shared by both apertures.
+        vram_read(29'h04000060, 1, 32'h12344321);
+        vram_read(29'h04000080, 1, 32'h12344321);
+        vram_read(29'h040000a0, 1, 32'h12344321);
+        fork
+            row(1,29,38);
+            begin
+                burst(1,29,31,0);
+                burst(1,32,38,1);
+            end
+        join
+        read_beat[31:0] = 32'h01020304;
+        vram_read(29'h04000060, 1, 32'h01020304);
+        vram_read(29'h04000080, 1, 32'h01020304);
+        vram_read(29'h040000a0, 0, 32'h12344321);
+        flash_program(0);
+        // Failed AXI read returns ones on both contracts and cannot poison a
+        // pre-existing valid slot with the same index.
+        read_response = 2;
+        vram_read(29'h040020a0, 1, 32'hffffffff);
+        assert (read_line == '1 && fault);
+        read_response = 0;
+        vram_read(29'h040000a0, 0, 32'h12344321);
+        reset=1; @(negedge clk); reset=0;
+        flash_program(1);
+        $display("PASS NOR read-modify-write, error response prevents programming");
+        $display("PASS reset/recalibration scrub, concurrent stores, full-line read errors and aliasing");
+        $display("PASS interleaved video line reuse, opposite aperture, PVR/loader byte stores and memory-ready invalidation");
         $display("PASS framebuffer AXI tile bursts, clipped strobes, alias fence and independent channels");
         $finish;
     end

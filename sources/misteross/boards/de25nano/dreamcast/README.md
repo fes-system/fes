@@ -5,7 +5,10 @@ bank B for texture reads, framebuffer writes, SH-4 PIO, and PVR DMA. Direct
 TA texture uploads join the same port and use the aperture selected by
 LMMODE. The 64-bit aperture interleaves four-byte words from the two Dreamcast
 banks. The 32-bit aperture places those banks end to end. Both views share
-the same LPDDR4 bytes. The upper half of each aperture reads as all ones
+the same LPDDR4 bytes. Both apertures use an 8 KiB direct-mapped M20K cache
+with 256 physical 32-byte lines. A byte write from the loader or PVR invalidates
+the affected line. A framebuffer burst invalidates each line as AXI accepts
+its data beat. The upper half of each aperture reads as all ones
 and discards writes.
 
 The PVR memory port also serves 128 fog-table entries at `0x005f8200–0x005f83fc`

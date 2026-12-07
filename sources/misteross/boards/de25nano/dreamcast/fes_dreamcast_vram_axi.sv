@@ -50,6 +50,7 @@ module fes_dreamcast_vram_axi (
     logic [3:0] selected_mask;
     logic [31:0] selected_data;
     logic aw_pending, w_pending;
+    logic video_hit;
 
     // Each 32-pixel row spans up to 64 linear bytes. Physical VRAM interleaves
     // the two banks by 32-bit word: a beat carries eight pixels of this bank.
@@ -112,7 +113,7 @@ module fes_dreamcast_vram_axi (
     assign axi_awvalid = !reset && state == WRITE_BEAT && aw_pending;
     assign axi_wvalid = !reset && state == WRITE_BEAT && w_pending;
     assign axi_bready = !reset && state == WRITE_REPLY;
-    assign axi_arvalid = !reset && state == READ_ADDR;
+    assign axi_arvalid = !reset && state == READ_ADDR && !video_hit;
     assign axi_rready = !reset && state == READ_REPLY;
     assign idle = !reset && state == IDLE;
     assign loader_started = idle && memory_ready && loader_valid;
@@ -142,6 +143,76 @@ module fes_dreamcast_vram_axi (
             ram_line <= axi_rdata;
             ram_line_tag <= captured_address[23:5];
             ram_line_valid <= 1;
+        end
+    end
+
+    // One physical port serves one operation per clock. The 256 indexed
+    // entries hold VRAM; row 256 holds uncached AXI replies. The read port
+    // provides the full texture line and the selected word from the same RAM.
+    (* ramstyle = "M20K" *) logic [266:0] video_lines [0:511];
+    // Read errors return all ones. This initialized row is never written,
+    // including during the post-reset tag scrub. Keeping the pattern in RAM
+    // avoids steering 256 write-data bits on every successful read reply.
+    initial video_lines[257] = '1;
+    logic [266:0] video_q;
+    logic [7:0] scrub_index;
+    logic cache_ready, lookup_issued, reply_fetch, reply_cached, reply_error, return_line;
+    logic [2:0] return_lane;
+    logic [31:0] direct_rdata;
+    wire line_lookup = state == IDLE && memory_ready && cache_ready && !loader_valid &&
+                       !grant_wave && !grant_system && valid && !write && !framebuffer_write;
+    wire reply_store = state == READ_REPLY && axi_rvalid;
+    wire reply_good = axi_rlast && axi_rresp == 0;
+    wire cache_fill = vram_owner && cache_ready && memory_ready && !fault && axi_rlast && axi_rresp == 0;
+    wire word_invalidate = state == IDLE && memory_ready && selected_write &&
+                           word_address[24:23] == 0 &&
+                           (loader_valid || (!grant_wave && !grant_system && valid && !framebuffer_write));
+    wire row_invalidate = state == WRITE_BEAT && burst && w_pending && axi_wready;
+    wire scrub_write = !reset && memory_ready && !cache_ready && !reply_store && !reply_fetch;
+    wire line_store = (reply_store && reply_good) || scrub_write || (cache_ready && (word_invalidate || row_invalidate));
+
+    // Clear tags one entry per available memory cycle. Reads continue via the
+    // reply row. Incoming stores and rows may complete while all hits are disabled.
+    always_ff @(posedge clk) begin
+        if (reset || !memory_ready) begin
+            cache_ready <= 0;
+            scrub_index <= 0;
+        end else if (scrub_write) begin
+            scrub_index <= scrub_index + 1'b1;
+            if (&scrub_index) cache_ready <= 1;
+        end
+    end
+
+    wire [8:0] line_address = reply_store ? (cache_fill ? {1'b0, captured_address[12:5]} : 9'd256) :
+                              reply_fetch ? (reply_cached ? {1'b0, captured_address[12:5]} : {8'd128,reply_error}) :
+                              scrub_write ? {1'b0, scrub_index} :
+                              word_invalidate ? {1'b0, word_address[12:5]} :
+                              row_invalidate ? {1'b0, row_group[11:6], send_beat} :
+                                               {1'b0, vram_word[12:5]};
+    always_ff @(posedge clk) begin
+        if (line_store)
+            video_lines[line_address] <= {reply_store && cache_fill, captured_address[22:13], axi_rdata};
+        else if (line_lookup || reply_fetch)
+            video_q <= video_lines[line_address];
+    end
+    assign read_line = video_q[255:0];
+    assign rdata = return_line ? read_line[{return_lane, 5'b0}+:32] : direct_rdata;
+    assign video_hit = vram_owner && lookup_issued && cache_ready && memory_ready &&
+                       video_q[266] && video_q[265:256] == captured_address[22:13];
+
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            lookup_issued <= 0;
+            reply_fetch <= 0;
+        end else begin
+            if (state == IDLE)
+                lookup_issued <= line_lookup;
+            if (reply_store && axi_rlast) begin
+                reply_fetch <= 1;
+                reply_cached <= cache_fill;
+                reply_error <= !reply_good;
+            end else if (reply_fetch)
+                reply_fetch <= 0;
         end
     end
 
@@ -203,6 +274,7 @@ module fes_dreamcast_vram_axi (
             fault <= 0;
             burst <= 0;
             split_row <= 0;
+            return_line <= 0;
         end else begin
             case (state)
                 IDLE: if ((valid || sys_valid || wave_request || loader_valid) && memory_ready) begin
@@ -239,12 +311,14 @@ module fes_dreamcast_vram_axi (
                             state <= WRITE_BEAT;
                         end
                     end else if (!loader_valid && grant_system && sys_flash && flash_id) begin
-                        rdata <= {8'h00, 7'b0, sys_address[16:13] == 4'hd, 16'hb004};
+                        return_line <= 0;
+                        direct_rdata <= {8'h00, 7'b0, sys_address[16:13] == 4'hd, 16'hb004};
                         state <= DONE;
                     end else if (!loader_valid && !grant_wave &&
                                  ((!grant_system && (address[23] || !(address[28:24] inside {5'h04, 5'h05}) || address[1:0] != 0)) ||
                                   (grant_system && (sys_address[1:0] != 0 || (selected_write && !sys_ram))))) begin
-                        rdata <= '1;
+                        return_line <= 0;
+                        direct_rdata <= '1;
                         state <= DONE;
                     end else begin
                         captured_address <= word_address;
@@ -255,7 +329,8 @@ module fes_dreamcast_vram_axi (
                             w_pending <= 1;
                             state <= WRITE_BEAT;
                         end else if (!loader_valid && grant_system && sys_ram && ram_line_hit) begin
-                            rdata <= ram_line[sys_address[4:2]];
+                            return_line <= 0;
+                            direct_rdata <= ram_line[sys_address[4:2]];
                             state <= DONE;
                         end else begin
                             state <= READ_ADDR;
@@ -307,26 +382,29 @@ module fes_dreamcast_vram_axi (
                         state <= WRITE_BEAT;
                     end else state <= DONE;
                 end
-                READ_ADDR: if (axi_arready)
+                READ_ADDR: if (video_hit)
+                    state <= READ_WORD;
+                else if (axi_arready)
                     state <= READ_REPLY;
                 READ_REPLY: if (axi_rvalid) begin
-                    if (axi_rresp != 0 || !axi_rlast) begin
+                    if (axi_rresp != 0 || !axi_rlast)
                         fault <= 1;
-                        read_line <= '1;
-                    end else begin
-                        read_line <= axi_rdata;
-                    end
                     if (axi_rlast)
-                        state <= programming && (axi_rresp != 0 || fault) ? DONE : READ_WORD;
+                        state <= READ_WORD;
                 end
                 READ_WORD: begin
                     if (programming) begin
-                        axi_wdata <= {8{program_data & read_line[{captured_address[4:2], 5'b0}+:32]}};
-                        aw_pending <= 1;
-                        w_pending <= 1;
-                        state <= WRITE_BEAT;
+                        if (fault)
+                            state <= DONE;
+                        else if (!reply_fetch) begin
+                            axi_wdata <= {8{program_data & read_line[{captured_address[4:2], 5'b0}+:32]}};
+                            aw_pending <= 1;
+                            w_pending <= 1;
+                            state <= WRITE_BEAT;
+                        end
                     end else begin
-                        rdata <= read_line[{captured_address[4:2], 5'b0}+:32];
+                        return_lane <= captured_address[4:2];
+                        return_line <= 1;
                         state <= DONE;
                     end
                 end
