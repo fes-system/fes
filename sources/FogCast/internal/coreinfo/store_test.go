@@ -90,3 +90,22 @@ func TestReleasedFollowsRecordedScope(t *testing.T) {
 		t.Error("Released did not see the newer entry")
 	}
 }
+
+func TestFromRecordsIsReadOnlyAndAnswersFromRecords(t *testing.T) {
+	s := FromRecords([]corecatalog.CoreRecord{
+		{SourceID: corecatalog.OfficialSourceID, Core: corecatalog.CoreV2{CoreID: "fes.zx81", Label: "Sinclair ZX81", FamilyID: "zx81", ReleaseScope: corecatalog.ReleaseV1}},
+		{Core: corecatalog.CoreV2{CoreID: "not a core id"}},
+	})
+	if got, ok, err := s.Get("fes.zx81"); err != nil || !ok || got.Core.Label != "Sinclair ZX81" {
+		t.Fatalf("Get = %+v, %v, %v", got, ok, err)
+	}
+	if _, ok, err := s.Get("fes.pong"); ok || err != nil {
+		t.Fatalf("Get missing = %v, %v", ok, err)
+	}
+	if !s.Released("fes.zx81") || s.Released("fes.pong") || s.Name("fes.zx81", "") != "Sinclair ZX81" || len(s.Family("zx81")) != 1 {
+		t.Fatal("records store does not answer like a recorded store")
+	}
+	if err := s.Put(Entry{Core: corecatalog.CoreV2{CoreID: "fes.pong"}}); err == nil {
+		t.Fatal("Put on a records store succeeded")
+	}
+}

@@ -12,6 +12,8 @@ import (
 	"io"
 	"io/fs"
 
+	"github.com/DeanoC/FogCast/corecatalog"
+	"github.com/DeanoC/FogCast/corepackage"
 	"github.com/DeanoC/fes/platform/embedded/tamago/packagestore"
 )
 
@@ -79,35 +81,66 @@ func readStagedExport(ctx context.Context, files fs.FS, name string, limit int) 
 // authority. The output has an empty bootstrap library and explicit Install
 // catalog; matched boot/menu artifacts must be supplied independently.
 func BuildStagedCatalog(ctx context.Context, files fs.FS, ids []string) (map[string][]byte, error) {
+	result, _, err := buildStagedCatalog(ctx, files, ids)
+	return result, err
+}
+
+// StagedCoreRecords matches the core of each selected export entry to its
+// entry in a verified catalog index (corecatalog.InstalledEntry: the entry
+// naming the package, then the one for the package's platform) and
+// returns them for packagestore.CoreRecordsPath. A core the index does not
+// list gets no record, so Tenfoot holds it back like a sideloaded core.
+func StagedCoreRecords(ctx context.Context, files fs.FS, ids []string, idx corecatalog.IndexV2, sourceID string) ([]corecatalog.CoreRecord, error) {
+	_, staged, err := buildStagedCatalog(ctx, files, ids)
+	if err != nil {
+		return nil, err
+	}
+	var records []corecatalog.CoreRecord
+	seen := map[string]bool{}
+	for _, ins := range staged {
+		d := ins.Descriptor
+		if seen[d.Core.ID] {
+			continue
+		}
+		seen[d.Core.ID] = true
+		if entry, ok := corecatalog.InstalledEntry(idx, d.Core.ID, ins.PackageID, d.Target.Platform); ok {
+			records = append(records, corecatalog.CoreRecord{SourceID: sourceID, PackageID: ins.PackageID, Core: entry})
+		}
+	}
+	return records, nil
+}
+
+func buildStagedCatalog(ctx context.Context, files fs.FS, ids []string) (map[string][]byte, []corepackage.Inspection, error) {
 	if ctx == nil || files == nil || len(ids) < 1 || len(ids) > packagestore.MaxInstallRecords {
-		return nil, ErrProgramSession
+		return nil, nil, ErrProgramSession
 	}
 	choices, err := ReadProgramSelections(ctx, files, "FES/CORESEL.JSN")
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	entries, err := ReadProgramCatalog(ctx, files, "FES/UI.JSON", choices)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	byID := map[string]ProgramEntry{}
 	for _, entry := range entries {
 		if !validProgramEntry(entry) {
-			return nil, ErrProgramSession
+			return nil, nil, ErrProgramSession
 		}
 		if _, exists := byID[entry.ID]; exists {
-			return nil, ErrProgramSession
+			return nil, nil, ErrProgramSession
 		}
 		byID[entry.ID] = entry
 	}
 	result := map[string][]byte{}
+	var staged []corepackage.Inspection
 	catalog := stagedProgramCatalog{Format: 1, Scope: "nano-staged-program-catalog-v1"}
 	seenIDs := map[string]bool{}
 	remaining := packagestore.MaxInstallBytes
 	for _, id := range ids {
 		entry, ok := byID[id]
 		if !ok || seenIDs[id] {
-			return nil, ErrProgramSession
+			return nil, nil, ErrProgramSession
 		}
 		seenIDs[id] = true
 		r := entry.Request
@@ -130,44 +163,45 @@ func BuildStagedCatalog(ctx context.Context, files fs.FS, ids []string) (map[str
 				continue
 			}
 			switch name {
-			case "FES/CORESEL.JSN", "FES/UI.JSON", "FES/INSTALL.JSN", "FES/MENU.FCP", "FES/MENU.JSN", "FES/MENUSEL.JSN", packagestore.PreferencesPath:
-				return nil, ErrProgramSession
+			case "FES/CORESEL.JSN", "FES/UI.JSON", "FES/INSTALL.JSN", "FES/MENU.FCP", "FES/MENU.JSN", "FES/MENUSEL.JSN", packagestore.PreferencesPath, packagestore.CoreRecordsPath:
+				return nil, nil, ErrProgramSession
 			}
 			data, err := readStagedExport(ctx, files, name, remaining-total)
 			if err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 			total += len(data)
 			if old, exists := result[name]; exists && !bytes.Equal(old, data) {
-				return nil, ErrProgramSession
+				return nil, nil, ErrProgramSession
 			}
 			upload[name], result[name] = data, data
 			sums[name] = fmt.Sprintf("%x", sha256.Sum256(data))
 		}
 		plan, err := packagestore.PrepareInstall(ctx, r, upload)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		remaining -= plan.ContentBytes()
+		staged = append(staged, plan.Selection().Inspection())
 		catalog.Programs = append(catalog.Programs, stagedProgramRecord{entry.ID, entry.Title, choice, sums})
 	}
 	raw, err := canonicalProgramRecord(catalog)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if len(raw) > packagestore.MaxInstallRecordBytes {
-		return nil, ErrProgramSession
+		return nil, nil, ErrProgramSession
 	}
 	result["FES/INSTALL.JSN"] = raw
 	result["FES/CORESEL.JSN"], err = canonicalProgramRecord(programChoices{1, "nano-program-selection-v1", []programChoice{}})
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	result["FES/UI.JSON"] = []byte("{\"entries\":[],\"format\":1,\"scope\":\"nano-tenfoot-catalog-v1\"}\n")
 	if err = ctx.Err(); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return result, nil
+	return result, staged, nil
 }
 
 // Keep this in sync with the launcher_image.py staging limit.

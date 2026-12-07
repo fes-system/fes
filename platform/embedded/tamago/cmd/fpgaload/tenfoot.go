@@ -156,6 +156,10 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	if err := app.SetPreferenceStore(startup.Preferences); err != nil {
 		panic(err)
 	}
+	if startup.CoreRecordsError != nil {
+		fmt.Printf("FES_NANO_CORE_RECORDS ignored: %v\n", startup.CoreRecordsError)
+	}
+	app.SetCoreRecords(startup.CoreRecords)
 	serialPlatform, err := nativefabric.NewProgramSerialPlatform(programService, serial.Read, func(ctx context.Context, data []byte) error {
 		if err := ctx.Err(); err != nil {
 			return err

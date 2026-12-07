@@ -5271,18 +5271,31 @@ for the target's platform; an ambiguous match records nothing. An entry from
 one source is only refreshed from that same source. Tenfoot also records them
 in the background at startup: a kit host from its own inventory (matching by
 package id), a paired launcher from the target's packages and platform.
+The matching rule is `corecatalog.InstalledEntry`.
+
+TamaGo has no catalog client. Its host stages the entries instead:
+`stage-installer --catalog-index --catalog-signature` verifies the official
+index and writes the matched entries of the offered cores
+(`corecatalog.CoreRecord`, encoded by `corecatalog.EncodeCoreRecords`, at
+most 64 KiB) to `FES/COREINFO.JSN` beside them. The launcher reads that file
+at startup and hands it to `App.SetCoreRecords`, which keeps a read-only
+`coreinfo.FromRecords` store, so a TamaGo Home presents those cores exactly
+as a Linux kit does. A core with no record, including one installed later,
+is held back like a sideloaded one. stage-installer writes no file when the
+index names none of the offered cores, so that card keeps listing every core.
 
 Release scope comes from these entries (`coreinfo.Store.Released`): Home,
 recents, the core library and rooms opened without Show all cores list a core
 only when its saved entry says `v1` or `v2`. A core with no entry is held
-back. A Tenfoot with no catalog store (no preferences directory, or TamaGo,
-which has no catalog wiring yet) cannot save entries, so it lists every core.
+back. A Tenfoot with no catalog store (no preferences directory, or a TamaGo
+card staged with no core records) lists every core.
 
 Names come from the same entries (see above). So does the ZX81 setup family
 picker: `coreinfo.Store.Family("zx81")` lists the installed cores whose entry
 has `family_id` `zx81`, best standing first, each with its `description` as
 the detail line, and a package's standing in that room is its entry's
-`standing`. With no entries (TamaGo, or nothing installed from a catalog) the
+`standing`. With no entries (nothing installed from a catalog, or a TamaGo
+card with no core records) the
 picker lists the family by core id (`zx81family.CoreIDs`). `internal/zx81family`
 otherwise keeps only the behaviour checks (rear expansion socket, ROM BASIC
 SAVE) until they move to a declared interface. The firmware card's "needs a
@@ -5295,7 +5308,8 @@ Firmware lists one row per family from the same entries
 `media_profile.firmware_file`, grouped by `family_id` and labelled with its
 `presentation.family_label`, in presentation order, filtered by release scope
 like Home unless Show all cores is on. With no entries carrying
-`firmware_file` (TamaGo, a kit whose catalog has not published it yet, or
+`firmware_file` (a kit whose catalog has not published it yet, a TamaGo card
+with no core records, or
 nothing installed from a catalog) the section lists no families and says no
 systems need firmware files.
 

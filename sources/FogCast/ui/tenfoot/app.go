@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/DeanoC/FogCast/corecatalog"
 	"github.com/DeanoC/FogCast/hostclient"
 	"github.com/DeanoC/FogCast/internal/coreinfo"
 	"github.com/DeanoC/FogCast/internal/localhid"
@@ -732,13 +733,29 @@ func (a *App) padProfile(guid string) (inputmap.Profile, error) {
 
 // coreReleased reports whether the default (not "all cores") view lists a
 // core: its recorded catalog entry puts it in a planned release, and a core
-// with no entry is held back. An app with no catalog store (TamaGo, which has
-// no catalog wiring yet) cannot record entries, so it lists every core.
+// with no entry is held back. An app with no catalog store (no preferences
+// directory, or a TamaGo card staged with no core records) cannot know, so it
+// lists every core.
 func (a *App) coreReleased(coreID string) bool {
 	if a.coreInfo == nil {
 		return true
 	}
 	return a.coreInfo.Released(coreID)
+}
+
+// SetCoreRecords gives an app with no catalog client (TamaGo) the verified
+// catalog entries its host staged beside the cores. Names, families, release
+// scope and presentation then come from them as on a Linux kit, and a core
+// with no record is held back, even when the set is empty. nil (the card has
+// no records file) keeps no store, so the app lists every core. Call before
+// Start.
+func (a *App) SetCoreRecords(records []corecatalog.CoreRecord) {
+	if records == nil {
+		return
+	}
+	a.mu.Lock()
+	a.coreInfo = coreinfo.FromRecords(records)
+	a.mu.Unlock()
 }
 
 // NewApp builds a launcher model bound to the host API client.
