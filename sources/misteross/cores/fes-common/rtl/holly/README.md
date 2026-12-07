@@ -85,10 +85,11 @@ and natural pitch, point or bilinear filtering, and modulate-alpha shading.
 For twiddled VQ textures it reads the index then the selected codebook
 halfword through the same coherent cache. Bilinear taps within one wrapped
 2×2 block share the index lookup and gather all four codebook lanes at once.
-The most recent index halfword can supply either adjacent index byte and
-the two most recently used decoded blocks can serve later samples without
-another lookup. Both buffers are discarded on any VRAM write or
-texture-cache invalidation.
+The most recent index halfword can supply either adjacent index byte.
+A direct-mapped 64-entry M20K cache keeps decoded 2×2 blocks by absolute
+index-byte address and codebook base. VRAM writes and texture-cache
+invalidation discard the decoded blocks and prevent outstanding fills
+from restoring stale samples.
 Mip chains use their largest
 stored level. Per-fragment LOD selection is not implemented.
 The sampler computes perspective UVs
@@ -123,9 +124,11 @@ the next address as it returns a hit, one lookup every two clocks. Opaque untext
 covered pixel, the rasterizer interpolates the channels with the edge weights
 before RGB565 conversion. Opaque untextured Gouraud intensity strips also use
 this path. The TA scales face RGB by each vertex intensity and keeps face
-alpha, then writes packed ARGB. It retains the table-fog selection in TSP and
-the shadow flag in the object pointer, but does not apply fog or modifier
-volume shadows. Translucent flat untextured strips blend the last vertex’s
+alpha, then writes packed ARGB. TSP table fog interpolates the programmed
+128-entry table using density-scaled reciprocal depth. Opaque resolve uses
+the depth left by visibility and accepts one fragment per clock. The
+table-fog color or replacement alpha is applied before destination blending.
+Translucent flat untextured strips blend the last vertex’s
 packed ARGB for each triangle. Translucent untextured packed Gouraud strips also
 interpolate vertex alpha and blend the ARGB result directly into the tile. For textured Gouraud polygons, the sampler uses
 the normalized reciprocal-depth weights to interpolate ARGB during UV division,
@@ -147,8 +150,8 @@ sampler. `PT_ALPHA_REF` is latched at STARTRENDER. Fragments below the threshold
 change neither color nor depth. Accepted fragments are opaque and write depth
 using a greater-or-equal test. The TA bins modifier-volume triangles into
 their own lists and reports list completion. The region walker skips those
-lists until modifier-volume shadow rendering is implemented. Fog, shadow
-rendering and other blend modes remain outside this subset.
+lists until modifier-volume shadow rendering is implemented. Vertex fog,
+fog clamping, background fog and other blend modes remain outside this subset.
 The framebuffer writer snapshots the programmed window at STARTRENDER,
 applies its clipping and stride, and shares the external PVR memory port
 with texture reads and CPU and DMA traffic. The host diagnostic backs
@@ -204,7 +207,8 @@ buffer as `capture.ta-<context>`, the PVR register image as
 `capture.pvr_regs`, and the 8 MiB VRAM in 64-bit aperture order as
 `capture.vram64`. Run `python3 scene_from_flycast.py capture scene` and
 `Vfes_holly_frame --scene scene frame.rgb565`. This reconstructs the TA
-lists from the raw packets against the captured guest VRAM. If the guest
+lists from the raw packets against the captured guest VRAM and restores
+the fog table when present in the register image. If the guest
 background overlaps the replay's ISP allocation, the converter advances the
 replay ISP cursor past that block to preserve the original background.
 

@@ -5,11 +5,11 @@ QUARTUS_ROOTDIR ?= /data/altera_pro/26.3/quartus
 BUILD_DIR ?= ../../../../../../out/holly
 BUILD := $(abspath $(BUILD_DIR))
 TOP ?= fes_holly_opaque
-RTL := fes_holly_tile.sv fes_holly_triangle.sv fes_holly_opaque.sv fes_holly_texture.sv fes_holly_texture_cache.sv fes_holly_framebuffer.sv
+RTL := fes_holly_tile.sv fes_holly_fog.sv fes_holly_triangle.sv fes_holly_opaque.sv fes_holly_texture.sv fes_holly_texture_cache.sv fes_holly_framebuffer.sv
 QUARTUS_JOBS := $(abspath ../../../../scripts/quartus_jobs.py)
 
-.PHONY: test test-tile test-opaque test-framebuffer test-texture_cache test-texture test-texture_stream test-gouraud test-intensity test-sprite test-guard_band test-bin test-sort ta-replay-model frame-replay-model frame-walk-profile fit
-test: test-tile test-opaque test-framebuffer test-texture_cache test-texture test-texture_stream test-gouraud test-intensity test-sprite test-guard_band test-bin test-sort
+.PHONY: test test-tile test-fog test-opaque test-framebuffer test-texture_cache test-texture test-texture_stream test-gouraud test-intensity test-sprite test-guard_band test-bin test-sort ta-replay-model frame-replay-model frame-walk-profile fit
+test: test-tile test-fog test-opaque test-framebuffer test-texture_cache test-texture test-texture_stream test-gouraud test-intensity test-sprite test-guard_band test-bin test-sort
 
 test-sort: RTL += fes_holly_coords.sv fes_holly_region.sv
 
@@ -17,7 +17,7 @@ test-bin: RTL += fes_holly_bin.sv
 
 test-texture test-gouraud test-intensity test-sprite test-guard_band: RTL += fes_holly_coords.sv fes_holly_bin.sv fes_holly_region.sv fes_holly_ta.sv fes_holly_frame.sv
 
-test-tile test-opaque test-framebuffer test-texture_cache test-texture test-texture_stream test-gouraud test-intensity test-sprite test-guard_band test-bin test-sort: test-%:
+test-tile test-fog test-opaque test-framebuffer test-texture_cache test-texture test-texture_stream test-gouraud test-intensity test-sprite test-guard_band test-bin test-sort: test-%:
 	mkdir -p "$(BUILD)"
 	$(VERILATOR) $(VERILATOR_WAIVERS) --binary --timing --timescale 1ns/1ps --assert -Wall --top-module fes_holly_$*_tb \
 		--Mdir "$(BUILD)/sim-$*" $(RTL) fes_holly_$*_tb.sv

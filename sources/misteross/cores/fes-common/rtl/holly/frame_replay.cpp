@@ -46,6 +46,16 @@ void tick(Vfes_holly_frame& renderer) {
     renderer.eval();
 }
 
+void fog_entry(Vfes_holly_frame& renderer, unsigned word, uint32_t value) {
+    if (word >= 128 || value > 0xffff)
+        throw std::runtime_error("Invalid fog table entry");
+    renderer.fog_table_word = word;
+    renderer.fog_table_data = value;
+    renderer.fog_table_wstrb = 3;
+    tick(renderer);
+    renderer.fog_table_wstrb = 0;
+}
+
 // A captured initialization may precede a STARTRENDER for the previous bank.
 // Service that render from the saved VRAM while the new TA stream waits.
 int replay_scene(Vfes_holly_frame& r, const std::string& prefix, const char* output) {
@@ -86,7 +96,8 @@ int replay_scene(Vfes_holly_frame& r, const std::string& prefix, const char* out
     while (events >> tag) {
         uint64_t cycle = 0;
         uint32_t a,b;
-        if (tag != 'S' && !(events >> cycle)) throw std::runtime_error("Missing event cycle");
+        if (tag != 'S' && tag != 'F' && !(events >> cycle))
+            throw std::runtime_error("Missing event cycle");
         if (!(events >> a >> b)) throw std::runtime_error("Incomplete scene event");
         if (cycle && previous_cycle) {
             if (cycle < previous_cycle || (cycle-previous_cycle)%2)
@@ -107,6 +118,9 @@ int replay_scene(Vfes_holly_frame& r, const std::string& prefix, const char* out
             if (r.start) ++renders;
             advance();
             r.reg_valid = r.list_init = r.start = 0;
+        } else if (tag == 'F') {
+            if (previous_cycle) throw std::runtime_error("Fog table must precede timed scene events");
+            fog_entry(r, a, b);
         } else if (tag == 'T') {
             if (b != (words%8 == 7)) throw std::runtime_error("Unexpected TA word boundary");
             r.eval();
@@ -168,6 +182,10 @@ int main(int argc, char** argv) {
         renderer.render_context = 0;
         renderer.start = 0;
         renderer.ta_valid = 0;
+        renderer.reg_valid = 0;
+        renderer.fog_table_word = 0;
+        renderer.fog_table_data = 0;
+        renderer.fog_table_wstrb = 0;
         renderer.frame_ready = 0;
         renderer.texture_half_offset = 1;
         renderer.texture_invalidate = 0;
@@ -196,9 +214,13 @@ int main(int argc, char** argv) {
             char kind;
             unsigned word, value;
             bool has_region = false;
-            while (events >> std::hex >> kind && kind == 'S') {
+            while (events >> std::hex >> kind && (kind == 'S' || kind == 'F')) {
                 if (!(events >> word >> value) || word >= 128)
                     throw std::runtime_error("Invalid snapshot register");
+                if (kind == 'F') {
+                    fog_entry(renderer, word, value);
+                    continue;
+                }
                 reg(word, value);
                 if (word == 8) renderer.render_context = (value >> 20) & 15;
                 if (word == 0x20) renderer.texture_half_offset = (value >> 2) & 1;

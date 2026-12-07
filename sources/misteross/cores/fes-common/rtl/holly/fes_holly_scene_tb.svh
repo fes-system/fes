@@ -3,6 +3,9 @@
     logic reg_valid = 0, scene_valid, scene_write, scene_ready;
     logic [6:0] reg_word;
     logic [31:0] reg_data, scene_rdata, scene_wdata;
+    wire [1:0] fog_table_wstrb = 0;
+    wire [6:0] fog_table_word = 0;
+    wire [15:0] fog_table_data = 0;
     logic [22:0] scene_address;
     logic [23:0] itp, next_opb;
     logic [31:0] scene_ram [8192];

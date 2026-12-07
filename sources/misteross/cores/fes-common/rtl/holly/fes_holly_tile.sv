@@ -14,6 +14,10 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
     input  logic [31:0]        cmd_depth,
     input  logic               cmd_depth_equal, cmd_blend, cmd_keep_depth, cmd_additive,
     input  logic [31:0]        cmd_argb,
+    input  logic [1:0]         cmd_fog_mode, fog_table_wstrb,
+    input  logic [23:0]        fog_rgb,
+    input  logic [15:0]        fog_density, fog_table_data,
+    input  logic [6:0]         fog_table_word,
     input  logic signed [31:0] cmd_dx, cmd_dy,
     input  logic               draw_bank, drain_bank, drain_read,
     input  logic [9:0]         drain_address,
@@ -23,7 +27,8 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
     output logic [31:0]        pixel_depth
 );
     localparam logic [1:0] CLEAR_TILE = 0, WRITE_FRAGMENT = 1, READ_PIXEL = 2;
-    typedef enum logic [3:0] {IDLE, CLEAR, MULTIPLY, INTERPOLATE, DEPTH_TEST, READOUT, BLEND_PRODUCTS, BLEND_WRITE} state_t;
+    typedef enum logic [3:0] {IDLE, CLEAR, MULTIPLY, INTERPOLATE, DEPTH_TEST, READOUT,
+                              BLEND_PRODUCTS, BLEND_WRITE, FOG_WAIT} state_t;
     state_t state;
 
     localparam int COLOR_WIDTH = BLENDING ? 32 : 16;
@@ -40,6 +45,8 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
     logic accepted, read_enable, write_enable;
     logic depth_pass, blend;
     logic [COLOR_WIDTH-1:0] write_color;
+    logic fog_busy, fog_fragment, fog_done, fog_resolve;
+    logic fast_resolve;
 
     // Operation 3 accepts one tile-local visibility or resolve fragment per
     // clock. A triangle visits each pixel once; triangle setup separates
@@ -48,18 +55,20 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
     wire fast_cmd = BLENDING && cmd_op == 3;
     wire fast_depth_pass = base_depth > pixel_depth ||
                            (depth_equal && base_depth == pixel_depth);
-    wire fast_write = fast_pending && (!fast_visibility || fast_depth_pass);
-    assign cmd_ready = !reset && ((state == IDLE && (!fast_pending || fast_cmd)) ||
+    assign fast_resolve = fast_pending && !fast_visibility;
+    wire fast_write = fast_pending && fast_visibility && fast_depth_pass;
+    assign cmd_ready = !reset && ((state == IDLE && (!(fast_pending || fog_busy) || fast_cmd)) ||
                                   (state == READOUT && pixel_ready && cmd_op == READ_PIXEL));
     assign accepted = cmd_valid && cmd_ready;
     assign read_enable = accepted &&
                          (cmd_op == WRITE_FRAGMENT || (!BLENDING && cmd_op == READ_PIXEL) || fast_cmd);
     assign depth_pass = fragment_depth > pixel_depth ||
                         (depth_equal && fragment_depth == pixel_depth);
-    assign write_enable = !reset && (fast_write || state == CLEAR || state == BLEND_WRITE ||
-                                     (state == DEPTH_TEST && depth_pass && !blend));
-    wire [31:0] write_depth = fast_pending ? (fast_visibility ? base_depth : pixel_depth) :
-                              state == CLEAR ? base_depth :
+    wire depth_write = fast_write || state == CLEAR || state == BLEND_WRITE ||
+                       (state == DEPTH_TEST && depth_pass && !blend && !fog_fragment) ||
+                       (state == FOG_WAIT && fog_done && !blend);
+    assign write_enable = !reset && (depth_write || fog_resolve);
+    wire [31:0] write_depth = fast_write || state == CLEAR ? base_depth :
                               keep_depth ? pixel_depth : fragment_depth;
 
     always_ff @(posedge clk) begin
@@ -73,6 +82,24 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
         logic [1:0][31:0] read_color;
         logic [3:0] drain_dither;
         logic drain_pending;
+        logic [1:0] fragment_fog_mode;
+        logic [31:0] fogged;
+        logic [10:0] fog_metadata;
+        logic fog_valid;
+        assign fog_fragment = fragment_fog_mode inside {2'd0, 2'd3};
+        assign fog_resolve = fog_valid && fog_metadata[10];
+        assign fog_done = fog_valid && !fog_metadata[10];
+        wire [9:0] color_address = fog_resolve ? fog_metadata[9:0] : address;
+        // Resolve reads the visibility winner's stored reciprocal depth.
+        // Keep its depth and owner intact while the fog pipe retires color.
+        fes_holly_fog fog (
+            .clk, .reset, .fog_rgb, .fog_density,
+            .table_word(fog_table_word), .table_wstrb(fog_table_wstrb), .table_data(fog_table_data),
+            .valid(fast_resolve || (state == DEPTH_TEST && depth_pass && fog_fragment)),
+            .depth(fast_resolve ? pixel_depth : fragment_depth), .argb(source_argb),
+            .mode(fragment_fog_mode), .metadata({fast_resolve,address}),
+            .busy(fog_busy), .out_valid(fog_valid), .out_argb(fogged), .out_metadata(fog_metadata)
+        );
 
         // Only the active bank participates in visibility, resolve and
         // blending. The other bank can stream completed colors independently.
@@ -84,12 +111,12 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
                 if (render_read || output_read)
                     read_color[bank] <= pixels[output_read ? drain_address : command_address];
                 if (write_enable && draw_bank == 1'(bank))
-                    pixels[address] <= write_color;
+                    pixels[color_address] <= write_color;
             end
         end
         always_ff @(posedge clk) begin
             if (read_enable) pixel_depth <= depths[command_address];
-            if (write_enable) depths[address] <= write_depth;
+            if (!reset && depth_write) depths[address] <= write_depth;
             if (drain_read) drain_dither <= {drain_address[6:5], drain_address[1:0]};
             if (reset) drain_pending <= 0;
             else if (drain_read || pixel_ready) drain_pending <= drain_read;
@@ -98,13 +125,15 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
 `ifdef VERILATOR
         assert property (@(posedge clk) disable iff (reset)
             drain_read && draw_bank == drain_bank |-> !read_enable && !write_enable);
+        assert property (@(posedge clk) disable iff (reset)
+            fog_resolve |-> !depth_write);
 `endif
 
         logic [26:0] write_tag;
         always_ff @(posedge clk) begin
             if (tag_read) tag_data <= owners[tag_address];
             if (accepted) write_tag <= primitive_tag;
-            if (write_enable) owners[address] <= {fast_pending && fast_visibility, write_tag};
+            if (!reset && depth_write) owners[address] <= {fast_write, write_tag};
         end
         wire unused_color = &{1'b0, cmd_color};
         logic [31:0] source_argb, blended;
@@ -125,14 +154,19 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
                               blue[8] ? 5'h1f : blue[7:3]};
         logic unused_bits;
         assign unused_bits = &{1'b0,threshold[0],red[2:0],green[1:0],blue[2:0]};
-        assign write_color = state == BLEND_WRITE ? blended : source_argb;
+        assign write_color = fog_resolve || (state == FOG_WAIT && fog_done) ? fogged :
+                             state == BLEND_WRITE ? blended : source_argb;
         assign source_factor = {1'b0, source_argb[31:24]} + 9'(&source_argb[31:24]);
         assign destination_factor = additive ? 9'd256 : 9'd256 - source_factor;
 
-        always_ff @(posedge clk) if (accepted) begin
-            blend <= cmd_blend;
-            additive <= cmd_additive;
-            source_argb <= cmd_argb;
+        always_ff @(posedge clk) begin
+            if (accepted) begin
+                blend <= cmd_blend;
+                additive <= cmd_additive;
+                source_argb <= cmd_argb;
+                fragment_fog_mode <= cmd_fog_mode;
+            end else if (state == FOG_WAIT && fog_done)
+                source_argb <= fogged;
         end
         for (genvar i = 0; i < 4; ++i) begin : channels
             // Each product truncates before the two terms are added.
@@ -157,10 +191,14 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
         always_ff @(posedge clk) if (accepted) color <= cmd_color;
         logic unused;
         assign tag_data = 0;
-        assign unused = &{1'b0, tag_read, tag_address, primitive_tag, cmd_blend, cmd_argb, dither, draw_bank, drain_bank, drain_read, drain_address, cmd_additive};
+        assign unused = &{1'b0, tag_read, tag_address, primitive_tag, cmd_blend, cmd_argb,
+                          dither, draw_bank, drain_bank, drain_read, drain_address, cmd_additive,
+                          cmd_fog_mode, fog_table_wstrb, fog_rgb, fog_density, fog_table_data,
+                          fog_table_word, fast_resolve};
         assign pixel_color = tile_read[15:0];
         assign write_color = color;
         assign blend = 0;
+        assign {fog_busy, fog_fragment, fog_done, fog_resolve} = 0;
     end
 
 
@@ -203,7 +241,9 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
                 end
                 MULTIPLY: state <= INTERPOLATE;
                 INTERPOLATE: state <= DEPTH_TEST;
-                DEPTH_TEST: state <= blend && depth_pass ? BLEND_PRODUCTS : IDLE;
+                DEPTH_TEST: state <= !depth_pass ? IDLE : fog_fragment ? FOG_WAIT :
+                                     blend ? BLEND_PRODUCTS : IDLE;
+                FOG_WAIT: if (fog_done) state <= blend ? BLEND_PRODUCTS : IDLE;
                 BLEND_PRODUCTS: state <= BLEND_WRITE;
                 BLEND_WRITE: state <= IDLE;
                 READOUT: if (pixel_ready) begin

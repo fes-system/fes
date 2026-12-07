@@ -10,6 +10,10 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
     input  logic [31:0] clear_argb, clear_depth,
     input  logic cmd_depth_equal, visibility, resolve, sorted_translucent, punch_through,
     input  logic [7:0] alpha_ref,
+    input  logic [1:0] fog_mode, fog_table_wstrb,
+    input  logic [23:0] fog_rgb,
+    input  logic [15:0] fog_density, fog_table_data,
+    input  logic [6:0] fog_table_word,
     input logic tag_read,
     input logic [9:0] tag_address,
     output logic [27:0] tag_data,
@@ -54,6 +58,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
     logic [31:0] shaded_depth;
 
     logic visibility_pass, resolve_pass, sorted_pass, punch_pass;
+    logic [1:0] active_fog_mode;
     logic [26:0] active_tag;
     wire shade = !visibility_pass;
     wire shade_valid = fragment_valid && shade;
@@ -72,6 +77,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
             resolve_pass <= TEXTURES && resolve;
             sorted_pass <= TEXTURES && sorted_translucent;
             punch_pass <= TEXTURES && punch_through;
+            active_fog_mode <= fog_mode;
             active_tag <= primitive_tag;
             triangle_color <= cmd_color;
             triangle_depth_equal <= cmd_depth_equal;
@@ -214,6 +220,8 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
         .cmd_additive(additive_fragment),
         .cmd_argb(draw ? (textured ? {punch_pass ? 8'hff : shaded_color[31:24], shaded_color[23:0]} :
                          untextured_argb) : clear_argb),
+        .cmd_fog_mode(active_fog_mode), .fog_rgb, .fog_density,
+        .fog_table_wstrb, .fog_table_data, .fog_table_word,
         .cmd_depth(draw ? (textured && !visibility_pass ? shaded_depth : fragment_depth) : clear_depth), .cmd_dx(32'sd0), .cmd_dy(32'sd0),
         .draw_bank, .drain_bank, .drain_read, .drain_address,
         .pixel_valid, .pixel_ready, .pixel_color, .pixel_depth

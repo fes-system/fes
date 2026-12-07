@@ -611,6 +611,17 @@ module fes_sh4_bram_system #(
             end
         end
 
+        // Mirror accepted CPU writes into the renderer's private fog read
+        // port. This does not contend with CPU palette or fog readback.
+        logic [1:0] fog_wstrb;
+        logic [6:0] fog_word;
+        logic [15:0] fog_data;
+        always_ff @(posedge clk) begin
+            fog_wstrb <= !reset && select_port && port_done && pvr_mem_write &&
+                         pvr_mem_address[28:9] == 20'h02fc1 ? pvr_mem_mask[1:0] : 2'b0;
+            fog_word <= pvr_mem_address[8:2];
+            fog_data <= pvr_mem_wdata[15:0];
+        end
         logic dividing;
         assign trace_render = {dividing, texture_valid && !texture_ready,
                                writer_valid && !writer_ready, holly_frame_done, frame_begin};
@@ -624,6 +635,7 @@ module fes_sh4_bram_system #(
             .ta_ready(renderer_ready), .ta_data(ta_word), .list_done(completed_lists),
             .parameter_progress(renderer_progress), .next_opb, .itp,
             .reg_valid(pvr_render_update), .reg_word(pvr_render_word), .reg_data(pvr_render_data),
+            .fog_table_wstrb(fog_wstrb), .fog_table_word(fog_word), .fog_table_data(fog_data),
             .scene_valid, .scene_write, .scene_address, .scene_wdata,
             .scene_ready(select_scene && port_done), .scene_rdata(pvr_mem_rdata),
             .primitive_count(submitted_primitives), .fault(holly_scene_fault),

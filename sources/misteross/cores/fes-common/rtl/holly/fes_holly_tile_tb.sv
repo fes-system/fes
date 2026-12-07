@@ -16,7 +16,7 @@ module fes_holly_tile_tb;
     logic cmd_additive = 0;
     logic [31:0] cmd_argb = '0;
     logic [27:0] unused_tag_data;
-    fes_holly_tile dut (.draw_bank(1'b0), .drain_bank(1'b0), .drain_read(1'b0), .drain_address(10'd0), .visibility(1'b0), .cmd_keep_depth(1'b0), .primitive_tag(27'd0), .tag_read(1'b0), .tag_address(10'd0), .tag_data(unused_tag_data), .*);
+    fes_holly_tile dut (.cmd_fog_mode(2'd2), .fog_rgb(24'd0), .fog_density(16'd0), .fog_table_wstrb(2'd0), .fog_table_word(7'd0), .fog_table_data(16'd0), .draw_bank(1'b0), .drain_bank(1'b0), .drain_read(1'b0), .drain_address(10'd0), .visibility(1'b0), .cmd_keep_depth(1'b0), .primitive_tag(27'd0), .tag_read(1'b0), .tag_address(10'd0), .tag_data(unused_tag_data), .*);
 
     task automatic command(
         input logic [1:0] op,

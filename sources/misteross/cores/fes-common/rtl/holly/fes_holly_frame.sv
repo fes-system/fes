@@ -14,6 +14,9 @@ module fes_holly_frame #(
     input logic reg_valid,
     input logic [6:0] reg_word,
     input logic [31:0] reg_data,
+    input logic [1:0] fog_table_wstrb,
+    input logic [6:0] fog_table_word,
+    input logic [15:0] fog_table_data,
     output logic scene_valid, scene_write,
     output logic [22:0] scene_address,
     output logic [31:0] scene_wdata,
@@ -66,6 +69,9 @@ module fes_holly_frame #(
     logic feed_presort, pending_feed_presort;
     logic six_words,pending_six,continuation,continue_pending;
     logic [7:0] alpha_ref, pending_alpha_ref, active_alpha_ref;
+    logic [23:0] fog_rgb, pending_fog_rgb, active_fog_rgb;
+    logic [15:0] fog_density, pending_fog_density, active_fog_density;
+    logic [1:0] fog_mode;
     logic punch_through;
     logic strip_valid, strip_ready, textured, shadow, bin_idle, bin_fault, bin_valid, bin_write;
     logic [2:0] list,read_vertex,read_field;
@@ -157,7 +163,7 @@ module fes_holly_frame #(
         .clk,.reset,.start(frame_begin),.region_base(pending_region),.render_context(pending_render_context),
         .six_words(pending_six),.feed_presort(pending_feed_presort),.background_tag(pending_background_tag),.background_depth(pending_background_depth),.valid(region_valid),.address(region_address),.ready(scene_valid && scene_ready && !bin_owner),
         .rdata(scene_rdata),.clear_argb,.clear_depth,.clear_tile,.draw,.write_tile,.done(region_done),.fault(region_fault),
-        .accepted,.sorted_translucent,.punch_through,.raster_idle(tile_cmd_ready),.tag_read,.tag_address,.tag_data,.span_first,.span_last_x,.visibility,.resolve,.primitive_tag,.tile_x,.tile_y,.triangle(stored),.texture_depth, .material(stored_material),.argb(stored_argb),.offset_rgb(stored_offset),
+        .accepted,.sorted_translucent,.punch_through,.fog_mode,.raster_idle(tile_cmd_ready),.tag_read,.tag_address,.tag_data,.span_first,.span_last_x,.visibility,.resolve,.primitive_tag,.tile_x,.tile_y,.triangle(stored),.texture_depth, .material(stored_material),.argb(stored_argb),.offset_rgb(stored_offset),
         .wide_coordinates(stored_wide),.u(stored_uv[107:54]),.v(stored_uv[53:0])
     );
     assign accepted = (state == CLEAR_TILE && tile_cmd_ready) || (state == ISSUE && tile_cmd_ready && !bank_conflict) ||
@@ -232,6 +238,8 @@ module fes_holly_frame #(
         .clk, .reset, .dither(active_dither), .cmd_valid(tile_cmd_valid), .cmd_ready(tile_cmd_ready), .cmd_op(tile_cmd),
         .cmd_x(5'd0), .cmd_y(5'd0), .cmd_color(state == ISSUE ? stored[267:252] : 16'd0),
         .visibility, .resolve, .sorted_translucent, .punch_through, .alpha_ref(active_alpha_ref),
+        .fog_mode, .fog_rgb(active_fog_rgb), .fog_density(active_fog_density),
+        .fog_table_wstrb, .fog_table_data, .fog_table_word,
         .tag_read, .tag_address, .tag_data, .span_first, .span_last_x, .primitive_tag, .clear_argb, .clear_depth, .cmd_depth_equal(stored[268]),
         .tri_x(tile_vertex_x), .tri_y(tile_vertex_y), .tri_depth(stored[251:156]), .wide_coordinates(tile_wide),
         .tri_u(stored_uv[107:54]), .tri_v(stored_uv[53:0]), .tri_argb(stored_argb), .tri_offset(stored_offset), .texture_depth, .material(stored_material),
@@ -255,6 +263,8 @@ module fes_holly_frame #(
             background_tag <= 0;
             background_depth <= 0;
             alpha_ref <= 8'hff;
+            fog_rgb <= 0;
+            fog_density <= 0;
             frame_fault <= 0;
             for (int i=0;i<8;i++) counts[i] <= 0;
         end else begin
@@ -265,6 +275,8 @@ module fes_holly_frame #(
                 7'h22: background_depth <= fes_holly_coords::depth_fixed(reg_data);
                 7'h23: background_tag <= reg_data[26:0];
                 7'h26: feed_presort <= reg_data[0];
+                7'h2c: fog_rgb <= reg_data[23:0];
+                7'h2e: fog_density <= reg_data[15:0];
                 7'h47: alpha_ref <= reg_data[7:0];
                 7'h49: programmed.ol_base <= reg_data[22:0];
                 7'h4a: programmed.isp_base <= reg_data[22:0];
@@ -285,6 +297,8 @@ module fes_holly_frame #(
                 pending_feed_presort <= feed_presort;
                 pending_dither <= dither;
                 pending_alpha_ref <= alpha_ref;
+                pending_fog_rgb <= fog_rgb;
+                pending_fog_density <= fog_density;
             end
             if (reset_lists) begin
                 init_pending <= 0;
@@ -307,6 +321,8 @@ module fes_holly_frame #(
                     active_context <= pending_render_context[2:0];
                     active_dither <= pending_dither;
                     active_alpha_ref <= pending_alpha_ref;
+                    active_fog_rgb <= pending_fog_rgb;
+                    active_fog_density <= pending_fog_density;
                     state <= REGIONS;
                 end
                 REGIONS: if (region_done)

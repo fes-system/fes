@@ -13,6 +13,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15) (
     output logic clear_tile, draw, write_tile, done, fault,
     output logic [31:0] clear_argb, clear_depth,
     output logic visibility, resolve, sorted_translucent, punch_through,
+    output logic [1:0] fog_mode,
     output logic [26:0] primitive_tag,
     input logic raster_idle,
     output logic tag_read,
@@ -154,6 +155,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15) (
     assign resolve = state == DRAW && list_word == 1 && resolving;
     assign clear_tile = state == CLEAR;
     assign draw = state == DRAW || bg;
+    assign fog_mode = bg ? 2'd2 : tsp[23:22];
     assign sorted_translucent = state == DRAW && drawing_sorted;
     assign punch_through = state == DRAW && list_word == 5;
     assign write_tile = state == WRITEOUT;
