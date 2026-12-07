@@ -420,6 +420,12 @@ the producer. The HPS still boots the firmware and services disc requests.
 The FPGA runs the AICA ARM boot subset and uses the board SDRAM for its
 2 MiB wave RAM. This variant does not add a catalog entry.
 
+The board-SDRAM WIP build selects M20K storage for the HPS scanout
+interconnect’s 193-entry, 274-bit response FIFO. The producer checks the
+generated FIFO and its parent against the reviewed sources, records the
+original and derived parent digests in `combined/hps/generation.json`, and
+verifies the one-parameter change before and after the compile.
+
 On the managed Linux DE25 kit, use kit software built from the same revision.
 Stage the sealed core package under the runtime's existing package root (for
 development, `/tmp/fogcast-development/core-packages`). With the ordinary MENU
