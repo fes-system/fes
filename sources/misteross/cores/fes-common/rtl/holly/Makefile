@@ -10,8 +10,10 @@ REGION_RTL := fes_holly_coords.sv fes_holly_page_epoch_table.sv fes_holly_batch_
 FRAME_RTL := $(REGION_RTL) fes_holly_bin.sv fes_holly_region_line.sv fes_holly_ta.sv fes_holly_frame.sv
 QUARTUS_JOBS := $(abspath ../../../../scripts/quartus_jobs.py)
 
-.PHONY: test test-tile test-fog test-mip_affine test-opaque test-framebuffer test-texture_cache test-texture test-texture_stream test-gouraud test-intensity test-sprite test-guard_band test-visibility test-bin test-sort test-region_batch test-region_line test-isp_reset ta-replay-model frame-replay-model frame-walk-profile fit
-test: test-tile test-fog test-mip_affine test-opaque test-framebuffer test-texture_cache test-texture test-texture_stream test-gouraud test-intensity test-sprite test-guard_band test-visibility test-bin test-sort test-region_batch test-region_line test-isp_reset
+HOLLY_TESTS := tile fog mip_affine opaque framebuffer texture_cache texture texture_stream gouraud intensity sprite guard_band depth visibility bin sort region_batch region_line isp_reset
+
+.PHONY: test $(addprefix test-,$(HOLLY_TESTS)) ta-replay-model frame-replay-model frame-walk-profile fit
+test: $(addprefix test-,$(HOLLY_TESTS))
 
 test-isp_reset: RTL += ../sh4/fes_dreamcast_pvr_display.sv
 
@@ -22,7 +24,7 @@ test-region_line: RTL += fes_holly_region_line.sv
 
 test-texture test-gouraud test-intensity test-sprite test-guard_band test-isp_reset: RTL += $(FRAME_RTL)
 
-test-tile test-fog test-mip_affine test-opaque test-framebuffer test-texture_cache test-texture test-texture_stream test-gouraud test-intensity test-sprite test-guard_band test-visibility test-bin test-sort test-region_batch test-region_line test-isp_reset: test-%:
+$(addprefix test-,$(HOLLY_TESTS)): test-%:
 	mkdir -p "$(BUILD)"
 	$(VERILATOR) $(VERILATOR_WAIVERS) --binary --timing --timescale 1ns/1ps --assert -Wall --top-module fes_holly_$*_tb \
 		--Mdir "$(BUILD)/sim-$*" $(RTL) fes_holly_$*_tb.sv

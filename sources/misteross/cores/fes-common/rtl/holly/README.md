@@ -58,9 +58,13 @@ stops at its last pixel. Resolve preserves the depth from visibility.
 The resolved color and depth remain in the tile for translucent blending
 before framebuffer writeout.
 
-The setup is a fixed-point subset. The PowerVR's edge and depth setup
-precision, additional depth modes and tile lists require further work. Native FP32 DSPs are suitable
-for setup operations where their result matches the PowerVR behavior.
+Depth setup keeps full signed edge gradients for the narrow coordinate
+path and scales the depth dot product after summation. Truncating each edge
+first can reverse nearly coplanar opaque depths. The wide path, stored depth
+format and coverage test are unchanged. The setup is still a fixed-point
+subset of PowerVR. Other setup precision, depth modes and tile lists remain
+incomplete. Native FP32 DSPs are suitable for setup operations where their
+result matches PowerVR behavior.
 The combined SH-4 diagnostic attaches the TA ingress and frame renderer to
 the SH-4 store queues, channel-2 and Sort-DMA streams. The TA writes ISP/TSP instructions and vertex strips to the
 32-bit VRAM aperture at TA_ISP_BASE. For each intersecting tile it appends

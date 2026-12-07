@@ -59,6 +59,7 @@ module fes_holly_triangle (
     // Use all subpixel weight bits for triangles whose area fits the
     // interpolation interface. An inside edge is bounded by the area.
     logic large_area;
+    wire full_gradient = !wide && coefficient != 0;
     wire wider_weights = wide && (|area[46:41]);
     wire [34:0] divided_area = wider_weights ? area[46:12] : area[40:6];
     wire prefix_fits = !(|quotient[81:69]) && quotient[68:34] < divided_area;
@@ -213,7 +214,12 @@ module fes_holly_triangle (
         assign mip_dy[OPPOSITE] = edge_dy[i][27:0];
         assign fragment_weights[OPPOSITE] = large_area ? scale_weight(edge_value[i][46:6]) : edge_value[i][34:0];
         assign covered[i] = !edge_value[i][46] && (edge_value[i] != 0 || top_left[i]);
-        assign weight[i] = scale_weight(coefficient == 0 ? edge_origin[i][46:6] :
+        // The narrow per-pixel slopes are sign-extended coordinate deltas.
+        // Keep their low bits so the three oriented gradients still sum to
+        // zero. The origin and wide-coordinate path keep their existing scale.
+        assign weight[i] = full_gradient ?
+                           (coefficient == 1 ? edge_dx[i][34:0] : edge_dy[i][34:0]) :
+                           scale_weight(coefficient == 0 ? edge_origin[i][46:6] :
                                         coefficient == 1 ? edge_dx[i][46:6] : edge_dy[i][46:6]);
 
         edge_t probe, stride, row_delta, edge_offset;
@@ -321,7 +327,11 @@ module fes_holly_triangle (
             depth_numerator <= depth_product[0] + depth_product[1] + depth_product[2];
         if (state == DIVIDE_LOAD) begin
             negative <= depth_numerator[68];
-            quotient <= {1'b0, (depth_numerator[68] ? -depth_numerator : depth_numerator), 12'b0};
+            // Account for the six extra slope bits in the dividend alignment,
+            // retaining Q12 plane coefficients and the same divider width.
+            quotient <= full_gradient ?
+                         {7'b0, (depth_numerator[68] ? -depth_numerator : depth_numerator), 6'b0} :
+                         {1'b0, (depth_numerator[68] ? -depth_numerator : depth_numerator), 12'b0};
             three_areas <= {2'b0,divided_area} + {1'b0,divided_area,1'b0};
             remainder <= 0;
             divide_step <= 40;
