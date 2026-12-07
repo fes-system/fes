@@ -39,6 +39,8 @@ module fes_holly_frame #(
     typedef enum logic [2:0] {COLLECT, REGIONS, CLEAR_TILE, POSITION, BOUNDS, ISSUE, FINISH} state_t;
     state_t state;
     logic start_pending, init_pending, reset_lists, frame_fault, ta_fault;
+    logic submit_has_packets, defer_list_clear;
+    logic [22:0] submit_isp_base, submit_ol_base;
     logic ta_idle, decoder_ready, decoder_valid;
     logic [268:0] stored;
     logic [2:0][23:0] texture_depth;
@@ -117,8 +119,14 @@ module fes_holly_frame #(
     assign trace_bin = {reset_lists && continue_pending && !ta_reset,
                         reset_lists && init_pending && !ta_reset,
                         init_context[2], submit_context[2], strip_ready && !ta_reset};
-    assign decoder_valid = ta_valid && collect_words;
-    assign ta_ready = decoder_ready && collect_words;
+    // A repeat LIST_INIT can reopen a populated context without replacing
+    // it. Keep the existing OPB heads until a new packet starts replacing
+    // the submission, and hold its first word until the clear completes.
+    wire keep_submitted = submit_has_packets && pending.isp_base == submit_isp_base &&
+                          pending.ol_base == submit_ol_base;
+    wire start_deferred_clear = defer_list_clear && ta_valid && collect_words && !ta_reset;
+    assign decoder_valid = ta_valid && collect_words && !defer_list_clear;
+    assign ta_ready = decoder_ready && collect_words && !defer_list_clear;
     assign fault = ta_fault || bin_fault || region_fault || frame_fault;
     // Packet idle is independent of reset so it cannot gate the packet store.
     assign frame_begin = !reset && !ta_reset && state == COLLECT && start_pending && ta_idle && bin_idle &&
@@ -156,7 +164,8 @@ module fes_holly_frame #(
         .user_clip_mode,.user_xmin,.user_xmax,.user_ymin,.user_ymax,.list_done,.fault(ta_fault)
     );
     fes_holly_bin binning (
-        .clk,.reset(reset || ta_reset),.init(reset_lists && init_pending),
+        .clk,.reset(reset || ta_reset),
+        .init((reset_lists && init_pending && !keep_submitted) || start_deferred_clear),
         .continuation(reset_lists && continue_pending),
         .ol_base(pending.ol_base), .ol_limit(pending.ol_limit), .isp_base(pending.isp_base),
         .isp_limit(pending.isp_limit), .opb_init(pending.opb_init), .clip_x(pending.clip_x),
@@ -264,6 +273,8 @@ module fes_holly_frame #(
             start_pending <= 0;
             init_pending <= 0;
             continue_pending <= 0;
+            submit_has_packets <= 0;
+            defer_list_clear <= 0;
             six_words <= 0;
             feed_presort <= 0;
             dither <= 0;
@@ -307,11 +318,23 @@ module fes_holly_frame #(
                 pending_fog_rgb <= fog_rgb;
                 pending_fog_density <= fog_density;
             end
+            if (ta_valid && ta_ready && ta_last)
+                submit_has_packets <= 1;
+            if (frame_begin && pending_render_context[2:0] == submit_context)
+                submit_has_packets <= 0;
+            if (start_deferred_clear) begin
+                defer_list_clear <= 0;
+                counts[submit_context] <= 0;
+            end
             if (reset_lists) begin
                 init_pending <= 0;
                 continue_pending <= 0;
+                defer_list_clear <= init_pending && keep_submitted;
                 if (init_pending) begin
-                    counts[pending.isp_base[22:20]] <= 0;
+                    submit_has_packets <= 0;
+                    submit_isp_base <= pending.isp_base;
+                    submit_ol_base <= pending.ol_base;
+                    if (!keep_submitted) counts[pending.isp_base[22:20]] <= 0;
                     submit_context <= pending.isp_base[22:20];
                 end
             end

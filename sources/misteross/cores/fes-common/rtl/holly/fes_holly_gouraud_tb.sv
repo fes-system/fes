@@ -176,6 +176,11 @@ module fes_holly_gouraud_tb;
         packet('{32'he0000000, 32'h42000000, 32'h41800000, 32'h3f800002, 0, 0, 32'h4080e020, 0});
         packet('{32'hf0000000, 32'h42400000, 32'h41800000, 32'h3f800002, 0, 0, 32'hc0105090, 0});
         packet('{default:0});
+        // A timeout can reinitialize the submitted list without replacing
+        // it. Check the same image, including the translucent lists.
+        list_init = 1;
+        @(negedge clk);
+        list_init = 0;
         reg_write('h12,9);
         start = 1;
         @(negedge clk);
@@ -210,7 +215,16 @@ module fes_holly_gouraud_tb;
                 assert (scene_ram['h1006+strip*15+vertex*4] == (32'hff000000 | 32'(strip+vertex)))
                     else $fatal(1, "Retained vertex mismatch in strip %0d slot %0d", strip, vertex);
         assert (overlapped);
-        $display("Gouraud, dither and translucent strips with a stalled tile drain PASS");
+        // The other context is populated but not rendered. A repeat init
+        // must leave its head alone, then the first real packet replaces it.
+        list_init = 1;
+        @(negedge clk);
+        list_init = 0;
+        repeat (128) @(negedge clk);
+        assert (scene_ram['h1400] == 32'h40200000);
+        packet('{32'h80830002, 32'h88800000, 32'h20800000, 0, 0, 0, 0, 0});
+        assert (scene_ram['h1400] == 32'hf0000000);
+        $display("Gouraud, dither, stalled tile drain and TA reinitialization PASS");
         $finish;
     end
 endmodule
