@@ -40,6 +40,7 @@ version = 1
 "fes.ramtest" = ["cores/fes-ramtest"]
 "fes.atari-st" = ["cores/fes-atari-st"]
 "fes.pc386" = ["cores/fes-pc386"]
+"fes.pcp5" = ["cores/fes-pcp5"]
 
 # Board-specific integration a core owns on that board, added to the above.
 [boards.de25-nano]
@@ -50,3 +51,4 @@ version = 1
 "fes.pcxt-dos" = ["boards/de25nano/pcxt"]
 "fes.ramtest" = ["boards/de25nano/ramtest", "boards/de25nano/ramtest_managed"]
 "fes.pc386" = ["boards/de25nano/pc386"]
+"fes.pcp5" = ["boards/de25nano/pcp5"]
