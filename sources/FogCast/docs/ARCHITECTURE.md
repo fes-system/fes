@@ -5280,8 +5280,9 @@ index and writes the matched entries of the offered cores
 most 64 KiB) to `FES/COREINFO.JSN` beside them. The launcher reads that file
 at startup and hands it to `App.SetCoreRecords`, which keeps a read-only
 `coreinfo.FromRecords` store, so a TamaGo Home presents those cores exactly
-as a Linux kit does. A core installed later with no record is held back
-like a sideloaded one.
+as a Linux kit does. A core with no record, including one installed later,
+is held back like a sideloaded one. stage-installer writes no file when the
+index names none of the offered cores, so that card keeps listing every core.
 
 Release scope comes from these entries (`coreinfo.Store.Released`): Home,
 recents, the core library and rooms opened without Show all cores list a core

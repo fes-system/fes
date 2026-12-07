@@ -37,6 +37,7 @@ GOWORK=off go -C platform/embedded/tamago run ./cmd/stage-installer \
   reads it at startup for names, families, release scope and presentation.
   Without it, Tenfoot lists every installed core with no catalog copy. A core
   the index does not list gets no entry and shows only under Show all cores.
+  When the index lists none of the offered cores, no file is written.
 - Emits verified `FES/MENU.FCP`, `FES/MENU.JSN`, `FES/MENUSEL.JSN`, and a
   64 KiB preallocated `FES/PREFS.JSON` (library open, attract off), keeping the
   bootstrap empty so first boot installs only on explicit user action.

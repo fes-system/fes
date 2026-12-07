@@ -31,11 +31,7 @@ func TestStagedCoreRecordsMatchTheOfferedCoresInTheIndex(t *testing.T) {
 			"platform": {[]corecatalog.CoreV2{byPlatform, other}, "By platform"},
 			"unlisted": {[]corecatalog.CoreV2{other}, ""},
 		} {
-			raw, err := StagedCoreRecords(ctx, export, []string{"first", "second"}, corecatalog.IndexV2{Cores: tc.cores}, corecatalog.OfficialSourceID)
-			if err != nil {
-				t.Fatal(name, err)
-			}
-			records, err := corecatalog.DecodeCoreRecords(raw)
+			records, err := StagedCoreRecords(ctx, export, []string{"first", "second"}, corecatalog.IndexV2{Cores: tc.cores}, corecatalog.OfficialSourceID)
 			if err != nil {
 				t.Fatal(name, err)
 			}

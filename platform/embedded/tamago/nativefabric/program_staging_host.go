@@ -87,10 +87,10 @@ func BuildStagedCatalog(ctx context.Context, files fs.FS, ids []string) (map[str
 
 // StagedCoreRecords matches the core of each selected export entry to its
 // entry in a verified catalog index (corecatalog.InstalledEntry: the entry
-// naming the package, then the one for the package's platform) and encodes
-// them for packagestore.CoreRecordsPath. A core the index does not list gets
-// no record, so Tenfoot holds it back like a sideloaded core.
-func StagedCoreRecords(ctx context.Context, files fs.FS, ids []string, idx corecatalog.IndexV2, sourceID string) ([]byte, error) {
+// naming the package, then the one for the package's platform) and
+// returns them for packagestore.CoreRecordsPath. A core the index does not
+// list gets no record, so Tenfoot holds it back like a sideloaded core.
+func StagedCoreRecords(ctx context.Context, files fs.FS, ids []string, idx corecatalog.IndexV2, sourceID string) ([]corecatalog.CoreRecord, error) {
 	_, staged, err := buildStagedCatalog(ctx, files, ids)
 	if err != nil {
 		return nil, err
@@ -107,7 +107,7 @@ func StagedCoreRecords(ctx context.Context, files fs.FS, ids []string, idx corec
 			records = append(records, corecatalog.CoreRecord{SourceID: sourceID, PackageID: ins.PackageID, Core: entry})
 		}
 	}
-	return corecatalog.EncodeCoreRecords(records)
+	return records, nil
 }
 
 func buildStagedCatalog(ctx context.Context, files fs.FS, ids []string) (map[string][]byte, []corepackage.Inspection, error) {

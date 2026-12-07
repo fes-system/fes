@@ -745,10 +745,12 @@ func (a *App) coreReleased(coreID string) bool {
 
 // SetCoreRecords gives an app with no catalog client (TamaGo) the verified
 // catalog entries its host staged beside the cores. Names, families, release
-// scope and presentation then come from them as on a Linux kit. With no
-// records the app keeps no store and lists every core. Call before Start.
+// scope and presentation then come from them as on a Linux kit, and a core
+// with no record is held back, even when the set is empty. nil (the card has
+// no records file) keeps no store, so the app lists every core. Call before
+// Start.
 func (a *App) SetCoreRecords(records []corecatalog.CoreRecord) {
-	if len(records) == 0 {
+	if records == nil {
 		return
 	}
 	a.mu.Lock()

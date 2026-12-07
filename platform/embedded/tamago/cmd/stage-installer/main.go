@@ -55,7 +55,18 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		files[packagestore.CoreRecordsPath] = records
+		// A present file, even an empty one, holds back every core it does
+		// not name. Write none when the index names none of the offered
+		// cores, so the launcher keeps listing them all.
+		if len(records) == 0 {
+			fmt.Printf("The catalog index lists none of the offered cores; no %s written\n", packagestore.CoreRecordsPath)
+		} else {
+			raw, err := corecatalog.EncodeCoreRecords(records)
+			if err != nil {
+				return err
+			}
+			files[packagestore.CoreRecordsPath] = raw
+		}
 	}
 	if *agentConfig != "" {
 		if *menu == "" {
@@ -125,7 +136,7 @@ func run() error {
 }
 // stagedCoreRecords verifies the official catalog index and matches the
 // offered cores to its entries.
-func stagedCoreRecords(ctx context.Context, export string, ids []string, indexPath, signaturePath string) ([]byte, error) {
+func stagedCoreRecords(ctx context.Context, export string, ids []string, indexPath, signaturePath string) ([]corecatalog.CoreRecord, error) {
 	if indexPath == "" || signaturePath == "" {
 		return nil, fmt.Errorf("--catalog-index and --catalog-signature go together")
 	}
