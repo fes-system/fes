@@ -20,6 +20,11 @@ func TestNativeCaptureRequiresExactActiveInterface(t *testing.T) {
 	if !NativeCaptureCapable(&p) {
 		t.Fatal("pc386 with active capture 1.0 rejected")
 	}
+	renamed := p
+	renamed.CoreID = "community.dos-pc"
+	if !NativeCaptureCapable(&renamed) {
+		t.Fatal("capture rejected under another core id")
+	}
 	d25 := p
 	d25.ProgrammingProfile = "de25-linux-computer-v1"
 	if !NativeCaptureCapable(&d25) {
@@ -31,7 +36,6 @@ func TestNativeCaptureRequiresExactActiveInterface(t *testing.T) {
 	}
 	for _, change := range []func(*CorePackageStatus){
 		func(p *CorePackageStatus) { p.CoreID = "" },
-		func(p *CorePackageStatus) { p.CoreID = "fes.pcxt-dos" },
 		func(p *CorePackageStatus) { p.ProgrammingProfile = "fes-de25-computer-v1" },
 		func(p *CorePackageStatus) { p.ABI.ID = "fes.application" },
 		func(p *CorePackageStatus) { p.ABI.Minor = 0 },

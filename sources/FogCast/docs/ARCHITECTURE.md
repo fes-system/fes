@@ -4630,6 +4630,12 @@ staging an existing entry, then uploads the image by digest and binds it to
 A: in the library load with the ATA disk empty. The BIOS tries A: then C:.
 B:-only images can be imported and inserted into B: during a running session.
 The live media path checks the geometry against the requested drive.
+These floppy paths follow the declared `fes.media.pc-floppy`, not the core ID.
+A disk's saved record uses namespace unit 1 for any core ID (`MediaRecordIdentity`),
+and a live A:/B: insert checks only the entry's package, because the units exist
+only on an active package that declares the drive. The runtime keeps its own
+check of both, so a renamed pc386 machine works once its runtime picks these
+by interface too.
 
 ## Initial Atari ST library disk
 
@@ -5448,7 +5454,7 @@ changing the `tamago` build boundary.
 
 ### Managed native pc386 recordings
 
-The host opts in by setting `FOGCAST_RECORDING_DIR` to an existing absolute output directory and `FOGCAST_RECORDING_ENCODER` to the absolute path of FES's `scripts/pc386_native_capture.py`. Python 3 and FFmpeg run on the host. The host can record one active native game session at a time under its existing target lease. The loaded DE10 pc386 package must declare the optional `fes.capture.pc386-native` 1.0 interface, and the runtime must report that interface active for the bound package and generation.
+The host opts in by setting `FOGCAST_RECORDING_DIR` to an existing absolute output directory and `FOGCAST_RECORDING_ENCODER` to the absolute path of FES's `scripts/pc386_native_capture.py`. Python 3 and FFmpeg run on the host. The host can record one active native game session at a time under its existing target lease. The loaded DE10 pc386 package must declare the optional `fes.capture.pc386-native` 1.0 interface, and the runtime must report that interface active for the bound package and generation. Eligibility is that active interface on `fes.computer` 1.1, not the core ID: the runtime reports it only for a machine that declares `fes.pc386.machine`, so a renamed pc386 machine records too. The CLI leaves this check to the service and the agent.
 
 `POST /api/v1/session/recording` accepts `{"action":"start"}`, `{"action":"status"}`, and `{"action":"stop","capture_id":"…"}`. Use the same session, target, optional target ID, package and generation headers as the session display endpoint. Status can also bind a capture ID. The paired listener requires its existing launcher bearer and matching target ID. Stop may return while the host is still receiving or encoding. Poll status until it reports `complete` with a filename or `failed` with an error.
 
