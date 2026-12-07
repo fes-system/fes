@@ -1,6 +1,7 @@
 """Install Dual-Boot Selector U-Boot sources and Kconfig settings into pinned Terasic U-Boot."""
 import importlib.util
 from pathlib import Path
+import re
 import shutil
 
 HERE = Path(__file__).resolve().parent
@@ -37,6 +38,20 @@ def prepare(source, trampoline_sha256, trampoline_size):
     source = Path(source)
     reset = source / "drivers/reset/reset-socfpga.c"
     reset.write_text(_prepare_uboot.cold_reset_source(reset.read_text()))
+
+    mk = source / "arch/arm/mach-socfpga/Makefile"
+    mk_text = mk.read_text()
+    start = mk_text.index("ifdef CONFIG_TARGET_SOCFPGA_AGILEX5\n")
+    end = mk_text.index("ifdef CONFIG_TARGET_SOCFPGA_AGILEX7M\n", start)
+    block = mk_text[start:end]
+    block, count = re.subn(
+        r"(?m)^obj-[^\n]*\+= (?:rsu|rsu_ll_qspi|rsu_misc|rsu_s10|smc_rsu_s10)\.o\n",
+        "",
+        block,
+    )
+    if count != 5:
+        raise ValueError("dualboot selector flash/RSU object context changed")
+    mk.write_text(mk_text[:start] + block + mk_text[end:])
 
     for src, dst in (
         (DUALBOOT_DIR / "dualboot_abi.h", "dualboot_abi.h"),

@@ -181,6 +181,19 @@ def validate_linux_fit(raw):
     return nodes
 
 
+def _resolve_uboot_fit(uboot_dir):
+    build_dir = uboot_dir / "build"
+    if build_dir.is_symlink():
+        raise ValueError(f"symlink not allowed in U-Boot build directory: {build_dir}")
+    nested = build_dir / "u-boot.itb"
+    flat = uboot_dir / "u-boot.itb"
+    has_nested = nested.exists() or nested.is_symlink()
+    has_flat = flat.exists() or flat.is_symlink()
+    if has_nested and has_flat:
+        raise ValueError(f"ambiguous U-Boot FIT layout (both build/u-boot.itb and u-boot.itb present): {uboot_dir}")
+    return nested if has_nested else flat
+
+
 def validate_selector_build(selector_dir):
     selector_dir = Path(selector_dir)
     if selector_dir.is_symlink() or not selector_dir.is_dir():
@@ -189,7 +202,7 @@ def validate_selector_build(selector_dir):
     sel = receipt.get("dualboot_selector")
     if not isinstance(sel, dict) or sel.get("scope") != "fes-dualboot-selector-v1":
         raise ValueError("selector result.json lacks valid dualboot_selector metadata")
-    fit_path = selector_dir / "u-boot.itb"
+    fit_path = _resolve_uboot_fit(selector_dir)
     fit_data = read_regular(fit_path, MAX_FIT_BYTES)
     if receipt.get("fit_sha256") != sha256_bytes(fit_data) or receipt.get("fit_size") != len(fit_data):
         raise ValueError("selector u-boot.itb differs from result.json")
@@ -245,7 +258,7 @@ def validate_tamago_build(tamago_dir):
     receipt = json.loads(read_regular(tamago_dir / "result.json", 4 << 20).decode())
     if not isinstance(receipt.get("native_handoff"), dict):
         raise ValueError("TamaGo result.json lacks native_handoff")
-    fit_data = read_regular(tamago_dir / "u-boot.itb", MAX_FIT_BYTES)
+    fit_data = read_regular(_resolve_uboot_fit(tamago_dir), MAX_FIT_BYTES)
     meta = validate_tamago_fit(fit_data, receipt)
     return fit_data, receipt, meta
 
