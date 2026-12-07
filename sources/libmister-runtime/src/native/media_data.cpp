@@ -164,7 +164,8 @@ Error SweepStaleMediaTemps(int directory)
 }
  } // namespace
 bool ValidMediaDataIdentity(const MediaDataIdentity& id) {
-    if ((id.unit!=0 && !Pc386FloppyIdentity(id.core_id, id.unit)) || id.core_id.empty() || id.core_id.size()>96 ||
+    // Unit 0, or the PC floppy namespace a machine with fes.media.pc-floppy uses.
+    if ((id.unit!=0 && id.unit!=kPc386FloppyNamespaceUnit) || id.core_id.empty() || id.core_id.size()>96 ||
         !Digest(id.base_media_id)) return false;
     if (id.core_id.front()<'a'||id.core_id.front()>'z') return false;
     for(char c:id.core_id) if(!((c>='a'&&c<='z')||(c>='0'&&c<='9')||c=='.'||c=='_'||c=='-')) return false;
@@ -217,9 +218,6 @@ Error DecodeTape(const std::vector<unsigned char>& bytes, const MediaDataIdentit
 }
 Error EncodeMediaData(const MediaDiskRecord& record,std::vector<unsigned char>* output) {
     if(!output||!ValidMediaDataIdentity(record.identity)) return Bad("invalid media-data identity");
-    if ((record.identity.core_id == "fes.pcxt-dos") != (record.layout == MediaDataLayout::pcxt_floppy)) return Incompatible("media-data layout does not match core");
-    if (Pc386FloppyIdentity(record.identity.core_id, record.identity.unit) != (record.layout == MediaDataLayout::pc386_floppy))
-        return Incompatible("media-data layout does not match core");
     const auto gba_size = GbaLayoutSize(record.layout);
     const bool gba = gba_size != 0;
     if (gba != (record.identity.core_id == "mister.gba")) return Incompatible("GBA backup identity mismatch");
@@ -259,7 +257,6 @@ Error EncodeMediaData(const MediaDiskRecord& record,std::vector<unsigned char>* 
 }
 Error DecodeMediaData(const std::vector<unsigned char>& bytes,const MediaDataIdentity& id,MediaDiskRecord* output) {
     if(!output||!ValidMediaDataIdentity(id)) return Bad("invalid media-data identity");
-    const bool pc386 = Pc386FloppyIdentity(id.core_id, id.unit);
     const bool gba = id.core_id == "mister.gba";
     const bool megacd = id.core_id == "mister.megacd";
     const bool pce = id.core_id == "mister.pce";
@@ -267,8 +264,12 @@ Error DecodeMediaData(const std::vector<unsigned char>& bytes,const MediaDataIde
     const bool snes = id.core_id == "mister.snes";
     const bool gb = id.core_id == "mister.gameboy";
     const bool sram = id.core_id == "mister.megadrive";
-    if (!gba && !megacd && !pce && !nes && !snes && !gb && !sram && id.core_id != "fes.pcxt-dos" && !pc386 && bytes.size() >= 8 && std::memcmp(bytes.data(), "FESTAPE1", 8) == 0) return DecodeTape(bytes, id, output);
-    const bool pcxt = id.core_id == "fes.pcxt-dos";
+    // A FES machine's record names its own layout: the caller, which knows
+    // what the machine declares, checks it is the one it expects.
+    const bool mister = gba || megacd || pce || nes || snes || gb || sram;
+    if (!mister && bytes.size() >= 8 && std::memcmp(bytes.data(), "FESTAPE1", 8) == 0) return DecodeTape(bytes, id, output);
+    const bool pcxt = !mister && bytes.size() >= 8 && std::memcmp(bytes.data(), "FESPCXT1", 8) == 0;
+    const bool pc386 = !mister && bytes.size() >= 8 && std::memcmp(bytes.data(), "FES386F1", 8) == 0;
     if (bytes.size() < 148 || bytes.size() > kMaximumMediaDataBytes)
         return Bad("invalid media-data envelope or size");
     const auto size = Word(bytes,112) | (Word(bytes,114) << 16);
@@ -573,8 +574,6 @@ Error MediaDataFile::ReadLocked(MediaDiskRecord* output) const
 		if (identity_.core_id == "mister.snes") data.layout = MediaDataLayout::snes_sram;
 		if (identity_.core_id == "mister.gameboy") data.layout = MediaDataLayout::gameboy_sram;
 		if (identity_.core_id == "mister.megadrive") data.layout = MediaDataLayout::megadrive_sram;
-		if (identity_.core_id == "fes.pcxt-dos") data.layout = MediaDataLayout::pcxt_floppy;
-		if (Pc386FloppyIdentity(identity_.core_id, identity_.unit)) data.layout = MediaDataLayout::pc386_floppy;
 		*output = std::move(data);
 		return {};
 	}

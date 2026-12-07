@@ -57,6 +57,15 @@ namespace mister {
 namespace native {
 namespace {
 
+// Whether the machine declares interface id at 1.0, required: what picks its
+// media behaviour, never its core id.
+bool DeclaresMachineInterface(const CoreDescriptor& descriptor, const char* id)
+{
+	for (const auto& interface : descriptor.interfaces)
+		if (interface.id == id && interface.required && interface.major == 1 && interface.minor == 0) return true;
+	return false;
+}
+
 // The System Card treats the word at 0x8010 as the length of the
 // first entry. The zero-length entry marks the end of an empty directory.
 constexpr std::uint8_t kPceEmptyDirectory[] = {
@@ -2061,7 +2070,9 @@ Error NativeHardware::InsertLibraryComputerMedia(std::uint8_t unit,const std::st
 {
     if(binding.unit==unit && Pc386FloppyDriver(unit)) return InsertPc386Floppy(unit,path,size,root,binding);
     auto* driver=active_driver_==fes_gp_driver_ ? dynamic_cast<FesGpCoreDriver*>(fes_gp_driver_) : nullptr;
-    const bool pcxt = active_context_.descriptor && active_context_.descriptor->core.id == "fes.pcxt-dos";
+    const bool pcxt = active_context_.descriptor &&
+        DeclaresMachineInterface(*active_context_.descriptor, generated::FesComputerInterfaceMediaPcxtFloppyID);
+    const MediaDataLayout layout = pcxt ? MediaDataLayout::pcxt_floppy : MediaDataLayout::atari_st;
     if(!driver || !active_context_.descriptor || unit!=0 || binding.unit!=unit ||
         (pcxt ? size != generated::FesComputerPcxtFloppyBytes : !AtariStSizeAdmitted(size,driver && driver->MediaGeometryCapable(unit))))
         return {ErrorCode::unsupported_interface,"library disk unit is unavailable","request"};
@@ -2084,6 +2095,7 @@ Error NativeHardware::InsertLibraryComputerMedia(std::uint8_t unit,const std::st
     error=MediaDataFile::Open(root,identity,&incoming);
     MediaDiskRecord record;
     if(error.ok()) error=incoming->Read(&record);
+    if(error.ok()) error=ExpectMediaDataLayout(&record,layout);
     if(!error.ok()) return WithPhase(error,"request");
     if(!record.bytes.empty() && record.bytes.size()!=size)
         return {ErrorCode::incompatible_data,"saved disk geometry differs from immutable base","request"};
@@ -2098,6 +2110,7 @@ Error NativeHardware::InsertLibraryComputerMedia(std::uint8_t unit,const std::st
     // Outgoing and incoming disk can be the same namespace. Restore the
     // freshly published bytes, never the earlier preflight record.
     error=incoming->Read(&record);
+    if(error.ok()) error=ExpectMediaDataLayout(&record,layout);
     // Capture and insertion are separately bounded media phases. The old
     // image stays Frozen/Saved until the next Begin actually changes it.
     const auto insert_deadline=Deadline(clock_,timeouts_.media_io_ms);
@@ -2199,10 +2212,9 @@ Error NativeHardware::PreparePc386Floppies(AdmittedCorePackage* package,
 		if (error.ok() && !floppy.binding.write_protected) {
 			std::unique_ptr<MediaDataFile> file;
 			MediaDiskRecord record;
-			record.identity = identity;
-			record.layout = MediaDataLayout::pc386_floppy;
 			error = MediaDataFile::Open(floppy.data_root, identity, &file);
 			if (error.ok()) error = file->Read(&record);
+			if (error.ok()) error = ExpectMediaDataLayout(&record, MediaDataLayout::pc386_floppy);
 			if (error.ok() && !record.bytes.empty() && record.bytes.size() != floppy.size)
 				error = {ErrorCode::incompatible_data, "saved floppy differs in size from its base", "admission"};
 			if (error.ok()) error = file->CheckWritable();
@@ -2257,6 +2269,7 @@ Error NativeHardware::InsertPc386Floppy(std::uint8_t unit, const std::string& pa
 	record.layout = MediaDataLayout::pc386_floppy;
 	const auto check_record = [&]() {
 		Error checked = file->Read(&record);
+		if (checked.ok()) checked = ExpectMediaDataLayout(&record, MediaDataLayout::pc386_floppy);
 		if (checked.ok() && !record.bytes.empty() && record.bytes.size() != size)
 			checked = {ErrorCode::incompatible_data, "saved floppy differs in size from its base"};
 		return checked;
@@ -2422,10 +2435,10 @@ Error NativeHardware::PrepareInitialComputerMedia(AdmittedCorePackage* package,
 		if (interface.id == generated::FesComputerInterfaceMediaPcxtFloppyWriteID) pcxt_writable = true;
 	}
 	// The DE10 package links its firmware (format 2); the DE25 one uploads it (format 3).
+	// Picked by the writable floppy the machine declares, never by its core id.
 	const bool pcxt = (descriptor.format == 2 || (descriptor.format == 3 && descriptor.rom.role == "firmware")) &&
-		descriptor.core.id == "fes.pcxt-dos" && pcxt_floppy && pcxt_writable;
-	const bool st = descriptor.format == 3 && descriptor.rom.role == "firmware" &&
-		descriptor.core.id == "fes.atari-st" && floppy && writable;
+		pcxt_floppy && pcxt_writable && !floppy;
+	const bool st = descriptor.format == 3 && descriptor.rom.role == "firmware" && floppy && writable && !pcxt_floppy;
 	if ((!st && !pcxt) || descriptor.abi.id != generated::FesComputerABIID)
 		return {ErrorCode::unsupported_interface, "initial disk requires a supported writable floppy", "admission"};
 	MediaDataIdentity identity{descriptor.core.id, request.binding.game_id, request.binding.base_media_id,
@@ -2448,6 +2461,7 @@ Error NativeHardware::PrepareInitialComputerMedia(AdmittedCorePackage* package,
 		return {ErrorCode::invalid_request, "initial disk source digest mismatch", "admission"};
 	error = MediaDataFile::Open(request.data_root, identity, &prepared->file);
 	if (error.ok()) error = prepared->file->Read(&prepared->record);
+	if (error.ok()) error = ExpectMediaDataLayout(&prepared->record, pcxt ? MediaDataLayout::pcxt_floppy : MediaDataLayout::atari_st);
 	if (error.ok() && !prepared->record.bytes.empty() && prepared->record.bytes.size() != request.size)
         error = {ErrorCode::incompatible_data, "saved disk geometry differs from immutable base", "admission"};
 	if (error.ok()) error = prepared->file->CheckWritable();
@@ -2466,7 +2480,9 @@ Error NativeHardware::RefreshInitialComputerMedia(AdmittedCorePackage* package)
 	if (!admitted || !admitted->initial_media_)
 		return {ErrorCode::invalid_request, "initial disk is not prepared", "admission"};
 	auto& prepared = *admitted->initial_media_;
+	const MediaDataLayout layout = prepared.record.layout;
 	Error error = prepared.file->Read(&prepared.record);
+	if (error.ok()) error = ExpectMediaDataLayout(&prepared.record, layout);
 	if (error.ok() && !prepared.record.bytes.empty() && prepared.record.bytes.size() != prepared.base.size())
         error = {ErrorCode::incompatible_data, "saved disk geometry differs from immutable base", "admission"};
 	if (error.ok()) {

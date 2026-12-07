@@ -195,13 +195,21 @@ int main()
     const char* pcxt_root=mkdtemp(pcxt_tmp); assert(pcxt_root);
     std::unique_ptr<MediaDataFile> pcxt_file;
     assert(MediaDataFile::Open(pcxt_root,pcxt.identity,&pcxt_file).ok());
-    assert(pcxt_file->Read(&pcxt_back).ok() && pcxt_back.layout==MediaDataLayout::pcxt_floppy && pcxt_back.revision=="absent");
+    assert(pcxt_file->Read(&pcxt_back).ok() && pcxt_back.revision=="absent");
+    // An absent record takes the layout the machine expects; a present one
+    // must already carry it.
+    assert(ExpectMediaDataLayout(&pcxt_back,MediaDataLayout::pcxt_floppy).ok() && pcxt_back.layout==MediaDataLayout::pcxt_floppy);
     assert(pcxt_file->Persist(pcxt,"absent",&pcxt_back).ok());
     const auto pcxt_revision=pcxt_back.revision;
     assert(pcxt_file->Persist(pcxt,"absent",nullptr).code==ErrorCode::stale_revision);
     pcxt_file.reset();
     assert(MediaDataFile::Open(pcxt_root,pcxt.identity,&pcxt_file).ok());
     assert(pcxt_file->Read(&pcxt_back).ok() && pcxt_back.revision==pcxt_revision && pcxt_back.bytes==pcxt.bytes);
+    // The record names its own layout, so a renamed core id reads it the same
+    // way, and a machine expecting another layout refuses it.
+    assert(pcxt_back.layout==MediaDataLayout::pcxt_floppy);
+    { MediaDiskRecord st_view=pcxt_back;
+      assert(ExpectMediaDataLayout(&st_view,MediaDataLayout::atari_st).code==ErrorCode::incompatible_data); }
     const std::string pcxt_ns=std::string(pcxt_root)+"/"+MediaDataNamespace(pcxt.identity);
     { std::ofstream corrupt(pcxt_ns+"/record.bin",std::ios::binary|std::ios::trunc); corrupt << "bad"; }
     assert(pcxt_file->Read(&pcxt_back).code==ErrorCode::corrupt_data);

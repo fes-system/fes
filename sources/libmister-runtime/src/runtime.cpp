@@ -132,7 +132,11 @@ void OfferPC386Capture(const CoreDescriptor& descriptor, const std::string& test
 	de25 = de25 && !test_reader.empty();
 #endif
 	if ((!de10 && !de25) || abi.id != native::generated::FesComputerABIID ||
-		descriptor.abi.major != 1 || descriptor.abi.minor != 1 || descriptor.core.id != "fes.pc386") return;
+		descriptor.abi.major != 1 || descriptor.abi.minor != 1) return;
+	// The capture belongs to a pc386 machine, whatever its core id.
+	if (std::none_of(descriptor.interfaces.begin(), descriptor.interfaces.end(), [](const CoreInterface& item) {
+		return item.id == native::generated::FesComputerInterfacePc386MachineID && item.required && item.major == 1;
+	})) return;
 	for (const auto& declared : descriptor.interfaces) {
 		if (declared.id != PC386CaptureID || declared.required || declared.major != 1 || declared.minor != 0) continue;
 		// The protocol projects the intersection of this ABI and the package
