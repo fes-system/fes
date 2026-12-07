@@ -9,7 +9,7 @@ import subprocess
 from boards.de25nano.scanout import async_inputs as a, machine_findings, video_outputs
 
 HERE = Path(__file__).resolve().parent
-POLICY = 'de25-dreamcast-sidecar-signoff-v10'
+POLICY = 'de25-dreamcast-sidecar-signoff-v11'
 RECIPE = 'boards/de25nano/dreamcast/managed.py'
 GUEST = 'dreamcast_guest|'
 CAL = GUEST + 'calibration|'
@@ -35,7 +35,7 @@ SAMPLER = GUEST + 'console|machine|renderer.frame|raster|texture_raster.sampler|
 DIVIDE_LOAD = SAMPLER + 'full_load'
 REPORTS = {'loads.tsv', 'paths.tsv', 'divider.tsv', 'gdrom-release-copy.tsv',
            'pvr-tension.tsv', 'pvr-mux-cones.tsv', 'pvr-c2-cones.tsv', 'bank-b-ready.tsv',
-           'trace-snapshot-loads.tsv', 'trace-snapshot-timing.tsv', 'pvr-connection-cones.tsv', 'pvr-connection-timing.tsv'}
+           'trace-snapshot-loads.tsv', 'trace-snapshot-timing.tsv', 'pvr-connection-cones.tsv', 'pvr-connection-timing.tsv', 'trace-address.tsv'}
 SDRAM_REPORT = 'sdram-paths.tsv'
 CAL_META = GUEST + 'calibration_sync[0]'
 CAL_READY = GUEST + 'calibration_sync[1]'
@@ -187,7 +187,28 @@ EMIF_READY_SOURCES = {
     EMIF_READY_IP + 'altera_std_synchronizer_nocut.v':
         '2426021d9930d3180478a304b76ec825efcc9c1984140dc5cf85e48e7164a9dd',
 }
-TRACE_CONNECTIONS = {
+# Two routed register bits in the GD-ROM diagnostic recorder. The additional
+# readiness paths require the physical address-bit and synchronous clear proof.
+SHADOW_FB = TRACE_SCOPE + 'fb_sof1[11]'
+SHADOW_TA = TRACE_SCOPE + 'ta_region[13]'
+SHADOW_PAIRS = {(CAL_READY, SHADOW_FB), (CONTROLLER_COPY, SHADOW_FB), (CAL_READY, SHADOW_TA)}
+SHADOW_CONFIG = PVR_MACHINE + 'pvr_config|'
+SHADOW_SLOT = SHADOW_CONFIG + 'write_slot[6]'
+SHADOW_ADDRESS = PVR_MACHINE + 'addr[8]~DUPLICATE'
+SHADOW_ALIASES = tuple(SHADOW_SLOT + name for name in (
+    '~BLOCK_INPUT_MUX_PASSTHROUGH_X51_Y27_N0_I75_dff',
+    '~BLOCK_INPUT_MUX_PASSTHROUGH_X52_Y25_N0_I43_dff',
+    '~BLOCK_INPUT_MUX_PASSTHROUGH_X53_Y23_N0_I53_dff',
+    '~C4_X49_Y25_N0_I30_dff'))
+SHADOW_SOURCES = {
+    'de25nano_dreamcast.sv': 'b70b5aaea8e05784f4aa6011693adaee542e096dd7ad7f222ebc6af888276ab8',
+    'fes_de25_dreamcast_system.sv': '55c4b0adec8d2ee529809258412478f21d8ce4645910d614c6eca52c1ec340bd',
+    'fes_dreamcast_gdrom.sv': '4249dab837a3a9283e7d5dfe6f35d2964e46e132ebd71a81b9e3f52e6444bc07',
+    'fes_sh4_bram_system.sv': '1dd726edc35541fd7f48fdd590ce34f9ff7e0cf19152cc274a5d67c7dfd460d2',
+    'fes_dreamcast_pvr_config.sv': 'fcca19f5f0a3b20593b5f8e5a55f81f40acd019dd0c97493e7422091a57577ed',
+    'fes_dreamcast_loader.sv': '4e9f27c99cd25f3ff34312de47ff6733c79034ed9398521939f5fe27485c9113',
+}
+TRACE_CONNECTIONS = SHADOW_PAIRS | {
     (TRACE_DECODER, TRACE_SCOPE + 'started[25]'), (TRACE_DECODER, TRACE_SCOPE + 'started[26]'),
     (CAL_READY, TRACE_SCOPE + 'fb_sof1[22]'), (CONTROLLER_COPY, TRACE_SCOPE + 'fb_sof1[8]'),
     (CAL_READY, TRACE_SCOPE + 'ta_region[0]'), (CAL_READY, TRACE_SCOPE + 'ta_region[16]'),
@@ -733,13 +754,94 @@ def verify_trace_guard(neighbors, guard):
                 'changed EMIF or controller-ready synchronizer')
 
 
-def verify_trace_connection(neighbors, source, sink):
+def verify_shadow_roles(reports, guards):
+    # A logical write_slot[6] register does not survive this fit. Its four
+    # physical branches all take the same address[8] output through the
+    # D/Q bypass of one slot cell. Check this before accepting any branch.
+    cells = {}
+    roots = {}
+    arrivals = {}
+    for line in (reports / 'trace-address.tsv').read_text().splitlines():
+        fields = line.split('\t')
+        if len(fields) == 3 and fields[0] == 'cell':
+            _, node, atom = fields
+            require(node not in cells, 'duplicate trace address cell')
+            cells[node] = atom
+        elif len(fields) == 4 and fields[0] == 'root':
+            _, node, pin, peer = fields
+            group = roots.setdefault((node, pin), set())
+            require(peer and peer not in group, 'duplicate or empty trace address pin source')
+            group.add(peer)
+        else:
+            require(len(fields) == 9 and fields[0] == 'path', 'malformed trace address evidence')
+            _, model, kind, src, dst, slack, launch, latch, points = fields
+            key = model, kind, src, dst
+            require(launch == latch == BUS and key not in arrivals, 'unexpected trace address clock or duplicate path')
+            arrivals[key] = (points.split(';'), a.number(slack, 'trace address ' + kind))
+    targets = {sink for _, sink in guards}
+    aliases = set(SHADOW_ALIASES) if targets else set()
+    require(cells == {node: 'tennm_ff' for node in targets} | {node: 'tennm_ff_hipi' for node in aliases},
+            'changed routed trace address cells')
+    controls = {FABRIC_RELEASE, CAL_READY, CONTROLLER_COPY, PVR_CONSOLE + 'boot_loader|running'}
+    writes = controls | {SHADOW_ADDRESS, PVR_MACHINE + 'external_memory.request_state.SEND'} | {
+        PVR_MACHINE + f'wstrb[{n}]' for n in range(4)}
+    pin_keys = {(node, pin) for node in aliases for pin in ('clk', 'd')} | {
+        (node, pin) for node in targets for pin in ('clk', 'd', 'ena', 'sclr')}
+    require(set(roots) == pin_keys and all(roots[n, 'clk'] == {HOLLY_CLOCK_NODE} for n in cells) and
+            all(roots[n, 'd'] == writes for n in aliases), 'changed trace address clock, data bit or write strobes')
+    routes = {(SHADOW_ADDRESS, alias): ('d', 'd') for alias in aliases}
+    for target in targets:
+        bit = target[target.rindex('['):]
+        payload = SHADOW_CONFIG + 'write_data' + bit
+        bus = target[:target.rindex('[')]
+        pending = TRACE_SCOPE + TRACE_SNAPSHOT_BUSES[bus][0] + bit
+        require(roots[target, 'sclr'] == controls, 'changed synchronous clear of trace address bit')
+        # Trace the whole slot decode and strobe as well as the mask's bit 31.
+        # Only D receives the address payload. Only ENA takes render_pending.
+        slots = {SHADOW_CONFIG + f'write_slot[{n}]' for n in range(7)}
+        common = controls | slots | {SHADOW_CONFIG + 'write_pending', SHADOW_CONFIG + 'write_data[31]'}
+        for pin, extra, expected in (('ena', SHADOW_CONFIG + 'render_pending', SHADOW_ALIASES[:3]),
+                                     ('d', payload, (*SHADOW_ALIASES[:2], SHADOW_ALIASES[3]))):
+            node_roots = {p.partition('~')[0] if p.startswith(SHADOW_CONFIG + 'write_slot[') else p
+                          for p in roots[target, pin]}
+            require(node_roots == common | {extra} and
+                    {p for p in roots[target, pin] if p.startswith(SHADOW_SLOT)} == set(expected),
+                    'changed fitted write-slot, mask or payload cone')
+        guard_pins = ('d', 'ena') if target == SHADOW_FB else ('ena', 'd')
+        routes.update({(source, target): guard_pins for source, sink in guards if sink == target})
+        routes.update({(alias, target): pins for alias, pins in
+                       zip(SHADOW_ALIASES, (guard_pins, guard_pins, ('ena', 'ena'), ('d', 'd')))})
+        routes[payload, target] = routes[target, pending] = ('d', 'd')
+    observed = {}
+    for (source, sink), pins in routes.items():
+        for model in video_outputs.MODELS:
+            for kind, pin in zip(('setup', 'hold'), pins):
+                key = model, kind, source, sink
+                require(key in arrivals, 'missing directed trace address timing')
+                points, slack = arrivals.pop(key)
+                require(points[:2] == [source, source + '|q'] and points[-2:] == [sink + '|' + pin, sink],
+                        'wrong trace address source or arrival pin')
+                if source == SHADOW_ADDRESS:
+                    require(points[2:-2] == [SHADOW_SLOT + '~.comb|d', SHADOW_SLOT + '~.comb|q'],
+                            'write_slot branch does not carry the same bus address bit')
+                elif sink in targets and pin == 'd' and source not in aliases:
+                    bit = sink[sink.rindex('['):]
+                    require(SHADOW_CONFIG + 'render_data' + bit + '|combout' in points,
+                            'shadow D does not receive the masked software address bit')
+                if (source, sink) in guards:
+                    observed[key] = slack
+    require(not arrivals, 'unused directed trace address timing')
+    return observed
+
+
+def verify_trace_connection(neighbors, source, sink, proved_guards=()):
     inputs = neighbors[sink, 'IN']
     bus, _, bit = sink.rpartition('[')
     destination = TRACE_SCOPE + TRACE_SNAPSHOT_BUSES[bus][0] + '[' + bit
     require(neighbors.get((sink, 'OUT')) == {destination}, 'trace bit feeds a different load')
-    require({HOLLY_CLOCK_NODE, FABRIC_RELEASE, CAL_READY, CONTROLLER_COPY, PVR_CONSOLE + 'boot_loader|running',
-             PVR_MACHINE + 'pvr_config|write_slot[6]'} <= inputs, 'trace bit lacks the fitted clock, run and write guards')
+    slot = set(SHADOW_ALIASES) if (source, sink) in proved_guards else {PVR_MACHINE + 'pvr_config|write_slot[6]'}
+    require(slot | {HOLLY_CLOCK_NODE, FABRIC_RELEASE, CAL_READY, CONTROLLER_COPY,
+                    PVR_CONSOLE + 'boot_loader|running'} <= inputs, 'trace bit lacks the fitted clock, run and write guards')
     if source == TRACE_DECODER:
         # TA decoder availability gates raster begin. The probe still samples
         # the matching free-running counter bit when the frame actually begins.
@@ -796,6 +898,14 @@ def verify_fitted_connections(reports, endpoints, mux_grants, trace_buses=()):
         edges = neighbors.setdefault((node, side), set())
         require(peer not in edges, 'duplicate exact PVR register neighbor')
         edges.add(peer)
+    guards = trace_pairs & SHADOW_PAIRS
+    if guards or (reports / 'trace-address.tsv').exists():
+        arrivals = verify_shadow_roles(reports, guards)
+        for row in (reports / 'trace-snapshot-timing.tsv').read_text().splitlines() if guards else ():
+            corner, _, direction, kind, source, sink, slack, _, _ = row.split('\t')
+            if (source, sink) in guards:
+                require(direction == '-to' and arrivals[corner, kind, source, sink] == a.number(slack, 'trace snapshot'),
+                        'trace address worst path differs from its independent timing')
     for source, sink in timed:
         inputs = neighbors.get((sink, 'IN'), set())
         outputs = neighbors.get((source, 'OUT'), set())
@@ -803,7 +913,7 @@ def verify_fitted_connections(reports, endpoints, mux_grants, trace_buses=()):
         if (source, sink) in stage_pairs:
             continue
         if (source, sink) in trace_pairs:
-            verify_trace_connection(neighbors, source, sink)
+            verify_trace_connection(neighbors, source, sink, guards)
         elif sink == PVR_ROW_BIT:
             # Both client addresses reach the shared PVR bus. Only a granted
             # framebuffer burst captures its address in row_group.
@@ -1154,6 +1264,10 @@ def verify(directory, review):
                 verify_reviewed_source(tree / 'combined/hps/project', name, digest)
         timestamp_worst = verify_started_bits(reports, trace_connections)
     trace_timing = verify_trace_snapshot_buses(reports, trace_buses, trace_connections, timestamp_worst)
+    if trace_connections & SHADOW_PAIRS:
+        for tree in (Path(directory), output / 'project-inputs'):
+            for name, digest in SHADOW_SOURCES.items():
+                verify_reviewed_source(tree / 'combined/hps/project', 'dreamcast/' + name, digest)
     if any(source == CONTROLLER_COPY for source, _ in trace_connections):
         for tree in (Path(directory), output / 'project-inputs'):
             for name, digest in EMIF_READY_SOURCES.items():

@@ -31,8 +31,8 @@ if {![string is integer -strict $trace_count] || $trace_count < 0 || $trace_coun
     error "invalid fitted render trace snapshot bus count"
 }
 set connection_count [lindex $quartus(args) 4]
-# Four previous PVR links, eight VRAM address links and six trace links.
-if {![string is integer -strict $connection_count] || $connection_count < 0 || $connection_count > 18} {
+# Twelve PVR and nine trace links.
+if {![string is integer -strict $connection_count] || $connection_count < 0 || $connection_count > 21} {
     error "invalid exact PVR connection count"
 }
 set trace_start [expr {5 + 4 * $connection_count}]
@@ -418,5 +418,77 @@ if {[dict size $observed_connections]} {
     }
 }
 close $connection_timing
+# Collect the guard/data pin roles only for the two physical shadow bits seen
+# in the worst paths. The Python verifier checks the complete directed matrix.
+set shadow_file [open [file join $output trace-address.tsv] w]
+set shadow_cfg "${pvr_machine}pvr_config|"
+set slot6 [format {%swrite_slot[6]} $shadow_cfg]
+set upstream [format {%saddr[8]~DUPLICATE} $pvr_machine]
+set cal {dreamcast_guest|calibration_sync[1]}
+set controller {dreamcast_guest|controller_sync[1]~DUPLICATE}
+set shadow_pairs [dict create]
+set pin_cells [dict create]
+foreach {field bit pending} {fb_sof1 11 fb_pending_sof ta_region 13 ta_pending_region} {
+    set node [format {%s|console|gdrom|%s[%d]} $guest $field $bit]
+    set enabled 0
+    foreach guard [list $cal $controller] {
+        if {[dict exists $observed_connections [list $guard $node]]} {
+            dict set shadow_pairs [list $guard $node] 1
+            set enabled 1
+        }
+    }
+    if {!$enabled} {continue}
+    set id [exact_register $node]
+    dict set pin_cells $node $id
+    foreach_in_collection peer [get_fanins $id] {
+        set name [get_node_info -name $peer]
+        if {[string first $slot6 $name] == 0} {
+            dict set pin_cells $name $peer
+            dict set shadow_pairs [list $upstream $name] 1
+            dict set shadow_pairs [list $name $node] 1
+        }
+    }
+    dict set shadow_pairs [list [format {%swrite_data[%d]} $shadow_cfg $bit] $node] 1
+    dict set shadow_pairs [list $node [format {%s|console|gdrom|%s[%d]} $guest $pending $bit]] 1
+}
+dict for {name id} $pin_cells {
+    set cell [get_node_info -cell $id]
+    puts $shadow_file [join [list cell $name [get_cell_info -wysiwyg_type $cell]] "\t"]
+    foreach_in_collection pin [get_cell_info -in_pins $cell] {
+        foreach_in_collection driver [get_fanins $pin] {
+            puts $shadow_file [join [list root $name [get_pin_info -suffix $pin] [get_node_info -name $driver]] "\t"]
+        }
+    }
+}
+set shadow_regs [dict create]
+foreach name [lsort -unique [concat {*}[dict keys $shadow_pairs]]] {
+    dict set shadow_regs $name [exact_register $name]
+}
+if {[dict size $shadow_pairs]} {
+    foreach_in_collection cond $corners {
+        set_operating_conditions $cond
+        update_timing_netlist
+        set model [get_operating_conditions_info -display_name $cond]
+        foreach pair [dict keys $shadow_pairs] {
+            lassign $pair source sink
+            foreach kind {setup hold} {
+                set paths [get_timing_paths -$kind -from [dict get $shadow_regs $source] -to [dict get $shadow_regs $sink] -npaths 1]
+                if {[get_collection_size $paths] != 1} {error "missing directed trace address path"}
+                foreach_in_collection path $paths {
+                    set points {}
+                    foreach_in_collection point [get_path_info -arrival_points $path] {
+                        set ref [get_point_info -node $point]
+                        if {$ref ne ""} {lappend points [get_node_info -name $ref]}
+                    }
+                    puts $shadow_file [join [list path $model $kind [get_node_info -name [get_path_info -from $path]] \
+                        [get_node_info -name [get_path_info -to $path]] [get_path_info -slack $path] \
+                        [get_clock_info -name [get_path_info -from_clock $path]] \
+                        [get_clock_info -name [get_path_info -to_clock $path]] [join $points ";"]] "\t"]
+                }
+            }
+        }
+    }
+}
+close $shadow_file
 delete_timing_netlist
 project_close

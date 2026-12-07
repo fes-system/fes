@@ -118,6 +118,60 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
                 with self.assertRaises(BuildError):
                     validate(edges, invalid)
 
+    def test_shadow_readiness_requires_the_routed_slot_bit_and_pin_roles(self):
+        m, g = signoff.PVR_MACHINE, signoff.PVR_CONSOLE
+        shadow, slots = signoff.SHADOW_FB, signoff.SHADOW_ALIASES
+        guard = signoff.CAL_READY
+        address, slot = signoff.SHADOW_ADDRESS, signoff.SHADOW_SLOT
+        payload, pending = signoff.SHADOW_CONFIG + 'write_data[11]', signoff.TRACE_SCOPE + 'fb_pending_sof[11]'
+        mask = signoff.SHADOW_CONFIG + 'render_data[11]|combout'
+        controls = {guard, signoff.FABRIC_RELEASE, signoff.CONTROLLER_COPY, g + 'boot_loader|running'}
+        writes = controls | {address, m + 'external_memory.request_state.SEND', *(m + f'wstrb[{i}]' for i in range(4))}
+        rows = []
+        for node in (shadow, *slots):
+            rows.append(('cell', node, 'tennm_ff' if node == shadow else 'tennm_ff_hipi'))
+            pins = {'clk': {signoff.HOLLY_CLOCK_NODE}, 'd': writes}
+            if node == shadow:
+                common = controls | {signoff.SHADOW_CONFIG + f'write_slot[{n}]' for n in range(6)} | {
+                    signoff.SHADOW_CONFIG + 'write_pending', signoff.SHADOW_CONFIG + 'write_data[31]'}
+                pins.update(d=common | {payload, slots[0], slots[1], slots[3]},
+                            ena=common | set(slots[:3]) | {signoff.SHADOW_CONFIG + 'render_pending'}, sclr=controls)
+            rows.extend(('root', node, pin, peer) for pin, peers in pins.items() for peer in sorted(peers))
+        routes = {(address, peer): ('d', 'd') for peer in slots}
+        routes.update({(peer, shadow): pins for peer, pins in
+                       zip(slots, (('d', 'ena'), ('d', 'ena'), ('ena', 'ena'), ('d', 'd')))})
+        routes.update({(guard, shadow): ('d', 'ena'), (payload, shadow): ('d', 'd'), (shadow, pending): ('d', 'd')})
+        for (source, sink), pins in routes.items():
+            for model in MODELS:
+                for mode, pin in zip(('setup', 'hold'), pins):
+                    middle = []
+                    if source == address:
+                        middle = [slot + '~.comb|d', slot + '~.comb|q']
+                    elif source in (guard, payload) and pin == 'd':
+                        middle = [mask]
+                    points = ';'.join([source, source + '|q', *middle, sink + '|' + pin, sink])
+                    rows.append(('path', model, mode, source, sink, '0.211', signoff.BUS, signoff.BUS, points))
+        evidence = ''.join('\t'.join(row) + '\n' for row in rows)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            def check(text):
+                (root / 'trace-address.tsv').write_text(text)
+                return signoff.verify_shadow_roles(root, {(guard, shadow)})
+            self.assertEqual(len(check(evidence)), 8)
+            for old, new in (('~.comb|q;', '~.comb|wrong;'), ('root\t' + slots[0] + '\td\t' + address,
+                               'root\t' + slots[0] + '\td\t' + address.replace('[8]', '[9]')),
+                              ('\tsclr\t' + guard, '\tsclr\t' + payload),
+                              (mask + ';', signoff.SHADOW_CONFIG + 'render_data[12]|combout;'),
+                              (shadow + '|ena;', shadow + '|d;'), (slots[0] + '|d;', slots[0] + '|ena;'),
+                              ('tennm_ff_hipi', 'tennm_ff'), ('\t0.211\t', '\t-0.001\t'),
+                              ('\t' + signoff.BUS + '\t', '\t' + signoff.CPU + '\t')):
+                with self.subTest(old=old), self.assertRaises(BuildError):
+                    check(evidence.replace(old, new, 1))
+            for invalid in (evidence.split('\n', 1)[1], evidence[:evidence.rstrip().rindex('\n')+1],
+                            evidence + '\t'.join(rows[-1]) + '\n'):
+                with self.assertRaises(BuildError):
+                    check(invalid)
+
     def test_channel0_owner_copy_matches_the_entire_original_input_cone(self):
         m = signoff.PVR_MACHINE
         owner = m + 'channel0_owner.PVR_DEVICE'
