@@ -48,6 +48,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE fes_holly_texture_cache.sv
 set_global_assignment -name SYSTEMVERILOG_FILE fes_holly_coords.sv
 set_global_assignment -name SYSTEMVERILOG_FILE fes_holly_bin.sv
 set_global_assignment -name SYSTEMVERILOG_FILE fes_holly_region.sv
+set_global_assignment -name SYSTEMVERILOG_FILE fes_holly_region_line.sv
 set_global_assignment -name SYSTEMVERILOG_FILE fes_holly_ta.sv
 set_global_assignment -name SYSTEMVERILOG_FILE fes_holly_frame.sv
 set_global_assignment -name SYSTEMVERILOG_FILE fes_holly_framebuffer.sv

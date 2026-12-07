@@ -18,6 +18,11 @@ module fes_holly_isp_reset_tb;
     logic [4:0] last_lane;
     logic [511:0] pixels;
     logic [31:0] mem[4096];
+    bit wide_scene;
+    logic [255:0] scene_line;
+    for (genvar w=0; w<4; w++) begin : scene_words
+        assign scene_line[64*w+:64] = {2{mem[{scene_address[13:4], 2'(w)}]}};
+    end
 
     // Only these interfaces take part in the fixture.
     /* verilator lint_off PINCONNECTEMPTY */
@@ -36,11 +41,12 @@ module fes_holly_isp_reset_tb;
         .ta_valid, .ta_last, .ta_data(32'd0), .ta_ready, .list_done, .itp, .trace_bin,
         .fog_table_wstrb('0), .fog_table_data('0), .fog_table_word('0), .opb_external_write_pages('0),
         .scene_valid, .scene_ready, .scene_address, .scene_write, .scene_wdata(scene_data),
+        .region_line_available(wide_scene), .region_snoop(1'b0), .region_snoop_line('0),
         .scene_rdata(mem[scene_address[13:2]]), .fault, .frame_begin, .frame_done(frame_end),
         .frame_valid(pixel_valid), .frame_ready(pixel_ready), .frame_x(x), .frame_y(y), .frame_color(color),
         .texture_half_offset(1'b1), .texture_invalidate(invalidate), .texture_write(1'b0),
         .texture_write_span('0), .texture_write_word('0), .texture_valid(tex_valid), .texture_address(tex_address),
-        .texture_ready(tex_ready), .texture_data(tex_address[10] ? {16{16'hf800}} : {16{16'h001f}}),
+        .texture_ready(tex_ready), .texture_data(wide_scene ? scene_line : tex_address[10] ? {16{16'hf800}} : {16{16'h001f}}),
         .next_opb(), .primitive_count(), .perspective_dividing(), .parameter_progress()
     );
     fes_holly_framebuffer fb (
@@ -125,6 +131,7 @@ module fes_holly_isp_reset_tb;
 
     task automatic init_fixture;
         reset = 1;
+        wide_scene = 0;
         scene_ready = 1;
         tex_ready = 1;
         row_ready = 1;
@@ -161,6 +168,44 @@ module fes_holly_isp_reset_tb;
         wait (completions == 1);
         assert (begins == 2 && ends == 1 && rows == 32 && !fault);
         step();
+    endtask
+
+    task automatic check_cached_scene_abort;
+        // Cache the self-link, then abort while it is being consumed locally.
+        // Reuse its physical line in the next scene with a different end marker.
+        wide_scene = 1;
+        for (int i=2; i<=5; i++) mem[i] = 32'h80000000;
+        kick(0);
+        wait (frame.local_region && frame.region_address == 'h400);
+        step();
+        write_reset(6);
+        mem[256] = 32'hf0000000;
+        write_reset(0);
+        kick(0);
+        wait (completions == 1);
+        step();
+        assert (begins == 2 && old_reads == 2 && rows == 32 && !fault);
+
+        // Stall a fresh external read at the same address across the abort.
+        // The reply must drain once. The restarted scene must fetch it again.
+        init_fixture();
+        wide_scene = 1;
+        for (int i=2; i<=5; i++) mem[i] = 32'h80000000;
+        kick(0);
+        wait (scene_valid && scene_address == 'h400);
+        scene_ready = 0;
+        step();
+        write_reset(6);
+        write_reset(0);
+        kick(0);
+        repeat (5) step();
+        assert (begins == 1 && scene_valid && scene_address == 'h400);
+        scene_ready = 1;
+        step();
+        mem[256] = 32'hf0000000;
+        wait (completions == 1);
+        step();
+        assert (begins == 2 && old_reads == 2 && rows == 32 && !fault);
     endtask
 
     task automatic configure_texture;
@@ -382,6 +427,7 @@ module fes_holly_isp_reset_tb;
 
     initial begin
         init_fixture(); check_scene_abort();
+        init_fixture(); check_cached_scene_abort();
         init_fixture(); check_texture_abort();
         init_fixture(); check_row_abort();
         init_fixture(); check_ta_continues();

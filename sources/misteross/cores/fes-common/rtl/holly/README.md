@@ -33,8 +33,11 @@ calculation begins at its most significant set bit, with the same integer
 arithmetic and depth rounding.
 Opaque resolve reads the tags in tile-row order. Each contiguous run of
 matching valid tags becomes a shading span. The region reader reuses the last
-decoded primitive across spans. A 256-word direct-mapped parameter cache fills
-during visibility and serves subsequent spans. Misses fetch the word from VRAM.
+decoded primitive across spans. On DE25, a 4 KiB direct-mapped cache supplies
+region headers, list pointers and primitive words. A 32-byte LPDDR4 read fills
+four consecutive words in each linear VRAM bank. Binner, SH-4, loader and
+framebuffer writes invalidate the corresponding physical line. Cached reads
+can complete while the binner owns the scene port.
 The walker sets up edge weights at the first pixel center of each span and
 stops at its last pixel. Resolve preserves the depth from visibility.
 The resolved color and depth remain in the tile for translucent blending

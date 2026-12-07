@@ -22,22 +22,30 @@ uint32_t linear_word(unsigned address) {
 void write_word(unsigned address, uint32_t value) {
     std::memcpy(&vram.at(linear_word(address)), &value, 4);
 }
-void read_texture_line(Vfes_holly_frame& renderer) {
-    const uint32_t offset = renderer.texture_address - vram_base;
+void read_beat(Vfes_holly_frame& renderer, uint32_t offset) {
     if (offset >= vram_size || (offset & 31))
-        throw std::runtime_error("Invalid texture line address");
-    for (unsigned w = 0; w < 8; ++w) {
-        const auto* p = vram.data() + offset + w * 4;
-        renderer.texture_data[w] = uint32_t(p[0]) | (uint32_t(p[1]) << 8) |
-                                   (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);
-    }
+        throw std::runtime_error("Invalid VRAM line address");
+    for (unsigned w = 0; w < 8; ++w)
+        std::memcpy(&renderer.texture_data[w], &vram.at(offset + w * 4), 4);
 }
 void tick(Vfes_holly_frame& renderer) {
-    renderer.scene_ready = ++clocks % 5 != 0;
+    // Scene and texture clients share the LPDDR4 read response on DE25.
+    renderer.eval();
+    const bool texture_read = renderer.texture_valid && renderer.texture_ready;
+    renderer.region_snoop = 0;
+    renderer.scene_ready = ++clocks % 5 != 0 && (!texture_read || renderer.scene_write);
+    if (texture_read) read_beat(renderer, renderer.texture_address - vram_base);
     renderer.eval();
     if (renderer.scene_valid && renderer.scene_ready) {
-        if (renderer.scene_write) write_word(renderer.scene_address, renderer.scene_wdata);
-        else std::memcpy(&renderer.scene_rdata, &vram.at(linear_word(renderer.scene_address)), 4);
+        const uint32_t offset = linear_word(renderer.scene_address);
+        if (renderer.scene_write) {
+            write_word(renderer.scene_address, renderer.scene_wdata);
+            renderer.region_snoop = 1;
+            renderer.region_snoop_line = offset >> 5;
+        } else {
+            read_beat(renderer, offset & ~31u);
+            std::memcpy(&renderer.scene_rdata, &vram.at(offset), 4);
+        }
         renderer.eval();
     }
     renderer.clk = 1;
@@ -81,9 +89,6 @@ int replay_scene(Vfes_holly_frame& r, const std::string& prefix, const char* out
             seen[y * width + x] = true;
             frame[y * width + x] = r.frame_color;
             ++pixels;
-        }
-        if (r.texture_valid) {
-            read_texture_line(r);
         }
         tick(r);
         if (output && r.frame_done) ++completed;
@@ -179,6 +184,9 @@ int main(int argc, char** argv) {
         renderer.reset = 1;
         renderer.ta_reset = 0;
         renderer.isp_reset = 0;
+        renderer.region_line_available = 1;
+        renderer.region_snoop = 0;
+        renderer.region_snoop_line = 0;
         renderer.row_pending = 0;
         renderer.list_init = 0;
         renderer.render_context = 0;
@@ -289,7 +297,6 @@ int main(int argc, char** argv) {
                 ++texture_reads;
                 if (argc < 3)
                     throw std::runtime_error("Textured replay requires a VRAM image");
-                read_texture_line(renderer);
             }
             renderer.eval();
             if (renderer.frame_valid && renderer.frame_ready) {

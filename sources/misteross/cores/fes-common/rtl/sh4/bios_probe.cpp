@@ -671,6 +671,12 @@ int main(int argc, char** argv) {
     cpu.pvr_mem_ready = 0;
     cpu.pvr_reference_tick = 0;
     cpu.pvr_mem_rdata = 0;
+#if !FES_BIOS_AXI_VRAM
+    // The scalar scene-memory model does not publish VRAM write snoops.
+    cpu.pvr_region_line_available = 0;
+    cpu.pvr_region_snoop = 0;
+    cpu.pvr_region_snoop_line = 0;
+#endif
     cpu.maple_tx_ready = 1;
     cpu.maple_rx_valid = 0;
     cpu.maple_rx_last = 0;

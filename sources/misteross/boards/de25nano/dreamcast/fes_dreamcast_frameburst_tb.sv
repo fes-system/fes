@@ -33,7 +33,20 @@ module fes_dreamcast_frameburst_tb;
     logic [31:0] wave_wdata, wave_rdata;
     logic wave_ready;
     logic [255:0] read_beat = READ_BEAT;
+    logic region_snoop;
+    logic [17:0] region_snoop_line;
+    logic [22:2] region_probe;
+    wire [21:4] region_fill_line = address[24] ? address[21:4] : address[22:5];
+    logic region_hit, checked;
+    logic [31:0] region_word;
+    fes_holly_region_line region_line(
+        .clk, .reset(reset || !memory_ready), .fill(ready && valid && !writing && !fault),
+        .fill_line(region_fill_line), .fill_data(read_line),
+        .snoop(region_snoop), .snoop_line(region_snoop_line),
+        .read_address(region_probe), .hit(region_hit), .known(checked), .data(region_word)
+    );
     fes_dreamcast_vram_axi dut (
+        .region_snoop, .region_snoop_line,
         .clk, .reset, .memory_ready, .valid, .write(writing),
         .framebuffer_write(fb), .framebuffer_pixels(pixels), .framebuffer_last_lane(last_lane), .address, .mask,
         .wdata(data), .ready, .fault, .rdata(read_data), .read_line,
@@ -310,6 +323,14 @@ module fes_dreamcast_frameburst_tb;
         valid = 0;
     endtask
 
+    task automatic probe_region(input logic [22:2] addr, input bit expect_hit, input logic [31:0] expected);
+        region_probe = addr;
+        repeat (2) @(negedge clk);
+        assert (checked && region_hit == expect_hit && (!expect_hit || region_word == expected))
+            else $fatal(1, "region word %h hit %b data %h expected hit %b data %h",
+                        addr, region_hit, region_word, expect_hit, expected);
+    endtask
+
     task automatic vram_read(input logic [28:0] addr, input bit miss, input logic [31:0] expected);
         address = addr;
         valid = 1;
@@ -330,8 +351,8 @@ module fes_dreamcast_frameburst_tb;
         @(negedge clk); valid = 0;
     endtask
 
-    task automatic vram_byte_write(input bit loader);
-        address = 29'h05400200;
+    task automatic vram_byte_write(input bit loader, input bit physical_aperture=0);
+        address = physical_aperture ? 29'h04000404 : 29'h05400200;
         loader_word = (23'h400 >> 2) + 1;
         loader_write = loader;
         loader_valid = loader;
@@ -507,6 +528,44 @@ module fes_dreamcast_frameburst_tb;
         vram_read(29'h04000060, 1, 32'h01020304);
         vram_read(29'h04000080, 1, 32'h01020304);
         vram_read(29'h040000a0, 0, 32'h12344321);
+        // This beat holds four words in each bank of the linear aperture.
+        vram_read(29'h05400040, 0, read_beat[63:32]);
+        for (int i=0; i<4; i++) begin
+            probe_region(21'h100010 + 21'(i), 1, read_beat[64*i+32+:32]);
+            probe_region(21'h000010 + 21'(i), 1, read_beat[64*i+:32]);
+        end
+        vram_byte_write(0);
+        probe_region(21'h000010, 1, read_beat[31:0]);
+        fork
+            row(1, 29, 38);
+            begin
+                burst(1, 29, 31, 0);
+                burst(1, 32, 38, 1);
+            end
+        join
+        probe_region(21'h000010, 0, 0);
+        vram_read(29'h05000200, 1, read_beat[31:0]);
+        probe_region(21'h000080, 1, read_beat[31:0]);
+        vram_byte_write(1);
+        probe_region(21'h000080, 0, 0);
+        vram_read(29'h05400200, 1, read_beat[63:32]);
+        probe_region(21'h100080, 1, read_beat[63:32]);
+        vram_byte_write(0, 1);
+        probe_region(21'h100080, 0, 0);
+        vram_read(29'h05400200, 1, read_beat[63:32]);
+        probe_region(21'h100080, 1, read_beat[63:32]);
+        vram_byte_write(0);
+        probe_region(21'h100080, 0, 0);
+        vram_read(29'h05400200, 1, read_beat[63:32]);
+        probe_region(21'h100080, 1, read_beat[63:32]);
+        memory_ready = 0;
+        repeat (2) @(negedge clk);
+        assert (!region_hit);
+        memory_ready = 1;
+        wait (dut.cache_ready);
+        @(negedge clk);
+        read_beat[31:0] = 32'h12344321;
+        vram_read(29'h040000a0, 1, 32'h12344321);
         flash_program(0);
         // Failed AXI read returns ones on both contracts and cannot poison a
         // pre-existing valid slot with the same index.

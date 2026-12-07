@@ -36,7 +36,7 @@ module fes_dreamcast_wram_clear_tb;
         .clk, .reset(reset || memory_reset), .memory_ready(mem_ready),
         .valid(1'b0), .write(1'b0), .framebuffer_write(1'b0), .framebuffer_pixels('0),
         .framebuffer_last_lane('0), .address('0), .mask('0), .wdata('0),
-        .ready(), .fault, .rdata(loader_rdata), .read_line(),
+        .ready(), .fault, .rdata(loader_rdata), .read_line(), .region_snoop(), .region_snoop_line(),
         .sys_valid(1'b0), .sys_ram(1'b0), .sys_flash(1'b0), .sys_address('0), .sys_mask('0),
         .sys_wdata('0), .sys_ready(), .sys_rvalid(), .sys_rdata(),
         .wave_valid(1'b0), .wave_write(1'b0), .wave_word('0), .wave_mask('0),

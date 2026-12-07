@@ -123,7 +123,7 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
              for name, spec in gdrom.items() if name.startswith("host_")}
     exposed_core = {name: spec for name, spec in core.items() if name not in (
         "trace_c2dma", "trace_render", "trace_ta", "trace_fb_register", "trace_video_events", "framebuffer_write", "framebuffer_pixels",
-        "framebuffer_last_lane", "texture_line")}
+        "framebuffer_last_lane", "texture_line", "pvr_region_line_available", "pvr_region_snoop", "pvr_region_snoop_line")}
     if board_gdrom:
         extras["scanout_latch"] = ("input", "")
         extras["scanout_239_enable"] = ("output", "")
@@ -133,7 +133,8 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     text += wire("trace_ta" if board_gdrom else "unused_trace_ta", core["trace_ta"])
     text += wire("trace_fb_register" if board_gdrom else "unused_trace_fb_register", core["trace_fb_register"])
     text += wire("trace_video_events" if board_gdrom else "unused_trace_video_events", core["trace_video_events"])
-    for name in ("framebuffer_write", "framebuffer_pixels", "framebuffer_last_lane", "texture_line"):
+    for name in ("framebuffer_write", "framebuffer_pixels", "framebuffer_last_lane", "texture_line",
+                 "pvr_region_snoop", "pvr_region_snoop_line"):
         text += wire(name, core[name])
     for name in sorted(OVERRIDE):
         text += wire("core_" + name, core[name])
@@ -222,6 +223,7 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     if rtc_power_on_seconds:
         parameters += f", .AICA_RTC_POWER_ON_SECONDS(32'd{rtc_power_on_seconds})"
     machine_ports = {name: "core_" + name if name in OVERRIDE else name for name in core}
+    machine_ports["pvr_region_line_available"] = "memory_ready && !vram_fault"
     if not board_gdrom:
         machine_ports["trace_render"] = "unused_trace_render"
         machine_ports["trace_ta"] = "unused_trace_ta"
@@ -428,6 +430,7 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
         "sys_mask": "ext_mem_wstrb", "sys_wdata": "ext_mem_wdata",
         "sys_ready": "system_ready", "sys_rvalid": "system_rvalid", "sys_rdata": "system_rdata",
         "ready": "vram_ready", "fault": "vram_fault", "rdata": "vram_rdata", "read_line": "texture_line",
+        "region_snoop": "pvr_region_snoop", "region_snoop_line": "pvr_region_snoop_line",
         **loader_ports, **wave_ports, **{name: name for name in exposed_axi},
     })
     (directory / (SYSTEM + ".sv")).write_text(text + "endmodule\n")

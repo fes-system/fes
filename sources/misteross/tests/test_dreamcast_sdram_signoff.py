@@ -360,6 +360,13 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
                     self.assertIn('    fes_aica_boot aica (', rtl)
                     self.assertIn('.pcm_valid(unused_aica_pcm_valid)', rtl)
                 self.assertEqual('.trace_ta(trace_ta)' in rtl, gdrom)
+                for connection in (
+                    '.read_line(texture_line)', '.texture_line(texture_line)',
+                    '.pvr_region_line_available(memory_ready && !vram_fault)',
+                    '.region_snoop(pvr_region_snoop)', '.pvr_region_snoop(pvr_region_snoop)',
+                    '.region_snoop_line(pvr_region_snoop_line)', '.pvr_region_snoop_line(pvr_region_snoop_line)',
+                ):
+                    self.assertEqual(rtl.count(connection), 1, connection)
                 expected = signoff.reviewed_sources(gdrom, gdrom, wip, native_aica=aica, aica_sdram=sdram)
                 signoff.verify_reviewed_source(project, compiled, expected[compiled])
 

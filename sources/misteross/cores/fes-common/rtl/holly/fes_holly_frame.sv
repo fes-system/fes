@@ -24,6 +24,8 @@ module fes_holly_frame #(
     input logic [7:0] opb_external_write_pages,
     input logic scene_ready,
     input logic [31:0] scene_rdata,
+    input logic region_line_available, region_snoop,
+    input logic [17:0] region_snoop_line,
     output logic [19:0] primitive_count,
     output logic frame_begin, frame_valid, frame_done, fault,
     output logic [4:0] trace_bin,
@@ -161,7 +163,23 @@ module fes_holly_frame #(
     // Latch each scene-memory transaction until acknowledged. Alternate owners
     // on contention. Keep an issued request stable even if its consumer resets.
     logic [31:0] bin_wdata;
-    wire request_region = region_valid && !isp_reset;
+    // A region hit may retire while the binner owns the external port. An
+    // outstanding write to this physical beat must reach the snoop first.
+    logic region_hit, lookup_known;
+    logic [31:0] cached_word;
+    wire bin_writing_line = scene_valid && bin_owner && scene_write &&
+                            scene_address[21:4] == region_address[21:4];
+    wire region_active = region_valid && !aborting;
+    wire local_region = region_active && region_line_available && region_hit &&
+                        (!scene_valid || bin_owner) && !bin_writing_line;
+    wire request_region = region_active && !local_region && (lookup_known || !region_line_available);
+    wire external_region = scene_valid && scene_ready && !bin_owner && !scene_cancelled && !aborting;
+    fes_holly_region_line region_line (
+        .clk, .reset(reset || isp_reset || !region_line_available),
+        .fill(external_region && region_line_available), .fill_line(scene_address[21:4]),
+        .fill_data(texture_data), .snoop(region_snoop), .snoop_line(region_snoop_line),
+        .read_address(region_address[22:2]), .hit(region_hit), .known(lookup_known), .data(cached_word)
+    );
     wire choose_bin = bin_valid && !ta_reset && (!request_region || !bin_owner);
     always_ff @(posedge clk) begin
         if (reset) begin
@@ -202,8 +220,8 @@ module fes_holly_frame #(
     );
     fes_holly_region #(.TILES_X(TILES_X), .TILES_Y(TILES_Y)) regions (
         .clk,.reset(reset || isp_reset),.start(frame_begin),.region_base(pending_region),.render_context(pending_render_context),
-        .six_words(pending_six),.feed_presort(pending_feed_presort),.background_tag(pending_background_tag),.background_depth(pending_background_depth),.valid(region_valid),.address(region_address),.ready(scene_valid && scene_ready && !bin_owner && !scene_cancelled),
-        .rdata(scene_rdata),.clear_argb,.clear_depth,.clear_tile,.draw,.write_tile,.done(region_done),.fault(region_fault),
+        .six_words(pending_six),.feed_presort(pending_feed_presort),.background_tag(pending_background_tag),.background_depth(pending_background_depth),.valid(region_valid),.address(region_address),.ready(external_region || local_region),
+        .rdata(local_region ? cached_word : scene_rdata),.clear_argb,.clear_depth,.clear_tile,.draw,.write_tile,.done(region_done),.fault(region_fault),
         .accepted,.sorted_translucent,.punch_through,.fog_mode,.mip_d_adjust,.raster_idle(tile_cmd_ready),.tag_read,.tag_address,.tag_data,.span_first,.span_last_x,.visibility,.resolve,.primitive_tag,.tile_x,.tile_y,.triangle(stored),.texture_depth, .material(stored_material),.argb(stored_argb),.offset_rgb(stored_offset),
         .wide_coordinates(stored_wide),.u(stored_uv[107:54]),.v(stored_uv[53:0])
     );

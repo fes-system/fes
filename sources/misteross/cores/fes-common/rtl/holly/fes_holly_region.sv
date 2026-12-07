@@ -48,7 +48,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15) (
     logic [2:0][31:0] colors;
     logic signed [2:0][31:0] x,y;
     logic [2:0] wide_x, wide_y;
-    wire signed [31:0] screen_coordinate = screen_fixed_wide(parameter_data);
+    wire signed [31:0] screen_coordinate = screen_fixed_wide(rdata);
     localparam logic signed [31:0] NORMAL_MAX = (1 << 25)-1;
     localparam logic signed [31:0] NORMAL_MIN_X = -(1 << 25) + ((TILES_X-1) << 19);
     localparam logic signed [31:0] NORMAL_MIN_Y = -(1 << 25) + ((TILES_Y-1) << 19);
@@ -57,7 +57,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15) (
     logic uv_axis;
     logic [1:0] uv_point;
     logic signed [25:0] minimum_uv, maximum_uv, uv_origin;
-    wire signed [25:0] decoded_uv = scaled(parameter_data, 14);
+    wire signed [25:0] decoded_uv = scaled(rdata, 14);
     wire over_uv = decoded_uv[25:18] != {8{decoded_uv[17]}};
     wire repeat_u = !tsp[16] && (|over_u);
     wire repeat_v = !tsp[15] && (|over_v);
@@ -206,38 +206,12 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15) (
     assign write_tile = state == WRITEOUT;
     assign done = state == FINISH;
     assign fault = state == FAILED;
-    // Keep a tile-local copy of parameter words fetched during visibility
-    // and resolve. A resolve miss uses the same VRAM port.
     // The opaque visibility test consumes the ISP word and XYZ. Fetch the
     // remaining material and vertex attributes only when a winning span resolves.
     wire depth_only = list_word == 1 && !resolving;
-    wire parameter_word = list_word == 1 && (state inside {HEADER, VERTEX});
-    wire lookup = parameter_word && resolving;
-    (* ramstyle = "M20K, no_rw_check" *) logic [44:0] parameters [256];
-    logic [255:0] parameter_valid;
-    logic [44:0] parameter_q;
-    logic [22:2] lookup_word;
-    logic lookup_valid;
-    wire lookup_ready = lookup_valid && lookup_word == word_ptr[22:2];
-    wire hit = parameter_valid[word_ptr[9:2]] && parameter_q[44:32] == word_ptr[22:10];
-    wire parameter_ready = lookup ? lookup_ready && (hit || ready) : ready;
-    wire [31:0] parameter_data = lookup && hit ? parameter_q[31:0] : rdata;
     wire modifier_list = list_word inside {3'd2,3'd4};
     assign valid = (state inside {REGION, POINTER, OBJECT, HEADER, VERTEX, BG_HEADER, BG_COLOR, SORT_Z})
-                   && !(state == POINTER && modifier_list)
-                   && (!lookup || (lookup_ready && !hit));
-    always_ff @(posedge clk) begin
-        lookup_valid <= lookup && !reset;
-        if (lookup) begin
-            lookup_word <= word_ptr[22:2];
-            parameter_q <= parameters[word_ptr[9:2]];
-        end
-        if (reset || state == REGION) parameter_valid <= 0;
-        else if (parameter_word && valid && ready) begin
-            parameter_valid[word_ptr[9:2]] <= 1;
-            parameters[word_ptr[9:2]] <= {word_ptr[22:10], rdata};
-        end
-    end
+                   && !(state == POINTER && modifier_list);
     always_comb case (state)
         REGION: address = region_ptr;
         POINTER: address = region_ptr + (23'(list_word)<<2);
@@ -321,11 +295,11 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15) (
                     state <= scan ? SELECT_TRI : HEADER;
                 end else state <= FAILED;
             end
-            HEADER: if (parameter_ready) begin
+            HEADER: if (ready) begin
                 case (header_word)
-                    0: isp <= parameter_data;
-                    1: tsp <= parameter_data;
-                    default: tcw <= parameter_data;
+                    0: isp <= rdata;
+                    1: tsp <= rdata;
+                    default: tcw <= rdata;
                 endcase
                 word_ptr <= word_ptr + 4;
                 header_word <= header_word + 1'b1;
@@ -400,7 +374,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15) (
                 field_index <= 0;
                 state <= VERTEX;
             end
-            VERTEX: if (parameter_ready) begin
+            VERTEX: if (ready) begin
                 word_ptr <= word_ptr + 4;
                 case (field_index)
                     0: begin
@@ -412,20 +386,20 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15) (
                         wide_y[vertex_index] <= screen_coordinate > NORMAL_MAX || screen_coordinate < NORMAL_MIN_Y;
                     end
                     2: begin
-                        z[vertex_index] <= depth_fixed(parameter_data);
-                        exponent[vertex_index] <= parameter_data[30:23];
-                        significand[vertex_index] <= {|parameter_data[30:23], parameter_data[22:0]};
+                        z[vertex_index] <= depth_fixed(rdata);
+                        exponent[vertex_index] <= rdata[30:23];
+                        significand[vertex_index] <= {|rdata[30:23], rdata[22:0]};
                     end
                     3: if (isp[25]) begin
                         wide_u[vertex_index] <= decoded_uv;
                         over_u[vertex_index] <= over_uv;
-                    end else colors[vertex_index] <= parameter_data;
+                    end else colors[vertex_index] <= rdata;
                     4: begin
                         wide_v[vertex_index] <= decoded_uv;
                         over_v[vertex_index] <= over_uv;
                     end
-                    5: colors[vertex_index] <= parameter_data;
-                    6: offsets[vertex_index] <= parameter_data[23:0];
+                    5: colors[vertex_index] <= rdata;
+                    6: offsets[vertex_index] <= rdata[23:0];
                     default: ;
                 endcase
                 if (depth_only ? field_index == 2 : field_index == skip+3'd2) begin

@@ -11,6 +11,8 @@ module fes_dreamcast_vram_axi (
     output logic ready, fault,
     output logic [31:0] rdata,
     output logic [255:0] read_line,
+    output logic region_snoop,
+    output logic [17:0] region_snoop_line,
     input  logic sys_valid, sys_ram, sys_flash,
     input  logic [23:0] sys_address,
     input  logic [3:0] sys_mask,
@@ -168,6 +170,15 @@ module fes_dreamcast_vram_axi (
                            word_address[24:23] == 0 &&
                            (loader_valid || (!grant_wave && !grant_system && valid && !framebuffer_write));
     wire row_invalidate = state == WRITE_BEAT && burst && w_pending && axi_wready;
+    // Ordinary writes (including loader aliases) are observed before AXI
+    // launch; framebuffer rows report each accepted physical beat.
+    always_ff @(posedge clk) begin
+        region_snoop <= !reset && (word_invalidate || row_invalidate);
+        if (word_invalidate)
+            region_snoop_line <= word_address[22:5];
+        else if (row_invalidate)
+            region_snoop_line <= {row_group[21:6], send_beat};
+    end
     wire scrub_write = !reset && memory_ready && !cache_ready && !reply_store && !reply_fetch;
     wire line_store = (reply_store && reply_good) || scrub_write || (cache_ready && (word_invalidate || row_invalidate));
 

@@ -49,6 +49,8 @@ module fes_sh4_bram_system #(
     input  logic        pvr_mem_ready,
     input  logic [31:0] pvr_mem_rdata,
     input  logic [255:0] texture_line,
+    input  logic pvr_region_line_available, pvr_region_snoop,
+    input  logic [17:0] pvr_region_snoop_line,
     output logic [31:0] pvr_sdram_config, pvr_sdram_refresh, pvr_sdram_arb_config,
     input  logic        pvr_ta_progress,
     input  logic [31:0] pvr_ta_next_opb, pvr_ta_itp_current,
@@ -688,6 +690,8 @@ module fes_sh4_bram_system #(
             .fog_table_wstrb(fog_wstrb), .fog_table_word(fog_word), .fog_table_data(fog_data),
             .scene_valid, .scene_write, .scene_address, .scene_wdata, .opb_external_write_pages,
             .scene_ready(select_scene && port_done), .scene_rdata(pvr_mem_rdata),
+            .region_line_available(pvr_region_line_available), .region_snoop(pvr_region_snoop),
+            .region_snoop_line(pvr_region_snoop_line),
             .primitive_count(submitted_primitives), .fault(holly_scene_fault), .trace_bin,
             .frame_begin, .frame_valid(holly_frame_valid), .frame_done(frame_end),
             .texture_half_offset, .texture_invalidate, .texture_write, .texture_write_word, .texture_write_span,
@@ -706,7 +710,7 @@ module fes_sh4_bram_system #(
             .write_last_lane(framebuffer_last_lane), .write_pixels(framebuffer_pixels)
         );
     end else begin : external_renderer
-        wire unused_texture_line = &{1'b0, texture_line};
+        wire unused_texture_line = &{1'b0, texture_line, pvr_region_line_available, pvr_region_snoop, pvr_region_snoop_line};
         assign {framebuffer_write, framebuffer_last_lane, framebuffer_pixels} = 0;
         assign trace_render = 0;
         assign trace_ta = 0;

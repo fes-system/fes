@@ -44,7 +44,7 @@ fit-managed:
 test-frameburst:
 	mkdir -p "$(BUILD)/frameburst"
 	$(VERILATOR) --binary --timing --timescale 1ns/1ps --assert -Wall --top-module fes_dreamcast_frameburst_tb \
-		--Mdir "$(BUILD)/frameburst" fes_dreamcast_flash.sv fes_dreamcast_vram_axi.sv fes_dreamcast_frameburst_tb.sv
+		--Mdir "$(BUILD)/frameburst" fes_dreamcast_flash.sv fes_dreamcast_vram_axi.sv $(SH4)/../holly/fes_holly_region_line.sv fes_dreamcast_frameburst_tb.sv
 	"$(BUILD)/frameburst/Vfes_dreamcast_frameburst_tb"
 
 test-live-video:

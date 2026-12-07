@@ -8,18 +8,19 @@ TOP ?= fes_holly_opaque
 RTL := fes_holly_tile.sv fes_holly_fog.sv fes_holly_mip_affine.sv fes_holly_triangle.sv fes_holly_opaque.sv fes_holly_texture.sv fes_holly_texture_cache.sv fes_holly_framebuffer.sv
 QUARTUS_JOBS := $(abspath ../../../../scripts/quartus_jobs.py)
 
-.PHONY: test test-tile test-fog test-mip_affine test-opaque test-framebuffer test-texture_cache test-texture test-texture_stream test-gouraud test-intensity test-sprite test-guard_band test-bin test-sort test-isp_reset ta-replay-model frame-replay-model frame-walk-profile fit
-test: test-tile test-fog test-mip_affine test-opaque test-framebuffer test-texture_cache test-texture test-texture_stream test-gouraud test-intensity test-sprite test-guard_band test-bin test-sort test-isp_reset
+.PHONY: test test-tile test-fog test-mip_affine test-opaque test-framebuffer test-texture_cache test-texture test-texture_stream test-gouraud test-intensity test-sprite test-guard_band test-bin test-sort test-region_line test-isp_reset ta-replay-model frame-replay-model frame-walk-profile fit
+test: test-tile test-fog test-mip_affine test-opaque test-framebuffer test-texture_cache test-texture test-texture_stream test-gouraud test-intensity test-sprite test-guard_band test-bin test-sort test-region_line test-isp_reset
 
 test-isp_reset: RTL += ../sh4/fes_dreamcast_pvr_display.sv
 
 test-sort: RTL += fes_holly_coords.sv fes_holly_region.sv
 
 test-bin: RTL += fes_holly_bin.sv
+test-region_line: RTL += fes_holly_region_line.sv
 
-test-texture test-gouraud test-intensity test-sprite test-guard_band test-isp_reset: RTL += fes_holly_coords.sv fes_holly_bin.sv fes_holly_region.sv fes_holly_ta.sv fes_holly_frame.sv
+test-texture test-gouraud test-intensity test-sprite test-guard_band test-isp_reset: RTL += fes_holly_coords.sv fes_holly_bin.sv fes_holly_region.sv fes_holly_region_line.sv fes_holly_ta.sv fes_holly_frame.sv
 
-test-tile test-fog test-mip_affine test-opaque test-framebuffer test-texture_cache test-texture test-texture_stream test-gouraud test-intensity test-sprite test-guard_band test-bin test-sort test-isp_reset: test-%:
+test-tile test-fog test-mip_affine test-opaque test-framebuffer test-texture_cache test-texture test-texture_stream test-gouraud test-intensity test-sprite test-guard_band test-bin test-sort test-region_line test-isp_reset: test-%:
 	mkdir -p "$(BUILD)"
 	$(VERILATOR) $(VERILATOR_WAIVERS) --binary --timing --timescale 1ns/1ps --assert -Wall --top-module fes_holly_$*_tb \
 		--Mdir "$(BUILD)/sim-$*" $(RTL) fes_holly_$*_tb.sv
@@ -36,7 +37,7 @@ frame-walk-profile: frame-replay-model
 frame-replay-model:
 	mkdir -p "$(BUILD)"
 	$(VERILATOR) $(VERILATOR_WAIVERS) --cc --exe --build -Wall --top-module fes_holly_frame \
-		--Mdir "$(BUILD)/frame-replay" $(RTL) fes_holly_coords.sv fes_holly_bin.sv fes_holly_region.sv fes_holly_ta.sv fes_holly_frame.sv "$(abspath frame_replay.cpp)"
+		--Mdir "$(BUILD)/frame-replay" $(RTL) fes_holly_coords.sv fes_holly_bin.sv fes_holly_region.sv fes_holly_region_line.sv fes_holly_ta.sv fes_holly_frame.sv "$(abspath frame_replay.cpp)"
 
 fit:
 	mkdir -p "$(BUILD)/fit"
