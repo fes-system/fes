@@ -65,6 +65,10 @@ module fes_holly_fog_tb;
         fragment(32'hffff_ffff,0,COLOR,0);   // Largest table index and fraction.
         fragment(32'h0100_0000,1,COLOR,0);
         fragment(32'h0100_0000,2,COLOR,0);
+        fragment(32'h0100_0000,0,32'h12_34_56_78,64);
+        @(negedge clk); // Bubble after the color RAM pointer wraps.
+        fragment(32'h0100_0000,2,32'h80_dc_ba_98,0);
+        fragment(32'h0108_0000,0,32'h42_19_e6_20,112);
         wait (!busy);
         @(negedge clk);
         fog_density = 16'hc0_ff; // 1.5 * 2^-1; scale four to three, address 24.

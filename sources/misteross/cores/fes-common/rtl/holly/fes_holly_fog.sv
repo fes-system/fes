@@ -19,22 +19,24 @@ module fes_holly_fog #(parameter int META_WIDTH = 11) (
     initial for (int i=0;i<128;i++) fog_table[i] = 0;
 
     logic [6:0] valid_pipe;
-    logic [31:0] rgba_pipe[6];
-    logic [1:0] mode_pipe[6];
+    // Keep source color in a small delay RAM while the coefficient is
+    // calculated. A fixed four-clock separation allows one read and one
+    // write each clock, even across bubbles, without a same-address access.
+    (* ramstyle = "M20K, no_rw_check" *) logic [33:0] source_colors[8];
+    logic [2:0] source_slot;
+    logic [33:0] color_s4, color_s5;
     logic [META_WIDTH-1:0] meta_pipe[7];
     assign busy = |valid_pipe;
     assign out_valid = valid_pipe[6];
     assign out_metadata = meta_pipe[6];
     always_ff @(posedge clk) begin
         valid_pipe <= reset ? '0 : {valid_pipe[5:0],valid};
-        rgba_pipe[0] <= argb;
-        mode_pipe[0] <= mode;
         meta_pipe[0] <= metadata;
-        for (int j=1;j<6;j++) begin
-            rgba_pipe[j] <= rgba_pipe[j-1];
-            mode_pipe[j] <= mode_pipe[j-1];
-        end
         for (int j=1;j<7;j++) meta_pipe[j] <= meta_pipe[j-1];
+        source_slot <= reset ? 3'd0 : source_slot + 1'b1;
+        if (!reset && valid) source_colors[source_slot] <= {mode,argb};
+        if (valid_pipe[3]) color_s4 <= source_colors[source_slot ^ 3'b100];
+        if (valid_pipe[4]) color_s5 <= color_s4;
     end
 
     (* multstyle = "dsp" *) logic [39:0] product;
@@ -106,16 +108,16 @@ module fes_holly_fog #(parameter int META_WIDTH = 11) (
         wire unused_round = &{1'b0,rounded[16],rounded[7:0]};
         always_ff @(posedge clk) begin
             if (valid_pipe[4]) begin
-                own_product <= rgba_pipe[4][channel*8+:8] * inverse;
+                own_product <= color_s4[channel*8+:8] * inverse;
                 fog_product <= fog_rgb[channel*8+:8] * factor;
             end
-            if (valid_pipe[5]) case (mode_pipe[5])
+            if (valid_pipe[5]) case (color_s5[33:32])
                 2'd0: out_argb[channel*8+:8] <= rounded[15:8];
                 2'd3: out_argb[channel*8+:8] <= fog_rgb[channel*8+:8];
-                default: out_argb[channel*8+:8] <= rgba_pipe[5][channel*8+:8];
+                default: out_argb[channel*8+:8] <= color_s5[channel*8+:8];
             endcase
         end
     end
     always_ff @(posedge clk) if (valid_pipe[5])
-        out_argb[31:24] <= mode_pipe[5] == 3 ? fog_alpha : rgba_pipe[5][31:24];
+        out_argb[31:24] <= color_s5[33:32] == 3 ? fog_alpha : color_s5[31:24];
 endmodule
