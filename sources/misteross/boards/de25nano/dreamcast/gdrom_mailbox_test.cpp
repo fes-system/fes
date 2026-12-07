@@ -517,7 +517,7 @@ public:
         assert(maple_reply(true) == 0x01f401ae);
         assert(!dut_.maple_rx_valid);
 
-        write(0x3c, 0x80);
+        write(0x3c, 0x40800080); // signed X=-128, Y=64, Right held
         assert(read(0x3c) == 0x00000080);
         maple_request(0x01002009, false);
         assert(!dut_.maple_rx_valid);
@@ -527,7 +527,7 @@ public:
         write(0x3c, 0);
         assert(maple_reply(false) == 0x01000000);
         assert(maple_reply(false) == 0x0000ff7f);
-        assert(maple_reply(true) == 0x80808080);
+        assert(maple_reply(true) == 0x8080c000); // Snapshot survives HPS release mid-reply.
         maple_request(0x01002009, false);
         dut_.maple_cancel = 1;
         tick();

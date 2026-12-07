@@ -81,6 +81,9 @@ struct De25DreamcastMedia {
     std::unique_ptr<::DreamcastGdromHost> drive;
 };
 
+constexpr std::uint16_t kDreamcastInputX = 0x0100, kDreamcastInputY = 0x0200;
+std::uint32_t EncodeDreamcastInput(std::uint16_t buttons, std::int8_t x, std::int8_t y);
+
 class De25DreamcastCoreDriver final : public CoreDriver {
 public:
     De25DreamcastCoreDriver(LinuxDe25Menu& menu, Mmio& mmio, Clock& clock)
@@ -93,6 +96,7 @@ public:
     CoreDriverResult Quiesce(const CoreDriverContext&, std::uint64_t) override;
     CoreDriverResult NeutralizeButtons(const CoreDriverContext&, std::uint64_t) override;
     CoreDriverResult SetButtons(const CoreDriverContext&, std::uint16_t, std::uint64_t) override;
+    CoreDriverResult SetControllerInput(std::uint16_t, std::int8_t x, std::int8_t y);
     CoreDriverResult Start(const CoreDriverContext&, std::uint64_t) override;
 private:
     Error Read(unsigned, std::uint32_t*);

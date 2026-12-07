@@ -677,7 +677,12 @@ failure, or an invalid acknowledgement after these eject shapes, also stays
 See FES
 [`docs/zx81-tape-media.md`](../../docs/zx81-tape-media.md).
 `NativeInputSession` requires a generation-bound driver callback and never
-falls back to SPI. Splash has no core probe or HPS framebuffer; splash and
+falls back to SPI. It batches buttons and stick state at each input sync.
+The Dreamcast recipe forwards signed stick bytes alongside digital buttons
+in one HPS write. Other recipes retain the stick-to-D-pad mapping. While
+menu focus suppresses guest input, a held stick axis must cross neutral
+before it can deliver a new nonzero value to the guest.
+Splash has no core probe or HPS framebuffer; splash and
 fixed-video bring-up use ADV7513 only (power-up `0xD6`/`0x41` before fixed/packet writes, with required `0xF9 = 0x00`).
 
 Explicit `load_development_rbf` accepts the contained diagnostic profile while

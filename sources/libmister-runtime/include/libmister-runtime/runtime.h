@@ -560,6 +560,7 @@ struct InputRecipe {
 	std::uint16_t up = 0, down = 0, left = 0, right = 0;
 	std::uint16_t a = 0, b = 0, c = 0, start = 0;
 	std::uint16_t x = 0, y = 0, l = 0, r = 0, select = 0;
+	bool analog_stick = false;
 };
 
 struct HardwareResult {

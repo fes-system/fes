@@ -18,6 +18,11 @@ namespace {
 
 constexpr std::int32_t kAxisThreshold = 16000;
 
+std::int8_t StickByte(std::int32_t axis)
+{
+	return static_cast<std::int8_t>(axis / 256);
+}
+
 Error Invalid(const char* message)
 {
 	return {ErrorCode::invalid_request, message};
@@ -62,13 +67,13 @@ public:
 	}
 
 	Error Open(const InputDeviceIdentity& identity, const InputRecipe& recipe,
-		std::uint64_t deadline, ButtonWriter writer)
+		std::uint64_t deadline, InputWriter writer)
 	{
 		std::lock_guard<std::mutex> lock(mutex_);
 		if (opened_ || worker_.joinable()) return Invalid("input session is already open");
 		if (identity.name.empty() || identity.name.find('\0') != std::string::npos)
 			return Invalid("invalid input identity");
-		if (!writer) return Invalid("missing described-core button writer");
+		if (!writer) return Invalid("missing described-core input writer");
 		if (!ValidRecipe(recipe)) return Invalid("invalid input recipe");
 		Error error = device_.Open(identity, deadline);
 		if (!error.ok()) return error;
@@ -78,8 +83,9 @@ public:
 		accepting_ = false;
 		core_addressable_ = false;
 		digital_map_ = 0;
-		committed_map_ = 0;
+		committed_ = {};
 		suppressed_map_ = 0;
+		suppress_x_ = suppress_y_ = false;
 		button_delivery_enabled_ = true;
 		horizontal_ = 0;
 		vertical_ = 0;
@@ -90,6 +96,7 @@ public:
 	{
 		std::lock_guard<std::mutex> lock(mutex_);
 		button_delivery_enabled_ = enabled;
+		if (recipe_.analog_stick && !enabled) SuppressHeldStick();
 	}
 
 	Error Start(std::uint64_t generation,
@@ -121,10 +128,10 @@ public:
 	{
 		std::lock_guard<std::mutex> lock(mutex_);
 		if (!opened_) return Invalid("input session is not open");
-		const Error error = Send(0, deadline);
+		const Error error = Send({}, deadline);
 		if (!error.ok()) return error;
 		digital_map_ = 0;
-		committed_map_ = 0;
+		committed_ = {};
 		horizontal_ = 0;
 		vertical_ = 0;
 		core_addressable_ = true;
@@ -151,7 +158,7 @@ public:
 		{
 			std::lock_guard<std::mutex> lock(mutex_);
 			if (core_addressable_) {
-				const Error neutral = Send(0, deadline);
+				const Error neutral = Send({}, deadline);
 				if (first_error.ok() && !neutral.ok()) first_error = neutral;
 			}
 			const Error close = device_.Close();
@@ -163,8 +170,9 @@ public:
 			on_fault_ = {};
 			writer_ = {};
 			digital_map_ = 0;
-			committed_map_ = 0;
+			committed_ = {};
 			suppressed_map_ = 0;
+			suppress_x_ = suppress_y_ = false;
 			horizontal_ = 0;
 			vertical_ = 0;
 		}
@@ -202,24 +210,34 @@ private:
 			suppressed_map_ = static_cast<std::uint16_t>(suppressed_map_ & raw);
 			if (!button_delivery_enabled_) {
 				suppressed_map_ = raw;
+				if (recipe_.analog_stick) SuppressHeldStick();
 				return {};
 			}
 			const std::uint16_t current = CurrentMap();
-			const std::uint16_t next = static_cast<std::uint16_t>(
-				current & ~suppressed_map_);
-			if (next == committed_map_) return {};
+			InputSnapshot next;
+			next.buttons = static_cast<std::uint16_t>(current & ~suppressed_map_);
+			if (recipe_.analog_stick) {
+				if (!suppress_x_) next.x = StickByte(horizontal_);
+				if (!suppress_y_) next.y = StickByte(vertical_);
+			}
+			if (next == committed_) return {};
 			const Error error = Send(next,
 				AddDeadline(clock_.NowMs(), delivery_timeout_ms_));
 			if (!error.ok()) return error;
-			committed_map_ = next;
+			committed_ = next;
 			return {};
 		}
 		case InputControl::horizontal:
 		case InputControl::vertical:
 			if (event.value < -32768 || event.value > 32767)
 				return {ErrorCode::io_failed, "invalid axis value"};
-			if (event.control == InputControl::horizontal) horizontal_ = event.value;
-			else vertical_ = event.value;
+			if (event.control == InputControl::horizontal) {
+				horizontal_ = event.value;
+				if (StickByte(horizontal_) == 0) suppress_x_ = false;
+			} else {
+				vertical_ = event.value;
+				if (StickByte(vertical_) == 0) suppress_y_ = false;
+			}
 			return {};
 		case InputControl::up:
 			return SetDigital(recipe_.up, event.value);
@@ -263,6 +281,7 @@ private:
 	std::uint16_t RawMap() const
 	{
 		std::uint16_t map = digital_map_;
+		if (recipe_.analog_stick) return map;
 		if (horizontal_ <= -kAxisThreshold) map = static_cast<std::uint16_t>(map | recipe_.left);
 		if (horizontal_ >= kAxisThreshold) map = static_cast<std::uint16_t>(map | recipe_.right);
 		if (vertical_ <= -kAxisThreshold) map = static_cast<std::uint16_t>(map | recipe_.up);
@@ -280,10 +299,16 @@ private:
 		return map;
 	}
 
-	Error Send(std::uint16_t map, std::uint64_t deadline)
+	void SuppressHeldStick()
 	{
-		if (writer_) return writer_(map, deadline);
-		return Invalid("input requires a described-core button writer");
+		suppress_x_ |= StickByte(horizontal_) != 0;
+		suppress_y_ |= StickByte(vertical_) != 0;
+	}
+
+	Error Send(const InputSnapshot& input, std::uint64_t deadline)
+	{
+		if (writer_) return writer_(input, deadline);
+		return Invalid("input requires a described-core input writer");
 	}
 
 	void Fault(std::uint64_t generation, Error error)
@@ -324,7 +349,7 @@ private:
 	std::mutex mutex_;
 	std::thread worker_;
 	InputRecipe recipe_;
-	ButtonWriter writer_;
+	InputWriter writer_;
 	std::function<void(std::uint64_t, Error)> on_fault_;
 	bool opened_ = false;
 	bool accepting_ = false;
@@ -333,9 +358,10 @@ private:
 	std::uint64_t active_generation_ = 0;
 	std::uint64_t last_generation_ = 0;
 	std::uint16_t digital_map_ = 0;
-	std::uint16_t committed_map_ = 0;
+	InputSnapshot committed_;
 	std::uint16_t suppressed_map_ = 0;
 	bool button_delivery_enabled_ = true;
+	bool suppress_x_ = false, suppress_y_ = false;
 	std::int32_t horizontal_ = 0;
 	std::int32_t vertical_ = 0;
 };
@@ -347,7 +373,7 @@ NativeInputSession::NativeInputSession(InputDevice& device,
 NativeInputSession::~NativeInputSession() = default;
 
 Error NativeInputSession::Open(const InputDeviceIdentity& identity,
-	const InputRecipe& recipe, std::uint64_t deadline, ButtonWriter writer)
+	const InputRecipe& recipe, std::uint64_t deadline, InputWriter writer)
 {
 	return impl_->Open(identity, recipe, deadline, std::move(writer));
 }

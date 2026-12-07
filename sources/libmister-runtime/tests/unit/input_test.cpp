@@ -294,7 +294,7 @@ void TestBatchesDigitalControlsAtSynAndSuppressesDuplicateMaps()
 	mister_test::FakeInputDevice device;
 	RecordingButtons spi;
 	mister::native::NativeInputSession session(device, clock, 25);
-	assert(session.Open(Identity(), Recipe(), 100, [&](std::uint16_t buttons, std::uint64_t deadline) { return spi.Exchange(1, {Recipe().player_command, buttons}, nullptr, deadline); }).ok());
+	assert(session.Open(Identity(), Recipe(), 100, [&](const mister::native::InputSnapshot& input, std::uint64_t deadline) { return spi.Exchange(1, {Recipe().player_command, input.buttons}, nullptr, deadline); }).ok());
 	assert(session.Neutralize(101).ok());
 	Faults faults;
 	assert(session.Start(7, [&](std::uint64_t generation, mister::Error error) {
@@ -345,7 +345,7 @@ void TestAxisThresholdsCommitOnlyAtSynReport()
 	RecordingButtons spi;
 	mister::native::NativeInputSession session(device, clock, 20);
 	assert(session.Open(Identity(), Recipe(), 100).code == mister::ErrorCode::invalid_request);
-	assert(session.Open(Identity(), Recipe(), 100, [&](std::uint16_t buttons, std::uint64_t deadline) { return spi.Exchange(1, {Recipe().player_command, buttons}, nullptr, deadline); }).ok());
+	assert(session.Open(Identity(), Recipe(), 100, [&](const mister::native::InputSnapshot& input, std::uint64_t deadline) { return spi.Exchange(1, {Recipe().player_command, input.buttons}, nullptr, deadline); }).ok());
 	assert(session.Neutralize(100).ok());
 	Faults faults;
 	assert(session.Start(1, [&](std::uint64_t generation, mister::Error error) {
@@ -374,7 +374,7 @@ void TestStopCancelsJoinsNeutralizesAndNewGenerationStartsClean()
 	mister_test::FakeInputDevice device;
 	RecordingButtons spi;
 	mister::native::NativeInputSession session(device, clock, 20);
-	assert(session.Open(Identity(), Recipe(), 100, [&](std::uint16_t buttons, std::uint64_t deadline) { return spi.Exchange(1, {Recipe().player_command, buttons}, nullptr, deadline); }).ok());
+	assert(session.Open(Identity(), Recipe(), 100, [&](const mister::native::InputSnapshot& input, std::uint64_t deadline) { return spi.Exchange(1, {Recipe().player_command, input.buttons}, nullptr, deadline); }).ok());
 	assert(session.Neutralize(100).ok());
 	Faults faults;
 	auto callback = [&](std::uint64_t generation, mister::Error error) {
@@ -389,7 +389,7 @@ void TestStopCancelsJoinsNeutralizesAndNewGenerationStartsClean()
 	device.Push({mister::native::InputControl::a, 1});
 	device.Push({mister::native::InputControl::synchronize, 0});
 	assert(spi.Calls().size() == stopped_calls);
-	assert(session.Open(Identity(), Recipe(), 300, [&](std::uint16_t buttons, std::uint64_t deadline) { return spi.Exchange(1, {Recipe().player_command, buttons}, nullptr, deadline); }).ok());
+	assert(session.Open(Identity(), Recipe(), 300, [&](const mister::native::InputSnapshot& input, std::uint64_t deadline) { return spi.Exchange(1, {Recipe().player_command, input.buttons}, nullptr, deadline); }).ok());
 	assert(session.Neutralize(300).ok());
 	assert(session.Start(8, callback).code == mister::ErrorCode::invalid_request);
 	assert(session.Start(9, callback).ok());
@@ -399,7 +399,7 @@ void TestStopCancelsJoinsNeutralizesAndNewGenerationStartsClean()
 	assert((spi.Calls().back().request ==
 		std::vector<std::uint16_t>{0x02, 0x0020}));
 	assert(session.Stop(400).ok());
-	assert(session.Open(Identity(), Recipe(), 500, [&](std::uint16_t buttons, std::uint64_t deadline) { return spi.Exchange(1, {Recipe().player_command, buttons}, nullptr, deadline); }).ok());
+	assert(session.Open(Identity(), Recipe(), 500, [&](const mister::native::InputSnapshot& input, std::uint64_t deadline) { return spi.Exchange(1, {Recipe().player_command, input.buttons}, nullptr, deadline); }).ok());
 	assert(session.Neutralize(500).ok());
 	assert(session.Start(10, callback).ok());
 	assert(session.Stop(600).ok());
@@ -412,7 +412,7 @@ void TestStartRequiresSuccessfulNeutralization()
 	mister_test::FakeInputDevice device;
 	RecordingButtons spi;
 	mister::native::NativeInputSession session(device, clock, 20);
-	assert(session.Open(Identity(), Recipe(), 100, [&](std::uint16_t buttons, std::uint64_t deadline) { return spi.Exchange(1, {Recipe().player_command, buttons}, nullptr, deadline); }).ok());
+	assert(session.Open(Identity(), Recipe(), 100, [&](const mister::native::InputSnapshot& input, std::uint64_t deadline) { return spi.Exchange(1, {Recipe().player_command, input.buttons}, nullptr, deadline); }).ok());
 	Faults faults;
 	auto callback = [&](std::uint64_t generation, mister::Error error) {
 		faults.Report(generation, std::move(error));
@@ -440,7 +440,7 @@ void TestCancellationErrorStillJoinsNeutralizesAndCloses()
 		"scripted cancellation failure"};
 	RecordingButtons spi;
 	mister::native::NativeInputSession session(device, clock, 20);
-	assert(session.Open(Identity(), Recipe(), 100, [&](std::uint16_t buttons, std::uint64_t deadline) { return spi.Exchange(1, {Recipe().player_command, buttons}, nullptr, deadline); }).ok());
+	assert(session.Open(Identity(), Recipe(), 100, [&](const mister::native::InputSnapshot& input, std::uint64_t deadline) { return spi.Exchange(1, {Recipe().player_command, input.buttons}, nullptr, deadline); }).ok());
 	assert(session.Neutralize(101).ok());
 	Faults faults;
 	assert(session.Start(1, [&](std::uint64_t generation, mister::Error error) {
@@ -549,7 +549,7 @@ void TestReadUnsupportedAndSpiFaultsReportOnceWithTheirGeneration()
 		mister_test::FakeInputDevice device;
 		RecordingButtons spi;
 		mister::native::NativeInputSession session(device, clock, 20);
-		assert(session.Open(Identity(), Recipe(), 100, [&](std::uint16_t buttons, std::uint64_t deadline) { return spi.Exchange(1, {Recipe().player_command, buttons}, nullptr, deadline); }).ok());
+		assert(session.Open(Identity(), Recipe(), 100, [&](const mister::native::InputSnapshot& input, std::uint64_t deadline) { return spi.Exchange(1, {Recipe().player_command, input.buttons}, nullptr, deadline); }).ok());
 		assert(session.Neutralize(100).ok());
 		Faults faults;
 		assert(session.Start(generation, [&](std::uint64_t observed,
@@ -567,7 +567,7 @@ void TestReadUnsupportedAndSpiFaultsReportOnceWithTheirGeneration()
 		mister_test::FakeInputDevice device;
 		RecordingButtons spi;
 		mister::native::NativeInputSession session(device, clock, 20);
-		assert(session.Open(Identity(), Recipe(), 100, [&](std::uint16_t buttons, std::uint64_t deadline) { return spi.Exchange(1, {Recipe().player_command, buttons}, nullptr, deadline); }).ok());
+		assert(session.Open(Identity(), Recipe(), 100, [&](const mister::native::InputSnapshot& input, std::uint64_t deadline) { return spi.Exchange(1, {Recipe().player_command, input.buttons}, nullptr, deadline); }).ok());
 		assert(session.Neutralize(100).ok());
 		Faults faults;
 		assert(session.Start(30, [&](std::uint64_t observed, mister::Error error) {
@@ -583,7 +583,7 @@ void TestReadUnsupportedAndSpiFaultsReportOnceWithTheirGeneration()
 		mister_test::FakeInputDevice device;
 		RecordingButtons spi;
 		mister::native::NativeInputSession session(device, clock, 20);
-		assert(session.Open(Identity(), Recipe(), 100, [&](std::uint16_t buttons, std::uint64_t deadline) { return spi.Exchange(1, {Recipe().player_command, buttons}, nullptr, deadline); }).ok());
+		assert(session.Open(Identity(), Recipe(), 100, [&](const mister::native::InputSnapshot& input, std::uint64_t deadline) { return spi.Exchange(1, {Recipe().player_command, input.buttons}, nullptr, deadline); }).ok());
 		assert(session.Neutralize(100).ok());
 		spi.PushError({mister::ErrorCode::io_failed, "scripted SPI failure"});
 		Faults faults;
@@ -607,14 +607,14 @@ void TestInvalidRecipeStateAndDirectBoundaryFailuresAreContained()
 	mister::native::NativeInputSession session(device, clock, 20);
 	mister::InputRecipe invalid = Recipe();
 	invalid.player_count = 2;
-	assert(session.Open(Identity(), invalid, 100, [&](std::uint16_t buttons, std::uint64_t deadline) { return spi.Exchange(1, {Recipe().player_command, buttons}, nullptr, deadline); }).code ==
+	assert(session.Open(Identity(), invalid, 100, [&](const mister::native::InputSnapshot& input, std::uint64_t deadline) { return spi.Exchange(1, {Recipe().player_command, input.buttons}, nullptr, deadline); }).code ==
 		mister::ErrorCode::invalid_request);
 	assert(device.opened_identities.empty());
 	assert(session.Start(1, {}).code == mister::ErrorCode::invalid_request);
 	device.open_error = {mister::ErrorCode::io_failed, "discovery failed"};
-	assert(session.Open(Identity(), Recipe(), 100, [&](std::uint16_t buttons, std::uint64_t deadline) { return spi.Exchange(1, {Recipe().player_command, buttons}, nullptr, deadline); }).message == "discovery failed");
+	assert(session.Open(Identity(), Recipe(), 100, [&](const mister::native::InputSnapshot& input, std::uint64_t deadline) { return spi.Exchange(1, {Recipe().player_command, input.buttons}, nullptr, deadline); }).message == "discovery failed");
 	device.open_error = {};
-	assert(session.Open(Identity(), Recipe(), 100, [&](std::uint16_t buttons, std::uint64_t deadline) { return spi.Exchange(1, {Recipe().player_command, buttons}, nullptr, deadline); }).ok());
+	assert(session.Open(Identity(), Recipe(), 100, [&](const mister::native::InputSnapshot& input, std::uint64_t deadline) { return spi.Exchange(1, {Recipe().player_command, input.buttons}, nullptr, deadline); }).ok());
 	spi.PushError({mister::ErrorCode::io_failed, "neutral failed"});
 	assert(session.Neutralize(123).message == "neutral failed");
 	assert(spi.Calls().back().deadline == 123);
@@ -633,7 +633,7 @@ void TestSnesButtonsDeliverIndependentMasksAndStopNeutral()
 	recipe.start = 0x800;
 	recipe.x = 0x40; recipe.y = 0x80; recipe.l = 0x100;
 	recipe.r = 0x200; recipe.select = 0x400;
-	assert(session.Open(Identity(), recipe, 100, [&](std::uint16_t buttons, std::uint64_t deadline) { return spi.Exchange(1, {Recipe().player_command, buttons}, nullptr, deadline); }).ok());
+	assert(session.Open(Identity(), recipe, 100, [&](const mister::native::InputSnapshot& input, std::uint64_t deadline) { return spi.Exchange(1, {Recipe().player_command, input.buttons}, nullptr, deadline); }).ok());
 	assert(session.Neutralize(101).ok());
 	assert(session.Start(1, [](std::uint64_t, mister::Error) { assert(false); }).ok());
 	using C = mister::native::InputControl;
@@ -670,8 +670,8 @@ void TestFesSinkNeutralizesOppositeDirectionsAndRetiresGeneration()
 		mister::native::generated::FesGpButtonB, 0,
 		mister::native::generated::FesGpButtonStart};
 	std::vector<std::uint16_t> maps;
-	auto sink = [&](std::uint16_t map, std::uint64_t) {
-		maps.push_back(map);
+	auto sink = [&](const mister::native::InputSnapshot& input, std::uint64_t) {
+		maps.push_back(input.buttons);
 		return mister::Error{};
 	};
 	assert(session.Open(Identity(), recipe, 100, sink).ok());
@@ -711,6 +711,61 @@ void TestFesSinkNeutralizesOppositeDirectionsAndRetiresGeneration()
 	assert(spi.Calls().empty());
 }
 
+void TestAnalogStickPreservesAxesAndNeutralizesWithFocus()
+{
+	using mister::native::InputControl;
+	using mister::native::InputSnapshot;
+	FixedClock clock(10);
+	mister_test::FakeInputDevice device;
+	mister::native::NativeInputSession session(device, clock, 25);
+	auto recipe = Recipe();
+	recipe.analog_stick = true;
+	std::mutex mutex;
+	std::condition_variable changed;
+	std::vector<InputSnapshot> writes;
+	const auto await = [&](std::size_t count) {
+		std::unique_lock<std::mutex> lock(mutex);
+		assert(changed.wait_for(lock, std::chrono::seconds(2), [&] { return writes.size() >= count; }));
+	};
+	assert(session.Open(Identity(), recipe, 100, [&](const InputSnapshot& input, std::uint64_t) {
+		std::lock_guard<std::mutex> lock(mutex);
+		writes.push_back(input);
+		changed.notify_all();
+		return mister::Error{};
+	}).ok());
+	assert(session.Neutralize(100).ok());
+	assert(session.Start(1, [](std::uint64_t, mister::Error) { assert(false); }).ok());
+	device.Push({InputControl::horizontal, -32768});
+	device.Push({InputControl::vertical, 16384});
+	device.Push({InputControl::synchronize, 0});
+	await(2);
+	device.Push({InputControl::right, 1});
+	device.Push({InputControl::synchronize, 0});
+	await(3);
+
+	session.SetButtonDeliveryEnabled(false);
+	assert(session.Neutralize(100).ok());
+	device.Push({InputControl::horizontal, 32000});
+	device.Push({InputControl::vertical, -32000});
+	device.Push({InputControl::synchronize, 0});
+	assert(device.WaitForReads(8) && device.WaitUntilReading());
+	session.SetButtonDeliveryEnabled(true);
+	// Held axes cannot resume through a focus change until they cross neutral.
+	device.Push({InputControl::horizontal, 30000});
+	device.Push({InputControl::synchronize, 0});
+	device.Push({InputControl::horizontal, 0});
+	device.Push({InputControl::vertical, 0});
+	device.Push({InputControl::synchronize, 0});
+	device.Push({InputControl::horizontal, 32767});
+	device.Push({InputControl::vertical, -32768});
+	device.Push({InputControl::a, 1});
+	device.Push({InputControl::synchronize, 0});
+	await(5);
+	assert(session.Stop(100).ok());
+	assert((writes == std::vector<InputSnapshot>{{}, {0, -128, 64}, {recipe.right, -128, 64},
+		{}, {recipe.a, 127, -128}, {}}));
+}
+
 } // namespace
 
 int main()
@@ -730,6 +785,7 @@ int main()
 	TestLinuxCancellationRetriesEintrAndAcceptsReadableEventfd();
 	TestReadUnsupportedAndSpiFaultsReportOnceWithTheirGeneration();
 	TestInvalidRecipeStateAndDirectBoundaryFailuresAreContained();
-	puts("input_test: 14 passed");
+	TestAnalogStickPreservesAxesAndNeutralizesWithFocus();
+	puts("input_test: 15 passed");
 	return 0;
 }

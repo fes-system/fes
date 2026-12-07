@@ -12,6 +12,8 @@ The opt-in `de25-linux-dreamcast-v1` profile uses the ordinary package
 admission and Stop lifecycle with a separate local launch request for private
 BIOS and read-only GDI inputs. It must be selected explicitly and is not
 available through ordinary library Play. See the [DE25 Dreamcast WIP workflow](../misteross/boards/de25nano/dreamcast/README.md#opt-in-de25-wip-package).
+The WIP input recipe forwards the virtual gamepad's left stick to Maple,
+keeps D-pad input separate, and centers the stick when input retires.
 
 The package reader recognizes format5's sealed full base and default empty
 persona, retains both open artifacts and rechecks their exact bytes. Its package

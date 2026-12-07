@@ -272,12 +272,14 @@ RTC at power-on. The BIOS and generated media remain local user inputs.
 
 The managed GD-ROM wrapper exposes a single Maple controller on port A.
 It consumes transmit frames for the disconnected ports and leaves them to
-time out normally. This endpoint handles enumeration and controller polling
-using a neutral stick and triggers. Use a full 32-bit HPS write to
-`0x2001043c` to set the active-high button mask in bits 15–0. Read the
-same word to check the requested mask in bits 15–0 and the mask sampled by
-the most recent valid GETCOND command in bits 31–16. The mask clears when
-the guest stops. For example, Right is `0x0080` and A is `0x0004`.
+time out normally. A full 32-bit HPS write to `0x2001043c` sets active-high
+buttons in bits 15–0, signed main-stick X in bits 23–16 and signed Y in
+bits 31–24. GETCOND snapshots all three inputs together. The Maple reply
+adds 128 to each axis and leaves both triggers unpressed. Read the same
+register to check the requested buttons in bits 15–0 and the buttons
+sampled by the most recent valid GETCOND in bits 31–16. Zero releases all
+controls, and the input resets when the guest stops. For example, Right
+is `0x0080`, A is `0x0004` and full stick left with A is `0x00800004`.
 
 The board model keeps its external Maple interface by default. Set
 `BIOS_BOARD_GDROM=1 BIOS_MENU_CONTROLLER=1` on the SH-4
@@ -418,7 +420,8 @@ until Stop. No BIOS, flash or game media is distributed by the build.
 Stop holds the SH-4, ends the disc service, drains the managed scanout and
 returns to the selected idle MENU using the normal runtime lifecycle.
 The dedicated Stop refuses to stop a different core. This WIP is intended
-for kit-local use and currently offers HDMI and one digital controller.
+for kit-local use and offers HDMI and one controller with digital buttons
+and the main analog stick.
 It does not offer mixed audio, VMU, saved flash, disc swapping, or
 automatic recovery of an interrupted WIP daemon. Use Stop before changing
 the software bundle or restarting the service.

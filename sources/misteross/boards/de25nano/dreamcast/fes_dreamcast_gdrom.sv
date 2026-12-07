@@ -59,7 +59,8 @@ module fes_dreamcast_gdrom (
     logic [7:0] trace_index;
     logic [95:0] c2_snapshot;
     logic [31:0] selected_trace;
-    logic [15:0] menu_buttons, last_menu_buttons;
+    logic [31:0] menu_input;
+    logic [15:0] last_menu_buttons;
     wire select_trace = host_full_write && host_address == 'h2c;
     wire [31:0] trace_data, trace_status, trace_identity;
     wire trace_trigger = aica_release || (g2_ready && g2_valid && request_info[5:0] == 6'h3f &&
@@ -245,14 +246,14 @@ module fes_dreamcast_gdrom (
         .tx_valid(maple_tx_valid), .tx_last(maple_tx_last), .port_number(maple_port),
         .tx_operation(maple_tx_operation), .tx_data(maple_tx_data), .tx_ready(maple_tx_ready),
         .rx_ready(maple_rx_ready), .rx_valid(maple_rx_valid), .rx_last(maple_rx_last), .rx_data(maple_rx_data),
-        .buttons(menu_buttons), .last_buttons(last_menu_buttons)
+        .buttons(menu_input[15:0]), .stick(menu_input[31:16]), .last_buttons(last_menu_buttons)
     );
 
     always_ff @(posedge clk)
         if (reset || !running)
-            menu_buttons <= 0;
+            menu_input <= 0;
         else if (host_full_write && host_address == 'h3c)
-            menu_buttons <= host_writedata[15:0];
+            menu_input <= host_writedata;
 
     assign pio_ready = running && state == RESPONSE && !request_info[6];
     assign g2_ready = running && state == RESPONSE && request_info[6];
@@ -288,7 +289,7 @@ module fes_dreamcast_gdrom (
                     'h30: host_readdata <= selected_trace;
                     'h34: host_readdata <= trace_status;
                     'h38: host_readdata <= trace_identity;
-                    'h3c: host_readdata <= {last_menu_buttons, menu_buttons};
+                    'h3c: host_readdata <= {last_menu_buttons, menu_input[15:0]};
                     default: host_readdata <= 0;
                 endcase
             end

@@ -476,7 +476,7 @@ public:
 		const mister::native::Clock& clock) : events_(events), clock_(clock) {}
 	mister::Error Open(const mister::native::InputDeviceIdentity& identity,
 		const mister::InputRecipe& recipe, std::uint64_t deadline,
-		mister::native::ButtonWriter writer = {}) override
+		mister::native::InputWriter writer = {}) override
 	{
 		events_.push_back("input.resolve:" + identity.name);
 		identities.push_back(identity);
@@ -511,7 +511,7 @@ public:
 		if (!neutral_error.ok()) return neutral_error;
 		if (writer_ && recipes.back().player_command ==
 			mister::native::generated::FesGpOpcodeButtons)
-			return writer_(0, deadline);
+			return writer_({}, deadline);
 		return {};
 	}
 	mister::Error Stop(std::uint64_t deadline) override
@@ -524,7 +524,7 @@ public:
 		mister::Error result = stop_error;
 		if (result.ok() && writer_ && recipes.back().player_command ==
 			mister::native::generated::FesGpOpcodeButtons)
-			result = writer_(0, deadline);
+			result = writer_({}, deadline);
 		opened_ = false;
 		callback_ = {};
 		writer_ = {};
@@ -538,7 +538,7 @@ public:
 	mister::Error Deliver(std::uint16_t map, std::uint64_t deadline)
 	{
 		assert(static_cast<bool>(writer_));
-		return writer_(map, deadline);
+		return writer_({map}, deadline);
 	}
 	bool HasActiveCallback() const { return static_cast<bool>(callback_); }
 	std::vector<std::string>& events_;
@@ -557,14 +557,14 @@ public:
 	std::vector<std::uint64_t> neutral_deadlines;
 	std::vector<std::uint64_t> stop_deadlines;
 	std::vector<std::uint64_t> generations;
-	std::vector<mister::native::ButtonWriter> writers;
+	std::vector<mister::native::InputWriter> writers;
 	bool reject_expired_deadline = false;
 
 private:
 	const mister::native::Clock& clock_;
 	bool opened_ = false;
 	std::function<void(std::uint64_t, mister::Error)> callback_;
-	mister::native::ButtonWriter writer_;
+	mister::native::InputWriter writer_;
 };
 
 class RetainingNativeInput final : public mister::native::InputSession {
@@ -574,7 +574,7 @@ public:
 		: native_(device, clock, 25) {}
 	mister::Error Open(const mister::native::InputDeviceIdentity& identity,
 		const mister::InputRecipe& recipe, std::uint64_t deadline,
-		mister::native::ButtonWriter writer = {}) override
+		mister::native::InputWriter writer = {}) override
 	{
 		writers.push_back(writer);
 		return native_.Open(identity, recipe, deadline, std::move(writer));
@@ -597,7 +597,7 @@ public:
 	{
 		return native_.Stop(deadline);
 	}
-	std::vector<mister::native::ButtonWriter> writers;
+	std::vector<mister::native::InputWriter> writers;
 	std::vector<std::function<void(std::uint64_t, mister::Error)>> callbacks;
 
 private:
@@ -1093,7 +1093,7 @@ void TestProductionFesInputDisconnectAndGenerationRetirement()
 	assert(disconnect_faults.size() == 1 && disconnect_faults[0].generation == 1);
 
 	const std::size_t replacement_writes = mmio.writes.size();
-	assert(input.writers[0](FesGpButtonUp, 1000).ok());
+	assert(input.writers[0]({FesGpButtonUp}, 1000).ok());
 	input.callbacks[0](1,
 		{mister::ErrorCode::io_failed, "retained old-generation callback"});
 	assert(mmio.writes.size() == replacement_writes);
@@ -7120,6 +7120,15 @@ void TestStaticDispatch() {
   StaticTrial::changed_empty,StaticTrial::changed_ram,StaticTrial::program_failure})
   TestDe25StandardComputerUsesSharedDriverAndAllocatedSession(trial);
 }
+
+static void TestDreamcastControllerWord()
+{
+ using namespace mister::native;
+ assert(EncodeDreamcastInput(0, 0, 0) == 0);
+ assert(EncodeDreamcastInput(generated::FesGpButtonA, -128, 0) == 0x00800004u);
+ assert(EncodeDreamcastInput(0, 0, -128) == 0x80000000u);
+ assert(EncodeDreamcastInput(kDreamcastInputX | kDreamcastInputY, 127, 127) == 0x5b5b0600u);
+}
 namespace mister { namespace native {
 std::string Zx81CaptureDirectoryErrorForTest(const std::string&, std::string*);
 }}
@@ -7169,6 +7178,9 @@ static void TestZx81CaptureDestinationDiagnostics()
 
 int main(int argc,char** argv)
 {
+ if(argc==2&&std::strcmp(argv[1],"--dreamcast-input")==0) {
+  TestDreamcastControllerWord();return 0;
+ }
  if(argc==2&&std::strcmp(argv[1],"--zx81-capture-diagnostics")==0) {
   TestZx81CaptureDestinationDiagnostics();return 0;
  }
@@ -7202,6 +7214,7 @@ int main(int argc,char** argv)
   puts("native_hardware_test: session-display cases passed");return 0;
  }
  assert(argc==1);
+ TestDreamcastControllerWord();
  TestZx81CaptureDestinationDiagnostics();
  TestStaticDispatch();
  TestDe25FirmwareMachines();

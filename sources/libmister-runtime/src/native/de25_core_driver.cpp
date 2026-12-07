@@ -12,6 +12,7 @@
 #include "native/dreamcast/gdrom_host.h"
 
 #include <chrono>
+#include <cmath>
 #include <stdexcept>
 namespace mister { namespace native {
 using namespace generated;
@@ -440,14 +441,31 @@ CoreDriverResult De25DreamcastCoreDriver::NeutralizeButtons(const CoreDriverCont
 { return SetButtons(c, 0, d); }
 CoreDriverResult De25DreamcastCoreDriver::SetButtons(const CoreDriverContext&, std::uint16_t buttons, std::uint64_t)
 {
+    return SetControllerInput(buttons, 0, 0);
+}
+CoreDriverResult De25DreamcastCoreDriver::SetControllerInput(std::uint16_t buttons, std::int8_t x, std::int8_t y)
+{
     std::lock_guard<std::mutex> guard(registers_);
     if (!claimed_) return {{}, false, kCore};
-    // Maple active-high input bits: B/A/Start, then Up/Down/Left/Right.
+    return {Write(kButtons, EncodeDreamcastInput(buttons, x, y)), true, kCore};
+}
+std::uint32_t EncodeDreamcastInput(std::uint16_t buttons, std::int8_t x, std::int8_t y)
+{
+    // A standard Dreamcast stick is radially limited, not a square gate.
+    const int magnitude_squared = x * x + y * y;
+    if (magnitude_squared > 128 * 128) {
+        const float scale = std::sqrt(static_cast<float>(magnitude_squared)) / 128.0f;
+        x = static_cast<std::int8_t>(std::lround(x / scale));
+        y = static_cast<std::int8_t>(std::lround(y / scale));
+    }
+    // Maple buttons are inverted by the FPGA when it returns GETCOND.
     const std::uint16_t maple =
         ((buttons & FesGpButtonB) ? 2 : 0) | ((buttons & FesGpButtonA) ? 4 : 0) |
         ((buttons & FesGpButtonStart) ? 8 : 0) | ((buttons & FesGpButtonUp) ? 16 : 0) |
         ((buttons & FesGpButtonDown) ? 32 : 0) | ((buttons & FesGpButtonLeft) ? 64 : 0) |
-        ((buttons & FesGpButtonRight) ? 128 : 0);
-    return {Write(kButtons, maple), true, kCore};
+        ((buttons & FesGpButtonRight) ? 128 : 0) | ((buttons & kDreamcastInputY) ? 512 : 0) |
+        ((buttons & kDreamcastInputX) ? 1024 : 0);
+    return maple | (std::uint32_t(std::uint8_t(x)) << 16) |
+        (std::uint32_t(std::uint8_t(y)) << 24);
 }
 } } // namespace mister::native
