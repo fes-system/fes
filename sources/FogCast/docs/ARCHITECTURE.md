@@ -1182,8 +1182,8 @@ reports the matching optional snapshot metadata as active; model-specific
 snapshot checks remain in the host converter. It applies the active
 interface and reported size limits before import; the host and runtime
 validate the object again. ZX81 also
-shows the existing starter-tape shelf only when its game entry identifies
-`fes.zx81`; saved programs remain scoped to that game. Files come from the launcher machine
+shows the existing starter-tape shelf only when its game entry's package
+reads ZX81 `.p` programs; saved programs remain scoped to that game. Files come from the launcher machine
 (home, mounted media and accessible library roots); saved FogCast host drives are browsed through drive-relative storage APIs. Import, insert and eject retain the session captured when
 the selector opened. Session-display admission checks the captured generation,
 observed memory and display interfaces, and a supported observed unit 0 for disk
@@ -3228,7 +3228,8 @@ encryption. Its general API remains on loopback. Every source request requires
 `Authorization: Bearer <token>`. The separate source listener serves only
 `GET /api/v1/library/core-entries` and the existing
 `GET /api/v1/mesh/content/source` and `/object` content reads. Its core-entry
-document contains locally owned ZX81 cassette entries with stored media of
+document contains locally owned cassette entries whose installed package
+reads ZX81 `.p` programs (`protocol.ReadsZX81ProgramTapes`), with stored media of
 1–16,384 bytes and no expansion selection. It omits firmware bindings and
 imported source entries. Content reads expose only those exported cassettes;
 the source cannot launch, configure, or own the receiving kit.
@@ -3258,7 +3259,9 @@ operations are unavailable on the paired launcher and source listeners.
 
 Refresh creates ordinary visible library entries without downloading their
 cassettes. The receiving host must already have the source entry's exact sealed
-ZX81 package installed; other packages and media roles are skipped. Firmware
+package installed, for the same core id, with a cassette unit that reads ZX81
+`.p` programs; other packages and media roles are skipped. No core id is
+named: a Timex model or a community ZX81 core shares tapes the same way. Firmware
 is selected on the kit through the existing machine setup. A durable mapping
 of source ID and source game ID gives each imported title a stable local game
 ID, including when titles have identical names. Refresh keeps that first
@@ -4788,7 +4791,10 @@ retains the captured package and previous media ID for compare-and-swap; expansi
 import does not fit the asset. Catalogue schema 16 adds optional `in_progress`
 presentation, without changing immutable admission or shared wire definitions.
 The hardware projection carries each setup's core ID through the tenfoot action;
-bundled starter cassettes appear only for `fes.zx81`. ZX80 next-start setup
+bundled starter cassettes appear only where the entry's installed package
+declares a `fes.media.zx81-tape` cassette unit taking `.p` programs
+(`protocol.ReadsZX81ProgramTapes`), so the ZX81 and Timex models get them and
+the ZX80 does not. ZX80 next-start setup
 imports raw `.o` cassettes; ZX81 and Timex setups import `.p` programs. The
 live-media selector continues to admit `.p` only. Machine-bound
 tape-shelf reads apply the same starter filter, including the live picker.

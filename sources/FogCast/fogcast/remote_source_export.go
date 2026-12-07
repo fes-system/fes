@@ -22,8 +22,9 @@ type librarySourceCatalog interface {
 	CoreEntrySlotExpansions(context.Context, string) ([]catalog.CoreEntrySlotExpansion, error)
 }
 
-// LibrarySourceEntries returns the supported, locally owned ZX81 cassette
-// entries. Firmware and expansion selections remain with their own host.
+// LibrarySourceEntries returns the locally owned cassette entries whose
+// installed package reads ZX81 .p programs. Firmware and expansion selections
+// remain with their own host.
 func (s *Service) LibrarySourceEntries(ctx context.Context) ([]catalog.CoreEntry, error) {
 	if s == nil || s.catalog == nil {
 		return nil, errors.New("library source catalog unavailable")
@@ -38,9 +39,15 @@ func (s *Service) LibrarySourceEntries(ctx context.Context) ([]catalog.CoreEntry
 	}
 	result := make([]catalog.CoreEntry, 0)
 	for _, entry := range entries {
-		if entry.CoreID != "fes.zx81" || entry.MediaRole != "cassette" ||
+		if entry.MediaRole != "cassette" ||
 			protocol.ValidateGameID(entry.GameID) != nil || protocol.ValidateDigest(entry.PackageID) != nil ||
 			protocol.ValidateDigest(entry.MediaID) != nil || strings.TrimSpace(entry.Title) == "" {
+			continue
+		}
+		// Only a cassette the entry's own installed package reads as a ZX81
+		// .p program is shared; the reader applies the same check.
+		inspection, err := s.installedCoreInspection(ctx, entry.PackageID)
+		if err != nil || inspection.Descriptor.Core.ID != entry.CoreID || !protocol.ReadsZX81ProgramTapes(inspection.Descriptor) {
 			continue
 		}
 		if remote, ok := s.catalog.(interface {

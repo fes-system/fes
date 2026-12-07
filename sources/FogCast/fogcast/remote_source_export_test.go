@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/DeanoC/FogCast/catalog"
+	"github.com/DeanoC/FogCast/corepackage"
 	"github.com/DeanoC/FogCast/internal/meshcontent"
 )
 
@@ -38,6 +39,20 @@ func (s *sourceCatalogFixture) IsRemoteSourceEntry(_ context.Context, id string)
 	return id == s.remote, s.remoteError
 }
 
+// sourcePackageFixture answers Inspect for installed package ids only.
+type sourcePackageFixture struct {
+	corePackageStore
+	installed map[string]corepackage.Descriptor
+}
+
+func (s *sourcePackageFixture) Inspect(_ context.Context, id string) (corepackage.Inspection, error) {
+	descriptor, ok := s.installed[id]
+	if !ok {
+		return corepackage.Inspection{}, corepackage.ErrPackageNotFound
+	}
+	return corepackage.Inspection{PackageID: id, Descriptor: descriptor}, nil
+}
+
 func TestLibrarySourceExportsOnlyLocalZX81Cassettes(t *testing.T) {
 	ctx := context.Background()
 	store, err := catalog.Open(filepath.Join(t.TempDir(), "library.sqlite3"))
@@ -46,10 +61,17 @@ func TestLibrarySourceExportsOnlyLocalZX81Cassettes(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	fixture := &sourceCatalogFixture{Store: store}
-	// No target client or package store is installed: source reads must not
-	// depend on a connected kit, firmware, or the executor inventory.
-	service := &Service{catalog: fixture}
-	pkg := strings.Repeat("a", 64)
+	// No target client is installed: source reads must not depend on a
+	// connected kit, firmware, or the executor inventory. Only the host's own
+	// installed packages say which cassettes are ZX81 programs.
+	pkg, noTape, missing := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64)
+	tapeUnit := func(core string, interfaces ...corepackage.Interface) corepackage.Descriptor {
+		return corepackage.Descriptor{Core: corepackage.Core{ID: core}, ABI: corepackage.Contract{ID: "fes.computer", Major: 1}, Interfaces: interfaces}
+	}
+	service := &Service{catalog: fixture, corePackages: &sourcePackageFixture{installed: map[string]corepackage.Descriptor{
+		pkg:    tapeUnit("community.zx81-clone", corepackage.Interface{ID: "fes.media.zx81-tape", Major: 1, Required: true}),
+		noTape: tapeUnit("community.zx81-clone"),
+	}}}
 	putMedia := func(data []byte) catalog.CoreMedia {
 		t.Helper()
 		media, _, err := store.ImportCoreMedia(ctx, data)
@@ -58,27 +80,33 @@ func TestLibrarySourceExportsOnlyLocalZX81Cassettes(t *testing.T) {
 		}
 		return media
 	}
-	create := func(title, core, role string, media catalog.CoreMedia) catalog.CoreEntry {
+	createFor := func(title, core, pkgID, role string, media catalog.CoreMedia) catalog.CoreEntry {
 		t.Helper()
-		entry, err := store.CreateCoreMediaEntry(ctx, title, core, pkg, role, media.MediaID)
+		entry, err := store.CreateCoreMediaEntry(ctx, title, core, pkgID, role, media.MediaID)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return entry
 	}
+	create := func(title, core, role string, media catalog.CoreMedia) catalog.CoreEntry {
+		t.Helper()
+		return createFor(title, core, pkg, role, media)
+	}
 	good := putMedia([]byte("cassette"))
-	entry, err := store.CreateFirmwareRequiredEntry(ctx, "Cassette", "fes.zx81", pkg, "cassette", good.MediaID)
+	entry, err := store.CreateFirmwareRequiredEntry(ctx, "Cassette", "community.zx81-clone", pkg, "cassette", good.MediaID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	other := putMedia([]byte("not exported"))
-	create("Not a cassette", "fes.zx81", "blob", other)
+	create("Not a cassette", "community.zx81-clone", "blob", other)
 	create("Other core", "fes.spectrum", "cassette", other)
+	createFor("No tape unit", "community.zx81-clone", noTape, "cassette", other)
+	createFor("Not installed", "community.zx81-clone", missing, "cassette", other)
 	large := putMedia(bytes.Repeat([]byte{1}, 16385))
-	create("Too large", "fes.zx81", "cassette", large)
-	fixture.legacy = create("Legacy expansion", "fes.zx81", "cassette", other).GameID
-	fixture.slot = create("Slot expansion", "fes.zx81", "cassette", other).GameID
-	fixture.remote = create("Remote source", "fes.zx81", "cassette", other).GameID
+	create("Too large", "community.zx81-clone", "cassette", large)
+	fixture.legacy = create("Legacy expansion", "community.zx81-clone", "cassette", other).GameID
+	fixture.slot = create("Slot expansion", "community.zx81-clone", "cassette", other).GameID
+	fixture.remote = create("Remote source", "community.zx81-clone", "cassette", other).GameID
 	got, err := service.LibrarySourceEntries(ctx)
 	if err != nil || len(got) != 1 || got[0].GameID != entry.GameID || got[0].FirmwareRequired {
 		t.Fatalf("source entries=%+v err=%v", got, err)
