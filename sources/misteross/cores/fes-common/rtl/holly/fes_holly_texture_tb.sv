@@ -101,9 +101,15 @@ module fes_holly_texture_tb;
         end
     end
 
-    task automatic packet(input logic [31:0] words[8], input int first_word = 0);
+    task automatic packet(input logic [31:0] words[8], input int first_word = 0,
+                          input bit stall_last = 0);
         for (int i = first_word; i < 8; ++i) begin
             @(negedge clk);
+            if (stall_last && i == 7) begin
+                ta_valid = 0;
+                ta_data = 0;
+                repeat (2) @(negedge clk);
+            end
             ta_valid = 1;
             ta_last = i == 7;
             ta_data = words[i];
@@ -181,14 +187,15 @@ module fes_holly_texture_tb;
         list_init = 0;
         texture_invalidate = 0;
         // Type 2 supplies both face colors in the second header transfer.
+        // Stall its final blue component and check that the packet uses it.
         packet('{32'h808c00ae,32'hc8800000,32'h208800c0,32'h10000020,0,0,0,0});
-        packet('{32'h3f800000,32'h3f800000,0,0,32'h3f800000,0,32'h3f800000,0});
+        packet('{32'h3f800000,32'h3f800000,0,0,32'h3f800000,0,32'h3f800000,32'h3f800000},0,1);
         packet('{32'he0000000,0,0,32'h3f800000,0,0,32'h3f000000,32'h3f000000});
         packet('{32'he0000000,32'h41000000,0,32'h3f800000,0,0,32'h3f000000,32'h3f000000});
         packet('{32'hf0000000,0,32'h41000000,32'h3f800000,0,0,32'h3f000000,32'h3f000000});
         packet('{default:0});
         render_frame();
-        assert (primitive_count == 1 && pixels[1][1] == 16'h7be0)
+        assert (primitive_count == 1 && pixels[1][1] == 16'h7bef)
             else $fatal(1, "split intensity produced %h", pixels[1][1]);
         list_init = 1;
         @(negedge clk);
