@@ -11,13 +11,45 @@ if {[get_collection_size $hdmi_irq_pin] != 1 || [get_collection_size $hdmi_irq_f
     error "DE25 HDMI interrupt requires exactly two stages and one raw first-stage D pin"
 }
 set_false_path -from $hdmi_irq_pin -to $hdmi_irq_first
-set computer_aclr [get_pins -compatibility_mode -nocase -nowarn {fes_video_inst|config_reset|sync_regs*|aclr fes_video_inst|pixel_reset|sync_regs*|aclr}]
-set computer_clrn [get_pins -compatibility_mode -nocase -nowarn {fes_video_inst|config_reset|sync_regs*|clrn fes_video_inst|pixel_reset|sync_regs*|clrn}]
+set computer_aclr [get_pins -compatibility_mode -nocase -nowarn {fes_video_inst|config_reset|sync_regs*|aclr}]
+set computer_clrn [get_pins -compatibility_mode -nocase -nowarn {fes_video_inst|config_reset|sync_regs*|clrn}]
 set computer_clear_count [expr {[get_collection_size $computer_aclr] + [get_collection_size $computer_clrn]}]
-if {$computer_clear_count != 4} {error "DE25 computer requires four HDMI reset ingress pins"}
+if {$computer_clear_count != 2} {error "DE25 computer requires two reference HDMI reset ingress pins"}
 if {[get_collection_size $computer_aclr] > 0} {set_false_path -to $computer_aclr}
 if {[get_collection_size $computer_clrn] > 0} {set_false_path -to $computer_clrn}
-post_message -type info "DE25 computer HDMI reset ingress pins: $computer_clear_count (expected4)"
+post_message -type info "DE25 computer HDMI reset ingress pins: $computer_clear_count (expected2)"
+# The board qualifies PLL/configuration reset in the reference domain. Pixel
+# visibility uses a retained token/reply handshake with ordinary data crossings.
+# Cut only each registered source-to-first-stage D path.
+foreach {visibility_source visibility_stage0 visibility_stage1} {
+    {fes_video_inst|visible_allow} {fes_video_inst|visible_sync[0]} {fes_video_inst|visible_sync[1]}
+    {fes_video_inst|visibility_epoch} {fes_video_inst|visibility_epoch_sync[0]} {fes_video_inst|visibility_epoch_sync[1]}
+    {fes_video_inst|visibility_ack} {fes_video_inst|visibility_ack_sync[0]} {fes_video_inst|visibility_ack_sync[1]}
+    {fes_video_inst|hdmi_active} {fes_video_inst|active_sync[0]} {fes_video_inst|active_sync[1]}
+} {
+    set visibility_source_reg [get_registers $visibility_source]
+    set visibility_stage0_reg [get_registers $visibility_stage0]
+    set visibility_stage1_reg [get_registers $visibility_stage1]
+    set visibility_stage0_d [get_pins -compatibility_mode -nocase -nowarn "${visibility_stage0}|D"]
+    foreach visibility_nodes [list $visibility_source_reg $visibility_stage0_reg $visibility_stage1_reg $visibility_stage0_d] {
+        if {[get_collection_size $visibility_nodes] != 1} {error "DE25 visibility requires one source, two stages and the first D pin"}
+    }
+    set_false_path -from $visibility_source_reg -to $visibility_stage0_d
+}
+set ready_source_reg [get_registers {fes_video_inst|hdmi_config|READY}]
+set ready_stage0_reg [get_registers {fes_video_inst|hdmi_ready_sync[0]}]
+set ready_stage1_reg [get_registers {fes_video_inst|hdmi_ready_sync[1]}]
+set ready_stage0_d [get_pins -compatibility_mode -nocase -nowarn {fes_video_inst|hdmi_ready_sync[0]|D}]
+foreach ready_nodes [list $ready_source_reg $ready_stage0_reg $ready_stage1_reg $ready_stage0_d] {
+    if {[get_collection_size $ready_nodes] != 1} {error "DE25 HDMI readiness requires one source, two stages and the first D pin"}
+}
+set_false_path -from $ready_source_reg -to $ready_stage0_d
+set hdmi_output_aclr [get_pins -compatibility_mode -nocase -nowarn {fes_video_inst|output_release[*]|aclr}]
+set hdmi_output_clrn [get_pins -compatibility_mode -nocase -nowarn {fes_video_inst|output_release[*]|clrn}]
+set hdmi_output_clear_count [expr {[get_collection_size $hdmi_output_aclr] + [get_collection_size $hdmi_output_clrn]}]
+if {$hdmi_output_clear_count != 2} {error "DE25 HDMI requires two output-reset ingress pins"}
+if {[get_collection_size $hdmi_output_aclr] > 0} {set_false_path -to $hdmi_output_aclr}
+if {[get_collection_size $hdmi_output_clrn] > 0} {set_false_path -to $hdmi_output_clrn}
 # The computer runs on the preserved peripheral clock. No new GP control CDC,
 # clock groups or FIFO cuts are introduced. Receiver-only HDMI limits are below;
 # external I2C timing and the board electrical/skew/load contract remain open.

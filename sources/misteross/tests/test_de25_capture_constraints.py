@@ -38,7 +38,8 @@ proc get_pins {args} {
     set pattern [lindex $args end]
     if {[string first hdmi_irq_sync $pattern]>=0} {return [nodes [expr {$fault eq "irq-pin" ? 0 : 1}]]}
     if {[string first clrn $pattern]>=0} {return {}}
-    if {[string first sync_regs $pattern]>=0} {return [nodes 4]}
+    if {[string first sync_regs $pattern]>=0} {return [nodes 2]}
+    if {[string first output_release $pattern]>=0} {return [nodes [expr {$fault eq "output-reset" ? 1 : 2}]]}
     if {[string first pixel_transport_reset_release $pattern]>=0} {
         return [nodes [expr {$fault eq "pixel-reset" ? 1 : 2}]]
     }
@@ -76,10 +77,10 @@ foreach command {set_net_delay set_data_delay set_max_skew set_max_delay set_min
     proc $command {args} {global bounds; lappend bounds $args}
 }
 '''
-        for fault in ('none','old-reset','metadata','token','pixel-reset','ready',
+        for fault in ('none','old-reset','metadata','token','pixel-reset','ready','output-reset',
                       'hdmi-master','hdmi-multiple','hdmi-target','hdmi-clock-pad','hdmi-data','irq-stages','irq-pin','irq-raw'):
             script='set fault '+fault+'\n'+stub+'\nsource {'+str(SDC)+'}\n'
-            script+='if {[llength $cuts]!=6 || [llength $bounds]!=5} {error "timing contract lost cuts or metadata bounds"}\nputs PASS\n'
+            script+='if {[llength $cuts]!=12 || [llength $bounds]!=5} {error "timing contract lost cuts or metadata bounds"}\nputs PASS\n'
             script+='''
 if {[llength $clocks]!=2 || [llength $delays]!=2 || $uncertainty!=1} {error "HDMI timing contract lost"}
 set forwarded [lindex $clocks 1]
