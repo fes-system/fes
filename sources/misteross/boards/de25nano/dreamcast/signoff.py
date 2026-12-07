@@ -1121,7 +1121,7 @@ FOOTPRINT_QDB = '905eda7ac62221c810dceabd16b44ec824b585e16c031c0d7c0df56f1f760e9
 FOOTPRINT_RECORD = '6a4c4db26bc1b2d58bc4db517572454716d0669e10bee20a23119ddd750de956'
 FOOTPRINT_DRC = '45b97c346ccf7ef2edfbdafe7b5a77e69055e02e811b5ecd8639ba716358d234'
 FOOTPRINT_STA = '06c1bd805bc078d9636015c472e09a054160c405f3f06b7c555e7a4b6f7d3f14'
-FOOTPRINT_STA_BINARY = '6cc616bf4a84adac9101ced743fc451a022d4088a53baeeed6f502d796e7e78a'
+FOOTPRINT_STA_BINARY = '6cc616bf4a84adac9101ced743fc451a022d4088a53baeeed6f502d794e7e78a'
 FOOTPRINT_ISP = PVR_MACHINE + 'pvr_display|soft_reset[1]~R6_X61_Y24_N0_I3_dff'
 FOOTPRINT_CONTROLLER = GUEST + 'controller_sync[1]'
 FOOTPRINT_COPIES = tuple(FOOTPRINT_CONTROLLER + '~DUPLICATE_Duplicate' + suffix
@@ -1327,6 +1327,7 @@ def collect(directory, review, quartus_sta):
     require(bindings(copied) == fit, 'private review copy differs from the fitted database')
     tool = Path(quartus_sta).resolve()
     digest = a.sha(tool)
+    supplemental = footprint_commands(tool, copied / 'combined/hps/project', reports) if footprint else []
     drc = (directory / 'combined/hps/project/output_files/golden_top.tq.drc.signoff.rpt').read_text()
     command = signoff_command(tool, copied / 'combined/hps/project', reports, pvr_tension_endpoints(drc),
                               [row[0] for row in trace_snapshot_rows(drc)])
@@ -1335,7 +1336,6 @@ def collect(directory, review, quartus_sta):
         # fit reports many more endpoints. The managed job still has its
         # own cap in addition to this bounded STA subprocess.
         subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT, check=True, timeout=600)
-    supplemental = footprint_commands(tool, copied / 'combined/hps/project', reports) if footprint else []
     for extra in supplemental:
         with (output / (extra[-1] + '.log')).open('wb') as stream:
             subprocess.run(extra, stdout=stream, stderr=subprocess.STDOUT, check=True, timeout=600)
