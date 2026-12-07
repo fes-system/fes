@@ -208,9 +208,11 @@ python3 scripts/nightly_catalog.py stage --store ~/fes-scratch/nightly-catalog/s
 cells it published. `upload --feed DIR --host HOST` copies a staged feed to
 a new `generations/nightly-gen-*` directory on the catalog origin (hard
 links into the previous generation for unchanged blobs) and switches
-`v2/nightly` to it; the previous generation stays for rollback. The origin's
-Caddy site serves `channel-key.json` and its `.sig` with `no-cache`, like the
-index. Upload only from a host that already trusts the origin's SSH host key.
+`v2/nightly` to it; the previous generation stays for rollback. Before the
+first upload, widen the origin's Caddy `@index` matcher to
+`^/v2/[^/]+/(index|channel-key)\.json(\.sig)?$` so the certificate is served
+`no-cache` like the index. Upload only from a host that already trusts the
+origin's SSH host key.
 
 ### Powerboat and chip deployment
 
