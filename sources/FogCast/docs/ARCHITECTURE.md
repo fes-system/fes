@@ -3658,11 +3658,15 @@ as `room.core_presentations()`, and `stdlib/systems.lua` groups the rows by
 `family_id`. A core whose entry has no `presentation` (or a kit with no
 catalog store) gets no family row; Home still lists it from `kit.cores`, and
 `systems.row`/`systems.family` give rooms a bare row named by
-`room.core_name`.
+`room.core_name`. Family icons, marks and grounds are UI art in
+`stdlib/families.lua`, keyed by family id; a family without art draws its
+mark.
 
 A family tile summarizes its models and readiness. Its Open action enters the
-family's core screen (`example.core`), or the matching workbench for a family
-without a core screen, with a machine entry's `game_id` and `core_id`; it never
+room the core's catalog `presentation.room` names (`example.core` for the
+machines with a core screen, `example.coleco-arcade` for ColecoVision), or the
+shared `example.system` setup when it names none, with a machine entry's
+`game_id` and `core_id`; it never
 launches a core directly. When a family needs firmware, Open enters that same
 screen or workbench, where setup and firmware controls are available. Details groups the models by state and shows the library
 count. Recently played launches its selected title directly. On compact Home,

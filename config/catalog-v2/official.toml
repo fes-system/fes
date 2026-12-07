@@ -62,6 +62,7 @@ archive = "fcore/de10_nano/fes.zx81.fcore"
   model = "ZX81"
   media = "Cassette .p"
   hint = "Type LOAD \"\", then RUN."
+  room = "example.core"
 
   [[cores.presentation.facts]]
   label = "Memory"
@@ -96,6 +97,7 @@ archive = "fcore/de10_nano/fes.zx80.fcore"
   model = "ZX80"
   media = "Cassette .p"
   hint = "Choose a saved program before starting."
+  room = "example.core"
 
 [[cores]]
 core_id = "fes.ts1000"
@@ -122,6 +124,7 @@ archive = "fcore/de10_nano/fes.ts1000.fcore"
   model = "TS1000"
   media = "Cassette .p"
   hint = "Type LOAD \"\", then RUN."
+  room = "example.core"
 
 [[cores]]
 core_id = "fes.ts1500"
@@ -148,6 +151,7 @@ archive = "fcore/de10_nano/fes.ts1500.fcore"
   model = "TS1500"
   media = "Cassette .p"
   hint = "Type LOAD \"\", then RUN."
+  room = "example.core"
 
 [[cores]]
 core_id = "fes.coleco"
@@ -171,6 +175,7 @@ archive = "fcore/de10_nano/fes.coleco.fcore"
   mark = "COLECO"
   media = "Linked cartridge"
   hint = "Select the cartridge ROM in system setup."
+  room = "example.coleco-arcade"
 
 [[cores]]
 core_id = "fes.apple2"
@@ -220,6 +225,7 @@ archive = "fcore/de10_nano/fes.c64.fcore"
   media = "Disk .d64"
   hint = "Drive  ·  1541  ·  unit 0"
   drive = "Drive 8"
+  room = "example.core"
 
   [[cores.presentation.facts]]
   label = "Memory"
@@ -262,6 +268,7 @@ archive = "fcore/de10_nano/fes.c64-ntsc.fcore"
   media = "Disk .d64"
   hint = "Drive  ·  1541  ·  unit 0"
   drive = "Drive 8"
+  room = "example.core"
 
   [[cores.presentation.facts]]
   label = "Memory"
@@ -304,6 +311,7 @@ archive = "fcore/de10_nano/fes.c64-early-ntsc.fcore"
   media = "Disk .d64"
   hint = "Drive  ·  1541  ·  unit 0"
   drive = "Drive 8"
+  room = "example.core"
 
   [[cores.presentation.facts]]
   label = "Memory"
@@ -346,6 +354,7 @@ archive = "fcore/de10_nano/fes.c64-pal-n.fcore"
   media = "Disk .d64"
   hint = "Drive  ·  1541  ·  unit 0"
   drive = "Drive 8"
+  room = "example.core"
 
   [[cores.presentation.facts]]
   label = "Memory"
@@ -388,6 +397,7 @@ archive = "fcore/de10_nano/fes.c64c.fcore"
   media = "Disk .d64"
   hint = "Drive  ·  1541  ·  unit 0"
   drive = "Drive 8"
+  room = "example.core"
 
   [[cores.presentation.facts]]
   label = "Memory"
@@ -430,6 +440,7 @@ archive = "fcore/de10_nano/fes.c64c-ntsc.fcore"
   media = "Disk .d64"
   hint = "Drive  ·  1541  ·  unit 0"
   drive = "Drive 8"
+  room = "example.core"
 
   [[cores.presentation.facts]]
   label = "Memory"
@@ -471,6 +482,7 @@ archive = "fcore/de10_nano/fes.spectrum.fcore"
   model = "48K"
   media = "Tape or snapshot"
   hint = "Tape .tzx / .tap / .pzx / .csw; snapshot .z80 / .sna"
+  room = "example.core"
 
   [[cores.presentation.facts]]
   label = "Memory"
@@ -512,6 +524,7 @@ archive = "fcore/de10_nano/fes.spectrum128.fcore"
   model = "128K/+2"
   media = "Tape or snapshot"
   hint = "Tape .tzx / .tap / .pzx / .csw; snapshot .z80 / .sna"
+  room = "example.core"
 
   [[cores.presentation.facts]]
   label = "Memory"
@@ -548,6 +561,7 @@ archive = "fcore/de10_nano/fes.spectrum-plus3.fcore"
   cassette = "Tape or snapshot"
   hint = "Disk .dsk; snapshot .z80 / .sna"
   drive = "Drive A"
+  room = "example.core"
 
   [[cores.presentation.facts]]
   label = "Memory"
@@ -596,6 +610,7 @@ archive = "fcore/de10_nano/fes.pentagon.fcore"
   cassette = "Tape or snapshot"
   hint = "Disk .trd; tape .tzx / .tap / .pzx / .csw"
   drive = "Drive A"
+  room = "example.core"
 
   [[cores.presentation.facts]]
   label = "Memory"
@@ -677,6 +692,7 @@ archive = "fcore/de10_nano/fes.atari-st.fcore"
   hint = "Drive A  ·  raw .st disk"
   drive = "Drive A"
   shelf = true
+  room = "example.core"
 
   [[cores.presentation.facts]]
   label = "Memory"
@@ -719,6 +735,7 @@ archive = "fcore/de10_nano/fes.pcxt-dos.fcore"
   hint = "Drive A  ·  360 KiB floppy image"
   drive = "Drive A"
   shelf = true
+  room = "example.core"
 
   [[cores.presentation.facts]]
   label = "Firmware"

@@ -378,7 +378,7 @@ func (r *Instance) luaCorePresentations(L *lua.LState) int {
 		for k, v := range map[string]string{
 			"id": c.CoreID, "label": c.Label, "family_id": c.FamilyID, "family_label": p.FamilyLabel,
 			"mark": p.Mark, "model": p.Model, "media": p.Media, "disk": p.Disk,
-			"cassette": p.Cassette, "hint": p.Hint, "drive": p.Drive,
+			"cassette": p.Cassette, "hint": p.Hint, "drive": p.Drive, "room": p.Room,
 		} {
 			if v != "" {
 				row.RawSetString(k, lua.LString(v))

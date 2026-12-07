@@ -38,3 +38,14 @@ func TestPresentationValidatesAndRoundTrips(t *testing.T) {
 		}
 	}
 }
+
+func TestPresentationRoomMustBeARoomID(t *testing.T) {
+	if err := validatePresentationV2(PresentationV2{Room: "example.core"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"Example Core", "../core", "example core"} {
+		if err := validatePresentationV2(PresentationV2{Room: bad}); err == nil {
+			t.Errorf("room %q accepted", bad)
+		}
+	}
+}

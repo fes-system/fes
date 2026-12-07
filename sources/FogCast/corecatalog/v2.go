@@ -191,6 +191,10 @@ type PresentationV2 struct {
 	Drive    string   `json:"drive,omitempty" toml:"drive"`
 	Shelf    bool     `json:"shelf,omitempty" toml:"shelf"`
 	Facts    []FactV2 `json:"facts,omitempty" toml:"facts"`
+	// Room is the id of the room a family tile opens for this core, such as
+	// example.core for a machine with its own core screen. Empty opens the
+	// shared system setup room.
+	Room string `json:"room,omitempty" toml:"room"`
 }
 
 // FactV2 is one fixed fact the machine screen lists, such as Memory: 48K.
@@ -209,6 +213,9 @@ func validatePresentationV2(p PresentationV2) error {
 		if err := cleanText(v, false, 128, false); err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
+	}
+	if p.Room != "" && !name.MatchString(p.Room) {
+		return errors.New("room: invalid room id")
 	}
 	if len(p.Facts) > maxPresentationFacts {
 		return errors.New("too many facts")
