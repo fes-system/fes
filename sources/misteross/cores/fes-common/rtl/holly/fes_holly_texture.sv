@@ -161,7 +161,7 @@ module fes_holly_texture (
             interleaved[2*i+:2] = {x[i] & minor_mask[i], y[i] & minor_mask[i]};
         major = width_log > height_log ? x : y;
         return linear_texture ? ((20'(y) << width_log) | 20'(x)) :
-               interleaved | (20'(major) >> minor_log << {minor_log, 1'b0});
+               interleaved | ({10'b0, major & ~minor_mask} << minor_log);
     endfunction
 
     function automatic logic [19:0] sample_coord(input logic signed [17:0] uv, input logic [3:0] size_log);
