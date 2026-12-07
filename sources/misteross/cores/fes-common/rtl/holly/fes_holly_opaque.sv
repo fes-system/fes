@@ -11,6 +11,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
     input  logic cmd_depth_equal, visibility, resolve, sorted_translucent, punch_through,
     input  logic [7:0] alpha_ref,
     input  logic [1:0] fog_mode, fog_table_wstrb,
+    input  logic [3:0] mip_d_adjust,
     input  logic [23:0] fog_rgb,
     input  logic [15:0] fog_density, fog_table_data,
     input  logic [6:0] fog_table_word,
@@ -83,14 +84,59 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
             triangle_depth_equal <= cmd_depth_equal;
         end
 
+    logic mip_span_valid;
+    logic [4:0] mip_span_dx;
+    logic signed [2:0][46:0] mip_edges, mip_dx, mip_dy;
     fes_holly_triangle triangle (
         .clk, .reset, .tri_valid(submit_triangle), .clip_rows(!resolve_pass), .skip_depth(resolve_pass), .span_first(resolve ? span_first : 10'd0), .span_last_x, .tri_ready, .tri_x, .tri_y, .tri_depth,
-        .fragment_valid, .fragment_ready, .wide_coordinates,
+        .fragment_valid, .fragment_ready, .wide_coordinates, .mip_span_valid, .mip_span_dx, .mip_edges, .mip_dx, .mip_dy,
         .fragment_x, .fragment_y, .fragment_depth, .triangle_area, .fragment_weights
     );
 
     if (TEXTURES) begin : texture_raster
         logic [71:0] active_material;
+        logic [3:0] mip_drop, level_drop;
+        logic [2:0] mip_epoch, plane_tag, plane_size, level_tag;
+        logic [3:0] active_bias, plane_bias;
+        logic plane_valid, level_valid, mip_pending;
+        logic signed [17:0] mip_w, mip_wx, mip_wy, mip_u, mip_ux, mip_uy, mip_v, mip_vx, mip_vy;
+        logic signed [7:0] w_exp, uv_exp;
+
+        // Start perspective interpolation in parallel with LOD setup.
+        // The sampler only waits if a fragment reaches address generation
+        // before LOD is ready. A short, uncovered span may retire first.
+        always_ff @(posedge clk) begin
+            if (reset) begin
+                mip_epoch <= 0;
+                mip_drop <= 0;
+                mip_pending <= 0;
+            end else if (submit_triangle) begin
+                mip_epoch <= mip_epoch + 1'b1;
+                mip_drop <= 0;
+                active_bias <= mip_d_adjust;
+                mip_pending <= resolve && material[70] && material[63] && !material[65];
+            end else if (level_valid && level_tag == mip_epoch) begin
+                mip_drop <= level_drop;
+                mip_pending <= 0;
+            end
+        end
+
+        fes_holly_mip_planes planes (
+            .clk,.reset,.valid(mip_span_valid && mip_pending),
+            .span_dx(mip_span_dx),.edge_start(mip_edges),.edge_dx(mip_dx),.edge_dy(mip_dy),.z(depth),.u,.v,
+            .tag(mip_epoch),.size(active_material[57:55]),.bias(active_bias),
+            .out_valid(plane_valid),.out_tag(plane_tag),.out_size(plane_size),.out_bias(plane_bias),
+            .w_exponent(w_exp),.uv_exponent(uv_exp),
+            .ww(mip_w),.wx(mip_wx),.wy(mip_wy),.uu(mip_u),.ux(mip_ux),.uy(mip_uy),
+            .vv(mip_v),.vx(mip_vx),.vy(mip_vy)
+        );
+        fes_holly_mip_metric lod (
+            .clk,.reset,.valid(plane_valid),
+            .w(mip_w),.wx(mip_wx),.wy(mip_wy),.u(mip_u),.ux(mip_ux),.uy(mip_uy),.v(mip_v),.vx(mip_vx),.vy(mip_vy),
+            .w_exponent(w_exp),.uv_exponent(uv_exp),.base_size(plane_size),.bias(plane_bias),
+            .tag(plane_tag),.out_valid(level_valid),.out_tag(level_tag),.reduction(level_drop)
+        );
+
         logic signed [2:0][17:0] u, v;
         logic [2:0][23:0] depth;
         logic half_offset, sampler_ready, enqueue, dequeue;
@@ -192,7 +238,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
             .fragment_ready(sampler_ready), .weights(fragment_weights),
             .depth, .u, .v, .texture_format(active_material[67:66]), .linear_texture(active_material[65]),
             .vq(active_material[69]), .mipmapped(active_material[70]),
-            .material(active_material[62:0]), .packed_gouraud(active_material[64]),
+            .mip_drop, .mip_pending, .material(active_material[62:0]), .packed_gouraud(active_material[64]),
             .vertex_colors(colors), .vertex_offsets(offsets), .half_offset,
             .read_valid(texture_valid), .read_ready(texture_ready),
             .read_address(texture_address), .read_data(texture_data),
@@ -202,6 +248,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
         assign perspective_dividing = 0;
         logic unused;
         assign unused = &{1'b0, texture_depth, fragment_weights, triangle_area, tri_argb, tri_offset, tri_u, tri_v, material, texture_half_offset,
+                          mip_d_adjust, mip_span_valid, mip_span_dx, mip_edges, mip_dx, mip_dy,
                           texture_ready, texture_data, texture_invalidate, texture_write, texture_write_word, texture_write_span};
         assign {untextured_argb, blend_fragment, additive_fragment, gouraud, rgb_valid, textured, shaded_valid, shaded_color, texture_valid, texture_address,
                 texture_busy, texture_input_ready, shaded_x, shaded_y, shaded_depth} = '0;

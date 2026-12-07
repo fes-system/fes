@@ -90,8 +90,13 @@ A direct-mapped 64-entry M20K cache keeps decoded 2×2 blocks by absolute
 index-byte address and codebook base. VRAM writes and texture-cache
 invalidation discard the decoded blocks and prevent outstanding fills
 from restoring stale samples.
-Mip chains use their largest
-stored level. Per-fragment LOD selection is not implemented.
+Opaque mipmapped polygons choose a level at each visible span's midpoint.
+The resolver derives the perspective footprint from the edge and depth
+planes, applies the TSP D adjust and selects a stored level down to 1×1.
+The sampler can begin perspective interpolation before that level is ready,
+but waits before generating addresses if necessary. Direct and VQ mip
+layouts share the same selection logic. Other lists still sample the largest
+level. Per-fragment LOD and trilinear filtering are not implemented.
 The sampler computes perspective UVs
 from raster edge weights and reciprocal depth. Registered normalization and
 DSP stages prepare successive fragments in parallel. For point samples with

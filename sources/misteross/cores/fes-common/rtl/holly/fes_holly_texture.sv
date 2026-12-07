@@ -14,6 +14,8 @@ module fes_holly_texture (
     input  logic [62:0] material,
     input  logic [1:0] texture_format,
     input  logic linear_texture, packed_gouraud, half_offset, vq, mipmapped,
+    input  logic [3:0] mip_drop,
+    input  logic mip_pending,
     input  logic [2:0][31:0] vertex_colors,
     input  logic [2:0][23:0] vertex_offsets,
     output logic read_valid,
@@ -123,8 +125,8 @@ module fes_holly_texture (
     wire output_push = (sample_state == SHADE || bilinear_shade_valid) && output_ready;
     wire filter_accept = sample_state == WAIT_UV || (sample_state == SHADE && output_ready) ||
                          launch_vertical;
-    wire take_full = divider_state == COORDINATES && filter_accept;
-    wire take_bilinear = bilinear_stream && bilinear_valid[4] && filter_accept;
+    wire take_full = divider_state == COORDINATES && filter_accept && !mip_pending;
+    wire take_bilinear = bilinear_stream && bilinear_valid[4] && filter_accept && !mip_pending;
     wire take_uv = take_full || take_bilinear;
     wire direct_texel = point_response || (sample_state == FETCH && texel_valid && !bilinear);
     wire filter_quad = vq ? vq_quad || vq_second_half : quad_mode;
@@ -203,7 +205,7 @@ module fes_holly_texture (
     endfunction
 
     assign {bilinear, flip_u, flip_v, clamp_u, clamp_v} = material[62:58];
-    assign width_log = 4'd3 + {1'b0, material[57:55]};
+    assign width_log = (4'd3 + {1'b0, material[57:55]}) - (mipmapped ? mip_drop : 4'd0);
     assign height_log = mipmapped ? width_log : 4'd3 + {1'b0, material[54:52]};
     assign minor_log = width_log < height_log ? width_log : height_log;
     assign width_mask = (10'b1 << width_log) - 1'b1;
@@ -376,9 +378,14 @@ module fes_holly_texture (
     // address queue, so the perspective pipeline sees only registered space.
     assign point_request = point_request_count != 0 && point_in_flight < 4;
     assign point_issue = point_mode && point_request && cache_ready;
-    assign point_advance = !point_address_valid || !point_request_count[1];
-    assign point_enqueue = point_mode && point_address_valid && !point_request_count[1];
-    assign stream_advance = point_mode ? point_advance : bilinear_stream && (!bilinear_valid[4] || filter_accept);
+    // LOD is constant until this span's fragments have retired. Leave the
+    // UV stages running until the first token would use the texture size.
+    assign point_advance = (!point_address_valid || !point_request_count[1]) &&
+                           (!mip_pending || !point_valid[7]);
+    assign point_enqueue = point_mode && point_address_valid && point_advance;
+    assign stream_advance = point_mode ? point_advance :
+                            bilinear_stream && (!bilinear_valid[4] || take_bilinear) &&
+                            (!mip_pending || !bilinear_valid[1]);
     assign perspective_dividing = full_dividing || (stream_advance && ((|point_valid[6:0]) ||
                                   (bilinear_stream && (point_valid[7] || bilinear_valid[0]))));
     always_ff @(posedge clk) begin
@@ -545,23 +552,28 @@ module fes_holly_texture (
     wire [2:0] tap_count = bilinear && !quad_mode ? 3'd4 : 3'd1;
     assign advance_address = !vq && sample_state == FETCH && (!address_valid[2] || cache_ready);
 
-    // The highest stored level follows all smaller levels. A direct image
-    // has four halfwords for every byte in the equivalent VQ index layout.
-    function automatic logic [16:0] mip_blocks(input logic [2:0] size);
-        case (size)
-            0: return 17'h00006;
-            1: return 17'h00016;
-            2: return 17'h00056;
-            3: return 17'h00156;
-            4: return 17'h00556;
-            5: return 17'h01556;
-            6: return 17'h05556;
+    // Each level follows all smaller levels. Direct textures use four
+    // halfwords per equivalent VQ block, apart from the padded 1x1 level.
+    function automatic logic [16:0] mip_blocks(input logic [3:0] log_size);
+        case (log_size)
+            0: return 17'h00000;
+            1: return 17'h00001;
+            2: return 17'h00002;
+            3: return 17'h00006;
+            4: return 17'h00016;
+            5: return 17'h00056;
+            6: return 17'h00156;
+            7: return 17'h00556;
+            8: return 17'h01556;
+            9: return 17'h05556;
             default: return 17'h15556;
         endcase
     endfunction
-    wire [16:0] mip_offset = mipmapped ? mip_blocks(material[57:55]) : 17'd0;
+    wire [16:0] mip_offset = mipmapped ? mip_blocks(width_log) : 17'd0;
+    wire single_texel = width_log == 0;
+    wire [18:0] direct_mip_offset = single_texel ? 19'd3 : {mip_offset,2'b0};
     always_ff @(posedge clk) begin
-        direct_word_base <= {material[19:0],2'b0} + {3'b0,mip_offset,2'b0};
+        direct_word_base <= {material[19:0],2'b0} + {3'b0,direct_mip_offset};
         vq_index_base <= {material[19:0],3'b0} + 23'd2048 + {6'b0,mip_offset};
     end
 
@@ -688,7 +700,9 @@ module fes_holly_texture (
         end else case (vq_state)
             VQ_ADDRESS: begin
                 vq_index_byte <= vq_next_index_byte;
-                vq_lane <= vq_index[1:0];
+                // The 1x1 VQ mip data occupies the bottom-right texel of
+                // its codebook entry. Every filter tap must use that lane.
+                vq_lane <= single_texel ? 2'b11 : vq_index[1:0];
                 // Twiddled VQ shares one index across a 2x2 block. Its
                 // four codebook lanes are aligned within one cache line.
                 // Use wrapped coordinates so clamp, flip and edge behavior
@@ -698,9 +712,9 @@ module fes_holly_texture (
                     vq_pair <= bilinear && !linear_texture && (same_vq_column != same_vq_row);
                     vq_pair_x <= !same_vq_column;
                 end
-                vq_quad_lanes[1] <= {right_u[0], vq_v[0]};
-                vq_quad_lanes[2] <= {vq_u[0], lower_v[0]};
-                vq_quad_lanes[3] <= {right_u[0], lower_v[0]};
+                vq_quad_lanes[1] <= single_texel ? 2'b11 : {right_u[0], vq_v[0]};
+                vq_quad_lanes[2] <= single_texel ? 2'b11 : {vq_u[0], lower_v[0]};
+                vq_quad_lanes[3] <= single_texel ? 2'b11 : {right_u[0], lower_v[0]};
                 vq_state <= VQ_INDEX;
             end
             VQ_INDEX: if (decoded_vq_hit) vq_state <= VQ_ADDRESS;

@@ -13,7 +13,10 @@ module fes_holly_triangle (
     output logic [4:0] fragment_x, fragment_y,
     output logic [31:0] fragment_depth,
     output logic [34:0] triangle_area,
-    output logic [2:0][34:0] fragment_weights
+    output logic [2:0][34:0] fragment_weights,
+    output logic mip_span_valid,
+    output logic [4:0] mip_span_dx,
+    output logic signed [2:0][46:0] mip_edges, mip_dx, mip_dy
 );
     typedef logic signed [46:0] edge_t;
     typedef logic signed [68:0] numerator_t;
@@ -119,6 +122,8 @@ module fes_holly_triangle (
     logic [4:0] offset_bits;
     logic [2:0] offset_count;
     plane_t depth_offset;
+    assign mip_span_valid = state == DEPTH_PRODUCTS && skip_depth;
+    assign mip_span_dx = last_x-first_pixel[4:0];
     wire end_row = clip_rows ? fragment_x == last_x : new_row;
     wire empty_row = state == ROW_BOUNDS && !scanning && row_left >= row_end;
     wire step_y = (advance && end_row) || empty_row;
@@ -142,6 +147,8 @@ module fes_holly_triangle (
         function automatic logic [34:0] scale_weight(input logic [46:6] value);
             return wider_weights ? value[46:12] : value[40:6];
         endfunction
+        assign {mip_edges[OPPOSITE], mip_dx[OPPOSITE], mip_dy[OPPOSITE]} =
+            {edge_value[i], edge_dx[i], edge_dy[i]};
         assign fragment_weights[OPPOSITE] = large_area ? scale_weight(edge_value[i][46:6]) : edge_value[i][34:0];
         assign covered[i] = !edge_value[i][46] && (edge_value[i] != 0 || top_left[i]);
         assign weight[i] = scale_weight(coefficient == 0 ? edge_origin[i][46:6] :

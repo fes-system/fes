@@ -30,7 +30,8 @@ module fes_holly_sort_tb;
     logic [9:0] unused_address, unused_first;
     logic [4:0] unused_last;
     logic [1:0] unused_fog_mode;
-    fes_holly_region dut(.fog_mode(unused_fog_mode), .region_base(23'd0), .render_context(4'd0),
+    logic [3:0] unused_mip_d;
+    fes_holly_region dut(.mip_d_adjust(unused_mip_d), .fog_mode(unused_fog_mode), .region_base(23'd0), .render_context(4'd0),
                          .wide_coordinates(unused_wide),
                          .clear_argb(unused_clear_argb), .clear_depth(unused_clear_depth), .visibility(unused_visibility), .resolve(unused_resolve), .primitive_tag(unused_tag), .raster_idle(1'b1), .tag_read(unused_read), .tag_address(unused_address), .tag_data(28'd0), .span_first(unused_first), .span_last_x(unused_last), .background_tag(27'd0), .background_depth(32'd0), .*);
     always @(posedge clk) begin

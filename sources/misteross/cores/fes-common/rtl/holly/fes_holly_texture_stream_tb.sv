@@ -16,6 +16,8 @@ module fes_holly_texture_stream_tb;
     logic [62:0] material;
     logic [1:0] texture_format;
     logic linear_texture, packed_gouraud, half_offset, stall, vq, mipmapped;
+    logic [3:0] mip_drop = 0;
+    logic mip_pending = 0;
     logic test_vram_write = 0, test_index_override = 0, test_book_override = 0;
     logic [22:0] test_write_word;
     logic [15:0] test_index_data;
@@ -38,7 +40,7 @@ module fes_holly_texture_stream_tb;
         .perspective_dividing(dividing), .clk, .reset,
         .invalidate_all(1'b0), .write_valid(test_vram_write), .write_word(test_write_word), .write_span(3'b0),
         .fragment_valid, .fragment_ready, .weights, .depth, .u, .v, .material,
-        .texture_format, .linear_texture, .packed_gouraud, .half_offset, .vq, .mipmapped,
+        .texture_format, .linear_texture, .packed_gouraud, .half_offset, .vq, .mipmapped, .mip_drop, .mip_pending,
         .vertex_colors(face), .vertex_offsets(offset),
         .read_valid, .read_ready, .read_address, .read_data, .color_valid, .color_ready, .color
     );
@@ -82,10 +84,12 @@ module fes_holly_texture_stream_tb;
         if (vq) begin
             logic [15:0] indices;
             logic [7:0] code;
-            indices = memory_texel((base_word + 1024 + mip_block_count/2 + texel/8) & 32'h003fffff);
-            code = (texel & 4) != 0 ? indices[15:8] : indices[7:0];
-            word_at = memory_texel((base_word + int'(code)*4 + (texel & 3)) & 32'h003fffff);
-        end else word_at = memory_texel((base_word + mip_block_count*4 + texel) & 32'h003fffff);
+            int index_byte;
+            index_byte = base_word*2 + 2048 + mip_block_count + texel/4;
+            indices = memory_texel((index_byte/2) & 32'h003fffff);
+            code = (index_byte & 1) != 0 ? indices[15:8] : indices[7:0];
+            word_at = memory_texel((base_word + int'(code)*4 + (dw == 0 ? 3 : texel & 3)) & 32'h003fffff);
+        end else word_at = memory_texel((base_word + (dw == 0 ? 3 : mip_block_count*4) + texel) & 32'h003fffff);
         case (texture_format)
             0: return {{8{word_at[15]}}, word_at[14:10], word_at[14:12],
                        word_at[9:5], word_at[9:7], word_at[4:0], word_at[4:2]};
@@ -119,7 +123,7 @@ module fes_holly_texture_stream_tb;
             nu += wn * longint'($signed(u[i]));
             nv += wn * longint'($signed(v[i]));
         end
-        dw = int'(material[57:55]) + 3;
+        dw = int'(material[57:55]) + 3 - (mipmapped ? int'(mip_drop) : 0);
         dh = mipmapped ? dw : int'(material[54:52]) + 3;
         x = ((d == 0 ? 0 : int'(nu / d)) << dw) >>> 9;
         y = ((d == 0 ? 0 : int'(nv / d)) << dh) >>> 9;
@@ -180,9 +184,10 @@ module fes_holly_texture_stream_tb;
         logic [31:0] alias_color;
         repeat (3) @(negedge clk);
         reset = 0;
-        for (int batch = 0; batch <= 448; ++batch) begin
+        for (int batch = 0; batch <= 464; ++batch) begin
             int start_cycle;
             test_batch = batch;
+            mip_drop = 0;
             stall = batch != 0 && batch != 257;
             material = {batch > 256 && (batch % 5 != 0), 4'($urandom), 6'($urandom),
                         32'($urandom), 20'($urandom)};
@@ -262,7 +267,7 @@ module fes_holly_texture_stream_tb;
                 u = {3{batch == 444 ? 18'd512 : 18'd3584}};
                 v = {3{18'd3584}};
             end
-            if (batch >= 446) begin
+            if (batch inside {[446:448]}) begin
                 test_index_override = 0;
                 test_book_override = 0;
                 material[62] = 0;
@@ -272,6 +277,21 @@ module fes_holly_texture_stream_tb;
                 stall = batch == 448;
                 u = {3{batch == 446 ? 18'd8192 : 18'd0}};
                 v = '0;
+            end
+            if (batch >= 449) begin
+                // Exercise each level of an 8x8 chain through both filter
+                // modes and both layouts, including the padded 1x1 level.
+                material[62] = (batch-449) % 8 >= 4;
+                material[57:55] = 0;
+                material[19:0] = 20'h260;
+                test_index_override = 0;
+                test_book_override = 0;
+                vq = batch >= 457;
+                mipmapped = 1;
+                mip_drop = 4'((batch-449) % 4);
+                stall = 1;
+                u = {3{18'd5312}};
+                v = {3{18'd8052}};
             end
             if (batch inside {446, 448}) begin
                 test_write_word = 0;
@@ -290,7 +310,18 @@ module fes_holly_texture_stream_tb;
             if (batch == 446) alias_color = expected[0];
             if (batch == 447) assert (expected[0] != alias_color);
             start_cycle = clock_count;
-            active = 1;
+            if (batch >= 449) begin
+                active = 1;
+                mip_pending = 1;
+                mip_drop = 0;
+                repeat (28) begin
+                    @(negedge clk);
+                    assert (!read_valid && !color_valid)
+                        else $fatal(1, "mip address issued before the selected level was available");
+                end
+                mip_drop = 4'((batch-449) % 4);
+                mip_pending = 0;
+            end else active = 1;
             if (batch == 448) begin
                 do @(negedge clk); while (dut.vq_state != dut.VQ_TEXEL_WAIT || dut.cache_texel_valid);
                 assert (dut.decoded_fill_allowed && dut.decoded_vq_valid == 0);

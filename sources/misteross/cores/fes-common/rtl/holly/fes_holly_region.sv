@@ -14,6 +14,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15) (
     output logic [31:0] clear_argb, clear_depth,
     output logic visibility, resolve, sorted_translucent, punch_through,
     output logic [1:0] fog_mode,
+    output logic [3:0] mip_d_adjust,
     output logic [26:0] primitive_tag,
     input logic raster_idle,
     output logic tag_read,
@@ -33,7 +34,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15) (
     import fes_holly_coords::*;
     typedef enum logic [4:0] {IDLE, REGION, CLEAR, POINTER, OBJECT, SELECT_TRI,
         HEADER, VERTEX, DRAW, NEXT_LIST, WRITEOUT, NEXT_REGION, FINISH, FAILED, BG_HEADER, BG_COLOR, BG_FIRST, BG_SECOND,
-        SORT_Z, SORT_KEY, SORT_INSERT, SORT_STORE, SORT_DISPATCH, SORT_VERTEX, TAG_START, TAG_SCAN, TAG_FLUSH, TAG_LOAD,
+        SORT_Z, SORT_KEY, SORT_INSERT, SORT_STORE, SORT_FETCH, SORT_DISPATCH, SORT_VERTEX, TAG_START, TAG_SCAN, TAG_FLUSH, TAG_LOAD,
         UV_RANGE, UV_BASE, UV_REBASE} state_t;
     state_t state;
     logic [22:0] region_ptr, object_ptr, block_ptr, word_ptr;
@@ -104,7 +105,9 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15) (
         logic [22:0] base;
         logic [2:0] stride_skip, triangle_index;
     } sort_entry_t;
-    sort_entry_t entries[BATCH];
+    (* ramstyle = "M20K, no_rw_check" *) sort_entry_t entries[BATCH];
+    sort_entry_t sort_read_q;
+    sort_key_t full_batch_tail;
     sort_key_t cutoff, candidate;
     logic [4:0] entry_count, output_index;
     logic [3:0] insertion;
@@ -112,6 +115,47 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15) (
     logic auto_sort, more_entries, have_cutoff, drawing_sorted;
     logic [23:0] scan_ordinal;
     logic [31:0] minimum_z;
+    // The insertion walk reads the preceding entry as it moves an entry
+    // up one slot. Keep the full batch cutoff in a separate register.
+    wire sort_batch_full = entry_count == 5'(BATCH);
+    wire sort_can_insert = !(have_cutoff && candidate <= cutoff) &&
+                           !(sort_batch_full && candidate >= full_batch_tail);
+    wire [3:0] sort_first_slot = sort_batch_full ? 4'(BATCH-1) : entry_count[3:0];
+    wire sort_shift = state == SORT_INSERT && insertion != 0 && sort_read_q.key > candidate;
+    wire sort_write = sort_shift || state == SORT_STORE;
+    logic sort_read;
+    logic [3:0] sort_read_slot;
+    always_comb begin
+        sort_read = 0;
+        sort_read_slot = 0;
+        case (state)
+            SORT_KEY: if (sort_can_insert && sort_first_slot != 0) begin
+                sort_read = 1;
+                sort_read_slot = sort_first_slot - 1'b1;
+            end
+            SORT_INSERT: if (sort_shift && insertion > 1) begin
+                sort_read = 1;
+                sort_read_slot = insertion - 4'd2;
+            end
+            SORT_FETCH: if (output_index < entry_count) begin
+                sort_read = 1;
+                sort_read_slot = output_index[3:0];
+            end
+            default: ;
+        endcase
+    end
+    wire sort_entry_t sort_data = sort_shift ? sort_read_q : {candidate,block_ptr,skip,candidate_triangle};
+    always_ff @(posedge clk) begin
+        if (!reset && sort_read) sort_read_q <= entries[sort_read_slot];
+        if (!reset && sort_write) begin
+            entries[insertion] <= sort_data;
+            if (&insertion) full_batch_tail <= sort_data.key;
+        end
+    end
+`ifdef VERILATOR
+    assert property (@(posedge clk) disable iff (reset)
+        sort_read && sort_write |-> sort_read_slot != insertion);
+`endif
     wire scan = auto_sort && list_word == 3 && !drawing_sorted;
     wire [22:0] stride = (23'(skip) + 3) << 2;
     wire [22:0] first_vertex = block_ptr + 23'd12 + 23'(tri_index) * stride;
@@ -155,6 +199,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15) (
     assign resolve = state == DRAW && list_word == 1 && resolving;
     assign clear_tile = state == CLEAR;
     assign draw = state == DRAW || bg;
+    assign mip_d_adjust = tsp[11:8];
     assign fog_mode = bg ? 2'd2 : tsp[23:22];
     assign sorted_translucent = state == DRAW && drawing_sorted;
     assign punch_through = state == DRAW && list_word == 5;
@@ -261,7 +306,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15) (
             OBJECT: if (ready) begin
                 if (rdata[31:29] == 7) begin
                     object_ptr <= rdata[22:0];
-                    if (rdata[28]) state <= scan ? SORT_DISPATCH : NEXT_LIST;
+                    if (rdata[28]) state <= scan ? SORT_FETCH : NEXT_LIST;
                 end else if (!rdata[31] && (list_word inside {1,3,5}) && (rdata[23:21] inside {1,3,4})) begin
                     object_ptr <= object_ptr + 4;
                     mask_bits <= rdata[30:25];
@@ -307,11 +352,11 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15) (
             end
             SORT_KEY: begin
                 if (have_cutoff && candidate <= cutoff) state <= SELECT_TRI;
-                else if (entry_count == 5'(BATCH) && candidate >= entries[BATCH-1].key) begin
+                else if (entry_count == 5'(BATCH) && candidate >= full_batch_tail) begin
                     more_entries <= 1;
                     state <= SELECT_TRI;
                 end else begin
-                    insertion <= entry_count == 5'(BATCH) ? 4'(BATCH-1) : entry_count[3:0];
+                    insertion <= sort_first_slot;
                     if (entry_count == 5'(BATCH)) more_entries <= 1;
                     else entry_count <= entry_count + 1'b1;
                     state <= SORT_INSERT;
@@ -319,25 +364,22 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15) (
                 mask_bits <= mask_bits << 1;
                 tri_index <= tri_index + 1'b1;
             end
-            SORT_INSERT: if (insertion != 0 && entries[insertion-1'b1].key > candidate) begin
-                entries[insertion] <= entries[insertion-1'b1];
+            SORT_INSERT: if (sort_shift) begin
                 insertion <= insertion - 1'b1;
             end else state <= SORT_STORE;
-            SORT_STORE: begin
-                entries[insertion] <= {candidate,block_ptr,skip,candidate_triangle};
-                state <= SELECT_TRI;
-            end
+            SORT_STORE: state <= SELECT_TRI;
+            SORT_FETCH: state <= SORT_DISPATCH;
             SORT_DISPATCH: if (output_index < entry_count) begin
-                block_ptr <= entries[output_index[3:0]].base;
-                word_ptr <= entries[output_index[3:0]].base;
-                skip <= entries[output_index[3:0]].stride_skip;
-                tri_index <= entries[output_index[3:0]].triangle_index;
+                block_ptr <= sort_read_q.base;
+                word_ptr <= sort_read_q.base;
+                skip <= sort_read_q.stride_skip;
+                tri_index <= sort_read_q.triangle_index;
                 header_word <= 0;
                 drawing_sorted <= 1;
                 output_index <= output_index + 1'b1;
                 state <= HEADER;
             end else if (more_entries) begin
-                cutoff <= entries[BATCH-1].key;
+                cutoff <= full_batch_tail;
                 have_cutoff <= 1;
                 entry_count <= 0;
                 output_index <= 0;
@@ -419,7 +461,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15) (
                     if (visibility) saw_opaque <= 1;
                     mask_bits <= mask_bits << 1;
                     tri_index <= tri_index + 1'b1;
-                    state <= drawing_sorted ? SORT_DISPATCH : SELECT_TRI;
+                    state <= drawing_sorted ? SORT_FETCH : SELECT_TRI;
                 end
             end
             NEXT_LIST: if (list_word == 1 && saw_opaque && !resolving) begin
