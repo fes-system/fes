@@ -1,8 +1,10 @@
 """Verify Dreamcast source bindings and wave RAM timing signoff."""
+import hashlib
 import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from boards.de25nano.dreamcast import build, signoff
 from boards.de25nano.scanout.video_outputs import MODELS
@@ -226,6 +228,48 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
                         [(*timing[0][:2], slot, scope + 'started[27]', *timing[0][4:]), *timing[1:]]):
                 with self.assertRaises(BuildError):
                     check(rows=bad)
+
+            sink, pending = scope + 'ta_region[18]', config + 'render_pending'
+            replica = s.RENDER_PENDING_COPY
+            copied_edges = edges - {(sink, 'IN', pending)}
+            copied_edges |= {(sink, 'IN', replica), (replica, 'OUT', sink), (cal1, 'OUT', sink)}
+            copied_edges.update((reg, 'IN', peer) for reg in (replica, pending) for peer in (clk, rst, slot))
+            new_rows = [(corner, kind, src, sink, '0.10', bus, bus) for src in (cal1, replica)
+                        for corner in MODELS for kind in ('setup', 'hold')]
+            def input_digest(node):
+                names = sorted(peer for reg, side, peer in copied_edges if (reg, side) == (node, 'IN'))
+                return hashlib.sha256(('\n'.join(names) + '\n').encode()).hexdigest()
+
+            with patch.dict(s.CAPTURE_INPUT_SHA256, {reg: input_digest(reg) for reg in (sink, replica)}):
+                self.assertEqual(check(timing + new_rows, copied_edges)[1], trace | {(cal1, sink)})
+                for rows, cones in [(timing + new_rows[:-1], copied_edges),
+                                    (timing + new_rows, copied_edges - {(pending, 'IN', slot)}),
+                                    (timing + new_rows, copied_edges | {(sink, 'IN', c0)}),
+                                    (timing + new_rows, copied_edges | {(sink, 'OUT', 'different_readout')}),
+                                    (timing + new_rows, copied_edges - {(replica, 'OUT', sink)})]:
+                    with self.assertRaises(BuildError):
+                        check(rows, cones)
+
+    def test_pvr_valid_trace_matches_its_complete_input_cone_and_single_host_bit(self):
+        s = signoff
+        src, dst = s.PVR_TRANSFER_STATE, s.AICA_PVR_VALID
+        load = s.TRACE_SCOPE + 'host_readdata[16]'
+        rows = [(corner, kind, src, dst, '0.10', s.BUS, s.BUS)
+                for corner in MODELS for kind in ('setup', 'hold')]
+        cones = [(src, 'OUT', dst), (dst, 'IN', src), (dst, 'OUT', load)]
+        digest = hashlib.sha256((src + '\n').encode()).hexdigest()
+        with tempfile.TemporaryDirectory() as directory, patch.dict(s.CAPTURE_INPUT_SHA256, {dst: digest}):
+            reports = Path(directory)
+            def check(paths, edges):
+                for name, data in [('pvr-connection-timing.tsv', paths), ('pvr-connection-cones.tsv', edges)]:
+                    (reports / name).write_text(''.join('\t'.join(row) + '\n' for row in data))
+                return s.verify_fitted_connections(reports, [src], {})
+
+            self.assertEqual(check(rows, cones)[0], {(src, '-from', dst)})
+            for paths, edges in [(rows[:-1], cones), (rows, cones + [(dst, 'IN', 'other')]),
+                                 (rows, cones + [(dst, 'OUT', 'other')]), (rows, cones[1:])]:
+                with self.assertRaises(BuildError):
+                    check(paths, edges)
 
     def test_only_exact_diagnostic_snapshots_are_pipelining_advisories(self):
         names = list(signoff.TRACE_SNAPSHOT_BUSES)
