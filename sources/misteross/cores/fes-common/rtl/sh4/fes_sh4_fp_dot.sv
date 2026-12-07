@@ -12,7 +12,7 @@ module fes_sh4_fp_dot (
     output logic [5:0]  causes
 );
     typedef enum logic [3:0] {
-        IDLE, CLASSIFY, MULTIPLY, CAPTURE_PRODUCT, PRODUCT_NORMALIZE, STORE, CHECK,
+        IDLE, CLASSIFY, CAPTURE_PRODUCT, PRODUCT_NORMALIZE, STORE, CHECK,
         ALIGN_TERMS, ABSOLUTE,
         NORMALIZE, ROUND, PACK, DONE
     } state_t;
@@ -86,7 +86,9 @@ module fes_sh4_fp_dot (
             b <= rhs;
             term_lane <= lane;
         end
-        if (state == MULTIPLY)
+        // Launch from the registered operands while classifying.
+        // Special cases bypass capture, so the speculative product is unused.
+        if (state == CLASSIFY)
             raw_product <= a_sig * b_sig;
 
         // Reset discards the row through the sequencer. The CPU restarts
@@ -124,14 +126,12 @@ module fes_sh4_fp_dot (
                     product <= 0;
                     product_exp <= -10'sd512;
                     state <= STORE;
-                end else
-                    state <= MULTIPLY;
-            end
-            MULTIPLY: begin
-                product_exp <= $signed({2'b0, a[30:23]}) + $signed({2'b0, b[30:23]}) -
-                               10'sd126 + $signed({9'b0, a[30:23] == 0}) +
-                               $signed({9'b0, b[30:23] == 0});
-                state <= CAPTURE_PRODUCT;
+                end else begin
+                    product_exp <= $signed({2'b0, a[30:23]}) + $signed({2'b0, b[30:23]}) -
+                                   10'sd126 + $signed({9'b0, a[30:23] == 0}) +
+                                   $signed({9'b0, b[30:23] == 0});
+                    state <= CAPTURE_PRODUCT;
+                end
             end
             CAPTURE_PRODUCT: begin
                 // A finite product of two normalized significands

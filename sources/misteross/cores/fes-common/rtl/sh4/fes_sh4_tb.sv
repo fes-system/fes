@@ -2060,15 +2060,28 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
         image['h25c >> 2] = 'h4100_0000;
         start_bus();
         begin : measure_vector_latency
-            int cycles;
+            int cycles, terms, term_waits;
             wait (retired && retired_pc == 'h3a);
             cycles = 0;
+            terms = 0;
+            term_waits = 0;
             do begin
                 @(negedge clk);
                 cycles++;
+                if (dut.fp_dot.start) begin
+                    if (dut.fp_dot_ready)
+                        terms++;
+                    else
+                        term_waits++;
+                end
             end while (!(retired && retired_pc == 'h3c) && fault == 0 && cycles <= 140);
             assert (retired && retired_pc == 'h3c && cycles <= 140)
                 else $fatal(1, "FTRV did not retire within 140 clocks after FIPR (%0d clocks)", cycles);
+            // This legal matrix/FV contains normal and zero terms only.
+            // Observe the actual CPU request, not the unit's private state
+            // numbering or the fetch/issue time between instructions.
+            assert (terms == 16 && term_waits == 0)
+                else $fatal(1, "FTRV operand stream accepted %0d terms with %0d wait clocks", terms, term_waits);
         end
         expect_stop(13, 'h44);
         assert (dut.fpu_regs.fr_odd[5] == 'h428c_0000 &&

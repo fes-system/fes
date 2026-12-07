@@ -168,7 +168,9 @@ share a four-term dot-product datapath. It retains 28 significand bits
 per product and aligns the products to 30 bits before summing them. The four
 terms overlap through the coarse shift, fine shift and rounding stages before
 the accumulator accepts them in order. The CPU reads the next operand
-pair while the preceding term is in flight. Normal significands can
+pair while the preceding term is in flight. The DSP product starts from
+registered operands during classification. Nonfinite and zero terms bypass
+that product. Normal significands can
 only require a one-bit product shift, which the product capture stage
 handles directly. The same multiplier and iterative path still handle
 denormals.
