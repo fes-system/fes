@@ -94,6 +94,8 @@ module pcp5_ram #(
     typedef enum logic [2:0] {IDLE, SEND_READ, WAIT_DATA, SEND_WRITE, READ_DONE} state_t;
     state_t state;
     logic second, read_data_port, discard;
+    logic refill_single;
+    logic [3:0] refill_offset;
     logic [31:0] low_part;
     logic [27:0] bus_line;
     logic [15:0] bus_be;
@@ -118,6 +120,9 @@ module pcp5_ram #(
     assign store_line = bus_line;
     wire read_response = av_rvalid && (state == WAIT_DATA || (av_read && !av_wait));
     wire fill = read_response && !discard && !(snoop && snoop_line == bus_line);
+    // A single-line operand can use the accepted beat on the same edge
+    // that fills L1. Split operands still assemble through the cache.
+    wire return_refill = fill && read_data_port && refill_single;
     wire read_hit = state == IDLE && d_valid && !d_write && d_hit;
     wire early_hit = idle && d_early_read && !d_valid && d_prefetch_hit;
     // The placed scalar design's worst path traversed instruction alignment,
@@ -156,6 +161,7 @@ module pcp5_ram #(
             // Return through the existing registered READ_DONE state. If
             // prefetch missed, no transaction starts until ordinary d_valid.
             if (early_hit) d_rdata <= d_line_data[{d_early_word,5'd0} +: 32];
+            if (return_refill) d_rdata <= 32'(av_rdata >> {refill_offset,3'b000});
             case (state)
                 IDLE: begin
                     discard <= 0;
@@ -169,11 +175,15 @@ module pcp5_ram #(
                     end else if (need_d_fill || need_i_fill) begin
                         state <= SEND_READ;
                         read_data_port <= need_d_fill;
+                        refill_single <= !split;
+                        refill_offset <= d_addr[3:0];
                         bus_line <= need_d_fill ? d_line : if_line;
                     end
                 end
-                SEND_READ: if (!av_wait) state <= read_response ? IDLE : WAIT_DATA;
-                WAIT_DATA: if (read_response) state <= IDLE;
+                SEND_READ, WAIT_DATA: begin
+                    if (read_response) state <= return_refill ? READ_DONE : IDLE;
+                    else if (av_read && !av_wait) state <= WAIT_DATA;
+                end
                 READ_DONE: state <= IDLE;
                 SEND_WRITE: if (!av_wait) state <= IDLE;
                 default: state <= IDLE;
