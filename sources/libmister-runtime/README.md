@@ -109,11 +109,12 @@ plus relative mouse and the floppy with its write and geometry interfaces),
 declare 1.0).
 Each adds `fes.fabric.firmware-upload` 1.0 and uses format 3: an Agilex
 bitstream is programmed unchanged and the sealed ROM requirement names the
-image its upload endpoint takes (`fes.spectrum`: 16384 or 32768 bytes,
-`fes.spectrum128`: 32768 bytes, `fes.spectrum-plus3`: 65536, `fes.pentagon`:
-49152, Atari ST: 196608, C64: 36864, PC/XT: 73728, the 64 KiB system ROM window,
-4 KiB CGA font, and 4 KiB MDA font). Any other interface set, `fes.computer` minor,
-size, format or version is refused before programming. The DE25 PC/XT's
+image its upload endpoint takes (the PC/XT's is the 64 KiB system ROM window,
+4 KiB CGA font, and 4 KiB MDA font). Admission takes the declared size up to
+the upload limit and the launch checks it against the endpoint's FirmwareInfo.
+A package may declare any supported `fes.computer` minor from the lowest that
+has its interfaces. Any other interface set, format or version is refused
+before programming. The DE25 PC/XT's
 writable floppy restores its bound library disk before CPU release and saves
 it like the DE10 one; its active capabilities report the binding.
 `misteross/boards/de25nano/machine/driver_proof.py` runs this driver and its

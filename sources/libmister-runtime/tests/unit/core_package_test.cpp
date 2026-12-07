@@ -1157,7 +1157,7 @@ void TestDe25StandardProfileBindsSharedDriverAndRejectsOtherMemory() {
   if(failure==2)bad.interfaces[2].required=false;
   if(failure==3)bad.interfaces[3]=bad.interfaces[0];
   if(failure==4)bad.target.programming_profile="de25-hps-first-v1";
-  if(failure==5)bad.abi.minor=1;
+  if(failure==5)bad.abi.minor=generated::FesComputerABIMinor+1;
   if(failure==6)bad.core.id="fes.c64";
   if(failure==7)bad.build.id.assign(32,'0');
   if(failure==8)bad.format=3;
@@ -1193,6 +1193,12 @@ void TestDe25StandardProfileAdmitsSpectrumModelsAtariStC64AndPcxt()
   ProgrammingProfile profile;CoreDriver* driver=nullptr;
   assert(registry.Resolve(d,&profile,&driver).ok()&&
    profile==ProgrammingProfile::de25_linux_computer_v1&&driver==&shared);
+  // A rebuild at a newer supported fes.computer minor, or with a different
+  // firmware image size, needs no runtime change.
+  auto newer=d;newer.abi.minor=generated::FesComputerABIMinor;
+  assert(CheckDe25StandardComputerContract(newer).ok());
+  auto resized=d;resized.rom.source_size+=1024;
+  assert(CheckDe25StandardComputerContract(resized).ok());
   for(unsigned failure=0;failure<21;++failure) {
    auto bad=d;
    if(failure==0)bad.interfaces.pop_back();                       // no firmware interface
@@ -1200,8 +1206,8 @@ void TestDe25StandardProfileAdmitsSpectrumModelsAtariStC64AndPcxt()
    if(failure==2)bad.interfaces.back().minor=1;
    if(failure==3)bad.format=2;                                    // no sealed ROM requirement
    if(failure==4)bad.rom.role="cartridge";
-   if(failure==5)bad.rom.source_size=st||disk||c64||pcxt||d.core.id=="fes.spectrum128"?16384:8192; // not this endpoint's image
-   if(failure==6)bad.rom.source_size+=1024;
+   if(failure==5)bad.rom.source_size=generated::FesFirmwareUploadMaxBytes+1024; // past the endpoint's limit
+   if(failure==6)bad.abi.major=2;
    if(failure==7)bad.interfaces.push_back({"fes.memory.hps-ddr",1,0,true});
    if(failure==8)bad.interfaces.push_back({st?"fes.media.spectrum-tape":"fes.mouse.relative",
     static_cast<std::uint16_t>(st?2:1),0,true});                  // another machine's interface
@@ -1210,7 +1216,7 @@ void TestDe25StandardProfileAdmitsSpectrumModelsAtariStC64AndPcxt()
    if(failure==11)bad.target.programming_profile="de25-linux-static-computer-v1";
    if(failure==12)bad.interfaces[6].minor=2;                      // scanout 1.2
    if(failure==13)bad.interfaces.back()=bad.interfaces.front();
-   if(failure==14)bad.abi.minor=pcxt?0:1;                        // not this machine's fes.computer minor
+   if(failure==14)bad.abi.minor=pcxt?0:generated::FesComputerABIMinor+1; // below its interfaces or unsupported
    // The disk unit and its controller belong to their models: firmware upload
    // is last, the controller before it and the disk unit before that.
    const char* other=d.core.id=="fes.pentagon"?"fes.media.spectrum-disk-plus3":"fes.media.spectrum-disk-trdos";
