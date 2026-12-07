@@ -367,6 +367,22 @@ The private mailbox selector at 0x2c accepts 0x90 to freeze both records. Read
 0x30 after selecting each word 0x90–0x98 in CSV order. Selector 0x99 identifies
 this layout as PRF1.
 
+`gdrom-hps --frame-write-trace` additionally reports the numbered
+STARTRENDER request and both FB_W_SOF registers latched for the completed
+pass. Each row burst is counted in its logical 4 MiB bank when Bank B
+acknowledges it. The first and last destinations are linear VRAM byte
+addresses. A pass with no row write has both row counts and destinations
+zero. The latest STARTRENDER sequence is independent of the completion
+sequence. A separate count per bank records non-framebuffer-writer
+transactions in the current scanout address's 1 MiB page within each
+bank, including how many wrote only zero bytes under their byte enables.
+These cumulative counts wrap at 16 bits and are only comparable while
+tracking the same page. This is a count of bus transactions, not pixels.
+The capture time in Unix nanoseconds uses the same kit clock as the
+direct framebuffer probe. Selector 0xa8 identifies the optional FWT1
+extension. Reading the base profiler snapshot still freezes all words
+together.
+
 ## Opt-in DE25 WIP package
 
 The managed producer's `--wip` mode (or `make fit-managed MANAGED_WIP=1

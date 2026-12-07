@@ -89,6 +89,7 @@ public:
         dut_.maple_port = dut_.maple_tx_operation = dut_.maple_tx_data = 0;
         dut_.trace_retired_pc = dut_.trace_fault_pc = dut_.trace_fault = 0;
         dut_.trace_render = dut_.scanout_latch = dut_.scanout_field = dut_.scanout_address = 0;
+        dut_.trace_fb_register = dut_.trace_fb_write = 0;
         dut_.trace_video_events = dut_.trace_fb_control = dut_.trace_fb_size = 0;
         dut_.trace_bus_flags = dut_.trace_bus_address = dut_.trace_bus_rdata = 0;
         for (unsigned word = 0; word < 3; ++word)
@@ -389,6 +390,59 @@ public:
         assert(word(0x90) == 1 && word(0x96) == 2);
     }
 
+    void check_frame_write_trace() {
+        auto word = [&](unsigned index) { write(0x2c, index); return read(0x30); };
+        auto pvr = [&](unsigned reg, uint32_t data) {
+            dut_.trace_fb_register = (uint64_t{1} << 32) | (uint64_t(reg) << 25) | data;
+            tick();
+            dut_.trace_fb_register = 0;
+        };
+        auto render = [&](unsigned events) {
+            dut_.trace_render = events;
+            tick();
+            dut_.trace_render = 0;
+        };
+        auto retire_write = [&](uint32_t address, bool row, bool zero) {
+            dut_.trace_fb_write = (1u << 25) | (unsigned(row) << 24) | (unsigned(zero) << 23) | address;
+            tick();
+            dut_.trace_fb_write = 0;
+        };
+        assert(word(0xa8) == 0x46575431);
+        const uint32_t before = word(0x90);
+        dut_.scanout_address = 0x200000;
+        dut_.scanout_latch = 1;
+        tick();
+        dut_.scanout_latch = 0;
+
+        pvr(0x18, 0x1600000); // Keep the RTT bit even though the writer ignores it.
+        pvr(0x19, 0x0600500);
+        pvr(0x05, 1);
+        render(1);
+        retire_write(0x600000, true, false);
+        retire_write(0x200040, true, false);
+        retire_write(0x600080, true, false);
+        retire_write(0x200800, false, true);
+        retire_write(0x200804, false, false);
+        retire_write(0x600800, false, true);
+        retire_write(0x700800, false, true); // A different 1 MiB page.
+        pvr(0x18, 0x0200000);
+        pvr(0x19, 0x0200500);
+        pvr(0x05, 1);
+        render(3); // Complete the first frame and begin the pending request.
+        assert(word(0x90) == before + 1 && word(0x9a) == 1);
+        assert(word(0x9b) == 0x1600000 && word(0x9c) == 0x600500);
+        assert(word(0x9d) == 0x00020001 && word(0x9e) == 0x600000 && word(0x9f) == 0x600080);
+        assert(word(0xa9) == 2 && word(0xaa) == 0x00010002 && word(0xab) == 0x00010001);
+
+        retire_write(0x200000, true, false);
+        retire_write(0x200040, true, false);
+        render(2);
+        assert(word(0x9a) == 1); // Selectors expose only a coherent snapshot.
+        assert(word(0x90) == before + 2 && word(0x9a) == 2);
+        assert(word(0x9b) == 0x200000 && word(0x9c) == 0x200500);
+        assert(word(0x9d) == 2 && word(0x9e) == 0x200000 && word(0x9f) == 0x200040);
+    }
+
     void check_boot_video() {
         auto word = [&](unsigned index) { write(0x2c, index); return read(0x30); };
         assert(word(0xa0) == 0x56425431 && !dut_.scanout_239_enable && word(0xa6) == 2);
@@ -653,6 +707,7 @@ int main(int argc, char** argv) {
     test.check_aica_trace();
     test.check_c2_trace();
     test.check_frame_profile();
+    test.check_frame_write_trace();
     {
         Test boot;
         boot.check_boot_video();

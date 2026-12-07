@@ -144,6 +144,7 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
     logic [511:0] unused_fb_pixels;
     logic [4:0] unused_fb_last;
     logic [4:0] unused_trace_render;
+    logic [32:0] unused_trace_fb_register;
     logic [3:0] unused_trace_video_events;
     logic [95:0] unused_trace_c2dma;
     fes_sh4_bram_system #(.ONE_HOT_STAGE(ONE_HOT_STAGE)) bram (
@@ -197,7 +198,8 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
         .nmi(bram_nmi), .nmi_while_blocked(1'b0), .irq_ack(bram_irq_ack), .load_we, .load_word_addr, .load_data,
         .retired(bram_retired), .retired_pc(bram_retired_pc),
         .fault(bram_fault), .fault_pc(bram_fault_pc), .framebuffer_write(unused_fb_write), .framebuffer_last_lane(unused_fb_last), .framebuffer_pixels(unused_fb_pixels),
-        .trace_render(unused_trace_render), .trace_c2dma(unused_trace_c2dma)
+        .trace_render(unused_trace_render), .trace_fb_register(unused_trace_fb_register),
+        .trace_c2dma(unused_trace_c2dma)
     );
 
     assign ready = cycle % 5 == 4;

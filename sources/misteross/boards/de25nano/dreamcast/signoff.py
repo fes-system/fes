@@ -119,7 +119,7 @@ PVR_PIO_CAPTURES = {PVR_MACHINE + 'pvr_bus|' + name for name in ('pio_write', 'p
 SOURCES = {
     'dreamcast/clocks.sdc': 'a5683509e1f198a93f666a22e00365df8f312d29b5f597b929bda92aab1b60f4',
     'dreamcast/de25nano_dreamcast.sv': '80584fa03e794da7f43e40cb23b9dbd39577f6829f84016f55e4c3556fb1926d',
-    'dreamcast/fes_de25_dreamcast_system.sv': '2a7b7c89eae4d3e420b76f12046db581d7392577b6c1b723899f890bfe5cd1bd',
+    'dreamcast/fes_de25_dreamcast_system.sv': '47e3581d662ea3369eb98b2c12ca36784a91557f6466738b3e3179acee571d4b',
     'dreamcast/axil_driver_calibration.sv': 'e859792d2200835ee81b01d05637f0d03eb7a1f8583b183d96cbe58bd22ffa0c',
     'dreamcast/fes_holly_texture.sv': '41d495ad6da691347f415a5de494539685839e88373160c5b0bf1d91b0eaaad3',
     'dreamcast/fes_holly_texture_cache.sv': '120ca656828e435c848b1e6d2be77f7748cd0138dbdc70cc95193aeb91e83346',
@@ -139,19 +139,19 @@ SOURCES = {
 }
 GDROM_WRAPPERS = {
     'dreamcast/de25nano_dreamcast.sv': 'ce59b6882316e3c6972402bc139e574eaea6377f54abc5457bca39d6cbe3e007',
-    # The boot trace and 239-line enable stay on the existing Holly clock.
+    # The boot and framebuffer traces and 239-line enable stay on the existing Holly clock.
     # The reviewed resets, clock crossings and G2/AICA wiring are unchanged.
-    'dreamcast/fes_de25_dreamcast_system.sv': '739b2728b6c0739e3cb9ed713f68a445fe33420086093d9c521f2d92e4adb1ba',
+    'dreamcast/fes_de25_dreamcast_system.sv': '46f5a7405306dcbf8c1906bb4f1a7cdb463dfcf8914e2ad78ba3cf6639362825',
 }
 
 NATIVE_AICA_WRAPPERS = {
     # AICA, its wave port and the diagnostic probes stay on the Holly clock.
-    'dreamcast/fes_de25_dreamcast_system.sv': '6a20d53c225f8497870e4e26a38a62fdeee32213705e892385ab0a0dc91a07fa',
+    'dreamcast/fes_de25_dreamcast_system.sv': '06b3c20f5b26893d155dac6aba456308d9f66f81425173aef2f4812494ed503c',
 }
 NATIVE_AICA_SOURCES = ('fes_aica_boot.sv', 'fes_aica_boot_io.sv', 'fes_aica_arm_boot.sv', 'fes_aica_mixer.sv')
 SDRAM_WRAPPERS = {
     'dreamcast/de25nano_dreamcast.sv': 'b70b5aaea8e05784f4aa6011693adaee542e096dd7ad7f222ebc6af888276ab8',
-    'dreamcast/fes_de25_dreamcast_system.sv': '438c31ec70c5f7fd5745f2f65b495a3b2f5c5c1b343e231499e4708824311989',
+    'dreamcast/fes_de25_dreamcast_system.sv': '0b2da1e3aba899b1d54e2d4a4b4a0b6063b66d25f3c45781443c00f81e373e0a',
 }
 SDRAM_RESET = GUEST + 'wave_reset|sync_regs[0]'
 SDRAM_BRIDGE = GUEST + 'console|wave_memory|'
@@ -167,13 +167,13 @@ LIVE_VIDEO_WRAPPERS = {
 # The native-AICA wrappers connect only unused PCM outputs. The dry mixer
 # remains disabled in these compiled profiles.
 WIP_WRAPPERS = {
-    'dreamcast/fes_de25_dreamcast_system.sv': '9ca97dabf138d3ce9f3603d04df74cc8bf508b749c5badc6b6d81ea96f9f64aa',
+    'dreamcast/fes_de25_dreamcast_system.sv': '738015acd6befa856d7b37f9e023843c7370764c5a6a39534b72fc1da4d30781',
 }
 WIP_AICA_WRAPPERS = {
     False: {'dreamcast/fes_de25_dreamcast_system.sv':
-            'c160e241691ec0260802549a776c8b1e4a7d346c10d86645d7910e5628522d1a'},
+            '117f7da415caddc05e23334d3dc1f5fb8e456f052587a30710ff3da8743e75d5'},
     True: {'dreamcast/fes_de25_dreamcast_system.sv':
-           'ccf2790211eb06fec6fc759f6ae1806c6979e9949e06c852ec4a02e87f58a703'},
+           'c77886b27f2e40f6df837899de9742308caa83211d596a1593a04c680b4e4484'},
 }
 
 ROWS = (

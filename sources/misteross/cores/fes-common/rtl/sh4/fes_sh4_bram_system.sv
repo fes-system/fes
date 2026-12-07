@@ -117,6 +117,7 @@ module fes_sh4_bram_system #(
     output logic [511:0] framebuffer_pixels,
     output logic [4:0] framebuffer_last_lane,
     output logic [4:0] trace_render,
+    output logic [32:0] trace_fb_register,
     output logic [95:0] trace_c2dma
 );
     // The private RAM has no competing master or read side effects.
@@ -636,6 +637,8 @@ module fes_sh4_bram_system #(
             fog_data <= pvr_mem_wdata[15:0];
         end
         logic dividing;
+        // Same Holly-clock register transaction that the framebuffer consumes.
+        assign trace_fb_register = {pvr_render_update, pvr_render_word, pvr_render_data[24:0]};
         assign trace_render = {dividing, texture_valid && !texture_ready,
                                writer_valid && !writer_ready, holly_frame_done, frame_begin};
         fes_holly_frame frame (
@@ -672,6 +675,7 @@ module fes_sh4_bram_system #(
         wire unused_texture_line = &{1'b0, texture_line};
         assign {framebuffer_write, framebuffer_last_lane, framebuffer_pixels} = 0;
         assign trace_render = 0;
+        assign trace_fb_register = 0;
         logic unused_frame_ready;
         assign unused_frame_ready = holly_frame_ready;
         assign pvr_target_ready = pvr_ready;

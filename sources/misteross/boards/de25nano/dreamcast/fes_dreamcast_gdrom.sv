@@ -9,6 +9,8 @@ module fes_dreamcast_gdrom (
     input  logic [31:0] trace_bus_address, trace_bus_rdata,
     input  logic [95:0] trace_c2dma,
     input  logic [4:0] trace_render,
+    input  logic [32:0] trace_fb_register,
+    input  logic [25:0] trace_fb_write,
     input  logic [3:0] trace_video_events,
     input  logic [31:0] trace_fb_control, trace_fb_size,
     input  logic scanout_latch, scanout_field,
@@ -98,6 +100,10 @@ module fes_dreamcast_gdrom (
             scan_seq <= 0;
         end else begin
             ticks <= ticks + 1'b1;
+            if (active && trace_render[1]) begin
+                completed <= {divisions, texture_stalls, write_stalls, ticks, started, frame_seq};
+                active <= 0;
+            end
             if (trace_render[0]) begin
                 started <= ticks;
                 frame_seq <= frame_seq + 1'b1;
@@ -109,10 +115,6 @@ module fes_dreamcast_gdrom (
                 if (trace_render[2]) write_stalls <= write_stalls + 1'b1;
                 if (trace_render[3]) texture_stalls <= texture_stalls + 1'b1;
                 if (trace_render[4]) divisions <= divisions + 1'b1;
-                if (trace_render[1]) begin
-                    completed <= {divisions, texture_stalls, write_stalls, ticks, started, frame_seq};
-                    active <= 0;
-                end
             end
             if (scanout_latch) begin
                 scan_tick <= ticks;
@@ -123,6 +125,62 @@ module fes_dreamcast_gdrom (
         if (reset) profile_snapshot <= '0;
         else if (select_trace && host_writedata[7:0] == 8'h90)
             profile_snapshot <= {{7'b0,last_address}, scan_tick, scan_seq, completed};
+    end
+
+    // Keep the write configuration latched by each STARTRENDER, then count
+    // writebacks only when Bank B acknowledges the rows. Inspect both
+    // banks' other writes in the current scanout's 1 MiB page as well.
+    logic [24:0] fb_sof1, fb_sof2;
+    logic [31:0] fb_requests, fb_pending_request, fb_active_request;
+    logic [49:0] fb_pending_sof, fb_active_sof;
+    logic [1:0][13:0] fb_rows;
+    logic [22:0] fb_first, fb_last;
+    logic [5:0][31:0] fb_completion;
+    logic [1:0][15:0] fb_other, fb_zeros;
+    logic [8:0][31:0] fb_snapshot;
+    wire fb_bank = trace_fb_write[22];
+    wire fb_writer = trace_fb_write[24];
+    wire fb_other_page = trace_fb_write[21:20] == last_address[21:20];
+    always_ff @(posedge clk) begin
+        if (reset || !running) begin
+            {fb_sof1, fb_sof2, fb_requests, fb_pending_request, fb_active_request} <= '0;
+            {fb_pending_sof, fb_active_sof, fb_rows, fb_first, fb_last} <= '0;
+            {fb_completion, fb_other, fb_zeros} <= '0;
+        end else begin
+            if (trace_fb_register[32]) begin
+                case (trace_fb_register[31:25])
+                    7'h05: begin
+                        fb_requests <= fb_requests + 1'b1;
+                        fb_pending_request <= fb_requests + 1'b1;
+                        fb_pending_sof <= {fb_sof2, fb_sof1};
+                    end
+                    7'h18: fb_sof1 <= trace_fb_register[24:0];
+                    7'h19: fb_sof2 <= trace_fb_register[24:0];
+                    default: ;
+                endcase
+            end
+            if (active && trace_render[1])
+                fb_completion <= {{9'b0, fb_last}, {9'b0, fb_first},
+                    {2'b0, fb_rows[1], 2'b0, fb_rows[0]},
+                    {7'b0, fb_active_sof[49:25]}, {7'b0, fb_active_sof[24:0]}, fb_active_request};
+            if (trace_render[0]) begin
+                fb_active_request <= fb_pending_request;
+                fb_active_sof <= fb_pending_sof;
+                {fb_rows, fb_first, fb_last} <= '0;
+            end else if (active && trace_fb_write[25] && fb_writer) begin
+                fb_rows[fb_bank] <= fb_rows[fb_bank] + 1'b1;
+                if (fb_rows == 0) fb_first <= trace_fb_write[22:0];
+                fb_last <= trace_fb_write[22:0];
+            end
+            if (trace_fb_write[25] && !fb_writer && scan_seq != 0 && fb_other_page) begin
+                fb_other[fb_bank] <= fb_other[fb_bank] + 1'b1;
+                if (trace_fb_write[23]) fb_zeros[fb_bank] <= fb_zeros[fb_bank] + 1'b1;
+            end
+        end
+        // Freeze at the same instant as the frame and scanout records.
+        if (reset) fb_snapshot <= '0;
+        else if (select_trace && host_writedata[7:0] == 8'h90)
+            fb_snapshot <= {fb_zeros[1], fb_other[1], fb_zeros[0], fb_other[0], fb_requests, fb_completion};
     end
 
     // Bits [1:0] denote applied FB_R_CTRL/FB_R_SIZE writes, [3:2] VBlank
@@ -227,6 +285,10 @@ module fes_dreamcast_gdrom (
             8'h90,8'h91,8'h92,8'h93,8'h94,8'h95,8'h96,8'h97,8'h98:
                 selected_trace = profile_snapshot[trace_index[3:0]];
             8'h99: selected_trace = 32'h50524631; // PRF1
+            8'h9a,8'h9b,8'h9c,8'h9d,8'h9e,8'h9f:
+                selected_trace = fb_snapshot[{1'b0, trace_index[2:0]} - 4'd2];
+            8'ha8: selected_trace = 32'h46575431; // FWT1
+            8'ha9,8'haa,8'hab: selected_trace = fb_snapshot[4'd5 + {2'b0, trace_index[1:0]}];
             8'ha0: selected_trace = 32'h56425431; // VBT1
             8'ha1, 8'ha2, 8'ha3, 8'ha4, 8'ha5:
                 selected_trace = boot_snapshot[trace_index[2:0] - 3'd1];
