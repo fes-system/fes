@@ -31,9 +31,9 @@ if {![string is integer -strict $trace_count] || $trace_count < 0 || $trace_coun
     error "invalid fitted render trace snapshot bus count"
 }
 set connection_count [lindex $quartus(args) 4]
-# Four PVR connections and twelve trace connections can be nominated. The
+# Five PVR connections and seventeen trace connections can be nominated. The
 # query adds evidence only for a directed pair observed in the bus reports.
-if {![string is integer -strict $connection_count] || $connection_count < 0 || $connection_count > 16} {
+if {![string is integer -strict $connection_count] || $connection_count < 0 || $connection_count > 22} {
     error "invalid exact PVR connection count"
 }
 set trace_start [expr {5 + 4 * $connection_count}]
@@ -306,9 +306,30 @@ close $c2_cones
 
 # Independently time each exact pair whose peer was seen in an advisory
 # worst-path report. A pair can be worst at only one corner or for hold only.
+set controller_meta {dreamcast_guest|controller_sync[0]}
+set controller_ready {dreamcast_guest|controller_sync[1]}
+if {[dict exists $observed_connections [list $controller_meta $controller_ready]]} {
+    set controller_copy "${controller_ready}~DUPLICATE"
+    # Discover the replica independently of its data or reset driver. A
+    # miswired register must fail the pair/cone checks, even if it no longer
+    # appears in the first stage's fanout.
+    foreach_in_collection reg [get_registers -nowarn $controller_copy] {
+        if {[get_node_info -name $reg] eq $controller_copy} {
+            dict set observed_connections [list $controller_meta $controller_copy] 1
+        }
+    }
+}
 set connection_cones [open [file join $output pvr-connection-cones.tsv] w]
 set connection_timing [open [file join $output pvr-connection-timing.tsv] w]
 set connection_regs [dict create]
+foreach pair [dict keys $observed_connections] {
+    set source [lindex $pair 0]
+    if {$source in {{dreamcast_guest|console|machine|pvr_config|render_pending~DUPLICATE}
+                    {dreamcast_guest|console|machine|renderer.frame|decoder|state[1]~DUPLICATE}
+                    {dreamcast_guest|console|gdrom|ticks[28]~DUPLICATE}}} {
+        lappend extra_cones [lindex [split $source ~] 0]
+    }
+}
 set cone_nodes [lsort -unique [concat $extra_cones {*}[dict keys $observed_connections]]]
 foreach name $cone_nodes {
     set reg [exact_register $name]
