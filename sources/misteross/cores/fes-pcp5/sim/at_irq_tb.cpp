@@ -1029,7 +1029,7 @@ void bounded_x87(BoundedX87 scenario) {
               "interrupt test missed the unclaimed x87 head");
         m.cpu.manual_intr=1;
         m.cpu.eval();
-        check(!m.cpu.flat_packet_visible && (!m.cpu.staged_integer_decode || m.cpu.speculative_fp_candidate),
+        check(!m.cpu.flat_packet_visible && m.cpu.speculative_fp_candidate,
               "IRQ did not mask the permit independently of x87 decode");
         m.tick();
         check(m.cpu.inta_req && m.cpu.pc==0x10112 && !m.cpu.retire_count &&
