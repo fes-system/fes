@@ -51,9 +51,10 @@ module fes_holly_ta (
     logic signed [26:0] abx, aby, acx, acy, adx, ady;
     plane_t sprite_plane;
     logic signed [32:0] plane_vertex, plane_a, plane_ab, plane_ac;
-    logic signed [53:0] cross_products [6];
+    logic signed [53:0] cross_product, previous_cross_product;
     logic signed [54:0] area, weight_b, weight_c;
-    logic signed [87:0] plane_products [3];
+    logic signed [87:0] plane_product;
+    logic signed [88:0] plane_partial;
     logic [2:0] product_index;
     logic signed [26:0] cross_lhs, cross_rhs;
     logic signed [54:0] plane_lhs;
@@ -197,8 +198,8 @@ module fes_holly_ta (
             endcase
         end
     end
-    wire signed [89:0] plane_numerator = 90'(plane_products[0]) +
-                                         90'(plane_products[1]) + 90'(plane_products[2]);
+    wire signed [54:0] cross_difference = 55'(previous_cross_product) - 55'(cross_product);
+    wire signed [89:0] plane_numerator = 90'(plane_partial) + 90'(plane_product);
     wire [55:0] divide_shifted = {remainder, quotient[89]};
     wire divide_bit = divide_shifted >= {1'b0,denominator};
     wire [55:0] divide_remainder = divide_bit ? divide_shifted - {1'b0,denominator} : divide_shifted;
@@ -247,13 +248,15 @@ module fes_holly_ta (
                 product_index <= 0;
             end
             SPRITE_PRODUCTS: begin
-                cross_products[product_index] <= cross_lhs * cross_rhs;
+                // Each determinant uses the two preceding products.
+                cross_product <= cross_lhs * cross_rhs;
+                previous_cross_product <= cross_product;
+                if (product_index == 2) area <= cross_difference;
+                if (product_index == 4) weight_b <= cross_difference;
                 product_index <= product_index + 1'b1;
             end
             SPRITE_WEIGHTS: begin
-                area <= 55'(cross_products[0]) - 55'(cross_products[1]);
-                weight_b <= 55'(cross_products[2]) - 55'(cross_products[3]);
-                weight_c <= 55'(cross_products[4]) - 55'(cross_products[5]);
+                weight_c <= cross_difference;
                 product_index <= 0;
             end
             SPRITE_PLANE: begin
@@ -265,7 +268,10 @@ module fes_holly_ta (
                 product_index <= product_index == 2 ? 3'd0 : product_index + 1'b1;
             end
             SPRITE_WEIGHT_PLANE: begin
-                plane_products[product_index[1:0]] <= plane_lhs * plane_rhs;
+                // Accumulate the previous product while issuing the next.
+                // DIV_LOAD sees the first two terms in partial and the last in product.
+                plane_product <= plane_lhs * plane_rhs;
+                plane_partial <= product_index == 0 ? '0 : 89'(plane_numerator);
                 product_index <= product_index + 1'b1;
             end
             SPRITE_DIV_LOAD: begin
