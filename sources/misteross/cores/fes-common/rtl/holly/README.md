@@ -112,7 +112,10 @@ halfword through the same coherent cache. Bilinear taps within one wrapped
 2×2 block share the index lookup and gather all four codebook lanes at once.
 The most recent index halfword can supply either adjacent index byte.
 A direct-mapped 64-entry M20K cache keeps decoded 2×2 blocks by absolute
-index-byte address and codebook base. VRAM writes and texture-cache
+index-byte address and codebook base. Folding address bits into the cache index
+lets blocks 64 bytes apart occupy different entries. For constant-color
+bilinear samples, the first lookup starts as soon as the sampler accepts the
+wrapped coordinates. VRAM writes and texture-cache
 invalidation discard the decoded blocks and prevent outstanding fills
 from restoring stale samples.
 Mipmapped textured polygons choose the nearest level from the affine U/V

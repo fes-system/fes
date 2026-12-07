@@ -184,7 +184,7 @@ module fes_holly_texture_stream_tb;
         logic [31:0] alias_color;
         repeat (3) @(negedge clk);
         reset = 0;
-        for (int batch = 0; batch <= 464; ++batch) begin
+        for (int batch = 0; batch <= 469; ++batch) begin
             int start_cycle;
             test_batch = batch;
             mip_drop = 0;
@@ -278,7 +278,7 @@ module fes_holly_texture_stream_tb;
                 u = {3{batch == 446 ? 18'd8192 : 18'd0}};
                 v = '0;
             end
-            if (batch >= 449) begin
+            if (batch inside {[449:464]}) begin
                 // Exercise each level of an 8x8 chain through both filter
                 // modes and both layouts, including the padded 1x1 level.
                 material[62] = (batch-449) % 8 >= 4;
@@ -293,7 +293,17 @@ module fes_holly_texture_stream_tb;
                 u = {3{18'd5312}};
                 v = {3{18'd8052}};
             end
-            if (batch inside {446, 448}) begin
+            // The index bytes at $2800 and $2840 coexist in the folded
+            // decoded cache. $2842 occupies $2800's slot with another tag.
+            // Read A, B, A, C, A from one 32x32 VQ texture and one codebook.
+            if (batch inside {[465:469]}) begin
+                material = {1'b1, 4'b0, 3'd2, 3'd2, 32'hffffffff, 20'h400};
+                texture_format = 1;
+                stall = 0;
+                u = {3{batch == 468 ? 18'd1152 : 18'd128}};
+                v = {3{batch inside {466, 468} ? 18'd8320 : 18'd128}};
+            end
+            if (batch inside {446, 448, 465}) begin
                 test_write_word = 0;
                 test_vram_write = 1;
                 @(negedge clk);
@@ -310,7 +320,7 @@ module fes_holly_texture_stream_tb;
             if (batch == 446) alias_color = expected[0];
             if (batch == 447) assert (expected[0] != alias_color);
             start_cycle = clock_count;
-            if (batch >= 449) begin
+            if (batch inside {[449:464]}) begin
                 active = 1;
                 mip_pending = 1;
                 mip_drop = 0;
@@ -348,6 +358,12 @@ module fes_holly_texture_stream_tb;
                 assert (clock_count - start_cycle <= 380)
                     else $fatal(1, "bilinear first-tap lookahead stalled the same-line stream");
             end
+            if (batch == 439)
+                assert (clock_count - start_cycle <= 200)
+                    else $fatal(1, "first VQ taps stalled a one-block bilinear stream");
+            if (batch inside {[465:469]})
+                assert (decoded_hits == (batch == 467 ? SAMPLES : SAMPLES - 1))
+                    else $fatal(1, "folded VQ collision in batch %0d: %0d hits", batch, decoded_hits);
             if (batch inside {439, 440, 444, 445}) begin
                 assert (vq_quads == (batch == 439 ? SAMPLES : 0))
                     else $fatal(1, "VQ quad used for %0d out of %0d samples in batch %0d", vq_quads, SAMPLES, batch);

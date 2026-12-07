@@ -104,7 +104,7 @@ module fes_holly_texture (
     logic [2:0] bilinear_zero;
     logic [9:0] stream_u, stream_v, first_right, first_lower;
     logic [19:0] stream_index;
-    logic first_quad;
+    logic first_quad, first_vq_column, first_vq_row;
     logic [3:1][3:0] first_offsets;
     logic row_valid, vertical_valid, blend_valid, bilinear_shade_valid;
     logic [31:0] blend_face;
@@ -560,6 +560,8 @@ module fes_holly_texture (
         bilinear_zero <= {bilinear_zero[1:0], bilinear_divisor[1] == 0};
         first_right <= wrap_coord($signed(bilinear_u[0][19:5]) + 15'sd1, width_mask, width_log, clamp_u, flip_u);
         first_lower <= wrap_coord($signed(bilinear_v[0][19:5]) + 15'sd1, height_mask, height_log, clamp_v, flip_v);
+        first_vq_column <= stream_u[9:1] == first_right[9:1];
+        first_vq_row <= stream_v[9:1] == first_lower[9:1];
         first_quad <= !linear_texture && direct_word_base[3:0] == 0 &&
                       stream_u[9:2] == first_right[9:2] && stream_v[9:2] == first_lower[9:2];
         first_offsets[1] <= {first_right[1], stream_v[1], first_right[0], stream_v[0]};
@@ -622,9 +624,18 @@ module fes_holly_texture (
     decoded_vq_t decoded_vq_q;
     logic [(1<<VQ_DECODED_BITS)-1:0] decoded_vq_valid;
     logic decoded_read_valid, decoded_fill_allowed;
-    wire decoded_vq_read = vq && sample_state == FETCH && vq_state == VQ_ADDRESS;
-    wire [VQ_DECODED_BITS-1:0] decoded_read_slot = vq_next_index_byte[VQ_DECODED_BITS-1:0];
-    wire [VQ_DECODED_BITS-1:0] decoded_write_slot = vq_index_byte[VQ_DECODED_BITS-1:0];
+    // The first stream index and its wrapped filter footprint are already
+    // registered when the filter accepts a constant-color bilinear sample.
+    wire early_vq = take_bilinear && vq;
+    wire [22:0] early_vq_byte = vq_index_base + {5'b0, stream_index[19:2]};
+    wire decoded_vq_read = early_vq || (vq && sample_state == FETCH && vq_state == VQ_ADDRESS);
+    // Given the stored high tag, this fold permutes the six low bits.
+    function automatic logic [VQ_DECODED_BITS-1:0] decoded_slot(input logic [22:0] byte_addr);
+        return VQ_DECODED_BITS'(byte_addr ^ (byte_addr >> 5));
+    endfunction
+    wire [VQ_DECODED_BITS-1:0] decoded_read_slot = early_vq ? decoded_slot(early_vq_byte) :
+                                                               decoded_slot(vq_next_index_byte);
+    wire [VQ_DECODED_BITS-1:0] decoded_write_slot = decoded_slot(vq_index_byte);
     wire decoded_vq_hit = vq && sample_state == FETCH && vq_state == VQ_INDEX &&
                           decoded_read_valid && !invalidate_all && !write_valid &&
                           decoded_vq_q.index_tag == vq_index_byte[22:VQ_DECODED_BITS] &&
@@ -717,7 +728,16 @@ module fes_holly_texture (
             vq_block_recent <= vq_block_way;
     end
     always_ff @(posedge clk) begin
-        if (reset || !vq || sample_state != FETCH) begin
+        if (!reset && early_vq) begin
+            vq_index_byte <= early_vq_byte;
+            vq_lane <= single_texel ? 2'b11 : stream_index[1:0];
+            vq_quad <= !linear_texture && first_vq_column && first_vq_row;
+            vq_pair <= !linear_texture && (first_vq_column != first_vq_row);
+            vq_pair_x <= !first_vq_column;
+            for (int i = 1; i <= 3; i++)
+                vq_quad_lanes[i] <= single_texel ? 2'b11 : first_offsets[i][1:0];
+            vq_state <= VQ_INDEX;
+        end else if (reset || !vq || sample_state != FETCH) begin
             vq_state <= VQ_ADDRESS;
             vq_quad <= 0;
             vq_pair <= 0;
