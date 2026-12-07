@@ -634,16 +634,15 @@ def verify_trace_guard(neighbors, guard):
                 neighbors.get((CAL_READY, 'IN')) == fixed | {CAL_META}, 'changed calibration synchronizer')
         return
     require(guard in (CONTROLLER_COPY, CONTROLLER_READY), 'unknown trace-ready guard')
-    stages = {CONTROLLER_READY}
-    if guard == CONTROLLER_COPY:
-        stages.add(CONTROLLER_COPY)
-    else:
+    stages = neighbors.get((CONTROLLER_META, 'OUT'), set())
+    require(stages in ({CONTROLLER_READY}, {CONTROLLER_READY, CONTROLLER_COPY}) and guard in stages,
+            'unexpected controller-ready synchronizer fanout')
+    if guard == CONTROLLER_READY:
         require(neighbors.get((EMIF_LOCK_INPUT, 'IN')) == fixed and
                 neighbors.get((EMIF_LOCK_INPUT, 'OUT')) == {EMIF_META}, 'changed EMIF lock input')
     require(neighbors.get((EMIF_META, 'IN')) == fixed | {EMIF_LOCK_INPUT} and
             neighbors.get((EMIF_META, 'OUT')) == {EMIF_READY} and neighbors.get((EMIF_READY, 'IN')) == fixed | {EMIF_META}
             and neighbors.get((CONTROLLER_META, 'IN')) == fixed | {EMIF_READY} and
-            neighbors.get((CONTROLLER_META, 'OUT')) == stages and
             all(neighbors.get((stage, 'IN')) == fixed | {CONTROLLER_META} for stage in stages),
             'changed EMIF or controller-ready synchronizer')
 
@@ -709,7 +708,6 @@ def verify_fitted_connections(reports, endpoints, mux_grants, trace_buses=()):
     require(all(checks == expected for checks in timed.values()), 'incomplete exact PVR connection timing')
 
     required_stages = {pair for source, _ in trace_pairs for pair in GUARD_STAGES.get(source, ())}
-    require(stage_pairs.intersection(timed) == required_stages, 'incomplete or unused guard stage timing')
     terminals = {node for pair in timed for node in pair}
     if CHANNEL_OWNER_COPY in endpoints:
         terminals.update((CHANNEL_OWNER, CHANNEL_OWNER_COPY))
@@ -722,6 +720,10 @@ def verify_fitted_connections(reports, endpoints, mux_grants, trace_buses=()):
         edges = neighbors.setdefault((node, side), set())
         require(peer not in edges, 'duplicate exact PVR register neighbor')
         edges.add(peer)
+    if ((CONTROLLER_META, CONTROLLER_READY) in required_stages and
+            any(node == CONTROLLER_COPY or CONTROLLER_COPY in peers for (node, _), peers in neighbors.items())):
+        required_stages.add((CONTROLLER_META, CONTROLLER_COPY))
+    require(stage_pairs.intersection(timed) == required_stages, 'incomplete or unused guard stage timing')
     for source, sink in timed:
         inputs = neighbors.get((sink, 'IN'), set())
         outputs = neighbors.get((source, 'OUT'), set())

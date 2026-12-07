@@ -192,6 +192,21 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
                 return s.verify_fitted_connections(reports, [], {}, buses)
 
             self.assertEqual(check(), (set(), trace, False))
+            # The primary capture can be critical with a replica on the same
+            # first stage. Prove both full input cones and time both paths.
+            copy = s.CONTROLLER_COPY
+            copy_rows = [(corner, kind, c0, copy, '0.10', bus, bus)
+                         for corner in MODELS for kind in ('setup', 'hold')]
+            with_copy = edges | {(c0, 'OUT', copy), (rst, 'OUT', copy)} | {(copy, 'IN', peer) for peer in (c0, clk, rst)}
+            self.assertEqual(check(timing + copy_rows, with_copy), (set(), trace, False))
+            for rows, cones in [(timing, edges | {(rst, 'OUT', copy)}),
+                                (timing + copy_rows[:-1], with_copy),
+                                (timing + copy_rows, with_copy - {(copy, 'IN', rst)}),
+                                (timing + copy_rows, with_copy | {(copy, 'IN', cal1)}),
+                                (timing + copy_rows, with_copy | {(c0, 'OUT', copy + '2')}),
+                                (timing + copy_rows, with_copy - {(c0, 'OUT', copy)})]:
+                with self.assertRaises(BuildError):
+                    check(rows, cones)
             for removed in [(scope + 'started[0]', 'IN', start), (scope + 'started[29]', 'IN', s.TRACE_DECODER),
                             (scope + 'started[28]', 'IN', scope + 'ticks[28]~DUPLICATE'),
                             (scope + 'ta_region[18]', 'IN', config + 'write_data[18]'),

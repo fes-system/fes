@@ -306,6 +306,19 @@ close $c2_cones
 
 # Independently time each exact pair whose peer was seen in an advisory
 # worst-path report. A pair can be worst at only one corner or for hold only.
+set controller_meta {dreamcast_guest|controller_sync[0]}
+set controller_ready {dreamcast_guest|controller_sync[1]}
+if {[dict exists $observed_connections [list $controller_meta $controller_ready]]} {
+    set controller_copy "${controller_ready}~DUPLICATE"
+    # Discover the replica independently of its data or reset driver. A
+    # miswired register must fail the pair/cone checks, even if it no longer
+    # appears in the first stage's fanout.
+    foreach_in_collection reg [get_registers -nowarn $controller_copy] {
+        if {[get_node_info -name $reg] eq $controller_copy} {
+            dict set observed_connections [list $controller_meta $controller_copy] 1
+        }
+    }
+}
 set connection_cones [open [file join $output pvr-connection-cones.tsv] w]
 set connection_timing [open [file join $output pvr-connection-timing.tsv] w]
 set connection_regs [dict create]
