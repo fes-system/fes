@@ -510,18 +510,28 @@ module fes_sh4_bram_system #(
         // holds its payload through the ready edge. A waiting CPU request
         // cannot change another client's address or completion enable.
         wire port_granted = select_port || select_direct || select_writer || select_texture || select_scene;
+        wire grant_port = !port_granted && !writer_valid && pvr_port_valid;
         wire direct_request = c2_pvr_valid && direct_selected;
         wire port_valid = (select_port && pvr_port_valid) || (select_direct && c2_pvr_valid) ||
                           (select_writer && writer_valid) || (select_texture && texture_valid) ||
                           (select_scene && scene_valid);
         logic port_open;
+        logic [4:0] port_bank;
+        logic port_fog;
         wire port_done = port_open && pvr_mem_ready;
+        // The bank affects memory-slave selection, snoop launch and
+        // completion. Capture it on the existing grant edge so those cones
+        // do not fan out from the DMA's running address.
+        always_ff @(posedge clk) if (!reset && grant_port) begin
+            port_bank <= pvr_port_address[28:24];
+            port_fog <= pvr_port_address[28:9] == 20'h02fc1;
+        end
         always_ff @(posedge clk) begin
             if (reset)
                 {select_port,select_direct,select_writer,select_texture,select_scene} <= 0;
             else if (!port_granted) begin
                 if (writer_valid) select_writer <= 1;
-                else if (pvr_port_valid) select_port <= 1;
+                else if (grant_port) select_port <= 1;
                 else if (direct_request) select_direct <= 1;
                 else if (texture_valid) select_texture <= 1;
                 else if (scene_valid) select_scene <= 1;
@@ -537,7 +547,7 @@ module fes_sh4_bram_system #(
                                  ({29{select_writer}} & writer_address) |
                                  ({29{select_texture}} & texture_address) |
                                  ({29{select_direct}} & {5'h04 + 5'(c2_pvr_lmmode),c2_pvr_address[23:0]}) |
-                                 ({29{select_port}} & pvr_port_address);
+                                 ({29{select_port}} & {port_bank,pvr_port_address[23:0]});
         assign pvr_mem_mask = {4{select_scene || select_texture || select_direct}} |
                               ({4{select_port}} & pvr_port_mask);
         assign pvr_mem_wdata = ({32{select_scene}} & scene_wdata) |
@@ -575,6 +585,9 @@ module fes_sh4_bram_system #(
             end
         end
 `ifdef VERILATOR
+        assert property (@(posedge clk) disable iff (reset)
+            select_port && port_valid |-> port_bank == pvr_port_address[28:24] &&
+                port_fog == (pvr_port_address[28:9] == 20'h02fc1));
         assert property (@(posedge clk) disable iff (reset)
             $rose(pvr_mem_valid && snooped_write) |-> texture_write);
         assert property (@(posedge clk) disable iff (reset)
@@ -617,8 +630,8 @@ module fes_sh4_bram_system #(
         logic [6:0] fog_word;
         logic [15:0] fog_data;
         always_ff @(posedge clk) begin
-            fog_wstrb <= !reset && select_port && port_done && pvr_mem_write &&
-                         pvr_mem_address[28:9] == 20'h02fc1 ? pvr_mem_mask[1:0] : 2'b0;
+            fog_wstrb <= !reset && select_port && port_done && pvr_port_write && port_fog ?
+                         pvr_port_mask[1:0] : 2'b0;
             fog_word <= pvr_mem_address[8:2];
             fog_data <= pvr_mem_wdata[15:0];
         end
