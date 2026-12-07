@@ -454,7 +454,7 @@ module pcp5_at_memory #(
         .if_ready(cache_if_ready),.if_data(cache_if_data),
         .d_valid((phase == TRANSFER && cacheable) || grant_store),.d_write((phase == TRANSFER && store) || grant_store),
         .d_addr(grant_payload ? paged_lookup_addr : pa),.d_prefetch_line(lookup_addr[31:4]),
-        .d_early_read(early_cpu_read),.d_early_offset(request_addr[3:0]),
+        .d_early_read(early_cpu_read),.d_early_line(paged_lookup_addr[31:4]),.d_early_offset(request_addr[3:0]),
         .d_wdata(grant_payload ? request_data : split ? {24'd0,byte_wdata} : wdata),
         .d_be(grant_payload ? request_be : split ? 4'd1 : enables),
         .d_ready(ram_ready),.d_rdata(ram_rdata),

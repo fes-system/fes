@@ -4,8 +4,8 @@
 // on parts configured to return the old RAM contents on that clock.
 module pcp5_line_cache #(parameter int INDEX_BITS = 9, parameter bit UPDATE_STORES = 0) (
     input logic clk, reset,
-    input logic [27:0] prefetch, lookup,
-    output logic lookup_done, hit, prefetch_hit,
+    input logic [27:0] prefetch, lookup, early_line,
+    output logic lookup_done, hit, early_match,
     output logic [127:0] data,
     input logic fill,
     input logic [27:0] fill_line,
@@ -57,12 +57,12 @@ module pcp5_line_cache #(parameter int INDEX_BITS = 9, parameter bit UPDATE_STOR
                     !(invalidate && invalid_line == request_q);
     assign lookup_done = !reset && request_q == lookup && !collision;
     assign hit = lookup_done && resident;
-    // The ahead read predicts only a RAM set. Check the physical tag and
-    // snoop against the subsequently qualified address before returning data.
-    assign prefetch_hit = !reset && !collision &&
-                          request_q[INDEX_BITS-1:0] == prefetch[INDEX_BITS-1:0] &&
-                          tag_q == prefetch[27:INDEX_BITS] && valid[request_q[INDEX_BITS-1:0]] &&
-                          !(invalidate && invalid_line == prefetch);
+    // The synchronous read may predict a set. Validate its registered set,
+    // tag and snoop against the physical line of the admitted early load.
+    assign early_match = !reset && !collision &&
+                          request_q[INDEX_BITS-1:0] == early_line[INDEX_BITS-1:0] &&
+                          tag_q == early_line[27:INDEX_BITS] && valid[request_q[INDEX_BITS-1:0]] &&
+                          !(invalidate && invalid_line == early_line);
 endmodule
 
 // Physical RAM transport. Both pages of a split data write must already be
@@ -80,7 +80,8 @@ module pcp5_ram #(
     input logic d_valid, d_write,
     input logic [31:0] d_addr, d_wdata,
     input logic [27:0] d_prefetch_line,
-    input logic d_early_read,               // an admitted in-line load at d_prefetch_line
+    input logic d_early_read,               // an admitted in-line load at d_early_line
+    input logic [27:0] d_early_line,
     input logic [3:0] d_early_offset,
     input logic [3:0] d_be,
     output logic d_ready,
@@ -105,7 +106,7 @@ module pcp5_ram #(
     logic [27:0] bus_line;
     logic [15:0] bus_be;
     logic [127:0] bus_wdata;
-    logic d_hit, d_lookup_done, d_prefetch_hit, i_lookup_done;
+    logic d_hit, d_lookup_done, d_early_match, i_lookup_done;
     logic [127:0] d_line_data;
     wire [19:0] mask = {16'b0,d_be} << d_addr[3:0];
     wire split = |mask[19:16];
@@ -134,7 +135,7 @@ module pcp5_ram #(
                              ((state == SEND_READ || state == WAIT_DATA) && !read_data_port);
     wire read_hit = d_lookup_available && !data_response && d_valid && !d_write && d_hit;
     wire early_hit = d_lookup_available && !second && !data_response &&
-                     d_early_read && !d_valid && d_prefetch_hit;
+                     d_early_read && !d_valid && d_early_match;
     // The placed scalar design's worst path traversed instruction alignment,
     // the effective address, cached data shift and x87 operand conversion
     // inside one edge. A registered response ends the data path here.
@@ -148,13 +149,14 @@ module pcp5_ram #(
     assign if_ready = icache_hit || fetch_refill;
     assign if_data = fetch_refill ? av_rdata : icache_data;
     pcp5_line_cache #(.INDEX_BITS(I_INDEX_BITS)) icache (
-        .clk,.reset,.prefetch(if_line),.lookup(if_line),.lookup_done(i_lookup_done),.hit(icache_hit),.prefetch_hit(),.data(icache_data),
+        .clk,.reset,.prefetch(if_line),.lookup(if_line),.early_line(28'd0),.lookup_done(i_lookup_done),.hit(icache_hit),.early_match(),.data(icache_data),
         .fill(fill && !read_data_port),.fill_line(bus_line),.fill_data(av_rdata),
         .invalidate(snoop),.invalid_line(snoop_line),.cpu_store(store_pulse),.store_line,.store_be(16'd0),.store_data(128'd0)
     );
     pcp5_line_cache #(.INDEX_BITS(D_INDEX_BITS),.UPDATE_STORES(1)) dcache (
-        .clk,.reset,.prefetch(d_prefetch_line + 28'(second)),.lookup(d_line),.lookup_done(d_lookup_done),
-        .hit(d_hit),.prefetch_hit(d_prefetch_hit),.data(d_line_data),
+        .clk,.reset,.prefetch(d_prefetch_line + 28'(second)),.lookup(d_line),
+        .early_line(d_early_line),.lookup_done(d_lookup_done),
+        .hit(d_hit),.early_match(d_early_match),.data(d_line_data),
         .fill(fill && read_data_port),.fill_line(bus_line),.fill_data(av_rdata),
         .invalidate(snoop),.invalid_line(snoop_line),.cpu_store(store_pulse),.store_line,.store_be(bus_be),.store_data(bus_wdata)
     );
