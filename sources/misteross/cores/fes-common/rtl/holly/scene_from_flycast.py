@@ -19,8 +19,10 @@ def main():
     packets = files[0].read_bytes()
     vram = Path(str(capture) + ".vram64")
     pvr = Path(str(capture) + ".pvr_regs").read_bytes()
-    if not packets or len(packets) % 32 or vram.stat().st_size != 8 << 20 or len(pvr) < 512:
-        parser.error("expected aligned TA packets, 8 MiB VRAM and a PVR register image")
+    if not packets or len(packets) % 32 or vram.stat().st_size != 8 << 20:
+        parser.error("expected aligned TA packets and 8 MiB VRAM")
+    if len(pvr) < 0x400:
+        parser.error("PVR register image must include all 128 fog-table words at 0x200–0x3fc")
     regs = list(struct.unpack_from("<128I", pvr))
 
     # Flycast does not write the TA's ISP parameters into guest VRAM.
@@ -45,10 +47,8 @@ def main():
         for index, value in enumerate(regs):
             if index not in (5, 0x51, 0x58):
                 print(f"S {index:x} {value:x}", file=events)
-        if len(pvr) >= 0x400:
-            for index, (value,) in enumerate(struct.iter_unpack("<I", pvr[0x200:0x400])):
-                if value & 0xFFFF:
-                    print(f"F {index:x} {value & 0xFFFF:x}", file=events)
+        for index, (value,) in enumerate(struct.iter_unpack("<I", pvr[0x200:0x400])):
+            print(f"F {index:x} {value & 0xFFFF:x}", file=events)
         print("R 2 51 80000000", file=events)
         for index, (word,) in enumerate(struct.iter_unpack("<I", packets)):
             print(f"T {4 + 2*index:x} {word:x} {int(index % 8 == 7)}", file=events)

@@ -262,11 +262,12 @@ with the original BIOS run.
 
 For a single-context Flycast STARTRENDER capture, save the raw TA packet
 buffer as `capture.ta-<context>`, the PVR register image as
-`capture.pvr_regs`, and the 8 MiB VRAM in 64-bit aperture order as
+`capture.pvr_regs` (including the full fog table at offsets 0x200–0x3fc),
+and the 8 MiB VRAM in 64-bit aperture order as
 `capture.vram64`. Run `python3 scene_from_flycast.py capture scene` and
 `Vfes_holly_frame --scene scene frame.rgb565`. This reconstructs the TA
 lists from the raw packets against the captured guest VRAM and restores
-the fog table when present in the register image. If the guest
+every entry of the fog table before submitting them. If the guest
 background overlaps the replay's ISP allocation, the converter advances the
 replay ISP cursor past that block to preserve the original background.
 
