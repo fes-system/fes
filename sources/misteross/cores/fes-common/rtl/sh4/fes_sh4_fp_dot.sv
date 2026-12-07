@@ -86,10 +86,11 @@ module fes_sh4_fp_dot (
             b <= rhs;
             term_lane <= lane;
         end
-        // Launch from the registered operands while classifying.
-        // Special cases bypass capture, so the speculative product is unused.
-        if (state == CLASSIFY)
-            raw_product <= a_sig * b_sig;
+        // CAPTURE_PRODUCT sees the DSP result from the preceding CLASSIFY
+        // cycle. The registered operands only change on accept, and special
+        // cases bypass capture. Keep CLASSIFY off the DSP clock enable so it
+        // does not drive both a DSP enable and the exception flag clears.
+        raw_product <= a_sig * b_sig;
 
         // Reset discards the row through the sequencer. The CPU restarts
         // at lane zero and overwrites all four terms before CHECK.
