@@ -26,6 +26,11 @@ the tile buffer before issuing another covered fragment.
 
 Visibility walks the covered span of each tile row, depth-tests its fragments, and stores the winning parameter-block
 address, vertex stride and triangle index in a 1,024-entry M20K tag buffer.
+The edge scan stops at the last possible row and feeds completed row bounds
+to the walker while later rows are still being scanned. Rows with the same
+first column reuse the edge and depth offsets. For a new column the offset
+calculation begins at its most significant set bit, with the same integer
+arithmetic and depth rounding.
 Opaque resolve reads the tags in tile-row order. Each contiguous run of
 matching valid tags becomes a shading span. The region reader reuses the last
 decoded primitive across spans. A 256-word direct-mapped parameter cache fills

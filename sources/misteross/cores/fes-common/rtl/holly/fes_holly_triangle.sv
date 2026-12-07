@@ -108,7 +108,7 @@ module fes_holly_triangle (
     // excluded pixels for a rising edge, included pixels for a falling edge.
     // The transition moves monotonically across successive rows.
     logic scanning;
-    logic [4:0] scan_y;
+    logic [4:0] scan_y, last_row;
     logic [5:0] boundary [3], lower [3], upper [3];
     logic [2:0] move_left, move_right;
     wire row_found = !(|move_left) && !(|move_right);
@@ -121,14 +121,33 @@ module fes_holly_triangle (
     assign {row_left,row_end} = row_bounds[fragment_y];
     logic [4:0] offset_bits;
     logic [2:0] offset_count;
+    logic [4:0] offset_x;
     plane_t depth_offset;
     assign mip_area = area;
     assign mip_setup_valid = state == DEPTH_PRODUCTS && coefficient == 0;
     wire end_row = clip_rows ? fragment_x == last_x : new_row;
-    wire empty_row = state == ROW_BOUNDS && !scanning && row_left >= row_end;
+    // scan_y is the first row not yet written. Consume older rows without
+    // waiting for the scan to finish, never reading the slot being written.
+    wire row_available = !scanning || fragment_y < scan_y;
+    wire empty_row = state == ROW_BOUNDS && row_available && row_left >= row_end;
+    wire change_offset = state == ROW_BOUNDS && row_available && row_left < row_end && row_left[4:0] != offset_x;
+    wire final_row = fragment_y == (clip_rows ? last_row : 5'd31);
     wire step_y = (advance && end_row) || empty_row;
 
+    // Conservatively keep the row containing the highest vertex. Its pixel
+    // centers may still be outside. Larger rows cannot have any coverage.
+    function automatic logic [4:0] containing_row(input logic [25:8] y, input logic long_coords);
+        if (y[25]) return 0;
+        if (long_coords) return (|y[24:13]) ? 5'd31 : y[12:8];
+        return (|y[24:19]) ? 5'd31 : y[18:14];
+    endfunction
+    wire [4:0] y0 = containing_row(vy[0][25:8], wide);
+    wire [4:0] y1 = containing_row(vy[1][25:8], wide);
+    wire [4:0] y2 = containing_row(vy[2][25:8], wide);
+    wire [4:0] upper_y = y0 > y1 ? y0 : y1;
+
     always_ff @(posedge clk) begin
+        if (state == EDGE_DELTA) last_row <= upper_y > y2 ? upper_y : y2;
         // Park the scan coordinates at the origin between triangles.
         if (!scanning) scan_y <= 0;
         else if (row_found) scan_y <= scan_y + 1'b1;
@@ -137,7 +156,7 @@ module fes_holly_triangle (
             scanning <= clip_rows && (area >= 64 || area <= -64);
         end else if (scanning && row_found) begin
             row_bounds[scan_y] <= {left_x,end_x};
-            if (&scan_y) scanning <= 0;
+            if (scan_y == last_row) scanning <= 0;
         end
     end
 
@@ -185,10 +204,15 @@ module fes_holly_triangle (
                     boundary[i] <= boundary[i] - 1'b1;
                 end else if (row_found) probe <= probe + row_delta;
             end
-            if (state == ROW_BOUNDS) edge_offset <= 0;
-            if (state == ROW_OFFSET)
+            if (state == ORIENT) edge_offset <= 0;
+            else if (change_offset) edge_offset <= row_left == 0 ? '0 : edge_dx[i];
+            else if (state == ROW_OFFSET)
                 edge_offset <= (edge_offset <<< 1) + (offset_bits[4] ? edge_dx[i] : '0);
         end
+`ifdef VERILATOR
+        assert property (@(posedge clk) disable iff (reset)
+            state == ROW_START |-> edge_offset == edge_dx[i] * edge_t'(fragment_x));
+`endif
 
         always_ff @(posedge clk) begin
             if (state == EDGE_DELTA) begin
@@ -284,8 +308,9 @@ module fes_holly_triangle (
                 default: ;
             endcase
         end
-        if (state == ROW_BOUNDS) depth_offset <= 0;
-        if (state == ROW_OFFSET)
+        if (state == ORIENT) depth_offset <= 0;
+        else if (change_offset) depth_offset <= row_left == 0 ? '0 : depth_dx;
+        else if (state == ROW_OFFSET)
             depth_offset <= (depth_offset <<< 1) + (offset_bits[4] ? depth_dx : '0);
         if (state == ROW_START) depth_value <= depth_row + depth_offset;
         if (advance || empty_row) begin
@@ -320,6 +345,7 @@ module fes_holly_triangle (
                 EDGE_COEFFICIENTS: state <= ORIENT;
                 ORIENT: begin
                     coefficient <= 0;
+                    offset_x <= 0;
                     {fragment_y,fragment_x} <= first_pixel;
                     state <= (area > -64 && area < 64) ? IDLE : DEPTH_PRODUCTS;
                 end
@@ -333,16 +359,24 @@ module fes_holly_triangle (
                     coefficient <= coefficient + 1'b1;
                     state <= coefficient == 2 ? (clip_rows ? ROW_BOUNDS : WALK) : DEPTH_PRODUCTS;
                 end
-                ROW_BOUNDS: if (!scanning) begin
+                ROW_BOUNDS: if (row_available) begin
                     if (empty_row) begin
                         fragment_y <= fragment_y + 1'b1;
-                        if (&fragment_y) state <= IDLE;
+                        if (final_row) state <= IDLE;
                     end else begin
                         fragment_x <= row_left[4:0];
                         last_x <= row_end[4:0] - 1'b1;
-                        offset_bits <= row_left[4:0];
-                        offset_count <= 4;
-                        state <= row_left == 0 ? ROW_START : ROW_OFFSET;
+                        offset_x <= row_left[4:0];
+                        // Keep the exact X offset for rows that start at
+                        // the same column. A new offset seeds the leading
+                        // one with dx and evaluates only the remaining bits.
+                        casez (row_left[4:1])
+                            4'b1???: {offset_bits,offset_count} <= {row_left[3:0],1'b0,3'd3};
+                            4'b01??: {offset_bits,offset_count} <= {row_left[2:0],2'b0,3'd2};
+                            4'b001?: {offset_bits,offset_count} <= {row_left[1:0],3'b0,3'd1};
+                            default: {offset_bits,offset_count} <= {row_left[0],4'b0,3'd0};
+                        endcase
+                        state <= change_offset && row_left > 1 ? ROW_OFFSET : ROW_START;
                     end
                 end
                 ROW_OFFSET: begin
@@ -356,7 +390,7 @@ module fes_holly_triangle (
                     if (skip_depth && fragment_x == last_x) state <= IDLE;
                     else if (end_row) begin
                         fragment_y <= fragment_y + 1'b1;
-                        if (&fragment_y) state <= IDLE;
+                        if (final_row) state <= IDLE;
                         else if (clip_rows) state <= ROW_BOUNDS;
                     end
                 end
@@ -364,4 +398,8 @@ module fes_holly_triangle (
             endcase
         end
     end
+`ifdef VERILATOR
+    assert property (@(posedge clk) disable iff (reset)
+        state == ROW_START |-> depth_offset == depth_dx * plane_t'(fragment_x));
+`endif
 endmodule
