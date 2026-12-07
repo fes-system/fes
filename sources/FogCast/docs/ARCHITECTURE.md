@@ -5053,9 +5053,11 @@ generation-bound acknowledgement succeeds. Capture, import, catalog, or
 acknowledgement failure returns `save_failed` and leaves the play active so Stop
 can be retried; the runtime independently refuses Stop while an unacknowledged
 SAVE remains. The capture directory is set to owner-only mode 0700 before it is
-passed to the runtime, even under a restrictive process umask. The selected core
-ID is retained with the launched play, so a known non-ZX81 library core skips
-this bookkeeping without another catalog read.
+passed to the runtime, even under a restrictive process umask. Whether a package
+saves is read from its installed descriptor, not its core id: a package that
+does not declare `fes.media.zx81-tape-write` (the ZX80, or any non-ZX81 core)
+skips this bookkeeping. The launched play keeps its package id, so that check
+needs no catalog read.
 For a bound ZX81 play, status, package, generation, or required tape-write
 capability mismatches return `save_failed` with structured expected and observed
 values in the host log. An empty capture means no SAVE is pending. When the
@@ -5324,8 +5326,9 @@ the detail line, and a package's standing in that room is its entry's
 `standing`. With no entries (nothing installed from a catalog, or a TamaGo
 card with no core records) the
 picker lists the family by core id (`zx81family.CoreIDs`). `internal/zx81family`
-otherwise keeps only the behaviour checks (rear expansion socket, ROM BASIC
-SAVE) until they move to a declared interface. The firmware card's "needs a
+otherwise keeps only Tenfoot's setup check (`Known`). The host's hardware room
+lists a machine whose installed package declares `fes.media.zx81-tape` 1.x or
+the ZX81 rear expansion socket, whatever its core id. The firmware card's "needs a
 ... ROM" copy is the entry's `media_profile.firmware_file`
 (`coreinfo.Store.FirmwareFile`). Whether a model's firmware is built in comes
 from the host: `GET /api/v1/library/firmware/bundled` marks each image

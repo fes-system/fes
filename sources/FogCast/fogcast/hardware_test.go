@@ -589,14 +589,24 @@ func testHardwareSnapshotUsesExactPackageAdmissionAndFirmware(t *testing.T, majo
 			t.Fatal(err)
 		}
 	}
-	if _, err := store.CreateCoreEntry(ctx, "Pong", "fes.pong", entry.PackageID); err != nil {
+	// The projection follows the package's declared machine, not the entry's
+	// core id: an entry naming another core on this package is listed, but its
+	// package does not admit it.
+	mismatched, err := store.CreateCoreEntry(ctx, "Pong", "fes.pong", entry.PackageID)
+	if err != nil {
 		t.Fatal(err)
 	}
 	view, err := s.Hardware(ctx)
-	if err != nil || len(view) != 1 {
+	if err != nil || len(view) != 2 {
 		t.Fatalf("snapshot %+v %v", view, err)
 	}
 	machine := view[0]
+	if machine.GameID == mismatched.GameID {
+		machine, view[1] = view[1], machine
+	}
+	if view[1].GameID != mismatched.GameID || view[1].PackageReady {
+		t.Fatalf("mismatched entry admitted %+v", view[1])
+	}
 	if machine.GameID != entry.GameID || !machine.PackageReady || !machine.FirmwareReady || !machine.Ready || !machine.Socket.Supported || machine.Socket.ID != "rear" || len(machine.Choices) != 2 {
 		t.Fatalf("default firmware readiness %+v", machine)
 	}
@@ -667,7 +677,7 @@ func testHardwareSnapshotUsesExactPackageAdmissionAndFirmware(t *testing.T, majo
 		t.Fatal(err)
 	}
 	view, err = s.Hardware(ctx)
-	if err != nil || len(view) != 2 {
+	if err != nil || len(view) != 3 {
 		t.Fatalf("family snapshot %+v %v", view, err)
 	}
 	var sawZX80 bool
