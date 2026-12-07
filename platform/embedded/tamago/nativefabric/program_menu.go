@@ -272,7 +272,14 @@ func (s *ProgramService) presentMenu(ctx context.Context, frame *stdimage.RGBA, 
 
 // ParkMenu is final application shutdown from a displayed Ready menu. It
 // independently closes once and leaves SD contained, with no later launch.
-func (s *ProgramService) ParkMenu(ctx context.Context) (result error) {
+func (s *ProgramService) ParkMenu(ctx context.Context) error {
+	return s.ParkMenuWithStorage(ctx, nil)
+}
+
+// ParkMenuWithStorage shuts down the displayed Ready menu and, when action is
+// non-nil, executes action with SD cleanly resumed across the MENU closure
+// (or still active in shared mode) before quiescing SD.
+func (s *ProgramService) ParkMenuWithStorage(ctx context.Context, action func(context.Context) error) (result error) {
 	p, view, err := s.begin(ctx)
 	if err != nil {
 		return err
@@ -291,39 +298,27 @@ func (s *ProgramService) ParkMenu(ctx context.Context) (result error) {
 		state := p.preferences.PreferenceSaveState()
 		checkpoint = state.Pending && !state.Failed
 	}
-	if p.store.Shared() {
-		if err := p.closeMenu(false); err != nil {
-			return p.fail(err)
-		}
+	needSD := checkpoint || action != nil
+	shared := p.store.Shared()
+	if err := p.closeMenu(!shared && needSD); err != nil {
+		return p.fail(err)
+	}
+	if shared || needSD {
+		var err error
 		if checkpoint {
 			write, cancel := context.WithTimeout(ctx, 100*time.Second)
-			err := p.checkpointPreferences(write)
+			err = p.checkpointPreferences(write)
 			cancel()
-			if err != nil {
-				return p.fail(err)
-			}
+		}
+		if err == nil && action != nil {
+			err = action(ctx)
 		}
 		if _, activeErr := p.store.ActiveReceipt(); activeErr != nil {
-			return p.fail(activeErr)
+			err = errors.Join(err, activeErr)
 		}
-		if err := p.store.Quiesce(); err != nil {
+		err = errors.Join(err, p.store.Quiesce())
+		if err != nil {
 			return p.fail(err)
-		}
-	} else {
-		if err := p.closeMenu(checkpoint); err != nil {
-			return p.fail(err)
-		}
-		if checkpoint {
-			write, cancel := context.WithTimeout(ctx, 100*time.Second)
-			err := p.checkpointPreferences(write)
-			cancel()
-			if _, activeErr := p.store.ActiveReceipt(); activeErr != nil {
-				return p.fail(errors.Join(err, activeErr))
-			}
-			err = errors.Join(err, p.store.Quiesce())
-			if err != nil {
-				return p.fail(err)
-			}
 		}
 	}
 	view.State = ProgramParked

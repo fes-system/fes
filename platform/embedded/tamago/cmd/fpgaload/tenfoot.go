@@ -326,10 +326,28 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	if status.State != nativefabric.ProgramReady && status.State != nativefabric.ProgramRebootRequired && status.State != nativefabric.ProgramParked {
 		panic("Tenfoot exited without a completed owned transition")
 	}
+	bootSwitchWritten := false
+	writeLinuxBootSwitch := func(bctx context.Context) error {
+		bootCtx, bootCancel := context.WithTimeout(bctx, 10*time.Second)
+		defer bootCancel()
+		if _, switchErr := bootconfig.SelectOS(bootCtx, programWritableVol, bootconfig.OSLinux, false); switchErr != nil {
+			return switchErr
+		}
+		return programWritableVol.Flush()
+	}
 	if status.State == nativefabric.ProgramReady {
 		if paired {
-			if err := nativeProgramBackend.ParkMenu(context.Background()); err != nil {
-				panic(err)
+			var parkErr error
+			if serialPlatform.BootSwitchRequested() && programWritableVol != nil {
+				parkErr = nativeProgramBackend.ParkMenuWithStorage(context.Background(), writeLinuxBootSwitch)
+				if parkErr == nil {
+					bootSwitchWritten = true
+				}
+			} else {
+				parkErr = nativeProgramBackend.ParkMenu(context.Background())
+			}
+			if parkErr != nil {
+				panic(parkErr)
 			}
 			status = programService.Status()
 		}
@@ -342,25 +360,27 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	}
 	fmt.Printf("FES_NATIVE_TENFOOT_EXIT state=%s generation=%d\n", status.State, status.Generation)
 	if serialPlatform.BootSwitchRequested() && programWritableVol != nil {
-		bootCtx, bootCancel := context.WithTimeout(context.Background(), 10*time.Second)
-		_, switchErr := bootconfig.SelectOS(bootCtx, programWritableVol, bootconfig.OSLinux, false)
-		if errors.Is(switchErr, sdhci.ErrQuiesced) && lease != nil {
-			if resumeErr := lease.Resume(); resumeErr != nil {
-				bootCancel()
-				panic(resumeErr)
+		if !bootSwitchWritten {
+			bootCtx, bootCancel := context.WithTimeout(context.Background(), 10*time.Second)
+			_, switchErr := bootconfig.SelectOS(bootCtx, programWritableVol, bootconfig.OSLinux, false)
+			if errors.Is(switchErr, sdhci.ErrQuiesced) && lease != nil {
+				if resumeErr := lease.Resume(); resumeErr != nil {
+					bootCancel()
+					panic(resumeErr)
+				}
+				_, switchErr = bootconfig.SelectOS(bootCtx, programWritableVol, bootconfig.OSLinux, false)
 			}
-			_, switchErr = bootconfig.SelectOS(bootCtx, programWritableVol, bootconfig.OSLinux, false)
-		}
-		if switchErr == nil {
-			switchErr = programWritableVol.Flush()
-		}
-		bootCancel()
-		if switchErr != nil {
-			panic(switchErr)
-		}
-		if lease != nil {
-			if qErr := lease.Quiesce(); qErr != nil && !errors.Is(qErr, sdhci.ErrQuiesced) {
-				panic(qErr)
+			if switchErr == nil {
+				switchErr = programWritableVol.Flush()
+			}
+			bootCancel()
+			if switchErr != nil {
+				panic(switchErr)
+			}
+			if lease != nil {
+				if qErr := lease.Quiesce(); qErr != nil && !errors.Is(qErr, sdhci.ErrQuiesced) {
+					panic(qErr)
+				}
 			}
 		}
 		fmt.Println("FES_NATIVE_BOOT_SWITCH_REBOOT target=linux")
