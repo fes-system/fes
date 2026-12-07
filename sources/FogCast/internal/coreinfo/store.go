@@ -23,11 +23,7 @@ import (
 var coreIDRE = regexp.MustCompile(`^(?:fes|mister|community)\.[a-z0-9][a-z0-9.-]{0,63}$`)
 
 // Entry is one installed core's catalog entry and where it came from.
-type Entry struct {
-	SourceID  string             `json:"source_id"`
-	PackageID string             `json:"package_id"`
-	Core      corecatalog.CoreV2 `json:"core"`
-}
+type Entry = corecatalog.CoreRecord
 
 // Store is a directory of entries, one file per core id. Reads are cached in
 // memory, because the launcher asks for release scope while drawing; this
@@ -53,6 +49,21 @@ type cached struct {
 // New returns a store rooted at dir. The directory is created on first Put.
 func New(dir string) *Store {
 	return &Store{dir: dir, cache: map[string]cached{}}
+}
+
+// FromRecords returns a read-only store holding records, for a launcher with
+// no catalog client that reads the records its host staged beside the cores
+// (corecatalog.DecodeCoreRecords). Put on it fails; Get answers from records.
+func FromRecords(records []corecatalog.CoreRecord) *Store {
+	s := &Store{cache: map[string]cached{}, ids: map[string]bool{}}
+	for _, r := range records {
+		if !coreIDRE.MatchString(r.Core.CoreID) {
+			continue
+		}
+		s.cache[r.Core.CoreID] = cached{entry: r, ok: true}
+		s.ids[r.Core.CoreID] = true
+	}
+	return s
 }
 
 func (s *Store) path(coreID string) (string, error) {
@@ -112,6 +123,13 @@ func (s *Store) Put(e Entry) error {
 // no entry. Unknown fields are ignored, so entries written by newer kit
 // software stay readable after a rollback.
 func (s *Store) Get(coreID string) (Entry, bool, error) {
+	if s != nil && s.dir == "" && s.ids != nil {
+		if !coreIDRE.MatchString(coreID) {
+			return Entry{}, false, fmt.Errorf("coreinfo: invalid core id %q", coreID)
+		}
+		c, _ := s.cached(coreID)
+		return c.entry, c.ok, nil
+	}
 	p, err := s.path(coreID)
 	if err != nil {
 		return Entry{}, false, err

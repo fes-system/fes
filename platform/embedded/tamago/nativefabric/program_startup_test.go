@@ -9,6 +9,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/DeanoC/FogCast/corecatalog"
 	"github.com/DeanoC/FogCast/ui/tenfoot"
 	"github.com/DeanoC/fes/platform/embedded/tamago/packagestore"
 )
@@ -197,5 +198,50 @@ func TestProgramLauncherStagingBoundsAllExportedFilesTogether(t *testing.T) {
 	}
 	if files, err := buildLauncherStaging(ctx, export, menu, ids, total-1); err == nil || files != nil {
 		t.Fatal("oversized complete staging published", err)
+	}
+}
+
+func TestProgramStartupReadsOptionalCoreRecords(t *testing.T) {
+	records, err := corecatalog.EncodeCoreRecords([]corecatalog.CoreRecord{{SourceID: corecatalog.OfficialSourceID, Core: corecatalog.CoreV2{CoreID: "fes.zx81", Label: "Sinclair ZX81"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"absent", "present", "corrupt", "oversized"} {
+		t.Run(mode, func(t *testing.T) {
+			f := serviceTest(t)
+			empty := programJSON(t, programChoices{1, "nano-program-selection-v1", []programChoice{}})
+			f.files.files["FES/CORESEL.JSN"] = &fstest.MapFile{Data: empty}
+			f.files.files["FES/UI.JSON"] = &fstest.MapFile{Data: []byte("{\"entries\":[],\"format\":1,\"scope\":\"nano-tenfoot-catalog-v1\"}\n")}
+			f.files.files[packagestore.PreferencesPath] = &fstest.MapFile{Data: []byte(`{}`)}
+			switch mode {
+			case "present":
+				f.files.files[packagestore.CoreRecordsPath] = &fstest.MapFile{Data: records}
+			case "corrupt":
+				f.files.files[packagestore.CoreRecordsPath] = &fstest.MapFile{Data: []byte("broken")}
+			case "oversized":
+				f.files.files[packagestore.CoreRecordsPath] = &fstest.MapFile{Data: bytes.Repeat([]byte{' '}, corecatalog.MaxCoreRecordsBytes+1)}
+			}
+			startup, err := ReadProgramStartup(context.Background(), f.store, true, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch mode {
+			case "present":
+				if startup.CoreRecordsError != nil || len(startup.CoreRecords) != 1 || startup.CoreRecords[0].Core.Label != "Sinclair ZX81" {
+					t.Fatalf("records: %+v %v", startup.CoreRecords, startup.CoreRecordsError)
+				}
+			case "absent":
+				if startup.CoreRecordsError != nil || startup.CoreRecords != nil {
+					t.Fatal("absent records reported", startup.CoreRecordsError)
+				}
+			default:
+				if startup.CoreRecordsError == nil || startup.CoreRecords != nil {
+					t.Fatal("bad records accepted")
+				}
+			}
+			if f.cpu.calls != 0 || f.files.preferenceWrites != 0 {
+				t.Fatal("startup performed hardware mutation")
+			}
+		})
 	}
 }

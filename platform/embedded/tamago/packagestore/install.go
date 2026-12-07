@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/DeanoC/FogCast/corecatalog"
 	"github.com/DeanoC/fes/platform/embedded/tamago/block"
 	"github.com/DeanoC/fes/platform/embedded/tamago/fat"
 )
@@ -194,7 +195,22 @@ type installWriter interface {
 
 // ReadStagingRecord reads bounded, untrusted content under the active lease.
 // Its caller must validate its schema; this supplies no write authority.
-func (s *Store) ReadStagingRecord(ctx context.Context, name string) (data []byte, err error) {
+func (s *Store) ReadStagingRecord(ctx context.Context, name string) ([]byte, error) {
+	return s.readStaged(ctx, name, MaxInstallRecordBytes)
+}
+
+// CoreRecordsPath holds the verified catalog entries the host staged beside
+// the cores (corecatalog.EncodeCoreRecords), so Tenfoot presents them with no
+// catalog client. It is optional.
+const CoreRecordsPath = "FES/COREINFO.JSN"
+
+// ReadCoreRecords reads CoreRecordsPath under the active lease, bounded by
+// corecatalog.MaxCoreRecordsBytes. Its caller decodes and validates it.
+func (s *Store) ReadCoreRecords(ctx context.Context) ([]byte, error) {
+	return s.readStaged(ctx, CoreRecordsPath, corecatalog.MaxCoreRecordsBytes)
+}
+
+func (s *Store) readStaged(ctx context.Context, name string, limit int64) (data []byte, err error) {
 	if s == nil || ctx == nil || !pathOK(name) {
 		return nil, ErrState
 	}
@@ -215,7 +231,7 @@ func (s *Store) ReadStagingRecord(ctx context.Context, name string) (data []byte
 			err = errors.Join(err, e)
 		}
 	}()
-	data, err = readBoundedInput(ctx, s.files, name, MaxInstallRecordBytes, -1, "")
+	data, err = readBoundedInput(ctx, s.files, name, limit, -1, "")
 	if errors.Is(err, fat.ErrMutation) {
 		return nil, s.retire(err)
 	}

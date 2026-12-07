@@ -15,6 +15,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/DeanoC/FogCast/corecatalog"
 	"github.com/DeanoC/fes/platform/embedded/tamago/agentapi"
 	"github.com/DeanoC/fes/platform/embedded/tamago/nativefabric"
 	"github.com/DeanoC/fes/platform/embedded/tamago/packagestore"
@@ -31,6 +32,8 @@ func run() error {
 	agentConfig := flag.String("agent-config", "", "private JSON file with this launcher's FogCast target_id, token and port")
 	output := flag.String("output", "", "new staging directory (must not exist)")
 	flag.Var(&ids, "id", "export entry ID to offer; repeat for multiple packages")
+	catalogIndex := flag.String("catalog-index", "", "optional signed catalog v2 index.json; stage the verified entries of the offered cores as "+packagestore.CoreRecordsPath)
+	catalogSignature := flag.String("catalog-signature", "", "detached base64 signature of --catalog-index (index.json.sig)")
 	flag.Parse()
 	if *export == "" || *output == "" || len(ids) == 0 || flag.NArg() != 0 {
 		return fmt.Errorf("--export, --output and at least one --id are required")
@@ -46,6 +49,13 @@ func run() error {
 	}
 	if err != nil {
 		return err
+	}
+	if *catalogIndex != "" || *catalogSignature != "" {
+		records, err := stagedCoreRecords(ctx, *export, ids, *catalogIndex, *catalogSignature)
+		if err != nil {
+			return err
+		}
+		files[packagestore.CoreRecordsPath] = records
 	}
 	if *agentConfig != "" {
 		if *menu == "" {
@@ -113,6 +123,31 @@ func run() error {
 	fmt.Printf("Prepared %d staged packages; no install or hardware action\n", len(ids))
 	return nil
 }
+// stagedCoreRecords verifies the official catalog index and matches the
+// offered cores to its entries.
+func stagedCoreRecords(ctx context.Context, export string, ids []string, indexPath, signaturePath string) ([]byte, error) {
+	if indexPath == "" || signaturePath == "" {
+		return nil, fmt.Errorf("--catalog-index and --catalog-signature go together")
+	}
+	raw, err := os.ReadFile(indexPath)
+	if err != nil {
+		return nil, err
+	}
+	sig, err := os.ReadFile(signaturePath)
+	if err != nil {
+		return nil, err
+	}
+	source := corecatalog.DefaultOfficialSource("stable")
+	idx, err := corecatalog.VerifyIndexV2(raw, string(sig), source.PublicKey)
+	if err != nil {
+		return nil, fmt.Errorf("catalog index: %w", err)
+	}
+	if idx.PublisherID != source.ID {
+		return nil, fmt.Errorf("catalog index: publisher %q is not %q", idx.PublisherID, source.ID)
+	}
+	return nativefabric.StagedCoreRecords(ctx, os.DirFS(export), ids, idx, source.ID)
+}
+
 func main() {
 	if err := run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)

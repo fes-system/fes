@@ -53,6 +53,10 @@ never touches SD concurrently.
   overwriting mismatched ones), verifies protected boot media if `Check(ctx)`
   is supplied, and publishes the catalogue record last at
   `FES/INSTALLED/<sha256>.JSN` (up to 32 records × 8 KiB) with fresh readback.
+- **Core records (`ReadCoreRecords`):** Reads the optional
+  `FES/COREINFO.JSN` (bounded at 64 KiB), the verified catalog entries
+  `stage-installer --catalog-index` staged for the offered cores. The caller
+  decodes it with `corecatalog.DecodeCoreRecords`.
 - **Preferences (`ReadPreferences`, `WritePreferences`, `Quiesce`):** Accesses
   only `FES/PREFS.JSON` (bounded at 64 KiB) while the SD lease is active,
   persisting via synchronous copy-on-write `fat.Volume.ReplaceFile` + flush

@@ -10,7 +10,7 @@ architecture, delegation, and launch/return diagrams, see
 | Subsystem | Role in the native SD launcher |
 | --- | --- |
 | Startup boot | `--native-autoboot` runs guarded U-Boot `fesboot` after a 2-second UART abort window; SPL verifies `FES/UPLOAD.BIN` before entering BL31 → `entry` → `cmd/fpgaload`. |
-| Startup reader | `nativefabric.ReadProgramStartup` reads bootstrap, installed records, menu selection, `FES/PREFS.JSON`, and optional staged installs through `packagestore.Store` while SD is open and before MENU construction closes SD. Missing/corrupt required files fail startup; no startup reader writes the card. |
+| Startup reader | `nativefabric.ReadProgramStartup` reads bootstrap, installed records, menu selection, `FES/PREFS.JSON`, and optional staged installs and core records (`FES/COREINFO.JSN`, handed to `tenfoot.App.SetCoreRecords`) through `packagestore.Store` while SD is open and before MENU construction closes SD. Missing/corrupt required files fail startup; corrupt core records are reported on serial (`FES_NANO_CORE_RECORDS ignored`) and ignored; no startup reader writes the card. |
 | Tenfoot display | Paired FPGA MENU presents the 1280×720 `gfx.Software` renderer via `scanout` (two DDR slots) and restores it on every core return. |
 | Input | Shared owned USB keyboard (`usbcontrol` + `dwc2`, GICv3 SPI 125 wakeup) drives Tenfoot and running-core keys; `Ctrl+Alt+Escape` returns to MENU; neutral all-keys-up fences prevent held keys crossing boot or return. |
 | Installed library | `packagestore.Store.Install` writes content-addressed payloads (`FES/CONTENT/<sha256>.BIN`) and publishes catalogue records (`FES/INSTALLED/<sha256>.JSN`) last. Fresh boots discover installed records without rewriting bootstrap. |
@@ -29,6 +29,14 @@ GOWORK=off go -C platform/embedded/tamago run ./cmd/stage-installer \
 ```
 
 - Output directory must not exist.
+- Optional `--catalog-index index.json --catalog-signature index.json.sig`
+  (the official catalog's signed index, e.g. from
+  `https://catalog.fes-system.org/v2/stable/`) verifies the index against the
+  pinned key and writes `FES/COREINFO.JSN`: the catalog entry of each offered
+  core, matched by package id and then by the package's platform. Tenfoot
+  reads it at startup for names, families, release scope and presentation.
+  Without it, Tenfoot lists every installed core with no catalog copy. A core
+  the index does not list gets no entry and shows only under Show all cores.
 - Emits verified `FES/MENU.FCP`, `FES/MENU.JSN`, `FES/MENUSEL.JSN`, and a
   64 KiB preallocated `FES/PREFS.JSON` (library open, attract off), keeping the
   bootstrap empty so first boot installs only on explicit user action.

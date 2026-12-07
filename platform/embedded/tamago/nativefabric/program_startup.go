@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io/fs"
 
+	"github.com/DeanoC/FogCast/corecatalog"
 	"github.com/DeanoC/fes/platform/embedded/tamago/agentapi"
 	"github.com/DeanoC/fes/platform/embedded/tamago/packagestore"
 )
@@ -20,6 +21,12 @@ type ProgramStartup struct {
 	StagedError     error
 	PreferencesMode string
 	Agent           *agentapi.Provisioning
+	// CoreRecords are the catalog entries the host staged beside the cores
+	// (packagestore.CoreRecordsPath), for Tenfoot's names, families, release
+	// scope and presentation. Nil when the card has none; an unreadable file
+	// is reported in CoreRecordsError and leaves it nil.
+	CoreRecords      []corecatalog.CoreRecord
+	CoreRecordsError error
 }
 
 // ReadProgramStartup uses only the current active store. writable and paired
@@ -83,6 +90,17 @@ func ReadProgramStartup(ctx context.Context, store *packagestore.Store, writable
 			return nil, errors.New("native menu requires exactly one startup selection")
 		}
 		startup.Menu = menus[0]
+	}
+	if raw, err := store.ReadCoreRecords(ctx); err == nil {
+		startup.CoreRecords, startup.CoreRecordsError = corecatalog.DecodeCoreRecords(raw)
+	} else {
+		// An optional file cannot hide an ownership failure.
+		if _, activeErr := store.ActiveReceipt(); activeErr != nil {
+			return nil, errors.Join(err, activeErr)
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			startup.CoreRecordsError = err
+		}
 	}
 	startup.Preferences, err = LoadProgramPreferences(ctx, store, writable && paired)
 	if err != nil {
