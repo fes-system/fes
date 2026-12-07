@@ -167,7 +167,7 @@ column-major matrix from XF and buffers all four output lanes until
 FPSCR exception checks pass. The vector operations report inexact
 because they use finite-width intermediate results.
 
-FSRRA reuses the digit engine to compute a reciprocal square root. It
+FSRRA computes one digit per clock through its narrow restoring loop. It
 retains 30 root digits before division, then rounds the reciprocal once.
 FSCA uses the low 16 bits of FPUL as a fraction of a revolution. It
 interpolates one quarter-wave table for both sine and cosine and commits

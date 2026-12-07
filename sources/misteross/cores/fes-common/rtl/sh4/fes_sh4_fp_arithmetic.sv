@@ -96,6 +96,10 @@ module fes_sh4_fp_arithmetic (
     logic [57:0] trial_difference;
     logic [5:0] digits_left;
     logic digit, digit_sticky, digit_root, reciprocal_scaled;
+    logic [32:0] narrow_dividend, narrow_subtrahend, narrow_rest;
+    logic [33:0] narrow_difference;
+    logic narrow_digit;
+    wire narrow_reciprocal_root = reciprocal_root && !wide;
     logic [55:0] digit_significand;
     logic [56:0] sum;
     logic [3:0] leading, left_count;
@@ -198,6 +202,16 @@ module fes_sh4_fp_arithmetic (
     assign reciprocal_scaled = digit_value[28:0] != 0;
     assign digit_significand = wide ? {digit_value, digit_sticky} :
                                      {digit_value[25:0], 29'b0, digit_sticky};
+    // A binary32 reciprocal root needs at most 30 root digits. Its
+    // reciprocal divisor has 23 zeros in the shared datapath. Align both
+    // cases to a narrow restoring loop that can produce a digit each clock.
+    assign narrow_dividend = digit_root ?
+                             {remainder[30:0], radicand[109:108]} : remainder[55:23];
+    assign narrow_subtrahend = digit_root ? {1'b0, digit_value[29:0], 2'b01} :
+                                           {3'b0, divisor[52:23]};
+    assign narrow_difference = {1'b0, narrow_dividend} - {1'b0, narrow_subtrahend};
+    assign narrow_digit = !narrow_difference[33];
+    assign narrow_rest = narrow_digit ? narrow_difference[32:0] : narrow_dividend;
     assign unrounded_exponent = transfer == TO_SINGLE ? single_exponent : multiply ? normalized_product_exponent : product_exponent;
     assign tiny_shift = $unsigned(13'sd1 - unrounded_exponent);
     assign product_significand = product_result[105] ?
@@ -694,7 +708,17 @@ module fes_sh4_fp_arithmetic (
                 digits_left <= wide ? 6'd55 : reciprocal_root ? 6'd30 : 6'd26;
                 state <= DIGIT_TEST;
             end
-            DIGIT_TEST: begin
+            DIGIT_TEST: if (narrow_reciprocal_root) begin
+                digit_value <= {digit_value[53:0], narrow_digit};
+                if (digit_root) begin
+                    remainder <= {24'b0, narrow_rest};
+                    radicand <= {radicand[107:0], 2'b0};
+                end else
+                    remainder <= {narrow_rest, 1'b0, 23'b0};
+                digits_left <= digits_left - 1'b1;
+                if (digits_left == 6'd1)
+                    state <= digit_root ? RECIPROCAL_PREP : DIGIT_RESULT;
+            end else begin
                 trial_difference <= {1'b0, trial_dividend} - {1'b0, trial_subtrahend};
                 trial_original <= trial_dividend;
                 state <= DIGIT_NEXT;

@@ -32,7 +32,8 @@ module fes_sh4_fp_arithmetic_tb(input logic clk, output logic finished);
     task automatic reset_sweep(
         input logic [3:0] mode,
         input logic [63:0] a, b, expected,
-        input logic [5:0] expected_causes
+        input logic [5:0] expected_causes,
+        input int max_latency = 160
     );
         logic [6:0] operation;
         logic [63:0] before_value;
@@ -48,7 +49,7 @@ module fes_sh4_fp_arithmetic_tb(input logic clk, output logic finished);
         @(negedge clk);
         start = 0;
         latency = 1;
-        while (!done && latency < 160) begin
+        while (!done && latency < max_latency) begin
             @(negedge clk);
             latency++;
         end
@@ -288,7 +289,8 @@ module fes_sh4_fp_arithmetic_tb(input logic clk, output logic finished);
         check(0, 64'hbf80_0000, 0, 64'h7fbf_ffff, 16);
         check(0, 64'h0000_0001, 0, 0, 32);
         check(1, 64'h0000_0001, 0, 64'h7f80_0000, 8);
-        reset_sweep(0, 64'h4080_0000, 0, 64'h3f00_0000, 1);
+        check(0, 64'h4000_0000, 0, 64'h3f35_04f3, 1);
+        reset_sweep(0, 64'h4080_0000, 0, 64'h3f00_0000, 1, 64);
         reciprocal_root = 0;
         square_root = 1;
         reset_sweep(8, 64'h4000_0000_0000_0000, 0, 64'h3ff6_a09e_667f_3bcd, 1);
