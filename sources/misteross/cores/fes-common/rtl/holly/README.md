@@ -158,9 +158,13 @@ keeps cache and VRAM snoop backpressure out of the divider's enable path.
 The sampler reserves output slots before issuing reads. A 16-entry raster
 queue keeps tile positions in order while samples are in flight. For
 constant-shade bilinear samples, two more radix-four stages deliver the full
-signed Q14 coordinates. Before handing the sample to the cache sequencer,
-the perspective stream scales UVs, wraps the first tap and prepares its
-index and quad offsets. The sequencer still wraps and addresses the remaining
+signed coordinates. Repeating bilinear axes can use Q13 instead of Q14
+when a whole-triangle translation cannot fit the axis in Q14. The sampler
+and mip estimator restore that axis's scale before selecting texels or
+computing the footprint. This leaves clamped axes and the point path unchanged.
+Before handing the sample to the cache sequencer, the perspective stream
+scales UVs, wraps the first tap and prepares its index and quad offsets.
+The sequencer still wraps and addresses the remaining
 taps for quads that cross a cache line. Varying Gouraud samples use the
 iterative divide to compute UV, color and offset together.
 A 32 KiB direct-mapped M20K cache holds 1,024 aligned 32-byte lines

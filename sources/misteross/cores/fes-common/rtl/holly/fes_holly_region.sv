@@ -33,6 +33,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     output logic [2:0][23:0] texture_depth,
     output logic [2:1][31:0] argb,
     output logic [2:0][23:0] offset_rgb,
+    output logic [1:0] uv_half,
     output logic [2:0][17:0] u,v
 );
     import fes_holly_coords::*;
@@ -71,9 +72,16 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     // Translating all vertices together preserves perspective interpolation
     // and both ordinary wrapping and two-period mirrored wrapping.
     wire signed [10:0] centered_uv = 11'((27'(minimum_uv) + 27'(maximum_uv) + 27'sd32768) >>> 16);
+    wire [2:0] u_over_q14, v_over_q14, u_over_q13, v_over_q13;
+    assign uv_half[0] = !bg && isp[25] && tsp[13] && !tsp[16] && (|u_over_q14) && !(|u_over_q13);
+    assign uv_half[1] = !bg && isp[25] && tsp[13] && !tsp[15] && (|v_over_q14) && !(|v_over_q13);
     for (genvar i = 0; i < 3; i++) begin : narrow_uv
-        assign u[i] = clamp_uv($signed(wide_u[i]));
-        assign v[i] = clamp_uv($signed(wide_v[i]));
+        assign u_over_q14[i] = wide_u[i][25:18] != {8{wide_u[i][17]}};
+        assign v_over_q14[i] = wide_v[i][25:18] != {8{wide_v[i][17]}};
+        assign u_over_q13[i] = wide_u[i][25:19] != {7{wide_u[i][18]}};
+        assign v_over_q13[i] = wide_v[i][25:19] != {7{wide_v[i][18]}};
+        assign u[i] = uv_half[0] ? wide_u[i][18:1] : clamp_uv($signed(wide_u[i]));
+        assign v[i] = uv_half[1] ? wide_v[i][18:1] : clamp_uv($signed(wide_v[i]));
     end
     logic [2:0][31:0] z;
     // A common binary exponent cancels in the perspective divide. Keep the

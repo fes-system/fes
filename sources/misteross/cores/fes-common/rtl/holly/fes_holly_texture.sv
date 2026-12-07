@@ -10,6 +10,7 @@ module fes_holly_texture (
     output logic fragment_ready,
     input  logic [2:0][34:0] weights,
     input  logic [2:0][23:0] depth,
+    input  logic [1:0] uv_half,
     input  logic signed [2:0][17:0] u, v,
     input  logic [62:0] material,
     input  logic [1:0] texture_format,
@@ -171,8 +172,8 @@ module fes_holly_texture (
                interleaved | (20'(major) >> minor_log << {minor_log, 1'b0});
     endfunction
 
-    function automatic logic [19:0] sample_coord(input logic signed [17:0] uv, input logic [3:0] size_log);
-        return 20'((28'(uv) <<< size_log) >>> 9) - (bilinear && half_offset ? 20'd16 : 20'd0);
+    function automatic logic [19:0] sample_coord(input logic signed [17:0] uv, input logic [3:0] size_log, input logic half_axis);
+        return 20'((29'(uv) <<< (size_log + 4'(half_axis))) >>> 9) - (bilinear && half_offset ? 20'd16 : 20'd0);
     endfunction
 
     function automatic logic [2:0] leading_empty(input logic [7:0] bits);
@@ -558,8 +559,8 @@ module fes_holly_texture (
     // Prepare the first tap in the perspective stream. The held payload
     // includes Q5 coordinates and all metadata for a same-line quad.
     always_ff @(posedge clk) if (stream_advance && bilinear_stream) begin
-        bilinear_u[0] <= sample_coord($signed(bilinear_uv[0]), width_log);
-        bilinear_v[0] <= sample_coord($signed(bilinear_uv[1]), height_log);
+        bilinear_u[0] <= sample_coord($signed(bilinear_uv[0]), width_log, uv_half[0]);
+        bilinear_v[0] <= sample_coord($signed(bilinear_uv[1]), height_log, uv_half[1]);
         for (int i = 1; i < 3; ++i) begin
             bilinear_u[i] <= bilinear_u[i-1];
             bilinear_v[i] <= bilinear_v[i-1];
@@ -576,8 +577,8 @@ module fes_holly_texture (
         first_offsets[3] <= {first_right[1], first_lower[1], first_right[0], first_lower[0]};
     end
     wire filter_zero = bilinear_stream ? bilinear_zero[2] : divisor == 0;
-    assign tex_u = bilinear_stream ? bilinear_u[2] : sample_coord($signed(fixed_uv[0]), width_log);
-    assign tex_v = bilinear_stream ? bilinear_v[2] : sample_coord($signed(fixed_uv[1]), height_log);
+    assign tex_u = bilinear_stream ? bilinear_u[2] : sample_coord($signed(fixed_uv[0]), width_log, uv_half[0]);
+    assign tex_v = bilinear_stream ? bilinear_v[2] : sample_coord($signed(fixed_uv[1]), height_log, uv_half[1]);
     wire [9:0] next_u = wrap_coord(sample_u + 15'(request_count[0]), width_mask, width_log, clamp_u, flip_u);
     wire [9:0] next_v = wrap_coord(sample_v + 15'(request_count[1]), height_mask, height_log, clamp_v, flip_v);
     wire [9:0] right_u = wrap_coord(sample_u + 15'sd1, width_mask, width_log, clamp_u, flip_u);

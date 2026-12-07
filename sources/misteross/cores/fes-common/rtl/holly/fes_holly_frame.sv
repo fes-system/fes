@@ -53,6 +53,7 @@ module fes_holly_frame #(
     logic [2:1][31:0] stored_argb;
     logic [2:0][23:0] stored_offset;
     logic [107:0] stored_uv;
+    logic [1:0] stored_uv_half;
     logic [71:0] stored_material;
     logic [3:0] pending_render_context;
     logic [19:0] counts [8];
@@ -226,7 +227,7 @@ module fes_holly_frame #(
         .batch_snoop_line(region_snoop_line), .batch_allow_hit(!aborting && !bin_writing_line),
         .clear_argb,.clear_depth,.clear_tile,.draw,.write_tile,.done(region_done),.fault(region_fault),
         .accepted,.sorted_translucent,.punch_through,.fog_mode,.mip_d_adjust,.raster_idle(tile_cmd_ready),.tag_read,.tag_address,.tag_data,.span_first,.span_last_x,.visibility,.resolve,.repeat_decoded,.primitive_tag,.tile_x,.tile_y,.triangle(stored),.texture_depth, .material(stored_material),.argb(stored_argb),.offset_rgb(stored_offset),
-        .wide_coordinates(stored_wide),.u(stored_uv[107:54]),.v(stored_uv[53:0])
+        .wide_coordinates(stored_wide),.uv_half(stored_uv_half),.u(stored_uv[107:54]),.v(stored_uv[53:0])
     );
     assign accepted = (state == CLEAR_TILE && tile_cmd_ready) || (state == ISSUE && tile_cmd_ready && !bank_conflict) ||
                       (state == BOUNDS && outside_tile) || seal_tile;
@@ -304,7 +305,7 @@ module fes_holly_frame #(
         .fog_table_wstrb, .fog_table_data, .fog_table_word,
         .tag_read, .tag_address, .tag_data, .span_first, .span_last_x, .primitive_tag, .clear_argb, .clear_depth, .cmd_depth_equal(stored[268]),
         .tri_x(tile_vertex_x), .tri_y(tile_vertex_y), .tri_depth(stored[251:156]), .wide_coordinates(tile_wide),
-        .tri_u(stored_uv[107:54]), .tri_v(stored_uv[53:0]), .tri_argb(stored_argb), .tri_offset(stored_offset), .texture_depth, .material(stored_material),
+        .tri_uv_half(stored_uv_half), .tri_u(stored_uv[107:54]), .tri_v(stored_uv[53:0]), .tri_argb(stored_argb), .tri_offset(stored_offset), .texture_depth, .material(stored_material),
         .texture_half_offset, .texture_invalidate, .texture_write, .texture_write_word, .texture_write_span,
         .texture_valid(cache_read_valid), .texture_ready(texture_ready && allow_texture), .texture_address, .texture_data,
         .draw_bank, .drain_bank, .drain_read, .drain_address(read_address),

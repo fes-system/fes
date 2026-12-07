@@ -25,6 +25,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
     input  logic wide_coordinates,
     input  logic [2:0][31:0] tri_depth,
     input  logic [2:0][23:0] texture_depth,
+    input  logic [1:0] tri_uv_half,
     input  logic signed [2:0][17:0] tri_u, tri_v,
     input  logic [71:0] material,
     input  logic [2:1][31:0] tri_argb,
@@ -151,12 +152,13 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
 
         fes_holly_mip_affine lod (
             .clk,.reset,.valid(mip_setup_valid && mip_pending),
-            .area(mip_area),.ddx(mip_dx),.ddy(mip_dy),.u,.v,
+            .area(mip_area),.ddx(mip_dx),.ddy(mip_dy),.u,.v,.uv_half,
             .tag(mip_epoch),.base_size(active_material[57:55]),.bias(active_bias),
             .ready(mip_metric_ready),.out_valid(level_valid),.out_tag(level_tag),.reduction(level_drop)
         );
 
         logic signed [2:0][17:0] u, v;
+        logic [1:0] uv_half;
         logic [2:0][23:0] depth;
         logic half_offset, sampler_ready, enqueue, dequeue;
         logic interpolate_color;
@@ -183,7 +185,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
 `ifdef VERILATOR
         assert property (@(posedge clk) disable iff (reset)
             resident_repeat && cmd_ready |-> !visibility && !punch_through && !sorted_translucent && mip_metric_ready &&
-                active_material == material && u == tri_u && v == tri_v && depth == texture_depth &&
+                active_material == material && u == tri_u && v == tri_v && uv_half == tri_uv_half && depth == texture_depth &&
                 active_bias == mip_d_adjust && active_fog_mode == fog_mode);
         assert property (@(posedge clk) disable iff (reset)
             shaded_valid |-> (pending != 0 && position_head === positions[read_slot]));
@@ -210,6 +212,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
         end
         always_ff @(posedge clk) if (load_context) begin
             active_material <= material;
+            uv_half <= tri_uv_half;
             u <= tri_u;
             v <= tri_v;
             depth <= texture_depth;
@@ -273,7 +276,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
             .write_valid(texture_write), .write_word(texture_write_word), .write_span(texture_write_span),
             .fragment_valid(shade_valid && textured && !pending[4]),
             .fragment_ready(sampler_ready), .weights(fragment_weights),
-            .depth, .u, .v, .texture_format(active_material[67:66]), .linear_texture(active_material[65]),
+            .depth, .u, .v, .uv_half, .texture_format(active_material[67:66]), .linear_texture(active_material[65]),
             .vq(active_material[69]), .mipmapped(active_material[70]),
             .mip_drop, .mip_pending, .material(active_material[62:0]), .packed_gouraud(active_material[64]),
             .vertex_colors(colors), .vertex_offsets(offsets), .half_offset,
@@ -286,7 +289,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
         assign repeat_context_ready = 1'b0;
         assign perspective_dividing = 0;
         logic unused;
-        assign unused = &{1'b0, texture_depth, fragment_weights, triangle_area, tri_argb, tri_offset, tri_u, tri_v, material, texture_half_offset,
+        assign unused = &{1'b0, texture_depth, fragment_weights, triangle_area, tri_argb, tri_offset, tri_u, tri_v, tri_uv_half, material, texture_half_offset,
                           mip_d_adjust, mip_setup_valid, mip_area, mip_dx, mip_dy,
                           texture_ready, texture_data, texture_invalidate, texture_write, texture_write_word, texture_write_span};
         assign {untextured_argb, blend_fragment, additive_fragment, gouraud, rgb_valid, textured, shaded_valid, shaded_color, texture_valid, texture_address,

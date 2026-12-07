@@ -9,6 +9,7 @@ module fes_holly_mip_affine_tb;
     logic [2:0] base_size, tag, out_tag;
     logic [3:0] bias, reduction;
     logic ready, out_valid;
+    logic [1:0] uv_half = 0;
     fes_holly_mip_affine dut (.*);
     task automatic submit(input logic [2:0] id);
         while (!ready) @(negedge clk);
@@ -78,6 +79,20 @@ module fes_holly_mip_affine_tb;
         submit(4);
         expect_result(4,0);
 
+        // Both independently scaled axes preserve the narrow rational
+        // footprint, including opposite derivative signs.
+        ddx = {28'sd0,-28'sd32,28'sd32};
+        u = {18'sd0,18'sd0,18'sd16384};
+        v = {18'sd0,18'sd0,-18'sd16384};
+        submit(1);
+        expect_result(1,4);
+        uv_half = 2'b11;
+        u = {18'sd0,18'sd0,18'sd8192};
+        v = {18'sd0,18'sd0,-18'sd8192};
+        submit(2);
+        expect_result(2,4);
+        uv_half = 0;
+        ddx = 0;
         area = 47'd1 << 38;
         ddy = {28'sd0,-28'sd67108864,28'sd67108864};
         v = {18'sd0,18'sd0,-18'sd16384};

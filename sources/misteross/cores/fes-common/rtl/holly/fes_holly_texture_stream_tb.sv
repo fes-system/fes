@@ -46,10 +46,11 @@ module fes_holly_texture_stream_tb;
     assign read_ready = read_valid && (!stall || (clock_count % 11 > 6));
     assign color_ready = !hold_color && (!stall || (material[62] ? clock_count % 71 > 54 : clock_count % 23 > 12));
 
+    logic [1:0] uv_half = 0;
     fes_holly_texture dut (
         .perspective_dividing(dividing), .clk, .reset,
         .invalidate_all(test_invalidate), .write_valid(test_vram_write), .write_word(test_write_word), .write_span(3'b0),
-        .fragment_valid, .fragment_ready, .weights, .depth, .u, .v, .material,
+        .fragment_valid, .fragment_ready, .weights, .depth, .u, .v, .material, .uv_half,
         .texture_format, .linear_texture, .packed_gouraud, .half_offset, .vq, .mipmapped, .mip_drop, .mip_pending,
         .vertex_colors(face), .vertex_offsets(offset),
         .read_valid, .read_ready, .read_address, .read_data, .color_valid, .color_ready, .color
@@ -135,8 +136,8 @@ module fes_holly_texture_stream_tb;
         end
         dw = int'(material[57:55]) + 3 - (mipmapped ? int'(mip_drop) : 0);
         dh = mipmapped ? dw : int'(material[54:52]) + 3;
-        x = ((d == 0 ? 0 : int'(nu / d)) << dw) >>> 9;
-        y = ((d == 0 ? 0 : int'(nv / d)) << dh) >>> 9;
+        x = ((d == 0 ? 0 : int'(nu / d)) << (dw + int'(uv_half[0]))) >>> 9;
+        y = ((d == 0 ? 0 : int'(nv / d)) << (dh + int'(uv_half[1]))) >>> 9;
         if (material[62] && half_offset) begin
             x -= 16;
             y -= 16;
@@ -259,9 +260,10 @@ module fes_holly_texture_stream_tb;
         logic [31:0] alias_color;
         repeat (3) @(negedge clk);
         reset = 0;
-        for (int batch = 0; batch <= 473; ++batch) begin
+        for (int batch = 0; batch <= 478; ++batch) begin
             int start_cycle;
             test_batch = batch;
+            uv_half = 0;
             mip_drop = 0;
             stall = batch != 0 && batch != 257;
             material = {batch > 256 && (batch % 5 != 0), 4'($urandom), 6'($urandom),
@@ -411,6 +413,21 @@ module fes_holly_texture_stream_tb;
                 packed_gouraud = 1;
                 face = {32'hff80c0ff,32'hff40c050,32'hffb09020};
                 offset = {24'h050306,24'h010b08,24'h100503};
+            end
+            if (batch inside {[474:478]}) begin
+                uv_half = batch == 474 ? 2'b01 : batch == 475 ? 2'b10 :
+                          batch == 478 ? 2'b00 : 2'b11;
+                // Both negative and positive sample axes, mirrored repeat,
+                // rectangular and VQ mipped textures, bus/output stalls.
+                material = {1'b1, 4'b1100, 3'd3, 3'd2, 32'hffffffff, 20'h555};
+                texture_format = 1;
+                mipmapped = batch >= 476;
+                vq = batch >= 476;
+                mip_drop = mipmapped ? 1 : 0;
+                half_offset = 1;
+                stall = 1;
+                u = {-18'sd81911,18'sd99521,-18'sd124512};
+                v = {18'sd122313,-18'sd94134,18'sd71211};
             end
             for (int n = 0; n < SAMPLES; ++n) begin
                 for (int i = 0; i < 3; ++i)

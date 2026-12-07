@@ -56,12 +56,17 @@ module fes_holly_region_batch_tb;
     wire [23:0] physical_word = {1'b0,scene_address};
     assign rdata=ram[physical_word[12:2]];
     assign accepted=!reset && (clear_tile || draw || write_tile);
-    localparam logic [26:0] TAG_BITS={BLOCK[22:2],3'd1,3'd0};
+    bit uv_case;
+    logic [1:0] uv_expect;
+    int uv_draws;
+    wire [26:0] TAG_BITS={BLOCK[22:2],uv_case ? 3'd3 : 3'd1,3'd0};
     always_ff @(posedge clk) if (tag_read)
         for (int lane = 0; lane < 4; lane++)
             tag_data[lane] <= used_block==BLOCK && int'(tag_address)+lane<32 ? {1'b1,TAG_BITS} : 28'd0;
 
+    logic [1:0] uv_half;
     fes_holly_region #(.TAG_LANES(4)) dut (
+        .uv_half(uv_half),
         .clk,.reset,.start,.region_base(scene_region_base),.render_context(4'd0),
         .six_words(1'b1),.feed_presort(global_presort),.background_tag(27'd0),.background_depth(32'd0),
         .valid,.address,.ready,.rdata,.clear_tile,.draw,.write_tile,.done,.fault,
@@ -132,6 +137,15 @@ module fes_holly_region_batch_tb;
                     else $fatal(1,"wrong XYZ assembly");
             assert (triangle[251:156]=={depth_fixed(Z0),depth_fixed(Z0),depth_fixed(Z0)})
                 else $fatal(1,"wrong depth assembly");
+            if (uv_case && !visibility) begin
+                uv_draws++;
+                assert (uv_half==uv_expect)
+                    else $fatal(1,"wrong per-axis TSP exponent %b expected %b",uv_half,uv_expect);
+                if (uv_half[0]) assert (u=={-18'sd70656,18'sd70656,-18'sd70656})
+                    else $fatal(1,"U scale/center changed between raw and cached vertex paths");
+                if (uv_half[1]) assert (v=={-18'sd70656,18'sd70656,-18'sd70656})
+                    else $fatal(1,"V scale/center changed between raw and cached vertex paths");
+            end
             if (!visibility) assert (material[51:20] == COLOR)
                 else $fatal(1,"wrong full vertex color");
             assert(!sorted_translucent || (!visibility && !resolve && !punch_through));
@@ -172,6 +186,35 @@ module fes_holly_region_batch_tb;
         ram[q+3]=X0; ram[q+4]=Y0; ram[q+5]=Z0; ram[q+6]=COLOR;
         ram[q+7]=X1; ram[q+8]=Y1; ram[q+9]=Z0; ram[q+10]=COLOR;
         ram[q+11]=X2; ram[q+12]=Y2; ram[q+13]=Z0; ram[q+14]=COLOR;
+    endtask
+    task automatic load_uv_case(input logic [1:0] mode, clamps, input bit u_still_wide,
+                                input logic [1:0] expected);
+        int q;
+        counts_clear();
+        load_scene(BLOCK,3,0,0);
+        uv_case=1;
+        uv_expect=expected;
+        uv_draws=0;
+        q=int'(BLOCK[12:2]);
+        for (int i=0;i<3;i++) ram[OPAQUE+i]=32'h40600000|32'(q);
+        ram[q]=32'hca800000;
+        // Set mirror both axes and give each its own clamp bit.
+        ram[q+1]=32'h00060000 | (32'(clamps)<<15) | (32'(mode)<<13);
+        ram[q+2]=0;
+        ram[q+3]=X0; ram[q+4]=Y0; ram[q+5]=Z0;
+        ram[q+6]=32'h3fb00000; ram[q+7]=32'h3fb00000; ram[q+8]=COLOR;
+        ram[q+9]=X1; ram[q+10]=Y1; ram[q+11]=Z0;
+        ram[q+12]=u_still_wide ? 32'h42128000 : 32'h41950000;
+        ram[q+13]=32'h41950000; ram[q+14]=COLOR;
+        ram[q+15]=X2; ram[q+16]=Y2; ram[q+17]=Z0;
+        ram[q+18]=32'h3fb00000; ram[q+19]=32'h3fb00000; ram[q+20]=COLOR;
+        start_region();
+        allow_scrub_before_vertices();
+        finish_region();
+        assert (vis_draws==3 && uv_draws==1 && cached_consumes>0 && accepted_vertex>0)
+            else $fatal(1,"TSP fixture missed raw/cached draws");
+        $display("PASS exact TSP mode=%b clamps=%b too_wide=%b exponent=%b",mode,clamps,u_still_wide,uv_expect);
+        uv_case=0;
     endtask
     task automatic start_region();
         assert(!scene_valid && !reset) else $fatal(1,"attempted new region before owner retirement");
@@ -316,6 +359,14 @@ module fes_holly_region_batch_tb;
              vertex_count_at_draw[1]==9 && accepted_vertex==21 && cached_consumes==9)
                  else $fatal(1,"dirty aborted fill was reused or old epoch crossed");
         $display("PASS dirty fill below held owner, late raw cancel and fresh recovery: cancelled=%0d",cancelled_ack);
+        load_uv_case(2'b00,2'b00,0,2'b00); // point
+        load_uv_case(2'b01,2'b00,0,2'b11); // bilinear
+        load_uv_case(2'b10,2'b00,0,2'b00); // trilinear-A follows point
+        load_uv_case(2'b11,2'b00,0,2'b11); // trilinear-B follows bilinear
+        load_uv_case(2'b01,2'b10,0,2'b10); // U clamped only
+        load_uv_case(2'b01,2'b01,0,2'b01); // V clamped only
+        load_uv_case(2'b01,2'b11,0,2'b00); // both clamped
+        load_uv_case(2'b01,2'b00,1,2'b10); // U not representable even in Q13
         $finish;
     end
 endmodule

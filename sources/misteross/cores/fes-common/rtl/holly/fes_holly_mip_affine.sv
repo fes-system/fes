@@ -5,6 +5,7 @@ module fes_holly_mip_affine (
     input logic clk, reset, valid,
     input logic [46:0] area,
     input logic signed [2:0][27:0] ddx, ddy,
+    input logic [1:0] uv_half,
     input logic signed [2:0][17:0] u, v,
     input logic [2:0] base_size, tag,
     input logic [3:0] bias,
@@ -18,6 +19,7 @@ module fes_holly_mip_affine (
     assign ready = state == IDLE && !reset;
     logic [2:0][27:0] dxq, dyq;
     logic signed [2:0][17:0] uq, vq;
+    logic [1:0] uv_half_q;
     logic [1:0] vertex, dot_vertex;
     logic axis, dot_axis, dot_valid;
     wire signed [27:0] coeff = $signed(axis ? dyq[vertex] : dxq[vertex]);
@@ -25,8 +27,8 @@ module fes_holly_mip_affine (
     sum_t up, vp;
     wire sum_t unext = sum_t'(du) + (dot_vertex == 0 ? 47'sd0 : up);
     wire sum_t vnext = sum_t'(dv) + (dot_vertex == 0 ? 47'sd0 : vp);
-    wire [46:0] uabs = $unsigned(unext[46] ? -unext : unext);
-    wire [46:0] vabs = $unsigned(vnext[46] ? -vnext : vnext);
+    wire [46:0] uabs = $unsigned(unext[46] ? -unext : unext) << uv_half_q[0];
+    wire [46:0] vabs = $unsigned(vnext[46] ? -vnext : vnext) << uv_half_q[1];
     logic [46:0] mags [5], merged;
     logic [2:0] issue, sq_index;
     logic sq_valid;
@@ -87,6 +89,7 @@ module fes_holly_mip_affine (
                 state <= DOT;
                 dxq <= ddx;
                 dyq <= ddy;
+                uv_half_q <= uv_half;
                 uq <= u;
                 vq <= v;
                 vertex <= 0;
