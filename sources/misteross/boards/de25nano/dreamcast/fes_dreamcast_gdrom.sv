@@ -8,9 +8,9 @@ module fes_dreamcast_gdrom (
     input  logic [27:0] trace_bus_flags,
     input  logic [31:0] trace_bus_address, trace_bus_rdata,
     input  logic [95:0] trace_c2dma,
-    input  logic [4:0] trace_render,
+    input  logic [5:0] trace_render,
     input  logic [32:0] trace_fb_register,
-    input  logic [25:0] trace_fb_write,
+    input  logic [12:0] trace_ta,
     input  logic [3:0] trace_video_events,
     input  logic [31:0] trace_fb_control, trace_fb_size,
     input  logic scanout_latch, scanout_field,
@@ -81,6 +81,7 @@ module fes_dreamcast_gdrom (
     // can distinguish interlace from game buffer flips using the field and address.
     logic [31:0] ticks, started, frame_seq, write_stalls, texture_stalls, divisions;
     logic active;
+    logic [3:0][31:0] retired_raster;
     logic [24:0] last_address;
     logic [31:0] scan_tick, scan_seq;
     logic [5:0][31:0] completed;
@@ -91,6 +92,7 @@ module fes_dreamcast_gdrom (
             started <= 0;
             frame_seq <= 0;
             active <= 0;
+            retired_raster <= '0;
             completed <= '0;
             write_stalls <= 0;
             texture_stalls <= 0;
@@ -100,19 +102,24 @@ module fes_dreamcast_gdrom (
             scan_seq <= 0;
         end else begin
             ticks <= ticks + 1'b1;
-            if (active && trace_render[1]) begin
-                completed <= {divisions, texture_stalls, write_stalls, ticks, started, frame_seq};
-                active <= 0;
-            end
+            // A new raster may start before the old framebuffer row drains.
+            // Retain the old raster's identity until the writer retires it.
+            if (trace_render[5] && active)
+                retired_raster <= {divisions, texture_stalls, started, frame_seq};
+            if (trace_render[1]) begin
+                completed <= {retired_raster[3:2], write_stalls, ticks, retired_raster[1:0]};
+                write_stalls <= 0;
+            end else if (trace_render[2])
+                write_stalls <= write_stalls + 1'b1;
             if (trace_render[0]) begin
                 started <= ticks;
                 frame_seq <= frame_seq + 1'b1;
                 active <= 1;
-                write_stalls <= 0;
                 texture_stalls <= 0;
                 divisions <= 0;
+            end else if (trace_render[5]) begin
+                active <= 0;
             end else if (active) begin
-                if (trace_render[2]) write_stalls <= write_stalls + 1'b1;
                 if (trace_render[3]) texture_stalls <= texture_stalls + 1'b1;
                 if (trace_render[4]) divisions <= divisions + 1'b1;
             end
@@ -127,60 +134,74 @@ module fes_dreamcast_gdrom (
             profile_snapshot <= {{7'b0,last_address}, scan_tick, scan_seq, completed};
     end
 
-    // Keep the write configuration latched by each STARTRENDER, then count
-    // writebacks only when Bank B acknowledges the rows. Inspect both
-    // banks' other writes in the current scanout's 1 MiB page as well.
-    logic [24:0] fb_sof1, fb_sof2;
-    logic [31:0] fb_requests, fb_pending_request, fb_active_request;
-    logic [49:0] fb_pending_sof, fb_active_sof;
-    logic [1:0][13:0] fb_rows;
-    logic [22:0] fb_first, fb_last;
-    logic [5:0][31:0] fb_completion;
-    logic [1:0][15:0] fb_other, fb_zeros;
-    logic [8:0][31:0] fb_snapshot;
-    wire fb_bank = trace_fb_write[22];
-    wire fb_writer = trace_fb_write[24];
-    wire fb_other_page = trace_fb_write[21:20] == last_address[21:20];
+    // Inspect the two physical 4 MiB TA halves, not the current CPU register
+    // bank. The accepted init event follows the binner, even if it was queued.
+    logic [1:0][15:0] ta_packets, ta_strips;
+    logic [1:0][7:0] ta_generation, ta_dma;
+    logic [1:0][4:0] ta_lists;
+    logic [1:0] ta_continued;
+    logic [7:0] ta_reset_count;
+    logic ta_reset_previous;
+    logic [1:0][63:0] ta_counts;
+    for (genvar bank = 0; bank < 2; bank++) begin : ta_bank
+        assign ta_counts[bank] = {2'b0, ta_continued[bank], ta_lists[bank], ta_dma[bank],
+                                  ta_reset_count, ta_generation[bank], ta_strips[bank], ta_packets[bank]};
+        always_ff @(posedge clk) begin
+            if (reset || !running) begin
+                ta_generation[bank] <= 0;
+                {ta_packets[bank], ta_strips[bank], ta_lists[bank], ta_dma[bank], ta_continued[bank]} <= '0;
+            end else if (trace_ta[3] && trace_ta[2] == 1'(bank)) begin
+                ta_generation[bank] <= ta_generation[bank] + 1'b1;
+                {ta_packets[bank], ta_strips[bank], ta_lists[bank], ta_dma[bank], ta_continued[bank]} <= '0;
+            end else if (trace_ta[1] == 1'(bank)) begin
+                if (trace_ta[5]) ta_packets[bank] <= ta_packets[bank] + 1'b1;
+                if (trace_ta[0]) ta_strips[bank] <= ta_strips[bank] + 1'b1;
+                if (trace_ta[7]) ta_dma[bank] <= ta_dma[bank] + 1'b1;
+                ta_lists[bank] <= ta_lists[bank] | trace_ta[12:8];
+                if (trace_ta[4]) ta_continued[bank] <= 1;
+            end
+        end
+    end
+
+    logic [24:0] fb_sof1, fb_pending_sof;
+    logic [22:0] ta_region, ta_pending_region;
+    logic [2:0] ta_param, ta_pending_param;
+    logic [63:0] ta_kick;
+    logic [31:0] ta_requests, ta_pending_request;
+    logic [7:0][31:0] ta_raster;
+    logic [8:0][31:0] ta_snapshot;
     always_ff @(posedge clk) begin
         if (reset || !running) begin
-            {fb_sof1, fb_sof2, fb_requests, fb_pending_request, fb_active_request} <= '0;
-            {fb_pending_sof, fb_active_sof, fb_rows, fb_first, fb_last} <= '0;
-            {fb_completion, fb_other, fb_zeros} <= '0;
+            {fb_sof1, fb_pending_sof, ta_region, ta_pending_region,
+             ta_param, ta_pending_param, ta_requests, ta_pending_request} <= '0;
+            {ta_kick, ta_raster, ta_reset_previous, ta_reset_count} <= '0;
         end else begin
+            ta_reset_previous <= trace_ta[6];
+            if (trace_ta[6] && !ta_reset_previous) ta_reset_count <= ta_reset_count + 1'b1;
             if (trace_fb_register[32]) begin
                 case (trace_fb_register[31:25])
                     7'h05: begin
-                        fb_requests <= fb_requests + 1'b1;
-                        fb_pending_request <= fb_requests + 1'b1;
-                        fb_pending_sof <= {fb_sof2, fb_sof1};
+                        ta_requests <= ta_requests + 1'b1;
+                        ta_pending_request <= ta_requests + 1'b1;
+                        fb_pending_sof <= fb_sof1;
+                        ta_pending_region <= ta_region;
+                        ta_pending_param <= ta_param;
+                        ta_kick <= ta_counts[ta_param[2]];
                     end
+                    7'h08: ta_param <= trace_fb_register[22:20];
+                    7'h0b: ta_region <= trace_fb_register[22:0];
                     7'h18: fb_sof1 <= trace_fb_register[24:0];
-                    7'h19: fb_sof2 <= trace_fb_register[24:0];
                     default: ;
                 endcase
             end
-            if (active && trace_render[1])
-                fb_completion <= {{9'b0, fb_last}, {9'b0, fb_first},
-                    {2'b0, fb_rows[1], 2'b0, fb_rows[0]},
-                    {7'b0, fb_active_sof[49:25]}, {7'b0, fb_active_sof[24:0]}, fb_active_request};
-            if (trace_render[0]) begin
-                fb_active_request <= fb_pending_request;
-                fb_active_sof <= fb_pending_sof;
-                {fb_rows, fb_first, fb_last} <= '0;
-            end else if (active && trace_fb_write[25] && fb_writer) begin
-                fb_rows[fb_bank] <= fb_rows[fb_bank] + 1'b1;
-                if (fb_rows == 0) fb_first <= trace_fb_write[22:0];
-                fb_last <= trace_fb_write[22:0];
-            end
-            if (trace_fb_write[25] && !fb_writer && scan_seq != 0 && fb_other_page) begin
-                fb_other[fb_bank] <= fb_other[fb_bank] + 1'b1;
-                if (trace_fb_write[23]) fb_zeros[fb_bank] <= fb_zeros[fb_bank] + 1'b1;
-            end
+            if (trace_render[0])
+                ta_raster <= {ta_counts[ta_pending_param[2]], ta_kick,
+                              {6'b0, ta_pending_param, ta_pending_region},
+                              {7'b0, fb_pending_sof}, ta_pending_request, frame_seq + 32'd1};
         end
-        // Freeze at the same instant as the frame and scanout records.
-        if (reset) fb_snapshot <= '0;
+        if (reset) ta_snapshot <= '0;
         else if (select_trace && host_writedata[7:0] == 8'h90)
-            fb_snapshot <= {fb_zeros[1], fb_other[1], fb_zeros[0], fb_other[0], fb_requests, fb_completion};
+            ta_snapshot <= {ta_requests, ta_raster};
     end
 
     // Bits [1:0] denote applied FB_R_CTRL/FB_R_SIZE writes, [3:2] VBlank
@@ -286,9 +307,9 @@ module fes_dreamcast_gdrom (
                 selected_trace = profile_snapshot[trace_index[3:0]];
             8'h99: selected_trace = 32'h50524631; // PRF1
             8'h9a,8'h9b,8'h9c,8'h9d,8'h9e,8'h9f:
-                selected_trace = fb_snapshot[{1'b0, trace_index[2:0]} - 4'd2];
-            8'ha8: selected_trace = 32'h46575431; // FWT1
-            8'ha9,8'haa,8'hab: selected_trace = fb_snapshot[4'd5 + {2'b0, trace_index[1:0]}];
+                selected_trace = ta_snapshot[{1'b0, trace_index[2:0]} - 4'd2];
+            8'ha8: selected_trace = 32'h54415431; // TAT1
+            8'ha9,8'haa,8'hab: selected_trace = ta_snapshot[4'd5 + {2'b0, trace_index[1:0]}];
             8'ha0: selected_trace = 32'h56425431; // VBT1
             8'ha1, 8'ha2, 8'ha3, 8'ha4, 8'ha5:
                 selected_trace = boot_snapshot[trace_index[2:0] - 3'd1];

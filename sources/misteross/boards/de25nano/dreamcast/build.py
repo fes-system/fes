@@ -122,7 +122,7 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     media = {"gdrom_" + name.removeprefix("host_"): spec
              for name, spec in gdrom.items() if name.startswith("host_")}
     exposed_core = {name: spec for name, spec in core.items() if name not in (
-        "trace_c2dma", "trace_render", "trace_fb_register", "trace_video_events", "framebuffer_write", "framebuffer_pixels",
+        "trace_c2dma", "trace_render", "trace_ta", "trace_fb_register", "trace_video_events", "framebuffer_write", "framebuffer_pixels",
         "framebuffer_last_lane", "texture_line")}
     if board_gdrom:
         extras["scanout_latch"] = ("input", "")
@@ -130,6 +130,7 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     text = header(SYSTEM, {**exposed_core, **extras, **host, **media})
     text += wire("trace_c2dma" if board_gdrom else "unused_trace_c2dma", core["trace_c2dma"])
     text += wire("trace_render" if board_gdrom else "unused_trace_render", core["trace_render"])
+    text += wire("trace_ta" if board_gdrom else "unused_trace_ta", core["trace_ta"])
     text += wire("trace_fb_register" if board_gdrom else "unused_trace_fb_register", core["trace_fb_register"])
     text += wire("trace_video_events" if board_gdrom else "unused_trace_video_events", core["trace_video_events"])
     for name in ("framebuffer_write", "framebuffer_pixels", "framebuffer_last_lane", "texture_line"):
@@ -223,6 +224,7 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     machine_ports = {name: "core_" + name if name in OVERRIDE else name for name in core}
     if not board_gdrom:
         machine_ports["trace_render"] = "unused_trace_render"
+        machine_ports["trace_ta"] = "unused_trace_ta"
         machine_ports["trace_fb_register"] = "unused_trace_fb_register"
         machine_ports["trace_c2dma"] = "unused_trace_c2dma"
         machine_ports["trace_video_events"] = "unused_trace_video_events"
@@ -378,28 +380,13 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
             gd_g2_ready, gd_g2_rdata = "mailbox_g2_ready", "mailbox_g2_rdata"
             aica_trace = {name: name for name in aica_trace}
             aica_trace.update(aica_native="1'b1", aica_running="running && !aica_reset")
-        text += """
-    // Trace retiring Bank B writes, after the AXI write response. Normalize
-    // the 64-bit aperture into the same linear address space as FB_R_SOF.
-    wire trace_vram_commit = select_vram && core_pvr_mem_valid && vram_ready && core_pvr_mem_write;
-    wire [22:0] trace_vram_address = core_pvr_mem_address[24] ? core_pvr_mem_address[22:0] :
-        {core_pvr_mem_address[2], core_pvr_mem_address[22:3], core_pvr_mem_address[1:0]};
-    wire [31:0] trace_vram_mask = {{8{core_pvr_mem_mask[3]}}, {8{core_pvr_mem_mask[2]}},
-                                   {8{core_pvr_mem_mask[1]}}, {8{core_pvr_mem_mask[0]}}};
-    reg [25:0] trace_fb_write;
-    always @(posedge clk) begin
-        trace_fb_write[25] <= !reset && trace_vram_commit;
-        trace_fb_write[24:0] <= {framebuffer_write,
-            (|core_pvr_mem_mask) && !(|(core_pvr_mem_wdata & trace_vram_mask)), trace_vram_address};
-    end
-"""
         text += instance(GDROM, "gdrom", {
             **controller,
             "clk": "clk", "reset": "reset", "running": "running && !memory_reset && memory_ready",
             "cpu_clk": "cpu_clk", "trace_retired_pc": "retired_pc", "trace_fault_pc": "fault_pc",
             "trace_fault": "fault", "trace_bus_address": "ext_mem_addr", "trace_bus_rdata": "core_ext_mem_rdata",
             "trace_render": "trace_render", "scanout_latch": "scanout_latch",
-            "trace_fb_register": "trace_fb_register", "trace_fb_write": "trace_fb_write",
+            "trace_fb_register": "trace_fb_register", "trace_ta": "trace_ta",
             "trace_video_events": "trace_video_events", "trace_fb_control": "pvr_fb_read_control",
             "trace_fb_size": "pvr_fb_read_size", "scanout_239_enable": "scanout_239_enable",
             "scanout_address": "pvr_fb_read_address", "scanout_field": "pvr_field_number",

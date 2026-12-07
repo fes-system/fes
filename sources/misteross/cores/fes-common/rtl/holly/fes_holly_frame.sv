@@ -24,6 +24,7 @@ module fes_holly_frame #(
     input logic [31:0] scene_rdata,
     output logic [19:0] primitive_count,
     output logic frame_begin, frame_valid, frame_done, fault,
+    output logic [4:0] trace_bin,
     input  logic frame_ready, texture_half_offset, texture_invalidate, texture_write,
     input  logic [24:2] texture_write_word,
     input  logic [2:0] texture_write_span,
@@ -111,6 +112,11 @@ module fes_holly_frame #(
     wire collect_words = (state == COLLECT || submit_context != active_context) &&
                          bin_idle && !list_pending && !list_init && !continuation &&
                          !(start_pending && ta_idle);
+    // Identify the physical 4 MiB half of the context that actually reached
+    // binning. The programmed ISP base can be an unrelated pending context.
+    assign trace_bin = {reset_lists && continue_pending && !ta_reset,
+                        reset_lists && init_pending && !ta_reset,
+                        init_context[2], submit_context[2], strip_ready && !ta_reset};
     assign decoder_valid = ta_valid && collect_words;
     assign ta_ready = decoder_ready && collect_words;
     assign fault = ta_fault || bin_fault || region_fault || frame_fault;

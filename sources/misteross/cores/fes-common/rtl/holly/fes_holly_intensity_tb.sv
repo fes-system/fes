@@ -22,7 +22,8 @@ module fes_holly_intensity_tb;
     logic [15:0] frame_color;
     logic perspective_dividing;
     wire unused = &{1'b0,frame_begin,texture_address,perspective_dividing};
-    fes_holly_frame #(.TILES_X(1), .TILES_Y(1)) dut (.*);
+    logic [4:0] unused_trace_bin;
+    fes_holly_frame #(.TILES_X(1), .TILES_Y(1)) dut (.trace_bin(unused_trace_bin), .*);
 
     int cycle = 0, pixels = 0, strips = 0, lists = 0;
     bit seen[32][32];

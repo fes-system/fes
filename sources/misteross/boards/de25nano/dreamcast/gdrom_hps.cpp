@@ -201,37 +201,47 @@ void video_boot_control(MediaRegisters& regs, std::string_view command) {
 }
 // Exclusive owner of the trace selector while sampling. GD-ROM service uses
 // independent registers and can run concurrently.
-void frame_profile(MediaRegisters& regs, bool write_trace) {
+void frame_profile(MediaRegisters& regs, bool ta_trace) {
     using namespace std::chrono_literals;
     if (regs.trace(0x99) != 0x50524631)
         throw std::runtime_error("frame profiler is missing from the active bitstream");
-    if (write_trace && regs.trace(0xa8) != 0x46575431)
-        throw std::runtime_error("framebuffer write trace is missing from the active bitstream");
+    if (ta_trace && regs.trace(0xa8) != 0x54415431)
+        throw std::runtime_error("TA bank trace is missing from the active bitstream");
     std::printf("frame,start,done,write_stalls,texture_stalls,divisions,scan,scan_tick,field_address%s\n",
-        write_trace ? ",unix_ns,render_request,fb_w_sof1,fb_w_sof2,rows_low,rows_high,first_write,last_write,"
-                      "latest_request,other_low,zero_low,other_high,zero_high" : "");
-    uint32_t prev_frame = ~0u, prev_scan = ~0u;
+        ta_trace ? ",unix_ns,raster,render_request,fb_w_sof1,region_base,param_base,latest_request,"
+                   "kick_packets,kick_strips,kick_init,kick_reset,kick_c2,kick_lists,kick_cont,"
+                   "begin_packets,begin_strips,begin_init,begin_reset,begin_c2,begin_lists,begin_cont" : "");
+    uint32_t prev_frame = ~0u, prev_scan = ~0u, prev_raster = ~0u;
     const auto end = std::chrono::steady_clock::now() + 60s;
     while (!stop && std::chrono::steady_clock::now() < end) {
         const auto now = std::chrono::system_clock::now().time_since_epoch();
         std::array<uint32_t, 9> data;
         for (unsigned i = 0; i < data.size(); ++i)
             data[i] = regs.trace(0x90 + i);
-        if (data[0] != prev_frame || data[6] != prev_scan) {
+        const uint32_t raster = ta_trace ? regs.trace(0x9a) : 0;
+        if (data[0] != prev_frame || data[6] != prev_scan || raster != prev_raster) {
             std::printf("%u,%u,%u,%u,%u,%u,%u,%u,%u", data[0], data[1], data[2],
                         data[3], data[4], data[5], data[6], data[7], data[8]);
-            if (write_trace) {
-                constexpr std::array<unsigned,9> fields{0x9a,0x9b,0x9c,0x9d,0x9e,0x9f,0xa9,0xaa,0xab};
-                std::array<uint32_t, fields.size()> fb;
-                for (unsigned i = 0; i < fields.size(); ++i) fb[i] = regs.trace(fields[i]);
-                std::printf(",%lld,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u",
+            if (ta_trace) {
+                const uint32_t request = regs.trace(0x9b), fb = regs.trace(0x9c), bases = regs.trace(0x9d);
+                const uint32_t kick_low = regs.trace(0x9e), kick_high = regs.trace(0x9f);
+                const uint32_t begin_low = regs.trace(0xa9), begin_high = regs.trace(0xaa);
+                const uint32_t latest = regs.trace(0xab);
+                std::printf(",%lld,%u,%u,%u,%u,%u,%u",
                     static_cast<long long>(std::chrono::duration_cast<std::chrono::nanoseconds>(now).count()),
-                    fb[0], fb[1], fb[2], fb[3] & 0xffff, fb[3] >> 16, fb[4], fb[5],
-                    fb[6], fb[7] & 0xffff, fb[7] >> 16, fb[8] & 0xffff, fb[8] >> 16);
+                    raster, request, fb, bases & 0x7fffff, (bases >> 23) << 20, latest);
+                const auto counts = [](uint32_t low, uint32_t high) {
+                    std::printf(",%u,%u,%u,%u,%u,%u,%u", low & 0xffff, low >> 16,
+                                high & 0xff, (high >> 8) & 0xff, (high >> 16) & 0xff,
+                                (high >> 24) & 0x1f, (high >> 29) & 1);
+                };
+                counts(kick_low, kick_high);
+                counts(begin_low, begin_high);
             }
             std::putchar('\n');
             prev_frame = data[0];
             prev_scan = data[6];
+            prev_raster = raster;
         }
         std::this_thread::sleep_for(2ms);
     }
@@ -244,14 +254,14 @@ int main(int argc, char* argv[]) {
     const std::string_view image = input;
     const bool empty_drive = image == "--no-disc";
     const bool framebuffer = image == "--framebuffer" || image == "--framebuffer-probe";
-    const bool frame_trace = image == "--frame-profile" || image == "--frame-write-trace";
+    const bool frame_trace = image == "--frame-profile" || image == "--ta-bank-trace";
     const bool video_boot = image == "--video-boot-report" ||
                             image == "--disable-scanout-239" || image == "--enable-scanout-239" ||
                             image == "--demand-scanout-239";
     if ((trace_boot || (!frame_trace && !video_boot && !framebuffer)) && !empty_drive &&
         (image.size() < 4 || image.substr(image.size() - 4) != ".gdi")) {
         std::fprintf(stderr, "usage: gdrom-hps [--boot-trace] <read-only .gdi | --no-disc>\n"
-                            "       gdrom-hps <--frame-profile | --frame-write-trace | --video-boot-report | "
+                            "       gdrom-hps <--frame-profile | --ta-bank-trace | --video-boot-report | "
                             "--disable-scanout-239 | --enable-scanout-239 | --demand-scanout-239 | "
                             "--framebuffer | --framebuffer-probe>\n");
         return 2;
@@ -269,7 +279,7 @@ int main(int argc, char* argv[]) {
         if (frame_trace) {
             std::signal(SIGINT, request_stop);
             std::signal(SIGTERM, request_stop);
-            frame_profile(registers, image == "--frame-write-trace");
+            frame_profile(registers, image == "--ta-bank-trace");
             return 0;
         }
         if (video_boot) {

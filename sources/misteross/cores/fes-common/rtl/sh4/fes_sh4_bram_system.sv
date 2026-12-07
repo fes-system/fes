@@ -116,7 +116,8 @@ module fes_sh4_bram_system #(
     output logic        framebuffer_write,
     output logic [511:0] framebuffer_pixels,
     output logic [4:0] framebuffer_last_lane,
-    output logic [4:0] trace_render,
+    output logic [5:0] trace_render,
+    output logic [12:0] trace_ta,
     output logic [32:0] trace_fb_register,
     output logic [95:0] trace_c2dma
 );
@@ -637,9 +638,20 @@ module fes_sh4_bram_system #(
             fog_data <= pvr_mem_wdata[15:0];
         end
         logic dividing;
+        logic [4:0] trace_bin;
+        logic [12:0] ta_events;
+        // The profiler does not drive TA or raster control. Stage the event
+        // pulses as a group before they fan into the board trace counters.
+        always_ff @(posedge clk) begin
+            ta_events <= reset ? '0 : {completed_lists, c2_complete &&
+                          (c2_pvr_address[28:23] inside {6'h20, 6'h24}),
+                          pvr_soft_reset[0], ta_pending && renderer_ready && ta_last_word,
+                          trace_bin};
+        end
+        assign trace_ta = ta_events;
         // Same Holly-clock register transaction that the framebuffer consumes.
         assign trace_fb_register = {pvr_render_update, pvr_render_word, pvr_render_data[24:0]};
-        assign trace_render = {dividing, texture_valid && !texture_ready,
+        assign trace_render = {frame_end, dividing, texture_valid && !texture_ready,
                                writer_valid && !writer_ready, holly_frame_done, frame_begin};
         fes_holly_frame frame (
             .perspective_dividing(dividing),
@@ -654,7 +666,7 @@ module fes_sh4_bram_system #(
             .fog_table_wstrb(fog_wstrb), .fog_table_word(fog_word), .fog_table_data(fog_data),
             .scene_valid, .scene_write, .scene_address, .scene_wdata,
             .scene_ready(select_scene && port_done), .scene_rdata(pvr_mem_rdata),
-            .primitive_count(submitted_primitives), .fault(holly_scene_fault),
+            .primitive_count(submitted_primitives), .fault(holly_scene_fault), .trace_bin,
             .frame_begin, .frame_valid(holly_frame_valid), .frame_done(frame_end),
             .texture_half_offset, .texture_invalidate, .texture_write, .texture_write_word, .texture_write_span,
             .texture_valid, .texture_ready, .texture_address, .texture_data(texture_line),
@@ -675,6 +687,7 @@ module fes_sh4_bram_system #(
         wire unused_texture_line = &{1'b0, texture_line};
         assign {framebuffer_write, framebuffer_last_lane, framebuffer_pixels} = 0;
         assign trace_render = 0;
+        assign trace_ta = 0;
         assign trace_fb_register = 0;
         logic unused_frame_ready;
         assign unused_frame_ready = holly_frame_ready;

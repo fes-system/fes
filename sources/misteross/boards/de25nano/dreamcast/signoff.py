@@ -42,8 +42,10 @@ CAL_READY = GUEST + 'calibration_sync[1]'
 PVR_CONSOLE = GUEST + 'console|'
 PVR_MACHINE = PVR_CONSOLE + 'machine|'
 TRACE_ADDRESS_SCOPE = PVR_CONSOLE + 'gdrom|'
-TRACE_ADDRESS_WIDTH = 25
-TRACE_ADDRESS_BANKS = {TRACE_ADDRESS_SCOPE + 'fb_sof1': 0, TRACE_ADDRESS_SCOPE + 'fb_sof2': TRACE_ADDRESS_WIDTH}
+TRACE_ADDRESS_BANKS = {
+    TRACE_ADDRESS_SCOPE + 'fb_sof1': ('fb_pending_sof', 25),
+    TRACE_ADDRESS_SCOPE + 'ta_region': ('ta_pending_region', 23),
+}
 TRACE_ADDRESS_WRITE = re.compile(re.escape(PVR_MACHINE) +
     r'pvr_config\|(?:write_slot\[[0-6]\]|write_data\[(?:[0-9]|[12]\d|3[01])\])'
     r'(?:~(?:DUPLICATE|DUPLICATE_BLOCK_INPUT_MUX_PASSTHROUGH_X\d+_Y\d+_N\d+_I\d+_dff))?')
@@ -132,7 +134,7 @@ PVR_C2_VRAM_RESULT = re.compile(re.escape(PVR_CONSOLE) +
 SOURCES = {
     'dreamcast/clocks.sdc': 'a5683509e1f198a93f666a22e00365df8f312d29b5f597b929bda92aab1b60f4',
     'dreamcast/de25nano_dreamcast.sv': '80584fa03e794da7f43e40cb23b9dbd39577f6829f84016f55e4c3556fb1926d',
-    'dreamcast/fes_de25_dreamcast_system.sv': '47e3581d662ea3369eb98b2c12ca36784a91557f6466738b3e3179acee571d4b',
+    'dreamcast/fes_de25_dreamcast_system.sv': '16ac9d45453d2eb79e588d17d56c9922f066c85eef395614219d613da2718f13',
     'dreamcast/axil_driver_calibration.sv': 'e859792d2200835ee81b01d05637f0d03eb7a1f8583b183d96cbe58bd22ffa0c',
     'dreamcast/fes_holly_texture.sv': '41d495ad6da691347f415a5de494539685839e88373160c5b0bf1d91b0eaaad3',
     'dreamcast/fes_holly_texture_cache.sv': '120ca656828e435c848b1e6d2be77f7748cd0138dbdc70cc95193aeb91e83346',
@@ -154,17 +156,17 @@ GDROM_WRAPPERS = {
     'dreamcast/de25nano_dreamcast.sv': 'ce59b6882316e3c6972402bc139e574eaea6377f54abc5457bca39d6cbe3e007',
     # The boot and framebuffer traces and 239-line enable stay on the existing Holly clock.
     # The reviewed resets, clock crossings and G2/AICA wiring are unchanged.
-    'dreamcast/fes_de25_dreamcast_system.sv': '46f5a7405306dcbf8c1906bb4f1a7cdb463dfcf8914e2ad78ba3cf6639362825',
+    'dreamcast/fes_de25_dreamcast_system.sv': '2dbcdf086c5a2cf3b63138334a0d51aa16df23c7dff206e75bb0d75f2526b9d9',
 }
 
 NATIVE_AICA_WRAPPERS = {
     # AICA, its wave port and the diagnostic probes stay on the Holly clock.
-    'dreamcast/fes_de25_dreamcast_system.sv': '06b3c20f5b26893d155dac6aba456308d9f66f81425173aef2f4812494ed503c',
+    'dreamcast/fes_de25_dreamcast_system.sv': '86bd56a24cbe91b08a01c096ac17e29fdc634d875bee55f87f76c8967b813a58',
 }
 NATIVE_AICA_SOURCES = ('fes_aica_boot.sv', 'fes_aica_boot_io.sv', 'fes_aica_arm_boot.sv', 'fes_aica_mixer.sv')
 SDRAM_WRAPPERS = {
     'dreamcast/de25nano_dreamcast.sv': 'b70b5aaea8e05784f4aa6011693adaee542e096dd7ad7f222ebc6af888276ab8',
-    'dreamcast/fes_de25_dreamcast_system.sv': '0b2da1e3aba899b1d54e2d4a4b4a0b6063b66d25f3c45781443c00f81e373e0a',
+    'dreamcast/fes_de25_dreamcast_system.sv': 'fc00d09aca32fcc052c915538e365f90fd2f2f2113e4741425c188d50f6f3e69',
 }
 SDRAM_RESET = GUEST + 'wave_reset|sync_regs[0]'
 SDRAM_BRIDGE = GUEST + 'console|wave_memory|'
@@ -180,13 +182,13 @@ LIVE_VIDEO_WRAPPERS = {
 # The native-AICA wrappers connect only unused PCM outputs. The dry mixer
 # remains disabled in these compiled profiles.
 WIP_WRAPPERS = {
-    'dreamcast/fes_de25_dreamcast_system.sv': '738015acd6befa856d7b37f9e023843c7370764c5a6a39534b72fc1da4d30781',
+    'dreamcast/fes_de25_dreamcast_system.sv': '2ed98da736b51ac3c16e6e7af3ec968213246ac42f11e13f4c4e736b5ae693f9',
 }
 WIP_AICA_WRAPPERS = {
     False: {'dreamcast/fes_de25_dreamcast_system.sv':
-            '117f7da415caddc05e23334d3dc1f5fb8e456f052587a30710ff3da8743e75d5'},
+            '7f4d3806306767bc3f15aa8436cfe387adb34df264969318174ba37234aa868d'},
     True: {'dreamcast/fes_de25_dreamcast_system.sv':
-           'c77886b27f2e40f6df837899de9742308caa83211d596a1593a04c680b4e4484'},
+           '55c4b0adec8d2ee529809258412478f21d8ce4645910d614c6eca52c1ec340bd'},
 }
 
 ROWS = (
@@ -350,40 +352,40 @@ def trace_address_rows(drc):
     require(columns == ['Bus Name', 'Recommended Pipelining Stage Adjustment',
                         'Minimum Average Slack of One Bit Across Bus', 'Bus Width', 'Waived'] and
             len(rows) == count and all(len(row) == len(columns) for row in rows) and
-            len({row[0] for row in rows}) == count, 'changed framebuffer trace bus finding inventory')
-    require(all(bus in TRACE_ADDRESS_BANKS and stages == '-2' and width == str(TRACE_ADDRESS_WIDTH) and
+            len({row[0] for row in rows}) == count, 'changed render address trace bus finding inventory')
+    require(all(bus in TRACE_ADDRESS_BANKS and stages == '-2' and width == str(TRACE_ADDRESS_BANKS[bus][1]) and
                 not waived and a.number(slack, 'framebuffer trace advisory') >= 0
                 for bus, stages, slack, width, waived in rows), 'unexpected recoverable pipeline advisory')
     return rows
 
 
 def verify_trace_address_buses(reports, buses):
-    # Each live SOF bit must feed only its corresponding pending STARTRENDER
+    # Each live address bit must feed only its corresponding pending STARTRENDER
     # snapshot bit. The stages preserve register writes for separate requests
     # at different times, even though the fitter says the stages have margin.
-    edges = {(bus, f'{bus}[{i}]', f'{TRACE_ADDRESS_SCOPE}fb_pending_sof[{offset + i}]')
-             for bus in buses for offset in (TRACE_ADDRESS_BANKS[bus],) for i in range(TRACE_ADDRESS_WIDTH)}
+    edges = {(bus, f'{bus}[{i}]', f'{TRACE_ADDRESS_SCOPE}{destination}[{i}]')
+             for bus in buses for destination, width in (TRACE_ADDRESS_BANKS[bus],) for i in range(width)}
     roots = {(bus, driver) for bus, driver, _ in edges}
     inventory = {('register', bus, driver, driver) for bus, driver in roots}
     inventory |= {('load', *edge) for edge in edges}
     for line in (reports / 'trace-address-loads.tsv').read_text().splitlines():
         row = tuple(line.split('\t'))
-        require(row in inventory, 'unexpected load of a framebuffer trace register')
+        require(row in inventory, 'unexpected load of a render address trace register')
         inventory.remove(row)
-    require(not inventory, 'incomplete framebuffer trace register or load inventory')
+    require(not inventory, 'incomplete render address trace register or load inventory')
 
     pending = {(corner, bus, direction, kind) for corner in video_outputs.MODELS for bus in buses
                for direction in ('-from', '-to') for kind in ('setup', 'hold')}
     minimum = {}
     for line in (reports / 'trace-address-timing.tsv').read_text().splitlines():
         row = line.split('\t')
-        require(len(row) == 9, 'malformed framebuffer trace bus path')
+        require(len(row) == 9, 'malformed render address trace bus path')
         corner, bus, direction, kind, source, sink, slack, launch, latch = row
         key = corner, bus, direction, kind
-        require(key in pending and launch == latch == BUS, 'unexpected framebuffer trace bus clock or corner')
+        require(key in pending and launch == latch == BUS, 'unexpected render address trace bus clock or corner')
         require((direction == '-from' and (bus, source, sink) in edges) or
                 (direction == '-to' and (bus, sink) in roots and TRACE_ADDRESS_WRITE.fullmatch(source)),
-                'framebuffer trace bus path leaves its reviewed endpoints')
+                'render address trace bus path leaves its reviewed endpoints')
         value = a.number(slack, 'framebuffer trace ' + kind)
         require(value >= 0, 'negative framebuffer trace slack')
         minimum[bus, kind] = min(minimum.get((bus, kind), value), value)

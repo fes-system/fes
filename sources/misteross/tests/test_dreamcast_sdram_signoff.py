@@ -16,7 +16,7 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
         drc = (f'; {rule} ; Low ; 2 ; 0 ; resource-usage ;\n'
                f'\nStatus: FAIL\n; {rule} ;\n'
                '; Bus Name ; Recommended Pipelining Stage Adjustment ; Minimum Average Slack of One Bit Across Bus ; Bus Width ; Waived ;\n' +
-               ''.join(f'; {name} ; -2 ; 8.9 ; 25 ; ;\n' for name in names))
+               ''.join(f'; {name} ; -2 ; 8.9 ; {signoff.TRACE_ADDRESS_BANKS[name][1]} ; ;\n' for name in names))
         self.assertEqual([r[0] for r in signoff.trace_address_rows(drc)], names)
         self.assertEqual(signoff.trace_address_rows(f'; {rule} ; Low ; 0 ; 0 ; resource-usage ;\n'), [])
         for invalid in (
@@ -37,11 +37,11 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
         pending = signoff.TRACE_ADDRESS_SCOPE + 'fb_pending_sof'
         bus_clk = signoff.BUS
         physical = ''.join(f'register\t{bus}\t{bus}[{i}]\t{bus}[{i}]\n'
-                           f'load\t{bus}\t{bus}[{i}]\t{pending}[{base+i}]\n'
-                           for bus, base in signoff.TRACE_ADDRESS_BANKS.items() for i in range(25))
-        sta = ''.join(f'{corner}\t{bus}\t-from\t{kind}\t{bus}[0]\t{pending}[{base}]\t0.19\t{bus_clk}\t{bus_clk}\n'
+                           f'load\t{bus}\t{bus}[{i}]\t{signoff.TRACE_ADDRESS_SCOPE}{destination}[{i}]\n'
+                           for bus, (destination, width) in signoff.TRACE_ADDRESS_BANKS.items() for i in range(width))
+        sta = ''.join(f'{corner}\t{bus}\t-from\t{kind}\t{bus}[0]\t{signoff.TRACE_ADDRESS_SCOPE}{destination}[0]\t0.19\t{bus_clk}\t{bus_clk}\n'
                       f'{corner}\t{bus}\t-to\t{kind}\t{source}\t{bus}[13]\t0.98\t{bus_clk}\t{bus_clk}\n'
-                      for bus, base in signoff.TRACE_ADDRESS_BANKS.items()
+                      for bus, (destination, _) in signoff.TRACE_ADDRESS_BANKS.items()
                       for corner in sorted(MODELS) for kind in ('setup', 'hold'))
         with tempfile.TemporaryDirectory() as temp:
             reports = Path(temp)
@@ -89,7 +89,7 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
                 if aica:
                     self.assertIn('    fes_aica_boot aica (', rtl)
                     self.assertIn('.pcm_valid(unused_aica_pcm_valid)', rtl)
-                self.assertEqual('.trace_fb_write(trace_fb_write)' in rtl, gdrom)
+                self.assertEqual('.trace_ta(trace_ta)' in rtl, gdrom)
                 expected = signoff.reviewed_sources(gdrom, gdrom, wip, native_aica=aica, aica_sdram=sdram)
                 signoff.verify_reviewed_source(project, compiled, expected[compiled])
 

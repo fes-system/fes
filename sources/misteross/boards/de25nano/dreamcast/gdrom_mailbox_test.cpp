@@ -89,7 +89,7 @@ public:
         dut_.maple_port = dut_.maple_tx_operation = dut_.maple_tx_data = 0;
         dut_.trace_retired_pc = dut_.trace_fault_pc = dut_.trace_fault = 0;
         dut_.trace_render = dut_.scanout_latch = dut_.scanout_field = dut_.scanout_address = 0;
-        dut_.trace_fb_register = dut_.trace_fb_write = 0;
+        dut_.trace_fb_register = dut_.trace_ta = 0;
         dut_.trace_video_events = dut_.trace_fb_control = dut_.trace_fb_size = 0;
         dut_.trace_bus_flags = dut_.trace_bus_address = dut_.trace_bus_rdata = 0;
         for (unsigned word = 0; word < 3; ++word)
@@ -372,6 +372,8 @@ public:
         tick();
         dut_.trace_render = 4;
         tick();
+        dut_.trace_render = 0x20;
+        tick();
         dut_.trace_render = 2;
         tick();
         dut_.trace_render = 0;
@@ -381,16 +383,16 @@ public:
         dut_.scanout_latch = 0;
         assert(word(0x90) == 1);
         const uint32_t start = word(0x91);
-        assert(word(0x92) - start == 4);
+        assert(word(0x92) - start == 5);
         assert(word(0x93) == 3 && word(0x94) == 2 && word(0x95) == 2);
         dut_.scanout_latch = 1;
         tick();
         dut_.scanout_latch = 0;
-        assert(word(0x96) == 1 && word(0x97) - start == 5 && word(0x98) == 0x14f6780);
+        assert(word(0x96) == 1 && word(0x97) - start == 6 && word(0x98) == 0x14f6780);
         assert(word(0x90) == 1 && word(0x96) == 2);
     }
 
-    void check_frame_write_trace() {
+    void check_ta_bank_trace() {
         auto word = [&](unsigned index) { write(0x2c, index); return read(0x30); };
         auto pvr = [&](unsigned reg, uint32_t data) {
             dut_.trace_fb_register = (uint64_t{1} << 32) | (uint64_t(reg) << 25) | data;
@@ -402,45 +404,70 @@ public:
             tick();
             dut_.trace_render = 0;
         };
-        auto retire_write = [&](uint32_t address, bool row, bool zero) {
-            dut_.trace_fb_write = (1u << 25) | (unsigned(row) << 24) | (unsigned(zero) << 23) | address;
+        auto ta = [&](unsigned events) {
+            dut_.trace_ta = events;
             tick();
-            dut_.trace_fb_write = 0;
+            dut_.trace_ta = 0;
         };
-        assert(word(0xa8) == 0x46575431);
+        constexpr unsigned init = 8, upper_init = 4, upper_submit = 2;
+        constexpr unsigned packet = 0x20, strip = 1, dma = 0x80, soft_reset = 0x40, cont = 0x10;
+        constexpr unsigned begin = 1, written = 2, drained = 0x20, write_stall = 4;
+        assert(word(0xa8) == 0x54415431);
         const uint32_t before = word(0x90);
-        dut_.scanout_address = 0x200000;
-        dut_.scanout_latch = 1;
-        tick();
-        dut_.scanout_latch = 0;
 
+        ta(init);
+        ta(packet | strip | dma | (5u << 8));
+        ta(packet);
         pvr(0x18, 0x1600000); // Keep the RTT bit even though the writer ignores it.
-        pvr(0x19, 0x0600500);
+        pvr(0x0b, 0x1403c8);
         pvr(0x05, 1);
-        render(1);
-        retire_write(0x600000, true, false);
-        retire_write(0x200040, true, false);
-        retire_write(0x600080, true, false);
-        retire_write(0x200800, false, true);
-        retire_write(0x200804, false, false);
-        retire_write(0x600800, false, true);
-        retire_write(0x700800, false, true); // A different 1 MiB page.
-        pvr(0x18, 0x0200000);
-        pvr(0x19, 0x0200500);
-        pvr(0x05, 1);
-        render(3); // Complete the first frame and begin the pending request.
-        assert(word(0x90) == before + 1 && word(0x9a) == 1);
-        assert(word(0x9b) == 0x1600000 && word(0x9c) == 0x600500);
-        assert(word(0x9d) == 0x00020001 && word(0x9e) == 0x600000 && word(0x9f) == 0x600080);
-        assert(word(0xa9) == 2 && word(0xaa) == 0x00010002 && word(0xab) == 0x00010001);
+        ta(packet);
+        render(begin);
+        render(0x1c);
+        render(0x18);
+        assert(word(0x90) == before && word(0x9a) == before + 1);
+        assert(word(0x9b) == 1 && word(0x9c) == 0x1600000 && word(0x9d) == 0x1403c8);
+        assert(word(0x9e) == 0x00010002 && word(0x9f) == 0x05010001);
+        assert(word(0xa9) == 0x00010003 && word(0xaa) == 0x05010001 && word(0xab) == 1);
 
-        retire_write(0x200000, true, false);
-        retire_write(0x200040, true, false);
-        render(2);
-        assert(word(0x9a) == 1); // Selectors expose only a coherent snapshot.
-        assert(word(0x90) == before + 2 && word(0x9a) == 2);
-        assert(word(0x9b) == 0x200000 && word(0x9c) == 0x200500);
-        assert(word(0x9d) == 2 && word(0x9e) == 0x200000 && word(0x9f) == 0x200040);
+        // A reset on the shared TA prepares the other physical bank. It does
+        // not clear the first bank's recorded counts. The held level is one reset.
+        ta(soft_reset);
+        ta(soft_reset);
+        ta(init | upper_init);
+        ta(upper_submit | packet);
+        ta(upper_submit | packet);
+        pvr(0x08, 0x400000);
+        pvr(0x0b, 0x5403c8);
+        pvr(0x18, 0x200000);
+        pvr(0x05, 1);
+        ta(upper_submit | cont);
+        ta(upper_submit | strip | dma | (16u << 8));
+        render(drained | begin);
+        assert(word(0x9a) == before + 1); // The earlier frozen host sample is intact.
+        assert(word(0x90) == before && word(0x9a) == before + 2);
+        assert(word(0x9b) == 2 && word(0x9c) == 0x200000 && word(0x9d) == 0x025403c8);
+        assert(word(0x9e) == 2 && word(0x9f) == 0x00000101);
+        assert(word(0xa9) == 0x00010002 && word(0xaa) == 0x30010101 && word(0xab) == 2);
+
+        // The old framebuffer row can be outstanding after the new raster
+        // starts. Retire the old profile by its own sequence and stall counts.
+        render(write_stall);
+        render(written);
+        assert(word(0x90) == before + 1 && word(0x9a) == before + 2);
+        assert(word(0x93) == 2 && word(0x94) == 2 && word(0x95) == 2);
+        render(drained);
+        render(written);
+        assert(word(0x90) == before + 2 && word(0x93) == 0);
+
+        // Reinitializing this bank after kick destroys its submission. A real
+        // observation must distinguish that from an empty kick.
+        pvr(0x05, 1);
+        ta(init | upper_init | upper_submit);
+        render(begin);
+        assert(word(0x90) == before + 2 && word(0x9a) == before + 3);
+        assert(word(0x9e) == 0x00010002 && word(0x9f) == 0x30010101);
+        assert(word(0xa9) == 0 && word(0xaa) == 0x00000102);
     }
 
     void check_boot_video() {
@@ -707,7 +734,7 @@ int main(int argc, char** argv) {
     test.check_aica_trace();
     test.check_c2_trace();
     test.check_frame_profile();
-    test.check_frame_write_trace();
+    test.check_ta_bank_trace();
     {
         Test boot;
         boot.check_boot_video();
