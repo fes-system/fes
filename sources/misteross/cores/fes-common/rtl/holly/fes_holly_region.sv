@@ -206,8 +206,11 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15) (
     assign write_tile = state == WRITEOUT;
     assign done = state == FINISH;
     assign fault = state == FAILED;
-    // Visibility already reads the parameters that shading will need. Keep a
-    // tile-local, direct-mapped copy. Resolve misses use the same VRAM port.
+    // Keep a tile-local copy of parameter words fetched during visibility
+    // and resolve. A resolve miss uses the same VRAM port.
+    // The opaque visibility test consumes the ISP word and XYZ. Fetch the
+    // remaining material and vertex attributes only when a winning span resolves.
+    wire depth_only = list_word == 1 && !resolving;
     wire parameter_word = list_word == 1 && (state inside {HEADER, VERTEX});
     wire lookup = parameter_word && resolving;
     (* ramstyle = "M20K, no_rw_check" *) logic [44:0] parameters [256];
@@ -326,7 +329,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15) (
                 endcase
                 word_ptr <= word_ptr + 4;
                 header_word <= header_word + 1'b1;
-                if (header_word == 2) state <= (drawing_sorted || resolving) ? SORT_VERTEX : SELECT_TRI;
+                if (depth_only || header_word == 2) state <= (drawing_sorted || resolving) ? SORT_VERTEX : SELECT_TRI;
             end
             SELECT_TRI: if (mask_bits == 0) state <= OBJECT;
             else if (!mask_bits[5]) begin
@@ -425,13 +428,14 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15) (
                     6: offsets[vertex_index] <= parameter_data[23:0];
                     default: ;
                 endcase
-                if (field_index == skip+3'd2) begin
+                if (depth_only ? field_index == 2 : field_index == skip+3'd2) begin
+                    if (depth_only) word_ptr <= word_ptr + 23'd4 + {18'b0,skip,2'b00};
                     field_index <= 0;
                     vertex_index <= vertex_index + 1'b1;
                     if (vertex_index == 2) begin
                         uv_axis <= !repeat_u;
                         uv_point <= 0;
-                        state <= isp[25] && skip >= 3 && (repeat_u || repeat_v) ? UV_RANGE : DRAW;
+                        state <= !depth_only && isp[25] && skip >= 3 && (repeat_u || repeat_v) ? UV_RANGE : DRAW;
                     end
                 end else field_index <= field_index + 1'b1;
             end
