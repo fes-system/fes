@@ -970,3 +970,297 @@ archive = "fcore/de25_nano/fes.pcxt-dos.fcore"
   [[cores.presentation.facts]]
   label = "Saves"
   value = "A disk keeps its changes when you stop"
+
+[[cores]]
+core_id = "fes.c64"
+label = "Commodore 64"
+system = "c64"
+family_id = "fes.c64"
+core_class = "computer"
+standing = "experimental"
+release_scope = "v1"
+license = "GPL-3.0-or-later"
+archive = "fcore/de25_nano/fes.c64.fcore"
+
+  [cores.compatibility]
+  platform = "de25_nano"
+
+  [cores.media_profile]
+  extensions = [".d64"]
+  requires_media = false
+  supports_saves = false
+  firmware_file = "one 36 KiB image: BASIC, KERNAL and character ROMs, then the 1541 drive ROM"
+
+  [cores.presentation]
+  family_label = "Commodore 64"
+  order = 100
+  mark = "C64"
+  model = "C64 PAL"
+  media = "Disk .d64"
+  hint = "Drive  ·  1541  ·  unit 0"
+  drive = "Drive 8"
+  room = "example.core"
+
+  [[cores.presentation.facts]]
+  label = "Memory"
+  value = "64K"
+
+  [[cores.presentation.facts]]
+  label = "Sound"
+  value = "SID 6581"
+
+  [[cores.presentation.facts]]
+  label = "Joysticks"
+  value = "Pad 1 is port 2, pad 2 is port 1"
+
+  [[cores.presentation.facts]]
+  label = "Drives"
+  value = "One 1541 disk drive. No tape or cartridge yet"
+
+[[cores]]
+core_id = "fes.spectrum"
+label = "ZX Spectrum 48K"
+system = "spectrum"
+family_id = "spectrum"
+core_class = "computer"
+standing = "experimental"
+release_scope = "v1"
+license = "GPL-3.0-or-later"
+archive = "fcore/de25_nano/fes.spectrum.fcore"
+
+  [cores.compatibility]
+  platform = "de25_nano"
+
+  [cores.media_profile]
+  extensions = [".tzx", ".tap", ".pzx", ".csw", ".z80", ".sna", ".szx", ".dsk", ".trd", ".scl"]
+  requires_media = false
+  supports_saves = false
+  firmware_file = "a 16 KiB 48K ROM"
+
+  [cores.presentation]
+  family_label = "ZX Spectrum"
+  order = 50
+  mark = "48K"
+  model = "48K"
+  media = "Tape or snapshot"
+  hint = "Tape .tzx / .tap / .pzx / .csw; snapshot .z80 / .sna"
+  room = "example.core"
+
+  [[cores.presentation.facts]]
+  label = "Memory"
+  value = "48K"
+
+  [[cores.presentation.facts]]
+  label = "Sound"
+  value = "Beeper"
+
+  [[cores.presentation.facts]]
+  label = "Joysticks"
+  value = "Pad 1 is Kempston, pad 2 is Sinclair"
+
+  [[cores.presentation.facts]]
+  label = "Saves"
+  value = "Tape saving is not available yet"
+
+[[cores]]
+core_id = "fes.spectrum128"
+label = "ZX Spectrum 128K"
+system = "spectrum"
+family_id = "spectrum"
+core_class = "computer"
+standing = "experimental"
+release_scope = "v1"
+license = "GPL-3.0-or-later"
+archive = "fcore/de25_nano/fes.spectrum128.fcore"
+
+  [cores.compatibility]
+  platform = "de25_nano"
+
+  [cores.media_profile]
+  extensions = [".tzx", ".tap", ".pzx", ".csw", ".z80", ".sna", ".szx", ".dsk", ".trd", ".scl"]
+  requires_media = false
+  supports_saves = false
+  firmware_file = "a 32 KiB 128K or +2 ROM (ROM 0, then ROM 1)"
+
+  [cores.presentation]
+  family_label = "ZX Spectrum"
+  order = 60
+  mark = "128K"
+  model = "128K/+2"
+  media = "Tape or snapshot"
+  hint = "Tape .tzx / .tap / .pzx / .csw; snapshot .z80 / .sna"
+  room = "example.core"
+
+  [[cores.presentation.facts]]
+  label = "Memory"
+  value = "128K"
+
+  [[cores.presentation.facts]]
+  label = "Saves"
+  value = "Tape saving is not available yet"
+
+[[cores]]
+core_id = "fes.spectrum-plus3"
+label = "ZX Spectrum +3"
+system = "spectrum"
+family_id = "spectrum"
+core_class = "computer"
+standing = "experimental"
+release_scope = "v1"
+license = "GPL-3.0-or-later"
+archive = "fcore/de25_nano/fes.spectrum-plus3.fcore"
+
+  [cores.compatibility]
+  platform = "de25_nano"
+
+  [cores.media_profile]
+  extensions = [".tzx", ".tap", ".pzx", ".csw", ".z80", ".sna", ".szx", ".dsk", ".trd", ".scl"]
+  requires_media = false
+  supports_saves = false
+  firmware_file = "a 64 KiB +2A or +3 ROM (ROMs 0 to 3)"
+
+  [cores.presentation]
+  family_label = "ZX Spectrum"
+  order = 70
+  mark = "+3"
+  model = "+2A/+3"
+  media = "Tape, snapshot or disk"
+  disk = "Disk .dsk"
+  cassette = "Tape or snapshot"
+  hint = "Disk .dsk; snapshot .z80 / .sna"
+  drive = "Drive A"
+  room = "example.core"
+
+  [[cores.presentation.facts]]
+  label = "Memory"
+  value = "128K"
+
+  [[cores.presentation.facts]]
+  label = "Sound"
+  value = "Beeper and AY"
+
+  [[cores.presentation.facts]]
+  label = "Joysticks"
+  value = "Pad 1 is Kempston, pad 2 is Sinclair"
+
+  [[cores.presentation.facts]]
+  label = "Drives"
+  value = "Cassette and one 3-inch drive. No drive B"
+
+  [[cores.presentation.facts]]
+  label = "Saves"
+  value = "Tape saving is not available yet"
+
+[[cores]]
+core_id = "fes.pentagon"
+label = "Pentagon 128"
+system = "spectrum"
+family_id = "spectrum"
+core_class = "computer"
+standing = "experimental"
+release_scope = "v1"
+license = "GPL-3.0-or-later"
+archive = "fcore/de25_nano/fes.pentagon.fcore"
+
+  [cores.compatibility]
+  platform = "de25_nano"
+
+  [cores.media_profile]
+  extensions = [".tzx", ".tap", ".pzx", ".csw", ".z80", ".sna", ".szx", ".dsk", ".trd", ".scl"]
+  requires_media = false
+  supports_saves = false
+  firmware_file = "a 48 KiB image: the 128K ROMs, then TR-DOS"
+
+  [cores.presentation]
+  family_label = "ZX Spectrum"
+  order = 80
+  mark = "128"
+  model = "Pentagon"
+  media = "Tape, snapshot or disk"
+  disk = "Disk .trd"
+  cassette = "Tape or snapshot"
+  hint = "Disk .trd; tape .tzx / .tap / .pzx / .csw"
+  drive = "Drive A"
+  room = "example.core"
+
+  [[cores.presentation.facts]]
+  label = "Memory"
+  value = "128K"
+
+  [[cores.presentation.facts]]
+  label = "Saves"
+  value = "Tape saving is not available yet"
+
+[[cores]]
+core_id = "fes.atari-st"
+label = "Atari ST"
+system = "atari-st"
+family_id = "fes.atari-st"
+core_class = "computer"
+standing = "experimental"
+release_scope = "v1"
+license = "GPL-3.0-or-later"
+archive = "fcore/de25_nano/fes.atari-st.fcore"
+
+  [cores.compatibility]
+  platform = "de25_nano"
+
+  [cores.media_profile]
+  extensions = [".st"]
+  requires_media = false
+  supports_saves = false
+  firmware_file = "a 192 KiB TOS image"
+
+  [cores.presentation]
+  family_label = "Atari ST"
+  order = 90
+  mark = "ST"
+  model = "520ST"
+  media = "Disk .st"
+  hint = "Drive A  ·  raw .st disk"
+  drive = "Drive A"
+  shelf = true
+  room = "example.core"
+
+  [[cores.presentation.facts]]
+  label = "Memory"
+  value = "512K"
+
+  [[cores.presentation.facts]]
+  label = "Joysticks"
+  value = "Pad 1 is joystick 1, pad 2 is joystick 0"
+
+  [[cores.presentation.facts]]
+  label = "Drives"
+  value = "Drive A. No drive B or hard disk"
+
+  [[cores.presentation.facts]]
+  label = "Saves"
+  value = "A disk keeps its changes when you stop or swap it"
+
+[[cores]]
+core_id = "fes.pc386"
+label = "PC 386"
+system = "pc386"
+family_id = "fes.pc386"
+core_class = "computer"
+standing = "experimental"
+release_scope = "v2"
+license = "GPL-3.0-or-later"
+archive = "fcore/de25_nano/fes.pc386.fcore"
+
+  [cores.compatibility]
+  platform = "de25_nano"
+
+  [cores.media_profile]
+  extensions = []
+  requires_media = false
+  supports_saves = false
+
+  [cores.presentation]
+  family_label = "PC 386"
+  order = 170
+  mark = "386"
+  model = "386"
+  media = "Hard disk .img"
+  hint = "Choose a machine setup and hard disk image"

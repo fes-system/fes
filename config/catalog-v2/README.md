@@ -43,6 +43,43 @@ fields.
    Set `channel` (`stable`, `experimental`, `nightly`) for the feed you publish.
 3. Upload the output directory to the channel's base URL.
 
+## Nightly channel key
+
+Per [ADR 0010](../../docs/adr/0010-signing-key-hierarchy.md), stable and
+experimental are signed with the pinned key, and nightly with a separate
+online farm key. Kits pin only the root key
+(`OfficialCatalogPublicKeyHex`); for the channels in
+`OfficialDelegatedChannels` (nightly) they accept an index only when it is
+signed by the key that `channel-key.json` beside it certifies:
+
+```json
+{"format": "fes-catalog-channel-key", "version": 1,
+ "source_id": "org.fes.official", "channel": "nightly", "serial": 1,
+ "public_key_hex": "<64 hex>", "issued_at": "<RFC3339>"}
+```
+
+`channel-key.json.sig` is the root key's Ed25519 signature over
+`FES-CATALOG-CHANNEL-KEY-V1\n` followed by the exact file bytes. A
+certificate names one source and one channel, so a leaked nightly key cannot
+sign stable or experimental, and the root key does not sign a delegated
+channel itself. Kits keep the highest serial they have accepted and refuse a
+lower one, so rotation is: make a new farm key, issue a certificate with the
+next serial, publish it with the next nightly. No kit update is needed.
+
+Issue the certificate with the root key, then publish and verify nightly:
+
+```sh
+go run ./cmd/fes-catalog-publish channel-key \
+  --root-key <official signing key> --source-id org.fes.official \
+  --channel nightly --public-key <nightly public key> --serial 1 \
+  --output <dir>
+go run ./cmd/fes-catalog-publish verify --dir <nightly output> \
+  --pubkey <official public key> --delegated --channel nightly --check-blobs
+```
+
+Copy `channel-key.json` and its `.sig` into every nightly output before
+upload.
+
 DE25 entries are separate `[[cores]]` rows with `[cores.compatibility]
 platform = "de25_nano"` and their own archive at
 `fcore/de25_nano/<core_id>.fcore`. A kit lists only the rows for its own

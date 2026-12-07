@@ -1,6 +1,6 @@
 # misteross working policy
 
-Development lives only in the [FES repository](https://github.com/DeanoC/fes),
+Development lives only in the [FES repository](https://github.com/fes-system/fes),
 under `sources/misteross/`. The former standalone repository is archived.
 Use a FES worktree and open PRs against FES; do not clone or update the old repository.
 
