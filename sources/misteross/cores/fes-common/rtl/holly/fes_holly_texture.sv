@@ -121,16 +121,20 @@ module fes_holly_texture (
     wire blend_ready = !blend_valid || shade_ready;
     wire vertical_ready = !vertical_valid || blend_ready;
     wire row_ready = !row_valid || vertical_ready;
-    wire launch_vertical = sample_state == ROW_SUM && row_ready;
+    logic quad_tail;
+    wire handoff_quad = sample_state == QUAD_ROW1 && row_ready;
+    wire launch_vertical = (sample_state == ROW_SUM || quad_tail) && row_ready;
     wire advance_vertical = row_valid && vertical_ready;
     wire advance_blend = vertical_valid && blend_ready;
     wire advance_shade = blend_valid && shade_ready;
     wire output_push = (sample_state == SHADE || bilinear_shade_valid) && output_ready;
     wire filter_accept = sample_state == WAIT_UV || (sample_state == SHADE && output_ready) ||
-                         launch_vertical;
+                         (sample_state == ROW_SUM && row_ready) || handoff_quad;
     wire take_full = divider_state == COORDINATES && filter_accept && !mip_pending;
     wire take_bilinear = bilinear_stream && bilinear_valid[4] && filter_accept && !mip_pending;
     wire take_uv = take_full || take_bilinear;
+    wire early_quad_take = handoff_quad && take_uv;
+    always_ff @(posedge clk) quad_tail <= !reset && early_quad_take;
     wire direct_texel = point_response || (sample_state == FETCH && texel_valid && !bilinear);
     wire filter_quad = vq ? footprint_hit || vq_quad || vq_second_half : quad_mode;
     wire quad_response = sample_state == FETCH && texel_valid && filter_quad;
@@ -608,8 +612,20 @@ module fes_holly_texture (
 
     // One byte indexes a 2x2 codebook entry. Both reads use the same
     // coherent cache. Only the codebook response advances the filter tap.
-    wire [9:0] vq_u = wrap_coord(sample_u + 15'(response_tap[0]), width_mask, width_log, clamp_u, flip_u);
-    wire [9:0] vq_v = wrap_coord(sample_v + 15'(response_tap[1]), height_mask, height_log, clamp_v, flip_v);
+    // A nonterminal tap returning this edge already determines the next
+    // tap. Run the same wrapped address and synchronous decode immediately.
+    // The address selector is independent of the current RAM response.
+    wire [1:0] following_tap = vq_pair && response_tap == 0 ?
+        (vq_pair_x ? 2'd1 : 2'd2) : response_tap + 1'b1;
+    wire [1:0] address_tap = vq_state == VQ_ADDRESS ? response_tap : following_tap;
+
+    // A codebook fill can replace the next decode slot on the same edge.
+    // Keep the original bubble for read-during-write of that one RAM slot.
+    wire fold_vq_address = vq && bilinear && sample_state == FETCH && texel_valid &&
+        !filter_quad && !(&response_tap) &&
+        !(decoded_vq_fill && decoded_slot(vq_next_index_byte) == decoded_write_slot);
+    wire [9:0] vq_u = wrap_coord(sample_u + 15'(address_tap[0]), width_mask, width_log, clamp_u, flip_u);
+    wire [9:0] vq_v = wrap_coord(sample_v + 15'(address_tap[1]), height_mask, height_log, clamp_v, flip_v);
     wire same_vq_column = vq_u[9:1] == right_u[9:1];
     wire same_vq_row = vq_v[9:1] == lower_v[9:1];
     wire [19:0] vq_index = texture_index(vq_u, vq_v);
@@ -631,7 +647,7 @@ module fes_holly_texture (
     // registered when the filter accepts a constant-color bilinear sample.
     wire early_vq = take_bilinear && vq;
     wire [22:0] early_vq_byte = vq_index_base + {5'b0, stream_index[19:2]};
-    wire decoded_vq_read = early_vq || (vq && sample_state == FETCH && vq_state == VQ_ADDRESS);
+    wire decoded_vq_read = early_vq || fold_vq_address || (vq && sample_state == FETCH && vq_state == VQ_ADDRESS);
     // Given the stored high tag, this fold permutes the six low bits.
     function automatic logic [VQ_DECODED_BITS-1:0] decoded_slot(input logic [22:0] byte_addr);
         return VQ_DECODED_BITS'(byte_addr ^ (byte_addr >> 5));
@@ -744,6 +760,15 @@ module fes_holly_texture (
             vq_state <= VQ_ADDRESS;
             vq_quad <= 0;
             vq_pair <= 0;
+        end else if (fold_vq_address) begin
+            vq_index_byte <= vq_next_index_byte;
+            vq_lane <= single_texel ? 2'b11 : vq_index[1:0];
+            vq_quad <= 0;
+            // Grouped second halves still use the wrapped neighbor lanes.
+            vq_quad_lanes[1] <= single_texel ? 2'b11 : {right_u[0], vq_v[0]};
+            vq_quad_lanes[2] <= single_texel ? 2'b11 : {vq_u[0], lower_v[0]};
+            vq_quad_lanes[3] <= single_texel ? 2'b11 : {right_u[0], lower_v[0]};
+            vq_state <= VQ_INDEX;
         end else case (vq_state)
             VQ_ADDRESS: begin
                 vq_index_byte <= vq_next_index_byte;
@@ -868,9 +893,14 @@ module fes_holly_texture (
             if (launch_vertical) metadata_write <= metadata_write + 1'b1;
             if (advance_blend) metadata_read <= metadata_read + 1'b1;
         end
-        if (launch_vertical) begin
+        // A ready row stage is empty by the next edge when a quad
+        // launches its last horizontal multiply. Install that fraction and
+        // metadata early, but mark the row valid only when both sums arrive.
+        if (early_quad_take || (launch_vertical && !quad_tail)) begin
             vertical_fraction <= {1'b0, fraction_v};
             vertical_inverse <= 6'd32 - {1'b0, fraction_v};
+        end
+        if (launch_vertical) begin
             vertical_row0 <= row0;
             for (int i = 0; i < 4; ++i) vertical_row1[8*i+:8] <= filtered_lane[i];
         end
@@ -880,10 +910,14 @@ module fes_holly_texture (
     // At most the row and multiply stages have unread shade metadata.
     // Buffer the values rather than copying them through those stages.
     always_ff @(posedge clk) begin
-        if (launch_vertical) filter_metadata[metadata_write] <= {face, sample_offset};
+        if (early_quad_take || (launch_vertical && !quad_tail)) filter_metadata[metadata_write] <= {face, sample_offset};
         if (advance_blend) {blend_face, blend_offset} <= filter_metadata[metadata_read];
     end
 `ifdef VERILATOR
+    assert property (@(posedge clk) disable iff (reset)
+        quad_tail |-> row_ready && !row_valid && sample_state == FETCH);
+    assert property (@(posedge clk) disable iff (reset)
+        early_quad_take && advance_blend |-> metadata_read != metadata_write);
     // Verify that the metadata reads and writes have the same ordering
     // and occupancy as the two filter stages they bypass.
     assert property (@(posedge clk) disable iff (reset)

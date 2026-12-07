@@ -121,7 +121,9 @@ lets blocks 64 bytes apart occupy different entries. For constant-color
 bilinear samples, the first lookup starts as soon as the sampler accepts the
 wrapped coordinates. A bilinear sample that needs the same four texels as the
 previous VQ sample reuses them with its own interpolation weights and shading.
-VRAM writes and texture-cache
+For taps in different VQ blocks, the cache can read the next decoded slot
+while the current tap returns. A write to that same slot keeps the normal
+read bubble. VRAM writes and texture-cache
 invalidation discard the decoded blocks and prevent outstanding fills
 from restoring stale samples.
 Mipmapped textured polygons choose the nearest level from the affine U/V
@@ -152,8 +154,9 @@ A 32 KiB direct-mapped M20K cache holds 1,024 aligned 32-byte lines
 from the 64-bit VRAM aperture. Each miss brings in all 16 halfwords of one
 LPDDR4 beat. The sampler gathers all four bilinear taps from one cache response when an
 aligned twiddled sample fits within a 4×4 block. The next sample can start a
-lookup as soon as the current sample's two horizontal rows enter the
-vertical filter. Separate backpressured stages blend the rows and apply
+lookup during the previous sample's last horizontal multiply if its
+rows have space to advance to the vertical filter. Separate backpressured
+stages blend the rows and apply
 shade and offset without changing the horizontal or vertical rounding.
 Point samples and bilinear
 samples that straddle a cache line use individual texel lookups. Its validity masks live in RAM. A write through

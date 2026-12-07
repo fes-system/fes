@@ -26,6 +26,15 @@ module fes_holly_texture_stream_tb;
     logic [2:0][23:0] offset;
     int sent, received, clock_count, test_batch, vq_quads, vq_pairs, decoded_hits, raw_hits, taken;
     logic active;
+    logic hold_color = 0;
+    logic snoop_fill_check = 0;
+    logic [5:0] snoop_fill_slot;
+    logic [100:0] snoop_fill_entry;
+    int raw_cycles, seam_folds, snoop_folds, blocked_quads, released_quads;
+    wire raw_collision = vq && material[62] && dut.sample_state == dut.FETCH &&
+        dut.texel_valid && !dut.filter_quad && !(&dut.response_tap) &&
+        dut.decoded_vq_fill &&
+        dut.decoded_slot(dut.vq_next_index_byte) == dut.decoded_write_slot;
     logic [31:0] expected [SAMPLES];
 
     initial begin
@@ -35,7 +44,7 @@ module fes_holly_texture_stream_tb;
     assign fragment_valid = active && sent < SAMPLES;
     assign weights = weight_set[sent < SAMPLES ? sent : 0];
     assign read_ready = read_valid && (!stall || (clock_count % 11 > 6));
-    assign color_ready = !stall || (material[62] ? clock_count % 71 > 54 : clock_count % 23 > 12);
+    assign color_ready = !hold_color && (!stall || (material[62] ? clock_count % 71 > 54 : clock_count % 23 > 12));
 
     fes_holly_texture dut (
         .perspective_dividing(dividing), .clk, .reset,
@@ -172,7 +181,47 @@ module fes_holly_texture_stream_tb;
             else $fatal(1, "index mutation must change sample %0d", first_changed_sample);
     endtask
 
+    assert property (@(posedge clk) disable iff (reset)
+        test_batch == 470 && raw_collision |=>
+            dut.vq_state == dut.VQ_ADDRESS && dut.decoded_vq_read);
+    assert property (@(posedge clk) disable iff (reset)
+        test_batch == 471 && dut.fold_vq_address && test_vram_write |=>
+            !dut.decoded_read_valid && dut.decoded_vq_valid == 0 && !dut.decoded_fill_allowed);
+    assert property (@(posedge clk) disable iff (reset)
+        test_batch == 472 && dut.fold_vq_address |=>
+            dut.vq_state == dut.VQ_INDEX && dut.vq_index_byte == 23'h1818 && dut.vq_second_half);
+    assert property (@(posedge clk) disable iff (reset)
+        test_batch == 473 && dut.sample_state == dut.QUAD_ROW1 && !dut.row_ready |=>
+            dut.sample_state == dut.ROW_SUM && !dut.quad_tail);
+
     always @(posedge clk) begin
+        snoop_fill_check <= active && test_batch == 471 && dut.fold_vq_address && test_vram_write;
+        if (snoop_fill_check)
+            assert (dut.decoded_vq[snoop_fill_slot] == snoop_fill_entry)
+                else $fatal(1, "snoop allowed the concurrent decoded RAM write");
+        if (active && test_batch == 470 && raw_collision) begin
+            assert (!dut.fold_vq_address && !dut.decoded_vq_read);
+            assert (dut.vq_index_byte == 23'h1a02 && dut.vq_next_index_byte == 23'h1958);
+            raw_cycles <= raw_cycles + 1;
+        end
+        if (active && test_batch == 471 && dut.fold_vq_address && test_vram_write) begin
+            assert (dut.vq_block_fill && dut.decoded_vq_fill && dut.decoded_vq_read);
+            snoop_fill_slot <= dut.decoded_write_slot;
+            snoop_fill_entry <= dut.decoded_vq[dut.decoded_write_slot];
+            snoop_folds <= snoop_folds + 1;
+        end
+        if (active && test_batch == 472 && dut.fold_vq_address) begin
+            assert (dut.vq_index_byte == 23'h1822 && dut.vq_next_index_byte == 23'h1818);
+            assert (dut.vq_first_half && dut.vq_pair_x && dut.response_tap == 0);
+            seam_folds <= seam_folds + 1;
+        end
+        if (active && test_batch == 473) begin
+            if (dut.sample_state == dut.QUAD_ROW1 && !dut.row_ready) begin
+                assert (!dut.early_quad_take && !dut.take_uv);
+                blocked_quads <= blocked_quads + 1;
+            end
+            if (dut.early_quad_take && !hold_color) released_quads <= released_quads + 1;
+        end
         clock_count <= clock_count + 1;
         if (read_valid)
             assert (read_address[28:23] == 6'h08 && read_address[4:0] == 0)
@@ -210,7 +259,7 @@ module fes_holly_texture_stream_tb;
         logic [31:0] alias_color;
         repeat (3) @(negedge clk);
         reset = 0;
-        for (int batch = 0; batch <= 469; ++batch) begin
+        for (int batch = 0; batch <= 473; ++batch) begin
             int start_cycle;
             test_batch = batch;
             mip_drop = 0;
@@ -329,6 +378,23 @@ module fes_holly_texture_stream_tb;
                 u = {3{batch == 468 ? 18'd1152 : 18'd128}};
                 v = {3{batch inside {466, 468} ? 18'd8320 : 18'd128}};
             end
+            if (batch inside {[470:473]}) begin
+                // The rectangular wrapped 32x64 seam uses index bytes
+                // 1a02/1958, distinct tags of the same decoded RAM slot.
+                if (batch == 470) begin
+                    material[57:52] = {3'd2,3'd3};
+                    u = {3{18'd16256}}; // u=31.75
+                    v = {3{18'd12352}}; // v=48.25
+                end else begin
+                    u = {3{batch == 473 ? 18'd512 : 18'd15872}}; // u=0.25 or 7.75
+                    v = {3{18'd512}};
+                end
+                test_write_word = 0;
+                test_vram_write = 1;
+                @(negedge clk);
+                test_vram_write = 0;
+                hold_color = batch == 473;
+            end
             if (batch inside {446, 448, 465}) begin
                 test_write_word = 0;
                 test_vram_write = 1;
@@ -411,6 +477,27 @@ module fes_holly_texture_stream_tb;
                 end
                 assert (dut.decoded_vq_valid == 0);
             end
+            if (batch == 471) begin
+                do @(negedge clk); while (!dut.fold_vq_address || !dut.vq_block_fill);
+                // No texture byte changes. The same edge would otherwise
+                // install one decoded entry and read the next entry.
+                test_vram_write = 1;
+                @(negedge clk);
+                test_vram_write = 0;
+            end
+            if (batch == 473) begin
+                do @(negedge clk); while (dut.sample_state != dut.QUAD_ROW1 || dut.row_ready);
+                @(negedge clk);
+                repeat (3) begin
+                    assert (dut.sample_state == dut.ROW_SUM && !dut.row_ready && !dut.take_uv);
+                    @(negedge clk);
+                end
+                hold_color = 0;
+                #1;
+                assert (dut.sample_state == dut.ROW_SUM && dut.row_ready &&
+                        !dut.quad_tail && dut.launch_vertical)
+                    else $fatal(1, "blocked quad did not resume through the ordinary row-sum path");
+            end
             while (received < SAMPLES) @(negedge clk);
             if (batch == 0) begin
                 $display("48 same-line point lookups retired in %0d clocks", clock_count - start_cycle);
@@ -444,6 +531,11 @@ module fes_holly_texture_stream_tb;
             active = 0;
             @(negedge clk);
         end
+        assert (raw_cycles > 0 && seam_folds > 0 && snoop_folds == 1 &&
+                blocked_quads > 0 && released_quads > 0)
+            else $fatal(1, "VQ tap/quad hazards were not exercised");
+        $display("VQ tap/quad directed coverage RAW=%0d snoop=%0d seam=%0d blocked=%0d released=%0d",
+                 raw_cycles,snoop_folds,seam_folds,blocked_quads,released_quads);
         $display("PASS ordered point/bilinear, VQ and mip-base samples with signed UVs and stalls (last divide=%b)", dividing);
         $finish;
     end
