@@ -84,7 +84,10 @@ module pcp5_at_memory #(
     // logic in the issue path. An issued group owns its snapshot until reply.
     assign fetch_invalidate = translation_flush || store_pulse;
     wire [1:0][31:0] fetch_linear = {{pc[31:4]+28'd1,4'd0},{pc[31:4],4'd0}};
-    logic pending_cpu, request_write, request_write_access, request_early_line;
+    logic pending_cpu, request_write, request_write_access, request_early_line, request_inline_store;
+    wire inline_cpu_operand = cpu_span == 0 &&
+                              (cpu_be == 4'h1 || (cpu_be == 4'h3 && cpu_addr[3:0] != 15) ||
+                               (cpu_be == 4'hf && cpu_addr[3:0] <= 12));
     logic [31:0] request_addr, request_data;
     logic [3:0] request_be;
     logic [6:0] request_span;
@@ -104,9 +107,8 @@ module pcp5_at_memory #(
             // A read-modify-write checks write access before reading its
             // operand. Only the subsequent explicit write changes its data.
             request_write_access <= cpu_write || cpu_write_intent;
-            request_early_line <= !cpu_write && !cpu_write_intent && cpu_span==0 &&
-                                  (cpu_be==4'h1 || (cpu_be==4'h3 && cpu_addr[3:0]!=15) ||
-                                   (cpu_be==4'hf && cpu_addr[3:0]<=12));
+            request_early_line <= !cpu_write && !cpu_write_intent && inline_cpu_operand;
+            request_inline_store <= cpu_write && inline_cpu_operand;
             request_addr <= cpu_addr;
             request_data <= cpu_wdata;
             request_be <= cpu_be;
@@ -437,13 +439,24 @@ module pcp5_at_memory #(
         walker_valid ? physical(walker_addr,a20m) :
         paging && !pending_cpu && cpu_valid ? predicted_addr :
         paging ? paged_lookup_addr : pa;
+    // An in-line paged store can present the translated payload to the existing
+    // Avalon write holding register on the CPU grant edge. Its response still
+    // requires acceptance of the external write during TRANSFER.
+    // Phase selects the pending payload before permission and arbitration
+    // settle. Only grant_store can admit it to the holding register.
+    wire grant_payload = phase == AVAILABLE;
+    wire grant_store = grant_payload && paging && pending_cpu && request_inline_store &&
+                       !take_dma && !walker_valid && !translation_flush && !cpu_fault &&
+                       data_hit[0] && !data_denied[0] && kind(paged_lookup_addr) == RAM;
     pcp5_ram ram (
         .clk,.reset,.idle(cache_idle),
         .if_valid(fetch_request && if_cached && !hold),.if_line(fetch_line),
         .if_ready(cache_if_ready),.if_data(cache_if_data),
-        .d_valid(phase == TRANSFER && cacheable),.d_write(store),.d_addr(pa),.d_prefetch_line(lookup_addr[31:4]),
+        .d_valid((phase == TRANSFER && cacheable) || grant_store),.d_write((phase == TRANSFER && store) || grant_store),
+        .d_addr(grant_payload ? paged_lookup_addr : pa),.d_prefetch_line(lookup_addr[31:4]),
         .d_early_read(early_cpu_read),.d_early_offset(request_addr[3:0]),
-        .d_wdata(split ? {24'd0,byte_wdata} : wdata),.d_be(split ? 4'd1 : enables),
+        .d_wdata(grant_payload ? request_data : split ? {24'd0,byte_wdata} : wdata),
+        .d_be(grant_payload ? request_be : split ? 4'd1 : enables),
         .d_ready(ram_ready),.d_rdata(ram_rdata),
         .snoop(1'b0),.snoop_line(28'd0),.store_pulse,.store_line,
         .av_address(ram_line),.av_read,.av_write,.av_be,.av_wdata,.av_wait,.av_rvalid,.av_rdata

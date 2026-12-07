@@ -19,13 +19,13 @@ struct Machine {
     std::vector<uint32_t> ram_reads;
     unsigned ram_writes = 0;
     uint32_t io_response = 0, data = 0;
-    bool cpu_done = false, dma_done = false, cpu_faulted = false;
-    bool no_ram_wait = false;
+    bool cpu_done = false, dma_done = false, cpu_faulted = false, fetch_invalidated = false;
+    bool no_ram_wait = false, force_ram_wait = false;
     uint32_t page_fault_at = 0, page_error = 0;
 
     void step() {
         rtl.clk = 0;
-        rtl.av_wait = !no_ram_wait && clock % 5 == 0;
+        rtl.av_wait = force_ram_wait || (!no_ram_wait && clock % 5 == 0);
         rtl.av_rvalid = ram_return && ram_return == clock;
         rtl.mmio_ready = clock % 3 != 0;
         rtl.mmio_rvalid = io_return && io_return == clock;
@@ -33,6 +33,7 @@ struct Machine {
         for (unsigned i = 0; i != 4; ++i) rtl.av_rdata[i] = response[i];
         rtl.eval();
         cpu_done = rtl.cpu_ready;
+        fetch_invalidated = rtl.fetch_invalidate;
         cpu_faulted = rtl.cpu_fault;
         if (rtl.fetch_page_fault || rtl.cpu_fault) {
             page_fault_at = rtl.fault_linear;
@@ -164,7 +165,7 @@ static void paged_l1_latency() {
             const auto before=m.clock;
             const uint32_t value=0xb728d100+mode*256+i;
             const auto observed=m.transfer(line+4*lane,15,write,value);
-            check(!m.cpu_faulted && m.clock-before==(write ? slow_clocks : hit_clocks),
+            check(!m.cpu_faulted && m.clock-before==hit_clocks,
                   "warm aligned paged response took the wrong number of clocks");
             if (write) pattern[lane]=value;
             else check(observed==pattern[lane],"early hit returned the wrong dword or stale store data");
@@ -175,6 +176,39 @@ static void paged_l1_latency() {
         std::cout<<"PCP5 paged aligned same-line "<<label<<": 256 requests, "<<m.clock-start<<" clocks\n";
     }
 
+    // Hold a translated write on Avalon while a physical DMA read arrives.
+    // External acceptance, the single CPU ACK, and instruction invalidation coincide.
+    m.force_ram_wait=true;
+    m.rtl.cpu_valid=1; m.rtl.cpu_addr=line; m.rtl.cpu_be=15; m.rtl.cpu_write=1;
+    m.rtl.cpu_wdata=0x944a5ef3; m.rtl.cpu_write_intent=0; m.rtl.cpu_span=0;
+    for (unsigned i=0;!m.rtl.av_write && i<12;++i) {
+        m.step(); check(!m.cpu_done && !m.dma_done,"write acknowledged before acceptance");
+    }
+    check(m.rtl.av_write,"timed out waiting for pending write");
+    auto bus_address=m.rtl.av_address; auto bus_byte_enables=m.rtl.av_be; auto writes_before=m.ram_writes;
+    auto original_byte=m.mem[0x7200]; std::array<uint32_t,4> bus_data{};
+    for (int i=0;i<4;++i) bus_data[i]=m.rtl.av_wdata[i];
+    m.rtl.dma_valid=1; m.rtl.dma_write=0; m.rtl.dma_addr=0x7200;
+    for (int i=0;i<8;i++) {
+        m.step();
+        check(m.rtl.av_write && !m.rtl.av_read && m.rtl.av_address==bus_address &&
+              m.rtl.av_be==bus_byte_enables && !m.cpu_done && !m.dma_done &&
+              !m.fetch_invalidated && m.ram_writes==writes_before && m.mem[0x7200]==original_byte,
+              "stalled ordered write or DMA changed");
+        for(int lane=0;lane<4;++lane)
+            check(m.rtl.av_wdata[lane]==bus_data[lane],"stalled write data changed");
+    }
+    m.force_ram_wait=false;
+    m.step();
+    check(m.cpu_done && !m.dma_done && m.fetch_invalidated && m.ram_writes==writes_before+1 && m.mem[0x7200]==0xf3,
+          "RAM store did not synchronously retire on its one Avalon acceptance");
+    m.rtl.cpu_valid=0;
+    for(int i=0;i<20 && !m.dma_done;i++) m.step();
+    check(m.dma_done && (m.data&255)==0xf3 && m.ram_writes==writes_before+1,
+          "DMA overtook or duplicated an accepted CPU store");
+    m.rtl.dma_valid=0;
+    pattern[0]=0x944a5ef3;
+    std::cout<<"PASS paged CPU store stalled eight clocks with held Avalon payload and following DMA read\n";
     auto before=m.clock;
     check((m.transfer(line+1,3)&0xffff)==((pattern[0]>>8)&0xffff) && m.clock-before==hit_clocks,
           "contained halfword missed its qualified cache hit");
@@ -324,6 +358,10 @@ static void paging() {
     m.rtl.tlb_flush=1; m.step(); m.rtl.tlb_flush=0;
     const auto read_only = m.transfer(0x10001000,1);
     check((read_only&0xff)==0xbc && !m.cpu_faulted, "read-only operand should still be readable");
+    const auto rejected_writes=m.ram_writes;
+    m.transfer(0x10001000,1,true,0xef);
+    check(m.cpu_faulted && m.page_fault_at==0x10001000 && m.page_error==7 &&
+          m.ram_writes==rejected_writes && m.mem[0x9000]==0xbc,"read-only write reached the bus");
     m.transfer(0x10001000,1,false,0,false,0,true);
     check(m.cpu_faulted && m.page_fault_at==0x10001000 && m.page_error==7 && m.mem[0x9000]==0xbc,
           "RMW preflight ignored write permission on a cached page");
