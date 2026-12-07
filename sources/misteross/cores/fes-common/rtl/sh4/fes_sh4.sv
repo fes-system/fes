@@ -197,7 +197,8 @@ module fes_sh4 #(
         logic cache_bypass, p1;
     } operand_region_t;
 
-    logic [31:2] data_addr, translated_data_addr;
+    logic [31:2] data_addr;
+    logic [31:10] translated_data_page;
     operand_region_t effective_region, data_region;
     localparam logic [25:0] CCN_PAGE = 26'h3fc0000, UBC_PAGE = 26'h3fc8000;
     logic ccn_register_page, ubc_register_page, p4_low_carry;
@@ -1464,7 +1465,7 @@ module fes_sh4 #(
                          (in_stage(stage, ISSUE) && fetch_mapped && !fetch_tlb_pending && !fetch_tlb_valid && !take_interrupt && !ubc_wait && !ubc_trap &&
                           !bad_fetch_region && !fetch_pc[0]);
     assign translated_area7 = mmu_pa[28:24] == 5'h1f && !mmu_cacheable;
-    assign translated_data_addr = translated_area7 ? {3'b111, mmu_pa[28:2]} : mmu_pa[31:2];
+    assign translated_data_page = translated_area7 ? {3'b111, mmu_pa[28:10]} : mmu_pa[31:10];
     assign mmu_va = !in_stage(stage, DATA_TRANSLATE) ? fetch_pc :
                     cache_assoc ? {data_wdata[31:10], 10'b0} : {data_addr, data_addr_lane};
 
@@ -1743,11 +1744,11 @@ module fes_sh4 #(
                      !cache_assoc && !mmu_array && !sq_region) begin
             // Even the smallest page preserves the ten-bit offset.
             // Keep the offset from the original operand capture.
-            data_addr[31:10] <= translated_data_addr[31:10];
-            data_region <= classify_operand_region(translated_data_addr[31:26]);
-            {ccn_register_page, ubc_register_page} <= classify_p4_page(translated_data_addr[31:6]);
+            data_addr[31:10] <= translated_data_page;
+            data_region <= classify_operand_region(translated_data_page[31:26]);
+            {ccn_register_page, ubc_register_page} <= classify_p4_page({translated_data_page, mmu_pa[9:6]});
             {cache_array, ic_array, cache_assoc_addr, mmu_array} <=
-                classify_operand_array(translated_data_addr[31:24], translated_data_addr[3]);
+                classify_operand_array(translated_data_page[31:24], mmu_pa[3]);
         end
 
         // In RAM mode, entry bit 7 separates the cache and RAM halves.
