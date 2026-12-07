@@ -22,7 +22,9 @@ module fes_sh4_fpu_regs (
     output logic [31:0] fpul,
     output logic [31:0] fpscr
 );
-    logic [31:0] fr_even [0:15], fr_odd [0:15];
+    // The CPU captures operands and commits register writes in separate stages.
+    (* ramstyle = "MLAB, no_rw_check" *) logic [31:0] fr_even [0:15];
+    (* ramstyle = "MLAB, no_rw_check" *) logic [31:0] fr_odd [0:15];
     logic [3:0] read_index, write_index;
     logic bank;
 
