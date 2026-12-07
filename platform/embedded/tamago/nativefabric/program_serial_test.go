@@ -320,3 +320,76 @@ func TestSerialReadyWakesBeforeFrameDelay(t *testing.T) {
 		t.Fatalf("commands = %v, want [%v]", frame.Commands, tenfoot.CmdLayoutCycle)
 	}
 }
+
+func TestSerialBootSwitchCtrlB(t *testing.T) {
+	// Ignored when boot-switch shortcut is not armed.
+	f1 := serviceTest(t)
+	q1 := []byte{0x02}
+	p1, err := NewProgramSerialPlatform(f1.s, func() (byte, bool) {
+		if len(q1) == 0 {
+			return 0, false
+		}
+		b := q1[0]
+		q1 = q1[1:]
+		return b, true
+	}, func(context.Context, []byte) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame, err := p1.Next(context.Background())
+	if err != nil || len(frame.Commands) != 0 || p1.BootSwitchRequested() {
+		t.Fatalf("unarmed Ctrl-B triggered switch: frame=%+v req=%v err=%v", frame, p1.BootSwitchRequested(), err)
+	}
+
+	// Ready state: Ctrl-B immediately sets BootSwitchRequested and quits cleanly.
+	f2 := serviceTest(t)
+	q2 := []byte{0x02}
+	p2, err := NewProgramSerialPlatform(f2.s, func() (byte, bool) {
+		if len(q2) == 0 {
+			return 0, false
+		}
+		b := q2[0]
+		q2 = q2[1:]
+		return b, true
+	}, func(context.Context, []byte) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	p2.EnableBootSwitch()
+	v := f2.s.Status()
+	v.State = ProgramReady
+	f2.s.state.publish(v)
+	frame, err = p2.Next(context.Background())
+	if err != nil || !p2.BootSwitchRequested() || len(frame.Commands) != 1 || frame.Commands[0] != tenfoot.CmdQuit {
+		t.Fatalf("Ready Ctrl-B got frame=%+v req=%v err=%v", frame, p2.BootSwitchRequested(), err)
+	}
+
+	// Running state: Ctrl-B stops active core before quitting.
+	f3 := serviceTest(t)
+	q3 := []byte{0x02}
+	p3, err := NewProgramSerialPlatform(f3.s, func() (byte, bool) {
+		if len(q3) == 0 {
+			return 0, false
+		}
+		b := q3[0]
+		q3 = q3[1:]
+		return b, true
+	}, func(context.Context, []byte) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	p3.EnableBootSwitch()
+	v = f3.s.Status()
+	v.State = ProgramRunning
+	f3.s.state.publish(v)
+	frame, err = p3.Next(context.Background())
+	if err != nil || !p3.BootSwitchRequested() || len(frame.Commands) != 1 || frame.Commands[0] != tenfoot.CmdStop {
+		t.Fatalf("Running Ctrl-B got frame=%+v req=%v err=%v", frame, p3.BootSwitchRequested(), err)
+	}
+	v.State = ProgramReady
+	f3.s.state.publish(v)
+	frame, err = p3.Next(context.Background())
+	if err != nil || len(frame.Commands) != 1 || frame.Commands[0] != tenfoot.CmdQuit {
+		t.Fatalf("post-stop Ctrl-B quit got frame=%+v err=%v", frame, err)
+	}
+}

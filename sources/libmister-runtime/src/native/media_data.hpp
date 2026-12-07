@@ -24,16 +24,22 @@ struct MediaDataIdentity {
 };
 constexpr std::size_t kMegaDriveBackupBytes = 128 * 512;
 enum class MediaDataLayout { megadrive_sram, gameboy_sram, snes_sram, nes_sram, pce_bram, megacd_bram, gba_sram, gba_flash, gba_flash_rtc, gba_eeprom, atari_st, pcxt_floppy, zx81_tape, pc386_floppy };
-// The pc386 floppy record's identity: core fes.pc386, unit 1.
-inline bool Pc386FloppyIdentity(const std::string& core_id, std::uint8_t unit) {
-    return core_id == "fes.pc386" && unit == kPc386FloppyNamespaceUnit;
-}
 struct MediaDiskRecord {
     MediaDataIdentity identity;
     std::vector<unsigned char> bytes;
     std::string revision = "absent";
+    // A FES machine's absent record reads as atari_st, and a present one as
+    // the layout its file names; ExpectMediaDataLayout binds it to the one the
+    // machine's declared media uses.
     MediaDataLayout layout = MediaDataLayout::atari_st;
 };
+// An absent record takes layout; a present one must already have it.
+inline Error ExpectMediaDataLayout(MediaDiskRecord* record, MediaDataLayout layout) {
+    if (record->revision == "absent") { record->layout = layout; return {}; }
+    if (record->layout != layout)
+        return {ErrorCode::incompatible_data, "saved media layout differs from the machine's", "media_data"};
+    return {};
+}
 // Lowercase letters, digits and single inner hyphens, at most 256 bytes.
 inline bool ValidLibraryGameID(const std::string& game) {
     if (game.empty() || game.size()>256 || game.front()=='-' || game.back()=='-') return false;

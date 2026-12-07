@@ -31,6 +31,7 @@ import (
 	"github.com/DeanoC/FogCast/internal/hidkeys"
 	"github.com/DeanoC/FogCast/internal/httpapi"
 	"github.com/DeanoC/FogCast/internal/input"
+	"github.com/DeanoC/FogCast/internal/joymatrix"
 	"github.com/DeanoC/FogCast/internal/kitcontent"
 	"github.com/DeanoC/FogCast/internal/kitlease"
 	"github.com/DeanoC/FogCast/internal/kitpackages"
@@ -308,6 +309,7 @@ func observeRuntimeInput(ctx context.Context, runtime *misterruntime.Runtime) (i
 		if status.ActivePackage != nil {
 			observation.CoreID = status.ActivePackage.Descriptor.Core.ID
 			observation.PackageID = status.ActivePackage.PackageID
+			observation.Matrix = joymatrix.Declared(status.ActivePackage.Descriptor.Interfaces)
 		}
 		observation.Generation = *status.Generation
 	}

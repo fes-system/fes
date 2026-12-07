@@ -1761,32 +1761,22 @@ Error FesGpCoreDriver::EnsureZx81TapeSaved(std::uint64_t deadline)
 Error FesGpCoreDriver::EnsureRetainedComputerSaved(const CoreDescriptor& descriptor,
 	std::uint64_t deadline)
 {
-	// The retained image must be one of the standard shell's machines with its
-	// whole media contract declared; the shell's own interfaces are checked by
-	// package admission before this guard runs.
-	const De25StandardCore* const core = FindDe25StandardCore(descriptor.core.id);
-	bool complete = core != nullptr && descriptor.abi.id == FesComputerABIID &&
-		descriptor.abi.major == 1 && descriptor.abi.minor == core->abi_minor;
-	bool tape = false, floppy = false;
-	for (std::size_t i = 0; complete && i < core->interfaces.size(); ++i) {
-		const auto& registered = core->interfaces[i];
-		if (!registered.id) continue;
-		bool declared = false;
-		for (const auto& interface : descriptor.interfaces)
-			declared = declared || (interface.id == registered.id && interface.required == registered.required &&
-				interface.major == registered.major && interface.minor == registered.minor);
-		complete = declared;
-		if (std::string(registered.id) == FesComputerInterfaceMediaZx81TapeWriteID) tape = true;
-		if (std::string(registered.id) == FesComputerInterfaceMediaAtariStFloppyWriteID ||
-			std::string(registered.id) == FesComputerInterfaceMediaPcxtFloppyWriteID) floppy = true;
-	}
-	if (!complete)
-		return {ErrorCode::unsupported_interface, "retained computer requires its registered media contract", "save"};
+	// The retained image's machine interfaces must all be ones this runtime
+	// serves, under a supported fes.computer minor: they say what it may hold
+	// unsaved. The shell's own interfaces are checked by package admission
+	// before this guard runs.
+	std::uint16_t needed_minor = 0;
+	if (!CheckDe25DeclaredInterfaces(descriptor, &needed_minor).ok() || descriptor.abi.id != FesComputerABIID ||
+		descriptor.abi.major != 1 || descriptor.abi.minor < needed_minor || descriptor.abi.minor > FesComputerABIMinor)
+		return {ErrorCode::unsupported_interface, "retained computer requires a supported media contract", "save"};
+	const bool tape = De25Declares(descriptor, FesComputerInterfaceMediaZx81TapeWriteID);
+	const bool floppy = De25Declares(descriptor, FesComputerInterfaceMediaAtariStFloppyWriteID) ||
+		De25Declares(descriptor, FesComputerInterfaceMediaPcxtFloppyWriteID);
 	// A window machine's disk lives in HPS DDR behind the lost session's
 	// window, and its dirty chunks were that session's to store. Until a
 	// retained window and its save state can be recovered, nothing may
 	// replace the machine: its guest disk writes would be lost.
-	if (core->hps_window)
+	if (DeclaresDe25HpsWindow(descriptor))
 		return {ErrorCode::save_failed, "a retained window machine's disk cannot be checked for unsaved changes", "save"};
 	// Normal Identify discovers a newly programmed empty unit. A lost image
 	// can have media loaded: verify its live identity/capabilities only, then

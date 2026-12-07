@@ -10,7 +10,7 @@ in one branch and PR.
 
 The former DeanoC/FogCast, DeanoC/libmister-runtime, DeanoC/mister-packages
 and DeanoC/misteross repositories are archived. All development and PRs go to
-DeanoC/fes. Module names describe ownership, not separate repositories.
+fes-system/fes. Module names describe ownership, not separate repositories.
 
 Do not resume old component worktrees as active development. Preserve unique
 commits or edits, then port the required change into a current FES worktree.

@@ -202,6 +202,8 @@ type ServiceConfig struct {
 	ReadOnly             bool // Limit target routes to observations. OTA is independently opt-in.
 	MaxUploadBytes       int64
 	OTA                  *ota.Manager
+	BootSwitch           BootSwitcher
+	OnBootSwitchReboot   func()
 	HDMI                 *adv7513.HDMIController
 	Storage              *block.Metrics
 	Watchdog             *wdt.Supervisor
@@ -339,7 +341,10 @@ func NewService(cfg ServiceConfig) (*Service, error) {
 
 	var rootHandler http.Handler = handler
 	if cfg.OTA != nil {
-		rootHandler = newOTAMux(handler, cfg.OTA, cfg.Token, cfg.AllowUnauthenticated, cfg.MaxUploadBytes)
+		rootHandler = newOTAMux(rootHandler, cfg.OTA, cfg.Token, cfg.AllowUnauthenticated, cfg.MaxUploadBytes)
+	}
+	if cfg.BootSwitch != nil {
+		rootHandler = newBootOSMux(rootHandler, cfg.BootSwitch, cfg.OnBootSwitchReboot, cfg.Token, cfg.AllowUnauthenticated)
 	}
 
 	httpSrv, err := cfg.Endpoint.NewHTTPServer(network.ServerConfig{

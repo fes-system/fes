@@ -184,16 +184,20 @@ def verify_rootfs(directory, env):
             record = image.debugfs(directory / 'rootfs.ext4', 'stat /usr/sbin/' + name)
             if not re.search(rb'Fast link dest:\s*"' + re.escape(alias.encode()) + rb'"', record):
                 raise ValueError('factory ext4 executable alias differs: ' + name)
-        for name in ('fes-kit-software', 'fes-kit-data', 'fes-bluetooth'):
+        for name in ('fes-kit-software', 'fes-kit-data', 'fes-bluetooth', 'fes-os-select'):
             path = target / 'usr/sbin' / name
             if path.is_symlink() or image.digest(path) != inputs['executables'][name]:
                 raise ValueError('factory base helper differs: ' + name)
             checked.add(path)
+        dualboot_init = target / 'etc/init.d/S31fes-dualboot'
+        if (dualboot_init.is_symlink() or dualboot_init.stat().st_mode & 0o777 != 0o755 or
+                dualboot_init.read_bytes() != base.DUALBOOT_INIT.read_bytes()):
+            raise ValueError('factory dual-boot startup differs')
         for name in ('etc/fes-board', 'etc/fes/software-base.json', 'etc/fstab', 'etc/inittab',
                      'etc/mdev.conf', 'etc/init.d/S15fpga', 'etc/init.d/S20mister-network',
-                     'etc/init.d/S30mister-dropbear', 'etc/init.d/S40fes-kit-software',
-                     'usr/share/fes/managed-factory.json', 'usr/share/fes/kernel-modules.json',
-                     'usr/share/mister-runtime/idle.rbf'):
+                     'etc/init.d/S30mister-dropbear', 'etc/init.d/S31fes-dualboot',
+                     'etc/init.d/S40fes-kit-software', 'usr/share/fes/managed-factory.json',
+                     'usr/share/fes/kernel-modules.json', 'usr/share/mister-runtime/idle.rbf'):
             checked.add(target / name)
         checked.update(p for p in software.rglob('*') if p.is_file() and not p.is_symlink())
         checked.update(p for p in (target / 'usr/share/mister-runtime/core-packages').rglob('*') if p.is_file())
@@ -338,6 +342,7 @@ def publish(args):
         if not verify:
             base.stage_kernel_sdk(args.kernel, args.sdk, output, cache)
             base.platform_build.build_bluetooth(source, fogcast, env, 'aarch64')
+            base.platform_build.build_os_select(source, fogcast, env, 'aarch64')
             manifest, _ = selected(output / 'artifacts')
             inputs = {'profile': PROFILE, 'fes_revision': revision, 'recipe_sha256': recipe_key(),
                       'sdk_sha256': base.sdk_lock()['sdk_sha256'], 'artifacts': manifest,

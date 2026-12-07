@@ -27,7 +27,7 @@ M2 model, with per-stage timing endpoints recorded: the
 register-only whole-CPU route is also historical: 62.6–64.8 MHz in nextpnr,
 limited by D, and 96.3–100.8 MHz in Quartus. The latest whole-CPU record used
 here is the far-transfer slice: 69.43, 70.48, 74.40 and 70.34 MHz in nextpnr,
-and 103.73, 98.34, 100.78 and 104.47 MHz in Quartus ([far-transfer record](https://github.com/DeanoC/fes/blob/main/sources/misteross/docs/validation/2026-10-26-i386-far.md#result)).
+and 103.73, 98.34, 100.78 and 104.47 MHz in Quartus ([far-transfer record](./validation/2026-10-26-i386-far.md#result)).
 See [the clock table](#the-clock-on-each-flow).
 
 The first slice's front-end routes used pre-correction RTL whose synthesized
@@ -489,11 +489,11 @@ PC/XT's FFh for unclaimed reads.
 | Item | Value | Source |
 | --- | --- | --- |
 | Device | 5CSEBA6U23I7: 41,910 ALMs (83,820 COMB cells), 553 M10K, 112 DSP blocks | [RISC-V QoR](../cores/fes-riscv/qor.md); DSP count from the Cyclone V SE A6 device table |
-| Compilers | Yosys and nextpnr-mistral with the GPU router, one lock per core. The i386 routes in #1115, #1141 and #1143 use Yosys `238eac9a49`, nextpnr `bd7a1c0d` and Mistral `8fcc4cb4`. The lock now shares Yosys `d273c1cb` (yosys#81) with pc386; full old/new lockstep and frontend checks cover the compiler move ([dated record](validation/2026-11-22-yosys81-pin-bump/README.md)) | [i386 lock on main](https://github.com/DeanoC/fes/blob/main/sources/misteross/cores/fes-common/rtl/i386/toolchain.lock), [Yosys pin record](https://github.com/DeanoC/fes/blob/main/sources/misteross/docs/validation/2026-10-25-i386-yosys-238eac9a49.md) |
+| Compilers | Yosys and nextpnr-mistral with the GPU router, one lock per core. The i386 routes in #1115, #1141 and #1143 use Yosys `238eac9a49`, nextpnr `bd7a1c0d` and Mistral `8fcc4cb4`. The lock now shares Yosys `d273c1cb` (yosys#81) with pc386; full old/new lockstep and frontend checks cover the compiler move ([dated record](validation/2026-11-22-yosys81-pin-bump/README.md)) | [i386 lock on main](../cores/fes-common/rtl/i386/toolchain.lock), [Yosys pin record](./validation/2026-10-25-i386-yosys-238eac9a49.md) |
 | CPU clocks seen | Pipelined RV32I cores 79.7–83.6 MHz in the QoR harness; the sealed `fes.riscv` system 75–79 MHz | [RISC-V QoR](../cores/fes-riscv/qor.md) |
 | i386 Phase 1 spikes | Historical four-seed isolated endpoints, in MHz; F1–Q share the front-end route, D and AG share pre-DC D+AG, and M2 is separate. The #1095 ranges use the older Yosys `3a5accbd`. The later record-RTL reroute on Yosys `d4ac300d9d` measured F1 83.0–105.6, F2 82.6–87.8, L1 89.5–93.2, L2 89.2–94.5, Q 78.7–82.5, D 85.8–90.1 and AG 85.5–95.7. The M2 control spike is 97.8–106.5 MHz (one seed below 100); it was not re-routed for that RTL. These routes predate DC and the data-port freeze | [#1095](https://github.com/DeanoC/fes/pull/1095), [toolchain-lock record](validation/2026-10-25-i386-toolchain-lock.md) |
 | Memory clocks seen | HPS DDR and SDRAM domains ship at 100 MHz; RAM-test experiments reached about 117–118 MHz; 130 MHz is unresolved | [RAM tester](../cores/fes-ramtest/README.md), [dated records](README.md#dated-records) |
-| HPS DDR | 256 MiB core window at `0x30000000`; port 0 is 128-bit, ports 1 and 2 are 64-bit; about 1,570 MB/s measured on port 0 and 700 MB/s on each of the others at 100 MHz. Linear scaling gives about 1,250/560 MB/s at the 80 MHz target, 980–1,020/440–455 at the historical 62.6–64.8 MHz #1115 route, and 1,090–1,170/486–521 at the current 69.43–74.40 MHz far-transfer route | [HPS DDR](../../../docs/hps-ddr.md), [kit diagnostic](../../../docs/validation/2026-09-27-hps-ddr-kit-diagnostic.md), [far-transfer record](https://github.com/DeanoC/fes/blob/main/sources/misteross/docs/validation/2026-10-26-i386-far.md#result) |
+| HPS DDR | 256 MiB core window at `0x30000000`; port 0 is 128-bit, ports 1 and 2 are 64-bit; about 1,570 MB/s measured on port 0 and 700 MB/s on each of the others at 100 MHz. Linear scaling gives about 1,250/560 MB/s at the 80 MHz target, 980–1,020/440–455 at the historical 62.6–64.8 MHz #1115 route, and 1,090–1,170/486–521 at the current 69.43–74.40 MHz far-transfer route | [HPS DDR](../../../docs/hps-ddr.md), [kit diagnostic](../../../docs/validation/2026-09-27-hps-ddr-kit-diagnostic.md), [far-transfer record](./validation/2026-10-26-i386-far.md#result) |
 | RAM rules | M10K reads are synchronous (producers reject asynchronous M10K); current producers forbid MLAB | [Architecture](architecture.md) |
 | DSP | A recipe may permit DSP cells, as the [Atari ST shell](../scripts/build_fes_atari_st_oss.py) does; the RISC-V recipe forbids them. This CPU's recipe permits them | Producer scripts |
 
@@ -537,7 +537,7 @@ Rules that follow, checked in review and against every routed critical path:
    the selector displacement sum into DC or AG's rows is the next cut. The
    start-after-next idea for Q ([#1097](https://github.com/DeanoC/fes/issues/1097))
    can be reconsidered if Q continues to limit after these measured cuts
-   ([far-transfer record](https://github.com/DeanoC/fes/blob/main/sources/misteross/docs/validation/2026-10-26-i386-far.md#result)).
+   ([far-transfer record](./validation/2026-10-26-i386-far.md#result)).
 10. A Quartus 17.0.2 fit of the same Yosys netlist helps separate RTL limits
     from OSS-flow limits. Under the accepted FES policy, a labelled `quartus`
     build may ship alongside the `oss` build when complete sign-off results
@@ -564,10 +564,10 @@ the same RTL input; #1115, #1141 and #1143 use Yosys `238eac9a49`.
 | --- | --- | --- | --- |
 | Before the EX cut ([#1112](https://github.com/DeanoC/fes/pull/1112)) | 57.8–62.4 MHz | 85.2–88.8 MHz | EX on both |
 | After the EX cut ([#1115](https://github.com/DeanoC/fes/pull/1115), historical) | 62.6–64.8 MHz | 96.3–100.8 MHz | D on nextpnr; Q, D and EX within 4 MHz on Quartus |
-| After the D cut ([#1124](https://github.com/DeanoC/fes/pull/1124), [record](https://github.com/DeanoC/fes/blob/main/sources/misteross/docs/validation/2026-10-25-i386-d-cut.md)) | 68.6–74.6 MHz | 100.4–103.3 MHz | EX on nextpnr; Q on Quartus |
-| After the second EX cut ([#1127](https://github.com/DeanoC/fes/pull/1127), [record](https://github.com/DeanoC/fes/blob/main/sources/misteross/docs/validation/2026-10-26-i386-ex-cut2.md)) | 71.8–83.3 MHz | 102.8–106.1 MHz | D or Q on nextpnr; Q on Quartus |
-| Earlier near-stack slice after its review fix ([#1141](https://github.com/DeanoC/fes/pull/1141), [record](https://github.com/DeanoC/fes/blob/main/sources/misteross/docs/validation/2026-10-26-i386-stack.md#the-review-fix-routed-and-on-the-netlist)) | 68.89, 70.38, 74.12, 68.02 MHz | 103.69, 99.80, 99.44, 102.13 MHz | AG, DC, Q, Q on nextpnr; Q on every Quartus seed |
-| Far-transfer slice ([#1143](https://github.com/DeanoC/fes/pull/1143), [record](https://github.com/DeanoC/fes/blob/main/sources/misteross/docs/validation/2026-10-26-i386-far.md#result)) | 69.43, 70.48, 74.40, 70.34 MHz | 103.73, 98.34, 100.78, 104.47 MHz | D, Q, DC, DC on nextpnr; Q on every Quartus seed |
+| After the D cut ([#1124](https://github.com/DeanoC/fes/pull/1124), [record](./validation/2026-10-25-i386-d-cut.md)) | 68.6–74.6 MHz | 100.4–103.3 MHz | EX on nextpnr; Q on Quartus |
+| After the second EX cut ([#1127](https://github.com/DeanoC/fes/pull/1127), [record](./validation/2026-10-26-i386-ex-cut2.md)) | 71.8–83.3 MHz | 102.8–106.1 MHz | D or Q on nextpnr; Q on Quartus |
+| Earlier near-stack slice after its review fix ([#1141](https://github.com/DeanoC/fes/pull/1141), [record](./validation/2026-10-26-i386-stack.md#the-review-fix-routed-and-on-the-netlist)) | 68.89, 70.38, 74.12, 68.02 MHz | 103.69, 99.80, 99.44, 102.13 MHz | AG, DC, Q, Q on nextpnr; Q on every Quartus seed |
+| Far-transfer slice ([#1143](https://github.com/DeanoC/fes/pull/1143), [record](./validation/2026-10-26-i386-far.md#result)) | 69.43, 70.48, 74.40, 70.34 MHz | 103.73, 98.34, 100.78, 104.47 MHz | D, Q, DC, DC on nextpnr; Q on every Quartus seed |
 | Memory path, slice 1 ([#1230](https://github.com/DeanoC/fes/pull/1230), [record](validation/2026-10-28-i386-memory-path.md#quartus)); Quartus with #1184's mapping at 120 MHz | 47.50, 48.70, 48.51, 48.40 MHz | 99.85, 100.76, 99.59, 101.19 MHz; after its review fix 98.85, 101.39, 94.82, 97.71 | D, D, MEM, MEM on nextpnr; EX, Q, F1, Q on Quartus; after the fix F1, Q, MEM, EX |
 | Self-modifying code, slice 2 ([#1234](https://github.com/DeanoC/fes/pull/1234), [record](validation/2026-10-29-i386-smc.md#quartus)); Quartus as slice 1 | 43.99, 38.12, 44.80, 43.36 MHz | 99.96, 100.40, 98.73, 101.14 MHz; with both review fixes 99.99, 99.57, 102.12, 99.44 | MEM, MEM, EX, MEM on nextpnr; F2, D, F2, Q on Quartus; with the fixes F2, Q, EX, Q |
 
@@ -642,7 +642,7 @@ spikes: F1–Q share each front-end route, D and AG share a pre-DC D+AG route,
 and M2 is a separate control route. They are not independently routed stages
 and do not include DC or the data-port freeze. The current whole-CPU clock is
 in [the clock table](#the-clock-on-each-flow); the latest D and DC stage
-endpoints are recorded in the [far-transfer record](https://github.com/DeanoC/fes/blob/main/sources/misteross/docs/validation/2026-10-26-i386-far.md#result).
+endpoints are recorded in the [far-transfer record](./validation/2026-10-26-i386-far.md#result).
 
 | Stage | Work | Timing budget | Per-stage endpoint fmax (historical isolated spikes unless noted) |
 | --- | --- | --- | --- |
@@ -670,7 +670,7 @@ with those stages. WB flushes and redirects wait for this freeze too.
 | One-uop instruction | 1 |
 | Prefixes (66, 67, segment, REP, LOCK) | The last before the opcode is free; each earlier one costs 1. The 0F escape is part of the opcode. |
 | Load-op (`ADD r, [m]`) or read-modify-write (`ADD [m], r`) | 1 |
-| LES, LDS, LSS, LFS or LGS | 1 extra cycle vs MOV r, m in the current fixed sequence ([far-transfer record](https://github.com/DeanoC/fes/blob/main/sources/misteross/docs/validation/2026-10-26-i386-far.md#cycle-costs)) |
+| LES, LDS, LSS, LFS or LGS | 1 extra cycle vs MOV r, m in the current fixed sequence ([far-transfer record](./validation/2026-10-26-i386-far.md#cycle-costs)) |
 | Load result into the next instruction's ALU | 0 extra after the bytes arrive |
 | Load result into the next instruction's address | +2 after the bytes arrive |
 | Early-ALU result into an address | 0 extra |
@@ -681,7 +681,7 @@ with those stages. WB flushes and redirects wait for this freeze too.
 | Taken branch the BTB does not predict | Resolved at EX, redirected from WB: the target retires 11.3–12.2 clocks after the branch in game code, 20–28 after an indirect or protected-mode far one ([Phase 4 profile](#phase-4-speed)). A predicted branch that is not taken costs the same |
 | Fetch check's replay | A flush and a restart at the instruction, as an uncached load's, without serial issue |
 | Redirect to the next instruction's issue | 6 cycles measured, 7 in 12 of 56 prefix-free runs; the DC cut adds one cycle ([#1124](https://github.com/DeanoC/fes/pull/1124)) |
-| Load bytes not yet returned | Freeze D through WB, including both forwarding tables, until the bytes arrive ([data-latency record](https://github.com/DeanoC/fes/blob/main/sources/misteross/docs/validation/2026-10-26-i386-data-latency.md)) |
+| Load bytes not yet returned | Freeze D through WB, including both forwarding tables, until the bytes arrive ([data-latency record](./validation/2026-10-26-i386-data-latency.md)) |
 | Push or pop immediately after another push or pop | 1 cycle; ESP forwarding adds no wait in the latency-free run ([#1141](https://github.com/DeanoC/fes/pull/1141)) |
 | Pop immediately after push | At least 2 cycles for the load-after-store ([#1141](https://github.com/DeanoC/fes/pull/1141)) |
 | Flag reader (ADC, SBB, Jcc, SETcc, RCL, RCR, LAHF, CMC, LOOPE, LOOPNE) right after a shift or rotate | +1, held at D; shift flags apply from WB ([#1115](https://github.com/DeanoC/fes/pull/1115)) |
@@ -703,7 +703,7 @@ timedemo runs at CPI 2.54, of which taken-branch redirects are 0.87.
 | Mispredicts: 18% branches, 10% mispredicted, about 8 cycles on average | 0.14 |
 | Load-to-address and late-ALU-to-address stalls | 0.08 |
 | Late scaled-index stalls | 0.01 |
-| Flag readers right after a shift or rotate | about 0.045 (99,743 pairs in the latency-free reruns of seeds 1 and 2, about 2.1M retirements; [EX-cut record](https://github.com/DeanoC/fes/blob/main/sources/misteross/docs/validation/2026-10-25-i386-ex-cut.md#cost)) |
+| Flag readers right after a shift or rotate | about 0.045 (99,743 pairs in the latency-free reruns of seeds 1 and 2, about 2.1M retirements; [EX-cut record](./validation/2026-10-25-i386-ex-cut.md#cost)) |
 | Microcoded instructions beyond their first uop | 0.10 |
 | L1 misses that hit L2: 0.5 accesses per instruction, 3% miss, 8 cycles | 0.12 |
 | L2 misses: 0.5% of accesses, about 400 ns, which is 32 cycles at 80 MHz | 0.08 |
@@ -998,7 +998,7 @@ probe, the call pushes CS, pushes the next EIP, then performs the far jump. The
 probe reads and checks the lower return-address slot before either push; the
 later CS push checks the higher slot as the first write. If the stack cannot
 hold the full return address, the call faults without writing anything
-([far-transfer record](https://github.com/DeanoC/fes/blob/main/sources/misteross/docs/validation/2026-10-26-i386-far.md#what-the-386ex-does)).
+([far-transfer record](./validation/2026-10-26-i386-far.md#what-the-386ex-does)).
 
 **Microcode routines:** PUSHA and POPA; ENTER; MUL and DIV, which issue to their
 units; the string instructions, one uop per element; INT, INTO, BOUND and IRET;
@@ -1130,7 +1130,7 @@ Six- and eight-byte accesses (far pointers, descriptors) take two. A far
 pointer uses two uops through T0 and T1: its offset and selector are separate
 accesses, and each part is checked on its own. RETF checks the selector stack
 slot using the operand size
-([far-transfer record](https://github.com/DeanoC/fes/blob/main/sources/misteross/docs/validation/2026-10-26-i386-far.md#what-the-386ex-does)). A later one-load 16-bit LES-family form could
+([far-transfer record](./validation/2026-10-26-i386-far.md#what-the-386ex-does)). A later one-load 16-bit LES-family form could
 read all four bytes in one access, with the high half from `pipe.ld`. A
 line-crossing access takes two passes; a page-crossing access translates both
 pages.
@@ -1649,7 +1649,7 @@ and orders the work into slices. From it:
 These are budgets for the planned full CPU, not measured totals. The current
 Phase 1 slice has been synthesized and routed: the far-transfer record reports
 14,097 ALUTs and 8,266 flip-flops in Yosys and 8,131–8,157 ALMs in Quartus
-([far-transfer record](https://github.com/DeanoC/fes/blob/main/sources/misteross/docs/validation/2026-10-26-i386-far.md#size)).
+([far-transfer record](./validation/2026-10-26-i386-far.md#size)).
 The earlier register-only pre-EX-cut fit in [#1112](https://github.com/DeanoC/fes/pull/1112)
 used about 6,220 ALMs. Neither includes the full L1D/L2 cache and DDR
 integration budgeted below, so full-CPU area remains unmeasured. Isolated
@@ -1710,14 +1710,14 @@ below are the plan for the complete CPU and machine.
    [cuts](validation/2026-10-25-i386-phase1-cuts.md) and
    [front-end fixes](validation/2026-10-25-i386-phase1-front-end-fixes.md)
    records. The current Phase 1 slice also has whole-CPU route results in the
-   [far-transfer record](https://github.com/DeanoC/fes/blob/main/sources/misteross/docs/validation/2026-10-26-i386-far.md#result); neither isolated spikes
+   [far-transfer record](./validation/2026-10-26-i386-far.md#result); neither isolated spikes
    nor these slice routes are a package seal or hardware result.
 5. **Whole-CPU RTL lockstep (implemented for the current instruction subset;
    extend as the CPU grows).** Verilator runs the RTL beside Bochs and compares
    each retirement's EIP, GPRs, EFLAGS, segment registers and caches, memory
    writes and exceptions. The current scope passes 1,369,500 corpus states and
    15,321,783 random retirements, also on the Yosys `238eac9a49` netlist
-   ([far-transfer record](https://github.com/DeanoC/fes/blob/main/sources/misteross/docs/validation/2026-10-26-i386-far.md#checks)). The complete cache,
+   ([far-transfer record](./validation/2026-10-26-i386-far.md#checks)). The complete cache,
    interrupt, I/O and protected-mode cases remain as those paths are built.
    Random programs rewrite later instructions under `coherent`, directed
    cases cover both self-modifying-code profiles, and the corpus runs under
@@ -2599,7 +2599,7 @@ Wolfenstein 3D runs with EMS under JEMM386.
 | Milestone | Content | Exit |
 | --- | --- | --- |
 | Phase 0 | Oracle adapter and corpus runners | **Complete:** Bochs is selected; both corpora run against it and known divergences have deciding cases |
-| Phase 1 | Real-mode pipeline: twelve stages, data-port latency model, static not-taken prediction and real-mode microcode | **In progress:** the first [memory slice](#memory-slices) puts L1I, L1D and the bus interface on DDR port 0, with uncached MMIO, DMA and FLUSH ([record](validation/2026-10-28-i386-memory-path.md)). That record covers 1,744,099 corpus states, 32,000 random programs, and an RTL machine boot of FreeDOS. DC decodes ahead of D; the current slice includes register, immediate and memory-operand forms, a D–WB load freeze, near stack operations, real-mode far JMP/CALL/RETF and LES/LDS/LSS/LFS/LGS. The record's Quartus fits and nextpnr routes time this memory slice as diagnostics, not package or hardware acceptance. L2, real-mode microcode and measurements of DDR and SDRAM line fills through the CPU remain. Extend lockstep and route coverage as slices land. Exit requires full real-mode lockstep, whole-CPU routed fmax and area, and DDR and SDRAM line-fill measurements through the CPU path against the [DDR check](#l2-and-coherence) ([far-transfer record](https://github.com/DeanoC/fes/blob/main/sources/misteross/docs/validation/2026-10-26-i386-far.md#result)) |
+| Phase 1 | Real-mode pipeline: twelve stages, data-port latency model, static not-taken prediction and real-mode microcode | **In progress:** the first [memory slice](#memory-slices) puts L1I, L1D and the bus interface on DDR port 0, with uncached MMIO, DMA and FLUSH ([record](validation/2026-10-28-i386-memory-path.md)). That record covers 1,744,099 corpus states, 32,000 random programs, and an RTL machine boot of FreeDOS. DC decodes ahead of D; the current slice includes register, immediate and memory-operand forms, a D–WB load freeze, near stack operations, real-mode far JMP/CALL/RETF and LES/LDS/LSS/LFS/LGS. The record's Quartus fits and nextpnr routes time this memory slice as diagnostics, not package or hardware acceptance. L2, real-mode microcode and measurements of DDR and SDRAM line fills through the CPU remain. Extend lockstep and route coverage as slices land. Exit requires full real-mode lockstep, whole-CPU routed fmax and area, and DDR and SDRAM line-fill measurements through the CPU path against the [DDR check](#l2-and-coherence) ([far-transfer record](./validation/2026-10-26-i386-far.md#result)) |
 | Phase 2 | Protected mode without V86 or paging: descriptor loads, privilege, interrupt and trap gates, exceptions, and MOV DRn privilege checks. Enough for unreal mode and DOS extenders | **In progress:** the first slice ([#1369](https://github.com/DeanoC/fes/issues/1369)) builds MOV to and from CR0, CR2 and CR3, LMSW, SMSW, LGDT, SGDT, LIDT and SIDT, protected-mode segment loads from the GDT with their checks, error codes and accessed bit, and far JMP to a code segment at CPL 0: enough for unreal mode, which HIMEMX's XMS moves and Ultima VII's Voodoo memory manager use ([record](../../../docs/validation/2026-11-01-i386-phase2-unreal/summary.md)). The second slice ([#1406](https://github.com/DeanoC/fes/issues/1406)) delivers exceptions, INTR and NMI at CPL 0 through interrupt and trap gates with their error codes, EXT, double fault and shutdown, and builds INT n, INT3, INTO and IRET, far CALL and RETF to the same privilege, LLDT and TI=1 loads, LTR, SLDT, STR, LAR, LSL, VERR, VERW and ARPL ([record](../../../docs/validation/2026-11-02-i386-phase2-idt/summary.md)). The general CS-limit check ([#1414](https://github.com/DeanoC/fes/issues/1414)) raises #GP(0) for an instruction that starts or runs past CS's limit and for a near branch, call or return to past it, under any limit and in either mode, as DOS/4GW's 16-bit kernel segments need ([record](../../../docs/validation/2026-11-02-i386-cs-limit/summary.md)). The third slice ([#1535](https://github.com/DeanoC/fes/issues/1535)) takes its scope from the pc386 compatibility census's ring-3 DPMI hosts, measured on the Bochs CPU ([record](../../../docs/validation/2026-11-07-i386-phase2-ring3/summary.md)). Borland's DPMI16BI and RTM (Jazz Jackrabbit, Tyrian, Cyberdogs) use: IRET from CPL 0 to CPL 3 with SS:ESP from the frame and DS, ES, FS and GS nulled below the new CPL; exceptions, INTR and INT n from CPL 3 through 286 interrupt gates at DPL 3 to CPL 0 on a 286 TSS's 16-bit SS0:SP0 (#GP(0) from HLT at CPL 3, #NP from segment loads, far CALL and RETF); far CALL, RETF and IRET at CPL 3; segment loads with their CPL checks; IOPL 3, so CLI, STI, IN, OUT, POPF and IRET run at CPL 3 without the I/O permission bitmap; no call gate, task switch, paging, V86 or debug register. The slice builds CPL as architectural state with every descriptor check against it, IRET to an outer privilege, deliveries to an inner privilege through 286 and 386 gates on 286 and 386 TSSs with #TS, the instructions only CPL 0 runs (#GP(0)), CLI and STI under IOPL, POPF's and IRET's IF and IOPL by CPL and IOPL, and the I/O permission bitmap for IN and OUT. CWSDPMI (Jump 'n Bump, Angband, NetHack, Chris's 3D Benchmark, Quake) turns paging on, switches tasks by far JMP to TSSs, calls through a 386 call gate and writes DR0-DR3 and DR7, and Borland's 32RTM (Time Circle) turns paging on from its real-mode loader: Phase 5. Still not built, each stopping the CPU with its reason: RETF to an outer privilege, call gates, task gates and task switches, INS and OUTS under the bitmap, and debug registers. MOV DRn gets only its CPL check; debug-register behavior, inner call gates, INS/OUTS bitmap checks, and task gates and task switches are Phase 5. test386.asm enters protected mode with paging on, so its protected-mode part waits for Phase 5's paging. Exit: test386.asm's real- and protected-mode parts pass in RTL; random protected-mode lockstep clean |
 | Phase 3 | First playable: the CPU in `fes.pc386` with the scope the acceptance games set, L2 on DDR, the open BIOS, the governor | FreeDOS boots in simulation; first sealed package; Wolfenstein 3D, Ultima VI, DOOM and both Ultima VII games play on a kit, with the two presets recorded |
 | Phase 4 | Speed: BTB, return stack, early ALU, real-mode far-branch prediction; the [plan](#phase-4-speed) adds the store-to-load wait and orders the slices by the measured profile | Each feature with its microbenchmark and period-benchmark change, DOOM's `-timedemo demo3` frame rate on the kit before and after, and Wolfenstein 3D's page flips a second on the bench (the kit's capture holds it at 30 fps, so the kit run checks for regressions) |
@@ -2634,7 +2634,7 @@ Settled through 2026-10-26:
   compared with 10 before the cut ([#1124](https://github.com/DeanoC/fes/pull/1124)).
 - A late load freezes D through WB until its bytes arrive. Both forwarding
   tables hold during the freeze; WB flushes and redirects wait for it
-  ([data-latency record](https://github.com/DeanoC/fes/blob/main/sources/misteross/docs/validation/2026-10-26-i386-data-latency.md)).
+  ([data-latency record](./validation/2026-10-26-i386-data-latency.md)).
 - The latest whole-CPU far-transfer route used here is 69.43, 70.48, 74.40
   and 70.34 MHz in nextpnr, limited by D on seed 1, Q on seed 2, and DC on
   seeds 3 and 4. The Quartus oracle is 103.73, 98.34, 100.78 and 104.47 MHz,

@@ -7,8 +7,10 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/DeanoC/FogCast/corepackage"
 	"github.com/DeanoC/FogCast/fogcast"
 	"github.com/DeanoC/FogCast/host"
+	"github.com/DeanoC/FogCast/internal/joymatrix"
 	"github.com/DeanoC/FogCast/kitlease"
 	"github.com/DeanoC/FogCast/protocol"
 	"github.com/DeanoC/FogCast/remoteinput"
@@ -485,14 +487,37 @@ func inputBindingForStatus(status protocol.Status) sessionInputBinding {
 	return binding
 }
 
+// declaredMatrix reads the keyboard-matrix joystick the running package
+// declares from the host's installed copy of it. A package the host does not
+// hold gets none: its pad input is not turned into matrix keys.
+func (s *sessionCoordinator) declaredMatrix(ctx context.Context, status protocol.Status) joymatrix.Layout {
+	if status.CorePackage == nil || status.CorePackage.PackageID == "" {
+		return joymatrix.None
+	}
+	packages, ok := s.service.(interface {
+		CorePackage(context.Context, string) (corepackage.Inspection, error)
+	})
+	if !ok {
+		return joymatrix.None
+	}
+	inspection, err := packages.CorePackage(ctx, status.CorePackage.PackageID)
+	if err != nil {
+		return joymatrix.None
+	}
+	return joymatrix.Declared(inspection.Descriptor.Interfaces)
+}
+
 func (s *sessionCoordinator) attachInputForStatus(ctx context.Context, status protocol.Status) error {
 	core := sessionCore(status)
 	ports, keypad := protocol.ControllerPorts(status.CorePackage)
 	var err error
 	if attacher, ok := s.remoteInput.(interface {
-		AttachWithMouse(context.Context, string, bool, bool, bool, bool) error
+		AttachInput(context.Context, host.RemoteInputAttachment) error
 	}); ok {
-		err = attacher.AttachWithMouse(ctx, core, corePackageHasKeyboard(status), ports, keypad, protocol.MouseRelativeCapable(status.CorePackage))
+		err = attacher.AttachInput(ctx, host.RemoteInputAttachment{
+			Core: core, Keyboard: corePackageHasKeyboard(status), Ports: ports, Keypad: keypad,
+			Mouse: protocol.MouseRelativeCapable(status.CorePackage), Matrix: s.declaredMatrix(ctx, status),
+		})
 	} else if attacher, ok := s.remoteInput.(interface {
 		AttachWithControllerPorts(context.Context, string, bool, bool, bool) error
 	}); ok {

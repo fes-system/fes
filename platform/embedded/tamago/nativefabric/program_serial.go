@@ -76,23 +76,25 @@ func decodeProgramCatalogMode(raw []byte, choices []packagestore.Request, allowE
 // Read must be nonblocking; Emit must honor ctx and return its write failure.
 // Keep the service rooted after exit, including uncertain return failures.
 type ProgramSerialPlatform struct {
-	service         *ProgramService
-	read            func() (byte, bool)
-	ready           <-chan struct{}
-	inputReady      <-chan struct{}
-	emit            func(context.Context, []byte) error
-	decoder         input.Decoder
-	last            time.Time
-	previous        []byte
-	quit            bool
-	stopQueued      bool
-	fetchGeneration uint64
-	installerViews  bool
-	previousView    []byte
-	wakePending     bool
-	lifecycleTrace  bool
-	keyboardTrace   lifecycleKeyboardTrace
-	traceReports    int
+	service             *ProgramService
+	read                func() (byte, bool)
+	ready               <-chan struct{}
+	inputReady          <-chan struct{}
+	emit                func(context.Context, []byte) error
+	decoder             input.Decoder
+	last                time.Time
+	previous            []byte
+	quit                bool
+	stopQueued          bool
+	fetchGeneration     uint64
+	installerViews      bool
+	previousView        []byte
+	wakePending         bool
+	lifecycleTrace      bool
+	keyboardTrace       lifecycleKeyboardTrace
+	traceReports        int
+	bootSwitchEnabled   bool
+	bootSwitchRequested bool
 }
 
 func NewProgramSerialPlatform(service *ProgramService, read func() (byte, bool), emit func(context.Context, []byte) error) (*ProgramSerialPlatform, error) {
@@ -105,6 +107,13 @@ func NewProgramSerialPlatform(service *ProgramService, read func() (byte, bool),
 // EnableInstallerViews selects read-only navigation diagnostics before the App
 // starts. It grants no storage, installation or firmware capability.
 func (p *ProgramSerialPlatform) EnableInstallerViews() { p.installerViews = true }
+
+// EnableBootSwitch arms the Ctrl-B (0x02) UART shortcut to cleanly stop and
+// request switching to Linux on dual-boot cards.
+func (p *ProgramSerialPlatform) EnableBootSwitch() { p.bootSwitchEnabled = true }
+
+// BootSwitchRequested reports whether Ctrl-B requested an OS switch reboot.
+func (p *ProgramSerialPlatform) BootSwitchRequested() bool { return p.bootSwitchRequested }
 
 // SetReady installs an optional interrupt wakeup channel so Next wakes
 // immediately on console RX instead of waiting for the 50 ms frame delay.
@@ -160,18 +169,21 @@ func (p *ProgramSerialPlatform) Next(ctx context.Context) (tenfoot.PlatformInput
 		}
 		return p.observedFrame(ctx, frame)
 	}
+	triggerQuit := func() {
+		p.quit = true
+		frame.Commands = nil
+		switch p.service.Status().State {
+		case ProgramRunning:
+			frame.Commands = []tenfoot.Command{tenfoot.CmdStop}
+			p.stopQueued = true
+		case ProgramReady, ProgramParked, ProgramRebootRequired:
+			frame.Commands = []tenfoot.Command{tenfoot.CmdQuit}
+		}
+	}
 	event := func(e input.Event) {
 		command := tenfoot.CommandFromKey(e.Key)
 		if command == tenfoot.CmdQuit {
-			p.quit = true
-			frame.Commands = nil
-			switch p.service.Status().State {
-			case ProgramRunning:
-				frame.Commands = []tenfoot.Command{tenfoot.CmdStop}
-				p.stopQueued = true
-			case ProgramReady, ProgramParked, ProgramRebootRequired:
-				frame.Commands = []tenfoot.Command{tenfoot.CmdQuit}
-			}
+			triggerQuit()
 			return
 		}
 		if command != tenfoot.CmdNone {
@@ -185,6 +197,11 @@ func (p *ProgramSerialPlatform) Next(ctx context.Context) (tenfoot.PlatformInput
 	for n := 0; n < 64 && !p.quit; n++ {
 		value, ready := p.read()
 		if !ready {
+			break
+		}
+		if p.bootSwitchEnabled && value == 0x02 {
+			p.bootSwitchRequested = true
+			triggerQuit()
 			break
 		}
 		if e, ok := p.decoder.Feed(value, now); ok {

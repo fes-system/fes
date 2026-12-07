@@ -26,6 +26,7 @@ AArch64 EL2→EL1 entry stub, and a dedicated U-Boot/SPL boot chain.
 | Contained TF-A (BL31) EL3 firmware, bridges & SDM control | [firmware/README.md](firmware/README.md) |
 | Freestanding AArch64 EL2→EL1 boot entry stub | [entry/README.md](entry/README.md) |
 | Native contained-fabric orchestrator (`nativefabric`) | [tamago/nativefabric/README.md](tamago/nativefabric/README.md) |
+| Zero-QSPI Dual-Boot alongside Linux | [../../docs/de25-dualboot.md](../../docs/de25-dualboot.md) |
 | Original feasibility study (historical context) | [de25-embedded-os.md](../../docs/design/de25-embedded-os.md) |
 
 ## Current services and boundaries

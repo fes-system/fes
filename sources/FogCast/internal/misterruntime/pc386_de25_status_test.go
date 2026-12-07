@@ -84,10 +84,24 @@ func TestProtocol2DE25Pc386SessionIsAdmitted(t *testing.T) {
 	}
 }
 
-func TestProtocol2DE25ComputerABIIsPerMachine(t *testing.T) {
-	// fes.computer 1.1 belongs to the machines that declare its interfaces;
-	// any other DE25 machine reporting it is refused.
-	if _, err := decodeProtocol2Response([]byte(de25Pc386Status(t, "fes.spectrum"))); !errors.Is(err, errInvalidRuntimeResponse) {
-		t.Fatalf("a 1.0 DE25 machine was admitted at 1.1: %v", err)
+func TestProtocol2DE25ComputerAcceptsAnySupportedComputerABI(t *testing.T) {
+	// A DE25 machine runs at any fes.computer 1.x this host supports, so a
+	// core rebuilt at a newer minor needs no per-core admission change.
+	if _, err := decodeProtocol2Response([]byte(de25Pc386Status(t, "fes.spectrum"))); err != nil {
+		t.Fatalf("a DE25 machine at a supported minor was refused: %v", err)
+	}
+	var response map[string]any
+	if err := json.Unmarshal([]byte(de25Pc386Status(t, "fes.spectrum")), &response); err != nil {
+		t.Fatal(err)
+	}
+	active := response["active_package"].(map[string]any)
+	active["descriptor"].(map[string]any)["abi"].(map[string]any)["major"] = 2
+	active["observed"].(map[string]any)["abi"].(map[string]any)["major"] = 2
+	raw, err := json.Marshal(response)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := decodeProtocol2Response(raw); !errors.Is(err, errInvalidRuntimeResponse) {
+		t.Fatalf("an unsupported fes.computer major was admitted: %v", err)
 	}
 }

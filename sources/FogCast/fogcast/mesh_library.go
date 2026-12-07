@@ -516,15 +516,16 @@ func meshExecuteKind(execute string, launchable bool) (kind string, packageBacke
 	}
 }
 
-// meshBrowseSystem uses the machine name the closed package cores already
-// have. Catalog rows for those cores are stored on the fpga platform.
-// A described Core.System on the title's ABI is not available here; the
-// core id is the name the library stores.
+// meshBrowseSystem names a package core's titles by its core id without the
+// namespace (fes.coleco is "coleco", community.foo.bar is "foo-bar"), so
+// every core browses under its own machine rather than the shared fpga
+// platform its catalog rows are stored on. No core is listed by name.
 func meshBrowseSystem(title MeshTitle) string {
 	if title.Core != nil {
-		switch title.Core.CoreID {
-		case "fes.coleco", "fes.zx81", "fes.pong", "fes.sms", "fes.sg1000":
-			return strings.TrimPrefix(title.Core.CoreID, "fes.")
+		if _, name, ok := strings.Cut(title.Core.CoreID, "."); ok {
+			if system := strings.ReplaceAll(name, ".", "-"); meshcontent.ValidSystem(system) {
+				return system
+			}
 		}
 	}
 	return string(title.Game.System)

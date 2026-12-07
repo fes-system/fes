@@ -1,0 +1,33 @@
+#!/bin/sh
+set -eu
+
+case "${1:-start}" in
+  start)
+    board_file=${FES_DUALBOOT_BOARD_FILE:-/etc/fes-board}
+    [ -f "$board_file" ] && [ ! -L "$board_file" ] || exit 0
+    [ "$(cat "$board_file")" = "de25-nano" ] || exit 0
+
+    fat=${FES_DUALBOOT_FAT:-/media/fat}
+    mounts=${FES_DUALBOOT_MOUNTS:-/proc/mounts}
+    helper=${FES_OS_SELECT:-/usr/sbin/fes-os-select}
+
+    [ -d "$fat" ] && [ ! -L "$fat" ] || exit 0
+    [ ! -L "$fat/FES" ] || exit 0
+    [ -f "$fat/FES/BOOT.CFG" ] && [ ! -L "$fat/FES/BOOT.CFG" ] || exit 0
+
+    /usr/bin/awk -v path="$fat" '$1 == "/dev/mmcblk0p1" && $2 == path && $3 == "vfat" &&
+      ("," $4 ",") ~ /,rw,/ { found++ } END { exit found != 1 }' "$mounts" || exit 0
+
+    [ -x "$helper" ] || exit 0
+    if ! "$helper" ack --boot-dir "$fat" >/dev/null; then
+      echo 'fes-dualboot: warning: failed to acknowledge next=linux override' >&2
+    fi
+    ;;
+  stop)
+    :
+    ;;
+  *)
+    printf 'usage: %s start|stop\n' "$0" >&2
+    exit 2
+    ;;
+esac
