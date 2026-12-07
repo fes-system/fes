@@ -102,7 +102,7 @@ module fes_holly_frame #(
     logic tile_cmd_valid, tile_cmd_ready, tile_pixel_valid, tile_pixel_ready;
     logic [1:0] tile_cmd;
     logic [31:0] unused_pixel_depth;
-    logic visibility, resolve, sorted_translucent;
+    logic visibility, resolve, sorted_translucent, repeat_decoded;
     logic [31:0] clear_argb, clear_depth;
     logic [26:0] primitive_tag;
     logic tag_read;
@@ -222,7 +222,7 @@ module fes_holly_frame #(
         .clk,.reset(reset || isp_reset),.start(frame_begin),.region_base(pending_region),.render_context(pending_render_context),
         .six_words(pending_six),.feed_presort(pending_feed_presort),.background_tag(pending_background_tag),.background_depth(pending_background_depth),.valid(region_valid),.address(region_address),.ready(external_region || local_region),
         .rdata(local_region ? cached_word : scene_rdata),.clear_argb,.clear_depth,.clear_tile,.draw,.write_tile,.done(region_done),.fault(region_fault),
-        .accepted,.sorted_translucent,.punch_through,.fog_mode,.mip_d_adjust,.raster_idle(tile_cmd_ready),.tag_read,.tag_address,.tag_data,.span_first,.span_last_x,.visibility,.resolve,.primitive_tag,.tile_x,.tile_y,.triangle(stored),.texture_depth, .material(stored_material),.argb(stored_argb),.offset_rgb(stored_offset),
+        .accepted,.sorted_translucent,.punch_through,.fog_mode,.mip_d_adjust,.raster_idle(tile_cmd_ready),.tag_read,.tag_address,.tag_data,.span_first,.span_last_x,.visibility,.resolve,.repeat_decoded,.primitive_tag,.tile_x,.tile_y,.triangle(stored),.texture_depth, .material(stored_material),.argb(stored_argb),.offset_rgb(stored_offset),
         .wide_coordinates(stored_wide),.u(stored_uv[107:54]),.v(stored_uv[53:0])
     );
     assign accepted = (state == CLEAR_TILE && tile_cmd_ready) || (state == ISSUE && tile_cmd_ready && !bank_conflict) ||
@@ -296,7 +296,7 @@ module fes_holly_frame #(
         .perspective_dividing,
         .clk, .reset(reset || raster_flush), .dither(active_dither), .cmd_valid(tile_cmd_valid), .cmd_ready(tile_cmd_ready), .cmd_op(tile_cmd),
         .cmd_x(5'd0), .cmd_y(5'd0), .cmd_color(state == ISSUE ? stored[267:252] : 16'd0),
-        .visibility, .resolve, .sorted_translucent, .punch_through, .alpha_ref(active_alpha_ref),
+        .visibility, .resolve, .repeat_decoded, .sorted_translucent, .punch_through, .alpha_ref(active_alpha_ref),
         .fog_mode, .mip_d_adjust, .fog_rgb(active_fog_rgb), .fog_density(active_fog_density),
         .fog_table_wstrb, .fog_table_data, .fog_table_word,
         .tag_read, .tag_address, .tag_data, .span_first, .span_last_x, .primitive_tag, .clear_argb, .clear_depth, .cmd_depth_equal(stored[268]),

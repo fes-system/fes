@@ -10,6 +10,7 @@ module fes_holly_isp_reset_tb;
     logic [4:0] trace_bin, list_done;
     logic [23:0] itp;
     logic tex_valid, tex_ready, invalidate, pixel_valid, pixel_ready;
+    bit half_sampling = 1, reentered_under_stall;
     logic [28:0] tex_address, row_address;
     logic row_valid, row_ready, frame_begin, frame_end, frame_done, fault;
     logic [9:0] x;
@@ -44,7 +45,7 @@ module fes_holly_isp_reset_tb;
         .region_line_available(wide_scene), .region_snoop(1'b0), .region_snoop_line('0),
         .scene_rdata(mem[scene_address[13:2]]), .fault, .frame_begin, .frame_done(frame_end),
         .frame_valid(pixel_valid), .frame_ready(pixel_ready), .frame_x(x), .frame_y(y), .frame_color(color),
-        .texture_half_offset(1'b1), .texture_invalidate(invalidate), .texture_write(1'b0),
+        .texture_half_offset(half_sampling), .texture_invalidate(invalidate), .texture_write(1'b0),
         .texture_write_span('0), .texture_write_word('0), .texture_valid(tex_valid), .texture_address(tex_address),
         .texture_ready(tex_ready), .texture_data(wide_scene ? scene_line : tex_address[10] ? {16{16'hf800}} : {16{16'h001f}}),
         .next_opb(), .primitive_count(), .perspective_dividing(), .parameter_progress()
@@ -56,6 +57,14 @@ module fes_holly_isp_reset_tb;
         .write_address(row_address), .write_last_lane(last_lane), .write_pixels(pixels)
     );
     /* verilator lint_on PINCONNECTEMPTY */
+
+    always @(posedge clk) begin
+        if (reset) reentered_under_stall <= 0;
+        else if (!tex_ready && frame.raster.submit_triangle && frame.raster.resident_repeat)
+            reentered_under_stall <= 1;
+        if (frame.raster.resident_repeat)
+            assert (frame.tile_cmd_valid && frame.tile_cmd == 1 && frame.resolve && !frame.seal_tile);
+    end
 
     int cycles, begins, ends, completions, rows, bin_inits, bin_writes, list_ends, old_reads;
     int image_rows, old_tex_reads, new_tex_reads;
@@ -229,8 +238,14 @@ module fes_holly_isp_reset_tb;
         end
     endtask
 
-    task automatic check_texture_abort;
+    task automatic check_texture_abort(input bit repeated_opaque);
         configure_texture();
+        if (repeated_opaque) begin
+            // Leave several short spans in the FIFO with the first texture fetch held.
+            mem[577] = 'hb00;
+            mem[579] = 32'h80000000;
+            mem[777] = 32'h41000000;
+        end
         save_image = 1;
         kick('h900);
         wait (completions == 1);
@@ -241,9 +256,19 @@ module fes_holly_isp_reset_tb;
         tex_ready = 0;
         kick('h900);
         wait (tex_valid);
+        if (repeated_opaque) begin
+            wait (reentered_under_stall);
+            // A new sampling offset cannot affect the previous in-flight texels.
+            half_sampling = 0;
+            repeat (48) begin
+                step();
+                assert (tex_valid && !frame.raster.resident_repeat && !frame_end);
+            end
+        end
         step();
         write_reset(6);
         write_reset(0);
+        half_sampling = 1;
         mem[770] = 32'h08000080;
         kick('h900);
         repeat (5) step();
@@ -428,7 +453,8 @@ module fes_holly_isp_reset_tb;
     initial begin
         init_fixture(); check_scene_abort();
         init_fixture(); check_cached_scene_abort();
-        init_fixture(); check_texture_abort();
+        init_fixture(); check_texture_abort(0);
+        init_fixture(); check_texture_abort(1);
         init_fixture(); check_row_abort();
         init_fixture(); check_ta_continues();
         init_fixture(); check_failed_render();

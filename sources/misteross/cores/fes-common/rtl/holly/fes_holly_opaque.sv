@@ -8,7 +8,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
     input  logic [4:0] cmd_x, cmd_y,
     input  logic [15:0] cmd_color,
     input  logic [31:0] clear_argb, clear_depth,
-    input  logic cmd_depth_equal, visibility, resolve, sorted_translucent, punch_through,
+    input  logic cmd_depth_equal, visibility, resolve, repeat_decoded, sorted_translucent, punch_through,
     input  logic [7:0] alpha_ref,
     input  logic [1:0] fog_mode, fog_table_wstrb,
     input  logic [3:0] mip_d_adjust,
@@ -61,12 +61,25 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
     logic visibility_pass, resolve_pass, sorted_pass, punch_pass;
     logic [1:0] active_fog_mode;
     logic [26:0] active_tag;
+    logic repeat_context_ready, context_valid, active_bank;
+    wire resident_repeat = cmd_valid && cmd_op == TRIANGLE && repeat_decoded && resolve && resolve_pass &&
+                           tri_ready && texture_busy && textured && context_valid && active_tag == primitive_tag &&
+                           active_bank == draw_bank && repeat_context_ready;
+    wire load_context = submit_triangle && !resident_repeat;
+    always_ff @(posedge clk) begin
+        if (reset) context_valid <= 0;
+        else if (cmd_valid && cmd_ready && cmd_op != TRIANGLE) context_valid <= 0;
+        else if (load_context) begin
+            context_valid <= resolve;
+            active_bank <= draw_bank;
+        end
+    end
     wire shade = !visibility_pass;
     wire shade_valid = fragment_valid && shade;
 
     assign draw = (!tri_ready || texture_busy) && !reset;
     // A clipped span can retire before LOD, but the shared setup still owns its inputs.
-    assign cmd_ready = !draw && tile_ready &&
+    assign cmd_ready = (!draw || resident_repeat) && tile_ready &&
                        (cmd_op != TRIANGLE || mip_metric_ready);
     assign submit_triangle = cmd_valid && cmd_ready && cmd_op == TRIANGLE;
     wire alpha_pass = !punch_pass || shaded_color[31:24] >= alpha_ref;
@@ -75,7 +88,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
     assign fragment_ready = visibility_pass ? tile_ready : !shade ? 1'b1 : textured ? texture_input_ready : tile_ready && (!gouraud || rgb_valid);
 
     always_ff @(posedge clk)
-        if (submit_triangle) begin
+        if (load_context) begin
             visibility_pass <= TEXTURES && visibility;
             resolve_pass <= TEXTURES && resolve;
             sorted_pass <= TEXTURES && sorted_translucent;
@@ -121,7 +134,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
                 // refill the per-tile cache after an accepted clear/drain.
                 mip_pending <= 0;
                 lod_cache_valid <= 0;
-            end else if (submit_triangle) begin
+            end else if (load_context) begin
                 mip_epoch <= mip_epoch + 1'b1;
                 mip_drop <= (want_mip && lod_cache_hit) ? lod_cache_drop : 4'd0;
                 active_bias <= mip_d_adjust;
@@ -154,6 +167,9 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
 
         // Keep coordinates in raster order across normalization, division and texture sampling.
         assign texture_busy = pending != 0;
+        // The first span owns the in-flight sampler tokens. Keep its immutable
+        // material, LOD and vertex inputs while the walker starts its next span.
+        assign repeat_context_ready = !mip_pending && half_offset == texture_half_offset;
         assign texture_input_ready = sampler_ready && !pending[4];
         assign enqueue = shade_valid && textured && texture_input_ready;
         assign dequeue = shaded_valid && tile_ready;
@@ -164,6 +180,10 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
         always_ff @(posedge clk)
             position_head <= positions[dequeue ? next_read_slot : read_slot];
 `ifdef VERILATOR
+        assert property (@(posedge clk) disable iff (reset)
+            resident_repeat && cmd_ready |-> !visibility && !punch_through && !sorted_translucent && mip_metric_ready &&
+                active_material == material && u == tri_u && v == tri_v && depth == texture_depth &&
+                active_bias == mip_d_adjust && active_fog_mode == fog_mode);
         assert property (@(posedge clk) disable iff (reset)
             shaded_valid |-> (pending != 0 && position_head === positions[read_slot]));
 `endif
@@ -187,7 +207,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
                 endcase
             end
         end
-        always_ff @(posedge clk) if (submit_triangle) begin
+        always_ff @(posedge clk) if (load_context) begin
             active_material <= material;
             u <= tri_u;
             v <= tri_v;
@@ -213,7 +233,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
         assign gouraud = !textured && interpolate_color;
         assign rgb_valid = step == 8;
         always_ff @(posedge clk) begin
-            if (submit_triangle) begin
+            if (load_context) begin
                 other_colors <= tri_argb;
                 offsets <= tri_offset;
             end
@@ -262,6 +282,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
         );
     end else begin : opaque_only
         assign mip_metric_ready = 1'b1;
+        assign repeat_context_ready = 1'b0;
         assign perspective_dividing = 0;
         logic unused;
         assign unused = &{1'b0, texture_depth, fragment_weights, triangle_area, tri_argb, tri_offset, tri_u, tri_v, material, texture_half_offset,

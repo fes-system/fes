@@ -32,8 +32,12 @@ first column reuse the edge and depth offsets. For a new column the offset
 calculation begins at its most significant set bit, with the same integer
 arithmetic and depth rounding.
 Opaque resolve reads the tags in tile-row order. Each contiguous run of
-matching valid tags becomes a shading span. The region reader reuses the last
-decoded primitive across spans. On DE25, a 4 KiB direct-mapped cache supplies
+matching valid tags becomes a shading span. A tile holds at most 1,024 of these
+runs, one per pixel in the worst case. Holly groups them into 32 buckets by
+primitive tag. Because visibility has already selected one winner per pixel,
+opaque spans can shade in this order before the punch-through and translucent
+passes. Consecutive spans with the same resident primitive can start while
+earlier textured pixels finish. On DE25, a 4 KiB direct-mapped cache supplies
 region headers, list pointers and primitive words. A 32-byte LPDDR4 read fills
 four consecutive words in each linear VRAM bank. Binner, SH-4, loader and
 framebuffer writes invalidate the corresponding physical line. Cached reads

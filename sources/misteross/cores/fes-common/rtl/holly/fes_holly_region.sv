@@ -12,7 +12,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15) (
     input logic [31:0] rdata,
     output logic clear_tile, draw, write_tile, done, fault,
     output logic [31:0] clear_argb, clear_depth,
-    output logic visibility, resolve, sorted_translucent, punch_through,
+    output logic visibility, resolve, sorted_translucent, punch_through, repeat_decoded,
     output logic [1:0] fog_mode,
     output logic [3:0] mip_d_adjust,
     output logic [26:0] primitive_tag,
@@ -32,10 +32,10 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15) (
     output logic [2:0][17:0] u,v
 );
     import fes_holly_coords::*;
-    typedef enum logic [4:0] {IDLE, REGION, CLEAR, POINTER, OBJECT, SELECT_TRI,
+    typedef enum logic [5:0] {IDLE, REGION, CLEAR, POINTER, OBJECT, SELECT_TRI,
         HEADER, VERTEX, DRAW, NEXT_LIST, WRITEOUT, NEXT_REGION, FINISH, FAILED, BG_HEADER, BG_COLOR, BG_FIRST, BG_SECOND,
         SORT_Z, SORT_KEY, SORT_INSERT, SORT_STORE, SORT_FETCH, SORT_DISPATCH, SORT_VERTEX, TAG_START, TAG_SCAN, TAG_FLUSH, TAG_LOAD,
-        UV_RANGE, UV_BASE, UV_REBASE} state_t;
+        UV_RANGE, UV_BASE, UV_REBASE, TAG_BUCKET, TAG_RECORD} state_t;
     state_t state;
     logic [22:0] region_ptr, object_ptr, block_ptr, word_ptr;
     logic [22:0] origin;
@@ -191,12 +191,58 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15) (
     logic [9:0] scan_pixel, run_first;
     logic [27:0] run_owner;
     logic [26:0] requested, cached;
-    logic exhausted, cached_valid;
+    logic cached_valid;
     wire boundary = tag_data != run_owner || scan_pixel[4:0] == 0;
+    // Opaque winners cover disjoint pixels. Collect each horizontal run once
+    // and shade runs with matching triangle tags together within this tile.
+    typedef struct packed {
+        logic [26:0] tag;
+        logic [9:0] first_pixel;
+        logic [4:0] last_x;
+        logic linked;
+        logic [9:0] next_index;
+    } span_t;
+    (* ramstyle = "M20K, no_rw_check" *) span_t spans[1024];
+    span_t span_q;
+    logic [31:0] bucket_valid;
+    logic [9:0] bucket_head[32];
+    logic [9:0] span_count, next_index;
+    logic [5:0] bucket;
+    logic linked;
+    // Collisions affect locality only. Each span retains the full primitive tag.
+    wire [4:0] tag_bucket = run_owner[4:0] ^ run_owner[10:6] ^ run_owner[15:11] ^ run_owner[20:16];
+    wire save_span = run_owner[27] && ((state == TAG_SCAN && boundary) || state == TAG_FLUSH);
+    wire [4:0] run_last_x = state == TAG_FLUSH ? 5'd31 : scan_pixel[4:0] - 1'b1;
+    wire read_bucket = state == TAG_BUCKET && !bucket[5] && bucket_valid[bucket[4:0]];
+    wire read_link = state == DRAW && resolving && accepted && linked;
+    wire [9:0] span_address = state == TAG_BUCKET ? bucket_head[bucket[4:0]] : next_index;
+    always_ff @(posedge clk) begin
+        if (reset || state == TAG_START) begin
+            bucket_valid <= 0;
+            span_count <= 0;
+        end else if (save_span) begin
+            // The last of 1,024 singleton spans can occupy index 1,023.
+            // The linked flag terminates a bucket independently of its index.
+            spans[span_count] <= {run_owner[26:0], run_first, run_last_x,
+                                  bucket_valid[tag_bucket], bucket_head[tag_bucket]};
+            bucket_head[tag_bucket] <= span_count;
+            bucket_valid[tag_bucket] <= 1;
+            span_count <= span_count + 1'b1;
+        end
+        if (read_bucket || read_link) span_q <= spans[span_address];
+    end
     assign tag_read = (state == TAG_START && raster_idle) || (state == TAG_SCAN && !(&scan_pixel));
     assign tag_address = state == TAG_START ? 10'd0 : scan_pixel + 1'b1;
     assign visibility = state == DRAW && list_word == 1 && !resolving;
     assign resolve = state == DRAW && list_word == 1 && resolving;
+    // TAG_START clears cached_valid at each tile. Only the resident decoded
+    // parameter record can provide repeated spans; a new record fetch cannot.
+    logic reused_record;
+    always_ff @(posedge clk) begin
+        if (reset || state == TAG_START) reused_record <= 0;
+        else if (state == TAG_LOAD) reused_record <= cached_valid && cached == requested;
+    end
+    assign repeat_decoded = resolve && reused_record;
     assign clear_tile = state == CLEAR;
     assign draw = state == DRAW || bg;
     assign mip_d_adjust = tsp[11:8];
@@ -434,7 +480,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15) (
                 end else uv_point <= uv_point + 1'b1;
             end
             DRAW: if (accepted) begin
-                if (resolving) state <= exhausted ? TAG_FLUSH : TAG_SCAN;
+                if (resolving) state <= linked ? TAG_RECORD : TAG_BUCKET;
                 else begin
                     if (visibility) saw_opaque <= 1;
                     mask_bits <= mask_bits << 1;
@@ -459,33 +505,34 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15) (
                 scan_pixel <= 0;
                 run_owner <= 0;
                 cached_valid <= 0;
-                exhausted <= 0;
                 state <= TAG_SCAN;
             end
-            // Look one owner ahead. The synchronous read port holds its result
-            // while the preceding span fetches parameters or waits for shading.
+            // One synchronous tag per pixel, with spans cut at each row edge.
             TAG_SCAN: begin
                 scan_pixel <= scan_pixel + 1'b1;
-                exhausted <= &scan_pixel;
                 if (&scan_pixel) state <= TAG_FLUSH;
                 if (boundary) begin
                     run_first <= scan_pixel;
                     run_owner <= tag_data;
-                    if (run_owner[27]) begin
-                        requested <= run_owner[26:0];
-                        span_first <= run_first;
-                        span_last_x <= scan_pixel[4:0] - 1'b1;
-                        state <= TAG_LOAD;
-                    end
                 end
             end
-            TAG_FLUSH: if (run_owner[27]) begin
-                span_first <= run_first;
-                span_last_x <= 31;
-                requested <= run_owner[26:0];
-                run_owner <= 0;
+            TAG_FLUSH: begin
+                bucket <= 0;
+                state <= TAG_BUCKET;
+            end
+            TAG_BUCKET: if (bucket[5]) state <= NEXT_LIST;
+            else begin
+                bucket <= bucket + 1'b1;
+                if (bucket_valid[bucket[4:0]]) state <= TAG_RECORD;
+            end
+            TAG_RECORD: begin
+                requested <= span_q.tag;
+                span_first <= span_q.first_pixel;
+                span_last_x <= span_q.last_x;
+                linked <= span_q.linked;
+                next_index <= span_q.next_index;
                 state <= TAG_LOAD;
-            end else state <= NEXT_LIST;
+            end
             TAG_LOAD: if (cached_valid && cached == requested) state <= DRAW;
             else begin
                 {block_ptr[22:2],skip,tri_index} <= requested;
