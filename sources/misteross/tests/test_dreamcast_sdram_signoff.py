@@ -36,6 +36,44 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
                 with self.assertRaises(BuildError):
                     signoff.verify_pvr_tension(reports, [target])
 
+    def test_pvr_grant_and_framebuffer_advisories_require_local_path_ends(self):
+        prefix = signoff.PVR_MACHINE
+        covered = (
+            'renderer.port_bank[4]',
+            'renderer.framebuffer|write_address[22]',
+            'pvr_bus|pio_address[20]~C8_X76_Y18_N0_I2_dff',
+            'pvr_dma|pvr_current[20]~C8_X82_Y22_N0_I3_dff',
+            'renderer.select_texture~DUPLICATE_C4_X76_Y15_N0_I29_dff',
+            'pvr_mem_address[6]~16xsyn_59_BLOCK_INPUT_MUX_PASSTHROUGH_X78_Y18_N0_I61_dff',
+        )
+        for endpoint in covered:
+            self.assertIsNotNone(signoff.PVR_LOCAL_ADVISORY.fullmatch(prefix + endpoint))
+        for endpoint in (
+            'renderer.port_bank[5]', 'renderer.framebuffer|write_address[29]',
+            'renderer.framebuffer|bursts[0]', 'pvr_bus|pio_address[11]~C2_X76_Y22_N0_I21_dff',
+            'pvr_dma|pvr_current[24]~C8_X82_Y22_N0_I3_dff',
+            'pvr_mem_address[6]~16xsyn_59_Unknown_X78_Y18_N0_I61_dff',
+        ):
+            self.assertIsNone(signoff.PVR_LOCAL_ADVISORY.fullmatch(prefix + endpoint))
+        target = prefix + covered[0]
+        peer = prefix + 'pvr_bus|pio_address[28]'
+        d = signoff.BUS
+        rows = []
+        for corner in sorted(MODELS):
+            for kind in ('setup', 'hold'):
+                rows.append((corner, target, '-from', kind, target, peer, '0.077', d, d))
+                rows.append((corner, target, '-to', kind, peer, target, '2.289', d, d))
+        with tempfile.TemporaryDirectory() as temp:
+            reports = Path(temp)
+            path = reports / 'pvr-tension.tsv'
+            data = ''.join('\t'.join(row) + '\n' for row in rows)
+            path.write_text(data)
+            self.assertEqual(signoff.verify_pvr_tension(reports, [target]), {target: '0.077'})
+            # Clock coincidence does not make an out-of-scope endpoint reviewed.
+            path.write_text(data.replace(peer, signoff.GUEST + 'console|vram|system_owner', 1))
+            with self.assertRaisesRegex(BuildError, 'leaves the Holly machine'):
+                signoff.verify_pvr_tension(reports, [target])
+
     def test_texture_source_still_matches_the_divider_review(self):
         source = (Path(__file__).resolve().parents[1] /
                   'cores/fes-common/rtl/holly/fes_holly_texture.sv')
