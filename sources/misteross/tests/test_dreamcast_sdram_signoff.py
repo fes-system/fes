@@ -94,7 +94,7 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
         root = signoff.PVR_CONSOLE
         machine = signoff.PVR_MACHINE
         capture = machine + 'c2dma|state.TRANSFER'
-        issue = machine + 'system_cpu|cpu|mem_addr[19]~DUPLICATE'
+        issue = machine + 'system_cpu|cpu|mem_addr[29]~LRTM'
         done = root + 'vram|state.DONE'
         trace = root + 'gdrom|aica_trace|samples_rtl_0|auto_generated|altera_syncram_impl1|ram_block2a121~reg0'
         boot = root + 'boot_loader|running'
@@ -135,7 +135,8 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
             self.assertEqual(signoff.verify_pvr_tension(reports, targets),
                              {capture: '0.15', done: '0.29', address: '0.40'})
             for invalid in (
-                data.replace(issue, machine + 'system_cpu|cpu|mem_wdata[19]', 1),
+                data.replace(issue, machine + 'system_cpu|cpu|mem_wdata[29]~LRTM', 1),
+                data.replace(issue, machine + 'system_cpu|cpu|mem_addr[29]~UNKNOWN', 1),
                 data.replace(cpu, signoff.REF, 1),
                 data.replace(trace, root + 'gdrom|cpu_addr[19]', 1),
                 data.replace(boot, root + 'boot_loader|done', 1),
