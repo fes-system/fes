@@ -60,8 +60,8 @@ CONTROL_ABI = 0x10203040
 COMPILE_TASKS = ('dni_ipgenerate', 'dni_elaboration', 'dni_synthesis',
                  'fitter_plan', 'fitter_place', 'fitter_route', 'fitter_retime',
                  'fitter_finalize', 'sta_signoff', 'assembler')
-PHASE_LIMIT_SECONDS = 120
-MENU_PLACEMENT_LIMIT_SECONDS = 180
+PHASE_LIMIT_SECONDS = 240
+MENU_PLACEMENT_LIMIT_SECONDS = 300
 
 
 def run_phase(command, directory, log, limit_seconds=None):

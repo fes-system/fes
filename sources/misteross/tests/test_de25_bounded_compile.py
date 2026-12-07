@@ -53,8 +53,8 @@ if task=='assembler':
             self.assertEqual([call['task'] for call in calls],expected)
             record=json.loads((output/'build.json').read_text())
             self.assertEqual(record['sha256'],build.digest(artifact.read_bytes()))
-            self.assertEqual(record['phase_limit_seconds'],120)
-            self.assertEqual(record['task_limit_seconds'],dict.fromkeys(expected,120))
+            self.assertEqual(record['phase_limit_seconds'],240)
+            self.assertEqual(record['task_limit_seconds'],dict.fromkeys(expected,240))
             self.assertEqual(record['parallel_processors'],2)
             self.assertEqual(record['hardware_acceptance'],'not-run')
             self.assertIn('clocks.sdc',record['generated_handoff_and_sdc_sha256'])
@@ -62,7 +62,7 @@ if task=='assembler':
             for task,row in zip(expected,record['commands']):
                 self.assertEqual(row['argv'][-4:],['-start',task,'-end',task])
                 self.assertEqual(row['returncode'],0)
-                self.assertEqual(row['limit_seconds'],120)
+                self.assertEqual(row['limit_seconds'],240)
                 self.assertEqual(row['log_sha256'],build.digest((output/('compile-'+task+'.log')).read_bytes()))
 
     def menu_inputs(self, output):
@@ -79,8 +79,8 @@ if task=='assembler':
             build.compile_project(output,tool)
             record=json.loads((output/'build.json').read_text())
             self.assertEqual([row['argv'][-1] for row in record['commands']],list(build.COMPILE_TASKS))
-            expected=dict.fromkeys(build.COMPILE_TASKS,120)
-            expected['fitter_place']=180
+            expected=dict.fromkeys(build.COMPILE_TASKS,240)
+            expected['fitter_place']=300
             self.assertEqual(record['task_limit_seconds'],expected)
             self.assertEqual({row['argv'][-1]:row['limit_seconds'] for row in record['commands']},expected)
 
