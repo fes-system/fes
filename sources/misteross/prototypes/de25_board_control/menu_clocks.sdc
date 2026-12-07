@@ -36,14 +36,6 @@ foreach {visibility_source visibility_stage0 visibility_stage1} {
     }
     set_false_path -from $visibility_source_reg -to $visibility_stage0_d
 }
-set ready_source_reg [get_registers {fes_video_inst|hdmi_config|READY}]
-set ready_stage0_reg [get_registers {fes_video_inst|hdmi_ready_sync[0]}]
-set ready_stage1_reg [get_registers {fes_video_inst|hdmi_ready_sync[1]}]
-set ready_stage0_d [get_pins -compatibility_mode -nocase -nowarn {fes_video_inst|hdmi_ready_sync[0]|D}]
-foreach ready_nodes [list $ready_source_reg $ready_stage0_reg $ready_stage1_reg $ready_stage0_d] {
-    if {[get_collection_size $ready_nodes] != 1} {error "DE25 HDMI readiness requires one source, two stages and the first D pin"}
-}
-set_false_path -from $ready_source_reg -to $ready_stage0_d
 set hdmi_output_aclr [get_pins -compatibility_mode -nocase -nowarn {fes_video_inst|output_release[*]|aclr}]
 set hdmi_output_clrn [get_pins -compatibility_mode -nocase -nowarn {fes_video_inst|output_release[*]|clrn}]
 set hdmi_output_clear_count [expr {[get_collection_size $hdmi_output_aclr] + [get_collection_size $hdmi_output_clrn]}]

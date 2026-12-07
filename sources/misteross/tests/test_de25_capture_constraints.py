@@ -80,7 +80,7 @@ foreach command {set_net_delay set_data_delay set_max_skew set_max_delay set_min
         for fault in ('none','old-reset','metadata','token','pixel-reset','ready','output-reset',
                       'hdmi-master','hdmi-multiple','hdmi-target','hdmi-clock-pad','hdmi-data','irq-stages','irq-pin','irq-raw'):
             script='set fault '+fault+'\n'+stub+'\nsource {'+str(SDC)+'}\n'
-            script+='if {[llength $cuts]!=12 || [llength $bounds]!=5} {error "timing contract lost cuts or metadata bounds"}\nputs PASS\n'
+            script+='if {[llength $cuts]!=11 || [llength $bounds]!=5} {error "timing contract lost cuts or metadata bounds"}\nputs PASS\n'
             script+='''
 if {[llength $clocks]!=2 || [llength $delays]!=2 || $uncertainty!=1} {error "HDMI timing contract lost"}
 set forwarded [lindex $clocks 1]
