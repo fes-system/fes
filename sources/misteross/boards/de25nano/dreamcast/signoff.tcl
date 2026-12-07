@@ -194,6 +194,61 @@ if {$wave_enabled} {
     # only the registered read output. The guest rdata and handshake remain.
     set wave_reply_dst [get_registers "${wave_scope}rdata* ${wave_scope}reply_sync*"]
 }
+# The Python collector provisions this extra report only for a 31-wide
+# advisory on the 32-bit timestamp. The signed receipt requires its contents.
+set bit_file [file join $output started-bits.tsv]
+# With an exact filter, the default query includes registers that Quartus
+# duplicated from that original. -no_duplicates gives just the original.
+proc timestamp_register_family {output original} {
+    foreach {kind options} {original {-no_duplicates} family {}} {
+        foreach_in_collection reg [get_registers -nowarn {*}$options $original] {
+            puts $output [join [list $kind $original [get_node_info -name $reg]] "\t"]
+        }
+    }
+}
+proc timestamp_arrival_pin {path sink} {
+    set pins {}
+    foreach_in_collection point [get_path_info -arrival_points $path] {
+        set node [get_point_info -node $point]
+        if {$node eq ""} {continue}
+        set name [get_node_info -name $node]
+        if {[string first "$sink|" $name] == 0} {lappend pins [lindex [split $name |] end]}
+    }
+    if {[llength $pins] != 1} {error "ambiguous timestamp arrival pin for $sink"}
+    return [lindex $pins 0]
+}
+set bit_chains [dict create]
+if {[file exists $bit_file]} {
+    set bit_timing [open $bit_file w]
+    set bit_peers [open [file join $output started-peers.tsv] w]
+    set scope {dreamcast_guest|console|gdrom|}
+    set frame_scope {dreamcast_guest|console|machine|renderer.frame|}
+    set context_guards {}
+    foreach guard {init_pending {active_context[0]} {submit_context[0]} {pending.isp_base[20]}} {
+        lappend context_guards "$frame_scope$guard"
+    }
+    set context_source [format {%spending.isp_base[20]} $frame_scope]
+    set context_register [exact_register $context_source]
+    for {set bit 0} {$bit < 32} {incr bit} {
+        set counter [format {%sticks[%d]} $scope $bit]
+        set stage [exact_register [format {%sstarted[%d]} $scope $bit]]
+        set retired [exact_register [format {%sretired_raster[1][%d]} $scope $bit]]
+        set tick_inputs {}
+        foreach_in_collection peer [get_fanins $stage] {
+            set name [get_node_info -name $peer]
+            if {[string first "${scope}ticks" $name] == 0} {lappend tick_inputs $name}
+            if {$name in $context_guards} {
+                puts $bit_peers [join [list guard [get_node_info -name $stage] $name] "\t"]
+            }
+        }
+        if {[llength $tick_inputs] != 1} {error "ambiguous fitted timestamp data for bit $bit"}
+        set fitted [lindex $tick_inputs 0]
+        puts $bit_peers [join [list data $counter $fitted] "\t"]
+        timestamp_register_family $bit_peers $counter
+        dict set bit_chains $bit [list [exact_register $fitted] $stage $retired]
+    }
+    close $bit_peers
+}
 set corners [get_available_operating_conditions]
 if {[get_collection_size $corners] != 4} {error "unexpected timing corners"}
 set selector {dreamcast_guest|memory|emif_lpddr4b|emif_qsys_emif_ddr4a_0*arch_0*hmc_core_reg}
@@ -201,6 +256,26 @@ foreach_in_collection corner $corners {
     set_operating_conditions $corner
     update_timing_netlist
     set model [get_operating_conditions_info -display_name $corner]
+    dict for {bit nodes} $bit_chains {
+        lassign $nodes counter stage retired
+        foreach {role bit_selector} [list data-in [list -from $counter -to $stage] \
+                data-out [list -from $stage -to $retired] context-in [list -from $context_register -to $stage] \
+                worst-in [list -to $stage] worst-out [list -from $stage]] {
+            foreach kind {setup hold} {
+                set paths [get_timing_paths -$kind {*}$bit_selector -npaths 1]
+                if {[get_collection_size $paths] != 1} {error "missing $kind $role timestamp bit $bit at $model"}
+                foreach_in_collection path $paths {
+                    set source [get_node_info -name [get_path_info -from $path]]
+                    set sink [get_node_info -name [get_path_info -to $path]]
+                    set bit_pin -
+                    if {$role in {data-in context-in worst-in}} {set bit_pin [timestamp_arrival_pin $path $sink]}
+                    puts $bit_timing [join [list $model $bit $role $kind $source $sink $bit_pin \
+                        [get_path_info -slack $path] [get_clock_info -name [get_path_info -from_clock $path]] \
+                        [get_clock_info -name [get_path_info -to_clock $path]]] "\t"]
+                }
+            }
+        }
+    }
     dict for {bus reg} $trace_regs {
         foreach direction {-from -to} {
             foreach kind {setup hold} {
@@ -266,6 +341,7 @@ foreach_in_collection corner $corners {
 close $pvr_timing
 close $timing
 close $trace_timing
+if {[info exists bit_timing]} {close $bit_timing}
 if {$wave_enabled} {close $wave_timing}
 # The path itself must have all the normal corner checks. Independently
 # record its fitted source, direct upload grant and adapter output cone.

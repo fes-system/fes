@@ -159,7 +159,11 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
                ''.join(f'; {name} ; -1 ; 8.9 ; {signoff.TRACE_SNAPSHOT_BUSES[name][1]} ; ;\n' for name in names))
         self.assertEqual([r[0] for r in signoff.trace_snapshot_rows(drc)], names)
         self.assertEqual(signoff.trace_snapshot_rows(f'; {rule} ; Low ; 0 ; 0 ; resource-usage ;\n'), [])
+        shorter = drc.replace('32 ;', '31 ;')
+        self.assertTrue(signoff.needs_started_bits(signoff.trace_snapshot_rows(shorter)))
+        self.assertFalse(signoff.needs_started_bits(signoff.trace_snapshot_rows(drc)))
         for invalid in (
+            drc.replace('32 ;', '30 ;'),
             drc.replace(names[0], names[1]),
             drc.replace(names[0], names[0].replace('gdrom|', 'machine|')),
             drc.replace('25 ;', '24 ;', 1),
@@ -219,6 +223,87 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
                 signoff.verify_trace_snapshot_buses(reports, names)
             topology.write_text('')
             self.assertEqual(signoff.verify_trace_snapshot_buses(reports, []), {})
+
+    def test_partial_advisory_requires_timing_for_every_physical_timestamp_bit(self):
+        rows = []
+        for model in MODELS:
+            for bit in range(32):
+                stage = f'{signoff.STARTED}[{bit}]'
+                counter = f'{signoff.TRACE_SCOPE}ticks[{bit}]'
+                retired = f'{signoff.TRACE_SCOPE}retired_raster[1][{bit}]'
+                for role, source, sink, pin in [
+                        ('data-in', counter, stage, 'd'), ('worst-in', counter, stage, 'd'),
+                        ('context-in', signoff.STARTED_CONTEXT, stage, 'ena'),
+                        ('data-out', stage, retired, '-'), ('worst-out', stage, retired, '-')]:
+                    for kind in ('setup', 'hold'):
+                        slack = '0.09' if bit in (2, 3) else '0.15'
+                        rows.append('\t'.join((model, str(bit), role, kind, source, sink, pin, slack, signoff.BUS, signoff.BUS)))
+        with tempfile.TemporaryDirectory() as temp:
+            reports = Path(temp)
+            family_rows = [f'guard\t{signoff.STARTED}[{i}]\t{guard}'
+                           for i in range(32) for guard in signoff.STARTED_GUARDS]
+            for name in [f'{signoff.TRACE_SCOPE}ticks[{i}]' for i in range(32)]:
+                family_rows += ['\t'.join((role, name, name)) for role in ('original', 'family')]
+                family_rows.append('\t'.join(('data', name, name)))
+            family = '\n'.join(family_rows)
+            topology = reports / signoff.STARTED_PEERS
+            topology.write_text(family)
+            destination = reports / signoff.STARTED_REPORT
+            destination.write_text('\n'.join(rows))
+            worst = signoff.verify_started_bits(reports)
+            bus = signoff.STARTED
+            retired = signoff.TRACE_SCOPE + 'retired_raster[1]'
+            (reports / 'trace-snapshot-loads.tsv').write_text(''.join(
+                f'register\t{bus}\t{bus}[{i}]\t{bus}[{i}]\nload\t{bus}\t{bus}[{i}]\t{retired}[{i}]\n'
+                for i in range(32)))
+            summary = ''.join(
+                f'{model}\t{bus}\t-to\t{kind}\t{signoff.TRACE_SCOPE}ticks[2]\t{bus}[2]\t0.090\t{signoff.BUS}\t{signoff.BUS}\n'
+                f'{model}\t{bus}\t-from\t{kind}\t{bus}[3]\t{retired}[3]\t0.090\t{signoff.BUS}\t{signoff.BUS}\n'
+                for model in MODELS for kind in ('setup', 'hold'))
+            timing = reports / 'trace-snapshot-timing.tsv'
+            timing.write_text(summary)
+            self.assertEqual(signoff.verify_trace_snapshot_buses(reports, [bus], timestamp_worst=worst)[bus],
+                             {'setup': '0.090', 'hold': '0.090'})
+            for invalid in (summary.replace('0.090', '0.08', 1),
+                            summary.replace('0.090', '0.15', 1),
+                            summary.replace('ticks[2]', 'ticks[1]', 1).replace(f'{bus}[2]', f'{bus}[1]', 1),
+                            summary.replace(f'{bus}[3]', f'{bus}[1]', 1).replace(f'{retired}[3]', f'{retired}[1]', 1),
+                            summary.replace(f'{retired}[3]\t0.090', f'{retired}[3]\t0.100', 1)):
+                timing.write_text(invalid)
+                with self.assertRaisesRegex(BuildError, 'individual bit minimum or endpoints'):
+                    signoff.verify_trace_snapshot_buses(reports, [bus], timestamp_worst=worst)
+            counter = signoff.TRACE_SCOPE + 'ticks[1]'
+            duplicate = counter + '~DUPLICATE'
+            selected = family.replace(f'data\t{counter}\t{counter}', f'data\t{counter}\t{duplicate}')
+            topology.write_text(selected)
+            destination.write_text('\n'.join(rows).replace(counter, duplicate))
+            with self.assertRaises(BuildError):
+                signoff.verify_started_bits(reports)
+            topology.write_text(selected + f'\nfamily\t{counter}\t{duplicate}')
+            signoff.verify_started_bits(reports)
+            for invalid in (family.replace('active_context[0]', 'active_context[1]', 1),
+                            family.partition('\n')[2], family + '\n' + family_rows[0],
+                            family + f'\nfamily\t{counter}\t{signoff.TRACE_SCOPE}ticks[7]'):
+                topology.write_text(invalid)
+                with self.assertRaises(BuildError):
+                    signoff.verify_started_bits(reports)
+            topology.write_text(family)
+            context_in = rows[2].replace(signoff.TRACE_SCOPE + 'ticks[0]', signoff.STARTED_CONTEXT, 1)
+            destination.write_text('\n'.join([*rows[:2], context_in.replace('\td\t', '\tena\t'), *rows[3:]]))
+            signoff.verify_started_bits(reports)
+            for invalid in (rows[:-1], rows + rows[:1],
+                            [*rows[:2], context_in, *rows[3:]],
+                            [*rows[:4], rows[4].replace('\tena\t', '\td\t'), *rows[5:]],
+                            [*rows[:4], rows[4].replace('pending.isp_base[20]', 'pending.isp_base[21]'), *rows[5:]],
+                            [rows[0].replace('ticks[0]', 'ticks[1]'), *rows[1:]],
+                            [rows[0].replace('0.15', '-0.1'), *rows[1:]],
+                            [rows[0].replace('0.15', '0.14'), *rows[1:]],
+                            [*rows[:4], rows[4].replace('0.15', '0.12'), *rows[5:]],
+                            [*rows[:6], rows[6].replace('0.15', '0.12'), *rows[7:]],
+                            [rows[0].replace(signoff.BUS, signoff.CPU, 1), *rows[1:]]):
+                destination.write_text('\n'.join(invalid))
+                with self.assertRaises(BuildError):
+                    signoff.verify_started_bits(reports)
 
     def test_managed_wrappers_keep_reviewed_trace_and_pcm_connections(self):
         compiled = 'dreamcast/fes_de25_dreamcast_system.sv'

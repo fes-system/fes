@@ -42,6 +42,20 @@ CAL_READY = GUEST + 'calibration_sync[1]'
 PVR_CONSOLE = GUEST + 'console|'
 PVR_MACHINE = PVR_CONSOLE + 'machine|'
 TRACE_SCOPE = PVR_CONSOLE + 'gdrom|'
+STARTED = TRACE_SCOPE + 'started'
+STARTED_REPORT = 'started-bits.tsv'
+STARTED_PEERS = 'started-peers.tsv'
+FRAME_SCOPE = PVR_MACHINE + 'renderer.frame|'
+STARTED_CONTEXT = FRAME_SCOPE + 'pending.isp_base[20]'
+STARTED_GUARDS = {FRAME_SCOPE + name for name in ('init_pending', 'submit_context[0]', 'active_context[0]')} | {STARTED_CONTEXT}
+# The frame context gates reset_lists, hence frame_begin and the timestamp
+# capture enable. The compiled board wrapper that connects the two blocks
+# is already pinned by bindings() for the selected profile.
+STARTED_SOURCES = {
+    'dreamcast/fes_holly_frame.sv': 'f4ff6de60595462b9bfada42eb83230e23d4caa3ed774f70b61369371cc058a3',
+    'dreamcast/fes_sh4_bram_system.sv': '1dd726edc35541fd7f48fdd590ce34f9ff7e0cf19152cc274a5d67c7dfd460d2',
+    'dreamcast/fes_dreamcast_gdrom.sv': '4249dab837a3a9283e7d5dfe6f35d2964e46e132ebd71a81b9e3f52e6444bc07',
+}
 TRACE_SNAPSHOT_BUSES = {
     TRACE_SCOPE + 'fb_sof1': ('fb_pending_sof', 25),
     TRACE_SCOPE + 'ta_region': ('ta_pending_region', 23),
@@ -400,10 +414,89 @@ def trace_snapshot_rows(drc):
                         'Minimum Average Slack of One Bit Across Bus', 'Bus Width', 'Waived'] and
             len(rows) == count and all(len(row) == len(columns) for row in rows) and
             len({row[0] for row in rows}) == count, 'changed render trace snapshot bus finding inventory')
-    require(all(bus in TRACE_SNAPSHOT_BUSES and stages == '-1' and width == str(TRACE_SNAPSHOT_BUSES[bus][1]) and
+    require(all(bus in TRACE_SNAPSHOT_BUSES and stages == '-1' and
+                (width == str(TRACE_SNAPSHOT_BUSES[bus][1]) or (bus, width) == (STARTED, '31')) and
                 not waived and a.number(slack, 'render trace snapshot advisory') >= 0
                 for bus, stages, slack, width, waived in rows), 'unexpected recoverable pipeline advisory')
     return rows
+
+
+def needs_started_bits(rows):
+    return any(row[0] == STARTED and row[3] == '31' for row in rows)
+
+
+def verify_started_bits(reports, connections=()):
+    # The advisory counts a subset of the 32 registers already proved by
+    # verify_trace_snapshot_buses. Authenticate the individual data paths
+    # and the worst paths in each direction, at every corner, in addition.
+    counters = {f'{TRACE_SCOPE}ticks[{i}]' for i in range(32)}
+    guards = {(f'{STARTED}[{i}]', guard) for i in range(32) for guard in STARTED_GUARDS}
+    lineage = {}
+    data_inputs = {}
+    for role, original, peer in report_rows(reports, STARTED_PEERS, 3):
+        if role == 'guard':
+            require((original, peer) in guards, 'unexpected or repeated timestamp context guard')
+            guards.remove((original, peer))
+            continue
+        require(original in counters, 'unexpected timestamp source')
+        if role == 'data':
+            require(original not in data_inputs and peer in (original, original + '~DUPLICATE'),
+                    'missing or ambiguous timestamp counter source')
+            data_inputs[original] = peer
+        else:
+            members = lineage.setdefault((original, role), set())
+            require(role in ('original', 'family') and peer not in members and
+                    peer in (original, original + '~DUPLICATE'), 'invalid timestamp lineage')
+            members.add(peer)
+    require(not guards and data_inputs.keys() == counters, 'incomplete timestamp context or data-source inventory')
+    for name in counters:
+        require(lineage.get((name, 'original')) == {name} and name in lineage.get((name, 'family'), set()),
+                'missing or ambiguous original timestamp register')
+    for name, physical in data_inputs.items():
+        require(physical in lineage[name, 'family'], 'timestamp source lacks fitted duplication provenance')
+    bit_paths = {}
+    worst_paths = {}
+    pending = {(model, str(i), role, kind) for model in video_outputs.MODELS for i in range(32)
+               for role in ('data-in', 'data-out', 'context-in', 'worst-in', 'worst-out') for kind in ('setup', 'hold')}
+    for model, bit, role, kind, source, sink, pin, slack, launch, latch in report_rows(reports, STARTED_REPORT, 10):
+        key = model, bit, role, kind
+        require(key in pending and launch == latch == BUS, 'duplicate, unexpected or wrongly clocked timestamp bit path')
+        pending.remove(key)
+        stage = f'{STARTED}[{bit}]'
+        counter = f'{TRACE_SCOPE}ticks[{bit}]'
+        retired = f'{TRACE_SCOPE}retired_raster[1][{bit}]'
+        data_in = (source, sink, pin) == (data_inputs[counter], stage, 'd')
+        context_in = (source, sink, pin) == (STARTED_CONTEXT, stage, 'ena')
+        if role == 'worst-in':
+            paired = sink == stage and (source, sink) in TRACE_CONNECTIONS and (source, sink) in connections
+            expected = data_in or context_in or paired
+        elif role == 'data-in':
+            expected = data_in
+        elif role == 'context-in':
+            expected = context_in
+        else:
+            expected = (source, sink, pin) == (stage, retired, '-')
+        require(expected, 'unexpected timestamp bit endpoints')
+        value = a.number(slack, 'timestamp bit ' + kind)
+        bit_paths.setdefault((model, bit, kind), {})[role] = (value, source, sink, pin)
+        if role in ('worst-in', 'worst-out'):
+            direction = '-to' if role == 'worst-in' else '-from'
+            worst_paths.setdefault((model, direction, kind), []).append((value, source, sink))
+    require(not pending, 'incomplete individual timestamp bit timing')
+    for roles in bit_paths.values():
+        require(roles['worst-out'] == roles['data-out'], 'retired timestamp differs from its only timed load')
+        worst = roles['worst-in']
+        for directed in (roles['data-in'], roles['context-in']):
+            require(worst[0] <= directed[0] and (worst[1:] != directed[1:] or worst == directed),
+                    'timestamp worst input disagrees with directed paths')
+    # A whole-bus worst path must also be the worst for its bit. Quartus
+    # may pick any endpoint tied for the reported minimum.
+    bus_worst = set()
+    for (model, direction, kind), paths in worst_paths.items():
+        minimum = min(value for value, _, _ in paths)
+        bus_worst.update((model, direction, kind, source, sink, value)
+                         for value, source, sink in paths if value == minimum)
+    return bus_worst
 
 
 def trace_snapshot_input(bus, source, sink):
@@ -413,7 +506,7 @@ def trace_snapshot_input(bus, source, sink):
     return source == RELEASES['fabric'][0] or TRACE_ADDRESS_WRITE.fullmatch(source) is not None
 
 
-def verify_trace_snapshot_buses(reports, buses, connections=()):
+def verify_trace_snapshot_buses(reports, buses, connections=(), timestamp_worst=None):
     # Each bit may feed only its matching diagnostic snapshot. Address bits
     # preserve the STARTRENDER registers, and each cycle-counter bit preserves
     # the retired raster's identity until the framebuffer write completes.
@@ -442,11 +535,14 @@ def verify_trace_snapshot_buses(reports, buses, connections=()):
         extra = direction == '-to' and (bus, sink) in roots and pair in TRACE_CONNECTIONS and pair in connections
         if extra:
             seen_connections.add(pair)
-        require(extra or (direction == '-from' and (bus, source, sink) in edges) or
-                (direction == '-to' and (bus, sink) in roots and trace_snapshot_input(bus, source, sink)),
-                'render trace snapshot bus path leaves its reviewed endpoints')
         value = a.number(slack, 'render trace snapshot ' + kind)
-        require(value >= 0, 'negative render trace snapshot slack')
+        if bus == STARTED and timestamp_worst is not None:
+            require((corner, direction, kind, source, sink, value) in timestamp_worst,
+                    'timestamp bus differs from individual bit minimum or endpoints')
+        else:
+            require(extra or (direction == '-from' and (bus, source, sink) in edges) or
+                    (direction == '-to' and (bus, sink) in roots and trace_snapshot_input(bus, source, sink)),
+                    'render trace snapshot bus path leaves its reviewed endpoints')
         minimum[bus, kind] = min(minimum.get((bus, kind), value), value)
         pending.remove(key)
     require(not pending and seen_connections == set(connections), 'incomplete or unused render trace snapshot timing')
@@ -972,8 +1068,12 @@ def collect(directory, review, quartus_sta):
     tool = Path(quartus_sta).resolve()
     digest = a.sha(tool)
     drc = (directory / 'combined/hps/project/output_files/golden_top.tq.drc.signoff.rpt').read_text()
+    trace_rows = trace_snapshot_rows(drc)
+    extra = {STARTED_REPORT, STARTED_PEERS} if needs_started_bits(trace_rows) else set()
+    if extra:
+        (reports / STARTED_REPORT).touch(exist_ok=False)
     command = signoff_command(tool, copied / 'combined/hps/project', reports, pvr_tension_endpoints(drc),
-                              [row[0] for row in trace_snapshot_rows(drc)])
+                              [row[0] for row in trace_rows])
     with (output / 'quartus-sta.log').open('wb') as stream:
         # Keep every corner and both path directions even when a denser
         # fit reports many more endpoints. The managed job still has its
@@ -982,7 +1082,7 @@ def collect(directory, review, quartus_sta):
     require(bindings(directory) == fit and a.sha(tool) == digest, 'fit or tool changed during review')
     receipt = {'bindings': fit, 'tool_sha256': digest, 'command': command,
                'reports_sha256': {name: a.sha(reports / name) for name in
-                                  REPORTS | ({SDRAM_REPORT} if 'sdram_constraints_sha256' in fit else set())}}
+                                  REPORTS | extra | ({SDRAM_REPORT} if 'sdram_constraints_sha256' in fit else set())}}
     (output / 'receipt.json').write_text(json.dumps(receipt, indent=2, sort_keys=True) + '\n')
 
 
@@ -1001,6 +1101,8 @@ def verify(directory, review):
             'fit, tool or command changed')
     aica_sdram = 'sdram_constraints_sha256' in receipt['bindings']
     names = REPORTS | ({SDRAM_REPORT} if aica_sdram else set())
+    if needs_started_bits(trace_rows):
+        names = names | {STARTED_REPORT, STARTED_PEERS}
     require({p.name for p in reports.iterdir()} == names and
             all(p.is_file() and not p.is_symlink() for p in reports.iterdir()) and
             receipt['reports_sha256'] == {name: a.sha(reports / name) for name in names}, 'changed fitted reports')
@@ -1012,7 +1114,13 @@ def verify(directory, review):
     c2_links = verify_pvr_c2_cones(reports, pvr)
     connections, trace_connections, owner_copy = verify_fitted_connections(reports, pvr, mux_grants, trace_buses)
     pvr_timing = verify_pvr_tension(reports, pvr, mux_grants, c2_links, connections, owner_copy)
-    trace_timing = verify_trace_snapshot_buses(reports, trace_buses, trace_connections)
+    timestamp_worst = None
+    if needs_started_bits(trace_rows):
+        for tree in (Path(directory), output / 'project-inputs'):
+            for name, digest in STARTED_SOURCES.items():
+                verify_reviewed_source(tree / 'combined/hps/project', name, digest)
+        timestamp_worst = verify_started_bits(reports, trace_connections)
+    trace_timing = verify_trace_snapshot_buses(reports, trace_buses, trace_connections, timestamp_worst)
     if any(source == CONTROLLER_COPY for source, _ in trace_connections):
         for tree in (Path(directory), output / 'project-inputs'):
             for name, digest in EMIF_READY_SOURCES.items():
