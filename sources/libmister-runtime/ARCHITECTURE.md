@@ -1314,6 +1314,10 @@ layout `fes.coleco-video.parts/1` and map `fes.coleco-video.socket/1`. The nativ
 map; version 1.0 fixes a 256 by 192 indexed source with four-bit TMS9918 palette
 values. Parts from the two layouts cannot be interchanged. A CPU part uses
 `fes.coleco-bus.socket/2` in either layout.
+The shell is picked by the CPU bus it declares, not by its core ID: a format-3
+`fes.computer` shell declaring optional `fes.expansion.atari-st-bus` 1.0 takes
+the Atari ST layouts (`fes.atari-st-video.parts/1`, raster only), and any other
+shell must declare the Coleco bus to be a Coleco application shell.
 
 Native admission checks the exact shell package, payload, BUILD_ID, canonical
 part manifests, role ordering, part IDs, composed digest and the
