@@ -4003,9 +4003,12 @@ not another network endpoint, and there is no additional virtual-device discover
 The agent serializes its local socket binds when temporarily changing the
 process umask, so concurrent input, control and software socket startup cannot
 restore another listener's temporary mask as the agent's permanent mask.
-For observed `fes.coleco`, `fes.sms` and `fes.sg1000` with active `fes.keyboard`
-1.0, the agent maps kit-local pad directions, left stick and A (plus Coleco B)
-onto that keyboard matrix. Each physical pad retains its own buttons and axes;
+For an active package that declares the optional
+`fes.joystick.keyboard-matrix` 1.x interface (today the Master System) with active
+`fes.keyboard` 1.0, the agent maps kit-local pad directions and left stick to
+Shift/Z/X/C and A to V on that keyboard matrix. The declaration, read from the
+package descriptor, decides this; the core id does not. Other buttons stay
+on the pad. Each physical pad retains its own buttons and axes;
 their desired matrix keys combine by OR, including opposing stick directions.
 A matrix post that fails stays unconfirmed. The next local pad frame first
 neutralizes that exact uncertain source while preserving confirmed remote
@@ -4045,8 +4048,8 @@ can list installed cores through the injected `kit.cores` client. A listed
 core names `keyboard` when its package requires `fes.keyboard.hid` or
 `fes.keyboard.events`, or plain
 `fes.keyboard` 1.0 with `fes.video.session-display` 1.0 and no cartridge ROM.
-Master System, SG-1000 and earlier ColecoVision reuse that matrix as a
-joystick, so it is not a keyboard requirement.
+The Master System reuses that matrix as a joystick
+(`fes.joystick.keyboard-matrix`), so it is not a keyboard requirement.
 
 A pad or USB keyboard on the kit writes input frames to
 `/run/fogcast/local-input.sock`; keyboard frames carry the key's USB HID usage

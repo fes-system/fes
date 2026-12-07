@@ -97,7 +97,7 @@ func TestHostInputAttachBindsTargetBeforeV2Begin(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer remote.Close()
-	if err := remote.AttachWithMouse(ctx, "fes.c64", false, false, false, false); err != nil {
+	if err := remote.AttachInput(ctx, host.RemoteInputAttachment{Core: "fes.c64"}); err != nil {
 		t.Fatalf("host attach: %v", err)
 	}
 	if status := remote.Status(); status.State != host.RemoteInputAttached || !status.Ready {

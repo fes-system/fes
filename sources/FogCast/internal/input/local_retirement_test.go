@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/DeanoC/FogCast/internal/joymatrix"
 	"github.com/DeanoC/FogCast/internal/localhid"
 	"testing"
 	"time"
@@ -26,7 +27,7 @@ type localRetirementRig struct {
 func newLocalRetirementRig(t *testing.T) *localRetirementRig {
 	t.Helper()
 	rig := &localRetirementRig{
-		observation: CoreObservation{Active: true, Keyboard: true, CoreID: "fes.coleco", Generation: 1},
+		observation: CoreObservation{Active: true, Keyboard: true, CoreID: "fes.coleco", Matrix: joymatrix.Joystick, Generation: 1},
 		matrix:      zx81keys.Neutral,
 	}
 	keys := NewKeyboardSink()
@@ -133,7 +134,7 @@ func TestLocalMatrixRetirementConfirmedCoreChangeDiscardsPendingRelease(t *testi
 	}{
 		{name: "idle"},
 		{name: "different_core", observation: CoreObservation{Active: true, Keyboard: true, CoreID: "fes.zx81", Generation: 2}},
-		{name: "same_core_new_generation", observation: CoreObservation{Active: true, Keyboard: true, CoreID: "fes.coleco", Generation: 2}},
+		{name: "same_core_new_generation", observation: CoreObservation{Active: true, Keyboard: true, CoreID: "fes.coleco", Matrix: joymatrix.Joystick, Generation: 2}},
 	} {
 		t.Run(next.name, func(t *testing.T) {
 			rig := newLocalRetirementRig(t)
@@ -160,7 +161,7 @@ func TestLocalMatrixRetirementConfirmedCoreChangeDiscardsPendingRelease(t *testi
 			}
 			// Return to the same core ID with reset hardware state. There must
 			// be no retained A hold and no late neutral request on this core.
-			rig.observation = CoreObservation{Active: true, Keyboard: true, CoreID: "fes.coleco", Generation: 3}
+			rig.observation = CoreObservation{Active: true, Keyboard: true, CoreID: "fes.coleco", Matrix: joymatrix.Joystick, Generation: 3}
 			if err := rig.refresh(t); err != nil {
 				t.Fatal(err)
 			}

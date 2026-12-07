@@ -328,14 +328,14 @@ func (r *RemoteInput) Send(ctx context.Context, event remoteinput.Event) error {
 }
 
 func (r *RemoteInput) colecoInputEnabledLocked() bool {
-	return joymatrix.Supports(r.core) && r.keyboard
+	return r.matrix != joymatrix.None && r.keyboard
 }
 
 func (r *RemoteInput) colecoDesiredStateLocked() map[remoteinput.Code]bool {
 	snapshot := r.inputState.Snapshot()
-	desired := joymatrix.Desired(r.core, snapshot)
+	desired := joymatrix.Desired(r.matrix, snapshot)
 	for _, code := range snapshot.Pressed {
-		if _, ok := joymatrix.ButtonKey(code); !ok || ((r.core == "fes.sms" || r.core == "fes.sg1000") && code == remoteinput.ButtonB) {
+		if !r.matrix.Maps(code) {
 			desired[code] = true
 		}
 	}

@@ -212,48 +212,32 @@ func (s *controllerPortsSink) applyLocalMatrixLocked(ctx context.Context, f prot
 	if err := s.localMatrix.Apply(frameEvent(f)); err != nil {
 		return err
 	}
-	if err := s.keys.reconcileMappedReleases(ctx, s.localMatrixAllMappingsLocked(), s.localMatrixOrphans); err != nil {
+	if err := s.keys.reconcileMappedReleases(ctx, s.localMatrixKeysLocked(), s.localMatrixOrphans); err != nil {
 		return err
 	}
 	return s.publishLocalMatrixLocked(ctx)
 }
 
 func (s *controllerPortsSink) localMatrixRouteLocked() bool {
-	return s.binding == nil && s.coreActive && s.keyboard && joymatrix.Supports(s.coreID) && s.keys != nil
+	return s.binding == nil && s.coreActive && s.keyboard && s.matrix != joymatrix.None && s.keys != nil
 }
 
+// localMatrixKeysLocked is the keys the held pads map to. They are kept as
+// physical-hold bookkeeping whether or not the active core declares the
+// matrix joystick; with no declaration the route is closed, so nothing is
+// posted.
 func (s *controllerPortsSink) localMatrixKeysLocked() map[remoteinput.Code]bool {
-	return s.localMatrixKeysForCoreLocked(s.coreID)
-}
-
-func (s *controllerPortsSink) localMatrixKeysForCoreLocked(core string) map[remoteinput.Code]bool {
 	desired := make(map[remoteinput.Code]bool)
 	for player := uint8(0); player < controllerPortCount; player++ {
-		for code := range joymatrix.Desired(core, s.localMatrix.SnapshotForPlayer(player)) {
+		for code := range s.localMatrixPlayerMappingsLocked(player) {
 			desired[code] = true
 		}
 	}
 	return desired
 }
 
-func (s *controllerPortsSink) localMatrixAllMappingsLocked() map[remoteinput.Code]bool {
-	held := make(map[remoteinput.Code]bool)
-	for _, core := range []string{"fes.coleco", "fes.sms", "fes.sg1000"} {
-		for code := range s.localMatrixKeysForCoreLocked(core) {
-			held[code] = true
-		}
-	}
-	return held
-}
-
 func (s *controllerPortsSink) localMatrixPlayerMappingsLocked(player uint8) map[remoteinput.Code]bool {
-	held := make(map[remoteinput.Code]bool)
-	for _, core := range []string{"fes.coleco", "fes.sms", "fes.sg1000"} {
-		for code := range joymatrix.Desired(core, s.localMatrix.SnapshotForPlayer(player)) {
-			held[code] = true
-		}
-	}
-	return held
+	return joymatrix.Desired(joymatrix.Joystick, s.localMatrix.SnapshotForPlayer(player))
 }
 
 func (s *controllerPortsSink) publishLocalMatrixLocked(ctx context.Context) error {

@@ -26,7 +26,7 @@ func newLocalMatrixFeed(t *testing.T, core string) (net.Conn, <-chan uint64) {
 	controller.ports = sink
 	controller.keyboard = keys
 	controller.ObserveCore(func(context.Context) (CoreObservation, error) {
-		return CoreObservation{Active: true, Keyboard: true, CoreID: core}, nil
+		return CoreObservation{Active: true, Keyboard: true, CoreID: core, Matrix: testMatrix(core)}, nil
 	})
 	path := localSocketPath(t, "matrix.sock")
 	ctx, cancel := context.WithCancel(context.Background())

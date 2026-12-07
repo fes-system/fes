@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/DeanoC/FogCast/internal/joymatrix"
 	"github.com/DeanoC/FogCast/internal/localhid"
 	"net"
 	"os"
@@ -563,7 +564,7 @@ func TestLocalObservationExpiryBoundsMatrixRetirement(t *testing.T) {
 	controller.ports = sink
 	active := true
 	controller.ObserveCore(func(context.Context) (CoreObservation, error) {
-		return CoreObservation{Active: active, Keyboard: active, CoreID: "fes.coleco"}, nil
+		return CoreObservation{Active: active, Keyboard: active, CoreID: "fes.coleco", Matrix: joymatrix.Joystick}, nil
 	})
 	frame := gamepad(0, remoteinput.ButtonA, remoteinput.ActionPress, 0)
 	if err := controller.deliverLocal(context.Background(), frame); err != nil {
