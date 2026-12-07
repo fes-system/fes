@@ -42,8 +42,8 @@ module fes_holly_texture (
     wire bilinear_stream = bilinear && !interpolate_shade;
     logic [3:0] divide_digit;
     logic [25:0] divisor, load_divisor;
-    logic [27:0] triple_divisor;
     logic [2:0][23:0] color_weights, load_weights;
+    logic [2:0][24:0] color_pair_weights;
     logic [1:0][44:0] load_uv;
     logic signed [1:0][17:0] fixed_uv;
     // The full divider still has a registered load boundary.
@@ -96,14 +96,14 @@ module fes_holly_texture (
     logic [2:0] point_buffered;
     logic [31:0] filtered_color;
     logic output_pending;
-    logic stream_advance;
+    logic stream_advance, stream_accept;
     logic [4:0] bilinear_valid;
     logic [25:0] bilinear_divisor [2];
     logic signed [1:0][17:0] bilinear_uv;
     logic [19:0] bilinear_u [3], bilinear_v [3];
     logic [2:0] bilinear_zero;
-    logic [9:0] first_u, first_v, first_right, first_lower;
-    logic [19:0] first_index;
+    logic [9:0] stream_u, stream_v, first_right, first_lower;
+    logic [19:0] stream_index;
     logic first_quad;
     logic [3:1][3:0] first_offsets;
     logic row_valid, vertical_valid, blend_valid, bilinear_shade_valid;
@@ -181,23 +181,22 @@ module fes_holly_texture (
         endcase
     endfunction
 
+    // Decide the high quotient bit first, then the low bit. Keep the
+    // full intermediate remainder until both decisions are made.
     function automatic division_t divide_two_bits(
         input division_t partial,
-        input logic [25:0] den,
-        input logic [27:0] triple
+        input logic [25:0] den
     );
-        logic [28:0] trial1, trial2, trial3;
-        logic [27:0] shift;
+        logic [28:0] trial_high, trial_low;
+        logic [27:0] shifted, high_rest, remainder;
         logic unused_high;
-        unused_high = &{1'b0, trial1[27:26], trial2[27:26], trial3[27:26]};
-        shift = partial[43:16];
-        trial1 = {1'b0, shift} - {3'b0, den};
-        trial2 = {1'b0, shift} - {2'b0, den, 1'b0};
-        trial3 = {1'b0, shift} - {1'b0, triple};
-        if (!trial3[28]) return {trial3[25:0], partial[15:0], 2'd3};
-        if (!trial2[28]) return {trial2[25:0], partial[15:0], 2'd2};
-        if (!trial1[28]) return {trial1[25:0], partial[15:0], 2'd1};
-        return {shift[25:0], partial[15:0], 2'd0};
+        shifted = partial[43:16];
+        trial_high = {1'b0,shifted} - {2'b0,den,1'b0};
+        high_rest = trial_high[28] ? shifted : trial_high[27:0];
+        trial_low = {1'b0,high_rest} - {3'b0,den};
+        remainder = trial_low[28] ? high_rest : trial_low[27:0];
+        unused_high = &{1'b0,remainder[27:26]};
+        return {remainder[25:0],partial[15:0],!trial_high[28],!trial_low[28]};
     endfunction
 
     function automatic division_t initial_dividend(input uv_sum_t n);
@@ -217,7 +216,11 @@ module fes_holly_texture (
     // During the last eight divider cycles, accumulate one ARGB bit per lane.
     for (genvar c = 0; c < 7; ++c) begin : gouraud_channel
         logic [25:0] remainder;
-        logic [27:0] sum, color_divisor;
+        logic [27:0] sum;
+        logic [25:0] contribution;
+        logic [2:0] selected;
+        logic [28:0] trial1, trial2;
+        wire unused_high = &{1'b0,trial1[27:26],trial2[27:26]};
         logic [7:0] quotient;
         logic [2:0][7:0] vertex_channel;
         for (genvar vertex = 0; vertex < 3; ++vertex) begin : input_channel
@@ -227,23 +230,36 @@ module fes_holly_texture (
                 assign vertex_channel[vertex] = vertex_offsets[vertex][8*(c-4)+:8];
             end
         end
-        assign color_divisor = {2'b0, divisor};
-        always_comb begin
-            sum = {1'b0, remainder, 1'b0};
-            for (int i = 0; i < 3; ++i)
-                if (vertex_channel[i][divide_digit[2:0]])
-                    sum += {4'b0, color_weights[i]};
+        // All seven channels use the same seven nonzero combinations.
+        // Select the a priori weight once and add it to this lane's remainder.
+        for (genvar n = 0; n < 3; n++) begin : color_bit
+            assign selected[n] = vertex_channel[n][divide_digit[2:0]];
         end
+        always_comb begin
+            case (selected)
+                3'b000: contribution = 0;
+                3'b001: contribution = 26'(color_weights[0]);
+                3'b010: contribution = 26'(color_weights[1]);
+                3'b011: contribution = 26'(color_pair_weights[0]);
+                3'b100: contribution = 26'(color_weights[2]);
+                3'b101: contribution = 26'(color_pair_weights[1]);
+                3'b110: contribution = 26'(color_pair_weights[2]);
+                default: contribution = divisor;
+            endcase
+        end
+        assign sum = {1'b0,remainder,1'b0} + {2'b0,contribution};
+        assign trial1 = {1'b0,sum} - {3'b0,divisor};
+        assign trial2 = {1'b0,sum} - {2'b0,divisor,1'b0};
         always_ff @(posedge clk) begin
             if (full_load) begin
                 remainder <= 0;
                 quotient <= 0;
             end else if (full_dividing && interpolate_shade && divide_digit < 8) begin
-                if (sum >= (color_divisor << 1)) begin
-                    remainder <= 26'(sum - (color_divisor << 1));
+                if (!trial2[28]) begin
+                    remainder <= trial2[25:0];
                     quotient <= (quotient << 1) + 8'd2;
-                end else if (sum >= color_divisor) begin
-                    remainder <= 26'(sum - color_divisor);
+                end else if (!trial1[28]) begin
+                    remainder <= trial1[25:0];
                     quotient <= (quotient << 1) + 8'd1;
                 end else begin
                     remainder <= sum[25:0];
@@ -269,7 +285,7 @@ module fes_holly_texture (
     logic [25:0] weight_pair, denominator;
     wire full_ready = divider_state == DIVIDER_IDLE || take_full;
     wire start_full = setup_valid[6] && use_full && full_ready;
-    assign setup_advance = !setup_valid[6] || (use_full ? full_ready : stream_advance);
+    assign setup_advance = !setup_valid[6] || (use_full ? full_ready : stream_accept);
     assign fragment_ready = setup_advance && !reset;
     assign color_valid = !reset && (point_mode ? point_buffered != 0 : output_pending);
     assign color = point_mode ? point_colors[point_read_slot] : filtered_color;
@@ -333,8 +349,10 @@ module fes_holly_texture (
                 load_weights <= sum_weights;
             end else if (full_load) begin
                 divisor <= load_divisor;
-                triple_divisor <= {2'b0, load_divisor} + {1'b0, load_divisor, 1'b0};
                 color_weights <= load_weights;
+                color_pair_weights[0] <= {1'b0,load_weights[0]} + {1'b0,load_weights[1]};
+                color_pair_weights[1] <= {1'b0,load_weights[0]} + {1'b0,load_weights[2]};
+                color_pair_weights[2] <= {1'b0,load_weights[1]} + {1'b0,load_weights[2]};
                 divide_digit <= 8;
             end else if (full_dividing) begin
                 divide_digit <= divide_digit - 1'b1;
@@ -352,27 +370,26 @@ module fes_holly_texture (
                 negative <= load_uv[axis][44];
                 partial <= initial_dividend(uv_sum_t'(load_uv[axis]));
             end else if (full_dividing) begin
-                partial <= divide_two_bits(partial, divisor, triple_divisor);
+                partial <= divide_two_bits(partial, divisor);
             end
         end
         assign fixed_uv[axis] = divisor == 0 ? '0 : (negative ? -partial[17:0] : partial[17:0]);
     end
 
-    // Seven shared radix-four stages leave four low Q14 bits. A point texture
-    // is at most 1024 texels wide. Those bits matter only as a sticky bit
+    // Three two-cycle pairs and one tail digit leave four low Q14 bits.
+    // The address and texture pipes can retire independently of the UV pairs.
+    // A point texture is at most 1024 texels wide. Those bits matter only as a sticky bit
     // before signed rounding. Check whether the omitted quotient is nonzero
     // using the unread dividend and final remainder, not remainder alone.
-    logic [7:0] point_valid;
-    logic [25:0] point_divisor [8];
-    logic [27:0] point_triple [8];
-    logic [1:0] point_negative [8];
-    logic [1:0][43:0] point_partial [8];
+    logic [4:0] point_valid;
+    logic point_phase;
+    wire point_tail_valid = point_valid[4] && !point_phase;
+    logic [25:0] point_divisor [5];
+    logic [1:0] point_negative [5];
+    logic [1:0][43:0] point_partial [5];
     logic [1:0][13:0] point_integer;
     logic [2:0] point_coord_valid;
     logic point_integer_zero, point_wrapped_zero, point_index_zero;
-    logic [9:0] point_u, point_v;
-    logic [19:0] point_index, point_morton;
-    wire [9:0] point_major = width_log > height_log ? point_u : point_v;
 
     // Cache-ready depends on same-cycle VRAM snoops. Stop that path at an
     // address queue, so the perspective pipeline sees only registered space.
@@ -381,41 +398,44 @@ module fes_holly_texture (
     // LOD is constant until this span's fragments have retired. Leave the
     // UV stages running until the first token would use the texture size.
     assign point_advance = (!point_address_valid || !point_request_count[1]) &&
-                           (!mip_pending || !point_valid[7]);
+                           (!mip_pending || !point_tail_valid);
     assign point_enqueue = point_mode && point_address_valid && point_advance;
     assign stream_advance = point_mode ? point_advance :
                             bilinear_stream && (!bilinear_valid[4] || take_bilinear) &&
                             (!mip_pending || !bilinear_valid[1]);
-    assign perspective_dividing = full_dividing || (stream_advance && ((|point_valid[6:0]) ||
-                                  (bilinear_stream && (point_valid[7] || bilinear_valid[0]))));
+    assign stream_accept = stream_advance && !point_phase;
+    assign perspective_dividing = full_dividing || (stream_advance && ((|point_valid[3:0]) ||
+                                  (bilinear_stream && (point_tail_valid || bilinear_valid[0]))));
     always_ff @(posedge clk) begin
-        if (reset) point_valid <= 0;
-        else if (stream_advance) point_valid <= {point_valid[6:0], setup_valid[6]};
+        if (reset) begin
+            point_valid <= 0;
+            point_phase <= 0;
+        end else if (stream_advance) begin
+            point_phase <= !point_phase;
+            if (!point_phase) point_valid <= {point_valid[3:0], setup_valid[6]};
+        end
         if (reset || !bilinear_stream) bilinear_valid <= 0;
-        else if (stream_advance) bilinear_valid <= {bilinear_valid[3:0], point_valid[7]};
+        else if (stream_advance) bilinear_valid <= {bilinear_valid[3:0], point_tail_valid};
 
         if (reset || !point_mode) begin
             point_coord_valid <= 0;
             point_address_valid <= 0;
         end else if (point_advance) begin
-            point_coord_valid <= {point_coord_valid[1:0], point_valid[7]};
+            point_coord_valid <= {point_coord_valid[1:0], point_tail_valid};
             point_address_valid <= point_coord_valid[2];
         end
     end
-    always_ff @(posedge clk) if (stream_advance) begin
+    always_ff @(posedge clk) if (stream_accept) begin
         point_divisor[0] <= denominator;
-        point_triple[0] <= {2'b0, denominator} + {1'b0, denominator, 1'b0};
         point_partial[0] <= {initial_dividend(v_sum), initial_dividend(u_sum)};
         point_negative[0] <= {v_sum[44], u_sum[44]};
     end
     always_ff @(posedge clk) if (point_advance) begin
-        point_integer_zero <= point_divisor[7] == 0;
+        point_integer_zero <= point_divisor[4] == 0;
         point_wrapped_zero <= point_integer_zero;
         point_index_zero <= point_wrapped_zero;
         point_address_zero <= point_index_zero;
-        point_index <= linear_texture ? ((20'(point_v) << width_log) | 20'(point_u)) :
-                       point_morton | (20'(point_major) >> minor_log << {minor_log, 1'b0});
-        point_address <= direct_word_base + {2'b0, point_index};
+        point_address <= direct_word_base + {2'b0, stream_index};
     end
     always_ff @(posedge clk) begin
         if (reset) begin
@@ -437,52 +457,59 @@ module fes_holly_texture (
             endcase
         end
     end
-    for (genvar step = 0; step < 7; ++step) begin : point_digit
+    for (genvar step = 1; step <= 3; ++step) begin : point_pair
+        wire [25:0] pair_divisor = point_phase ? point_divisor[step] : point_divisor[step-1];
         always_ff @(posedge clk) if (stream_advance) begin
-            point_divisor[step+1] <= point_divisor[step];
-            point_negative[step+1] <= point_negative[step];
-            point_triple[step+1] <= point_triple[step];
+            if (!point_phase) begin
+                point_divisor[step] <= point_divisor[step-1];
+                point_negative[step] <= point_negative[step-1];
+            end
             for (int axis = 0; axis < 2; ++axis)
-                point_partial[step+1][axis] <= divide_two_bits(point_partial[step][axis], point_divisor[step], point_triple[step]);
+                point_partial[step][axis] <= divide_two_bits(
+                    point_phase ? point_partial[step][axis] : point_partial[step-1][axis], pair_divisor);
         end
+    end
+    always_ff @(posedge clk) if (stream_accept) begin
+        point_divisor[4] <= point_divisor[3];
+        point_negative[4] <= point_negative[3];
+        for (int axis = 0; axis < 2; ++axis)
+            point_partial[4][axis] <= divide_two_bits(point_partial[3][axis], point_divisor[3]);
     end
 
     // Bilinear needs the original signed Q14 result, including both digits
     // the point path omits. Keep the two extra digits in pipeline registers.
-    logic [27:0] bilinear_triple;
     logic [1:0] bilinear_negative [2];
     division_t bilinear_partial [2][2];
     always_ff @(posedge clk) if (stream_advance && bilinear_stream) begin
-        bilinear_divisor[0] <= point_divisor[7];
+        bilinear_divisor[0] <= point_divisor[4];
         bilinear_divisor[1] <= bilinear_divisor[0];
-        bilinear_triple <= point_triple[7];
-        bilinear_negative[0] <= point_negative[7];
+        bilinear_negative[0] <= point_negative[4];
         bilinear_negative[1] <= bilinear_negative[0];
     end
     for (genvar axis = 0; axis < 2; ++axis) begin : bilinear_digit
         always_ff @(posedge clk) if (stream_advance && bilinear_stream) begin
-            bilinear_partial[0][axis] <= divide_two_bits(point_partial[7][axis], point_divisor[7], point_triple[7]);
-            bilinear_partial[1][axis] <= divide_two_bits(bilinear_partial[0][axis], bilinear_divisor[0], bilinear_triple);
+            bilinear_partial[0][axis] <= divide_two_bits(point_partial[4][axis], point_divisor[4]);
+            bilinear_partial[1][axis] <= divide_two_bits(bilinear_partial[0][axis], bilinear_divisor[0]);
         end
         wire [17:0] magnitude = 18'(bilinear_partial[1][axis]);
         assign bilinear_uv[axis] = bilinear_divisor[1] == 0 ? '0 :
                                    bilinear_negative[1][axis] ? -magnitude : magnitude;
     end
     for (genvar axis = 0; axis < 2; ++axis) begin : point_round
-        wire [43:0] partial = point_partial[7][axis];
-        wire tail_nonzero = {partial[43:18], partial[17:14]} >= {4'b0, point_divisor[7]};
+        wire [43:0] partial = point_partial[4][axis];
+        wire tail_nonzero = {partial[43:18], partial[17:14]} >= {4'b0, point_divisor[4]};
         always_ff @(posedge clk) if (point_advance)
-            point_integer[axis] <= point_divisor[7] == 0 ? '0 :
-                point_negative[7][axis] ? -(partial[13:0] + 14'(tail_nonzero)) : partial[13:0];
+            point_integer[axis] <= point_divisor[4] == 0 ? '0 :
+                point_negative[4][axis] ? -(partial[13:0] + 14'(tail_nonzero)) : partial[13:0];
     end
-    always_ff @(posedge clk) if (point_advance) begin
-        point_u <= wrap_coord(15'($signed(point_integer[0])) >>> (4'd10 - width_log),
-                              width_mask, width_log, clamp_u, flip_u);
-        point_v <= wrap_coord(15'($signed(point_integer[1])) >>> (4'd10 - height_log),
-                              height_mask, height_log, clamp_v, flip_v);
-    end
-    for (genvar i = 0; i < 10; ++i) begin : point_interleave
-        assign point_morton[2*i+:2] = {point_u[i] & minor_mask[i], point_v[i] & minor_mask[i]};
+    wire signed [14:0] stream_x = point_mode ?
+        15'($signed(point_integer[0])) >>> (4'd10-width_log) : $signed(bilinear_u[0][19:5]);
+    wire signed [14:0] stream_y = point_mode ?
+        15'($signed(point_integer[1])) >>> (4'd10-height_log) : $signed(bilinear_v[0][19:5]);
+    always_ff @(posedge clk) if (stream_advance) begin
+        stream_u <= wrap_coord(stream_x, width_mask, width_log, clamp_u, flip_u);
+        stream_v <= wrap_coord(stream_y, height_mask, height_log, clamp_v, flip_v);
+        stream_index <= texture_index(stream_u, stream_v);
     end
 
     // The cache returns in order with no response backpressure. Reserve a
@@ -531,15 +558,12 @@ module fes_holly_texture (
             bilinear_v[i] <= bilinear_v[i-1];
         end
         bilinear_zero <= {bilinear_zero[1:0], bilinear_divisor[1] == 0};
-        first_u <= wrap_coord($signed(bilinear_u[0][19:5]), width_mask, width_log, clamp_u, flip_u);
-        first_v <= wrap_coord($signed(bilinear_v[0][19:5]), height_mask, height_log, clamp_v, flip_v);
         first_right <= wrap_coord($signed(bilinear_u[0][19:5]) + 15'sd1, width_mask, width_log, clamp_u, flip_u);
         first_lower <= wrap_coord($signed(bilinear_v[0][19:5]) + 15'sd1, height_mask, height_log, clamp_v, flip_v);
-        first_index <= texture_index(first_u, first_v);
         first_quad <= !linear_texture && direct_word_base[3:0] == 0 &&
-                      first_u[9:2] == first_right[9:2] && first_v[9:2] == first_lower[9:2];
-        first_offsets[1] <= {first_right[1], first_v[1], first_right[0], first_v[0]};
-        first_offsets[2] <= {first_u[1], first_lower[1], first_u[0], first_lower[0]};
+                      stream_u[9:2] == first_right[9:2] && stream_v[9:2] == first_lower[9:2];
+        first_offsets[1] <= {first_right[1], stream_v[1], first_right[0], stream_v[0]};
+        first_offsets[2] <= {stream_u[1], first_lower[1], stream_u[0], first_lower[0]};
         first_offsets[3] <= {first_right[1], first_lower[1], first_right[0], first_lower[0]};
     end
     wire filter_zero = bilinear_stream ? bilinear_zero[2] : divisor == 0;
@@ -863,7 +887,7 @@ module fes_holly_texture (
             request_count <= 1;
             quad_mode <= first_quad;
             quad_offsets <= first_offsets;
-            texel_index <= first_index;
+            texel_index <= stream_index;
         end else if (advance_address) begin
             address_valid <= {address_valid[1:0], request_count < tap_count};
             if (request_count < tap_count) begin

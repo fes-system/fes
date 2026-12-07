@@ -101,10 +101,11 @@ layouts share the same selection logic. Other lists still sample the largest
 level. Per-fragment LOD and trilinear filtering are not implemented.
 The sampler computes perspective UVs
 from raster edge weights and reciprocal depth. Registered normalization and
-DSP stages prepare successive fragments in parallel, including direct and VQ
-bilinear samples with constant shade. For point samples with
-constant shade, a seven-stage radix-four U/V pipeline preserves the exact
-texel coordinate, including negative values. A two-entry address queue
+DSP stages prepare successive fragments in parallel. Direct and VQ bilinear
+samples with constant shade share the radix-four divider with point samples.
+The first six quotient digits reuse three two-cycle stages and accept a new
+U/V pair every two clocks. Point sampling preserves the exact texel coordinate,
+including negative values. A two-entry address queue
 keeps cache and VRAM snoop backpressure out of the divider's enable path.
 The sampler reserves output slots before issuing reads. A 16-entry raster
 queue keeps tile positions in order while samples are in flight. For

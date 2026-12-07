@@ -85,7 +85,13 @@ module fes_holly_mip_metric (
     wire [5:0] lhs_top = leading(gradient), rhs_top = leading(depth_term);
     wire signed [10:0] delta = 11'($signed({1'b0,lhs_top})) - 11'($signed({1'b0,rhs_top})) +
                                 power + 11'(square_exponent);
-    wire lhs_less = (gradient << (6'd39-lhs_top)) < (depth_term << (6'd39-rhs_top));
+    // Align the smaller leading-bit position to the larger one. Only
+    // the operand with the smaller position needs a barrel shifter.
+    wire depth_shifts = lhs_top >= rhs_top;
+    wire [5:0] align = depth_shifts ? lhs_top-rhs_top : rhs_top-lhs_top;
+    wire [39:0] aligned = (depth_shifts ? depth_term : gradient) << align;
+    wire [39:0] unshifted = depth_shifts ? gradient : depth_term;
+    wire lhs_less = depth_shifts ? unshifted < aligned : aligned < unshifted;
     wire signed [10:0] half_log = (delta >>> 1) - $signed({10'b0, (!delta[0] && lhs_less)});
 
     // At most one span is in this engine. Spend five cycles on both

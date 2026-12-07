@@ -36,12 +36,13 @@ module fes_holly_mip_planes (
         for (int i=16;i<49;i++) if (values[i]) shift = 6'(i-15);
         return shift;
     endfunction
-    function automatic mant_t resize(input edge_t value, input logic [5:0] shift);
+    function automatic mant_t resize(input logic [48:0] abs_value,
+                                    input logic negative, input logic [5:0] shift);
         logic [18:0] window;
         mant_t scaled;
-        window = 19'({magnitude(value),1'b0} >> shift);
+        window = 19'({abs_value,1'b0} >> shift);
         scaled = $signed(window[18:1]) + $signed({17'b0,window[0]});
-        return value[48] ? -scaled : scaled;
+        return negative ? -scaled : scaled;
     endfunction
 
     logic e_valid, busy;
@@ -75,37 +76,37 @@ module fes_holly_mip_planes (
     end
 
     logic [48:0] edge_magnitudes;
-    logic [5:0] common_edge_shift;
     logic [5:0] dispatch_shift;
-    always_comb begin
-        edge_magnitudes = 0;
-        for (int axis=0;axis<3;axis++) for (int n=0;n<3;n++)
-            edge_magnitudes |= magnitude(edge_vectors[axis][n]);
-    end
-    assign common_edge_shift = shift_for_16(edge_magnitudes);
-
-    // Stream the three vertices of one axis through the shared dot-product lane.
     logic [1:0] source_axis, source_vertex;
-    logic dispatch_valid;
+    logic scan_valid, dispatch_valid;
+    logic [48:0] normal_magnitude;
+    mant_t norm_mant;
+    wire [48:0] edge_or = edge_magnitudes | normal_magnitude;
+    wire last_vertex = source_vertex == 2;
+    wire last_axis = source_axis == 2;
     always_ff @(posedge clk) begin
         if (reset) begin
+            scan_valid <= 0;
             dispatch_valid <= 0;
             source_axis <= 0;
             source_vertex <= 0;
         end else if (e_valid) begin
-            dispatch_valid <= 1;
+            scan_valid <= 1;
             source_axis <= 0;
             source_vertex <= 0;
-        end else if (dispatch_valid) begin
-            if (source_vertex == 2) begin
-                source_vertex <= 0;
-                if (source_axis == 2) dispatch_valid <= 0;
-                else source_axis <= source_axis + 1'b1;
-            end else source_vertex <= source_vertex + 1'b1;
-        end
-        if (e_valid) begin
+            edge_magnitudes <= 0;
             dispatch <= captured;
-            dispatch_shift <= common_edge_shift;
+        end else if (scan_valid || dispatch_valid) begin
+            if (scan_valid) edge_magnitudes <= edge_or;
+            if (last_vertex) begin
+                source_vertex <= 0;
+                if (last_axis) begin
+                    source_axis <= 0;
+                    scan_valid <= 0;
+                    dispatch_valid <= scan_valid;
+                    if (scan_valid) dispatch_shift <= shift_for_16(edge_or);
+                end else source_axis <= source_axis + 1'b1;
+            end else source_vertex <= source_vertex + 1'b1;
         end
     end
 `ifdef VERILATOR
@@ -125,7 +126,7 @@ module fes_holly_mip_planes (
         z_valid <= !reset && dispatch_valid;
         dot_valid <= !reset && z_valid;
         if (dispatch_valid) begin
-            weighted <= resize(edge_vectors[source_axis][source_vertex],dispatch_shift) * $signed({1'b0,dispatch.z[source_vertex]});
+            weighted <= norm_mant * $signed({1'b0,dispatch.z[source_vertex]});
             z_axis <= source_axis;
             z_vertex <= source_vertex;
             z_desc <= dispatch.desc;
@@ -160,7 +161,12 @@ module fes_holly_mip_planes (
             default: norm_value = v_sums[norm_axis];
         endcase
     end
-    wire mant_t norm_mant = resize(edge_t'(norm_value), norm_plane == 0 ? w_shift_q : uv_shift_q);
+    // No edge output is needed once the dot lane has handed off its sums.
+    // Reuse the same absolute value, barrel shifter and rounding there.
+    wire edge_t normal_input = norm_active ? edge_t'(norm_value) : edge_vectors[source_axis][source_vertex];
+    assign normal_magnitude = magnitude(normal_input);
+    assign norm_mant = resize(normal_magnitude, normal_input[48],
+                              norm_active ? (norm_plane == 0 ? w_shift_q : uv_shift_q) : dispatch_shift);
     wire sum_t depth_next = sum_t'(weight_dot) + (dot_vertex == 0 ? '0 : depth_acc);
     wire sum_t u_next = sum_t'(u_dot) + (dot_vertex == 0 ? '0 : u_acc);
     wire sum_t v_next = sum_t'(v_dot) + (dot_vertex == 0 ? '0 : v_acc);
