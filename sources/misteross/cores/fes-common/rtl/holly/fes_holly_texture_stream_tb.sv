@@ -18,12 +18,13 @@ module fes_holly_texture_stream_tb;
     logic linear_texture, packed_gouraud, half_offset, stall, vq, mipmapped;
     logic [3:0] mip_drop = 0;
     logic mip_pending = 0;
-    logic test_vram_write = 0, test_index_override = 0, test_book_override = 0;
+    logic test_invalidate = 0, test_vram_write = 0, test_index_override = 0, test_book_override = 0;
     logic [22:0] test_write_word;
     logic [15:0] test_index_data;
+    int test_index_address = VQ_TEST_INDEX;
     logic [2:0][31:0] face;
     logic [2:0][23:0] offset;
-    int sent, received, clock_count, test_batch, vq_quads, vq_pairs, decoded_hits;
+    int sent, received, clock_count, test_batch, vq_quads, vq_pairs, decoded_hits, raw_hits, taken;
     logic active;
     logic [31:0] expected [SAMPLES];
 
@@ -38,7 +39,7 @@ module fes_holly_texture_stream_tb;
 
     fes_holly_texture dut (
         .perspective_dividing(dividing), .clk, .reset,
-        .invalidate_all(1'b0), .write_valid(test_vram_write), .write_word(test_write_word), .write_span(3'b0),
+        .invalidate_all(test_invalidate), .write_valid(test_vram_write), .write_word(test_write_word), .write_span(3'b0),
         .fragment_valid, .fragment_ready, .weights, .depth, .u, .v, .material,
         .texture_format, .linear_texture, .packed_gouraud, .half_offset, .vq, .mipmapped, .mip_drop, .mip_pending,
         .vertex_colors(face), .vertex_offsets(offset),
@@ -46,7 +47,7 @@ module fes_holly_texture_stream_tb;
     );
 
     function automatic logic [15:0] memory_texel(input int address);
-        if (test_index_override && address == VQ_TEST_INDEX) return test_index_data;
+        if (test_index_override && address == test_index_address) return test_index_data;
         if (test_book_override && address == VQ_TEST_BOOK) return 16'h7654;
         return 16'(((address << 1)*17573) ^ (address >> 4));
     endfunction
@@ -138,6 +139,7 @@ module fes_holly_texture_stream_tb;
         for (int i = 0; i < 4; ++i)
             rgba[i] = lookup(x + (i & 1), y + (i >> 1), dw, dh);
         shade = packed_gouraud && d != 0 ? face[0] : material[51:20];
+        if (test_batch == 445) shade = w[2] != 0 ? face[2] : w[1] != 0 ? face[1] : face[0];
         for (int i = 0; i < 4; ++i) begin
             int row0, row1;
             row0 = ((32-fx)*int'(rgba[0][8*i+:8]) + fx*int'(rgba[1][8*i+:8])) >> 5;
@@ -145,10 +147,30 @@ module fes_holly_texture_stream_tb;
             su = material[62] ? ((32-fy)*row0 + fy*row1) >> 5 : int'(rgba[0][8*i+:8]);
             sv = int'(shade[8*i+:8]);
             ch = ((su + int'(i == 3 && su == 255)) * (sv + int'(sv == 255))) >> 8;
-            if (i < 3) ch += int'(offset[0][8*i+:8]);
+            if (i < 3) ch += int'(offset[test_batch == 445 ? (w[2] != 0 ? 2 : w[1] != 0 ? 1 : 0) : 0][8*i+:8]);
             predict[8*i+:8] = ch > 255 ? 8'hff : 8'(ch);
         end
     endfunction
+
+    assert property (@(posedge clk) disable iff (reset)
+        color_valid && !color_ready |=> color_valid && $stable(color));
+
+    task automatic change_footprint_index(input int first_changed_sample);
+        logic [31:0] old_color;
+        old_color = expected[first_changed_sample];
+        // The mipmapped 8x8 level follows six smaller index bytes.
+        test_index_address = VQ_TEST_INDEX + 3;
+        test_write_word = 23'(test_index_address / 2);
+        test_index_data = memory_texel(test_index_address) ^ 16'h00ff;
+        test_index_override = 1;
+        test_vram_write = 1;
+        #1;
+        assert (!dut.footprint_hit);
+        for (int n=first_changed_sample; n<SAMPLES; n++)
+            expected[n] = predict(weight_set[n]);
+        assert (expected[first_changed_sample] != old_color)
+            else $fatal(1, "index mutation must change sample %0d", first_changed_sample);
+    endtask
 
     always @(posedge clk) begin
         clock_count <= clock_count + 1;
@@ -161,10 +183,14 @@ module fes_holly_texture_stream_tb;
             vq_quads <= 0;
             vq_pairs <= 0;
             decoded_hits <= 0;
+            raw_hits <= 0;
+            taken <= 0;
         end else begin
             if (fragment_valid && fragment_ready) sent <= sent + 1;
-            if (vq && dut.quad_response && dut.vq_quad) vq_quads <= vq_quads + 1;
-            if (vq && dut.quad_response && dut.vq_second_half) vq_pairs <= vq_pairs + 1;
+            if (vq && dut.quad_response && !dut.footprint_hit && dut.vq_quad) vq_quads <= vq_quads + 1;
+            if (vq && dut.quad_response && !dut.footprint_hit && dut.vq_second_half) vq_pairs <= vq_pairs + 1;
+            if (dut.take_uv) taken <= taken + 1;
+            if (dut.footprint_hit) raw_hits <= raw_hits + 1;
             if (dut.decoded_vq_hit) decoded_hits <= decoded_hits + 1;
             if (color_valid && color_ready) begin
                 assert (received < sent && color == expected[received])
@@ -309,9 +335,21 @@ module fes_holly_texture_stream_tb;
                 @(negedge clk);
                 test_vram_write = 0;
             end
+            if (batch == 439) begin
+                // Three different fractions of the same quad, chosen by weights.
+                u = {18'd1856,18'd960,18'd192};
+                v = {18'd256,18'd832,18'd1728};
+            end
+            if (batch == 445) begin
+                // Four separate taps and a different shade/offset for each sample.
+                packed_gouraud = 1;
+                face = {32'hff80c0ff,32'hff40c050,32'hffb09020};
+                offset = {24'h050306,24'h010b08,24'h100503};
+            end
             for (int n = 0; n < SAMPLES; ++n) begin
                 for (int i = 0; i < 3; ++i)
-                    weight_set[n][i] = batch >= 439 ? (35'd1 << 30) :
+                    weight_set[n][i] = (batch inside {439,445}) ? (i==n%3 ? (35'd1 << 30) : 0) :
+                                       batch >= 439 ? (35'd1 << 30) :
                                        n % 17 == 0 ? 0 : 35'({$urandom,$urandom} >> ($urandom_range(0,25)));
                 expected[n] = predict(weight_set[n]);
             end
@@ -332,6 +370,32 @@ module fes_holly_texture_stream_tb;
                 mip_drop = 4'((batch-449) % 4);
                 mip_pending = 0;
             end else active = 1;
+            if (batch == 440) begin
+                do @(negedge clk); while (!dut.footprint_pending);
+                test_invalidate = 1;
+                #1; assert (!dut.footprint_hit);
+                @(negedge clk);
+                test_invalidate = 0;
+                assert (!dut.footprint_valid);
+            end
+            if (batch == 445) begin
+                // Only tap zero reads the changed byte. Once the sampler
+                // has consumed it, this sample keeps its old top-left texel.
+                do @(negedge clk); while (!dut.footprint_response || dut.response_tap != 1);
+                change_footprint_index(taken);
+                @(negedge clk);
+                test_vram_write = 0;
+                assert (!dut.footprint_fill && !dut.footprint_valid);
+                do @(negedge clk); while (!dut.take_uv);
+                assert (!dut.footprint_valid);
+                // Then invalidate a previously matched first request before
+                // raw data can be consumed. It must issue fresh VQ reads.
+                do @(negedge clk); while (!dut.footprint_pending);
+                change_footprint_index(taken-1);
+                @(negedge clk);
+                test_vram_write = 0;
+                assert (!dut.footprint_valid);
+            end
             if (batch == 448) begin
                 do @(negedge clk); while (dut.vq_state != dut.VQ_TEXEL_WAIT || dut.cache_texel_valid);
                 assert (dut.decoded_fill_allowed && dut.decoded_vq_valid == 0);
@@ -365,10 +429,12 @@ module fes_holly_texture_stream_tb;
                 assert (decoded_hits == (batch == 467 ? SAMPLES : SAMPLES - 1))
                     else $fatal(1, "folded VQ collision in batch %0d: %0d hits", batch, decoded_hits);
             if (batch inside {439, 440, 444, 445}) begin
-                assert (vq_quads == (batch == 439 ? SAMPLES : 0))
+                assert (vq_quads == (batch == 439 ? SAMPLES - raw_hits : 0))
                     else $fatal(1, "VQ quad used for %0d out of %0d samples in batch %0d", vq_quads, SAMPLES, batch);
-                assert (vq_pairs == ((batch inside {440, 444}) ? SAMPLES : 0))
+                assert (vq_pairs == ((batch inside {440, 444}) ? SAMPLES - raw_hits : 0))
                     else $fatal(1, "VQ pair used for %0d out of %0d samples in batch %0d", vq_pairs, SAMPLES, batch);
+                assert (raw_hits >= SAMPLES - 5);
+                $display("Raw footprint reuse batch %0d: %0d/%0d",test_batch,raw_hits,SAMPLES);
                 $display("48 VQ bilinear lookups retired in %0d clocks (%0d one-block, %0d two-block)",
                          clock_count - start_cycle, vq_quads, vq_pairs);
             end

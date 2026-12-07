@@ -73,7 +73,10 @@ module fes_holly_texture (
     logic [1:0] vq_lane;
     logic vq_quad, vq_pair, vq_pair_x;
     logic [15:0] vq_pair_tl, vq_pair_other;
-    wire vq_first_half = vq && vq_pair && response_tap == 0;
+    logic footprint_valid, footprint_pending, footprint_fill;
+    logic [3:0][15:0] footprint_data;
+    wire footprint_hit = footprint_pending && footprint_valid && !write_valid && !invalidate_all;
+    wire vq_first_half = vq && vq_pair && response_tap == 0 && !footprint_hit;
     wire vq_second_half = vq && vq_pair && response_tap != 0;
     logic [3:1][1:0] vq_quad_lanes;
     logic [3:1][15:0] adjacent_texels;
@@ -129,7 +132,7 @@ module fes_holly_texture (
     wire take_bilinear = bilinear_stream && bilinear_valid[4] && filter_accept && !mip_pending;
     wire take_uv = take_full || take_bilinear;
     wire direct_texel = point_response || (sample_state == FETCH && texel_valid && !bilinear);
-    wire filter_quad = vq ? vq_quad || vq_second_half : quad_mode;
+    wire filter_quad = vq ? footprint_hit || vq_quad || vq_second_half : quad_mode;
     wire quad_response = sample_state == FETCH && texel_valid && filter_quad;
     wire horizontal_pair = sample_state == FETCH && bilinear && texel_valid &&
                            (filter_quad || response_tap[0]);
@@ -675,7 +678,7 @@ module fes_holly_texture (
     wire vq_block_fill = vq && sample_state == FETCH && vq_state == VQ_TEXEL_WAIT && cache_texel_valid;
     wire vq_block_way = vq_block_hit[1];
     wire vq_block_replace = vq_block_valid[0] && (!vq_block_valid[1] || !vq_block_recent);
-    wire vq_request = sample_state == FETCH && ((vq_state == VQ_INDEX && !vq_memo_hit && !decoded_vq_hit) ||
+    wire vq_request = sample_state == FETCH && !footprint_hit && ((vq_state == VQ_INDEX && !vq_memo_hit && !decoded_vq_hit) ||
                                                 (vq_state == VQ_TEXEL && !vq_block_reuse));
 
     // The cache returns the requested lane first and the other three
@@ -716,7 +719,7 @@ module fes_holly_texture (
             vq_rotated[vq_quad_lanes[lane] ^ vq_lane];
     end
     assign texel = local_vq ? vq_local_block[vq_lane] : cache_texel;
-    assign texel_valid = vq ? local_vq || vq_block_fill : cache_texel_valid;
+    assign texel_valid = vq ? footprint_hit || local_vq || vq_block_fill : cache_texel_valid;
     always_ff @(posedge clk) begin
         if (reset || invalidate_all || write_valid) vq_block_valid <= 0;
         else if (vq_block_fill) begin
@@ -737,7 +740,7 @@ module fes_holly_texture (
             for (int i = 1; i <= 3; i++)
                 vq_quad_lanes[i] <= single_texel ? 2'b11 : first_offsets[i][1:0];
             vq_state <= VQ_INDEX;
-        end else if (reset || !vq || sample_state != FETCH) begin
+        end else if (reset || !vq || sample_state != FETCH || footprint_hit) begin
             vq_state <= VQ_ADDRESS;
             vq_quad <= 0;
             vq_pair <= 0;
@@ -807,10 +810,42 @@ module fes_holly_texture (
     // Crossing one VQ block boundary supplies two taps from each response.
     // Reassemble the same four lanes before horizontal interpolation.
     wire [15:0] pair_other = vq_pair_x ? adjacent_texels[2] : adjacent_texels[1];
-    wire [15:0] quad_tl = vq_second_half ? vq_pair_tl : texel;
-    wire [15:0] quad_tr = vq_second_half ? (vq_pair_x ? texel : vq_pair_other) : adjacent_texels[1];
-    wire [15:0] quad_bl = vq_second_half ? (vq_pair_x ? vq_pair_other : texel) : adjacent_texels[2];
-    wire [15:0] quad_br = vq_second_half ? pair_other : adjacent_texels[3];
+    wire [3:0][15:0] gathered;
+    assign gathered[0] = vq_second_half ? vq_pair_tl : texel;
+    assign gathered[1] = vq_second_half ? (vq_pair_x ? texel : vq_pair_other) : adjacent_texels[1];
+    assign gathered[2] = vq_second_half ? (vq_pair_x ? vq_pair_other : texel) : adjacent_texels[2];
+    assign gathered[3] = vq_second_half ? pair_other : adjacent_texels[3];
+    wire [15:0] quad_tl, quad_tr, quad_bl, quad_br;
+    assign {quad_br, quad_bl, quad_tr, quad_tl} = footprint_hit ? footprint_data : gathered;
+
+    // Fractions, color format and shading belong to the new fragment. Only
+    // the address mapping and unwrapped integer origin identify the raw four taps.
+    wire [33:0] footprint_config = {material[19:0], material[61:58], width_log, height_log,
+                                    linear_texture, mipmapped};
+    logic [33:0] previous_config;
+    wire footprint_match = footprint_valid && footprint_config == previous_config &&
+                           tex_u[19:5] == sample_u && tex_v[19:5] == sample_v;
+    wire footprint_response = vq && bilinear && sample_state == FETCH && texel_valid && !footprint_hit;
+    always_ff @(posedge clk) begin
+        if (take_uv) previous_config <= footprint_config;
+        if (reset || write_valid || invalidate_all) begin
+            footprint_pending <= 0;
+            footprint_valid <= 0;
+            footprint_fill <= 0;
+        end else if (take_uv) begin
+            footprint_pending <= vq && bilinear && footprint_match;
+            footprint_valid <= vq && bilinear && footprint_match;
+            footprint_fill <= vq && bilinear;
+        end else begin
+            footprint_pending <= 0;
+            if (footprint_response && footprint_fill && (filter_quad || (&response_tap)))
+                footprint_valid <= 1;
+        end
+        if (footprint_response && filter_quad)
+            footprint_data <= gathered;
+        else if (footprint_response && !vq_first_half)
+            footprint_data[response_tap] <= texel;
+    end
     assign filter_a = sample_state == QUAD_ROW1 ? quad_row1[0] :
                       filter_quad ? expand_texel(quad_tl, texture_format) : left_texel;
     assign filter_b = sample_state == QUAD_ROW1 ? quad_row1[1] :
