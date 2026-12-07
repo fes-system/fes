@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from boards.de25nano.dreamcast import build, signoff
 from boards.de25nano.scanout.video_outputs import MODELS
@@ -10,6 +11,36 @@ from scripts.fes_build_common import BuildError
 
 
 class DreamcastSdramSignoffTests(unittest.TestCase):
+    def test_fb_calibration_needs_fitted_clear_enable_and_data_pins(self):
+        bit, ready = signoff.FB_BIT, signoff.CAL_READY
+        controls = (ready, signoff.GUEST + 'controller_sync[1]', signoff.RELEASES['fabric'][0],
+                    signoff.PVR_CONSOLE + 'boot_loader|running')
+        pairs = [(signoff.CAL_META, ready, 'd', 'd'), (ready, bit, 'ena', 'sclr'),
+                 (signoff.FB_DATA, bit, 'd', 'd'), (bit, signoff.FB_PENDING, 'd', 'd')]
+        rows = [f'sclr\t{bit}\t{control}' for control in controls]
+        for model in MODELS:
+            for start, end, setup, hold in pairs:
+                for kind, pin in [('setup', setup), ('hold', hold)]:
+                    rows.append('\t'.join(('path', model, kind, start, end, pin, '1', signoff.BUS, signoff.BUS)))
+        cases = {(model, '1') for model in MODELS}
+        with tempfile.TemporaryDirectory() as temp, patch.object(signoff, 'verify_reviewed_source') as source:
+            evidence = Path(temp) / signoff.FB_REPORT
+            text = '\n'.join(rows) + '\n'
+            evidence.write_text(text)
+            self.assertEqual(signoff.verify_fb_clear(evidence.parent, Path(temp), cases), cases)
+            self.assertCountEqual([c.args[1:] for c in source.call_args_list],
+                                  [('dreamcast/' + name, sha) for name, sha in signoff.FB_CLEAR_SOURCES.items()])
+            for invalid in (text.replace('controller_sync[1]', 'controller_sync[0]'), '\n'.join(rows[1:]),
+                            text + rows[-1] + '\n', text.replace('\tena\t', '\td\t'),
+                            text.replace('\tsclr\t', '\tena\t'), text.replace('\t1\t', '\t-1\t'),
+                            text.replace(signoff.BUS, signoff.CPU), text.replace('write_data[23]', 'write_data[24]')):
+                evidence.write_text(invalid)
+                with self.assertRaises(BuildError):
+                    signoff.verify_fb_clear(evidence.parent, Path(temp), cases)
+            evidence.write_text(text)
+            with self.assertRaises(BuildError):
+                signoff.verify_fb_clear(evidence.parent, Path(temp), {(next(iter(MODELS)), '2')})
+
     def test_only_exact_diagnostic_snapshots_are_pipelining_advisories(self):
         names = list(signoff.TRACE_SNAPSHOT_BUSES)
         rule = 'FLP-40006 - Pipelining Registers That Might Be Recoverable'
@@ -19,7 +50,11 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
                ''.join(f'; {name} ; -1 ; 8.9 ; {signoff.TRACE_SNAPSHOT_BUSES[name][1]} ; ;\n' for name in names))
         self.assertEqual([r[0] for r in signoff.trace_snapshot_rows(drc)], names)
         self.assertEqual(signoff.trace_snapshot_rows(f'; {rule} ; Low ; 0 ; 0 ; resource-usage ;\n'), [])
+        shorter = drc.replace('32 ;', '31 ;')
+        self.assertTrue(signoff.needs_started_bits(signoff.trace_snapshot_rows(shorter)))
+        self.assertFalse(signoff.needs_started_bits(signoff.trace_snapshot_rows(drc)))
         for invalid in (
+            drc.replace('32 ;', '30 ;'),
             drc.replace(names[0], names[1]),
             drc.replace(names[0], names[0].replace('gdrom|', 'machine|')),
             drc.replace('25 ;', '24 ;', 1),
@@ -79,6 +114,47 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
                 signoff.verify_trace_snapshot_buses(reports, names)
             topology.write_text('')
             self.assertEqual(signoff.verify_trace_snapshot_buses(reports, []), {})
+
+    def test_partial_advisory_requires_timing_for_every_physical_timestamp_bit(self):
+        rows = []
+        for model in MODELS:
+            for bit in range(32):
+                stage = f'{signoff.STARTED}[{bit}]'
+                counter = f'{signoff.TRACE_SCOPE}ticks[{bit}]'
+                retired = f'{signoff.TRACE_SCOPE}retired_raster[1][{bit}]'
+                for role, a, b in [('data-in', counter, stage), ('worst-in', counter, stage),
+                                   ('data-out', stage, retired), ('worst-out', stage, retired)]:
+                    for kind in ('setup', 'hold'):
+                        rows.append('\t'.join((model, str(bit), role, kind, a, b, '0.15', signoff.BUS, signoff.BUS)))
+        with tempfile.TemporaryDirectory() as temp:
+            family_rows = []
+            for name in [signoff.STARTED_SLOT] + [f'{signoff.TRACE_SCOPE}ticks[{i}]' for i in range(32)]:
+                family_rows += ['\t'.join((role, name, name)) for role in ('original', 'family')]
+                if name != signoff.STARTED_SLOT:
+                    family_rows.append('\t'.join(('data', name, name)))
+            family = '\n'.join(family_rows)
+            topology = Path(temp) / signoff.STARTED_PEERS
+            topology.write_text(family)
+            destination = Path(temp) / signoff.STARTED_REPORT
+            destination.write_text('\n'.join(rows))
+            signoff.verify_started_bits(Path(temp))
+            counter = signoff.TRACE_SCOPE + 'ticks[1]'
+            duplicate = counter + '~DUPLICATE'
+            selected = family.replace(f'data\t{counter}\t{counter}', f'data\t{counter}\t{duplicate}')
+            topology.write_text(selected)
+            destination.write_text('\n'.join(rows).replace(counter, duplicate))
+            with self.assertRaises(BuildError):
+                signoff.verify_started_bits(Path(temp))
+            topology.write_text(selected + f'\nfamily\t{counter}\t{duplicate}')
+            signoff.verify_started_bits(Path(temp))
+            topology.write_text(family)
+            for invalid in (rows[:-1], rows + rows[:1],
+                            [rows[0].replace('ticks[0]', 'ticks[1]'), *rows[1:]],
+                            [rows[0].replace('0.15', '-0.1'), *rows[1:]],
+                            [rows[0].replace(signoff.BUS, signoff.CPU, 1), *rows[1:]]):
+                destination.write_text('\n'.join(invalid))
+                with self.assertRaises(BuildError):
+                    signoff.verify_started_bits(Path(temp))
 
     def test_managed_wrappers_keep_reviewed_trace_and_pcm_connections(self):
         compiled = 'dreamcast/fes_de25_dreamcast_system.sv'

@@ -43,6 +43,10 @@ foreach name $candidates {dict set pvr_tension $name [exact_register $name]}
 set trace_loads [open [file join $output trace-snapshot-loads.tsv] w]
 set trace_timing [open [file join $output trace-snapshot-timing.tsv] w]
 set trace_regs [dict create]
+set fb_bus {dreamcast_guest|console|gdrom|fb_sof1}
+set fb_bit {dreamcast_guest|console|gdrom|fb_sof1[23]}
+set fb_clear {dreamcast_guest|calibration_sync[1]}
+set fb_clear_seen 0
 foreach {bus width} $trace_banks {
     set collection [get_registers -nowarn "$bus*"]
     if {[get_collection_size $collection] != $width} {error "unexpected render trace bus register width: $bus"}
@@ -168,6 +172,41 @@ if {$wave_enabled} {
     # only the registered read output. The guest rdata and handshake remain.
     set wave_reply_dst [get_registers "${wave_scope}rdata* ${wave_scope}reply_sync*"]
 }
+# The Python collector provisions this extra report only for a 31-wide
+# advisory on the 32-bit timestamp. The signed receipt requires its contents.
+set bit_file [file join $output started-bits.tsv]
+# With an exact filter, the default query includes registers that Quartus
+# duplicated from that original. -no_duplicates gives just the original.
+proc timestamp_register_family {output original} {
+    foreach {kind options} {original {-no_duplicates} family {}} {
+        foreach_in_collection reg [get_registers -nowarn {*}$options $original] {
+            puts $output [join [list $kind $original [get_node_info -name $reg]] "\t"]
+        }
+    }
+}
+set bit_chains [dict create]
+if {[file exists $bit_file]} {
+    set bit_timing [open $bit_file w]
+    set bit_peers [open [file join $output started-peers.tsv] w]
+    timestamp_register_family $bit_peers {dreamcast_guest|console|machine|pvr_config|write_slot[2]}
+    set scope {dreamcast_guest|console|gdrom|}
+    for {set bit 0} {$bit < 32} {incr bit} {
+        set counter [format {%sticks[%d]} $scope $bit]
+        set stage [exact_register [format {%sstarted[%d]} $scope $bit]]
+        set retired [exact_register [format {%sretired_raster[1][%d]} $scope $bit]]
+        set tick_inputs {}
+        foreach_in_collection peer [get_fanins $stage] {
+            set name [get_node_info -name $peer]
+            if {[string first "${scope}ticks" $name] == 0} {lappend tick_inputs $name}
+        }
+        if {[llength $tick_inputs] != 1} {error "ambiguous fitted timestamp data for bit $bit"}
+        set fitted [lindex $tick_inputs 0]
+        puts $bit_peers [join [list data $counter $fitted] "\t"]
+        timestamp_register_family $bit_peers $counter
+        dict set bit_chains $bit [list [exact_register $fitted] $stage $retired]
+    }
+    close $bit_peers
+}
 set corners [get_available_operating_conditions]
 if {[get_collection_size $corners] != 4} {error "unexpected timing corners"}
 set selector {dreamcast_guest|memory|emif_lpddr4b|emif_qsys_emif_ddr4a_0*arch_0*hmc_core_reg}
@@ -175,12 +214,31 @@ foreach_in_collection corner $corners {
     set_operating_conditions $corner
     update_timing_netlist
     set model [get_operating_conditions_info -display_name $corner]
+    dict for {bit nodes} $bit_chains {
+        lassign $nodes counter stage retired
+        foreach {role selector} [list data-in [list -from $counter -to $stage] \
+                data-out [list -from $stage -to $retired] worst-in [list -to $stage] worst-out [list -from $stage]] {
+            foreach kind {setup hold} {
+                set paths [get_timing_paths -$kind {*}$selector -npaths 1]
+                if {[get_collection_size $paths] != 1} {error "missing $kind $role timestamp bit $bit at $model"}
+                foreach_in_collection path $paths {
+                    puts $bit_timing [join [list $model $bit $role $kind \
+                        [get_node_info -name [get_path_info -from $path]] [get_node_info -name [get_path_info -to $path]] \
+                        [get_path_info -slack $path] [get_clock_info -name [get_path_info -from_clock $path]] \
+                        [get_clock_info -name [get_path_info -to_clock $path]]] "\t"]
+                }
+            }
+        }
+    }
     dict for {bus reg} $trace_regs {
         foreach direction {-from -to} {
             foreach kind {setup hold} {
                 set paths [get_timing_paths -$kind $direction $reg -npaths 1]
                 if {[get_collection_size $paths] != 1} {error "missing $kind $direction $bus at $model"}
                 foreach_in_collection path $paths {
+                    if {$bus eq $fb_bus && $direction eq "-to" && $kind eq "setup" &&
+                        [get_node_info -name [get_path_info -from $path]] eq $fb_clear &&
+                        [get_node_info -name [get_path_info -to $path]] eq $fb_bit} {set fb_clear_seen 1}
                     puts $trace_timing [join [list $model $bus $direction $kind \
                         [get_node_info -name [get_path_info -from $path]] [get_node_info -name [get_path_info -to $path]] \
                         [get_path_info -slack $path] [get_clock_info -name [get_path_info -from_clock $path]] \
@@ -238,6 +296,47 @@ foreach_in_collection corner $corners {
 close $pvr_timing
 close $timing
 close $trace_timing
+if {$fb_clear_seen} {
+    set fb_file [open [file join $output trace-fb-ready.tsv] w]
+    set cell [get_node_info -cell [exact_register $fb_bit]]
+    if {[get_cell_info -wysiwyg_type $cell] ne "tennm_ff"} {error "unexpected framebuffer trace atom"}
+    foreach_in_collection pin [get_cell_info -in_pins $cell] {
+        if {[get_pin_info -suffix $pin] eq "sclr"} {
+            foreach_in_collection root [get_fanins $pin] {
+                puts $fb_file [join [list sclr $fb_bit [get_node_info -name $root]] "\t"]
+            }
+        }
+    }
+    set fb_pending {dreamcast_guest|console|gdrom|fb_pending_sof[23]}
+    set fb_data {dreamcast_guest|console|machine|pvr_config|write_data[23]}
+    foreach_in_collection corner $corners {
+        set_operating_conditions $corner
+        update_timing_netlist
+        set model [get_operating_conditions_info -display_name $corner]
+        foreach {start end} [list $cal_meta $fb_clear $fb_clear $fb_bit $fb_data $fb_bit $fb_bit $fb_pending] {
+            foreach kind {setup hold} {
+                set paths [get_timing_paths -$kind -from [exact_register $start] -to [exact_register $end] -npaths 1]
+                if {[get_collection_size $paths] != 1} {error "missing directed framebuffer path"}
+                foreach_in_collection path $paths {
+                    set pins {}
+                    foreach_in_collection point [get_path_info -arrival_points $path] {
+                        set node [get_point_info -node $point]
+                        if {$node eq ""} {continue}
+                        set name [get_node_info -name $node]
+                        if {[string first "$end|" $name] == 0} {lappend pins [lindex [split $name |] end]}
+                    }
+                    if {[llength $pins] != 1} {error "ambiguous framebuffer arrival pin"}
+                    puts $fb_file [join [list path $model $kind [get_node_info -name [get_path_info -from $path]] \
+                        [get_node_info -name [get_path_info -to $path]] [lindex $pins 0] [get_path_info -slack $path] \
+                        [get_clock_info -name [get_path_info -from_clock $path]] \
+                        [get_clock_info -name [get_path_info -to_clock $path]]] "\t"]
+                }
+            }
+        }
+    }
+    close $fb_file
+}
+if {[info exists bit_timing]} {close $bit_timing}
 if {$wave_enabled} {close $wave_timing}
 # The path itself must have all the normal corner checks. Independently
 # record its fitted source, direct upload grant and adapter output cone.
