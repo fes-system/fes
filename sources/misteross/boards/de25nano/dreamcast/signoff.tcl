@@ -31,7 +31,9 @@ if {![string is integer -strict $trace_count] || $trace_count < 0 || $trace_coun
     error "invalid fitted render trace snapshot bus count"
 }
 set connection_count [lindex $quartus(args) 4]
-if {![string is integer -strict $connection_count] || $connection_count < 0 || $connection_count > 10} {
+# Four PVR connections and twelve trace connections can be nominated. The
+# query adds evidence only for a directed pair observed in the bus reports.
+if {![string is integer -strict $connection_count] || $connection_count < 0 || $connection_count > 16} {
     error "invalid exact PVR connection count"
 }
 set trace_start [expr {5 + 4 * $connection_count}]

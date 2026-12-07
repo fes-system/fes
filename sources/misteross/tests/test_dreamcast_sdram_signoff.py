@@ -150,6 +150,68 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
             with self.assertRaises(BuildError):
                 check(buses=())
 
+    def test_single_controller_trace_requires_timed_guards_and_the_matching_capture(self):
+        s = signoff
+        clk, rst, bus = s.HOLLY_CLOCK_NODE, s.FABRIC_RELEASE, s.BUS
+        emif_input, d0, d1 = s.EMIF_LOCK + 'din_s1', s.EMIF_META, s.EMIF_READY
+        c0, c1, cal0, cal1 = s.CONTROLLER_META, s.CONTROLLER_READY, s.CAL_META, s.CAL_READY
+        config = s.PVR_MACHINE + 'pvr_config|'
+        slot = config + 'write_slot[4]'
+        start = s.PVR_MACHINE + 'renderer.frame|start_pending'
+        scope = s.TRACE_SCOPE
+        sinks = [(slot, 'started', bit) for bit in (0, 28, 29)]
+        sinks += [(c1, 'fb_sof1', 0), (c1, 'ta_region', 0), (c1, 'ta_region', 18)]
+        trace = {(source, f'{scope}{name}[{bit}]') for source, name, bit in sinks}
+        stages = {(emif_input, d0), (d0, d1), (d1, c0), (rst, c0), (c0, c1), (cal0, cal1)}
+        inputs = {emif_input: {clk, rst}, d0: {clk, rst, emif_input}, d1: {clk, rst, d0},
+                  c0: {clk, rst, d1}, c1: {clk, rst, c0}, cal0: {clk, rst, s.CAL + 'r_cal_done_rst_n'},
+                  cal1: {clk, rst, cal0}}
+        edges = {(node, 'IN', peer) for node, peers in inputs.items() for peer in peers}
+        edges.update((source, 'OUT', sink) for source, sink in stages | trace)
+        for source, name, bit in sinks:
+            register = f'{scope}{name}[{bit}]'
+            dest = s.TRACE_SNAPSHOT_BUSES[scope + name][0]
+            peers = {clk, rst, cal1, c1, s.PVR_CONSOLE + 'boot_loader|running', slot,
+                     config + 'write_slot[6]', config + 'render_pending', config + 'write_pending'}
+            if source == slot:
+                tick = f'{scope}ticks[{bit}]' + ('~DUPLICATE' if bit == 28 else '')
+                peers.update({tick, start, s.TRACE_DECODER})
+            else:
+                peers.add(f'{config}write_data[{bit}]')
+            edges.update((register, 'IN', peer) for peer in peers)
+            edges.add((register, 'OUT', f'{scope}{dest}[{bit}]'))
+        timing = [(corner, kind, src, dst, '0.10', bus, bus) for src, dst in sorted(stages | trace)
+                  for corner in sorted(MODELS) for kind in ('setup', 'hold')]
+        buses = list(s.TRACE_SNAPSHOT_BUSES)
+        with tempfile.TemporaryDirectory() as directory:
+            reports = Path(directory)
+
+            def check(rows=timing, cones=edges):
+                for filename, data in [('pvr-connection-timing.tsv', rows), ('pvr-connection-cones.tsv', cones)]:
+                    (reports / filename).write_text(''.join('\t'.join(row) + '\n' for row in data))
+                return s.verify_fitted_connections(reports, [], {}, buses)
+
+            self.assertEqual(check(), (set(), trace, False))
+            for removed in [(scope + 'started[0]', 'IN', start), (scope + 'started[29]', 'IN', s.TRACE_DECODER),
+                            (scope + 'started[28]', 'IN', scope + 'ticks[28]~DUPLICATE'),
+                            (scope + 'ta_region[18]', 'IN', config + 'write_data[18]'),
+                            (scope + 'fb_sof1[0]', 'IN', config + 'render_pending'),
+                            (slot, 'OUT', scope + 'started[0]')]:
+                with self.subTest(removed=removed), self.assertRaises(BuildError):
+                    check(cones=edges - {removed})
+            for extra in [(c0, 'OUT', s.CONTROLLER_COPY), (emif_input, 'IN', 'unreviewed'),
+                          (cal0, 'OUT', c1), (scope + 'started[29]', 'OUT', scope + 'fb_sof1[0]')]:
+                with self.subTest(extra=extra), self.assertRaises(BuildError):
+                    check(cones=edges | {extra})
+            for source, sink in stages:
+                with self.subTest(missing=(source, sink)), self.assertRaises(BuildError):
+                    check(rows=[row for row in timing if row[2:4] != (source, sink)])
+            for bad in (timing[:-1], [(*timing[0][:4], '-0.001', bus, bus), *timing[1:]],
+                        [(*timing[0][:-1], s.CPU), *timing[1:]],
+                        [(*timing[0][:2], slot, scope + 'started[27]', *timing[0][4:]), *timing[1:]]):
+                with self.assertRaises(BuildError):
+                    check(rows=bad)
+
     def test_only_exact_diagnostic_snapshots_are_pipelining_advisories(self):
         names = list(signoff.TRACE_SNAPSHOT_BUSES)
         rule = 'FLP-40006 - Pipelining Registers That Might Be Recoverable'

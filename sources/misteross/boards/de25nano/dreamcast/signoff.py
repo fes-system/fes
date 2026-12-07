@@ -9,7 +9,7 @@ import subprocess
 from boards.de25nano.scanout import async_inputs as a, machine_findings, video_outputs
 
 HERE = Path(__file__).resolve().parent
-POLICY = 'de25-dreamcast-sidecar-signoff-v10'
+POLICY = 'de25-dreamcast-sidecar-signoff-v11'
 RECIPE = 'boards/de25nano/dreamcast/managed.py'
 GUEST = 'dreamcast_guest|'
 CAL = GUEST + 'calibration|'
@@ -145,11 +145,14 @@ PVR_CONNECTIONS = {
 }
 
 TRACE_DECODER = PVR_MACHINE + 'renderer.frame|decoder|state[0]'
+PVR_CONFIG = PVR_MACHINE + 'pvr_config|'
+TRACE_WRITE_SLOT = PVR_CONFIG + 'write_slot[4]'
 CONTROLLER_META = GUEST + 'controller_sync[0]'
 CONTROLLER_READY = GUEST + 'controller_sync[1]'
 CONTROLLER_COPY = CONTROLLER_READY + '~DUPLICATE'
 EMIF_LOCK = ARCH + 'lock_sync_inst|'
 EMIF_META, EMIF_READY = EMIF_LOCK + 'dreg[0]', EMIF_LOCK + 'dreg[1]'
+EMIF_LOCK_INPUT = EMIF_LOCK + 'din_s1'
 HOLLY_CLOCK_NODE = GUEST + 'fabric_pll|machine_pll|tennm_ph2_iopll~c1cntr_reg'
 EMIF_READY_IP = 'dreamcast/ip/EMIF_Qsys/EMIF_Qsys_emif_ddr4a_0/emif_io96b_lpddr4_510/synth/'
 EMIF_READY_SOURCES = {
@@ -158,18 +161,34 @@ EMIF_READY_SOURCES = {
     EMIF_READY_IP + 'altera_std_synchronizer_nocut.v':
         '2426021d9930d3180478a304b76ec825efcc9c1984140dc5cf85e48e7164a9dd',
 }
+# These sources implement the PVR word decode, frame-begin event and GD-ROM
+# captures in the single-controller-register fit. Both project copies must
+# carry the reviewed bytes when that topology is used.
+TRACE_WRITE_SOURCES = {
+    'dreamcast/fes_dreamcast_pvr_config.sv': 'fcca19f5f0a3b20593b5f8e5a55f81f40acd019dd0c97493e7422091a57577ed',
+    'dreamcast/fes_holly_frame.sv': '22d669267f8a10ce7d6b3742d2f98595639dadae2ba6767b762ef424b6610a29',
+    'dreamcast/fes_sh4_bram_system.sv': 'a81baa92dd2b5981efa20569cf433518c9f8475433de293f0e0df27b0d975242',
+    'dreamcast/fes_dreamcast_gdrom.sv': '152b84f98fa5ddbf813dbe03a46c87cfd4d383555d908fc580f05ea4b5ab29c6',
+}
 TRACE_CONNECTIONS = {
     (TRACE_DECODER, TRACE_SCOPE + 'started[25]'), (TRACE_DECODER, TRACE_SCOPE + 'started[26]'),
     (CAL_READY, TRACE_SCOPE + 'fb_sof1[22]'), (CONTROLLER_COPY, TRACE_SCOPE + 'fb_sof1[8]'),
     (CAL_READY, TRACE_SCOPE + 'ta_region[0]'), (CAL_READY, TRACE_SCOPE + 'ta_region[16]'),
+    (TRACE_WRITE_SLOT, TRACE_SCOPE + 'started[0]'), (TRACE_WRITE_SLOT, TRACE_SCOPE + 'started[28]'),
+    (TRACE_WRITE_SLOT, TRACE_SCOPE + 'started[29]'), (CONTROLLER_READY, TRACE_SCOPE + 'fb_sof1[0]'),
+    (CONTROLLER_READY, TRACE_SCOPE + 'ta_region[0]'), (CONTROLLER_READY, TRACE_SCOPE + 'ta_region[18]'),
 }
 # Extra same-clock timing is conditional on the corresponding guard actually
 # being a reported peer. The asynchronous EMIF reset retains its separately
 # checked recovery/removal paths.
+CONTROLLER_STAGES = ((EMIF_META, EMIF_READY), (EMIF_READY, CONTROLLER_META),
+                     (FABRIC_RELEASE, CONTROLLER_META), (CONTROLLER_META, CONTROLLER_READY))
+TRACE_WRITE_STAGES = ((EMIF_LOCK_INPUT, EMIF_META), *CONTROLLER_STAGES, (CAL_META, CAL_READY))
 GUARD_STAGES = {
     CAL_READY: ((CAL_META, CAL_READY),),
-    CONTROLLER_COPY: ((EMIF_META, EMIF_READY), (EMIF_READY, CONTROLLER_META), (FABRIC_RELEASE, CONTROLLER_META),
-                      (CONTROLLER_META, CONTROLLER_READY), (CONTROLLER_META, CONTROLLER_COPY)),
+    CONTROLLER_COPY: (*CONTROLLER_STAGES, (CONTROLLER_META, CONTROLLER_COPY)),
+    CONTROLLER_READY: TRACE_WRITE_STAGES,
+    TRACE_WRITE_SLOT: TRACE_WRITE_STAGES,
 }
 
 # The bridge reset controller, local clock-sense reset, and the clock
@@ -613,13 +632,20 @@ def verify_trace_guard(neighbors, guard):
         require(neighbors.get((CAL_META, 'IN')) == fixed | {CAL + 'r_cal_done_rst_n'} and
                 neighbors.get((CAL_META, 'OUT')) == {CAL_READY} and
                 neighbors.get((CAL_READY, 'IN')) == fixed | {CAL_META}, 'changed calibration synchronizer')
+        return
+    require(guard in (CONTROLLER_COPY, CONTROLLER_READY), 'unknown trace-ready guard')
+    stages = {CONTROLLER_READY}
+    if guard == CONTROLLER_COPY:
+        stages.add(CONTROLLER_COPY)
     else:
-        require(guard == CONTROLLER_COPY and neighbors.get((EMIF_META, 'IN')) == fixed | {EMIF_LOCK + 'din_s1'} and
-                neighbors.get((EMIF_META, 'OUT')) == {EMIF_READY} and neighbors.get((EMIF_READY, 'IN')) == fixed | {EMIF_META}
-                and neighbors.get((CONTROLLER_META, 'IN')) == fixed | {EMIF_READY} and
-                neighbors.get((CONTROLLER_META, 'OUT')) == {CONTROLLER_READY, CONTROLLER_COPY} and
-                neighbors.get((CONTROLLER_READY, 'IN')) == neighbors.get((CONTROLLER_COPY, 'IN')) == fixed | {CONTROLLER_META},
-                'changed EMIF or controller-ready synchronizer')
+        require(neighbors.get((EMIF_LOCK_INPUT, 'IN')) == fixed and
+                neighbors.get((EMIF_LOCK_INPUT, 'OUT')) == {EMIF_META}, 'changed EMIF lock input')
+    require(neighbors.get((EMIF_META, 'IN')) == fixed | {EMIF_LOCK_INPUT} and
+            neighbors.get((EMIF_META, 'OUT')) == {EMIF_READY} and neighbors.get((EMIF_READY, 'IN')) == fixed | {EMIF_META}
+            and neighbors.get((CONTROLLER_META, 'IN')) == fixed | {EMIF_READY} and
+            neighbors.get((CONTROLLER_META, 'OUT')) == stages and
+            all(neighbors.get((stage, 'IN')) == fixed | {CONTROLLER_META} for stage in stages),
+            'changed EMIF or controller-ready synchronizer')
 
 
 def verify_trace_connection(neighbors, source, sink):
@@ -627,18 +653,29 @@ def verify_trace_connection(neighbors, source, sink):
     bus, _, bit = sink.rpartition('[')
     destination = TRACE_SCOPE + TRACE_SNAPSHOT_BUSES[bus][0] + '[' + bit
     require(neighbors.get((sink, 'OUT')) == {destination}, 'trace bit feeds a different load')
-    require({HOLLY_CLOCK_NODE, FABRIC_RELEASE, CAL_READY, CONTROLLER_COPY, PVR_CONSOLE + 'boot_loader|running',
-             PVR_MACHINE + 'pvr_config|write_slot[6]'} <= inputs, 'trace bit lacks the fitted clock, run and write guards')
-    if source == TRACE_DECODER:
+    single_controller = source in (TRACE_WRITE_SLOT, CONTROLLER_READY)
+    controller = CONTROLLER_READY if single_controller else CONTROLLER_COPY
+    require({HOLLY_CLOCK_NODE, FABRIC_RELEASE, CAL_READY, controller, PVR_CONSOLE + 'boot_loader|running',
+             PVR_CONFIG + 'write_slot[6]'} <= inputs, 'trace bit lacks the fitted clock, run and write guards')
+    if single_controller:
+        verify_trace_guard(neighbors, CONTROLLER_READY)
+        verify_trace_guard(neighbors, CAL_READY)
+        require({PVR_CONFIG + 'write_pending', PVR_CONFIG + 'render_pending', TRACE_WRITE_SLOT} <= inputs,
+                'trace bit lacks its registered PVR write decode')
+    if source in (TRACE_DECODER, TRACE_WRITE_SLOT):
         # TA decoder availability gates raster begin. The probe still samples
         # the matching free-running counter bit when the frame actually begins.
-        tick = TRACE_SCOPE + 'ticks[' + bit + ('~DUPLICATE' if bit == '25]' else '')
-        require(tick in inputs, 'decoder path lacks matching timestamp data')
+        tick = TRACE_SCOPE + 'ticks[' + bit + ('~DUPLICATE' if bit in ('25]', '28]') else '')
+        require(tick in inputs, 'frame-begin path lacks matching timestamp data')
+        if source == TRACE_WRITE_SLOT:
+            require({TRACE_DECODER, PVR_MACHINE + 'renderer.frame|start_pending'} <= inputs,
+                    'write-slot timestamp lacks the frame-begin controls')
     else:
         # Readiness gates the guest's registered write strobe. Data must come
         # from the same software register bit, through the decoded write slot.
-        require(PVR_MACHINE + 'pvr_config|write_data[' + bit in inputs, 'guest-ready path lacks matching address data')
-        verify_trace_guard(neighbors, source)
+        require(PVR_CONFIG + 'write_data[' + bit in inputs, 'guest-ready path lacks matching address data')
+        if not single_controller:
+            verify_trace_guard(neighbors, source)
 
 
 def verify_fitted_connections(reports, endpoints, mux_grants, trace_buses=()):
@@ -1013,9 +1050,13 @@ def verify(directory, review):
     connections, trace_connections, owner_copy = verify_fitted_connections(reports, pvr, mux_grants, trace_buses)
     pvr_timing = verify_pvr_tension(reports, pvr, mux_grants, c2_links, connections, owner_copy)
     trace_timing = verify_trace_snapshot_buses(reports, trace_buses, trace_connections)
-    if any(source == CONTROLLER_COPY for source, _ in trace_connections):
+    trace_sources = {source for source, _ in trace_connections}
+    if trace_sources & {CONTROLLER_COPY, CONTROLLER_READY, TRACE_WRITE_SLOT}:
+        witnessed_sources = EMIF_READY_SOURCES
+        if trace_sources & {CONTROLLER_READY, TRACE_WRITE_SLOT}:
+            witnessed_sources = witnessed_sources | TRACE_WRITE_SOURCES
         for tree in (Path(directory), output / 'project-inputs'):
-            for name, digest in EMIF_READY_SOURCES.items():
+            for name, digest in witnessed_sources.items():
                 verify_reviewed_source(tree / 'combined/hps/project', name, digest)
     findings = review_findings(drc, loads, pvr_timing)
     if trace_rows:
