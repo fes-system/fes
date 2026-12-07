@@ -102,6 +102,18 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
         targets = [capture, done, address]
         self.assertIsNotNone(signoff.PVR_TRANSFER.fullmatch(capture))
         self.assertIsNotNone(signoff.PVR_TRANSFER.fullmatch(done))
+        retimed = machine + 'c2dma|i539~0_BLOCK_INPUT_MUX_PASSTHROUGH_X79_Y21_N0_I0_dff'
+        clear = machine + 'c2dma|destination[17]~DUPLICATESCLR_dff'
+        reset_peer = signoff.GUEST + 'controller_sync[1]~DUPLICATE'
+        self.assertIsNotNone(signoff.PVR_TRANSFER.fullmatch(retimed))
+        self.assertTrue(signoff.pvr_transfer_peer(retimed, trace, '-from'))
+        self.assertFalse(signoff.pvr_transfer_peer(retimed, trace, '-to'))
+        self.assertTrue(signoff.pvr_transfer_peer(clear, reset_peer, '-to'))
+        self.assertTrue(signoff.pvr_transfer_peer(machine + 'c2dma|lmmode[0]', reset_peer, '-to'))
+        self.assertFalse(signoff.pvr_transfer_peer(retimed, reset_peer, '-from'))
+        self.assertFalse(signoff.pvr_transfer_peer(retimed, signoff.GUEST + 'loader_reset', '-to'))
+        self.assertTrue(signoff.pvr_local_peer(machine + 'pvr_mem_address[6]', root + 'vram|row_group[19]', '-from'))
+        self.assertFalse(signoff.pvr_local_peer(machine + 'pvr_mem_address[6]', root + 'vram|system_owner', '-from'))
         self.assertIsNone(signoff.PVR_TRANSFER.fullmatch(root + 'vram|system_owner'))
         self.assertIsNone(signoff.PVR_TRANSFER.fullmatch(machine + 'channel0_owner.G2_DEVICE'))
         rows = []
