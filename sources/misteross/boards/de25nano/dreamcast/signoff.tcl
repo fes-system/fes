@@ -31,7 +31,8 @@ if {![string is integer -strict $trace_count] || $trace_count < 0 || $trace_coun
     error "invalid fitted render trace snapshot bus count"
 }
 set connection_count [lindex $quartus(args) 4]
-if {![string is integer -strict $connection_count] || $connection_count < 0 || $connection_count > 10} {
+# Four previous PVR links, eight VRAM address links and six trace links.
+if {![string is integer -strict $connection_count] || $connection_count < 0 || $connection_count > 18} {
     error "invalid exact PVR connection count"
 }
 set trace_start [expr {5 + 4 * $connection_count}]

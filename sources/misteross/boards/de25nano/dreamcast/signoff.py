@@ -150,7 +150,22 @@ CHANNEL_OWNER_COPY = CHANNEL_OWNER + '~DUPLICATE'
 PVR_READY_WORD = re.compile(re.escape(PVR_MUX_REGION + 'word_ptr[2]') +
                             r'(?:~BLOCK_INPUT_MUX_PASSTHROUGH_X\d+_Y\d+_N\d+_I\d+_dff)?')
 FABRIC_RELEASE = GUEST + 'fabric_reset|sync_regs[1]'
+# The two adapter registers below have different roles. The aperture mux
+# selects a byte layout, while the capture enable follows the granted DMA
+# request and the renderer's completed write snoop.
+PVR_APERTURE_MUX = PVR_CONSOLE + 'vram|word_address[22]~xsyn_BLOCK_INPUT_MUX_PASSTHROUGH_X74_Y16_N0_I34_dff'
+PVR_ADDRESS_COPY = PVR_CONSOLE + 'vram|captured_address[13]~DUPLICATE'
+PVR_CAPTURE_SOURCES = {
+    PVR_APERTURE_MUX: {PVR_MACHINE + name for name in (
+        'c2dma|destination[25]~BLOCK_INPUT_MUX_PASSTHROUGH_X59_Y18_N0_I64_dff',
+        'c2dma|lmmode[0]~DUPLICATE', 'c2dma|lmmode[1]~C4_X58_Y18_N0_I3_dff',
+        'renderer.port_bank[0]~BLOCK_INPUT_MUX_PASSTHROUGH_X59_Y18_N0_I68_dff')},
+    PVR_ADDRESS_COPY: {PVR_MACHINE + name for name in (
+        'c2dma|state.IDLE~DUPLICATE', 'c2dma|state.TRANSFER',
+        'pvr_dma|state.TRANSFER', 'renderer.snoop_armed')},
+}
 PVR_CONNECTIONS = {
+    **{(source, sink): '-from' for sink, sources in PVR_CAPTURE_SOURCES.items() for source in sorted(sources)},
     (PVR_MACHINE + 'c2dma|destination[11]~BLOCK_INPUT_MUX_PASSTHROUGH_X74_Y16_N0_I76_dff', PVR_ROW_BIT): '-from',
     (PVR_MACHINE + 'renderer.framebuffer|write_address[11]~BLOCK_INPUT_MUX_PASSTHROUGH_X74_Y16_N0_I9_dff',
      PVR_ROW_BIT): '-from',
@@ -798,6 +813,24 @@ def verify_fitted_connections(reports, endpoints, mux_grants, trace_buses=()):
                     all(PVR_MACHINE + 'renderer.select_' + client in grants for client in ('direct', 'writer')) and
                     PVR_CONSOLE + 'vram|captured_address[12]' in neighbors.get((sink, 'OUT'), set()),
                     'missing fitted burst address path or client grant')
+        elif sink in PVR_CAPTURE_SOURCES:
+            # LMMODE[destination[25]] or port_bank[0] supplies address[24],
+            # selecting linear/interleaved layout. Transfer valid and the
+            # write snoop gate capture. Both address bits reach the RAM cache
+            # tag and the guest side of the AXI read arbiter.
+            grants = {p.partition('~')[0] for p in inputs if pvr_mux_grant(p)}
+            bit = '22' if sink == PVR_APERTURE_MUX else '13'
+            captured = PVR_CONSOLE + 'vram|captured_address[' + bit + ']'
+            loads = neighbors.get((sink, 'OUT'), set())
+            require(PVR_CAPTURE_SOURCES[sink] <= inputs and HOLLY_CLOCK_NODE in inputs and
+                    {PVR_MACHINE + 'renderer.select_direct', PVR_MACHINE + 'renderer.select_port'} <= grants and
+                    {GUEST + 'video_read_port|address[' + bit + ']', PVR_CONSOLE + 'vram|ram_line_tag[' + bit + ']'} <= loads,
+                    'incomplete fitted VRAM grant, capture or read address cone')
+            if sink == PVR_APERTURE_MUX:
+                require(captured + '~.comb' in loads, 'VRAM aperture mux lacks its same-bit address capture')
+            else:
+                require(captured in inputs and PVR_CONSOLE + 'vram|state.IDLE' in inputs,
+                        'VRAM capture copy lacks its original address or idle guard')
         elif source == PVR_SNOOP_MUX:
             grants = {p.partition('~')[0] for p in neighbors.get((source, 'IN'), ()) if pvr_mux_grant(p)}
             clients = {PVR_MACHINE + 'renderer.select_' + c for c in ('port', 'direct', 'writer', 'texture', 'scene')}

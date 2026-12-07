@@ -81,6 +81,43 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
                 signoff.verify_pvr_tension(reports, targets, {mux: grants}, connections=links)
 
 
+    def test_vram_aperture_and_capture_connections_need_their_grants_and_address_bit(self):
+        m, c, g = signoff.PVR_MACHINE, signoff.PVR_CONSOLE, signoff.GUEST
+        aperture, capture = signoff.PVR_APERTURE_MUX, signoff.PVR_ADDRESS_COPY
+        sources = signoff.PVR_CAPTURE_SOURCES
+        pairs = [(source, sink) for sink in (aperture, capture) for source in sorted(sources[sink])]
+        endpoints = [source for source, _ in pairs]
+        links = {(source, '-from', sink) for source, sink in pairs}
+        edges = {(a, 'OUT', b) for a, b in pairs} | {(b, 'IN', a) for a, b in pairs}
+        for sink, bit in ((aperture, '22'), (capture, '13')):
+            edges.update(((sink, 'IN', signoff.HOLLY_CLOCK_NODE), (sink, 'IN', m + 'renderer.select_direct'),
+                          (sink, 'IN', m + 'renderer.select_port'), (sink, 'OUT', g + 'video_read_port|address[' + bit + ']'),
+                          (sink, 'OUT', c + 'vram|ram_line_tag[' + bit + ']')))
+        edges.update(((aperture, 'OUT', c + 'vram|captured_address[22]~.comb'),
+                      (capture, 'IN', c + 'vram|captured_address[13]'),
+                      (capture, 'IN', c + 'vram|state.IDLE')))
+        times = [(corner, kind, a, b, '0.14', signoff.BUS, signoff.BUS) for a, b in pairs
+                 for corner in sorted(MODELS) for kind in ('setup', 'hold')]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+
+            def validate(cones, paths):
+                for file, rows in [('pvr-connection-cones.tsv', cones), ('pvr-connection-timing.tsv', paths)]:
+                    (root / file).write_text(''.join('\t'.join(row) + '\n' for row in rows))
+                return signoff.verify_fitted_connections(root, endpoints, {})[0]
+
+            self.assertEqual(validate(edges, times), links)
+            # A missing aperture selector, DMA/snoop gate, direct/port grant,
+            # clock or matching address bit must fail independently.
+            for edge in sorted(edges):
+                with self.subTest(missing=edge), self.assertRaises(BuildError):
+                    validate(edges - {edge}, times)
+            for invalid in (times[1:], [(*times[0][:-2], signoff.CPU, signoff.BUS), *times[1:]],
+                            [(*times[0][:3], capture, *times[0][4:]), *times[1:]],
+                            [(*times[0][:4], '-0.01', *times[0][5:]), *times[1:]]):
+                with self.assertRaises(BuildError):
+                    validate(edges, invalid)
+
     def test_channel0_owner_copy_matches_the_entire_original_input_cone(self):
         m = signoff.PVR_MACHINE
         owner = m + 'channel0_owner.PVR_DEVICE'
