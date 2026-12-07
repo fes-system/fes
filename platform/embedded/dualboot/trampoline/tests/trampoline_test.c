@@ -214,12 +214,66 @@ static void test_prepare_tamago_and_corrupt_hash_preserves_hw(void)
 	assert(out.flags == FES_NANO_COLD_FLAGS);
 }
 
+static void test_live_sdm_cold_reboot_snapshot(void)
+{
+	/* Exact register snapshot observed on J8G under stock QSPI SPL after PSCI cold reboot:
+	 * STAT[25:24]=csdaprst|debugrst + STAT[2]=sdmlastporrst + STAT[0]=sdmcoldrst (0x03000005),
+	 * with Selector U-Boot's PIO SDHCI read clearing SD_MODE DMA bit 0 before EXEC. */
+	struct mock_hw hw;
+	memset(&hw, 0, sizeof(hw));
+	hw.cause = 0x03000005U;
+	hw.per0 = 0xff7fbf3fU;
+	hw.bridge = 0x0000000fU;
+	hw.cpus = 0x0000000fU;
+	hw.release = 0x00000000U;
+	hw.boot_kind = 2U;
+	hw.boot_config = 0x0070021eU;
+	hw.pch_req = 0x00000023U;
+	hw.pch_status = 0x00000023U;
+	hw.power[0] = 0x90000021U;
+	hw.sd_state = 0x01f700f0U;
+	hw.sd_mode = 0x0012U;
+	hw.sd_clock = 0x0207U;
+
+	static const uint8_t placeholder[32] = {1};
+	struct fes_nano_cold cold;
+	memset(&cold, 0, sizeof(cold));
+	struct fes_nano_cold_io io = {&hw, mock_read, mock_write, mock_noop, mock_noop};
+	assert(fes_nano_cold_begin(&cold, io, placeholder, 1ULL, 1ULL, 0U) == 0);
+
+	struct fes_dualboot_exec_req req = valid_tamago_req();
+	struct fes_nano_cold_record out;
+	memset(&out, 0, sizeof(out));
+	assert(fes_dualboot_prepare_tamago(&req, 1U, 0xd00dfeedU,
+					   mock_atf, mock_entry, 0x223456ULL,
+					   &cold, &out) == 0);
+
+	struct fes_nano_cold bl31;
+	memset(&bl31, 0, sizeof(bl31));
+	assert(fes_nano_cold_consume(&bl31, &out, io, sample_chain,
+				     out.boot.owner) == 0);
+
+	/* Warm reset (STAT[1]=sdmwarmrst) and L4WD reset (STAT[16]=l4wd0rst) stay rejected. */
+	struct mock_hw warm_hw = hw;
+	warm_hw.cause = 0x03000007U;
+	memset(&cold, 0, sizeof(cold));
+	io.context = &warm_hw;
+	assert(fes_nano_cold_begin(&cold, io, placeholder, 1ULL, 1ULL, 0U) < 0);
+
+	struct mock_hw wdt_hw = hw;
+	wdt_hw.cause = 0x03010005U;
+	memset(&cold, 0, sizeof(cold));
+	io.context = &wdt_hw;
+	assert(fes_nano_cold_begin(&cold, io, placeholder, 1ULL, 1ULL, 0U) < 0);
+}
+
 int main(void)
 {
 	test_sha256_abc();
 	test_owner_seed();
 	test_validate_exec_req_cases();
 	test_prepare_tamago_and_corrupt_hash_preserves_hw();
+	test_live_sdm_cold_reboot_snapshot();
 	printf("trampoline_test: PASS\n");
 	return 0;
 }

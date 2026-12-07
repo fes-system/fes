@@ -77,33 +77,10 @@ struct De25StandardInterface {
 	std::uint16_t major, minor;
 	bool required = true;
 };
-// One machine the standard shell runs. Every listed interface is declared at
-// exactly this version, beside the shell's own, and required unless the entry
-// says otherwise (a disk controller and the Spectrum snapshot
-// formats are optional, as on DE10). A machine that lists the firmware
-// upload interface is format 3 and takes any declared image size up to the
-// endpoint's limit; a machine without one is format 2.
-struct De25StandardCore {
-	const char* id;
-	std::array<De25StandardInterface, 9> interfaces;
-	// The static profile adds the optional expansion bus to this machine.
-	const char* static_bus;
-	// The lowest fes.computer minor that has its interfaces: 1 where one of
-	// them is a 1.1 interface. A package may declare any supported minor
-	// from there up, so a compatible minor rebuild needs no runtime change.
-	std::uint16_t min_abi_minor;
-	// Whether the machine declares the shell's gamepad ports.
-	bool gamepad = true;
-	// Whether its memory is a window in HPS DDR (fes.fabric.de25-hps-window).
-	// Such a machine runs only where the runtime has a window backend, so
-	// its interfaces are advertised only there.
-	bool hps_window = false;
-	// Whether its keyboard is fes.keyboard.events in place of the shell's
-	// fes.keyboard.hid.
-	bool key_events = false;
-};
 // The shell every standard machine shares: its video, input and audio, and
-// the session plane on the allocated scanout.
+// the session plane on the allocated scanout. A machine may leave out the
+// gamepad ports, and declares fes.keyboard.events in place of the HID
+// keyboard when its keyboard takes key events.
 constexpr std::array<De25StandardInterface, 7> kDe25StandardShell = {{
 	{generated::FesComputerInterfaceVideoFixed720p60ID, 1, 0},
 	{generated::FesComputerInterfaceKeyboardHidID, 1, 0},
@@ -113,114 +90,92 @@ constexpr std::array<De25StandardInterface, 7> kDe25StandardShell = {{
 	{"fes.fabric.video.display-plane", 1, 0},
 	{"fes.fabric.de25-scanout", 1, 3},
 }};
-constexpr std::array<De25StandardCore, 13> kDe25StandardCores = {{
-	// The ZX81 family runs the open ROM linked into its bitstream. Only the
-	// ZX81 has the static expansion profile; the ZX80 has no ZX81 SAVE path.
-	{"fes.zx81",
-		{{{generated::FesComputerInterfaceMediaZx81TapeID, 1, 0},
-		  {generated::FesComputerInterfaceMediaZx81TapeWriteID, 1, 0}}},
-		"fes.expansion.zx81-bus", 0},
-	{"fes.zx80",
-		{{{generated::FesComputerInterfaceMediaZx81TapeID, 1, 0}}},
-		nullptr, 0},
-	{"fes.ts1000",
-		{{{generated::FesComputerInterfaceMediaZx81TapeID, 1, 0},
-		  {generated::FesComputerInterfaceMediaZx81TapeWriteID, 1, 0}}},
-		nullptr, 0},
-	{"fes.ts1500",
-		{{{generated::FesComputerInterfaceMediaZx81TapeID, 1, 0},
-		  {generated::FesComputerInterfaceMediaZx81TapeWriteID, 1, 0}}},
-		nullptr, 0},
-	{"fes.spectrum",
-		{{{generated::FesComputerInterfaceMediaSpectrumTapeID,
-			generated::FesComputerInterfaceMediaSpectrumTapeMajor,
-			generated::FesComputerInterfaceMediaSpectrumTapeMinor},
-		  {"fes.media.spectrum-snapshot", 1, 0, false},
-		  {kFirmwareUploadInterfaceID, 1, 0}}},
-		nullptr, 0},
-	{"fes.spectrum128",
-		{{{generated::FesComputerInterfaceMediaSpectrumTapeID,
-			generated::FesComputerInterfaceMediaSpectrumTapeMajor,
-			generated::FesComputerInterfaceMediaSpectrumTapeMinor},
-		  {"fes.media.spectrum-snapshot", 1, 0, false},
-		  {"fes.media.spectrum-snapshot-128", 1, 0, false},
-		  {kFirmwareUploadInterfaceID, 1, 0}}},
-		nullptr, 0},
-	{"fes.spectrum-plus3",
-		{{{generated::FesComputerInterfaceMediaSpectrumTapeID,
-			generated::FesComputerInterfaceMediaSpectrumTapeMajor,
-			generated::FesComputerInterfaceMediaSpectrumTapeMinor},
-		  {"fes.media.spectrum-snapshot", 1, 0, false},
-		  {"fes.media.spectrum-snapshot-128", 1, 0, false},
-		  {"fes.media.spectrum-snapshot-plus3", 1, 0, false},
-		  {generated::FesComputerInterfaceMediaSpectrumDiskID,
-			generated::FesComputerInterfaceMediaSpectrumDiskMajor,
-			generated::FesComputerInterfaceMediaSpectrumDiskMinor},
-		  {"fes.media.spectrum-disk-plus3", 1, 0, false},
-		  {kFirmwareUploadInterfaceID, 1, 0}}},
-		nullptr, 0},
-	{"fes.pentagon",
-		{{{generated::FesComputerInterfaceMediaSpectrumTapeID,
-			generated::FesComputerInterfaceMediaSpectrumTapeMajor,
-			generated::FesComputerInterfaceMediaSpectrumTapeMinor},
-		  {"fes.media.spectrum-snapshot", 1, 0, false},
-		  {"fes.media.spectrum-snapshot-128", 1, 0, false},
-		  {generated::FesComputerInterfaceMediaSpectrumDiskID,
-			generated::FesComputerInterfaceMediaSpectrumDiskMajor,
-			generated::FesComputerInterfaceMediaSpectrumDiskMinor},
-		  {"fes.media.spectrum-disk-trdos", 1, 0, false},
-		  {kFirmwareUploadInterfaceID, 1, 0}}},
-		nullptr, 0},
-	{"fes.atari-st",
-		{{{generated::FesComputerInterfaceMouseRelativeID, 1, 0},
-		  {generated::FesComputerInterfaceMediaAtariStFloppyID, 1, 0},
-		  {generated::FesComputerInterfaceMediaAtariStFloppyWriteID, 1, 0},
-		  {generated::FesComputerInterfaceMediaAtariStFloppyGeometryID, 1, 0},
-		  {kFirmwareUploadInterfaceID, 1, 0}}},
-		nullptr, 0},
-	// The PAL C64: BASIC, KERNAL, character and 1541 ROMs as one image; its
-	// read-only D64 holds nothing to save.
-	{"fes.c64",
-		{{{generated::FesComputerInterfaceMediaC64DiskID, 1, 0},
-		  {kFirmwareUploadInterfaceID, 1, 0}}},
-		nullptr, 0},
-	// The PC/XT: its floppy, write extension and per-game settings are fes.computer 1.1
-	// interfaces. Its image is the 64 KiB system ROM window, 4 KiB CGA font, and 4 KiB MDA font.
-	{"fes.pcxt-dos",
-		{{{generated::FesComputerInterfaceMediaPcxtFloppyID, 1, 0},
-		  {generated::FesComputerInterfaceMediaPcxtFloppyWriteID, 1, 0},
-		  {generated::FesComputerInterfacePersistenceWordsID, 1, 0},
-		  {generated::FesComputerInterfacePcxtMachineID, 1, 0},
-		  {kFirmwareUploadInterfaceID, 1, 0}}},
-		nullptr, 1},
-	// Board SDRAM smoke only; LPDDR banks are not tested by this package.
-	{"fes.ramtest", {{}}, nullptr, 0},
-	// The DE10 package's pc386 (fes.computer 1.1): a mouse and no gamepad,
-	// all memory in a window in HPS DDR, its BIOS linked in the netlist.
-	{"fes.pc386",
-		{{{generated::FesComputerInterfaceMouseRelativeID, 1, 0},
-		  {generated::FesComputerInterfaceMemoryHpsDdrID, 1, 0},
-		  {generated::FesComputerInterfaceMediaAtaDiskID, 1, 0},
-		  {generated::FesComputerInterfacePersistenceWordsID, 1, 0},
-		  {generated::FesComputerInterfaceRtcWallClockID, 1, 0},
-		  {generated::FesComputerInterfacePc386MachineID, 1, 0},
-		  {generated::FesComputerInterfaceKeyboardEventsID, 1, 0},
-		  {"fes.fabric.de25-hps-window", 1, 0},
-		  {kDe25AtaPagedInterfaceID, 1, 0}}},
-		nullptr, 1, false, true, true},
+// One machine interface the standard shell serves. A package may declare any
+// of these, at exactly this version, beside the shell's own: which machine it
+// is comes from what it declares, not from its core id, so a new machine
+// built from these needs no runtime change.
+struct De25MachineInterface {
+	De25StandardInterface contract;
+	// The lowest fes.computer minor that has it: capability bits 16..31 are
+	// identity word 16, which only 1.1 has.
+	std::uint16_t abi_minor;
+	// Interfaces it needs, which must be declared too.
+	std::array<const char*, 2> extends;
+	// Served from a window in HPS DDR, so advertised only where the runtime
+	// has a window backend.
+	bool window;
+};
+constexpr const char* kDe25HpsWindowInterfaceID = "fes.fabric.de25-hps-window";
+constexpr const char* kDe25SpectrumDiskPlus3InterfaceID = "fes.media.spectrum-disk-plus3";
+constexpr const char* kDe25SpectrumDiskTrdosInterfaceID = "fes.media.spectrum-disk-trdos";
+constexpr std::array<De25MachineInterface, 25> kDe25MachineInterfaces = {{
+	// The ZX81 family's cassette and its SAVE path.
+	{{generated::FesComputerInterfaceMediaZx81TapeID, 1, 0}, 0, {}, false},
+	{{generated::FesComputerInterfaceMediaZx81TapeWriteID, 1, 0}, 0,
+		{generated::FesComputerInterfaceMediaZx81TapeID}, false},
+	// The Spectrum family's cassette, the snapshot formats it restores
+	// (optional, as on DE10), and the disk unit with its controller.
+	{{generated::FesComputerInterfaceMediaSpectrumTapeID,
+		generated::FesComputerInterfaceMediaSpectrumTapeMajor,
+		generated::FesComputerInterfaceMediaSpectrumTapeMinor}, 0, {}, false},
+	{{"fes.media.spectrum-snapshot", 1, 0, false}, 0, {generated::FesComputerInterfaceMediaSpectrumTapeID}, false},
+	{{"fes.media.spectrum-snapshot-128", 1, 0, false}, 0, {"fes.media.spectrum-snapshot"}, false},
+	{{"fes.media.spectrum-snapshot-plus3", 1, 0, false}, 0, {"fes.media.spectrum-snapshot-128"}, false},
+	{{generated::FesComputerInterfaceMediaSpectrumDiskID,
+		generated::FesComputerInterfaceMediaSpectrumDiskMajor,
+		generated::FesComputerInterfaceMediaSpectrumDiskMinor}, 0, {}, false},
+	{{kDe25SpectrumDiskPlus3InterfaceID, 1, 0, false}, 0, {generated::FesComputerInterfaceMediaSpectrumDiskID}, false},
+	{{kDe25SpectrumDiskTrdosInterfaceID, 1, 0, false}, 0, {generated::FesComputerInterfaceMediaSpectrumDiskID}, false},
+	// A machine whose firmware image arrives by launch-time upload.
+	{{kFirmwareUploadInterfaceID, 1, 0}, 0, {}, false},
+	{{generated::FesComputerInterfaceMouseRelativeID, 1, 0}, 0, {}, false},
+	{{generated::FesComputerInterfaceMediaAtariStFloppyID, 1, 0}, 0, {}, false},
+	{{generated::FesComputerInterfaceMediaAtariStFloppyWriteID, 1, 0}, 0,
+		{generated::FesComputerInterfaceMediaAtariStFloppyID}, false},
+	{{generated::FesComputerInterfaceMediaAtariStFloppyGeometryID, 1, 0}, 0,
+		{generated::FesComputerInterfaceMediaAtariStFloppyID}, false},
+	// The C64's read-only D64 holds nothing to save.
+	{{generated::FesComputerInterfaceMediaC64DiskID, 1, 0}, 0, {}, false},
+	{{generated::FesComputerInterfaceMediaPcxtFloppyID, 1, 0}, 1, {}, false},
+	{{generated::FesComputerInterfaceMediaPcxtFloppyWriteID, 1, 0}, 1,
+		{generated::FesComputerInterfaceMediaPcxtFloppyID}, false},
+	{{generated::FesComputerInterfacePersistenceWordsID, 1, 0}, 1, {}, false},
+	{{generated::FesComputerInterfacePcxtMachineID, 1, 0}, 1, {}, false},
+	// A machine whose memory is a window in HPS DDR, with its ATA drive
+	// always served on demand over that window.
+	{{generated::FesComputerInterfaceMemoryHpsDdrID, 1, 0}, 0, {kDe25HpsWindowInterfaceID}, true},
+	{{kDe25HpsWindowInterfaceID, 1, 0}, 0, {generated::FesComputerInterfaceMemoryHpsDdrID}, true},
+	{{generated::FesComputerInterfaceMediaAtaDiskID, 1, 0}, 1, {kDe25AtaPagedInterfaceID}, true},
+	{{kDe25AtaPagedInterfaceID, 1, 0}, 0,
+		{generated::FesComputerInterfaceMediaAtaDiskID, kDe25HpsWindowInterfaceID}, true},
+	{{generated::FesComputerInterfaceRtcWallClockID, 1, 0}, 1, {}, true},
+	{{generated::FesComputerInterfacePc386MachineID, 1, 0}, 1, {}, true},
 }};
-inline const De25StandardCore* FindDe25StandardCore(const std::string& id)
+// Not machine interfaces: the static profile's optional expansion bus, and
+// the runtime-negotiated native recording a pc386 machine may add.
+constexpr const char* kDe25StaticBusInterfaceID = "fes.expansion.zx81-bus";
+constexpr const char* kDe25NativeCaptureInterfaceID = "fes.capture.pc386-native";
+inline const De25MachineInterface* FindDe25MachineInterface(const std::string& id)
 {
-	for (const auto& core : kDe25StandardCores)
-		if (id == core.id) return &core;
+	for (const auto& entry : kDe25MachineInterfaces)
+		if (id == entry.contract.id) return &entry;
 	return nullptr;
+}
+inline bool De25Declares(const CoreDescriptor& descriptor, const char* id)
+{
+	for (const auto& interface : descriptor.interfaces)
+		if (interface.id == id) return true;
+	return false;
 }
 // Whether a package's firmware arrives by launch-time upload.
 inline bool DeclaresFirmwareUpload(const CoreDescriptor& descriptor)
 {
-	for (const auto& interface : descriptor.interfaces)
-		if (interface.id == kFirmwareUploadInterfaceID) return true;
-	return false;
+	return De25Declares(descriptor, kFirmwareUploadInterfaceID);
+}
+// Whether a package's memory is a window in HPS DDR.
+inline bool DeclaresDe25HpsWindow(const CoreDescriptor& descriptor)
+{
+	return De25Declares(descriptor, kDe25HpsWindowInterfaceID);
 }
 // Whether a package serves its ATA hard drive on demand over the DE25 window.
 inline bool DeclaresDe25AtaPaged(const CoreDescriptor& descriptor)
@@ -231,10 +186,90 @@ inline bool DeclaresDe25AtaPaged(const CoreDescriptor& descriptor)
 			return true;
 	return false;
 }
+// Each declared interface at its registered version, with the interfaces it
+// needs; an unknown optional interface is ignored, as on DE10. Sets the
+// lowest fes.computer minor the declared interfaces need.
+inline Error CheckDe25DeclaredInterfaces(const CoreDescriptor& descriptor, std::uint16_t* needed_minor)
+{
+	using namespace generated;
+	const bool static_profile = descriptor.target.programming_profile == "de25-linux-static-computer-v1";
+	const auto differ = [] {
+		return Error{ErrorCode::unsupported_interface, "DE25 standard computer interfaces differ", "compatibility"};
+	};
+	for (std::size_t i = 0; i < descriptor.interfaces.size(); ++i)
+		for (std::size_t j = 0; j < i; ++j)
+			if (descriptor.interfaces[i].id == descriptor.interfaces[j].id) return differ();
+	const bool key_events = De25Declares(descriptor, FesComputerInterfaceKeyboardEventsID);
+	std::uint16_t abi_minor = key_events ? 1 : 0;
+	bool static_bus = false;
+	for (const auto& interface : descriptor.interfaces) {
+		const auto matches = [&interface](const De25StandardInterface& contract) {
+			return interface.required == contract.required && interface.major == contract.major &&
+				interface.minor == contract.minor;
+		};
+		if (interface.id == FesComputerInterfaceKeyboardEventsID) {
+			if (!matches({FesComputerInterfaceKeyboardEventsID, 1, 0})) return differ();
+			continue;
+		}
+		if (interface.id == kDe25StaticBusInterfaceID) {
+			if (!static_profile || !matches({kDe25StaticBusInterfaceID, 2, 0, false})) return differ();
+			static_bus = true;
+			continue;
+		}
+		if (interface.id == kDe25NativeCaptureInterfaceID) {
+			if (static_profile || !matches({kDe25NativeCaptureInterfaceID, 1, 0, false}) ||
+				!De25Declares(descriptor, FesComputerInterfacePc386MachineID)) return differ();
+			continue;
+		}
+		const De25StandardInterface* shell = nullptr;
+		for (const auto& candidate : kDe25StandardShell)
+			if (interface.id == candidate.id) shell = &candidate;
+		if (shell) {
+			if (!matches(*shell) || (key_events && interface.id == FesComputerInterfaceKeyboardHidID))
+				return differ();
+			continue;
+		}
+		const De25MachineInterface* const machine = FindDe25MachineInterface(interface.id);
+		if (!machine) {
+			if (interface.required) return differ();
+			continue;
+		}
+		if (!matches(machine->contract)) return differ();
+		for (const char* needed : machine->extends)
+			if (needed && !De25Declares(descriptor, needed)) return differ();
+		if (machine->abi_minor > abi_minor) abi_minor = machine->abi_minor;
+	}
+	// What the shared driver refuses at identity is refused here, before
+	// programming: one medium per unit, and persistence words exactly when one
+	// machine layout names them.
+	struct MediaUnit { const char* id; std::uint32_t unit; };
+	const MediaUnit units[] = {
+		{FesComputerInterfaceMediaSpectrumTapeID, FesComputerSpectrumTapeUnit},
+		{FesComputerInterfaceMediaSpectrumDiskID, FesComputerSpectrumDiskUnit},
+		{FesComputerInterfaceMediaZx81TapeID, FesComputerZx81TapeUnit},
+		{FesComputerInterfaceMediaC64DiskID, FesComputerC64DiskUnit},
+		{FesComputerInterfaceMediaPcxtFloppyID, FesComputerPcxtFloppyUnit},
+		{FesComputerInterfaceMediaAtariStFloppyID, FesComputerAtariStFloppyUnit},
+	};
+	for (std::size_t i = 0; i < sizeof(units) / sizeof(units[0]); ++i)
+		for (std::size_t j = 0; j < i; ++j)
+			if (units[i].unit == units[j].unit && De25Declares(descriptor, units[i].id) &&
+				De25Declares(descriptor, units[j].id)) return differ();
+	const bool pcxt_layout = De25Declares(descriptor, FesComputerInterfacePcxtMachineID);
+	const bool pc386_layout = De25Declares(descriptor, FesComputerInterfacePc386MachineID);
+	if ((pcxt_layout && pc386_layout) ||
+		De25Declares(descriptor, FesComputerInterfacePersistenceWordsID) != (pcxt_layout || pc386_layout))
+		return differ();
+	if (static_profile && !static_bus) return differ();
+	*needed_minor = abi_minor;
+	return {};
+}
 // A standard machine uses the shared computer ABI and a kernel-owned session
 // allocation. Its profile never grants the Cyclone V reserved DDR window. A
 // machine with firmware is format 3: the payload is the unmodified bitstream
 // and the sealed ROM requirement names the image its upload endpoint takes.
+// The machine is whatever the shell and machine interfaces it declares make
+// it; an unknown optional interface is ignored, as on DE10.
 inline Error CheckDe25StandardComputerContract(const CoreDescriptor& descriptor)
 {
 	using namespace generated;
@@ -244,63 +279,35 @@ inline Error CheckDe25StandardComputerContract(const CoreDescriptor& descriptor)
 		(descriptor.target.programming_profile != "de25-linux-computer-v1" &&
 		 !(static_profile && De25StaticEnabled())))
 		return {ErrorCode::unsupported_target, "DE25 standard computer target/profile differs", "compatibility"};
-	const De25StandardCore* const core = FindDe25StandardCore(descriptor.core.id);
-	bool firmware = false;
-	if (core)
-		for (const auto& interface : core->interfaces)
-			firmware = firmware || (interface.id && std::string(interface.id) == kFirmwareUploadInterfaceID);
-	if (!core || (static_profile && !core->static_bus) ||
-		descriptor.format != (static_profile ? 5u : firmware ? 3u : 2u) ||
-		!descriptor.core.system.empty() || descriptor.abi.id != FesComputerABIID ||
-		descriptor.abi.major != 1 || descriptor.abi.minor < core->min_abi_minor ||
-		descriptor.abi.minor > FesComputerABIMinor)
-		return {ErrorCode::unsupported_abi, "DE25 standard profile requires a registered computer contract", "compatibility"};
-	if (firmware && (descriptor.rom.role != "firmware" || descriptor.rom.source_size > FesFirmwareUploadMaxBytes))
-		return {ErrorCode::unsupported_abi, "DE25 machine firmware differs from its upload endpoint", "compatibility"};
-	std::array<std::uint32_t,4> words{};
-	Error error = De25BuildWords(descriptor.build.id, &words);
-	if (!error.ok()) return error;
-	const auto in_shell = [core](const De25StandardInterface& candidate) {
-		return (core->gamepad || std::string(candidate.id) != FesComputerInterfaceGamepadPortsID) &&
-			(!core->key_events || std::string(candidate.id) != FesComputerInterfaceKeyboardHidID);
-	};
-	std::size_t expected = 0;
-	for (const auto& interface : kDe25StandardShell) if (in_shell(interface)) ++expected;
-	for (const auto& interface : core->interfaces) if (interface.id) ++expected;
-	if (static_profile) ++expected;
-	// Native recording is a runtime-negotiated add-on for the standard
-	// pc386. It is not part of the shell or the retained media contract.
-	constexpr char capture[] = "fes.capture.pc386-native";
-	const bool allow_capture = !static_profile && descriptor.core.id == "fes.pc386";
-	if (allow_capture)
-		for (const auto& interface : descriptor.interfaces)
-			if (interface.id == capture) { ++expected; break; }
+	std::uint16_t abi_minor = 0;
+	const Error declared = CheckDe25DeclaredInterfaces(descriptor, &abi_minor);
+	if (!declared.ok()) return declared;
 	const auto differ = [] {
 		return Error{ErrorCode::unsupported_interface, "DE25 standard computer interfaces differ", "compatibility"};
 	};
-	if (descriptor.interfaces.size() != expected) return differ();
-	// An exact count of registered declarations, none repeated, is the exact set.
-	for (const auto& interface : descriptor.interfaces) {
-		if (allow_capture && interface.id == capture) {
-			if (interface.required || interface.major != 1 || interface.minor != 0) return differ();
-			continue;
-		}
-		if (static_profile && interface.id == core->static_bus) {
-			if (interface.required || interface.major != 2 || interface.minor != 0) return differ();
-			continue;
-		}
-		const De25StandardInterface* registered = nullptr;
-		for (const auto& candidate : kDe25StandardShell)
-			if (in_shell(candidate) && interface.id == candidate.id) registered = &candidate;
-		for (const auto& candidate : core->interfaces)
-			if (candidate.id && interface.id == candidate.id) registered = &candidate;
-		if (!registered || interface.required != registered->required || interface.major != registered->major ||
-			interface.minor != registered->minor) return differ();
+	const bool key_events = De25Declares(descriptor, FesComputerInterfaceKeyboardEventsID);
+	// Every shell interface but the gamepad ports, with one keyboard.
+	for (const auto& candidate : kDe25StandardShell) {
+		if (std::string(candidate.id) == FesComputerInterfaceGamepadPortsID) continue;
+		if (key_events && std::string(candidate.id) == FesComputerInterfaceKeyboardHidID) continue;
+		if (!De25Declares(descriptor, candidate.id)) return differ();
 	}
-	for (std::size_t i = 0; i < descriptor.interfaces.size(); ++i)
-		for (std::size_t j = 0; j < i; ++j)
-			if (descriptor.interfaces[i].id == descriptor.interfaces[j].id) return differ();
-	return {};
+	// A disk unit needs exactly one controller that names its image format,
+	// and the static profile's bus is the ZX81 cassette machine's.
+	const bool plus3 = De25Declares(descriptor, kDe25SpectrumDiskPlus3InterfaceID);
+	const bool trdos = De25Declares(descriptor, kDe25SpectrumDiskTrdosInterfaceID);
+	if (De25Declares(descriptor, FesComputerInterfaceMediaSpectrumDiskID) && plus3 == trdos) return differ();
+	if (static_profile && !De25Declares(descriptor, FesComputerInterfaceMediaZx81TapeID)) return differ();
+	const bool firmware = DeclaresFirmwareUpload(descriptor);
+	if (descriptor.format != (static_profile ? 5u : firmware ? 3u : 2u) || descriptor.core.id.empty() ||
+		!descriptor.core.system.empty() || descriptor.abi.id != FesComputerABIID ||
+		descriptor.abi.major != 1 || descriptor.abi.minor < abi_minor ||
+		descriptor.abi.minor > FesComputerABIMinor)
+		return {ErrorCode::unsupported_abi, "DE25 standard profile requires a supported computer contract", "compatibility"};
+	if (firmware && (descriptor.rom.role != "firmware" || descriptor.rom.source_size > FesFirmwareUploadMaxBytes))
+		return {ErrorCode::unsupported_abi, "DE25 machine firmware differs from its upload endpoint", "compatibility"};
+	std::array<std::uint32_t,4> words{};
+	return De25BuildWords(descriptor.build.id, &words);
 }
 // The selected BRAM driver implements this exact contract. This is shared by
 // package preflight and live identity admission, not a programming profile table.
