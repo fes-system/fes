@@ -30,13 +30,39 @@ set trace_count [lindex $quartus(args) 3]
 if {![string is integer -strict $trace_count] || $trace_count < 0 || $trace_count > 3} {
     error "invalid fitted render trace snapshot bus count"
 }
-set trace_end [expr {4 + 2 * $trace_count}]
-set trace_banks [lrange $quartus(args) 4 [expr {$trace_end - 1}]]
+set connection_count [lindex $quartus(args) 4]
+if {![string is integer -strict $connection_count] || $connection_count < 0 || $connection_count > 10} {
+    error "invalid exact PVR connection count"
+}
+set trace_start [expr {5 + 4 * $connection_count}]
+set requested_connections [dict create]
+foreach {target source sink stages} [lrange $quartus(args) 5 [expr {$trace_start - 1}]] {
+    if {$stages eq "none"} {set stages {}}
+    dict set requested_connections [list $target $source $sink] $stages
+}
+set observed_connections [dict create]
+proc observe_connection {target source sink} {
+    upvar 1 requested_connections requests observed_connections observed
+    set key [list $target $source $sink]
+    if {[dict exists $requests $key]} {
+        dict set observed [list $source $sink] 1
+        foreach {a b} [dict get $requests $key] {dict set observed [list $a $b] 1}
+    }
+}
+set trace_end [expr {$trace_start + 2 * $trace_count}]
+set trace_banks [lrange $quartus(args) $trace_start [expr {$trace_end - 1}]]
 set candidates [lrange $quartus(args) $trace_end end]
 if {![string is integer -strict $mux_count] || $mux_count < 0 || $mux_count > [llength $candidates]} {
     error "invalid fitted PVR mux candidate count"
 }
 foreach name $candidates {dict set pvr_tension $name [exact_register $name]}
+set channel_owner {dreamcast_guest|console|machine|channel0_owner.PVR_DEVICE}
+set channel_copy "${channel_owner}~DUPLICATE"
+set extra_cones {}
+if {[dict exists $pvr_tension $channel_copy]} {
+    dict set pvr_tension $channel_owner [exact_register $channel_owner]
+    lappend extra_cones $channel_owner $channel_copy
+}
 
 # Check only the buses named by the resource advisory. The live address and
 # timestamp values belong to diagnostic latches and may not feed functional logic.
@@ -181,6 +207,7 @@ foreach_in_collection corner $corners {
                 set paths [get_timing_paths -$kind $direction $reg -npaths 1]
                 if {[get_collection_size $paths] != 1} {error "missing $kind $direction $bus at $model"}
                 foreach_in_collection path $paths {
+                    observe_connection $bus [get_node_info -name [get_path_info -from $path]] [get_node_info -name [get_path_info -to $path]]
                     puts $trace_timing [join [list $model $bus $direction $kind \
                         [get_node_info -name [get_path_info -from $path]] [get_node_info -name [get_path_info -to $path]] \
                         [get_path_info -slack $path] [get_clock_info -name [get_path_info -from_clock $path]] \
@@ -199,6 +226,7 @@ foreach_in_collection corner $corners {
                     set sink [get_path_info -to $path]
                     set source_name [get_node_info -name $source]
                     set sink_name [get_node_info -name $sink]
+                    observe_connection $name $source_name $sink_name
                     puts $pvr_timing [join [list $model $name $direction $kind \
                         $source_name $sink_name \
                         [get_path_info -slack $path] [get_clock_info -name [get_path_info -from_clock $path]] \
@@ -273,5 +301,45 @@ dict for {link route} $c2_paths {
     }
 }
 close $c2_cones
+
+# Independently time each exact pair whose peer was seen in an advisory
+# worst-path report. A pair can be worst at only one corner or for hold only.
+set connection_cones [open [file join $output pvr-connection-cones.tsv] w]
+set connection_timing [open [file join $output pvr-connection-timing.tsv] w]
+set connection_regs [dict create]
+set cone_nodes [lsort -unique [concat $extra_cones {*}[dict keys $observed_connections]]]
+foreach name $cone_nodes {
+    set reg [exact_register $name]
+    dict set connection_regs $name $reg
+    foreach_in_collection peer [get_fanins $reg] {
+        puts $connection_cones [join [list $name IN [get_node_info -name $peer]] "\t"]
+    }
+    foreach_in_collection peer [get_fanouts $reg] {
+        puts $connection_cones [join [list $name OUT [get_node_info -name $peer]] "\t"]
+    }
+}
+close $connection_cones
+if {[dict size $observed_connections]} {
+    foreach_in_collection corner $corners {
+        set_operating_conditions $corner
+        update_timing_netlist
+        set model [get_operating_conditions_info -display_name $corner]
+        foreach pair [dict keys $observed_connections] {
+            lassign $pair source sink
+            foreach kind {setup hold} {
+                set paths [get_timing_paths -$kind -from [dict get $connection_regs $source] \
+                               -to [dict get $connection_regs $sink] -npaths 1 -nworst 1]
+                if {[get_collection_size $paths] != 1} {error "missing $kind path between $source and $sink at $model"}
+                foreach_in_collection path $paths {
+                    puts $connection_timing [join [list $model $kind [get_node_info -name [get_path_info -from $path]] \
+                        [get_node_info -name [get_path_info -to $path]] [get_path_info -slack $path] \
+                        [get_clock_info -name [get_path_info -from_clock $path]] \
+                        [get_clock_info -name [get_path_info -to_clock $path]]] "\t"]
+                }
+            }
+        }
+    }
+}
+close $connection_timing
 delete_timing_netlist
 project_close

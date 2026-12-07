@@ -10,6 +10,146 @@ from scripts.fes_build_common import BuildError
 
 
 class DreamcastSdramSignoffTests(unittest.TestCase):
+    def test_fitted_row_snoop_and_owner_connections_need_complete_evidence(self):
+        m, c, bus = signoff.PVR_MACHINE, signoff.PVR_CONSOLE, signoff.BUS
+        dma = m + 'c2dma|destination[11]~BLOCK_INPUT_MUX_PASSTHROUGH_X74_Y16_N0_I76_dff'
+        writer = m + 'renderer.framebuffer|write_address[11]~BLOCK_INPUT_MUX_PASSTHROUGH_X74_Y16_N0_I9_dff'
+        mux = m + 'i2063~0_R6_X70_Y18_N0_I4_dff'
+        snoop, row, owner = m + 'renderer.snoop_armed', c + 'vram|row_group[11]', c + 'vram|vram_owner'
+        reset = signoff.GUEST + 'fabric_reset|sync_regs[1]'
+        pairs = [(dma, row), (writer, row), (mux, snoop), (reset, owner)]
+        targets = [dma, writer, mux, owner]
+        grants = {m + 'renderer.select_' + client for client in ('direct', 'port', 'writer', 'texture', 'scene')}
+        links = {(dma, '-from', row), (writer, '-from', row), (mux, '-from', snoop), (owner, '-to', reset)}
+        cones = {(source, 'OUT', sink) for source, sink in pairs} | {(sink, 'IN', source) for source, sink in pairs}
+        cones.update((mux, 'IN', g) for g in grants)
+        cones.update((row, 'IN', g) for g in grants)
+        cones.update({(row, 'OUT', c + 'vram|captured_address[12]'), (mux, 'OUT', m + 'renderer.frame|regions|state[3]'),
+                      (reset, 'IN', signoff.GUEST + 'fabric_reset|sync_regs[0]'),
+                      (owner, 'OUT', m + 'renderer.frame|regions|word_ptr[2]')})
+        timing = [(corner, kind, source, sink, '0.18', bus, bus) for source, sink in pairs
+                  for corner in sorted(MODELS) for kind in ('setup', 'hold')]
+        with tempfile.TemporaryDirectory() as directory:
+            reports = Path(directory)
+            def check(paths=timing, neighbors=cones, nominated=targets):
+                for name, rows in [('pvr-connection-timing.tsv', paths), ('pvr-connection-cones.tsv', neighbors)]:
+                    (reports / name).write_text(''.join('\t'.join(r) + '\n' for r in rows))
+                links, trace, copy = signoff.verify_fitted_connections(reports, nominated, {mux: grants})
+                self.assertFalse(trace)
+                self.assertFalse(copy)
+                return links
+            self.assertEqual(check(), links)
+            for paths in (timing[:-1], timing + timing[:1],
+                          [(*timing[0][:4], '-0.001', bus, bus), *timing[1:]],
+                          [(*timing[0][:5], signoff.CPU, bus), *timing[1:]],
+                          [(timing[0][0], 'setup', row, dma, '0.2', bus, bus), *timing[1:]],
+                          [(timing[0][0], 'setup', dma, row.replace('[11]', '[12]'), '0.2', bus, bus), *timing[1:]]):
+                with self.subTest(paths=paths[0]), self.assertRaises(BuildError):
+                    check(paths=paths)
+            for missing in [(dma, 'OUT', row), (snoop, 'IN', mux), (mux, 'IN', m + 'renderer.select_texture'),
+                            (row, 'IN', m + 'renderer.select_writer'), (reset, 'IN', signoff.GUEST + 'fabric_reset|sync_regs[0]'),
+                            (owner, 'OUT', m + 'renderer.frame|regions|word_ptr[2]')]:
+                with self.subTest(missing=missing), self.assertRaises(BuildError):
+                    check(neighbors=cones-{missing})
+            with self.assertRaises(BuildError):
+                check(nominated=targets[1:])
+            self.assertEqual(check(paths=[], neighbors=[], nominated=[]), set())
+
+            # The independent pair matrix cannot stand in for normal point-wide
+            # timing, and the exact connection must be a worst peer at least once.
+            rows = []
+            for target, direction, peer in sorted(links):
+                for model in sorted(MODELS):
+                    for side in ('-from', '-to'):
+                        other = (peer if direction == side else
+                                 (m + 'renderer.select_writer' if target == mux else
+                                  c + 'vram|state.DONE' if target == owner else m + 'pvr_bus|owner.DMA'))
+                        a, b = (target, other) if side == '-from' else (other, target)
+                        for kind in ('setup', 'hold'):
+                            rows.append('\t'.join((model, target, side, kind, a, b, '0.09', bus, bus)) + '\n')
+            path = reports / 'pvr-tension.tsv'
+            path.write_text(''.join(rows))
+            self.assertEqual(signoff.verify_pvr_tension(reports, targets, {mux: grants}, connections=links),
+                             dict.fromkeys(targets, '0.09'))
+            with self.assertRaises(BuildError):
+                signoff.verify_pvr_tension(reports, targets, {mux: grants})
+            path.write_text(''.join(rows[1:]))
+            with self.assertRaises(BuildError):
+                signoff.verify_pvr_tension(reports, targets, {mux: grants}, connections=links)
+            path.write_text(''.join(rows).replace(snoop, m + 'renderer.frame|regions|state[3]'))
+            with self.assertRaisesRegex(BuildError, 'no matching worst-path'):
+                signoff.verify_pvr_tension(reports, targets, {mux: grants}, connections=links)
+
+
+    def test_channel0_owner_copy_matches_the_entire_original_input_cone(self):
+        m = signoff.PVR_MACHINE
+        owner = m + 'channel0_owner.PVR_DEVICE'
+        copy = owner + '~DUPLICATE'
+        inputs = {owner, copy, m + 'pvr_dma|state.REQUEST~DUPLICATE',
+                  m + 'system_cpu|cpu|mem_addr[3]~DUPLICATE', m + 'system_cpu|dmac|state[0]'}
+        neighbors = {(owner, 'IN'): inputs, (copy, 'IN'): inputs,
+                     (owner, 'OUT'): {owner, copy}, (copy, 'OUT'): {m + 'pvr_dma|state.TRANSFER'}}
+        self.assertTrue(signoff.verify_channel_owner(neighbors, [copy]))
+        self.assertFalse(signoff.verify_channel_owner({}, []))
+        for groups in (
+            {(copy, 'IN'): inputs - {m + 'system_cpu|dmac|state[0]'}},
+            {(owner, 'IN'): {owner,copy}, (copy, 'IN'): {owner,copy}},
+            {(owner, 'OUT'): {owner,copy,m + 'other'}},
+            {(copy, 'OUT'): {owner}},
+        ):
+            with self.subTest(groups=groups), self.assertRaises(BuildError):
+                signoff.verify_channel_owner(neighbors | groups, [copy])
+
+    def test_synchronized_trace_guards_have_exact_register_chains(self):
+        cal, ctl = signoff.CAL_META, signoff.GUEST + 'controller_sync[0]'
+        c1 = signoff.GUEST + 'controller_sync[1]'
+        clock = signoff.GUEST + 'fabric_pll|machine_pll|tennm_ph2_iopll~c1cntr_reg'
+        reset = signoff.GUEST + 'fabric_reset|sync_regs[1]'
+        vendor = signoff.ARCH + 'lock_sync_inst|'
+        d0, d1 = vendor + 'dreg[0]', vendor + 'dreg[1]'
+        rows = {(cal, 'OUT'): {signoff.CAL_READY},
+                (cal, 'IN'): {reset, clock, signoff.CAL + 'r_cal_done_rst_n'},
+                (signoff.CAL_READY, 'IN'): {cal, reset, clock},
+                (ctl, 'IN'): {clock, reset, d1}, (ctl, 'OUT'): {c1, c1 + '~DUPLICATE'},
+                (c1, 'IN'): {clock, reset, ctl}, (c1 + '~DUPLICATE', 'IN'): {clock, reset, ctl},
+                (d0, 'IN'): {clock, reset, vendor + 'din_s1'}, (d0, 'OUT'): {d1},
+                (d1, 'IN'): {clock, reset, d0}}
+        signoff.verify_trace_guard(rows, signoff.CAL_READY)
+        signoff.verify_trace_guard(rows, c1 + '~DUPLICATE')
+        for guard, corrupt in [(signoff.CAL_READY, {(cal, 'OUT'): {signoff.CAL_READY, 'extra'}}),
+                               (c1 + '~DUPLICATE', {(c1, 'IN'): {ctl, clock}}),
+                               (c1 + '~DUPLICATE', {(ctl, 'IN'): {clock, reset, vendor + 'din_s1'}}),
+                               (c1 + '~DUPLICATE', {(d0, 'OUT'): {d1, ctl}})]:
+            with self.assertRaises(BuildError):
+                signoff.verify_trace_guard(rows | corrupt, guard)
+
+    def test_decoder_trace_edge_keeps_the_matching_latched_cycle_bit(self):
+        src, dst = signoff.TRACE_DECODER, signoff.TRACE_SCOPE + 'started[25]'
+        tick = signoff.TRACE_SCOPE + 'ticks[25]~DUPLICATE'
+        load = signoff.TRACE_SCOPE + 'retired_raster[1][25]'
+        inputs = {src, tick, signoff.HOLLY_CLOCK_NODE, signoff.FABRIC_RELEASE, signoff.CAL_READY,
+                  signoff.CONTROLLER_COPY, signoff.PVR_CONSOLE+'boot_loader|running', signoff.PVR_MACHINE+'pvr_config|write_slot[6]'}
+        timing = [(corner, kind, src, dst, '0.2', signoff.BUS, signoff.BUS)
+                  for corner in MODELS for kind in ('setup', 'hold')]
+        cones = {(dst, 'IN', n) for n in inputs} | {(src,'OUT',dst), (dst,'OUT',load)}
+        with tempfile.TemporaryDirectory() as directory:
+            reports = Path(directory)
+            def check(rows=timing, edges=cones, buses=(signoff.TRACE_SCOPE+'started',)):
+                for filename, data in [('pvr-connection-timing.tsv', rows), ('pvr-connection-cones.tsv', edges)]:
+                    (reports / filename).write_text(''.join('\t'.join(r)+'\n' for r in data))
+                return signoff.verify_fitted_connections(reports, [], {}, buses)
+            self.assertEqual(check(), (set(), {(src,dst)}, False))
+            for edges in [cones-{(dst,'IN',tick)}, cones-{(src,'OUT',dst)}, cones|{(dst,'OUT','other')},
+                          cones-{(dst,'IN',signoff.FABRIC_RELEASE)}]:
+                with self.assertRaises(BuildError):
+                    check(edges=edges)
+            for rows in [timing[:-1], timing+timing[:1],
+                         [(*timing[0][:2],signoff.CAL_META,dst,*timing[0][4:]), *timing[1:]]]:
+                with self.assertRaises(BuildError):
+                    check(rows=rows)
+            with self.assertRaises(BuildError):
+                check(buses=())
+
     def test_only_exact_diagnostic_snapshots_are_pipelining_advisories(self):
         names = list(signoff.TRACE_SNAPSHOT_BUSES)
         rule = 'FLP-40006 - Pipelining Registers That Might Be Recoverable'
