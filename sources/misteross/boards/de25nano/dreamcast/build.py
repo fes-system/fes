@@ -54,6 +54,7 @@ GDROM_RTC = 2427285600
 CORE = "fes_sh4_bram_system"
 PREFIX = "emif_lpddr4b_"
 OVERRIDE = {"ext_mem_valid", "ext_mem_ready", "ext_mem_rvalid", "ext_mem_rdata",
+            "ext_mem_read_line", "ext_mem_r_last",
             "pvr_mem_ready", "pvr_mem_rdata", "pvr_mem_valid", "pvr_mem_write",
             "pvr_mem_address", "pvr_mem_mask", "pvr_mem_wdata", "pvr_mem_pio", "pvr_mem_last"}
 
@@ -123,7 +124,8 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
              for name, spec in gdrom.items() if name.startswith("host_")}
     exposed_core = {name: spec for name, spec in core.items() if name not in (
         "trace_c2dma", "trace_render", "trace_ta", "trace_fb_register", "trace_video_events", "framebuffer_write", "framebuffer_pixels",
-        "framebuffer_last_lane", "texture_line", "pvr_region_line_available", "pvr_region_snoop", "pvr_region_snoop_line")}
+        "framebuffer_last_lane", "texture_line", "pvr_region_line_available", "pvr_region_snoop", "pvr_region_snoop_line",
+        "ext_mem_read_line", "ext_mem_r_last")}
     if board_gdrom:
         extras["scanout_latch"] = ("input", "")
         extras["scanout_239_enable"] = ("output", "")
@@ -156,7 +158,8 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     wire external_ready = select_disabled_ocr || ext_mem_ready;
     wire external_rvalid = disabled_ocr_rvalid || ext_mem_rvalid;
     wire [31:0] external_rdata = disabled_ocr_rvalid ? 32'b0 : ext_mem_rdata;
-    wire system_ready, system_rvalid;
+    wire system_ready, system_rvalid, system_r_last;
+    assign core_ext_mem_r_last = !system_rvalid || system_r_last;
     wire [31:0] system_rdata;
     assign ext_mem_valid = core_ext_mem_valid && !select_system && !select_disabled_ocr;
     assign core_ext_mem_ready = select_system ? system_ready : external_ready;
@@ -217,7 +220,7 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     for name in ("pvr_mem_address", "pvr_mem_mask", "pvr_mem_wdata", "pvr_mem_write",
                  "pvr_mem_pio", "pvr_mem_last"):
         text += f"    assign {name} = core_{name};\n"
-    parameters = ".EXTERNAL_MEMORY(1), .INTERNAL_HOLLY(1), .DOUBLE_CPU_CLOCK(1)"
+    parameters = ".EXTERNAL_MEMORY(1), .INTERNAL_HOLLY(1), .DOUBLE_CPU_CLOCK(1), .STREAM_WRAM_REFILL(1)"
     if board_loader:
         parameters += ", .ONE_HOT_STAGE(1)"
     if rtc_power_on_seconds:
@@ -426,6 +429,7 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
         "valid": "core_pvr_mem_valid && select_vram", "write": "core_pvr_mem_write",
         "address": "core_pvr_mem_address", "mask": "core_pvr_mem_mask", "wdata": "core_pvr_mem_wdata",
         "sys_valid": "core_ext_mem_valid && select_system", "sys_ram": "select_ram",
+        "sys_read_line": "core_ext_mem_read_line", "sys_r_last": "system_r_last",
         "sys_flash": "select_flash", "sys_address": "ext_mem_addr[23:0]",
         "sys_mask": "ext_mem_wstrb", "sys_wdata": "ext_mem_wdata",
         "sys_ready": "system_ready", "sys_rvalid": "system_rvalid", "sys_rdata": "system_rdata",

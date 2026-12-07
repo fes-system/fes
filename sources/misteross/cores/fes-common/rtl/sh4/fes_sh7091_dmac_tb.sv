@@ -43,12 +43,13 @@ module fes_sh7091_dmac_tb (input logic clk, output logic finished);
         .mem_addr(dma_addr), .mem_wdata(dma_wdata), .mem_rmask(dma_rmask),
         .mem_wstrb(dma_wstrb), .mem_rvalid(dma_rvalid), .mem_rdata, .trace_channel2(unused_trace_channel2)
     );
+    logic unused_read_line;
     fes_sh7091_bus arbiter (
-        .clk, .reset, .cpu_valid, .cpu_lock, .cpu_sq, .cpu_addr, .cpu_wdata(32'hcafe_cafe),
+        .clk, .reset, .cpu_valid, .cpu_lock, .cpu_sq, .cpu_read_line(1'b0), .cpu_addr, .cpu_wdata(32'hcafe_cafe),
         .cpu_rmask(4'hf), .cpu_wstrb, .cpu_ready, .cpu_rvalid, .dma_valid, .dma_burst,
         .dma_addr, .dma_wdata, .dma_rmask, .dma_wstrb, .dma_ready, .dma_rvalid,
         .mem_valid, .mem_lock, .mem_sq, .mem_addr, .mem_wdata, .mem_rmask,
-        .mem_wstrb, .mem_ready, .mem_rvalid
+        .mem_wstrb, .mem_ready, .mem_rvalid, .mem_r_last(1'b1), .mem_read_line(unused_read_line)
     );
 
     always @(posedge clk) begin

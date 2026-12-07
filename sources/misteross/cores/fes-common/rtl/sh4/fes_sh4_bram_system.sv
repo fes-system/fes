@@ -5,14 +5,15 @@ module fes_sh4_bram_system #(
     parameter bit EXTERNAL_MEMORY = 0,
     parameter bit INTERNAL_HOLLY = 0,
     parameter bit DOUBLE_CPU_CLOCK = 0,
+    parameter bit STREAM_WRAM_REFILL = 0,
     parameter bit ONE_HOT_STAGE = 0,
     parameter logic [31:0] AICA_RTC_POWER_ON_SECONDS = 0
 ) (
     input  logic        clk, cpu_clk,
     input  logic        reset, rtc_tick,
     input  logic        bus_tick, watchdog_tick, peripheral_tick,
-    output logic        ext_mem_valid,
-    input  logic        ext_mem_ready, ext_mem_rvalid,
+    output logic        ext_mem_valid, ext_mem_read_line,
+    input  logic        ext_mem_ready, ext_mem_rvalid, ext_mem_r_last,
     output logic [3:0]  ext_mem_rmask, ext_mem_wstrb,
     output logic [31:0] ext_mem_addr, ext_mem_wdata,
     input  logic [31:0] ext_mem_rdata,
@@ -126,6 +127,7 @@ module fes_sh4_bram_system #(
     // The private RAM has no competing master or read side effects.
     logic valid, ready, rvalid, unused_mem_lock, cpu_mem_sq, mem_sq;
     logic cpu_mem_valid, cpu_mem_ready, cpu_mem_rvalid, routed_rvalid;
+    logic cpu_mem_read_line, cpu_mem_r_last;
     logic [3:0] unused_mem_rmask;
     logic [3:0] cpu_mem_rmask, cpu_mem_wstrb;
     logic [1:0] unused_refresh_irq, unused_sdram_command, unused_dreq_ack, unused_watchdog_reset;
@@ -748,7 +750,7 @@ module fes_sh4_bram_system #(
         .RESET_PC(EXTERNAL_MEMORY ? 32'ha000_0000 : 32'b0),
         .RESET_CCR(EXTERNAL_MEMORY ? 16'b0 : 16'h0103),
         .DOUBLE_CPU_CLOCK(DOUBLE_CPU_CLOCK), .STOP_ON_RESET_EXCEPTION(STOP_ON_RESET_EXCEPTION),
-        .ONE_HOT_STAGE(ONE_HOT_STAGE)
+        .ONE_HOT_STAGE(ONE_HOT_STAGE), .STREAM_WRAM_REFILL(EXTERNAL_MEMORY && STREAM_WRAM_REFILL)
     ) system_cpu (
         .clk, .cpu_clk, .reset, .bus_tick(EXTERNAL_MEMORY ? bus_tick : 1'b1),
         .watchdog_tick(EXTERNAL_MEMORY ? watchdog_tick : 1'b1), .watchdog_reset(unused_watchdog_reset),
@@ -767,6 +769,7 @@ module fes_sh4_bram_system #(
         .device_last(sys_device_last), .device_unit_done(sys_device_unit_done), .device_channel(sys_device_channel), .device_mask,
         .device_wdata, .device_ready(routed_device_ready), .device_rdata(routed_device_rdata),
         .mem_valid(cpu_mem_valid), .mem_lock(unused_mem_lock), .mem_sq(cpu_mem_sq),
+        .mem_read_line(cpu_mem_read_line), .mem_r_last(cpu_mem_r_last),
         .mem_rmask(cpu_mem_rmask), .mem_ready(cpu_mem_ready),
         .mem_addr(cpu_mem_addr), .mem_wstrb(cpu_mem_wstrb), .mem_wdata(cpu_mem_wdata),
         .mem_rvalid(cpu_mem_rvalid), .mem_rdata(cpu_mem_rdata),
@@ -838,7 +841,7 @@ module fes_sh4_bram_system #(
         assign memory_rdata = ext_mem_rdata;
         // Decode the store queue at capture rather than feeding the SEND
         // strobe and the physical address back through PVR arbitration.
-        logic sq_request;
+        logic sq_request, line_inflight;
         assign sq_ta_valid = sq_request && !reset;
         assign valid = request_state == SEND && !reset;
         assign cpu_mem_ready = request_state == ACKNOWLEDGE && !reset;
@@ -848,15 +851,25 @@ module fes_sh4_bram_system #(
         // one-cycle downstream read response is registered on that edge.
         always_ff @(posedge clk) begin
             cpu_mem_rvalid <= !reset && routed_rvalid;
-            if (routed_rvalid)
+            if (routed_rvalid) begin
                 cpu_mem_rdata <= rdata;
+                cpu_mem_r_last <= !ext_mem_rvalid || ext_mem_r_last;
+            end
             if (reset) begin
                 request_state <= CAPTURE;
+                ext_mem_read_line <= 0;
+                line_inflight <= 0;
                 sq_request <= 0;
             end else begin
+                if (line_inflight && ext_mem_rvalid && ext_mem_r_last)
+                    line_inflight <= 0;
                 case (request_state)
-                    CAPTURE: if (cpu_mem_valid) begin
+                    // A watchdog reset can abort the upstream owner before
+                    // the memory adapter drains the line. In that case do
+                    // not acknowledge a replacement external transaction.
+                    CAPTURE: if (cpu_mem_valid && !line_inflight) begin
                         addr <= cpu_mem_addr;
+                        ext_mem_read_line <= cpu_mem_read_line;
                         sq_request <= cpu_mem_sq && cpu_mem_addr[28:23] inside {6'h20, 6'h24};
                         mem_sq <= cpu_mem_sq;
                         wdata <= cpu_mem_wdata;
@@ -866,6 +879,7 @@ module fes_sh4_bram_system #(
                     end
                     SEND: if (ready) begin
                         sq_request <= 0;
+                        line_inflight <= ext_mem_read_line;
                         request_state <= ACKNOWLEDGE;
                     end
                     ACKNOWLEDGE: request_state <= CAPTURE;
@@ -874,7 +888,9 @@ module fes_sh4_bram_system #(
             end
         end
     end else begin : diagnostic_memory
-        logic [32:0] unused_ext_response;
+        logic [34:0] unused_ext_response;
+        assign ext_mem_read_line = 0;
+        assign cpu_mem_r_last = 1;
         logic [31:0] ram_wdata, ram_rdata;
         logic [3:0] ram_wstrb;
         logic [8:0] ram_addr;
@@ -890,7 +906,7 @@ module fes_sh4_bram_system #(
         assign cpu_mem_ready = ready;
         assign cpu_mem_rvalid = routed_rvalid;
         assign cpu_mem_rdata = rdata;
-        assign unused_ext_response = {ext_mem_rvalid, ext_mem_rdata};
+        assign unused_ext_response = {ext_mem_rvalid, ext_mem_rdata, ext_mem_r_last, cpu_mem_read_line};
         assign memory_rdata = read_in_range ? ram_rdata : 32'b0;
         // The small diagnostic RAM also stands in for the first 2 KiB of
         // Dreamcast main RAM when a protected Holly DMA accesses that area.

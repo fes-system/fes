@@ -1,5 +1,5 @@
 // 16 KiB direct-mapped operand cache with serialized refills and write-backs.
-module fes_sh4_dcache (
+module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
     input  logic        clk,
     input  logic        reset,
     input  logic        invalidate_all,
@@ -20,12 +20,12 @@ module fes_sh4_dcache (
     output logic        complete,
     output logic [31:0] rdata,
     output logic        bus_request,
-    output logic        bus_writeback,
+    output logic        bus_writeback, bus_read_line,
     input  logic        bus_ready,
     output logic [31:0] bus_address,
     output logic [3:0]  bus_wstrb,
     output logic [31:0] bus_wdata,
-    input  logic        bus_response,
+    input  logic        bus_response, bus_r_last,
     input  logic [31:0] bus_rdata
 );
     typedef enum logic [3:0] {IDLE, CHECK, WB_READ, WB_SEND, REQUEST, REPLY, UPDATE, ALLOCATE, ARRAY_WRITE, DONE} state_t;
@@ -47,7 +47,7 @@ module fes_sh4_dcache (
     logic write_access, fills_line, discard_line, write_back;
     logic [1:0] line_maintenance;
     logic allocate, maintenance_hit, allocate_word, last_allocate;
-    logic refill, last_refill, store_complete;
+    logic refill, last_refill, store_complete, line_streaming;
     logic [11:0] ram_read_addr, ram_write_addr;
     logic [31:0] ram_write_data;
     logic [3:0] ram_write_mask;
@@ -72,6 +72,10 @@ module fes_sh4_dcache (
     assign allocate_word = state == ALLOCATE;
     assign last_allocate = allocate_word && line_word == 3'd7;
 
+    // The target already has a whole 32-byte physical WRAM beat. Opt in
+    // only for a cacheable external work-RAM refill at its aligned start.
+    assign bus_read_line = STREAM_WRAM_REFILL && state == REQUEST && fills_line &&
+                           saved_addr[28:26] == 3'b011 && line_word == 0;
     assign bus_writeback = state == WB_SEND;
     assign bus_request = state == REQUEST || bus_writeback;
     assign bus_address = bus_writeback ? {tag_q, saved_addr[9:5], line_word, 2'b00} :
@@ -218,8 +222,10 @@ module fes_sh4_dcache (
                     end else
                         state <= WB_READ;
                 end
-                REQUEST: if (bus_ready)
+                REQUEST: if (bus_ready) begin
+                    line_streaming <= bus_read_line;
                     state <= bus_wstrb == 0 ? REPLY : DONE;
+                end
                 REPLY: if (bus_response) begin
                     if (!fills_line || line_word == saved_addr[4:2])
                         rdata <= bus_rdata;
@@ -229,7 +235,10 @@ module fes_sh4_dcache (
                         state <= write_access ? UPDATE : DONE;
                     end else begin
                         line_word <= line_word + 3'd1;
-                        state <= REQUEST;
+                        // An early terminal reply declines streaming, e.g.
+                        // after a failed first AXI word. Retry the remaining
+                        // words through the original scalar request path.
+                        if (!line_streaming || bus_r_last) state <= REQUEST;
                     end
                 end
                 UPDATE: begin

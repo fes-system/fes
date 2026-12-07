@@ -14,10 +14,11 @@ module fes_dreamcast_vram_axi (
     output logic region_snoop,
     output logic [17:0] region_snoop_line,
     input  logic sys_valid, sys_ram, sys_flash,
+    input  logic sys_read_line,
     input  logic [23:0] sys_address,
     input  logic [3:0] sys_mask,
     input  logic [31:0] sys_wdata,
-    output logic sys_ready, sys_rvalid,
+    output logic sys_ready, sys_rvalid, sys_r_last,
     output logic [31:0] sys_rdata,
     input  logic wave_valid, wave_write,
     input  logic [20:2] wave_word,
@@ -121,12 +122,32 @@ module fes_dreamcast_vram_axi (
     assign loader_started = idle && memory_ready && loader_valid;
     assign loader_ready = !reset && state == DONE && loader_owner;
     assign ready = !reset && state == DONE && vram_owner;
-    assign sys_ready = !reset && state == DONE && system_owner;
+    logic stream_line, stream_taken, single_rvalid;
+    logic [2:0] stream_lane;
+    wire stream_reply = !reset && state == DONE && stream_taken;
+    assign sys_ready = !reset && state == DONE && system_owner && !stream_taken;
     assign wave_bus_ready = !reset && state == DONE && wave_owner;
     assign wave_ready = wave_fast_ready || wave_bus_ready;
     assign sys_rdata = rdata;
-    always_ff @(posedge clk)
-        sys_rvalid <= !reset && sys_ready && sys_mask == 0;
+    assign sys_rvalid = single_rvalid || stream_reply;
+    assign sys_r_last = !stream_reply || stream_lane == 3'd7;
+    always_ff @(posedge clk) begin
+        single_rvalid <= !reset && sys_ready && sys_mask == 0 && !stream_line;
+        if (reset || state == IDLE) begin
+            stream_line <= !reset && memory_ready && !loader_valid && grant_system &&
+                           sys_ram && sys_read_line && sys_mask == 0 && sys_address[4:0] == 0;
+            stream_taken <= 0;
+            stream_lane <= 0;
+        end else if (state == READ_REPLY && stream_line && axi_rvalid && !reply_good) begin
+            // Preserve the scalar error behavior: return the ordinary
+            // terminal word (all ones for a failed response) and let the
+            // cache request subsequent words separately.
+            stream_line <= 0;
+        end else if (state == DONE && stream_line) begin
+            stream_taken <= 1;
+            if (stream_taken) stream_lane <= stream_lane + 3'd1;
+        end
+    end
 
     // System readers (CPU and DMA) share the same physical main RAM. Keep
     // the full beat across unrelated texture, scanout and loader traffic.
@@ -207,7 +228,11 @@ module fes_dreamcast_vram_axi (
             video_q <= video_lines[line_address];
     end
     assign read_line = video_q[255:0];
-    assign rdata = return_line ? read_line[{return_lane, 5'b0}+:32] : direct_rdata;
+    // The existing LPDDR4 reply row and authoritative RAM line stay held
+    // while DONE streams. No other owner can change either cached payload.
+    wire [2:0] reply_lane = stream_reply ? stream_lane : return_lane;
+    assign rdata = return_line ? read_line[{reply_lane, 5'b0}+:32] :
+                   stream_reply ? ram_line[stream_lane] : direct_rdata;
     assign video_hit = vram_owner && lookup_issued && cache_ready && memory_ready &&
                        video_q[266] && video_q[265:256] == captured_address[22:13];
 
@@ -419,7 +444,8 @@ module fes_dreamcast_vram_axi (
                         state <= DONE;
                     end
                 end
-                DONE: state <= IDLE;
+                DONE: if (!stream_line || (stream_taken && stream_lane == 3'd7))
+                    state <= IDLE;
                 default: state <= IDLE;
             endcase
         end

@@ -126,7 +126,7 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
     fes_sh4_icache_tb cache_cancel (.clk, .done(cache_cancel_done));
     logic check_warm_loop = 0, check_alias_load = 1;
 
-    logic unused_restart_pending, unused_restart;
+    logic unused_restart_pending, unused_restart, unused_core_read_line, unused_ext_read_line;
     fes_sh4 #(.RESET_PC(0), .RESET_CCR(16'h0103), .STOP_ON_RESET_EXCEPTION(1),
               .ONE_HOT_STAGE(ONE_HOT_STAGE)) dut (
         .clk, .reset, .peripheral_restart_ready(1'b1),
@@ -135,7 +135,7 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
         .irq_above_mask, .irq_event, .nmi, .nmi_while_blocked, .irq_ack, .nmi_ack,
         .mem_valid(valid), .mem_lock(locked), .mem_sq(queue_write), .mem_rmask(rmask), .mem_ready(ready),
         .mem_addr(addr), .mem_wstrb(wstrb), .mem_wdata(wdata),
-        .mem_rvalid(rvalid), .mem_rdata(rdata),
+        .mem_rvalid(rvalid), .mem_rdata(rdata), .mem_r_last(1'b1), .mem_read_line(unused_core_read_line),
         .retired, .retired_pc, .fault, .fault_pc
     );
 
@@ -149,6 +149,7 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
     logic [3:0] unused_trace_video_events;
     logic [95:0] unused_trace_c2dma;
     fes_sh4_bram_system #(.ONE_HOT_STAGE(ONE_HOT_STAGE)) bram (
+        .ext_mem_read_line(unused_ext_read_line), .ext_mem_r_last(1'b1),
         .ddt_valid(1'b0), .ddt_kind(2'b0), .ddt_command(64'b0), .ddt_ready(unused_ddt_ready),
         .device_valid(unused_device_valid), .device_write(unused_device_write), .device_last(unused_device_last),
         .device_channel(unused_device_channel), .device_mask(unused_device_mask),

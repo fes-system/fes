@@ -5,7 +5,8 @@ module fes_sh7091 #(
     parameter logic [11:0] RESET_FRQCR = 12'he0a,
     parameter bit DOUBLE_CPU_CLOCK = 0,
     parameter bit ONE_HOT_STAGE = 0,
-    parameter bit STOP_ON_RESET_EXCEPTION = 0
+    parameter bit STOP_ON_RESET_EXCEPTION = 0,
+    parameter bit STREAM_WRAM_REFILL = 0
 ) (
     input  logic        clk, cpu_clk,
     input  logic        reset,
@@ -42,13 +43,13 @@ module fes_sh7091 #(
     output logic        irq_ack,
     output logic        mem_valid,
     output logic        mem_lock,
-    output logic        mem_sq,
+    output logic        mem_sq, mem_read_line,
     output logic [3:0]  mem_rmask,
     input  logic        mem_ready,
     output logic [31:0] mem_addr,
     output logic [3:0]  mem_wstrb,
     output logic [31:0] mem_wdata,
-    input  logic        mem_rvalid,
+    input  logic        mem_rvalid, mem_r_last,
     input  logic [31:0] mem_rdata,
     output logic [1:0]  refresh_irq,
     output logic [1:0]  sdram_command,
@@ -74,7 +75,7 @@ module fes_sh7091 #(
     logic [11:0] cpu_irq_event;
     logic cpu_irq_ack, tmu_select, tmu_rvalid, intc_select, intc_rvalid, local_select;
     logic bsc_select, bsc_rvalid, dmac_select, dmac_rvalid, cpu_ext_ready, cpu_ext_rvalid;
-    logic cpu_lock, cpu_sq, dma_valid, dma_burst, dma_ready, dma_rvalid, capture_accept;
+    logic cpu_lock, cpu_sq, cpu_read_line, dma_valid, dma_burst, dma_ready, dma_rvalid, capture_accept;
     logic [3:0] cpu_rmask, cpu_wstrb, dma_rmask, dma_wstrb;
     logic [4:0] dma_irq;
     logic [3:0] sci_irq, scif_irq, serial_request;
@@ -119,7 +120,8 @@ module fes_sh7091 #(
     end
 
     fes_sh4 #(.RESET_PC(RESET_PC), .RESET_CCR(RESET_CCR),
-              .STOP_ON_RESET_EXCEPTION(STOP_ON_RESET_EXCEPTION), .ONE_HOT_STAGE(ONE_HOT_STAGE)) cpu (
+              .STOP_ON_RESET_EXCEPTION(STOP_ON_RESET_EXCEPTION), .ONE_HOT_STAGE(ONE_HOT_STAGE),
+              .STREAM_WRAM_REFILL(STREAM_WRAM_REFILL)) cpu (
         .clk(core_clk), .reset(system_reset), .manual_reset(watchdog_reset[1] && !reset),
         .irq_above_mask(cpu_irq_above_mask), .irq_event(cpu_irq_event),
         .peripheral_restart_ready(dma_idle), .peripheral_restart_pending, .peripheral_restart(core_events[1]),
@@ -127,6 +129,7 @@ module fes_sh7091 #(
         .nmi(nmi_request), .nmi_while_blocked(nmi_while_blocked || nmi_block_override), .irq_ack(core_events[3]), .nmi_ack(core_events[2]),
         .mem_valid(cpu_valid), .mem_ready(bus_edge && ((local_select && !(|(serial_select & serial_grant))) || cpu_ext_ready)), .mem_lock(cpu_lock), .mem_sq(cpu_sq),
         .mem_rmask(cpu_rmask), .mem_addr(cpu_addr), .mem_wstrb(cpu_wstrb), .mem_wdata(cpu_wdata),
+        .mem_read_line(cpu_read_line), .mem_r_last,
         .mem_rvalid(bus_edge && cpu_rvalid), .mem_rdata(cpu_rdata),
         .retired, .retired_pc, .fault, .fault_pc
     );
@@ -278,11 +281,12 @@ module fes_sh7091 #(
     );
 
     fes_sh7091_bus bus_mux (
-        .clk, .reset(peripheral_reset), .cpu_valid(cpu_valid && !local_select), .cpu_lock, .cpu_sq,
+        .clk, .reset(peripheral_reset), .cpu_valid(cpu_valid && !local_select), .cpu_lock, .cpu_sq, .cpu_read_line,
         .cpu_addr, .cpu_wdata, .cpu_rmask, .cpu_wstrb, .cpu_ready(cpu_ext_ready), .cpu_rvalid(cpu_ext_rvalid),
         .dma_valid(dma_valid && !(|dma_serial)), .dma_burst, .dma_addr, .dma_wdata, .dma_rmask, .dma_wstrb,
         .dma_ready(dma_ext_ready), .dma_rvalid(dma_ext_rvalid),
-        .mem_valid, .mem_lock, .mem_sq, .mem_addr, .mem_wdata, .mem_rmask, .mem_wstrb, .mem_ready, .mem_rvalid
+        .mem_valid, .mem_lock, .mem_sq, .mem_addr, .mem_wdata, .mem_rmask, .mem_wstrb, .mem_ready, .mem_rvalid,
+        .mem_read_line, .mem_r_last
     );
 
     assign local_select = pm_select || bsc_select || cpg_select || gpio_select || tmu_select || intc_select || dmac_select || wdt_select || rtc_select || (|serial_select);

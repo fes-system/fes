@@ -2,7 +2,8 @@ module fes_sh4 #(
     parameter logic [31:0] RESET_PC = 32'ha000_0000,
     parameter logic [15:0] RESET_CCR = 16'b0,
     parameter bit STOP_ON_RESET_EXCEPTION = 0,
-    parameter bit ONE_HOT_STAGE = 0
+    parameter bit ONE_HOT_STAGE = 0,
+    parameter bit STREAM_WRAM_REFILL = 0
 ) (
     input  logic        clk,
     input  logic        reset, manual_reset,
@@ -17,13 +18,13 @@ module fes_sh4 #(
     output logic        irq_ack, nmi_ack,
     output logic        mem_valid,
     output logic        mem_lock,
-    output logic        mem_sq,
+    output logic        mem_sq, mem_read_line,
     output logic [3:0]  mem_rmask,
     input  logic        mem_ready,
     output logic [31:0] mem_addr,
     output logic [3:0]  mem_wstrb,
     output logic [31:0] mem_wdata,
-    input  logic        mem_rvalid,
+    input  logic        mem_rvalid, mem_r_last,
     input  logic [31:0] mem_rdata,
     output logic        retired,
     output logic [31:0] retired_pc,
@@ -237,7 +238,7 @@ module fes_sh4 #(
     logic [15:0] fetch_instruction;
     logic fetch_valid, fetch_consume, instruction_capture, serialize_fetch, fetch_read, fetch_read_ready, fetch_response;
     logic fetch_lookup, fetch_cacheable, fetch_flush, redirect, redirect_pending, store_accepted;
-    logic data_ready, data_complete, data_bus_request, data_bus_ready, data_bus_response;
+    logic data_ready, data_complete, data_bus_request, data_bus_ready, data_bus_response, data_bus_read_line;
     logic data_request_accepted, data_reply_valid, sq_word_accepted;
     logic execute_memory, execute_fault, tlb_reply_fault;
     logic translation_immediate, ccn_access, data_pair_pending, byte_modify_pending;
@@ -1496,16 +1497,16 @@ module fes_sh4 #(
         .response_valid(fetch_response), .response_data(mem_rdata)
     );
 
-    fes_sh4_dcache dcache (
+    fes_sh4_dcache #(.STREAM_WRAM_REFILL(STREAM_WRAM_REFILL)) dcache (
         .clk, .reset(core_reset), .invalidate_all(ccr_write && data_wdata[3]), .request(in_stage(stage, DATA_REQ) && !ic_array), .ready(data_ready),
         .address(data_addr), .index(dc_index),
         .array_access(cache_array || operand_ram), .array_data(cache_data_array || operand_ram), .array_assoc(cache_assoc), .address_cacheable(data_cacheable), .address_copyback(data_copyback),
         .purge_before_read(op == TAS), .maintenance(cache_command), .allocate_without_read(op == MOVCA),
         .wstrb(data_wstrb), .wdata(data_wdata),
         .complete(data_complete), .rdata(data_read_word),
-        .bus_request(data_bus_request), .bus_writeback(data_bus_writeback), .bus_ready(data_bus_ready),
+        .bus_request(data_bus_request), .bus_writeback(data_bus_writeback), .bus_read_line(data_bus_read_line), .bus_ready(data_bus_ready),
         .bus_address(data_bus_addr), .bus_wstrb(data_bus_wstrb), .bus_wdata(data_bus_wdata),
-        .bus_response(data_bus_response), .bus_rdata(mem_rdata)
+        .bus_response(data_bus_response), .bus_r_last(mem_r_last), .bus_rdata(mem_rdata)
     );
 
     // Data gets priority between refill beats. The bus owns a registered
@@ -1541,6 +1542,7 @@ module fes_sh4 #(
     // a pending request and an unused locked payload remain stable.
     always_ff @(posedge clk) begin
         if (bus_state == BUS_IDLE && !core_reset && (!mem_lock || sq_request || data_bus_request)) begin
+            mem_read_line <= !sq_request && data_bus_request && data_bus_read_line;
             if (sq_request) begin
                 mem_addr <= {3'b0, sq_line_addr, sq_word_index, 2'b00};
                 bus_ic_index <= {ic_index_mode ? sq_line_addr[25] : sq_line_addr[12], sq_line_addr[11:5]};
@@ -1592,7 +1594,7 @@ module fes_sh4 #(
                     if (mem_wstrb != 0)
                         mem_lock <= 1'b0;
                 end
-                BUS_REPLY: if (mem_rvalid)
+                BUS_REPLY: if (mem_rvalid && (!mem_read_line || mem_r_last))
                     bus_state <= BUS_IDLE;
                 default: bus_state <= BUS_IDLE;
             endcase

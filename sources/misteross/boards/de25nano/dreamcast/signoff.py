@@ -242,7 +242,7 @@ def trace_stages(source, sink):
 SOURCES = {
     'dreamcast/clocks.sdc': 'a5683509e1f198a93f666a22e00365df8f312d29b5f597b929bda92aab1b60f4',
     'dreamcast/de25nano_dreamcast.sv': '80584fa03e794da7f43e40cb23b9dbd39577f6829f84016f55e4c3556fb1926d',
-    'dreamcast/fes_de25_dreamcast_system.sv': '081499326fd07505dd05e7fe20fe161076a908c21c410e23792aedca71203a89',
+    'dreamcast/fes_de25_dreamcast_system.sv': '48d088db6841a9163565f0ec8c68e218fe60623c75e033fbd396366514ba9f10',
     'dreamcast/axil_driver_calibration.sv': 'e859792d2200835ee81b01d05637f0d03eb7a1f8583b183d96cbe58bd22ffa0c',
     'dreamcast/fes_holly_texture.sv': 'e6a45e86d6eecbfa9c90b9f591fdde611d0c747050c6b54dd56ec0ed850b552e',
     'dreamcast/fes_holly_texture_cache.sv': '120ca656828e435c848b1e6d2be77f7748cd0138dbdc70cc95193aeb91e83346',
@@ -264,17 +264,17 @@ GDROM_WRAPPERS = {
     'dreamcast/de25nano_dreamcast.sv': 'ce59b6882316e3c6972402bc139e574eaea6377f54abc5457bca39d6cbe3e007',
     # The boot and framebuffer traces and 239-line enable stay on the existing Holly clock.
     # The reviewed resets, clock crossings and G2/AICA wiring are unchanged.
-    'dreamcast/fes_de25_dreamcast_system.sv': 'c5e411ce491c3a6d6beed1a6e017cde312af0dd1ecee217379e0dce428708a8d',
+    'dreamcast/fes_de25_dreamcast_system.sv': '5fe2def29147c5c7d74a5bd7afb77a1df6c1e1df34a9b9e9d3605f0e12f97485',
 }
 
 NATIVE_AICA_WRAPPERS = {
     # AICA, its wave port and the diagnostic probes stay on the Holly clock.
-    'dreamcast/fes_de25_dreamcast_system.sv': 'b88064916cd1bcad316db456edfe38d83e5d8895d8c67e13a9476b1237c44ac9',
+    'dreamcast/fes_de25_dreamcast_system.sv': 'e332118fb5fc763231da28e1a19bd94962ad7e5fa1f4f37afd8c756dd6666710',
 }
 NATIVE_AICA_SOURCES = ('fes_aica_boot.sv', 'fes_aica_boot_io.sv', 'fes_aica_arm_boot.sv', 'fes_aica_mixer.sv')
 SDRAM_WRAPPERS = {
     'dreamcast/de25nano_dreamcast.sv': 'b70b5aaea8e05784f4aa6011693adaee542e096dd7ad7f222ebc6af888276ab8',
-    'dreamcast/fes_de25_dreamcast_system.sv': 'a1909f72b7a26360837692b2cd23c26b6ae90c6a37b5d138857bea1b97c2d485',
+    'dreamcast/fes_de25_dreamcast_system.sv': '723c50cf408a90f46e4d819874833ad8f34b0313a8b3f588437a0a1ad9eccde3',
 }
 SDRAM_RESET = GUEST + 'wave_reset|sync_regs[0]'
 SDRAM_BRIDGE = GUEST + 'console|wave_memory|'
@@ -290,13 +290,13 @@ LIVE_VIDEO_WRAPPERS = {
 # The native-AICA wrappers connect only unused PCM outputs. The dry mixer
 # remains disabled in these compiled profiles.
 WIP_WRAPPERS = {
-    'dreamcast/fes_de25_dreamcast_system.sv': '2e25360cfd90d8e4a40a46a91f56f26614b10388563a9cc881fd1c2ba765e861',
+    'dreamcast/fes_de25_dreamcast_system.sv': 'd78432e9136625896801c868ee7de4831ebf1ff14b029c124ec35b8e6774df6d',
 }
 WIP_AICA_WRAPPERS = {
     False: {'dreamcast/fes_de25_dreamcast_system.sv':
-            '7d414784d4cbb973088505378fc7660af89897080bd715f01768ee17e3309170'},
+            '8399ef43b96a296c49df5d11cb16597d4dbe3dddfdd3e9fe41d6f7ee929950e8'},
     True: {'dreamcast/fes_de25_dreamcast_system.sv':
-           '3c86bff577f5b8bf5b0aefe3389643a1d509948170cdd19f0642b93229562f18'},
+           '251efbb1d2e98bba57337fcdabb9766ce311ef6d9a9828db349aa48adfa3423f'},
 }
 
 ROWS = (
@@ -1004,8 +1004,9 @@ def bindings(directory):
         require(path.is_file() and not path.is_symlink() and a.sha(path) == inputs.get(source),
                 'compiled reset/transfer RTL differs from the build record: ' + compiled)
     # The advisory proof below is only for the existing synchronous PVR bus.
-    for source in ('fes_sh4.sv', 'fes_sh4_bram_system.sv', 'fes_dreamcast_peripheral_bus.sv', 'fes_dreamcast_pvr_dma.sv',
-                   'fes_dreamcast_c2dma.sv'):
+    for source in ('fes_sh4.sv', 'fes_sh4_bram_system.sv', 'fes_sh4_dcache.sv',
+                   'fes_sh7091.sv', 'fes_sh7091_bus.sv', 'fes_dreamcast_peripheral_bus.sv',
+                   'fes_dreamcast_pvr_dma.sv', 'fes_dreamcast_c2dma.sv'):
         name = 'dreamcast/' + source
         verify_reviewed_source(project, name, inputs.get('cores/fes-common/rtl/sh4/' + source))
     binding = {'fit': a.bindings(directory), 'sources': sources, 'policy_sha256': a.sha(__file__),

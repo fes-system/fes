@@ -32,7 +32,9 @@ module fes_dreamcast_wram_clear_tb;
     bit [1:0] cycle;
     wire allow_write = !cycle[1];
     /* verilator lint_off PINCONNECTEMPTY */
+    wire unused_system_last;
     fes_dreamcast_vram_axi adapter (
+        .sys_read_line(1'b0), .sys_r_last(unused_system_last),
         .clk, .reset(reset || memory_reset), .memory_ready(mem_ready),
         .valid(1'b0), .write(1'b0), .framebuffer_write(1'b0), .framebuffer_pixels('0),
         .framebuffer_last_lane('0), .address('0), .mask('0), .wdata('0),

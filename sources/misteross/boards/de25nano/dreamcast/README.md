@@ -44,6 +44,14 @@ peripheral models.
 | Settings flash, 128 KiB | `0x00200000` | `0x0a00000` |
 | Work RAM, 16 MiB | `0x0c000000` (mirrored through `0x0fffffff`) | `0x1000000` |
 
+The SH-4 operand cache can request one aligned whole WRAM line using the
+same Bank B port. The adapter streams eight 32-bit replies on consecutive
+100 MHz edges from its held line or one physical 256-bit LPDDR4 reply.
+The 200 MHz CPU samples only the shared bus edges. A non-OK or malformed
+AXI reply ends the stream as an ordinary scalar reply, so the cache can
+request the remaining words individually. DMA and loader writes cannot
+split an accepted line, and existing RAM tag invalidation still applies.
+
 The simulator preloads BIOS and settings bytes into the LPDDR4 model before
 reset release. Fetches, settings reads, byte programming, erases, and RAM reads
 and writes pass through RTL. The BIOS window ignores writes. The flash command

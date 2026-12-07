@@ -45,7 +45,10 @@ module fes_dreamcast_frameburst_tb;
         .snoop(region_snoop), .snoop_line(region_snoop_line),
         .read_address(region_probe), .hit(region_hit), .known(checked), .data(region_word)
     );
+    bit sys_read_line;
+    wire sys_r_last;
     fes_dreamcast_vram_axi dut (
+        .sys_read_line, .sys_r_last,
         .region_snoop, .region_snoop_line,
         .clk, .reset, .memory_ready, .valid, .write(writing),
         .framebuffer_write(fb), .framebuffer_pixels(pixels), .framebuffer_last_lane(last_lane), .address, .mask,
@@ -251,6 +254,58 @@ module fes_dreamcast_frameburst_tb;
         @(negedge clk);
         sys_valid = 0;
         assert (sys_rvalid && sys_data == expected);
+    endtask
+
+    task automatic ram_stream(input logic [23:0] addr, input bit miss,
+                              input bit error_reply, input int abort_after=0);
+        @(negedge clk);
+        sys_address = addr;
+        sys_valid = 1;
+        sys_read_line = 1;
+        if (miss) begin
+            do @(posedge clk); while (!arvalid);
+            assert (araddr == {1'b1,addr[23:5],5'b0} && !sys_ready);
+            @(negedge clk);
+            rvalid = 1;
+            read_response = error_reply ? 2'b10 : 2'b00;
+            @(posedge clk); assert (rready);
+            @(negedge clk);
+            rvalid = 0;
+            read_response = 0;
+        end
+        do begin
+            @(posedge clk);
+            assert (!arvalid && !sys_rvalid);
+        end while (!sys_ready);
+        @(negedge clk);
+        sys_valid = 0;
+        sys_read_line = 0;
+        // Pending loader write must not become owner or invalidate the
+        // live payload halfway through a correct stream.
+        loader_valid = !error_reply;
+        loader_write = !error_reply;
+        loader_word = {1'b1, addr[23:2]};
+        for (int lane=0; lane<(error_reply ? 1 : abort_after != 0 ? abort_after : 8); lane++) begin
+            assert (sys_rvalid && !sys_ready && !loader_started && !loader_ready && !awvalid && !arvalid);
+            assert (sys_r_last == (lane == 7 || error_reply));
+            assert (sys_data == (error_reply ? 32'hffff_ffff : read_beat[lane*32+:32]))
+                else $fatal(1,"wrong WRAM stream lane %0d, got %h",lane,sys_data);
+            @(negedge clk);
+        end
+        if (abort_after != 0) begin
+            // Abort between actual beats, discard the remaining tag.
+            assert (sys_rvalid && !sys_r_last);
+            loader_valid = 0;
+            loader_write = 0;
+            reset = 1;
+            repeat (2) @(negedge clk);
+            assert (!sys_rvalid && !sys_ready && !arvalid);
+            reset = 0;
+        end else begin
+            assert (!sys_rvalid && idle && (loader_started == !error_reply));
+            loader_valid = 0;
+            loader_write = 0;
+        end
     endtask
 
     task automatic ram_write(input bit loader);
@@ -580,6 +635,25 @@ module fes_dreamcast_frameburst_tb;
         $display("PASS reset/recalibration scrub, concurrent stores, full-line read errors and aliasing");
         $display("PASS interleaved video line reuse, opposite aperture, PVR/loader byte stores and memory-ready invalidation");
         $display("PASS framebuffer AXI tile bursts, clipped strobes, alias fence and independent channels");
+        // A separate reset keeps these stream/fallback cases independent
+        // of the ordinary fault and alias cases above.
+        @(negedge clk);
+        reset = 1;
+        repeat (2) @(negedge clk);
+        reset = 0;
+        read_beat = READ_BEAT;
+        ram_stream(24'hffffe0, 1, 0);
+        ram_stream(24'hffffe0, 0, 0);
+        ram_stream(24'h000100, 1, 0);
+        ram_write(1);
+        read_beat[63:32] = 32'h42424343;
+        ram_stream(24'h000100, 1, 0);
+        ram_stream(24'h000100, 0, 0, 3);
+        ram_stream(24'h000100, 1, 0);
+        ram_stream(24'h000120, 1, 1);
+        assert (fault);
+        ram_read(24'h00013c, 1, read_beat[255:224]);
+        $display("PASS streamed WRAM miss/hit, last address, deferred loader invalidation, reset drain, and single-word AXI error fallback");
         $finish;
     end
     initial #100000 $fatal(1,"framebuffer burst timeout");

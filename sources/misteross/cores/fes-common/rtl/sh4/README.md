@@ -35,7 +35,13 @@ discards the operand cache's valid and dirty state. Both command bits read as
 zero. The core resets with caches disabled. The diagnostic sets its reset
 parameter to enable both caches in write-through mode for its SRAM tests.
 Data traffic, cache write-backs and instruction refills share the registered
-single-outstanding bus.
+single-outstanding bus. Where the external board enables streaming, a
+cacheable work-RAM operand miss requests the aligned 32-byte line once.
+The bus and its arbiter retain their owner through the terminal reply,
+and the cache collects the returned words into its existing M20K line.
+An early terminal reply falls back to scalar requests for the remaining
+words. Instruction refills, uncached loads, TAS, writes and DMA keep the
+existing scalar interface.
 
 OCBI discards a matching line, OCBWB writes a dirty line back and leaves it
 resident, and OCBP writes back and invalidates. OCBI checks store permission,
