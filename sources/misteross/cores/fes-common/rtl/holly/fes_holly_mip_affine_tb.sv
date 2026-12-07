@@ -42,6 +42,21 @@ module fes_holly_mip_affine_tb;
         submit(2);
         expect_result(2,1);
 
+        // The first two nearest-level boundaries are sqrt(2) and sqrt(8).
+        bias = 4;
+        ddx = {28'sd0,-28'sd22,28'sd22}; // 22/16 texels per pixel
+        submit(1);
+        expect_result(1,0);
+        ddx = {28'sd0,-28'sd23,28'sd23};
+        submit(2);
+        expect_result(2,1);
+        ddx = {28'sd0,-28'sd45,28'sd45};
+        submit(3);
+        expect_result(3,1);
+        ddx = {28'sd0,-28'sd46,28'sd46};
+        submit(4);
+        expect_result(4,2);
+
         ddx = 0;
         ddy = {28'sd0,-28'sd128,28'sd128};
         u = 0;

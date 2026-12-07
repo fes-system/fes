@@ -94,7 +94,9 @@ module fes_holly_mip_affine (
                 mags[0] <= area;
                 merged <= 0;
                 max_drop <= 4'd3 + {1'b0,base_size};
-                base_power <= ($signed({8'b0,base_size}) - 11'sd13) <<< 1;
+                // Select the nearest mip level. Adding one to the squared
+                // footprint exponent puts each transition at sqrt(2) * 2^n.
+                base_power <= $signed({7'b0,base_size,1'b1}) - 11'sd26;
                 bias_squared <= bias*bias;
                 tag_q <= tag;
             end
