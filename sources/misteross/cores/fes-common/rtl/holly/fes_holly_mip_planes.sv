@@ -38,14 +38,10 @@ module fes_holly_mip_planes (
     endfunction
     function automatic mant_t resize(input edge_t value, input logic [5:0] shift);
         logic [48:0] abs_value;
-        logic [18:0] window;
         mant_t scaled;
         abs_value = magnitude(value);
-        if (shift == 0) scaled = mant_t'(abs_value);
-        else begin
-            window = 19'(abs_value >> (shift-1'b1));
-            scaled = mant_t'(window[18:1]) + mant_t'(window[0]);
-        end
+        if (shift != 0) abs_value = (abs_value+(49'd1 << (shift-1)))>>shift;
+        scaled = mant_t'(abs_value);
         return value[48] ? -scaled : scaled;
     endfunction
 

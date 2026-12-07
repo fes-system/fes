@@ -87,10 +87,8 @@ module fes_holly_mip_metric (
     logic [15:0] n_mant[4], w_mant;
     logic signed [7:0] square_exponent[4];
     function automatic logic [15:0] rounded(input logic [36:0] value, input logic [5:0] shift);
-        logic [16:0] window;
         if (shift == 0) return 16'(value);
-        window = 17'(value >> (shift-1'b1));
-        return window[16:1] + 16'(window[0]);
+        return 16'((value+(37'd1 << (shift-1)))>>shift);
     endfunction
     always_ff @(posedge clk) if (tokens[1]) begin
         for (int i=0;i<4;i++) n_mant[i] <= rounded(magnitude[i],nsh);
