@@ -296,7 +296,7 @@ foreach_in_collection corner $corners {
 close $pvr_timing
 close $timing
 close $trace_timing
-if {$fb_clear_seen} {
+proc collect_fb_clear {output corners cal_meta fb_clear fb_bit} {
     set fb_file [open [file join $output trace-fb-ready.tsv] w]
     set cell [get_node_info -cell [exact_register $fb_bit]]
     if {[get_cell_info -wysiwyg_type $cell] ne "tennm_ff"} {error "unexpected framebuffer trace atom"}
@@ -336,6 +336,7 @@ if {$fb_clear_seen} {
     }
     close $fb_file
 }
+if {$fb_clear_seen} {collect_fb_clear $output $corners $cal_meta $fb_clear $fb_bit}
 if {[info exists bit_timing]} {close $bit_timing}
 if {$wave_enabled} {close $wave_timing}
 # The path itself must have all the normal corner checks. Independently
