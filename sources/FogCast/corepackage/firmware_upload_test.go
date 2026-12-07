@@ -45,8 +45,10 @@ func de25UploadManifest(t *testing.T, core string, size int) []byte {
 		add("fes.media.spectrum-tape", 2, 0)
 	}
 	text = text[:start] + interfaces + text[end:]
-	if abi := DE25ComputerABI(core); abi.Minor != 0 {
-		text = strings.Replace(text, "id = \"fes.simple-game\"\nmajor = 1\nminor = 0\n", fmt.Sprintf("id = \"fes.simple-game\"\nmajor = 1\nminor = %d\n", abi.Minor), 1)
+	// The PC/XT's floppy is a fes.computer 1.1 interface; the other
+	// fixture machines are built at 1.0.
+	if core == "fes.pcxt-dos" {
+		text = strings.Replace(text, "id = \"fes.simple-game\"\nmajor = 1\nminor = 0\n", "id = \"fes.simple-game\"\nmajor = 1\nminor = 1\n", 1)
 	}
 	for old, replacement := range map[string]string{
 		`id = "fes.pong"`:                   fmt.Sprintf("id = %q", core),
@@ -225,7 +227,7 @@ func TestFirmwareUploadStagesTheSourceBesideTheUnchangedPackage(t *testing.T) {
 	}
 }
 
-func TestFirmwareUploadRefusesOtherMachinesSizesAndCycloneVInputs(t *testing.T) {
+func TestFirmwareUploadTakesTheDeclaredSizeAndRefusesOtherProfilesAndCycloneVInputs(t *testing.T) {
 	ctx := context.Background()
 	replace := func(old, replacement string) func(string) string {
 		return func(text string) string {
@@ -237,25 +239,30 @@ func TestFirmwareUploadRefusesOtherMachinesSizesAndCycloneVInputs(t *testing.T) 
 	}
 	spectrum := de25UploadPackage(t, "fes.spectrum", 16384)
 	for name, in := range map[string]ROMInput{
-		"short ROM":                  {Package: spectrum, ROM: firmwareImage(16384 - 1024)},
-		"long ROM":                   {Package: spectrum, ROM: firmwareImage(32768)},
-		"ST image on a Spectrum":     {Package: de25UploadPackage(t, "fes.spectrum", 196608), ROM: firmwareImage(196608)},
-		"48K image on Spectrum 128K": {Package: de25UploadPackage(t, "fes.spectrum128", 16384), ROM: firmwareImage(16384)},
-		"Spectrum image on an ST":    {Package: de25UploadPackage(t, "fes.atari-st", 16384), ROM: firmwareImage(16384)},
-		"Spectrum image on a C64":    {Package: de25UploadPackage(t, "fes.c64", 32768), ROM: firmwareImage(32768)},
-		"smallest format size":       {Package: de25UploadPackage(t, "fes.spectrum", 1024), ROM: firmwareImage(1024)},
-		"another machine":            {Package: de25UploadPackage(t, "fes.zx81", 16384), ROM: firmwareImage(16384)},
-		"another profile":            {Package: de25UploadPackage(t, "fes.spectrum", 16384, replace(`"de25-linux-computer-v1"`, `"de25-hps-first-v1"`)), ROM: firmwareImage(16384)},
-		"another ABI":                {Package: de25UploadPackage(t, "fes.spectrum", 16384, replace(`id = "fes.computer"`, `id = "fes.application"`)), ROM: firmwareImage(16384)},
-		"expansion":                  {Package: spectrum, ROM: firmwareImage(16384), Expansion: &expansion.Asset{}},
-		"slot card":                  {Package: spectrum, ROM: firmwareImage(16384), SlotExpansions: []expansion.Asset{{}}},
-		"video part":                 {Package: spectrum, ROM: firmwareImage(16384), Parts: []expansion.Asset{{}}},
-		"ST disk on a Spectrum":      {Package: spectrum, ROM: firmwareImage(16384), InitialMedia: &InitialMedia{GameID: "desk", BaseMediaID: romDigest(bytes.Repeat([]byte{0xa5}, InitialMediaBytes)), Bytes: bytes.Repeat([]byte{0xa5}, InitialMediaBytes)}},
-		"missing upload interface":   {Package: de25UploadPackage(t, "fes.spectrum", 16384, replace("[[interfaces]]\nid = \"fes.fabric.firmware-upload\"\nmajor = 1\nminor = 0\nrequired = true\n", "")), ROM: firmwareImage(16384)},
-		"held ROM interface":         {Package: de25UploadPackage(t, "fes.spectrum", 16384, replace(`"fes.fabric.firmware-upload"`, `"fes.embedded.rom"`)), ROM: firmwareImage(16384)},
+		"short ROM":                {Package: spectrum, ROM: firmwareImage(16384 - 1024)},
+		"long ROM":                 {Package: spectrum, ROM: firmwareImage(32768)},
+		"another profile":          {Package: de25UploadPackage(t, "fes.spectrum", 16384, replace(`"de25-linux-computer-v1"`, `"de25-hps-first-v1"`)), ROM: firmwareImage(16384)},
+		"another ABI":              {Package: de25UploadPackage(t, "fes.spectrum", 16384, replace(`id = "fes.computer"`, `id = "fes.application"`)), ROM: firmwareImage(16384)},
+		"expansion":                {Package: spectrum, ROM: firmwareImage(16384), Expansion: &expansion.Asset{}},
+		"slot card":                {Package: spectrum, ROM: firmwareImage(16384), SlotExpansions: []expansion.Asset{{}}},
+		"video part":               {Package: spectrum, ROM: firmwareImage(16384), Parts: []expansion.Asset{{}}},
+		"ST disk on a Spectrum":    {Package: spectrum, ROM: firmwareImage(16384), InitialMedia: &InitialMedia{GameID: "desk", BaseMediaID: romDigest(bytes.Repeat([]byte{0xa5}, InitialMediaBytes)), Bytes: bytes.Repeat([]byte{0xa5}, InitialMediaBytes)}},
+		"missing upload interface": {Package: de25UploadPackage(t, "fes.spectrum", 16384, replace("[[interfaces]]\nid = \"fes.fabric.firmware-upload\"\nmajor = 1\nminor = 0\nrequired = true\n", "")), ROM: firmwareImage(16384)},
+		"held ROM interface":       {Package: de25UploadPackage(t, "fes.spectrum", 16384, replace(`"fes.fabric.firmware-upload"`, `"fes.embedded.rom"`)), ROM: firmwareImage(16384)},
 	} {
 		if _, err := PrepareROMInput(ctx, in); err == nil {
 			t.Error("accepted:", name)
+		}
+	}
+	// The size is the one the sealed package declares, whatever the machine:
+	// its producer built the endpoint for it, so no per-core table decides.
+	for name, in := range map[string]ROMInput{
+		"renamed machine":      {Package: de25UploadPackage(t, "fes.zx81", 16384), ROM: firmwareImage(16384)},
+		"smallest format size": {Package: de25UploadPackage(t, "fes.spectrum", 1024), ROM: firmwareImage(1024)},
+		"declared ST size":     {Package: de25UploadPackage(t, "fes.atari-st", 196608), ROM: firmwareImage(196608)},
+	} {
+		if _, err := PrepareROMInput(ctx, in); err != nil {
+			t.Errorf("%s refused: %v", name, err)
 		}
 	}
 	// A DE25 package cannot carry a Cyclone V bitstream map, whatever it declares.

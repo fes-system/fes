@@ -638,8 +638,12 @@ model also lists the optional snapshot classes its cassette unit restores
 and admission matches each entry's required flag; the Atari ST's relative
 mouse and floppy with write and geometry. Both Spectrum IDs and Atari ST also
 require `fes.fabric.firmware-upload` 1.0 and are format 3 with a sealed
-firmware requirement of their endpoint's image size (`fes.spectrum` accepts
-16384 or 32768 bytes, `fes.spectrum128` 32768, and Atari ST 196608).
+firmware requirement. Admission takes whatever image size the package
+declares, up to the upload limit; at launch the runtime requires the
+endpoint's reported FirmwareInfo size to equal it. A package may declare any
+supported `fes.computer` minor from the lowest one that has its interfaces
+(1.1 for the PC/XT and pc386, 1.0 for the rest), so a compatible minor rebuild
+needs no runtime change.
 `NativeHardware::capabilities()`
 lists the union. Lost-process recovery asks the same table which guard a
 retained machine needs: the ZX81 SAVE check, the same unit-0 snapshot check

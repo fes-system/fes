@@ -295,8 +295,10 @@ func TestFirmwareUploadPCXTRunsItsComputerMinor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if decodeOK(string(raised)) {
-		t.Fatal("Spectrum accepted at fes.computer 1.1")
+	// A minor bump is compatible: a Spectrum rebuilt at 1.1 needs no
+	// per-core admission change.
+	if !decodeOK(string(raised)) {
+		t.Fatal("Spectrum refused at fes.computer 1.1")
 	}
 }
 

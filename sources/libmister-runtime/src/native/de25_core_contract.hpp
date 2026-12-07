@@ -3,6 +3,7 @@
 #pragma once
 #include "libmister-runtime/runtime.h"
 #include "native/generated/fes_computer.hpp"
+#include "native/generated/fes_firmware_upload.hpp"
 #include "native/generated/fes_application.hpp"
 #include "native/generated/de25_nano_programming.hpp"
 #include "native/features.hpp"
@@ -79,16 +80,18 @@ struct De25StandardInterface {
 // One machine the standard shell runs. Every listed interface is declared at
 // exactly this version, beside the shell's own, and required unless the entry
 // says otherwise (a disk controller and the Spectrum snapshot
-// formats are optional, as on DE10). `firmware_bytes` are the
-// image sizes its upload endpoint takes; a machine without one is format 2.
+// formats are optional, as on DE10). A machine that lists the firmware
+// upload interface is format 3 and takes any declared image size up to the
+// endpoint's limit; a machine without one is format 2.
 struct De25StandardCore {
 	const char* id;
 	std::array<De25StandardInterface, 9> interfaces;
-	std::array<std::uint32_t, 2> firmware_bytes;
 	// The static profile adds the optional expansion bus to this machine.
 	const char* static_bus;
-	// The fes.computer minor the package declares: 1 for a 1.1 interface.
-	std::uint16_t abi_minor;
+	// The lowest fes.computer minor that has its interfaces: 1 where one of
+	// them is a 1.1 interface. A package may declare any supported minor
+	// from there up, so a compatible minor rebuild needs no runtime change.
+	std::uint16_t min_abi_minor;
 	// Whether the machine declares the shell's gamepad ports.
 	bool gamepad = true;
 	// Whether its memory is a window in HPS DDR (fes.fabric.de25-hps-window).
@@ -116,25 +119,25 @@ constexpr std::array<De25StandardCore, 13> kDe25StandardCores = {{
 	{"fes.zx81",
 		{{{generated::FesComputerInterfaceMediaZx81TapeID, 1, 0},
 		  {generated::FesComputerInterfaceMediaZx81TapeWriteID, 1, 0}}},
-		{{0, 0}}, "fes.expansion.zx81-bus", 0},
+		"fes.expansion.zx81-bus", 0},
 	{"fes.zx80",
 		{{{generated::FesComputerInterfaceMediaZx81TapeID, 1, 0}}},
-		{{0, 0}}, nullptr, 0},
+		nullptr, 0},
 	{"fes.ts1000",
 		{{{generated::FesComputerInterfaceMediaZx81TapeID, 1, 0},
 		  {generated::FesComputerInterfaceMediaZx81TapeWriteID, 1, 0}}},
-		{{0, 0}}, nullptr, 0},
+		nullptr, 0},
 	{"fes.ts1500",
 		{{{generated::FesComputerInterfaceMediaZx81TapeID, 1, 0},
 		  {generated::FesComputerInterfaceMediaZx81TapeWriteID, 1, 0}}},
-		{{0, 0}}, nullptr, 0},
+		nullptr, 0},
 	{"fes.spectrum",
 		{{{generated::FesComputerInterfaceMediaSpectrumTapeID,
 			generated::FesComputerInterfaceMediaSpectrumTapeMajor,
 			generated::FesComputerInterfaceMediaSpectrumTapeMinor},
 		  {"fes.media.spectrum-snapshot", 1, 0, false},
 		  {kFirmwareUploadInterfaceID, 1, 0}}},
-		{{16384, 32768}}, nullptr, 0},
+		nullptr, 0},
 	{"fes.spectrum128",
 		{{{generated::FesComputerInterfaceMediaSpectrumTapeID,
 			generated::FesComputerInterfaceMediaSpectrumTapeMajor,
@@ -142,7 +145,7 @@ constexpr std::array<De25StandardCore, 13> kDe25StandardCores = {{
 		  {"fes.media.spectrum-snapshot", 1, 0, false},
 		  {"fes.media.spectrum-snapshot-128", 1, 0, false},
 		  {kFirmwareUploadInterfaceID, 1, 0}}},
-		{{32768, 0}}, nullptr, 0},
+		nullptr, 0},
 	{"fes.spectrum-plus3",
 		{{{generated::FesComputerInterfaceMediaSpectrumTapeID,
 			generated::FesComputerInterfaceMediaSpectrumTapeMajor,
@@ -155,7 +158,7 @@ constexpr std::array<De25StandardCore, 13> kDe25StandardCores = {{
 			generated::FesComputerInterfaceMediaSpectrumDiskMinor},
 		  {"fes.media.spectrum-disk-plus3", 1, 0, false},
 		  {kFirmwareUploadInterfaceID, 1, 0}}},
-		{{65536, 0}}, nullptr, 0},
+		nullptr, 0},
 	{"fes.pentagon",
 		{{{generated::FesComputerInterfaceMediaSpectrumTapeID,
 			generated::FesComputerInterfaceMediaSpectrumTapeMajor,
@@ -167,20 +170,20 @@ constexpr std::array<De25StandardCore, 13> kDe25StandardCores = {{
 			generated::FesComputerInterfaceMediaSpectrumDiskMinor},
 		  {"fes.media.spectrum-disk-trdos", 1, 0, false},
 		  {kFirmwareUploadInterfaceID, 1, 0}}},
-		{{49152, 0}}, nullptr, 0},
+		nullptr, 0},
 	{"fes.atari-st",
 		{{{generated::FesComputerInterfaceMouseRelativeID, 1, 0},
 		  {generated::FesComputerInterfaceMediaAtariStFloppyID, 1, 0},
 		  {generated::FesComputerInterfaceMediaAtariStFloppyWriteID, 1, 0},
 		  {generated::FesComputerInterfaceMediaAtariStFloppyGeometryID, 1, 0},
 		  {kFirmwareUploadInterfaceID, 1, 0}}},
-		{{196608, 0}}, nullptr, 0},
+		nullptr, 0},
 	// The PAL C64: BASIC, KERNAL, character and 1541 ROMs as one image; its
 	// read-only D64 holds nothing to save.
 	{"fes.c64",
 		{{{generated::FesComputerInterfaceMediaC64DiskID, 1, 0},
 		  {kFirmwareUploadInterfaceID, 1, 0}}},
-		{{36864, 0}}, nullptr, 0},
+		nullptr, 0},
 	// The PC/XT: its floppy, write extension and per-game settings are fes.computer 1.1
 	// interfaces. Its image is the 64 KiB system ROM window, 4 KiB CGA font, and 4 KiB MDA font.
 	{"fes.pcxt-dos",
@@ -189,9 +192,9 @@ constexpr std::array<De25StandardCore, 13> kDe25StandardCores = {{
 		  {generated::FesComputerInterfacePersistenceWordsID, 1, 0},
 		  {generated::FesComputerInterfacePcxtMachineID, 1, 0},
 		  {kFirmwareUploadInterfaceID, 1, 0}}},
-		{{73728, 0}}, nullptr, 1},
+		nullptr, 1},
 	// Board SDRAM smoke only; LPDDR banks are not tested by this package.
-	{"fes.ramtest", {{}}, {{0, 0}}, nullptr, 0},
+	{"fes.ramtest", {{}}, nullptr, 0},
 	// The DE10 package's pc386 (fes.computer 1.1): a mouse and no gamepad,
 	// all memory in a window in HPS DDR, its BIOS linked in the netlist.
 	{"fes.pc386",
@@ -204,7 +207,7 @@ constexpr std::array<De25StandardCore, 13> kDe25StandardCores = {{
 		  {generated::FesComputerInterfaceKeyboardEventsID, 1, 0},
 		  {"fes.fabric.de25-hps-window", 1, 0},
 		  {kDe25AtaPagedInterfaceID, 1, 0}}},
-		{{0, 0}}, nullptr, 1, false, true, true},
+		nullptr, 1, false, true, true},
 }};
 inline const De25StandardCore* FindDe25StandardCore(const std::string& id)
 {
@@ -242,15 +245,17 @@ inline Error CheckDe25StandardComputerContract(const CoreDescriptor& descriptor)
 		 !(static_profile && De25StaticEnabled())))
 		return {ErrorCode::unsupported_target, "DE25 standard computer target/profile differs", "compatibility"};
 	const De25StandardCore* const core = FindDe25StandardCore(descriptor.core.id);
-	const bool firmware = core && core->firmware_bytes[0] != 0;
+	bool firmware = false;
+	if (core)
+		for (const auto& interface : core->interfaces)
+			firmware = firmware || (interface.id && std::string(interface.id) == kFirmwareUploadInterfaceID);
 	if (!core || (static_profile && !core->static_bus) ||
 		descriptor.format != (static_profile ? 5u : firmware ? 3u : 2u) ||
 		!descriptor.core.system.empty() || descriptor.abi.id != FesComputerABIID ||
-		descriptor.abi.major != 1 || descriptor.abi.minor != core->abi_minor)
+		descriptor.abi.major != 1 || descriptor.abi.minor < core->min_abi_minor ||
+		descriptor.abi.minor > FesComputerABIMinor)
 		return {ErrorCode::unsupported_abi, "DE25 standard profile requires a registered computer contract", "compatibility"};
-	if (firmware && (descriptor.rom.role != "firmware" ||
-		(descriptor.rom.source_size != core->firmware_bytes[0] &&
-		 (core->firmware_bytes[1] == 0 || descriptor.rom.source_size != core->firmware_bytes[1]))))
+	if (firmware && (descriptor.rom.role != "firmware" || descriptor.rom.source_size > FesFirmwareUploadMaxBytes))
 		return {ErrorCode::unsupported_abi, "DE25 machine firmware differs from its upload endpoint", "compatibility"};
 	std::array<std::uint32_t,4> words{};
 	Error error = De25BuildWords(descriptor.build.id, &words);
