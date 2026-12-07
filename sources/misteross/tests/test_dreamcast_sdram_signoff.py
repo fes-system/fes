@@ -100,7 +100,16 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
         self.assertIsNotNone(signoff.PVR_MUX_ALIAS.fullmatch(alias))
         self.assertIsNotNone(signoff.PVR_MUX_ALIAS.fullmatch(machine + 'i2063~0_' + tail))
         self.assertIsNotNone(signoff.PVR_MUX_ALIAS.fullmatch(root + 'pvr_tables|reduce_nor_0~7_' + tail))
+        self.assertIsNotNone(signoff.PVR_MUX_ALIAS.fullmatch(machine + 'i2063~0_R6_X70_Y17_N0_I16_dff'))
+        self.assertIsNotNone(signoff.PVR_MUX_ALIAS.fullmatch(machine + 'pvr_mem_address[26]~0_C4_X75_Y17_N0_I8_dff'))
         self.assertIsNone(signoff.PVR_MUX_ALIAS.fullmatch(root + 'vram|system_owner~0_' + tail))
+        same_bit = root + 'vram|word_address[22]~xsyn_' + tail
+        self.assertTrue(signoff.pvr_mux_peer(alias, same_bit, '-from'))
+        self.assertFalse(signoff.pvr_mux_peer(alias, same_bit, '-to'))
+        self.assertFalse(signoff.pvr_mux_peer(alias, same_bit.replace('[22]', '[21]'), '-from'))
+        self.assertTrue(signoff.pvr_mux_peer(alias, machine + 'pvr_bus|mem_rdata[11]', '-from'))
+        self.assertFalse(signoff.pvr_mux_peer(alias, machine + 'pvr_bus|mem_rdata[11]', '-to'))
+        self.assertTrue(signoff.pvr_mux_peer(alias, machine + 'pvr_bus|owner.PIO', '-to'))
         cones = f'{alias}\t-to\t{grant}\n{alias}\t-from\t{region}\n'
         rows = [row for corner in sorted(MODELS) for kind in ('setup', 'hold') for row in (
             (corner, alias, '-to', kind, dma, alias, '0.21', bus, bus),

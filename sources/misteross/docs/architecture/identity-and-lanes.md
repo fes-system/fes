@@ -8,8 +8,8 @@ Pong, ZX81, Coleco, SMS and SG-1000 use functional
 identity 2 exclusively. Both Python and CLI entrypoints default to 2 and reject
 other identity versions. Native oracle/diagnostic records without the design-v1
 policy retain their legacy identity semantics. Normal source-closed producers
-and board firmware use design-v1 while retaining record format 2; the pc386 and
-fes.pcxt-dos producers use design-v2 (below). Design-input
+and board firmware use design-v1 while retaining record format 2. pc386,
+fes.pcxt-dos and managed DE25 Dreamcast use design-v2 (below). Design-input
 changes receive new embedded IDs; packaging/toolchain-only changes retain the
 design ID. Existing artifacts and caches are never relabelled or deleted.
 ZX81, SMS, SG-1000, Apple II, C64, Spectrum and Atari ST use format 3 to seal
@@ -50,7 +50,7 @@ to bind their exact bytes into provenance.
 design-v1 is frozen. design-v2 (#1984) keeps every v1 role and adds two roles
 whose files leave the design projection but stay in `source_inputs`, so the
 `record` identity still binds them. Files with the `evidence` role also get
-their own `identities.evidence` digest. Two producers write design-v2:
+their own `identities.evidence` digest. Three producers write design-v2:
 
 - **pc386.** `evidence` covers the i386 oracle, the lockstep suite and the
   lockstep runners. `firmware-generator` covers the firmware recipe and
@@ -71,6 +71,12 @@ their own `identities.evidence` digest. Two producers write design-v2:
   (Deano, 22 Nov 2026). CI runs the full pcxt suite, `sim-fes-pcxt-dos`
   included, in place of the smoke tier on any change under
   `cores/fes-pcxt/sim` (`FULL_TIER_INPUTS` in `scripts/ci_simulations.py`).
+
+- **Managed DE25 Dreamcast.** Its sidecar Python and Tcl review files are
+  packaging inputs. They inspect a completed fit without supplying compiler
+  source or constraints. Review-only changes change the full source record
+  and fitted proof receipt but not the embedded design ID. The managed
+  package producer still requires fresh fitted reports and full admission.
 
 The v2 sets are append-only literals and never take a path that a sealed v2
 record holds. A v1-to-v2 move changes the design ID once and takes a normal

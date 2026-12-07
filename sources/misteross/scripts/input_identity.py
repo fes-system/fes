@@ -20,8 +20,9 @@ The v2 sets are literals and append-only, and only for paths no sealed v2
 record contains: reclassifying a file a sealed record holds orphans that
 record. They are not derived from the oracle's source lists, so an edit to a
 list (itself evidence) can never move a file out of the design role.
-The isolated bootstrap build drivers are also v2-only toolchain inputs; the
-shared design-v1 set stays unchanged.
+The isolated bootstrap build drivers are also v2-only toolchain inputs.
+The Dreamcast fitted-report review is v2-only packaging, like the common
+DE25 asynchronous-input review. The shared design-v1 sets stay unchanged.
 """
 import hashlib
 import json
@@ -53,6 +54,14 @@ PACKAGING_INPUTS = frozenset({
     # `bindings`, `collect`, `verify`). It inspects a finished build and supplies
     # no source bytes to a compiler, so it cannot change what is built.
     'boards/de25nano/scanout/async_inputs.py',
+})
+# The managed Dreamcast recipe uses this pair to validate input hashes and
+# collect/review reports on a private copy of a completed fit. The Tcl is
+# used only for the post-fit STA queries. Neither file generates compiler
+# inputs or changes fitted constraints. Keep both in the full source record.
+V2_PACKAGING_INPUTS = frozenset({
+    'boards/de25nano/dreamcast/signoff.py',
+    'boards/de25nano/dreamcast/signoff.tcl',
 })
 TOOLCHAIN_INPUTS = frozenset({
     'scripts/bootstrap.sh', 'scripts/lockfile.py', 'scripts/toolchain_cache.py',
@@ -229,6 +238,8 @@ def digest(domain, fields):
 
 def input_role(path, policy=DESIGN_V1):
     if policy == DESIGN_V2:
+        if path in V2_PACKAGING_INPUTS:
+            return 'packaging'
         if path in EVIDENCE_INPUTS:
             return 'evidence'
         if path in FIRMWARE_GENERATOR_INPUTS:

@@ -20,7 +20,7 @@ from boards.de25nano.package.export_core_package import (  # noqa: E402
 from boards.de25nano.producers import build_menu_package as menu  # noqa: E402
 from boards.de25nano.scanout import output_reset  # noqa: E402
 from boards.de25nano.scanout.shared_resets import instance_ports  # noqa: E402
-from scripts.input_identity import with_identities  # noqa: E402
+from scripts.input_identity import DESIGN_V2, with_identities  # noqa: E402
 
 ROOT = dreamcast.MISTEROSS
 BOARD = "boards/de25nano/"
@@ -65,7 +65,7 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
                                                  else "fabric-arm-boot-bank-b-v1")
     if aica_sdram:
         fields["parameters"]["dreamcast_scanout_reset"] = output_reset.SPLIT_RELEASE
-    return encode_build_record(with_identities(fields, root=ROOT))
+    return encode_build_record(with_identities(fields, root=ROOT, policy=DESIGN_V2))
 
 
 def integrate_gdrom(scanout, hps, project, top, media):

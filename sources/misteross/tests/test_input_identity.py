@@ -35,6 +35,24 @@ class InputIdentityTests(unittest.TestCase):
                 self.assertEqual(before['identities']['toolchain'], after['identities']['toolchain'])
                 self.assertNotEqual(before['identities']['record'], after['identities']['record'])
 
+    def test_dreamcast_postfit_review_does_not_move_the_v2_build_id(self):
+        review_paths = ('boards/de25nano/dreamcast/signoff.py', 'boards/de25nano/dreamcast/signoff.tcl')
+        design_paths = ('boards/de25nano/dreamcast/bank-b-ready.sdc',
+                        'boards/de25nano/dreamcast/managed.py',
+                        'cores/fes-common/rtl/holly/fes_holly_bin.sv')
+        for policy in (DESIGN_V1, DESIGN_V2):
+            data = fields()
+            data['source_inputs'].update({path: '0' * 64 for path in (*review_paths, *design_paths)})
+            before = with_identities(data, policy=policy)
+            for path in (*review_paths, *design_paths):
+                with self.subTest(path=path, policy=policy):
+                    after = copy.deepcopy(data)
+                    after['source_inputs'][path] = '1' * 64
+                    after = with_identities(after, policy=policy)
+                    audit_only = policy == DESIGN_V2 and path in review_paths
+                    self.assertEqual(functional_key(before) == functional_key(after), audit_only)
+                    self.assertNotEqual(before['identities']['record'], after['identities']['record'])
+
     def test_toolchain_mutations_are_advisory_for_design_and_move_execution(self):
         for path in (*TOOLCHAIN_INPUTS, 'cores/toolchain.lock', 'boards/de25nano/quartus.lock'):
             with self.subTest(path=path):

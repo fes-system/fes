@@ -9,7 +9,7 @@ import subprocess
 from boards.de25nano.scanout import async_inputs as a, machine_findings, video_outputs
 
 HERE = Path(__file__).resolve().parent
-POLICY = 'de25-dreamcast-sidecar-signoff-v5'
+POLICY = 'de25-dreamcast-sidecar-signoff-v6'
 RECIPE = 'boards/de25nano/dreamcast/managed.py'
 GUEST = 'dreamcast_guest|'
 CAL = GUEST + 'calibration|'
@@ -65,15 +65,17 @@ PVR_LOCAL_ADVISORY = re.compile(re.escape(PVR_MACHINE) +
 # These names only nominate candidates. The fitted cone and the timed
 # paths must identify the grant-to-region transfer independently.
 PVR_MUX_ALIAS = re.compile(re.escape(PVR_CONSOLE) +
-    r'(?:machine\|i\d+|pvr_tables\|reduce_nor_\d+|vram\|word_address\[(?:[2-9]|1\d|2[0-4])\])'
-    r'~(?:(?:\d+(?:xsyn_\d+)?|xsyn_\d+|DUPLICATE)_)?'
-    r'BLOCK_INPUT_MUX_PASSTHROUGH_X\d+_Y\d+_N\d+_I\d+_dff')
+    r'(?:(?:machine\|i\d+|pvr_tables\|reduce_nor_\d+|vram\|word_address\[(?:[2-9]|1\d|2[0-4])\])'
+    r'~(?:(?:\d+(?:xsyn_\d+)?|xsyn(?:_\d+)?|DUPLICATE)_)?(?:BLOCK_INPUT_MUX_PASSTHROUGH|C[48]|R\d+)|'
+    r'machine\|pvr_mem_address\[(?:[0-9]|1\d|2[0-8])\]~\d+_C[48])_X\d+_Y\d+_N\d+_I\d+_dff')
 PVR_MUX_REGION = PVR_MACHINE + 'renderer.frame|regions|'
 PVR_MUX_DATA = re.compile(re.escape(PVR_MACHINE) +
-    r'(?:system_cpu\|dmac\|state\[[0-3]\](?:~DUPLICATE)?|'
+    r'(?:(?:system_cpu\|dmac\|state\[[0-3]\]|pvr_bus\|owner\.(?:IDLE|PIO|DMA)|'
+    r'renderer\.frame\|decoder\|state\[[0-3]\])(?:~DUPLICATE)?|'
     r'renderer\.texture_write_word\[(?:[2-9]|1\d|2[0-4])\]'
     r'(?:~(?:DUPLICATE|(?:DUPLICATE_)?(?:BLOCK_INPUT_MUX_PASSTHROUGH|C[48]|R\d+)'
     r'_X\d+_Y\d+_N\d+_I\d+_dff))?)')
+PVR_MUX_READBACK = re.compile(re.escape(PVR_MACHINE) + r'pvr_bus\|mem_rdata\[(?:[0-9]|[12]\d|3[01])\](?:~DUPLICATE)?')
 # Select registered transfer paths, not a particular placement's retimer
 # names. C2 DMA is one synchronous, source-bound instance. State, address
 # and data copies still need the same fitted proof as the original registers.
@@ -319,6 +321,17 @@ def pvr_mux_grant(peer):
         PVR_TENSION_NAME.fullmatch(peer) or PVR_LOCAL_ADVISORY.fullmatch(peer))
 
 
+def pvr_mux_peer(target, peer, direction):
+    if direction == '-to':
+        return pvr_mux_grant(peer) or bool(PVR_MUX_DATA.fullmatch(peer))
+    # One physical copy can feed the next retimed copy of the same VRAM
+    # address bit. The other endpoints are the region walk and PIO result.
+    same_word = (target.startswith(PVR_CONSOLE + 'vram|word_address[') and
+                 peer.partition('~')[0] == target.partition('~')[0] and
+                 PVR_MUX_ALIAS.fullmatch(peer))
+    return peer.startswith(PVR_MUX_REGION) or bool(PVR_MUX_READBACK.fullmatch(peer) or same_word)
+
+
 def verify_pvr_mux_cones(reports, endpoints):
     expected = {(target, direction) for target in endpoints if PVR_MUX_ALIAS.fullmatch(target)
                 for direction in ('-from', '-to')}
@@ -396,9 +409,8 @@ def verify_pvr_tension(reports, endpoints):
         if PVR_TRANSFER.fullmatch(target):
             require(pvr_transfer_peer(target, peer, direction), 'PVR transfer path leaves its reviewed endpoints')
         if target in aliases:
-            mux_peer = (pvr_mux_grant(peer) or PVR_MUX_DATA.fullmatch(peer) if direction == '-to'
-                        else peer.startswith(PVR_MUX_REGION))
-            require(same_bus and mux_peer, 'PVR mux path leaves the reviewed grant-to-region transfer')
+            require(same_bus and pvr_mux_peer(target, peer, direction),
+                    'PVR mux path leaves the reviewed grant-to-region transfer')
         expected.remove(key)
         slack = a.number(slack, 'PVR bus ' + kind)
         require(slack >= 0, 'negative PVR bus path slack')
@@ -489,6 +501,7 @@ def bindings(directory):
         'dreamcast/fes_holly_framebuffer.sv': 'cores/fes-common/rtl/holly/fes_holly_framebuffer.sv',
         'dreamcast/fes_holly_frame.sv': 'cores/fes-common/rtl/holly/fes_holly_frame.sv',
         'dreamcast/fes_holly_region.sv': 'cores/fes-common/rtl/holly/fes_holly_region.sv',
+        'dreamcast/fes_holly_ta.sv': 'cores/fes-common/rtl/holly/fes_holly_ta.sv',
         'dreamcast/fes_sh7091_dmac.sv': 'cores/fes-common/rtl/sh4/fes_sh7091_dmac.sv',
     }
     if gdrom:
