@@ -2058,6 +2058,17 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
         image['h258 >> 2] = 'h40e0_0000;
         image['h25c >> 2] = 'h4100_0000;
         start_bus();
+        begin : measure_vector_latency
+            int cycles;
+            wait (retired && retired_pc == 'h3a);
+            cycles = 0;
+            do begin
+                @(negedge clk);
+                cycles++;
+            end while (!(retired && retired_pc == 'h3c) && fault == 0 && cycles <= 140);
+            assert (retired && retired_pc == 'h3c && cycles <= 140)
+                else $fatal(1, "FTRV did not retire within 140 clocks after FIPR (%0d clocks)", cycles);
+        end
         expect_stop(13, 'h44);
         assert (dut.fpu_regs.fr_odd[5] == 'h428c_0000 &&
                 dut.fpu_regs.fr_even[2] == 'h4188_0000 && dut.fpu_regs.fr_odd[2] == 'h4080_0000 &&

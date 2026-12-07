@@ -108,7 +108,7 @@ module fes_sh4 #(
     logic [5:0] fp_causes, fp_scalar_causes, fp_dot_causes, fp_vector_causes;
     logic [5:0] fp_retire_causes;
     logic [1:0] fp_vector_lane, fp_vector_row;
-    logic fp_vector_matrix, fp_dot_done;
+    logic fp_vector_matrix, fp_dot_ready, fp_dot_done;
     logic fp_wait_arith, fp_wait_trig, fp_wait_final_dot, fp_check_ready;
     logic [31:0] fp_dot_value, fp_vector_value [0:3];
     logic [63:0] fp_write_value;
@@ -984,13 +984,13 @@ module fes_sh4 #(
                 fp_vector_row <= 0;
                 fp_vector_causes <= 0;
             end
-            in_stage(stage, FP_WAIT): if (op == FLOAT_VECTOR && fp_dot_done) begin
+            in_stage(stage, FP_START): if (op == FLOAT_VECTOR && fp_dot_ready && fp_vector_lane != 3)
                 fp_vector_lane <= fp_vector_lane + 2'd1;
-                if (fp_vector_lane == 3) begin
-                    fp_vector_value[fp_vector_row] <= fp_dot_value;
-                    fp_vector_causes <= fp_vector_causes | fp_dot_causes;
-                    fp_vector_row <= fp_vector_row + 2'd1;
-                end
+            in_stage(stage, FP_WAIT): if (op == FLOAT_VECTOR && fp_dot_done) begin
+                fp_vector_lane <= 0;
+                fp_vector_value[fp_vector_row] <= fp_dot_value;
+                fp_vector_causes <= fp_vector_causes | fp_dot_causes;
+                fp_vector_row <= fp_vector_row + 2'd1;
             end
             in_stage(stage, FP_CHECK): begin
                 fp_retire_causes <= fp_causes;
@@ -1075,7 +1075,7 @@ module fes_sh4 #(
         .clk, .reset(core_reset), .start(in_stage(stage, FP_START) && op == FLOAT_VECTOR), .lane(fp_vector_lane),
         .toward_zero(fpscr[0]), .flush_denormals(fpscr[18]),
         .lhs(fp_lhs[31:0]), .rhs(fp_source[31:0]),
-        .done(fp_dot_done), .value(fp_dot_value), .causes(fp_dot_causes)
+        .ready(fp_dot_ready), .done(fp_dot_done), .value(fp_dot_value), .causes(fp_dot_causes)
     );
 
     fes_sh4_fsca fp_trig (
@@ -2150,7 +2150,12 @@ module fes_sh4 #(
                 in_stage(stage, FP_VECTOR_RHS): begin
                     stage <= stage_code(FP_START);
                 end
-                in_stage(stage, FP_START): stage <= stage_code(FP_WAIT);
+                in_stage(stage, FP_START): begin
+                    if (op != FLOAT_VECTOR)
+                        stage <= stage_code(FP_WAIT);
+                    else if (fp_dot_ready)
+                        stage <= fp_vector_lane == 3 ? stage_code(FP_WAIT) : stage_code(FP_VECTOR_LHS);
+                end
                 in_stage(stage, FP_WAIT): begin
                     if (fp_check_ready)
                         stage <= stage_code(FP_CHECK);

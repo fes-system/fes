@@ -7,7 +7,7 @@ module fes_sh4_fp_dot (
     input  logic        toward_zero,
     input  logic        flush_denormals,
     input  logic [31:0] lhs, rhs,
-    output logic        done,
+    output logic        ready, done,
     output logic [31:0] value,
     output logic [5:0]  causes
 );
@@ -19,6 +19,8 @@ module fes_sh4_fp_dot (
     state_t state;
 
     logic [31:0] a, b;
+    logic [1:0] term_lane;
+    logic normal_product, accept;
     logic a_zero, b_zero, a_inf, b_inf, invalid, quiet_nan;
     logic seen_invalid, seen_nan, seen_pos_inf, seen_neg_inf;
     logic [23:0] a_sig, b_sig;
@@ -71,13 +73,18 @@ module fes_sh4_fp_dot (
     assign packed_exp = tiny ? 10'sd0 : result_exp + $signed({9'b0, carry});
     assign fraction = carry ? rounded_value[23:1] : rounded_value[22:0];
     assign done = state == DONE;
+    // The next input may reuse the operand stage as this term is stored.
+    assign ready = state == IDLE || (state == STORE && term_lane != 3);
+    assign accept = start && ready;
+    assign normal_product = a[30:23] != 0 && b[30:23] != 0;
 
     always_ff @(posedge clk) begin
         // An accepted launch always overwrites both operands before
         // CLASSIFY. Reset cancels the state, not this unread scratch.
-        if (state == IDLE && start) begin
+        if (accept) begin
             a <= lhs;
             b <= rhs;
+            term_lane <= lane;
         end
         if (state == MULTIPLY)
             raw_product <= a_sig * b_sig;
@@ -85,9 +92,9 @@ module fes_sh4_fp_dot (
         // Reset discards the row through the sequencer. The CPU restarts
         // at lane zero and overwrites all four terms before CHECK.
         if (state == STORE) begin
-            term_sig[lane] <= product[47:20];
-            term_exp[lane] <= product_exp;
-            term_sign[lane] <= a[31] ^ b[31];
+            term_sig[term_lane] <= product[47:20];
+            term_exp[term_lane] <= product_exp;
+            term_sign[term_lane] <= a[31] ^ b[31];
         end
     end
 
@@ -95,7 +102,7 @@ module fes_sh4_fp_dot (
         if (reset)
             state <= IDLE;
         else case (state)
-            IDLE: if (start) begin
+            IDLE: if (accept) begin
                 if (lane == 0) begin
                     seen_invalid <= 0;
                     seen_nan <= 0;
@@ -127,8 +134,16 @@ module fes_sh4_fp_dot (
                 state <= CAPTURE_PRODUCT;
             end
             CAPTURE_PRODUCT: begin
-                product <= raw_product;
-                state <= PRODUCT_NORMALIZE;
+                // A finite product of two normalized significands
+                // has its top bit in position 46 or 47.
+                if (normal_product) begin
+                    product <= raw_product[47] ? raw_product : raw_product << 1;
+                    if (!raw_product[47]) product_exp <= product_exp - 10'sd1;
+                    state <= STORE;
+                end else begin
+                    product <= raw_product;
+                    state <= PRODUCT_NORMALIZE;
+                end
             end
             PRODUCT_NORMALIZE: begin
                 if (product[47])
@@ -144,7 +159,10 @@ module fes_sh4_fp_dot (
             STORE: begin
                 if (product_exp > max_exp)
                     max_exp <= product_exp;
-                state <= lane == 3 ? CHECK : DONE;
+                if (term_lane == 3)
+                    state <= CHECK;
+                else
+                    state <= accept ? CLASSIFY : IDLE;
             end
             CHECK: begin
                 state <= DONE;
