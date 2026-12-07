@@ -491,8 +491,8 @@ Selection verifies the binary's digest and exact declared source size. It
 binds the package ID and ROM name; replacing a title's package normally
 requires an explicit new ROM selection. The host rebinds a saved media ID
 after a package switch only when the saved ROM ID and exact source size match
-the new firmware requirement and the title is a format-3 ZX81 (`machine-rom`)
-or still on [bundled firmware](../../../docs/bundled-firmware.md), using the
+the new firmware requirement and the requirement is an 8 KiB `machine-rom`
+(the machine's own BASIC ROM, whatever the core id) or the title is still on [bundled firmware](../../../docs/bundled-firmware.md), using the
 media ID as the compare-and-swap value. Other mismatched selections remain
 stale and block launch. A firmware-role title with no saved selection gets the
 current bundled image for its core, ROM ID and size, when the host has one.

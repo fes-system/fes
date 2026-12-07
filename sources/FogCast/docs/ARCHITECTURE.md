@@ -4831,8 +4831,8 @@ compare-and-swap expectation when replacing it. Library readiness uses the
 validated bundled-object metadata rather than rehashing the image for every
 title; launch still verifies the stored bytes. ZX81-family firmware is not
 bundled.
-When a title switches between format-3 ZX81 packages that declare the same
-`machine-rom` firmware ID and exact source size, or a title on bundled
+When a title switches between format-3 packages that declare the same 8 KiB
+`machine-rom` firmware (matched by ROM id and size, not core id), or a title on bundled
 firmware switches to a package naming the same ROM ID and size, the host
 rebinds the existing saved media ID to the selected package with the media-ID
 compare-and-swap API. This preserves a user-selected ZX81 image; a selection
