@@ -78,7 +78,7 @@ BURST_HOSTS = ("fes-gcp-burst",)
 HOSTS = LOCAL_HOSTS + BURST_HOSTS
 QUARTUS_ROOTS = {"lite": "~/intelFPGA_lite/17.0/quartus", "pro": "/data/altera_pro/26.3/quartus"}
 # Each host's shared toolchain cache (FES_TOOLCHAIN_CACHE_ROOT there).
-TOOLCHAIN_CACHES = {"powerboat": "~/fes/out/cache/misteross-toolchains",
+TOOLCHAIN_CACHES = {"powerboat": "/data/fes-out/cache/misteross-toolchains",
                     "chip-30x0-ai-dev": "~/fes-toolchain-cache",
                     "fes-gcp-burst": "~/fes-toolchain-cache"}
 # DE25 producers authenticate the Terasic resource zip against both board
