@@ -133,7 +133,7 @@ set pairs {
 proc emit {fd args} {puts $fd [join $args "\t"]}
 set nd [open [file join $out registers.tsv] w]
 set cones [open [file join $out cones.tsv] w]
-set timed [open [file join $out paths.tsv] w]
+set timed [open [file join $out footprint-pairs.tsv] w]
 set worst [open [file join $out worst.tsv] w]
 set seen [dict create]
 foreach name $wanted {

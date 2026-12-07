@@ -13,6 +13,27 @@ from scripts.fes_build_common import BuildError
 
 class DreamcastSdramSignoffTests(unittest.TestCase):
 
+    def test_retained_collection_refuses_colliding_report_names_before_sta(self):
+        m = signoff
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            reports = d / 'reports'
+            reports.mkdir()
+            ordinary = m.fitted_report_names(True, False)
+            retained = m.fitted_report_names(True, True)
+            self.assertIn('paths.tsv', ordinary)
+            self.assertIn('footprint-pairs.tsv', retained - ordinary)
+            for name in retained:
+                with (reports / name).open('x') as out:
+                    out.write(name)
+            self.assertEqual({p.name for p in reports.iterdir()}, retained)
+            with patch.object(m, 'FOOTPRINT_PHASES', {'collision': {'paths.tsv'}}), patch.object(
+                    m, 'bindings', return_value={'sdram_constraints_sha256': 'checked'}), patch.object(
+                    m, 'footprint_route', return_value=True), patch.object(m.subprocess, 'run') as sta:
+                with self.assertRaisesRegex(BuildError, 'collides'):
+                    m.collect(d, d, d / 'never-executed')
+                sta.assert_not_called()
+
     def test_retained_directed_witness_rejects_bad_evidence(self):
         src, dst = 'exact_source', 'exact_sink'
         bus = signoff.BUS

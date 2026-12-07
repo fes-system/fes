@@ -1131,7 +1131,7 @@ FOOTPRINT_FANOUT = dict(zip((FOOTPRINT_ISP, FOOTPRINT_CONTROLLER, *FOOTPRINT_COP
 FOOTPRINT_ENDPOINT_CLOCKS = '4f08aa764157f68b0bac208f61f1f57005e99c2e3ccd83de43262a7057fa15c4'
 FOOTPRINT_NOMINATIONS = {FOOTPRINT_ISP, *(FOOTPRINT_COPIES[i] for i in (0, 3, 4, 5))}
 FOOTPRINT_PHASES = {
-    'retained-pairs': {'registers.tsv', 'census.tsv', 'cones.tsv', 'paths.tsv', 'worst.tsv'},
+    'retained-pairs': {'registers.tsv', 'census.tsv', 'cones.tsv', 'footprint-pairs.tsv', 'worst.tsv'},
     'retained-controls': {'subsets.tsv', 'coverage.tsv', 'incoming.tsv'},
     'retained-pins': {'graph.tsv', 'out.tsv'},
 }
@@ -1296,12 +1296,24 @@ def verify_footprint_route(reports, drc):
     # and the canonical controller's original input.
     guards = set(CONTROLLER_STAGES) | {(CAL_META, CAL_READY)} | {
         (meta, FOOTPRINT_COPIES[i]) for i in (0, 3, 4, 5)}
-    footprint_rows(reports, 'paths.tsv', set(pvr) | trace | guards, optional_missing=optional)
+    footprint_rows(reports, 'footprint-pairs.tsv', set(pvr) | trace | guards, optional_missing=optional)
     footprint_rows(reports, 'incoming.tsv', incoming)
     footprint_control_coverage(reports)
     pvr_links = {(source if side == '-from' else sink, side, sink if side == '-from' else source)
                  for (source, sink), side in pvr.items()}
     return pvr_links, trace
+
+
+def fitted_report_names(aica_sdram, footprint):
+    names = REPORTS | ({SDRAM_REPORT} if aica_sdram else set())
+    if not footprint:
+        return names
+    # Supplemental queries share the evidence directory but must never
+    # replace the original reset, SDRAM or render/transfer report bytes.
+    for phase in FOOTPRINT_PHASES.values():
+        require(names.isdisjoint(phase), 'retained footprint report name collides with existing evidence')
+        names |= phase
+    return names
 
 
 def footprint_commands(tool, project, reports):
@@ -1319,6 +1331,7 @@ def collect(directory, review, quartus_sta):
     reports.mkdir()
     fit = bindings(directory)
     footprint = footprint_route(directory, fit)
+    names = fitted_report_names('sdram_constraints_sha256' in fit, footprint)
     # The common MENU STA queries can write local database state to their
     # own copy. Start this query from the unmodified fitted project.
     copied = output / 'project-inputs'
@@ -1336,16 +1349,17 @@ def collect(directory, review, quartus_sta):
         # fit reports many more endpoints. The managed job still has its
         # own cap in addition to this bounded STA subprocess.
         subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT, check=True, timeout=600)
+    protected = {name: a.sha(reports / name) for name in fitted_report_names(
+        'sdram_constraints_sha256' in fit, False)} if footprint else {}
     for extra in supplemental:
         with (output / (extra[-1] + '.log')).open('wb') as stream:
             subprocess.run(extra, stdout=stream, stderr=subprocess.STDOUT, check=True, timeout=600)
+    require(all(a.sha(reports / name) == digest for name, digest in protected.items()),
+            'supplemental footprint query overwrote original fitted evidence')
     require(bindings(directory) == fit and a.sha(tool) == digest, 'fit or tool changed during review')
     require(not footprint or footprint_route(directory, fit), 'retained route changed')
     extras = {'footprint_commands': supplemental,
               'footprint_tool_binary_sha256': FOOTPRINT_STA_BINARY} if footprint else {}
-    names = REPORTS | ({SDRAM_REPORT} if 'sdram_constraints_sha256' in fit else set())
-    if footprint:
-        names = names.union(*FOOTPRINT_PHASES.values())
     receipt = {'bindings': fit, 'tool_sha256': digest, 'command': command,
                'reports_sha256': {name: a.sha(reports / name) for name in names}, **extras}
     (output / 'receipt.json').write_text(json.dumps(receipt, indent=2, sort_keys=True) + '\n')
@@ -1367,9 +1381,8 @@ def verify(directory, review):
                                                   pvr, trace_buses),
             'fit, tool or command changed')
     aica_sdram = 'sdram_constraints_sha256' in receipt['bindings']
-    names = REPORTS | ({SDRAM_REPORT} if aica_sdram else set())
+    names = fitted_report_names(aica_sdram, footprint)
     if footprint:
-        names = names.union(*FOOTPRINT_PHASES.values())
         require(receipt.get('footprint_commands') ==
                 footprint_commands(Path(tool), output / 'project-inputs/combined/hps/project', reports) and
                 receipt.get('footprint_tool_binary_sha256') == FOOTPRINT_STA_BINARY,
