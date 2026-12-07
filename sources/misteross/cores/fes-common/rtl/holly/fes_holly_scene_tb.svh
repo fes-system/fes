@@ -1,5 +1,6 @@
 // Linear aperture model for the small raster fixtures. The second submission
 // context gets a separate parameter and OPB bank while the first awaits render.
+    wire isp_reset = 0, row_pending = 0;
     logic reg_valid = 0, scene_valid, scene_write, scene_ready;
     logic [6:0] reg_word;
     logic [31:0] reg_data, scene_rdata, scene_wdata;

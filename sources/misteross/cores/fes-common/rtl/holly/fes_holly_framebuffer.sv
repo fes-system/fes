@@ -1,6 +1,6 @@
 // Build the next tile row while the shared VRAM port drains the queued row.
 module fes_holly_framebuffer (
-    input  logic clk, reset,
+    input  logic clk, reset, isp_reset,
     input  logic reg_valid,
     input  logic [6:0] reg_word,
     input  logic [25:0] reg_data,
@@ -27,7 +27,7 @@ module fes_holly_framebuffer (
     config_t programmed, pending, active;
     typedef enum logic [2:0] {EMPTY, OFFSET, FIRST_PIXEL, COLLECT, QUEUE_ROW} state_t;
     state_t state;
-    logic end_pending, inside_clip, single_pixel;
+    logic end_pending, completed, inside_clip, single_pixel;
     logic [9:0] first_x;
     logic [15:0] first_color;
     (* multstyle = "dsp" *) logic [17:0] row_words;
@@ -36,13 +36,14 @@ module fes_holly_framebuffer (
     logic [31:0][15:0] pixels;
     wire row_end = (&pixel_x[4:0]) || pixel_x == active.x_max;
 
+    assign frame_done = completed && !isp_reset;
     assign inside_clip = active.stride != 0 &&
                          pixel_x >= active.x_min && pixel_x <= active.x_max &&
                          {1'b0, pixel_y} >= active.y_min && {1'b0, pixel_y} <= active.y_max;
-    assign pixel_ready = !reset && (state == EMPTY || state == COLLECT);
+    assign pixel_ready = !reset && !isp_reset && (state == EMPTY || state == COLLECT);
 
     always_ff @(posedge clk) begin
-        frame_done <= 0;
+        completed <= 0;
         if (reset) begin
             programmed <= '{base:0, stride:0, x_min:0, x_max:639, y_min:0, y_max:479};
             pending <= '0;
@@ -67,11 +68,17 @@ module fes_holly_framebuffer (
             if (frame_end)
                 end_pending <= 1;
             if ((frame_end || end_pending) && state == EMPTY && !write_valid && !(pixel_valid && inside_clip)) begin
-                frame_done <= 1;
+                completed <= 1;
                 end_pending <= 0;
             end
 
-            case (state)
+            // A previously offered full row belongs to the port until READY.
+            // Drop only the partial row and any old completion event.
+            if (isp_reset) begin
+                state <= EMPTY;
+                end_pending <= 0;
+                completed <= 0;
+            end else case (state)
                 EMPTY: if (pixel_valid && inside_clip) begin
                     row_words <= pixel_y * active.stride;
                     first_x <= pixel_x;
@@ -106,4 +113,8 @@ module fes_holly_framebuffer (
             endcase
         end
     end
+`ifdef VERILATOR
+    assert property (@(posedge clk) disable iff (reset)
+        write_valid && !write_ready |=> write_valid && $stable({write_address, write_last_lane, write_pixels}));
+`endif
 endmodule

@@ -86,6 +86,12 @@ visibility-tag stores. A no-clear region waits if it needs the bank
 that is still draining. Render completion waits for the last tile to drain,
 and the framebuffer interrupt still waits for the last accepted VRAM write.
 
+SOFTRESET bit 1 aborts the current ISP/TSP render and clears a queued
+STARTRENDER. The TA can continue submitting parameters. Issued scene reads,
+texture reads and complete framebuffer rows drain before a new render begins.
+The framebuffer packer discards its unfinished row and the aborted render
+produces no completion interrupt.
+
 The tile store retains eight bits per channel through opaque shading and translucent blending.
 At RGB565 writeout it applies a 4×4 ordered dither when the BIOS sets FB_W_CTRL bit 3.
 STARTRENDER latches this setting for the frame. The TA accepts packed and

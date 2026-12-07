@@ -676,7 +676,8 @@ module fes_sh4_bram_system #(
                                writer_valid && !writer_ready, holly_frame_done, frame_begin};
         fes_holly_frame frame (
             .perspective_dividing(dividing),
-            .clk, .reset, .ta_reset(pvr_soft_reset[0]),
+            .clk, .reset, .ta_reset(pvr_soft_reset[0]), .isp_reset(pvr_soft_reset[1]),
+            .row_pending(writer_valid),
             .list_init(pvr_render_update && pvr_render_word == 7'h51),
             .render_context,
             .start(pvr_render_update && pvr_render_word == 7'h05),
@@ -696,7 +697,7 @@ module fes_sh4_bram_system #(
         );
 
         fes_holly_framebuffer framebuffer (
-            .clk, .reset,
+            .clk, .reset, .isp_reset(pvr_soft_reset[1]),
             .reg_valid(pvr_render_update), .reg_word(pvr_render_word), .reg_data(pvr_render_data[25:0]),
             .frame_begin, .frame_end, .frame_done(holly_frame_done),
             .pixel_valid(holly_frame_valid && holly_frame_ready), .pixel_ready,

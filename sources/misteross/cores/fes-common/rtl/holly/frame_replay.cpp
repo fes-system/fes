@@ -178,6 +178,8 @@ int main(int argc, char** argv) {
         renderer.clk = 0;
         renderer.reset = 1;
         renderer.ta_reset = 0;
+        renderer.isp_reset = 0;
+        renderer.row_pending = 0;
         renderer.list_init = 0;
         renderer.render_context = 0;
         renderer.start = 0;

@@ -3,7 +3,8 @@ module fes_holly_frame #(
     parameter int TILES_Y = 15
 ) (
     output logic perspective_dividing,
-    input  logic clk, reset, ta_reset, list_init, start,
+    input  logic clk, reset, ta_reset, isp_reset, list_init, start,
+    input  logic row_pending,
     input  logic [3:0] render_context,
     input  logic ta_valid, ta_last,
     output logic ta_ready,
@@ -39,7 +40,9 @@ module fes_holly_frame #(
 );
     typedef enum logic [2:0] {COLLECT, REGIONS, CLEAR_TILE, POSITION, BOUNDS, ISSUE, FINISH} state_t;
     state_t state;
-    logic start_pending, init_pending, reset_lists, frame_fault, ta_fault;
+    logic start_pending, init_pending, reset_lists, frame_fault, list_queue_fault, ta_fault;
+    logic bin_owner, scene_cancelled;
+    logic abort_pending, raster_flush, raster_done, cache_read_valid, texture_held;
     logic submit_has_packets, defer_list_clear;
     logic [22:0] submit_isp_base, submit_ol_base;
     logic ta_idle, decoder_ready, decoder_valid;
@@ -128,33 +131,54 @@ module fes_holly_frame #(
     wire start_deferred_clear = defer_list_clear && ta_valid && collect_words && !ta_reset;
     assign decoder_valid = ta_valid && collect_words && !defer_list_clear;
     assign ta_ready = decoder_ready && collect_words && !defer_list_clear;
-    assign fault = ta_fault || bin_fault || region_fault || frame_fault;
+    assign fault = ta_fault || bin_fault || region_fault || frame_fault || list_queue_fault;
+
+    // A snoop can make the cache issue another miss immediately after its
+    // previous read is acknowledged. Only carry a request across the reset
+    // boundary if VALID was already offered and the external port stalled.
+    wire aborting = isp_reset || abort_pending || raster_flush;
+    wire allow_texture = !aborting || texture_held;
+    assign texture_valid = cache_read_valid && allow_texture;
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            texture_held <= 0;
+            abort_pending <= 0;
+            raster_flush <= 0;
+        end else begin
+            texture_held <= texture_valid && !texture_ready;
+            if (isp_reset) abort_pending <= 1;
+            else if (raster_flush && !row_pending && !(scene_valid && !bin_owner))
+                abort_pending <= 0;
+            raster_flush <= (isp_reset || abort_pending) && (!texture_valid || texture_ready);
+        end
+    end
+    assign frame_done = raster_done && !isp_reset;
     // Packet idle is independent of reset so it cannot gate the packet store.
-    assign frame_begin = !reset && !ta_reset && state == COLLECT && start_pending && ta_idle && bin_idle &&
+    assign frame_begin = !reset && !ta_reset && !aborting && state == COLLECT && start_pending && ta_idle && bin_idle &&
                          !reset_lists && !list_init && !continuation;
     assign primitive_count = counts[state == COLLECT ? pending_render_context[2:0] : active_context];
 
     // Latch each scene-memory transaction until acknowledged. Alternate owners
-    // on contention. A TA reset can cancel its consumer while the write drains.
-    logic bin_owner, bin_cancelled;
+    // on contention. Keep an issued request stable even if its consumer resets.
     logic [31:0] bin_wdata;
-    wire choose_bin = bin_valid && !ta_reset && (!region_valid || !bin_owner);
+    wire request_region = region_valid && !isp_reset;
+    wire choose_bin = bin_valid && !ta_reset && (!request_region || !bin_owner);
     always_ff @(posedge clk) begin
         if (reset) begin
             scene_valid <= 0;
             bin_owner <= 0;
-            bin_cancelled <= 0;
+            scene_cancelled <= 0;
         end else if (!scene_valid) begin
-            if (choose_bin || region_valid) begin
+            if (choose_bin || request_region) begin
                 scene_valid <= 1;
                 bin_owner <= choose_bin;
-                bin_cancelled <= 0;
+                scene_cancelled <= 0;
                 scene_address <= choose_bin ? bin_address : region_address;
                 scene_write <= choose_bin && bin_write;
                 scene_wdata <= bin_wdata;
             end
         end else begin
-            if (ta_reset && bin_owner) bin_cancelled <= 1;
+            if ((ta_reset && bin_owner) || (isp_reset && !bin_owner)) scene_cancelled <= 1;
             if (scene_ready) scene_valid <= 0;
         end
     end
@@ -174,11 +198,11 @@ module fes_holly_frame #(
         .read_vertex,.read_field,.vertex_word,.isp,.tsp,.tcw,.vx,.vy,.finite_vertex,
         .user_clip_mode,.user_xmin,.user_xmax,.user_ymin,.user_ymax,.idle(bin_idle),.fault(bin_fault),
         .progress(parameter_progress),.itp,.next_opb,.valid(bin_valid),.write(bin_write),.address(bin_address),
-        .wdata(bin_wdata),.ready(scene_valid && scene_ready && bin_owner && !bin_cancelled),.rdata(scene_rdata)
+        .wdata(bin_wdata),.ready(scene_valid && scene_ready && bin_owner && !scene_cancelled),.rdata(scene_rdata)
     );
     fes_holly_region #(.TILES_X(TILES_X), .TILES_Y(TILES_Y)) regions (
-        .clk,.reset,.start(frame_begin),.region_base(pending_region),.render_context(pending_render_context),
-        .six_words(pending_six),.feed_presort(pending_feed_presort),.background_tag(pending_background_tag),.background_depth(pending_background_depth),.valid(region_valid),.address(region_address),.ready(scene_valid && scene_ready && !bin_owner),
+        .clk,.reset(reset || isp_reset),.start(frame_begin),.region_base(pending_region),.render_context(pending_render_context),
+        .six_words(pending_six),.feed_presort(pending_feed_presort),.background_tag(pending_background_tag),.background_depth(pending_background_depth),.valid(region_valid),.address(region_address),.ready(scene_valid && scene_ready && !bin_owner && !scene_cancelled),
         .rdata(scene_rdata),.clear_argb,.clear_depth,.clear_tile,.draw,.write_tile,.done(region_done),.fault(region_fault),
         .accepted,.sorted_translucent,.punch_through,.fog_mode,.mip_d_adjust,.raster_idle(tile_cmd_ready),.tag_read,.tag_address,.tag_data,.span_first,.span_last_x,.visibility,.resolve,.primitive_tag,.tile_x,.tile_y,.triangle(stored),.texture_depth, .material(stored_material),.argb(stored_argb),.offset_rgb(stored_offset),
         .wide_coordinates(stored_wide),.u(stored_uv[107:54]),.v(stored_uv[53:0])
@@ -215,16 +239,16 @@ module fes_holly_frame #(
     // Keep at most one completed tile queued. A clear can immediately
     // switch to the free color bank. A no-clear region must reuse the
     // current colors, so it waits if that bank is still being drained.
-    assign tile_cmd_valid = !reset && (state == CLEAR_TILE || (state == ISSUE && !bank_conflict));
+    assign tile_cmd_valid = !reset && !aborting && (state == CLEAR_TILE || (state == ISSUE && !bank_conflict));
     assign tile_cmd = state == ISSUE ? 2'd1 : 2'd0;
     assign frame_x = {drain_x, output_address[4:0]};
     assign frame_y = {drain_y, output_address[9:5]};
-    assign frame_valid = draining && tile_pixel_valid;
+    assign frame_valid = !isp_reset && draining && tile_pixel_valid;
     assign tile_pixel_ready = draining && frame_ready;
     assign drain_read = draining && !reads_done && (!tile_pixel_valid || frame_ready);
 
     always_ff @(posedge clk) begin
-        if (reset) begin
+        if (reset || isp_reset) begin
             draw_bank <= 0;
             draining <= 0;
             reads_done <= 0;
@@ -252,7 +276,7 @@ module fes_holly_frame #(
 
     fes_holly_opaque #(.TEXTURES(1)) raster (
         .perspective_dividing,
-        .clk, .reset, .dither(active_dither), .cmd_valid(tile_cmd_valid), .cmd_ready(tile_cmd_ready), .cmd_op(tile_cmd),
+        .clk, .reset(reset || raster_flush), .dither(active_dither), .cmd_valid(tile_cmd_valid), .cmd_ready(tile_cmd_ready), .cmd_op(tile_cmd),
         .cmd_x(5'd0), .cmd_y(5'd0), .cmd_color(state == ISSUE ? stored[267:252] : 16'd0),
         .visibility, .resolve, .sorted_translucent, .punch_through, .alpha_ref(active_alpha_ref),
         .fog_mode, .mip_d_adjust, .fog_rgb(active_fog_rgb), .fog_density(active_fog_density),
@@ -261,14 +285,14 @@ module fes_holly_frame #(
         .tri_x(tile_vertex_x), .tri_y(tile_vertex_y), .tri_depth(stored[251:156]), .wide_coordinates(tile_wide),
         .tri_u(stored_uv[107:54]), .tri_v(stored_uv[53:0]), .tri_argb(stored_argb), .tri_offset(stored_offset), .texture_depth, .material(stored_material),
         .texture_half_offset, .texture_invalidate, .texture_write, .texture_write_word, .texture_write_span,
-        .texture_valid, .texture_ready, .texture_address, .texture_data,
+        .texture_valid(cache_read_valid), .texture_ready(texture_ready && allow_texture), .texture_address, .texture_data,
         .draw_bank, .drain_bank, .drain_read, .drain_address(read_address),
         .pixel_valid(tile_pixel_valid), .pixel_ready(tile_pixel_ready),
         .pixel_color(frame_color), .pixel_depth(unused_pixel_depth)
     );
 
     always_ff @(posedge clk) begin
-        frame_done <= 0;
+        raster_done <= 0;
         if (reset) begin
             state <= COLLECT;
             start_pending <= 0;
@@ -285,6 +309,7 @@ module fes_holly_frame #(
             fog_rgb <= 0;
             fog_density <= 0;
             frame_fault <= 0;
+            list_queue_fault <= 0;
             for (int i=0;i<8;i++) counts[i] <= 0;
         end else begin
             if (reg_valid) case (reg_word)
@@ -340,13 +365,17 @@ module fes_holly_frame #(
                 end
             end
             if (list_init || continuation) begin
-                if ((init_pending || continue_pending) && !reset_lists) frame_fault <= 1;
+                if ((init_pending || continue_pending) && !reset_lists) list_queue_fault <= 1;
                 pending <= programmed;
                 init_pending <= list_init;
                 continue_pending <= continuation;
             end
             if (strip_ready) counts[submit_context] <= counts[submit_context] + 20'(strip_size) - 2;
-            case (state)
+            if (isp_reset) begin
+                start_pending <= 0;
+                state <= COLLECT;
+                frame_fault <= 0;
+            end else case (state)
                 COLLECT: if (frame_begin) begin
                     start_pending <= start;
                     active_context <= pending_render_context[2:0];
@@ -369,7 +398,7 @@ module fes_holly_frame #(
                         else state <= ISSUE;
                 ISSUE: if (tile_cmd_ready && !bank_conflict) state <= REGIONS;
                 FINISH: if (!draining) begin
-                    frame_done <= 1;
+                    raster_done <= 1;
                     state <= COLLECT;
                 end
                 default: state <= COLLECT;
@@ -378,8 +407,14 @@ module fes_holly_frame #(
     end
     wire unused_fields = &{1'b0, reg_data[30:23]};
 `ifdef VERILATOR
-    assert property (@(posedge clk) disable iff (reset)
+    assert property (@(posedge clk) disable iff (reset || isp_reset)
         frame_valid && !frame_ready |=> frame_valid && $stable({frame_x, frame_y, frame_color}));
+    // Soft reset cancels the consumer. An already published VRAM transaction
+    // retains its owner, address and payload until the ordinary acknowledgement.
+    assert property (@(posedge clk) disable iff (reset)
+        scene_valid && !scene_ready |=> scene_valid && $stable({scene_write, scene_address, scene_wdata}));
+    assert property (@(posedge clk) disable iff (reset)
+        texture_valid && !texture_ready |=> texture_valid && $stable(texture_address));
     // Report at the falling edge, before the host stops on the sticky fault.
     always @(negedge clk) begin
         if (!reset && fault)

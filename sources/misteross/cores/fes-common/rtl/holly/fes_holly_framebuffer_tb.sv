@@ -14,7 +14,7 @@ module fes_holly_framebuffer_tb;
     logic [4:0] write_last_lane;
     logic [31:0][15:0] write_pixels;
 
-    fes_holly_framebuffer dut (.*);
+    fes_holly_framebuffer dut (.isp_reset(1'b0), .*);
 
     task automatic config_write(logic [6:0] word_index, logic [25:0] value);
         reg_valid = 1;
