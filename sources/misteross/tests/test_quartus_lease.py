@@ -2422,6 +2422,21 @@ class JobsTests(unittest.TestCase):
         self.assertIn("hashlib", seen["program"])
         self.assertNotIn(digest, seen["program"])
 
+    def test_the_vendor_probe_marks_its_stdin_program_for_the_lease_hook(self):
+        # The lease audit hook refuses an ssh whose program comes on stdin
+        # unless quartus_jobs marked it as its own.
+        marked = []
+
+        def fake_run(command, input=None, capture_output=None, text=None, timeout=None):
+            marked.append(getattr(self.jobs.quartus_tools._stdin_programs, "active", 0))
+            return subprocess.CompletedProcess(command, 0, "ok\n", "")
+
+        with mock.patch.object(self.jobs.subprocess, "run", side_effect=fake_run):
+            ok, _ = self.jobs.burst_has_de25_vendor("fes-gcp-burst", timeout=5)
+        self.assertTrue(ok)
+        self.assertEqual(len(marked), 1)
+        self.assertGreater(marked[0], 0)
+
     def test_the_vendor_probe_checks_the_current_host_archive_without_ssh(self):
         root = Path(self.directory.name) / "local-vendor"
         root.mkdir()
