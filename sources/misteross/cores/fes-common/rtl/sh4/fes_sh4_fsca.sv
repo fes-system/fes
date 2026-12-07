@@ -49,6 +49,12 @@ module fes_sh4_fsca (
     always_ff @(posedge clk) begin
         if (state == LOOKUP)
             coefficient <= coefficients[pos[13:4]];
+        // Reset aborts the operation in the sequencer. Every new operation
+        // overwrites both products before interpolation can use them.
+        if (state == PRODUCT) begin
+            interpolation <= slope * pos[3:0];
+            curvature_product <= curve_amplitude * curve_factor;
+        end
         if (reset)
             state <= IDLE;
         else case (state)
@@ -69,11 +75,7 @@ module fes_sh4_fsca (
                 curve_factor <= CURVE[pos[3:0]];
                 state <= PRODUCT;
             end
-            PRODUCT: begin
-                interpolation <= slope * pos[3:0];
-                curvature_product <= curve_amplitude * curve_factor;
-                state <= INTERPOLATE;
-            end
+            PRODUCT: state <= INTERPOLATE;
             INTERPOLATE: begin
                 significand <= pos[14] ? 27'h400_0000 :
                                coefficient[43:17] + {10'b0, rounded_interpolation};
