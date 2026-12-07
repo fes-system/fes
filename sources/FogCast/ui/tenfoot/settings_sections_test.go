@@ -215,8 +215,8 @@ func TestSettingsFactoryResetWithoutTheGateGoesHome(t *testing.T) {
 
 func TestSettingsFirmwareListsEachFamilyAndOpensItsCard(t *testing.T) {
 	bundled := protocol.BundledFirmwareList{Firmware: []protocol.BundledFirmware{
-		{ID: "emutos", Name: "EmuTOS", Version: "1.3", CoreID: "fes.atari-st", ROMID: "atari-st-firmware", Size: 192 * 1024, MediaID: strings.Repeat("a", 64), Licence: "GPL-2.0-or-later", LicenceName: "GNU GPL 2.0 or later", Notice: "EmuTOS notice", OriginURL: "https://emutos.sourceforge.io"},
-		{ID: "spectrum48", Name: "Spectrum ROM", Version: "1", CoreID: "fes.spectrum", ROMID: "spectrum-firmware", Size: 16 * 1024, MediaID: strings.Repeat("b", 64), Licence: "Amstrad", LicenceName: "Amstrad permission", Notice: "Amstrad notice", OriginURL: "https://example.invalid"},
+		{ID: "emutos", Name: "EmuTOS", Version: "1.3", CoreID: "fes.atari-st", ROMID: "atari-st-firmware", Size: 192 * 1024, MediaID: strings.Repeat("a", 64), Licence: "GPL-2.0-or-later", LicenceName: "GNU GPL 2.0 or later", Notice: "EmuTOS notice", OriginURL: "https://emutos.sourceforge.io", FitsInstalled: true},
+		{ID: "spectrum48", Name: "Spectrum ROM", Version: "1", CoreID: "fes.spectrum", ROMID: "spectrum-firmware", Size: 16 * 1024, MediaID: strings.Repeat("b", 64), Licence: "Amstrad", LicenceName: "Amstrad permission", Notice: "Amstrad notice", OriginURL: "https://example.invalid", FitsInstalled: true},
 	}}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/api/v1/library/firmware/bundled" {

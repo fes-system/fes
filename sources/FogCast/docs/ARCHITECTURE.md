@@ -5300,8 +5300,13 @@ picker lists the family by core id (`zx81family.CoreIDs`). `internal/zx81family`
 otherwise keeps only the behaviour checks (rear expansion socket, ROM BASIC
 SAVE) until they move to a declared interface. The firmware card's "needs a
 ... ROM" copy is the entry's `media_profile.firmware_file`
-(`coreinfo.Store.FirmwareFile`); bundled ROM ids and sizes and the setup button
-names stay in Tenfoot until they move to declared interfaces. Settings ›
+(`coreinfo.Store.FirmwareFile`). Whether a model's firmware is built in comes
+from the host: `GET /api/v1/library/firmware/bundled` marks each image
+`fits_installed` when an installed package of its core names its ROM id at its
+exact size (the match a launch makes), and the card and Settings › Firmware
+claim built-in firmware only for those. The card's setup button name follows
+the workbench's: "Set up <mark>" for a `zx81`-family model, otherwise "Set up
+system". Settings ›
 Firmware lists one row per family from the same entries
 (`settingsFirmwareFamiliesLocked`): every saved core whose entry has a
 `presentation` block and a

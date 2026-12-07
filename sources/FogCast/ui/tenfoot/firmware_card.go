@@ -46,38 +46,16 @@ type FirmwareCardSnapshot struct {
 }
 
 type firmwareCardModel struct {
-	CoreID, Label, ROMID string
-	Size                 int64
+	CoreID, Label string
 	// FirmwareFile is the file a user supplies when FES cannot ship the
 	// model's firmware, from the core's saved catalog entry. A model with
 	// neither this nor bundled firmware gets no card.
 	FirmwareFile string
 }
 
-// bundledFirmwareContracts mirrors the named ROM IDs and exact source sizes
-// used by the corresponding package producers. A core ID alone is not enough
-// to claim that a host's bundled image fits a model.
-var bundledFirmwareContracts = map[string]struct {
-	ROMID string
-	Size  int64
-}{
-	"fes.spectrum":       {ROMID: "spectrum-firmware", Size: 16 * 1024},
-	"fes.spectrum128":    {ROMID: "spectrum128-firmware", Size: 32 * 1024},
-	"fes.spectrum-plus3": {ROMID: "spectrum-plus3-firmware", Size: 64 * 1024},
-	"fes.atari-st":       {ROMID: "atari-st-firmware", Size: 192 * 1024},
-}
-
-func firmwareCardModelForCore(coreID, label, firmwareFile string) firmwareCardModel {
-	model := firmwareCardModel{CoreID: coreID, Label: label, FirmwareFile: firmwareFile}
-	if contract, ok := bundledFirmwareContracts[coreID]; ok {
-		model.ROMID, model.Size = contract.ROMID, contract.Size
-	}
-	return model
-}
-
 // firmwareCardCopy builds the card for a family from the host's bundled
 // list. ok is false when the family has no firmware to explain.
-func firmwareCardCopy(familyLabel, selectedCoreID string, models []firmwareCardModel, bundled []protocol.BundledFirmware, firstUse bool) (firmwareCardContent, bool) {
+func firmwareCardCopy(familyLabel, setupAction string, models []firmwareCardModel, bundled []protocol.BundledFirmware, firstUse bool) (firmwareCardContent, bool) {
 	var builtIn []protocol.BundledFirmware
 	var builtInLabels, needs []string
 	for _, m := range models {
@@ -107,10 +85,10 @@ func firmwareCardCopy(familyLabel, selectedCoreID string, models []firmwareCardM
 		c.Body = append(c.Body, "Every "+familyLabel+" model here starts with firmware that comes with FES, so there is nothing to add: "+strings.Join(builtInLabels, ", ")+".")
 	case len(builtIn) == 0:
 		c.Title = "The " + familyLabel + " needs your firmware"
-		c.Body = append(c.Body, "FES can't include this firmware. Put your own file on a USB drive or the SD card, then choose it in "+familyLabel+" › "+firmwareSetupAction(selectedCoreID)+".")
+		c.Body = append(c.Body, "FES can't include this firmware. Put your own file on a USB drive or the SD card, then choose it in "+familyLabel+" › "+setupAction+".")
 	default:
 		c.Title = "Built-in firmware for most models"
-		c.Body = append(c.Body, "Firmware for "+strings.Join(builtInLabels, ", ")+" comes with FES. FES can't include the rest; choose your own file for them in "+familyLabel+" › "+firmwareSetupAction(selectedCoreID)+".")
+		c.Body = append(c.Body, "Firmware for "+strings.Join(builtInLabels, ", ")+" comes with FES. FES can't include the rest; choose your own file for them in "+familyLabel+" › "+setupAction+".")
 	}
 	c.Body = append(c.Body, needs...)
 	seen := map[string]bool{}
@@ -131,9 +109,9 @@ func firmwareCardCopy(familyLabel, selectedCoreID string, models []firmwareCardM
 	}
 	if len(builtIn) > 0 {
 		c.Secondary = "Licence"
-		c.Footnote = append(c.Footnote, "Prefer your own firmware? Choose it in "+familyLabel+" › "+firmwareSetupAction(selectedCoreID)+".")
+		c.Footnote = append(c.Footnote, "Prefer your own firmware? Choose it in "+familyLabel+" › "+setupAction+".")
 	} else {
-		c.Secondary = firmwareSetupAction(selectedCoreID)
+		c.Secondary = setupAction
 	}
 	if firstUse {
 		c.Footnote = append(c.Footnote, "Shown once. Open it again with Firmware in the "+familyLabel+" workbench.")
@@ -141,31 +119,29 @@ func firmwareCardCopy(familyLabel, selectedCoreID string, models []firmwareCardM
 	return c, true
 }
 
+// bundledForModel is the host's bundled firmware for the model's core that
+// the host says fits an installed package's firmware ROM (fits_installed).
+// The host matches the package's declared ROM id and size, as at launch.
 func bundledForModel(list []protocol.BundledFirmware, model firmwareCardModel) (protocol.BundledFirmware, bool) {
-	if model.CoreID == "" || model.ROMID == "" || model.Size < 1 {
+	if model.CoreID == "" {
 		return protocol.BundledFirmware{}, false
 	}
 	for _, fw := range list {
-		if fw.CoreID == model.CoreID && fw.ROMID == model.ROMID && fw.Size == model.Size {
+		if fw.CoreID == model.CoreID && fw.FitsInstalled {
 			return fw, true
 		}
 	}
 	return protocol.BundledFirmware{}, false
 }
 
-func firmwareSetupAction(coreID string) string {
-	switch coreID {
-	case "fes.zx81":
-		return "Set up ZX81"
-	case "fes.zx80":
-		return "Set up ZX80"
-	case "fes.ts1000":
-		return "Set up TS1000"
-	case "fes.ts1500":
-		return "Set up TS1500"
-	default:
-		return "Set up system"
+// firmwareSetupAction names the workbench button that sets up a model, as
+// stdlib/widgets/system_workbench.lua labels it: a ZX81-family model's own
+// "Set up <mark>", otherwise "Set up system".
+func (a *App) firmwareSetupAction(coreID string) string {
+	if e, ok, err := a.coreInfo.Get(coreID); err == nil && ok && e.Core.FamilyID == "zx81" && e.Core.Presentation != nil && e.Core.Presentation.Mark != "" {
+		return "Set up " + e.Core.Presentation.Mark
 	}
+	return "Set up system"
 }
 
 // openFirmwareCardLocked handles a workbench's firmware_info request. A
@@ -190,8 +166,9 @@ func (a *App) openFirmwareCardLocked(action rooms.Action) {
 	}
 	models := make([]firmwareCardModel, 0, len(coreIDs))
 	for _, id := range coreIDs {
-		models = append(models, firmwareCardModelForCore(id, a.coreInfo.Name(id, ""), a.coreInfo.FirmwareFile(id)))
+		models = append(models, firmwareCardModel{CoreID: id, Label: a.coreInfo.Name(id, ""), FirmwareFile: a.coreInfo.FirmwareFile(id)})
 	}
+	setup := a.firmwareSetupAction(action.CoreID)
 	a.firmwareCard.Gen++
 	gen := a.firmwareCard.Gen
 	parent := a.ctx
@@ -221,7 +198,7 @@ func (a *App) openFirmwareCardLocked(action rooms.Action) {
 			}
 			return
 		}
-		content, ok := firmwareCardCopy(label, action.CoreID, models, bundled, action.FirstUse)
+		content, ok := firmwareCardCopy(label, setup, models, bundled, action.FirstUse)
 		if !ok {
 			if !action.FirstUse {
 				a.status = label + " has no separate firmware to add."

@@ -18,6 +18,10 @@ type BundledFirmware struct {
 	LicenceText string `json:"licence_text,omitempty"`
 	Notice      string `json:"notice"`
 	OriginURL   string `json:"origin_url"`
+	// FitsInstalled says an installed package of CoreID names ROMID at
+	// exactly Size bytes, so the host selects this image for its titles.
+	// Launchers claim built-in firmware for a core only when it is set.
+	FitsInstalled bool `json:"fits_installed,omitempty"`
 	// SourceURL and SourceSHA256 name the corresponding source code of a
 	// free software image.
 	SourceURL    string `json:"source_url,omitempty"`
