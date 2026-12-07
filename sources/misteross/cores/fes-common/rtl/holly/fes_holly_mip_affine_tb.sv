@@ -1,0 +1,78 @@
+`timescale 1ns/1ps
+module fes_holly_mip_affine_tb;
+    logic clk = 0;
+    initial forever #5ns clk = !clk;
+    logic reset = 1, valid = 0;
+    logic [46:0] area;
+    logic signed [2:0][27:0] ddx, ddy;
+    logic signed [2:0][17:0] u, v;
+    logic [2:0] base_size, tag, out_tag;
+    logic [3:0] bias, reduction;
+    logic ready, out_valid;
+    fes_holly_mip_affine dut (.*);
+    task automatic submit(input logic [2:0] id);
+        while (!ready) @(negedge clk);
+        tag = id;
+        valid = 1;
+        @(negedge clk);
+        valid = 0;
+    endtask
+    task automatic expect_result(input logic [2:0] id, input logic [3:0] level);
+        for (int i=0; i<30 && !out_valid;i++) @(negedge clk);
+        assert (out_valid && reduction == level && out_tag == id)
+            else $fatal(1,"expected tag %0d drop %0d, got tag %0d drop %0d",id,level,out_tag,reduction);
+        @(negedge clk);
+        assert (!out_valid && ready) else $fatal(1,"one result per input expected");
+    endtask
+    initial begin
+        ddx = {28'sd0,-28'sd64,28'sd64};
+        ddy = {28'sd0,28'sd0,28'sd0};
+        u = {18'sd0,18'sd0,18'sd16384};
+        v = 0;
+        area = 1024;
+        base_size = 3;
+        bias = 4;
+        repeat (2) @(negedge clk);
+        reset = 0;
+        @(negedge clk);
+
+        submit(1);
+        expect_result(1,2);
+        bias = 2;
+        submit(2);
+        expect_result(2,1);
+
+        ddx = 0;
+        ddy = {28'sd0,-28'sd128,28'sd128};
+        u = 0;
+        v = {18'sd0,18'sd0,-18'sd16384};
+        bias = 4;
+        submit(3);
+        expect_result(3,3);
+        v = {3{18'sd16384}};
+        submit(4);
+        expect_result(4,0);
+
+        area = 47'd1 << 38;
+        ddy = {28'sd0,-28'sd67108864,28'sd67108864};
+        v = {18'sd0,18'sd0,-18'sd16384};
+        submit(5);
+        expect_result(5,0);
+        area = 0;
+        submit(6);
+        expect_result(6,0);
+
+        area = 1024;
+        submit(7);
+        repeat (5) @(negedge clk);
+        reset = 1;
+        @(negedge clk);
+        reset = 0;
+        repeat (30) begin
+            @(negedge clk);
+            assert (!out_valid) else $fatal(1,"pre-reset result leaked");
+        end
+        $display("PASS affine mip signed derivatives, D adjust, range and reset");
+        $finish;
+    end
+endmodule

@@ -40,8 +40,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE fes_dreamcast_pvr_config.sv
 set_global_assignment -name SYSTEMVERILOG_FILE fes_dreamcast_pvr_display.sv
 set_global_assignment -name SYSTEMVERILOG_FILE fes_holly_tile.sv
 set_global_assignment -name SYSTEMVERILOG_FILE fes_holly_fog.sv
-set_global_assignment -name SYSTEMVERILOG_FILE fes_holly_mip_metric.sv
-set_global_assignment -name SYSTEMVERILOG_FILE fes_holly_mip_planes.sv
+set_global_assignment -name SYSTEMVERILOG_FILE fes_holly_mip_affine.sv
 set_global_assignment -name SYSTEMVERILOG_FILE fes_holly_triangle.sv
 set_global_assignment -name SYSTEMVERILOG_FILE fes_holly_opaque.sv
 set_global_assignment -name SYSTEMVERILOG_FILE fes_holly_texture.sv

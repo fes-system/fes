@@ -90,15 +90,14 @@ A direct-mapped 64-entry M20K cache keeps decoded 2×2 blocks by absolute
 index-byte address and codebook base. VRAM writes and texture-cache
 invalidation discard the decoded blocks and prevent outstanding fills
 from restoring stale samples.
-Opaque mipmapped polygons choose a level at each visible span's midpoint.
-The resolver derives the perspective footprint from the edge and depth
-planes, applies the TSP D adjust and selects a stored level down to 1×1.
-The three plane axes share one vertex dot-product lane. The footprint
-metric reuses its product and squaring stages across the four derivatives.
-The sampler can begin perspective interpolation before that level is ready,
-but waits before generating addresses if necessary. Direct and VQ mip
-layouts share the same selection logic. Other lists still sample the largest
-level. Per-fragment LOD and trilinear filtering are not implemented.
+Mipmapped textured polygons choose one level from the affine U/V gradients
+and the projected triangle area. The tile can reuse that level across
+visible spans of the same primitive. Opaque, punch-through and translucent
+lists use the same direct/VQ mip layouts and TSP D adjust, down to 1×1.
+Texture interpolation remains perspective-correct. The mip level itself is
+an approximation, and per-fragment LOD and trilinear filtering are not
+implemented. Texture setup runs in parallel and waits only before the
+first address that needs the level.
 The sampler computes perspective UVs
 from raster edge weights and reciprocal depth. Registered normalization and
 DSP stages prepare successive fragments in parallel. Direct and VQ bilinear
