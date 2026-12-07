@@ -39,6 +39,18 @@ RESPONSE_FIFO_PARENT = (PERIPHERAL + "altera_mm_interconnect_1920/synth/"
                         "peripheral_subsys_altera_mm_interconnect_1920_gskaniy.v")
 RESPONSE_FIFO_MODEL_SHA256 = "59f88c1bf872bc6cdfe2b1852bda13fc4cdb259f8c0d96e64530f71d057ff143"
 RESPONSE_FIFO_PARENT_SHA256 = "e1991140580c5e71f2db4ef713012943097dfdac332242562a7f5108fc384d38"
+HPS_READ_FIFO_POLICY = "dreamcast-hps-read-response-ram-v1"
+HPS_NI = "qsys_top/altera_merlin_axi_slave_ni_19135/synth/"
+HPS_READ_FIFO_WRAPPER = HPS_NI + "qsys_top_altera_merlin_axi_slave_ni_altera_avalon_sc_fifo_19135_tk4g2fi.v"
+HPS_READ_FIFO_SOURCE_HASHES = {
+    HPS_READ_FIFO_WRAPPER: "7110bef3c734a17f5e3e7fadd79b03f71eb66a50f9793aee295389b602633818",
+    HPS_NI + "qsys_top_altera_merlin_axi_slave_ni_19135_s2jsurq.sv":
+        "a083fd14d1933b7bc38c51b29d0a491a87430e0bfb1a5670d81ad5d9dd20edb7",
+    "qsys_top/altera_mm_interconnect_1920/synth/qsys_top_altera_mm_interconnect_1920_j4hjxli.v":
+        "60bf2b6577ab5e33b67a2e7a70e251940e25fbdcd4b8bd6ff5081dba7e28b334",
+    "qsys_top/altera_avalon_sc_fifo_1932/synth/qsys_top_altera_avalon_sc_fifo_1932_22gxxgi.v":
+        "c564a429fc05dd521d9000ba7c696247266d952ab33103849f7e95dbc38b9881",
+}
 
 
 def build_record(scanout, repository, revision, tools, execution, seed, gdrom=False, live_video=False,
@@ -75,6 +87,7 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
         fields["parameters"]["dreamcast_scanout_reset"] = output_reset.SPLIT_RELEASE
     if wip and gdrom and live_video and native_aica and aica_sdram:
         fields["parameters"]["dreamcast_response_fifo"] = RESPONSE_FIFO_POLICY
+        fields["parameters"]["dreamcast_hps_read_fifo"] = HPS_READ_FIFO_POLICY
     return encode_build_record(with_identities(fields, root=ROOT, policy=DESIGN_V2))
 
 
@@ -114,6 +127,38 @@ def response_fifo_storage(scanout, directory, *, apply=False):
         generation_path.write_text(json.dumps(generation, indent=2, sort_keys=True) + "\n")
     elif parent.read_bytes() != derived or generation.get("dreamcast_response_fifo") != receipt:
         raise ValueError("Dreamcast response FIFO source or generation receipt differs")
+
+
+def hps_read_fifo_storage(scanout, directory, *, apply=False):
+    project = directory / "project"
+    wrapper = checked_file(project, HPS_READ_FIFO_WRAPPER)
+    original_path = checked_file(directory, "dreamcast-hps-read-fifo-original.v")
+    original = (wrapper if apply else original_path).read_bytes()
+    # The generated parents select the registered 441-bit, 16-entry read
+    # queue. Change only the inner FIFO parameter to leave the AXI NI's
+    # separate R-channel logic and write queue on their existing paths.
+    for path, digest in HPS_READ_FIFO_SOURCE_HASHES.items():
+        source = original if path == HPS_READ_FIFO_WRAPPER else checked_file(project, path).read_bytes()
+        if hashlib.sha256(source).hexdigest() != digest:
+            raise ValueError(f"Dreamcast HPS read FIFO generated source differs: {path}")
+    derived = scanout.replace_once(original.decode(), ".USE_MEMORY_BLOCKS   (USE_MEMORY_BLOCKS),",
+                                   ".USE_MEMORY_BLOCKS   (1),").encode()
+    generation_path = directory / "generation.json"
+    generation = json.loads(generation_path.read_text())
+    key = "dreamcast_hps_read_fifo"
+    receipt = {"policy": HPS_READ_FIFO_POLICY, "instance": "read_rsp_fifo.my_altera_avalon_sc_fifo_rd",
+               "path": HPS_READ_FIFO_WRAPPER, "source_sha256": HPS_READ_FIFO_SOURCE_HASHES,
+               "compiled_sha256": hashlib.sha256(derived).hexdigest()}
+    if apply:
+        if key in generation:
+            raise ValueError("Dreamcast HPS read FIFO already selected")
+        with original_path.open("xb") as output:
+            output.write(original)
+        wrapper.write_bytes(derived)
+        generation[key] = receipt
+        generation_path.write_text(json.dumps(generation, indent=2, sort_keys=True) + "\n")
+    elif wrapper.read_bytes() != derived or generation.get(key) != receipt:
+        raise ValueError("Dreamcast HPS read FIFO source or generation receipt differs")
 
 
 def integrate_gdrom(scanout, hps, project, top, media):
@@ -316,15 +361,20 @@ def build(args, scanout, archive, output):
             hps.run_logged([tools["qsys"], "--quartus-project=golden_top", "--script=dreamcast/prepare-emif.tcl"],
                            local.parent, output / "emif-generation.log")
             scanout.generate(selected, combined, hps, display, tools["quartus"], version, extra_reset_sdcs=RESET_SDCS)
-            fifo_in_memory = json.loads(record)["parameters"].get("dreamcast_response_fifo") == RESPONSE_FIFO_POLICY
-            if fifo_in_memory:
-                response_fifo_storage(scanout, selected / "combined/hps", apply=True)
-                response_fifo_storage(scanout, selected / "combined/hps")
+            parameters = json.loads(record)["parameters"]
+            fifo_recipes = (
+                ("dreamcast_response_fifo", RESPONSE_FIFO_POLICY, response_fifo_storage),
+                ("dreamcast_hps_read_fifo", HPS_READ_FIFO_POLICY, hps_read_fifo_storage),
+            )
+            generated_fifos = [storage for key, policy, storage in fifo_recipes if parameters.get(key) == policy]
+            for storage in generated_fifos:
+                storage(scanout, selected / "combined/hps", apply=True)
+                storage(scanout, selected / "combined/hps")
             if args.gdrom:
                 verify_gdrom_route(local.parent, hps)
             scanout.compile_project(selected, hps, display, tools["quartus"], extra_reset_sdcs=RESET_SDCS)
-            if fifo_in_memory:
-                response_fifo_storage(scanout, selected / "combined/hps")
+            for storage in generated_fifos:
+                storage(scanout, selected / "combined/hps")
             if args.gdrom:
                 verify_gdrom_route(local.parent, hps)
             timing_path = output / "timing.json"
