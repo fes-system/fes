@@ -9,7 +9,7 @@ import subprocess
 from boards.de25nano.scanout import async_inputs as a, machine_findings, video_outputs
 
 HERE = Path(__file__).resolve().parent
-POLICY = 'de25-dreamcast-sidecar-signoff-v7'
+POLICY = 'de25-dreamcast-sidecar-signoff-v8'
 RECIPE = 'boards/de25nano/dreamcast/managed.py'
 GUEST = 'dreamcast_guest|'
 CAL = GUEST + 'calibration|'
@@ -34,12 +34,19 @@ BANK_SDC = 'EMIF_Qsys_emif_ddr4a_0_emif_io96b_lpddr4_510_rplrc7y.sdc'
 SAMPLER = GUEST + 'console|machine|renderer.frame|raster|texture_raster.sampler|'
 DIVIDE_LOAD = SAMPLER + 'full_load'
 REPORTS = {'loads.tsv', 'paths.tsv', 'divider.tsv', 'gdrom-release-copy.tsv',
-           'pvr-tension.tsv', 'pvr-mux-cones.tsv', 'pvr-c2-cones.tsv', 'bank-b-ready.tsv'}
+           'pvr-tension.tsv', 'pvr-mux-cones.tsv', 'pvr-c2-cones.tsv', 'bank-b-ready.tsv',
+           'trace-address-loads.tsv', 'trace-address-timing.tsv'}
 SDRAM_REPORT = 'sdram-paths.tsv'
 CAL_META = GUEST + 'calibration_sync[0]'
 CAL_READY = GUEST + 'calibration_sync[1]'
 PVR_CONSOLE = GUEST + 'console|'
 PVR_MACHINE = PVR_CONSOLE + 'machine|'
+TRACE_ADDRESS_SCOPE = PVR_CONSOLE + 'gdrom|'
+TRACE_ADDRESS_WIDTH = 25
+TRACE_ADDRESS_BANKS = {TRACE_ADDRESS_SCOPE + 'fb_sof1': 0, TRACE_ADDRESS_SCOPE + 'fb_sof2': TRACE_ADDRESS_WIDTH}
+TRACE_ADDRESS_WRITE = re.compile(re.escape(PVR_MACHINE) +
+    r'pvr_config\|(?:write_slot\[[0-6]\]|write_data\[(?:[0-9]|[12]\d|3[01])\])'
+    r'(?:~(?:DUPLICATE|DUPLICATE_BLOCK_INPUT_MUX_PASSTHROUGH_X\d+_Y\d+_N\d+_I\d+_dff))?')
 PVR_TENSION_NAME = re.compile(re.escape(PVR_MACHINE) +
     r'(?:pvr_bus\|(?:owner\.(?:PIO|DMA|IDLE)|pio_address\[\d+\])|'
     r'pvr_dma\|pvr_current\[\d+\]|c2dma\|(?:destination\[\d+\]|lmmode\[[01]\])|'
@@ -333,6 +340,56 @@ def pvr_tension_endpoints(drc):
     return sorted({row[0] for row in rows
                    if PVR_TENSION_NAME.fullmatch(row[0]) or PVR_LOCAL_ADVISORY.fullmatch(row[0])
                    or PVR_TRANSFER.fullmatch(row[0]) or PVR_MUX_ALIAS.fullmatch(row[0])})
+
+
+def trace_address_rows(drc):
+    count = unwaived_violations(drc, 'FLP-40006')
+    if not count:
+        return []
+    columns, rows = machine_findings.table(drc, 'FLP-40006')
+    require(columns == ['Bus Name', 'Recommended Pipelining Stage Adjustment',
+                        'Minimum Average Slack of One Bit Across Bus', 'Bus Width', 'Waived'] and
+            len(rows) == count and all(len(row) == len(columns) for row in rows) and
+            len({row[0] for row in rows}) == count, 'changed framebuffer trace bus finding inventory')
+    require(all(bus in TRACE_ADDRESS_BANKS and stages == '-2' and width == str(TRACE_ADDRESS_WIDTH) and
+                not waived and a.number(slack, 'framebuffer trace advisory') >= 0
+                for bus, stages, slack, width, waived in rows), 'unexpected recoverable pipeline advisory')
+    return rows
+
+
+def verify_trace_address_buses(reports, buses):
+    # Each live SOF bit must feed only its corresponding pending STARTRENDER
+    # snapshot bit. The stages preserve register writes for separate requests
+    # at different times, even though the fitter says the stages have margin.
+    edges = {(bus, f'{bus}[{i}]', f'{TRACE_ADDRESS_SCOPE}fb_pending_sof[{offset + i}]')
+             for bus in buses for offset in (TRACE_ADDRESS_BANKS[bus],) for i in range(TRACE_ADDRESS_WIDTH)}
+    roots = {(bus, driver) for bus, driver, _ in edges}
+    inventory = {('register', bus, driver, driver) for bus, driver in roots}
+    inventory |= {('load', *edge) for edge in edges}
+    for line in (reports / 'trace-address-loads.tsv').read_text().splitlines():
+        row = tuple(line.split('\t'))
+        require(row in inventory, 'unexpected load of a framebuffer trace register')
+        inventory.remove(row)
+    require(not inventory, 'incomplete framebuffer trace register or load inventory')
+
+    pending = {(corner, bus, direction, kind) for corner in video_outputs.MODELS for bus in buses
+               for direction in ('-from', '-to') for kind in ('setup', 'hold')}
+    minimum = {}
+    for line in (reports / 'trace-address-timing.tsv').read_text().splitlines():
+        row = line.split('\t')
+        require(len(row) == 9, 'malformed framebuffer trace bus path')
+        corner, bus, direction, kind, source, sink, slack, launch, latch = row
+        key = corner, bus, direction, kind
+        require(key in pending and launch == latch == BUS, 'unexpected framebuffer trace bus clock or corner')
+        require((direction == '-from' and (bus, source, sink) in edges) or
+                (direction == '-to' and (bus, sink) in roots and TRACE_ADDRESS_WRITE.fullmatch(source)),
+                'framebuffer trace bus path leaves its reviewed endpoints')
+        value = a.number(slack, 'framebuffer trace ' + kind)
+        require(value >= 0, 'negative framebuffer trace slack')
+        minimum[bus, kind] = min(minimum.get((bus, kind), value), value)
+        pending.remove(key)
+    require(not pending, 'incomplete framebuffer trace timing coverage')
+    return {bus: {kind: str(minimum[bus, kind]) for kind in ('setup', 'hold')} for bus in buses}
 
 
 def pvr_mux_grant(peer):
@@ -686,10 +743,10 @@ def sdram_timing(reports):
     return {f'{phase}_{kind}': str(value) for (phase, kind), value in minimum.items()}
 
 
-def signoff_command(tool, project, reports, pvr):
+def signoff_command(tool, project, reports, pvr, trace_buses):
     aliases = [target for target in pvr if PVR_MUX_ALIAS.fullmatch(target)]
     return [str(tool), '-t', str(HERE / 'signoff.tcl'), str(project), str(reports), str(len(aliases)),
-            *aliases, *(target for target in pvr if target not in aliases)]
+            str(len(trace_buses)), *trace_buses, *aliases, *(target for target in pvr if target not in aliases)]
 
 
 def collect(directory, review, quartus_sta):
@@ -708,7 +765,8 @@ def collect(directory, review, quartus_sta):
     tool = Path(quartus_sta).resolve()
     digest = a.sha(tool)
     drc = (directory / 'combined/hps/project/output_files/golden_top.tq.drc.signoff.rpt').read_text()
-    command = signoff_command(tool, copied / 'combined/hps/project', reports, pvr_tension_endpoints(drc))
+    command = signoff_command(tool, copied / 'combined/hps/project', reports, pvr_tension_endpoints(drc),
+                              [row[0] for row in trace_address_rows(drc)])
     with (output / 'quartus-sta.log').open('wb') as stream:
         # Keep every corner and both path directions even when a denser
         # fit reports many more endpoints. The managed job still has its
@@ -728,8 +786,11 @@ def verify(directory, review):
     tool = receipt['command'][0]
     drc = (Path(directory) / 'combined/hps/project/output_files/golden_top.tq.drc.signoff.rpt').read_text()
     pvr = pvr_tension_endpoints(drc)
+    trace_rows = trace_address_rows(drc)
+    trace_buses = [row[0] for row in trace_rows]
     require(receipt['bindings'] == bindings(directory) and a.sha(tool) == receipt['tool_sha256'] and
-            receipt['command'] == signoff_command(tool, output / 'project-inputs/combined/hps/project', reports, pvr),
+            receipt['command'] == signoff_command(tool, output / 'project-inputs/combined/hps/project', reports,
+                                                  pvr, trace_buses),
             'fit, tool or command changed')
     aica_sdram = 'sdram_constraints_sha256' in receipt['bindings']
     names = REPORTS | ({SDRAM_REPORT} if aica_sdram else set())
@@ -743,7 +804,12 @@ def verify(directory, review):
     mux_grants = verify_pvr_mux_cones(reports, pvr)
     c2_links = verify_pvr_c2_cones(reports, pvr)
     pvr_timing = verify_pvr_tension(reports, pvr, mux_grants, c2_links)
+    trace_timing = verify_trace_address_buses(reports, trace_buses)
+    findings = review_findings(drc, loads, pvr_timing)
+    if trace_rows:
+        findings.append({'id': 'FLP-40006', 'violations': len(trace_rows), 'basis': POLICY, 'rows': trace_rows})
     return {'policy': POLICY, 'receipt_sha256': a.sha(output / 'receipt.json'),
-            'reset_rows': reset_rows(drc, aica_sdram), 'findings': review_findings(drc, loads, pvr_timing),
+            'reset_rows': reset_rows(drc, aica_sdram), 'findings': findings,
             'worst_slack_ns': timing, 'pvr_tension_worst_slack_ns': pvr_timing,
+            **({'framebuffer_trace_worst_slack_ns': trace_timing} if trace_rows else {}),
             **({'aica_sdram_worst_slack_ns': sdram_timing(reports)} if aica_sdram else {})}

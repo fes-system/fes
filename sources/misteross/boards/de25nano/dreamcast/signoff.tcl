@@ -26,11 +26,35 @@ close $cal_fanout
 
 set pvr_tension [dict create]
 set mux_count [lindex $quartus(args) 2]
-set candidates [lrange $quartus(args) 3 end]
+set trace_count [lindex $quartus(args) 3]
+if {![string is integer -strict $trace_count] || $trace_count < 0 || $trace_count > 2} {
+    error "invalid fitted framebuffer trace bus count"
+}
+set trace_buses [lrange $quartus(args) 4 [expr {3 + $trace_count}]]
+set candidates [lrange $quartus(args) [expr {4 + $trace_count}] end]
 if {![string is integer -strict $mux_count] || $mux_count < 0 || $mux_count > [llength $candidates]} {
     error "invalid fitted PVR mux candidate count"
 }
 foreach name $candidates {dict set pvr_tension $name [exact_register $name]}
+
+# Check only the address buses named by the resource advisory. Their live
+# values belong to the diagnostic latch and must not feed functional logic.
+set trace_loads [open [file join $output trace-address-loads.tsv] w]
+set trace_timing [open [file join $output trace-address-timing.tsv] w]
+set trace_regs [dict create]
+foreach bus $trace_buses {
+    set collection [get_registers -nowarn "$bus*"]
+    if {[get_collection_size $collection] != 25} {error "unexpected framebuffer trace bus register width: $bus"}
+    dict set trace_regs $bus $collection
+    foreach_in_collection reg $collection {
+        set name [get_node_info -name $reg]
+        puts $trace_loads [join [list register $bus $name $name] "\t"]
+        foreach_in_collection peer [get_fanouts $reg] {
+            puts $trace_loads [join [list load $bus $name [get_node_info -name $peer]] "\t"]
+        }
+    }
+}
+close $trace_loads
 
 # The unlabelled passthrough must be driven by a named PVR grant and feed
 # the renderer's region stage in this fit. Timing checks below still cover
@@ -150,6 +174,20 @@ foreach_in_collection corner $corners {
     set_operating_conditions $corner
     update_timing_netlist
     set model [get_operating_conditions_info -display_name $corner]
+    dict for {bus reg} $trace_regs {
+        foreach direction {-from -to} {
+            foreach kind {setup hold} {
+                set paths [get_timing_paths -$kind $direction $reg -npaths 1]
+                if {[get_collection_size $paths] != 1} {error "missing $kind $direction $bus at $model"}
+                foreach_in_collection path $paths {
+                    puts $trace_timing [join [list $model $bus $direction $kind \
+                        [get_node_info -name [get_path_info -from $path]] [get_node_info -name [get_path_info -to $path]] \
+                        [get_path_info -slack $path] [get_clock_info -name [get_path_info -from_clock $path]] \
+                        [get_clock_info -name [get_path_info -to_clock $path]]] "\t"]
+                }
+            }
+        }
+    }
     dict for {name reg} $pvr_tension {
         foreach direction {-from -to} {
             foreach kind {setup hold} {
@@ -198,6 +236,7 @@ foreach_in_collection corner $corners {
 }
 close $pvr_timing
 close $timing
+close $trace_timing
 if {$wave_enabled} {close $wave_timing}
 # The path itself must have all the normal corner checks. Independently
 # record its fitted source, direct upload grant and adapter output cone.
