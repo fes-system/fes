@@ -71,6 +71,7 @@ var (
 	identRE  = regexp.MustCompile(`^[a-z][a-z0-9_.-]{0,95}$`)
 	semverRE = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$`)
 	hex40RE  = regexp.MustCompile(`^[0-9A-Fa-f]{40}$`)
+	roomIDRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 )
 
 type IndexV2 struct {
@@ -191,12 +192,22 @@ type PresentationV2 struct {
 	Drive    string   `json:"drive,omitempty" toml:"drive"`
 	Shelf    bool     `json:"shelf,omitempty" toml:"shelf"`
 	Facts    []FactV2 `json:"facts,omitempty" toml:"facts"`
+	// Room is the id of the room a family tile opens for this core, such as
+	// example.core for a machine with its own core screen. Empty opens the
+	// shared system setup room.
+	Room string `json:"room,omitempty" toml:"room"`
 }
 
 // FactV2 is one fixed fact the machine screen lists, such as Memory: 48K.
 type FactV2 struct {
 	Label string `json:"label" toml:"label"`
 	Value string `json:"value" toml:"value"`
+}
+
+// ValidRoomID reports whether id matches the room.toml id rule. A
+// presentation's room names a room by this id.
+func ValidRoomID(id string) bool {
+	return roomIDRE.MatchString(id)
 }
 
 const maxPresentationFacts = 12
@@ -209,6 +220,9 @@ func validatePresentationV2(p PresentationV2) error {
 		if err := cleanText(v, false, 128, false); err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
+	}
+	if p.Room != "" && !ValidRoomID(p.Room) {
+		return errors.New("room: invalid room id")
 	}
 	if len(p.Facts) > maxPresentationFacts {
 		return errors.New("too many facts")

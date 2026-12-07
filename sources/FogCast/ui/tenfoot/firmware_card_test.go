@@ -24,27 +24,26 @@ var (
 	testEmuTOS = protocol.BundledFirmware{ID: "emutos-192us", Name: "EmuTOS", Version: "1.4", CoreID: "fes.atari-st", ROMID: "atari-st-firmware",
 		Size: 196608, MediaID: strings.Repeat("e", 64), Licence: "GPL-2.0-only", LicenceName: "GNU General Public License v2",
 		LicenceText: "GNU GENERAL PUBLIC LICENSE\nVersion 2", Notice: "EmuTOS is free software.", OriginURL: "https://example.invalid/emutos.zip",
-		SourceURL: "https://example.invalid/emutos-src.tar.gz", SourceSHA256: strings.Repeat("f", 64)}
+		SourceURL: "https://example.invalid/emutos-src.tar.gz", SourceSHA256: strings.Repeat("f", 64), FitsInstalled: true}
 	amstradNotice = "Amstrad have kindly given their permission for the redistribution of their copyrighted material but retain that copyright."
 )
 
 func testSpectrumROM(coreID, name string) protocol.BundledFirmware {
-	model := firmwareCardModelForCore(coreID, name, firmwareFixture[coreID])
-	return protocol.BundledFirmware{ID: coreID, Name: name, Version: "1", CoreID: coreID, ROMID: model.ROMID, Size: model.Size, MediaID: strings.Repeat("a", 64),
+	return protocol.BundledFirmware{ID: coreID, Name: name, Version: "1", CoreID: coreID, ROMID: coreID + "-firmware", Size: 16384, FitsInstalled: true, MediaID: strings.Repeat("a", 64),
 		Licence: "LicenseRef-Amstrad-ROM-permission", LicenceName: "Amstrad's permission to redistribute", Notice: amstradNotice, OriginURL: "https://example.invalid/roms.tar.gz"}
 }
 
 func spectrumModels() []firmwareCardModel {
 	return []firmwareCardModel{
-		firmwareCardModelForCore("fes.spectrum", "ZX Spectrum 48K", firmwareFixture["fes.spectrum"]),
-		firmwareCardModelForCore("fes.spectrum128", "ZX Spectrum 128K", firmwareFixture["fes.spectrum128"]),
-		firmwareCardModelForCore("fes.spectrum-plus3", "ZX Spectrum +3", firmwareFixture["fes.spectrum-plus3"]),
-		firmwareCardModelForCore("fes.pentagon", "Pentagon 128", firmwareFixture["fes.pentagon"]),
+		firmwareCardModel{CoreID: "fes.spectrum", Label: "ZX Spectrum 48K", FirmwareFile: firmwareFixture["fes.spectrum"]},
+		firmwareCardModel{CoreID: "fes.spectrum128", Label: "ZX Spectrum 128K", FirmwareFile: firmwareFixture["fes.spectrum128"]},
+		firmwareCardModel{CoreID: "fes.spectrum-plus3", Label: "ZX Spectrum +3", FirmwareFile: firmwareFixture["fes.spectrum-plus3"]},
+		firmwareCardModel{CoreID: "fes.pentagon", Label: "Pentagon 128", FirmwareFile: firmwareFixture["fes.pentagon"]},
 	}
 }
 
 func TestFirmwareCardCopyBuiltIn(t *testing.T) {
-	c, ok := firmwareCardCopy("Atari ST", "fes.atari-st", []firmwareCardModel{firmwareCardModelForCore("fes.atari-st", "Atari ST", firmwareFixture["fes.atari-st"])}, []protocol.BundledFirmware{testEmuTOS}, true)
+	c, ok := firmwareCardCopy("Atari ST", "Set up system", []firmwareCardModel{firmwareCardModel{CoreID: "fes.atari-st", Label: "Atari ST", FirmwareFile: firmwareFixture["fes.atari-st"]}}, []protocol.BundledFirmware{testEmuTOS}, true)
 	if !ok || c.Title != "Built-in firmware: EmuTOS" || c.Kicker != "First time on the Atari ST" || c.Primary != "Continue to Atari ST" || c.Secondary != "Licence" {
 		t.Fatalf("card %+v", c)
 	}
@@ -60,7 +59,7 @@ func TestFirmwareCardCopyBuiltIn(t *testing.T) {
 	if !strings.Contains(strings.Join(c.Footnote, " "), "Shown once") {
 		t.Fatalf("first-use footnote %q", c.Footnote)
 	}
-	again, _ := firmwareCardCopy("Atari ST", "fes.atari-st", []firmwareCardModel{firmwareCardModelForCore("fes.atari-st", "Atari ST", firmwareFixture["fes.atari-st"])}, []protocol.BundledFirmware{testEmuTOS}, false)
+	again, _ := firmwareCardCopy("Atari ST", "Set up system", []firmwareCardModel{firmwareCardModel{CoreID: "fes.atari-st", Label: "Atari ST", FirmwareFile: firmwareFixture["fes.atari-st"]}}, []protocol.BundledFirmware{testEmuTOS}, false)
 	if again.Primary != "Close" || strings.Contains(strings.Join(again.Footnote, " "), "Shown once") {
 		t.Fatalf("reopened card %+v", again)
 	}
@@ -68,7 +67,7 @@ func TestFirmwareCardCopyBuiltIn(t *testing.T) {
 
 func TestFirmwareCardCopyMixedFamilyShowsAmstradNoticeOnce(t *testing.T) {
 	bundled := []protocol.BundledFirmware{testSpectrumROM("fes.spectrum", "48K ROM"), testSpectrumROM("fes.spectrum128", "128K ROMs"), testSpectrumROM("fes.spectrum-plus3", "+3 ROMs")}
-	c, ok := firmwareCardCopy("ZX Spectrum", "fes.spectrum", spectrumModels(), bundled, true)
+	c, ok := firmwareCardCopy("ZX Spectrum", "Set up system", spectrumModels(), bundled, true)
 	if !ok || c.Title != "Built-in firmware for most models" {
 		t.Fatalf("card %+v", c)
 	}
@@ -87,53 +86,57 @@ func TestFirmwareCardCopyMixedFamilyShowsAmstradNoticeOnce(t *testing.T) {
 	}
 }
 
-func TestFirmwareCardOnlyClaimsExactROMContract(t *testing.T) {
-	model := firmwareCardModelForCore("fes.spectrum128", "ZX Spectrum 128K", firmwareFixture["fes.spectrum128"])
-	correct := testSpectrumROM(model.CoreID, "128K ROMs")
-	for _, tc := range []struct {
-		name   string
-		mutate func(*protocol.BundledFirmware)
-	}{
-		{name: "wrong ROM ID", mutate: func(fw *protocol.BundledFirmware) { fw.ROMID = "future-rom" }},
-		{name: "wrong size", mutate: func(fw *protocol.BundledFirmware) { fw.Size++ }},
+func TestFirmwareCardOnlyClaimsFirmwareTheHostSaysFits(t *testing.T) {
+	model := firmwareCardModel{CoreID: "fes.spectrum128", Label: "ZX Spectrum 128K", FirmwareFile: firmwareFixture["fes.spectrum128"]}
+	// The host sets fits_installed only when an installed package names the
+	// image's ROM id at its exact size; an image it does not vouch for is
+	// never claimed as built in.
+	wrong := testSpectrumROM(model.CoreID, "128K ROMs")
+	wrong.FitsInstalled = false
+	card, ok := firmwareCardCopy("ZX Spectrum", "Set up system", []firmwareCardModel{model}, []protocol.BundledFirmware{wrong}, true)
+	if !ok || card.Title != "The ZX Spectrum needs your firmware" {
+		t.Fatalf("firmware the host does not fit was claimed as built in: %+v", card)
+	}
+}
+
+func TestFirmwareSetupActionMatchesTheWorkbenchButton(t *testing.T) {
+	app := newTestApp(nil, 1280, 720, 10)
+	for core, want := range map[string]string{
+		"fes.zx81": "Set up ZX81", "fes.zx80": "Set up ZX80", "fes.ts1000": "Set up TS1000", "fes.ts1500": "Set up TS1500",
+		"fes.c64": "Set up system", "fes.unrecorded": "Set up system",
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			wrong := correct
-			tc.mutate(&wrong)
-			card, ok := firmwareCardCopy("ZX Spectrum", "fes.spectrum", []firmwareCardModel{model}, []protocol.BundledFirmware{wrong}, true)
-			if !ok || card.Title != "The ZX Spectrum needs your firmware" {
-				t.Fatalf("incompatible bundle was claimed as built in: %+v", card)
-			}
-		})
+		if got := app.firmwareSetupAction(core); got != want {
+			t.Errorf("%s: %q, want %q", core, got, want)
+		}
 	}
 }
 
 func TestFirmwareCardCopyUserSupplied(t *testing.T) {
-	c, ok := firmwareCardCopy("Commodore 64", "fes.c64", []firmwareCardModel{firmwareCardModelForCore("fes.c64", "Commodore 64", firmwareFixture["fes.c64"])}, []protocol.BundledFirmware{testEmuTOS}, true)
+	c, ok := firmwareCardCopy("Commodore 64", "Set up system", []firmwareCardModel{firmwareCardModel{CoreID: "fes.c64", Label: "Commodore 64", FirmwareFile: firmwareFixture["fes.c64"]}}, []protocol.BundledFirmware{testEmuTOS}, true)
 	if !ok || c.Title != "The Commodore 64 needs your firmware" || c.Secondary != "Set up system" || len(c.Licence) != 0 {
 		t.Fatalf("card %+v", c)
 	}
 	if !strings.Contains(strings.Join(c.Body, " "), "36 KiB") {
 		t.Fatalf("body %q", c.Body)
 	}
-	zx81, ok := firmwareCardCopy("Sinclair ZX81", "fes.zx81", []firmwareCardModel{{CoreID: "fes.zx81", Label: "ZX81", FirmwareFile: firmwareFixture["fes.zx81"]}}, nil, true)
+	zx81, ok := firmwareCardCopy("Sinclair ZX81", "Set up ZX81", []firmwareCardModel{{CoreID: "fes.zx81", Label: "ZX81", FirmwareFile: firmwareFixture["fes.zx81"]}}, nil, true)
 	if !ok || zx81.Secondary != "Set up ZX81" || !strings.Contains(strings.Join(zx81.Body, " "), "Sinclair ZX81 › Set up ZX81") {
 		t.Fatalf("ZX81 setup copy does not match the room button: %+v", zx81)
 	}
 	for _, tc := range []struct{ coreID, mark string }{
 		{"fes.zx80", "ZX80"}, {"fes.ts1000", "TS1000"}, {"fes.ts1500", "TS1500"},
 	} {
-		card, ok := firmwareCardCopy("Sinclair ZX81", tc.coreID, []firmwareCardModel{{CoreID: tc.coreID, Label: tc.mark, FirmwareFile: firmwareFixture[tc.coreID]}}, nil, true)
+		card, ok := firmwareCardCopy("Sinclair ZX81", "Set up "+tc.mark, []firmwareCardModel{{CoreID: tc.coreID, Label: tc.mark, FirmwareFile: firmwareFixture[tc.coreID]}}, nil, true)
 		if !ok || card.Secondary != "Set up "+tc.mark || !strings.Contains(strings.Join(card.Body, " "), "Sinclair ZX81 › Set up "+tc.mark) {
 			t.Fatalf("%s setup copy does not match the room button: %+v", tc.coreID, card)
 		}
 	}
 	// An older host lists nothing, so nothing is claimed as built in.
-	old, ok := firmwareCardCopy("ZX Spectrum", "fes.spectrum", spectrumModels(), nil, true)
+	old, ok := firmwareCardCopy("ZX Spectrum", "Set up system", spectrumModels(), nil, true)
 	if !ok || old.Title != "The ZX Spectrum needs your firmware" || len(old.Body) != 5 {
 		t.Fatalf("older host card %+v", old)
 	}
-	if _, ok := firmwareCardCopy("Pong", "fes.pong", []firmwareCardModel{firmwareCardModelForCore("fes.pong", "Pong", firmwareFixture["fes.pong"])}, nil, true); ok {
+	if _, ok := firmwareCardCopy("Pong", "Set up system", []firmwareCardModel{firmwareCardModel{CoreID: "fes.pong", Label: "Pong", FirmwareFile: firmwareFixture["fes.pong"]}}, nil, true); ok {
 		t.Fatal("a family without firmware got a card")
 	}
 }
@@ -353,7 +356,7 @@ func TestFirmwareCardRequestIsDroppedAfterRoomChanges(t *testing.T) {
 
 func TestFirmwareCardPointerBlocksRoomTargetsAndOutsideClickBacksOut(t *testing.T) {
 	a := newTestApp(nil, 1280, 720, 10)
-	content, ok := firmwareCardCopy("Atari ST", "fes.atari-st", []firmwareCardModel{firmwareCardModelForCore("fes.atari-st", "Atari ST", firmwareFixture["fes.atari-st"])}, []protocol.BundledFirmware{testEmuTOS}, false)
+	content, ok := firmwareCardCopy("Atari ST", "Set up system", []firmwareCardModel{firmwareCardModel{CoreID: "fes.atari-st", Label: "Atari ST", FirmwareFile: firmwareFixture["fes.atari-st"]}}, []protocol.BundledFirmware{testEmuTOS}, false)
 	if !ok {
 		t.Fatal("firmware card copy unavailable")
 	}
@@ -390,12 +393,12 @@ func TestFirmwareCardPointerBlocksRoomTargetsAndOutsideClickBacksOut(t *testing.
 func TestFirmwareCardRender(t *testing.T) {
 	bundled := []protocol.BundledFirmware{testEmuTOS, testSpectrumROM("fes.spectrum", "48K ROM"), testSpectrumROM("fes.spectrum128", "128K ROMs"), testSpectrumROM("fes.spectrum-plus3", "+3 ROMs")}
 	scenes := map[string]FirmwareCardSnapshot{}
-	st, _ := firmwareCardCopy("Atari ST", "fes.atari-st", []firmwareCardModel{firmwareCardModelForCore("fes.atari-st", "Atari ST", firmwareFixture["fes.atari-st"])}, bundled, true)
+	st, _ := firmwareCardCopy("Atari ST", "Set up system", []firmwareCardModel{firmwareCardModel{CoreID: "fes.atari-st", Label: "Atari ST", FirmwareFile: firmwareFixture["fes.atari-st"]}}, bundled, true)
 	scenes["built-in"] = FirmwareCardSnapshot{Open: true, Content: st}
 	scenes["licence"] = FirmwareCardSnapshot{Open: true, LicenceView: true, Content: st}
-	spectrum, _ := firmwareCardCopy("ZX Spectrum", "fes.spectrum", spectrumModels(), bundled, true)
+	spectrum, _ := firmwareCardCopy("ZX Spectrum", "Set up system", spectrumModels(), bundled, true)
 	scenes["mixed"] = FirmwareCardSnapshot{Open: true, Content: spectrum}
-	c64, _ := firmwareCardCopy("Commodore 64", "fes.c64", []firmwareCardModel{firmwareCardModelForCore("fes.c64", "Commodore 64", firmwareFixture["fes.c64"])}, bundled, true)
+	c64, _ := firmwareCardCopy("Commodore 64", "Set up system", []firmwareCardModel{firmwareCardModel{CoreID: "fes.c64", Label: "Commodore 64", FirmwareFile: firmwareFixture["fes.c64"]}}, bundled, true)
 	scenes["your-rom"] = FirmwareCardSnapshot{Open: true, Content: c64}
 	for _, size := range [][2]int{{1280, 720}, {1024, 600}} {
 		for name, card := range scenes {

@@ -591,6 +591,18 @@ func DeclaresZx81Tape(descriptor corepackage.Descriptor) bool {
 	return false
 }
 
+// ReadsZX81ProgramTapes reports whether the package's cassette unit is the
+// declared fes.media.zx81-tape unit taking ZX81 .p programs. Starter tapes
+// and shared library cassettes follow this, not the core id.
+func ReadsZX81ProgramTapes(descriptor corepackage.Descriptor) bool {
+	for _, capability := range DeclaredCoreMediaCapabilities(descriptor) {
+		if capability.Role == CassetteRole && capability.Format == "zx81-p" && capability.Interface == Zx81TapeInterface() {
+			return true
+		}
+	}
+	return false
+}
+
 // ZX81FamilyTapeSelectionRole is the library role for a ZX81-family cassette
 // image. A declared fes.media.zx81-tape unit uses cassette. A legacy
 // fes.media.blob declaration uses blob. The tape unit wins when a package

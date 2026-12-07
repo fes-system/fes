@@ -101,7 +101,7 @@ func (a *App) settingsFirmwareValueLocked(cores []string) string {
 	seen := map[string]bool{}
 	builtIn := 0
 	for _, core := range cores {
-		fw, ok := bundledForModel(a.settingsFirmware.Bundled, firmwareCardModelForCore(core, "", ""))
+		fw, ok := bundledForModel(a.settingsFirmware.Bundled, firmwareCardModel{CoreID: core})
 		if !ok {
 			continue
 		}
