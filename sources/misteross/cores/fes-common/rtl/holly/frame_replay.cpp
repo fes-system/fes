@@ -189,6 +189,7 @@ int main(int argc, char** argv) {
         renderer.frame_ready = 0;
         renderer.texture_half_offset = 1;
         renderer.texture_invalidate = 0;
+        renderer.opb_external_write_pages = 0;
         renderer.texture_write = 0;
         renderer.texture_write_word = 0;
         renderer.texture_write_span = 0;

@@ -1,5 +1,6 @@
 // Check the guest-visible words and both directions of additional OPB allocation.
 module fes_holly_bin_tb;
+    logic [7:0] opb_external_write_pages=0;
     logic clk, reset=1, init=0, continuation=0;
     initial begin
         clk = 0;
@@ -22,7 +23,10 @@ module fes_holly_bin_tb;
     logic [22:0] address;
     logic [31:0] wdata,rdata;
     logic [31:0] ram[2048];
-    int cycles;
+    int cycles, opb_reads, resumed_reads;
+    logic edit=0;
+    logic [10:0] edited_word;
+    logic [31:0] edit_data;
     assign ready=cycles%4!=0;
     assign rdata=ram[address[12:2]];
     logic [2:0] vertex_q;
@@ -36,7 +40,12 @@ module fes_holly_bin_tb;
             cycles <= cycles+1;
             assert (cycles<20000);
         end
+        if (valid && ready && !write) begin
+            opb_reads <= opb_reads + 1;
+            if (dut.resumed) resumed_reads <= resumed_reads + 1;
+        end
         if (valid && ready && write) ram[address[12:2]] <= wdata;
+        if (edit) ram[edited_word] <= edit_data;
     end
     fes_holly_bin dut (.*);
     task automatic submit;
@@ -173,6 +182,81 @@ module fes_holly_bin_tb;
             if (in_bounds) assert (ram['h409+tile*8] == 32'hf0000000);
         end
     endtask
+    task automatic init_owned;
+        isp_base='h400; isp_limit='hfff; clip_y=0; strip_size=3;
+        list=0; user_clip_mode=0; textured=0; shadow=0;
+        vx='0; vy='0; vx[1]=16'd160; vy[2]=16'd160; finite_vertex='1;
+        init=1;
+        @(negedge clk);
+        init=0;
+        do @(negedge clk); while (!idle);
+        repeat (2048) @(negedge clk);
+    endtask
+    task automatic check_external_edit;
+        int initial_reads, cached_reads;
+        ol_base='h101020; opb_init='h101800; ol_limit='h101fff;
+        clip_x=0; alloc=1;
+        init_owned();
+        initial_reads=opb_reads;
+        cached_reads=resumed_reads;
+        for (int i=0;i<9;i++) submit();
+        // Nine appends cross a block link, and each sees one actual marker.
+        assert (opb_reads-initial_reads==9 && resumed_reads-cached_reads==8)
+            else $fatal(1,"Unexpected OPB reads %0d, resumed %0d",opb_reads-initial_reads,resumed_reads-cached_reads);
+        assert (ram['h40f]==32'he0101800 && ram['h602]==32'hf0000000);
+        // An unrelated framebuffer page is safe. Modify an earlier object
+        // pointer while the subsequent cached-tail read is in flight.
+        opb_external_write_pages=8'h80;
+        @(negedge clk); opb_external_write_pages=0;
+        assert (dut.trusted);
+        strip_valid=1;
+        do @(negedge clk); while (!(valid && !write && dut.resumed));
+        edit=1; edited_word='h409; edit_data=32'hf0000000;
+        opb_external_write_pages=8'h02;
+        @(negedge clk); edit=0; opb_external_write_pages=0;
+        do @(negedge clk); while (!strip_ready);
+        strip_valid=0;
+        @(negedge clk);
+        assert (!dut.trusted && ram['h409]==(32'h40200000 | ('h100+9*15)));
+        assert (ram['h40a]==32'hf0000000 && ram['h602]==32'hf0000000);
+        cached_reads=resumed_reads;
+        submit();
+        assert (cached_reads==resumed_reads && ram['h40b]==32'hf0000000);
+        continuation=1; @(negedge clk); continuation=0;
+        do @(negedge clk); while (!idle);
+        assert (!dut.trusted);
+    endtask
+    task automatic check_tail_collision;
+        int initial_reads;
+        // Tile columns 0 and 32 map to the same entry but have different tags.
+        ol_base='h101020; opb_init='h101800; ol_limit='h101fff;
+        clip_x=32; alloc=1;
+        init_owned();
+        submit(); submit();
+        vx[0]=16'd16392; vx[1]=16'd16400; vx[2]=16'd16392;
+        submit(); submit();
+        initial_reads=opb_reads;
+        vx='0; vx[1]=16'd160;
+        submit();
+        assert (!fault && dut.trusted && opb_reads-initial_reads==3);
+        assert (ram['h40a]==(32'h40200000 | ('h100+4*15)) && ram['h40b]==32'hf0000000);
+        assert (ram['h50a]==32'hf0000000);
+    endtask
+    task automatic check_allocation_overlap(input bit crosses_page);
+        clip_x=1;
+        if (crosses_page) begin
+            ol_base=23'h100000; opb_init=ol_base; ol_limit=23'h0ff000;
+            alloc='h100001;
+        end else begin
+            // The first overflow block overlaps tile one's initial block.
+            ol_base='h101020; opb_init=ol_base+32; ol_limit='h101fff;
+            alloc=1;
+        end
+        init_owned();
+        assert (dut.trusted);
+        for (int i=0;i<8;i++) submit();
+        assert (!fault && !dut.trusted);
+    endtask
     initial begin
         repeat (3) @(negedge clk);
         reset=0;
@@ -187,6 +271,10 @@ module fes_holly_bin_tb;
         exercise_bounded_strip(0);
         exercise_bounded_strip(1);
         exercise_bounded_strip(2);
+        check_external_edit();
+        check_tail_collision();
+        check_allocation_overlap(0);
+        check_allocation_overlap(1);
         $display("Native ISP words, OPB links, clipping, finite masks, modifiers and bounded strip walks PASS");
         $finish;
     end

@@ -23,7 +23,7 @@ module fes_holly_sprite_tb;
     logic perspective_dividing;
     wire unused = &{1'b0,frame_begin,texture_address,perspective_dividing};
     logic [4:0] unused_trace_bin;
-    fes_holly_frame #(.TILES_X(2), .TILES_Y(1)) dut (.trace_bin(unused_trace_bin), .*);
+    fes_holly_frame #(.TILES_X(2), .TILES_Y(1)) dut (.opb_external_write_pages(8'd0), .trace_bin(unused_trace_bin), .*);
 
     int cycle = 0, pixels = 0, strips = 0, lists = 0, texture_reads = 0;
     bit textured_phase = 0;

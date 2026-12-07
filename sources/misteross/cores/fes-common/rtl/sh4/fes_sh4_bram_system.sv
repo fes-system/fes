@@ -575,6 +575,7 @@ module fes_sh4_bram_system #(
         wire [2:0] writer_span = select_writer ?
             {writer_split, framebuffer_last_lane[4:3]} - {1'b0, writer_first_lane[4:3]} : 3'd0;
         logic [2:0] texture_write_span;
+        logic opb_row_crosses_page;
         always_ff @(posedge clk) begin
             texture_write <= 0;
             if (reset || !port_valid || port_done)
@@ -584,9 +585,29 @@ module fes_sh4_bram_system #(
                 texture_write <= 1;
                 texture_write_word <= pvr_mem_address[24:2];
                 texture_write_span <= writer_span;
+                opb_row_crosses_page <= select_writer && writer_split && (&writer_address[19:6]);
             end
         end
+        // The binner uses 1 MiB pages in the linear (0x05) aperture. In
+        // the interleaved (0x04) aperture, address bit 2 selects the 4 MiB bank.
+        // The grant stays put until after this pre-write snoop. Scene writes
+        // are the binner's own, while both halves of a split framebuffer row
+        // can overwrite software's object lists.
+        wire [2:0] opb_page = texture_write_word[24] ? texture_write_word[22:20] :
+                              {texture_write_word[2], texture_write_word[22:21]};
+        wire [7:0] opb_first_page = 8'b1 << opb_page;
+        wire [7:0] opb_row_next_page = opb_row_crosses_page ? {opb_first_page[6:0], opb_first_page[7]} : 8'b0;
+        wire raw_write_request = pvr_valid && !ta_selected && !direct_selected;
+        wire [7:0] opb_external_write_pages = {8{raw_write_request}} |
+            ({8{texture_write && !select_scene}} & (opb_first_page | opb_row_next_page));
 `ifdef VERILATOR
+        wire [4:0] row_pixel_delta = framebuffer_last_lane - writer_first_lane;
+        wire [2:0] row_last_page = 3'((writer_address[22:0] + {17'b0, row_pixel_delta, 1'b0}) >> 20);
+        assert property (@(posedge clk) disable iff (reset)
+            texture_write && select_writer |-> opb_external_write_pages[writer_address[22:20]] &&
+                                                opb_external_write_pages[row_last_page]);
+        assert property (@(posedge clk) disable iff (reset)
+            texture_write && select_scene && !raw_write_request |-> opb_external_write_pages == 0);
         assert property (@(posedge clk) disable iff (reset)
             select_port && port_valid |-> port_bank == pvr_port_address[28:24] &&
                 port_fog == (pvr_port_address[28:9] == 20'h02fc1));
@@ -604,7 +625,7 @@ module fes_sh4_bram_system #(
         logic direct_flush;
         always_ff @(posedge clk)
             direct_flush <= !reset && pvr_valid && !ta_selected && direct_selected && direct_ready;
-        assign texture_invalidate = direct_flush || (pvr_valid && !ta_selected && !direct_selected && pvr_ready);
+        assign texture_invalidate = direct_flush || (raw_write_request && pvr_ready);
 
         always_ff @(posedge clk) begin
             if (reset) texture_half_offset <= 1;
@@ -664,7 +685,7 @@ module fes_sh4_bram_system #(
             .parameter_progress(renderer_progress), .next_opb, .itp,
             .reg_valid(pvr_render_update), .reg_word(pvr_render_word), .reg_data(pvr_render_data),
             .fog_table_wstrb(fog_wstrb), .fog_table_word(fog_word), .fog_table_data(fog_data),
-            .scene_valid, .scene_write, .scene_address, .scene_wdata,
+            .scene_valid, .scene_write, .scene_address, .scene_wdata, .opb_external_write_pages,
             .scene_ready(select_scene && port_done), .scene_rdata(pvr_mem_rdata),
             .primitive_count(submitted_primitives), .fault(holly_scene_fault), .trace_bin,
             .frame_begin, .frame_valid(holly_frame_valid), .frame_done(frame_end),

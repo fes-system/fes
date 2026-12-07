@@ -3,6 +3,7 @@
 // VRAM are authoritative, including when another bus master updates them.
 module fes_holly_bin (
     input logic clk, reset, init, continuation,
+    input logic [7:0] opb_external_write_pages,
     input logic [22:0] ol_base, ol_limit, isp_base, isp_limit, opb_init,
     input logic [5:0] clip_x, clip_y,
     input logic [20:0] alloc,
@@ -25,7 +26,7 @@ module fes_holly_bin (
     input logic [31:0] rdata
 );
     typedef enum logic [4:0] {IDLE, INIT_LIST, INIT_TILE, HEADER, VERTICES,
-        SET_BOUNDS, MASK, WALK, LINK, APPEND, TERMINATE, ADVANCE, FINISH, FAILED} state_t;
+        SET_BOUNDS, MASK, WALK, LINK, APPEND, TERMINATE, ADVANCE, FINISH, FAILED, LOOKUP} state_t;
     state_t state;
     logic [23:0] heads [5], base_cursor, strip_start, slot;
     logic [5:0] tx, ty, xmax, ymax;
@@ -51,6 +52,56 @@ module fes_holly_bin (
     assign tile_head = heads[list] + ((24'(ty) * (24'(xmax)+1) + 24'(tx)) * 24'(block_bytes));
     assign new_block = sizes[20] ? next_opb - 24'(block_bytes) : next_opb;
     assign new_cursor = sizes[20] ? new_block : next_opb + 24'(block_bytes);
+    // Each tile owns its initial block. Additional blocks cannot alias any
+    // initial block while the allocator grows monotonically away from them.
+    // Track only chains formed here after a fresh init in one 1 MiB page.
+    // A competing write to that page, an ISP overlap or an unsafe allocation
+    // disables all shortcuts until the next init. The full VRAM walk remains
+    // authoritative for continued or externally edited lists.
+    logic trusted, resumed;
+    logic [2:0] opb_page;
+    wire foreign_write = opb_external_write_pages[opb_page];
+    wire safe_to_resume = trusted && !foreign_write;
+    wire parameter_write = state == HEADER || state == VERTICES;
+    wire same_page = address[22:20] == opb_page;
+    wire overlapping_block = sizes[20] ? next_opb > heads[0] : new_block < base_cursor;
+    always_ff @(posedge clk) begin
+        if (reset || continuation)
+            trusted <= 0;
+        else if (init) begin
+            opb_page <= ol_base[22:20];
+            trusted <= !opb_external_write_pages[ol_base[22:20]] &&
+                       ol_base[1:0] == 0 && opb_init[1:0] == 0;
+        end else if (foreign_write ||
+                     (valid && write && (parameter_write ? same_page : !same_page)) ||
+                     (state == LINK && (overlapping_block || new_block[23:20] != {1'b0,opb_page})) ||
+                     (state == WALK && ready && resumed && rdata[31:28] != 4'hf))
+            trusted <= 0;
+    end
+
+    // Two thousand entries distinguish all 20x15 display tiles and separate
+    // opaque, translucent and punch-through lists. Tags cover larger clips
+    // and modifier lists. Sweep RAM validity in parallel with initialization.
+    logic [11:0] clear_index;
+    wire [10:0] tail_index = {list[2:1],ty[3:0],tx[4:0]};
+    wire [3:0] tail_tag = {list[0],ty[5:4],tx[5]};
+    typedef struct packed {
+        logic live;
+        logic [3:0] tag;
+        logic [19:2] word_offset;
+        logic [4:0] index_in_block;
+    } tail_t;
+    (* ramstyle = "M20K" *) tail_t tails [2048];
+    tail_t cached;
+    always_ff @(posedge clk) begin
+        if (reset || init || continuation) clear_index <= 0;
+        else if (!clear_index[11]) clear_index <= clear_index + 1'b1;
+        if (!clear_index[11])
+            tails[clear_index[10:0]] <= '0;
+        else if (state == TERMINATE && ready && safe_to_resume)
+            tails[tail_index] <= {1'b1,tail_tag,slot[19:2],slot_index};
+        cached <= tails[tail_index];
+    end
     for (genvar i=0; i<3; i++) begin : bounds
         logic signed [15:0] x, y;
         assign x = vx[tri_index+3'(i)];
@@ -198,11 +249,27 @@ module fes_holly_bin (
                 if (4'(tri_index)+4'd3 == strip_size) begin
                     slot <= tile_head;
                     slot_index <= 0;
-                    state <= intersects || (|mask_bits) ? WALK : ADVANCE;
+                    resumed <= 0;
+                    if (!intersects && mask_bits == 0) state <= ADVANCE;
+                    else state <= safe_to_resume && clear_index[11] ? LOOKUP : WALK;
                 end
             end
+            LOOKUP: begin
+                if (safe_to_resume && cached.live && cached.tag == tail_tag) begin
+                    slot <= {1'b0,opb_page,cached.word_offset,2'b0};
+                    slot_index <= cached.index_in_block;
+                    resumed <= 1;
+                end
+                state <= WALK;
+            end
             WALK: if (ready) begin
-                if (rdata[31:28] == 4'hf) begin
+                if (resumed && (!safe_to_resume || rdata[31:28] != 4'hf)) begin
+                    // A write can arrive while the tail read is outstanding.
+                    // Drain that read before restarting at the physical head.
+                    slot <= tile_head;
+                    slot_index <= 0;
+                    resumed <= 0;
+                end else if (rdata[31:28] == 4'hf) begin
                     if (slot_index == (block_bytes[6:2] - 5'd1))
                         state <= LINK;
                     else state <= APPEND;
@@ -219,10 +286,12 @@ module fes_holly_bin (
                 next_opb <= new_cursor;
                 progress <= 1;
                 slot <= new_block;
+                slot_index <= 0;
                 state <= APPEND;
             end
             APPEND: if (ready) begin
                 slot <= slot + 4;
+                slot_index <= slot_index + 1'b1;
                 state <= TERMINATE;
             end
             TERMINATE: if (ready) state <= ADVANCE;

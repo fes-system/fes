@@ -20,6 +20,7 @@ module fes_holly_frame #(
     output logic scene_valid, scene_write,
     output logic [22:0] scene_address,
     output logic [31:0] scene_wdata,
+    input logic [7:0] opb_external_write_pages,
     input logic scene_ready,
     input logic [31:0] scene_rdata,
     output logic [19:0] primitive_count,
@@ -164,7 +165,7 @@ module fes_holly_frame #(
         .user_clip_mode,.user_xmin,.user_xmax,.user_ymin,.user_ymax,.list_done,.fault(ta_fault)
     );
     fes_holly_bin binning (
-        .clk,.reset(reset || ta_reset),
+        .clk,.reset(reset || ta_reset),.opb_external_write_pages,
         .init((reset_lists && init_pending && !keep_submitted) || start_deferred_clear),
         .continuation(reset_lists && continue_pending),
         .ol_base(pending.ol_base), .ol_limit(pending.ol_limit), .isp_base(pending.isp_base),

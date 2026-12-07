@@ -40,7 +40,7 @@ module fes_holly_gouraud_tb;
             overlapped <= 1;
     logic unused_dividing;
     logic [4:0] unused_trace_bin;
-    fes_holly_frame #(.TILES_X(3), .TILES_Y(1)) dut (.perspective_dividing(unused_dividing), .trace_bin(unused_trace_bin), .*);
+    fes_holly_frame #(.TILES_X(3), .TILES_Y(1)) dut (.opb_external_write_pages(8'd0), .perspective_dividing(unused_dividing), .trace_bin(unused_trace_bin), .*);
 
     // One continuous RGB888 plane over the two triangles of a strip.
     function automatic logic [23:0] rgb(input int x, y);

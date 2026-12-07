@@ -48,7 +48,11 @@ the SH-4 store queues, channel-2 and Sort-DMA streams. The TA writes ISP/TSP ins
 32-bit VRAM aperture at TA_ISP_BASE. For each intersecting tile it appends
 a strip pointer and six-bit triangle mask to the programmed list's object
 pointer block. A full block links to an additional block allocated from
-TA_NEXT_OPB. STARTRENDER walks the BIOS region array and fetches the
+TA_NEXT_OPB. A 2,048-entry on-chip table remembers the last append position
+for each cached tile and list. The TA checks that position's end marker in
+VRAM before appending. After a write by another master to the tracked 1 MiB
+page, the TA walks from the list head until the next fresh initialization.
+STARTRENDER walks the BIOS region array and fetches the
 referenced strips using PARAM_BASE. The current strip is buffered on chip.
 The TA's User Tile Clip control packet sets an inclusive rectangle in tile
 coordinates. A polygon header selects clipping off, keep inside, or keep
