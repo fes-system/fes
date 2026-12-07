@@ -134,6 +134,11 @@ and `fes.ts1500` an 8192-byte `ts1500-firmware`. All four keep
 `fes.media.zx81-tape`. `fes.zx81`, `fes.ts1000` and `fes.ts1500` also require
 `fes.media.zx81-tape-write` for the ZX81 ROM BASIC SAVE path. `fes.zx80` loads
 a raw image at `$4000`.
+Two checks still key on core id, as named exceptions: whether the tape unit
+takes ZX80 `.o` or ZX81 `.p` images (`fes.zx80` is `.o`), and the DE25 tape
+size limit (`protocol.Zx81TapeMaxBytesFor`). `fes.media.zx81-tape` 1.0 carries
+neither. Both move to a declared tape format and size when the ZX81 shell is
+next rebuilt; packages already sealed keep working until then.
 Hardware evidence is tied to the exact tested package and software; rebuilding
 a package does not inherit earlier acceptance. Cartridge ROM packages must remove redundant reset-held application
 blob/stream mailboxes; firmware ROM packages may retain separate tape/disk input.
