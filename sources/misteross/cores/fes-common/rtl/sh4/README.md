@@ -159,7 +159,9 @@ with the old FRn value, and rounds once after addition. Product capture also
 registers the significand comparison in two slices, before the alignment
 stage selects the larger operand. FIPR and FTRV
 share a four-term dot-product datapath. It retains 28 significand bits
-per product and aligns the products to 30 bits before summing them.
+per product and aligns the products to 30 bits before summing them. The four
+terms overlap through the coarse shift, fine shift and rounding stages before
+the accumulator accepts them in order.
 FIPR writes the last lane of its destination vector. FTRV reads the
 column-major matrix from XF and buffers all four output lanes until
 FPSCR exception checks pass. The vector operations report inexact

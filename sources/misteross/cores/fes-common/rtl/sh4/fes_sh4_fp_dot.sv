@@ -13,7 +13,7 @@ module fes_sh4_fp_dot (
 );
     typedef enum logic [3:0] {
         IDLE, CLASSIFY, MULTIPLY, CAPTURE_PRODUCT, PRODUCT_NORMALIZE, STORE, CHECK,
-        SELECT_TERM, ALIGN_COARSE, ALIGN_FINE, ACCUMULATE, ABSOLUTE,
+        ALIGN_TERMS, ABSOLUTE,
         NORMALIZE, ROUND, PACK, DONE
     } state_t;
     state_t state;
@@ -28,10 +28,17 @@ module fes_sh4_fp_dot (
     logic [27:0] term_sig [0:3];
     logic signed [9:0] term_exp [0:3];
     logic [3:0] term_sign;
-    logic [1:0] term;
+    logic [2:0] input_term;
+    logic [1:0] output_terms;
+    logic [2:0] align_valid;
+    logic [2:0] align_sign;
+    logic [31:0] coarse_value;
+    logic [2:0] coarse_distance;
+    logic [30:0] add_term;
+    logic [31:0] shifted_eight, shifted_sixteen, shifted_twentyfour;
     logic [31:0] aligned;
     logic [9:0] distance;
-    logic align_sticky, selected_sign;
+    logic align_sticky;
     logic [31:0] fine;
     logic [30:0] rounded_term;
     logic signed [32:0] accum;
@@ -50,11 +57,14 @@ module fes_sh4_fp_dot (
     assign quiet_nan = (a[30:23] == 8'hff && !a_inf) || (b[30:23] == 8'hff && !b_inf);
     assign a_sig = {a[30:23] != 0, a[22:0]};
     assign b_sig = {b[30:23] != 0, b[22:0]};
-    assign fine = aligned >> distance[2:0];
+    assign fine = coarse_value >> coarse_distance;
+    assign shifted_eight = aligned >> 8;
+    assign shifted_sixteen = aligned >> 16;
+    assign shifted_twentyfour = aligned >> 24;
     assign rounded_term = {1'b0, fine[31:2]} +
                           {30'b0, !toward_zero && fine[1] &&
                           (fine[0] || align_sticky ||
-                           (|(aligned[7:0] & (8'hff >> (4'd8 - {1'b0, distance[2:0]})))) ||
+                           (|(coarse_value[7:0] & (8'hff >> (4'd8 - {1'b0, coarse_distance})))) ||
                            fine[2])};
     assign carry = rounded_value[24];
     assign tiny = result_exp == 1 && !(carry || rounded_value[23]);
@@ -146,37 +156,48 @@ module fes_sh4_fp_dot (
                 else if (seen_pos_inf || seen_neg_inf)
                     value <= {seen_neg_inf, 31'h7f80_0000};
                 else begin
-                    term <= 0;
+                    input_term <= 0;
+                    output_terms <= 0;
+                    align_valid <= 0;
                     accum <= 0;
-                    state <= SELECT_TERM;
+                    state <= ALIGN_TERMS;
                 end
             end
-            SELECT_TERM: begin
-                aligned <= {term_sig[term], 4'b0};
-                distance <= term_sig[term] == 0 ? 10'd0 : $unsigned(max_exp - term_exp[term]);
-                selected_sign <= term_sign[term];
-                align_sticky <= 0;
-                state <= ALIGN_COARSE;
-            end
-            ALIGN_COARSE: begin
-                if (distance >= 32) begin
-                    aligned <= 0;
-                    distance <= 0;
-                end else if (distance >= 8) begin
-                    aligned <= aligned >> 8;
-                    distance <= distance - 10'd8;
-                    align_sticky <= align_sticky || (|aligned[7:0]);
-                end else
-                    state <= ALIGN_FINE;
-            end
-            ALIGN_FINE: begin
-                aligned <= {1'b0, rounded_term};
-                state <= ACCUMULATE;
-            end
-            ACCUMULATE: begin
-                accum <= selected_sign ? accum - $signed({1'b0, aligned}) : accum + $signed({1'b0, aligned});
-                term <= term + 2'd1;
-                state <= term == 3 ? ABSOLUTE : SELECT_TERM;
+            // Feed the four stored terms through the same coarse and
+            // fine shifts in order. The accumulator receives one rounded
+            // value per cycle after the alignment pipeline fills.
+            ALIGN_TERMS: begin
+                align_valid <= {align_valid[1:0], !input_term[2]};
+                if (!input_term[2]) begin
+                    aligned <= {term_sig[input_term[1:0]], 4'b0};
+                    distance <= term_sig[input_term[1:0]] == 0 ? 10'd0 :
+                                $unsigned(max_exp - term_exp[input_term[1:0]]);
+                    align_sign[0] <= term_sign[input_term[1:0]];
+                    input_term <= input_term + 1'b1;
+                end
+                if (align_valid[0]) begin
+                    coarse_distance <= |distance[9:5] ? 3'd0 : distance[2:0];
+                    align_sign[1] <= align_sign[0];
+                    if (|distance[9:5]) begin
+                        coarse_value <= 0;
+                        align_sticky <= 0;
+                    end else case (distance[4:3])
+                        0: begin coarse_value <= aligned; align_sticky <= 0; end
+                        1: begin coarse_value <= shifted_eight; align_sticky <= |aligned[7:0]; end
+                        2: begin coarse_value <= shifted_sixteen; align_sticky <= |aligned[15:0]; end
+                        default: begin coarse_value <= shifted_twentyfour; align_sticky <= |aligned[23:0]; end
+                    endcase
+                end
+                if (align_valid[1]) begin
+                    add_term <= rounded_term;
+                    align_sign[2] <= align_sign[1];
+                end
+                if (align_valid[2]) begin
+                    accum <= align_sign[2] ? accum - $signed({2'b0, add_term}) :
+                                             accum + $signed({2'b0, add_term});
+                    output_terms <= output_terms + 1'b1;
+                    if (&output_terms) state <= ABSOLUTE;
+                end
             end
             ABSOLUTE: begin
                 result_exp <= max_exp;
