@@ -202,6 +202,9 @@ module fes_sh4_bram_system #(
     typedef enum logic [1:0] {PVR_C2, PVR_SORT, PVR_SQ} pvr_source_t;
     pvr_source_t pvr_owner, pvr_source;
     logic pvr_owned, sq_ta_selected, sq_ta_valid;
+    logic sq_ingress_ready, sq_sink_valid, sq_sink_last, sq_order_block;
+    logic [28:0] sq_sink_address;
+    logic [31:0] sq_sink_data;
 
     // Area 0 mirrors Holly's registers in its upper 32 MiB.
     assign holly_reg_address = {addr[28:26], 1'b0, addr[24:2]};
@@ -437,15 +440,38 @@ module fes_sh4_bram_system #(
 
     // Hold the selected source through stalls and to the end of its TA unit.
     assign sq_ta_selected = mem_sq && addr[28:23] inside {6'h20, 6'h24};
-    assign pvr_source = pvr_owned ? pvr_owner : sort_pvr_valid ? PVR_SORT :
-                        sq_ta_valid ? PVR_SQ : PVR_C2;
+    if (EXTERNAL_MEMORY && INTERNAL_HOLLY) begin : staged_sq
+        // Prevent a subsequent CPU command (including SOFTRESET, STARTRENDER,
+        // TA list init, DMA kick or VRAM PIO) from passing an accepted packet.
+        wire ordered_access = pvr_config_selected || pvr_display_selected || pvr_pio_selected ||
+                              c2_selected || sort_selected || pvr_dma_selected || root_selected;
+        wire [1:0] source;
+        assign pvr_source = pvr_source_t'(source);
+        fes_dreamcast_sq_stage slot (
+            .clk, .reset, .abort_partial(|unused_watchdog_reset), .ta_reset(pvr_soft_reset[0]),
+            .in_valid(sq_ta_valid), .in_ready(sq_ingress_ready), .in_line(addr[28:5]), .in_data(wdata),
+            .existing_owned(pvr_owned), .existing_owner(pvr_owner), .sort_offer(sort_pvr_valid), .selected_source(source),
+            .ordered_access, .order_block(sq_order_block),
+            .out_valid(sq_sink_valid), .out_last(sq_sink_last), .out_address(sq_sink_address),
+            .out_data(sq_sink_data), .out_ready(pvr_source == PVR_SQ && pvr_target_ready)
+        );
+    end else begin : legacy_sq
+        assign pvr_source = pvr_owned ? pvr_owner : sort_pvr_valid ? PVR_SORT :
+                            sq_ta_valid ? PVR_SQ : PVR_C2;
+        assign sq_order_block = 0;
+        assign sq_sink_valid = sq_ta_valid;
+        assign sq_sink_last = &addr[4:2];
+        assign sq_sink_address = addr[28:0];
+        assign sq_sink_data = wdata;
+        assign sq_ingress_ready = pvr_source == PVR_SQ && pvr_target_ready;
+    end
     always_comb begin
         case (pvr_source)
             PVR_SQ: begin
-                pvr_valid = sq_ta_valid;
-                pvr_last = &addr[4:2];
-                pvr_data = wdata;
-                pvr_address = addr[28:0];
+                pvr_valid = sq_sink_valid;
+                pvr_last = sq_sink_last;
+                pvr_data = sq_sink_data;
+                pvr_address = sq_sink_address;
             end
             PVR_SORT: begin
                 pvr_valid = sort_pvr_valid;
@@ -784,9 +810,10 @@ module fes_sh4_bram_system #(
     assign ext_mem_rmask = EXTERNAL_MEMORY ? unused_mem_rmask : 0;
     assign ext_mem_wstrb = EXTERNAL_MEMORY ? wstrb : 0;
     assign ext_mem_wdata = EXTERNAL_MEMORY ? wdata : 0;
-    assign ready = (sq_ta_valid && pvr_source == PVR_SQ && pvr_target_ready) ||
-                   (g2_pio_selected && g2_pio_ready) || (pvr_pio_selected && pvr_pio_ready) ||
-                   (!peripheral_selected && (holly_selected || !EXTERNAL_MEMORY || ext_mem_ready));
+    assign ready = (!sq_order_block || sq_ta_valid) &&
+                   ((sq_ta_valid && sq_ingress_ready) ||
+                    (g2_pio_selected && g2_pio_ready) || (pvr_pio_selected && pvr_pio_ready) ||
+                    (!peripheral_selected && (holly_selected || !EXTERNAL_MEMORY || ext_mem_ready)));
     assign routed_rvalid = rvalid || c2_rvalid || sort_rvalid || root_rvalid || maple_rvalid ||
                            g1_rvalid || g2_rvalid || pvr_dma_rvalid || g2_pio_rvalid ||
                            pvr_pio_rvalid || pvr_config_rvalid || pvr_display_rvalid;
@@ -841,15 +868,22 @@ module fes_sh4_bram_system #(
         assign memory_rdata = ext_mem_rdata;
         // Decode the store queue at capture rather than feeding the SEND
         // strobe and the physical address back through PVR arbitration.
-        logic sq_request, line_inflight;
+        logic sq_request, line_inflight, sq_fence_waited;
+        wire bridge_watchdog = INTERNAL_HOLLY && |unused_watchdog_reset;
+        // A fenced PVR request has not issued, even if the staged packet
+        // has just drained. Do not let an aborted owner leave a ghost write.
+        wire watchdog_abandon = bridge_watchdog &&
+                                (sq_request || (request_state == SEND && (sq_order_block || sq_fence_waited)));
         assign sq_ta_valid = sq_request && !reset;
-        assign valid = request_state == SEND && !reset;
+        assign valid = request_state == SEND && !reset && !sq_order_block && !watchdog_abandon;
         assign cpu_mem_ready = request_state == ACKNOWLEDGE && !reset;
 
         // Cut the address-decode and acceptance loop back to the CPU.
         // The upstream bus enters its reply state after ACKNOWLEDGE. A
         // one-cycle downstream read response is registered on that edge.
         always_ff @(posedge clk) begin
+            sq_fence_waited <= !reset && !watchdog_abandon &&
+                               request_state == SEND && (sq_order_block || sq_fence_waited);
             cpu_mem_rvalid <= !reset && routed_rvalid;
             if (routed_rvalid) begin
                 cpu_mem_rdata <= rdata;
@@ -860,6 +894,9 @@ module fes_sh4_bram_system #(
                 ext_mem_read_line <= 0;
                 line_inflight <= 0;
                 sq_request <= 0;
+            end else if (watchdog_abandon) begin
+                request_state <= CAPTURE;
+                sq_request <= 0;
             end else begin
                 if (line_inflight && ext_mem_rvalid && ext_mem_r_last)
                     line_inflight <= 0;
@@ -867,7 +904,7 @@ module fes_sh4_bram_system #(
                     // A watchdog reset can abort the upstream owner before
                     // the memory adapter drains the line. In that case do
                     // not acknowledge a replacement external transaction.
-                    CAPTURE: if (cpu_mem_valid && !line_inflight) begin
+                    CAPTURE: if (cpu_mem_valid && !line_inflight && !bridge_watchdog) begin
                         addr <= cpu_mem_addr;
                         ext_mem_read_line <= cpu_mem_read_line;
                         sq_request <= cpu_mem_sq && cpu_mem_addr[28:23] inside {6'h20, 6'h24};

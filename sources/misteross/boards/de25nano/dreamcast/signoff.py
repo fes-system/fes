@@ -1006,6 +1006,7 @@ def bindings(directory):
     # The advisory proof below is only for the existing synchronous PVR bus.
     for source in ('fes_sh4.sv', 'fes_sh4_bram_system.sv', 'fes_sh4_dcache.sv',
                    'fes_sh7091.sv', 'fes_sh7091_bus.sv', 'fes_dreamcast_peripheral_bus.sv',
+                   'fes_dreamcast_sq_stage.sv',
                    'fes_dreamcast_pvr_dma.sv', 'fes_dreamcast_c2dma.sv'):
         name = 'dreamcast/' + source
         verify_reviewed_source(project, name, inputs.get('cores/fes-common/rtl/sh4/' + source))
