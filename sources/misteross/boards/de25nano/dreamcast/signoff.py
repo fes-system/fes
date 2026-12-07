@@ -47,10 +47,13 @@ STARTED = TRACE_SCOPE + 'started'
 STARTED_BITS = 'started-bits.tsv'
 STARTED_PEERS = 'started-peers.tsv'
 STARTED_REPORTS = {STARTED_BITS, STARTED_PEERS}
+STARTED_DECODER = PVR_MACHINE + 'renderer.frame|decoder|state[3]'
 # The diagnostic timestamp captures the cycle counter on frame_begin.
-# Bind the RTL forming that edge, the counter capture, and its sole consumer.
+# The decoder idle signal qualifies that edge. Bind its source, capture and
+# consumer RTL to the observed, exactly named fitted decoder enable path.
 STARTED_SOURCES = {
     'dreamcast/fes_holly_frame.sv': 'c43ce0e3a650490e5b9530576c42a7a567d8d597823d503c1f5eb19e5fa6329f',
+    'dreamcast/fes_holly_ta.sv': '12b278b7ce49e75d6eeccb8848b115db161e543cf85f8ac289baff9baebbee7d',
     'dreamcast/fes_sh4_bram_system.sv': '5b5fb62043fd88d097e4c8148d0afc5faf7941fe8afc339e91d521b19f9a6ffe',
     'dreamcast/fes_dreamcast_gdrom.sv': '152b84f98fa5ddbf813dbe03a46c87cfd4d383555d908fc580f05ea4b5ab29c6',
     'dreamcast/fes_dreamcast_pvr_config.sv': 'fcca19f5f0a3b20593b5f8e5a55f81f40acd019dd0c97493e7422091a57577ed',
@@ -488,9 +491,16 @@ def verify_started_bits(reports):
     # FLP-40006 counts potential register removals, not the physical bus
     # width. Prove the exact counter lineage and each of the 32 data paths.
     counters = {f'{TRACE_SCOPE}ticks[{i}]' for i in range(32)}
+    stages = {f'{STARTED}[{i}]' for i in range(32)}
     lineage = {}
     data_inputs = {}
+    decoder_fanin = set()
     for role, original, peer in report_rows(reports, STARTED_PEERS, 3):
+        if role == 'decoder':
+            require(original in stages and peer == STARTED_DECODER and original not in decoder_fanin,
+                    'unexpected or repeated timestamp decoder fan-in')
+            decoder_fanin.add(original)
+            continue
         require(original in counters and peer in (original, original + '~DUPLICATE'),
                 'unexpected timestamp counter register')
         if role == 'data':
@@ -518,8 +528,9 @@ def verify_started_bits(reports):
         retired = f'{TRACE_SCOPE}retired_raster[1][{bit}]'
         data_in = (source, sink, pin) == (counter, stage, 'd')
         control_in = (source, sink, pin) == (PVR_MACHINE + 'pvr_config|write_slot[6]', stage, 'ena')
+        decoder_in = (source, sink, pin) == (STARTED_DECODER, stage, 'ena') and stage in decoder_fanin
         if role == 'worst-in':
-            expected = data_in or control_in
+            expected = data_in or control_in or decoder_in
         elif role == 'data-in':
             expected = data_in
         else:

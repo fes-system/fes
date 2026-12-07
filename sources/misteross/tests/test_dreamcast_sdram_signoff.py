@@ -373,6 +373,29 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
             with self.assertRaisesRegex(BuildError, 'unexpected load'):
                 signoff.verify_trace_snapshot_buses(reports, [started], timestamp_worst=bit_proof)
 
+            decoder = signoff.STARTED_DECODER
+            decoder_paths = [tuple(decoder if field == guard else field for field in row) for row in paths]
+            write(signoff.STARTED_BITS, decoder_paths)
+            decoder_row = ('decoder', f'{started}[31]', decoder)
+            write(signoff.STARTED_PEERS, [*lineage, decoder_row])
+            self.assertEqual(len(signoff.verify_started_bits(reports)), len(bit_proof))
+            for witness in ([], [('decoder', f'{started}[30]', decoder)],
+                            [('decoder', f'{started}[31]', decoder.replace('[3]', '[2]'))],
+                            [decoder_row, decoder_row]):
+                write(signoff.STARTED_PEERS, lineage + witness)
+                with self.assertRaises(BuildError):
+                    signoff.verify_started_bits(reports)
+            write(signoff.STARTED_PEERS, [*lineage, decoder_row])
+            decoder_index = next(i for i, row in enumerate(decoder_paths) if row[4] == decoder)
+            for column, value in ((6, 'd'), (8, signoff.CPU)):
+                altered = list(decoder_paths[decoder_index])
+                altered[column] = value
+                wrong = decoder_paths.copy()
+                wrong[decoder_index] = tuple(altered)
+                write(signoff.STARTED_BITS, wrong)
+                with self.assertRaises(BuildError):
+                    signoff.verify_started_bits(reports)
+
     def test_trace_bus_bits_only_feed_matching_snapshots_and_meet_timing(self):
         names = list(signoff.TRACE_SNAPSHOT_BUSES)
         started = signoff.TRACE_SCOPE + 'started'

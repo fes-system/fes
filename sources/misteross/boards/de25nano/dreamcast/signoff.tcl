@@ -215,6 +215,7 @@ if {[file exists $started_file]} {
     set started_timing [open $started_file w]
     set started_peers [open [file join $output started-peers.tsv] w]
     set timestamp_scope {dreamcast_guest|console|gdrom|}
+    set timestamp_decoder {dreamcast_guest|console|machine|renderer.frame|decoder|state[3]}
     for {set bit 0} {$bit < 32} {incr bit} {
         set counter [format {%sticks[%d]} $timestamp_scope $bit]
         set stage [exact_register [format {%sstarted[%d]} $timestamp_scope $bit]]
@@ -223,6 +224,9 @@ if {[file exists $started_file]} {
         foreach_in_collection peer [get_fanins $stage] {
             set name [get_node_info -name $peer]
             if {[string first "${timestamp_scope}ticks" $name] == 0} {lappend tick_inputs $name}
+            if {$name eq $timestamp_decoder} {
+                puts $started_peers [join [list decoder [get_node_info -name $stage] $name] "\t"]
+            }
         }
         if {[llength $tick_inputs] != 1} {error "ambiguous fitted timestamp data for bit $bit"}
         set fitted [lindex $tick_inputs 0]
