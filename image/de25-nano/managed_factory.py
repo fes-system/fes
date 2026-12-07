@@ -184,7 +184,7 @@ def verify_rootfs(directory, env):
             record = image.debugfs(directory / 'rootfs.ext4', 'stat /usr/sbin/' + name)
             if not re.search(rb'Fast link dest:\s*"' + re.escape(alias.encode()) + rb'"', record):
                 raise ValueError('factory ext4 executable alias differs: ' + name)
-        for name in ('fes-kit-software', 'fes-kit-data', 'fes-bluetooth'):
+        for name in ('fes-kit-software', 'fes-kit-data', 'fes-bluetooth', 'fes-os-select'):
             path = target / 'usr/sbin' / name
             if path.is_symlink() or image.digest(path) != inputs['executables'][name]:
                 raise ValueError('factory base helper differs: ' + name)
@@ -338,6 +338,7 @@ def publish(args):
         if not verify:
             base.stage_kernel_sdk(args.kernel, args.sdk, output, cache)
             base.platform_build.build_bluetooth(source, fogcast, env, 'aarch64')
+            base.platform_build.build_os_select(source, fogcast, env, 'aarch64')
             manifest, _ = selected(output / 'artifacts')
             inputs = {'profile': PROFILE, 'fes_revision': revision, 'recipe_sha256': recipe_key(),
                       'sdk_sha256': base.sdk_lock()['sdk_sha256'], 'artifacts': manifest,

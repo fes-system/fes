@@ -1,0 +1,168 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package main
+
+import (
+	"bytes"
+	"encoding/binary"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/DeanoC/fes/platform/internal/dualboot"
+)
+
+func buildMinimalFIT(t *testing.T, withTamagoMeta bool) []byte {
+	t.Helper()
+	var structBuf bytes.Buffer
+	var stringsBuf bytes.Buffer
+	strOff := map[string]uint32{}
+	intern := func(s string) uint32 {
+		if o, ok := strOff[s]; ok {
+			return o
+		}
+		o := uint32(stringsBuf.Len())
+		stringsBuf.WriteString(s)
+		stringsBuf.WriteByte(0)
+		strOff[s] = o
+		return o
+	}
+	u32 := func(b *bytes.Buffer, v uint32) {
+		var tmp [4]byte
+		binary.BigEndian.PutUint32(tmp[:], v)
+		b.Write(tmp[:])
+	}
+	pad4 := func(b *bytes.Buffer) {
+		for b.Len()%4 != 0 {
+			b.WriteByte(0)
+		}
+	}
+	begin := func(name string) {
+		u32(&structBuf, 1)
+		structBuf.WriteString(name)
+		structBuf.WriteByte(0)
+		pad4(&structBuf)
+	}
+	endNode := func() { u32(&structBuf, 2) }
+	prop := func(k string, v []byte) {
+		u32(&structBuf, 3)
+		u32(&structBuf, uint32(len(v)))
+		u32(&structBuf, intern(k))
+		structBuf.Write(v)
+		pad4(&structBuf)
+	}
+	u32Bytes := func(v uint32) []byte {
+		var b [4]byte
+		binary.BigEndian.PutUint32(b[:], v)
+		return b[:]
+	}
+
+	begin("")
+	begin("images")
+	begin("atf")
+	endNode()
+	endNode()
+	if withTamagoMeta {
+		begin("configurations")
+		begin("board-0")
+		prop("fes,cold-chain", bytes.Repeat([]byte{0x33}, 32))
+		prop("fes,atf-sha256", bytes.Repeat([]byte{0x11}, 32))
+		prop("fes,atf-size", u32Bytes(4096))
+		prop("fes,entry-sha256", bytes.Repeat([]byte{0x22}, 32))
+		prop("fes,entry-size", u32Bytes(8192))
+		prop("fes,firmware-ocram", u32Bytes(1))
+		endNode()
+		endNode()
+	}
+	endNode()
+	u32(&structBuf, 9)
+
+	const hdr = 40
+	offStruct := uint32(hdr)
+	szStruct := uint32(structBuf.Len())
+	offStr := offStruct + szStruct
+	szStr := uint32(stringsBuf.Len())
+	var out bytes.Buffer
+	for _, v := range []uint32{0xd00dfeed, offStr + szStr, offStruct, offStr, hdr, 17, 16, 0, szStr, szStruct} {
+		u32(&out, v)
+	}
+	out.Write(structBuf.Bytes())
+	out.Write(stringsBuf.Bytes())
+	return out.Bytes()
+}
+
+func TestCLISubcommandsDetectAndReboot(t *testing.T) {
+	dir := t.TempDir()
+	bootDir := filepath.Join(dir, "boot")
+	if err := os.MkdirAll(filepath.Join(bootDir, "FES"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bootDir, "u-boot.itb"), buildMinimalFIT(t, false), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bootDir, "FES", "LINUX.ITB"), buildMinimalFIT(t, false), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mounts := filepath.Join(dir, "mounts")
+	if err := os.WriteFile(mounts, []byte("/dev/mmcblk0p1 "+bootDir+" vfat rw 0 0\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var out, errBuf bytes.Buffer
+	rebootCount := 0
+	noopEnv := func(string) string { return "" }
+	rebootFn := func() error { rebootCount++; return nil }
+
+	// Auto-detects vfat mountpoint via /proc/mounts and reports status JSON.
+	if err := run([]string{"status", "--json"}, &out, &errBuf, noopEnv, mounts, rebootFn); err != nil {
+		t.Fatalf("status --json failed: %v", err)
+	}
+	var st dualboot.BootStatus
+	if err := json.Unmarshal(out.Bytes(), &st); err != nil {
+		t.Fatal(err)
+	}
+	if st.BootDir != bootDir || st.Default != dualboot.OSLinux || !st.LinuxAvailable || st.TamagoAvailable {
+		t.Fatalf("unexpected status: %+v", st)
+	}
+
+	// Refuses select tamago when UPLOAD.BIN is missing and never calls rebootFn.
+	out.Reset()
+	if err := run([]string{"select", "tamago", "--reboot", "--boot-dir", bootDir}, &out, &errBuf, noopEnv, "", rebootFn); err == nil {
+		t.Fatal("expected missing UPLOAD.BIN failure")
+	}
+	if rebootCount != 0 {
+		t.Fatalf("rebootFn invoked on failed select")
+	}
+
+	// Installing valid UPLOAD.BIN enables select tamago --reboot (both flag orderings).
+	if err := os.WriteFile(filepath.Join(bootDir, "FES", "UPLOAD.BIN"), buildMinimalFIT(t, true), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := run([]string{"select", "tamago", "--reboot", "--json", "--boot-dir", bootDir}, &out, &errBuf, noopEnv, "", rebootFn); err != nil {
+		t.Fatalf("select tamago failed: %v", err)
+	}
+	var res dualboot.SelectResult
+	if err := json.Unmarshal(out.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	if res.Selected != dualboot.OSTamago || res.Next != dualboot.OSTamago || res.Default != dualboot.OSLinux || rebootCount != 1 {
+		t.Fatalf("unexpected select result=%+v rebootCount=%d", res, rebootCount)
+	}
+
+	// --persist updates default and clears next.
+	out.Reset()
+	envFn := func(k string) string {
+		if k == "FES_BOOT_DIR" {
+			return bootDir
+		}
+		return ""
+	}
+	if err := run([]string{"select", "--persist", "tamago"}, &out, &errBuf, envFn, "", rebootFn); err != nil {
+		t.Fatalf("select --persist failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "selected: tamago (persistent-default)") || rebootCount != 1 {
+		t.Fatalf("unexpected stdout=%q rebootCount=%d", out.String(), rebootCount)
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -397,5 +398,141 @@ func TestAppliancePolicyValidationGuardsAndProtectedFiles(t *testing.T) {
 	}
 	if err := pinnedVol.Check(ctx); err == nil {
 		t.Fatal("expected pinned Check failure after u-boot.itb mutation")
+	}
+}
+
+func TestDualBootAppliancePolicyProtectionAndLinuxPartition(t *testing.T) {
+	ctx := context.Background()
+	for _, bad := range []AppliancePolicy{
+		{WriteProtectedPaths: []string{"../u-boot.itb"}},
+		{ProtectedPrefixes: []string{"."}},
+	} {
+		if err := bad.Validate(); err == nil {
+			t.Fatalf("expected invalid policy error for %+v", bad)
+		}
+	}
+
+	const totalSectors = 131072
+	const linuxStart = 70000
+	const linuxCount = 4096
+	card := newSyntheticFATCard(0x77, totalSectors, 2048, 66600, 0x0b, false)
+	mbr := card.data[0]
+	row2 := mbr[446+16 : 462+16]
+	row2[0] = 0x00
+	row2[4] = 0x83
+	binary.LittleEndian.PutUint32(row2[8:], linuxStart)
+	binary.LittleEndian.PutUint32(row2[12:], linuxCount)
+	card.data[0] = mbr
+	var sentinel [block.SectorSize]byte
+	for i := range sentinel {
+		sentinel[i] = 0xa5
+	}
+	for lba := uint64(linuxStart); lba < linuxStart+linuxCount; lba++ {
+		card.data[lba] = sentinel
+	}
+
+	prep, err := MountAppliance(ctx, card, AppliancePolicy{AllowAdditionalPartitions: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{"FES", "fogcast", "fogcast/releases"} {
+		if err := prep.MkdirAll(ctx, dir); err != nil {
+			t.Fatal(dir, err)
+		}
+	}
+	seeded := map[string][]byte{
+		"u-boot.itb":                    []byte("selector-fit-bytes"),
+		"boot.scr.uimg":                 []byte("linux-boot-scr"),
+		"Image":                         []byte("linux-kernel-image"),
+		"socfpga_agilex5_de25_nano.dtb": []byte("linux-dtb"),
+		"idle.rbf":                      []byte("idle-rbf"),
+		"FES/LINUX.ITB":                 []byte("linux-fit"),
+		"FES/UPLOAD.BIN":                []byte("tamago-fit"),
+		"FES/RECOVERY.JSON":             []byte(`{"format":1}`),
+		"FES/BOOTCHAIN.JSON":            []byte(`{"format":1}`),
+		"FES/PREFS.JSON":                bytes.Repeat([]byte(" "), 512),
+		"fogcast/agent.toml":            []byte("id = 1\n"),
+		"fogcast/releases/img1":         []byte("rootfs-image"),
+	}
+	for name, data := range seeded {
+		if err := prep.CreateFile(ctx, name, data); err != nil {
+			t.Fatal(name, err)
+		}
+	}
+
+	vol, err := MountAppliance(ctx, card, DualBootAppliancePolicy())
+	if err != nil {
+		t.Fatalf("MountAppliance DualBootAppliancePolicy: %v", err)
+	}
+
+	mustBlock := func(label string, err error) {
+		t.Helper()
+		if !errors.Is(err, ErrWriteProtected) {
+			t.Fatalf("%s: expected ErrWriteProtected, got %v", label, err)
+		}
+	}
+	for _, target := range []string{
+		"u-boot.itb",
+		"U-BOOT.ITB",
+		"FES/LINUX.ITB",
+		"fes/linux.itb",
+		"FES/UPLOAD.BIN",
+		"Image",
+		"fogcast/agent.toml",
+		"FOGCAST/releases/x",
+	} {
+		mustBlock("WriteFile "+target, vol.WriteFile(target, []byte("bad")))
+		mustBlock("CreateFile "+target, vol.CreateFile(ctx, target, []byte("bad")))
+		mustBlock("ReplaceFile "+target, vol.ReplaceFile(ctx, target, []byte("bad")))
+		mustBlock("RemoveFile "+target, vol.RemoveFile(ctx, target))
+	}
+	mustBlock("Mkdir fogcast", vol.Mkdir(ctx, "fogcast"))
+	mustBlock("MkdirAll FOGCAST/sub", vol.MkdirAll(ctx, "FOGCAST/sub"))
+	mustBlock("MkdirAll u-boot.itb/sub", vol.MkdirAll(ctx, "u-boot.itb/sub"))
+	mustBlock("RemoveDir FES", vol.RemoveDir(ctx, "FES"))
+	mustBlock("RemoveDir fes", vol.RemoveDir(ctx, "fes"))
+	mustBlock("RemoveDir fogcast", vol.RemoveDir(ctx, "fogcast"))
+
+	if err := vol.CreateFile(ctx, "FES/TMP", []byte("temp")); err != nil {
+		t.Fatal(err)
+	}
+	mustBlock("Rename FES->OLD", vol.Rename(ctx, "FES", "OLD"))
+	mustBlock("Rename FES/TMP->FES/LINUX.ITB", vol.Rename(ctx, "FES/TMP", "FES/LINUX.ITB"))
+	mustBlock("Rename fogcast/agent.toml->FES/COPY", vol.Rename(ctx, "fogcast/agent.toml", "FES/COPY"))
+	if err := vol.RemoveFile(ctx, "FES/TMP"); err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify protected files retained exact bytes.
+	for _, name := range []string{"u-boot.itb", "FES/LINUX.ITB", "FES/UPLOAD.BIN", "Image", "fogcast/agent.toml"} {
+		got, err := vol.ReadFile(name)
+		if err != nil || !bytes.Equal(got, seeded[name]) {
+			t.Fatalf("%s modified or unreadable: err=%v got=%q", name, err, got)
+		}
+	}
+
+	// Allowed TamaGo appliance operations still work.
+	if err := vol.MkdirAll(ctx, "FES/OTA"); err != nil {
+		t.Fatal(err)
+	}
+	bootCfg := []byte("format=1\ndefault=linux\nnext=tamago\n")
+	if err := vol.CreateFile(ctx, "FES/BOOT.CFG", bootCfg); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := vol.ReadFile("FES/BOOT.CFG"); err != nil || !bytes.Equal(got, bootCfg) {
+		t.Fatalf("FES/BOOT.CFG mismatch: err=%v got=%q", err, got)
+	}
+	if err := vol.WriteFile("FES/PREFS.JSON", []byte(`{"home":"library"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := vol.Check(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// Verify 0x83 Linux partition remained untouched.
+	for lba := uint64(linuxStart); lba < linuxStart+linuxCount; lba++ {
+		if card.data[lba] != sentinel {
+			t.Fatalf("Linux partition sector %d mutated", lba)
+		}
 	}
 }

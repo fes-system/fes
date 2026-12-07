@@ -26,7 +26,7 @@ FOGCAST_ROLES = {
     'fogcast-embedded-host': 'standalone',
 }
 PLATFORM_ROLES = {'fes-boot': 'image', 'fes-kit-software': 'image',
-                  'fes-bluetooth': 'image'}
+                  'fes-bluetooth': 'image', 'fes-os-select': 'image'}
 ROLES = {**FOGCAST_ROLES, **PLATFORM_ROLES}
 TARGETS = (
     ('linux-amd64', 'linux', 'amd64', '0', ''),

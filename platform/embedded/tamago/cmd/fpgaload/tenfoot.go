@@ -17,6 +17,7 @@ import (
 	"github.com/DeanoC/FogCast/ui/gfx"
 	"github.com/DeanoC/FogCast/ui/tenfoot"
 	"github.com/DeanoC/fes/platform/embedded/tamago/board/de25nano"
+	"github.com/DeanoC/fes/platform/embedded/tamago/bootconfig"
 	"github.com/DeanoC/fes/platform/embedded/tamago/bt/l2cap"
 	"github.com/DeanoC/fes/platform/embedded/tamago/computer"
 	"github.com/DeanoC/fes/platform/embedded/tamago/gic"
@@ -26,6 +27,7 @@ import (
 	"github.com/DeanoC/fes/platform/embedded/tamago/packagestore"
 	"github.com/DeanoC/fes/platform/embedded/tamago/scanout"
 	"github.com/DeanoC/fes/platform/embedded/tamago/sdcontrol"
+	"github.com/DeanoC/fes/platform/embedded/tamago/sdhci"
 	"github.com/DeanoC/fes/platform/embedded/tamago/serial"
 )
 
@@ -78,6 +80,17 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	paired := expectedCompiledMenuProgram != ""
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Second)
 	startup, err := nativefabric.ReadProgramStartup(ctx, store, programWritableStorageSelected, paired)
+	if err == nil && programWritableVol != nil {
+		if cleared, clearErr := bootconfig.ClearNextIfTarget(ctx, programWritableVol, bootconfig.OSTamago); clearErr != nil {
+			fmt.Printf("FES_NATIVE_BOOT_CFG_WARN err=%v\n", clearErr)
+		} else if cleared {
+			if flushErr := programWritableVol.Flush(); flushErr != nil {
+				fmt.Printf("FES_NATIVE_BOOT_CFG_WARN flush=%v\n", flushErr)
+			} else {
+				fmt.Println("FES_NATIVE_BOOT_CFG_CLEARED next=tamago")
+			}
+		}
+	}
 	if err == nil && startup.Agent != nil && programWritableStorageSelected && de25nano.NetworkEnabled() {
 		id, seedErr := store.RotateBootID(ctx)
 		if seedErr == nil {
@@ -179,6 +192,9 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	var platform tenfoot.Platform = serialPlatform
 	if programWritableStorageSelected {
 		serialPlatform.EnableInstallerViews()
+	}
+	if programWritableVol != nil {
+		serialPlatform.EnableBootSwitch()
 	}
 	inputMode := "uart"
 	var activeHub *usbhub.Hub
@@ -292,7 +308,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		panic(err)
 	}
 	defer stopHDMI()
-	stopAgent, err := startProgramAgent(context.Background(), iface, activeGIC, wdtSup, hdmiCtrl, sntpSyncer, programBlockMetrics, programVolume, programWritableFS)
+	stopAgent, err := startProgramAgent(context.Background(), iface, activeGIC, wdtSup, hdmiCtrl, sntpSyncer, programBlockMetrics, programVolume, programWritableFS, programWritableVol, lease)
 	if err != nil {
 		panic(err)
 	}
@@ -325,6 +341,33 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		}
 	}
 	fmt.Printf("FES_NATIVE_TENFOOT_EXIT state=%s generation=%d\n", status.State, status.Generation)
+	if serialPlatform.BootSwitchRequested() && programWritableVol != nil {
+		bootCtx, bootCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		_, switchErr := bootconfig.SelectOS(bootCtx, programWritableVol, bootconfig.OSLinux, false)
+		if errors.Is(switchErr, sdhci.ErrQuiesced) && lease != nil {
+			if resumeErr := lease.Resume(); resumeErr != nil {
+				bootCancel()
+				panic(resumeErr)
+			}
+			_, switchErr = bootconfig.SelectOS(bootCtx, programWritableVol, bootconfig.OSLinux, false)
+		}
+		if switchErr == nil {
+			switchErr = programWritableVol.Flush()
+		}
+		bootCancel()
+		if switchErr != nil {
+			panic(switchErr)
+		}
+		if lease != nil {
+			if qErr := lease.Quiesce(); qErr != nil && !errors.Is(qErr, sdhci.ErrQuiesced) {
+				panic(qErr)
+			}
+		}
+		fmt.Println("FES_NATIVE_BOOT_SWITCH_REBOOT target=linux")
+		if resetErr := de25nano.Reset(); resetErr != nil {
+			panic(resetErr)
+		}
+	}
 }
 
 type programBTFirmwareLoader struct {
