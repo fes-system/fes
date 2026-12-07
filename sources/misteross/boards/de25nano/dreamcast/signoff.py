@@ -200,6 +200,20 @@ SHADOW_ALIASES = tuple(SHADOW_SLOT + name for name in (
     '~BLOCK_INPUT_MUX_PASSTHROUGH_X52_Y25_N0_I43_dff',
     '~BLOCK_INPUT_MUX_PASSTHROUGH_X53_Y23_N0_I53_dff',
     '~C4_X49_Y25_N0_I30_dff'))
+# Physical slot roots present on both shadow bits. D and ENA share ten
+# inputs for bits 0..5. They differ on the remaining register branches.
+SHADOW_SHARED_SLOTS = {SHADOW_CONFIG + 'write_slot' + suffix for suffix in (
+    '[0]~C4_X54_Y23_N0_I8_dff', '[0]~DUPLICATE', '[1]', '[2]~DUPLICATE',
+    '[3]~BLOCK_INPUT_MUX_PASSTHROUGH_X52_Y27_N0_I9_dff', '[3]~C4_X52_Y23_N0_I15_dff',
+    '[4]~BLOCK_INPUT_MUX_PASSTHROUGH_X51_Y27_N0_I77_dff', '[4]~R4_X50_Y27_N0_I14_dff',
+    '[5]~BLOCK_INPUT_MUX_PASSTHROUGH_X52_Y25_N0_I46_dff', '[5]~C4_X51_Y23_N0_I36_dff')}
+SHADOW_DATA_SLOTS = {SHADOW_CONFIG + 'write_slot' + suffix for suffix in (
+    '[2]', '[3]~C4_X52_Y27_N0_I14_dff', '[4]~C4_X51_Y27_N0_I18_dff')}
+SHADOW_ENABLE_SLOT5 = SHADOW_CONFIG + 'write_slot[5]~BLOCK_INPUT_MUX_PASSTHROUGH_X53_Y23_N0_I52_dff'
+SHADOW_ENABLE_SLOT4 = {
+    SHADOW_FB: SHADOW_CONFIG + 'write_slot[4]~BLOCK_INPUT_MUX_PASSTHROUGH_X48_Y26_N0_I49_dff',
+    SHADOW_TA: SHADOW_CONFIG + 'write_slot[4]~BLOCK_INPUT_MUX_PASSTHROUGH_X46_Y27_N0_I35_dff',
+}
 SHADOW_SOURCES = {
     'de25nano_dreamcast.sv': 'b70b5aaea8e05784f4aa6011693adaee542e096dd7ad7f222ebc6af888276ab8',
     'fes_de25_dreamcast_system.sv': '55c4b0adec8d2ee529809258412478f21d8ce4645910d614c6eca52c1ec340bd',
@@ -798,15 +812,12 @@ def verify_shadow_roles(reports, guards):
         require(roots[target, 'sclr'] == controls, 'changed synchronous clear of trace address bit')
         # Trace the whole slot decode and strobe as well as the mask's bit 31.
         # Only D receives the address payload. Only ENA takes render_pending.
-        slots = {SHADOW_CONFIG + f'write_slot[{n}]' for n in range(7)}
-        common = controls | slots | {SHADOW_CONFIG + 'write_pending', SHADOW_CONFIG + 'write_data[31]'}
-        for pin, extra, expected in (('ena', SHADOW_CONFIG + 'render_pending', SHADOW_ALIASES[:3]),
-                                     ('d', payload, (*SHADOW_ALIASES[:2], SHADOW_ALIASES[3]))):
-            node_roots = {p.partition('~')[0] if p.startswith(SHADOW_CONFIG + 'write_slot[') else p
-                          for p in roots[target, pin]}
-            require(node_roots == common | {extra} and
-                    {p for p in roots[target, pin] if p.startswith(SHADOW_SLOT)} == set(expected),
-                    'changed fitted write-slot, mask or payload cone')
+        common = controls | SHADOW_SHARED_SLOTS | {SHADOW_CONFIG + 'write_pending', SHADOW_CONFIG + 'write_data[31]'}
+        data = common | SHADOW_DATA_SLOTS | {payload, SHADOW_ALIASES[0], SHADOW_ALIASES[1], SHADOW_ALIASES[3]}
+        enable = common | set(SHADOW_ALIASES[:3]) | {
+            SHADOW_CONFIG + 'render_pending', SHADOW_ENABLE_SLOT5, SHADOW_ENABLE_SLOT4[target]}
+        require(roots[target, 'd'] == data and roots[target, 'ena'] == enable,
+                'changed fitted write-slot, mask or payload cone')
         guard_pins = ('d', 'ena') if target == SHADOW_FB else ('ena', 'd')
         routes.update({(source, target): guard_pins for source, sink in guards if sink == target})
         routes.update({(alias, target): pins for alias, pins in

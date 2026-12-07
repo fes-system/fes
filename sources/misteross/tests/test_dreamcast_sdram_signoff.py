@@ -119,12 +119,19 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
                     validate(edges, invalid)
 
     def test_shadow_readiness_requires_the_routed_slot_bit_and_pin_roles(self):
+        for shadow in (signoff.SHADOW_FB, signoff.SHADOW_TA):
+            with self.subTest(shadow=shadow):
+                self.check_shadow_readiness(shadow)
+
+    def check_shadow_readiness(self, shadow):
         m, g = signoff.PVR_MACHINE, signoff.PVR_CONSOLE
-        shadow, slots = signoff.SHADOW_FB, signoff.SHADOW_ALIASES
+        slots = signoff.SHADOW_ALIASES
         guard = signoff.CAL_READY
         address, slot = signoff.SHADOW_ADDRESS, signoff.SHADOW_SLOT
-        payload, pending = signoff.SHADOW_CONFIG + 'write_data[11]', signoff.TRACE_SCOPE + 'fb_pending_sof[11]'
-        mask = signoff.SHADOW_CONFIG + 'render_data[11]|combout'
+        field, bit = shadow.rsplit('[', 1)
+        payload = signoff.SHADOW_CONFIG + 'write_data[' + bit
+        pending = signoff.TRACE_SCOPE + signoff.TRACE_SNAPSHOT_BUSES[field][0] + '[' + bit
+        mask = signoff.SHADOW_CONFIG + 'render_data[' + bit + '|combout'
         controls = {guard, signoff.FABRIC_RELEASE, signoff.CONTROLLER_COPY, g + 'boot_loader|running'}
         writes = controls | {address, m + 'external_memory.request_state.SEND', *(m + f'wstrb[{i}]' for i in range(4))}
         rows = []
@@ -132,15 +139,17 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
             rows.append(('cell', node, 'tennm_ff' if node == shadow else 'tennm_ff_hipi'))
             pins = {'clk': {signoff.HOLLY_CLOCK_NODE}, 'd': writes}
             if node == shadow:
-                common = controls | {signoff.SHADOW_CONFIG + f'write_slot[{n}]' for n in range(6)} | {
+                common = controls | signoff.SHADOW_SHARED_SLOTS | {
                     signoff.SHADOW_CONFIG + 'write_pending', signoff.SHADOW_CONFIG + 'write_data[31]'}
-                pins.update(d=common | {payload, slots[0], slots[1], slots[3]},
-                            ena=common | set(slots[:3]) | {signoff.SHADOW_CONFIG + 'render_pending'}, sclr=controls)
+                pins.update(d=common | signoff.SHADOW_DATA_SLOTS | {payload, slots[0], slots[1], slots[3]},
+                            ena=common | set(slots[:3]) | {signoff.SHADOW_CONFIG + 'render_pending',
+                                signoff.SHADOW_ENABLE_SLOT5, signoff.SHADOW_ENABLE_SLOT4[shadow]}, sclr=controls)
             rows.extend(('root', node, pin, peer) for pin, peers in pins.items() for peer in sorted(peers))
+        guard_pins = ('d', 'ena') if shadow == signoff.SHADOW_FB else ('ena', 'd')
         routes = {(address, peer): ('d', 'd') for peer in slots}
         routes.update({(peer, shadow): pins for peer, pins in
-                       zip(slots, (('d', 'ena'), ('d', 'ena'), ('ena', 'ena'), ('d', 'd')))})
-        routes.update({(guard, shadow): ('d', 'ena'), (payload, shadow): ('d', 'd'), (shadow, pending): ('d', 'd')})
+                       zip(slots, (guard_pins, guard_pins, ('ena', 'ena'), ('d', 'd')))})
+        routes.update({(guard, shadow): guard_pins, (payload, shadow): ('d', 'd'), (shadow, pending): ('d', 'd')})
         for (source, sink), pins in routes.items():
             for model in MODELS:
                 for mode, pin in zip(('setup', 'hold'), pins):
@@ -158,6 +167,17 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
                 (root / 'trace-address.tsv').write_text(text)
                 return signoff.verify_shadow_roles(root, {(guard, shadow)})
             self.assertEqual(len(check(evidence)), 8)
+            for pin in ('d', 'ena'):
+                slot1 = '\t'.join(('root', shadow, pin, signoff.SHADOW_CONFIG + 'write_slot[1]'))
+                for replacement in (slot1 + '~unrelated', slot1 + '\n' + slot1 + '~unrelated'):
+                    with self.subTest(pin=pin, replacement=replacement), self.assertRaises(BuildError):
+                        check(evidence.replace(slot1 + '\n', replacement + '\n'))
+            other = signoff.SHADOW_TA if shadow == signoff.SHADOW_FB else signoff.SHADOW_FB
+            with self.assertRaises(BuildError):
+                check(evidence.replace(signoff.SHADOW_ENABLE_SLOT4[shadow], signoff.SHADOW_ENABLE_SLOT4[other]))
+            data_slot = signoff.SHADOW_CONFIG + 'write_slot[4]~C4_X51_Y27_N0_I18_dff'
+            with self.assertRaises(BuildError):
+                check(evidence.replace(data_slot, signoff.SHADOW_ENABLE_SLOT4[shadow]))
             for old, new in (('~.comb|q;', '~.comb|wrong;'), ('root\t' + slots[0] + '\td\t' + address,
                                'root\t' + slots[0] + '\td\t' + address.replace('[8]', '[9]')),
                               ('\tsclr\t' + guard, '\tsclr\t' + payload),
