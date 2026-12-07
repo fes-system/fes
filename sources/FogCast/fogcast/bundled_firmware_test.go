@@ -163,6 +163,19 @@ func TestBundledFirmwareIgnoresOtherROMContracts(t *testing.T) {
 	if err != nil || compositions[entry.GameID].FirmwareReady {
 		t.Fatalf("another core's image was selected: %+v %v", compositions[entry.GameID], err)
 	}
+	// The list says which images fit an installed package, so a launcher
+	// needs no ROM contract table of its own.
+	for _, tc := range []struct {
+		core string
+		size int
+		fits bool
+	}{{"fes.zx81", 4096, false}, {"fes.ts1000", 8192, false}, {"fes.zx81", 8192, true}} {
+		s.LoadBundledFirmware(ctx, bundledFirmwareFixture(t, tc.core, "machine-rom", bytes.Repeat([]byte{1}, tc.size)))
+		list, err := s.BundledFirmware(ctx)
+		if err != nil || len(list.Firmware) != 1 || list.Firmware[0].FitsInstalled != tc.fits {
+			t.Fatalf("%s %d bytes: fits_installed want %v: %+v %v", tc.core, tc.size, tc.fits, list.Firmware, err)
+		}
+	}
 }
 
 func TestBundledFirmwareDefaultTracksBundleUpdatesWithoutSavingSelection(t *testing.T) {

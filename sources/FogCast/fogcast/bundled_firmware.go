@@ -74,14 +74,33 @@ func bundledLocations(in []bundledfirmware.Location) []protocol.BundledLocation 
 }
 
 // BundledFirmware lists the firmware this host selects by default and the
-// disks it ships.
-func (s *Service) BundledFirmware(context.Context) (protocol.BundledFirmwareList, error) {
+// disks it ships. Each firmware says whether an installed package's firmware
+// ROM (its declared id and size) is the one it fits, the same match a launch
+// makes, so a launcher needs no table of ROM contracts.
+func (s *Service) BundledFirmware(ctx context.Context) (protocol.BundledFirmwareList, error) {
+	fits := map[[3]string]bool{}
+	if s.corePackages != nil {
+		values, err := s.corePackages.List(ctx)
+		if err != nil {
+			return protocol.BundledFirmwareList{}, canonicalError(protocol.CodeInternal, safeContextError(err))
+		}
+		for _, v := range values {
+			if rom := v.Descriptor.ROM; rom != nil && rom.Role == protocol.FirmwareRole {
+				fits[[3]string{v.Descriptor.Core.ID, rom.ID, fmt.Sprint(rom.SourceSize)}] = true
+			}
+		}
+	}
 	s.bundledFirmwareMu.Lock()
 	defer s.bundledFirmwareMu.Unlock()
-	return protocol.BundledFirmwareList{
+	list := protocol.BundledFirmwareList{
 		Firmware: append([]protocol.BundledFirmware{}, s.bundledFirmware...),
 		Disks:    append([]protocol.BundledDisk(nil), s.bundledDisks...),
-	}, nil
+	}
+	for i := range list.Firmware {
+		fw := &list.Firmware[i]
+		fw.FitsInstalled = fits[[3]string{fw.CoreID, fw.ROMID, fmt.Sprint(fw.Size)}]
+	}
+	return list, nil
 }
 
 // bundledDiskImage reads the bytes of the disk this host ships for coreID,
