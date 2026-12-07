@@ -139,6 +139,17 @@ PVR_READY_WORD = re.compile(re.escape(PVR_MUX_REGION + 'word_ptr[2]') +
 FABRIC_RELEASE = GUEST + 'fabric_reset|sync_regs[1]'
 PVR_TRANSFER_STATE = PVR_MACHINE + 'pvr_dma|state.TRANSFER'
 AICA_PVR_VALID = TRACE_SCOPE + 'aica_trace|live_sample[112]'
+# The row writer captures the granted VRAM address, then increments row_group
+# when a burst straddles the tile row. Bind both the complete address/enable
+# inputs and every fitted load (including the row carry) on these two bits.
+FRAMEBUFFER_ROW_CONES = {
+    PVR_CONSOLE + 'vram|row_group[12]': (
+        '0c3febc825a11baf0eacf3d5ac35091ee354312681bf3dd6c5a8804f70f43dc8',
+        '221a3d0a091c904387e922c1ccb980435588d24b338246e421b29b6ce1ee4375'),
+    PVR_CONSOLE + 'vram|row_group[20]': (
+        'b4e9ed39a925f061cbf4d0fdd3e28a0e5be7cdb33d41f9b0b6dd493b57cca0a9',
+        '091eeede7cac10fc140c5ad028ba8f3a42dcbe3dd16f4a1001cb7ad49e2b136c'),
+}
 PVR_CONNECTIONS = {
     (PVR_MACHINE + 'c2dma|destination[11]~BLOCK_INPUT_MUX_PASSTHROUGH_X74_Y16_N0_I76_dff', PVR_ROW_BIT): '-from',
     (PVR_MACHINE + 'renderer.framebuffer|write_address[11]~BLOCK_INPUT_MUX_PASSTHROUGH_X74_Y16_N0_I9_dff',
@@ -146,6 +157,8 @@ PVR_CONNECTIONS = {
     (PVR_SNOOP_MUX, PVR_MACHINE + 'renderer.snoop_armed'): '-from',
     (FABRIC_RELEASE, PVR_OWNER): '-to',
     (PVR_TRANSFER_STATE, AICA_PVR_VALID): '-from',
+    (PVR_MACHINE + 'renderer.framebuffer|write_address[12]', PVR_CONSOLE + 'vram|row_group[12]'): '-from',
+    (PVR_MACHINE + 'renderer.framebuffer|write_address[20]', PVR_CONSOLE + 'vram|row_group[20]'): '-from',
 }
 
 TRACE_DECODER = PVR_MACHINE + 'renderer.frame|decoder|state[0]'
@@ -687,10 +700,12 @@ def verify_trace_guard(neighbors, guard):
             'changed EMIF or controller-ready synchronizer')
 
 
+def cone_digest(nodes):
+    return hashlib.sha256(('\n'.join(sorted(nodes)) + '\n').encode()).hexdigest()
+
+
 def verify_capture_inputs(neighbors, node):
-    inputs = neighbors.get((node, 'IN'), set())
-    digest = hashlib.sha256(('\n'.join(sorted(inputs)) + '\n').encode()).hexdigest()
-    require(digest == CAPTURE_INPUT_SHA256[node], 'changed fitted input cone: ' + node)
+    require(cone_digest(neighbors.get((node, 'IN'), ())) == CAPTURE_INPUT_SHA256[node], 'changed fitted input cone: ' + node)
 
 
 def verify_capture_copy(neighbors, node):
@@ -805,6 +820,11 @@ def verify_fitted_connections(reports, endpoints, mux_grants, trace_buses=()):
             verify_capture_inputs(neighbors, sink)
             require(neighbors.get((sink, 'OUT')) == {TRACE_SCOPE + 'host_readdata[16]'},
                     'AICA PVR-valid sample feeds a different load')
+        elif sink in FRAMEBUFFER_ROW_CONES:
+            loads = neighbors.get((sink, 'OUT'), ())
+            require(PVR_MACHINE + 'renderer.select_writer' in inputs and
+                    (cone_digest(inputs), cone_digest(loads)) == FRAMEBUFFER_ROW_CONES[sink],
+                    'changed framebuffer row address source, grant or burst-address load')
         elif sink == PVR_ROW_BIT:
             # Both client addresses reach the shared PVR bus. Only a granted
             # framebuffer burst captures its address in row_group.
@@ -1133,6 +1153,13 @@ def verify(directory, review):
         witnessed_sources.update(TRACE_WRITE_SOURCES)
     if trace_connections & REPLICATED_TRACE_CONNECTIONS:
         witnessed_sources.update(EMIF_READY_SOURCES | TRACE_WRITE_SOURCES | REPLICATED_TRACE_SOURCES)
+    if any(target in FRAMEBUFFER_ROW_CONES for _, _, target in connections):
+        witnessed_sources.update({
+            'dreamcast/fes_holly_framebuffer.sv': '2e4ea269f08b04a7263febd731d74e3b267fdc332c71400dfe58c823117a1cb6',
+            'dreamcast/fes_dreamcast_vram_axi.sv': '0267313dc9e0a1ee914824f4df77a70fe058ff6fd7373175a13bf9df99b85928',
+            'dreamcast/fes_sh4_bram_system.sv': TRACE_WRITE_SOURCES['dreamcast/fes_sh4_bram_system.sv'],
+            'dreamcast/fes_de25_dreamcast_system.sv': AICA_VALID_SOURCES['dreamcast/fes_de25_dreamcast_system.sv'],
+        })
     if (PVR_TRANSFER_STATE, '-from', AICA_PVR_VALID) in connections:
         witnessed_sources.update(AICA_VALID_SOURCES)
     for tree in (Path(directory), output / 'project-inputs'):

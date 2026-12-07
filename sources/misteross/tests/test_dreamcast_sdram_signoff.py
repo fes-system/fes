@@ -250,6 +250,35 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
                     with self.assertRaises(BuildError):
                         check(rows, cones)
 
+    def test_framebuffer_row_address_checks_both_complete_cones(self):
+        s = signoff
+        base = s.PVR_CONSOLE + 'vram|row_group'
+        grant = s.PVR_MACHINE + 'renderer.select_writer'
+        with tempfile.TemporaryDirectory() as directory:
+            reports = Path(directory)
+            for bit in (12, 20):
+                src = s.PVR_MACHINE + f'renderer.framebuffer|write_address[{bit}]'
+                dst = f'{base}[{bit}]'
+                edges = [(src, 'OUT', dst), (dst, 'IN', src), (dst, 'IN', grant), (dst, 'OUT', dst)]
+                timed = [(corner, kind, src, dst, '0.10', s.BUS, s.BUS)
+                         for corner in MODELS for kind in ('setup', 'hold')]
+                def check(rows=timed, cones=edges, endpoints=(src,)):
+                    for name, data in [('pvr-connection-timing.tsv', rows), ('pvr-connection-cones.tsv', cones)]:
+                        (reports / name).write_text(''.join('\t'.join(row) + '\n' for row in data))
+                    return s.verify_fitted_connections(reports, endpoints, {})
+                def digest(nodes):
+                    return hashlib.sha256(('\n'.join(sorted(nodes)) + '\n').encode()).hexdigest()
+                with patch.dict(s.FRAMEBUFFER_ROW_CONES, {dst: (digest([src, grant]), digest([dst]))}):
+                    self.assertEqual(check()[0], {(src, '-from', dst)})
+                    for rows, cones in [(timed[:-1], edges), (timed, edges[1:]),
+                                        (timed, edges + [(dst, 'IN', 'additional_grant')]),
+                                        (timed, edges + [(dst, 'OUT', 'other_consumer')]),
+                                        ([(c,k,src,base+'[11]',v,a,b) for c,k,_,_,v,a,b in timed], edges)]:
+                        with self.assertRaises(BuildError):
+                            check(rows, cones)
+                    with self.assertRaises(BuildError):
+                        check(endpoints=())
+
     def test_pvr_valid_trace_matches_its_complete_input_cone_and_single_host_bit(self):
         s = signoff
         src, dst = s.PVR_TRANSFER_STATE, s.AICA_PVR_VALID
