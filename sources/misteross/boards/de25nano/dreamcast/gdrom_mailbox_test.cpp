@@ -533,6 +533,43 @@ public:
         assert(word(0xa1) == 0x81 && word(0xc3) == 0x1413b53f && word(0xc7) == 0);
     }
 
+    void check_boot_history_collisions() {
+        // Select a future slot and poll without rewriting TRACE_INDEX. The
+        // capture is private for one cycle, commits, then becomes readable.
+        write(0x2c, 0xc2); // Slot 0, FB_R_CTRL.
+        dut_.trace_fb_control = 0x76543210;
+        dut_.trace_video_events = 1;
+        assert(read(0x30) == 0);
+        dut_.trace_video_events = 0;
+        assert(read(0x30) == 0);
+        assert(read(0x30) == 0x76543210);
+
+        // Commit slot 1 on its index-write edge. Slot 2 follows immediately
+        // and must not replace the word being polled from slot 1.
+        dut_.trace_fb_size = 0x89abcdef;
+        dut_.trace_video_events = 2;
+        tick();
+        dut_.trace_fb_size = 0x12345678;
+        write(0x2c, 0xc7); // Slot 1, FB_R_SIZE.
+        dut_.trace_video_events = 0;
+        assert(read(0x30) == 0x89abcdef);
+        assert(read(0x30) == 0x89abcdef);
+        write(0x2c, 0xcb); // Slot 2, FB_R_SIZE.
+        assert(read(0x30) == 0x12345678);
+        write(0x2c, 0xc9); // Same slot, event flags.
+        assert(read(0x30) == 2);
+        write(0x2c, 0xcf); // The next slot is still empty.
+        assert(read(0x30) == 0);
+
+        // A new guest must not see stored rows from the previous run.
+        dut_.running = 0;
+        tick();
+        dut_.running = 1;
+        tick();
+        write(0x2c, 0xc7);
+        assert(read(0x30) == 0);
+    }
+
     void check_on_demand_scanout() {
         auto word = [&](unsigned index) { write(0x2c, index); return read(0x30); };
         dut_.running = 0;
@@ -739,6 +776,10 @@ int main(int argc, char** argv) {
         Test boot;
         boot.check_boot_video();
         boot.check_on_demand_scanout();
+    }
+    {
+        Test boot;
+        boot.check_boot_history_collisions();
     }
     test.check_menu_controller();
     const std::array<uint8_t, 12> read_sectors{0x30, 0x24, 0, 0xb0, 0x5e, 0, 0, 0, 0, 0, 2};

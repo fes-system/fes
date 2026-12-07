@@ -211,12 +211,16 @@ module fes_dreamcast_gdrom (
     logic [31:0] vblank_in_tick, vblank_out_tick;
     logic [4:0] boot_length, boot_committed_length;
     logic boot_full;
-    // Keep this small diagnostic bank in logic. The slot/value/strobe stage
-    // separates reset-sensitive capture state from the bank's write inputs.
-    (* ramstyle = "logic" *) logic [127:0] boot_history [0:15];
+    // The pending capture stage keeps reset off the RAM write port.
+    (* ramstyle = "M20K, no_rw_check" *) logic [127:0] boot_history [0:15];
     (* preserve *) logic boot_pending;
     (* preserve *) logic [3:0] boot_pending_slot;
     (* preserve *) logic [127:0] boot_pending_value;
+    logic [127:0] boot_read_row;
+    logic [31:0] boot_forward_word;
+    logic boot_forward;
+    wire [5:0] boot_read_index = select_trace ? host_writedata[5:0] : trace_index[5:0];
+    wire boot_collision = boot_pending && boot_pending_slot == boot_read_index[5:2];
     logic [4:0][31:0] boot_snapshot;
     localparam logic [1:0] SCANOUT_239_ON_DEMAND = 2'd2;
     logic [1:0] scanout_239_mode;
@@ -295,6 +299,12 @@ module fes_dreamcast_gdrom (
                 vblank_in_count[14:0], vblank_out_count[14:0], trace_video_events[1:0], ticks};
         end
         if (boot_pending) boot_history[boot_pending_slot] <= boot_pending_value;
+        // Prefetch on TRACE_INDEX so the following TRACE_DATA read sees its row.
+        if (select_trace) boot_read_row <= boot_history[host_writedata[5:2]];
+        // A previously selected slot can also become published while the
+        // host keeps its index still. Retain the committed word until reselection.
+        if (select_trace || boot_collision) boot_forward <= boot_collision;
+        if (boot_collision) boot_forward_word <= boot_pending_value[{boot_read_index[1:0], 5'b0} +: 32];
     end
 
     always_comb
@@ -320,7 +330,7 @@ module fes_dreamcast_gdrom (
             8'hae: selected_trace = {30'b0, aica_fault, aica_running};
             8'haf: selected_trace = aica_fault_op;
             8'b11??????: selected_trace = {1'b0, trace_index[5:2]} < boot_committed_length
-                ? boot_history[trace_index[5:2]][{trace_index[1:0],5'b0} +: 32] : '0;
+                ? (boot_forward ? boot_forward_word : boot_read_row[{trace_index[1:0], 5'b0} +: 32]) : '0;
             default: selected_trace = trace_data;
         endcase
 
