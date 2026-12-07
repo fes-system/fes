@@ -44,7 +44,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
     output logic [31:0] pixel_depth
 );
     localparam logic [1:0] TRIANGLE = 1;
-    logic draw, tri_ready, fragment_valid, tile_ready, tile_valid, submit_triangle;
+    logic draw, tri_ready, fragment_valid, tile_ready, tile_valid, submit_triangle, mip_pipe_ready, mip_metric_ready;
     logic [4:0] fragment_x, fragment_y;
     logic [31:0] fragment_depth;
     logic [15:0] triangle_color;
@@ -65,7 +65,9 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
     wire shade_valid = fragment_valid && shade;
 
     assign draw = (!tri_ready || texture_busy) && !reset;
-    assign cmd_ready = !draw && tile_ready;
+    // A clipped span can retire before LOD, but the shared setup still owns its inputs.
+    assign cmd_ready = !draw && tile_ready &&
+                       (cmd_op != TRIANGLE || (mip_pipe_ready && mip_metric_ready));
     assign submit_triangle = cmd_valid && cmd_ready && cmd_op == TRIANGLE;
     wire alpha_pass = !punch_pass || shaded_color[31:24] >= alpha_ref;
     assign tile_valid = draw ? (visibility_pass ? fragment_valid : textured ? shaded_valid && alpha_pass :
@@ -125,7 +127,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
             .clk,.reset,.valid(mip_span_valid && mip_pending),
             .span_dx(mip_span_dx),.edge_start(mip_edges),.edge_dx(mip_dx),.edge_dy(mip_dy),.z(depth),.u,.v,
             .tag(mip_epoch),.size(active_material[57:55]),.bias(active_bias),
-            .out_valid(plane_valid),.out_tag(plane_tag),.out_size(plane_size),.out_bias(plane_bias),
+            .ready(mip_pipe_ready),.out_valid(plane_valid),.out_tag(plane_tag),.out_size(plane_size),.out_bias(plane_bias),
             .w_exponent(w_exp),.uv_exponent(uv_exp),
             .ww(mip_w),.wx(mip_wx),.wy(mip_wy),.uu(mip_u),.ux(mip_ux),.uy(mip_uy),
             .vv(mip_v),.vx(mip_vx),.vy(mip_vy)
@@ -134,7 +136,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
             .clk,.reset,.valid(plane_valid),
             .w(mip_w),.wx(mip_wx),.wy(mip_wy),.u(mip_u),.ux(mip_ux),.uy(mip_uy),.v(mip_v),.vx(mip_vx),.vy(mip_vy),
             .w_exponent(w_exp),.uv_exponent(uv_exp),.base_size(plane_size),.bias(plane_bias),
-            .tag(plane_tag),.out_valid(level_valid),.out_tag(level_tag),.reduction(level_drop)
+            .tag(plane_tag),.ready(mip_metric_ready),.out_valid(level_valid),.out_tag(level_tag),.reduction(level_drop)
         );
 
         logic signed [2:0][17:0] u, v;
@@ -143,14 +145,25 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
         logic interpolate_color;
         logic [4:0] pending;
         logic [3:0] read_slot, write_slot;
-        logic [41:0] positions [16];
+        (* ramstyle = "M20K, no_rw_check" *) logic [41:0] positions [16];
+        logic [41:0] position_head;
+        wire [3:0] next_read_slot = read_slot + 1'b1;
 
         // Keep coordinates in raster order across normalization, division and texture sampling.
         assign texture_busy = pending != 0;
         assign texture_input_ready = sampler_ready && !pending[4];
         assign enqueue = shade_valid && textured && texture_input_ready;
         assign dequeue = shaded_valid && tile_ready;
-        assign {shaded_x, shaded_y, shaded_depth} = positions[read_slot];
+        assign {shaded_x, shaded_y, shaded_depth} = position_head;
+        // Issue the next read as we consume the current head. Re-read a
+        // parked head, including after a write into an empty slot. The
+        // sampler cannot return that newly enqueued pixel in one cycle.
+        always_ff @(posedge clk)
+            position_head <= positions[dequeue ? next_read_slot : read_slot];
+`ifdef VERILATOR
+        assert property (@(posedge clk) disable iff (reset)
+            shaded_valid |-> (pending != 0 && position_head === positions[read_slot]));
+`endif
 
         always_ff @(posedge clk) begin
             if (reset) begin
@@ -163,7 +176,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
                     write_slot <= write_slot + 1'b1;
                 end
                 if (dequeue)
-                    read_slot <= read_slot + 1'b1;
+                    read_slot <= next_read_slot;
                 case ({enqueue, dequeue})
                     2'b10: pending <= pending + 1'b1;
                     2'b01: pending <= pending - 1'b1;
@@ -245,6 +258,8 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
             .color_valid(shaded_valid), .color_ready(draw && tile_ready), .color(shaded_color)
         );
     end else begin : opaque_only
+        assign mip_pipe_ready = 1'b1;
+        assign mip_metric_ready = 1'b1;
         assign perspective_dividing = 0;
         logic unused;
         assign unused = &{1'b0, texture_depth, fragment_weights, triangle_area, tri_argb, tri_offset, tri_u, tri_v, material, texture_half_offset,

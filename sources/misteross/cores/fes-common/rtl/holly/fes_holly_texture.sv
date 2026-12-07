@@ -37,9 +37,9 @@ module fes_holly_texture (
     wire constant_shade = vertex_colors[0] == vertex_colors[1] && vertex_colors[0] == vertex_colors[2] &&
                           vertex_offsets[0] == vertex_offsets[1] && vertex_offsets[0] == vertex_offsets[2];
     wire interpolate_shade = packed_gouraud && !constant_shade;
-    wire use_full = interpolate_shade || vq;
+    wire use_full = interpolate_shade || (vq && !bilinear);
     wire point_mode = !vq && !bilinear && !interpolate_shade;
-    wire bilinear_stream = !vq && bilinear && !interpolate_shade;
+    wire bilinear_stream = bilinear && !interpolate_shade;
     logic [3:0] divide_digit;
     logic [25:0] divisor, load_divisor;
     logic [27:0] triple_divisor;

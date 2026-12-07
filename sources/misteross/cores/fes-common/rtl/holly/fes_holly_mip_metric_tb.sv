@@ -3,7 +3,7 @@ module fes_holly_mip_metric_tb;
     logic clk = 0;
     initial forever #5ns clk = !clk;
 
-    logic reset = 1, valid = 0, out_valid;
+    logic reset = 1, valid = 0, ready, out_valid;
     logic signed [17:0] w, wx, wy, u, ux, uy, v, vx, vy;
     logic signed [7:0] w_exponent, uv_exponent;
     logic [2:0] base_size, tag, out_tag;
@@ -19,6 +19,7 @@ module fes_holly_mip_metric_tb;
         input logic [2:0] size,
         input logic [3:0] wanted
     );
+        while (!ready) @(negedge clk);
         w = z;
         wx = z_dx;
         wy = 0;
@@ -37,6 +38,7 @@ module fes_holly_mip_metric_tb;
         valid = 1;
         sent++;
         @(negedge clk);
+        valid = 0;
     endtask
 
     always @(posedge clk) if (!reset && out_valid) begin
@@ -63,7 +65,7 @@ module fes_holly_mip_metric_tb;
         vector(16, 16384, 0, 0, 0, 0, 0, 3, 0);
         vector(16, 15872, 0, 0, 0, 0, 4, 3, 1);
         valid = 0;
-        repeat (10) @(negedge clk);
+        repeat (25) @(negedge clk);
         assert (received == sent) else $fatal(1, "mip pipeline did not drain");
         $display("PASS Holly mip footprint, D adjust, perspective and token order");
         $finish;

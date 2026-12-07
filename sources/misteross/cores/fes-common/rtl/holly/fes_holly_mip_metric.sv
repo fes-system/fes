@@ -8,46 +8,32 @@ module fes_holly_mip_metric (
     input logic [2:0] base_size,  // 0=8x8, 7=1024x1024
     input logic [3:0] bias,       // TSP D adjust in units of 1/4
     input logic [2:0] tag,
-    output logic out_valid,
+    output logic ready, out_valid,
     output logic [2:0] out_tag,
     output logic [3:0] reduction
 );
-    logic [6:0] tokens;
-    logic [3:0] limits[6];
-    logic [2:0] tags[7];
-    logic signed [10:0] powers[6];
-    logic [3:0] bias_pipe[4];
+    typedef logic signed [17:0] mant_t;
+    typedef enum logic [2:0] {IDLE, PRODUCTS, SQUARES, WEIGHT, COMPARE} state_t;
+    state_t state;
+    assign ready = state == IDLE && !reset;
+    mant_t saved_w, saved_u, saved_v;
+    mant_t saved_wx, saved_wy, saved_ux, saved_uy, saved_vx, saved_vy;
+    logic [3:0] limit_size;
+    logic signed [10:0] power;
     logic [7:0] bias_squared;
-    assign out_valid = tokens[6];
-    assign out_tag = tags[6];
-
-    always_ff @(posedge clk) begin
-        tokens <= reset ? '0 : {tokens[5:0],valid};
-        limits[0] <= 4'd3 + {1'b0,base_size};
-        for (int i=1;i<6;i++) limits[i] <= limits[i-1];
-        tags[0] <= tag;
-        for (int i=1;i<7;i++) tags[i] <= tags[i-1];
-        // The common normalization exponent for U*W and V*W can
-        // differ from W; all quantities are compared in squared units.
-        powers[0] <= (11'(uv_exponent) - 11'(w_exponent) +
-                      $signed({8'b0,base_size}) - 11'sd13) <<< 1;
-        for (int i=1;i<6;i++) powers[i] <= powers[i-1];
-        bias_pipe[0] <= bias;
-        for (int i=1;i<4;i++) bias_pipe[i] <= bias_pipe[i-1];
-        bias_squared <= bias_pipe[3] * bias_pipe[3];
-    end
-
-    // Gradient of the perspective divide, times W squared. No divider
-    // or square root is needed to compare against powers of two.
-    (* multstyle = "dsp" *) logic signed [35:0] numer_a[4], numer_b[4];
-    (* multstyle = "dsp" *) logic signed [35:0] w2;
-    always_ff @(posedge clk) if (valid) begin
-        numer_a[0] <= ux*w; numer_b[0] <= u*wx;
-        numer_a[1] <= uy*w; numer_b[1] <= u*wy;
-        numer_a[2] <= vx*w; numer_b[2] <= v*wx;
-        numer_a[3] <= vy*w; numer_b[3] <= v*wy;
-        w2 <= w*w;
-    end
+    logic [2:0] issue, product_index, square_index;
+    logic product_valid, square_valid;
+    mant_t a_left, a_right, b_left, b_right;
+    (* multstyle = "dsp" *) logic signed [35:0] numer_a, numer_b;
+    logic [36:0] magnitudes[5], merged;
+    wire signed [36:0] diff = 37'(numer_a) - 37'(numer_b);
+    wire [36:0] mag = $unsigned(diff < 0 ? -diff : diff);
+    (* multstyle = "dsp" *) logic [31:0] square;
+    logic [31:0] wx_square, wy_square, w4;
+    logic [32:0] dx2, dy2;
+    logic [39:0] gradient, depth_term;
+    logic signed [7:0] square_exponent;
+    logic [2:0] tag_q;
 
     function automatic logic [5:0] leading(input logic [39:0] x);
         logic [5:0] top_idx;
@@ -70,67 +56,115 @@ module fes_holly_mip_metric (
         return top_idx;
     endfunction
 
-    logic [36:0] magnitude[4];
-    logic [35:0] w2_at_magnitude;
-    for (genvar n=0;n<4;n++) begin : derivative
-        wire signed [36:0] diff = 37'(numer_a[n]) - 37'(numer_b[n]);
-        always_ff @(posedge clk) if (tokens[0])
-            magnitude[n] <= $unsigned(diff < 0 ? -diff : diff);
-    end
-    always_ff @(posedge clk) if (tokens[0]) w2_at_magnitude <= w2;
-
-    wire [36:0] merged = magnitude[0] | magnitude[1] | magnitude[2] | magnitude[3];
-    wire [5:0] largest = leading({3'b0,merged});
-    wire [5:0] largest_w2 = leading(40'(w2_at_magnitude));
-    wire [5:0] nsh = largest > 14 ? largest - 6'd14 : 6'd0;
-    wire [5:0] wsh = largest_w2 > 14 ? largest_w2 - 6'd14 : 6'd0;
-    logic [15:0] n_mant[4], w_mant;
-    logic signed [7:0] square_exponent[4];
     function automatic logic [15:0] rounded(input logic [36:0] value, input logic [5:0] shift);
         if (shift == 0) return 16'(value);
         return 16'((value+(37'd1 << (shift-1)))>>shift);
     endfunction
-    always_ff @(posedge clk) if (tokens[1]) begin
-        for (int i=0;i<4;i++) n_mant[i] <= rounded(magnitude[i],nsh);
-        w_mant <= rounded(37'(w2_at_magnitude),wsh);
-        square_exponent[0] <= ($signed({2'b0,nsh}) - $signed({2'b0,wsh})) <<< 1;
-    end
-    always_ff @(posedge clk)
-        for (int i=1;i<4;i++) square_exponent[i] <= square_exponent[i-1];
 
-    (* multstyle = "dsp" *) logic [31:0] n2[4], w4;
-    always_ff @(posedge clk) if (tokens[2]) begin
-        for (int i=0;i<4;i++) n2[i] <= n_mant[i] * n_mant[i];
-        w4 <= w_mant * w_mant;
-    end
-
-    wire [32:0] dx2 = {1'b0,n2[0]} + {1'b0,n2[2]};
-    wire [32:0] dy2 = {1'b0,n2[1]} + {1'b0,n2[3]};
-    logic [32:0] max2;
-    logic [31:0] w4_at_max;
-    always_ff @(posedge clk) if (tokens[3]) begin
-        max2 <= dx2 > dy2 ? dx2 : dy2;
-        w4_at_max <= w4;
+    always_comb begin
+        a_right = saved_w;
+        b_left = 0;
+        b_right = 0;
+        case (issue)
+            0: a_left = saved_w;
+            1: begin a_left = saved_ux; b_left = saved_u; b_right = saved_wx; end
+            2: begin a_left = saved_uy; b_left = saved_u; b_right = saved_wy; end
+            3: begin a_left = saved_vx; b_left = saved_v; b_right = saved_wx; end
+            4: begin a_left = saved_vy; b_left = saved_v; b_right = saved_wy; end
+            default: a_left = 0;
+        endcase
     end
 
-    (* multstyle = "dsp" *) logic [39:0] gradient, depth_term;
-    always_ff @(posedge clk) if (tokens[4]) begin
-        // Mantissas are at most 32768 after rounding, hence 40 bits suffice.
-        gradient <= max2 * bias_squared;
-        depth_term <= 40'(w4_at_max);
-    end
+    wire [5:0] largest = leading({3'b0,merged});
+    wire [5:0] largest_w2 = leading({3'b0,magnitudes[0]});
+    wire [5:0] nsh = largest > 14 ? largest - 6'd14 : 6'd0;
+    wire [5:0] wsh = largest_w2 > 14 ? largest_w2 - 6'd14 : 6'd0;
+    wire [15:0] mantissa = rounded(magnitudes[issue], issue == 0 ? wsh : nsh);
+    wire [32:0] max2 = dx2 > dy2 ? dx2 : dy2;
 
     wire [5:0] lhs_top = leading(gradient), rhs_top = leading(depth_term);
     wire signed [10:0] delta = 11'($signed({1'b0,lhs_top})) - 11'($signed({1'b0,rhs_top})) +
-                                powers[5] + 11'(square_exponent[3]);
+                                power + 11'(square_exponent);
     wire lhs_less = (gradient << (6'd39-lhs_top)) < (depth_term << (6'd39-rhs_top));
-    wire signed [10:0] log_floor = delta >>> 1;
-    wire signed [10:0] half_log = log_floor - $signed({10'b0, (!delta[0] && lhs_less)});
-    always_ff @(posedge clk) if (tokens[5]) begin
-        if (depth_term == 0 || gradient == 0 || half_log < 0)
-            reduction <= 0;
-        else if (half_log > $signed({7'b0,limits[5]}))
-            reduction <= limits[5];
-        else reduction <= half_log[3:0];
+    wire signed [10:0] half_log = (delta >>> 1) - $signed({10'b0, (!delta[0] && lhs_less)});
+
+    // At most one span is in this engine. Spend five cycles on both
+    // gradient products and squaring to share their wide arithmetic.
+    always_ff @(posedge clk) begin
+        out_valid <= !reset && state == COMPARE;
+        product_valid <= !reset && state == PRODUCTS && issue < 5;
+        square_valid <= !reset && state == SQUARES && issue < 5;
+        if (reset) begin
+            state <= IDLE;
+            issue <= 0;
+        end else case (state)
+            IDLE: if (valid) begin
+                state <= PRODUCTS;
+                issue <= 0;
+                saved_w <= w; saved_u <= u; saved_v <= v;
+                saved_wx <= wx; saved_wy <= wy;
+                saved_ux <= ux; saved_uy <= uy;
+                saved_vx <= vx; saved_vy <= vy;
+                merged <= 0;
+                limit_size <= 4'd3 + {1'b0,base_size};
+                power <= (11'(uv_exponent) - 11'(w_exponent) +
+                          $signed({8'b0,base_size}) - 11'sd13) <<< 1;
+                bias_squared <= bias * bias;
+                tag_q <= tag;
+            end
+            PRODUCTS: begin
+                if (issue < 5) begin
+                    numer_a <= a_left * a_right;
+                    numer_b <= b_left * b_right;
+                    product_index <= issue;
+                    issue <= issue + 1'b1;
+                end
+                if (product_valid) begin
+                    magnitudes[product_index] <= mag;
+                    if (product_index != 0) merged <= merged | mag;
+                    if (product_index == 4) begin
+                        state <= SQUARES;
+                        issue <= 0;
+                    end
+                end
+            end
+            SQUARES: begin
+                if (issue < 5) begin
+                    square <= mantissa * mantissa;
+                    square_index <= issue;
+                    issue <= issue + 1'b1;
+                    square_exponent <= ($signed({2'b0,nsh}) - $signed({2'b0,wsh})) <<< 1;
+                end
+                if (square_valid) case (square_index)
+                    0: w4 <= square;
+                    1: wx_square <= square;
+                    2: wy_square <= square;
+                    3: dx2 <= {1'b0,wx_square} + {1'b0,square};
+                    4: begin
+                        dy2 <= {1'b0,wy_square} + {1'b0,square};
+                        state <= WEIGHT;
+                    end
+                    default: ;
+                endcase
+            end
+            WEIGHT: begin
+                gradient <= max2 * bias_squared;
+                depth_term <= 40'(w4);
+                state <= COMPARE;
+            end
+            COMPARE: begin
+                if (depth_term == 0 || gradient == 0 || half_log < 0)
+                    reduction <= 0;
+                else if (half_log > $signed({7'b0,limit_size}))
+                    reduction <= limit_size;
+                else reduction <= half_log[3:0];
+                out_tag <= tag_q;
+                state <= IDLE;
+            end
+            default: state <= IDLE;
+        endcase
     end
+`ifdef VERILATOR
+    assert property (@(posedge clk) disable iff (reset) valid |-> ready);
+`endif
 endmodule

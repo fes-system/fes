@@ -8,7 +8,7 @@ module fes_holly_mip_planes (
     input logic signed [2:0][17:0] u, v,
     input logic [2:0] tag, size,
     input logic [3:0] bias,
-    output logic out_valid,
+    output logic ready, out_valid,
     output logic [2:0] out_tag, out_size,
     output logic [3:0] out_bias,
     output logic signed [7:0] w_exponent, uv_exponent,
@@ -37,15 +37,20 @@ module fes_holly_mip_planes (
         return shift;
     endfunction
     function automatic mant_t resize(input edge_t value, input logic [5:0] shift);
-        logic [48:0] abs_value;
+        logic [18:0] window;
         mant_t scaled;
-        abs_value = magnitude(value);
-        if (shift != 0) abs_value = (abs_value+(49'd1 << (shift-1)))>>shift;
-        scaled = mant_t'(abs_value);
+        window = 19'({magnitude(value),1'b0} >> shift);
+        scaled = $signed(window[18:1]) + $signed({17'b0,window[0]});
         return value[48] ? -scaled : scaled;
     endfunction
 
-    logic e_valid;
+    logic e_valid, busy;
+    assign ready = !busy && !reset;
+    always_ff @(posedge clk) begin
+        if (reset) busy <= 0;
+        else if (valid) busy <= 1;
+        else if (out_valid) busy <= 0;
+    end
     inputs_t captured, dispatch;
     edge_t edge_vectors[3][3];
     for (genvar n=0;n<3;n++) begin : midpoint
@@ -72,24 +77,31 @@ module fes_holly_mip_planes (
     logic [48:0] edge_magnitudes;
     logic [5:0] common_edge_shift;
     logic [5:0] dispatch_shift;
-    logic [1:0] source_axis;
-    logic dispatch_valid;
     always_comb begin
         edge_magnitudes = 0;
         for (int axis=0;axis<3;axis++) for (int n=0;n<3;n++)
             edge_magnitudes |= magnitude(edge_vectors[axis][n]);
     end
     assign common_edge_shift = shift_for_16(edge_magnitudes);
+
+    // Stream the three vertices of one axis through the shared dot-product lane.
+    logic [1:0] source_axis, source_vertex;
+    logic dispatch_valid;
     always_ff @(posedge clk) begin
         if (reset) begin
             dispatch_valid <= 0;
             source_axis <= 0;
+            source_vertex <= 0;
         end else if (e_valid) begin
             dispatch_valid <= 1;
             source_axis <= 0;
+            source_vertex <= 0;
         end else if (dispatch_valid) begin
-            if (source_axis == 2) dispatch_valid <= 0;
-            else source_axis <= source_axis + 1'b1;
+            if (source_vertex == 2) begin
+                source_vertex <= 0;
+                if (source_axis == 2) dispatch_valid <= 0;
+                else source_axis <= source_axis + 1'b1;
+            end else source_vertex <= source_vertex + 1'b1;
         end
         if (e_valid) begin
             dispatch <= captured;
@@ -97,76 +109,104 @@ module fes_holly_mip_planes (
         end
     end
 `ifdef VERILATOR
-    // The setup walker spaces span starts far enough apart for three
-    // products with the shared normalizers.
-    assert property (@(posedge clk) disable iff (reset)
-        valid |-> !e_valid && (!dispatch_valid || source_axis == 2));
+    assert property (@(posedge clk) disable iff (reset) valid |-> ready);
 `endif
 
-    logic [1:0] z_axis, dot_axis;
+    logic [1:0] z_axis, z_vertex, dot_axis, dot_vertex;
     logic z_valid, dot_valid;
     descriptor_t z_desc, dot_desc, norm_desc;
-    (* multstyle = "dsp" *) logic signed [34:0] weighted[3];
-    logic signed [2:0][17:0] z_u, z_v;
-    logic signed [26:0] weight_dot[3];
-    (* multstyle = "dsp" *) logic signed [44:0] u_dot[3], v_dot[3];
-    for (genvar n=0;n<3;n++) begin : product
-        always_ff @(posedge clk) if (dispatch_valid)
-            weighted[n] <= resize(edge_vectors[source_axis][n],dispatch_shift) * $signed({1'b0,dispatch.z[n]});
-        wire signed [26:0] reduced = $signed(weighted[n][34:8]);
-        always_ff @(posedge clk) if (z_valid) begin
-            weight_dot[n] <= reduced;
-            u_dot[n] <= reduced * $signed(z_u[n]);
-            v_dot[n] <= reduced * $signed(z_v[n]);
-        end
-    end
+    (* multstyle = "dsp" *) logic signed [34:0] weighted;
+    logic signed [17:0] z_u, z_v;
+    logic signed [26:0] weight_dot;
+    (* multstyle = "dsp" *) logic signed [44:0] u_dot, v_dot;
+    wire signed [26:0] reduced = $signed(weighted[34:8]);
+    wire unused_fraction = &{1'b0,weighted[7:0]};
     always_ff @(posedge clk) begin
         z_valid <= !reset && dispatch_valid;
         dot_valid <= !reset && z_valid;
         if (dispatch_valid) begin
+            weighted <= resize(edge_vectors[source_axis][source_vertex],dispatch_shift) * $signed({1'b0,dispatch.z[source_vertex]});
             z_axis <= source_axis;
+            z_vertex <= source_vertex;
             z_desc <= dispatch.desc;
-            z_u <= dispatch.u;
-            z_v <= dispatch.v;
+            z_u <= dispatch.u[source_vertex];
+            z_v <= dispatch.v[source_vertex];
         end
         if (z_valid) begin
+            weight_dot <= reduced;
+            u_dot <= reduced * z_u;
+            v_dot <= reduced * z_v;
             dot_axis <= z_axis;
+            dot_vertex <= z_vertex;
             dot_desc <= z_desc;
         end
     end
 
-    logic normalize_valid;
+    // Accumulate in the original full precision, then share one output normalizer.
+    logic sum_valid, norm_start, norm_active;
+    logic [1:0] sum_axis, norm_axis, norm_plane;
     sum_t depth_sums[3], u_sums[3], v_sums[3];
-    logic [48:0] depth_mag, uv_mag;
+    sum_t depth_acc, u_acc, v_acc;
+    logic [48:0] depth_or, uv_or;
     mant_t depth_mant[3], u_mant[3], v_mant[3];
-    wire [5:0] depth_shift = shift_for_16(depth_mag);
-    wire [5:0] uv_shift = shift_for_16(uv_mag);
+    wire [5:0] depth_shift = shift_for_16(depth_or);
+    wire [5:0] uv_shift = shift_for_16(uv_or);
+    logic [5:0] w_shift_q, uv_shift_q;
+    sum_t norm_value;
+    always_comb begin
+        case (norm_plane)
+            0: norm_value = depth_sums[norm_axis];
+            1: norm_value = u_sums[norm_axis];
+            default: norm_value = v_sums[norm_axis];
+        endcase
+    end
+    wire mant_t norm_mant = resize(edge_t'(norm_value), norm_plane == 0 ? w_shift_q : uv_shift_q);
+    wire sum_t depth_next = sum_t'(weight_dot) + (dot_vertex == 0 ? '0 : depth_acc);
+    wire sum_t u_next = sum_t'(u_dot) + (dot_vertex == 0 ? '0 : u_acc);
+    wire sum_t v_next = sum_t'(v_dot) + (dot_vertex == 0 ? '0 : v_acc);
     always_ff @(posedge clk) begin
-        normalize_valid <= !reset && dot_valid && dot_axis == 2;
+        sum_valid <= !reset && dot_valid && dot_vertex == 2;
+        norm_start <= !reset && sum_valid && sum_axis == 2;
+        out_valid <= !reset && norm_active && norm_plane == 2 && norm_axis == 2;
         if (dot_valid) begin
-            depth_sums[dot_axis] <= sum_t'(weight_dot[0]) + sum_t'(weight_dot[1]) + sum_t'(weight_dot[2]);
-            u_sums[dot_axis] <= sum_t'(u_dot[0]) + sum_t'(u_dot[1]) + sum_t'(u_dot[2]);
-            v_sums[dot_axis] <= sum_t'(v_dot[0]) + sum_t'(v_dot[1]) + sum_t'(v_dot[2]);
-            norm_desc <= dot_desc;
+            depth_acc <= depth_next;
+            u_acc <= u_next;
+            v_acc <= v_next;
+            if (dot_vertex == 2) begin
+                sum_axis <= dot_axis;
+                depth_sums[dot_axis] <= depth_next;
+                u_sums[dot_axis] <= u_next;
+                v_sums[dot_axis] <= v_next;
+                norm_desc <= dot_desc;
+            end
         end
-        out_valid <= !reset && normalize_valid;
-        if (normalize_valid) begin
+        if (sum_valid) begin
+            depth_or <= (sum_axis == 0 ? '0 : depth_or) | magnitude(edge_t'(depth_sums[sum_axis]));
+            uv_or <= (sum_axis == 0 ? '0 : uv_or) |
+                     magnitude(edge_t'(u_sums[sum_axis])) | magnitude(edge_t'(v_sums[sum_axis]));
+        end
+        if (reset) norm_active <= 0;
+        else if (norm_start) begin
+            norm_active <= 1;
+            norm_axis <= 0;
+            norm_plane <= 0;
+            w_shift_q <= depth_shift;
+            uv_shift_q <= uv_shift;
             {out_tag,out_size,out_bias} <= norm_desc;
             w_exponent <= $signed({2'b0,depth_shift});
             uv_exponent <= $signed({2'b0,uv_shift});
-            for (int axis=0;axis<3;axis++) begin
-                depth_mant[axis] <= resize(edge_t'(depth_sums[axis]),depth_shift);
-                u_mant[axis] <= resize(edge_t'(u_sums[axis]),uv_shift);
-                v_mant[axis] <= resize(edge_t'(v_sums[axis]),uv_shift);
-            end
-        end
-    end
-    always_comb begin
-        depth_mag = 0;
-        uv_mag = 0;
-        for (int axis=0;axis<3;axis++) begin
-            depth_mag |= magnitude(edge_t'(depth_sums[axis]));
-            uv_mag |= magnitude(edge_t'(u_sums[axis])) | magnitude(edge_t'(v_sums[axis]));
+        end else if (norm_active) begin
+            case (norm_plane)
+                0: depth_mant[norm_axis] <= norm_mant;
+                1: u_mant[norm_axis] <= norm_mant;
+                2: v_mant[norm_axis] <= norm_mant;
+                default: ;
+            endcase
+            if (norm_axis == 2) begin
+                norm_axis <= 0;
+                if (norm_plane == 2) norm_active <= 0;
+                else norm_plane <= norm_plane + 1'b1;
+            end else norm_axis <= norm_axis + 1'b1;
         end
     end
     assign {ww,wx,wy} = {depth_mant[0],depth_mant[1],depth_mant[2]};
