@@ -125,28 +125,64 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
                 for role, a, b in [('data-in', counter, stage), ('worst-in', counter, stage),
                                    ('data-out', stage, retired), ('worst-out', stage, retired)]:
                     for kind in ('setup', 'hold'):
-                        rows.append('\t'.join((model, str(bit), role, kind, a, b, '0.15', signoff.BUS, signoff.BUS)))
+                        slack = '0.09' if bit in (2, 3) else '0.15'
+                        rows.append('\t'.join((model, str(bit), role, kind, a, b, slack, signoff.BUS, signoff.BUS)))
         with tempfile.TemporaryDirectory() as temp:
+            reports = Path(temp)
             family_rows = []
             for name in [signoff.STARTED_SLOT] + [f'{signoff.TRACE_SCOPE}ticks[{i}]' for i in range(32)]:
                 family_rows += ['\t'.join((role, name, name)) for role in ('original', 'family')]
                 if name != signoff.STARTED_SLOT:
                     family_rows.append('\t'.join(('data', name, name)))
             family = '\n'.join(family_rows)
-            topology = Path(temp) / signoff.STARTED_PEERS
+            topology = reports / signoff.STARTED_PEERS
             topology.write_text(family)
-            destination = Path(temp) / signoff.STARTED_REPORT
+            destination = reports / signoff.STARTED_REPORT
             destination.write_text('\n'.join(rows))
-            signoff.verify_started_bits(Path(temp))
+            worst = signoff.verify_started_bits(reports, reports)
+            bus = signoff.STARTED
+            retired = signoff.TRACE_SCOPE + 'retired_raster[1]'
+            (reports / 'trace-snapshot-loads.tsv').write_text(''.join(
+                f'register\t{bus}\t{bus}[{i}]\t{bus}[{i}]\nload\t{bus}\t{bus}[{i}]\t{retired}[{i}]\n'
+                for i in range(32)))
+            summary = ''.join(
+                f'{model}\t{bus}\t-to\t{kind}\t{signoff.TRACE_SCOPE}ticks[2]\t{bus}[2]\t0.090\t{signoff.BUS}\t{signoff.BUS}\n'
+                f'{model}\t{bus}\t-from\t{kind}\t{bus}[3]\t{retired}[3]\t0.090\t{signoff.BUS}\t{signoff.BUS}\n'
+                for model in MODELS for kind in ('setup', 'hold'))
+            timing = reports / 'trace-snapshot-timing.tsv'
+            timing.write_text(summary)
+            self.assertEqual(signoff.verify_trace_snapshot_buses(reports, [bus], worst)[bus],
+                             {'setup': '0.090', 'hold': '0.090'})
+            for invalid in (summary.replace('0.090', '0.08', 1),
+                            summary.replace('0.090', '0.15', 1),
+                            summary.replace('ticks[2]', 'ticks[1]', 1).replace(f'{bus}[2]', f'{bus}[1]', 1),
+                            summary.replace(f'{bus}[3]', f'{bus}[1]', 1).replace(f'{retired}[3]', f'{retired}[1]', 1),
+                            summary.replace(f'{retired}[3]\t0.090', f'{retired}[3]\t0.100', 1)):
+                timing.write_text(invalid)
+                with self.assertRaisesRegex(BuildError, 'individual bit minimum or endpoints'):
+                    signoff.verify_trace_snapshot_buses(reports, [bus], worst)
             counter = signoff.TRACE_SCOPE + 'ticks[1]'
             duplicate = counter + '~DUPLICATE'
             selected = family.replace(f'data\t{counter}\t{counter}', f'data\t{counter}\t{duplicate}')
             topology.write_text(selected)
             destination.write_text('\n'.join(rows).replace(counter, duplicate))
             with self.assertRaises(BuildError):
-                signoff.verify_started_bits(Path(temp))
+                signoff.verify_started_bits(reports, reports)
             topology.write_text(selected + f'\nfamily\t{counter}\t{duplicate}')
-            signoff.verify_started_bits(Path(temp))
+            signoff.verify_started_bits(reports, reports)
+            # Bit 1 is not a bus minimum. Its fitted enable still needs the
+            # same compiled-source proof as an enable on a minimum path.
+            slot_copy = signoff.STARTED_SLOT + '~DUPLICATE'
+            topology.write_text(family + f'\nfamily\t{signoff.STARTED_SLOT}\t{slot_copy}')
+            destination.write_text('\n'.join(row.replace(counter, slot_copy) if '\tworst-in\t' in row else row
+                                             for row in rows))
+            with self.assertRaisesRegex(BuildError, 'reviewed compiled source changed'):
+                signoff.verify_started_bits(reports, reports)
+            with patch.object(signoff, 'verify_reviewed_source') as source:
+                self.assertEqual(signoff.verify_started_bits(reports, reports), worst)
+                self.assertCountEqual([call.args for call in source.call_args_list],
+                                      [(reports, 'dreamcast/' + name, digest)
+                                       for name, digest in signoff.STARTED_ENABLE_SOURCES.items()])
             topology.write_text(family)
             for invalid in (rows[:-1], rows + rows[:1],
                             [rows[0].replace('ticks[0]', 'ticks[1]'), *rows[1:]],
@@ -154,7 +190,7 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
                             [rows[0].replace(signoff.BUS, signoff.CPU, 1), *rows[1:]]):
                 destination.write_text('\n'.join(invalid))
                 with self.assertRaises(BuildError):
-                    signoff.verify_started_bits(Path(temp))
+                    signoff.verify_started_bits(reports, reports)
 
     def test_managed_wrappers_keep_reviewed_trace_and_pcm_connections(self):
         compiled = 'dreamcast/fes_de25_dreamcast_system.sv'

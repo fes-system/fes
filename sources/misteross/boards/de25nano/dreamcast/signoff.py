@@ -389,7 +389,7 @@ def needs_started_bits(rows):
     return any(row[0] == STARTED and row[3] == '31' for row in rows)
 
 
-def verify_started_bits(reports):
+def verify_started_bits(reports, project):
     # The advisory counts a subset of the 32 registers already proved by
     # verify_trace_snapshot_buses. Authenticate the individual data paths
     # and the worst paths in each direction, at every corner, in addition.
@@ -413,7 +413,8 @@ def verify_started_bits(reports):
     for name, physical in data_inputs.items():
         require(physical in lineage[name, 'family'], 'timestamp source lacks fitted duplication provenance')
     slot_copy = STARTED_SLOT + '~DUPLICATE'
-    observed_inputs = set()
+    worst_paths = {}
+    uses_slot_copy = False
     pending = {(model, str(i), role, kind) for model in video_outputs.MODELS for i in range(32)
                for role in ('data-in', 'data-out', 'worst-in', 'worst-out') for kind in ('setup', 'hold')}
     for model, bit, role, kind, source, sink, slack, launch, latch in report_rows(reports, STARTED_REPORT, 9):
@@ -427,15 +428,28 @@ def verify_started_bits(reports):
             expected = sink == stage and (source == PVR_MACHINE + 'pvr_config|write_slot[6]' or
                        source == data_inputs[counter] or
                        source == slot_copy and slot_copy in lineage[STARTED_SLOT, 'family'])
-            observed_inputs.add((model, kind, source, sink))
+            uses_slot_copy |= source == slot_copy
         elif role == 'data-in':
             expected = (source, sink) == (data_inputs[counter], stage)
         else:
             expected = (source, sink) == (stage, retired)
         require(expected, 'unexpected timestamp bit endpoints')
-        a.number(slack, 'timestamp bit ' + kind)
+        value = a.number(slack, 'timestamp bit ' + kind)
+        if role in ('worst-in', 'worst-out'):
+            direction = '-to' if role == 'worst-in' else '-from'
+            worst_paths.setdefault((model, direction, kind), []).append((value, source, sink))
     require(not pending, 'incomplete individual timestamp bit timing')
-    return observed_inputs
+    if uses_slot_copy:
+        for name, digest in STARTED_ENABLE_SOURCES.items():
+            verify_reviewed_source(project, 'dreamcast/' + name, digest)
+    # A whole-bus worst path must also be the worst for its bit. Quartus
+    # may pick any endpoint tied for the reported minimum.
+    bus_worst = set()
+    for (model, direction, kind), paths in worst_paths.items():
+        minimum = min(value for value, _, _ in paths)
+        bus_worst.update((model, direction, kind, source, sink, value)
+                         for value, source, sink in paths if value == minimum)
+    return bus_worst
 
 
 def trace_snapshot_input(bus, source, sink):
@@ -484,7 +498,7 @@ def verify_fb_clear(reports, project, cases):
     return cases
 
 
-def verify_trace_snapshot_buses(reports, buses, timestamp_inputs=frozenset(), fb_inputs=frozenset()):
+def verify_trace_snapshot_buses(reports, buses, timestamp_worst=None, fb_inputs=frozenset()):
     # Each bit may feed only its matching diagnostic snapshot. Address bits
     # preserve the STARTRENDER registers, and each cycle-counter bit preserves
     # the retired raster's identity until the framebuffer write completes.
@@ -508,14 +522,16 @@ def verify_trace_snapshot_buses(reports, buses, timestamp_inputs=frozenset(), fb
         corner, bus, direction, kind, source, sink, slack, launch, latch = row
         key = corner, bus, direction, kind
         require(key in pending and launch == latch == BUS, 'unexpected render trace snapshot bus clock or corner')
-        require((direction == '-from' and (bus, source, sink) in edges) or
-                (direction == '-to' and (bus, sink) in roots and (
-                    (corner, kind, source, sink) in timestamp_inputs if bus == STARTED and timestamp_inputs else
-                    (bus == FB_ADDRESS and kind == 'setup' and source == CAL_READY and sink == FB_BIT
-                     and (corner, slack) in fb_inputs) or trace_snapshot_input(bus, source, sink))),
-                'render trace snapshot bus path leaves its reviewed endpoints')
         value = a.number(slack, 'render trace snapshot ' + kind)
-        require(value >= 0, 'negative render trace snapshot slack')
+        if bus == STARTED and timestamp_worst is not None:
+            require((corner, direction, kind, source, sink, value) in timestamp_worst,
+                    'timestamp bus path differs from the individual bit minimum or endpoints')
+        else:
+            require((direction == '-from' and (bus, source, sink) in edges) or
+                    (direction == '-to' and (bus, sink) in roots and (
+                        (bus == FB_ADDRESS and kind == 'setup' and source == CAL_READY and sink == FB_BIT
+                         and (corner, slack) in fb_inputs) or trace_snapshot_input(bus, source, sink))),
+                    'render trace snapshot bus path leaves its reviewed endpoints')
         minimum[bus, kind] = min(minimum.get((bus, kind), value), value)
         pending.remove(key)
     require(not pending, 'incomplete render trace snapshot timing coverage')
@@ -946,13 +962,10 @@ def verify(directory, review):
     mux_grants = verify_pvr_mux_cones(reports, pvr)
     c2_links = verify_pvr_c2_cones(reports, pvr)
     pvr_timing = verify_pvr_tension(reports, pvr, mux_grants, c2_links)
-    timestamp_inputs = verify_started_bits(reports) if needs_started_bits(trace_rows) else set()
-    if any(source == STARTED_SLOT + '~DUPLICATE' for _, _, source, _ in timestamp_inputs):
-        project = Path(directory) / 'combined/hps/project'
-        for name, digest in STARTED_ENABLE_SOURCES.items():
-            verify_reviewed_source(project, 'dreamcast/' + name, digest)
-    fb_inputs = verify_fb_clear(reports, Path(directory) / 'combined/hps/project', fb_cases) if fb_cases else set()
-    trace_timing = verify_trace_snapshot_buses(reports, trace_buses, timestamp_inputs, fb_inputs)
+    project = Path(directory) / 'combined/hps/project'
+    timestamp_worst = verify_started_bits(reports, project) if needs_started_bits(trace_rows) else None
+    fb_inputs = verify_fb_clear(reports, project, fb_cases) if fb_cases else set()
+    trace_timing = verify_trace_snapshot_buses(reports, trace_buses, timestamp_worst, fb_inputs)
     findings = review_findings(drc, loads, pvr_timing)
     if trace_rows:
         findings.append({'id': 'FLP-40006', 'violations': len(trace_rows), 'basis': POLICY, 'rows': trace_rows})
