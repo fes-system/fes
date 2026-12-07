@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/DeanoC/FogCast/catalog"
+	"github.com/DeanoC/FogCast/corepackage"
 	"github.com/DeanoC/FogCast/hostclient"
 	"github.com/DeanoC/FogCast/internal/hostapi"
 	"github.com/DeanoC/FogCast/internal/zx81tapes"
@@ -47,7 +48,20 @@ func (s *savedZX81Service) CoreEntry(_ context.Context, gameID string) (catalog.
 	if coreID == "" {
 		coreID = "fes.zx81"
 	}
-	return catalog.CoreEntry{GameID: gameID, CoreID: coreID}, nil
+	return catalog.CoreEntry{GameID: gameID, CoreID: coreID, PackageID: coreID}, nil
+}
+
+// CorePackage answers with a package for the core id its fake entry carries.
+// Only "example.no-tape" leaves out the cassette unit.
+func (s *savedZX81Service) CorePackage(_ context.Context, coreID string) (corepackage.Inspection, error) {
+	descriptor := corepackage.Descriptor{
+		Core: corepackage.Core{ID: coreID}, ABI: corepackage.Contract{ID: "fes.computer", Major: 1},
+		Interfaces: []corepackage.Interface{{ID: "fes.keyboard.hid", Major: 1, Required: true}},
+	}
+	if coreID != "example.no-tape" {
+		descriptor.Interfaces = append(descriptor.Interfaces, corepackage.Interface{ID: "fes.media.zx81-tape", Major: 1, Required: true})
+	}
+	return corepackage.Inspection{Descriptor: descriptor}, nil
 }
 
 func (s *savedZX81Service) ListZX81Saves(_ context.Context, gameID string) ([]catalog.ZX81Save, error) {
@@ -100,11 +114,24 @@ func TestZX81TapeShelfOmitsStartersForZX80(t *testing.T) {
 	}
 }
 
-func TestZX81TapeShelfKeepsTimexSavesWithoutStarters(t *testing.T) {
+func TestZX81TapeShelfOmitsStartersWithoutTheCassetteUnit(t *testing.T) {
+	service := &savedZX81Service{coreIDs: map[string]string{"no-tape": "example.no-tape"}}
+	server := httptest.NewServer(hostapi.New(service))
+	defer server.Close()
+	client := hostclient.NewClient(server.URL, server.Client())
+	tapes, err := client.ZX81TapesForGame(context.Background(), "no-tape")
+	if err != nil || len(tapes) != 0 {
+		t.Fatalf("no-tape starter shelf: %+v %v", tapes, err)
+	}
+}
+
+// Starters follow the declared .p cassette unit, so any machine that takes
+// ZX81 programs gets them, whatever its core id.
+func TestZX81TapeShelfOffersStartersAndSavesToEveryProgramTapeMachine(t *testing.T) {
 	mediaID := strings.Repeat("cd", 32)
-	for _, coreID := range []string{"fes.ts1000", "fes.ts1500"} {
+	for _, coreID := range []string{"fes.ts1000", "fes.ts1500", "community.zx81-clone"} {
 		t.Run(coreID, func(t *testing.T) {
-			gameID := "my-" + strings.TrimPrefix(coreID, "fes.")
+			gameID := "my-" + strings.ReplaceAll(strings.TrimPrefix(coreID, "fes."), ".", "-")
 			service := &savedZX81Service{
 				coreIDs: map[string]string{gameID: coreID},
 				saves: []catalog.ZX81Save{{
@@ -115,8 +142,11 @@ func TestZX81TapeShelfKeepsTimexSavesWithoutStarters(t *testing.T) {
 			defer server.Close()
 			client := hostclient.NewClient(server.URL, server.Client())
 			tapes, err := client.ZX81TapesForGame(context.Background(), gameID)
-			if err != nil || len(tapes) != 1 || tapes[0].MediaID != mediaID || tapes[0].Name != "Saved program" {
+			if err != nil || len(tapes) != len(zx81tapes.Entries())+1 {
 				t.Fatalf("%s shelf: %+v %v", coreID, tapes, err)
+			}
+			if last := tapes[len(tapes)-1]; last.MediaID != mediaID || last.Name != "Saved program" {
+				t.Fatalf("%s saved tape: %+v", coreID, last)
 			}
 		})
 	}

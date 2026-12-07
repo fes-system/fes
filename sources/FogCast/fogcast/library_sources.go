@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/DeanoC/FogCast/catalog"
-	"github.com/DeanoC/FogCast/corepackage"
 	"github.com/DeanoC/FogCast/internal/meshcontent"
 	"github.com/DeanoC/FogCast/protocol"
 	"github.com/pelletier/go-toml/v2"
@@ -219,7 +218,7 @@ func (s *Service) RefreshLibrarySource(ctx context.Context, id string) (LibraryS
 	}
 	defer release()
 	for _, entry := range document.Entries {
-		if entry.CoreID != "fes.zx81" || entry.MediaRole != "cassette" {
+		if entry.MediaRole != "cassette" {
 			result.Skipped++
 			continue
 		}
@@ -229,7 +228,7 @@ func (s *Service) RefreshLibrarySource(ctx context.Context, id string) (LibraryS
 		}
 		if !found {
 			inspection, err := s.installedCoreInspection(ctx, entry.PackageID)
-			if err != nil || inspection.Descriptor.Core.ID != "fes.zx81" || !sourceCassetteCapable(inspection.Descriptor) {
+			if err != nil || inspection.Descriptor.Core.ID != entry.CoreID || !protocol.ReadsZX81ProgramTapes(inspection.Descriptor) {
 				result.Skipped++
 				continue
 			}
@@ -248,15 +247,6 @@ func (s *Service) RefreshLibrarySource(ctx context.Context, id string) (LibraryS
 	return result, nil
 }
 
-func sourceCassetteCapable(descriptor corepackage.Descriptor) bool {
-	for _, media := range protocol.DeclaredCoreMediaCapabilities(descriptor) {
-		if media.Role == "cassette" && media.MinBytes <= 16<<10 && media.MaxBytes >= 1 {
-			return true
-		}
-	}
-	return false
-}
-
 func (s *Service) remoteMediaPending(ctx context.Context, entry catalog.CoreEntry) (bool, bool) {
 	store, ok := s.catalog.(remoteCoreEntryCatalog)
 	if !ok {
@@ -267,7 +257,7 @@ func (s *Service) remoteMediaPending(ctx context.Context, entry catalog.CoreEntr
 	if err != nil {
 		return true, false
 	}
-	return found && origin.Pending, found && origin.Pending && configured && entry.CoreID == "fes.zx81" &&
+	return found && origin.Pending, found && origin.Pending && configured &&
 		entry.PackageID == origin.PackageID && entry.MediaID == "" && protocol.ValidateDigest(origin.MediaID) == nil
 }
 
@@ -428,7 +418,7 @@ func (s *Service) prepareRemoteLibraryLaunch(ctx context.Context, gameID string,
 	if err != nil {
 		return err
 	}
-	if entry.CoreID != "fes.zx81" || !sourceCassetteCapable(inspection.Descriptor) {
+	if inspection.Descriptor.Core.ID != entry.CoreID || !protocol.ReadsZX81ProgramTapes(inspection.Descriptor) {
 		return canonicalError(protocol.CodeBadRequest, nil)
 	}
 	source, configured := s.librarySource(origin.SourceID)
