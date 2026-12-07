@@ -279,11 +279,15 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
                '; Bus Name ; Recommended Pipelining Stage Adjustment ; Minimum Average Slack of One Bit Across Bus ; Bus Width ; Waived ;\n' +
                ''.join(f'; {name} ; -1 ; 8.9 ; {signoff.TRACE_SNAPSHOT_BUSES[name][1]} ; ;\n' for name in names))
         self.assertEqual([r[0] for r in signoff.trace_snapshot_rows(drc)], names)
+        self.assertFalse(signoff.needs_started_bits(signoff.trace_snapshot_rows(drc)))
+        self.assertTrue(signoff.needs_started_bits(signoff.trace_snapshot_rows(drc.replace('32 ;', '31 ;', 1))))
         self.assertEqual(signoff.trace_snapshot_rows(f'; {rule} ; Low ; 0 ; 0 ; resource-usage ;\n'), [])
         for invalid in (
             drc.replace(names[0], names[1]),
             drc.replace(names[0], names[0].replace('gdrom|', 'machine|')),
             drc.replace('25 ;', '24 ;', 1),
+            drc.replace('25 ;', '31 ;', 1),
+            drc.replace('32 ;', '30 ;', 1),
             drc.replace('-1 ;', '-2 ;', 1),
             drc.replace('8.9 ;', '-0.1 ;', 1),
             drc.replace('3 ; 0 ; resource', '3 ; 1 ; resource'),
@@ -291,6 +295,83 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
         ):
             with self.assertRaises(BuildError):
                 signoff.trace_snapshot_rows(invalid)
+
+    def test_partial_timestamp_advisory_requires_complete_coherent_bit_paths(self):
+        started = signoff.STARTED
+        ticks = signoff.TRACE_SCOPE + 'ticks'
+        retired = signoff.TRACE_SCOPE + 'retired_raster[1]'
+        guard = signoff.PVR_MACHINE + 'pvr_config|write_slot[6]'
+        clock = signoff.BUS
+        lineage = []
+        topology = []
+        paths = []
+        aggregate = []
+        for i in range(32):
+            counter, stage, consumer = f'{ticks}[{i}]', f'{started}[{i}]', f'{retired}[{i}]'
+            physical = counter + '~DUPLICATE' if i == 31 else counter
+            lineage.extend([('data', counter, physical), ('original', counter, counter),
+                            ('family', counter, counter)])
+            if physical != counter:
+                lineage.append(('family', counter, physical))
+            topology.extend([('register', started, stage, stage), ('load', started, stage, consumer)])
+            worst_in = (guard, stage, 'ena', '0.11') if i == 31 else (physical, stage, 'd', '0.25')
+            worst_out = stage, consumer, '-', '0.18' if i == 31 else '0.30'
+            for corner in sorted(MODELS):
+                for kind in ('setup', 'hold'):
+                    for role, signed_path in (('data-in', (physical, stage, 'd', '0.25')),
+                                              ('data-out', worst_out), ('worst-in', worst_in),
+                                              ('worst-out', worst_out)):
+                        paths.append((corner, str(i), role, kind, *signed_path, clock, clock))
+                    if i == 31:
+                        aggregate.extend([(corner, started, '-to', kind, guard, stage, '0.11', clock, clock),
+                                          (corner, started, '-from', kind, stage, consumer, '0.18', clock, clock)])
+
+        with tempfile.TemporaryDirectory() as temp:
+            reports = Path(temp)
+
+            def write(name, rows):
+                (reports / name).write_text(''.join('\t'.join(row) + '\n' for row in rows))
+
+            write(signoff.STARTED_PEERS, lineage)
+            write(signoff.STARTED_BITS, paths)
+            write('trace-snapshot-loads.tsv', topology)
+            write('trace-snapshot-timing.tsv', aggregate)
+            bit_proof = signoff.verify_started_bits(reports)
+            self.assertEqual(signoff.verify_trace_snapshot_buses(reports, [started], timestamp_worst=bit_proof),
+                             {started: {'setup': '0.11', 'hold': '0.11'}})
+
+            invalid_lineage = (
+                lineage[:-1],
+                lineage + lineage[:1],
+                [*lineage[:-1], ('family', f'{ticks}[31]', f'{ticks}[30]~DUPLICATE')],
+            )
+            for rows in invalid_lineage:
+                write(signoff.STARTED_PEERS, rows)
+                with self.assertRaises(BuildError):
+                    signoff.verify_started_bits(reports)
+            write(signoff.STARTED_PEERS, lineage)
+
+            for column, value in ((4, f'{ticks}[1]'), (5, f'{started}[1]'), (6, 'ena'),
+                                  (7, '-0.01'), (7, '0.02'), (8, signoff.CPU)):
+                altered = list(paths[0])
+                altered[column] = value
+                write(signoff.STARTED_BITS, [tuple(altered), *paths[1:]])
+                with self.assertRaises(BuildError):
+                    signoff.verify_started_bits(reports)
+            for rows in (paths[:-1], paths + paths[:1],
+                         [row for row in paths if row[1] != '31']):
+                write(signoff.STARTED_BITS, rows)
+                with self.assertRaises(BuildError):
+                    signoff.verify_started_bits(reports)
+
+            write('trace-snapshot-timing.tsv', [(aggregate[0][0], *aggregate[0][1:6], '0.12', clock, clock),
+                                                 *aggregate[1:]])
+            with self.assertRaisesRegex(BuildError, 'bit minimum or endpoints'):
+                signoff.verify_trace_snapshot_buses(reports, [started], timestamp_worst=bit_proof)
+            write('trace-snapshot-timing.tsv', aggregate)
+            write('trace-snapshot-loads.tsv', topology + [('load', started, f'{started}[0]', guard)])
+            with self.assertRaisesRegex(BuildError, 'unexpected load'):
+                signoff.verify_trace_snapshot_buses(reports, [started], timestamp_worst=bit_proof)
 
     def test_trace_bus_bits_only_feed_matching_snapshots_and_meet_timing(self):
         names = list(signoff.TRACE_SNAPSHOT_BUSES)

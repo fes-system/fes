@@ -196,6 +196,46 @@ if {$wave_enabled} {
     # only the registered read output. The guest rdata and handshake remain.
     set wave_reply_dst [get_registers "${wave_scope}rdata* ${wave_scope}reply_sync*"]
 }
+# Only a partial started advisory requests the additional bit evidence.
+# The usual bus collection above still requires all 32 fitted registers.
+proc timestamp_arrival_pin {path sink} {
+    set pins {}
+    foreach_in_collection point [get_path_info -arrival_points $path] {
+        set node [get_point_info -node $point]
+        if {$node eq ""} {continue}
+        set name [get_node_info -name $node]
+        if {[string first "$sink|" $name] == 0} {lappend pins [lindex [split $name |] end]}
+    }
+    if {[llength $pins] != 1} {error "ambiguous timestamp arrival pin for $sink"}
+    return [lindex $pins 0]
+}
+set started_chains [dict create]
+set started_file [file join $output started-bits.tsv]
+if {[file exists $started_file]} {
+    set started_timing [open $started_file w]
+    set started_peers [open [file join $output started-peers.tsv] w]
+    set timestamp_scope {dreamcast_guest|console|gdrom|}
+    for {set bit 0} {$bit < 32} {incr bit} {
+        set counter [format {%sticks[%d]} $timestamp_scope $bit]
+        set stage [exact_register [format {%sstarted[%d]} $timestamp_scope $bit]]
+        set retired [exact_register [format {%sretired_raster[1][%d]} $timestamp_scope $bit]]
+        set tick_inputs {}
+        foreach_in_collection peer [get_fanins $stage] {
+            set name [get_node_info -name $peer]
+            if {[string first "${timestamp_scope}ticks" $name] == 0} {lappend tick_inputs $name}
+        }
+        if {[llength $tick_inputs] != 1} {error "ambiguous fitted timestamp data for bit $bit"}
+        set fitted [lindex $tick_inputs 0]
+        puts $started_peers [join [list data $counter $fitted] "\t"]
+        foreach {role options} {original {-no_duplicates} family {}} {
+            foreach_in_collection reg [get_registers -nowarn {*}$options $counter] {
+                puts $started_peers [join [list $role $counter [get_node_info -name $reg]] "\t"]
+            }
+        }
+        dict set started_chains $bit [list [exact_register $fitted] $stage $retired]
+    }
+    close $started_peers
+}
 set corners [get_available_operating_conditions]
 if {[get_collection_size $corners] != 4} {error "unexpected timing corners"}
 set selector {dreamcast_guest|memory|emif_lpddr4b|emif_qsys_emif_ddr4a_0*arch_0*hmc_core_reg}
@@ -203,6 +243,25 @@ foreach_in_collection corner $corners {
     set_operating_conditions $corner
     update_timing_netlist
     set model [get_operating_conditions_info -display_name $corner]
+    dict for {bit nodes} $started_chains {
+        lassign $nodes counter stage retired
+        foreach {role bit_selector} [list data-in [list -from $counter -to $stage] \
+                data-out [list -from $stage -to $retired] worst-in [list -to $stage] worst-out [list -from $stage]] {
+            foreach kind {setup hold} {
+                set paths [get_timing_paths -$kind {*}$bit_selector -npaths 1]
+                if {[get_collection_size $paths] != 1} {error "missing $kind $role timestamp bit $bit at $model"}
+                foreach_in_collection path $paths {
+                    set source [get_node_info -name [get_path_info -from $path]]
+                    set sink [get_node_info -name [get_path_info -to $path]]
+                    set bit_pin -
+                    if {$role in {data-in worst-in}} {set bit_pin [timestamp_arrival_pin $path $sink]}
+                    puts $started_timing [join [list $model $bit $role $kind $source $sink $bit_pin \
+                        [get_path_info -slack $path] [get_clock_info -name [get_path_info -from_clock $path]] \
+                        [get_clock_info -name [get_path_info -to_clock $path]]] "\t"]
+                }
+            }
+        }
+    }
     dict for {bus reg} $trace_regs {
         foreach direction {-from -to} {
             foreach kind {setup hold} {
@@ -268,6 +327,7 @@ foreach_in_collection corner $corners {
 close $pvr_timing
 close $timing
 close $trace_timing
+if {[info exists started_timing]} {close $started_timing}
 if {$wave_enabled} {close $wave_timing}
 # The path itself must have all the normal corner checks. Independently
 # record its fitted source, direct upload grant and adapter output cone.
