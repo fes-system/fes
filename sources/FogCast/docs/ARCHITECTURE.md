@@ -1167,7 +1167,12 @@ and a legacy blob session open the media selector only
 when the running package reports `fes.video.session-display` 1.0 with
 `fes.memory.hps-ddr` 1.0, or a `fes.computer` session reports that display
 interface with both `fes.fabric.de25-scanout` 1.3 and
-`fes.fabric.video.display-plane` 1.0. Home posts `visible: true`, the runtime makes menu
+`fes.fabric.video.display-plane` 1.0. When the selected ZX81-socket package
+cannot open the selector, the hardware projection offers another installed
+package of the same core on the same target that declares the rear ZX81 socket, the session
+display, HPS DDR and a ZX81 tape unit, and takes the same `machine-rom`
+firmware (id, role and size); no core id is named.
+Home posts `visible: true`, the runtime makes menu
 presentation available, and `BindSession` authorizes the launcher frames.
 On a kit, Home or Select/View opens **Change media** directly over the running
 machine, with transparent pixels outside the opaque picker. The launch room
