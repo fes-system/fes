@@ -1,5 +1,5 @@
 // One 32x32 tile with unsigned reciprocal depth and optional ARGB accumulation.
-module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 1) (
+module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 1, parameter int TAG_LANES = 1) (
     input  logic               clk, reset, dither,
     input  logic               cmd_valid,
     output logic               cmd_ready,
@@ -8,7 +8,7 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
     input  logic [26:0]        primitive_tag,
     input logic tag_read,
     input logic [9:0] tag_address,
-    output logic [27:0] tag_data,
+    output logic [TAG_LANES-1:0][27:0] tag_data,
     input  logic [4:0]         cmd_x, cmd_y,
     input  logic [15:0]        cmd_color,
     input  logic [31:0]        cmd_depth,
@@ -77,7 +77,6 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
     end
 
     if (BLENDING) begin : alpha_blending
-        (* ramstyle = "M20K, no_rw_check" *) logic [27:0] owners [1024];
         (* ramstyle = "M20K, no_rw_check" *) logic [31:0] depths [1024];
         logic [1:0][31:0] read_color;
         logic [3:0] drain_dither;
@@ -130,10 +129,27 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
 `endif
 
         logic [26:0] write_tag;
-        always_ff @(posedge clk) begin
-            if (tag_read) tag_data <= owners[tag_address];
+        always_ff @(posedge clk)
             if (accepted) write_tag <= primitive_tag;
-            if (!reset && depth_write) owners[address] <= {fast_write, write_tag};
+        if (TAG_LANES == 1) begin : scalar_owner
+            (* ramstyle = "M20K, no_rw_check" *) logic [27:0] owners [1024];
+            always_ff @(posedge clk) begin
+                if (tag_read) tag_data[0] <= owners[tag_address];
+                if (!reset && depth_write) owners[address] <= {fast_write, write_tag};
+            end
+        end else begin : banked_owner
+            for (genvar n = 0; n < 4; n++) begin : bank
+                (* ramstyle = "M20K, no_rw_check" *) logic [27:0] owners [256];
+                always_ff @(posedge clk) begin
+                    if (tag_read) tag_data[n] <= owners[tag_address[9:2]];
+                    if (!reset && depth_write && address[1:0] == 2'(n))
+                        owners[address[9:2]] <= {fast_write, write_tag};
+                end
+            end
+`ifdef VERILATOR
+            assert property (@(posedge clk) disable iff (reset)
+                tag_read |-> tag_address[1:0] == 0 && !depth_write);
+`endif
         end
         wire unused_color = &{1'b0, cmd_color};
         logic [31:0] source_argb, blended;

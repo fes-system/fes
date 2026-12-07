@@ -35,9 +35,12 @@ Once visibility has visited a complete row, it retains a conservative lower
 bound for that row's stored depth. Later spans skip the per-pixel test when
 their maximum depth is strictly below that bound. The bound is reset between
 tiles and when leaving the visibility pass.
-Opaque resolve reads the tags in tile-row order. Each contiguous run of
-matching valid tags becomes a shading span. A tile holds at most 1,024 of these
-runs, one per pixel in the worst case. Holly groups them into 32 buckets by
+Opaque resolve reads the tags in tile-row order. The Dreamcast frame reads
+four adjacent tags from separate owner RAM banks and still emits at most one
+span per clock. If a group closes more than one span, the walker resumes at
+the first unconsumed tag without reading the next group. Each contiguous run
+of matching valid tags becomes a shading span. A tile holds at most 1,024 of
+these runs, one per pixel in the worst case. Holly groups them into 32 buckets by
 primitive tag. Because visibility has already selected one winner per pixel,
 opaque spans can shade in this order before the punch-through and translucent
 passes. Consecutive spans with the same resident primitive can start while
@@ -45,7 +48,11 @@ earlier textured pixels finish. On DE25, a 4 KiB direct-mapped cache supplies
 region headers, list pointers and primitive words. A 32-byte LPDDR4 read fills
 four consecutive words in each linear VRAM bank. Binner, SH-4, loader and
 framebuffer writes invalidate the corresponding physical line. Cached reads
-can complete while the binner owns the scene port.
+can complete while the binner owns the scene port. The region walker also
+caches repeated raw vertex batches when the complete batch lies in one
+physical page. A write reservation advances that page's epoch, and a write
+conflict or ineligible range uses the normal VRAM request path. The cache
+never publishes a partial refill or a refill invalidated by a concurrent write.
 The walker sets up edge weights at the first pixel center of each span and
 stops at its last pixel. Resolve preserves the depth from visibility.
 The resolved color and depth remain in the tile for translucent blending

@@ -108,7 +108,7 @@ module fes_holly_frame #(
     logic tag_read;
     logic [9:0] tag_address, span_first;
     logic [4:0] span_last_x;
-    logic [27:0] tag_data;
+    logic [3:0][27:0] tag_data;
 
     assign continuation = reg_valid && reg_word == 7'h58 && reg_data[31];
     // The BIOS alternates parameter banks. Keep same-context submissions
@@ -218,10 +218,13 @@ module fes_holly_frame #(
         .progress(parameter_progress),.itp,.next_opb,.valid(bin_valid),.write(bin_write),.address(bin_address),
         .wdata(bin_wdata),.ready(scene_valid && scene_ready && bin_owner && !scene_cancelled),.rdata(scene_rdata)
     );
-    fes_holly_region #(.TILES_X(TILES_X), .TILES_Y(TILES_Y)) regions (
+    fes_holly_region #(.TILES_X(TILES_X), .TILES_Y(TILES_Y), .TAG_LANES(4)) regions (
         .clk,.reset(reset || isp_reset),.start(frame_begin),.region_base(pending_region),.render_context(pending_render_context),
         .six_words(pending_six),.feed_presort(pending_feed_presort),.background_tag(pending_background_tag),.background_depth(pending_background_depth),.valid(region_valid),.address(region_address),.ready(external_region || local_region),
-        .rdata(local_region ? cached_word : scene_rdata),.clear_argb,.clear_depth,.clear_tile,.draw,.write_tile,.done(region_done),.fault(region_fault),
+        .rdata(local_region ? cached_word : scene_rdata),
+        .batch_line_available(region_line_available), .batch_snoop(region_snoop),
+        .batch_snoop_line(region_snoop_line), .batch_allow_hit(!aborting && !bin_writing_line),
+        .clear_argb,.clear_depth,.clear_tile,.draw,.write_tile,.done(region_done),.fault(region_fault),
         .accepted,.sorted_translucent,.punch_through,.fog_mode,.mip_d_adjust,.raster_idle(tile_cmd_ready),.tag_read,.tag_address,.tag_data,.span_first,.span_last_x,.visibility,.resolve,.repeat_decoded,.primitive_tag,.tile_x,.tile_y,.triangle(stored),.texture_depth, .material(stored_material),.argb(stored_argb),.offset_rgb(stored_offset),
         .wide_coordinates(stored_wide),.u(stored_uv[107:54]),.v(stored_uv[53:0])
     );
@@ -292,7 +295,7 @@ module fes_holly_frame #(
         end
     end
 
-    fes_holly_opaque #(.TEXTURES(1)) raster (
+    fes_holly_opaque #(.TEXTURES(1), .TAG_LANES(4)) raster (
         .perspective_dividing,
         .clk, .reset(reset || raster_flush), .dither(active_dither), .cmd_valid(tile_cmd_valid), .cmd_ready(tile_cmd_ready), .cmd_op(tile_cmd),
         .cmd_x(5'd0), .cmd_y(5'd0), .cmd_color(state == ISSUE ? stored[267:252] : 16'd0),

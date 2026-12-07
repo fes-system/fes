@@ -47,6 +47,9 @@ set_global_assignment -name SYSTEMVERILOG_FILE fes_holly_texture.sv
 set_global_assignment -name SYSTEMVERILOG_FILE fes_holly_texture_cache.sv
 set_global_assignment -name SYSTEMVERILOG_FILE fes_holly_coords.sv
 set_global_assignment -name SYSTEMVERILOG_FILE fes_holly_bin.sv
+set_global_assignment -name SYSTEMVERILOG_FILE fes_holly_page_epoch_table.sv
+set_global_assignment -name SYSTEMVERILOG_FILE fes_holly_batch_epoch_watch.sv
+set_global_assignment -name SYSTEMVERILOG_FILE fes_holly_vertex_batch_payload.sv
 set_global_assignment -name SYSTEMVERILOG_FILE fes_holly_region.sv
 set_global_assignment -name SYSTEMVERILOG_FILE fes_holly_region_line.sv
 set_global_assignment -name SYSTEMVERILOG_FILE fes_holly_ta.sv

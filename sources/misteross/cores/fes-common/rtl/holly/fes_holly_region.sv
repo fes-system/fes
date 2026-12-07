@@ -1,5 +1,5 @@
 // Walk the software-built region array, then the TA's linked object lists.
-module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15) (
+module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 1) (
     input logic clk, reset, start,
     input logic [22:0] region_base,
     input logic [3:0] render_context,
@@ -10,6 +10,10 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15) (
     output logic [22:0] address,
     input logic ready,
     input logic [31:0] rdata,
+    // These are the existing physical-write observation and frame fences.
+    input logic batch_line_available, batch_snoop,
+    input logic [17:0] batch_snoop_line,
+    input logic batch_allow_hit,
     output logic clear_tile, draw, write_tile, done, fault,
     output logic [31:0] clear_argb, clear_depth,
     output logic visibility, resolve, sorted_translucent, punch_through, repeat_decoded,
@@ -20,7 +24,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15) (
     output logic tag_read,
     output logic [9:0] tag_address, span_first,
     output logic [4:0] span_last_x,
-    input logic [27:0] tag_data,
+    input logic [TAG_LANES-1:0][27:0] tag_data,
     input logic accepted,
     output logic [5:0] tile_x, tile_y,
     output logic wide_coordinates,
@@ -48,7 +52,8 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15) (
     logic [2:0][31:0] colors;
     logic signed [2:0][31:0] x,y;
     logic [2:0] wide_x, wide_y;
-    wire signed [31:0] screen_coordinate = screen_fixed_wide(rdata);
+    logic [31:0] batch_vertex_data;
+    wire signed [31:0] screen_coordinate = screen_fixed_wide(batch_vertex_data);
     localparam logic signed [31:0] NORMAL_MAX = (1 << 25)-1;
     localparam logic signed [31:0] NORMAL_MIN_X = -(1 << 25) + ((TILES_X-1) << 19);
     localparam logic signed [31:0] NORMAL_MIN_Y = -(1 << 25) + ((TILES_Y-1) << 19);
@@ -57,7 +62,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15) (
     logic uv_axis;
     logic [1:0] uv_point;
     logic signed [25:0] minimum_uv, maximum_uv, uv_origin;
-    wire signed [25:0] decoded_uv = scaled(rdata, 14);
+    wire signed [25:0] decoded_uv = scaled(batch_vertex_data, 14);
     wire over_uv = decoded_uv[25:18] != {8{decoded_uv[17]}};
     wire repeat_u = !tsp[16] && (|over_u);
     wire repeat_v = !tsp[15] && (|over_v);
@@ -192,7 +197,60 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15) (
     logic [27:0] run_owner;
     logic [26:0] requested, cached;
     logic cached_valid;
-    wire boundary = tag_data != run_owner || scan_pixel[4:0] == 0;
+    logic [27:0] scan_run_owner;
+    logic [26:0] closed_owner;
+    logic [9:0] scan_run_first, closed_first, scan_next;
+    logic [4:0] closed_last_x;
+    logic scan_close, scan_advance_group, scan_finish;
+
+    if (TAG_LANES == 1) begin : scalar_scan
+        wire boundary = tag_data[0] != run_owner || scan_pixel[4:0] == 0;
+        assign scan_run_owner = boundary ? tag_data[0] : run_owner;
+        assign scan_run_first = boundary ? scan_pixel : run_first;
+        assign closed_owner = run_owner[26:0];
+        assign closed_first = run_first;
+        assign closed_last_x = scan_pixel[4:0] - 1'b1;
+        assign scan_close = boundary && run_owner[27];
+        assign scan_next = scan_pixel + 1'b1;
+        assign scan_advance_group = 1;
+        assign scan_finish = &scan_pixel;
+    end else begin : banked_scan
+        // At most one span SRAM/bucket push per clock. Keep this synchronous
+        // owner beat in its output registers and resume at the second closure.
+        logic blocked;
+        always_comb begin
+            scan_run_owner = run_owner;
+            scan_run_first = run_first;
+            scan_next = {scan_pixel[9:2] + 1'b1, 2'b00};
+            closed_owner = '0;
+            closed_first = '0;
+            closed_last_x = '0;
+            scan_close = 0;
+            blocked = 0;
+            for (int n = 0; n < 4; n++) begin
+                logic [9:0] px;
+                px = {scan_pixel[9:2], 2'(n)};
+                if (!blocked && 2'(n) >= scan_pixel[1:0] &&
+                    (px[4:0] == 0 || tag_data[n] != scan_run_owner)) begin
+                    if (scan_run_owner[27] && scan_close) begin
+                        blocked = 1;
+                        scan_next = px;
+                    end else begin
+                        if (scan_run_owner[27]) begin
+                            closed_owner = scan_run_owner[26:0];
+                            closed_first = scan_run_first;
+                            closed_last_x = px[4:0] - 1'b1;
+                            scan_close = 1;
+                        end
+                        scan_run_owner = tag_data[n];
+                        scan_run_first = px;
+                    end
+                end
+            end
+            scan_advance_group = !blocked;
+            scan_finish = !blocked && (&scan_pixel[9:2]);
+        end
+    end
     // Opaque winners cover disjoint pixels. Collect each horizontal run once
     // and shade runs with matching triangle tags together within this tile.
     typedef struct packed {
@@ -210,9 +268,12 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15) (
     logic [5:0] bucket;
     logic linked;
     // Collisions affect locality only. Each span retains the full primitive tag.
-    wire [4:0] tag_bucket = run_owner[4:0] ^ run_owner[10:6] ^ run_owner[15:11] ^ run_owner[20:16];
-    wire save_span = run_owner[27] && ((state == TAG_SCAN && boundary) || state == TAG_FLUSH);
-    wire [4:0] run_last_x = state == TAG_FLUSH ? 5'd31 : scan_pixel[4:0] - 1'b1;
+    wire flush_tags = state == TAG_FLUSH;
+    wire [26:0] saved_tag = flush_tags ? run_owner[26:0] : closed_owner;
+    wire [9:0] saved_first = flush_tags ? run_first : closed_first;
+    wire [4:0] tag_bucket = saved_tag[4:0] ^ saved_tag[10:6] ^ saved_tag[15:11] ^ saved_tag[20:16];
+    wire save_span = (state == TAG_SCAN && scan_close) || (flush_tags && run_owner[27]);
+    wire [4:0] run_last_x = flush_tags ? 5'd31 : closed_last_x;
     wire read_bucket = state == TAG_BUCKET && !bucket[5] && bucket_valid[bucket[4:0]];
     wire read_link = state == DRAW && resolving && accepted && linked;
     wire [9:0] span_address = state == TAG_BUCKET ? bucket_head[bucket[4:0]] : next_index;
@@ -223,7 +284,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15) (
         end else if (save_span) begin
             // The last of 1,024 singleton spans can occupy index 1,023.
             // The linked flag terminates a bucket independently of its index.
-            spans[span_count] <= {run_owner[26:0], run_first, run_last_x,
+            spans[span_count] <= {saved_tag, saved_first, run_last_x,
                                   bucket_valid[tag_bucket], bucket_head[tag_bucket]};
             bucket_head[tag_bucket] <= span_count;
             bucket_valid[tag_bucket] <= 1;
@@ -231,8 +292,9 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15) (
         end
         if (read_bucket || read_link) span_q <= spans[span_address];
     end
-    assign tag_read = (state == TAG_START && raster_idle) || (state == TAG_SCAN && !(&scan_pixel));
-    assign tag_address = state == TAG_START ? 10'd0 : scan_pixel + 1'b1;
+    assign tag_read = (state == TAG_START && raster_idle) ||
+                      (state == TAG_SCAN && scan_advance_group && !scan_finish);
+    assign tag_address = state == TAG_START ? 10'd0 : scan_next;
     assign visibility = state == DRAW && list_word == 1 && !resolving;
     assign resolve = state == DRAW && list_word == 1 && resolving;
     // TAG_START clears cached_valid at each tile. Only the resident decoded
@@ -256,8 +318,33 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15) (
     // remaining material and vertex attributes only when a winning span resolves.
     wire depth_only = list_word == 1 && !resolving;
     wire modifier_list = list_word inside {3'd2,3'd4};
-    assign valid = (state inside {REGION, POINTER, OBJECT, HEADER, VERTEX, BG_HEADER, BG_COLOR, SORT_Z})
-                   && !(state == POINTER && modifier_list);
+    // Start the payload lookup on the same edge that installs word_ptr.
+    // SORT_Z and all material/header/control requests keep the original bus.
+    wire batch_submit = (state == SELECT_TRI && mask_bits[5] && !scan) || state == SORT_VERTEX;
+    wire unused_batch_line_low = &{1'b0,batch_snoop_line[6:0]};
+    logic batch_busy, batch_raw, batch_cached_valid;
+    logic [31:0] batch_cached_data;
+    wire batch_hit_word = state == VERTEX && batch_cached_valid && batch_allow_hit;
+    wire batch_raw_word = state == VERTEX && batch_raw && ready;
+    wire batch_wait_lookup = state == VERTEX && !batch_raw && !batch_cached_valid;
+    assign batch_vertex_data = batch_hit_word ? batch_cached_data : rdata;
+    fes_holly_vertex_batch_payload batch_cache (
+        .clk, .reset,
+        .flush_request(start || !batch_line_available), .abort_batch(1'b0),
+        .snoop_valid(batch_snoop), .snoop_global(1'b0),
+        .snoop_page(batch_snoop_line[17:7]),
+        .start(batch_submit), .base(first_vertex), .skip, .depth_only,
+        .active(batch_busy), .use_uncached(batch_raw),
+        .raw_accepted(batch_raw_word), .raw_data(rdata),
+        .data_valid(batch_cached_valid), .data(batch_cached_data), .data_accepted(batch_hit_word)
+    );
+    assign valid = ((state inside {REGION, POINTER, OBJECT, HEADER, BG_HEADER, BG_COLOR, SORT_Z}) ||
+                    (state == VERTEX && batch_raw)) && !(state == POINTER && modifier_list);
+`ifdef VERILATOR
+    assert property (@(posedge clk) disable iff (reset) state == VERTEX |-> batch_busy);
+    assert property (@(posedge clk) disable iff (reset) batch_wait_lookup |-> !valid);
+    assert property (@(posedge clk) disable iff (reset) !(batch_hit_word && batch_raw_word));
+`endif
     always_comb case (state)
         REGION: address = region_ptr;
         POINTER: address = region_ptr + (23'(list_word)<<2);
@@ -420,7 +507,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15) (
                 field_index <= 0;
                 state <= VERTEX;
             end
-            VERTEX: if (ready) begin
+            VERTEX: if (batch_raw_word || batch_hit_word) begin
                 word_ptr <= word_ptr + 4;
                 case (field_index)
                     0: begin
@@ -432,20 +519,20 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15) (
                         wide_y[vertex_index] <= screen_coordinate > NORMAL_MAX || screen_coordinate < NORMAL_MIN_Y;
                     end
                     2: begin
-                        z[vertex_index] <= depth_fixed(rdata);
-                        exponent[vertex_index] <= rdata[30:23];
-                        significand[vertex_index] <= {|rdata[30:23], rdata[22:0]};
+                        z[vertex_index] <= depth_fixed(batch_vertex_data);
+                        exponent[vertex_index] <= batch_vertex_data[30:23];
+                        significand[vertex_index] <= {|batch_vertex_data[30:23], batch_vertex_data[22:0]};
                     end
                     3: if (isp[25]) begin
                         wide_u[vertex_index] <= decoded_uv;
                         over_u[vertex_index] <= over_uv;
-                    end else colors[vertex_index] <= rdata;
+                    end else colors[vertex_index] <= batch_vertex_data;
                     4: begin
                         wide_v[vertex_index] <= decoded_uv;
                         over_v[vertex_index] <= over_uv;
                     end
-                    5: colors[vertex_index] <= rdata;
-                    6: offsets[vertex_index] <= rdata[23:0];
+                    5: colors[vertex_index] <= batch_vertex_data;
+                    6: offsets[vertex_index] <= batch_vertex_data[23:0];
                     default: ;
                 endcase
                 if (depth_only ? field_index == 2 : field_index == skip+3'd2) begin
@@ -507,14 +594,12 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15) (
                 cached_valid <= 0;
                 state <= TAG_SCAN;
             end
-            // One synchronous tag per pixel, with spans cut at each row edge.
+            // The held owner beat advances after all lanes have been consumed.
             TAG_SCAN: begin
-                scan_pixel <= scan_pixel + 1'b1;
-                if (&scan_pixel) state <= TAG_FLUSH;
-                if (boundary) begin
-                    run_first <= scan_pixel;
-                    run_owner <= tag_data;
-                end
+                scan_pixel <= scan_next;
+                if (scan_finish) state <= TAG_FLUSH;
+                run_first <= scan_run_first;
+                run_owner <= scan_run_owner;
             end
             TAG_FLUSH: begin
                 bucket <= 0;

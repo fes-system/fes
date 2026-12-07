@@ -32,7 +32,7 @@ module fes_holly_sort_tb;
     logic [1:0] unused_fog_mode;
     logic [3:0] unused_mip_d;
     logic unused_repeat_decoded;
-    logic [27:0] tag_data;
+    logic [3:0][27:0] tag_data;
     localparam logic [26:0] TAG_A = (128 << 6) | 8;
     localparam logic [26:0] TAG_B = (144 << 6) | 8;
     localparam logic [26:0] TAG_COLLISION = (656 << 6) | 8;
@@ -48,8 +48,11 @@ module fes_holly_sort_tb;
             default: return {1'b1, pixel[0] ? TAG_A : TAG_COLLISION};
         endcase
     endfunction
-    always_ff @(posedge clk) if (tag_read) tag_data <= owner(int'(tag_address));
-    fes_holly_region dut(.repeat_decoded(unused_repeat_decoded), .mip_d_adjust(unused_mip_d), .fog_mode(unused_fog_mode), .region_base(23'd0), .render_context(4'd0),
+    always_ff @(posedge clk) if (tag_read)
+        for (int lane = 0; lane < 4; lane++) tag_data[lane] <= owner(int'(tag_address)+lane);
+    fes_holly_region #(.TAG_LANES(4)) dut(
+        .batch_line_available(1'b0), .batch_snoop(1'b0), .batch_snoop_line(18'd0), .batch_allow_hit(1'b0),
+        .repeat_decoded(unused_repeat_decoded), .mip_d_adjust(unused_mip_d), .fog_mode(unused_fog_mode), .region_base(23'd0), .render_context(4'd0),
                          .wide_coordinates(unused_wide),
                          .clear_argb(unused_clear_argb), .clear_depth(unused_clear_depth), .visibility(unused_visibility), .resolve, .primitive_tag, .raster_idle(1'b1), .tag_read, .tag_address, .tag_data, .span_first, .span_last_x, .background_tag(27'd0), .background_depth(32'd0), .*);
     always @(posedge clk) begin

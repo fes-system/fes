@@ -1,5 +1,5 @@
 // Tile commands and one triangle at a time.
-module fes_holly_opaque #(parameter bit TEXTURES = 0) (
+module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 1) (
     output logic perspective_dividing,
     input  logic clk, reset, dither,
     input  logic cmd_valid,
@@ -17,7 +17,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
     input  logic [6:0] fog_table_word,
     input logic tag_read,
     input logic [9:0] tag_address,
-    output logic [27:0] tag_data,
+    output logic [TAG_LANES-1:0][27:0] tag_data,
     input logic [9:0] span_first,
     input logic [4:0] span_last_x,
     input  logic [26:0] primitive_tag,
@@ -293,7 +293,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0) (
                 texture_busy, texture_input_ready, shaded_x, shaded_y, shaded_depth} = '0;
     end
 
-    fes_holly_tile #(.BLENDING(TEXTURES), .DEPTH_PLANE(0)) tile_buffer (
+    fes_holly_tile #(.BLENDING(TEXTURES), .DEPTH_PLANE(0), .TAG_LANES(TAG_LANES)) tile_buffer (
         .clk, .reset, .dither, .cmd_valid(tile_valid), .cmd_ready(tile_ready),
         .cmd_op(draw ? ((visibility_pass || resolve_pass) ? 2'd3 : TRIANGLE) : cmd_op),
         .visibility(visibility_pass), .primitive_tag(active_tag), .tag_read, .tag_address, .tag_data,
