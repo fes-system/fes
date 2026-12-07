@@ -69,6 +69,7 @@ module fes_sh4 #(
     localparam int STAGE_COMMIT_BIT = ONE_HOT_STAGE ? int'(COMMIT) : 0;
     localparam int STAGE_SQ_WORD_BIT = ONE_HOT_STAGE ? int'(SQ_WORD) : 0;
     localparam int STAGE_SQ_SEND_BIT = ONE_HOT_STAGE ? int'(SQ_SEND) : 0;
+    localparam int STAGE_FP_CHECK_BIT = ONE_HOT_STAGE ? int'(FP_CHECK) : 0;
     typedef logic [(ONE_HOT_STAGE ? STAGE_COUNT + 1 : $bits(stage_t))-1:0] stage_bits_t;
     stage_bits_t stage;
 
@@ -108,6 +109,7 @@ module fes_sh4 #(
     logic [5:0] fp_retire_causes;
     logic [1:0] fp_vector_lane, fp_vector_row;
     logic fp_vector_matrix, fp_dot_done;
+    logic fp_wait_arith, fp_wait_trig, fp_wait_final_dot, fp_check_ready;
     logic [31:0] fp_dot_value, fp_vector_value [0:3];
     logic [63:0] fp_write_value;
     logic [2:0] dec_fp_transfer, fp_transfer;
@@ -923,14 +925,28 @@ module fes_sh4 #(
         if (in_stage(stage, FP_ADDEND))
             fp_addend <= fp_read_value[31:0];
     end
+    // The issuing stage knows which completion ends this instruction.
+    // A vector launch also has its lane and row before the dot product starts.
+    always_ff @(posedge clk) begin
+        if (in_stage(stage, FP_START)) begin
+            fp_wait_arith <= op == FLOAT_ARITH;
+            fp_wait_trig <= op == FLOAT_TRIG;
+            fp_wait_final_dot <= op == FLOAT_VECTOR && fp_vector_lane == 3 &&
+                                 (!fp_vector_matrix || fp_vector_row == 3);
+        end
+    end
+    assign fp_check_ready = (fp_wait_arith && fp_arith_done) ||
+                            (fp_wait_trig && fp_trig_done) ||
+                            (fp_wait_final_dot && fp_dot_done);
+
     // The sequencer still checks exceptions and authorizes retirement.
     // The result latch only needs to know which producer has supplied a value.
     always_ff @(posedge clk) begin
         unique case (1'b1)
             in_stage(stage, FP_WAIT): begin
-                if (op == FLOAT_TRIG && fp_trig_done)
+                if (fp_wait_trig && fp_trig_done)
                     fp_result <= fp_trig_value;
-                else if (op == FLOAT_ARITH && fp_arith_done)
+                else if (fp_wait_arith && fp_arith_done)
                     fp_result <= fp_arith_value;
             end
             in_stage(stage, FP_RESULT): begin
@@ -2136,21 +2152,10 @@ module fes_sh4 #(
                 end
                 in_stage(stage, FP_START): stage <= stage_code(FP_WAIT);
                 in_stage(stage, FP_WAIT): begin
-                    if (op == FLOAT_VECTOR) begin
-                        if (fp_dot_done) begin
-                            stage <= stage_code(FP_VECTOR_LHS);
-                            if (fp_vector_lane == 3) begin
-                                if (!fp_vector_matrix || fp_vector_row == 3)
-                                    stage <= stage_code(FP_CHECK);
-                            end
-                        end
-                    end else if (op == FLOAT_TRIG) begin
-                        if (fp_trig_done) begin
-                            stage <= stage_code(FP_CHECK);
-                        end
-                    end else if (fp_arith_done) begin
+                    if (fp_check_ready)
                         stage <= stage_code(FP_CHECK);
-                    end
+                    else if (op == FLOAT_VECTOR && fp_dot_done)
+                        stage <= stage_code(FP_VECTOR_LHS);
                 end
                 in_stage(stage, FP_CHECK): stage <= stage_code(FP_RETIRE);
                 in_stage(stage, FP_RETIRE): begin
@@ -2300,6 +2305,11 @@ module fes_sh4 #(
             stage[STAGE_BYTE_MODIFY_BIT] <= !core_reset && !ubc_trap &&
                 in_stage(stage, DATA_WAIT) && data_reply_valid && !data_wait_ubc &&
                 !data_pair_pending && op != MAC && byte_modify_pending;
+
+            // Only FP_WAIT can enter FP_CHECK. Synchronous FPU faults are
+            // taken later in FP_RETIRE.
+            stage[STAGE_FP_CHECK_BIT] <= !core_reset && !ubc_trap &&
+                in_stage(stage, FP_WAIT) && fp_check_ready;
 
             // The instruction capture strobe follows only ISSUE/COMMIT.
             // Reuse the local COMMIT equation rather than the global mux.
