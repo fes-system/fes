@@ -255,4 +255,3 @@ class SoftwareSupervisorBuildTests(unittest.TestCase):
             self.assertNotIn('GOARM', call.kwargs['env'])
             validate.assert_called_once()
             self.assertEqual(validate.call_args.args[1], 'aarch64')
-

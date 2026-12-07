@@ -189,11 +189,15 @@ def verify_rootfs(directory, env):
             if path.is_symlink() or image.digest(path) != inputs['executables'][name]:
                 raise ValueError('factory base helper differs: ' + name)
             checked.add(path)
+        dualboot_init = target / 'etc/init.d/S31fes-dualboot'
+        if (dualboot_init.is_symlink() or dualboot_init.stat().st_mode & 0o777 != 0o755 or
+                dualboot_init.read_bytes() != base.DUALBOOT_INIT.read_bytes()):
+            raise ValueError('factory dual-boot startup differs')
         for name in ('etc/fes-board', 'etc/fes/software-base.json', 'etc/fstab', 'etc/inittab',
                      'etc/mdev.conf', 'etc/init.d/S15fpga', 'etc/init.d/S20mister-network',
-                     'etc/init.d/S30mister-dropbear', 'etc/init.d/S40fes-kit-software',
-                     'usr/share/fes/managed-factory.json', 'usr/share/fes/kernel-modules.json',
-                     'usr/share/mister-runtime/idle.rbf'):
+                     'etc/init.d/S30mister-dropbear', 'etc/init.d/S31fes-dualboot',
+                     'etc/init.d/S40fes-kit-software', 'usr/share/fes/managed-factory.json',
+                     'usr/share/fes/kernel-modules.json', 'usr/share/mister-runtime/idle.rbf'):
             checked.add(target / name)
         checked.update(p for p in software.rglob('*') if p.is_file() and not p.is_symlink())
         checked.update(p for p in (target / 'usr/share/mister-runtime/core-packages').rglob('*') if p.is_file())

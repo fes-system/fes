@@ -26,7 +26,7 @@ flowchart TD
 | --- | --- | --- |
 | **EL3 Dual-Boot Trampoline** | [trampoline](../platform/embedded/dualboot/trampoline/build.py) | Position-independent/static non-PIE AArch64 EL3 relocator living strictly in OCRAM `0x40000..0x4C000`. Preserves TF-A `bl31_params` (`x0`) on first entry and cleanly boots either Linux or TamaGo without touching DDR targets (`0x80000000` / `0x80200000`). |
 | **PIO Selector U-Boot** | [uboot selector](../platform/embedded/dualboot/uboot/selector.c) | Stripped U-Boot (`env nowhere`, `FAT write`/`QSPI`/`DMA`/`NET` disabled) packaged into `/u-boot.itb`. Evaluates `BOOT.CFG` + 2s `UART1` (`ttyS0`, `0x10c02100`, 115200 8N1) override, verifies `cold_ready == 1` (`L4WD`/cold reset checks) and `/FES/UPLOAD.BIN` headers/`fes,*` metadata, then invokes `fesdualboot`. |
-| **Linux Switcher** | [fes-os-select](../platform/cmd/fes-os-select/main.go) | Built for `aarch64` into `/usr/sbin/fes-os-select` on managed DE25 images. Validates target FITs before atomically rewriting `/FES/BOOT.CFG`. |
+| **Linux Switcher** | [fes-os-select](../platform/cmd/fes-os-select/main.go) | Built for `aarch64` into `/usr/sbin/fes-os-select` on managed DE25 images. Validates target FITs before atomically rewriting `/FES/BOOT.CFG`; `S31fes-dualboot` runs `fes-os-select ack` on startup to consume `next=linux`. |
 | **TamaGo Switcher & Policy** | [bootconfig](../platform/embedded/tamago/bootconfig/bootconfig.go), [DualBootAppliancePolicy](../platform/embedded/tamago/storagepolicy/policy.go) | Swappable-card FAT32 write access blocking writes/renames/deletes to boot FITs, Linux assets, and `/fogcast/*` while clearing one-shot `next=tamago` on startup and switching back to Linux via `Ctrl-B` (`0x02` on UART1) or `GET`/`POST /v1/boot/os` (`agentapi`). |
 | **SD Image Assembler** | [dualboot_image.py](../platform/embedded/nano/dualboot_image.py) | Converts a regular Linux SD card image into a verified dual-boot card image while proving MBR and non-FAT ext4 partitions (`0x83`) remain bit-identical. |
 
@@ -44,7 +44,7 @@ next=
 - `default`: required, `linux` or `tamago`.
 - `next`: optional (one-shot override), empty, `linux`, or `tamago`.
 - **Automatic fail-safe to Linux:** Missing or malformed `/FES/BOOT.CFG`, non-cold resets (`cold_ready == 0`), or missing/invalid `/FES/UPLOAD.BIN` always fall back to booting Linux from `/FES/LINUX.ITB`.
-- **Startup clearing:** When booted into TamaGo with writable appliance storage enabled, `fpgaload` clears `next=tamago` cleanly after reading startup configuration (leaving persistent `default` intact), so subsequent resets follow `default`.
+- **Startup clearing:** Both OSes clear their own one-shot `next=<os>` override on startup while leaving persistent `default` intact: TamaGo clears `next=tamago` after reading startup config (when writable appliance storage is enabled), and DE25 Linux runs `/etc/init.d/S31fes-dualboot` -> `/usr/sbin/fes-os-select ack --boot-dir /media/fat` to clear `next=linux` (staying inert when `/media/fat/FES/BOOT.CFG` is absent).
 
 ## Switching OSes
 
@@ -54,6 +54,7 @@ next=
   fes-os-select status
   fes-os-select select tamago --reboot          # one-shot next boot into TamaGo
   fes-os-select select tamago --persist --reboot # persistent default
+  fes-os-select ack                              # consume next=linux manually (automatic via S31fes-dualboot)
   ```
 - **From TamaGo:**
   - **UART1 serial (`ttyS0`):** Press `Ctrl-B` (`0x02`) to cleanly stop any running core, park MENU, write `next=linux`, quiesce SD, and issue a PSCI system reset.

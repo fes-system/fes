@@ -87,9 +87,15 @@ func resolveBootDir(explicit string, getenv func(string) string, mountsPath stri
 	return DetectBootDir(getenv, mountsPath)
 }
 
+type AckResult struct {
+	BootDir string `json:"boot_dir"`
+	Target  string `json:"target"`
+	Cleared bool   `json:"cleared"`
+}
+
 func run(args []string, stdout, stderr io.Writer, getenv func(string) string, mountsPath string, rebootFn func() error) error {
 	if len(args) == 0 {
-		return errors.New("usage: fes-os-select <status|select> [options]")
+		return errors.New("usage: fes-os-select <status|select|ack> [options]")
 	}
 	cmd := args[0]
 	rest := args[1:]
@@ -187,8 +193,39 @@ func run(args []string, stdout, stderr io.Writer, getenv func(string) string, mo
 		}
 		return nil
 
+	case "ack":
+		fs := flag.NewFlagSet("ack", flag.ContinueOnError)
+		fs.SetOutput(stderr)
+		bootDirFlag := fs.String("boot-dir", "", "mounted DE25 FAT boot partition")
+		jsonOut := fs.Bool("json", false, "output JSON")
+		if err := fs.Parse(rest); err != nil {
+			return err
+		}
+		if fs.NArg() != 0 {
+			return fmt.Errorf("unexpected arguments: %v", fs.Args())
+		}
+		bootDir, err := resolveBootDir(*bootDirFlag, getenv, mountsPath)
+		if err != nil {
+			return err
+		}
+		cleared, err := dualboot.ClearNextIfTarget(bootDir, dualboot.OSLinux)
+		if err != nil {
+			return err
+		}
+		if *jsonOut {
+			enc := json.NewEncoder(stdout)
+			enc.SetIndent("", "  ")
+			return enc.Encode(AckResult{
+				BootDir: bootDir,
+				Target:  dualboot.OSLinux,
+				Cleared: cleared,
+			})
+		}
+		fmt.Fprintf(stdout, "boot_dir: %s\ntarget: %s\ncleared: %t\n", bootDir, dualboot.OSLinux, cleared)
+		return nil
+
 	default:
-		return fmt.Errorf("unknown subcommand %q (expected status or select)", cmd)
+		return fmt.Errorf("unknown subcommand %q (expected status, select, or ack)", cmd)
 	}
 }
 

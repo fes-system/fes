@@ -274,3 +274,69 @@ func TestFITValidationAndSelectRefusals(t *testing.T) {
 		t.Fatalf("invalid target accepted: %v", err)
 	}
 }
+
+func TestClearNextIfTarget(t *testing.T) {
+	// 1. Matching next=linux with default=tamago is cleared while keeping default=tamago.
+	bootDir := t.TempDir()
+	if err := WriteFileAtomic(bootDir, Config{Default: OSTamago, Next: OSLinux}); err != nil {
+		t.Fatal(err)
+	}
+	cleared, err := ClearNextIfTarget(bootDir, OSLinux)
+	if err != nil || !cleared {
+		t.Fatalf("ClearNextIfTarget matching override: cleared=%v err=%v", cleared, err)
+	}
+	cfg, source, err := ReadFile(bootDir)
+	if err != nil || source != "file" || cfg.Default != OSTamago || cfg.Next != "" {
+		t.Fatalf("unexpected config after clear: cfg=%+v source=%q err=%v", cfg, source, err)
+	}
+	cleared, err = ClearNextIfTarget(bootDir, OSLinux)
+	if err != nil || cleared {
+		t.Fatalf("second ClearNextIfTarget should be a no-op: cleared=%v err=%v", cleared, err)
+	}
+
+	// 2. Non-matching next=tamago is preserved when acking linux.
+	if err := WriteFileAtomic(bootDir, Config{Default: OSLinux, Next: OSTamago}); err != nil {
+		t.Fatal(err)
+	}
+	cleared, err = ClearNextIfTarget(bootDir, OSLinux)
+	if err != nil || cleared {
+		t.Fatalf("ClearNextIfTarget must not clear other target: cleared=%v err=%v", cleared, err)
+	}
+	cfg, source, err = ReadFile(bootDir)
+	if err != nil || source != "file" || cfg.Default != OSLinux || cfg.Next != OSTamago {
+		t.Fatalf("non-matching config mutated: cfg=%+v source=%q err=%v", cfg, source, err)
+	}
+
+	// 3. Missing FES/BOOT.CFG is a safe no-op that does not create FES/.
+	emptyDir := t.TempDir()
+	cleared, err = ClearNextIfTarget(emptyDir, OSLinux)
+	if err != nil || cleared {
+		t.Fatalf("missing config should be a no-op: cleared=%v err=%v", cleared, err)
+	}
+	if _, err := os.Stat(filepath.Join(emptyDir, "FES")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("ClearNextIfTarget created FES dir when missing: err=%v", err)
+	}
+
+	// 4. Corrupt FES/BOOT.CFG is left untouched without error.
+	corruptDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(corruptDir, "FES"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	corruptBytes := []byte("corrupt-boot-cfg\n")
+	if err := os.WriteFile(filepath.Join(corruptDir, "FES", "BOOT.CFG"), corruptBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cleared, err = ClearNextIfTarget(corruptDir, OSLinux)
+	if err != nil || cleared {
+		t.Fatalf("corrupt config should be left untouched: cleared=%v err=%v", cleared, err)
+	}
+	gotCorrupt, err := os.ReadFile(filepath.Join(corruptDir, "FES", "BOOT.CFG"))
+	if err != nil || !bytes.Equal(gotCorrupt, corruptBytes) {
+		t.Fatalf("corrupt config modified: got=%q err=%v", gotCorrupt, err)
+	}
+
+	// 5. Invalid target fails closed.
+	if _, err := ClearNextIfTarget(bootDir, "other"); !errors.Is(err, ErrInvalidTarget) {
+		t.Fatalf("expected ErrInvalidTarget, got: %v", err)
+	}
+}

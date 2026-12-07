@@ -166,3 +166,70 @@ func TestCLISubcommandsDetectAndReboot(t *testing.T) {
 		t.Fatalf("unexpected stdout=%q rebootCount=%d", out.String(), rebootCount)
 	}
 }
+
+func TestCLIAckConsumesLinuxOverrideOnly(t *testing.T) {
+	noopEnv := func(string) string { return "" }
+	rebootFn := func() error { t.Fatalf("ack must not reboot"); return nil }
+
+	// 1. Consumes one-shot next=linux when default=tamago.
+	bootDir := t.TempDir()
+	if err := dualboot.WriteFileAtomic(bootDir, dualboot.Config{Default: dualboot.OSTamago, Next: dualboot.OSLinux}); err != nil {
+		t.Fatal(err)
+	}
+	var out, errBuf bytes.Buffer
+	if err := run([]string{"ack", "--boot-dir", bootDir, "--json"}, &out, &errBuf, noopEnv, "", rebootFn); err != nil {
+		t.Fatalf("ack --json failed: %v", err)
+	}
+	var res AckResult
+	if err := json.Unmarshal(out.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	if res.BootDir != bootDir || res.Target != dualboot.OSLinux || !res.Cleared {
+		t.Fatalf("unexpected ack result: %+v", res)
+	}
+	cfg, source, err := dualboot.ReadFile(bootDir)
+	if err != nil || source != "file" || cfg.Default != dualboot.OSTamago || cfg.Next != "" {
+		t.Fatalf("unexpected BOOT.CFG after ack: cfg=%+v source=%q err=%v", cfg, source, err)
+	}
+
+	// Second ack is an idempotent no-op.
+	out.Reset()
+	if err := run([]string{"ack", "--boot-dir", bootDir, "--json"}, &out, &errBuf, noopEnv, "", rebootFn); err != nil {
+		t.Fatalf("second ack failed: %v", err)
+	}
+	if err := json.Unmarshal(out.Bytes(), &res); err != nil {
+		t.Fatal(err)
+	}
+	if res.Cleared {
+		t.Fatalf("expected cleared=false on second ack, got %+v", res)
+	}
+
+	// 2. Preserves next=tamago when acknowledging Linux boot.
+	if err := dualboot.WriteFileAtomic(bootDir, dualboot.Config{Default: dualboot.OSLinux, Next: dualboot.OSTamago}); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := run([]string{"ack", "--boot-dir", bootDir}, &out, &errBuf, noopEnv, "", rebootFn); err != nil {
+		t.Fatalf("ack failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "cleared: false") {
+		t.Fatalf("expected cleared: false in stdout, got %q", out.String())
+	}
+	cfg, source, err = dualboot.ReadFile(bootDir)
+	if err != nil || source != "file" || cfg.Default != dualboot.OSLinux || cfg.Next != dualboot.OSTamago {
+		t.Fatalf("ack modified non-matching next=tamago: cfg=%+v source=%q err=%v", cfg, source, err)
+	}
+
+	// 3. Absent FES/BOOT.CFG returns cleared=false without creating FES/BOOT.CFG.
+	absentDir := t.TempDir()
+	out.Reset()
+	if err := run([]string{"ack", "--boot-dir", absentDir}, &out, &errBuf, noopEnv, "", rebootFn); err != nil {
+		t.Fatalf("ack on absent BOOT.CFG failed: %v", err)
+	}
+	if !strings.Contains(out.String(), "cleared: false") {
+		t.Fatalf("expected cleared: false on absent config, got %q", out.String())
+	}
+	if _, err := os.Stat(filepath.Join(absentDir, "FES", "BOOT.CFG")); !os.IsNotExist(err) {
+		t.Fatalf("ack created FES/BOOT.CFG unexpectedly: %v", err)
+	}
+}

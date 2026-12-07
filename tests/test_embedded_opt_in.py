@@ -118,4 +118,3 @@ class EmbeddedOptInTests(unittest.TestCase):
                              cwd=ROOT, capture_output=True, text=True)
         self.assertNotEqual(run.returncode, 0)
         self.assertIn(experiment.VARIABLE + "=1", run.stderr)
-

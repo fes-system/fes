@@ -116,3 +116,28 @@ func Select(bootDir, target string, persist bool) (SelectResult, error) {
 		Persist:    persist,
 	}, nil
 }
+
+// ClearNextIfTarget clears next=<target> at startup when FES/BOOT.CFG is
+// present, valid, and matches target. Missing or corrupt configs are left
+// untouched without error.
+func ClearNextIfTarget(bootDir, target string) (bool, error) {
+	if !ValidTarget(target) {
+		return false, fmt.Errorf("%w: %q", ErrInvalidTarget, target)
+	}
+	info, err := os.Stat(bootDir)
+	if err != nil {
+		return false, err
+	}
+	if !info.IsDir() {
+		return false, fmt.Errorf("dualboot: %q is not a directory", bootDir)
+	}
+	cfg, source, err := ReadFile(bootDir)
+	if err != nil || source != "file" || cfg.Next != target {
+		return false, nil
+	}
+	cfg.Next = ""
+	if err := WriteFileAtomic(bootDir, cfg); err != nil {
+		return false, err
+	}
+	return true, nil
+}
