@@ -9,12 +9,12 @@ import xml.etree.ElementTree as ET
 import computer_model
 import reader_memory
 
-BOARD_REVISION = '79d616e85e19d65f0d645b67a85ffe7e142dcdfc'
+BOARD_REVISION = '82e60cfbd4cd2c949e63fe8b39760679328a0e78'
 
 CORE_INPUTS = (
-    'sources/misteross/cores/fes-zx81/rtl/zx81_machine.sv',
-    'sources/misteross/cores/fes-zx81/rtl/zx81_machine_clock.v',
-    'sources/misteross/cores/fes-common/rtl/fes_computer_mailbox.v',
+    'sources/misteross/boards/de25nano/shared-rtl/zx81_machine.sv',
+    'sources/misteross/boards/de25nano/shared-rtl/zx81_machine_clock.v',
+    'sources/misteross/boards/de25nano/shared-rtl/fes_computer_mailbox.v',
 )
 FILES = ('fes_de25_rom.sv', 'fes_de25_rom_hw.tcl', 'fes_embedded_rom.sv',
          'fes_embedded_rom_csr.sv', 'generated/fes_embedded_rom.vh')

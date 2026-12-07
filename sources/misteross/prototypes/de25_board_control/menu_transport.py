@@ -5,7 +5,7 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 import reset_domains
 
-BOARD_REVISION='79d616e85e19d65f0d645b67a85ffe7e142dcdfc'
+BOARD_REVISION='82e60cfbd4cd2c949e63fe8b39760679328a0e78'
 PREFIX='sources/misteross/prototypes/de25_board_control/'
 PIPELINE='sources/misteross/prototypes/embedded_control/'
 VIDEO='sources/misteross/cores/fes-menu/rtl/'
@@ -77,6 +77,7 @@ def install(project,inputs,sources,script):
     script=_replace(script,ends[0],PARENT+ends[0])
     path=project/'golden_top.v';top=path.read_text()
     top=_replace(top,'qsys_top soc_inst (','wire menu_pixel_reset_n;\nqsys_top soc_inst (\n .fes_menu_pixel_reset_reset_n(menu_pixel_reset_n),')
+    top=_replace(top,'.fes_computer_video_ready(computer_video_ready),\n','')
     top=_replace(top,'.pixel_clk(computer_pixel_clk),','.pixel_clk(computer_pixel_clk), .pixel_reset_n(menu_pixel_reset_n),')
     path.write_text(top)
     return script
@@ -97,6 +98,7 @@ def verify(project,inputs,sources):
         raise ValueError('menu clock/reset/video routing changed')
     top=(project/'golden_top.v').read_text()
     if (top.count('.fes_menu_pixel_reset_reset_n(menu_pixel_reset_n)')!=1 or
+        '.fes_computer_video_ready' in top or
         top.count('.pixel_reset_n(menu_pixel_reset_n)')!=1 or
         top.count('.fes_computer_pixel_clk_clk(computer_pixel_clk)')!=1):raise ValueError('menu clock/reset top ports changed')
     if inputs['computer']['source_sha256'].get('clocks.sdc')!=hashlib.sha256(sources[PREFIX+'menu_clocks.sdc']).hexdigest():

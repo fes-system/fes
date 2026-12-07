@@ -50,6 +50,32 @@ def rom_images(model, sources):
     return {'zx8x.hex': hex_file, 'zx8x.mif': mif_file}
 
 
+def generated_rom_images(model, project, inputs):
+    """Verify and read open-ROM firmware generated during project capture."""
+    if checked(model) != 'zx81':
+        raise ValueError('open firmware currently supports only zx81')
+    generated = inputs.get('computer', {}).get('generated_firmware')
+    if not isinstance(generated, dict) or generated.get('model') != 'zx81':
+        raise ValueError('captured project lacks generated open ZX81 firmware')
+    expected = generated.get('generated_sha256')
+    if not isinstance(expected, dict) or set(expected) != set(COMBINED_SHA):
+        raise ValueError('captured generated firmware digest keys differ')
+    images = {}
+    for name in COMBINED_SHA:
+        data = (project / name).read_bytes()
+        digest = hashlib.sha256(data).hexdigest()
+        if (digest != expected[name] or
+                (project / 'fes_mailbox' / name).read_bytes() != data or
+                inputs['computer']['source_sha256'].get(name) != expected[name]):
+            raise ValueError('project computer firmware differs: ' + name)
+        images[name] = data
+    return images
+
+
+def _has_legacy_rom(sources):
+    return all((ROM_PATH + name) in sources for name in COMBINED_SHA)
+
+
 def install(output, inputs, sources, model):
     """Install derived firmware and record the actual synthesis/model inputs."""
     checked(model)
@@ -61,10 +87,13 @@ def install(output, inputs, sources, model):
     qsf += ''.join('set_global_assignment -name VERILOG_MACRO ' + macro + '\n'
                    for macro in macros(model))
     qsf_path.write_text(qsf)
-    for name, data in rom_images(model, sources).items():
-        (project / name).write_bytes(data)
-        (project / 'fes_mailbox' / name).write_bytes(data)
-        inputs['computer']['source_sha256'][name] = hashlib.sha256(data).hexdigest()
+    if _has_legacy_rom(sources):
+        for name, data in rom_images(model, sources).items():
+            (project / name).write_bytes(data)
+            (project / 'fes_mailbox' / name).write_bytes(data)
+            inputs['computer']['source_sha256'][name] = hashlib.sha256(data).hexdigest()
+    else:
+        generated_rom_images(model, project, inputs)
     inputs['computer_model'] = model
 
 
@@ -75,7 +104,8 @@ def verify(project, inputs, sources):
     actual = re.findall(r'\bZX81_MODEL_\w+(?:=\w+)?', qsf)
     if actual != macros(model):
         raise ValueError('project computer model macro differs')
-    for name, data in rom_images(model, sources).items():
+    images = rom_images(model, sources) if _has_legacy_rom(sources) else generated_rom_images(model, project, inputs)
+    for name, data in images.items():
         if (inputs['computer']['source_sha256'].get(name) != hashlib.sha256(data).hexdigest() or
                 any((project / directory / name).read_bytes() != data
                     for directory in ('', 'fes_mailbox'))):

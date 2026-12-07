@@ -20,17 +20,17 @@ class HDMIControlTests(unittest.TestCase):
     def test_wrapper_derivation_requires_the_reviewed_source(self):
         # Disabled on fes-system/fes (Deano, 2026-12-06): the reviewed board revision is DeanoC/fes
         # history that the one-commit snapshot does not carry.
-        if subprocess.run(["git", "cat-file", "-e", "79d616e85e19d65f0d645b67a85ffe7e142dcdfc^{commit}"], cwd=ROOT,
+        if subprocess.run(["git", "cat-file", "-e", "82e60cfbd4cd2c949e63fe8b39760679328a0e78^{commit}"], cwd=ROOT,
                           capture_output=True).returncode:
-            self.skipTest("79d616e8 is not in this repository's history")
-        source=subprocess.check_output(['git','show','79d616e85e19d65f0d645b67a85ffe7e142dcdfc:'+hdmi.BOARD_SOURCE],cwd=ROOT)
+            self.skipTest("82e60cfbd is not in this repository's history")
+        source=subprocess.check_output(['git','show','82e60cfbd4cd2c949e63fe8b39760679328a0e78:'+hdmi.BOARD_SOURCE],cwd=ROOT)
         self.assertIn(b'.HDMI_TX_INT(hdmi_irq_sync[1])',hdmi.board(source))
         with self.assertRaises(ValueError):hdmi.board(source+b'changed\n')
 
     def test_captured_wrapper_and_ownership_edits_are_checked(self):
         archive=os.environ.get('FES_DE25_VENDOR_ARCHIVE')
         if not archive:self.skipTest('set FES_DE25_VENDOR_ARCHIVE to the pinned resource archive')
-        source=subprocess.check_output(['git','show','79d616e85e19d65f0d645b67a85ffe7e142dcdfc:'+hdmi.BOARD_SOURCE],cwd=ROOT)
+        source=subprocess.check_output(['git','show','82e60cfbd4cd2c949e63fe8b39760679328a0e78:'+hdmi.BOARD_SOURCE],cwd=ROOT)
         with tempfile.TemporaryDirectory() as temporary:
             project=Path(temporary);p=project/'fes_mailbox/board.v';p.parent.mkdir();p.write_bytes(source)
             inputs={'computer':{'source_sha256':{}}};sources={hdmi.BOARD_SOURCE:source}
