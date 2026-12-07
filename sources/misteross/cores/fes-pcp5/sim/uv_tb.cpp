@@ -133,14 +133,18 @@ static void shifts_and_memory_alu() {
     check(!immediate.cpu.retire_count && immediate.cpu.pc==5 && immediate.reg(0)==2,
           "C1 consumed a missing count byte");
     immediate.step();
-    check(immediate.cpu.retire_count==2 && immediate.cpu.pc==11 && immediate.reg(0)==0,
-          "C1 masked count or forwarded zero flag");
+    check(immediate.cpu.retire_count==1 && immediate.cpu.pc==8 && immediate.reg(0)==0,
+          "C1 masked count or dependent JZ boundary");
+    immediate.step();
+    check(immediate.cpu.pc==11, "JZ lost the committed shift result");
 
     Machine implicit({0xb8,1,0,0,0, 0xd1,0xc8, 0x72,1, 0xf4,0xf4}); // ROR EAX,1; JC
     implicit.step(5);
     implicit.step();
-    check(implicit.cpu.retire_count==2 && implicit.cpu.pc==10 && implicit.reg(0)==0x80000000,
-          "D1 count depended on the following opcode or lost forwarded carry");
+    check(implicit.cpu.retire_count==1 && implicit.cpu.pc==7 && implicit.reg(0)==0x80000000,
+          "D1 count depended on the following opcode or crossed the JC boundary");
+    implicit.step();
+    check(implicit.cpu.pc==10, "JC lost the committed rotate carry");
 
     for (const Bytes& code : {Bytes{0x66,0xc1,0xe0,3}, Bytes{0xc1,0x20,3}, Bytes{0xd3,0xe0}}) {
         Machine unsupported(code);
@@ -149,6 +153,40 @@ static void shifts_and_memory_alu() {
               !unsupported.cpu.mem_valid && unsupported.cpu.eflags==2,
               "unsupported shift issued on the fast path");
     }
+}
+
+static void conditional_branch_pairs() {
+    for (uint8_t branch : {0x7f,0x77,0x72,0x7c}) { // JG, JA, JB, JL
+        Machine compare({0xb8,0,0,0,0x80, 0x83,0xf8,1, branch,1, 0xf4,0xf4});
+        compare.step(5);
+        compare.step();
+        const bool taken = branch==0x77 || branch==0x7c; // 80000000h vs 1
+        check(compare.cpu.retire_count==2 && compare.cpu.pc==10+unsigned(taken),
+              "signed or unsigned compare branch lost the result or pair");
+    }
+
+    Machine parity({0x31,0xc0, 0x7a,1, 0xf4,0xf4}); // XOR EAX,EAX; JP
+    parity.step();
+    check(parity.cpu.retire_count==1 && parity.cpu.pc==2 && (parity.cpu.eflags & 4),
+          "dependent parity branch retired with U");
+    parity.step();
+    check(parity.cpu.retire_count==1 && parity.cpu.retire_pc0==2 && parity.cpu.pc==5,
+          "JP did not branch on committed parity");
+
+    Machine independent({0x40, 0x73,1, 0xf4,0xf4}); // INC EAX preserves CF; JNC
+    independent.step();
+    check(independent.cpu.retire_count==2 && independent.cpu.pc==4 && independent.reg(0)==1,
+          "independent carry branch lost its pair");
+
+    Machine load({0x83,0x38,0, 0x74,1, 0xf4,0xf4}); // CMP dword [EAX],0; JZ
+    load.step(16,true,true);
+    check(load.cpu.pc==0 && !load.cpu.retire_count && load.cpu.eflags==2 && load.cpu.stop_reason==2,
+          "faulting memory compare committed its flags or branch");
+    load.resume(0); load.step();
+    check(load.cpu.retire_count==1 && load.cpu.pc==3 && (load.cpu.eflags & 0x40),
+          "retried compare crossed its branch boundary");
+    load.step();
+    check(load.cpu.pc==6, "JZ did not use the successfully retried compare");
 }
 
 struct State {
@@ -289,6 +327,7 @@ int main() {
         writable_instruction_bytes();
         external_architecture();
         shifts_and_memory_alu();
+        conditional_branch_pairs();
         stack_restart();
         stack_frame_and_indirect_control();
         randomized_oracle(false);
