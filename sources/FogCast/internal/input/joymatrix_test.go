@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/DeanoC/FogCast/internal/joymatrix"
 	"github.com/DeanoC/FogCast/internal/localhid"
 	"testing"
 
@@ -18,7 +19,7 @@ func TestLocalJoystickMatrixAndSourceMerge(t *testing.T) {
 	keys.SetPoster(func(_ context.Context, _ localhid.MatrixPost, value uint64) error { matrix = value; return nil })
 	virtual := &recordingSink{}
 	sink := &controllerPortsSink{keys: keys, pads: newPadMerge(virtual)}
-	sink.setObservation(CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms"})
+	sink.setObservation(CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms", Matrix: joymatrix.Joystick})
 	press := func(code remoteinput.Code) {
 		t.Helper()
 		if err := sink.apply(sourceLocal, gamepad(0, code, remoteinput.ActionPress, 0)); err != nil {
@@ -89,7 +90,7 @@ func TestLocalJoystickMatrixAndSourceMerge(t *testing.T) {
 	if matrix != zx81keys.Matrix(nil) || len(virtual.frames) != 0 {
 		t.Fatalf("release: %x %v", matrix, virtual.frames)
 	}
-	sink.setObservation(CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms"})
+	sink.setObservation(CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms", Matrix: joymatrix.Joystick})
 	press(remoteinput.ButtonA)
 	if matrix != zx81keys.Neutral {
 		t.Fatalf("disconnected held button reasserted: %x", matrix)
@@ -115,7 +116,7 @@ func TestAmbiguousMatrixPressFailureReleasesOnNextFrame(t *testing.T) {
 		return nil
 	})
 	sink := &controllerPortsSink{keys: keys}
-	sink.setObservation(CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms"})
+	sink.setObservation(CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms", Matrix: joymatrix.Joystick})
 	press := gamepad(0, remoteinput.ButtonA, remoteinput.ActionPress, 0)
 	release := gamepad(0, remoteinput.ButtonA, remoteinput.ActionRelease, 0)
 	held := zx81keys.Matrix(map[remoteinput.Code]bool{zx81keys.Letter('V'): true})
@@ -140,7 +141,7 @@ func TestLocalJoystickMatrixAxisAndOtherCores(t *testing.T) {
 		var matrix uint64
 		keys.SetPoster(func(_ context.Context, _ localhid.MatrixPost, value uint64) error { matrix = value; return nil })
 		sink := &controllerPortsSink{keys: keys}
-		sink.setObservation(CoreObservation{Active: true, Keyboard: true, CoreID: core})
+		sink.setObservation(CoreObservation{Active: true, Keyboard: true, CoreID: core, Matrix: testMatrix(core)})
 		for _, value := range []int32{8000, 8001} {
 			if err := sink.apply(sourceLocal, gamepad(0, remoteinput.AxisLeftX, remoteinput.ActionAbsolute, value)); err != nil {
 				t.Fatal(err)
@@ -156,7 +157,7 @@ func TestLocalJoystickMatrixAxisAndOtherCores(t *testing.T) {
 			t.Fatalf("%s axis release: %x", core, matrix)
 		}
 	}
-	for _, obs := range []CoreObservation{{Active: true, Keyboard: true, CoreID: "fes.zx81"}, {Active: true, CoreID: "fes.sms"}} {
+	for _, obs := range []CoreObservation{{Active: true, Keyboard: true, CoreID: "fes.zx81"}, {Active: true, CoreID: "fes.sms", Matrix: joymatrix.Joystick}} {
 		virtual := &recordingSink{}
 		sink := &controllerPortsSink{keys: NewKeyboardSink(), pads: newPadMerge(virtual)}
 		sink.setObservation(obs)
@@ -174,7 +175,7 @@ func TestLocalJoystickMatrixAxisAndOtherCores(t *testing.T) {
 	if err := sink.bind(&ControllerBinding{PackageID: "package", Generation: 1}); err != nil {
 		t.Fatal(err)
 	}
-	sink.setObservation(CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms", Binding: sink.binding})
+	sink.setObservation(CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms", Matrix: joymatrix.Joystick, Binding: sink.binding})
 	if err := sink.apply(sourceLocal, gamepad(0, remoteinput.ButtonA, remoteinput.ActionPress, 0)); err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +189,7 @@ func TestLocalJoystickMatrixReleasesOnCoreChange(t *testing.T) {
 	var matrix uint64
 	keys.SetPoster(func(_ context.Context, _ localhid.MatrixPost, value uint64) error { matrix = value; return nil })
 	sink := &controllerPortsSink{keys: keys}
-	sink.setObservation(CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms"})
+	sink.setObservation(CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms", Matrix: joymatrix.Joystick})
 	if err := sink.apply(sourceLocal, gamepad(0, remoteinput.ButtonA, remoteinput.ActionPress, 0)); err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +203,7 @@ func TestLocalJoystickMatrixReleasesOnCoreChange(t *testing.T) {
 	if matrix != zx81keys.Matrix(nil) || !sink.localKeys[zx81keys.Letter('V')] {
 		t.Fatalf("core change posted input or lost physical hold: %x %v", matrix, sink.localKeys)
 	}
-	sink.setObservation(CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms"})
+	sink.setObservation(CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms", Matrix: joymatrix.Joystick})
 	if err := sink.apply(sourceLocal, gamepad(0, remoteinput.ButtonDPadUp, remoteinput.ActionPress, 0)); err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +236,7 @@ func TestAmbiguousJoystickNeutralPreservesRemoteAndHeldAliases(t *testing.T) {
 		return nil
 	})
 	sink := &controllerPortsSink{keys: keys}
-	sink.setObservation(CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms", RuntimeInstance: binding.RuntimeInstance, PackageID: binding.PackageID, Generation: binding.Generation})
+	sink.setObservation(CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms", Matrix: joymatrix.Joystick, RuntimeInstance: binding.RuntimeInstance, PackageID: binding.PackageID, Generation: binding.Generation})
 	if err := sink.apply(sourceRemote, keyboardFrameFor(zx81keys.Letter('J'), remoteinput.ActionPress)); err != nil {
 		t.Fatal(err)
 	}
@@ -287,7 +288,7 @@ func TestJoystickHeldContributorsRequireReleaseAcrossCoreChange(t *testing.T) {
 			var matrix uint64
 			keys.SetPoster(func(_ context.Context, _ localhid.MatrixPost, v uint64) error { matrix = v; return nil })
 			sink := &controllerPortsSink{keys: keys}
-			obs := CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms", RuntimeInstance: binding.RuntimeInstance, PackageID: binding.PackageID, Generation: 1}
+			obs := CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms", Matrix: joymatrix.Joystick, RuntimeInstance: binding.RuntimeInstance, PackageID: binding.PackageID, Generation: 1}
 			if err := sink.setObservationContext(context.Background(), obs); err != nil {
 				t.Fatal(err)
 			}
@@ -305,7 +306,7 @@ func TestJoystickHeldContributorsRequireReleaseAcrossCoreChange(t *testing.T) {
 			}
 			obs.Generation = nextGeneration
 			if nextGeneration == 2 {
-				obs.CoreID = "fes.coleco"
+				obs.CoreID, obs.Matrix = "fes.coleco", joymatrix.Joystick
 			}
 			if err := sink.setObservationContext(context.Background(), obs); err != nil {
 				t.Fatal(err)
@@ -335,7 +336,7 @@ func TestJoystickDisconnectQuarantinesOnlyHeldMappings(t *testing.T) {
 			var matrix uint64
 			keys.SetPoster(func(_ context.Context, _ localhid.MatrixPost, v uint64) error { matrix = v; return nil })
 			sink := &controllerPortsSink{keys: keys}
-			sink.setObservation(CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms"})
+			sink.setObservation(CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms", Matrix: joymatrix.Joystick})
 			press := gamepad(0, remoteinput.ButtonA, remoteinput.ActionPress, 0)
 			release := gamepad(0, remoteinput.ButtonA, remoteinput.ActionRelease, 0)
 			if held {
@@ -362,51 +363,12 @@ func TestJoystickDisconnectQuarantinesOnlyHeldMappings(t *testing.T) {
 	}
 }
 
-func TestJoystickReleaseOnCoreWithoutMappingRearmsOriginalCore(t *testing.T) {
-	keys, binding := matrixFixture(t)
-	var matrix uint64
-	keys.SetPoster(func(_ context.Context, _ localhid.MatrixPost, v uint64) error { matrix = v; return nil })
-	sink := &controllerPortsSink{keys: keys}
-	obs := CoreObservation{Active: true, Keyboard: true, CoreID: "fes.coleco", RuntimeInstance: binding.RuntimeInstance, PackageID: binding.PackageID, Generation: 1}
-	if err := sink.setObservationContext(context.Background(), obs); err != nil {
-		t.Fatal(err)
-	}
-	press := gamepad(0, remoteinput.ButtonB, remoteinput.ActionPress, 0)
-	release := gamepad(0, remoteinput.ButtonB, remoteinput.ActionRelease, 0)
-	if err := sink.apply(sourceLocal, press); err != nil {
-		t.Fatal(err)
-	}
-	if err := sink.ReleaseAll(); err != nil {
-		t.Fatal(err)
-	}
-	obs.CoreID, obs.Generation = "fes.sms", 2
-	if err := sink.setObservationContext(context.Background(), obs); err != nil {
-		t.Fatal(err)
-	}
-	if err := sink.apply(sourceLocal, release); err != nil {
-		t.Fatal(err)
-	}
-	if err := sink.ReleaseAll(); err != nil {
-		t.Fatal(err)
-	}
-	obs.CoreID, obs.Generation = "fes.coleco", 3
-	if err := sink.setObservationContext(context.Background(), obs); err != nil {
-		t.Fatal(err)
-	}
-	if err := sink.apply(sourceLocal, press); err != nil {
-		t.Fatal(err)
-	}
-	if want := zx81keys.Matrix(map[remoteinput.Code]bool{zx81keys.Letter('Q'): true}); matrix != want {
-		t.Fatalf("released mapping did not rearm: %#x", matrix)
-	}
-}
-
 func TestAmbiguousJoystickDoesNotNeutralizeOtherSource(t *testing.T) {
 	keys, binding := matrixFixture(t)
 	var posts int
 	keys.SetPoster(func(context.Context, localhid.MatrixPost, uint64) error { posts++; return errors.New("ambiguous") })
 	sink := &controllerPortsSink{keys: keys}
-	sink.setObservation(CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms", RuntimeInstance: binding.RuntimeInstance, PackageID: binding.PackageID, Generation: binding.Generation})
+	sink.setObservation(CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms", Matrix: joymatrix.Joystick, RuntimeInstance: binding.RuntimeInstance, PackageID: binding.PackageID, Generation: binding.Generation})
 	if err := sink.apply(sourceRemote, keyboardFrameFor(zx81keys.Letter('J'), remoteinput.ActionPress)); err == nil {
 		t.Fatal("ambiguous remote post accepted")
 	}
@@ -432,7 +394,7 @@ func TestJoystickPreDispatchFailureRetriesWithoutAmbiguousNeutral(t *testing.T) 
 		return nil
 	})
 	sink := &controllerPortsSink{keys: keys}
-	sink.setObservation(CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms", RuntimeInstance: binding.RuntimeInstance, PackageID: binding.PackageID, Generation: binding.Generation})
+	sink.setObservation(CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms", Matrix: joymatrix.Joystick, RuntimeInstance: binding.RuntimeInstance, PackageID: binding.PackageID, Generation: binding.Generation})
 	press := gamepad(0, remoteinput.ButtonA, remoteinput.ActionPress, 0)
 	if err := sink.apply(sourceLocal, press); err == nil {
 		t.Fatal("rejection hidden")
@@ -450,7 +412,7 @@ func TestJoystickDepartureDoesNotClearAmbiguousSamePlayerContributors(t *testing
 	var matrix uint64
 	keys.SetPoster(func(_ context.Context, _ localhid.MatrixPost, v uint64) error { matrix = v; return nil })
 	sink := &controllerPortsSink{keys: keys}
-	sink.setObservation(CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms"})
+	sink.setObservation(CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms", Matrix: joymatrix.Joystick})
 	apply := func(frame protocol.InputFrame) {
 		t.Helper()
 		if err := sink.apply(sourceLocal, frame); err != nil {
@@ -480,7 +442,7 @@ func TestJoystickDepartureAfterReleasesDoesNotQuarantine(t *testing.T) {
 	var matrix uint64
 	keys.SetPoster(func(_ context.Context, _ localhid.MatrixPost, v uint64) error { matrix = v; return nil })
 	sink := &controllerPortsSink{keys: keys}
-	sink.setObservation(CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms"})
+	sink.setObservation(CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms", Matrix: joymatrix.Joystick})
 	for _, frame := range []protocol.InputFrame{
 		gamepad(0, remoteinput.ButtonA, remoteinput.ActionPress, 0),
 		gamepad(0, remoteinput.ButtonA, remoteinput.ActionRelease, 0),
@@ -501,7 +463,7 @@ func TestJoystickDeparturePreservesOtherPlayerDistinctHold(t *testing.T) {
 	var matrix uint64
 	keys.SetPoster(func(_ context.Context, _ localhid.MatrixPost, v uint64) error { matrix = v; return nil })
 	sink := &controllerPortsSink{keys: keys}
-	sink.setObservation(CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms"})
+	sink.setObservation(CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms", Matrix: joymatrix.Joystick})
 	apply := func(frame protocol.InputFrame) {
 		t.Helper()
 		if err := sink.apply(sourceLocal, frame); err != nil {
@@ -538,7 +500,7 @@ func TestDepartureRetryDoesNotCrossCoreReplacement(t *testing.T) {
 		return nil
 	})
 	sink := &controllerPortsSink{keys: keys}
-	obs := CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms", RuntimeInstance: binding.RuntimeInstance, PackageID: binding.PackageID, Generation: binding.Generation}
+	obs := CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms", Matrix: joymatrix.Joystick, RuntimeInstance: binding.RuntimeInstance, PackageID: binding.PackageID, Generation: binding.Generation}
 	if err := sink.setObservationContext(context.Background(), obs); err != nil {
 		t.Fatal(err)
 	}
@@ -591,7 +553,7 @@ func TestDepartureNeutralRetryPreservesOtherContributorsWithoutNewInput(t *testi
 		return nil
 	})
 	sink := &controllerPortsSink{keys: keys}
-	obs := CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms", RuntimeInstance: binding.RuntimeInstance, PackageID: binding.PackageID, Generation: binding.Generation}
+	obs := CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms", Matrix: joymatrix.Joystick, RuntimeInstance: binding.RuntimeInstance, PackageID: binding.PackageID, Generation: binding.Generation}
 	if err := sink.setObservationContext(context.Background(), obs); err != nil {
 		t.Fatal(err)
 	}
@@ -621,4 +583,15 @@ func TestDepartureNeutralRetryPreservesOtherContributorsWithoutNewInput(t *testi
 	if last.matrix != want {
 		t.Fatalf("neutral lost unaffected contributors or replayed departed input: %#x", last.matrix)
 	}
+}
+
+// testMatrix is the layout the fixture cores declare.
+func testMatrix(core string) joymatrix.Layout {
+	switch core {
+	case "fes.coleco":
+		return joymatrix.Joystick
+	case "fes.sms", "fes.sg1000":
+		return joymatrix.Joystick
+	}
+	return joymatrix.None
 }

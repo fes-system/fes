@@ -113,7 +113,7 @@ The exact media SHA-256 is
 The embedded bytes and license are retained under
 `catalog/seeds/coleco-controllers.{hex,LICENSE}` for migration. The diagnostic
 continuously displays both players' joystick and keypad bytes, making
-directions, Fire 1, and Fire 2 visible through the existing keyboard transport.
+directions, Fire 1, and Fire 2 visible through the controller ports.
 It is a controls diagnostic, not a retail-game compatibility claim. The
 explicit `core-media` operation remains available for development uploads.
 No default ZX81 tape is selected.

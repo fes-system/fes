@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/DeanoC/FogCast/internal/bridge"
+	"github.com/DeanoC/FogCast/internal/joymatrix"
 	"github.com/DeanoC/FogCast/internal/localhid"
 	"github.com/DeanoC/FogCast/internal/zx81keys"
 	"github.com/DeanoC/FogCast/protocol"
@@ -217,7 +218,7 @@ func TestMatrixOldRemoteBindingCannotPostAfterRuntimeRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	newInstance := strings.Repeat("c", 32)
-	if err := ports.setObservationContext(context.Background(), CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms", RuntimeInstance: newInstance, PackageID: old.PackageID, Generation: old.Generation}); err != nil {
+	if err := ports.setObservationContext(context.Background(), CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms", Matrix: joymatrix.Joystick, RuntimeInstance: newInstance, PackageID: old.PackageID, Generation: old.Generation}); err != nil {
 		t.Fatal(err)
 	}
 	if err := remote.Apply(frame); err == nil {

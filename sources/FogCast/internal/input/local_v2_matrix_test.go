@@ -10,6 +10,7 @@ import (
 
 	"github.com/DeanoC/FogCast/internal/bridge"
 	"github.com/DeanoC/FogCast/internal/hidkeys"
+	"github.com/DeanoC/FogCast/internal/joymatrix"
 	"github.com/DeanoC/FogCast/internal/kitlease"
 	"github.com/DeanoC/FogCast/internal/localhid"
 	"github.com/DeanoC/FogCast/internal/zx81keys"
@@ -67,7 +68,7 @@ func newV2MatrixFixture(t *testing.T, packageID string) *v2MatrixFixture {
 		return validate(ctx)
 	})
 	f.c.ObserveCore(func(context.Context) (CoreObservation, error) {
-		return CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms", RuntimeInstance: f.req.RuntimeInstance, PackageID: f.req.PackageID, Generation: f.req.CoreGeneration}, nil
+		return CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms", Matrix: joymatrix.Joystick, RuntimeInstance: f.req.RuntimeInstance, PackageID: f.req.PackageID, Generation: f.req.CoreGeneration}, nil
 	})
 	return f
 }
@@ -289,7 +290,7 @@ func TestLocalV2MatrixConcurrentQueueAdmissionOnlyOnce(t *testing.T) {
 
 func TestMatrixLocalQueuedTransitionFencesBeforeWrite(t *testing.T) {
 	f := newV2MatrixFixture(t, strings.Repeat("b", 64))
-	obs := CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms", RuntimeInstance: f.req.RuntimeInstance, PackageID: f.req.PackageID, Generation: f.req.CoreGeneration}
+	obs := CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms", Matrix: joymatrix.Joystick, RuntimeInstance: f.req.RuntimeInstance, PackageID: f.req.PackageID, Generation: f.req.CoreGeneration}
 	if err := f.c.ports.setObservationContext(context.Background(), obs); err != nil {
 		t.Fatal(err)
 	}
