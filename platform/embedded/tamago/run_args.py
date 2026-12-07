@@ -18,6 +18,8 @@ def build_parser(root, doc):
     parser.add_argument("--package-id", help="independently expected package ID for the Nano sdpackages diagnostic")
     parser.add_argument("--sd-write-plan", type=Path, help="independently bound spare-card plan; Nano sdwrite or sdfile only")
     parser.add_argument("--writable-storage-plan", type=Path, help="trusted card/recovery plan for the selected native Tenfoot installer")
+    parser.add_argument("--appliance-writable-storage", action="store_true",
+                        help="dual-boot appliance writable FAT mount without build-time card CID/MBR pinning (mutually exclusive with --writable-storage-plan)")
     parser.add_argument("--sd-transfer-clock", type=int, choices=(25000000, 50000000), default=0,
                         help="opt in to 25 MHz or 50 MHz data transfers for bound Nano sdfile or writable native Tenfoot")
     parser.add_argument("--sd-bus-width", type=int, choices=(1, 4), default=1,
@@ -149,7 +151,7 @@ def parse_and_validate_args(root, require_experiment, doc, argv=None):
         parser.error("native upload shell requires --board de25-nano")
     if args.arm64_features:
         parser.error("--arm64-features requires --board de25-nano")
-    if args.sd_write_plan is not None or args.writable_storage_plan is not None or args.program in ("sdwrite", "sdfile") or args.sd_scratch_inspect or args.sd_transfer_clock:
+    if args.sd_write_plan is not None or args.writable_storage_plan is not None or args.appliance_writable_storage or args.program in ("sdwrite", "sdfile") or args.sd_scratch_inspect or args.sd_transfer_clock:
         parser.error("SD write diagnostics require --board de25-nano")
     if args.sd_bus_width != 1 or args.sd_multi_block or args.sd_cmd23 or args.sd_adma2:
         parser.error("SD transport options require --board de25-nano")

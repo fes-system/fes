@@ -49,7 +49,7 @@ func OpenStorage() (block.Device, error) {
 // OpenStorageWithOptions opens read-only Nano storage with explicit opt-in
 // SDHCI clock, 4-bit bus width, and multi-block modes.
 func OpenStorageWithOptions(opts StorageOptions) (block.Device, error) {
-	return openStorage(sdhci.Identity{}, opts)
+	return openStorage(sdhci.Identity{}, false, opts)
 }
 
 // OpenWritableStorage is used only by separately bound SD write diagnostics.
@@ -70,10 +70,17 @@ func OpenWritableStorageWithOptions(expected sdhci.Identity, opts StorageOptions
 	if expected == (sdhci.Identity{}) {
 		return nil, fmt.Errorf("de25-nano: expected writable card required")
 	}
-	return openStorage(expected, opts)
+	return openStorage(expected, false, opts)
 }
 
-func openStorage(writeCard sdhci.Identity, opts StorageOptions) (*sdcontrol.Session, error) {
+// OpenApplianceWritableStorageWithOptions opens bounded writable Nano storage
+// using the discovered card's CID and CSD v2 capacity. Callers must still bind
+// the returned session through storagepolicy.MountAppliance.
+func OpenApplianceWritableStorageWithOptions(opts StorageOptions) (*sdcontrol.Session, error) {
+	return openStorage(sdhci.Identity{}, true, opts)
+}
+
+func openStorage(writeCard sdhci.Identity, allowApplianceWrites bool, opts StorageOptions) (*sdcontrol.Session, error) {
 	if opts.TransferClockHz != 0 && opts.TransferClockHz != 25000000 && opts.TransferClockHz != 50000000 {
 		return nil, fmt.Errorf("de25-nano: unsupported SD transfer clock")
 	}
@@ -105,7 +112,8 @@ func openStorage(writeCard sdhci.Identity, opts StorageOptions) (*sdcontrol.Sess
 	}
 	// DE25-Nano manual revB, Figure 3-28/Table 3-23: microSD CLK/CMD/DAT[3:0]
 	// pass through the level translator; no socket write-protect input exists.
-	// This board property does not enable writes without the expected identity.
+	// This board property does not enable writes without the expected identity or
+	// an explicit AllowApplianceWrites policy.
 	storageSession, err = sdcontrol.Open(FabricCPUTransport{}, registers{}, sdcontrol.Config{
 		InputClockHz:         profileSDInputClockHz,
 		TransferClockHz:      opts.TransferClockHz,
@@ -115,6 +123,7 @@ func openStorage(writeCard sdhci.Identity, opts StorageOptions) (*sdcontrol.Sess
 		UseADMA2:             opts.UseADMA2,
 		DMAPool:              dmaPool,
 		WriteCard:            writeCard,
+		AllowApplianceWrites: allowApplianceWrites,
 		NoSocketWriteProtect: true,
 		Shared:               opts.Shared,
 		BootOwner:            opts.BootOwner,

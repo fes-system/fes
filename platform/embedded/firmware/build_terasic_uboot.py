@@ -144,11 +144,15 @@ def check_uboot_load(segments, size):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reference-repo", required=True, type=Path)
-    parser.add_argument("--bl31-build", required=True, type=Path,
-                        help="completed build_terasic.py output in this worktree")
+    parser.add_argument("--bl31-build", type=Path,
+                        help="completed build_terasic.py output in this worktree (required unless --dualboot-selector)")
     parser.add_argument("--cross-prefix", required=True)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--jobs", type=int, default=2)
+    parser.add_argument("--dualboot-selector", action="store_true",
+                        help="build Zero-QSPI Dual-Boot Selector U-Boot FIT wrapping --trampoline-build")
+    parser.add_argument("--trampoline-build", type=Path,
+                        help="completed dualboot trampoline build output under out/ (requires --dualboot-selector)")
     entropy = parser.add_mutually_exclusive_group()
     entropy.add_argument("--nano-sdm-trng", action="store_true", help="require the linked hardware boot entropy service in the selected BL31")
     entropy.add_argument("--nano-jitter", choices=("capture", "seed"),
@@ -179,6 +183,14 @@ def main():
     parser.add_argument("--nano-mac-handoff",action="store_true",help="verify retained SDM boundaries for a prospective MAC domain; requires source rearm and PIO SD")
     parser.add_argument("--nano-sdm-source-recovery",action="store_true",help="explicit completed-source terminal cold-reset diagnostic; requires source rearm")
     args = parser.parse_args()
+    if args.dualboot_selector:
+        if args.trampoline_build is None or args.bl31_build is not None or args.native_entry_build is not None or args.network_recovery or args.native_autoboot or args.nano_sdm_trng or args.nano_jitter:
+            parser.error("dualboot selector requires --trampoline-build and is separate from BL31/native/recovery builds")
+    else:
+        if args.trampoline_build is not None:
+            parser.error("--trampoline-build requires --dualboot-selector")
+        if args.bl31_build is None:
+            parser.error("--bl31-build is required unless --dualboot-selector is set")
     if args.nano_jitter and not (args.nano_firmware_mmu and args.nano_sdm_input_transfer):
         parser.error("CPU jitter requires the matched secure MMU and launcher handoff")
     if args.nano_mac_table_trial and not args.nano_mac_handoff:parser.error("table trial requires explicit MAC handoff")
@@ -217,18 +229,51 @@ def main():
     if args.nano_firmware_ocram and args.native_entry_build is None:
         parser.error('OCRAM firmware requires the exact cold native entry')
     repo = args.reference_repo.resolve()
-    bl31_build = args.bl31_build.absolute()
     output = args.output.absolute()
-    if not private_path(output) or output.exists() or not private_path(bl31_build) or not bl31_build.is_dir():
-        parser.error("BL31 build and fresh output must be private paths under this worktree's out/")
+    if not private_path(output) or output.exists():
+        parser.error("output must be a fresh private path under this worktree's out/")
     if not Path(args.cross_prefix).is_absolute() or not args.cross_prefix.endswith("-") or not 1 <= args.jobs <= 16:
         parser.error("cross prefix must be absolute and end in '-'; jobs must be 1..16")
     cold_profile=None
-    if args.native_entry_build is not None:
-        spec=importlib.util.spec_from_file_location('fes_nano_cold_profile',HERE.parent/'nano/cold_profile.py')
-        cold=importlib.util.module_from_spec(spec);spec.loader.exec_module(cold)
-        cold_profile=cold.make(args.native_entry_build.absolute(),firmware_ram=args.nano_firmware_ocram,firmware_mmu=args.nano_firmware_mmu,capability_observe=args.nano_capability_observe,sdm_arm_probe=args.nano_sdm_arm_probe,sdm_fault64=args.nano_sdm_fault64,sdm_input_transfer=args.nano_sdm_input_transfer,sdm_source_rearm=args.nano_sdm_source_rearm,sdm_source_recovery=args.nano_sdm_source_recovery,mac_handoff=args.nano_mac_handoff,mac_table_trial=args.nano_mac_table_trial,mac_coexistence_trial=args.nano_mac_coexistence_trial,mac_menu_supplier=args.nano_mac_menu_supplier,mac_c64_scope_supplier=args.nano_mac_c64_scope_supplier)
-    receipt_path, receipt_bytes, receipt, component, blob, sources, elf, image_elf, segments = checked_bl31(bl31_build,cold_profile,require_sdm_trng=args.nano_sdm_trng, jitter_mode=args.nano_jitter)
+    trampoline_build = None
+    trampoline_receipt = None
+    trampoline_receipt_path = None
+    trampoline_receipt_bytes = None
+    if args.dualboot_selector:
+        trampoline_build = args.trampoline_build.absolute()
+        if not private_path(trampoline_build) or not trampoline_build.is_dir():
+            parser.error("trampoline build must be a private directory under out/")
+        trampoline_receipt_path = trampoline_build / "result.json"
+        component = trampoline_build / "dualboot-trampoline.bin"
+        elf = trampoline_build / "dualboot-trampoline.elf"
+        if any(p.is_symlink() for p in (trampoline_receipt_path, component, elf)):
+            raise ValueError("trampoline artifact is a symlink")
+        trampoline_receipt_bytes = trampoline_receipt_path.read_bytes()
+        trampoline_receipt = json.loads(trampoline_receipt_bytes)
+        blob = component.read_bytes()
+        image_elf = elf.read_bytes()
+        if (trampoline_receipt.get("status") != "built" or
+                trampoline_receipt.get("scope") != "fes-dualboot-trampoline-v1" or
+                not blob or trampoline_receipt.get("trampoline_bin_size") != len(blob) or
+                trampoline_receipt.get("trampoline_bin_sha256") != hashlib.sha256(blob).hexdigest() or
+                trampoline_receipt.get("trampoline_elf_sha256") != hashlib.sha256(image_elf).hexdigest()):
+            raise ValueError("trampoline receipt differs from selected artifacts")
+        receipt_path = trampoline_receipt_path
+        receipt_bytes = trampoline_receipt_bytes
+        receipt = {"bridge_mode": "dualboot-trampoline"}
+        sources = tuple(ROOT / name for name in trampoline_receipt["sources"])
+        if any(sha(p) != expected for p, expected in zip(sources, trampoline_receipt["sources"].values())):
+            raise ValueError("trampoline sources changed")
+        segments = [[0x40000, 0x4C000]]
+    else:
+        bl31_build = args.bl31_build.absolute()
+        if not private_path(bl31_build) or not bl31_build.is_dir():
+            parser.error("BL31 build must be a private path under this worktree's out/")
+        if args.native_entry_build is not None:
+            spec=importlib.util.spec_from_file_location('fes_nano_cold_profile',HERE.parent/'nano/cold_profile.py')
+            cold=importlib.util.module_from_spec(spec);spec.loader.exec_module(cold)
+            cold_profile=cold.make(args.native_entry_build.absolute(),firmware_ram=args.nano_firmware_ocram,firmware_mmu=args.nano_firmware_mmu,capability_observe=args.nano_capability_observe,sdm_arm_probe=args.nano_sdm_arm_probe,sdm_fault64=args.nano_sdm_fault64,sdm_input_transfer=args.nano_sdm_input_transfer,sdm_source_rearm=args.nano_sdm_source_rearm,sdm_source_recovery=args.nano_sdm_source_recovery,mac_handoff=args.nano_mac_handoff,mac_table_trial=args.nano_mac_table_trial,mac_coexistence_trial=args.nano_mac_coexistence_trial,mac_menu_supplier=args.nano_mac_menu_supplier,mac_c64_scope_supplier=args.nano_mac_c64_scope_supplier)
+        receipt_path, receipt_bytes, receipt, component, blob, sources, elf, image_elf, segments = checked_bl31(bl31_build,cold_profile,require_sdm_trng=args.nano_sdm_trng, jitter_mode=args.nano_jitter)
     revision = git(repo, "rev-parse", "--verify", "HEAD^{commit}").decode().strip()
     if revision != UBOOT_REVISION or git(repo, "status", "--porcelain", "--untracked-files=all"):
         raise ValueError("Terasic U-Boot checkout must be clean and at the pinned revision")
@@ -288,12 +333,30 @@ def main():
             return_trace = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(return_trace)
             return_trace_hash = sha(return_trace_path)
+    selector = None
+    selector_info = None
+    if args.dualboot_selector:
+        trampoline_build_mod = importlib.util.spec_from_file_location(
+            "fes_dualboot_trampoline_build",
+            HERE.parent / "dualboot/trampoline/build.py",
+        )
+        tmod = importlib.util.module_from_spec(trampoline_build_mod)
+        trampoline_build_mod.loader.exec_module(tmod)
+        tmod.verify_elf(Path(tools["readelf"]["path"]), elf)
+        sel_spec = importlib.util.spec_from_file_location(
+            "fes_dualboot_selector_prep",
+            HERE.parent / "dualboot/uboot/prepare_selector.py",
+        )
+        selector = importlib.util.module_from_spec(sel_spec)
+        sel_spec.loader.exec_module(selector)
     build_repo = repo
-    if args.native_entry_build is not None or recovery is not None:
+    if args.native_entry_build is not None or recovery is not None or selector is not None:
         build_repo = output / "source"
         build_repo.mkdir()
         with tarfile.open(fileobj=io.BytesIO(git(repo, "archive", revision))) as archive:
             archive.extractall(build_repo, filter="data")
+    if selector is not None:
+        selector_info = selector.prepare(build_repo, hashlib.sha256(blob).hexdigest(), len(blob))
     if recovery is not None:
         recovery_sources = recovery.prepare_phy_sources(build_repo)
         if args.recovery_reset_nonce is not None:
@@ -318,6 +381,16 @@ def main():
             subprocess.run(argv, cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
     base = [make, "-C", build_repo, "O=" + str(build), "CROSS_COMPILE=" + args.cross_prefix]
     run("defconfig", [*base, "socfpga_agilex5_de25_nano_defconfig"])
+    if selector is not None:
+        configure = [build_repo / "scripts/config", "--file", build / ".config"]
+        for name in selector.DISABLE:
+            run("selector-disable-" + name, [*configure, "-d", name])
+        for name in selector.ENABLE:
+            run("selector-enable-" + name, [*configure, "-e", name])
+        run("selector-bootcmd", [*configure, "--set-str", "BOOTCOMMAND", "fesdualboot"])
+        run("selector-bootdelay", [*configure, "--set-val", "BOOTDELAY", "0"])
+        run("selector-localversion", [*configure, "--set-str", "LOCALVERSION", "-fes-dualboot"])
+        run("selector-olddefconfig", [*base, "olddefconfig"])
     if recovery is not None:
         configure = [build_repo / "scripts/config", "--file", build / ".config"]
         for name in recovery.DISABLE:
@@ -340,6 +413,12 @@ def main():
         run('config-experimental-fit',[*configure,'--set-str','SPL_FS_LOAD_PAYLOAD_NAME',cold.EXPERIMENTAL_FILE])
         run("olddefconfig", [*base, "olddefconfig"])
     config = (build / ".config").read_text()
+    if selector is not None and (any("CONFIG_" + name + "=y\n" in config for name in selector.DISABLE) or
+                                 any("CONFIG_" + name + "=y\n" not in config for name in selector.ENABLE) or
+                                 'CONFIG_BOOTCOMMAND="fesdualboot"\n' not in config):
+        enabled = [name for name in selector.DISABLE if 'CONFIG_' + name + '=y\n' in config]
+        missing = [name for name in selector.ENABLE if 'CONFIG_' + name + '=y\n' not in config]
+        raise ValueError("dualboot selector bootloader options differ: excluded=" + repr(enabled) + " missing=" + repr(missing))
     if native is not None:
         nano_prepare.startup.check_config(native['startup'],config)
     if recovery is not None:
@@ -411,6 +490,10 @@ def main():
         if name == "uboot":
             check_uboot_load(segments, len(data))
     board_model = subprocess.check_output([fdtget, "-t", "s", str(output / "extracted-fdt-0.bin"), "/", "model"], env=env, text=True).strip()
+    if selector is not None:
+        marker = int(subprocess.check_output([fdtget, "-t", "x", str(fit), "/configurations/board-0", "fes,dualboot-selector"], env=env, text=True).strip(), 16)
+        if marker != 1:
+            raise ValueError("selector FIT lacks fes,dualboot-selector=1")
     if native is not None:
         nano_prepare.startup.check_dtb(native['startup'],output/'extracted-fdt-0.bin')
         if (parts['fes-entry']['sha256']!=native['entry_image_sha256'] or
@@ -421,6 +504,20 @@ def main():
         record_symbol=re.findall(r'(?m)^([0-9a-f]+) ([0-9a-f]+) [dD] fes_nano_spl_record$',symbols)
         if len(record_symbol)!=1 or not 0x1000<=int(record_symbol[0][0],16)<0x40000-int(record_symbol[0][1],16):
             raise ValueError('SPL cold record is not within loaded OCRAM data')
+        def prop_bytes(node, name):
+            raw = subprocess.check_output([fdtget, '-t', 'bx', str(fit), node, name], env=env, text=True).strip()
+            return bytes(int(tok, 16) for tok in raw.split()).hex()
+        def prop_u32(node, name):
+            return int(subprocess.check_output([fdtget, '-t', 'x', str(fit), node, name], env=env, text=True).strip(), 16)
+        entry_raw_size = (entry_build / 'entry.img').stat().st_size
+        want_fw_ocram = 1 if cold_profile.get('firmware_ram') is not None else 0
+        if (prop_bytes('/configurations/board-0', 'fes,cold-chain') != cold_profile['chain_sha256'] or
+                prop_bytes('/configurations/board-0', 'fes,atf-sha256') != hashlib.sha256(blob).hexdigest() or
+                prop_u32('/configurations/board-0', 'fes,atf-size') != len(blob) or
+                prop_bytes('/configurations/board-0', 'fes,entry-sha256') != native['entry_image_sha256'] or
+                prop_u32('/configurations/board-0', 'fes,entry-size') != entry_raw_size or
+                prop_u32('/configurations/board-0', 'fes,firmware-ocram') != want_fw_ocram):
+            raise ValueError('FIT dual-boot handoff metadata differs from native build inputs')
         native['spl_record_address']=int(record_symbol[0][0],16)
         native['spl_record_size']=int(record_symbol[0][1],16)
     if board_model != "SoCFPGA Agilex5 Terasic DE25-Nano":
@@ -434,7 +531,8 @@ def main():
             git(repo, "rev-parse", "HEAD^{commit}").decode().strip() != revision or
             git(repo, "status", "--porcelain", "--untracked-files=all") or
             any(sha(Path(v["path"])) != v["sha256"] for v in tools.values()) or
-            any(receipt["producer_sources"][str(p.relative_to(ROOT))] != sha(p) for p in sources)):
+            (trampoline_receipt is None and any(receipt["producer_sources"][str(p.relative_to(ROOT))] != sha(p) for p in sources)) or
+            (trampoline_receipt is not None and any(trampoline_receipt["sources"][str(p.relative_to(ROOT))] != sha(p) for p in sources))):
         raise ValueError("U-Boot build inputs changed")
     report = {"status": "built", "classification": "off-board Terasic U-Boot FIT and SPL; no native handoff or hardware acceptance",
               "bl31_bridge_mode":receipt['bridge_mode'],
@@ -513,6 +611,15 @@ def main():
             console_route=reset_route, compiled_fdt_sha256=sha(build/'u-boot.dtb'),
             fit_fdt_sha256=sha(output/'extracted-fdt-0.bin'))
         report['limitations'].append('reset-entry witness is diagnostic-only; fresh hardware recovery and protected-card admission remain unqualified')
+    if selector is not None:
+        report["classification"] = "off-board Zero-QSPI Dual-Boot Selector U-Boot FIT (EL3 trampoline + selector); hardware not run"
+        report["dualboot_selector"] = selector_info
+        report["uboot_elf_sha256"] = sha(build / "u-boot")
+        report["config_sha256"] = sha(build / ".config")
+        report["limitations"] = [
+            "live Zero-QSPI dual-boot selection and Linux/TamaGo handoff have not been executed on a Nano",
+            "requires FES/LINUX.ITB and optional FES/UPLOAD.BIN on FAT32 partition 1",
+        ]
     (output / "result.json").write_text(json.dumps(report, indent=2, sort_keys=True) + "\n")
     print("Built experimental FIT:", fit)
 

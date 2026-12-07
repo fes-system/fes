@@ -386,6 +386,12 @@ def build_kit_software(root, fogcast, env, architecture='armv7'):
     return digest
 
 
+def build_os_select(root, fogcast, env, architecture='aarch64'):
+    """Build the DE25 dual-boot OS switcher CLI binary."""
+    return _arm_build(root, fogcast, env, 'fes-os-select-linux-' + architecture,
+                      './cmd/fes-os-select', 'fes-os-select-', architecture)
+
+
 def main(argv=None):
     import argparse
 

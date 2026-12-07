@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"sync"
 	"time"
 
 	"github.com/DeanoC/FogCast/targethttp"
@@ -16,9 +17,13 @@ import (
 	"github.com/DeanoC/fes/platform/embedded/tamago/block"
 	"github.com/DeanoC/fes/platform/embedded/tamago/board"
 	"github.com/DeanoC/fes/platform/embedded/tamago/board/de25nano"
+	"github.com/DeanoC/fes/platform/embedded/tamago/bootconfig"
 	"github.com/DeanoC/fes/platform/embedded/tamago/gic"
 	"github.com/DeanoC/fes/platform/embedded/tamago/network"
 	"github.com/DeanoC/fes/platform/embedded/tamago/ota"
+	"github.com/DeanoC/fes/platform/embedded/tamago/sdcontrol"
+	"github.com/DeanoC/fes/platform/embedded/tamago/sdhci"
+	"github.com/DeanoC/fes/platform/embedded/tamago/storagepolicy"
 	"github.com/DeanoC/fes/platform/embedded/tamago/wdt"
 )
 
@@ -32,6 +37,8 @@ func startProgramAgent(
 	storageMetrics *block.Metrics,
 	vol fs.FS,
 	writableFS agentapi.PackageFS,
+	writableVol *storagepolicy.Volume,
+	lease *sdcontrol.Session,
 ) (func(), error) {
 	spec, enabled, err := parseProgramAgentSpec()
 	if err != nil {
@@ -90,6 +97,26 @@ func startProgramAgent(
 		pkgStore = openedStore
 	}
 
+	var bootSwitch agentapi.BootSwitcher
+	var onBootSwitchReboot func()
+	if writableVol != nil {
+		bootSwitch = &programBootSwitcher{vol: writableVol, lease: lease}
+		onBootSwitchReboot = func() {
+			go func() {
+				time.Sleep(250 * time.Millisecond)
+				if lease != nil {
+					if err := lease.Quiesce(); err != nil && !errors.Is(err, sdhci.ErrQuiesced) {
+						fmt.Printf("FES_NATIVE_BOOT_SWITCH_WARN quiesce=%v\n", err)
+					}
+				}
+				fmt.Println("FES_NATIVE_BOOT_SWITCH_REBOOT reason=http")
+				if err := de25nano.Reset(); err != nil {
+					fmt.Printf("FES_NATIVE_BOOT_SWITCH_WARN reset=%v\n", err)
+				}
+			}()
+		}
+	}
+
 	ctrl := agentapi.NewStateController(agentapi.StateControllerConfig{
 		Board:   board.Name,
 		Address: iface.Address(),
@@ -106,6 +133,8 @@ func startProgramAgent(
 		Controller:           ctrl,
 		Packages:             pkgStore,
 		OTA:                  otaMgr,
+		BootSwitch:           bootSwitch,
+		OnBootSwitchReboot:   onBootSwitchReboot,
 		HDMI:                 hdmiCtrl,
 		Storage:              storageMetrics,
 		Watchdog:             wdtSup,
@@ -127,5 +156,67 @@ func startProgramAgent(
 		stopCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		_ = svc.Stop(stopCtx)
+	}, nil
+}
+
+type programBootSwitcher struct {
+	mu    sync.Mutex
+	vol   *storagepolicy.Volume
+	lease *sdcontrol.Session
+}
+
+func (s *programBootSwitcher) BootOSStatus(_ context.Context) (agentapi.BootOSStatus, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	cfg, src, err := bootconfig.Load(s.vol)
+	if errors.Is(err, sdhci.ErrQuiesced) && s.lease != nil {
+		if rErr := s.lease.Resume(); rErr == nil {
+			defer func() { _ = s.lease.Quiesce() }()
+			cfg, src, err = bootconfig.Load(s.vol)
+		}
+	}
+	st := agentapi.BootOSStatus{
+		Active:  bootconfig.OSTamago,
+		Default: cfg.Default,
+		Next:    cfg.Next,
+		Source:  src,
+	}
+	if err != nil {
+		if errors.Is(err, bootconfig.ErrInvalidConfig) {
+			st.Error = err.Error()
+			return st, nil
+		}
+		return agentapi.BootOSStatus{}, err
+	}
+	return st, nil
+}
+
+func (s *programBootSwitcher) SelectBootOS(ctx context.Context, req agentapi.BootOSRequest) (agentapi.BootOSResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	selectCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	cfg, err := bootconfig.SelectOS(selectCtx, s.vol, req.Target, req.Persist)
+	if errors.Is(err, sdhci.ErrQuiesced) && s.lease != nil {
+		if rErr := s.lease.Resume(); rErr == nil {
+			defer func() { _ = s.lease.Quiesce() }()
+			cfg, err = bootconfig.SelectOS(selectCtx, s.vol, req.Target, req.Persist)
+		}
+	}
+	if err == nil {
+		err = s.vol.Flush()
+	}
+	if err != nil {
+		return agentapi.BootOSResult{}, err
+	}
+	return agentapi.BootOSResult{
+		BootOSStatus: agentapi.BootOSStatus{
+			Active:  bootconfig.OSTamago,
+			Default: cfg.Default,
+			Next:    cfg.Next,
+			Source:  "file",
+		},
+		Selected: req.Target,
+		Persist:  req.Persist,
 	}, nil
 }
