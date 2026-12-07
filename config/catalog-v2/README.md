@@ -47,8 +47,10 @@ DE25 entries are added as separate `[[cores]]` rows with their own archive
 once DE25 packages are published.
 
 `[cores.presentation]` is the launcher's machine copy: family label, Home
-order, badge (`mark`), short `model`, media and start `hint`, disk drive and
-the fixed `facts` the machine screen lists. Like `firmware_file`, older kit
+order, badge (`mark`), short `model`, media and start `hint`, disk drive,
+the fixed `facts` the machine screen lists, and the `room` a family tile opens
+(`example.core` for machines with a core screen; empty opens the shared system
+setup). Like `firmware_file`, older kit
 software rejects an index that sets it, so keep it out of the live catalog
 until kits run a build that reads it.
 

@@ -9,11 +9,12 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 
 	"github.com/pelletier/go-toml/v2"
+
+	"github.com/DeanoC/FogCast/corecatalog"
 )
 
 const (
@@ -25,11 +26,9 @@ const (
 	maxAssetBytes    = 16 << 20
 )
 
-var roomIDPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
-
 // ValidRoomID reports whether id matches the room.toml id rule.
 func ValidRoomID(id string) bool {
-	return roomIDPattern.MatchString(id)
+	return corecatalog.ValidRoomID(id)
 }
 
 // Manifest is the decoded room.toml.
@@ -85,7 +84,7 @@ func DecodeManifest(data []byte) (Manifest, error) {
 		return Manifest{}, fmt.Errorf("invalid room.toml: %w", err)
 	}
 	m.ID = strings.TrimSpace(m.ID)
-	if !roomIDPattern.MatchString(m.ID) {
+	if !ValidRoomID(m.ID) {
 		return Manifest{}, fmt.Errorf("room id %q must be lowercase letters, digits, '.', '_' or '-'", m.ID)
 	}
 	if strings.TrimSpace(m.Title) == "" {
@@ -215,7 +214,7 @@ func sortPacks(packs []Pack) {
 
 func fallbackID(source string) string {
 	base := strings.ToLower(filepath.Base(strings.TrimPrefix(source, "embedded:")))
-	if roomIDPattern.MatchString(base) {
+	if ValidRoomID(base) {
 		return base
 	}
 	return "invalid-pack"

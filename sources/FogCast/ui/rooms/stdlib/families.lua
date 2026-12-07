@@ -48,38 +48,25 @@ local C = M.colors
 local GROUNDS = { "#7097A8", "#9690B5", "#E08A63", "#8DB07A", "#D9B45A", "#6E8F80" }
 M.grounds = GROUNDS
 
--- The default families, in order. The four v1 families use original hardware
--- icons embedded under stdlib/icons (#1351); other families use a fallback mark.
--- Family ids are systems.lua's.
-local DEFAULTS = {
-  { id = "zx81", mark = "ZX81", short = "ZX81", ground = "#7097A8", icon = "icons/zx81.png" },
-  { id = "spectrum", mark = "ZX", short = "Spectrum", ground = "#9690B5", icon = "icons/spectrum.png" },
-  { id = "fes.atari-st", mark = "ST", short = "Atari ST", ground = "#8DB07A", icon = "icons/atari-st.png" },
-  { id = "fes.c64", mark = "64", short = "C64", ground = "#E08A63", icon = "icons/c64.png" },
-  { id = "fes.pcxt-dos", mark = "XT", short = "PC/XT", ground = "#D9B45A" },
-  { id = "fes.pc386", mark = "386", short = "PC 386", ground = "#6E8F80" },
+-- Art for the families that have their own: original hardware icons
+-- embedded under stdlib/icons (#1351), mark, short name and ground. Art is
+-- UI, keyed by catalog family id; a family without art draws its mark.
+local ART = {
+  zx81 = { mark = "ZX81", short = "ZX81", ground = "#7097A8", icon = "icons/zx81.png" },
+  spectrum = { mark = "ZX", short = "Spectrum", ground = "#9690B5", icon = "icons/spectrum.png" },
+  ["fes.atari-st"] = { mark = "ST", short = "Atari ST", ground = "#8DB07A", icon = "icons/atari-st.png" },
+  ["fes.c64"] = { mark = "64", short = "C64", ground = "#E08A63", icon = "icons/c64.png" },
+  ["fes.pcxt-dos"] = { mark = "XT", short = "PC/XT", ground = "#D9B45A" },
+  ["fes.pc386"] = { mark = "386", short = "PC 386", ground = "#6E8F80" },
 }
 
--- Rooms by core: the families with a core screen open it; Coleco opens its
--- arcade room; everything else, PC 386 included, uses the shared system
--- setup until its core screen is built.
+-- The room a family tile opens is the core's catalog presentation.room
+-- (example.core for machines with a core screen); a core with none opens the
+-- shared system setup.
 local SYSTEM_SETUP = "example.system"
-local CORE_SCREEN = { zx81 = true, spectrum = true, ["fes.atari-st"] = true, ["fes.c64"] = true, ["fes.pcxt-dos"] = true }
-local WORKBENCH = {
-  ["fes.coleco"] = "example.coleco-arcade",
-}
 local function room_for(core_id)
-  local family = systems.family_by_core[core_id]
-  if family and CORE_SCREEN[family.id] then return "example.core" end
-  return WORKBENCH[core_id] or SYSTEM_SETUP
-end
-
-function M.room_for(core_id, core_class)
-  if core_class == "arcade" then return "example.arcade" end
-  if core_class == "console" or core_class == "handheld" or string.sub(core_id or "", 1, 7) == "mister." then
-    return "example.console"
-  end
-  return room_for(core_id)
+  local row = systems.by_id[core_id]
+  return row and row.room or SYSTEM_SETUP
 end
 
 function M.hash(s)
@@ -95,24 +82,12 @@ end
 local list = {}
 local function build_list()
   for i = #list, 1, -1 do list[i] = nil end
-  local placed = {}
-  for _, art in ipairs(DEFAULTS) do
-    for _, family in ipairs(systems.families) do
-      if family.id == art.id then
-        list[#list + 1] = { id = family.id, label = family.label, variants = family.variants, art = art }
-        placed[family.id] = true
-        break
-      end
-    end
-  end
   for _, family in ipairs(systems.families) do
-    if not placed[family.id] then
-      local first = family.variants[1]
-      list[#list + 1] = {
-        id = family.id, label = family.label, variants = family.variants,
-        art = { mark = first.mark, short = family.label, ground = GROUNDS[(M.hash(family.id) % #GROUNDS) + 1] },
-      }
+    local art = ART[family.id]
+    if not art then
+      art = { mark = family.variants[1].mark, short = family.label, ground = GROUNDS[(M.hash(family.id) % #GROUNDS) + 1] }
     end
+    list[#list + 1] = { id = family.id, label = family.label, variants = family.variants, art = art }
   end
 end
 build_list()

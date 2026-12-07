@@ -69,7 +69,7 @@ func ValidPackageID(id string) bool {
 // validCoreID reports a safe manifest core id. Callers allow an empty id;
 // a present id must match the room-id token rule.
 func validCoreID(id string) bool {
-	return id != "" && roomIDPattern.MatchString(id)
+	return id != "" && ValidRoomID(id)
 }
 
 // launcherActions is the fixed set of launcher-internal operations a room

@@ -41,7 +41,8 @@
      "label": "Saves",
      "value": "SAVE keeps your program as a new cassette"
     }
-   ]
+   ],
+   "room": "example.core"
   }
  },
  {
@@ -61,7 +62,8 @@
    "mark": "ZX80",
    "model": "ZX80",
    "media": "Cassette .p",
-   "hint": "Choose a saved program before starting."
+   "hint": "Choose a saved program before starting.",
+   "room": "example.core"
   }
  },
  {
@@ -81,7 +83,8 @@
    "mark": "TS1000",
    "model": "TS1000",
    "media": "Cassette .p",
-   "hint": "Type LOAD \"\", then RUN."
+   "hint": "Type LOAD \"\", then RUN.",
+   "room": "example.core"
   }
  },
  {
@@ -101,7 +104,8 @@
    "mark": "TS1500",
    "model": "TS1500",
    "media": "Cassette .p",
-   "hint": "Type LOAD \"\", then RUN."
+   "hint": "Type LOAD \"\", then RUN.",
+   "room": "example.core"
   }
  },
  {
@@ -116,7 +120,8 @@
    "order": 190,
    "mark": "COLECO",
    "media": "Linked cartridge",
-   "hint": "Select the cartridge ROM in system setup."
+   "hint": "Select the cartridge ROM in system setup.",
+   "room": "example.coleco-arcade"
   }
  },
  {
@@ -169,7 +174,8 @@
      "label": "Drives",
      "value": "One 1541 disk drive. No tape or cartridge yet"
     }
-   ]
+   ],
+   "room": "example.core"
   }
  },
  {
@@ -207,7 +213,8 @@
      "label": "Drives",
      "value": "One 1541 disk drive. No tape or cartridge yet"
     }
-   ]
+   ],
+   "room": "example.core"
   }
  },
  {
@@ -245,7 +252,8 @@
      "label": "Drives",
      "value": "One 1541 disk drive. No tape or cartridge yet"
     }
-   ]
+   ],
+   "room": "example.core"
   }
  },
  {
@@ -283,7 +291,8 @@
      "label": "Drives",
      "value": "One 1541 disk drive. No tape or cartridge yet"
     }
-   ]
+   ],
+   "room": "example.core"
   }
  },
  {
@@ -321,7 +330,8 @@
      "label": "Drives",
      "value": "One 1541 disk drive. No tape or cartridge yet"
     }
-   ]
+   ],
+   "room": "example.core"
   }
  },
  {
@@ -359,7 +369,8 @@
      "label": "Drives",
      "value": "One 1541 disk drive. No tape or cartridge yet"
     }
-   ]
+   ],
+   "room": "example.core"
   }
  },
  {
@@ -396,7 +407,8 @@
      "label": "Saves",
      "value": "Tape saving is not available yet"
     }
-   ]
+   ],
+   "room": "example.core"
   }
  },
  {
@@ -425,7 +437,8 @@
      "label": "Saves",
      "value": "Tape saving is not available yet"
     }
-   ]
+   ],
+   "room": "example.core"
   }
  },
  {
@@ -469,7 +482,8 @@
      "label": "Saves",
      "value": "Tape saving is not available yet"
     }
-   ]
+   ],
+   "room": "example.core"
   }
  },
  {
@@ -501,7 +515,8 @@
      "label": "Saves",
      "value": "Tape saving is not available yet"
     }
-   ]
+   ],
+   "room": "example.core"
   }
  },
  {
@@ -570,7 +585,8 @@
      "label": "Saves",
      "value": "A disk keeps its changes when you stop or swap it"
     }
-   ]
+   ],
+   "room": "example.core"
   }
  },
  {
@@ -614,7 +630,8 @@
      "label": "Saves",
      "value": "A disk keeps its changes when you stop"
     }
-   ]
+   ],
+   "room": "example.core"
   }
  },
  {

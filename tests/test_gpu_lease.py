@@ -518,7 +518,10 @@ class GpuLeaseTests(unittest.TestCase):
         started = self.root / 'route-started'
         route_log = self.root / 'route.log'
         nextpnr = self.root / 'nextpnr-mistral'
-        nextpnr.write_text('#!/bin/sh\n: > "$ROUTE_STARTED"\nsleep 0.6\nexit 0\n')
+        # Long enough for at least 7 steady 0.15 s polls on their own: on a
+        # loaded runner the child's start-up can use up the whole 0.05 s
+        # discovery window, leaving no refresh scans to count.
+        nextpnr.write_text('#!/bin/sh\n: > "$ROUTE_STARTED"\nsleep 1.2\nexit 0\n')
         nextpnr.chmod(0o755)
         command = ['/bin/sh', '-c', '"%s" --router gpu > "%s" 2>&1' %
                    (nextpnr, route_log)]

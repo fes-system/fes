@@ -171,11 +171,15 @@ func (s *Service) readCoreEntryROM(ctx context.Context, entry catalog.CoreEntry,
 	if descriptor.Core.ID == entry.CoreID && descriptor.Format == 3 && descriptor.ROM != nil && descriptor.ROM.Role == protocol.FirmwareRole {
 		bundled, hasBundled := s.bundledFirmwareFor(entry.CoreID, descriptor.ROM)
 		stale := selected.MediaID != "" && selected.PackageID != entry.PackageID && selected.ROMID == reqID && selected.SourceSize == reqSize
-		zx81 := entry.CoreID == "fes.zx81" && reqID == "machine-rom" && reqSize == 8192
+		// A chosen 8 KiB machine-rom is the machine's own BASIC ROM, not tied
+		// to one package build, so it follows the entry to any package that
+		// declares the same ROM. Other firmware carries over only when it is
+		// the bundled image.
+		portable := reqID == "machine-rom" && reqSize == 8192
 		switch {
 		case selected.MediaID == "" && hasBundled:
 			selected = bundledFirmwareSelection(entry, descriptor.ROM, bundled)
-		case stale && (zx81 || hasBundled && selected.MediaID == bundled.MediaID):
+		case stale && (portable || hasBundled && selected.MediaID == bundled.MediaID):
 			selected, err = s.rebindCoreFirmware(ctx, entry, selected, descriptor.ROM)
 		}
 		if err != nil {

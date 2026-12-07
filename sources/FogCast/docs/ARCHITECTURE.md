@@ -1167,7 +1167,12 @@ and a legacy blob session open the media selector only
 when the running package reports `fes.video.session-display` 1.0 with
 `fes.memory.hps-ddr` 1.0, or a `fes.computer` session reports that display
 interface with both `fes.fabric.de25-scanout` 1.3 and
-`fes.fabric.video.display-plane` 1.0. Home posts `visible: true`, the runtime makes menu
+`fes.fabric.video.display-plane` 1.0. When the selected ZX81-socket package
+cannot open the selector, the hardware projection offers another installed
+package of the same core on the same target that declares the rear ZX81 socket, the session
+display, HPS DDR and a ZX81 tape unit, and takes the same `machine-rom`
+firmware (id, role and size); no core id is named.
+Home posts `visible: true`, the runtime makes menu
 presentation available, and `BindSession` authorizes the launcher frames.
 On a kit, Home or Select/View opens **Change media** directly over the running
 machine, with transparent pixels outside the opaque picker. The launch room
@@ -1182,8 +1187,8 @@ reports the matching optional snapshot metadata as active; model-specific
 snapshot checks remain in the host converter. It applies the active
 interface and reported size limits before import; the host and runtime
 validate the object again. ZX81 also
-shows the existing starter-tape shelf only when its game entry identifies
-`fes.zx81`; saved programs remain scoped to that game. Files come from the launcher machine
+shows the existing starter-tape shelf only when its game entry's package
+reads ZX81 `.p` programs; saved programs remain scoped to that game. Files come from the launcher machine
 (home, mounted media and accessible library roots); saved FogCast host drives are browsed through drive-relative storage APIs. Import, insert and eject retain the session captured when
 the selector opened. Session-display admission checks the captured generation,
 observed memory and display interfaces, and a supported observed unit 0 for disk
@@ -3228,7 +3233,8 @@ encryption. Its general API remains on loopback. Every source request requires
 `Authorization: Bearer <token>`. The separate source listener serves only
 `GET /api/v1/library/core-entries` and the existing
 `GET /api/v1/mesh/content/source` and `/object` content reads. Its core-entry
-document contains locally owned ZX81 cassette entries with stored media of
+document contains locally owned cassette entries whose installed package
+reads ZX81 `.p` programs (`protocol.ReadsZX81ProgramTapes`), with stored media of
 1–16,384 bytes and no expansion selection. It omits firmware bindings and
 imported source entries. Content reads expose only those exported cassettes;
 the source cannot launch, configure, or own the receiving kit.
@@ -3258,7 +3264,9 @@ operations are unavailable on the paired launcher and source listeners.
 
 Refresh creates ordinary visible library entries without downloading their
 cassettes. The receiving host must already have the source entry's exact sealed
-ZX81 package installed; other packages and media roles are skipped. Firmware
+package installed, for the same core id, with a cassette unit that reads ZX81
+`.p` programs; other packages and media roles are skipped. No core id is
+named: a Timex model or a community ZX81 core shares tapes the same way. Firmware
 is selected on the kit through the existing machine setup. A durable mapping
 of source ID and source game ID gives each imported title a stable local game
 ID, including when titles have identical names. Refresh keeps that first
@@ -3658,11 +3666,15 @@ as `room.core_presentations()`, and `stdlib/systems.lua` groups the rows by
 `family_id`. A core whose entry has no `presentation` (or a kit with no
 catalog store) gets no family row; Home still lists it from `kit.cores`, and
 `systems.row`/`systems.family` give rooms a bare row named by
-`room.core_name`.
+`room.core_name`. Family icons, marks and grounds are UI art in
+`stdlib/families.lua`, keyed by family id; a family without art draws its
+mark.
 
 A family tile summarizes its models and readiness. Its Open action enters the
-family's core screen (`example.core`), or the matching workbench for a family
-without a core screen, with a machine entry's `game_id` and `core_id`; it never
+room the core's catalog `presentation.room` names (`example.core` for the
+machines with a core screen, `example.coleco-arcade` for ColecoVision), or the
+shared `example.system` setup when it names none, with a machine entry's
+`game_id` and `core_id`; it never
 launches a core directly. When a family needs firmware, Open enters that same
 screen or workbench, where setup and firmware controls are available. Details groups the models by state and shows the library
 count. Recently played launches its selected title directly. On compact Home,
@@ -4791,7 +4803,10 @@ retains the captured package and previous media ID for compare-and-swap; expansi
 import does not fit the asset. Catalogue schema 16 adds optional `in_progress`
 presentation, without changing immutable admission or shared wire definitions.
 The hardware projection carries each setup's core ID through the tenfoot action;
-bundled starter cassettes appear only for `fes.zx81`. ZX80 next-start setup
+bundled starter cassettes appear only where the entry's installed package
+declares a `fes.media.zx81-tape` cassette unit taking `.p` programs
+(`protocol.ReadsZX81ProgramTapes`), so the ZX81 and Timex models get them and
+the ZX80 does not. ZX80 next-start setup
 imports raw `.o` cassettes; ZX81 and Timex setups import `.p` programs. The
 live-media selector continues to admit `.p` only. Machine-bound
 tape-shelf reads apply the same starter filter, including the live picker.
@@ -4830,8 +4845,8 @@ compare-and-swap expectation when replacing it. Library readiness uses the
 validated bundled-object metadata rather than rehashing the image for every
 title; launch still verifies the stored bytes. ZX81-family firmware is not
 bundled.
-When a title switches between format-3 ZX81 packages that declare the same
-`machine-rom` firmware ID and exact source size, or a title on bundled
+When a title switches between format-3 packages that declare the same 8 KiB
+`machine-rom` firmware (matched by ROM id and size, not core id), or a title on bundled
 firmware switches to a package naming the same ROM ID and size, the host
 rebinds the existing saved media ID to the selected package with the media-ID
 compare-and-swap API. This preserves a user-selected ZX81 image; a selection
