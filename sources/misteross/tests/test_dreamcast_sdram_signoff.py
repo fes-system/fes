@@ -88,6 +88,46 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
             with self.assertRaisesRegex(BuildError, 'reviewed compiled source changed'):
                 signoff.verify_reviewed_source(project, name, expected)
 
+    def test_pvr_passthrough_requires_the_fitted_grant_to_region_cone(self):
+        root = signoff.PVR_CONSOLE
+        machine = signoff.PVR_MACHINE
+        tail = 'BLOCK_INPUT_MUX_PASSTHROUGH_X70_Y16_N0_I15_dff'
+        alias = root + 'vram|word_address[22]~15xsyn_37_' + tail
+        grant = machine + 'renderer.select_direct~DUPLICATE_' + tail
+        dma = machine + 'system_cpu|dmac|state[2]~DUPLICATE'
+        region = signoff.PVR_MUX_REGION + 'bg_colors[2][23]'
+        bus = signoff.BUS
+        self.assertIsNotNone(signoff.PVR_MUX_ALIAS.fullmatch(alias))
+        self.assertIsNotNone(signoff.PVR_MUX_ALIAS.fullmatch(machine + 'i2063~0_' + tail))
+        self.assertIsNotNone(signoff.PVR_MUX_ALIAS.fullmatch(root + 'pvr_tables|reduce_nor_0~7_' + tail))
+        self.assertIsNone(signoff.PVR_MUX_ALIAS.fullmatch(root + 'vram|system_owner~0_' + tail))
+        cones = f'{alias}\t-to\t{grant}\n{alias}\t-from\t{region}\n'
+        rows = [row for corner in sorted(MODELS) for kind in ('setup', 'hold') for row in (
+            (corner, alias, '-to', kind, dma, alias, '0.21', bus, bus),
+            (corner, alias, '-from', kind, alias, region, '0.19', bus, bus),
+        )]
+        paths = ''.join('\t'.join(row) + '\n' for row in rows)
+        with tempfile.TemporaryDirectory() as temp:
+            reports = Path(temp)
+            cone_file = reports / 'pvr-mux-cones.tsv'
+            path_file = reports / 'pvr-tension.tsv'
+            cone_file.write_text(cones)
+            signoff.verify_pvr_mux_cones(reports, [alias])
+            path_file.write_text(paths)
+            self.assertEqual(signoff.verify_pvr_tension(reports, [alias]), {alias: '0.19'})
+            for invalid in ('', cones.splitlines()[1], cones.replace(grant, dma),
+                            cones.replace(region, machine + 'renderer.frame|decoder|ready')):
+                cone_file.write_text(invalid)
+                with self.assertRaisesRegex(BuildError, 'PVR (mux cone|grant or region connection)'):
+                    signoff.verify_pvr_mux_cones(reports, [alias])
+            for invalid in (paths.replace(dma, machine + 'g1|rom_status[0]', 1),
+                            paths.replace(region, machine + 'renderer.frame|decoder|ready', 1),
+                            paths.replace(bus, signoff.CPU, 1),
+                            paths.replace('\t0.19\t', '\t-0.01\t', 1)):
+                path_file.write_text(invalid)
+                with self.assertRaises(BuildError):
+                    signoff.verify_pvr_tension(reports, [alias])
+
     def test_pvr_transfer_checks_related_issue_clock_and_narrow_peers(self):
         cpu = signoff.CPU
         bus = signoff.BUS
@@ -112,6 +152,11 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
         self.assertTrue(signoff.pvr_transfer_peer(machine + 'c2dma|lmmode[0]', reset_peer, '-to'))
         self.assertFalse(signoff.pvr_transfer_peer(retimed, reset_peer, '-from'))
         self.assertFalse(signoff.pvr_transfer_peer(retimed, signoff.GUEST + 'loader_reset', '-to'))
+        pio = machine + 'pvr_bus|pio_write'
+        self.assertTrue(signoff.pvr_transfer_peer(pio, signoff.CAL_READY, '-to'))
+        self.assertFalse(signoff.pvr_transfer_peer(pio, signoff.CAL_READY, '-from'))
+        self.assertFalse(signoff.pvr_transfer_peer(pio, signoff.CAL_META, '-to'))
+        self.assertFalse(signoff.pvr_transfer_peer(done, signoff.CAL_READY, '-to'))
         self.assertTrue(signoff.pvr_local_peer(machine + 'pvr_mem_address[6]', root + 'vram|row_group[19]', '-from'))
         self.assertFalse(signoff.pvr_local_peer(machine + 'pvr_mem_address[6]', root + 'vram|system_owner', '-from'))
         self.assertIsNone(signoff.PVR_TRANSFER.fullmatch(root + 'vram|system_owner'))

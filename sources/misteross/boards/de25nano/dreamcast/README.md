@@ -127,7 +127,12 @@ The sidecar signoff review binds the JTAG and calibration reset inventories,
 their recovery and removal at all four corners, and the Bank B hard-IP
 setup and hold reports to the fitted database. The review also checks the
 listed calibration and divider advisories against their compiled sources.
-Changed rows and unreviewed findings block package export.
+Fitted PVR passthrough registers must have a named PVR grant in their input
+cone and a renderer region register in their output cone, in addition to
+nonnegative setup and hold in both directions at all four corners on the
+Holly clock. Quartus's generated register numbers and coordinates are not
+used as proof of the connection. Changed rows and unreviewed findings block
+package export.
 
 ## Live HDMI diagnostic
 

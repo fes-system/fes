@@ -25,7 +25,39 @@ foreach_in_collection load [get_fanouts [exact_register $cal_meta]] {
 close $cal_fanout
 
 set pvr_tension [dict create]
-foreach name [lrange $quartus(args) 2 end] {dict set pvr_tension $name [exact_register $name]}
+set mux_count [lindex $quartus(args) 2]
+set candidates [lrange $quartus(args) 3 end]
+if {![string is integer -strict $mux_count] || $mux_count < 0 || $mux_count > [llength $candidates]} {
+    error "invalid fitted PVR mux candidate count"
+}
+foreach name $candidates {dict set pvr_tension $name [exact_register $name]}
+
+# The unlabelled passthrough must be driven by a named PVR grant and feed
+# the renderer's region stage in this fit. Timing checks below still cover
+# the worst input and output setup/hold paths at all four corners.
+set mux_cones [open [file join $output pvr-mux-cones.tsv] w]
+set pvr_machine "$guest|console|machine|"
+foreach name [lrange $candidates 0 [expr {$mux_count - 1}]] {
+    set reg [dict get $pvr_tension $name]
+    set grants [dict create]
+    foreach_in_collection peer [get_fanins $reg] {
+        set peer_name [get_node_info -name $peer]
+        if {[string match "${pvr_machine}renderer.select_*" $peer_name]} {
+            dict set grants $peer_name 1
+        }
+    }
+    foreach grant [lsort [dict keys $grants]] {
+        puts $mux_cones [join [list $name -to $grant] "\t"]
+    }
+    foreach_in_collection peer [get_fanouts $reg] {
+        set peer_name [get_node_info -name $peer]
+        if {[string match "${pvr_machine}renderer.frame|regions|*" $peer_name]} {
+            puts $mux_cones [join [list $name -from $peer_name] "\t"]
+            break
+        }
+    }
+}
+close $mux_cones
 set pvr_timing [open [file join $output pvr-tension.tsv] w]
 set jtag "$guest|memory|loader_jtag|loader_jtag"
 set stream "$jtag|jtag_phy_embedded_in_jtag_master|normal.jtag_dc_streaming"
