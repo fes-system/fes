@@ -167,10 +167,11 @@ func (s *Service) Hardware(ctx context.Context) ([]HardwareMachine, error) {
 	return result, nil
 }
 
-// zx81SessionDisplayCandidates returns installed packages for the same
-// target that can open the running media selector: they declare the ZX81
-// rear socket, the session display and a ZX81 tape unit, and take the same
-// machine ROM. No core id is named. The caller checks firmware
+// zx81SessionDisplayCandidates returns installed packages of the same core,
+// for the same target, that can open the running media selector: they declare
+// the ZX81 rear socket, the session display and a ZX81 tape unit, and take the
+// same machine ROM. No core id is named; the entry's own core id must match
+// because a saved entry only selects packages of its core. The caller checks firmware
 // and selected media for each candidate in order, continuing after rejection.
 func zx81SessionDisplayCandidates(packages []corepackage.Inspection, selected string, current corepackage.Descriptor) []corepackage.Inspection {
 	// Static bases contain sealed firmware and bind their own frozen PR roots;
@@ -180,7 +181,7 @@ func zx81SessionDisplayCandidates(packages []corepackage.Inspection, selected st
 	}
 	var candidates []corepackage.Inspection
 	for _, candidate := range packages { // CorePackageStore.List is sorted by package ID.
-		if candidate.PackageID == selected || candidate.Descriptor.Target != current.Target ||
+		if candidate.PackageID == selected || candidate.Descriptor.Core.ID != current.Core.ID || candidate.Descriptor.Target != current.Target ||
 			!zx81SessionDisplayDescriptor(candidate.Descriptor, nil) || !sameZX81MachineROM(current.ROM, candidate.Descriptor.ROM) {
 			continue
 		}

@@ -446,15 +446,21 @@ func TestZX81SessionDisplayCandidatesMatchStableMachineROMIdentity(t *testing.T)
 	if len(candidates) != 1 || candidates[0].PackageID != "selector" {
 		t.Fatalf("candidate with a package-specific ROM-map digest should match the same machine firmware: %+v", candidates)
 	}
-	// The selector is chosen by what it declares, not its core id.
+	// The selector is chosen by what it declares, not a named core id, but
+	// it must be the entry's own core: a saved entry selects only those.
 	community := selector
 	community.Core.ID = "community.zx81-clone"
 	noSocket := community
 	noSocket.Interfaces = selector.Interfaces[1:]
 	packages = []corepackage.Inspection{{PackageID: "community", Descriptor: community}, {PackageID: "no-socket", Descriptor: noSocket}}
-	candidates = zx81SessionDisplayCandidates(packages, "selected", current)
+	if candidates = zx81SessionDisplayCandidates(packages, "selected", current); len(candidates) != 0 {
+		t.Fatalf("another core's package offered to a fes.zx81 entry: %+v", candidates)
+	}
+	communityCurrent := current
+	communityCurrent.Core.ID = "community.zx81-clone"
+	candidates = zx81SessionDisplayCandidates(packages, "selected", communityCurrent)
 	if len(candidates) != 1 || candidates[0].PackageID != "community" {
-		t.Fatalf("a declared ZX81 socket and tape unit should match whatever the core id: %+v", candidates)
+		t.Fatalf("a declared ZX81 socket and tape unit should match for any core id: %+v", candidates)
 	}
 }
 
