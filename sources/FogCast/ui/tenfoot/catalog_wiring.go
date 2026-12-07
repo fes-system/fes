@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -684,7 +685,8 @@ func isDefaultOfficialSource(s corecatalog.Source) bool {
 	if strings.TrimSpace(s.ID) != corecatalog.OfficialSourceID || !s.Official {
 		return false
 	}
-	if strings.TrimSpace(s.BaseURL) != def.BaseURL || !bytes.Equal(s.PublicKey, def.PublicKey) {
+	if strings.TrimSpace(s.BaseURL) != def.BaseURL || !bytes.Equal(s.PublicKey, def.PublicKey) ||
+		!slices.Equal(s.DelegatedChannels, def.DelegatedChannels) {
 		return false
 	}
 	if len(s.ChannelURLs) != len(def.ChannelURLs) {
