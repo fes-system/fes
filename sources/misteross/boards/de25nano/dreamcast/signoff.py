@@ -82,6 +82,10 @@ PVR_MUX_DATA = re.compile(re.escape(PVR_MACHINE) +
     r'(?:~(?:DUPLICATE|(?:DUPLICATE_)?(?:BLOCK_INPUT_MUX_PASSTHROUGH|C[48]|R\d+)'
     r'_X\d+_Y\d+_N\d+_I\d+_dff))?)')
 PVR_MUX_READBACK = re.compile(re.escape(PVR_MACHINE) + r'pvr_bus\|mem_rdata\[(?:[0-9]|[12]\d|3[01])\](?:~DUPLICATE)?')
+PVR_MUX_REFILL_WORD = re.compile(re.escape(SAMPLER) +
+    r'cache\|active_address\[(?:[5-9]|1\d|2[0-2])\]~R\d+_X\d+_Y\d+_N\d+_I\d+_dff')
+PVR_MUX_C2_REQUEST = re.compile(re.escape(PVR_MACHINE) + r'c2dma\|state\.REQUEST(?:~LRTM(?:_\d+)?)?')
+PVR_C2_START_DECODE = re.compile(re.escape(PVR_MACHINE) + r'system_cpu\|cpu\|mem_addr\[24\]')
 # Select registered transfer paths, not a particular placement's retimer
 # names. C2 DMA is one synchronous, source-bound instance. State, address
 # and data copies still need the same fitted proof as the original registers.
@@ -91,7 +95,7 @@ PVR_TRANSFER = re.compile(re.escape(PVR_CONSOLE) +
     r'pvr_mem_address\[(?:[0-9]|1\d|2[0-8])\]~\d+xsyn_\d+_(?:C[48]|R\d+)_X\d+_Y\d+_N\d+_I\d+_dff|'
     r'pvr_dma\|state\.TRANSFER(?:~DUPLICATE)?|pvr_bus\|(?:pending|pio_write)(?:~DUPLICATE)?|'
     r'renderer\.(?:framebuffer\|write_valid|snoop_armed)(?:~DUPLICATE)?)|'
-    r'pvr_tables\|pending|vram\|(?:state\.DONE|vram_owner))')
+    r'pvr_tables\|pending|vram\|(?:state\.DONE(?:~DUPLICATE)?|vram_owner))')
 PVR_CPU_CAPTURE = re.compile(re.escape(PVR_MACHINE) +
     r'(?:c2dma\|state\.(?:IDLE|TRANSFER)(?:~DUPLICATE)?|'
     r'channel0_owner\.PVR_DEVICE|pvr_dma\|state\.TRANSFER(?:~DUPLICATE)?)')
@@ -118,6 +122,7 @@ SOURCES = {
     'dreamcast/fes_de25_dreamcast_system.sv': '2a7b7c89eae4d3e420b76f12046db581d7392577b6c1b723899f890bfe5cd1bd',
     'dreamcast/axil_driver_calibration.sv': 'e859792d2200835ee81b01d05637f0d03eb7a1f8583b183d96cbe58bd22ffa0c',
     'dreamcast/fes_holly_texture.sv': '41d495ad6da691347f415a5de494539685839e88373160c5b0bf1d91b0eaaad3',
+    'dreamcast/fes_holly_texture_cache.sv': '120ca656828e435c848b1e6d2be77f7748cd0138dbdc70cc95193aeb91e83346',
     'dreamcast/dreamcast_emif_b/synth/dreamcast_emif_b.v': '0e3f9fb4535abe6aa2698e07014f08c149c53f089037dc4774f1e4de490b8c41',
     JTAG_IP + 'synth/dreamcast_emif_b_loader_jtag.v': 'b90ba15ff9b9bbfd6800cde92a5a28a73d22875c2eba325d9c2c07a05016a232',
     JTAG_STREAM_IP + 'altera_jtag_streaming.v': 'd7c7e9dbccda46eb184c2570748ef0096a3645defeabc72ba048a1f8ce2799dc',
@@ -329,9 +334,18 @@ def pvr_mux_grant(peer):
         PVR_TENSION_NAME.fullmatch(peer) or PVR_LOCAL_ADVISORY.fullmatch(peer))
 
 
-def pvr_mux_peer(target, peer, direction):
+def pvr_mux_peer(target, peer, direction, fitted_grants=()):
     if direction == '-to':
-        return pvr_mux_grant(peer) or bool(PVR_MUX_DATA.fullmatch(peer))
+        if pvr_mux_grant(peer) or PVR_MUX_DATA.fullmatch(peer):
+            return True
+        # A retimed table input may carry a texture refill address, and a
+        # VRAM address mux input may carry the C2 device request. Require the
+        # respective client grant in this alias's independently fitted cone.
+        if target.startswith(PVR_CONSOLE + 'pvr_tables|reduce_nor_') and PVR_MUX_REFILL_WORD.fullmatch(peer):
+            return PVR_MACHINE + 'renderer.select_texture' in fitted_grants
+        if target.startswith(PVR_CONSOLE + 'vram|word_address[') and PVR_MUX_C2_REQUEST.fullmatch(peer):
+            return any(PVR_MACHINE + 'renderer.select_' + client in fitted_grants for client in ('port', 'direct'))
+        return False
     # One physical copy can feed the next retimed copy of the same VRAM
     # address bit. The other endpoints are the region walk and PIO result.
     same_word = (target.startswith(PVR_CONSOLE + 'vram|word_address[') and
@@ -344,6 +358,7 @@ def verify_pvr_mux_cones(reports, endpoints):
     expected = {(target, direction) for target in endpoints if PVR_MUX_ALIAS.fullmatch(target)
                 for direction in ('-from', '-to')}
     seen = set()
+    grants = {}
     for line in (reports / 'pvr-mux-cones.tsv').read_text().splitlines():
         row = line.split('\t')
         require(len(row) == 3, 'malformed fitted PVR mux cone')
@@ -353,7 +368,10 @@ def verify_pvr_mux_cones(reports, endpoints):
                                     else peer.startswith(PVR_MUX_REGION)),
                 'unexpected fitted PVR mux cone')
         seen.add(key)
+        if direction == '-to':
+            grants.setdefault(target, set()).add(peer.partition('~')[0])
     require(seen == expected, 'missing fitted PVR grant or region connection')
+    return grants
 
 
 def pvr_trace_peer(peer):
@@ -367,7 +385,7 @@ def pvr_live_trace_peer(target, peer):
     if peer == tracer + '[112]':
         return (target.partition('~')[0] in {PVR_MACHINE + 'renderer.select_direct',
                                               PVR_MACHINE + 'renderer.snoop_armed'})
-    return peer == tracer + '[106]' and target == PVR_CONSOLE + 'vram|state.DONE'
+    return peer == tracer + '[106]' and target.removesuffix('~DUPLICATE') == PVR_CONSOLE + 'vram|state.DONE'
 
 
 def pvr_local_peer(target, peer, direction):
@@ -405,7 +423,7 @@ def pvr_transfer_peer(target, peer, direction):
     return False
 
 
-def verify_pvr_tension(reports, endpoints):
+def verify_pvr_tension(reports, endpoints, mux_grants=None):
     # Each fitted advisory must have setup and hold in both directions at
     # every corner. The only other clock pair is the related SH-4 issue
     # clock into the named bus-side DMA captures. Never accept a cut or
@@ -414,6 +432,7 @@ def verify_pvr_tension(reports, endpoints):
                 for direction in ('-from', '-to') for kind in ('setup', 'hold')}
     local = {target for target in endpoints if PVR_LOCAL_ADVISORY.fullmatch(target)}
     aliases = {target for target in endpoints if PVR_MUX_ALIAS.fullmatch(target)}
+    mux_grants = mux_grants or {}
     minimum = {}
     for line in (reports / 'pvr-tension.tsv').read_text().splitlines():
         row = line.split('\t')
@@ -423,8 +442,11 @@ def verify_pvr_tension(reports, endpoints):
         require(key in expected and target == (source if direction == '-from' else sink),
                 'unexpected PVR bus path')
         same_bus = launch == latch == BUS
+        # The C2 START write tests the registered CPU address on the bus
+        # clock. This is the fitted bit-24 decode into the request state.
         timed_issue = (direction == '-to' and launch == CPU and latch == BUS and
-                       PVR_CPU_ISSUE.fullmatch(source) and PVR_CPU_CAPTURE.fullmatch(sink))
+                       ((PVR_CPU_ISSUE.fullmatch(source) and PVR_CPU_CAPTURE.fullmatch(sink)) or
+                        (PVR_C2_START_DECODE.fullmatch(source) and PVR_MUX_C2_REQUEST.fullmatch(sink))))
         require(same_bus or timed_issue, 'unexpected PVR bus clock pair')
         peer = sink if direction == '-from' else source
         if target in local:
@@ -433,7 +455,7 @@ def verify_pvr_tension(reports, endpoints):
         if PVR_TRANSFER.fullmatch(target):
             require(pvr_transfer_peer(target, peer, direction), 'PVR transfer path leaves its reviewed endpoints')
         if target in aliases:
-            require(same_bus and pvr_mux_peer(target, peer, direction),
+            require(same_bus and pvr_mux_peer(target, peer, direction, mux_grants.get(target, ())),
                     'PVR mux path leaves the reviewed grant-to-region transfer')
         expected.remove(key)
         slack = a.number(slack, 'PVR bus ' + kind)
@@ -497,7 +519,7 @@ def verify_reviewed_source(project, name, expected):
 def verify_project_sources(project, *, gdrom, live_video, wip=False, native_aica=False, aica_sdram=False):
     sources = reviewed_sources(gdrom, live_video, wip, native_aica=native_aica, aica_sdram=aica_sdram)
     for name in ('dreamcast/de25nano_dreamcast.sv', 'dreamcast/fes_de25_dreamcast_system.sv',
-                 'dreamcast/fes_holly_texture.sv'):
+                 'dreamcast/fes_holly_texture.sv', 'dreamcast/fes_holly_texture_cache.sv'):
         verify_reviewed_source(project, name, sources[name])
 
 
@@ -661,8 +683,8 @@ def verify(directory, review):
     loads, timing = review_reports(reports, gdrom)
     require(report_rows(reports, 'bank-b-ready.tsv', 2) == [[CAL_META, CAL_READY]],
             'Bank B calibration first stage does not feed exactly one second stage')
-    verify_pvr_mux_cones(reports, pvr)
-    pvr_timing = verify_pvr_tension(reports, pvr)
+    mux_grants = verify_pvr_mux_cones(reports, pvr)
+    pvr_timing = verify_pvr_tension(reports, pvr, mux_grants)
     return {'policy': POLICY, 'receipt_sha256': a.sha(output / 'receipt.json'),
             'reset_rows': reset_rows(drc, aica_sdram), 'findings': review_findings(drc, loads, pvr_timing),
             'worst_slack_ns': timing, 'pvr_tension_worst_slack_ns': pvr_timing,

@@ -169,6 +169,46 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
                 with self.assertRaises(BuildError):
                     signoff.verify_pvr_tension(reports, [alias])
 
+    def test_pvr_refill_and_c2_request_require_their_own_fitted_grants(self):
+        root, machine, bus = signoff.PVR_CONSOLE, signoff.PVR_MACHINE, signoff.BUS
+        suffix = '_X73_Y19_N0_I46_dff'
+        alias = root + 'pvr_tables|reduce_nor_0~7_BLOCK_INPUT_MUX_PASSTHROUGH' + suffix
+        vram = root + 'vram|word_address[22]~16xsyn_37_BLOCK_INPUT_MUX_PASSTHROUGH' + suffix
+        refill = signoff.SAMPLER + 'cache|active_address[15]~R12_X55_Y14_N0_I2_dff'
+        c2 = machine + 'c2dma|state.REQUEST~LRTM_2'
+        region = signoff.PVR_MUX_REGION + 'state[3]'
+        tex = machine + 'renderer.select_texture'
+        pio = machine + 'renderer.select_port'
+        self.assertIn('dreamcast/fes_holly_texture_cache.sv', signoff.SOURCES)
+        rows = [row for corner in sorted(MODELS) for kind in ('setup', 'hold')
+                for target, peer in ((alias, refill), (vram, c2)) for row in (
+                    (corner, target, '-to', kind, peer, target, '0.07', bus, bus),
+                    (corner, target, '-from', kind, target, region, '0.08', bus, bus),
+                )]
+        data = ''.join('\t'.join(row) + '\n' for row in rows)
+        with tempfile.TemporaryDirectory() as temp:
+            reports = Path(temp)
+            timing = reports / 'pvr-tension.tsv'
+            timing.write_text(data)
+            cones = reports / 'pvr-mux-cones.tsv'
+            endpoints = [alias, vram]
+            cones.write_text(f'{alias}\t-to\t{tex}\n{alias}\t-from\t{region}\n'
+                             f'{vram}\t-to\t{pio}\n{vram}\t-from\t{region}\n')
+            grants = signoff.verify_pvr_mux_cones(reports, endpoints)
+            self.assertEqual(signoff.verify_pvr_tension(reports, endpoints, grants), {alias: '0.07', vram: '0.07'})
+            for wrong in ({}, {alias: {pio}, vram: {tex}}):
+                with self.assertRaisesRegex(BuildError, 'PVR mux path leaves'):
+                    signoff.verify_pvr_tension(reports, endpoints, wrong)
+            for wrong in (data.replace(refill, refill.replace('[15]', '[4]'), 1),
+                          data.replace(c2, c2.replace('REQUEST', 'TRANSFER'), 1),
+                          data.replace(f'\t{bus}\t{bus}', f'\t{signoff.REF}\t{bus}', 1),
+                          data.replace('\t0.07\t', '\t-0.01\t', 1), '\n'.join(data.splitlines()[1:]) + '\n'):
+                timing.write_text(wrong)
+                with self.assertRaises(BuildError):
+                    signoff.verify_pvr_tension(reports, endpoints, grants)
+        self.assertFalse(signoff.pvr_mux_peer(alias, refill, '-from', {tex}))
+        self.assertFalse(signoff.pvr_mux_peer(vram, c2, '-from', {pio}))
+
     def test_pvr_transfer_checks_related_issue_clock_and_narrow_peers(self):
         cpu = signoff.CPU
         bus = signoff.BUS
@@ -176,13 +216,17 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
         machine = signoff.PVR_MACHINE
         capture = machine + 'c2dma|state.TRANSFER'
         issue = machine + 'system_cpu|cpu|mem_addr[29]~LRTM'
+        request = machine + 'c2dma|state.REQUEST~LRTM_2'
+        start_decode = machine + 'system_cpu|cpu|mem_addr[24]'
         done = root + 'vram|state.DONE'
         trace = root + 'gdrom|aica_trace|samples_rtl_0|auto_generated|altera_syncram_impl1|ram_block2a121~reg0'
         boot = root + 'boot_loader|running'
         address = machine + 'pvr_dma|pvr_current[12]~DUPLICATE_C4_X77_Y14_N0_I16_dff'
-        targets = [capture, done, address]
+        targets = [capture, request, done, address]
         self.assertIsNotNone(signoff.PVR_TRANSFER.fullmatch(capture))
         self.assertIsNotNone(signoff.PVR_TRANSFER.fullmatch(done))
+        self.assertIsNotNone(signoff.PVR_TRANSFER.fullmatch(done + '~DUPLICATE'))
+        self.assertIsNone(signoff.PVR_TRANSFER.fullmatch(done + '~UNKNOWN'))
         retimed = machine + 'c2dma|i539~0_BLOCK_INPUT_MUX_PASSTHROUGH_X79_Y21_N0_I0_dff'
         clear = machine + 'c2dma|destination[17]~DUPLICATESCLR_dff'
         reset_peer = signoff.GUEST + 'controller_sync[1]~DUPLICATE'
@@ -206,6 +250,7 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
         self.assertTrue(signoff.pvr_local_peer(direct, live + '[112]', '-from'))
         self.assertTrue(signoff.pvr_transfer_peer(snoop, live + '[112]', '-from'))
         self.assertTrue(signoff.pvr_transfer_peer(done, live + '[106]', '-from'))
+        self.assertTrue(signoff.pvr_transfer_peer(done + '~DUPLICATE', live + '[106]', '-from'))
         self.assertFalse(signoff.pvr_local_peer(direct, live + '[112]', '-to'))
         self.assertFalse(signoff.pvr_transfer_peer(snoop, live + '[106]', '-from'))
         self.assertFalse(signoff.pvr_transfer_peer(done, live + '[112]', '-from'))
@@ -220,6 +265,8 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
                 rows.extend((
                     (corner, capture, '-from', kind, capture, machine + 'c2dma|busy', '0.20', bus, bus),
                     (corner, capture, '-to', kind, issue, capture, '0.15', cpu, bus),
+                    (corner, request, '-from', kind, request, machine + 'c2dma|busy', '0.30', bus, bus),
+                    (corner, request, '-to', kind, start_decode, request, '0.25', cpu, bus),
                     (corner, done, '-from', kind, done, trace, '0.29', bus, bus),
                     (corner, done, '-to', kind, machine + 'addr[26]', done, '0.31', bus, bus),
                     (corner, address, '-from', kind, address, machine + 'renderer.select_writer', '0.40', bus, bus),
@@ -231,10 +278,11 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
             data = ''.join('\t'.join(row) + '\n' for row in rows)
             path.write_text(data)
             self.assertEqual(signoff.verify_pvr_tension(reports, targets),
-                             {capture: '0.15', done: '0.29', address: '0.40'})
+                             {capture: '0.15', request: '0.25', done: '0.29', address: '0.40'})
             for invalid in (
                 data.replace(issue, machine + 'system_cpu|cpu|mem_wdata[29]~LRTM', 1),
                 data.replace(issue, machine + 'system_cpu|cpu|mem_addr[29]~UNKNOWN', 1),
+                data.replace(start_decode, start_decode.replace('[24]', '[23]'), 1),
                 data.replace(cpu, signoff.REF, 1),
                 data.replace(trace, root + 'gdrom|cpu_addr[19]', 1),
                 data.replace(boot, root + 'boot_loader|done', 1),
