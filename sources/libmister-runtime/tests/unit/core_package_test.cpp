@@ -330,7 +330,9 @@ void TestDeveloperVideoSocketCompatibility() {
  d.format=2;d.core.id="fes.coleco";d.target={"de10_nano","5CSEBA6U23I7","fes-gp-v1"};d.abi={"fes.application",1,0};
  d.interfaces={{"fes.video.fixed-720p60",1,0,true},{"fes.expansion.coleco-bus",2,0,false},{marker,1,0,false}};
  assert(mister::native::CheckCoreCompatibility(d).ok());
- auto changed=d;changed.core.id="fes.other";assert(!mister::native::CheckCoreCompatibility(changed).ok());
+ // The Coleco shell is the bus it declares, not its core id.
+ auto changed=d;changed.core.id="fes.other";assert(mister::native::CheckCoreCompatibility(changed).ok());
+ changed=d;changed.interfaces.erase(changed.interfaces.begin()+1);assert(!mister::native::CheckCoreCompatibility(changed).ok());
  changed=d;changed.format=3;assert(!mister::native::CheckCoreCompatibility(changed).ok());
  changed.rom.role="cartridge";changed.rom.source_size=16384;
  assert(!mister::native::CheckCoreCompatibility(changed).ok());
