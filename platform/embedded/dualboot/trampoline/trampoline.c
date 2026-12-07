@@ -126,6 +126,20 @@ static void uart_puts(const char *s)
 	}
 }
 
+static void uart_puthex32(uint32_t v)
+{
+	static const char hex[] = "0123456789abcdef";
+	for (int shift = 28; shift >= 0; shift -= 4) {
+		uart_putc((unsigned char)hex[(v >> (unsigned)shift) & 0xfU]);
+	}
+}
+
+static void uart_putkv(const char *k, uint32_t v)
+{
+	uart_puts(k);
+	uart_puthex32(v);
+}
+
 struct trampoline_state {
 	struct fes_nano_cold cold;
 	uint64_t saved_x0;
@@ -179,6 +193,15 @@ uint64_t trampoline_ocram_init(uint64_t x0, uint64_t x1, const uint64_t *sysregs
 	} else {
 		g_state.cold_ready = 0U;
 		g_state.boot_kind = g_state.cold.record.first.boot_kind;
+		const struct fes_nano_cold_sample *s = &g_state.cold.record.first;
+		uart_puts("FES_DUALBOOT_TRAMPOLINE COLD_FAIL");
+		uart_putkv(" cause=", s->cause);
+		uart_putkv(" per0=", s->per0);
+		uart_putkv(" brg=", s->bridge);
+		uart_putkv(" cpus=", s->cpus);
+		uart_putkv(" rel=", s->release);
+		uart_putkv(" kind=", s->boot_kind);
+		uart_puts("\n");
 	}
 	uart_puts("FES_DUALBOOT_TRAMPOLINE READY\n");
 	return FES_DUALBOOT_UBOOT_ADDR;
