@@ -21,7 +21,7 @@ module fes_holly_texture_stream_tb;
     logic [15:0] test_index_data;
     logic [2:0][31:0] face;
     logic [2:0][23:0] offset;
-    int sent, received, clock_count, test_batch, vq_quads, vq_pairs, block_reuses;
+    int sent, received, clock_count, test_batch, vq_quads, vq_pairs, decoded_hits;
     logic active;
     logic [31:0] expected [SAMPLES];
 
@@ -156,12 +156,12 @@ module fes_holly_texture_stream_tb;
             received <= 0;
             vq_quads <= 0;
             vq_pairs <= 0;
-            block_reuses <= 0;
+            decoded_hits <= 0;
         end else begin
             if (fragment_valid && fragment_ready) sent <= sent + 1;
             if (vq && dut.quad_response && dut.vq_quad) vq_quads <= vq_quads + 1;
             if (vq && dut.quad_response && dut.vq_second_half) vq_pairs <= vq_pairs + 1;
-            if (dut.vq_block_reuse) block_reuses <= block_reuses + 1;
+            if (dut.decoded_vq_hit) decoded_hits <= decoded_hits + 1;
             if (color_valid && color_ready) begin
                 assert (received < sent && color == expected[received])
                     else $fatal(1, "batch %d bilinear=%b result %d wanted %h got %h",
@@ -177,9 +177,10 @@ module fes_holly_texture_stream_tb;
     end
 
     initial begin
+        logic [31:0] alias_color;
         repeat (3) @(negedge clk);
         reset = 0;
-        for (int batch = 0; batch <= 445; ++batch) begin
+        for (int batch = 0; batch <= 448; ++batch) begin
             int start_cycle;
             test_batch = batch;
             stall = batch != 0 && batch != 257;
@@ -247,11 +248,11 @@ module fes_holly_texture_stream_tb;
                 end
                 test_vram_write = 1;
                 @(negedge clk);
-                assert (!dut.vq_memo_valid && dut.vq_block_valid == 0)
+                assert (!dut.vq_memo_valid && dut.vq_block_valid == 0 && dut.decoded_vq_valid == 0)
                     else $fatal(1, "VRAM write did not expire the saved VQ data");
                 test_vram_write = 0;
             end
-            if (batch >= 444) begin
+            if (batch inside {[444:445]}) begin
                 // Crossing only Y is also a pair. Crossing both axes still
                 // needs four blocks and must not enter the gather path.
                 test_index_override = 0;
@@ -261,14 +262,50 @@ module fes_holly_texture_stream_tb;
                 u = {3{batch == 444 ? 18'd512 : 18'd3584}};
                 v = {3{18'd3584}};
             end
+            if (batch >= 446) begin
+                test_index_override = 0;
+                test_book_override = 0;
+                material[62] = 0;
+                material[19:0] = batch == 446 ? 20'h300 : batch == 447 ? 20'h301 : 20'h155;
+                mipmapped = 0;
+                texture_format = 1;
+                stall = batch == 448;
+                u = {3{batch == 446 ? 18'd8192 : 18'd0}};
+                v = '0;
+            end
+            if (batch inside {446, 448}) begin
+                test_write_word = 0;
+                test_vram_write = 1;
+                @(negedge clk);
+                test_vram_write = 0;
+            end
             for (int n = 0; n < SAMPLES; ++n) begin
                 for (int i = 0; i < 3; ++i)
                     weight_set[n][i] = batch >= 439 ? (35'd1 << 30) :
                                        n % 17 == 0 ? 0 : 35'({$urandom,$urandom} >> ($urandom_range(0,25)));
                 expected[n] = predict(weight_set[n]);
             end
+            // These share an absolute index byte (offset 8 from base $300,
+            // zero from $301), but resolve through different codebooks.
+            if (batch == 446) alias_color = expected[0];
+            if (batch == 447) assert (expected[0] != alias_color);
             start_cycle = clock_count;
             active = 1;
+            if (batch == 448) begin
+                do @(negedge clk); while (dut.vq_state != dut.VQ_TEXEL_WAIT || dut.cache_texel_valid);
+                assert (dut.decoded_fill_allowed && dut.decoded_vq_valid == 0);
+                // Invalidate while the first codebook response is in flight.
+                // The unrelated write leaves the color unchanged, but must
+                // stop the older transaction filling the decoded cache.
+                test_vram_write = 1;
+                @(negedge clk);
+                test_vram_write = 0;
+                while (dut.vq_state == dut.VQ_TEXEL_WAIT) begin
+                    assert (!dut.decoded_vq_fill);
+                    @(negedge clk);
+                end
+                assert (dut.decoded_vq_valid == 0);
+            end
             while (received < SAMPLES) @(negedge clk);
             if (batch == 0) begin
                 $display("48 same-line point lookups retired in %0d clocks", clock_count - start_cycle);
@@ -288,9 +325,9 @@ module fes_holly_texture_stream_tb;
                 $display("48 VQ bilinear lookups retired in %0d clocks (%0d one-block, %0d two-block)",
                          clock_count - start_cycle, vq_quads, vq_pairs);
             end
-            if (batch inside {[441:443]})
-                assert (block_reuses == SAMPLES - 1)
-                    else $fatal(1, "expected one VQ block reload after the write, got %0d cached samples", block_reuses);
+            if (batch inside {[441:443], 446, 447, 448})
+                assert (decoded_hits == SAMPLES - (batch == 448 ? 2 : 1))
+                    else $fatal(1, "decoded VQ hits after alias or write in batch %0d: %0d", batch, decoded_hits);
             active = 0;
             @(negedge clk);
         end

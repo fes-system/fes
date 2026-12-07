@@ -572,6 +572,28 @@ module fes_holly_texture (
     wire same_vq_column = vq_u[9:1] == right_u[9:1];
     wire same_vq_row = vq_v[9:1] == lower_v[9:1];
     wire [19:0] vq_index = texture_index(vq_u, vq_v);
+    wire [22:0] vq_next_index_byte = vq_index_base + {5'b0,vq_index[19:2]};
+    // The slot supplies the low address bits. Include the texture's
+    // codebook base in the tag because aliasing textures can use the same
+    // index byte but interpret it with different codebooks.
+    localparam int VQ_DECODED_BITS = 6;
+    typedef struct packed {
+        logic [22:VQ_DECODED_BITS] index_tag;
+        logic [19:0] codebook_base;
+        logic [3:0][15:0] block;
+    } decoded_vq_t;
+    (* ramstyle = "M20K, no_rw_check" *) decoded_vq_t decoded_vq[1<<VQ_DECODED_BITS];
+    decoded_vq_t decoded_vq_q;
+    logic [(1<<VQ_DECODED_BITS)-1:0] decoded_vq_valid;
+    logic decoded_read_valid, decoded_fill_allowed;
+    wire decoded_vq_read = vq && sample_state == FETCH && vq_state == VQ_ADDRESS;
+    wire [VQ_DECODED_BITS-1:0] decoded_read_slot = vq_next_index_byte[VQ_DECODED_BITS-1:0];
+    wire [VQ_DECODED_BITS-1:0] decoded_write_slot = vq_index_byte[VQ_DECODED_BITS-1:0];
+    wire decoded_vq_hit = vq && sample_state == FETCH && vq_state == VQ_INDEX &&
+                          decoded_read_valid && !invalidate_all && !write_valid &&
+                          decoded_vq_q.index_tag == vq_index_byte[22:VQ_DECODED_BITS] &&
+                          decoded_vq_q.codebook_base == material[19:0];
+
     logic vq_memo_valid;
     logic [22:1] vq_memo_address;
     logic [15:0] vq_memo_data;
@@ -606,7 +628,7 @@ module fes_holly_texture (
     wire vq_block_fill = vq && sample_state == FETCH && vq_state == VQ_TEXEL_WAIT && cache_texel_valid;
     wire vq_block_way = vq_block_hit[1];
     wire vq_block_replace = vq_block_valid[0] && (!vq_block_valid[1] || !vq_block_recent);
-    wire vq_request = sample_state == FETCH && ((vq_state == VQ_INDEX && !vq_memo_hit) ||
+    wire vq_request = sample_state == FETCH && ((vq_state == VQ_INDEX && !vq_memo_hit && !decoded_vq_hit) ||
                                                 (vq_state == VQ_TEXEL && !vq_block_reuse));
 
     // The cache returns the requested lane first and the other three
@@ -618,14 +640,36 @@ module fes_holly_texture (
     for (genvar lane = 0; lane < 4; ++lane) begin : vq_unrotate
         assign vq_block_return[lane] = vq_rotated[2'(lane) ^ vq_lane];
     end
+    wire [3:0][15:0] vq_local_block = decoded_vq_hit ? decoded_vq_q.block : vq_block_data[vq_block_way];
+    wire local_vq = decoded_vq_hit || vq_block_reuse;
+    wire decoded_vq_fill = decoded_fill_allowed && (vq_block_fill || vq_block_reuse);
+    always_ff @(posedge clk) begin
+        if (decoded_vq_read) begin
+            decoded_vq_q <= decoded_vq[decoded_read_slot];
+            decoded_read_valid <= decoded_vq_valid[decoded_read_slot] && !invalidate_all && !write_valid;
+        end
+        // A write between index and codebook responses must not create
+        // a persistent cache entry from an older transaction.
+        if (reset || invalidate_all || write_valid) begin
+            decoded_vq_valid <= 0;
+            decoded_fill_allowed <= 0;
+        end else begin
+            if (decoded_vq_read) decoded_fill_allowed <= 1;
+            if (decoded_vq_fill) begin
+                decoded_vq[decoded_write_slot] <= {vq_index_byte[22:VQ_DECODED_BITS], material[19:0],
+                                                  vq_block_reuse ? vq_block_data[vq_block_way] : vq_block_return};
+                decoded_vq_valid[decoded_write_slot] <= 1;
+            end
+        end
+    end
     for (genvar lane = 1; lane <= 3; ++lane) begin : vq_neighbor
         assign vq_quad_offsets[lane] = {vq_book_address[3:2], vq_lane ^ 2'(lane)};
         assign adjacent_texels[lane] = !vq ? cache_adjacent[lane] :
-            vq_block_reuse ? vq_block_data[vq_block_way][vq_quad_lanes[lane]] :
+            local_vq ? vq_local_block[vq_quad_lanes[lane]] :
             vq_rotated[vq_quad_lanes[lane] ^ vq_lane];
     end
-    assign texel = vq_block_reuse ? vq_block_data[vq_block_way][vq_lane] : cache_texel;
-    assign texel_valid = vq ? vq_block_reuse || vq_block_fill : cache_texel_valid;
+    assign texel = local_vq ? vq_local_block[vq_lane] : cache_texel;
+    assign texel_valid = vq ? local_vq || vq_block_fill : cache_texel_valid;
     always_ff @(posedge clk) begin
         if (reset || invalidate_all || write_valid) vq_block_valid <= 0;
         else if (vq_block_fill) begin
@@ -643,7 +687,7 @@ module fes_holly_texture (
             vq_pair <= 0;
         end else case (vq_state)
             VQ_ADDRESS: begin
-                vq_index_byte <= vq_index_base + {5'b0,vq_index[19:2]};
+                vq_index_byte <= vq_next_index_byte;
                 vq_lane <= vq_index[1:0];
                 // Twiddled VQ shares one index across a 2x2 block. Its
                 // four codebook lanes are aligned within one cache line.
@@ -659,7 +703,8 @@ module fes_holly_texture (
                 vq_quad_lanes[3] <= {right_u[0], lower_v[0]};
                 vq_state <= VQ_INDEX;
             end
-            VQ_INDEX: if (vq_memo_hit) begin
+            VQ_INDEX: if (decoded_vq_hit) vq_state <= VQ_ADDRESS;
+                      else if (vq_memo_hit) begin
                 vq_book_address <= material[19:0] + 20'(vq_index_byte[0] ? vq_memo_data[15:8] : vq_memo_data[7:0]);
                 vq_state <= VQ_TEXEL;
             end else if (cache_ready) vq_state <= VQ_INDEX_WAIT;
