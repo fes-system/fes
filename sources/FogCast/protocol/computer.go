@@ -522,6 +522,9 @@ func declaredComputerMedia(descriptor corepackage.Descriptor) []CoreMediaCapabil
 		if contract.ID == zx81.ID && contract.Major == int64(zx81.Major) && contract.Minor == int64(zx81.Minor) {
 			unit := Zx81TapeUnit
 			format, extensions := "zx81-p", []string{".p"}
+			// Named exception (docs/core-packages.md): fes.media.zx81-tape
+			// 1.0 carries no image format, so the ZX80 is known by core id
+			// until the ZX81 shell is rebuilt with a declared format.
 			if descriptor.Core.ID == "fes.zx80" {
 				format, extensions = "zx80-o", []string{".o"}
 			}
@@ -535,6 +538,9 @@ func declaredComputerMedia(descriptor corepackage.Descriptor) []CoreMediaCapabil
 
 // Zx81TapeMaxBytesFor binds the declared limit to the known DE25 BRAM target;
 // other implementations retain the shared computer ABI's full-size window.
+// Named exception (docs/core-packages.md): the tape interface declares no
+// size, so the DE25 limit is keyed by core id until the ZX81 shell is rebuilt
+// with a declared one.
 func Zx81TapeMaxBytesFor(descriptor corepackage.Descriptor) int64 {
 	de25 := descriptor.Target.Platform == "de25_nano" && descriptor.Target.Device == "A5EB013BB23BE4SCS"
 	if de25 && descriptor.Target.ProgrammingProfile == "de25-hps-first-v1" && descriptor.Core.ID == "fes.zx81" {

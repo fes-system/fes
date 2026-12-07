@@ -243,6 +243,8 @@ func (a *App) importHardwareFileLocked(path string) {
 	})
 }
 
+// admitHardwareCassette checks a picked cassette file. The ZX80's .o format is
+// a named exception keyed by core id (docs/core-packages.md).
 func admitHardwareCassette(coreID, name string, size int64) error {
 	if coreID == "fes.zx80" {
 		if protocol.AdmitZx80TapeMediaName(name) && protocol.AdmitTapeMediaSize(size) {
