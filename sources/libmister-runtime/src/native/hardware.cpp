@@ -1064,19 +1064,22 @@ Capabilities NativeHardware::capabilities() const
     computer.interfaces.push_back({generated::FesComputerInterfaceMediaZx81TapeWriteID,1,0});
     computer.interfaces.push_back({generated::FesComputerInterfaceVideoSessionDisplayID,1,0});
     computer.interfaces.push_back({"fes.fabric.video.display-plane",1,0});
-    // The standard shell's machines: every interface the per-core contract
-    // table admits, once each. Firmware upload has no capability bit; a host
-    // reads it here to know this runtime delivers a format-3 source at launch.
-    // A machine in an HPS DDR window is advertised only where the kernel
-    // owner offers a window.
-    for(const auto& core:kDe25StandardCores)
-     for(const auto& interface:core.interfaces) {
-      if(core.hps_window&&!HpsDdrAvailable())break;
-      if(!interface.id)continue;
-      bool listed=false;
-      for(const auto& known:computer.interfaces)listed=listed||known.id==interface.id;
-      if(!listed)computer.interfaces.push_back({interface.id,interface.major,interface.minor});
-     }
+    // The standard shell's machine interfaces, plus the key-events keyboard a
+    // machine may take in place of the HID one. Firmware upload has no
+    // capability bit; a host reads it here to know this runtime delivers a
+    // format-3 source at launch. Interfaces served from an HPS DDR window are
+    // advertised only where the kernel owner offers a window.
+    std::vector<SupportedInterface> machine;
+    for(const auto& entry:kDe25MachineInterfaces) {
+     if(entry.window&&!HpsDdrAvailable())continue;
+     machine.push_back({entry.contract.id,entry.contract.major,entry.contract.minor});
+    }
+    if(HpsDdrAvailable())machine.push_back({generated::FesComputerInterfaceKeyboardEventsID,1,0});
+    for(const auto& interface:machine) {
+     bool listed=false;
+     for(const auto& known:computer.interfaces)listed=listed||known.id==interface.id;
+     if(!listed)computer.interfaces.push_back(interface);
+    }
     computer.interfaces.push_back({"fes.fabric.de25-scanout",1,3});
     if(De25StaticEnabled() && fpga_.SupportsStaticComposition())
      computer.interfaces.push_back({"fes.expansion.zx81-bus",2,0});

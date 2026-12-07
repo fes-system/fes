@@ -159,7 +159,12 @@ managed image, selected bundle, target id, boot identity, and last passing
 restore evidence. A run records a fresh pre-state, then verifies after Stop:
 
 - The target id and boot identity match the claim.
-- The managed image and active bundle match the baseline record.
+- The managed image and active bundle match the baseline record. A
+  direct-root card reports no image hash; its record names the card-build
+  receipt in `image_identity` (`kind = "card-receipt"`, `receipt`,
+  `receipt_sha256`), and `scripts/de25_restore.py` accepts a state with no
+  image hash only when that receipt has the recorded digest and names the
+  record's image as `base_image`. A reported image must still match.
 - The target is ready, runtime idle and lease free.
 - The root, kernel, boot files, persistent data mount and protected state
   match the pre-run capture or the named baseline diff.

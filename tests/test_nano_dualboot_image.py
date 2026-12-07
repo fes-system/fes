@@ -245,11 +245,27 @@ class DualBootHostAndImageTests(unittest.TestCase):
                 )
                 self.assertEqual(verified_sha, manifest["image_sha256"])
 
-                # Default OS = tamago works too.
+                # Default OS = tamago works too (also verify nested build/u-boot.itb layout from build_terasic_uboot.py).
+                selector_nested = root / "selector-nested"
+                (selector_nested / "build").mkdir(parents=True)
+                (selector_nested / "build" / "u-boot.itb").write_bytes(selector_fit)
+                (selector_nested / "result.json").write_text((selector_dir / "result.json").read_text())
+                tamago_nested = root / "tamago-nested"
+                (tamago_nested / "build").mkdir(parents=True)
+                (tamago_nested / "build" / "u-boot.itb").write_bytes(tamago_fit)
+                (tamago_nested / "result.json").write_text((tamago_dir / "result.json").read_text())
+
                 out_tamago = root / "out-dualboot-tamago"
-                m2 = builder.assemble(linux_sd, selector_dir, tamago_dir, out_tamago, default_os="tamago")
+                m2 = builder.assemble(linux_sd, selector_nested, tamago_nested, out_tamago, default_os="tamago")
                 self.assertEqual(m2["default_os"], "tamago")
-                verifier.verify(linux_sd, selector_dir, tamago_dir, out_tamago, default_os="tamago")
+                verifier.verify(linux_sd, selector_nested, tamago_nested, out_tamago, default_os="tamago")
+
+                # Ambiguous directory with both build/u-boot.itb and u-boot.itb fails closed.
+                ambiguous_sel = root / "selector-ambiguous"
+                shutil.copytree(selector_nested, ambiguous_sel)
+                (ambiguous_sel / "u-boot.itb").write_bytes(selector_fit)
+                with self.assertRaisesRegex(ValueError, "ambiguous U-Boot FIT layout"):
+                    builder.assemble(linux_sd, ambiguous_sel, tamago_nested, root / "ambiguous-out")
 
                 # Re-running assemble on already-converted dualboot image or selector FIT fails closed.
                 with self.assertRaisesRegex(ValueError, "already contains"):

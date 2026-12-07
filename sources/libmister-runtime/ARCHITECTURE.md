@@ -620,35 +620,43 @@ with runtime and wall-clock bounds and no command replay. Known acknowledged
 rejections preserve the link; uncertainty remains poisoned across BeginSession
 and Realign. The ordinary FesGpCoreDriver supplies identity, input, cassette and
 SAVE semantics. Production construction selects that same driver for
-`de25-linux-computer-v1`, whose exact standard ZX81 contract requires allocated
+`de25-linux-computer-v1`, whose standard contract requires allocated
 scanout1.1 and the shared session plane in place of reserved HPS DDR. The driver
 observes the existing DE25 bridge's idle health and FPGA video-ready bit before
 Start. The declared/live PCM capability identifies FPGA-owned audio; Linux does
 not run a Cyclone V clock or transmitter recipe. This software path establishes
 no standard DE25 hardware acceptance.
 
-The standard contract is a per-core table. Every machine declares the shell
-(video, HID, controller ports, PCM, session display, the display plane and
-scanout1.3) and exactly its own media: the ZX81, TS1000 and TS1500 cassette
-and SAVE; the ZX80 cassette without SAVE (no `fes.media.zx81-tape-write`); the
-Spectrum 48K and 128K `fes.media.spectrum-tape` 2.0, and the +3 and Pentagon
-the same plus the disk unit and its optional format controller; every Spectrum
-model also lists the optional snapshot classes its cassette unit restores
-(`spectrum-snapshot` on all, `-128` on the paged models, `-plus3` on the +3),
-and admission matches each entry's required flag; the Atari ST's relative
-mouse and floppy with write and geometry. Both Spectrum IDs and Atari ST also
-require `fes.fabric.firmware-upload` 1.0 and are format 3 with a sealed
-firmware requirement. Admission takes whatever image size the package
+The standard contract is the machine a package declares, not its core id, so
+a new machine built from served interfaces needs no runtime change. Every
+machine declares the shell (video, a keyboard, PCM, session display, the
+display plane and scanout1.3, and optionally the controller ports); the
+keyboard is HID, or `fes.keyboard.events` in its place. Beside the shell it
+may declare any machine interface in `kDe25MachineInterfaces`
+(`src/native/de25_core_contract.hpp`), each at exactly its registered version
+and required flag, together with the interfaces it extends: cassette SAVE
+needs the ZX81 cassette, the snapshot classes follow the Spectrum cassette
+and one another (`spectrum-snapshot`, then `-128`, then `-plus3`; all
+optional, as on DE10), the Atari ST floppy write and geometry need its
+floppy, the PC/XT floppy write needs its floppy, and the HPS DDR window,
+memory, ATA disk and paged ATA come together. A Spectrum disk unit needs
+exactly one of its optional format controllers. An unknown optional
+interface is ignored, as on DE10; an unknown required one is refused. A
+machine that declares `fes.fabric.firmware-upload` 1.0 is format 3 with a
+sealed firmware requirement. Admission takes whatever image size the package
 declares, up to the upload limit; at launch the runtime requires the
 endpoint's reported FirmwareInfo size to equal it. A package may declare any
-supported `fes.computer` minor from the lowest one that has its interfaces
-(1.1 for the PC/XT and pc386, 1.0 for the rest), so a compatible minor rebuild
-needs no runtime change.
-`NativeHardware::capabilities()`
-lists the union. Lost-process recovery asks the same table which guard a
-retained machine needs: the ZX81 SAVE check, the same unit-0 snapshot check
-for the Atari ST floppy (a dirty disk blocks retirement, as a dirty SAVE
-does), or identity alone for the read-only Spectrum.
+supported `fes.computer` minor from the lowest one its interfaces need (1.1
+for capability bits 16..31, such as the PC/XT and pc386 ones), so a compatible
+minor rebuild needs no runtime change. The static profile needs the optional
+`fes.expansion.zx81-bus` 2.0 and the ZX81 cassette, and native recording
+(`fes.capture.pc386-native`, optional) needs `fes.pc386.machine`.
+`NativeHardware::capabilities()` lists the shell and every machine interface
+(the window ones only where a window backend exists). Lost-process recovery
+picks a retained machine's guard from what it declares: the ZX81 SAVE check
+for cassette SAVE, the same unit-0 snapshot check for a writable floppy (a
+dirty disk blocks retirement, as a dirty SAVE does), refusal for a window
+machine, or identity alone for a read-only machine.
 
 `fes.simple-computer` also accepts mid-session `replace_live_media` /
 `clear_media` on an active generation without holding execution reset. Tape

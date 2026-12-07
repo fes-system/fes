@@ -1158,11 +1158,16 @@ void TestDe25StandardProfileBindsSharedDriverAndRejectsOtherMemory() {
   if(failure==3)bad.interfaces[3]=bad.interfaces[0];
   if(failure==4)bad.target.programming_profile="de25-hps-first-v1";
   if(failure==5)bad.abi.minor=generated::FesComputerABIMinor+1;
-  if(failure==6)bad.core.id="fes.c64";
+  if(failure==6)bad.interfaces.push_back({"fes.media.unknown",1,0,true}); // a required interface it lacks
   if(failure==7)bad.build.id.assign(32,'0');
   if(failure==8)bad.format=3;
   assert(!selected.Resolve(bad,&profile,&driver).ok()&&!driver);
  }
+ // The machine is what it declares: a core id the runtime has never seen
+ // runs on the same contract, and an unknown optional interface is ignored.
+ auto unseen=d;unseen.core.id="community.zx81-clone";
+ unseen.interfaces.push_back({"fes.media.unknown",1,0,false});
+ assert(selected.Resolve(unseen,&profile,&driver).ok()&&driver==&shared);
 }
 
 // The standard shell's firmware machines: format 3 with the upload interface
@@ -1209,10 +1214,9 @@ void TestDe25StandardProfileAdmitsSpectrumModelsAtariStC64AndPcxt()
    if(failure==5)bad.rom.source_size=generated::FesFirmwareUploadMaxBytes+1024; // past the endpoint's limit
    if(failure==6)bad.abi.major=2;
    if(failure==7)bad.interfaces.push_back({"fes.memory.hps-ddr",1,0,true});
-   if(failure==8)bad.interfaces.push_back({st?"fes.media.spectrum-tape":"fes.mouse.relative",
-    static_cast<std::uint16_t>(st?2:1),0,true});                  // another machine's interface
+   if(failure==8)bad.interfaces.push_back({"fes.media.unknown",1,0,true}); // a required interface it lacks
    if(failure==9)bad.interfaces[7].major=static_cast<std::uint16_t>(bad.interfaces[7].major+1);
-   if(failure==10)bad.core.id=st||c64?"fes.spectrum":"fes.atari-st";  // another machine's set
+   if(failure==10)bad.interfaces.push_back({"fes.expansion.zx81-bus",2,0,false}); // the static bus off its profile
    if(failure==11)bad.target.programming_profile="de25-linux-static-computer-v1";
    if(failure==12)bad.interfaces[6].minor=2;                      // scanout 1.2
    if(failure==13)bad.interfaces.back()=bad.interfaces.front();
@@ -1232,37 +1236,69 @@ void TestDe25StandardProfileAdmitsSpectrumModelsAtariStC64AndPcxt()
     if(disk)bad.interfaces.end()[-2].required=true;               // the controller stays optional
     else bad.interfaces.insert(bad.interfaces.end()-1,{"fes.media.spectrum-disk-trdos",1,0,false});
    }
-   if(failure==18) {
-    if(disk)bad.interfaces.end()[-2].id=other;                    // the other model's controller
-    else {                                                       // a disk model's whole set
+   if(failure==18) {                                             // a unit has one controller
+    if(disk)bad.interfaces.insert(bad.interfaces.end()-1,{other,1,0,false});
+    else {
      bad.interfaces.insert(bad.interfaces.end()-1,{"fes.media.spectrum-disk",1,0,true});
      bad.interfaces.insert(bad.interfaces.end()-1,{"fes.media.spectrum-disk-plus3",1,0,false});
+     bad.interfaces.insert(bad.interfaces.end()-1,{"fes.media.spectrum-disk-trdos",1,0,false});
     }
    }
-   // The snapshot formats stay optional and belong to their models: the
-   // first follows the cassette, and only the +3 restores +2A/+3 snapshots.
+   // The snapshot formats stay optional and extend one another: the first
+   // follows the cassette, and +2A/+3 snapshots follow the 128K ones.
    if(failure==19) {
     if(spectrum)bad.interfaces[8].required=true;
     else bad.interfaces.insert(bad.interfaces.end()-1,{"fes.media.spectrum-snapshot",1,0,false});
    }
    if(failure==20) {
-    if(plus3)bad.interfaces.erase(bad.interfaces.begin()+10);
-    else bad.interfaces.insert(bad.interfaces.end()-1,{"fes.media.spectrum-snapshot-plus3",1,0,false});
+    if(plus3)bad.interfaces.erase(bad.interfaces.begin()+9);       // +3 snapshots without 128K ones
+    else bad.interfaces.insert(bad.interfaces.end()-1,{"fes.media.spectrum-snapshot-plus3",1,0,true});
    }
    const Error error=CheckCoreCompatibility(bad,NativePlatform::de25_nano);
    if(error.ok())fprintf(stderr,"%s failure %u admitted\n",d.core.id.c_str(),failure);
    assert(!error.ok()&&!CheckDe25StandardComputerContract(bad).ok());
   }
+  // The machine is what it declares, not its core id: the same contract
+  // under a new id, or with another machine's media beside its own, runs.
+  auto renamed=d;renamed.core.id="community.new-machine";
+  assert(CheckCoreCompatibility(renamed,NativePlatform::de25_nano).ok());
+  auto mixed=d;
+  if(st||c64)mixed.interfaces.insert(mixed.interfaces.end()-1,{
+   {"fes.media.spectrum-disk",1,0,true},{"fes.media.spectrum-disk-plus3",1,0,false}});
+  else mixed.interfaces.insert(mixed.interfaces.end()-1,{"fes.mouse.relative",1,0,true});
+  assert(CheckCoreCompatibility(mixed,NativePlatform::de25_nano).ok());
+  // What the shared driver would refuse only after programming is refused
+  // here: two media on one unit, and persistence words without exactly one
+  // machine layout.
+  if(st||c64) {
+   auto clash=d;clash.interfaces.insert(clash.interfaces.end()-1,{st?"fes.media.c64-disk":"fes.media.zx81-tape",1,0,true});
+   assert(!CheckCoreCompatibility(clash,NativePlatform::de25_nano).ok());
+  }
+  if(pcxt) {
+   auto no_words=d;
+   for(auto i=no_words.interfaces.begin();i!=no_words.interfaces.end();++i)
+    if(i->id=="fes.persistence.words"){no_words.interfaces.erase(i);break;}
+   assert(!CheckCoreCompatibility(no_words,NativePlatform::de25_nano).ok());
+   auto both=d;both.interfaces.insert(both.interfaces.end()-1,{"fes.pc386.machine",1,0,true});
+   assert(!CheckCoreCompatibility(both,NativePlatform::de25_nano).ok());
+  }
+  // A disk model may take either controller.
+  if(disk) {
+   auto other_controller=d;
+   other_controller.interfaces.end()[-2].id=d.core.id=="fes.pentagon"?"fes.media.spectrum-disk-plus3":"fes.media.spectrum-disk-trdos";
+   assert(CheckCoreCompatibility(other_controller,NativePlatform::de25_nano).ok());
+  }
  }
- // The ZX81 has no firmware endpoint: it stays format 2 and cannot borrow one.
+ // A ZX81-family machine with no firmware endpoint is format 2; with one
+ // declared it takes a sealed firmware image like any other machine.
  auto zx81=mister_test::De25StandardDescriptor();
  assert(CheckCoreCompatibility(zx81,NativePlatform::de25_nano).ok());
  auto with_upload=zx81;mister_test::De25FirmwareRequirement(&with_upload,8192);
- assert(!CheckCoreCompatibility(with_upload,NativePlatform::de25_nano).ok());
+ assert(CheckCoreCompatibility(with_upload,NativePlatform::de25_nano).ok());
  auto format3=zx81;format3.format=3;format3.rom=with_upload.rom;
  assert(!CheckCoreCompatibility(format3,NativePlatform::de25_nano).ok());
- // Its models share the shell and cassette; only the ZX81 has the static bus,
- // and the ZX80 has no tape write.
+ // Its models share the shell and cassette; the ZX80 has no tape write, and
+ // the static profile needs its own build.
  for(const char* id:{"fes.zx80","fes.ts1000","fes.ts1500"}) {
   const bool zx80=std::string(id)=="fes.zx80";
   auto model=mister_test::De25StandardDescriptor(id);
@@ -1273,9 +1309,11 @@ void TestDe25StandardProfileAdmitsSpectrumModelsAtariStC64AndPcxt()
   assert(registry.Resolve(model,&profile,&driver).ok()&&
    profile==ProgrammingProfile::de25_linux_computer_v1&&driver==&shared);
   auto other=mister_test::De25StandardDescriptor(zx80?"fes.zx81":"fes.zx80");other.core.id=id;
-  assert(!CheckDe25StandardComputerContract(other).ok());
-  auto upload=model;mister_test::De25FirmwareRequirement(&upload,zx80?4096:8192);
-  assert(!CheckDe25StandardComputerContract(upload).ok());
+  assert(CheckDe25StandardComputerContract(other).ok());
+  auto write_only=model;
+  for(auto i=write_only.interfaces.begin();i!=write_only.interfaces.end();++i)
+   if(i->id=="fes.media.zx81-tape"){write_only.interfaces.erase(i);break;}
+  assert(zx80||!CheckDe25StandardComputerContract(write_only).ok()); // tape write extends the cassette
   auto static_model=model;static_model.format=5;
   static_model.target.programming_profile="de25-linux-static-computer-v1";
   static_model.interfaces.push_back({"fes.expansion.zx81-bus",2,0,false});
@@ -1327,7 +1365,7 @@ void TestDe25StandardProfileAdmitsPc386Contract()
  for(unsigned failure=0;failure<15;++failure) {
   auto bad=d;
   if(failure==0)bad.abi.minor=0;                                         // the 1.0 ABI lacks its interfaces
-  if(failure==1)bad.interfaces.push_back({"fes.gamepad.ports",1,0,true});  // not in its shell
+  if(failure==1)bad.interfaces.push_back({"fes.keyboard.hid",1,0,true});   // a second keyboard
   if(failure==2)bad.interfaces.erase(bad.interfaces.begin()+window);     // no window
   if(failure==3)bad.interfaces[window].minor=1;
   if(failure==4)bad.interfaces[window].required=false;
@@ -1335,7 +1373,7 @@ void TestDe25StandardProfileAdmitsPc386Contract()
   if(failure==6)bad.interfaces.push_back({"fes.media.pc-floppy",1,0,true});
   if(failure==7)bad.interfaces[scanout].minor=2;                         // scanout 1.2
   if(failure==8)bad.format=3;
-  if(failure==9)bad.core.id="fes.atari-st";                              // another machine's set
+  if(failure==9)bad.interfaces.erase(bad.interfaces.begin()+4);          // a window with no HPS DDR
   if(failure==10)bad.interfaces[8]=bad.interfaces[0];                    // a repeat for a missing one
   if(failure==11)bad.target.programming_profile="de25-linux-static-computer-v1";
   if(failure==12)bad.interfaces.erase(bad.interfaces.begin()+paged);     // no paged ATA
@@ -1365,10 +1403,16 @@ void TestDe25StandardProfileAdmitsPc386Contract()
  assert(!CheckDe25StandardComputerContract(with_capture).ok());
  auto windowed=st;windowed.interfaces.push_back({"fes.fabric.de25-hps-window",1,0,true});
  assert(!CheckDe25StandardComputerContract(windowed).ok());
+ // The gamepad ports are the one shell interface a machine may leave out,
+ // and a window machine may have them.
  auto padless=st;
  for(auto i=padless.interfaces.begin();i!=padless.interfaces.end();++i)
   if(i->id=="fes.gamepad.ports"){padless.interfaces.erase(i);break;}
- assert(!CheckDe25StandardComputerContract(padless).ok());
+ assert(CheckDe25StandardComputerContract(padless).ok());
+ auto padded=d;padded.interfaces.push_back({"fes.gamepad.ports",1,0,true});
+ assert(CheckDe25StandardComputerContract(padded).ok());
+ auto renamed=d;renamed.core.id="community.pc386-clone";
+ assert(CheckDe25StandardComputerContract(renamed).ok());
 }
 
 // The sealed map of a firmware-upload package: the shared fixtures, and maps
