@@ -10,7 +10,7 @@ import subprocess
 from boards.de25nano.scanout import async_inputs as a, machine_findings, video_outputs
 
 HERE = Path(__file__).resolve().parent
-POLICY = 'de25-dreamcast-sidecar-signoff-v12'
+POLICY = 'de25-dreamcast-sidecar-signoff-v13'
 RECIPE = 'boards/de25nano/dreamcast/managed.py'
 GUEST = 'dreamcast_guest|'
 CAL = GUEST + 'calibration|'
@@ -34,9 +34,11 @@ BANK_TARGET = ARCH + 'wrapper_hmc_wide|gen_tennm_wide.hmc~hmc_core_reg'
 BANK_SDC = 'EMIF_Qsys_emif_ddr4a_0_emif_io96b_lpddr4_510_rplrc7y.sdc'
 SAMPLER = GUEST + 'console|machine|renderer.frame|raster|texture_raster.sampler|'
 DIVIDE_LOAD = SAMPLER + 'full_load'
+TRACE_ALIAS_REPORT = 'trace-alias-witness.tsv'
 REPORTS = {'loads.tsv', 'paths.tsv', 'divider.tsv', 'gdrom-release-copy.tsv',
            'pvr-tension.tsv', 'pvr-mux-cones.tsv', 'pvr-c2-cones.tsv', 'bank-b-ready.tsv',
-           'trace-snapshot-loads.tsv', 'trace-snapshot-timing.tsv', 'pvr-connection-cones.tsv', 'pvr-connection-timing.tsv'}
+           'trace-snapshot-loads.tsv', 'trace-snapshot-timing.tsv', 'pvr-connection-cones.tsv', 'pvr-connection-timing.tsv',
+           'pvr-capture-pins.tsv', TRACE_ALIAS_REPORT}
 SDRAM_REPORT = 'sdram-paths.tsv'
 CAL_META = GUEST + 'calibration_sync[0]'
 CAL_READY = GUEST + 'calibration_sync[1]'
@@ -62,6 +64,40 @@ TRACE_SNAPSHOT_BUSES = {
     TRACE_SCOPE + 'fb_sof1': ('fb_pending_sof', 25),
     TRACE_SCOPE + 'ta_region': ('ta_pending_region', 23),
     STARTED: ('retired_raster[1]', 32),
+}
+# These locations identify the actual D/enable branches in the reviewed
+# fitted project. A matching name is insufficient to identify their data.
+TRACE_SLOT_5 = PVR_MACHINE + 'pvr_config|write_slot[5]~C4_X76_Y21_N0_I28_dff'
+TRACE_SLOT_0 = PVR_MACHINE + 'pvr_config|write_slot[0]~C4_X77_Y22_N0_I26_dff'
+TRACE_SLOT_ORIGINS = {TRACE_SLOT_5: (5, PVR_MACHINE + 'addr[7]~DUPLICATE'),
+                      TRACE_SLOT_0: (0, PVR_MACHINE + 'addr[2]~DUPLICATE')}
+TRACE_IDLE_COPY = PVR_MACHINE + 'renderer.frame|decoder|state[2]~DUPLICATE'
+TRACE_PENDING_COPY = PVR_MACHINE + 'renderer.frame|start_pending~DUPLICATE'
+TRACE_ALIAS_PAIRS = {
+    (TRACE_IDLE_COPY, STARTED + '[4]'): 'ena',
+    (TRACE_IDLE_COPY, STARTED + '[14]'): 'ena',
+    (TRACE_PENDING_COPY, STARTED + '[4]'): 'ena',
+    (TRACE_SLOT_5, TRACE_SCOPE + 'fb_sof1[24]'): 'd',
+    (TRACE_SLOT_0, TRACE_SCOPE + 'ta_region[20]'): 'ena',
+    (TRACE_SLOT_0, TRACE_SCOPE + 'ta_region[0]'): 'ena',
+}
+# Complete fitted D/enable cones for these five captures, independently of
+# the individual timed paths. These fingerprints include the other slot
+# decode bits and the matching register's own write/clear branches.
+TRACE_ALIAS_CAPTURE_PINS = {
+    STARTED + '[4]': ('036651e01cc5e3aa488fd615ff812d71a3f88580cae41d173e943d2108cec062',
+                      '8083d09551a7f58a731c3f01be45c8f8a1e90c4dc2e50f43daaae1284382b63c'),
+    STARTED + '[14]': ('f3033c6772e346ffd2a76d44a5767e5b3b9e502440e0086ab953c528aec18333',
+                       '8083d09551a7f58a731c3f01be45c8f8a1e90c4dc2e50f43daaae1284382b63c'),
+    TRACE_SCOPE + 'fb_sof1[24]': ('93c226931d0a2f8f3d5ba268382a614dc315e7e908ef6c80b7e36dade589573d',
+                                 'e8f981be10103dad9c5b4f39be18628910e71ea61f3af1333732539c2f8a8827'),
+    TRACE_SCOPE + 'ta_region[20]': ('339e909a365405993c51710212b4a13751f938caca8710268e0dc0824b9a3c4f',
+                                   'f785b1637f3fa73c26628c350ed79413ecc296298e15fa7784705885eaf13970'),
+    TRACE_SCOPE + 'ta_region[0]': ('6fc2ba9963f9d8e6f1e8de79f701c8e3dc8464cb50b877107811c19f6cc71405',
+                                  'f785b1637f3fa73c26628c350ed79413ecc296298e15fa7784705885eaf13970'),
+}
+TRACE_ALIAS_SOURCES = STARTED_SOURCES | {
+    'dreamcast/fes_de25_dreamcast_system.sv': '3c86bff577f5b8bf5b0aefe3389643a1d509948170cdd19f0642b93229562f18',
 }
 TRACE_ADDRESS_WRITE = re.compile(re.escape(PVR_MACHINE) +
     r'pvr_config\|(?:write_slot\[[0-6]\]|write_data\[(?:[0-9]|[12]\d|3[01])\])'
@@ -161,6 +197,99 @@ PVR_CONNECTIONS = {
     (PVR_SNOOP_MUX, PVR_MACHINE + 'renderer.snoop_armed'): '-from',
     (FABRIC_RELEASE, PVR_OWNER): '-to',
     (PVR_TRANSFER_STATE, AICA_PVR_VALID): '-from',
+}
+PVR_CAPTURE_ADDRESS = PVR_CONSOLE + 'vram|captured_address[22]'
+PVR_CAPTURE_TABLE = PVR_CONSOLE + 'pvr_tables|pending'
+PVR_CAPTURE_AICA_MEMORY = (TRACE_SCOPE + 'aica_trace|samples_rtl_0|auto_generated|altera_syncram_impl1|'
+                           'ram_block2a0~reg0')
+PVR_CAPTURE_LMMODE = PVR_MACHINE + 'c2dma|lmmode[1]~BLOCK_INPUT_MUX_PASSTHROUGH_X79_Y16_N0_I40_dff'
+PVR_CAPTURE_PORT_BANK = PVR_MACHINE + 'renderer.port_bank'
+PVR_CAPTURE_ROUTES = {
+    (PVR_CAPTURE_LMMODE, PVR_CAPTURE_ADDRESS): 'vram',
+    (PVR_CAPTURE_PORT_BANK + '[0]~DUPLICATE', PVR_CAPTURE_ADDRESS): 'vram',
+    (PVR_MACHINE + 'renderer.select_texture~DUPLICATE_C4_X79_Y16_N0_I33_dff', PVR_CAPTURE_ADDRESS): 'vram',
+    (PVR_CAPTURE_PORT_BANK + '[2]', PVR_CAPTURE_TABLE): 'table',
+    (PVR_MACHINE + 'renderer.select_port~C4_X80_Y16_N0_I6_dff', AICA_PVR_VALID): 'aica-trace',
+    **{(f'{PVR_CAPTURE_PORT_BANK}[{i}]', PVR_CAPTURE_AICA_MEMORY): 'aica-trace' for i in range(1, 5)},
+    (PVR_CPU_SEND, PVR_MACHINE + 'c2dma|state.IDLE~DUPLICATE'): 'cpu-issue',
+    (PVR_CPU_SEND, CHANNEL_OWNER): 'cpu-issue',
+}
+PVR_CONNECTIONS.update({pair: '-to' if route == 'cpu-issue' else '-from'
+                        for pair, route in PVR_CAPTURE_ROUTES.items()})
+
+# Complete sets of input and output registers from the reviewed fitted
+# connections. A fitter replica must keep the same lineage and consumers.
+PVR_CAPTURE_CONES = {
+    AICA_PVR_VALID:
+        ('c7df968626bd9f668e34266e870f38b60b53ccad442d087dd2c91c799f1bcc08',
+         'f8bd28887fe03bb78ba92c238d98288b2b72255fd31c18cdd3162c508df84d7a'),
+    PVR_CAPTURE_AICA_MEMORY:
+        ('11e55d6e3e31ec46a7c67811ff6e482337fa459f13519792ee44891bee390414',
+         '72717cdb5cede2167e23f3fa24d5a4a431bf7464bd12afdbac1d1529783d9dc2'),
+    PVR_CAPTURE_LMMODE:
+        ('4edfd88eae4ac13c4c92ef57adb3a68a6342b369ebc11213fb2109bdab6fabc5',
+         '61112d02c8f30f7253322889b1566f13f09e6af1fc9620de880c4c185be247a3'),
+    PVR_MACHINE + 'c2dma|state.IDLE~DUPLICATE':
+        ('77d330420408cf31e2260922b8c801eb34bd6bb5d5a3d2b8e36886eb7a7fb336',
+         '66e546155b82aa624d20153d41966e5b7c6bb5a45ef65ec0911797e25f1201ed'),
+    CHANNEL_OWNER:
+        ('f1d4775a68e0fbbc66079e2ffdeb063b90aef9924499046b6aa6ceefcca2bef3',
+         'bc5b0a5d06cb3276c59744090306eeb6b94b58c27476a390973534467c4f39cc'),
+    PVR_MACHINE + 'renderer.port_bank[0]~DUPLICATE':
+        ('dd57df93385ac077d211dea8c1b9024edd060984088f8cde82728fa1d541fdd7',
+         '61112d02c8f30f7253322889b1566f13f09e6af1fc9620de880c4c185be247a3'),
+    PVR_MACHINE + 'renderer.port_bank[1]':
+        ('d348c7cef82c3bc2503056da0fd95cdfab0dd282f01afb12042f715678c4c9f2',
+         '7a6f723b5bce02be5be3a5b56b0f57701c1ef3cb614ac04f7eaae72963ec7fe9'),
+    PVR_MACHINE + 'renderer.port_bank[2]':
+        ('bf882a0b36613a8108f7da5d58060482ce0037f0e74819ee8021799c41e81bd2',
+         '7a6f723b5bce02be5be3a5b56b0f57701c1ef3cb614ac04f7eaae72963ec7fe9'),
+    PVR_MACHINE + 'renderer.port_bank[3]':
+        ('d1226ac9bf3f6280f6710cf4cbfe631c0ab1430e87cb9bde2d3c02ea3b100236',
+         '7a6f723b5bce02be5be3a5b56b0f57701c1ef3cb614ac04f7eaae72963ec7fe9'),
+    PVR_MACHINE + 'renderer.port_bank[4]':
+        ('6f84ba9ee4214219274b6c7b97fc0a0309d31456ab3b4a0ef0f45311ff6568b9',
+         '7a6f723b5bce02be5be3a5b56b0f57701c1ef3cb614ac04f7eaae72963ec7fe9'),
+    PVR_MACHINE + 'renderer.select_port~C4_X80_Y16_N0_I6_dff':
+        ('c82e61bb1189ac5e3a390d1f43d7b256754679c7e82d9dfdcb92aa4ed87673ce',
+         '3604e4b03ab209afad6e1686b620665560998a1226df159275c9bea44fcffb16'),
+    PVR_MACHINE + 'renderer.select_texture~DUPLICATE_C4_X79_Y16_N0_I33_dff':
+        ('575d3a28b16a9a801e65f90c7ab37e510c13785464c1eba0b2aa5f855d72381c',
+         '61112d02c8f30f7253322889b1566f13f09e6af1fc9620de880c4c185be247a3'),
+    PVR_CPU_SEND:
+        ('6bb5e0ac462d03be1e8e54e929e1113ffba93fc08e80c197c2eec59e49779e6b',
+         'f6d04b9a30bb7ee604be14558dbe36e427707496d3c81064256d90a0ff4c6fe1'),
+    PVR_CAPTURE_TABLE:
+        ('3b15849b213a0221c97e750fee341c4a05b4473fa6b8c027457183d526531471',
+         'ba2855cf53858ee993cdbeae0be0ce74bf4efd83290855a79a101b2e076d7268'),
+    PVR_CAPTURE_ADDRESS:
+        ('3fe739ed6f504dfac70425c39094ba90f423667e2dc3adb13c8d6917ebe9c616',
+         '8d170fbfb5d11192f24173cc5083777e1f963f7cdb693e7aabfc4e30c8f6ca88'),
+}
+
+PVR_CAPTURE_SOURCES = {
+    'dreamcast/fes_sh4_bram_system.sv': '5b5fb62043fd88d097e4c8148d0afc5faf7941fe8afc339e91d521b19f9a6ffe',
+    'dreamcast/fes_de25_dreamcast_system.sv': '3c86bff577f5b8bf5b0aefe3389643a1d509948170cdd19f0642b93229562f18',
+}
+PVR_CAPTURE_ROUTE_SOURCES = {
+    'vram': {
+        'dreamcast/fes_dreamcast_c2dma.sv': 'dfb1dfc8dab93850d2901b2b92bf7d4c7d2d55324d903d425dbbfb616ce4ef55',
+        'dreamcast/fes_dreamcast_vram_axi.sv': '8cb258257a2bd4e2116c63120c9ed34558aaa2b7871a800343fbb52fe9ae71a6',
+    },
+    'table': {
+        'dreamcast/fes_dreamcast_pvr_tables.sv': '68ac8a01e5a125b50c8157d7983e9ddb315b027bdf19a29f2a15702eb02132db',
+    },
+    'aica-trace': {
+        'dreamcast/fes_dreamcast_aica_trace.sv': '71edb7ef12265c19a1e17c0ac7980c737c0f829fe7842d1d5214c2732981fe2f',
+        'dreamcast/fes_dreamcast_gdrom.sv': '152b84f98fa5ddbf813dbe03a46c87cfd4d383555d908fc580f05ea4b5ab29c6',
+    },
+    'cpu-issue': {
+        'dreamcast/fes_sh4.sv': '4ddb5f418f070d425c0e5e5c7a056830075fad52a53d21427bc16eacd4198bc8',
+        'dreamcast/fes_sh7091.sv': '6eec52e5f8ea54048588fb036262b2fba6544d1351a6d2878ef2346a289ef808',
+        'dreamcast/fes_sh7091_dmac.sv': 'fbeeb0f10a752ff6e6766a7445a692ec7982c285d133a3fd25dc4d2bfe26c181',
+        'dreamcast/fes_dreamcast_c2dma.sv': 'dfb1dfc8dab93850d2901b2b92bf7d4c7d2d55324d903d425dbbfb616ce4ef55',
+        'dreamcast/fes_dreamcast_pvr_dma.sv': 'ac304f605127c7bb117b4c41b868df9226c5e25899dcff257c1219288ae2ab7f',
+    },
 }
 
 TRACE_DECODER = PVR_MACHINE + 'renderer.frame|decoder|state[0]'
@@ -567,7 +696,101 @@ def trace_snapshot_input(bus, source, sink):
     return source == RELEASES['fabric'][0] or TRACE_ADDRESS_WRITE.fullmatch(source) is not None
 
 
-def verify_trace_snapshot_buses(reports, buses, connections=(), timestamp_worst=None):
+def verify_trace_aliases(reports):
+    observed = {(row[4], row[5]) for row in report_rows(reports, 'trace-snapshot-timing.tsv', 9)
+                if row[2] == '-to' and (row[4], row[5]) in TRACE_ALIAS_PAIRS}
+    sources = {source for source, _ in observed}
+    sinks = {sink for _, sink in observed}
+    duplicates = {source: source.removesuffix('~DUPLICATE') for source in sources
+                  if source in (TRACE_IDLE_COPY, TRACE_PENDING_COPY)}
+    aliases = sources & TRACE_SLOT_ORIGINS.keys()
+    captures = {}
+    for sink in sinks:
+        bus, _, bit = sink.rpartition('[')
+        logical = (TRACE_SCOPE + 'ticks[' if bus == STARTED else PVR_CONFIG + 'write_data[') + bit
+        physical = logical + '~DUPLICATE' if bus == STARTED else logical
+        consumer = TRACE_SCOPE + TRACE_SNAPSHOT_BUSES[bus][0] + '[' + bit
+        captures[sink] = (logical, physical, consumer)
+    cells = {node: 'tennm_ff' for node in sinks | sources | set(duplicates.values())}
+    cells.update(dict.fromkeys(aliases, 'tennm_ff_hipi'))
+    lineage = set()
+    for derived, original in [*duplicates.items(), *((physical, logical) for logical, physical, _ in captures.values())]:
+        lineage.update({('original', original, original), ('family', original, original), ('family', original, derived)})
+    loads = {(sink, consumer) for sink, (_, _, consumer) in captures.items()}
+    routes = {pair: TRACE_ALIAS_PAIRS[pair] for pair in observed}
+    routes.update({(TRACE_SLOT_ORIGINS[source][1], source): 'd' for source in aliases})
+    for sink, (_, physical, consumer) in captures.items():
+        routes[physical, sink] = routes[sink, consumer] = 'd'
+    expected = {(corner, kind, source, sink) for corner in video_outputs.MODELS for kind in ('setup', 'hold')
+                for source, sink in routes}
+    origins = {node: ('clk', 'd', 'sclr') for node in sources - aliases | set(duplicates.values())}
+    origins.update({alias: ('clk', 'd') for alias in aliases})
+    origins.update({sink: ('clk', 'd', 'ena', 'sclr') for sink in sinks})
+    pin_keys = {(node, pin) for node, pins in origins.items() for pin in pins}
+    roots = {}
+    evidence = {}
+    for line in (reports / TRACE_ALIAS_REPORT).read_text().splitlines():
+        row = tuple(line.split('\t'))
+        if len(row) == 3 and row[0] == 'cell':
+            _, node, cell = row
+            require(cells.pop(node, None) == cell, 'unexpected or repeated trace alias cell')
+        elif len(row) == 4 and row[0] == 'lineage':
+            require(row[1:] in lineage, 'unexpected or repeated trace register lineage')
+            lineage.remove(row[1:])
+        elif len(row) == 3 and row[0] == 'load':
+            require(row[1:] in loads, 'unexpected load of the trace alias capture')
+            loads.remove(row[1:])
+        elif len(row) == 4 and row[0] == 'root':
+            _, node, pin, peer = row
+            peers = roots.setdefault((node, pin), set())
+            require((node, pin) in pin_keys and peer and peer not in peers, 'unexpected or repeated trace alias pin root')
+            peers.add(peer)
+        else:
+            require(len(row) == 10 and row[0] == 'path', 'malformed trace alias path')
+            _, corner, kind, source, sink, pin, slack, launch, latch, path = row
+            key = corner, kind, source, sink
+            points = path.split(';')
+            require(key in expected and launch == latch == BUS, 'unexpected trace alias timing clock or endpoint')
+            require(pin == routes[source, sink] and points[:2] == [source, source + '|q']
+                    and points[-2:] == [sink + '|' + pin, sink], 'wrong trace alias data or enable pin')
+            minimum = a.number(slack, 'trace alias ' + kind)
+            require(minimum >= 0, 'negative trace alias timing')
+            if sink in aliases:
+                slot, address = TRACE_SLOT_ORIGINS[sink]
+                comb = f'{PVR_CONFIG}write_slot[{slot}]~.comb'
+                require(source == address and points[2:-2] == [comb + '|d', comb + '|q'],
+                        'retimed slot does not carry its matching address bit through the registered write gate')
+            if sink in captures and pin == 'd' and not sink.startswith(STARTED):
+                bit = sink[sink.rindex('['):]
+                require(PVR_CONFIG + 'render_data' + bit + '|combout' in points,
+                        'trace address data is not the matching software payload and slot mask')
+            if (source, sink) in observed:
+                evidence[corner, '-to', kind, source, sink] = minimum
+            expected.remove(key)
+    require(not cells and not lineage and not loads and not expected and roots.keys() == pin_keys,
+            'incomplete trace alias cell, root, lineage or timing evidence')
+    require(all(roots[node, 'clk'] == {HOLLY_CLOCK_NODE} for node in origins), 'trace alias not on the fitted Holly clock')
+    for copy, original in duplicates.items():
+        require(all(roots[copy, pin] == roots[original, pin] for pin in origins[copy]),
+                'trace decoder or frame-pending copy differs from its fitted original')
+    controls = {CAL_READY, CONTROLLER_READY, FABRIC_RELEASE, PVR_CONSOLE + 'boot_loader|running'}
+    write_gate = controls | {PVR_MACHINE + 'external_memory.request_state.SEND'} | {
+        PVR_MACHINE + f'wstrb[{i}]' for i in range(4)}
+    for alias in aliases:
+        require(roots[alias, 'd'] == write_gate | {TRACE_SLOT_ORIGINS[alias][1]},
+                'changed retimed slot data or registered write cone')
+    for sink, (_, physical, _) in captures.items():
+        require(roots[sink, 'sclr'] == controls and physical in roots[sink, 'd'],
+                'changed trace capture clear or payload pin')
+        for pin, digest in zip(('d', 'ena'), TRACE_ALIAS_CAPTURE_PINS[sink]):
+            actual = hashlib.sha256(('\n'.join(sorted(roots[sink, pin])) + '\n').encode()).hexdigest()
+            require(actual == digest, 'changed fitted trace capture ' + pin + ' cone')
+    require(all(source in roots[sink, routes[source, sink]] for source, sink in observed),
+            'observed trace alias does not feed the claimed capture pin')
+    return evidence
+
+
+def verify_trace_snapshot_buses(reports, buses, connections=(), timestamp_worst=None, alias_timing=None):
     # Each bit may feed only its matching diagnostic snapshot. Address bits
     # preserve the STARTRENDER registers, and each cycle-counter bit preserves
     # the retired raster's identity until the framebuffer write completes.
@@ -598,9 +821,12 @@ def verify_trace_snapshot_buses(reports, buses, connections=(), timestamp_worst=
             seen_connections.add(pair)
         value = a.number(slack, 'render trace snapshot ' + kind)
         require(value >= 0, 'negative render trace snapshot slack')
+        alias_key = corner, direction, kind, source, sink
         if bus == STARTED and timestamp_worst is not None:
             require((corner, direction, kind, source, sink, value) in timestamp_worst,
                     'timestamp bus differs from individual bit minimum or endpoints')
+        elif alias_timing is not None and alias_key in alias_timing:
+            require(alias_timing[alias_key] == value, 'trace alias differs from the original worst path')
         else:
             require(extra or (direction == '-from' and (bus, source, sink) in edges) or
                     (direction == '-to' and (bus, sink) in roots and trace_snapshot_input(bus, source, sink)),
@@ -837,6 +1063,40 @@ def verify_trace_connection(neighbors, source, sink, replicated_captures):
             verify_trace_guard(neighbors, source)
 
 
+def pvr_connection_clocks(pair):
+    return (CPU, BUS) if PVR_CAPTURE_ROUTES.get(pair) == 'cpu-issue' else (BUS, BUS)
+
+
+def verify_pvr_capture_evidence(reports, captures, neighbors):
+    # Each newly reviewed path must arrive at the recorded physical pin
+    # at every corner. The two endpoints' complete fitted neighborhoods
+    # bind the registered source and destination, including fitter replicas.
+    pending = {(corner, kind, source, sink) for source, sink in captures
+               for corner in video_outputs.MODELS for kind in ('setup', 'hold')}
+    for corner, kind, source, sink, pin in report_rows(reports, 'pvr-capture-pins.tsv', 5):
+        key = corner, kind, source, sink
+        # A registered port-bank change can trigger a diagnostic sample.
+        # That path must reach the trace block's write enable, not RAM data.
+        expect_pin = 'portawe' if sink == PVR_CAPTURE_AICA_MEMORY else 'd'
+        require(key in pending and pin == expect_pin, 'unexpected exact PVR capture pin')
+        pending.remove(key)
+    require(not pending, 'incomplete exact PVR capture pin timing')
+    for node in {node for pair in captures for node in pair}:
+        reviewed = PVR_CAPTURE_CONES.get(node)
+        require(reviewed is not None, 'unreviewed fitted PVR capture register: ' + node)
+        for side, expected in zip(('IN', 'OUT'), reviewed, strict=True):
+            peers = neighbors.get((node, side), set())
+            actual = hashlib.sha256('\n'.join(sorted(peers)).encode()).hexdigest()
+            require(actual == expected, 'changed fitted PVR capture cone: ' + node)
+    if (PVR_CAPTURE_LMMODE, PVR_CAPTURE_ADDRESS) in captures:
+        # DMA destination[25] selects the committed LMMODE. The direct grant
+        # uses it as the layout select between address bits 21 and 22.
+        require(PVR_MACHINE + 'c2dma|lmmode[1]~DUPLICATE' in neighbors[PVR_CAPTURE_LMMODE, 'IN'] and
+                {PVR_MACHINE + name for name in ('c2dma|destination[25]', 'c2dma|destination[21]~DUPLICATE',
+                                                 'c2dma|destination[22]', 'renderer.select_direct~DUPLICATE')}
+                <= neighbors[PVR_CAPTURE_ADDRESS, 'IN'], 'missing fitted C2 layout register or direct address grant')
+
+
 def verify_fitted_connections(reports, endpoints, mux_grants, trace_buses=()):
     # Pair timing covers only the named PVR or trace connection and its required
     # synchronizer stages. Other registers sharing a fanout are not eligible.
@@ -848,7 +1108,8 @@ def verify_fitted_connections(reports, endpoints, mux_grants, trace_buses=()):
         require(len(row) == 7, 'malformed exact PVR connection timing')
         corner, kind, source, sink, slack, launch, latch = row
         pair = source, sink
-        require(corner in video_outputs.MODELS and kind in ('setup', 'hold') and launch == latch == BUS,
+        require(corner in video_outputs.MODELS and kind in ('setup', 'hold') and
+                (launch, latch) == pvr_connection_clocks(pair),
                 'unreviewed fitted connection clock or corner')
         if pair in PVR_CONNECTIONS:
             direction = PVR_CONNECTIONS[pair]
@@ -863,7 +1124,9 @@ def verify_fitted_connections(reports, endpoints, mux_grants, trace_buses=()):
         corners = timed.setdefault(pair, set())
         require((corner, kind) not in corners, 'duplicate exact PVR connection timing')
         corners.add((corner, kind))
-        a.number(slack, 'exact PVR connection ' + kind)
+        value = a.number(slack, 'exact PVR connection ' + kind)
+        if pair in PVR_CAPTURE_ROUTES:
+            require(value >= 0, 'negative fitted PVR capture slack')
     expected = {(c, k) for c in video_outputs.MODELS for k in ('setup', 'hold')}
     require(all(checks == expected for checks in timed.values()), 'incomplete exact PVR connection timing')
 
@@ -890,6 +1153,9 @@ def verify_fitted_connections(reports, endpoints, mux_grants, trace_buses=()):
             any(node == CONTROLLER_COPY or CONTROLLER_COPY in peers for (node, _), peers in neighbors.items())):
         required_stages.add((CONTROLLER_META, CONTROLLER_COPY))
     require(stage_pairs.intersection(timed) == required_stages, 'incomplete or unused guard stage timing')
+    captures = PVR_CAPTURE_ROUTES.keys() & timed.keys()
+    if captures or (reports / 'pvr-capture-pins.tsv').exists():
+        verify_pvr_capture_evidence(reports, captures, neighbors)
     for source, sink in timed:
         inputs = neighbors.get((sink, 'IN'), set())
         outputs = neighbors.get((source, 'OUT'), set())
@@ -898,6 +1164,8 @@ def verify_fitted_connections(reports, endpoints, mux_grants, trace_buses=()):
             continue
         if (source, sink) in trace_pairs:
             verify_trace_connection(neighbors, source, sink, replicated_captures)
+        elif (source, sink) in captures:
+            continue
         elif sink == AICA_PVR_VALID:
             # The live G2 trace samples PVR valid at bit 112. That bit feeds
             # only bit 16 of the GD-ROM host's diagnostic read port.
@@ -956,12 +1224,15 @@ def verify_pvr_tension(reports, endpoints, mux_grants=None, c2_links=(), connect
                        ((PVR_CPU_ISSUE.fullmatch(source) and PVR_CPU_CAPTURE.fullmatch(capture)) or
                         (PVR_C2_START_DECODE.fullmatch(source) and PVR_MUX_C2_REQUEST.fullmatch(sink)) or
                         (source == PVR_CPU_SEND and sink.removesuffix('~DUPLICATE') in PVR_SEND_CAPTURE)))
-        require(same_bus or timed_issue, 'unexpected PVR bus clock pair')
         peer = sink if direction == '-from' else source
         link = target, direction, peer
-        proved_connection = link in connections and PVR_CONNECTIONS.get((source, sink)) == direction
+        pair = source, sink
+        proved_connection = link in connections and PVR_CONNECTIONS.get(pair) == direction
+        require(same_bus or timed_issue or
+                (proved_connection and (launch, latch) == pvr_connection_clocks(pair)),
+                'unexpected PVR bus clock pair')
         if proved_connection:
-            require(same_bus, 'reviewed PVR connection leaves the Holly clock')
+            require((launch, latch) == pvr_connection_clocks(pair), 'reviewed PVR connection changed clocks')
             used_connections.add(link)
         if target in local and not proved_connection:
             require(same_bus and pvr_local_peer(target, peer, direction),
@@ -1157,7 +1428,7 @@ def signoff_command(tool, project, reports, pvr, trace_buses):
     for (source, sink), direction in PVR_CONNECTIONS.items():
         target = source if direction == '-from' else sink
         if target in pvr:
-            pairs.extend((target, source, sink, 'none'))
+            pairs.extend((target, source, sink, 'capture' if (source, sink) in PVR_CAPTURE_ROUTES else 'none'))
     for source, sink in sorted(TRACE_CONNECTIONS):
         bus = sink.rpartition('[')[0]
         if bus in trace_buses:
@@ -1236,7 +1507,8 @@ def verify(directory, review):
             for name, digest in STARTED_SOURCES.items():
                 verify_reviewed_source(tree / 'combined/hps/project', name, digest)
         timestamp_worst = verify_started_bits(reports)
-    trace_timing = verify_trace_snapshot_buses(reports, trace_buses, trace_connections, timestamp_worst)
+    trace_aliases = verify_trace_aliases(reports)
+    trace_timing = verify_trace_snapshot_buses(reports, trace_buses, trace_connections, timestamp_worst, trace_aliases)
     trace_sources = {source for source, _ in trace_connections}
     witnessed_sources = {}
     if trace_sources & {CONTROLLER_COPY, CONTROLLER_READY, TRACE_WRITE_SLOT}:
@@ -1247,9 +1519,23 @@ def verify(directory, review):
         witnessed_sources.update(EMIF_READY_SOURCES | TRACE_WRITE_SOURCES | REPLICATED_TRACE_SOURCES)
     if (PVR_TRANSFER_STATE, '-from', AICA_PVR_VALID) in connections:
         witnessed_sources.update(AICA_VALID_SOURCES)
+    capture_sources = set()
+    for pair, route in PVR_CAPTURE_ROUTES.items():
+        source, sink = pair
+        direction = PVR_CONNECTIONS[pair]
+        link = (source, direction, sink) if direction == '-from' else (sink, direction, source)
+        if link in connections:
+            capture_sources.update(PVR_CAPTURE_SOURCES.items())
+            capture_sources.update(PVR_CAPTURE_ROUTE_SOURCES[route].items())
     for tree in (Path(directory), output / 'project-inputs'):
         for name, digest in witnessed_sources.items():
             verify_reviewed_source(tree / 'combined/hps/project', name, digest)
+        # A capture witness can never replace an older source requirement.
+        for name, digest in sorted(capture_sources):
+            verify_reviewed_source(tree / 'combined/hps/project', name, digest)
+        if trace_aliases:
+            for name, digest in TRACE_ALIAS_SOURCES.items():
+                verify_reviewed_source(tree / 'combined/hps/project', name, digest)
     findings = review_findings(drc, loads, pvr_timing)
     if trace_rows:
         findings.append({'id': 'FLP-40006', 'violations': len(trace_rows), 'basis': POLICY, 'rows': trace_rows})

@@ -31,14 +31,18 @@ if {![string is integer -strict $trace_count] || $trace_count < 0 || $trace_coun
     error "invalid fitted render trace snapshot bus count"
 }
 set connection_count [lindex $quartus(args) 4]
-# Five PVR connections and seventeen trace connections can be nominated. The
-# query adds evidence only for a directed pair observed in the bus reports.
-if {![string is integer -strict $connection_count] || $connection_count < 0 || $connection_count > 22} {
+# Collect evidence only for nominated directed pairs observed in the bus reports.
+if {![string is integer -strict $connection_count] || $connection_count < 0 || $connection_count > 48} {
     error "invalid exact PVR connection count"
 }
 set trace_start [expr {5 + 4 * $connection_count}]
 set requested_connections [dict create]
+set requested_captures [dict create]
 foreach {target source sink stages} [lrange $quartus(args) 5 [expr {$trace_start - 1}]] {
+    if {$stages eq "capture"} {
+        dict set requested_captures [list $source $sink] 1
+        set stages {}
+    }
     if {$stages eq "none"} {set stages {}}
     dict set requested_connections [list $target $source $sink] $stages
 }
@@ -208,6 +212,22 @@ proc timestamp_arrival_pin {path sink} {
     }
     if {[llength $pins] != 1} {error "ambiguous timestamp arrival pin for $sink"}
     return [lindex $pins 0]
+}
+proc pvr_capture_arrival_pin {path sink} {
+    set trace {dreamcast_guest|console|gdrom|aica_trace|}
+    set ram "${trace}samples_rtl_0|auto_generated|altera_syncram_impl1|ram_block2a0"
+    if {$sink ne "${ram}~reg0"} {return [timestamp_arrival_pin $path $sink]}
+    set event 0
+    set enable 0
+    foreach_in_collection point [get_path_info -arrival_points $path] {
+        set node [get_point_info -node $point]
+        if {$node eq ""} {continue}
+        set name [get_node_info -name $node]
+        if {$name eq "${trace}capture_event~0xsyn|combout"} {set event 1}
+        if {$name eq "${ram}|portawe"} {set enable 1}
+    }
+    if {!$event || !$enable} {error "AICA sample write path lacks the fitted event and write-enable pins"}
+    return portawe
 }
 set started_chains [dict create]
 set started_file [file join $output started-bits.tsv]
@@ -385,6 +405,7 @@ if {[dict exists $observed_connections [list $controller_meta $controller_ready]
 }
 set connection_cones [open [file join $output pvr-connection-cones.tsv] w]
 set connection_timing [open [file join $output pvr-connection-timing.tsv] w]
+set capture_pins [open [file join $output pvr-capture-pins.tsv] w]
 set connection_regs [dict create]
 foreach pair [dict keys $observed_connections] {
     set source [lindex $pair 0]
@@ -422,11 +443,144 @@ if {[dict size $observed_connections]} {
                         [get_node_info -name [get_path_info -to $path]] [get_path_info -slack $path] \
                         [get_clock_info -name [get_path_info -from_clock $path]] \
                         [get_clock_info -name [get_path_info -to_clock $path]]] "\t"]
+                    if {[dict exists $requested_captures $pair]} {
+                        puts $capture_pins [join [list $model $kind $source $sink \
+                            [pvr_capture_arrival_pin $path $sink]] "\t"]
+                    }
                 }
             }
         }
     }
 }
 close $connection_timing
+close $capture_pins
+proc trace_witness_report {file kind args} {
+    puts $file [join [list $kind {*}$args] "\t"]
+}
+
+proc trace_witness_roots {file node check_loads} {
+    set reg [exact_register $node]
+    set cell [get_node_info -cell $reg]
+    trace_witness_report $file cell $node [get_cell_info -wysiwyg_type $cell]
+    foreach_in_collection pin [get_cell_info -in_pins $cell] {
+        set role [get_pin_info -suffix $pin]
+        foreach_in_collection driver [get_fanins $pin] {
+            set peer [get_node_info -name $driver]
+            trace_witness_report $file root $node $role $peer
+        }
+    }
+    if {$check_loads} {
+        foreach_in_collection load [get_fanouts $reg] {
+            trace_witness_report $file load $node [get_node_info -name $load]
+        }
+    }
+}
+
+proc trace_witness_timing {file corner kind requested_source requested_sink} {
+    set source [exact_register $requested_source]
+    set sink [exact_register $requested_sink]
+    set paths [get_timing_paths -$kind -from $source -to $sink -npaths 1]
+    if {[get_collection_size $paths] != 1} {
+        error "missing $kind trace witness from $requested_source to $requested_sink at $corner"
+    }
+    foreach_in_collection path $paths {
+        set launch [get_node_info -name [get_path_info -from $path]]
+        set capture [get_node_info -name [get_path_info -to $path]]
+        set pins {}
+        set arrival {}
+        foreach_in_collection point [get_path_info -arrival_points $path] {
+            set ref [get_point_info -node $point]
+            if {$ref eq ""} {continue}
+            set name [get_node_info -name $ref]
+            lappend arrival $name
+            if {[string first "$capture|" $name] == 0} {
+                lappend pins [lindex [split $name |] end]
+            }
+        }
+        trace_witness_report $file path $corner $kind $launch $capture [join $pins ,] \
+            [get_path_info -slack $path] [get_clock_info -name [get_path_info -from_clock $path]] \
+            [get_clock_info -name [get_path_info -to_clock $path]] [join $arrival ";"]
+    }
+}
+
+# Nominate only paths already reported as an exact aggregate worst
+# endpoint. The original bus report, including every other path, is retained.
+set capture_scope {dreamcast_guest|console|gdrom|}
+set machine_scope {dreamcast_guest|console|machine|}
+set witness_idle "${machine_scope}renderer.frame|decoder|state\[2\]~DUPLICATE"
+set witness_pending "${machine_scope}renderer.frame|start_pending~DUPLICATE"
+set witness_slot5 "${machine_scope}pvr_config|write_slot\[5\]~C4_X76_Y21_N0_I28_dff"
+set witness_slot0 "${machine_scope}pvr_config|write_slot\[0\]~C4_X77_Y22_N0_I26_dff"
+set trace_witness_table [dict create \
+    [list $witness_idle "${capture_scope}started\[4\]"] 1 \
+    [list $witness_idle "${capture_scope}started\[14\]"] 1 \
+    [list $witness_pending "${capture_scope}started\[4\]"] 1 \
+    [list $witness_slot5 "${capture_scope}fb_sof1\[24\]"] 1 \
+    [list $witness_slot0 "${capture_scope}ta_region\[0\]"] 1 \
+    [list $witness_slot0 "${capture_scope}ta_region\[20\]"] 1]
+set witness_bus_report [open [file join $output trace-snapshot-timing.tsv] r]
+set witness_pairs [dict create]
+set witness_sources [dict create]
+set witness_sinks [dict create]
+while {[gets $witness_bus_report row] >= 0} {
+    lassign [split $row "\t"] _ _ direction _ source sink
+    set pair [list $source $sink]
+    if {$direction eq "-to" && [dict exists $trace_witness_table $pair]} {
+        dict set witness_pairs $pair 1
+        dict set witness_sources $source 1
+        dict set witness_sinks $sink 1
+    }
+}
+close $witness_bus_report
+set alias_file [open [file join $output trace-alias-witness.tsv] w]
+proc witness_lineage {file original} {
+    foreach {kind options} {original {-no_duplicates} family {}} {
+        foreach_in_collection id [get_registers -nowarn {*}$options $original] {
+            trace_witness_report $file lineage $kind $original [get_node_info -name $id]
+        }
+    }
+}
+dict for {node _} $witness_sources {
+    trace_witness_roots $alias_file $node 0
+    if {$node in [list $witness_idle $witness_pending]} {
+        set original [lindex [split $node ~] 0]
+        witness_lineage $alias_file $original
+        trace_witness_roots $alias_file $original 0
+    } else {
+        set address_bit [expr {$node eq $witness_slot5 ? 7 : 2}]
+        dict set witness_pairs [list "${machine_scope}addr\[$address_bit\]~DUPLICATE" $node] 1
+    }
+}
+dict for {node _} $witness_sinks {
+    trace_witness_roots $alias_file $node 1
+    set bit [lindex [split $node "\[\]"] end-1]
+    if {[string first "${capture_scope}started" $node] == 0} {
+        set logical_data "${capture_scope}ticks\[$bit\]"
+        set physical_data "$logical_data~DUPLICATE"
+        set pending "${capture_scope}retired_raster\[1\]\[$bit\]"
+    } else {
+        set logical_data "${machine_scope}pvr_config|write_data\[$bit\]"
+        set physical_data $logical_data
+        set pending_field [expr {[string first "${capture_scope}fb_sof1" $node] == 0 ?
+                                    "fb_pending_sof" : "ta_pending_region"}]
+        set pending "${capture_scope}${pending_field}\[$bit\]"
+    }
+    witness_lineage $alias_file $logical_data
+    dict set witness_pairs [list $physical_data $node] 1
+    dict set witness_pairs [list $node $pending] 1
+}
+if {[dict size $witness_pairs]} {
+    foreach_in_collection corner $corners {
+        set_operating_conditions $corner
+        update_timing_netlist
+        set model [get_operating_conditions_info -display_name $corner]
+        foreach pair [dict keys $witness_pairs] {
+            foreach kind {setup hold} {
+                trace_witness_timing $alias_file $model $kind {*}$pair
+            }
+        }
+    }
+}
+close $alias_file
 delete_timing_netlist
 project_close
