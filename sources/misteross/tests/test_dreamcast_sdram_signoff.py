@@ -88,6 +88,52 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
             with self.assertRaisesRegex(BuildError, 'reviewed compiled source changed'):
                 signoff.verify_reviewed_source(project, name, expected)
 
+    def test_pvr_transfer_checks_related_issue_clock_and_narrow_peers(self):
+        cpu = signoff.CPU
+        bus = signoff.BUS
+        root = signoff.PVR_CONSOLE
+        machine = signoff.PVR_MACHINE
+        capture = machine + 'c2dma|state.TRANSFER'
+        issue = machine + 'system_cpu|cpu|mem_addr[19]~DUPLICATE'
+        done = root + 'vram|state.DONE'
+        trace = root + 'gdrom|aica_trace|samples_rtl_0|auto_generated|altera_syncram_impl1|ram_block2a121~reg0'
+        boot = root + 'boot_loader|running'
+        address = machine + 'pvr_dma|pvr_current[12]~DUPLICATE_C4_X77_Y14_N0_I16_dff'
+        targets = [capture, done, address]
+        self.assertIsNotNone(signoff.PVR_TRANSFER.fullmatch(capture))
+        self.assertIsNotNone(signoff.PVR_TRANSFER.fullmatch(done))
+        self.assertIsNone(signoff.PVR_TRANSFER.fullmatch(root + 'vram|system_owner'))
+        self.assertIsNone(signoff.PVR_TRANSFER.fullmatch(machine + 'channel0_owner.G2_DEVICE'))
+        rows = []
+        for corner in sorted(MODELS):
+            for kind in ('setup', 'hold'):
+                rows.extend((
+                    (corner, capture, '-from', kind, capture, machine + 'c2dma|busy', '0.20', bus, bus),
+                    (corner, capture, '-to', kind, issue, capture, '0.15', cpu, bus),
+                    (corner, done, '-from', kind, done, trace, '0.29', bus, bus),
+                    (corner, done, '-to', kind, machine + 'addr[26]', done, '0.31', bus, bus),
+                    (corner, address, '-from', kind, address, machine + 'renderer.select_writer', '0.40', bus, bus),
+                    (corner, address, '-to', kind, boot, address, '0.90', bus, bus),
+                ))
+        with tempfile.TemporaryDirectory() as temp:
+            reports = Path(temp)
+            path = reports / 'pvr-tension.tsv'
+            data = ''.join('\t'.join(row) + '\n' for row in rows)
+            path.write_text(data)
+            self.assertEqual(signoff.verify_pvr_tension(reports, targets),
+                             {capture: '0.15', done: '0.29', address: '0.40'})
+            for invalid in (
+                data.replace(issue, machine + 'system_cpu|cpu|mem_wdata[19]', 1),
+                data.replace(cpu, signoff.REF, 1),
+                data.replace(trace, root + 'gdrom|cpu_addr[19]', 1),
+                data.replace(boot, root + 'boot_loader|done', 1),
+                data.replace('\t0.15\t', '\t-0.15\t', 1),
+                '\n'.join(data.splitlines()[1:]) + '\n',
+            ):
+                path.write_text(invalid)
+                with self.assertRaises(BuildError):
+                    signoff.verify_pvr_tension(reports, targets)
+
     def test_exact_fitted_pin_and_bridge_checks_serialize(self):
         dq = [f'DRAM_DQ[{i}]' for i in range(16)]
         outputs = dq + [f'DRAM_ADDR[{i}]' for i in range(11)] + [
