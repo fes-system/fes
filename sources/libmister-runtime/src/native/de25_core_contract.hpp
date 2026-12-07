@@ -239,6 +239,27 @@ inline Error CheckDe25DeclaredInterfaces(const CoreDescriptor& descriptor, std::
 			if (needed && !De25Declares(descriptor, needed)) return differ();
 		if (machine->abi_minor > abi_minor) abi_minor = machine->abi_minor;
 	}
+	// What the shared driver refuses at identity is refused here, before
+	// programming: one medium per unit, and persistence words exactly when one
+	// machine layout names them.
+	struct MediaUnit { const char* id; std::uint32_t unit; };
+	const MediaUnit units[] = {
+		{FesComputerInterfaceMediaSpectrumTapeID, FesComputerSpectrumTapeUnit},
+		{FesComputerInterfaceMediaSpectrumDiskID, FesComputerSpectrumDiskUnit},
+		{FesComputerInterfaceMediaZx81TapeID, FesComputerZx81TapeUnit},
+		{FesComputerInterfaceMediaC64DiskID, FesComputerC64DiskUnit},
+		{FesComputerInterfaceMediaPcxtFloppyID, FesComputerPcxtFloppyUnit},
+		{FesComputerInterfaceMediaAtariStFloppyID, FesComputerAtariStFloppyUnit},
+	};
+	for (std::size_t i = 0; i < sizeof(units) / sizeof(units[0]); ++i)
+		for (std::size_t j = 0; j < i; ++j)
+			if (units[i].unit == units[j].unit && De25Declares(descriptor, units[i].id) &&
+				De25Declares(descriptor, units[j].id)) return differ();
+	const bool pcxt_layout = De25Declares(descriptor, FesComputerInterfacePcxtMachineID);
+	const bool pc386_layout = De25Declares(descriptor, FesComputerInterfacePc386MachineID);
+	if ((pcxt_layout && pc386_layout) ||
+		De25Declares(descriptor, FesComputerInterfacePersistenceWordsID) != (pcxt_layout || pc386_layout))
+		return differ();
 	if (static_profile && !static_bus) return differ();
 	*needed_minor = abi_minor;
 	return {};

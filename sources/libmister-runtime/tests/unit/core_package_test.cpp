@@ -1263,10 +1263,25 @@ void TestDe25StandardProfileAdmitsSpectrumModelsAtariStC64AndPcxt()
   auto renamed=d;renamed.core.id="community.new-machine";
   assert(CheckCoreCompatibility(renamed,NativePlatform::de25_nano).ok());
   auto mixed=d;
-  if(st)mixed.interfaces.insert(mixed.interfaces.end()-1,{"fes.media.c64-disk",1,0,true});
-  else if(!mixed.interfaces.empty()&&!c64)mixed.interfaces.insert(mixed.interfaces.end()-1,{"fes.mouse.relative",1,0,true});
-  else mixed.interfaces.insert(mixed.interfaces.end()-1,{"fes.media.zx81-tape",1,0,true});
+  if(st||c64)mixed.interfaces.insert(mixed.interfaces.end()-1,{
+   {"fes.media.spectrum-disk",1,0,true},{"fes.media.spectrum-disk-plus3",1,0,false}});
+  else mixed.interfaces.insert(mixed.interfaces.end()-1,{"fes.mouse.relative",1,0,true});
   assert(CheckCoreCompatibility(mixed,NativePlatform::de25_nano).ok());
+  // What the shared driver would refuse only after programming is refused
+  // here: two media on one unit, and persistence words without exactly one
+  // machine layout.
+  if(st||c64) {
+   auto clash=d;clash.interfaces.insert(clash.interfaces.end()-1,{st?"fes.media.c64-disk":"fes.media.zx81-tape",1,0,true});
+   assert(!CheckCoreCompatibility(clash,NativePlatform::de25_nano).ok());
+  }
+  if(pcxt) {
+   auto no_words=d;
+   for(auto i=no_words.interfaces.begin();i!=no_words.interfaces.end();++i)
+    if(i->id=="fes.persistence.words"){no_words.interfaces.erase(i);break;}
+   assert(!CheckCoreCompatibility(no_words,NativePlatform::de25_nano).ok());
+   auto both=d;both.interfaces.insert(both.interfaces.end()-1,{"fes.pc386.machine",1,0,true});
+   assert(!CheckCoreCompatibility(both,NativePlatform::de25_nano).ok());
+  }
   // A disk model may take either controller.
   if(disk) {
    auto other_controller=d;
