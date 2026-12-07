@@ -126,6 +126,7 @@ static void paged_l1_latency() {
     Machine m;
     constexpr uint32_t page = 0x10000000, line = page+0x200;
     constexpr unsigned hit_clocks = 3, slow_clocks = 4;
+    auto resident = [&](unsigned clocks) { return clocks==2 || clocks==hit_clocks; };
     auto put = [&](uint32_t a, uint32_t v) {
         for (unsigned i=0;i<4;i++) m.mem[a+i]=v>>(8*i);
     };
@@ -143,6 +144,11 @@ static void paged_l1_latency() {
     put(0x5018,0x7065);     // read-only user
     put(0x5020,0x8067);     // two VAs select the same predictor entry
     put(0x5030,0x9067);     // same physical tag, different cache set
+    // A second, distinct address space prevents stale cached PTE setup
+    // bytes from contaminating the grant-edge context-change witness.
+    put(0x6100,0xc067);
+    put(0xc000,0x7067);
+    put(0xc004,0x8067);
     put(0x8200,0x12345678);
     put(0x9200,0xabcd9032);
     std::array<uint32_t,4> pattern{0xf3192042,0xe29aa71b,0x276ff890,0x1254a547};
@@ -165,7 +171,7 @@ static void paged_l1_latency() {
             const auto before=m.clock;
             const uint32_t value=0xb728d100+mode*256+i;
             const auto observed=m.transfer(line+4*lane,15,write,value);
-            check(!m.cpu_faulted && m.clock-before==hit_clocks,
+            check(!m.cpu_faulted && (write ? m.clock-before==hit_clocks : resident(m.clock-before)),
                   "warm aligned paged response took the wrong number of clocks");
             if (write) pattern[lane]=value;
             else check(observed==pattern[lane],"early hit returned the wrong dword or stale store data");
@@ -210,10 +216,10 @@ static void paged_l1_latency() {
     pattern[0]=0x944a5ef3;
     std::cout<<"PASS paged CPU store stalled eight clocks with held Avalon payload and following DMA read\n";
     auto before=m.clock;
-    check((m.transfer(line+1,3)&0xffff)==((pattern[0]>>8)&0xffff) && m.clock-before==hit_clocks,
+    check((m.transfer(line+1,3)&0xffff)==((pattern[0]>>8)&0xffff) && resident(m.clock-before),
           "contained halfword missed its qualified cache hit");
     before=m.clock;
-    check(m.transfer(line+1,15)==((pattern[0]>>8)|(pattern[1]<<24)) && m.clock-before==hit_clocks,
+    check(m.transfer(line+1,15)==((pattern[0]>>8)|(pattern[1]<<24)) && resident(m.clock-before),
           "contained unaligned dword missed its qualified cache hit");
     before=m.clock;
     check(m.transfer(line,15,false,0,false,4)==pattern[0] && m.clock-before==slow_clocks,
@@ -225,7 +231,7 @@ static void paged_l1_latency() {
     before=m.clock;
     auto reads=m.ram_reads.size();
     for (auto addr:{line,line+16,line,line+16}) {
-        check(m.transfer(addr,15)==(addr==line ? pattern[0] : 0x235a8d91) && m.clock-before==hit_clocks,
+        check(m.transfer(addr,15)==(addr==line ? pattern[0] : 0x235a8d91) && resident(m.clock-before),
               "alternating resident lines missed their qualified cache hits");
         before=m.clock;
     }
@@ -237,9 +243,45 @@ static void paged_l1_latency() {
     check(m.transfer(line+0x1000,15)==pattern[0],"physical alias did not return the original RAM");
     check(m.transfer(line,15)==pattern[0],"second mapping did not warm the shared physical line");
     before=m.clock;
-    check(m.transfer(line+0x1000,15)==pattern[0] && m.clock-before==hit_clocks,
+    check(m.transfer(line+0x1000,15)==pattern[0] && resident(m.clock-before),
           "physical alias lost a correctly qualified hit");
 
+    // Two virtual certificates of one physical line must both disappear
+    // on an accepted CPU write through either alias.
+    check(m.transfer(line,15)==pattern[0] && m.transfer(line+0x1000,15)==pattern[0],
+          "alias certificates failed to warm");
+    before=m.clock;
+    check(m.transfer(line+0x1000,15)==pattern[0] && m.clock-before==2,
+          "alias experiment never selected the proposed path");
+    pattern[0]=0xbcdef021;
+    m.transfer(line,15,true,pattern[0]);
+    check(m.transfer(line+0x1000,15)==pattern[0],"CPU alias store left a stale certificate");
+
+    // Change the actual destination after staging the old answer but before
+    // the grant edge. The live TLB flush must force a guarded walk.
+    check(m.transfer(line+0x1000,15)==pattern[0],"remap experiment failed to seed certificate");
+    before=m.clock;
+    check(m.transfer(line+0x1000,15)==pattern[0] && m.clock-before==2,
+          "remap experiment never selected the proposed path");
+    m.rtl.cpu_addr=line+0x1000; m.rtl.cpu_be=15; m.rtl.cpu_valid=1; m.rtl.cpu_write=0;
+    m.step();
+    check(!m.cpu_done,"remap experiment response completed before grant");
+    m.rtl.directory=6;
+    m.rtl.tlb_flush=1; m.step(); m.rtl.tlb_flush=0;
+    check(!m.cpu_done,"pending certificate completed through a TLB flush");
+    for (unsigned i=0; i<100 && !m.cpu_done; ++i) m.step();
+    check(m.cpu_done && !m.cpu_faulted && m.data==0x12345678,
+          "flush/retarget returned stale data instead of walking for the new mapping");
+    m.rtl.cpu_valid=0;
+    m.rtl.directory=4;
+    m.rtl.tlb_flush=1; m.step(); m.rtl.tlb_flush=0;
+    std::cout<<"PASS staged warm read cancelled on grant-edge TLB flush, then walked new mapping\n";
+
+    check(m.transfer(line,15)==pattern[0],"DMA experiment failed to rewarm RAM after flush");
+    check(m.transfer(line,15)==pattern[0],"DMA experiment failed to seed certificate");
+    before=m.clock;
+    check(m.transfer(line,15)==pattern[0] && m.clock-before==2,
+          "DMA experiment never selected the proposed path");
     // DMA wins arbitration even when there is a translated, warm CPU
     // request. The delayed CPU must observe the accepted DMA byte write.
     m.rtl.cpu_valid=1; m.rtl.cpu_addr=line; m.rtl.cpu_write=0; m.rtl.cpu_be=15;
@@ -258,6 +300,7 @@ static void paged_l1_latency() {
     m.rtl.cpu_valid=0;
 
     check(m.transfer(line+0x4000,15)==0xabe16041,"unexpected A20 mapping before mask");
+    check(m.transfer(line+0x4000,15)==0xabe16041,"A20 experiment failed to seed certificate");
     m.rtl.a20m=1;
     check(m.transfer(line+0x4000,15)==pattern[0],"A20 remap reused the wrong physical cache line");
     m.rtl.a20m=0;
@@ -271,6 +314,7 @@ static void paged_l1_latency() {
 
     m.rtl.data_user=0;
     check(m.transfer(line+0x5000,15)==pattern[0],"supervisor warmup did not read protected RAM");
+    check(m.transfer(line+0x5000,15)==pattern[0],"permission experiment failed to seed certificate");
     m.rtl.data_user=1;
     reads=m.ram_reads.size();
     m.transfer(line+0x5000,15);
@@ -292,10 +336,10 @@ static void paged_l1_latency() {
         const uint32_t address = line + (upper ? 0xc000 : 0x8000);
         const uint32_t expected = upper ? 0xabcd9032 : 0x12345678;
         before=m.clock;
-        check(m.transfer(address,15)==expected && m.clock-before==slow_clocks,
+        check(m.transfer(address,15)==expected && (m.clock-before==slow_clocks || m.clock-before==2),
               "set misprediction accepted a matching tag from the wrong bank");
         before=m.clock;
-        check((m.transfer(address+1,1)&255)==((expected>>8)&255) && m.clock-before==hit_clocks,
+        check((m.transfer(address+1,1)&255)==((expected>>8)&255) && resident(m.clock-before),
               "contained byte did not benefit from the learned physical set");
     }
     check(m.ram_reads.size()==resident_reads,"correcting a set prediction caused a DDR refill");

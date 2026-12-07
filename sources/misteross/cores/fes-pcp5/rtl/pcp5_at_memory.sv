@@ -364,10 +364,12 @@ module pcp5_at_memory #(
     // other CPU reads before writeback so VGA lane alignment, open-bus
     // selection and cross-page assembly do not feed scalar execute directly.
     wire stage_read = !master_dma && !store && (split || !cacheable);
-    assign cpu_rdata = phase == CPU_READ_RESPONSE ? assembled : ram_rdata;
+    wire shadow_claim;
+    wire [31:0] shadow_rdata;
+    assign cpu_rdata = shadow_claim ? shadow_rdata : phase == CPU_READ_RESPONSE ? assembled : ram_rdata;
     assign dma_rdata = result[7:0];
     wire completed_master = phase==CPU_READ_RESPONSE || (finished && last && !stage_read);
-    assign cpu_ready = cpu_fault || (completed_master && owns_cpu);
+    assign cpu_ready = cpu_fault || shadow_claim || (completed_master && owns_cpu);
     assign walker_ready = completed_master && master_walk;
     assign dma_done = finished && last && master_dma;
     // An acknowledge is sampled at the edge ending TRANSFER. A held request
@@ -375,8 +377,8 @@ module pcp5_at_memory #(
     always_ff @(posedge clk) begin
         if (reset) phase <= AVAILABLE;
         else case (phase)
-            AVAILABLE: if (walker_valid || take_dma ||
-                           ((pending_cpu || !hold) && request_available && checked_operand && !cpu_fault)) begin
+            AVAILABLE: if (!shadow_claim && (walker_valid || take_dma ||
+                           ((pending_cpu || !hold) && request_available && checked_operand && !cpu_fault))) begin
                 phase <= TRANSFER;
                 master_dma <= take_dma;
                 master_walk <= !take_dma && walker_valid;
@@ -419,7 +421,7 @@ module pcp5_at_memory #(
     // A contained read cannot cross a line or page. On the CPU grant edge,
     // reuse an already warm synchronous lookup only after translation,
     // permissions and RAM arbitration have selected this exact address.
-    wire early_cpu_read = phase==AVAILABLE && pending_cpu && paging && request_early_line &&
+    wire early_cpu_read = phase==AVAILABLE && pending_cpu && paging && request_early_line && !shadow_claim &&
                           !take_dma && !walker_valid && !cpu_fault && data_hit[0] &&
                           !data_denied[0] && kind(paged_lookup_addr)==RAM;
     // The 16 KiB D-cache index includes two bits above the 4 KiB page
@@ -448,6 +450,90 @@ module pcp5_at_memory #(
     wire grant_store = grant_payload && paging && pending_cpu && request_inline_store &&
                        !take_dma && !walker_valid && !translation_flush && !cpu_fault &&
                        data_hit[0] && !data_denied[0] && kind(paged_lookup_addr) == RAM;
+    // Diagnostic candidate: four independently qualified snapshots of
+    // previously completed DTLB + physical D-cache read hits. The normal
+    // synchronous cache response, physical compare and fallback are unchanged.
+    logic [3:0] cert_valid;
+    logic [27:0] cert_virtual [4], cert_physical [4];
+    logic cert_user [4];
+    logic [127:0] cert_line [4];
+    logic [1:0] cert_next;
+    logic [19:0] cert_directory;
+    logic cert_pse;
+    logic [3:0] cert_match, cert_update;
+    logic cert_fill;
+    logic [127:0] cert_line_data;
+    logic fill_staged, fill_staged_user, fill_killed;
+    logic [127:0] fill_staged_line;
+    logic [27:0] fill_staged_virtual, fill_staged_physical;
+    wire cert_flush = reset || hold || !paging || translation_flush || walk_response ||
+                      cert_directory != directory || cert_pse != page_size_extensions;
+    wire cert_admit = phase == AVAILABLE && !pending_cpu && cpu_valid && !cpu_write &&
+                      !cpu_write_intent && inline_cpu_operand && !take_dma &&
+                      !walker_valid && !walk_pending && !store_pulse && !cert_flush;
+    wire fill_commit = fill_staged && !fill_killed && !(store_pulse && fill_staged_physical == store_line);
+    always_comb begin
+        for (int n=0; n<4; n++) begin
+            cert_match[n] = cert_valid[n] && cert_virtual[n] == cpu_addr[31:4] && cert_user[n] == data_user;
+            cert_update[n] = cert_valid[n] && cert_virtual[n] == fill_staged_virtual && cert_user[n] == fill_staged_user;
+        end
+    end
+    logic cert_staged, cert_staged_user;
+    logic [31:0] cert_staged_data;
+    // Pre-align and stage data during ordinary request capture. The response
+    // remains in the original arbitration slot so same-slot DMA can win.
+    assign shadow_claim = phase == AVAILABLE && pending_cpu && cert_staged &&
+                          cert_staged_user == data_user && !take_dma && !walker_valid &&
+                          !store_pulse && !cert_flush;
+    logic [31:0] cert_read;
+    always_comb begin
+        cert_read = 0;
+        for (int n=0; n<4; n++)
+            cert_read |= {32{cert_match[n]}} & 32'(cert_line[n] >> {cpu_addr[3:0],3'b0});
+    end
+    assign shadow_rdata = cert_staged_data;
+    always_ff @(posedge clk) begin
+        // Discard on any intervening arbitration or context change. The
+        // original pending request remains live and falls back normally.
+        cert_staged <= cert_admit && |cert_match;
+        if (cert_admit && |cert_match) begin
+            cert_staged_user <= data_user;
+            cert_staged_data <= cert_read;
+        end
+        // Endpoint duplication only: the physical tag decision drives a
+        // new valid flop, never the shadow array write/select logic.
+        fill_staged <= cert_fill;
+        fill_killed <= cert_flush;
+        fill_staged_line <= cert_line_data;
+        fill_staged_virtual <= request_addr[31:4];
+        fill_staged_physical <= paged_lookup_addr[31:4];
+        fill_staged_user <= data_user;
+        cert_directory <= directory;
+        cert_pse <= page_size_extensions;
+        if (cert_flush) begin
+            cert_valid <= 0;
+            cert_next <= 0;
+        end else begin
+            for (int n=0; n<4; n++) begin
+                if (store_pulse && cert_physical[n] == store_line) cert_valid[n] <= 0;
+                if (fill_commit && (cert_update[n] || (!(|cert_update) && n == int'(cert_next)))) begin
+                    cert_valid[n] <= 1;
+                    cert_virtual[n] <= fill_staged_virtual;
+                    cert_physical[n] <= fill_staged_physical;
+                    cert_user[n] <= fill_staged_user;
+                    cert_line[n] <= fill_staged_line;
+                end
+            end
+            if (fill_commit && !(|cert_update)) cert_next <= cert_next + 1'b1;
+        end
+    end
+`ifndef SYNTHESIS
+    // A verified, unchanged read translation cannot create a competing walk
+    // or fault. Keep this as a simulation invariant off the issue path.
+    always @(posedge clk)
+        if (!reset && shadow_claim)
+            assert (checked_operand && !cpu_fault && !target_data && !walk_request);
+`endif
     pcp5_ram ram (
         .clk,.reset,.idle(cache_idle),
         .if_valid(fetch_request && if_cached && !hold),.if_line(fetch_line),
@@ -455,6 +541,7 @@ module pcp5_at_memory #(
         .d_valid((phase == TRANSFER && cacheable) || grant_store),.d_write((phase == TRANSFER && store) || grant_store),
         .d_addr(grant_payload ? paged_lookup_addr : pa),.d_prefetch_line(lookup_addr[31:4]),
         .d_early_read(early_cpu_read),.d_early_line(paged_lookup_addr[31:4]),.d_early_offset(request_addr[3:0]),
+        .d_early_snapshot_valid(cert_fill),.d_early_snapshot(cert_line_data),
         .d_wdata(grant_payload ? request_data : split ? {24'd0,byte_wdata} : wdata),
         .d_be(grant_payload ? request_be : split ? 4'd1 : enables),
         .d_ready(ram_ready),.d_rdata(ram_rdata),

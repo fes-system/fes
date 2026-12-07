@@ -83,6 +83,8 @@ module pcp5_ram #(
     input logic d_early_read,               // an admitted in-line load at d_early_line
     input logic [27:0] d_early_line,
     input logic [3:0] d_early_offset,
+    output wire d_early_snapshot_valid,
+    output wire [127:0] d_early_snapshot,
     input logic [3:0] d_be,
     output logic d_ready,
     output logic [31:0] d_rdata,
@@ -136,6 +138,8 @@ module pcp5_ram #(
     wire read_hit = d_lookup_available && !data_response && d_valid && !d_write && d_hit;
     wire early_hit = d_lookup_available && !second && !data_response &&
                      d_early_read && !d_valid && d_early_match;
+    assign d_early_snapshot_valid = early_hit;
+    assign d_early_snapshot = d_line_data;
     // The placed scalar design's worst path traversed instruction alignment,
     // the effective address, cached data shift and x87 operand conversion
     // inside one edge. A registered response ends the data path here.
