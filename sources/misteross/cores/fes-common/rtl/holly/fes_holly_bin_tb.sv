@@ -132,6 +132,47 @@ module fes_holly_bin_tb;
         assert (!fault && ram['h408]==32'h80000100 && itp=='h428);
         assert (ram['h100]==isp && ram['h101]=='h12340000 && ram['h109]=='h12340202);
     endtask
+    task automatic exercise_bounded_strip(input int geometry);
+        int started;
+        clip_x=5;
+        clip_y=4;
+        ol_base='h1020;
+        ol_limit='h1fff;
+        alloc=1;
+        strip_size=3;
+        list=0;
+        case (geometry)
+            // Two adjacent tiles with a nonzero row and column origin.
+            0: begin
+                vx[0]=16'd2056; vx[1]=16'd2568; vx[2]=16'd2056;
+                vy[0]=16'd1544; vy[1]=16'd1552; vy[2]=16'd1560;
+            end
+            // Negative X clamps to zero, but X=512 is still before the
+            // first pixel center of tile 1 and must not append to its OPB.
+            1: begin
+                vx[0]=16'hfff8; vx[1]=16'd512; vx[2]=16'd8;
+                vy[0]=16'd8; vy[1]=16'd16; vy[2]=16'd24;
+            end
+            // A strip wholly past the right edge still writes ISP words.
+            default: begin
+                vx[0]=16'd3080; vx[1]=16'd3100; vx[2]=16'd3120;
+                vy[0]=16'd8; vy[1]=16'd16; vy[2]=16'd24;
+            end
+        endcase
+        init=1;
+        @(negedge clk);
+        init=0;
+        do @(negedge clk); while (!idle);
+        started=cycles;
+        submit();
+        assert (!fault && itp=='h43c && cycles-started<45);
+        for (int tile=0;tile<30;tile++) begin
+            bit in_bounds;
+            in_bounds = (geometry==0 && tile inside {22,23}) || (geometry==1 && tile==0);
+            assert (ram['h408+tile*8] == (in_bounds ? 32'h40200100 : 32'hf0000000));
+            if (in_bounds) assert (ram['h409+tile*8] == 32'hf0000000);
+        end
+    endtask
     initial begin
         repeat (3) @(negedge clk);
         reset=0;
@@ -143,7 +184,10 @@ module fes_holly_bin_tb;
         exercise_clip(2);
         exercise_clip(3);
         exercise_geometry();
-        $display("Native ISP words, OPB links, clipping, finite masks and modifier triangles PASS");
+        exercise_bounded_strip(0);
+        exercise_bounded_strip(1);
+        exercise_bounded_strip(2);
+        $display("Native ISP words, OPB links, clipping, finite masks, modifiers and bounded strip walks PASS");
         $finish;
     end
 endmodule

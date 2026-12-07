@@ -53,7 +53,10 @@ strips.
 Non-finite vertices mask only the triangles that reference them, including
 across strip splits. Large finite coordinates saturate to the tile guard
 band rather than faulting. This is not full clipping of triangles that cross
-that guard band.
+that guard band. While writing the ISP parameters, the binner accumulates a
+tile rectangle from the finite vertices. It visits only that rectangle in
+screen order, retaining the per-triangle pixel-center and user-clip tests
+and the full screen stride for object pointer blocks.
 Opaque, flat untextured sprite headers supply packed ARGB and a 64-byte
 vertex parameter per quad. For the existing opaque render states the TA emits
 a two-triangle strip and derives the fourth reciprocal depth from the other

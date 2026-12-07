@@ -25,10 +25,12 @@ module fes_holly_bin (
     input logic [31:0] rdata
 );
     typedef enum logic [4:0] {IDLE, INIT_LIST, INIT_TILE, HEADER, VERTICES,
-        MASK, WALK, LINK, APPEND, TERMINATE, ADVANCE, FINISH, FAILED} state_t;
+        SET_BOUNDS, MASK, WALK, LINK, APPEND, TERMINATE, ADVANCE, FINISH, FAILED} state_t;
     state_t state;
     logic [23:0] heads [5], base_cursor, strip_start, slot;
     logic [5:0] tx, ty, xmax, ymax;
+    logic [5:0] strip_xmin, strip_xmax, strip_ymin, strip_ymax;
+    logic finite_strip;
     logic [2:0] init_list, tri_index;
     logic [1:0] header_word, size_code;
     logic [2:0] writing_vertex;
@@ -71,6 +73,11 @@ module fes_holly_bin (
     wire modifier = list inside {3'd1, 3'd3};
     wire [2:0] vertex_skip = modifier ? 3'd0 : textured ? (isp[24] ? 3'd4 : 3'd3) : 3'd1;
     wire last_vertex_word = read_field == vertex_skip + 3'd2;
+    // Collect a conservative rectangle in tile coordinates while writing
+    // the existing vertex stream. Negative vertices clamp to tile zero.
+    // The pixel-center and user-clip tests in MASK remain authoritative.
+    wire [5:0] vertex_tx = vx[writing_vertex][15] ? 6'd0 : vx[writing_vertex][14:9];
+    wire [5:0] vertex_ty = vy[writing_vertex][15] ? 6'd0 : vy[writing_vertex][14:9];
     // The TA vertex RAM is synchronous. On the final accepted word of a
     // vertex, request the next one so there is no bubble at the scene port.
     assign read_vertex = writing_vertex + 3'(state == VERTICES && valid && ready && last_vertex_word);
@@ -147,6 +154,11 @@ module fes_holly_bin (
                 strip_start <= itp;
                 header_word <= 0;
                 writing_vertex <= 0;
+                strip_xmin <= '1;
+                strip_ymin <= '1;
+                strip_xmax <= '0;
+                strip_ymax <= '0;
+                finite_strip <= 0;
                 state <= size_code == 0 ? FAILED : HEADER;
             end
             HEADER, VERTICES: if (!valid) state <= FAILED;
@@ -158,17 +170,27 @@ module fes_holly_bin (
                         state <= VERTICES;
                     end else header_word <= header_word + 1'b1;
                 end else if (last_vertex_word) begin
+                    if (finite_vertex[writing_vertex]) begin
+                        finite_strip <= 1;
+                        if (vertex_tx < strip_xmin) strip_xmin <= vertex_tx;
+                        if (vertex_ty < strip_ymin) strip_ymin <= vertex_ty;
+                        if (vertex_tx > strip_xmax) strip_xmax <= vertex_tx;
+                        if (vertex_ty > strip_ymax) strip_ymax <= vertex_ty;
+                    end
                     read_field <= 0;
                     writing_vertex <= writing_vertex + 1'b1;
                     if (4'(writing_vertex)+1'b1 == strip_size) begin
-                        tx <= 0;
-                        ty <= 0;
                         tri_index <= 0;
                         mask_bits <= 0;
                         progress <= 1;
-                        state <= MASK;
+                        state <= SET_BOUNDS;
                     end
                 end else read_field <= read_field + 1'b1;
+            end
+            SET_BOUNDS: begin
+                tx <= strip_xmin;
+                ty <= strip_ymin;
+                state <= !finite_strip || strip_xmin > xmax || strip_ymin > ymax ? FINISH : MASK;
             end
             MASK: begin
                 mask_bits[5-tri_index] <= intersects;
@@ -208,10 +230,10 @@ module fes_holly_bin (
                 state <= MASK;
                 mask_bits <= 0;
                 tri_index <= 0;
-                if (tx == xmax) begin
-                    tx <= 0;
+                if (tx == strip_xmax || tx == xmax) begin
+                    tx <= strip_xmin;
                     ty <= ty + 1'b1;
-                    if (ty == ymax) state <= FINISH;
+                    if (ty == strip_ymax || ty == ymax) state <= FINISH;
                 end else tx <= tx + 1'b1;
             end
             FINISH: state <= IDLE;
