@@ -140,9 +140,14 @@ test-loader: readback-images
 	cd "$(BUILD)/loader/bios-lpddr4" && \
 		./Vfes_de25_dreamcast_system "$(BUILD)/vram_readback.bin" 250000 "$(BUILD)/readback-flash.bin"
 
-.PHONY: test-hps-boot
+.PHONY: test-hps-boot test-framebuffer-tool
 test-hps-boot:
 	mkdir -p "$(BUILD)/hps-boot"
 	$(VERILATOR) --binary --timing --timescale 1ns/1ps --assert -Wall --top-module fes_dreamcast_hps_boot_tb \
 		--Mdir "$(BUILD)/hps-boot" fes_dreamcast_loader.sv fes_dreamcast_hps_boot.sv fes_dreamcast_hps_boot_tb.sv
 	"$(BUILD)/hps-boot/Vfes_dreamcast_hps_boot_tb"
+
+test-framebuffer-tool:
+	mkdir -p "$(BUILD)"
+	$(CXX) -std=c++17 -O2 -Wall -Wextra -Werror framebuffer_capture_test.cpp -o "$(BUILD)/framebuffer-capture-test"
+	"$(BUILD)/framebuffer-capture-test"

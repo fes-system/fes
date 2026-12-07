@@ -2,6 +2,7 @@
 // the volatile package is active, before releasing the Dreamcast guest.
 #include "native/dreamcast/gdrom_host.h"
 #include "native/linux/mmio.hpp"
+#include "framebuffer_capture.h"
 
 #include <array>
 #include <chrono>
@@ -45,6 +46,63 @@ public:
 private:
     mister::native::LinuxMmio mmio_;
 };
+
+// The runtime owns the cursor while staging and stopping. During play the
+// drive services separate registers, so one diagnostic may use the cursor.
+class FramebufferCursor {
+public:
+    explicit FramebufferCursor(MediaRegisters& regs) : regs_(regs) {
+        if (regs_.read(DreamcastGdromHost::Id) != DreamcastGdromHost::id ||
+            !(regs_.read(DreamcastGdromHost::Status) & 1) ||
+            regs_.read(static_cast<Register>(0x10)) != 0xc4434231 ||
+            at(28) != 0x46425231 || at(4) != 3)
+            throw std::runtime_error("active Dreamcast package has no ready FBR1 framebuffer aperture");
+    }
+
+    void seek(uint32_t address) { regs_.write(static_cast<Register>(0x34), address); }
+    uint32_t next() { return regs_.read(static_cast<Register>(0x18)); }
+    uint32_t at(uint32_t address) { seek(address); return next(); }
+
+private:
+    using Register = DreamcastGdromHost::Register;
+    MediaRegisters& regs_;
+};
+
+void capture_framebuffer(MediaRegisters& regs, bool sparse) {
+    using namespace std::chrono;
+    using namespace std::chrono_literals;
+    using namespace dreamcast_framebuffer;
+    FramebufferCursor read(regs);
+    if (!sparse) {
+        const auto mode = read_field(read);
+        const auto pixels = rgb_field(read, mode);
+        if (read.at(4) != 3)
+            throw std::runtime_error("Dreamcast VRAM stopped during capture");
+        std::fprintf(stderr, "Dreamcast field=%u base=0x%06x width=%u rows=%u stride=%u format=%s\n",
+                     mode.parity(), mode.base, mode.width(), mode.rows, mode.stride,
+                     mode.rgb32 ? "XRGB8888" : "RGB565");
+        std::printf("P6\n%u %u\n255\n", mode.width(), mode.rows);
+        if (std::fwrite(pixels.data(), 1, pixels.size(), stdout) != pixels.size() || std::fflush(stdout) != 0)
+            throw std::runtime_error("could not write Dreamcast framebuffer");
+        return;
+    }
+
+    const auto now_ns = [] { return duration_cast<nanoseconds>(system_clock::now().time_since_epoch()).count(); };
+    const auto deadline = steady_clock::now() + 10s;
+    std::puts("begin_ns,end_ns,control,size,field,address,nonzero_words,sampled_words,checksum");
+    while (!stop && steady_clock::now() < deadline) {
+        const auto begin = now_ns();
+        const auto mode = read_field(read);
+        const auto sample = probe_field(read, mode);
+        const auto end = now_ns();
+        if (read.at(4) != 3)
+            throw std::runtime_error("Dreamcast VRAM stopped during probe");
+        std::printf("%lld,%lld,%08x,%08x,%u,%06x,%u,%u,%08x\n", static_cast<long long>(begin),
+                    static_cast<long long>(end), mode.control, mode.size, mode.parity(), mode.base,
+                    sample.nonzero_words, Probe::samples, sample.checksum);
+        std::this_thread::sleep_for(6ms);
+    }
+}
 
 // Trace control traffic and sound-driver progress without recording wave RAM
 // uploads or GD-ROM data words, which can fill a trace before the BIOS handoff.
@@ -170,20 +228,28 @@ int main(int argc, char* argv[]) {
     const char* input = argc == 2 ? argv[1] : trace_boot ? argv[2] : "";
     const std::string_view image = input;
     const bool empty_drive = image == "--no-disc";
+    const bool framebuffer = image == "--framebuffer" || image == "--framebuffer-probe";
     const bool video_boot = image == "--video-boot-report" ||
                             image == "--disable-scanout-239" || image == "--enable-scanout-239" ||
                             image == "--demand-scanout-239";
-    if ((trace_boot || (image != "--frame-profile" && !video_boot)) && !empty_drive &&
+    if ((trace_boot || (image != "--frame-profile" && !video_boot && !framebuffer)) && !empty_drive &&
         (image.size() < 4 || image.substr(image.size() - 4) != ".gdi")) {
         std::fprintf(stderr, "usage: gdrom-hps [--boot-trace] <read-only .gdi | --no-disc>\n"
                             "       gdrom-hps <--frame-profile | --video-boot-report | "
-                            "--disable-scanout-239 | --enable-scanout-239 | --demand-scanout-239>\n");
+                            "--disable-scanout-239 | --enable-scanout-239 | --demand-scanout-239 | "
+                            "--framebuffer | --framebuffer-probe>\n");
         return 2;
     }
     try {
         // Preserve the last completed drive command when the guest stalls.
         std::setvbuf(stdout, nullptr, _IOLBF, 0);
         MediaRegisters registers;
+        if (framebuffer) {
+            std::signal(SIGINT, request_stop);
+            std::signal(SIGTERM, request_stop);
+            capture_framebuffer(registers, image == "--framebuffer-probe");
+            return 0;
+        }
         if (image == "--frame-profile") {
             frame_profile(registers);
             return 0;

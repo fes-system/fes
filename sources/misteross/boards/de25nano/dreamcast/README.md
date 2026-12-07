@@ -374,6 +374,21 @@ signoff. It uses 200 MHz SH-4 and 100 MHz Holly. It neither replaces
 `fes.menu` nor adds a catalog entry. Diagnostic builds retain their JTAG boot
 path. The WIP package stages firmware through the HPS and does not use JTAG.
 
+During a running WIP session, `gdrom-hps --framebuffer` writes one raw guest
+field as PPM to stdout without using HDMI or JTAG. Both RGB565 and XRGB8888
+are supported. The first metadata read latches the size, base and parity
+before row reads, so field selection does not change partway through the
+read. The guest can still render into memory, so pause it for a stable image.
+`gdrom-hps --framebuffer-probe` samples 64 spaced VRAM words per observation
+for ten seconds and prints CSV with start/end wall timestamps, source address,
+field parity and nonblack-word count. Run one such diagnostic after the
+runtime has finished booting, and finish it before asking the runtime to
+stop. The HPS framebuffer capability is `FBR1` at loader cursor 28. The
+loader's VRAM aperture remains read-only, is inactive while the guest is held,
+and does not expose work RAM through the HPS. `make test-hps-boot` checks
+that fencing and both banks. `make test-framebuffer-tool` checks field layout
+and pixel conversion off-kit.
+
 For the board-SDRAM WIP variant, add
 `MANAGED_NATIVE_AICA=1 MANAGED_AICA_SDRAM=1` to the managed build, or pass
 `--wip --native-aica --aica-sdram` together with `--gdrom --live-video` to
