@@ -183,8 +183,9 @@ def main():
         root_pubkey = args.root_pubkey
         if Path(root_pubkey).exists():
             root_pubkey = str(Path(root_pubkey).resolve())
+        publisher_bin = str(Path(args.publisher).resolve()) if args.publisher else None
         result = stage(args.store.resolve(), args.spec.resolve(), args.key.resolve(), args.channel_key.resolve(),
-                       root_pubkey, args.output, args.publisher)
+                       root_pubkey, args.output, publisher_bin)
     else:
         result = upload(args.feed, args.host, args.origin_root)
     json.dump(result, sys.stdout, indent=2)
