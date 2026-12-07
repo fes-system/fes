@@ -91,17 +91,27 @@ module fes_holly_bin (
         logic [19:2] word_offset;
         logic [4:0] index_in_block;
     } tail_t;
-    (* ramstyle = "M20K" *) tail_t tails [2048];
-    tail_t cached;
+    wire clearing_tails = !clear_index[11];
+    wire write_tail = clearing_tails || (state == TERMINATE && ready && safe_to_resume);
+    wire [10:0] tail_write_address = clearing_tails ? clear_index[10:0] : tail_index;
+    wire [$bits(tail_t)-1:0] tail_write_data =
+        clearing_tails ? '0 : {1'b1, tail_tag, slot[19:2], slot_index};
+
     always_ff @(posedge clk) begin
         if (reset || init || continuation) clear_index <= 0;
-        else if (!clear_index[11]) clear_index <= clear_index + 1'b1;
-        if (!clear_index[11])
-            tails[clear_index[10:0]] <= '0;
-        else if (state == TERMINATE && ready && safe_to_resume)
-            tails[tail_index] <= {1'b1,tail_tag,slot[19:2],slot_index};
-        cached <= tails[tail_index];
+        else if (clearing_tails) clear_index <= clear_index + 1'b1;
     end
+
+    // Keep the storage and its read register as plain words for Quartus RAM
+    // inference. A lookup reads on MASK, after any clear or append has finished.
+    (* ramstyle = "M20K, no_rw_check" *) logic [$bits(tail_t)-1:0] tails [0:2047];
+    logic [$bits(tail_t)-1:0] tail_read_data;
+    always_ff @(posedge clk) begin
+        if (write_tail)
+            tails[tail_write_address] <= tail_write_data;
+        tail_read_data <= tails[tail_index];
+    end
+    wire tail_t cached = tail_t'(tail_read_data);
     for (genvar i=0; i<3; i++) begin : bounds
         logic signed [15:0] x, y;
         assign x = vx[tri_index+3'(i)];
