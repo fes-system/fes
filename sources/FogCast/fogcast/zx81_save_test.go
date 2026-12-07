@@ -326,6 +326,55 @@ func TestStopDoesNotReadCatalogForLaunchBoundNonZX81Core(t *testing.T) {
 	}
 }
 
+// A package that declares fes.media.zx81-tape-write gets its SAVE captured on
+// Stop whatever its core id, on both the launch-bound and catalog paths.
+func TestStopPersistsTapeWritePackageUnderNonZX81CoreID(t *testing.T) {
+	const cloneCoreID = "community.zx81-clone"
+	clonePkg := strings.Repeat("c", 64)
+	for _, path := range []string{"launch-bound", "catalog-identified"} {
+		t.Run(path, func(t *testing.T) {
+			service, client, store, _ := newZX81StopFixture(t)
+			service.corePackages.(*sourcePackageFixture).installed[clonePkg] = zx81StopDescriptor(cloneCoreID, true)
+			client.status.CorePackage = zx81SavePackageStatus(clonePkg, 3)
+			entry, err := store.CreateCoreEntry(context.Background(), "Clone", cloneCoreID, clonePkg)
+			if err != nil {
+				t.Fatal(err)
+			}
+			play := service.plays["kit"]
+			play.gameID = entry.GameID
+			play.packageID = clonePkg
+			play.coreID = cloneCoreID
+			if path == "catalog-identified" {
+				play.coreID = ""
+			}
+			service.plays["kit"] = play
+			want := []byte{0x00, 0x0a, 0x76}
+			client.data = want
+
+			status, err := service.Stop(context.Background())
+			if err != nil || status.State != protocol.StateIdle {
+				t.Fatalf("Stop = %+v, %v", status, err)
+			}
+			if !reflect.DeepEqual(client.events, []string{"capture", "acknowledge", "stop"}) {
+				t.Fatalf("SAVE/Stop order = %v", client.events)
+			}
+			saves, err := store.ListZX81Saves(context.Background(), entry.GameID)
+			if err != nil || len(saves) != 1 || saves[0].Size != int64(len(want)) {
+				t.Fatalf("persisted saves = %+v, %v", saves, err)
+			}
+			_, reader, err := store.OpenCoreMedia(context.Background(), saves[0].MediaID)
+			if err != nil {
+				t.Fatalf("open saved media: %v", err)
+			}
+			defer reader.Close()
+			got, err := io.ReadAll(reader)
+			if err != nil || !bytes.Equal(got, want) {
+				t.Fatalf("saved tape = %v, %v; want %v", got, err, want)
+			}
+		})
+	}
+}
+
 func TestStopAllowsUnboundDevelopmentPlayWhenStatusFails(t *testing.T) {
 	service, client, _, _ := newZX81StopFixture(t)
 	service.activeExecution = ExecutionFPGADevelopment
