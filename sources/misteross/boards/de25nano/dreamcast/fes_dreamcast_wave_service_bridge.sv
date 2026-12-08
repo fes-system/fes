@@ -50,6 +50,37 @@ module fes_dreamcast_wave_service_bridge (
     wire [6:0] lane = {saved_word[3:2], 5'b0};
     wire refill = host_state == WAIT_REPLY && reply_sync[1] && !saved_write && !saved_no_fill;
 
+    // Decode the valid-bit updates in fixed rows. Reads still sample the
+    // old bitmap at the request edge. Invalidation wins over any fill on
+    // the same edge, and the two group addresses remain independent.
+    localparam int VALID_COL_BITS = 4;
+    localparam int VALID_ROW_BITS = CACHE_BITS - VALID_COL_BITS;
+    localparam int VALID_COLS = 1 << VALID_COL_BITS;
+    localparam int VALID_ROWS = 1 << VALID_ROW_BITS;
+    wire remove_cached_store = host_state == LOOKUP && saved_write && hit;
+    wire [CACHE_BITS-1:0] demand_index = demand_fill_word[4+:CACHE_BITS];
+    wire [CACHE_BITS-1:0] accept_index = group_accept_line[CACHE_BITS-1:0];
+    wire [CACHE_BITS-1:0] retire_index = group_retire_line[CACHE_BITS-1:0];
+    for (genvar row = 0; row < VALID_ROWS; row++) begin : gen_vrow
+        wire local_hi = index[CACHE_BITS-1:VALID_COL_BITS] == VALID_ROW_BITS'(row);
+        wire demand_hi = demand_index[CACHE_BITS-1:VALID_COL_BITS] == VALID_ROW_BITS'(row) && demand_fill;
+        wire accept_hi = accept_index[CACHE_BITS-1:VALID_COL_BITS] == VALID_ROW_BITS'(row) && group_accept;
+        wire retire_hi = retire_index[CACHE_BITS-1:VALID_COL_BITS] == VALID_ROW_BITS'(row) && group_retire;
+        for (genvar col = 0; col < VALID_COLS; col++) begin : gen_vcol
+            localparam POS = row * VALID_COLS + col;
+            wire local_hit = local_hi && index[VALID_COL_BITS-1:0] == VALID_COL_BITS'(col);
+            wire make_valid = (local_hit && refill) ||
+                              (demand_hi && demand_index[VALID_COL_BITS-1:0] == VALID_COL_BITS'(col));
+            wire make_invalid = (local_hit && remove_cached_store) ||
+                                (accept_hi && accept_index[VALID_COL_BITS-1:0] == VALID_COL_BITS'(col)) ||
+                                (retire_hi && retire_index[VALID_COL_BITS-1:0] == VALID_COL_BITS'(col));
+            always_ff @(posedge clk) begin
+                if (reset || make_invalid) valid_lines[POS] <= 0;
+                else if (make_valid) valid_lines[POS] <= 1;
+            end
+        end
+    end
+
     assign initialized = initialized_sync[1];
     assign idle = host_state == IDLE && !reply_sync[1];
     assign started = !reset && idle && initialized && valid;
@@ -80,11 +111,9 @@ module fes_dreamcast_wave_service_bridge (
         if (reset) begin
             host_state <= IDLE;
             request_level <= 0;
-            valid_lines <= 0;
         end else begin
             if(demand_fill) begin
                 assert(idle && !valid && !refill);
-                valid_lines[demand_fill_word[4+:CACHE_BITS]]<=1;
             end
             case (host_state)
                 IDLE: if (started) begin
@@ -101,14 +130,12 @@ module fes_dreamcast_wave_service_bridge (
                     rdata <= line_q[{1'b0, lane}+:32];
                     host_state <= RETURN;
                 end else begin
-                    if (saved_write && hit) valid_lines[index] <= 0;
                     request_level <= 1;
                     host_state <= WAIT_REPLY;
                 end
                 WAIT_REPLY: if (reply_sync[1]) begin
                     request_level <= 0;
                     if (!saved_write) begin
-                        if(!saved_no_fill) valid_lines[index] <= 1;
                         rdata <= reply_packet[lane+:32];
                     end
                     host_state <= RETURN;
@@ -117,8 +144,6 @@ module fes_dreamcast_wave_service_bridge (
                 DRAIN: if (!reply_sync[1]) host_state <= IDLE;
                 default: host_state <= IDLE;
             endcase
-            if(group_accept)valid_lines[group_accept_line[CACHE_BITS-1:0]]<=0;
-            if(group_retire)valid_lines[group_retire_line[CACHE_BITS-1:0]]<=0;
         end
     end
 

@@ -141,6 +141,10 @@ test-aica-wave-service:
 		sim/aica_wave_service_queue_tb.sv fes_aica_wave_store_queue.sv
 	"$(BUILD)/aica-wave-service/queue/Vaica_wave_service_queue_tb"
 	$(VERILATOR) $(filter-out --top-module fes_dreamcast_wave_sdram_tb,$(WAVE_SDRAM_FLAGS)) \
+		--top-module aica_wave_service_bridge_tb --Mdir "$(BUILD)/aica-wave-service/bridge" \
+		sim/aica_wave_service_bridge_tb.sv fes_dreamcast_wave_service_bridge.sv
+	"$(BUILD)/aica-wave-service/bridge/Vaica_wave_service_bridge_tb"
+	$(VERILATOR) $(filter-out --top-module fes_dreamcast_wave_sdram_tb,$(WAVE_SDRAM_FLAGS)) \
 		--top-module aica_wave_service_pin_tb --Mdir "$(BUILD)/aica-wave-service/pin" \
 		-Wno-SYNCASYNCNET -y . -y "$(SH4)" sim/aica_wave_service_pin_tb.sv \
 		$(filter-out fes_dreamcast_wave_sdram_tb.sv,$(WAVE_SDRAM_SRC))
