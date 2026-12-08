@@ -7,12 +7,18 @@ import re
 import shutil
 import subprocess
 
-from boards.de25nano.dreamcast import audio, audio_signoff
+from boards.de25nano.dreamcast import (
+    audio, audio_signoff, build, wet_pvr_reset, wet_reset, wet_routes_signoff, wet_sdram,
+)
+from boards.de25nano.package.export_core_package import encode_build_record
 from boards.de25nano.scanout import async_inputs as a, machine_findings, video_outputs
 
 HERE = Path(__file__).resolve().parent
 POLICY = 'de25-dreamcast-sidecar-signoff-v11'
 RECIPE = 'boards/de25nano/dreamcast/managed.py'
+WET_WIP_KEY = 'dreamcast_wet_wip_profile'
+WET_WIP_PROFILE = 'de25-wet-wip-v1'
+WET_WIP_SEED = 4
 GUEST = 'dreamcast_guest|'
 CAL = GUEST + 'calibration|'
 JTAG = GUEST + 'memory|loader_jtag|loader_jtag|'
@@ -270,6 +276,8 @@ SDRAM_WRAPPERS = {
 SDRAM_RESET = GUEST + 'wave_reset|sync_regs[0]'
 SDRAM_BRIDGE = GUEST + 'console|wave_memory|'
 SDRAM_PLL = GUEST + 'fabric_pll|machine_pll|tennm_ph2_iopll~pll_ctrl_reg'
+WET_LOCK_HEAD = GUEST + 'guest_audio|lock_source[0]'
+WET_LOCK_PLL = GUEST + 'guest_audio|audio_clock|iopll_0|tennm_ph2_iopll~pll_ctrl_reg'
 
 LIVE_VIDEO_WRAPPERS = {
     'dreamcast/de25nano_dreamcast.sv': 'fb4c773e32ffefd72c53bc1b05783d59ad0f0d190ac2e335a641573ba053001a',
@@ -357,12 +365,14 @@ def require(condition, message):
     a.require(condition, 'Dreamcast sidecar: ' + message)
 
 
-def reset_rows(drc, aica_sdram=False):
+def reset_rows(drc, aica_sdram=False, *, wet=False):
     _, rows = machine_findings.table(drc, 'RDC-50003')
     admitted = []
     for clock, count, heads, sources in ROWS:
         if aica_sdram and clock == REF:
             count, heads, sources = '3', heads | {SDRAM_RESET}, sources | {SDRAM_PLL}
+        if wet and clock == BUS:
+            count, heads, sources = '5', heads | {WET_LOCK_HEAD}, sources | {WET_LOCK_PLL}
         matches = [row for row in rows if row[:2] == [clock, count] and not row[4] and
                    sorted(row[2].split()) == sorted(heads) and sorted(row[3].split()) == sorted(sources)]
         require(len(matches) == 1, 'reset domains, heads or sources changed')
@@ -469,7 +479,7 @@ def pvr_tension_endpoints(drc):
                    or PVR_TRANSFER.fullmatch(row[0]) or PVR_MUX_ALIAS.fullmatch(row[0])})
 
 
-def trace_snapshot_rows(drc):
+def trace_snapshot_rows(drc, *, wet=False):
     count = unwaived_violations(drc, 'FLP-40006')
     if not count:
         return []
@@ -478,6 +488,8 @@ def trace_snapshot_rows(drc):
                         'Minimum Average Slack of One Bit Across Bus', 'Bus Width', 'Waived'] and
             len(rows) == count and all(len(row) == len(columns) for row in rows) and
             len({row[0] for row in rows}) == count, 'changed render trace snapshot bus finding inventory')
+    if wet:
+        rows, _ = wet_routes_signoff.split_flp_rows(drc)
     require(all(bus in TRACE_SNAPSHOT_BUSES and stages == '-1' and width == str(TRACE_SNAPSHOT_BUSES[bus][1]) and
                 not waived and a.number(slack, 'render trace snapshot advisory') >= 0
                 for bus, stages, slack, width, waived in rows), 'unexpected recoverable pipeline advisory')
@@ -887,7 +899,7 @@ def verify_pvr_tension(reports, endpoints, mux_grants=None, c2_links=(), connect
     return {name: str(slack) for name, slack in minimum.items()}
 
 
-def review_findings(drc, loads, pvr_endpoints):
+def review_findings(drc, loads, pvr_endpoints, *, wet_endpoints=()):
     findings = []
     for rule in ('TMC-20021', 'RES-50010', 'TMC-20602', 'LNT-30010'):
         count = unwaived_violations(drc, rule)
@@ -908,7 +920,7 @@ def review_findings(drc, loads, pvr_endpoints):
             control = {RELEASES['fabric'][0], GUEST + 'controller_sync[1]', GUEST + 'calibration_sync[1]',
                        GUEST + 'console|boot_loader|running'}
             require(all(row[0].startswith(prefixes) or row[0].removesuffix('~DUPLICATE') in control or
-                        row[0] in pvr_endpoints
+                        row[0] in pvr_endpoints or row[0] in wet_endpoints
                         for row in rows), 'an endpoint-tension warning escaped the reviewed sidecar paths')
         else:
             require(len(rows) == 1 and len(rows[0]) == 8, 'unexpected divider control rows')
@@ -925,14 +937,22 @@ def review_findings(drc, loads, pvr_endpoints):
     return findings
 
 
-def reviewed_sources(gdrom, live_video, wip=False, *, native_aica=False, aica_sdram=False, aica_audio=False):
+AICA_WET_WRAPPERS = {
+    # Generated wrapper with the selected G2/PCM/ARM and wave service wiring.
+    'dreamcast/fes_de25_dreamcast_system.sv': 'e010f63d828421da2d154b39923634ae83af6634cad5c5920a064fdfe3cd03f2',
+    'dreamcast/fes_holly_texture.sv': build.holly_gouraud.SAMPLER_SHA256,
+}
+
+
+def reviewed_sources(gdrom, live_video, wip=False, *, native_aica=False, aica_sdram=False, aica_audio=False,
+                     wet=False):
     require(not aica_audio or all((gdrom, live_video, wip, native_aica, aica_sdram)),
             'AICA audio only applies to the managed live Dreamcast SDRAM profile')
     return (SOURCES | (GDROM_WRAPPERS if gdrom else {}) | (LIVE_VIDEO_WRAPPERS if live_video else {}) |
             (WIP_WRAPPERS if wip else {}) | (NATIVE_AICA_WRAPPERS if native_aica else {}) |
             (SDRAM_WRAPPERS if aica_sdram else {}) |
             (WIP_AICA_WRAPPERS[aica_sdram] if wip and native_aica else {}) |
-            (AICA_AUDIO_WRAPPERS if aica_audio else {}))
+            (AICA_AUDIO_WRAPPERS if aica_audio else {}) | (AICA_WET_WRAPPERS if wet else {}))
 
 
 def verify_reviewed_source(project, name, expected):
@@ -941,23 +961,50 @@ def verify_reviewed_source(project, name, expected):
             'reviewed compiled source changed: ' + name)
 
 
+def record_wet_profile(record):
+    p = record['parameters']
+    if WET_WIP_KEY not in p:
+        return False
+    selected = {
+        WET_WIP_KEY: WET_WIP_PROFILE, 'seed': WET_WIP_SEED, 'cpu_clock_hz': 200_000_000,
+        'holly_clock_hz': 100_000_000, 'dreamcast_aica_wet_dsp': 'experimental-g2-wet-v1',
+        'dreamcast_aica_wave_service': 'experimental-open-dma-v1',
+        'dreamcast_gdrom_snapshot_storage': build.GDROM_SNAPSHOT_STORAGE,
+        'dreamcast_scanout_reset': 'first-lock-split-v1',
+        'dreamcast_response_fifo': 'dreamcast-scanout-response-m20k-v1',
+        'dreamcast_hps_read_fifo': 'dreamcast-hps-read-response-ram-v1',
+        'sh4_mmu_cam_storage': build.MMU_CAM_POLICY,
+        build.ICACHE_VALIDITY_KEY: build.ICACHE_VALIDITY_POLICY,
+        build.ICACHE_VALIDITY_SHA_KEY: build.ICACHE_VALIDITY_RTL_SHA256,
+        'holly_stream_reciprocal': build.HOLLY_RECIPROCAL_POLICY,
+        'holly_stream_reciprocal_sampler_sha256': build.holly_reciprocal.SAMPLER_SHA256,
+        build.holly_gouraud.KEY: build.HOLLY_GOURAUD_POLICY,
+        build.holly_gouraud.OUTPUT_KEY: build.holly_gouraud.SAMPLER_SHA256,
+        'linux_dma': True,
+    }
+    require(all(type(p.get(key)) is type(value) and p.get(key) == value for key, value in selected.items()),
+            'unknown fixed wet WIP profile inputs')
+    return True
+
+
 def record_audio(record):
     parameters = record['parameters']
-    require('dreamcast_wet_wip_profile' not in parameters, 'fixed wet WIP profile has no fitted package admission')
+    wet = record_wet_profile(record)
     require('dreamcast_gapc_diagnostic' not in parameters, 'GAPC cannot be packaged or sealed')
-    require(not {'sh4_icache_validity_storage', 'sh4_icache_validity_rtl_sha256'} & parameters.keys(),
+    require(wet or not {'sh4_icache_validity_storage', 'sh4_icache_validity_rtl_sha256'} & parameters.keys(),
             'I-cache validity TDP cannot be packaged or sealed')
-    require('sh4_mmu_cam_storage' not in parameters, 'MMU CAM M20K cannot be packaged or sealed')
-    require(not {'holly_stream_reciprocal', 'holly_stream_reciprocal_sampler_sha256'} & parameters.keys(),
+    require(wet or 'sh4_mmu_cam_storage' not in parameters, 'MMU CAM M20K cannot be packaged or sealed')
+    require(wet or not {'holly_stream_reciprocal', 'holly_stream_reciprocal_sampler_sha256'} & parameters.keys(),
             'Holly stream reciprocal cannot be packaged or sealed')
-    require(not {'holly_gouraud_reciprocal', 'holly_gouraud_reciprocal_sampler_sha256'} & parameters.keys(),
+    require(wet or not {'holly_gouraud_reciprocal', 'holly_gouraud_reciprocal_sampler_sha256'} & parameters.keys(),
             'Holly Gouraud reciprocal cannot be packaged or sealed')
     require(not {'gdrom_copy_publish', 'gdrom_copy_publish_rtl_sha256'} & parameters.keys(),
             'GD-ROM copy-on-publish cannot be packaged or sealed')
     require(not {'aica_live_trace_ram', 'aica_live_trace_rtl_sha256'} & parameters.keys(),
             'AICA live trace RAM cannot be packaged or sealed')
-    require('dreamcast_aica_wet_dsp' not in parameters, 'experimental wet DSP cannot be packaged')
-    if 'dreamcast_audio' not in parameters:
+    require(wet or not {'dreamcast_aica_wet_dsp', 'dreamcast_aica_wave_service'} & parameters.keys(),
+            'experimental wet DSP cannot be packaged')
+    if not wet and 'dreamcast_audio' not in parameters:
         return False
     expected = {
         'dreamcast_audio': audio.POLICY, 'core_id': 'fes.dreamcast',
@@ -969,6 +1016,17 @@ def record_audio(record):
             all(parameters.get(key) == value for key, value in expected.items()),
             'unknown managed Dreamcast audio selection')
     return True
+
+
+def require_wet_admission(record, timing, payload, *, wip, live_video):
+    timing = timing or {}
+    review = timing.get('async_input_review', {}).get('dreamcast_sidecar_review', {})
+    seal = review.get('wet_fit', {})
+    require(wip and live_video and timing.get('package_timing_admission') is True and
+            seal.get('record_sha256') == hashlib.sha256(encode_build_record(record)).hexdigest() and
+            seal.get('payload_sha256') == a.sha(payload) and
+            seal.get('proof_policies') == {name: helper.POLICY for name, helper in wet_review_jobs().items()},
+            'fixed wet WIP profile has no fitted package admission for this record and payload')
 
 
 def verify_audio_sources(project, source_inputs):
@@ -994,9 +1052,9 @@ def verify_audio_sources(project, source_inputs):
 
 
 def verify_project_sources(project, *, gdrom, live_video, wip=False, native_aica=False, aica_sdram=False,
-                           aica_audio=False, source_inputs=None):
+                           aica_audio=False, source_inputs=None, wet=False):
     sources = reviewed_sources(gdrom, live_video, wip, native_aica=native_aica,
-                               aica_sdram=aica_sdram, aica_audio=aica_audio)
+                               aica_sdram=aica_sdram, aica_audio=aica_audio, wet=wet)
     names = ('dreamcast/de25nano_dreamcast.sv', 'dreamcast/fes_de25_dreamcast_system.sv',
              'dreamcast/fes_holly_texture.sv', 'dreamcast/fes_holly_texture_cache.sv')
     if aica_audio:
@@ -1019,8 +1077,9 @@ def bindings(directory):
     aica_sdram = aica == 'fabric-arm-boot-board-sdram-v1'
     native_aica = aica == 'fabric-arm-boot-bank-b-v1' or aica_sdram
     aica_audio = record_audio(record)
+    wet = record_wet_profile(record)
     sources = reviewed_sources(gdrom, live_video, wip, native_aica=native_aica,
-                               aica_sdram=aica_sdram, aica_audio=aica_audio)
+                               aica_sdram=aica_sdram, aica_audio=aica_audio, wet=wet)
     for name, expected in sources.items():
         verify_reviewed_source(project, name, expected)
     inputs = record['source_inputs']
@@ -1065,6 +1124,13 @@ def bindings(directory):
             board_inputs['dreamcast/' + name] = 'boards/de25nano/dreamcast/' + name
         for name in ('fes_sdram.v', 'fes_sdram_de25.v'):
             board_inputs['dreamcast/' + name] = 'cores/fes-common/rtl/sdram/' + name
+    if wet:
+        for module in build.AICA_WET_RTL:
+            name = module + '.sv'
+            board_inputs['dreamcast/' + name] = 'cores/fes-common/rtl/sh4/' + name
+        for name in (*(module + '.sv' for module in build.AICA_SERVICE_RTL),
+                     build.AICA_SERVICE_CONSTRAINTS, build.GDROM_SNAPSHOT_RTL):
+            board_inputs['dreamcast/' + name] = 'boards/de25nano/dreamcast/' + name
     for compiled, source in board_inputs.items():
         path = project / compiled
         require(path.is_file() and not path.is_symlink() and a.sha(path) == inputs.get(source),
@@ -1084,6 +1150,8 @@ def bindings(directory):
         binding['sdram_constraints_sha256'] = a.sha(project / 'dreamcast/aica-sdram.sdc')
     if aica_audio:
         binding['audio_sources_sha256'] = verify_audio_sources(project, inputs)
+    if wet:
+        binding[WET_WIP_KEY] = WET_WIP_PROFILE
     return binding
 
 
@@ -1123,7 +1191,7 @@ def sdram_timing(reports):
     return {f'{phase}_{kind}': str(value) for (phase, kind), value in minimum.items()}
 
 
-def signoff_command(tool, project, reports, pvr, trace_buses):
+def signoff_command(tool, project, reports, pvr, trace_buses, *, wet=False):
     aliases = [target for target in pvr if PVR_MUX_ALIAS.fullmatch(target)]
     trace_banks = [field for bus in trace_buses for field in (bus, str(TRACE_SNAPSHOT_BUSES[bus][1]))]
     pairs = []
@@ -1137,8 +1205,72 @@ def signoff_command(tool, project, reports, pvr, trace_buses):
             stages = ' '.join(node for pair in trace_stages(source, sink) for node in pair)
             pairs.extend((bus, source, sink, stages or 'none'))
     return [str(tool), '-t', str(HERE / 'signoff.tcl'), str(project), str(reports), str(len(aliases)),
-            str(len(trace_buses)), str(len(pairs) // 4), *pairs, *trace_banks, *aliases,
+            str(len(trace_buses)), str(len(pairs) // 4), 'wet' if wet else 'ordinary', *pairs, *trace_banks, *aliases,
             *(target for target in pvr if target not in aliases)]
+
+
+def wet_review_jobs():
+    from boards.de25nano.dreamcast import wet_wave_cdc
+    return {'mix-routes': wet_routes_signoff, 'reset-roles': wet_reset, 'wave-pins': wet_sdram,
+            'wave-cdc': wet_wave_cdc, 'pvr-reset': wet_pvr_reset}
+
+
+def wet_copy_bindings(directory, copied):
+    # TimeQuest refreshes these four report caches in a private copy. The
+    # original and every other fitted DB byte stay exact, including the STA
+    # summary, DRC, and payload. The copy is fully compared before each query.
+    cache_base = '_compiler/golden_top/_flat/26.3.0/_all/1/'
+    cache_files = {cache_base + name for name in ('report.cmp.model', 'report.cmp.rdb',
+                                                  'report.taw.model', 'report.taw.rdb')}
+    copied = copied.resolve()
+
+    def checked(path):
+        value = bindings(path)
+        if Path(path).resolve() != copied:
+            return value
+        original = bindings(directory)
+        old, new = (entry['fit']['compiled_database'] for entry in (original, value))
+        require(old.keys() == new.keys() and
+                all(old[name] == new[name] for name in old.keys() - cache_files),
+                'wet TimeQuest copy changed outside the known report caches')
+        return value | {'fit': value['fit'] | {'compiled_database': old}}
+
+    return checked
+
+
+def collect_wet(directory, output, tool):
+    selected = output / 'wet'
+    selected.mkdir()
+    original = bindings(directory)
+    for role, helper in wet_review_jobs().items():
+        root = selected / role
+        root.mkdir()
+        copied = root / 'project-inputs'
+        shutil.copytree(directory, copied)
+        shutil.copyfile(directory.parent / 'build-inputs.json', root / 'build-inputs.json')
+        require(bindings(copied) == original, 'wet TimeQuest input copy differs from the original fit')
+        helper.collect(directory, copied, root / 'review', tool, wet_copy_bindings(directory, copied))
+    return {role: a.sha(selected / role / 'review/receipt.json') for role in wet_review_jobs()}
+
+
+def verify_wet(directory, output, tool, expected):
+    roles = wet_review_jobs()
+    selected = output / 'wet'
+    require(isinstance(expected, dict) and set(expected) == set(roles) and
+            not selected.is_symlink() and {p.name for p in selected.iterdir()} == set(roles),
+            'missing or unexpected fixed wet proof inventory')
+    proofs = {}
+    for role, helper in roles.items():
+        root = selected / role
+        result = root / 'review'
+        receipt = result / 'receipt.json'
+        require(not root.is_symlink() and not result.is_symlink() and a.sha(receipt) == expected[role],
+                'fixed wet proof receipt changed: ' + role)
+        copied = root / 'project-inputs'
+        proofs[role] = helper.verify(directory, copied, result, tool, wet_copy_bindings(directory, copied))
+        require(proofs[role]['policy'] == helper.POLICY and a.sha(receipt) == expected[role],
+                'fixed wet proof policy or receipt changed: ' + role)
+    return proofs
 
 
 def collect(directory, review, quartus_sta):
@@ -1148,6 +1280,8 @@ def collect(directory, review, quartus_sta):
     reports = output / 'reports'
     reports.mkdir()
     fit = bindings(directory)
+    wet = WET_WIP_KEY in fit
+    dry_sdram = not wet and 'sdram_constraints_sha256' in fit
     tool = Path(quartus_sta).resolve()
     digest = a.sha(tool)
     audio_receipt = None
@@ -1161,7 +1295,7 @@ def collect(directory, review, quartus_sta):
     require(bindings(copied) == fit, 'private review copy differs from the fitted database')
     drc = (directory / 'combined/hps/project/output_files/golden_top.tq.drc.signoff.rpt').read_text()
     command = signoff_command(tool, copied / 'combined/hps/project', reports, pvr_tension_endpoints(drc),
-                              [row[0] for row in trace_snapshot_rows(drc)])
+                              [row[0] for row in trace_snapshot_rows(drc, wet=wet)], wet=wet)
     with (output / 'quartus-sta.log').open('wb') as stream:
         # Keep every corner and both path directions even when a denser
         # fit reports many more endpoints. The managed job still has its
@@ -1170,29 +1304,37 @@ def collect(directory, review, quartus_sta):
     require(bindings(directory) == fit and a.sha(tool) == digest, 'fit or tool changed during review')
     receipt = {'bindings': fit, 'tool_sha256': digest, 'command': command,
                'reports_sha256': {name: a.sha(reports / name) for name in
-                                  REPORTS | ({SDRAM_REPORT} if 'sdram_constraints_sha256' in fit else set())}}
+                                  REPORTS | ({SDRAM_REPORT} if dry_sdram else set())}}
     if audio_receipt is not None:
         receipt['audio_receipt_sha256'] = audio_receipt
+    if wet:
+        receipt['wet_receipts_sha256'] = collect_wet(directory, output, tool)
+        require(bindings(directory) == fit and a.sha(tool) == digest, 'fit or tool changed during wet review')
     (output / 'receipt.json').write_text(json.dumps(receipt, indent=2, sort_keys=True) + '\n')
 
 
 def verify(directory, review):
+    directory = Path(directory).resolve()
     output = Path(review) / 'dreamcast-sidecar'
     reports = output / 'reports'
     receipt = json.loads((output / 'receipt.json').read_text())
-    tool = receipt['command'][0]
-    drc = (Path(directory) / 'combined/hps/project/output_files/golden_top.tq.drc.signoff.rpt').read_text()
+    tool = Path(receipt['command'][0])
+    drc = (directory / 'combined/hps/project/output_files/golden_top.tq.drc.signoff.rpt').read_text()
+    fit = bindings(directory)
+    wet = WET_WIP_KEY in fit
     pvr = pvr_tension_endpoints(drc)
-    trace_rows = trace_snapshot_rows(drc)
+    trace_rows = trace_snapshot_rows(drc, wet=wet)
     trace_buses = [row[0] for row in trace_rows]
-    require(receipt['bindings'] == bindings(directory) and a.sha(tool) == receipt['tool_sha256'] and
+    require(receipt['bindings'] == fit and a.sha(tool) == receipt['tool_sha256'] and
             receipt['command'] == signoff_command(tool, output / 'project-inputs/combined/hps/project', reports,
-                                                  pvr, trace_buses),
+                                                  pvr, trace_buses, wet=wet),
             'fit, tool or command changed')
+    require(('wet_receipts_sha256' in receipt) == wet, 'missing or unexpected native wet proofs')
     aica_audio = 'audio_sources_sha256' in receipt['bindings']
     require(('audio_receipt_sha256' in receipt) == aica_audio, 'missing or unexpected native audio proof')
     aica_sdram = 'sdram_constraints_sha256' in receipt['bindings']
-    names = REPORTS | ({SDRAM_REPORT} if aica_sdram else set())
+    dry_sdram = aica_sdram and not wet
+    names = REPORTS | ({SDRAM_REPORT} if dry_sdram else set())
     require({p.name for p in reports.iterdir()} == names and
             all(p.is_file() and not p.is_symlink() for p in reports.iterdir()) and
             receipt['reports_sha256'] == {name: a.sha(reports / name) for name in names}, 'changed fitted reports')
@@ -1218,14 +1360,24 @@ def verify(directory, review):
     for tree in (Path(directory), output / 'project-inputs'):
         for name, digest in witnessed_sources.items():
             verify_reviewed_source(tree / 'combined/hps/project', name, digest)
-    findings = review_findings(drc, loads, pvr_timing)
+    wet_proofs = verify_wet(directory, output, tool, receipt['wet_receipts_sha256']) if wet else {}
+    wet_endpoints = {wet_reset.P, wet_reset.WR, wet_reset.F, wet_pvr_reset.advisory(drc)[0]} if wet else set()
+    findings = review_findings(drc, loads, pvr_timing, wet_endpoints=wet_endpoints)
+    if wet:
+        wet_row = wet_proofs['mix-routes']['advisory']
+        if wet_row is not None:
+            trace_rows = trace_rows + [wet_row]
     if trace_rows:
         findings.append({'id': 'FLP-40006', 'violations': len(trace_rows), 'basis': POLICY, 'rows': trace_rows})
     aica_timing = audio_signoff.verify(Path(directory) / 'combined/hps/project', output / 'audio',
                                      tool, receipt['audio_receipt_sha256']) if aica_audio else None
     return {'policy': POLICY, 'receipt_sha256': a.sha(output / 'receipt.json'),
             **({'aica_audio_timing': aica_timing} if aica_audio else {}),
-            'reset_rows': reset_rows(drc, aica_sdram), 'findings': findings,
+            'reset_rows': reset_rows(drc, aica_sdram, wet=wet), 'findings': findings,
             'worst_slack_ns': timing, 'pvr_tension_worst_slack_ns': pvr_timing,
-            **({'render_trace_snapshot_worst_slack_ns': trace_timing} if trace_rows else {}),
-            **({'aica_sdram_worst_slack_ns': sdram_timing(reports)} if aica_sdram else {})}
+            **({'render_trace_snapshot_worst_slack_ns': trace_timing} if trace_buses else {}),
+            **({'aica_sdram_worst_slack_ns': sdram_timing(reports)} if dry_sdram else {}),
+            **({'wet_fit': {'record_sha256': fit['fit']['build_record_sha256'],
+                            'payload_sha256': fit['fit']['artifacts']['linux-boot.core.rbf'],
+                            'proof_policies': {role: value['policy'] for role, value in wet_proofs.items()}},
+                'wet_proofs': wet_proofs} if wet else {})}

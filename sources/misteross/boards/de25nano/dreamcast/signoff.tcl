@@ -31,14 +31,16 @@ if {![string is integer -strict $trace_count] || $trace_count < 0 || $trace_coun
     error "invalid fitted render trace snapshot bus count"
 }
 set connection_count [lindex $quartus(args) 4]
+set profile [lindex $quartus(args) 5]
+if {$profile ni {ordinary wet}} {error "unknown Dreamcast fitted review profile"}
 # Five PVR connections and seventeen trace connections can be nominated. The
 # query adds evidence only for a directed pair observed in the bus reports.
 if {![string is integer -strict $connection_count] || $connection_count < 0 || $connection_count > 22} {
     error "invalid exact PVR connection count"
 }
-set trace_start [expr {5 + 4 * $connection_count}]
+set trace_start [expr {6 + 4 * $connection_count}]
 set requested_connections [dict create]
-foreach {target source sink stages} [lrange $quartus(args) 5 [expr {$trace_start - 1}]] {
+foreach {target source sink stages} [lrange $quartus(args) 6 [expr {$trace_start - 1}]] {
     if {$stages eq "none"} {set stages {}}
     dict set requested_connections [list $target $source $sink] $stages
 }
@@ -182,7 +184,9 @@ set mode_prefix [format {%sc2dma|lmmode[} $pvr_machine]
 set mirror_prefix [format {%sc2dma|destination[23]} $pvr_machine]
 set boot_running "$guest|console|boot_loader|running"
 set vram_scope "$guest|console|vram|"
-set wave_enabled [file exists dreamcast/aica-sdram.sdc]
+if {$profile eq "wet" && ![file exists dreamcast/aica-sdram.sdc]} {error "missing fitted wet SDRAM constraints"}
+# Wet timing is checked by the separate native bridge and pin proof.
+set wave_enabled [expr {$profile eq "ordinary" && [file exists dreamcast/aica-sdram.sdc]}]
 if {$wave_enabled} {
     set wave_timing [open [file join $output sdram-paths.tsv] w]
     set wave_dq [get_ports {DRAM_DQ[*]}]

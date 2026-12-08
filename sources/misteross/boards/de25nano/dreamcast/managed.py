@@ -31,9 +31,9 @@ OPTIMIZATION_MODE = "HIGH PERFORMANCE EFFORT WITH MAXIMUM PLACEMENT EFFORT"
 FITTER_DENSITY_PACKING_EFFORT = "HIGH"
 GAPC_RECORD_KEY = "dreamcast_gapc_diagnostic"
 GAPC_AV_PLL_KEY = "dreamcast_gapc_audio_pll_sha256"
-WET_WIP_KEY = "dreamcast_wet_wip_profile"
-WET_WIP_PROFILE = "de25-wet-wip-v1"
-WET_WIP_SEED = 4
+WET_WIP_KEY = signoff.WET_WIP_KEY
+WET_WIP_PROFILE = signoff.WET_WIP_PROFILE
+WET_WIP_SEED = signoff.WET_WIP_SEED
 WET_WIP_FLAGS = (
     "wip", "gdrom", "live_video", "native_aica", "aica_sdram", "aica_audio",
     "aica_wet_dsp", "aica_wave_service", "mmu_cam_m20k", "icache_validity_tdp",
@@ -46,8 +46,8 @@ def validate_wet_wip_profile(profile, seed, options, *, action=None, package=Fal
     if profile is not None and (profile != WET_WIP_PROFILE or seed != WET_WIP_SEED or
             not all(options.get(flag) is True for flag in WET_WIP_FLAGS) or
             any(options.get(flag, False) for flag in WET_WIP_EXCLUDED) or
-            package or action not in (None, "project", "synth")):
-        raise ValueError("the fixed wet WIP profile requires its exact non-package project or synthesis options")
+            action not in (None, "project", "synth", "build") or package != (action == "build")):
+        raise ValueError("the fixed wet WIP profile requires its exact project, synthesis or reviewed build options")
 
 # Observed in the locked Quartus 26.3 managed projects. No arbitrary
 # assignment, comment, path, or source reordering is admitted.
@@ -1150,9 +1150,12 @@ def verify_wet_wip_inputs(project, fields):
     """Bind the profile selection and stock trace across the native stages."""
     inputs = json.loads((project.parent / "inputs.json").read_text())
     receipt = inputs["dreamcast"]
-    if (fields["parameters"].get(WET_WIP_KEY) != WET_WIP_PROFILE or
+    identity = build_identity(encode_build_record(fields))
+    tcl = (project / "integrate-mailbox.tcl").read_text()
+    if (not signoff.record_wet_profile(fields) or
             receipt.get(WET_WIP_KEY) != WET_WIP_PROFILE or
-            inputs["scanout"].get("build_id") != build_identity(encode_build_record(fields))):
+            inputs["scanout"].get("build_id") != identity or
+            re.findall(r"^set_instance_parameter_value fes_scanout BUILD_ID (\S+)$", tcl, re.M) != ["0x" + identity]):
         raise ValueError("wrong fixed wet WIP profile staging identity")
     trace = dreamcast.aica_live_trace
     verify_aica_live_trace_inputs(project, fields)
@@ -1161,7 +1164,8 @@ def verify_wet_wip_inputs(project, fields):
 
 def build(args, scanout, archive, output):
     wet_wip_profile = getattr(args, "wet_wip_profile", None)
-    if wet_wip_profile is not None:
+    wet = wet_wip_profile is not None
+    if wet:
         validate_wet_wip_profile(wet_wip_profile, args.seed, vars(args), action=args.action, package=args.package)
     aica_live_trace_ram = getattr(args, "aica_live_trace_ram", False)
     if aica_live_trace_ram and not (args.wip and args.gdrom and args.aica_audio and args.aica_wet_dsp and
@@ -1172,18 +1176,18 @@ def build(args, scanout, archive, output):
                                            args.action == "synth" and not args.package):
         raise ValueError("GD-ROM copy-on-publish requires wave synthesis and cannot export a package")
     holly_gouraud_reciprocal = getattr(args, "holly_gouraud_reciprocal", False)
-    if holly_gouraud_reciprocal and (not args.holly_stream_reciprocal or args.action != "synth" or args.package):
+    if holly_gouraud_reciprocal and not wet and (not args.holly_stream_reciprocal or args.action != "synth" or args.package):
         raise ValueError("Holly Gouraud reciprocal requires the streaming sampler and cannot export a package")
-    if args.holly_stream_reciprocal and (args.action != "synth" or args.package):
+    if args.holly_stream_reciprocal and not wet and (args.action != "synth" or args.package):
         raise ValueError("Holly stream reciprocal is synthesis-only and cannot export a package")
     icache_validity_tdp = getattr(args, "icache_validity_tdp", False)
-    if icache_validity_tdp and (args.action != "synth" or args.package):
+    if icache_validity_tdp and not wet and (args.action != "synth" or args.package):
         raise ValueError("I-cache validity TDP is synthesis-only and cannot export a package")
-    if args.mmu_cam_m20k and (args.action != "synth" or args.package):
+    if args.mmu_cam_m20k and not wet and (args.action != "synth" or args.package):
         raise ValueError("MMU CAM M20K is synthesis-only and cannot export a package")
     if args.gapc_diagnostic and (args.action != "synth" or args.package):
         raise ValueError("GAPC is synthesis-only and cannot export a package")
-    if args.aica_wet_dsp and (args.package or args.action == "build"):
+    if args.aica_wet_dsp and not wet and (args.package or args.action == "build"):
         raise ValueError("experimental wet DSP supports project and synthesis only")
     repository, revision = menu.require_clean_source(ROOT, pinned_inputs=(RECIPE, menu.ABI))
     if args.package and not output.is_relative_to(ROOT):
@@ -1200,16 +1204,15 @@ def build(args, scanout, archive, output):
             gapc_av_pll_sha = None
         env = menu.execution_environment(Path(home), tools, license_file=args.license_file)
         execution = menu.execution_inputs(tools, env)
-        record = build_record(scanout, repository, revision, identities, execution, args.seed, args.gdrom, args.live_video,
-                              args.wip, native_aica=args.native_aica, aica_sdram=args.aica_sdram,
-                              aica_audio=args.aica_audio, aica_wet_dsp=args.aica_wet_dsp, aica_wave_service=args.aica_wave_service,
+        record_args = (scanout, repository, revision, identities, execution, args.seed, args.gdrom, args.live_video, args.wip)
+        record_options = dict(native_aica=args.native_aica, aica_sdram=args.aica_sdram, aica_audio=args.aica_audio,
+                              aica_wet_dsp=args.aica_wet_dsp, aica_wave_service=args.aica_wave_service,
                               gapc_diagnostic=args.gapc_diagnostic, synthesis_entrypoint_sha256=synthesis_sha,
                               gapc_av_pll_sha256=gapc_av_pll_sha, mmu_cam_m20k=args.mmu_cam_m20k,
-                              icache_validity_tdp=icache_validity_tdp,
-                              holly_stream_reciprocal=args.holly_stream_reciprocal,
-                              holly_gouraud_reciprocal=holly_gouraud_reciprocal,
-                              gdrom_copy_publish_storage=gdrom_copy_publish_storage, aica_live_trace_ram=aica_live_trace_ram,
-                              wet_wip_profile=wet_wip_profile)
+                              icache_validity_tdp=icache_validity_tdp, holly_stream_reciprocal=args.holly_stream_reciprocal,
+                              holly_gouraud_reciprocal=holly_gouraud_reciprocal, gdrom_copy_publish_storage=gdrom_copy_publish_storage,
+                              aica_live_trace_ram=aica_live_trace_ram, wet_wip_profile=wet_wip_profile)
+        record = build_record(*record_args, **record_options)
         with menu.controlled_environment(env):
             identity = build_identity(record)
             scanout, selected, combined, hps, display, local = prepare(
@@ -1255,7 +1258,7 @@ def build(args, scanout, archive, output):
                 signoff.verify_project_sources(local.parent, gdrom=args.gdrom, live_video=args.live_video,
                                                wip=args.wip, native_aica=args.native_aica,
                                                aica_sdram=args.aica_sdram, aica_audio=args.aica_audio,
-                                               source_inputs=json.loads(record)["source_inputs"] if args.aica_audio else None)
+                                               source_inputs=fields["source_inputs"] if args.aica_audio else None, wet=wet)
             (output / "build-inputs.json").write_bytes(record)
             (output / "execution.json").write_text(json.dumps(execution, indent=2, sort_keys=True) + "\n")
             version = identities["quartus"].split(" sha256:")[0]
@@ -1368,8 +1371,18 @@ def build(args, scanout, archive, output):
                         }} if args.gapc_diagnostic else {}),
                 }, indent=2, sort_keys=True) + "\n")
                 return
+            prefit_qsf = qsf_path.read_bytes() if wet else None
             scanout.compile_project(selected, hps, display, tools["quartus"], extra_reset_sdcs=RESET_SDCS)
-            verify_holly_reciprocal_inputs(local.parent, fields)
+            if wet:
+                verify_wet_wip_inputs(local.parent, fields)
+                verify_mmu_cam_inputs(local.parent, fields)
+                verify_icache_validity_inputs(local.parent, fields, staged_qsf=staged_qsf, previous_qsf=prefit_qsf)
+                if verify_gdrom_copy_publish_inputs(local.parent, fields, staged_qsf=staged_qsf,
+                                                   previous_qsf=prefit_qsf) != copy_publish_inputs:
+                    raise ValueError("GD-ROM copy-on-publish inputs changed during fitting")
+            if verify_holly_reciprocal_inputs(local.parent, fields, staged_qsf=staged_qsf,
+                                             previous_qsf=prefit_qsf) != holly_inputs:
+                raise ValueError("Holly reciprocal inputs changed during fitting")
             for storage in generated_fifos:
                 storage(scanout, selected / "combined/hps")
             if args.gdrom:
@@ -1394,33 +1407,33 @@ def build(args, scanout, archive, output):
         if not timing["package_timing_admission"]:
             raise ValueError("managed Dreamcast timing/signoff did not admit a package; retained timing.json")
         if (menu.require_clean_source(ROOT, pinned_inputs=(RECIPE, menu.ABI)) != (repository, revision) or
-                build_record(scanout, repository, revision, identities, execution, args.seed, args.gdrom, args.live_video,
-                             args.wip, native_aica=args.native_aica, aica_sdram=args.aica_sdram,
-                             aica_audio=args.aica_audio, aica_wet_dsp=args.aica_wet_dsp, aica_wave_service=args.aica_wave_service) != record):
+                build_record(*record_args, **record_options) != record):
             raise ValueError("Dreamcast build source changed during fitting")
         payload = output / "core.rbf"
         shutil.copyfile(selected / "combined/hps/linux-boot.core.rbf", payload)
-        print(export_package(package_manifest(record, payload, wip=args.wip, live_video=args.live_video),
+        proof = {"timing": timing} if wet else {}
+        print(export_package(package_manifest(record, payload, wip=args.wip, live_video=args.live_video, **proof),
                              payload, output / "packages"), flush=True)
 
 
-def package_manifest(record, payload, *, wip, live_video):
+def package_manifest(record, payload, *, wip, live_video, timing=None):
     fields = json.loads(record)
-    if WET_WIP_KEY in fields["parameters"]:
-        raise ValueError("fixed wet WIP profile has no fitted package admission")
+    wet = signoff.record_wet_profile(fields)
+    if wet:
+        signoff.require_wet_admission(fields, timing, payload, wip=wip, live_video=live_video)
     if dreamcast.aica_live_trace.RECORD_KEYS & fields["parameters"].keys():
         raise ValueError("AICA live trace diagnostic records cannot export a package")
     if dreamcast.gdrom_copy_publish.RECORD_KEYS & fields["parameters"].keys():
         raise ValueError("GD-ROM copy-on-publish diagnostic records cannot export a package")
-    if dreamcast.holly_gouraud.RECORD_KEYS & fields["parameters"].keys():
+    if not wet and dreamcast.holly_gouraud.RECORD_KEYS & fields["parameters"].keys():
         raise ValueError("Holly Gouraud reciprocal diagnostic records cannot export a package")
     if GAPC_RECORD_KEY in fields["parameters"]:
         raise ValueError("GAPC diagnostic records cannot export a package")
-    if {"holly_stream_reciprocal", "holly_stream_reciprocal_sampler_sha256"} & fields["parameters"].keys():
+    if not wet and {"holly_stream_reciprocal", "holly_stream_reciprocal_sampler_sha256"} & fields["parameters"].keys():
         raise ValueError("Holly stream reciprocal diagnostic records cannot export a package")
-    if {dreamcast.ICACHE_VALIDITY_KEY, dreamcast.ICACHE_VALIDITY_SHA_KEY} & fields["parameters"].keys():
+    if not wet and {dreamcast.ICACHE_VALIDITY_KEY, dreamcast.ICACHE_VALIDITY_SHA_KEY} & fields["parameters"].keys():
         raise ValueError("I-cache validity TDP diagnostic records cannot export a package")
-    if "sh4_mmu_cam_storage" in fields["parameters"]:
+    if not wet and "sh4_mmu_cam_storage" in fields["parameters"]:
         raise ValueError("MMU CAM M20K diagnostic records cannot export a package")
     signoff.record_audio(fields)
     manifest = tomllib.loads(menu.manifest(record, payload).decode())
@@ -1467,13 +1480,13 @@ def parse_args(argv=None):
     parser.add_argument("--aica-live-trace-ram", action="store_true",
                         help="Select the exact live AICA trace RAM for a private wet wave project or synth")
     parser.add_argument("--wet-wip-profile", choices=(WET_WIP_PROFILE,),
-                        help="Stage the fixed wet WIP design, without package admission")
+                        help="Select the fixed wet WIP design and its fitted signoff for build")
     args = parser.parse_args(argv)
-    if args.wet_wip_profile is not None:
-        if (args.action not in {"project", "synth"} or args.package or
-                args.seed not in (None, WET_WIP_SEED) or
+    wet = args.wet_wip_profile is not None
+    if wet:
+        if (args.package or args.seed not in (None, WET_WIP_SEED) or
                 any(getattr(args, flag, False) for flag in (*WET_WIP_FLAGS, *WET_WIP_EXCLUDED))):
-            parser.error("--wet-wip-profile requires project or synth and cannot be combined with individual design options or --package")
+            parser.error("--wet-wip-profile cannot be combined with individual design options or --package")
         for flag in WET_WIP_FLAGS:
             setattr(args, flag, True)
         args.seed = WET_WIP_SEED
@@ -1485,14 +1498,14 @@ def parse_args(argv=None):
     if args.gdrom_copy_publish and (not args.aica_wave_service or
             args.action not in {"project", "synth"} or args.package):
         parser.error("--gdrom-copy-publish requires --aica-wave-service with project or synth without --package")
-    if args.holly_gouraud_reciprocal and (not args.holly_stream_reciprocal or
+    if args.holly_gouraud_reciprocal and not wet and (not args.holly_stream_reciprocal or
             args.action not in {"project", "synth"} or args.package):
         parser.error("--holly-gouraud-reciprocal requires --holly-stream-reciprocal with project or synth without --package")
-    if args.holly_stream_reciprocal and (args.action not in {"project", "synth"} or args.package):
+    if args.holly_stream_reciprocal and not wet and (args.action not in {"project", "synth"} or args.package):
         parser.error("--holly-stream-reciprocal requires project or synth without --package")
-    if args.icache_validity_tdp and (args.action not in {"project", "synth"} or args.package):
+    if args.icache_validity_tdp and not wet and (args.action not in {"project", "synth"} or args.package):
         parser.error("--icache-validity-tdp requires project or synth without --package")
-    if args.mmu_cam_m20k and (args.action not in {"project", "synth"} or args.package):
+    if args.mmu_cam_m20k and not wet and (args.action not in {"project", "synth"} or args.package):
         parser.error("--mmu-cam-m20k requires project or synth without --package")
     if args.gapc_diagnostic and (args.action not in {"project", "synth"} or args.package or not (args.wip and args.aica_audio)):
         parser.error("--gapc-diagnostic requires project or synth with --wip --aica-audio and without --package")
@@ -1500,7 +1513,7 @@ def parse_args(argv=None):
         parser.error("--aica-wave-service requires --aica-wet-dsp")
     if args.aica_wet_dsp and not args.aica_audio:
         parser.error("--aica-wet-dsp requires --aica-audio")
-    if args.aica_wet_dsp and (args.action == "build" or args.package):
+    if args.aica_wet_dsp and not wet and (args.action == "build" or args.package):
         parser.error("--aica-wet-dsp supports project and synthesis only")
     if args.aica_audio and not (args.wip and args.aica_sdram and args.native_aica):
         parser.error("--aica-audio requires --wip --native-aica --aica-sdram")
@@ -1510,7 +1523,9 @@ def parse_args(argv=None):
         parser.error("synth is for the --aica-audio diagnostic")
     if args.wip:
         args.gdrom = args.live_video = True
-        args.package = (not args.aica_audio or args.action == "build") and not (args.mmu_cam_m20k or args.holly_stream_reciprocal or args.icache_validity_tdp)
+        args.package = (args.action == "build" if wet else
+                        (not args.aica_audio or args.action == "build") and not (
+                            args.mmu_cam_m20k or args.holly_stream_reciprocal or args.icache_validity_tdp))
     if args.live_video and not args.gdrom:
         parser.error("--live-video requires --gdrom for the guest display timing")
     if args.native_aica and not args.gdrom:

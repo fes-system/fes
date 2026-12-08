@@ -42,17 +42,17 @@ class DreamcastWetProfileTests(unittest.TestCase):
     def test_fixed_wet_wip_profile_selects_only_the_routed_combination(self):
         opts = ["--output", "unused-result", "--vendor-archive", "unused-vendor.zip"]
         fixed = ["--wet-wip-profile", managed.WET_WIP_PROFILE]
-        for action in ("project", "synth"):
+        for action in ("project", "synth", "build"):
             selected = managed.parse_args([action, *opts, *fixed])
             self.assertEqual(selected.seed, 4)
-            self.assertFalse(selected.package)
+            self.assertEqual(selected.package, action == "build")
             self.assertTrue(all(getattr(selected, flag) for flag in managed.WET_WIP_FLAGS))
             self.assertFalse(any(getattr(selected, flag, False) for flag in managed.WET_WIP_EXCLUDED))
         stock = managed.parse_args(["project", *opts, "--wip"])
         self.assertEqual(stock.seed, 1)
         self.assertIsNone(stock.wet_wip_profile)
         self.assertFalse(stock.aica_wet_dsp)
-        for action, extra in (("build", []), ("synth", ["--package"]), ("project", ["--seed", "5"]),
+        for action, extra in (("build", ["--aica-wet-dsp"]), ("synth", ["--package"]), ("project", ["--seed", "5"]),
                               ("synth", ["--aica-live-trace-ram"]), ("synth", ["--mmu-cam-m20k"]),
                               ("project", ["--gdrom-copy-publish"]), ("synth", ["--aica-audio"]),
                               ("project", ["--gapc-diagnostic"])):
@@ -62,14 +62,15 @@ class DreamcastWetProfileTests(unittest.TestCase):
                 self.assertEqual(stopped.exception.code, 2)
                 self.assertIn("cannot be combined", stderr.getvalue())
 
-    def test_fixed_wet_wip_profile_is_distinct_and_not_loadable(self):
+    def test_fixed_wet_wip_profile_is_distinct_and_requires_exact_fitted_package_admission(self):
         scanout = Mock()
         abi = managed.menu.ABI
         scanout.capture.return_value = {"sources/misteross/" + abi: (managed.ROOT / abi).read_bytes()}
         envelope = dict(format=2, toolchain="quartus", repository="https://github.com/fes-system/fes.git",
                         revision="1"*40, source_path="sources/misteross", abi_definition=abi,
                         abi_definition_sha256=sha256((managed.ROOT / abi).read_bytes()).hexdigest(),
-                        dependencies={}, tools={"quartus": "fixture"}, parameters={})
+                        dependencies={}, tools={"quartus": "fixture"},
+                        parameters={"hps_initialization": "HPS FIRST", "linux_dma": True})
         flags = {key: True for key in managed.WET_WIP_FLAGS}
         with patch.object(managed.menu, "create_build_record", return_value=json.dumps(envelope)):
             def record(**overrides):
@@ -83,15 +84,34 @@ class DreamcastWetProfileTests(unittest.TestCase):
                              fixed["parameters"])
             self.assertNotEqual(baseline["identities"]["design"], fixed["identities"]["design"])
             for flag in managed.WET_WIP_FLAGS:
-                with self.subTest(flag=flag), self.assertRaisesRegex(ValueError, "exact non-package"):
+                with self.subTest(flag=flag), self.assertRaisesRegex(ValueError, "requires its exact"):
                     record(wet_wip_profile=managed.WET_WIP_PROFILE, **{flag: False})
         with self.assertRaisesRegex(ValueError, "no fitted package admission"):
             managed.package_manifest(request, None, wip=True, live_video=True)
-        with self.assertRaisesRegex(ValueError, "no fitted package admission"):
-            managed.signoff.record_audio(fixed)
-        with self.assertRaisesRegex(ValueError, "exact non-package"):
+        self.assertTrue(managed.signoff.record_audio(fixed))
+        for key in (managed.WET_WIP_KEY, "seed", "sh4_mmu_cam_storage", "dreamcast_audio", "linux_dma"):
+            changed = fixed | {"parameters": fixed["parameters"] | {key: "unexpected"}}
+            with self.subTest(key=key), self.assertRaisesRegex(ValueError, "unknown .*selection|unknown fixed"):
+                managed.signoff.record_audio(changed)
+        with self.assertRaisesRegex(ValueError, "requires its exact"):
             managed.build(SimpleNamespace(wet_wip_profile=managed.WET_WIP_PROFILE, seed=4,
-                                          action="build", package=True, **flags), None, None, None)
+                                          action="build", package=False, **flags), None, None, None)
+        with tempfile.TemporaryDirectory() as out:
+            payload = Path(out, "core.rbf")
+            payload.write_bytes(b"the verified fitted payload")
+            policy = {name: helper.POLICY for name, helper in managed.signoff.wet_review_jobs().items()}
+            seal = {"record_sha256": sha256(request).hexdigest(), "payload_sha256": sha256(payload.read_bytes()).hexdigest(),
+                    "proof_policies": policy}
+            timing = {"package_timing_admission": True, "async_input_review": {"dreamcast_sidecar_review": {"wet_fit": seal}}}
+            managed.signoff.require_wet_admission(fixed, timing, payload, wip=True, live_video=True)
+            for name in ("record_sha256", "payload_sha256", "proof_policies"):
+                old = seal.pop(name)
+                with self.subTest(name=name), self.assertRaisesRegex(ValueError, "no fitted package admission"):
+                    managed.signoff.require_wet_admission(fixed, timing, payload, wip=True, live_video=True)
+                seal[name] = old
+            payload.write_bytes(b"another fitted payload")
+            with self.assertRaisesRegex(ValueError, "no fitted package admission"):
+                managed.signoff.require_wet_admission(fixed, timing, payload, wip=True, live_video=True)
 
     def invoke(self, action, flags, error=None):
         args = ["managed.py", action, "--output", "unused-result", "--vendor-archive", "unused-vendor.zip",
@@ -124,6 +144,24 @@ class DreamcastWetProfileTests(unittest.TestCase):
             self.assertTrue(project.call_args.kwargs["aica_audio"])
             self.assertTrue(project.call_args.kwargs["wip"])
             return project.call_args.kwargs["aica_wet_dsp"]
+
+    def test_wet_fitted_copy_allows_native_report_cache_update_only(self):
+        signoff = managed.signoff
+        original, copy = Path("original").resolve(), Path("private").resolve()
+        cache = "_compiler/golden_top/_flat/26.3.0/_all/1/report.taw.rdb"
+        stable = "_compiler/partition_fit_database.qdb"
+        bindings = {original: {"fit": {"compiled_database": {cache: "original", stable: "known"}}},
+                    copy: {"fit": {"compiled_database": {cache: "local refresh", stable: "known"}}}}
+        with patch.object(signoff, "bindings", side_effect=bindings.__getitem__):
+            check = signoff.wet_copy_bindings(original, copy)
+            self.assertEqual(check(original), check(copy))
+            bindings[copy]["fit"]["compiled_database"][stable] = "changed fitted partition"
+            with self.assertRaisesRegex(ValueError, "outside the known report caches"):
+                check(copy)
+            bindings[copy]["fit"]["compiled_database"][stable] = "known"
+            del bindings[copy]["fit"]["compiled_database"][cache]
+            with self.assertRaisesRegex(ValueError, "outside the known report caches"):
+                check(copy)
 
     def test_gapc_only_selects_private_project_or_synthesis(self):
         opts = ["--output", "unused-result", "--vendor-archive", "unused-vendor.zip",

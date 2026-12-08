@@ -1,0 +1,182 @@
+"""Fitted-only wet AICA route epoch sidecar; no package admission."""
+import csv
+from collections import defaultdict
+from decimal import Decimal
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+
+from boards.de25nano.scanout import machine_findings
+
+D = Path(__file__).resolve().parent
+H = "dreamcast_guest|fabric_pll|machine_pll_outclk1"
+A = "dreamcast_guest|console|aica|"
+W = A + "wet_audio."
+CORNERS = ("Slow fix4 100C Model", "Slow fix4 0C Model", "Slow fix4a 0C Model", "Fast fix4 0C Model")
+ROLES = ("wet_routes", "frame_routes", "accepted_routes")
+NAMES = {role: {f"{W}{role}[{lane}][{bit}]" for lane in range(16) for bit in range(9)} for role in ROLES}
+ROLE_BY_NAME = {name: role for role, names in NAMES.items() for name in names}
+BUS = W + "wet_routes"
+POLICY = "de25-wet-route-epoch-v1"
+REPORTS = ("paths.tsv", "register-cones.tsv", "register-inventory.tsv")
+NATIVE_DRC = "output_files/golden_top.tq.drc.signoff.rpt"
+COLUMNS = ["Bus Name", "Recommended Pipelining Stage Adjustment",
+           "Minimum Average Slack of One Bit Across Bus", "Bus Width", "Waived"]
+
+
+def need(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def sha(path):
+    need(path.is_file() and not path.is_symlink(), "missing or linked " + str(path))
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def slack(text):
+    need(re.fullmatch(r"[+]?[0-9]+\.[0-9]+", text) is not None, "negative or invalid slack")
+    return Decimal(text)
+
+
+def tsv(path, fields):
+    with path.open(newline="") as stream:
+        rows = csv.reader(stream, delimiter="\t")
+        need(next(rows, None) == fields, "invalid " + path.name + " TSV schema")
+        for row in rows:
+            need(len(row) == len(fields), "nonrectangular " + path.name)
+            yield row
+
+
+def split_flp_rows(drc):
+    """Split by exact bus token only; callers still verify every nonwet row."""
+    counts = re.findall(r"^; FLP-40006 - [^;]+; Low\s*;\s*(\d+)\s*;\s*(\d+)\s*;", drc, re.M)
+    need(len(counts) == 1 and counts[0][1] == "0", "missing or waived FLP-40006 summary")
+    count = int(counts[0][0])
+    if not count:
+        need(not any(line.startswith("; "+BUS+" ") for line in drc.splitlines()),
+             "wet route FLP detail conflicts with zero summary")
+        return [], None
+    cols, rows = machine_findings.table(drc, "FLP-40006")
+    need(list(cols) == COLUMNS and len(rows) == count and
+         all(len(row) == len(cols) and not row[-1] for row in rows) and
+         len({row[0] for row in rows}) == count, "changed FLP-40006 detail inventory")
+    wet = next((row for row in rows if row[0] == BUS), None)
+    if wet is not None:
+        need(wet[1] == "-1" and wet[3] == "144", "changed wet route FLP geometry")
+        slack(wet[2])
+    return [row for row in rows if row[0] != BUS], wet
+
+
+def inspect(directory):
+    """Verify all 432 exact registers/mappings and 2,304 timed associations."""
+    inv = list(tsv(directory/"register-inventory.tsv", ["role", "register", "clocks"]))
+    need(len(inv) == len(ROLE_BY_NAME) and {r[1] for r in inv} == set(ROLE_BY_NAME)
+         and all(ROLE_BY_NAME[r] == role and c == H for role, r, c in inv), "wrong register or clock inventory")
+    cone = defaultdict(set)
+    for role, name, direction, peer in tsv(directory/"register-cones.tsv", ["role","register","direction","peer"]):
+        need(ROLE_BY_NAME.get(name) == role and direction in ("from", "to") and peer and
+             peer not in cone[name, direction], "unexpected or duplicate cone member")
+        cone[name,direction].add(peer)
+    need(set(cone) == {(name, direction) for name in ROLE_BY_NAME for direction in ("from","to")},
+         "missing fitted cone")
+
+    pairs = {"mmio_to_frame": set(), "frame_to_accepted": set()}
+    for lane in range(16):
+        for bit in range(9):
+            ending = f"[{lane}][{bit}]"
+            w, f, a = (W+r+ending for r in ROLES)
+            need(cone[w,"to"] == {f} and cone[f,"to"] == {a} and
+                 cone[a,"to"] == {W+"output_mix|controls"+ending}, "route has a functional bypass or wrong lane")
+            for name, previous in ((f,w),(a,f)):
+                need({peer for peer in cone[name,"from"] if peer.startswith(tuple(W+role for role in ROLES))} == {previous},
+                     "snapshot is driven by another epoch or lane")
+            source_data = f"{A}data[{bit if bit<5 else bit+3}]" + ("~DUPLICATE" if bit==7 else "")
+            lb = A+("lanes[0]" if bit<5 else "lanes[1]~DUPLICATE")
+            need({source_data, lb, A+"write_access", A+"state.REGISTERS"} <= cone[w,"from"] and
+                 {x for x in cone[w,"from"] if x.startswith(A+"data[")} == {source_data} and
+                 {x for x in cone[w,"from"] if x.startswith(A+"lanes[")} == {lb}, "MMIO route bit's fitted source differs")
+            need(A+"dry_audio.with_dsp_voice.mixer|state.IDLE~DUPLICATE" in cone[f,"from"] and
+                 A+"dry_audio.with_dsp_voice.mixer|state.OUTPUT_PCM" in cone[a,"from"], "sample capture role missing")
+            pairs["mmio_to_frame"].add((w,f))
+            pairs["frame_to_accepted"].add((f,a))
+
+    timings = set()
+    minima = {}
+    for corner,role,kind,src,dst,fc,tc,s in tsv(directory/"paths.tsv",
+            ["corner", "role", "kind", "source", "sink", "from_clock", "to_clock", "slack_ns"]):
+        need(corner in CORNERS and kind in ("setup", "hold") and fc == tc == H, "wrong path clock/corner")
+        value = slack(s)
+        need(role in pairs and (src,dst) in pairs[role], "crossed route epoch lane")
+        key = (corner,role,kind,src,dst)
+        need(key not in timings, "duplicate timing row")
+        timings.add(key)
+        minima[role,kind] = min(minima.get((role,kind),value),value)
+    expected = {(corner,role,kind,src,dst) for corner in CORNERS for role, arcs in pairs.items()
+                for kind in ("setup","hold") for src,dst in arcs}
+    need(timings == expected, "incomplete fitted timing coverage")
+    return dict(three_route_register_banks_bits=144, exact_route_output_mappings=432,
+                timing_rows=len(timings), path_minima_ns={"/".join(k):str(v) for k,v in sorted(minima.items())})
+
+
+def command(tool, project, reports):
+    return [str(tool), "-t", str(D / "wet-routes.tcl"), str(project), str(reports)]
+
+
+def report_hashes(reports):
+    need(reports.is_dir() and not reports.is_symlink() and
+         {p.name for p in reports.iterdir()} == set(REPORTS), "unexpected wet route evidence inventory")
+    return {name: sha(reports / name) for name in REPORTS}
+
+
+def collect(directory, project_copy, output, tool, bindings):
+    """Query a dedicated copy authenticated by the parent's fitted bindings.
+
+    The caller selects the canonical fit and tool. The callback must bind the
+    actual database and source/constraint inputs, not merely a recipe name.
+    """
+    directory, project_copy, output, tool = map(Path, (directory, project_copy, output, tool))
+    project = project_copy / "combined/hps/project"
+    native = directory / "combined/hps/project" / NATIVE_DRC
+    output.mkdir()
+    reports = output / "reports"
+    need(directory.resolve() != project_copy.resolve(), "wet route query needs a distinct fitted copy")
+    before = bindings(directory)
+    need(isinstance(before, dict) and bool(before) and bindings(project_copy) == before, "wet route project copy differs from fitted bindings")
+    hashes = {"tool": sha(tool), "collector": sha(D / "wet-routes.tcl"), "verifier": sha(Path(__file__)), "native_drc": sha(native)}
+    argv = command(tool, project, reports)
+    with (output / "native.log").open("xb") as log:
+        subprocess.run(argv, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=600)
+    need(bindings(directory) == before, "fitted bindings changed during wet route query")
+    need(hashes == {"tool": sha(tool), "collector": sha(D / "wet-routes.tcl"), "verifier": sha(Path(__file__)), "native_drc": sha(native)},
+         "native input changed during wet route query")
+    reports_sha = report_hashes(reports)
+    inspect(reports)
+    need(report_hashes(reports) == reports_sha, "wet route evidence changed during inspection")
+    receipt = {"policy": POLICY, "bindings": before, "inputs": hashes, "command": argv,
+               "reports": reports_sha}
+    (output / "receipt.json").write_text(json.dumps(receipt, sort_keys=True, indent=2) + "\n")
+
+
+def verify(directory, project_copy, output, tool, bindings):
+    directory, project_copy, output, tool = map(Path, (directory, project_copy, output, tool))
+    project = project_copy / "combined/hps/project"
+    native = directory / "combined/hps/project" / NATIVE_DRC
+    reports = output / "reports"
+    path = output / "receipt.json"
+    receipt_sha = sha(path)
+    receipt = json.loads(path.read_bytes())
+    fitted = bindings(directory)
+    need(isinstance(fitted, dict) and bool(fitted), "missing authenticated wet route fitted binding")
+    actual = {"policy": POLICY, "bindings": fitted,
+              "inputs": {"tool": sha(tool), "collector": sha(D / "wet-routes.tcl"), "verifier": sha(Path(__file__)), "native_drc": sha(native)},
+              "command": command(tool, project, reports),
+              "reports": report_hashes(reports)}
+    need(receipt == actual, "wet route receipt differs from fitted input, output or command")
+    _, wet = split_flp_rows(native.read_text())
+    proof = inspect(reports)
+    need(report_hashes(reports) == actual["reports"] and sha(path) == receipt_sha and
+         bindings(directory) == fitted, "wet route evidence or fitted binding changed during verification")
+    return {"policy": POLICY, "receipt_sha256": receipt_sha, "advisory": wet, **proof}

@@ -1,0 +1,240 @@
+# In a private clone of the exact fitted project (no fitting or netlist write):
+# quartus_sta -t wet-reset.tcl PROJECT_DIRECTORY OUTPUT_DIRECTORY
+load_package sta
+if {[llength $quartus(args)] != 2} {error "need project directory and new output directory"}
+lassign $quartus(args) project output
+set output [file normalize $output]
+if {[file exists $output]} {error "audit output already exists"}
+file mkdir $output
+cd $project
+project_open golden_top -revision golden_top
+create_timing_netlist
+read_sdc
+update_timing_netlist
+
+set base {dreamcast_guest|guest_audio}
+set mclk "$base|audio_clock|iopll_0_outclk0"
+set holly {dreamcast_guest|fabric_pll|machine_pll_outclk1}
+proc names {coll} {
+    set n {}
+    foreach_in_collection node $coll {lappend n [get_node_info -name $node]}
+    return [lsort $n]
+}
+proc endpoint {kind name} {
+    switch $kind {
+        reg {
+            # Same literal-name filter as the vetted signoff.tcl.
+            set exact {}
+            foreach_in_collection reg [get_registers -nowarn $name] {
+                if {[get_node_info -name $reg] eq $name} {lappend exact $reg}
+            }
+            if {[llength $exact] != 1} {error "missing/ambiguous literal reg $name"}
+            return [lindex $exact 0]
+        }
+        pin {set coll [get_pins -compatibility_mode -nocase -nowarn $name]}
+        port {set coll [get_ports $name]}
+        default {error "unknown endpoint kind $kind"}
+    }
+    if {[names $coll] ne [list $name]} {error "missing/ambiguous $kind $name"}
+    return $coll
+}
+proc exactly {actual expected message} {
+    if {$actual ne $expected} {error "$message: got <$actual>, expected <$expected>"}
+}
+proc clear_pin {r} {
+    set hits {}
+    foreach s {clrn aclr} {
+        set p "$r|$s"
+        set c [get_pins -compatibility_mode -nocase -nowarn $p]
+        if {[get_collection_size $c]} {
+            exactly [names $c] [list $p] "ambiguous clear pin $r"
+            lappend hits $p
+        }
+    }
+    if {[llength $hits] != 1} {error "expected exactly one physical clear pin for $r, got $hits"}
+    return [lindex $hits 0]
+}
+set ref {fes_video_inst|video_clock|iopll_0_refclk}
+set wave {dreamcast_guest|wave_reset|sync_regs}
+set w0 "${wave}\[0\]"
+set w1 "${wave}\[1\]"
+set a0 "$base|lock_source\[0\]"
+set a1 "$base|lock_source\[1\]"
+set lock_name "$base|audio_clock|iopll_0|tennm_ph2_iopll|lock"
+set lock [endpoint pin $lock_name]
+set mpll_name {dreamcast_guest|fabric_pll|machine_pll|tennm_ph2_iopll|lock}
+set mpll [endpoint pin $mpll_name]
+set regs [list $a0 $a1 "$base|lock_meta" "$base|lock_sync"]
+set topo [open [file join $output topology.tsv] w]
+puts $topo "role\tfrom\tto\tdetail"
+exactly [names [get_fanouts $lock]] [lsort $regs] "unexpected audio PLL terminal"
+set raw_cuts {}
+foreach r $regs {
+    set p [clear_pin $r]
+    exactly [names [get_fanouts -no_logic -through [endpoint pin $p] $lock]] [list $r] "audio PLL not direct physical clear"
+    puts $topo [join [list audio_pll $lock_name $p $r] "\t"]
+    lappend raw_cuts [list $lock_name $p]
+}
+set sdm {auto_fab_0|alt_sld_fab_0|alt_sld_fab_0|configresetfabric|conf_reset_src|ag.sdm_gpo_out_user_reset~internal_ctrl_clock.reg}
+foreach r [list $w0 $w1] {
+    set p [clear_pin $r]
+    set c [endpoint pin $p]
+    exactly [names [get_fanouts -through $c $mpll]] [list $r] "machine PLL is not physical wave clear peer"
+    set peers [names [get_fanins $c]]
+    puts $topo [join [list wave_clear $mpll_name $p $peers] "\t"]
+    flush $topo
+    if {[llength $peers] != 2 || $sdm ni $peers ||
+        ($mpll_name ni $peers && {dreamcast_guest|fabric_pll|machine_pll|tennm_ph2_iopll~pll_ctrl_reg} ni $peers)} {
+        error "unexpected exact wave raw-clear cone for $p: $peers"
+    }
+    # Wave SDC cuts the two exact assertion pins, not local release D.
+    lappend raw_cuts [list {} $p]
+}
+set timed {}
+foreach {s d c} [list $a0 $a1 $holly "$base|lock_meta" "$base|lock_sync" $mclk $w0 $w1 $ref] {
+    set r [endpoint reg $s]
+    set dp [endpoint pin "$d|d"]
+    exactly [names [get_fanouts $r]] [list $d] "first-stage fanout must be one receiver"
+    exactly [names [get_fanouts -no_logic -through $dp $r]] [list $d] "first-stage receiver not direct D"
+    set loads [names [get_fanouts [endpoint reg $d]]]
+    if {![llength $loads] || [llength [lsort -unique $loads]] != [llength $loads]} {error "empty/ambiguous release fanout for $d"}
+    foreach l $loads {puts $topo [join [list release_fanout $d $l {}] "\t"]}
+    puts $topo [join [list direct_D $s "$d|d" $c] "\t"]
+    foreach k {setup hold} {lappend timed [list $k $s "$d|d" $c $c]}
+}
+# Known fitted asynchronous sinks of the new wave release, exactly named.
+set svc {dreamcast_guest|console|wave_service}
+set rr [endpoint reg $w1]
+foreach {leaf c} {{fab_rst[0]} HOLLY {fab_rst[1]} HOLLY {sd_rst[0]} REF {sd_rst[1]} REF} {
+    set r "$svc|$leaf"
+    set p [clear_pin $r]
+    exactly [names [get_fanouts -through [endpoint pin $p] $rr]] [list $r] "wave release not connected to physical $p"
+    set dst [expr {$c eq "HOLLY" ? $holly : $ref}]
+    puts $topo [join [list downstream_clear $w1 $p $dst] "\t"]
+    foreach k {recovery removal} {lappend timed [list $k $w1 $p $ref $dst]}
+}
+# Existing audio serializer release is a separate local MCLK recovery arc.
+foreach leaf {pin_i2s pin_lrclk} {
+    set r "$base|$leaf"
+    set p [clear_pin $r]
+    exactly [names [get_fanouts -through [endpoint pin $p] [endpoint reg "$base|lock_sync"]]] [list $r] "serializer reset pin disconnected"
+    puts $topo [join [list downstream_clear "$base|lock_sync" $p $mclk] "\t"]
+    foreach k {recovery removal} {lappend timed [list $k "$base|lock_sync" $p $mclk $mclk]}
+}
+close $topo
+set cf [open [file join $output clocks.tsv] w]
+foreach {c target} [list $holly 10.000 $ref 20.000 $mclk 81.380208333] {
+    set cc [get_clocks $c]
+    if {[get_collection_size $cc]!=1 || [get_clock_info -name $cc] ne $c ||
+        abs([get_clock_info -period $cc]-$target)>0.015} {error "wrong exact reset clock $c"}
+    puts $cf [join [list $c [get_clock_info -period $cc] [get_clock_info -waveform $cc] [get_clock_info -master_clock $cc]] "\t"]
+}
+close $cf
+set pf [open [file join $output paths.tsv] w]
+puts $pf "corner\tkind\tsource\tpin\tfrom_clock\tto_clock\tslack\tfull_report"
+set xf [open [file join $output assertion-cuts.tsv] w]
+puts $xf "corner\tkind\tthrough\tpin\ttimed_count"
+set corners [get_available_operating_conditions]
+set tf [open [file join $output endpoint-tension.tsv] w]
+puts $tf "corner\trole\tdirection\tkind\tsource\tsink\tfrom_clock\tto_clock\tslack"
+set pending "$svc|reset_pending"
+set pending_copy "${pending}~DUPLICATE"
+set fab1 "$svc|fab_rst\[1\]"
+set tension [list $pending $pending_copy $w1 $fab1]
+set aliases [open [file join $output endpoint-aliases.tsv] w]
+puts $aliases "role\tregister\tdirection\tterminal"
+foreach {base wanted} [list $pending [list $pending $pending_copy] $w1 [list $w1] $fab1 [list $fab1]] {
+    # Audit the entire prefix collection separately; exact lookup is not
+    # permission to drop a fitted replica from the timing or cone review.
+    set members [names [get_registers -nowarn "${base}*"]]
+    exactly $members [lsort $wanted] "unexpected exact fitted TMC replica inventory for $base"
+    foreach name $members {
+        set obj [endpoint reg $name]
+        set inputs [names [get_fanins $obj]]
+        set outputs [names [get_fanouts $obj]]
+        if {![llength $inputs] || ![llength $outputs]} {error "missing full terminal topology for $name"}
+        foreach leaf $inputs {puts $aliases [join [list $base $name in $leaf] "\t"]}
+        foreach leaf $outputs {puts $aliases [join [list $base $name out $leaf] "\t"]}
+    }
+    flush $aliases
+}
+close $aliases
+set models {}
+set i 0
+set tcount 0
+foreach_in_collection corner $corners {
+    set_operating_conditions $corner
+    update_timing_netlist
+    set model [get_operating_conditions_info -display_name $corner]
+    lappend models $model
+    foreach cut $raw_cuts {
+        lassign $cut source p
+        set dst [endpoint pin $p]
+        set via {}
+        if {$source ne ""} {set via [list -through [endpoint pin $source]]}
+        foreach kind {recovery removal} {
+            set n [get_collection_size [get_timing_paths -$kind {*}$via -to $dst -npaths 1]]
+            if {$n != 0} {error "$model raw $kind not cut at $p"}
+            puts $xf [join [list $model $kind $source $p $n] "\t"]
+        }
+    }
+    foreach target $tension {
+        set obj [endpoint reg $target]
+        foreach direction {-from -to} {
+            foreach kind {setup hold} {
+                set paths [get_timing_paths -$kind $direction $obj -npaths 1]
+                if {[get_collection_size $paths]!=1} {error "missing $model $kind $direction $target"}
+                foreach_in_collection path $paths {
+                    set a [get_node_info -name [get_path_info -from $path]]
+                    set b [get_node_info -name [get_path_info -to $path]]
+                    set x [get_clock_info -name [get_path_info -from_clock $path]]
+                    set y [get_clock_info -name [get_path_info -to_clock $path]]
+                    set slack [get_path_info -slack $path]
+                    if {($direction eq "-from" && $a ne $target) ||
+                        ($direction eq "-to" && $b ne $target && $b ne "$target|d") ||
+                        $x ni [list $holly $ref] || $y ni [list $holly $ref] ||
+                        ![regexp {^[+-]?[0-9]+(\.[0-9]+)?$} $slack] || $slack < 0} {
+                        error "unexpected $model tension path $kind $direction $target: $a -> $b / $x -> $y ($slack)"
+                    }
+                    incr tcount
+                    puts $tf [join [list $model $target $direction $kind $a $b $x $y $slack] "\t"]
+                }
+            }
+        }
+        flush $tf
+    }
+    foreach arc $timed {
+        lassign $arc kind source p fc tc
+        set src [endpoint reg $source]
+        set dst [endpoint pin $p]
+        set paths [get_timing_paths -$kind -from $src -to $dst -npaths 1]
+        set logical [string range $p 0 [expr {[string last | $p]-1}]]
+        if {[get_collection_size $paths]!=1} {error "missing $model $kind $source -> $p"}
+        foreach_in_collection path $paths {
+            set a [get_node_info -name [get_path_info -from $path]]
+            set b [get_node_info -name [get_path_info -to $path]]
+            set x [get_clock_info -name [get_path_info -from_clock $path]]
+            set y [get_clock_info -name [get_path_info -to_clock $path]]
+            set slack [get_path_info -slack $path]
+            if {$a ne $source || ($b ne $logical && $b ne $p) || $x ne $fc || $y ne $tc ||
+                ![regexp {^[+-]?[0-9]+(\.[0-9]+)?$} $slack] || $slack < 0} {
+                error "unexpected $model $kind $a -> $b / $x -> $y ($slack)"
+            }
+            set report [format {arc-%03d.rpt} $i]
+            incr i
+            report_timing -$kind -from $src -to $dst -npaths 1 -detail full_path -file [file join $output $report]
+            puts $pf [join [list $model $kind $a $p $x $y $slack $report] "\t"]
+            flush $pf
+        }
+    }
+}
+exactly [lsort $models] [lsort {{Slow fix4 100C Model} {Slow fix4 0C Model} {Slow fix4a 0C Model} {Fast fix4 0C Model}}] "wrong operating conditions"
+exactly $tcount 64 "wrong TMC directional row count"
+exactly $i 72 "wrong full-detail arc count"
+close $pf
+close $xf
+close $tf
+report_exceptions -file [file join $output exceptions.rpt]
+report_sdc -ignored -file [file join $output ignored.rpt]
+delete_timing_netlist
+project_close
