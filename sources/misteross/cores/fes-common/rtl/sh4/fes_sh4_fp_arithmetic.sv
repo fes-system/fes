@@ -659,8 +659,9 @@ module fes_sh4_fp_arithmetic (
                     state <= SUM;
             end
             SUM: begin
-                sum <= subtract_magnitude ? {1'b0, large_sig} - {1'b0, aligned_sig} :
-                                            {1'b0, large_sig} + {1'b0, aligned_sig};
+                // Complement and carry-in share the add/subtract carry chain.
+                sum <= {1'b0, large_sig} + ({1'b0, aligned_sig} ^ {57{subtract_magnitude}}) +
+                       57'(subtract_magnitude);
                 state <= SHIFT_CARRY;
             end
             PRODUCT: begin
