@@ -404,6 +404,10 @@ Counters other than the global rising-edge TA soft-reset stamp are per
 physical 4 MiB half. Counts are modulo 16 bits for packets and strips and
 modulo 8 bits for init, reset and C2. TA events use a one-clock observation
 stage. A trace snapshot contains the events already counted before that edge.
+Each context register has a live and a frozen slot. STARTRENDER records the
+live slot selections, and later register writes leave the frozen values
+untouched until the next kick. The host trace layout and capture edges are
+unchanged.
 
 The separate raster sequence lets the reader associate a render kick with
 the correct completed framebuffer profile even if the next raster begins

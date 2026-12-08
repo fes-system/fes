@@ -529,6 +529,39 @@ public:
         assert(word(0x90) == before + 2 && word(0x9a) == before + 3);
         assert(word(0x9e) == 0x00010002 && word(0x9f) == 0x30010101);
         assert(word(0xa9) == 0 && word(0xaa) == 0x00000102);
+
+        // A kick freezes the three register versions independently. Later
+        // writes, including a write concurrent with raster begin, cannot
+        // change its original address tuple or TA bank.
+        pvr(0x18, 0x1000080);
+        pvr(0x08, 0);
+        pvr(0x05, 1);
+        pvr(0x0b, 0x123456);
+        pvr(0x0b, 0x235678);
+        pvr(0x08, 0x500000);
+        dut_.trace_render = begin;
+        pvr(0x18, 0x1400000);
+        dut_.trace_render = 0;
+        word(0x90);
+        assert(word(0x9b) == 4 && word(0x9c) == 0x1000080 && word(0x9d) == 0x005403c8);
+        assert(word(0xa9) == 0x00010003);
+
+        // Kick and raster begin share an edge. Begin still uses the
+        // old pending tuple; the following begin sees the new one.
+        dut_.trace_render = begin;
+        pvr(0x05, 1);
+        dut_.trace_render = 0;
+        word(0x90);
+        assert(word(0x9b) == 4 && word(0x9c) == 0x1000080 && word(0x9d) == 0x005403c8);
+        render(begin);
+        word(0x90);
+        assert(word(0x9b) == 5 && word(0x9c) == 0x1400000 && word(0x9d) == 0x02a35678);
+        assert(word(0xa9) == 0);
+
+        pvr(0x05, 1);
+        render(begin);
+        word(0x90);
+        assert(word(0x9b) == 6 && word(0x9c) == 0x1400000 && word(0x9d) == 0x02a35678);
     }
 
     void check_boot_video() {

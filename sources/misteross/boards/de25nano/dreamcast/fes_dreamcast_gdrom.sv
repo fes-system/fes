@@ -172,17 +172,21 @@ module fes_dreamcast_gdrom (
         end
     end
 
-    logic [24:0] fb_sof1, fb_pending_sof;
-    logic [22:0] ta_region, ta_pending_region;
-    logic [2:0] ta_param, ta_pending_param;
+    logic [1:0][24:0] fb_address_slots;
+    logic [1:0][22:0] ta_region_slots;
+    logic [1:0][2:0] ta_param_slots;
+    logic [2:0] live_context, pending_context;
+    wire [24:0] fb_pending_sof = fb_address_slots[pending_context[0]];
+    wire [22:0] ta_pending_region = ta_region_slots[pending_context[1]];
+    wire [2:0] ta_pending_param = ta_param_slots[pending_context[2]];
     logic [63:0] ta_kick;
     logic [31:0] ta_requests, ta_pending_request;
     logic [7:0][31:0] ta_raster;
     logic [8:0][31:0] ta_snapshot;
     always_ff @(posedge clk) begin
         if (reset || !running) begin
-            {fb_sof1, fb_pending_sof, ta_region, ta_pending_region,
-             ta_param, ta_pending_param, ta_requests, ta_pending_request} <= '0;
+            {fb_address_slots, ta_region_slots, ta_param_slots, live_context, pending_context,
+             ta_requests, ta_pending_request} <= '0;
             {ta_kick, ta_raster, ta_reset_previous, ta_reset_count} <= '0;
         end else begin
             ta_reset_previous <= trace_ta[6];
@@ -192,14 +196,23 @@ module fes_dreamcast_gdrom (
                     7'h05: begin
                         ta_requests <= ta_requests + 1'b1;
                         ta_pending_request <= ta_requests + 1'b1;
-                        fb_pending_sof <= fb_sof1;
-                        ta_pending_region <= ta_region;
-                        ta_pending_param <= ta_param;
-                        ta_kick <= ta_counts[ta_param[2]];
+                        // Freeze one slot per register. The sole register
+                        // write cannot change a slot on a STARTRENDER edge.
+                        pending_context <= live_context;
+                        ta_kick <= ta_counts[ta_param_slots[live_context[2]][2]];
                     end
-                    7'h08: ta_param <= trace_fb_register[22:20];
-                    7'h0b: ta_region <= trace_fb_register[22:0];
-                    7'h18: fb_sof1 <= trace_fb_register[24:0];
+                    7'h08: begin
+                        ta_param_slots[~pending_context[2]] <= trace_fb_register[22:20];
+                        live_context[2] <= ~pending_context[2];
+                    end
+                    7'h0b: begin
+                        ta_region_slots[~pending_context[1]] <= trace_fb_register[22:0];
+                        live_context[1] <= ~pending_context[1];
+                    end
+                    7'h18: begin
+                        fb_address_slots[~pending_context[0]] <= trace_fb_register[24:0];
+                        live_context[0] <= ~pending_context[0];
+                    end
                     default: ;
                 endcase
             end
