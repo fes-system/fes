@@ -33,7 +33,7 @@ module pcp5_cached_exec (
     pcp5_fetch_window fetch (
         .clk,.reset,.pc,.head(pc[31:4]),.ahead(pc[31:4]+28'd1),.head_valid(1'b1),.ahead_valid(1'b1),
         .snoop,.snoop_line,.store_pulse,.store_line,.data_valid(data_valid && fp_owner),.data_ready,
-        .if_valid,.requested_line,.lookup_line,.if_ready,.if_data,
+        .if_valid,.requested_line,.lookup_line,.if_ready,.if_data,.if_early_data(if_data),.if_early_exact(1'b1),
 `ifdef PCP5_HIGH_CLOCK
         .scalar_fetch_low(5'd0),.scalar_meta_bytes(),
 `endif
@@ -59,6 +59,7 @@ module pcp5_cached_exec (
 
     pcp5_ram ram (
         .clk,.reset,.idle(),.if_valid,.if_line(requested_line),.if_lookup_line(lookup_line),.if_ready,.if_data,
+        .if_beat_data(),.if_beat_exact(),
         .d_valid(data_valid),.d_write(data_write),.d_addr(data_addr),.d_prefetch_line(data_addr[31:4]),.d_wdata(data_wdata),
         .d_be(data_be),.d_ready(data_ready),.d_read_done(),.d_store_taken(),.store_pending(),.d_detach(1'b0),.d_rdata(data_rdata),
         .d_early_read(1'b0),.d_early_line(28'd0),.d_early_offset(4'd0),.d_early_fast(1'b0),.d_early_done(),.d_early_rdata(),
@@ -84,6 +85,11 @@ module pcp5_fetch_window (
     output logic [27:0] lookup_line,
     input logic if_ready,
     input logic [127:0] if_data,
+    // if_data as its source knows it before it knows which line is
+    // requested, and whether that is if_data. Only then is an arriving line
+    // offered on its own edge; the window takes it either way.
+    input logic [127:0] if_early_data,
+    input logic if_early_exact,
 `ifdef PCP5_HIGH_CLOCK
     input logic [4:0] scalar_fetch_low,
     output logic [71:0] scalar_meta_bytes,
@@ -151,10 +157,10 @@ module pcp5_fetch_window (
     // is offered to no one.
     wire arriving_dropped = (snoop && requested_line == snoop_line) ||
                             (store_pulse && requested_line == store_line);
-    wire arriving = if_valid && if_ready && !arriving_dropped;
+    wire arriving = if_valid && if_ready && !arriving_dropped && if_early_exact;
     assign arriving_head = arriving && !have_head;
     assign arriving_ahead = arriving && have_head;
-    assign arriving_line = if_data;
+    assign arriving_line = if_early_data;
     always_ff @(posedge clk) begin
         if (reset) begin
             line_valid <= 0;
@@ -178,6 +184,9 @@ module pcp5_fetch_window (
                 locked <= 1;
             end else if (data_ready) locked <= 0;
         end
+`ifndef SYNTHESIS
+        assert (reset || !arriving || if_early_data == if_data);
+`endif
     end
 
 endmodule

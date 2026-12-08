@@ -90,9 +90,9 @@ module pcp5_at_memory #(
         return RAM;
     endfunction
 
-    logic fetch_request, cache_if_ready, store_pulse, cache_idle;
+    logic fetch_request, cache_if_ready, cache_if_beat_exact, store_pulse, cache_idle;
     logic [27:0] fetch_line, fetch_lookup_line, store_line, ram_line;
-    logic [127:0] cache_if_data;
+    logic [127:0] cache_if_data, cache_if_beat_data;
     logic prior_a20;
     always_ff @(posedge clk) prior_a20 <= a20m;
     wire translation_flush = tlb_flush || prior_a20 != a20m;
@@ -277,7 +277,11 @@ module pcp5_at_memory #(
         .data_valid(cpu_fetch_hold),.data_ready(cpu_ready),
         .if_valid(fetch_request),.requested_line(fetch_line),.lookup_line(fetch_lookup_line),
         .if_ready(if_cached ? cache_if_ready : if_kind == OPEN_BUS),
-        .if_data(if_cached ? cache_if_data : {128{1'b1}}),.insn_bytes,.insn_count,.insn_window,.insn_extent,
+        .if_data(if_cached ? cache_if_data : {128{1'b1}}),
+        // The class of the requested line follows the live translation, so
+        // only a cached line is offered to the packet as it arrives.
+        .if_early_data(cache_if_beat_data),.if_early_exact(if_cached && cache_if_beat_exact),
+        .insn_bytes,.insn_count,.insn_window,.insn_extent,
         .insn_any,.insn_full,.insn_locked,.insn_held_count,
         .arriving_head(insn_arriving_head),.arriving_ahead(insn_arriving_ahead),
         .arriving_line(insn_arriving_line),.held_lines
@@ -542,6 +546,7 @@ module pcp5_at_memory #(
         .clk,.reset,.idle(cache_idle),
         .if_valid(fetch_request && if_cached && !hold),.if_line(fetch_line),.if_lookup_line(fetch_lookup_line),
         .if_ready(cache_if_ready),.if_data(cache_if_data),
+        .if_beat_data(cache_if_beat_data),.if_beat_exact(cache_if_beat_exact),
         .d_valid((phase == TRANSFER && cacheable) || grant_store),.d_write((phase == TRANSFER && store) || grant_store),
         .d_addr(grant_payload ? paged_lookup_addr : pa),.d_prefetch_line(lookup_addr[31:4]),
         .d_early_read(early_cpu_read),.d_early_line(paged_lookup_addr[31:4]),.d_early_offset(request_addr[3:0]),

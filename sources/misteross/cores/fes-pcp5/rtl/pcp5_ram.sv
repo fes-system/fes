@@ -131,6 +131,10 @@ module pcp5_ram #(
     input logic [27:0] if_line, if_lookup_line,
     output logic if_ready,
     output logic [127:0] if_data,
+    // The answer as it is known before the line asked for is: a refill beat
+    // if one is here, else the line read. if_beat_exact: it is if_data.
+    output logic [127:0] if_beat_data,
+    output logic if_beat_exact,
     input logic d_valid, d_write,
     input logic [31:0] d_addr, d_wdata,
     // The line read on this clock for a later one to use. The second half
@@ -232,9 +236,12 @@ module pcp5_ram #(
     wire [27:0] store_probe = state == SEND_WRITE ? bus_line : d_line;
     wire icache_hit;
     wire [127:0] icache_data;
-    wire fetch_refill = !reset && fill && !read_data_port && if_line == bus_line;
+    wire fetch_beat = !reset && fill && !read_data_port;
+    wire fetch_refill = fetch_beat && if_line == bus_line;
     assign if_ready = icache_hit || fetch_refill;
     assign if_data = fetch_refill ? av_rdata : icache_data;
+    assign if_beat_data = fetch_beat ? av_rdata : icache_data;
+    assign if_beat_exact = fetch_refill || !fetch_beat;
     pcp5_line_cache #(.INDEX_BITS(I_INDEX_BITS)) icache (
         .clk,.reset,.ready(i_cache_ready),.prefetch(if_lookup_line),.lookup(if_line),.early_line(28'd0),.lookup_done(i_lookup_done),.hit(icache_hit),.early_match(),.data(icache_data),
         .fill(fill && !read_data_port),.fill_line(bus_line),.fill_data(av_rdata),
