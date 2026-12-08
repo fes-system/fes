@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/ui/gfx"
-	"github.com/DeanoC/FogCast/ui/rooms"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 // firmwareCardContent is the card's copy for one family.

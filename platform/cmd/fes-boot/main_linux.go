@@ -14,10 +14,10 @@ import (
 	"strings"
 	"time"
 
-	release "github.com/DeanoC/FogCast/appliance"
-	store "github.com/DeanoC/FogCast/appliance/store"
 	"github.com/fes-system/fes/platform/internal/applianceboot"
 	"github.com/fes-system/fes/platform/internal/bootlinux"
+	release "github.com/fes-system/fes/sources/software/appliance"
+	store "github.com/fes-system/fes/sources/software/appliance/store"
 	"golang.org/x/sys/unix"
 )
 

@@ -54,11 +54,11 @@ run() {
   esac
 }
 
-write_kit_import 'github.com/DeanoC/FogCast/hostclient'
+write_kit_import 'github.com/fes-system/fes/sources/software/hostclient'
 run hostclient 0
 
-write_kit_import 'github.com/DeanoC/FogCast/host'
+write_kit_import 'github.com/fes-system/fes/sources/software/host'
 run host 1
 
-write_kit_import 'github.com/DeanoC/FogCast/host/remote'
+write_kit_import 'github.com/fes-system/fes/sources/software/host/remote'
 run host_subpackage 1

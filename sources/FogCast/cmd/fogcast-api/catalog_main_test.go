@@ -7,8 +7,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/DeanoC/FogCast/catalog"
-	"github.com/DeanoC/FogCast/internal/catalogcheckpoint"
+	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/internal/catalogcheckpoint"
 )
 
 func TestKitCatalogOfflineCommands(t *testing.T) {

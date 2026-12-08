@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/corepackage"
+	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
 // factoryPackage writes a fixture package as the image does: an unpacked

@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/ui/theme"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
 func (a *App) handleSettingsRowLocked(cmd Command, id string) {

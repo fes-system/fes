@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/localhid"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/internal/localhid"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func (c *Client) LoadMedia(ctx context.Context, path string) (Protocol2Response, error) {

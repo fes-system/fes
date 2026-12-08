@@ -1,6 +1,6 @@
 package protocol
 
-import "github.com/DeanoC/FogCast/protocol/internal/generated"
+import "github.com/fes-system/fes/sources/software/protocol/internal/generated"
 
 const MaxDeclaredMediaStreamBytes int64 = int64(generated.FesSimpleComputerMediaStreamGuaranteedMaxBytes)
 

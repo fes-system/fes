@@ -4,8 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/internal/testwait"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/testwait"
 	"image/color"
 	"io"
 	"net/http"
@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/ui/shared"
+	"github.com/fes-system/fes/sources/software/ui/shared"
 )
 
 const screenshotHandleLimit = 8

@@ -6,9 +6,9 @@ import (
 	"io/fs"
 	"sort"
 
-	"github.com/DeanoC/FogCast/remoteinput"
-	"github.com/DeanoC/FogCast/ui/gfx"
-	"github.com/DeanoC/FogCast/ui/inputmap"
+	"github.com/fes-system/fes/sources/software/remoteinput"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/inputmap"
 )
 
 // PadInfo is what the kit's input layer knows about an attached pad.

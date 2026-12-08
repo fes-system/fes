@@ -14,10 +14,10 @@ import (
 	"syscall"
 	"time"
 
-	release "github.com/DeanoC/FogCast/appliance"
-	"github.com/DeanoC/FogCast/appliance/store"
-	"github.com/DeanoC/FogCast/internal/applianceupdate"
-	"github.com/DeanoC/FogCast/protocol"
+	release "github.com/fes-system/fes/sources/software/appliance"
+	"github.com/fes-system/fes/sources/software/appliance/store"
+	"github.com/fes-system/fes/sources/software/internal/applianceupdate"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 const ReleaseManifestHeader = "X-FogCast-Release-Manifest"

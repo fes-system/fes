@@ -4,10 +4,10 @@ import (
 	"context"
 	"os"
 
-	"github.com/DeanoC/FogCast/catalog"
-	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/FogCast/internal/zx81tapes"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/internal/zx81tapes"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // HardwareMachine is a saved library setup. Ready describes local package,

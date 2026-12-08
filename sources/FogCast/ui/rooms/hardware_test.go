@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/DeanoC/FogCast/internal/testwait"
+	"github.com/fes-system/fes/sources/software/internal/testwait"
 	"io/fs"
 	"math"
 	"os"
@@ -15,10 +15,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/ui/gfx"
 	"github.com/fes-system/fes/sources/fpga/expansion"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
 )
 
 type hardwareFixture struct {

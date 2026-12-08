@@ -11,9 +11,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/DeanoC/FogCast/corepackage"
 	"github.com/fes-system/fes/platform/embedded/tamago/fabricmodel"
 	"github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission"
+	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
 type Case struct {

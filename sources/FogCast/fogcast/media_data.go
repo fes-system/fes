@@ -7,8 +7,8 @@ import (
 	"slices"
 	"time"
 
-	"github.com/DeanoC/FogCast/catalog"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // mediaUnchanged marks a library-insert failure that returned before the

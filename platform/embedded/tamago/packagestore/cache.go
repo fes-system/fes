@@ -6,7 +6,7 @@ import (
 	"errors"
 	"io"
 
-	"github.com/DeanoC/FogCast/corepackage"
+	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
 const maxCacheBytes int64 = 128 << 20

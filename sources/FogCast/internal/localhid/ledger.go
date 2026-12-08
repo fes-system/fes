@@ -7,7 +7,7 @@ import (
 	"errors"
 	"sort"
 
-	"github.com/DeanoC/FogCast/internal/hidkeys"
+	"github.com/fes-system/fes/sources/software/internal/hidkeys"
 )
 
 const MaxDevices = 16

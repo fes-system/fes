@@ -1251,18 +1251,18 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
             (embedded_host / 'main.go').write_text('package main\n')
             (tamago / 'imports.go').write_text(
                 'package main\n'
-                'import `github.com/DeanoC/FogCast/rawpkg`\n'
-                'import "github.com/DeanoC/FogCast/escaped\\x50kg"\n'
+                'import `github.com/fes-system/fes/sources/software/rawpkg`\n'
+                'import "github.com/fes-system/fes/sources/software/escaped\\x50kg"\n'
                 'import (\n'
                 '    // The alias is part of this import spec.\n'
-                '    alias "github.com/DeanoC/FogCast/grouped"\n'
+                '    alias "github.com/fes-system/fes/sources/software/grouped"\n'
                 '    /* A comment between grouped specs. */\n'
-                '    . "github.com/DeanoC/FogCast/dotpkg"\n'
-                '    _ `github.com/DeanoC/FogCast/blankpkg`\n'
+                '    . "github.com/fes-system/fes/sources/software/dotpkg"\n'
+                '    _ `github.com/fes-system/fes/sources/software/blankpkg`\n'
                 ')\n'
-                '// import "github.com/DeanoC/FogCast/commented"\n'
-                '/* import "github.com/DeanoC/FogCast/block-commented" */\n'
-                'var _ = "import \\"github.com/DeanoC/FogCast/quoted-text\\""\n')
+                '// import "github.com/fes-system/fes/sources/software/commented"\n'
+                '/* import "github.com/fes-system/fes/sources/software/block-commented" */\n'
+                'var _ = "import \\"github.com/fes-system/fes/sources/software/quoted-text\\""\n')
             packages = ('rawpkg', 'escapedPkg', 'grouped', 'dotpkg', 'blankpkg',
                         'commented', 'block-commented', 'quoted-text')
             for package in packages:
@@ -1288,7 +1288,7 @@ print('\\n'.join(sorted(str(path.relative_to(Path.cwd())) for path in paths)))
             embedded_host.mkdir(parents=True)
             (embedded_host / 'main.go').write_text('package main\n')
             (tamago / 'bad_import.go').write_text(
-                'package main\nimport (\n alias "github.com/DeanoC/FogCast/known"\n broken\n)\n')
+                'package main\nimport (\n alias "github.com/fes-system/fes/sources/software/known"\n broken\n)\n')
             self.assertIsNone(tamago_fogcast_packages(root))
 
         with patch('scripts.affected.tamago_fogcast_packages', return_value=None):

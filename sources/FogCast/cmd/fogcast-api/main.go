@@ -18,16 +18,16 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/DeanoC/FogCast/catalog"
-	"github.com/DeanoC/FogCast/fogcast"
-	"github.com/DeanoC/FogCast/host"
-	"github.com/DeanoC/FogCast/internal/hostapi"
-	"github.com/DeanoC/FogCast/internal/kithost"
-	"github.com/DeanoC/FogCast/internal/mediasession"
-	"github.com/DeanoC/FogCast/internal/metadata"
-	"github.com/DeanoC/FogCast/internal/remotemedia"
-	"github.com/DeanoC/FogCast/storage"
-	"github.com/DeanoC/FogCast/targetclient"
+	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/fogcast"
+	"github.com/fes-system/fes/sources/software/host"
+	"github.com/fes-system/fes/sources/software/internal/hostapi"
+	"github.com/fes-system/fes/sources/software/internal/kithost"
+	"github.com/fes-system/fes/sources/software/internal/mediasession"
+	"github.com/fes-system/fes/sources/software/internal/metadata"
+	"github.com/fes-system/fes/sources/software/internal/remotemedia"
+	"github.com/fes-system/fes/sources/software/storage"
+	"github.com/fes-system/fes/sources/software/targetclient"
 )
 
 type service interface {

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/DeanoC/FogCast/hostclient"
+	"github.com/fes-system/fes/sources/software/hostclient"
 )
 
 // hostChanges tracks the library changes this launcher has sent and not yet

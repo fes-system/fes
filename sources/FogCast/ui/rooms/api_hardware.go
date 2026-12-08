@@ -5,9 +5,9 @@ import (
 	"errors"
 	"strconv"
 
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/protocol"
 	"github.com/fes-system/fes/sources/fpga/expansion"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/protocol"
 	lua "github.com/yuin/gopher-lua"
 )
 

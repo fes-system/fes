@@ -9,8 +9,8 @@ import (
 	"net/http"
 	"time"
 
-	internallease "github.com/DeanoC/FogCast/internal/kitlease"
-	contractlease "github.com/DeanoC/FogCast/kitlease"
+	internallease "github.com/fes-system/fes/sources/software/internal/kitlease"
+	contractlease "github.com/fes-system/fes/sources/software/kitlease"
 )
 
 const KitLeaseHeader = "X-FogCast-Kit-Lease"

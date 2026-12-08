@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/ui/menudisplay"
+	"github.com/fes-system/fes/sources/software/ui/menudisplay"
 )
 
 func recvMenuAck(t *testing.T, acks <-chan MenuPresentAck) MenuPresentAck {

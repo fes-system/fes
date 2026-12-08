@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/appliance"
-	"github.com/DeanoC/FogCast/appliance/software"
-	"github.com/DeanoC/FogCast/appliance/softwarecontrol"
+	"github.com/fes-system/fes/sources/software/appliance"
+	"github.com/fes-system/fes/sources/software/appliance/software"
+	"github.com/fes-system/fes/sources/software/appliance/softwarecontrol"
 )
 
 func TestChooseDeadline(t *testing.T) {

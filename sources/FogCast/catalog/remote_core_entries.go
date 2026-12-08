@@ -9,7 +9,7 @@ import (
 	"io"
 	"regexp"
 
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // RemoteCoreEntryOrigin is the immutable source snapshot associated with a

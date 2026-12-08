@@ -6,9 +6,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/hidkeys"
-	"github.com/DeanoC/FogCast/internal/playhid"
-	"github.com/DeanoC/FogCast/remoteinput"
+	"github.com/fes-system/fes/sources/software/internal/hidkeys"
+	"github.com/fes-system/fes/sources/software/internal/playhid"
+	"github.com/fes-system/fes/sources/software/remoteinput"
 )
 
 // key keeps a shared core key held until every other unsuppressed evdev key

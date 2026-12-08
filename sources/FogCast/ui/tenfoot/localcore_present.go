@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/DeanoC/FogCast/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
 )
 
 // presentHold pauses a menu-display device while a local core owns HDMI.

@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/playhid"
-	"github.com/DeanoC/FogCast/remoteinput"
+	"github.com/fes-system/fes/sources/software/internal/playhid"
+	"github.com/fes-system/fes/sources/software/remoteinput"
 )
 
 type Range struct{ Min, Max int32 }

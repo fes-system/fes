@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/DeanoC/FogCast/kitlease"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/kitlease"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 const KitLeaseHeader = "X-FogCast-Kit-Lease"

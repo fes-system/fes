@@ -3,7 +3,7 @@ package shared
 import (
 	"strings"
 
-	"github.com/DeanoC/FogCast/hostclient"
+	"github.com/fes-system/fes/sources/software/hostclient"
 )
 
 // PrefetchOrder concatenates unique handles/ids in caller-supplied priority.

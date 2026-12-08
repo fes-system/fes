@@ -629,7 +629,7 @@ The caller's private `077` umask does not change those final artifact modes;
 image assembly still requires exact `0555` directories and `0444` members.
 
 Appliance release manifests and immutable image storage form the independent
-Go module `github.com/DeanoC/FogCast/appliance` in `appliance/`. The store lives
+Go module `github.com/fes-system/fes/sources/software/appliance` in `appliance/`. The store lives
 in `appliance/store`; both boot selection and target update handling consume
 that single implementation. Format 1 is manifest format `1.0`. A manifest may
 omit `manifest_format`; readers treat that as `1.0`. `manifest_format` is

@@ -6,9 +6,9 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/DeanoC/FogCast/fogcast"
-	"github.com/DeanoC/FogCast/internal/version"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/fogcast"
+	"github.com/fes-system/fes/sources/software/internal/version"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func registerStatusAndCatalogRoutes(mux *http.ServeMux, service Service) {

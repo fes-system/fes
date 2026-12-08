@@ -15,8 +15,8 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/DeanoC/FogCast/catalog"
 	"github.com/fes-system/fes/sources/fpga/expansion"
+	"github.com/fes-system/fes/sources/software/catalog"
 )
 
 func cliVideoArchive(t *testing.T) (string, []byte, catalog.CoreVideoPart) {

@@ -69,8 +69,8 @@ def build_go(snapshot, version, revision, env, board='de10-nano', *, fogcast_sou
     fogcast = Path(fogcast_source) if fogcast_source is not None else snapshot / 'sources/FogCast'
     destination = fogcast / 'bin'
     destination.mkdir(exist_ok=True)
-    flags = ('-s -w -X github.com/DeanoC/FogCast/internal/version.Version=' + version +
-             ' -X github.com/DeanoC/FogCast/internal/version.Revision=' + revision)
+    flags = ('-s -w -X github.com/fes-system/fes/sources/software/internal/version.Version=' + version +
+             ' -X github.com/fes-system/fes/sources/software/internal/version.Revision=' + revision)
     # fogcast-kit is cmd/fogcast-api built under the kit's name: a multi-call
     # binary whose `host` mode is the kit's FogCast host (#863 slice 5).
     for command, architecture, filename in (

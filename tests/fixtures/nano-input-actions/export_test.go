@@ -3,7 +3,7 @@ package nativefabric
 import (
 	"bytes"
 	"context"
-	"github.com/DeanoC/FogCast/ui/tenfoot"
+	"github.com/fes-system/fes/sources/software/ui/tenfoot"
 	"os"
 	"strconv"
 	"testing"

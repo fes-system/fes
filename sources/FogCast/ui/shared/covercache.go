@@ -6,7 +6,7 @@ import (
 	"image"
 	"sync"
 
-	"github.com/DeanoC/FogCast/hostclient"
+	"github.com/fes-system/fes/sources/software/hostclient"
 )
 
 var errNoArtwork = errors.New("artwork is unavailable")

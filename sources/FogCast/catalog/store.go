@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 	_ "modernc.org/sqlite"
 )
 

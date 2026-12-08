@@ -16,9 +16,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DeanoC/FogCast/corecatalog"
 	"github.com/fes-system/fes/platform/embedded/tamago/block"
 	"github.com/fes-system/fes/platform/embedded/tamago/fat"
+	"github.com/fes-system/fes/sources/software/corecatalog"
 )
 
 const InstallContentRoot = "FES/CONTENT"

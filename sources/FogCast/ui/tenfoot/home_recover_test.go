@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/ui/rooms"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 // Home fails on demand: "sort" arms it, and the next draw either spins past

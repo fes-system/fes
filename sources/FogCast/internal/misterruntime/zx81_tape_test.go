@@ -9,7 +9,7 @@ import (
 	"syscall"
 	"testing"
 
-	"github.com/DeanoC/FogCast/internal/misterruntime"
+	"github.com/fes-system/fes/sources/software/internal/misterruntime"
 )
 
 type zx81CaptureControl struct {

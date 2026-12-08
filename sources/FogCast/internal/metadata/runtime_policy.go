@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func (r *metadataRuntime) policyBefore(key string) error {

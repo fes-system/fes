@@ -17,10 +17,10 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/DeanoC/FogCast/corepackage"
 	g "github.com/fes-system/fes/platform/embedded/tamago/embeddedcontrol/generated"
 	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
 	"github.com/fes-system/fes/platform/embedded/tamago/scanout"
+	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
 func compiledMenuFor(t *testing.T, l *ProgramLoader) CompiledMenuProgram {

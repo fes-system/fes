@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	contract "github.com/DeanoC/FogCast/kitlease"
+	contract "github.com/fes-system/fes/sources/software/kitlease"
 	"golang.org/x/sys/unix"
 )
 

@@ -14,7 +14,7 @@ import (
 	"strings"
 	"syscall"
 
-	release "github.com/DeanoC/FogCast/appliance"
+	release "github.com/fes-system/fes/sources/software/appliance"
 	"golang.org/x/sys/unix"
 )
 
