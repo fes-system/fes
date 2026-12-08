@@ -10,6 +10,7 @@ import (
 	"errors"
 	"io"
 
+	"github.com/DeanoC/FogCast/corepackage"
 	"github.com/fes-system/fes/platform/embedded/tamago/computer"
 	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
 	"github.com/fes-system/fes/platform/embedded/tamago/fabricmodel"
@@ -216,8 +217,11 @@ type selectedProgram struct {
 	hasHPSWindow     bool
 	hasAtaPaged      bool
 	hasFirmware      bool
+	descriptor       corepackage.Descriptor
 	media0Format     string
+	media0BaseSHA    string
 	media1Format     string
+	media1BaseSHA    string
 	media1Req        packagestore.TapeRequest
 }
 

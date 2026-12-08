@@ -321,3 +321,56 @@ func TestServerIOErrorsAndValidation(t *testing.T) {
 		t.Fatalf("expected CheckError to retain first IO error")
 	}
 }
+
+func TestNoDirtyChunkEvictionWithoutDeltaStore(t *testing.T) {
+	sectors := generated.FesDe25AtaPagedMinSectors * 2
+	baseBytes := makeTestBaseImage(sectors)
+	reg := make([]byte, generated.FesDe25AtaPagedWindowBytes)
+	srv, err := Open(reg, nil, BytesBaseImage{Data: baseBytes}, sectors, nil)
+	if err != nil {
+		t.Fatalf("Open failed: %v", err)
+	}
+
+	writeLBA := func(seq uint32, lba uint64, val uint32) uint32 {
+		var sec [SectorBytes]byte
+		binary.LittleEndian.PutUint32(sec[:4], val)
+		copy(reg[generated.FesDe25AtaPagedDataOffset:], sec[:])
+		binary.LittleEndian.PutUint64(reg[generated.FesDe25AtaPagedRequestOffset:], issueRequest(seq, generated.FesDe25AtaPagedOpWrite, lba))
+		handled, err := srv.ServiceOnce(context.Background())
+		if !handled {
+			t.Fatalf("expected write seq=%d handled", seq)
+		}
+		_ = err
+		return uint32(binary.LittleEndian.Uint64(reg[generated.FesDe25AtaPagedResponseOffset:]) >> 32)
+	}
+
+	// Fill all MaxResidentDirtyChunks (16) dirty chunks when delta store is nil.
+	seq := uint32(1)
+	for i := 0; i < MaxResidentDirtyChunks; i++ {
+		lba := uint64(i * ChunkSectors)
+		if st := writeLBA(seq, lba, uint32(0xbeef0000)+uint32(i)); st != generated.FesDe25AtaPagedStatusOk {
+			t.Fatalf("write chunk %d failed with status=%d", i, st)
+		}
+		seq++
+	}
+
+	// Writing a 17th distinct chunk must fail instead of discarding chunk 0.
+	if st := writeLBA(seq, uint64(MaxResidentDirtyChunks*ChunkSectors), 0xdead9999); st != generated.FesDe25AtaPagedStatusIoError {
+		t.Fatalf("17th dirty chunk status=%d, want StatusIoError (%d)", st, generated.FesDe25AtaPagedStatusIoError)
+	}
+	seq++
+
+	// Rewriting chunk 0 still succeeds and all 16 acknowledged dirty chunks remain intact.
+	if st := writeLBA(seq, 1, 0xcafe0000); st != generated.FesDe25AtaPagedStatusOk {
+		t.Fatalf("rewrite within resident dirty chunk 0 failed status=%d", st)
+	}
+	seq++
+	binary.LittleEndian.PutUint64(reg[generated.FesDe25AtaPagedRequestOffset:], issueRequest(seq, generated.FesDe25AtaPagedOpRead, 0))
+	if handled, err := srv.ServiceOnce(context.Background()); !handled || err != nil {
+		t.Fatalf("read chunk 0 failed: handled=%v err=%v", handled, err)
+	}
+	got := binary.LittleEndian.Uint32(reg[generated.FesDe25AtaPagedDataOffset:])
+	if got != 0xbeef0000 {
+		t.Fatalf("resident dirty chunk 0 lost after full cache: got 0x%x want 0xbeef0000", got)
+	}
+}

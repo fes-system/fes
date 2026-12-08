@@ -7,10 +7,12 @@ import (
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"hash/crc32"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -791,14 +793,11 @@ func TestDE25StandardCoreLifecycleWindowATAAndMediaAPI(t *testing.T) {
 	_ = crc32.ChecksumIEEE(pcxtPort.mediaUnits[0].data)
 	saveReq, _ := http.NewRequest(http.MethodPost, "http://native.invalid/api/v1/session/media/save", strings.NewReader(`{"unit":0}`))
 	saveResp, err := backend.RoundTrip(saveReq)
-	if err != nil || saveResp.StatusCode != 200 {
-		var body []byte
-		if saveResp != nil && saveResp.Body != nil {
-			buf := new(bytes.Buffer)
-			_, _ = buf.ReadFrom(saveResp.Body)
-			body = buf.Bytes()
-		}
-		t.Fatalf("media save failed: resp=%v err=%v body=%s", saveResp, err, string(body))
+	if err != nil || saveResp.StatusCode != http.StatusConflict {
+		t.Fatalf("expected read-only media save failure (409), got resp=%v err=%v", saveResp, err)
+	}
+	if pcxtPort.mediaUnits[0].frozen || !pcxtPort.mediaUnits[0].dirty {
+		t.Fatalf("expected read-only media save to resume (frozen=%v dirty=%v)", pcxtPort.mediaUnits[0].frozen, pcxtPort.mediaUnits[0].dirty)
 	}
 
 	ejectReq, _ := http.NewRequest(http.MethodPost, "http://native.invalid/api/v1/session/media/eject", strings.NewReader(`{"unit":0}`))
@@ -865,3 +864,291 @@ func (m *fakeWindowMem) Slice(offset, length uint64) ([]byte, error) {
 }
 
 func (m *fakeWindowMem) Barrier() {}
+
+type rwStandardFS struct {
+	fstest.MapFS
+}
+
+func (r *rwStandardFS) MkdirAll(ctx context.Context, name string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	r.MapFS[name] = &fstest.MapFile{Mode: fs.ModeDir | 0o755}
+	return nil
+}
+
+func (r *rwStandardFS) ReplaceFile(ctx context.Context, name string, data []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	r.MapFS[name] = &fstest.MapFile{Data: bytes.Clone(data), Mode: 0o644}
+	return nil
+}
+
+func makeStandardSNA48() []byte {
+	const size = 27 + 3*(16<<10)
+	buf := make([]byte, size)
+	buf[0] = 0x3f
+	buf[19] = 0x04
+	buf[25] = 1
+	binary.LittleEndian.PutUint16(buf[23:25], 0x5ffe)
+	binary.LittleEndian.PutUint16(buf[27+0x1ffe:27+0x2000], 0x8123)
+	return buf
+}
+
+func makeStandardSNA128() []byte {
+	const size = 27 + 3*(16<<10) + 4 + 5*(16<<10)
+	buf := make([]byte, size)
+	buf[0] = 0x3f
+	buf[19] = 0x04
+	buf[25] = 1
+	binary.LittleEndian.PutUint16(buf[23:25], 0x8000)
+	binary.LittleEndian.PutUint16(buf[27+3*(16<<10):], 0x9000)
+	return buf
+}
+
+func TestDE25StandardCodexReviewParityFixes(t *testing.T) {
+	r, _ := mixedMenuTest(t)
+	loader, err := r.f.loader.WithDE25StandardCores()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rwFS := &rwStandardFS{MapFS: r.f.files.files}
+	sl := &sharedTestLease{r: r.f.lease.r}
+	sl.r.Shared = true
+	store, err := packagestore.New(rwFS, sl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := r.f.s
+	svc.state.loader = loader
+	svc.state.store = store
+
+	pcxtSpec, ok := runtimeadmission.FindDE25StandardCore("fes.pcxt-dos")
+	if !ok {
+		t.Fatal("missing fes.pcxt-dos spec")
+	}
+	floppyA := bytes.Repeat([]byte{0x11, 0x22}, int(cg.FesComputerPcxtFloppyBytes)/2)
+	floppyAReq := packagestore.TapeRequest{
+		Path:   "FES/FLOPPYA.IMG",
+		Format: packagestore.PcxtFloppyFormat,
+		SHA256: fmt.Sprintf("%x", sha256.Sum256(floppyA)),
+		Size:   int64(len(floppyA)),
+	}
+	reqA, filesA, _, _ := standardPackageFixture(t, loader, pcxtSpec, int(pcxtSpec.FirmwareBytes[0]), floppyAReq, packagestore.TapeRequest{})
+	filesA[floppyAReq.Path] = floppyA
+	for k, v := range filesA {
+		rwFS.MapFS[k] = &fstest.MapFile{Data: v}
+	}
+
+	// Second catalog entry sharing the EXACT same core package, different floppy image.
+	floppyB := bytes.Repeat([]byte{0x33, 0x44}, int(cg.FesComputerPcxtFloppyBytes)/2)
+	floppyBReq := packagestore.TapeRequest{
+		Path:   "FES/FLOPPYB.IMG",
+		Format: packagestore.PcxtFloppyFormat,
+		SHA256: fmt.Sprintf("%x", sha256.Sum256(floppyB)),
+		Size:   int64(len(floppyB)),
+	}
+	rwFS.MapFS[floppyBReq.Path] = &fstest.MapFile{Data: floppyB}
+	reqB := reqA
+	reqB.Tape = floppyBReq
+
+	// Spectrum fixture with valid 48K .sna and 128K .sna test images.
+	specSpec, ok := runtimeadmission.FindDE25StandardCore("fes.spectrum")
+	if !ok {
+		t.Fatal("missing fes.spectrum spec")
+	}
+	sna48 := makeStandardSNA48()
+	sna48Req := packagestore.TapeRequest{
+		Path:   "FES/GAME48.SNA",
+		Format: packagestore.SpectrumSnapshotFormat,
+		SHA256: fmt.Sprintf("%x", sha256.Sum256(sna48)),
+		Size:   int64(len(sna48)),
+	}
+	reqSpec48, filesSpec, _, _ := standardPackageFixture(t, loader, specSpec, int(specSpec.FirmwareBytes[0]), sna48Req, packagestore.TapeRequest{})
+	filesSpec[sna48Req.Path] = sna48
+	for k, v := range filesSpec {
+		rwFS.MapFS[k] = &fstest.MapFile{Data: v}
+	}
+
+	pcxtMinor, pcxtCaps, _ := runtimeadmission.DE25StandardCoreCapabilities("fes.pcxt-dos")
+	pcxtPort := newStandardMockPort(r.f.cpu.computerCPU, pcxtMinor, pcxtCaps, "0123456789abcdef0123456789abcdef", computer.PcxtMachineLayout.WordCount)
+	pcxtPort.fwExpectedBytes = uint32(pcxtSpec.FirmwareBytes[0])
+	pcxtPort.fwState = uint16(cg.FesFirmwareUploadStateEmpty)
+	pcxtPort.mediaMin = cg.FesComputerPcxtFloppyBytes
+	pcxtPort.mediaMax = cg.FesComputerPcxtFloppyBytes
+	pcxtPort.dataTag = uint16(cg.FesComputerPcxtMachineTag)
+	pcxtPort.dataMajor = computer.PcxtMachineLayout.Major
+	pcxtPort.dataMinor = computer.PcxtMachineLayout.Minor
+	r.f.cpu.port = pcxtPort
+	r.f.loader.boot.cpu = &batchedStandardCPU{reloadCPU: r.f.cpu, port: pcxtPort}
+
+	winMem := &fakeWindowMem{buf: make([]byte, int(cg.FesDe25AtaPagedWindowOffset)+int(cg.FesDe25AtaPagedWindowBytes))}
+	winIO := &fakeWindowIO{regs: map[uint32]uint32{
+		cg.FesDe25HpsWindowIdOffset:      cg.FesDe25HpsWindowIdentity,
+		cg.FesDe25HpsWindowVersionOffset: cg.FesDe25HpsWindowVersion,
+		cg.FesDe25HpsWindowStatusOffset:  cg.FesDe25HpsWindowStatusHeld | cg.FesDe25HpsWindowStatusDrained,
+	}}
+	if err := svc.SetHPSWindowOpener(func(ctx context.Context, gen uint64, span uint64) (*hpswindow.Window, error) {
+		return hpswindow.Open(winIO, winMem, hpswindow.GrantConfig{Base: 0x2000_0000, Span: uint64(len(winMem.buf)), Generation: gen})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SetWallClock(func() time.Time { return time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC) }); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Verify PC386 ATA delta base mismatch is rejected cleanly.
+	pc386Spec, _ := runtimeadmission.FindDE25StandardCore("fes.pc386")
+	ataDisk := make([]byte, int(cg.FesDe25AtaPagedMinBytes))
+	ataReq := packagestore.TapeRequest{
+		Path:   "FES/HD_MISMATCH.IMG",
+		Format: packagestore.AtaDiskFormat,
+		SHA256: fmt.Sprintf("%x", sha256.Sum256(ataDisk)),
+		Size:   int64(len(ataDisk)),
+	}
+	req386, files386, _, _ := standardPackageFixture(t, loader, pc386Spec, int(pc386Spec.FirmwareBytes[0]), packagestore.TapeRequest{}, ataReq)
+	files386[ataReq.Path] = ataDisk
+	for k, v := range files386 {
+		rwFS.MapFS[k] = &fstest.MapFile{Data: v}
+	}
+	plan386, err := loader.Preflight(func() *packagestore.Selection {
+		s, e := store.Retain(t.Context(), req386)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return s
+	}())
+	if err != nil {
+		t.Fatal(err)
+	}
+	badAtaKey := svc.state.mediaSaveKey(plan386.Identity(), 1, ataReq.SHA256)
+	rwFS.MapFS["FES/SAVES/"+badAtaKey] = &fstest.MapFile{Mode: fs.ModeDir | 0o755}
+	rwFS.MapFS["FES/SAVES/"+badAtaKey+"/COMMIT.JSN"] = &fstest.MapFile{Data: []byte(`{"sectors":2048,"cylinders":2,"heads":16,"sectors_per_track":63,"crc":0,"flags":0,"base_sha256":"deadbeef"}`)}
+
+	backend, err := NewProgramBackend(svc, []ProgramEntry{
+		{ID: "pcxt-a", Title: "PC/XT A", Request: reqA},
+		{ID: "pcxt-b", Title: "PC/XT B", Request: reqB},
+		{ID: "spec-sna48", Title: "Spectrum SNA48", Request: reqSpec48},
+		{ID: "pc386-mismatch", Title: "PC/386 Mismatch", Request: req386},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	postJSON := func(path, body string) *http.Response {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodPost, "http://native.invalid"+path, strings.NewReader(body))
+		resp, err := backend.RoundTrip(req)
+		if err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		return resp
+	}
+
+	// 1. Launch pcxt-a: mutate persistence word + dirty floppy, live-save floppy, then stop.
+	if resp := postJSON("/api/v1/session/launch", `{"game_id":"pcxt-a"}`); resp.StatusCode != 200 {
+		t.Fatalf("pcxt-a launch failed: %d", resp.StatusCode)
+	}
+	pcxtPort.dataWords[cg.FesComputerPcxtVideoCardIndex] = 1
+	pcxtPort.mediaUnits[0].dirty = true
+	pcxtPort.mediaUnits[0].data[0] = 0xaa
+	if resp := postJSON("/api/v1/session/media/save", `{"unit":0}`); resp.StatusCode != 200 {
+		t.Fatalf("writable media/save failed: %d", resp.StatusCode)
+	}
+	if pcxtPort.mediaUnits[0].dirty || pcxtPort.mediaUnits[0].frozen {
+		t.Fatalf("writable media/save left dirty=%v frozen=%v; expected both cleared", pcxtPort.mediaUnits[0].dirty, pcxtPort.mediaUnits[0].frozen)
+	}
+	if resp := postJSON("/api/v1/session/stop", `{}`); resp.StatusCode != 200 {
+		t.Fatalf("pcxt-a stop failed: %d", resp.StatusCode)
+	}
+
+	// Clear mock RAM/words to simulate fresh FPGA core reload, then launch pcxt-b (same core+package, different floppy):
+	// floppy B must NOT load floppy A's saved bytes, while saved machine words restore.
+	pcxtPort.fwState = uint16(cg.FesFirmwareUploadStateEmpty)
+	pcxtPort.fwBuf = nil
+	pcxtPort.fwBegin = [2]uint16{}
+	pcxtPort.mediaUnits[0].data = nil
+	pcxtPort.mediaUnits[0].dirty = false
+	pcxtPort.dataWords = [72]uint16{}
+	if resp := postJSON("/api/v1/session/launch", `{"game_id":"pcxt-b"}`); resp.StatusCode != 200 {
+		buf := new(bytes.Buffer)
+		_, _ = buf.ReadFrom(resp.Body)
+		t.Fatalf("pcxt-b launch failed: %d body=%s status=%+v", resp.StatusCode, buf.String(), svc.Status())
+	}
+	if pcxtPort.dataWords[cg.FesComputerPcxtVideoCardIndex] != 1 {
+		t.Fatalf("persistence words lost on stop/relaunch: got 0x%x want 1", pcxtPort.dataWords[cg.FesComputerPcxtVideoCardIndex])
+	}
+	if pcxtPort.mediaUnits[0].data[0] != 0x33 {
+		t.Fatalf("cross-medium save leak: pcxt-b got byte 0x%x want 0x33", pcxtPort.mediaUnits[0].data[0])
+	}
+	if resp := postJSON("/api/v1/session/stop", `{}`); resp.StatusCode != 200 {
+		t.Fatalf("pcxt-b stop failed: %d", resp.StatusCode)
+	}
+
+	// Relaunch pcxt-a: verify floppy A's saved byte (0xaa) restores.
+	pcxtPort.fwState = uint16(cg.FesFirmwareUploadStateEmpty)
+	pcxtPort.fwBuf = nil
+	pcxtPort.fwBegin = [2]uint16{}
+	pcxtPort.mediaUnits[0].data = nil
+	pcxtPort.mediaUnits[0].dirty = false
+	if resp := postJSON("/api/v1/session/launch", `{"game_id":"pcxt-a"}`); resp.StatusCode != 200 {
+		t.Fatalf("pcxt-a relaunch failed: %d", resp.StatusCode)
+	}
+	if pcxtPort.mediaUnits[0].data[0] != 0xaa {
+		t.Fatalf("expected floppy A saved byte 0xaa, got 0x%x", pcxtPort.mediaUnits[0].data[0])
+	}
+	if resp := postJSON("/api/v1/session/stop", `{}`); resp.StatusCode != 200 {
+		t.Fatalf("pcxt-a relaunch stop failed: %d", resp.StatusCode)
+	}
+
+	// 3. Spectrum .sna conversion (48K -> ZXRS) & 128K .sna rejection on 48K core.
+	specMinor, specCaps, _ := runtimeadmission.DE25StandardCoreCapabilities("fes.spectrum")
+	specPort := newStandardMockPort(r.f.cpu.computerCPU, specMinor, specCaps, "0123456789abcdef0123456789abcdef", 0)
+	specPort.fwExpectedBytes = uint32(specSpec.FirmwareBytes[0])
+	specPort.fwState = uint16(cg.FesFirmwareUploadStateEmpty)
+	specPort.mediaMin = cg.FesComputerSpectrumTapeMinBytes
+	specPort.mediaMax = cg.FesComputerSpectrumTapeMaxBytes
+	r.f.cpu.port = specPort
+	r.f.loader.boot.cpu = &batchedStandardCPU{reloadCPU: r.f.cpu, port: specPort}
+
+	if resp := postJSON("/api/v1/session/launch", `{"game_id":"spec-sna48"}`); resp.StatusCode != 200 {
+		t.Fatalf("spec-sna48 launch failed: %d", resp.StatusCode)
+	}
+	if len(specPort.mediaUnits[0].data) < 8 || string(specPort.mediaUnits[0].data[:4]) != "ZXRS" {
+		t.Fatalf("expected .sna to convert to ZXRS stream, got %x", specPort.mediaUnits[0].data[:min(8, len(specPort.mediaUnits[0].data))])
+	}
+	sna128 := makeStandardSNA128()
+	swap128Body := fmt.Sprintf(`{"unit":0,"format":%q,"data_base64":%q}`, packagestore.SpectrumSnapshotFormat, base64.StdEncoding.EncodeToString(sna128))
+	if resp := postJSON("/api/v1/session/media/swap", swap128Body); resp.StatusCode == 200 {
+		t.Fatalf("expected 128K .sna swap on 48K Spectrum core to fail")
+	}
+	if resp := postJSON("/api/v1/session/stop", `{}`); resp.StatusCode != 200 {
+		t.Fatalf("spec-sna48 stop failed: %d", resp.StatusCode)
+	}
+
+	// Also verify 128K .sna is rejected during Preflight on 48K Spectrum core.
+	sna128Req := packagestore.TapeRequest{
+		Path:   "FES/GAME128.SNA",
+		Format: packagestore.SpectrumSnapshotFormat,
+		SHA256: fmt.Sprintf("%x", sha256.Sum256(sna128)),
+		Size:   int64(len(sna128)),
+	}
+	reqSpec128, files128, _, _ := standardPackageFixture(t, loader, specSpec, int(specSpec.FirmwareBytes[0]), sna128Req, packagestore.TapeRequest{})
+	files128[sna128Req.Path] = sna128
+	for k, v := range files128 {
+		rwFS.MapFS[k] = &fstest.MapFile{Data: v}
+	}
+	sel128, err := store.Retain(t.Context(), reqSpec128)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loader.Preflight(sel128); err == nil {
+		t.Fatalf("expected Preflight to reject 128K .sna on 48K-only fes.spectrum")
+	}
+
+	// 4. ATA base_sha256 mismatch must fail launch instead of mounting stale deltas.
+	if resp := postJSON("/api/v1/session/launch", `{"game_id":"pc386-mismatch"}`); resp.StatusCode == 200 {
+		t.Fatalf("expected ATA base_sha256 mismatch to reject launch")
+	}
+}

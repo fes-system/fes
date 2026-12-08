@@ -27,8 +27,9 @@ const (
 )
 
 var (
-	ErrInvalidImage = errors.New("atapaged: invalid ATA image geometry or region")
-	ErrServerClosed = errors.New("atapaged: server stopped")
+	ErrInvalidImage   = errors.New("atapaged: invalid ATA image geometry or region")
+	ErrServerClosed   = errors.New("atapaged: server stopped")
+	ErrDirtyCacheFull = errors.New("atapaged: dirty chunk cache full without backing delta store")
 )
 
 // BaseImage provides random-access reads over the read-only base disk image.
@@ -66,6 +67,7 @@ type CommittedState struct {
 	SectorsPerTrack uint16 `json:"sectors_per_track"`
 	CRC             uint32 `json:"crc"`
 	Flags           uint16 `json:"flags"`
+	BaseSHA256      string `json:"base_sha256,omitempty"`
 }
 
 // DeltaStore persists copy-on-write 64 KiB ATA chunks and committed metadata.
@@ -517,18 +519,21 @@ func (s *Server) readSectorLocked(ctx context.Context, lba uint32, dst []byte) e
 
 func (s *Server) evictOldestDirtyIfNeededLocked(ctx context.Context) error {
 	for s.dirtyCountLocked() >= MaxResidentDirtyChunks && len(s.dirtyOrder) > 0 {
+		if s.store == nil {
+			return ErrDirtyCacheFull
+		}
 		victimIdx := s.dirtyOrder[0]
-		s.dirtyOrder = s.dirtyOrder[1:]
 		victim, ok := s.chunks[victimIdx]
-		if !ok {
+		if !ok || !victim.dirty {
+			s.dirtyOrder = s.dirtyOrder[1:]
+			delete(s.chunks, victimIdx)
 			continue
 		}
-		if victim.dirty && s.store != nil {
-			if err := s.store.SaveChunk(ctx, victimIdx, victim.data); err != nil {
-				return err
-			}
-			victim.dirty = false
+		if err := s.store.SaveChunk(ctx, victimIdx, victim.data); err != nil {
+			return err
 		}
+		victim.dirty = false
+		s.dirtyOrder = s.dirtyOrder[1:]
 		delete(s.chunks, victimIdx)
 	}
 	return nil

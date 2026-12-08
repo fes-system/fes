@@ -160,7 +160,7 @@ func (l *ProgramLoader) preflightDE25Standard(selection *packagestore.Selection)
 		l.planCache.put(key, payload, shell.configuration.CoreSHA384, shell.configuration.ChunkSHA384)
 	}
 
-	tape, disk, media0Fmt, media1Fmt, media1Req, err := admitStandardInitialMedia(selection, d, capabilities, hasWindow, hasAta)
+	tape, disk, media0Fmt, media0BaseSHA, media1Fmt, media1BaseSHA, media1Req, err := admitStandardInitialMedia(selection, d, capabilities, hasWindow, hasAta)
 	if err != nil {
 		return nil, err
 	}
@@ -197,13 +197,16 @@ func (l *ProgramLoader) preflightDE25Standard(selection *packagestore.Selection)
 		},
 		controlRaw:   shell.raw,
 		computerRaw:  shell.raw,
-		firmware:     firmware,
-		tape:         tape,
-		disk:         disk,
-		media0Format: media0Fmt,
-		media1Format: media1Fmt,
-		media1Req:    media1Req,
-		romReceipt:   r.ROMReceiptSHA256,
+		firmware:      firmware,
+		descriptor:    d,
+		tape:          tape,
+		disk:          disk,
+		media0Format:  media0Fmt,
+		media0BaseSHA: media0BaseSHA,
+		media1Format:  media1Fmt,
+		media1BaseSHA: media1BaseSHA,
+		media1Req:     media1Req,
+		romReceipt:    r.ROMReceiptSHA256,
 	}
 	digest, ok := decodeSHA256Hex(shell.configuration.CoreSHA256)
 	return &StoredConfigurationPlan{state: &storedConfigurationPlan{
@@ -218,58 +221,79 @@ func (l *ProgramLoader) preflightDE25Standard(selection *packagestore.Selection)
 	}}, nil
 }
 
-func admitStandardInitialMedia(selection *packagestore.Selection, d corepackage.Descriptor, capabilities uint32, hasWindow, hasAta bool) (tape, disk []byte, media0Fmt, media1Fmt string, media1Req packagestore.TapeRequest, err error) {
+func sha256HexBytes(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+func admitStandardInitialMedia(selection *packagestore.Selection, d corepackage.Descriptor, capabilities uint32, hasWindow, hasAta bool) (tape, disk []byte, media0Fmt, media0BaseSHA, media1Fmt, media1BaseSHA string, media1Req packagestore.TapeRequest, err error) {
 	unit0 := selection.Tape()
 	unit0Fmt := selection.TapeFormat()
 	if len(unit0) != 0 {
+		media0BaseSHA = sha256HexBytes(unit0)
 		switch unit0Fmt {
 		case "":
 			if capabilities&cg.FesComputerCapabilityMediaZx81Tape == 0 {
-				return nil, nil, "", "", packagestore.TapeRequest{}, errors.New("native fabric: ZX81 tape requires cassette media capability")
+				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: ZX81 tape requires cassette media capability")
 			}
 			tape = unit0
 			media0Fmt = ""
 		case packagestore.SpectrumTapeFormat:
 			if !protocol.DeclaresSpectrumTape(d) {
-				return nil, nil, "", "", packagestore.TapeRequest{}, errors.New("native fabric: Spectrum tape requires a declared Spectrum cassette unit")
+				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: Spectrum tape requires a declared Spectrum cassette unit")
 			}
 			tape, err = protocol.ConvertSpectrumTape(unit0, computer.MaxInitialSpectrumTapeBytes)
 			if err != nil {
-				return nil, nil, "", "", packagestore.TapeRequest{}, errors.Join(errors.New("native fabric: Spectrum tape conversion"), err)
+				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.Join(errors.New("native fabric: Spectrum tape conversion"), err)
 			}
 			media0Fmt = packagestore.SpectrumTapeFormat
-		case packagestore.SpectrumFullTapeFormat, packagestore.SpectrumSnapshotFormat:
+		case packagestore.SpectrumFullTapeFormat:
 			if capabilities&cg.FesComputerCapabilityMediaSpectrumTape == 0 {
-				return nil, nil, "", "", packagestore.TapeRequest{}, errors.New("native fabric: Spectrum media requires cassette capability")
+				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: Spectrum media requires cassette capability")
 			}
 			tape = unit0
 			media0Fmt = unit0Fmt
+		case packagestore.SpectrumSnapshotFormat:
+			if capabilities&cg.FesComputerCapabilityMediaSpectrumTape == 0 {
+				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: Spectrum snapshot requires cassette capability")
+			}
+			machine, zxrs, snapErr := computer.ConvertSpectrumSNA(unit0)
+			if snapErr != nil {
+				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.Join(errors.New("native fabric: Spectrum snapshot conversion"), snapErr)
+			}
+			if !computer.SpectrumSnapshotMachineSupported(d, machine) {
+				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, fmt.Errorf("native fabric: core %s does not support Spectrum snapshot machine class %d", d.Core.ID, machine)
+			}
+			tape = zxrs
+			media0Fmt = unit0Fmt
 		case packagestore.SpectrumDiskFormat:
 			if !hasMediaCapability(capabilities, cg.FesComputerCapabilityMediaSpectrumDisk) && d.Core.ID != "fes.spectrum-plus3" {
-				return nil, nil, "", "", packagestore.TapeRequest{}, errors.New("native fabric: Spectrum disk requires fes.spectrum-plus3")
+				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: Spectrum disk requires fes.spectrum-plus3")
 			}
 			tape = unit0
 			media0Fmt = unit0Fmt
 		case packagestore.C64DiskFormat:
 			if capabilities&cg.FesComputerCapabilityMediaC64Disk == 0 || len(unit0) != int(cg.FesComputerC64DiskBytes) {
-				return nil, nil, "", "", packagestore.TapeRequest{}, errors.New("native fabric: C64 initial media requires a declared 35-track D64 unit")
+				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: C64 initial media requires a declared 35-track D64 unit")
 			}
 			disk = unit0
 			media1Fmt = packagestore.C64DiskFormat
+			media1BaseSHA = media0BaseSHA
+			media0BaseSHA = ""
 		case packagestore.AtariStFloppyFormat:
 			if capabilities&cg.FesComputerCapabilityMediaAtariStFloppy == 0 || !computer.AtariStSizeAdmitted(uint32(len(unit0)), capabilities&cg.FesComputerCapabilityMediaAtariStFloppyGeometry != 0) {
-				return nil, nil, "", "", packagestore.TapeRequest{}, errors.New("native fabric: invalid Atari ST floppy geometry or capability")
+				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: invalid Atari ST floppy geometry or capability")
 			}
 			tape = unit0
 			media0Fmt = unit0Fmt
 		case packagestore.PcxtFloppyFormat:
 			if capabilities&(cg.FesComputerCapabilityMediaPcxtFloppy|cg.FesComputerCapabilityMediaPcFloppy) == 0 || len(unit0) == 0 || len(unit0)%512 != 0 {
-				return nil, nil, "", "", packagestore.TapeRequest{}, errors.New("native fabric: invalid PC floppy size or capability")
+				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: invalid PC floppy size or capability")
 			}
 			tape = unit0
 			media0Fmt = unit0Fmt
 		default:
-			return nil, nil, "", "", packagestore.TapeRequest{}, fmt.Errorf("native fabric: unsupported unit-0 media format %q", unit0Fmt)
+			return nil, nil, "", "", "", "", packagestore.TapeRequest{}, fmt.Errorf("native fabric: unsupported unit-0 media format %q", unit0Fmt)
 		}
 	}
 
@@ -280,36 +304,41 @@ func admitStandardInitialMedia(selection *packagestore.Selection, d corepackage.
 		switch unit1Fmt {
 		case packagestore.AtaDiskFormat:
 			if !hasAta || !hasWindow {
-				return nil, nil, "", "", packagestore.TapeRequest{}, errors.New("native fabric: ATA disk requires paged ATA and HPS window interfaces")
+				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: ATA disk requires paged ATA and HPS window interfaces")
 			}
 			media1Fmt = packagestore.AtaDiskFormat
+			media1BaseSHA = unit1Req.SHA256
 			media1Req = unit1Req
 		case packagestore.AtariStFloppyFormat:
 			if capabilities&cg.FesComputerCapabilityMediaAtariStFloppy == 0 || !computer.AtariStSizeAdmitted(uint32(len(unit1)), capabilities&cg.FesComputerCapabilityMediaAtariStFloppyGeometry != 0) {
-				return nil, nil, "", "", packagestore.TapeRequest{}, errors.New("native fabric: invalid Atari ST unit-1 floppy geometry or capability")
+				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: invalid Atari ST unit-1 floppy geometry or capability")
 			}
 			disk = unit1
 			media1Fmt = unit1Fmt
+			media1BaseSHA = sha256HexBytes(unit1)
 		case packagestore.PcxtFloppyFormat:
 			if capabilities&(cg.FesComputerCapabilityMediaPcxtFloppy|cg.FesComputerCapabilityMediaPcFloppy) == 0 || len(unit1) == 0 || len(unit1)%512 != 0 {
-				return nil, nil, "", "", packagestore.TapeRequest{}, errors.New("native fabric: invalid PC unit-1 floppy size or capability")
+				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: invalid PC unit-1 floppy size or capability")
 			}
 			disk = unit1
 			media1Fmt = unit1Fmt
+			media1BaseSHA = sha256HexBytes(unit1)
 		case packagestore.SpectrumDiskFormat:
 			disk = unit1
 			media1Fmt = unit1Fmt
+			media1BaseSHA = sha256HexBytes(unit1)
 		case packagestore.C64DiskFormat:
 			if capabilities&cg.FesComputerCapabilityMediaC64Disk == 0 || len(unit1) != int(cg.FesComputerC64DiskBytes) {
-				return nil, nil, "", "", packagestore.TapeRequest{}, errors.New("native fabric: invalid C64 D64 unit-1 media")
+				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: invalid C64 D64 unit-1 media")
 			}
 			disk = unit1
 			media1Fmt = unit1Fmt
+			media1BaseSHA = sha256HexBytes(unit1)
 		default:
-			return nil, nil, "", "", packagestore.TapeRequest{}, fmt.Errorf("native fabric: unsupported unit-1 media format %q", unit1Fmt)
+			return nil, nil, "", "", "", "", packagestore.TapeRequest{}, fmt.Errorf("native fabric: unsupported unit-1 media format %q", unit1Fmt)
 		}
 	}
-	return tape, disk, media0Fmt, media1Fmt, media1Req, nil
+	return tape, disk, media0Fmt, media0BaseSHA, media1Fmt, media1BaseSHA, media1Req, nil
 }
 
 func hasMediaCapability(caps, flag uint32) bool {

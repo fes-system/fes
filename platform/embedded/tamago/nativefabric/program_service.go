@@ -473,8 +473,8 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 	control, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	// Before closing control bridges, hold the core and capture dirty machine
-	// words, writable unit media, and paged ATA dirty chunks.
+	// Before holding execution, capture dirty machine persistence words (which
+	// require unheld execution). Then hold the core to capture writable media.
 	var capturedWords []uint16
 	capturedLayout := p.dataLayout
 	capturedSaveKey := p.dataSaveKey
@@ -482,18 +482,28 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 	var capturedMediaKeys [2]string
 	if p.computer != nil && !p.closed {
 		c := p.computer.Computer()
-		if err := c.Hold(control); err == nil {
-			if capturedLayout.WordCount > 0 && capturedSaveKey != "" {
-				if words, capErr := c.CaptureData(control, capturedLayout); capErr == nil {
-					capturedWords = words
-				}
+		if capturedLayout.WordCount > 0 && capturedSaveKey != "" {
+			words, capErr := c.CaptureData(control, capturedLayout)
+			if capErr != nil {
+				return ComputerObservation{}, p.fail(fmt.Errorf("native program service: persistence capture failed: %w", capErr))
 			}
-			for u := uint8(0); u < 2; u++ {
-				if p.mediaUnits[u].mounted {
-					if data, dirty, capErr := c.CaptureWritableMedia(control, u); capErr == nil && dirty && len(data) > 0 {
-						capturedMedia[u] = data
-						capturedMediaKeys[u] = p.mediaSaveKey(view.Identity, u)
+			capturedWords = words
+		}
+		if holdErr := c.Hold(control); holdErr != nil {
+			return ComputerObservation{}, p.fail(holdErr)
+		}
+		for u := uint8(0); u < 2; u++ {
+			if p.mediaUnits[u].mounted {
+				data, dirty, capErr := c.CaptureWritableMedia(control, u)
+				if capErr != nil {
+					if errors.Is(capErr, computer.ErrArgument) {
+						continue
 					}
+					return ComputerObservation{}, p.fail(capErr)
+				}
+				if dirty && len(data) > 0 {
+					capturedMedia[u] = data
+					capturedMediaKeys[u] = p.mediaSaveKey(view.Identity, u, p.mediaUnits[u].baseSHA256)
 				}
 			}
 		}
