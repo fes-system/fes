@@ -38,7 +38,9 @@ module fes_sh4_icache (
     state_t state;
     (* ramstyle = "M20K" *) logic [31:0] words [0:2047];
     (* ramstyle = "M20K" *) logic [18:0] tags [0:255];
+`ifndef FES_DE25_ICACHE_VALIDITY_TDP
     logic [255:0] valid_lines;
+`endif
     logic [31:1] pc;
     logic [7:0] index;
     logic [10:0] ram_read_addr, ram_write_addr;
@@ -46,12 +48,16 @@ module fes_sh4_icache (
     logic start_array, array_update, array_word_write, array_tag_write;
     logic [31:0] word_q;
     logic [18:0] tag_q;
+`ifndef FES_DE25_ICACHE_VALIDITY_TDP
     logic [15:0] valid_bank_bits;
     logic [3:0] valid_bank_select;
+`endif
     logic line_valid_q, use_cache;
     logic valid_write, valid_value;
+`ifndef FES_DE25_ICACHE_VALIDITY_TDP
     logic [15:0] valid_write_bank, valid_write_line;
     logic [15:0] invalidate_bank, invalidate_line;
+`endif
     logic [2:0] fill_word;
     logic start_lookup, start_ram_read, fill, last_fill;
     logic [4:0] checked_operand_a [0:1], refill_operand_a [0:1];
@@ -88,8 +94,18 @@ module fes_sh4_icache (
     assign ram_write_addr = array_word_write ? array_address : {index, fill_word};
     assign tag_read_addr = ram_read_addr[10:3];
     assign tag_write_addr = array_tag_write ? array_address[12:5] : index;
+`ifdef FES_DE25_ICACHE_VALIDITY_TDP
+    // The primitive Q is consumed only after a registered lookup. Keep the
+    // old validity at ARRAY_DONE even if an idle-port write perturbs Q.
+    logic array_valid_q;
+    always_ff @(posedge clk)
+        if (state == ARRAY_ACCESS) array_valid_q <= line_valid_q;
+    assign array_rdata = array_data ? word_q :
+                         {3'b0, tag_q, 9'b0, state == ARRAY_DONE ? array_valid_q : line_valid_q};
+`else
     assign line_valid_q = valid_bank_bits[valid_bank_select];
     assign array_rdata = array_data ? word_q : {3'b0, tag_q, 9'b0, line_valid_q};
+`endif
     assign fill = state == REPLY && response_valid && use_cache && !flush;
     assign last_fill = fill && fill_word == 3'd7;
     assign read_valid = state == REQUEST && !flush;
@@ -98,14 +114,18 @@ module fes_sh4_icache (
     // The following CPU capture edge already consumes the selector. Keep
     // both lane decodes and both sources independent of this output mux.
     assign {a_from_gbr, a_register} = operand_a_from_refill ? refill_operand_a[pc[1]] : checked_operand_a[pc[1]];
+`ifndef FES_DE25_ICACHE_VALIDITY_TDP
     assign invalidate_bank = invalidate ? 16'b1 << invalidate_index[7:4] : 16'b0;
     assign invalidate_line = 16'b1 << invalidate_index[3:0];
+`endif
 
     always_ff @(posedge clk) begin
         if (start_ram_read) begin
             word_q <= words[ram_read_addr];
             tag_q <= tags[tag_read_addr];
+`ifndef FES_DE25_ICACHE_VALIDITY_TDP
             valid_bank_select <= tag_read_addr[7:4];
+`endif
         end
         if (fill || array_word_write)
             words[ram_write_addr] <= array_word_write ? array_wdata : response_data;
@@ -137,6 +157,17 @@ module fes_sh4_icache (
         end
     end
 
+`ifdef FES_DE25_ICACHE_VALIDITY_TDP
+    logic [7:0] valid_write_index;
+    fes_icache_validity_banks validity(
+        .clk,.reset,.invalidate_all,.snoop(invalidate),.snoop_index(invalidate_index),
+        .update(valid_write),.update_value(valid_value),.update_index(valid_write_index),
+        .lookup(start_ram_read),.lookup_index(tag_read_addr),.lookup_value(line_valid_q)
+    );
+`ifdef VERILATOR
+    always @(posedge clk) assert (!(start_ram_read && valid_write));
+`endif
+`else
     // Read one bit from each bank alongside the M20K lookup. Select the
     // bank in the tag-check or array-access cycle, without another fetch cycle.
     for (genvar bank = 0; bank < 16; ++bank) begin : valid_banks
@@ -160,14 +191,19 @@ module fes_sh4_icache (
             end
         end
     end
+`endif
 
     always_ff @(posedge clk) begin
         // Only the pending bit carries the late flush/match qualification.
         // A pending update always uses the candidate from that same edge.
         valid_write <= 1'b0;
         valid_value <= state == REPLY || (state == ARRAY_ACCESS && array_wdata[0]);
+`ifdef FES_DE25_ICACHE_VALIDITY_TDP
+        valid_write_index <= state == ARRAY_ACCESS ? array_address[12:5] : index;
+`else
         valid_write_bank <= 16'b1 << (state == ARRAY_ACCESS ? array_address[12:9] : index[7:4]);
         valid_write_line <= 16'b1 << (state == ARRAY_ACCESS ? array_address[8:5] : index[3:0]);
+`endif
         if (reset) begin
             state <= LOOKUP;
         end else begin
@@ -223,3 +259,82 @@ module fes_sh4_icache (
         end
     end
 endmodule
+`ifdef FES_DE25_ICACHE_VALIDITY_TDP
+
+/* verilator lint_off DECLFILENAME */
+module fes_icache_validity_banks (
+    input logic clk, reset, invalidate_all,
+    input logic snoop,
+    input logic [7:0] snoop_index,
+    input logic update, update_value,
+    input logic [7:0] update_index,
+    input logic lookup,
+    input logic [7:0] lookup_index,
+    output logic lookup_value
+);
+    logic [15:0] group_live;
+    logic clear_pending;
+    logic [7:0] clear_index;
+    logic zero_q;
+    logic [3:0] read_bank_q;
+    wire [15:0] bank_q;
+
+    wire write_local=update && !reset && !invalidate_all &&
+                     !(snoop && snoop_index==update_index);
+    wire initialize=write_local && update_value && !group_live[update_index[7:4]];
+    wire read_zero=!group_live[lookup_index[7:4]] ||
+                   (clear_pending && clear_index==lookup_index);
+    always_ff @(posedge clk) begin
+        if (reset || invalidate_all) group_live<='0;
+        else if (initialize) group_live[update_index[7:4]]<=1;
+        clear_pending<=snoop && !reset && !invalidate_all;
+        if (snoop) clear_index<=snoop_index;
+        if (lookup) begin
+            zero_q<=read_zero;
+            read_bank_q<=lookup_index[3:0];
+        end
+    end
+    assign lookup_value=!zero_q && bank_q[read_bank_q];
+    for (genvar n=0;n<16;n++) begin : bank
+        localparam logic [3:0] LANE=4'(n);
+        wire local_write=write_local && (initialize || LANE==update_index[3:0]);
+        wire local_read=lookup && !read_zero && LANE==lookup_index[3:0];
+        wire clear_write=clear_pending && !reset && !invalidate_all && LANE==clear_index[3:0] &&
+                         !(local_write && clear_index[7:4]==update_index[7:4]);
+        wire [3:0] addr_a=local_write ? update_index[7:4] : lookup_index[7:4];
+        wire q;
+        /* verilator lint_off PINCONNECTEMPTY */
+        altsyncram #(
+            .intended_device_family("Agilex 5"), .ram_block_type("M20K"),
+            .operation_mode("BIDIR_DUAL_PORT"), .lpm_type("altsyncram"),
+            .width_a(1), .widthad_a(4), .numwords_a(16), .width_byteena_a(1),
+            .width_b(1), .widthad_b(4), .numwords_b(16), .width_byteena_b(1),
+            .address_reg_b("CLOCK0"), .indata_reg_b("CLOCK0"),
+            .wrcontrol_wraddress_reg_b("CLOCK0"), .rdcontrol_reg_b("CLOCK0"),
+            .outdata_reg_a("UNREGISTERED"), .outdata_reg_b("UNREGISTERED"),
+            .outdata_aclr_a("NONE"), .outdata_aclr_b("NONE"),
+            .clock_enable_input_a("BYPASS"), .clock_enable_input_b("BYPASS"),
+            .clock_enable_output_a("BYPASS"), .clock_enable_output_b("BYPASS"),
+            .power_up_uninitialized("TRUE"), .read_during_write_mode_mixed_ports("DONT_CARE")
+        ) ram (
+            .clock0(clk), .clock1(1'b1),
+            .address_a(addr_a), .data_a(update_value && LANE==update_index[3:0]),
+            .wren_a(local_write), .rden_a(local_read), .q_a(q),
+            .address_b(clear_index[7:4]), .data_b(1'b0),
+            .wren_b(clear_write), .rden_b(1'b0), .q_b(),
+            .aclr0(1'b0), .aclr1(1'b0), .addressstall_a(1'b0), .addressstall_b(1'b0),
+            .byteena_a(1'b1), .byteena_b(1'b1),
+            .clocken0(1'b1), .clocken1(1'b1), .clocken2(1'b1), .clocken3(1'b1), .eccstatus()
+        );
+        /* verilator lint_on PINCONNECTEMPTY */
+        assign bank_q[n]=q;
+`ifdef VERILATOR
+        always @(posedge clk) begin
+            assert (!(local_write && local_read));
+            assert (!(clear_write && (local_write || local_read) && addr_a==clear_index[7:4]));
+        end
+`endif
+    end
+endmodule
+/* verilator lint_on DECLFILENAME */
+`endif

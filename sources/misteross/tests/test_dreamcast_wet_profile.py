@@ -717,6 +717,89 @@ class DreamcastWetProfileTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "MMU CAM M20K cannot be packaged or sealed"):
             managed.signoff.record_audio(diagnostic)
 
+    def test_icache_validity_tdp_is_private_and_bound_to_design_identity(self):
+        opt = ["--output", "unused-result", "--vendor-archive", "unused-vendor.zip"]
+        flag = "--icache-validity-tdp"
+        self.assertFalse(managed.parse_args(["project", *opt]).icache_validity_tdp)
+        self.assertTrue(managed.parse_args(["project", *opt, flag]).icache_validity_tdp)
+        audio = ["--wip", "--native-aica", "--aica-sdram", "--aica-audio"]
+        self.assertTrue(managed.parse_args(["synth", *opt, *audio, flag]).icache_validity_tdp)
+        for action, extra in (("build", []), ("project", ["--package"]), ("synth", [*audio, "--package"])):
+            with self.subTest(action=action), redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+                managed.parse_args([action, *opt, flag, *extra])
+        with self.assertRaisesRegex(ValueError, "I-cache validity TDP is synthesis-only"):
+            managed.build(SimpleNamespace(icache_validity_tdp=True, holly_stream_reciprocal=False,
+                                          action="build", package=False), None, None, None)
+        for key in (build.ICACHE_VALIDITY_KEY, build.ICACHE_VALIDITY_SHA_KEY):
+            diagnostic = {"parameters": {key: "experimental"}}
+            with self.assertRaisesRegex(ValueError, "cannot export a package"):
+                managed.package_manifest(json.dumps(diagnostic), Path("unused"), wip=True, live_video=True)
+            with self.assertRaisesRegex(ValueError, "cannot be packaged or sealed"):
+                managed.signoff.record_audio(diagnostic)
+
+        abi = managed.menu.ABI
+        rtl = "cores/fes-common/rtl/sh4/" + build.ICACHE_VALIDITY_RTL
+        closure = {name: sha256((managed.ROOT / name).read_bytes()).hexdigest()
+                   for name in (managed.RECIPE, abi, rtl)}
+        envelope = dict(format=2, toolchain="quartus", repository="https://github.com/fes-system/fes",
+                        revision="1"*40, source_path="sources/misteross",
+                        abi_definition=abi, abi_definition_sha256=closure[abi],
+                        dependencies={}, tools={"quartus": "fixture"}, parameters={})
+        with patch.object(managed.menu, "create_build_record", return_value=json.dumps(envelope)), \
+                patch.object(managed.menu, "captured_source_closure", return_value=(sorted(closure), closure)):
+            def record(selected):
+                return managed.build_record(SimpleNamespace(capture=lambda _: {}), envelope["repository"],
+                                            envelope["revision"], {}, {}, 4, icache_validity_tdp=selected)
+
+            off, on = [json.loads(record(value)) for value in (False, True)]
+            self.assertEqual(off["source_inputs"], on["source_inputs"])
+            self.assertNotEqual(off["identities"]["design"], on["identities"]["design"])
+            self.assertEqual(off["identities"]["toolchain"], on["identities"]["toolchain"])
+            self.assertNotIn(build.ICACHE_VALIDITY_KEY, off["parameters"])
+            self.assertEqual(on["parameters"][build.ICACHE_VALIDITY_KEY], build.ICACHE_VALIDITY_POLICY)
+            self.assertEqual(on["parameters"][build.ICACHE_VALIDITY_SHA_KEY], closure[rtl])
+            closure[rtl] = "b"*64
+            with self.assertRaisesRegex(ValueError, "unreviewed Dreamcast I-cache validity RTL"):
+                record(True)
+
+    def test_icache_validity_tdp_exact_staged_source_and_qsf(self):
+        rtl = build.ICACHE_VALIDITY_RTL
+        captured = "cores/fes-common/rtl/sh4/" + rtl
+        raw = (managed.ROOT / captured).read_bytes()
+        digest = sha256(raw).hexdigest()
+        marker = build.icache_validity_record(digest)
+        macro = build.ICACHE_VALIDITY_MACRO
+        local_name = build.PROJECT + ".qsf"
+        assign = "set_global_assignment -name SYSTEMVERILOG_FILE "
+        inner = (macro + "\n" + assign + rtl + "\n").encode()
+        staged = ("\n".join((managed.GAPC_NATIVE_LAST, managed.GAPC_NATIVE_OLD_OPT,
+                            macro, assign + "dreamcast/" + rtl)) + "\n").encode()
+        fields = {"parameters": marker, "source_inputs": {captured: digest}}
+        with tempfile.TemporaryDirectory() as temp:
+            project = Path(temp) / "project"
+            local = project / "dreamcast"
+            local.mkdir(parents=True)
+            (local / rtl).write_bytes(raw)
+            (local / local_name).write_bytes(inner)
+            qsf = project / "golden_top.qsf"
+            qsf.write_bytes(staged)
+            inputs = {"dreamcast": {**marker, "qsf_sha256": sha256(staged).hexdigest(),
+                       "board_inputs": {**marker, "source_sha256": {rtl: digest,
+                                       local_name: sha256(inner).hexdigest()}}}}
+            (project.parent / "inputs.json").write_text(json.dumps(inputs))
+            verify = managed.verify_icache_validity_inputs
+            self.assertEqual(verify(project, fields, staged_qsf=staged), digest)
+            qsf.write_bytes(staged + b"set_global_assignment -name SDC_FILE extra.sdc\n")
+            with self.assertRaisesRegex(ValueError, "unexpected native"):
+                verify(project, fields, staged_qsf=staged)
+            qsf.write_bytes(staged + macro.encode() + b"\n")
+            with self.assertRaisesRegex(ValueError, "I-cache validity macro"):
+                verify(project, fields)
+            qsf.write_bytes(staged)
+            (local / rtl).write_bytes(raw + b"\n")
+            with self.assertRaisesRegex(ValueError, "unreviewed Dreamcast I-cache validity RTL"):
+                verify(project, fields)
+
     def test_mmu_cam_compile_binding(self):
         rtl_name = build.MMU_CAM_RTL
         policy = {"sh4_mmu_cam_storage": build.MMU_CAM_POLICY}
