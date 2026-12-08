@@ -6,9 +6,9 @@ FES moves guest video scaling, pixel processing, and CRT simulation off FPGA log
 
 This document records:
 
-1. **Phase 1 (implemented in software)**: An in-process `libmister-runtime` capture-to-scanout pipeline on the existing sealed DE25 `fes.pc386` bitstream (`de25-linux-computer-v1` + `fes.capture.pc386-native` 1.0 + `fes.video.session-display` 1.0).
-2. **Phase 2 (RTL + kernel roadmap)**: Removing `pc386_presenter`, breaking Phase 1's 30.0 Hz scanout ceiling, adding FPGA-to-HPS frame/scanline interrupts, and enabling strip/beam-raced sub-frame latency.
-3. **Phase 3 (CPU NEON CRT roadmap)**: Real-time scanlines, aperture grille / shadow mask LUTs, bloom/halation, and curvature on the dedicated Cortex-A76 core.
+1. **Phase 1 (PR #70 — `cpu_hdmi_capture_path`)**: An in-process `libmister-runtime` capture-to-scanout pipeline on the existing sealed DE25 `fes.pc386` bitstream (`de25-linux-computer-v1` + `fes.capture.pc386-native` 1.0 + `fes.video.session-display` 1.0), establishing 30.0 Hz DOOM scanout (`6.30 ms` bilinear `scale_write`) and zero-reboot lifecycle ownership.
+2. **Phase 2 (PR #71 — `cpu_hdmi_low_latency`)**: DE25-derived RTL low-latency enhancements (`COMPLETE_FRAME_ACK=0` early back-slot handoff, `TRAILER+3` stripe watermark every 16 lines, slot-0 `TRAILER+4` `"RAST"` raster beacon, and `suppress_presenter` DDR port-2 gating) plus `stripe` and out-of-order hazard-aware `beam` delivery modes — breaking the 30 Hz ceiling up to **70.23 fps** (`0` `slot_races`, `0.788 ms` min stripe-to-scanout) on `de25-cbl`.
+3. **Phase 3 (PR #71 — `cpu_hdmi_low_latency`)**: Real-time L1-cached AArch64 NEON CRT effects (`scanlines`, `grille`, `shadow_mask`, `crt_full` with vectorized 5-tap separable bloom/halation) running within the 60 Hz (`16.67 ms`) frame budget on Cortex-A76 core 3 with **0 hardware underflows** across all modes and presets.
 
 ---
 
@@ -92,48 +92,87 @@ Observations from silicon:
 
 ---
 
-## Phase 2: RTL and Kernel Plan (Removing `pc386_presenter` and Reaching 60/70 Hz)
+## Phase 2: DE25 RTL + `stripe` & Out-of-Order `beam` Modes
 
-Once Phase 1 confirms A76 scaling headroom and DDR bandwidth on DE25:
+### Implemented DE25 RTL (`sources/misteross/boards/de25nano/`, DE10 `cores/fes-pc386/rtl/` untouched)
 
-1. **Remove `pc386_presenter` from DE25 `fes.pc386`**:
-   - Eliminates `pc386_presenter` (`826` ALMs, `8` M10K line buffers, `5` DSP blocks in the Cyclone V reference baseline recorded in `sources/misteross/docs/pc386-machine-design.md`) and removes up to `~74 MB/s` of DDR port 2 presenter read traffic alongside ~`221 MB/s` when/if alpha-plane overlay composition also moves to the CPU.
-2. **Break the 30.0 Hz scanout ceiling (two options)**:
-   - **Option A — 3-slot scanout ring (12 MiB grant)**: Adds a 3rd `4 MiB` scanout slot so the CPU always has one free write slot while scanout holds one live front slot and one queued `pending` slot, letting CPU prepare frame N+2 during frame N+1 and flip on every VSYNC (**60.0 Hz**).
-   - **Option B — Early back-slot handoff (`frame_end` / `current_slot` ACK)**: Keeps the 2-slot 8 MiB grant, releases software's back slot as soon as `FETCH -> DISPLAY` updates `current_slot` cleanly at active-frame start (`frame_end`, `v = 0`), giving the CPU ~`16.0 ms` of active scan time to render and queue the next flip before the next `v = 720` `DRAIN -> START` latch.
-3. **FPGA-to-HPS VSYNC / programmable scanline IRQ**:
-   - Wire an interrupt from `fes_de25_scanout` (`blank_start` / configurable raster line `v`) to the HPS GIC and expose `poll()` / `epoll()` wakeup in `image/kernel/de25-dma/de25_dma.c`, eliminating `poll_us` busy/sleep polling jitter and idle CPU wakeups.
-4. **Sub-frame latency via beam-raced strip capture & optional 70 Hz mode**:
-   - Emit intermediate row-band completion markers in `pc386_vga_scanout.sv` (`FVC1` strip sequence / row count in the trailer cache line) and trigger a mid-frame scanline IRQ before `v = 720` so A76 scales finished top bands just ahead of scanout, reducing glass-to-glass latency below 1 frame (~3–5 ms target) while optionally negotiating 70 Hz HDMI output matching native DOS VGA cadence on supporting sinks.
-5. **Retire FPGA alpha blend plane**:
-   - Once all DE25 cores move presentation/overlay compositing to the CPU scanout ring, retire the FPGA alpha-blend plane (`fes.video.blend-plane`) for those cores so only thin raw scanout remains in fabric.
+1. **Early back-slot handoff (`COMPLETE_FRAME_ACK=0`)**:
+   - `fes_menu_video.v`, `fes_de25_scanout.v`, `fes_de25_session_display.v`, and `fes_de25_pc386_standard.v` default `COMPLETE_FRAME_ACK` to `0` on DE25 `pc386`, releasing software's back slot as soon as `FETCH -> DISPLAY` updates `current_slot` instead of holding it through the full frame. Breaks Phase 1's 30.0 Hz ceiling cleanly on the existing 2-slot 8 MiB grant without kernel ABI changes.
+2. **Sub-frame stripe progress watermark (`TRAILER+3`)**:
+   - `boards/de25nano/pc386/derive.py` extends `pc386_vga_scanout.sv` cleanly for DE25 while leaving DE10 `cores/fes-pc386/rtl/` byte-for-byte untouched.
+   - Publishes `{frame_token, width, height, write_line}` atomically via seqlock (`TRAILER+2` / `TRAILER+3`, where `kProgressLoWord = 8`, `kProgressHiWord = 9`) every 16 written capture lines so the CPU knows immediately when a stripe's source rows (`SourceRowsForBand`) are resident in DDR without waiting for the entire guest frame.
+3. **Slot-0 HDMI raster beacon (`TRAILER+4`, `"RAST"`)**:
+   - `fes_de25_session_display.v`, `fes_de25_scanout.v`, and `fes_de25_pc386_standard.v` forward the 720p60 active scanout vertical line (`video_v`) into slot 0's trailer (`kBeaconWord = 10`, magic `0x54534152` `"RAST"` at `kBeaconMagicWord = 11`), updated every 16 HDMI scanlines across a toggle/grey CDC boundary (`pc386-clocks.sdc` false-path constrained).
+   - `CpuHdmiWorker::RasterEstimator` interpolates line position between beacons at `kRasterLineNs = 22,222 ns` (`750` lines × `22.22 us` = `16.67 ms`).
+4. **Presenter DDR port-2 suppression (`suppress_presenter`)**:
+   - The derived DE25 `pc386_presenter.sv` has a `suppress_ddr` input that stops its DDR port-2 reads (`~74 MB/s`) and blanks the machine picture while sync keeps running.
+   - `fes_de25_pc386_standard.v` ties `suppress_presenter` to `1'b0`. Driving it from `ui_active` blanked the machine picture under any session-plane client: the Tenfoot surround and the room overlay cut the machine out of the plane with alpha 0. Suppression needs an explicit CPU-HDMI scanout-ownership control before it can be re-enabled.
 
-### Stripe / Sub-Frame Beam-Racing Architecture
+### Delivery Modes (`--mode frame|stripe|beam --stripes 1..16`)
 
-Because `CpuHdmiScaler::ScaleFrame` scales sequentially in `y` (`oy = 0..719`) using sliding 2-row L1 buffers (`ScaleBand` / `SourceRowsForBand`), splitting a frame into `N = 8` output stripes of `90` lines (`50` VGA source lines each at `400` lines/frame) divides per-update NEON work cleanly: at the measured Cortex-A76 core 3 speed (`7.62 ms` bilinear / `4.37 ms` nearest for `720 x 400`, `6.30 ms` bilinear / `3.05 ms` nearest for `320 x 400`), one 90-line stripe takes **`~0.79 ms` (`bilinear`) / `~0.38 ms` (`nearest`)** vs `~1.8–2.1 ms` per 50 VGA input scanlines (`~14.3 ms` active frame @ `70 Hz`).
+`CpuHdmiWorker` (`sources/libmister-runtime/src/linux/cpu_hdmi.cpp`) supports three runtime modes controlled over CLI (`mister-runtime cpu-hdmi-start`) and Protocol 2 (`op: "cpu_hdmi_start"`):
 
-| Mode | Frame Cadence & Sync | Glass-to-Glass Latency | Tear Behavior |
-| --- | --- | --- | --- |
-| **1. Full-frame 60 Hz** (`COMPLETE_FRAME_ACK=0` or 3-slot ring) | Full `FVC1` frame wait -> full scale -> VSYNC flip | ~25–30 ms | Completely tear-free |
-| **2. Hybrid stripe-capture + VSYNC flip** | Scale stripe `k` as VGA writes stripe `k`, flip finished frame at VSYNC | **~10–18 ms** (`scale_write` overlapped inside VGA active frame) | **Completely tear-free** even for 70 Hz VGA -> 60 Hz HDMI |
-| **3. Beam-raced stripe-in + stripe-out** (`ScaleBand` chasing live `raster_v`) | Scale + store directly into live scanout slot ahead of HDMI `raster_v` | **~3–4 ms** (< 1/4 frame) | Tear-free when guest & HDMI are rate-matched/genlocked (60 Hz consoles, or 70 Hz VGA -> 70 Hz/VRR HDMI); shows a rolling ~10 Hz beat tear if chasing 70 Hz VGA directly into a fixed 60 Hz scanout slot |
+1. **`frame` (full-frame double-buffered)**: Waits for committed `FVC1` frame, runs full-frame `ScaleFrame`, calls `Present()` (with `COMPLETE_FRAME_ACK=0`: **60.00 Hz** on DOOM `320x400`, `0` underflows).
+2. **`stripe` (capture-raced + tear-free VSYNC flip)**: Picks newest `frame_valid` capture slot (including active `in_progress` slots), scales each partition `0..stripes-1` via `ScaleBand` as soon as `write_line >= sy_end` (overlapping DDR scaling inside VGA active scan), then calls `Present()` (`0` underflows, **0.788 ms** min / **0.806 ms** avg `stripe_to_scanout` on DOOM `320x400`).
+3. **`beam` (out-of-order hazard-aware stripe-in + stripe-out)**:
+   - Performs one initial `Present()` to latch scanout slot 0, then renders directly into the active scanout slot without per-frame `Present()` waits, polling `Hardware::PollMenuScanout` every 15 frames / 250 ms for health and cumulative underflow accounting (falling back automatically to double-buffered `Present()` if `"RAST"` beacon is absent).
+   - Uses a `remaining_mask` out-of-order scheduler across `0..stripes-1`: on each pass, immediately scales and stores the first capture-ready stripe whose output band `[oy_begin, oy_end)` is free of the active HDMI raster hazard window (`[est_v - 4, est_v + 16]`), only sleeping when *all* capture-ready remaining stripes fall inside the beam guard window. That eliminates sequential beam-chase stalls, driving DOOM `320x400` to **70.23 fps** (`0` `slot_races`, `0` skipped frames, `min_beam_margin_lines = 5`).
 
 **Seam overlap rules (`SourceRowsForBand`)**:
-- `nearest`: zero overlap across adjacent output stripes (`0` extra rows).
-- `bilinear`: at most 1 overlapping source row (`~35 us` at `70 Hz` VGA) at stripe boundaries, computed deterministically by `CpuHdmiScaler::SourceRowsForBand()`.
-- Future Phase 3 CRT bloom/halation (`R`-row vertical kernel radius): waits `R` extra output rows (`~150–300 us` for `R = 6..12`) before committing the final blurred pixels of stripe `k`.
-
-**Minimal RTL support needed for Phase 2 stripes**:
-1. `pc386_vga_scanout.sv`: maintain an 8-byte capture progress watermark (`{frame_token, write_line}`) in the trailer cache line (updated every 32–40 completed burst lines, ~15 LUTs, 0 M10K/DSP) alongside a live read-only register or scanline IRQ.
-2. `fes_de25_scanout.v`: expose read-only `RASTER_V` / `RASTER_H`, programmable scanline IRQ (`blank_start` + mid-frame stripes), and `COMPLETE_FRAME_ACK=0` (or optional single-buffer chase mode once genlocked/70 Hz).
+- `nearest`: zero overlap across adjacent output stripes.
+- `bilinear`: at most 1 overlapping source row at stripe boundaries.
+- `crt_full`: adds `kBloomRadiusY = 4` output rows of vertical halo overlap above and below each band so `ScaleBand` across any `stripes` count (`1..16`) is 100% bit-exact with `ScaleFrame`.
 
 ---
 
-## Phase 3: CPU NEON CRT Effects Roadmap
+## Phase 3: Real-Time AArch64 NEON CRT Pipeline
 
-Gated on Phase 1's measured `scale_write` budget on Cortex-A76 (target `< 6 ms` at 60 Hz to preserve `> 10 ms` headroom for effects and OS jitter, or `< 4 ms` per frame under beam-raced scanout):
+Controlled via `--crt none|scanlines|grille|shadow_mask|crt_full` in `CpuHdmiScaler`:
 
-1. **Integer-ratio scanline modulation**: Per-output-row luminance attenuation driven by fractional vertical phase (`y_w_` / sub-line distance), applied via NEON `vmulq`/`vqrdmulhq` on L1 `out_row_` before the `stp q0, q1` DDR write burst.
-2. **RGB aperture grille / shadow mask**: Repeat small tile/pattern LUT rows in L1 cache (e.g., 3/4/6-pixel horizontal triad periods aligned cleanly at 1280p/960p or future 1080p) using NEON `vtbl`/`vld1` masks so no random DDR gathers occur.
-3. **Separable bloom / halation**: Downsample bright pixels from `h_row_` into an L1/L2 scratch buffer (`1/4` or `1/8` resolution), run separable horizontal + vertical NEON box/Gaussian passes, and additively blend back (`vqaddq_u8`) into `out_row_` prior to DDR store.
-4. **CRT barrel curvature**: Replace 1D horizontal/vertical LUTs in `CpuHdmiScaler` with precomputed chunked/band row-offset tables when geometry changes, preserving sequential DDR burst stores (`StoreScanoutRow`).
+1. **Integer-ratio vertical scanlines (`scanlines`, `grille`, `shadow_mask`, `crt_full`)**:
+   - `EnsureLuts` precomputes a 720-entry `scan_gain_[720]` L1 LUT modeling inter-scanline vertical distance (`kCrtMinScanlineGain = 120`..`255`) and two 960-pixel alternating triad mask LUT rows (`mask_row_[2][960]` for aperture grille `[255,196,196]` and staggered shadow mask).
+   - `ApplyCrtMaskRow` modulates 4 BGRA pixels per NEON iteration (`NeonScaleBytes`).
+2. **Vectorized 5-tap separable phosphor bloom / halation (`crt_full`)**:
+   - `ExtractBrightRow` downsamples 4-pixel horizontal blocks into 240 blocks using NEON `vld4q_u8` + `vpaddlq_u8` + `vqsub_u8(..., kCrtBloomThreshold)`.
+   - `BlurBloomHoriz` runs a NEON 5-tap `[1, 4, 6, 4, 1]` horizontal tent blur (`vrshrn_n_u16(..., 4)`) into a 9-row rolling ring (`bloom_h_ring_[9][240]`).
+   - `ScaleBand` reuses cached `scaled_ring_` + `bloom_h_ring_` entries whenever an integer-repeated vertical row (`yw == 0 || y0 == y1`) matches the prior row (~44% savings on `400 -> 720` scaling).
+   - `ApplyCrtMaskAndBloomRow` runs a 4-block (`16`-pixel) AArch64 NEON 5-tap vertical tent blur + strength scale (`kCrtBloomStrength = 96`) + `vdupq_laneq_u32` broadcast + `vqaddq_u8` additive glow, bit-exact with the scalar C++14 reference.
+
+---
+
+## Verification, Quartus Pro 26.3 Seal & Live Silicon Telemetry (`de25-cbl`)
+
+### Build, Simulation & Timing Seal Summary
+
+- **DE25 Python / Verilator unit tests**: `PYTHONPATH=sources/misteross python3 -m unittest discover -s sources/misteross/tests -p 'test_de25_*.py'` — **219 OK** (4 skipped), including `scanout/sim.py --case all` and `test_de25_pc386_low_latency.py`.
+- **Full 486SX FreeDOS Verilator system sim**: `pc386/sim.py --model 486sx --download` — **`PASS de25 system`** (176 frames, 0 underflows, 0 drops).
+- **Quartus Pro 26.3 Sealed Package**: `d235614c4121de3dc84cbc55316df2b47dcaf368daf3f94559d5304d4d30ae76.fcore` (`build_id = 5a04630a9417ed71bca2069062974d77`, `attempt-x_yi_xow`):
+  - **Timing closed**: `fes_machine_pll|machine_pll_outclk0` setup **+0.492 ns**, `video_clock` setup **+0.012 ns**, hold **0.000 ns**, `TNS: 0.000`, **0 unreviewed CDC findings**.
+  - **Utilization**: **36,929 / 46,800 ALMs (79%)**, 38,682 registers, 1,782,634 block memory bits (24%), 166 / 358 RAM blocks (46%), 23 / 188 DSPs (12%).
+- **Runtime / QEMU / TSan / Consistency**:
+  - `make -C sources/libmister-runtime -j4 test && make -C sources/libmister-runtime archive-audit` (`cpu_hdmi_test`, `active_tree_test`, `hardware support truth`).
+  - ThreadSanitizer (`cpu_hdmi_test`) and AArch64 Cortex-A76 NEON QEMU (`qemu-aarch64-static -cpu cortex-a76`, scalar-vs-NEON bit-exact across all 5 CRT presets + `ScaleBand` seam + out-of-order beam skip).
+  - `make check` (`81` generated consumers, `48` fixture copies, `0` copied source pins).
+
+### Live Silicon Benchmark on `de25-cbl` (`TRWU8CBL`, Cortex-A76 Core 3)
+
+Measured live on sealed `.fcore` `d235614c` + FreeDOS (`720 x 400` bilinear) and DOOM (`320 x 400` bilinear, `pmode.img`) with **0 underflows** across all 12 runs and clean zero-reboot teardown (`scripts/de25_restore.py` `"passed": true`, `boot_id` unchanged). **Run 1** (`b004e7fb1`) vs **Run 2** (`9812ba705`, vectorized NEON bloom tent + single-row bloom cache + out-of-order `remaining_mask` beam scheduler):
+
+| Workload / Mode / CRT | `scale_write` avg (Run 1 -> Run 2) | `frame_interval` / FPS (Run 1 -> Run 2) | `beam_waits` / `slot_races` (Run 2) | `capture_to_displayed` avg / `s2s` avg (Run 2) | `uf` |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| DOOM `frame` / `none` | 6.33 ms -> **6.332 ms** | 59.62 -> **60.00 fps** (`16.67 ms`) | 0 / 52 | 15.385 ms / — | 0 |
+| DOOM `stripe` / `none` | 6.45 ms -> **6.449 ms** | 60.00 -> **59.81 fps** (`16.72 ms`) | 0 / **0** | 16.723 ms / **0.806 ms** (`0.788` min) | 0 |
+| DOOM `beam` / `none` | 6.45 ms -> **6.456 ms** | 50.42 -> **70.23 fps** (`14.24 ms`) | **427** (was 2,421) / **0** (was 52) | **13.582 ms** / **0.984 ms** (`0.788` min, margin `5`) | 0 |
+| DOOM `beam` / `crt_full` | 16.90 ms -> **14.440 ms** | 46.21 -> **65.84 fps** (`15.19 ms`) | 119 / 11 (was 62) | **14.732 ms** / 6.423 ms (`1.755` min, margin `5`) | 0 |
+| FreeDOS `frame` / `none` | 7.66 ms -> **7.663 ms** | 52.76 -> **53.14 fps** (`18.82 ms`) | 0 / 30 (was 37) | 16.386 ms / — | 0 |
+| FreeDOS `stripe` / `none` | 7.82 ms -> **7.828 ms** | 52.71 -> **51.59 fps** (`19.38 ms`) | 0 / 50 | 18.045 ms / **0.978 ms** (`0.951` min) | 0 |
+| FreeDOS `beam` / `none` | 7.82 ms -> **7.835 ms** | 53.48 -> **58.14 fps** (`17.20 ms`) | **408** (was 1,645) / 62 | **13.775 ms** / **1.144 ms** (`0.949` min, margin `5`) | 0 |
+| FreeDOS `beam` / `scanlines` | 9.42 ms -> **9.404 ms** | 53.12 -> **57.38 fps** (`17.43 ms`) | 350 (was 1,335) / 55 | 14.026 ms / 1.362 ms (`1.147` min, margin `5`) | 0 |
+| FreeDOS `beam` / `grille` | 11.54 ms -> **11.489 ms** | 52.23 -> **59.84 fps** (`16.71 ms`) | 378 (was 1,480) / 43 | 14.248 ms / 1.660 ms (`1.406` min, margin `5`) | 0 |
+| FreeDOS `beam` / `shadow_mask` | 11.54 ms -> **11.484 ms** | 53.82 -> **57.62 fps** (`17.36 ms`) | 369 (was 1,440) / 52 | 14.309 ms / 1.658 ms (`1.407` min, margin `5`) | 0 |
+| FreeDOS `beam` / `crt_full` | 18.36 ms -> **15.900 ms** (`16.333` max) | 37.12 -> **53.41 fps** (`18.72 ms`) | 39 / 68 (was 103) | **16.331 ms** / 5.554 ms (`1.928` min, margin `6`) | 0 |
+| FreeDOS `stripe` / `crt_full` | 18.38 ms -> **15.915 ms** (`16.172` max) | 26.67 -> **29.06 fps** (`34.41 ms`) | 0 / 31 (was 48) | 31.782 ms / 1.990 ms (`1.925` min) | 0 |
+
+Key takeaways from Run 2 silicon telemetry:
+- **`crt_full` fits inside the 16.67 ms 60 Hz budget on single-core Cortex-A76**: `15.900 ms` avg / `16.333 ms` max on `720 x 400` bilinear and `14.440 ms` avg / `14.721 ms` max on `320 x 400` bilinear (`65.84 fps`!).
+- **Out-of-order `beam` scheduler locks DOOM 1:1 at 70 Hz**: `doom_beam_none` jumped from `50.42 fps` (52 races) to **`70.23 fps` (`0` races, `0` skipped frames)** while cutting `beam_waits` by **82%** (`2,421 -> 427`) and keeping minimum beam guard clearance at **5 scanlines**.

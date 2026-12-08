@@ -105,6 +105,9 @@ int CpuHdmiCommand(int argc, char** argv, mister::CpuHdmiAction action)
 			std::chrono::seconds(10));
 	}
 	std::string scale = "bilinear";
+	std::string mode = "frame";
+	unsigned long stripes = 8;
+	std::string crt = "none";
 	int cpu = -1;
 	bool realtime = true;
 	unsigned long poll_us = 100;
@@ -114,6 +117,24 @@ int CpuHdmiCommand(int argc, char** argv, mister::CpuHdmiAction action)
 			scale = argv[++i];
 			if (scale != "nearest" && scale != "bilinear") {
 				std::fputs("cpu-hdmi-start: --scale must be nearest or bilinear\n", stderr);
+				return 2;
+			}
+		} else if (arg == "--mode" && i + 1 < argc) {
+			mode = argv[++i];
+			if (mode != "frame" && mode != "stripe" && mode != "beam") {
+				std::fputs("cpu-hdmi-start: --mode must be frame, stripe, or beam\n", stderr);
+				return 2;
+			}
+		} else if (arg == "--stripes" && i + 1 < argc) {
+			if (!ParseUnsignedArg(argv[++i], 1, 16, &stripes)) {
+				std::fputs("cpu-hdmi-start: --stripes must be 1..16\n", stderr);
+				return 2;
+			}
+		} else if (arg == "--crt" && i + 1 < argc) {
+			crt = argv[++i];
+			if (crt != "none" && crt != "scanlines" && crt != "grille" &&
+				crt != "shadow_mask" && crt != "crt_full") {
+				std::fputs("cpu-hdmi-start: --crt must be none, scanlines, grille, shadow_mask, or crt_full\n", stderr);
 				return 2;
 			}
 		} else if (arg == "--cpu" && i + 1 < argc) {
@@ -131,11 +152,14 @@ int CpuHdmiCommand(int argc, char** argv, mister::CpuHdmiAction action)
 				return 2;
 			}
 		} else {
-			std::fputs("usage: mister-runtime cpu-hdmi-start [--scale nearest|bilinear] [--cpu N] [--no-rt] [--poll-us N]\n", stderr);
+			std::fputs("usage: mister-runtime cpu-hdmi-start [--scale nearest|bilinear] [--mode frame|stripe|beam] [--stripes N] [--crt none|scanlines|grille|shadow_mask|crt_full] [--cpu N] [--no-rt] [--poll-us N]\n", stderr);
 			return 2;
 		}
 	}
 	std::string request = "{\"protocol\":2,\"operation\":\"cpu_hdmi_start\",\"scale\":\"" + scale +
+		"\",\"mode\":\"" + mode +
+		"\",\"stripes\":" + std::to_string(stripes) +
+		",\"crt\":\"" + crt +
 		"\",\"realtime\":" + std::string(realtime ? "true" : "false") +
 		",\"poll_us\":" + std::to_string(poll_us);
 	if (cpu >= 0) request += ",\"cpu\":" + std::to_string(cpu);

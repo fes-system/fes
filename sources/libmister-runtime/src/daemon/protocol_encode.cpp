@@ -713,6 +713,28 @@ void AppendCpuHdmiStage(BoundedOutput* output, const char* name, const CpuHdmiSt
 	output->Append("}");
 }
 
+const char* CpuHdmiDeliveryModeName(CpuHdmiDeliveryMode mode)
+{
+	switch (mode) {
+	case CpuHdmiDeliveryMode::frame: return "frame";
+	case CpuHdmiDeliveryMode::stripe: return "stripe";
+	case CpuHdmiDeliveryMode::beam: return "beam";
+	}
+	return "frame";
+}
+
+const char* CpuHdmiCrtModeName(CpuHdmiCrtMode crt)
+{
+	switch (crt) {
+	case CpuHdmiCrtMode::none: return "none";
+	case CpuHdmiCrtMode::scanlines: return "scanlines";
+	case CpuHdmiCrtMode::grille: return "grille";
+	case CpuHdmiCrtMode::shadow_mask: return "shadow_mask";
+	case CpuHdmiCrtMode::crt_full: return "crt_full";
+	}
+	return "none";
+}
+
 void AppendCpuHdmi(BoundedOutput* output, const CpuHdmiStatus* cpu_hdmi)
 {
 	if (!cpu_hdmi) return;
@@ -724,10 +746,20 @@ void AppendCpuHdmi(BoundedOutput* output, const CpuHdmiStatus* cpu_hdmi)
 	}
 	output->Append(",\"scale\":");
 	AppendQuoted(output, cpu_hdmi->scale == CpuHdmiScaleMode::nearest ? "nearest" : "bilinear");
+	output->Append(",\"mode\":");
+	AppendQuoted(output, CpuHdmiDeliveryModeName(cpu_hdmi->mode));
+	output->Append(",\"stripes\":");
+	output->Append(std::to_string(cpu_hdmi->stripes));
+	output->Append(",\"crt\":");
+	AppendQuoted(output, CpuHdmiCrtModeName(cpu_hdmi->crt));
 	output->Append(",\"cpu\":");
 	output->Append(std::to_string(cpu_hdmi->cpu));
 	output->Append(",\"realtime_active\":");
 	output->Append(cpu_hdmi->realtime_active ? "true" : "false");
+	output->Append(",\"hardware_stripe_progress\":");
+	output->Append(cpu_hdmi->hardware_stripe_progress ? "true" : "false");
+	output->Append(",\"hardware_raster_beacon\":");
+	output->Append(cpu_hdmi->hardware_raster_beacon ? "true" : "false");
 	output->Append(",\"poll_us\":");
 	output->Append(std::to_string(cpu_hdmi->poll_us));
 	output->Append(",\"source_width\":");
@@ -746,10 +778,18 @@ void AppendCpuHdmi(BoundedOutput* output, const CpuHdmiStatus* cpu_hdmi)
 	output->Append(std::to_string(cpu_hdmi->slot_races));
 	output->Append(",\"underflows\":");
 	output->Append(std::to_string(cpu_hdmi->underflows));
+	output->Append(",\"stripes_rendered\":");
+	output->Append(std::to_string(cpu_hdmi->stripes_rendered));
+	output->Append(",\"beam_waits\":");
+	output->Append(std::to_string(cpu_hdmi->beam_waits));
+	output->Append(",\"min_beam_margin_lines\":");
+	output->Append(std::to_string(cpu_hdmi->min_beam_margin_lines));
 	output->Append(",\"last_source_sequence\":");
 	output->Append(std::to_string(cpu_hdmi->last_source_sequence));
 	output->Append(",\"last_displayed_sequence\":");
 	output->Append(std::to_string(cpu_hdmi->last_displayed_sequence));
+	output->Append(",\"last_raster_v\":");
+	output->Append(std::to_string(cpu_hdmi->last_raster_v));
 	AppendCpuHdmiStage(output, "capture_wait", cpu_hdmi->capture_wait);
 	AppendCpuHdmiStage(output, "scale_write", cpu_hdmi->scale_write);
 	AppendCpuHdmiStage(output, "publish", cpu_hdmi->publish);
@@ -757,6 +797,9 @@ void AppendCpuHdmi(BoundedOutput* output, const CpuHdmiStatus* cpu_hdmi)
 	AppendCpuHdmiStage(output, "capture_to_publish", cpu_hdmi->capture_to_publish);
 	AppendCpuHdmiStage(output, "capture_to_displayed", cpu_hdmi->capture_to_displayed);
 	AppendCpuHdmiStage(output, "frame_interval", cpu_hdmi->frame_interval);
+	AppendCpuHdmiStage(output, "stripe_wait", cpu_hdmi->stripe_wait);
+	AppendCpuHdmiStage(output, "beam_wait", cpu_hdmi->beam_wait);
+	AppendCpuHdmiStage(output, "stripe_to_scanout", cpu_hdmi->stripe_to_scanout);
 	output->Append("}");
 }
 

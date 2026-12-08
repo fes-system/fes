@@ -63,6 +63,7 @@ public:
     bool stall = false, responses = true, zero_latency = false, unsolicited = false;
     unsigned response_code = 0;
     bool check_pixels = false;
+    bool track_current_slot = false;
     unsigned visible_slot = 1;
     std::uint64_t active_pixels = 0, returned = 0;
     std::vector<Burst> bursts;
@@ -187,7 +188,9 @@ public:
             dut.eval();
             if (check_pixels && dut.video_de) {
                 const auto index = std::uint32_t(active_pixels % (FES_DE25_SCANOUT_FRAME_BYTES / 4u));
-                equal(dut.video_rgb, pixel(visible_slot, index) & 0xffffffu, "display pixel/lane/order");
+                const unsigned expected_slot = track_current_slot ?
+                    dut.rootp->fes_de25_scanout__DOT__video__DOT__current_slot : visible_slot;
+                equal(dut.video_rgb, pixel(expected_slot, index) & 0xffffffu, "display pixel/lane/order");
                 ++active_pixels;
             }
             held_ = dut.avm_read && stall; held_address_ = dut.avm_address; held_beats_ = dut.avm_burstcount;
@@ -824,10 +827,90 @@ static void sustained_response_latency(bool old_window) {
               << " max_reserved=" << e.max_response_credit << " max_commands=" << e.max_commands << '\n';
 }
 
+static void early_back_slot_handoff_hits_60hz() {
+    Endpoint e;
+    e.check_pixels = true;
+    Descriptor d;
+    d.sequence = 1;
+    d.slot = 1;
+    e.visible_slot = 1;
+    e.submit(d);
+
+    // Wait until slot 1 has completed prefetch (at frame_end -> v=0) and
+    // scanout releases pending so the back slot is free during active scan.
+    Snapshot state{};
+    for (unsigned i = 0; i < 1650u * 750u; ++i) {
+        e.idle();
+        state = e.snapshot();
+        require(!state.errors(), "early-ack initial frame fault");
+        if (state.displayed() == 1 && !(state.status() & FES_DE25_SCANOUT_STATUS_PENDING))
+            break;
+    }
+    equal(state.displayed(), 1, "early-ack did not complete seq 1 at active scan start");
+    equal(state.status() & FES_DE25_SCANOUT_STATUS_PENDING, 0, "early-ack did not clear pending for back slot");
+
+    // Submit 3 consecutive frames mid-active-display (v ~ 200) and verify each
+    // flips cleanly on every single 720p60 frame (1650*750 cycles apart, 60.00 Hz).
+    // Pixel verification follows video.current_slot directly across active scans.
+    e.track_current_slot = true;
+    std::uint64_t prev_ack_cycle = e.cycles;
+    for (std::uint32_t seq = 2; seq <= 4; ++seq) {
+        e.idle(200u * 1650u);
+        d.sequence = seq;
+        d.slot = (seq & 1u) ? 1u : 0u;
+        e.submit(d);
+        const auto pend = e.snapshot();
+        require(pend.status() & FES_DE25_SCANOUT_STATUS_PENDING, "early-ack mid-frame submit must be pending");
+        equal(pend.displayed(), seq - 1u, "early-ack jumped displayed sequence before frame_end");
+
+        bool completed = false;
+        for (unsigned i = 0; i < 1650u * 750u; ++i) {
+            e.idle();
+            if (i % 64u == 0u || e.dut.rootp->fes_de25_scanout__DOT__pending == 0) {
+                state = e.snapshot();
+                require(!state.errors(), "early-ack frame fault on consecutive flip");
+                if (state.displayed() == seq && !(state.status() & FES_DE25_SCANOUT_STATUS_PENDING)) {
+                    equal((state.slots() >> FES_DE25_SCANOUT_DISPLAYED_SLOT_SHIFT) & 1u, d.slot, "early-ack displayed slot");
+                    equal((state.slots() >> FES_DE25_SCANOUT_CURRENT_SLOT_SHIFT) & 1u, d.slot, "early-ack current slot");
+                    completed = true;
+                    break;
+                }
+            }
+        }
+        require(completed, "early-ack missed next VSYNC for consecutive 60 Hz frame");
+        const std::uint64_t delta = e.cycles - prev_ack_cycle;
+        require(delta <= 1650u * 750u + 256u, "early-ack took more than one 720p frame period");
+        prev_ack_cycle = e.cycles;
+    }
+
+    // Hold display_ready=0 across frame_end and verify early completion waits until display_ready=1.
+    e.check_pixels = false;
+    e.idle(200u * 1650u);
+    e.dut.display_ready = 0;
+    d.sequence = 5;
+    d.slot = 1;
+    e.submit(d);
+    for (unsigned f = 0; f < 2; ++f) {
+        e.idle(1650u * 750u);
+        state = e.snapshot();
+        equal(state.errors(), 0, "early-ack display_ready=0 faulted");
+        equal(state.displayed(), 4, "early-ack completed while display_ready=0");
+        require(state.status() & FES_DE25_SCANOUT_STATUS_PENDING, "early-ack dropped pending while display_ready=0");
+    }
+    e.dut.display_ready = 1;
+    const auto final_state = e.wait_displayed(5);
+    equal(final_state.errors(), 0, "early-ack resume faulted");
+    e.stop_and_drain();
+    std::cout << "PASS early_back_slot_handoff_hits_60hz\n";
+}
+
 int main(int argc, char** argv) {
     Verilated::commandArgs(argc, argv);
     unsigned groups = 0;
     try {
+        if (argc == 2 && std::string(argv[1]) == "--early-ack") {
+            early_back_slot_handoff_hits_60hz(); return 0;
+        }
         if (argc == 2 && (std::string(argv[1]) == "--latency-old" || std::string(argv[1]) == "--latency-new")) {
             sustained_response_latency(std::string(argv[1]) == "--latency-old"); return 0;
         }

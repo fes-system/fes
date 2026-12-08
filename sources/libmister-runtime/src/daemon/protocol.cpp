@@ -557,9 +557,9 @@ Error ParseNativeCapture(const json::Value& root, NativeCaptureAction action, Re
 Error ParseCpuHdmi(const json::Value& root, CpuHdmiAction action, Request* parsed)
 {
 	const bool start = action == CpuHdmiAction::start;
-	const char* const fields[] = {"protocol", "operation", "scale", "cpu", "realtime", "poll_us"};
+	const char* const fields[] = {"protocol", "operation", "scale", "mode", "stripes", "crt", "cpu", "realtime", "poll_us"};
 	Error error;
-	if (!HasOnly(root, fields, start ? 6 : 2, &error)) return error;
+	if (!HasOnly(root, fields, start ? 9 : 2, &error)) return error;
 	auto& req = parsed->cpu_hdmi;
 	req.action = action;
 	if (start) {
@@ -569,6 +569,29 @@ Error ParseCpuHdmi(const json::Value& root, CpuHdmiAction action, Request* parse
 			if (scale->string_value == "nearest") req.scale = CpuHdmiScaleMode::nearest;
 			else if (scale->string_value == "bilinear") req.scale = CpuHdmiScaleMode::bilinear;
 			else return Invalid("cpu_hdmi scale must be nearest or bilinear");
+		}
+		if (const auto* mode = Find(root, "mode")) {
+			if (mode->type != json::Type::string)
+				return Invalid("cpu_hdmi mode must be a string");
+			if (mode->string_value == "frame") req.mode = CpuHdmiDeliveryMode::frame;
+			else if (mode->string_value == "stripe") req.mode = CpuHdmiDeliveryMode::stripe;
+			else if (mode->string_value == "beam") req.mode = CpuHdmiDeliveryMode::beam;
+			else return Invalid("cpu_hdmi mode must be frame, stripe, or beam");
+		}
+		if (const auto* stripes = Find(root, "stripes")) {
+			if (stripes->type != json::Type::integer || stripes->integer_value < 1 || stripes->integer_value > 16)
+				return Invalid("cpu_hdmi stripes must be an integer in 1..16");
+			req.stripes = static_cast<std::uint32_t>(stripes->integer_value);
+		}
+		if (const auto* crt = Find(root, "crt")) {
+			if (crt->type != json::Type::string)
+				return Invalid("cpu_hdmi crt must be a string");
+			if (crt->string_value == "none") req.crt = CpuHdmiCrtMode::none;
+			else if (crt->string_value == "scanlines") req.crt = CpuHdmiCrtMode::scanlines;
+			else if (crt->string_value == "grille") req.crt = CpuHdmiCrtMode::grille;
+			else if (crt->string_value == "shadow_mask") req.crt = CpuHdmiCrtMode::shadow_mask;
+			else if (crt->string_value == "crt_full") req.crt = CpuHdmiCrtMode::crt_full;
+			else return Invalid("cpu_hdmi crt must be none, scanlines, grille, shadow_mask, or crt_full");
 		}
 		if (const auto* cpu = Find(root, "cpu")) {
 			if (cpu->type != json::Type::integer || cpu->integer_value < 0 || cpu->integer_value > 63)

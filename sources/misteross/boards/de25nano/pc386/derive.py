@@ -68,7 +68,10 @@ SYSTEM_PORTS_AFTER = (b"    // The presenter's 720p word, in pixel_clk; the boar
                       b"    output wire [15:0] display_argument,\n"
                       b"    input wire display_response_valid, display_response_error,\n"
                       b"    input wire [15:0] display_response_data,\n"
-                      b"    input wire display_quiesced,\n")
+                      b"    input wire display_quiesced,\n"
+                      b"    input wire suppress_presenter,\n"
+                      b"    input wire beacon_valid,\n"
+                      b"    input wire [31:0] beacon_word,\n")
 SYSTEM_MACHINE_BEFORE = (b"        .display_request(display_request), .display_opcode(display_opcode), .display_index(display_index),\n"
                          b"        .display_argument(display_argument), .display_response_valid(display_response_valid),\n"
                          b"        .display_response_error(display_response_error), .display_response_data(display_response_data),\n"
@@ -79,6 +82,8 @@ SYSTEM_MACHINE_AFTER = (b"        .display_request(1'b0), .display_opcode(7'd0),
                         b"        .display_response_error(), .display_response_data(),\n"
                         b"        .display_quiesced(),\n"
                         b"        /* verilator lint_on PINCONNECTEMPTY */\n"
+                        b"        .suppress_presenter(suppress_presenter),\n"
+                        b"        .beacon_valid(beacon_valid), .beacon_word(beacon_word),\n"
                         b"        .video(video),\n")
 # With no plane its underflow count is zero, so the counter snapshot takes only
 # the two live counts: a constant field would split its copy and snapshot
@@ -379,6 +384,23 @@ def _record(source, result, changes):
     return {"source_sha256": sha(source), "derived_sha256": sha(result), "changes": changes}
 
 
+MACHINE_EXTRA = (
+    (b"    output wire [27:0] presenter_video\n);",
+     b"    output wire [27:0] presenter_video,\n"
+     b"    input wire suppress_presenter,\n"
+     b"    input wire beacon_valid,\n"
+     b"    input wire [31:0] beacon_word\n);", 1),
+    (b"        .cap_writedata(capture_writedata), .cap_waitrequest(capture_waitrequest),\n",
+     b"        .cap_writedata(capture_writedata), .cap_waitrequest(capture_waitrequest),\n"
+     b"        .beacon_valid(beacon_valid), .beacon_word(beacon_word),\n", 1),
+    (b"        .frame_sequence(frame_sequence), .present_buffer(present_buffer),\n"
+     b"        .ddr_address(present_address),",
+     b"        .frame_sequence(frame_sequence), .present_buffer(present_buffer),\n"
+     b"        .suppress_ddr(suppress_presenter),\n"
+     b"        .ddr_address(present_address),", 1),
+)
+
+
 def retarget_machine(source):
     """pc386_machine without its display plane, with 28-bit paged ATA disk ports."""
     result, changes = source, []
@@ -391,9 +413,9 @@ def retarget_machine(source):
             raise ValueError("pc386 machine plane block changed")
         result = result[:first] + after + result[last:]
         changes.append({"removed_sha256": pinned, "removed_bytes": len(removed), "after": after.decode()})
-    for before, after, count in MACHINE_PAGED:
+    for before, after, count in (*MACHINE_PAGED, *MACHINE_EXTRA):
         if result.count(before) != count:
-            raise ValueError("pc386 machine paged ATA anchor changed")
+            raise ValueError("pc386 machine anchor changed")
         result = result.replace(before, after)
         changes.append({"before": before.decode(), "after": after.decode(), "count": count})
     return result, _record(source, result, changes)
@@ -539,6 +561,27 @@ PRESENTER_UPSTREAM = "cores/fes-pc386/rtl/pc386_presenter.sv"
 PRESENTER_UPSTREAM_SHA256 = "aed6df2bcb71cf1d975d5591d20d3c35258a25839743f088f9a29bc028a251b3"
 LOADED_REARM_CYCLES = 8
 PRESENTER_LOADED = (
+    (b"    input wire pixel_clk, pixel_reset, timing_reset,\n",
+     b"    input wire pixel_clk, pixel_reset, timing_reset,\n"
+     b"    input wire suppress_ddr,\n"),
+    (b"            if (frame_setup) begin\n"
+     b"                showing <= frame_ok;\n"
+     b"                if (frame_ok) begin\n",
+     b"            if (frame_setup) begin\n"
+     b"                showing <= frame_ok && !suppress_ddr;\n"
+     b"                if (frame_ok && !suppress_ddr) begin\n"),
+    (b"            if (frame_setup) begin\n"
+     b"                ry <= 0; sy <= 0;\n"
+     b"                request_limit <= 10'd3;\n"
+     b"                request_toggle <= !request_toggle;\n"
+     b"            end else if (row_setup) begin\n",
+     b"            if (frame_setup) begin\n"
+     b"                ry <= 0; sy <= 0;\n"
+     b"                if (frame_ok && !suppress_ddr) begin\n"
+     b"                    request_limit <= 10'd3;\n"
+     b"                    request_toggle <= !request_toggle;\n"
+     b"                end\n"
+     b"            end else if (row_setup) begin\n"),
     (b"    reg loaded_flag;",
      b"    reg loaded_flag;\n    reg [2:0] loaded_report_gap;"),
     (b"            loaded_flag <= 0;",
@@ -554,7 +597,7 @@ PRESENTER_LOADED = (
 
 
 def retarget_presenter_loaded(source: bytes) -> tuple[bytes, dict]:
-    """Hold the completed DX fetch until its LOADED report may be published."""
+    """Hold the completed DX fetch until its LOADED report and allow session-display DDR suppression."""
     if sha(source) != PRESENTER_UPSTREAM_SHA256:
         raise ValueError("pc386 presenter upstream changed; review the LOADED re-arm")
     result = source
@@ -565,3 +608,197 @@ def retarget_presenter_loaded(source: bytes) -> tuple[bytes, dict]:
         result = result.replace(before, after)
         changes.append({"before": before.decode(), "after": after.decode(), "count": 1})
     return result, {**_record(source, result, changes), "loaded_rearm_cycles": LOADED_REARM_CYCLES}
+
+
+VGA_UPSTREAM = "cores/fes-pc386/rtl/pc386_vga.sv"
+VGA_UPSTREAM_SHA256 = "d80f6f1f9ab94c2cf53704efb577a484b284d5b21d541cda4af3f6a17520a1b3"
+VGA_EDITS = (
+    (b"    input wire cap_waitrequest,\n",
+     b"    input wire cap_waitrequest,\n"
+     b"    input wire beacon_valid,\n"
+     b"    input wire [31:0] beacon_word,\n", 1),
+    (b"        .cap_writedata(cap_writedata), .cap_waitrequest(cap_waitrequest),\n",
+     b"        .cap_writedata(cap_writedata), .cap_waitrequest(cap_waitrequest),\n"
+     b"        .beacon_valid(beacon_valid), .beacon_word(beacon_word),\n", 1),
+)
+
+
+def retarget_vga(source: bytes) -> tuple[bytes, dict]:
+    """pc386_vga forwarding HDMI raster beacon pulses into pc386_vga_scanout."""
+    if sha(source) != VGA_UPSTREAM_SHA256:
+        raise ValueError("pc386_vga upstream changed; review beacon pass-through")
+    return _apply_replacements(source, VGA_EDITS, "DE25 pc386 VGA")
+
+
+VGA_SCANOUT_UPSTREAM = "cores/fes-pc386/rtl/pc386_vga_scanout.sv"
+VGA_SCANOUT_UPSTREAM_SHA256 = "e7600d87e8fb8fa024dbec60ad64f59f910b3ccd096228aa00fc9839a819bf1a"
+VGA_SCANOUT_EDITS = (
+    (b"    wire trailer_ready;\n"
+     b"    wire source_sof = dot && line_end && vnext == 0;\n"
+     b"    wire begin_capture = source_sof && writer_idle && !frame_open && !frame_end_pending && trailer_ready;\n",
+     b"    wire trailer_ready;\n"
+     b"    wire trailer_sof_ok;\n"
+     b"    wire source_sof = dot && line_end && vnext == 0;\n"
+     b"    wire begin_capture = source_sof && writer_idle && !frame_open && !frame_end_pending && trailer_sof_ok;\n", 1),
+    (b"    input wire cap_waitrequest,\n",
+     b"    input wire cap_waitrequest,\n"
+     b"    input wire beacon_valid,\n"
+     b"    input wire [31:0] beacon_word,\n", 1),
+    (b"            if (frame_end_pending && writer_idle) begin\n",
+     b"            if (frame_end_pending && writer_idle && trailer_ready) begin\n", 1),
+    (b"    wire [8:0] burst = line_known ? (line_left > 9'd16 ? 9'd16 : line_left) : 9'd16;\n"
+     b"    wire can_burst = !pixel_write && (line_known ? (line_left != 0 && ready_beats >= burst) : ready_beats >= 9'd16);\n",
+     b"    wire trailer_want;\n"
+     b"    wire [8:0] burst = line_known ? (line_left > 9'd16 ? 9'd16 : line_left) : 9'd16;\n"
+     b"    wire can_burst = !pixel_write && !trailer_want && (line_known ? (line_left != 0 && ready_beats >= burst) : ready_beats >= 9'd16);\n", 1),
+    (b"        localparam [2:0] CLEAR_SLOTS = 0, IDLE = 1, INVALIDATE = 2, STAMP = 3, SIGNATURE = 4, COMMIT = 5;\n"
+     b"        reg [2:0] state;\n"
+     b"        reg [1:0] slot;\n"
+     b"        reg [31:0] token;\n"
+     b"        reg [63:0] stamp;\n"
+     b"        reg rectangular;\n"
+     b"        reg [31:0] crc;\n",
+     b"        localparam [3:0] CLEAR_SLOTS = 0, CLEAR_PROG = 1, CLEAR_BEACON = 2, IDLE = 3,\n"
+     b"                         INVALIDATE = 4, INVALIDATE_PROG = 5, PROGRESS = 6, BEACON = 7,\n"
+     b"                         STAMP = 8, SIGNATURE = 9, COMMIT = 10;\n"
+     b"        reg [3:0] state;\n"
+     b"        reg [1:0] slot;\n"
+     b"        reg [31:0] token;\n"
+     b"        reg [63:0] stamp;\n"
+     b"        reg rectangular;\n"
+     b"        reg [31:0] crc;\n"
+     b"        reg [9:0] progress_line;\n"
+     b"        reg beacon_pending;\n"
+     b"        reg [31:0] beacon_latched;\n"
+     b"        wire [9:0] vde_clamped = vde > 11'd600 ? 10'd600 : vde[9:0];\n"
+     b"        wire progress_due = frame_open && !frame_end_pending && width_seen != 10'd0 &&\n"
+     b"                            ((progress_line == 10'd0 && write_line >= 10'd1) ||\n"
+     b"                             (write_line >= progress_line + 10'd16));\n"
+     b"        assign trailer_want = progress_due || (beacon_pending && !frame_end_pending);\n"
+     b"        // A source start-of-frame may begin capture while a 1-beat BEACON write is in flight;\n"
+     b"        // the trailer then goes straight to INVALIDATE when that write completes.\n"
+     b"        reg sof_invalidate;\n"
+     b"        assign trailer_sof_ok = state == IDLE || state == BEACON;\n", 1),
+    (b"        assign cap_address = trailer_ready ? pixel_address :\n"
+     b"                             state == STAMP ? address + 29'd1 :\n"
+     b"                             state == SIGNATURE ? address + 29'd2 : address;\n"
+     b"        assign cap_writedata = trailer_ready ? beat_head :\n"
+     b"                               state == STAMP ? stamp :\n"
+     b"                               state == SIGNATURE ? {~crc, 32'h31435646} :\n"
+     b"                               state == COMMIT ? {6'b0, frame_height, 6'b0, frame_width, token} : 64'b0;\n"
+     b"\n"
+     b"        always @(posedge clk) begin\n"
+     b"            if (reset) begin\n"
+     b"                state <= CLEAR_SLOTS;\n"
+     b"                slot <= 0;\n"
+     b"                stamp <= 0;\n"
+     b"                rectangular <= 0;\n"
+     b"                crc <= 32'hffffffff;\n"
+     b"            end else begin\n"
+     b"                if (begin_capture) begin\n"
+     b"                    slot <= next_capture_buffer;\n"
+     b"                    token <= token == 32'hffffffff ? 32'd1 : token + 32'd1;\n"
+     b"                    stamp <= system_clocks;\n"
+     b"                    crc <= 32'hffffffff;\n"
+     b"                    rectangular <= 1;\n"
+     b"                end else if (capture_pixel) crc <= next_crc;\n"
+     b"                if (line_closing && frame_open && capture_line != 0 && line_capturing && pixel_x != width_seen)\n"
+     b"                    rectangular <= 0;\n"
+     b"                case (state)\n"
+     b"                    CLEAR_SLOTS: if (!cap_waitrequest) begin\n"
+     b"                        if (slot == 2) state <= IDLE;\n"
+     b"                        else slot <= slot + 2'd1;\n"
+     b"                    end\n"
+     b"                    IDLE: if (begin_capture) state <= INVALIDATE;\n"
+     b"                          else if (frame_end_pending && writer_idle && frame_valid && rectangular &&\n"
+     b"                                   width_seen != 0 && capture_line != 0) state <= STAMP;\n"
+     b"                    INVALIDATE: if (!cap_waitrequest) state <= IDLE;\n"
+     b"                    STAMP: if (!cap_waitrequest) state <= SIGNATURE;\n"
+     b"                    SIGNATURE: if (!cap_waitrequest) state <= COMMIT;\n"
+     b"                    COMMIT: if (!cap_waitrequest) state <= IDLE;\n"
+     b"                    default: state <= CLEAR_SLOTS;\n"
+     b"                endcase\n"
+     b"            end\n"
+     b"        end\n"
+     b"    end else begin: hdmi_capture_only\n",
+     b"        assign cap_address = trailer_ready ? pixel_address :\n"
+     b"                             (state == CLEAR_BEACON || state == BEACON) ? TRAILER + 29'd4 :\n"
+     b"                             (state == CLEAR_PROG || state == INVALIDATE_PROG || state == PROGRESS) ? address + 29'd3 :\n"
+     b"                             state == STAMP ? address + 29'd1 :\n"
+     b"                             state == SIGNATURE ? address + 29'd2 : address;\n"
+     b"        assign cap_writedata = trailer_ready ? beat_head :\n"
+     b"                               state == PROGRESS ? {1'b1, frame_valid, vde_clamped, width_seen, write_line, token} :\n"
+     b"                               state == BEACON ? {32'h52415354, beacon_latched} :\n"
+     b"                               state == STAMP ? stamp :\n"
+     b"                               state == SIGNATURE ? {~crc, 32'h31435646} :\n"
+     b"                               state == COMMIT ? {6'b0, frame_height, 6'b0, frame_width, token} : 64'b0;\n"
+     b"\n"
+     b"        always @(posedge clk) begin\n"
+     b"            if (reset) begin\n"
+     b"                state <= CLEAR_SLOTS;\n"
+     b"                slot <= 0;\n"
+     b"                stamp <= 0;\n"
+     b"                rectangular <= 0;\n"
+     b"                crc <= 32'hffffffff;\n"
+     b"                progress_line <= 10'd0;\n"
+     b"                beacon_pending <= 1'b0;\n"
+     b"                beacon_latched <= 32'd0;\n"
+     b"                sof_invalidate <= 1'b0;\n"
+     b"            end else begin\n"
+     b"                if (beacon_valid) begin\n"
+     b"                    beacon_pending <= 1'b1;\n"
+     b"                    beacon_latched <= beacon_word;\n"
+     b"                end else if (state == BEACON && !cap_waitrequest) begin\n"
+     b"                    beacon_pending <= 1'b0;\n"
+     b"                end\n"
+     b"                if (begin_capture) begin\n"
+     b"                    slot <= next_capture_buffer;\n"
+     b"                    token <= token == 32'hffffffff ? 32'd1 : token + 32'd1;\n"
+     b"                    stamp <= system_clocks;\n"
+     b"                    crc <= 32'hffffffff;\n"
+     b"                    rectangular <= 1;\n"
+     b"                    progress_line <= 10'd0;\n"
+     b"                end else if (capture_pixel) crc <= next_crc;\n"
+     b"                if (line_closing && frame_open && capture_line != 0 && line_capturing && pixel_x != width_seen)\n"
+     b"                    rectangular <= 0;\n"
+     b"                case (state)\n"
+     b"                    CLEAR_SLOTS: if (!cap_waitrequest) state <= CLEAR_PROG;\n"
+     b"                    CLEAR_PROG: if (!cap_waitrequest) begin\n"
+     b"                        if (slot == 2) begin slot <= 0; state <= CLEAR_BEACON; end\n"
+     b"                        else begin slot <= slot + 2'd1; state <= CLEAR_SLOTS; end\n"
+     b"                    end\n"
+     b"                    CLEAR_BEACON: if (!cap_waitrequest) state <= IDLE;\n"
+     b"                    IDLE: if (begin_capture) state <= INVALIDATE;\n"
+     b"                          else if (frame_end_pending && writer_idle && frame_valid && rectangular &&\n"
+     b"                                   width_seen != 0 && capture_line != 0) state <= STAMP;\n"
+     b"                          else if (progress_due && !pixel_write) state <= PROGRESS;\n"
+     b"                          else if (beacon_pending && !pixel_write && !frame_end_pending && !source_sof) state <= BEACON;\n"
+     b"                    INVALIDATE: if (!cap_waitrequest) state <= INVALIDATE_PROG;\n"
+     b"                    INVALIDATE_PROG: if (!cap_waitrequest) state <= IDLE;\n"
+     b"                    PROGRESS: if (!cap_waitrequest) begin progress_line <= write_line; state <= IDLE; end\n"
+     b"                    BEACON: begin\n"
+     b"                        if (begin_capture) sof_invalidate <= 1'b1;\n"
+     b"                        if (!cap_waitrequest) begin\n"
+     b"                            state <= (sof_invalidate || begin_capture) ? INVALIDATE : IDLE;\n"
+     b"                            sof_invalidate <= 1'b0;\n"
+     b"                        end\n"
+     b"                    end\n"
+     b"                    STAMP: if (!cap_waitrequest) state <= SIGNATURE;\n"
+     b"                    SIGNATURE: if (!cap_waitrequest) state <= COMMIT;\n"
+     b"                    COMMIT: if (!cap_waitrequest) state <= IDLE;\n"
+     b"                    default: state <= CLEAR_SLOTS;\n"
+     b"                endcase\n"
+     b"            end\n"
+     b"        end\n"
+     b"    end else begin: hdmi_capture_only\n"
+     b"        wire unused_beacon = ^{beacon_valid, beacon_word};\n"
+     b"        assign trailer_want = 1'b0;\n"
+     b"        assign trailer_sof_ok = 1'b1;\n", 1),
+)
+
+
+def retarget_vga_scanout(source: bytes) -> tuple[bytes, dict]:
+    """pc386_vga_scanout with DE25 stripe progress watermarks (TRAILER+3) and raster beacon (TRAILER+4)."""
+    if sha(source) != VGA_SCANOUT_UPSTREAM_SHA256:
+        raise ValueError("pc386_vga_scanout upstream changed; review trailer derivations")
+    return _apply_replacements(source, VGA_SCANOUT_EDITS, "DE25 pc386 VGA scanout")

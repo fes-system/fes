@@ -657,6 +657,12 @@ public:
  virtual Error PresentMenuSlotPaced(std::uint8_t slot,std::uint32_t,MenuDisplayInfo* output) {
   return PresentMenuSlot(slot,MenuDraw{},output);
  }
+ // Reads scanout registers directly (sequence, underflows, fault flags) without
+ // a GP mailbox round trip, for periodic beam-raced health/underflow monitoring.
+ virtual Error PollMenuScanout(MenuDisplayInfo* output) {
+  (void)output;
+  return {ErrorCode::unsupported_interface,"menu display unavailable"};
+ }
 	virtual bool HasPersistentCartridge() const { return false; }
 	virtual Error FlushSave() { return {}; }
 	// Fault retirement revokes asynchronous input before capturing bound media.
@@ -837,10 +843,15 @@ struct NativeCaptureStatus {
 
 enum class CpuHdmiAction { start, status, stop };
 enum class CpuHdmiScaleMode { nearest, bilinear };
+enum class CpuHdmiDeliveryMode { frame, stripe, beam };
+enum class CpuHdmiCrtMode { none, scanlines, grille, shadow_mask, crt_full };
 
 struct CpuHdmiRequest {
 	CpuHdmiAction action = CpuHdmiAction::status;
 	CpuHdmiScaleMode scale = CpuHdmiScaleMode::bilinear;
+	CpuHdmiDeliveryMode mode = CpuHdmiDeliveryMode::frame;
+	std::uint32_t stripes = 8;
+	CpuHdmiCrtMode crt = CpuHdmiCrtMode::none;
 	int cpu = -1;
 	bool realtime = true;
 	std::uint32_t poll_us = 100;
@@ -854,15 +865,23 @@ struct CpuHdmiStatus {
 	std::string state = "idle";
 	std::string error;
 	CpuHdmiScaleMode scale = CpuHdmiScaleMode::bilinear;
+	CpuHdmiDeliveryMode mode = CpuHdmiDeliveryMode::frame;
+	std::uint32_t stripes = 0;
+	CpuHdmiCrtMode crt = CpuHdmiCrtMode::none;
 	int cpu = -1;
 	bool realtime_active = false;
+	bool hardware_stripe_progress = false;
+	bool hardware_raster_beacon = false;
 	std::uint32_t poll_us = 0, source_width = 0, source_height = 0;
 	std::uint64_t wall_ns = 0;
 	std::uint64_t frames_presented = 0, source_frames_observed = 0, source_frames_skipped = 0;
 	std::uint64_t slot_races = 0, underflows = 0;
-	std::uint32_t last_source_sequence = 0, last_displayed_sequence = 0;
+	std::uint64_t stripes_rendered = 0, beam_waits = 0;
+	std::int32_t min_beam_margin_lines = 0;
+	std::uint32_t last_source_sequence = 0, last_displayed_sequence = 0, last_raster_v = 0;
 	CpuHdmiStageStats capture_wait, scale_write, publish, scanout_wait;
 	CpuHdmiStageStats capture_to_publish, capture_to_displayed, frame_interval;
+	CpuHdmiStageStats stripe_wait, beam_wait, stripe_to_scanout;
 };
 
 class CpuHdmiBackend;

@@ -3507,6 +3507,12 @@ Error NativeHardware::PresentMenuSlotPaced(std::uint8_t slot,std::uint32_t poll_
  const std::uint32_t clamped=std::max<std::uint32_t>(10,std::min<std::uint32_t>(5000,poll_us));
  return PresentMenuSlotInternal(slot,MenuDraw{},clamped,true,output);
 }
+Error NativeHardware::PollMenuScanout(MenuDisplayInfo* output)
+{
+ if(!output||!menu_status_.available||menu_unsafe_||!menu_display_)
+  return {ErrorCode::busy,"menu presentation unavailable","menu"};
+ return menu_display_->PollScanout(Deadline(clock_,timeouts_.core_io_ms),output);
+}
 Error NativeHardware::PresentMenuSlotInternal(std::uint8_t slot,const MenuDraw& draw,std::uint32_t poll_us,bool paced_scanout,MenuDisplayInfo* output)
 {
  if(!output||!menu_status_.available||menu_unsafe_||!menu_display_||!menu_window_)
