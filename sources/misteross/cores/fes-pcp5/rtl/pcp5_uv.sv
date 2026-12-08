@@ -22,7 +22,7 @@ module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0) (
     input wire [127:0] insn_bytes,
     input wire [4:0] insn_count,
     input wire [3:0] registered_u_length,
-    output wire packet_finish, busy,
+    output wire packet_finish, packet_pair, busy,
     output wire [4:0] fetch_required,
     output logic mem_valid, mem_write,
     output logic [31:0] mem_addr, mem_wdata,
@@ -596,6 +596,7 @@ module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0) (
     // A write through the scalar port holds decode for that clock.
     wire port_busy = scalar_gpr_we || scalar_flags_we;
     assign packet_finish = issue;
+    assign packet_pair = paired;
     always_comb begin
         ud = reg_id(u.dst, u.byte_size);
         vd = reg_id(v.dst, v.byte_size);

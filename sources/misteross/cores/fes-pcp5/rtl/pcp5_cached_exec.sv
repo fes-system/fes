@@ -36,7 +36,7 @@ module pcp5_cached_exec (
 `ifdef PCP5_HIGH_CLOCK
         .scalar_fetch_low(5'd0),.scalar_meta_bytes(),
 `endif
-        .insn_bytes(window_bytes),.insn_count(window_count),.insn_tail(),.insn_extent(),
+        .insn_bytes(window_bytes),.insn_count(window_count),.insn_window(),.insn_extent(),
         .insn_any(),.insn_full(),.insn_locked(),.insn_held_count(),.held_lines()
     );
     pcp5_exec exec (
@@ -47,7 +47,7 @@ module pcp5_cached_exec (
         .scalar_gpr_addr(3'd0),.scalar_gpr_data(32'd0),.scalar_flags_data(32'd0),.redirect_valid(1'b0),.redirect_pc(32'd0),
         .insn_bytes(window_bytes),.insn_count(issue_count),.fp_decode_count(issue_count),.packet_admit(1'b1),
         .registered_fp_geometry('0),.registered_u_length(4'd0),
-        .packet_start(),.packet_finish(),.fetch_required(),
+        .packet_start(),.packet_finish(),.packet_pair(),.packet_fp(),.packet_fp_length(),.fetch_required(),
         .pc,.commit_pc(),.mem_valid(data_valid),.mem_write(data_write),.mem_addr(data_addr),.mem_wdata(data_wdata),
         .mem_be(data_be),.mem_span(),.mem_announce(),.mem_announce_write(),.mem_announce_addr(),.mem_announce_be(),
         .mem_ready(data_ready),.mem_fault(1'b0),.mem_rdata(data_rdata),
@@ -84,7 +84,9 @@ module pcp5_fetch_window (
 `endif
     output logic [127:0] insn_bytes,
     output logic [4:0] insn_count,
-    output logic [119:0] insn_tail,
+    // The bytes at pc as the lines stand now, held operand or not, and
+    // how many of them are fetched.
+    output logic [247:0] insn_window,
     output logic [5:0] insn_extent,
     output logic insn_any, insn_full, insn_locked,
     output logic [4:0] insn_held_count,
@@ -125,9 +127,8 @@ module pcp5_fetch_window (
     assign insn_full = window_full;
     assign insn_locked = locked;
     assign insn_held_count = locked_count;
-    // A held operand may use its old bytes but cannot seed lookahead.
-    assign insn_tail = window[247:128];
-    assign insn_extent = locked ? 6'd0 : window_extent;
+    assign insn_window = window;
+    assign insn_extent = window_extent;
     always_ff @(posedge clk) begin
         if (reset) begin
             line_valid <= 0;

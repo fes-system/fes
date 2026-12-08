@@ -30,7 +30,7 @@ module pcp5_at_memory #(
     output logic [71:0] scalar_meta_bytes,
 `endif
     output logic [4:0] insn_count,
-    output logic [119:0] insn_tail,
+    output logic [247:0] insn_window,
     output logic [5:0] insn_extent,
     output logic insn_any, insn_full, insn_locked,
     output logic [4:0] insn_held_count,
@@ -264,7 +264,7 @@ module pcp5_at_memory #(
         .data_valid(cpu_fetch_hold),.data_ready(cpu_ready),
         .if_valid(fetch_request),.requested_line(fetch_line),
         .if_ready(if_cached ? cache_if_ready : if_kind == OPEN_BUS),
-        .if_data(if_cached ? cache_if_data : {128{1'b1}}),.insn_bytes,.insn_count,.insn_tail,.insn_extent,
+        .if_data(if_cached ? cache_if_data : {128{1'b1}}),.insn_bytes,.insn_count,.insn_window,.insn_extent,
         .insn_any,.insn_full,.insn_locked,.insn_held_count,.held_lines
     );
 

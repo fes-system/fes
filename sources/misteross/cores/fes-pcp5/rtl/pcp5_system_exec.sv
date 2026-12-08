@@ -18,7 +18,7 @@ module pcp5_system_exec (
     input logic [71:0] scalar_meta_bytes,
 `endif
     input logic [4:0] insn_count,
-    input logic [119:0] insn_tail,
+    input logic [247:0] insn_window,
     input logic [5:0] insn_extent,
     input logic insn_any, insn_full, insn_locked,
     input logic [4:0] insn_held_count,
@@ -79,70 +79,49 @@ module pcp5_system_exec (
     wire [5:0] code_room = to_code_end[32] ? 6'd0 :
                            |to_code_end[31:5] ? 6'd32 :
                            {1'b0,to_code_end[4:0]} + 6'd1;
-    logic front_valid, front_claimed, front_reusable, flat_start, flat_finish, integer_busy, fp_owner;
-    logic [31:0] front_eip;
-    logic [27:0] front_next_line;
-    // The registered packet offers a head at each of sixteen consecutive
-    // addresses, so the address after any packet is still one of its taps.
+    logic front_claimed, flat_start, flat_finish, flat_pair, flat_fp, integer_busy, fp_owner;
+    logic [3:0] flat_fp_length;
+    // Decode reads one registered packet: the bytes at head_eip with their
+    // fetched count, segment room and first length. While it decodes, the
+    // packets that would follow it alone or as a pair are cut from the live
+    // window at pc, and the one decode took becomes the next head. A transfer
+    // elsewhere leaves a head that is not at pc, replaced from the window.
     localparam int TAPS = 16;
-    logic [TAPS*8+119:0] front_window;
-    logic [TAPS-1:0][4:0] front_counts, front_rooms;
-    logic [TAPS-1:0][3:0] front_lengths;
-    logic [TAPS-1:0] front_forward;
-    logic [TAPS-1:0][3:0] front_heads;
-    wire [TAPS*8+119:0] live_window = {insn_tail,insn_bytes};
+    logic head_valid;
+    logic [31:0] head_eip;
+    logic [127:0] head_bytes;
+    logic [4:0] head_count, head_room;
+    logic [3:0] head_length;
+    pcp5_fp_geometry_pkg::geometry_t head_fp_geometry;
     wire [TAPS-1:0][3:0] live_lengths;
     wire [TAPS-1:0][4:0] live_counts, live_rooms;
-    wire [TAPS-1:0] live_forward;
-    pcp5_fp_geometry_pkg::geometry_t live_fp_geometry[TAPS], front_fp_geometry[TAPS];
+    pcp5_fp_geometry_pkg::geometry_t live_fp_geometry[TAPS];
     for (genvar n=0; n<TAPS; n++) begin : predecode
-        pcp5_u_length length (.bytes(live_window[n*8+:40]),.u_length(live_lengths[n]));
-        assign live_counts[n] = n == 0 ? insn_count : insn_extent >= 6'(16+n) ? 5'd16 :
+        pcp5_u_length length (.bytes(insn_window[n*8+:40]),.u_length(live_lengths[n]));
+        assign live_counts[n] = insn_extent >= 6'(16+n) ? 5'd16 :
                                 insn_extent <= 6'(n) ? 5'd0 : 5'(insn_extent - 6'(n));
         assign live_rooms[n] = code_room >= 6'(16+n) ? 5'd16 :
                                code_room <= 6'(n) ? 5'd0 : 5'(code_room - 6'(n));
-        // Any later tap holding a byte may issue. Its exact count limits the
-        // packet, and a longer live window refreshes the snapshot.
-        assign live_forward[n] = n != 0 && insn_extent > 6'(n);
         if (STAGE_FP_GEOMETRY) begin : x87
-            pcp5_fp_geometry decode (.bytes(live_window[n*8+:32]),
+            pcp5_fp_geometry decode (.bytes(insn_window[n*8+:32]),
                 .count(live_counts[n]),.room(live_rooms[n]),.geometry(live_fp_geometry[n]));
         end else begin : no_x87
             assign live_fp_geometry[n] = '0;
         end
     end
-    // The architectural EIP selects a preshifted tap of the registered
-    // window. Stage the low address of every tap so the full-width byte mux
-    // has neither an offset subtractor nor an operand-hold dependence.
-    // An operand owns its EIP until the completion edge clears the claim.
-    wire [TAPS-1:0] select_head;
-    for (genvar n=0; n<TAPS; n++) begin : select_packet
-        assign select_head[n] = flat_fetch[3:0] == front_heads[n];
-    end
-    wire within_window = flat_fetch[3:0] < front_eip[3:0] ?
-                         flat_fetch[31:4] == front_next_line && !(&front_eip[31:4]) :
-                         flat_fetch[31:4] == front_eip[31:4];
-    wire front_matches = front_valid &&
-                         (front_claimed || (within_window &&
-                          (select_head[0] || (front_reusable && |(select_head & front_forward)))));
-    logic [127:0] front_bytes;
-    logic [4:0] front_count, front_room;
-    logic [3:0] front_u_length;
-    pcp5_fp_geometry_pkg::geometry_t selected_fp_geometry;
-    always_comb begin
-        front_bytes = 0;
-        front_count = 0;
-        front_room = 0;
-        front_u_length = 0;
-        selected_fp_geometry = '0;
-        for (int n=0; n<TAPS; n++) begin
-            front_bytes |= front_window[n*8+:128] & {128{select_head[n]}};
-            front_count |= front_counts[n] & {5{select_head[n]}};
-            front_room |= front_rooms[n] & {5{select_head[n]}};
-            front_u_length |= front_lengths[n] & {4{select_head[n]}};
-            if (STAGE_FP_GEOMETRY && select_head[n]) selected_fp_geometry |= front_fp_geometry[n];
-        end
-    end
+    // An operand owns its packet until the completion edge clears the claim.
+    wire front_matches = head_valid && (front_claimed || head_eip == flat_fetch);
+    wire [127:0] front_bytes = head_bytes;
+    wire [4:0] front_count = head_count, front_room = head_room;
+    wire [3:0] front_u_length = head_length;
+    wire pcp5_fp_geometry_pkg::geometry_t selected_fp_geometry = head_fp_geometry;
+    // The head's own length, or its x87 length, reaches the packet after it;
+    // that packet's length reaches the one after a pair. A pair ending
+    // sixteen or more bytes on leaves no successor here.
+    wire [3:0] step_one = flat_fp ? flat_fp_length : head_length;
+    wire [4:0] step_two = {1'b0,step_one} + {1'b0,live_lengths[step_one]};
+    wire [3:0] step = flat_pair ? step_two[3:0] : step_one;
+    wire successor = !(flat_pair && step_two[4]);
     wire front_visible = flat_active && front_matches &&
                          (front_claimed || !(front_block || fetch_invalidate));
     wire [4:0] fast_raw_count = front_visible ? front_count : 5'd0;
@@ -244,44 +223,37 @@ module pcp5_system_exec (
                    (flat_active && (reclaim_exception || reclaim_fp_unavailable || reclaim_fp_error))));
     assign x87_irq13 = fp_error_pending && !cr0[5];
 
-    // Refresh from the live window while the decoder uses registered bytes.
-    // The extra bytes cover a short advance within the translated window.
-    // A short residual window is restaged rather than denying U/V bytes.
     // Invalidation can precede completion by several cycles. Drop the
-    // unissued tail immediately without tearing down a claimed operand.
+    // unissued head immediately without tearing down a claimed operand.
     always_ff @(posedge clk) begin
         if (reset || !flat_active || reclaim) begin
-            front_valid <= 0;
+            head_valid <= 0;
             front_claimed <= 0;
-            front_reusable <= 0;
-            if (reset) begin
-                for (int n=0; n<TAPS; n++) front_heads[n] <= 4'(n);
-                front_lengths <= {TAPS{4'd1}};
-            end
+            if (reset) head_length <= 4'd1;
         end else begin
             if (flat_finish) front_claimed <= 0;
             else if (flat_start) front_claimed <= 1;
             if (front_block || fetch_invalidate) begin
-                front_reusable <= 0;
-                if (!front_claimed || flat_finish) front_valid <= 0;
-            end else if (front_claimed) begin
-                if (flat_finish && !front_reusable) front_valid <= 0;
-            end else if (!flat_start && (flat_finish || !front_matches || front_count != insn_count)) begin
-                front_valid <= insn_count != 0;
-                front_reusable <= insn_count != 0;
-                if (insn_count != 0) begin
-                    front_eip <= flat_fetch;
-                    front_next_line <= flat_fetch[31:4] + 28'd1;
-                    front_window <= live_window;
-                    front_counts <= live_counts;
-                    front_rooms <= live_rooms;
-                    front_lengths <= live_lengths;
-                    // The byte extent and x87 interpretation are one snapshot.
-                    // Refresh and revoke both on exactly the same edges.
-                    if (STAGE_FP_GEOMETRY) front_fp_geometry <= live_fp_geometry;
-                    front_forward <= live_forward;
-                    for (int n=0; n<TAPS; n++) front_heads[n] <= flat_fetch[3:0] + 4'(n);
-                end
+                if (!front_claimed || flat_finish) head_valid <= 0;
+            end else if (flat_finish) begin
+                head_valid <= successor && live_counts[step] != 0;
+                head_eip <= flat_fetch + 32'(step);
+                head_bytes <= flat_pair ? 128'(insn_window >> {step_two[3:0],3'b000}) :
+                                          128'(insn_window >> {step_one,3'b000});
+                head_count <= live_counts[step];
+                head_room <= live_rooms[step];
+                head_length <= live_lengths[step];
+                // The byte extent and x87 interpretation are one snapshot.
+                if (STAGE_FP_GEOMETRY) head_fp_geometry <= live_fp_geometry[step];
+            end else if (!front_claimed && !flat_start && (!front_matches || head_count != live_counts[0])) begin
+                // Not at pc, or the window has since fetched more of it.
+                head_valid <= live_counts[0] != 0;
+                head_eip <= flat_fetch;
+                head_bytes <= insn_window[127:0];
+                head_count <= live_counts[0];
+                head_room <= live_rooms[0];
+                head_length <= live_lengths[0];
+                if (STAGE_FP_GEOMETRY) head_fp_geometry <= live_fp_geometry[0];
             end
         end
     end
@@ -447,6 +419,7 @@ module pcp5_system_exec (
         .scalar_gpr_addr(write_reg),.scalar_gpr_data(write_data),.scalar_flags_data(write_flags),
         .redirect_valid(handoff && !flat_active),.redirect_pc(handoff_pc),.insn_bytes(front_bytes),
         .registered_u_length(front_u_length),.packet_start(flat_start),.packet_finish(flat_finish),
+        .packet_pair(flat_pair),.packet_fp(flat_fp),.packet_fp_length(flat_fp_length),
         .registered_fp_geometry(selected_fp_geometry),
         .insn_count(allow_fast_head && !shadow_packet ? fast_count : 5'd0),.fp_decode_count,
         .packet_admit(front_visible && allow_fast_head),.fetch_required(flat_need),.pc(flat_fetch),.commit_pc(flat_commit),

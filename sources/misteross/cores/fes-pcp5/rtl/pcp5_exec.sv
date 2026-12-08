@@ -37,7 +37,10 @@ module pcp5_exec #(
     input logic [3:0] registered_u_length,
     // packet_start claims the fetched head for an x87 operand. An integer
     // packet owns a registered copy, so its transfer claims nothing.
-    output logic packet_start, packet_finish, integer_busy, fp_owner,
+    // packet_pair: the finishing integer packet is two instructions.
+    // packet_fp: the head is an x87 instruction of packet_fp_length bytes.
+    output logic packet_start, packet_finish, packet_pair, packet_fp, integer_busy, fp_owner,
+    output logic [3:0] packet_fp_length,
     output logic [4:0] fetch_required,
     output logic [31:0] pc, commit_pc,
     output logic mem_valid, mem_write,
@@ -131,7 +134,7 @@ module pcp5_exec #(
 `else
     wire [31:0] addr = displacement + address_base + address_index;
 `endif
-    logic uv_stopped, uv_mem_valid, uv_mem_write, uv_finish, supported, ready, fp_write;
+    logic uv_stopped, uv_mem_valid, uv_mem_write, uv_finish, uv_pair, supported, ready, fp_write;
     logic [31:0] uv_addr, uv_data, fp_data;
     logic [47:0] fp_upper_data;
     logic [3:0] uv_be, fp_be;
@@ -204,6 +207,9 @@ module pcp5_exec #(
     assign fp_owner = fp_head;
     assign packet_start = prepare_operand || (fp_mem_valid && !mem_ready);
     assign packet_finish = fp_head ? fp_handshake || (fp_mem_valid && mem_ready && mem_fault) : uv_finish;
+    assign packet_pair = !fp_head && uv_pair;
+    assign packet_fp = fp_head;
+    assign packet_fp_length = length;
     assign retire_count = fp_retired ? 2'd1 : uv_count;
     assign retire_pc0 = fp_retired ? fp_retired_pc : uv_pc0;
 
@@ -256,7 +262,7 @@ module pcp5_exec #(
         .scalar_flags_data, .redirect_valid, .advance_external(fp_handshake),
         .redirect_pc(redirect_valid ? redirect_pc : pc + 32'(length)), .pc, .commit_pc, .insn_bytes,
         .insn_count(fp_head || scalar_active ? 5'd0 : insn_count), .registered_u_length,
-        .packet_finish(uv_finish), .fetch_required(uv_fetch_required), .mem_valid(uv_mem_valid), .mem_write(uv_mem_write),
+        .packet_finish(uv_finish), .packet_pair(uv_pair), .fetch_required(uv_fetch_required), .mem_valid(uv_mem_valid), .mem_write(uv_mem_write),
         .mem_addr(uv_addr), .mem_wdata(uv_data), .mem_be(uv_be),
         .announce(mem_announce), .announce_write(mem_announce_write),
         .announce_addr(mem_announce_addr), .announce_be(mem_announce_be),
