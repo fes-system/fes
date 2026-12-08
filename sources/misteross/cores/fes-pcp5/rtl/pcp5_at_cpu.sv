@@ -56,9 +56,9 @@ module pcp5_at_cpu #(
     logic [5:0] insn_extent;
     logic insn_any, insn_full, insn_locked;
     logic [4:0] insn_held_count;
-    logic fetch_mmio, fetch_page_fault, cpu_fault, cpu_valid, cpu_write, cpu_write_intent, cpu_ready, exec_stopped;
+    logic fetch_mmio, fetch_page_fault, cpu_fault, cpu_valid, cpu_write, cpu_write_intent, cpu_ready, cpu_late_ready, exec_stopped;
     logic fetch_class_ready, fetch_executable;
-    logic [31:0] cpu_addr, cpu_rdata, cpu_wdata;
+    logic [31:0] cpu_addr, cpu_rdata, cpu_late_rdata, cpu_wdata;
     logic [31:0] cr3, cr4, fault_linear, fetch_base;
     logic [6:0] cpu_span;
     logic [3:0] cpu_be, fault_code;
@@ -130,6 +130,7 @@ module pcp5_at_cpu #(
         .mem_announce(cpu_announce),.mem_announce_write(cpu_announce_write),
         .mem_announce_addr(cpu_announce_addr),.mem_announce_be(cpu_announce_be),
         .mem_ready(cpu_ready),.mem_fault(cpu_fault),.mem_user(cpu_user),.mem_rdata(cpu_rdata),
+        .scalar_mem_ready(cpu_late_ready),.scalar_mem_rdata(cpu_late_rdata),
         .fetch_exception,.fault_linear,.fault_code,
         .io_valid,.io_write,.io_port,.io_size,.io_wdata,.io_ready,.io_rdata,
         .irq_enter(take_vector),.irq_vector(inta_vector),.irq_shadow,.protected_irq_enable,.x87_irq13,.last_vector,
@@ -147,7 +148,7 @@ module pcp5_at_cpu #(
         .write_protect(cr0[16]),.page_size_extensions(cr4[4]),.directory(cr3[31:12]),.fetch_required,
         .fetch_page_fault,.cpu_fault,.fetch_invalidate,.code_store_hazard,.fault_linear,.fault_code,
         .fetch_mmio,.fetch_class_ready,.fetch_executable,
-        .cpu_valid,.cpu_fetch_hold,.cpu_write,.cpu_write_intent,.cpu_addr,.cpu_wdata,.cpu_be,.cpu_span,.cpu_ready,.cpu_rdata,
+        .cpu_valid,.cpu_fetch_hold,.cpu_write,.cpu_write_intent,.cpu_addr,.cpu_wdata,.cpu_be,.cpu_span,.cpu_ready,.cpu_rdata,.cpu_late_ready,.cpu_late_rdata,
         .cpu_announce,.cpu_announce_write,.cpu_announce_addr,.cpu_announce_be,
         .dma_valid(dma_valid && !mem_lock),.dma_write,.dma_addr,.dma_wdata,.dma_done,.dma_rdata,
         .mmio_valid,.mmio_write,.mmio_addr,.mmio_wdata,.mmio_be,.mmio_ready,.mmio_rvalid,.mmio_rdata,

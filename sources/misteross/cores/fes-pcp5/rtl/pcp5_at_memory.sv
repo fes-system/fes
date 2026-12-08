@@ -51,6 +51,11 @@ module pcp5_at_memory #(
     input logic [3:0] cpu_announce_be,
     output logic cpu_ready,
     output logic [31:0] cpu_rdata,
+    // The same response without an announced load answered on its own
+    // clock. Only the integer pipes announce, so every other requester
+    // takes this pair and stays off the cache's same-clock read path.
+    output logic cpu_late_ready,
+    output logic [31:0] cpu_late_rdata,
     input logic dma_valid, dma_write,
     input logic [23:0] dma_addr,
     input logic [7:0] dma_wdata,
@@ -336,7 +341,7 @@ module pcp5_at_memory #(
         .walk_request,.walk_fetch,.walk_linear,.walk_ready,.walk_pending,.walk_response,.walk_fault,
         .fault_linear(walk_fault_linear),.fault_code(walker_fault_code),
         .mem_valid(walker_valid),.mem_write(walker_write),.mem_addr(walker_addr),.mem_wdata(walker_write_data),
-        .mem_ready(walker_ready),.mem_rdata(cpu_rdata)
+        .mem_ready(walker_ready),.mem_rdata(cpu_late_rdata)
     );
     wire data_walk_fault = walk_response && walk_fault && !walk_is_if;
     wire head_fault = paging && (head_denied || fault_at_head);
@@ -422,10 +427,12 @@ module pcp5_at_memory #(
     // other CPU reads before writeback so VGA lane alignment, open-bus
     // selection and cross-page assembly do not feed scalar execute directly.
     wire stage_read = !master_dma && !store && (split || !cacheable);
-    assign cpu_rdata = ram_early_done ? ram_early_rdata : phase == CPU_READ_RESPONSE ? assembled : ram_rdata;
+    assign cpu_late_rdata = phase == CPU_READ_RESPONSE ? assembled : ram_rdata;
+    assign cpu_rdata = ram_early_done ? ram_early_rdata : cpu_late_rdata;
     assign dma_rdata = result[7:0];
     wire completed_master = phase==CPU_READ_RESPONSE || (finished && last && !stage_read);
-    assign cpu_ready = cpu_fault || (completed_master && owns_cpu) || detached_store || ram_early_done;
+    assign cpu_late_ready = cpu_fault || (completed_master && owns_cpu) || detached_store;
+    assign cpu_ready = cpu_late_ready || ram_early_done;
     assign walker_ready = completed_master && master_walk;
     assign dma_done = finished && last && master_dma;
     // An acknowledge is sampled at the edge ending TRANSFER. A held request
@@ -542,6 +549,7 @@ module pcp5_at_memory #(
         announced <= !reset && capture_announced;
         if (!reset) begin
             assert (!capture_announced || !pending_cpu || cpu_ready);
+            assert (!ram_early_done || !walker_ready);
             assert (!announced || (cpu_valid && cpu_addr == request_addr && cpu_be == request_be &&
                                    cpu_write == request_write && !cpu_write_intent && cpu_span == 0));
         end
