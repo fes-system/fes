@@ -481,19 +481,19 @@ module pcp5_at_memory #(
     wire early_cpu_read = phase==AVAILABLE && pending_cpu && paging && request_early_line &&
                           !take_dma && !walker_valid && !cpu_fault && data_hit[0] &&
                           !data_denied[0] && kind(paged_lookup_addr)==RAM;
-    // The 16 KiB D-cache index includes two bits above the 4 KiB page
-    // offset. Predict only those two bits while capturing the linear request.
+    // The 64 KiB D-cache index includes four bits above the 4 KiB page
+    // offset. Predict only those four bits while capturing the linear request.
     // The translated index, physical tag and permissions qualify every reply.
-    logic [1:0] set_color[4];
+    logic [3:0] set_color[16];
     always_ff @(posedge clk) begin
         if (reset) begin
-            for (int n=0; n<4; n++) set_color[n] <= 2'(n);
+            for (int n=0; n<16; n++) set_color[n] <= 4'(n);
         end else if (early_cpu_read) begin
-            set_color[request_addr[13:12]] <= paged_lookup_addr[13:12];
+            set_color[request_addr[15:12]] <= paged_lookup_addr[15:12];
         end
     end
-    wire [31:0] predicted_addr = {cpu_addr[31:14],set_color[cpu_addr[13:12]],cpu_addr[11:0]};
-    wire [31:0] predicted_announced = {cpu_announce_addr[31:14],set_color[cpu_announce_addr[13:12]],
+    wire [31:0] predicted_addr = {cpu_addr[31:16],set_color[cpu_addr[15:12]],cpu_addr[11:0]};
+    wire [31:0] predicted_announced = {cpu_announce_addr[31:16],set_color[cpu_announce_addr[15:12]],
                                        cpu_announce_addr[11:0]};
     // The clock returning registered read data needs no further lookup, and
     // it is the clock on which the next announcement can arrive. Registered

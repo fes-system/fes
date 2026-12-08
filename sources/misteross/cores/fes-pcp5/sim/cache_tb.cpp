@@ -108,7 +108,7 @@ static void resident_store() {
 static void conflicting_store_miss() {
     CachedMachine m;
     constexpr uint32_t resident=0x600;
-    constexpr uint32_t conflict=resident+16*1024;
+    constexpr uint32_t conflict=resident+64*1024;
     m.word(resident,0x01234567);
     m.bytes({0xa1}); m.imm(resident);         // cache the original dword
     m.bytes({0xc6,0x05}); m.imm(conflict); m.bytes({0xab});
