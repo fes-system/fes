@@ -235,7 +235,7 @@ class Guard(Fixture):
                     "fes-software --action activate --candidate x", "fes-update stage image", "fes-os-select tamago",
                     "dd if=/dev/zero of=/dev/mmcblk0", "quartus_pgm -c 1 -m jtag -o p;x.jic", "flashcp x /dev/mtd0",
                     "curl -X POST http://127.0.0.1:8182/v1/update/stage", "curl -X POST http://127.0.0.1:8182/v1/boot/os",
-                    "POST http://127.0.0.1:19791/api/v1/kit/software/activate", "rm -rf /media/fat/fogcast",
+                    "POST http://127.0.0.1:19847/api/v1/kit/software/activate", "rm -rf /media/fat/fogcast",
                     "echo x > /media/fat/linux/u-boot.txt", "pkill -f run.sh", "killall fogcast-api",
                     "kssh CBL true", "ssh root@192.168.10.20 true", "picocom usb-TERASIC_DE25-Nano_TRWU8CBL-if02-port0",
                     "poweroff", "POST /v1/kit/takeover")
