@@ -28,6 +28,9 @@ PVR_TABLES = "fes_dreamcast_pvr_tables"
 GDROM = "fes_dreamcast_gdrom"
 AICA_TRACE = "fes_dreamcast_aica_trace"
 AICA_RTL = ("fes_aica_boot", "fes_aica_boot_io", "fes_aica_arm_boot", "fes_aica_mixer")
+AICA_WET_RTL = ("fes_aica_boot_wet", "wet_voice_mixer", "fes_aica_attack_divide",
+                "observed_aica_dsp", "aica_dsp_regs", "banked_dsp",
+                "mixs_epoch_ram", "aica_wet_pcm")
 WAVE = "fes_dreamcast_wave_sdram"
 SDRAM_RTL = ("fes_sdram.v", "fes_sdram_de25.v")
 SDRAM_PHY = {
@@ -102,13 +105,15 @@ def instance(module, name, connections, parameters=""):
 
 
 def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, board_gdrom=False,
-                   menu_controller=False, hps_boot=False, native_aica=False, aica_sdram=False, aica_audio=False):
+                   menu_controller=False, hps_boot=False, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False):
     if hps_boot and not (board_loader and board_gdrom):
         raise ValueError("The HPS boot aperture needs the board loader and GD-ROM window")
     if native_aica and not board_gdrom:
         raise ValueError("The fabric AICA diagnostic needs the board GD-ROM endpoint")
     if aica_sdram and not native_aica:
         raise ValueError("The board SDRAM route needs fabric AICA")
+    if aica_wet_dsp and not aica_audio:
+        raise ValueError("Wet DSP requires live AICA audio")
     if aica_audio and not aica_sdram:
         raise ValueError("Live AICA audio requires board SDRAM")
     core = ports(RTL / "sh4" / (CORE + ".sv"))
@@ -383,13 +388,14 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
                    for name in audio.PCM if name != "pcm_reset"}
             if aica_audio:
                 text += f"    assign pcm_reset = {machine_ports['reset']};\n"
-            text += instance(AICA_RTL[0], "aica", {
+            text += instance(AICA_WET_RTL[0] if aica_wet_dsp else AICA_RTL[0], "aica", {
                 "clk": "clk", "reset": machine_ports["reset"], **gd_g2,
                 "g2_selected": "aica_selected", "g2_ready": "aica_ready", "g2_rdata": "aica_rdata",
                 "main_irq": "aica_main_irq", "arm_reset": "aica_reset",
                 "arm_fault": "aica_fault", "arm_pc": "aica_pc", "arm_mailbox": "aica_mailbox",
                 "arm_fault_op": "aica_fault_op", **aica_ports, **pcm,
-            }, " #(.MIX_AUDIO(1'b1))" if aica_audio else "")
+            }, (" #(.MIX_AUDIO(1'b1), .WET_DSP(1'b1))" if aica_wet_dsp else
+                " #(.MIX_AUDIO(1'b1))" if aica_audio else ""))
             machine_ports["holly_external_level"] = "holly_external_level | {2'b0, aica_main_irq, gd_irq[0]}"
             text += "    wire unused_aica_mailbox_irq = gd_irq[1];\n"
             gd_g2["g2_valid"] = "g2_valid && !aica_selected"
@@ -673,7 +679,7 @@ def field_for_lite(name, prefix):
 
 
 def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=False, native_aica=False,
-            aica_sdram=False, hps_boot=False, aica_audio=False):
+            aica_sdram=False, hps_boot=False, aica_audio=False, aica_wet_dsp=False):
     if aica_audio and not (managed and hps_boot and live_video and aica_sdram):
         raise ValueError("Live AICA audio needs the managed boot, video, and board SDRAM profile")
     ramtest = load(HERE.parent / "ramtest/build.py", "de25_ramtest_tools")
@@ -684,7 +690,7 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
     core, extras = prepare_system(directory, GDROM_RTC if board_gdrom else 0,
                                   board_loader=True, board_gdrom=board_gdrom, menu_controller=board_gdrom,
                                   hps_boot=hps_boot, native_aica=native_aica, aica_sdram=aica_sdram,
-                                  aica_audio=aica_audio)
+                                  aica_audio=aica_audio, aica_wet_dsp=aica_wet_dsp)
     with ZipFile(archive) as source:
         vendor_bytes = {name: source.read(ramtest.VENDOR_PREFIX + name) for name in (
             *ramtest.VENDOR_FILES, "golden_top.qsf", "EMIF_Qsys/EMIF_Qsys_bb.v", "agilex_reset_release.ip")}
@@ -738,7 +744,7 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
             files.append(name)
             shutil.copyfile(HERE / name, directory / name)
     if native_aica:
-        for module in AICA_RTL:
+        for module in (*AICA_RTL, *(AICA_WET_RTL if aica_wet_dsp else ())):
             name = module + ".sv"
             files.append(name)
             shutil.copyfile(RTL / "sh4" / name, directory / name)

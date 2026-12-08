@@ -307,6 +307,14 @@ The engine does not yet model envelopes, the voice low-pass filter, LFO,
 noise, CDDA or the effects DSP. Its PCM valid can move within a sample period,
 so the board audio path still needs an output buffer and rate conversion.
 
+The managed `project` and `synth` diagnostics can select the experimental wet
+path with `--wip --native-aica --aica-sdram --aica-audio --aica-wet-dsp`.
+It is not enabled for ordinary builds or packages. `make test-aica-wet` checks
+synthetic PCM, DSP register polling at the sample boundary, and default-off
+behavior. MIXS register accesses are not yet implemented for the wet path;
+CDDA and external inputs are also missing. Its fitted area and timing have
+not been qualified.
+
 `make test-gdrom-mailbox` drives the Verilated endpoint from the same
 GDI reader used in the diagnostic service and checks PIO and DMA sector
 reads after interrupting a transfer by either device reset path. It also checks
