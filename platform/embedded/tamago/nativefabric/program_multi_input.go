@@ -11,11 +11,11 @@ import (
 
 	"github.com/DeanoC/FogCast/ui/inputmap"
 	"github.com/DeanoC/FogCast/ui/tenfoot"
-	cg "github.com/DeanoC/fes/platform/embedded/tamago/computer/generated"
-	"github.com/DeanoC/fes/platform/embedded/tamago/input"
-	"github.com/DeanoC/fes/platform/embedded/tamago/input/controllers"
-	"github.com/DeanoC/fes/platform/embedded/tamago/input/usbhub"
-	"github.com/DeanoC/fes/platform/embedded/tamago/usb"
+	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
+	"github.com/fes-system/fes/platform/embedded/tamago/input"
+	"github.com/fes-system/fes/platform/embedded/tamago/input/controllers"
+	"github.com/fes-system/fes/platform/embedded/tamago/input/usbhub"
+	"github.com/fes-system/fes/platform/embedded/tamago/usb"
 )
 
 const defaultBTPairingDuration = 30 * time.Second

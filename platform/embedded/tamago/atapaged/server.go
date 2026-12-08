@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/computer/generated"
-	"github.com/DeanoC/fes/platform/embedded/tamago/hpswindow"
+	"github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
+	"github.com/fes-system/fes/platform/embedded/tamago/hpswindow"
 )
 
 const (

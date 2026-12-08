@@ -140,6 +140,58 @@ module fes_de25_pc386_standard #(
     wire [6:0] display_opcode;
     wire [7:0] display_index;
     wire [15:0] display_argument, response_data;
+    // Pixel-clock HDMI raster progress (VSYNC + every 16 active lines) crossed into
+    // machine_clk as 1-cycle beacon pulses so pc386_vga_scanout mirrors it into
+    // slot 0 TRAILER+4 for CPU beam-racing without touching any other core or kernel.
+    reg hdmi_vs_prev = 1'b0, hdmi_de_prev = 1'b0;
+    reg [9:0] hdmi_line = 10'd720;
+    (* preserve, dont_merge *) reg hdmi_vsync_toggle = 1'b0;
+    (* preserve, dont_merge *) reg hdmi_line16_toggle = 1'b0;
+    wire hdmi_vs_rise = machine_video[26] && !hdmi_vs_prev;
+    wire hdmi_de_rise = machine_video[24] && !hdmi_de_prev;
+    always @(posedge pixel_clk) begin
+        hdmi_vs_prev <= machine_video[26];
+        hdmi_de_prev <= machine_video[24];
+        if (!pixel_reset_n) begin
+            hdmi_line <= 10'd720;
+        end else if (hdmi_vs_rise) begin
+            hdmi_line <= 10'd725;
+            hdmi_vsync_toggle <= ~hdmi_vsync_toggle;
+        end else if (hdmi_de_rise) begin
+            if (hdmi_line >= 10'd720) begin
+                hdmi_line <= 10'd0;
+                hdmi_line16_toggle <= ~hdmi_line16_toggle;
+            end else begin
+                if (hdmi_line < 10'd719 && hdmi_line[3:0] == 4'hF)
+                    hdmi_line16_toggle <= ~hdmi_line16_toggle;
+                hdmi_line <= hdmi_line + 10'd1;
+            end
+        end
+    end
+    // noprune/preserve: the 486DX has no native capture, so its scanout ignores the beacon and synthesis would
+    // otherwise remove these stages; pc386-clocks.sdc names both stages on every model.
+    (* preserve, noprune, async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] hdmi_vsync_sync = 2'b00;
+    (* preserve, noprune, async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] hdmi_line16_sync = 2'b00;
+    reg hdmi_vsync_seen = 1'b0, hdmi_line16_seen = 1'b0;
+    reg [21:0] beacon_frame = 22'd0;
+    reg [9:0] beacon_v = 10'd0;
+    reg beacon_valid = 1'b0;
+    wire [31:0] beacon_word = {beacon_frame, beacon_v};
+    always @(posedge machine_clk) begin
+        hdmi_vsync_sync <= {hdmi_vsync_sync[0], hdmi_vsync_toggle};
+        hdmi_line16_sync <= {hdmi_line16_sync[0], hdmi_line16_toggle};
+        hdmi_vsync_seen <= hdmi_vsync_sync[1];
+        hdmi_line16_seen <= hdmi_line16_sync[1];
+        beacon_valid <= 1'b0;
+        if (hdmi_vsync_sync[1] != hdmi_vsync_seen) begin
+            beacon_v <= 10'd725;
+            beacon_frame <= beacon_frame + 22'd1;
+            beacon_valid <= 1'b1;
+        end else if (hdmi_line16_sync[1] != hdmi_line16_seen) begin
+            beacon_v <= (beacon_v >= 10'd720) ? 10'd0 : (beacon_v + 10'd16);
+            beacon_valid <= 1'b1;
+        end
+    end
     /* verilator lint_off PINCONNECTEMPTY */
     pc386_system system (
         .clk(machine_clk), .pixel_clk(pixel_clk), .pixel_locked(pixel_reset_n),
@@ -151,6 +203,11 @@ module fes_de25_pc386_standard #(
         .display_argument(display_argument), .display_response_valid(response_valid),
         .display_response_error(response_error), .display_response_data(response_data),
         .display_quiesced(display_quiesced),
+        // Presenter DDR suppression stays off: ui_active is also set by the Tenfoot surround and
+        // room overlays, which cut the machine picture out of the session plane with alpha 0.
+        // Suppressing on ui_active blanked that picture. Re-enable only with an explicit
+        // CPU-HDMI scanout-ownership control.
+        .suppress_presenter(1'b0), .beacon_valid(beacon_valid), .beacon_word(beacon_word),
         .p0_address(p0_address), .p0_burstcount(p0_burstcount), .p0_read(p0_read), .p0_write(p0_write),
         .p0_writedata(p0_writedata), .p0_byteenable(p0_byteenable), .p0_waitrequest(p0_waitrequest),
         .p0_readdata(p0_readdata), .p0_readdatavalid(p0_readdatavalid),
@@ -223,10 +280,12 @@ module fes_de25_pc386_standard #(
         .fault_port(fault_port), .fault_no_grant(fault_no_grant), .fault_outside(fault_outside)
     );
     // The pc386 picture is 960x720 at the left 160, as on the DE10.
+    // Early back-slot handoff (COMPLETE_FRAME_ACK=0) enables tear-free 60.0 Hz CPU scanout.
     /* verilator lint_off PINCONNECTEMPTY */
     fes_de25_session_display #(.BUILD_ID(BUILD_ID),
         .PICTURE_LEFT(16'd160), .PICTURE_TOP(16'd0),
-        .PICTURE_WIDTH(16'd960), .PICTURE_HEIGHT(16'd720)) display (
+        .PICTURE_WIDTH(16'd960), .PICTURE_HEIGHT(16'd720),
+        .COMPLETE_FRAME_ACK(1'b0)) display (
         .clk_sys(machine_clk), .pixel_clk(pixel_clk), .reset_n(pixel_reset_n), .exec_reset(exec_reset),
         .clock_fault(display_clock_fault), .display_ready(video_ready), .stream_ready(stream_ready),
         .machine(machine_video), .request(display_request), .opcode(display_opcode),

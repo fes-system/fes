@@ -54,8 +54,9 @@ REQUIRED_GO_ROLES = {
     'fogcast-tenfoot': 'kit-and-host', 'fogcast': 'host',
     'fes-spectrum-disk': 'simulation', 'fes-spectrum-restore': 'simulation',
     'fes-boot': 'image', 'fes-kit-software': 'image', 'fes-bluetooth': 'image',
+    'fes-os-select': 'image',
 }
-PLATFORM_GO_COMMANDS = {'fes-boot', 'fes-kit-software', 'fes-bluetooth'}
+PLATFORM_GO_COMMANDS = {'fes-boot', 'fes-kit-software', 'fes-bluetooth', 'fes-os-select'}
 
 
 def read_go_inventory(repo=None, revision=None):

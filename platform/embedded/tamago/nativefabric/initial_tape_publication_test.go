@@ -12,10 +12,10 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/computer"
-	cg "github.com/DeanoC/fes/platform/embedded/tamago/computer/generated"
-	g "github.com/DeanoC/fes/platform/embedded/tamago/embeddedcontrol/generated"
-	"github.com/DeanoC/fes/platform/embedded/tamago/internal/tapetest"
+	"github.com/fes-system/fes/platform/embedded/tamago/computer"
+	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
+	g "github.com/fes-system/fes/platform/embedded/tamago/embeddedcontrol/generated"
+	"github.com/fes-system/fes/platform/embedded/tamago/internal/tapetest"
 )
 
 func tapePublicationRequest(size int) (BridgeSnapshot, computer.InitialTapeRequest) {

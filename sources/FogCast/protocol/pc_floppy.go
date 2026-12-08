@@ -21,8 +21,6 @@ const (
 	PcFloppyMinBytes   = int64(generated.FesComputerPcFloppyMinBytes)
 	PcFloppyMaxBytes   = int64(generated.FesComputerPcFloppyMaxBytes)
 	PcFloppyRecordUnit = uint8(1)
-	// Pc386CoreID is the only core whose records use PcFloppyRecordUnit.
-	Pc386CoreID = "fes.pc386"
 	// FloppyImageHeader carries one launch disk: unit, digest and, for a
 	// write-protected disk, "wp", as "1:<sha256>" or "2:<sha256>:wp".
 	FloppyImageHeader = "X-FogCast-Floppy-Image"

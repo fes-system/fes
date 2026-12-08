@@ -29,7 +29,7 @@ import (
 	"github.com/DeanoC/FogCast/ui/gfx"
 	"github.com/DeanoC/FogCast/ui/rooms"
 	"github.com/DeanoC/FogCast/ui/theme"
-	"github.com/DeanoC/misteross/expansion"
+	"github.com/fes-system/fes/sources/fpga/expansion"
 )
 
 func buildRoomZip(t *testing.T, id, title string) ([]byte, string) {
@@ -730,7 +730,7 @@ func TestManagerEnqueueCoreWithVideoPartsAndKitInstallerGuard(t *testing.T) {
 		Compatibility: corecatalog.CompatibilityV2{
 			Platform:           staged.Descriptor.Target.Platform,
 			ProgrammingProfile: staged.Descriptor.Target.ProgrammingProfile,
-			ABI: corecatalog.ABIContract{ID: staged.Descriptor.ABI.ID, Major: staged.Descriptor.ABI.Major, Minor: staged.Descriptor.ABI.Minor},
+			ABI:                corecatalog.ABIContract{ID: staged.Descriptor.ABI.ID, Major: staged.Descriptor.ABI.Major, Minor: staged.Descriptor.ABI.Minor},
 			RequiredInterfaces: []corecatalog.InterfaceContract{
 				{ID: "fes.gamepad", Major: 1, Minor: 0},
 				{ID: "fes.video.fixed-720p60", Major: 1, Minor: 0},

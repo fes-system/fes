@@ -6,7 +6,7 @@ import (
 	"encoding/binary"
 	"strings"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/block"
+	"github.com/fes-system/fes/platform/embedded/tamago/block"
 )
 
 // CardInfo summarizes immutable SD card identification, geometry, and

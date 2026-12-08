@@ -17,6 +17,7 @@ module fes_de25_computer #(
     input wire clk,
     input wire reset_n,
     input wire pixel_clk,
+    input wire video_ready,
     input wire [`FES_DE25_COMPUTER_ADDRESS_BITS-1:0] address,
     input wire read,
     input wire write,

@@ -4479,7 +4479,7 @@ void TestPc386AtaDiskLaunchSaveAndRestore()
 // disk first and restores the freshly published bytes; a save that fails
 // after Freeze leaves the drive resumed, and the retry publishes the guest's
 // later writes.
-void TestPc386FloppySwapSaveAndResume()
+void TestPc386FloppySwapSaveAndResume(bool renamed = false)
 {
 	using namespace mister::native;
 	using namespace mister::native::generated;
@@ -4514,6 +4514,10 @@ void TestPc386FloppySwapSaveAndResume()
 	};
 	TempDirectory package, data, media, images;
 	auto manifest = Pc386Manifest();
+	// The floppies follow the declared fes.media.pc-floppy, so a machine under
+	// another core id saves and restores them the same way.
+	const std::string core_id = renamed ? "fes.dos-pc" : "fes.pc386";
+	ReplaceAll(&manifest, "id = \"fes.pc386\"", "id = \"" + core_id + "\"");
 	for (const auto* id : {"fes.memory.hps-ddr", "fes.media.ata-disk", "fes.media.pc-floppy"})
 		manifest += std::string("\n[[interfaces]]\nid = \"") + id + "\"\nmajor = 1\nminor = 0\nrequired = true\n";
 	package.File("manifest.toml", manifest);
@@ -4587,7 +4591,7 @@ void TestPc386FloppySwapSaveAndResume()
 		[](char x, std::uint8_t y) { return static_cast<std::uint8_t>(x) == y; }));
 	status = fixture.runtime.status();
 	// Shared with FogCast: A: writable and bound, B: write-protected.
-	RecordLiveComputerStatus(status);
+	if (!renamed) RecordLiveComputerStatus(status);
 	for (const auto& unit : status.capabilities.media_units) {
 		if (unit.unit == 1) assert(unit.state == mister::MediaUnitState::ready && unit.persistence_mode == "persistent" &&
 			unit.revision == "absent");
@@ -4621,7 +4625,7 @@ void TestPc386FloppySwapSaveAndResume()
 	const std::vector<std::uint8_t> written(window.floppy.begin(), window.floppy.begin() + 1474560);
 	assert(fixture.runtime.InsertLibraryMedia(a_path, opened.package_id, gen, 1, 1474560, media.path, a).ok());
 	assert(std::equal(written.begin(), written.end(), window.floppy.begin()) && endpoint.floppies[0].state == 3);
-	const MediaDataIdentity identity{"fes.pc386", a.game_id, a.base_media_id, kPc386FloppyNamespaceUnit};
+	const MediaDataIdentity identity{core_id, a.game_id, a.base_media_id, kPc386FloppyNamespaceUnit};
 	std::unique_ptr<MediaDataFile> record;
 	assert(MediaDataFile::Open(media.path, identity, &record).ok());
 	MediaDiskRecord saved;
@@ -4723,7 +4727,7 @@ void TestPc386FloppySwapSaveAndResume()
 	record.reset();
 	assert(unlink((ns + "/record.bin").c_str()) == 0 && rmdir(ns.c_str()) == 0);
 	const std::string games = data.path + "/games/";
-	const std::string machine = games + GameDataNamespace("fes.pc386", "ultima-vi");
+	const std::string machine = games + GameDataNamespace(core_id, "ultima-vi");
 	assert(unlink((machine + "/record.bin").c_str()) == 0 && rmdir(machine.c_str()) == 0 && rmdir(games.c_str()) == 0);
 }
 
@@ -7258,6 +7262,7 @@ int main(int argc,char** argv)
 	TestProductionFactoryForwardsProgrammedBitstreamWithoutHardwareMutation();
 	TestPc386AtaDiskLaunchSaveAndRestore();
 	TestPc386FloppySwapSaveAndResume();
+	TestPc386FloppySwapSaveAndResume(true);
 	TestPc386FloppyLaunch();
 	TestPc386WindowFaultRefusesTheDiskSave();
 	TestDe25WindowOpensAfterTheSessionDisplayBinds();

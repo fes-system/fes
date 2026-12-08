@@ -12,13 +12,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/atapaged"
-	"github.com/DeanoC/fes/platform/embedded/tamago/block"
-	"github.com/DeanoC/fes/platform/embedded/tamago/computer"
-	"github.com/DeanoC/fes/platform/embedded/tamago/fabricmodel"
-	"github.com/DeanoC/fes/platform/embedded/tamago/hpswindow"
-	"github.com/DeanoC/fes/platform/embedded/tamago/network"
-	"github.com/DeanoC/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/platform/embedded/tamago/atapaged"
+	"github.com/fes-system/fes/platform/embedded/tamago/block"
+	"github.com/fes-system/fes/platform/embedded/tamago/computer"
+	"github.com/fes-system/fes/platform/embedded/tamago/fabricmodel"
+	"github.com/fes-system/fes/platform/embedded/tamago/hpswindow"
+	"github.com/fes-system/fes/platform/embedded/tamago/network"
+	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
 )
 
 // Enclosing configuration budget; shorter control/command limits remain separate.

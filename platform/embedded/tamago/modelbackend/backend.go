@@ -18,10 +18,10 @@ import (
 
 	"github.com/DeanoC/FogCast/corepackage"
 	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/fes/platform/embedded/tamago/fabricmodel"
-	"github.com/DeanoC/fes/platform/embedded/tamago/nativefabric"
-	"github.com/DeanoC/fes/platform/embedded/tamago/runtimeadmission"
-	"github.com/DeanoC/misteross/expansion"
+	"github.com/fes-system/fes/platform/embedded/tamago/fabricmodel"
+	"github.com/fes-system/fes/platform/embedded/tamago/nativefabric"
+	"github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission"
+	"github.com/fes-system/fes/sources/fpga/expansion"
 )
 
 type Source struct {

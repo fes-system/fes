@@ -767,6 +767,8 @@ class SoftwareWorkflowTests(unittest.TestCase):
                 (snapshot / 'sources/FogCast/bin').mkdir(parents=True)
                 for name in ('mister-agent', 'fogcast-kit', 'fogcast-tenfoot'):
                     (snapshot / ('sources/FogCast/bin/' + name + '-linux-armv7')).write_bytes(b'executable')
+                (snapshot / 'sources/FogCast/licenses').mkdir()
+                (snapshot / 'sources/FogCast/licenses/kit-software-notices.txt').write_text('notice')
                 assets = snapshot / 'image/buildroot/board/fogcast-target/native-rootfs-overlay/usr/share/fogcast'
                 assets.mkdir(parents=True); (assets / 'config.toml').write_text('defaults')
             return 'b' * 40
@@ -820,6 +822,8 @@ class SoftwareWorkflowTests(unittest.TestCase):
                 (snapshot / 'sources/FogCast/bin').mkdir(parents=True)
                 for name in ('mister-agent', 'fogcast-kit', 'fogcast-tenfoot'):
                     (snapshot / ('sources/FogCast/bin/' + name + '-linux-aarch64')).write_bytes(b'arm64')
+                (snapshot / 'sources/FogCast/licenses').mkdir()
+                (snapshot / 'sources/FogCast/licenses/kit-software-notices.txt').write_text('notice')
                 (snapshot / 'image/buildroot/board/fogcast-target/native-rootfs-overlay/usr/share/fogcast').mkdir(parents=True)
             return 'b' * 40
         def runtime(snapshot, cache, revision, env, driver, board, **kwargs):

@@ -6,6 +6,12 @@ after boots to the same target: a J8G serial SysRq reboot, or the B1 image
 gate (scripts/powerboat/de25-image-gate.py), whose reboots go through the
 supported update, rollback and trial-watchdog paths and end on the baseline
 image.
+
+A direct-root card (no appliance bootstrap) reports no image hash. Its record
+may then name the card-build receipt in `image_identity`: the image check
+passes for a state that reports no image only when that receipt file has the
+recorded SHA-256 and names the record's image as the card's base. A state that
+reports an image hash must still report the record's image.
 """
 
 import argparse
@@ -56,11 +62,36 @@ def _baseline_native_hash(state, baseline_boot_id):
     return hashlib.sha256(reconstructed.encode('utf-8')).hexdigest()
 
 
+def card_receipt_image(baseline):
+    """Whether the record's card-build receipt vouches for its image."""
+    identity = baseline.get('image_identity')
+    if identity is None:
+        return False
+    if (not isinstance(identity, dict) or identity.get('kind') != 'card-receipt' or
+            not isinstance(identity.get('receipt'), str) or not identity['receipt'] or
+            not isinstance(identity.get('receipt_sha256'), str) or len(identity['receipt_sha256']) != 64):
+        raise ValueError('invalid DE25 restore image_identity')
+    try:
+        data = Path(identity['receipt']).read_bytes()
+    except OSError:
+        return False
+    if hashlib.sha256(data).hexdigest() != identity['receipt_sha256']:
+        return False
+    try:
+        receipt = json.loads(data)
+    except (UnicodeError, json.JSONDecodeError):
+        return False
+    return isinstance(receipt, dict) and receipt.get('base_image') == baseline['image_sha256']
+
+
 def verify(baseline, before, after, recovery=None):
     required = ('kit_id', 'serial', 'target_id', 'image_sha256', 'kit_sw', 'boot_id', 'baseline_state_sha256')
     if baseline.get('schema') != 1 or any(not baseline.get(key) for key in required):
         raise ValueError('invalid DE25 restore baseline')
     checks = {}
+    receipt_image = card_receipt_image(baseline)
+    if 'image_identity' in baseline:
+        checks['image_card_receipt'] = receipt_image
     serial_reboot = recovery is not None
     gate = recovery is not None and recovery.get('command') == IMAGE_GATE_COMMAND
     if serial_reboot:
@@ -93,7 +124,9 @@ def verify(baseline, before, after, recovery=None):
         artifacts = target.get('artifacts') or {}
         software = target.get('software') or {}
         checks[f'{label}_ready'] = (state.get('agent_health') or {}).get('ready') is True
-        checks[f'{label}_image'] = artifacts.get('image_sha256') == baseline['image_sha256']
+        image = artifacts.get('image_sha256')
+        checks[f'{label}_image'] = (image == baseline['image_sha256'] or
+                                    (image in (None, '') and receipt_image))
         checks[f'{label}_bundle'] = software.get('active_bundle') == baseline['kit_sw']
         checks[f'{label}_runtime_idle'] = (state.get('agent_status') or {}).get('state') == 'idle'
         checks[f'{label}_lease_free'] = (state.get('lease') or {}).get('state') == 'free'

@@ -12,9 +12,9 @@ import (
 	"runtime"
 	"sync"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/atapaged"
-	"github.com/DeanoC/fes/platform/embedded/tamago/block"
-	"github.com/DeanoC/fes/platform/embedded/tamago/fat"
+	"github.com/fes-system/fes/platform/embedded/tamago/atapaged"
+	"github.com/fes-system/fes/platform/embedded/tamago/block"
+	"github.com/fes-system/fes/platform/embedded/tamago/fat"
 )
 
 const (

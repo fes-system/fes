@@ -18,7 +18,7 @@ import (
 	"github.com/DeanoC/FogCast/corecatalog"
 	"github.com/DeanoC/FogCast/corepackage"
 	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/misteross/expansion"
+	"github.com/fes-system/fes/sources/fpga/expansion"
 )
 
 func publishedVideoFixture(t *testing.T, layout string) (*Service, *defaultMediaPackageClient, corepackage.Inspection, []byte, []expansion.Asset, Paths) {

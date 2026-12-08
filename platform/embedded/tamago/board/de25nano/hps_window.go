@@ -7,9 +7,9 @@ import (
 	"errors"
 	"unsafe"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/board/arm64map"
-	cg "github.com/DeanoC/fes/platform/embedded/tamago/computer/generated"
-	"github.com/DeanoC/fes/platform/embedded/tamago/hpswindow"
+	"github.com/fes-system/fes/platform/embedded/tamago/board/arm64map"
+	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
+	"github.com/fes-system/fes/platform/embedded/tamago/hpswindow"
 )
 
 // HPSWindowConfig selects the bounded physical HPS DDR range exposed to FPGA

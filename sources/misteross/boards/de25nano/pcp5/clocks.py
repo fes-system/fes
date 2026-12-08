@@ -19,6 +19,9 @@ TARGET100 = {'c0': 31, 'pll_ip': 'machine_pll_target100.ip',
              # reset children as the bring-up parent.
              'parent_sha256': '81ef19943a769fe18f6f13271d265dcd92bc96344eb9ea1b5c112dd648fd9328'}
 PRIVATE_PROFILES = {'bringup': BRINGUP, 'target100': TARGET100}
+# The fes.pcp5 package's model and its clock, as scanout/audio_reference.py
+# reads a per-model machine's PLL pins (pc386/model_clocks.py's form).
+MODEL_CLOCKS = {'pcp5': BRINGUP}
 PROFILES = ('performance', *PRIVATE_PROFILES)
 HIGH_CLOCK_DEFINE = 'PCP5_HIGH_CLOCK'
 

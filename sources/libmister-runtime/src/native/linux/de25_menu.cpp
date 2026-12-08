@@ -5,6 +5,7 @@
 #include "native/de25_core_contract.hpp"
 #include "native/generated/fes_application.hpp"
 #include "native/generated/fes_de25_scanout.hpp"
+#include "native/generated/fes_display_plane.hpp"
 #include <cerrno>
 #include <algorithm>
 #include <cstring>
@@ -130,6 +131,12 @@ public:
   fes_de25_dma_publish p{};p.version=kAbi;p.generation=generation;p.sequence=sequence;p.slot=slot;
   return ioctl(fd,FES_DE25_DMA_PUBLISH,&p)<0?Io("DE25 publish"):Error{};
  }
+ Error RevokeGrant(int fd,bool* done) override {
+  const int result=ioctl(fd,FES_DE25_DMA_REVOKE,0UL);
+  if(result<0&&errno!=EAGAIN)return Io("DE25 grant drain");
+  *done=result==0;
+  return {};
+ }
  Error Retirement(int fd,std::uint64_t generation,De25MenuRetirement* out) override {
   fes_de25_dma_retirement raw{};raw.version=kRetirementVersion;raw.generation=generation;
   if(ioctl(fd,FES_DE25_DMA_RETIREMENT,&raw)<0)return Io("DE25 retired grant receipt");
@@ -233,6 +240,7 @@ public:
  Error Info(int,De25MenuGrant*) override {return Unsupported();}
  Error Poll(int,De25MenuGrant*) override {return Unsupported();}
  Error Publish(int,std::uint64_t,std::uint32_t,std::uint32_t) override {return Unsupported();}
+ Error RevokeGrant(int,bool*) override {return Unsupported();}
  Error Reap(bool*) override {return Unsupported();}
  Error Idle(bool*) override {return Unsupported();}
  Error Duplicate(int,int*) override {return Unsupported();}
@@ -484,6 +492,26 @@ Error LinuxDe25Menu::ReadInfo(std::uint64_t d,MenuDisplayInfo* out) {
  if(e.ok()) {if(session_control_)e=SessionInfo(d,out);else Observation(out);}
  return e;
 }
+Error LinuxDe25Menu::PollScanout(std::uint64_t d,MenuDisplayInfo* out) {
+ std::lock_guard<std::mutex> lock(mutex_);if(!out)return Invalid("missing DE25 MENU observation output");
+ Error e=Refresh(d);
+ if(!e.ok())return e;
+ if(session_control_) {
+  *out={};
+  out->geometry={FesDe25ScanoutFrameWidth,FesDe25ScanoutFrameHeight,FesDe25ScanoutFrameStride,FesDe25ScanoutFrameBytes,FesDe25ScanoutSlotBytes};
+  out->pixel_format=FesDisplayPlanePixelFormatPremultipliedRgba;
+  out->configured=bootstrapped_&&!faulted_;
+  out->enabled=bootstrapped_&&!session_quiesced_&&!faulted_;
+  out->pending=(info_.state&kPending)!=0;
+  out->quiesced=session_quiesced_;
+  out->faulted=faulted_;
+  out->displayed_sequence=completed_+sequence_base_;
+  out->underflows=info_.underflows;
+ } else {
+  Observation(out);
+ }
+ return {};
+}
 Error LinuxDe25Menu::Submit(std::uint8_t slot,std::uint32_t sequence,std::uint64_t d) {
  std::lock_guard<std::mutex> lock(mutex_);
  if(!bootstrapped_)return Failed("DE25 MENU is not configured");
@@ -571,6 +599,26 @@ Error LinuxDe25Menu::Revoke() {
  const auto now=clock_.NowMs();
  if(now>std::numeric_limits<std::uint64_t>::max()-revoke_ms_)return Failed("DE25 revocation deadline overflow");
  return Retire(now+revoke_ms_);
+}
+Error LinuxDe25Menu::StopExposure(std::uint64_t d) {
+ std::lock_guard<std::mutex> lock(mutex_);
+ if(revoke_failed_)return revoke_error_;
+ if(grant_<0||reap_done_)return {};
+ auto failed=[&](Error e){faulted_=revoke_failed_=true;revoke_error_=e;return e;};
+ if(session_control_&&!faulted_&&completed_!=submitted_) {
+  Error e=Complete(d);
+  if(!e.ok())return failed(e);
+ }
+ bool drained=false;
+ while(!drained) {
+  Error e=Deadline(d);
+  if(!e.ok())return failed(e);
+  e=operations_->RevokeGrant(grant_,&drained);
+  if(e.ok())e=Deadline(d);
+  if(!e.ok())return failed(e);
+  if(!drained)operations_->WaitMs(1);
+ }
+ return {};
 }
 Error LinuxDe25Menu::RetireInherited(const CoreDescriptor& descriptor,std::uint64_t d) {
  std::lock_guard<std::mutex> lock(mutex_);

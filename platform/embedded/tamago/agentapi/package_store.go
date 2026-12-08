@@ -18,8 +18,8 @@ import (
 
 	"github.com/DeanoC/FogCast/corepackage"
 	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/fes/platform/embedded/tamago/fat"
-	"github.com/DeanoC/fes/platform/embedded/tamago/ota"
+	"github.com/fes-system/fes/platform/embedded/tamago/fat"
+	"github.com/fes-system/fes/platform/embedded/tamago/ota"
 )
 
 const (

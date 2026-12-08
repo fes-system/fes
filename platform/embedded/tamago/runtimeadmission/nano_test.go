@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/DeanoC/FogCast/corepackage"
-	c "github.com/DeanoC/fes/platform/embedded/tamago/computer/generated"
+	c "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
 )
 
 func nanoDrivers(t *testing.T) (*Compatibility, []Driver) {

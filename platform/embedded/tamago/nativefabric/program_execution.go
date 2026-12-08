@@ -8,7 +8,7 @@ import (
 	"math"
 	"time"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/computer"
+	"github.com/fes-system/fes/platform/embedded/tamago/computer"
 )
 
 var ErrProgramExecution = errors.New("native program service: instruction-fetch observation failed")

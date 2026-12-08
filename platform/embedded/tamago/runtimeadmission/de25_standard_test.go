@@ -8,9 +8,9 @@ import (
 	"testing"
 
 	"github.com/DeanoC/FogCast/corepackage"
-	c "github.com/DeanoC/fes/platform/embedded/tamago/computer/generated"
-	de25gen "github.com/DeanoC/fes/platform/embedded/tamago/runtimeadmission/de25generated"
-	g "github.com/DeanoC/fes/platform/embedded/tamago/runtimeadmission/generated"
+	c "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
+	de25gen "github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission/de25generated"
+	g "github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission/generated"
 )
 
 func standardDescriptorFor(t *testing.T, core DE25StandardCore, fwSize int64) corepackage.Descriptor {

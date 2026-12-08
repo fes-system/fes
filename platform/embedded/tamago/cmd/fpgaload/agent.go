@@ -8,20 +8,26 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/DeanoC/FogCast/targethttp"
-	"github.com/DeanoC/fes/platform/embedded/tamago/adv7513"
-	"github.com/DeanoC/fes/platform/embedded/tamago/agentapi"
-	"github.com/DeanoC/fes/platform/embedded/tamago/block"
-	"github.com/DeanoC/fes/platform/embedded/tamago/board"
-	"github.com/DeanoC/fes/platform/embedded/tamago/board/de25nano"
-	"github.com/DeanoC/fes/platform/embedded/tamago/gic"
-	"github.com/DeanoC/fes/platform/embedded/tamago/network"
-	"github.com/DeanoC/fes/platform/embedded/tamago/ota"
-	"github.com/DeanoC/fes/platform/embedded/tamago/wdt"
+	"github.com/fes-system/fes/platform/embedded/tamago/adv7513"
+	"github.com/fes-system/fes/platform/embedded/tamago/agentapi"
+	"github.com/fes-system/fes/platform/embedded/tamago/block"
+	"github.com/fes-system/fes/platform/embedded/tamago/board"
+	"github.com/fes-system/fes/platform/embedded/tamago/board/de25nano"
+	"github.com/fes-system/fes/platform/embedded/tamago/bootconfig"
+	"github.com/fes-system/fes/platform/embedded/tamago/gic"
+	"github.com/fes-system/fes/platform/embedded/tamago/nativefabric"
+	"github.com/fes-system/fes/platform/embedded/tamago/network"
+	"github.com/fes-system/fes/platform/embedded/tamago/ota"
+	"github.com/fes-system/fes/platform/embedded/tamago/sdcontrol"
+	"github.com/fes-system/fes/platform/embedded/tamago/sdhci"
+	"github.com/fes-system/fes/platform/embedded/tamago/storagepolicy"
+	"github.com/fes-system/fes/platform/embedded/tamago/wdt"
 )
 
 func startProgramAgent(
@@ -34,6 +40,8 @@ func startProgramAgent(
 	storageMetrics *block.Metrics,
 	vol fs.FS,
 	writableFS agentapi.PackageFS,
+	writableVol *storagepolicy.Volume,
+	lease *sdcontrol.Session,
 ) (func(), error) {
 	spec, enabled, err := parseProgramAgentSpec()
 	if err != nil {
@@ -92,6 +100,26 @@ func startProgramAgent(
 		pkgStore = openedStore
 	}
 
+	var bootSwitch agentapi.BootSwitcher
+	var onBootSwitchReboot func()
+	if writableVol != nil {
+		bootSwitch = &programBootSwitcher{vol: writableVol, lease: lease}
+		onBootSwitchReboot = func() {
+			go func() {
+				time.Sleep(250 * time.Millisecond)
+				if lease != nil {
+					if err := lease.Quiesce(); err != nil && !errors.Is(err, sdhci.ErrQuiesced) {
+						fmt.Printf("FES_NATIVE_BOOT_SWITCH_WARN quiesce=%v\n", err)
+					}
+				}
+				fmt.Println("FES_NATIVE_BOOT_SWITCH_REBOOT reason=http")
+				if err := de25nano.Reset(); err != nil {
+					fmt.Printf("FES_NATIVE_BOOT_SWITCH_WARN reset=%v\n", err)
+				}
+			}()
+		}
+	}
+
 	var svc *agentapi.Service
 	if expectedAgentControllable == "1" {
 		if spec.AllowUnauthenticated || token == "" || nativeProgramBackend == nil || programNetworkBootOwner == 0 {
@@ -130,6 +158,8 @@ func startProgramAgent(
 			Controller:           ctrl,
 			Packages:             pkgStore,
 			OTA:                  otaMgr,
+			BootSwitch:           bootSwitch,
+			OnBootSwitchReboot:   onBootSwitchReboot,
 			HDMI:                 hdmiCtrl,
 			Storage:              storageMetrics,
 			Watchdog:             wdtSup,
@@ -152,5 +182,162 @@ func startProgramAgent(
 		stopCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		_ = svc.Stop(stopCtx)
+	}, nil
+}
+
+type programBootSwitcher struct {
+	mu               sync.Mutex
+	vol              *storagepolicy.Volume
+	lease            *sdcontrol.Session
+	service          *nativefabric.ProgramService
+	deferRebootWrite bool
+	hasCache         bool
+	cached           bootconfig.Config
+	cachedSource     string
+	cachedErr        error
+	rebootPending    bool
+	pendingTarget    string
+	pendingPersist   bool
+}
+
+func newProgramBootSwitcher(
+	vol *storagepolicy.Volume,
+	lease *sdcontrol.Session,
+	service *nativefabric.ProgramService,
+	cfg bootconfig.Config,
+	src string,
+	loadErr error,
+) *programBootSwitcher {
+	return &programBootSwitcher{
+		vol:              vol,
+		lease:            lease,
+		service:          service,
+		deferRebootWrite: service != nil,
+		hasCache:         vol != nil,
+		cached:           cfg,
+		cachedSource:     src,
+		cachedErr:        loadErr,
+	}
+}
+
+func (s *programBootSwitcher) PendingReboot() (string, bool, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.pendingTarget, s.pendingPersist, s.rebootPending
+}
+
+func (s *programBootSwitcher) BootOSStatus(_ context.Context) (agentapi.BootOSStatus, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var cfg bootconfig.Config
+	var src string
+	var err error
+	if s.hasCache {
+		cfg, src, err = s.cached, s.cachedSource, s.cachedErr
+	} else {
+		cfg, src, err = bootconfig.Load(s.vol)
+		if errors.Is(err, sdhci.ErrQuiesced) && s.lease != nil {
+			if rErr := s.lease.Resume(); rErr == nil {
+				defer func() { _ = s.lease.Quiesce() }()
+				cfg, src, err = bootconfig.Load(s.vol)
+			}
+		}
+	}
+	st := agentapi.BootOSStatus{
+		Active:  bootconfig.OSTamago,
+		Default: cfg.Default,
+		Next:    cfg.Next,
+		Source:  src,
+	}
+	if err != nil {
+		if errors.Is(err, bootconfig.ErrInvalidConfig) {
+			st.Error = err.Error()
+			return st, nil
+		}
+		return agentapi.BootOSStatus{}, err
+	}
+	return st, nil
+}
+
+func (s *programBootSwitcher) SelectBootOS(ctx context.Context, req agentapi.BootOSRequest) (agentapi.BootOSResult, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !bootconfig.ValidTarget(req.Target) {
+		return agentapi.BootOSResult{}, bootconfig.ErrInvalidTarget
+	}
+	if s.rebootPending {
+		return agentapi.BootOSResult{}, errors.New("boot switch reboot already pending")
+	}
+	if req.Reboot && s.deferRebootWrite {
+		cfg := s.cached
+		if cfg.Default == "" {
+			cfg.Default = bootconfig.OSLinux
+		}
+		if req.Persist {
+			cfg.Default = req.Target
+			cfg.Next = ""
+		} else {
+			cfg.Next = req.Target
+		}
+		s.rebootPending = true
+		s.pendingTarget = req.Target
+		s.pendingPersist = req.Persist
+		s.cached = cfg
+		s.cachedSource = "file"
+		s.cachedErr = nil
+		s.hasCache = true
+		return agentapi.BootOSResult{
+			BootOSStatus: agentapi.BootOSStatus{
+				Active:  bootconfig.OSTamago,
+				Default: cfg.Default,
+				Next:    cfg.Next,
+				Source:  "file",
+			},
+			Selected: req.Target,
+			Persist:  req.Persist,
+		}, nil
+	}
+	selectCtx, cancel := context.WithTimeout(ctx, 100*time.Second)
+	defer cancel()
+	var cfg bootconfig.Config
+	var err error
+	selectAction := func(actionCtx context.Context) error {
+		var writeErr error
+		cfg, writeErr = bootconfig.SelectOS(actionCtx, s.vol, req.Target, req.Persist)
+		if writeErr == nil {
+			writeErr = s.vol.Flush()
+		}
+		return writeErr
+	}
+	if s.service != nil {
+		err = s.service.RunWithStorage(selectCtx, selectAction)
+	} else {
+		err = selectAction(selectCtx)
+		if errors.Is(err, sdhci.ErrQuiesced) && s.lease != nil {
+			if rErr := s.lease.Resume(); rErr == nil {
+				defer func() { _ = s.lease.Quiesce() }()
+				err = selectAction(selectCtx)
+			}
+		}
+	}
+	if err != nil {
+		return agentapi.BootOSResult{}, err
+	}
+	if req.Reboot {
+		s.rebootPending = true
+	}
+	s.cached = cfg
+	s.cachedSource = "file"
+	s.cachedErr = nil
+	s.hasCache = true
+	return agentapi.BootOSResult{
+		BootOSStatus: agentapi.BootOSStatus{
+			Active:  bootconfig.OSTamago,
+			Default: cfg.Default,
+			Next:    cfg.Next,
+			Source:  "file",
+		},
+		Selected: req.Target,
+		Persist:  req.Persist,
 	}, nil
 }

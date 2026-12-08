@@ -4,13 +4,14 @@ go 1.26.5
 
 require (
 	github.com/DeanoC/FogCast/appliance v0.0.0
-	github.com/DeanoC/misteross/expansion v0.0.0
+	github.com/fes-system/fes/sources/fpga/expansion v0.0.0
 	github.com/brutella/dnssd v1.2.14
 	github.com/google/uuid v1.6.0
 	github.com/hashicorp/mdns v1.0.6
 	github.com/hirochachacha/go-smb2 v1.1.0
 	github.com/pelletier/go-toml/v2 v2.4.3
 	github.com/yuin/gopher-lua v1.1.2
+	golang.org/x/crypto/x509roots/fallback v0.0.0-20261204221139-988db5b9fb6e
 	golang.org/x/image v0.31.0
 	golang.org/x/sys v0.46.0
 	golang.org/x/text v0.40.0
@@ -20,7 +21,7 @@ require (
 
 replace github.com/DeanoC/FogCast/appliance => ./appliance
 
-replace github.com/DeanoC/misteross/expansion => ../misteross/expansion
+replace github.com/fes-system/fes/sources/fpga/expansion => ../misteross/expansion
 
 require (
 	github.com/dustin/go-humanize v1.0.1 // indirect

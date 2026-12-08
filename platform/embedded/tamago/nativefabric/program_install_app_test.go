@@ -15,7 +15,7 @@ import (
 
 	"github.com/DeanoC/FogCast/ui/gfx"
 	"github.com/DeanoC/FogCast/ui/tenfoot"
-	"github.com/DeanoC/fes/platform/embedded/tamago/fat"
+	"github.com/fes-system/fes/platform/embedded/tamago/fat"
 )
 
 // Navigate the public App snapshots with ordinary commands. No test calls an

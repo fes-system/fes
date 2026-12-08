@@ -32,6 +32,10 @@ from scripts.fes_build_common import BuildError
 POLICY = 'de25-pc386-reviewed-signoff-findings-v1'
 HERE = Path(__file__).resolve().parent
 CORE = 'fes.pc386'
+# Each core whose records may select the policy, and its basis table. fes.pcp5
+# is the DE25 AT motherboard with the P5 CPU: pc386's bases plus its own
+# (Deano, 7 Dec 2026, #38).
+TABLES = {CORE: 'boards/de25nano/pc386/signoff_bases.py', 'fes.pcp5': 'boards/de25nano/pcp5/signoff_bases.py'}
 SDC = 'combined/hps/project/fes_mailbox/machine-clocks.sdc'
 QSF = 'combined/hps/project/golden_top.qsf'
 E = re.escape('soc_inst|subsys_periph|fes_scanout|fes_scanout|')
@@ -44,6 +48,14 @@ CLOCKS = {'machine-to-pixel': (MACHINE, PIXEL), 'pixel-to-machine': (PIXEL, MACH
 def require(condition, message):
     if not condition:
         raise BuildError('DE25 pc386 reviewed signoff findings: ' + message)
+
+
+# A Design Assistant count: plain, or grouped by thousands as Quartus prints 1,000 and more.
+COUNT = r'(\d{1,3}(?:,\d{3})+|\d+)'
+
+
+def count(text):
+    return int(text.replace(',', ''))
 
 
 def nodes(pattern):
@@ -72,10 +84,11 @@ def lint(name, driver, qualifier):
             'match': {0: S + re.escape(driver) + r'(?:~_Duplicate_\d+)?'}}
 
 
-def bases():
-    """The pc386 basis table (boards/de25nano/pc386/signoff_bases.py), in pc386's own source closure."""
-    path = HERE.parent / 'pc386/signoff_bases.py'
-    spec = importlib.util.spec_from_file_location('de25_pc386_signoff_bases', path)
+def bases(core=CORE):
+    """A core's basis table (pc386's is boards/de25nano/pc386/signoff_bases.py), in its own source closure."""
+    require(core in TABLES, 'no reviewed basis table for ' + str(core))
+    path = HERE.parents[2] / TABLES[core]
+    spec = importlib.util.spec_from_file_location('de25_%s_signoff_bases' % core.removeprefix('fes.'), path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -90,7 +103,7 @@ def selected(directory):
     record = json.loads(path.read_text())
     policy = record['parameters'].get('signoff_findings_review_policy')
     require(policy in (None, POLICY), 'unknown policy ' + str(policy))
-    require(policy is None or record['parameters']['core_id'] == CORE, 'policy selected for another core')
+    require(policy is None or record['parameters']['core_id'] in TABLES, 'policy selected for another core')
     return policy == POLICY
 
 
@@ -107,8 +120,8 @@ def table(drc, rule):
 
 def review(drc, sdc_text, bases):
     """Match every row of each rule the bases name; return one reviewed entry per failed rule."""
-    summary = {r[0]: int(r[1]) for r in re.findall(
-        r'^; ([A-Z]+-\d+) - [^;]+; (?:Critical|High|Medium|Low|Info)\s*;\s*(\d+)\s*;', drc, re.M)}
+    summary = {r[0]: count(r[1]) for r in re.findall(
+        r'^; ([A-Z]+-\d+) - [^;]+; (?:Critical|High|Medium|Low|Info)\s*;\s*' + COUNT + r'\s*;', drc, re.M)}
     sdc_lines = set(sdc_text.splitlines())
     entries = []
     for rule in sorted({b['rule'] for b in bases}):
@@ -153,15 +166,15 @@ def sources(record, table):
     inputs = record['source_inputs']
     changed = [name for name, digest in table.SOURCES.items() if inputs.get(name) != digest]
     require(not changed, 'a handshake source the bases cite changed; review it again: ' + ', '.join(changed))
-    require(inputs.get(table.TABLE) == hashlib.sha256((HERE.parent / 'pc386/signoff_bases.py').read_bytes()).hexdigest(),
+    require(inputs.get(table.TABLE) == hashlib.sha256((HERE.parents[2] / table.TABLE).read_bytes()).hexdigest(),
             'the basis table is not the one the record captured')
     return {name: inputs[name] for name in (*table.SOURCES, table.TABLE)}
 
 
 def findings(directory, drc):
     directory = Path(directory)
-    table = bases()
     record = json.loads((directory.parent / 'build-inputs.json').read_text())
+    table = bases(record['parameters']['core_id'])
     bound = sources(record, table)
     sdc, qsf = directory / SDC, directory / QSF
     require(all(p.is_file() and not p.is_symlink() for p in (sdc, qsf)), 'missing/linked compiled SDC or QSF')

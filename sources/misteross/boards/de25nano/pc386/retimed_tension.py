@@ -27,6 +27,9 @@ DRC = PROJECT / 'output_files/golden_top.tq.drc.signoff.rpt'
 FIT_VERSION = PROJECT.parent / 'quartus-version.txt'
 TCL = HERE / 'retimed_tension.tcl'
 STRUCTURE_TCL = HERE / 'retimed_structure.tcl'
+# The cores whose fits the proof admits, and their models. fes.pcp5 is the DE25
+# AT motherboard with the P5 CPU, under pc386's retimed basis (#38).
+MODELS = {'fes.pc386': ('486sx', '486dx'), 'fes.pcp5': ('pcp5',)}
 REPORTS = ('targets.txt', 'paths.tsv', 'structure.tsv', 'unconstrained.rpt', 'summary.json')
 TIMEOUT_SECONDS = 900
 CORNERS = {'Slow fix4 100C Model', 'Slow fix4 0C Model', 'Slow fix4a 0C Model', 'Fast fix4 0C Model'}
@@ -51,13 +54,13 @@ UCP_TRUNCATED = 'Table was truncated at '
 
 
 def _target_rows(drc, original_basis=None):
-    summary = re.search(r'^; TMC-20602 - [^;]+; Low\s*;\s*(\d+)\s*;', drc, re.M)
-    if summary is None or int(summary[1]) == 0:
+    summary = re.search(r'^; TMC-20602 - [^;]+; Low\s*;\s*' + mf.COUNT + r'\s*;', drc, re.M)
+    if summary is None or mf.count(summary[1]) == 0:
         return (), ()
     if original_basis is None:
         original_basis = mf.bases().CPU_CONTROL_TENSION
     header, rows = mf.table(drc, RULE)
-    mf.require(len(rows) == int(summary[1]), RULE + ' detail rows differ from its violation count')
+    mf.require(len(rows) == mf.count(summary[1]), RULE + ' detail rows differ from its violation count')
     for row in rows:
         mf.require(len(row) == len(header) and not row[-1], RULE + ' row changed shape or is waived')
     return header, tuple(row for row in rows
@@ -70,13 +73,22 @@ def targets(drc, original_basis=None):
     return tuple(row[0] for row in rows)
 
 
-def reviewed_targets(drc, control_basis, retimed_basis):
-    """Require each TMC row to match one basis before choosing retimed subjects."""
-    entries = mf.review(drc, '', (control_basis, retimed_basis))
+def reviewed_targets(drc, control_basis, retimed_basis, *, among=None):
+    """Require each TMC row to match one basis before choosing retimed subjects.
+
+    pc386's TMC rows are its two bases' alone. A table with further TMC bases
+    (fes.pcp5's hierarchy advisory) passes them all as among; each row must still
+    match exactly one, and the subjects are the rows the retimed basis admits."""
+    if among is not None:
+        mf.require(control_basis in among and retimed_basis in among
+                   and all(basis['rule'] == RULE for basis in among), 'retimed tension bases differ from the table')
+    entries = mf.review(drc, '', tuple(among) if among is not None else (control_basis, retimed_basis))
     if not entries:
         return ()
     [entry] = entries
     header, rows = _target_rows(drc, control_basis)
+    if among is not None:
+        rows = tuple(row for row in rows if re.fullmatch(retimed_basis['match'][0], row[0]))
     expected = next(group['rows'] for group in entry['groups'] if group['name'] == REVIEW)
     mf.require(len(rows) == expected, 'retimed tension target count differs from the reviewed basis')
     for row in rows:
@@ -92,19 +104,19 @@ def reviewed_targets(drc, control_basis, retimed_basis):
 
 def reviewed_biu_reset_targets(drc, driver_pattern):
     """Return the exact BIU-reset .comb LNT aliases that require a live fit proof."""
-    summary = re.search(r'^; LNT-30010 - [^;]+; (?:Critical|High|Medium|Low|Info)\s*;\s*(\d+)\s*;', drc, re.M)
-    if summary is None or int(summary[1]) == 0:
+    summary = re.search(r'^; LNT-30010 - [^;]+; (?:Critical|High|Medium|Low|Info)\s*;\s*' + mf.COUNT + r'\s*;', drc, re.M)
+    if summary is None or mf.count(summary[1]) == 0:
         return ()
     header, rows = mf.table(drc, 'LNT-30010')
-    mf.require(len(rows) == int(summary[1]), 'LNT-30010 detail rows differ from its violation count')
+    mf.require(len(rows) == mf.count(summary[1]), 'LNT-30010 detail rows differ from its violation count')
     for row in rows:
         mf.require(len(row) == len(header) and not row[-1], 'LNT-30010 row changed shape or is waived')
     return tuple(row[0] for row in rows if re.fullmatch(mf.S + driver_pattern, row[0]))
 
 
-def fit_targets(drc, control_basis, retimed_basis, biu_reset_pattern):
+def fit_targets(drc, control_basis, retimed_basis, biu_reset_pattern, *, among=None):
     """Select retimed advisory subjects and BIU reset aliases for the exact fit proof."""
-    return tuple(dict.fromkeys((*reviewed_targets(drc, control_basis, retimed_basis),
+    return tuple(dict.fromkeys((*reviewed_targets(drc, control_basis, retimed_basis, among=among),
                                 *reviewed_biu_reset_targets(drc, biu_reset_pattern))))
 
 
@@ -297,15 +309,16 @@ def collect(selected, quartus_sta, subjects):
     sources = {path.relative_to(HERE.parents[2]).as_posix(): async_inputs.sha(path)
                for path in (Path(__file__).resolve(), TCL, STRUCTURE_TCL)}
     record = json.loads((selected.parent / 'build-inputs.json').read_bytes())
-    mf.require(record['parameters'].get('model') in ('486sx', '486dx'),
-               'retimed tension proof requires a recorded pc386 model fit')
+    core = record['parameters'].get('core_id', mf.CORE)
+    mf.require(record['parameters'].get('model') in MODELS.get(core, ()),
+               'retimed tension proof requires a recorded pc386 model fit (or fes.pcp5\'s model)')
     mf.require(all(record['source_inputs'].get(name) == digest for name, digest in sources.items()),
                'retimed tension review tools differ from the captured build inputs')
     subjects = tuple(subjects)
-    basis = mf.bases()
+    basis = mf.bases(core)
     drc = (selected / DRC).read_text()
     current_targets = fit_targets(drc, basis.CPU_CONTROL_TENSION, basis.RETIMED_CONTROL_TENSION,
-                                  basis.BIU_RESET_FIT_PROOF)
+                                  basis.BIU_RESET_FIT_PROOF, among=getattr(basis, 'TENSION_BASES', None))
     mf.require(subjects and subjects == current_targets,
                'retimed tension target list differs from the fitted DRC')
     output = selected / 'retimed-tension'

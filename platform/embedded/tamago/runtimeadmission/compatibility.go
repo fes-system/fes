@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	"github.com/DeanoC/FogCast/corepackage"
-	g "github.com/DeanoC/fes/platform/embedded/tamago/runtimeadmission/generated"
+	g "github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission/generated"
 )
 
 // ProgrammingProfile is supplied by trusted platform integration. It describes

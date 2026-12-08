@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	g "github.com/DeanoC/fes/platform/embedded/tamago/computer/generated"
+	g "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
 )
 
 // DiskInfo describes the live state of unit 0 (ATA) or units 1..2 (PC floppy).

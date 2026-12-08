@@ -117,6 +117,56 @@ class DE25FactoryRootfsTests(unittest.TestCase):
                     try: os.kill(pid, 15)
                     except ProcessLookupError: pass
 
+    def test_de25_dualboot_init_acknowledges_linux_override_only_on_exact_writable_mount(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary); fat = root/'fat'; (fat/'FES').mkdir(parents=True)
+            identity = root/'board'; identity.write_text('de25-nano\n')
+            mounts = root/'mounts'; calls = root/'calls'; helper = root/'fes-os-select'
+            helper.write_text('#!/bin/sh\nprintf "%s\\n" "$*" >> "$CALLS"\nexit "${HELPER_EXIT:-0}"\n')
+            helper.chmod(0o755)
+            script = ROOT / 'image/de25-nano/managed-init/S31fes-dualboot'
+            env = {**os.environ, 'FES_DUALBOOT_BOARD_FILE':str(identity), 'FES_DUALBOOT_FAT':str(fat),
+                   'FES_DUALBOOT_MOUNTS':str(mounts), 'FES_OS_SELECT':str(helper), 'CALLS':str(calls)}
+            def run_init(*args, helper_exit='0'):
+                return subprocess.run(['sh', script, *args], env={**env, 'HELPER_EXIT':helper_exit},
+                                      capture_output=True, text=True)
+
+            # Inert when board is not de25-nano or BOOT.CFG is absent.
+            identity.write_text('de10-nano\n')
+            mounts.write_text(f'/dev/mmcblk0p1 {fat} vfat rw 0 0\n')
+            (fat/'FES/BOOT.CFG').write_text('format=1\ndefault=tamago\nnext=linux\n')
+            self.assertEqual(run_init('start').returncode, 0)
+            self.assertFalse(calls.exists())
+            identity.write_text('de25-nano\n')
+            (fat/'FES/BOOT.CFG').unlink()
+            self.assertEqual(run_init('start').returncode, 0)
+            self.assertFalse(calls.exists())
+
+            # Refuses wrong mount / read-only mount / symlink BOOT.CFG cleanly without invoking helper.
+            outside = root/'outside'; outside.write_text('format=1\ndefault=linux\nnext=linux\n')
+            (fat/'FES/BOOT.CFG').symlink_to(outside)
+            self.assertEqual(run_init('start').returncode, 0)
+            self.assertFalse(calls.exists())
+            (fat/'FES/BOOT.CFG').unlink()
+            (fat/'FES/BOOT.CFG').write_text('format=1\ndefault=tamago\nnext=linux\n')
+            for device, kind, options in [('/dev/mmcblk0p1', 'vfat', 'ro'), ('/dev/mmcblk0p2', 'vfat', 'rw'), ('/dev/mmcblk0p1', 'ext4', 'rw')]:
+                mounts.write_text(f'{device} {fat} {kind} {options} 0 0\n')
+                self.assertEqual(run_init('start').returncode, 0)
+                self.assertFalse(calls.exists())
+
+            # Writable DE25 FAT mount invokes ack --boot-dir <fat>.
+            mounts.write_text(f'/dev/mmcblk0p1 {fat} vfat rw,fmask=0077,dmask=0077 0 0\n')
+            res = run_init('start')
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(calls.read_text().splitlines(), [f'ack --boot-dir {fat}'])
+
+            # Helper error logs warning but never aborts Linux boot; stop is a no-op; bad arg returns 2.
+            res = run_init('start', helper_exit='1')
+            self.assertEqual(res.returncode, 0)
+            self.assertIn('warning: failed to acknowledge next=linux', res.stderr)
+            self.assertEqual(run_init('stop').returncode, 0)
+            self.assertEqual(run_init('invalid').returncode, 2)
+
 
 if __name__ == '__main__':
     unittest.main()

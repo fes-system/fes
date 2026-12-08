@@ -10,9 +10,9 @@ import (
 	"testing"
 	"testing/fstest"
 
-	cg "github.com/DeanoC/fes/platform/embedded/tamago/computer/generated"
-	"github.com/DeanoC/fes/platform/embedded/tamago/packagestore"
-	"github.com/DeanoC/fes/platform/embedded/tamago/runtimeadmission"
+	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
+	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission"
 )
 
 func TestDE25StagedCatalogSupportsDualMediaAndSkipsATARawUpload(t *testing.T) {

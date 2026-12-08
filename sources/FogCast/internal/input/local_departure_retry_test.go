@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/DeanoC/FogCast/internal/bridge"
+	"github.com/DeanoC/FogCast/internal/joymatrix"
 	"github.com/DeanoC/FogCast/internal/kitlease"
 	"github.com/DeanoC/FogCast/internal/localhid"
 	"github.com/DeanoC/FogCast/internal/zx81keys"
@@ -20,7 +21,7 @@ import (
 
 func TestReaderRetriesFailedDepartureWithoutFurtherInput(t *testing.T) {
 	f := newV2MatrixFixture(t, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
-	obs := CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms", RuntimeInstance: f.req.RuntimeInstance, PackageID: f.req.PackageID, Generation: f.req.CoreGeneration}
+	obs := CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms", Matrix: joymatrix.Joystick, RuntimeInstance: f.req.RuntimeInstance, PackageID: f.req.PackageID, Generation: f.req.CoreGeneration}
 	if err := f.c.ports.setObservationContext(context.Background(), obs); err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +123,7 @@ func TestDepartureRetryLeaseCleanupProof(t *testing.T) {
 			f.req.LeaseGeneration = lease.Status.Generation
 			testEnableRecovery(t, f.c)
 			f.c.localV2Guard.Store(true)
-			obs := CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms", RuntimeInstance: f.req.RuntimeInstance, PackageID: f.req.PackageID, Generation: f.req.CoreGeneration}
+			obs := CoreObservation{Active: true, Keyboard: true, CoreID: "fes.sms", Matrix: joymatrix.Joystick, RuntimeInstance: f.req.RuntimeInstance, PackageID: f.req.PackageID, Generation: f.req.CoreGeneration}
 			if err := f.c.ports.setObservationContext(ctx, obs); err != nil {
 				t.Fatal(err)
 			}

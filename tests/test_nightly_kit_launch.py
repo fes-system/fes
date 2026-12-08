@@ -41,9 +41,9 @@ class FrozenWorkerTest(unittest.TestCase):
     def test_replacement_runs_protected_policy_with_original_validator(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            repo = root / "fes"
             store = root / ".local/share/fes-qualification"
             store.mkdir(parents=True)
+            repo = store / "fes-system"
             env = dict(os.environ, HOME=directory, PATH=f"{root}:{os.environ['PATH']}")
             ssh = root / "ssh"
             ssh.write_text('#!/bin/sh\ncat "$HOME/request.json"\n')

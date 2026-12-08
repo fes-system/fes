@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/adv7513"
-	"github.com/DeanoC/fes/platform/embedded/tamago/i2c"
+	"github.com/fes-system/fes/platform/embedded/tamago/adv7513"
+	"github.com/fes-system/fes/platform/embedded/tamago/i2c"
 )
 
 type nackEDIDBus struct{ i2c.Bus }

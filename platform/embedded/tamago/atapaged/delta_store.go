@@ -12,7 +12,7 @@ import (
 	"path"
 	"sync"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/computer/generated"
+	"github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
 )
 
 // DeltaVolume is the minimal filesystem subset required for copy-on-write

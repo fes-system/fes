@@ -129,3 +129,26 @@ class SealedIdentityTests(unittest.TestCase):
         for bad in ("", report + report, report.replace(value, "x" * 64)):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 seal.parse_assembler_hash(bad)
+
+    def test_tool_snapshot_accepts_single_line_and_multiline_quartus_version(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for subdir in ("bin", "linux64"):
+                d = root / subdir
+                d.mkdir(parents=True)
+                for name in ("quartus_sh", "quartus_ipgenerate", "quartus_syn", "quartus_fit",
+                             "quartus_sta", "quartus_asm", "quartus_pfg"):
+                    (d / name).write_bytes(name.encode())
+            qsys = root / "sopc_builder/bin/qsys-generate"
+            qsys.parent.mkdir(parents=True)
+            qsys.write_bytes(b"qsys-generate")
+            tool = root / "bin/quartus_sh"
+            single = "Version 26.3.0 Build 1 01/01/2026 SC Pro Edition"
+            multiline = "Quartus Prime Shell\nVersion 25.3.0 Build 1 01/01/2025 SJ Pro Edition\nCopyright"
+            self.assertEqual(seal.tool_snapshot(tool, single)["quartus-version"], single)
+            self.assertEqual(
+                seal.tool_snapshot(tool, multiline)["quartus-version"],
+                "Version 25.3.0 Build 1 01/01/2025 SJ Pro Edition",
+            )
+            with self.assertRaises(ValueError):
+                seal.tool_snapshot(tool, "   \n")

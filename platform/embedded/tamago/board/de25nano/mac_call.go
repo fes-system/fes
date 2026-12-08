@@ -4,7 +4,7 @@ package de25nano
 import (
 	"errors"
 
-	g "github.com/DeanoC/fes/platform/embedded/tamago/embeddedcontrol/generated"
+	g "github.com/fes-system/fes/platform/embedded/tamago/embeddedcontrol/generated"
 )
 
 // The transport only admits the selected fixed protocol. Firmware still owns

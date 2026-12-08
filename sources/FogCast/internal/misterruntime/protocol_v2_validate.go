@@ -6,7 +6,7 @@ import (
 
 	"github.com/DeanoC/FogCast/corepackage"
 	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/misteross/expansion"
+	"github.com/fes-system/fes/sources/fpga/expansion"
 )
 
 func validProtocol2Response(response Protocol2Response) bool {
@@ -379,13 +379,13 @@ func validActivePackage(active Protocol2ActivePackage, capabilities Protocol2Cap
 			return false
 		}
 	case "de25-hps-first-v1", "de25-linux-menu-v1", "de25-linux-computer-v1", "de25-linux-static-computer-v1":
-		// The same exact per-machine contract package admission enforces.
-		wantABI := corepackage.DE25ComputerABI(active.Descriptor.Core.ID)
+		// MENU is fes.application 1.0; a machine is any fes.computer 1.x this
+		// host supports, as package admission accepts.
+		abiOK := corepackage.SupportedComputerABI(active.Descriptor.ABI)
 		if active.Descriptor.Target.ProgrammingProfile == "de25-linux-menu-v1" {
-			wantABI = corepackage.Contract{ID: "fes.application", Major: 1, Minor: 0}
+			abiOK = active.Descriptor.ABI == corepackage.Contract{ID: "fes.application", Major: 1, Minor: 0}
 		}
-		if active.Observed.ABI == nil || active.Descriptor.Target.Platform != "de25_nano" ||
-			active.Descriptor.ABI != wantABI {
+		if active.Observed.ABI == nil || active.Descriptor.Target.Platform != "de25_nano" || !abiOK {
 			return false
 		}
 	default:

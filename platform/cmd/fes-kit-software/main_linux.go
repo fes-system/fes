@@ -25,7 +25,7 @@ import (
 	"time"
 
 	"github.com/DeanoC/FogCast/appliance/software"
-	"github.com/DeanoC/fes/platform/internal/kitsoftware"
+	"github.com/fes-system/fes/platform/internal/kitsoftware"
 	"golang.org/x/sys/unix"
 )
 

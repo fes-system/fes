@@ -1,0 +1,51 @@
+{
+  "kit_serial": "TRWU8CBL",
+  "kit_id": "de25-cbl",
+  "core_id": "fes.pentagon",
+  "model": "pentagon",
+  "package_id": "14ab693b926c5c2ec72f1df13f956ea8a89501af6de3c4ddbe4aeaa522843fd4",
+  "package_sha256": "0f6355ee50728c16951b244121cd6bae3496528c729bcdf83c89a6e87a6eec04",
+  "package_size_bytes": 1775104,
+  "rbf_sha256": "e1941377cd08612e93ccb72b952a224b972bef37c1d6d67a39de5aab01b2e596",
+  "build_id": "45ec167e08764f067936ea1dec83c209",
+  "package_timing_admission": true,
+  "timing_basis": "boards/de25nano/producers/build_machine_package.py exports a package only when package_timing_admission is true; this package was exported",
+  "source_revision": "34bb48379aa3595fbb5614d0e2f438358265e766",
+  "toolchain": "Quartus Pro 26.3",
+  "build": {
+    "producer": "boards/de25nano/producers/build_spectrum_package.py --model pentagon",
+    "host": "fes-gcp-burst",
+    "label": "de25cat-spectrum-pentagon",
+    "finished_utc": "2026-12-07T12:16:34.578698+00:00",
+    "exit": 0
+  },
+  "verdict": "PASS",
+  "date": "2026-12-07",
+  "runner": "lander-hilq hil-de25-cbl.sh (exact-head package HIL, one claim per package)",
+  "claim": {
+    "evidence": "powerboat:/data/de25cat-cbl-hil-20261207T144114Z/spectrum-pentagon/hil",
+    "in_use": "2026-12-07T16:53:27+02:00",
+    "free": "2026-12-07T16:55:35+02:00"
+  },
+  "kit_environment": {
+    "boot_id": "875bfc6c-89b9-41cc-87ae-c5fcffc338a6",
+    "tested_kit_sw_bundle": "87dc1a0dc5c2a63e492246d7ba18d25625bbf5799a64d169384aa9d561546a1e",
+    "restored_baseline_kit_sw_bundle": "00eeb88d2d1163cfae041622ab2a0ab3bf50e2b9033d52c6da4e2427710e1d0c"
+  },
+  "checks": {
+    "core_install": "PASS",
+    "core_video": "PASS",
+    "home_after_stop": "PASS",
+    "home_renders": "PASS",
+    "host_ready": "PASS",
+    "idle_after_stop": "PASS",
+    "launch_active": "PASS",
+    "session_core": "PASS",
+    "user_rom_selected": "PASS"
+  },
+  "restore": {
+    "de25_restore": "PASS",
+    "checks_passed": 21,
+    "checks_total": 21
+  }
+}

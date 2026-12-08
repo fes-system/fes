@@ -5,7 +5,7 @@ import (
 	"context"
 	"fmt"
 
-	g "github.com/DeanoC/fes/platform/embedded/tamago/computer/generated"
+	g "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
 )
 
 // MediaSnapshotStatus describes the state returned by FesComputerOpcodeMediaSnapshotInfo.

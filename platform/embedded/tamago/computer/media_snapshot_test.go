@@ -6,7 +6,7 @@ import (
 	"context"
 	"testing"
 
-	g "github.com/DeanoC/fes/platform/embedded/tamago/computer/generated"
+	g "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
 )
 
 func TestCaptureWritableMediaAndMarkSaved(t *testing.T) {

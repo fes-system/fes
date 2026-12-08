@@ -5,9 +5,9 @@ import (
 	"context"
 	"errors"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/input"
-	cg "github.com/DeanoC/fes/platform/embedded/tamago/computer/generated"
-	"github.com/DeanoC/fes/platform/embedded/tamago/usb"
+	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
+	"github.com/fes-system/fes/platform/embedded/tamago/input"
+	"github.com/fes-system/fes/platform/embedded/tamago/usb"
 )
 
 // ProgramKeyboard is an opaque local input binding. Copies share its private

@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	g "github.com/DeanoC/fes/platform/embedded/tamago/embeddedcontrol/generated"
-	"github.com/DeanoC/fes/platform/embedded/tamago/packagestore"
-	"github.com/DeanoC/fes/platform/embedded/tamago/scanout"
+	g "github.com/fes-system/fes/platform/embedded/tamago/embeddedcontrol/generated"
+	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/platform/embedded/tamago/scanout"
 )
 
 // Actual retained packages, service, drivers and secure C publication decoder;
@@ -398,5 +398,75 @@ func TestProgramServiceLaunchWaitsForInFlightPresentMenu(t *testing.T) {
 	}
 	if f.s.Status().State != ProgramRunning {
 		t.Fatalf("expected ProgramRunning, got %+v", f.s.Status())
+	}
+}
+
+func TestParkMenuWithStorageResumesClosedBridgeSDAndQuiesces(t *testing.T) {
+	f := newProgramMenuFixture(t, "")
+	if f.r.f.lease.r.Active {
+		t.Fatal("expected closed-bridge SD quiesced while MENU is active")
+	}
+	ran := false
+	var sawActiveSD bool
+	err := f.s.ParkMenuWithStorage(context.Background(), func(ctx context.Context) error {
+		ran = true
+		sawActiveSD = f.r.f.lease.r.Active
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("ParkMenuWithStorage failed: %v", err)
+	}
+	if !ran || !sawActiveSD {
+		t.Fatalf("expected action to run with active SD lease: ran=%t sawActiveSD=%t", ran, sawActiveSD)
+	}
+	if f.r.f.lease.r.Active || f.s.Status().State != ProgramParked {
+		t.Fatalf("expected SD quiesced and ProgramParked, got active=%t state=%+v", f.r.f.lease.r.Active, f.s.Status())
+	}
+
+	fFail := newProgramMenuFixture(t, "")
+	wantErr := errors.New("bootconfig write failed")
+	err = fFail.s.ParkMenuWithStorage(context.Background(), func(ctx context.Context) error {
+		if !fFail.r.f.lease.r.Active {
+			return errors.New("SD not active")
+		}
+		return wantErr
+	})
+	if !errors.Is(err, wantErr) {
+		t.Fatalf("expected action error %v, got %v", wantErr, err)
+	}
+	if fFail.r.f.lease.r.Active || fFail.s.Status().State != ProgramRebootRequired {
+		t.Fatalf("expected SD quiesced and ProgramRebootRequired on action failure, got active=%t state=%+v",
+			fFail.r.f.lease.r.Active, fFail.s.Status())
+	}
+}
+
+func TestRunWithStoragePausesNetworkClosesMenuResumesAndRestores(t *testing.T) {
+	f := newProgramMenuFixture(t, "")
+	n, control := newProgramNetwork(t)
+	if err := f.s.AttachNetwork(control); err != nil {
+		t.Fatalf("AttachNetwork failed: %v", err)
+	}
+	if f.r.f.lease.r.Active {
+		t.Fatal("expected closed-bridge SD quiesced while MENU is active")
+	}
+	ran := false
+	var sawActiveSD bool
+	err := f.s.RunWithStorage(context.Background(), func(ctx context.Context) error {
+		ran = true
+		sawActiveSD = f.r.f.lease.r.Active
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("RunWithStorage failed: %v", err)
+	}
+	if !ran || !sawActiveSD {
+		t.Fatalf("expected action to run with active SD lease: ran=%t sawActiveSD=%t", ran, sawActiveSD)
+	}
+	if f.r.f.lease.r.Active || f.s.Status().State != ProgramReady {
+		t.Fatalf("expected SD quiesced and ProgramReady after RunWithStorage, got active=%t state=%+v",
+			f.r.f.lease.r.Active, f.s.Status())
+	}
+	if n.stops != 1 || n.starts != 1 {
+		t.Fatalf("expected RunWithStorage to pause and resume network once, got stops=%d starts=%d", n.stops, n.starts)
 	}
 }

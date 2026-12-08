@@ -504,6 +504,8 @@ SIMULATION_FAMILIES = {
     "fes.atari-st": ("atari-st", *_AUDIO),
     "fes.pcxt-dos": ("pcxt", *_AUDIO),
     "fes.pc386": ("pc386", "pcp5", "de25-x87", *_AUDIO),
+    # The P5 on the pc386 AT motherboard, with the shared x87.
+    "fes.pcp5": ("pcp5", "pc386", "de25-x87", *_AUDIO),
     **{core: ("zx81", "z80", *_AUDIO) for core in ("fes.zx81", "fes.zx80", "fes.ts1000", "fes.ts1500")},
     **{core: ("c64", *_AUDIO) for core in ("fes.c64", "fes.c64-ntsc", "fes.c64-early-ntsc", "fes.c64-pal-n",
                                            "fes.c64c", "fes.c64c-ntsc")},

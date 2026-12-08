@@ -3,8 +3,8 @@ package runtimeadmission
 
 import (
 	"github.com/DeanoC/FogCast/corepackage"
-	n "github.com/DeanoC/fes/platform/embedded/tamago/board/de25nano/generated"
-	de25gen "github.com/DeanoC/fes/platform/embedded/tamago/runtimeadmission/de25generated"
+	n "github.com/fes-system/fes/platform/embedded/tamago/board/de25nano/generated"
+	de25gen "github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission/de25generated"
 )
 
 // Freeze the generated registry before any caller can mutate its exported

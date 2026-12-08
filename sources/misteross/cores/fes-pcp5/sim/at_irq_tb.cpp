@@ -17,7 +17,7 @@ struct Guest {
     Vat_irq_probe cpu;
     std::vector<uint8_t> ram = std::vector<uint8_t>(1<<20, 0);
     std::array<unsigned,4> response{};
-    unsigned clocks=0, response_at=0, acks=0, pulses=0, writes=0, io_writes=0;
+    unsigned clocks=0, clock_limit=20000, response_at=0, acks=0, pulses=0, writes=0, io_writes=0;
     bool previous_strobe=false, reading_operand=false;
     bool dma_accepted=false, block_writes=false, block_operand_read=false;
     uint8_t dma_data=0;
@@ -26,7 +26,7 @@ struct Guest {
         put(bios, program);
         put(8*4, {0,8,0,0});
         put(handler, {0xb0,0x20,0xe6,0x20,0xcf}); // EOI; IRET
-        cpu.fixture_io=0; cpu.fixture_rdata=0;
+        cpu.fixture_io=0; cpu.fixture_rdata=0; cpu.irq1=0; cpu.kbd_data=0;
         cpu.manual=1;
         cpu.reset=1; tick(); cpu.reset=0;
     }
@@ -42,7 +42,7 @@ struct Guest {
         cpu.debug_reg=index; cpu.eval(); return cpu.debug_data;
     }
     void tick() {
-        check(++clocks<20000,"guest timeout");
+        check(++clocks<clock_limit,"guest timeout");
         cpu.clk=0;
         cpu.av_wait=(clocks%7)==0 || (block_writes && cpu.av_write);
         cpu.av_rvalid=response_at==clocks;
@@ -740,7 +740,7 @@ void protected_immediate_far_call(ImmediateFarCall form) {
     m.put(0x328,{0xff,0xff,0xb0,0x16,2,0x9a,0,0}); // GDT 28h: CS16 at 216B0h
     m.put(0x8a0,{0xff,0xff,0,0,0,uint8_t(not_present ? 0x1a : 0x9a),
                  uint8_t(limit ? 0x40 : 0xcf),uint8_t(target_base>>24)}); // LDT A4h: CS32
-    if (gate) m.put(0x8a0,{0,8,8,0,0,0x8c,0,0}); // intentionally unsupported call gate
+    if (gate) m.put(0x8a0,{0,8,8,0,1,0x8c,0,0}); // call gate with a parameter copy (unsupported)
     m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0, // load full flat data and stack
                  0xbc,uint8_t(sp),uint8_t(sp>>8),0,0,            // MOV ESP
                  0xb8,0x20,0,0,0,0x0f,0x00,0xd0,               // LLDT AX
@@ -1029,7 +1029,7 @@ void bounded_x87(BoundedX87 scenario) {
               "interrupt test missed the unclaimed x87 head");
         m.cpu.manual_intr=1;
         m.cpu.eval();
-        check(!m.cpu.flat_packet_visible && (!m.cpu.staged_integer_decode || m.cpu.speculative_fp_candidate),
+        check(!m.cpu.flat_packet_visible && m.cpu.speculative_fp_candidate,
               "IRQ did not mask the permit independently of x87 decode");
         m.tick();
         check(m.cpu.inta_req && m.cpu.pc==0x10112 && !m.cpu.retire_count &&
@@ -1606,6 +1606,153 @@ void stack_flags() {
         }
     }
 }
+
+// Scalar protected-mode XCHG with memory and LDS through 32-bit addressing,
+// in 32-bit code with bounded data segments (so the fast engine stays off).
+void protected_xchg_and_lds(bool read_only) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{0x2f,0,0,5,0,0});
+    m.put(0x508,{0xff,0xff,0,0,0,0x9a,0xcf,0, 0xff,0xff,0,0,0,0x92,0xcf,0,
+                 0xff,0xff,0,0,1,0x92,0x40,0,     // 18h: data at 10000h
+                 0xff,0xff,0,0,1,0x90,0x40,0,     // 20h: read-only alias
+                 0xff,0xff,0,0,2,0x92,0x40,0});   // 28h: data at 20000h
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd0,0xbc,0,0x70,0,0,     // SS, ESP
+                 0xb8,0x18,0,0,0,0x8e,0xd8,0xb8,0x20,0,0,0,0x8e,0xc0, // DS 18h, ES read-only 20h
+                 0xbe,0,0x40,0,0,0xb9,1,0,0,0,                    // ESI=4000h, ECX=1
+                 0xbb,0x78,0x56,0x34,0x12,0xba,0xef,0xbe,0,0,0xb8,0x5a,0,0,0}); // EBX, EDX, EAX
+    if (read_only) {
+        m.put(0x133,{0x26,0x87,0x1e,0xf4}); // XCHG ES:[ESI],EBX into the read-only alias
+    } else {
+        m.put(0x133,{0x87,0x5c,0x8e,0xfc,       // XCHG [ESI+ECX*4-4],EBX
+                     0x66,0x87,0x56,0x08,       // XCHG [ESI+8],DX
+                     0x86,0x46,0x0c,            // XCHG [ESI+0Ch],AL
+                     0xc5,0x7c,0x8e,0x0c,       // LDS EDI,[ESI+ECX*4+0Ch]: DS=28h
+                     0x66,0xc5,0x7e,0x18,       // LDS DI,[ESI+18h] in the new DS: DS=18h
+                     0x8b,0x0d,0,0,0,0,0xf4});  // MOV ECX,[0]; HLT (diagnostic stop)
+    }
+    m.put_dword(0x14000,0xaabbccdd); m.put_dword(0x14008,0x33331111); m.put_dword(0x1400c,0x44444422);
+    m.put_dword(0x14010,0xcafef00d); m.put_dword(0x14014,0x28);
+    m.put_dword(0x24018,0x00184321); m.put_dword(0x10000,0x600d5eed);
+    m.until([&]{return bool(m.cpu.stopped);});
+    if (read_only) {
+        check(m.cpu.pc==0x133 && m.cpu.stop_reason==3 && m.reg(3)==0x12345678 && m.dword(0x14000)==0xaabbccdd &&
+              !m.cpu.retire_count, "read-only XCHG committed or did not stop at the instruction");
+        return;
+    }
+    check(m.cpu.stop_reason==1 && m.dword(0x14000)==0x12345678 && m.reg(3)==0xaabbccdd &&
+          m.dword(0x14008)==0x3333beef && m.reg(2)==0x1111 && m.dword(0x1400c)==0x4444445a && m.reg(0)==0x22 &&
+          m.reg(7)==0xcafe4321 && m.reg(1)==0x600d5eed,
+          "protected XCHG or 32-bit-address LDS produced wrong memory, registers or DS");
+}
+
+// CWSDPMI r1 (CWSDPMI.EXE SHA-256 0a890815df6cbdc052915a856c16944cedec825267e7b6e453c351a0cdc695f2,
+// shipped beside the benchmark QUAKE.EXE) runs its client at CPL3. Once the client
+// installs a protected-mode IRQ handler (INT 31h/0205h), an IRQ taken in protected
+// mode enters the ring-0 16-bit irq_common stub through a DPL3 386 interrupt gate,
+// which IRETDs outward to the ring-3 handler on the locked stack. The handler's IRETD
+// lands on _user_interrupt_return, which calls through the DPL3 386 call gate g_iret
+// (0080h) to ring 0. ring0_iret then IRETDs back to the interrupted client. The byte
+// ranges below are copied verbatim from that binary: code offsets 3F64h-402Dh
+// (file 4164h, irq0..irq15 stubs and irq_common) and 10E0h-1121h (file 12E0h,
+// _user_interrupt_return and ring0_iret). The descriptor shapes follow its
+// CONTROL.C: 16-bit g_rcode/g_pcode, B=1 g_rdata/g_pdata, SS0 = g_rdata.
+void cwsdpmi_ring3_irq(bool flat) {
+    constexpr unsigned cws_cs=0x20000, cws_ds=0x30000, tss=0x5000, ring0_sp=0x1000;
+    constexpr unsigned handler_table=0x2426, locked_count=0x398, locked_top=0x3484;
+    const unsigned client_base=flat ? 0 : 0x40000;
+    const unsigned loop=0x40100-client_base, isr=0x40200-client_base;
+    const unsigned key=0x40800-client_base, count=0x40804-client_base, client_sp=0x4f000-client_base;
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.clock_limit=200000;
+    m.put(0x200,{0x87,0,0,0x10,0,0});          // GDTR: 17 descriptors at 1000h
+    m.put(0x210,{0xff,0x07,0,0x20,0,0});       // IDTR at 2000h
+    m.put(0x1008,{0xff,0xff,0,0,0,0x9a,0xcf,0, 0xff,0xff,0,0,0,0x92,0xcf,0,
+                  0xff,0xff,0,0,2,0x9a,0,0,       // 18h g_rcode
+                  0xff,0xff,0,0,3,0x92,0x40,0,    // 20h g_rdata
+                  0xff,0xff,0,0,2,0xfa,0,0,       // 2Bh g_pcode
+                  0xff,0xff,0,0,3,0xf2,0x40,0});  // 33h g_pdata
+    if (flat) m.put(0x1038,{0xff,0xff,0,0,0,0xfa,0xcf,0, 0xff,0xff,0,0,0,0xf2,0xcf,0}); // 3Bh/43h client
+    else m.put(0x1038,{0xff,0xff,0,0,4,0xfa,0x40,0, 0xff,0xff,0,0,4,0xf2,0x40,0});
+    m.put(0x1060,{0x67,0,0,0x50,0,0x89,0,0});   // 60h: 386 TSS
+    m.put(0x1080,{0xe5,0x10,0x18,0,0,0xec,0,0}); // 80h g_iret: DPL3 386 call gate, no parameters
+    m.put(0x2000+0x89*8,{0x68,0x3f,0x18,0,0,0xee,0,0}); // IRQ1 at the remapped master base 88h
+    m.put_dword(tss+4,ring0_sp); m.put(tss+8,{0x20,0});
+    m.put(cws_cs+0x3f64,{
+        0x6a,0x00,0xeb,0x3c,0x6a,0x06,0xeb,0x38,0x6a,0x0c,0xeb,0x34,0x6a,0x12,0xeb,0x30,0x6a,0x18,0xeb,0x2c,
+        0x6a,0x1e,0xeb,0x28,0x6a,0x24,0xeb,0x24,0x6a,0x2a,0xeb,0x20,0x6a,0x30,0xeb,0x1c,0x6a,0x36,0xeb,0x18,
+        0x6a,0x3c,0xeb,0x14,0x6a,0x42,0xeb,0x10,0x6a,0x48,0xeb,0x0c,0x6a,0x4e,0xeb,0x08,0x6a,0x54,0xeb,0x04,
+        0x6a,0x5a,0xeb,0x00,0x55,0x8b,0xec,0x1e,0x06,0x66,0x56,0x66,0x57,0x66,0x51,0x6a,0x33,0x1f,0x80,0x3e,
+        0x98,0x03,0x00,0x75,0x0a,0x66,0x8d,0x3e,0x84,0x34,0x6a,0x33,0x07,0xeb,0x0b,0x66,0x8b,0x7e,0x10,0x8e,
+        0x46,0x14,0x66,0x83,0xef,0x14,0xfe,0x06,0x98,0x03,0x66,0xb9,0x05,0x00,0x00,0x00,0x66,0x0f,0xb7,0xf5,
+        0x83,0xc6,0x04,0xfc,0xf3,0x66,0x36,0x67,0xa5,0x66,0x83,0xef,0x20,0x66,0x26,0x67,0xc7,0x47,0x08,0x02,
+        0x30,0x00,0x00,0x26,0x67,0xc7,0x47,0x04,0x2b,0x00,0x66,0x26,0x67,0xc7,0x07,0xe0,0x10,0x00,0x00,0x87,
+        0x5e,0x02,0x66,0x8b,0x8f,0x26,0x24,0x66,0x89,0x4e,0x04,0x8b,0x8f,0x2a,0x24,0x89,0x4e,0x08,0xc7,0x46,
+        0x0c,0x02,0x30,0x66,0x89,0x7e,0x10,0x8c,0x46,0x14,0x66,0x59,0x66,0x5f,0x66,0x5e,0x07,0x1f,0x5d,0x5b,
+        0x66,0xcf});
+    m.put(cws_cs+0x10e0,{
+        0x9a,0x00,0x00,0x80,0x00,0x66,0x83,0xec,0x04,0x66,0x55,0x66,0x8b,0xec,0x1e,0x06,0x66,0x56,0x66,0x57,
+        0x66,0x51,0x66,0xb9,0x05,0x00,0x00,0x00,0x66,0x8b,0xfd,0x66,0x83,0xc7,0x04,0x16,0x07,0x66,0x67,0xc5,
+        0x75,0x10,0xfc,0xf3,0x66,0x67,0xa5,0x66,0x59,0x66,0x5f,0x66,0x5e,0x6a,0x33,0x1f,0xfe,0x0e,0x98,0x03,
+        0x07,0x1f,0x66,0x5d,0x66,0xcf});
+    m.put_dword(cws_ds+handler_table+6,isr); m.put(cws_ds+handler_table+10,{0x3b,0}); // IRQ1 -> 003B:isr
+    // Ring-3 client: a busy loop and a keyboard handler that reads port 60h,
+    // pulses the 61h acknowledge bit and sends the master EOI.
+    m.put(client_base+loop-8,{0x66,0xb8,0x43,0,0x8e,0xd8,0x8e,0xc0, // MOV AX,43h; MOV DS,AX; MOV ES,AX
+                              0x43,0xeb,0xfd}); // INC EBX; JMP loop
+    m.put(client_base+isr,{0x50,0xe4,0x60,0xa2,uint8_t(key),uint8_t(key>>8),uint8_t(key>>16),0,
+                           0xff,0x05,uint8_t(count),uint8_t(count>>8),uint8_t(count>>16),0,
+                           0xe4,0x61,0x0c,0x80,0xe6,0x61,0x24,0x7f,0xe6,0x61,
+                           0xb0,0x20,0xe6,0x20,0x58,0xcf}); // ... POP EAX; IRETD
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,0xbc,0,0x70,0,0,
+                 0x0f,0x01,0x1d,0x10,0x02,0,0,                       // LIDT [210h]
+                 0xb0,0x11,0xe6,0x20,0xb0,0x88,0xe6,0x21,             // ICW1, ICW2 = 88h
+                 0xb0,0x04,0xe6,0x21,0xb0,0x01,0xe6,0x21,0xb0,0xfd,0xe6,0x21, // ICW3, ICW4, unmask IRQ1
+                 0xb8,0x60,0,0,0,0x0f,0x00,0xd8,                      // LTR 60h
+                 0xb8,0,0x90,0,0,0x0f,0x22,0xd8,                      // MOV CR3,9000h
+                 0xb8,0x11,0,1,0xe0,0x0f,0x22,0xc0,                   // MOV CR0,PG|WP|PE
+                 0x6a,0x43,0x68,uint8_t(client_sp),uint8_t(client_sp>>8),uint8_t(client_sp>>16),0,
+                 0x68,0x02,0x32,0,0,0x6a,0x3b,                        // EFLAGS IOPL3|IF, CS 3Bh
+                 0x68,uint8_t(loop-8),uint8_t((loop-8)>>8),uint8_t((loop-8)>>16),0,0xcf}); // IRETD to CPL3
+    m.put_dword(0x9000,0xa007);
+    for (unsigned page=0;page<256;++page) m.put_dword(0xa000+4*page,(page<<12)|7);
+    m.cpu.manual=0;
+    const unsigned client_flags=0x3202;
+    m.until([&]{return m.cpu.pc==client_base+loop && m.cpu.cs==0x3b;});
+    check(m.reg(4)==client_sp && (m.cpu.eflags&0x3200)==client_flags-2,"setup did not enter the CPL3 client");
+    for (int i=0;i<200;++i) m.tick();
+    check(bool(m.cpu.flat_active)==flat,"CPL3 client loop ran on the wrong engine");
+    for (unsigned n=1;n<=2;++n) {
+        const uint8_t scan=n==1 ? 0x1e : 0x9e;
+        m.cpu.kbd_data=scan;
+        m.cpu.irq1=1;
+        m.until([&]{return m.cpu.pc==client_base+isr;});
+        m.cpu.irq1=0;
+        check(m.cpu.cs==0x3b && m.reg(4)==locked_top-12 && !(m.cpu.eflags&0x200) && (m.cpu.eflags&0x3000)==0x3000 &&
+              m.cpu.last_vector==0x89 && m.ram[cws_ds+locked_count]==1,
+              "CWSDPMI irq_common did not reach the ring-3 handler on the locked stack");
+        check(m.dword(cws_ds+locked_top-12)==0x10e0 && m.dword(cws_ds+locked_top-8)==0x2b &&
+              m.dword(cws_ds+locked_top-4)==0x3002 && m.dword(cws_ds+locked_top+4)==0x3b &&
+              m.dword(cws_ds+locked_top+12)==client_sp && m.dword(cws_ds+locked_top+16)==0x43 &&
+              (m.dword(cws_ds+locked_top+8)&0x200),
+              "incorrect locked-stack frame for the ring-3 handler");
+        // The handler's IRETD reaches _user_interrupt_return; its CALL FAR
+        // through g_iret runs ring0_iret at CPL0 on the TSS stack.
+        m.until([&]{return m.cpu.pc==cws_cs+0x10e5;});
+        check(m.cpu.cs==0x18 && m.reg(4)==ring0_sp-16 && m.dword(cws_ds+ring0_sp-4)==0x33 &&
+              m.dword(cws_ds+ring0_sp-8)==locked_top && m.dword(cws_ds+ring0_sp-12)==0x2b &&
+              m.dword(cws_ds+ring0_sp-16)==0x10e5 && (m.cpu.eflags&0x3200)==0x3000,
+              "call gate did not switch to the ring-0 TSS stack with an outer CALL frame");
+        m.until([&]{return m.cpu.cs==0x3b && m.cpu.pc>=client_base+loop && m.cpu.pc<client_base+loop+3;});
+        for (int i=0;i<200;++i) m.tick();
+        check(m.reg(4)==client_sp && (m.cpu.eflags&0x3200)==client_flags-2 && m.ram[cws_ds+locked_count]==0 &&
+              bool(m.cpu.flat_active)==flat &&
+              m.ram[client_base+key]==scan && m.dword(client_base+count)==n,
+              "ring0_iret did not return to the interrupted CPL3 client");
+    }
+    check(m.acks==2 && !m.cpu.pic_intr,"PIC did not acknowledge both keyboard IRQs and accept their EOIs");
+}
 }
 int main() {
     try {
@@ -1663,6 +1810,8 @@ int main() {
         protected_page_fault(PagedAccess::SplitEnvironment,true);
         protected_page_fault(PagedAccess::SplitInteger,true);
         paged_packet_throughput();
+        protected_xchg_and_lds(false); protected_xchg_and_lds(true);
+        cwsdpmi_ring3_irq(false); cwsdpmi_ring3_irq(true);
         std::cout<<"PASS PCP5 AT IRQ and faults: 8259, protected frames, IRET/EOI, held accesses, flags, and paged restart\n";
     } catch (const std::exception& error) {
         std::cerr<<"FAIL "<<error.what()<<"\n"; return 1;

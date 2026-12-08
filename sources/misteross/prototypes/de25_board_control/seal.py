@@ -151,7 +151,12 @@ def tool_snapshot(tool, version):
     """Record selected executable identities; this is not toolchain authentication."""
     tool = Path(tool)
     names = ("quartus_sh", "quartus_ipgenerate", "quartus_syn", "quartus_fit", "quartus_sta", "quartus_asm", "quartus_pfg")
-    tools = {"quartus-version": version.splitlines()[1].strip()}
+    lines = [line.strip() for line in version.splitlines() if line.strip()]
+    if not lines:
+        raise ValueError("empty Quartus version output")
+    quartus_version = next((line for line in lines if line.startswith("Version ")),
+                           lines[1] if len(lines) > 1 else lines[0])
+    tools = {"quartus-version": quartus_version}
     for name in names:
         wrapper = tool.parent / name
         binary = tool.parent.parent / "linux64" / name

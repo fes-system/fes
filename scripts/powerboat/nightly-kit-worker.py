@@ -17,7 +17,8 @@ BASE = Path.home() / ".local/share/fes-qualification"
 FARM = "fes-build-3090"
 STORE = "/home/deano/.local/share/fes-qualification/store"
 QUEUE = Path.home() / "lander-hilq"
-REPO = Path.home() / "fes"
+# The farm's own fes-system/fes clone; ~/fes on Powerboat tracks the retired DeanoC/fes.
+REPO = BASE / "fes-system"
 sys.path.insert(0, str(REPO / "scripts"))
 from core_dev_accept import candidate_arguments
 

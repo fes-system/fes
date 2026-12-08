@@ -6,8 +6,8 @@ package main
 import (
 	"errors"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/agentapi"
-	"github.com/DeanoC/fes/platform/embedded/tamago/board/de25nano"
+	"github.com/fes-system/fes/platform/embedded/tamago/agentapi"
+	"github.com/fes-system/fes/platform/embedded/tamago/board/de25nano"
 )
 
 // Opt-in build-time linker flags (-X main.expectedAgentPort=<port>, etc.).

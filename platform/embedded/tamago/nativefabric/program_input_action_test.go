@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/DeanoC/FogCast/ui/tenfoot"
-	"github.com/DeanoC/fes/platform/embedded/tamago/input"
+	"github.com/fes-system/fes/platform/embedded/tamago/input"
 )
 
 func TestProgramInputActionDistinguishesStartupSources(t *testing.T) {

@@ -505,6 +505,20 @@ def writable_storage_option(program,path,profile,selected,tenfoot):
     return p
 
 
+def appliance_writable_storage_option(program, enabled, writable_plan, profile, selected, tenfoot):
+    if enabled is None:
+        enabled = False
+    if type(enabled) is not bool:
+        raise ValueError('--appliance-writable-storage must be boolean')
+    if not enabled:
+        return False
+    if writable_plan is not None:
+        raise ValueError('--appliance-writable-storage and --writable-storage-plan are mutually exclusive')
+    if program != 'fpgaload' or selected is not True or tenfoot is not True or profile.get('sd_control') is None:
+        raise ValueError('appliance writable storage requires selected native Tenfoot and owned SD')
+    return True
+
+
 def sd_transfer_clock_option(program, requested, plan, writable_plan=None):
     if type(requested) is not int or requested not in (0,25000000,50000000):
         raise ValueError('SD transfer clock must be 0, 25 MHz, or 50 MHz')
@@ -745,7 +759,9 @@ def build(args):
     expected_package_id=package_option(args.program,args.package_id,profile)
     sd_write_plan=sd_write_option(args.program,getattr(args,'sd_write_plan',None),profile)
     writable_storage_plan=writable_storage_option(args.program,getattr(args,'writable_storage_plan',None),profile,getattr(args,'selected_programs',False),getattr(args,'tenfoot_serial',False))
-    sd_transfer_clock=sd_transfer_clock_option(args.program,getattr(args,'sd_transfer_clock',0),sd_write_plan,writable_storage_plan)
+    appliance_writable=appliance_writable_storage_option(args.program,getattr(args,'appliance_writable_storage',False),writable_storage_plan,profile,getattr(args,'selected_programs',False),getattr(args,'tenfoot_serial',False))
+    writable_storage_effective=writable_storage_plan or ({'appliance': True} if appliance_writable else None)
+    sd_transfer_clock=sd_transfer_clock_option(args.program,getattr(args,'sd_transfer_clock',0),sd_write_plan,writable_storage_effective)
     sd_bus_width,sd_multi_block,sd_cmd23=sd_transport_options(args.program,getattr(args,'sd_bus_width',1),getattr(args,'sd_multi_block',False),getattr(args,'sd_cmd23',False),profile)
     sd_adma2=sd_adma2_option(args.program,getattr(args,'sd_adma2',False),profile)
     writable_storage_encoded=base64.b64encode(json.dumps(writable_storage_plan,sort_keys=True,separators=(',',':')).encode()).decode() if writable_storage_plan else None
@@ -803,7 +819,7 @@ def build(args):
         getattr(args, 'network_allow_100m', False), getattr(args, 'network_recover_link_flap', False),
     )
     agent_port, agent_target_id, agent_allow_unauthenticated, agent_mdns, agent_instance, agent_host, agent_ota, agent_packages = agent_runtime_options(
-        args.program, profile, selected_programs, tenfoot_serial, writable_storage_plan,
+        args.program, profile, selected_programs, tenfoot_serial, writable_storage_effective,
         getattr(args, 'agent_port', 0), getattr(args, 'agent_target_id', ''),
         getattr(args, 'agent_allow_unauthenticated', False), getattr(args, 'agent_mdns', False),
         getattr(args, 'agent_instance', ''), getattr(args, 'agent_host', ''),
@@ -1090,7 +1106,7 @@ def build(args):
     deps = subprocess.check_output(command, cwd=APP, env=env, text=True)
     from run import objects, sha
     packages = list(objects(deps))
-    forbidden = {"github.com/DeanoC/fes/platform/embedded/tamago" + name for name in ("/board/qemuvirt", "/display")}
+    forbidden = {"github.com/fes-system/fes/platform/embedded/tamago" + name for name in ("/board/qemuvirt", "/display")}
     if any(p["ImportPath"] in forbidden for p in packages):
         raise ValueError("Nano dependency graph includes a QEMU device backend")
     forbidden_files = {"virtio.go", "xhci_tamago.go", "xhci_tamago.s", "ramfb.go", "nic_tamago.go"}
@@ -1127,6 +1143,7 @@ def build(args):
     if sd_cmd23:link_flags+=' -X main.expectedSDCMD23=1'
     if sd_adma2:link_flags+=' -X main.expectedSDADMA2=1'
     if writable_storage_encoded:link_flags+=' -X main.expectedWritableStoragePlan='+writable_storage_encoded
+    if appliance_writable:link_flags+=' -X main.expectedApplianceWritableStorage=1'
     if sd_scratch_inspect:link_flags+=' -X main.expectedScratchInspect=1'
     if context is not None:link_flags+=' -X main.expectedBootContext='+base64.b64encode(hps.encode(context)).decode()
     if io_map is not None:link_flags+=' -X main.expectedHPSIO='+base64.b64encode(hps.encode(io_map)).decode()
@@ -1275,6 +1292,8 @@ def build(args):
             raise ValueError('selected agentapi mDNS/OTA/packages/auth setting was not linked')
     if writable_storage_plan is not None and (writable_storage_option(args.program,args.writable_storage_plan,profile,args.selected_programs,args.tenfoot_serial)!=writable_storage_plan or writable_storage_encoded.encode() not in data):
         raise ValueError('writable storage plan changed or was not linked')
+    if appliance_writable and b'1' not in data:
+        raise ValueError('appliance writable storage setting was not linked')
     report = {**({"launcher_ethernet": paired_mac} if paired_mac else {}),
               "status": "cross-built", "board": "de25-nano", "program": args.program,
               "sd_write_plan":sd_write_plan,"sd_write_plan_sha256":hashlib.sha256(base64.b64decode(sd_write_encoded)).hexdigest() if sd_write_encoded else None,
@@ -1294,6 +1313,7 @@ def build(args):
               "agent_instance":agent_instance,"agent_host":agent_host,"agent_ota":agent_ota,
               "agent_packages":agent_packages,
               "writable_storage_plan":writable_storage_plan,
+              "appliance_writable_storage":appliance_writable,
               "sd_scratch_inspect":sd_scratch_inspect,
               "arm64_features":arm64_features,"cpu_feature_overlay":cpu_feature_overlay,
               "configuration_retained":configuration_retained,

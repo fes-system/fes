@@ -8,7 +8,7 @@ import (
 	"hash/crc32"
 	"time"
 
-	g "github.com/DeanoC/fes/platform/embedded/tamago/computer/generated"
+	g "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
 )
 
 // MediaUnitInfo reports the live capability and state of one fes.computer media unit (0..7).

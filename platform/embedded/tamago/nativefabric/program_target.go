@@ -12,8 +12,8 @@ import (
 	"github.com/DeanoC/FogCast/kitlease"
 	"github.com/DeanoC/FogCast/protocol"
 	"github.com/DeanoC/FogCast/targethttp"
-	"github.com/DeanoC/fes/platform/embedded/tamago/agentapi"
-	"github.com/DeanoC/fes/platform/embedded/tamago/mdns"
+	"github.com/fes-system/fes/platform/embedded/tamago/agentapi"
+	"github.com/fes-system/fes/platform/embedded/tamago/mdns"
 )
 
 // programTarget observes the single local launcher. Its immutable owner came
@@ -24,9 +24,21 @@ type programTarget struct {
 	bootID  string
 }
 
+// TargetServiceOptions configures optional platform handlers attached to NewTargetServiceWithOptions.
+type TargetServiceOptions struct {
+	BootSwitch         agentapi.BootSwitcher
+	OnBootSwitchReboot func()
+}
+
 // NewTargetService publishes the running native launcher on its controlled
 // Ethernet interface. The SD record supplies its host-paired identity only.
 func (s *ProgramService) NewTargetService(endpoint agentapi.Endpoint, config agentapi.Provisioning, bootOwner uint64, bootID string, onError func(error)) (*agentapi.Service, error) {
+	return s.NewTargetServiceWithOptions(endpoint, config, bootOwner, bootID, TargetServiceOptions{}, onError)
+}
+
+// NewTargetServiceWithOptions publishes the running native launcher with optional
+// platform handlers (such as dual-boot OS switching).
+func (s *ProgramService) NewTargetServiceWithOptions(endpoint agentapi.Endpoint, config agentapi.Provisioning, bootOwner uint64, bootID string, opts TargetServiceOptions, onError func(error)) (*agentapi.Service, error) {
 	if s == nil || s.state == nil || bootOwner == 0 || !mdns.ValidID(bootID) {
 		return nil, ErrProgramSession
 	}
@@ -40,6 +52,7 @@ func (s *ProgramService) NewTargetService(endpoint agentapi.Endpoint, config age
 	return agentapi.NewService(agentapi.ServiceConfig{
 		Endpoint: endpoint, Port: config.Port, TargetID: config.TargetID, Token: config.Token,
 		Controller: target, KitLease: programKitLease{target}, ReadOnly: true,
+		BootSwitch: opts.BootSwitch, OnBootSwitchReboot: opts.OnBootSwitchReboot,
 		AdvertiseMDNS: true, OnError: onError,
 	})
 }

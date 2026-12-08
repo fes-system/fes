@@ -101,6 +101,8 @@ tar -cf "$fixture/bt-modules.tar" -C "$modules" .
 export FES_BLUETOOTH_MODULES_ARCHIVE=$fixture/bt-modules.tar
 (cd "$repo/../sources/FogCast" && go build -o "$fogcast/bin/fes-kit-bundle-linux-amd64" ./cmd/fes-kit-bundle)
 printf '%s\n' 1111111111111111111111111111111111111111 >"$fogcast/bin/kit-software.revision"
+mkdir -p "$fogcast/licenses"
+printf '%s\n' 'Third-party notice' >"$fogcast/licenses/kit-software-notices.txt"
 # This fixture tests rootfs wiring with tiny stand-ins. ELF closure validation
 # has separate tests; only readelf is replaced here, the bundle packer is real.
 mkdir "$fixture/tools"

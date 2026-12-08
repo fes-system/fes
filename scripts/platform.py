@@ -60,7 +60,7 @@ def _digest(path):
         from media_inputs import digest
     return digest(path)
 
-PLATFORM_MODULE = 'github.com/DeanoC/fes/platform'
+PLATFORM_MODULE = 'github.com/fes-system/fes/platform'
 APPLIANCE_MODULE = 'github.com/DeanoC/FogCast/appliance'
 PACKAGE = './cmd/fes-boot'
 BUILD_FLAGS = ('-trimpath', '-buildvcs=false', '-ldflags=-s -w -buildid=')
@@ -384,6 +384,12 @@ def build_kit_software(root, fogcast, env, architecture='armv7'):
                         './cmd/fes-kit-software', 'fes-kit-software-', architecture)
     build_bluetooth(root, fogcast, env, architecture)
     return digest
+
+
+def build_os_select(root, fogcast, env, architecture='aarch64'):
+    """Build the DE25 dual-boot OS switcher CLI binary."""
+    return _arm_build(root, fogcast, env, 'fes-os-select-linux-' + architecture,
+                      './cmd/fes-os-select', 'fes-os-select-', architecture)
 
 
 def main(argv=None):

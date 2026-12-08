@@ -9,11 +9,12 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"sync"
 	"time"
 
 	"github.com/DeanoC/FogCast/ui/tenfoot"
-	"github.com/DeanoC/fes/platform/embedded/tamago/input"
-	"github.com/DeanoC/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/platform/embedded/tamago/input"
+	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
 )
 
 // ReadProgramCatalog binds friendly UI names to the already selected program
@@ -76,35 +77,88 @@ func decodeProgramCatalogMode(raw []byte, choices []packagestore.Request, allowE
 // Read must be nonblocking; Emit must honor ctx and return its write failure.
 // Keep the service rooted after exit, including uncertain return failures.
 type ProgramSerialPlatform struct {
-	service         *ProgramService
-	read            func() (byte, bool)
-	ready           <-chan struct{}
-	inputReady      <-chan struct{}
-	emit            func(context.Context, []byte) error
-	decoder         input.Decoder
-	last            time.Time
-	previous        []byte
-	quit            bool
-	stopQueued      bool
-	fetchGeneration uint64
-	installerViews  bool
-	previousView    []byte
-	wakePending     bool
-	lifecycleTrace  bool
-	keyboardTrace   lifecycleKeyboardTrace
-	traceReports    int
+	service             *ProgramService
+	read                func() (byte, bool)
+	ready               <-chan struct{}
+	inputReady          <-chan struct{}
+	emit                func(context.Context, []byte) error
+	decoder             input.Decoder
+	last                time.Time
+	previous            []byte
+	quit                bool
+	stopQueued          bool
+	fetchGeneration     uint64
+	installerViews      bool
+	previousView        []byte
+	wakePending         bool
+	lifecycleTrace      bool
+	keyboardTrace       lifecycleKeyboardTrace
+	traceReports        int
+	bootSwitchEnabled   bool
+	bootSwitchMu        sync.Mutex
+	bootSwitchRequested bool
+	bootSwitchTarget    string
+	bootSwitchPersist   bool
+	bootSwitchWake      chan struct{}
 }
 
 func NewProgramSerialPlatform(service *ProgramService, read func() (byte, bool), emit func(context.Context, []byte) error) (*ProgramSerialPlatform, error) {
 	if service == nil || service.state == nil || read == nil || emit == nil {
 		return nil, errors.New("native serial UI: owned service and explicit serial hooks required")
 	}
-	return &ProgramSerialPlatform{service: service, read: read, emit: emit}, nil
+	return &ProgramSerialPlatform{
+		service:        service,
+		read:           read,
+		emit:           emit,
+		bootSwitchWake: make(chan struct{}, 1),
+	}, nil
 }
 
 // EnableInstallerViews selects read-only navigation diagnostics before the App
 // starts. It grants no storage, installation or firmware capability.
 func (p *ProgramSerialPlatform) EnableInstallerViews() { p.installerViews = true }
+
+// EnableBootSwitch arms the Ctrl-B (0x02) UART shortcut to cleanly stop and
+// request switching to Linux on dual-boot cards.
+func (p *ProgramSerialPlatform) EnableBootSwitch() {
+	p.bootSwitchMu.Lock()
+	p.bootSwitchEnabled = true
+	p.bootSwitchMu.Unlock()
+}
+
+// BootSwitchRequested reports whether a boot-switch quit was requested.
+func (p *ProgramSerialPlatform) BootSwitchRequested() bool {
+	p.bootSwitchMu.Lock()
+	defer p.bootSwitchMu.Unlock()
+	return p.bootSwitchRequested
+}
+
+// BootSwitchTarget returns the requested boot-switch target and persist flag.
+func (p *ProgramSerialPlatform) BootSwitchTarget() (string, bool, bool) {
+	p.bootSwitchMu.Lock()
+	defer p.bootSwitchMu.Unlock()
+	return p.bootSwitchTarget, p.bootSwitchPersist, p.bootSwitchRequested
+}
+
+// RequestBootSwitch asynchronously requests exiting Tenfoot cleanly (stopping
+// any running core first) to switch to target OS and reboot.
+func (p *ProgramSerialPlatform) RequestBootSwitch(target string, persist bool) bool {
+	p.bootSwitchMu.Lock()
+	defer p.bootSwitchMu.Unlock()
+	if !p.bootSwitchEnabled || p.bootSwitchRequested || target == "" {
+		return false
+	}
+	p.bootSwitchRequested = true
+	p.bootSwitchTarget = target
+	p.bootSwitchPersist = persist
+	if p.bootSwitchWake != nil {
+		select {
+		case p.bootSwitchWake <- struct{}{}:
+		default:
+		}
+	}
+	return true
+}
 
 // SetReady installs an optional interrupt wakeup channel so Next wakes
 // immediately on console RX instead of waiting for the 50 ms frame delay.
@@ -142,12 +196,32 @@ func (p *ProgramSerialPlatform) Next(ctx context.Context) (tenfoot.PlatformInput
 			timer.Stop()
 		case <-p.inputReady:
 			timer.Stop()
+		case <-p.bootSwitchWake:
+			timer.Stop()
 		case <-timer.C:
 		}
 	}
 	now := time.Now()
 	p.last = now
 	frame := tenfoot.PlatformInput{At: now}
+	p.bootSwitchMu.Lock()
+	asyncBootSwitch := p.bootSwitchRequested && !p.quit
+	p.bootSwitchMu.Unlock()
+	triggerQuit := func() {
+		p.quit = true
+		frame.Commands = nil
+		switch p.service.Status().State {
+		case ProgramRunning:
+			frame.Commands = []tenfoot.Command{tenfoot.CmdStop}
+			p.stopQueued = true
+		case ProgramReady, ProgramParked, ProgramRebootRequired:
+			frame.Commands = []tenfoot.Command{tenfoot.CmdQuit}
+		}
+	}
+	if asyncBootSwitch {
+		triggerQuit()
+		return p.observedFrame(ctx, frame)
+	}
 	if p.quit {
 		switch p.service.Status().State {
 		case ProgramReady, ProgramParked, ProgramRebootRequired:
@@ -163,15 +237,7 @@ func (p *ProgramSerialPlatform) Next(ctx context.Context) (tenfoot.PlatformInput
 	event := func(e input.Event) {
 		command := tenfoot.CommandFromKey(e.Key)
 		if command == tenfoot.CmdQuit {
-			p.quit = true
-			frame.Commands = nil
-			switch p.service.Status().State {
-			case ProgramRunning:
-				frame.Commands = []tenfoot.Command{tenfoot.CmdStop}
-				p.stopQueued = true
-			case ProgramReady, ProgramParked, ProgramRebootRequired:
-				frame.Commands = []tenfoot.Command{tenfoot.CmdQuit}
-			}
+			triggerQuit()
 			return
 		}
 		if command != tenfoot.CmdNone {
@@ -187,6 +253,17 @@ func (p *ProgramSerialPlatform) Next(ctx context.Context) (tenfoot.PlatformInput
 		if !ready {
 			break
 		}
+		p.bootSwitchMu.Lock()
+		armed := p.bootSwitchEnabled
+		if armed && value == 0x02 {
+			p.bootSwitchRequested = true
+			p.bootSwitchTarget = "linux"
+			p.bootSwitchPersist = false
+			p.bootSwitchMu.Unlock()
+			triggerQuit()
+			break
+		}
+		p.bootSwitchMu.Unlock()
 		if e, ok := p.decoder.Feed(value, now); ok {
 			event(e)
 		}

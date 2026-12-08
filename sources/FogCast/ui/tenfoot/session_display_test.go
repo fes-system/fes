@@ -27,7 +27,7 @@ import (
 	"github.com/DeanoC/FogCast/ui/localfeed"
 	"github.com/DeanoC/FogCast/ui/menudisplay"
 	"github.com/DeanoC/FogCast/ui/rooms"
-	"github.com/DeanoC/misteross/expansion"
+	"github.com/fes-system/fes/sources/fpga/expansion"
 )
 
 func kitDisplaySession() hostclient.SessionResult {
@@ -35,7 +35,7 @@ func kitDisplaySession() hostclient.SessionResult {
 	s.CoreKeyboard = true
 	s.Input = &hostclient.SessionInput{State: "attached", Ready: true}
 	s.CorePackage.ABI = hostclient.SessionCoreABI{ID: "fes.simple-computer", Major: 1}
-	s.CorePackage.ActiveInterfaces = []hostclient.SessionCoreInterface{{ID: "fes.media.blob", Major: 1}, {ID: "fes.keyboard", Major: 1}, {ID: "fes.memory.hps-ddr", Major: 1}, {ID: "fes.video.session-display", Major: 1}}
+	s.CorePackage.ActiveInterfaces = []hostclient.SessionCoreInterface{{ID: "fes.media.blob", Major: 1}, {ID: "fes.keyboard", Major: 1}, {ID: "fes.memory.hps-ddr", Major: 1}, {ID: "fes.video.session-display", Major: 1}, zx81TapeSessionInterface()}
 	return s
 }
 

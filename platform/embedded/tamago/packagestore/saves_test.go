@@ -11,8 +11,8 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/block"
-	cg "github.com/DeanoC/fes/platform/embedded/tamago/computer/generated"
+	"github.com/fes-system/fes/platform/embedded/tamago/block"
+	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
 )
 
 type rwSaveFS struct {

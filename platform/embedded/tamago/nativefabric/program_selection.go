@@ -9,8 +9,8 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/agentapi"
-	"github.com/DeanoC/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/platform/embedded/tamago/agentapi"
+	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
 )
 
 type programChoice struct {

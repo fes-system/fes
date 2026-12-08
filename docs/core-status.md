@@ -53,7 +53,7 @@ out.
 
 The image selector supports ten IDs: `fes.menu`, `fes.pong`, `fes.zx81`,
 `fes.coleco`, `fes.sms`, `fes.sg1000`, `fes.c64`, `fes.spectrum`, `fes.ramtest`, `fes.atari-st`.
-`fes.riscv`, `fes.c64-ntsc`, `fes.c64-early-ntsc`, `fes.c64-pal-n`, `fes.c64c`, `fes.c64c-ntsc`, `fes.spectrum128`, `fes.spectrum-plus3`, `fes.pentagon`, `fes.zx80`, `fes.ts1000`, `fes.ts1500`, `fes.pcxt-dos` and `fes.pc386` are registered for `make core-dev` only (with eight additional `board = "de25-nano"` Quartus Pro recipes: `fes.menu`, `fes.zx81`, `fes.spectrum`, `fes.atari-st`, `fes.c64`, `fes.pcxt-dos`, `fes.ramtest` and `fes.pc386`).
+`fes.riscv`, `fes.c64-ntsc`, `fes.c64-early-ntsc`, `fes.c64-pal-n`, `fes.c64c`, `fes.c64c-ntsc`, `fes.spectrum128`, `fes.spectrum-plus3`, `fes.pentagon`, `fes.zx80`, `fes.ts1000`, `fes.ts1500`, `fes.pcxt-dos` and `fes.pc386` are registered for `make core-dev` only (with nine additional `board = "de25-nano"` Quartus Pro recipes: `fes.menu`, `fes.zx81`, `fes.spectrum`, `fes.atari-st`, `fes.c64`, `fes.pcxt-dos`, `fes.ramtest`, `fes.pc386` and `fes.pcp5`).
 SMS and SG-1000 retain development recipes but are outside the first-party
 catalog. Spectrum and Atari ST have sealed packages for independent installation.
 C64 remains registered and package-only. Its shared-pin retirement

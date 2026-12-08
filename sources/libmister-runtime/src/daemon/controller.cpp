@@ -35,6 +35,11 @@ std::string Controller::Handle(const std::string& line, Deferred& deferred)
 		result = runtime_.NativeCapture(request.capture, &capture);
 		return Respond(request.protocol, result, nullptr, nullptr, nullptr, nullptr, result.ok() ? &capture : nullptr);
 	}
+	case Operation::cpu_hdmi: {
+		CpuHdmiStatus cpu_hdmi;
+		result = runtime_.CpuHdmi(request.cpu_hdmi, &cpu_hdmi);
+		return Respond(request.protocol, result, nullptr, nullptr, nullptr, nullptr, nullptr, &cpu_hdmi);
+	}
  case Operation::configure_menu:
   result=runtime_.ConfigureMenuPackage(request.package_path,request.package_id);break;
  case Operation::session_display:
@@ -279,11 +284,11 @@ std::string Controller::InvalidRequest(const std::string& message)
 
 std::string Controller::Respond(std::int64_t protocol, const Error& result,
 	const CorePackageInspection* inspection, const CoreData* data,const MenuFrameReply* frame,
-	const MediaDataInspection* media, const NativeCaptureStatus* capture)
+	const MediaDataInspection* media, const NativeCaptureStatus* capture, const CpuHdmiStatus* cpu_hdmi)
 {
 	Status observed = runtime_.status();
 	if (!result.ok()) observed.error = result;
-	return EncodeResponse(protocol, result.ok(), observed, version_, inspection, data, frame, media, capture);
+	return EncodeResponse(protocol, result.ok(), observed, version_, inspection, data, frame, media, capture, cpu_hdmi);
 }
 
 } // namespace daemon

@@ -9,9 +9,12 @@
 #define FES_NANO_COLD_VERSION 2U
 #define FES_NANO_COLD_COOKIE 0x464e433200000002ULL
 #define FES_NANO_COLD_FLAGS 15U /* secure entry, matched entry, SD drained, initial CPU parking */
-/* CS/R1 register map RC28: STAT[0] SDM cold, STAT[2] sticky last POR.
+/* CS/R1 register map RC28 Reset_Mgr::stat: STAT[0] sdmcoldrst, STAT[2] sdmlastporrst,
+ * STAT[24] debugrst, STAT[25] csdaprst. After a cold reset is complete, RC28
+ * preserves only these four sticky bits (cleared only on POR), while warm and
+ * watchdog reset bits (STAT[1], STAT[20:16]) and all reserved bits remain 0.
  * These flags are not boot-history proof; the SDM boot kind is independent. */
-#define FES_NANO_COLD_CAUSE_ALLOWED 0x5U
+#define FES_NANO_COLD_CAUSE_ALLOWED 0x03000005U
 /* RC28 PER0MODRST: bit7 resets the controller; bit15 resets SDMMC ECC OCP
  * diagnostics. The PIO SPL releases only bit7. Keep unused diagnostics held,
  * independently of proving the controller idle and stopping its card clock. */

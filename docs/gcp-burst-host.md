@@ -58,7 +58,7 @@ Step 1 (for example `fes-burst-123456`) and paste these two lines:
 
 ```sh
 gcloud config set project YOUR_PROJECT_ID
-curl -fsSL https://raw.githubusercontent.com/DeanoC/fes/main/scripts/gcp-burst/provision-cloud-shell.sh | bash
+curl -fsSL https://raw.githubusercontent.com/fes-system/fes/main/scripts/gcp-burst/provision-cloud-shell.sh | bash
 ```
 
 What this script ([`provision-cloud-shell.sh`](../scripts/gcp-burst/provision-cloud-shell.sh)) does:

@@ -78,7 +78,7 @@ BURST_HOSTS = ("fes-gcp-burst",)
 HOSTS = LOCAL_HOSTS + BURST_HOSTS
 QUARTUS_ROOTS = {"lite": "~/intelFPGA_lite/17.0/quartus", "pro": "/data/altera_pro/26.3/quartus"}
 # Each host's shared toolchain cache (FES_TOOLCHAIN_CACHE_ROOT there).
-TOOLCHAIN_CACHES = {"powerboat": "~/fes/out/cache/misteross-toolchains",
+TOOLCHAIN_CACHES = {"powerboat": "/data/fes-out/cache/misteross-toolchains",
                     "chip-30x0-ai-dev": "~/fes-toolchain-cache",
                     "fes-gcp-burst": "~/fes-toolchain-cache"}
 # DE25 producers authenticate the Terasic resource zip against both board
@@ -414,8 +414,10 @@ def burst_has_de25_vendor(host: str, timeout: float = 60) -> tuple[bool, str]:
 
     command = [*SSH, host, "python3", "-", remote, digest]
     try:
-        result = subprocess.run(command, input=_VENDOR_CHECK, capture_output=True, text=True,
-                                timeout=max(timeout, 1))
+        # A program this file generated, fed on stdin like the host probe.
+        with quartus_tools.stdin_program():
+            result = subprocess.run(command, input=_VENDOR_CHECK, capture_output=True, text=True,
+                                    timeout=max(timeout, 1))
     except (subprocess.TimeoutExpired, OSError) as error:
         return False, f"could not check {remote} on {host}: {error}"
     if result.returncode != 0:

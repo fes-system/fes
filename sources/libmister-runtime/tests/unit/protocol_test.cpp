@@ -1835,10 +1835,81 @@ void TestMediaDataRecordProtocol()
 	assert(mister::daemon::EncodeResponse(2, true, Status{}, "fixture").find("media_data") == std::string::npos);
 }
 
+void TestCpuHdmiProtocolParsingAndEncoding()
+{
+	Request req;
+	assert(Parse(R"({"protocol":2,"operation":"cpu_hdmi_start"})", &req).ok());
+	assert(req.operation == Operation::cpu_hdmi &&
+		req.cpu_hdmi.action == mister::CpuHdmiAction::start &&
+		req.cpu_hdmi.scale == mister::CpuHdmiScaleMode::bilinear &&
+		req.cpu_hdmi.mode == mister::CpuHdmiDeliveryMode::frame &&
+		req.cpu_hdmi.stripes == 8 &&
+		req.cpu_hdmi.crt == mister::CpuHdmiCrtMode::none &&
+		req.cpu_hdmi.cpu == -1 && req.cpu_hdmi.realtime && req.cpu_hdmi.poll_us == 100);
+	assert(Parse(R"({"protocol":2,"operation":"cpu_hdmi_start","scale":"nearest","mode":"beam","stripes":12,"crt":"crt_full","cpu":3,"realtime":false,"poll_us":250})", &req).ok());
+	assert(req.cpu_hdmi.scale == mister::CpuHdmiScaleMode::nearest &&
+		req.cpu_hdmi.mode == mister::CpuHdmiDeliveryMode::beam &&
+		req.cpu_hdmi.stripes == 12 &&
+		req.cpu_hdmi.crt == mister::CpuHdmiCrtMode::crt_full &&
+		req.cpu_hdmi.cpu == 3 && !req.cpu_hdmi.realtime && req.cpu_hdmi.poll_us == 250);
+	assert(Parse(R"({"protocol":2,"operation":"cpu_hdmi_start","mode":"stripe","crt":"shadow_mask"})", &req).ok());
+	assert(req.cpu_hdmi.mode == mister::CpuHdmiDeliveryMode::stripe &&
+		req.cpu_hdmi.crt == mister::CpuHdmiCrtMode::shadow_mask);
+	assert(Parse(R"({"protocol":2,"operation":"cpu_hdmi_status"})", &req).ok());
+	assert(req.cpu_hdmi.action == mister::CpuHdmiAction::status);
+	assert(Parse(R"({"protocol":2,"operation":"cpu_hdmi_stop"})", &req).ok());
+	assert(req.cpu_hdmi.action == mister::CpuHdmiAction::stop);
+
+	ExpectError(R"({"protocol":2,"operation":"cpu_hdmi_start","scale":"cubic"})", ErrorCode::invalid_request);
+	ExpectError(R"({"protocol":2,"operation":"cpu_hdmi_start","mode":"tear"})", ErrorCode::invalid_request);
+	ExpectError(R"({"protocol":2,"operation":"cpu_hdmi_start","stripes":0})", ErrorCode::invalid_request);
+	ExpectError(R"({"protocol":2,"operation":"cpu_hdmi_start","stripes":17})", ErrorCode::invalid_request);
+	ExpectError(R"({"protocol":2,"operation":"cpu_hdmi_start","crt":"phosphor"})", ErrorCode::invalid_request);
+	ExpectError(R"({"protocol":2,"operation":"cpu_hdmi_start","cpu":64})", ErrorCode::invalid_request);
+	ExpectError(R"({"protocol":2,"operation":"cpu_hdmi_start","poll_us":5})", ErrorCode::invalid_request);
+	ExpectError(R"({"protocol":2,"operation":"cpu_hdmi_start","unknown":1})", ErrorCode::invalid_request);
+	ExpectError(R"({"protocol":2,"operation":"cpu_hdmi_status","scale":"nearest"})", ErrorCode::invalid_request);
+
+	Status status;
+	status.state = State::running_development;
+	assert(mister::daemon::EncodeResponse(2, true, status, "fixture").find("\"cpu_hdmi\"") == std::string::npos);
+	mister::CpuHdmiStatus cpu_hdmi;
+	cpu_hdmi.state = "running";
+	cpu_hdmi.scale = mister::CpuHdmiScaleMode::nearest;
+	cpu_hdmi.mode = mister::CpuHdmiDeliveryMode::beam;
+	cpu_hdmi.stripes = 8;
+	cpu_hdmi.crt = mister::CpuHdmiCrtMode::crt_full;
+	cpu_hdmi.hardware_stripe_progress = true;
+	cpu_hdmi.hardware_raster_beacon = true;
+	cpu_hdmi.stripes_rendered = 160;
+	cpu_hdmi.beam_waits = 3;
+	cpu_hdmi.min_beam_margin_lines = 12;
+	cpu_hdmi.last_raster_v = 725;
+	cpu_hdmi.cpu = 3;
+	cpu_hdmi.poll_us = 100;
+	cpu_hdmi.frames_presented = 42;
+	const std::string encoded = mister::daemon::EncodeResponse(2, true, status, "fixture",
+		nullptr, nullptr, nullptr, nullptr, nullptr, &cpu_hdmi);
+	assert(encoded.find("\"cpu_hdmi\":{\"state\":\"running\"") != std::string::npos);
+	assert(encoded.find("\"scale\":\"nearest\"") != std::string::npos);
+	assert(encoded.find("\"mode\":\"beam\"") != std::string::npos);
+	assert(encoded.find("\"stripes\":8") != std::string::npos);
+	assert(encoded.find("\"crt\":\"crt_full\"") != std::string::npos);
+	assert(encoded.find("\"hardware_stripe_progress\":true") != std::string::npos);
+	assert(encoded.find("\"hardware_raster_beacon\":true") != std::string::npos);
+	assert(encoded.find("\"stripes_rendered\":160") != std::string::npos);
+	assert(encoded.find("\"beam_waits\":3") != std::string::npos);
+	assert(encoded.find("\"min_beam_margin_lines\":12") != std::string::npos);
+	assert(encoded.find("\"last_raster_v\":725") != std::string::npos);
+	assert(encoded.find("\"stripe_to_scanout\":{") != std::string::npos);
+	assert(encoded.find("\"frames_presented\":42") != std::string::npos);
+}
+
 int main(int argc, char** argv)
 {
  TestDreamcastWipProtocol();
  TestNativeCaptureProtocol();
+ TestCpuHdmiProtocolParsingAndEncoding();
  TestMediaDataRecordProtocol();
  TestDeveloperPartsProtocol();
  TestLibraryDiskProtocol();

@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"time"
 
-	g "github.com/DeanoC/fes/platform/embedded/tamago/computer/generated"
+	g "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
 )
 
 // DataLayout identifies a registered fes.persistence.words layout on fes.computer.

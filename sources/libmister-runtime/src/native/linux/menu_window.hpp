@@ -46,6 +46,10 @@ public:
  // Failure means replacement must not proceed. Closing a descriptor alone
  // does not establish that peer mappings or DMA storage are safe to reuse.
  virtual Error Revoke()=0;
+ // Stops and drains an active scanout exposure on the grant descriptor
+ // without releasing the owner's window lease, breaking the quiesce cycle
+ // when a window core's execution hold requires a drained session display.
+ virtual Error StopExposure(std::uint64_t deadline) { (void)deadline; return {}; }
  // Explicit restart recovery of a separately verified outgoing configuration.
  // The caller holds the physical lease; this never resumes the lost session.
  virtual Error RetireInherited(const CoreDescriptor&,std::uint64_t) {

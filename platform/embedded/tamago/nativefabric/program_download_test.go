@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
 )
 
 func programExport(t *testing.T, id string, request packagestore.Request, files map[string][]byte) map[string][]byte {

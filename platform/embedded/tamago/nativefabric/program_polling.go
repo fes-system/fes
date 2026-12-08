@@ -6,7 +6,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/usbcontrol"
+	"github.com/fes-system/fes/platform/embedded/tamago/usbcontrol"
 )
 
 type programInputPolling interface {
@@ -69,6 +69,12 @@ func waitProgramInput(parent context.Context, call func(context.Context) error) 
 // launch or return, shutdown never resumes polling: the caller must next close
 // the same retained USB source and verify its firmware Stop receipt.
 func (b *ProgramBackend) ParkMenu(ctx context.Context) error {
+	return b.ParkMenuWithStorage(ctx, nil)
+}
+
+// ParkMenuWithStorage drains input and calls ProgramService.ParkMenuWithStorage
+// so optional storage work runs while SD is safely active before final quiesce.
+func (b *ProgramBackend) ParkMenuWithStorage(ctx context.Context, action func(context.Context) error) error {
 	if b == nil || b.service == nil || ctx == nil {
 		return ErrProgramSession
 	}
@@ -94,7 +100,7 @@ func (b *ProgramBackend) ParkMenu(ctx context.Context) error {
 	}
 	// Even a failed or cancelled Park cannot authorize input to restart.
 	b.inputFault = ErrProgramRetired
-	err := b.service.ParkMenu(ctx)
+	err := b.service.ParkMenuWithStorage(ctx, action)
 	b.inputFault = errors.Join(b.inputFault, err)
 	b.publish()
 	return err

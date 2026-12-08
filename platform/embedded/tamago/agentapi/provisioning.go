@@ -8,7 +8,7 @@ import (
 	"io"
 
 	"github.com/DeanoC/FogCast/targethttp"
-	"github.com/DeanoC/fes/platform/embedded/tamago/mdns"
+	"github.com/fes-system/fes/platform/embedded/tamago/mdns"
 )
 
 // ProvisioningPath contains the target identity and bearer configured by the

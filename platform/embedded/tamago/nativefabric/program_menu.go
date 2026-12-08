@@ -8,10 +8,10 @@ import (
 	"math"
 	"time"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/computer"
-	"github.com/DeanoC/fes/platform/embedded/tamago/maccontrol"
-	"github.com/DeanoC/fes/platform/embedded/tamago/packagestore"
-	"github.com/DeanoC/fes/platform/embedded/tamago/scanout"
+	"github.com/fes-system/fes/platform/embedded/tamago/computer"
+	"github.com/fes-system/fes/platform/embedded/tamago/maccontrol"
+	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/platform/embedded/tamago/scanout"
 )
 
 // ProgramMenuOptions belongs to trusted board startup, not a launch request.
@@ -272,7 +272,74 @@ func (s *ProgramService) presentMenu(ctx context.Context, frame *stdimage.RGBA, 
 
 // ParkMenu is final application shutdown from a displayed Ready menu. It
 // independently closes once and leaves SD contained, with no later launch.
-func (s *ProgramService) ParkMenu(ctx context.Context) (result error) {
+func (s *ProgramService) ParkMenu(ctx context.Context) error {
+	return s.ParkMenuWithStorage(ctx, nil)
+}
+
+// RunWithStorage executes action while SD storage is active across a temporary
+// MENU closure (or directly when shared storage is active), restoring MENU and
+// resuming network before returning.
+func (s *ProgramService) RunWithStorage(ctx context.Context, action func(context.Context) error) (result error) {
+	if action == nil {
+		return ErrProgramSession
+	}
+	p, view, err := s.begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer p.operation.Unlock()
+	if view.State != ProgramReady || view.Generation >= math.MaxUint64-1 {
+		return ErrProgramSession
+	}
+	if p.store.Shared() {
+		err = action(ctx)
+		if _, storageErr := p.store.ActiveReceipt(); storageErr != nil {
+			return p.fail(errors.Join(err, storageErr))
+		}
+		view.Generation++
+		if err != nil {
+			view.Error = err.Error()
+		} else {
+			view.Error = ""
+		}
+		p.publish(view)
+		return err
+	}
+	if err := p.pauseNetwork(ctx); err != nil {
+		return err
+	}
+	defer p.finishNetwork(&result)
+	view.State = ProgramLoading
+	view.Error = ""
+	p.publish(view)
+	if p.menu != nil {
+		if err = p.closeMenu(true); err != nil {
+			return p.fail(err)
+		}
+	}
+	view.Generation++
+	p.publish(view)
+	err = action(ctx)
+	if _, storageErr := p.store.ActiveReceipt(); storageErr != nil {
+		return p.fail(errors.Join(err, storageErr))
+	}
+	if p.menu != nil {
+		if restoreErr := p.restoreMenu(); restoreErr != nil {
+			return p.fail(errors.Join(err, restoreErr))
+		}
+	}
+	view.State = ProgramReady
+	if err != nil {
+		view.Error = err.Error()
+	}
+	p.publish(view)
+	return err
+}
+
+// ParkMenuWithStorage shuts down the displayed Ready menu and, when action is
+// non-nil, executes action with SD cleanly resumed across the MENU closure
+// (or still active in shared mode) before quiescing SD.
+func (s *ProgramService) ParkMenuWithStorage(ctx context.Context, action func(context.Context) error) (result error) {
 	p, view, err := s.begin(ctx)
 	if err != nil {
 		return err
@@ -291,39 +358,27 @@ func (s *ProgramService) ParkMenu(ctx context.Context) (result error) {
 		state := p.preferences.PreferenceSaveState()
 		checkpoint = state.Pending && !state.Failed
 	}
-	if p.store.Shared() {
-		if err := p.closeMenu(false); err != nil {
-			return p.fail(err)
-		}
+	needSD := checkpoint || action != nil
+	shared := p.store.Shared()
+	if err := p.closeMenu(!shared && needSD); err != nil {
+		return p.fail(err)
+	}
+	if shared || needSD {
+		var err error
 		if checkpoint {
 			write, cancel := context.WithTimeout(ctx, 100*time.Second)
-			err := p.checkpointPreferences(write)
+			err = p.checkpointPreferences(write)
 			cancel()
-			if err != nil {
-				return p.fail(err)
-			}
+		}
+		if err == nil && action != nil {
+			err = action(ctx)
 		}
 		if _, activeErr := p.store.ActiveReceipt(); activeErr != nil {
-			return p.fail(activeErr)
+			err = errors.Join(err, activeErr)
 		}
-		if err := p.store.Quiesce(); err != nil {
+		err = errors.Join(err, p.store.Quiesce())
+		if err != nil {
 			return p.fail(err)
-		}
-	} else {
-		if err := p.closeMenu(checkpoint); err != nil {
-			return p.fail(err)
-		}
-		if checkpoint {
-			write, cancel := context.WithTimeout(ctx, 100*time.Second)
-			err := p.checkpointPreferences(write)
-			cancel()
-			if _, activeErr := p.store.ActiveReceipt(); activeErr != nil {
-				return p.fail(errors.Join(err, activeErr))
-			}
-			err = errors.Join(err, p.store.Quiesce())
-			if err != nil {
-				return p.fail(err)
-			}
 		}
 	}
 	view.State = ProgramParked
