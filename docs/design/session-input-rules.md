@@ -26,8 +26,11 @@ code alone and needs a kit run.
   Kit B came from is **unverified**; the temporary logging build is the likely
   source.
 - **The 503 `INPUT_UNCONFIRMED` was not a lease refusal.** A lease refusal is
-  403 `KIT_LEASE_DENIED`. `INPUT_UNCONFIRMED` means the bridge receipt or PONG
-  was missing (`host/remote_input_transport.go:317-332`). The host that
+  403 `KIT_LEASE_DENIED`. `INPUT_UNCONFIRMED` means delivery was not
+  confirmed: the bridge receipt or PONG was missing or did not match
+  (`host/remote_input_transport.go:317-332`), the frame write failed, or the
+  sink confirmation failed (`host/remote_input_events.go:40-44`, `:145-146`,
+  `:313-314`). The host that
   answered had already passed its own lease check. The cause is
   **unverified**.
 
@@ -35,16 +38,16 @@ code alone and needs a kit run.
 
 | # | Site | Rule | Refusal | Pinned by |
 |---|---|---|---|---|
-| 1 | `ui/tenfoot/app_play_input.go:295-318` `playHIDFailClosedLocked` | 1. Unpaired and `ForeignHID(health.Connection)` → closed. 2. Paired with no lease observation → closed. 3. Unpaired with no lease observation → **open**. 4. `KIT_LEASE_DENIED`/`KIT_LEASE_BUSY` → closed. 5. Else `ForeignHID(kitLease)`. | Boolean; callers drop input silently | `input_test.go` `TestKitHostForeignSessionPadChordDoesNotStop`, `TestKitHostMenuChordDoesNotQuitForeignSession`; `native_keyboard_pad_app_linux_test.go` `TestPadOnlyAuthorityRejectsForeignAndDeniedLease` |
+| 1 | `ui/tenfoot/app_play_input.go:295-318` `playHIDFailClosedLocked` | 1. Unpaired and `ForeignHID(health.Connection)` → closed. 2. Paired with no lease observation → closed. 3. Unpaired with no lease observation → **open**. 4. `KIT_LEASE_DENIED`/`KIT_LEASE_BUSY` → closed. 5. Else `ForeignHID(kitLease)`. | Boolean; callers drop input silently | `input_test.go` `TestKitHostForeignSessionPadChordDoesNotStop`; `native_keyboard_pad_app_linux_test.go` `TestPadOnlyAuthorityRejectsForeignAndDeniedLease`. (`TestKitHostMenuChordDoesNotQuitForeignSession` does not reach this rule: it drives `applyPressed`, whose kit-host Start suppression is unconditional, `input.go:481-491`.) |
 | 2 | `ui/tenfoot/session_pad.go:67` `sessionPadLocked` | Fail-closed, stopping or retry-stop → consume the event, suppress held pads, no forward (`:88-99`). Chord Stop on a kit host only when `kitHostOwnsActiveSessionLocked` (`:179-207`). `localcore.go:186-188` already swallows pads while `hostAwaitStatus \|\| kitHostPreparing`. | Silent drop; Select+Start does not stop | `input_test.go` `TestKitHostOwnedSessionPadChordStops` |
 | 3 | `ui/tenfoot/sdl_keyboard_unavailable_recovery.go:47` `padOnlyAuthorityLocked` | Rule 1, then unpaired kit host with fresh, ready, generation-matched health and session (`:54-56`) | Error dropped; the V2 `recover` handshake is never sent | `native_keyboard_pad_app_linux_test.go` |
 | 4 | `ui/tenfoot/room_destination.go:163-172` `foreignKitLeaseLocked` | Paired: `ForeignHID(kitLease)`. Unpaired: literal `Connection.State == "busy"`. Launch and browse only. | "In use. Someone else is playing on this machine…" (`localcore.go:21`) | `room_destination_test.go` `TestForeignLeaseShowsInUseAndDoesNotLaunch` |
 | 5 | `kitlease/contract.go:81-96` `ForeignHID` | `busy\|blocked\|recovery-required\|maintenance` → foreign. `held\|revoking` → foreign unless the owner is empty or starts with `fogcast@`. Else not foreign. | — | `kitlease/contract_test.go` `TestForeignHIDFailClosed` |
-| 5b | `kitlease/contract.go:102-115` `HostlessAllows` | `kit-hostless` held for `offline-cache-hit-launch` may only stop and attach, detach or stream input | Agent 403 `KIT_LEASE_DENIED` (`internal/httpapi/kit_lease.go:147-165`) | `internal/kitlease/hostless_test.go` |
-| 6 | `fogcast/discovery_mesh.go:124-153` `connectionFromStatus` | `held` and not owned by this host process → `busy` + owner. `maintenance` → `busy`. `blocked\|revoking\|recovery-required` → `recovery-required`. | — | `fogcast/discovery_test.go`; `ui/tenfoot/client_test.go` `TestKitLeaseConnectionMapsGuardStates` |
+| 5b | `kitlease/contract.go:102-115` `HostlessAllows` | `kit-hostless` held for `offline-cache-hit-launch` may only stop and attach, detach or stream input | Agent 403 `KIT_LEASE_DENIED` (`internal/httpapi/kit_lease.go:147-165`) | `kitlease/contract_test.go` `TestHostlessAndForeignSession` (allowlist, `:84-85`). `internal/kitlease/hostless_test.go` only checks the kit-local-core purpose. |
+| 6 | `fogcast/discovery_mesh.go:124-153` `connectionFromStatus` | `held` and not owned by this host process → `busy` + owner. `maintenance` → `busy`. `blocked\|revoking\|recovery-required` → `recovery-required`. | — | `fogcast/discovery_test.go`. (`ui/tenfoot/client_test.go` `TestKitLeaseConnectionMapsGuardStates` pins `kitLeaseFromConnection`, not this mapping.) |
 | 7 | `internal/hostapi/session_media_input.go` | `sendCoreKey`: `playHIDForeign` reads the **global foreground** target and fails **open** without a provider (`:308-317`). `tapCoreKey`: target-scoped, fails **closed**, needs `ready`/`active` (`:283-306`). | 403 `KIT_LEASE_DENIED` | `internal/hostapi/server_test.go` `TestSessionPlayHIDReachesAttachedInputAndFailClosedOnForeignLease`; `remote_stream_test.go` `TestSessionInputTapRejectsForeignLeaseAndInvalidKey` |
 | 8 | `internal/hostapi/launcher.go` | Paired `POST /api/v1/launcher/input` has **no** `ForeignHID` check. It needs the host's live stream and an exact session (`launcher_input.go:16-46`). Paired clients cannot reach `/api/v1/session/input/{event,tap,…}`. | 503 `INPUT_UNAVAILABLE`, 409 `INPUT_BUSY`, 404 | `launcher_tenfoot_policy_test.go` |
-| 9 | mister-agent `internal/input/local.go` | Raw pad and mouse frames on the local socket are **lease-blind** (`:78-79`). In recovery mode (managed bundles or `FOGCAST_LOCAL_KEYBOARD_V2=1`), all raw frames drop until a V2 `recover` (`:358-361`). Delegated keyboard frames need the lease generation plus the host's own generation or a holder's `local-keyboard` grant. | Agent log `kit-local input frames dropped` (≤1/s) | `internal/input/local_*_test.go` |
+| 9 | mister-agent `internal/input/local.go` | Raw pad and mouse frames on the local socket are **lease-blind** (`:78-79`). In recovery mode (managed bundles or `FOGCAST_LOCAL_KEYBOARD_V2=1`), all raw frames drop until a V2 `recover` (`:358-361`). Recovery mode also latches the V2 guard (`:130-132`), so raw keyboard frames stay dropped even after `recover` (`:362-365`, `local_v2.go:400-405`). Delegated keyboard frames need the lease generation plus the host's own generation or a holder's `local-keyboard` grant. | Drop counter only. The recovery-mode and V2-guard drops `continue` past the only `warnLocalDrops()` call (`:404`), so the log line `kit-local input frames dropped` (≤1/s) appears only after a later frame gets past those checks. A connection that never sends `recover` drops every frame with no log line. | `internal/input/local_*_test.go` |
 | 10 | `ui/tenfoot/local_keyboard_delegation.go:40-67` (not in the issue list) | An HID-keyboard core under a foreign `busy` lease is explicitly **admitted** when the lease owner matches (`:56-57`). The native V2 keyboard binding has no foreign check (`native_keyboard_app_boundary_linux.go:44-63`). | — | `local_keyboard_delegation_test.go` |
 
 Owner strings: a host claims as `fogcast@<hostname>`
@@ -62,7 +65,7 @@ paired UI is paired to.
 | **Local pad, unpaired kit-host UI** (Kit B) | Allowed: the embedded host owns the lease, so the connection is `active` | **Refused, silent.** The connection reads `busy` (`app_play_input.go:296-301` → `session_pad.go:88-99`) and pad recovery is never re-armed. | **Refused, silent** (same lines). This is the Kit B case. |
 | **Launching host's remote input** | Allowed by the lease rule | Allowed | Allowed by the lease rule. The Kit B 503 was a delivery failure. |
 | **Another host's remote input** | 403 `KIT_LEASE_DENIED` at the host, then 403 `KIT_LEASE_REQUIRED` at the agent | Same | Same |
-| **Local keyboard** | Allowed. An SDL-window kit host always blocks guest keyboard input. | Paired UI: allowed. Unpaired kit host: an HID keyboard is **admitted** by Tenfoot and then needs the holder's grant (**unverified**); a non-HID keyboard is refused silently. | Same as the paired-host column |
+| **Local keyboard** | Allowed. An SDL-window kit host always blocks guest keyboard input. | Paired UI: allowed. Unpaired kit host: an HID keyboard is **admitted** by Tenfoot and then needs the holder's grant (**unverified**); a non-HID keyboard is refused silently, except that Backspace can still request Stop (inconsistency 3). | Same as the paired-host column |
 
 ## Inconsistencies
 
@@ -73,11 +76,22 @@ paired UI is paired to.
    any FogCast host, including one this kit is not paired to, is not foreign.
 3. **On a kit host, pad and keyboard differ under a foreign lease.** The pad
    is dropped, an HID keyboard is admitted, and the native V2 keyboard has no
-   foreign check.
+   foreign check. Stop also differs: the pad chord and F12, Guide and
+   Ctrl+Home need `kitHostOwnsActiveSessionLocked` (`session_pad.go:186`,
+   `hardware_room.go:423-427`). On the SDL and legacy evdev keyboard paths,
+   Backspace does not. It reaches `startStopLocked` through `ConsumePlayHID`
+   and `ChromeStop` (`app_play_input.go:172-183`, `:259-266`) or through
+   `CommandFromKey`, then `app_commands.go:220-223`, with no ownership check.
+   The managed native V2 path passes it on only while its mapped pad is
+   active and swallows it otherwise
+   (`native_keyboard_ui_dispatch_linux.go:69-82`). Whether that Stop request
+   takes effect on a foreign session is **unverified**.
 4. **The "In use" copy and the input fence use different rules on unpaired.**
    The copy uses literal `busy`. The fence uses `ForeignHID`, which also covers
-   `blocked\|recovery-required\|maintenance`. A `recovery-required` connection
-   blocks input without saying "In use".
+   `blocked\|recovery-required\|maintenance`. `connectionFromStatus` never
+   emits `blocked` and maps `maintenance` to `busy`
+   (`fogcast/discovery_mesh.go:136-146`), so in practice only
+   `recovery-required` differs: it blocks input without saying "In use".
 5. **`connectionFromStatus` folds states.** An owned lease in `revoking` reads
    as `recovery-required`, so the host's own UI fences it.
 6. **Host play and tap checks differ.** Play fails open without a provider and
@@ -99,9 +113,10 @@ paired UI is paired to.
 ## What the user sees when refused
 
 - **Kit pad or keyboard during play:** nothing. Presses are swallowed and
-  Select+Start does nothing. Select is dropped before it can open the hardware
-  room, so the user may have no way to reach the lease line. That is
-  **unverified**.
+  Select+Start does nothing. The exception is Backspace on an SDL or legacy
+  evdev keyboard, which can still request Stop (inconsistency 3). Select is
+  dropped before it can open the hardware room, so the user may have no way
+  to reach the lease line. That is **unverified**.
 - **Launch or browse while foreign:** "In use. Someone else is playing on this
   machine. You can play when they're done." When paired lease status is
   unknown: "Can't tell if this machine is free."
@@ -109,7 +124,8 @@ paired UI is paired to.
   fail-closed". 503 `INPUT_UNCONFIRMED`, 503 `INPUT_UNAVAILABLE`, 409
   `INPUT_BUSY`.
 - **Agent:** 403 `KIT_LEASE_REQUIRED`. Log line
-  `kit-local input frames dropped total=N`.
+  `kit-local input frames dropped total=N`, but not for recovery-mode or
+  V2-guard drops on a connection that never sends `recover` (rule site 9).
 
 ## Decisions for Deano
 
