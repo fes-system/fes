@@ -7,6 +7,12 @@ flight in the execution pipeline. A separate fetch stage looks up the next
 halfword while the current instruction executes. Sequential register instructions
 with warm cache hits and direct addressing retire every three clocks.
 
+The banked integer register file uses two synchronous read/write ports,
+with operand reads in decode and writes at retirement. Destination writes
+win if both writers select the same register. Three mirrored registers
+provide the direct R0 and R15 taps, and initialize with the RAM at power-up.
+Warm reset retains their contents. The storage requests M20K inference.
+
 The 8 KiB direct-mapped instruction cache uses 256 lines of 32 bytes. Its data
 and tags use synchronous M20K RAM. The lookup reads a valid bit from each
 of 16 banks alongside the tag and selects the bank during the tag check.

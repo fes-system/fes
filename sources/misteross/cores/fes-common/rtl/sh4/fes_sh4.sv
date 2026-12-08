@@ -85,7 +85,7 @@ module fes_sh4 #(
     function automatic logic in_stage(input stage_bits_t current, input stage_t value);
         return ONE_HOT_STAGE ? current[int'(value)] : current == stage_bits_t'(value);
     endfunction
-    (* ramstyle = "logic" *) logic [31:0] gpr_storage [0:23];
+    (* ramstyle = "M20K, no_rw_check" *) logic [31:0] gpr_storage [0:31];
     logic gpr_commit, gpr_write_base, gpr_write_dst;
     logic [4:0] gpr_read_index [0:1];
     logic [31:0] gpr_read_data [0:1];
@@ -158,11 +158,11 @@ module fes_sh4 #(
     logic [3:0] n, m, dst_register, dec_write_base_reg;
     logic [3:0] fetched_a_register, a_register;
     logic fetched_a_from_gbr, a_from_gbr;
-    logic [23:0] gpr_dst_select;
+    logic [4:0] gpr_dst_index;
     // This is a decoded address, not a reset. Keep the two register banks'
     // complementary selects on the data path instead of inferring SCLR.
     (* altera_attribute = "-name ALLOW_SYNCH_CTRL_USAGE OFF" *)
-    logic [23:0] gpr_base_select;
+    logic [4:0] gpr_base_index;
     logic dst_other_bank;
     op_t decoded, fp_opcode_tail, fp_decoded, op;
     size_t dec_size, size;
@@ -302,35 +302,53 @@ module fes_sh4 #(
     // operand. Only the instruction class is known ahead of DECODE. Use the
     // current SR bank after any preceding instruction has retired.
     assign gpr_read_index[1] = gpr_index({m[3] && !b_from_other_bank, m[2:0]}, bank_one ^ b_from_other_bank);
-    assign r0_low = gpr_storage[0];
-    assign r0_high = gpr_storage[16];
-    assign r15 = gpr_storage[15];
     assign r0_active = bank_one ? r0_high : r0_low;
-
-    // Both COMMIT writers can update different physical registers together.
-    // Destination wins when they overlap. Keep the two operand read edges
-    // unchanged and use the local fabric for the banked data path.
-    for (genvar r = 0; r < 24; ++r) begin : register_write
-        always_ff @(posedge clk) begin
-            if (gpr_write_dst && gpr_dst_select[r])
-                gpr_storage[r] <= wb_value;
-            else if (gpr_write_base && gpr_base_select[r])
-                gpr_storage[r] <= writeback_base;
+    wire gpr_decode = !reset && in_stage(stage, DECODE);
+    wire write_base_port = gpr_write_base && !(gpr_write_dst && gpr_dst_index == gpr_base_index);
+    wire [4:0] gpr_addr_a = gpr_write_dst ? gpr_dst_index : gpr_read_index[0];
+    wire [4:0] gpr_addr_b = write_base_port ? gpr_base_index : gpr_read_index[1];
+    logic [31:0] gpr_a_q, gpr_gbr_q;
+    logic gpr_use_gbr;
+    // COMMIT writers borrow the two ports from DECODE. Never allow
+    // both ports to write a common address; destination has priority.
+    always @(posedge clk) begin
+        if (gpr_write_dst)
+            gpr_storage[gpr_addr_a] <= wb_value;
+        else if (gpr_decode)
+            gpr_a_q <= gpr_storage[gpr_addr_a];
+    end
+    always @(posedge clk) begin
+        if (write_base_port)
+            gpr_storage[gpr_addr_b] <= writeback_base;
+        else if (gpr_decode)
+            gpr_read_data[1] <= gpr_storage[gpr_addr_b];
+    end
+    always_ff @(posedge clk) begin
+        if (gpr_decode) begin
+            gpr_gbr_q <= gbr;
+            gpr_use_gbr <= a_from_gbr;
         end
+        if (gpr_write_dst && gpr_dst_index == 5'd0)
+            r0_low <= wb_value;
+        else if (write_base_port && gpr_base_index == 5'd0)
+            r0_low <= writeback_base;
+        if (gpr_write_dst && gpr_dst_index == 5'd16)
+            r0_high <= wb_value;
+        else if (write_base_port && gpr_base_index == 5'd16)
+            r0_high <= writeback_base;
+        if (gpr_write_dst && gpr_dst_index == 5'd15)
+            r15 <= wb_value;
+        else if (write_base_port && gpr_base_index == 5'd15)
+            r15 <= writeback_base;
     end
-    for (genvar port = 0; port < 2; ++port) begin : register_read
-        // Read in three small banks. DECODE refreshes both operand outputs
-        // before any consumer, including after a retiring write or RB change.
-        wire [4:0] read_index = gpr_read_index[port];
-        wire [31:0] low = gpr_storage[{2'b00, read_index[2:0]}];
-        wire [31:0] shared = gpr_storage[{2'b01, read_index[2:0]}];
-        wire [31:0] opposite = gpr_storage[{2'b10, read_index[2:0]}];
-        // Select a GBR-relative address base on the same read edge as
-        // its GPR alternative, before the effective-address carry path.
-        always_ff @(posedge clk)
-            gpr_read_data[port] <= port == 0 && a_from_gbr ? gbr :
-                                   read_index[4] ? opposite : read_index[3] ? shared : low;
+    assign gpr_read_data[0] = gpr_use_gbr ? gpr_gbr_q : gpr_a_q;
+    initial begin
+        for (int i=0; i<32; ++i) gpr_storage[i]='0;
+        r0_low='0;
+        r0_high='0;
+        r15='0;
     end
+
 
     // Simulation view for the architectural comparison and debug probes.
     // synthesis translate_off
@@ -1748,8 +1766,8 @@ module fes_sh4 #(
             // Retirement still authorizes each writer and resolves overlap.
             // The opposite-bank cases are integer LDC/LDC.L, so a
             // floating-point format fault cannot qualify this selector.
-            gpr_dst_select <= 24'b1 << gpr_index(dst_register, bank_one ^ dst_other_bank);
-            gpr_base_select <= 24'b1 << gpr_index(dec_write_base_reg, bank_one);
+            gpr_dst_index <= gpr_index(dst_register, bank_one ^ dst_other_bank);
+            gpr_base_index <= gpr_index(dec_write_base_reg, bank_one);
             pc_plus_two <= pc + 32'd2;
             pc_plus_four <= pc + 32'd4;
             // PC+4 keeps the low two bits. Reuse the already aligned
