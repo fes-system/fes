@@ -18,7 +18,7 @@ JOBS := ../../../scripts/quartus_jobs.py
 SH4 := ../../../cores/fes-common/rtl/sh4
 RUNTIME := $(abspath ../../../../libmister-runtime)
 
-.PHONY: project fit fit-managed sim readback-images test-readback test-loader test-wram-clear test-gdrom-mailbox test-aica-boot-io test-aica-boot test-aica-mixer test-aica-wet test-aica-sdram test-aica-mixer-sdram test-aica-i2s test-live-video test-frameburst gdrom-hps
+.PHONY: project fit fit-managed sim readback-images test-readback test-loader test-wram-clear test-gdrom-mailbox test-aica-boot-io test-aica-boot test-aica-mixer test-aica-wet test-aica-wet-arm test-aica-sdram test-aica-mixer-sdram test-aica-i2s test-live-video test-frameburst gdrom-hps
 project:
 	$(PYTHON) build.py project --output "$(BUILD)/project" --vendor-archive "$(VENDOR_ARCHIVE)"
 
@@ -77,7 +77,17 @@ AICA_SRC = $(addprefix $(SH4)/,fes_aica_boot_io.sv fes_aica_arm_boot.sv fes_aica
 AICA_WET_SRC = $(addprefix $(SH4)/,fes_aica_boot_wet.sv wet_voice_mixer.sv fes_aica_attack_divide.sv \
 	observed_aica_dsp.sv aica_dsp_regs.sv banked_dsp.sv mixs_epoch_ram.sv aica_wet_pcm.sv)
 
-test-aica-wet:
+test-aica-wet-arm:
+	mkdir -p "$(BUILD)/aica-wet-arm"
+	$(PYTHON) sim/aica_wet_arm_program.py "$(BUILD)/aica-wet-arm/program.bin"
+	$(VERILATOR) $(VERILATOR_WAIVERS) --assert --cc --exe --build -j 2 -Wall \
+		-Wno-PINCONNECTEMPTY -Wno-UNUSEDSIGNAL +define+FES_WET_OBSERVE \
+		--top-module fes_aica_boot_wet "-GMIX_AUDIO=1'b1" "-GWET_DSP=1'b1" \
+		--Mdir "$(BUILD)/aica-wet-arm" -CFLAGS -UNDEBUG $(AICA_SRC) $(AICA_WET_SRC) \
+		"$(abspath sim/aica_wet_arm_test.cpp)"
+	"$(BUILD)/aica-wet-arm/Vfes_aica_boot_wet" "$(BUILD)/aica-wet-arm/program.bin"
+
+test-aica-wet: test-aica-wet-arm
 	mkdir -p "$(BUILD)/aica-wet"
 	$(VERILATOR) $(VERILATOR_WAIVERS) --binary --timing --timescale 1ns/1ps --assert -Wall -j 2 \
 		-Wno-PINCONNECTEMPTY -Wno-BLKSEQ -Wno-UNUSEDSIGNAL \

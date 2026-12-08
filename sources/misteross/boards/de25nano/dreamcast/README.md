@@ -311,8 +311,9 @@ The managed `project` and `synth` diagnostics can select the experimental wet
 path with `--wip --native-aica --aica-sdram --aica-audio --aica-wet-dsp`.
 It is not enabled for ordinary builds or packages. `make test-aica-wet` checks
 synthetic PCM, MIXS register accesses, DSP register polling at the sample
-boundary, and default-off behavior. CDDA and external inputs are still
-missing. The wet path's fitted area and timing have not been qualified.
+boundary, and default-off behavior. It also runs a synthetic ARM driver that
+programs the voice and DSP while G2 accesses wave RAM. CDDA and external
+inputs are still missing. The wet path's fitted area and timing have not been qualified.
 
 `make test-gdrom-mailbox` drives the Verilated endpoint from the same
 GDI reader used in the diagnostic service and checks PIO and DMA sector
