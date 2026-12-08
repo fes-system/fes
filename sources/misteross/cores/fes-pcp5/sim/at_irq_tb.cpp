@@ -667,14 +667,14 @@ X87Run x87_run(const std::vector<X87Step>& body, unsigned operands=0x7080) {
 unsigned float_bits(float value) { uint32_t bits; memcpy(&bits,&value,4); return bits; }
 void x87_instruction_clocks() {
     const std::vector<X87Step> body{
-        {{0xd9,0x03},5,"FLD m32 after a branch"}, {{0xd8,0x4b,0x04},3,"FMUL m32"},
-        {{0xdc,0x43,0x08},12,"FADD m64 of a product"}, {{0xd9,0x5b,0x10},9,"FSTP m32 of a sum"},
-        {{0xd9,0x03},3,"FLD m32"}, {{0xd9,0x43,0x04},3,"FLD m32"}, {{0xd9,0xc9},1,"FXCH"},
+        {{0xd9,0x03},5,"FLD m32 after a branch"}, {{0xd8,0x4b,0x04},2,"FMUL m32"},
+        {{0xdc,0x43,0x08},7,"FADD m64 of a product"}, {{0xd9,0x5b,0x10},9,"FSTP m32 of a sum"},
+        {{0xd9,0x03},3,"FLD m32"}, {{0xd9,0x43,0x04},1,"FLD m32"}, {{0xd9,0xc9},1,"FXCH"},
         {{0xdd,0x5b,0x18},7,"FSTP m64"}, {{0xd9,0x5b,0x14},3,"FSTP m32"},
         {{0xd9,0x03},3,"FLD m32"}, {{0xd9,0xc0},1,"FLD ST0"}, {{0xdd,0xd9},1,"FSTP ST1"},
-        {{0xd8,0x0b},3,"FMUL m32"}, {{0xdf,0xe0},9,"FNSTSW AX after a multiply"},
+        {{0xd8,0x0b},1,"FMUL m32"}, {{0xdf,0xe0},9,"FNSTSW AX after a multiply"},
         {{0xd8,0x5b,0x04},3,"FCOMP m32"}, {{0xdf,0xe0},9,"FNSTSW AX after a compare"},
-        {{0xd9,0x03},3,"FLD m32"}, {{0xd8,0x4b,0x04},3,"FMUL m32"}, {{0xd8,0x03},9,"FADD m32 of a product"},
+        {{0xd9,0x03},3,"FLD m32"}, {{0xd8,0x4b,0x04},1,"FMUL m32"}, {{0xd8,0x03},7,"FADD m32 of a product"},
         {{0xd9,0x5b,0x10},9,"FSTP m32 of a sum"}};
     const auto run=x87_run(body);
     const double stored=1.5; uint64_t wide; memcpy(&wide,&stored,8);
@@ -687,6 +687,90 @@ void x87_instruction_clocks() {
         exact=false;
     }
     check(exact,"warm x87 instructions did not take their pinned clocks");
+}
+// Only an operand inside one sixteen-byte line leaves the head early. The
+// same chain with a dword or the qword across a line boundary keeps the
+// head for the whole transfer and computes the same values.
+void x87_operand_lines() {
+    const double stored=1.5*2.25+3.125+1.5;
+    for (auto [operands,load,multiply,add] : {std::array<unsigned,4>{0x708e,6,3,7}, std::array<unsigned,4>{0x7086,3,1,15},
+                                              std::array<unsigned,4>{0x7080,3,1,7}}) {
+        const std::vector<X87Step> body{
+            {{0xd9,0x03},5,"FLD m32 after a branch"}, {{0xdd,0x5b,0x18},7,"FSTP m64"},
+            {{0xd9,0x03},load,"FLD m32"}, {{0xd8,0x4b,0x04},multiply,"FMUL m32"},
+            {{0xdc,0x43,0x08},add,"FADD m64 of a product"}, {{0xd8,0x03},9,"FADD m32 of a sum"},
+            {{0xd9,0x5b,0x10},9,"FSTP m32 of a sum"}};
+        const auto run=x87_run(body,operands);
+        check(run.stored[0]==float_bits(float(stored)),"x87 chain across a line computed the wrong value");
+        bool exact=true;
+        for (unsigned n=2;n<5;++n) if (run.clocks[n]!=body[n].clocks) {
+            std::cerr<<"x87 operands at "<<std::hex<<operands<<std::dec<<": "<<body[n].name<<" took "<<run.clocks[n]
+                     <<", expected "<<body[n].clocks<<"\n";
+            exact=false;
+        }
+        check(exact,"x87 operand did not take the clocks its line position allows");
+    }
+}
+// The head is checked against the stack the queue will leave. An add that
+// follows a queued multiply, compare and pop finds the stack empty, which this core
+// does not execute: it stops there, as it does with nothing queued, with
+// everything older retired.
+void x87_queued_stack() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000, operands=0x7080;
+    paged_packet_entry(m,start);
+    put_code(m,start,{0xdb,0xe3,0xbb,0x80,0x70,0,0,0xd9,0x03,0xd8,0x4b,0x04,0xd8,0x5b,0x04,0xd8,0x03,0xd9,0x5b,0x10,0xf4});
+    m.put_dword(operands,float_bits(1.5f));
+    m.put_dword(operands+4,float_bits(2.25f));
+    m.until([&]{return m.cpu.pc==start;});
+    m.free_bus=true;
+    unsigned retired=0;
+    while (!m.cpu.stopped) { m.tick(); retired+=m.cpu.retire_count; }
+    for (unsigned i=0;i<40;++i) { m.tick(); retired+=m.cpu.retire_count; }
+    check(m.cpu.stop_reason==1 && m.cpu.pc==start+15 && retired==5 && m.dword(operands+16)==0,
+          "x87 add behind a queued pop did not stop at the empty stack");
+}
+// A load from an absent page that left the head behind an older multiply.
+// The fault is delivered at the load, after the multiply. With the zero
+// divide exception unmasked, a load that left the head behind a divide by
+// zero is discarded with its fault: the numeric error is delivered first,
+// at the load, with the page still unmapped.
+void x87_queued_fault(bool numeric) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x2000, operands=0x7080;
+    string_entry(m,start);
+    m.ram[0x120]=0x31;                                          // CR0.NE: #MF on vector 16
+    m.put(0x680,{0xc0,4,8,0,0,0x8e,0,0});
+    m.put(0x4c0,{0xdb,0xe2,0xcf});                              // FNCLEX; IRETD
+    std::vector<uint8_t> code{0xdb,0xe3,0xbb,0x80,0x70,0,0,0xbe,0,0x40,0,0};
+    if (numeric) code.insert(code.end(),{0xd9,0x6b,0x0c,0xd9,0x03,0xd9,0xee,0xde,0xf9}); // FLDCW; FLD; FLDZ; FDIVP
+    else code.insert(code.end(),{0xd9,0x03,0xd8,0x4b,0x04});   // FLD; FMUL
+    const unsigned load=start+code.size();
+    code.insert(code.end(),{0xd8,0x06,0xd9,0x5b,0x10,0xf4});   // FADD dword [ESI]; FSTP; HLT
+    put_code(m,start,code);
+    m.put_dword(operands,float_bits(1.5f));
+    m.put_dword(operands+4,float_bits(2.25f));
+    m.put_dword(operands+12,0x037b);
+    m.put_dword(0x8000,float_bits(1.0f));
+    m.until([&]{return m.cpu.pc==start;});
+    m.free_bus=true;
+    if (numeric) {
+        m.until([&]{return m.cpu.pc==0x400 || m.cpu.pc==0x4c0;});
+        check(m.cpu.pc==0x4c0 && m.cpu.last_vector==16 && m.cpu.cr2==0 && m.dword(0xa010)==0 &&
+              m.reg(4)==0x7000-12 && m.dword(0x6ff4)==load,
+              "a discarded x87 load delivered its page fault before the numeric error");
+    }
+    m.until([&]{return m.cpu.pc==0x400;});
+    check(m.cpu.last_vector==14 && !m.cpu.retire_count && m.cpu.cr2==0x4000 && m.reg(4)==0x7000-16 &&
+          m.dword(0x6ff0)==0 && m.dword(0x6ff4)==load && m.dword(0x6ff8)==8,
+          "queued x87 load page fault pushed the wrong frame or linear address");
+    do m.tick(); while (!m.cpu.stopped);
+    for (unsigned i=0;i<40;++i) m.tick();
+    check(m.cpu.pc==load+5 && m.cpu.stop_reason==1 && m.reg(4)==0x7000 &&
+          m.dword(operands+16)==float_bits(numeric ? 1.0f : 4.375f),
+          "x87 chain did not complete after its page fault was repaired");
 }
 
 void model_movsd(std::vector<uint8_t>& ram, unsigned src, unsigned dst, unsigned count) {
@@ -2169,6 +2253,9 @@ int main() {
         paged_packet_store_then_load();
         paged_packet_load_chain();
         x87_instruction_clocks();
+        x87_operand_lines();
+        x87_queued_stack();
+        x87_queued_fault(false); x87_queued_fault(true);
         paged_packet_load_beside_store();
         paged_packet_split_load_behind_store();
         paged_packet_patch_branch_target(false); paged_packet_patch_branch_target(true);

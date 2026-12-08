@@ -66,7 +66,7 @@ module pcp5_system_exec (
     logic [31:0] boot_fetch, boot_ip, handoff_pc, flat_fetch, flat_commit, cs_base, cs_limit, ds_base;
     logic [31:0] ds_limit, bounded_offset;
     logic [6:0] bounded_size;
-    logic bounded_x87, fp_mem_ss, fp_mem_valid;
+    logic bounded_x87, fp_mem_ss, fp_mem_valid, flat_discard;
     logic handoff, boot_stop, boot_retire, flat_stop, boot_boundary, fast_fp_busy, wide_operand_active, flat_fp_unavailable;
     logic fp_error_pending, flat_fp_error_wait;
     logic [1:0] boot_reason, flat_reason, flat_retire;
@@ -270,7 +270,7 @@ module pcp5_system_exec (
     always_ff @(posedge clk) begin
         if (reset || reclaim || !flat_active) flat_fault_pending <= 0;
         else if (protected_irq_enable &&
-                 (bounded_operand_fault || (cr0[31] && flat_mem && mem_ready && mem_fault))) begin
+                 (bounded_operand_fault || (cr0[31] && flat_mem && !flat_discard && mem_ready && mem_fault))) begin
             // U may retire before a faulting V. Wait for the fast path's
             // registered EIP before handing this operand fault to the gate.
             flat_fault_pending <= 1;
@@ -433,14 +433,15 @@ module pcp5_system_exec (
         .packet_pair(flat_pair),.packet_fp(flat_fp),.packet_fp_length(flat_fp_length),
         .registered_fp_geometry(selected_fp_geometry),
         .insn_count(allow_fast_head && !shadow_packet ? fast_count : 5'd0),.fp_decode_count,
-        .packet_admit(front_visible && allow_fast_head),.fetch_required(flat_need),.pc(flat_fetch),.commit_pc(flat_commit),
+        .packet_admit(front_visible && allow_fast_head && !shadow_packet),.fetch_required(flat_need),.pc(flat_fetch),.commit_pc(flat_commit),
         .mem_valid(flat_mem),.mem_write(flat_store),.mem_addr(flat_addr),.mem_wdata(flat_wdata),.mem_be(flat_be),.mem_span(flat_span),
         .mem_announce(flat_announce),.mem_announce_write,.mem_announce_addr(flat_announce_addr),.mem_announce_be,
         .mem_ready(mem_ready || bounded_operand_fault),.mem_fault(mem_fault || bounded_operand_fault),
         .mem_late_ready(mem_late_ready || bounded_operand_fault),.mem_late_rdata,
         .mem_rdata,.stopped(flat_stop),.stop_reason(flat_reason),.retire_count(flat_retire),
         .retire_pc0(),.retire_pc1(),.eflags,.debug_reg,.debug_data,.fp_busy(fast_fp_busy),.wide_operand_active,.fp_st0_valid(),.fp_st0(),
-        .fp_status(),.fp_control(),.bounded_offset,.bounded_size,.fp_mem_ss,.fp_mem_valid
+        .fp_status(),.fp_control(),.bounded_offset,.bounded_size,.fp_mem_ss,.fp_mem_valid,
+        .mem_discard(flat_discard)
     );
 `ifndef SYNTHESIS
     // While the scalar sequencer owns the port, both responses are the same.
