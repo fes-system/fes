@@ -152,6 +152,8 @@ and `build_atari_st_package.py`, sharing `build_machine_package.py` and the ZX81
 their packages are format 3 with firmware uploaded at launch.
 The standard pc386 producer is `boards/de25nano/producers/build_pc386_package.py`;
 its package is format 2, with all machine memory in a window in HPS DDR.
+`build_pcp5_package.py` builds `fes.pcp5`, the same DE25 AT board with the P5 CPU,
+as a format 2 package of the same form.
 The canonical standard ZX81 producer is `boards/de25nano/producers/build_zx81_package.py`.
 Its `--model zx81|zx80|ts1000|ts1500` selects the ZX81-family machine; each model
 is its own package (`fes.zx81`, `fes.zx80`, `fes.ts1000`, `fes.ts1500`) with the
