@@ -2,6 +2,7 @@ module fes_holly_visibility_pair_tb;
   bit clk=0, reset=1, launch=0, clearing=0, vis=1, width=0, equal=0, force_stall=0;
   logic signed [2:0][25:0] xs,ys;
   logic [2:0][31:0] zs;
+  logic [9:0] span_begin=0;
   logic [26:0] tag=0;
   logic [31:0] placeholder=0;
   wire [1:0] tready,frag,tr_ready,go,cv;
@@ -39,7 +40,7 @@ module fes_holly_visibility_pair_tb;
   end
 `define TPORT(i) .clk, .reset, .visibility_rows(vis), .discard_rows(clearing), .tri_valid(launch), \
                 .clip_rows(1'b1), .skip_depth(1'b0), .wide_coordinates(width), \
-                .span_first(10'd0), .span_last_x(5'd31), .tri_ready(tr_ready[i]), \
+                .span_first(span_begin), .span_last_x(5'd31), .tri_ready(tr_ready[i]), \
                 .tri_x(xs), .tri_y(ys), .tri_depth(zs), .fragment_valid(frag[i]), \
                 .fragment_ready(go[i]), .fragment_x(x[i]), .fragment_y(y[i]), .fragment_depth(z[i]), \
                 .triangle_area(unused_area[i]), .fragment_weights(unused_weights[i]), \
@@ -76,6 +77,8 @@ module fes_holly_visibility_pair_tb;
           if(i==1)begin held_pair<=pair;held_z2<=z2;end
         end
         if(frag[i] && go[i])begin
+          if (i==1 && span_begin[9:5]!=0 && pair)
+            $fatal(1,"nonzero starting row was paired");
           trace_frag[i][10'(nt[i])]<={y[i],x[i],z[i]};
           if(i==1 && pair)begin
             if(x[i][0] || x[i]==31)$fatal(1,"unaligned pair");
@@ -199,6 +202,18 @@ module fes_holly_visibility_pair_tb;
     for (int k = 0; k < 70; k++)
       draw((k*11)%34-4,38-k%6,(k*9)%33-12,(k*7)%7-3,k%25,(20+k%13),
            32'h00c0_0000+32'(k<<12),32'h1000_0000-32'(k<<20),32'h4100_0000+32'(k<<17),k[0],k[1]);
+    // Both coordinate guard bands, horizontal edges, reversed winding
+    // and a short zero-depth setup must respect the same clipped interval.
+    clear();
+    draw(-2048,2047,-2048,0,0,2047,0,0,0,0,1);
+    draw(-2048,-2048,2047,0,31,31,'h01123456,'h11123456,'h21123456,0,0);
+    draw(-131072,131071,-131072,-131072,-131072,131071,0,0,0,1,1);
+    draw(-131072,-131072,131071,0,31,31,32'hfffffff0,5,'h21123456,1,0);
+    draw(-131072,131071,0,-1,31,0,'h12340000,2,'h2100ffff,1,0);
+    span_begin=10'd64;
+    draw(-1,10,-1,-1,-1,10,'h12340000,'h12340000,'h12340000,0,1);
+    if(nt[1]==0)$fatal(1,"missing nonzero-row visibility coverage");
+    span_begin=0;
     // Force reset before a would-be pair write and verify both old pixels survive unchanged.
     clear();
     tag++;placeholder=32'hab673aff;nt='{0,0};nw='{0,0};

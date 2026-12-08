@@ -58,7 +58,9 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
     plane_t signed_quotient, depth_row, depth_value, depth_dx, depth_dy, next_row_depth;
     logic advance, new_row;
     logic row_pair_enabled;
+`ifdef VERILATOR
     logic [2:0] covered_next;
+`endif
     wire pair_advance = advance && fragment_pair;
 
     // Use all subpixel weight bits for triangles whose area fits the
@@ -94,7 +96,7 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
     // Scalar odd heads and single tails still use the original WALK.
     // Sample eligibility with the row so it cannot change on a stalled beat.
     assign fragment_pair = row_pair_enabled && fragment_valid && !fragment_x[0] &&
-                           fragment_x < last_x && (&covered_next);
+                           fragment_x < last_x;
     // Restoring radix four. The numerator has one leading zero, which
     // permits 41 identical steps for the signed 81-bit coefficient.
     assign shifted_remainder = {remainder, quotient[81:80]};
@@ -236,9 +238,11 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
         assign mip_dy[OPPOSITE] = edge_dy[i][27:0];
         assign fragment_weights[OPPOSITE] = large_area ? scale_weight(edge_value[i][46:6]) : edge_value[i][34:0];
         assign covered[i] = !edge_value[i][46] && (edge_value[i] != 0 || top_left[i]);
+`ifdef VERILATOR
         edge_t next_x_edge;
         assign next_x_edge = edge_value[i] + edge_dx[i];
         assign covered_next[i] = VIS_PAIR && !next_x_edge[46] && (next_x_edge != 0 || top_left[i]);
+`endif
         // The narrow per-pixel slopes are sign-extended coordinate deltas.
         // Keep their low bits so the three oriented gradients still sum to
         // zero. The origin and wide-coordinate path keep their existing scale.
@@ -453,7 +457,11 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
                         fragment_x <= row_left[4:0];
                         last_x <= row_end[4:0] - 1'b1;
                         offset_x <= row_left[4:0];
-                        row_pair_enabled <= VIS_PAIR && visibility_rows && scrub[5];
+                        // The scan RAM is indexed by absolute tile row but its
+                        // edge origin is first_pixel. Nonzero start Y is not
+                        // a certified interval and stays on the scalar path.
+                        row_pair_enabled <= VIS_PAIR && visibility_rows && scrub[5] &&
+                                            first_pixel[9:5] == 0;
                         // Keep the exact X offset for rows that start at
                         // the same column. A new offset seeds the leading
                         // one with dx and evaluates only the remaining bits.
@@ -487,6 +495,8 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
         end
     end
 `ifdef VERILATOR
+    assert property (@(posedge clk) disable iff (reset)
+        fragment_pair |-> (&covered_next));
     assert property (@(posedge clk) disable iff (reset)
         state == ROW_START |-> depth_offset == depth_dx * plane_t'(fragment_x));
 `endif
