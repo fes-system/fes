@@ -393,3 +393,72 @@ func TestSerialBootSwitchCtrlB(t *testing.T) {
 		t.Fatalf("post-stop Ctrl-B quit got frame=%+v err=%v", frame, err)
 	}
 }
+
+func TestSerialBootSwitchAsyncRequest(t *testing.T) {
+	// Ready state: RequestBootSwitch wakes Next() from another goroutine and emits CmdQuit.
+	f1 := serviceTest(t)
+	p1, err := NewProgramSerialPlatform(f1.s, func() (byte, bool) { return 0, false }, func(context.Context, []byte) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p1.RequestBootSwitch("linux", false) {
+		t.Fatal("expected RequestBootSwitch to fail before EnableBootSwitch")
+	}
+	p1.EnableBootSwitch()
+	v := f1.s.Status()
+	v.State = ProgramReady
+	f1.s.state.publish(v)
+	if _, err := p1.Next(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	nextCh := make(chan tenfoot.PlatformInput, 1)
+	errCh := make(chan error, 1)
+	go func() {
+		frame, nextErr := p1.Next(context.Background())
+		nextCh <- frame
+		errCh <- nextErr
+	}()
+	time.Sleep(5 * time.Millisecond)
+	if !p1.RequestBootSwitch("linux", true) {
+		t.Fatal("expected RequestBootSwitch to succeed")
+	}
+	if p1.RequestBootSwitch("tamago", false) {
+		t.Fatal("expected duplicate RequestBootSwitch to be rejected")
+	}
+	frame := <-nextCh
+	if nextErr := <-errCh; nextErr != nil {
+		t.Fatal(nextErr)
+	}
+	if len(frame.Commands) != 1 || frame.Commands[0] != tenfoot.CmdQuit {
+		t.Fatalf("expected CmdQuit from async RequestBootSwitch, got %+v", frame.Commands)
+	}
+	target, persist, ok := p1.BootSwitchTarget()
+	if !ok || target != "linux" || !persist || !p1.BootSwitchRequested() {
+		t.Fatalf("unexpected BootSwitchTarget: target=%q persist=%t ok=%t", target, persist, ok)
+	}
+
+	// Running state: RequestBootSwitch emits CmdStop then CmdQuit once Ready.
+	f2 := serviceTest(t)
+	p2, err := NewProgramSerialPlatform(f2.s, func() (byte, bool) { return 0, false }, func(context.Context, []byte) error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	p2.EnableBootSwitch()
+	v = f2.s.Status()
+	v.State = ProgramRunning
+	f2.s.state.publish(v)
+	if !p2.RequestBootSwitch("tamago", false) {
+		t.Fatal("expected RequestBootSwitch while Running to succeed")
+	}
+	frame, err = p2.Next(context.Background())
+	if err != nil || len(frame.Commands) != 1 || frame.Commands[0] != tenfoot.CmdStop {
+		t.Fatalf("expected CmdStop while Running, got frame=%+v err=%v", frame, err)
+	}
+	v.State = ProgramReady
+	f2.s.state.publish(v)
+	frame, err = p2.Next(context.Background())
+	if err != nil || len(frame.Commands) != 1 || frame.Commands[0] != tenfoot.CmdQuit {
+		t.Fatalf("expected CmdQuit after Ready, got frame=%+v err=%v", frame, err)
+	}
+}

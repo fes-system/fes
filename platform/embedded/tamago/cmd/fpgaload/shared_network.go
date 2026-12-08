@@ -75,7 +75,7 @@ func prepareProgramNetwork(v *nativefabric.HPSContextVerifier) error {
 	return nil
 }
 
-func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning) (*network.Interface, *network.SNTPSyncer, func(), error) {
+func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning, targetOpts nativefabric.TargetServiceOptions) (*network.Interface, *network.SNTPSyncer, func(), error) {
 	spec, err := parseProgramNetworkSpec()
 	if err != nil {
 		return nil, nil, func() {}, err
@@ -272,7 +272,7 @@ func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning) (*
 			var next *agentapi.Service
 			var err error
 			if currentTarget == nil {
-				next, err = programService.NewTargetService(endpoint, *provision, programNetworkBootOwner, bootID, func(err error) {
+				next, err = programService.NewTargetServiceWithOptions(endpoint, *provision, programNetworkBootOwner, bootID, targetOpts, func(err error) {
 					fmt.Printf("FES_NATIVE_AGENT_ERROR err=%q\n", err)
 				})
 			} else {
