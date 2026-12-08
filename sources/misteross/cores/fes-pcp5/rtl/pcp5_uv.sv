@@ -713,13 +713,14 @@ module pcp5_uv #(
 
     wire enter = issue && !x_issue_fault;
     always_comb begin
-        // A V memory operand has no U store beside it, so it is always paired.
-        dm = memory_in_v ? v : u;
+        // One instruction of a packet has a memory operand. Whether V joins
+        // the packet decides if its operand is used, not which address is sent.
+        dm = u.memory ? u : v;
         // A packet entering behind an unresolved branch may yet be wrong.
         // Its transfer is requested only by the handshake, once it is not.
         announce = enter && !stack_limit && (u.memory || memory_in_v) && !(x_valid && x_predicted);
         announce_write = dm.store;
-        announce_addr = memory_in_v ? v_addr : u_addr;
+        announce_addr = u.memory ? u_addr : v_addr;
         announce_be = (dm.byte_size || dm.byte_src) ? 4'b0001 :
                       (dm.word_src || dm.word_size) ? 4'b0011 : 4'b1111;
     end
@@ -777,7 +778,7 @@ module pcp5_uv #(
                 x_wrong <= mispredict;
                 x_pc <= pc;
                 x_vpc <= vpc;
-                x_addr <= memory_in_v ? v_addr : u_addr;
+                x_addr <= u.memory ? u_addr : v_addr;
                 x_next <= paired ? v_fallthrough : vpc;
                 x_target <= paired ? v_fallthrough + v.imm : vpc + u.imm;
                 x_esp <= stack_next;
