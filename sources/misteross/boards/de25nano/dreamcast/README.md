@@ -271,11 +271,11 @@ For the separate board-SDRAM comparison, add `MANAGED_AICA_SDRAM=1`, or
 AICA wave aperture moves. SH-4 main RAM, firmware and Holly VRAM remain on
 FPGA LPDDR4 Bank B. AICA and G2 still share one ordered wave-memory port.
 The loader clears main RAM and then clears wave RAM on its new bus before
-releasing the guest. The SDRAM path retains the same 16-line wave read cache.
-Each miss fills one line in two BL8 commands using the shared DE25 PHY at
-50 MHz. Word writes carry four byte strobes and acknowledge after the
-controller drains the burst. The request, response, and output-pin timing
-remain checked at all fitted corners.
+releasing the guest. The SDRAM path has a 128-line wave read cache with
+16-byte lines. Each miss takes one BL8 command on the shared 50 MHz DE25
+PHY. Word writes invalidate only the matching line, carry four byte
+strobes and acknowledge after the controller drains the burst. The
+request, response, and output-pin timing remain checked at all fitted corners.
 
 `make test-aica-sdram` drives that path through the real shared controller
 and SDRAM pin models. `BIOS_AICA_SDRAM=1` selects the same bridge with the

@@ -256,7 +256,7 @@ module fes_dreamcast_wave_sdram_tb #(parameter bit MIX_AUDIO = 0, I2S_AUDIO = 0)
         access(0, address, '0, 4'hf);
         assert (rdata == expected)
             else $fatal(1, "Wave word %x got %x, expected %x", address, rdata, expected);
-        assert (reads == before_reads + 2 * misses)
+        assert (reads == before_reads + misses)
             else $fatal(1, "Wave word %x issued the wrong number of SDRAM reads", address);
     endtask
 
@@ -268,19 +268,24 @@ module fes_dreamcast_wave_sdram_tb #(parameter bit MIX_AUDIO = 0, I2S_AUDIO = 0)
         wait (initialized);
         for (int i=0; i<8; i++) access(1, 19'h7fff8 + 19'(i), 32'h12345670 + 32'(i), 4'hf);
         access(1, 19'h7fff0, 32'hcafebabe, 4'hf);
-        access(1, 19'h7ff7f, 32'h87654321, 4'hf);
+        access(1, 19'h7fdff, 32'h87654321, 4'hf);
         for (int i=0; i<8; i++)
-            read_word(19'h7fff8 + 19'(i), 32'h12345670 + 32'(i), i == 0 ? 1 : 0);
+            read_word(19'h7fff8 + 19'(i), 32'h12345670 + 32'(i), (i == 0 || i == 4) ? 1 : 0);
         read_word(19'h7fff0, 32'hcafebabe, 1);
         read_word(19'h7ffff, 32'h12345677, 0);
         access(1, 19'h7ffff, 32'h11223344, 4'b0101);
         read_word(19'h7ffff, 32'h12225644, 1);
         read_word(19'h7fff0, 32'hcafebabe, 0);
-        read_word(19'h7ff7f, 32'h87654321, 1); // Same cache index, different tag.
+        read_word(19'h7fdff, 32'h87654321, 1); // Same cache index, different tag.
         read_word(19'h7ffff, 32'h12225644, 1);
+        // A write to the aliased tag must reach SDRAM without evicting the
+        // current line. Both masked data and the other resident line survive.
+        access(1, 19'h7fdff, 32'h01020304, 4'b1010);
+        read_word(19'h7ffff, 32'h12225644, 0);
+        read_word(19'h7fdff, 32'h01650321, 1);
         wait (refreshes >= 4);
         read_word(19'h7fff8, 32'h12345670, 0);
-        assert (violations == 0 && writes == 11);
+        assert (violations == 0 && writes == 12);
         $display("PASS AICA SDRAM 2 MiB aperture, BL8 pin timing, byte masks, cache hits, eviction, and refresh");
         $finish;
     end

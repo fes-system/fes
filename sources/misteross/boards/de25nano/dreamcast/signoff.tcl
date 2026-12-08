@@ -190,7 +190,7 @@ if {$wave_enabled} {
         DRAM_WE_n DRAM_LDQM DRAM_UDQM}]
     set wave_scope {dreamcast_guest|console|wave_memory|}
     set wave_request_src [get_registers "${wave_scope}saved_* ${wave_scope}request_level"]
-    set wave_request_dst [get_registers "${wave_scope}active_* ${wave_scope}request_sync* ${wave_scope}second_half"]
+    set wave_request_dst [get_registers "${wave_scope}active_* ${wave_scope}request_sync*"]
     set wave_reply_src [get_registers "${wave_scope}reply_packet* ${wave_scope}reply_level"]
     # Some tools preserve the line RAM's hierarchical name and some keep
     # only the registered read output. The guest rdata and handshake remain.
