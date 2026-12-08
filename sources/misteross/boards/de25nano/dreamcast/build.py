@@ -36,6 +36,9 @@ AICA_SERVICE_RTL = ("fes_dreamcast_aica_wave_service", "fes_aica_wave_store_queu
                     "fes_aica_wave_lookahead", "fes_wave_dc_fifo", "fes_dreamcast_wave_service_bridge", "aica_g2_unit_combine")
 AICA_SERVICE_PORTS = {'voice_probe': None, 'voice_demand': None, 'voice_word': '20:2', 'voice_slot': '5:0', 'voice_wanted': '63:0', 'voice_playing': '63:0', 'voice_begin': None, 'voice_save': None, 'voice_pos': '15:0', 'voice_held': None, 'voice_cache_write': None, 'voice_cache_invalidate': None, 'voice_cfg': None, 'voice_cfg_slot': '5:0', 'voice_cfg_low': None, 'voice_cfg_mask': '1:0', 'voice_cfg_data': '15:0', 'dsp_idle_hint': None, 'dsp_active_hint': None, 'dsp_cfg_hint': None, 'dsp_bank_hint': '2:0', 'dsp_addr_hint': '8:0', 'dsp_data_hint': '31:0', 'dsp_base_hint': '19:0', 'dsp_length_hint': '15:0', 'dsp_dec_hint': '15:0', 'wave_owner': '1:0', 'wave_voice_owned': None, 'arm_store_pending': None, 'arm_store_line': '16:0', 'g2_store_pending': None, 'g2_store_line': '16:0', 'frame_start': None, 'frame_terminal': None}
 AICA_SERVICE_CONSTRAINTS = "aica-wave-service-cdc.sdc"
+GDROM_SNAPSHOT_RTL = "fes_dreamcast_profile_m20k.sv"
+GDROM_SNAPSHOT_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DE25_GDROM_SNAPSHOT_M20K=1"
+GDROM_SNAPSHOT_STORAGE = "de25-explicit-18x32-m20k-v1"
 SDRAM_RTL = ("fes_sdram.v", "fes_sdram_de25.v")
 SDRAM_PHY = {
     "phy_initialized": ("input", ""), "req_valid": ("output", ""), "req_write": ("output", ""),
@@ -312,7 +315,6 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     wire aica_service_muted, unused_wave_service_ack, local_voice_ready;
     wire aica_direct_ready, group_route, group_ready, external_wave_invalidate;
     wire g2_retire_pending,g2_retired;
-    assign aica_ready=group_route ? group_ready : aica_direct_ready;
     wire [31:0] local_voice_data;
     wire sdram_loader_owner = sdram_done;
     wire boot_memory_ready = memory_ready && sdram_initialized;
@@ -426,6 +428,8 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     wire mailbox_g2_ready;
     wire [31:0] mailbox_g2_rdata;
 """
+            if aica_wave_service:
+                text += "    assign aica_ready=group_route ? group_ready : aica_direct_ready;\n"
             if not aica_audio:
                 text += """    wire unused_aica_pcm_valid, unused_aica_pcm_overrun;
     wire [15:0] unused_aica_pcm_left, unused_aica_pcm_right;
@@ -819,6 +823,8 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
         for name in SDRAM_RTL:
             shutil.copyfile(RTL / "sdram" / name, directory / name)
     if aica_wave_service:
+        files.append(GDROM_SNAPSHOT_RTL)
+        shutil.copyfile(HERE / GDROM_SNAPSHOT_RTL, directory / GDROM_SNAPSHOT_RTL)
         for module in AICA_SERVICE_RTL:
             name = module + ".sv"
             files.append(name)
@@ -859,6 +865,7 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
         *(f'set_global_assignment -name IP_FILE {name}' for name in
           ("machine_pll.ip", "agilex_reset_release.ip", b_ip, "ip/EMIF_Qsys/EMIF_Qsys_reset_in.ip")),
         *(["set_global_assignment -name IP_FILE av_pll.ip"] if aica_audio else []),
+        *([GDROM_SNAPSHOT_MACRO] if aica_wave_service else []),
         *(f'set_global_assignment -name {"VERILOG" if name.endswith(".v") else "SYSTEMVERILOG"}_FILE {name}'
           for name in (*files, *rtl_files)),
         *pins,

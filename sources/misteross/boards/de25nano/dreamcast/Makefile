@@ -65,6 +65,12 @@ test-gdrom-mailbox:
 		--Mdir "$(BUILD)/gdrom-mailbox" -CFLAGS "-UNDEBUG -I$(RUNTIME)/src" \
 		fes_dreamcast_gdrom.sv fes_dreamcast_aica_trace.sv fes_dreamcast_menu_controller.sv "$(abspath gdrom_mailbox_test.cpp)"
 	"$(BUILD)/gdrom-mailbox/Vfes_dreamcast_gdrom" "$(BUILD)/gdrom-mailbox/diagnostic.gdi"
+	$(VERILATOR) --assert --cc --exe --build -j 2 -Wall -DFES_DE25_GDROM_SNAPSHOT_M20K --top-module fes_dreamcast_gdrom \
+		--Mdir "$(BUILD)/gdrom-mailbox-m20k" -CFLAGS "-UNDEBUG -I$(RUNTIME)/src" \
+		fes_dreamcast_gdrom.sv fes_dreamcast_profile_m20k.sv sim/altsyncram.sv \
+		fes_dreamcast_aica_trace.sv fes_dreamcast_menu_controller.sv "$(abspath gdrom_mailbox_test.cpp)"
+	"$(BUILD)/gdrom-mailbox-m20k/Vfes_dreamcast_gdrom" "$(BUILD)/gdrom-mailbox-m20k/diagnostic.gdi"
+
 
 test-aica-boot-io:
 	mkdir -p "$(BUILD)/aica-boot-io"
@@ -138,7 +144,7 @@ test-aica-wave-service:
 		--top-module aica_wave_service_pin_tb --Mdir "$(BUILD)/aica-wave-service/pin" \
 		-Wno-SYNCASYNCNET -y . -y "$(SH4)" sim/aica_wave_service_pin_tb.sv \
 		$(filter-out fes_dreamcast_wave_sdram_tb.sv,$(WAVE_SDRAM_SRC))
-	@set -e; for scenario in race normal reset-prefix reset-last reset-pin timeout-prefix timeout-last timeout-pin; do \
+	@set -e; for scenario in race normal saturation saturation-reset reset-prefix reset-last reset-pin timeout-prefix timeout-last timeout-pin; do \
 		"$(BUILD)/aica-wave-service/pin/Vaica_wave_service_pin_tb" +scenario=$$scenario; \
 	done
 

@@ -453,6 +453,41 @@ public:
         assert(read(0x30) == 0 && start_tick() == 0);
     }
 
+    void check_profile_snapshot_wrap() {
+        auto word = [&](unsigned index) { write(0x2c, index); return read(0x30); };
+        assert(word(0x96) == 0 && word(0xab) == 0);
+        for (unsigned i = 1; i <= 36; ++i) {
+            dut_.scanout_latch = 1;
+            dut_.scanout_field = i & 1;
+            dut_.scanout_address = 32 * i;
+            dut_.trace_fb_register = (uint64_t{1} << 32) | (uint64_t{5} << 25);
+            tick();
+            dut_.scanout_latch = 0;
+            dut_.trace_fb_register = 0;
+            write(0x2c, 0x90);
+            assert(read(0x30) == 0);
+            assert(word(0x96) == i && word(0xab) == i);
+            assert(word(0x98) == (((i & 1) << 24) | (32 * i)));
+        }
+        const uint32_t held = word(0x98);
+        assert(held == 32 * 36);
+        // Observe the response throughout more than one full slot wrap,
+        // including writes to the original read slot. No new read occurs.
+        for (unsigned i = 0; i < 20; ++i) {
+            dut_.scanout_latch = 1;
+            dut_.scanout_address = 0x123400 + i;
+            tick();
+            dut_.scanout_latch = 0;
+            assert(dut_.host_readdata == held);
+            write(0x2c, 0x90);
+            assert(dut_.host_readdata == held);
+        }
+        dut_.reset = 1;
+        tick();
+        dut_.reset = 0;
+        assert(word(0x96) == 0 && word(0x98) == 0 && word(0xab) == 0);
+    }
+
     void check_ta_bank_trace() {
         auto word = [&](unsigned index) { write(0x2c, index); return read(0x30); };
         auto pvr = [&](unsigned reg, uint32_t data) {
@@ -854,6 +889,10 @@ int main(int argc, char** argv) {
     {
         Test profile;
         profile.check_profile_timestamp_slots();
+    }
+    {
+        Test profile;
+        profile.check_profile_snapshot_wrap();
     }
     {
         Test boot;

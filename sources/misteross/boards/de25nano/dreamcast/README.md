@@ -321,8 +321,28 @@ and grouped G2 writes to reduce contention on the 50 MHz SDRAM interface.
 It remains default-off and cannot be selected for a build or package. The
 `make test-aica-wave-service` regression exercises store forwarding, grouped
 writes and their reset and timeout boundaries against the SDRAM pin model.
-The diagnostic has no proven worst-case arbitration bound; its clock crossings,
-device fit and timing also require fitted verification before hardware use.
+The saturation case forces synthetic lookahead descriptors, not handshakes or
+responses, and checks that a grouped unit retires while the real controller
+continues servicing reads. It compares all enabled write bytes at the pins and
+reads the unit back through the bridge. It observes natural legacy stalls and
+competing reads between bulk grants. A powered-reset variant uses the PHY's
+test-controlled stop input to stall a bulk offer and checks that the offer
+stays stable across reset and later drains without a G2 completion. The
+arbiter lets up to 64 competing PHY
+requests through per queued bulk line, then lets the PHY drain and grants the
+line. This limits competing grants, not elapsed cycles under PHY stalls. Clock
+crossings, device fit and timing require fitted verification before hardware use.
+
+The same experimental synthesis lane requests 18 Agilex 5 M20Ks for the frozen
+PRF1 and TAT1 host snapshots, one 32-bit word per block. A selector
+write publishes all 18 words to the next slot. A host read selects one word
+from the current slot, which never aliases the next write slot. The RAM samples
+the slot at the host request edge and supplies the existing response in that
+cycle, with no added host wait. The holding register preserves that response
+while the host is idle. Reset invalidates the slot and reads return zero until
+the next capture. `make test-gdrom-mailbox` tests the normal path and a model
+of the primitive port contract, including wrap, reset and idle response hold.
+Quartus must still verify the block allocation and timing.
 
 `make test-gdrom-mailbox` drives the Verilated endpoint from the same
 GDI reader used in the diagnostic service and checks PIO and DMA sector

@@ -34,6 +34,7 @@ module aica_g2_unit_combine #(parameter bit RETIRE_LAST=1) (
                  address[20:5]==unit_tag&&address[4:2]==accepted_words[2:0]&&
                  last==(accepted_words==7);
     wire capture_last = !reset && !abort_unit && RETIRE_LAST && valid && beat_matches && last && !quiesce_req;
+    wire whole_drained=sealed&&issued==2&&issued==retired;
     wire final_ready = !abort_unit && RETIRE_LAST && last_buffered && whole_drained && !quiesce_req &&
                        valid && !pio && write && last && mask==15 && address[28:21]==8'h04 &&
                        address[20:5]==unit_tag && address[4:2]==7;
@@ -52,7 +53,6 @@ module aica_g2_unit_combine #(parameter bit RETIRE_LAST=1) (
     assign block_line={unit_tag,issued[0]};
     assign block_data=contents[issued[0]];
     assign block_mask=bytes[issued[0]];
-    wire whole_drained=sealed&&issued==2&&issued==retired;
     assign busy=active;
     assign unit_drained=active&&whole_drained&&accepted_words==8;
     assign quiesced=quiesce_req&&!active;

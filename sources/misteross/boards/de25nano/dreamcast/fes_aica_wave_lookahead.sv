@@ -106,6 +106,16 @@ module fes_aica_wave_lookahead(
     logic [3:0] lookup_index,free_index,rr;
     logic [15:0] used,entry_voice;
     logic [5:0] entry_slot[16];
+    wire [15:0] vacant_mask=~busy & ~valid;
+    wire [15:0] recyclable_mask=~busy & used;
+    wire [15:0] free_mask=(|vacant_mask) ? vacant_mask : recyclable_mask;
+    wire [15:0] rotated=16'({free_mask,free_mask} >> rr);
+    logic [3:0] free_offset;
+    always_comb begin
+        free_offset=0;
+        for(int distance=15;distance>=0;distance--)
+            if(rotated[distance])free_offset=4'(distance);
+    end
     always_comb begin
         voice_found=0;ring_found=0;lookup_hit=0;lookup_busy=0;
         lookup_index=0;have_free=0;free_index=0;
@@ -115,12 +125,8 @@ module fes_aica_wave_lookahead(
             if(valid[i]&&line_tag[i]==wanted_line)begin lookup_hit=1;lookup_index=4'(i);end
             if(busy[i]&&!poison[i]&&line_tag[i]==wanted_line)lookup_busy=1;
         end
-        for(int d=15;d>=0;d--)begin
-            if(!busy[rr+4'(d)] && used[rr+4'(d)])begin have_free=1;free_index=rr+4'(d);end
-        end
-        for(int d=15;d>=0;d--)begin
-            if(!busy[rr+4'(d)] && !valid[rr+4'(d)])begin have_free=1;free_index=rr+4'(d);end
-        end
+        have_free=|free_mask;
+        free_index=have_free ? rr+free_offset : 4'd0;
     end
     logic [20:2] cached_tags[64];
     logic [63:0] cached_valid;
