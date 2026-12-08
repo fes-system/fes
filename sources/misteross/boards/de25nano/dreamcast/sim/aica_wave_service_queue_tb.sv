@@ -63,6 +63,37 @@ module aica_wave_service_queue_tb;
         end
         #1;assert(quiescent&&!bridge_valid);
         $display("PASS disjoint/covered/overlap/zero masks and eight posted stores plus held ninth in order");
+        // Ten drains advanced head and tail to slot 2. Fill through 7
+        // and wrap to 0 and 1 while the bridge is not accepting writes.
+        assert(dut.head==2 && dut.tail==2);
+        bridge_idle=0;valid=1;write=1;dsp_owner=1;
+        for(int i=0;i<8;i++)begin
+            word_address=19'h5a4;wdata=32'h44332211;mask=15;
+            case(i)
+                0: ;
+                6: begin wdata=32'hcc66bb55;mask=5;end
+                7: begin wdata=32'h8877ffff;mask=12;end
+                default: begin word_address=19'h700+19'(i);wdata=32'hbadcaffe;end
+            endcase
+            #1;assert(done);tick();
+        end
+        assert(occupancy==8);
+        write=0;dsp_owner=0;mask=15;word_address=19'h5a4;
+        voice_line=word_address[20:4];
+        // Newest contributors by lane (3..0) are slots 1, 1, 2 and 0.
+        #1;assert(done && voice_line_conflict && !look_allowed && !bridge_valid && rdata==32'h88772255)
+            else $fatal(1,"wrapped full read newest-byte forwarding got %08x, expected 88772255",rdata);
+        mask=5;
+        #1;assert(done && (rdata & 32'h00ff00ff)==32'h00770055);
+        soft_reset=1;
+        #1;assert(!done && !look_allowed);
+        tick();soft_reset=0;
+        #1;assert(done && (rdata & 32'h00ff00ff)==32'h00770055 && occupancy==8);
+        reset=1;
+        #1;assert(!done && !bridge_valid);
+        tick();reset=0;bridge_idle=1;
+        #1;assert(quiescent && !voice_line_conflict && !done);
+        $display("PASS wrapped newest-byte full/partial forwarding and soft/hard reset");
         $finish;
     end
 endmodule

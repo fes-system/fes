@@ -42,23 +42,33 @@ module fes_aica_wave_store_queue (
     logic line_conflict;
     logic [3:0] forward_mask;
     logic [31:0] forward_data;
-    // Scan modulo FIFO in architectural order: each newer byte overwrites
-    // older bytes. Exact-word, fully covered reads can be satisfied even
-    // while SDRAM retains the old contents. Other same-line reads wait.
-    always_comb begin
-        voice_line_conflict=0;
-        for(int i=0;i<N;i++)
-            if(i<occupancy && address[head+3'(i)][20:4]==voice_line)voice_line_conflict=1;
-        line_conflict=0;forward_mask=0;forward_data=0;
-        for(int i=0;i<N;i++)begin
-            if(i<occupancy && address[head+3'(i)][20:4]==word_address[20:4]) begin
-                line_conflict=1;
-                if(address[head+3'(i)]==word_address)begin
-                    forward_mask|=byte_en[head+3'(i)];
-                    for(int j=0;j<4;j++)
-                        if(byte_en[head+3'(i)][j])
-                            forward_data[8*j+:8]=payload[head+3'(i)][8*j+:8];
-                end
+    // Compare each physical slot once. Entries before head are the youngest
+    // part of a wrapped queue. Choose the newest owner independently per byte.
+    wire [7:0] prefix = 8'((9'b1 << occupancy) - 9'b1);
+    wire [15:0] span = {8'b0,prefix} << head;
+    wire [7:0] occupied = span[7:0] | span[15:8];
+    wire [7:0] wrapped = 8'((9'b1 << head) - 9'b1);
+    wire [7:0] voice_match, line_match, word_match;
+    for (genvar slot = 0; slot < N; slot++) begin : gen_forward_match
+        assign voice_match[slot] = occupied[slot] && address[slot][20:4] == voice_line;
+        assign line_match[slot] = occupied[slot] && address[slot][20:4] == word_address[20:4];
+        assign word_match[slot] = line_match[slot] && address[slot][3:2] == word_address[3:2];
+    end
+    assign voice_line_conflict = |voice_match;
+    assign line_conflict = |line_match;
+    for (genvar lane = 0; lane < 4; lane++) begin : gen_forward_lane
+        wire [7:0] matches_byte;
+        for (genvar slot = 0; slot < N; slot++) begin : gen_lane_slot
+            assign matches_byte[slot] = word_match[slot] && byte_en[slot][lane];
+        end
+        wire [7:0] wrapped_matches = matches_byte & wrapped;
+        wire [7:0] candidates = (|wrapped_matches) ? wrapped_matches : matches_byte;
+        assign forward_mask[lane] = |matches_byte;
+        always_comb begin
+            forward_data[8*lane+:8] = 0;
+            for (int slot = 0; slot < N; slot++) begin
+                if (candidates[slot] && !(|(candidates & (8'hfe << slot))))
+                    forward_data[8*lane+:8] |= payload[slot][8*lane+:8];
             end
         end
     end
