@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
-// Non-speculative, masked x87 fast path. Stack names change at dispatch;
+// Non-speculative x87 fast path. Stack names change at dispatch;
 // arithmetic results use the physical destination captured before FXCH/pop.
 // Only the head of the queue applies condition codes and sticky exceptions.
+// With an exception unmasked, an operation that might raise it holds every
+// younger instruction until it has retired.
 package pcp5_fp_format_pkg;
     typedef enum logic [2:0] {REAL32, REAL64, REAL80, INT16, INT32, INT64} format_t;
 
@@ -305,6 +307,8 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     logic [7:0] increments, writes_c1;
     logic c1, raw_valid, result_valid, arith_ready, retire;
     logic deferred_pop, deferred_pop_two;
+    logic exception_hold;
+    logic [2:0] hold_slot;
     logic trig_active, trig_push, trig_cosine, trig_done, trig_req, trig_zero, trig_sign;
     logic trig_denormal;
     logic [2:0] trig_slot, trig_backend_op;
@@ -317,7 +321,8 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     wire [2:0] returned = result_dest[result_slot];
     wire [5:0] unmasked = ~control_word[5:0];
     // Quake's DOS runtime unmasks invalid operations and divide by zero.
-    // These exceptions suppress the result and any associated stack pop.
+    // These exceptions suppress the result and any associated stack pop, so
+    // nothing younger may issue until the raising operation has retired.
     wire serial = |unmasked;
     wire masks_supported = (unmasked & 6'b111010) == 0;
     wire [5:0] result_flags = result.flags | incoming_flags[result_slot];
@@ -325,10 +330,10 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     wire returning_value = result_valid && !trig_active && writes_value[result_slot];
     wire commit_forward = returning_value && !result_unmasked;
 `ifdef PCP5_HIGH_CLOCK
-    // When an exception is unmasked, ready already waits for the queue to
-    // drain. Only masked dispatch consumes a same-cycle return. Keep result
-    // flags out of its operand bypass while preserving exception-aware commit.
-    wire dispatch_forward = returning_value && !serial;
+    // Only an operation holding younger issue can return an unmasked
+    // exception, and nothing dispatches behind it. Keep result flags out of
+    // the operand bypass while preserving exception-aware commit.
+    wire dispatch_forward = returning_value && !exception_hold;
 `else
     wire dispatch_forward = commit_forward;
 `endif
@@ -635,7 +640,35 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     wire dispatch_unmasked = qword_integer_store ? invalid_int64 && unmasked[0] :
                              |(dispatch_flags[5:0] & unmasked);
 `endif
-    wire await_arithmetic = serial && action == ARITH && !empty_compare;
+    // Invalid operation and zero divide follow from the operands alone, and
+    // every result-dependent exception must stay masked. Arithmetic on normal
+    // or zero operands (a divide on normal operands only) therefore cannot
+    // raise an unmasked exception and overlaps as it does fully masked.
+    // Register and real-store dispatch flags are final, so a clean move is
+    // safe too. Classify the bypassed operands; this feeds registers only.
+    function automatic logic is_normal(input logic [79:0] x);
+        return x[63] && x[78:64] != 0 && x[78:64] != 15'h7fff;
+    endfunction
+    wire real_operand = format == REAL32 || format == REAL64;
+    wire memory_normal = integer_format ? integer_value != 0 : real_operand && exponent_real != 0 && !special_real;
+    wire memory_zero = integer_format ? integer_value == 0 :
+                       real_operand && exponent_real == 0 && fraction_real == 0;
+    wire first_normal = valid[src0] && is_normal(arg0);
+    wire first_zero = valid[src0] && is_zero(arg0);
+    wire second_normal = memory ? memory_normal : valid[srci] && is_normal(argi);
+    wire second_zero = memory ? memory_zero : valid[srci] && is_zero(argi);
+    logic arithmetic_safe;
+    always_comb case (operation)
+        OP_ADD, OP_SUB, OP_MUL, OP_CMP, OP_UCMP:
+            arithmetic_safe = (first_normal || first_zero) && (second_normal || second_zero);
+        OP_DIV: arithmetic_safe = first_normal && second_normal;
+        default: arithmetic_safe = 0;
+    endcase
+    wire risky_arithmetic = action == ARITH && !empty_compare && !(masks_supported && arithmetic_safe);
+    wire clean_move = (action inside {LOAD,EXCHANGE,SIGN_CHANGE,STORE_REAL,STORE_REGISTER}) &&
+                      masks_supported && !(|(dispatch_flags[5:0] & unmasked & 6'b000101));
+    wire hold_issue = serial && (action == ARITH ? empty_compare || risky_arithmetic : !clean_move);
+    wire await_arithmetic = serial && risky_arithmetic;
     wire nonwaiting = action inside {STORE_STATUS,STORE_CONTROL,STORE_ENV,INIT,CLEAR_FLAGS};
     assign waits_for_error = pending_error && action != INVALID && !nonwaiting;
     // Segment bounds depend on the encoded operand. An unmasked store
@@ -648,7 +681,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                           (!mem_env && env_index==2) || operand_be==3 ? 7'd2 : 7'd4;
     always_comb begin
         supported = action != INVALID;
-        ready = count < 8 && !trig_active && (!serial || !busy);
+        ready = count < 8 && !trig_active && !exception_hold;
         operand_be = 0;
         mem_store = 0;
         mem_wdata = 0;
@@ -670,6 +703,8 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
             STORE_INT, STORE_REAL: begin
                 supported = qword_integer_store || ((action == STORE_REAL || valid[src0]) && masks_supported);
                 ready &= !valid[src0] || available(src0);
+                // An integer conversion still drains the unit first.
+                if (action == STORE_INT && serial) ready &= !busy;
                 operand_be = 4'hf;
                 mem_store = 1;
                 mem_wdata = action == STORE_INT ? int_result[31:0] : wide_real_store ? real64_result[31:0] : real32_result;
@@ -761,6 +796,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
             count <= 0;
             deferred_pop <= 0;
             deferred_pop_two <= 0;
+            exception_hold <= 0;
             trig_active <= 0;
             last_ip <= 0; last_data <= 0; last_cs <= 0; last_ds <= 0; last_opcode <= 0;
             if (reset) for (int i = 0; i < 8; i++) names[i] <= 3'(i);
@@ -770,6 +806,8 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                 if (writes_c1[head]) c1 <= increments[head];
                 if (writes_cc[head]) condition_codes <= cc[head];
                 head <= head + 1'b1;
+                // The holder is the youngest operation; its flags are sticky now.
+                if (head == hold_slot) exception_hold <= 0;
             end
             case ({issue,retire})
                 2'b10: count <= count + 1'b1;
@@ -795,12 +833,16 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                 cc[result_slot] <= result.cc;
                 increments[result_slot] <= result.incremented && !result_unmasked;
                 if (result_unmasked) writes_cc[result_slot] <= 0;
-                if (deferred_pop && !result_unmasked) begin
-                    valid[src0] <= 0;
-                    if (deferred_pop_two) valid[names[top+3'd1]] <= 0;
-                    top <= top + (deferred_pop_two ? 3'd2 : 3'd1);
+                // Older safe results may return first. The stack names are
+                // unchanged since the holder issued.
+                if (deferred_pop && result_slot == hold_slot) begin
+                    if (!result_unmasked) begin
+                        valid[src0] <= 0;
+                        if (deferred_pop_two) valid[names[top+3'd1]] <= 0;
+                        top <= top + (deferred_pop_two ? 3'd2 : 3'd1);
+                    end
+                    deferred_pop <= 0;
                 end
-                deferred_pop <= 0;
             end
             // These two dispatch results belong to register instructions.
             // They can share the result port without waiting for operand memory.
@@ -829,6 +871,10 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                 writes_value[tail] <= action == ARITH && !compare_op;
                 result_dest[tail] <= destination;
                 tail <= tail + 1'b1;
+                if (hold_issue) begin
+                    exception_hold <= 1;
+                    hold_slot <= tail;
+                end
                 if (await_arithmetic) begin
                     deferred_pop <= pop;
                     deferred_pop_two <= compare_pop2;
@@ -891,6 +937,17 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
             end
         end
     end
+`ifndef SYNTHESIS
+    // An unmasked exception reaches the status word only from the operation
+    // that holds younger issue, so the classification above has no hole.
+    always_ff @(posedge clk) if (!reset) begin
+        assert (!(result_valid && !trig_active && result_unmasked) || (exception_hold && result_slot == hold_slot));
+        assert (!(retire && |(flags[head][5:0] & unmasked)) || (exception_hold && head == hold_slot));
+        assert (!exception_hold || (busy && hold_slot == tail - 3'd1));
+        assert (!issue || !exception_hold);
+        assert (!deferred_pop || exception_hold);
+    end
+`endif
 endmodule
 
 

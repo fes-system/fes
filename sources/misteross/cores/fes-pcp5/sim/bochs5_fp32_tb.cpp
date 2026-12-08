@@ -282,6 +282,70 @@ class Comparison {
         ++mixed_masks;
     }
 
+    // Issue without draining: under Quake's masks an operation that cannot
+    // raise IE or ZE joins older work in flight, and one that does raise
+    // still suppresses its result and pop exactly as the Pentium does.
+    void overlapped_unmasked(unsigned raised) {
+        prepare(0x037a);
+        unsigned joined=0;
+        auto issue = [&](const Bytes &op) {
+            auto event = step(op);
+            require(event.retired && event.events.empty(), "oracle chain");
+            present(d, op);
+            for (unsigned cycles=0; ; ++cycles) {
+                require(cycles<200 && !d.stopped,"overlapped x87 chain stalled");
+                const bool busy=d.fp_busy;
+                tick(d);
+                if (d.retire_count==1) {
+                    joined+=busy;
+                    break;
+                }
+            }
+            present(d,{});
+        };
+        auto compare_top = [&] {
+            const auto fpu=ref->x87_state();
+            const auto st=fpu.r[(fpu.status>>11)&7];
+            require(d.fp_st0_valid && d.fp_status==fpu.status && d.fp_st0[0]==uint32_t(st.significand) &&
+                    d.fp_st0[1]==uint32_t(st.significand>>32) && d.fp_st0[2]==st.sign_exponent,
+                    "overlapped x87 chain register, status or stack depth differed from Pentium");
+        };
+        issue({0xd9,0xe8}); issue({0xd9,0xe8}); // FLD1; FLD1
+        issue({0xd8,0xc1}); // FADD ST,ST(1): 2, 1
+        issue({0xd9,0xc0}); // FLD ST(0) waits for the sum
+        issue({0xd8,0xc9}); // FMUL ST,ST(1): 4, 2, 1
+        issue({0xd9,0xe8});
+        issue({0xd8,0xf2}); // FDIV ST,ST(2): 1/2, 4, 2, 1
+        issue({0xd9,0xc9}); // FXCH passes the divide
+        issue({0xd8,0xe3}); // FSUB ST,ST(3): 3, 1/2, 2, 1
+        issue({0xd9,0xca}); // FXCH ST(2): 2, 1/2, 3, 1
+        unsigned depth=4;
+        if (raised==4) {
+            issue({0xd9,0xee}); issue({0xde,0xf9}); // FLDZ; FDIVP raises ZE and keeps both.
+            ++depth;
+        } else if (raised==1) {
+            issue({0xd9,0xee}); issue({0xd8,0xf0}); // FLDZ; FDIV ST,ST(0) raises IE.
+            ++depth;
+        } else {
+            issue({0xd9,0xe8}); issue({0xde,0xf9}); // FLD1; FDIVP pops.
+        }
+        require(joined>=6,"x87 operations under Quake's masks did not overlap");
+        for (unsigned cycles=0; d.fp_busy && cycles<200; ++cycles)
+            tick(d);
+        require(!d.fp_busy,"overlapped x87 chain did not drain");
+        both({0xdf,0xe0});
+        compare_top();
+        require((d.fp_status&0x80ff)==(raised ? 0x8080|raised : 0),"overlapped fixture missed its exception");
+        both({0xdb,0xe2}); // FNCLEX, then compare every register beneath.
+        for (unsigned n=1; n<depth; ++n) {
+            both({0xdd,0xd8}); // FSTP ST(0)
+            compare_top();
+        }
+        both({0xdd,0xd8});
+        require(!d.fp_st0_valid && d.fp_status==ref->x87_state().status,"overlapped x87 chain left stack entries");
+        ++mixed_masks;
+    }
+
     void trig(uint8_t form, X87Register operand) {
         wide_load(0xdb,0x2d,10,operand.significand,operand.sign_exponent);
         both({0xd9,form});
@@ -693,6 +757,8 @@ int main() try {
     test.environment_round_trip();
     test.native_unmasked(false);
     test.native_unmasked(true);
+    for (unsigned raised : {0u,4u,1u})
+        test.overlapped_unmasked(raised);
     for (uint8_t form : {0xf2,0xfb,0xfe,0xff}) {
         for (auto operand : {X87Register{0,0}, X87Register{0,0x8000},
                              X87Register{0x8000000000000000ull,0x3ffe}, X87Register{0x8000000000000000ull,0xbffe},
