@@ -65,16 +65,25 @@ module fes_holly_texture_tb;
     end
     assign texture_ready = cycles % 4 == 0;
 
+    bit check_prefix;
+    logic [1:0] expected_prefix;
+    int observed_prefix;
     always_ff @(posedge clk) begin
         cycles <= cycles + 1;
         if (!reset) begin
             assert (!fault);
+            if (check_prefix && dut.raster.texture_raster.sampler.full_load) begin
+                assert (dut.raster.texture_raster.sampler.load_prefix == expected_prefix)
+                    else $fatal(1, "Gouraud division selected the wrong starting digit");
+                observed_prefix <= observed_prefix + 1;
+            end
             if (stalled)
                 assert (texture_valid && texture_address == stalled_address);
             stalled <= texture_valid && !texture_ready;
             stalled_address <= texture_address;
             if (overlap_test && dut.tag_read) begin
-                assert (dut.tag_address == tag_reads[9:0]);
+                // One frame-resolve read covers four adjacent owner tags.
+                assert (dut.tag_address == 10'(4*tag_reads));
                 tag_reads <= tag_reads + 1;
             end
             if (overlap_test && dut.raster.texture_raster.enqueue) begin
@@ -286,7 +295,7 @@ module fes_holly_texture_tb;
             if (near_first) assert (pixels[y][x] == first_order[y][x]);
             else first_order[y][x] = pixels[y][x];
         end
-        assert (tag_reads - tags_before == 1024 && visible_pixels > 0 && shaded_winners-samples_before == visible_pixels &&
+        assert (tag_reads - tags_before == 256 && visible_pixels > 0 && shaded_winners-samples_before == visible_pixels &&
                 reads-reads_before == 1 && pixels[1][1] == 16'h07e0);
         overlap_test = 0;
     endtask
@@ -428,36 +437,47 @@ module fes_holly_texture_tb;
         configure_context();
         // The offset mode adds interpolated RGB after modulation and saturates
         // before alpha blending. Non-offset packets ignore their final word.
-        for (int offset_enabled = 0; offset_enabled <= 1; ++offset_enabled) begin
+        for (int shade_case = 0; shade_case < 3; ++shade_case) begin
+            bit offset_enabled, common_prefix;
+            int prior_prefix;
+            offset_enabled = shade_case == 1;
+            common_prefix = shade_case == 2;
             list_init = 1;
             texture_invalidate = 1;
             white_texture = 1;
             @(negedge clk);
             list_init = 0;
             texture_invalidate = 0;
-            packet('{offset_enabled != 0 ? 32'h828c000e : 32'h828c000a, 32'hc8800000, 32'h949000c0, 32'h10000020, 0, 0, 0, 0});
-            packet('{32'he0000000, 0, 0, 32'h3f800000, 0, 0, 32'h00ff0000, 32'hff804000});
-            packet('{32'he0000000, 32'h41000000, 0, 32'h40000000, 0, 0, 32'hff00ff00, 32'hffff00a0});
-            packet('{32'hf0000000, 0, 32'h41000000, 32'h3f800000, 0, 0, 32'h800000ff, 32'hff4000ff});
+            packet('{offset_enabled ? 32'h828c000e : 32'h828c000a, 32'hc8800000, 32'h949000c0, 32'h10000020, 0, 0, 0, 0});
+            packet('{32'he0000000, 0, 0, 32'h3f800000, 0, 0, common_prefix ? 32'hff400000 : 32'h00ff0000, 32'hff804000});
+            packet('{32'he0000000, 32'h41000000, 0, 32'h40000000, 0, 0, common_prefix ? 32'hff004000 : 32'hff00ff00, 32'hffff00a0});
+            packet('{32'hf0000000, 0, 32'h41000000, 32'h3f800000, 0, 0, common_prefix ? 32'hff000040 : 32'h800000ff, 32'hff4000ff});
             packet('{default:0});
+            prior_prefix = observed_prefix;
+            expected_prefix = common_prefix ? 2'd2 : 2'd1;
+            check_prefix = 1;
             render_frame();
-            assert (primitive_count == 1 && written == 4096 + offset_enabled*1024);
+            check_prefix = 0;
+            assert (primitive_count == 1 && written == 4096 + shade_case*1024);
+            assert (observed_prefix > prior_prefix);
             for (int y = 0; y < 7; y++) begin
                 for (int x = 0; x < 7-y; x++) begin
-                    int w0, w1, w2, total, a, r, g, b;
+                    int w0, w1, w2, total, a, r, g, b, intensity;
                     w0 = 14 - 2*x - 2*y;
                     w1 = (2*x + 1) * 2;
                     w2 = 2*y + 1;
                     total = w0 + w1 + w2;
-                    a = (255*w1 + 128*w2) / total;
-                    r = (255*w0/total)*255/256;
-                    g = (255*w1/total)*255/256;
-                    b = (255*w2/total)*255/256;
-                    if (offset_enabled != 0) begin
+                    intensity = common_prefix ? 64 : 255;
+                    a = common_prefix ? 255 : (255*w1 + 128*w2) / total;
+                    r = (intensity*w0/total)*255/256;
+                    g = (intensity*w1/total)*255/256;
+                    b = (intensity*w2/total)*255/256;
+                    if (offset_enabled) begin
                         r += (128*w0 + 255*w1 + 64*w2)/total;
                         g += 64*w0/total;
                         b += (160*w1 + 255*w2)/total;
                     end
+                    if (a == 255) a = 256;
                     r = (r > 255 ? 255 : r)*a/256;
                     g = (g > 255 ? 255 : g)*a/256;
                     b = (b > 255 ? 255 : b)*a/256;

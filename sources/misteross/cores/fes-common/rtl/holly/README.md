@@ -169,6 +169,10 @@ scales UVs, wraps the first tap and prepares its index and quad offsets.
 The sequencer still wraps and addresses the remaining
 taps for quads that cross a cache line. Varying Gouraud samples use the
 iterative divide to compute UV, color and offset together.
+The divider skips a leading UV digit when the vertex bounds guarantee it
+is zero. It can skip a second digit when the UV bounds allow it and each
+varying color or offset lane has the same top bit at all three vertices.
+Zero denominators and samples outside these bounds keep the normal steps.
 A 32 KiB direct-mapped M20K cache holds 1,024 aligned 32-byte lines
 from the 64-bit VRAM aperture. Each miss brings in all 16 halfwords of one
 LPDDR4 beat. The sampler gathers all four bilinear taps from one cache response when an

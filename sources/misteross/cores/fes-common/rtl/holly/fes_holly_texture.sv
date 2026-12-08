@@ -41,6 +41,20 @@ module fes_holly_texture (
     wire use_full = interpolate_shade || (vq && !bilinear);
     wire point_mode = !vq && !bilinear && !interpolate_shade;
     wire bilinear_stream = bilinear && !interpolate_shade;
+    // A nonnegative weighted average cannot exceed its vertex bounds.
+    // The full path starts with nine UV digits and eight color bits.
+    logic [2:0] uv_skip_one, uv_skip_two;
+    for (genvar n = 0; n < 3; n++) begin : full_prefix_bounds
+        wire [17:0] x = u[n], y = v[n];
+        assign uv_skip_one[n] = (x[17:16] == 0 || (&x[17:16] && |x[15:0])) &&
+                                (y[17:16] == 0 || (&y[17:16] && |y[15:0]));
+        assign uv_skip_two[n] = (x[17:14] == 0 || (&x[17:14] && |x[13:0])) &&
+                                (y[17:14] == 0 || (&y[17:14] && |y[13:0]));
+    end
+    wire [31:0] color_diff = (vertex_colors[0] ^ vertex_colors[1]) | (vertex_colors[0] ^ vertex_colors[2]);
+    wire [23:0] offset_diff = (vertex_offsets[0] ^ vertex_offsets[1]) | (vertex_offsets[0] ^ vertex_offsets[2]);
+    wire common_top = !(|(color_diff & 32'h80808080)) && !(|(offset_diff & 24'h808080));
+    logic [1:0] load_prefix;
     logic [3:0] divide_digit;
     logic [25:0] divisor, load_divisor;
     logic [2:0][23:0] color_weights, load_weights;
@@ -261,7 +275,8 @@ module fes_holly_texture (
         always_ff @(posedge clk) begin
             if (full_load) begin
                 remainder <= 0;
-                quotient <= 0;
+                // On a common leading bit, each lane's remainder stays zero.
+                quotient <= {7'b0, load_prefix == 2 && interpolate_shade && vertex_channel[0][7]};
             end else if (full_dividing && interpolate_shade && divide_digit < 8) begin
                 if (!trial2[28]) begin
                     remainder <= trial2[25:0];
@@ -345,6 +360,7 @@ module fes_holly_texture (
     always_ff @(posedge clk) begin
         if (reset) begin
             full_load <= 0;
+            load_prefix <= 0;
             divider_state <= DIVIDER_IDLE;
         end else begin
             full_load <= start_full;
@@ -355,13 +371,16 @@ module fes_holly_texture (
                 load_uv <= {v_sum, u_sum};
                 load_divisor <= denominator;
                 load_weights <= sum_weights;
+                load_prefix <= denominator == 0 ? 2'd0 :
+                    (&uv_skip_two) && (!interpolate_shade || common_top) ? 2'd2 :
+                    (&uv_skip_one) ? 2'd1 : 2'd0;
             end else if (full_load) begin
                 divisor <= load_divisor;
                 color_weights <= load_weights;
                 color_pair_weights[0] <= {1'b0,load_weights[0]} + {1'b0,load_weights[1]};
                 color_pair_weights[1] <= {1'b0,load_weights[0]} + {1'b0,load_weights[2]};
                 color_pair_weights[2] <= {1'b0,load_weights[1]} + {1'b0,load_weights[2]};
-                divide_digit <= 8;
+                divide_digit <= 4'd8 - {2'b0, load_prefix};
             end else if (full_dividing) begin
                 divide_digit <= divide_digit - 1'b1;
                 if (divide_digit == 0) divider_state <= COORDINATES;
@@ -376,7 +395,11 @@ module fes_holly_texture (
         always_ff @(posedge clk) begin
             if (full_load) begin
                 negative <= load_uv[axis][44];
-                partial <= initial_dividend(uv_sum_t'(load_uv[axis]));
+                case (load_prefix)
+                    2'd2: partial <= initial_dividend(uv_sum_t'(load_uv[axis])) << 4;
+                    2'd1: partial <= initial_dividend(uv_sum_t'(load_uv[axis])) << 2;
+                    default: partial <= initial_dividend(uv_sum_t'(load_uv[axis]));
+                endcase
             end else if (full_dividing) begin
                 partial <= divide_two_bits(partial, divisor);
             end
