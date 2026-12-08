@@ -16,6 +16,8 @@ using namespace fes_i386;
 using Bytes=std::vector<uint8_t>;
 constexpr uint32_t bios=0xf0000, handler=0x800, es_base=0x30000;
 constexpr unsigned vector=8;
+// One refill burst: the aligned group of cache lines the RAM unit reads.
+constexpr unsigned group_lines=8, group_bytes=16*group_lines;
 
 void check(bool ok,const char *why) { if (!ok) throw std::runtime_error(why); }
 struct Port {
@@ -142,6 +144,10 @@ struct Machine {
     std::vector<uint32_t> written, reads;
     unsigned now=0,reply=0,destination_bytes=0,held_acks=0;
     bool acked=false,pending_io=false;
+    // The operand store the CPU had acknowledged on the last clock, under
+    // that clock's bus wait, and the instruction it belonged to.
+    bool operand_stored=false;
+    uint32_t operand_store_pc=0;
     Port held_io{};
     std::vector<Port> cycles;
     explicit Machine(Memory &image) {
@@ -163,6 +169,7 @@ struct Machine {
         cpu.fixture_io=x.io!=Example::None;
         cpu.fixture_rdata=device_input(cpu.device_port,2,mem.ports.size());
         cpu.eval();
+        operand_stored=cpu.operand_store; operand_store_pc=cpu.pc;
         if (cpu.device_access && cpu.fixture_io) {
             const unsigned n=cpu.device_word ? 2 : 1;
             unsigned value=cpu.device_write ? cpu.device_wdata : cpu.fixture_rdata;
@@ -205,7 +212,7 @@ struct Machine {
                 // A refill reads its whole group. Only the line the CPU
                 // asked for counts as a read of operand memory.
                 check(beats.empty(),"overlapping Avalon reads");
-                check(cpu.av_burst==4 && base%64==0 && mem.ram.size()%64==0,"refill is not one aligned group");
+                check(cpu.av_burst==group_lines && base%group_bytes==0 && mem.ram.size()%group_bytes==0,"refill is not one aligned group");
                 reads.push_back(base+16*cpu.av_demand);
                 reply=now+5;
                 for (unsigned n=0;n<cpu.av_burst;++n) {

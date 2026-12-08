@@ -18,6 +18,8 @@
 namespace {
 using namespace fes_i386;
 using Bytes = std::vector<uint8_t>;
+// One refill burst: the aligned group of cache lines the RAM unit reads.
+constexpr unsigned group_lines=8, group_bytes=16*group_lines;
 bool device_port(unsigned port) {
     return port==0x60 || port==0x64 || port==0x92 || port==0x80 || (port>=0x3b0 && port<=0x3df) ||
            (port>=0x1f0 && port<=0x1f7) || port==0x3f6;
@@ -843,7 +845,7 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
             if (fixture==Fixture::LimitFault) require(demanded!=0xfff0 && demanded!=0x10000,"faulting memory compare reached DDR");
             if (dut.av_read) {
                 require(beats.empty(),"multiple outstanding Avalon reads");
-                require(dut.av_burst==4 && base%64==0,"refill is not one aligned group");
+                require(dut.av_burst==group_lines && base%group_bytes==0 && base+group_bytes<=dutbus.ram.size(),"refill is not one aligned group");
                 return_tick=tick+3;
                 for (unsigned n=0;n<dut.av_burst;++n) {
                     beats.emplace_back();

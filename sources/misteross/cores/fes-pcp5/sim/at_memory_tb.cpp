@@ -7,6 +7,10 @@
 #include <stdexcept>
 #include <vector>
 
+// One refill burst: the aligned group of cache lines the RAM unit reads.
+static constexpr unsigned group_lines=8, group_bytes=16*group_lines;
+// Physical lines this far apart share a set of the direct-mapped data cache.
+static constexpr uint32_t data_cache_bytes=256*1024;
 static void check(bool ok, const char *message) {
     if (!ok) throw std::runtime_error(message);
 }
@@ -54,7 +58,8 @@ struct Machine {
             if (rtl.av_read) {
                 ram_reads.push_back(address);
                 check(beats.empty(), "multiple outstanding RAM reads");
-                check(rtl.av_burst == 4 && address%64 == 0, "refill is not one aligned group");
+                check(rtl.av_burst == group_lines && address%group_bytes == 0 && address+group_bytes <= mem.size(),
+                      "refill is not one aligned group");
                 ram_return = clock + 3;
                 for (unsigned n = 0; n != rtl.av_burst; ++n) {
                     beats.emplace_back();
@@ -146,19 +151,21 @@ static void paged_l1_latency() {
     put(0x4100,0x5067);
     put(0x5000,0x7067);
     put(0x5004,0x7067);     // a second virtual mapping of the same RAM
-    put(0x5008,0x17067);    // same cache set, different physical tag
+    put(0x5008,0x7067+data_cache_bytes);    // same cache set, different physical tag
     put(0x500c,0xa0067);    // VGA
     put(0x5010,0x107067);   // masked A20 aliases RAM at 7000h
     put(0x5014,0x7063);     // supervisor-only
     put(0x5018,0x7065);     // read-only user
     put(0x5020,0x8067);     // two VAs select the same predictor entry
-    put(0x5060,0x9067);     // same physical tag, different cache set
+    // Same predictor entry and physical tag as the mapping above, in a set
+    // whose colour differs in the lowest and the highest predicted bit.
+    put(0x5000+4*(8+data_cache_bytes/4096),0x29067);
     put(0x8200,0x12345678);
-    put(0x9200,0xabcd9032);
+    put(0x29200,0xabcd9032);
     std::array<uint32_t,4> pattern{0xf3192042,0xe29aa71b,0x276ff890,0x1254a547};
     for (unsigned i=0;i<4;i++) put(0x7200+4*i,pattern[i]);
     put(0x7210,0x235a8d91);
-    put(0x17200,0x2fb76103);
+    put(0x7200+data_cache_bytes,0x2fb76103);
     put(0x107200,0xabe16041);
     m.rtl.paging = 1; m.rtl.directory = 4; m.rtl.fetch_user = 1; m.rtl.data_user = 1;
     m.rtl.fetch_required = 4;
@@ -243,7 +250,7 @@ static void paged_l1_latency() {
     m.transfer(line+0x2080,15); // warm the conflicting mapping without evicting the tested line
     reads=m.ram_reads.size();
     check(m.transfer(line+0x2000,15)==0x2fb76103 && m.ram_reads.size()==reads+1 &&
-          m.ram_reads.back()==0x17200,"wrong physical tag was accepted or not refilled");
+          m.ram_reads.back()==0x7200+data_cache_bytes,"wrong physical tag was accepted or not refilled");
     check(m.transfer(line+0x1000,15)==pattern[0],"physical alias did not return the original RAM");
     check(m.transfer(line,15)==pattern[0],"second mapping did not warm the shared physical line");
     before=m.clock;
@@ -294,12 +301,12 @@ static void paged_l1_latency() {
           m.ram_reads.size()==reads && m.ram_writes==writes,
           "cached RMW preflight ignored write permission");
 
-    check(m.transfer(line+0x8000,15)==0x12345678 && m.transfer(line+0x18000,15)==0xabcd9032,
+    check(m.transfer(line+0x8000,15)==0x12345678 && m.transfer(line+0x8000+data_cache_bytes,15)==0xabcd9032,
           "failed to warm two differently colored physical pages");
     const auto resident_reads = m.ram_reads.size();
     for (unsigned i=0; i<4; ++i) {
         const bool upper = (i&1) != 0;
-        const uint32_t address = line + (upper ? 0x18000 : 0x8000);
+        const uint32_t address = line + 0x8000 + (upper ? data_cache_bytes : 0);
         const uint32_t expected = upper ? 0xabcd9032 : 0x12345678;
         before=m.clock;
         check(m.transfer(address,15)==expected && m.clock-before==slow_clocks,

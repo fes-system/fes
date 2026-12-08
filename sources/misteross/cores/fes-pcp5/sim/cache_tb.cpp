@@ -5,6 +5,11 @@
 #include <deque>
 #include <map>
 
+// One refill burst: the aligned group of cache lines the RAM unit reads.
+constexpr unsigned group_lines=8, group_bytes=16*group_lines;
+// Lines this far apart share a set of the direct-mapped data cache.
+constexpr uint32_t data_cache_bytes=256*1024;
+
 struct CachedMachine : GuestMemory {
     Vpcp5_cached_exec rtl;
     unsigned cycles=0, issued=0, pairs=0, integer_during_fp=0;
@@ -40,7 +45,7 @@ struct CachedMachine : GuestMemory {
             check(a <= mem.size()-16,"Avalon access out of bounds");
             if (rtl.av_read) {
                 check(beats.empty(),"multiple outstanding reads");
-                check(rtl.av_burst==4 && a%64==0,"refill is not one aligned group");
+                check(rtl.av_burst==group_lines && a%group_bytes==0 && a+group_bytes<=mem.size(),"refill is not one aligned group");
                 for (unsigned n=0;n<rtl.av_burst;++n) {
                     Beat beat{clock+read_delay+n,a+16*n,{}};
                     for (unsigned i=0;i<4;++i) beat.data[i]=word(beat.line+4*i);
@@ -108,7 +113,7 @@ static void resident_store() {
 static void conflicting_store_miss() {
     CachedMachine m;
     constexpr uint32_t resident=0x600;
-    constexpr uint32_t conflict=resident+64*1024;
+    constexpr uint32_t conflict=resident+data_cache_bytes;
     m.word(resident,0x01234567);
     m.bytes({0xa1}); m.imm(resident);         // cache the original dword
     m.bytes({0xc6,0x05}); m.imm(conflict); m.bytes({0xab});
@@ -174,18 +179,22 @@ static void dma_against_refill(bool on_response, uint32_t line) {
 // for the last beat, so no beat read before it replaces what it wrote.
 static void group_refill() {
     CachedMachine m;
-    m.word(0x400,0x11111111); m.word(0x410,0x22222222); m.word(0x420,0x33333333); m.word(0x430,0x44444444);
-    m.bytes({0xa1}); m.imm(0x420);
-    m.bytes({0xa3}); m.imm(0x430);
-    m.bytes({0x8b,0x0d}); m.imm(0x430);
+    constexpr uint32_t group=0x400, last=group+group_bytes-16;
+    for (unsigned n=0;n<group_lines;++n) m.word(group+16*n,0x11111111*(n+1));
+    m.bytes({0xa1}); m.imm(group+0x20);
+    m.bytes({0xa3}); m.imm(last);
+    m.bytes({0x8b,0x0d}); m.imm(last);
     m.bytes({0x89,0x0d}); m.imm(0x500);
-    m.bytes({0x8b,0x15}); m.imm(0x410);
+    m.bytes({0x8b,0x15}); m.imm(group+0x10);
     m.bytes({0x89,0x15}); m.imm(0x504);
+    m.bytes({0x8b,0x15}); m.imm(last-0x10);
+    m.bytes({0x89,0x15}); m.imm(0x508);
     m.bytes({0x0f,0x0b});
     for (unsigned i=0;i<500 && !m.rtl.stopped;i++) m.step();
-    check(m.rtl.stopped && m.word(0x430)==0x33333333 && m.word(0x500)==0x33333333 && m.word(0x504)==0x22222222,
+    check(m.rtl.stopped && m.word(last)==0x33333333 && m.word(0x500)==0x33333333 && m.word(0x504)==0x22222222 &&
+          m.word(0x508)==0x11111111*(group_lines-1),
           "burst returned the wrong beat or replaced a later store");
-    for (uint32_t line=0x400; line<0x440; line+=16)
+    for (uint32_t line=group; line<group+group_bytes; line+=16)
         check(std::count(m.read_lines.begin(),m.read_lines.end(),line)==1,"group line read more than once");
 }
 
@@ -196,6 +205,8 @@ int main(int argc, char** argv) {
         dma_against_refill(true,0x400);
         dma_against_refill(false,0x420);
         dma_against_refill(true,0x420);
+        dma_against_refill(false,0x400+group_bytes-32);
+        dma_against_refill(true,0x400+group_bytes-32);
         group_refill();
         retire_after_refill(0);
         retire_after_refill(3);

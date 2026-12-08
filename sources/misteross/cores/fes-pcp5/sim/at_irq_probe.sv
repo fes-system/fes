@@ -35,7 +35,7 @@ module at_irq_probe (
     output wire [27:0] av_address,
     output wire [15:0] av_be,
     output wire [7:0] av_burst,
-    output wire [1:0] av_demand,            // the line of the group the requester asked for
+    output wire [2:0] av_demand,            // the line of the group the requester asked for
     output wire [127:0] av_wdata,
     input wire av_wait, av_rvalid,
     input wire [127:0] av_rdata,

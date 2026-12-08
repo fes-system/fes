@@ -9,6 +9,7 @@ module at_span_probe(
     output wire fetch_translation_hit,
     output wire [4:0] fetch_bytes, decode_bytes, decode_need,
     output wire data_valid, data_ready, data_write,
+    output wire store_detached,             // an acknowledged store has yet to reach the bus
     output wire page_walk, page_walk_launch, page_walk_fetch,
     output wire x87_wait, x87_prepare, early_read_hit,
     input wire [2:0] debug_reg,
@@ -50,6 +51,7 @@ module at_span_probe(
     assign data_ready=boot.cpu.cpu_ready;
     assign data_write=boot.cpu.cpu_write;
     assign data_address=boot.cpu.cpu_addr;
+    assign store_detached=boot.cpu.memory.detached_pending;
     assign page_walk_launch=boot.cpu.memory.walk_request && boot.cpu.memory.walk_ready;
     assign page_walk=page_walk_launch || boot.cpu.memory.walk_pending;
     assign page_walk_fetch=page_walk && (page_walk_launch ? boot.cpu.memory.walk_fetch : boot.cpu.memory.walk_is_if);
