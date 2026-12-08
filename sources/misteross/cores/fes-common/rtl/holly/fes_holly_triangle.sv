@@ -262,8 +262,12 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
         edge_t probe, stride, row_delta, edge_offset;
         wire flipped = area[46];
         wire falling = flipped ? edge_dx[i] > 0 : edge_dx[i] < 0;
-        wire edge_t oriented_origin = flipped ? -edge_origin[i] : edge_origin[i];
         wire inclusive = top_left[i] ^ flipped;
+        // Precompute the first scan probe with a single shared carry chain.
+        wire probe_negate = flipped ^ falling;
+        wire probe_adjust = inclusive == flipped;
+        wire [46:0] probe_delta_init = {{46{probe_adjust && !probe_negate}}, probe_adjust};
+        wire edge_t probe_seed = (edge_origin[i] ^ {47{probe_negate}}) + edge_t'(probe_delta_init);
         assign lower[i] = edge_dx[i][46] ? 6'd0 : boundary[i];
         assign upper[i] = edge_dx[i][46] ? boundary[i] : 6'd32;
         assign move_right[i] = boundary[i] < 32 && probe[46];
@@ -286,12 +290,8 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
             row_delta <= (flipped ^ falling) ? -edge_dy[i] : edge_dy[i];
             if (!scanning) begin
                 boundary[i] <= 0;
-                // Rising: E for an inclusive edge, E-1 for an exclusive one.
-                // Falling: complement that integer to invert membership.
-                if (falling)
-                    probe <= inclusive ? ~oriented_origin : -oriented_origin;
-                else
-                    probe <= inclusive ? oriented_origin : oriented_origin - 1'b1;
+                // Apply the winding and top-left rules in the scan seed.
+                probe <= probe_seed;
             end else begin
                 if (move_right[i]) begin
                     probe <= probe_step;
