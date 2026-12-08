@@ -214,8 +214,11 @@ module fes_holly_ta (
     wire signed [54:0] cross_difference = 55'(previous_cross_product) - 55'(cross_product);
     wire signed [89:0] plane_numerator = 90'(plane_partial) + 90'(plane_product);
     wire [55:0] divide_shifted = {remainder, quotient[89]};
-    wire divide_bit = divide_shifted >= {1'b0,denominator};
-    wire [55:0] divide_remainder = divide_bit ? divide_shifted - {1'b0,denominator} : divide_shifted;
+    // The widened subtraction exposes both the borrow and the selected
+    // remainder, so the trial comparison needs no second arithmetic path.
+    wire [56:0] divide_trial = {1'b0,divide_shifted} - {2'b0,denominator};
+    wire divide_bit = !divide_trial[56];
+    wire [55:0] divide_remainder = divide_bit ? divide_trial[55:0] : divide_shifted;
     wire [31:0] fourth_magnitude = (sprite_plane == PLANE_Z && negative_plane) ? 32'd0 :
                                    (|quotient[89:32] ? 32'hffff_ffff : quotient[31:0]);
     wire [31:0] fourth_attribute = plane_float(fourth_magnitude, negative_plane, sprite_plane == PLANE_Z);
