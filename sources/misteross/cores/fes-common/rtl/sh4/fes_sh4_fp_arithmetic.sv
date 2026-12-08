@@ -46,8 +46,7 @@ module fes_sh4_fp_arithmetic (
     logic [31:0] integer_magnitude, integer_truncated;
     logic signed [12:0] single_exponent;
     logic [4:0] integer_shift;
-    logic [62:0] compare_a, compare_b;
-    logic compare_a_sign, compare_b_sign, compare_equal, compare_greater;
+    logic compare_equal, compare_greater;
     logic [3:0] a_class, b_class, addend_class;
     logic mac_product_sign, mac_product_first, mac_tiny_exponent;
     logic mac_large_product, mac_large_addend, mac_small_product, mac_small_addend, mac_min_exponent;
@@ -144,11 +143,20 @@ module fes_sh4_fp_arithmetic (
     assign mac_product_first = mac_delta > 0 || (mac_delta == 0 &&
                                (mac_sig_upper_greater || (mac_sig_upper_equal && mac_sig_lower_ge)));
     assign integer_magnitude = integer_source[31] ? -integer_source : integer_source;
-    assign compare_equal = compare_a_sign == compare_b_sign && compare_a == compare_b;
-    assign compare_greater = compare_a_sign != compare_b_sign ? !compare_a_sign :
-                             compare_a_sign ? compare_a < compare_b : compare_a > compare_b;
-
     assign b_larger = b_exponent_greater || (exponents_equal && b_fraction_greater);
+    // Compare uses the same magnitude-order flags already captured during
+    // classification. Canonicalize signed zero before considering signs.
+    wire compare_a_zero = a_class == ZERO, compare_b_zero = b_class == ZERO;
+    wire compare_a_negative = !compare_a_zero && a_sign;
+    wire compare_b_negative = !compare_b_zero && b_sign;
+    wire compare_magnitude_equal = (compare_a_zero && compare_b_zero) ||
+        (!compare_a_zero && !compare_b_zero && exponents_equal && a_fraction == b_fraction);
+    wire compare_b_magnitude_greater = !compare_b_zero && (compare_a_zero || b_larger);
+    wire compare_a_magnitude_greater = !compare_a_zero &&
+        (compare_b_zero || (!b_larger && !compare_magnitude_equal));
+    wire compare_equal_next = compare_a_negative == compare_b_negative && compare_magnitude_equal;
+    wire compare_greater_next = compare_a_negative != compare_b_negative ? !compare_a_negative :
+                                compare_a_negative ? compare_b_magnitude_greater : compare_a_magnitude_greater;
     assign exp_distance = b_larger ? b_exponent - a_exponent : a_exponent - b_exponent;
     // Bit zero holds the shifted bit plus the discarded tail. Prepare
     // the eight possible reductions in parallel with the upper shift.
@@ -563,10 +571,8 @@ module fes_sh4_fp_arithmetic (
                             causes[4] <= transfer == CMP_GT || a_class == SIGNALING_NAN ||
                                          b_class == SIGNALING_NAN;
                         end else begin
-                            compare_a <= a_class == ZERO ? 63'b0 : {a_exponent, a_sig[51:0]};
-                            compare_b <= b_class == ZERO ? 63'b0 : {b_exponent, b_sig[51:0]};
-                            compare_a_sign <= a_class != ZERO && a_sign;
-                            compare_b_sign <= b_class != ZERO && b_sign;
+                            compare_equal <= compare_equal_next;
+                            compare_greater <= compare_greater_next;
                             state <= COMPARE;
                         end
                     end
