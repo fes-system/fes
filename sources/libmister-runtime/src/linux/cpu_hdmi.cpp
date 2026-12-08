@@ -331,6 +331,52 @@ CpuHdmiScaler::CpuHdmiScaler()
 	for (unsigned x = kPictureLeft + kPictureWidth; x < kOutWidth; ++x) out_row_[x] = kOpaqueAlphaMask;
 }
 
+namespace {
+
+void ComputeAxisSample(unsigned o, unsigned src_len, unsigned dst_len, CpuHdmiScaleMode mode,
+	std::uint16_t* idx0, std::uint16_t* idx1, std::uint16_t* weight)
+{
+	if (mode == CpuHdmiScaleMode::nearest) {
+		const std::uint16_t s = static_cast<std::uint16_t>((o * src_len) / dst_len);
+		*idx0 = s;
+		*idx1 = s;
+		*weight = 0;
+		return;
+	}
+	const std::int64_t max_pos = static_cast<std::int64_t>(src_len - 1) * 256;
+	const std::int64_t denom = 2 * static_cast<std::int64_t>(dst_len);
+	const std::int64_t num = static_cast<std::int64_t>(2 * o + 1) * src_len * 256;
+	std::int64_t pos = num / denom - 128;
+	if (pos < 0) pos = 0;
+	if (pos > max_pos) pos = max_pos;
+	const std::uint16_t i0 = static_cast<std::uint16_t>(pos >> 8);
+	const std::uint16_t i1 = (i0 + 1u < src_len) ? static_cast<std::uint16_t>(i0 + 1u) : i0;
+	*idx0 = i0;
+	*idx1 = i1;
+	*weight = static_cast<std::uint16_t>(pos & 255);
+}
+
+} // namespace
+
+void CpuHdmiScaler::SourceRowsForBand(unsigned src_h, CpuHdmiScaleMode mode,
+	unsigned oy_begin, unsigned oy_end, unsigned* sy_begin, unsigned* sy_end)
+{
+	if (!sy_begin || !sy_end) return;
+	const unsigned clamped_end = std::min(oy_end, kPictureHeight);
+	if (oy_begin >= clamped_end) {
+		*sy_begin = 0;
+		*sy_end = 0;
+		return;
+	}
+	const unsigned h = std::max(1u, std::min(src_h, kMaxSourceHeight));
+	std::uint16_t first_i0 = 0, first_i1 = 0, first_w = 0;
+	std::uint16_t last_i0 = 0, last_i1 = 0, last_w = 0;
+	ComputeAxisSample(oy_begin, h, kPictureHeight, mode, &first_i0, &first_i1, &first_w);
+	ComputeAxisSample(clamped_end - 1u, h, kPictureHeight, mode, &last_i0, &last_i1, &last_w);
+	*sy_begin = first_i0;
+	*sy_end = ((last_w == 0 || last_i0 == last_i1) ? last_i0 : last_i1) + 1u;
+}
+
 void CpuHdmiScaler::EnsureLuts(unsigned src_w, unsigned src_h, CpuHdmiScaleMode mode)
 {
 	if (cached_w_ == src_w && cached_h_ == src_h && cached_mode_ == mode) return;
@@ -340,28 +386,8 @@ void CpuHdmiScaler::EnsureLuts(unsigned src_w, unsigned src_h, CpuHdmiScaleMode 
 
 	auto fill_axis = [mode](unsigned src_len, unsigned dst_len,
 		std::uint16_t* idx0, std::uint16_t* idx1, std::uint16_t* weight) {
-		if (mode == CpuHdmiScaleMode::nearest) {
-			for (unsigned o = 0; o < dst_len; ++o) {
-				const std::uint16_t s = static_cast<std::uint16_t>((o * src_len) / dst_len);
-				idx0[o] = s;
-				idx1[o] = s;
-				weight[o] = 0;
-			}
-			return;
-		}
-		const std::int64_t max_pos = static_cast<std::int64_t>(src_len - 1) * 256;
-		const std::int64_t denom = 2 * static_cast<std::int64_t>(dst_len);
-		for (unsigned o = 0; o < dst_len; ++o) {
-			const std::int64_t num = static_cast<std::int64_t>(2 * o + 1) * src_len * 256;
-			std::int64_t pos = num / denom - 128;
-			if (pos < 0) pos = 0;
-			if (pos > max_pos) pos = max_pos;
-			const std::uint16_t i0 = static_cast<std::uint16_t>(pos >> 8);
-			const std::uint16_t i1 = (i0 + 1u < src_len) ? static_cast<std::uint16_t>(i0 + 1u) : i0;
-			idx0[o] = i0;
-			idx1[o] = i1;
-			weight[o] = static_cast<std::uint16_t>(pos & 255);
-		}
+		for (unsigned o = 0; o < dst_len; ++o)
+			ComputeAxisSample(o, src_len, dst_len, mode, &idx0[o], &idx1[o], &weight[o]);
 	};
 
 	fill_axis(src_w, kPictureWidth, x_idx0_.data(), x_idx1_.data(), x_w_.data());
@@ -441,6 +467,17 @@ void CpuHdmiScaler::ScaleFrame(const volatile std::uint32_t* src, unsigned src_s
 	unsigned src_w, unsigned src_h, CpuHdmiScaleMode mode,
 	std::uint32_t* dst, unsigned dst_stride_words)
 {
+	ScaleBand(src, src_stride_words, src_w, src_h, mode, dst, dst_stride_words, 0, kPictureHeight);
+}
+
+void CpuHdmiScaler::ScaleBand(const volatile std::uint32_t* src, unsigned src_stride_words,
+	unsigned src_w, unsigned src_h, CpuHdmiScaleMode mode,
+	std::uint32_t* dst, unsigned dst_stride_words,
+	unsigned oy_begin, unsigned oy_end)
+{
+	const unsigned clamped_end = std::min(oy_end, kPictureHeight);
+	if (oy_begin >= clamped_end) return;
+
 	const unsigned w = std::max(1u, std::min(src_w, kMaxSourceWidth));
 	const unsigned h = std::max(1u, std::min(src_h, kMaxSourceHeight));
 	EnsureLuts(w, h, mode);
@@ -457,7 +494,7 @@ void CpuHdmiScaler::ScaleFrame(const volatile std::uint32_t* src, unsigned src_s
 	};
 
 	unsigned prev_single_sy = ~0u;
-	for (unsigned oy = 0; oy < kPictureHeight; ++oy) {
+	for (unsigned oy = oy_begin; oy < clamped_end; ++oy) {
 		const unsigned y0 = y_idx0_[oy];
 		const unsigned y1 = y_idx1_[oy];
 		const std::uint16_t yw = y_w_[oy];

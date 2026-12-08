@@ -50,6 +50,12 @@ public:
 	void ScaleFrame(const volatile std::uint32_t* src, unsigned src_stride_words,
 		unsigned src_w, unsigned src_h, CpuHdmiScaleMode mode,
 		std::uint32_t* dst, unsigned dst_stride_words);
+	void ScaleBand(const volatile std::uint32_t* src, unsigned src_stride_words,
+		unsigned src_w, unsigned src_h, CpuHdmiScaleMode mode,
+		std::uint32_t* dst, unsigned dst_stride_words,
+		unsigned oy_begin, unsigned oy_end);
+	static void SourceRowsForBand(unsigned src_h, CpuHdmiScaleMode mode,
+		unsigned oy_begin, unsigned oy_end, unsigned* sy_begin, unsigned* sy_end);
 
 private:
 	void EnsureLuts(unsigned src_w, unsigned src_h, CpuHdmiScaleMode mode);

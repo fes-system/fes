@@ -288,11 +288,72 @@ void TestWorkerFailurePropagation()
 	(void)worker.Stop();
 }
 
+void TestScaleBandBitExactWithScaleFrame()
+{
+	CpuHdmiScaler scaler;
+	struct Case { unsigned w, h; CpuHdmiScaleMode mode; };
+	const Case cases[] = {
+		{320, 400, CpuHdmiScaleMode::nearest},
+		{320, 400, CpuHdmiScaleMode::bilinear},
+		{720, 400, CpuHdmiScaleMode::nearest},
+		{720, 400, CpuHdmiScaleMode::bilinear},
+	};
+	const std::vector<std::vector<unsigned>> cuts_list = {
+		{0, 90, 180, 270, 360, 450, 540, 630, 720},   // 8 uniform stripes
+		{0, 72, 144, 216, 288, 360, 432, 504, 576, 648, 720}, // 10 uniform stripes
+		{0, 13, 177, 511, 720},                        // uneven seams
+		{88, 89, 90, 91, 92},                          // single-row stripes across seam
+	};
+	for (const auto& c : cases) {
+		std::vector<std::uint32_t> src(800u * c.h, 0u);
+		for (unsigned y = 0; y < c.h; ++y) {
+			for (unsigned x = 0; x < c.w; ++x) {
+				const std::uint32_t r = (x * 11u + y * 5u + 17u) & 0xFFu;
+				const std::uint32_t g = (x * 3u + y * 13u + 29u) & 0xFFu;
+				const std::uint32_t b = (x * 7u + y * 19u + 43u) & 0xFFu;
+				src[y * 800u + x] = (r << 16) | (g << 8) | b;
+			}
+		}
+		std::vector<std::uint32_t> full(kScanoutSlotWords, 0u);
+		scaler.ScaleFrame(src.data(), 800u, c.w, c.h, c.mode, full.data(), 1280u);
+
+		// Empty / reversed / out-of-range bounds are safe no-ops.
+		unsigned sy_begin = 99, sy_end = 99;
+		CpuHdmiScaler::SourceRowsForBand(c.h, c.mode, 100, 100, &sy_begin, &sy_end);
+		assert(sy_begin == 0 && sy_end == 0);
+		CpuHdmiScaler::SourceRowsForBand(c.h, c.mode, 800, 900, &sy_begin, &sy_end);
+		assert(sy_begin == 0 && sy_end == 0);
+
+		for (const auto& cuts : cuts_list) {
+			std::vector<std::uint32_t> banded(kScanoutSlotWords, 0x11223344u);
+			for (std::size_t i = 0; i + 1 < cuts.size(); ++i) {
+				const unsigned oy_begin = cuts[i];
+				const unsigned oy_end = cuts[i + 1];
+				CpuHdmiScaler::SourceRowsForBand(c.h, c.mode, oy_begin, oy_end, &sy_begin, &sy_end);
+				assert(sy_begin < sy_end && sy_end <= c.h);
+
+				// Poison all source rows outside [sy_begin, sy_end) to prove ScaleBand
+				// never reads outside the computed source row range.
+				std::vector<std::uint32_t> masked(src.size(), 0x00DEADBEEFu);
+				for (unsigned sy = sy_begin; sy < sy_end; ++sy)
+					std::memcpy(&masked[sy * 800u], &src[sy * 800u], c.w * sizeof(std::uint32_t));
+				scaler.ScaleBand(masked.data(), 800u, c.w, c.h, c.mode,
+					banded.data(), 1280u, oy_begin, oy_end);
+			}
+			for (unsigned oy = cuts.front(); oy < cuts.back(); ++oy) {
+				for (unsigned ox = 0; ox < 1280; ++ox)
+					assert(banded[oy * 1280u + ox] == full[oy * 1280u + ox]);
+			}
+		}
+	}
+}
+
 } // namespace
 
 int main()
 {
 	TestScalerModesAndResolutions();
+	TestScaleBandBitExactWithScaleFrame();
 	TestWorkerLifecycleSkippingAndTelemetry();
 	TestWorkerFailurePropagation();
 	std::puts("cpu_hdmi_test: passed");

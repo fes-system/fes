@@ -108,6 +108,25 @@ Once Phase 1 confirms A76 scaling headroom and DDR bandwidth on DE25:
 5. **Retire FPGA alpha blend plane**:
    - Once all DE25 cores move presentation/overlay compositing to the CPU scanout ring, retire the FPGA alpha-blend plane (`fes.video.blend-plane`) for those cores so only thin raw scanout remains in fabric.
 
+### Stripe / Sub-Frame Beam-Racing Architecture
+
+Because `CpuHdmiScaler::ScaleFrame` scales sequentially in `y` (`oy = 0..719`) using sliding 2-row L1 buffers (`ScaleBand` / `SourceRowsForBand`), splitting a frame into `N = 8` output stripes of `90` lines (`50` VGA source lines each at `400` lines/frame) divides per-update NEON work cleanly: at the measured Cortex-A76 core 3 speed (`7.62 ms` bilinear / `4.37 ms` nearest for `720 x 400`, `6.30 ms` bilinear / `3.05 ms` nearest for `320 x 400`), one 90-line stripe takes **`~0.79 ms` (`bilinear`) / `~0.38 ms` (`nearest`)** vs `~1.8–2.1 ms` per 50 VGA input scanlines (`~14.3 ms` active frame @ `70 Hz`).
+
+| Mode | Frame Cadence & Sync | Glass-to-Glass Latency | Tear Behavior |
+| --- | --- | --- | --- |
+| **1. Full-frame 60 Hz** (`COMPLETE_FRAME_ACK=0` or 3-slot ring) | Full `FVC1` frame wait -> full scale -> VSYNC flip | ~25–30 ms | Completely tear-free |
+| **2. Hybrid stripe-capture + VSYNC flip** | Scale stripe `k` as VGA writes stripe `k`, flip finished frame at VSYNC | **~10–18 ms** (`scale_write` overlapped inside VGA active frame) | **Completely tear-free** even for 70 Hz VGA -> 60 Hz HDMI |
+| **3. Beam-raced stripe-in + stripe-out** (`ScaleBand` chasing live `raster_v`) | Scale + store directly into live scanout slot ahead of HDMI `raster_v` | **~3–4 ms** (< 1/4 frame) | Tear-free when guest & HDMI are rate-matched/genlocked (60 Hz consoles, or 70 Hz VGA -> 70 Hz/VRR HDMI); shows a rolling ~10 Hz beat tear if chasing 70 Hz VGA directly into a fixed 60 Hz scanout slot |
+
+**Seam overlap rules (`SourceRowsForBand`)**:
+- `nearest`: zero overlap across adjacent output stripes (`0` extra rows).
+- `bilinear`: at most 1 overlapping source row (`~35 us` at `70 Hz` VGA) at stripe boundaries, computed deterministically by `CpuHdmiScaler::SourceRowsForBand()`.
+- Future Phase 3 CRT bloom/halation (`R`-row vertical kernel radius): waits `R` extra output rows (`~150–300 us` for `R = 6..12`) before committing the final blurred pixels of stripe `k`.
+
+**Minimal RTL support needed for Phase 2 stripes**:
+1. `pc386_vga_scanout.sv`: maintain an 8-byte capture progress watermark (`{frame_token, write_line}`) in the trailer cache line (updated every 32–40 completed burst lines, ~15 LUTs, 0 M10K/DSP) alongside a live read-only register or scanline IRQ.
+2. `fes_de25_scanout.v`: expose read-only `RASTER_V` / `RASTER_H`, programmable scanline IRQ (`blank_start` + mid-frame stripes), and `COMPLETE_FRAME_ACK=0` (or optional single-buffer chase mode once genlocked/70 Hz).
+
 ---
 
 ## Phase 3: CPU NEON CRT Effects Roadmap
