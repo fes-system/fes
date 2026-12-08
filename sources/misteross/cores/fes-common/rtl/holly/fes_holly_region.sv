@@ -284,7 +284,13 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     (* ramstyle = "M20K, no_rw_check" *) span_t spans[1024];
     span_t span_q;
     logic [31:0] bucket_valid;
-    logic [9:0] bucket_head[32];
+    (* ramstyle = "MLAB, no_rw_check" *) logic [9:0] bucket_head[32];
+    // Publish the head one cycle later. Forward the pending value whenever
+    // a consecutive span or bucket read names the same entry, so the MLAB
+    // read data is never consumed on a same-address write edge.
+    logic head_write_valid;
+    logic [4:0] head_write_index;
+    logic [9:0] head_write_value;
     logic [9:0] span_count, next_index;
     logic [5:0] bucket;
     logic linked;
@@ -297,7 +303,18 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     wire [4:0] run_last_x = flush_tags ? 5'd31 : closed_last_x;
     wire read_bucket = state == TAG_BUCKET && !bucket[5] && bucket_valid[bucket[4:0]];
     wire read_link = state == DRAW && resolving && accepted && linked;
-    wire [9:0] span_address = state == TAG_BUCKET ? bucket_head[bucket[4:0]] : next_index;
+    wire [4:0] head_read_index = state == TAG_BUCKET ? bucket[4:0] : tag_bucket;
+    wire [9:0] head_read = head_write_valid && head_write_index == head_read_index ?
+                           head_write_value : bucket_head[head_read_index];
+    wire [9:0] span_address = state == TAG_BUCKET ? head_read : next_index;
+    always_ff @(posedge clk) begin
+        if (head_write_valid) bucket_head[head_write_index] <= head_write_value;
+        head_write_valid <= !reset && state != TAG_START && save_span;
+        if (!reset && state != TAG_START && save_span) begin
+            head_write_index <= tag_bucket;
+            head_write_value <= span_count;
+        end
+    end
     always_ff @(posedge clk) begin
         if (reset || state == TAG_START) begin
             bucket_valid <= 0;
@@ -306,8 +323,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
             // The last of 1,024 singleton spans can occupy index 1,023.
             // The linked flag terminates a bucket independently of its index.
             spans[span_count] <= {saved_tag, saved_first, run_last_x,
-                                  bucket_valid[tag_bucket], bucket_head[tag_bucket]};
-            bucket_head[tag_bucket] <= span_count;
+                                  bucket_valid[tag_bucket], head_read};
             bucket_valid[tag_bucket] <= 1;
             span_count <= span_count + 1'b1;
         end
