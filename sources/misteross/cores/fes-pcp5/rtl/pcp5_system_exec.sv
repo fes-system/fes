@@ -30,6 +30,10 @@ module pcp5_system_exec (
     output logic [31:0] mem_addr, mem_wdata,
     output logic [3:0] mem_be,
     output logic [6:0] mem_span,
+    // A flat integer transfer one clock before its mem_valid.
+    output logic mem_announce, mem_announce_write,
+    output logic [31:0] mem_announce_addr,
+    output logic [3:0] mem_announce_be,
     input logic mem_ready, mem_fault,
     input logic [31:0] mem_rdata,
     input logic fetch_exception,
@@ -322,6 +326,10 @@ module pcp5_system_exec (
     assign mem_write_intent = !flat_active && boot_write_intent;
     assign mem_user = flat_active ? cs[1:0]==3 : boot_mem_user;
     assign mem_addr = flat_active ? ds_base + flat_addr : boot_addr;
+    logic flat_announce;
+    logic [31:0] flat_announce_addr;
+    assign mem_announce = flat_active && flat_announce;
+    assign mem_announce_addr = ds_base + flat_announce_addr;
     assign mem_wdata = flat_active ? flat_wdata : boot_wdata;
     assign mem_be = flat_active ? flat_be : boot_be;
     wire unhandled_fp_exception = (flat_fp_unavailable || flat_fp_error_wait) && !protected_irq_enable;
@@ -440,6 +448,7 @@ module pcp5_system_exec (
         .insn_count(allow_fast_head && !shadow_packet ? fast_count : 5'd0),.fp_decode_count,
         .packet_admit(front_visible && allow_fast_head),.fetch_required(flat_need),.pc(flat_fetch),.commit_pc(flat_commit),
         .mem_valid(flat_mem),.mem_write(flat_store),.mem_addr(flat_addr),.mem_wdata(flat_wdata),.mem_be(flat_be),.mem_span(flat_span),
+        .mem_announce(flat_announce),.mem_announce_write,.mem_announce_addr(flat_announce_addr),.mem_announce_be,
         .mem_ready(mem_ready || bounded_operand_fault),.mem_fault(mem_fault || bounded_operand_fault),
         .mem_rdata,.stopped(flat_stop),.stop_reason(flat_reason),.retire_count(flat_retire),
         .retire_pc0(),.retire_pc1(),.eflags,.debug_reg,.debug_data,.fp_busy(fast_fp_busy),.wide_operand_active,.fp_st0_valid(),.fp_st0(),

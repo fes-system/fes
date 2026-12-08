@@ -47,7 +47,7 @@ module scalar_fetch_tb;
         .clk,.protected_irq_enable(),.fetch_required(),.reset,.pair_enable(1'b0),.fetch_addr(pc),.eip,.commit_eip(),.fetch_base(),.insn_bytes(bytes),.insn_count(count),
         .insn_tail,.insn_extent,.insn_any,.insn_full,.insn_locked,.insn_held_count,
         .front_block,.fetch_invalidate(store_pulse || snoop),
-        .mem_valid,.mem_write(),.mem_addr,.mem_wdata(),.mem_be(),.mem_span(),.mem_ready,.mem_fault(1'b0),
+        .mem_valid,.mem_write(),.mem_addr,.mem_wdata(),.mem_be(),.mem_span(),.mem_announce(),.mem_announce_write(),.mem_announce_addr(),.mem_announce_be(),.mem_ready,.mem_fault(1'b0),
         .fetch_exception(1'b0),.fault_linear(32'd0),.fault_code(4'd0),
         .mem_rdata(32'h5678),.io_valid,.io_write,.io_port(port),.io_size(),.io_wdata(),.io_ready,.io_rdata(32'd0),
         .stopped,.flat_active(),.boundary(),.stop_reason(),.retire_count(retired),

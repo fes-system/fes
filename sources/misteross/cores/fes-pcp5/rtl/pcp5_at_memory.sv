@@ -42,6 +42,12 @@ module pcp5_at_memory #(
     // physical beat, even though its write data arrives one dword at a time.
     input logic [3:0] cpu_be,
     input logic [6:0] cpu_span,
+    // A paged integer transfer announced one clock before its cpu_valid.
+    // Its translation and cache lookup start now. The request itself, and
+    // any store data, still arrive on the handshake above.
+    input logic cpu_announce, cpu_announce_write,
+    input logic [31:0] cpu_announce_addr,
+    input logic [3:0] cpu_announce_be,
     output logic cpu_ready,
     output logic [31:0] cpu_rdata,
     input logic dma_valid, dma_write,
@@ -87,10 +93,18 @@ module pcp5_at_memory #(
     assign fetch_invalidate = translation_flush || store_pulse;
     wire [1:0][31:0] fetch_linear = {{pc[31:4]+28'd1,4'd0},{pc[31:4],4'd0}};
     logic pending_cpu, request_write, request_write_access, request_early_line, request_inline_store;
-    wire inline_cpu_operand = cpu_span == 0 &&
-                              (cpu_be == 4'h1 || (cpu_be == 4'h3 && cpu_addr[3:0] != 15) ||
-                               (cpu_be == 4'hf && cpu_addr[3:0] <= 12));
-    logic [31:0] request_addr, request_data;
+    function automatic logic inline_operand(input logic [3:0] be, input logic [3:0] offset);
+        return be == 4'h1 || (be == 4'h3 && offset != 15) || (be == 4'hf && offset <= 12);
+    endfunction
+    wire inline_cpu_operand = cpu_span == 0 && inline_operand(cpu_be, cpu_addr[3:0]);
+    wire inline_announced = inline_operand(cpu_announce_be, cpu_announce_addr[3:0]);
+    // An announcement arrives only as its owner's previous transfer, if
+    // any, completes. The store data of an announced request is taken from
+    // the handshake on its first clock and held from then on.
+    wire capture_announced = paging && !hold && cpu_announce;
+    logic request_data_live;
+    logic [31:0] request_addr, request_data_q;
+    wire [31:0] request_data = request_data_live ? cpu_wdata : request_data_q;
     logic [3:0] request_be;
     logic [6:0] request_span;
     wire [1:0][31:0] data_linear = {{request_addr[31:12]+20'd1,12'd0},request_addr};
@@ -101,8 +115,19 @@ module pcp5_at_memory #(
     wire [31:0] physical_operand = paging ? data_phys[0] : cpu_addr;
     wire request_available = paging ? pending_cpu : cpu_valid;
     always_ff @(posedge clk) begin
+        if (request_data_live) request_data_q <= cpu_wdata;
+        request_data_live <= !reset && capture_announced;
         if (reset) pending_cpu <= 0;
-        else if (pending_cpu && cpu_ready) pending_cpu <= 0;
+        else if (capture_announced) begin
+            pending_cpu <= 1;
+            request_write <= cpu_announce_write;
+            request_write_access <= cpu_announce_write;
+            request_early_line <= !cpu_announce_write && inline_announced;
+            request_inline_store <= cpu_announce_write && inline_announced;
+            request_addr <= cpu_announce_addr;
+            request_be <= cpu_announce_be;
+            request_span <= 0;
+        end else if (pending_cpu && cpu_ready) pending_cpu <= 0;
         else if (!pending_cpu && paging && !hold && cpu_valid) begin
             pending_cpu <= 1;
             request_write <= cpu_write;
@@ -112,7 +137,7 @@ module pcp5_at_memory #(
             request_early_line <= !cpu_write && !cpu_write_intent && inline_cpu_operand;
             request_inline_store <= cpu_write && inline_cpu_operand;
             request_addr <= cpu_addr;
-            request_data <= cpu_wdata;
+            request_data_q <= cpu_wdata;
             request_be <= cpu_be;
             request_span <= cpu_span;
         end
@@ -346,7 +371,7 @@ module pcp5_at_memory #(
     wire [3:0] remaining = enables >> index;
     wire last = !split || remaining[3:1] == 0;
     wire cacheable = region == RAM || (region == ROM && !store);
-    logic ram_ready;
+    logic ram_ready, ram_read_done;
     logic [31:0] ram_rdata;
     assign mmio_addr = pa[19:2];
     assign mmio_be = (split ? 4'b0001 : enables) << pa[1:0];
@@ -436,10 +461,18 @@ module pcp5_at_memory #(
         end
     end
     wire [31:0] predicted_addr = {cpu_addr[31:14],set_color[cpu_addr[13:12]],cpu_addr[11:0]};
-    wire [31:0] lookup_addr = phase != AVAILABLE ? pa :
+    wire [31:0] predicted_announced = {cpu_announce_addr[31:14],set_color[cpu_announce_addr[13:12]],
+                                       cpu_announce_addr[11:0]};
+    // The clock returning registered read data needs no further lookup, and
+    // it is the clock on which the next announcement can arrive. Registered
+    // state alone selects the announced address for the synchronous read.
+    wire read_returning = paging && owns_cpu &&
+                          (phase == CPU_READ_RESPONSE || (phase == TRANSFER && ram_read_done));
+    wire [31:0] lookup_addr = read_returning ? predicted_announced :
+        phase != AVAILABLE ? pa :
         take_dma ? {8'd0,dma_addr} :
         walker_valid ? physical(walker_addr,a20m) :
-        paging && !pending_cpu && cpu_valid ? predicted_addr :
+        paging && !pending_cpu ? (cpu_valid ? predicted_addr : predicted_announced) :
         paging ? paged_lookup_addr : pa;
     // An in-line paged store can present the translated payload to the existing
     // Avalon write holding register on the CPU grant edge. Its response still
@@ -459,8 +492,21 @@ module pcp5_at_memory #(
         .d_early_read(early_cpu_read),.d_early_line(paged_lookup_addr[31:4]),.d_early_offset(request_addr[3:0]),
         .d_wdata(grant_payload ? request_data : split ? {24'd0,byte_wdata} : wdata),
         .d_be(grant_payload ? request_be : split ? 4'd1 : enables),
-        .d_ready(ram_ready),.d_rdata(ram_rdata),
+        .d_ready(ram_ready),.d_read_done(ram_read_done),.d_rdata(ram_rdata),
         .snoop(1'b0),.snoop_line(28'd0),.store_pulse,.store_line,
         .av_address(ram_line),.av_read,.av_write,.av_be,.av_wdata,.av_wait,.av_rvalid,.av_rdata
     );
+`ifndef SYNTHESIS
+    // An announced request replaces only a completing one, and the
+    // handshake then presents exactly that request.
+    logic announced;
+    always_ff @(posedge clk) begin
+        announced <= !reset && capture_announced;
+        if (!reset) begin
+            assert (!capture_announced || !pending_cpu || cpu_ready);
+            assert (!announced || (cpu_valid && cpu_addr == request_addr && cpu_be == request_be &&
+                                   cpu_write == request_write && !cpu_write_intent && cpu_span == 0));
+        end
+    end
+`endif
 endmodule

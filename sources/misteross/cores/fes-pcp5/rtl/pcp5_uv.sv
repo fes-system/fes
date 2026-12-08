@@ -29,6 +29,11 @@ module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0) (
     output logic [3:0] mem_be,
     input wire mem_ready, mem_fault,
     input wire [31:0] mem_rdata,
+    // The transfer of the packet entering execute on this edge. The same
+    // request follows on the mem_* handshake from the next clock.
+    output logic announce, announce_write,
+    output logic [31:0] announce_addr,
+    output logic [3:0] announce_be,
     output logic stopped,
     output logic [1:0] stop_reason,
     output logic [1:0] retire_count,
@@ -539,7 +544,7 @@ module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0) (
     // Decode stage. Address generation reads ESP from a shadow that already
     // includes the stack adjustment of the packet in execute, so PUSH, CALL
     // and stack-relative operands need not wait for that packet to commit.
-    decoded_t u, v, xu, xv, xm;
+    decoded_t u, v, xu, xv, xm, dm;
     always_comb begin
         u = decode(insn_bytes, 1'b1);
         if (REGISTERED_U_LENGTH) u.len = registered_u_length;
@@ -677,6 +682,14 @@ module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0) (
     end
 
     wire enter = issue && !x_fault;
+    always_comb begin
+        dm = memory_in_v && paired ? v : u;
+        announce = enter && !stack_limit && (u.memory || (memory_in_v && paired));
+        announce_write = dm.store;
+        announce_addr = memory_in_v && paired ? v_addr : u_addr;
+        announce_be = (dm.byte_size || dm.byte_src) ? 4'b0001 :
+                      (dm.word_src || dm.word_size) ? 4'b0011 : 4'b1111;
+    end
     always_ff @(posedge clk) begin
         retire_count <= 0;
         if (reset) begin

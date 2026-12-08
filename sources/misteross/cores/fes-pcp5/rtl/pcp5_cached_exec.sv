@@ -49,7 +49,8 @@ module pcp5_cached_exec (
         .registered_fp_geometry('0),.registered_u_length(4'd0),
         .packet_start(),.packet_finish(),.fetch_required(),
         .pc,.commit_pc(),.mem_valid(data_valid),.mem_write(data_write),.mem_addr(data_addr),.mem_wdata(data_wdata),
-        .mem_be(data_be),.mem_span(),.mem_ready(data_ready),.mem_fault(1'b0),.mem_rdata(data_rdata),
+        .mem_be(data_be),.mem_span(),.mem_announce(),.mem_announce_write(),.mem_announce_addr(),.mem_announce_be(),
+        .mem_ready(data_ready),.mem_fault(1'b0),.mem_rdata(data_rdata),
         .stopped,.stop_reason,.retire_count,.retire_pc0,.retire_pc1,.eflags(),.debug_reg(3'd0),.debug_data(),
         .fp_busy,.wide_operand_active(),.fp_st0_valid(),.fp_st0(),.fp_status(),.fp_control()
     );
@@ -57,7 +58,7 @@ module pcp5_cached_exec (
     pcp5_ram ram (
         .clk,.reset,.idle(),.if_valid,.if_line(requested_line),.if_ready,.if_data,
         .d_valid(data_valid),.d_write(data_write),.d_addr(data_addr),.d_prefetch_line(data_addr[31:4]),.d_wdata(data_wdata),
-        .d_be(data_be),.d_ready(data_ready),.d_rdata(data_rdata),
+        .d_be(data_be),.d_ready(data_ready),.d_read_done(),.d_rdata(data_rdata),
         .d_early_read(1'b0),.d_early_line(28'd0),.d_early_offset(4'd0),
         .snoop,.snoop_line,.store_pulse,.store_line,
         .av_address,.av_read,.av_write,.av_be,.av_wdata,.av_wait,.av_rvalid,.av_rdata

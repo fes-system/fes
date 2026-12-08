@@ -84,7 +84,7 @@ module pcp5_ram #(
     input logic [27:0] d_early_line,
     input logic [3:0] d_early_offset,
     input logic [3:0] d_be,
-    output logic d_ready,
+    output logic d_ready, d_read_done,       // d_read_done: this clock returns registered read data
     output logic [31:0] d_rdata,
     input logic snoop,
     input logic [27:0] snoop_line,
@@ -140,6 +140,7 @@ module pcp5_ram #(
     // the effective address, cached data shift and x87 operand conversion
     // inside one edge. A registered response ends the data path here.
     assign d_ready = !reset && (data_response || (store_pulse && (!split || second)));
+    assign d_read_done = data_response;
 
     // The fetch window captures the accepted beat only for the current physical
     // request. An intervening invalidation still forces the usual refetch.
