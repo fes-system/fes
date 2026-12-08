@@ -201,7 +201,7 @@ static void paged_l1_latency() {
     }
     m.force_ram_wait=false;
     m.step();
-    check(m.cpu_done && !m.dma_done && m.fetch_invalidated && m.ram_writes==writes_before+1 && m.mem[0x7200]==0xf3,
+    check(m.cpu_done && !m.dma_done && !m.fetch_invalidated && m.ram_writes==writes_before+1 && m.mem[0x7200]==0xf3,
           "RAM store did not synchronously retire on its one Avalon acceptance");
     m.rtl.cpu_valid=0;
     for(int i=0;i<20 && !m.dma_done;i++) m.step();
@@ -300,6 +300,20 @@ static void paged_l1_latency() {
               "contained byte did not benefit from the learned physical set");
     }
     check(m.ram_reads.size()==resident_reads,"correcting a set prediction caused a DDR refill");
+
+    // A store away from the lines held for decode left them alone above. One
+    // into the line at the fetch address or the line after it revokes them.
+    for (uint32_t target : {page+8, page+0x18}) {
+        m.fetch(page,0);
+        m.rtl.cpu_valid=1; m.rtl.cpu_addr=target; m.rtl.cpu_be=15; m.rtl.cpu_write=1; m.rtl.cpu_wdata=0;
+        bool revoked=false, done=false;
+        for (unsigned i=0; i<12; ++i) {
+            m.step(); revoked|=m.fetch_invalidated;
+            if (m.cpu_done) { done=true; m.rtl.cpu_valid=0; }
+        }
+        check(done && revoked,"store into a fetched line left its instruction bytes visible");
+    }
+    std::cout<<"PASS stores revoke decode bytes only in the lines fetch holds\n";
 }
 
 static void paging() {
