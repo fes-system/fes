@@ -1,0 +1,14 @@
+`verilator_config
+// system_tb's own count of what pc386_ddrlat_cpu counts (ddrlat_system.inc):
+// the probe's DDR port and window number, and the arbiter's port 0 in
+// pc386_de25_sim, read-only.
+public_flat_rd -module "pc386_ddrlat_cpu" -var "ddr_read"
+public_flat_rd -module "pc386_ddrlat_cpu" -var "ddr_waitrequest"
+public_flat_rd -module "pc386_ddrlat_cpu" -var "ddr_readdatavalid"
+public_flat_rd -module "pc386_ddrlat_cpu" -var "ddr_readdata"
+public_flat_rd -module "pc386_ddrlat_cpu" -var "ddr_burstcount"
+public_flat_rd -module "pc386_ddrlat_cpu" -var "lat_window"
+public_flat_rd -module "pc386_de25_sim" -var "w0_read"
+public_flat_rd -module "pc386_de25_sim" -var "w0_waitrequest"
+public_flat_rd -module "pc386_de25_sim" -var "w0_readdatavalid"
+public_flat_rd -module "pc386_de25_sim" -var "w0_burstcount"

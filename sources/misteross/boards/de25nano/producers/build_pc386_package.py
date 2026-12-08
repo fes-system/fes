@@ -7,10 +7,15 @@ linked in the netlist, as firmware.lock pins them: the package is format 2,
 with no ROM map. The pc386 lock's Yosys elaborates the machine; --cache-root
 names its toolchain cache and --gpu-router the lock slot that authenticates
 it. Nothing routes on a GPU.
+
+--diagnostic ddrlat builds the 486SX with the DDR port 0 latency probe in the
+CPU's place (boards/de25nano/pc386/ddrlat.py); it is never a release.
 """
 from __future__ import annotations
 
 QUARTUS_NEEDS_VENDOR = "de25"
+import argparse
+import importlib.util
 from pathlib import Path
 import sys
 
@@ -51,8 +56,38 @@ manifest = MACHINE.manifest
 build = MACHINE.build
 
 
+DIAGNOSTICS = {'ddrlat': 'boards/de25nano/pc386/ddrlat.py'}
+
+
+class Diagnostic(Machine):
+    """The pc386 with a diagnostic's patch applied to its board spec each time it is loaded."""
+
+    def __init__(self, name, root):
+        path = Path(root) / DIAGNOSTICS[name]
+        loaded = importlib.util.spec_from_file_location('de25_pc386_diagnostic_' + name, path)
+        self.patch = importlib.util.module_from_spec(loaded)
+        loaded.loader.exec_module(self.patch)
+        super().__init__(
+            recipe=RECIPE, directory='pc386', core_id='fes.pc386', rom_id=None,
+            name='FES pc386 ' + name, version=MACHINE.version,
+            descriptions={self.patch.MODEL: self.patch.DESCRIPTION}, interfaces=MACHINE.interfaces,
+            model_interfaces=MACHINE.model_interfaces, shell=(), abi_minor=1, gpu_router='OFF')
+
+    def spec(self, root):
+        return self.patch.apply(super().spec(root))
+
+
 def main(argv=None):
-    MACHINE.main(__doc__, argv)
+    selector = argparse.ArgumentParser(add_help=False)
+    selector.add_argument('--diagnostic', choices=tuple(DIAGNOSTICS))
+    selector.add_argument('--root', type=Path)
+    selected, _ = selector.parse_known_args(argv)
+    if selected.diagnostic is None:
+        return MACHINE.main(__doc__, argv)
+    argv = list(sys.argv[1:] if argv is None else argv)
+    at = next(n for n, word in enumerate(argv) if word.startswith('--diagnostic'))
+    del argv[at:at + (1 if '=' in argv[at] else 2)]
+    Diagnostic(selected.diagnostic, selected.root or Path(__file__).resolve().parents[3]).main(__doc__, argv)
 
 
 if __name__ == '__main__':

@@ -101,6 +101,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <deque>
 #include <fstream>
 #include <functional>
 #include <iterator>
@@ -201,6 +202,15 @@ struct MailboxError : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 
+#ifdef FES_PC386_DDRLAT
+// The DDR port 0 latency probe's run (ddrlat_system.inc): the records to wait
+// for, and where the disk it wrote and the bench's own counts go.
+struct DdrlatOptions {
+    uint64_t windows = 6;
+    std::string image = "ddrlat-disk.img", expected = "ddrlat-expected.json";
+} ddrlat_options;
+#endif
+
 class Bench {
 public:
     Bench(std::vector<uint8_t> image, uint32_t clock_hz, double limit_seconds, std::string prompt, uint64_t seed,
@@ -236,7 +246,11 @@ public:
             launch();
             while (reason.empty()) {
                 clock();
+#ifdef FES_PC386_DDRLAT
+                if (cycles % 16 == 0) ddrlat_watch();
+#else
                 if (cycles % 16 == 0) watch();
+#endif
 #ifdef FES_PCP5_QUAKE
                 if (reason.empty() && cycles >= quake_next) quake_poll();
 #endif
@@ -253,6 +267,9 @@ public:
             for (int row = 0; row < 25; ++row) std::printf("SCREEN %d |%s|\n", row, screen_row(row).c_str());
             print_status();
             if (reason == "prompt") stop();
+#ifdef FES_PC386_DDRLAT
+            if (reason == "ddrlat-recorded") ddrlat_stop();
+#endif
             check_ring();
             check(ring_checked > 0 && ring_mismatches == 0 && ring_late <= 1,
                   "the status ring's " + std::to_string(ring_checked) + " records checked hold the status words (" +
@@ -268,10 +285,14 @@ public:
         report_raster();
         std::printf("END %s cycles=%llu seconds=%.3f\n", reason.c_str(), (unsigned long long)cycles,
                     double(cycles) / clock_hz);
-        return checks_failed && (reason == "prompt" || reason == "quake-finished") ? "checks-failed" : reason;
+        return checks_failed && (reason == "prompt" || reason == "quake-finished" || reason == "ddrlat-finished")
+                   ? "checks-failed" : reason;
     }
 
 private:
+#ifdef FES_PC386_DDRLAT
+#include "ddrlat_system.inc"
+#endif
 #ifdef FES_PCP5_QUAKE
 #include "quake_system.inc"
 #endif
@@ -417,6 +438,9 @@ private:
         probe_status();
 #ifdef FES_PCP5_QUAKE
         quake_audio();
+#endif
+#ifdef FES_PC386_DDRLAT
+        ddrlat_sample();
 #endif
         top.clk = 1;
         top.eval();
@@ -1077,6 +1101,11 @@ int main(int argc, char **argv) {
         else if (flag == "--frequency") governor[1] = uint16_t(std::stoul(value));
         else if (flag == "--turbo") governor[2] = uint16_t(std::stoul(value));
         else if (flag == "--exercise-input") do_input_exercise = std::stoul(value) != 0;
+#ifdef FES_PC386_DDRLAT
+        else if (flag == "--ddrlat-windows") ddrlat_options.windows = std::stoull(value);
+        else if (flag == "--ddrlat-image") ddrlat_options.image = value;
+        else if (flag == "--ddrlat-expected") ddrlat_options.expected = value;
+#endif
         else { std::fprintf(stderr, "system_tb: unknown flag %s\n", flag.c_str()); return 2; }
     }
     if (disk.empty()) {
@@ -1087,7 +1116,7 @@ int main(int argc, char **argv) {
     try {
         Bench bench(read_file(disk), clock_hz, limit_seconds, prompt, seed, governor, do_input_exercise);
         const auto result = bench.run();
-        return result == "prompt" || result == "quake-finished" ? 0 : 1;
+        return result == "prompt" || result == "quake-finished" || result == "ddrlat-finished" ? 0 : 1;
     } catch (const std::exception &error) {
         std::fprintf(stderr, "system_tb: %s\n", error.what());
         return 1;
