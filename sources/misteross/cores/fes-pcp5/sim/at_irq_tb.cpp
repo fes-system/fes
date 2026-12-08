@@ -731,6 +731,87 @@ void x87_queued_stack() {
     check(m.cpu.stop_reason==1 && m.cpu.pc==start+15 && retired==5 && m.dword(operands+16)==0,
           "x87 add behind a queued pop did not stop at the empty stack");
 }
+// Every kind of instruction the queue takes, behind a multiply that keeps
+// it occupied: integer and qword loads, compares with and without pops,
+// register arithmetic, exchanges, sign changes, constants and a register
+// store. A push into the register a queued pop has just freed still leaves
+// the head at once.
+void x87_queued_kinds() {
+    const std::vector<X87Step> body{
+        {{0xd9,0x03},5,"FLD m32 after a branch"}, {{0xd8,0x4b,0x04},2,"FMUL m32"},
+        {{0xdb,0x03},1,"FILD m32"}, {{0xdd,0x43,0x08},2,"FLD m64"}, {{0xd9,0xe0},1,"FCHS"},
+        {{0xd9,0xc9},1,"FXCH"}, {{0xd8,0xd1},1,"FCOM ST1"}, {{0xd8,0xc2},1,"FADD ST2"},
+        {{0xd8,0x53,0x04},6,"FCOM m32 of a sum"}, {{0xd9,0xe8},1,"FLD1"}, {{0xde,0xc1},1,"FADDP ST1"},
+        {{0xdd,0xd2},6,"FST ST2 of a sum"}, {{0xdc,0x5b,0x08},1,"FCOMP m64"}, {{0xdf,0x6b,0x08},2,"FILD m64 into the freed register"},
+        {{0xd9,0xe0},1,"FCHS"}, {{0xda,0xe9},1,"FUCOMPP"}, {{0xd9,0xee},1,"FLDZ"}, {{0xde,0xc1},1,"FADDP ST1"},
+        {{0xdd,0x5b,0x18},12,"FSTP m64 of a sum"}, {{0xdf,0xe0},2,"FNSTSW AX"}};
+    const auto run=x87_run(body);
+    const double stored=1069547520.0+3.375+1.0; uint64_t wide; memcpy(&wide,&stored,8);
+    check(run.stored[2]==uint32_t(wide) && run.stored[3]==uint32_t(wide>>32) && (run.eax&0x7d00)==0x0100,
+          "queued x87 instructions computed the wrong value or condition codes");
+    bool exact=true;
+    for (unsigned n=0;n<body.size();++n) if (run.clocks[n]!=body[n].clocks) {
+        std::cerr<<"queued x87 clocks: "<<body[n].name<<" (step "<<n<<") took "<<run.clocks[n]<<", expected "<<body[n].clocks<<"\n";
+        exact=false;
+    }
+    check(exact,"queued x87 instructions did not take their pinned clocks");
+}
+// A multiply with an extended denormal operand, on either side, against the
+// same product reached through normal operands only. The denormal is
+// 2^-16420 and both products are 2^-16320.
+void x87_denormal_operand(bool right) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000, operands=0x7080;
+    paged_packet_entry(m,start);
+    std::vector<uint8_t> code{0xdb,0xe3,0xbb,0x80,0x70,0,0,0xd9,0x03};  // FNINIT; MOV EBX; FLD 2^-126
+    for (unsigned n=0;n<7;++n) code.insert(code.end(),{0xd8,0xc8});      // square to 2^-16128
+    code.insert(code.end(),{0xd8,0x0b,0xd9,0xc0,0xd8,0x4b,0x0c,0xd9,0xc9, // 2^-16254; copy; by 2^-66; FXCH
+                            0xd8,0x0b,0xd8,0x4b,0x04});                 // by 2^-126 and 2^-40
+    if (right) code.insert(code.end(),{0xd9,0x43,0x08,0xde,0xc9});      // FLD 2^100; FMULP ST1
+    else code.insert(code.end(),{0xd8,0x4b,0x08});                      // FMUL 2^100
+    code.insert(code.end(),{0xda,0xe9,0xdf,0xe0,0xf4});                 // FUCOMPP; FNSTSW AX; HLT
+    put_code(m,start,code);
+    m.put_dword(operands,0x00800000);
+    m.put_dword(operands+4,0x2b800000);
+    m.put_dword(operands+8,0x71800000);
+    m.put_dword(operands+12,0x1e800000);
+    m.until([&]{return m.cpu.pc==start;});
+    m.free_bus=true;
+    while (!m.cpu.stopped) m.tick();
+    for (unsigned i=0;i<40;++i) m.tick();
+    check(m.cpu.stop_reason==1 && m.cpu.pc==start+code.size()-1 && (m.reg(0)&0x7f02)==0x4002,
+          "x87 multiply normalized a denormal operand incorrectly");
+}
+// An interrupt arriving anywhere in a run of queued instructions is taken
+// at an instruction boundary with nothing queued lost or run twice.
+void x87_queued_interrupt(unsigned delay) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000, operands=0x7080, loop=start+18;
+    string_entry(m,start);
+    put_code(m,start,{0xdb,0xe3,0xbe,0x80,0x70,0,0,0xb9,40,0,0,0,0x31,0xdb,0xd9,0xee,0xfb,0x90, // ...; XOR EBX; FLDZ; STI; NOP
+                      0xd9,0x06,0xd8,0x4e,0x04,0xde,0xc1,0x49,0x75,0xf6,                       // FLD; FMUL; FADDP; DEC ECX; JNZ
+                      0xd9,0x5e,0x10,0xf4});
+    m.put_dword(operands,float_bits(1.5f));
+    m.put_dword(operands+4,float_bits(2.25f));
+    m.until([&]{return m.cpu.pc==loop;});
+    m.free_bus=true;
+    for (unsigned i=0;i<60+delay;++i) m.tick();
+    m.cpu.manual_intr=1;
+    while (!m.cpu.inta_req) { check(!m.cpu.stopped,"guest stopped before the interrupt"); m.tick(); }
+    const unsigned at=m.cpu.pc;
+    check(at==loop || at==loop+2 || at==loop+5 || at==loop+7 || at==loop+8,"interrupt taken inside an x87 instruction");
+    m.cpu.manual_intr=0;
+    for (unsigned i=0;i<12;++i) m.tick();
+    m.cpu.manual_ack=1; m.tick(); m.tick(); m.cpu.manual_ack=0;
+    m.until([&]{return m.cpu.pc==0x480;});
+    check(m.reg(4)==0x7000-12 && m.dword(0x6ff4)==at && m.dword(0x6ff8)==8,"interrupted x87 run pushed the wrong frame");
+    while (!m.cpu.stopped) m.tick();
+    for (unsigned i=0;i<40;++i) m.tick();
+    check(m.cpu.stop_reason==1 && m.cpu.pc==loop+13 && m.reg(3)==1 && m.reg(1)==0 &&
+          m.dword(operands+16)==float_bits(135.0f),"x87 run lost or repeated an instruction around its interrupt");
+}
 // A load from an absent page that left the head behind an older multiply.
 // The fault is delivered at the load, after the multiply. With the zero
 // divide exception unmasked, a load that left the head behind a divide by
@@ -2255,6 +2336,9 @@ int main() {
         x87_instruction_clocks();
         x87_operand_lines();
         x87_queued_stack();
+        x87_queued_kinds();
+        x87_denormal_operand(false); x87_denormal_operand(true);
+        for (unsigned delay=0;delay<12;++delay) x87_queued_interrupt(delay);
         x87_queued_fault(false); x87_queued_fault(true);
         paged_packet_load_beside_store();
         paged_packet_split_load_behind_store();
