@@ -1,5 +1,6 @@
 module aica_wave_lookahead_tb;
-    bit clk, sdram_clk, reset=1, sample_begin;
+    bit clk, sdram_clk, reset=1, audio_reset, sample_begin;
+    bit dsp_program, hold_replies, manual_reply;
     always #5 clk=~clk;
     always #10 sdram_clk=~sdram_clk;
     logic [63:0] wanted=0;
@@ -18,12 +19,12 @@ module aica_wave_lookahead_tb;
     wire [31:0] issue_count;
     always @(posedge sdram_clk) begin
         if(reset)begin read_pending<=0;read_valid<=0;end
-        else begin read_pending<=phy_valid;read_valid<=read_pending;end
+        else if (!hold_replies) begin read_pending<=phy_valid;read_valid<=read_pending;end
     end
-    fes_aica_wave_lookahead dut(.clk,.sdram_clk,.audio_reset(1'b0),.transport_reset(reset),.transport_reset_sd(reset),.sample_begin,
+    fes_aica_wave_lookahead dut(.clk,.sdram_clk,.audio_reset,.transport_reset(reset),.transport_reset_sd(reset),.sample_begin,
       .wanted,.playing('0),.cfg_write,.cfg_slot,.cfg_sa_low,.cfg_mask(2'b11),.cfg_value,
       .save(1'b0),.save_slot('0),.save_position('0),.save_held_key(1'b0),
-      .want(demand),.dsp_want(1'b0),.dsp_idle(1'b1),.dsp_program(1'b1),.dsp_cfg_we,.dsp_cfg_bank,.dsp_cfg_addr,.dsp_cfg_data,
+      .want(demand),.dsp_want(1'b0),.dsp_idle(1'b1),.dsp_program,.dsp_cfg_we,.dsp_cfg_bank,.dsp_cfg_addr,.dsp_cfg_data,
       .dsp_pc('0),.rbase(20'h00800),.rlength(16'hffff),.rdec(16'd0),.demand_slot('0),
       .cached_write(1'b0),.cached_invalidate(1'b0),.cached_word('0),.demand_word,
       .group_accept(1'b0),.group_retire(1'b0),.group_accept_line('0),.group_retire_line('0),
@@ -31,7 +32,7 @@ module aica_wave_lookahead_tb;
       .legacy_valid(1'b0),.legacy_write(1'b0),.legacy_addr('0),.legacy_wdata('0),.legacy_be('0),
       .legacy_ready(),.legacy_rd_valid(),.legacy_rd_data(),
       .phy_valid(phy_valid),.phy_write(),.phy_addr(),.phy_wdata(),.phy_be(),
-      .phy_ready(1'b1),.phy_rd_valid(read_valid),.phy_rd_data(128'h1),.phy_wr_ack(1'b0),.phy_busy(1'b0),
+      .phy_ready(1'b1),.phy_rd_valid(hold_replies ? manual_reply : read_valid),.phy_rd_data(128'h1),.phy_wr_ack(1'b0),.phy_busy(1'b0),
       .quiescent(),.issue_count(issue_count),.hit_count(),.snoop_count());
     task automatic dsp(input [2:0] b,input [8:0] a,input [31:0] value);
         @(negedge clk);dsp_cfg_we=1;dsp_cfg_bank=b;dsp_cfg_addr=a;dsp_cfg_data=value;
@@ -46,9 +47,57 @@ module aica_wave_lookahead_tb;
         @(negedge clk);sample_begin=0;
     endtask
 
+    task automatic check_scanner_resets;
+        // Hold one real PHY response until after audio reset.
+        hold_replies=1;
+        voice(0,0,0); voice(0,1,16'h2000);
+        voice(1,0,0); voice(1,1,16'h2040);
+        begin_sample(1);
+        wait(issue_count==1);
+        @(negedge clk);
+        assert(dut.scanning && dut.busy!=0 && dut.outstanding==1)
+            else $fatal(1,"expected an active scan with one pending read");
+        audio_reset=1; sample_begin=1; wanted=2;
+        @(negedge clk);
+        assert(!dut.scanning && !dut.present && !dut.submit && dut.outstanding==1 &&
+               dut.busy!=0 && dut.poison==dut.busy && dut.frame_live==1)
+            else $fatal(1,"audio reset must stop scanning, preserve the snapshot and poison the pending read");
+        sample_begin=0; audio_reset=0;
+        repeat (5) @(negedge clk);
+        assert(!dut.scanning && !dut.present && dut.outstanding==1);
+        @(negedge sdram_clk); manual_reply=1;
+        @(negedge sdram_clk); manual_reply=0;
+        wait(dut.outstanding==0);
+        @(negedge clk);
+        assert(!dut.scanning && dut.busy==0 && dut.valid==0 && dut.frame_live==1)
+            else $fatal(1,"audio-reset response must drain without becoming valid");
+
+        // A transport reset instead flushes both FIFO domains.
+        begin_sample(2);
+        wait(issue_count==2);
+        @(negedge clk);
+        assert(dut.scanning && dut.busy!=0 && dut.outstanding==1 && dut.frame_live==2);
+        reset=1; sample_begin=1; wanted=1;
+        repeat (3) @(negedge sdram_clk);
+        assert(!dut.scanning && !dut.present && !dut.submit && dut.busy==0 &&
+               dut.outstanding==0 && dut.credits==0 && dut.frame_live==2)
+            else $fatal(1,"transport reset must stop scanning and flush pending work");
+        @(negedge clk);
+        reset=0; sample_begin=0; hold_replies=0;
+        repeat (8) @(negedge clk);
+        assert(!dut.scanning && !dut.present && issue_count==0 && dut.frame_live==2);
+        begin_sample(0);
+        assert(dut.scanning && dut.frame_live==0 && issue_count==0)
+            else $fatal(1,"fresh sample did not restart scanning after reset");
+        wait(!dut.scanning && !dut.present);
+        $display("PASS active scan audio reset poison/drain, transport flush and fresh capture");
+    endtask
+
     initial begin
         repeat (5) @(negedge sdram_clk);
         reset=0;
+        check_scanner_resets();
+        dsp_program=1;
         dsp(0,9'd6,32'h2000); // descriptor 1 reads ring line 0x100
         dsp(0,9'd7,32'h0000);
         dsp(2,9'd0,32'd0);

@@ -62,16 +62,19 @@ module fes_aica_wave_lookahead(
         if(save && !audio_reset)mirror_posheld[save_slot]<={save_held_key,save_position};
     end
 
-    logic [63:0] frame_live,frame_keys,frame_playing;
+    logic [63:0] frame_keys,frame_playing;
+    wire [63:0] frame_live=frame_keys|frame_playing;
     logic [15:0] valid,busy,poison;
     logic [16:0] line_tag[16];
     (* ramstyle = "M20K,no_rw_check" *) logic [127:0] line_data[16];
     logic [5:0] scan,desc_slot;
+    wire desc_key=frame_keys[desc_slot],desc_playing=frame_playing[desc_slot];
+    wire desc_live=desc_key||desc_playing;
     logic scanning,present,second;
     logic [15:0] ctl_q,lo_q;
     logic [16:0] posheld_q;
-    wire [15:0] position=frame_playing[desc_slot] &&
-                         !(frame_keys[desc_slot] && !posheld_q[16]) ? posheld_q[15:0] : 16'b0;
+    wire [15:0] position=desc_playing &&
+                         !(desc_key && !posheld_q[16]) ? posheld_q[15:0] : 16'b0;
     wire [20:0] offset=ctl_q[8] ? {6'b0,position[15:1]} :
                        ctl_q[7] ? {5'b0,position} : {4'b0,position,1'b0};
     wire [20:0] address={ctl_q[4:0],lo_q}+offset;
@@ -143,7 +146,7 @@ module fes_aica_wave_lookahead(
     end
     wire first_in_mixer_cache=!second && ctl_q[8:7]==0 && (!address[1] || want_second) && cached_valid[desc_slot] &&
                              cached_tags[desc_slot]==address[20:2];
-    wire can_skip=!frame_live[desc_slot] || ctl_q[10] || voice_found || first_in_mixer_cache;
+    wire can_skip=!desc_live || ctl_q[10] || voice_found || first_in_mixer_cache;
     logic [3:0] outstanding;
     assign quiescent=outstanding==0;
     wire room=outstanding<8 && have_free && !sample_begin && !submit_full && !audio_reset && !transport_reset;
@@ -217,11 +220,10 @@ module fes_aica_wave_lookahead(
             else begin
                 if(sample_begin) begin
                     used<=valid;
-                    frame_live<=wanted|playing;
                     frame_keys<=wanted;frame_playing<=playing;
                     scanning<=1;scan<=0;present<=0;second<=0;
                 end else if(present && (can_skip || submit) && want_second &&
-                            frame_live[desc_slot] && !ctl_q[10]) begin
+                            desc_live && !ctl_q[10]) begin
                     second<=1;
                 end else if(scanning && (!present || can_skip || submit)) begin
                     ctl_q<=cfg_control[scan];lo_q<=cfg_low[scan];posheld_q<=mirror_posheld[scan];
