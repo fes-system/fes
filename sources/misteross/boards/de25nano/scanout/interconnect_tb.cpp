@@ -48,7 +48,7 @@ struct Simulation {
     uint64_t axi_bursts = 0, axi_beats = 0, endpoint_beats = 0, ar_stalls = 0, r_stalls = 0;
     unsigned visible_index = 0, visible_slot = 0;
     std::array<unsigned, 2> complete_frames{};
-    std::array<unsigned, 2> frames_at_accept{};
+    uint64_t last_displayed_pixel_cycle = 0, last_flip_period_pixels = 0;
     uint32_t observed_accepted = 0, observed_displayed = 0;
     bool check_pixels = true, ar_stalled = false;
     bool ram_storage_self_test_passed = false;
@@ -205,9 +205,12 @@ struct Simulation {
         if (pixel_rise && dut.reset_n) {
             if (dut.endpoint_accepted_sequence != observed_accepted) {
                 observed_accepted = dut.endpoint_accepted_sequence;
-                frames_at_accept = complete_frames;
             }
             if (dut.endpoint_displayed_sequence != observed_displayed) {
+                if (observed_displayed && dut.endpoint_displayed_sequence > observed_displayed) {
+                    last_flip_period_pixels = pixel_cycles - last_displayed_pixel_cycle;
+                }
+                last_displayed_pixel_cycle = pixel_cycles;
                 observed_displayed = dut.endpoint_displayed_sequence;
                 if (observed_displayed) {
                     unsigned slot = dut.endpoint_displayed_slot;
@@ -439,8 +442,10 @@ int main(int argc, char** argv) {
                     require(s.mem_cycles < end, "early-ack completion timed out");
                 } while (v.displayed != sequence);
                 if (sequence >= 2) {
-                    require(s.pixel_cycles - start_pixel <= 1650ULL * 750ULL + 512ULL,
-                            "early-ack consecutive flip took more than one 720p frame period");
+                    require(s.last_flip_period_pixels == 1650ULL * 750ULL,
+                            "early-ack consecutive flip period was not one 720p frame");
+                    require(s.pixel_cycles - start_pixel <= 1650ULL * 750ULL + 4096ULL,
+                            "early-ack software snapshot lag exceeded bound");
                 }
                 require(v.accepted == sequence && v.current == sequence &&
                         !(v.status & FES_DE25_SCANOUT_STATUS_PENDING) &&
