@@ -70,6 +70,8 @@ module fes_holly_texture (
     logic bilinear, flip_u, flip_v, clamp_u, clamp_v;
     logic [3:0] width_log, height_log, minor_log;
     logic [9:0] width_mask, height_mask, minor_mask;
+    wire [14:0] width_upper = ~((15'b1 << width_log) - 1'b1);
+    wire [14:0] height_upper = ~((15'b1 << height_log) - 1'b1);
     logic [9:0] wrapped_u, wrapped_v;
     logic [19:0] texel_index;
     logic [2:0] request_count, address_valid;
@@ -164,6 +166,7 @@ module fes_holly_texture (
     function automatic logic [9:0] wrap_coord(
         input logic signed [14:0] coordinate,
         input logic [9:0] mask,
+        input logic [14:0] upper_mask,
         input logic [3:0] size_log,
         input logic clamp, flip
     );
@@ -171,7 +174,7 @@ module fes_holly_texture (
         wrapped = coordinate[9:0] & mask;
         if (clamp && coordinate < 0)
             return 0;
-        if (clamp && ($unsigned(coordinate) >> size_log) != 0)
+        if (clamp && |(coordinate & upper_mask))
             return mask;
         return flip && coordinate[size_log] ? wrapped ^ mask : wrapped;
     endfunction
@@ -539,8 +542,8 @@ module fes_holly_texture (
     wire signed [14:0] stream_y = point_mode ?
         15'($signed(point_integer[1])) >>> (4'd10-height_log) : $signed(bilinear_v[0][19:5]);
     always_ff @(posedge clk) if (stream_advance) begin
-        stream_u <= wrap_coord(stream_x, width_mask, width_log, clamp_u, flip_u);
-        stream_v <= wrap_coord(stream_y, height_mask, height_log, clamp_v, flip_v);
+        stream_u <= wrap_coord(stream_x, width_mask, width_upper, width_log, clamp_u, flip_u);
+        stream_v <= wrap_coord(stream_y, height_mask, height_upper, height_log, clamp_v, flip_v);
         stream_index <= texture_index(stream_u, stream_v);
     end
 
@@ -590,8 +593,8 @@ module fes_holly_texture (
             bilinear_v[i] <= bilinear_v[i-1];
         end
         bilinear_zero <= {bilinear_zero[1:0], bilinear_divisor[1] == 0};
-        first_right <= wrap_coord($signed(bilinear_u[0][19:5]) + 15'sd1, width_mask, width_log, clamp_u, flip_u);
-        first_lower <= wrap_coord($signed(bilinear_v[0][19:5]) + 15'sd1, height_mask, height_log, clamp_v, flip_v);
+        first_right <= wrap_coord($signed(bilinear_u[0][19:5]) + 15'sd1, width_mask, width_upper, width_log, clamp_u, flip_u);
+        first_lower <= wrap_coord($signed(bilinear_v[0][19:5]) + 15'sd1, height_mask, height_upper, height_log, clamp_v, flip_v);
         first_vq_column <= stream_u[9:1] == first_right[9:1];
         first_vq_row <= stream_v[9:1] == first_lower[9:1];
         first_quad <= !linear_texture && direct_word_base[3:0] == 0 &&
@@ -603,10 +606,10 @@ module fes_holly_texture (
     wire filter_zero = bilinear_stream ? bilinear_zero[2] : divisor == 0;
     assign tex_u = bilinear_stream ? bilinear_u[2] : sample_coord($signed(fixed_uv[0]), width_log, uv_half[0]);
     assign tex_v = bilinear_stream ? bilinear_v[2] : sample_coord($signed(fixed_uv[1]), height_log, uv_half[1]);
-    wire [9:0] next_u = wrap_coord(sample_u + 15'(request_count[0]), width_mask, width_log, clamp_u, flip_u);
-    wire [9:0] next_v = wrap_coord(sample_v + 15'(request_count[1]), height_mask, height_log, clamp_v, flip_v);
-    wire [9:0] right_u = wrap_coord(sample_u + 15'sd1, width_mask, width_log, clamp_u, flip_u);
-    wire [9:0] lower_v = wrap_coord(sample_v + 15'sd1, height_mask, height_log, clamp_v, flip_v);
+    wire [9:0] next_u = wrap_coord(sample_u + 15'(request_count[0]), width_mask, width_upper, width_log, clamp_u, flip_u);
+    wire [9:0] next_v = wrap_coord(sample_v + 15'(request_count[1]), height_mask, height_upper, height_log, clamp_v, flip_v);
+    wire [9:0] right_u = wrap_coord(sample_u + 15'sd1, width_mask, width_upper, width_log, clamp_u, flip_u);
+    wire [9:0] lower_v = wrap_coord(sample_v + 15'sd1, height_mask, height_upper, height_log, clamp_v, flip_v);
     wire [2:0] tap_count = bilinear && !quad_mode ? 3'd4 : 3'd1;
     assign advance_address = !vq && sample_state == FETCH && (!address_valid[2] || cache_ready);
 
@@ -649,8 +652,8 @@ module fes_holly_texture (
     wire fold_vq_address = vq && bilinear && sample_state == FETCH && texel_valid &&
         !filter_quad && !(&response_tap) &&
         !(decoded_vq_fill && decoded_slot(vq_next_index_byte) == decoded_write_slot);
-    wire [9:0] vq_u = wrap_coord(sample_u + 15'(address_tap[0]), width_mask, width_log, clamp_u, flip_u);
-    wire [9:0] vq_v = wrap_coord(sample_v + 15'(address_tap[1]), height_mask, height_log, clamp_v, flip_v);
+    wire [9:0] vq_u = wrap_coord(sample_u + 15'(address_tap[0]), width_mask, width_upper, width_log, clamp_u, flip_u);
+    wire [9:0] vq_v = wrap_coord(sample_v + 15'(address_tap[1]), height_mask, height_upper, height_log, clamp_v, flip_v);
     wire same_vq_column = vq_u[9:1] == right_u[9:1];
     wire same_vq_row = vq_v[9:1] == lower_v[9:1];
     wire [19:0] vq_index = texture_index(vq_u, vq_v);
