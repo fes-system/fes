@@ -628,13 +628,14 @@ void TestWorkerBeamModeWithRasterBeaconAndPoll()
 	assert(rig.present_calls.load() == 1);
 	rig.poll_underflows.store(15); // +5 underflows observed during beam frames -> cumulative 7
 
-	// Frame 2: hold raster right inside stripe 0 [0, 90) briefly, then move to safe vblank 725
-	// to prove beam_waits fires and never tears into an active stripe.
+	// Frame 2: hold raster right inside stripe 0 [0, 90) until beam_waits fires,
+	// then move to safe vblank 725 to prove beam_waits triggers without tearing an active stripe.
 	rig.SetRasterBeacon(2, 48);
 	rig.WriteCaptureRows(1, 0, 400, 320, 0x00ABCDEFu);
 	rig.SetCaptureProgress(1, 2, true, 320, 400, 400);
 	rig.CommitCapture(1, 2, 320, 400);
-	std::this_thread::sleep_for(std::chrono::milliseconds(3));
+	for (int i = 0; i < 400 && worker.Status().beam_waits < 1; ++i)
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 	rig.SetRasterBeacon(2, 725);
 	for (int i = 0; i < 400 && worker.Status().frames_presented < 2; ++i)
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -685,6 +686,52 @@ void TestWorkerBeamModeFallbackWithoutBeacon()
 	assert(rig.present_calls.load() >= 2);
 }
 
+void TestWorkerBeamModeOutOfOrderSkipsHazardousStripe()
+{
+	FakeCaptureRig rig;
+	rig.SetRasterBeacon(1, 725);
+	CpuHdmiWorker worker;
+	CpuHdmiRequest req;
+	req.action = CpuHdmiAction::start;
+	req.mode = CpuHdmiDeliveryMode::beam;
+	req.stripes = 8;
+	req.crt = CpuHdmiCrtMode::crt_full;
+	req.realtime = false;
+	req.poll_us = 20;
+	CpuHdmiStatus status;
+	assert(worker.Start(req, std::unique_ptr<CpuHdmiBackend>(new FakeCpuHdmiBackend(rig)), &status).ok());
+
+	rig.PublishCapture(0, 1, 720, 400, 0x00102030u);
+	rig.SetCaptureProgress(0, 1, true, 720, 400, 400);
+	for (int i = 0; i < 400 && worker.Status().frames_presented < 1; ++i)
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+
+	// Park raster inside stripe 0 [0, 90): out-of-order scheduling must still
+	// immediately render all 7 non-hazardous stripes (stripes 1..7) before waiting on stripe 0.
+	rig.SetRasterBeacon(2, 30);
+	rig.WriteCaptureRows(1, 0, 400, 720, 0x0080A0C0u);
+	rig.SetCaptureProgress(1, 2, true, 720, 400, 400);
+	rig.CommitCapture(1, 2, 720, 400);
+	for (int i = 0; i < 400 && (worker.Status().stripes_rendered < 15 || worker.Status().beam_waits < 1); ++i)
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	const CpuHdmiStatus mid = worker.Status();
+	assert(mid.stripes_rendered == 15);
+	assert(mid.beam_waits == 1);
+	assert(mid.frames_presented == 1);
+
+	// Advance raster out of stripe 0 -> frame 2 completes cleanly.
+	rig.SetRasterBeacon(2, 725);
+	for (int i = 0; i < 400 && worker.Status().frames_presented < 2; ++i)
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+
+	const CpuHdmiStatus stopped = worker.Stop();
+	assert(stopped.state == "stopped");
+	assert(stopped.frames_presented >= 2);
+	assert(stopped.stripes_rendered >= 16);
+	assert(stopped.beam_waits == 1);
+	assert(stopped.min_beam_margin_lines > 0);
+}
+
 } // namespace
 
 int main()
@@ -697,6 +744,7 @@ int main()
 	TestWorkerStripeModeWithHardwareProgress();
 	TestWorkerBeamModeWithRasterBeaconAndPoll();
 	TestWorkerBeamModeFallbackWithoutBeacon();
+	TestWorkerBeamModeOutOfOrderSkipsHazardousStripe();
 	std::puts("cpu_hdmi_test: passed");
 	return 0;
 }

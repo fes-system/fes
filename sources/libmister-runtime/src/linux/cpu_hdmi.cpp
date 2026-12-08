@@ -330,7 +330,7 @@ bool ChooseStripeCandidate(const CpuHdmiMapping& mapping, std::uint32_t initial[
 		const CaptureProgress prog = ReadCaptureProgress(trailer);
 		if (!prog.valid) continue;
 		if (seen_hw_progress) *seen_hw_progress = true;
-		if (!prog.frame_valid || prog.write_line == 0) continue;
+		if (!prog.frame_valid) continue;
 		if (prog.width == 0 || prog.width > CpuHdmiScaler::kMaxSourceWidth ||
 			prog.height == 0 || prog.height > CpuHdmiScaler::kMaxSourceHeight)
 			continue;
@@ -630,34 +630,49 @@ void ApplyCrtMaskAndBloomRow(const std::uint32_t* scaled, std::uint8_t scan_gain
 	const std::uint32_t* h0, const std::uint32_t* h1, const std::uint32_t* h2,
 	const std::uint32_t* h3, const std::uint32_t* h4, std::uint32_t* out)
 {
+	unsigned bx = 0;
 #if defined(__aarch64__)
 	const uint8x16_t scan_v = vdupq_n_u8(scan_gain);
 	const uint32x4_t alpha_mask = vdupq_n_u32(CpuHdmiScaler::kOpaqueAlphaMask);
-	for (unsigned bx = 0; bx < CpuHdmiScaler::kBloomWidth; ++bx) {
-		const unsigned x = bx * 4;
-		// Load 4 masked output pixels (1 block wide) and apply mask + scanline.
-		const uint8x16_t p = vld1q_u8(reinterpret_cast<const std::uint8_t*>(scaled + x));
-		const uint8x16_t m = vld1q_u8(reinterpret_cast<const std::uint8_t*>(mask + x));
-		uint8x16_t base = NeonScaleBytes(p, m);
-		if (scan_gain != 255u) base = NeonScaleBytes(base, scan_v);
+	const uint8x8_t strength_v = vdup_n_u8(kCrtBloomStrength);
+	const bool apply_scan = (scan_gain != 255u);
+	for (; bx + 4 <= CpuHdmiScaler::kBloomWidth; bx += 4) {
+		const uint8x16_t hm2 = vld1q_u8(reinterpret_cast<const std::uint8_t*>(h0 + bx));
+		const uint8x16_t hm1 = vld1q_u8(reinterpret_cast<const std::uint8_t*>(h1 + bx));
+		const uint8x16_t hc = vld1q_u8(reinterpret_cast<const std::uint8_t*>(h2 + bx));
+		const uint8x16_t hp1 = vld1q_u8(reinterpret_cast<const std::uint8_t*>(h3 + bx));
+		const uint8x16_t hp2 = vld1q_u8(reinterpret_cast<const std::uint8_t*>(h4 + bx));
 
-		// Vertical 5-tap tent on block bx across rows h0..h4 (scalar/tiny 4-byte sum -> replicate x4).
-		const std::uint32_t t0 = h0[bx], t1 = h1[bx], t2 = h2[bx], t3 = h3[bx], t4 = h4[bx];
-		std::uint32_t halo = 0;
-		for (unsigned s = 0; s <= 16; s += 8) {
-			const unsigned sum = ((t0 >> s) & 0xFFu) + 4u * ((t1 >> s) & 0xFFu) +
-				6u * ((t2 >> s) & 0xFFu) + 4u * ((t3 >> s) & 0xFFu) + ((t4 >> s) & 0xFFu);
-			const unsigned vblur = (sum + 8u) >> 4;
-			const unsigned hval = (vblur * kCrtBloomStrength + 128u) >> 8;
-			halo |= (hval << s);
-		}
-		const uint8x16_t halo_v = vreinterpretq_u8_u32(vdupq_n_u32(halo));
-		const uint8x16_t lit = vqaddq_u8(base, halo_v);
-		vst1q_u32(out + x, vorrq_u32(vreinterpretq_u32_u8(lit), alpha_mask));
+		const uint16x8_t sum_lo = vmlaq_n_u16(
+			vmlaq_n_u16(vaddl_u8(vget_low_u8(hm2), vget_low_u8(hp2)),
+				vaddl_u8(vget_low_u8(hm1), vget_low_u8(hp1)), 4),
+			vmovl_u8(vget_low_u8(hc)), 6);
+		const uint16x8_t sum_hi = vmlaq_n_u16(
+			vmlaq_n_u16(vaddl_u8(vget_high_u8(hm2), vget_high_u8(hp2)),
+				vaddl_u8(vget_high_u8(hm1), vget_high_u8(hp1)), 4),
+			vmovl_u8(vget_high_u8(hc)), 6);
+		const uint8x8_t vb_lo = vrshrn_n_u16(sum_lo, 4);
+		const uint8x8_t vb_hi = vrshrn_n_u16(sum_hi, 4);
+		const uint8x8_t hl_lo = vrshrn_n_u16(vmull_u8(vb_lo, strength_v), 8);
+		const uint8x8_t hl_hi = vrshrn_n_u16(vmull_u8(vb_hi, strength_v), 8);
+		const uint32x4_t halo4 = vreinterpretq_u32_u8(vcombine_u8(hl_lo, hl_hi));
+
+		auto emit_block = [&](unsigned x, uint32x4_t halo_vec) {
+			const uint8x16_t p = vld1q_u8(reinterpret_cast<const std::uint8_t*>(scaled + x));
+			const uint8x16_t m = vld1q_u8(reinterpret_cast<const std::uint8_t*>(mask + x));
+			uint8x16_t base = NeonScaleBytes(p, m);
+			if (apply_scan) base = NeonScaleBytes(base, scan_v);
+			const uint8x16_t lit = vqaddq_u8(base, vreinterpretq_u8_u32(halo_vec));
+			vst1q_u32(out + x, vorrq_u32(vreinterpretq_u32_u8(lit), alpha_mask));
+		};
+		emit_block((bx + 0u) * 4u, vdupq_laneq_u32(halo4, 0));
+		emit_block((bx + 1u) * 4u, vdupq_laneq_u32(halo4, 1));
+		emit_block((bx + 2u) * 4u, vdupq_laneq_u32(halo4, 2));
+		emit_block((bx + 3u) * 4u, vdupq_laneq_u32(halo4, 3));
 	}
-#else
+#endif
 	const std::uint32_t scan_word = PackRgbGain(scan_gain, scan_gain, scan_gain);
-	for (unsigned bx = 0; bx < CpuHdmiScaler::kBloomWidth; ++bx) {
+	for (; bx < CpuHdmiScaler::kBloomWidth; ++bx) {
 		const std::uint32_t t0 = h0[bx], t1 = h1[bx], t2 = h2[bx], t3 = h3[bx], t4 = h4[bx];
 		std::uint32_t halo = 0;
 		for (unsigned s = 0; s <= 16; s += 8) {
@@ -674,7 +689,6 @@ void ApplyCrtMaskAndBloomRow(const std::uint32_t* scaled, std::uint8_t scan_gain
 			out[x + k] = AddPixelSaturating(px, halo);
 		}
 	}
-#endif
 }
 
 void ComputeAxisSample(unsigned o, unsigned src_len, unsigned dst_len, CpuHdmiScaleMode mode,
@@ -925,14 +939,30 @@ void CpuHdmiScaler::ScaleBand(const volatile std::uint32_t* src, unsigned src_st
 
 	if (crt == CpuHdmiCrtMode::crt_full) {
 		unsigned next_r = (oy_begin >= kBloomRadiusY) ? (oy_begin - kBloomRadiusY) : 0u;
+		unsigned last_bloom_sy = ~0u;
+		unsigned last_bloom_ring = 0u;
 		for (unsigned oy = oy_begin; oy < clamped_end; ++oy) {
 			const unsigned need_r = std::min(kPictureHeight - 1u, oy + kBloomRadiusY);
 			while (next_r <= need_r) {
 				const unsigned ring_idx = next_r % kBloomRingRows;
-				ScaleOutputRowUnmasked(src, src_stride_words, w, mode, next_r,
-					h_slot_sy, &prev_single_sy, scaled_ring_[ring_idx]);
-				ExtractBrightRow(scaled_ring_[ring_idx], bloom_bright_);
-				BlurBloomHoriz(bloom_bright_, bloom_h_ring_[ring_idx]);
+				const unsigned y0 = y_idx0_[next_r];
+				const unsigned y1 = y_idx1_[next_r];
+				const std::uint16_t yw = y_w_[next_r];
+				const bool single_row = (yw == 0 || y0 == y1);
+				if (ring_idx == last_bloom_ring) last_bloom_sy = ~0u;
+				if (single_row && y0 == last_bloom_sy) {
+					std::memcpy(scaled_ring_[ring_idx], scaled_ring_[last_bloom_ring],
+						kPictureWidth * sizeof(std::uint32_t));
+					std::memcpy(bloom_h_ring_[ring_idx], bloom_h_ring_[last_bloom_ring],
+						kBloomWidth * sizeof(std::uint32_t));
+				} else {
+					ScaleOutputRowUnmasked(src, src_stride_words, w, mode, next_r,
+						h_slot_sy, &prev_single_sy, scaled_ring_[ring_idx]);
+					ExtractBrightRow(scaled_ring_[ring_idx], bloom_bright_);
+					BlurBloomHoriz(bloom_bright_, bloom_h_ring_[ring_idx]);
+				}
+				last_bloom_sy = single_row ? y0 : ~0u;
+				last_bloom_ring = ring_idx;
 				++next_r;
 			}
 			const unsigned r0 = (oy >= 4u) ? (oy - 4u) : 0u;
@@ -1273,101 +1303,209 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 		bool frame_raced = false;
 		std::uint64_t total_scale_ns = 0;
 
-		for (unsigned s = 0; s < stripes; ++s) {
-			const unsigned oy_begin = (s * CpuHdmiScaler::kPictureHeight) / stripes;
-			const unsigned oy_end = ((s + 1u) * CpuHdmiScaler::kPictureHeight) / stripes;
-			unsigned sy_begin = 0, sy_end = 0;
-			CpuHdmiScaler::SourceRowsForBand(frame.height, request.scale, request.crt,
-				oy_begin, oy_end, &sy_begin, &sy_end);
+		if (use_beam_direct) {
+			struct BeamStripeState {
+				unsigned oy_begin = 0;
+				unsigned oy_end = 0;
+				unsigned sy_begin = 0;
+				unsigned sy_end = 0;
+				bool ready = false;
+				std::uint64_t ready_ns = 0;
+				bool beam_waited = false;
+				std::uint64_t beam_wait_start_ns = 0;
+			};
+			BeamStripeState plan[16];
+			for (unsigned s = 0; s < stripes; ++s) {
+				plan[s].oy_begin = (s * CpuHdmiScaler::kPictureHeight) / stripes;
+				plan[s].oy_end = ((s + 1u) * CpuHdmiScaler::kPictureHeight) / stripes;
+				CpuHdmiScaler::SourceRowsForBand(frame.height, request.scale, request.crt,
+					plan[s].oy_begin, plan[s].oy_end, &plan[s].sy_begin, &plan[s].sy_end);
+			}
+			std::uint32_t remaining_mask = (1u << stripes) - 1u;
+			bool stripe_wait_active = false;
+			std::uint64_t stripe_wait_start_ns = 0;
 
-			// Wait for the capture writer to finish the required source rows for this stripe.
-			const std::uint64_t sw_start_ns = NowNs();
-			bool stripe_waited = false;
-			while (!stop_requested_.load(std::memory_order_acquire)) {
+			while (remaining_mask != 0 && !stop_requested_.load(std::memory_order_acquire)) {
 				const std::uint32_t commit = LoadTrailerSequence(cap_trailer);
 				if (commit == frame.sequence && cap_trailer[4] == kCaptureMagic) {
 					frame.in_progress = false;
 					frame.write_line = frame.height;
-					break;
-				}
-				const CaptureProgress prog = ReadCaptureProgress(cap_trailer);
-				if (!prog.valid || prog.token != frame.sequence ||
-					prog.width != frame.width || prog.height != frame.height) {
-					frame_raced = true;
-					break;
-				}
-				if (prog.write_line >= sy_end) break;
-				stripe_waited = true;
-				std::this_thread::sleep_for(std::chrono::microseconds(spin_sleep_us));
-			}
-			if (frame_raced || stop_requested_.load(std::memory_order_acquire)) break;
-
-			const std::uint64_t stripe_ready_ns = NowNs();
-			if (stripe_waited) {
-				std::lock_guard<std::mutex> lock(mutex_);
-				RecordStage(&status_.stripe_wait,
-					stripe_ready_ns >= sw_start_ns ? stripe_ready_ns - sw_start_ns : 0);
-			}
-
-			// Avoid racing ahead of or on top of the active HDMI scanout beam in beam mode.
-			if (use_beam_direct) {
-				const std::uint64_t bw_start_ns = NowNs();
-				std::uint32_t est_v = raster.Update(mapping.capture_trailers[0], bw_start_ns);
-				bool waited_beam = false;
-				while (raster.active && IsBeamHazard(est_v, oy_begin, oy_end) &&
-					!stop_requested_.load(std::memory_order_acquire)) {
-					if (!waited_beam) {
-						waited_beam = true;
-						std::lock_guard<std::mutex> lock(mutex_);
-						++status_.beam_waits;
+				} else {
+					const CaptureProgress prog = ReadCaptureProgress(cap_trailer);
+					if (!prog.valid || prog.token != frame.sequence ||
+						prog.width != frame.width || prog.height != frame.height) {
+						frame_raced = true;
+						break;
 					}
-					const std::uint64_t now = NowNs();
-					if (now >= bw_start_ns && now - bw_start_ns >= kBeamHazardTimeoutNs) break;
-					std::this_thread::sleep_for(std::chrono::microseconds(spin_sleep_us));
-					est_v = raster.Update(mapping.capture_trailers[0], NowNs());
+					frame.write_line = prog.write_line;
 				}
-				if (stop_requested_.load(std::memory_order_acquire)) break;
-				if (waited_beam) {
-					const std::uint64_t bw_end_ns = NowNs();
+
+				const std::uint64_t now_ns = NowNs();
+				const std::uint32_t est_v = raster.Update(mapping.capture_trailers[0], now_ns);
+				int chosen = -1;
+				bool any_ready = false;
+				for (unsigned s = 0; s < stripes; ++s) {
+					if ((remaining_mask & (1u << s)) == 0) continue;
+					BeamStripeState& st = plan[s];
+					if (!st.ready && (!frame.in_progress || frame.write_line >= st.sy_end)) {
+						st.ready = true;
+						st.ready_ns = now_ns;
+					}
+					if (!st.ready) continue;
+					any_ready = true;
+					if (chosen < 0) {
+						const bool hazard =
+							raster.active && IsBeamHazard(est_v, st.oy_begin, st.oy_end);
+						const bool timed_out = st.beam_waited &&
+							(now_ns >= st.beam_wait_start_ns) &&
+							(now_ns - st.beam_wait_start_ns >= kBeamHazardTimeoutNs);
+						if (!hazard || timed_out) chosen = static_cast<int>(s);
+					}
+				}
+
+				if (chosen < 0) {
+					if (any_ready) {
+						if (stripe_wait_active) {
+							stripe_wait_active = false;
+							std::lock_guard<std::mutex> lock(mutex_);
+							RecordStage(&status_.stripe_wait,
+								now_ns >= stripe_wait_start_ns ? now_ns - stripe_wait_start_ns : 0);
+						}
+						unsigned newly_waited = 0;
+						for (unsigned s = 0; s < stripes; ++s) {
+							if ((remaining_mask & (1u << s)) == 0) continue;
+							BeamStripeState& st = plan[s];
+							if (st.ready && !st.beam_waited) {
+								st.beam_waited = true;
+								st.beam_wait_start_ns = now_ns;
+								++newly_waited;
+							}
+						}
+						if (newly_waited > 0) {
+							std::lock_guard<std::mutex> lock(mutex_);
+							status_.beam_waits += newly_waited;
+						}
+					} else if (!stripe_wait_active) {
+						stripe_wait_active = true;
+						stripe_wait_start_ns = now_ns;
+					}
+					std::this_thread::sleep_for(std::chrono::microseconds(spin_sleep_us));
+					continue;
+				}
+
+				BeamStripeState& st = plan[static_cast<unsigned>(chosen)];
+				if (stripe_wait_active) {
+					stripe_wait_active = false;
 					std::lock_guard<std::mutex> lock(mutex_);
-					RecordStage(&status_.beam_wait, bw_end_ns >= bw_start_ns ? bw_end_ns - bw_start_ns : 0);
+					RecordStage(&status_.stripe_wait,
+						now_ns >= stripe_wait_start_ns ? now_ns - stripe_wait_start_ns : 0);
+				}
+				if (st.beam_waited) {
+					std::lock_guard<std::mutex> lock(mutex_);
+					RecordStage(&status_.beam_wait,
+						now_ns >= st.beam_wait_start_ns ? now_ns - st.beam_wait_start_ns : 0);
 				}
 				if (raster.active) {
-					const std::int32_t margin = BeamSafetyMargin(est_v, oy_begin, oy_end);
+					const std::int32_t margin = BeamSafetyMargin(est_v, st.oy_begin, st.oy_end);
 					if (!has_margin_sample || margin < min_beam_margin) {
 						has_margin_sample = true;
 						min_beam_margin = margin;
 					}
 				}
-			}
 
-			const std::uint64_t scale_s0 = NowNs();
-			scaler.ScaleBand(mapping.capture_slots[frame.slot_index],
-				CpuHdmiScaler::kCaptureStrideWords, frame.width, frame.height,
-				request.scale, request.crt, mapping.scanout_slots[target_slot],
-				CpuHdmiScaler::kOutStrideWords, oy_begin, oy_end);
-			WindowWriteFence();
-			const std::uint64_t scale_s1 = NowNs();
-			total_scale_ns += (scale_s1 >= scale_s0) ? (scale_s1 - scale_s0) : 0;
+				const std::uint64_t scale_s0 = NowNs();
+				scaler.ScaleBand(mapping.capture_slots[frame.slot_index],
+					CpuHdmiScaler::kCaptureStrideWords, frame.width, frame.height,
+					request.scale, request.crt, mapping.scanout_slots[target_slot],
+					CpuHdmiScaler::kOutStrideWords, st.oy_begin, st.oy_end);
+				WindowWriteFence();
+				const std::uint64_t scale_s1 = NowNs();
+				total_scale_ns += (scale_s1 >= scale_s0) ? (scale_s1 - scale_s0) : 0;
 
-			// Verify capture slot was not overwritten mid-stripe.
-			const std::uint32_t after_commit = LoadTrailerSequence(cap_trailer);
-			if (after_commit != frame.sequence) {
-				const CaptureProgress after_prog = ReadCaptureProgress(cap_trailer);
-				if (!after_prog.valid || after_prog.token != frame.sequence) {
-					frame_raced = true;
-					break;
+				const std::uint32_t after_commit = LoadTrailerSequence(cap_trailer);
+				if (after_commit != frame.sequence) {
+					const CaptureProgress after_prog = ReadCaptureProgress(cap_trailer);
+					if (!after_prog.valid || after_prog.token != frame.sequence) {
+						frame_raced = true;
+						break;
+					}
+				}
+
+				remaining_mask &= ~(1u << static_cast<unsigned>(chosen));
+				std::lock_guard<std::mutex> lock(mutex_);
+				++status_.stripes_rendered;
+				RecordStage(&status_.stripe_to_scanout,
+					scale_s1 >= st.ready_ns ? scale_s1 - st.ready_ns : 0);
+				if (has_margin_sample) status_.min_beam_margin_lines = min_beam_margin;
+				if (raster.active) {
+					status_.hardware_raster_beacon = true;
+					status_.last_raster_v = raster.last_raw_v;
 				}
 			}
+		} else {
+			for (unsigned s = 0; s < stripes; ++s) {
+				const unsigned oy_begin = (s * CpuHdmiScaler::kPictureHeight) / stripes;
+				const unsigned oy_end = ((s + 1u) * CpuHdmiScaler::kPictureHeight) / stripes;
+				unsigned sy_begin = 0, sy_end = 0;
+				CpuHdmiScaler::SourceRowsForBand(frame.height, request.scale, request.crt,
+					oy_begin, oy_end, &sy_begin, &sy_end);
 
-			std::lock_guard<std::mutex> lock(mutex_);
-			++status_.stripes_rendered;
-			RecordStage(&status_.stripe_to_scanout,
-				scale_s1 >= stripe_ready_ns ? scale_s1 - stripe_ready_ns : 0);
-			if (has_margin_sample) status_.min_beam_margin_lines = min_beam_margin;
-			if (raster.active) {
-				status_.hardware_raster_beacon = true;
-				status_.last_raster_v = raster.last_raw_v;
+				// Wait for the capture writer to finish the required source rows for this stripe.
+				const std::uint64_t sw_start_ns = NowNs();
+				bool stripe_waited = false;
+				while (!stop_requested_.load(std::memory_order_acquire)) {
+					const std::uint32_t commit = LoadTrailerSequence(cap_trailer);
+					if (commit == frame.sequence && cap_trailer[4] == kCaptureMagic) {
+						frame.in_progress = false;
+						frame.write_line = frame.height;
+						break;
+					}
+					const CaptureProgress prog = ReadCaptureProgress(cap_trailer);
+					if (!prog.valid || prog.token != frame.sequence ||
+						prog.width != frame.width || prog.height != frame.height) {
+						frame_raced = true;
+						break;
+					}
+					if (prog.write_line >= sy_end) break;
+					stripe_waited = true;
+					std::this_thread::sleep_for(std::chrono::microseconds(spin_sleep_us));
+				}
+				if (frame_raced || stop_requested_.load(std::memory_order_acquire)) break;
+
+				const std::uint64_t stripe_ready_ns = NowNs();
+				if (stripe_waited) {
+					std::lock_guard<std::mutex> lock(mutex_);
+					RecordStage(&status_.stripe_wait,
+						stripe_ready_ns >= sw_start_ns ? stripe_ready_ns - sw_start_ns : 0);
+				}
+
+				const std::uint64_t scale_s0 = NowNs();
+				scaler.ScaleBand(mapping.capture_slots[frame.slot_index],
+					CpuHdmiScaler::kCaptureStrideWords, frame.width, frame.height,
+					request.scale, request.crt, mapping.scanout_slots[target_slot],
+					CpuHdmiScaler::kOutStrideWords, oy_begin, oy_end);
+				WindowWriteFence();
+				const std::uint64_t scale_s1 = NowNs();
+				total_scale_ns += (scale_s1 >= scale_s0) ? (scale_s1 - scale_s0) : 0;
+
+				// Verify capture slot was not overwritten mid-stripe.
+				const std::uint32_t after_commit = LoadTrailerSequence(cap_trailer);
+				if (after_commit != frame.sequence) {
+					const CaptureProgress after_prog = ReadCaptureProgress(cap_trailer);
+					if (!after_prog.valid || after_prog.token != frame.sequence) {
+						frame_raced = true;
+						break;
+					}
+				}
+
+				std::lock_guard<std::mutex> lock(mutex_);
+				++status_.stripes_rendered;
+				RecordStage(&status_.stripe_to_scanout,
+					scale_s1 >= stripe_ready_ns ? scale_s1 - stripe_ready_ns : 0);
+				if (raster.active) {
+					status_.hardware_raster_beacon = true;
+					status_.last_raster_v = raster.last_raw_v;
+				}
 			}
 		}
 
