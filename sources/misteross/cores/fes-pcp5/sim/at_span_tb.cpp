@@ -116,7 +116,7 @@ struct Machine : GuestMemory {
             if constexpr (paged) {
                 check(rtl.cr3==directory && rtl.pc==span_base+sampled_eip,"wrong paged span context");
                 if (rtl.fetch_translation_hit) {
-                    check((rtl.fetch_phys&~15u)==(sampled_eip&~15u),"paged span fetch did not translate to its physical page");
+                    check((rtl.fetch_phys&~15u)==(rtl.fetch_eip&~15u),"paged span fetch did not translate to its physical page");
                     ++record.translated_fetch_cycles;
                 }
                 if (rtl.data_valid)

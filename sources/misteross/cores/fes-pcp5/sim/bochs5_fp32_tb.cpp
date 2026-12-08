@@ -125,6 +125,11 @@ class Comparison {
         require(event.retired && event.events.empty(), "oracle setup");
         present(d, op);
         tick(d);
+        // An integer instruction retires from execute one clock after issue.
+        if (d.integer_busy) {
+            present(d, {});
+            tick(d);
+        }
         require(d.retire_count == 1 && !d.stopped, "RTL setup");
         present(d, {});
         tick(d);

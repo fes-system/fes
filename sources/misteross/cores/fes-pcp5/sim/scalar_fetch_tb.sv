@@ -18,7 +18,7 @@ module scalar_fetch_tb;
     logic [31:0] pc, eip, eax, mem_addr;
     logic [15:0] port;
     logic [1:0] retired;
-    logic if_valid, mem_valid, io_valid, io_write, stopped;
+    logic if_valid, mem_valid, mem_fetch_hold, io_valid, io_write, stopped;
     localparam logic [31:0] TARGET = 32'h0010001e;
     localparam logic [27:0] HEAD = TARGET[31:4];
     localparam logic [27:0] AHEAD = HEAD + 1'b1;
@@ -34,7 +34,7 @@ module scalar_fetch_tb;
         .scalar_fetch_low,.scalar_meta_bytes,
 `endif
         .clk,.reset,.pc,.head(translate(pc[31:4])),.ahead(translate(pc[31:4]+28'd1)),.head_valid(1'b1),.ahead_valid(1'b1),
-        .snoop,.snoop_line,.store_pulse,.store_line,.data_valid(mem_valid),.data_ready(mem_ready && mem_valid),
+        .snoop,.snoop_line,.store_pulse,.store_line,.data_valid(mem_fetch_hold),.data_ready(mem_ready && mem_valid),
         .if_valid,.requested_line(requested),.if_ready,.if_data,.insn_bytes(bytes),.insn_count(count),.insn_tail,.insn_extent,
         .insn_any,.insn_full,.insn_locked,.insn_held_count
     );
@@ -42,9 +42,9 @@ module scalar_fetch_tb;
 `ifdef PCP5_HIGH_CLOCK
         .scalar_fetch_low,.scalar_meta_bytes,
 `endif
-        .mem_lock(),.mem_user(),.mem_write_intent(),
+        .mem_lock(),.mem_user(),.mem_write_intent(),.mem_fetch_hold,.speculative(),
         .irq_enter(1'b0),.irq_vector(8'd0),.irq_shadow(),.x87_irq13(),.last_vector(),
-        .clk,.protected_irq_enable(),.fetch_required(),.reset,.pair_enable(1'b0),.fetch_addr(pc),.eip,.fetch_base(),.insn_bytes(bytes),.insn_count(count),
+        .clk,.protected_irq_enable(),.fetch_required(),.reset,.pair_enable(1'b0),.fetch_addr(pc),.eip,.commit_eip(),.fetch_base(),.insn_bytes(bytes),.insn_count(count),
         .insn_tail,.insn_extent,.insn_any,.insn_full,.insn_locked,.insn_held_count,
         .front_block,.fetch_invalidate(store_pulse || snoop),
         .mem_valid,.mem_write(),.mem_addr,.mem_wdata(),.mem_be(),.mem_span(),.mem_ready,.mem_fault(1'b0),

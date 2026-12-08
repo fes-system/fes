@@ -60,7 +60,7 @@ static void addressing_and_faults() {
 
     Machine vf({0x40,0x89,0x0b,0xf4});
     vf.step(16,false);
-    check(vf.cpu.mem_valid && vf.cpu.mem_write && vf.reg(0)==0 && vf.cpu.pc==0, "pair held during wait");
+    check(vf.cpu.mem_valid && vf.cpu.mem_write && vf.reg(0)==0 && !vf.cpu.retire_count, "pair held during wait");
     vf.step(16,true,true);
     check(vf.cpu.stop_reason==2 && vf.cpu.pc==1 && vf.reg(0)==1 && vf.writes==0 &&
           vf.cpu.retire_count==1 && vf.cpu.retire_pc0==0, "precise second-slot fault");
@@ -133,18 +133,14 @@ static void shifts_and_memory_alu() {
     check(!immediate.cpu.retire_count && immediate.cpu.pc==5 && immediate.reg(0)==2,
           "C1 consumed a missing count byte");
     immediate.step();
-    check(immediate.cpu.retire_count==1 && immediate.cpu.pc==8 && immediate.reg(0)==0,
-          "C1 masked count or dependent JZ boundary");
-    immediate.step();
-    check(immediate.cpu.pc==11, "JZ lost the committed shift result");
+    check(immediate.cpu.retire_count==2 && immediate.cpu.pc==11 && immediate.reg(0)==0,
+          "C1 masked count, or the paired JZ lost the shift result");
 
     Machine implicit({0xb8,1,0,0,0, 0xd1,0xc8, 0x72,1, 0xf4,0xf4}); // ROR EAX,1; JC
     implicit.step(5);
     implicit.step();
-    check(implicit.cpu.retire_count==1 && implicit.cpu.pc==7 && implicit.reg(0)==0x80000000,
-          "D1 count depended on the following opcode or crossed the JC boundary");
-    implicit.step();
-    check(implicit.cpu.pc==10, "JC lost the committed rotate carry");
+    check(implicit.cpu.retire_count==2 && implicit.cpu.pc==10 && implicit.reg(0)==0x80000000,
+          "D1 count depended on the following opcode, or the paired JC lost the rotate carry");
 
     for (const Bytes& code : {Bytes{0x66,0xc1,0xe0,3}, Bytes{0xc1,0x20,3}, Bytes{0xd3,0xe0}}) {
         Machine unsupported(code);
@@ -167,11 +163,8 @@ static void conditional_branch_pairs() {
 
     Machine parity({0x31,0xc0, 0x7a,1, 0xf4,0xf4}); // XOR EAX,EAX; JP
     parity.step();
-    check(parity.cpu.retire_count==1 && parity.cpu.pc==2 && (parity.cpu.eflags & 4),
-          "dependent parity branch retired with U");
-    parity.step();
-    check(parity.cpu.retire_count==1 && parity.cpu.retire_pc0==2 && parity.cpu.pc==5,
-          "JP did not branch on committed parity");
+    check(parity.cpu.retire_count==2 && parity.cpu.retire_pc1==2 && parity.cpu.pc==5 && (parity.cpu.eflags & 4),
+          "paired JP did not branch on U's parity");
 
     Machine independent({0x40, 0x73,1, 0xf4,0xf4}); // INC EAX preserves CF; JNC
     independent.step();
@@ -183,10 +176,8 @@ static void conditional_branch_pairs() {
     check(load.cpu.pc==0 && !load.cpu.retire_count && load.cpu.eflags==2 && load.cpu.stop_reason==2,
           "faulting memory compare committed its flags or branch");
     load.resume(0); load.step();
-    check(load.cpu.retire_count==1 && load.cpu.pc==3 && (load.cpu.eflags & 0x40),
-          "retried compare crossed its branch boundary");
-    load.step();
-    check(load.cpu.pc==6, "JZ did not use the successfully retried compare");
+    check(load.cpu.retire_count==2 && load.cpu.pc==6 && (load.cpu.eflags & 0x40),
+          "paired JZ did not use the successfully retried compare");
 }
 
 struct State {
@@ -218,7 +209,7 @@ static uint32_t alu(State& s, unsigned op, uint32_t a, uint32_t b) {
     return value;
 }
 
-static void randomized_oracle(bool pairing) {
+static void randomized_oracle(bool pairing, bool overlap) {
     std::mt19937 rng(0x50435035);
     State s;
     Bytes stream;
@@ -253,13 +244,16 @@ static void randomized_oracle(bool pairing) {
     }
     stream.push_back(0xf4);
     Machine m(stream,pairing);
+    // With overlap the next packet decodes while this one executes, so pc
+    // runs ahead of the committed state checked here.
+    m.overlap=overlap;
     unsigned count=0;
     while (count < accepted.size()) {
         m.step();
         check(m.cpu.retire_count && m.cpu.retire_count <= (pairing?2:1), "random retirement count");
         count+=m.cpu.retire_count;
         const State& expected=accepted.at(count-1);
-        check(m.cpu.pc==expected.next && m.cpu.eflags==expected.flags,"random PC and flags");
+        check((overlap || m.cpu.pc==expected.next) && m.cpu.eflags==expected.flags,"random PC and flags");
         for (unsigned reg=0;reg<8;++reg)
             check(m.reg(reg)==expected.g[reg],"random register state");
     }
@@ -330,9 +324,11 @@ int main() {
         conditional_branch_pairs();
         stack_restart();
         stack_frame_and_indirect_control();
-        randomized_oracle(false);
-        randomized_oracle(true);
-        std::puts("PASS PCP5 U/V integer issue: precise faults, original x86, 12000 differential instructions");
+        for (bool overlap : {false,true}) {
+            randomized_oracle(false,overlap);
+            randomized_oracle(true,overlap);
+        }
+        std::puts("PASS PCP5 U/V integer issue: precise faults, original x86, 24000 differential instructions");
     } catch (const std::exception& error) {
         std::fprintf(stderr,"FAIL: %s\n",error.what());
         return 1;

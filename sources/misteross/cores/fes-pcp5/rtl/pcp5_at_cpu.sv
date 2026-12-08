@@ -64,6 +64,11 @@ module pcp5_at_cpu #(
     logic [1:0] exec_reason;
     logic cpu_user, tlb_flush;
     logic boundary, cpu_inflight, protected_irq_enable, access_wait, irq_shadow, interrupt_stop, inta_pending;
+    logic cpu_fetch_hold, speculative;
+    // pc and eip report the oldest instruction not yet retired. Fetch runs
+    // ahead of it while a packet occupies integer execute.
+    logic [31:0] fetch_pc, fetch_eip;
+    assign pc = speculative ? fetch_base + eip : fetch_pc;
     // Capture a level at a free architectural boundary. Once acknowledged by
     // the PIC the level may drop before the motherboard returns its vector.
     wire irq_eligible = !hold && !reset && !cpu_reset && !interrupt_stop &&
@@ -88,7 +93,8 @@ module pcp5_at_cpu #(
             access_wait <= (io_valid && !io_ready) || (cpu_valid && !cpu_ready);
         end
     end
-    assign stopped = fetch_mmio || unhandled_fetch_fault || protected_irq || interrupt_stop || exec_stopped;
+    assign stopped = ((fetch_mmio || unhandled_fetch_fault) && !speculative) ||
+                     protected_irq || interrupt_stop || exec_stopped;
     // A registered CPU fault retains its reason if an interrupt arrives on
     // the edge immediately after the fault. Keep live decode out of IRQ admission.
     assign stop_reason = fetch_mmio ? 2'd1 : unhandled_fetch_fault ? 2'd2 : exec_stopped ? exec_reason :
@@ -101,15 +107,19 @@ module pcp5_at_cpu #(
     // front, check IRQ eligibility in parallel with that fetch check. PIC
     // acknowledgement still uses the fully qualified architectural boundary.
     wire front_irq = FETCH_PIPELINE ? irq_eligible : irq_boundary;
-    wire front_block = interrupt_stop || front_irq || inta_pending ||
+    // A boundary exists only once integer execute is empty. Stop decode for
+    // an enabled request so a continuous packet stream still presents one.
+    wire irq_drain = flat_active && intr && eflags[9] && !irq_shadow && !hold;
+    wire front_block = interrupt_stop || front_irq || irq_drain || inta_pending ||
                        (FETCH_PIPELINE && !fetch_executable);
     pcp5_system_exec engine (
 `ifdef PCP5_HIGH_CLOCK
         .scalar_fetch_low,.scalar_meta_bytes,
 `endif
-        .clk,.reset(reset || cpu_reset),.pair_enable(pair_enable && !a20m),.fetch_addr(pc),.eip,.fetch_base,.insn_bytes(bytes),
+        .clk,.reset(reset || cpu_reset),.pair_enable(pair_enable && !a20m),.fetch_addr(fetch_pc),.eip(fetch_eip),.commit_eip(eip),.fetch_base,.insn_bytes(bytes),
         .insn_count(count),.insn_tail,.insn_extent,.insn_any,.insn_full,.insn_locked,.insn_held_count,
         .front_block,.fetch_invalidate,.mem_valid(cpu_valid),.mem_write(cpu_write),.mem_lock,
+        .mem_fetch_hold(cpu_fetch_hold),.speculative,
         .mem_write_intent(cpu_write_intent),
         .mem_addr(cpu_addr),.mem_wdata(cpu_wdata),.mem_be(cpu_be),.mem_span(cpu_span),.fetch_required,
         .mem_ready(cpu_ready),.mem_fault(cpu_fault),.mem_user(cpu_user),.mem_rdata(cpu_rdata),
@@ -123,14 +133,14 @@ module pcp5_at_cpu #(
 `ifdef PCP5_HIGH_CLOCK
         .scalar_fetch_low,.scalar_meta_bytes,
 `endif
-        .clk,.reset(reset || (cpu_reset && idle)),.hold(hold || cpu_reset),.a20m,.idle,.cpu_inflight,.pc,
-        .fetch_eip(eip),.fetch_base,.insn_bytes(bytes),.insn_count(count),.insn_tail,.insn_extent,
+        .clk,.reset(reset || (cpu_reset && idle)),.hold(hold || cpu_reset),.a20m,.idle,.cpu_inflight,.pc(fetch_pc),
+        .fetch_eip,.fetch_base,.insn_bytes(bytes),.insn_count(count),.insn_tail,.insn_extent,
         .insn_any,.insn_full,.insn_locked,.insn_held_count,
         .paging(cr0[31]),.tlb_flush,.fetch_user(cs[1:0]==3),.data_user(cpu_user),
         .write_protect(cr0[16]),.page_size_extensions(cr4[4]),.directory(cr3[31:12]),.fetch_required,
         .fetch_page_fault,.cpu_fault,.fetch_invalidate,.fault_linear,.fault_code,
         .fetch_mmio,.fetch_class_ready,.fetch_executable,
-        .cpu_valid,.cpu_write,.cpu_write_intent,.cpu_addr,.cpu_wdata,.cpu_be,.cpu_span,.cpu_ready,.cpu_rdata,
+        .cpu_valid,.cpu_fetch_hold,.cpu_write,.cpu_write_intent,.cpu_addr,.cpu_wdata,.cpu_be,.cpu_span,.cpu_ready,.cpu_rdata,
         .dma_valid(dma_valid && !mem_lock),.dma_write,.dma_addr,.dma_wdata,.dma_done,.dma_rdata,
         .mmio_valid,.mmio_write,.mmio_addr,.mmio_wdata,.mmio_be,.mmio_ready,.mmio_rvalid,.mmio_rdata,
         .av_address,.av_read,.av_write,.av_be,.av_wdata,.av_wait,.av_rvalid,.av_rdata

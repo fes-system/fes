@@ -105,9 +105,16 @@ static unsigned defined_after(const Insn &i, unsigned previous) {
     }
     if (op >= 0x40 && op <= 0x4f)
         return (status_bits & ~1u) | (previous & 1);
-    if ((op < 0x40 && (op & 7) <= 5) || op == 0x81 || op == 0x83 || op == 0x85 || op == 0xa9) {
-        unsigned group = (op == 0x81 || op == 0x83) ? (i.bytes[1] >> 3) & 7 : (op >> 3) & 7;
-        const bool logical = op == 0x85 || op == 0xa9 || group == 1 || group == 4 || group == 6;
+    // SAHF loads every status flag except OF.
+    if (op == 0x9e)
+        return (status_bits & ~0x800u) | (previous & 0x800);
+    const bool test = op == 0x84 || op == 0x85 || op == 0xa8 || op == 0xa9 ||
+                      ((op == 0xf6 || op == 0xf7) && ((i.bytes[1] >> 3) & 7) == 0);
+    const bool negate = (op == 0xf6 || op == 0xf7) && ((i.bytes[1] >> 3) & 7) == 3;
+    const bool immediate_group = op == 0x80 || op == 0x81 || op == 0x83;
+    if ((op < 0x40 && (op & 7) <= 5) || immediate_group || test || negate) {
+        unsigned group = immediate_group ? (i.bytes[1] >> 3) & 7 : (op >> 3) & 7;
+        const bool logical = test || (!negate && (group == 1 || group == 4 || group == 6));
         return logical ? status_bits & ~0x10 : status_bits;
     }
     return previous;
@@ -243,6 +250,10 @@ static bool execute(Vpcp5_uv &d, Reference &ref, const Insn &a, const Insn &b, c
         d.mem_ready = 1;
         d.mem_fault = 0;
         d.mem_rdata = mem.value;
+        // The pair issues on this clock and transfers memory from execute on
+        // the next. Offer nothing more, so pc is the architectural successor.
+        cycle(d);
+        d.insn_count = 0;
         d.eval();
         bool valid = d.mem_valid, store = d.mem_write;
         bool memory_ok = !valid && !(a.accesses || b.accesses);

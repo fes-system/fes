@@ -25,9 +25,13 @@ module pcp5_cached_exec (
     logic data_valid, data_write, data_ready;
     logic [31:0] data_addr, data_wdata, data_rdata;
     logic [3:0] data_be;
+    logic fp_owner;
+    // A completing store may have changed the bytes now offered to decode.
+    // Withhold them on that clock; the invalidated lines are fetched again.
+    wire [4:0] issue_count = store_pulse ? 5'd0 : window_count;
     pcp5_fetch_window fetch (
         .clk,.reset,.pc,.head(pc[31:4]),.ahead(pc[31:4]+28'd1),.head_valid(1'b1),.ahead_valid(1'b1),
-        .snoop,.snoop_line,.store_pulse,.store_line,.data_valid,.data_ready,
+        .snoop,.snoop_line,.store_pulse,.store_line,.data_valid(data_valid && fp_owner),.data_ready,
         .if_valid,.requested_line,.if_ready,.if_data,
 `ifdef PCP5_HIGH_CLOCK
         .scalar_fetch_low(5'd0),.scalar_meta_bytes(),
@@ -38,13 +42,13 @@ module pcp5_cached_exec (
     pcp5_exec exec (
         .bounded_x87(1'b0),.fp_cr0(3'd0),.fp_cs(16'd0),.fp_ds(16'd0),.fp_ss(16'd0),
         .fp_unavailable(),.fp_error_pending(),.fp_error_wait(),.bounded_offset(),.bounded_size(),.fp_mem_ss(),.fp_mem_valid(),
-        .clk,.reset,.pair_enable,.cancel_packet(1'b0),.scalar_active(1'b0),.scalar_read_a(3'd0),.scalar_read_b(3'd0),
+        .clk,.reset,.pair_enable,.integer_busy(),.fp_owner,.scalar_active(1'b0),.scalar_read_a(3'd0),.scalar_read_b(3'd0),
         .scalar_a(),.scalar_b(),.scalar_gpr_we(1'b0),.scalar_flags_we(1'b0),
         .scalar_gpr_addr(3'd0),.scalar_gpr_data(32'd0),.scalar_flags_data(32'd0),.redirect_valid(1'b0),.redirect_pc(32'd0),
-        .insn_bytes(window_bytes),.insn_count(window_count),.fp_decode_count(window_count),.packet_admit(1'b1),
+        .insn_bytes(window_bytes),.insn_count(issue_count),.fp_decode_count(issue_count),.packet_admit(1'b1),
         .registered_fp_geometry('0),.registered_u_length(4'd0),
         .packet_start(),.packet_finish(),.fetch_required(),
-        .pc,.mem_valid(data_valid),.mem_write(data_write),.mem_addr(data_addr),.mem_wdata(data_wdata),
+        .pc,.commit_pc(),.mem_valid(data_valid),.mem_write(data_write),.mem_addr(data_addr),.mem_wdata(data_wdata),
         .mem_be(data_be),.mem_span(),.mem_ready(data_ready),.mem_fault(1'b0),.mem_rdata(data_rdata),
         .stopped,.stop_reason,.retire_count,.retire_pc0,.retire_pc1,.eflags(),.debug_reg(3'd0),.debug_data(),
         .fp_busy,.wide_operand_active(),.fp_st0_valid(),.fp_st0(),.fp_status(),.fp_control()

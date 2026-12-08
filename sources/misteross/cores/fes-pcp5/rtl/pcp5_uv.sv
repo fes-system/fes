@@ -1,23 +1,28 @@
 // Two adjacent original x86 instructions, flat 32-bit code and addresses.
-// Instruction bytes start at pc. The producer keeps that window stable until
-// retirement or redirect. Memory transfers use byte addresses and low-justified
-// values; mem_fault cancels the transfer, including any store side effect.
-module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0, REGISTERED_DECODE = 0) (
+// Instruction bytes start at pc. Decode, pairing and address generation form
+// the first stage; a registered packet then reads its operands, transfers
+// memory and commits. pc is the address of the next packet to decode and is
+// the architectural PC whenever busy is low. Memory transfers use byte
+// addresses and low-justified values; mem_fault cancels the transfer,
+// including any store side effect.
+module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0) (
     input wire clk, reset, redirect_valid, advance_external, pair_enable,
-    input wire cancel_packet, integer_owner,
     input wire [31:0] redirect_pc,
     // Scalar operands and x87 effective addresses read the same register file
-    // independently. A scalar write still holds U/V issue for that clock.
+    // independently. Their owner writes it only while busy is low, and a
+    // write holds U/V issue for that clock.
     input wire [2:0] scalar_read_a, scalar_read_b,
     output wire [31:0] scalar_a, scalar_b,
     input wire scalar_gpr_we, scalar_flags_we,
     input wire [2:0] scalar_gpr_addr,
     input wire [31:0] scalar_gpr_data, scalar_flags_data,
+    // commit_pc is the oldest instruction not yet retired.
     output logic [31:0] pc,
+    output wire [31:0] commit_pc,
     input wire [127:0] insn_bytes,
     input wire [4:0] insn_count,
     input wire [3:0] registered_u_length,
-    output wire packet_finish,
+    output wire packet_finish, busy,
     output wire [4:0] fetch_required,
     output logic mem_valid, mem_write,
     output logic [31:0] mem_addr, mem_wdata,
@@ -437,25 +442,6 @@ module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0, REGISTERED_DECODE = 0) (
         return cond ^ cc[0];
     endfunction
 
-    // Can V read its branch condition from the architectural flags before
-    // U retires? INC/DEC preserve CF, SAHF preserves OF, and shifts with a
-    // zero count preserve every flag. ROR changes only CF and (for one) OF.
-    function automatic logic branch_flags_changed(input decoded_t d, input logic [2:0] condition_group);
-        case (d.op)
-            ADD,ADC,SUB,SBB,CMP,NEG_OP,TEST_OP,LAND,LOR,LXOR: return 1;
-            INC,DEC: return condition_group != 1;
-            SAHF_OP: return condition_group != 0;
-            SHL,SHR,SAR: begin
-                if (d.shift_count == 0) return 0;
-                if (d.rotate_right)
-                    return condition_group inside {3'd1,3'd3} ||
-                           (d.shift_count == 1 && condition_group inside {3'd0,3'd6,3'd7});
-                return condition_group != 0 || d.shift_count == 1;
-            end
-            default: return 0;
-        endcase
-    endfunction
-
     typedef struct packed {logic [31:0] value, flags;} result_t;
     function automatic result_t execute(input decoded_t d, input logic [31:0] f, input logic full_lane);
         result_t r;
@@ -550,141 +536,147 @@ module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0, REGISTERED_DECODE = 0) (
         return r;
     endfunction
 
-    decoded_t live_u, live_v, u, v, memory_insn;
+    // Decode stage. Address generation reads ESP from a shadow that already
+    // includes the stack adjustment of the packet in execute, so PUSH, CALL
+    // and stack-relative operands need not wait for that packet to commit.
+    decoded_t u, v, xu, xv, xm;
     always_comb begin
-        live_u = decode(insn_bytes, 1'b1);
-        if (REGISTERED_U_LENGTH) live_u.len = registered_u_length;
-        live_v = decode(insn_bytes >> {live_u.len,3'b000}, 1'b0);
+        u = decode(insn_bytes, 1'b1);
+        if (REGISTERED_U_LENGTH) u.len = registered_u_length;
+        v = decode(insn_bytes >> {u.len,3'b000}, 1'b0);
     end
     // Missing instruction bytes still request the page containing the end
     // of U. Only a complete head may enter the execution stage.
-    assign fetch_required = {1'b0,live_u.len};
+    assign fetch_required = {1'b0,u.len};
 
-    logic decode_ready, pair_allowed;
-    logic [4:0] execute_count;
-    if (REGISTERED_DECODE) begin : staged
-        decoded_t decoded_u, decoded_v;
-        logic [4:0] decoded_count;
-        logic decoded_pair, valid, operand_started;
-        // The registered caller provides exclusive ownership. A scalar
-        // write or x87 advance can never coincide with integer_owner, so
-        // neither late strobe participates in integer admission.
-        wire active_owner = integer_owner && insn_count != 0 && !redirect_valid;
-        assign u = decoded_u;
-        assign v = decoded_v;
-        assign execute_count = decoded_count;
-        assign pair_allowed = decoded_pair;
-        assign decode_ready = valid && active_owner && (operand_started || !cancel_packet);
-        always_ff @(posedge clk) begin
-            if (reset || !active_owner || stopped || packet_finish || (!operand_started && cancel_packet)) begin
-                valid <= 0;
-                operand_started <= 0;
-            end else if (!valid && {1'b0,live_u.len} <= insn_count) begin
-                decoded_u <= live_u;
-                decoded_v <= live_v;
-                decoded_count <= insn_count;
-                decoded_pair <= pair_enable;
-                valid <= 1;
-            end else if (mem_valid && !mem_ready) begin
-                // The arbiter saw a request. Keep the decoded group stable
-                // until completion, even if a DMA write invalidates fetch.
-                operand_started <= 1;
-            end
-        end
-    end else begin : direct
-        assign u = live_u;
-        assign v = live_v;
-        assign execute_count = insn_count;
-        assign pair_allowed = pair_enable;
-        assign decode_ready = 1;
+    logic [31:0] d_esp;
+    wire [31:0] agu_gpr[8];
+    for (genvar r=0; r<8; r++) begin : agu_read
+        assign agu_gpr[r] = r == 4 ? d_esp : gpr[r];
     end
+    function automatic logic [31:0] agu(input decoded_t d);
+        return (d.base_used ? agu_gpr[d.base] : 0) +
+               (d.index_used ? agu_gpr[d.index] << d.scale : 0) + d.displacement;
+    endfunction
+    function automatic logic [7:0] address_reads(input decoded_t d);
+        return (d.base_used ? mask(d.base) : 8'd0) | (d.index_used ? mask(d.index) : 8'd0);
+    endfunction
+
+    logic x_valid, x_paired, x_memory_in_v, x_mem, x_stack_limit, x_control;
+    logic [31:0] x_pc, x_vpc, x_addr, x_next, x_target, x_esp;
+    logic [7:0] x_writes;
+    assign busy = x_valid;
+    assign commit_pc = x_valid ? x_pc : pc;
+
     result_t ru, rv;
-    logic issue, pair_eligible, paired, memory_in_v;
-    wire direct_port_busy = !REGISTERED_DECODE && (scalar_gpr_we || scalar_flags_we);
-    // Staged issue has an exclusive owner. Late scalar write strobes qualify
-    // the side-port updates below, but must not gate the fast PC.
-    wire external_priority = REGISTERED_DECODE ? !integer_owner : direct_port_busy;
-    assign packet_finish = issue && (REGISTERED_DECODE || !advance_external) && (!mem_valid || mem_ready);
+    logic issue, pair_eligible, paired, memory_in_v, stack_limit, control, patches_v, hazard;
     logic [4:0] v_available;
-    logic [2:0] ud, vd;
-    logic [31:0] vpc, nextpc, u_store_addr;
-    logic patches_v, stack_limit;
-    // JE after TEST and equality/order branches after CMP can inspect the
-    // two dword operands directly. Other dependent branches issue at their
-    // own PC after U commits, keeping the ALU flag tree out of next PC.
-    wire direct_compare = !u.memory && !u.byte_size &&
-        ((u.op == TEST_OP && v.cc[3:1] == 2) ||
-         (u.op == CMP && v.cc[3:1] inside {3'd1,3'd2,3'd3,3'd6,3'd7}));
-    wire [31:0] compare_a = gpr[u.dst];
-    wire [31:0] compare_b = u.immediate ? u.imm : gpr[u.src];
-    wire compare_equal = compare_a == compare_b;
-    // Signed and unsigned relations differ only when the signs differ.
-    wire compare_less = compare_a[31] != compare_b[31] ? compare_a[31] == v.cc[3] :
-                                                         compare_a[30:0] < compare_b[30:0];
-    logic compare_condition;
-    always_comb case (v.cc[3:1])
-        3'd2: compare_condition = u.op == CMP ? compare_equal : (compare_a & compare_b) == 0;
-        3'd3,3'd7: compare_condition = compare_less || compare_equal;
-        default: compare_condition = compare_less;
-    endcase
-    wire v_branch_taken = direct_compare ? compare_condition ^ v.cc[0] : branch_taken(v.cc, eflags);
-    wire [31:0] v_fallthrough = vpc + {28'b0,v.len};
-    wire [31:0] v_target = v_fallthrough + v.imm;
+    logic [2:0] ud, vd, xud, xvd;
+    logic [31:0] vpc, nextpc, u_addr, v_addr, v_fallthrough, stack_next;
+    logic [7:0] reads;
+    // The packet in execute ends on this clock. A resolving control transfer
+    // supplies pc on that edge, so decode restarts one clock later.
+    // A redirect abandons that packet and any transfer it has not completed.
+    wire x_live = x_valid && !redirect_valid;
+    wire x_done = x_live && (!x_mem || mem_ready);
+    wire x_fault = x_live && (x_stack_limit || (x_mem && mem_ready && mem_fault));
+    // A write through the scalar port holds decode for that clock.
+    wire port_busy = scalar_gpr_we || scalar_flags_we;
+    assign packet_finish = issue;
     always_comb begin
         ud = reg_id(u.dst, u.byte_size);
         vd = reg_id(v.dst, v.byte_size);
         vpc = pc + {28'b0,u.len};
-        u_store_addr = address_of(u);
+        v_fallthrough = vpc + {28'b0,v.len};
+        u_addr = agu(u);
+        v_addr = agu(v);
         // Intervals may cross the 32-bit wrap. With one store, either region's
         // first byte is inside the other iff these unsigned differences overlap.
         patches_v = u.memory && u.store &&
-                    ((u_store_addr - vpc < {28'b0,v.len}) ||
-                     (vpc - u_store_addr < (u.byte_size ? 32'd1 : u.word_size ? 32'd2 : 32'd4)));
+                    ((u_addr - vpc < {28'b0,v.len}) ||
+                     (vpc - u_addr < (u.byte_size ? 32'd1 : u.word_size ? 32'd2 : 32'd4)));
         // U must fit before pairing. Calculate the rest of the window
         // from U's length while the second instruction is being decoded.
-        v_available = execute_count - {1'b0,u.len};
-        issue = !reset && !redirect_valid && !direct_port_busy && !stopped && decode_ready &&
-                {1'b0,u.len} <= execute_count && u.supported;
-        pair_eligible = pair_allowed && v.supported && !u.stack_access && !v.stack_access &&
+        v_available = insn_count - {1'b0,u.len};
+        // Execute evaluates V with U's flags, so any flag producer may pair
+        // with a following conditional branch.
+        pair_eligible = pair_enable && v.supported && !u.stack_access && !v.stack_access &&
                  !u.word_size &&
                  {1'b0,v.len} <= v_available &&
                  v.op != SHL && v.op != SHR && v.op != SAR && v.op != JMP_INDIRECT &&
                  !(u.memory && v.memory) && u.op != JCC && u.op != JMP && u.op != JMP_INDIRECT &&
-                 (v.op != JCC || direct_compare || !branch_flags_changed(u,v.cc[3:1])) &&
                  !(u.writes_reg && (v.reads[ud] || (v.writes_reg && ud == vd))) &&
                  !((v.op == ADC || v.op == SBB) && u.op != MOV && u.op != LEA);
-        paired = issue && pair_eligible && !patches_v;
         // A V memory operand requires non-memory U, so U's code-store
-        // overlap check cannot affect this choice. Compute the high-clock
-        // address candidates before applying late issue/interrupt/FP policy.
-        // Only mem_valid admits the selected payload to the AT controller.
-        memory_in_v = (REGISTERED_DECODE ? pair_eligible : paired) && v.memory;
-        memory_insn = memory_in_v ? v : u;
-        stack_limit = u.stack_access && u_store_addr > 32'hffff_fffc;
-        mem_valid = issue && !stack_limit && (u.memory || memory_in_v);
-        mem_write = mem_valid && memory_insn.store;
-        mem_be = (memory_insn.byte_size || memory_insn.byte_src) ? 4'b0001 :
-                 (memory_insn.word_src || memory_insn.word_size) ? 4'b0011 : 4'b1111;
-        mem_addr = REGISTERED_DECODE ? (memory_in_v ? address_of(v) : u_store_addr) :
-                   address_of(memory_insn);
-        mem_wdata = (u.op == CALL_NEAR || u.op == CALL_INDIRECT) ? vpc : memory_insn.immediate ? memory_insn.imm :
-                    read_reg(memory_insn.src, memory_insn.byte_size);
+        // overlap check cannot affect this choice.
+        memory_in_v = pair_eligible && v.memory;
+        // An address may not use a register the packet in execute has yet
+        // to write. Stack adjustments are already in the ESP shadow.
+        reads = (u.memory ? address_reads(u) : 8'd0) | (memory_in_v ? address_reads(v) : 8'd0);
+        hazard = x_valid && |(x_writes & reads);
+        issue = !reset && !redirect_valid && !advance_external && !port_busy && !stopped &&
+                {1'b0,u.len} <= insn_count && u.supported && !hazard &&
+                (!x_valid || (x_done && !x_control));
+        paired = pair_eligible && !patches_v;
+        stack_limit = u.stack_access && u_addr > 32'hffff_fffc;
+        stack_next = u.store ? u_addr : u_addr + 32'd4 + (u.op == RET_NEAR ? u.imm : 0);
+        // Returns, indirect transfers and conditional branches resolve in
+        // execute. pc holds at such a packet until it commits.
+        control = (u.op inside {JCC, RET_NEAR, JMP_INDIRECT, CALL_INDIRECT}) || (paired && v.op == JCC);
+        nextpc = vpc;
+        if (u.op == JMP || u.op == CALL_NEAR) nextpc = vpc + u.imm;
+        if (paired) nextpc = v.op == JMP ? v_fallthrough + v.imm : v_fallthrough;
     end
 
+    // Execute stage. Operands are read here, after every older packet has
+    // committed; only the address was formed in decode.
+    wire x_taken = branch_taken(x_paired ? xv.cc : xu.cc, x_paired ? ru.flags : eflags);
+    logic [31:0] resolved;
     always_comb begin
-        ru = execute(u, eflags, 1'b1);
-        rv = execute(v, ru.flags, 1'b0);
-        nextpc = vpc;
-        if (u.op == RET_NEAR) nextpc = mem_rdata;
-        else if (u.op == JMP_INDIRECT) nextpc = u.memory ? mem_rdata : gpr[u.dst];
-        else if (u.op == CALL_INDIRECT) nextpc = gpr[u.src];
-        else if (u.op == JMP || u.op == CALL_NEAR || (u.op == JCC && branch_taken(u.cc, eflags)))
-            nextpc = vpc + u.imm;
-        if (paired) begin
-            nextpc = v.op == JMP || (v.op == JCC && v_branch_taken) ? v_target : v_fallthrough;
+        ru = execute(xu, eflags, 1'b1);
+        rv = execute(xv, ru.flags, 1'b0);
+    end
+    always_comb begin
+        xud = reg_id(xu.dst, xu.byte_size);
+        xvd = reg_id(xv.dst, xv.byte_size);
+        xm = x_memory_in_v ? xv : xu;
+        mem_valid = x_live && x_mem;
+        mem_write = mem_valid && xm.store;
+        mem_be = (xm.byte_size || xm.byte_src) ? 4'b0001 :
+                 (xm.word_src || xm.word_size) ? 4'b0011 : 4'b1111;
+        mem_addr = x_addr;
+        mem_wdata = (xu.op == CALL_NEAR || xu.op == CALL_INDIRECT) ? x_vpc : xm.immediate ? xm.imm :
+                    read_reg(xm.src, xm.byte_size);
+        case (xu.op)
+            RET_NEAR: resolved = mem_rdata;
+            JMP_INDIRECT: resolved = xu.memory ? mem_rdata : gpr[xu.dst];
+            CALL_INDIRECT: resolved = gpr[xu.src];
+            default: resolved = x_taken ? x_target : x_next;
+        endcase
+    end
+
+    // The write to ESP on this edge, from either stage's owner.
+    logic esp_we;
+    logic [31:0] esp_data;
+    wire x_commit = x_done && !x_fault;
+    wire x_stack_write = xu.stack_access && !(xu.writes_reg && xud == 4);
+    always_comb begin
+        esp_we = 0;
+        esp_data = x_esp;
+        if (scalar_gpr_we && scalar_gpr_addr == 4) begin
+            esp_we = 1;
+            esp_data = scalar_gpr_data;
+        end else if (x_commit && x_stack_write) esp_we = 1;
+        else if ((x_commit || (x_fault && x_memory_in_v)) && xu.writes_reg && xud == 4) begin
+            esp_we = 1;
+            esp_data = ru.value;
+        end else if (x_commit && x_paired && xv.writes_reg && xvd == 4) begin
+            esp_we = 1;
+            esp_data = rv.value;
         end
     end
 
+    wire enter = issue && !x_fault;
     always_ff @(posedge clk) begin
         retire_count <= 0;
         if (reset) begin
@@ -694,8 +686,61 @@ module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0, REGISTERED_DECODE = 0) (
             stop_reason <= 0;
             retire_pc0 <= 0;
             retire_pc1 <= 0;
+            x_valid <= 0;
+            d_esp <= 0;
             for (int i = 0; i < 8; i++) gpr[i] <= 0;
-        end else if (redirect_valid || advance_external || external_priority) begin
+        end else begin
+            if (x_done || redirect_valid) x_valid <= 0;
+            if (x_fault) begin
+                stopped <= 1;
+                stop_reason <= 2;
+                pc <= x_pc;
+                if (x_memory_in_v) begin
+                    if (xu.writes_reg) gpr[xud] <= ru.value;
+                    eflags <= ru.flags & ~32'h0001_0000;
+                    retire_count <= 1;
+                    retire_pc0 <= x_pc;
+                    pc <= x_vpc;
+                end
+            end else if (x_done) begin
+                if (xu.writes_reg) gpr[xud] <= ru.value;
+                // POP ESP uses the popped value already written by U.
+                if (x_stack_write) gpr[4] <= x_esp;
+                else if (x_paired && xv.writes_reg) gpr[xvd] <= rv.value;
+                eflags <= (x_paired ? rv.flags : ru.flags) & ~32'h0001_0000;
+                retire_count <= x_paired ? 2 : 1;
+                retire_pc0 <= x_pc;
+                retire_pc1 <= x_vpc;
+                if (x_control) pc <= resolved;
+            end
+            if (enter) begin
+                x_valid <= 1;
+                xu <= u;
+                xv <= v;
+                x_paired <= paired;
+                x_memory_in_v <= memory_in_v && paired;
+                x_mem <= !stack_limit && (u.memory || (memory_in_v && paired));
+                x_stack_limit <= stack_limit;
+                x_control <= control;
+                x_pc <= pc;
+                x_vpc <= vpc;
+                x_addr <= memory_in_v && paired ? v_addr : u_addr;
+                x_next <= paired ? v_fallthrough : vpc;
+                x_target <= paired ? v_fallthrough + v.imm : vpc + u.imm;
+                x_esp <= stack_next;
+                x_writes <= (u.writes_reg ? mask(ud) : 8'd0) | (paired && v.writes_reg ? mask(vd) : 8'd0);
+                if (!control) pc <= nextpc;
+            end else if (!stopped && !x_valid && !redirect_valid && !advance_external && !port_busy &&
+                         !u.supported && {1'b0,u.len} <= insn_count) begin
+                stopped <= 1;
+                stop_reason <= 1;
+            end
+            // A stack packet entering execute advances the shadow at once.
+            // Any other write of ESP, and a faulting stack packet, reloads it.
+            if (enter && u.stack_access && !(u.writes_reg && ud == 4)) d_esp <= stack_next;
+            else if (esp_we) d_esp <= esp_data;
+            else if (x_fault || redirect_valid) d_esp <= gpr[4];
+
             if (scalar_gpr_we) gpr[scalar_gpr_addr] <= scalar_gpr_data;
             if (scalar_flags_we) eflags <= scalar_flags_data;
             else if (advance_external) eflags[16] <= 0;
@@ -704,34 +749,16 @@ module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0, REGISTERED_DECODE = 0) (
                 stopped <= 0;
                 stop_reason <= 0;
             end
-        end else if (issue && (!mem_valid || mem_ready)) begin
-            if (stack_limit || (mem_valid && mem_fault)) begin
-                stopped <= 1;
-                stop_reason <= 2;
-                if (memory_in_v) begin
-                    if (u.writes_reg) gpr[ud] <= ru.value;
-                    eflags <= ru.flags & ~32'h0001_0000;
-                    retire_count <= 1;
-                    retire_pc0 <= pc;
-                    pc <= vpc;
-                end
-            end else begin
-                if (u.writes_reg) gpr[ud] <= ru.value;
-                // POP ESP uses the popped value already written by U.
-                if (u.stack_access && !(u.writes_reg && ud == 4))
-                    gpr[4] <= u.store ? u_store_addr : u_store_addr + 32'd4 + (u.op == RET_NEAR ? u.imm : 0);
-                else if (paired && v.writes_reg) gpr[vd] <= rv.value;
-                eflags <= (paired ? rv.flags : ru.flags) & ~32'h0001_0000;
-                retire_count <= paired ? 2 : 1;
-                retire_pc0 <= pc;
-                retire_pc1 <= vpc;
-                pc <= nextpc;
-            end
-        end else if (!stopped && decode_ready && !u.supported && {1'b0,u.len} <= execute_count) begin
-            stopped <= 1;
-            stop_reason <= 1;
         end
     end
+`ifndef SYNTHESIS
+    // The scalar sequencer and x87 unit own the register file only while
+    // execute is empty, when the ESP shadow equals the architectural ESP.
+    always_ff @(posedge clk) if (!reset) begin
+        assert (x_valid || d_esp == gpr[4]);
+        assert (!x_valid || !(scalar_gpr_we || scalar_flags_we || advance_external));
+    end
+`endif
 endmodule
 
 // Used only for the registered AT packet. Do not feed execution or

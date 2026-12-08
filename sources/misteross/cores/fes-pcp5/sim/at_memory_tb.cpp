@@ -25,6 +25,7 @@ struct Machine {
 
     void step() {
         rtl.clk = 0;
+        rtl.cpu_fetch_hold = rtl.cpu_valid;
         rtl.av_wait = force_ram_wait || (!no_ram_wait && clock % 5 == 0);
         rtl.av_rvalid = ram_return && ram_return == clock;
         rtl.mmio_ready = clock % 3 != 0;

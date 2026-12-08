@@ -5,7 +5,7 @@ module at_span_probe(
     output wire [31:0] pc, eflags, debug_data, retire_pc0, retire_pc1,
     output wire [1:0] retire_count, stop_reason,
     output wire stopped, flat_active, fp_busy, mmio_valid, io_valid,
-    output wire [31:0] guest_eip, cr0, cr3, fetch_phys, data_address,
+    output wire [31:0] guest_eip, fetch_eip, cr0, cr3, fetch_phys, data_address,
     output wire fetch_translation_hit,
     output wire [4:0] fetch_bytes, decode_bytes, decode_need,
     output wire data_valid, data_ready, data_write,
@@ -38,6 +38,7 @@ module at_span_probe(
     // Sample these combinational signals before the same edge that advances
     // retirement. The live fetch bytes need not yet be visible to decode.
     assign guest_eip=boot.cpu.eip;
+    assign fetch_eip=boot.cpu.fetch_eip;
     assign cr3=boot.cpu.cr3;
     assign fetch_phys=boot.cpu.memory.head;
     assign fetch_translation_hit=boot.cpu.memory.head_valid;

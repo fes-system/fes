@@ -37,6 +37,7 @@ struct Fetch {
 
     void evaluate() {
         rtl.clk = 0;
+        rtl.cpu_fetch_hold = rtl.cpu_valid;
         rtl.eval();
     }
 

@@ -34,7 +34,9 @@ module pcp5_at_memory #(
     output logic insn_any, insn_full, insn_locked,
     output logic [4:0] insn_held_count,
     output logic fetch_mmio, fetch_class_ready, fetch_executable,
-    input logic cpu_valid, cpu_write, cpu_write_intent,
+    // cpu_fetch_hold accompanies a request whose owner decodes from the
+    // fetched head and needs those bytes held until the reply.
+    input logic cpu_valid, cpu_fetch_hold, cpu_write, cpu_write_intent,
     input logic [31:0] cpu_addr, cpu_wdata,
     // A nonzero span translates the complete access before the first
     // physical beat, even though its write data arrives one dword at a time.
@@ -204,7 +206,7 @@ module pcp5_at_memory #(
         .scalar_fetch_low,.scalar_meta_bytes,
 `endif
         .snoop(1'b0),.snoop_line(28'd0),.store_pulse,.store_line,
-        .data_valid(cpu_valid),.data_ready(cpu_ready),
+        .data_valid(cpu_fetch_hold),.data_ready(cpu_ready),
         .if_valid(fetch_request),.requested_line(fetch_line),
         .if_ready(if_cached ? cache_if_ready : if_kind == OPEN_BUS),
         .if_data(if_cached ? cache_if_data : {128{1'b1}}),.insn_bytes,.insn_count,.insn_tail,.insn_extent,

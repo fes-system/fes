@@ -15,11 +15,10 @@ package pcp5_fp_geometry_pkg;
 endpackage
 
 module pcp5_exec #(
-    parameter bit REGISTERED_U_LENGTH = 0, REGISTERED_DECODE = 0, LATE_FP_ADMISSION = 0,
+    parameter bit REGISTERED_U_LENGTH = 0, LATE_FP_ADMISSION = 0,
     parameter bit REGISTERED_FP_GEOMETRY = 0
 ) (
     input logic clk, reset, pair_enable,
-    input logic cancel_packet,
     input logic [3:1] fp_cr0,
     input logic bounded_x87,
     input logic [15:0] fp_cs, fp_ds, fp_ss,
@@ -36,9 +35,11 @@ module pcp5_exec #(
     input logic packet_admit,
     input pcp5_fp_geometry_pkg::geometry_t registered_fp_geometry,
     input logic [3:0] registered_u_length,
-    output logic packet_start, packet_finish,
+    // packet_start claims the fetched head for an x87 operand. An integer
+    // packet owns a registered copy, so its transfer claims nothing.
+    output logic packet_start, packet_finish, integer_busy, fp_owner,
     output logic [4:0] fetch_required,
-    output logic [31:0] pc,
+    output logic [31:0] pc, commit_pc,
     output logic mem_valid, mem_write,
     output logic [31:0] mem_addr, mem_wdata,
     output logic [3:0] mem_be,
@@ -94,7 +95,9 @@ module pcp5_exec #(
     wire [7:0] sib = fp_bytes[23:16];
     // Only a memory operand can reach the latched continuation state.
     wire is_wait = !wide_operand_active && fp_geometry.is_wait;
-    wire fp_candidate = !scalar_active && (wide_operand_active ||
+    // The integer execute stage drains before an x87 head reads the
+    // register file or takes the memory port.
+    wire fp_candidate = !scalar_active && !integer_busy && (wide_operand_active ||
                         (fp_geometry.present && fp_geometry.x87_opcode));
     // An already prepared or partially transferred operand still owns its
     // snapshot. An unclaimed packet may decode but may not prepare or issue.
@@ -194,7 +197,8 @@ module pcp5_exec #(
     assign mem_span = fp_head && fp_write && !fp_env && fp_extra_words != 0 && fp_word == 0 ?
                       7'd8 : 7'd0;
     assign mem_be = fp_head ? fp_beat_be : uv_be;
-    assign packet_start = prepare_operand || (mem_valid && !mem_ready);
+    assign fp_owner = fp_head;
+    assign packet_start = prepare_operand || (fp_mem_valid && !mem_ready);
     assign packet_finish = fp_head ? fp_handshake || (fp_mem_valid && mem_ready && mem_fault) : uv_finish;
     assign retire_count = fp_retired ? 2'd1 : uv_count;
     assign retire_pc0 = fp_retired ? fp_retired_pc : uv_pc0;
@@ -240,14 +244,13 @@ module pcp5_exec #(
         end
     end
 
-    pcp5_uv #(.REGISTERED_U_LENGTH(REGISTERED_U_LENGTH), .REGISTERED_DECODE(REGISTERED_DECODE)) integer_pipes (
-        .clk, .reset, .pair_enable, .cancel_packet, .integer_owner(!scalar_active && !fp_head),
-        .scalar_gpr_we((scalar_gpr_we && (!REGISTERED_DECODE || scalar_active)) || store_ax),
-        .scalar_flags_we(scalar_flags_we && (!REGISTERED_DECODE || scalar_active)),
+    pcp5_uv #(.REGISTERED_U_LENGTH(REGISTERED_U_LENGTH)) integer_pipes (
+        .clk, .reset, .pair_enable, .busy(integer_busy),
+        .scalar_gpr_we(scalar_gpr_we || store_ax), .scalar_flags_we,
         .scalar_gpr_addr(store_ax ? 3'd0 : scalar_gpr_addr),
         .scalar_gpr_data(store_ax ? {base_value[31:16],fp_status} : scalar_gpr_data),
         .scalar_flags_data, .redirect_valid, .advance_external(fp_handshake),
-        .redirect_pc(redirect_valid ? redirect_pc : pc + 32'(length)), .pc, .insn_bytes,
+        .redirect_pc(redirect_valid ? redirect_pc : pc + 32'(length)), .pc, .commit_pc, .insn_bytes,
         .insn_count(fp_head || scalar_active ? 5'd0 : insn_count), .registered_u_length,
         .packet_finish(uv_finish), .fetch_required(uv_fetch_required), .mem_valid(uv_mem_valid), .mem_write(uv_mem_write),
         .mem_addr(uv_addr), .mem_wdata(uv_data), .mem_be(uv_be),

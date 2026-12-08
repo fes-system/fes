@@ -251,6 +251,36 @@ void flat_irq() {
     }
 }
 
+// Back-to-back packets keep integer execute occupied, so no boundary occurs
+// unless a pending request stops decode.
+void flat_irq_stream(bool loads) {
+    Guest m({0xfb,0x90,0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    m.put(0x200,{23,0,0,3,0,0});
+    m.put(0x308,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+    constexpr unsigned loop=0x10b;
+    m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0});
+    if (loads) m.put(loop,{0x8b,0x05,0,0x20,0,0,0x43,0xeb,0xf7}); // MOV EAX,[2000h]; INC EBX; JMP loop
+    else m.put(loop,{0xeb,0xfe});                                // JMP loop
+    m.put_dword(0x2000,0x12345678);
+    m.until([&]{return m.cpu.pc==loop && m.cpu.flat_packet_visible;});
+    unsigned retired=0;
+    for (unsigned i=0;i<48;i++) {
+        m.tick();
+        retired+=m.cpu.retire_count;
+    }
+    check(retired>=8 && !m.cpu.stopped,"flat loop did not run before the request");
+    m.cpu.manual_intr=1;
+    for (unsigned waited=0; !m.cpu.stopped; ++waited) {
+        check(waited<64,"continuous packet stream starved the interrupt");
+        m.tick();
+    }
+    const unsigned at=m.cpu.pc-loop;
+    check(m.cpu.stop_reason==3 && !m.cpu.inta_req && !m.cpu.integer_busy &&
+          (loads ? at==0 || at==6 || at==7 : at==0) && (!loads || m.reg(0)==0x12345678),
+          "interrupt did not stop a running flat loop at an instruction boundary");
+}
+
 void flat_system_reentry(unsigned padding) {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
@@ -298,13 +328,12 @@ void flat_packet_dma_write() {
     m.block_writes=true;
     m.cpu.dma_addr=loop+1; m.cpu.dma_wdata=0;
     m.cpu.dma_write=1; m.cpu.dma_valid=1;
-    m.until([&]{return m.cpu.av_write && m.cpu.av_wait && m.cpu.flat_packet_visible && (m.clocks+1)%7!=0 &&
-                      (!m.cpu.staged_integer_decode || m.cpu.integer_decode_pending);});
+    m.until([&]{return m.cpu.av_write && m.cpu.av_wait && m.cpu.flat_packet_visible && (m.clocks+1)%7!=0;});
     m.block_writes=false;
     m.tick();
-    check(m.dma_accepted && !m.cpu.retire_count && m.cpu.pc==loop && !m.reg(3),
+    // An older jump may retire on this edge. No packet may enter execute.
+    check(m.dma_accepted && !m.cpu.integer_busy && m.cpu.pc==loop && !m.reg(3),
           "old flat packet issued on the DMA write edge");
-    check(!m.cpu.integer_decode_pending,"DMA write did not discard the staged integer descriptor");
     m.cpu.dma_valid=0;
     m.until([&]{return bool(m.cpu.stopped);});
     check(m.cpu.pc==loop+3 && m.cpu.stop_reason==1 && m.reg(3)==1,
@@ -336,15 +365,11 @@ void paged_packet_throughput() {
     m.put(start,{0x43,0x41,0x42,0x40,0xf4}); // INC EBX/ECX, INC EDX/EAX, HLT
     m.until([&]{return m.cpu.pc==start;});
     const auto edx=m.reg(2);
+    // The second pair decodes while the first executes.
     m.until([&]{return m.cpu.pc==start+2;});
-    check((m.cpu.cr0&0x80000000u) && m.cpu.retire_count==2,
-          "resident paged packet did not retire the first pair");
+    check((m.cpu.cr0&0x80000000u) && m.cpu.retire_count==2 && m.cpu.integer_busy,
+          "resident paged packet did not retire the first pair with the second in execute");
     m.tick();
-    if (m.cpu.staged_integer_decode) {
-        check(m.cpu.pc==start+2 && !m.cpu.retire_count && m.cpu.integer_decode_pending,
-              "staged U/V retired before the registered decode boundary");
-        m.tick();
-    }
     check(m.cpu.pc==start+4 && m.cpu.retire_count==2,
           "resident paged U/V pair waited for a redundant packet capture");
     m.until([&]{return bool(m.cpu.stopped);});
@@ -367,15 +392,15 @@ void paged_packet_branch(bool taken, bool split) {
     m.until([&]{return m.cpu.pc==start;});
     check(m.cpu.cr0&0x80000000u,"packet branch ran without paging");
     const auto edx=m.reg(2);
-    unsigned retired=0;
-    bool branch_paired=false;
+    unsigned retired=0, pairs=0;
     do {
-        const auto pc=m.cpu.pc;
         m.tick();
         retired+=m.cpu.retire_count;
-        if (pc==start && m.cpu.retire_count==2) branch_paired=true;
+        pairs+=m.cpu.retire_count==2;
     } while (!m.cpu.stopped);
-    check((split || branch_paired) && retired==5 && m.cpu.stop_reason==1 &&
+    // Both pairs end in a branch, so two double retirements show that the
+    // conditional one paired.
+    check((split || pairs==2) && retired==5 && m.cpu.stop_reason==1 &&
           m.cpu.pc==start+14 && m.reg(3)==!taken && m.reg(1)==taken && m.reg(2)==edx+1,
           "fast paged branch paired incorrectly or executed a stale fall-through packet");
 }
@@ -1615,7 +1640,7 @@ int main() {
         shadow({0xbc,0,0x70,0xfb,0x90,0x16,0x17,0x43,0x90},7,8); // POP SS
         shadow({0xbc,0,0x70,0xfb,0x90,0x8e,0xd0,0x8e,0xd0,0x43},7,9); // two SS loads
         held_access(false); held_access(true);
-        reset_request(); stopped_irq(); mmio_fetch_irq(); flat_irq(); flat_system_reentry(0); flat_system_reentry(14);
+        reset_request(); stopped_irq(); mmio_fetch_irq(); flat_irq(); flat_irq_stream(false); flat_irq_stream(true); flat_system_reentry(0); flat_system_reentry(14);
         flat_packet_dma_write();
         for (bool split : {false,true}) {
             paged_packet_branch(false,split); paged_packet_branch(true,split);

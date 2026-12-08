@@ -27,6 +27,7 @@ struct Machine {
     std::array<uint8_t,256 * 1024> mem{};
     std::vector<unsigned> retired;
     unsigned writes = 0, pairs = 0, mem_u = 0, mem_v = 0;
+    bool overlap = false;
 
     explicit Machine(Bytes program = {}, bool pairing = true) : code(std::move(program)) {
         cpu.clk = 0;
@@ -55,7 +56,8 @@ struct Machine {
         cpu.eval();
     }
 
-    void step(unsigned limit=16, bool ready=true, bool fault=false) {
+    // One clock. Returns whether a memory request waited on this clock.
+    bool tick(unsigned limit, bool ready, bool fault) {
         cpu.clk = 0;
         offer(limit);
         cpu.mem_ready = ready;
@@ -88,6 +90,17 @@ struct Machine {
         }
         cpu.clk = 0;
         cpu.eval();
+        return access && !ready;
+    }
+
+    // Advance to the next architectural event: a retirement, a stop, a
+    // waiting transfer, or an idle clock. Unless overlap is set, no bytes
+    // are offered while a packet executes, so pc is architectural on return.
+    void step(unsigned limit=16, bool ready=true, bool fault=false) {
+        for (;;) {
+            bool waited = tick(overlap || !cpu.busy ? limit : 0, ready, fault);
+            if (cpu.retire_count || cpu.stopped || !cpu.busy || waited) break;
+        }
     }
 
     void run(unsigned max=100000) {
