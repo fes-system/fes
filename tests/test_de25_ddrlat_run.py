@@ -39,7 +39,7 @@ class Fixture(unittest.TestCase):
             self.enterContext(mock.patch.object(run, name, value))
 
     def session(self, **stubs):
-        args = mock.Mock(dry_run=False, evidence=self.tmp / "evidence", head=HEAD, windows=2,
+        args = mock.Mock(idle_only=False, dry_run=False, evidence=self.tmp / "evidence", head=HEAD, windows=2,
                          package=Path("/x/" + "a" * 64 + ".fcore"), package_sha256="p" * 64)
         session = run.Session(args)
         session.baseline = BASELINE
@@ -179,7 +179,7 @@ class DryRun(Fixture):
         package = self.tmp / ("a" * 64 + ".fcore")
         package.write_bytes(b"x")
         before = self.status.read_bytes()
-        args = mock.Mock(dry_run=True, evidence=self.tmp / "evidence", head=HEAD, windows=40, package=package,
+        args = mock.Mock(idle_only=False, dry_run=True, evidence=self.tmp / "evidence", head=HEAD, windows=40, package=package,
                          package_sha256="p" * 64, restore_tool=ROOT / "scripts/de25_restore.py",
                          fogcast_source=ROOT / "sources/FogCast")
         session = run.Session(args)
@@ -297,7 +297,7 @@ class Whole(Fixture):
             namespace, name = argv[2].removeprefix("cat ").rsplit("/", 2)[1:]
             return state["deltas"][namespace][name]
 
-        args = mock.Mock(dry_run=False, evidence=self.tmp / "evidence", head=HEAD, windows=2,
+        args = mock.Mock(idle_only=False, dry_run=False, evidence=self.tmp / "evidence", head=HEAD, windows=2,
                          package=Path("/x/" + package + ".fcore"), package_sha256="p" * 64, restore_tool="tool",
                          fogcast_source=ROOT / "sources/FogCast")
         session = run.Session(args)
@@ -369,7 +369,7 @@ class Borrowed(unittest.TestCase):
             import tomllib
             with tarfile.open(package) as archive:
                 head = tomllib.loads(archive.extractfile("manifest.toml").read().decode())["build"]["revision"]
-            args = mock.Mock(dry_run=True, evidence=Path(tmp) / "e", head=head, windows=40, package=package,
+            args = mock.Mock(idle_only=False, dry_run=True, evidence=Path(tmp) / "e", head=head, windows=40, package=package,
                              package_sha256=hashlib.sha256(package.read_bytes()).hexdigest(),
                              restore_tool=ROOT / "scripts/de25_restore.py", fogcast_source=ROOT / "sources/FogCast")
             session = run.Session(args)
