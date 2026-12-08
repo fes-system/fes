@@ -7,6 +7,7 @@ from zipfile import ZipFile
 
 
 POLICY = "aica-dry-i2s-stereo-v1"
+CDC_CONSTRAINTS = "aica-audio-cdc.sdc"
 MODULE = "fes_dreamcast_audio"
 RTL = (MODULE + ".sv", "fes_dreamcast_audio_rate.sv", "fes_audio_i2s.v")
 PINS = {"HDMI_MCLK": "CF1", "HDMI_SCLK": "BW1", "HDMI_LRCLK": "BR6", "HDMI_I2S": "CB2"}

@@ -8,7 +8,11 @@ module fes_dreamcast_audio (
 );
     wire locked, source_take, rate_ready;
     wire signed [15:0] left_sample, right_sample;
-    (* async_reg = "true" *) reg [1:0] lock_source = 0;
+    // Keep these as physical recovery/CDC boundaries, not logic that the
+    // fitter can move through downstream gates or duplicate into their fanout.
+    (* preserve_for_debug, preserve, dont_merge, dont_replicate, async_reg = "true",
+       altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
+    reg [1:0] lock_source = 0;
     av_pll audio_clock (
         .refclk(CLOCK0_50), .rst(ninit_done), .outclk_0(HDMI_MCLK), .locked(locked)
     );
@@ -19,12 +23,12 @@ module fes_dreamcast_audio (
         else lock_source <= {lock_source[0], 1'b1};
     end
     wire rate_reset = pcm_reset || !lock_source[1];
-    reg epoch_published = 0;
-    // Keep mute asserted past a short reset until a fresh pair has actually
-    // been copied into this epoch's held stereo handshake payload.
+    // Cross a single registered source, not a combination of reset, lock and
+    // epoch state. Keep mute asserted until this epoch has published PCM.
+    (* preserve_for_debug, preserve, dont_merge, dont_replicate *) reg source_hold = 1;
     always @(posedge clk) begin
-        if (rate_reset) epoch_published <= 0;
-        else if (source_take && rate_ready) epoch_published <= 1;
+        if (rate_reset) source_hold <= 1;
+        else if (source_take && rate_ready) source_hold <= 0;
     end
     // The Terasic M58/C236 PLL and 256 MCLK cycles per frame yield
     // nominal 48 kHz. 416304/453125 is the exact 44.1 kHz-to-output ratio.
@@ -37,10 +41,12 @@ module fes_dreamcast_audio (
 
     // Hold both channels together until the request/acknowledge round trip.
     // The producer and audio PLL domains never independently sample PCM bits.
-    reg request = 0;
-    (* async_reg = "true" *) reg request_meta = 0, request_sync = 0;
-    reg acknowledge = 0;
-    reg [31:0] held_sample = 0;
+    (* preserve_for_debug, preserve, dont_merge, dont_replicate *) reg request = 0;
+    (* preserve_for_debug, preserve, dont_merge, dont_replicate, async_reg = "true",
+       altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
+    reg request_meta = 0, request_sync = 0;
+    (* preserve_for_debug, preserve, dont_merge, dont_replicate *) reg acknowledge = 0;
+    (* preserve_for_debug, preserve, dont_merge, dont_replicate *) reg [31:0] held_sample = 0;
     // This is the exact existing capture enable, not a second CDC.
     assign source_take = request_sync != acknowledge;
     always @(posedge clk) begin
@@ -51,10 +57,16 @@ module fes_dreamcast_audio (
             acknowledge <= request_sync;
         end
     end
-    (* async_reg = "true" *) reg ack_meta = 0, ack_sync = 0;
-    (* async_reg = "true" *) reg hold_meta = 1, hold_sync = 1;
-    (* async_reg = "true" *) reg lock_meta = 0, lock_sync = 0;
-    reg [31:0] pcm = 0;
+    (* preserve_for_debug, preserve, dont_merge, dont_replicate, async_reg = "true",
+       altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
+    reg ack_meta = 0, ack_sync = 0;
+    (* preserve_for_debug, preserve, dont_merge, dont_replicate, async_reg = "true",
+       altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
+    reg hold_meta = 1, hold_sync = 1;
+    (* preserve_for_debug, preserve, dont_merge, dont_replicate, async_reg = "true",
+       altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *)
+    reg lock_meta = 0, lock_sync = 0;
+    (* preserve_for_debug, preserve, dont_merge, dont_replicate *) reg [31:0] pcm = 0;
     reg pcm_current = 0;
     always @(posedge HDMI_MCLK or negedge locked) begin
         if (!locked) begin lock_meta <= 0; lock_sync <= 0; end
@@ -63,7 +75,7 @@ module fes_dreamcast_audio (
     wire tick;
     always @(posedge HDMI_MCLK) begin
         ack_meta <= acknowledge; ack_sync <= ack_meta;
-        hold_meta <= rate_reset || !epoch_published; hold_sync <= hold_meta;
+        hold_meta <= source_hold; hold_sync <= hold_meta;
         // Hold and ack synchronize independently. Even if unmute arrives
         // first, wait until the corresponding acknowledged payload is local.
         pcm_current <= ack_sync == request;

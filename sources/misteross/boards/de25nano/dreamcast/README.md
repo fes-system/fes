@@ -88,6 +88,11 @@ byte RAMs, so feeding the mixer does not add a read port to the full
 ARM/G2 scratch RAM. Wave samples still use the board SDRAM controller.
 The audio PLL uses the same physical 50 MHz reference as the unchanged
 200/100 MHz machine PLL. Only the Dreamcast sidecar drives the audio pins.
+The diagnostic SDC places a 10 ns flight bound on the 32 held PCM bits
+and three first-stage control paths between Holly and the audio PLL.
+It leaves the receiving-domain stages and PLL reset recovery timed.
+Mute crosses from one Holly-clock register and stays asserted until a
+fresh sample has been published after reset.
 
 ```sh
 make -C sources/misteross/boards/de25nano/dreamcast test-aica-i2s

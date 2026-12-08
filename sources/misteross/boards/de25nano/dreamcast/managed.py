@@ -327,6 +327,9 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
     if aica_sdram:
         shutil.copyfile(dreamcast.HERE / "aica-sdram.sdc", local / "aica-sdram.sdc")
         assignments.append("set_global_assignment -name SDC_FILE dreamcast/aica-sdram.sdc")
+    if aica_audio:
+        shutil.copyfile(dreamcast.HERE / audio.CDC_CONSTRAINTS, local / audio.CDC_CONSTRAINTS)
+        assignments.append("set_global_assignment -name SDC_FILE dreamcast/" + audio.CDC_CONSTRAINTS)
     assignments.append("set_global_assignment -name SDC_FILE jtag.sdc")
     qsf_path.write_text(qsf + "\n" + "\n".join(assignments) + "\n")
     shutil.copyfile(local / "fes_sh4_fsca.hex", project / "fes_sh4_fsca.hex")
@@ -348,6 +351,7 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
         receipt["scanout"]["split_first_lock"] = True
     if aica_audio:
         receipt["dreamcast"]["aica_audio"] = audio.configure_transmitter(project, receipt)
+        receipt["dreamcast"]["aica_audio"]["cdc_constraints_sha256"] = hps.digest(local / audio.CDC_CONSTRAINTS)
     receipt_path.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
     return scanout, selected, combined, hps, display, local
 
