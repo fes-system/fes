@@ -118,6 +118,11 @@ module pcp5_ram #(
     input logic d_early_read,               // an admitted in-line load at d_early_line
     input logic [27:0] d_early_line,
     input logic [3:0] d_early_offset,
+    // An early load from the integer pipes is answered on its own clock,
+    // straight from the line read; any other waits for d_ready.
+    input logic d_early_fast,
+    output logic d_early_done,
+    output logic [31:0] d_early_rdata,
     input logic [3:0] d_be,
     output logic d_ready, d_read_done,       // d_read_done: this clock returns registered read data
     // The write holding register takes a single-line store on this edge,
@@ -184,6 +189,8 @@ module pcp5_ram #(
     // the effective address, cached data shift and x87 operand conversion
     // inside one edge. A registered response ends the data path here.
     logic bus_detached;
+    assign d_early_done = early_hit && d_early_fast;
+    assign d_early_rdata = 32'(d_line_data >> {d_early_offset,3'b0});
     assign d_ready = !reset && (data_response || (store_pulse && !bus_detached && (!split || second)));
     assign d_read_done = data_response;
     assign d_store_taken = !reset && state == IDLE && caches_ready && !data_response && d_valid && d_write && !split && !second;
@@ -220,7 +227,7 @@ module pcp5_ram #(
             second <= 0;
             discard <= 0;
         end else begin
-            data_response <= early_hit || (read_hit && (!split || second)) || return_refill;
+            data_response <= (early_hit && !d_early_fast) || (read_hit && (!split || second)) || return_refill;
             if (snoop && snoop_line == bus_line && state != IDLE) discard <= 1;
             if (read_hit || store_pulse) begin
                 second <= split && !second;
@@ -231,7 +238,7 @@ module pcp5_ram #(
             end
             // Return through the registered data response. If
             // prefetch missed, no transaction starts until ordinary d_valid.
-            if (early_hit) d_rdata <= 32'(d_line_data >> {d_early_offset,3'b0});
+            if (early_hit) d_rdata <= d_early_rdata;
             if (return_refill) d_rdata <= 32'(av_rdata >> {refill_offset,3'b000});
             case (state)
                 IDLE: begin

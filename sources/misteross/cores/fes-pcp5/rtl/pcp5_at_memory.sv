@@ -106,6 +106,10 @@ module pcp5_at_memory #(
     assign fetch_invalidate = translation_flush || (store_pulse && store_at_code) || code_store_hazard;
     wire [1:0][31:0] fetch_linear = {{pc[31:4]+28'd1,4'd0},{pc[31:4],4'd0}};
     logic pending_cpu, request_write, request_write_access, request_early_line, request_inline_store;
+    // An announced in-line load found in its predicted set completes on the
+    // first clock of its handshake, with the bytes the line read returns.
+    logic request_fast, ram_early_done;
+    logic [31:0] ram_early_rdata;
     function automatic logic inline_operand(input logic [3:0] be, input logic [3:0] offset);
         return be == 4'h1 || (be == 4'h3 && offset != 15) || (be == 4'hf && offset <= 12);
     endfunction
@@ -145,6 +149,7 @@ module pcp5_at_memory #(
             request_write <= cpu_announce_write;
             request_write_access <= cpu_announce_write;
             request_early_line <= !cpu_announce_write && inline_announced;
+            request_fast <= !cpu_announce_write && inline_announced;
             request_inline_store <= cpu_announce_write && inline_announced;
             request_detach <= cpu_announce_write && inline_announced;
             request_addr <= cpu_announce_addr;
@@ -158,6 +163,7 @@ module pcp5_at_memory #(
             // operand. Only the subsequent explicit write changes its data.
             request_write_access <= cpu_write || cpu_write_intent;
             request_detach <= 0;
+            request_fast <= 0;
             request_early_line <= !cpu_write && !cpu_write_intent && inline_cpu_operand;
             request_inline_store <= cpu_write && inline_cpu_operand;
             request_addr <= cpu_addr;
@@ -415,10 +421,10 @@ module pcp5_at_memory #(
     // other CPU reads before writeback so VGA lane alignment, open-bus
     // selection and cross-page assembly do not feed scalar execute directly.
     wire stage_read = !master_dma && !store && (split || !cacheable);
-    assign cpu_rdata = phase == CPU_READ_RESPONSE ? assembled : ram_rdata;
+    assign cpu_rdata = ram_early_done ? ram_early_rdata : phase == CPU_READ_RESPONSE ? assembled : ram_rdata;
     assign dma_rdata = result[7:0];
     wire completed_master = phase==CPU_READ_RESPONSE || (finished && last && !stage_read);
-    assign cpu_ready = cpu_fault || (completed_master && owns_cpu) || detached_store;
+    assign cpu_ready = cpu_fault || (completed_master && owns_cpu) || detached_store || ram_early_done;
     assign walker_ready = completed_master && master_walk;
     assign dma_done = finished && last && master_dma;
     // An acknowledge is sampled at the edge ending TRANSFER. A held request
@@ -428,7 +434,7 @@ module pcp5_at_memory #(
         else case (phase)
             AVAILABLE: if (walker_valid || take_dma ||
                            ((pending_cpu || !hold) && request_available && checked_operand && !cpu_fault &&
-                            !detached_store)) begin
+                            !detached_store && !ram_early_done)) begin
                 phase <= TRANSFER;
                 master_dma <= take_dma;
                 master_walk <= !take_dma && walker_valid;
@@ -493,7 +499,9 @@ module pcp5_at_memory #(
     // state alone selects the announced address for the synchronous read.
     wire read_returning = paging && owns_cpu &&
                           (phase == CPU_READ_RESPONSE || (phase == TRANSFER && ram_read_done));
-    wire [31:0] lookup_addr = read_returning ? predicted_announced :
+    // An announcement arrives on the clock its predecessor completes, and
+    // is the next synchronous read whatever that predecessor was.
+    wire [31:0] lookup_addr = capture_announced || read_returning ? predicted_announced :
         phase != AVAILABLE ? pa :
         take_dma ? {8'd0,dma_addr} :
         walker_valid ? physical(walker_addr,a20m) :
@@ -517,6 +525,7 @@ module pcp5_at_memory #(
         .d_valid((phase == TRANSFER && cacheable) || grant_store),.d_write((phase == TRANSFER && store) || grant_store),
         .d_addr(grant_payload ? paged_lookup_addr : pa),.d_prefetch_line(lookup_addr[31:4]),
         .d_early_read(early_cpu_read),.d_early_line(paged_lookup_addr[31:4]),.d_early_offset(request_addr[3:0]),
+        .d_early_fast(request_fast),.d_early_done(ram_early_done),.d_early_rdata(ram_early_rdata),
         .d_wdata(grant_payload ? request_data : split ? {24'd0,byte_wdata} : wdata),
         .d_be(grant_payload ? request_be : split ? 4'd1 : enables),
         .d_ready(ram_ready),.d_read_done(ram_read_done),.d_store_taken(ram_store_taken),

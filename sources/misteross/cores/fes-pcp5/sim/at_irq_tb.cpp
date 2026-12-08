@@ -493,6 +493,30 @@ void paged_packet_store_then_load() {
           m.reg(3)==0x12345678 && m.reg(1)==1,"store followed by its load lost the stored value");
 }
 
+// A load whose line was read at its predicted set is answered on the first
+// clock of its handshake, so loads from one warm line retire one a clock.
+void paged_packet_load_chain() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000;
+    paged_packet_entry(m,start);
+    m.put(start,{0xbb,0x80,0x70,0,0,                               // MOV EBX,7080h
+                 0x8b,0x03,0x8b,0x53,0x04,0x8b,0x73,0x08,0x8b,0x7b,0x0c,   // MOV EAX/EDX/ESI/EDI,[EBX+0/4/8/12]
+                 0x8b,0x7b,0x0c,0x8b,0x73,0x08,0x8b,0x53,0x04,0x8b,0x03,   // and again, in reverse
+                 0xf4});                                           // HLT (diagnostic stop)
+    const unsigned value[4]={0x11223344,0x55667788,0x99aabbcc,0xddeeff01};
+    for (unsigned i=0;i<4;++i) m.put_dword(0x7080+4*i,value[i]);
+    m.until([&]{return m.cpu.pc==start;});
+    std::vector<unsigned> retired_at;
+    for (unsigned clock=0;clock<400 && !m.cpu.stopped;++clock) {
+        m.tick();
+        for (unsigned n=0;n<m.cpu.retire_count;++n) retired_at.push_back(clock);
+    }
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && retired_at.size()==9 && m.reg(0)==value[0] &&
+          m.reg(2)==value[1] && m.reg(6)==value[2] && m.reg(7)==value[3],"chained loads returned the wrong values");
+    check(retired_at[8]-retired_at[5]==3,"warm loads from one line did not retire on consecutive clocks");
+}
+
 // The patched line is in the instruction cache but not in the fetch window
 // when its store is acknowledged. A jump there must wait for the write.
 // With the alias page already translated the store is acknowledged before
@@ -1718,6 +1742,7 @@ int main() {
             paged_packet_alias_write(split);
         }
         paged_packet_store_then_load();
+        paged_packet_load_chain();
         paged_packet_patch_branch_target(false); paged_packet_patch_branch_target(true);
         paged_packet_branch_page_end(false); paged_packet_branch_page_end(true);
         scalar_same_linear_mode_switch();
