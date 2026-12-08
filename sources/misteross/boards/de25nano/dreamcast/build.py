@@ -16,7 +16,7 @@ if str(MISTEROSS) not in sys.path:
     sys.path.insert(0, str(MISTEROSS))
 
 from scripts.quartus_tools import quartus_lease  # noqa: E402
-from boards.de25nano.dreamcast import audio, holly_gouraud, holly_reciprocal  # noqa: E402
+from boards.de25nano.dreamcast import audio, gdrom_copy_publish, holly_gouraud, holly_reciprocal  # noqa: E402
 
 RTL = MISTEROSS / "cores/fes-common/rtl"
 PROJECT = "de25nano_dreamcast"
@@ -822,7 +822,9 @@ def machine_pll_bytes(pll, display):
 
 def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=False, native_aica=False,
             aica_sdram=False, hps_boot=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False,
-            mmu_cam_m20k=False, holly_stream_reciprocal=False, holly_gouraud_reciprocal=False):
+            mmu_cam_m20k=False, holly_stream_reciprocal=False, holly_gouraud_reciprocal=False, gdrom_copy_publish_storage=False):
+    if gdrom_copy_publish_storage and not (managed and board_gdrom and aica_wave_service):
+        raise ValueError("GD-ROM copy-on-publish requires the private managed wave profile")
     if holly_gouraud_reciprocal and not (managed and holly_stream_reciprocal):
         raise ValueError("Holly Gouraud reciprocal requires the private managed streaming sampler")
     if holly_stream_reciprocal and not managed:
@@ -878,7 +880,10 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
         for module in (GDROM, AICA_TRACE, MENU_CONTROLLER, *((HPS_BOOT,) if hps_boot else ())):
             name = module + ".sv"
             files.append(name)
-            shutil.copyfile(HERE / name, directory / name)
+            if gdrom_copy_publish_storage and name == gdrom_copy_publish.RTL:
+                (directory / name).write_bytes(gdrom_copy_publish.derive((HERE / name).read_bytes()))
+            else:
+                shutil.copyfile(HERE / name, directory / name)
     if gapc_diagnostic:
         for module in GAPC_RTL:
             name = module + ".sv"
@@ -963,6 +968,7 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
         *([HOLLY_RECIPROCAL_MACRO] if holly_stream_reciprocal else []),
         *([HOLLY_GOURAUD_MACRO] if holly_gouraud_reciprocal else []),
         *([GDROM_SNAPSHOT_MACRO] if aica_wave_service else []),
+        *([gdrom_copy_publish.MACRO] if gdrom_copy_publish_storage else []),
         *([GAPC_MACRO] if gapc_diagnostic else []),
         *(f'set_global_assignment -name {"VERILOG" if name.endswith(".v") else "SYSTEMVERILOG"}_FILE {name}'
           for name in (*files, *rtl_files)),
@@ -978,6 +984,7 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
         **({"sh4_mmu_cam_storage": MMU_CAM_POLICY} if mmu_cam_m20k else {}),
         **({"holly_stream_reciprocal": HOLLY_RECIPROCAL_POLICY} if holly_stream_reciprocal else {}),
         **({holly_gouraud.KEY: HOLLY_GOURAUD_POLICY} if holly_gouraud_reciprocal else {}),
+        **({gdrom_copy_publish.KEY: gdrom_copy_publish.POLICY} if gdrom_copy_publish_storage else {}),
         **({"gapc_diagnostic": GAPC_PROFILE} if gapc_diagnostic else {}),
         "source_sha256": {name: sha256((directory / name).read_bytes()).hexdigest()
                           for name in (*files, *rtl_files, "fes_sh4_fsca.hex", "clocks.sdc", "prepare-emif.tcl", "loader-jtag.tcl",

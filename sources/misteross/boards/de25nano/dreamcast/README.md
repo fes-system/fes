@@ -377,6 +377,18 @@ the next capture. `make test-gdrom-mailbox` tests the normal path and a model
 of the primitive port contract, including wrap, reset and idle response hold.
 Quartus must still verify the block allocation and timing.
 
+For a private managed wave-service project or synthesis, add
+`--gdrom-copy-publish` to the existing `--aica-wave-service` options.
+This variant reuses three slots in each of the same 18 hard profile banks.
+The existing host selector publishes the previous producer records even
+when a producer updates on that edge. Host read latency and idle-response
+hold are unchanged. The selector is opt-in and cannot export a package or
+enter signoff. The managed synthesis receipt binds the unchanged raw
+source, the exact derived endpoint and both local and combined selectors
+across tool generation. The original waveform/profile mailbox tests
+remain applicable. Quartus must still establish timing and placement for
+a combined build.
+
 `make test-gdrom-mailbox` drives the Verilated endpoint from the same
 GDI reader used in the diagnostic service and checks PIO and DMA sector
 reads after interrupting a transfer by either device reset path. It also checks
