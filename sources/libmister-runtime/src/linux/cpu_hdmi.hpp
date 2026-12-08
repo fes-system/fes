@@ -67,6 +67,8 @@ private:
 	std::array<std::uint16_t, kPictureWidth> x_idx0_{};
 	std::array<std::uint16_t, kPictureWidth> x_idx1_{};
 	std::array<std::uint16_t, kPictureWidth> x_w_{};
+	alignas(64) std::uint16_t x_w_vec_[kPictureWidth * 4]{};
+	alignas(64) std::uint16_t x_invw_vec_[kPictureWidth * 4]{};
 	std::array<std::uint16_t, kPictureHeight> y_idx0_{};
 	std::array<std::uint16_t, kPictureHeight> y_idx1_{};
 	std::array<std::uint16_t, kPictureHeight> y_w_{};

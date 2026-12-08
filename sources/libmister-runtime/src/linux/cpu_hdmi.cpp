@@ -102,6 +102,17 @@ void RecordStage(CpuHdmiStageStats* stats, std::uint64_t ns)
 void LoadCaptureRow(const volatile std::uint32_t* src, std::uint32_t* dst, unsigned words)
 {
 #if defined(__aarch64__)
+	while (words >= 16) {
+		__asm__ volatile(
+			"ldp q0, q1, [%0], #32\n\t"
+			"ldp q4, q5, [%0], #32\n\t"
+			"stp q0, q1, [%1], #32\n\t"
+			"stp q4, q5, [%1], #32"
+			: "+&r"(src), "+&r"(dst)
+			:
+			: "v0", "v1", "v4", "v5", "memory");
+		words -= 16;
+	}
 	while (words >= 8) {
 		__asm__ volatile(
 			"ldp q0, q1, [%0], #32\n\t"
@@ -118,6 +129,17 @@ void LoadCaptureRow(const volatile std::uint32_t* src, std::uint32_t* dst, unsig
 void StoreScanoutRow(const std::uint32_t* src, std::uint32_t* dst, unsigned words)
 {
 #if defined(__aarch64__)
+	while (words >= 16) {
+		__asm__ volatile(
+			"ldp q0, q1, [%0], #32\n\t"
+			"ldp q4, q5, [%0], #32\n\t"
+			"stp q0, q1, [%1], #32\n\t"
+			"stp q4, q5, [%1], #32"
+			: "+&r"(src), "+&r"(dst)
+			:
+			: "v0", "v1", "v4", "v5", "memory");
+		words -= 16;
+	}
 	while (words >= 8) {
 		__asm__ volatile(
 			"ldp q0, q1, [%0], #32\n\t"
@@ -343,6 +365,14 @@ void CpuHdmiScaler::EnsureLuts(unsigned src_w, unsigned src_h, CpuHdmiScaleMode 
 	};
 
 	fill_axis(src_w, kPictureWidth, x_idx0_.data(), x_idx1_.data(), x_w_.data());
+	for (unsigned ox = 0; ox < kPictureWidth; ++ox) {
+		const std::uint16_t w = x_w_[ox];
+		const std::uint16_t inv_w = static_cast<std::uint16_t>(256u - w);
+		for (unsigned c = 0; c < 4; ++c) {
+			x_w_vec_[ox * 4 + c] = w;
+			x_invw_vec_[ox * 4 + c] = inv_w;
+		}
+	}
 	fill_axis(src_h, kPictureHeight, y_idx0_.data(), y_idx1_.data(), y_w_.data());
 }
 
@@ -350,11 +380,57 @@ void CpuHdmiScaler::ScaleHorizRow(const std::uint32_t* src_row, std::uint32_t* d
 	CpuHdmiScaleMode mode) const
 {
 	if (mode == CpuHdmiScaleMode::nearest) {
-		for (unsigned ox = 0; ox < kPictureWidth; ++ox)
+		unsigned ox = 0;
+#if defined(__aarch64__)
+		const uint32x4_t alpha_mask = vdupq_n_u32(kOpaqueAlphaMask);
+		for (; ox + 4 <= kPictureWidth; ox += 4) {
+			const std::uint32_t tmp[4] = {
+				src_row[x_idx0_[ox + 0]],
+				src_row[x_idx0_[ox + 1]],
+				src_row[x_idx0_[ox + 2]],
+				src_row[x_idx0_[ox + 3]]
+			};
+			vst1q_u32(dst_h_row + ox, vorrq_u32(vld1q_u32(tmp), alpha_mask));
+		}
+#endif
+		for (; ox < kPictureWidth; ++ox)
 			dst_h_row[ox] = src_row[x_idx0_[ox]] | kOpaqueAlphaMask;
 		return;
 	}
-	for (unsigned ox = 0; ox < kPictureWidth; ++ox) {
+	unsigned ox = 0;
+#if defined(__aarch64__)
+	const uint32x4_t alpha_mask = vdupq_n_u32(kOpaqueAlphaMask);
+	for (; ox + 4 <= kPictureWidth; ox += 4) {
+		const std::uint32_t a[4] = {
+			src_row[x_idx0_[ox + 0]],
+			src_row[x_idx0_[ox + 1]],
+			src_row[x_idx0_[ox + 2]],
+			src_row[x_idx0_[ox + 3]]
+		};
+		const std::uint32_t b[4] = {
+			src_row[x_idx1_[ox + 0]],
+			src_row[x_idx1_[ox + 1]],
+			src_row[x_idx1_[ox + 2]],
+			src_row[x_idx1_[ox + 3]]
+		};
+		const uint8x16_t va = vld1q_u8(reinterpret_cast<const std::uint8_t*>(a));
+		const uint8x16_t vb = vld1q_u8(reinterpret_cast<const std::uint8_t*>(b));
+		const uint16x8_t inv_lo = vld1q_u16(x_invw_vec_ + ox * 4);
+		const uint16x8_t inv_hi = vld1q_u16(x_invw_vec_ + ox * 4 + 8);
+		const uint16x8_t w_lo = vld1q_u16(x_w_vec_ + ox * 4);
+		const uint16x8_t w_hi = vld1q_u16(x_w_vec_ + ox * 4 + 8);
+		const uint16x8_t sum_lo = vmlaq_u16(
+			vmulq_u16(vmovl_u8(vget_low_u8(va)), inv_lo),
+			vmovl_u8(vget_low_u8(vb)), w_lo);
+		const uint16x8_t sum_hi = vmlaq_u16(
+			vmulq_u16(vmovl_u8(vget_high_u8(va)), inv_hi),
+			vmovl_u8(vget_high_u8(vb)), w_hi);
+		const uint8x16_t blended = vcombine_u8(
+			vrshrn_n_u16(sum_lo, 8), vrshrn_n_u16(sum_hi, 8));
+		vst1q_u32(dst_h_row + ox, vorrq_u32(vreinterpretq_u32_u8(blended), alpha_mask));
+	}
+#endif
+	for (; ox < kPictureWidth; ++ox) {
 		const std::uint32_t p0 = src_row[x_idx0_[ox]];
 		const std::uint32_t p1 = src_row[x_idx1_[ox]];
 		dst_h_row[ox] = BlendPixels(p0, p1, x_w_[ox]);
