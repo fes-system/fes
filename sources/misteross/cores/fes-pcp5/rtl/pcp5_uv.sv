@@ -568,10 +568,18 @@ module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0) (
     endfunction
 
     logic x_valid, x_paired, x_memory_in_v, x_mem, x_stack_limit, x_control;
+    // A conditional branch enters execute with a predicted direction, and
+    // decode follows it. The packet that entered behind a branch resolving
+    // the other way is marked wrong and leaves without effect.
+    logic x_predicted, x_predicted_taken, x_wrong;
+    logic [1:0] direction [512];
+    logic jcc_packet, predict_taken, mispredict;
+    // Any contents predict safely. Start every counter weakly not taken.
+    initial for (int i = 0; i < 512; i++) direction[i] = 2'd1;
     logic [31:0] x_pc, x_vpc, x_addr, x_next, x_target, x_esp;
     logic [7:0] x_writes;
     assign busy = x_valid;
-    assign commit_pc = x_valid ? x_pc : pc;
+    assign commit_pc = x_valid && !x_wrong ? x_pc : pc;
 
     result_t ru, rv;
     logic issue, pair_eligible, paired, memory_in_v, stack_limit, control, patches_v, hazard;
@@ -582,7 +590,7 @@ module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0) (
     // The packet in execute ends on this clock. A resolving control transfer
     // supplies pc on that edge, so decode restarts one clock later.
     // A redirect abandons that packet and any transfer it has not completed.
-    wire x_live = x_valid && !redirect_valid;
+    wire x_live = x_valid && !x_wrong && !redirect_valid;
     wire x_done = x_live && (!x_mem || mem_ready);
     wire x_fault = x_live && (x_stack_limit || (x_mem && mem_ready && mem_fault));
     // A write through the scalar port holds decode for that clock.
@@ -618,24 +626,28 @@ module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0) (
         // An address may not use a register the packet in execute has yet
         // to write. Stack adjustments are already in the ESP shadow.
         reads = (u.memory ? address_reads(u) : 8'd0) | (memory_in_v ? address_reads(v) : 8'd0);
-        hazard = x_valid && |(x_writes & reads);
+        hazard = x_valid && !x_wrong && |(x_writes & reads);
         issue = !reset && !redirect_valid && !advance_external && !port_busy && !stopped &&
                 {1'b0,u.len} <= insn_count && u.supported && !hazard &&
-                (!x_valid || (x_done && !x_control));
+                (!x_valid || x_wrong || (x_done && !x_control));
         paired = pair_eligible && !patches_v;
         stack_limit = u.stack_access && u_addr > 32'hffff_fffc;
         stack_next = u.store ? u_addr : u_addr + 32'd4 + (u.op == RET_NEAR ? u.imm : 0);
-        // Returns, indirect transfers and conditional branches resolve in
-        // execute. pc holds at such a packet until it commits.
-        control = (u.op inside {JCC, RET_NEAR, JMP_INDIRECT, CALL_INDIRECT}) || (paired && v.op == JCC);
+        // Returns and indirect transfers resolve in execute, and pc holds at
+        // such a packet until it commits. A conditional branch is predicted
+        // by a two-bit counter selected by its packet's address.
+        control = u.op inside {RET_NEAR, JMP_INDIRECT, CALL_INDIRECT};
+        jcc_packet = u.op == JCC || (paired && v.op == JCC);
+        predict_taken = direction[pc[8:0]][1];
         nextpc = vpc;
-        if (u.op == JMP || u.op == CALL_NEAR) nextpc = vpc + u.imm;
-        if (paired) nextpc = v.op == JMP ? v_fallthrough + v.imm : v_fallthrough;
+        if (u.op == JMP || u.op == CALL_NEAR || (u.op == JCC && predict_taken)) nextpc = vpc + u.imm;
+        if (paired) nextpc = v.op == JMP || (v.op == JCC && predict_taken) ? v_fallthrough + v.imm : v_fallthrough;
     end
 
     // Execute stage. Operands are read here, after every older packet has
     // committed; only the address was formed in decode.
     wire x_taken = branch_taken(x_paired ? xv.cc : xu.cc, x_paired ? ru.flags : eflags);
+    assign mispredict = x_done && !x_fault && x_predicted && x_taken != x_predicted_taken;
     logic [31:0] resolved;
     always_comb begin
         ru = execute(xu, eflags, 1'b1);
@@ -684,7 +696,9 @@ module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0) (
     wire enter = issue && !x_fault;
     always_comb begin
         dm = memory_in_v && paired ? v : u;
-        announce = enter && !stack_limit && (u.memory || (memory_in_v && paired));
+        // A packet entering behind an unresolved branch may yet be wrong.
+        // Its transfer is requested only by the handshake, once it is not.
+        announce = enter && !stack_limit && (u.memory || (memory_in_v && paired)) && !(x_valid && x_predicted);
         announce_write = dm.store;
         announce_addr = memory_in_v && paired ? v_addr : u_addr;
         announce_be = (dm.byte_size || dm.byte_src) ? 4'b0001 :
@@ -703,7 +717,11 @@ module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0) (
             d_esp <= 0;
             for (int i = 0; i < 8; i++) gpr[i] <= 0;
         end else begin
-            if (x_done || redirect_valid) x_valid <= 0;
+            if (x_done || redirect_valid || x_wrong) x_valid <= 0;
+            if (x_done && !x_fault && x_predicted) begin
+                if (x_taken && direction[x_pc[8:0]] != 2'd3) direction[x_pc[8:0]] <= direction[x_pc[8:0]] + 2'd1;
+                if (!x_taken && direction[x_pc[8:0]] != 2'd0) direction[x_pc[8:0]] <= direction[x_pc[8:0]] - 2'd1;
+            end
             if (x_fault) begin
                 stopped <= 1;
                 stop_reason <= 2;
@@ -724,7 +742,7 @@ module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0) (
                 retire_count <= x_paired ? 2 : 1;
                 retire_pc0 <= x_pc;
                 retire_pc1 <= x_vpc;
-                if (x_control) pc <= resolved;
+                if (x_control || mispredict) pc <= resolved;
             end
             if (enter) begin
                 x_valid <= 1;
@@ -735,6 +753,9 @@ module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0) (
                 x_mem <= !stack_limit && (u.memory || (memory_in_v && paired));
                 x_stack_limit <= stack_limit;
                 x_control <= control;
+                x_predicted <= jcc_packet;
+                x_predicted_taken <= predict_taken;
+                x_wrong <= mispredict;
                 x_pc <= pc;
                 x_vpc <= vpc;
                 x_addr <= memory_in_v && paired ? v_addr : u_addr;
@@ -742,7 +763,7 @@ module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0) (
                 x_target <= paired ? v_fallthrough + v.imm : vpc + u.imm;
                 x_esp <= stack_next;
                 x_writes <= (u.writes_reg ? mask(ud) : 8'd0) | (paired && v.writes_reg ? mask(vd) : 8'd0);
-                if (!control) pc <= nextpc;
+                if (!control && !mispredict) pc <= nextpc;
             end else if (!stopped && !x_valid && !redirect_valid && !advance_external && !port_busy &&
                          !u.supported && {1'b0,u.len} <= insn_count) begin
                 stopped <= 1;
@@ -750,9 +771,10 @@ module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0) (
             end
             // A stack packet entering execute advances the shadow at once.
             // Any other write of ESP, and a faulting stack packet, reloads it.
-            if (enter && u.stack_access && !(u.writes_reg && ud == 4)) d_esp <= stack_next;
+            // A packet entering behind a mispredicted branch leaves it alone.
+            if (enter && !mispredict && u.stack_access && !(u.writes_reg && ud == 4)) d_esp <= stack_next;
             else if (esp_we) d_esp <= esp_data;
-            else if (x_fault || redirect_valid) d_esp <= gpr[4];
+            else if (x_fault || redirect_valid || mispredict) d_esp <= gpr[4];
 
             if (scalar_gpr_we) gpr[scalar_gpr_addr] <= scalar_gpr_data;
             if (scalar_flags_we) eflags <= scalar_flags_data;
