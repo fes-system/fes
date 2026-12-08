@@ -443,6 +443,11 @@ def prepare(spec, archive, output, revision=None, model=None, *, package_build_i
     # A machine's own synthesis assignments, each on a node under its component.
     for option, value, node in spec.ASSIGNMENTS:
         qsf += f'set_instance_assignment -name {option} {value} -to "{ENDPOINT}|{node}"\n'
+    # A machine's own report settings: they change what a report shows, not the fit.
+    for option, value in getattr(spec, "REPORT_ASSIGNMENTS", ()):
+        if re.search(r"(?m)^\s*set_global_assignment\s+-name\s+" + option + r"\b", qsf):
+            raise ValueError("upstream already sets " + option + "; review before overriding")
+        qsf += f"set_global_assignment -name {option} {value}\n"
     for pattern in ((r"set_location_assignment\s+PIN_V16\s+-to\s+CLOCK1_50\s*$",) +
                     ((r"set_location_assignment\s+PIN_\w+\s+-to\s+DRAM_CLK\s*$",
                       r"set_location_assignment\s+PIN_\w+\s+-to\s+DRAM_DQ\[15\]\s*$") if board_sdram(spec) else ())):
