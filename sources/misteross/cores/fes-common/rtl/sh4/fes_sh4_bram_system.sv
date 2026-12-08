@@ -98,6 +98,7 @@ module fes_sh4_bram_system #(
     input  logic        g2_ready,
     input  logic [31:0] g2_rdata,
     input  logic [4:0]  g2_timeout,
+    input  logic        g2_retire_pending=1'b0, g2_retired=1'b0,
     output logic [31:0] g2_ds_timeout, g2_tr_timeout,
     output logic [7:0]  g2_modem_timeout, g2_modem_wait,
     input  logic [3:0]  irq_level,
@@ -295,7 +296,7 @@ module fes_sh4_bram_system #(
         .device_done(channel0_done && g2_device), .device_ready(g2_device_ready), .device_data(device_wdata),
         .device_rdata(g2_device_rdata), .g2_valid(g2_dma_valid), .g2_write(g2_dma_write), .g2_last(g2_dma_last),
         .g2_channel(g2_dma_channel), .g2_address(g2_dma_address), .g2_wdata(g2_dma_wdata),
-        .g2_ready(g2_dma_ready), .g2_rdata(g2_bus_rdata), .g2_timeout(g2_dma_timeout), .ds_timeout(g2_ds_timeout), .tr_timeout(g2_tr_timeout),
+        .g2_ready(g2_dma_ready), .g2_retire_pending, .g2_retired, .g2_rdata(g2_bus_rdata), .g2_timeout(g2_dma_timeout), .ds_timeout(g2_ds_timeout), .tr_timeout(g2_tr_timeout),
         .modem_timeout(g2_modem_timeout), .modem_wait(g2_modem_wait)
     );
 
@@ -336,6 +337,7 @@ module fes_sh4_bram_system #(
         .dma_ready(g2_dma_ready), .dma_timeout(g2_dma_timeout), .port_valid(g2_bus_valid), .port_write(g2_write),
         .port_pio(g2_pio), .port_last(g2_last), .port_channel(g2_channel), .port_address(g2_bus_address),
         .port_mask(g2_mask), .port_wdata(g2_wdata), .port_ready(rtc_selected || g2_ready), .port_rdata(g2_bus_rdata),
+        .port_retire_pending(!rtc_selected && g2_retire_pending), .port_retired(g2_retired),
         .port_timeout(rtc_selected ? 5'd0 : g2_timeout)
     );
 
@@ -352,7 +354,7 @@ module fes_sh4_bram_system #(
         .dma_ready(pvr_dma_mem_ready), .dma_timeout(unused_pvr_dma_timeout), .port_valid(pvr_port_valid),
         .port_write(pvr_port_write), .port_pio(pvr_port_pio), .port_last(pvr_port_last), .port_channel(unused_pvr_channel),
         .port_address(pvr_port_address), .port_mask(pvr_port_mask), .port_wdata(pvr_port_wdata), .port_ready(pvr_port_ready),
-        .port_rdata(pvr_mem_rdata), .port_timeout(5'b0)
+        .port_rdata(pvr_mem_rdata), .port_retire_pending(1'b0),.port_retired(1'b0), .port_timeout(5'b0)
     );
 
     fes_dreamcast_pvr_config pvr_config (

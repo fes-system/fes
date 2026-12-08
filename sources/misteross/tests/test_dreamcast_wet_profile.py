@@ -4,6 +4,7 @@ from contextlib import redirect_stderr
 from hashlib import sha256
 from io import StringIO
 import json
+import re
 from pathlib import Path
 import sys
 import tempfile
@@ -79,6 +80,9 @@ class DreamcastWetProfileTests(unittest.TestCase):
                 self.invoke(action, ["--aica-audio", "--aica-wet-dsp", "--package"],
                             "--aica-wet-dsp supports project and synthesis only")
         self.assertFalse(self.invoke("build", ["--aica-audio"]))
+        self.invoke("project", ["--aica-audio", "--aica-wave-service"],
+                    "--aica-wave-service requires --aica-wet-dsp")
+        self.assertTrue(self.invoke("project", ["--aica-audio", "--aica-wet-dsp", "--aica-wave-service"]))
         self.invoke("build", ["--aica-audio", "--aica-wet-dsp"],
                     "--aica-wet-dsp supports project and synthesis only")
 
@@ -109,6 +113,44 @@ class DreamcastWetProfileTests(unittest.TestCase):
         for name in roots:
             self.assertEqual(wet["source_inputs"].pop(name), sha256((managed.ROOT / name).read_bytes()).hexdigest())
         self.assertEqual(wet["source_inputs"], dry["source_inputs"])
+
+    def test_wave_service_cdc_targets_the_generated_console(self):
+        def instances(rtl, module):
+            return re.findall(r"^\s*" + re.escape(module) +
+                              r"\s+(?:#\([^\n]*\)\s+)?(\w+)\s*\(", rtl, re.M)
+
+        # Generate the real wrappers with synthetic vendor port declarations.
+        wave, _, lookahead, fifo, *_ = build.AICA_SERVICE_RTL
+        memory = [f"{build.PREFIX}mem_{i}" for i in range(12)]
+        calibration = [f"{build.PREFIX}s0_axi4lite_test_{i}" for i in range(19)]
+        vendor = {
+            "EMIF_Qsys/EMIF_Qsys_bb.v": "module mock(\n" +
+            ",\n".join(f"input wire {name}" for name in memory + calibration) + "\n);",
+            "golden_top.v": "\n".join(f".{name}(LPDDR4B_TEST_{i})" for i, name in enumerate(memory)),
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            tree = Path(temp)
+            core, extras = build.prepare_system(
+                tree, board_loader=True, board_gdrom=True, hps_boot=True, native_aica=True,
+                aica_sdram=True, aica_audio=True, aica_wet_dsp=True, aica_wave_service=True,
+            )
+            build.board_top(tree, core, extras, vendor, managed=True, aica_sdram=True, aica_audio=True)
+            console, = instances((tree / (build.PROJECT + ".sv")).read_text(), build.SYSTEM)
+            service, = instances((tree / (build.SYSTEM + ".sv")).read_text(), wave)
+        service_rtl = (build.HERE / (wave + ".sv")).read_text()
+        look, = instances(service_rtl, lookahead)
+        bulk, = instances(service_rtl, fifo)
+        look_rtl = (build.HERE / (lookahead + ".sv")).read_text()
+        base = f"{managed.signoff.GUEST}{console}|{service}|"
+        expected = {base + f"{look}|{queue}" for queue in instances(look_rtl, fifo)}
+        expected.add(base + bulk)
+        self.assertEqual(len(expected), 3)
+
+        sdc = (build.HERE / build.AICA_SERVICE_CONSTRAINTS).read_text()
+        pattern, = re.findall(r"\[format \{([^{}]*\|%s)\} \$queue\]", sdc)
+        queues, = re.findall(r"foreach queue \{([^{}]+)\}", sdc)
+        direct, = re.findall(r"fes_wave_service_gray_group \{([^{}]+)\} \$src \$dst", sdc)
+        self.assertEqual({pattern % queue for queue in queues.split()} | {direct}, expected)
 
     def test_generated_rtl_and_staged_files_are_wet_only(self):
         # The unrelated vendor pin/EMIF/HDMI steps are stand-ins. Exercise
@@ -142,12 +184,21 @@ class DreamcastWetProfileTests(unittest.TestCase):
                     ("silent", {}), ("default", {"aica_audio": True}),
                     ("dry", {"aica_audio": True, "aica_wet_dsp": False}),
                     ("wet", {"aica_audio": True, "aica_wet_dsp": True}),
+                    ("service", {"aica_audio": True, "aica_wet_dsp": True, "aica_wave_service": True}),
                 ):
                     project = tree / name
                     project.mkdir()
                     build.prepare(project, archive, managed=True, board_gdrom=True, live_video=True,
                                   native_aica=True, aica_sdram=True, hps_boot=True, **options)
                     projects[name] = {file.name: file.read_bytes() for file in project.iterdir()}
+                modules = {name + ".sv" for name in build.AICA_SERVICE_RTL}
+                self.assertEqual(set(projects["service"])-set(projects["wet"]), modules)
+                self.assertTrue(modules.isdisjoint(projects["wet"]))
+                service=projects["service"][build.SYSTEM+".sv"].decode()
+                self.assertIn("fes_dreamcast_aica_wave_service wave_service", service)
+                self.assertIn(".g2_dma_allow(1'b1)", service)
+                self.assertIn(".loader_valid(select_sdram_loader)",service)
+                self.assertIn(".audio_muted(aica_service_muted)", service)
                 with self.assertRaisesRegex(ValueError, "Wet DSP requires live AICA audio"):
                     build.prepare(tree / "rejected", archive, aica_wet_dsp=True)
 
@@ -157,10 +208,13 @@ class DreamcastWetProfileTests(unittest.TestCase):
         old_instance = "fes_aica_boot #(.MIX_AUDIO(1'b1)) aica"
         new_instance = "fes_aica_boot_wet #(.MIX_AUDIO(1'b1), .WET_DSP(1'b1)) aica"
         self.assertEqual(stock.count(old_instance), 1)
-        self.assertEqual(wet, stock.replace(old_instance, new_instance))
+        added = set(build.AICA_SERVICE_PORTS) | {"local_voice_ready", "local_voice_data", "g2_dma_allow", "external_wave_invalidate"}
+        no_exported_service = "\n".join(line for line in wet.split("\n") if not
+            any(line.startswith("        ." + pin + "(") for pin in added))
+        self.assertEqual(no_exported_service, stock.replace(old_instance, new_instance))
         self.assertIn("fes_aica_boot aica", projects["silent"][name].decode())
         for project, files in projects.items():
-            selected = project == "wet"
+            selected = project in ("wet", "service")
             files_qsf = files[build.PROJECT + ".qsf"].decode().splitlines()
             hashes = json.loads(files["inputs.json"])["source_sha256"]
             for source in WET_SOURCES:

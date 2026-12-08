@@ -24,7 +24,7 @@ module fes_dreamcast_g2 (
     output logic [1:0]  g2_channel,
     output logic [28:0] g2_address,
     output logic [31:0] g2_wdata,
-    input  logic        g2_ready,
+    input  logic        g2_ready, g2_retire_pending, g2_retired,
     input  logic [31:0] g2_rdata,
     input  logic [4:0]  g2_timeout,
     output logic [31:0] ds_timeout, tr_timeout,
@@ -34,7 +34,7 @@ module fes_dreamcast_g2 (
     localparam logic [2:0] STAG = 0, STAR = 1, LEN = 2, DIR = 3, TSEL = 4, EN = 5, START = 6, SUSP = 7;
     localparam logic [5:0] G2ID = 32, DSTO = 36, TRTO = 37, MDMTO = 38, MDMW = 39, APRO = 47;
 
-    typedef enum logic [2:0] {PICK, CHECK, ROOT_REQUEST, ROOT_DATA, G2_DATA} state_t;
+    typedef enum logic [2:0] {PICK, CHECK, ROOT_REQUEST, ROOT_DATA, G2_DATA, G2_RETIRE} state_t;
     state_t state;
     logic [23:0] stag [4], star [4], g2_current [4], root_current [4];
     logic [19:0] length [4], remaining [4], transferred [4];
@@ -102,9 +102,10 @@ module fes_dreamcast_g2 (
     assign g2_channel = channel;
     assign g2_address = {target_address, beat, 2'b00};
     assign g2_wdata = buffer[beat];
-    assign endpoint_fault = g2_valid && (|g2_timeout);
+    assign endpoint_fault = (g2_valid || state == G2_RETIRE) && (|g2_timeout);
     assign retire_unit = (state == ROOT_DATA && device_done && direction_read) ||
-                         (g2_valid && g2_ready && !endpoint_fault && !direction_read && beat == 7);
+                         (g2_valid && g2_ready && !endpoint_fault && !direction_read && beat == 7 && !g2_retire_pending) ||
+                         (state == G2_RETIRE && g2_retired && !endpoint_fault);
 
     always_ff @(posedge clk) begin
         reg_rvalid <= !reset && reg_valid && reg_selected && reg_wstrb == 0;
@@ -283,8 +284,9 @@ module fes_dreamcast_g2 (
                     buffer[beat] <= g2_rdata;
                 beat <= beat + 3'd1;
                 if (beat == 7)
-                    state <= direction_read ? ROOT_REQUEST : PICK;
+                    state <= direction_read ? ROOT_REQUEST : g2_retire_pending ? G2_RETIRE : PICK;
             end
+            G2_RETIRE: if(endpoint_fault || g2_retired)state<=PICK;
             default: state <= PICK;
         endcase
     end

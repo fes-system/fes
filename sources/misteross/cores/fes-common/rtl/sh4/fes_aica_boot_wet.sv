@@ -1,6 +1,43 @@
 // AICA endpoint. Wave RAM is supplied by the board. The guest, ARM and
 // optional dry voice engine observe the same ordered RAM and registers.
-module fes_aica_boot_wet #(parameter bit MIX_AUDIO = 0, WET_DSP = 0) (
+module fes_aica_boot_wet #(parameter bit MIX_AUDIO = 0, WET_DSP = 0, WAVE_SERVICE = 0) (
+    output logic voice_probe,
+    output logic voice_demand,
+    output logic [20:2] voice_word,
+    output logic [5:0] voice_slot,
+    output logic [63:0] voice_wanted,
+    output logic [63:0] voice_playing,
+    output logic voice_begin,
+    output logic voice_save,
+    output logic [15:0] voice_pos,
+    output logic voice_held,
+    output logic voice_cache_write,
+    output logic voice_cache_invalidate,
+    output logic voice_cfg,
+    output logic [5:0] voice_cfg_slot,
+    output logic voice_cfg_low,
+    output logic [1:0] voice_cfg_mask,
+    output logic [15:0] voice_cfg_data,
+    output logic dsp_idle_hint,
+    output logic dsp_active_hint,
+    output logic dsp_cfg_hint,
+    output logic [2:0] dsp_bank_hint,
+    output logic [8:0] dsp_addr_hint,
+    output logic [31:0] dsp_data_hint,
+    output logic [19:0] dsp_base_hint,
+    output logic [15:0] dsp_length_hint,
+    output logic [15:0] dsp_dec_hint,
+    output logic [1:0] wave_owner,
+    output logic wave_voice_owned,
+    output logic arm_store_pending,
+    output logic [16:0] arm_store_line,
+    output logic g2_store_pending,
+    output logic [16:0] g2_store_line,
+    output logic frame_start,
+    output logic frame_terminal,
+    input logic local_voice_ready,
+    input logic [31:0] local_voice_data,
+    input logic g2_dma_allow,external_wave_invalidate,
     input  logic        clk, reset,
     input  logic        g2_valid, g2_pio, g2_write,
     input  logic [28:0] g2_address,
@@ -57,9 +94,10 @@ module fes_aica_boot_wet #(parameter bit MIX_AUDIO = 0, WET_DSP = 0) (
     wire unused_arm_mirror = |arm_address[22:21];
     wire g2_wave = g2_address[28:21] == 8'h04;
     assign g2_selected = g2_wave || (g2_pio && g2_address[28:15] == 14'h00e0);
-    wire g2_request = g2_valid && g2_selected;
+    wire g2_request = g2_valid && g2_selected && (!WAVE_SERVICE || g2_pio || g2_dma_allow);
     wire select_arm = arm_valid && (!g2_request || !last_arm);
-    wire select_mixer = mixer_request && (!(arm_valid || g2_request) || !last_mixer);
+    wire accept_local_voice = WAVE_SERVICE && local_voice_ready && voice_demand;
+    wire select_mixer = mixer_request && !accept_local_voice && (!(arm_valid || g2_request) || !last_mixer);
 
     // Wave word accesses align down and rotate ARM loads. Halfwords in
     // wave RAM align down, while AICA I/O observes the selected byte lanes.
@@ -91,6 +129,15 @@ module fes_aica_boot_wet #(parameter bit MIX_AUDIO = 0, WET_DSP = 0) (
     );
 
     localparam bit WET = WET_DSP && MIX_AUDIO;
+    assign voice_word = mixer_word;
+    assign voice_demand = mixer_request;
+    assign wave_voice_owned = state == MIX_WAVE;
+    assign arm_store_pending = arm_valid && arm_write && !arm_address[23];
+    assign arm_store_line = arm_address[20:4];
+    assign g2_store_pending = g2_valid && g2_write && g2_wave;
+    assign g2_store_line = g2_address[20:4];
+    assign voice_cache_invalidate = committed_snoop || (WAVE_SERVICE && external_wave_invalidate);
+
     wire audio_wave_valid = !reset && (state == WAVE || state == MIX_WAVE);
     wire audio_wave_write = state != MIX_WAVE && write_access;
     wire [20:2] audio_wave_word = state == MIX_WAVE ? mixer_word : access_address[20:2];
@@ -119,6 +166,11 @@ module fes_aica_boot_wet #(parameter bit MIX_AUDIO = 0, WET_DSP = 0) (
         logic busy, owner_dsp, next_prefer_dsp;
         wire take_dsp = busy ? owner_dsp :
                  dsp_wave_valid && (!audio_wave_valid || next_prefer_dsp);
+        assign wave_owner = take_dsp ? 2'd3 : state == MIX_WAVE ? 2'd2 : arm_owner ? 2'd0 : 2'd1;
+        assign dsp_active_hint = prog_enabled;
+        // Diagnostic scheduler/debug only: terminal includes fault retirement.
+        assign frame_start = wet_begin;
+        assign frame_terminal = pcm_valid || unsupported || pcm_overrun;
         wire dsp_wave_ack = wave_ready && take_dsp;
         assign audio_wave_ready = wave_ready && !take_dsp;
         assign wave_valid = take_dsp ? dsp_wave_valid : audio_wave_valid;
@@ -240,6 +292,7 @@ module fes_aica_boot_wet #(parameter bit MIX_AUDIO = 0, WET_DSP = 0) (
             .host_write(write_access),.host_address(dsp_offset),.host_mask(lanes[1:0]),
             .host_data(data[15:0]),.req_ready(dsp_req_ready),.reply(dsp_reg_reply),.fault(reg_fault),
             .host_rdata(dsp_reg_data),.program_enabled(prog_enabled),
+            .dsp_idle_hint,.dsp_cfg_hint,.dsp_bank_hint,.dsp_addr_hint,.dsp_data_hint,.dsp_base_hint,.dsp_length_hint,.dsp_dec_hint,
             .cfg_we(init_we),.cfg_bank(init_bank),.cfg_addr(init_addr),.cfg_data(init_data),.cfg_rdata(unused_init_read),
             .sample_valid(publish),.sample_run_dsp(held_wet),.sample_ready(dsp_sample_ready),.sample_done(wet_done),.unsupported,
             .begin_frame((wet_begin && admit_frame) || open_deferred),
@@ -250,6 +303,18 @@ module fes_aica_boot_wet #(parameter bit MIX_AUDIO = 0, WET_DSP = 0) (
             .wave_wdata(dsp_wave_data),.wave_ready(dsp_wave_ack),
             .wave_rdata(dsp_wave_addr[1] ? wave_rdata[31:16] : wave_rdata[15:0]));
     end else begin : no_wet
+        assign dsp_active_hint='0;
+        assign frame_start='0;
+        assign frame_terminal='0;
+        assign dsp_idle_hint='0;
+        assign dsp_cfg_hint='0;
+        assign dsp_bank_hint='0;
+        assign dsp_addr_hint='0;
+        assign dsp_data_hint='0;
+        assign dsp_base_hint='0;
+        assign dsp_length_hint='0;
+        assign dsp_dec_hint='0;
+        assign wave_owner = state == MIX_WAVE ? 2'd2 : arm_owner ? 2'd0 : 2'd1;
         assign wave_valid=audio_wave_valid;assign wave_write=audio_wave_write;
         assign wave_word=audio_wave_word;assign wave_mask=audio_wave_mask;assign wave_wdata=data;
         assign audio_wave_ready=wave_ready;
@@ -342,7 +407,14 @@ module fes_aica_boot_wet #(parameter bit MIX_AUDIO = 0, WET_DSP = 0) (
             cfg_forward_data <= store_data;
         end
         if(WET) begin : with_dsp_voice
-        wet_voice_mixer mixer (
+        assign voice_begin=wet_begin;
+        assign voice_cfg=cfg_write && cfg_write_word[4:1]==0;
+        assign voice_cfg_slot=cfg_write_word[10:5];
+        assign voice_cfg_low=cfg_write_word[0];
+        assign voice_cfg_mask=cfg_lanes;
+        assign voice_cfg_data=cfg_write_data;
+        wet_voice_mixer #(.WAVE_SERVICE(WAVE_SERVICE)) mixer (
+            .voice_probe, .voice_slot, .voice_wanted, .voice_playing, .voice_save, .voice_pos, .voice_held, .voice_cache_write,
             .clk, .reset, .sample_tick(sample_tick && state != CLEAR), .master(audio_control),
             .key_write(scratch_write && reg_word[12:11] == 0 && reg_word[4:0] == 0 && lanes[1]),
             .key_on(data[14]), .key_execute(data[15]), .key_slot(reg_word[10:5]),
@@ -350,14 +422,29 @@ module fes_aica_boot_wet #(parameter bit MIX_AUDIO = 0, WET_DSP = 0) (
             .monitor_status_read(state == REGISTERS && !write_access && reg_word == 13'h0a04 && lanes[1]),
             .cfg_read, .cfg_word, .cfg_data,
             .wave_valid(mixer_request), .wave_word(mixer_word),
-            .wave_ready(state == MIX_WAVE && audio_wave_ready), .wave_data(wave_rdata),
-            .wave_write_done(committed_snoop), .wave_write_word(snoop_word),
+            .wave_ready(accept_local_voice || (state == MIX_WAVE && audio_wave_ready)),
+            .wave_data(accept_local_voice ? local_voice_data : wave_rdata),
+            .wave_write_done(committed_snoop || (WAVE_SERVICE && external_wave_invalidate)), .wave_write_word(snoop_word),
             .begin_frame(wet_begin),.prefetch(wet_prefetch),.accumulate(wet_accumulate),
             .finish_frame(wet_finish),.send_lane(wet_lane),.send(wet_send),
             .pre_master_l(dry_pre_l),.pre_master_r(dry_pre_r),.frame_master(dry_master),
             .pcm_valid(dry_pcm_valid), .overrun(dry_overrun), .pcm_left(dry_pcm_l), .pcm_right(dry_pcm_r)
         );
         end else begin : stock_voice
+        assign voice_begin='0;
+        assign voice_cfg='0;
+        assign voice_cfg_slot='0;
+        assign voice_cfg_low='0;
+        assign voice_cfg_mask='0;
+        assign voice_cfg_data='0;
+        assign voice_probe='0;
+        assign voice_slot='0;
+        assign voice_wanted='0;
+        assign voice_playing='0;
+        assign voice_save='0;
+        assign voice_pos='0;
+        assign voice_held='0;
+        assign voice_cache_write='0;
         fes_aica_mixer mixer (
             .clk, .reset, .sample_tick(sample_tick && state != CLEAR), .master(audio_control),
             .key_write(scratch_write && reg_word[12:11] == 0 && reg_word[4:0] == 0 && lanes[1]),
@@ -372,6 +459,20 @@ module fes_aica_boot_wet #(parameter bit MIX_AUDIO = 0, WET_DSP = 0) (
         );
         end
     end else begin : headless_audio
+        assign voice_begin='0;
+        assign voice_cfg='0;
+        assign voice_cfg_slot='0;
+        assign voice_cfg_low='0;
+        assign voice_cfg_mask='0;
+        assign voice_cfg_data='0;
+        assign voice_probe='0;
+        assign voice_slot='0;
+        assign voice_wanted='0;
+        assign voice_playing='0;
+        assign voice_save='0;
+        assign voice_pos='0;
+        assign voice_held='0;
+        assign voice_cache_write='0;
         assign mixer_request = 1'b0;
         assign mixer_word = 0;
         assign pcm_valid = 1'b0;

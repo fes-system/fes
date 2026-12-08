@@ -13,7 +13,7 @@ module fes_dreamcast_peripheral_bus_tb (input logic clk, output logic finished =
         .mem_rdata, .pio_timeout, .dma_valid, .dma_write(1'b1), .dma_last,
         .dma_channel(2'd2), .dma_address, .dma_wdata(32'h1234_abcd), .dma_ready, .dma_timeout,
         .port_valid(g2_valid), .port_write(g2_write), .port_pio(g2_pio), .port_last(g2_last), .port_channel(g2_channel), .port_address(g2_address), .port_mask(g2_mask), .port_wdata(g2_wdata),
-        .port_ready(g2_ready), .port_rdata(32'h0000_0010), .port_timeout(5'b0)
+        .port_ready(g2_ready), .port_rdata(32'h0000_0010), .port_retire_pending(1'b0),.port_retired(1'b0),.port_timeout(5'b0)
     );
 
     initial begin

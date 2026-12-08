@@ -1,4 +1,12 @@
 module observed_aica_dsp (
+    output logic dsp_idle_hint,
+    output logic dsp_cfg_hint,
+    output logic [2:0] dsp_bank_hint,
+    output logic [8:0] dsp_addr_hint,
+    output logic [31:0] dsp_data_hint,
+    output logic [19:0] dsp_base_hint,
+    output logic [15:0] dsp_length_hint,
+    output logic [15:0] dsp_dec_hint,
     input  logic clk, reset,
     input logic host_valid,host_write,
     input logic [14:0] host_address,
@@ -48,6 +56,7 @@ module observed_aica_dsp (
         .dsp_release(sample_done || unsupported), .dsp_read(mix_read),
         .dsp_lane(mix_lane), .dsp_accept, .wet_overrun, .dsp_value(mix_value));
     banked_dsp dsp (.clk, .reset,
+        .dsp_idle_hint, .dsp_cfg_hint, .dsp_bank_hint, .dsp_addr_hint, .dsp_data_hint, .dsp_base_hint, .dsp_length_hint, .dsp_dec_hint,
         .cfg_we(sw_busy ? sw_we : cfg_we), .cfg_bank(sw_busy ? sw_bank : cfg_bank),
         .cfg_addr(sw_busy ? sw_addr : cfg_addr), .cfg_data(sw_busy ? sw_data : cfg_data),
         .cfg_rdata, .sample_valid(dsp_accept && sample_run_dsp), .sample_ready(core_ready), .sample_done, .unsupported,

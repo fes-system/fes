@@ -315,6 +315,15 @@ boundary, and default-off behavior. It also runs a synthetic ARM driver that
 programs the voice and DSP while G2 accesses wave RAM. CDDA and external
 inputs are still missing. The wet path's fitted area and timing have not been qualified.
 
+For wave-memory experiments, add `--aica-wave-service` to that diagnostic
+configuration. It uses speculative voice and DSP reads, posted DSP stores,
+and grouped G2 writes to reduce contention on the 50 MHz SDRAM interface.
+It remains default-off and cannot be selected for a build or package. The
+`make test-aica-wave-service` regression exercises store forwarding, grouped
+writes and their reset and timeout boundaries against the SDRAM pin model.
+The diagnostic has no proven worst-case arbitration bound; its clock crossings,
+device fit and timing also require fitted verification before hardware use.
+
 `make test-gdrom-mailbox` drives the Verilated endpoint from the same
 GDI reader used in the diagnostic service and checks PIO and DMA sector
 reads after interrupting a transfer by either device reset path. It also checks

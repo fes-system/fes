@@ -55,7 +55,7 @@ HPS_READ_FIFO_SOURCE_HASHES = {
 
 
 def build_record(scanout, repository, revision, tools, execution, seed, gdrom=False, live_video=False,
-                 wip=False, *, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False):
+                 wip=False, *, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False):
     captured = scanout.capture(revision)
     fields = json.loads(menu.create_build_record(ROOT, repository, revision, tools, execution, captured))
     sh4 = dreamcast.RTL / "sh4"
@@ -96,6 +96,10 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
         fields["parameters"]["dreamcast_scanout_reset"] = output_reset.SPLIT_RELEASE
     if aica_audio:
         fields["parameters"]["dreamcast_audio"] = audio.POLICY
+    if aica_wave_service:
+        if not aica_wet_dsp:
+            raise ValueError("AICA wave service requires experimental wet DSP")
+        fields["parameters"]["dreamcast_aica_wave_service"] = "experimental-open-dma-v1"
     if aica_wet_dsp:
         fields["parameters"]["dreamcast_aica_wet_dsp"] = "experimental-g2-wet-v1"
     if wip and gdrom and live_video and native_aica and aica_sdram:
@@ -242,12 +246,12 @@ def verify_gdrom_route(project, hps):
 
 
 def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdrom=False, live_video=False,
-            wip=False, *, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False):
+            wip=False, *, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False):
     output.mkdir(parents=True, exist_ok=False)
     staging = output / "board-inputs"
     staging.mkdir()
     _, ports, media = dreamcast.prepare(staging, archive, managed=True, board_gdrom=gdrom, live_video=live_video,
-                                       hps_boot=wip, native_aica=native_aica, aica_sdram=aica_sdram, aica_audio=aica_audio, aica_wet_dsp=aica_wet_dsp)
+                                       hps_boot=wip, native_aica=native_aica, aica_sdram=aica_sdram, aica_audio=aica_audio, aica_wet_dsp=aica_wet_dsp, aica_wave_service=aica_wave_service)
     inputs = (staging / "inputs.json").read_bytes()
     build_id = package_build_id or hashlib.sha256(revision.encode() + inputs + str(seed).encode()).hexdigest()[:32]
     selected, combined, hps, display = scanout.prepare(
@@ -334,6 +338,10 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
     if aica_sdram:
         shutil.copyfile(dreamcast.HERE / "aica-sdram.sdc", local / "aica-sdram.sdc")
         assignments.append("set_global_assignment -name SDC_FILE dreamcast/aica-sdram.sdc")
+    if aica_wave_service:
+        constraint = dreamcast.AICA_SERVICE_CONSTRAINTS
+        shutil.copyfile(dreamcast.HERE / constraint, local / constraint)
+        assignments.append("set_global_assignment -name SDC_FILE dreamcast/" + constraint)
     if aica_audio:
         shutil.copyfile(dreamcast.HERE / audio.CDC_CONSTRAINTS, local / audio.CDC_CONSTRAINTS)
         assignments.append("set_global_assignment -name SDC_FILE dreamcast/" + audio.CDC_CONSTRAINTS)
@@ -378,12 +386,12 @@ def build(args, scanout, archive, output):
         execution = menu.execution_inputs(tools, env)
         record = build_record(scanout, repository, revision, identities, execution, args.seed, args.gdrom, args.live_video,
                               args.wip, native_aica=args.native_aica, aica_sdram=args.aica_sdram,
-                              aica_audio=args.aica_audio, aica_wet_dsp=args.aica_wet_dsp)
+                              aica_audio=args.aica_audio, aica_wet_dsp=args.aica_wet_dsp, aica_wave_service=args.aica_wave_service)
         with menu.controlled_environment(env):
             scanout, selected, combined, hps, display, local = prepare(
                 scanout, output, archive, revision, args.seed, package_build_id=build_identity(record),
                 gdrom=args.gdrom, live_video=args.live_video, wip=args.wip,
-                native_aica=args.native_aica, aica_sdram=args.aica_sdram, aica_audio=args.aica_audio, aica_wet_dsp=args.aica_wet_dsp)
+                native_aica=args.native_aica, aica_sdram=args.aica_sdram, aica_audio=args.aica_audio, aica_wet_dsp=args.aica_wet_dsp, aica_wave_service=args.aica_wave_service)
             if args.package:
                 # Check the reviewed wrappers and sampler before spending a Pro
                 # slot on fitting. Signoff still checks the fitted database.
@@ -452,7 +460,7 @@ def build(args, scanout, archive, output):
         if (menu.require_clean_source(ROOT, pinned_inputs=(RECIPE, menu.ABI)) != (repository, revision) or
                 build_record(scanout, repository, revision, identities, execution, args.seed, args.gdrom, args.live_video,
                              args.wip, native_aica=args.native_aica, aica_sdram=args.aica_sdram,
-                             aica_audio=args.aica_audio, aica_wet_dsp=args.aica_wet_dsp) != record):
+                             aica_audio=args.aica_audio, aica_wet_dsp=args.aica_wet_dsp, aica_wave_service=args.aica_wave_service) != record):
             raise ValueError("Dreamcast build source changed during fitting")
         payload = output / "core.rbf"
         shutil.copyfile(selected / "combined/hps/linux-boot.core.rbf", payload)
@@ -488,11 +496,14 @@ def parse_args(argv=None):
     parser.add_argument("--gdrom", action="store_true", help="Add the private HPS read-only GD-ROM transport")
     parser.add_argument("--native-aica", action="store_true", help="Enable the fabric ARM/AICA boot endpoint")
     parser.add_argument("--aica-sdram", action="store_true", help="Route the fabric AICA wave memory to board SDRAM")
+    parser.add_argument("--aica-wave-service", action="store_true", help="Enable experimental wave-service synthesis diagnostic")
     parser.add_argument("--aica-wet-dsp", action="store_true", help="Enable experimental wet DSP in the audio diagnostic only")
     parser.add_argument("--aica-audio", action="store_true", help="Enable verified dry AICA stereo in the managed Dreamcast build")
     parser.add_argument("--live-video", action="store_true", help="Enable Bank B RGB565 live HDMI scanout")
     parser.add_argument("--wip", action="store_true", help="Build the opt-in fes.dreamcast WIP profile")
     args = parser.parse_args(argv)
+    if args.aica_wave_service and not args.aica_wet_dsp:
+        parser.error("--aica-wave-service requires --aica-wet-dsp")
     if args.aica_wet_dsp and not args.aica_audio:
         parser.error("--aica-wet-dsp requires --aica-audio")
     if args.aica_wet_dsp and (args.action == "build" or args.package):
@@ -526,7 +537,7 @@ def main():
     else:
         revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=dreamcast.HERE, text=True).strip()
         prepare(scanout, output, archive, revision, args.seed, gdrom=args.gdrom, live_video=args.live_video, wip=args.wip,
-                native_aica=args.native_aica, aica_sdram=args.aica_sdram, aica_audio=args.aica_audio, aica_wet_dsp=args.aica_wet_dsp)
+                native_aica=args.native_aica, aica_sdram=args.aica_sdram, aica_audio=args.aica_audio, aica_wet_dsp=args.aica_wet_dsp, aica_wave_service=args.aica_wave_service)
 
 
 if __name__ == "__main__":

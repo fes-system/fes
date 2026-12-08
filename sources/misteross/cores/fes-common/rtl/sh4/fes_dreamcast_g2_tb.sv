@@ -23,7 +23,7 @@ module fes_dreamcast_g2_tb (input logic clk, output logic finished = 0);
         .ddt_valid, .ddt_ready, .ddt_command, .device_valid, .device_write(1'b1), .device_done,
         .device_ready, .device_data, .device_rdata(unused_device_rdata),
         .g2_valid, .g2_write, .g2_last(unused_g2_last), .g2_channel, .g2_address, .g2_wdata, .g2_ready,
-        .g2_rdata(32'b0), .g2_timeout(5'b0), .ds_timeout(unused_ds_timeout),
+        .g2_retire_pending(1'b0),.g2_retired(1'b0),.g2_rdata(32'b0), .g2_timeout(5'b0), .ds_timeout(unused_ds_timeout),
         .tr_timeout(unused_tr_timeout), .modem_timeout(unused_modem_timeout), .modem_wait(unused_modem_wait)
     );
 

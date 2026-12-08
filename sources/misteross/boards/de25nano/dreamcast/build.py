@@ -32,6 +32,10 @@ AICA_WET_RTL = ("fes_aica_boot_wet", "wet_voice_mixer", "fes_aica_attack_divide"
                 "observed_aica_dsp", "aica_dsp_regs", "banked_dsp",
                 "mixs_epoch_ram", "aica_wet_pcm")
 WAVE = "fes_dreamcast_wave_sdram"
+AICA_SERVICE_RTL = ("fes_dreamcast_aica_wave_service", "fes_aica_wave_store_queue",
+                    "fes_aica_wave_lookahead", "fes_wave_dc_fifo", "fes_dreamcast_wave_service_bridge", "aica_g2_unit_combine")
+AICA_SERVICE_PORTS = {'voice_probe': None, 'voice_demand': None, 'voice_word': '20:2', 'voice_slot': '5:0', 'voice_wanted': '63:0', 'voice_playing': '63:0', 'voice_begin': None, 'voice_save': None, 'voice_pos': '15:0', 'voice_held': None, 'voice_cache_write': None, 'voice_cache_invalidate': None, 'voice_cfg': None, 'voice_cfg_slot': '5:0', 'voice_cfg_low': None, 'voice_cfg_mask': '1:0', 'voice_cfg_data': '15:0', 'dsp_idle_hint': None, 'dsp_active_hint': None, 'dsp_cfg_hint': None, 'dsp_bank_hint': '2:0', 'dsp_addr_hint': '8:0', 'dsp_data_hint': '31:0', 'dsp_base_hint': '19:0', 'dsp_length_hint': '15:0', 'dsp_dec_hint': '15:0', 'wave_owner': '1:0', 'wave_voice_owned': None, 'arm_store_pending': None, 'arm_store_line': '16:0', 'g2_store_pending': None, 'g2_store_line': '16:0', 'frame_start': None, 'frame_terminal': None}
+AICA_SERVICE_CONSTRAINTS = "aica-wave-service-cdc.sdc"
 SDRAM_RTL = ("fes_sdram.v", "fes_sdram_de25.v")
 SDRAM_PHY = {
     "phy_initialized": ("input", ""), "req_valid": ("output", ""), "req_write": ("output", ""),
@@ -78,6 +82,8 @@ def ports(path, end=");"):
         direction, width, names = match.groups()
         for name in names.strip().rstrip(",").split(","):
             name = name.strip()
+            if name in {"g2_retire_pending=1'b0", "g2_retired=1'b0"}:
+                name = name.partition("=")[0]
             if not re.fullmatch(r"\w+", name) or name in declarations:
                 raise ValueError(f"Unexpected port declaration {name!r}")
             declarations[name] = direction, width or ""
@@ -105,13 +111,15 @@ def instance(module, name, connections, parameters=""):
 
 
 def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, board_gdrom=False,
-                   menu_controller=False, hps_boot=False, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False):
+                   menu_controller=False, hps_boot=False, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False):
     if hps_boot and not (board_loader and board_gdrom):
         raise ValueError("The HPS boot aperture needs the board loader and GD-ROM window")
     if native_aica and not board_gdrom:
         raise ValueError("The fabric AICA diagnostic needs the board GD-ROM endpoint")
     if aica_sdram and not native_aica:
         raise ValueError("The board SDRAM route needs fabric AICA")
+    if aica_wave_service and not aica_wet_dsp:
+        raise ValueError("AICA wave service requires experimental wet DSP")
     if aica_wet_dsp and not aica_audio:
         raise ValueError("Wet DSP requires live AICA audio")
     if aica_audio and not aica_sdram:
@@ -139,6 +147,8 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     if board_gdrom:
         extras["scanout_latch"] = ("input", "")
         extras["scanout_239_enable"] = ("output", "")
+    exposed_core.pop("g2_retire_pending")
+    exposed_core.pop("g2_retired")
     text = header(SYSTEM, {**exposed_core, **extras, **host, **media})
     text += wire("trace_c2dma" if board_gdrom else "unused_trace_c2dma", core["trace_c2dma"])
     text += wire("trace_render" if board_gdrom else "unused_trace_render", core["trace_render"])
@@ -236,6 +246,9 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     if rtc_power_on_seconds:
         parameters += f", .AICA_RTC_POWER_ON_SECONDS(32'd{rtc_power_on_seconds})"
     machine_ports = {name: "core_" + name if name in OVERRIDE else name for name in core}
+    if not aica_wave_service:
+        machine_ports.pop("g2_retire_pending")
+        machine_ports.pop("g2_retired")
     machine_ports["pvr_region_line_available"] = "memory_ready && !vram_fault"
     if not board_gdrom:
         machine_ports["trace_render"] = "unused_trace_render"
@@ -290,7 +303,46 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
             # The loader's wave-clear token shares a logical namespace with
             # the old adapter, not its physical Bank B backing. Keep the
             # selected target through completion, after Avalon drops valid.
-            text += """
+            if aica_wave_service:
+                text += """
+    wire loader_sdram = loader_word[24:21] == 4'b0110;
+    wire sdram_initialized, sdram_idle, sdram_started, sdram_done;
+    wire [31:0] sdram_rdata;
+    wire select_sdram_loader = loader_valid && loader_sdram;
+    wire aica_service_muted, unused_wave_service_ack, local_voice_ready;
+    wire aica_direct_ready, group_route, group_ready, external_wave_invalidate;
+    wire g2_retire_pending,g2_retired;
+    assign aica_ready=group_route ? group_ready : aica_direct_ready;
+    wire [31:0] local_voice_data;
+    wire sdram_loader_owner = sdram_done;
+    wire boot_memory_ready = memory_ready && sdram_initialized;
+"""
+                for name, width in AICA_SERVICE_PORTS.items():
+                    text += wire(name, ("output", f"[{width}]" if width else ""))
+                text += instance(AICA_SERVICE_RTL[0], "wave_service", {
+                    "clk": "clk", "bridge_reset": "reset", "sdram_clk": "sdram_clk", "sdram_reset": "sdram_reset",
+                    "audio_reset": machine_ports["reset"], "audio_muted": "aica_service_muted",
+                    "powered_reset_ack": "unused_wave_service_ack",
+                    "combine_enable": "1'b1", "g2_valid": "g2_valid", "g2_pio": "g2_pio",
+                    "g2_write": "g2_write", "g2_last": "g2_last",
+                    "g2_abort": "(" + machine_ports["reset"] + ") || (|g2_timeout)",
+                    "g2_retire_pending": "g2_retire_pending", "g2_retired": "g2_retired",
+                    "g2_address": "g2_address", "g2_mask": "g2_mask", "g2_wdata": "g2_wdata",
+                    "group_route": "group_route", "group_ready": "group_ready",
+                    "external_wave_invalidate": "external_wave_invalidate",
+                    "look_enable": "1'b1", "store_enable": "1'b1",
+                    "valid": "wave_valid", "write": "wave_write", "word_address": "wave_word",
+                    "mask": "wave_mask", "wdata": "wave_wdata", "done": "wave_ready", "rdata": "wave_rdata",
+                    "loader_valid": "select_sdram_loader", "loader_write": "loader_write",
+                    "loader_word": "loader_word[20:2]", "loader_mask": "loader_mask", "loader_data": "loader_wdata",
+                    "loader_started": "sdram_started", "loader_done": "sdram_done", "loader_rdata": "sdram_rdata",
+                    "idle": "sdram_idle", "initialized": "sdram_initialized",
+                    "local_voice_ready": "local_voice_ready", "local_voice_data": "local_voice_data",
+                    **{name: name for name in AICA_SERVICE_PORTS if name not in ("frame_start", "frame_terminal")},
+                    **{name: "sdram_" + name for name in SDRAM_PHY},
+                })
+            else:
+                text += """
     wire loader_sdram = loader_word[24:21] == 4'b0110;
     wire sdram_initialized, sdram_idle, sdram_started, sdram_done;
     wire [31:0] sdram_rdata;
@@ -303,17 +355,17 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     assign wave_rdata = sdram_rdata;
     wire boot_memory_ready = memory_ready && sdram_initialized;
 """
-            text += instance(WAVE, "wave_memory", {
-                "clk": "clk", "reset": "reset", "sdram_clk": "sdram_clk", "sdram_reset": "sdram_reset",
-                "valid": "select_sdram_loader || wave_valid",
-                "write": "select_sdram_loader ? loader_write : wave_write",
-                "word_address": "select_sdram_loader ? loader_word[20:2] : wave_word",
-                "mask": "select_sdram_loader ? loader_mask : wave_mask",
-                "wdata": "select_sdram_loader ? loader_wdata : wave_wdata",
-                "started": "sdram_started", "done": "sdram_done", "idle": "sdram_idle",
-                "initialized": "sdram_initialized", "rdata": "sdram_rdata",
-                **{name: "sdram_" + name for name in SDRAM_PHY},
-            })
+                text += instance(WAVE, "wave_memory", {
+                    "clk": "clk", "reset": "reset", "sdram_clk": "sdram_clk", "sdram_reset": "sdram_reset",
+                    "valid": "select_sdram_loader || wave_valid",
+                    "write": "select_sdram_loader ? loader_write : wave_write",
+                    "word_address": "select_sdram_loader ? loader_word[20:2] : wave_word",
+                    "mask": "select_sdram_loader ? loader_mask : wave_mask",
+                    "wdata": "select_sdram_loader ? loader_wdata : wave_wdata",
+                    "started": "sdram_started", "done": "sdram_done", "idle": "sdram_idle",
+                    "initialized": "sdram_initialized", "rdata": "sdram_rdata",
+                    **{name: "sdram_" + name for name in SDRAM_PHY},
+                })
             loader_ports["loader_valid"] = "loader_valid && !loader_sdram"
             loader_memory.update(
                 memory_started="loader_started || (sdram_started && select_sdram_loader)",
@@ -386,15 +438,27 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
 """
             pcm = {name: name if aica_audio else "unused_aica_" + name
                    for name in audio.PCM if name != "pcm_reset"}
+            reset_aica = "aica_service_muted" if aica_wave_service else machine_ports["reset"]
+            wet_service_connections = {}
+            if aica_wet_dsp:
+                wet_service_connections = {
+                    **{name: name if aica_wave_service else "" for name in AICA_SERVICE_PORTS},
+                    "local_voice_ready": "local_voice_ready" if aica_wave_service else "1'b0",
+                    "local_voice_data": "local_voice_data" if aica_wave_service else "32'b0",
+                    "g2_dma_allow": "1'b1",  # No unbounded experimental admission gate in generated hardware.
+                    "external_wave_invalidate": "external_wave_invalidate" if aica_wave_service else "1'b0",
+                }
             if aica_audio:
-                text += f"    assign pcm_reset = {machine_ports['reset']};\n"
+                text += f"    assign pcm_reset = {reset_aica};\n"
+            aica_g2 = {**gd_g2, "g2_valid": "g2_valid && !group_route"} if aica_wave_service else gd_g2
             text += instance(AICA_WET_RTL[0] if aica_wet_dsp else AICA_RTL[0], "aica", {
-                "clk": "clk", "reset": machine_ports["reset"], **gd_g2,
-                "g2_selected": "aica_selected", "g2_ready": "aica_ready", "g2_rdata": "aica_rdata",
+                "clk": "clk", "reset": reset_aica, **aica_g2, **wet_service_connections,
+                "g2_selected": "aica_selected", "g2_ready": "aica_direct_ready" if aica_wave_service else "aica_ready", "g2_rdata": "aica_rdata",
                 "main_irq": "aica_main_irq", "arm_reset": "aica_reset",
                 "arm_fault": "aica_fault", "arm_pc": "aica_pc", "arm_mailbox": "aica_mailbox",
                 "arm_fault_op": "aica_fault_op", **aica_ports, **pcm,
-            }, (" #(.MIX_AUDIO(1'b1), .WET_DSP(1'b1))" if aica_wet_dsp else
+            }, (" #(.MIX_AUDIO(1'b1), .WET_DSP(1'b1), .WAVE_SERVICE(1'b1))" if aica_wave_service else
+                " #(.MIX_AUDIO(1'b1), .WET_DSP(1'b1))" if aica_wet_dsp else
                 " #(.MIX_AUDIO(1'b1))" if aica_audio else ""))
             machine_ports["holly_external_level"] = "holly_external_level | {2'b0, aica_main_irq, gd_irq[0]}"
             text += "    wire unused_aica_mailbox_irq = gd_irq[1];\n"
@@ -679,7 +743,7 @@ def field_for_lite(name, prefix):
 
 
 def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=False, native_aica=False,
-            aica_sdram=False, hps_boot=False, aica_audio=False, aica_wet_dsp=False):
+            aica_sdram=False, hps_boot=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False):
     if aica_audio and not (managed and hps_boot and live_video and aica_sdram):
         raise ValueError("Live AICA audio needs the managed boot, video, and board SDRAM profile")
     ramtest = load(HERE.parent / "ramtest/build.py", "de25_ramtest_tools")
@@ -690,7 +754,7 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
     core, extras = prepare_system(directory, GDROM_RTC if board_gdrom else 0,
                                   board_loader=True, board_gdrom=board_gdrom, menu_controller=board_gdrom,
                                   hps_boot=hps_boot, native_aica=native_aica, aica_sdram=aica_sdram,
-                                  aica_audio=aica_audio, aica_wet_dsp=aica_wet_dsp)
+                                  aica_audio=aica_audio, aica_wet_dsp=aica_wet_dsp, aica_wave_service=aica_wave_service)
     with ZipFile(archive) as source:
         vendor_bytes = {name: source.read(ramtest.VENDOR_PREFIX + name) for name in (
             *ramtest.VENDOR_FILES, "golden_top.qsf", "EMIF_Qsys/EMIF_Qsys_bb.v", "agilex_reset_release.ip")}
@@ -754,6 +818,11 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
         shutil.copyfile(HERE / name, directory / name)
         for name in SDRAM_RTL:
             shutil.copyfile(RTL / "sdram" / name, directory / name)
+    if aica_wave_service:
+        for module in AICA_SERVICE_RTL:
+            name = module + ".sv"
+            files.append(name)
+            shutil.copyfile(HERE / name, directory / name)
     if aica_audio:
         audio.stage(directory, archive, display, HERE, RTL)
         files.extend(audio.RTL)

@@ -11,7 +11,8 @@ module aica_dsp_memory_tb;
     logic signed [31:0] mix_value=0;
     logic [1:0][15:0] exts='0;
     logic [15:0] wave_rdata=0;
-    banked_dsp dut(.efreg(),.mdec(),.observe_pc(),.wave_valid(),.wave_write(),
+    banked_dsp dut(
+            .dsp_idle_hint(), .dsp_cfg_hint(), .dsp_bank_hint(), .dsp_addr_hint(), .dsp_data_hint(), .dsp_base_hint(), .dsp_length_hint(), .dsp_dec_hint(),.efreg(),.mdec(),.observe_pc(),.wave_valid(),.wave_write(),
                    .wave_addr(),.wave_wdata(),.mix_read(),.mix_lane(),.*);
     task automatic cfg(input int bank,addr,input logic [31:0] data);
         assert(bank >= 0 && bank < 8 && addr >= 0 && addr < 512);

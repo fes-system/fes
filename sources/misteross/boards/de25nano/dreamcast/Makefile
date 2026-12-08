@@ -18,7 +18,7 @@ JOBS := ../../../scripts/quartus_jobs.py
 SH4 := ../../../cores/fes-common/rtl/sh4
 RUNTIME := $(abspath ../../../../libmister-runtime)
 
-.PHONY: project fit fit-managed sim readback-images test-readback test-loader test-wram-clear test-gdrom-mailbox test-aica-boot-io test-aica-boot test-aica-mixer test-aica-wet test-aica-wet-arm test-aica-sdram test-aica-mixer-sdram test-aica-i2s test-live-video test-frameburst gdrom-hps
+.PHONY: project fit fit-managed sim readback-images test-readback test-loader test-wram-clear test-gdrom-mailbox test-aica-boot-io test-aica-boot test-aica-mixer test-aica-wet test-aica-wet-arm test-aica-wave-service test-aica-sdram test-aica-mixer-sdram test-aica-i2s test-live-video test-frameburst gdrom-hps
 project:
 	$(PYTHON) build.py project --output "$(BUILD)/project" --vendor-archive "$(VENDOR_ARCHIVE)"
 
@@ -126,6 +126,21 @@ test-aica-sdram:
 	mkdir -p "$(BUILD)/aica-sdram"
 	$(VERILATOR) $(WAVE_SDRAM_FLAGS) --Mdir "$(BUILD)/aica-sdram" $(WAVE_SDRAM_SRC)
 	"$(BUILD)/aica-sdram/Vfes_dreamcast_wave_sdram_tb"
+
+# Synthetic protocol/data controls for the optional AICA wave service.
+test-aica-wave-service:
+	mkdir -p "$(BUILD)/aica-wave-service"
+	$(VERILATOR) $(filter-out --top-module fes_dreamcast_wave_sdram_tb,$(WAVE_SDRAM_FLAGS)) \
+		--top-module aica_wave_service_queue_tb --Mdir "$(BUILD)/aica-wave-service/queue" \
+		sim/aica_wave_service_queue_tb.sv fes_aica_wave_store_queue.sv
+	"$(BUILD)/aica-wave-service/queue/Vaica_wave_service_queue_tb"
+	$(VERILATOR) $(filter-out --top-module fes_dreamcast_wave_sdram_tb,$(WAVE_SDRAM_FLAGS)) \
+		--top-module aica_wave_service_pin_tb --Mdir "$(BUILD)/aica-wave-service/pin" \
+		-Wno-SYNCASYNCNET -y . -y "$(SH4)" sim/aica_wave_service_pin_tb.sv \
+		$(filter-out fes_dreamcast_wave_sdram_tb.sv,$(WAVE_SDRAM_SRC))
+	@set -e; for scenario in race normal reset-prefix reset-last reset-pin timeout-prefix timeout-last timeout-pin; do \
+		"$(BUILD)/aica-wave-service/pin/Vaica_wave_service_pin_tb" +scenario=$$scenario; \
+	done
 
 test-aica-mixer-sdram:
 	mkdir -p "$(BUILD)/aica-mixer-sdram"

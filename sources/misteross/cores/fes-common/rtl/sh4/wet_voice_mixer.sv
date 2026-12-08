@@ -1,7 +1,16 @@
 // Time-multiplexed AICA dry voice engine. All ports use the Holly bus clock.
 // A second read port on the AICA register file supplies the current voice's
 // controls. Wave requests keep their address until the shared port replies.
-module wet_voice_mixer (
+module wet_voice_mixer #(parameter bit WAVE_SERVICE=0) (
+    output logic voice_probe,
+    output logic [5:0] voice_slot,
+    output logic [63:0] voice_wanted,
+    output logic [63:0] voice_playing,
+    output logic voice_save,
+    output logic [15:0] voice_pos,
+    output logic voice_held,
+    output logic voice_cache_write,
+
     input  logic clk, reset, sample_tick,
     input  logic [15:0] master,
     input  logic key_write, key_on, key_execute,
@@ -86,10 +95,18 @@ module wet_voice_mixer (
         return word_address[7:2] ^ word_address[13:8] ^ {word_address[18:14], word_address[19]} ^
                {2'b0, word_address[20], 3'b0};
     endfunction
-    wire [5:0] cache_index = wave_index(read_byte[20:2]);
+    wire [5:0] cache_index = WAVE_SERVICE ? slot : wave_index(read_byte[20:2]);
     wire [5:0] write_index = wave_index(wave_write_word);
     wire cache_hit = wave_cached[cache_index] && cache_q[50:32] == read_byte[20:2] &&
-                     !(wave_write_done && write_index == cache_index);
+                     !(wave_write_done && (WAVE_SERVICE || write_index == cache_index));
+    assign voice_probe = !reset && (state == LOOKUP || state == FETCH);
+    assign voice_slot = slot;
+    assign voice_wanted = wanted;
+    assign voice_playing = playing;
+    assign voice_save = !reset && state == SAVE;
+    assign voice_pos = voice.position;
+    assign voice_held = voice.aeg_held_key;
+    assign voice_cache_write = wave_valid && wave_ready;
     assign wave_word = read_byte[20:2];
     assign wave_valid = !reset && state == FETCH && !cache_hit;
     assign cfg_read = state == CONFIG && config_count < 11;
@@ -520,7 +537,10 @@ module wet_voice_mixer (
                 wave_cache[cache_index] <= {wave_word, wave_data};
                 wave_cached[cache_index] <= 1;
             end
-            if (wave_write_done) wave_cached[write_index] <= 0;
+            if (wave_write_done) begin
+                if(WAVE_SERVICE) wave_cached <= '0;
+                else wave_cached[write_index] <= 0;
+            end
         end
     end
 

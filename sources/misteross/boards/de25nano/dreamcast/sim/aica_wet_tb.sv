@@ -40,6 +40,7 @@ module aica_wet_test_channel #(parameter bit WET = 1, parameter int PASSIVE_BOUN
     int passive_frames, held_while_begin;
     if (WET) begin : opt_in
         fes_aica_boot_wet #(.MIX_AUDIO(1),.WET_DSP(1)) dut(
+            .voice_probe(), .voice_demand(), .voice_word(), .voice_slot(), .voice_wanted(), .voice_playing(), .voice_begin(), .voice_save(), .voice_pos(), .voice_held(), .voice_cache_write(), .voice_cache_invalidate(), .voice_cfg(), .voice_cfg_slot(), .voice_cfg_low(), .voice_cfg_mask(), .voice_cfg_data(), .dsp_idle_hint(), .dsp_active_hint(), .dsp_cfg_hint(), .dsp_bank_hint(), .dsp_addr_hint(), .dsp_data_hint(), .dsp_base_hint(), .dsp_length_hint(), .dsp_dec_hint(), .wave_owner(), .wave_voice_owned(), .arm_store_pending(), .arm_store_line(), .g2_store_pending(), .g2_store_line(), .frame_start(), .frame_terminal(), .local_voice_ready(1'b0),.local_voice_data(32'b0),.g2_dma_allow(1'b1),.external_wave_invalidate(1'b0),
             .clk,.reset,.g2_valid,.g2_pio(1'b1),.g2_write,.g2_address,.g2_mask,.g2_wdata,.g2_selected(),.g2_ready,.g2_rdata,
             .wave_valid,.wave_write,.wave_word,.wave_mask,.wave_wdata,.wave_ready(wave_valid),.wave_rdata(32'h08000400),
             .main_irq(),.arm_reset(),.arm_fault(),.arm_pc(),.arm_fault_op(),.arm_mailbox(),
@@ -76,6 +77,7 @@ module aica_wet_test_channel #(parameter bit WET = 1, parameter int PASSIVE_BOUN
     end else begin : default_off
         // Omit WET_DSP entirely so a changed default fails the regression.
         fes_aica_boot_wet #(.MIX_AUDIO(1)) dut(
+            .voice_probe(), .voice_demand(), .voice_word(), .voice_slot(), .voice_wanted(), .voice_playing(), .voice_begin(), .voice_save(), .voice_pos(), .voice_held(), .voice_cache_write(), .voice_cache_invalidate(), .voice_cfg(), .voice_cfg_slot(), .voice_cfg_low(), .voice_cfg_mask(), .voice_cfg_data(), .dsp_idle_hint(), .dsp_active_hint(), .dsp_cfg_hint(), .dsp_bank_hint(), .dsp_addr_hint(), .dsp_data_hint(), .dsp_base_hint(), .dsp_length_hint(), .dsp_dec_hint(), .wave_owner(), .wave_voice_owned(), .arm_store_pending(), .arm_store_line(), .g2_store_pending(), .g2_store_line(), .frame_start(), .frame_terminal(), .local_voice_ready(1'b0),.local_voice_data(32'b0),.g2_dma_allow(1'b1),.external_wave_invalidate(1'b0),
             .clk,.reset,.g2_valid,.g2_pio(1'b1),.g2_write,.g2_address,.g2_mask,.g2_wdata,.g2_selected(),.g2_ready,.g2_rdata,
             .wave_valid,.wave_write,.wave_word,.wave_mask,.wave_wdata,.wave_ready(wave_valid),.wave_rdata(32'h08000400),
             .main_irq(),.arm_reset(),.arm_fault(),.arm_pc(),.arm_fault_op(),.arm_mailbox(),

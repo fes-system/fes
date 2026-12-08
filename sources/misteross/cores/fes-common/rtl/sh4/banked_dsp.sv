@@ -1,6 +1,14 @@
 // Private sequential AICA DSP subset. Configuration is accepted in IDLE
 // only; software seeds all entries used by the program before sampling.
 module banked_dsp (
+    output logic dsp_idle_hint,
+    output logic dsp_cfg_hint,
+    output logic [2:0] dsp_bank_hint,
+    output logic [8:0] dsp_addr_hint,
+    output logic [31:0] dsp_data_hint,
+    output logic [19:0] dsp_base_hint,
+    output logic [15:0] dsp_length_hint,
+    output logic [15:0] dsp_dec_hint,
     input  logic clk, reset,
     input  logic cfg_we,
     input  logic [2:0] cfg_bank,
@@ -47,6 +55,16 @@ module banked_dsp (
     logic [15:0] write_packed;
     logic [20:1] wave_address_q;
 
+    assign dsp_idle_hint = !reset && phase == IDLE && !unsupported;
+    assign dsp_cfg_hint = !reset && phase == IDLE && cfg_we &&
+                         ((cfg_bank == 0 && !|cfg_data[31:16]) ||
+                          (cfg_bank == 2 && cfg_addr < 64));
+    assign dsp_bank_hint = cfg_bank;
+    assign dsp_addr_hint = cfg_addr;
+    assign dsp_data_hint = cfg_data;
+    assign dsp_base_hint = rbp_halfword;
+    assign dsp_length_hint = rbl;
+    assign dsp_dec_hint = mdec[15:0];
     assign sample_ready = phase == IDLE && !unsupported && !reset && !cfg_we;
     assign observe_pc = pc;
     assign wave_valid = !reset && (phase == WAVE_READ || phase == WAVE_WRITE);

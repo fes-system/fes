@@ -20,13 +20,13 @@ module fes_dreamcast_peripheral_bus (
     output logic [28:0] port_address,
     output logic [3:0]  port_mask,
     output logic [31:0] port_wdata,
-    input  logic        port_ready,
+    input  logic        port_ready, port_retire_pending, port_retired,
     input  logic [31:0] port_rdata,
     input  logic [4:0]  port_timeout
 );
     typedef enum logic [1:0] {IDLE, PIO, DMA} owner_t;
     owner_t owner;
-    logic pending, pio_write, endpoint_done, endpoint_error;
+    logic pending, pio_write, endpoint_done, endpoint_error, dma_draining;
     logic [28:2] pio_address;
     logic [3:0] pio_mask;
     logic [31:0] pio_data;
@@ -36,14 +36,14 @@ module fes_dreamcast_peripheral_bus (
     assign endpoint_done = port_valid && (port_ready || endpoint_error);
 
     assign port_pio = owner == PIO;
-    assign port_valid = !reset && (port_pio ? pending : owner == DMA && dma_valid);
+    assign port_valid = !reset && (port_pio ? pending : owner == DMA && dma_valid && !dma_draining);
     assign port_last = port_pio || dma_last;
     assign port_write = port_pio ? pio_write : dma_write;
     assign port_channel = port_pio ? 2'd0 : dma_channel;
     assign port_address = port_pio ? {pio_address, 2'b0} : dma_address;
     assign port_mask = port_pio ? pio_mask : 4'hf;
     assign port_wdata = port_pio ? pio_data : dma_wdata;
-    assign dma_ready = !reset && owner == DMA && port_ready;
+    assign dma_ready = !reset && owner == DMA && port_ready && !dma_draining;
     assign dma_timeout = !reset && owner == DMA ? port_timeout : 5'b0;
 
     always_ff @(posedge clk) begin
@@ -52,6 +52,7 @@ module fes_dreamcast_peripheral_bus (
         if (reset) begin
             owner <= IDLE;
             pending <= 0;
+            dma_draining <= 0;
         end else begin
             if (mem_valid && mem_selected && !pending) begin
                 pending <= 1;
@@ -73,8 +74,16 @@ module fes_dreamcast_peripheral_bus (
                     pending <= 0;
                     owner <= dma_valid ? DMA : IDLE;
                 end
-                DMA: if (endpoint_done && (dma_last || endpoint_error))
-                    owner <= pending ? PIO : IDLE;
+                DMA: begin
+                    if(dma_draining)begin
+                        if(port_retired || endpoint_error)begin
+                            dma_draining<=0;owner<=pending ? PIO : IDLE;
+                        end
+                    end else if(endpoint_done && (dma_last || endpoint_error))begin
+                        if(!endpoint_error && port_retire_pending)dma_draining<=1;
+                        else owner<=pending ? PIO : IDLE;
+                    end
+                end
                 default: owner <= IDLE;
             endcase
         end
