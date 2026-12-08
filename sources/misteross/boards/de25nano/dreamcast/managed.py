@@ -100,6 +100,7 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
         if not aica_wet_dsp:
             raise ValueError("AICA wave service requires experimental wet DSP")
         fields["parameters"]["dreamcast_aica_wave_service"] = "experimental-open-dma-v1"
+        fields["parameters"]["dreamcast_gdrom_snapshot_storage"] = dreamcast.GDROM_SNAPSHOT_STORAGE
     if aica_wet_dsp:
         fields["parameters"]["dreamcast_aica_wet_dsp"] = "experimental-g2-wet-v1"
     if wip and gdrom and live_video and native_aica and aica_sdram:
@@ -245,6 +246,16 @@ def verify_gdrom_route(project, hps):
         raise ValueError("Dreamcast GD-ROM endpoint must attach directly to the clock bridge")
 
 
+def gdrom_snapshot_qsf(local_qsf, shell_qsf, *, selected):
+    """Carry the only reviewed diagnostic macro across the managed QSF merge."""
+    macro = dreamcast.GDROM_SNAPSHOT_MACRO
+    macro_name = macro.partition("VERILOG_MACRO ")[2].partition("=")[0]
+    local = [line for line in local_qsf.splitlines() if macro_name in line]
+    if local != ([macro] if selected else []) or macro_name in shell_qsf:
+        raise ValueError("unexpected Dreamcast GD-ROM profile storage macro")
+    return local
+
+
 def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdrom=False, live_video=False,
             wip=False, *, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False):
     output.mkdir(parents=True, exist_ok=False)
@@ -312,6 +323,7 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
                        local_qsf, re.M)
     assignments = [f"set_global_assignment -name {kind} dreamcast/{name}" for kind, name in files
                    if name not in {"agilex_reset_release.ip", "fes_de25_top_reset.v"}]
+    assignments.extend(gdrom_snapshot_qsf(local_qsf, qsf, selected=aica_wave_service))
     clocks = (local / "clocks.sdc").read_text()
     clocks = scanout.replace_once(clocks, "create_clock -name board_ref50 -period 20.000 [get_ports CLOCK0_50]\n", "")
     clocks = scanout.replace_once(clocks, "foreach dc_reset_chain {fabric_reset calibration_reset}",
@@ -356,6 +368,8 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
                             "emif_script_sha256": hps.digest(emif_script),
                             "qsf_sha256": hps.digest(qsf_path), "memory": "dedicated FPGA LPDDR4 B",
                             "host_access": "separate JTAG loader; managed HPS initiators unchanged"}
+    if aica_wave_service:
+        receipt["dreamcast"]["gdrom_snapshot_storage"] = dreamcast.GDROM_SNAPSHOT_STORAGE
     if gdrom:
         receipt["dreamcast"]["gdrom_integration_sha256"] = hps.digest(project / "integrate-mailbox.tcl")
     if aica_sdram:

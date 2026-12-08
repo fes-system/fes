@@ -102,6 +102,13 @@ class DreamcastWetProfileTests(unittest.TestCase):
             dry = record(aica_audio=True)
             self.assertEqual(dry, record(aica_audio=True, aica_wet_dsp=False))
             wet = record(aica_audio=True, aica_wet_dsp=True)
+            service = record(aica_audio=True, aica_wet_dsp=True, aica_wave_service=True)
+            self.assertEqual(service["parameters"]["dreamcast_gdrom_snapshot_storage"],
+                             build.GDROM_SNAPSHOT_STORAGE)
+            self.assertNotIn("dreamcast_gdrom_snapshot_storage", wet["parameters"])
+            snapshot = build.HERE / build.GDROM_SNAPSHOT_RTL
+            self.assertEqual(service["source_inputs"][str(snapshot.relative_to(managed.ROOT))],
+                             sha256(snapshot.read_bytes()).hexdigest())
             with self.assertRaisesRegex(ValueError, "requires the diagnostic live AICA audio"):
                 record(aica_wet_dsp=True)
         roots = {f"cores/fes-common/rtl/sh4/{source}" for source in WET_SOURCES}
@@ -191,7 +198,7 @@ class DreamcastWetProfileTests(unittest.TestCase):
                     build.prepare(project, archive, managed=True, board_gdrom=True, live_video=True,
                                   native_aica=True, aica_sdram=True, hps_boot=True, **options)
                     projects[name] = {file.name: file.read_bytes() for file in project.iterdir()}
-                modules = {name + ".sv" for name in build.AICA_SERVICE_RTL}
+                modules = {name + ".sv" for name in build.AICA_SERVICE_RTL} | {build.GDROM_SNAPSHOT_RTL}
                 self.assertEqual(set(projects["service"])-set(projects["wet"]), modules)
                 self.assertTrue(modules.isdisjoint(projects["wet"]))
                 service=projects["service"][build.SYSTEM+".sv"].decode()
@@ -217,6 +224,19 @@ class DreamcastWetProfileTests(unittest.TestCase):
             selected = project in ("wet", "service")
             files_qsf = files[build.PROJECT + ".qsf"].decode().splitlines()
             hashes = json.loads(files["inputs.json"])["source_sha256"]
+            service = project == "service"
+            macro = build.GDROM_SNAPSHOT_MACRO
+            qsf = "\n".join(files_qsf)
+            self.assertEqual(files_qsf.count(macro), int(service))
+            self.assertEqual(managed.gdrom_snapshot_qsf(qsf, "", selected=service),
+                             [macro] if service else [])
+            with self.assertRaisesRegex(ValueError, "unexpected Dreamcast GD-ROM profile storage macro"):
+                managed.gdrom_snapshot_qsf(qsf, macro, selected=service)
+            self.assertEqual(("set_global_assignment -name SYSTEMVERILOG_FILE " + build.GDROM_SNAPSHOT_RTL)
+                             in files_qsf, service)
+            self.assertEqual(build.GDROM_SNAPSHOT_RTL in hashes, service)
+            if service:
+                self.assertEqual(hashes[build.GDROM_SNAPSHOT_RTL], sha256(files[build.GDROM_SNAPSHOT_RTL]).hexdigest())
             for source in WET_SOURCES:
                 self.assertEqual(source in files, selected, (project, source))
                 self.assertEqual(source in hashes, selected, (project, source))
