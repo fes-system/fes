@@ -98,7 +98,7 @@ HPS_READ_FIFO_SOURCE_HASHES = {
 
 def build_record(scanout, repository, revision, tools, execution, seed, gdrom=False, live_video=False,
                  wip=False, *, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False, synthesis_entrypoint_sha256=None, gapc_av_pll_sha256=None,
-                 mmu_cam_m20k=False):
+                 mmu_cam_m20k=False, holly_stream_reciprocal=False):
     if gapc_diagnostic and not all((wip, gdrom, live_video, native_aica, aica_sdram, aica_audio)):
         raise ValueError("GAPC requires the managed boot, video, and audio diagnostic")
     captured = scanout.capture(revision)
@@ -121,11 +121,21 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
                             for name in dreamcast.AICA_WET_RTL)
     if aica_audio:
         source_roots.append("cores/fes-common/rtl/fes_audio_i2s.v")
+    if holly_stream_reciprocal:
+        source_roots.append("cores/fes-common/rtl/holly/" + dreamcast.HOLLY_RECIPROCAL_ROM)
     roots, closure = menu.captured_source_closure(ROOT, source_roots, captured, RECIPE, menu.REVIEW_INPUTS)
     fields.update(recipe=RECIPE, recipe_sha256=closure[RECIPE], source_roots=roots, source_inputs=closure)
     fields["parameters"].update(diagnostic="dreamcast-lpddr4-readback", cpu_clock_hz=200000000,
                                 holly_clock_hz=100000000, seed=seed, optimization_mode=OPTIMIZATION_MODE,
                                 fitter_density_packing_effort=FITTER_DENSITY_PACKING_EFFORT)
+    if holly_stream_reciprocal:
+        prefix = "cores/fes-common/rtl/holly/"
+        required = {prefix + dreamcast.HOLLY_SAMPLER_RTL, prefix + dreamcast.HOLLY_RECIPROCAL_ROM,
+                    *(BOARD + "dreamcast/" + name for name in dreamcast.holly_reciprocal.SOURCES)}
+        if not required <= closure.keys():
+            raise ValueError("Holly reciprocal source closure is incomplete")
+        fields["parameters"].update(holly_stream_reciprocal=dreamcast.HOLLY_RECIPROCAL_POLICY,
+                                    holly_stream_reciprocal_sampler_sha256=dreamcast.holly_reciprocal.SAMPLER_SHA256)
     if mmu_cam_m20k:
         fields["parameters"]["sh4_mmu_cam_storage"] = dreamcast.MMU_CAM_POLICY
     if gdrom:
@@ -303,6 +313,88 @@ def verify_gdrom_route(project, hps):
         raise ValueError("Dreamcast GD-ROM endpoint must attach directly to the clock bridge")
 
 
+def holly_reciprocal_qsf(local_qsf, shell_qsf, *, selected):
+    """Carry the reviewed sampler selector across the managed QSF merge."""
+    macro = dreamcast.HOLLY_RECIPROCAL_MACRO
+    name = macro.partition("VERILOG_MACRO ")[2].partition("=")[0]
+    expected = [macro] if selected else []
+    if [line for line in local_qsf.splitlines() if name in line] != expected or name in shell_qsf:
+        raise ValueError("unexpected managed Dreamcast Holly reciprocal macro")
+    return expected
+
+
+def verify_holly_reciprocal_inputs(project, fields, *, staged_qsf=None, previous_qsf=None):
+    """Bind the compiled sampler, project and CWD-relative ROM to the design record."""
+    key = "holly_stream_reciprocal"
+    rtl = dreamcast.HOLLY_SAMPLER_RTL
+    rom = dreamcast.HOLLY_RECIPROCAL_ROM
+    source_prefix = "cores/fes-common/rtl/holly/"
+    local = project / "dreamcast"
+    receipt = json.loads((project.parent / "inputs.json").read_text())["dreamcast"]
+    board = receipt["board_inputs"]
+    policy = fields["parameters"].get(key)
+    if policy not in (None, dreamcast.HOLLY_RECIPROCAL_POLICY):
+        raise ValueError("unknown managed Dreamcast Holly reciprocal identity")
+    selected = policy is not None
+    for data in (fields["parameters"], receipt, board):
+        if data.get(key) != policy or (key in data) != selected:
+            raise ValueError("mismatched managed Dreamcast Holly reciprocal identity")
+
+    def read(path):
+        if not path.is_file() or path.is_symlink():
+            raise ValueError("missing or linked managed Dreamcast Holly reciprocal input: " + str(path))
+        return path.read_bytes()
+
+    local_qsf_name = dreamcast.PROJECT + ".qsf"
+    local_qsf = read(local / local_qsf_name)
+    combined_qsf = read(project / "golden_top.qsf")
+    for data, prefix in ((local_qsf, ""), (combined_qsf, "dreamcast/")):
+        qsf = data.decode()
+        holly_reciprocal_qsf(qsf, "", selected=selected)
+        expected = "set_global_assignment -name SYSTEMVERILOG_FILE " + prefix + rtl
+        if [line for line in qsf.splitlines() if rtl in line] != [expected]:
+            raise ValueError("unexpected managed Dreamcast Holly sampler assignment")
+    sampler_sha = hashlib.sha256(read(local / rtl)).hexdigest()
+    sources = fields["source_inputs"]
+    stock_sha = sources.get(source_prefix + rtl)
+    derived_key = "holly_stream_reciprocal_sampler_sha256"
+    derive = dreamcast.holly_reciprocal
+    if sampler_sha != board["source_sha256"].get(rtl):
+        raise ValueError("managed Dreamcast Holly sampler differs from staged receipt")
+    if selected:
+        if (stock_sha != derive.STOCK_SHA256 or fields["parameters"].get(derived_key) != derive.SAMPLER_SHA256 or
+                sampler_sha != derive.SAMPLER_SHA256):
+            raise ValueError("managed Dreamcast Holly reciprocal sampler differs from reviewed derivation")
+        for name in derive.SOURCES:
+            if sources.get(BOARD + "dreamcast/" + name) != hashlib.sha256(read(dreamcast.HERE / name)).hexdigest():
+                raise ValueError("managed Dreamcast Holly reciprocal derivation differs from canonical input: " + name)
+    elif sampler_sha != stock_sha or derived_key in fields["parameters"]:
+        raise ValueError("managed Dreamcast stock Holly sampler differs from canonical input")
+    if not selected:
+        if (source_prefix + rom in sources or rom in board["source_sha256"] or
+                "holly_stream_reciprocal_rom_path" in receipt or
+                any(path.exists() or path.is_symlink() for path in (local / rom, project / rom))):
+            raise ValueError("unselected managed Dreamcast Holly reciprocal ROM")
+        return {}
+
+    if receipt.get("holly_stream_reciprocal_rom_path") != rom:
+        raise ValueError("unexpected managed Dreamcast Holly reciprocal ROM path")
+    rom_sha = hashlib.sha256(read(project / rom)).hexdigest()
+    if (rom_sha != derive.ROM_SHA256 or rom_sha != sources.get(source_prefix + rom) or
+            rom_sha != board["source_sha256"].get(rom) or
+            rom_sha != hashlib.sha256(read(local / rom)).hexdigest()):
+        raise ValueError("managed Dreamcast Holly reciprocal ROM differs from canonical input")
+
+    initial_qsf = combined_qsf if staged_qsf is None else staged_qsf
+    initial_sha = hashlib.sha256(initial_qsf).hexdigest()
+    local_sha = hashlib.sha256(local_qsf).hexdigest()
+    if initial_sha != receipt.get("qsf_sha256") or local_sha != board["source_sha256"].get(local_qsf_name):
+        raise ValueError("managed Dreamcast Holly reciprocal staged QSF digest changed")
+    gapc_native_qsf(initial_qsf, combined_qsf, previous=previous_qsf)
+    return {f"dreamcast/{rtl}": sampler_sha, f"dreamcast/{rom}": rom_sha, rom: rom_sha,
+            "staged_golden_top.qsf": initial_sha, f"dreamcast/{local_qsf_name}": local_sha}
+
+
 def mmu_cam_qsf(local_qsf, shell_qsf, *, selected):
     """Carry the reviewed MMU storage selector across the managed QSF merge."""
     macro = dreamcast.MMU_CAM_MACRO
@@ -417,7 +509,7 @@ def gapc_audio_pll_bytes(archive):
 
 def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdrom=False, live_video=False,
             wip=False, *, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False, gapc_build_id=None,
-            mmu_cam_m20k=False):
+            mmu_cam_m20k=False, holly_stream_reciprocal=False):
     if gapc_diagnostic and (not (wip and gdrom and aica_audio) or package_build_id is not None):
         raise ValueError("GAPC requires a private non-package managed audio project")
     if gapc_build_id is not None and (not gapc_diagnostic or not re.fullmatch(r"[a-f0-9]{32}", gapc_build_id)):
@@ -427,7 +519,8 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
     staging.mkdir()
     _, ports, media = dreamcast.prepare(staging, archive, managed=True, board_gdrom=gdrom, live_video=live_video,
                                        hps_boot=wip, native_aica=native_aica, aica_sdram=aica_sdram, aica_audio=aica_audio, aica_wet_dsp=aica_wet_dsp, aica_wave_service=aica_wave_service,
-                                       gapc_diagnostic=gapc_diagnostic, mmu_cam_m20k=mmu_cam_m20k)
+                                       gapc_diagnostic=gapc_diagnostic, mmu_cam_m20k=mmu_cam_m20k,
+                                       holly_stream_reciprocal=holly_stream_reciprocal)
     inputs = (staging / "inputs.json").read_bytes()
     build_id = package_build_id or gapc_build_id or hashlib.sha256(revision.encode() + inputs + str(seed).encode()).hexdigest()[:32]
     selected, combined, hps, display = scanout.prepare(
@@ -489,6 +582,7 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
     assignments = [f"set_global_assignment -name {kind} dreamcast/{name}" for kind, name in files
                    if name not in {"agilex_reset_release.ip", "fes_de25_top_reset.v"}]
     assignments.extend(mmu_cam_qsf(local_qsf, qsf, selected=mmu_cam_m20k))
+    assignments.extend(holly_reciprocal_qsf(local_qsf, qsf, selected=holly_stream_reciprocal))
     assignments.extend(gdrom_snapshot_qsf(local_qsf, qsf, selected=aica_wave_service))
     assignments.extend(gapc_qsf(local_qsf, qsf, selected=gapc_diagnostic))
     clocks = (local / "clocks.sdc").read_text()
@@ -527,6 +621,10 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
     assignments.append("set_global_assignment -name SDC_FILE jtag.sdc")
     qsf_path.write_text(qsf + "\n" + "\n".join(assignments) + "\n")
     shutil.copyfile(local / "fes_sh4_fsca.hex", project / "fes_sh4_fsca.hex")
+    if holly_stream_reciprocal:
+        # The sampler uses a literal $readmemh basename. Quartus runs in project.
+        rom = dreamcast.HOLLY_RECIPROCAL_ROM
+        shutil.copyfile(local / rom, project / rom)
 
     receipt_path = directory / "inputs.json"
     receipt = json.loads(receipt_path.read_text())
@@ -535,6 +633,9 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
                             "emif_script_sha256": hps.digest(emif_script),
                             "qsf_sha256": hps.digest(qsf_path), "memory": "dedicated FPGA LPDDR4 B",
                             "host_access": "separate JTAG loader; managed HPS initiators unchanged"}
+    if holly_stream_reciprocal:
+        receipt["dreamcast"]["holly_stream_reciprocal"] = dreamcast.HOLLY_RECIPROCAL_POLICY
+        receipt["dreamcast"]["holly_stream_reciprocal_rom_path"] = dreamcast.HOLLY_RECIPROCAL_ROM
     if mmu_cam_m20k:
         receipt["dreamcast"]["sh4_mmu_cam_storage"] = dreamcast.MMU_CAM_POLICY
     if gapc_diagnostic:
@@ -688,6 +789,8 @@ def gapc_presyn_files(project, qsf):
 
 
 def build(args, scanout, archive, output):
+    if args.holly_stream_reciprocal and (args.action != "synth" or args.package):
+        raise ValueError("Holly stream reciprocal is synthesis-only and cannot export a package")
     if args.mmu_cam_m20k and (args.action != "synth" or args.package):
         raise ValueError("MMU CAM M20K is synthesis-only and cannot export a package")
     if args.gapc_diagnostic and (args.action != "synth" or args.package):
@@ -713,7 +816,8 @@ def build(args, scanout, archive, output):
                               args.wip, native_aica=args.native_aica, aica_sdram=args.aica_sdram,
                               aica_audio=args.aica_audio, aica_wet_dsp=args.aica_wet_dsp, aica_wave_service=args.aica_wave_service,
                               gapc_diagnostic=args.gapc_diagnostic, synthesis_entrypoint_sha256=synthesis_sha,
-                              gapc_av_pll_sha256=gapc_av_pll_sha, mmu_cam_m20k=args.mmu_cam_m20k)
+                              gapc_av_pll_sha256=gapc_av_pll_sha, mmu_cam_m20k=args.mmu_cam_m20k,
+                              holly_stream_reciprocal=args.holly_stream_reciprocal)
         with menu.controlled_environment(env):
             identity = build_identity(record)
             scanout, selected, combined, hps, display, local = prepare(
@@ -723,11 +827,12 @@ def build(args, scanout, archive, output):
                 gapc_diagnostic=args.gapc_diagnostic,
                 gdrom=args.gdrom, live_video=args.live_video, wip=args.wip,
                 native_aica=args.native_aica, aica_sdram=args.aica_sdram, aica_audio=args.aica_audio, aica_wet_dsp=args.aica_wet_dsp, aica_wave_service=args.aica_wave_service,
-                mmu_cam_m20k=args.mmu_cam_m20k)
+                mmu_cam_m20k=args.mmu_cam_m20k, holly_stream_reciprocal=args.holly_stream_reciprocal)
             fields = json.loads(record)
             mmu_cam_sha = verify_mmu_cam_inputs(local.parent, fields)
+            staged_qsf = (local.parent / "golden_top.qsf").read_bytes() if (args.gapc_diagnostic or args.holly_stream_reciprocal) else None
+            holly_inputs = verify_holly_reciprocal_inputs(local.parent, fields, staged_qsf=staged_qsf)
             if args.gapc_diagnostic:
-                staged_qsf = (local.parent / "golden_top.qsf").read_bytes()
                 gapc_inputs = verify_gapc_synthesis_inputs(local.parent, record, staged_qsf=staged_qsf)
             if args.package:
                 # Check the reviewed wrappers and sampler before spending a Pro
@@ -754,20 +859,28 @@ def build(args, scanout, archive, output):
                 storage(scanout, selected / "combined/hps")
             if args.gdrom:
                 verify_gdrom_route(local.parent, hps)
+            if verify_holly_reciprocal_inputs(local.parent, fields, staged_qsf=staged_qsf) != holly_inputs:
+                raise ValueError("Holly reciprocal inputs changed during IP generation")
             if synthesis is not None:
+                if args.gapc_diagnostic or args.holly_stream_reciprocal:
+                    presyn_qsf = (local.parent / "golden_top.qsf").read_bytes()
                 if args.gapc_diagnostic:
                     if verify_gapc_synthesis_inputs(local.parent, record, staged_qsf=staged_qsf) != gapc_inputs:
                         raise ValueError("GAPC compiled inputs changed during IP generation")
-                    presyn_qsf = (local.parent / "golden_top.qsf").read_bytes()
                     generated_inputs = gapc_presyn_files(local.parent, presyn_qsf)
                     authenticate_gapc_synthesis(synthesis, identities["quartus"])
                 hps.run_logged([synthesis, "golden_top"], local.parent, output / "synthesis.log")
                 verify_mmu_cam_inputs(local.parent, fields)
+                previous_qsf = presyn_qsf if args.holly_stream_reciprocal else None
+                if verify_holly_reciprocal_inputs(local.parent, fields, staged_qsf=staged_qsf,
+                                                 previous_qsf=previous_qsf) != holly_inputs:
+                    raise ValueError("Holly reciprocal inputs changed during synthesis")
+                if args.gapc_diagnostic or args.holly_stream_reciprocal:
+                    postsyn_qsf = (local.parent / "golden_top.qsf").read_bytes()
                 if args.gapc_diagnostic:
                     if verify_gapc_synthesis_inputs(local.parent, record, staged_qsf=staged_qsf,
                                                     previous_qsf=presyn_qsf) != gapc_inputs:
                         raise ValueError("GAPC compiled inputs changed during synthesis")
-                    postsyn_qsf = (local.parent / "golden_top.qsf").read_bytes()
                     if gapc_presyn_files(local.parent, postsyn_qsf) != generated_inputs:
                         raise ValueError("GAPC native IP or SDC bytes changed during synthesis")
                     authenticate_gapc_synthesis(synthesis, identities["quartus"])
@@ -784,6 +897,11 @@ def build(args, scanout, archive, output):
                     "synthesis_entrypoint_sha256": synthesis_sha,
                     "build_inputs_sha256": hashlib.sha256(record).hexdigest(), "reports_sha256": reports,
                     **({"mmu_cam_input_sha256": mmu_cam_sha} if args.mmu_cam_m20k else {}),
+                    **({"holly_reciprocal_compiled_sha256": holly_inputs,
+                        "holly_reciprocal_qsf_phase_sha256": {
+                            stage: hashlib.sha256(data).hexdigest() for stage, data in
+                            (("staged", staged_qsf), ("pre_syn", presyn_qsf), ("post_syn", postsyn_qsf))
+                        }} if args.holly_stream_reciprocal else {}),
                     "scope": "synthesis only, no fitting, timing signoff, or bitstream",
                     **({"gapc_diagnostic": dreamcast.GAPC_PROFILE, "gapc_build_id": identity,
                         "gapc_compiled_sha256": gapc_inputs, "gapc_generated_sha256": generated_inputs,
@@ -794,6 +912,7 @@ def build(args, scanout, archive, output):
                 }, indent=2, sort_keys=True) + "\n")
                 return
             scanout.compile_project(selected, hps, display, tools["quartus"], extra_reset_sdcs=RESET_SDCS)
+            verify_holly_reciprocal_inputs(local.parent, fields)
             for storage in generated_fifos:
                 storage(scanout, selected / "combined/hps")
             if args.gdrom:
@@ -832,6 +951,8 @@ def package_manifest(record, payload, *, wip, live_video):
     fields = json.loads(record)
     if GAPC_RECORD_KEY in fields["parameters"]:
         raise ValueError("GAPC diagnostic records cannot export a package")
+    if {"holly_stream_reciprocal", "holly_stream_reciprocal_sampler_sha256"} & fields["parameters"].keys():
+        raise ValueError("Holly stream reciprocal diagnostic records cannot export a package")
     if "sh4_mmu_cam_storage" in fields["parameters"]:
         raise ValueError("MMU CAM M20K diagnostic records cannot export a package")
     signoff.record_audio(fields)
@@ -868,7 +989,11 @@ def parse_args(argv=None):
     parser.add_argument("--wip", action="store_true", help="Build the opt-in fes.dreamcast WIP profile")
     parser.add_argument("--gapc-diagnostic", action="store_true", help="Select GAPC for private project staging or synthesis only")
     parser.add_argument("--mmu-cam-m20k", action="store_true", help="Select experimental SH-4 MMU hard CAM for project or synthesis only")
+    parser.add_argument("--holly-stream-reciprocal", action="store_true",
+                        help="Select experimental exact Holly UV reciprocal for project or synthesis only")
     args = parser.parse_args(argv)
+    if args.holly_stream_reciprocal and (args.action not in {"project", "synth"} or args.package):
+        parser.error("--holly-stream-reciprocal requires project or synth without --package")
     if args.mmu_cam_m20k and (args.action not in {"project", "synth"} or args.package):
         parser.error("--mmu-cam-m20k requires project or synth without --package")
     if args.gapc_diagnostic and (args.action not in {"project", "synth"} or args.package or not (args.wip and args.aica_audio)):
@@ -887,7 +1012,7 @@ def parse_args(argv=None):
         parser.error("synth is for the --aica-audio diagnostic")
     if args.wip:
         args.gdrom = args.live_video = True
-        args.package = (not args.aica_audio or args.action == "build") and not args.mmu_cam_m20k
+        args.package = (not args.aica_audio or args.action == "build") and not (args.mmu_cam_m20k or args.holly_stream_reciprocal)
     if args.live_video and not args.gdrom:
         parser.error("--live-video requires --gdrom for the guest display timing")
     if args.native_aica and not args.gdrom:
@@ -909,7 +1034,8 @@ def main():
         revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=dreamcast.HERE, text=True).strip()
         prepare(scanout, output, archive, revision, args.seed, gdrom=args.gdrom, live_video=args.live_video, wip=args.wip,
                 native_aica=args.native_aica, aica_sdram=args.aica_sdram, aica_audio=args.aica_audio, aica_wet_dsp=args.aica_wet_dsp, aica_wave_service=args.aica_wave_service,
-                gapc_diagnostic=args.gapc_diagnostic, mmu_cam_m20k=args.mmu_cam_m20k)
+                gapc_diagnostic=args.gapc_diagnostic, mmu_cam_m20k=args.mmu_cam_m20k,
+                holly_stream_reciprocal=args.holly_stream_reciprocal)
 
 
 if __name__ == "__main__":

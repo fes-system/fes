@@ -85,7 +85,7 @@ class DreamcastWetProfileTests(unittest.TestCase):
                 self.assertEqual(stopped.exception.code, 2)
                 self.assertIn("requires project or synth", stderr.getvalue())
         with self.assertRaisesRegex(ValueError, "GAPC is synthesis-only"):
-            managed.build(SimpleNamespace(gapc_diagnostic=True, mmu_cam_m20k=False, action="build", package=False), None, None, None)
+            managed.build(SimpleNamespace(gapc_diagnostic=True, mmu_cam_m20k=False, holly_stream_reciprocal=False, action="build", package=False), None, None, None)
 
     def test_gapc_canonical_design_and_tool_identity(self):
         abi = managed.menu.ABI
@@ -136,7 +136,7 @@ class DreamcastWetProfileTests(unittest.TestCase):
 
     def test_gapc_synthesis_only_runs_the_syn_entrypoint(self):
         opts = ["--output", "unused-result", "--vendor-archive", "unused-vendor.zip",
-                "--wip", "--native-aica", "--aica-sdram", "--aica-audio", "--gapc-diagnostic", "--mmu-cam-m20k"]
+                "--wip", "--native-aica", "--aica-sdram", "--aica-audio", "--gapc-diagnostic", "--mmu-cam-m20k", "--holly-stream-reciprocal"]
         args = managed.parse_args(["synth", *opts])
         record = b'{"parameters":{}}'
         stage_hashes = {"golden_top.qsf": "a"*64}
@@ -165,6 +165,7 @@ class DreamcastWetProfileTests(unittest.TestCase):
                     patch.object(managed.menu, "execution_inputs", return_value={}), \
                     patch.object(managed, "build_record", return_value=record) as make_record, \
                     patch.object(managed, "prepare", return_value=(scanout, output, None, hps, None, local)) as stage, \
+                    patch.object(managed, "verify_holly_reciprocal_inputs", return_value=stage_hashes) as holly, \
                     patch.object(managed, "verify_mmu_cam_inputs", return_value=digest) as mmu, \
                     patch.object(managed, "verify_gapc_synthesis_inputs", return_value=stage_hashes) as verify, \
                     patch.object(managed, "verify_gdrom_route"), patch.object(managed, "export_package") as export:
@@ -177,6 +178,14 @@ class DreamcastWetProfileTests(unittest.TestCase):
                 self.assertEqual(stage.call_args.kwargs["gapc_build_id"], managed.build_identity(record))
                 self.assertEqual(verify.call_count, 3)
                 self.assertEqual(mmu.call_count, 3)
+                self.assertEqual(holly.call_count, 3)
+                self.assertTrue(make_record.call_args.kwargs["holly_stream_reciprocal"])
+                self.assertTrue(stage.call_args.kwargs["holly_stream_reciprocal"])
+                self.assertEqual(holly.call_args.kwargs["previous_qsf"], b"fixture QSF\n")
+                synth = json.loads((output / "synthesis.json").read_text())
+                self.assertEqual(synth["holly_reciprocal_compiled_sha256"], stage_hashes)
+                self.assertEqual(set(synth["holly_reciprocal_qsf_phase_sha256"]),
+                                 {"staged", "pre_syn", "post_syn"})
                 self.assertEqual(json.loads((output / "synthesis.json").read_text())["mmu_cam_input_sha256"], digest)
                 self.assertEqual(auth.call_count, 3)
                 self.assertEqual(verify.call_args.kwargs["previous_qsf"], b"fixture QSF\n")
@@ -268,6 +277,19 @@ class DreamcastWetProfileTests(unittest.TestCase):
             explicit = record(aica_audio=True, aica_wet_dsp=True, aica_wave_service=True, mmu_cam_m20k=True)
             self.assertEqual(explicit["parameters"].pop(mmu_key), build.MMU_CAM_POLICY)
             self.assertEqual(service, explicit)
+            rom = "cores/fes-common/rtl/holly/" + build.HOLLY_RECIPROCAL_ROM
+            sampler = "cores/fes-common/rtl/holly/" + build.HOLLY_SAMPLER_RTL
+            reciprocal = record(aica_audio=True, aica_wet_dsp=True, aica_wave_service=True, holly_stream_reciprocal=True)
+            self.assertEqual(reciprocal["parameters"].pop("holly_stream_reciprocal"), build.HOLLY_RECIPROCAL_POLICY)
+            self.assertEqual(reciprocal["parameters"].pop("holly_stream_reciprocal_sampler_sha256"),
+                             build.holly_reciprocal.SAMPLER_SHA256)
+            for name in build.holly_reciprocal.SOURCES:
+                self.assertEqual(reciprocal["source_inputs"][managed.BOARD + "dreamcast/" + name],
+                                 sha256((build.HERE / name).read_bytes()).hexdigest())
+            self.assertEqual(reciprocal["source_inputs"].pop(rom), sha256((managed.ROOT / rom).read_bytes()).hexdigest())
+            self.assertEqual(reciprocal["source_inputs"][sampler], sha256((managed.ROOT / sampler).read_bytes()).hexdigest())
+            reciprocal["source_roots"].remove(rom)
+            self.assertEqual(service, reciprocal)
             for profile in (silent, dry, wet, service):
                 self.assertNotIn(mmu_key, profile["parameters"])
                 self.assertEqual(profile["source_inputs"][mmu], sha256((managed.ROOT / mmu).read_bytes()).hexdigest())
@@ -286,6 +308,103 @@ class DreamcastWetProfileTests(unittest.TestCase):
             self.assertEqual(wet["source_inputs"].pop(name), sha256((managed.ROOT / name).read_bytes()).hexdigest())
         self.assertEqual(wet["source_inputs"], dry["source_inputs"])
 
+    def test_holly_reciprocal_private_selector(self):
+        opts = ["--output", "unused-result", "--vendor-archive", "unused-vendor.zip"]
+        flag = "--holly-stream-reciprocal"
+        self.assertFalse(managed.parse_args(["project", *opts]).holly_stream_reciprocal)
+        project = managed.parse_args(["project", *opts, flag, "--wip"])
+        self.assertTrue(project.holly_stream_reciprocal)
+        self.assertFalse(project.package)
+        audio = ["--wip", "--native-aica", "--aica-sdram", "--aica-audio"]
+        self.assertTrue(managed.parse_args(["synth", *opts, *audio, flag]).holly_stream_reciprocal)
+        for args in (["build", *opts, flag], ["project", *opts, flag, "--package"],
+                     ["synth", *opts, *audio, flag, "--package"]):
+            with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+                managed.parse_args(args)
+        with self.assertRaisesRegex(ValueError, "synthesis-only"):
+            managed.build(SimpleNamespace(holly_stream_reciprocal=True, action="build", package=False), None, None, None)
+        diagnostic = {"parameters": {"holly_stream_reciprocal": build.HOLLY_RECIPROCAL_POLICY}}
+        with self.assertRaisesRegex(ValueError, "cannot export a package"):
+            managed.package_manifest(json.dumps(diagnostic), Path("unused"), wip=True, live_video=True)
+        with self.assertRaisesRegex(ValueError, "cannot be packaged or sealed"):
+            managed.signoff.record_audio(diagnostic)
+
+    def test_holly_reciprocal_phase_and_rom_binding(self):
+        rtl, rom = build.HOLLY_SAMPLER_RTL, build.HOLLY_RECIPROCAL_ROM
+        source = "cores/fes-common/rtl/holly/"
+        stock, rom_bytes = ((managed.ROOT / (source + name)).read_bytes() for name in (rtl, rom))
+        rtl_bytes = build.holly_reciprocal.derive(stock)
+        rtl_sha, rom_sha = (sha256(data).hexdigest() for data in (rtl_bytes, rom_bytes))
+        policy = {"holly_stream_reciprocal": build.HOLLY_RECIPROCAL_POLICY}
+        raw_inputs = {source + rtl: sha256(stock).hexdigest(), source + rom: rom_sha,
+                      **{managed.BOARD + "dreamcast/" + name: sha256((build.HERE / name).read_bytes()).hexdigest()
+                         for name in build.holly_reciprocal.SOURCES}}
+        fields = {"parameters": {**policy, "holly_stream_reciprocal_sampler_sha256": rtl_sha},
+                  "source_inputs": raw_inputs}
+        with self.assertRaisesRegex(ValueError, "stock Holly sampler differs"):
+            build.holly_reciprocal.derive(stock + b"\n")
+        with tempfile.TemporaryDirectory() as temp:
+            project = Path(temp) / "project"
+            local = project / "dreamcast"
+            local.mkdir(parents=True)
+            local_rom, cwd_rom = local / rom, project / rom
+            for path, data in ((local / rtl, rtl_bytes), (local_rom, rom_bytes), (cwd_rom, rom_bytes)):
+                path.write_bytes(data)
+            local_name = build.PROJECT + ".qsf"
+            local_qsf = (build.HOLLY_RECIPROCAL_MACRO +
+                         "\nset_global_assignment -name SYSTEMVERILOG_FILE " + rtl + "\n").encode()
+            (local / local_name).write_bytes(local_qsf)
+            prefix = [build.HOLLY_RECIPROCAL_MACRO,
+                      "set_global_assignment -name SYSTEMVERILOG_FILE dreamcast/" + rtl]
+            staged = ("\n".join([*prefix, managed.GAPC_NATIVE_LAST, managed.GAPC_NATIVE_OLD_OPT]) + "\n").encode()
+            pre = ("\n".join([*prefix, *managed.GAPC_NATIVE_OPT, managed.GAPC_NATIVE_IP[0]]) + "\n").encode()
+            post = pre + (managed.GAPC_NATIVE_IP[1] + "\n").encode()
+            qsf = project / "golden_top.qsf"
+            receipt_path = project.parent / "inputs.json"
+            receipt = {"dreamcast": {**policy, "holly_stream_reciprocal_rom_path": rom,
+                       "qsf_sha256": sha256(staged).hexdigest(),
+                       "board_inputs": {**policy, "source_sha256":
+                                        {rtl: rtl_sha, rom: rom_sha, local_name: sha256(local_qsf).hexdigest()}}}}
+            receipt_path.write_text(json.dumps(receipt))
+            qsf.write_bytes(staged)
+            bound = managed.verify_holly_reciprocal_inputs(project, fields)
+            self.assertEqual(bound[rom], rom_sha)
+            self.assertEqual(bound["dreamcast/" + rom], rom_sha)
+            self.assertEqual(bound["dreamcast/" + rtl], build.holly_reciprocal.SAMPLER_SHA256)
+            with self.assertRaisesRegex(ValueError, "differs from reviewed derivation"):
+                managed.verify_holly_reciprocal_inputs(project, {**fields, "parameters": policy})
+            helper = managed.BOARD + "dreamcast/" + build.holly_reciprocal.SOURCES[1]
+            with self.assertRaisesRegex(ValueError, "derivation differs from canonical"):
+                managed.verify_holly_reciprocal_inputs(project, {**fields, "source_inputs": {**raw_inputs, helper: "f"*64}})
+            qsf.write_bytes(pre)
+            self.assertEqual(managed.verify_holly_reciprocal_inputs(project, fields, staged_qsf=staged), bound)
+            qsf.write_bytes(post)
+            self.assertEqual(managed.verify_holly_reciprocal_inputs(project, fields, staged_qsf=staged, previous_qsf=pre), bound)
+            for changed in (post + b"set_global_assignment -name SDC_FILE drift.sdc\n", staged):
+                qsf.write_bytes(changed)
+                with self.assertRaises(ValueError):
+                    managed.verify_holly_reciprocal_inputs(project, fields, staged_qsf=staged, previous_qsf=pre)
+            qsf.write_bytes(post.replace(build.HOLLY_RECIPROCAL_MACRO.encode(), b""))
+            with self.assertRaisesRegex(ValueError, "Holly reciprocal macro"):
+                managed.verify_holly_reciprocal_inputs(project, fields, staged_qsf=staged)
+            qsf.write_bytes(post)
+            cwd_rom.unlink()
+            with self.assertRaisesRegex(ValueError, "missing or linked"):
+                managed.verify_holly_reciprocal_inputs(project, fields, staged_qsf=staged)
+            cwd_rom.symlink_to(local_rom)
+            with self.assertRaisesRegex(ValueError, "missing or linked"):
+                managed.verify_holly_reciprocal_inputs(project, fields, staged_qsf=staged)
+            cwd_rom.unlink()
+            cwd_rom.write_bytes(rom_bytes)
+            local_rom.write_bytes(rom_bytes + b"\n")
+            with self.assertRaisesRegex(ValueError, "ROM differs"):
+                managed.verify_holly_reciprocal_inputs(project, fields, staged_qsf=staged)
+            local_rom.write_bytes(rom_bytes)
+            receipt["dreamcast"]["holly_stream_reciprocal_rom_path"] = "dreamcast/" + rom
+            receipt_path.write_text(json.dumps(receipt))
+            with self.assertRaisesRegex(ValueError, "ROM path"):
+                managed.verify_holly_reciprocal_inputs(project, fields, staged_qsf=staged)
+
     def test_mmu_cam_selector_is_private_project_or_synth_only(self):
         opts = ["--output", "unused-result", "--vendor-archive", "unused-vendor.zip"]
         flag = "--mmu-cam-m20k"
@@ -300,7 +419,7 @@ class DreamcastWetProfileTests(unittest.TestCase):
             with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
                 managed.parse_args(args)
         with self.assertRaisesRegex(ValueError, "synthesis-only"):
-            managed.build(SimpleNamespace(mmu_cam_m20k=True, action="build", package=False), None, None, None)
+            managed.build(SimpleNamespace(mmu_cam_m20k=True, holly_stream_reciprocal=False, action="build", package=False), None, None, None)
         diagnostic = {"parameters": {"sh4_mmu_cam_storage": build.MMU_CAM_POLICY}}
         with self.assertRaisesRegex(ValueError, "cannot export a package"):
             managed.package_manifest(json.dumps(diagnostic), Path("unused"), wip=True, live_video=True)
@@ -459,6 +578,28 @@ class DreamcastWetProfileTests(unittest.TestCase):
                                  build.MMU_CAM_POLICY)
                 with self.assertRaisesRegex(ValueError, "requires a private managed"):
                     build.prepare(unmanaged, archive, mmu_cam_m20k=True)
+                reciprocal = tree / "reciprocal"
+                reciprocal.mkdir()
+                build.prepare(reciprocal, archive, managed=True, holly_stream_reciprocal=True)
+                reciprocal_qsf = (reciprocal / (build.PROJECT + ".qsf")).read_text()
+                self.assertEqual(managed.holly_reciprocal_qsf(reciprocal_qsf, "", selected=True),
+                                 [build.HOLLY_RECIPROCAL_MACRO])
+                rom = build.HOLLY_RECIPROCAL_ROM
+                expected_rom = (build.RTL / "holly" / rom).read_bytes()
+                self.assertEqual((reciprocal / rom).read_bytes(), expected_rom)
+                self.assertEqual(sha256((reciprocal / build.HOLLY_SAMPLER_RTL).read_bytes()).hexdigest(),
+                                 build.holly_reciprocal.SAMPLER_SHA256)
+                self.assertEqual(json.loads((reciprocal / "inputs.json").read_text())["source_sha256"][rom],
+                                 sha256(expected_rom).hexdigest())
+                for files in projects.values():
+                    self.assertNotIn(rom, files)
+                    self.assertEqual(sha256(files[build.HOLLY_SAMPLER_RTL]).hexdigest(),
+                                     build.holly_reciprocal.STOCK_SHA256)
+                    self.assertEqual(managed.holly_reciprocal_qsf(files[build.PROJECT + ".qsf"].decode(), "", selected=False), [])
+                self.assertFalse((unmanaged / rom).exists())
+                with self.assertRaisesRegex(ValueError, "requires a private managed"):
+                    build.prepare(unmanaged, archive, holly_stream_reciprocal=True)
+
                 modules = {name + ".sv" for name in build.AICA_SERVICE_RTL} | {build.GDROM_SNAPSHOT_RTL}
                 self.assertEqual(set(projects["service"])-set(projects["wet"]), modules)
                 self.assertTrue(modules.isdisjoint(projects["wet"]))

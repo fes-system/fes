@@ -945,6 +945,8 @@ def record_audio(record):
     parameters = record['parameters']
     require('dreamcast_gapc_diagnostic' not in parameters, 'GAPC cannot be packaged or sealed')
     require('sh4_mmu_cam_storage' not in parameters, 'MMU CAM M20K cannot be packaged or sealed')
+    require(not {'holly_stream_reciprocal', 'holly_stream_reciprocal_sampler_sha256'} & parameters.keys(),
+            'Holly stream reciprocal cannot be packaged or sealed')
     require('dreamcast_aica_wet_dsp' not in parameters, 'experimental wet DSP cannot be packaged')
     if 'dreamcast_audio' not in parameters:
         return False

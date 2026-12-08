@@ -181,6 +181,23 @@ and portable simulations, the original 64-entry parallel compare remains
 selected. The diagnostic does not admit a package or change the 200 MHz CPU
 target or timing signoff requirements.
 
+Use `managed.py project --holly-stream-reciprocal` with the usual output and
+vendor archive options to stage the exact Holly streaming UV reciprocal
+diagnostic. It can also be added to the existing managed AICA `synth`
+command. The selector replaces only streaming point and bilinear coordinate
+division, leaving the full Gouraud divider and its cadence unchanged. By
+default the original divider remains selected. This diagnostic is rejected
+for build, package export, and signoff. It retains the original clock and
+timing requirements.
+
+The recipe derives the reviewed diagnostic sampler from the unchanged
+stock RTL using the board-local reciprocal helper. Its build identity
+binds the stock, derivation, helper, ROM, and exact generated sampler digest.
+The generated project keeps `uv-reciprocal.hex` in the Dreamcast source
+directory and beside the combined QSF, where Quartus runs the sampler's
+relative `$readmemh`. The synthesis receipt binds both ROM copies and the
+initial, post-IP, and post-synthesis QSF hashes.
+
 The build retains the fitted SOF, HPS-first split, core RBF and reports under
 `BUILD_DIR/fit-managed/managed/combined/hps`. With `MANAGED_PACKAGE=1` and
 `BUILD_DIR` inside `sources/misteross`, the standard MENU timing and signoff
