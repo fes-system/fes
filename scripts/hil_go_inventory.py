@@ -41,7 +41,7 @@ TARGETS = (
 PREFIXES = {
     'github.com/DeanoC/FogCast': 'sources/FogCast',
     'github.com/DeanoC/misteross/expansion': 'sources/misteross/expansion',
-    'github.com/DeanoC/fes/platform': 'platform',
+    'github.com/fes-system/fes/platform': 'platform',
 }
 
 

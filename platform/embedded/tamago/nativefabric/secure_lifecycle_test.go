@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/computer"
-	cg "github.com/DeanoC/fes/platform/embedded/tamago/computer/generated"
-	g "github.com/DeanoC/fes/platform/embedded/tamago/embeddedcontrol/generated"
+	"github.com/fes-system/fes/platform/embedded/tamago/computer"
+	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
+	g "github.com/fes-system/fes/platform/embedded/tamago/embeddedcontrol/generated"
 )
 
 // The real C source supplier replaces the previously fabricated release reply.

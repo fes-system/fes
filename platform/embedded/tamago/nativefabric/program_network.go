@@ -6,7 +6,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/network"
+	"github.com/fes-system/fes/platform/embedded/tamago/network"
 )
 
 // StartNetwork joins the trusted platform opener to this boot before frontend

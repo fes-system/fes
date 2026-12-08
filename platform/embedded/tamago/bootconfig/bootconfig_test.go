@@ -11,9 +11,9 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/block"
-	"github.com/DeanoC/fes/platform/embedded/tamago/sdhci"
-	"github.com/DeanoC/fes/platform/embedded/tamago/storagepolicy"
+	"github.com/fes-system/fes/platform/embedded/tamago/block"
+	"github.com/fes-system/fes/platform/embedded/tamago/sdhci"
+	"github.com/fes-system/fes/platform/embedded/tamago/storagepolicy"
 )
 
 type mockWritableFS struct {

@@ -1106,7 +1106,7 @@ def build(args):
     deps = subprocess.check_output(command, cwd=APP, env=env, text=True)
     from run import objects, sha
     packages = list(objects(deps))
-    forbidden = {"github.com/DeanoC/fes/platform/embedded/tamago" + name for name in ("/board/qemuvirt", "/display")}
+    forbidden = {"github.com/fes-system/fes/platform/embedded/tamago" + name for name in ("/board/qemuvirt", "/display")}
     if any(p["ImportPath"] in forbidden for p in packages):
         raise ValueError("Nano dependency graph includes a QEMU device backend")
     forbidden_files = {"virtio.go", "xhci_tamago.go", "xhci_tamago.s", "ramfb.go", "nic_tamago.go"}

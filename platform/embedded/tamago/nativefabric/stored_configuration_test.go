@@ -18,8 +18,8 @@ import (
 	"testing/fstest"
 
 	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/fes/platform/embedded/tamago/packagestore"
-	"github.com/DeanoC/fes/platform/embedded/tamago/sdcontrol"
+	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/platform/embedded/tamago/sdcontrol"
 )
 
 type storedLease struct{ receipt sdcontrol.Receipt }

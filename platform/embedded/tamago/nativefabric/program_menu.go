@@ -8,10 +8,10 @@ import (
 	"math"
 	"time"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/computer"
-	"github.com/DeanoC/fes/platform/embedded/tamago/maccontrol"
-	"github.com/DeanoC/fes/platform/embedded/tamago/packagestore"
-	"github.com/DeanoC/fes/platform/embedded/tamago/scanout"
+	"github.com/fes-system/fes/platform/embedded/tamago/computer"
+	"github.com/fes-system/fes/platform/embedded/tamago/maccontrol"
+	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/platform/embedded/tamago/scanout"
 )
 
 // ProgramMenuOptions belongs to trusted board startup, not a launch request.

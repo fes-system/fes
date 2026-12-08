@@ -6,9 +6,9 @@ package de25nano
 import (
 	"errors"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/board/arm64map"
-	g "github.com/DeanoC/fes/platform/embedded/tamago/embeddedcontrol/generated"
-	"github.com/DeanoC/fes/platform/embedded/tamago/nativefabric"
+	"github.com/fes-system/fes/platform/embedded/tamago/board/arm64map"
+	g "github.com/fes-system/fes/platform/embedded/tamago/embeddedcontrol/generated"
+	"github.com/fes-system/fes/platform/embedded/tamago/nativefabric"
 )
 
 // FabricCPUTransport is an unconfigured access primitive. No board aperture,

@@ -19,10 +19,10 @@ import (
 	"time"
 
 	"github.com/DeanoC/FogCast/corepackage"
-	g "github.com/DeanoC/fes/platform/embedded/tamago/embeddedcontrol/generated"
-	"github.com/DeanoC/fes/platform/embedded/tamago/packagestore"
-	"github.com/DeanoC/fes/platform/embedded/tamago/scanout"
-	"github.com/DeanoC/fes/platform/embedded/tamago/sdcontrol"
+	g "github.com/fes-system/fes/platform/embedded/tamago/embeddedcontrol/generated"
+	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/platform/embedded/tamago/scanout"
+	"github.com/fes-system/fes/platform/embedded/tamago/sdcontrol"
 )
 
 type menuStorageCPU struct {

@@ -3,8 +3,8 @@
 package sdcontrol
 
 import (
-	"github.com/DeanoC/fes/platform/embedded/tamago/gic"
-	"github.com/DeanoC/fes/platform/embedded/tamago/sdhci"
+	"github.com/fes-system/fes/platform/embedded/tamago/gic"
+	"github.com/fes-system/fes/platform/embedded/tamago/sdhci"
 )
 
 // EnableIRQ binds the owned SDHCI controller to a GICv3 SPI (for example

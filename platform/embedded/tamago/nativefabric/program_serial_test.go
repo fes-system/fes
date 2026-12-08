@@ -15,7 +15,7 @@ import (
 
 	"github.com/DeanoC/FogCast/ui/gfx"
 	"github.com/DeanoC/FogCast/ui/tenfoot"
-	"github.com/DeanoC/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
 )
 
 func TestProgramCatalogBoundedNamesCannotChoosePackagePaths(t *testing.T) {

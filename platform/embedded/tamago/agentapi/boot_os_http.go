@@ -9,7 +9,7 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/bootconfig"
+	"github.com/fes-system/fes/platform/embedded/tamago/bootconfig"
 )
 
 const maxBootOSBodyBytes = 4096

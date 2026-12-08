@@ -16,8 +16,8 @@ import (
 
 	release "github.com/DeanoC/FogCast/appliance"
 	store "github.com/DeanoC/FogCast/appliance/store"
-	"github.com/DeanoC/fes/platform/internal/applianceboot"
-	"github.com/DeanoC/fes/platform/internal/bootlinux"
+	"github.com/fes-system/fes/platform/internal/applianceboot"
+	"github.com/fes-system/fes/platform/internal/bootlinux"
 	"golang.org/x/sys/unix"
 )
 

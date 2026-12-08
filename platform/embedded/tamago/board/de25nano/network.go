@@ -6,15 +6,15 @@ package de25nano
 import (
 	"context"
 	"fmt"
-	"github.com/DeanoC/fes/platform/embedded/tamago/maccontrol"
+	"github.com/fes-system/fes/platform/embedded/tamago/maccontrol"
 	"net"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/mdns"
-	"github.com/DeanoC/fes/platform/embedded/tamago/network"
-	"github.com/DeanoC/fes/platform/embedded/tamago/xgmac"
+	"github.com/fes-system/fes/platform/embedded/tamago/mdns"
+	"github.com/fes-system/fes/platform/embedded/tamago/network"
+	"github.com/fes-system/fes/platform/embedded/tamago/xgmac"
 )
 
 type macRegisters struct{}

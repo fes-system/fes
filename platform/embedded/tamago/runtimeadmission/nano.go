@@ -3,7 +3,7 @@ package runtimeadmission
 
 import (
 	"github.com/DeanoC/FogCast/corepackage"
-	n "github.com/DeanoC/fes/platform/embedded/tamago/board/de25nano/generated"
+	n "github.com/fes-system/fes/platform/embedded/tamago/board/de25nano/generated"
 )
 
 // Freeze the generated registry before any caller can mutate its exported

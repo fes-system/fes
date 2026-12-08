@@ -9,7 +9,7 @@ import (
 	"errors"
 	"io"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/scanout"
+	"github.com/fes-system/fes/platform/embedded/tamago/scanout"
 )
 
 // A separate scope and complete two-slot geometry for native MENU scanout.

@@ -14,8 +14,8 @@ import (
 	"testing/fstest"
 
 	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/fes/platform/embedded/tamago/fat"
-	"github.com/DeanoC/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/platform/embedded/tamago/fat"
+	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
 )
 
 func stagedRecord(t *testing.T, id string, request packagestore.Request, files map[string][]byte) []byte {

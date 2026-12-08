@@ -15,7 +15,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/DeanoC/fes/platform/internal/dualboot"
+	"github.com/fes-system/fes/platform/internal/dualboot"
 )
 
 func unescapeMountField(s string) string {

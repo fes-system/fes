@@ -19,11 +19,11 @@ import (
 	"time"
 
 	"github.com/DeanoC/FogCast/corepackage"
-	cg "github.com/DeanoC/fes/platform/embedded/tamago/computer/generated"
-	g "github.com/DeanoC/fes/platform/embedded/tamago/embeddedcontrol/generated"
-	"github.com/DeanoC/fes/platform/embedded/tamago/packagestore"
-	"github.com/DeanoC/fes/platform/embedded/tamago/scanout"
-	"github.com/DeanoC/fes/platform/embedded/tamago/sdcontrol"
+	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
+	g "github.com/fes-system/fes/platform/embedded/tamago/embeddedcontrol/generated"
+	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/platform/embedded/tamago/scanout"
+	"github.com/fes-system/fes/platform/embedded/tamago/sdcontrol"
 )
 
 func TestPlanCacheReusesPayloadAndDigestsForMenuROMAndUploadCores(t *testing.T) {

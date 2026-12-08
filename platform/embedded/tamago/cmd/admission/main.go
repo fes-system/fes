@@ -6,10 +6,10 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/DeanoC/fes/platform/embedded/tamago/admissioncheck"
-	"github.com/DeanoC/fes/platform/embedded/tamago/board"
-	"github.com/DeanoC/fes/platform/embedded/tamago/fat"
-	"github.com/DeanoC/fes/platform/embedded/tamago/runtimeadmission"
+	"github.com/fes-system/fes/platform/embedded/tamago/admissioncheck"
+	"github.com/fes-system/fes/platform/embedded/tamago/board"
+	"github.com/fes-system/fes/platform/embedded/tamago/fat"
+	"github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission"
 )
 
 func run() error {

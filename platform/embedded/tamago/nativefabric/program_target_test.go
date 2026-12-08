@@ -11,8 +11,8 @@ import (
 	"testing/fstest"
 
 	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/fes/platform/embedded/tamago/agentapi"
-	"github.com/DeanoC/fes/platform/embedded/tamago/bootconfig"
+	"github.com/fes-system/fes/platform/embedded/tamago/agentapi"
+	"github.com/fes-system/fes/platform/embedded/tamago/bootconfig"
 )
 
 const testProgramBootID = "4facd3fd-7bd9-46a7-a149-a0f7c27b9e0d"
