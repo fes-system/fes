@@ -156,6 +156,25 @@ module scalar_fetch_tb;
             end
             mem_ready=1; tick();
             expect_result(16'h5678,32'h31);
+        end else if (scenario=="arriving") begin
+            // A store completes on the clock its line reaches the window,
+            // first for the line holding pc and then for the one after it.
+            // The window keeps neither, and offers neither to the packet.
+            for (int n=0; n<12 && (!if_valid || requested != HEAD); n++) tick();
+            if_ready=1; if_data=128'haab8 << 112; store_line=HEAD; store_pulse=1; #1;
+            if (!if_valid || requested != HEAD || insn_arriving_head || insn_arriving_ahead)
+                $fatal(1,"a head line written as it arrived was offered to the packet");
+            tick(); if_ready=0; store_pulse=0; #1;
+            if (count!=0 || pc!=TARGET) $fatal(1,"a head line written as it arrived was kept");
+            fill(HEAD,128'h34b8 << 112); // MOV AX,xx34h runs into the next line
+            for (int n=0; n<12 && (!if_valid || requested != AHEAD); n++) tick();
+            if_ready=1; if_data=128'haa; store_line=AHEAD; store_pulse=1; #1;
+            if (!if_valid || requested != AHEAD || insn_arriving_head || insn_arriving_ahead)
+                $fatal(1,"a following line written as it arrived was offered to the packet");
+            tick(); if_ready=0; store_pulse=0; #1;
+            if (count!=2 || pc!=TARGET || retired!=0) $fatal(1,"a following line written as it arrived was kept");
+            fill(AHEAD,128'h12);
+            expect_result(16'h1234,32'h31);
         end else $fatal(1,"unknown case %s",scenario);
         $display("PASS scalar fetch %s",scenario);
         $finish;
