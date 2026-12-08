@@ -24,7 +24,7 @@ struct Operations final : De25MenuOperations {
  bool retirement_valid=false,retirement_missing=false;
  unsigned retirement_mutation=0,retirement_queries=0;
  std::uint32_t abi=3;
- int abi_calls=0,allocations=0,infos=0,polls=0,reaps=0,idles=0,closes=0,shares=0;
+ int abi_calls=0,allocations=0,infos=0,polls=0,reaps=0,grant_revokes=0,idles=0,closes=0,shares=0;
  int drain_waits=0,peer_waits=0,peers=0,ready_waits=0,pending_polls=0;
  bool allocated=false,grant_open=false,ready=true,wrong_build=false,wrong_generation=false;
  bool never_complete=false,reap_error=false,late_publish=false;
@@ -87,6 +87,17 @@ struct Operations final : De25MenuOperations {
    case 9:++out->accepted_sequence;break;case 10:out->slot_state^=1u<<8;break;
    case 11:out->underflows=1;break;case 12:out->hardware_errors=0x10;break;
   }
+  return {};
+ }
+ Error RevokeGrant(int fd,bool* done) override {
+  assert(fd==100&&grant_open);
+  ++grant_revokes;
+  if(reap_error)return {ErrorCode::io_failed,"uncertain kernel drain","menu"};
+  if(drain_waits){--drain_waits;*done=false;return {};}
+  state.displayed_sequence=state.accepted_sequence=state.pending_sequence=0;
+  state.state=0;state.pending_slot=~std::uint32_t(0);
+  state.hardware_status=FesDe25ScanoutStatusDrained|(ready?FesDe25ScanoutStatusDisplayReady:0);
+  *done=true;
   return {};
  }
  Error Reap(bool* done) override {

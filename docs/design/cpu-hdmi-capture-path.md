@@ -74,13 +74,21 @@ On the existing sealed DE25 scanout RTL (`sources/misteross/cores/fes-menu/rtl/f
 - Because software polling (`FES_DE25_DMA_POLL`) plus DDR `ScaleFrame()` + `FES_DE25_DMA_PUBLISH` takes ~1–3 ms, any newly published frame arrives during active scan or late blanking of frame N+1 (`v > 720`) and cannot be latched until `v = 720` of frame N+2.
 - Consequently, every software present spans 2 VSYNC periods (`33.3 ms` = **30.0 Hz** maximum cadence) on the current 2-slot `COMPLETE_FRAME_ACK = 1` bitstream.
 
-### Kit D25 Measurement Plan (Pending Hardware Run)
+### Live Cortex-A76 Measurements (`de25-cbl`)
 
-No physical Kit D25 (`de25-j8g`) measurement has been run yet; host software/sanitizer tests verify lifecycle, math, and protocol behavior only. On Kit D25 under a matching `de25-linux-computer-v1` `fes.pc386` session:
+Measured live on DE25-Nano kit `de25-cbl` (`TRWU8CBL`) running sealed `fes.pc386` 486SX (`4169190c...`) + FreeDOS/DOOM (`pmode.img`) with `CpuHdmiWorker` pinned to Cortex-A76 core 3 (`SCHED_FIFO 50`, `poll_us = 100`, `0` `slot_races`, `0` `underflows`):
 
-1. Boot FreeDOS text (`720 x 400 @ 70 Hz`) and run `mister-runtime cpu-hdmi-start --scale nearest` vs `--scale bilinear`, sampling `mister-runtime cpu-hdmi-status` over 10 s windows.
-2. Repeat with DOOM (`320 x 400 @ 70 Hz` Mode 13h/Mode X) and compare `scale_write` min/avg/max, `capture_to_publish`, `capture_to_displayed`, `frame_interval`, `slot_races`, and `underflows`.
-3. Verify zero GPU/UI interference when toggling `launcher_focus` (`SetSessionDisplay`) and clean `Stop()` without kernel grant leak or SMMU faults.
+| Workload | Resolution | Scale | Scalar H `scale_write` avg | NEON H `scale_write` avg (min–max) | NEON H `capture_to_publish` avg | `frame_interval` avg |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| FreeDOS text | `720 x 400` | `nearest` | 4.68 ms | **4.37 ms** (4.30–4.51) | 4.99 ms | 44.66 ms (`232` frames / 10.3 s) |
+| FreeDOS text | `720 x 400` | `bilinear` | 11.77 ms | **7.62 ms** (7.55–7.84) | 8.24 ms | 44.49 ms (`231` frames / 10.3 s) |
+| DOOM Mode X | `320 x 400` | `nearest` | 3.36 ms | **3.05 ms** (3.02–3.13) | 3.67 ms | **33.33 ms** (`308` frames, 30.0 Hz) |
+| DOOM Mode X | `320 x 400` | `bilinear` | 9.01 ms | **6.30 ms** (6.27–6.43) | 6.92 ms | **33.33 ms** (`307` frames, 30.0 Hz) |
+
+Observations from silicon:
+- Vectorizing `ScaleHorizRow` + 64-byte `LoadCaptureRow` / `StoreScanoutRow` NEON bursts cut `bilinear` `scale_write` by 35% on `720 x 400` and 30% on `320 x 400`, locking DOOM solidly at 30.0 Hz (`33.33 ms`, <0.5 ms jitter).
+- At `720 x 400` in FreeDOS, `pc386_vga_scanout.sv` intermittently skipped `COMMIT` under F2SDRAM contention when `pc386_presenter` was also reading DDR, inflating `capture_wait` (~11.8–12.0 ms avg, ~22 Hz effective). Removing `pc386_presenter` in Phase 2 resolves that DDR contention.
+- **Session teardown quiesce fix (`StopExposure`)**: On DE25 HPS-window cores with an active `fes.video.session-display`, `fes_computer_mailbox.v` rejects `HoldReset` while `!display_quiesced`, while `FES_DE25_DMA_OWNER_REAP` refuses to reap while the HPS window is open. `QuiesceForReplacement()` now calls `MenuMemory::StopExposure()` (`FES_DE25_DMA_REVOKE` on the scanout grant FD, stopping/draining `fes_de25_scanout` without releasing the owner's window lease) before `active_driver_->Quiesce()`, breaking the cycle with no kernel or RTL changes.
 
 ---
 

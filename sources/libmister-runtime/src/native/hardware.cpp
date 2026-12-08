@@ -701,6 +701,19 @@ HardwareResult NativeHardware::QuiesceForReplacement(const char* operation,
 		active_context_.expected_core == "fes.dreamcast") {
 		if (active_driver_ != nullptr) {
 			const auto deadline = Deadline(clock_, timeouts_.core_io_ms);
+			bool exposure_stopped = false;
+			if (hps_window_ && hps_window_->IsOpen() && menu_window_) {
+				const Error stopped = menu_window_->StopExposure(deadline);
+				log_.Write({operation, system, core, "menu_exposure_stop", stopped});
+				if (!stopped.ok()) {
+					ObserveHandoff(operation, stopped);
+					if (menu_status_.available) {menu_unsafe_ = true; menu_status_.available = false;
+						menu_directory_.clear(); menu_package_id_.clear();}
+					ForgetActiveCore();
+					return {WithPhase(stopped, "quiesce"), true, ""};
+				}
+				exposure_stopped = true;
+			}
 			early = active_driver_->Quiesce(active_context_, deadline);
 			log_.Write({operation, system, core, "driver_quiesce", early.error});
 			if (early.error.ok()) {
@@ -708,8 +721,9 @@ HardwareResult NativeHardware::QuiesceForReplacement(const char* operation,
 				if (!early.error.ok()) early.mutation_attempted = true;
 			}
 			if (!early.error.ok()) {
+				if (exposure_stopped) early.mutation_attempted = true;
 				ObserveHandoff(operation, early.error);
-				if (menu_status_.available) {menu_unsafe_ = true; menu_status_.available = false;
+				if (exposure_stopped || menu_status_.available) {menu_unsafe_ = true; menu_status_.available = false;
 					menu_directory_.clear(); menu_package_id_.clear();}
 				if (early.mutation_attempted) ForgetActiveCore();
 				return {WithPhase(early.error, "quiesce"), early.mutation_attempted, early.observed_core};
