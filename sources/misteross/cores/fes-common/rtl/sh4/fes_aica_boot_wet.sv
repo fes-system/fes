@@ -198,9 +198,7 @@ module fes_aica_boot_wet #(parameter bit MIX_AUDIO = 0, WET_DSP = 0, WAVE_SERVIC
         logic signed [15:0] wet_l,wet_r;
         logic signed [31:0] direct_q_l,direct_q_r;
         logic [15:0] master_q;
-        wire [8:0] pcm_route;
-        wire pcm_route_next;
-        wire [3:0] pcm_route_next_lane;
+        logic [15:0][8:0] wet_routes,frame_routes,accepted_routes;
         // Seal the completed writer epoch and its PCM metadata. A software
         // access owns the shared DSP config port until it replies (including
         // reads). Only pulse MIXS publish on a real acceptance cycle.
@@ -219,28 +217,24 @@ module fes_aica_boot_wet #(parameter bit MIX_AUDIO = 0, WET_DSP = 0, WAVE_SERVIC
         assign pcm_valid=mix_valid || dry_only;
         assign pcm_left=mix_valid ? wet_l : dry_pcm_l;
         assign pcm_right=mix_valid ? wet_r : dry_pcm_r;
-        wire finish_capture=wet_finish && !frame_drop && !deferred_begin &&
-                            (!frame_wet || prog_enabled) && !unsupported;
-        aica_wet_route_versions route_store(
-            .clk,.reset,.write_route(state==REGISTERS && write_access &&
-                dsp_offset>=15'h2000 && dsp_offset<15'h2040),
-            .write_lane(dsp_offset[5:2]),.write_bytes(lanes[1:0]),
-            .write_route_data({data[11:8],data[4:0]}),
-            .frame_capture(wet_begin),.finish_capture,.join_now,
-            .next_route(pcm_route_next),.next_lane(pcm_route_next_lane),.route(pcm_route));
         aica_wet_pcm output_mix(
             .clk,.reset,.start(join_now),.direct_l(direct_q_l),.direct_r(direct_q_r),
-            .efreg,.route(pcm_route),.route_next(pcm_route_next),
-            .route_next_lane(pcm_route_next_lane),.mvol(master_q[3:0]),.mono(master_q[15]),.dac18(master_q[8]),
+            .efreg,.routes(accepted_routes),.mvol(master_q[3:0]),.mono(master_q[15]),.dac18(master_q[8]),
             .ready(mix_ready),.valid(mix_valid),.left(wet_l),.right(wet_r));
         always_ff @(posedge clk) begin
             if(reset) begin
+                wet_routes<='0;frame_routes<='0;accepted_routes<='0;
                 frame_wet<=0;frame_drop<=0;pcm_drop<=0;finish_held<=0;held_wet<=0;
                 pending<=0;deferred_begin<=0;join_overrun<=0;observe_overrun<=0;
                 direct_q_l<=0;direct_q_r<=0;master_q<=0;
             end else begin
+                if(state==REGISTERS && write_access && dsp_offset>=15'h2000 && dsp_offset<15'h2040) begin
+                    if(lanes[0]) wet_routes[dsp_offset[5:2]][4:0]<=data[4:0];
+                    if(lanes[1]) wet_routes[dsp_offset[5:2]][8:5]<=data[11:8];
+                end
                 if(wet_begin) begin
                     frame_wet<=prog_enabled;
+                    frame_routes<=wet_routes;
                     deferred_begin<=defer_frame;
                     frame_drop<=!admit_frame && !defer_frame;
                     pcm_drop<=!admit_frame && !defer_frame;
@@ -258,7 +252,7 @@ module fes_aica_boot_wet #(parameter bit MIX_AUDIO = 0, WET_DSP = 0, WAVE_SERVIC
                         finish_held<=1;
                         held_wet<=frame_wet;
                         direct_q_l<=32'(dry_pre_l);direct_q_r<=32'(dry_pre_r);
-                        master_q<=dry_master;
+                        master_q<=dry_master;accepted_routes<=frame_routes;
                     end else join_overrun<=1;
                 end
                 if(publish) begin
