@@ -54,19 +54,28 @@ module fes_holly_texture_cache (
     wire [INDEX_BITS-GROUP_BITS-1:0] member = index[INDEX_BITS-1:GROUP_BITS];
     // A clipped framebuffer row can touch up to five consecutive
     // physical lines. A word write has span zero. Retain all other groups.
+    // A write span visits only its first eight-line block and the next
+    // block. Share their high hash bits instead of recomputing each line.
+    wire [14:0] first_block = written_line[22:8];
+    wire [14:0] next_block = first_block + 1'b1;
+    wire [GROUP_BANK_BITS-1:0] first_block_bank = first_block[4:0] ^ first_block[9:5];
+    wire [GROUP_BANK_BITS-1:0] next_block_bank = next_block[4:0] ^ next_block[9:5];
+    wire first_bank_match = first_block_bank == group_index[GROUP_BITS-1:3];
+    wire next_bank_match = next_block_bank == group_index[GROUP_BITS-1:3];
     logic [4:0][GROUP_BITS-1:0] written_groups, pending_groups;
-    logic [4:0] group_matches, line_matches, pending_valid, pending_matches;
+    logic [4:0] group_matches, pending_valid, pending_matches;
     for (genvar n = 0; n < 5; ++n) begin : snoop
-        wire [17:0] line = written_line + 18'(n);
+        wire [3:0] offset = {1'b0, written_line[7:5]} + 4'(n);
+        wire [2:0] group_low = offset[2:0] ^ (offset[3] ? next_block[4:2] : first_block[4:2]);
         wire enabled;
         if (n == 0) begin : first_line
             assign enabled = 1'b1;
         end else begin : following_line
             assign enabled = write_span >= 3'(n);
         end
-        assign written_groups[n] = GROUP_BITS'(line_index(line));
-        assign group_matches[n] = enabled && written_groups[n] == group_index;
-        assign line_matches[n] = enabled && line == active_address[22:5];
+        assign written_groups[n] = {offset[3] ? next_block_bank : first_block_bank, group_low};
+        assign group_matches[n] = enabled && group_low == group_index[2:0] &&
+                                  (offset[3] ? next_bank_match : first_bank_match);
         // Keep the 256 validity-bit write decoders off the shared VRAM
         // bus. The same-cycle comparisons still reject stale hits. Also
         // treat the pending group as empty until its clear is committed.
@@ -80,7 +89,13 @@ module fes_holly_texture_cache (
         assign pending_matches[n] = pending_valid[n] && pending_groups[n] == group_index;
     end
     wire group_written = (write_valid && (|group_matches)) || (|pending_matches);
-    assign invalidated = invalidate_all || (write_valid && (|line_matches));
+    // The local subtraction borrows exactly when the active line must be
+    // in the next block. Block arithmetic wraps at the physical VRAM end.
+    wire [3:0] active_offset = {1'b0, active_address[7:5]} - {1'b0, written_line[7:5]};
+    wire active_block_match = active_offset[3] ? active_address[22:8] == next_block :
+                                                 active_address[22:8] == first_block;
+    wire line_written = active_block_match && active_offset[2:0] <= write_span && active_offset[2:0] <= 3'd4;
+    assign invalidated = invalidate_all || (write_valid && line_written);
 
     // The XOR hash preserves the high group bits within each aligned
     // block of eight lines. A snoop spans at most five consecutive lines,
