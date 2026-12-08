@@ -65,6 +65,10 @@ module fes_dreamcast_aica_wave_service (
     input logic [127:0] rd_data
 );
     wire store_quiescent,look_quiescent,group_busy,direct_owner_live;
+    wire hard_reset=bridge_reset||sdram_reset;
+    (* preserve,dont_merge *) logic [1:0] fab_rst=2'b11,sd_rst=2'b11;
+    wire transport_fab=hard_reset||fab_rst[1];
+    wire transport_sd=hard_reset||sd_rst[1];
     logic reset_pending;
     assign audio_muted=audio_reset||reset_pending;
     assign powered_reset_ack=audio_muted && store_quiescent && look_quiescent && !group_busy;
@@ -73,14 +77,10 @@ module fes_dreamcast_aica_wave_service (
         else if(audio_reset) reset_pending<=1;
         else if(powered_reset_ack) reset_pending<=0;
     end
-    wire hard_reset=bridge_reset||sdram_reset;
-    (* preserve,dont_merge *) logic [1:0] fab_rst=2'b11,sd_rst=2'b11;
     always_ff @(posedge clk or posedge hard_reset)
         if(hard_reset)fab_rst<=2'b11;else fab_rst<={fab_rst[0],1'b0};
     always_ff @(posedge sdram_clk or posedge hard_reset)
         if(hard_reset)sd_rst<=2'b11;else sd_rst<={sd_rst[0],1'b0};
-    wire transport_fab=hard_reset||fab_rst[1];
-    wire transport_sd=hard_reset||sd_rst[1];
     wire bridge_initialized,bridge_idle,started;
     assign initialized=!transport_fab&&bridge_initialized;
     assign idle=store_quiescent&&look_quiescent&&!group_busy&&!transport_fab;
@@ -91,15 +91,21 @@ module fes_dreamcast_aica_wave_service (
     wire [31:0] br_data,look_data;
     wire [127:0] accepted_fill_data;
     wire looked,look_wait,look_wait_raw;
+    wire mixer_look,mixer_lookup_hit,queue_line_busy,local_line_busy;
     assign looked=!mixer_look && mixer_lookup_hit;
     assign look_wait=!mixer_look && look_wait_raw;
     wire global_voice=valid && !write && wave_voice_owned && wave_owner==2'd2;
-    wire mixer_look,mixer_lookup_hit,queue_line_busy,local_line_busy;
     wire [20:2] lookup_word=mixer_look ? voice_word : word_address;
     wire [16:0] mixer_line=voice_word[20:4];
     assign local_line_busy=(valid && write && word_address[20:4]==mixer_line) ||
                            (arm_store_pending && arm_store_line==mixer_line) ||
                            (g2_store_pending && g2_store_line==mixer_line) || queue_line_busy;
+    wire group_accept,group_retire;
+    wire [16:0] group_accept_line,group_retire_line;
+    wire group_probe_conflict,group_probe_hit,voice_group_conflict;
+    wire [31:0] group_read_data;
+    wire group_forward=group_probe_hit && valid && !write && !audio_muted && !direct_owner_live;
+    logic loader_owner;
     assign mixer_look=look_enable && !loader_owner && !loader_valid && !audio_muted && !voice_group_conflict &&
                       !(valid&&wave_owner==2'd3) && !wave_voice_owned &&
                       voice_probe && !local_line_busy;
@@ -112,7 +118,6 @@ module fes_dreamcast_aica_wave_service (
     wire [31:0] store_wdata,store_posts,store_drains,store_forwards,store_barriers;
     wire arch_done;
     wire [31:0] arch_rdata;
-    logic loader_owner;
     wire loader_offer=loader_valid && store_quiescent && look_quiescent && !group_busy && audio_muted;
     always_ff @(posedge clk) begin
         if(transport_fab)loader_owner<=0;
@@ -149,6 +154,11 @@ module fes_dreamcast_aica_wave_service (
         .req_wdata(origin_wdata),.req_be(origin_be),.req_ready(origin_ready),
         .rd_valid(origin_rd_valid),.wr_ack,.phy_busy,.rd_data(origin_rd_data)
     );
+    wire legacy_phy_valid,legacy_phy_write,legacy_phy_ready;
+    wire [22:0] legacy_phy_addr;
+    wire [127:0] legacy_phy_data;
+    wire [15:0] legacy_phy_be;
+    logic bulk_active,bulk_seen_ack,bulk_offer,bulk_completion,legacy_blocked;
     fes_aica_wave_lookahead look(
       .group_accept,.group_retire,.group_accept_line,.group_retire_line,
       .quiescent(look_quiescent),
@@ -189,12 +199,7 @@ module fes_dreamcast_aica_wave_service (
     wire eligible_start=!g2_pio&&g2_write&&!g2_last&&g2_mask==4'hf&&
                         g2_address[28:21]==8'h04&&g2_address[4:0]==0&&g2_address[20:5]!=16'h0007;
     assign group_route=combine_enable && !g2_pio && (group_busy||eligible_start);
-    wire group_accept,group_retire;
-    wire [16:0] group_accept_line,group_retire_line;
     assign external_wave_invalidate=group_accept||group_retire;
-    wire group_probe_conflict,group_probe_hit,voice_group_conflict;
-    wire [31:0] group_read_data;
-    wire group_forward=group_probe_hit && valid && !write && !audio_muted && !direct_owner_live;
     always_ff @(posedge clk) if(!transport_fab)assert(!(group_forward && arch_done));
     logic [15:0] group_footprint;
     always_ff @(posedge clk)if(group_accept&&!group_busy)group_footprint<=g2_address[20:5];
@@ -223,11 +228,6 @@ module fes_dreamcast_aica_wave_service (
         .wclk(clk),.rclk(sdram_clk),.wreset(transport_fab),.rreset(transport_sd),
         .push(group_block_taken),.wdata({group_block_line,group_block_mask,group_block_data}),
         .full(fifo_full),.pop(bulk_fire),.rdata(bulk_packet),.empty(fifo_empty));
-    wire legacy_phy_valid,legacy_phy_write,legacy_phy_ready;
-    wire [22:0] legacy_phy_addr;
-    wire [127:0] legacy_phy_data;
-    wire [15:0] legacy_phy_be;
-    logic bulk_active,bulk_seen_ack,bulk_offer,bulk_completion,legacy_blocked;
     // Give legacy port traffic a burst of grants, then let an already
     // offered request and all in-flight PHY work finish before one bulk line.
     localparam logic [6:0] LEGACY_QUOTA = 7'd64;

@@ -312,7 +312,6 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     wire aica_service_muted, unused_wave_service_ack, local_voice_ready;
     wire aica_direct_ready, group_route, group_ready, external_wave_invalidate;
     wire g2_retire_pending,g2_retired;
-    assign aica_ready=group_route ? group_ready : aica_direct_ready;
     wire [31:0] local_voice_data;
     wire sdram_loader_owner = sdram_done;
     wire boot_memory_ready = memory_ready && sdram_initialized;
@@ -426,6 +425,8 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     wire mailbox_g2_ready;
     wire [31:0] mailbox_g2_rdata;
 """
+            if aica_wave_service:
+                text += "    assign aica_ready=group_route ? group_ready : aica_direct_ready;\n"
             if not aica_audio:
                 text += """    wire unused_aica_pcm_valid, unused_aica_pcm_overrun;
     wire [15:0] unused_aica_pcm_left, unused_aica_pcm_right;
