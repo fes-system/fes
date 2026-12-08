@@ -54,7 +54,19 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     logic signed [2:0][31:0] x,y;
     logic [2:0] wide_x, wide_y;
     logic [31:0] batch_vertex_data;
-    wire signed [31:0] screen_coordinate = screen_fixed_wide(batch_vertex_data);
+    // X/Y, UV and depth arrive on different vertex fields. Share one
+    // significand shift while retaining each conversion's rounding and range.
+    wire [7:0] vertex_exponent = batch_vertex_data[30:23];
+    wire [8:0] vertex_scale = {1'b0, vertex_exponent} + (field_index == 3'd2 ? 9'd10 : 9'd0);
+    wire [32:0] vertex_twice = {1'b1, batch_vertex_data[22:0], 9'b0} >> (144 - vertex_scale);
+    wire signed [31:0] vertex_rounded = 32'((vertex_twice + 1'b1) >> 1);
+    wire signed [31:0] screen_coordinate = vertex_exponent < 112 ? 32'sd0 :
+        vertex_exponent >= 144 ? (batch_vertex_data[31] ? 32'sh80000000 : 32'sh7fffffff) :
+        batch_vertex_data[31] ? -vertex_rounded : vertex_rounded;
+    wire [24:0] vertex_uv_magnitude = vertex_exponent < 113 ? 25'd0 :
+        vertex_exponent > 136 ? 25'h100_0000 : vertex_twice[25:1];
+    wire [31:0] vertex_depth = batch_vertex_data[31] || vertex_exponent < 103 ? 32'd0 :
+        vertex_exponent > 134 ? 32'hffff_ffff : vertex_twice[32:1];
     localparam logic signed [31:0] NORMAL_MAX = (1 << 25)-1;
     localparam logic signed [31:0] NORMAL_MIN_X = -(1 << 25) + ((TILES_X-1) << 19);
     localparam logic signed [31:0] NORMAL_MIN_Y = -(1 << 25) + ((TILES_Y-1) << 19);
@@ -63,7 +75,8 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     logic uv_axis;
     logic [1:0] uv_point;
     logic signed [25:0] minimum_uv, maximum_uv, uv_origin;
-    wire signed [25:0] decoded_uv = scaled(batch_vertex_data, 14);
+    wire signed [25:0] decoded_uv_unsigned = $signed({1'b0, vertex_uv_magnitude});
+    wire signed [25:0] decoded_uv = batch_vertex_data[31] ? -decoded_uv_unsigned : decoded_uv_unsigned;
     wire over_uv = decoded_uv[25:18] != {8{decoded_uv[17]}};
     wire repeat_u = !tsp[16] && (|over_u);
     wire repeat_v = !tsp[15] && (|over_v);
@@ -527,7 +540,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
                         wide_y[vertex_index] <= screen_coordinate > NORMAL_MAX || screen_coordinate < NORMAL_MIN_Y;
                     end
                     2: begin
-                        z[vertex_index] <= depth_fixed(batch_vertex_data);
+                        z[vertex_index] <= vertex_depth;
                         exponent[vertex_index] <= batch_vertex_data[30:23];
                         significand[vertex_index] <= {|batch_vertex_data[30:23], batch_vertex_data[22:0]};
                     end
