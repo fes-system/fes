@@ -256,13 +256,26 @@ def gdrom_snapshot_qsf(local_qsf, shell_qsf, *, selected):
     return local
 
 
+def gapc_qsf(local_qsf, shell_qsf, *, selected):
+    gapc_macro = dreamcast.GAPC_MACRO
+    gapc_macro_name = gapc_macro.partition("VERILOG_MACRO ")[2].partition("=")[0]
+    gapc_lines = [line for line in local_qsf.splitlines() if gapc_macro_name in line]
+    if gapc_lines != ([gapc_macro] if selected else []) or gapc_macro_name in shell_qsf:
+        raise ValueError("unexpected Dreamcast GAPC macro")
+    return gapc_lines
+
+
+
 def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdrom=False, live_video=False,
-            wip=False, *, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False):
+            wip=False, *, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False):
+    if gapc_diagnostic and (not (wip and gdrom and aica_audio) or package_build_id is not None):
+        raise ValueError("GAPC requires a private non-package managed audio project")
     output.mkdir(parents=True, exist_ok=False)
     staging = output / "board-inputs"
     staging.mkdir()
     _, ports, media = dreamcast.prepare(staging, archive, managed=True, board_gdrom=gdrom, live_video=live_video,
-                                       hps_boot=wip, native_aica=native_aica, aica_sdram=aica_sdram, aica_audio=aica_audio, aica_wet_dsp=aica_wet_dsp, aica_wave_service=aica_wave_service)
+                                       hps_boot=wip, native_aica=native_aica, aica_sdram=aica_sdram, aica_audio=aica_audio, aica_wet_dsp=aica_wet_dsp, aica_wave_service=aica_wave_service,
+                                       gapc_diagnostic=gapc_diagnostic)
     inputs = (staging / "inputs.json").read_bytes()
     build_id = package_build_id or hashlib.sha256(revision.encode() + inputs + str(seed).encode()).hexdigest()[:32]
     selected, combined, hps, display = scanout.prepare(
@@ -324,6 +337,7 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
     assignments = [f"set_global_assignment -name {kind} dreamcast/{name}" for kind, name in files
                    if name not in {"agilex_reset_release.ip", "fes_de25_top_reset.v"}]
     assignments.extend(gdrom_snapshot_qsf(local_qsf, qsf, selected=aica_wave_service))
+    assignments.extend(gapc_qsf(local_qsf, qsf, selected=gapc_diagnostic))
     clocks = (local / "clocks.sdc").read_text()
     clocks = scanout.replace_once(clocks, "create_clock -name board_ref50 -period 20.000 [get_ports CLOCK0_50]\n", "")
     clocks = scanout.replace_once(clocks, "foreach dc_reset_chain {fabric_reset calibration_reset}",
@@ -368,6 +382,8 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
                             "emif_script_sha256": hps.digest(emif_script),
                             "qsf_sha256": hps.digest(qsf_path), "memory": "dedicated FPGA LPDDR4 B",
                             "host_access": "separate JTAG loader; managed HPS initiators unchanged"}
+    if gapc_diagnostic:
+        receipt["dreamcast"]["gapc_diagnostic"] = dreamcast.GAPC_PROFILE
     if aica_wave_service:
         receipt["dreamcast"]["gdrom_snapshot_storage"] = dreamcast.GDROM_SNAPSHOT_STORAGE
     if gdrom:
@@ -515,7 +531,10 @@ def parse_args(argv=None):
     parser.add_argument("--aica-audio", action="store_true", help="Enable verified dry AICA stereo in the managed Dreamcast build")
     parser.add_argument("--live-video", action="store_true", help="Enable Bank B RGB565 live HDMI scanout")
     parser.add_argument("--wip", action="store_true", help="Build the opt-in fes.dreamcast WIP profile")
+    parser.add_argument("--gapc-diagnostic", action="store_true", help="Stage a non-package GAPC managed audio project")
     args = parser.parse_args(argv)
+    if args.gapc_diagnostic and (args.action != "project" or args.package or not (args.wip and args.aica_audio)):
+        parser.error("--gapc-diagnostic requires project --wip --aica-audio without --package")
     if args.aica_wave_service and not args.aica_wet_dsp:
         parser.error("--aica-wave-service requires --aica-wet-dsp")
     if args.aica_wet_dsp and not args.aica_audio:
@@ -551,7 +570,8 @@ def main():
     else:
         revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=dreamcast.HERE, text=True).strip()
         prepare(scanout, output, archive, revision, args.seed, gdrom=args.gdrom, live_video=args.live_video, wip=args.wip,
-                native_aica=args.native_aica, aica_sdram=args.aica_sdram, aica_audio=args.aica_audio, aica_wet_dsp=args.aica_wet_dsp, aica_wave_service=args.aica_wave_service)
+                native_aica=args.native_aica, aica_sdram=args.aica_sdram, aica_audio=args.aica_audio, aica_wet_dsp=args.aica_wet_dsp, aica_wave_service=args.aica_wave_service,
+                gapc_diagnostic=args.gapc_diagnostic)
 
 
 if __name__ == "__main__":

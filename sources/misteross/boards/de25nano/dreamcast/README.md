@@ -446,6 +446,40 @@ stop. Bits 3–6 hold the DMA state, 7–8 the selected channel, 9–11 the
 channel-2 queue depth, 12–14 DMAOR bits 0–2, 15 DMAOR bit 15, and 16–31
 CHCR2 bits 0–15.
 
+### Private GAPC gap attribution
+
+GAPC is off by default. For standalone simulation, generate the board mailbox
+wrapper with `python3 build.py sim --board-gdrom --gapc-diagnostic --output DIR`.
+Compile the normal wrapper/board sources with the Verilog macro
+`FES_DC_GAPC_DIAGNOSTIC` and add these board files to the simulator source list:
+
+- `gapc_roles.sv` and `fes_dreamcast_gap_related.sv`
+- `fes_dreamcast_gap_bridge.sv` and `fes_dreamcast_gap_histogram.sv`
+- `fes_dreamcast_gap_cpu_profile.sv` and `fes_dreamcast_gap_cpu_transport.sv`
+
+Preserve the 200 MHz CPU and 100 MHz Holly related-clock phase. Use
+`make test-gapc` for asset-free packet, aperture and host-reader tests. The
+private managed `project --gapc-diagnostic` route also requires
+`--wip --aica-audio --aica-sdram --native-aica`. It stages a project only and
+does not enable build, synthesis, or package export.
+
+`make gapc-hps` builds the separate diagnostic reader for Linux on the HPS.
+On a fitted diagnostic image, `gapc-hps` emits raw CSV for up
+to 60 seconds with a 5 ms delay between polls. It takes the nonblocking
+`/run/lock/fes-dreamcast-trace.lock` lock. Run exactly one cooperating
+reader and do not run frame/boot trace clients or swap the bitstream while
+collecting. The ordinary GD-ROM data service uses separate registers.
+A published interval is single-use, even if its lease expires. The reader
+rejects revoked or changed tokens, checks the mailbox epoch and rejects
+repeated or older leases, even if an ordinal restarts. Logical resets revoke a pin
+without reusing its token within the loaded image.
+
+The tagged diagnostic page reserves 34 exact aliases on this image only.
+C5 measures CPU-owned PIO SEND backpressure at the G2/PVR boundary, not
+DMA, read replies, or full instruction stall time. Synthetic packet tests
+do not establish the causes of the gap in a live game.
+
+
 ### Cube frame profiling
 
 On the leased kit, run `gdrom-hps --frame-profile` alongside the media service

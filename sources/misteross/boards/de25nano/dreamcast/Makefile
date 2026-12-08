@@ -190,6 +190,41 @@ test-aica-i2s:
 		sim/aica_audio_cdc_tb.sv fes_dreamcast_audio.sv fes_dreamcast_audio_rate.sv "$(SH4)/../fes_audio_i2s.v" sim/av_pll.sv
 	"$(BUILD)/aica-audio-cdc/Vaica_audio_cdc_tb"
 
+# Asset-free GAPC aperture, related-domain packet, and host-reader checks.
+.PHONY: test-gapc gapc-hps
+GAPC_TEST_RTL := fes_dreamcast_gap_bridge.sv fes_dreamcast_gap_histogram.sv \
+	fes_dreamcast_gap_cpu_profile.sv fes_dreamcast_gap_cpu_transport.sv
+GAPC_TEST_FLAGS := --binary --timing --assert --timescale 1ns/1ps -Wall -j 2
+
+test-gapc:
+	mkdir -p "$(BUILD)/gapc-packet" "$(BUILD)/gapc-aperture"
+	$(VERILATOR) $(VERILATOR_WAIVERS) $(GAPC_TEST_FLAGS) --top-module gapc_packet_tb \
+		-Wno-DECLFILENAME --Mdir "$(BUILD)/gapc-packet" sim/gapc_packet_tb.sv gapc_roles.sv $(GAPC_TEST_RTL)
+	"$(BUILD)/gapc-packet/Vgapc_packet_tb"
+	@set -e; for mode in ordinary m20k; do \
+		dir="$(BUILD)/gapc-aperture/$$mode"; mkdir -p "$$dir"; macro=; memory=; \
+		if [ "$$mode" = m20k ]; then \
+			macro=-DFES_DE25_GDROM_SNAPSHOT_M20K; memory="fes_dreamcast_profile_m20k.sv sim/altsyncram.sv"; \
+		fi; \
+		$(VERILATOR) -E -P $$macro fes_dreamcast_gdrom.sv > "$$dir/stock.sv.pp"; \
+		sed 's/module fes_dreamcast_gdrom (/module fes_dreamcast_gdrom_stock (/' \
+			"$$dir/stock.sv.pp" > "$$dir/fes_dreamcast_gdrom_stock.sv"; \
+		$(VERILATOR) $(VERILATOR_WAIVERS) $(GAPC_TEST_FLAGS) -DFES_DC_GAPC_DIAGNOSTIC $$macro \
+			-Wno-PINMISSING -Wno-PINCONNECTEMPTY -Wno-UNUSEDSIGNAL -Wno-DECLFILENAME \
+			--top-module gapc_aperture_tb --Mdir "$$dir" sim/gapc_aperture_tb.sv \
+			"$$dir/fes_dreamcast_gdrom_stock.sv" fes_dreamcast_gdrom.sv fes_dreamcast_aica_trace.sv \
+			fes_dreamcast_menu_controller.sv $$memory $(GAPC_TEST_RTL); \
+		"$$dir/Vgapc_aperture_tb"; \
+	done
+	$(CXX) -std=c++17 -Wall -Wextra -Werror -UNDEBUG -I. sim/gapc_read_test.cpp -o "$(BUILD)/gapc-read-test"
+	"$(BUILD)/gapc-read-test"
+
+gapc-hps:
+	mkdir -p "$(BUILD)"
+	$(HPS_CXX) -std=c++17 -O2 -static -Wall -Wextra -Werror \
+		-I"$(RUNTIME)/src" -I"$(RUNTIME)/include" gapc_hps.cpp "$(RUNTIME)/src/native/linux/mmio.cpp" \
+		-o "$(BUILD)/gapc-hps"
+
 gdrom-hps:
 	mkdir -p "$(BUILD)"
 	$(HPS_CXX) -std=c++17 -O2 -static -Wall -Wextra -Werror \

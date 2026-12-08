@@ -1,5 +1,8 @@
 // SH7091 interrupt control, pin modes and on-chip priority arbitration.
 module fes_sh7091_intc (
+`ifdef FES_DC_GAPC_DIAGNOSTIC
+    output logic trace_gapk_external_registered,
+`endif
     input  logic        clk, reset, bus_tick, standby,
     input  logic        nmi, nmi_ack,
     output logic        nmi_request, nmi_block_override,
@@ -46,6 +49,9 @@ module fes_sh7091_intc (
     assign change_nmi_edge = write_icr && wdata[8] != icr[8];
     assign nmi_block_override = icr[9];
     assign mask_interrupts = icr[14] && nmi;
+`ifdef FES_DC_GAPC_DIAGNOSTIC
+    assign trace_gapk_external_registered=cpu_external;
+`endif
     assign ext_ack = cpu_ack && ack_external;
 
     assign gpio = '{gpio_irq ? iprc[15:12] : 4'b0, 12'h620, 1'b0};

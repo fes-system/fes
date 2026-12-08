@@ -71,6 +71,19 @@ class DreamcastWetProfileTests(unittest.TestCase):
             self.assertTrue(project.call_args.kwargs["wip"])
             return project.call_args.kwargs["aica_wet_dsp"]
 
+    def test_gapc_only_selects_a_private_project(self):
+        opts = ["--output", "unused-result", "--vendor-archive", "unused-vendor.zip",
+                "--wip", "--native-aica", "--aica-sdram", "--aica-audio"]
+        self.assertFalse(managed.parse_args(["project", *opts]).gapc_diagnostic)
+        selected = managed.parse_args(["project", *opts, "--gapc-diagnostic"])
+        self.assertTrue(selected.gapc_diagnostic and not selected.package)
+        for action, extra in (("build", []), ("synth", []), ("project", ["--package"])):
+            with self.subTest(action=action, extra=extra), redirect_stderr(StringIO()) as stderr:
+                with self.assertRaises(SystemExit) as stopped:
+                    managed.parse_args([action, *opts, "--gapc-diagnostic", *extra])
+                self.assertEqual(stopped.exception.code, 2)
+                self.assertIn("requires project --wip --aica-audio without --package", stderr.getvalue())
+
     def test_cli_wet_is_opt_in_for_project_and_synth_only(self):
         for action in ("project", "synth"):
             with self.subTest(action=action):
@@ -192,6 +205,8 @@ class DreamcastWetProfileTests(unittest.TestCase):
                     ("dry", {"aica_audio": True, "aica_wet_dsp": False}),
                     ("wet", {"aica_audio": True, "aica_wet_dsp": True}),
                     ("service", {"aica_audio": True, "aica_wet_dsp": True, "aica_wave_service": True}),
+                    ("gapc", {"aica_audio": True, "aica_wet_dsp": True, "aica_wave_service": True,
+                              "gapc_diagnostic": True}),
                 ):
                     project = tree / name
                     project.mkdir()
@@ -209,6 +224,29 @@ class DreamcastWetProfileTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Wet DSP requires live AICA audio"):
                     build.prepare(tree / "rejected", archive, aica_wet_dsp=True)
 
+        gapc_modules = {name + ".sv" for name in build.GAPC_RTL}
+        self.assertEqual(set(projects["gapc"]) - set(projects["service"]), gapc_modules)
+        for mode, selected in (("service", False), ("gapc", True)):
+            files = projects[mode]
+            local_qsf = files[build.PROJECT + ".qsf"].decode()
+            self.assertEqual(managed.gapc_qsf(local_qsf, "", selected=selected),
+                             [build.GAPC_MACRO] if selected else [])
+            with self.assertRaisesRegex(ValueError, "unexpected Dreamcast GAPC macro"):
+                managed.gapc_qsf(local_qsf, "", selected=not selected)
+            with self.assertRaisesRegex(ValueError, "unexpected Dreamcast GAPC macro"):
+                managed.gapc_qsf(local_qsf, build.GAPC_MACRO, selected=selected)
+            with self.assertRaisesRegex(ValueError, "unexpected Dreamcast GAPC macro"):
+                managed.gapc_qsf(local_qsf + "\n" + build.GAPC_MACRO + "\n", "", selected=selected)
+            inputs = json.loads(files["inputs.json"])
+            self.assertEqual(inputs.get("gapc_diagnostic"), build.GAPC_PROFILE if selected else None)
+            for module in gapc_modules:
+                self.assertEqual(inputs["source_sha256"].get(module),
+                                 sha256(files[module]).hexdigest() if selected else None)
+        service, gapc = (projects[mode][build.SYSTEM + ".sv"] for mode in ("service", "gapc"))
+        self.assertEqual(service.split(b");", 1)[0], gapc.split(b");", 1)[0])
+        self.assertNotIn(b"fes_dreamcast_gap_related gapc", service)
+        self.assertIn(b"fes_dreamcast_gap_related gapc", gapc)
+
         self.assertEqual(projects["default"], projects["dry"])
         name = build.SYSTEM + ".sv"
         stock, wet = projects["dry"][name].decode(), projects["wet"][name].decode()
@@ -221,10 +259,10 @@ class DreamcastWetProfileTests(unittest.TestCase):
         self.assertEqual(no_exported_service, stock.replace(old_instance, new_instance))
         self.assertIn("fes_aica_boot aica", projects["silent"][name].decode())
         for project, files in projects.items():
-            selected = project in ("wet", "service")
+            selected = project in ("wet", "service", "gapc")
             files_qsf = files[build.PROJECT + ".qsf"].decode().splitlines()
             hashes = json.loads(files["inputs.json"])["source_sha256"]
-            service = project == "service"
+            service = project in ("service", "gapc")
             macro = build.GDROM_SNAPSHOT_MACRO
             qsf = "\n".join(files_qsf)
             self.assertEqual(files_qsf.count(macro), int(service))

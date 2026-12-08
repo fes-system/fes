@@ -39,6 +39,14 @@ AICA_SERVICE_CONSTRAINTS = "aica-wave-service-cdc.sdc"
 GDROM_SNAPSHOT_RTL = "fes_dreamcast_profile_m20k.sv"
 GDROM_SNAPSHOT_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DE25_GDROM_SNAPSHOT_M20K=1"
 GDROM_SNAPSHOT_STORAGE = "de25-explicit-18x32-m20k-v1"
+GAPC_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DC_GAPC_DIAGNOSTIC=1"
+GAPC_PROFILE = "gapc-owned-related-domains-v1"
+GAPC_RTL = ("gapc_roles", "fes_dreamcast_gap_related", "fes_dreamcast_gap_bridge",
+            "fes_dreamcast_gap_histogram", "fes_dreamcast_gap_cpu_profile", "fes_dreamcast_gap_cpu_transport")
+GAPC_MACHINE = ("trace_ext_cpu_owner", "trace_gapk_offer", "trace_gapk_push",
+                "trace_gapk_ack", "trace_gapk_abort", "trace_gapk_cpu_roles", "trace_gapk_irq_sources",
+                "trace_gapk_irq_take", "trace_gapk_sleep_exit", "trace_gapk_bus_phase", "trace_gapk_w1c")
+GAPC_MAILBOX = ("diag_trace_value", "diag_holly_tick", "diag_select_trace", "diag_selected_index", "diag_trace_index")
 SDRAM_RTL = ("fes_sdram.v", "fes_sdram_de25.v")
 SDRAM_PHY = {
     "phy_initialized": ("input", ""), "req_valid": ("output", ""), "req_write": ("output", ""),
@@ -114,7 +122,9 @@ def instance(module, name, connections, parameters=""):
 
 
 def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, board_gdrom=False,
-                   menu_controller=False, hps_boot=False, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False):
+                   menu_controller=False, hps_boot=False, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False):
+    if gapc_diagnostic and not (board_loader and board_gdrom):
+        raise ValueError("GAPC requires the board GD-ROM mailbox")
     if hps_boot and not (board_loader and board_gdrom):
         raise ValueError("The HPS boot aperture needs the board loader and GD-ROM window")
     if native_aica and not board_gdrom:
@@ -128,6 +138,7 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     if aica_audio and not aica_sdram:
         raise ValueError("Live AICA audio requires board SDRAM")
     core = ports(RTL / "sh4" / (CORE + ".sv"))
+    gapc_machine = {name: core.pop(name, None) for name in GAPC_MACHINE}
     adapter = ports(HERE / (AXI + ".sv"))
     exposed_axi = {name: spec for name, spec in adapter.items() if name.startswith("axi_")}
     loader = ports(HERE / (LOADER + ".sv")) if board_loader else {}
@@ -249,6 +260,19 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     if rtc_power_on_seconds:
         parameters += f", .AICA_RTC_POWER_ON_SECONDS(32'd{rtc_power_on_seconds})"
     machine_ports = {name: "core_" + name if name in OVERRIDE else name for name in core}
+    if gapc_diagnostic:
+        if any(spec is None for spec in gapc_machine.values()) or not set(GAPC_MAILBOX) <= gdrom.keys():
+            raise ValueError("missing GAPC owned-domain ports")
+        machine_ports.update({name: name for name in GAPC_MACHINE})
+        text += "".join(wire(name, spec) for name, spec in gapc_machine.items())
+        text += "".join(wire(name, gdrom[name]) for name in GAPC_MAILBOX)
+        text += """
+    wire [2:0] trace_wram_phase;
+    wire [6:0] trace_wram_events;
+    wire unused_trace_wram_write;
+    wire unused_trace_wram_event_bits = &{1'b0,trace_wram_events[5:0]};
+"""
+
     if not aica_wave_service:
         machine_ports.pop("g2_retire_pending")
         machine_ports.pop("g2_retired")
@@ -471,6 +495,7 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
             aica_trace = {name: name for name in aica_trace}
             aica_trace.update(aica_native="1'b1", aica_running="running && !aica_reset")
         text += instance(GDROM, "gdrom", {
+            **({name: name for name in GAPC_MAILBOX} if gapc_diagnostic else {}),
             **controller,
             "clk": "clk", "reset": "reset", "running": "running && !memory_reset && memory_ready",
             "cpu_clk": "cpu_clk", "trace_retired_pc": "retired_pc", "trace_fault_pc": "fault_pc",
@@ -505,6 +530,26 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
             "host_writeresponsevalid": "media_wvalid",
             } if hps_boot else {}),
         })
+    if gapc_diagnostic:
+        text += """
+    wire trace_gap_reset=reset || memory_reset || !memory_ready || !running;
+    fes_dreamcast_gap_related gapc (
+        .holly_clk(clk),.cpu_clk,.reset(trace_gap_reset),.abort(trace_gapk_abort),
+        .cpu_bus_edge(trace_gapk_bus_phase),.holly_tick(diag_holly_tick),
+        .accepted_start(trace_fb_register[32] && trace_fb_register[31:25]==7'h05),
+        .raster_begin(trace_render[0]),.raster_end(trace_render[5]),
+        .writer_done(trace_render[1]),.wram_phase(trace_wram_phase),
+        .wram_bad(trace_wram_events[6]),.sq_offer(trace_gapk_offer),.sq_push(trace_gapk_push),
+        .sq_bridge_ack(trace_gapk_ack),
+        .cpu_roles(trace_gapk_cpu_roles),
+        .holly_events({trace_gapk_w1c,trace_video_events[3:2]}),
+        .irq_take(trace_gapk_irq_take),
+        .vblank(trace_gapk_irq_sources[1]),.other(trace_gapk_irq_sources[0]),
+        .sleep_exit(trace_gapk_sleep_exit),
+        .select_trace(diag_select_trace),.selected_index(diag_selected_index),
+        .trace_index(diag_trace_index),.trace_value(diag_trace_value)
+    );
+"""
     text += instance(CORE, "machine", machine_ports, f" #({parameters})")
     text += instance(AXI, "vram", {
         "clk": "clk", "reset": "reset || memory_reset" if board_loader else "reset",
@@ -515,6 +560,10 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
         "address": "core_pvr_mem_address", "mask": "core_pvr_mem_mask", "wdata": "core_pvr_mem_wdata",
         "sys_valid": "core_ext_mem_valid && select_system", "sys_ram": "select_ram",
         "sys_read_line": "core_ext_mem_read_line", "sys_r_last": "system_r_last",
+        **({"sys_cpu_owner": "trace_ext_cpu_owner", "trace_wram_phase": "trace_wram_phase",
+            "trace_wram_events": "trace_wram_events", "trace_wram_write": "unused_trace_wram_write"}
+           if gapc_diagnostic else {}),
+
         "sys_flash": "select_flash", "sys_address": "ext_mem_addr[23:0]",
         "sys_mask": "ext_mem_wstrb", "sys_wdata": "ext_mem_wdata",
         "sys_ready": "system_ready", "sys_rvalid": "system_rvalid", "sys_rdata": "system_rdata",
@@ -747,7 +796,9 @@ def field_for_lite(name, prefix):
 
 
 def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=False, native_aica=False,
-            aica_sdram=False, hps_boot=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False):
+            aica_sdram=False, hps_boot=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False):
+    if gapc_diagnostic and not (managed and board_gdrom and hps_boot):
+        raise ValueError("GAPC requires the private managed boot project")
     if aica_audio and not (managed and hps_boot and live_video and aica_sdram):
         raise ValueError("Live AICA audio needs the managed boot, video, and board SDRAM profile")
     ramtest = load(HERE.parent / "ramtest/build.py", "de25_ramtest_tools")
@@ -758,7 +809,8 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
     core, extras = prepare_system(directory, GDROM_RTC if board_gdrom else 0,
                                   board_loader=True, board_gdrom=board_gdrom, menu_controller=board_gdrom,
                                   hps_boot=hps_boot, native_aica=native_aica, aica_sdram=aica_sdram,
-                                  aica_audio=aica_audio, aica_wet_dsp=aica_wet_dsp, aica_wave_service=aica_wave_service)
+                                  aica_audio=aica_audio, aica_wet_dsp=aica_wet_dsp, aica_wave_service=aica_wave_service,
+                                  gapc_diagnostic=gapc_diagnostic)
     with ZipFile(archive) as source:
         vendor_bytes = {name: source.read(ramtest.VENDOR_PREFIX + name) for name in (
             *ramtest.VENDOR_FILES, "golden_top.qsf", "EMIF_Qsys/EMIF_Qsys_bb.v", "agilex_reset_release.ip")}
@@ -803,6 +855,11 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
              "fes_dreamcast_flash.sv", "fes_de25_top_reset.v", "axil_driver_calibration.sv"]
     if board_gdrom:
         for module in (GDROM, AICA_TRACE, MENU_CONTROLLER, *((HPS_BOOT,) if hps_boot else ())):
+            name = module + ".sv"
+            files.append(name)
+            shutil.copyfile(HERE / name, directory / name)
+    if gapc_diagnostic:
+        for module in GAPC_RTL:
             name = module + ".sv"
             files.append(name)
             shutil.copyfile(HERE / name, directory / name)
@@ -866,6 +923,7 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
           ("machine_pll.ip", "agilex_reset_release.ip", b_ip, "ip/EMIF_Qsys/EMIF_Qsys_reset_in.ip")),
         *(["set_global_assignment -name IP_FILE av_pll.ip"] if aica_audio else []),
         *([GDROM_SNAPSHOT_MACRO] if aica_wave_service else []),
+        *([GAPC_MACRO] if gapc_diagnostic else []),
         *(f'set_global_assignment -name {"VERILOG" if name.endswith(".v") else "SYSTEMVERILOG"}_FILE {name}'
           for name in (*files, *rtl_files)),
         *pins,
@@ -877,6 +935,7 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
     (directory / "inputs.json").write_text(json.dumps({
         "vendor_sha256": hps.digest(archive),
         "reference": ramtest.VENDOR_PREFIX,
+        **({"gapc_diagnostic": GAPC_PROFILE} if gapc_diagnostic else {}),
         "source_sha256": {name: sha256((directory / name).read_bytes()).hexdigest()
                           for name in (*files, *rtl_files, "fes_sh4_fsca.hex", "clocks.sdc", "prepare-emif.tcl", "loader-jtag.tcl",
                                        "machine_pll.ip", PROJECT + ".qsf", *(("av_pll.ip",) if aica_audio else ()))},
@@ -898,7 +957,10 @@ def main():
     parser.add_argument("--aica-sdram", action="store_true", help="Use the board SDRAM wave-memory route in simulation")
     parser.add_argument("--menu-controller", action="store_true", help="Use the physical shell's Maple endpoint in simulation")
     parser.add_argument("--hps-boot", action="store_true", help="Simulate the opt-in HPS firmware loader")
+    parser.add_argument("--gapc-diagnostic", action="store_true", help="Include the private owned-domain GAPC simulation")
     args = parser.parse_args()
+    if args.gapc_diagnostic and (args.action != "sim" or not args.board_gdrom):
+        parser.error("--gapc-diagnostic requires sim --board-gdrom")
     if args.hps_boot and (args.action != "sim" or not args.board_gdrom):
         parser.error("--hps-boot requires sim --board-gdrom")
     if args.menu_controller and (args.action != "sim" or not args.board_gdrom):
@@ -914,7 +976,7 @@ def main():
         output.mkdir(parents=True, exist_ok=True)
         prepare_system(output, args.rtc_power_on_seconds, board_loader=args.board_loader or args.board_gdrom,
                        board_gdrom=args.board_gdrom, menu_controller=args.menu_controller, native_aica=args.native_aica,
-                       aica_sdram=args.aica_sdram, hps_boot=args.hps_boot)
+                       aica_sdram=args.aica_sdram, hps_boot=args.hps_boot, gapc_diagnostic=args.gapc_diagnostic)
         return
     if args.board_gdrom:
         parser.error("--board-gdrom is only supported in simulation")

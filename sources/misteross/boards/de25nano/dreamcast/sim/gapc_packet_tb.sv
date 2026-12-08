@@ -1,0 +1,261 @@
+module gapc_packet_tb;
+    bit cpu_clk,holly_clk;
+    initial forever begin
+        #2.5ns;
+        cpu_clk=1;
+        holly_clk=!holly_clk;
+        #2.5ns;
+        cpu_clk=0;
+    end
+    bit cpu_reset=1,holly_reset=1,phase, sampled;
+    wire cpu_bus_edge=sampled==phase;
+    bit accepted_start,raster_begin,raster_end,writer_done,holly_abort=0;
+    logic [31:0] holly_tick;
+    always @(posedge holly_clk) begin
+        phase<=!phase;
+        holly_tick<=holly_reset ? 0 : holly_tick+1;
+    end
+    always @(posedge cpu_clk) sampled<=phase;
+    logic [2:0] raw_bucket;
+    wire gap_begin,gap_end,gap_cancel,pair_valid;
+    wire [2:0] bucket;
+    wire [31:0] pair_done_request,pair_next_request,pair_ticks;
+    wire [3:0] reject_status;
+    fes_dreamcast_gap_bridge bridge(.clear_status(1'b0),.*);
+
+    wire hist_counting,hist_published,hist_valid,hist_saturated,hist_read,hist_release;
+    wire [2:0] hist_index;
+    wire [31:0] hist_sequence;
+    wire [26:0] hist_cycles,hist_word;
+    wire [5:0] status;
+    fes_dreamcast_gap_histogram hist(.clk(cpu_clk),.reset(cpu_reset),.cancel(gap_cancel),
+        .begin_gap(gap_begin),.end_gap(gap_end),.bucket,
+        .release_record(hist_release),.clear_status(1'b0),.read_word(hist_read),.read_index(hist_index),
+        .counting(hist_counting),.published(hist_published),.record_cycles(hist_cycles),
+        .record_saturated(hist_saturated),.record_sequence(hist_sequence),.word_valid(hist_valid),
+        .word_count(hist_word),.status);
+
+    bit retire_pattern,asleep,fp_wait,sq_wait,owned_wram,owned_peripheral,fetch_wait;
+    // Single physical shared-edge impulses on both boundaries. Only DONE
+    // enters the bucket proof, even if real role flags are contradictory.
+    wire retire = writer_done ? cpu_bus_edge : !accepted_start && retire_pattern;
+    bit [3:0] holly_events;
+    bit irq_pattern,eligible_vblank,eligible_other,sleep_pattern;
+    wire sleep_exit = accepted_start ? cpu_bus_edge : sleep_pattern;
+    wire cpu_irq_take = writer_done ? cpu_bus_edge : !accepted_start && irq_pattern;
+    wire [15:0][31:0] cpu_profile;
+    wire cpu_profile_bad;
+    fes_dreamcast_gap_cpu_profile profile(.begin_gap(gap_begin),.end_gap(gap_end),
+        .cancel(gap_cancel),.counting(hist_counting),.published(hist_published),
+        .words(cpu_profile),.bad(cpu_profile_bad),.*);
+
+    bit select_trace;
+    int bad_fixture;
+    bit [7:0] selected_index,trace_index;
+    wire [31:0] trace_value;
+    logic [15:0][31:0] transported;
+    always_comb begin
+        transported=cpu_profile;
+        case (bad_fixture)
+            1: transported[0]=cpu_profile[0]^1;
+            2: transported[8]=(32'(hist_cycles)>>1)+1;
+            3: transported[13]=cpu_profile[12]+1;
+            default: ;
+        endcase
+    end
+    fes_dreamcast_gap_cpu_transport #(.PIN_EDGES(512)) dut(.cpu_profile(transported),
+        .hist_overlap_admit(27'b0),.hist_overlap_ack(27'b0),.*);
+
+    bit measuring;
+    int samples, owners[8], profile_words[16];
+    int total_slots,physical_edges;
+    logic [31:0] old_first;
+    function automatic int priority_class;
+        casez ({retire,asleep,fp_wait,sq_wait,owned_wram,owned_peripheral,fetch_wait})
+            7'b1??????:return 0;
+            7'b01?????:return 1;
+            7'b001????:return 2;
+            7'b0001???:return 3;
+            7'b00001??:return 4;
+            7'b000001?:return 5;
+            7'b0000001:return 6;
+            default:return 7;
+        endcase
+    endfunction
+    always @(posedge cpu_clk) begin
+        /* verilator lint_off BLKSEQ */
+        assert(cpu_bus_edge==!physical_edges[0]) else $fatal(1,"wrong physical bus-edge phase");
+        if(cpu_reset || (!physical_edges[0] && holly_abort)) measuring=0;
+        else if(!physical_edges[0] && writer_done) begin
+            measuring=1;
+            samples=0;
+            foreach(owners[i]) owners[i]=0;
+            foreach(profile_words[i]) profile_words[i]=0;
+        end else if(!physical_edges[0] && accepted_start) measuring=0;
+        if(measuring) begin
+            samples++;
+            owners[raw_bucket]++;
+            begin logic [2:0] slot; slot=3'(priority_class()); profile_words[{1'b0,slot}]++; end
+            for(int i=0;i<4;i++) if(!physical_edges[0] && holly_events[i]) profile_words[8+i]++;
+            if(cpu_irq_take) begin
+                profile_words[12]++;
+                if(eligible_vblank) profile_words[eligible_other?14:13]++;
+            end
+            if(sleep_exit) profile_words[15]++;
+        end
+        physical_edges++;
+        /* verilator lint_on BLKSEQ */
+    end
+
+    int stim;
+    always @(negedge cpu_clk) begin
+        stim<=stim+1;
+        {retire_pattern,asleep,fp_wait,sq_wait,owned_wram,owned_peripheral,fetch_wait} <=
+            7'(64>>(stim%9)) | ((stim%5)==0 ? 7'd7 : 7'd0);
+        raw_bucket<=3'(stim/2); // held per Holly pair
+        holly_events <= writer_done ? 4'b1111 : accepted_start ? 4'b0000 : 4'(stim*3);
+        irq_pattern <= (stim%5)==1;
+        eligible_vblank <= (stim%3)!=0;
+        eligible_other <= (stim%2)!=0;
+        sleep_pattern <= (stim%11)==2;
+    end
+    task automatic frame(input bit first);
+        if(first) begin
+            accepted_start=1;
+            @(negedge holly_clk); accepted_start=0;
+        end
+        raster_begin=1;
+        @(negedge holly_clk); raster_begin=0; raster_end=1;
+        @(negedge holly_clk); raster_end=0; writer_done=1;
+        @(negedge holly_clk); writer_done=0;
+        repeat(40) @(negedge holly_clk);
+        accepted_start=1;
+        @(negedge holly_clk); accepted_start=0;
+    endtask
+    task automatic select_slot(input logic [7:0] p);
+        selected_index=p;
+        select_trace=1;
+        @(negedge holly_clk);
+        select_trace=0;
+    endtask
+    task automatic check_packet(input logic [31:0] expect_lease, input bit keep_pin=0);
+        logic [31:0] lease;
+        select_slot(8'hb1);
+        trace_index=8'hb3;
+        #1ps;
+        lease=trace_value;
+        assert(lease==expect_lease) else $fatal(1,"wrong pin: got %0d, expected %0d",lease,expect_lease);
+        trace_index=8'hb6;
+        #1ps;
+        assert(trace_value*2==32'(samples));
+        for(int i=0;i<8;i++) begin
+            trace_index=8'hb8+8'(i);
+            #1ps;
+            assert(trace_value==32'(owners[i])) else $fatal(1,"owner word %0d",i);
+        end
+        for(int i=0;i<16;i++) begin
+            trace_index=8'hc0+8'(i);
+            #1ps;
+            assert(trace_value==32'(profile_words[i])) else $fatal(1,"CPU word %0d",i);
+        end
+        trace_index=8'hb3;
+        #1ps;
+        assert(trace_value==lease);
+        if(!keep_pin) select_slot(8'hb2);
+        total_slots+=samples;
+    endtask
+
+    bit bridge_send, cpu_owner, bridge_sq, g2_selected, g2_ready, pvr_selected, pvr_ready;
+    wire send_wait;
+    gapc_pio_roles pio_role(.*);
+    initial begin
+        // Previous PIO latched decode is still present while the next CPU
+        // fetch is in CAPTURE, before its own decode replaces that address.
+        cpu_owner=1; g2_selected=1;
+        #1ns; assert(!send_wait) else $fatal(1,"CAPTURE with stale PIO decode counted as SEND");
+        bridge_send=1; g2_selected=0;
+        #1ns; assert(!send_wait) else $fatal(1,"non-PIO fetch counted as SEND");
+        g2_selected=1;
+        #1ns; assert(send_wait) else $fatal(1,"G2 SEND backpressure not counted");
+        g2_ready=1;
+        #1ns; assert(!send_wait) else $fatal(1,"accepted G2 SEND counted as backpressure");
+        g2_selected=0; pvr_selected=1;
+        #1ns; assert(send_wait) else $fatal(1,"PVR SEND backpressure not counted");
+        pvr_ready=1;
+        #1ns; assert(!send_wait) else $fatal(1,"accepted PVR SEND counted as backpressure");
+        pvr_ready=0; bridge_sq=1;
+        #1ns; assert(!send_wait) else $fatal(1,"SQ counted as CPU PIO");
+        bridge_sq=0; cpu_owner=0;
+        #1ns; assert(!send_wait) else $fatal(1,"DMA counted as CPU PIO");
+        $display("PASS CPU PIO SEND scope, stale CAPTURE decode, endpoint acceptance, SQ and DMA exclusion");
+    end
+
+    initial begin
+        repeat(6) @(negedge holly_clk);
+        cpu_reset=0; holly_reset=0;
+        frame(1);
+        repeat(88) @(negedge holly_clk);
+        assert(!cpu_profile_bad && status==0 && reject_status==0);
+        foreach (owners[i]) assert(owners[i]>0);
+        foreach (profile_words[i]) assert(profile_words[i]>0);
+        check_packet(1,1);
+        trace_index=8'hc0; #1ps; old_first=trace_value;
+        frame(0);
+        repeat(88) @(negedge holly_clk);
+        trace_index=8'hb3; #1ps; assert(trace_value==1);
+        trace_index=8'hc0; #1ps; assert(trace_value==old_first);
+        // Keep the new record staged behind the first pin, then deliver
+        // another interval. Transport drops that collision, never the pin.
+        frame(0);
+        repeat(88) @(negedge holly_clk);
+        trace_index=8'hb2; #1ps; assert(trace_value==1);
+        trace_index=8'hc0; #1ps; assert(trace_value==old_first);
+        select_slot(8'hb2);
+        repeat(3) @(negedge holly_clk);
+        select_slot(8'hb1);
+        trace_index=8'hb4; #1ps; assert(trace_value==2); // staged ordinal, not dropped 3
+        select_slot(8'hb2);
+        select_slot(8'hb1);
+        trace_index=8'hb3; #1ps;
+        assert(trace_value==0) else $fatal(1,"released publication offered again");
+        for(int i=1;i<=3;i++) begin
+            bad_fixture=i;
+            frame(0);
+            repeat(88) @(negedge holly_clk);
+            trace_index=8'hb2; #1ps;
+            assert(trace_value==32'(1+i)) else $fatal(1,"bad fixture %0d did not drop",i);
+        end
+        bad_fixture=0;
+        frame(0);
+        repeat(88) @(negedge holly_clk);
+        check_packet(3,1);
+        // Revoke held front and cancel an active raw interval in same reset.
+        raster_begin=1; @(negedge holly_clk); raster_begin=0; raster_end=1;
+        @(negedge holly_clk); raster_end=0; writer_done=1;
+        @(negedge holly_clk); writer_done=0;
+        repeat(4) @(negedge holly_clk);
+        #100ps; cpu_reset=1; holly_reset=1;
+        repeat(6) @(negedge holly_clk);
+        cpu_reset=0; holly_reset=0;
+        trace_index=8'hb3; #1ps; assert(trace_value==0);
+        @(negedge holly_clk);
+        frame(1);
+        repeat(88) @(negedge holly_clk);
+        check_packet(4,1); // Must not reuse tokens 1..3 after the logical reset.
+        repeat(513) @(negedge holly_clk);
+        trace_index=8'hb3; #1ps; assert(trace_value==0);
+        select_slot(8'hb1);
+        trace_index=8'hb3; #1ps;
+        assert(trace_value==0) else $fatal(1,"expired publication offered again");
+        @(negedge holly_clk);
+        frame(0);
+        repeat(88) @(negedge holly_clk);
+        check_packet(5);
+        $display("PASS true 200/100 windows, %0d exact CPU slots, single-use front, lease expiry/reset and three rejected corrupt packets",total_slots);
+        $finish;
+    end
+    initial begin
+        #30000ns;
+        $fatal(1,"timeout");
+    end
+endmodule

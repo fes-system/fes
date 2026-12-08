@@ -1,0 +1,111 @@
+// Standalone reader for the private GAPC diagnostic. No production service
+// starts this executable. One process must own the mailbox trace selector.
+#include "gapc_read.hpp"
+#include "native/dreamcast/gdrom_host.h"
+#include "native/linux/mmio.hpp"
+
+#include <chrono>
+#include <csignal>
+#include <cstdio>
+#include <exception>
+#include <fcntl.h>
+#include <sys/file.h>
+#include <unistd.h>
+#include <stdexcept>
+#include <thread>
+
+namespace {
+volatile std::sig_atomic_t stop = 0;
+void request_stop(int) { stop = 1; }
+
+class SelectorLease {
+public:
+    SelectorLease() {
+        fd_ = ::open("/run/lock/fes-dreamcast-trace.lock",
+                     O_CREAT | O_RDWR | O_CLOEXEC | O_NOFOLLOW, 0600);
+        if (fd_ < 0)
+            throw std::runtime_error("cannot open Dreamcast trace selector lock");
+        if (::flock(fd_, LOCK_EX | LOCK_NB) < 0) {
+            ::close(fd_);
+            throw std::runtime_error("Dreamcast trace selector already in use");
+        }
+    }
+    ~SelectorLease() { ::close(fd_); }
+    SelectorLease(const SelectorLease&) = delete;
+    SelectorLease& operator=(const SelectorLease&) = delete;
+private:
+    int fd_ = -1;
+};
+
+class Registers {
+public:
+    std::uint32_t read(std::uint32_t reg) {
+        std::uint32_t result = 0;
+        __sync_synchronize();
+        const auto error = mmio_.Read32(DreamcastGdromHost::cpu_base + reg, &result);
+        __sync_synchronize();
+        if (!error.ok())
+            throw std::runtime_error("GD-ROM register read failed");
+        return result;
+    }
+
+    void write(std::uint32_t reg, std::uint32_t data) {
+        __sync_synchronize();
+        const auto error = mmio_.Write32(DreamcastGdromHost::cpu_base + reg, data);
+        __sync_synchronize();
+        if (!error.ok())
+            throw std::runtime_error("GD-ROM register write failed");
+    }
+
+private:
+    mister::native::LinuxMmio mmio_;
+};
+}
+
+int main(int argc, char**) {
+    if (argc != 1) {
+        std::fputs("usage: gapc-hps (60 s, exclusive trace-selector ownership)\n", stderr);
+        return 2;
+    }
+    try {
+        using Clock = std::chrono::steady_clock;
+        using namespace std::chrono_literals;
+        std::setvbuf(stdout, nullptr, _IOLBF, 0);
+        std::signal(SIGINT, request_stop);
+        std::signal(SIGTERM, request_stop);
+        SelectorLease exclusive;
+        Registers io;
+        if (io.read(DreamcastGdromHost::Id) != DreamcastGdromHost::id)
+            throw std::runtime_error("the active FPGA does not expose the Dreamcast GD-ROM endpoint");
+        gapc::verify_aperture(io);
+        std::printf("unix_ns,mailbox_epoch,ordinal,done_request,holly_ticks,sequence,lease");
+        for (const char* group : {"owner_cpu_slots", "exclusive_cpu", "events"})
+            for (unsigned i = 0; i < 8; ++i)
+                std::printf(",%s_%u", group, i);
+        std::puts(",wram_sq_admit_cpu_slots,wram_sq_ack_cpu_slots");
+        gapc::LeaseCursor cursor;
+        const auto end = Clock::now() + 60s;
+        while (!stop && Clock::now() < end) {
+            const auto before = io.read(DreamcastGdromHost::Status);
+            if (before & 1) if (auto result = gapc::poll_once(io)) {
+                const auto after = io.read(DreamcastGdromHost::Status);
+                const auto& r = *result;
+                if (cursor.accept(before, after, r)) {
+                    const auto now = std::chrono::system_clock::now().time_since_epoch();
+                    std::printf("%lld,%u,%u,%u,%u,%u,%u",
+                                static_cast<long long>(std::chrono::duration_cast<std::chrono::nanoseconds>(now).count()),
+                                before >> 16, r.ordinal, r.done_request, r.holly_ticks, r.sequence, r.lease);
+                    for (const auto& words : {r.owner_cpu_slots, r.exclusive_cpu, r.events})
+                        for (auto n : words) std::printf(",%u", n);
+                    for (auto n : r.overlaps_cpu_slots) std::printf(",%u", n);
+                    std::putchar('\n');
+                }
+            }
+            // No retry loop while pinned and no catch-up polling bursts.
+            std::this_thread::sleep_for(5ms);
+        }
+    } catch (const std::exception& e) {
+        std::fprintf(stderr, "gapc-hps: %s\n", e.what());
+        return 1;
+    }
+}

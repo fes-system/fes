@@ -1,6 +1,12 @@
 // Headless read-only GD-ROM transport. The host polls one ordered PIO request
 // and stages one DMA word at a time. All ports are on the Holly bus clock.
 module fes_dreamcast_gdrom (
+`ifdef FES_DC_GAPC_DIAGNOSTIC
+    input logic [31:0] diag_trace_value,
+    output logic [31:0] diag_holly_tick,
+    output logic diag_select_trace,
+    output logic [7:0] diag_selected_index, diag_trace_index,
+`endif
     input  logic clk, reset, running,
     input  logic cpu_clk,
     input  logic [31:0] trace_retired_pc, trace_fault_pc,
@@ -63,7 +69,27 @@ module fes_dreamcast_gdrom (
     logic [31:0] selected_trace;
     logic [31:0] menu_input;
     logic [15:0] last_menu_buttons;
+`ifdef FES_DC_GAPC_DIAGNOSTIC
+    // Selected only in the private diagnostic. These tagged indices are
+    // aliases of the legacy selector in the ordinary mailbox profile.
+    wire trace_command = host_full_write && host_address == 'h2c;
+    assign diag_select_trace = !reset && trace_command && host_writedata[31:8]==24'h474350 &&
+        (host_writedata[7:4] inside {4'hb,4'hc} || host_writedata[7:0] inside {8'h8c,8'h8d});
+    assign diag_selected_index = host_writedata[7:0];
+    wire select_trace = trace_command && !diag_select_trace;
+    logic diag_read_page;
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            diag_read_page <= 0;
+            diag_trace_index <= 0;
+        end else if (trace_command) begin
+            diag_read_page <= diag_select_trace;
+            if (diag_select_trace) diag_trace_index <= diag_selected_index;
+        end
+    end
+`else
     wire select_trace = host_full_write && host_address == 'h2c;
+`endif
     wire [31:0] trace_data, trace_status, trace_identity;
     wire trace_trigger = aica_release || (g2_ready && g2_valid && request_info[5:0] == 6'h3f &&
                          request_address == 29'h00702c00 && request_data == 32'h00000300);
@@ -80,6 +106,9 @@ module fes_dreamcast_gdrom (
     // Capture each HDMI source acquisition, including repeated fields. The host
     // can distinguish interlace from game buffer flips using the field and address.
     logic [31:0] ticks, frame_seq, write_stalls, texture_stalls, divisions;
+`ifdef FES_DC_GAPC_DIAGNOSTIC
+    assign diag_holly_tick = ticks;
+`endif
     logic active;
     logic [1:0][31:0] raster_start;
     logic retired_slot;
@@ -266,6 +295,9 @@ module fes_dreamcast_gdrom (
         endcase
     end
     wire profile_read = !reset && host_read && host_address == 'h30 &&
+`ifdef FES_DC_GAPC_DIAGNOSTIC
+                        !diag_read_page &&
+`endif
                         profile_present && profile_word != 5'd31;
     always_ff @(posedge clk) begin
         if (reset) begin
@@ -304,6 +336,9 @@ module fes_dreamcast_gdrom (
     // Read only committed slots, so a valid read cannot alias the pending write.
     wire boot_history_select = &trace_index[7:6];
     wire boot_history_read = !reset && host_read && host_address == 'h30 &&
+`ifdef FES_DC_GAPC_DIAGNOSTIC
+                        !diag_read_page &&
+`endif
         boot_history_select && {1'b0, trace_index[5:2]} < boot_committed_length;
     logic [3:0][31:0] boot_history_word;
     logic [1:0] boot_history_bank;
@@ -499,7 +534,11 @@ module fes_dreamcast_gdrom (
                     'h0c: host_other_readdata <= request_data;
                     'h1c: host_other_readdata <= consumed;
                     'h28: host_other_readdata <= {3'b0, request_address};
+`ifdef FES_DC_GAPC_DIAGNOSTIC
+                    'h30: host_other_readdata <= diag_read_page ? diag_trace_value : selected_trace;
+`else
                     'h30: host_other_readdata <= selected_trace;
+`endif
                     'h34: host_other_readdata <= trace_status;
                     'h38: host_other_readdata <= trace_identity;
                     'h3c: host_other_readdata <= {last_menu_buttons, menu_input[15:0]};
