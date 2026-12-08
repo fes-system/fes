@@ -668,14 +668,14 @@ unsigned float_bits(float value) { uint32_t bits; memcpy(&bits,&value,4); return
 void x87_instruction_clocks() {
     const std::vector<X87Step> body{
         {{0xd9,0x03},5,"FLD m32 after a branch"}, {{0xd8,0x4b,0x04},2,"FMUL m32"},
-        {{0xdc,0x43,0x08},7,"FADD m64 of a product"}, {{0xd9,0x5b,0x10},9,"FSTP m32 of a sum"},
+        {{0xdc,0x43,0x08},6,"FADD m64 of a product"}, {{0xd9,0x5b,0x10},8,"FSTP m32 of a sum"},
         {{0xd9,0x03},3,"FLD m32"}, {{0xd9,0x43,0x04},1,"FLD m32"}, {{0xd9,0xc9},1,"FXCH"},
         {{0xdd,0x5b,0x18},7,"FSTP m64"}, {{0xd9,0x5b,0x14},3,"FSTP m32"},
         {{0xd9,0x03},3,"FLD m32"}, {{0xd9,0xc0},1,"FLD ST0"}, {{0xdd,0xd9},1,"FSTP ST1"},
-        {{0xd8,0x0b},1,"FMUL m32"}, {{0xdf,0xe0},9,"FNSTSW AX after a multiply"},
-        {{0xd8,0x5b,0x04},3,"FCOMP m32"}, {{0xdf,0xe0},9,"FNSTSW AX after a compare"},
-        {{0xd9,0x03},3,"FLD m32"}, {{0xd8,0x4b,0x04},1,"FMUL m32"}, {{0xd8,0x03},7,"FADD m32 of a product"},
-        {{0xd9,0x5b,0x10},9,"FSTP m32 of a sum"}};
+        {{0xd8,0x0b},1,"FMUL m32"}, {{0xdf,0xe0},8,"FNSTSW AX after a multiply"},
+        {{0xd8,0x5b,0x04},3,"FCOMP m32"}, {{0xdf,0xe0},8,"FNSTSW AX after a compare"},
+        {{0xd9,0x03},3,"FLD m32"}, {{0xd8,0x4b,0x04},1,"FMUL m32"}, {{0xd8,0x03},6,"FADD m32 of a product"},
+        {{0xd9,0x5b,0x10},8,"FSTP m32 of a sum"}};
     const auto run=x87_run(body);
     const double stored=1.5; uint64_t wide; memcpy(&wide,&stored,8);
     check(run.stored[0]==float_bits(4.875f) && run.stored[1]==float_bits(2.25f) &&
@@ -693,8 +693,8 @@ void x87_instruction_clocks() {
 // head for the whole transfer and computes the same values.
 void x87_operand_lines() {
     const double stored=1.5*2.25+3.125+1.5;
-    for (auto [operands,load,multiply,add] : {std::array<unsigned,4>{0x708e,6,3,7}, std::array<unsigned,4>{0x7086,3,1,15},
-                                              std::array<unsigned,4>{0x7080,3,1,7}}) {
+    for (auto [operands,load,multiply,add] : {std::array<unsigned,4>{0x708e,6,3,6}, std::array<unsigned,4>{0x7086,3,1,14},
+                                              std::array<unsigned,4>{0x7080,3,1,6}}) {
         const std::vector<X87Step> body{
             {{0xd9,0x03},5,"FLD m32 after a branch"}, {{0xdd,0x5b,0x18},7,"FSTP m64"},
             {{0xd9,0x03},load,"FLD m32"}, {{0xd8,0x4b,0x04},multiply,"FMUL m32"},
