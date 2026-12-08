@@ -2,13 +2,17 @@
 package nativefabric
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
 	"testing"
 	"testing/fstest"
 
 	"github.com/DeanoC/FogCast/protocol"
 	"github.com/DeanoC/fes/platform/embedded/tamago/agentapi"
+	"github.com/DeanoC/fes/platform/embedded/tamago/bootconfig"
 )
 
 const testProgramBootID = "4facd3fd-7bd9-46a7-a149-a0f7c27b9e0d"
@@ -130,5 +134,116 @@ func TestProgramStartupReadsOptionalAgentUnderTheSDLease(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+type targetBootSwitcherStub struct {
+	status   agentapi.BootOSStatus
+	lastReq  agentapi.BootOSRequest
+	requests int
+}
+
+func (s *targetBootSwitcherStub) BootOSStatus(context.Context) (agentapi.BootOSStatus, error) {
+	return s.status, nil
+}
+
+func (s *targetBootSwitcherStub) SelectBootOS(_ context.Context, req agentapi.BootOSRequest) (agentapi.BootOSResult, error) {
+	s.requests++
+	s.lastReq = req
+	next := s.status
+	if req.Persist {
+		next.Default = req.Target
+		next.Next = ""
+	} else {
+		next.Next = req.Target
+	}
+	next.Source = "file"
+	s.status = next
+	return agentapi.BootOSResult{
+		BootOSStatus: next,
+		Selected:     req.Target,
+		Persist:      req.Persist,
+	}, nil
+}
+
+func TestProgramTargetServiceWithBootSwitchOptions(t *testing.T) {
+	f := serviceTest(t)
+	owner := f.s.Status().Owner
+	nic, controller := newProgramNetwork(t)
+	if err := f.s.AttachNetwork(controller); err != nil {
+		t.Fatal(err)
+	}
+	ep := &c64ScopeEndpoint{Endpoint: agentapi.NewLinkEndpoint(nic.link, "02:00:00:00:00:02")}
+	sw := &targetBootSwitcherStub{
+		status: agentapi.BootOSStatus{Active: bootconfig.OSTamago, Default: bootconfig.OSLinux, Source: "file"},
+	}
+	reboots := 0
+	cfg := agentapi.Provisioning{TargetID: "63e03f44-8b14-4d04-bea4-1f0707bb00f7", Token: "controller-secret", Port: 8181}
+	svc, err := f.s.NewTargetServiceWithOptions(ep, cfg, owner, testProgramBootID, TargetServiceOptions{
+		BootSwitch:         sw,
+		OnBootSwitchReboot: func() { reboots++ },
+	}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = svc
+
+	client := &http.Client{Transport: ep}
+	// Unauthenticated GET returns 401.
+	req, _ := http.NewRequest("GET", "http://native.invalid/v1/boot/os", nil)
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated GET /v1/boot/os = %d, want 401", resp.StatusCode)
+	}
+
+	// Authenticated GET returns current state.
+	req, _ = http.NewRequest("GET", "http://native.invalid/v1/boot/os", nil)
+	req.Header.Set("Authorization", "Bearer controller-secret")
+	resp, err = client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var st agentapi.BootOSStatus
+	if err := json.NewDecoder(resp.Body).Decode(&st); err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || st.Active != bootconfig.OSTamago || st.Default != bootconfig.OSLinux {
+		t.Fatalf("authenticated GET = %d %+v", resp.StatusCode, st)
+	}
+
+	// POST without reboot updates selector without calling OnBootSwitchReboot.
+	req, _ = http.NewRequest("POST", "http://native.invalid/v1/boot/os", bytes.NewBufferString(`{"target":"tamago","persist":false,"reboot":false}`))
+	req.Header.Set("Authorization", "Bearer controller-secret")
+	resp, err = client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var res agentapi.BootOSResult
+	if err := json.NewDecoder(resp.Body).Decode(&res); err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || res.Next != bootconfig.OSTamago || res.Rebooting || reboots != 0 {
+		t.Fatalf("POST reboot=false = %d %+v reboots=%d", resp.StatusCode, res, reboots)
+	}
+
+	// POST with reboot triggers OnBootSwitchReboot after writing response.
+	req, _ = http.NewRequest("POST", "http://native.invalid/v1/boot/os", bytes.NewBufferString(`{"target":"linux","persist":false,"reboot":true}`))
+	req.Header.Set("Authorization", "Bearer controller-secret")
+	resp, err = client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&res); err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || res.Next != bootconfig.OSLinux || !res.Rebooting || reboots != 1 {
+		t.Fatalf("POST reboot=true = %d %+v reboots=%d", resp.StatusCode, res, reboots)
 	}
 }

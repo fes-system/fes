@@ -95,9 +95,10 @@ module pcp5_boot_probe #(
     // CPU memory and indexed I/O use the same VGA registers and VRAM as the board.
     // This probe does not use native capture timestamps.
     pc386_vga #(.NATIVE_CAPTURE(1'b0)) graphics (
-        .clk,.reset,.system_clocks(64'd0),.io_valid(vga_valid),.io_write(device_write),.io_port(device_port),.io_wdata(device_wdata[7:0]),
+        .clk,.reset,.system_clocks(64'd0),.io_valid(vga_valid),.io_write(device_write),
+        .io_word(device_word),.io_port(device_port),.io_wdata(device_wdata),
         .io_done(vga_done),.io_rdata(vga_data),
-        .mem_valid(mmio_valid),.mem_write(mmio_write),.mem_address(mmio_addr[14:0]),
+        .mem_valid(mmio_valid),.mem_write(mmio_write),.mem_lfb(1'b0),.mem_address({4'd0,mmio_addr[14:0]}),
         .mem_byteenable(mmio_be),.mem_wdata(mmio_wdata),.mem_ready(mmio_ready),.mem_rvalid(mmio_rvalid),.mem_rdata(mmio_rdata),
         .p1_address,.p1_burstcount,.p1_read,.p1_write,.p1_writedata,.p1_byteenable,
         .p1_waitrequest,.p1_readdata,.p1_readdatavalid,

@@ -98,8 +98,24 @@ package that is compliant.
    BusyBox, BlueZ, util-linux, ntfs-3g) without licence texts or a source
    offer. Add `make legal-info` to the image build and publish its sources
    archive beside each image release.
-4. **No kit-software notices.** Bundles ship Go and C++ binaries with no
-   third-party licence file. Generate one from `go.mod` and `third_party/` at
-   bundle build time.
+4. **Kit-software notices.** Every bundle ships
+   `share/licenses/THIRD_PARTY_NOTICES.txt`, copied from
+   `sources/FogCast/licenses/kit-software-notices.txt`. That file lists every Go
+   module the kit binaries link on DE10 and DE25 with its licence files, the Go
+   standard library, the Go fonts' licence (nested in `golang.org/x/image`),
+   toml11 (compiled into `mister-runtime`), the GNU C Library 2.32 statically
+   linked into `pc386-native-capture-reader` (texts copied verbatim from the
+   Buildroot glibc source into `sources/FogCast/licenses/glibc-2.32`), and the
+   third-party data embedded in the Go binaries (SDL GameControllerDB and the
+   aritm and character-display ZX81 tapes). Regenerate it with
+   `go run ./cmd/kit-software-notices` from `sources/FogCast`; a FogCast test
+   fails while it is stale, and the update packer refuses a payload whose copy
+   differs. Image assembly from an artifact set ships the checkout's notice only
+   when the set carries the same notice or comes from the same FogCast revision
+   ([image artifacts](../image-artifacts.md)). First-party code and data
+   (`fes_window.ko`, FES's own tapes and seeds) are not third-party. Still
+   open: the static capture reader needs an LGPL-2.1 §6 relink or source
+   provision for glibc, and the notice does not yet say where the GPL-3.0
+   aritm tape's source is (`sources/FogCast/internal/zx81tapes/source`).
 5. **EmuTOS source offer.** GPL-2.0 §3 needs `emutos-src-1.4.tar.gz` offered
    from the release page ([#1356](https://github.com/DeanoC/fes/issues/1356)).

@@ -1257,6 +1257,28 @@
       ],
       "role": "kit-and-host"
     },
+    "kit-software-notices": {
+      "graphs": [
+        {
+          "embed_patterns": [],
+          "embedded": [],
+          "packages": [
+            "sources/FogCast/cmd/kit-software-notices"
+          ],
+          "targets": [
+            "darwin-arm64",
+            "darwin-arm64-cgo",
+            "darwin-arm64-sdl3",
+            "linux-amd64",
+            "linux-amd64-sdl3",
+            "linux-arm64",
+            "linux-arm64-sdl3",
+            "linux-armv7"
+          ]
+        }
+      ],
+      "role": "standalone"
+    },
     "mister-agent": {
       "graphs": [
         {

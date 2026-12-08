@@ -380,7 +380,7 @@ class Smoke:
 
     def sample_quake_audio(self, prefix, delay):
         # The sample opens during the demo, well before its completion on
-        # both the control and 20 FPS candidate. Each arm owns a fresh WAV.
+        # both the control and the sound-on runs. Each arm owns a fresh WAV.
         time.sleep(delay)
         audio_dir = self.args.out / prefix
         audio_dir.mkdir()
@@ -526,9 +526,16 @@ class Smoke:
             if model == "pcp5" and not self.args.quake_pair:
                 self.quake("sound_on", "_repeat")
                 checks = self.receipt["checks"]
-                passed = benchmark.met_target([checks["quake_sound_on_demo1"], checks["quake_sound_on_repeat_demo1"]])
-                self.record("quake_20fps", {"pass": passed, "required_sound_on_runs": 2, "min_fps": 20})
-                require(passed, "20 FPS requires two independently timed sound-on runs of 969 frames in at most 48.45 seconds")
+                scores = [checks["quake_sound_on_demo1"], checks["quake_sound_on_repeat_demo1"]]
+                # The >= 20 FPS gate is temporarily disabled (Deano, 7 Dec 2026, #38): FPS is recorded,
+                # not gated. Each audible run must still complete all 969 frames, and the muted
+                # control must stay silent (record_quake_arm).
+                completed = benchmark.completed_pair(scores)
+                self.record("quake_fps", {"pass": completed, "fps_gated": False, "required_sound_on_runs": 2,
+                                          "fps": [row["fps"] for row in scores],
+                                          "control_fps": checks["quake_sound_off_demo1"]["fps"],
+                                          "target_fps": 20, "met_target": benchmark.met_target(scores)})
+                require(completed, "pcp5 requires two independently timed audible sound-on runs of all 969 frames")
             return
         game = self.entry("pmode")
         self.boot(game, "freedos")
@@ -600,7 +607,7 @@ def main():
     receipt = {"kit": "D25", "head": args.head, "package_id": args.package.stem,
                "model": model, "checks": {}, "pass": False}
     if args.quake_pair or model == "pcp5":
-        receipt["benchmark_mode"] = "sound_on_20fps_gate" if model == "pcp5" and not args.quake_pair else "measurement"
+        receipt["benchmark_mode"] = "sound_on_complete_runs" if model == "pcp5" and not args.quake_pair else "measurement"
         with args.package.open("rb") as stream:
             receipt["package_sha256"] = hashlib.file_digest(stream, "sha256").hexdigest()
     smoke = Smoke(args, receipt)

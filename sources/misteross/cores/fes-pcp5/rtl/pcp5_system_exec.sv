@@ -46,9 +46,9 @@ module pcp5_system_exec (
     output logic tlb_flush
 );
 `ifdef PCP5_HIGH_CLOCK
-    localparam bit STAGE_INTEGER_DECODE = 1, LATE_FP_ADMISSION = 1, STAGE_FP_GEOMETRY = 1;
+    localparam bit STAGE_INTEGER_DECODE = 1, STAGE_FP_GEOMETRY = 1;
 `else
-    localparam bit STAGE_INTEGER_DECODE = 0, LATE_FP_ADMISSION = 0, STAGE_FP_GEOMETRY = 0;
+    localparam bit STAGE_INTEGER_DECODE = 0, STAGE_FP_GEOMETRY = 0;
 `endif
     logic [31:0] boot_fetch, boot_ip, handoff_pc, flat_fetch, cs_base, cs_limit, ds_base;
     logic [31:0] ds_limit, bounded_offset;
@@ -135,9 +135,10 @@ module pcp5_system_exec (
     wire front_visible = flat_active && front_matches &&
                          (front_claimed || !(front_block || fetch_invalidate));
     wire [4:0] fast_raw_count = front_visible ? front_count : 5'd0;
-    wire [4:0] presented_count = front_count < front_room ? front_count : front_room;
-    wire [4:0] fast_count = front_visible ? presented_count : 5'd0;
-    wire [4:0] fp_decode_count = LATE_FP_ADMISSION ? presented_count : fast_count;
+    // Decode the saved x87 bytes within the segment limit while fetch
+    // permission is being checked. Only packet_admit can grant new work.
+    wire [4:0] fp_decode_count = front_count < front_room ? front_count : front_room;
+    wire [4:0] fast_count = front_visible ? fp_decode_count : 5'd0;
     wire [7:0] first_opcode = front_bytes[7:0];
     wire [7:0] cw_modrm = front_bytes[23:16];
     wire cw_prefix = fp_decode_count >= 2 && front_bytes[15:0] == 16'hd966 &&
@@ -414,7 +415,7 @@ module pcp5_system_exec (
         .cs_base,.cs_limit,.ds_base,.ds_limit,.bounded_x87,.ss_base(),.ds_full(),.ss_full()
     );
     pcp5_exec #(.REGISTERED_U_LENGTH(1'b1), .REGISTERED_DECODE(STAGE_INTEGER_DECODE),
-                .LATE_FP_ADMISSION(LATE_FP_ADMISSION), .REGISTERED_FP_GEOMETRY(STAGE_FP_GEOMETRY)) fast (
+                .LATE_FP_ADMISSION(1'b1), .REGISTERED_FP_GEOMETRY(STAGE_FP_GEOMETRY)) fast (
         .bounded_x87(bounded_x87),.fp_cr0(cr0[3:1]),.fp_cs(cs),.fp_ds(ds_sel),.fp_ss(ss_sel),.fp_unavailable(flat_fp_unavailable),
         .fp_error_pending,.fp_error_wait(flat_fp_error_wait),
         .clk,.reset,.pair_enable(pair_enable && !flat_shadow),.cancel_packet(front_block || fetch_invalidate),

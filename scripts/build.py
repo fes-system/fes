@@ -1976,7 +1976,7 @@ def main():
                 if artifacts:
                     # These are assembly validators, not target software producers.
                     run_stage(diagnostics, "image subprocess", fogcast_make + ["build-fes-kit-bundle-container"], env=env)
-                    staged, _ = image_artifacts.stage(args.artifacts, fogcast)
+                    staged, _ = image_artifacts.stage(args.artifacts, fogcast, revision=revisions["FogCast"])
                     if staged != artifacts:
                         raise ValueError('bootstrap artifacts changed before staging')
                     env['FES_PREBUILT_RUNTIME_SHA256'] = artifacts['binaries']['mister-runtime']
