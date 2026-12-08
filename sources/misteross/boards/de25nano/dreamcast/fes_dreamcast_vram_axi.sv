@@ -68,7 +68,11 @@ module fes_dreamcast_vram_axi (
     logic [22:6] row_group;
     logic [4:0] first_lane, last_lane;
     wire [1:0] first_beat = first_lane[4:3], last_beat = last_lane[4:3];
-    logic [1:0] send_beat;
+    logic [1:0] send_beat, row_data_beat;
+    // The preselected row beat is ready a cycle before WDATA/WSTRB load.
+    // The same lookup serves the first beat and accepted non-final beats.
+    wire load_row_beat = state == ROW_START ||
+                         (state == WRITE_BEAT && w_pending && axi_wready && !axi_wlast);
     logic burst, split_row;
 
     // WSTRB protects the opposite bank and clipped pixels. Replicating the
@@ -318,6 +322,12 @@ module fes_dreamcast_vram_axi (
             split_row <= 0;
             return_line <= 0;
         end else begin
+            if (load_row_beat) begin
+                send_beat <= row_data_beat;
+                row_data_beat <= row_data_beat + 2'd1;
+                axi_wdata <= beat_data(row_data_beat);
+                axi_wstrb <= beat_mask(row_data_beat);
+            end
             case (state)
                 IDLE: if ((valid || sys_valid || wave_request || loader_valid) && memory_ready) begin
                     if (!loader_valid && !grant_wave) last_system <= grant_system;
@@ -331,6 +341,7 @@ module fes_dreamcast_vram_axi (
                     if (valid && framebuffer_write && !grant_system && !grant_wave && !loader_valid) begin
                         row_group <= address[22:6];
                         first_lane <= address[5:1];
+                        row_data_beat <= address[5:4];
                         split_row <= framebuffer_last_lane < address[5:1];
                         last_lane <= framebuffer_last_lane < address[5:1] ? 5'd31 : framebuffer_last_lane;
                         state <= ROW_START;
@@ -382,9 +393,6 @@ module fes_dreamcast_vram_axi (
                 ROW_START: begin
                     captured_address <= {2'b0, row_group[21:6], first_beat, 3'b0};
                     burst <= 1;
-                    send_beat <= first_beat;
-                    axi_wdata <= beat_data(first_beat);
-                    axi_wstrb <= beat_mask(first_beat);
                     aw_pending <= 1;
                     w_pending <= 1;
                     state <= WRITE_BEAT;
@@ -392,15 +400,8 @@ module fes_dreamcast_vram_axi (
                 WRITE_BEAT: begin
                     if (axi_awready)
                         aw_pending <= 0;
-                    if (axi_wready && w_pending) begin
-                        if (axi_wlast)
-                            w_pending <= 0;
-                        else begin
-                            send_beat <= send_beat + 1'b1;
-                            axi_wdata <= beat_data(send_beat + 1'b1);
-                            axi_wstrb <= beat_mask(send_beat + 1'b1);
-                        end
-                    end
+                    if (axi_wready && w_pending && axi_wlast)
+                        w_pending <= 0;
                     if ((!aw_pending || axi_awready) && (!w_pending || (axi_wready && axi_wlast)))
                         state <= WRITE_REPLY;
                 end
@@ -411,6 +412,7 @@ module fes_dreamcast_vram_axi (
                         if (split_row) begin
                             row_group <= row_group + 1'b1;
                             first_lane <= 0;
+                            row_data_beat <= 0;
                             last_lane <= framebuffer_last_lane;
                             split_row <= 0;
                             state <= ROW_START;

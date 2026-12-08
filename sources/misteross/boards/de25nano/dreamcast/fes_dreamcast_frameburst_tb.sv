@@ -654,7 +654,29 @@ module fes_dreamcast_frameburst_tb;
         assert (fault);
         ram_read(24'h00013c, 1, read_beat[255:224]);
         $display("PASS streamed WRAM miss/hit, last address, deferred loader invalidation, reset drain, and single-word AXI error fallback");
+        // Exhaust all legal 1–32 pixel row lengths, starting lanes and banks.
+        // Each split alternates AW-first and W-first, and valid always stalls.
+        @(negedge clk);
+        for (int bank=0; bank<2; bank++) begin
+            for (int first=0; first<32; first++) begin
+                for (int n=1; n<=32; n++) begin
+                    int finish;
+                    finish = first + n - 1;
+                    address = 29'h05000000 + (bank != 0 ? 29'h400000 : 0) + 29'(first*2);
+                    last_lane = 5'(finish);
+                    for (int x=first; x<=finish; x++) pixels[x%32] = 16'hd000 + 16'(x);
+                    valid = 1;
+                    fb = 1;
+                    burst(1'(bank),first,finish > 31 ? 31 : finish,1'(first+n));
+                    if (finish > 31) burst(1'(bank),32,finish,1'(~(first+n)));
+                    do @(posedge clk); while (!ready);
+                    @(negedge clk); valid = 0;
+                    @(negedge clk);
+                end
+            end
+        end
+        $display("PASS exhaustive 2048 framebuffer rows, both AW/W service orders and both banks");
         $finish;
     end
-    initial #100000 $fatal(1,"framebuffer burst timeout");
+    initial #10000000 $fatal(1,"framebuffer burst timeout");
 endmodule
