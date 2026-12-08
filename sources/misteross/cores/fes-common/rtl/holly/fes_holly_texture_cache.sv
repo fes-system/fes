@@ -19,6 +19,7 @@ module fes_holly_texture_cache (
     localparam int INDEX_BITS = 10;
     localparam int GROUP_BITS = 8;
     localparam int GROUP_SIZE = 1 << (INDEX_BITS - GROUP_BITS);
+    localparam int GROUP_BANK_BITS = GROUP_BITS - 3;
     localparam int TAG_BITS = 18 - INDEX_BITS;
     typedef enum logic [2:0] {IDLE, LOOKUP, CHECK_HIT, MISS, REFILL} state_t;
     state_t state;
@@ -80,6 +81,38 @@ module fes_holly_texture_cache (
     end
     wire group_written = (write_valid && (|group_matches)) || (|pending_matches);
     assign invalidated = invalidate_all || (write_valid && (|line_matches));
+
+    // The XOR hash preserves the high group bits within each aligned
+    // block of eight lines. A snoop spans at most five consecutive lines,
+    // so clear at most two eight-bit masks, including at the VRAM wrap.
+    wire [GROUP_BANK_BITS-1:0] first_bank = pending_groups[0][GROUP_BITS-1:3];
+    wire [GROUP_BANK_BITS-1:0] last_bank = pending_groups[4][GROUP_BITS-1:3];
+    logic [7:0] first_clear, last_clear;
+    always_comb begin
+        first_clear = '0;
+        last_clear = '0;
+        for (int n = 0; n < 5; ++n)
+            if (pending_valid[n]) begin
+                if (pending_groups[n][GROUP_BITS-1:3] == first_bank)
+                    first_clear[pending_groups[n][2:0]] = 1'b1;
+                else
+                    last_clear[pending_groups[n][2:0]] = 1'b1;
+            end
+    end
+    wire [7:0] filled_group = 8'b1 << group_index[2:0];
+    for (genvar bank = 0; bank < (1 << GROUP_BANK_BITS); ++bank) begin : live_bank
+        localparam logic [GROUP_BANK_BITS-1:0] BANK = GROUP_BANK_BITS'(bank);
+        wire [7:0] clear_groups = ({8{first_bank == BANK}} & first_clear) |
+                                  ({8{last_bank == BANK}} & last_clear);
+        wire [7:0] set_group = {8{fill && group_index[GROUP_BITS-1:3] == BANK}} & filled_group;
+        always_ff @(posedge clk) begin
+            if (reset || invalidate_all)
+                group_live[bank*8+:8] <= '0;
+            else
+                group_live[bank*8+:8] <= (group_live[bank*8+:8] & ~clear_groups) | set_group;
+        end
+    end
+
     // Sample the write collision and tag together before advancing the lookup FSM.
     always_ff @(posedge clk) begin
         if (state == LOOKUP)
@@ -145,15 +178,6 @@ module fes_holly_texture_cache (
     end
 
     always_ff @(posedge clk) begin
-        if (reset || invalidate_all)
-            group_live <= '0;
-        else begin
-            for (int n = 0; n < 5; ++n)
-                if (pending_valid[n]) group_live[pending_groups[n]] <= 0;
-            if (fill)
-                group_live[group_index] <= 1;
-        end
-
         if (reset) begin
             state <= IDLE;
         end else if (request) begin
