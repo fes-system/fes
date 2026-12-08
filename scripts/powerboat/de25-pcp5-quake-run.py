@@ -71,7 +71,8 @@ KIT, KIT_ID, SERIAL = "D25", "de25-j8g", "TRWU8J8G"
 TARGET, TARGET_ID = "de25", "e2a51a4f-bae2-4041-a4e4-51f6774d4e45"
 # The card J8G has run since 2026-12-08 18:27 UTC. The baseline's state hash covers this MAC too.
 ADDRESS, MAC = "192.168.10.119", "02:69:84:5a:00:43"
-API = "127.0.0.1:19791"
+# Its own port: other kit sessions on this host run their private hosts on 19791.
+API = "127.0.0.1:19847"
 OWNER, BRANCH = "Claude pcp5 session", "claude/pcp5-kit"
 SCOPE = ("core-only diagnostic DOS Quake timedemo timing of a sealed fes.pcp5 package (not issue #40 "
          "qualification); package and pinned bench.img delivered through the private FogCast host; no "
