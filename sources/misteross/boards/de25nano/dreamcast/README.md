@@ -681,3 +681,12 @@ macro. It leaves the tracked stock trace source and ordinary package
 source pin unchanged. Selected builds bind the derivation, exact output and
 native QSF phases and cannot be packaged or sealed. The mode is off by default
 and conveys no fitted or hardware signoff.
+
+The managed `project` and `synth` actions also support
+`--wet-wip-profile de25-wet-wip-v1`. This selects the fixed 200 MHz SH-4 and
+100 MHz Holly combination with seed 4, native wet AICA and board wave SDRAM,
+the explicit MMU and instruction-cache RAM, the streaming and Gouraud samplers,
+and the stock AICA trace. Do not combine it with individual design selectors.
+The profile has its own build identity and does not change ordinary `--wip`.
+It is for reproducible staging and synthesis only. The previous diagnostic fit
+does not qualify this profile or admit it to a package, seal or kit.

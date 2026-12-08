@@ -31,6 +31,24 @@ OPTIMIZATION_MODE = "HIGH PERFORMANCE EFFORT WITH MAXIMUM PLACEMENT EFFORT"
 FITTER_DENSITY_PACKING_EFFORT = "HIGH"
 GAPC_RECORD_KEY = "dreamcast_gapc_diagnostic"
 GAPC_AV_PLL_KEY = "dreamcast_gapc_audio_pll_sha256"
+WET_WIP_KEY = "dreamcast_wet_wip_profile"
+WET_WIP_PROFILE = "de25-wet-wip-v1"
+WET_WIP_SEED = 4
+WET_WIP_FLAGS = (
+    "wip", "gdrom", "live_video", "native_aica", "aica_sdram", "aica_audio",
+    "aica_wet_dsp", "aica_wave_service", "mmu_cam_m20k", "icache_validity_tdp",
+    "holly_stream_reciprocal", "holly_gouraud_reciprocal",
+)
+WET_WIP_EXCLUDED = ("gapc_diagnostic", "gdrom_copy_publish", "gdrom_copy_publish_storage", "aica_live_trace_ram")
+
+
+def validate_wet_wip_profile(profile, seed, options, *, action=None, package=False):
+    if profile is not None and (profile != WET_WIP_PROFILE or seed != WET_WIP_SEED or
+            not all(options.get(flag) is True for flag in WET_WIP_FLAGS) or
+            any(options.get(flag, False) for flag in WET_WIP_EXCLUDED) or
+            package or action not in (None, "project", "synth")):
+        raise ValueError("the fixed wet WIP profile requires its exact non-package project or synthesis options")
+
 # Observed in the locked Quartus 26.3 managed projects. No arbitrary
 # assignment, comment, path, or source reordering is admitted.
 GAPC_NATIVE_LAST = 'set_global_assignment -name LAST_QUARTUS_VERSION "25.1.1 Pro Edition"'
@@ -98,7 +116,9 @@ HPS_READ_FIFO_SOURCE_HASHES = {
 
 def build_record(scanout, repository, revision, tools, execution, seed, gdrom=False, live_video=False,
                  wip=False, *, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False, synthesis_entrypoint_sha256=None, gapc_av_pll_sha256=None,
-                 mmu_cam_m20k=False, icache_validity_tdp=False, holly_stream_reciprocal=False, holly_gouraud_reciprocal=False, gdrom_copy_publish_storage=False, aica_live_trace_ram=False):
+                 mmu_cam_m20k=False, icache_validity_tdp=False, holly_stream_reciprocal=False, holly_gouraud_reciprocal=False, gdrom_copy_publish_storage=False, aica_live_trace_ram=False,
+                 wet_wip_profile=None):
+    validate_wet_wip_profile(wet_wip_profile, seed, locals())
     if aica_live_trace_ram and not (wip and gdrom and aica_audio and aica_wet_dsp and aica_wave_service):
         raise ValueError("AICA live trace RAM requires the private managed wet wave profile")
     if gdrom_copy_publish_storage and not (gdrom and aica_wave_service):
@@ -208,6 +228,8 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
         if not set(GAPC_PORT_SOURCES) <= closure.keys():
             raise ValueError("GAPC source closure is incomplete")
         fields["parameters"][GAPC_RECORD_KEY] = dreamcast.GAPC_PROFILE
+    if wet_wip_profile is not None:
+        fields["parameters"][WET_WIP_KEY] = wet_wip_profile
     return encode_build_record(with_identities(fields, root=ROOT, policy=DESIGN_V2))
 
 
@@ -784,7 +806,8 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
             wip=False, *, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False, gapc_build_id=None,
             mmu_cam_m20k=False, icache_validity_tdp=False, icache_validity_build_id=None, holly_stream_reciprocal=False, holly_gouraud_reciprocal=False,
             holly_gouraud_build_id=None, gdrom_copy_publish_storage=False, gdrom_copy_publish_build_id=None,
-            aica_live_trace_ram=False, aica_live_trace_build_id=None):
+            aica_live_trace_ram=False, aica_live_trace_build_id=None, wet_wip_profile=None):
+    validate_wet_wip_profile(wet_wip_profile, seed, locals(), package=package_build_id is not None)
     if aica_live_trace_ram and not (wip and gdrom and aica_audio and aica_wet_dsp and aica_wave_service and
                                     package_build_id is None):
         raise ValueError("AICA live trace RAM requires a private non-package wet wave project")
@@ -833,7 +856,8 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
     inputs = (staging / "inputs.json").read_bytes()
     build_id = (package_build_id or icache_validity_build_id or gapc_build_id or
                 holly_gouraud_build_id or gdrom_copy_publish_build_id or aica_live_trace_build_id or
-                hashlib.sha256(revision.encode() + inputs + str(seed).encode()).hexdigest()[:32])
+                hashlib.sha256(revision.encode() + inputs + str(seed).encode() +
+                               (b"\x00" + wet_wip_profile.encode() if wet_wip_profile else b"")).hexdigest()[:32])
     selected, combined, hps, display = scanout.prepare(
         archive, output / "managed", revision, hps_first=True, linux_dma=True, package_build_id=build_id)
     directory = selected / "combined/hps"
@@ -950,6 +974,8 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
                             "emif_script_sha256": hps.digest(emif_script),
                             "qsf_sha256": hps.digest(qsf_path), "memory": "dedicated FPGA LPDDR4 B",
                             "host_access": "separate JTAG loader; managed HPS initiators unchanged"}
+    if wet_wip_profile is not None:
+        receipt["dreamcast"][WET_WIP_KEY] = wet_wip_profile
     if holly_stream_reciprocal:
         receipt["dreamcast"]["holly_stream_reciprocal"] = dreamcast.HOLLY_RECIPROCAL_POLICY
         receipt["dreamcast"]["holly_stream_reciprocal_rom_path"] = dreamcast.HOLLY_RECIPROCAL_ROM
@@ -1120,7 +1146,23 @@ def gapc_presyn_files(project, qsf):
 
 
 
+def verify_wet_wip_inputs(project, fields):
+    """Bind the profile selection and stock trace across the native stages."""
+    inputs = json.loads((project.parent / "inputs.json").read_text())
+    receipt = inputs["dreamcast"]
+    if (fields["parameters"].get(WET_WIP_KEY) != WET_WIP_PROFILE or
+            receipt.get(WET_WIP_KEY) != WET_WIP_PROFILE or
+            inputs["scanout"].get("build_id") != build_identity(encode_build_record(fields))):
+        raise ValueError("wrong fixed wet WIP profile staging identity")
+    trace = dreamcast.aica_live_trace
+    verify_aica_live_trace_inputs(project, fields)
+    signoff.verify_reviewed_source(project, "dreamcast/" + trace.RTL, trace.RAW_SHA256)
+
+
 def build(args, scanout, archive, output):
+    wet_wip_profile = getattr(args, "wet_wip_profile", None)
+    if wet_wip_profile is not None:
+        validate_wet_wip_profile(wet_wip_profile, args.seed, vars(args), action=args.action, package=args.package)
     aica_live_trace_ram = getattr(args, "aica_live_trace_ram", False)
     if aica_live_trace_ram and not (args.wip and args.gdrom and args.aica_audio and args.aica_wet_dsp and
                                     args.aica_wave_service and args.action == "synth" and not args.package):
@@ -1166,7 +1208,8 @@ def build(args, scanout, archive, output):
                               icache_validity_tdp=icache_validity_tdp,
                               holly_stream_reciprocal=args.holly_stream_reciprocal,
                               holly_gouraud_reciprocal=holly_gouraud_reciprocal,
-                              gdrom_copy_publish_storage=gdrom_copy_publish_storage, aica_live_trace_ram=aica_live_trace_ram)
+                              gdrom_copy_publish_storage=gdrom_copy_publish_storage, aica_live_trace_ram=aica_live_trace_ram,
+                              wet_wip_profile=wet_wip_profile)
         with menu.controlled_environment(env):
             identity = build_identity(record)
             scanout, selected, combined, hps, display, local = prepare(
@@ -1185,8 +1228,11 @@ def build(args, scanout, archive, output):
                 gdrom_copy_publish_storage=gdrom_copy_publish_storage,
                 gdrom_copy_publish_build_id=identity if gdrom_copy_publish_storage else None,
                 aica_live_trace_ram=aica_live_trace_ram,
-                aica_live_trace_build_id=identity if aica_live_trace_ram else None)
+                aica_live_trace_build_id=identity if aica_live_trace_ram else None,
+                wet_wip_profile=wet_wip_profile)
             fields = json.loads(record)
+            if wet_wip_profile is not None:
+                verify_wet_wip_inputs(local.parent, fields)
             mmu_cam_sha = verify_mmu_cam_inputs(local.parent, fields)
             qsf_path = local.parent / "golden_top.qsf"
             track_qsf = (args.gapc_diagnostic or args.holly_stream_reciprocal or
@@ -1216,6 +1262,8 @@ def build(args, scanout, archive, output):
             hps.run_logged([tools["qsys"], "--quartus-project=golden_top", "--script=dreamcast/prepare-emif.tcl"],
                            local.parent, output / "emif-generation.log")
             scanout.generate(selected, combined, hps, display, tools["quartus"], version, extra_reset_sdcs=RESET_SDCS)
+            if wet_wip_profile is not None:
+                verify_wet_wip_inputs(local.parent, fields)
             verify_mmu_cam_inputs(local.parent, fields)
             if icache_validity_tdp:
                 verify_icache_validity_inputs(local.parent, fields, staged_qsf=staged_qsf)
@@ -1248,6 +1296,8 @@ def build(args, scanout, archive, output):
                     generated_inputs = gapc_presyn_files(local.parent, presyn_qsf)
                     authenticate_gapc_synthesis(synthesis, identities["quartus"])
                 hps.run_logged([synthesis, "golden_top"], local.parent, output / "synthesis.log")
+                if wet_wip_profile is not None:
+                    verify_wet_wip_inputs(local.parent, fields)
                 verify_mmu_cam_inputs(local.parent, fields)
                 if aica_live_trace_ram and verify_aica_live_trace_inputs(
                         local.parent, fields, staged_qsf=staged_qsf, previous_qsf=presyn_qsf,
@@ -1283,6 +1333,8 @@ def build(args, scanout, archive, output):
                     "revision": revision, "profile": audio.POLICY, "quartus": identities["quartus"],
                     "synthesis_entrypoint_sha256": synthesis_sha,
                     "build_inputs_sha256": hashlib.sha256(record).hexdigest(), "reports_sha256": reports,
+                    **({WET_WIP_KEY: wet_wip_profile, "wet_wip_build_id": identity}
+                       if wet_wip_profile is not None else {}),
                     **({"mmu_cam_input_sha256": mmu_cam_sha} if args.mmu_cam_m20k else {}),
                     **({**dreamcast.icache_validity_record(icache_sha),
                         "icache_validity_input_sha256": icache_sha,
@@ -1354,6 +1406,8 @@ def build(args, scanout, archive, output):
 
 def package_manifest(record, payload, *, wip, live_video):
     fields = json.loads(record)
+    if WET_WIP_KEY in fields["parameters"]:
+        raise ValueError("fixed wet WIP profile has no fitted package admission")
     if dreamcast.aica_live_trace.RECORD_KEYS & fields["parameters"].keys():
         raise ValueError("AICA live trace diagnostic records cannot export a package")
     if dreamcast.gdrom_copy_publish.RECORD_KEYS & fields["parameters"].keys():
@@ -1389,7 +1443,7 @@ def parse_args(argv=None):
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--vendor-archive", required=True, type=Path)
     parser.add_argument("--quartus-root", default="/data/altera_pro/26.3/quartus")
-    parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--seed", type=int)
     parser.add_argument("--license-file", type=Path)
     parser.add_argument("--package", action="store_true", help="Export a private volatile-load package after signoff")
     parser.add_argument("--gdrom", action="store_true", help="Add the private HPS read-only GD-ROM transport")
@@ -1412,7 +1466,19 @@ def parse_args(argv=None):
                         help="Select experimental exact GD-ROM copy-on-publish storage for managed wave synthesis")
     parser.add_argument("--aica-live-trace-ram", action="store_true",
                         help="Select the exact live AICA trace RAM for a private wet wave project or synth")
+    parser.add_argument("--wet-wip-profile", choices=(WET_WIP_PROFILE,),
+                        help="Stage the fixed wet WIP design, without package admission")
     args = parser.parse_args(argv)
+    if args.wet_wip_profile is not None:
+        if (args.action not in {"project", "synth"} or args.package or
+                args.seed not in (None, WET_WIP_SEED) or
+                any(getattr(args, flag, False) for flag in (*WET_WIP_FLAGS, *WET_WIP_EXCLUDED))):
+            parser.error("--wet-wip-profile requires project or synth and cannot be combined with individual design options or --package")
+        for flag in WET_WIP_FLAGS:
+            setattr(args, flag, True)
+        args.seed = WET_WIP_SEED
+    elif args.seed is None:
+        args.seed = 1
     if args.aica_live_trace_ram and (not (args.wip and args.aica_wave_service) or
             args.action not in {"project", "synth"} or args.package):
         parser.error("--aica-live-trace-ram requires --wip --aica-wave-service with project or synth without --package")
@@ -1471,7 +1537,8 @@ def main():
                 holly_stream_reciprocal=args.holly_stream_reciprocal,
                 holly_gouraud_reciprocal=args.holly_gouraud_reciprocal,
                 gdrom_copy_publish_storage=args.gdrom_copy_publish,
-                aica_live_trace_ram=args.aica_live_trace_ram)
+                aica_live_trace_ram=args.aica_live_trace_ram,
+                wet_wip_profile=args.wet_wip_profile)
 
 
 if __name__ == "__main__":

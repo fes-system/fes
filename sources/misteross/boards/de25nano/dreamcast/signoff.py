@@ -943,6 +943,7 @@ def verify_reviewed_source(project, name, expected):
 
 def record_audio(record):
     parameters = record['parameters']
+    require('dreamcast_wet_wip_profile' not in parameters, 'fixed wet WIP profile has no fitted package admission')
     require('dreamcast_gapc_diagnostic' not in parameters, 'GAPC cannot be packaged or sealed')
     require(not {'sh4_icache_validity_storage', 'sh4_icache_validity_rtl_sha256'} & parameters.keys(),
             'I-cache validity TDP cannot be packaged or sealed')

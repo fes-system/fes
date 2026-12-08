@@ -1,6 +1,7 @@
 """Exercise the Dreamcast dry audio opt-in without running Quartus."""
 
 from contextlib import ExitStack, nullcontext, redirect_stderr, redirect_stdout
+from inspect import signature
 from io import StringIO
 from pathlib import Path
 import sys
@@ -87,11 +88,15 @@ class ManagedDryAudio(unittest.TestCase):
                     (managed.menu, 'controlled_environment', nullcontext()),
                     (managed, 'build_identity', 'identity'),
                     (managed, 'prepare', (scanout, selected, None, hps, None, local)),
+                    (managed, 'verify_mmu_cam_inputs', None),
+                    (managed, 'verify_gdrom_copy_publish_inputs', {}),
+                    (managed, 'verify_holly_reciprocal_inputs', None),
                     (managed, 'verify_gdrom_route', None), (managed.signoff, 'verify_project_sources', None),
                     (managed.menu.async_inputs, 'collect', 'review'), (managed.signoff, 'collect', None),
                     (managed, 'package_manifest', 'manifest'),
                 ):
                     stack.enter_context(patch.object(obj, attr, return_value=value))
+                record_args = signature(managed.build_record)
                 records = stack.enter_context(patch.object(managed, 'build_record', return_value=record))
                 export = stack.enter_context(patch.object(managed, 'export_package', return_value='package.rbf'))
                 timing = stack.enter_context(patch.object(managed.menu, 'timing_evidence', side_effect=(
@@ -101,7 +106,11 @@ class ManagedDryAudio(unittest.TestCase):
                     with redirect_stdout(StringIO()):
                         managed.build(args, scanout, root / 'vendor.zip', output)
                     self.assertEqual(records.call_count, 2)
-                    self.assertEqual(records.call_args_list[0], records.call_args_list[1])
+                    staged, packaged = (record_args.bind(*call.args, **call.kwargs)
+                                        for call in records.call_args_list)
+                    staged.apply_defaults()
+                    packaged.apply_defaults()
+                    self.assertEqual(staged.arguments, packaged.arguments)
                     export.assert_called_once()
                 else:
                     with self.assertRaisesRegex(ValueError, 'did not admit a package'):

@@ -39,6 +39,60 @@ WET_POLICY = "dreamcast_aica_wet_dsp"
 
 
 class DreamcastWetProfileTests(unittest.TestCase):
+    def test_fixed_wet_wip_profile_selects_only_the_routed_combination(self):
+        opts = ["--output", "unused-result", "--vendor-archive", "unused-vendor.zip"]
+        fixed = ["--wet-wip-profile", managed.WET_WIP_PROFILE]
+        for action in ("project", "synth"):
+            selected = managed.parse_args([action, *opts, *fixed])
+            self.assertEqual(selected.seed, 4)
+            self.assertFalse(selected.package)
+            self.assertTrue(all(getattr(selected, flag) for flag in managed.WET_WIP_FLAGS))
+            self.assertFalse(any(getattr(selected, flag, False) for flag in managed.WET_WIP_EXCLUDED))
+        stock = managed.parse_args(["project", *opts, "--wip"])
+        self.assertEqual(stock.seed, 1)
+        self.assertIsNone(stock.wet_wip_profile)
+        self.assertFalse(stock.aica_wet_dsp)
+        for action, extra in (("build", []), ("synth", ["--package"]), ("project", ["--seed", "5"]),
+                              ("synth", ["--aica-live-trace-ram"]), ("synth", ["--mmu-cam-m20k"]),
+                              ("project", ["--gdrom-copy-publish"]), ("synth", ["--aica-audio"]),
+                              ("project", ["--gapc-diagnostic"])):
+            with self.subTest(action=action, extra=extra), redirect_stderr(StringIO()) as stderr:
+                with self.assertRaises(SystemExit) as stopped:
+                    managed.parse_args([action, *opts, *fixed, *extra])
+                self.assertEqual(stopped.exception.code, 2)
+                self.assertIn("cannot be combined", stderr.getvalue())
+
+    def test_fixed_wet_wip_profile_is_distinct_and_not_loadable(self):
+        scanout = Mock()
+        abi = managed.menu.ABI
+        scanout.capture.return_value = {"sources/misteross/" + abi: (managed.ROOT / abi).read_bytes()}
+        envelope = dict(format=2, toolchain="quartus", repository="https://github.com/fes-system/fes.git",
+                        revision="1"*40, source_path="sources/misteross", abi_definition=abi,
+                        abi_definition_sha256=sha256((managed.ROOT / abi).read_bytes()).hexdigest(),
+                        dependencies={}, tools={"quartus": "fixture"}, parameters={})
+        flags = {key: True for key in managed.WET_WIP_FLAGS}
+        with patch.object(managed.menu, "create_build_record", return_value=json.dumps(envelope)):
+            def record(**overrides):
+                return managed.build_record(scanout, envelope["repository"], envelope["revision"],
+                                            {}, {}, 4, **(flags | overrides))
+            baseline = json.loads(record())
+            request = record(wet_wip_profile=managed.WET_WIP_PROFILE)
+            fixed = json.loads(request)
+            self.assertEqual(baseline["source_inputs"], fixed["source_inputs"])
+            self.assertEqual(baseline["parameters"] | {managed.WET_WIP_KEY: managed.WET_WIP_PROFILE},
+                             fixed["parameters"])
+            self.assertNotEqual(baseline["identities"]["design"], fixed["identities"]["design"])
+            for flag in managed.WET_WIP_FLAGS:
+                with self.subTest(flag=flag), self.assertRaisesRegex(ValueError, "exact non-package"):
+                    record(wet_wip_profile=managed.WET_WIP_PROFILE, **{flag: False})
+        with self.assertRaisesRegex(ValueError, "no fitted package admission"):
+            managed.package_manifest(request, None, wip=True, live_video=True)
+        with self.assertRaisesRegex(ValueError, "no fitted package admission"):
+            managed.signoff.record_audio(fixed)
+        with self.assertRaisesRegex(ValueError, "exact non-package"):
+            managed.build(SimpleNamespace(wet_wip_profile=managed.WET_WIP_PROFILE, seed=4,
+                                          action="build", package=True, **flags), None, None, None)
+
     def invoke(self, action, flags, error=None):
         args = ["managed.py", action, "--output", "unused-result", "--vendor-archive", "unused-vendor.zip",
                 "--wip", "--native-aica", "--aica-sdram", *flags]
