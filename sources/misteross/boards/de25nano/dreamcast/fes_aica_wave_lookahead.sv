@@ -119,17 +119,13 @@ module fes_aica_wave_lookahead(
         for(int distance=15;distance>=0;distance--)
             if(rotated[distance])free_offset=4'(distance);
     end
-    wire [15:0] demand_valid_hits;
-    for(genvar lane=0;lane<16;lane++) begin : demand_match
-        assign demand_valid_hits[lane]=valid[lane] && line_tag[lane]==wanted_line;
-    end
     always_comb begin
         voice_found=0;ring_found=0;lookup_hit=0;lookup_busy=0;
         lookup_index=0;have_free=0;free_index=0;
         for(int i=0;i<16;i++) begin
             if((valid[i]||busy[i])&&line_tag[i]==planned_line)voice_found=1;
             if((valid[i]||busy[i])&&line_tag[i]==ring_line)ring_found=1;
-            if(demand_valid_hits[i])begin lookup_hit=1;lookup_index=4'(i);end
+            if(valid[i]&&line_tag[i]==wanted_line)begin lookup_hit=1;lookup_index=4'(i);end
             if(busy[i]&&!poison[i]&&line_tag[i]==wanted_line)lookup_busy=1;
         end
         have_free=|free_mask;
@@ -181,7 +177,7 @@ module fes_aica_wave_lookahead(
     logic [16:0] read_tag;
     logic [127:0] read_q;
     wire can_read=(want||dsp_want)&&!audio_reset&&!transport_reset&&!write_conflict;
-    wire deliver=read_valid&&demand_valid_hits[read_index]&&read_tag==wanted_line;
+    wire deliver=read_valid&&valid[read_index]&&line_tag[read_index]==read_tag&&read_tag==wanted_line;
     assign hit=can_read&&deliver;
     assign waiting=can_read&&(lookup_hit||lookup_busy);
     assign data=read_q[32*demand_word[3:2]+:32];
