@@ -2,13 +2,14 @@
 
 ## Overview and Motivation
 
-FES moves guest video scaling, pixel processing, and CRT simulation off FPGA logic onto a dedicated Cortex-A76 core on the DE25-Nano. On both DE10-Nano and DE25-Nano, the ADV7513 HDMI transmitter pins connect physically to the FPGA fabric, so "taking video out of the FPGA" means removing `pc386_presenter`, FPGA scaling line buffers, DSP blenders, and future CRT video-part IP while retaining a minimal FPGA DDR-to-HDMI scanout engine (`fes_de25_scanout` / `fes_de25_session_display`).
+FES moves guest video scaling, pixel processing, and CRT simulation off FPGA logic onto Cortex-A76 cores on the DE25-Nano. On both DE10-Nano and DE25-Nano, the ADV7513 HDMI transmitter pins connect physically to the FPGA fabric, so "taking video out of the FPGA" means removing `pc386_presenter`, FPGA scaling line buffers, DSP blenders, and future CRT video-part IP while retaining a minimal FPGA DDR-to-HDMI scanout engine (`fes_de25_scanout` / `fes_de25_session_display`).
 
 This document records:
 
 1. **Phase 1 (PR #70 — `cpu_hdmi_capture_path`)**: An in-process `libmister-runtime` capture-to-scanout pipeline on the existing sealed DE25 `fes.pc386` bitstream (`de25-linux-computer-v1` + `fes.capture.pc386-native` 1.0 + `fes.video.session-display` 1.0), establishing 30.0 Hz DOOM scanout (`6.30 ms` bilinear `scale_write`) and zero-reboot lifecycle ownership.
 2. **Phase 2 (PR #71 — `cpu_hdmi_low_latency`)**: DE25-derived RTL low-latency enhancements (`COMPLETE_FRAME_ACK=0` early back-slot handoff, `TRAILER+3` stripe watermark every 16 lines, slot-0 `TRAILER+4` `"RAST"` raster beacon, and `suppress_presenter` DDR port-2 gating) plus `stripe` and out-of-order hazard-aware `beam` delivery modes — breaking the 30 Hz ceiling up to **70.23 fps** (`0` `slot_races`, `0.788 ms` min stripe-to-scanout) on `de25-cbl`.
 3. **Phase 3 (PR #71 — `cpu_hdmi_low_latency`)**: Real-time L1-cached AArch64 NEON CRT effects (`scanlines`, `grille`, `shadow_mask`, `crt_full` with vectorized 5-tap separable bloom/halation) running within the 60 Hz (`16.67 ms`) frame budget on Cortex-A76 core 3 with **0 hardware underflows** across all modes and presets.
+4. **Phase 4 (PR #93 — `optimize_crt_full_scalar`)**: Cortex-A76-tuned ARMv8.0-A NEON assembly kernels (`sources/libmister-runtime/src/linux/cpu_hdmi_aarch64_asm.hpp`), compacted L1 working buffers (`masked_ring_[5][960]`, once-per-slot `ClearPillarboxes`, `ScaleBandEx` stripe caching), and default dual-Cortex-A76 (`MIDR_EL1` `0x41`/`0xD0B`) `CpuHdmiBandHelper` parallelism cutting `crt_full` bilinear scaling to **3.45–3.99 ms** (~4.1× faster than commit `728c3c5d2`) on `de25-j8g`.
 
 ---
 
@@ -50,7 +51,10 @@ flowchart LR
 
 ### Worker Threading, Lifecycle Ownership, and CLI / Protocol 2 Control
 
-- **CPU affinity & scheduling**: Defaults to the highest CPU ID present in `sched_getaffinity` (Cortex-A76 core 3 on DE25) or an explicit `--cpu N`, and attempts `SCHED_FIFO` priority `50` (recording `realtime_active = false` cleanly on `EPERM` without failing).
+- **CPU affinity & scheduling**:
+  - When `--cpu` is omitted (`cpu < 0`), `CpuHdmiWorker::Start` queries sysfs `/sys/devices/system/cpu/cpu*/regs/identification/midr_el1` (`implementer 0x41`, `part 0xD0B`) across CPUs allowed by `sched_getaffinity`. If at least two Cortex-A76 cores are available, it pins the primary worker thread to the highest Cortex-A76 core (`cpu3` on DE25) and spawns a companion `CpuHdmiBandHelper` thread pinned to the second-highest Cortex-A76 core (`cpu2` on DE25); **both** threads attempt `SCHED_FIFO` priority `50` when realtime scheduling is enabled (recording `realtime_active = false` cleanly on `EPERM` without failing). With one Cortex-A76 core only the primary worker is pinned there, and with none it falls back to the highest CPU in `sched_getaffinity`.
+  - Passing an explicit `--cpu N` pins a single worker thread to CPU `N` with **no** `CpuHdmiBandHelper` spawned, reserving all other cores for callers that require core isolation.
+  - Inside the dual-core worker, `ScaleFrame` (`frame` mode) splits `[0, 720)` into two 360-row bands, `stripe` mode pairs adjacent stripes, and `beam` mode dispatches non-overlapping capture-ready stripes concurrently (`nearest` + `none` stays single-threaded to avoid sync overhead).
 - **Latest-frame selection**: Snapshots the 3 initial trailer sequences on `Start()` before spawning the worker thread so pre-existing DDR garbage from earlier runs is ignored, picks the newest valid `FVC1` slot on each loop iteration, and skips intermediate guest frames (`source_frames_skipped`) whenever the 70 Hz VGA guest outpaces the scanout loop.
 - **Plane ownership**:
   - `Runtime::CpuHdmi(CpuHdmiAction::start)` requires active `fes.pc386` on `de25_nano` advertising `fes.video.session-display` 1.0 and `fes.capture.pc386-native` 1.0, automatically shows the session plane if hidden, and guards `BeginMenuFrame` / `ShareMenuWindow` with `Busy` while running.
@@ -176,3 +180,23 @@ Measured live on sealed `.fcore` `d235614c` + FreeDOS (`720 x 400` bilinear) and
 Key takeaways from Run 2 silicon telemetry:
 - **`crt_full` fits inside the 16.67 ms 60 Hz budget on single-core Cortex-A76**: `15.900 ms` avg / `16.333 ms` max on `720 x 400` bilinear and `14.440 ms` avg / `14.721 ms` max on `320 x 400` bilinear (`65.84 fps`!).
 - **Out-of-order `beam` scheduler locks DOOM 1:1 at 70 Hz**: `doom_beam_none` jumped from `50.42 fps` (52 races) to **`70.23 fps` (`0` races, `0` skipped frames)** while cutting `beam_waits` by **82%** (`2,421 -> 427`) and keeping minimum beam guard clearance at **5 scanlines**.
+
+---
+
+## Phase 4: Cortex-A76 NEON Assembly & Dual-Core Band Execution
+
+1. **Cortex-A76-tuned ARMv8.0-A NEON kernels (`sources/libmister-runtime/src/linux/cpu_hdmi_aarch64_asm.hpp`)**:
+   - Retains ARMv8.0-A instruction encodings for Cortex-A53 compatibility while tuning dual-issue `V0`/`V1` scheduling, zero stack spills, `prfm pldl1strm` L1 prefetching, and `stnp` non-temporal scanout stores for Normal-NC DDR.
+   - Replaces per-row copies with specialized direct-from-Normal-NC horizontal scalers (`320`/`640`/`720`/`800`, `nearest` and `bilinear`), fuses vertical interpolation + bright-pass downsample + grille + scanline scaling (`fes_cpu_hdmi_produce_crt_full_row_a64`), uses symmetric `umlal` horizontal bloom (`fes_cpu_hdmi_blur_bloom_h_a64`), and fuses 5-tap vertical bloom + additive glow + `stnp` store (`fes_cpu_hdmi_add_bloom_store_a64`).
+2. **L1 compression & stripe caching (`cpu_hdmi.hpp`, `cpu_hdmi.cpp`)**:
+   - Compacts L1 buffers to `masked_ring_[5][960]`, `bloom_bright_padded_[4 + 240 + 4]`, and `uint8_t` horizontal interpolation weights (`x_w8_`/`x_invw8_`).
+   - Moves pillarbox clearing out of hot per-frame/per-band loops via once-per-slot `ClearPillarboxes`, and reuses contiguous stripe rows via `ScaleBandEx(..., frame_token)` with `InvalidateFrameCache`.
+3. **Standalone Kit D25 (`de25-j8g`, `cpu2`/`cpu3` Cortex-A76) benchmark (`7c4b375e8` vs `728c3c5d2`)**:
+   - Verified `cpu_hdmi_test.opt` bit-exact on physical silicon (`cpu_hdmi_test: passed`). Managed Kit D25 exact-artifact bundle HIL remains pending.
+
+| Mode (`bilinear crt_full`) | Baseline `frame` (`728c3c5d2`) | Baseline `8stripe` | Opt `frame` | Opt `8stripe_ex` | Opt `dual` (2xA76) | Opt `dual_8stripe` | Speedup (`frame` / `dual`) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| `320 x 400` | 14.092 ms | 14.850 ms | 7.008 ms | 6.175 ms | **3.450 ms** | 3.572 ms | 2.01x / **4.08x** |
+| `640 x 480` | 15.568 ms | 16.069 ms | 7.597 ms | 6.645 ms | **3.835 ms** | 3.891 ms | 2.05x / **4.06x** |
+| `720 x 400` | 14.485 ms | 15.029 ms | 7.240 ms | 6.453 ms | **3.542 ms** | 3.765 ms | 2.00x / **4.09x** |
+| `800 x 600` | 16.229 ms | 17.012 ms | 7.762 ms | 6.773 ms | **3.989 ms** | 4.019 ms | 2.09x / **4.07x** |
