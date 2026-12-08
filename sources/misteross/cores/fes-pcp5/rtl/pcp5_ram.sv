@@ -133,6 +133,8 @@ module pcp5_ram #(
     output logic [127:0] if_data,
     input logic d_valid, d_write,
     input logic [31:0] d_addr, d_wdata,
+    // The line read on this clock for a later one to use. The second half
+    // of a transfer that crosses a line reads its own line instead.
     input logic [27:0] d_prefetch_line,
     input logic d_early_read,               // an admitted in-line load at d_early_line
     input logic [27:0] d_early_line,
@@ -240,7 +242,7 @@ module pcp5_ram #(
         .store_be(16'd0),.store_data(128'd0)
     );
     pcp5_line_cache #(.INDEX_BITS(D_INDEX_BITS),.UPDATE_STORES(1)) dcache (
-        .clk,.reset,.ready(d_cache_ready),.prefetch(d_prefetch_line + 28'(second)),.lookup(d_line),
+        .clk,.reset,.ready(d_cache_ready),.prefetch(second ? d_line : d_prefetch_line),.lookup(d_line),
         .early_line(d_early_line),.lookup_done(d_lookup_done),
         .hit(d_hit),.early_match(d_early_match),.data(d_line_data),
         .fill(fill && read_data_port),.fill_line(bus_line),.fill_data(av_rdata),
