@@ -15,6 +15,17 @@ software = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(software)
 
 
+
+def write_notice(fogcast, payload=None, text=b'Third-party notice\n'):
+    """Stage the committed FogCast notice and, for updates, the payload copy."""
+    source = Path(fogcast) / software.NOTICE_SOURCE
+    source.parent.mkdir(parents=True, exist_ok=True)
+    source.write_bytes(text)
+    if payload is not None:
+        shipped = Path(payload) / software.NOTICE_PATH
+        shipped.parent.mkdir(parents=True, exist_ok=True)
+        shipped.write_bytes(text)
+
 class SoftwareABI(unittest.TestCase):
     def test_target_symlinks(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -227,6 +238,7 @@ class SoftwareABI(unittest.TestCase):
                 (payload / 'bin' / name).write_bytes(b'new executable')
             (root / 'bin').mkdir()
             (root / 'bin/kit-software.revision').write_text('b' * 40 + '\n')
+            write_notice(root, payload)
             packed = []
 
             def run(*args, dump='  [     0]  fes.video.menu-display=1.1\n  [    1b]  fes.video.menu-blitter=1.0\n'):
@@ -254,6 +266,31 @@ class SoftwareABI(unittest.TestCase):
                     software.pack_update(root, payload, root / 'legacy.tar', 'old', root, 'a' * 40)
             self.assertEqual(len(packed), 1)
 
+    def test_update_refuses_a_missing_or_stale_licence_notice(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'etc/fes').mkdir(parents=True)
+            (root / 'etc/fes-board').write_text('de10-nano\n')
+            contract = software.base_contract(root, [], 'de10-nano')
+            (root / 'etc/fes/software-base.json').write_text(json.dumps(contract))
+            payload = root / 'payload'
+            (payload / 'bin').mkdir(parents=True)
+            for binary in software.BINARIES:
+                (payload / 'bin' / binary).write_bytes(b'ELF fixture')
+            (root / 'bin').mkdir()
+            (root / 'bin/kit-software.revision').write_text('b' * 40 + '\n')
+            report = {'needed': [], 'soname': [], 'interpreter': [], 'defined': [], 'required': []}
+            with patch.object(software, 'run', return_value='{}') as run, \
+                 patch.object(software, 'runtime_menu_interfaces', return_value={}), \
+                 patch.object(software, 'elf', return_value=report):
+                with self.assertRaisesRegex(ValueError, 'licence notice'):
+                    software.pack_update(root, payload, root / 'new.tar', 'new', root, 'b' * 40)
+                write_notice(root, payload)
+                (root / software.NOTICE_SOURCE).write_bytes(b'Newer notice\n')
+                with self.assertRaisesRegex(ValueError, 'current kit software licence notice'):
+                    software.pack_update(root, payload, root / 'new.tar', 'new', root, 'b' * 40)
+                self.assertFalse([c for c in run.call_args_list if 'pack' in c.args])
+
     def test_update_validates_the_capture_helper_against_each_exact_base_architecture(self):
         for board in software.TARGET_ABIS:
             with self.subTest(board=board), tempfile.TemporaryDirectory() as directory:
@@ -269,6 +306,7 @@ class SoftwareABI(unittest.TestCase):
                     (payload / 'bin' / binary).write_bytes(b'ELF fixture')
                 (root / 'bin').mkdir()
                 (root / 'bin/kit-software.revision').write_text('b' * 40 + '\n')
+                write_notice(root, payload)
                 report = {'needed': [], 'soname': [], 'interpreter': [], 'defined': [], 'required': []}
                 with patch.object(software, 'run', return_value='{}'), \
                      patch.object(software, 'runtime_menu_interfaces', return_value={}), \
@@ -379,6 +417,7 @@ class SoftwareABI(unittest.TestCase):
             fogcast = root / 'fogcast'
             (fogcast / 'bin').mkdir(parents=True)
             (fogcast / 'bin/kit-software.revision').write_text('a' * 40 + '\n')
+            write_notice(fogcast)
             module = Path(__file__).resolve().parents[3] / 'sources/FogCast'
             build_env = dict(os.environ, CGO_ENABLED='0', GOWORK='off', GOFLAGS='')
             for key in ('GOOS', 'GOARCH', 'GOARM', 'GOARM64'):
@@ -405,7 +444,8 @@ class SoftwareABI(unittest.TestCase):
             self.assertEqual(manifest['board'], 'de25-nano')
             self.assertEqual(manifest['architecture'], 'aarch64')
             self.assertEqual({row['path'] for row in manifest['files']},
-                             {'bin/' + name for name in software.BINARIES})
+                             {'bin/' + name for name in software.BINARIES} | {software.NOTICE_PATH})
+            self.assertEqual((bundle / software.NOTICE_PATH).read_bytes(), b'Third-party notice\n')
             self.assertFalse((bundle / 'share/fes-window').exists())
             for name in software.BINARIES:
                 self.assertEqual(os.readlink(root / 'usr/sbin' / name),
