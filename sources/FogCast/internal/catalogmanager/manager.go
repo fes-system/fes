@@ -124,6 +124,9 @@ type Manager struct {
 	sources   []SourceState
 	jobs      map[string]*jobEntry
 	closed    bool
+	// softwareUnusable holds kit software entries whose bundle turned out
+	// to be built for another base image.
+	softwareUnusable map[string]bool
 
 	stageMu      sync.Mutex
 	stageLocks   map[string]*stagingLock

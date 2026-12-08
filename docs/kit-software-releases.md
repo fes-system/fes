@@ -234,7 +234,14 @@ A kit whose software the supervisor manages also follows its update channel
 (Settings > Updates > Update channel). Tenfoot reads the `kit_software` entries
 of the official catalog sources only; a community source never supplies kit
 software. It matches an entry's `platform` to the board of the running release
-(`de10-nano`, `de25-nano`) and takes the newest entry by `published_at`.
+(`de10-nano`, `de25-nano`) and takes the newest entry by `published_at` that
+the base image can run. A bundle's base contract names the exact base image, so
+an entry may carry the manifest's `base_contract`; Tenfoot passes over an entry
+for another contract. Without that field it learns the contract from the
+downloaded bundle, refuses a bundle for another base before sending it to the
+kit, and passes over that entry until it restarts. Kits before this release
+reject unknown index fields, so the publisher writes `base_contract` only once
+every kit runs a release that reads it.
 
 Installing an entry downloads the bundle, checks its SHA-256 and size against
 the signed index, and checks that the bundle's release ID and board match the

@@ -53,8 +53,11 @@ type SoftwareOffer struct {
 	SourceID string
 	Entry    corecatalog.SoftwareV2
 	// Board is the selected release's manifest board, the value kit_software
-	// entries carry as platform.
+	// entries carry as platform. BaseContract and Architecture are the
+	// selected release's, which the base image accepts exactly.
 	Board           string
+	BaseContract    string
+	Architecture    string
 	SelectedID      string
 	SelectedVersion string
 	PendingID       string
@@ -70,12 +73,16 @@ const factoryVersionPrefix = "factory-"
 
 // PlanKitSoftware compares the kit's selection with the official sources'
 // kit_software entries. Only official sources are considered: the supervisor
-// checks that a bundle fits the base image, not who published it.
-func PlanKitSoftware(sources []SourceState, status softwarecontrol.Status, releases []software.Release) (SoftwareOffer, error) {
+// checks that a bundle fits the base image, not who published it. An entry
+// for another base contract, or one in unusable (a bundle already found to
+// be built for another base), is passed over for the next newest.
+func PlanKitSoftware(sources []SourceState, status softwarecontrol.Status, releases []software.Release, unusable map[string]bool) (SoftwareOffer, error) {
 	offer := SoftwareOffer{State: SoftwareNone, SelectedID: status.Selected}
 	for _, release := range releases {
 		if release.ID == status.Selected {
 			offer.Board = release.Manifest.Board
+			offer.BaseContract = release.Manifest.BaseContract
+			offer.Architecture = release.Manifest.Architecture
 			offer.SelectedVersion = release.Manifest.Version
 		}
 	}
@@ -86,6 +93,8 @@ func PlanKitSoftware(sources []SourceState, status softwarecontrol.Status, relea
 		offer.PendingID = status.Pending.Candidate
 	}
 
+	// entries holds every official entry for this board; the offer is the
+	// newest one this base can take.
 	var entries []corecatalog.SoftwareV2
 	var sourceIDs []string
 	for _, st := range sources {
@@ -100,13 +109,16 @@ func PlanKitSoftware(sources []SourceState, status softwarecontrol.Status, relea
 		}
 	}
 	newest := -1
-	for i := range entries {
-		if newest < 0 || softwareNewer(entries[i], entries[newest]) {
+	for i, sw := range entries {
+		if unusable[sw.ID] || (sw.BaseContract != "" && sw.BaseContract != offer.BaseContract) {
+			continue
+		}
+		if newest < 0 || softwareNewer(sw, entries[newest]) {
 			newest = i
 		}
 	}
 	if newest < 0 {
-		offer.Reason = "no kit software published for " + offer.Board
+		offer.Reason = "no kit software published for this base image"
 		return offer, nil
 	}
 	offer.Entry, offer.SourceID = entries[newest], sourceIDs[newest]
@@ -172,7 +184,24 @@ func (m *Manager) KitSoftwareOffer(ctx context.Context) (SoftwareOffer, error) {
 	if err != nil {
 		return SoftwareOffer{}, fmt.Errorf("read kit software releases: %w", err)
 	}
-	return PlanKitSoftware(m.Sources(), status, releases)
+	m.mu.RLock()
+	unusable := make(map[string]bool, len(m.softwareUnusable))
+	for id := range m.softwareUnusable {
+		unusable[id] = true
+	}
+	m.mu.RUnlock()
+	return PlanKitSoftware(m.Sources(), status, releases, unusable)
+}
+
+// markSoftwareUnusable passes over an entry whose bundle was built for
+// another base image until the manager restarts.
+func (m *Manager) markSoftwareUnusable(id string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.softwareUnusable == nil {
+		m.softwareUnusable = make(map[string]bool)
+	}
+	m.softwareUnusable[id] = true
 }
 
 // EnqueueKitSoftware downloads offer's entry, checks it against the signed
@@ -215,8 +244,13 @@ func (m *Manager) EnqueueKitSoftware(offer SoftwareOffer, requester string) (Job
 		if err != nil {
 			return fmt.Errorf("inspect kit software bundle: %w", err)
 		}
-		if release.ID != entry.ID || release.Manifest.Board != entry.Platform {
+		if release.ID != entry.ID || release.Manifest.Board != entry.Platform ||
+			(entry.BaseContract != "" && release.Manifest.BaseContract != entry.BaseContract) {
 			return fmt.Errorf("kit software bundle %s for %s does not match catalog entry %s for %s", release.ID, release.Manifest.Board, entry.ID, entry.Platform)
+		}
+		if release.Manifest.BaseContract != offer.BaseContract || release.Manifest.Architecture != offer.Architecture {
+			m.markSoftwareUnusable(entry.ID)
+			return fmt.Errorf("kit software %s is built for another base image", entry.Version)
 		}
 		if _, err := file.Seek(0, io.SeekStart); err != nil {
 			return err

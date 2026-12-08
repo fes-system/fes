@@ -331,7 +331,7 @@ func (a *App) configureCatalogService(opts Options) {
 	a.SetCatalogSourcesService(sourcesSvc)
 	stopKitSoftware := func() {}
 	if kitSoftware != nil {
-		updater := launcherKitSoftware{updater: catalogmanager.SoftwareUpdater{Manager: mgr}}
+		updater := &launcherKitSoftware{updater: catalogmanager.SoftwareUpdater{Manager: mgr}}
 		var kitSoftwareCtx context.Context
 		kitSoftwareCtx, stopKitSoftware = context.WithCancel(context.Background())
 		go updater.followChannel(kitSoftwareCtx)
@@ -890,9 +890,14 @@ const (
 
 type launcherKitSoftware struct {
 	updater catalogmanager.SoftwareUpdater
+	// tried holds the entries this launcher already installed on its own.
+	// A failed automatic install is not repeated until the launcher
+	// restarts; Settings can still install it.
+	mu    sync.Mutex
+	tried map[string]bool
 }
 
-func (l launcherKitSoftware) Offer(ctx context.Context, refresh bool) (kitSoftwareView, error) {
+func (l *launcherKitSoftware) Offer(ctx context.Context, refresh bool) (kitSoftwareView, error) {
 	offer, err := l.updater.Offer(ctx, refresh)
 	if err != nil {
 		return kitSoftwareView{}, err
@@ -906,7 +911,7 @@ func (l launcherKitSoftware) Offer(ctx context.Context, refresh bool) (kitSoftwa
 	}, nil
 }
 
-func (l launcherKitSoftware) Install(ctx context.Context) error {
+func (l *launcherKitSoftware) Install(ctx context.Context) error {
 	job, err := l.updater.Install(ctx, false)
 	if err != nil {
 		return err
@@ -915,7 +920,7 @@ func (l launcherKitSoftware) Install(ctx context.Context) error {
 }
 
 // wait follows one job to its end so Settings reports the real outcome.
-func (l launcherKitSoftware) wait(ctx context.Context, id string) error {
+func (l *launcherKitSoftware) wait(ctx context.Context, id string) error {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
@@ -937,7 +942,7 @@ func (l launcherKitSoftware) wait(ctx context.Context, id string) error {
 	}
 }
 
-func (l launcherKitSoftware) followChannel(ctx context.Context) {
+func (l *launcherKitSoftware) followChannel(ctx context.Context) {
 	timer := time.NewTimer(kitSoftwareFirstCheck)
 	defer timer.Stop()
 	for {
@@ -951,7 +956,7 @@ func (l launcherKitSoftware) followChannel(ctx context.Context) {
 	}
 }
 
-func (l launcherKitSoftware) checkOnce(ctx context.Context) {
+func (l *launcherKitSoftware) checkOnce(ctx context.Context) {
 	offer, err := l.updater.Offer(ctx, true)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "tenfoot: kit software check: %v\n", err)
@@ -962,6 +967,16 @@ func (l launcherKitSoftware) checkOnce(ctx context.Context) {
 	}
 	if !offer.Automatic {
 		fmt.Fprintf(os.Stderr, "tenfoot: kit software %s is available but not installed automatically: %s\n", offer.Entry.Version, offer.Reason)
+		return
+	}
+	l.mu.Lock()
+	if l.tried == nil {
+		l.tried = make(map[string]bool)
+	}
+	again := l.tried[offer.Entry.ID]
+	l.tried[offer.Entry.ID] = true
+	l.mu.Unlock()
+	if again {
 		return
 	}
 	job, err := l.updater.Install(ctx, true)

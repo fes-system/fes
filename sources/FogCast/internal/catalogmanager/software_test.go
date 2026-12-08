@@ -22,11 +22,15 @@ import (
 	"github.com/DeanoC/FogCast/corecatalog"
 )
 
-func testSoftwareBundle(t *testing.T, board, version string) (software.Release, []byte) {
+func testSoftwareBundle(t *testing.T, board, version string, base ...string) (software.Release, []byte) {
 	t.Helper()
 	files := fstest.MapFS{}
+	contract := "fes-base-v1"
+	if len(base) != 0 {
+		contract = base[0]
+	}
 	m := software.Manifest{
-		Format: software.Format, Board: board, Architecture: "armv7", BaseContract: "fes-base-v1", Version: version,
+		Format: software.Format, Board: board, Architecture: "armv7", BaseContract: contract, Version: version,
 		Interfaces: map[string]string{"runtime": "2"}, Provenance: map[string]string{"fes": "test"},
 	}
 	for _, p := range append(append([]string{}, software.RequiredExecutables...), "share/fogcast/assets/"+version) {
@@ -74,6 +78,9 @@ func TestPlanKitSoftware(t *testing.T) {
 	olderEntry := entryFor(older, "2026-12-01T00:00:00Z", olderBytes)
 	newerEntry := entryFor(newer, "2026-12-08T00:00:00Z", newerBytes)
 	de25Entry := entryFor(de25, "2026-12-09T00:00:00Z", de25Bytes)
+	otherBase, otherBaseBytes := testSoftwareBundle(t, "de10-nano", "kit-2026.12.10", "fes-base-v2")
+	otherBaseEntry := entryFor(otherBase, "2026-12-10T00:00:00Z", otherBaseBytes)
+	otherBaseEntry.BaseContract = "fes-base-v2"
 	releases := []software.Release{factory, older, newer, operator}
 	channel := []SourceState{sourceWith(true, olderEntry, newerEntry, de25Entry)}
 
@@ -84,23 +91,26 @@ func TestPlanKitSoftware(t *testing.T) {
 		state     SoftwareState
 		automatic bool
 		entry     string
+		unusable  map[string]bool
 	}{
-		{"factory follows the channel", channel, softwarecontrol.Status{State: softwarecontrol.State{Selected: factory.ID}}, SoftwareAvailable, true, newer.ID},
-		{"older channel release moves forward", channel, softwarecontrol.Status{State: softwarecontrol.State{Selected: older.ID}}, SoftwareAvailable, true, newer.ID},
-		{"current release", channel, softwarecontrol.Status{State: softwarecontrol.State{Selected: newer.ID}}, SoftwareCurrent, false, newer.ID},
-		{"operator release waits for a person", channel, softwarecontrol.Status{State: softwarecontrol.State{Selected: operator.ID}}, SoftwareAvailable, false, newer.ID},
-		{"pending switch", channel, softwarecontrol.Status{State: softwarecontrol.State{Selected: older.ID, Pending: &softwarecontrol.Operation{Request: softwarecontrol.Request{Candidate: newer.ID}}}}, SoftwarePending, false, newer.ID},
+		{"factory follows the channel", channel, softwarecontrol.Status{State: softwarecontrol.State{Selected: factory.ID}}, SoftwareAvailable, true, newer.ID, nil},
+		{"older channel release moves forward", channel, softwarecontrol.Status{State: softwarecontrol.State{Selected: older.ID}}, SoftwareAvailable, true, newer.ID, nil},
+		{"current release", channel, softwarecontrol.Status{State: softwarecontrol.State{Selected: newer.ID}}, SoftwareCurrent, false, newer.ID, nil},
+		{"operator release waits for a person", channel, softwarecontrol.Status{State: softwarecontrol.State{Selected: operator.ID}}, SoftwareAvailable, false, newer.ID, nil},
+		{"pending switch", channel, softwarecontrol.Status{State: softwarecontrol.State{Selected: older.ID, Pending: &softwarecontrol.Operation{Request: softwarecontrol.Request{Candidate: newer.ID}}}}, SoftwarePending, false, newer.ID, nil},
 		{"recovered release is not retried", channel, softwarecontrol.Status{State: softwarecontrol.State{Selected: older.ID, Receipts: map[string]softwarecontrol.Receipt{
 			"r": {Request: softwarecontrol.Request{Candidate: newer.ID}, Result: "recovered"},
-		}}}, SoftwareAvailable, false, newer.ID},
+		}}}, SoftwareAvailable, false, newer.ID, nil},
 		{"cancelled release is not retried", channel, softwarecontrol.Status{State: softwarecontrol.State{Selected: factory.ID, Receipts: map[string]softwarecontrol.Receipt{
 			"r": {Request: softwarecontrol.Request{Candidate: newer.ID}, Result: "cancelled"},
-		}}}, SoftwareAvailable, false, newer.ID},
-		{"community sources never ship kit software", []SourceState{sourceWith(false, newerEntry)}, softwarecontrol.Status{State: softwarecontrol.State{Selected: factory.ID}}, SoftwareNone, false, ""},
-		{"other boards are ignored", []SourceState{sourceWith(true, de25Entry)}, softwarecontrol.Status{State: softwarecontrol.State{Selected: factory.ID}}, SoftwareNone, false, ""},
+		}}}, SoftwareAvailable, false, newer.ID, nil},
+		{"community sources never ship kit software", []SourceState{sourceWith(false, newerEntry)}, softwarecontrol.Status{State: softwarecontrol.State{Selected: factory.ID}}, SoftwareNone, false, "", nil},
+		{"other boards are ignored", []SourceState{sourceWith(true, de25Entry)}, softwarecontrol.Status{State: softwarecontrol.State{Selected: factory.ID}}, SoftwareNone, false, "", nil},
+		{"another base contract is passed over", []SourceState{sourceWith(true, olderEntry, otherBaseEntry)}, softwarecontrol.Status{State: softwarecontrol.State{Selected: factory.ID}}, SoftwareAvailable, true, older.ID, nil},
+		{"an unusable bundle is passed over", channel, softwarecontrol.Status{State: softwarecontrol.State{Selected: factory.ID}}, SoftwareAvailable, true, older.ID, map[string]bool{newer.ID: true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			offer, err := PlanKitSoftware(tc.sources, tc.status, releases)
+			offer, err := PlanKitSoftware(tc.sources, tc.status, releases, tc.unusable)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -109,7 +119,7 @@ func TestPlanKitSoftware(t *testing.T) {
 			}
 		})
 	}
-	if _, err := PlanKitSoftware(channel, softwarecontrol.Status{State: softwarecontrol.State{Selected: strings.Repeat("f", 64)}}, releases); err == nil {
+	if _, err := PlanKitSoftware(channel, softwarecontrol.Status{State: softwarecontrol.State{Selected: strings.Repeat("f", 64)}}, releases, nil); err == nil {
 		t.Fatal("a selection missing from the inventory was planned")
 	}
 }
@@ -161,6 +171,9 @@ func TestKitSoftwareFollowsTheSignedChannel(t *testing.T) {
 	// A second entry whose blob hashes correctly but holds a different release.
 	mislabelled := entryFor(newer, "2026-12-09T00:00:00Z", otherBytes)
 	mislabelled.URL = "blobs/other.tar"
+	// An entry without base_contract whose bundle needs another base image.
+	otherBase, otherBaseBytes := testSoftwareBundle(t, "de10-nano", "kit-2026.12.10", "fes-base-v2")
+	otherBaseEntry := entryFor(otherBase, "2026-12-10T00:00:00Z", otherBaseBytes)
 
 	pub, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
@@ -180,6 +193,8 @@ func TestKitSoftwareFollowsTheSignedChannel(t *testing.T) {
 			_, _ = w.Write(newerBytes)
 		case "/blobs/other.tar":
 			_, _ = w.Write(otherBytes)
+		case "/" + otherBaseEntry.URL:
+			_, _ = w.Write(otherBaseBytes)
 		default:
 			w.WriteHeader(http.StatusNotFound)
 		}
@@ -250,6 +265,26 @@ func TestKitSoftwareFollowsTheSignedChannel(t *testing.T) {
 	}
 	if kit.installed != nil || kit.queued != "" {
 		t.Fatal("a mislabelled bundle reached the kit")
+	}
+
+	// A bundle for another base image never reaches the kit, and the entry is
+	// passed over afterwards instead of downloaded again.
+	publish(otherBaseEntry)
+	if offer, err := updater.Offer(context.Background(), true); err != nil || offer.Entry.ID != otherBase.ID {
+		t.Fatalf("other base offer = %+v, %v", offer, err)
+	}
+	job, err = updater.Install(context.Background(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap := waitForJob(t, mgr, job.ID); snap.Phase != PhaseFailed || !strings.Contains(snap.Error, "another base image") {
+		t.Fatalf("other base job = %+v", snap)
+	}
+	if kit.installed != nil || kit.queued != "" {
+		t.Fatal("a bundle for another base reached the kit")
+	}
+	if offer, err := updater.Offer(context.Background(), false); err != nil || offer.State != SoftwareNone {
+		t.Fatalf("after other base offer = %+v, %v", offer, err)
 	}
 }
 
