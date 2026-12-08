@@ -417,8 +417,9 @@ void paged_packet_line_crossing() {
           "line-crossing pairs retired the wrong instructions");
     const unsigned second=1+body, third=1+2*body;
     // Each pass after the first finds every line in the instruction cache.
-    // The line after the next is read while pc is still a line short of it.
-    check(retired_at[third]-retired_at[second]==15,
+    // The line after the next is read while pc is still a line short of it,
+    // and completes the packet after a single instruction as it arrives.
+    check(retired_at[third]-retired_at[second]==12,
           "a warm packet waited more than a clock for the line after the next");
 }
 
