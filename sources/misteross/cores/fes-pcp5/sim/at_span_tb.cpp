@@ -13,6 +13,8 @@ constexpr std::array<const char*,CycleCount> cycle_names{
     "retire", "read_request", "write_request", "x87_operand_setup", "x87_scheduler",
     "fetch_bytes_missing", "fetch_packet_missing", "other"
 };
+// One refill burst: the aligned group of cache lines the RAM unit reads.
+constexpr unsigned group_lines=8, group_bytes=16*group_lines;
 constexpr uint32_t span_base=0x10000000, directory=0x36000, identity_table=0x37000, span_tables=0x38000;
 #ifndef PCP5_SPAN_MACHINE_HZ
 #define PCP5_SPAN_MACHINE_HZ 61437908
@@ -34,7 +36,7 @@ struct Machine : GuestMemory {
     static inline std::array<Capture,2> runs;
     static inline bool no_wait=false;
     Capture &record;
-    bool paired, measuring=false;
+    bool paired, measuring=false, settling=false;
     uint32_t entry_pc;
     unsigned cycles=0, issued=0, pairs=0, integer_during_fp=0;
     unsigned tick=0, return_at=0;
@@ -146,7 +148,7 @@ struct Machine : GuestMemory {
             const unsigned at=(rtl.av_address-0x3400000)<<4;
             if (rtl.av_read) {
                 check(beats.empty(),"second outstanding DDR read");
-                check(rtl.av_burst==4 && at%64==0,"refill is not one aligned group");
+                check(rtl.av_burst==group_lines && at%group_bytes==0 && at+group_bytes<=mem.size(),"refill is not one aligned group");
                 for (unsigned n=0;n<rtl.av_burst;++n) {
                     beats.emplace_back();
                     for (unsigned i=0;i<4;++i) beats.back()[i]=word(at+16*n+4*i);
@@ -156,7 +158,7 @@ struct Machine : GuestMemory {
             } else {
                 for (unsigned i=0;i<16;++i)
                     if (rtl.av_be&(1u<<i)) mem.at(at+i)=rtl.av_wdata[i/4]>>(8*(i%4));
-                if (measuring) ++record.writes;
+                if (measuring || settling) ++record.writes;
             }
         }
         rtl.clk=1; rtl.eval();
@@ -173,6 +175,17 @@ struct Machine : GuestMemory {
         issued+=rtl.retire_count; pairs+=rtl.retire_count==2;
         ++tick; ++cycles;
         rtl.clk=0; rtl.eval();
+    }
+
+    // A paged store is acknowledged from the write holding register, so the
+    // span's last one may still be waiting for the bus when the span ends.
+    // No later store can pass it, and it is one of the span's DDR writes.
+    void settle_store() {
+        check(!measuring,"the timed span is still open");
+        settling=true;
+        for (unsigned i=0;i<100 && rtl.store_detached;++i) step();
+        settling=false;
+        check(!rtl.store_detached,"an acknowledged store never reached the bus");
     }
 
     void run() {

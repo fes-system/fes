@@ -14,6 +14,8 @@
 namespace {
 constexpr unsigned bios = 0xf0000, handler = 0x800;
 constexpr unsigned operand_beat = 0x3400000+(0x4000>>4);
+// One refill burst: the aligned group of cache lines the RAM unit reads.
+constexpr unsigned group_lines=8, group_bytes=16*group_lines;
 void check(bool value, const char *message) {
     if (!value) throw std::runtime_error(message);
 }
@@ -77,7 +79,7 @@ struct Guest {
             check(address+16<=ram.size(),"guest memory out of range");
             if (cpu.av_read) {
                 check(beats.empty(),"overlapping DDR reads");
-                check(cpu.av_burst==4 && address%64==0 && address+64<=ram.size(),"refill is not one aligned group");
+                check(cpu.av_burst==group_lines && address%group_bytes==0 && address+group_bytes<=ram.size(),"refill is not one aligned group");
                 reading_operand=cpu.av_address==operand_beat;
                 response_at=clocks+(reading_operand ? 18 : 3);
                 for (unsigned n=0;n<cpu.av_burst;++n) {

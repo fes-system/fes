@@ -121,7 +121,7 @@ endmodule
 // A refill reads its whole aligned group of lines in one burst. Every ROM,
 // VGA, page and RAM-top boundary is a group boundary, so no burst crosses one.
 module pcp5_ram #(
-    parameter int I_INDEX_BITS = 12, D_INDEX_BITS = 12, GROUP_BITS = 2
+    parameter int I_INDEX_BITS = 12, D_INDEX_BITS = 14, GROUP_BITS = 3
 ) (
     input logic clk, reset,
     output logic idle,
