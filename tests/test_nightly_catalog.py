@@ -95,6 +95,8 @@ class UploadTest(unittest.TestCase):
             (feed / "blobs" / blob).write_text(data)
         for file in ("index.json", "index.json.sig", "channel-key.json", "channel-key.json.sig"):
             (feed / file).write_text(name + file)
+            # As if staged under umask 077.
+            (feed / file).chmod(0o600)
         return feed
 
     def test_new_generation_keeps_previous_blobs(self):
@@ -109,6 +111,8 @@ class UploadTest(unittest.TestCase):
         self.assertEqual(blobs, {"a": "A2", "b": "B", "c": "C"})
         old = self.origin / "generations" / first["generation"] / "blobs"
         self.assertEqual((old / "a").read_text(), "A1")
+        # Every upload, not only the first, leaves the certificate world-readable.
+        self.assertEqual((live / "channel-key.json").stat().st_mode & 0o777, 0o644)
 
 
 if __name__ == "__main__":

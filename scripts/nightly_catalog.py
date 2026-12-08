@@ -156,12 +156,14 @@ def upload(feed, host, origin_root=ORIGIN_ROOT):
     # its archives against the live channel, so the new generation keeps
     # every earlier blob (hard links, never overwriting a new one).
     gen_dir = f"{origin_root}/generations/{generation}"
-    carry = f"chmod -R u=rwX,go=rX {gen_dir}; "
+    carry = ""
     if previous:
         old = f"{origin_root}/generations/{Path(previous).name}/blobs"
-        new = f"{origin_root}/generations/{generation}/blobs"
-        carry = (f"if [ -d {old} ]; then mkdir -p {new}; "
-                 f"rsync -a --ignore-existing --link-dest={old} {old}/ {new}/; fi; ")
+        carry = (f"mkdir -p {gen_dir}/blobs; test -d {old} && "
+                 f"rsync -a --ignore-existing --link-dest={old} {old}/ {gen_dir}/blobs/; ")
+    # Every generation is world-readable whatever umask staged it (rsync -a
+    # keeps source modes, and macOS rsync has no --chmod).
+    carry += f"chmod -R u=rwX,go=rX {gen_dir}; "
     switch = (f"set -e; {carry}cd {origin_root}/v2; ln -sfn ../generations/{generation} .{CHANNEL}.tmp; "
               f"mv -T .{CHANNEL}.tmp {CHANNEL}; readlink {CHANNEL}")
     subprocess.run(["ssh", host, switch], check=True)
