@@ -152,7 +152,13 @@ The release command prints an immutable directory containing `rootfs.img`,
 `out/<profile>/appliance/releases/<rootfs-sha256>/<manifest-sha256>-<passes>pass/`,
 keeps one- and two-pass evidence for the same image and version apart. It
 requires the existing verified image receipt, structural checks and QEMU
-packaging result. Its FES revision identifies the actual cold build; later
+packaging result. On DE10 it also places the image's corresponding-source
+archive, `linux-sources.tar.xz`, read-only in the `<rootfs-sha256>` directory
+beside the sealed release. Its SHA-256 must match `sources_sha256` in the
+image's `reproducibility.txt`. The image build packs it from Buildroot
+`legal-info` for the image packages and toolchain, the `fes_window` module
+source, and a `SOURCE.md` naming the exact upstream kernel, kernel module and
+U-Boot sources. Nothing publishes it yet ([#79](https://github.com/fes-system/fes/issues/79)). Its FES revision identifies the actual cold build; later
 documentation or assembly-only commits do not force recompilation when selected
 sources and build recipe match.
 

@@ -224,6 +224,36 @@ inside_build() {
   test -f "$inside_output/images/rootfs.ext4"
   /bin/mkdir -p "$(dirname "$inside_export")"
   /bin/cp "$inside_output/images/rootfs.ext4" "$inside_export"
+  inside_legal_info "$inside_output" "$(dirname "$(dirname "$inside_export")")/legal-info"
+}
+
+# Buildroot legal-info for the image's packages and its toolchain. The image
+# links a prebuilt external SDK, which legal-info skips, so this runs on the
+# internal-toolchain configuration of the same defconfig: the configuration the
+# offline source cache was fetched for. It adds gcc, glibc, binutils and the
+# kernel headers to the image's own packages.
+inside_legal_info() {
+  legal_image_output=$1
+  legal_export=$2
+  legal_output=$legal_image_output-legal-info
+  cleanup_inside_output "$legal_output"
+  /bin/mkdir -p "$legal_output"
+  /work/scripts/toolchain_cache.py config internal "$legal_output/fogcast.generated.defconfig"
+  make -C /work/build/cache/target-image/buildroot \
+    O="$legal_output" \
+    BR2_EXTERNAL=/work/buildroot \
+    BR2_DL_DIR=/work/build/cache/target-image/dl \
+    BR2_DEFCONFIG="$legal_output/fogcast.generated.defconfig" defconfig
+  /work/scripts/toolchain_cache.py validate-config internal "$legal_output/.config"
+  make -C /work/build/cache/target-image/buildroot \
+    O="$legal_output" \
+    BR2_EXTERNAL=/work/buildroot \
+    BR2_DL_DIR=/work/build/cache/target-image/dl \
+    legal-info
+  test -f "$legal_output/legal-info/manifest.csv"
+  /bin/rm -rf "$legal_export"
+  /bin/cp -R "$legal_output/legal-info" "$legal_export"
+  cleanup_inside_output "$legal_output"
 }
 
 # One Buildroot invocation for the toolchain SDK. Image and kit-sdk builds both
@@ -601,6 +631,10 @@ if [ "$promote_existing" -ne 1 ]; then
       printf 'build-target-image: build %s did not produce rootfs.ext4\n' "$run" >&2
       exit 1
     }
+    test -f "$work/legal-info/manifest.csv" || {
+      printf 'build-target-image: build %s did not produce Buildroot legal-info\n' "$run" >&2
+      exit 1
+    }
     if [ "$variant" = native-dev ]; then
       "$repo/scripts/native-extra-cores.sh" copy-records \
         "$repo/build/cache/target-image/native" "$work"
@@ -621,6 +655,13 @@ if [ "$image_passes" = 2 ]; then
     printf 'build-target-image: %s is not reproducible: %s != %s\n' "$variant" "$first_sha" "$second_sha" >&2
     exit 1
   fi
+  for legal_file in manifest.csv host-manifest.csv; do
+    cmp "$output_root/work-1-$variant/legal-info/$legal_file" \
+      "$output_root/work-2-$variant/legal-info/$legal_file" || {
+      printf 'build-target-image: legal-info %s differs between reproducible outputs\n' "$legal_file" >&2
+      exit 1
+    }
+  done
   selected_work=$output_root/work-2-$variant
   selected_image=$second
   selected_sha=$second_sha
@@ -667,8 +708,11 @@ final_dir=$output_root/$variant
 /bin/mkdir -p "$final_dir"
 image_tmp=$final_dir/linux.img.new.$$
 evidence_tmp=$final_dir/reproducibility.txt.new.$$
-trap '/bin/rm -f "$image_tmp" "$evidence_tmp"' EXIT INT TERM
+sources_tmp=$final_dir/linux-sources.tar.xz.new.$$
+trap '/bin/rm -f "$image_tmp" "$evidence_tmp" "$sources_tmp"' EXIT INT TERM
 /bin/cp "$selected_image" "$image_tmp"
+python3 "$repo/scripts/image-sources-archive.py" "$selected_work/legal-info" "$sources_tmp" --epoch "$epoch"
+sources_sha=$(/usr/bin/shasum -a 256 "$sources_tmp" | /usr/bin/awk '{print $1}')
 if [ "$image_passes" = 1 ]; then
   printf 'source_date_epoch=%s\nimage_passes=1\nrun_1_sha256=%s\ntoolchain_key=%s\ntoolchain_sha256=%s\n' \
     "$epoch" "$first_sha" "$toolchain_key" "$toolchain_sha" > "$evidence_tmp"
@@ -676,12 +720,14 @@ else
   printf 'source_date_epoch=%s\nimage_passes=2\nrun_1_sha256=%s\nrun_2_sha256=%s\ntoolchain_key=%s\ntoolchain_sha256=%s\n' \
     "$epoch" "$first_sha" "$second_sha" "$toolchain_key" "$toolchain_sha" > "$evidence_tmp"
 fi
+printf 'sources_sha256=%s\n' "$sources_sha" >> "$evidence_tmp"
 if [ -n "${FES_TARGET_IMAGE_SHARED_CACHE:-}" ]; then
   printf 'shared_cache=1\nccache_pass_1=1\nccache_pass_2=0\n' >> "$evidence_tmp"
 fi
 if [ "$variant" = native-dev ]; then
   "$repo/scripts/native-extra-cores.sh" copy-records "$selected_work" "$final_dir"
 fi
+/bin/mv "$sources_tmp" "$final_dir/linux-sources.tar.xz"
 /bin/mv "$evidence_tmp" "$final_dir/reproducibility.txt"
 /bin/mv "$image_tmp" "$final_dir/linux.img"
 /bin/rm -f "$final_dir/SINGLE-PASS-SCRATCH.txt"

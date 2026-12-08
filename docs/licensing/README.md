@@ -94,10 +94,20 @@ package that is compliant.
    cutover ([ADR 0005](../adr/0005-new-org-fresh-repositories.md)). Notices must
    point at the public `fes-system` repository, and sealed packages that already
    name the old URL need resealing or a durable mirror.
-3. **No Buildroot legal-info.** The Linux images ship GPL packages (kernel,
-   BusyBox, BlueZ, util-linux, ntfs-3g) without licence texts or a source
-   offer. Add `make legal-info` to the image build and publish its sources
-   archive beside each image release.
+3. **Linux image sources.** Each DE10 image build packs
+   `linux-sources.tar.xz`: Buildroot `legal-info` (licence texts, exact
+   sources and patches, and a package manifest) for the image packages and
+   the toolchain (gcc, glibc, binutils, kernel headers), the `fes_window`
+   module source, and a `SOURCE.md` naming the MiSTer kernel commit and
+   defconfig behind the prebuilt kernel and Bluetooth modules, and the
+   upstream U-Boot the boot media modify. `make release` places it beside each
+   sealed DE10 release ([appliance releases](../appliance-releases.md)). Still
+   open: the archive is not published
+   ([#79](https://github.com/fes-system/fes/issues/79)); the shipped kernel,
+   modules and U-Boot are MiSTer's prebuilt binaries, so their source is named
+   by commit rather than proven
+   ([#78](https://github.com/fes-system/fes/issues/78)); and DE25 images have
+   no archive yet ([#80](https://github.com/fes-system/fes/issues/80)).
 4. **Kit-software notices.** Every bundle ships
    `share/licenses/THIRD_PARTY_NOTICES.txt`, copied from
    `sources/FogCast/licenses/kit-software-notices.txt`. That file lists every Go

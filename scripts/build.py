@@ -1999,7 +1999,7 @@ def main():
                 run_stage(diagnostics, "image subprocess", image_make + ["target-image-native-verify"],
                     env=verify_env)
                 built = IMAGE / "build/output/target-image/native-dev"
-                names = ["linux.img", "reproducibility.txt", "manifest.tsv", "library-report.tsv"]
+                names = ["linux.img", "linux-sources.tar.xz", "reproducibility.txt", "manifest.tsv", "library-report.tsv"]
                 (output / "SINGLE-PASS-SCRATCH.txt").unlink(missing_ok=True)
                 for name in names:
                     publish_file(built / name, output / name)
