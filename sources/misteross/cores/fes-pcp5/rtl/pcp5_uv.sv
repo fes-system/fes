@@ -40,6 +40,8 @@ module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0) (
     output logic [31:0] retire_pc0, retire_pc1,
     input wire [2:0] debug_reg, ea_base_reg, ea_index_reg,
     output wire [31:0] debug_data, ea_base_data, ea_index_data,
+    // ESI, EDI and ECX, for a string move that takes all three at once.
+    output wire [31:0] string_source, string_dest, string_count,
     output logic [31:0] eflags
 );
     typedef enum logic [4:0] {MOV, ADD, LOR, ADC, SBB, LAND, SUB, LXOR, CMP,
@@ -423,6 +425,9 @@ module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0) (
     assign debug_data = gpr[debug_reg];
     assign ea_base_data = gpr[ea_base_reg];
     assign ea_index_data = gpr[ea_index_reg];
+    assign string_source = gpr[6];
+    assign string_dest = gpr[7];
+    assign string_count = gpr[1];
 
     function automatic logic [31:0] address_of(input decoded_t d);
         return (d.base_used ? gpr[d.base] : 0) +

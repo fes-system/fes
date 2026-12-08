@@ -80,6 +80,10 @@ module pcp5_system_exec (
                            |to_code_end[31:5] ? 6'd32 :
                            {1'b0,to_code_end[4:0]} + 6'd1;
     logic front_claimed, flat_start, flat_finish, flat_pair, flat_fp, integer_busy, fp_owner;
+    // A REP MOVSD admission in the fast engine. It claims no head, and the
+    // registers it owns are architectural only once it has written them back.
+    logic string_plain, string_plain_q, string_busy, string_partial;
+    always_ff @(posedge clk) string_plain_q <= string_plain;
     logic [3:0] flat_fp_length;
     // Decode reads one registered packet: the bytes at head_eip with their
     // fetched count, segment room and first length. While it decodes, the
@@ -219,7 +223,7 @@ module pcp5_system_exec (
     wire reclaim_fp_unavailable = flat_fp_unavailable && protected_irq_enable;
     wire reclaim_fp_error = flat_fp_error_wait && cr0[5] && protected_irq_enable;
     wire reclaim = (flat_active && irq_enter) ||
-                   (!fast_fp_busy && (awaiting_scalar ||
+                   (!fast_fp_busy && !string_busy && (awaiting_scalar ||
                    (flat_active && (reclaim_exception || reclaim_fp_unavailable || reclaim_fp_error))));
     assign x87_irq13 = fp_error_pending && !cr0[5];
 
@@ -290,7 +294,7 @@ module pcp5_system_exec (
     wire shadow_packet = flat_shadow && integer_busy;
     assign boundary = flat_active ?
                       !flat_stopped && !stopped_system_head && !flat_fault_pending &&
-                      !wide_operand_active && !fast_fp_busy && !integer_busy : boot_boundary;
+                      !wide_operand_active && !fast_fp_busy && !string_busy && !integer_busy : boot_boundary;
     assign fetch_addr = flat_active ? cs_base + flat_fetch : boot_fetch;
     assign eip = flat_active ? flat_fetch : boot_ip;
     assign commit_eip = flat_active ? flat_commit : boot_ip;
@@ -390,7 +394,7 @@ module pcp5_system_exec (
     wire [4:0] scalar_count = matching_packet && !boot_retire && (io_held || boot_extent_enough) ? boot_count : 5'd0;
 `endif
     pcp5_boot16 scalar (
-        .clk,.reset,.irq_enter,.irq_vector,.protected_irq_enable,.reclaim,.reclaim_ip(flat_fetch),.reclaim_shadow(flat_shadow),.irq_shadow(boot_shadow),.last_vector,.fetch_addr(boot_fetch),.insn_bytes(boot_bytes),.fetch_required(boot_need),.reg_a(read_a),.reg_b(read_b),
+        .clk,.reset,.irq_enter,.irq_vector,.protected_irq_enable,.reclaim,.reclaim_during_rep(string_partial),.reclaim_ip(flat_fetch),.reclaim_shadow(flat_shadow),.irq_shadow(boot_shadow),.last_vector,.fetch_addr(boot_fetch),.insn_bytes(boot_bytes),.fetch_required(boot_need),.reg_a(read_a),.reg_b(read_b),
         .packet_read_a,.packet_read_b,.code32(boot_code32),
 `ifdef PCP5_HIGH_CLOCK
         .insn_count(boot_count),.insn_admitted(scalar_admitted),.packet_addr_shape,
@@ -407,11 +411,13 @@ module pcp5_system_exec (
         .mem_ready,.mem_fault,.mem_rdata,.io_valid,.io_write,.io_port,.io_size,.io_wdata,.io_ready,.io_rdata,
         .stopped(boot_stop),.boundary(boot_boundary),.stop_reason(boot_reason),.retired(boot_retire),.handoff,.flat_pc(handoff_pc),
         .cs,.ds_sel,.ss_sel,.ip(boot_ip),.cr0,.cr2(),.cr3,.cr4,.tlb_flush,
-        .cs_base,.cs_limit,.ds_base,.ds_limit,.bounded_x87,.ss_base(),.ds_full(),.ss_full()
+        .cs_base,.cs_limit,.ds_base,.ds_limit,.bounded_x87,.string_plain,.ss_base(),.ds_full(),.ss_full()
     );
     pcp5_exec #(.REGISTERED_U_LENGTH(1'b1),
                 .LATE_FP_ADMISSION(1'b1), .REGISTERED_FP_GEOMETRY(STAGE_FP_GEOMETRY)) fast (
-        .bounded_x87(bounded_x87),.fp_cr0(cr0[3:1]),.fp_cs(cs),.fp_ds(ds_sel),.fp_ss(ss_sel),.fp_unavailable(flat_fp_unavailable),
+        .bounded_x87(bounded_x87),
+        // The shadow of STI or a load of SS ends only at a retirement.
+        .string_admit(string_plain_q && !flat_shadow),.string_busy,.string_partial,.fp_cr0(cr0[3:1]),.fp_cs(cs),.fp_ds(ds_sel),.fp_ss(ss_sel),.fp_unavailable(flat_fp_unavailable),
         .fp_error_pending,.fp_error_wait(flat_fp_error_wait),
         .clk,.reset,.pair_enable(pair_enable && !flat_shadow),.integer_busy,.fp_owner,
         .scalar_active(!flat_active),.scalar_read_a(read_a),.scalar_read_b(read_b),

@@ -15,6 +15,12 @@ module at_irq_probe (
     output wire operand_lock, operand_rmw_read, operand_store, bounded_fp_prepared, flat_packet_visible,
     output wire speculative_fp_candidate,
     output wire integer_busy,
+    output wire string_busy,                // a REP MOVSD admission in the fast engine
+    output wire mmio_valid, mmio_write,
+    output wire [17:0] mmio_addr,
+    output wire [31:0] mmio_wdata,
+    output wire [3:0] mmio_be,
+    input wire mmio_ready, mmio_rvalid,
     output wire dma_done,
     output wire [7:0] dma_rdata,
     input wire fixture_io,
@@ -68,8 +74,8 @@ module at_irq_probe (
         .idle(),.inta_req,.inta_ack,.inta_vector(manual ? 8'h08 : vector),.last_vector,.x87_irq13,
         .io_valid,.io_write,.io_port,.io_size,.io_wdata,.io_ready(io_done),.io_rdata,
         .dma_valid,.dma_write,.dma_addr,.dma_wdata,.dma_done,.dma_rdata,
-        .mmio_valid(),.mmio_write(),.mmio_addr(),.mmio_wdata(),.mmio_be(),
-        .mmio_ready(1'b0),.mmio_rvalid(1'b0),.mmio_rdata(32'd0),
+        .mmio_valid,.mmio_write,.mmio_addr,.mmio_wdata,.mmio_be,
+        .mmio_ready,.mmio_rvalid,.mmio_rdata(32'd0),
         .av_address,.av_read,.av_write,.av_be,.av_burst,.av_wdata,.av_wait,.av_rvalid,.av_rdata,
         .debug_reg,.debug_data,.pc,.eip(),.cr0,.eflags,.cs,.stopped,.flat_active(),.stop_reason,.retire_count
     );
@@ -77,6 +83,7 @@ module at_irq_probe (
     assign flat_packet_visible=cpu.engine.front_visible;
     assign speculative_fp_candidate=cpu.engine.fast.fp_candidate;
     assign integer_busy=cpu.engine.integer_busy;
+    assign string_busy=cpu.engine.string_busy;
     assign operand_lock=cpu.mem_lock;
     assign operand_rmw_read=cpu.cpu_valid && !cpu.cpu_write && cpu.cpu_write_intent;
     assign operand_store=cpu.cpu_valid && cpu.cpu_write && cpu.cpu_ready;

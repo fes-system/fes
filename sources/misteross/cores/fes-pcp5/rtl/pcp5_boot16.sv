@@ -220,6 +220,8 @@ module pcp5_boot16 (
     input wire clk, reset, irq_enter, scalar_owner,
     input wire [7:0] irq_vector,
     input wire reclaim, reclaim_shadow, reclaim_exception, reclaim_fp_unavailable, reclaim_fp_error, fetch_exception,
+    // The reclaimed instruction is a repeated string that has moved elements.
+    input wire reclaim_during_rep,
     input wire [7:0] reclaim_vector,
     input wire [31:0] fault_linear,
     input wire [3:0] fault_code,
@@ -264,6 +266,9 @@ module pcp5_boot16 (
     output logic [31:0] cs_base, cs_limit, ds_base, ss_base,
     output logic [31:0] ds_limit,
     output wire bounded_x87,
+    // DS and ES are the same full flat writable segment, so the fast
+    // engine's data port addresses a string source and destination alike.
+    output wire string_plain,
     output wire ds_full, ss_full
 );
     typedef enum logic [6:0] {RUN, RESET_DX, GDTR_BASE,
@@ -423,6 +428,7 @@ module pcp5_boot16 (
     assign ds_full=full_writable(ds_valid,ds_limit,ds_ar);
     assign ss_full=full_writable(ss_valid,ss_limit,ss_ar);
     wire es_full=full_writable(es_valid,es_limit,es_ar);
+    assign string_plain=ds_full && es_full && es_base==ds_base;
     wire accelerate=code32 && ds_full && ss_full && es_full && cs_base==ds_base && cs_base==ss_base;
     // The extender initially gives Quake a common, bounded data/stack
     // window. Dispatch only x87 through the fast engine until it grows.
@@ -1890,7 +1896,7 @@ module pcp5_boot16 (
                 handoff<=0; reclaimed<=1;
                 if (irq_enter && protected_irq_enable) begin
                     pending_ip<=reclaim_ip; int_vector<=irq_vector;
-                    interrupt_during_rep<=phase==STRING_BOUNDARY; hardware_interrupt<=1; processor_exception<=0; page_exception<=0;
+                    interrupt_during_rep<=reclaim_during_rep; hardware_interrupt<=1; processor_exception<=0; page_exception<=0;
                     protected_iret<=0; phase<=PM_EVENT;
                 end else if (reclaim_exception) enter_exception(reclaim_ip,reclaim_vector,fault_linear,fault_code);
                 else if (reclaim_fp_unavailable) enter_exception(reclaim_ip,8'd7,32'd0,4'd0);
