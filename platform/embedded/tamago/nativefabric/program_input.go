@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/DeanoC/FogCast/ui/tenfoot"
-	"github.com/DeanoC/fes/platform/embedded/tamago/input"
-	"github.com/DeanoC/fes/platform/embedded/tamago/usb"
+	"github.com/fes-system/fes/platform/embedded/tamago/input"
+	"github.com/fes-system/fes/platform/embedded/tamago/usb"
 )
 
 // ProgramInputPlatform routes one exclusively owned typed USB source through

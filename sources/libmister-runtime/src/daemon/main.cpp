@@ -12,8 +12,10 @@
 #include "native/diagnostic.hpp"
 
 #include <chrono>
+#include <cerrno>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
 #include <string>
@@ -29,16 +31,9 @@
 namespace {
 constexpr char kRuntimeSocket[] = "/run/mister-runtime.sock";
 
-int DreamcastCommand(int argc, char** argv, bool launch)
+int SendSocketCommand(const std::string& request, std::chrono::steady_clock::duration timeout)
 {
 	using namespace mister::daemon;
-	if ((launch && argc != 6 && argc != 7) || (!launch && argc != 2)) {
-		std::fputs("usage: mister-runtime dreamcast-launch PACKAGE_DIR PACKAGE_ID BIOS GDI [FLASH]\n"
-		           "       mister-runtime dreamcast-stop\n", stderr);
-		return 2;
-	}
-	const std::string request = launch ? EncodeDreamcastLaunch(argv[2], argv[3],
-		{argv[4], argv[5], argc == 7 ? argv[6] : ""}) : "{\"protocol\":2,\"operation\":\"stop_dreamcast\"}";
 	Request parsed;
 	auto e = ParseRequest(request, &parsed);
 	if (!e.ok()) {
@@ -55,7 +50,7 @@ int DreamcastCommand(int argc, char** argv, bool launch)
 		close(fd);
 		return 1;
 	}
-	const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(4);
+	const auto deadline = std::chrono::steady_clock::now() + timeout;
 	e = SendFrame(fd, request, -1, deadline);
 	ReceivedFrame reply;
 	if (e.ok()) e = ReceiveFrame(fd, deadline, &reply);
@@ -72,12 +67,114 @@ int DreamcastCommand(int argc, char** argv, bool launch)
 			return member.second.boolean_value ? 0 : 1;
 	return 1;
 }
+
+int DreamcastCommand(int argc, char** argv, bool launch)
+{
+	using namespace mister::daemon;
+	if ((launch && argc != 6 && argc != 7) || (!launch && argc != 2)) {
+		std::fputs("usage: mister-runtime dreamcast-launch PACKAGE_DIR PACKAGE_ID BIOS GDI [FLASH]\n"
+		           "       mister-runtime dreamcast-stop\n", stderr);
+		return 2;
+	}
+	const std::string request = launch ? EncodeDreamcastLaunch(argv[2], argv[3],
+		{argv[4], argv[5], argc == 7 ? argv[6] : ""}) : "{\"protocol\":2,\"operation\":\"stop_dreamcast\"}";
+	return SendSocketCommand(request, std::chrono::minutes(4));
+}
+
+bool ParseUnsignedArg(const char* text, unsigned long min_val, unsigned long max_val, unsigned long* out)
+{
+	if (!text || !*text) return false;
+	errno = 0;
+	char* end = nullptr;
+	const unsigned long value = std::strtoul(text, &end, 10);
+	if (errno != 0 || end == text || *end != '\0' || value < min_val || value > max_val)
+		return false;
+	*out = value;
+	return true;
+}
+
+int CpuHdmiCommand(int argc, char** argv, mister::CpuHdmiAction action)
+{
+	if (action != mister::CpuHdmiAction::start) {
+		if (argc != 2) {
+			std::fputs("usage: mister-runtime cpu-hdmi-status | cpu-hdmi-stop\n", stderr);
+			return 2;
+		}
+		const std::string op = action == mister::CpuHdmiAction::status ? "cpu_hdmi_status" : "cpu_hdmi_stop";
+		return SendSocketCommand("{\"protocol\":2,\"operation\":\"" + op + "\"}",
+			std::chrono::seconds(10));
+	}
+	std::string scale = "bilinear";
+	std::string mode = "frame";
+	unsigned long stripes = 8;
+	std::string crt = "none";
+	int cpu = -1;
+	bool realtime = true;
+	unsigned long poll_us = 100;
+	for (int i = 2; i < argc; ++i) {
+		const std::string arg = argv[i];
+		if (arg == "--scale" && i + 1 < argc) {
+			scale = argv[++i];
+			if (scale != "nearest" && scale != "bilinear") {
+				std::fputs("cpu-hdmi-start: --scale must be nearest or bilinear\n", stderr);
+				return 2;
+			}
+		} else if (arg == "--mode" && i + 1 < argc) {
+			mode = argv[++i];
+			if (mode != "frame" && mode != "stripe" && mode != "beam") {
+				std::fputs("cpu-hdmi-start: --mode must be frame, stripe, or beam\n", stderr);
+				return 2;
+			}
+		} else if (arg == "--stripes" && i + 1 < argc) {
+			if (!ParseUnsignedArg(argv[++i], 1, 16, &stripes)) {
+				std::fputs("cpu-hdmi-start: --stripes must be 1..16\n", stderr);
+				return 2;
+			}
+		} else if (arg == "--crt" && i + 1 < argc) {
+			crt = argv[++i];
+			if (crt != "none" && crt != "scanlines" && crt != "grille" &&
+				crt != "shadow_mask" && crt != "crt_full") {
+				std::fputs("cpu-hdmi-start: --crt must be none, scanlines, grille, shadow_mask, or crt_full\n", stderr);
+				return 2;
+			}
+		} else if (arg == "--cpu" && i + 1 < argc) {
+			unsigned long parsed = 0;
+			if (!ParseUnsignedArg(argv[++i], 0, 63, &parsed)) {
+				std::fputs("cpu-hdmi-start: --cpu must be 0..63\n", stderr);
+				return 2;
+			}
+			cpu = static_cast<int>(parsed);
+		} else if (arg == "--no-rt") {
+			realtime = false;
+		} else if (arg == "--poll-us" && i + 1 < argc) {
+			if (!ParseUnsignedArg(argv[++i], 10, 5000, &poll_us)) {
+				std::fputs("cpu-hdmi-start: --poll-us must be 10..5000\n", stderr);
+				return 2;
+			}
+		} else {
+			std::fputs("usage: mister-runtime cpu-hdmi-start [--scale nearest|bilinear] [--mode frame|stripe|beam] [--stripes N] [--crt none|scanlines|grille|shadow_mask|crt_full] [--cpu N] [--no-rt] [--poll-us N]\n", stderr);
+			return 2;
+		}
+	}
+	std::string request = "{\"protocol\":2,\"operation\":\"cpu_hdmi_start\",\"scale\":\"" + scale +
+		"\",\"mode\":\"" + mode +
+		"\",\"stripes\":" + std::to_string(stripes) +
+		",\"crt\":\"" + crt +
+		"\",\"realtime\":" + std::string(realtime ? "true" : "false") +
+		",\"poll_us\":" + std::to_string(poll_us);
+	if (cpu >= 0) request += ",\"cpu\":" + std::to_string(cpu);
+	request += "}";
+	return SendSocketCommand(request, std::chrono::seconds(10));
+}
 }
 
 int main(int argc, char** argv)
 {
 	if (argc >= 2 && std::string(argv[1]) == "dreamcast-launch") return DreamcastCommand(argc, argv, true);
 	if (argc >= 2 && std::string(argv[1]) == "dreamcast-stop") return DreamcastCommand(argc, argv, false);
+	if (argc >= 2 && std::string(argv[1]) == "cpu-hdmi-start") return CpuHdmiCommand(argc, argv, mister::CpuHdmiAction::start);
+	if (argc >= 2 && std::string(argv[1]) == "cpu-hdmi-status") return CpuHdmiCommand(argc, argv, mister::CpuHdmiAction::status);
+	if (argc >= 2 && std::string(argv[1]) == "cpu-hdmi-stop") return CpuHdmiCommand(argc, argv, mister::CpuHdmiAction::stop);
 	mister::StderrLogSink log;
 	if (argc != 1 && (argc != 4 || std::string(argv[1]) != "--menu-package")) {
 		log.Write({"daemon_arguments", "", "", "failure",

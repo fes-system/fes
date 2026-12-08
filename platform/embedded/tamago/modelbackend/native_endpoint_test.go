@@ -19,10 +19,10 @@ import (
 	"github.com/DeanoC/FogCast/hostclient"
 	"github.com/DeanoC/FogCast/ui/gfx"
 	"github.com/DeanoC/FogCast/ui/tenfoot"
-	"github.com/DeanoC/fes/platform/embedded/tamago/embeddedcontrol"
-	g "github.com/DeanoC/fes/platform/embedded/tamago/embeddedcontrol/generated"
-	"github.com/DeanoC/fes/platform/embedded/tamago/fabricmodel"
-	"github.com/DeanoC/fes/platform/embedded/tamago/nativefabric"
+	"github.com/fes-system/fes/platform/embedded/tamago/embeddedcontrol"
+	g "github.com/fes-system/fes/platform/embedded/tamago/embeddedcontrol/generated"
+	"github.com/fes-system/fes/platform/embedded/tamago/fabricmodel"
+	"github.com/fes-system/fes/platform/embedded/tamago/nativefabric"
 )
 
 type actorRPC struct {

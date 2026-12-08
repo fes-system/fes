@@ -58,6 +58,11 @@ public:
   return {ErrorCode::unsupported_interface,"authenticated retirement receipt unavailable","menu"};
  }
  virtual Error Publish(int,std::uint64_t,std::uint32_t,std::uint32_t)=0;
+ virtual Error RevokeGrant(int fd,bool* done) {
+  (void)fd;
+  if(done)*done=true;
+  return {};
+ }
  // Only the kernel's EAGAIN drain observation returns false without error.
  // Every call retains the same kernel allocation/epoch and performs no reset.
  virtual Error Reap(bool* done)=0;
@@ -85,12 +90,14 @@ public:
  bool FrameMapping() const override {return true;}
  bool FreshSlotsOnActivate() const override {return true;}
  Error Revoke() override;
+ Error StopExposure(std::uint64_t deadline) override;
  Error RetireInherited(const CoreDescriptor&,std::uint64_t) override;
  Error OwnerIdle(std::uint64_t,bool*) override;
  Error Share(int*) const override;
  Error Clean(std::uint8_t,const std::vector<MenuRect>&) const override;
  Error CleanBlit(std::uint32_t,std::uint32_t,const std::vector<MenuSpan>&) const override;
  Error ReadInfo(std::uint64_t,MenuDisplayInfo*) override;
+ Error PollScanout(std::uint64_t,MenuDisplayInfo*) override;
  Error Configure(std::uint64_t) override;
  Error Enable(std::uint64_t) override;
  Error Submit(std::uint8_t,std::uint32_t,std::uint64_t) override;

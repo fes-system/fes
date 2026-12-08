@@ -12,9 +12,9 @@ import (
 
 	"github.com/DeanoC/FogCast/kitlease"
 	"github.com/DeanoC/FogCast/targetclient"
-	"github.com/DeanoC/fes/platform/embedded/tamago/agentapi"
-	"github.com/DeanoC/fes/platform/embedded/tamago/mdns"
-	"github.com/DeanoC/fes/platform/embedded/tamago/network"
+	"github.com/fes-system/fes/platform/embedded/tamago/agentapi"
+	"github.com/fes-system/fes/platform/embedded/tamago/mdns"
+	"github.com/fes-system/fes/platform/embedded/tamago/network"
 )
 
 const (

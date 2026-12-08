@@ -197,7 +197,7 @@ module fes_menu_video #(
                         current_slot <= fetch_slot;
                         current_sequence <= fetch_sequence;
                         frame_complete <= presentable;
-                        if (!COMPLETE_FRAME_ACK) begin
+                        if (!COMPLETE_FRAME_ACK && presentable) begin
                             displayed_sequence <= fetch_sequence;
                             frame_presented <= 1'b1;
                             pending <= 1'b0;

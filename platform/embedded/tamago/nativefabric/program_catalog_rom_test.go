@@ -13,7 +13,7 @@ import (
 
 	"github.com/DeanoC/FogCast/corepackage"
 	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
 )
 
 func TestProgramCatalogStagesTwoROMReceiptsForOneFPGAPackage(t *testing.T) {

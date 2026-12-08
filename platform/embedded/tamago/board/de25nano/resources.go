@@ -6,7 +6,7 @@ package de25nano
 import (
 	"errors"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/board/arm64map"
+	"github.com/fes-system/fes/platform/embedded/tamago/board/arm64map"
 )
 
 // FabricResources reports live EL1 mappings for the explicit compiled ranges.

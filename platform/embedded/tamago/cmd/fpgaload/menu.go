@@ -10,9 +10,9 @@ import (
 	"image"
 	"time"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/framefixture"
-	"github.com/DeanoC/fes/platform/embedded/tamago/nativefabric"
-	"github.com/DeanoC/fes/platform/embedded/tamago/scanout"
+	"github.com/fes-system/fes/platform/embedded/tamago/framefixture"
+	"github.com/fes-system/fes/platform/embedded/tamago/nativefabric"
+	"github.com/fes-system/fes/platform/embedded/tamago/scanout"
 )
 
 // This initial cold menu uses the actual presenter and independent secure

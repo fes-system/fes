@@ -12,7 +12,7 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/dmaops"
+	"github.com/fes-system/fes/platform/embedded/tamago/dmaops"
 	"github.com/usbarmory/tamago/dma"
 )
 

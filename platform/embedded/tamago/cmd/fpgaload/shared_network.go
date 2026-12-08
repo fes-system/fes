@@ -13,13 +13,13 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/agentapi"
-	"github.com/DeanoC/fes/platform/embedded/tamago/board/de25nano"
-	"github.com/DeanoC/fes/platform/embedded/tamago/gic"
-	"github.com/DeanoC/fes/platform/embedded/tamago/maccontrol"
-	"github.com/DeanoC/fes/platform/embedded/tamago/nativefabric"
-	"github.com/DeanoC/fes/platform/embedded/tamago/network"
-	"github.com/DeanoC/fes/platform/embedded/tamago/xgmac"
+	"github.com/fes-system/fes/platform/embedded/tamago/agentapi"
+	"github.com/fes-system/fes/platform/embedded/tamago/board/de25nano"
+	"github.com/fes-system/fes/platform/embedded/tamago/gic"
+	"github.com/fes-system/fes/platform/embedded/tamago/maccontrol"
+	"github.com/fes-system/fes/platform/embedded/tamago/nativefabric"
+	"github.com/fes-system/fes/platform/embedded/tamago/network"
+	"github.com/fes-system/fes/platform/embedded/tamago/xgmac"
 )
 
 // Opt-in network settings from the selected board build. The shipped SD profile
@@ -75,7 +75,7 @@ func prepareProgramNetwork(v *nativefabric.HPSContextVerifier) error {
 	return nil
 }
 
-func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning) (*network.Interface, *network.SNTPSyncer, func(), error) {
+func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning, targetOpts nativefabric.TargetServiceOptions) (*network.Interface, *network.SNTPSyncer, func(), error) {
 	spec, err := parseProgramNetworkSpec()
 	if err != nil {
 		return nil, nil, func() {}, err
@@ -272,7 +272,7 @@ func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning) (*
 			var next *agentapi.Service
 			var err error
 			if currentTarget == nil {
-				next, err = programService.NewTargetService(endpoint, *provision, programNetworkBootOwner, bootID, func(err error) {
+				next, err = programService.NewTargetServiceWithOptions(endpoint, *provision, programNetworkBootOwner, bootID, targetOpts, func(err error) {
 					fmt.Printf("FES_NATIVE_AGENT_ERROR err=%q\n", err)
 				})
 			} else {

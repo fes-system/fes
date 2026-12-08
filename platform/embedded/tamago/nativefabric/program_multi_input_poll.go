@@ -8,10 +8,10 @@ import (
 	"time"
 
 	"github.com/DeanoC/FogCast/ui/tenfoot"
-	cg "github.com/DeanoC/fes/platform/embedded/tamago/computer/generated"
-	"github.com/DeanoC/fes/platform/embedded/tamago/input"
-	"github.com/DeanoC/fes/platform/embedded/tamago/input/usbhub"
-	"github.com/DeanoC/fes/platform/embedded/tamago/usb"
+	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
+	"github.com/fes-system/fes/platform/embedded/tamago/input"
+	"github.com/fes-system/fes/platform/embedded/tamago/input/usbhub"
+	"github.com/fes-system/fes/platform/embedded/tamago/usb"
 )
 
 func (p *ProgramMultiInputPlatform) serviceMenuInput(ctx context.Context) error {

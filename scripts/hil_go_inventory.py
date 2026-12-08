@@ -19,7 +19,7 @@ FOGCAST_ROLES = {
     'fogcast-tenfoot': 'kit-and-host', 'fogcast': 'host',
     'fes-kit-data': 'image', 'fes-update': 'host-tool',
     'fes-software': 'host-tool', 'fes-kit-bundle': 'builder',
-    'target-image-lock': 'builder',
+    'target-image-lock': 'builder', 'kit-software-notices': 'standalone',
     'fes-parts': 'standalone', 'fes-catalog-publish': 'standalone',
     'fes-spectrum-disk': 'simulation',
     'fes-spectrum-restore': 'simulation',
@@ -41,7 +41,7 @@ TARGETS = (
 PREFIXES = {
     'github.com/DeanoC/FogCast': 'sources/FogCast',
     'github.com/DeanoC/misteross/expansion': 'sources/misteross/expansion',
-    'github.com/DeanoC/fes/platform': 'platform',
+    'github.com/fes-system/fes/platform': 'platform',
 }
 
 

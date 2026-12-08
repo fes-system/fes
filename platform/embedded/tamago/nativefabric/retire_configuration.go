@@ -6,7 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 
-	g "github.com/DeanoC/fes/platform/embedded/tamago/embeddedcontrol/generated"
+	g "github.com/fes-system/fes/platform/embedded/tamago/embeddedcontrol/generated"
 )
 
 // ConfigurationRetirement acknowledges withdrawal of this boot's configuration

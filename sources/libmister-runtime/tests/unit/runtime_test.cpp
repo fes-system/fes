@@ -5,6 +5,7 @@
 #include "capture_log.hpp"
 #include "fake_hardware.hpp"
 #include "libmister-runtime/runtime.h"
+#include "linux/cpu_hdmi.hpp"
 
 #include <assert.h>
 #include <stdio.h>
@@ -2726,6 +2727,144 @@ void TestKeyboardSnapshotsAreClearedOnGenerationRetirement()
 		assert(snapshots[1] == neutral);
 	}
 }
+static void TestCpuHdmiRuntimeLifecycle()
+{
+	constexpr std::uint32_t kCapSlotWords = 2u * 1024u * 1024u / 4u;
+	constexpr std::uint32_t kCapTrailerWord = (2u * 1024u * 1024u - 64u) / 4u;
+	constexpr std::uint32_t kScanSlotWords = 1280u * 720u;
+	struct Rig {
+		std::vector<std::uint32_t> cap = std::vector<std::uint32_t>(3u * kCapSlotWords, 0u);
+		std::vector<std::uint32_t> scan = std::vector<std::uint32_t>(2u * kScanSlotWords, 0u);
+		std::atomic<bool> closed{false};
+		void Publish(unsigned slot, std::uint32_t seq, std::uint32_t bgrx)
+		{
+			auto* base = cap.data() + slot * kCapSlotWords;
+			auto* trailer = base + kCapTrailerWord;
+			__atomic_store_n(&trailer[0], 0u, __ATOMIC_RELEASE);
+			for (unsigned y = 0; y < 400; ++y)
+				for (unsigned x = 0; x < 320; ++x)
+					base[y * 800u + x] = bgrx;
+			trailer[1] = (400u << 16) | 320u;
+			trailer[4] = 0x31435646u;
+			__atomic_store_n(&trailer[0], seq, __ATOMIC_RELEASE);
+		}
+	};
+	class TestBackend final : public mister::CpuHdmiBackend {
+	public:
+		TestBackend(mister::Hardware& hw, Rig& rig) : hw_(hw), rig_(rig) {}
+		mister::Error Open(mister::CpuHdmiMapping* mapping) override
+		{
+			for (unsigned i = 0; i < 3; ++i) {
+				auto* base = rig_.cap.data() + i * kCapSlotWords;
+				mapping->capture_slots[i] = base;
+				mapping->capture_trailers[i] = base + kCapTrailerWord;
+			}
+			for (unsigned i = 0; i < 2; ++i)
+				mapping->scanout_slots[i] = rig_.scan.data() + i * kScanSlotWords;
+			rig_.closed.store(false);
+			return {};
+		}
+		void Close() override { rig_.closed.store(true); }
+		mister::Error BackSlot(std::uint8_t* slot) override { return hw_.MenuBackSlot(slot); }
+		mister::Error Present(std::uint8_t slot, std::uint32_t poll_us, mister::MenuDisplayInfo* info) override
+		{
+			return hw_.PresentMenuSlotPaced(slot, poll_us, info);
+		}
+	private:
+		mister::Hardware& hw_;
+		Rig& rig_;
+	};
+
+	mister_test::FakeHardware hardware;
+	mister_test::CaptureLog log;
+	mister::Runtime runtime(hardware, log, std::string(32, 'd'), "/proc/self/exe");
+	Rig rig;
+	runtime.SetCpuHdmiBackendFactory([&] {
+		return std::unique_ptr<mister::CpuHdmiBackend>(new TestBackend(hardware, rig));
+	});
+
+	mister::CpuHdmiRequest req;
+	req.action = mister::CpuHdmiAction::start;
+	req.scale = mister::CpuHdmiScaleMode::nearest;
+	req.mode = mister::CpuHdmiDeliveryMode::stripe;
+	req.stripes = 4;
+	req.crt = mister::CpuHdmiCrtMode::scanlines;
+	req.realtime = false;
+	req.poll_us = 50;
+	mister::CpuHdmiStatus st;
+
+	assert(runtime.Start().ok());
+	// Refused while idle.
+	assert(runtime.CpuHdmi(req, &st).code == ErrorCode::busy);
+
+	// Configure a DE25 pc386 package with session-display + native capture.
+	hardware.core_info.descriptor.core.id = "fes.pc386";
+	hardware.core_info.descriptor.target.platform = "de25_nano";
+	hardware.core_info.descriptor.target.programming_profile = "de25-linux-computer-v1";
+	hardware.core_info.descriptor.abi = {"fes.computer", 1, 1};
+	hardware.core_info.descriptor.interfaces = {
+		{"fes.video.session-display", 1, 0, true},
+		{"fes.pc386.machine", 1, 0, true},
+		{capture_interface, 1, 0, false},
+	};
+	hardware.supported.abis = {{"fes.computer", 1, 1, {
+		{"fes.video.session-display", 1, 0},
+	}}};
+	const std::string pkg(64, 'c');
+	assert(runtime.LoadCore("/fixture", pkg).ok());
+	const auto gen = runtime.status().generation;
+
+	// Start opens session display automatically and runs worker.
+	assert(runtime.CpuHdmi(req, &st).ok());
+	assert(st.state == "running");
+	assert(st.mode == mister::CpuHdmiDeliveryMode::stripe);
+	assert(st.stripes == 4);
+	assert(st.crt == mister::CpuHdmiCrtMode::scanlines);
+	assert(runtime.status().menu_display.available);
+	assert(!runtime.status().menu_display.launcher_focus);
+
+	// External menu operations must be rejected while CPU HDMI owns session display.
+	std::unique_ptr<mister::MenuFrame> ext_frame;
+	assert(runtime.BeginMenuFrame(runtime.status().menu_display.generation, &ext_frame).code == ErrorCode::busy);
+	int shared_fd = -1;
+	bool blitter = false;
+	std::uint16_t minor = 0;
+	assert(runtime.ShareMenuWindow(runtime.status().menu_display.generation, &shared_fd, &blitter, &minor).code == ErrorCode::busy);
+
+	rig.Publish(0, 1, 0x00112233u);
+	for (int i = 0; i < 400; ++i) {
+		mister::CpuHdmiRequest status_req;
+		status_req.action = mister::CpuHdmiAction::status;
+		assert(runtime.CpuHdmi(status_req, &st).ok());
+		if (st.frames_presented >= 1) break;
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	assert(st.frames_presented >= 1);
+
+	// Taking launcher focus stops CPU HDMI cleanly and closes backend before switching focus.
+	assert(runtime.SetSessionDisplay(pkg, gen, true, true).ok());
+	assert(runtime.status().menu_display.launcher_focus);
+	assert(rig.closed.load());
+	{
+		mister::CpuHdmiRequest status_req;
+		status_req.action = mister::CpuHdmiAction::status;
+		assert(runtime.CpuHdmi(status_req, &st).ok());
+		assert(st.state == "stopped");
+	}
+
+	// Returning to machine focus allows restarting CPU HDMI, and Stop() retires it cleanly.
+	assert(runtime.SetSessionDisplay(pkg, gen, true, false).ok());
+	assert(runtime.CpuHdmi(req, &st).ok());
+	assert(st.state == "running");
+	assert(runtime.Stop().ok());
+	assert(rig.closed.load());
+	{
+		mister::CpuHdmiRequest status_req;
+		status_req.action = mister::CpuHdmiAction::status;
+		assert(runtime.CpuHdmi(status_req, &st).ok());
+		assert(st.state == "stopped");
+	}
+}
 #endif
 
 int main(int argc, char** argv)
@@ -2819,6 +2958,9 @@ int main(int argc, char** argv)
 	TestActiveFaultRetiresPublishedIdentityBeforeBlockedRecovery();
 	TestQueuedActiveFaultReservesCleanupBeforeStopAndPreservesError();
 	TestInspectionAndProtocol2IdentityShareTheLifecycleGeneration();
+#if defined(__linux__)
+	TestCpuHdmiRuntimeLifecycle();
+#endif
 	puts("runtime_test: all groups passed");
 	return 0;
 }

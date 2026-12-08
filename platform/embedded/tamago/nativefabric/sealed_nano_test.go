@@ -19,10 +19,10 @@ import (
 	"time"
 
 	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/fes/platform/embedded/tamago/embeddedcontrol"
-	g "github.com/DeanoC/fes/platform/embedded/tamago/embeddedcontrol/generated"
-	"github.com/DeanoC/fes/platform/embedded/tamago/fabricmodel"
-	"github.com/DeanoC/fes/platform/embedded/tamago/runtimeadmission"
+	"github.com/fes-system/fes/platform/embedded/tamago/embeddedcontrol"
+	g "github.com/fes-system/fes/platform/embedded/tamago/embeddedcontrol/generated"
+	"github.com/fes-system/fes/platform/embedded/tamago/fabricmodel"
+	"github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission"
 )
 
 // The RPC executes the prepared TF-A functions and RTL, while the mailbox,

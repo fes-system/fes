@@ -29,6 +29,10 @@ foreach {label source expected head second} {
         {gp_crossing|request_sync[0]} {gp_crossing|request_sync[1]}
     gp_reply {gp_crossing|reply_payload[23]} 1
         {gp_crossing|reply_sync[0]} {gp_crossing|reply_sync[1]}
+    hdmi_vsync {hdmi_vsync_toggle} 1
+        {hdmi_vsync_sync[0]} {hdmi_vsync_sync[1]}
+    hdmi_line16 {hdmi_line16_toggle} 1
+        {hdmi_line16_sync[0]} {hdmi_line16_sync[1]}
 } {
     set launches [get_registers "${base}|${source}"]
     set first_d [get_pins -compatibility_mode -nocase "${base}|${head}|d"]

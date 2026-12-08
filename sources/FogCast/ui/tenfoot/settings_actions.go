@@ -225,6 +225,10 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 		if cmd == CmdSelect {
 			a.openCatalogRoomLocked()
 		}
+	case "kit-software":
+		if cmd == CmdSelect {
+			a.installKitSoftwareLocked()
+		}
 	case "update-channel":
 		switch cmd {
 		case CmdLeft:

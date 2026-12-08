@@ -5,7 +5,7 @@ package de25nano
 
 import (
 	"fmt"
-	"github.com/DeanoC/fes/platform/embedded/tamago/scanout"
+	"github.com/fes-system/fes/platform/embedded/tamago/scanout"
 	"sync/atomic"
 	"unsafe"
 )

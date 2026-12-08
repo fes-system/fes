@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"runtime"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/board/arm64map"
-	"github.com/DeanoC/fes/platform/embedded/tamago/board/qemuvirt"
+	"github.com/fes-system/fes/platform/embedded/tamago/board/arm64map"
+	"github.com/fes-system/fes/platform/embedded/tamago/board/qemuvirt"
 	"github.com/usbarmory/tamago/dma"
 )
 

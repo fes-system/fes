@@ -21,6 +21,10 @@ import (
 	"github.com/DeanoC/FogCast/internal/kitmemory"
 	"github.com/DeanoC/FogCast/launcherconfig"
 	"github.com/DeanoC/FogCast/ui/tenfoot"
+	// Kit images carry no CA roots, so without this HTTPS to the official
+	// catalog fails certificate verification. Go uses these roots only when
+	// the system has none.
+	_ "golang.org/x/crypto/x509roots/fallback"
 )
 
 func init() {

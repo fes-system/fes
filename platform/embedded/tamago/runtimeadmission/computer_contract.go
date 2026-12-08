@@ -3,8 +3,8 @@ package runtimeadmission
 
 import (
 	"github.com/DeanoC/FogCast/corepackage"
-	c "github.com/DeanoC/fes/platform/embedded/tamago/computer/generated"
-	g "github.com/DeanoC/fes/platform/embedded/tamago/runtimeadmission/generated"
+	c "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
+	g "github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission/generated"
 )
 
 func isComputer(d corepackage.Descriptor) bool {

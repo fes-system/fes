@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/fes/platform/embedded/tamago/fabricmodel"
+	"github.com/fes-system/fes/platform/embedded/tamago/fabricmodel"
 )
 
 type Contract struct {

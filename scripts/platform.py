@@ -60,7 +60,7 @@ def _digest(path):
         from media_inputs import digest
     return digest(path)
 
-PLATFORM_MODULE = 'github.com/DeanoC/fes/platform'
+PLATFORM_MODULE = 'github.com/fes-system/fes/platform'
 APPLIANCE_MODULE = 'github.com/DeanoC/FogCast/appliance'
 PACKAGE = './cmd/fes-boot'
 BUILD_FLAGS = ('-trimpath', '-buildvcs=false', '-ldflags=-s -w -buildid=')

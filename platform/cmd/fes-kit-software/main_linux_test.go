@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/fes/platform/internal/kitsoftware"
+	"github.com/fes-system/fes/platform/internal/kitsoftware"
 	"golang.org/x/sys/unix"
 )
 

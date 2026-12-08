@@ -6,7 +6,6 @@ import (
 
 	"github.com/DeanoC/FogCast/catalog"
 	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/FogCast/internal/zx81family"
 	"github.com/DeanoC/FogCast/internal/zx81tapes"
 	"github.com/DeanoC/FogCast/protocol"
 )
@@ -85,10 +84,17 @@ func (s *Service) Hardware(ctx context.Context) ([]HardwareMachine, error) {
 		return nil, expansionError(err)
 	}
 	result := make([]HardwareMachine, 0)
+	cassetteMachines := map[string]bool{}
 	for _, entry := range entries {
-		// ZX81, ZX80 and the Timex models share this rear connector. Other
+		// The machines with a ZX81 cassette unit (ZX81, ZX80 and the Timex
+		// models) share this rear connector, whatever their core id. Other
 		// families use their own admitted topology when added to this projection.
-		if !zx81family.Known(entry.CoreID) {
+		cassette, seen := cassetteMachines[entry.PackageID]
+		if !seen {
+			cassette = s.declaresZX81Cassette(ctx, entry.PackageID)
+			cassetteMachines[entry.PackageID] = cassette
+		}
+		if !cassette {
 			continue
 		}
 		machine := HardwareMachine{
@@ -303,4 +309,28 @@ func hardwareTapeName(entry catalog.CoreEntry) string {
 		return entry.MediaName
 	}
 	return "Imported cassette " + id[:8]
+}
+
+// declaresZX81Cassette reports whether an installed package is a ZX81-family
+// machine: it declares the ZX81 cassette unit or the rear expansion socket.
+// A package that cannot be read is not listed: it has no declared machine to
+// show.
+func (s *Service) declaresZX81Cassette(ctx context.Context, packageID string) bool {
+	if s.installedCoreRequest(packageID) != nil {
+		return false
+	}
+	inspection, err := s.corePackages.Inspect(ctx, packageID)
+	if err != nil {
+		return false
+	}
+	if corepackage.RearExpansionSocket(inspection.Descriptor) {
+		return true
+	}
+	tape := protocol.Zx81TapeInterface()
+	for _, contract := range inspection.Descriptor.Interfaces {
+		if contract.ID == tape.ID && contract.Major == int64(tape.Major) {
+			return true
+		}
+	}
+	return false
 }

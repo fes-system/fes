@@ -179,7 +179,7 @@ def inputs_for(project):
     if any(selected) and not all(selected):
         raise ValueError('incomplete captured computer transport overlay')
     if all(selected):
-        material=local.parent/'peripheral_subsys/ip/peripheral_subsys/peripheral_subsys_fes_computer/fes_de25_computer_10/synth'
+        material=local.parent/'peripheral_subsys/ip/peripheral_subsys/peripheral_subsys_fes_computer/fes_de25_computer_11/synth'
         for name in computer_sources:
             source="sources/misteross/prototypes/de25_board_control/"+name
             mapped[name]=source

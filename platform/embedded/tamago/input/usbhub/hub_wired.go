@@ -9,9 +9,9 @@ import (
 	"time"
 	"unicode/utf16"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/input/controllers"
-	"github.com/DeanoC/fes/platform/embedded/tamago/usb"
-	"github.com/DeanoC/fes/platform/embedded/tamago/usbcontrol"
+	"github.com/fes-system/fes/platform/embedded/tamago/input/controllers"
+	"github.com/fes-system/fes/platform/embedded/tamago/usb"
+	"github.com/fes-system/fes/platform/embedded/tamago/usbcontrol"
 )
 
 func (h *Hub) attachDevice(dev usb.BusDevice) {

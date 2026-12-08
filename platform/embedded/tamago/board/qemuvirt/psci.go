@@ -7,7 +7,7 @@ package qemuvirt
 import (
 	"context"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/psci"
+	"github.com/fes-system/fes/platform/embedded/tamago/psci"
 )
 
 // PSCI returns the ARM PSCI / SMCCC TRNG client for QEMU virt. When booted

@@ -6,7 +6,7 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/block"
+	"github.com/fes-system/fes/platform/embedded/tamago/block"
 )
 
 // Model the card's actual default-speed declaration and clock register faults.

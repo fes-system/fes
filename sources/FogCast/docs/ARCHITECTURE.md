@@ -712,9 +712,10 @@ that identity was rewritten. Host `GET /api/v1/health` adds a `host` identity
 `target.api_version` when the target is reachable. Authenticated target health
 also reports managed software independently of that sealed base-image record.
 Target health carries only `software.active_bundle`, `base_identity`,
-`selected` and `generation`, and the host forwards them as `target.software`;
-the operation journal, requester labels and diagnostic error strings stay on
-the target's `GET /v1/kit/software`. Before exposing a selection, the agent
+`selected` and `generation`, and the host forwards them as `target.software`.
+The operation journal, requester labels and diagnostic error strings are not on
+the health path: they come only from the target's `GET /v1/kit/software`, which
+the host forwards whole as `GET /api/v1/kit/software`. Before exposing a selection, the agent
 checks that the complete bounded supervisor response has an unambiguous,
 well-formed status envelope and no storage error. If it cannot do so, health
 retains only the active bundle and base identity supplied at launch. The
@@ -737,6 +738,32 @@ requirements. The base record's runtime commit does not identify a running
 replacement bundle. Source revisions describe provenance, not runtime
 compatibility. FES retains exact component pins, native input locks, hashes and
 release receipts for reproducibility and exact-artifact acceptance.
+
+The host also forwards kit software control. `GET /api/v1/kit/software` returns
+the supervisor status. `POST /api/v1/kit/software/releases` takes one bounded
+`application/octet-stream` bundle and the release ID it must have in
+`X-FES-Kit-Software-ID`; it installs the bundle without selecting it.
+`POST /api/v1/kit/software/activate` takes `{candidate, requester}`; the host
+reads the current generation, sends one activation with a fresh operation ID,
+and the supervisor switches at its next idle boundary. Neither route claims a
+lease.
+
+On a kit whose launcher the supervisor manages (`FES_SOFTWARE_MANAGED=1`),
+Tenfoot follows the kit software of its update channel through these routes.
+`catalogmanager.PlanKitSoftware` takes the board, base contract and
+architecture from the running release (the active bundle, which after an
+image change is the new image's factory release while the old selection is
+held back) and picks the newest `kit_software` entry for that board from
+enabled official sources. Entries that name another `base_contract`, and
+bundles already found to be built for another base, are passed over. The
+manager downloads the blob into its staging directory, checks its size and
+SHA-256, inspects the bundle against the entry and the running base, installs
+it and queues activation. Two minutes after start and then hourly, Tenfoot
+does this on its own when the kit runs its factory release or an older
+release of the same channel (requester `catalog-updater-auto`), at most once
+per entry per process. It never retries a release whose switch was recovered
+or cancelled. Settings > Kit software shows the offer and installs it on
+request (requester `catalog-updater`).
 
 Connection compatibility uses the target's existing `api_version` contract:
 the host supports exactly `v1`. Missing, malformed or unsupported versions
@@ -5053,9 +5080,11 @@ generation-bound acknowledgement succeeds. Capture, import, catalog, or
 acknowledgement failure returns `save_failed` and leaves the play active so Stop
 can be retried; the runtime independently refuses Stop while an unacknowledged
 SAVE remains. The capture directory is set to owner-only mode 0700 before it is
-passed to the runtime, even under a restrictive process umask. The selected core
-ID is retained with the launched play, so a known non-ZX81 library core skips
-this bookkeeping without another catalog read.
+passed to the runtime, even under a restrictive process umask. Whether a package
+saves is read from its installed descriptor, not its core id: a package that
+does not declare `fes.media.zx81-tape-write` (the ZX80, or any non-ZX81 core)
+skips this bookkeeping. The launched play keeps its package id, so that check
+needs no catalog read.
 For a bound ZX81 play, status, package, generation, or required tape-write
 capability mismatches return `save_failed` with structured expected and observed
 values in the host log. An empty capture means no SAVE is pending. When the
@@ -5286,6 +5315,14 @@ source, item and digest, retaining partial bytes across failed or canceled
 jobs so HTTPS retries can resume; successful installs remove their staging
 files.
 
+Tenfoot fetches HTTPS catalog sources with Go's TLS verification and the host
+trust store. Kit images carry no CA roots, so `cmd/fogcast-tenfoot` links
+`golang.org/x/crypto/x509roots/fallback`. It is a bundled copy of the public
+web roots, and Go uses it only when the system has none. Only the Tenfoot
+binary links it, and it reaches kits in the kit software bundle, not the
+image. A signed index is still checked against its source's pinned key
+whatever roots verified the connection.
+
 After a core installs and is selected from a catalog (a downloaded `.fcore`
 or a local `.rbf` matched to a catalog recipe), `catalogmanager` records the
 verified `CoreV2` entry in `internal/coreinfo`: one JSON file per core id
@@ -5322,10 +5359,15 @@ picker: `coreinfo.Store.Family("zx81")` lists the installed cores whose entry
 has `family_id` `zx81`, best standing first, each with its `description` as
 the detail line, and a package's standing in that room is its entry's
 `standing`. With no entries (nothing installed from a catalog, or a TamaGo
-card with no core records) the
-picker lists the family by core id (`zx81family.CoreIDs`). `internal/zx81family`
-otherwise keeps only the behaviour checks (rear expansion socket, ROM BASIC
-SAVE) until they move to a declared interface. The firmware card's "needs a
+card with no core records) the picker lists no models; there is no core-id
+fallback. The host's hardware room lists a machine whose installed package
+declares `fes.media.zx81-tape` 1.x or the ZX81 rear expansion socket, whatever
+its core id, and starter tapes go to a package that reads ZX81 `.p` programs.
+A running package returns to the hardware room when its session reports an
+active `fes.media.zx81-tape`, or the `fes.media.blob` cassette of an older
+`fes.simple-computer` package whose catalog entry has `family_id` `zx81` (the
+blob alone is not a ZX81 tape: the SMS package declares the same ABI and blob);
+any other core, or one with no catalog entry, uses the system room. The firmware card's "needs a
 ... ROM" copy is the entry's `media_profile.firmware_file`
 (`coreinfo.Store.FirmwareFile`). Whether a model's firmware is built in comes
 from the host: `GET /api/v1/library/firmware/bundled` marks each image

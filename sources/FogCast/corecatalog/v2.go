@@ -72,6 +72,8 @@ var (
 	semverRE = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$`)
 	hex40RE  = regexp.MustCompile(`^[0-9A-Fa-f]{40}$`)
 	roomIDRE = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
+	// softwareContractRE is the kit software manifest's name rule.
+	softwareContractRE = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9._+-]{0,127}$`)
 )
 
 type IndexV2 struct {
@@ -271,9 +273,13 @@ type SoftwareV2 struct {
 	PublishedAt   string   `json:"published_at"`
 	ReleaseNotes  string   `json:"release_notes,omitempty"`
 	AddedProfiles []string `json:"added_profiles,omitempty"`
-	URL           string   `json:"url"`
-	SHA256        string   `json:"sha256"`
-	Size          int64    `json:"size"`
+	// BaseContract is the bundle manifest's base_contract: a kit runs the
+	// bundle only when its base image provides exactly this contract.
+	// Optional; without it a kit learns the contract from the bundle.
+	BaseContract string `json:"base_contract,omitempty"`
+	URL          string `json:"url"`
+	SHA256       string `json:"sha256"`
+	Size         int64  `json:"size"`
 }
 
 type OSImageV2 struct {
@@ -651,6 +657,9 @@ func validateSoftwareV2(sw SoftwareV2) error {
 		if !identRE.MatchString(prof) {
 			return errors.New("invalid added_profile")
 		}
+	}
+	if sw.BaseContract != "" && !softwareContractRE.MatchString(sw.BaseContract) {
+		return errors.New("invalid base_contract")
 	}
 	if !validCatalogURL(sw.URL, true) || !digest.MatchString(sw.SHA256) || sw.Size < 1 || sw.Size > 512<<20 {
 		return errors.New("invalid bundle artifact")

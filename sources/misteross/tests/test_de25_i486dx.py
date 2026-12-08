@@ -125,8 +125,9 @@ class I486dxDeriveTest(unittest.TestCase):
         data, record = board.retarget_presenter_loaded(source)
         self.assertEqual(record["source_sha256"], board.sha(source))
         self.assertEqual(record["derived_sha256"], board.sha(data))
-        self.assertEqual(record["derived_sha256"], "7437e4b680112d6d8e5fb7ecf5a0a65f92ba937148b9bfbdfe1550703bdf8167")
+        self.assertEqual(record["derived_sha256"], "f1c45292a12fb5be96dfdd93728e546c7a2e7c92f11de6dcdfd82fc0979ab8fa")
         self.assertEqual(record["loaded_rearm_cycles"], 8)
+        self.assertIn(b"input wire suppress_ddr,", data)
         with self.assertRaisesRegex(ValueError, "presenter upstream changed"):
             board.retarget_presenter_loaded(source + b"\n")
 

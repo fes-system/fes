@@ -1,4 +1,4 @@
-module github.com/DeanoC/fes/platform
+module github.com/fes-system/fes/platform
 
 go 1.26.5
 

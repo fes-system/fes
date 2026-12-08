@@ -17,10 +17,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/block"
-	"github.com/DeanoC/fes/platform/embedded/tamago/ota"
-	"github.com/DeanoC/fes/platform/embedded/tamago/sdhci"
-	"github.com/DeanoC/fes/platform/embedded/tamago/storagepolicy"
+	"github.com/fes-system/fes/platform/embedded/tamago/block"
+	"github.com/fes-system/fes/platform/embedded/tamago/ota"
+	"github.com/fes-system/fes/platform/embedded/tamago/sdhci"
+	"github.com/fes-system/fes/platform/embedded/tamago/storagepolicy"
 )
 
 type recordingCard struct {

@@ -304,7 +304,8 @@ def build_de25_development(root, args):
                 for program in binary.iterdir():
                     program.chmod(0o555)
                 image_artifacts.pack(binary, selected[0]['directory'], selected[0]['selection_path'],
-                    revisions['FogCast'], revisions['libmister-runtime'], attempt / 'artifacts', board='de25-nano')
+                    revisions['FogCast'], revisions['libmister-runtime'], attempt / 'artifacts', board='de25-nano',
+                    notice=staged['FogCast'] / image_artifacts.CHECKOUT_NOTICE)
                 (attempt / 'software-build.json').write_text(json.dumps(
                     {'go': go_record, 'runtime': runtime_record}, indent=2, sort_keys=True) + '\n')
             with diagnostics.measure('DE25 managed factory'), media.lease(root, 'de25-nano', board='de25-nano'):

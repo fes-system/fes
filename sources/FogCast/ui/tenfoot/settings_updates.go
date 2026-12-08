@@ -151,6 +151,7 @@ func (a *App) refreshSettingsUpdatesLocked(force bool) {
 	a.updatesGen++
 	gen := a.updatesGen
 	svc := a.catalogSvc
+	a.refreshKitSoftwareLocked(force)
 	done := make(chan struct{})
 	a.updatesLoading = true
 	a.updatesRefreshDone = done

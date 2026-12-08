@@ -145,6 +145,12 @@ func framebufferLoop(ctx context.Context, opts Options, app *App, dev gfx.Device
 	frames := 0
 	defer app.reportSessionReady(false, 0)
 	var hold presentHold
+	var presentLog *menuPresentLog
+	if display, ok := dev.(*gfx.MenuDisplay); ok {
+		presentLog = newMenuPresentLog(label, os.Stderr)
+		display.SetPresentAckSink(presentLog.ack)
+		defer display.SetPresentAckSink(nil)
+	}
 	defer app.abortStartupFrame()
 	startupDeadline := time.Now().Add(5 * time.Second)
 	trace, stopTrace := startFrameTrace(ctx, app, dev, painter, label)
@@ -192,6 +198,7 @@ func framebufferLoop(ctx context.Context, opts Options, app *App, dev gfx.Device
 				snap.Surround.Picture = display.SessionPicture()
 			}
 			snapped := time.Now()
+			wasPaused := hold.paused
 			skip, pauseErr := hold.skip(ctx, dev, snap)
 			if pauseErr != nil {
 				app.completeHostLaunchHandoff(pauseErr)
@@ -202,6 +209,9 @@ func framebufferLoop(ctx context.Context, opts Options, app *App, dev gfx.Device
 				hold.paused = false
 			} else if hold.paused {
 				app.completeHostLaunchHandoff(nil)
+			}
+			if presentLog != nil && hold.paused != wasPaused {
+				presentLog.hold(hold.paused)
 			}
 			_, menuDevice := dev.(*gfx.MenuDisplay)
 			app.reportSessionReady(menuDevice && skip && pauseErr == nil && hold.paused, snap.sessionObservation)

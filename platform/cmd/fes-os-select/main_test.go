@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DeanoC/fes/platform/internal/dualboot"
+	"github.com/fes-system/fes/platform/internal/dualboot"
 )
 
 func buildMinimalFIT(t *testing.T, withTamagoMeta bool) []byte {
