@@ -48,7 +48,8 @@ def derived_sources(output: Path, model: str = MODELS[0]) -> dict[Path, Path]:
     result = {}
     for name, step in (('pc386_machine.sv', derive.retarget_machine), ('pc386_system.sv', derive.retarget_system),
                        ('pc386_at_core.sv', derive.retarget_at_core), ('pc386_ata.sv', derive.retarget_ata),
-                       ('pc386_rtc.sv', derive.retarget_rtc)):
+                       ('pc386_rtc.sv', derive.retarget_rtc), ('pc386_vga.sv', derive.retarget_vga),
+                       ('pc386_vga_scanout.sv', derive.retarget_vga_scanout)):
         data, _ = step((rtl / name).read_bytes())
         if model == '486dx' and name == 'pc386_system.sv':
             data, _ = derive.retarget_system_cpu(data)

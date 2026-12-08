@@ -2786,6 +2786,9 @@ static void TestCpuHdmiRuntimeLifecycle()
 	mister::CpuHdmiRequest req;
 	req.action = mister::CpuHdmiAction::start;
 	req.scale = mister::CpuHdmiScaleMode::nearest;
+	req.mode = mister::CpuHdmiDeliveryMode::stripe;
+	req.stripes = 4;
+	req.crt = mister::CpuHdmiCrtMode::scanlines;
 	req.realtime = false;
 	req.poll_us = 50;
 	mister::CpuHdmiStatus st;
@@ -2814,6 +2817,9 @@ static void TestCpuHdmiRuntimeLifecycle()
 	// Start opens session display automatically and runs worker.
 	assert(runtime.CpuHdmi(req, &st).ok());
 	assert(st.state == "running");
+	assert(st.mode == mister::CpuHdmiDeliveryMode::stripe);
+	assert(st.stripes == 4);
+	assert(st.crt == mister::CpuHdmiCrtMode::scanlines);
 	assert(runtime.status().menu_display.available);
 	assert(!runtime.status().menu_display.launcher_focus);
 

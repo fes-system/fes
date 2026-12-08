@@ -15,6 +15,8 @@ namespace {
 
 using mister::CpuHdmiAction;
 using mister::CpuHdmiBackend;
+using mister::CpuHdmiCrtMode;
+using mister::CpuHdmiDeliveryMode;
 using mister::CpuHdmiMapping;
 using mister::CpuHdmiRequest;
 using mister::CpuHdmiScaleMode;
@@ -147,6 +149,48 @@ struct FakeCaptureRig {
 		auto* base = capture_mem.data() + slot * kCaptureSlotWords;
 		__atomic_store_n(&base[kCaptureTrailerWordOffset], seq, __ATOMIC_RELEASE);
 	}
+
+	void SetCaptureProgress(unsigned slot, std::uint32_t token, bool frame_valid,
+		unsigned w, unsigned h, unsigned write_line)
+	{
+		auto* trailer = capture_mem.data() + slot * kCaptureSlotWords + kCaptureTrailerWordOffset;
+		const std::uint32_t hi = (1u << 31) |
+			((frame_valid ? 1u : 0u) << 30) |
+			((h & 0x3FFu) << 20) |
+			((w & 0x3FFu) << 10) |
+			(write_line & 0x3FFu);
+		__atomic_store_n(&trailer[7], hi, __ATOMIC_RELEASE);
+		__atomic_store_n(&trailer[6], token, __ATOMIC_RELEASE);
+	}
+
+	void WriteCaptureRows(unsigned slot, unsigned y0, unsigned y1, unsigned w, std::uint32_t color)
+	{
+		auto* base = capture_mem.data() + slot * kCaptureSlotWords;
+		for (unsigned y = y0; y < y1; ++y) {
+			for (unsigned x = 0; x < w; ++x)
+				base[y * 800u + x] = color & 0x00FFFFFFu;
+		}
+	}
+
+	void CommitCapture(unsigned slot, std::uint32_t seq, unsigned w, unsigned h)
+	{
+		auto* trailer = capture_mem.data() + slot * kCaptureSlotWords + kCaptureTrailerWordOffset;
+		trailer[1] = (h << 16) | w;
+		trailer[4] = kCaptureMagic;
+		__atomic_store_n(&trailer[0], seq, __ATOMIC_RELEASE);
+	}
+
+	void SetRasterBeacon(std::uint32_t frame, std::uint32_t raster_v)
+	{
+		auto* trailer0 = capture_mem.data() + kCaptureTrailerWordOffset;
+		const std::uint32_t word = ((frame & 0x3FFFFFu) << 10) | (raster_v & 0x3FFu);
+		__atomic_store_n(&trailer0[8], word, __ATOMIC_RELEASE);
+		__atomic_store_n(&trailer0[9], 0x52415354u, __ATOMIC_RELEASE); // "RAST"
+	}
+
+	std::atomic<std::uint32_t> poll_underflows{0};
+	std::atomic<std::uint32_t> next_present_underflows{0};
+	std::atomic<unsigned> poll_calls{0};
 };
 
 class FakeCpuHdmiBackend final : public CpuHdmiBackend {
@@ -192,9 +236,23 @@ public:
 		rig_.back_slot.store(slot ^ 1u);
 		rig_.present_calls.fetch_add(1);
 		*info = {};
+		info->enabled = true;
+		info->configured = true;
 		info->displayed_sequence = seq;
+		info->underflows = rig_.next_present_underflows.exchange(0);
 		info->submit_us = 25;
 		info->scanout_wait_us = 1000;
+		return {};
+	}
+
+	Error PollScanout(MenuDisplayInfo* info) override
+	{
+		rig_.poll_calls.fetch_add(1);
+		*info = {};
+		info->enabled = true;
+		info->configured = true;
+		info->displayed_sequence = rig_.displayed_sequence.load();
+		info->underflows = rig_.poll_underflows.load();
 		return {};
 	}
 
@@ -222,7 +280,9 @@ void TestWorkerLifecycleSkippingAndTelemetry()
 	std::this_thread::sleep_for(std::chrono::milliseconds(10));
 	assert(worker.Status().frames_presented == 0);
 
-	// Publish frame 100, then burst 101..103 to verify newest-frame selection & skip counting.
+	// Publish frame 100 with an isolated 3 underflows, then clean frame 103 (0 delta),
+	// verifying cumulative underflows are preserved.
+	rig.next_present_underflows.store(3);
 	rig.PublishCapture(1, 100, 320, 400, 0x00102030u);
 	for (int i = 0; i < 200 && rig.present_calls.load() < 1; ++i)
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -251,6 +311,7 @@ void TestWorkerLifecycleSkippingAndTelemetry()
 	assert(live.frames_presented >= 2);
 	assert(live.source_frames_skipped >= 2);
 	assert(live.slot_races >= 1);
+	assert(live.underflows == 3);
 	assert(live.source_width == 320 && live.source_height == 400);
 	assert(live.capture_wait.calls >= 2);
 	assert(live.scale_write.calls >= 2);
@@ -348,14 +409,294 @@ void TestScaleBandBitExactWithScaleFrame()
 	}
 }
 
+void RefApplyCrt(const std::vector<std::uint32_t>& unmasked, unsigned src_h, CpuHdmiCrtMode crt,
+	std::vector<std::uint32_t>* dst)
+{
+	*dst = unmasked;
+	if (crt == CpuHdmiCrtMode::none) return;
+
+	auto pack = [](unsigned r, unsigned g, unsigned b) -> std::uint32_t {
+		return 0xFF000000u | (r << 16) | (g << 8) | b;
+	};
+	auto scale_px = [](std::uint32_t px, std::uint32_t gword) -> std::uint32_t {
+		const unsigned c0 = ((px & 0xFFu) * ((gword & 0xFFu) + 1u)) >> 8;
+		const unsigned c1 = (((px >> 8) & 0xFFu) * (((gword >> 8) & 0xFFu) + 1u)) >> 8;
+		const unsigned c2 = (((px >> 16) & 0xFFu) * (((gword >> 16) & 0xFFu) + 1u)) >> 8;
+		return 0xFF000000u | (c2 << 16) | (c1 << 8) | c0;
+	};
+	std::vector<std::vector<std::uint32_t>> bloom_h;
+	if (crt == CpuHdmiCrtMode::crt_full) {
+		bloom_h.assign(720, std::vector<std::uint32_t>(240, 0));
+		for (unsigned oy = 0; oy < 720; ++oy) {
+			std::vector<std::uint32_t> bright(240, 0);
+			for (unsigned bx = 0; bx < 240; ++bx) {
+				const std::uint32_t* p = &unmasked[oy * 1280 + 160 + bx * 4];
+				std::uint32_t packed = 0;
+				for (unsigned s = 0; s <= 16; s += 8) {
+					const unsigned avg = (((p[0] >> s) & 0xFFu) + ((p[1] >> s) & 0xFFu) +
+						((p[2] >> s) & 0xFFu) + ((p[3] >> s) & 0xFFu)) >> 2;
+					const unsigned d = avg > 152u ? (avg - 152u) : 0u;
+					packed |= (std::min(255u, d + (d >> 1)) << s);
+				}
+				bright[bx] = packed;
+			}
+			auto tap = [&bright](int i) {
+				if (i < 0) return bright[0];
+				if (i >= 240) return bright[239];
+				return bright[i];
+			};
+			for (int bx = 0; bx < 240; ++bx) {
+				const std::uint32_t b0 = tap(bx - 2), b1 = tap(bx - 1), b2 = tap(bx), b3 = tap(bx + 1), b4 = tap(bx + 2);
+				std::uint32_t packed = 0;
+				for (unsigned s = 0; s <= 16; s += 8) {
+					const unsigned sum = ((b0 >> s) & 0xFFu) + 4u * ((b1 >> s) & 0xFFu) +
+						6u * ((b2 >> s) & 0xFFu) + 4u * ((b3 >> s) & 0xFFu) + ((b4 >> s) & 0xFFu);
+					packed |= (((sum + 8u) >> 4) << s);
+				}
+				bloom_h[oy][bx] = packed;
+			}
+		}
+	}
+
+	const std::uint32_t grille[3] = { pack(255, 196, 196), pack(196, 255, 196), pack(196, 196, 255) };
+	const std::uint32_t sm_e[3] = { pack(255, 192, 192), pack(192, 255, 192), pack(192, 192, 255) };
+	const std::uint32_t sm_o[3] = { pack(240, 180, 180), pack(180, 240, 180), pack(180, 180, 240) };
+
+	for (unsigned oy = 0; oy < 720; ++oy) {
+		const unsigned rem = ((2u * oy + 1u) * src_h) % 1440u;
+		const unsigned u = (rem * 256u + 720u) / 1440u;
+		const unsigned d = (u >= 128u) ? (u - 128u) : (128u - u);
+		const unsigned drop = (d * d * 135u) >> 14;
+		const unsigned scan_gain = std::max(120u, 255u > drop ? (255u - drop) : 120u);
+		const std::uint32_t scan_w = pack(scan_gain, scan_gain, scan_gain);
+
+		for (unsigned ox = 0; ox < 960; ++ox) {
+			std::uint32_t px = unmasked[oy * 1280 + 160 + ox];
+			if (crt == CpuHdmiCrtMode::grille || crt == CpuHdmiCrtMode::crt_full)
+				px = scale_px(px, grille[ox % 3]);
+			else if (crt == CpuHdmiCrtMode::shadow_mask)
+				px = scale_px(px, (oy & 1u) ? sm_o[(ox + 1u) % 3] : sm_e[ox % 3]);
+			if (scan_gain != 255u) px = scale_px(px, scan_w);
+			if (crt == CpuHdmiCrtMode::crt_full) {
+				const unsigned bx = ox / 4;
+				const std::uint32_t t0 = bloom_h[oy >= 4 ? oy - 4 : 0][bx];
+				const std::uint32_t t1 = bloom_h[oy >= 2 ? oy - 2 : 0][bx];
+				const std::uint32_t t2 = bloom_h[oy][bx];
+				const std::uint32_t t3 = bloom_h[std::min(719u, oy + 2u)][bx];
+				const std::uint32_t t4 = bloom_h[std::min(719u, oy + 4u)][bx];
+				std::uint32_t out_px = 0xFF000000u;
+				for (unsigned s = 0; s <= 16; s += 8) {
+					const unsigned sum = ((t0 >> s) & 0xFFu) + 4u * ((t1 >> s) & 0xFFu) +
+						6u * ((t2 >> s) & 0xFFu) + 4u * ((t3 >> s) & 0xFFu) + ((t4 >> s) & 0xFFu);
+					const unsigned halo = (((sum + 8u) >> 4) * 96u + 128u) >> 8;
+					const unsigned lit = std::min(255u, ((px >> s) & 0xFFu) + halo);
+					out_px |= (lit << s);
+				}
+				px = out_px;
+			}
+			(*dst)[oy * 1280 + 160 + ox] = px;
+		}
+	}
+}
+
+void TestCrtScalarReferenceAndScaleBandBitExact()
+{
+	CpuHdmiScaler scaler;
+	const CpuHdmiCrtMode crts[] = {
+		CpuHdmiCrtMode::none,
+		CpuHdmiCrtMode::scanlines,
+		CpuHdmiCrtMode::grille,
+		CpuHdmiCrtMode::shadow_mask,
+		CpuHdmiCrtMode::crt_full,
+	};
+	struct Case { unsigned w, h; CpuHdmiScaleMode scale; };
+	const Case cases[] = {
+		{720, 400, CpuHdmiScaleMode::bilinear},
+		{320, 400, CpuHdmiScaleMode::nearest},
+	};
+	for (const auto& c : cases) {
+		std::vector<std::uint32_t> src(800u * c.h, 0u);
+		for (unsigned y = 0; y < c.h; ++y) {
+			for (unsigned x = 0; x < c.w; ++x) {
+				// Include bright regions (>200) to exercise crt_full bloom + saturation.
+				const std::uint32_t r = ((x * 13u + y * 7u) % 256u);
+				const std::uint32_t g = ((x * 5u + y * 19u + 80u) % 256u);
+				const std::uint32_t b = ((x * 11u + y * 3u + 120u) % 256u);
+				src[y * 800u + x] = (r << 16) | (g << 8) | b;
+			}
+		}
+		std::vector<std::uint32_t> unmasked;
+		RefScaleFrame(src, c.w, c.h, c.scale, &unmasked);
+
+		for (CpuHdmiCrtMode crt : crts) {
+			std::vector<std::uint32_t> expected;
+			RefApplyCrt(unmasked, c.h, crt, &expected);
+
+			std::vector<std::uint32_t> full(kScanoutSlotWords, 0u);
+			scaler.ScaleFrame(src.data(), 800u, c.w, c.h, c.scale, crt, full.data(), 1280u);
+			for (std::size_t idx = 0; idx < kScanoutSlotWords; ++idx)
+				assert(full[idx] == expected[idx]);
+
+			// Verify ScaleBand across 8 stripes matches ScaleFrame bit-for-bit,
+			// with rows outside SourceRowsForBand poisoned.
+			std::vector<std::uint32_t> banded(kScanoutSlotWords, 0xFF000000u);
+			for (unsigned s = 0; s < 8; ++s) {
+				const unsigned oy0 = (s * 720u) / 8u;
+				const unsigned oy1 = ((s + 1u) * 720u) / 8u;
+				unsigned sy0 = 0, sy1 = 0;
+				CpuHdmiScaler::SourceRowsForBand(c.h, c.scale, crt, oy0, oy1, &sy0, &sy1);
+				assert(sy0 < sy1 && sy1 <= c.h);
+				std::vector<std::uint32_t> masked(src.size(), 0x00DEADBEEFu);
+				for (unsigned sy = sy0; sy < sy1; ++sy)
+					std::memcpy(&masked[sy * 800u], &src[sy * 800u], c.w * sizeof(std::uint32_t));
+				scaler.ScaleBand(masked.data(), 800u, c.w, c.h, c.scale, crt,
+					banded.data(), 1280u, oy0, oy1);
+			}
+			for (std::size_t idx = 0; idx < kScanoutSlotWords; ++idx)
+				assert(banded[idx] == full[idx]);
+		}
+	}
+}
+
+void TestWorkerStripeModeWithHardwareProgress()
+{
+	FakeCaptureRig rig;
+	CpuHdmiWorker worker;
+	CpuHdmiRequest req;
+	req.action = CpuHdmiAction::start;
+	req.mode = CpuHdmiDeliveryMode::stripe;
+	req.stripes = 8;
+	req.crt = CpuHdmiCrtMode::scanlines;
+	req.scale = CpuHdmiScaleMode::bilinear;
+	req.realtime = false;
+	req.poll_us = 25;
+	CpuHdmiStatus status;
+	assert(worker.Start(req, std::unique_ptr<CpuHdmiBackend>(new FakeCpuHdmiBackend(rig)), &status).ok());
+	assert(status.mode == CpuHdmiDeliveryMode::stripe);
+	assert(status.stripes == 8);
+	assert(status.crt == CpuHdmiCrtMode::scanlines);
+
+	// Frame 10 arrives progressively in 2 halves: wait for stripe rendering to start
+	// and stall at the halfway stripe before publishing the second half.
+	rig.WriteCaptureRows(0, 0, 200, 720, 0x00224466u);
+	rig.SetCaptureProgress(0, 10, true, 720, 400, 200);
+	for (int i = 0; i < 400 && worker.Status().stripes_rendered < 4; ++i)
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	std::this_thread::sleep_for(std::chrono::milliseconds(2));
+	rig.WriteCaptureRows(0, 200, 400, 720, 0x00224466u);
+	rig.SetCaptureProgress(0, 10, true, 720, 400, 400);
+	rig.CommitCapture(0, 10, 720, 400);
+
+	for (int i = 0; i < 400 && worker.Status().frames_presented < 1; ++i)
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	rig.PublishCapture(1, 11, 720, 400, 0x00664422u);
+	rig.SetCaptureProgress(1, 11, true, 720, 400, 400);
+	for (int i = 0; i < 400 && worker.Status().frames_presented < 2; ++i)
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+
+	const CpuHdmiStatus stopped = worker.Stop();
+	assert(stopped.state == "stopped");
+	assert(stopped.hardware_stripe_progress);
+	assert(stopped.frames_presented >= 2);
+	assert(stopped.stripes_rendered >= 16);
+	assert(stopped.stripe_wait.calls >= 1);
+	assert(stopped.stripe_to_scanout.calls >= 16);
+}
+
+void TestWorkerBeamModeWithRasterBeaconAndPoll()
+{
+	FakeCaptureRig rig;
+	rig.next_present_underflows.store(2);
+	rig.poll_underflows.store(10);
+	rig.SetRasterBeacon(1, 725); // vblank -> safe
+	CpuHdmiWorker worker;
+	CpuHdmiRequest req;
+	req.action = CpuHdmiAction::start;
+	req.mode = CpuHdmiDeliveryMode::beam;
+	req.stripes = 8;
+	req.crt = CpuHdmiCrtMode::grille;
+	req.realtime = false;
+	req.poll_us = 20;
+	CpuHdmiStatus status;
+	assert(worker.Start(req, std::unique_ptr<CpuHdmiBackend>(new FakeCpuHdmiBackend(rig)), &status).ok());
+
+	// Frame 1 uses initial single Present().
+	rig.SetCaptureProgress(0, 1, true, 320, 400, 400);
+	rig.CommitCapture(0, 1, 320, 400);
+	for (int i = 0; i < 400 && rig.present_calls.load() < 1; ++i)
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	assert(rig.present_calls.load() == 1);
+	rig.poll_underflows.store(15); // +5 underflows observed during beam frames -> cumulative 7
+
+	// Frame 2: hold raster right inside stripe 0 [0, 90) briefly, then move to safe vblank 725
+	// to prove beam_waits fires and never tears into an active stripe.
+	rig.SetRasterBeacon(2, 48);
+	rig.WriteCaptureRows(1, 0, 400, 320, 0x00ABCDEFu);
+	rig.SetCaptureProgress(1, 2, true, 320, 400, 400);
+	rig.CommitCapture(1, 2, 320, 400);
+	std::this_thread::sleep_for(std::chrono::milliseconds(3));
+	rig.SetRasterBeacon(2, 725);
+	for (int i = 0; i < 400 && worker.Status().frames_presented < 2; ++i)
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+
+	// Drive 15+ more beam frames to exercise periodic PollScanout underflow read.
+	for (std::uint32_t f = 3; f <= 18; ++f) {
+		const unsigned slot = f % 3u;
+		rig.WriteCaptureRows(slot, 0, 400, 320, 0x00112200u + f);
+		rig.SetCaptureProgress(slot, f, true, 320, 400, 400);
+		rig.CommitCapture(slot, f, 320, 400);
+		for (int i = 0; i < 200 && worker.Status().last_source_sequence < f; ++i)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+
+	const CpuHdmiStatus stopped = worker.Stop();
+	assert(stopped.state == "stopped");
+	assert(stopped.hardware_raster_beacon);
+	assert(stopped.frames_presented >= 17);
+	// Only the ONE initial Present() happens in beam mode!
+	assert(rig.present_calls.load() == 1);
+	assert(rig.poll_calls.load() >= 1);
+	assert(stopped.underflows == 7);
+	assert(stopped.beam_waits >= 1);
+	assert(stopped.min_beam_margin_lines > 0);
+}
+
+void TestWorkerBeamModeFallbackWithoutBeacon()
+{
+	FakeCaptureRig rig; // no RAST magic set -> must fall back cleanly to double-buffered Present
+	CpuHdmiWorker worker;
+	CpuHdmiRequest req;
+	req.action = CpuHdmiAction::start;
+	req.mode = CpuHdmiDeliveryMode::beam;
+	req.stripes = 4;
+	req.realtime = false;
+	req.poll_us = 25;
+	CpuHdmiStatus status;
+	assert(worker.Start(req, std::unique_ptr<CpuHdmiBackend>(new FakeCpuHdmiBackend(rig)), &status).ok());
+	rig.PublishCapture(0, 1, 720, 400, 0x00102030u);
+	for (int i = 0; i < 400 && worker.Status().frames_presented < 1; ++i)
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	rig.PublishCapture(1, 2, 720, 400, 0x00302010u);
+	for (int i = 0; i < 400 && worker.Status().frames_presented < 2; ++i)
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	const CpuHdmiStatus stopped = worker.Stop();
+	assert(!stopped.hardware_raster_beacon);
+	assert(stopped.frames_presented >= 2);
+	assert(rig.present_calls.load() >= 2);
+}
+
 } // namespace
 
 int main()
 {
 	TestScalerModesAndResolutions();
 	TestScaleBandBitExactWithScaleFrame();
+	TestCrtScalarReferenceAndScaleBandBitExact();
 	TestWorkerLifecycleSkippingAndTelemetry();
 	TestWorkerFailurePropagation();
+	TestWorkerStripeModeWithHardwareProgress();
+	TestWorkerBeamModeWithRasterBeaconAndPoll();
+	TestWorkerBeamModeFallbackWithoutBeacon();
 	std::puts("cpu_hdmi_test: passed");
 	return 0;
 }
