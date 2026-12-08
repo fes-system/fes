@@ -66,13 +66,17 @@ func (p *programService) startExecution(ctx context.Context, view ProgramService
 		program = p.plan.state.program
 	}
 	upload := program != nil && program.role == programRoleUploadShell
-	c64 := upload && program.identity.ProgrammingProfile == c64Profile
-	if c64 {
+	standard := program != nil && program.standardCore
+	hasFirmware := program != nil && ((!standard && upload) || program.hasFirmware)
+	c64 := upload && !standard && program.identity.ProgrammingProfile == c64Profile
+	if standard {
+		o.Scope = "nano-de25-standard-fetch-v1"
+	} else if c64 {
 		o.Scope = "nano-c64-fetch-v1"
 	} else if upload {
 		o.Scope = "nano-spectrum48-fetch-v1"
 	}
-	if c64 && len(program.disk) != 0 {
+	if !standard && c64 && len(program.disk) != 0 {
 		o.Scope = "nano-c64-fetch-d64-v1"
 		o.DiskBytes = uint32(len(program.disk))
 		budget, err := computer.C64DiskTransferBudget(len(program.disk), p.limits.Timeout)
@@ -82,7 +86,7 @@ func (p *programService) startExecution(ctx context.Context, view ProgramService
 		o.DiskLimitNS = int64(budget)
 		o.LimitNS += o.DiskLimitNS
 	}
-	if program != nil && len(program.tape) != 0 {
+	if !standard && program != nil && len(program.tape) != 0 {
 		o.Scope = "nano-computer-fetch-tape-v1"
 		tapeBudget := computer.TapeTransferBudget
 		if upload {
@@ -96,6 +100,26 @@ func (p *programService) startExecution(ctx context.Context, view ProgramService
 		}
 		o.TapeLimitNS = int64(budget)
 		o.LimitNS += o.TapeLimitNS
+	}
+	if standard {
+		if len(program.tape) != 0 {
+			o.TapeBytes = uint32(len(program.tape))
+			budget, err := standardMediaTransferBudget(program.media0Format, len(program.tape), p.limits.Timeout)
+			if err != nil {
+				return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
+			}
+			o.TapeLimitNS = int64(budget)
+			o.LimitNS += o.TapeLimitNS
+		}
+		if len(program.disk) != 0 {
+			o.DiskBytes = uint32(len(program.disk))
+			budget, err := standardMediaTransferBudget(program.media1Format, len(program.disk), p.limits.Timeout)
+			if err != nil {
+				return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
+			}
+			o.DiskLimitNS = int64(budget)
+			o.LimitNS += o.DiskLimitNS
+		}
 	}
 	start := p.limits.Now()
 	last := start
@@ -137,7 +161,7 @@ func (p *programService) startExecution(ctx context.Context, view ProgramService
 	if o.Before != o.Held {
 		return ProgramFetchObservation{}, fmt.Errorf("%w: fetches changed while held", ErrProgramExecution)
 	}
-	if upload {
+	if hasFirmware {
 		if err := run(func() error { return c.LoadInitialFirmware(ctx, program.firmware) }); err != nil {
 			return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
 		}
@@ -148,14 +172,18 @@ func (p *programService) startExecution(ctx context.Context, view ProgramService
 		if held != o.Held {
 			return ProgramFetchObservation{}, fmt.Errorf("%w: fetches changed during held firmware upload", ErrProgramExecution)
 		}
-		if o.TapeBytes != 0 || o.DiskBytes != 0 {
-			// Bind the tape transfer to a fresh Hold acknowledgement after ROM commands.
+		if o.TapeBytes != 0 || o.DiskBytes != 0 || standard {
+			// Bind media/ATA/persistence setup to a fresh Hold acknowledgement after ROM commands.
 			if err := run(func() error { return c.Hold(ctx) }); err != nil {
 				return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
 			}
 		}
 	}
-	if o.DiskBytes != 0 || o.TapeBytes != 0 {
+	if standard {
+		if err := p.setupStandardCore(ctx, controlDeadline, c, program, &o, &last, check, sample); err != nil {
+			return ProgramFetchObservation{}, errors.Join(ErrProgramExecution, err)
+		}
+	} else if o.DiskBytes != 0 || o.TapeBytes != 0 {
 		// SD is contained. Only bytes privately retained and admitted before
 		// configuration reach the existing CRC/ACK media transport. A failure
 		// leaves execution held and retires the owner; no Run or replay follows.

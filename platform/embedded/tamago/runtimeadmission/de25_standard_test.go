@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package runtimeadmission
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"strings"
+	"testing"
+
+	"github.com/DeanoC/FogCast/corepackage"
+	c "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
+	de25gen "github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission/de25generated"
+	g "github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission/generated"
+)
+
+func standardDescriptorFor(t *testing.T, core DE25StandardCore, fwSize int64) corepackage.Descriptor {
+	t.Helper()
+	var ifaces []corepackage.Interface
+	for _, s := range de25StandardShell {
+		if (!core.Gamepad && s.ID == c.FesComputerInterfaceGamepadPortsID) ||
+			(core.KeyEvents && s.ID == c.FesComputerInterfaceKeyboardHidID) {
+			continue
+		}
+		ifaces = append(ifaces, corepackage.Interface{ID: s.ID, Major: int64(s.Major), Minor: int64(s.Minor), Required: s.Required})
+	}
+	for _, s := range core.Interfaces {
+		ifaces = append(ifaces, corepackage.Interface{ID: s.ID, Major: int64(s.Major), Minor: int64(s.Minor), Required: s.Required})
+	}
+	d := corepackage.Descriptor{
+		Format: 2,
+		Core:   corepackage.Core{ID: core.ID, Name: core.ID, Version: "1.0.0", Description: "standard test"},
+		Target: corepackage.Target{
+			Platform:           de25gen.De25NanoProgrammingPlatform,
+			Device:             de25gen.De25NanoProgrammingDevice,
+			ProgrammingProfile: DE25LinuxComputerProfile,
+		},
+		Payload:    corepackage.Payload{File: "core.rbf", Size: 1024, SHA256: strings.Repeat("a", 64)},
+		ABI:        corepackage.Contract{ID: c.FesComputerABIID, Major: 1, Minor: int64(core.ABIMinor)},
+		Interfaces: ifaces,
+		Build: corepackage.Build{
+			ID:           "0123456789abcdef0123456789abcdef",
+			Repository:   "https://example.invalid/fes.git",
+			Revision:     strings.Repeat("b", 40),
+			RecipeSHA256: strings.Repeat("c", 64),
+			Toolchain:    "quartus-pro 26.3",
+		},
+	}
+	if fwSize > 0 {
+		d.Format = 3
+		sum := sha256.Sum256([]byte{1, 2, 3})
+		d.ROM = &corepackage.ROM{
+			ID:         "firmware",
+			Role:       "firmware",
+			SourceSize: fwSize,
+			File:       "rom-map.json",
+			Size:       128,
+			SHA256:     hex.EncodeToString(sum[:]),
+		}
+	}
+	return d
+}
+
+func TestDE25StandardCoresAdmissionParity(t *testing.T) {
+	cores := DE25StandardCores()
+	if len(cores) != 13 {
+		t.Fatalf("got %d standard cores, want 13", len(cores))
+	}
+	for _, core := range cores {
+		t.Run(core.ID, func(t *testing.T) {
+			d := standardDescriptorFor(t, core, core.FirmwareBytes[0])
+			if err := CheckDE25StandardComputerContract(d); err != nil {
+				t.Fatalf("CheckDE25StandardComputerContract failed: %v", err)
+			}
+			if err := checkContract(d); err != nil {
+				t.Fatalf("checkContract failed: %v", err)
+			}
+			minor, caps, ok := DE25StandardCoreCapabilities(core.ID)
+			if !ok || minor != core.ABIMinor || caps&c.FesComputerCapabilityVideoFixed720p60 == 0 {
+				t.Fatalf("invalid derived capabilities: minor=%d caps=%#x ok=%t", minor, caps, ok)
+			}
+			if core.FirmwareBytes[1] > 0 {
+				d2 := standardDescriptorFor(t, core, core.FirmwareBytes[1])
+				if err := CheckDE25StandardComputerContract(d2); err != nil {
+					t.Fatalf("alternate firmware size %d rejected: %v", core.FirmwareBytes[1], err)
+				}
+			}
+		})
+	}
+}
+
+func TestDE25StandardContractRejectionsAndPC386Capture(t *testing.T) {
+	pc386, ok := FindDE25StandardCore("fes.pc386")
+	if !ok {
+		t.Fatal("missing fes.pc386")
+	}
+	d := standardDescriptorFor(t, pc386, 0)
+	if !DeclaresDE25HPSWindow(d) || !DeclaresDE25AtaPaged(d) || DeclaresFirmwareUpload(d) {
+		t.Fatal("unexpected pc386 interface helpers")
+	}
+	d.Interfaces = append(d.Interfaces, corepackage.Interface{ID: PC386NativeCaptureID, Major: 1, Minor: 0, Required: false})
+	if err := CheckDE25StandardComputerContract(d); err != nil {
+		t.Fatalf("pc386 optional capture addon rejected: %v", err)
+	}
+	dBad := standardDescriptorFor(t, pc386, 0)
+	dBad.Interfaces = append(dBad.Interfaces, corepackage.Interface{ID: c.FesComputerInterfaceKeyboardHidID, Major: 1, Minor: 0, Required: true})
+	if got := ErrorCode(checkContract(dBad)); got != "unsupported_interface" {
+		t.Fatalf("dual keyboard got %s want unsupported_interface", got)
+	}
+	// Also test checkContract directly on a non-DE25-standard profile to verify
+	// computerContract enforces dual-keyboard rejection.
+	dGeneric := standardDescriptorFor(t, pc386, 0)
+	dGeneric.Target.Platform = "de10_nano"
+	dGeneric.Target.Device = "5CSEBA6U23I7"
+	dGeneric.Target.ProgrammingProfile = "fes-gp-v1"
+	dGeneric.Interfaces = append(dGeneric.Interfaces, corepackage.Interface{ID: c.FesComputerInterfaceKeyboardHidID, Major: 1, Minor: 0, Required: true})
+	if got := ErrorCode(computerContract(dGeneric)); got != "unsupported_interface" {
+		t.Fatalf("generic computerContract dual keyboard got %s want unsupported_interface", got)
+	}
+	if _, err := NewDE25Compatibility(); err != nil {
+		t.Fatalf("NewDE25Compatibility: %v", err)
+	}
+
+	menu := corepackage.Descriptor{
+		Format: 2,
+		Core:   corepackage.Core{ID: "fes.menu", Name: "MENU", Version: "1.0.0", Description: "menu"},
+		Target: corepackage.Target{
+			Platform:           de25gen.De25NanoProgrammingPlatform,
+			Device:             de25gen.De25NanoProgrammingDevice,
+			ProgrammingProfile: DE25LinuxMenuProfile,
+		},
+		Payload: corepackage.Payload{File: "core.rbf", Size: 1024, SHA256: strings.Repeat("a", 64)},
+		ABI:     corepackage.Contract{ID: g.FesApplicationABIID, Major: 1, Minor: 0},
+		Interfaces: []corepackage.Interface{
+			{ID: g.FesApplicationInterfaceVideoFixed720p60ID, Major: 1, Minor: 0, Required: true},
+			{ID: g.FesApplicationInterfaceVideoMenuDisplayID, Major: 1, Minor: 0, Required: true},
+			{ID: DE25ScanoutInterfaceID, Major: 1, Minor: 3, Required: true},
+		},
+		Build: corepackage.Build{
+			ID:           "0123456789abcdef0123456789abcdef",
+			Repository:   "https://example.invalid/fes.git",
+			Revision:     strings.Repeat("b", 40),
+			RecipeSHA256: strings.Repeat("c", 64),
+			Toolchain:    "quartus-pro 26.3",
+		},
+	}
+	if err := CheckDE25MenuContract(menu); err != nil {
+		t.Fatalf("CheckDE25MenuContract failed: %v", err)
+	}
+}
