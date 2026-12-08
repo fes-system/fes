@@ -73,7 +73,7 @@ module pcp5_exec #(
     span_t fp_latched_span;
     logic [6:0] fp_operand_span;
     assign wide_operand_active = fp_prepared || fp_word != 0;
-    // The high-clock adapter presents the saved packet count before its
+    // The AT adapter presents the saved packet count before its
     // translation/IRQ permit. That permit does not select the prefix or EA.
     wire [4:0] fcount = LATE_FP_ADMISSION ? fp_decode_count : insn_count;
     pcp5_fp_geometry_pkg::geometry_t fp_geometry;

@@ -18,15 +18,15 @@ void quake_open() {
 }
 
 void quake_sync() {
-    constexpr size_t page=4096;
-    for (size_t offset=0;offset<image.size();offset+=page) {
-        const size_t n=std::min(page,image.size()-offset);
-        const auto *live=window.at(IMAGE+uint32_t(offset));
-        if (!std::memcmp(live,image.data()+offset,n)) continue;
-        if (std::fseek(quake_disk.get(),long(offset),SEEK_SET) ||
-            std::fwrite(live,1,n,quake_disk.get())!=n)
+    // The DE25 window holds one ATA transfer sector. Keep the Stop baseline
+    // and dirty bitmap intact, including chunks the guest later restores.
+    for (size_t chunk = 0; chunk < paged_dirty.size(); ++chunk) {
+        if (!paged_dirty[chunk]) continue;
+        const size_t offset = chunk * CHUNK;
+        const size_t n = std::min<size_t>(CHUNK, paged_image.size() - offset);
+        if (std::fseek(quake_disk.get(), long(offset), SEEK_SET) ||
+            std::fwrite(paged_image.data() + offset, 1, n, quake_disk.get()) != n)
             throw std::runtime_error("failed writing the guest disk");
-        std::copy_n(live,n,image.data()+offset);
     }
     if (std::fflush(quake_disk.get())) throw std::runtime_error("failed flushing the guest disk");
 }

@@ -508,7 +508,7 @@ class RecipeDataTest(unittest.TestCase):
         self.assertEqual(self.load_document(document), recipes.FORMAT2_RECIPES)
         self.assertEqual(set(self.load_document(document, board='de25-nano')),
                          {'fes.menu', 'fes.zx81', 'fes.spectrum', 'fes.atari-st', 'fes.c64',
-                          'fes.pcxt-dos', 'fes.ramtest', 'fes.pc386'})
+                          'fes.pcxt-dos', 'fes.ramtest', 'fes.pc386', 'fes.pcp5'})
         variant = next(r for r in document['recipes'] if r.get('board') == 'de25-nano')
         # The same core/selection/environment names on different boards are
         # intentional. Duplicates within either board remain an error.

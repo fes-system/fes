@@ -42,6 +42,7 @@ module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0, REGISTERED_DECODE = 0) (
         operation_t op;
         logic [2:0] dst, src, base, index;
         logic [1:0] scale;
+        logic [4:0] shift_count;
         logic base_used, index_used, immediate, memory, store, byte_size, word_size, byte_src, word_src;
         logic [31:0] imm, displacement;
         logic writes_reg, memory_left, stack_access, rotate_right;
@@ -77,6 +78,9 @@ module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0, REGISTERED_DECODE = 0) (
         logic [3:0] immediate_bytes, pos, modrm_end;
         logic [127:0] tail;
         d = '0;
+        // U accepts only unprefixed register shifts. D1 shifts by one;
+        // C1 takes its count from the byte immediately after ModR/M.
+        d.shift_count = bytes[4] ? 5'd1 : bytes[20:16];
         operand_prefix = accept_operand_prefix && bytes[7:0] == 8'h66;
         if (operand_prefix) bytes = bytes >> 8;
         op = bytes[7:0];
@@ -433,6 +437,25 @@ module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0, REGISTERED_DECODE = 0) (
         return cond ^ cc[0];
     endfunction
 
+    // Can V read its branch condition from the architectural flags before
+    // U retires? INC/DEC preserve CF, SAHF preserves OF, and shifts with a
+    // zero count preserve every flag. ROR changes only CF and (for one) OF.
+    function automatic logic branch_flags_changed(input decoded_t d, input logic [2:0] condition_group);
+        case (d.op)
+            ADD,ADC,SUB,SBB,CMP,NEG_OP,TEST_OP,LAND,LOR,LXOR: return 1;
+            INC,DEC: return condition_group != 1;
+            SAHF_OP: return condition_group != 0;
+            SHL,SHR,SAR: begin
+                if (d.shift_count == 0) return 0;
+                if (d.rotate_right)
+                    return condition_group inside {3'd1,3'd3} ||
+                           (d.shift_count == 1 && condition_group inside {3'd0,3'd6,3'd7});
+                return condition_group != 0 || d.shift_count == 1;
+            end
+            default: return 0;
+        endcase
+    endfunction
+
     typedef struct packed {logic [31:0] value, flags;} result_t;
     function automatic result_t execute(input decoded_t d, input logic [31:0] f, input logic full_lane);
         result_t r;
@@ -459,7 +482,7 @@ module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0, REGISTERED_DECODE = 0) (
         subtract = d.op == SUB || d.op == CMP || d.op == SBB || d.op == DEC || d.op == NEG_OP;
         arithmetic = subtract || d.op == ADD || d.op == ADC || d.op == INC;
         shift = full_lane && (d.op == SHL || d.op == SHR || d.op == SAR);
-        count = b[4:0];
+        count = d.shift_count;
         right_fill = d.rotate_right ? a : {32{d.op == SAR && a[31]}};
         carry = (d.op == ADC || d.op == SBB) && f[0];
         sum = {1'b0,a} + {1'b0, (subtract ? ~b : b)} + {32'b0,(subtract ^ carry)};
@@ -586,6 +609,27 @@ module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0, REGISTERED_DECODE = 0) (
     logic [2:0] ud, vd;
     logic [31:0] vpc, nextpc, u_store_addr;
     logic patches_v, stack_limit;
+    // JE after TEST and equality/order branches after CMP can inspect the
+    // two dword operands directly. Other dependent branches issue at their
+    // own PC after U commits, keeping the ALU flag tree out of next PC.
+    wire direct_compare = !u.memory && !u.byte_size &&
+        ((u.op == TEST_OP && v.cc[3:1] == 2) ||
+         (u.op == CMP && v.cc[3:1] inside {3'd1,3'd2,3'd3,3'd6,3'd7}));
+    wire [31:0] compare_a = gpr[u.dst];
+    wire [31:0] compare_b = u.immediate ? u.imm : gpr[u.src];
+    wire compare_equal = compare_a == compare_b;
+    // Signed and unsigned relations differ only when the signs differ.
+    wire compare_less = compare_a[31] != compare_b[31] ? compare_a[31] == v.cc[3] :
+                                                         compare_a[30:0] < compare_b[30:0];
+    logic compare_condition;
+    always_comb case (v.cc[3:1])
+        3'd2: compare_condition = u.op == CMP ? compare_equal : (compare_a & compare_b) == 0;
+        3'd3,3'd7: compare_condition = compare_less || compare_equal;
+        default: compare_condition = compare_less;
+    endcase
+    wire v_branch_taken = direct_compare ? compare_condition ^ v.cc[0] : branch_taken(v.cc, eflags);
+    wire [31:0] v_fallthrough = vpc + {28'b0,v.len};
+    wire [31:0] v_target = v_fallthrough + v.imm;
     always_comb begin
         ud = reg_id(u.dst, u.byte_size);
         vd = reg_id(v.dst, v.byte_size);
@@ -606,6 +650,7 @@ module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0, REGISTERED_DECODE = 0) (
                  {1'b0,v.len} <= v_available &&
                  v.op != SHL && v.op != SHR && v.op != SAR && v.op != JMP_INDIRECT &&
                  !(u.memory && v.memory) && u.op != JCC && u.op != JMP && u.op != JMP_INDIRECT &&
+                 (v.op != JCC || direct_compare || !branch_flags_changed(u,v.cc[3:1])) &&
                  !(u.writes_reg && (v.reads[ud] || (v.writes_reg && ud == vd))) &&
                  !((v.op == ADC || v.op == SBB) && u.op != MOV && u.op != LEA);
         paired = issue && pair_eligible && !patches_v;
@@ -636,9 +681,7 @@ module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0, REGISTERED_DECODE = 0) (
         else if (u.op == JMP || u.op == CALL_NEAR || (u.op == JCC && branch_taken(u.cc, eflags)))
             nextpc = vpc + u.imm;
         if (paired) begin
-            nextpc = vpc + {28'b0,v.len};
-            if (v.op == JMP || (v.op == JCC && branch_taken(v.cc, ru.flags)))
-                nextpc = nextpc + v.imm;
+            nextpc = v.op == JMP || (v.op == JCC && v_branch_taken) ? v_target : v_fallthrough;
         end
     end
 

@@ -23,11 +23,42 @@ def cpu_files(revision):
     tree = revision + ":" + RTL.rstrip("/")
     names = subprocess.check_output(["git", "ls-tree", "--full-tree", "--name-only", tree],
                                     cwd=fit.MODULE, text=True).splitlines()
+    return ordered_cpu_files(names)
+
+
+def ordered_cpu_files(names):
+    """The CPU's SystemVerilog modules in the board's Qsys file order."""
     modules = {name for name in names if name.endswith(".sv")}
     if missing := set(AT_FILES) - modules:
         raise ValueError("missing CPU RTL: " + ", ".join(sorted(missing)))
     # Retain the original Qsys file order when replaying an older board.
     return (*AT_FILES, *sorted(modules - set(AT_FILES)))
+
+
+def select_boot(read, cpu):
+    """Read the P5 engine, its AT connection and the lean profile through read(path).
+
+    The diagnostic reads a Git revision; the fes.pcp5 producer reads its captured
+    source closure. Both stage the same files from the same bytes.
+    """
+    engine = {name: read(RTL + name) for name in cpu}
+    core, fp_derivations = fit.native_fp_sources(engine, read)
+    if "pcp5_page_map.sv" in cpu:
+        for name in COMMON_I386:
+            core[name] = read(pc.MISTEROSS + "cores/fes-common/rtl/i386/" + name)
+    core.update(engine)
+    adaptor = read(ADAPTOR)
+    bus = read(RTL + "pcp5_at_bus.svh")
+    connect = pc.board.module({ADAPTOR: adaptor}, ADAPTOR, "pcp5_selected_at_machine").connect
+    lean_source = read(LEAN)
+    lean_configure = pc.board.module({LEAN: lean_source}, LEAN, "pcp5_selected_lean_profile").configure
+    return {"core": core, "fp_derivations": fp_derivations, "adaptor": adaptor, "bus": bus, "connect": connect,
+            "lean_source": lean_source, "lean_configure": lean_configure}
+
+
+ADAPTOR = ROOT + "at_machine.py"
+LEAN = pc.BOARD + "pcp5/lean.py"
+COMMON_I386 = ("fes_i386_pkg.sv", "fes_i386_tlb.sv")
 
 
 def boot_netlist(sources, files, model, unused_cpu, *, connect, bus, core, lean_configure, elaborate, derivations,
@@ -62,6 +93,17 @@ def boot_netlist(sources, files, model, unused_cpu, *, connect, bus, core, lean_
     if mailboxes is not None:
         mailboxes.check_netlist(netlist)
     return netlist, evidence
+
+
+def add_core(files, derived, core, derivations, **classification):
+    """Add the native P5 sources to the pc386 standard component and record the motherboard."""
+    qsys = "fes_de25_pc386_standard_hw.tcl"
+    for name, data in core.items():
+        files[name] = data
+        files[qsys] += f"\nadd_fileset_file {name} SYSTEM_VERILOG PATH {name}\n".encode()
+    derived["pc386_system.v"].update(cpu="pcp5_at_cpu", x87="pcp5_fp", forks={}, **classification,
+                                     boot_motherboard_sha256=derivations)
+    return files, derived
 
 
 def verify_staged_display_reply(output, name, source, derived):
@@ -107,19 +149,9 @@ def stage(args, profile, replay):
         return subprocess.check_output(["git", "show", revision + ":" + path], cwd=fit.MODULE)
 
     cpu = cpu_files(revision)
-    engine = {name: read(RTL + name) for name in cpu}
-    core, fp_derivations = fit.native_fp_sources(engine, read)
-    if "pcp5_page_map.sv" in cpu:
-        for name in ("fes_i386_pkg.sv", "fes_i386_tlb.sv"):
-            core[name] = read(pc.MISTEROSS + "cores/fes-common/rtl/i386/" + name)
-    core.update(engine)
-    adaptor_path = ROOT + "at_machine.py"
-    adaptor = read(adaptor_path)
-    bus = read(RTL + "pcp5_at_bus.svh")
-    connect = pc.board.module({adaptor_path: adaptor}, adaptor_path, "pcp5_selected_at_machine").connect
-    lean_path = pc.BOARD + "pcp5/lean.py"
-    lean_source = read(lean_path)
-    lean_configure = pc.board.module({lean_path: lean_source}, lean_path, "pcp5_selected_lean_profile").configure
+    selected = select_boot(read, cpu)
+    core, fp_derivations, adaptor, bus = (selected[name] for name in ("core", "fp_derivations", "adaptor", "bus"))
+    connect, lean_source, lean_configure = (selected[name] for name in ("connect", "lean_source", "lean_configure"))
     mailboxes = None
     display_reply = None
     # Older retained target100 measurements still replay their original fabric
@@ -175,14 +207,7 @@ def stage(args, profile, replay):
 
     def component(sources, model):
         files, derived = standard(sources, model)
-        qsys = "fes_de25_pc386_standard_hw.tcl"
-        for name, data in core.items():
-            files[name] = data
-            files[qsys] += f"\nadd_fileset_file {name} SYSTEM_VERILOG PATH {name}\n".encode()
-        derived["pc386_system.v"].update(cpu="pcp5_at_cpu", x87="pcp5_fp", forks={},
-                                         diagnostic_classification=fit.BOOT_CLASS,
-                                         boot_motherboard_sha256=derivations)
-        return files, derived
+        return add_core(files, derived, core, derivations, diagnostic_classification=fit.BOOT_CLASS)
 
     def board_component(spec, sources, *, native=False, model=None):
         files, derived, display = standard_board(spec, sources, native=native, model=model)

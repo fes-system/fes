@@ -63,10 +63,13 @@ def main():
     name = 'quake-machine' if args.quake_bench else 'machine'
     selected = sources(sim.OUTPUT/(name+'-src')/'rtl')
     with clocks.select(build, args.clock) as selected_clock:
-        parameters = {**build.machine_parameters('486dx'), 'ROM_HEX': f'"{rom}"', 'I486': "1'b1"}
+        parameters = {**build.machine_parameters('486dx'), 'ROM_HEX': f'"{rom}"', 'I486': "1'b1",
+                      'VBE': f"1'b{build.VBE}"}
     # Empty optional debug outputs are intentional on this simulation top.
     verilator = os.environ.get('VERILATOR', 'verilator')
-    board_lint = (str(CORE/'sim/at_board_5054.vlt'),) if sim.verilator_supports_procassinit(verilator) else ()
+    board_lint = [CORE/'sim/at_board.vlt']
+    if sim.verilator_supports_procassinit(verilator):
+        board_lint.append(CORE/'sim/at_board_5054.vlt')
     bench_flags = f'-DFES_PC386_DE25 -DFES_PCP5_QUAKE -I{CORE}/sim' if args.quake_bench else '-DFES_PC386_DE25'
     if args.quake_bench:
         selected = (*selected, CORE/'sim/quake_pc_probe.sv')
@@ -88,7 +91,7 @@ def main():
                 if path not in dependencies:
                     dependencies.add(path)
                     todo.append(path)
-        inputs = [*sorted(dependencies), CORE/'sim/quake_system.inc', sim.CORE/'sim/system_tb.cpp',
+        inputs = [*sorted(dependencies), *board_lint, CORE/'sim/quake_system.inc', sim.CORE/'sim/system_tb.cpp',
                   sim.CORE/'sim/pc386_ddr_model.h', rom, Path(__file__)]
         digests = {p.name: sha(p) for p in inputs}
         if len(digests)!=len(inputs):
@@ -96,7 +99,8 @@ def main():
     sim.verilate(verilator, name, 'pc386_de25_sim', selected,
                  sim.CORE/'sim/system_tb.cpp', [], args.jobs, parameters,
                  include=(board.HERE/'generated',),
-                 flags=(*board_lint, '-Wno-TIMESCALEMOD', '-Wno-PINCONNECTEMPTY', '--prefix','Vpc386_system',
+                 flags=(*map(str, board_lint), '-Wno-TIMESCALEMOD', '-Wno-PINCONNECTEMPTY',
+                        f'-I{board.HERE / "generated"}', '--prefix','Vpc386_system',
                         '-CFLAGS',bench_flags), defines=('FES_PC386_DE25',) + ((define,) if define else ()))
     if args.quake_bench:
         binary = sim.OUTPUT/name/'obj/Vpc386_system'

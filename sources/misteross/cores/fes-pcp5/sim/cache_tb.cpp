@@ -9,7 +9,7 @@ struct CachedMachine : GuestMemory {
     unsigned reads=0, writes=0;
     std::vector<uint32_t> read_lines;
     // Separate from resettable measurement counters.
-    unsigned clock=0, return_at=0;
+    unsigned clock=0, return_at=0, read_delay=3;
     std::array<uint32_t,4> reply{};
     explicit CachedMachine(bool paired = true) {
         rtl.pair_enable=paired;
@@ -28,7 +28,12 @@ struct CachedMachine : GuestMemory {
             if (rtl.av_read) {
                 check(return_at<=clock,"multiple outstanding reads");
                 for (unsigned i=0;i<4;++i) reply[i]=word(a+4*i);
-                return_at=clock+3;
+                return_at=clock+read_delay;
+                if (read_delay==0) {
+                    rtl.av_rvalid=1;
+                    for (unsigned i=0;i<4;++i) rtl.av_rdata[i]=reply[i];
+                    rtl.eval();
+                }
                 ++reads;
                 read_lines.push_back(a);
             } else {
@@ -100,7 +105,35 @@ static void conflicting_store_miss() {
     check(std::count(m.read_lines.begin(),m.read_lines.end(),resident)==1, "conflicting store evicted a different tag");
 }
 
-static void dma_against_refill() {
+static void retire_after_refill(unsigned read_delay) {
+    CachedMachine m(false);
+    m.read_delay=read_delay;
+    constexpr uint32_t line=0x400;
+    m.word(line+7,0xc519a062);
+    m.bytes({0x0f,0xb7,0x05}); m.imm(line+7);    // MOVZX EAX, word [407h]
+    m.bytes({0x8b,0x0d}); m.imm(line+7);         // read the filled line again
+    m.bytes({0xa3}); m.imm(0x500);
+    m.bytes({0x89,0x0d}); m.imm(0x504);
+    m.bytes({0x0f,0x0b});
+    unsigned response_clock=0;
+    bool retired=false;
+    for (unsigned i=0;i<500 && !m.rtl.stopped;i++) {
+        const auto edge=m.clock;
+        m.step();
+        if (!m.read_lines.empty() && m.read_lines.back()==line && edge==m.return_at)
+            response_clock=edge;
+        if (m.rtl.retire_count && m.rtl.retire_pc0==0) {
+            check(response_clock && edge==response_clock+1,
+                  "cold load did not retire one clock after its Avalon response");
+            retired=true;
+        }
+    }
+    check(retired && m.rtl.stopped && m.word(0x500)==0xa062 && m.word(0x504)==0xc519a062,
+          "cold word or warm dword returned the wrong bytes");
+    check(std::count(m.read_lines.begin(),m.read_lines.end(),line)==1,"forwarded line was not cached");
+}
+
+static void dma_against_refill(bool on_response) {
     CachedMachine m;
     m.word(0x400,1);
     m.bytes({0xa1}); m.imm(0x400);
@@ -108,20 +141,24 @@ static void dma_against_refill() {
     m.bytes({0x0f,0x0b});
     bool snooped=false;
     for (unsigned i=0;i<500 && !m.rtl.stopped;i++) {
-        // DMA arrives while the stale pre-DMA snapshot is in flight.
+        // The stale snapshot must be dropped both before and on its return edge.
         m.rtl.snoop=0;
-        if (!snooped && m.return_at>m.clock && m.rtl.av_address==0x40) {
+        if (!snooped && (on_response ? m.return_at==m.clock : m.return_at>m.clock) && m.rtl.av_address==0x40) {
             m.word(0x400,2); m.rtl.snoop=1; m.rtl.snoop_line=0x40; snooped=true;
         }
         m.step();
     }
     check(m.rtl.stopped && snooped && m.word(0x500)==2,"stale DMA line escaped invalidation");
+    check(std::count(m.read_lines.begin(),m.read_lines.end(),0x400)==2,"discarded data was not refetched");
 }
 
 int main(int argc, char** argv) {
     try {
         split_and_self_modify();
-        dma_against_refill();
+        dma_against_refill(false);
+        dma_against_refill(true);
+        retire_after_refill(0);
+        retire_after_refill(3);
         resident_store();
         conflicting_store_miss();
         if (argc==2) benchmark<CachedMachine>(argv[1]);
