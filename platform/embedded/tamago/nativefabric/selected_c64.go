@@ -2,9 +2,9 @@
 package nativefabric
 
 import (
-	"github.com/DeanoC/FogCast/corepackage"
 	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
 	"github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission"
+	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
 const c64Profile = "de25-native-c64-v1"

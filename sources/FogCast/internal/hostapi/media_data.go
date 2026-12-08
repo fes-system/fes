@@ -3,7 +3,7 @@ package hostapi
 import (
 	"context"
 	"encoding/json"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 	"io"
 	"net/http"
 )

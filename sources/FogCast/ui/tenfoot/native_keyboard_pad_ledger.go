@@ -1,9 +1,9 @@
 package tenfoot
 
 import (
-	"github.com/DeanoC/FogCast/internal/localhid"
-	"github.com/DeanoC/FogCast/remoteinput"
-	"github.com/DeanoC/FogCast/ui/localfeed"
+	"github.com/fes-system/fes/sources/software/internal/localhid"
+	"github.com/fes-system/fes/sources/software/remoteinput"
+	"github.com/fes-system/fes/sources/software/ui/localfeed"
 )
 
 // This ledger is App-owned inert bookkeeping: it never writes a pad or opens

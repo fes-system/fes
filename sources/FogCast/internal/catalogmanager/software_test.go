@@ -17,9 +17,9 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/DeanoC/FogCast/appliance/software"
-	"github.com/DeanoC/FogCast/appliance/softwarecontrol"
-	"github.com/DeanoC/FogCast/corecatalog"
+	"github.com/fes-system/fes/sources/software/appliance/software"
+	"github.com/fes-system/fes/sources/software/appliance/softwarecontrol"
+	"github.com/fes-system/fes/sources/software/corecatalog"
 )
 
 func testSoftwareBundle(t *testing.T, board, version string, base ...string) (software.Release, []byte) {

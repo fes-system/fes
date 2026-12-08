@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DeanoC/FogCast/ui/inputmap"
-	"github.com/DeanoC/FogCast/ui/rooms"
+	"github.com/fes-system/fes/sources/software/ui/inputmap"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 func TestClampSafeAreaPct(t *testing.T) {

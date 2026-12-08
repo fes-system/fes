@@ -5,10 +5,10 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/DeanoC/FogCast/kitlease"
-	"github.com/DeanoC/FogCast/protocol"
 	"github.com/fes-system/fes/platform/embedded/tamago/agentapi"
 	"github.com/fes-system/fes/platform/embedded/tamago/mdns"
+	"github.com/fes-system/fes/sources/software/kitlease"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // programTarget observes the single local launcher. Its immutable owner came

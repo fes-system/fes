@@ -12,9 +12,9 @@ import (
 	"io"
 	"io/fs"
 
-	"github.com/DeanoC/FogCast/corecatalog"
-	"github.com/DeanoC/FogCast/corepackage"
 	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/sources/software/corecatalog"
+	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
 type stagedExportReader struct {

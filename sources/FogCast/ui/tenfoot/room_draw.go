@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DeanoC/FogCast/kitlease"
-	"github.com/DeanoC/FogCast/ui/gfx"
-	"github.com/DeanoC/FogCast/ui/rooms"
+	"github.com/fes-system/fes/sources/software/kitlease"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 const roomTexturePrefix = "room:"

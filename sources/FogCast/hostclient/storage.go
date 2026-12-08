@@ -10,8 +10,8 @@ import (
 	"net/url"
 	"strconv"
 
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/storage"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/storage"
 )
 
 type DriveInventory struct {

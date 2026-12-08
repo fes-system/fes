@@ -4,8 +4,8 @@ package runtimeadmission
 import (
 	"strings"
 
-	"github.com/DeanoC/FogCast/corepackage"
 	g "github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission/generated"
+	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
 // ProgrammingProfile is supplied by trusted platform integration. It describes

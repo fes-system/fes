@@ -3,7 +3,7 @@ package tenfoot
 import (
 	"context"
 	"fmt"
-	"github.com/DeanoC/FogCast/internal/testwait"
+	"github.com/fes-system/fes/sources/software/internal/testwait"
 	"image"
 	"image/png"
 	"io"
@@ -16,10 +16,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/ui/gfx"
-	"github.com/DeanoC/FogCast/ui/rooms"
-	"github.com/DeanoC/FogCast/ui/shared"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
+	"github.com/fes-system/fes/sources/software/ui/shared"
 )
 
 // libraryFixture is a household library with every readiness family the

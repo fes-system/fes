@@ -11,12 +11,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DeanoC/FogCast/appliance/software"
-	"github.com/DeanoC/FogCast/appliance/softwarecontrol"
-	"github.com/DeanoC/FogCast/fogcast"
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/internal/hostapi"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/appliance/software"
+	"github.com/fes-system/fes/sources/software/appliance/softwarecontrol"
+	"github.com/fes-system/fes/sources/software/fogcast"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/hostapi"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func TestHealthProjectsActiveSoftwareWithoutOperationDetails(t *testing.T) {

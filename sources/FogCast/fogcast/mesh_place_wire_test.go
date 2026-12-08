@@ -11,12 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/FogCast/internal/discovery"
-	"github.com/DeanoC/FogCast/internal/meshcontent"
-	"github.com/DeanoC/FogCast/internal/meshplace"
-	"github.com/DeanoC/FogCast/internal/meshpref"
-	"github.com/DeanoC/FogCast/targetclient"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/internal/discovery"
+	"github.com/fes-system/fes/sources/software/internal/meshcontent"
+	"github.com/fes-system/fes/sources/software/internal/meshplace"
+	"github.com/fes-system/fes/sources/software/internal/meshpref"
+	"github.com/fes-system/fes/sources/software/targetclient"
 )
 
 const (

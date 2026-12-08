@@ -47,7 +47,7 @@ class PlatformWorkspaceTests(unittest.TestCase):
             root = Path(temporary)
             platform_dir = write_tree(root / 'platform', {'go.mod': 'module github.com/fes-system/fes/platform\n\ngo 1.26.5\n'})
             appliance_dir = write_tree(root / 'FogCast' / 'appliance', {
-                'go.mod': 'module github.com/DeanoC/FogCast/appliance\n\ngo 1.26.5\n',
+                'go.mod': 'module github.com/fes-system/fes/sources/software/appliance\n\ngo 1.26.5\n',
                 'release.go': 'package appliance\n',
             })
             fogcast_cmd = write_tree(root / 'FogCast' / 'cmd' / 'fes-boot', {'main.go': 'package main\n'})
@@ -55,18 +55,18 @@ class PlatformWorkspaceTests(unittest.TestCase):
             text = workspace.read_text()
             self.assertIn(str(platform_dir), text)
             self.assertIn(str(appliance_dir), text)
-            self.assertIn('github.com/DeanoC/FogCast/appliance v0.0.0 =>', text)
+            self.assertIn('github.com/fes-system/fes/sources/software/appliance v0.0.0 =>', text)
             self.assertNotIn(str(fogcast_cmd), text)
             self.assertNotIn('FogCast/cmd/fes-boot', text)
             self.assertFalse((platform_dir / 'go.work').exists())
             self.assertFalse((ROOT / 'platform' / 'go.work').exists())
-            self.assertNotIn('replace github.com/DeanoC/FogCast/appliance', (platform_dir / 'go.mod').read_text())
+            self.assertNotIn('replace github.com/fes-system/fes/sources/software/appliance', (platform_dir / 'go.mod').read_text())
 
     def test_appliance_module_identity_changes_and_mismatch_is_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
-            first = write_tree(root / 'a', {'go.mod': 'module github.com/DeanoC/FogCast/appliance\n', 'release.go': 'package appliance\n'})
-            second = write_tree(root / 'b', {'go.mod': 'module github.com/DeanoC/FogCast/appliance\n', 'release.go': 'package appliance\nfunc Changed() {}\n'})
+            first = write_tree(root / 'a', {'go.mod': 'module github.com/fes-system/fes/sources/software/appliance\n', 'release.go': 'package appliance\n'})
+            second = write_tree(root / 'b', {'go.mod': 'module github.com/fes-system/fes/sources/software/appliance\n', 'release.go': 'package appliance\nfunc Changed() {}\n'})
             self.assertNotEqual(fes_platform.tree_identity(first), fes_platform.tree_identity(second))
             fes = write_tree(root / 'fes' / 'platform', {'go.mod': 'module github.com/fes-system/fes/platform\n'})
             record = fes_platform.platform_build_record(
@@ -80,7 +80,7 @@ class PlatformWorkspaceTests(unittest.TestCase):
             root = Path(temporary)
             (root / 'go.mod').write_text(
                 'module github.com/example/fogcast\n\n'
-                'require github.com/DeanoC/FogCast/appliance v0.0.0\n'
+                'require github.com/fes-system/fes/sources/software/appliance v0.0.0\n'
             )
             with self.assertRaisesRegex(ValueError, 'appliance module'):
                 fes_platform.selected_appliance(root)
@@ -178,7 +178,7 @@ class PlatformBuildTests(unittest.TestCase):
             self.assertNotIn(str(FOGCAST), encoded)
             self.assertNotRegex(encoded, r'/home/deano/')
             self.assertFalse((ROOT / 'platform' / 'go.work').exists())
-            self.assertNotIn('replace github.com/DeanoC/FogCast/appliance', (ROOT / 'platform' / 'go.mod').read_text())
+            self.assertNotIn('replace github.com/fes-system/fes/sources/software/appliance', (ROOT / 'platform' / 'go.mod').read_text())
 
     def test_build_rejects_platform_source_change_after_compile(self):
         if not (FOGCAST / 'appliance' / 'go.mod').is_file():
@@ -209,7 +209,7 @@ class SoftwareSupervisorBuildTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             write_tree(root / 'platform', {'go.mod': 'module github.com/fes-system/fes/platform\n\ngo 1.26.5\n'})
-            fogcast = write_tree(root / 'sources/FogCast', {'appliance/go.mod': 'module github.com/DeanoC/FogCast/appliance\n\ngo 1.26.5\n'})
+            fogcast = write_tree(root / 'sources/FogCast', {'appliance/go.mod': 'module github.com/fes-system/fes/sources/software/appliance\n\ngo 1.26.5\n'})
             with mock.patch.object(fes_platform.subprocess, 'check_output', return_value='/selected/go1.26.5\n') as probe, mock.patch.object(fes_platform.subprocess, 'run') as compile_go, mock.patch.object(appliance, 'validate_static_arm', return_value='a' * 64):
                 self.assertEqual(fes_platform.build_kit_software(root, fogcast, {}), 'a' * 64)
             self.assertEqual(probe.call_args.args[0], ['go', 'env', 'GOROOT'])
@@ -222,7 +222,7 @@ class SoftwareSupervisorBuildTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             write_tree(root / 'platform', {'go.mod': 'module github.com/fes-system/fes/platform\n\ngo 1.26.5\n'})
-            fogcast = write_tree(root / 'sources/FogCast', {'appliance/go.mod': 'module github.com/DeanoC/FogCast/appliance\n\ngo 1.26.5\n'})
+            fogcast = write_tree(root / 'sources/FogCast', {'appliance/go.mod': 'module github.com/fes-system/fes/sources/software/appliance\n\ngo 1.26.5\n'})
             with mock.patch.object(fes_platform.subprocess, 'check_output', return_value='/selected/go1.26.5\n'), \
                  mock.patch.object(fes_platform.subprocess, 'run') as compile_go, \
                  mock.patch.object(appliance, 'validate_static_arm', return_value='a' * 64) as validate:
@@ -241,7 +241,7 @@ class SoftwareSupervisorBuildTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             write_tree(root / 'platform', {'go.mod': 'module github.com/fes-system/fes/platform\n\ngo 1.26.5\n'})
-            fogcast = write_tree(root / 'sources/FogCast', {'appliance/go.mod': 'module github.com/DeanoC/FogCast/appliance\n\ngo 1.26.5\n'})
+            fogcast = write_tree(root / 'sources/FogCast', {'appliance/go.mod': 'module github.com/fes-system/fes/sources/software/appliance\n\ngo 1.26.5\n'})
             with mock.patch.object(fes_platform.subprocess, 'check_output', return_value='/selected/go1.26.5\n'), \
                  mock.patch.object(fes_platform.subprocess, 'run') as compile_go, \
                  mock.patch.object(appliance, 'validate_static_arm', return_value='b' * 64) as validate:

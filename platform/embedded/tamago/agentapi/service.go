@@ -13,8 +13,6 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/targethttp"
 	"github.com/fes-system/fes/platform/embedded/tamago/adv7513"
 	"github.com/fes-system/fes/platform/embedded/tamago/block"
 	"github.com/fes-system/fes/platform/embedded/tamago/gic"
@@ -23,6 +21,8 @@ import (
 	"github.com/fes-system/fes/platform/embedded/tamago/ota"
 	"github.com/fes-system/fes/platform/embedded/tamago/rtc"
 	"github.com/fes-system/fes/platform/embedded/tamago/wdt"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/targethttp"
 	"github.com/google/uuid"
 )
 

@@ -3,9 +3,9 @@ package joymatrix
 import (
 	"testing"
 
-	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/FogCast/internal/zx81keys"
-	"github.com/DeanoC/FogCast/remoteinput"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/internal/zx81keys"
+	"github.com/fes-system/fes/sources/software/remoteinput"
 )
 
 func TestDesired(t *testing.T) {

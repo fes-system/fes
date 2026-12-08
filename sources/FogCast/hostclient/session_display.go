@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // SessionDisplayCapable recognizes an active simple-computer, fes.computer or

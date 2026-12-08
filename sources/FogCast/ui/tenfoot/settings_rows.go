@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/DeanoC/FogCast/ui/theme"
+	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
 func (a *App) settingsSnapshotLocked() SettingsSnapshot {

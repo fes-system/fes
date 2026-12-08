@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DeanoC/FogCast/ui/rooms"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 func installedTestRoom(t *testing.T, root, id, title, script string) rooms.Pack {

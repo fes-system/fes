@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/remoteinput"
+	"github.com/fes-system/fes/sources/software/remoteinput"
 )
 
 // Every local exit route must require a fresh observation of this host's

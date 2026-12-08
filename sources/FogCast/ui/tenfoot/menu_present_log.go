@@ -6,7 +6,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/DeanoC/FogCast/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
 )
 
 // menuPresentLogPeriod bounds how often an animating menu writes a present

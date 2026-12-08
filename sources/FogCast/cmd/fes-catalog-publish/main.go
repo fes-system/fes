@@ -11,7 +11,7 @@ import (
 	"io"
 	"os"
 
-	"github.com/DeanoC/FogCast/internal/catalogpublish"
+	"github.com/fes-system/fes/sources/software/internal/catalogpublish"
 )
 
 func main() {

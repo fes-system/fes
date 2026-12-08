@@ -3,7 +3,7 @@ package tenfoot
 import (
 	"time"
 
-	"github.com/DeanoC/FogCast/remoteinput"
+	"github.com/fes-system/fes/sources/software/remoteinput"
 )
 
 func (a *App) coreOwnsPadInput() bool {

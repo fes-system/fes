@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/DeanoC/FogCast/ui/rooms"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 // Refresh discovery at a navigation boundary, rather than polling while rendering.

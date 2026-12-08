@@ -7,12 +7,12 @@ import (
 	"net/http"
 	"os"
 
-	"github.com/DeanoC/FogCast/catalog"
-	"github.com/DeanoC/FogCast/fogcast"
-	"github.com/DeanoC/FogCast/host"
-	"github.com/DeanoC/FogCast/internal/metadata"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/storage"
+	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/fogcast"
+	"github.com/fes-system/fes/sources/software/host"
+	"github.com/fes-system/fes/sources/software/internal/metadata"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/storage"
 )
 
 // Service is the host operation surface used by the privacy-safe application API.

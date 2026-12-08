@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/DeanoC/FogCast/internal/discovery"
+	"github.com/fes-system/fes/sources/software/internal/discovery"
 )
 
 // loadOrCreateTargetID returns the kit's stable node id. The persisted

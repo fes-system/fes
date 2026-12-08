@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/meshcontent"
+	"github.com/fes-system/fes/sources/software/internal/meshcontent"
 )
 
 // remoteReadTimeout bounds a slot, source, node, or slots read when the

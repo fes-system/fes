@@ -10,7 +10,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/DeanoC/FogCast/appliance/software"
+	"github.com/fes-system/fes/sources/software/appliance/software"
 )
 
 // ActivationReady checks the host only while the engine accepts a software

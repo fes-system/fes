@@ -3,7 +3,7 @@ package tenfoot
 import (
 	"testing"
 
-	"github.com/DeanoC/FogCast/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
 )
 
 func TestNormalizedGFXDefaultsToSDL(t *testing.T) {

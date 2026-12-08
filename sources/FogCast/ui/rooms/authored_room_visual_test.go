@@ -5,7 +5,7 @@ import (
 	"image"
 	"testing"
 
-	"github.com/DeanoC/FogCast/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
 )
 
 func TestSystemsControlsFitViewport(t *testing.T) {

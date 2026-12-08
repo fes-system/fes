@@ -7,8 +7,8 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/DeanoC/FogCast/appliance/software"
-	"github.com/DeanoC/FogCast/appliance/softwarecontrol"
+	"github.com/fes-system/fes/sources/software/appliance/software"
+	"github.com/fes-system/fes/sources/software/appliance/softwarecontrol"
 )
 
 // KitSoftwareIDHeader carries the release ID an install expects. The target

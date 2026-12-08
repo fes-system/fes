@@ -3,8 +3,8 @@ package rooms
 import (
 	"testing"
 
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/internal/discovery"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/discovery"
 )
 
 func TestExecuteAdvertisementDoesNotFlipReadyForUnboundTitle(t *testing.T) {

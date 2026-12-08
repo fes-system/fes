@@ -2,7 +2,7 @@ package fogcast
 
 import (
 	"errors"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // Stop stages are diagnostic context, never protocol phases or retry advice.

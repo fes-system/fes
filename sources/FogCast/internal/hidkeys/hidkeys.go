@@ -4,8 +4,8 @@
 package hidkeys
 
 import (
-	"github.com/DeanoC/FogCast/internal/zx81keys"
-	"github.com/DeanoC/FogCast/remoteinput"
+	"github.com/fes-system/fes/sources/software/internal/zx81keys"
+	"github.com/fes-system/fes/sources/software/remoteinput"
 )
 
 // Base is the start of the HID key-code range in FogCast input events. Code

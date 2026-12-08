@@ -3,9 +3,9 @@ package fogcast
 import (
 	"context"
 	"errors"
-	"github.com/DeanoC/FogCast/internal/discovery"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/targetclient"
+	"github.com/fes-system/fes/sources/software/internal/discovery"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/targetclient"
 	"github.com/pelletier/go-toml/v2"
 	"net/url"
 	"os"

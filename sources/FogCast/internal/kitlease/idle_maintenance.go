@@ -1,6 +1,6 @@
 package kitlease
 
-import contract "github.com/DeanoC/FogCast/kitlease"
+import contract "github.com/fes-system/fes/sources/software/kitlease"
 
 // QueueIdleMaintenance gives an already durable software intent priority at
 // the next unowned idle boundary. It neither revokes nor stops the current

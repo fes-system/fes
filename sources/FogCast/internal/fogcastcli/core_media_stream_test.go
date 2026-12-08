@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/catalog"
+	"github.com/fes-system/fes/sources/software/catalog"
 )
 
 type boundedMediaTestReader struct {

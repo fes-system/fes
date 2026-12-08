@@ -3,7 +3,7 @@ package tenfoot
 import (
 	"context"
 
-	"github.com/DeanoC/FogCast/hostclient"
+	"github.com/fes-system/fes/sources/software/hostclient"
 )
 
 // Settings sections, in the v1 order (docs/ux/references/v1/README.md,

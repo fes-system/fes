@@ -3,8 +3,8 @@ package targetclient
 import (
 	"context"
 	"errors"
-	"github.com/DeanoC/FogCast/kitlease"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/kitlease"
+	"github.com/fes-system/fes/sources/software/protocol"
 	"io"
 	"net/http"
 	"net/url"

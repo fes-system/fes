@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/DeanoC/FogCast/corecatalog"
+	"github.com/fes-system/fes/sources/software/corecatalog"
 )
 
 // Family returns the recorded entries whose catalog family_id is familyID

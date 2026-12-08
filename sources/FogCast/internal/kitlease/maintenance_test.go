@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	contract "github.com/DeanoC/FogCast/kitlease"
+	contract "github.com/fes-system/fes/sources/software/kitlease"
 	"golang.org/x/sys/unix"
 	"os"
 	"path/filepath"

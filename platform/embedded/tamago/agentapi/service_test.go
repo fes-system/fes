@@ -19,7 +19,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/protocol"
 	"github.com/fes-system/fes/platform/embedded/tamago/adv7513"
 	"github.com/fes-system/fes/platform/embedded/tamago/agentapi"
 	"github.com/fes-system/fes/platform/embedded/tamago/block"
@@ -30,6 +29,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/tamago/ota"
 	"github.com/fes-system/fes/platform/embedded/tamago/rtc"
 	"github.com/fes-system/fes/platform/embedded/tamago/wdt"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func setupTestLinkPair(t *testing.T) (linkSrv, linkCli *network.Link, macSrv string, macCli [6]byte, cleanup func()) {

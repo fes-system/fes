@@ -10,7 +10,7 @@ import (
 	"os"
 	"path/filepath"
 
-	release "github.com/DeanoC/FogCast/appliance"
+	release "github.com/fes-system/fes/sources/software/appliance"
 )
 
 // ConfirmedContext is the watchdog's confirmation boundary. True means this

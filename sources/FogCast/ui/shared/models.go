@@ -1,6 +1,6 @@
 package shared
 
-import "github.com/DeanoC/FogCast/hostclient"
+import "github.com/fes-system/fes/sources/software/hostclient"
 
 // These aliases keep the neutral UI helpers tied to the public host contract.
 // The hostclient package owns the wire models; shared only adds presentation

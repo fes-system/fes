@@ -5,7 +5,7 @@ import (
 	"crypto/subtle"
 	"time"
 
-	contract "github.com/DeanoC/FogCast/kitlease"
+	contract "github.com/fes-system/fes/sources/software/kitlease"
 )
 
 func (m *Manager) maintenanceActiveLocked() bool {
