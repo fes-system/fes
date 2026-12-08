@@ -51,9 +51,10 @@ module fes_holly_ta (
     logic signed [26:0] abx, aby, acx, acy, adx, ady;
     plane_t sprite_plane;
     logic signed [32:0] plane_vertex, plane_a, plane_ab, plane_ac;
-    logic signed [53:0] cross_products [6];
+    logic signed [53:0] cross_product, previous_cross_product;
     logic signed [54:0] area, weight_b, weight_c;
-    logic signed [87:0] plane_products [3];
+    logic signed [87:0] plane_product;
+    logic signed [88:0] plane_partial;
     logic [2:0] product_index;
     logic signed [26:0] cross_lhs, cross_rhs;
     logic signed [54:0] plane_lhs;
@@ -65,15 +66,34 @@ module fes_holly_ta (
 
     import fes_holly_coords::*;
 
-    function automatic logic [7:0] channel(input logic [31:0] bits);
-        logic [24:0] value;
-        value = magnitude(bits[30:0], 8);
-        if (bits[31])
-            return 0;
-        if (|value[24:8])
-            return 8'hff;
-        return value[7:0] == 0 ? 8'd0 : value[7:0] - 8'd1;
+    // Unsigned Q1.8, saturated at 1.0. Below 1.0, only the top seven
+    // fraction bits can contribute to the truncated integer.
+    function automatic logic [8:0] color_factor(input logic [15:0] high_word);
+        logic [7:0] exponent;
+        exponent = high_word[14:7];
+        if (high_word[15] || exponent < 119) return 9'd0;
+        if (exponent >= 127) return 9'd256;
+        return {1'b0,1'b1,high_word[6:0]} >> (3'd6 - exponent[2:0]);
     endfunction
+
+    // TA words arrive serially. Convert the previous accepted beat while
+    // receiving the next. INTERPRET consumes a split face-color packet on
+    // the same edge as the final byte shifts in, so it uses the shift input.
+    logic color_beat_valid;
+    logic [15:0] color_word;
+    logic [55:0] packet_colors;
+    wire [8:0] factor = color_factor(color_word);
+    wire [7:0] component = factor == 0 ? 8'd0 : factor[7:0] - 8'd1;
+    wire [63:0] next_colors = {packet_colors,component};
+    always_ff @(posedge clk) begin
+        color_beat_valid <= ready && valid;
+        color_word <= data[31:16];
+        if (color_beat_valid) begin
+            packet_colors <= next_colors[55:0];
+            vertex_intensity <= offset_intensity;
+            offset_intensity <= factor;
+        end
+    end
 
     function automatic logic [3:0] strip_length(input logic [1:0] mode);
         case (mode)
@@ -156,13 +176,6 @@ module fes_holly_ta (
                           words[2][14:13] <= 1 && words[2][7:6] == 3 &&
                           (!(|words[3][31:30]) || !words[3][26]) && words[3][29:27] <= 3'd2 &&
                           words[3][25:21] == 0;
-    function automatic logic [8:0] intensity_factor(input logic [31:0] value);
-        logic [24:0] scaled_component;
-        scaled_component = magnitude(value[30:0], 8);
-        return value[31] ? 9'd0 : |scaled_component[24:8] ? 9'd256 : {1'b0, scaled_component[7:0]};
-    endfunction
-    assign vertex_intensity = intensity_factor(words[6]);
-    assign offset_intensity = intensity_factor(words[7]);
     assign intensity_color[31:24] = face_color[31:24];
     assign intensity_offset[31:24] = face_offset[31:24];
     for (genvar lane = 0; lane < 3; ++lane) begin : intensity
@@ -197,8 +210,8 @@ module fes_holly_ta (
             endcase
         end
     end
-    wire signed [89:0] plane_numerator = 90'(plane_products[0]) +
-                                         90'(plane_products[1]) + 90'(plane_products[2]);
+    wire signed [54:0] cross_difference = 55'(previous_cross_product) - 55'(cross_product);
+    wire signed [89:0] plane_numerator = 90'(plane_partial) + 90'(plane_product);
     wire [55:0] divide_shifted = {remainder, quotient[89]};
     wire divide_bit = divide_shifted >= {1'b0,denominator};
     wire [55:0] divide_remainder = divide_bit ? divide_shifted - {1'b0,denominator} : divide_shifted;
@@ -247,13 +260,15 @@ module fes_holly_ta (
                 product_index <= 0;
             end
             SPRITE_PRODUCTS: begin
-                cross_products[product_index] <= cross_lhs * cross_rhs;
+                // Each determinant uses the two preceding products.
+                cross_product <= cross_lhs * cross_rhs;
+                previous_cross_product <= cross_product;
+                if (product_index == 2) area <= cross_difference;
+                if (product_index == 4) weight_b <= cross_difference;
                 product_index <= product_index + 1'b1;
             end
             SPRITE_WEIGHTS: begin
-                area <= 55'(cross_products[0]) - 55'(cross_products[1]);
-                weight_b <= 55'(cross_products[2]) - 55'(cross_products[3]);
-                weight_c <= 55'(cross_products[4]) - 55'(cross_products[5]);
+                weight_c <= cross_difference;
                 product_index <= 0;
             end
             SPRITE_PLANE: begin
@@ -265,7 +280,10 @@ module fes_holly_ta (
                 product_index <= product_index == 2 ? 3'd0 : product_index + 1'b1;
             end
             SPRITE_WEIGHT_PLANE: begin
-                plane_products[product_index[1:0]] <= plane_lhs * plane_rhs;
+                // Accumulate the previous product while issuing the next.
+                // DIV_LOAD sees the first two terms in partial and the last in product.
+                plane_product <= plane_lhs * plane_rhs;
+                plane_partial <= product_index == 0 ? '0 : 89'(plane_numerator);
                 product_index <= product_index + 1'b1;
             end
             SPRITE_DIV_LOAD: begin
@@ -301,8 +319,7 @@ module fes_holly_ta (
         case (state)
             RECEIVE: if (valid) words[beat] <= data;
             INTERPRET: if (color_second) begin
-                face_color <= {channel(words[0]), channel(words[1]), channel(words[2]), channel(words[3])};
-                face_offset <= {channel(words[4]), channel(words[5]), channel(words[6]), channel(words[7])};
+                {face_color, face_offset} <= next_colors;
             end
             CONVERT, SPRITE_CONVERT: if (state == CONVERT && global_header) begin
                 // Dummy headers in empty lists do not need renderable modes.
@@ -318,16 +335,14 @@ module fes_holly_ta (
                 tcw <= words[3];
                 intensity_mode <= words[0][5];
                 uv16 <= words[0][0];
-                face_color <= sprite_header ? words[4] :
-                    {channel(words[4]), channel(words[5]), channel(words[6]), channel(words[7])};
+                face_color <= sprite_header ? words[4] : packet_colors[31:0];
                 float_color_mode <= words[0][4];
             end else begin
                 scaled_x <= scaled(vert_x, 4);
                 scaled_y <= scaled(vert_y, 4);
                 finite_position <= vert_x[30:23] != 8'hff && vert_y[30:23] != 8'hff &&
                                    vert_z[30:23] != 8'hff;
-                decoded_argb <= float_color_mode ?
-                    {channel(words[4]), channel(words[5]), channel(words[6]), channel(words[7])} :
+                decoded_argb <= float_color_mode ? packet_colors[31:0] :
                     intensity_mode ? intensity_color : words[6];
                 decoded_offset <= intensity_mode ? intensity_offset : words[7];
             end
