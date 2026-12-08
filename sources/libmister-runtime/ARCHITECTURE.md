@@ -1717,3 +1717,22 @@ Recording Stop reaps the reader and releases its views without stopping the
 core. Core Stop, fault or replacement retires the reader before releasing the
 owner's grant under the existing held/drained window rule. The kernel revokes
 the released window and the next launch allocates a different grant.
+
+## DE25 CPU HDMI capture-to-scanout
+
+For an active DE25 `fes.pc386` session declaring `fes.capture.pc386-native`
+1.0 and `fes.video.session-display` 1.0, `Runtime::CpuHdmi` manages an
+in-process `CpuHdmiWorker` (`src/linux/cpu_hdmi.cpp`) controlled over protocol 2
+(`cpu_hdmi_start`, `cpu_hdmi_status`, `cpu_hdmi_stop`) and the `mister-runtime`
+CLI (`cpu-hdmi-start`, `cpu-hdmi-status`, `cpu-hdmi-stop`). On start, it ensures
+the session display plane is shown with game focus, pins its thread (by default
+to the highest CPU in process affinity with optional `SCHED_FIFO`), opens the
+capture and scanout shared `mmap` views while closing both descriptors
+immediately, and scales newest valid `FVC1` slots (nearest or bilinear, opaque
+alpha `0xFF`, `960x720` inside `1280x720`) directly into `de25-dma` back slots.
+Scanout completion uses `Hardware::PresentMenuSlotPaced` and
+`LinuxDe25Menu::PollScanout`, which polls only kernel `FES_DE25_DMA_POLL` without
+GP `ReadInfo` transactions. While active, external `BeginMenuFrame` and
+`ShareMenuWindow` calls are refused as busy; launcher focus switches, display
+hide, core `Stop`, faults, or worker failures synchronously stop the worker and
+unmap both views before releasing kernel grants.

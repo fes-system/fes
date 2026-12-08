@@ -127,6 +127,7 @@ public:
  Error DuplicateNativeCaptureWindow(int*) override;
  Error MenuBackSlot(std::uint8_t*) const override;
  Error PresentMenuSlot(std::uint8_t,const MenuDraw&,MenuDisplayInfo*) override;
+ Error PresentMenuSlotPaced(std::uint8_t,std::uint32_t,MenuDisplayInfo*) override;
 	Error FlushSave() override;
 	Error FlushFaultSave() override;
 	bool HasPersistentCartridge() const override { return bool(cartridge_backup_); }
@@ -193,6 +194,7 @@ private:
  bool ReadIdleDisplayLive(MenuDisplayLive*);
  void LogIdleDisplayLive(const MenuDisplayLive&);
  Error FailMenuPresent(const Error&);
+ Error PresentMenuSlotInternal(std::uint8_t,const MenuDraw&,std::uint32_t,bool,MenuDisplayInfo*);
  Error ReleaseControllers();
  MenuDisplay* menu_display_;
  MenuMemory* menu_window_;

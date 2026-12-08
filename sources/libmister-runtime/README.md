@@ -511,3 +511,11 @@ The DE25 PC/XT has J8G HIL diagnostics booting FreeDOS from its bound disk
 The `native_hardware_test --session-display` selection runs the allocated MENU
 and retained/fresh-slot session lifecycle regressions without unrelated core
 fixtures. It uses injected hardware and is not native-board acceptance.
+
+Opt-in DE25 `fes.pc386` CPU HDMI presentation (`cpu-hdmi-start`,
+`cpu-hdmi-status`, `cpu-hdmi-stop`) maps the kernel owner's `FVC1` capture
+slots read-only and scales frames on an isolated worker thread directly into the
+allocated `de25-dma` session scanout slots (`PixelFormatPremultipliedRgba`),
+reporting stage timings and frame counters without modifying existing `status`
+fields. This software-first path has host software and sanitizer coverage only;
+physical Kit D25 (`de25-j8g`) measurement and acceptance remain pending.

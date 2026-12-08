@@ -1835,10 +1835,49 @@ void TestMediaDataRecordProtocol()
 	assert(mister::daemon::EncodeResponse(2, true, Status{}, "fixture").find("media_data") == std::string::npos);
 }
 
+void TestCpuHdmiProtocolParsingAndEncoding()
+{
+	Request req;
+	assert(Parse(R"({"protocol":2,"operation":"cpu_hdmi_start"})", &req).ok());
+	assert(req.operation == Operation::cpu_hdmi &&
+		req.cpu_hdmi.action == mister::CpuHdmiAction::start &&
+		req.cpu_hdmi.scale == mister::CpuHdmiScaleMode::bilinear &&
+		req.cpu_hdmi.cpu == -1 && req.cpu_hdmi.realtime && req.cpu_hdmi.poll_us == 100);
+	assert(Parse(R"({"protocol":2,"operation":"cpu_hdmi_start","scale":"nearest","cpu":3,"realtime":false,"poll_us":250})", &req).ok());
+	assert(req.cpu_hdmi.scale == mister::CpuHdmiScaleMode::nearest &&
+		req.cpu_hdmi.cpu == 3 && !req.cpu_hdmi.realtime && req.cpu_hdmi.poll_us == 250);
+	assert(Parse(R"({"protocol":2,"operation":"cpu_hdmi_status"})", &req).ok());
+	assert(req.cpu_hdmi.action == mister::CpuHdmiAction::status);
+	assert(Parse(R"({"protocol":2,"operation":"cpu_hdmi_stop"})", &req).ok());
+	assert(req.cpu_hdmi.action == mister::CpuHdmiAction::stop);
+
+	ExpectError(R"({"protocol":2,"operation":"cpu_hdmi_start","scale":"cubic"})", ErrorCode::invalid_request);
+	ExpectError(R"({"protocol":2,"operation":"cpu_hdmi_start","cpu":64})", ErrorCode::invalid_request);
+	ExpectError(R"({"protocol":2,"operation":"cpu_hdmi_start","poll_us":5})", ErrorCode::invalid_request);
+	ExpectError(R"({"protocol":2,"operation":"cpu_hdmi_start","unknown":1})", ErrorCode::invalid_request);
+	ExpectError(R"({"protocol":2,"operation":"cpu_hdmi_status","scale":"nearest"})", ErrorCode::invalid_request);
+
+	Status status;
+	status.state = State::running_development;
+	assert(mister::daemon::EncodeResponse(2, true, status, "fixture").find("\"cpu_hdmi\"") == std::string::npos);
+	mister::CpuHdmiStatus cpu_hdmi;
+	cpu_hdmi.state = "running";
+	cpu_hdmi.scale = mister::CpuHdmiScaleMode::nearest;
+	cpu_hdmi.cpu = 3;
+	cpu_hdmi.poll_us = 100;
+	cpu_hdmi.frames_presented = 42;
+	const std::string encoded = mister::daemon::EncodeResponse(2, true, status, "fixture",
+		nullptr, nullptr, nullptr, nullptr, nullptr, &cpu_hdmi);
+	assert(encoded.find("\"cpu_hdmi\":{\"state\":\"running\"") != std::string::npos);
+	assert(encoded.find("\"scale\":\"nearest\"") != std::string::npos);
+	assert(encoded.find("\"frames_presented\":42") != std::string::npos);
+}
+
 int main(int argc, char** argv)
 {
  TestDreamcastWipProtocol();
  TestNativeCaptureProtocol();
+ TestCpuHdmiProtocolParsingAndEncoding();
  TestMediaDataRecordProtocol();
  TestDeveloperPartsProtocol();
  TestLibraryDiskProtocol();
