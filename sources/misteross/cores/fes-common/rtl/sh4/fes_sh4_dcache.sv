@@ -33,12 +33,15 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
     state_t state;
     (* ramstyle = "M20K" *) logic [31:0] words [0:4095];
     (* ramstyle = "M20K" *) logic [21:0] tags [0:511];
-    logic [511:0] valid_lines, dirty_lines;
+    // A bit per line records whether RAM contains metadata from this epoch.
+    // Resetting this bitmap invalidates both metadata bits at once.
+    logic [511:0] metadata_present;
+    (* ramstyle = "M20K, no_rw_check" *) logic valid_lines [0:511];
+    (* ramstyle = "M20K, no_rw_check" *) logic dirty_lines [0:511];
+    logic metadata_present_q, line_valid_raw, line_dirty_raw;
     logic write_valid, write_dirty, valid_value, dirty_value;
     logic [31:2] saved_addr;
     logic [13:2] saved_index;
-    wire [31:0] metadata_write_bank = 32'b1 << saved_index[13:9];
-    wire [15:0] metadata_write_line = 16'b1 << saved_index[8:5];
     logic saved_array, saved_data_array, saved_assoc, array_tag_write;
     logic [3:0] saved_wstrb;
     logic [31:0] saved_wdata, word_q;
@@ -54,6 +57,8 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
     logic [31:0] ram_write_data;
     logic [3:0] ram_write_mask;
 
+    assign line_valid_q = metadata_present_q && line_valid_raw;
+    assign line_dirty_q = metadata_present_q && line_dirty_raw;
     assign ready = state == IDLE;
     assign complete = state == DONE;
     assign lookup = request && ready;
@@ -120,8 +125,9 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
             word_q <= words[ram_read_addr];
         if (lookup) begin
             tag_q <= tags[index[13:5]];
-            line_valid_q <= valid_lines[index[13:5]];
-            line_dirty_q <= dirty_lines[index[13:5]];
+            metadata_present_q <= metadata_present[index[13:5]];
+            line_valid_raw <= valid_lines[index[13:5]];
+            line_dirty_raw <= dirty_lines[index[13:5]];
         end
 
         for (int lane = 0; lane < 4; lane++) begin
@@ -132,20 +138,19 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
             tags[saved_index[13:5]] <= array_tag_write ? {3'b0, saved_wdata[28:10]} : saved_addr[31:10];
     end
 
-    // The following state applies a queued metadata update before the next
-    // lookup. saved_index remains the line's index through that edge.
-    for (genvar bank = 0; bank < 32; bank++) begin : metadata_bank
-        for (genvar line = 0; line < 16; line++) begin : metadata_line
-            always_ff @(posedge clk) begin
-                if (reset || invalidate_all) begin
-                    valid_lines[16*bank+line] <= 0;
-                    dirty_lines[16*bank+line] <= 0;
-                end else if (metadata_write_bank[bank] && metadata_write_line[line]) begin
-                    if (write_valid) valid_lines[16*bank+line] <= valid_value;
-                    if (write_dirty) dirty_lines[16*bank+line] <= dirty_value;
-                end
-            end
+    // A first update after reset initializes the other bit to zero. This
+    // preserves indexed reads of dirty even when valid is clear.
+    always_ff @(posedge clk) begin
+        if (!reset && !invalidate_all) begin
+            if (write_valid || (write_dirty && !metadata_present[saved_index[13:5]]))
+                valid_lines[saved_index[13:5]] <= write_valid && valid_value;
+            if (write_dirty || (write_valid && !metadata_present[saved_index[13:5]]))
+                dirty_lines[saved_index[13:5]] <= write_dirty && dirty_value;
         end
+        if (reset || invalidate_all)
+            metadata_present <= '0;
+        else if (write_valid || write_dirty)
+            metadata_present[saved_index[13:5]] <= 1'b1;
     end
 
     always_ff @(posedge clk) begin
