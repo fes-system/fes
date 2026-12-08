@@ -59,12 +59,17 @@ module fes_holly_mip_affine (
         return window[16:1] + 16'(window[0]);
     endfunction
 
-    wire [5:0] area_top = top({1'b0,mags[0]});
-    wire [5:0] uv_top = top({1'b0,merged});
+    // Footprint normalization is only consumed in SQUARES. Reuse its
+    // two priority encoders in COMPARE after the squared gradient is ready.
+    wire compare_tops = state == COMPARE;
+    wire [5:0] shared_area_top = top(compare_tops ? 48'(grad) : {1'b0,mags[0]});
+    wire [5:0] shared_uv_top = top(compare_tops ? 48'(depth) : {1'b0,merged});
+    wire [5:0] area_top = shared_area_top;
+    wire [5:0] uv_top = shared_uv_top;
     wire [5:0] wshift = area_top > 14 ? area_top-6'd14 : 6'd0;
     wire [5:0] gshift = uv_top > 14 ? uv_top-6'd14 : 6'd0;
     wire [15:0] scaled = resize(mags[issue],issue == 0 ? wshift : gshift);
-    wire [5:0] lhs_top = top(48'(grad)), rhs_top = top(48'(depth));
+    wire [5:0] lhs_top = shared_area_top, rhs_top = shared_uv_top;
     wire lhs_ge = lhs_top >= rhs_top;
     wire [5:0] align = lhs_ge ? lhs_top-rhs_top : rhs_top-lhs_top;
     wire [39:0] aligned = (lhs_ge ? depth : grad) << align;
