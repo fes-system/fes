@@ -727,7 +727,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 		++status_.frames_presented;
 		status_.source_frames_observed += dist;
 		if (dist > 1) status_.source_frames_skipped += dist - 1;
-		status_.underflows = info.underflows;
+		status_.underflows += info.underflows;
 		status_.source_width = frame.width;
 		status_.source_height = frame.height;
 		status_.last_source_sequence = frame.sequence;

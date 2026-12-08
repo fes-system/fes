@@ -121,6 +121,7 @@ struct FakeCaptureRig {
 	std::atomic<bool> fail_present{false};
 	std::atomic<bool> race_next_back_slot{false};
 	std::atomic<unsigned> present_calls{0};
+	std::atomic<std::uint32_t> next_present_underflows{0};
 	std::mutex publish_mutex;
 
 	FakeCaptureRig()
@@ -193,6 +194,7 @@ public:
 		rig_.present_calls.fetch_add(1);
 		*info = {};
 		info->displayed_sequence = seq;
+		info->underflows = rig_.next_present_underflows.exchange(0);
 		info->submit_us = 25;
 		info->scanout_wait_us = 1000;
 		return {};
@@ -222,7 +224,9 @@ void TestWorkerLifecycleSkippingAndTelemetry()
 	std::this_thread::sleep_for(std::chrono::milliseconds(10));
 	assert(worker.Status().frames_presented == 0);
 
-	// Publish frame 100, then burst 101..103 to verify newest-frame selection & skip counting.
+	// Publish frame 100 with an isolated 3 underflows, then burst 101..103 cleanly to verify
+	// cumulative underflow preservation and newest-frame selection.
+	rig.next_present_underflows.store(3);
 	rig.PublishCapture(1, 100, 320, 400, 0x00102030u);
 	for (int i = 0; i < 200 && rig.present_calls.load() < 1; ++i)
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -251,6 +255,7 @@ void TestWorkerLifecycleSkippingAndTelemetry()
 	assert(live.frames_presented >= 2);
 	assert(live.source_frames_skipped >= 2);
 	assert(live.slot_races >= 1);
+	assert(live.underflows == 3);
 	assert(live.source_width == 320 && live.source_height == 400);
 	assert(live.capture_wait.calls >= 2);
 	assert(live.scale_write.calls >= 2);
