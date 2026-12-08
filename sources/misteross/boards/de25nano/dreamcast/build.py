@@ -47,6 +47,12 @@ HOLLY_GOURAUD_ROM = "color-seeds.hex"
 MMU_CAM_POLICY = "de25-explicit-32x2x33-m20k-v1"
 MMU_CAM_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DE25_MMU_CAM_M20K=1"
 MMU_CAM_RTL = "fes_sh4_mmu.sv"
+ICACHE_VALIDITY_KEY = "sh4_icache_validity_storage"
+ICACHE_VALIDITY_SHA_KEY = "sh4_icache_validity_rtl_sha256"
+ICACHE_VALIDITY_POLICY = "de25-explicit-16x16x1-tdp-m20k-v1"
+ICACHE_VALIDITY_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DE25_ICACHE_VALIDITY_TDP=1"
+ICACHE_VALIDITY_RTL = "fes_sh4_icache.sv"
+ICACHE_VALIDITY_RTL_SHA256 = "6b31b45a61db98ec28d86ed1394a1934435de1cc3df41caea7ba5ee812003a44"
 GDROM_SNAPSHOT_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DE25_GDROM_SNAPSHOT_M20K=1"
 GDROM_SNAPSHOT_STORAGE = "de25-explicit-18x32-m20k-v1"
 GAPC_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DC_GAPC_DIAGNOSTIC=1"
@@ -820,15 +826,23 @@ def machine_pll_bytes(pll, display):
     return pll
 
 
+def icache_validity_record(digest):
+    if not isinstance(digest, str) or not re.fullmatch(r"[a-f0-9]{64}", digest) or digest != ICACHE_VALIDITY_RTL_SHA256:
+        raise ValueError("unreviewed Dreamcast I-cache validity RTL")
+    return {ICACHE_VALIDITY_KEY: ICACHE_VALIDITY_POLICY, ICACHE_VALIDITY_SHA_KEY: digest}
+
+
 def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=False, native_aica=False,
             aica_sdram=False, hps_boot=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False,
-            mmu_cam_m20k=False, holly_stream_reciprocal=False, holly_gouraud_reciprocal=False, gdrom_copy_publish_storage=False):
+            mmu_cam_m20k=False, icache_validity_tdp=False, holly_stream_reciprocal=False, holly_gouraud_reciprocal=False, gdrom_copy_publish_storage=False):
     if gdrom_copy_publish_storage and not (managed and board_gdrom and aica_wave_service):
         raise ValueError("GD-ROM copy-on-publish requires the private managed wave profile")
     if holly_gouraud_reciprocal and not (managed and holly_stream_reciprocal):
         raise ValueError("Holly Gouraud reciprocal requires the private managed streaming sampler")
     if holly_stream_reciprocal and not managed:
         raise ValueError("Holly stream reciprocal requires a private managed Dreamcast project")
+    if icache_validity_tdp and not managed:
+        raise ValueError("I-cache validity TDP requires a private managed Dreamcast project")
     if mmu_cam_m20k and not managed:
         raise ValueError("MMU CAM M20K requires a private managed Dreamcast project")
     if gapc_diagnostic and not (managed and board_gdrom and hps_boot):
@@ -965,6 +979,7 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
           ("machine_pll.ip", "agilex_reset_release.ip", b_ip, "ip/EMIF_Qsys/EMIF_Qsys_reset_in.ip")),
         *(["set_global_assignment -name IP_FILE av_pll.ip"] if aica_audio else []),
         *([MMU_CAM_MACRO] if mmu_cam_m20k else []),
+        *([ICACHE_VALIDITY_MACRO] if icache_validity_tdp else []),
         *([HOLLY_RECIPROCAL_MACRO] if holly_stream_reciprocal else []),
         *([HOLLY_GOURAUD_MACRO] if holly_gouraud_reciprocal else []),
         *([GDROM_SNAPSHOT_MACRO] if aica_wave_service else []),
@@ -982,6 +997,8 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
         "vendor_sha256": hps.digest(archive),
         "reference": ramtest.VENDOR_PREFIX,
         **({"sh4_mmu_cam_storage": MMU_CAM_POLICY} if mmu_cam_m20k else {}),
+        **(icache_validity_record(sha256((directory / ICACHE_VALIDITY_RTL).read_bytes()).hexdigest())
+           if icache_validity_tdp else {}),
         **({"holly_stream_reciprocal": HOLLY_RECIPROCAL_POLICY} if holly_stream_reciprocal else {}),
         **({holly_gouraud.KEY: HOLLY_GOURAUD_POLICY} if holly_gouraud_reciprocal else {}),
         **({gdrom_copy_publish.KEY: gdrom_copy_publish.POLICY} if gdrom_copy_publish_storage else {}),

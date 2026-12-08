@@ -98,7 +98,7 @@ HPS_READ_FIFO_SOURCE_HASHES = {
 
 def build_record(scanout, repository, revision, tools, execution, seed, gdrom=False, live_video=False,
                  wip=False, *, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False, synthesis_entrypoint_sha256=None, gapc_av_pll_sha256=None,
-                 mmu_cam_m20k=False, holly_stream_reciprocal=False, holly_gouraud_reciprocal=False, gdrom_copy_publish_storage=False):
+                 mmu_cam_m20k=False, icache_validity_tdp=False, holly_stream_reciprocal=False, holly_gouraud_reciprocal=False, gdrom_copy_publish_storage=False):
     if gdrom_copy_publish_storage and not (gdrom and aica_wave_service):
         raise ValueError("GD-ROM copy-on-publish requires the managed wave profile")
     if holly_gouraud_reciprocal and not holly_stream_reciprocal:
@@ -160,6 +160,9 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
                                      copy_publish.OUTPUT_KEY: copy_publish.OUTPUT_SHA256})
     if mmu_cam_m20k:
         fields["parameters"]["sh4_mmu_cam_storage"] = dreamcast.MMU_CAM_POLICY
+    if icache_validity_tdp:
+        source = "cores/fes-common/rtl/sh4/" + dreamcast.ICACHE_VALIDITY_RTL
+        fields["parameters"].update(dreamcast.icache_validity_record(closure.get(source)))
     if gdrom:
         fields["parameters"].update(gdrom_transport="de25-hps-readonly-v1", rtc_power_on_seconds=dreamcast.GDROM_RTC)
     if live_video:
@@ -501,6 +504,65 @@ def verify_mmu_cam_inputs(project, fields):
     return digest
 
 
+def icache_validity_qsf(local_qsf, shell_qsf, *, selected):
+    macro = dreamcast.ICACHE_VALIDITY_MACRO
+    name = macro.partition("VERILOG_MACRO ")[2].partition("=")[0]
+    expected = [macro] if selected else []
+    if [line for line in local_qsf.splitlines() if name in line] != expected or name in shell_qsf:
+        raise ValueError("unexpected managed Dreamcast I-cache validity macro")
+    return expected
+
+
+def verify_icache_validity_inputs(project, fields, *, staged_qsf=None, previous_qsf=None):
+    """Check I-cache selector, exact compiled source, and optional native QSF transition."""
+    project = Path(project)
+    local = project / "dreamcast"
+    rtl = dreamcast.ICACHE_VALIDITY_RTL
+    source = "cores/fes-common/rtl/sh4/" + rtl
+    keys = {dreamcast.ICACHE_VALIDITY_KEY, dreamcast.ICACHE_VALIDITY_SHA_KEY}
+
+    def blob(path):
+        if not path.is_file() or path.is_symlink() or path.resolve() != path.absolute():
+            raise ValueError("missing or linked Dreamcast I-cache validity input: " + str(path))
+        return path.read_bytes()
+
+    parameters = fields["parameters"]
+    inputs = json.loads(blob(project.parent / "inputs.json"))
+    receipt = inputs["dreamcast"]
+    board = receipt["board_inputs"]
+    selected = dreamcast.ICACHE_VALIDITY_KEY in parameters
+    identity = receipt.get("icache_validity_build_id")
+    if identity is not None and (not selected or identity != build_identity(encode_build_record(fields)) or
+                                 inputs["scanout"].get("build_id") != identity):
+        raise ValueError("managed Dreamcast I-cache staged BUILD_ID differs from canonical synthesis identity")
+    digest = hashlib.sha256(blob(local / rtl)).hexdigest()
+    marker = dreamcast.icache_validity_record(digest) if selected else {}
+    for location in (parameters, receipt, board):
+        if {key: location[key] for key in keys & location.keys()} != marker:
+            raise ValueError("mismatched managed Dreamcast I-cache validity identity")
+    if digest != fields["source_inputs"].get(source) or digest != board["source_sha256"].get(rtl):
+        raise ValueError("managed Dreamcast I-cache source differs from canonical input")
+
+    name = dreamcast.PROJECT + ".qsf"
+    local_qsf = blob(local / name)
+    combined_qsf = blob(project / "golden_top.qsf")
+    if hashlib.sha256(local_qsf).hexdigest() != board["source_sha256"].get(name):
+        raise ValueError("managed Dreamcast I-cache local QSF differs from staged input")
+    for data, prefix in ((local_qsf, ""), (combined_qsf, "dreamcast/")):
+        qsf = data.decode()
+        icache_validity_qsf(qsf, "", selected=selected)
+        expected = "set_global_assignment -name SYSTEMVERILOG_FILE " + prefix + rtl
+        if [line for line in qsf.splitlines() if rtl in line] != [expected]:
+            raise ValueError("unexpected managed Dreamcast I-cache source assignment")
+    if staged_qsf is not None:
+        if hashlib.sha256(staged_qsf).hexdigest() != receipt.get("qsf_sha256"):
+            raise ValueError("managed Dreamcast I-cache staged QSF digest changed")
+        gapc_native_qsf(staged_qsf, combined_qsf, previous=previous_qsf)
+    elif previous_qsf is not None:
+        raise ValueError("I-cache native QSF verification requires the staged QSF")
+    return digest
+
+
 def gdrom_snapshot_qsf(local_qsf, shell_qsf, *, selected):
     """Carry the only reviewed diagnostic macro across the managed QSF merge."""
     macro = dreamcast.GDROM_SNAPSHOT_MACRO
@@ -652,8 +714,15 @@ def gapc_audio_pll_bytes(archive):
 
 def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdrom=False, live_video=False,
             wip=False, *, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False, gapc_build_id=None,
-            mmu_cam_m20k=False, holly_stream_reciprocal=False, holly_gouraud_reciprocal=False,
+            mmu_cam_m20k=False, icache_validity_tdp=False, icache_validity_build_id=None, holly_stream_reciprocal=False, holly_gouraud_reciprocal=False,
             holly_gouraud_build_id=None, gdrom_copy_publish_storage=False, gdrom_copy_publish_build_id=None):
+    if icache_validity_tdp and package_build_id is not None:
+        raise ValueError("I-cache validity TDP requires a private non-package managed project")
+    if icache_validity_build_id is not None and (not icache_validity_tdp or
+            not re.fullmatch(r"[a-f0-9]{32}", icache_validity_build_id) or any(
+                other not in (None, icache_validity_build_id)
+                for other in (gapc_build_id, holly_gouraud_build_id, gdrom_copy_publish_build_id))):
+        raise ValueError("invalid private I-cache validity synthesis identity")
     if gdrom_copy_publish_storage and not (gdrom and aica_wave_service and package_build_id is None):
         raise ValueError("GD-ROM copy-on-publish requires a private non-package managed wave project")
     if gdrom_copy_publish_build_id is not None and (not gdrom_copy_publish_storage or
@@ -679,11 +748,13 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
     _, ports, media = dreamcast.prepare(staging, archive, managed=True, board_gdrom=gdrom, live_video=live_video,
                                        hps_boot=wip, native_aica=native_aica, aica_sdram=aica_sdram, aica_audio=aica_audio, aica_wet_dsp=aica_wet_dsp, aica_wave_service=aica_wave_service,
                                        gapc_diagnostic=gapc_diagnostic, mmu_cam_m20k=mmu_cam_m20k,
+                                       icache_validity_tdp=icache_validity_tdp,
                                        holly_stream_reciprocal=holly_stream_reciprocal,
                                        holly_gouraud_reciprocal=holly_gouraud_reciprocal,
                                        gdrom_copy_publish_storage=gdrom_copy_publish_storage)
     inputs = (staging / "inputs.json").read_bytes()
-    build_id = (package_build_id or gapc_build_id or holly_gouraud_build_id or gdrom_copy_publish_build_id or
+    build_id = (package_build_id or icache_validity_build_id or gapc_build_id or
+                holly_gouraud_build_id or gdrom_copy_publish_build_id or
                 hashlib.sha256(revision.encode() + inputs + str(seed).encode()).hexdigest()[:32])
     selected, combined, hps, display = scanout.prepare(
         archive, output / "managed", revision, hps_first=True, linux_dma=True, package_build_id=build_id)
@@ -744,6 +815,7 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
     assignments = [f"set_global_assignment -name {kind} dreamcast/{name}" for kind, name in files
                    if name not in {"agilex_reset_release.ip", "fes_de25_top_reset.v"}]
     assignments.extend(mmu_cam_qsf(local_qsf, qsf, selected=mmu_cam_m20k))
+    assignments.extend(icache_validity_qsf(local_qsf, qsf, selected=icache_validity_tdp))
     assignments.extend(holly_reciprocal_qsf(local_qsf, qsf, selected=holly_stream_reciprocal))
     assignments.extend(holly_gouraud_qsf(local_qsf, qsf, selected=holly_gouraud_reciprocal))
     assignments.extend(gdrom_snapshot_qsf(local_qsf, qsf, selected=aica_wave_service))
@@ -808,6 +880,10 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
         receipt["dreamcast"][dreamcast.holly_gouraud.ROM_PATH_KEY] = dreamcast.HOLLY_GOURAUD_ROM
     if mmu_cam_m20k:
         receipt["dreamcast"]["sh4_mmu_cam_storage"] = dreamcast.MMU_CAM_POLICY
+    if icache_validity_tdp:
+        receipt["dreamcast"].update(dreamcast.icache_validity_record(hps.digest(local / dreamcast.ICACHE_VALIDITY_RTL)))
+        if icache_validity_build_id is not None:
+            receipt["dreamcast"]["icache_validity_build_id"] = icache_validity_build_id
     if gapc_diagnostic:
         receipt["dreamcast"]["gapc_diagnostic"] = dreamcast.GAPC_PROFILE
         if gapc_build_id is not None:
@@ -972,6 +1048,9 @@ def build(args, scanout, archive, output):
         raise ValueError("Holly Gouraud reciprocal requires the streaming sampler and cannot export a package")
     if args.holly_stream_reciprocal and (args.action != "synth" or args.package):
         raise ValueError("Holly stream reciprocal is synthesis-only and cannot export a package")
+    icache_validity_tdp = getattr(args, "icache_validity_tdp", False)
+    if icache_validity_tdp and (args.action != "synth" or args.package):
+        raise ValueError("I-cache validity TDP is synthesis-only and cannot export a package")
     if args.mmu_cam_m20k and (args.action != "synth" or args.package):
         raise ValueError("MMU CAM M20K is synthesis-only and cannot export a package")
     if args.gapc_diagnostic and (args.action != "synth" or args.package):
@@ -998,6 +1077,7 @@ def build(args, scanout, archive, output):
                               aica_audio=args.aica_audio, aica_wet_dsp=args.aica_wet_dsp, aica_wave_service=args.aica_wave_service,
                               gapc_diagnostic=args.gapc_diagnostic, synthesis_entrypoint_sha256=synthesis_sha,
                               gapc_av_pll_sha256=gapc_av_pll_sha, mmu_cam_m20k=args.mmu_cam_m20k,
+                              icache_validity_tdp=icache_validity_tdp,
                               holly_stream_reciprocal=args.holly_stream_reciprocal,
                               holly_gouraud_reciprocal=holly_gouraud_reciprocal,
                               gdrom_copy_publish_storage=gdrom_copy_publish_storage)
@@ -1005,7 +1085,10 @@ def build(args, scanout, archive, output):
             identity = build_identity(record)
             scanout, selected, combined, hps, display, local = prepare(
                 scanout, output, archive, revision, args.seed,
-                package_build_id=None if args.gapc_diagnostic or holly_gouraud_reciprocal or gdrom_copy_publish_storage else identity,
+                package_build_id=None if (args.gapc_diagnostic or holly_gouraud_reciprocal or
+                                          gdrom_copy_publish_storage or icache_validity_tdp) else identity,
+                icache_validity_tdp=icache_validity_tdp,
+                icache_validity_build_id=identity if icache_validity_tdp else None,
                 gapc_build_id=identity if args.gapc_diagnostic else None,
                 holly_gouraud_build_id=identity if holly_gouraud_reciprocal else None,
                 gapc_diagnostic=args.gapc_diagnostic,
@@ -1017,7 +1100,15 @@ def build(args, scanout, archive, output):
                 gdrom_copy_publish_build_id=identity if gdrom_copy_publish_storage else None)
             fields = json.loads(record)
             mmu_cam_sha = verify_mmu_cam_inputs(local.parent, fields)
-            staged_qsf = (local.parent / "golden_top.qsf").read_bytes() if (args.gapc_diagnostic or args.holly_stream_reciprocal or gdrom_copy_publish_storage) else None
+            qsf_path = local.parent / "golden_top.qsf"
+            track_qsf = (args.gapc_diagnostic or args.holly_stream_reciprocal or
+                         gdrom_copy_publish_storage or icache_validity_tdp)
+            staged_qsf = qsf_path.read_bytes() if track_qsf else None
+            if icache_validity_tdp:
+                icache_sha = verify_icache_validity_inputs(local.parent, fields, staged_qsf=staged_qsf)
+                cached_receipt = json.loads((local.parent.parent / "inputs.json").read_text())["dreamcast"]
+                if cached_receipt.get("icache_validity_build_id") != identity:
+                    raise ValueError("missing canonical I-cache validity staging identity")
             copy_publish_inputs = verify_gdrom_copy_publish_inputs(local.parent, fields, staged_qsf=staged_qsf)
             holly_inputs = verify_holly_reciprocal_inputs(local.parent, fields, staged_qsf=staged_qsf)
             if args.gapc_diagnostic:
@@ -1036,6 +1127,8 @@ def build(args, scanout, archive, output):
                            local.parent, output / "emif-generation.log")
             scanout.generate(selected, combined, hps, display, tools["quartus"], version, extra_reset_sdcs=RESET_SDCS)
             verify_mmu_cam_inputs(local.parent, fields)
+            if icache_validity_tdp:
+                verify_icache_validity_inputs(local.parent, fields, staged_qsf=staged_qsf)
             parameters = fields["parameters"]
             fifo_recipes = (
                 ("dreamcast_response_fifo", RESPONSE_FIFO_POLICY, response_fifo_storage),
@@ -1052,8 +1145,10 @@ def build(args, scanout, archive, output):
             if verify_gdrom_copy_publish_inputs(local.parent, fields, staged_qsf=staged_qsf) != copy_publish_inputs:
                 raise ValueError("GD-ROM copy-on-publish inputs changed during IP generation")
             if synthesis is not None:
-                if args.gapc_diagnostic or args.holly_stream_reciprocal or gdrom_copy_publish_storage:
-                    presyn_qsf = (local.parent / "golden_top.qsf").read_bytes()
+                if track_qsf:
+                    presyn_qsf = qsf_path.read_bytes()
+                if icache_validity_tdp:
+                    verify_icache_validity_inputs(local.parent, fields, staged_qsf=staged_qsf)
                 if args.gapc_diagnostic:
                     if verify_gapc_synthesis_inputs(local.parent, record, staged_qsf=staged_qsf) != gapc_inputs:
                         raise ValueError("GAPC compiled inputs changed during IP generation")
@@ -1067,8 +1162,11 @@ def build(args, scanout, archive, output):
                 if verify_holly_reciprocal_inputs(local.parent, fields, staged_qsf=staged_qsf,
                                                  previous_qsf=previous_qsf) != holly_inputs:
                     raise ValueError("Holly reciprocal inputs changed during synthesis")
-                if args.gapc_diagnostic or args.holly_stream_reciprocal or gdrom_copy_publish_storage:
-                    postsyn_qsf = (local.parent / "golden_top.qsf").read_bytes()
+                if track_qsf:
+                    postsyn_qsf = qsf_path.read_bytes()
+                if icache_validity_tdp:
+                    verify_icache_validity_inputs(local.parent, fields, staged_qsf=staged_qsf,
+                                                  previous_qsf=presyn_qsf)
                 if args.gapc_diagnostic:
                     if verify_gapc_synthesis_inputs(local.parent, record, staged_qsf=staged_qsf,
                                                     previous_qsf=presyn_qsf) != gapc_inputs:
@@ -1089,6 +1187,13 @@ def build(args, scanout, archive, output):
                     "synthesis_entrypoint_sha256": synthesis_sha,
                     "build_inputs_sha256": hashlib.sha256(record).hexdigest(), "reports_sha256": reports,
                     **({"mmu_cam_input_sha256": mmu_cam_sha} if args.mmu_cam_m20k else {}),
+                    **({**dreamcast.icache_validity_record(icache_sha),
+                        "icache_validity_input_sha256": icache_sha,
+                        "icache_validity_build_id": identity,
+                        "icache_validity_qsf_phase_sha256": {
+                            stage: hashlib.sha256(data).hexdigest() for stage, data in
+                            (("staged", staged_qsf), ("pre_syn", presyn_qsf), ("post_syn", postsyn_qsf))
+                        }} if icache_validity_tdp else {}),
                     **({"holly_reciprocal_compiled_sha256": holly_inputs,
                         "holly_reciprocal_qsf_phase_sha256": {
                             stage: hashlib.sha256(data).hexdigest() for stage, data in
@@ -1154,6 +1259,8 @@ def package_manifest(record, payload, *, wip, live_video):
         raise ValueError("GAPC diagnostic records cannot export a package")
     if {"holly_stream_reciprocal", "holly_stream_reciprocal_sampler_sha256"} & fields["parameters"].keys():
         raise ValueError("Holly stream reciprocal diagnostic records cannot export a package")
+    if {dreamcast.ICACHE_VALIDITY_KEY, dreamcast.ICACHE_VALIDITY_SHA_KEY} & fields["parameters"].keys():
+        raise ValueError("I-cache validity TDP diagnostic records cannot export a package")
     if "sh4_mmu_cam_storage" in fields["parameters"]:
         raise ValueError("MMU CAM M20K diagnostic records cannot export a package")
     signoff.record_audio(fields)
@@ -1189,6 +1296,8 @@ def parse_args(argv=None):
     parser.add_argument("--live-video", action="store_true", help="Enable Bank B RGB565 live HDMI scanout")
     parser.add_argument("--wip", action="store_true", help="Build the opt-in fes.dreamcast WIP profile")
     parser.add_argument("--gapc-diagnostic", action="store_true", help="Select GAPC for private project staging or synthesis only")
+    parser.add_argument("--icache-validity-tdp", action="store_true",
+                        help="Select experimental SH-4 I-cache validity RAM for project or synthesis only")
     parser.add_argument("--mmu-cam-m20k", action="store_true", help="Select experimental SH-4 MMU hard CAM for project or synthesis only")
     parser.add_argument("--holly-stream-reciprocal", action="store_true",
                         help="Select experimental exact Holly UV reciprocal for project or synthesis only")
@@ -1205,6 +1314,8 @@ def parse_args(argv=None):
         parser.error("--holly-gouraud-reciprocal requires --holly-stream-reciprocal with project or synth without --package")
     if args.holly_stream_reciprocal and (args.action not in {"project", "synth"} or args.package):
         parser.error("--holly-stream-reciprocal requires project or synth without --package")
+    if args.icache_validity_tdp and (args.action not in {"project", "synth"} or args.package):
+        parser.error("--icache-validity-tdp requires project or synth without --package")
     if args.mmu_cam_m20k and (args.action not in {"project", "synth"} or args.package):
         parser.error("--mmu-cam-m20k requires project or synth without --package")
     if args.gapc_diagnostic and (args.action not in {"project", "synth"} or args.package or not (args.wip and args.aica_audio)):
@@ -1223,7 +1334,7 @@ def parse_args(argv=None):
         parser.error("synth is for the --aica-audio diagnostic")
     if args.wip:
         args.gdrom = args.live_video = True
-        args.package = (not args.aica_audio or args.action == "build") and not (args.mmu_cam_m20k or args.holly_stream_reciprocal)
+        args.package = (not args.aica_audio or args.action == "build") and not (args.mmu_cam_m20k or args.holly_stream_reciprocal or args.icache_validity_tdp)
     if args.live_video and not args.gdrom:
         parser.error("--live-video requires --gdrom for the guest display timing")
     if args.native_aica and not args.gdrom:
@@ -1246,6 +1357,7 @@ def main():
         prepare(scanout, output, archive, revision, args.seed, gdrom=args.gdrom, live_video=args.live_video, wip=args.wip,
                 native_aica=args.native_aica, aica_sdram=args.aica_sdram, aica_audio=args.aica_audio, aica_wet_dsp=args.aica_wet_dsp, aica_wave_service=args.aica_wave_service,
                 gapc_diagnostic=args.gapc_diagnostic, mmu_cam_m20k=args.mmu_cam_m20k,
+                icache_validity_tdp=args.icache_validity_tdp,
                 holly_stream_reciprocal=args.holly_stream_reciprocal,
                 holly_gouraud_reciprocal=args.holly_gouraud_reciprocal,
                 gdrom_copy_publish_storage=args.gdrom_copy_publish)

@@ -644,6 +644,14 @@ It does not offer mixed audio, VMU, saved flash, disc swapping, or
 automatic recovery of an interrupted WIP daemon. Use Stop before changing
 the software bundle or restarting the service.
 
+The private managed `project` and `synth` diagnostics can select
+`--icache-validity-tdp`. This moves the SH-4 instruction-cache validity bits
+into 16 explicit M20K banks while preserving the original fetch and
+array-access schedule. The selector binds the reviewed I-cache source and
+the staged and native QSFs. Standard builds leave it off. This option does
+not admit a fitted artifact to packaging or sealing, and a synthesis
+result does not establish 200 MHz timing.
+
 For the exact reciprocal Gouraud diagnostic, append
 `--holly-gouraud-reciprocal` to an existing managed `project` or `synth`
 command using `--holly-stream-reciprocal`. It is not a build, package, or seal
