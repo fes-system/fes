@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package computer
+
+import (
+	"bytes"
+	"context"
+	"testing"
+
+	g "github.com/DeanoC/fes/platform/embedded/tamago/computer/generated"
+)
+
+func TestCaptureWritableMediaAndMarkSaved(t *testing.T) {
+	want := wanted()
+	want.Minor = 1
+	want.Capabilities |= g.FesComputerCapabilityMediaPcxtFloppyWrite
+	f := fixture(want)
+
+	diskData := bytes.Repeat([]byte{0x3c, 0x7e}, int(g.FesComputerPcxtFloppyBytes)/2)
+	flags := uint16(g.FesComputerMediaSnapshotReadyMask | g.FesComputerMediaSnapshotDirtyMask)
+	var chunkOff uint32
+	savedAck := false
+
+	f.writeHook = func(word uint32) error {
+		f.gpo = word
+		f.gpi = g.FesComputerSignature
+		if word&g.FesComputerRequestMask != 0 {
+			f.gpi |= g.FesComputerAckMask
+		}
+		op := (word >> 24) & 0x7f
+		idx := uint8((word >> 16) & 0xff)
+		arg := uint16(word & 0xffff)
+		switch op {
+		case g.FesComputerOpcodeIdentity:
+			f.gpi |= uint32(f.words[idx])
+		case g.FesComputerOpcodeMediaSnapshotControl:
+			switch uint32(arg) {
+			case g.FesComputerMediaSnapshotFreeze:
+				flags |= uint16(g.FesComputerMediaSnapshotFrozenMask)
+			case g.FesComputerMediaSnapshotResume:
+				flags &^= uint16(g.FesComputerMediaSnapshotFrozenMask)
+			case g.FesComputerMediaSnapshotSaved:
+				flags &^= uint16(g.FesComputerMediaSnapshotDirtyMask | g.FesComputerMediaSnapshotFrozenMask)
+				savedAck = true
+			}
+		case g.FesComputerOpcodeMediaSnapshotInfo:
+			switch uint32(idx) {
+			case g.FesComputerMediaSnapshotFlagsField:
+				f.gpi |= uint32(flags)
+			case g.FesComputerMediaSnapshotLayoutTagField:
+				f.gpi |= g.FesComputerPcxtFloppyLayoutTag
+			case g.FesComputerMediaSnapshotLayoutMajorField:
+				f.gpi |= g.FesComputerPcxtFloppyLayoutMajor
+			case g.FesComputerMediaSnapshotLayoutMinorField:
+				f.gpi |= g.FesComputerPcxtFloppyLayoutMinor
+			case g.FesComputerMediaSnapshotSizeLoField:
+				f.gpi |= g.FesComputerPcxtFloppyBytes & 0xffff
+			case g.FesComputerMediaSnapshotSizeHiField:
+				f.gpi |= (g.FesComputerPcxtFloppyBytes >> 16) & 0xffff
+			case g.FesComputerMediaSnapshotChunkMaxField:
+				f.gpi |= g.FesComputerMediaChunkMaxBytes
+			case g.FesComputerMediaSnapshotEpochField:
+				f.gpi |= 7
+			}
+		case g.FesComputerOpcodeMediaSnapshotChunk:
+			switch uint32(idx) {
+			case g.FesComputerMediaChunkOffsetLoWord:
+				chunkOff = uint32(arg)
+			case g.FesComputerMediaChunkOffsetHiWord:
+				chunkOff |= uint32(arg) << 16
+			}
+		case g.FesComputerOpcodeMediaSnapshotData:
+			pos := chunkOff + uint32(idx)*2
+			w := uint16(diskData[pos]) | uint16(diskData[pos+1])<<8
+			f.gpi |= uint32(w)
+		}
+		return nil
+	}
+
+	c, err := Open(context.Background(), f, limits(), want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, dirty, err := c.CaptureWritableMedia(context.Background(), 0)
+	if err != nil || !dirty {
+		t.Fatalf("CaptureWritableMedia failed: dirty=%t err=%v", dirty, err)
+	}
+	if !bytes.Equal(got, diskData) {
+		t.Fatal("captured floppy bytes differ")
+	}
+	if err := c.MarkMediaSaved(context.Background(), 0); err != nil || !savedAck {
+		t.Fatalf("MarkMediaSaved failed: ack=%t err=%v", savedAck, err)
+	}
+}

@@ -7,12 +7,16 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"sync"
 	"time"
 
+	"github.com/DeanoC/fes/platform/embedded/tamago/atapaged"
+	"github.com/DeanoC/fes/platform/embedded/tamago/block"
 	"github.com/DeanoC/fes/platform/embedded/tamago/computer"
 	"github.com/DeanoC/fes/platform/embedded/tamago/fabricmodel"
+	"github.com/DeanoC/fes/platform/embedded/tamago/hpswindow"
 	"github.com/DeanoC/fes/platform/embedded/tamago/network"
 	"github.com/DeanoC/fes/platform/embedded/tamago/packagestore"
 )
@@ -104,6 +108,14 @@ type programService struct {
 	network        *network.Controller
 	networkStartup *network.Controller // Retain a partial startup; never reuse it after failure.
 	networkCancel  context.CancelFunc  // Stops owned workers only; never a DMA fence.
+	hpsWindowOpen  func(ctx context.Context, generation uint64, span uint64) (*hpswindow.Window, error)
+	wallClockNow   func() time.Time
+	window         *hpswindow.Window
+	ataServer      *atapaged.Server
+	ataBaseCloser  io.Closer
+	dataLayout     computer.DataLayout
+	dataSaveKey    string
+	mediaUnits     [2]programMediaUnitState
 }
 
 // NewProgramService takes exclusive lifecycle ownership of this verifier once.
@@ -218,12 +230,29 @@ func (p *programService) fail(err error) error {
 		p.networkCancel()
 	}
 	p.preferences.seal(err)
+	if p.ataServer != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = p.ataServer.Stop(ctx)
+		cancel()
+		p.ataServer = nil
+	}
+	if p.ataBaseCloser != nil {
+		_ = p.ataBaseCloser.Close()
+		p.ataBaseCloser = nil
+	}
 	if p.computer != nil && !p.closed {
 		p.closed = true
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		_, cleanup := p.computer.Close(ctx)
 		cancel()
 		err = errors.Join(err, cleanup)
+	}
+	if p.window != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		wErr := p.window.ReleaseAfterQuiesce(ctx)
+		cancel()
+		p.window = nil
+		err = errors.Join(err, wErr)
 	}
 	if p.menu != nil && p.menu.session != nil && !p.menu.closed {
 		p.menu.closed = true
@@ -343,11 +372,18 @@ func (s *ProgramService) Launch(ctx context.Context, generation uint64, request 
 	if err != nil {
 		return ProgramSession{}, p.fail(err)
 	}
+	standardSharedResumed := false
+	if plan.state.program != nil && plan.state.program.standardCore && p.store.Shared() {
+		if err := p.store.Resume(); err != nil {
+			return ProgramSession{}, p.fail(err)
+		}
+		standardSharedResumed = true
+	}
 	execution, err := p.startExecution(control, view, controlDeadline)
 	if err != nil {
 		return ProgramSession{}, p.fail(err)
 	}
-	if p.store.Shared() {
+	if p.store.Shared() && !standardSharedResumed {
 		if err := p.store.Resume(); err != nil {
 			return ProgramSession{}, p.fail(err)
 		}
@@ -436,11 +472,59 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 	p.publish(view)
 	control, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+
+	// Before closing control bridges, hold the core and capture dirty machine
+	// words, writable unit media, and paged ATA dirty chunks.
+	var capturedWords []uint16
+	capturedLayout := p.dataLayout
+	capturedSaveKey := p.dataSaveKey
+	var capturedMedia [2][]byte
+	var capturedMediaKeys [2]string
+	if p.computer != nil && !p.closed {
+		c := p.computer.Computer()
+		if err := c.Hold(control); err == nil {
+			if capturedLayout.WordCount > 0 && capturedSaveKey != "" {
+				if words, capErr := c.CaptureData(control, capturedLayout); capErr == nil {
+					capturedWords = words
+				}
+			}
+			for u := uint8(0); u < 2; u++ {
+				if p.mediaUnits[u].mounted {
+					if data, dirty, capErr := c.CaptureWritableMedia(control, u); capErr == nil && dirty && len(data) > 0 {
+						capturedMedia[u] = data
+						capturedMediaKeys[u] = p.mediaSaveKey(view.Identity, u)
+					}
+				}
+			}
+		}
+	}
+	if p.ataServer != nil {
+		if stopErr := p.ataServer.Stop(control); stopErr != nil {
+			p.ataServer = nil
+			return ComputerObservation{}, p.fail(stopErr)
+		}
+		p.ataServer = nil
+	}
+	if p.ataBaseCloser != nil {
+		_ = p.ataBaseCloser.Close()
+		p.ataBaseCloser = nil
+	}
+
 	p.closed = true
 	observed, err := p.computer.Close(control)
 	if err != nil || !observed.HoldAcknowledged {
 		return observed, p.fail(errors.Join(err, errors.New("native program service: owned Hold/return incomplete")))
 	}
+	if p.window != nil {
+		if wErr := p.window.ReleaseAfterQuiesce(control); wErr != nil {
+			p.window = nil
+			return observed, p.fail(wErr)
+		}
+		p.window = nil
+	}
+	p.dataLayout = computer.DataLayout{}
+	p.dataSaveKey = ""
+	p.mediaUnits = [2]programMediaUnitState{}
 	if err = control.Err(); err != nil {
 		return observed, p.fail(err)
 	}
@@ -462,6 +546,23 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 				return observed, p.fail(errors.Join(err, errors.New("native program service: SD lost the owned return")))
 			}
 		}
+		// Flush any captured dirty state once SD ownership is active.
+		if len(capturedWords) > 0 && capturedSaveKey != "" {
+			if saveErr := p.store.SaveMachineWords(control, capturedSaveKey, capturedWords); saveErr != nil && !errors.Is(saveErr, block.ErrReadOnly) {
+				if _, leaseErr := p.store.ActiveReceipt(); leaseErr != nil {
+					return observed, p.fail(errors.Join(saveErr, leaseErr))
+				}
+			}
+		}
+		for u := uint8(0); u < 2; u++ {
+			if len(capturedMedia[u]) > 0 && capturedMediaKeys[u] != "" {
+				if saveErr := p.store.SaveMedia(control, capturedMediaKeys[u], capturedMedia[u]); saveErr != nil && !errors.Is(saveErr, block.ErrReadOnly) {
+					if _, leaseErr := p.store.ActiveReceipt(); leaseErr != nil {
+						return observed, p.fail(errors.Join(saveErr, leaseErr))
+					}
+				}
+			}
+		}
 		view.State = ProgramReady
 		p.rearm = true
 		if p.menu != nil {
@@ -475,6 +576,14 @@ func (s *ProgramService) finish(ctx context.Context, session ProgramSession, res
 		}
 	} else {
 		if p.store.Shared() {
+			if len(capturedWords) > 0 && capturedSaveKey != "" {
+				_ = p.store.SaveMachineWords(control, capturedSaveKey, capturedWords)
+			}
+			for u := uint8(0); u < 2; u++ {
+				if len(capturedMedia[u]) > 0 && capturedMediaKeys[u] != "" {
+					_ = p.store.SaveMedia(control, capturedMediaKeys[u], capturedMedia[u])
+				}
+			}
 			if err := p.store.Quiesce(); err != nil {
 				return observed, p.fail(err)
 			}
@@ -513,6 +622,18 @@ func (s *ProgramService) Execution(ctx context.Context, session ProgramSession, 
 }
 func (s *ProgramService) Keyboard(ctx context.Context, session ProgramSession, rows [9]uint16) error {
 	return s.control(ctx, session, func(c *computer.Computer) error { return c.Keyboard(ctx, rows) }, nil)
+}
+func (s *ProgramService) KeyboardEvents(ctx context.Context, session ProgramSession, rows [9]uint16) error {
+	return s.control(ctx, session, func(c *computer.Computer) error { return c.KeyboardEvents(ctx, rows) }, nil)
+}
+func (s *ProgramService) ServiceKeyboard(ctx context.Context, session ProgramSession) (bool, error) {
+	var pending bool
+	err := s.control(ctx, session, func(c *computer.Computer) error {
+		var e error
+		pending, e = c.ServiceKeyboard(ctx)
+		return e
+	}, nil)
+	return pending, err
 }
 func (s *ProgramService) ControllerButtons(ctx context.Context, session ProgramSession, port uint8, mask uint16) error {
 	return s.control(ctx, session, func(c *computer.Computer) error { return c.ControllerButtons(ctx, port, mask) }, nil)

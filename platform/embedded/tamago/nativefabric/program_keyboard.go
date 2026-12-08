@@ -6,6 +6,7 @@ import (
 	"errors"
 
 	"github.com/DeanoC/fes/platform/embedded/tamago/input"
+	cg "github.com/DeanoC/fes/platform/embedded/tamago/computer/generated"
 	"github.com/DeanoC/fes/platform/embedded/tamago/usb"
 )
 
@@ -15,11 +16,12 @@ import (
 // This adapter opens no USB controller and advertises no physical input device.
 type ProgramKeyboard struct{ state *programKeyboard }
 type programKeyboard struct {
-	backend       *ProgramBackend
-	session       ProgramSession
-	decoder       usb.BootKeyboard
-	rows          [9]uint16
-	armed, closed bool
+	backend         *ProgramBackend
+	session         ProgramSession
+	decoder         usb.BootKeyboard
+	rows            [9]uint16
+	useEvents       bool
+	armed, closed   bool
 }
 
 // BindKeyboard transfers exclusive local keyboard ownership for the current
@@ -49,11 +51,21 @@ func (b *ProgramBackend) bindKeyboard(ctx context.Context, generation uint64) (P
 	if b.keyboard != nil && !b.keyboard.closed && b.keyboard.session == b.session {
 		return ProgramKeyboard{}, ErrProgramBusy
 	}
-	if err := b.service.Keyboard(ctx, b.session, [9]uint16{}); err != nil {
-		b.publish()
-		return ProgramKeyboard{}, err
+	useEvents := b.service.Capabilities(b.session)&cg.FesComputerCapabilityKeyboardEvents != 0
+	var initErr error
+	if useEvents {
+		initErr = b.service.KeyboardEvents(ctx, b.session, [9]uint16{})
+		if initErr == nil {
+			_, initErr = b.service.ServiceKeyboard(ctx, b.session)
+		}
+	} else {
+		initErr = b.service.Keyboard(ctx, b.session, [9]uint16{})
 	}
-	k := &programKeyboard{backend: b, session: b.session}
+	if initErr != nil {
+		b.publish()
+		return ProgramKeyboard{}, initErr
+	}
+	k := &programKeyboard{backend: b, session: b.session, useEvents: useEvents}
 	b.keyboard = k
 	return ProgramKeyboard{k}, nil
 }
@@ -133,7 +145,16 @@ func (p *programKeyboard) report(ctx context.Context, report []byte) error {
 // Caller holds backend.operation. Decoder state commits only after these rows.
 func (p *programKeyboard) writeRows(ctx context.Context, rows [9]uint16) error {
 	if rows != p.rows {
-		if err := p.backend.service.Keyboard(ctx, p.session, rows); err != nil {
+		var err error
+		if p.useEvents {
+			err = p.backend.service.KeyboardEvents(ctx, p.session, rows)
+			if err == nil {
+				_, err = p.backend.service.ServiceKeyboard(ctx, p.session)
+			}
+		} else {
+			err = p.backend.service.Keyboard(ctx, p.session, rows)
+		}
+		if err != nil {
 			if p.backend.service.Status().State == ProgramRebootRequired || (!errors.Is(err, ErrProgramBusy) && !errors.Is(err, context.Canceled)) {
 				p.closed = true
 			}
@@ -181,7 +202,15 @@ func (k ProgramKeyboard) Disconnect(ctx context.Context) error {
 		return err
 	}
 	defer p.backend.operation.Unlock()
-	if err := p.backend.service.Keyboard(ctx, p.session, [9]uint16{}); err != nil {
+	if p.useEvents {
+		err = p.backend.service.KeyboardEvents(ctx, p.session, [9]uint16{})
+		if err == nil {
+			_, err = p.backend.service.ServiceKeyboard(ctx, p.session)
+		}
+	} else {
+		err = p.backend.service.Keyboard(ctx, p.session, [9]uint16{})
+	}
+	if err != nil {
 		if p.backend.service.Status().State == ProgramRebootRequired || (!errors.Is(err, ErrProgramBusy) && !errors.Is(err, context.Canceled)) {
 			p.closed = true
 		}

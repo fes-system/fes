@@ -155,6 +155,13 @@ func buildStagedCatalog(ctx context.Context, files fs.FS, ids []string) (map[str
 			choice.Tape = &tape
 			names = append(names, tape.Path)
 		}
+		if r.Disk != (packagestore.TapeRequest{}) {
+			disk := r.Disk
+			choice.Disk = &disk
+			if disk.Format != packagestore.AtaDiskFormat {
+				names = append(names, disk.Path)
+			}
+		}
 		upload := map[string][]byte{}
 		sums := map[string]string{}
 		total := 0

@@ -20,6 +20,7 @@ import (
 	"github.com/DeanoC/fes/platform/embedded/tamago/bt/l2cap"
 	"github.com/DeanoC/fes/platform/embedded/tamago/computer"
 	"github.com/DeanoC/fes/platform/embedded/tamago/gic"
+	"github.com/DeanoC/fes/platform/embedded/tamago/hpswindow"
 	"github.com/DeanoC/fes/platform/embedded/tamago/input"
 	"github.com/DeanoC/fes/platform/embedded/tamago/input/usbhub"
 	"github.com/DeanoC/fes/platform/embedded/tamago/nativefabric"
@@ -113,6 +114,29 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	}
 	if err := programService.AttachPreferences(startup.Preferences); err != nil {
 		panic(err)
+	}
+	if err := programService.SetWallClock(func() time.Time {
+		if now, ok := de25nano.WallTime(); ok {
+			return now
+		}
+		return time.Now().UTC()
+	}); err != nil {
+		panic(err)
+	}
+	if hpsWindowBase != 0 && hpsWindowSpan != 0 {
+		if err := programService.SetHPSWindowOpener(func(_ context.Context, generation uint64, span uint64) (*hpswindow.Window, error) {
+			grantSpan := hpsWindowSpan
+			if span > 0 && span < grantSpan {
+				grantSpan = span
+			}
+			return de25nano.OpenHPSWindow(de25nano.HPSWindowConfig{
+				Base:       hpsWindowBase,
+				Span:       grantSpan,
+				Generation: generation,
+			})
+		}); err != nil {
+			panic(err)
+		}
 	}
 	defer func() {
 		if paired && programService.Status().State != nativefabric.ProgramParked && programService.Status().State != nativefabric.ProgramRebootRequired {

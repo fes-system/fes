@@ -104,6 +104,7 @@ type ProgramMultiInputPlatform struct {
 	ctrlPorts         [usbhub.MaxPlayerPorts]uint8
 	nativeControllers bool
 	nativeMouse       bool
+	multiMedia        bool
 	mouseButtons      uint8
 	prevHome          bool
 	kbArmed           bool
