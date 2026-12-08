@@ -3,7 +3,7 @@
 The Zero-QSPI Dual-Boot system allows bare-metal TamaGo ([platform/embedded](../platform/embedded/README.md)) and AArch64 Linux ([DE25-Nano Linux](de25-linux.md)) to coexist on a single DE25-Nano SD card using the stock Linux HPS-first QSPI (`linux-boot.hps.jic`), without QSPI re-flashing or JTAG intervention when switching OSes.
 
 > [!NOTE]
-> **Qualification status:** All components (EL3 trampoline, PIO selector U-Boot, `FES/BOOT.CFG` parsers, TamaGo storage/network/serial switchers, Linux `fes-os-select`, and dual-boot SD image assembly/verification) pass off-board host, C UB-sanitizer, AArch64 static binary, and Go `-race` verification. Physical DE25-Nano hardware dual-boot cycling and Kit D25 Linux HIL remain pending.
+> **Qualification status:** All components pass off-board host, C UB-sanitizer, AArch64 static binary, and Go `-race` verification. Physical DE25-Nano hardware qualification on Kit D25 (`de25-j8g`, serial `TRWU8J8G`, 2026-12-07..08) passed across stock Linux fallback/boot, `Linux -> TamaGo Tenfoot/MENU -> Ctrl-B -> Linux`, and fresh `ZX81` SD install -> `FES_NATIVE_CORE_FETCH` -> in-core `Ctrl-B` -> MENU restore -> Linux return. Live hardware verification of the opt-in network `agentapi` `GET`/`POST /v1/boot/os` endpoint and rebasing Kit D25's HIL restore baseline (`current-restore-de25.json`) remain pending.
 
 ## Architecture
 
@@ -77,5 +77,15 @@ Requires `FES_EXPERIMENTAL_DE25_EMBEDDED=1`, `mtools` (`mcopy`, `mmd`, `mdir`), 
      DE25_DUALBOOT_ARGS="--linux-image /abs/linux.img --selector-uboot-build /abs/selector --tamago-uboot-build /abs/tamago --tamago-staging /abs/staging"
    ```
    Output lands in `out/de25-nano-dualboot/` (`de25-nano-dualboot.img` + `dualboot-image.json`) unless overridden via `DE25_DUALBOOT_OUTPUT`.
+
+## Physical Hardware Qualification (Kit D25 / `TRWU8J8G`)
+
+Verified on physical Kit D25 (`de25-j8g`, serial `TRWU8J8G`, 2026-12-07..08) with the untouched Linux HPS-first QSPI (`linux-boot.hps.jic`) and a verified dual-boot SD bench image (`de25-nano-dualboot.img` SHA-256 `8c595b50f55f9a1dd1a75d9f09660a8523dfab2f28902db2bf4387a93d948f67`, selector FIT `/u-boot.itb` SHA-256 `2b30f2f4aa77c4987c80c14c3711ae72123b506f25db6b4fa439707ed8e60c01`, Tenfoot `FES/UPLOAD.BIN` SHA-256 `ee539c789041714ee69b1d601c7134c1f4ca70fa520a611069031cf3de004ff1`):
+
+- **Cold-boot selector & Linux fallback:** Cold reset booted `/u-boot.itb`, checked `FES/BOOT.CFG` (`default=linux`, `next=`), and fell back cleanly to `/FES/LINUX.ITB`; on Linux return from `Ctrl-B` (`next=linux`), `S31fes-dualboot` cleared the one-shot override (`next=""`).
+- **Tenfoot/MENU round-trip (`Ctrl-B`):** `fes-os-select select tamago --reboot` booted `FES/UPLOAD.BIN`, cleared `next=tamago` (`FES_NATIVE_BOOT_CFG_CLEARED next=tamago`), configured the FPGA with `MENU.FCP`, started Tenfoot (`FES_NATIVE_TENFOOT_BEGIN`), and responded to UART `Ctrl-B` (`0x02`) via `ParkMenuWithStorage` -> `FES_NATIVE_BOOT_SWITCH_REBOOT target=linux` -> clean Linux boot with `next=""`.
+- **Fresh `ZX81` SD install + launch + in-core `Ctrl-B`:** Starting from an empty library (`/media/fat/FES/{INSTALLED,CONTENT}` absent), UART navigation (`Settings -> Updates -> Systems -> ZX81 -> Install`) persisted `ZX81` to SD, launched `ZX81` (`generation=2`, `CoreID=fes.zx81`, `ABI=fes.computer` `1.0`), verified live silicon Z80 execution (`FES_NATIVE_CORE_FETCH`, `Cycles: 9542`, `Address: 975`), and exited on in-core `Ctrl-B` (`action=stop state=running` -> SDM MENU restore -> `action=quit state=ready` -> `ParkMenuWithStorage` -> Linux return) with `/media/fat/FES/INSTALLED/*.JSN` and `/media/fat/FES/CONTENT/*.BIN` intact.
+- **Hardware issues resolved during qualification:** RC28 sticky `debugrst | csdaprst` cold-cause bits (`#46`), `hps_context.py` `fes_de25_computer` `1.0`/`1.1` ABI minor support (`#57`), `ParkMenuWithStorage` SD resume across closed-bridge `Ctrl-B` (`#61`), and unclaimed shared USB allowance in ROM/tape step guards under `--tenfoot-uart-only` (`#68`).
+- **Remaining items:** Live hardware check of opt-in network `agentapi` `GET`/`POST /v1/boot/os`, and rebasing Kit D25's HIL restore baseline (`current-restore-de25.json`) onto a dual-boot-enabled Linux image.
 
 See also: [DE25-Nano Linux platform](de25-linux.md) and [Native SD launcher guide](../platform/embedded/nano/launcher.md).
