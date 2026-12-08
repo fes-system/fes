@@ -12,6 +12,12 @@ module fes_sh4_bram_system #(
     input  logic        clk, cpu_clk,
     input  logic        reset, rtc_tick,
     input  logic        bus_tick, watchdog_tick, peripheral_tick,
+`ifdef FES_DC_GAPC_DIAGNOSTIC
+    output logic [6:0] trace_gapk_cpu_roles,
+    output logic [1:0] trace_gapk_irq_sources,trace_gapk_w1c,
+    output logic trace_gapk_irq_take,trace_gapk_sleep_exit,trace_gapk_bus_phase,
+    output logic        trace_ext_cpu_owner, trace_gapk_offer, trace_gapk_push, trace_gapk_ack, trace_gapk_abort,
+`endif
     output logic        ext_mem_valid, ext_mem_read_line,
     input  logic        ext_mem_ready, ext_mem_rvalid, ext_mem_r_last,
     output logic [3:0]  ext_mem_rmask, ext_mem_wstrb,
@@ -236,7 +242,24 @@ module fes_sh4_bram_system #(
         internal_error_event[28] = sort_parameter_error;
     end
 
+`ifdef FES_DC_GAPC_DIAGNOSTIC
+    logic trace_gapk_vblank,trace_gapk_other;
+    logic [6:0] trace_gapk_cpu_base;
+    logic trace_cpu_pio_send_wait;
+    // Use the latched bridge SEND transaction and its endpoint handshake.
+    // Upstream valid can already belong to the following CPU request.
+    gapc_pio_roles gapc_pio (
+        .bridge_send(EXTERNAL_MEMORY && valid), .cpu_owner(trace_cpu_owner), .bridge_sq(mem_sq),
+        .g2_selected(g2_pio_selected), .g2_ready(g2_pio_ready),
+        .pvr_selected(pvr_pio_selected), .pvr_ready(pvr_pio_ready), .send_wait(trace_cpu_pio_send_wait)
+    );
+    assign trace_gapk_cpu_roles={trace_gapk_cpu_base[6:2],
+        trace_cpu_pio_send_wait || trace_gapk_cpu_base[1],trace_gapk_cpu_base[0]};
+`endif
     fes_dreamcast_root_bus root_bus (
+`ifdef FES_DC_GAPC_DIAGNOSTIC
+        .trace_gapk_vblank,.trace_gapk_other,.trace_gapk_w1c,
+`endif
         .clk, .reset, .reg_valid(valid), .reg_address(holly_reg_address), .reg_wstrb(wstrb), .reg_wdata(wdata),
         .reg_selected(root_selected), .reg_rvalid(root_rvalid), .reg_rdata(root_rdata),
         .g2_fifo_status, .normal_event(holly_normal_event | internal_normal_event | render_events),
@@ -774,12 +797,21 @@ module fes_sh4_bram_system #(
     assign device_last = sys_device_last;
     assign use_holly_irq = holly_irq_level > irq_level;
 
+`ifdef FES_DC_GAPC_DIAGNOSTIC
+    logic trace_cpu_owner, trace_gap_cpu_abort;
+    assign trace_ext_cpu_owner = ext_mem_valid && trace_cpu_owner;
+`endif
     fes_sh7091 #(
         .RESET_PC(EXTERNAL_MEMORY ? 32'ha000_0000 : 32'b0),
         .RESET_CCR(EXTERNAL_MEMORY ? 16'b0 : 16'h0103),
         .DOUBLE_CPU_CLOCK(DOUBLE_CPU_CLOCK), .STOP_ON_RESET_EXCEPTION(STOP_ON_RESET_EXCEPTION),
         .ONE_HOT_STAGE(ONE_HOT_STAGE), .STREAM_WRAM_REFILL(EXTERNAL_MEMORY && STREAM_WRAM_REFILL)
     ) system_cpu (
+`ifdef FES_DC_GAPC_DIAGNOSTIC
+        .trace_gapk_cpu_base,.trace_gapk_irq_take,.trace_gapk_sleep_exit,.trace_gapk_bus_phase,
+        .trace_gapk_holly_irq_sources(use_holly_irq ? {trace_gapk_vblank,trace_gapk_other} : 2'b0),
+        .trace_gapk_cpu_irq_sources(trace_gapk_irq_sources),
+`endif
         .clk, .cpu_clk, .reset, .bus_tick(EXTERNAL_MEMORY ? bus_tick : 1'b1),
         .watchdog_tick(EXTERNAL_MEMORY ? watchdog_tick : 1'b1), .watchdog_reset(unused_watchdog_reset),
         .peripheral_tick(EXTERNAL_MEMORY ? peripheral_tick : 1'b1), .rtc_tick, .tclk(1'b0),
@@ -796,6 +828,9 @@ module fes_sh4_bram_system #(
         .ddt_ready(sys_ddt_ready), .device_valid(sys_device_valid), .device_write(sys_device_write),
         .device_last(sys_device_last), .device_unit_done(sys_device_unit_done), .device_channel(sys_device_channel), .device_mask,
         .device_wdata, .device_ready(routed_device_ready), .device_rdata(routed_device_rdata),
+`ifdef FES_DC_GAPC_DIAGNOSTIC
+        .trace_cpu_owner, .trace_gap_cpu_abort,
+`endif
         .mem_valid(cpu_mem_valid), .mem_lock(unused_mem_lock), .mem_sq(cpu_mem_sq),
         .mem_read_line(cpu_mem_read_line), .mem_r_last(cpu_mem_r_last),
         .mem_rmask(cpu_mem_rmask), .mem_ready(cpu_mem_ready),
@@ -807,6 +842,15 @@ module fes_sh4_bram_system #(
     );
 
     assign peripheral_selected = g2_pio_selected || pvr_pio_selected || sq_ta_selected;
+`ifdef FES_DC_GAPC_DIAGNOSTIC
+    // External memory board path only. No observation feeds ingress/READY.
+    assign trace_gapk_offer = EXTERNAL_MEMORY && INTERNAL_HOLLY && sq_ta_valid;
+    assign trace_gapk_push = trace_gapk_offer && sq_ingress_ready;
+    assign trace_gapk_ack = EXTERNAL_MEMORY && INTERNAL_HOLLY && cpu_mem_ready &&
+                           cpu_mem_valid && trace_cpu_owner && mem_sq &&
+                           (addr[28:23] inside {6'h20,6'h24});
+    assign trace_gapk_abort = trace_gap_cpu_abort || (|pvr_soft_reset);
+`endif
     assign ext_mem_valid = EXTERNAL_MEMORY && valid && !holly_selected && !peripheral_selected;
     assign ext_mem_addr = EXTERNAL_MEMORY ? addr : 0;
     assign ext_mem_rmask = EXTERNAL_MEMORY ? unused_mem_rmask : 0;

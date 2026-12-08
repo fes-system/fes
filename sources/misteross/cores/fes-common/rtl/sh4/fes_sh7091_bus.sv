@@ -13,6 +13,9 @@ module fes_sh7091_bus (
     output logic        mem_valid, mem_lock, mem_sq, mem_read_line,
     output logic [31:0] mem_addr, mem_wdata,
     output logic [3:0]  mem_rmask, mem_wstrb,
+`ifdef FES_DC_GAPC_DIAGNOSTIC
+    output logic        trace_cpu_owner,
+`endif
     input  logic        mem_ready, mem_rvalid, mem_r_last
 );
     typedef enum logic [1:0] {IDLE, SEND, REPLY} state_t;
@@ -20,6 +23,9 @@ module fes_sh7091_bus (
     logic dma_owner, last_dma, select_dma, queue_active, streaming;
 
     assign select_dma = dma_valid && !cpu_lock && !queue_active && (!cpu_valid || dma_burst || !last_dma);
+`ifdef FES_DC_GAPC_DIAGNOSTIC
+    assign trace_cpu_owner = mem_valid && !dma_owner;
+`endif
     assign mem_valid = state == SEND && !reset;
     assign mem_lock = cpu_lock && !dma_owner;
     assign mem_sq = cpu_sq && !dma_owner;

@@ -8,7 +8,16 @@ module fes_sh7091 #(
     parameter bit STOP_ON_RESET_EXCEPTION = 0,
     parameter bit STREAM_WRAM_REFILL = 0
 ) (
+`ifdef FES_DC_GAPC_DIAGNOSTIC
+    input logic [1:0] trace_gapk_holly_irq_sources,
+    output logic [1:0] trace_gapk_cpu_irq_sources,
+    output logic [6:0] trace_gapk_cpu_base,
+    output logic trace_gapk_bus_phase,trace_gapk_irq_take,trace_gapk_sleep_exit,
+`endif
     input  logic        clk, cpu_clk,
+`ifdef FES_DC_GAPC_DIAGNOSTIC
+    output logic        trace_cpu_owner, trace_gap_cpu_abort,
+`endif
     input  logic        reset,
     input  logic        bus_tick, watchdog_tick,
     output logic [1:0]  watchdog_reset,
@@ -122,6 +131,9 @@ module fes_sh7091 #(
     fes_sh4 #(.RESET_PC(RESET_PC), .RESET_CCR(RESET_CCR),
               .STOP_ON_RESET_EXCEPTION(STOP_ON_RESET_EXCEPTION), .ONE_HOT_STAGE(ONE_HOT_STAGE),
               .STREAM_WRAM_REFILL(STREAM_WRAM_REFILL)) cpu (
+`ifdef FES_DC_GAPC_DIAGNOSTIC
+        .trace_gapk_cpu_base,.trace_gapk_irq_take,.trace_gapk_sleep_exit,
+`endif
         .clk(core_clk), .reset(system_reset), .manual_reset(watchdog_reset[1] && !reset),
         .irq_above_mask(cpu_irq_above_mask), .irq_event(cpu_irq_event),
         .peripheral_restart_ready(dma_idle), .peripheral_restart_pending, .peripheral_restart(core_events[1]),
@@ -202,7 +214,18 @@ module fes_sh7091 #(
         .capture_ack(capture_ack || capture_accept), .capture_value
     );
 
+`ifdef FES_DC_GAPC_DIAGNOSTIC
+    logic [1:0] trace_gapk_intc_sources;
+    logic trace_gapk_external_registered;
+    assign trace_gapk_bus_phase=bus_edge;
+    always_ff @(posedge clk)
+        trace_gapk_intc_sources <= peripheral_reset ? '0 : trace_gapk_holly_irq_sources;
+    assign trace_gapk_cpu_irq_sources=trace_gapk_external_registered ? trace_gapk_intc_sources : '0;
+`endif
     fes_sh7091_intc intc (
+`ifdef FES_DC_GAPC_DIAGNOSTIC
+        .trace_gapk_external_registered,
+`endif
         .clk, .reset(peripheral_reset), .bus_tick, .standby, .nmi, .nmi_ack, .nmi_request, .nmi_block_override,
         .request(cpu_valid), .address(cpu_addr[31:2]),
         .rmask(cpu_rmask), .wstrb(cpu_wstrb), .wdata(cpu_wdata[15:0]), .selected(intc_select),
@@ -286,9 +309,15 @@ module fes_sh7091 #(
         .dma_valid(dma_valid && !(|dma_serial)), .dma_burst, .dma_addr, .dma_wdata, .dma_rmask, .dma_wstrb,
         .dma_ready(dma_ext_ready), .dma_rvalid(dma_ext_rvalid),
         .mem_valid, .mem_lock, .mem_sq, .mem_addr, .mem_wdata, .mem_rmask, .mem_wstrb, .mem_ready, .mem_rvalid,
+`ifdef FES_DC_GAPC_DIAGNOSTIC
+        .trace_cpu_owner,
+`endif
         .mem_read_line, .mem_r_last
     );
 
+`ifdef FES_DC_GAPC_DIAGNOSTIC
+    assign trace_gap_cpu_abort = (|watchdog_reset) || peripheral_restart;
+`endif
     assign local_select = pm_select || bsc_select || cpg_select || gpio_select || tmu_select || intc_select || dmac_select || wdt_select || rtc_select || (|serial_select);
     assign cpu_rvalid = pm_rvalid || bsc_rvalid || cpg_rvalid || gpio_rvalid || tmu_rvalid || intc_rvalid || dmac_rvalid || wdt_rvalid || rtc_rvalid || (|(serial_rvalid & ~serial_dma_owner)) || cpu_ext_rvalid;
     assign cpu_rdata = ({32{pm_rvalid}} & pm_rdata) | ({32{bsc_rvalid}} & bsc_rdata) | ({32{cpg_rvalid}} & cpg_rdata) |

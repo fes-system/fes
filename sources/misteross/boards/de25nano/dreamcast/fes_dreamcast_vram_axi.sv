@@ -14,6 +14,12 @@ module fes_dreamcast_vram_axi (
     output logic region_snoop,
     output logic [17:0] region_snoop_line,
     input  logic sys_valid, sys_ram, sys_flash,
+`ifdef FES_DC_GAPC_DIAGNOSTIC
+    input  logic sys_cpu_owner,
+    output logic [2:0] trace_wram_phase,
+    output logic [6:0] trace_wram_events,
+    output logic trace_wram_write,
+`endif
     input  logic sys_read_line,
     input  logic [23:0] sys_address,
     input  logic [3:0] sys_mask,
@@ -450,4 +456,72 @@ module fes_dreamcast_vram_axi (
             endcase
         end
     end
+`ifdef FES_DC_GAPC_DIAGNOSTIC
+    // Diagnostic only. Owner comes from the registered SH7091 SEND mux,
+    // never from live AXI traffic/address alone. Refill observations share clk.
+    localparam logic [2:0] WM_IDLE=0, WM_GRANT=1, WM_ADDR=2, WM_WDATA=3,
+                           WM_FIRST=4, WM_WIDE_TAIL=5, WM_FIRST_WORD=6, WM_TAIL=7;
+    logic wm_active, wm_write, wm_addr_seen, wm_last_w_seen;
+    logic wm_first_seen, wm_wide_done, wm_word_seen, wm_poison;
+    wire wm_offer = sys_valid && sys_ram && sys_cpu_owner;
+    wire wm_grant = !reset && state == IDLE && memory_ready && !loader_valid && grant_system && wm_offer;
+    wire wm_aw = wm_active && axi_awvalid && axi_awready;
+    wire wm_ar = wm_active && axi_arvalid && axi_arready;
+    wire wm_last_w = wm_active && axi_wready && axi_wvalid && axi_wlast;
+    wire wm_b = wm_active && axi_bvalid && axi_bready;
+    wire wm_r = wm_active && axi_rvalid && axi_rready;
+    wire wm_read_word = wm_active && !wm_write && sys_rvalid;
+    wire wm_done = (wm_read_word && sys_r_last) || (wm_active && wm_write && sys_ready);
+    wire wm_bad = (wm_active && (wm_poison || !memory_ready)) ||
+                  (wm_grant && sys_address[1:0]!=0) ||
+                  (wm_r && (axi_rresp!=0 || !axi_rlast)) || (wm_b && axi_bresp!=0);
+    // In the normal WRAM adapter a read is one physical AXI beat, then
+    // either one or eight logical words. Non-last wide R is already a
+    // functional error in this adapter. Preserve it as a trace invalidation.
+    // The direction qualifies accepted AR/AW and first R/B record bits.
+    assign trace_wram_write = !reset && (wm_active ? wm_write : wm_offer && |sys_mask);
+    assign trace_wram_events = reset ? 7'd0 :
+          {wm_bad, wm_done, wm_read_word, wm_b || (wm_r && !wm_first_seen),
+           wm_last_w, wm_aw || wm_ar, wm_grant};
+    always_comb begin
+        trace_wram_phase = WM_IDLE;
+        if (!reset && !wm_bad) begin
+            if (wm_grant)
+                trace_wram_phase = !selected_write && ram_line_hit ? WM_FIRST_WORD : WM_ADDR;
+            else if (!wm_active && wm_offer)
+                trace_wram_phase = WM_GRANT;
+            else if (wm_active && !wm_done) begin
+                if (wm_write) begin
+                    if (!(wm_addr_seen || wm_aw)) trace_wram_phase = WM_ADDR;
+                    else if (!(wm_last_w_seen || wm_last_w)) trace_wram_phase = WM_WDATA;
+                    else if (!(wm_first_seen || wm_b)) trace_wram_phase = WM_FIRST;
+                    else trace_wram_phase = WM_FIRST_WORD;
+                end else if (wm_word_seen || wm_read_word) trace_wram_phase = WM_TAIL;
+                else if (wm_wide_done || (wm_r && axi_rlast)) trace_wram_phase = WM_FIRST_WORD;
+                else if (!(wm_addr_seen || wm_ar)) trace_wram_phase = WM_ADDR;
+                else if (wm_first_seen || wm_r) trace_wram_phase = WM_WIDE_TAIL;
+                else trace_wram_phase = WM_FIRST;
+            end
+        end
+    end
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            {wm_active,wm_write,wm_addr_seen,wm_last_w_seen,wm_first_seen,wm_wide_done,wm_word_seen,wm_poison} <= '0;
+        end else if (wm_grant) begin
+            wm_active <= 1;
+            wm_poison <= wm_bad;
+            wm_write <= selected_write;
+            wm_wide_done <= !selected_write && ram_line_hit;
+            {wm_addr_seen,wm_last_w_seen,wm_first_seen,wm_word_seen} <= '0;
+        end else if (wm_active) begin
+            wm_poison <= wm_bad;
+            if (wm_done) wm_active <= 0;
+            if (wm_ar || wm_aw) wm_addr_seen <= 1;
+            if (wm_last_w) wm_last_w_seen <= 1;
+            if (wm_r || wm_b) wm_first_seen <= 1;
+            if (wm_r && axi_rlast) wm_wide_done <= 1;
+            if (wm_read_word) wm_word_seen <= 1;
+        end
+    end
+`endif
 endmodule

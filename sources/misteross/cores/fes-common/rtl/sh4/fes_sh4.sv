@@ -5,6 +5,10 @@ module fes_sh4 #(
     parameter bit ONE_HOT_STAGE = 0,
     parameter bit STREAM_WRAM_REFILL = 0
 ) (
+`ifdef FES_DC_GAPC_DIAGNOSTIC
+    output logic [6:0] trace_gapk_cpu_base,
+    output logic trace_gapk_irq_take, trace_gapk_sleep_exit,
+`endif
     input  logic        clk,
     input  logic        reset, manual_reset,
     input  logic        peripheral_restart_ready,
@@ -1397,6 +1401,20 @@ module fes_sh4 #(
     assign plain_prefetch = op == PREF && !sq_region;
     assign sq_store = ordinary_store && (size inside {LONGWORD, QUADWORD});
     assign sq_request = in_stage(stage, SQ_SEND);
+`ifdef FES_DC_GAPC_DIAGNOSTIC
+gapc_cpu_roles gapc_roles (
+    .core_reset,.commit(in_stage(stage,COMMIT) && !ubc_trap),
+    .asleep(sleeping),
+    .fp_pending(in_stage(stage,FP_WAIT) && !fp_check_ready && !ubc_trap),
+    .sq_pending(in_stage(stage,SQ_SEND) && !sq_word_accepted &&
+                (sq_line_addr[28:23] inside {6'h20,6'h24})),
+    .cpu_bus_active(bus_state inside {BUS_SEND,BUS_REPLY}),.bus_fetch,.bus_sq,.mem_region(mem_addr[28:26]),
+    .fetch_wait(in_stage(stage,ISSUE) && !fetch_valid && !ubc_wait && !ubc_trap &&
+                !fetch_issue_fault && !interrupt_pending && !(fetch_mapped && !fetch_tlb_valid)),
+    .take_interrupt,.nmi_ready,.raw_roles(trace_gapk_cpu_base),.irq_take(trace_gapk_irq_take),.sleep_exit(trace_gapk_sleep_exit)
+);
+
+`endif
     assign sq_word_accepted = mem_valid && mem_ready && bus_sq;
 
     // The SQ state authorizes consumption. Keep global exception and

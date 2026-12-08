@@ -18,7 +18,7 @@ HDMI_CONFIG = "fes_de25_scanout_hdmi_config.v"
 VENDOR_PLL = "Demonstration/FPGA/HDMI_ASx4/av_pll.ip"
 
 
-def stage(directory, archive, display, here, shared_rtl):
+def pll_bytes(archive, display):
     with ZipFile(archive) as source:
         if source.namelist().count(VENDOR_PLL) != 1:
             raise ValueError("missing or duplicate Terasic audio PLL")
@@ -33,7 +33,11 @@ def stage(directory, archive, display, here, shared_rtl):
     device = b"<ipxact:value>A5EB013BB23BE4SR1</ipxact:value>"
     if pll.count(device) != 2:
         raise ValueError("Terasic audio PLL retarget metadata changed")
-    (directory / "av_pll.ip").write_bytes(pll.replace(device, b"<ipxact:value>A5EB013BB23BE4SCS</ipxact:value>"))
+    return pll.replace(device, b"<ipxact:value>A5EB013BB23BE4SCS</ipxact:value>")
+
+
+def stage(directory, archive, display, here, shared_rtl):
+    (directory / "av_pll.ip").write_bytes(pll_bytes(archive, display))
     for name in RTL:
         shutil.copyfile((shared_rtl if name == "fes_audio_i2s.v" else here) / name, directory / name)
 

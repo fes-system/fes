@@ -172,6 +172,32 @@ The managed Dreamcast recipe uses High density packing to give the dense
 build more placement room. It records that Fitter setting in the package
 build identity and keeps the existing clock and timing signoff requirements.
 
+The optional `--mmu-cam-m20k` selector for private managed `project` and
+`synth` diagnostics uses 32 hard M20Ks for the SH-4 unified TLB comparison
+keys. Each block holds two 33-bit keys. The MMU compares one half in each of
+its existing MATCH and GROUP cycles. The recipe binds the storage selection
+and staged MMU RTL in the build identity. By default, including in packages
+and portable simulations, the original 64-entry parallel compare remains
+selected. The diagnostic does not admit a package or change the 200 MHz CPU
+target or timing signoff requirements.
+
+Use `managed.py project --holly-stream-reciprocal` with the usual output and
+vendor archive options to stage the exact Holly streaming UV reciprocal
+diagnostic. It can also be added to the existing managed AICA `synth`
+command. The selector replaces only streaming point and bilinear coordinate
+division, leaving the full Gouraud divider and its cadence unchanged. By
+default the original divider remains selected. This diagnostic is rejected
+for build, package export, and signoff. It retains the original clock and
+timing requirements.
+
+The recipe derives the reviewed diagnostic sampler from the unchanged
+stock RTL using the board-local reciprocal helper. Its build identity
+binds the stock, derivation, helper, ROM, and exact generated sampler digest.
+The generated project keeps `uv-reciprocal.hex` in the Dreamcast source
+directory and beside the combined QSF, where Quartus runs the sampler's
+relative `$readmemh`. The synthesis receipt binds both ROM copies and the
+initial, post-IP, and post-synthesis QSF hashes.
+
 The build retains the fitted SOF, HPS-first split, core RBF and reports under
 `BUILD_DIR/fit-managed/managed/combined/hps`. With `MANAGED_PACKAGE=1` and
 `BUILD_DIR` inside `sources/misteross`, the standard MENU timing and signoff
@@ -445,6 +471,47 @@ In `0x89`, bits 0–2 indicate unit start, address error in CHECK, and unit
 stop. Bits 3–6 hold the DMA state, 7–8 the selected channel, 9–11 the
 channel-2 queue depth, 12–14 DMAOR bits 0–2, 15 DMAOR bit 15, and 16–31
 CHCR2 bits 0–15.
+
+### Private GAPC gap attribution
+
+GAPC is off by default. For standalone simulation, generate the board mailbox
+wrapper with `python3 build.py sim --board-gdrom --gapc-diagnostic --output DIR`.
+Compile the normal wrapper/board sources with the Verilog macro
+`FES_DC_GAPC_DIAGNOSTIC` and add these board files to the simulator source list:
+
+- `gapc_roles.sv` and `fes_dreamcast_gap_related.sv`
+- `fes_dreamcast_gap_bridge.sv` and `fes_dreamcast_gap_histogram.sv`
+- `fes_dreamcast_gap_cpu_profile.sv` and `fes_dreamcast_gap_cpu_transport.sv`
+
+Preserve the 200 MHz CPU and 100 MHz Holly related-clock phase. Use
+`make test-gapc` for asset-free packet, aperture and host-reader tests. The
+private managed `project --gapc-diagnostic` and
+`synth --gapc-diagnostic` routes also require
+`--wip --aica-audio --aica-sdram --native-aica`. Only the latter invokes
+`quartus_syn`, with a GAPC-specific canonical build ID. The executable
+must match the pinned Quartus wrapper. The staged QSF and raw native QSF
+hashes are retained separately. The verifier admits only the known native
+generated-IP assignments and equivalent placement-option rewrite, while
+the clock/PLL, constraints and observed-domain RTL remain bound. This route
+does not fit, assemble, run timing signoff, or export a package. A fitted
+private diagnostic needs separate timing evidence and qualification.
+
+`make gapc-hps` builds the separate diagnostic reader for Linux on the HPS.
+On a fitted diagnostic image, `gapc-hps` emits raw CSV for up
+to 60 seconds with a 5 ms delay between polls. It takes the nonblocking
+`/run/lock/fes-dreamcast-trace.lock` lock. Run exactly one cooperating
+reader and do not run frame/boot trace clients or swap the bitstream while
+collecting. The ordinary GD-ROM data service uses separate registers.
+A published interval is single-use, even if its lease expires. The reader
+rejects revoked or changed tokens, checks the mailbox epoch and rejects
+repeated or older leases, even if an ordinal restarts. Logical resets revoke a pin
+without reusing its token within the loaded image.
+
+The tagged diagnostic page reserves 34 exact aliases on this image only.
+C5 measures CPU-owned PIO SEND backpressure at the G2/PVR boundary, not
+DMA, read replies, or full instruction stall time. Synthetic packet tests
+do not establish the causes of the gap in a live game.
+
 
 ### Cube frame profiling
 
