@@ -713,12 +713,13 @@ module pcp5_uv #(
 
     wire enter = issue && !x_issue_fault;
     always_comb begin
-        dm = memory_in_v && paired ? v : u;
+        // A V memory operand has no U store beside it, so it is always paired.
+        dm = memory_in_v ? v : u;
         // A packet entering behind an unresolved branch may yet be wrong.
         // Its transfer is requested only by the handshake, once it is not.
-        announce = enter && !stack_limit && (u.memory || (memory_in_v && paired)) && !(x_valid && x_predicted);
+        announce = enter && !stack_limit && (u.memory || memory_in_v) && !(x_valid && x_predicted);
         announce_write = dm.store;
-        announce_addr = memory_in_v && paired ? v_addr : u_addr;
+        announce_addr = memory_in_v ? v_addr : u_addr;
         announce_be = (dm.byte_size || dm.byte_src) ? 4'b0001 :
                       (dm.word_src || dm.word_size) ? 4'b0011 : 4'b1111;
     end
@@ -767,8 +768,8 @@ module pcp5_uv #(
                 xu <= u;
                 xv <= v;
                 x_paired <= paired;
-                x_memory_in_v <= memory_in_v && paired;
-                x_mem <= !stack_limit && (u.memory || (memory_in_v && paired));
+                x_memory_in_v <= memory_in_v;
+                x_mem <= !stack_limit && (u.memory || memory_in_v);
                 x_stack_limit <= stack_limit;
                 x_control <= control;
                 x_predicted <= jcc_packet;
@@ -776,7 +777,7 @@ module pcp5_uv #(
                 x_wrong <= mispredict;
                 x_pc <= pc;
                 x_vpc <= vpc;
-                x_addr <= memory_in_v && paired ? v_addr : u_addr;
+                x_addr <= memory_in_v ? v_addr : u_addr;
                 x_next <= paired ? v_fallthrough : vpc;
                 x_target <= paired ? v_fallthrough + v.imm : vpc + u.imm;
                 x_esp <= stack_next;
@@ -810,6 +811,7 @@ module pcp5_uv #(
     always_ff @(posedge clk) if (!reset) begin
         assert (x_valid || d_esp == gpr[4]);
         assert (!x_valid || !(scalar_gpr_we || scalar_flags_we || advance_external));
+        assert (!memory_in_v || paired);
         assert (!HELD_BY_OWNER || issue_hold || !(redirect_valid || port_busy));
     end
 `endif
