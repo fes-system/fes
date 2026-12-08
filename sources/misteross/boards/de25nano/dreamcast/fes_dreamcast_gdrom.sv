@@ -273,7 +273,8 @@ module fes_dreamcast_gdrom (
         end
     end
     for (genvar bank = 0; bank < 18; bank++) begin : gen_profile_history
-        (* ramstyle = "M20K" *) logic [31:0] words [0:15];
+        // The published read slot and the next write slot are always distinct.
+        (* ramstyle = "M20K, no_rw_check" *) logic [31:0] words [0:15];
         always_ff @(posedge clk) begin
             if (profile_publish)
                 words[profile_next_slot] <= profile_input[bank];
