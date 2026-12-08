@@ -1156,18 +1156,13 @@ module fes_sh4 #(
         .done(fp_arith_done), .value(fp_arith_value), .causes(fp_scalar_causes), .normal_operands(fp_normal_operands)
     );
 
-    fes_sh4_fp_dot fp_dot (
-        .clk, .reset(core_reset), .start(fp_dot_low_offer), .lane(fp_vector_lane),
+    fes_sh4_fp_dot_pair dot_pair (
+        .clk, .reset(core_reset), .start({fp_dot_high_offer,fp_dot_low_offer}), .lane(fp_vector_lane),
         .toward_zero(fpscr[0]), .flush_denormals(fpscr[18]),
-        .lhs(fp_matrix_op ? fp_matrix_lhs : fp_lhs[31:0]), .rhs(fp_matrix_op ? fp_source[63:32] : fp_source[31:0]),
-        .ready(fp_dot_low_ready), .done(fp_dot_low_done), .value(fp_dot_value), .causes(fp_dot_causes)
-    );
-
-    fes_sh4_fp_dot fp_dot_high (
-        .clk, .reset(core_reset), .start(fp_dot_high_offer), .lane(fp_vector_lane),
-        .toward_zero(fpscr[0]), .flush_denormals(fpscr[18]),
-        .lhs(fp_matrix_lhs), .rhs(fp_source[31:0]),
-        .ready(fp_dot_high_ready), .done(fp_dot_high_done), .value(fp_dot_high_value), .causes(fp_dot_high_causes)
+        .lhs({fp_matrix_lhs, fp_matrix_op ? fp_matrix_lhs : fp_lhs[31:0]}),
+        .rhs({fp_source[31:0], fp_matrix_op ? fp_source[63:32] : fp_source[31:0]}),
+        .ready({fp_dot_high_ready,fp_dot_low_ready}), .done({fp_dot_high_done,fp_dot_low_done}),
+        .value({fp_dot_high_value,fp_dot_value}), .causes({fp_dot_high_causes,fp_dot_causes})
     );
 
     fes_sh4_fsca fp_trig (

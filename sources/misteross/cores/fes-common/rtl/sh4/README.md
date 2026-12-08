@@ -170,7 +170,9 @@ FMAC uses the single-precision multiply datapath, aligns the full product
 with the old FRn value, and rounds once after addition. Product capture also
 registers the significand comparison in two slices, before the alignment
 stage selects the larger operand. FIPR uses one four-term dot-product
-engine, and FTRV uses two copies of that engine. Each retains 28 significand
+head, and FTRV runs two heads in parallel. The two heads share a terminal
+normalization and rounding unit, so overlapping finite results finish in
+sequence. Each head retains 28 significand
 bits per product and aligns the products to 30 bits before summing them. The four
 terms overlap through the coarse shift, fine shift and rounding stages before
 the accumulator accepts them in order. The CPU reads the next operand

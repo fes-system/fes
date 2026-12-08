@@ -1,4 +1,4 @@
-// Four-term SH-4 inner product. The same datapath evaluates each FTRV row.
+// One lane of the four-term SH-4 inner product, through signed accumulation.
 module fes_sh4_fp_dot (
     input  logic        clk,
     input  logic        reset,
@@ -9,12 +9,18 @@ module fes_sh4_fp_dot (
     input  logic [31:0] lhs, rhs,
     output logic        ready, done,
     output logic [31:0] value,
-    output logic [5:0]  causes
+    output logic [5:0]  causes,
+    output logic        tail_request,
+    output logic signed [32:0] tail_sum,
+    output logic signed [9:0]  tail_exp,
+    input logic         tail_accept, tail_zero, tail_done,
+    input logic [31:0] tail_value,
+    input logic [1:0]  tail_causes
 );
     typedef enum logic [3:0] {
         IDLE, CLASSIFY, CAPTURE_PRODUCT, PRODUCT_NORMALIZE, STORE, CHECK,
         ALIGN_TERMS, ABSOLUTE,
-        NORMALIZE, ROUND, PACK, DONE
+        TAIL_WAIT, DONE
     } state_t;
     state_t state;
 
@@ -26,7 +32,7 @@ module fes_sh4_fp_dot (
     logic [23:0] a_sig, b_sig;
     (* multstyle = "dsp" *) logic [47:0] raw_product;
     logic [47:0] product;
-    logic signed [9:0] product_exp, max_exp, result_exp;
+    logic signed [9:0] product_exp, max_exp;
     logic [27:0] term_sig [0:3];
     logic signed [9:0] term_exp [0:3];
     logic [3:0] term_sign;
@@ -44,11 +50,6 @@ module fes_sh4_fp_dot (
     logic [31:0] fine;
     logic [30:0] rounded_term;
     logic signed [32:0] accum;
-    logic [31:0] magnitude;
-    logic negative, carry, tiny;
-    logic [24:0] rounded_value;
-    logic [22:0] fraction;
-    logic signed [9:0] packed_exp;
 
     assign a_zero = a[30:23] == 0 && (flush_denormals || a[22:0] == 0);
     assign b_zero = b[30:23] == 0 && (flush_denormals || b[22:0] == 0);
@@ -68,11 +69,10 @@ module fes_sh4_fp_dot (
                           (fine[0] || align_sticky ||
                            (|(coarse_value[7:0] & (8'hff >> (4'd8 - {1'b0, coarse_distance})))) ||
                            fine[2])};
-    assign carry = rounded_value[24];
-    assign tiny = result_exp == 1 && !(carry || rounded_value[23]);
-    assign packed_exp = tiny ? 10'sd0 : result_exp + $signed({9'b0, carry});
-    assign fraction = carry ? rounded_value[23:1] : rounded_value[22:0];
     assign done = state == DONE;
+    assign tail_request = state == ABSOLUTE;
+    assign tail_sum = accum;
+    assign tail_exp = max_exp;
     // The next input may reuse the operand stage as this term is stored.
     assign ready = state == IDLE || (state == STORE && term_lane != 3);
     assign accept = start && ready;
@@ -218,16 +218,69 @@ module fes_sh4_fp_dot (
                     if (&output_terms) state <= ABSOLUTE;
                 end
             end
-            ABSOLUTE: begin
-                result_exp <= max_exp;
-                magnitude <= accum[32] ? -accum[31:0] : accum[31:0];
-                negative <= accum[32];
-                if (accum == 0) begin
+            ABSOLUTE: if (tail_accept) begin
+                if (tail_zero) begin
                     value <= 0;
                     state <= DONE;
                 end else
-                    state <= NORMALIZE;
+                    state <= TAIL_WAIT;
             end
+            TAIL_WAIT: if (tail_done) begin
+                value <= tail_value;
+                causes[2:1] <= tail_causes;
+                state <= DONE;
+            end
+            DONE: state <= IDLE;
+            default: state <= IDLE;
+        endcase
+    end
+endmodule
+// Shared terminal arithmetic for the two dot lanes in this compilation unit.
+/* verilator lint_off DECLFILENAME */
+module fes_sh4_fp_dot_finish (
+    input logic clk, reset, start,
+    input logic toward_zero_in, flush_denormals_in,
+    input logic signed [32:0] accum,
+    input logic signed [9:0] max_exp,
+    output logic ready, zero, done,
+    output logic [31:0] value,
+    output logic [1:0] causes
+);
+    typedef enum logic [1:0] {IDLE, NORMALIZE, ROUND, PACK} state_t;
+    state_t state;
+    logic toward_zero, flush_denormals;
+    logic signed [9:0] result_exp, packed_exp;
+    logic [31:0] magnitude;
+    logic negative, carry, tiny;
+    logic [24:0] rounded_value;
+    logic [22:0] fraction;
+    assign ready = state == IDLE || state == PACK;
+    assign done = !reset && state == PACK;
+    assign zero = accum == 0;
+    assign carry = rounded_value[24];
+    assign tiny = result_exp == 1 && !(carry || rounded_value[23]);
+    assign packed_exp = tiny ? 10'sd0 : result_exp + $signed({9'b0, carry});
+    assign fraction = carry ? rounded_value[23:1] : rounded_value[22:0];
+    always_comb begin
+        causes = 0;
+        if (packed_exp >= 255) begin
+            value = {negative, toward_zero ? 31'h7f7f_ffff : 31'h7f80_0000};
+            causes[1] = 1;
+        end else begin
+            value = {negative, packed_exp[7:0], tiny && flush_denormals ? 23'b0 : fraction};
+            causes[0] = tiny && (flush_denormals || (|magnitude[5:0]));
+        end
+    end
+    always_ff @(posedge clk) begin
+        if (reset) state <= IDLE;
+        else if (start && ready) begin
+            toward_zero <= toward_zero_in;
+            flush_denormals <= flush_denormals_in;
+            result_exp <= max_exp;
+            magnitude <= accum[32] ? -accum[31:0] : accum[31:0];
+            negative <= accum[32];
+            state <= zero ? IDLE : NORMALIZE;
+        end else case (state)
             NORMALIZE: begin
                 if (result_exp < -10'sd30) begin
                     result_exp <= 1;
@@ -249,18 +302,47 @@ module fes_sh4_fp_dot (
                                  {24'b0, !toward_zero && magnitude[5] && ((|magnitude[4:0]) || magnitude[6])};
                 state <= PACK;
             end
-            PACK: begin
-                if (packed_exp >= 255) begin
-                    value <= {negative, toward_zero ? 31'h7f7f_ffff : 31'h7f80_0000};
-                    causes[2] <= 1;
-                end else begin
-                    value <= {negative, packed_exp[7:0], tiny && flush_denormals ? 23'b0 : fraction};
-                    causes[1] <= tiny && (flush_denormals || (|magnitude[5:0]));
-                end
-                state <= DONE;
-            end
-            DONE: state <= IDLE;
+            PACK: state <= IDLE;
             default: state <= IDLE;
         endcase
     end
 endmodule
+
+module fes_sh4_fp_dot_pair (
+    input logic clk, reset, toward_zero, flush_denormals,
+    input logic [1:0] start,
+    input logic [1:0] lane,
+    input logic [1:0][31:0] lhs, rhs,
+    output logic [1:0] ready, done,
+    output logic [1:0][31:0] value,
+    output logic [1:0][5:0] causes
+);
+    logic [1:0] req, accept;
+    logic [1:0][32:0] sum;
+    logic [1:0][9:0] exp;
+    logic choose, owner, fin_ready, zero, fin_done;
+    logic [31:0] fin_value;
+    logic [1:0] fin_causes;
+    // Fixed tie break only when both completed finite sums are presented.
+    // The losing lane holds its unmodified accumulator until acceptance.
+    assign choose = !req[0];
+    assign accept[0] = !reset && req[0] && fin_ready;
+    assign accept[1] = !reset && req[1] && !req[0] && fin_ready;
+    always_ff @(posedge clk)
+        if (reset) owner <= 0;
+        else if (|accept) owner <= choose;
+    fes_sh4_fp_dot_finish finish_unit (
+        .clk,.reset,.start(|accept),.toward_zero_in(toward_zero),.flush_denormals_in(flush_denormals),
+        .accum($signed(sum[choose])),.max_exp($signed(exp[choose])),
+        .ready(fin_ready),.zero,.done(fin_done),.value(fin_value),.causes(fin_causes)
+    );
+    for (genvar n=0;n<2;n++) begin : worker
+        fes_sh4_fp_dot head_unit (
+            .clk,.reset,.start(start[n]),.lane,.toward_zero,.flush_denormals,.lhs(lhs[n]),.rhs(rhs[n]),
+            .ready(ready[n]),.done(done[n]),.value(value[n]),.causes(causes[n]),
+            .tail_request(req[n]),.tail_sum(sum[n]),.tail_exp(exp[n]),.tail_accept(accept[n]),
+            .tail_zero(zero),.tail_done(fin_done && (owner == 1'(n))),.tail_value(fin_value),.tail_causes(fin_causes)
+        );
+    end
+endmodule
+/* verilator lint_on DECLFILENAME */

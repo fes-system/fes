@@ -2068,9 +2068,9 @@ module fes_sh4_tb #(parameter bit ONE_HOT_STAGE = 0);
             do begin
                 @(negedge clk);
                 cycles++;
-                if (dut.fp_dot.start && dut.fp_dot_low_ready)
+                if (dut.fp_dot_low_offer && dut.fp_dot_low_ready)
                     lower_terms++;
-                if (dut.fp_dot_high.start && dut.fp_dot_high_ready)
+                if (dut.fp_dot_high_offer && dut.fp_dot_high_ready)
                     upper_terms++;
             end while (!(retired && retired_pc == 'h3c) && fault == 0 && cycles <= 90);
             assert (retired && retired_pc == 'h3c && cycles <= 90)

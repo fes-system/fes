@@ -1,4 +1,4 @@
-module fes_aica_wave_lookahead(
+module fes_aica_wave_lookahead #(parameter bit INTEGRATED_SNOOPS=0)(
     input logic clk,sdram_clk,audio_reset,transport_reset,transport_reset_sd,sample_begin,
     input logic [63:0] wanted,playing,
     input logic cfg_write,
@@ -100,7 +100,31 @@ module fes_aica_wave_lookahead(
     wire [16:0] ring_line=ring_half[19:3];
     wire [16:0] wanted_line=demand_word[20:4];
     wire [16:0] changed_line=committed_word[20:4];
-    wire write_conflict=(committed_write && changed_line==wanted_line) || (group_accept && group_accept_line==wanted_line) || (group_retire && group_retire_line==wanted_line);
+    // Integrated service serializes storeq writes against the active G2 unit.
+    // G2 may accept and retire different halves of that same aligned unit.
+    wire [15:0] snoop_upper = committed_write ? changed_line[16:1] :
+                             group_accept ? group_accept_line[16:1] : group_retire_line[16:1];
+    wire [1:0] snoop_halves =
+        ({2{committed_write}} & (2'b01 << changed_line[0])) |
+        ({2{group_accept}} & (2'b01 << group_accept_line[0])) |
+        ({2{group_retire}} & (2'b01 << group_retire_line[0]));
+    function automatic snoop_matches(input [16:0] line);
+        if (INTEGRATED_SNOOPS)
+            snoop_matches=(line[16:1]==snoop_upper) && snoop_halves[line[0]];
+        else
+            snoop_matches=(committed_write && changed_line==line) ||
+                          (group_accept && group_accept_line==line) ||
+                          (group_retire && group_retire_line==line);
+    endfunction
+`ifndef SYNTHESIS
+    if (INTEGRATED_SNOOPS) begin : snoop_contract
+        always_ff @(posedge clk) if (!transport_reset) begin
+            assert (!(committed_write && (group_accept || group_retire)));
+            assert (!(group_accept && group_retire) || group_accept_line[16:1]==group_retire_line[16:1]);
+        end
+    end
+`endif
+    wire write_conflict=snoop_matches(wanted_line);
     wire submit_full,submit_empty,result_full,result_empty;
     wire [20:0] req_packet;
     wire [131:0] result_packet;
@@ -236,7 +260,7 @@ module fes_aica_wave_lookahead(
                     line_tag[enqueue_slot]<=enqueue_line;
                     used[enqueue_slot]<=0;rr<=enqueue_slot+1'b1;
                     busy[enqueue_slot]<=1;valid[enqueue_slot]<=0;
-                    poison[enqueue_slot]<=(committed_write && changed_line==enqueue_line) || (group_accept && group_accept_line==enqueue_line) || (group_retire && group_retire_line==enqueue_line);
+                    poison[enqueue_slot]<=snoop_matches(enqueue_line);
                 end
                 if(hit)begin hit_count<=hit_count+1;used[read_index]<=1;end
                 if(committed_write||group_accept||group_retire) begin
@@ -244,7 +268,7 @@ module fes_aica_wave_lookahead(
                     // Invalidate in-flight as well as completed entries.
                     // Same-edge response/commit cannot resurrect the line.
                     for(int i=0;i<16;i++)
-                        if((committed_write && line_tag[i]==changed_line) || (group_accept && group_accept_line==line_tag[i]) || (group_retire && group_retire_line==line_tag[i])) begin
+                        if(snoop_matches(line_tag[i])) begin
                             valid[i]<=0;
                             if(busy[i])poison[i]<=1;
                         end

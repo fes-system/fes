@@ -159,7 +159,7 @@ module fes_dreamcast_aica_wave_service (
     wire [127:0] legacy_phy_data;
     wire [15:0] legacy_phy_be;
     logic bulk_active,bulk_seen_ack,bulk_offer,bulk_completion,legacy_blocked;
-    fes_aica_wave_lookahead look(
+    fes_aica_wave_lookahead #(.INTEGRATED_SNOOPS(1)) look(
       .group_accept,.group_retire,.group_accept_line,.group_retire_line,
       .quiescent(look_quiescent),
       .clk,.sdram_clk,.audio_reset(audio_muted),.transport_reset(transport_fab),.transport_reset_sd(transport_sd),

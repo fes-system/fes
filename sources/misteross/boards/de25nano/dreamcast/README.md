@@ -344,6 +344,11 @@ inputs are still missing. The wet path's fitted area and timing have not been qu
 For wave-memory experiments, add `--aica-wave-service` to that diagnostic
 configuration. It uses speculative voice and DSP reads, posted DSP stores,
 and grouped G2 writes to reduce contention on the 50 MHz SDRAM interface.
+The integrated lookahead shares a comparator for the upper address of a
+write snoop and keeps separate enables for the two 16-byte halves. Grouped
+G2 writes only reserve the queue when no older store remains. While a group
+owns it, ordinary writes cannot enter. Demand and speculative cache tags
+remain full-width.
 It remains default-off and cannot be selected for a build or package. The
 `make test-aica-wave-service` regression exercises store forwarding, grouped
 writes and their reset and timeout boundaries against the SDRAM pin model.
