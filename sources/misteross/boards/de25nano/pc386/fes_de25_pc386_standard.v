@@ -213,11 +213,6 @@ module fes_de25_pc386_standard #(
             cpu_hdmi_resp_valid <= 1'b0;
             cpu_hdmi_resp_error <= 1'b0;
             cpu_hdmi_resp_data <= 16'd0;
-        end else if (exec_reset) begin
-            cpu_hdmi_owns_scanout <= 1'b0;
-            cpu_hdmi_resp_valid <= 1'b0;
-            cpu_hdmi_resp_error <= 1'b0;
-            cpu_hdmi_resp_data <= 16'd0;
         end else begin
             if (display_quiesced ||
                 (display_request && display_opcode == MENU_CONTROL_OPCODE &&
