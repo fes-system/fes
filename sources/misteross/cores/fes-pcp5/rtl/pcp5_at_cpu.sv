@@ -130,7 +130,7 @@ module pcp5_at_cpu #(
         .mem_announce(cpu_announce),.mem_announce_write(cpu_announce_write),
         .mem_announce_addr(cpu_announce_addr),.mem_announce_be(cpu_announce_be),
         .mem_ready(cpu_ready),.mem_fault(cpu_fault),.mem_user(cpu_user),.mem_rdata(cpu_rdata),
-        .scalar_mem_ready(cpu_late_ready),.scalar_mem_rdata(cpu_late_rdata),
+        .mem_late_ready(cpu_late_ready),.mem_late_rdata(cpu_late_rdata),
         .fetch_exception,.fault_linear,.fault_code,
         .io_valid,.io_write,.io_port,.io_size,.io_wdata,.io_ready,.io_rdata,
         .irq_enter(take_vector),.irq_vector(inta_vector),.irq_shadow,.protected_irq_enable,.x87_irq13,.last_vector,

@@ -103,13 +103,13 @@ class Comparison {
         d.insn_count = 0;
         d.fp_cr0 = 0;
         d.fp_cs = 8; d.fp_ds = 16; d.fp_ss = 16;
-        d.mem_ready = 1;
+        d.mem_ready = d.mem_late_ready = 1;
         d.mem_fault = 0;
         d.reset = 1;
         tick(d);
         d.reset = 0;
         both({0xdb, 0xe3}); // FNINIT
-        d.mem_rdata = cw;
+        d.mem_rdata = d.mem_late_rdata = cw;
         both({0xd9, 0x2d, 0, 0x40, 0, 0}); // FLDCW [4000h]
     }
 
@@ -145,7 +145,7 @@ class Comparison {
         };
         setup();
         mem.dword(cw_address,0xface0b7f);
-        d.mem_rdata=mem.dword(cw_address);
+        d.mem_rdata = d.mem_late_rdata = mem.dword(cw_address);
         for (unsigned count=1; count<load.size(); ++count) {
             present(d,load);
             d.insn_count=count;
@@ -155,11 +155,11 @@ class Comparison {
             require(!d.stopped && d.retire_count==0,"partial FLDCW retired");
         }
         present(d,load);
-        d.mem_ready=0;
+        d.mem_ready = d.mem_late_ready = 0;
         tick(d);
         require(d.mem_valid && !d.mem_write && d.mem_be==3 && d.mem_addr==cw_address &&
                 d.fp_mem_ss && d.fp_control==0x037f,"FLDCW held SS word operand");
-        d.mem_ready=1;
+        d.mem_ready = d.mem_late_ready = 1;
         both(load);
         require(d.fp_control==ref->x87_state().control && d.fp_control==0x0b7f &&
                 d.pc==ref->get_state().eip,"prefixed FLDCW commit");
@@ -179,7 +179,7 @@ class Comparison {
         for (const auto &op : {load,store}) {
             setup();
             const auto start=d.pc;
-            d.mem_rdata=0x0b7f; d.mem_fault=1;
+            d.mem_rdata = d.mem_late_rdata = 0x0b7f; d.mem_fault=1;
             present(d,op);
             tick(d);
             require(d.stopped && d.pc==start && d.retire_count==0 && d.fp_control==0x037f,
@@ -207,15 +207,15 @@ class Comparison {
         present(d,operation);
         for (unsigned beat=0; beat<7; ++beat) {
             const unsigned word = store ? beat : 6-beat;
-            d.mem_ready=0;
-            d.mem_rdata=mem.dword(address+4*word);
+            d.mem_ready = d.mem_late_ready = 0;
+            d.mem_rdata = d.mem_late_rdata = mem.dword(address+4*word);
             tick(d);
             require(d.mem_valid && bool(d.mem_write)==store && d.mem_be==15 &&
                     d.mem_addr==address+4*word && d.mem_span==0 &&
                     !d.retire_count && d.pc==start,
                     "held x87 environment operand");
             if (store) rtl_image[word]=d.mem_wdata;
-            d.mem_ready=1;
+            d.mem_ready = d.mem_late_ready = 1;
             d.mem_fault=fault && beat==6;
             tick(d);
             if (beat!=6) {
@@ -251,7 +251,7 @@ class Comparison {
         constexpr unsigned address = 0x5ff6;
         prepare(0x037f);
         mem.dword(0x4100,0x3fc00000); // m32real at a known DS offset
-        d.mem_rdata=0x3fc00000;
+        d.mem_rdata = d.mem_late_rdata = 0x3fc00000;
         both({0xd9,0x05,0,0x41,0,0});
         both({0xd9,0xee}); // FLDZ
         both({0xd9,0xc9}); // FXCH ST(1); two nonempty types
@@ -403,13 +403,13 @@ class Comparison {
         uint32_t value[3];
         present(d,store);
         for (unsigned i=0;i<3;i++) {
-            d.mem_ready=0;
+            d.mem_ready = d.mem_late_ready = 0;
             tick(d);
             require(d.mem_valid && d.mem_write && d.mem_addr==address+4*i && d.mem_be==(i==2?3:15) &&
                     d.mem_span==(i==0?8:0) && !d.retire_count && d.fp_status==initial_status &&
                     bool(d.fp_st0_valid)==!empty && d.pc==pc, "extended store port");
             value[i]=d.mem_wdata;
-            d.mem_ready=1;
+            d.mem_ready = d.mem_late_ready = 1;
             d.mem_fault=fail_upper && i==2;
             tick(d);
             if (i<2) present(d,{});
@@ -446,13 +446,13 @@ class Comparison {
         uint32_t value[2];
         present(d,store);
         for (unsigned i=0;i<2;i++) {
-            d.mem_ready=0;
+            d.mem_ready = d.mem_late_ready = 0;
             tick(d);
             require(d.mem_valid && d.mem_write && d.mem_addr==address+4*i && d.mem_be==15 &&
                     d.mem_span==(i==0?8:0) && !d.retire_count && d.fp_status==initial_status &&
                     d.fp_st0_valid && d.pc==pc, "double store port");
             value[i]=d.mem_wdata;
-            d.mem_ready=1;
+            d.mem_ready = d.mem_late_ready = 1;
             tick(d);
             if (i==0) present(d,{});
         }
@@ -482,7 +482,7 @@ class Comparison {
         const Bytes store=displacement ? Bytes{0xdf,0x7c,0x24,0x0c} : Bytes{0xdf,0x3c,0x24};
         both({0xbc,uint8_t(displacement ? 0xf0 : 0xfc),0x5f,0,0});
         mem.dword(cw_address,cw);
-        d.mem_rdata=cw;
+        d.mem_rdata = d.mem_late_rdata = cw;
         both({0xd9,0x2d,0,0x40,0,0});
         const auto pc=d.pc, initial_status=unsigned(d.fp_status);
         mem.dword(address,sentinel);
@@ -500,14 +500,14 @@ class Comparison {
         present(d,store);
         if (stored) {
             for (unsigned i=0;i<2;i++) {
-                d.mem_ready=0;
+                d.mem_ready = d.mem_late_ready = 0;
                 tick(d);
                 require(d.mem_valid && d.mem_write && d.mem_addr==address+4*i && d.mem_be==15 &&
                         d.mem_span==(i==0?8:0) && d.fp_mem_ss && d.pc==pc && !d.retire_count &&
                         bool(d.fp_st0_valid)==!empty && d.fp_status==initial_status,"held FISTP m64int");
                 if (d.mem_wdata!=mem.dword(address+4*i))
                     error(source,cw,true,"FISTP bytes",d.mem_wdata,mem.dword(address+4*i));
-                d.mem_ready=1;
+                d.mem_ready = d.mem_late_ready = 1;
                 tick(d);
                 if (i==0) present(d,{});
             }
@@ -568,14 +568,14 @@ class Comparison {
         present(d, load);
         for (unsigned i = 0; i < beats; ++i) {
             unsigned mask = width - 4*i == 2 ? 3 : 15;
-            d.mem_ready = 0;
-            d.mem_rdata = part[i];
+            d.mem_ready = d.mem_late_ready = 0;
+            d.mem_rdata = d.mem_late_rdata = part[i];
             tick(d);
             require(d.mem_valid && !d.mem_write && d.mem_addr == src + 4*i && d.mem_be == mask &&
                     !d.retire_count && d.fp_status == initial_status && bool(d.fp_st0_valid) == initially_valid &&
                     d.pc == pc, "wide load transfer");
             const bool last = i+1 == beats;
-            d.mem_ready = 1;
+            d.mem_ready = d.mem_late_ready = 1;
             d.mem_fault = fail_last && last;
             tick(d);
             if (!last) {
@@ -615,7 +615,7 @@ class Comparison {
         // Push the smallest binary32 subnormal, then convert and pop it.
         // The previous store leaves DE and PE sticky and may set C1.
         mem.dword(0x4100, 1);
-        d.mem_rdata = 1;
+        d.mem_rdata = d.mem_late_rdata = 1;
         both({0xd9, 0x05, 0, 0x41, 0, 0});
         both({0xdb, 0x1d, 0, 0x42, 0, 0});
         require((d.fp_status & 0x22) == 0x22 && d.fp_status == ref->x87_state().status,
@@ -629,7 +629,7 @@ class Comparison {
         // 1 + 2^-24 is halfway between consecutive binary32 values. Issue
         // the store immediately, while the extended add still owns ST(0).
         mem.dword(0x4100, 0x33800000);
-        d.mem_rdata = 0x33800000;
+        d.mem_rdata = d.mem_late_rdata = 0x33800000;
         const Bytes add = {0xd8, 0x05, 0, 0x41, 0, 0};
         require(step(add).retired, "reference add");
         present(d, add);
@@ -683,7 +683,7 @@ class Comparison {
         // Delay write acknowledgement and verify that neither flags nor TOP
         // move during the stall. On a successful transfer the outgoing bytes
         // are sampled before FSTP changes the physical ST(0) mapping.
-        d.mem_ready = 0;
+        d.mem_ready = d.mem_late_ready = 0;
         present(d, store);
         require(d.mem_valid && d.mem_write && d.mem_be == 15 && d.mem_addr == destination, "RTL store port");
         uint32_t value = d.mem_wdata;
@@ -696,7 +696,7 @@ class Comparison {
             require(!d.retire_count && d.mem_valid, "store advanced before acknowledgement");
         }
         const auto store_pc = d.pc;
-        d.mem_ready = 1;
+        d.mem_ready = d.mem_late_ready = 1;
         d.mem_fault = fault;
         tick(d);
         if (fault) {

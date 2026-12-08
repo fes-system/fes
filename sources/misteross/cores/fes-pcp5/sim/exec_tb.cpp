@@ -28,11 +28,11 @@ struct Machine : GuestMemory {
         check(pc <= mem.size()-16, "instruction fetch out of bounds");
         for (unsigned i = 0; i < 4; i++) rtl.insn_bytes[i] = word(pc+4*i);
         rtl.insn_count = 16;
-        rtl.mem_ready = delay == 0 || cycles % delay == 0;
+        rtl.mem_ready = rtl.mem_late_ready = delay == 0 || cycles % delay == 0;
         rtl.eval();
         uint32_t addr = rtl.mem_addr;
         rtl.mem_fault = addr == fault_addr;
-        rtl.mem_rdata = addr <= mem.size()-4 ? word(addr) : 0;
+        rtl.mem_rdata = rtl.mem_late_rdata = addr <= mem.size()-4 ? word(addr) : 0;
         rtl.eval();
         if (inspect) inspect(rtl);
         bool fp_outstanding = rtl.fp_busy;

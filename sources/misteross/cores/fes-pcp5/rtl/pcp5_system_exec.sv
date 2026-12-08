@@ -36,10 +36,11 @@ module pcp5_system_exec (
     output logic [3:0] mem_announce_be,
     input logic mem_ready, mem_fault,
     input logic [31:0] mem_rdata,
-    // The response as the scalar sequencer sees it. It never holds the
-    // same-clock answer to an announced load, which only the flat pipes ask for.
-    input logic scalar_mem_ready,
-    input logic [31:0] scalar_mem_rdata,
+    // The response without the same-clock answer to an announced load. Only
+    // the integer pipes and the string loop announce, so the scalar
+    // sequencer and x87 transfers take this pair.
+    input logic mem_late_ready,
+    input logic [31:0] mem_late_rdata,
     input logic fetch_exception,
     input logic [31:0] fault_linear,
     input logic [3:0] fault_code,
@@ -412,7 +413,7 @@ module pcp5_system_exec (
         .scalar_gpr_addr(write_reg),.scalar_gpr_data(write_data),.scalar_flags_data(write_flags),
         .mem_valid(boot_mem),.mem_write(boot_store),.mem_write_intent(boot_write_intent),.mem_lock,
         .mem_user(boot_mem_user),.mem_be(boot_be),.mem_span(boot_span),.mem_addr(boot_addr),.mem_wdata(boot_wdata),
-        .mem_ready(scalar_mem_ready),.mem_fault,.mem_rdata(scalar_mem_rdata),.io_valid,.io_write,.io_port,.io_size,.io_wdata,.io_ready,.io_rdata,
+        .mem_ready(mem_late_ready),.mem_fault,.mem_rdata(mem_late_rdata),.io_valid,.io_write,.io_port,.io_size,.io_wdata,.io_ready,.io_rdata,
         .stopped(boot_stop),.boundary(boot_boundary),.stop_reason(boot_reason),.retired(boot_retire),.handoff,.flat_pc(handoff_pc),
         .cs,.ds_sel,.ss_sel,.ip(boot_ip),.cr0,.cr2(),.cr3,.cr4,.tlb_flush,
         .cs_base,.cs_limit,.ds_base,.ds_limit,.bounded_x87,.string_plain,.ss_base(),.ds_full(),.ss_full()
@@ -436,6 +437,7 @@ module pcp5_system_exec (
         .mem_valid(flat_mem),.mem_write(flat_store),.mem_addr(flat_addr),.mem_wdata(flat_wdata),.mem_be(flat_be),.mem_span(flat_span),
         .mem_announce(flat_announce),.mem_announce_write,.mem_announce_addr(flat_announce_addr),.mem_announce_be,
         .mem_ready(mem_ready || bounded_operand_fault),.mem_fault(mem_fault || bounded_operand_fault),
+        .mem_late_ready(mem_late_ready || bounded_operand_fault),.mem_late_rdata,
         .mem_rdata,.stopped(flat_stop),.stop_reason(flat_reason),.retire_count(flat_retire),
         .retire_pc0(),.retire_pc1(),.eflags,.debug_reg,.debug_data,.fp_busy(fast_fp_busy),.wide_operand_active,.fp_st0_valid(),.fp_st0(),
         .fp_status(),.fp_control(),.bounded_offset,.bounded_size,.fp_mem_ss,.fp_mem_valid
@@ -444,6 +446,6 @@ module pcp5_system_exec (
     // While the scalar sequencer owns the port, both responses are the same.
     always_ff @(posedge clk)
         if (!reset && !flat_active)
-            assert (mem_ready == scalar_mem_ready && (!mem_ready || mem_rdata == scalar_mem_rdata));
+            assert (mem_ready == mem_late_ready && (!mem_ready || mem_rdata == mem_late_rdata));
 `endif
 endmodule

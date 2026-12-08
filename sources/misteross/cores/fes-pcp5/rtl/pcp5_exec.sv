@@ -60,6 +60,10 @@ module pcp5_exec #(
     output logic [3:0] mem_announce_be,
     input logic mem_ready, mem_fault,
     input logic [31:0] mem_rdata,
+    // The response without the same-clock answer to an announced load.
+    // x87 transfers are never announced and take this pair.
+    input logic mem_late_ready,
+    input logic [31:0] mem_late_rdata,
     output logic stopped,
     output logic [1:0] stop_reason, retire_count,
     output logic [31:0] retire_pc0, retire_pc1, eflags,
@@ -151,8 +155,8 @@ module pcp5_exec #(
     logic [31:0] fp_low, fp_middle;
     logic [191:0] fp_env_read;
     wire fp_final_word = fp_word == fp_extra_words;
-    wire [31:0] fp_operand_low = fp_word == 0 ? mem_rdata : fp_low;
-    wire [47:0] fp_operand_upper = fp_word == 2 ? {mem_rdata[15:0],fp_middle} : {16'd0,mem_rdata};
+    wire [31:0] fp_operand_low = fp_word == 0 ? mem_late_rdata : fp_low;
+    wire [47:0] fp_operand_upper = fp_word == 2 ? {mem_late_rdata[15:0],fp_middle} : {16'd0,mem_late_rdata};
     wire [31:0] fp_operand_address = wide_operand_active ? fp_latched_address : addr;
     wire fp_uses_ss = !no_base && (base == 4 || base == 5);
     wire [15:0] fp_operand_selector = wide_operand_active ? fp_latched_selector :
@@ -192,7 +196,7 @@ module pcp5_exec #(
     wire fp_request = fp_active && supported && ready;
     wire fp_wants_memory = fp_request && fp_be != 0;
     wire prepare_operand = bounded_x87 && !wide_operand_active && fp_wants_memory;
-    wire fp_mem_success = fp_mem_valid && mem_ready && !mem_fault;
+    wire fp_mem_success = fp_mem_valid && mem_late_ready && !mem_fault;
     wire fp_handshake = fp_request && (fp_be == 0 || (fp_mem_success && fp_final_word));
     // DF E0 reads EAX on the existing base port (ModR/M r/m=0). The
     // x87 unit drains older status updates before accepting FNSTSW AX.
@@ -318,11 +322,11 @@ module pcp5_exec #(
     assign mem_announce_addr = !movs_active ? uv_announce_addr : movs_announce_write ? movs_dest : movs_source;
     assign mem_announce_be = movs_active ? 4'hf : uv_announce_be;
     assign fp_owner = fp_head;
-    assign packet_start = prepare_operand || (fp_mem_valid && !mem_ready);
+    assign packet_start = prepare_operand || (fp_mem_valid && !mem_late_ready);
     // A string admission claims nothing: it holds no fetched byte, and its
     // own stores may replace the head. Only its retirement moves the head.
     assign packet_finish = movs_active ? movs_finish :
-                           fp_head ? fp_handshake || (fp_mem_valid && mem_ready && mem_fault) : uv_finish;
+                           fp_head ? fp_handshake || (fp_mem_valid && mem_late_ready && mem_fault) : uv_finish;
     assign packet_pair = !fp_head && !movs_active && uv_pair;
     assign packet_fp = fp_head || movs_active;
     assign packet_fp_length = movs_active ? 4'd2 : length;
@@ -344,17 +348,17 @@ module pcp5_exec #(
                 7'd28: fp_latched_span <= SPAN_ENV;
                 default: fp_latched_span <= SPAN_DWORD;
             endcase
-        end else if (fp_mem_valid && mem_ready && mem_fault) begin
+        end else if (fp_mem_valid && mem_late_ready && mem_fault) begin
             fp_fault <= 1;
             fp_word <= 0;
             fp_prepared <= 0;
         end else if (fp_mem_success) begin
             fp_prepared <= 0;
             fp_word <= fp_final_word ? 3'd0 : fp_word + 3'd1;
-            if (fp_word == 0 && !fp_final_word) fp_low <= mem_rdata;
-            if (fp_word == 1) fp_middle <= mem_rdata;
+            if (fp_word == 0 && !fp_final_word) fp_low <= mem_late_rdata;
+            if (fp_word == 1) fp_middle <= mem_late_rdata;
             if (fp_load_env && !fp_final_word)
-                fp_env_read[{fp_beat-3'd1,5'd0}+:32] <= mem_rdata;
+                fp_env_read[{fp_beat-3'd1,5'd0}+:32] <= mem_late_rdata;
         end
         if (prepare_operand || (!wide_operand_active && fp_mem_success && !fp_final_word)) begin
             fp_latched_opcode <= opcode;
@@ -396,7 +400,7 @@ module pcp5_exec #(
         .predecoded_format(fp_selected_format),.predecoded_qword_store(fp_selected_qword_store),
         .mem_rdata(fp_operand_low), .mem_upper(fp_operand_upper), .issue(fp_handshake),
         .register_issue(fp_request && !has_operand),
-        .env_read({fp_env_read,mem_rdata}),.env_index(fp_word),.instruction_offset(pc),.data_offset(fp_operand_address),
+        .env_read({fp_env_read,mem_late_rdata}),.env_index(fp_word),.instruction_offset(pc),.data_offset(fp_operand_address),
         .code_selector(fp_cs),.data_selector(fp_operand_selector),
         .supported, .ready, .busy(fp_busy), .mem_be(fp_be), .mem_extra_words(fp_extra_words), .mem_store(fp_write),
         .error_pending(fp_error_pending),.waits_for_error(fp_waits_for_error),
@@ -404,6 +408,12 @@ module pcp5_exec #(
         .mem_wdata(fp_data), .mem_upper_wdata(fp_upper_data), .status(fp_status), .control_word(fp_control),
         .st0(fp_st0), .st0_valid(fp_st0_valid)
     );
+`ifndef SYNTHESIS
+    // An x87 transfer is never answered by the same-clock load response.
+    always_ff @(posedge clk)
+        if (!reset && fp_mem_valid)
+            assert (mem_ready == mem_late_ready && (!mem_ready || mem_rdata == mem_late_rdata));
+`endif
 endmodule
 
 // First four bytes of an x87 head, plus independently limited fetch and code
