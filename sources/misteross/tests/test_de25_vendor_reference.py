@@ -1,11 +1,15 @@
 """Vendor-profile drift controls; synthetic project files are not FPGA evidence."""
 import json
 import hashlib
+import shutil
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
+import zipfile
 import xml.etree.ElementTree as ET
 
+from boards.de25nano.dreamcast import audio
 from boards.de25nano.scanout import vendor_reference as reference
 
 
@@ -153,6 +157,191 @@ class VendorReferenceTests(unittest.TestCase):
             path.write_text(text)
             with self.assertRaises(reference.BuildError):
                 self.validate()
+
+    def test_stereo_requires_exact_profile_and_captured_derivation(self):
+        path = self.project / 'managed'
+        parameters = {'core_id': 'fes.dreamcast', 'hdmi_output_policy': reference.POLICY,
+                      'dreamcast_audio': audio.POLICY, 'programming_profile': 'de25-linux-dreamcast-v1',
+                      'hps_initialization': 'HPS FIRST', 'firmware_transport': 'de25-hps-boot-v1',
+                      'gdrom_transport': 'de25-hps-readonly-v1',
+                      'dreamcast_video': 'bank-b-rgb565-xrgb8888-720p-v2',
+                      'dreamcast_aica': 'fabric-arm-boot-board-sdram-v1'}
+        derivation = 'boards/de25nano/dreamcast/audio.py'
+        record = {'recipe': 'boards/de25nano/dreamcast/managed.py', 'parameters': parameters,
+                  'source_inputs': {derivation: reference.sha(Path(audio.__file__).read_bytes())}}
+        record_path = self.project / 'build-inputs.json'
+        with mock.patch.object(reference, 'profile', return_value=self.expected) as profile, \
+                mock.patch.object(reference, 'validate_project') as validate:
+            record_path.write_text(json.dumps(record))
+            reference.project_reference(path, {})
+            profile.assert_called_once_with({}, stereo=audio)
+            validate.assert_called_once_with(path / 'combined/hps/project', self.expected,
+                                             'fes.dreamcast', standard_core=False)
+            for key, value in (('core_id', 'fes.menu'), ('dreamcast_audio', False),
+                               ('dreamcast_aica', 'other'), ('dreamcast_video', 'other'),
+                               ('programming_profile', 'other'), ('standard_core', True)):
+                record_path.write_text(json.dumps({**record, 'parameters': {**parameters, key: value}}))
+                with self.assertRaisesRegex(reference.BuildError, 'unsupported Dreamcast transmitter'):
+                    reference.project_reference(path, {})
+            record_path.write_text(json.dumps({**record, 'source_inputs': {derivation: '0' * 64}}))
+            with self.assertRaisesRegex(reference.BuildError, 'differs from captured source'):
+                reference.project_reference(path, {})
+            del parameters['dreamcast_audio']
+            profile.reset_mock()
+            record_path.write_text(json.dumps(record))
+            reference.project_reference(path, {})
+            profile.assert_called_once_with({}, stereo=None)
+
+    def test_stereo_profile_derives_only_the_selected_three_rows(self):
+        project = self.project / 'fes_mailbox'
+        config = project / audio.HDMI_CONFIG
+        original = config.read_bytes()
+        files = {name: (project / name).read_bytes() for name in self.expected['derived_hdmi_sha256']}
+        members = {name: b'locked test member' for name in reference.MEMBERS}
+        with mock.patch.object(reference, 'MEMBERS', {n: reference.sha(x) for n, x in members.items()}), \
+                mock.patch.object(reference, 'pins', return_value=self.expected['pins']), \
+                mock.patch.object(reference.display, 'retarget_pll', return_value=(b'pll', None)), \
+                mock.patch.object(reference.display, 'pll_parameters', return_value=self.expected['pll_parameters']), \
+                mock.patch.object(reference.hdmi_inputs, 'derive', return_value=(files.copy(), {})):
+            silent = reference.profile(members)
+            stereo = reference.profile(members, stereo=audio)
+        self.assertNotIn('transmitter_audio', silent)
+        writes = [(index, stock, derived) for index, (stock, derived) in enumerate(
+            zip(silent['transmitter_lut'], stereo['transmitter_lut'], strict=True)) if stock != derived]
+        self.assertEqual(writes, [(6, '0cbc', '0c84'), (16, '7307', '7301'), (17, '761f', '7600')])
+        self.assertEqual(stereo['transmitter_audio'], {
+            'policy': audio.POLICY, 'original_config_sha256': reference.sha(original),
+            'stereo_config_sha256': reference.sha(audio.stereo_config(original))})
+        with self.assertRaises(reference.BuildError):
+            reference.validate_project(self.project, stereo, 'fes.dreamcast')
+        config.write_bytes(audio.stereo_config(original))
+        self.assertEqual(reference.validate_project(self.project, stereo, 'fes.dreamcast')['transmitter_audio'],
+                         stereo['transmitter_audio'])
+        with self.assertRaises(reference.BuildError):
+            self.validate('fes.dreamcast')
+        with self.assertRaisesRegex(reference.BuildError, 'differs from the checked vendor derivation'):
+            config.write_bytes(config.read_bytes() + b'\n// unreviewed circuit source change\n')
+            reference.validate_project(self.project, stereo, 'fes.dreamcast')
+
+    def test_stereo_collect_verify_round_trip_with_real_files(self):
+        # Build a synthetic resource ZIP whose HDL matches the real derivation
+        # input shapes. Replace only the test trust anchors, not any verifier,
+        # parser, derivation, or filesystem operation under test.
+        stock_lut = self.expected['transmitter_lut']
+        original_lut = [*stock_lut[1:16], stock_lut[0], *stock_lut[16:]]
+        config_source = ('module I2C_HDMI_Config (I2C_SDAT);\n'
+                         'inout I2C_SDAT;\n'
+                         'I2C_Controller u0 (.I2C_SDAT(I2C_SDAT));\n'
+                         'mI2C_GO <= 1; mSetup_ST <= 1;\n'
+                         'case(mSetup_ST)\nendcase\n' +
+                         ''.join(f"{n}: LUT_DATA <= 16'h{val};\n"
+                                 for n, val in enumerate(original_lut)) + 'endmodule\n').encode()
+        controller_source = (b'module I2C_Controller (I2C_SDAT);\ninout I2C_SDAT;\n'
+                             b'assign I2C_SDAT = 1\'bz;\nACK1 = I2C_SDAT;\n'
+                             b'ACK2 = I2C_SDAT;\nACK3 = I2C_SDAT;\nendmodule\n')
+        qsf = (self.project / 'golden_top.qsf').read_bytes()
+        stock_device = b'<ipxact:value>A5EB013BB23BE4SR1</ipxact:value>'
+        params = dict(self.expected['pll_parameters'], system_info_device_component='A5EB013BB23BE4SR1')
+        pll = (b'<component xmlns:ipxact="http://www.accellera.org/XMLSchema/IPXACT/1685-2014" '
+               b'xmlns:a="http://www.altera.com/XMLSchema/IPXact2014/extensions">'
+               b'<a:altera_module_parameters><ipxact:parameters>' +
+               b''.join(f'<ipxact:parameter parameterId="{key}"><ipxact:value>{value}</ipxact:value>'
+                        '</ipxact:parameter>'.encode() for key, value in params.items()) +
+               b'</ipxact:parameters></a:altera_module_parameters>' + stock_device + b'</component>')
+        self.assertEqual(pll.count(stock_device), 2)
+        members = {'Demonstration/FPGA/Golden_top/golden_top.qsf': qsf,
+                   reference.PREFIX + 'golden_top.qsf': qsf,
+                   reference.PREFIX + 'sys_pll.ip': pll,
+                   reference.PREFIX + 'HDMI_I2C/I2C_HDMI_Config.v': config_source,
+                   reference.PREFIX + 'HDMI_I2C/I2C_Controller.v': controller_source}
+        archive = self.project / 'vendor.zip'
+        with zipfile.ZipFile(archive, 'w') as package:
+            for name, data in members.items():
+                package.writestr(name, data)
+
+        root = self.project / 'managed'
+        tree = root / 'combined/hps/project'
+        tree.mkdir(parents=True)
+        for name in ('golden_top.qsf', 'output_files', 'fes_combined', 'fes_mailbox'):
+            src = self.project / name
+            if src.is_dir():
+                shutil.copytree(src, tree / name)
+            else:
+                shutil.copyfile(src, tree / name)
+        (tree / 'fes_combined/sys_pll.ip').write_bytes(reference.display.retarget_pll(pll)[0])
+        files, _ = reference.hdmi_inputs.derive(config_source, controller_source)
+        for name, data in files.items():
+            (tree / 'fes_mailbox' / name).write_bytes(data)
+
+        parameters = {'core_id': 'fes.dreamcast', 'hdmi_output_policy': reference.POLICY,
+                      'programming_profile': 'de25-linux-dreamcast-v1',
+                      'hps_initialization': 'HPS FIRST', 'firmware_transport': 'de25-hps-boot-v1',
+                      'gdrom_transport': 'de25-hps-readonly-v1',
+                      'dreamcast_video': 'bank-b-rgb565-xrgb8888-720p-v2',
+                      'dreamcast_aica': 'fabric-arm-boot-board-sdram-v1'}
+        derivation = 'boards/de25nano/dreamcast/audio.py'
+        record = {'recipe': 'boards/de25nano/dreamcast/managed.py', 'parameters': parameters,
+                  'source_inputs': {derivation: reference.sha(Path(audio.__file__).read_bytes())}}
+        record_path = root.parent / 'build-inputs.json'
+        stock_receipt = self.project / 'stock-review'
+        stereo_receipt = self.project / 'stereo-review'
+        config = tree / 'fes_mailbox' / audio.HDMI_CONFIG
+        stock = config.read_bytes()
+
+        with mock.patch.object(reference, 'MEMBERS', {n: reference.sha(b) for n, b in members.items()}), \
+                mock.patch.object(reference, 'ARCHIVE_SHA256', reference.sha(archive.read_bytes())):
+            record_path.write_text(json.dumps(record))
+            silent = reference.collect(root, stock_receipt, archive)
+            self.assertEqual(reference.verify(root, stock_receipt), silent)
+            self.assertNotIn('transmitter_audio', silent)
+            self.assertEqual(silent['transmitter_lut'], stock_lut)
+            self.assertFalse(silent['hardware_acceptance'])
+            silent_json = (stock_receipt / 'receipt.json').read_bytes()
+
+            parameters['dreamcast_audio'] = audio.POLICY
+            record_path.write_text(json.dumps(record))
+            stereo = audio.stereo_config(stock)
+            config.write_bytes(stereo)
+            result = reference.collect(root, stereo_receipt, archive)
+            self.assertEqual(reference.verify(root, stereo_receipt), result)
+            self.assertEqual(result['transmitter_audio']['stereo_config_sha256'], reference.sha(stereo))
+            self.assertFalse(result['hardware_acceptance'])
+            for name, data in members.items():
+                self.assertEqual((stereo_receipt / 'vendor' / name).read_bytes(), data)
+
+            def rejects(path, altered, error):
+                original = path.read_bytes()
+                try:
+                    path.write_bytes(altered)
+                    with self.assertRaisesRegex(reference.BuildError, error):
+                        reference.verify(root, stereo_receipt)
+                finally:
+                    path.write_bytes(original)
+
+            rejects(config, stereo + b'\n// unreviewed fabric edit\n', 'checked vendor derivation')
+            rejects(config, stock, 'transmitter values')
+            rejects(record_path, json.dumps({**record, 'parameters': {
+                **parameters, 'dreamcast_audio': 'wrong-audio-policy'}}).encode(),
+                'unsupported Dreamcast transmitter')
+            rejects(record_path, json.dumps({**record, 'parameters': {
+                **parameters, 'hdmi_output_policy': 'wrong-board-policy'}}).encode(),
+                'did not select the vendor board')
+            rejects(record_path, json.dumps({**record, 'source_inputs': {derivation: '0' * 64}}).encode(),
+                    'differs from captured source')
+            rejects(stereo_receipt / 'receipt.json', json.dumps({**result, 'hardware_acceptance': True}).encode(),
+                    'reference or fitted artifact changed')
+            archive_member = reference.PREFIX + 'HDMI_I2C/I2C_HDMI_Config.v'
+            rejects(stereo_receipt / 'vendor' / archive_member, config_source + b'\n',
+                    'differ from the locked resource')
+            self.assertEqual(reference.verify(root, stereo_receipt), result)
+
+            del parameters['dreamcast_audio']
+            record_path.write_text(json.dumps(record))
+            config.write_bytes(stock)
+            self.assertEqual(reference.verify(root, stock_receipt), silent)
+            self.assertEqual((stock_receipt / 'receipt.json').read_bytes(), silent_json)
+            with self.assertRaisesRegex(reference.BuildError, 'reference or fitted artifact changed'):
+                reference.verify(root, stereo_receipt)
 
     def test_a_forged_or_partial_vendor_snapshot_is_not_a_reference(self):
         for members in ({}, {name: b'changed vendor source' for name in reference.MEMBERS}):

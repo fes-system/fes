@@ -64,7 +64,7 @@ def lut(text):
     return [v.lower() for _, v in sorted(rows, key=lambda r: int(r[0]))]
 
 
-def profile(members):
+def profile(members, *, stereo=None):
     require(set(members) == set(MEMBERS) and
             all(sha(members[n]) == digest for n, digest in MEMBERS.items()),
             'selected vendor files differ from the locked resource package')
@@ -74,10 +74,21 @@ def profile(members):
     pll, _ = display.retarget_pll(members[PREFIX + 'sys_pll.ip'])
     derived, _ = hdmi_inputs.derive(members[PREFIX + 'HDMI_I2C/I2C_HDMI_Config.v'],
                                     members[PREFIX + 'HDMI_I2C/I2C_Controller.v'])
+    config = 'fes_de25_scanout_hdmi_config.v'
+    order = 'reviewed clear-first permutation; all stock values retained'
+    transmitter_audio = {}
+    if stereo is not None:
+        original = sha(derived[config])
+        derived[config] = stereo.stereo_config(derived[config])
+        transmitter_audio['transmitter_audio'] = {
+            'policy': stereo.POLICY, 'original_config_sha256': original,
+            'stereo_config_sha256': sha(derived[config])}
+        order = 'reviewed clear-first permutation; only Dreamcast stereo rows 6, 16, 17 derived'
     return {'pins': expected, 'pll_parameters': display.pll_parameters(pll),
-            'transmitter_lut': lut(hdmi_inputs.clear_first(members[PREFIX + 'HDMI_I2C/I2C_HDMI_Config.v'].decode())),
-            'transmitter_order': 'reviewed clear-first permutation; all stock values retained',
-            'derived_hdmi_sha256': {n: sha(data) for n, data in derived.items()}}
+            'transmitter_lut': lut(derived[config].decode()),
+            'transmitter_order': order,
+            'derived_hdmi_sha256': {n: sha(data) for n, data in derived.items()},
+            **transmitter_audio}
 
 
 def validate_project(project, expected, core_id, *, standard_core=False):
@@ -143,7 +154,10 @@ def validate_project(project, expected, core_id, *, standard_core=False):
             'derived_hdmi_sha256': expected['derived_hdmi_sha256'],
             'compiled_files_sha256': {p.relative_to(project).as_posix(): sha(p.read_bytes()) for p in paths},
             'independent_pcb_timing_qualified': False,
-            'acceptance_basis': 'User-selected stock Terasic Linux/resources board setup; pins/PLL/values retained; functional clear-first order checked',
+            'acceptance_basis': ('User-selected Terasic board setup; stock pins/PLL and exact Dreamcast stereo derivation checked'
+                                 if 'transmitter_audio' in expected else
+                                 'User-selected stock Terasic Linux/resources board setup; pins/PLL/values retained; functional clear-first order checked'),
+            **({'transmitter_audio': expected['transmitter_audio']} if 'transmitter_audio' in expected else {}),
             'hardware_acceptance': False}
 
 
@@ -162,6 +176,33 @@ def output_findings(drc, *, timed_video=False):
     return sorted(expected)
 
 
+def project_reference(directory, members):
+    directory = Path(directory)
+    record = json.loads((directory.parent / 'build-inputs.json').read_text())
+    parameters = record['parameters']
+    require(parameters.get('hdmi_output_policy') == POLICY, 'build did not select the vendor board profile')
+    stereo = None
+    if 'dreamcast_audio' in parameters:
+        from boards.de25nano.dreamcast import audio
+        require(parameters['dreamcast_audio'] == audio.POLICY and
+                record.get('recipe') == 'boards/de25nano/dreamcast/managed.py' and
+                parameters['core_id'] == 'fes.dreamcast' and
+                parameters.get('standard_core', False) is False and
+                parameters.get('programming_profile') == 'de25-linux-dreamcast-v1' and
+                parameters.get('hps_initialization') == 'HPS FIRST' and
+                parameters.get('firmware_transport') == 'de25-hps-boot-v1' and
+                parameters.get('gdrom_transport') == 'de25-hps-readonly-v1' and
+                parameters.get('dreamcast_video') == 'bank-b-rgb565-xrgb8888-720p-v2' and
+                parameters.get('dreamcast_aica') == 'fabric-arm-boot-board-sdram-v1',
+                'unsupported Dreamcast transmitter audio selection')
+        derivation = 'boards/de25nano/dreamcast/audio.py'
+        require(record.get('source_inputs', {}).get(derivation) == sha(Path(audio.__file__).read_bytes()),
+                'Dreamcast stereo derivation differs from captured source')
+        stereo = audio
+    return validate_project(directory / 'combined/hps/project', profile(members, stereo=stereo),
+                            parameters['core_id'], standard_core=parameters.get('standard_core', False))
+
+
 def collect(directory, destination, archive):
     destination = Path(destination)
     require(not destination.exists(), 'review destination already exists')
@@ -171,10 +212,7 @@ def collect(directory, destination, archive):
     with zipfile.ZipFile(archive) as package:
         require(all(package.namelist().count(n) == 1 for n in MEMBERS), 'missing/duplicate reference member')
         members = {n: package.read(n) for n in MEMBERS}
-    expected = profile(members)
-    record = json.loads((Path(directory).parent / 'build-inputs.json').read_text())
-    require(record['parameters'].get('hdmi_output_policy') == POLICY, 'build did not select the vendor board profile')
-    result = validate_project(Path(directory) / 'combined/hps/project', expected, record['parameters']['core_id'], standard_core=record['parameters'].get('standard_core', False))
+    result = project_reference(directory, members)
     destination.mkdir()
     for name, data in members.items():
         path = destination / 'vendor' / name
@@ -187,8 +225,6 @@ def collect(directory, destination, archive):
 def verify(directory, destination):
     destination = Path(destination)
     members = {n: (destination / 'vendor' / n).read_bytes() for n in MEMBERS}
-    record = json.loads((Path(directory).parent / 'build-inputs.json').read_text())
-    require(record['parameters'].get('hdmi_output_policy') == POLICY, 'build did not select the vendor board profile')
-    result = validate_project(Path(directory) / 'combined/hps/project', profile(members), record['parameters']['core_id'], standard_core=record['parameters'].get('standard_core', False))
+    result = project_reference(directory, members)
     require(result == json.loads((destination / 'receipt.json').read_text()), 'reference or fitted artifact changed')
     return result

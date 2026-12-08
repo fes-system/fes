@@ -333,6 +333,97 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
                 expected = signoff.reviewed_sources(gdrom, gdrom, wip, native_aica=aica, aica_sdram=sdram)
                 signoff.verify_reviewed_source(project, compiled, expected[compiled])
 
+    def test_audio_profile_selection_is_exact(self):
+        parameters = {'dreamcast_audio': signoff.audio.POLICY, 'core_id': 'fes.dreamcast',
+                      'programming_profile': 'de25-linux-dreamcast-v1', 'hps_initialization': 'HPS FIRST',
+                      'firmware_transport': 'de25-hps-boot-v1', 'gdrom_transport': 'de25-hps-readonly-v1',
+                      'dreamcast_video': 'bank-b-rgb565-xrgb8888-720p-v2',
+                      'dreamcast_aica': 'fabric-arm-boot-board-sdram-v1'}
+        record = {'recipe': signoff.RECIPE, 'parameters': parameters}
+        self.assertTrue(signoff.record_audio(record))
+        for key, value in parameters.items():
+            with self.subTest(key=key):
+                wrong = {**parameters, key: None}
+                with self.assertRaisesRegex(BuildError, 'unknown managed Dreamcast audio'):
+                    signoff.record_audio({**record, 'parameters': wrong})
+        with self.assertRaises(BuildError):
+            signoff.record_audio({**record, 'recipe': 'wrong.py'})
+        self.assertFalse(signoff.record_audio({'parameters': {'core_id': 'fes.dreamcast'}}))
+        with self.assertRaises(BuildError):
+            signoff.reviewed_sources(True, False, True, native_aica=True, aica_sdram=True, aica_audio=True)
+
+    def test_audio_preflight_seals_generated_and_captured_files(self):
+        with tempfile.TemporaryDirectory() as temp:
+            project = Path(temp)
+            (project / 'dreamcast').mkdir()
+            build.prepare_system(project / 'dreamcast', build.GDROM_RTC, board_loader=True, board_gdrom=True,
+                                 menu_controller=True, hps_boot=True, native_aica=True, aica_sdram=True,
+                                 aica_audio=True)
+            generated = 'dreamcast/fes_de25_dreamcast_system.sv'
+            self.assertIn(".MIX_AUDIO(1'b1)", (project / generated).read_text())
+            signoff.verify_reviewed_source(project, generated, signoff.AICA_AUDIO_WRAPPERS[generated])
+            captured = {}
+            for name, path in signoff.AICA_AUDIO_INPUTS.items():
+                data = name.encode()
+                (project / name).write_bytes(data)
+                captured[path] = hashlib.sha256(data).hexdigest()
+            qsf = project / 'golden_top.qsf'
+            top = 'set_global_assignment -name TOP_LEVEL_ENTITY golden_top\n'
+            assignments = top + ''.join(f'set_global_assignment -name {kind} {name}\n'
+                                        for name, kind in signoff.AICA_AUDIO_QSF.items())
+            pin_rows = ''.join(f'set_location_assignment PIN_{pin} -to {port}\n'
+                               f'set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to {port}\n'
+                               for port, pin in signoff.audio.PINS.items())
+            qsf.write_text(assignments + pin_rows)
+            # Other derived wrapper hashes are validated with real staged
+            # files in the generator preflight. Use tiny bytes for tampering
+            # controls without a dependency on the locked vendor archive.
+            checked = set(signoff.AICA_AUDIO_WRAPPERS) | {
+                'dreamcast/fes_holly_texture.sv', 'dreamcast/fes_holly_texture_cache.sv'}
+            digests = {name: signoff.a.sha(project / name) if name == generated
+                       else hashlib.sha256(name.encode()).hexdigest() for name in checked}
+            for name in checked - {generated}:
+                (project / name).write_bytes(name.encode())
+            flags = dict(gdrom=True, live_video=True, wip=True, native_aica=True,
+                         aica_sdram=True, aica_audio=True, source_inputs=captured)
+            with patch.dict(signoff.AICA_AUDIO_WRAPPERS, digests):
+                signoff.verify_project_sources(project, **flags)
+                with self.assertRaises(BuildError):
+                    signoff.verify_project_sources(project, **{**flags, 'source_inputs': {}})
+                for name in checked | set(signoff.AICA_AUDIO_INPUTS):
+                    with self.subTest(name=name):
+                        path = project / name
+                        original = path.read_bytes()
+                        path.write_bytes(original + b' changed')
+                        with self.assertRaisesRegex(BuildError, 'reviewed compiled source changed'):
+                            signoff.verify_project_sources(project, **flags)
+                        path.write_bytes(original)
+                for change in (assignments.replace('dreamcast/av_pll.ip','elsewhere/av_pll.ip'),
+                               assignments + 'set_global_assignment -name SDC_FILE extra/aica-audio-cdc.sdc\n',
+                               assignments.replace('SDC_FILE','TEXT_FILE')):
+                    qsf.write_text(change + pin_rows)
+                    with self.assertRaisesRegex(BuildError, 'audio compiled assignment changed'):
+                        signoff.verify_project_sources(project, **flags)
+                for name, kind in (
+                    ('golden_top.v', 'VERILOG_FILE'),
+                    ('dreamcast/de25nano_dreamcast.sv', 'SYSTEMVERILOG_FILE'),
+                    ('dreamcast/fes_de25_dreamcast_system.sv', 'SYSTEMVERILOG_FILE'),
+                ):
+                    expected = f'set_global_assignment -name {kind} {name}\n'
+                    self.assertIn(expected, assignments)
+                    redirect = f'set_global_assignment -name {kind} "elsewhere/{Path(name).name}"\n'
+                    for mutation in (assignments.replace(expected, redirect), assignments + redirect,
+                                     assignments + expected, assignments.replace(expected, '')):
+                        with self.subTest(qsf_assignment=name, mutation=mutation):
+                            qsf.write_text(mutation + pin_rows)
+                            with self.assertRaisesRegex(BuildError, 'audio compiled assignment changed'):
+                                signoff.verify_project_sources(project, **flags)
+                for mutation in (assignments.replace(top, top.replace('golden_top', 'other_top')),
+                                 assignments + top, assignments.replace(top, '')):
+                    qsf.write_text(mutation + pin_rows)
+                    with self.assertRaisesRegex(BuildError, 'audio top-level entity changed'):
+                        signoff.verify_project_sources(project, **flags)
+
     def test_pvr_advisories_require_fitted_nonnegative_same_clock_paths(self):
         target = signoff.PVR_MACHINE + 'pvr_mem_address[26]~1_R6_X65_Y17_N0_I16_dff'
         other = signoff.PVR_MACHINE + 'pvr_bus|ready'

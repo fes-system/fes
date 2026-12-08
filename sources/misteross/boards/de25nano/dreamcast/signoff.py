@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 
+from boards.de25nano.dreamcast import audio
 from boards.de25nano.scanout import async_inputs as a, machine_findings, video_outputs
 
 HERE = Path(__file__).resolve().parent
@@ -287,6 +288,32 @@ WIP_AICA_WRAPPERS = {
             '8399ef43b96a296c49df5d11cb16597d4dbe3dddfdd3e9fe41d6f7ee929950e8'},
     True: {'dreamcast/fes_de25_dreamcast_system.sv':
            '251efbb1d2e98bba57337fcdabb9766ce311ef6d9a9828db349aa48adfa3423f'},
+}
+
+# Prepared by the canonical managed audio generator with the locked Terasic
+# archive. Includes the sole managed-shell HDMI output ownership switch;
+# the two derived guest wrappers and PLL are profile-specific byte seals.
+AICA_AUDIO_WRAPPERS = {
+    'golden_top.v': '3f39a5420ac6f13dee9cb4639fe9c1c7ea63d672368c60f8e5126bedec70da6a',
+    'dreamcast/de25nano_dreamcast.sv': '13924e781852bd0f616945d3dacb2e7bc700a821961f3d8949230c1ec6d0fa08',
+    'dreamcast/fes_de25_dreamcast_system.sv': 'f923cccef094673ca3bf55624a080cbf2f388e172606f60901e0fada4232349f',
+    'dreamcast/av_pll.ip': 'cb8aa1bb3910b7b50d86c25c4980a8be7267715c9505e727648056b6b0f28179',
+}
+AICA_AUDIO_INPUTS = {
+    'dreamcast/fes_dreamcast_audio.sv': 'boards/de25nano/dreamcast/fes_dreamcast_audio.sv',
+    'dreamcast/fes_dreamcast_audio_rate.sv': 'boards/de25nano/dreamcast/fes_dreamcast_audio_rate.sv',
+    'dreamcast/fes_audio_i2s.v': 'cores/fes-common/rtl/fes_audio_i2s.v',
+    'dreamcast/aica-audio-cdc.sdc': 'boards/de25nano/dreamcast/aica-audio-cdc.sdc',
+}
+AICA_AUDIO_QSF = {
+    'golden_top.v': 'VERILOG_FILE',
+    'dreamcast/de25nano_dreamcast.sv': 'SYSTEMVERILOG_FILE',
+    'dreamcast/fes_de25_dreamcast_system.sv': 'SYSTEMVERILOG_FILE',
+    'dreamcast/av_pll.ip': 'IP_FILE',
+    'dreamcast/fes_dreamcast_audio.sv': 'SYSTEMVERILOG_FILE',
+    'dreamcast/fes_dreamcast_audio_rate.sv': 'SYSTEMVERILOG_FILE',
+    'dreamcast/fes_audio_i2s.v': 'VERILOG_FILE',
+    'dreamcast/aica-audio-cdc.sdc': 'SDC_FILE',
 }
 
 ROWS = (
@@ -898,11 +925,14 @@ def review_findings(drc, loads, pvr_endpoints):
     return findings
 
 
-def reviewed_sources(gdrom, live_video, wip=False, *, native_aica=False, aica_sdram=False):
+def reviewed_sources(gdrom, live_video, wip=False, *, native_aica=False, aica_sdram=False, aica_audio=False):
+    require(not aica_audio or all((gdrom, live_video, wip, native_aica, aica_sdram)),
+            'AICA audio only applies to the managed live Dreamcast SDRAM profile')
     return (SOURCES | (GDROM_WRAPPERS if gdrom else {}) | (LIVE_VIDEO_WRAPPERS if live_video else {}) |
             (WIP_WRAPPERS if wip else {}) | (NATIVE_AICA_WRAPPERS if native_aica else {}) |
             (SDRAM_WRAPPERS if aica_sdram else {}) |
-            (WIP_AICA_WRAPPERS[aica_sdram] if wip and native_aica else {}))
+            (WIP_AICA_WRAPPERS[aica_sdram] if wip and native_aica else {}) |
+            (AICA_AUDIO_WRAPPERS if aica_audio else {}))
 
 
 def verify_reviewed_source(project, name, expected):
@@ -911,11 +941,56 @@ def verify_reviewed_source(project, name, expected):
             'reviewed compiled source changed: ' + name)
 
 
-def verify_project_sources(project, *, gdrom, live_video, wip=False, native_aica=False, aica_sdram=False):
-    sources = reviewed_sources(gdrom, live_video, wip, native_aica=native_aica, aica_sdram=aica_sdram)
-    for name in ('dreamcast/de25nano_dreamcast.sv', 'dreamcast/fes_de25_dreamcast_system.sv',
-                 'dreamcast/fes_holly_texture.sv', 'dreamcast/fes_holly_texture_cache.sv'):
+def record_audio(record):
+    parameters = record['parameters']
+    if 'dreamcast_audio' not in parameters:
+        return False
+    expected = {
+        'dreamcast_audio': audio.POLICY, 'core_id': 'fes.dreamcast',
+        'programming_profile': 'de25-linux-dreamcast-v1', 'hps_initialization': 'HPS FIRST',
+        'firmware_transport': 'de25-hps-boot-v1', 'gdrom_transport': 'de25-hps-readonly-v1',
+        'dreamcast_video': 'bank-b-rgb565-xrgb8888-720p-v2', 'dreamcast_aica': 'fabric-arm-boot-board-sdram-v1',
+    }
+    require(record.get('recipe') == RECIPE and parameters.get('standard_core', False) is False and
+            all(parameters.get(key) == value for key, value in expected.items()),
+            'unknown managed Dreamcast audio selection')
+    return True
+
+
+def verify_audio_sources(project, source_inputs):
+    require(isinstance(source_inputs, dict), 'missing captured audio source map')
+    compiled_sources = {name: source_inputs.get(src) for name, src in AICA_AUDIO_INPUTS.items()}
+    for name, digest in compiled_sources.items():
+        verify_reviewed_source(project, name, digest)
+    qsf_path = project / 'golden_top.qsf'
+    require(qsf_path.is_file() and not qsf_path.is_symlink(), 'missing or linked audio QSF')
+    qsf = qsf_path.read_text()
+    audio.check_pins(qsf)
+    # Resolve exact staged assignments and disallow multiple selections of
+    # the same named source at another path or assignment type.
+    assignments = re.findall(r'^[ \t]*set_global_assignment[ \t]+-name[ \t]+(\S+)[ \t]+'
+                             r'(?:"([^"\n]+)"|([^ \t\n]+))(?=[ \t\n]|$)', qsf, re.M)
+    assignments = [(kind, quoted or bare) for kind, quoted, bare in assignments]
+    require([value for kind, value in assignments if kind == 'TOP_LEVEL_ENTITY'] == ['golden_top'],
+            'audio top-level entity changed')
+    for compiled, kind in AICA_AUDIO_QSF.items():
+        selected = [(t, value) for t, value in assignments if Path(value).name == Path(compiled).name]
+        require(selected == [(kind, compiled)], 'audio compiled assignment changed: ' + compiled)
+    return compiled_sources
+
+
+def verify_project_sources(project, *, gdrom, live_video, wip=False, native_aica=False, aica_sdram=False,
+                           aica_audio=False, source_inputs=None):
+    sources = reviewed_sources(gdrom, live_video, wip, native_aica=native_aica,
+                               aica_sdram=aica_sdram, aica_audio=aica_audio)
+    names = ('dreamcast/de25nano_dreamcast.sv', 'dreamcast/fes_de25_dreamcast_system.sv',
+             'dreamcast/fes_holly_texture.sv', 'dreamcast/fes_holly_texture_cache.sv')
+    if aica_audio:
+        names += tuple(name for name in AICA_AUDIO_WRAPPERS if name not in names)
+    for name in names:
         verify_reviewed_source(project, name, sources[name])
+    if aica_audio:
+        verify_audio_sources(project, source_inputs)
 
 
 def bindings(directory):
@@ -929,7 +1004,9 @@ def bindings(directory):
     aica = record['parameters'].get('dreamcast_aica')
     aica_sdram = aica == 'fabric-arm-boot-board-sdram-v1'
     native_aica = aica == 'fabric-arm-boot-bank-b-v1' or aica_sdram
-    sources = reviewed_sources(gdrom, live_video, wip, native_aica=native_aica, aica_sdram=aica_sdram)
+    aica_audio = record_audio(record)
+    sources = reviewed_sources(gdrom, live_video, wip, native_aica=native_aica,
+                               aica_sdram=aica_sdram, aica_audio=aica_audio)
     for name, expected in sources.items():
         verify_reviewed_source(project, name, expected)
     inputs = record['source_inputs']
@@ -991,6 +1068,8 @@ def bindings(directory):
         binding['gdrom_reset_derivation_sha256'] = a.sha(project.parent / 'shared-resets.json')
     if aica_sdram:
         binding['sdram_constraints_sha256'] = a.sha(project / 'dreamcast/aica-sdram.sdc')
+    if aica_audio:
+        binding['audio_sources_sha256'] = verify_audio_sources(project, inputs)
     return binding
 
 
