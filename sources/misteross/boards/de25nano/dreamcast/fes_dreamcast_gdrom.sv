@@ -218,13 +218,14 @@ module fes_dreamcast_gdrom (
         end
     end
 
-    // Both host profiles are published on the same edge. Always write to a
-    // new slot so the last published record, even on an overlapping read,
-    // never aliases the write address. Reset makes all old slots unreachable.
+    // Both profiles publish together. The shared host address selects either
+    // publication at 0x2c or a snapshot read at 0x30, never both. Reset makes
+    // all old slots unreachable.
     logic profile_present, profile_response;
     logic [3:0] profile_slot;
     wire [3:0] profile_next_slot = profile_slot + 4'd1;
     wire profile_publish = !reset && select_trace && host_writedata[7:0] == 8'h90;
+    wire [3:0] profile_address = profile_publish ? profile_next_slot : profile_slot;
     logic [4:0] profile_word, profile_response_word;
     wire [17:0][31:0] profile_input = {ta_requests, ta_raster,
                                        {7'b0,last_address}, scan_tick, scan_seq, completed};
@@ -273,13 +274,12 @@ module fes_dreamcast_gdrom (
         end
     end
     for (genvar bank = 0; bank < 18; bank++) begin : gen_profile_history
-        // The published read slot and the next write slot are always distinct.
         (* ramstyle = "M20K, no_rw_check" *) logic [31:0] words [0:15];
         always_ff @(posedge clk) begin
             if (profile_publish)
-                words[profile_next_slot] <= profile_input[bank];
-            if (profile_read && profile_word == 5'(bank))
-                profile_output[bank] <= words[profile_slot];
+                words[profile_address] <= profile_input[bank];
+            else if (profile_read && profile_word == 5'(bank))
+                profile_output[bank] <= words[profile_address];
         end
     end
 
