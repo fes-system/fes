@@ -335,9 +335,10 @@ crossings, device fit and timing require fitted verification before hardware use
 
 `make test-aica-wave-deadline` runs an asset-free 64-voice PCM16 boundary
 workload through the wet mixer, DSP join and SDRAM pin model. It checks each
-sample against the 2,267-cycle service deadline. The DSP is active in this
-fixture but does not issue wave-memory requests, so it does not cover DSP
-memory contention.
+sample against the 2,267-cycle service deadline, using both ordinary sample
+placement and a legal placement that aliases a tested cache index. The DSP is
+active in this fixture but does not issue wave-memory requests, so it does not
+cover DSP memory contention.
 
 The same experimental synthesis lane requests 18 Agilex 5 M20Ks for the frozen
 PRF1 and TAT1 host snapshots, one 32-bit word per block. A selector

@@ -98,8 +98,9 @@ module aica_wave_service_deadline_tb;
     wire dsp_accept = audio.wet_audio.effect.dsp_accept &&
                       audio.wet_audio.held_wet && audio.wet_audio.effect.core_ready;
     int cycle, start_cycle, frames, worst, boundary_hits;
-    bit checking, frame_open, frame_dsp_accepted;
+    bit checking, frame_open, frame_dsp_accepted, alias_sets;
     initial begin
+        alias_sets=$test$plusargs("alias_sets");
         repeat (8) @(negedge clk);
         bridge_reset=0; sdram_reset=0;
         wait(initialized);
@@ -117,6 +118,10 @@ module aica_wave_service_deadline_tb;
             int addr;
             logic [15:0] control, low_word;
             addr='h40000+4096*i;
+            // Keep each voice in its original SDRAM row, but choose the
+            // low three line bits so this XOR-folded set index is zero:
+            // line[2:0] ^ line[10:8] ^ line[13:11] ^ line[16:14].
+            if(alias_sets) addr|=16*((addr>>12 ^ addr>>15 ^ addr>>18)&7);
             control=16'h4200 | 16'(addr>>16);
             low_word=16'(addr);
             audio.dry_audio.cfg_byte[0].storage[16*i]=control[7:0];
@@ -174,7 +179,7 @@ module aica_wave_service_deadline_tb;
             frames++;
             if(frames==32) begin
                 assert(boundary_hits>0 && worst<=2267);
-                $display("PASS wet PCM16 boundary/deadline frames=%0d boundary=%0d worst=%0d",frames,boundary_hits,worst);
+                $display("PASS wet PCM16 boundary/deadline alias_sets=%0d frames=%0d boundary=%0d worst=%0d",alias_sets,frames,boundary_hits,worst);
                 $finish;
             end
         end

@@ -171,6 +171,7 @@ test-aica-wave-deadline:
 		-Wno-SYNCASYNCNET +define+FES_WET_OBSERVE -j 2 -y . -y "$(SH4)" sim/aica_wave_service_deadline_tb.sv \
 		$(filter-out fes_dreamcast_wave_sdram_tb.sv,$(WAVE_SDRAM_SRC))
 	"$(BUILD)/aica-wave-deadline/Vaica_wave_service_deadline_tb"
+	"$(BUILD)/aica-wave-deadline/Vaica_wave_service_deadline_tb" +alias_sets
 
 test-aica-mixer-sdram:
 	mkdir -p "$(BUILD)/aica-mixer-sdram"
