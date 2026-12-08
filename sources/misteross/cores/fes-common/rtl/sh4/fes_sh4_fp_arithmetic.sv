@@ -182,10 +182,17 @@ module fes_sh4_fp_arithmetic (
         if (state == MIDDLE)
             diagonal_2 <= {1'b0, diagonal_2_first} + {2'b0, partial[2][0]};
     end
-    assign column_1 = {1'b0, diagonal_1} + {20'b0, partial[0][0][35:18]};
-    assign column_2 = diagonal_2 + {18'b0, column_carry};
-    assign column_3 = {1'b0, diagonal_3} + {18'b0, column_carry};
-    assign column_4 = partial[2][2][33:0] + {14'b0, column_carry};
+    // Only one column is consumed per state. Select operands before the
+    // carry chain and keep the original per-state destinations and cycles.
+    wire [37:0] column_acc = state == COLUMN_1 ? {1'b0, diagonal_1} :
+                             state == COLUMN_2 ? diagonal_2 :
+                             state == COLUMN_3 ? {1'b0, diagonal_3} : {4'b0, partial[2][2][33:0]};
+    wire [37:0] column_addend = state == COLUMN_1 ? {20'b0, partial[0][0][35:18]} : {18'b0, column_carry};
+    wire [37:0] column_shared = column_acc + column_addend;
+    assign column_1 = column_shared;
+    assign column_2 = column_shared;
+    assign column_3 = column_shared;
+    assign column_4 = column_shared[33:0];
     assign normalized_product_exponent = product_result[105] ? incremented_product_exponent : product_exponent;
     assign bias = wide ? 11'd1023 : 11'd127;
     assign root_biased_exponent = {1'b0, a_exponent[10:1]} + {1'b0, bias[10:1]} + {10'b0, a_exponent[0]};
