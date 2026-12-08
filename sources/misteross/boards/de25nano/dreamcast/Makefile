@@ -114,7 +114,7 @@ test-aica-i2s:
 		"$(SH4)/../fes_audio_i2s.v" sim/av_pll.sv
 	"$(BUILD)/aica-i2s/Vfes_dreamcast_wave_sdram_tb"
 	mkdir -p "$(BUILD)/aica-audio-cdc"
-	$(VERILATOR) $(VERILATOR_WAIVERS) --binary --timing --timescale 1ps/1ps --assert -Wall -Wno-BLKSEQ -Wno-UNUSEDSIGNAL \
+	$(VERILATOR) $(VERILATOR_WAIVERS) --binary --timing --timescale 1ps/1ps --assert -Wall -Wno-BLKSEQ -Wno-UNUSEDSIGNAL -Wno-SYNCASYNCNET \
 		--top-module aica_audio_cdc_tb --Mdir "$(BUILD)/aica-audio-cdc" \
 		sim/aica_audio_cdc_tb.sv fes_dreamcast_audio.sv fes_dreamcast_audio_rate.sv "$(SH4)/../fes_audio_i2s.v" sim/av_pll.sv
 	"$(BUILD)/aica-audio-cdc/Vaica_audio_cdc_tb"

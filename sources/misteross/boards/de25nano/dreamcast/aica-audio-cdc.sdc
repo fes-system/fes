@@ -15,6 +15,19 @@ proc dreamcast_audio_cdc::node {kind name} {
     }
     return $result
 }
+# LOCK is an asynchronous validity signal. Only the four asynchronous
+# assertion pins of the two preserved release chains are exempt. The
+# second stages' local D paths and all downstream uses remain timed.
+proc dreamcast_audio_cdc::raw_lock_sinks {} {
+    variable base
+    set sinks {}
+    foreach reg {{lock_source[0]} {lock_source[1]} lock_meta lock_sync} {
+        node reg "$base|$reg"
+        node pin "$base|$reg|d"
+        lappend sinks [node pin "$base|$reg|clrn"]
+    }
+    return $sinks
+}
 proc dreamcast_audio_cdc::constrain {} {
     variable base
     # Resolve each same-bit stereo path and only the first D of each toggle
@@ -23,6 +36,8 @@ proc dreamcast_audio_cdc::constrain {} {
     for {set b 0} {$b < 32} {incr b} {
         lappend pairs [list [format {held_sample[%d]} $b] [format {pcm[%d]} $b]]
     }
+    set raw_lock [node pin "$base|audio_clock|iopll_0|tennm_ph2_iopll|lock"]
+    set lock_sinks [raw_lock_sinks]
     set endpoints {}
     foreach pair $pairs {
         lassign $pair src dst
@@ -54,5 +69,27 @@ proc dreamcast_audio_cdc::constrain {} {
         set_data_delay 10.000 -from $launch -to $capture_d
     }
     set_max_skew 10.000 -from $held -to $pcm
+    foreach clrn $lock_sinks {
+        set_false_path -through $raw_lock -to $clrn
+    }
 }
 dreamcast_audio_cdc::constrain
+
+# The ADV7513 samples both data and LRCLK on rising SCLK. Model the
+# actual phase counter and forwarded output clock. Data and LRCLK are
+# launched from negative-MCLK flops, so setup and hold stay timed.
+set audio_bclk_name {dreamcast_guest|guest_audio|serializer|phase[1]}
+set audio_bclk [dreamcast_audio_cdc::node reg $audio_bclk_name]
+set audio_bclk_clk [dreamcast_audio_cdc::node pin "${audio_bclk_name}|clk"]
+set audio_bclk_q [dreamcast_audio_cdc::node pin "${audio_bclk_name}|q"]
+set audio_bclk_port [get_ports HDMI_SCLK]
+if {[get_collection_size $audio_bclk_port] != 1} {error "Dreamcast audio SCLK pin changed"}
+create_generated_clock -name dreamcast_i2s_bclk -source $audio_bclk_clk -edges {3 7 11} $audio_bclk
+create_generated_clock -name dreamcast_i2s_bclk_output -master_clock dreamcast_i2s_bclk \
+    -source $audio_bclk_q -divide_by 1 $audio_bclk_port
+foreach audio_pin {HDMI_I2S HDMI_LRCLK} {
+    set audio_port [get_ports $audio_pin]
+    if {[get_collection_size $audio_port] != 1} {error "Dreamcast audio output pin changed: $audio_pin"}
+    set_output_delay -clock dreamcast_i2s_bclk_output -max 2.000 $audio_port
+    set_output_delay -clock dreamcast_i2s_bclk_output -min -2.000 $audio_port
+}

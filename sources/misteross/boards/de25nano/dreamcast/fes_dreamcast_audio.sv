@@ -86,11 +86,25 @@ module fes_dreamcast_audio (
             if (tick) request <= ~request;
         end
     end
-    wire serial_data;
-    assign HDMI_I2S = locked && serial_data;
+    wire serial_data, serial_word_select;
+    // Both receiver data signals launch on a physical falling MCLK edge.
+    // Local lock release remains timed to those flops' asynchronous clears.
+    (* preserve_for_debug, preserve, dont_merge, dont_replicate *)
+    reg pin_i2s = 0, pin_lrclk = 0;
+    always @(negedge HDMI_MCLK or negedge lock_sync) begin
+        if (!lock_sync) begin
+            pin_i2s <= 0;
+            pin_lrclk <= 0;
+        end else begin
+            pin_i2s <= serial_data;
+            pin_lrclk <= serial_word_select;
+        end
+    end
+    assign HDMI_I2S = pin_i2s;
+    assign HDMI_LRCLK = pin_lrclk;
     fes_audio_i2s serializer (
         .clk(HDMI_MCLK), .reset(!lock_sync), .mute(hold_sync || !pcm_current),
         .left_sample(pcm[31:16]), .right_sample(pcm[15:0]),
-        .sample_tick(tick), .sclk(HDMI_SCLK), .lrclk(HDMI_LRCLK), .sdata(serial_data)
+        .sample_tick(tick), .sclk(HDMI_SCLK), .lrclk(serial_word_select), .sdata(serial_data)
     );
 endmodule

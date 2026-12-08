@@ -37,6 +37,12 @@ module aica_audio_cdc_tb;
         if (dut.tick) serializer_frame_held = dut.hold_sync || !dut.pcm_current;
     end
 
+    // Both receiver data pins change on the opposite edge to the source
+    // serializer, giving TimeQuest a physical launch edge to constrain.
+    always @(i2s or lrclk) if (dut.locked && dut.lock_sync) begin
+        assert (!mclk) else $fatal(1, "I2S data changed outside falling MCLK");
+    end
+
     always @(posedge bclk or negedge dut.locked) begin
         if (!dut.locked) begin
             have_left = 0;

@@ -90,9 +90,13 @@ The audio PLL uses the same physical 50 MHz reference as the unchanged
 200/100 MHz machine PLL. Only the Dreamcast sidecar drives the audio pins.
 The diagnostic SDC places a 10 ns flight bound on the 32 held PCM bits
 and three first-stage control paths between Holly and the audio PLL.
-It leaves the receiving-domain stages and PLL reset recovery timed.
+It leaves the receiving-domain stages and downstream PLL reset recovery
+timed. The two reset-release chains receive asynchronous PLL lock loss.
+The first four clear pins are constrained as asynchronous inputs.
 Mute crosses from one Holly-clock register and stays asserted until a
 fresh sample has been published after reset.
+I²S data and word select use falling audio-master-clock output registers.
+Their receiver setup and hold are checked against the forwarded bit clock.
 
 ```sh
 make -C sources/misteross/boards/de25nano/dreamcast test-aica-i2s
