@@ -16,7 +16,7 @@ if str(MISTEROSS) not in sys.path:
     sys.path.insert(0, str(MISTEROSS))
 
 from scripts.quartus_tools import quartus_lease  # noqa: E402
-from boards.de25nano.dreamcast import audio, holly_reciprocal  # noqa: E402
+from boards.de25nano.dreamcast import audio, holly_gouraud, holly_reciprocal  # noqa: E402
 
 RTL = MISTEROSS / "cores/fes-common/rtl"
 PROJECT = "de25nano_dreamcast"
@@ -41,6 +41,9 @@ HOLLY_RECIPROCAL_POLICY = "de25-exact-stream-uv-reciprocal-v1"
 HOLLY_RECIPROCAL_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DE25_HOLLY_STREAM_RECIPROCAL=1"
 HOLLY_SAMPLER_RTL = "fes_holly_texture.sv"
 HOLLY_RECIPROCAL_ROM = "uv-reciprocal.hex"
+HOLLY_GOURAUD_POLICY = "de25-exact-stream-gouraud-reciprocal-v1"
+HOLLY_GOURAUD_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DE25_HOLLY_GOURAUD_RECIPROCAL=1"
+HOLLY_GOURAUD_ROM = "color-seeds.hex"
 MMU_CAM_POLICY = "de25-explicit-32x2x33-m20k-v1"
 MMU_CAM_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DE25_MMU_CAM_M20K=1"
 MMU_CAM_RTL = "fes_sh4_mmu.sv"
@@ -819,7 +822,9 @@ def machine_pll_bytes(pll, display):
 
 def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=False, native_aica=False,
             aica_sdram=False, hps_boot=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False,
-            mmu_cam_m20k=False, holly_stream_reciprocal=False):
+            mmu_cam_m20k=False, holly_stream_reciprocal=False, holly_gouraud_reciprocal=False):
+    if holly_gouraud_reciprocal and not (managed and holly_stream_reciprocal):
+        raise ValueError("Holly Gouraud reciprocal requires the private managed streaming sampler")
     if holly_stream_reciprocal and not managed:
         raise ValueError("Holly stream reciprocal requires a private managed Dreamcast project")
     if mmu_cam_m20k and not managed:
@@ -918,7 +923,8 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
         source = RTL / origin / name
         target = directory / name
         if holly_stream_reciprocal and name == HOLLY_SAMPLER_RTL:
-            target.write_bytes(holly_reciprocal.derive(source.read_bytes()))
+            sampler = holly_reciprocal.derive(source.read_bytes())
+            target.write_bytes(holly_gouraud.derive(sampler) if holly_gouraud_reciprocal else sampler)
         else:
             shutil.copyfile(source, target)
     if holly_stream_reciprocal:
@@ -926,6 +932,11 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
         if sha256(rom).hexdigest() != holly_reciprocal.ROM_SHA256:
             raise ValueError("Holly reciprocal ROM differs from reviewed bytes")
         (directory / HOLLY_RECIPROCAL_ROM).write_bytes(rom)
+    if holly_gouraud_reciprocal:
+        rom = (RTL / "holly" / HOLLY_GOURAUD_ROM).read_bytes()
+        if sha256(rom).hexdigest() != holly_gouraud.ROM_SHA256:
+            raise ValueError("Holly Gouraud ROM differs from reviewed bytes")
+        (directory / HOLLY_GOURAUD_ROM).write_bytes(rom)
     pins = []
     for line in vendor_bytes["golden_top.qsf"].decode().splitlines():
         match = re.search(r" -to (\w+)(?:\[\d+\])?(?:\s|$)", line)
@@ -950,6 +961,7 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
         *(["set_global_assignment -name IP_FILE av_pll.ip"] if aica_audio else []),
         *([MMU_CAM_MACRO] if mmu_cam_m20k else []),
         *([HOLLY_RECIPROCAL_MACRO] if holly_stream_reciprocal else []),
+        *([HOLLY_GOURAUD_MACRO] if holly_gouraud_reciprocal else []),
         *([GDROM_SNAPSHOT_MACRO] if aica_wave_service else []),
         *([GAPC_MACRO] if gapc_diagnostic else []),
         *(f'set_global_assignment -name {"VERILOG" if name.endswith(".v") else "SYSTEMVERILOG"}_FILE {name}'
@@ -965,11 +977,13 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
         "reference": ramtest.VENDOR_PREFIX,
         **({"sh4_mmu_cam_storage": MMU_CAM_POLICY} if mmu_cam_m20k else {}),
         **({"holly_stream_reciprocal": HOLLY_RECIPROCAL_POLICY} if holly_stream_reciprocal else {}),
+        **({holly_gouraud.KEY: HOLLY_GOURAUD_POLICY} if holly_gouraud_reciprocal else {}),
         **({"gapc_diagnostic": GAPC_PROFILE} if gapc_diagnostic else {}),
         "source_sha256": {name: sha256((directory / name).read_bytes()).hexdigest()
                           for name in (*files, *rtl_files, "fes_sh4_fsca.hex", "clocks.sdc", "prepare-emif.tcl", "loader-jtag.tcl",
                                        "machine_pll.ip", PROJECT + ".qsf", *(("av_pll.ip",) if aica_audio else ()),
-                                       *((HOLLY_RECIPROCAL_ROM,) if holly_stream_reciprocal else ()))},
+                                       *((HOLLY_RECIPROCAL_ROM,) if holly_stream_reciprocal else ()),
+                                       *((HOLLY_GOURAUD_ROM,) if holly_gouraud_reciprocal else ()))},
     }, indent=2) + "\n")
     return hps, physical, media
 

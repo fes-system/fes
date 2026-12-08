@@ -98,7 +98,9 @@ HPS_READ_FIFO_SOURCE_HASHES = {
 
 def build_record(scanout, repository, revision, tools, execution, seed, gdrom=False, live_video=False,
                  wip=False, *, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False, synthesis_entrypoint_sha256=None, gapc_av_pll_sha256=None,
-                 mmu_cam_m20k=False, holly_stream_reciprocal=False):
+                 mmu_cam_m20k=False, holly_stream_reciprocal=False, holly_gouraud_reciprocal=False):
+    if holly_gouraud_reciprocal and not holly_stream_reciprocal:
+        raise ValueError("Holly Gouraud reciprocal requires the streaming sampler")
     if gapc_diagnostic and not all((wip, gdrom, live_video, native_aica, aica_sdram, aica_audio)):
         raise ValueError("GAPC requires the managed boot, video, and audio diagnostic")
     captured = scanout.capture(revision)
@@ -123,6 +125,8 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
         source_roots.append("cores/fes-common/rtl/fes_audio_i2s.v")
     if holly_stream_reciprocal:
         source_roots.append("cores/fes-common/rtl/holly/" + dreamcast.HOLLY_RECIPROCAL_ROM)
+    if holly_gouraud_reciprocal:
+        source_roots.append("cores/fes-common/rtl/holly/" + dreamcast.HOLLY_GOURAUD_ROM)
     roots, closure = menu.captured_source_closure(ROOT, source_roots, captured, RECIPE, menu.REVIEW_INPUTS)
     fields.update(recipe=RECIPE, recipe_sha256=closure[RECIPE], source_roots=roots, source_inputs=closure)
     fields["parameters"].update(diagnostic="dreamcast-lpddr4-readback", cpu_clock_hz=200000000,
@@ -136,6 +140,14 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
             raise ValueError("Holly reciprocal source closure is incomplete")
         fields["parameters"].update(holly_stream_reciprocal=dreamcast.HOLLY_RECIPROCAL_POLICY,
                                     holly_stream_reciprocal_sampler_sha256=dreamcast.holly_reciprocal.SAMPLER_SHA256)
+    if holly_gouraud_reciprocal:
+        gouraud = dreamcast.holly_gouraud
+        required = {BOARD + "dreamcast/" + name for name in gouraud.SOURCES}
+        if (not required <= closure.keys() or
+                closure.get(prefix + dreamcast.HOLLY_GOURAUD_ROM) != gouraud.ROM_SHA256):
+            raise ValueError("Holly Gouraud source closure is incomplete or changed")
+        fields["parameters"].update({gouraud.KEY: dreamcast.HOLLY_GOURAUD_POLICY,
+                                     gouraud.OUTPUT_KEY: gouraud.SAMPLER_SHA256})
     if mmu_cam_m20k:
         fields["parameters"]["sh4_mmu_cam_storage"] = dreamcast.MMU_CAM_POLICY
     if gdrom:
@@ -323,6 +335,16 @@ def holly_reciprocal_qsf(local_qsf, shell_qsf, *, selected):
     return expected
 
 
+def holly_gouraud_qsf(local_qsf, shell_qsf, *, selected):
+    """Preserve exactly the diagnostic Gouraud marker and reject shell injection."""
+    macro = dreamcast.HOLLY_GOURAUD_MACRO
+    name = macro.partition("VERILOG_MACRO ")[2].partition("=")[0]
+    expected = [macro] if selected else []
+    if [line for line in local_qsf.splitlines() if name in line] != expected or name in shell_qsf:
+        raise ValueError("unexpected managed Dreamcast Holly Gouraud macro")
+    return expected
+
+
 def verify_holly_reciprocal_inputs(project, fields, *, staged_qsf=None, previous_qsf=None):
     """Bind the compiled sampler, project and CWD-relative ROM to the design record."""
     key = "holly_stream_reciprocal"
@@ -340,6 +362,17 @@ def verify_holly_reciprocal_inputs(project, fields, *, staged_qsf=None, previous
         if data.get(key) != policy or (key in data) != selected:
             raise ValueError("mismatched managed Dreamcast Holly reciprocal identity")
 
+    gouraud = dreamcast.holly_gouraud
+    params = fields["parameters"]
+    gouraud_policy = params.get(gouraud.KEY)
+    gouraud_selected = gouraud_policy is not None
+    if gouraud_selected and (not selected or gouraud_policy != dreamcast.HOLLY_GOURAUD_POLICY):
+        raise ValueError("unexpected managed Dreamcast Holly Gouraud identity")
+    for data in (params, receipt, board):
+        if (data.get(gouraud.KEY) != gouraud_policy or
+                (gouraud.KEY in data) != gouraud_selected):
+            raise ValueError("mismatched managed Dreamcast Holly Gouraud identity")
+
     def read(path):
         if not path.is_file() or path.is_symlink():
             raise ValueError("missing or linked managed Dreamcast Holly reciprocal input: " + str(path))
@@ -351,6 +384,7 @@ def verify_holly_reciprocal_inputs(project, fields, *, staged_qsf=None, previous
     for data, prefix in ((local_qsf, ""), (combined_qsf, "dreamcast/")):
         qsf = data.decode()
         holly_reciprocal_qsf(qsf, "", selected=selected)
+        holly_gouraud_qsf(qsf, "", selected=gouraud_selected)
         expected = "set_global_assignment -name SYSTEMVERILOG_FILE " + prefix + rtl
         if [line for line in qsf.splitlines() if rtl in line] != [expected]:
             raise ValueError("unexpected managed Dreamcast Holly sampler assignment")
@@ -363,13 +397,33 @@ def verify_holly_reciprocal_inputs(project, fields, *, staged_qsf=None, previous
         raise ValueError("managed Dreamcast Holly sampler differs from staged receipt")
     if selected:
         if (stock_sha != derive.STOCK_SHA256 or fields["parameters"].get(derived_key) != derive.SAMPLER_SHA256 or
-                sampler_sha != derive.SAMPLER_SHA256):
+                sampler_sha != (gouraud.SAMPLER_SHA256 if gouraud_selected else derive.SAMPLER_SHA256)):
             raise ValueError("managed Dreamcast Holly reciprocal sampler differs from reviewed derivation")
         for name in derive.SOURCES:
             if sources.get(BOARD + "dreamcast/" + name) != hashlib.sha256(read(dreamcast.HERE / name)).hexdigest():
                 raise ValueError("managed Dreamcast Holly reciprocal derivation differs from canonical input: " + name)
     elif sampler_sha != stock_sha or derived_key in fields["parameters"]:
         raise ValueError("managed Dreamcast stock Holly sampler differs from canonical input")
+    color = dreamcast.HOLLY_GOURAUD_ROM
+    color_paths = (local / color, project / color)
+    gouraud_hashes = {}
+    if gouraud_selected:
+        if params.get(gouraud.OUTPUT_KEY) != gouraud.SAMPLER_SHA256:
+            raise ValueError("unexpected managed Dreamcast Holly Gouraud derivation identity")
+        for name in gouraud.SOURCES:
+            if sources.get(BOARD + "dreamcast/" + name) != hashlib.sha256(read(dreamcast.HERE / name)).hexdigest():
+                raise ValueError("managed Dreamcast Holly Gouraud derivation differs from canonical input: " + name)
+        if receipt.get(gouraud.ROM_PATH_KEY) != color:
+            raise ValueError("unexpected managed Dreamcast Holly Gouraud ROM path")
+        if (sources.get(source_prefix + color) != gouraud.ROM_SHA256 or
+                board["source_sha256"].get(color) != gouraud.ROM_SHA256 or
+                any(hashlib.sha256(read(path)).hexdigest() != gouraud.ROM_SHA256 for path in color_paths)):
+            raise ValueError("managed Dreamcast Holly Gouraud ROM differs from canonical input")
+        gouraud_hashes = {f"dreamcast/{color}": gouraud.ROM_SHA256, color: gouraud.ROM_SHA256}
+    elif (gouraud.OUTPUT_KEY in params or gouraud.ROM_PATH_KEY in receipt or
+          source_prefix + color in sources or color in board["source_sha256"] or
+          any(path.exists() or path.is_symlink() for path in color_paths)):
+        raise ValueError("unselected managed Dreamcast Holly Gouraud input")
     if not selected:
         if (source_prefix + rom in sources or rom in board["source_sha256"] or
                 "holly_stream_reciprocal_rom_path" in receipt or
@@ -392,7 +446,8 @@ def verify_holly_reciprocal_inputs(project, fields, *, staged_qsf=None, previous
         raise ValueError("managed Dreamcast Holly reciprocal staged QSF digest changed")
     gapc_native_qsf(initial_qsf, combined_qsf, previous=previous_qsf)
     return {f"dreamcast/{rtl}": sampler_sha, f"dreamcast/{rom}": rom_sha, rom: rom_sha,
-            "staged_golden_top.qsf": initial_sha, f"dreamcast/{local_qsf_name}": local_sha}
+            "staged_golden_top.qsf": initial_sha, f"dreamcast/{local_qsf_name}": local_sha,
+            **gouraud_hashes}
 
 
 def mmu_cam_qsf(local_qsf, shell_qsf, *, selected):
@@ -509,9 +564,18 @@ def gapc_audio_pll_bytes(archive):
 
 def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdrom=False, live_video=False,
             wip=False, *, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False, gapc_build_id=None,
-            mmu_cam_m20k=False, holly_stream_reciprocal=False):
+            mmu_cam_m20k=False, holly_stream_reciprocal=False, holly_gouraud_reciprocal=False,
+            holly_gouraud_build_id=None):
+    if holly_gouraud_reciprocal and not holly_stream_reciprocal:
+        raise ValueError("Holly Gouraud reciprocal requires the streaming sampler")
+    if holly_gouraud_reciprocal and package_build_id is not None:
+        raise ValueError("Holly Gouraud reciprocal cannot export a package")
     if gapc_diagnostic and (not (wip and gdrom and aica_audio) or package_build_id is not None):
         raise ValueError("GAPC requires a private non-package managed audio project")
+    if holly_gouraud_build_id is not None and (not holly_gouraud_reciprocal or
+            not re.fullmatch(r"[a-f0-9]{32}", holly_gouraud_build_id) or
+            gapc_build_id not in (None, holly_gouraud_build_id)):
+        raise ValueError("invalid private Holly Gouraud synthesis identity")
     if gapc_build_id is not None and (not gapc_diagnostic or not re.fullmatch(r"[a-f0-9]{32}", gapc_build_id)):
         raise ValueError("invalid private GAPC synthesis identity")
     output.mkdir(parents=True, exist_ok=False)
@@ -520,9 +584,11 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
     _, ports, media = dreamcast.prepare(staging, archive, managed=True, board_gdrom=gdrom, live_video=live_video,
                                        hps_boot=wip, native_aica=native_aica, aica_sdram=aica_sdram, aica_audio=aica_audio, aica_wet_dsp=aica_wet_dsp, aica_wave_service=aica_wave_service,
                                        gapc_diagnostic=gapc_diagnostic, mmu_cam_m20k=mmu_cam_m20k,
-                                       holly_stream_reciprocal=holly_stream_reciprocal)
+                                       holly_stream_reciprocal=holly_stream_reciprocal,
+                                       holly_gouraud_reciprocal=holly_gouraud_reciprocal)
     inputs = (staging / "inputs.json").read_bytes()
-    build_id = package_build_id or gapc_build_id or hashlib.sha256(revision.encode() + inputs + str(seed).encode()).hexdigest()[:32]
+    build_id = (package_build_id or gapc_build_id or holly_gouraud_build_id or
+                hashlib.sha256(revision.encode() + inputs + str(seed).encode()).hexdigest()[:32])
     selected, combined, hps, display = scanout.prepare(
         archive, output / "managed", revision, hps_first=True, linux_dma=True, package_build_id=build_id)
     directory = selected / "combined/hps"
@@ -583,6 +649,7 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
                    if name not in {"agilex_reset_release.ip", "fes_de25_top_reset.v"}]
     assignments.extend(mmu_cam_qsf(local_qsf, qsf, selected=mmu_cam_m20k))
     assignments.extend(holly_reciprocal_qsf(local_qsf, qsf, selected=holly_stream_reciprocal))
+    assignments.extend(holly_gouraud_qsf(local_qsf, qsf, selected=holly_gouraud_reciprocal))
     assignments.extend(gdrom_snapshot_qsf(local_qsf, qsf, selected=aica_wave_service))
     assignments.extend(gapc_qsf(local_qsf, qsf, selected=gapc_diagnostic))
     clocks = (local / "clocks.sdc").read_text()
@@ -625,6 +692,9 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
         # The sampler uses a literal $readmemh basename. Quartus runs in project.
         rom = dreamcast.HOLLY_RECIPROCAL_ROM
         shutil.copyfile(local / rom, project / rom)
+    if holly_gouraud_reciprocal:
+        rom = dreamcast.HOLLY_GOURAUD_ROM
+        shutil.copyfile(local / rom, project / rom)
 
     receipt_path = directory / "inputs.json"
     receipt = json.loads(receipt_path.read_text())
@@ -636,6 +706,9 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
     if holly_stream_reciprocal:
         receipt["dreamcast"]["holly_stream_reciprocal"] = dreamcast.HOLLY_RECIPROCAL_POLICY
         receipt["dreamcast"]["holly_stream_reciprocal_rom_path"] = dreamcast.HOLLY_RECIPROCAL_ROM
+    if holly_gouraud_reciprocal:
+        receipt["dreamcast"][dreamcast.holly_gouraud.KEY] = dreamcast.HOLLY_GOURAUD_POLICY
+        receipt["dreamcast"][dreamcast.holly_gouraud.ROM_PATH_KEY] = dreamcast.HOLLY_GOURAUD_ROM
     if mmu_cam_m20k:
         receipt["dreamcast"]["sh4_mmu_cam_storage"] = dreamcast.MMU_CAM_POLICY
     if gapc_diagnostic:
@@ -789,6 +862,9 @@ def gapc_presyn_files(project, qsf):
 
 
 def build(args, scanout, archive, output):
+    holly_gouraud_reciprocal = getattr(args, "holly_gouraud_reciprocal", False)
+    if holly_gouraud_reciprocal and (not args.holly_stream_reciprocal or args.action != "synth" or args.package):
+        raise ValueError("Holly Gouraud reciprocal requires the streaming sampler and cannot export a package")
     if args.holly_stream_reciprocal and (args.action != "synth" or args.package):
         raise ValueError("Holly stream reciprocal is synthesis-only and cannot export a package")
     if args.mmu_cam_m20k and (args.action != "synth" or args.package):
@@ -817,17 +893,20 @@ def build(args, scanout, archive, output):
                               aica_audio=args.aica_audio, aica_wet_dsp=args.aica_wet_dsp, aica_wave_service=args.aica_wave_service,
                               gapc_diagnostic=args.gapc_diagnostic, synthesis_entrypoint_sha256=synthesis_sha,
                               gapc_av_pll_sha256=gapc_av_pll_sha, mmu_cam_m20k=args.mmu_cam_m20k,
-                              holly_stream_reciprocal=args.holly_stream_reciprocal)
+                              holly_stream_reciprocal=args.holly_stream_reciprocal,
+                              holly_gouraud_reciprocal=holly_gouraud_reciprocal)
         with menu.controlled_environment(env):
             identity = build_identity(record)
             scanout, selected, combined, hps, display, local = prepare(
                 scanout, output, archive, revision, args.seed,
-                package_build_id=None if args.gapc_diagnostic else identity,
+                package_build_id=None if args.gapc_diagnostic or holly_gouraud_reciprocal else identity,
                 gapc_build_id=identity if args.gapc_diagnostic else None,
+                holly_gouraud_build_id=identity if holly_gouraud_reciprocal else None,
                 gapc_diagnostic=args.gapc_diagnostic,
                 gdrom=args.gdrom, live_video=args.live_video, wip=args.wip,
                 native_aica=args.native_aica, aica_sdram=args.aica_sdram, aica_audio=args.aica_audio, aica_wet_dsp=args.aica_wet_dsp, aica_wave_service=args.aica_wave_service,
-                mmu_cam_m20k=args.mmu_cam_m20k, holly_stream_reciprocal=args.holly_stream_reciprocal)
+                mmu_cam_m20k=args.mmu_cam_m20k, holly_stream_reciprocal=args.holly_stream_reciprocal,
+                holly_gouraud_reciprocal=holly_gouraud_reciprocal)
             fields = json.loads(record)
             mmu_cam_sha = verify_mmu_cam_inputs(local.parent, fields)
             staged_qsf = (local.parent / "golden_top.qsf").read_bytes() if (args.gapc_diagnostic or args.holly_stream_reciprocal) else None
@@ -949,6 +1028,8 @@ def build(args, scanout, archive, output):
 
 def package_manifest(record, payload, *, wip, live_video):
     fields = json.loads(record)
+    if dreamcast.holly_gouraud.RECORD_KEYS & fields["parameters"].keys():
+        raise ValueError("Holly Gouraud reciprocal diagnostic records cannot export a package")
     if GAPC_RECORD_KEY in fields["parameters"]:
         raise ValueError("GAPC diagnostic records cannot export a package")
     if {"holly_stream_reciprocal", "holly_stream_reciprocal_sampler_sha256"} & fields["parameters"].keys():
@@ -991,7 +1072,12 @@ def parse_args(argv=None):
     parser.add_argument("--mmu-cam-m20k", action="store_true", help="Select experimental SH-4 MMU hard CAM for project or synthesis only")
     parser.add_argument("--holly-stream-reciprocal", action="store_true",
                         help="Select experimental exact Holly UV reciprocal for project or synthesis only")
+    parser.add_argument("--holly-gouraud-reciprocal", action="store_true",
+                        help="Select experimental exact Holly Gouraud reciprocal with the streaming sampler")
     args = parser.parse_args(argv)
+    if args.holly_gouraud_reciprocal and (not args.holly_stream_reciprocal or
+            args.action not in {"project", "synth"} or args.package):
+        parser.error("--holly-gouraud-reciprocal requires --holly-stream-reciprocal with project or synth without --package")
     if args.holly_stream_reciprocal and (args.action not in {"project", "synth"} or args.package):
         parser.error("--holly-stream-reciprocal requires project or synth without --package")
     if args.mmu_cam_m20k and (args.action not in {"project", "synth"} or args.package):
@@ -1035,7 +1121,8 @@ def main():
         prepare(scanout, output, archive, revision, args.seed, gdrom=args.gdrom, live_video=args.live_video, wip=args.wip,
                 native_aica=args.native_aica, aica_sdram=args.aica_sdram, aica_audio=args.aica_audio, aica_wet_dsp=args.aica_wet_dsp, aica_wave_service=args.aica_wave_service,
                 gapc_diagnostic=args.gapc_diagnostic, mmu_cam_m20k=args.mmu_cam_m20k,
-                holly_stream_reciprocal=args.holly_stream_reciprocal)
+                holly_stream_reciprocal=args.holly_stream_reciprocal,
+                holly_gouraud_reciprocal=args.holly_gouraud_reciprocal)
 
 
 if __name__ == "__main__":

@@ -1,0 +1,73 @@
+    // Diagnostic only. Existing full-divider handshake and UV work are unchanged.
+    wire color_start = start_full && interpolate_shade;
+    wire [1:0] color_normalize_shift =
+        denominator[25] ? 2'd0 : denominator[24] ? 2'd1 : 2'd2;
+    wire [8:0] color_norm_bin = 9'((denominator << color_normalize_shift) >> 16);
+    (* ramstyle = "M20K" *) logic [11:0] color_seeds [512];
+    initial $readmemh("color-seeds.hex", color_seeds);
+    logic [11:0] color_recip;
+    logic [1:0] color_shift;
+    logic [5:0] color_stages;
+    always_ff @(posedge clk) begin
+        if (reset) color_stages <= 0;
+        else color_stages <= {color_stages[4:0], color_start};
+        if (color_start) begin
+            color_recip <= color_seeds[color_norm_bin];
+            color_shift <= color_normalize_shift;
+        end
+    end
+    for (genvar c = 0; c < 7; ++c) begin : gouraud_channel
+        logic [2:0][7:0] vertex_channel;
+        (* multstyle = "dsp" *) logic [31:0] weighted_channel [3];
+        logic [32:0] pair_sum;
+        logic [33:0] numerator;
+        (* multstyle = "dsp" *) logic [25:0] estimate_product;
+        wire unused_low = &{1'b0, estimate_product[14:0]};
+        logic [7:0] estimate, estimate_fix, result;
+        (* multstyle = "dsp" *) logic [33:0] next_threshold;
+        wire [8:0] next_quotient = {1'b0, estimate} + 9'd1;
+        for (genvar vtx = 0; vtx < 3; ++vtx) begin : input_channel
+            if (c < 4) begin : base_color
+                assign vertex_channel[vtx] = vertex_colors[vtx][8*c+:8];
+            end else begin : offset_color
+                assign vertex_channel[vtx] = vertex_offsets[vtx][8*(c-4)+:8];
+            end
+            always_ff @(posedge clk) if (color_start)
+                weighted_channel[vtx] <= vertex_channel[vtx] * sum_weights[vtx];
+        end
+        always_ff @(posedge clk) begin
+            if (color_stages[0])
+                pair_sum <= {1'b0, weighted_channel[0]} + {1'b0, weighted_channel[1]};
+            if (color_stages[1])
+                numerator <= {1'b0, pair_sum} + {2'b0, weighted_channel[2]};
+            if (color_stages[2])
+                estimate_product <= numerator[33:20] * color_recip;
+            if (color_stages[3]) begin
+                case (color_shift)
+                    2'd0: estimate <= estimate_product[24:17];
+                    2'd1: estimate <= estimate_product[23:16];
+                    default: estimate <= estimate_product[22:15];
+                endcase
+            end
+            if (color_stages[4]) begin
+                next_threshold <= next_quotient * divisor;
+                estimate_fix <= estimate;
+            end
+            if (color_stages[5])
+                result <= estimate_fix + 8'(numerator >= next_threshold);
+        end
+        assign interpolated_color[8*c+:8] = result;
+        wire unused = &{1'b0, estimate_product[25], unused_low};
+`ifdef VERILATOR
+        logic [33:0] expected_n;
+        always_ff @(posedge clk) begin
+            if (color_start)
+                expected_n <= 34'(vertex_channel[0])*34'(sum_weights[0])
+                             +34'(vertex_channel[1])*34'(sum_weights[1])
+                             +34'(vertex_channel[2])*34'(sum_weights[2]);
+            if (!reset && take_full && interpolate_shade && divisor != 0)
+                assert (result == 8'(expected_n / 34'(divisor)))
+                    else $fatal(1, "Gouraud division differs at take_full, channel %0d", c);
+        end
+`endif
+    end

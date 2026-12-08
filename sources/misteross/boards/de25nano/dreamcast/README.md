@@ -631,3 +631,15 @@ and the main analog stick.
 It does not offer mixed audio, VMU, saved flash, disc swapping, or
 automatic recovery of an interrupted WIP daemon. Use Stop before changing
 the software bundle or restarting the service.
+
+For the exact reciprocal Gouraud diagnostic, append
+`--holly-gouraud-reciprocal` to an existing managed `project` or `synth`
+command using `--holly-stream-reciprocal`. It is not a build, package, or seal
+option. Staging derives the reviewed Gouraud sampler from the exact streaming
+sampler, preserving the stock checked-in sampler. Both the project and its
+Dreamcast source directory carry identical `uv-reciprocal.hex` and
+`color-seeds.hex` files, because the inferred ROMs use literal basenames.
+The managed checks bind the sampler, ROMs and QSF phases before and after the
+native tools. The matched whole-sampler OOC experiment measured 5,873 to 5,636
+estimated ALMs at the cost of 32 additional DSP blocks. This is not a
+whole-board fit or timing result.
