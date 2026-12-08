@@ -127,13 +127,18 @@ module pcp5_system_exec (
     // completes a head at pc that ended there, or the packet that follows
     // one instruction of that head.
     wire [3:0] arriving_offset = fetch_addr[3:0];
-    wire [127:0] arriving_bytes = 128'(insn_arriving_line >> {arriving_offset,3'b000});
     wire [4:0] arriving_count = 5'd16 - {1'b0,arriving_offset};
-    // The head's own bytes, then the whole of the arriving line.
-    wire [127:0] head_absent = {128{1'b1}} << {head_count,3'b000};
-    wire [255:0] joined_wide = {128'd0,head_bytes & ~head_absent} |
-                               ({128'd0,insn_arriving_line} << {head_count,3'b000});
-    wire [127:0] joined_bytes = joined_wide[127:0];
+    // The arriving line turned to put its byte at pc's offset first. The
+    // bytes from there to its end are a head in the line holding pc. The
+    // rest, the bytes before that offset, are those the line after pc gives
+    // a head that ended with pc's own line.
+    wire [127:0] arriving_turned = 128'({insn_arriving_line,insn_arriving_line} >> {arriving_offset,3'b000});
+    wire [127:0] arriving_absent = {128{1'b1}} << {arriving_count,3'b000};
+    wire [127:0] arriving_bytes = arriving_turned & ~arriving_absent;
+    // A head ending its line has arriving_count bytes. Its own bytes, then
+    // the whole of the arriving line.
+    wire [127:0] joined_bytes = (head_bytes & ~arriving_absent) | (arriving_turned & arriving_absent);
+    wire [255:0] joined_wide = {arriving_bytes,joined_bytes};
     wire [3:0] arriving_length, joined_length;
     pcp5_u_length arriving_predecode (.bytes(arriving_bytes[39:0]),.u_length(arriving_length));
     pcp5_u_length joined_predecode (.bytes(joined_bytes[39:0]),.u_length(joined_length));
