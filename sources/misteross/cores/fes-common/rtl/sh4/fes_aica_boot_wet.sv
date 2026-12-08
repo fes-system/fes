@@ -110,8 +110,7 @@ module fes_aica_boot_wet #(parameter bit MIX_AUDIO = 0, WET_DSP = 0) (
     wire dsp_selected = WET && (dsp_offset == 15'h2804 ||
         dsp_offset >= 15'h3000 && dsp_offset < 15'h3300 ||
         dsp_offset >= 15'h3400 && dsp_offset < 15'h3c00 ||
-        // Route MIXS through the adapter too: the unsupported split window
-        // must fault explicitly, not appear to work via disconnected scratch.
+        // All DSP state windows, including split MIXS, share the adapter.
         dsp_offset >= 15'h4000 && dsp_offset < 15'h45c0);
     if(WET) begin : wet_audio
         logic dsp_wave_valid, dsp_wave_write;
@@ -141,8 +140,8 @@ module fes_aica_boot_wet #(parameter bit MIX_AUDIO = 0, WET_DSP = 0) (
         logic [8:0] init_addr;
         logic [31:0] init_data;
         logic init_we, reg_fault, unsupported, prog_enabled;
-        logic bank_overrun,dsp_sample_ready,join_overrun;
-        logic frame_wet,frame_drop,finish_held,pending;
+        logic bank_overrun,dsp_sample_ready,join_overrun,observe_overrun;
+        logic frame_wet,frame_drop,pcm_drop,finish_held,held_wet,pending,deferred_begin;
         logic mix_ready,mix_valid;
         logic signed [15:0] wet_l,wet_r;
         logic signed [31:0] direct_q_l,direct_q_r;
@@ -152,11 +151,17 @@ module fes_aica_boot_wet #(parameter bit MIX_AUDIO = 0, WET_DSP = 0) (
         // access owns the shared DSP config port until it replies (including
         // reads). Only pulse MIXS publish on a real acceptance cycle.
         wire admit_frame = !finish_held && !pending && mix_ready;
-        wire publish = finish_held && dsp_sample_ready && prog_enabled && !unsupported;
+        // A passive epoch can be held by the last MMIO transaction when
+        // the next sample starts. Open its successor once the bank rotates,
+        // before the mixer produces its first lane operation.
+        wire defer_frame = finish_held && !held_wet && !pending && mix_ready;
+        wire writer_needed = wet_prefetch || wet_accumulate || wet_finish;
+        wire open_deferred = deferred_begin && admit_frame && !writer_needed;
+        wire publish = finish_held && dsp_sample_ready && (!held_wet || prog_enabled) && !unsupported;
         wire join_now=wet_done && pending && mix_ready && !unsupported;
-        assign wet_overrun=bank_overrun || join_overrun || unsupported;
-        assign pcm_overrun=dry_overrun || wet_overrun;
-        wire dry_only= dry_pcm_valid && !frame_wet && !frame_drop;
+        assign wet_overrun=bank_overrun || join_overrun || observe_overrun || unsupported;
+        assign pcm_overrun=dry_overrun || bank_overrun || join_overrun || unsupported;
+        wire dry_only= dry_pcm_valid && !frame_wet && !pcm_drop;
         assign pcm_valid=mix_valid || dry_only;
         assign pcm_left=mix_valid ? wet_l : dry_pcm_l;
         assign pcm_right=mix_valid ? wet_r : dry_pcm_r;
@@ -167,7 +172,8 @@ module fes_aica_boot_wet #(parameter bit MIX_AUDIO = 0, WET_DSP = 0) (
         always_ff @(posedge clk) begin
             if(reset) begin
                 wet_routes<='0;frame_routes<='0;accepted_routes<='0;
-                frame_wet<=0;frame_drop<=0;finish_held<=0;pending<=0;join_overrun<=0;
+                frame_wet<=0;frame_drop<=0;pcm_drop<=0;finish_held<=0;held_wet<=0;
+                pending<=0;deferred_begin<=0;join_overrun<=0;observe_overrun<=0;
                 direct_q_l<=0;direct_q_r<=0;master_q<=0;
             end else begin
                 if(state==REGISTERS && write_access && dsp_offset>=15'h2000 && dsp_offset<15'h2040) begin
@@ -177,20 +183,30 @@ module fes_aica_boot_wet #(parameter bit MIX_AUDIO = 0, WET_DSP = 0) (
                 if(wet_begin) begin
                     frame_wet<=prog_enabled;
                     frame_routes<=wet_routes;
-                    frame_drop<=!admit_frame;
-                    if(!admit_frame) join_overrun<=1;
+                    deferred_begin<=defer_frame;
+                    frame_drop<=!admit_frame && !defer_frame;
+                    pcm_drop<=!admit_frame && !defer_frame;
+                    if(!admit_frame && !defer_frame) join_overrun<=1;
                 end
-                if(wet_finish && frame_wet && !frame_drop) begin
-                    if(prog_enabled && !unsupported) begin
+                if(open_deferred) deferred_begin<=0;
+                if(deferred_begin && writer_needed) begin
+                    deferred_begin<=0;
+                    frame_drop<=1;
+                    if(frame_wet) join_overrun<=1;
+                    else observe_overrun<=1;
+                end
+                if(wet_finish && !frame_drop && !deferred_begin) begin
+                    if((!frame_wet || prog_enabled) && !unsupported) begin
                         finish_held<=1;
+                        held_wet<=frame_wet;
                         direct_q_l<=32'(dry_pre_l);direct_q_r<=32'(dry_pre_r);
                         master_q<=dry_master;accepted_routes<=frame_routes;
                     end else join_overrun<=1;
                 end
                 if(publish) begin
                     finish_held<=0;
-                    pending<=1;
-                end else if(finish_held && (!prog_enabled || unsupported)) begin
+                    pending<=held_wet;
+                end else if(finish_held && ((held_wet && !prog_enabled) || unsupported)) begin
                     finish_held<=0;
                     join_overrun<=1;
                 end
@@ -225,10 +241,10 @@ module fes_aica_boot_wet #(parameter bit MIX_AUDIO = 0, WET_DSP = 0) (
             .host_data(data[15:0]),.req_ready(dsp_req_ready),.reply(dsp_reg_reply),.fault(reg_fault),
             .host_rdata(dsp_reg_data),.program_enabled(prog_enabled),
             .cfg_we(init_we),.cfg_bank(init_bank),.cfg_addr(init_addr),.cfg_data(init_data),.cfg_rdata(unused_init_read),
-            .sample_valid(publish),.sample_ready(dsp_sample_ready),.sample_done(wet_done),.unsupported,
-            .begin_frame(wet_begin && admit_frame && prog_enabled),
-            .prefetch(wet_prefetch && frame_wet && !frame_drop),
-            .accumulate(wet_accumulate && frame_wet && !frame_drop),
+            .sample_valid(publish),.sample_run_dsp(held_wet),.sample_ready(dsp_sample_ready),.sample_done(wet_done),.unsupported,
+            .begin_frame((wet_begin && admit_frame) || open_deferred),
+            .prefetch(wet_prefetch && !frame_drop && !deferred_begin),
+            .accumulate(wet_accumulate && !frame_drop && !deferred_begin),
             .send_lane(wet_lane),.send(wet_send),.wet_overrun(bank_overrun),.exts('0),.efreg,.mdec(),.observe_pc(),
             .wave_valid(dsp_wave_valid),.wave_write(dsp_wave_write),.wave_addr(dsp_wave_addr),
             .wave_wdata(dsp_wave_data),.wave_ready(dsp_wave_ack),
@@ -430,8 +446,8 @@ module fes_aica_boot_wet #(parameter bit MIX_AUDIO = 0, WET_DSP = 0) (
                 end
                 WAVE: if (audio_wave_ready) begin
                     if (write_access && wave_word == 19'h3e)
-                        for (int i = 0; i < 4; i++)
-                            if (lanes[i]) arm_mailbox[i*8+:8] <= data[i*8+:8];
+                        for (int mailbox_byte = 0; mailbox_byte < 4; mailbox_byte++)
+                            if (lanes[mailbox_byte]) arm_mailbox[mailbox_byte*8+:8] <= data[mailbox_byte*8+:8];
                     response <= wave_rdata;
                     scratch_reply <= 0;
                     reply_wave <= 1;
