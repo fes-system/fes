@@ -125,8 +125,12 @@ func build(root string, arches, packages []string, extras []component) ([]byte, 
 				return nil, fmt.Errorf("%s: empty licence file %s", c.name, filepath.Base(file))
 			}
 			fmt.Fprintf(&b, "\n--- %s ---\n\n", filepath.Base(file))
-			b.Write(bytes.TrimRight(data, "\n"))
-			b.WriteString("\n")
+			// Trailing spaces carry no licence text and fail the repository's
+			// whitespace check, so each line is written without them.
+			for _, line := range strings.Split(strings.TrimRight(string(data), "\n"), "\n") {
+				b.WriteString(strings.TrimRight(line, " \t\r"))
+				b.WriteString("\n")
+			}
 		}
 	}
 	return b.Bytes(), nil
