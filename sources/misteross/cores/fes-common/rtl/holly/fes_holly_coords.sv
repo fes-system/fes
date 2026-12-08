@@ -54,8 +54,9 @@ package fes_holly_coords;
         significand = {8'b0, 1'b1, bits[22:0]};
         if (bits[31] || exponent < 103) return 0;
         if (exponent > 134) return '1;
-        if (exponent >= 126) return significand << (exponent - 126);
-        return significand >> (126 - exponent);
+        // Pre-place the binary point so both exponent directions use the
+        // same right shift; saturation above bounds the count to 0..31.
+        return 32'({significand,8'b0} >> 5'(8'd134 - exponent));
     endfunction
 
     function automatic logic signed [17:0] clamp_uv(input logic signed [25:0] value);

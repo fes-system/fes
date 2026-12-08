@@ -112,8 +112,9 @@ module fes_holly_ta (
         msb = 0;
         for (int i = 0; i < 32; i++)
             if (fixed_value[i]) msb = 5'(i);
-        fraction = msb >= 23 ? 23'(fixed_value >> (msb - 5'd23))
-                             : 23'(fixed_value << (5'd23 - msb));
+        // Moving the binary point first makes both normalization directions
+        // one right shift, without changing any discarded fraction bits.
+        fraction = 23'({fixed_value,23'b0} >> msb);
         return fixed_value == 0 ? 32'd0 : {is_negative, ({3'b0,msb} + (is_depth ? 8'd103 : 8'd109)), fraction};
     endfunction
 
