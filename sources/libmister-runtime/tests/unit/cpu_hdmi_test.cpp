@@ -123,6 +123,7 @@ struct FakeCaptureRig {
 	std::atomic<bool> fail_present{false};
 	std::atomic<bool> race_next_back_slot{false};
 	std::atomic<unsigned> present_calls{0};
+	std::atomic<std::uint32_t> next_present_underflows{0};
 	std::mutex publish_mutex;
 
 	FakeCaptureRig()
