@@ -55,7 +55,7 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
     logic [1:0] quotient_digit;
     logic [34:0] next_remainder;
     logic negative;
-    plane_t signed_quotient, depth_row, depth_value, depth_dx, depth_dy, next_row_depth;
+    plane_t signed_quotient, depth_row, depth_value, depth_dx, depth_dy;
     logic advance, new_row;
     logic row_pair_enabled;
 `ifdef VERILATOR
@@ -84,7 +84,6 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
     wire signed [26:0] center_y = wide ? $signed({14'b0,first_pixel[9:5],1'b1,7'b0}) :
                                         $signed({8'b0,first_pixel[9:5],1'b1,13'b0});
     assign new_row = &fragment_x;
-    assign next_row_depth = depth_row + depth_dy;
     // Q12 coefficients each truncate toward zero. Saturate after interpolation.
     function automatic logic [31:0] saturate_depth(input logic [80:12] p);
         return p[80] ? 32'b0 : (|p[79:44] ? 32'hffff_ffff : p[43:12]);
@@ -201,6 +200,15 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
         (!change_offset || row_left <= 1);
     wire final_row = fragment_y == (clip_rows ? last_row : 5'd31);
     wire step_y = (advance && end_row) || empty_row;
+    wire start_row_value = state == ROW_START || direct_row_start;
+    // Keep the single-pixel successor independent: the paired pixel output
+    // needs it even when the pair consumes the last columns of a row.
+    wire plane_t depth_step_offset = (direct_row_start && change_offset) ?
+                                    (row_left == 0 ? '0 : depth_dx) : depth_offset;
+    wire plane_t depth_step_x = step_y || start_row_value ? depth_row : depth_value;
+    wire plane_t depth_step_y = step_y ? depth_dy :
+                            start_row_value ? depth_step_offset : depth_dx <<< 1;
+    wire plane_t depth_step = depth_step_x + depth_step_y;
 
     // Conservatively keep the row containing the highest vertex. Its pixel
     // centers may still be outside. Larger rows cannot have any coverage.
@@ -259,7 +267,18 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
         assign lower[i] = edge_dx[i][46] ? 6'd0 : boundary[i];
         assign upper[i] = edge_dx[i][46] ? boundary[i] : 6'd32;
         assign move_right[i] = boundary[i] < 32 && probe[46];
-        assign move_left[i] = boundary[i] != 0 && probe >= stride;
+        // A signed extra bit preserves the comparison across both wrap
+        // endpoints. Use its low bits as the same subtraction's new probe.
+        wire signed [47:0] probe_delta = 48'(probe) - 48'(stride);
+        assign move_left[i] = boundary[i] != 0 && !probe_delta[47];
+        wire edge_t probe_step = probe + (move_right[i] ? stride : row_delta);
+        wire edge_t row_offset_term = (direct_row_start && change_offset) ?
+                                     (row_left == 0 ? '0 : edge_dx[i]) : edge_offset;
+        wire edge_t walk_a = step_y || start_row_value ? edge_row[i] : edge_value[i];
+        wire edge_t walk_b = step_y ? edge_dy[i] :
+                       start_row_value ? row_offset_term :
+                       pair_advance ? edge_dx[i] <<< 1 : edge_dx[i];
+        wire edge_t walked = walk_a + walk_b;
         always_ff @(posedge clk) begin
             // Both increments are invariant under winding normalization.
             // They can track the edge coefficients without a stage enable.
@@ -275,12 +294,12 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
                     probe <= inclusive ? oriented_origin : oriented_origin - 1'b1;
             end else begin
                 if (move_right[i]) begin
-                    probe <= probe + stride;
+                    probe <= probe_step;
                     boundary[i] <= boundary[i] + 1'b1;
                 end else if (move_left[i]) begin
-                    probe <= probe - stride;
+                    probe <= probe_delta[46:0];
                     boundary[i] <= boundary[i] - 1'b1;
-                end else if (row_found) probe <= probe + row_delta;
+                end else if (row_found) probe <= probe_step;
             end
             if (state == ORIENT) edge_offset <= 0;
             else if (change_offset) edge_offset <= row_left == 0 ? '0 : edge_dx[i];
@@ -324,18 +343,8 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
             end
             if (state == DEPTH_PRODUCTS)
                 depth_product[i] <= weight[i] * $signed({1'b0, vz[OPPOSITE]});
-            if (state == ROW_START || direct_row_start)
-                edge_value[i] <= edge_row[i] +
-                    ((direct_row_start && change_offset) ?
-                        (row_left == 0 ? '0 : edge_dx[i]) : edge_offset);
-            if (advance || empty_row) begin
-                if (step_y) begin
-                    edge_row[i] <= edge_row[i] + edge_dy[i];
-                    edge_value[i] <= edge_row[i] + edge_dy[i];
-                end else begin
-                    edge_value[i] <= edge_value[i] + (pair_advance ? edge_dx[i] <<< 1 : edge_dx[i]);
-                end
-            end
+            if (step_y) edge_row[i] <= walked;
+            if (start_row_value || advance || empty_row) edge_value[i] <= walked;
         end
     end
 
@@ -397,18 +406,9 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
         else if (change_offset) depth_offset <= row_left == 0 ? '0 : depth_dx;
         else if (state == ROW_OFFSET)
             depth_offset <= (depth_offset <<< 1) + (offset_bits[4] ? depth_dx : '0);
-        if (state == ROW_START || direct_row_start)
-            depth_value <= depth_row +
-                ((direct_row_start && change_offset) ?
-                    (row_left == 0 ? '0 : depth_dx) : depth_offset);
-        if (advance || empty_row) begin
-            if (step_y) begin
-                depth_row <= next_row_depth;
-                depth_value <= next_row_depth;
-            end else begin
-                depth_value <= pair_advance ? depth_value + (depth_dx <<< 1) : next_x_depth;
-            end
-        end
+        if (step_y) depth_row <= depth_step;
+        if (start_row_value || advance || empty_row)
+            depth_value <= (advance && !step_y && !pair_advance) ? next_x_depth : depth_step;
     end
 
     always_ff @(posedge clk) begin
