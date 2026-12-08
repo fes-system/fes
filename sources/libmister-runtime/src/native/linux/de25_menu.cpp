@@ -5,6 +5,7 @@
 #include "native/de25_core_contract.hpp"
 #include "native/generated/fes_application.hpp"
 #include "native/generated/fes_de25_scanout.hpp"
+#include "native/generated/fes_display_plane.hpp"
 #include <cerrno>
 #include <algorithm>
 #include <cstring>
@@ -483,6 +484,26 @@ Error LinuxDe25Menu::ReadInfo(std::uint64_t d,MenuDisplayInfo* out) {
  Error e=Refresh(d);
  if(e.ok()) {if(session_control_)e=SessionInfo(d,out);else Observation(out);}
  return e;
+}
+Error LinuxDe25Menu::PollScanout(std::uint64_t d,MenuDisplayInfo* out) {
+ std::lock_guard<std::mutex> lock(mutex_);if(!out)return Invalid("missing DE25 MENU observation output");
+ Error e=Refresh(d);
+ if(!e.ok())return e;
+ if(session_control_) {
+  *out={};
+  out->geometry={FesDe25ScanoutFrameWidth,FesDe25ScanoutFrameHeight,FesDe25ScanoutFrameStride,FesDe25ScanoutFrameBytes,FesDe25ScanoutSlotBytes};
+  out->pixel_format=FesDisplayPlanePixelFormatPremultipliedRgba;
+  out->configured=bootstrapped_&&!faulted_;
+  out->enabled=bootstrapped_&&!session_quiesced_&&!faulted_;
+  out->pending=(info_.state&kPending)!=0;
+  out->quiesced=session_quiesced_;
+  out->faulted=faulted_;
+  out->displayed_sequence=completed_+sequence_base_;
+  out->underflows=info_.underflows;
+ } else {
+  Observation(out);
+ }
+ return {};
 }
 Error LinuxDe25Menu::Submit(std::uint8_t slot,std::uint32_t sequence,std::uint64_t d) {
  std::lock_guard<std::mutex> lock(mutex_);

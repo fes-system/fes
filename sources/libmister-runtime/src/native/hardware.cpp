@@ -3467,6 +3467,15 @@ Error NativeHardware::MenuBackSlot(std::uint8_t* slot) const
 }
 Error NativeHardware::PresentMenuSlot(std::uint8_t slot,const MenuDraw& draw,MenuDisplayInfo* output)
 {
+ return PresentMenuSlotInternal(slot,draw,1000,false,output);
+}
+Error NativeHardware::PresentMenuSlotPaced(std::uint8_t slot,std::uint32_t poll_us,MenuDisplayInfo* output)
+{
+ const std::uint32_t clamped=std::max<std::uint32_t>(10,std::min<std::uint32_t>(5000,poll_us));
+ return PresentMenuSlotInternal(slot,MenuDraw{},clamped,true,output);
+}
+Error NativeHardware::PresentMenuSlotInternal(std::uint8_t slot,const MenuDraw& draw,std::uint32_t poll_us,bool paced_scanout,MenuDisplayInfo* output)
+{
  if(!output||!menu_status_.available||menu_unsafe_||!menu_display_||!menu_window_)
   return {ErrorCode::busy,"menu presentation unavailable","menu"};
  // Scanout is reading the other slot, so a wrong slot is a client error,
@@ -3479,7 +3488,7 @@ Error NativeHardware::PresentMenuSlot(std::uint8_t slot,const MenuDraw& draw,Men
  if(draw.blit?!menu_status_.blitter:menu_status_.blitted)
   return {ErrorCode::invalid_request,draw.blit?"menu grant has no blitter":"menu grant takes only lists after its first list","menu"};
  const auto deadline=Deadline(clock_,timeouts_.core_io_ms);
- MenuDisplayInfo info;Error error=menu_display_->ReadInfo(deadline,&info);
+ MenuDisplayInfo info;Error error=paced_scanout?menu_display_->PollScanout(deadline,&info):menu_display_->ReadInfo(deadline,&info);
  // History accumulated before this present is not a reason to reject it.
  const auto baseline=error.ok()?info.underflows:0;
  if(error.ok()&&(!info.enabled||!info.configured||info.pending||info.quiesced||info.faulted||
@@ -3529,7 +3538,8 @@ Error NativeHardware::PresentMenuSlot(std::uint8_t slot,const MenuDraw& draw,Men
  if(error.ok())error=menu_display_->Submit(slot,sequence,deadline);
  const auto wait_start=Steady::now();
  while(error.ok()) {
-  error=menu_display_->ReadInfo(deadline,&info);if(!error.ok())break;
+  error=paced_scanout?menu_display_->PollScanout(deadline,&info):menu_display_->ReadInfo(deadline,&info);
+  if(!error.ok())break;
   if(!info.enabled||!info.configured||info.quiesced||info.faulted||
    (info.displayed_sequence!=menu_status_.displayed_sequence&&info.displayed_sequence!=sequence)) {
    error={ErrorCode::io_failed,"menu completion or scanout fault","menu"};break;
@@ -3559,7 +3569,8 @@ Error NativeHardware::PresentMenuSlot(std::uint8_t slot,const MenuDraw& draw,Men
    *output=info;return {};
   }
   if(clock_.NowMs()>=deadline){error={ErrorCode::io_failed,"menu display completion timed out","menu"};break;}
-  std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  if(paced_scanout) std::this_thread::sleep_for(std::chrono::microseconds(poll_us));
+  else std::this_thread::sleep_for(std::chrono::milliseconds(1));
  }
  return FailMenuPresent(error);
 }

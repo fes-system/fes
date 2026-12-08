@@ -17,6 +17,7 @@ class MenuDisplay {
 public:
  virtual ~MenuDisplay() {}
  virtual Error ReadInfo(std::uint64_t deadline,MenuDisplayInfo*)=0;
+ virtual Error PollScanout(std::uint64_t deadline,MenuDisplayInfo* output){return ReadInfo(deadline,output);}
  virtual Error Configure(std::uint64_t deadline)=0;
  virtual Error Enable(std::uint64_t deadline)=0;
  virtual Error Submit(std::uint8_t slot,std::uint32_t sequence,std::uint64_t deadline)=0;

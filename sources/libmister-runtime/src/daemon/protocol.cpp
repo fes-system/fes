@@ -554,12 +554,51 @@ Error ParseNativeCapture(const json::Value& root, NativeCaptureAction action, Re
 	return {};
 }
 
+Error ParseCpuHdmi(const json::Value& root, CpuHdmiAction action, Request* parsed)
+{
+	const bool start = action == CpuHdmiAction::start;
+	const char* const fields[] = {"protocol", "operation", "scale", "cpu", "realtime", "poll_us"};
+	Error error;
+	if (!HasOnly(root, fields, start ? 6 : 2, &error)) return error;
+	auto& req = parsed->cpu_hdmi;
+	req.action = action;
+	if (start) {
+		if (const auto* scale = Find(root, "scale")) {
+			if (scale->type != json::Type::string)
+				return Invalid("cpu_hdmi scale must be a string");
+			if (scale->string_value == "nearest") req.scale = CpuHdmiScaleMode::nearest;
+			else if (scale->string_value == "bilinear") req.scale = CpuHdmiScaleMode::bilinear;
+			else return Invalid("cpu_hdmi scale must be nearest or bilinear");
+		}
+		if (const auto* cpu = Find(root, "cpu")) {
+			if (cpu->type != json::Type::integer || cpu->integer_value < 0 || cpu->integer_value > 63)
+				return Invalid("cpu_hdmi cpu must be an integer in 0..63");
+			req.cpu = static_cast<int>(cpu->integer_value);
+		}
+		if (const auto* realtime = Find(root, "realtime")) {
+			if (realtime->type != json::Type::boolean)
+				return Invalid("cpu_hdmi realtime must be a boolean");
+			req.realtime = realtime->boolean_value;
+		}
+		if (const auto* poll_us = Find(root, "poll_us")) {
+			if (poll_us->type != json::Type::integer || poll_us->integer_value < 10 || poll_us->integer_value > 5000)
+				return Invalid("cpu_hdmi poll_us must be an integer in 10..5000");
+			req.poll_us = static_cast<std::uint32_t>(poll_us->integer_value);
+		}
+	}
+	parsed->operation = Operation::cpu_hdmi;
+	return {};
+}
+
 Error ParseProtocol2Operation(const json::Value& root, const std::string& operation, Request* parsed)
 {
 	if (operation == "native_capture_start") return ParseNativeCapture(root, NativeCaptureAction::start, parsed);
 	if (operation == "native_capture_status") return ParseNativeCapture(root, NativeCaptureAction::status, parsed);
 	if (operation == "native_capture_stop") return ParseNativeCapture(root, NativeCaptureAction::stop, parsed);
 	if (operation == "native_capture_abort") return ParseNativeCapture(root, NativeCaptureAction::abort, parsed);
+	if (operation == "cpu_hdmi_start") return ParseCpuHdmi(root, CpuHdmiAction::start, parsed);
+	if (operation == "cpu_hdmi_status") return ParseCpuHdmi(root, CpuHdmiAction::status, parsed);
+	if (operation == "cpu_hdmi_stop") return ParseCpuHdmi(root, CpuHdmiAction::stop, parsed);
 	if (operation == "configure_menu")
 		return ParseConfigureMenu(root, parsed);
 	if (operation == "session_display")

@@ -91,6 +91,7 @@ public:
  Error Clean(std::uint8_t,const std::vector<MenuRect>&) const override;
  Error CleanBlit(std::uint32_t,std::uint32_t,const std::vector<MenuSpan>&) const override;
  Error ReadInfo(std::uint64_t,MenuDisplayInfo*) override;
+ Error PollScanout(std::uint64_t,MenuDisplayInfo*) override;
  Error Configure(std::uint64_t) override;
  Error Enable(std::uint64_t) override;
  Error Submit(std::uint8_t,std::uint32_t,std::uint64_t) override;

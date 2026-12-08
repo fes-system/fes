@@ -129,10 +129,11 @@ struct Operations final : De25MenuOperations {
 struct SessionControl final : MenuDisplay {
  Operations& operations;
  bool configured=false,enabled=false,quiesced=true,fail_quiesce=false,stale_retired_counter=false;
- unsigned enables=0,quiesces=0,submits=0;
+ unsigned enables=0,quiesces=0,submits=0,reads=0;
  std::function<void(MenuDisplayInfo*)> on_info;
  explicit SessionControl(Operations& o):operations(o) {}
  Error ReadInfo(std::uint64_t,MenuDisplayInfo* out) override {
+  ++reads;
   *out={};out->geometry={FesDe25ScanoutFrameWidth,FesDe25ScanoutFrameHeight,FesDe25ScanoutFrameStride,FesDe25ScanoutFrameBytes,FesDe25ScanoutSlotBytes};
   out->configured=configured;out->enabled=enabled;out->quiesced=quiesced;
   out->pending=operations.state.state&8;
