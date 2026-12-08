@@ -12,7 +12,7 @@ import (
 	"reflect"
 	"sort"
 
-	"github.com/DeanoC/misteross/expansion"
+	"github.com/fes-system/fes/sources/fpga/expansion"
 )
 
 // Developer parts are deliberately separate from library expansion selection.
