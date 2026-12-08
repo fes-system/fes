@@ -377,6 +377,18 @@ the next capture. `make test-gdrom-mailbox` tests the normal path and a model
 of the primitive port contract, including wrap, reset and idle response hold.
 Quartus must still verify the block allocation and timing.
 
+For a private managed wave-service project or synthesis, add
+`--gdrom-copy-publish` to the existing `--aica-wave-service` options.
+This variant reuses three slots in each of the same 18 hard profile banks.
+The existing host selector publishes the previous producer records even
+when a producer updates on that edge. Host read latency and idle-response
+hold are unchanged. The selector is opt-in and cannot export a package or
+enter signoff. The managed synthesis receipt binds the unchanged raw
+source, the exact derived endpoint and both local and combined selectors
+across tool generation. The original waveform/profile mailbox tests
+remain applicable. Quartus must still establish timing and placement for
+a combined build.
+
 `make test-gdrom-mailbox` drives the Verilated endpoint from the same
 GDI reader used in the diagnostic service and checks PIO and DMA sector
 reads after interrupting a transfer by either device reset path. It also checks
@@ -631,3 +643,15 @@ and the main analog stick.
 It does not offer mixed audio, VMU, saved flash, disc swapping, or
 automatic recovery of an interrupted WIP daemon. Use Stop before changing
 the software bundle or restarting the service.
+
+For the exact reciprocal Gouraud diagnostic, append
+`--holly-gouraud-reciprocal` to an existing managed `project` or `synth`
+command using `--holly-stream-reciprocal`. It is not a build, package, or seal
+option. Staging derives the reviewed Gouraud sampler from the exact streaming
+sampler, preserving the stock checked-in sampler. Both the project and its
+Dreamcast source directory carry identical `uv-reciprocal.hex` and
+`color-seeds.hex` files, because the inferred ROMs use literal basenames.
+The managed checks bind the sampler, ROMs and QSF phases before and after the
+native tools. The matched whole-sampler OOC experiment measured 5,873 to 5,636
+estimated ALMs at the cost of 32 additional DSP blocks. This is not a
+whole-board fit or timing result.
