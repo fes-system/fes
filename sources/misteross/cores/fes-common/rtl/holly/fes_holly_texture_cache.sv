@@ -34,10 +34,8 @@ module fes_holly_texture_cache (
     logic [TAG_BITS+255:0] cache_line;
     logic [22:1] active_address;
     logic [INDEX_BITS-1:0] index, request_index;
-    logic [15:0] fetched_texel;
     logic active_quad;
     logic [3:1][3:0] active_adjacent;
-    logic [3:1][15:0] fetched_adjacent;
     logic hit, miss_invalidated, invalidated, fill, request, lookup_complete;
 
     // The linear aperture alternates banks every word in physical VRAM.
@@ -153,16 +151,16 @@ module fes_holly_texture_cache (
             valid_masks[group_index] <= refill_mask;
     end
 
-    // Check concurrent VRAM writes before capturing the response. The
-    // sampler consumes the registered texel independently of arbitration,
-    // and the cache can accept the next address as it returns a hit.
+    // Fill and hit cannot coincide. Select from the arriving fill or the
+    // cached line through the same texel muxes, and hold the fill result
+    // until REFILL publishes response_valid on its original edge.
+    wire [255:0] response_line = fill ? read_data : cache_line[255:0];
+    wire capture_texels = fill || returning_hit;
     always_ff @(posedge clk) begin
         response_valid <= !reset && lookup_complete;
-        if (lookup_complete)
-            response_data <= state == REFILL ? fetched_texel : cache_line[{1'b0, active_address[4:1], 4'b0}+:16];
+        if (capture_texels)
+            response_data <= response_line[{active_address[4:1], 4'b0}+:16];
     end
-
-    // The other taps use the same tag, validity check and refill as tap zero.
     always_ff @(posedge clk) if (request) begin
         active_quad <= request_quad;
         active_adjacent <= request_adjacent;
@@ -170,10 +168,8 @@ module fes_holly_texture_cache (
     for (genvar tap = 1; tap <= 3; ++tap) begin : adjacent
         wire [7:0] offset = {active_adjacent[tap], 4'b0};
         always_ff @(posedge clk) begin
-            if (fill && active_quad)
-                fetched_adjacent[tap] <= read_data[offset+:16];
-            if (lookup_complete && active_quad)
-                response_adjacent[tap] <= state == REFILL ? fetched_adjacent[tap] : cache_line[{1'b0, offset}+:16];
+            if (capture_texels && active_quad)
+                response_adjacent[tap] <= response_line[offset+:16];
         end
     end
 
@@ -188,7 +184,6 @@ module fes_holly_texture_cache (
                 LOOKUP: state <= CHECK_HIT;
                 CHECK_HIT: state <= returning_hit ? IDLE : MISS;
                 MISS: if (fill) begin
-                    fetched_texel <= read_data[{active_address[4:1], 4'b0}+:16];
                     state <= REFILL;
                 end
                 REFILL: state <= invalidated ? MISS : IDLE;
