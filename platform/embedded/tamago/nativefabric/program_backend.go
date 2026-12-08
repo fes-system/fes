@@ -118,6 +118,7 @@ func (b *ProgramBackend) snapshot() map[string]any {
 		pkg := &hostclient.SessionCorePackage{CoreID: v.Identity.CoreID, PackageID: v.Identity.PackageID, Generation: v.Generation, ROMLink: b.romLink, ABI: hostclient.SessionCoreABI{ID: v.Identity.ABI, Major: v.Identity.Major, Minor: v.Identity.Minor}}
 		wire["core_package"] = pkg
 		b.describeC64Disk(v, pkg, wire)
+		b.describeStandardMedia(v, wire)
 	}
 	return wire
 }
@@ -149,6 +150,9 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 		return nil, err
 	}
 	path := r.URL.Path
+	if response, handled, err := b.mediaRequest(r); handled {
+		return response, err
+	}
 	if response, handled, err := b.c64DiskRequest(r); handled {
 		return response, err
 	}

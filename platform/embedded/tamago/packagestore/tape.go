@@ -3,13 +3,12 @@ package packagestore
 
 import (
 	"bytes"
-	"errors"
 
 	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
 )
 
 // MaxRetainedTapeBytes is the shared ZX81 unit-0 media size bound. The selected
-// native driver may impose a smaller bound before hardware containment.
+// tape bytes remain private RAM owned by Selection after storage containment.
 const MaxRetainedTapeBytes = 16 << 10
 
 const C64DiskFormat = "c64-d64"
@@ -17,17 +16,32 @@ const C64DiskFormat = "c64-d64"
 const SpectrumTapeFormat = "spectrum-tape"
 const MaxRetainedSpectrumTapeBytes = 64 << 10
 
-// TapeRequest selects immutable game media separately from the core and its
-// firmware ROM. It supplies no hardware capability or filesystem access after
-// containment. The zero value means launch without initial media.
+const SpectrumFullTapeFormat = "spectrum-pzx"
+const MaxRetainedSpectrumFullTapeBytes = 16 << 20
+
+const SpectrumSnapshotFormat = "spectrum-sna"
+const MaxRetainedSpectrumSnapshotBytes = 256 << 10
+
+const SpectrumDiskFormat = "spectrum-dsk"
+const MaxRetainedSpectrumDiskBytes = 1 << 20
+
+const AtariStFloppyFormat = "atari-st-floppy"
+const MaxRetainedAtariStFloppyBytes = 2 << 20
+
+const PcxtFloppyFormat = "pcxt-floppy"
+const MaxRetainedPcxtFloppyBytes = 3 << 20
+
+const AtaDiskFormat = "ata-disk"
+const MinAtaDiskBytes = int64(cg.FesDe25AtaPagedMinBytes)
+const MaxAtaDiskBytes = int64(cg.FesDe25AtaPagedMaxBytes)
+
 type TapeRequest struct {
 	Path   string `json:"path"`
+	Format string `json:"format,omitempty"`
 	SHA256 string `json:"sha256"`
 	Size   int64  `json:"size"`
-	Format string `json:"format,omitempty"`
 }
 
-// InputLimit is the file limit for the selected tape format.
 func (r TapeRequest) InputLimit() int {
 	switch r.Format {
 	case "":
@@ -36,6 +50,16 @@ func (r TapeRequest) InputLimit() int {
 		return int(cg.FesComputerC64DiskBytes)
 	case SpectrumTapeFormat:
 		return MaxRetainedSpectrumTapeBytes
+	case SpectrumFullTapeFormat:
+		return MaxRetainedSpectrumFullTapeBytes
+	case SpectrumSnapshotFormat:
+		return MaxRetainedSpectrumSnapshotBytes
+	case SpectrumDiskFormat:
+		return MaxRetainedSpectrumDiskBytes
+	case AtariStFloppyFormat:
+		return MaxRetainedAtariStFloppyBytes
+	case PcxtFloppyFormat:
+		return MaxRetainedPcxtFloppyBytes
 	default:
 		return 0
 	}
@@ -45,15 +69,23 @@ func (r TapeRequest) Validate() error {
 	if r == (TapeRequest{}) {
 		return nil
 	}
-	if !pathOK(r.Path) || !digest(r.SHA256) || r.Size < 1 || r.Size > int64(r.InputLimit()) ||
+	if !pathOK(r.Path) || !digest(r.SHA256) {
+		return ErrState
+	}
+	if r.Format == AtaDiskFormat {
+		if r.Size < MinAtaDiskBytes || r.Size > MaxAtaDiskBytes || r.Size%int64(cg.FesDe25AtaPagedSectorBytes) != 0 {
+			return ErrState
+		}
+		return nil
+	}
+	limit := r.InputLimit()
+	if limit == 0 || r.Size < 1 || r.Size > int64(limit) ||
 		r.Format == C64DiskFormat && r.Size != int64(cg.FesComputerC64DiskBytes) {
-		return errors.New("package store: complete bounded media selection required")
+		return ErrState
 	}
 	return nil
 }
 
-// Tape returns a copy of media retained under the same SD lease as the archive.
-// The selected driver's preflight must still admit its interface and size.
 func (p *Selection) Tape() []byte {
 	if p == nil {
 		return nil
@@ -61,10 +93,30 @@ func (p *Selection) Tape() []byte {
 	return bytes.Clone(p.tape)
 }
 
-// TapeFormat reports the retained request's declared format.
 func (p *Selection) TapeFormat() string {
 	if p == nil {
 		return ""
 	}
 	return p.tapeFormat
+}
+
+func (p *Selection) Disk() []byte {
+	if p == nil {
+		return nil
+	}
+	return bytes.Clone(p.disk)
+}
+
+func (p *Selection) DiskFormat() string {
+	if p == nil {
+		return ""
+	}
+	return p.diskFormat
+}
+
+func (p *Selection) DiskRequest() TapeRequest {
+	if p == nil {
+		return TapeRequest{}
+	}
+	return p.diskMeta
 }

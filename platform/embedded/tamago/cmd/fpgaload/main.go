@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io/fs"
 	"runtime"
+	"strconv"
 	"time"
 
 	"github.com/fes-system/fes/platform/embedded/tamago/agentapi"
@@ -36,6 +37,8 @@ var expectedInitialTape string
 var expectedComputerStorageReturn string
 var expectedProgramPlatform, expectedSelectedPrograms string
 var expectedCompiledMenuProgram, expectedCompiledSpectrum48, expectedSharedCoreShell string
+var expectedDE25StandardCores, expectedHPSWindowBase, expectedHPSWindowSpan string
+var hpsWindowBase, hpsWindowSpan uint64
 var expectedTenfootSerial string
 var expectedWritableStoragePlan, expectedApplianceWritableStorage, expectedSDTransferClock string
 var expectedSDBusWidth, expectedSDMultiBlock, expectedSDCMD23, expectedSDADMA2 string
@@ -71,6 +74,24 @@ func main() {
 	if expectedSharedCoreShell != "" && (expectedSharedCoreShell != "1" || expectedCompiledSpectrum48 != "" ||
 		expectedCompiledMenuProgram == "" || expectedSelectedPrograms != "1" || expectedTenfootSerial != "1") {
 		panic("shared core shell requires the paired native platform")
+	}
+	if expectedDE25StandardCores != "" && (expectedDE25StandardCores != "1" || expectedCompiledSpectrum48 != "" ||
+		expectedCompiledMenuProgram == "" || expectedSelectedPrograms != "1" || expectedTenfootSerial != "1" || expectedSharedCoreShell != "") {
+		panic("DE25 standard cores require the paired native platform without shared core shell")
+	}
+	if expectedHPSWindowBase != "" || expectedHPSWindowSpan != "" {
+		if expectedHPSWindowBase == "" || expectedHPSWindowSpan == "" {
+			panic("HPS window requires both base and span")
+		}
+		var parseErr error
+		hpsWindowBase, parseErr = strconv.ParseUint(expectedHPSWindowBase, 0, 64)
+		if parseErr != nil || hpsWindowBase == 0 {
+			panic("invalid HPS window base")
+		}
+		hpsWindowSpan, parseErr = strconv.ParseUint(expectedHPSWindowSpan, 0, 64)
+		if parseErr != nil || hpsWindowSpan == 0 {
+			panic("invalid HPS window span")
+		}
 	}
 	if expectedApplianceWritableStorage != "" && expectedApplianceWritableStorage != "1" {
 		panic("invalid appliance writable storage selection")
@@ -188,6 +209,9 @@ func main() {
 		}
 		if err == nil && expectedSharedCoreShell == "1" {
 			loader, err = loader.WithSharedCoreShell()
+		}
+		if err == nil && expectedDE25StandardCores == "1" {
+			loader, err = loader.WithDE25StandardCores()
 		}
 		if err != nil {
 			panic(err)

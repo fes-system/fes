@@ -114,6 +114,7 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 		p.ctrlPorts = [usbhub.MaxPlayerPorts]uint8{}
 		p.nativeControllers = false
 		p.nativeMouse = false
+		p.multiMedia = false
 		p.mouseButtons = 0
 		p.prevHome = false
 		p.menuKB = usb.BootKeyboard{}
@@ -152,6 +153,12 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 		caps := b.service.Capabilities(b.session)
 		p.nativeControllers = caps&cg.FesComputerCapabilityGamepadPorts != 0
 		p.nativeMouse = caps&cg.FesComputerCapabilityMouseRelative != 0
+		p.multiMedia = b.c64Disks != nil || caps&(cg.FesComputerCapabilityMediaC64Disk|
+			cg.FesComputerCapabilityMediaAtariStFloppy|
+			cg.FesComputerCapabilityMediaSpectrumDisk|
+			cg.FesComputerCapabilityMediaPcxtFloppy|
+			cg.FesComputerCapabilityMediaPcFloppy|
+			cg.FesComputerCapabilityMediaAtaDisk) != 0
 		if boundNew || boundaryChanged {
 			if err := p.neutralizeControllerPorts(ctx); err != nil {
 				b.inputFault = err
@@ -209,6 +216,7 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 				p.kbArmed = rep == ([8]byte{})
 				continue
 			}
+			mediaPickerRequested := false
 			for _, edge := range edgeBuf[:edgeCount] {
 				if edge.Pressed && edge.Usage == 0x29 && edge.Modifiers&0x11 != 0 && edge.Modifiers&0x44 != 0 {
 					if err := p.neutralizeCore(ctx); err != nil {
@@ -220,8 +228,18 @@ func (p *ProgramMultiInputPlatform) poll(ctx context.Context, buffer bool) ([]in
 					events = append(events, input.Event{Key: "s"})
 					break
 				}
+				if p.multiMedia && edge.Pressed && (edge.Usage == 0x45 || (edge.Usage == 0x10 && edge.Modifiers&0x11 != 0 && edge.Modifiers&0x44 != 0)) {
+					if err := p.neutralizeCore(ctx); err != nil {
+						b.inputFault = err
+						return nil, err
+					}
+					p.coreKB = next
+					mediaPickerRequested = true
+					events = append(events, input.Event{Key: "home"})
+					break
+				}
 			}
-			if p.returnRequested {
+			if p.returnRequested || mediaPickerRequested {
 				continue
 			}
 			p.kbRows = bootReportToRows(rep)

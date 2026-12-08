@@ -1,0 +1,346 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package nativefabric
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/platform/embedded/tamago/computer"
+	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
+	"github.com/fes-system/fes/platform/embedded/tamago/fabricmodel"
+	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission"
+)
+
+const de25StandardProfile = runtimeadmission.DE25LinuxComputerProfile
+
+// WithDE25StandardCores enables package selection and execution for all 13
+// DE25 standard cores (de25-linux-computer-v1) over the shared mixed-role shell.
+// Existing native profiles remain unchanged.
+func (l *ProgramLoader) WithDE25StandardCores() (*ProgramLoader, error) {
+	if l == nil || l.boot == nil || l.menu == nil || l.spectrum48 != nil || l.de25Standard ||
+		l.platform.ProgrammingProfile != NativeComputerProfile {
+		return nil, errors.New("native fabric: DE25 standard cores require the matched mixed-role platform")
+	}
+	paired := *l
+	paired.de25Standard = true
+	return &paired, nil
+}
+
+func (l *ProgramLoader) decodeStandardShell(compiled []byte, requireFirmware bool) (*uploadShellProgram, error) {
+	var record uploadShellRecord
+	if err := decodeCompleteRecord(compiled, 8192, &record); err != nil {
+		return nil, err
+	}
+	base := l.control.ArchitecturalLWBase + l.control.BridgeBase
+	if record.Format != 1 ||
+		(record.Scope != "nano-compiled-spectrum48-program-v1" && record.Scope != "nano-compiled-de25-program-v1") ||
+		record.BootContextSHA256 != hex.EncodeToString(l.boot.digest[:]) ||
+		!nonzeroDigest(record.HandoffSHA256) || !nonzeroDigest(record.PackageID) || !nonzeroDigest(record.CoreSHA256) ||
+		record.ComputerCPUBase != base+uint64(cg.FesDe25ComputerPeripheralOffset) ||
+		record.ScanoutCPUBase != base+uint64(cg.FesDe25ScanoutPeripheralOffset) ||
+		l.control.FabricStop == nil || record.ProbeCPUBase != l.control.FabricStop.ProbeCPUBase ||
+		record.CoreSize <= 0 || record.CoreSize > MaxProgramBytes || record.CoreSize%4 != 0 ||
+		l.configuration.ChunkBytes <= 0 || len(record.ChunkSHA384) != (record.CoreSize-1)/l.configuration.ChunkBytes+1 ||
+		len(record.ChunkSHA384) > maxProgramChunks {
+		return nil, errors.New("native fabric: DE25 standard shell record differs from the owned boot platform")
+	}
+	if requireFirmware && (!nonzeroDigest(record.ROMSourceSHA256) || !nonzeroDigest(record.ROMReceiptSHA256)) {
+		return nil, errors.New("native fabric: DE25 firmware-upload shell record requires ROM digests")
+	}
+	if _, err := BuildWords(record.BuildID); err != nil {
+		return nil, err
+	}
+	hashes := append([]string{record.CoreSHA384}, record.ChunkSHA384...)
+	for _, d := range hashes {
+		if !validHex(d, 96) || d == strings.Repeat("0", 96) {
+			return nil, errors.New("native fabric: DE25 standard shell payload hashes incomplete")
+		}
+	}
+	config := l.configuration
+	config.PackageID, config.BuildID = record.PackageID, record.BuildID
+	config.CoreSize, config.CoreSHA256, config.CoreSHA384 = record.CoreSize, record.CoreSHA256, record.CoreSHA384
+	config.ChunkSHA384 = record.ChunkSHA384
+	configRaw, err := canonicalProgramRecord(config)
+	if err != nil {
+		return nil, err
+	}
+	return &uploadShellProgram{record, bytes.Clone(compiled), config, configRaw}, nil
+}
+
+func (l *ProgramLoader) preflightDE25Standard(selection *packagestore.Selection) (*StoredConfigurationPlan, error) {
+	i := selection.Inspection()
+	d := i.Descriptor
+	compat, err := runtimeadmission.NewDE25Compatibility()
+	if err != nil {
+		return nil, err
+	}
+	if err := compat.CheckArchive(selection.Archive(), i.PackageID); err != nil {
+		return nil, err
+	}
+	minor, capabilities, ok := runtimeadmission.DE25StandardCoreCapabilities(d.Core.ID)
+	if !ok {
+		return nil, fmt.Errorf("native fabric: unsupported DE25 standard core %q", d.Core.ID)
+	}
+	hasFirmware := runtimeadmission.DeclaresFirmwareUpload(d)
+	hasWindow := runtimeadmission.DeclaresDE25HPSWindow(d)
+	hasAta := runtimeadmission.DeclaresDE25AtaPaged(d)
+
+	shell, err := l.decodeStandardShell(selection.Metadata(), hasFirmware)
+	if err != nil {
+		return nil, err
+	}
+	r := shell.record
+	if !bytes.Equal(selection.Metadata(), shell.raw) || i.PackageID != r.PackageID || d.Build.ID != r.BuildID ||
+		d.Target.Platform != l.platform.Platform || d.Target.Device != l.platform.Device ||
+		d.Payload.Size != int64(r.CoreSize) || d.Payload.SHA256 != r.CoreSHA256 {
+		return nil, errors.New("native fabric: selection differs from DE25 standard shell record")
+	}
+
+	var firmware []byte
+	if hasFirmware {
+		if d.Format != 3 || d.ROM == nil || d.ROM.Role != "firmware" || !computer.ValidFirmwareUploadSize(d.ROM.SourceSize) {
+			return nil, errors.New("native fabric: DE25 firmware-upload package requires valid format-3 ROM")
+		}
+		linked := selection.Linked()
+		if linked == nil || linked.Inspection().PackageID != i.PackageID || linked.ReceiptSHA256() != r.ROMReceiptSHA256 {
+			return nil, errors.New("native fabric: DE25 firmware-upload package requires its retained firmware receipt")
+		}
+		receipt := linked.Receipt()
+		if receipt.PackageID != i.PackageID || receipt.ROMLink == nil || !receipt.ROMLink.ValidFor(d) ||
+			receipt.ROMLinks != nil || receipt.PartsComposition != nil ||
+			receipt.ROMLink.SourceSHA256 != r.ROMSourceSHA256 || receipt.ROMLink.ProgrammedSHA256 != r.CoreSHA256 {
+			return nil, errors.New("native fabric: DE25 firmware receipt differs from retained firmware or payload")
+		}
+		reader, err := linked.Source(d.ROM.ID, d.ROM.Role)
+		if err != nil {
+			return nil, err
+		}
+		firmware, err = io.ReadAll(io.LimitReader(reader, d.ROM.SourceSize+1))
+		sum := sha256.Sum256(firmware)
+		if err != nil || int64(len(firmware)) != d.ROM.SourceSize || hex.EncodeToString(sum[:]) != r.ROMSourceSHA256 {
+			return nil, errors.New("native fabric: DE25 uploaded firmware differs from retained receipt")
+		}
+	} else {
+		if d.Format != 2 || selection.Linked() != nil {
+			return nil, errors.New("native fabric: DE25 format-2 standard package cannot carry linked ROMs")
+		}
+	}
+
+	key := preflightCacheKey{
+		packageID:  i.PackageID,
+		buildID:    d.Build.ID,
+		coreSHA256: shell.configuration.CoreSHA256,
+		coreSize:   shell.configuration.CoreSize,
+		chunkBytes: shell.configuration.ChunkBytes,
+	}
+	var payload []byte
+	if cached, coreSHA384, chunkSHA384, ok := l.planCache.get(key); ok {
+		if coreSHA384 != shell.configuration.CoreSHA384 || !slices.Equal(chunkSHA384, shell.configuration.ChunkSHA384) {
+			return nil, errors.New("native fabric: staged core differs from compiled package")
+		}
+		payload = cached
+	} else {
+		l.planCache.recordExtract()
+		payload, err = io.ReadAll(io.LimitReader(selection.Archive().Payload(), d.Payload.Size+1))
+		if err != nil {
+			return nil, err
+		}
+		if err := checkConfigurationBytes(shell.configuration, payload); err != nil {
+			return nil, err
+		}
+		l.planCache.put(key, payload, shell.configuration.CoreSHA384, shell.configuration.ChunkSHA384)
+	}
+
+	tape, disk, media0Fmt, media0BaseSHA, media1Fmt, media1BaseSHA, media1Req, err := admitStandardInitialMedia(selection, d, capabilities, hasWindow, hasAta)
+	if err != nil {
+		return nil, err
+	}
+
+	id := fabricmodel.PackageIdentity{
+		PackageID:               i.PackageID,
+		BuildID:                 d.Build.ID,
+		CoreID:                  d.Core.ID,
+		ABI:                     d.ABI.ID,
+		Major:                   uint16(d.ABI.Major),
+		Minor:                   uint16(d.ABI.Minor),
+		Platform:                d.Target.Platform,
+		Device:                  d.Target.Device,
+		ProgrammingProfile:      d.Target.ProgrammingProfile,
+		ActivationReceiptSHA256: r.ROMReceiptSHA256,
+		ProgrammedSHA256:        r.CoreSHA256,
+	}
+	p := &selectedProgram{
+		role:             programRoleUploadShell,
+		standardCore:     true,
+		hasHPSWindow:     hasWindow,
+		hasAtaPaged:      hasAta,
+		hasFirmware:      hasFirmware,
+		loader:           l,
+		identity:         id,
+		configuration:    shell.configuration,
+		configurationRaw: shell.configRaw,
+		computer: computerMap{
+			CPUBase:      r.ComputerCPUBase,
+			Span:         cg.FesDe25ComputerSpan,
+			Minor:        minor,
+			Capabilities: capabilities,
+			BuildID:      r.BuildID,
+		},
+		controlRaw:   shell.raw,
+		computerRaw:  shell.raw,
+		firmware:      firmware,
+		descriptor:    d,
+		tape:          tape,
+		disk:          disk,
+		media0Format:  media0Fmt,
+		media0BaseSHA: media0BaseSHA,
+		media1Format:  media1Fmt,
+		media1BaseSHA: media1BaseSHA,
+		media1Req:     media1Req,
+		romReceipt:    r.ROMReceiptSHA256,
+	}
+	digest, ok := decodeSHA256Hex(shell.configuration.CoreSHA256)
+	return &StoredConfigurationPlan{state: &storedConfigurationPlan{
+		v:                l.boot,
+		program:          p,
+		selection:        selection,
+		control:          shell.raw,
+		configuration:    shell.configRaw,
+		payload:          payload,
+		payloadDigest:    digest,
+		payloadValidated: ok,
+	}}, nil
+}
+
+func sha256HexBytes(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+func admitStandardInitialMedia(selection *packagestore.Selection, d corepackage.Descriptor, capabilities uint32, hasWindow, hasAta bool) (tape, disk []byte, media0Fmt, media0BaseSHA, media1Fmt, media1BaseSHA string, media1Req packagestore.TapeRequest, err error) {
+	unit0 := selection.Tape()
+	unit0Fmt := selection.TapeFormat()
+	if len(unit0) != 0 {
+		media0BaseSHA = sha256HexBytes(unit0)
+		switch unit0Fmt {
+		case "":
+			if capabilities&cg.FesComputerCapabilityMediaZx81Tape == 0 {
+				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: ZX81 tape requires cassette media capability")
+			}
+			tape = unit0
+			media0Fmt = ""
+		case packagestore.SpectrumTapeFormat:
+			if !protocol.DeclaresSpectrumTape(d) {
+				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: Spectrum tape requires a declared Spectrum cassette unit")
+			}
+			tape, err = protocol.ConvertSpectrumTape(unit0, computer.MaxInitialSpectrumTapeBytes)
+			if err != nil {
+				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.Join(errors.New("native fabric: Spectrum tape conversion"), err)
+			}
+			media0Fmt = packagestore.SpectrumTapeFormat
+		case packagestore.SpectrumFullTapeFormat:
+			if capabilities&cg.FesComputerCapabilityMediaSpectrumTape == 0 {
+				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: Spectrum media requires cassette capability")
+			}
+			tape = unit0
+			media0Fmt = unit0Fmt
+		case packagestore.SpectrumSnapshotFormat:
+			if capabilities&cg.FesComputerCapabilityMediaSpectrumTape == 0 {
+				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: Spectrum snapshot requires cassette capability")
+			}
+			machine, zxrs, snapErr := computer.ConvertSpectrumSNA(unit0)
+			if snapErr != nil {
+				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.Join(errors.New("native fabric: Spectrum snapshot conversion"), snapErr)
+			}
+			if !computer.SpectrumSnapshotMachineSupported(d, machine) {
+				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, fmt.Errorf("native fabric: core %s does not support Spectrum snapshot machine class %d", d.Core.ID, machine)
+			}
+			tape = zxrs
+			media0Fmt = unit0Fmt
+		case packagestore.SpectrumDiskFormat:
+			if !hasMediaCapability(capabilities, cg.FesComputerCapabilityMediaSpectrumDisk) && d.Core.ID != "fes.spectrum-plus3" {
+				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: Spectrum disk requires fes.spectrum-plus3")
+			}
+			tape = unit0
+			media0Fmt = unit0Fmt
+		case packagestore.C64DiskFormat:
+			if capabilities&cg.FesComputerCapabilityMediaC64Disk == 0 || len(unit0) != int(cg.FesComputerC64DiskBytes) {
+				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: C64 initial media requires a declared 35-track D64 unit")
+			}
+			disk = unit0
+			media1Fmt = packagestore.C64DiskFormat
+			media1BaseSHA = media0BaseSHA
+			media0BaseSHA = ""
+		case packagestore.AtariStFloppyFormat:
+			if capabilities&cg.FesComputerCapabilityMediaAtariStFloppy == 0 || !computer.AtariStSizeAdmitted(uint32(len(unit0)), capabilities&cg.FesComputerCapabilityMediaAtariStFloppyGeometry != 0) {
+				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: invalid Atari ST floppy geometry or capability")
+			}
+			tape = unit0
+			media0Fmt = unit0Fmt
+		case packagestore.PcxtFloppyFormat:
+			if capabilities&(cg.FesComputerCapabilityMediaPcxtFloppy|cg.FesComputerCapabilityMediaPcFloppy) == 0 || len(unit0) == 0 || len(unit0)%512 != 0 {
+				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: invalid PC floppy size or capability")
+			}
+			tape = unit0
+			media0Fmt = unit0Fmt
+		default:
+			return nil, nil, "", "", "", "", packagestore.TapeRequest{}, fmt.Errorf("native fabric: unsupported unit-0 media format %q", unit0Fmt)
+		}
+	}
+
+	unit1 := selection.Disk()
+	unit1Fmt := selection.DiskFormat()
+	unit1Req := selection.DiskRequest()
+	if unit1Req != (packagestore.TapeRequest{}) {
+		switch unit1Fmt {
+		case packagestore.AtaDiskFormat:
+			if !hasAta || !hasWindow {
+				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: ATA disk requires paged ATA and HPS window interfaces")
+			}
+			media1Fmt = packagestore.AtaDiskFormat
+			media1BaseSHA = unit1Req.SHA256
+			media1Req = unit1Req
+		case packagestore.AtariStFloppyFormat:
+			if capabilities&cg.FesComputerCapabilityMediaAtariStFloppy == 0 || !computer.AtariStSizeAdmitted(uint32(len(unit1)), capabilities&cg.FesComputerCapabilityMediaAtariStFloppyGeometry != 0) {
+				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: invalid Atari ST unit-1 floppy geometry or capability")
+			}
+			disk = unit1
+			media1Fmt = unit1Fmt
+			media1BaseSHA = sha256HexBytes(unit1)
+		case packagestore.PcxtFloppyFormat:
+			if capabilities&(cg.FesComputerCapabilityMediaPcxtFloppy|cg.FesComputerCapabilityMediaPcFloppy) == 0 || len(unit1) == 0 || len(unit1)%512 != 0 {
+				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: invalid PC unit-1 floppy size or capability")
+			}
+			disk = unit1
+			media1Fmt = unit1Fmt
+			media1BaseSHA = sha256HexBytes(unit1)
+		case packagestore.SpectrumDiskFormat:
+			disk = unit1
+			media1Fmt = unit1Fmt
+			media1BaseSHA = sha256HexBytes(unit1)
+		case packagestore.C64DiskFormat:
+			if capabilities&cg.FesComputerCapabilityMediaC64Disk == 0 || len(unit1) != int(cg.FesComputerC64DiskBytes) {
+				return nil, nil, "", "", "", "", packagestore.TapeRequest{}, errors.New("native fabric: invalid C64 D64 unit-1 media")
+			}
+			disk = unit1
+			media1Fmt = unit1Fmt
+			media1BaseSHA = sha256HexBytes(unit1)
+		default:
+			return nil, nil, "", "", "", "", packagestore.TapeRequest{}, fmt.Errorf("native fabric: unsupported unit-1 media format %q", unit1Fmt)
+		}
+	}
+	return tape, disk, media0Fmt, media0BaseSHA, media1Fmt, media1BaseSHA, media1Req, nil
+}
+
+func hasMediaCapability(caps, flag uint32) bool {
+	return caps&flag != 0
+}
