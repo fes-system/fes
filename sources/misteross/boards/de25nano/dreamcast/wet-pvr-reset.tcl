@@ -1,11 +1,11 @@
 # Evidence only, on a dedicated private copy of the exact fitted project.
 load_package sta
-if {[llength $quartus(args)] != 3} {error "need project, new output, literal replica"}
-lassign $quartus(args) project output replica
+if {[llength $quartus(args)] != 2} {error "need project and new output"}
+lassign $quartus(args) project output
 set base {dreamcast_guest|console|machine|pvr_display|soft_reset[1]}
 set data {dreamcast_guest|console|machine|pvr_display|write_data[1]}
 set holly {dreamcast_guest|fabric_pll|machine_pll_outclk1}
-if {$replica ne "${base}~DUPLICATE"} {error "wrong exact wet PVR reset replica"}
+set replica "${base}~DUPLICATE"
 set output [file normalize $output]
 if {[file exists $output]} {error "output already exists"}
 file mkdir $output
@@ -27,16 +27,23 @@ proc exact_reg {name} {
 set stream [open [file join $output proof.tsv] w]
 set seen {}
 foreach_in_collection r [get_registers -nowarn "${base}*"] {lappend seen [node $r]}
-if {[lsort $seen] ne [lsort [list $base $replica]]} {error "unexpected wet reset replicas $seen"}
+set regs_seen [lsort $seen]
+if {$regs_seen ne [list $base] && $regs_seen ne [list $base $replica]} {error "unexpected wet reset replicas $seen"}
+emit $stream inventory {*}$regs_seen
 set h [get_clocks $holly]
 if {[get_collection_size $h]!=1 || [get_clock_info -name $h] ne $holly ||
     abs([get_clock_info -period $h]-10.0)>0.002} {error "wrong Holly timing clock"}
 emit $stream clock $holly [get_clock_info -period $h] [string trim [get_clock_info -waveform $h]]
 set aps [get_pins -compatibility_mode -nocase {*|clrn *|prn *|aclr *|aset *|aload *|asdata}]
 if {![get_collection_size $aps]} {error "empty physical async pin census"}
-foreach name [list $base $replica] {
+foreach name $regs_seen {
     set r [exact_reg $name]
     set regs($name) $r
+    set d_pin [get_pins -compatibility_mode -nocase -nowarn "$name|d"]
+    set pins {}
+    foreach_in_collection dp $d_pin {lappend pins [node $dp]}
+    if {$pins ne [list "$name|d"]} {error "missing/ambiguous physical D pin $name: $pins"}
+    set d_pins($name) $d_pin
     set cell [get_node_info -cell $r]
     emit $stream cell $name [get_cell_info -wysiwyg_type $cell]
     set clocks {}
@@ -77,12 +84,12 @@ foreach_in_collection corner [get_available_operating_conditions] {
     update_timing_netlist
     set model [get_operating_conditions_info -display_name $corner]
     lappend models $model
-    foreach name [list $base $replica] {
+    foreach name $regs_seen {
         set r $regs($name)
         foreach kind {setup hold} {
             timing $stream $model from $name $kind -from $r
             timing $stream $model to $name $kind -to $r
-            timing $stream $model data $name $kind -from $src -to $r
+            timing $stream $model data $name $kind -from $src -to $d_pins($name)
         }
     }
     flush $stream

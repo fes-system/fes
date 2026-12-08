@@ -1,8 +1,9 @@
 # In a private clone of the exact fitted project (no fitting or netlist write):
 # quartus_sta -t wet-reset.tcl PROJECT_DIRECTORY OUTPUT_DIRECTORY
 load_package sta
-if {[llength $quartus(args)] != 2} {error "need project directory and new output directory"}
-lassign $quartus(args) project output
+if {[llength $quartus(args)] ni {2 3}} {error "need project directory, new output directory and optional wide mode"}
+lassign $quartus(args) project output pending_mode
+if {$pending_mode ni {{} wide-pending}} {error "unknown wet reset pending mode"}
 set output [file normalize $output]
 if {[file exists $output]} {error "audit output already exists"}
 file mkdir $output
@@ -238,3 +239,8 @@ report_exceptions -file [file join $output exceptions.rpt]
 report_sdc -ignored -file [file join $output ignored.rpt]
 delete_timing_netlist
 project_close
+
+if {$pending_mode eq "wide-pending"} {
+    source [file join [file dirname [info script]] wet-pending-reset.tcl]
+    main $project $output
+}

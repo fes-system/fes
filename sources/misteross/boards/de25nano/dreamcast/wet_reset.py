@@ -8,6 +8,8 @@ import subprocess
 from collections import defaultdict
 from decimal import Decimal
 from pathlib import Path
+
+from boards.de25nano.scanout import machine_findings
 CORNERS={"Slow fix4 100C Model","Slow fix4 0C Model","Slow fix4a 0C Model","Fast fix4 0C Model"}
 H="dreamcast_guest|fabric_pll|machine_pll_outclk1"
 R="fes_video_inst|video_clock|iopll_0_refclk"
@@ -64,10 +66,10 @@ def detail(t,kind,source,pin,fclk,tclk,corner,slack):
 def rows(path):
     must(path.is_file() and not path.is_symlink(),f"missing or linked artifact {path}")
     return list(csv.reader(path.read_text().splitlines(),delimiter="\t"))
-def inspect(out):
+def inspect(out, *, wide_pending=False):
     """Check report semantics only. This does not admit a fitted artifact."""
     out = Path(out)
-    must(out.is_dir() and not out.is_symlink() and {p.name for p in out.iterdir()} == REPORTS,
+    must(out.is_dir() and not out.is_symlink() and {p.name for p in out.iterdir()} == report_names(wide_pending),
          "unexpected wet reset evidence inventory")
     expected={}
     data=((A+"|lock_source[0]",A+"|lock_source[1]",H),
@@ -106,7 +108,7 @@ def inspect(out):
          "physical reset register locations alias")
     clear_pins = {(source, pin) for source, pin in locations if not pin.endswith("|d")}
     return {"timed_arcs": len(got), "physical_pairs": len(locations),
-            "arc_minimum_ns": minima_as_strings(minima), **supplemental(out, clear_pins)}
+            "arc_minimum_ns": minima_as_strings(minima), **supplemental(out, clear_pins, wide_pending=wide_pending)}
 P=W+"|reset_pending"
 PD=P+"~DUPLICATE"
 F=W+"|fab_rst[1]"
@@ -119,7 +121,7 @@ WAVE_CUTS={V+f"[{i}]|clrn" for i in range(2)}
 def contents(p):
     must(p.is_file() and not p.is_symlink(),f"missing/linked {p}")
     return p.read_bytes()
-def supplemental(out, clear_pins):
+def supplemental(out, clear_pins, *, wide_pending=False):
     wave_fanout = verify_topology(out, clear_pins)
     cut=rows(out/"assertion-cuts.tsv")
     expected={(c,k,source,pin,"0") for c in CORNERS for k in ("recovery","removal")
@@ -154,7 +156,8 @@ def supplemental(out, clear_pins):
         must(role=={P:P,PD:P,WR:WR,F:F}.get(reg) and direction in ("in","out") and term and term not in edges[reg,direction],
              "unexpected/duplicate exact TMC cone edge")
         edges[reg,direction].add(term)
-    verify_reset_cones(edges)
+    wide_proof = verify_wide_pending(out, edges) if wide_pending else None
+    verify_reset_cones(edges, wide_pending=wide_pending)
     must(edges[WR, "out"] == wave_fanout, "wave release fanout disagrees with tension cone")
     table=rows(out/"endpoint-tension.tsv")
     must(table.pop(0)==["corner","role","direction","kind","source","sink","from_clock","to_clock","slack"],
@@ -173,7 +176,8 @@ def supplemental(out, clear_pins):
         seen.add(key)
     must(seen==exp,"missing TMC directional timing")
     return {"raw_assertion_paths_cut": len(cut), "effective_assertion_exceptions": len(expected_cuts),
-            "endpoint_tension_paths": len(seen), "endpoint_minimum_ns": minima_as_strings(minima)}
+            "endpoint_tension_paths": len(seen), "endpoint_minimum_ns": minima_as_strings(minima),
+            **({"wide_pending_replica": wide_proof} if wide_pending else {})}
 
 G = 'dreamcast_guest|'
 SDM = ('auto_fab_0|alt_sld_fab_0|alt_sld_fab_0|configresetfabric|conf_reset_src|'
@@ -248,16 +252,228 @@ def verify_topology(out, clear_pins):
     return fanout[WR]
 
 
-def verify_reset_cones(edges):
-    must(edges[P, 'in'] == edges[PD, 'in'] == PEND_INPUTS,
-         'reset-pending copy or registered control roles differ')
-    must(edges[PD, 'out'] == {P, PD}, 'reset-pending copy drives unexpected destinations')
+def verify_reset_cones(edges, *, wide_pending=False):
+    if wide_pending:
+        must(edges[P, 'in'] == edges[PD, 'in'] and
+             {name.removesuffix('~DUPLICATE') for name in edges[P, 'in']} == LOGICAL_PEND_INPUTS,
+             'wide reset-pending registered control roles differ')
+    else:
+        must(edges[P, 'in'] == edges[PD, 'in'] == PEND_INPUTS,
+             'reset-pending copy or registered control roles differ')
+        must(edges[PD, 'out'] == {P, PD}, 'reset-pending copy drives unexpected destinations')
     must(edges[WR, 'in'] == {V + '[0]', MPLL + '~pll_ctrl_reg', SDM, 'CLOCK0_50'} and
          edges[F, 'in'] == {WAVE_REG + 'fab_rst[0]', MPLL + '~c1cntr_reg', G + 'fabric_reset|sync_regs[1]', WR},
          'reset source stage or exact control roots differ')
     for reg, sections in ((P, WAVE_SECTIONS + (AUDIO_REG,)), (F, WAVE_SECTIONS)):
         must(edges[reg, 'out'] and all(node.startswith(sections) for node in edges[reg, 'out']),
              'wet reset tension endpoint left its reviewed functional scope')
+
+
+
+PENDING_NODES = {P, PD}
+PENDING_ASYNC = {'clrn', 'prn', 'aclr', 'aset', 'aload', 'asdata'}
+PENDING_SCOPES = tuple(G + p for p in (
+    'console|aica|', 'console|wave_service|', 'console|gdrom|aica_trace|',
+    'console|boot_loader|', 'guest_audio|', 'console|machine|g2|',
+    'console|machine|g2_bus|', 'console|machine|g1|', 'console|machine|external_memory.'))
+# Exact reviewed sorted terminal-name inventories from the ab8 native pin
+# readout. A future mapping may need review; DRC Endpoint Count is not this list.
+WIDE_LOADS = {
+    P: (4178, 'c32fe63a281b0d13f4378b465701e144628135c1b81523e52e1b35a00422a30f'),
+    PD: (9716, 'bc94f5bf4dba234f3a41aab66644ceb055247425cc0b4881260116b83a8573d4'),
+}
+# Direct CMP Q roots observed before combinational expansion to the terminals above.
+WIDE_Q_ROLES = {
+    P: {(WAVE_REG + 'storeq|i1223~0', 'LCELL_COMB', 'DATAD')},
+    PD: {(WAVE_REG + leaf, 'LCELL_COMB', pin) for leaf, pin in (
+        ('i14~0', 'DATAE'), ('audio_muted~0', 'DATAA'), ('group|i1916~0', 'DATAE'),
+        ('storeq|accept_post~0', 'DATAC'), ('storeq|snoop~2xsyn', 'DATAC'))},
+}
+WIDE_INPUT_SIGNALS = {
+    'CLK': (MPLL, MPLL + '~O_OUT_CLK1'),
+    'D': (WAVE_REG + 'i14~0', WAVE_REG + 'i14~0'),
+    'SCLR': (WAVE_REG + 'transport_fab', WAVE_REG + 'transport_fab'),
+}
+WIDE_SVC_SOURCE = 'boards/de25nano/dreamcast/fes_dreamcast_aica_wave_service.sv'
+WIDE_SVC_SHA = '5746e76af05aa4e59cc3f9fdc6ce8af70f2b156194cd7fcbcf057f1ee6daf29d'
+WIDE_DRC = 'output_files/golden_top.tq.drc.signoff.rpt'
+WIDE_DRC_COUNT = '9651'
+
+def wide_cmp(cmp):
+    ff={}; nodes={}; qedges=defaultdict(set); out_count={}; inports=defaultdict(dict)
+    functions=defaultdict(list); truncated=set()
+    for tag,n,*x in rows(cmp):
+        must(n in PENDING_NODES,'unexpected physical reset scope')
+        if tag=='REG':
+            must(n not in ff and len(x)==3 and x[2],'invalid FF role record'); ff[n]=x
+        elif tag=='NODE':
+            must(len(x)==3 and (n,x[0]) not in nodes,'ambiguous atom');nodes[n,x[0]]=x[1:]
+        elif tag=='IN':
+            a,port,kind,index,ground,vcc,inverted,drv,dport,driver,signal=x
+            must(all(v in {'0','1'} for v in (ground,vcc,inverted)) and port not in inports[n,a],'bad fitted input')
+            inports[n,a][port]=(kind,index,ground,vcc,inverted,drv,dport,driver,signal)
+        elif tag=='FUNC':
+            functions[n,x[0]].append(x[1:])
+        elif tag=='QCOUNT':
+            o,c=x;must((n,o) not in out_count and c.isdecimal(),'duplicate physical fanout counter');out_count[n,o]=int(c)
+        elif tag=='QEDGE':
+            o,*values=x; vals=tuple(values)
+            must(vals not in qedges[n,o],'duplicate physical Q edge');qedges[n,o].add(vals)
+        elif tag=='TRUNC':
+            truncated.add(n)
+        else:
+            raise ValueError('unknown CMP row')
+    must(set(ff) == PENDING_NODES and ff[P][0] != ff[PD][0] and ff[P][2] != ff[PD][2] and
+         all(kind == 'FF' and re.fullmatch(r'FF_X[0-9]+_Y[0-9]+_N[0-9]+', location)
+             for _, kind, location in ff.values()), 'reset replicas do not occupy separate physical FFs')
+    must(all(nodes.get((n, atom)) == [n, 'FF'] for n, (atom, _, _) in ff.items()),
+         'missing exact fitted atom row')
+    ni={}; qe={}
+    for n,(a,kind,loc) in ff.items():
+        p=list(inports[n,a].values())
+        must(p and len({(x[0],x[1]) for x in p})==len(p) and
+             any(re.fullmatch(r'(?:CLK|CLOCK)[0-9]*',x[0]) and x[5] for x in p) and
+             any(re.fullmatch(r'D|DATAIN|DATA',x[0]) and x[5] for x in p),'ambiguous FF input pin roles')
+        # Native original may retain an unconnected optional ENA object while
+        # replica has no such terminal. Never drop a driver or constant ENA.
+        ni[n]=sorted(x for x in p if x!=('ENA','','0','0','0','','','',''))
+        ports = functions[n, a]
+        must(len(ports) == 1 and ports[0][1:] == ['Q', n, ''], 'missing exact physical Q port')
+        outputs = {(n, ports[0][0])}
+        must(outputs == {k for k in out_count if k[0] == n} and
+             all(len(qedges[k]) == out_count[k] for k in outputs), 'incomplete physical Q fanout')
+        qe[n]=sorted([o,*edge] for _,o in outputs for edge in qedges[n,o])
+        must(qe[n],'empty physical Q fanout')
+    # The exact physical atom/port, signal and polarity must agree for
+    # every FF input (D, clock, enables and any reset/data controls).
+    # If fitting duplicates a combinational driver, CMP NODE/IN/FUNC
+    # records permit a separate LUT-equivalence follow-up. Don't relax to
+    # a shared transitive terminal set: that does not prove a function.
+    must(ni[P] == ni[PD], 'different physical wide reset input driver or polarity')
+    must(len(ni[P]) == len(WIDE_INPUT_SIGNALS) and {
+        port[0]: tuple(port[7:]) for port in ni[P] if port[2:5] == ('0', '0', '0') and port[5]
+    } == WIDE_INPUT_SIGNALS, 'wide reset input does not match the reviewed clock/data/synchronous clear')
+    must({n: {tuple(edge[-3:]) for edge in qe[n]} for n in PENDING_NODES} == WIDE_Q_ROLES and
+         all(len(qe[n]) == len(WIDE_Q_ROLES[n]) for n in PENDING_NODES), 'unreviewed direct wide reset Q load')
+    must(not truncated,'bounded physical function evidence truncated')
+    return {'atoms':ff,'raw_common_input_signature':ni[P],'direct_physical_Q_edges':qe}
+
+
+def wide_timing(path):
+    cone=defaultdict(set); clocks={}; regs={}; aps={}; async_terms=defaultdict(set)
+    async_pins=defaultdict(set); pins=defaultdict(dict); roots=defaultdict(set); counts={}; results={}
+    for tag,*x in rows(path):
+        if tag=='TQREG':
+            n,kind=x; must(n not in regs and n in PENDING_NODES and kind=='tennm_ff','bad TQ reset FF');regs[n]=kind
+        elif tag=='CLK':
+            n,clk,period,wave=x
+            must(n in PENDING_NODES and n not in clocks and clk==H and Decimal(period)==10 and
+                 tuple(map(Decimal,wave.split()))==(0,5),'wrong exact reset FF clock')
+            clocks[n]=clk
+        elif tag in ('INFAN','OUTFAN'):
+            n,v=x;must(n in PENDING_NODES and v and v not in cone[n,tag],'duplicate exact TQ terminal');cone[n,tag].add(v)
+        elif tag=='INPUT_PIN':
+            n,p,s=x;must(n in PENDING_NODES and p.startswith(n+'|') and p not in pins[n],'bad FF pin census');pins[n][p]=s
+        elif tag=='PIN_ROOT':
+            n,p,r=x;must(p in pins[n] and r not in roots[n,p],'bad FF pin root');roots[n,p].add(r)
+        elif tag=='ASYNC':
+            n,bound,hits=x
+            must(n in PENDING_NODES and n not in aps and int(bound)>0 and int(hits)>=0,'incomplete async census')
+            aps[n]=(int(bound),int(hits))
+        elif tag=='ASYNC_TERM':
+            n,t=x;must(n in PENDING_NODES and t not in async_terms[n],'duped async terminal');async_terms[n].add(t)
+        elif tag=='ASYNC_PIN':
+            n,t,pin=x;must(t in async_terms[n] and pin.rsplit('|',1)[-1] in PENDING_ASYNC and pin not in async_pins[n,t],'bad actual async pin')
+            async_pins[n,t].add(pin)
+        elif tag=='COUNT':
+            m,r,n,k,c=x;key=(m,r,n,k)
+            must(key not in counts and c=='1','empty or repeated native timing result');counts[key]=1
+        elif tag=='TIMING':
+            m,r,n,k,src,dst,fc,tc,slack,points=x;key=m,r,n,k
+            must(key in counts and key not in results and m in CORNERS and
+                 re.fullmatch(r'[+]?[0-9]+\.[0-9]+',slack),'negative or malformed timing path')
+            pts = points.split(';')
+            must(len(pts) >= 4 and pts[:2] == [src, src + '|q'], 'missing exact physical Q launch pin')
+            if r=='async':
+                origin,p=n.split(' -> ',1)
+                must(origin in PENDING_NODES and p in {v for (o,t),z in async_pins.items() if o==origin for v in z} and
+                     src==origin and dst in (p,p.rsplit('|',1)[0]) and fc==H and tc in (H,R) and
+                     k in ('recovery','removal') and p in pts,'async result missing exact register pin or clock')
+            else:
+                must(n in PENDING_NODES and k in ('setup','hold') and fc in (H,R) and tc in (H,R),
+                     'unexpected reset timing clock or role')
+                if r=='outgoing':
+                    peer = dst.removesuffix('|d')
+                    sync_pin = pts[-2] in {peer + '|' + pin for pin in ('d', 'sclr', 'ena', 'sload')}
+                    # The native M20K registered input names the atom pin
+                    # separately from its TimeQuest endpoint ~reg0.
+                    m20k_input = (re.search(r'\|ram_block2a[0-9]+~reg0$', peer) is not None and
+                                  pts[-2] == peer.removesuffix('~reg0') + '|portadatain[0]')
+                    must(src == n and peer in cone[n, 'OUTFAN'] and fc == H and pts[-1] == peer and
+                         (sync_pin or m20k_input), 'outgoing path outside observed synchronous role')
+                elif r in ('incoming','data'):
+                    must(dst in (n, n+'|d') and src in cone[n, 'INFAN'] and tc == H and
+                         pts[-1] == n and pts[-2] in {n + '|d', n + '|sclr'},
+                         'incoming path outside observed synchronous role')
+                    if r=='data':must(n+'|d' in pts,'missing exact physical D arrival point')
+                else:raise ValueError('unrecognized timing role')
+            results[key]=Decimal(slack)
+        else:raise ValueError('unknown TimeQuest row')
+    must(set(regs)==set(clocks)==set(aps)==PENDING_NODES and len(set(a for a,_ in aps.values()))==1,'incomplete two-role clock/async inventory')
+    must(all(len(async_terms[n])==aps[n][1] and all(async_pins[n,t] for t in async_terms[n]) for n in PENDING_NODES),
+         'async physical endpoints incomplete')
+    pin_roles={}
+    for role in PENDING_NODES:
+        must(pins[role]=={role+'|'+s:s for s in ('clk','d','sclr')},'unexpected functional TimeQuest FF input pins')
+        pin_roles[role]={s:sorted(roots[role,role+'|'+s]) for s in ('clk','d','sclr')}
+        must(pin_roles[role]['clk']==[G+'fabric_pll|machine_pll|tennm_ph2_iopll~c1cntr_reg'] and
+             set(pin_roles[role]['sclr'])=={G+'fabric_reset|sync_regs[1]',G+'wave_reset|sync_regs[1]',
+                                            G+'console|wave_service|fab_rst[1]'},
+             'unexpected physical clock or synchronous-clear roots')
+    must(pin_roles[P]==pin_roles[PD],'physical registered pins have different terminal roots')
+    exp={(m,r,n,k) for m in CORNERS for r in ('incoming','outgoing','data') for n in PENDING_NODES for k in ('setup','hold')}
+    exp|={(m,'async',f'{n} -> {p}',k) for m in CORNERS for (n,_),pp in async_pins.items()
+          for p in pp for k in ('recovery','removal')}
+    must(set(counts)==set(results)==exp,'timing does not cover every required role/corner/kind')
+    must(all(cone[n,'INFAN'] and cone[n,'OUTFAN'] and
+             all(x.startswith(PENDING_SCOPES) for x in cone[n,'OUTFAN']) for n in PENDING_NODES),'unreviewed terminal section')
+    must(cone[P,'INFAN']==cone[PD,'INFAN'] and
+         {x.removesuffix('~DUPLICATE') for x in cone[P,'INFAN']}==LOGICAL_PEND_INPUTS,
+         'different or unreviewed transitive reset root inventories')
+    must(all(not async_terms[n] for n in PENDING_NODES), 'unreviewed asynchronous wide reset pending load')
+    must(cone[P, 'OUTFAN'] <= cone[PD, 'OUTFAN'], 'wide reset original terminal redistribution differs')
+    for n in PENDING_NODES:
+        actual = cone[n, 'OUTFAN']
+        digest = hashlib.sha256(('\n'.join(sorted(actual)) + '\n').encode()).hexdigest()
+        must((len(actual), digest) == WIDE_LOADS[n], 'unreviewed complete wide reset terminal inventory')
+    return {'clock':H,'inputs':sorted(cone[P,'INFAN']),'functional_pin_roots':pin_roles[P],
+            'terminal_loads':{n:sorted(cone[n,'OUTFAN']) for n in PENDING_NODES},
+            'async_pins':{n:sorted({p for (o,_),z in async_pins.items() if o==n for p in z}) for n in PENDING_NODES},
+            'timing_count':len(results),'minimum_ns':{k:str(min(v for key,v in results.items() if key[-1]==k))
+                   for k in sorted({key[-1] for key in results})}}
+
+
+
+def verify_wide_pending(out, legacy_edges=None):
+    """Prove the sampled physical reset allocation and its full local use."""
+    cmp = wide_cmp(out / 'cmp.tsv')
+    timing = wide_timing(out / 'timing.tsv')
+    if legacy_edges is not None:
+        for n in PENDING_NODES:
+            must(set(timing['inputs']) == legacy_edges[n, 'in'] and
+                 set(timing['terminal_loads'][n]) == legacy_edges[n, 'out'],
+                 'legacy wet reset topology disagrees with exact wide pending proof')
+    return {
+        'advisory': PD,
+        'clock': timing['clock'],
+        'physical_sites': {n: cmp['atoms'][n][2] for n in sorted(PENDING_NODES)},
+        'direct_physical_Q_load_counts': {n: len(cmp['direct_physical_Q_edges'][n]) for n in sorted(PENDING_NODES)},
+        'terminal_loads': {n: {'count': WIDE_LOADS[n][0], 'sha256': WIDE_LOADS[n][1]}
+                           for n in sorted(PENDING_NODES)},
+        'async_pins': timing['async_pins'],
+        'timing_count': timing['timing_count'],
+        'minimum_ns': timing['minimum_ns'],
+    }
 
 
 HERE = Path(__file__).resolve().parent
@@ -276,8 +492,39 @@ def digest(path):
     return hashlib.sha256(contents(path)).hexdigest()
 
 
-def command(tool, project_copy, reports):
-    return [str(tool), "-t", str(HERE / "wet-reset.tcl"), str(project_copy / PROJECT), str(reports)]
+def report_names(wide_pending):
+    return REPORTS | ({'cmp.tsv', 'timing.tsv'} if wide_pending else set())
+
+
+def command(tool, project_copy, reports, *, wide_pending=False):
+    return [str(tool), "-t", str(HERE / "wet-reset.tcl"), str(project_copy / PROJECT), str(reports),
+            *(["wide-pending"] if wide_pending else [])]
+
+
+def wide_pending_advisory(directory, project_copy, record):
+    """Select the additional reviewed evidence, not an admission by rule/name."""
+    drc = directory / PROJECT / WIDE_DRC
+    if not drc.exists():
+        # The enclosing real fitted bindings require this artifact already.
+        # Leave the legacy no-advisory shape usable by focused report fixtures.
+        return None
+    data = contents(drc)
+    text = data.decode()
+    if PD not in text:
+        return None
+    cols, findings = machine_findings.table(text, 'TMC-20602')
+    relevant = [row for row in findings if row[0] == PD]
+    must(cols and cols[0] == 'Register Name' and cols[2] == 'Number of Endpoints' and
+         cols[-1] == 'Waived' and len(relevant) == 1 and len(relevant[0]) == len(cols) and
+         relevant[0][2] == WIDE_DRC_COUNT and relevant[0][-1] == '',
+         'unreviewed or waived wide reset pending DRC role')
+    must(contents(project_copy / PROJECT / WIDE_DRC) == data,
+         'wide pending copied DRC differs from selected fit')
+    must(record.get('source_inputs', {}).get(WIDE_SVC_SOURCE) == WIDE_SVC_SHA and
+         all(digest(root / PROJECT / 'dreamcast/fes_dreamcast_aica_wave_service.sv') == WIDE_SVC_SHA
+             for root in (directory, project_copy)), 'changed wide reset pending source function')
+    return {'row': relevant[0], 'report_sha256': hashlib.sha256(data).hexdigest(),
+            'reviewed_source_sha256': WIDE_SVC_SHA}
 
 
 def selected_fit(directory, project_copy, bindings):
@@ -285,32 +532,38 @@ def selected_fit(directory, project_copy, bindings):
     must(directory != project_copy and directory not in project_copy.parents and
          project_copy not in directory.parents, "wet reset needs a separate fitted project copy")
     record = contents(directory.parent / "build-inputs.json")
-    must(json.loads(record)["parameters"].get(PROFILE_KEY) == PROFILE,
+    fields = json.loads(record)
+    must(fields["parameters"].get(PROFILE_KEY) == PROFILE,
          "wet reset sidecar requires the fixed wet WIP profile")
     must(record == contents(project_copy.parent / "build-inputs.json"),
          "wet reset copied build record differs")
     fit = bindings(directory)
     must(fit == bindings(project_copy), "wet reset private project copy differs from fitted bindings")
-    return {"fit_bindings": fit, "build_inputs_sha256": hashlib.sha256(record).hexdigest()}
-
+    wide = wide_pending_advisory(directory, project_copy, fields)
+    return {"fit_bindings": fit, "build_inputs_sha256": hashlib.sha256(record).hexdigest(),
+            **({"wide_pending_advisory": wide} if wide else {})}
 
 def build_receipt(fit, inputs, argv, output):
     reports = output / "reports"
-    result = inspect(reports)
+    wide = 'wide_pending_advisory' in fit
+    result = inspect(reports, wide_pending=wide)
+    if wide:
+        result['wide_pending_replica']['drc_binding'] = fit['wide_pending_advisory']
     return {
         "policy": POLICY,
         "fit": fit,
         "inputs_sha256": inputs,
         "command": argv,
         "native_log_sha256": digest(output / "native.log"),
-        "reports_sha256": {name: digest(reports / name) for name in sorted(REPORTS)},
+        "reports_sha256": {name: digest(reports / name) for name in sorted(report_names(wide))},
         "result": result,
     }
 
 
-def input_digests(tool):
+def input_digests(tool, *, wide_pending=False):
     return {"tool": digest(tool), "collector": digest(HERE / "wet-reset.tcl"),
-            "verifier": digest(Path(__file__))}
+            "verifier": digest(Path(__file__)),
+            **({"wide_pending_collector": digest(HERE / "wet-pending-reset.tcl")} if wide_pending else {})}
 
 
 def collect(directory, project_copy, output, tool, bindings):
@@ -319,12 +572,13 @@ def collect(directory, project_copy, output, tool, bindings):
     must(output not in (directory, project_copy) and directory not in output.parents and
          project_copy not in output.parents, "wet reset reports must be outside fitted projects")
     fit = selected_fit(directory, project_copy, bindings)
-    inputs = input_digests(tool)
-    argv = command(tool, project_copy, output / "reports")
+    wide = 'wide_pending_advisory' in fit
+    inputs = input_digests(tool, wide_pending=wide)
+    argv = command(tool, project_copy, output / "reports", wide_pending=wide)
     output.mkdir()
     with (output / "native.log").open("xb") as log:
         subprocess.run(argv, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=600)
-    must(fit == selected_fit(directory, project_copy, bindings) and inputs == input_digests(tool),
+    must(fit == selected_fit(directory, project_copy, bindings) and inputs == input_digests(tool, wide_pending=wide),
          "fit or native inputs changed while collecting wet reset proof")
     receipt = build_receipt(fit, inputs, argv, output)
     (output / "receipt.json").write_text(json.dumps(receipt, sort_keys=True, indent=2) + "\n")
@@ -338,7 +592,8 @@ def verify(directory, project_copy, output, tool, bindings):
     path = output / "receipt.json"
     data = contents(path)
     fit = selected_fit(directory, project_copy, bindings)
-    inputs = input_digests(tool)
-    actual = build_receipt(fit, inputs, command(tool, project_copy, output / "reports"), output)
+    wide = 'wide_pending_advisory' in fit
+    inputs = input_digests(tool, wide_pending=wide)
+    actual = build_receipt(fit, inputs, command(tool, project_copy, output / "reports", wide_pending=wide), output)
     must(json.loads(data) == actual, "wet reset receipt differs from fitted inputs, outputs or command")
     return {"policy": POLICY, "receipt_sha256": hashlib.sha256(data).hexdigest(), **actual["result"]}

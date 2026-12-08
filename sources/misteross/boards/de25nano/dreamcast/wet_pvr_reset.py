@@ -10,7 +10,7 @@ import subprocess
 from boards.de25nano.scanout import machine_findings
 
 HERE = Path(__file__).resolve().parent
-POLICY = "de25-wet-pvr-reset-replica-v1"
+POLICY = "de25-wet-pvr-reset-native-v3"
 G = "dreamcast_guest|"
 P = G + "console|machine|pvr_display|"
 BASE = P + "soft_reset[1]"
@@ -24,10 +24,23 @@ ROOTS = {G + "calibration_sync[1]", G + "controller_sync[1]", G + "console|boot_
          G + "fabric_reset|sync_regs[1]", DATA, P + "write_pending"} | {
     P + f"write_slot[{bit}]" + ("~DUPLICATE" if bit == 3 else "") for bit in range(8)
 }
-LOADS = {
+# Exact per-fit profiles, never choose by a generic atom/alias suffix.
+CONTROLS = {G + "calibration_sync[1]", G + "controller_sync[1]", G + "console|boot_loader|running",
+            G + "fabric_reset|sync_regs[1]"}
+ORIGINAL_D = CONTROLS | {DATA}
+ORIGINAL_ENA = CONTROLS | {P + "write_pending~DUPLICATE"} | {
+    P + f"write_slot[{bit}]" + ("~DUPLICATE" if bit == 4 else "") for bit in range(8)
+}
+ORIGINAL_LOADS = {
+    BASE: (10183, "0e7b795290d1ebd5acdd3cba4d3de4f21fb6a435e5423a065cb3c64f0881e48c"),
+}
+REPLICA_LOADS = {
     BASE: (19, "fb61f67842ffca59fb0a7090178dbf1e18fb9195cb31ffa02e7d6664ed6eb115"),
     REPLICA: (9955, "9c24ce67835304ee1e063e404aa684f167849e350de13720a374d11be2d8f18b"),
 }
+LOCAL = tuple(G + "console|" + group + "|" for group in ("machine", "gdrom", "vram", "pvr_tables"))
+TMC_COLUMNS = ["Register Name", "Register Location", "Number of Endpoints", "Endpoint Centroid",
+               "Average Distance of Endpoints to Centroid", "Total Distance of Endpoints to Centroid (Tension)", "Waived"]
 # Staged sources from 7e80's actual wet project. Never substituted for stock pins.
 SOURCES = {
     "fes_dreamcast_pvr_display": "81e8315b375fa8212b91fc8c2c0452aad628ecb9f1dbcbb2ff9df5b585b9ab26",
@@ -56,22 +69,37 @@ def advisory(drc):
     counts = re.findall(r"^; TMC-20602 - [^;]+; Low\s*;\s*(\d+)\s*;\s*(\d+)\s*;", drc, re.M)
     need(len(counts) == 1 and counts[0][1] == "0", "ambiguous or waived TMC summary")
     cols, rows = machine_findings.table(drc, rule)
-    need(cols and cols[0] == "Register Name" and len(rows) == int(counts[0][0]) and
+    need(cols == TMC_COLUMNS and len(rows) == int(counts[0][0]) and
          len({r[0] for r in rows}) == len(rows) and all(len(r) == len(cols) and not r[-1] for r in rows),
          "changed TMC detail inventory")
     related = [r for r in rows if r[0].startswith(BASE)]
-    need(len(related) == 1 and related[0][0] == REPLICA and related[0][2] == str(LOADS[REPLICA][0]), "wanted one exact replica advisory")
+    need(len(related) == 1 and (related[0][0], related[0][2]) in
+         {(BASE, str(ORIGINAL_LOADS[BASE][0])), (REPLICA, str(REPLICA_LOADS[REPLICA][0]))},
+         "unexpected exact fitted PVR advisory name or endpoint count")
     return related[0]
 
 
-def check_cones(edges, loads=LOADS):
-    need(set(edges) == {(n, d) for n in NODES for d in ("from", "to")}, "missing fitted root or load inventory")
-    for n in NODES:
-        need(edges[n, "from"] == ROOTS | {CLOCK}, "changed aggregate word-decode or reset roots")
+def profile(advisory_row):
+    if advisory_row[0] == BASE:
+        return ORIGINAL_LOADS, "tennm_ff", {"clk": {CLOCK}, "d": ORIGINAL_D, "ena": ORIGINAL_ENA}
+    need(advisory_row[0] == REPLICA, "unrecognized fitted SOFTRESET advisory")
+    return REPLICA_LOADS, "tennm_ff_hipi", {"clk": {CLOCK}, "d": ROOTS}
+
+
+def check_cones(edges, nodes, advisory_row, loads, pin_roots):
+    need(nodes == set(loads) and advisory_row[0] in nodes, "advisory does not name expected fitted reset inventory")
+    need(set(edges) == {(n, d) for n in nodes for d in ("from", "to")}, "missing fitted root or load inventory")
+    aggregate = set().union(*pin_roots.values())
+    counts, digests = {}, {}
+    for n in nodes:
+        need(edges[n, "from"] == aggregate, "changed aggregate word-decode or reset roots")
         fanout = edges[n, "to"]
-        digest = hashlib.sha256(("\n".join(sorted(fanout)) + "\n").encode()).hexdigest()
-        need((len(fanout), digest) == loads[n], "changed complete fitted load inventory")
-        need(all(p.startswith(G + "console|") for p in fanout), "non-console reset consumer")
+        need(fanout and all(p.startswith(LOCAL) for p in fanout), "unexpected fitted reset consumer hierarchy")
+        counts[n] = len(fanout)
+        digests[n] = hashlib.sha256(("\n".join(sorted(fanout)) + "\n").encode()).hexdigest()
+    need(counts[advisory_row[0]] == int(advisory_row[2]), "full fitted load census disagrees with native advisory")
+    need(all((counts[n], digests[n]) == loads[n] for n in nodes), "changed complete fitted load inventory")
+    return counts, digests
 
 
 def number(text):
@@ -79,57 +107,71 @@ def number(text):
     return Decimal(text)
 
 
-def inspect(report, loads=LOADS):
+def inspect(report, advisory_row):
     sha(report)
     clocks, cells, roots, edges, asyncs, timing = [], {}, defaultdict(set), defaultdict(set), {}, {}
-    for line in report.read_text().splitlines():
+    raw = report.read_text().splitlines()
+    need(bool(raw),"empty fitted reset report")
+    header = raw.pop(0).split("\t")
+    need(header in (["inventory", BASE], ["inventory", BASE, REPLICA]),
+         "missing base, or unexpected literal fitted replica inventory")
+    nodes = set(header[1:])
+    loads, atom_type, pin_roots = profile(advisory_row)
+    need(nodes == set(loads), "advisory does not name expected fitted reset inventory")
+    data_roots = set().union(*(peers for pin, peers in pin_roots.items() if pin != "clk"))
+    for line in raw:
         category, *row = line.split("\t")
         if category == "clock":
             clocks.append(row)
         elif category == "cell" and len(row) == 2:
             n, atom = row
-            need(n in NODES and n not in cells and atom == "tennm_ff_hipi", "unexpected fitted reset atom")
+            need(n in nodes and n not in cells and atom == atom_type, "unexpected fitted reset atom")
             cells[n] = atom
         elif category == "root" and len(row) == 3:
             n, port, p = row
-            need(n in NODES and port in ("clk", "d") and p and p not in roots[n, port], "unexpected fitted input pin root")
+            need(n in nodes and port in pin_roots and p and p not in roots[n, port], "unexpected fitted input pin root")
             roots[n, port].add(p)
         elif category in ("from", "to") and len(row) == 2:
             n, p = row
-            need(n in NODES and p and p not in edges[n, category], "unexpected fitted root/load")
+            need(n in nodes and p and p not in edges[n, category], "unexpected fitted root/load")
             edges[n, category].add(p)
         elif category == "async" and len(row) == 3:
             n, count, hits = row
-            need(n in NODES and n not in asyncs and count.isdecimal() and int(count) > 0 and hits == "0",
+            need(n in nodes and n not in asyncs and count.isdecimal() and int(count) > 0 and hits == "0",
                  "unproved or nonempty async consumer inventory")
             asyncs[n] = int(count)
         elif category == "path" and len(row) == 10:
             c, role, n, k, s, t, fc, tc, slack, path = row
             key = c, role, n, k
-            need(c in CORNERS and role in ("from", "to", "data") and n in NODES and k in ("setup", "hold")
+            need(c in CORNERS and role in ("from", "to", "data") and n in nodes and k in ("setup", "hold")
                  and fc == tc == BUS and key not in timing, "unexpected physical timing key or launch/latch clock")
             points = path.split(";")
-            need(len(points) >= 4 and points[:2] == [s, s + "|q"] and points[-1] == t and
-                 points[-2] in {f"{t}|{pin}" for pin in ("d", "sclr", "ena", "sload")}, "path lacks physical Q/synchronous sink")
+            need(len(points) >= 3 and points[:2] == [s, s + "|q"], "path lacks physical source Q")
             if role == "data":
-                need(s == DATA and t == n and points[-2] == n+"|d", "SOFTRESET bit-one write path not to physical D")
-            elif role == "from":
-                need(s == n and t in edges[n, "to"], "outgoing timing leaves the reviewed fanout")
+                need(s == DATA and t in (n,n+"|d") and
+                     (points[-2:]==[n+"|d",n] or (t==n+"|d" and points[-1]==t)),
+                     "SOFTRESET bit-one write path not to physical D")
             else:
-                need(t == n and s in ROOTS, "incoming timing leaves the reviewed reset/write roots")
+                need(len(points) >= 4 and points[-1] == t and
+                     points[-2] in {f"{t}|{pin}" for pin in ("d", "sclr", "ena", "sload")},
+                     "path lacks physical synchronous sink")
+                if role == "from":
+                    need(s == n and t in edges[n, "to"], "outgoing timing leaves the reviewed fanout")
+                else:
+                    need(t == n and s in data_roots, "incoming timing leaves the reviewed reset/write roots")
             timing[key] = number(slack)
         else:
             raise ValueError("wet PVR reset: unexpected report line (including async load): " + category)
     need(clocks == [[BUS, "10.000", "0.000 5.000"]], "wrong exact fitted clock/waveform")
-    need(set(cells) == set(asyncs) == NODES and len(set(asyncs.values())) == 1, "missing fitted atoms or async census")
-    need(roots == {(n, p): expect for n in NODES for p, expect in (("clk", {CLOCK}), ("d", ROOTS))},
+    need(set(cells) == set(asyncs) == nodes and len(set(asyncs.values())) == 1, "missing fitted atoms or async census")
+    need(roots == {(n, p): expect for n in nodes for p, expect in pin_roots.items()},
          "different physical clock/data roots on original and replica")
-    check_cones(edges, loads)
-    expected = {(c, r, n, k) for c in CORNERS for r in ("from", "to", "data") for n in NODES for k in ("setup", "hold")}
+    counts,digests=check_cones(edges, nodes, advisory_row, loads, pin_roots)
+    expected = {(c, r, n, k) for c in CORNERS for r in ("from", "to", "data") for n in nodes for k in ("setup", "hold")}
     need(set(timing) == expected, "missing corner, direction or bit-one D timing")
     need(all(timing[c,"to",n,k] <= timing[c,"data",n,k]
-             for c in CORNERS for n in NODES for k in ("setup", "hold")), "D timing contradicts worst incoming timing")
-    return {"role": REPLICA, "timing_rows": len(timing), "async_candidate_pins": asyncs[BASE],
+             for c in CORNERS for n in nodes for k in ("setup", "hold")), "D timing contradicts worst incoming timing")
+    return {"role": advisory_row[0], "loads": counts, "load_inventory_sha256": digests, "timing_rows": len(timing), "async_candidate_pins": asyncs[BASE],
             "minima_ns": {k: str(min(v for key, v in timing.items() if key[-1] == k)) for k in ("setup","hold")}}
 
 
@@ -143,7 +185,7 @@ def _inputs(directory, tool):
 
 
 def _command(tool, copy, out):
-    return [str(tool), "-t", str(HERE/"wet-pvr-reset.tcl"), str(copy/"combined/hps/project"), str(out), REPLICA]
+    return [str(tool), "-t", str(HERE/"wet-pvr-reset.tcl"), str(copy/"combined/hps/project"), str(out)]
 
 
 def _report(output):
@@ -167,7 +209,7 @@ def collect(directory, project_copy, output, tool, bindings):
         subprocess.run(cmd,stdout=log,stderr=subprocess.STDOUT,check=True,timeout=600)
     report = _report(output)
     digest = sha(report)
-    inspect(report)
+    inspect(report, raw)
     need(sha(report)==digest and _inputs(directory,tool)==(inputs,raw) and bindings(directory)==fit,
          "fitted SOFTRESET evidence changed while collecting")
     receipt = {"policy": POLICY, "inputs": inputs, "bindings": fit, "command":cmd, "report_sha256":digest}
@@ -186,7 +228,7 @@ def verify(directory, project_copy, output, tool, bindings):
     actual = {"policy":POLICY, "inputs":inputs, "bindings":fit,
               "command":_command(tool, project_copy, output/"reports"), "report_sha256":digest}
     need(json.loads(receipt.read_bytes())==actual, "SOFTRESET receipt changed")
-    result = inspect(report)
+    result = inspect(report, raw)
     need(sha(report)==digest and sha(receipt)==rec_digest and _inputs(directory,tool)==(inputs,raw)
          and bindings(directory)==fit, "fitted SOFTRESET evidence changed while verifying")
     return {"policy":POLICY, "receipt_sha256":rec_digest, "advisory":raw, **result}

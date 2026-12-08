@@ -1361,7 +1361,11 @@ def verify(directory, review):
         for name, digest in witnessed_sources.items():
             verify_reviewed_source(tree / 'combined/hps/project', name, digest)
     wet_proofs = verify_wet(directory, output, tool, receipt['wet_receipts_sha256']) if wet else {}
-    wet_endpoints = {wet_reset.P, wet_reset.WR, wet_reset.F, wet_pvr_reset.advisory(drc)[0]} if wet else set()
+    wet_endpoints = set()
+    if wet:
+        wet_endpoints.update((wet_reset.P, wet_reset.WR, wet_reset.F, wet_proofs['pvr-reset']['role']))
+        if 'wide_pending_replica' in wet_proofs['reset-roles']:
+            wet_endpoints.add(wet_reset.PD)
     findings = review_findings(drc, loads, pvr_timing, wet_endpoints=wet_endpoints)
     if wet:
         wet_row = wet_proofs['mix-routes']['advisory']
