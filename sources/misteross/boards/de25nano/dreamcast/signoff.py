@@ -953,6 +953,8 @@ def record_audio(record):
             'Holly Gouraud reciprocal cannot be packaged or sealed')
     require(not {'gdrom_copy_publish', 'gdrom_copy_publish_rtl_sha256'} & parameters.keys(),
             'GD-ROM copy-on-publish cannot be packaged or sealed')
+    require(not {'aica_live_trace_ram', 'aica_live_trace_rtl_sha256'} & parameters.keys(),
+            'AICA live trace RAM cannot be packaged or sealed')
     require('dreamcast_aica_wet_dsp' not in parameters, 'experimental wet DSP cannot be packaged')
     if 'dreamcast_audio' not in parameters:
         return False

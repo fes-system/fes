@@ -98,7 +98,9 @@ HPS_READ_FIFO_SOURCE_HASHES = {
 
 def build_record(scanout, repository, revision, tools, execution, seed, gdrom=False, live_video=False,
                  wip=False, *, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False, synthesis_entrypoint_sha256=None, gapc_av_pll_sha256=None,
-                 mmu_cam_m20k=False, icache_validity_tdp=False, holly_stream_reciprocal=False, holly_gouraud_reciprocal=False, gdrom_copy_publish_storage=False):
+                 mmu_cam_m20k=False, icache_validity_tdp=False, holly_stream_reciprocal=False, holly_gouraud_reciprocal=False, gdrom_copy_publish_storage=False, aica_live_trace_ram=False):
+    if aica_live_trace_ram and not (wip and gdrom and aica_audio and aica_wet_dsp and aica_wave_service):
+        raise ValueError("AICA live trace RAM requires the private managed wet wave profile")
     if gdrom_copy_publish_storage and not (gdrom and aica_wave_service):
         raise ValueError("GD-ROM copy-on-publish requires the managed wave profile")
     if holly_gouraud_reciprocal and not holly_stream_reciprocal:
@@ -150,6 +152,14 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
             raise ValueError("Holly Gouraud source closure is incomplete or changed")
         fields["parameters"].update({gouraud.KEY: dreamcast.HOLLY_GOURAUD_POLICY,
                                      gouraud.OUTPUT_KEY: gouraud.SAMPLER_SHA256})
+    if aica_live_trace_ram:
+        trace = dreamcast.aica_live_trace
+        prefix = BOARD + "dreamcast/"
+        if (closure.get(prefix + trace.RTL) != trace.RAW_SHA256 or
+                closure.get(prefix + dreamcast.GDROM_SNAPSHOT_RTL) != trace.WRAPPER_SHA256 or
+                prefix + trace.DERIVATION not in closure):
+            raise ValueError("AICA live trace source closure is incomplete or changed")
+        fields["parameters"].update(trace.record_fields())
     if gdrom_copy_publish_storage:
         copy_publish = dreamcast.gdrom_copy_publish
         prefix = BOARD + "dreamcast/"
@@ -651,6 +661,64 @@ def verify_gdrom_copy_publish_inputs(project, fields, *, staged_qsf=None, previo
     return {**hashes, "staged_golden_top.qsf": initial_sha, f"dreamcast/{local_qsf_name}": local_sha}
 
 
+def verify_aica_live_trace_inputs(project, fields, *, staged_qsf=None, previous_qsf=None, build_id=None):
+    """Check selected staged bytes, existing snapshot assignments, and QSF phases."""
+    trace = dreamcast.aica_live_trace
+    params = fields["parameters"]
+    src = fields["source_inputs"]
+    prefix = BOARD + "dreamcast/"
+    local = project / "dreamcast"
+    receipt = json.loads((project.parent / "inputs.json").read_text())
+    dc = receipt["dreamcast"]
+    board = dc["board_inputs"]
+    expected = trace.record_fields()
+    def read(path):
+        if not path.is_file() or path.is_symlink():
+            raise ValueError("missing or linked AICA live trace input: " + str(path))
+        return path.read_bytes()
+    def digest(raw):
+        return hashlib.sha256(raw).hexdigest()
+
+    if not trace.RECORD_KEYS & params.keys():
+        if (trace.RECORD_KEYS & (dc.keys() | board.keys()) or
+                "aica_live_trace_build_id" in dc or
+                digest(read(local / trace.RTL)) != trace.RAW_SHA256):
+            raise ValueError("unselected AICA live trace identity or source differs")
+        return {}
+    if (any(m.get(k) != h for m in (params, dc, board) for k, h in expected.items()) or
+            params.get("dreamcast_gdrom_snapshot_storage") != dreamcast.GDROM_SNAPSHOT_STORAGE or
+            dc.get("gdrom_snapshot_storage") != dreamcast.GDROM_SNAPSHOT_STORAGE):
+        raise ValueError("wrong AICA live trace diagnostic identity")
+    if (build_id is not None and (dc.get("aica_live_trace_build_id") != build_id or
+            receipt["scanout"].get("build_id") != build_id)):
+        raise ValueError("wrong AICA live trace synthesis BUILD_ID")
+    for n, h in ((trace.RTL, trace.RAW_SHA256), (dreamcast.GDROM_SNAPSHOT_RTL, trace.WRAPPER_SHA256),
+                 (trace.DERIVATION, src.get(prefix + trace.DERIVATION))):
+        if digest(read(dreamcast.HERE / n)) != h or src.get(prefix + n) != h:
+            raise ValueError("AICA live trace canonical input differs: " + n)
+
+    qsf_name = dreamcast.PROJECT + ".qsf"
+    local_qsf = read(local / qsf_name)
+    actual = read(project / "golden_top.qsf")
+    initial = actual if staged_qsf is None else staged_qsf
+    if (digest(initial) != dc.get("qsf_sha256") or
+            digest(local_qsf) != board["source_sha256"].get(qsf_name)):
+        raise ValueError("AICA live trace QSF staging digest changed")
+    for qsf, component_prefix in ((local_qsf.decode(), ""), (actual.decode(), "dreamcast/")):
+        gdrom_snapshot_qsf(qsf, "", selected=True)
+        for name in (trace.RTL, dreamcast.GDROM_SNAPSHOT_RTL):
+            expected_line = "set_global_assignment -name SYSTEMVERILOG_FILE " + component_prefix + name
+            if [line for line in qsf.splitlines() if name in line] != [expected_line]:
+                raise ValueError("unexpected AICA live trace project assignment: " + name)
+    gapc_native_qsf(initial, actual, previous=previous_qsf)
+    compiled = {}
+    for n, h in ((trace.RTL, trace.OUTPUT_SHA256), (dreamcast.GDROM_SNAPSHOT_RTL, trace.WRAPPER_SHA256)):
+        if digest(read(local / n)) != h or board["source_sha256"].get(n) != h:
+            raise ValueError("AICA live trace compiled input differs: " + n)
+        compiled["dreamcast/" + n] = h
+    return {**compiled, "staged_golden_top.qsf": digest(initial), "dreamcast/" + qsf_name: digest(local_qsf)}
+
+
 def gapc_qsf(local_qsf, shell_qsf, *, selected):
     gapc_macro = dreamcast.GAPC_MACRO
     gapc_macro_name = gapc_macro.partition("VERILOG_MACRO ")[2].partition("=")[0]
@@ -715,7 +783,16 @@ def gapc_audio_pll_bytes(archive):
 def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdrom=False, live_video=False,
             wip=False, *, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False, gapc_build_id=None,
             mmu_cam_m20k=False, icache_validity_tdp=False, icache_validity_build_id=None, holly_stream_reciprocal=False, holly_gouraud_reciprocal=False,
-            holly_gouraud_build_id=None, gdrom_copy_publish_storage=False, gdrom_copy_publish_build_id=None):
+            holly_gouraud_build_id=None, gdrom_copy_publish_storage=False, gdrom_copy_publish_build_id=None,
+            aica_live_trace_ram=False, aica_live_trace_build_id=None):
+    if aica_live_trace_ram and not (wip and gdrom and aica_audio and aica_wet_dsp and aica_wave_service and
+                                    package_build_id is None):
+        raise ValueError("AICA live trace RAM requires a private non-package wet wave project")
+    if aica_live_trace_build_id is not None and (not aica_live_trace_ram or
+            not re.fullmatch(r"[a-f0-9]{32}", aica_live_trace_build_id) or any(
+                other not in (None, aica_live_trace_build_id)
+                for other in (gapc_build_id, holly_gouraud_build_id, gdrom_copy_publish_build_id, icache_validity_build_id))):
+        raise ValueError("invalid private AICA live trace synthesis identity")
     if icache_validity_tdp and package_build_id is not None:
         raise ValueError("I-cache validity TDP requires a private non-package managed project")
     if icache_validity_build_id is not None and (not icache_validity_tdp or
@@ -751,10 +828,11 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
                                        icache_validity_tdp=icache_validity_tdp,
                                        holly_stream_reciprocal=holly_stream_reciprocal,
                                        holly_gouraud_reciprocal=holly_gouraud_reciprocal,
-                                       gdrom_copy_publish_storage=gdrom_copy_publish_storage)
+                                       gdrom_copy_publish_storage=gdrom_copy_publish_storage,
+                                       aica_live_trace_ram=aica_live_trace_ram)
     inputs = (staging / "inputs.json").read_bytes()
     build_id = (package_build_id or icache_validity_build_id or gapc_build_id or
-                holly_gouraud_build_id or gdrom_copy_publish_build_id or
+                holly_gouraud_build_id or gdrom_copy_publish_build_id or aica_live_trace_build_id or
                 hashlib.sha256(revision.encode() + inputs + str(seed).encode()).hexdigest()[:32])
     selected, combined, hps, display = scanout.prepare(
         archive, output / "managed", revision, hps_first=True, linux_dma=True, package_build_id=build_id)
@@ -893,6 +971,10 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
         copy_publish = dreamcast.gdrom_copy_publish
         receipt["dreamcast"][copy_publish.KEY] = copy_publish.POLICY
         receipt["dreamcast"][copy_publish.OUTPUT_KEY] = copy_publish.OUTPUT_SHA256
+    if aica_live_trace_ram:
+        receipt["dreamcast"].update(dreamcast.aica_live_trace.record_fields())
+        if aica_live_trace_build_id is not None:
+            receipt["dreamcast"]["aica_live_trace_build_id"] = aica_live_trace_build_id
     if aica_wave_service:
         receipt["dreamcast"]["gdrom_snapshot_storage"] = dreamcast.GDROM_SNAPSHOT_STORAGE
     if gdrom:
@@ -1039,6 +1121,10 @@ def gapc_presyn_files(project, qsf):
 
 
 def build(args, scanout, archive, output):
+    aica_live_trace_ram = getattr(args, "aica_live_trace_ram", False)
+    if aica_live_trace_ram and not (args.wip and args.gdrom and args.aica_audio and args.aica_wet_dsp and
+                                    args.aica_wave_service and args.action == "synth" and not args.package):
+        raise ValueError("AICA live trace RAM requires wet wave synthesis and cannot export a package")
     gdrom_copy_publish_storage = getattr(args, "gdrom_copy_publish", False)
     if gdrom_copy_publish_storage and not (args.gdrom and args.aica_wave_service and
                                            args.action == "synth" and not args.package):
@@ -1080,13 +1166,13 @@ def build(args, scanout, archive, output):
                               icache_validity_tdp=icache_validity_tdp,
                               holly_stream_reciprocal=args.holly_stream_reciprocal,
                               holly_gouraud_reciprocal=holly_gouraud_reciprocal,
-                              gdrom_copy_publish_storage=gdrom_copy_publish_storage)
+                              gdrom_copy_publish_storage=gdrom_copy_publish_storage, aica_live_trace_ram=aica_live_trace_ram)
         with menu.controlled_environment(env):
             identity = build_identity(record)
             scanout, selected, combined, hps, display, local = prepare(
                 scanout, output, archive, revision, args.seed,
                 package_build_id=None if (args.gapc_diagnostic or holly_gouraud_reciprocal or
-                                          gdrom_copy_publish_storage or icache_validity_tdp) else identity,
+                                          gdrom_copy_publish_storage or icache_validity_tdp or aica_live_trace_ram) else identity,
                 icache_validity_tdp=icache_validity_tdp,
                 icache_validity_build_id=identity if icache_validity_tdp else None,
                 gapc_build_id=identity if args.gapc_diagnostic else None,
@@ -1097,18 +1183,22 @@ def build(args, scanout, archive, output):
                 mmu_cam_m20k=args.mmu_cam_m20k, holly_stream_reciprocal=args.holly_stream_reciprocal,
                 holly_gouraud_reciprocal=holly_gouraud_reciprocal,
                 gdrom_copy_publish_storage=gdrom_copy_publish_storage,
-                gdrom_copy_publish_build_id=identity if gdrom_copy_publish_storage else None)
+                gdrom_copy_publish_build_id=identity if gdrom_copy_publish_storage else None,
+                aica_live_trace_ram=aica_live_trace_ram,
+                aica_live_trace_build_id=identity if aica_live_trace_ram else None)
             fields = json.loads(record)
             mmu_cam_sha = verify_mmu_cam_inputs(local.parent, fields)
             qsf_path = local.parent / "golden_top.qsf"
             track_qsf = (args.gapc_diagnostic or args.holly_stream_reciprocal or
-                         gdrom_copy_publish_storage or icache_validity_tdp)
+                         gdrom_copy_publish_storage or icache_validity_tdp or aica_live_trace_ram)
             staged_qsf = qsf_path.read_bytes() if track_qsf else None
             if icache_validity_tdp:
                 icache_sha = verify_icache_validity_inputs(local.parent, fields, staged_qsf=staged_qsf)
                 cached_receipt = json.loads((local.parent.parent / "inputs.json").read_text())["dreamcast"]
                 if cached_receipt.get("icache_validity_build_id") != identity:
                     raise ValueError("missing canonical I-cache validity staging identity")
+            if aica_live_trace_ram:
+                trace_inputs = verify_aica_live_trace_inputs(local.parent, fields, staged_qsf=staged_qsf, build_id=identity)
             copy_publish_inputs = verify_gdrom_copy_publish_inputs(local.parent, fields, staged_qsf=staged_qsf)
             holly_inputs = verify_holly_reciprocal_inputs(local.parent, fields, staged_qsf=staged_qsf)
             if args.gapc_diagnostic:
@@ -1140,6 +1230,9 @@ def build(args, scanout, archive, output):
                 storage(scanout, selected / "combined/hps")
             if args.gdrom:
                 verify_gdrom_route(local.parent, hps)
+            if aica_live_trace_ram and verify_aica_live_trace_inputs(
+                    local.parent, fields, staged_qsf=staged_qsf, build_id=identity) != trace_inputs:
+                raise ValueError("AICA live trace inputs changed during IP generation")
             if verify_holly_reciprocal_inputs(local.parent, fields, staged_qsf=staged_qsf) != holly_inputs:
                 raise ValueError("Holly reciprocal inputs changed during IP generation")
             if verify_gdrom_copy_publish_inputs(local.parent, fields, staged_qsf=staged_qsf) != copy_publish_inputs:
@@ -1156,6 +1249,10 @@ def build(args, scanout, archive, output):
                     authenticate_gapc_synthesis(synthesis, identities["quartus"])
                 hps.run_logged([synthesis, "golden_top"], local.parent, output / "synthesis.log")
                 verify_mmu_cam_inputs(local.parent, fields)
+                if aica_live_trace_ram and verify_aica_live_trace_inputs(
+                        local.parent, fields, staged_qsf=staged_qsf, previous_qsf=presyn_qsf,
+                        build_id=identity) != trace_inputs:
+                    raise ValueError("AICA live trace inputs changed during synthesis")
                 if gdrom_copy_publish_storage and verify_gdrom_copy_publish_inputs(local.parent, fields, staged_qsf=staged_qsf, previous_qsf=presyn_qsf) != copy_publish_inputs:
                     raise ValueError("GD-ROM copy-on-publish inputs changed during synthesis")
                 previous_qsf = presyn_qsf if args.holly_stream_reciprocal else None
@@ -1199,6 +1296,12 @@ def build(args, scanout, archive, output):
                             stage: hashlib.sha256(data).hexdigest() for stage, data in
                             (("staged", staged_qsf), ("pre_syn", presyn_qsf), ("post_syn", postsyn_qsf))
                         }} if args.holly_stream_reciprocal else {}),
+                    **({**dreamcast.aica_live_trace.record_fields(), "aica_live_trace_build_id": identity,
+                        "aica_live_trace_compiled_sha256": trace_inputs,
+                        "aica_live_trace_qsf_phase_sha256": {
+                            stage: hashlib.sha256(data).hexdigest() for stage, data in
+                            (("staged", staged_qsf), ("pre_syn", presyn_qsf), ("post_syn", postsyn_qsf))
+                        }} if aica_live_trace_ram else {}),
                     **({"gdrom_copy_publish_compiled_sha256": copy_publish_inputs,
                         "gdrom_copy_publish_qsf_phase_sha256": {
                             stage: hashlib.sha256(data).hexdigest() for stage, data in
@@ -1251,6 +1354,8 @@ def build(args, scanout, archive, output):
 
 def package_manifest(record, payload, *, wip, live_video):
     fields = json.loads(record)
+    if dreamcast.aica_live_trace.RECORD_KEYS & fields["parameters"].keys():
+        raise ValueError("AICA live trace diagnostic records cannot export a package")
     if dreamcast.gdrom_copy_publish.RECORD_KEYS & fields["parameters"].keys():
         raise ValueError("GD-ROM copy-on-publish diagnostic records cannot export a package")
     if dreamcast.holly_gouraud.RECORD_KEYS & fields["parameters"].keys():
@@ -1305,7 +1410,12 @@ def parse_args(argv=None):
                         help="Select experimental exact Holly Gouraud reciprocal with the streaming sampler")
     parser.add_argument("--gdrom-copy-publish", action="store_true",
                         help="Select experimental exact GD-ROM copy-on-publish storage for managed wave synthesis")
+    parser.add_argument("--aica-live-trace-ram", action="store_true",
+                        help="Select the exact live AICA trace RAM for a private wet wave project or synth")
     args = parser.parse_args(argv)
+    if args.aica_live_trace_ram and (not (args.wip and args.aica_wave_service) or
+            args.action not in {"project", "synth"} or args.package):
+        parser.error("--aica-live-trace-ram requires --wip --aica-wave-service with project or synth without --package")
     if args.gdrom_copy_publish and (not args.aica_wave_service or
             args.action not in {"project", "synth"} or args.package):
         parser.error("--gdrom-copy-publish requires --aica-wave-service with project or synth without --package")
@@ -1360,7 +1470,8 @@ def main():
                 icache_validity_tdp=args.icache_validity_tdp,
                 holly_stream_reciprocal=args.holly_stream_reciprocal,
                 holly_gouraud_reciprocal=args.holly_gouraud_reciprocal,
-                gdrom_copy_publish_storage=args.gdrom_copy_publish)
+                gdrom_copy_publish_storage=args.gdrom_copy_publish,
+                aica_live_trace_ram=args.aica_live_trace_ram)
 
 
 if __name__ == "__main__":

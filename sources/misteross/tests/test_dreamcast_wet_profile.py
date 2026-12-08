@@ -507,6 +507,91 @@ class DreamcastWetProfileTests(unittest.TestCase):
             (local / copy.RTL).write_bytes(raw)
             self.assertEqual(managed.verify_gdrom_copy_publish_inputs(project, disabled), {})
 
+    def test_aica_live_trace_ram_is_private_and_exact(self):
+        trace = build.aica_live_trace
+        flag = "--aica-live-trace-ram"
+        opts = ["--output", "unused-result", "--vendor-archive", "unused-vendor.zip"]
+        wave = ["--wip", "--native-aica", "--aica-sdram", "--aica-audio", "--aica-wet-dsp", "--aica-wave-service"]
+        self.assertFalse(managed.parse_args(["project", *opts, *wave]).aica_live_trace_ram)
+        for action in ("project", "synth"):
+            args = managed.parse_args([action, *opts, *wave, flag])
+            self.assertTrue(args.aica_live_trace_ram and args.gdrom and not args.package)
+        for action, flags in (("project", [flag]), ("build", [*wave, flag]),
+                              ("synth", [*wave, flag, "--package"]), ("project", [*wave, flag, "--package"])):
+            with self.subTest(action=action, flags=flags), redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+                managed.parse_args([action, *opts, *flags])
+        for key in trace.RECORD_KEYS:
+            diagnostic = {"parameters": {key: "x"}}
+            with self.assertRaisesRegex(ValueError, "cannot export a package"):
+                managed.package_manifest(json.dumps(diagnostic), Path("unused"), wip=True, live_video=True)
+            with self.assertRaisesRegex(ValueError, "cannot be packaged or sealed"):
+                managed.signoff.record_audio(diagnostic)
+
+        raw = (build.HERE / trace.RTL).read_bytes()
+        wrapper = (build.HERE / build.GDROM_SNAPSHOT_RTL).read_bytes()
+        get_sha = lambda data: sha256(data).hexdigest()
+        self.assertEqual(get_sha(raw), trace.RAW_SHA256)
+        self.assertEqual(get_sha(trace.derive(raw)), trace.OUTPUT_SHA256)
+        with self.assertRaisesRegex(ValueError, "reviewed source"):
+            trace.derive(raw + b"\n")
+        with self.assertRaisesRegex(ValueError, "non-package"):
+            managed.prepare(None, None, None, None, 1, gdrom=True, wip=True, aica_audio=True,
+                            aica_wet_dsp=True, aica_wave_service=True, aica_live_trace_ram=True,
+                            package_build_id="a" * 32)
+        with self.assertRaisesRegex(ValueError, "cannot export a package"):
+            managed.build(SimpleNamespace(wip=True, gdrom=True, aica_audio=True, aica_wet_dsp=True,
+                                          aica_wave_service=True, aica_live_trace_ram=True,
+                                          action="build", package=False), None, None, None)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            project = Path(tmp) / "project"
+            local = project / "dreamcast"
+            local.mkdir(parents=True)
+            qname = build.PROJECT + ".qsf"
+            fields = {"parameters": {**trace.record_fields(), "dreamcast_gdrom_snapshot_storage": build.GDROM_SNAPSHOT_STORAGE},
+                      "source_inputs": {"boards/de25nano/dreamcast/" + name: get_sha((build.HERE / name).read_bytes())
+                                        for name in (trace.RTL, trace.DERIVATION, build.GDROM_SNAPSHOT_RTL)}}
+            names = (trace.RTL, build.GDROM_SNAPSHOT_RTL)
+            (local / trace.RTL).write_bytes(trace.derive(raw))
+            (local / names[1]).write_bytes(wrapper)
+            def qsf(prefix):
+                return ("\n".join([build.GDROM_SNAPSHOT_MACRO,
+                                   *(f"set_global_assignment -name SYSTEMVERILOG_FILE {prefix}{n}" for n in names)]) + "\n").encode()
+            staged = qsf("dreamcast/") + ("\n".join((managed.GAPC_NATIVE_LAST, managed.GAPC_NATIVE_OLD_OPT)) + "\n").encode()
+            pre = qsf("dreamcast/") + ("\n".join((*managed.GAPC_NATIVE_OPT, managed.GAPC_NATIVE_IP[0])) + "\n").encode()
+            post = pre + (managed.GAPC_NATIVE_IP[1] + "\n").encode()
+            path = project / "golden_top.qsf"
+            (local / qname).write_bytes(qsf(""))
+            path.write_bytes(staged)
+            receipt = {"scanout": {"build_id": "a" * 32},
+                       "dreamcast": {**trace.record_fields(), "gdrom_snapshot_storage": build.GDROM_SNAPSHOT_STORAGE,
+                                     "qsf_sha256": get_sha(staged), "aica_live_trace_build_id": "a" * 32,
+                                     "board_inputs": {**trace.record_fields(), "source_sha256": {
+                                         trace.RTL: trace.OUTPUT_SHA256, names[1]: trace.WRAPPER_SHA256,
+                                         qname: get_sha(qsf(""))}}}}
+            receipt_path = project.parent / "inputs.json"
+            receipt_path.write_text(json.dumps(receipt))
+            check = lambda **kwargs: managed.verify_aica_live_trace_inputs(project, fields, **kwargs)
+            self.assertEqual(check(staged_qsf=staged, build_id="a" * 32)["dreamcast/" + trace.RTL],
+                             trace.OUTPUT_SHA256)
+            path.write_bytes(post)
+            self.assertEqual(check(staged_qsf=staged, previous_qsf=pre)["dreamcast/" + trace.RTL],
+                             trace.OUTPUT_SHA256)
+            with self.assertRaisesRegex(ValueError, "regressed"):
+                check(staged_qsf=staged, previous_qsf=post + (managed.GAPC_NATIVE_IP[2] + "\n").encode())
+            path.write_bytes(staged)
+            with self.assertRaisesRegex(ValueError, "BUILD_ID"):
+                check(staged_qsf=staged, build_id="b" * 32)
+            with self.assertRaisesRegex(ValueError, "unselected"):
+                managed.verify_aica_live_trace_inputs(project, {**fields, "parameters": {}})
+            path.write_bytes(staged + b"set_global_assignment -name SYSTEMVERILOG_FILE wrong.sv\n")
+            with self.assertRaisesRegex(ValueError, "QSF"):
+                check(staged_qsf=staged)
+            path.write_bytes(staged)
+            (local / trace.RTL).write_bytes(raw)
+            with self.assertRaisesRegex(ValueError, "compiled input"):
+                check(staged_qsf=staged)
+
     def test_holly_gouraud_is_private_and_requires_stream(self):
         opts = ["--output", "unused-result", "--vendor-archive", "unused-vendor.zip"]
         flags = ["--holly-stream-reciprocal", "--holly-gouraud-reciprocal"]

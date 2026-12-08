@@ -672,3 +672,12 @@ The managed checks bind the sampler, ROMs and QSF phases before and after the
 native tools. The matched whole-sampler OOC experiment measured 5,873 to 5,636
 estimated ALMs at the cost of 32 additional DSP blocks. This is not a
 whole-board fit or timing result.
+
+The private managed wet wave `project` and `synth` actions can opt into
+`--aica-live-trace-ram` alongside `--wip --aica-wave-service` and its normal
+audio options. The option derives the reviewed e625 live trace leaf into
+the existing staged source path and uses the existing GD-ROM snapshot
+macro. It leaves the tracked stock trace source and ordinary package
+source pin unchanged. Selected builds bind the derivation, exact output and
+native QSF phases and cannot be packaged or sealed. The mode is off by default
+and conveys no fitted or hardware signoff.

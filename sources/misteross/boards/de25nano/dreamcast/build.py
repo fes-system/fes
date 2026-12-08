@@ -16,7 +16,7 @@ if str(MISTEROSS) not in sys.path:
     sys.path.insert(0, str(MISTEROSS))
 
 from scripts.quartus_tools import quartus_lease  # noqa: E402
-from boards.de25nano.dreamcast import audio, gdrom_copy_publish, holly_gouraud, holly_reciprocal  # noqa: E402
+from boards.de25nano.dreamcast import aica_live_trace, audio, gdrom_copy_publish, holly_gouraud, holly_reciprocal  # noqa: E402
 
 RTL = MISTEROSS / "cores/fes-common/rtl"
 PROJECT = "de25nano_dreamcast"
@@ -834,7 +834,10 @@ def icache_validity_record(digest):
 
 def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=False, native_aica=False,
             aica_sdram=False, hps_boot=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False,
-            mmu_cam_m20k=False, icache_validity_tdp=False, holly_stream_reciprocal=False, holly_gouraud_reciprocal=False, gdrom_copy_publish_storage=False):
+            mmu_cam_m20k=False, icache_validity_tdp=False, holly_stream_reciprocal=False, holly_gouraud_reciprocal=False, gdrom_copy_publish_storage=False,
+            aica_live_trace_ram=False):
+    if aica_live_trace_ram and not (managed and board_gdrom and hps_boot and aica_audio and aica_wet_dsp and aica_wave_service):
+        raise ValueError("AICA live trace RAM requires the private managed wet wave profile")
     if gdrom_copy_publish_storage and not (managed and board_gdrom and aica_wave_service):
         raise ValueError("GD-ROM copy-on-publish requires the private managed wave profile")
     if holly_gouraud_reciprocal and not (managed and holly_stream_reciprocal):
@@ -894,7 +897,9 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
         for module in (GDROM, AICA_TRACE, MENU_CONTROLLER, *((HPS_BOOT,) if hps_boot else ())):
             name = module + ".sv"
             files.append(name)
-            if gdrom_copy_publish_storage and name == gdrom_copy_publish.RTL:
+            if aica_live_trace_ram and name == aica_live_trace.RTL:
+                (directory / name).write_bytes(aica_live_trace.derive((HERE / name).read_bytes()))
+            elif gdrom_copy_publish_storage and name == gdrom_copy_publish.RTL:
                 (directory / name).write_bytes(gdrom_copy_publish.derive((HERE / name).read_bytes()))
             else:
                 shutil.copyfile(HERE / name, directory / name)
@@ -1001,6 +1006,7 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
            if icache_validity_tdp else {}),
         **({"holly_stream_reciprocal": HOLLY_RECIPROCAL_POLICY} if holly_stream_reciprocal else {}),
         **({holly_gouraud.KEY: HOLLY_GOURAUD_POLICY} if holly_gouraud_reciprocal else {}),
+        **(aica_live_trace.record_fields() if aica_live_trace_ram else {}),
         **({gdrom_copy_publish.KEY: gdrom_copy_publish.POLICY} if gdrom_copy_publish_storage else {}),
         **({"gapc_diagnostic": GAPC_PROFILE} if gapc_diagnostic else {}),
         "source_sha256": {name: sha256((directory / name).read_bytes()).hexdigest()
