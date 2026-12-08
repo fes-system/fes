@@ -155,6 +155,12 @@ module fes_dreamcast_g2 (
         endcase
     end
 
+    // Only the active channel can retire. Other channels may still start.
+    wire [23:0] next_target = target_address + 24'd1;
+    wire [23:0] next_root = root_address + 24'd1;
+    wire [19:0] next_remaining = remaining[channel] - 20'd1;
+    wire [19:0] next_transferred = transferred[channel] + 20'd1;
+
     for (genvar i = 0; i < 4; i++) begin : channels
         logic write_channel, software_start, start, active_unit;
         assign write_channel = write_pending && !write_word[5] && write_word[4:3] == 2'(i);
@@ -204,15 +210,15 @@ module fes_dreamcast_g2 (
                     transferred[i] <= 0;
                     busy[i] <= 1;
                 end else if (active_unit && retire_unit) begin
-                    g2_current[i] <= g2_current[i] + 24'd1;
-                    root_current[i] <= root_current[i] + 24'd1;
-                    remaining[i] <= remaining[i] - 20'd1;
-                    transferred[i] <= transferred[i] + 20'd1;
+                    g2_current[i] <= next_target;
+                    root_current[i] <= next_root;
+                    remaining[i] <= next_remaining;
+                    transferred[i] <= next_transferred;
                     if (!enabled[i] || stop_channel[i])
                         busy[i] <= 0;
                     else if (remaining[i] == 1) begin
-                        stag[i] <= g2_current[i] + 24'd1;
-                        star[i] <= root_current[i] + 24'd1;
+                        stag[i] <= next_target;
+                        star[i] <= next_root;
                         length[i] <= 0;
                         busy[i] <= 0;
                         enabled[i] <= !disable_at_end[i];

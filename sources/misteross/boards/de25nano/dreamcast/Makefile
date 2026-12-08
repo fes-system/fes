@@ -133,13 +133,27 @@ test-aica-sdram:
 	$(VERILATOR) $(WAVE_SDRAM_FLAGS) --Mdir "$(BUILD)/aica-sdram" $(WAVE_SDRAM_SRC)
 	"$(BUILD)/aica-sdram/Vfes_dreamcast_wave_sdram_tb"
 
+# Focused demand-read guard, voice/ring concurrency and snoop test.
+.PHONY: test-aica-wave-lookahead
+test-aica-wave-lookahead:
+	mkdir -p "$(BUILD)/aica-wave-lookahead"
+	$(VERILATOR) $(VERILATOR_WAIVERS) --binary --timing --assert -Wall -j 2 \
+		-Wno-PINCONNECTEMPTY -Wno-BLKSEQ -Wno-UNUSEDSIGNAL --timescale 1ns/1ps --top-module aica_wave_lookahead_tb \
+		--Mdir "$(BUILD)/aica-wave-lookahead" sim/aica_wave_lookahead_tb.sv \
+		fes_aica_wave_lookahead.sv fes_wave_dc_fifo.sv
+	"$(BUILD)/aica-wave-lookahead/Vaica_wave_lookahead_tb"
+
 # Synthetic protocol/data controls for the optional AICA wave service.
-test-aica-wave-service:
+test-aica-wave-service: test-aica-wave-lookahead
 	mkdir -p "$(BUILD)/aica-wave-service"
 	$(VERILATOR) $(filter-out --top-module fes_dreamcast_wave_sdram_tb,$(WAVE_SDRAM_FLAGS)) \
 		--top-module aica_wave_service_queue_tb --Mdir "$(BUILD)/aica-wave-service/queue" \
 		sim/aica_wave_service_queue_tb.sv fes_aica_wave_store_queue.sv
 	"$(BUILD)/aica-wave-service/queue/Vaica_wave_service_queue_tb"
+	$(VERILATOR) $(filter-out --top-module fes_dreamcast_wave_sdram_tb,$(WAVE_SDRAM_FLAGS)) \
+		--top-module aica_wave_service_bridge_tb --Mdir "$(BUILD)/aica-wave-service/bridge" \
+		sim/aica_wave_service_bridge_tb.sv fes_dreamcast_wave_service_bridge.sv
+	"$(BUILD)/aica-wave-service/bridge/Vaica_wave_service_bridge_tb"
 	$(VERILATOR) $(filter-out --top-module fes_dreamcast_wave_sdram_tb,$(WAVE_SDRAM_FLAGS)) \
 		--top-module aica_wave_service_pin_tb --Mdir "$(BUILD)/aica-wave-service/pin" \
 		-Wno-SYNCASYNCNET -y . -y "$(SH4)" sim/aica_wave_service_pin_tb.sv \
@@ -147,6 +161,17 @@ test-aica-wave-service:
 	@set -e; for scenario in race normal saturation saturation-reset reset-prefix reset-last reset-pin timeout-prefix timeout-last timeout-pin; do \
 		"$(BUILD)/aica-wave-service/pin/Vaica_wave_service_pin_tb" +scenario=$$scenario; \
 	done
+
+# Opt-in 64-voice PCM16 boundary/latency regression, entirely synthetic.
+.PHONY: test-aica-wave-deadline
+test-aica-wave-deadline:
+	mkdir -p "$(BUILD)/aica-wave-deadline"
+	$(VERILATOR) $(filter-out --top-module fes_dreamcast_wave_sdram_tb,$(WAVE_SDRAM_FLAGS)) \
+		--top-module aica_wave_service_deadline_tb --Mdir "$(BUILD)/aica-wave-deadline" \
+		-Wno-SYNCASYNCNET +define+FES_WET_OBSERVE -j 2 -y . -y "$(SH4)" sim/aica_wave_service_deadline_tb.sv \
+		$(filter-out fes_dreamcast_wave_sdram_tb.sv,$(WAVE_SDRAM_SRC))
+	"$(BUILD)/aica-wave-deadline/Vaica_wave_service_deadline_tb"
+	"$(BUILD)/aica-wave-deadline/Vaica_wave_service_deadline_tb" +alias_sets
 
 test-aica-mixer-sdram:
 	mkdir -p "$(BUILD)/aica-mixer-sdram"
