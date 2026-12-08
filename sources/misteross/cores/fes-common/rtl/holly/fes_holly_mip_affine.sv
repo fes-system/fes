@@ -59,8 +59,9 @@ module fes_holly_mip_affine (
         return window[16:1] + 16'(window[0]);
     endfunction
 
+    wire [5:0] area_top = top({1'b0,mags[0]});
     wire [5:0] uv_top = top({1'b0,merged});
-    logic [5:0] wshift;
+    wire [5:0] wshift = area_top > 14 ? area_top-6'd14 : 6'd0;
     wire [5:0] gshift = uv_top > 14 ? uv_top-6'd14 : 6'd0;
     wire [15:0] scaled = resize(mags[issue],issue == 0 ? wshift : gshift);
     wire [5:0] lhs_top = top(48'(grad)), rhs_top = top(48'(depth));
@@ -94,7 +95,7 @@ module fes_holly_mip_affine (
                 vertex <= 0;
                 axis <= 0;
                 mags[0] <= area;
-                merged <= area;
+                merged <= 0;
                 max_drop <= 4'd3 + {1'b0,base_size};
                 // Select the nearest mip level. Adding one to the squared
                 // footprint exponent puts each transition at sqrt(2) * 2^n.
@@ -105,8 +106,6 @@ module fes_holly_mip_affine (
                 tag_q <= tag;
             end
             DOT: begin
-                if (vertex == 0 && !axis)
-                    wshift <= uv_top > 14 ? uv_top-6'd14 : 6'd0;
                 if (vertex < 3) begin
                     du <= coeff * $signed(uq[vertex]);
                     dv <= coeff * $signed(vq[vertex]);
@@ -121,7 +120,7 @@ module fes_holly_mip_affine (
                     up <= unext;
                     vp <= vnext;
                     if (dot_vertex == 2) begin
-                        merged <= dot_axis ? merged | uabs | vabs : uabs | vabs;
+                        merged <= merged | uabs | vabs;
                         if (!dot_axis) begin
                             mags[1] <= uabs;
                             mags[3] <= vabs;
