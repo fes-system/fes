@@ -213,10 +213,15 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
     // needs it even when the pair consumes the last columns of a row.
     wire plane_t depth_step_offset = (direct_row_start && change_offset) ?
                                     (row_left == 0 ? '0 : depth_dx) : depth_offset;
-    wire plane_t depth_step_x = step_y || start_row_value ? depth_row : depth_value;
-    wire plane_t depth_step_y = step_y ? depth_dy :
-                            start_row_value ? depth_step_offset : depth_dx <<< 1;
+    wire plane_t depth_step_x = state == ROW_OFFSET ? depth_offset <<< 1 :
+                                step_y || start_row_value ? depth_row : depth_value;
+    wire plane_t depth_step_y = state == ROW_OFFSET ? (offset_bits[4] ? depth_dx : '0) :
+                            step_y ? depth_dy : start_row_value ? depth_step_offset : depth_dx <<< 1;
     wire plane_t depth_step = depth_step_x + depth_step_y;
+`ifdef VERILATOR
+    assert property (@(posedge clk) disable iff (reset)
+        state == ROW_OFFSET |-> !(step_y || start_row_value || advance || empty_row));
+`endif
 
     // Conservatively keep the row containing the highest vertex. Its pixel
     // centers may still be outside. Larger rows cannot have any coverage.
@@ -285,9 +290,10 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
         wire edge_t probe_step = probe + (move_right[i] ? stride : row_delta);
         wire edge_t row_offset_term = (direct_row_start && change_offset) ?
                                      (row_left == 0 ? '0 : edge_dx[i]) : edge_offset;
-        wire edge_t walk_a = step_y || start_row_value ? edge_row[i] : edge_value[i];
-        wire edge_t walk_b = step_y ? edge_dy[i] :
-                       start_row_value ? row_offset_term :
+        wire edge_t walk_a = state == ROW_OFFSET ? edge_offset <<< 1 :
+                             step_y || start_row_value ? edge_row[i] : edge_value[i];
+        wire edge_t walk_b = state == ROW_OFFSET ? (offset_bits[4] ? edge_dx[i] : '0) :
+                       step_y ? edge_dy[i] : start_row_value ? row_offset_term :
                        pair_advance ? edge_dx[i] <<< 1 : edge_dx[i];
         wire edge_t walked = walk_a + walk_b;
         always_ff @(posedge clk) begin
@@ -315,7 +321,7 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
             if (state == ORIENT) edge_offset <= 0;
             else if (change_offset) edge_offset <= row_left == 0 ? '0 : edge_dx[i];
             else if (state == ROW_OFFSET)
-                edge_offset <= (edge_offset <<< 1) + (offset_bits[4] ? edge_dx[i] : '0);
+                edge_offset <= walked;
         end
 `ifdef VERILATOR
         assert property (@(posedge clk) disable iff (reset)
@@ -416,7 +422,7 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
         if (state == ORIENT) depth_offset <= 0;
         else if (change_offset) depth_offset <= row_left == 0 ? '0 : depth_dx;
         else if (state == ROW_OFFSET)
-            depth_offset <= (depth_offset <<< 1) + (offset_bits[4] ? depth_dx : '0);
+            depth_offset <= depth_step;
         if (step_y) depth_row <= depth_step;
         if (start_row_value || advance || empty_row)
             depth_value <= (advance && !step_y && !pair_advance) ? next_x_depth : depth_step;
