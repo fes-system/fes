@@ -88,6 +88,7 @@ module fes_dreamcast_gdrom (
     logic [24:0] last_address;
     logic [31:0] scan_tick, scan_seq;
     logic [5:0][31:0] completed;
+    logic [8:0][31:0] profile_snapshot;
     always_ff @(posedge clk) begin
         if (reset || !running) begin
             ticks <= 0;
@@ -137,6 +138,9 @@ module fes_dreamcast_gdrom (
                 last_address <= {scanout_field, scanout_address};
             end
         end
+        if (reset) profile_snapshot <= '0;
+        else if (select_trace && host_writedata[7:0] == 8'h90)
+            profile_snapshot <= {{7'b0,last_address}, scan_tick, scan_seq, completed};
     end
 
     // Inspect the two physical 4 MiB TA halves, not the current CPU register
@@ -178,6 +182,7 @@ module fes_dreamcast_gdrom (
     logic [63:0] ta_kick;
     logic [31:0] ta_requests, ta_pending_request;
     logic [7:0][31:0] ta_raster;
+    logic [8:0][31:0] ta_snapshot;
     always_ff @(posedge clk) begin
         if (reset || !running) begin
             {fb_address_slots, ta_region_slots, ta_param_slots, live_context, pending_context,
@@ -216,71 +221,9 @@ module fes_dreamcast_gdrom (
                               {6'b0, ta_pending_param, ta_pending_region},
                               {7'b0, fb_pending_sof}, ta_pending_request, frame_seq + 32'd1};
         end
-    end
-
-    // Both profiles publish together. The shared host address selects either
-    // publication at 0x2c or a snapshot read at 0x30, never both. Reset makes
-    // all old slots unreachable.
-    logic profile_present, profile_response;
-    logic [3:0] profile_slot;
-    wire [3:0] profile_next_slot = profile_slot + 4'd1;
-    wire profile_publish = !reset && select_trace && host_writedata[7:0] == 8'h90;
-    wire [3:0] profile_address = profile_publish ? profile_next_slot : profile_slot;
-    logic [4:0] profile_word, profile_response_word;
-    wire [17:0][31:0] profile_input = {ta_requests, ta_raster,
-                                       {7'b0,last_address}, scan_tick, scan_seq, completed};
-    logic [17:0][31:0] profile_output;
-    always_comb begin
-        profile_word = 5'd31;
-        case (trace_index)
-            8'h90: profile_word = 5'd0;
-            8'h91: profile_word = 5'd1;
-            8'h92: profile_word = 5'd2;
-            8'h93: profile_word = 5'd3;
-            8'h94: profile_word = 5'd4;
-            8'h95: profile_word = 5'd5;
-            8'h96: profile_word = 5'd6;
-            8'h97: profile_word = 5'd7;
-            8'h98: profile_word = 5'd8;
-            8'h9a: profile_word = 5'd9;
-            8'h9b: profile_word = 5'd10;
-            8'h9c: profile_word = 5'd11;
-            8'h9d: profile_word = 5'd12;
-            8'h9e: profile_word = 5'd13;
-            8'h9f: profile_word = 5'd14;
-            8'ha9: profile_word = 5'd15;
-            8'haa: profile_word = 5'd16;
-            8'hab: profile_word = 5'd17;
-            default: ;
-        endcase
-    end
-    wire profile_read = !reset && host_read && host_address == 'h30 &&
-                        profile_present && profile_word != 5'd31;
-    always_ff @(posedge clk) begin
-        if (reset) begin
-            profile_present <= 0;
-            profile_slot <= 0;
-            profile_response <= 0;
-            profile_response_word <= 0;
-        end else begin
-            if (profile_publish) begin
-                profile_present <= 1;
-                profile_slot <= profile_next_slot;
-            end
-            if (host_read) begin
-                profile_response <= profile_read;
-                if (profile_read) profile_response_word <= profile_word;
-            end
-        end
-    end
-    for (genvar bank = 0; bank < 18; bank++) begin : gen_profile_history
-        (* ramstyle = "M20K, no_rw_check" *) logic [31:0] words [0:15];
-        always_ff @(posedge clk) begin
-            if (profile_publish)
-                words[profile_address] <= profile_input[bank];
-            else if (profile_read && profile_word == 5'(bank))
-                profile_output[bank] <= words[profile_address];
-        end
+        if (reset) ta_snapshot <= '0;
+        else if (select_trace && host_writedata[7:0] == 8'h90)
+            ta_snapshot <= {ta_requests, ta_raster};
     end
 
     // Bits [1:0] denote applied FB_R_CTRL/FB_R_SIZE writes, [3:2] VBlank
@@ -299,9 +242,8 @@ module fes_dreamcast_gdrom (
     logic [1:0] boot_history_bank;
     logic boot_history_response;
     logic [31:0] host_other_readdata;
-    assign host_readdata = boot_history_response ? boot_history_word[boot_history_bank] :
-                           profile_response ? profile_output[profile_response_word] :
-                           host_other_readdata;
+    assign host_readdata = boot_history_response ?
+        boot_history_word[boot_history_bank] : host_other_readdata;
     for (genvar bank = 0; bank < 4; bank++) begin : gen_boot_history
         (* ramstyle = "M20K" *) logic [31:0] words [0:15];
         always_ff @(posedge clk) begin
@@ -399,11 +341,13 @@ module fes_dreamcast_gdrom (
             8'h89: selected_trace = c2_snapshot[63:32];
             8'h8a: selected_trace = c2_snapshot[95:64];
             8'h8b: selected_trace = 32'h43324431; // C2D1
-            8'h90,8'h91,8'h92,8'h93,8'h94,8'h95,8'h96,8'h97,8'h98,
-            8'h9a,8'h9b,8'h9c,8'h9d,8'h9e,8'h9f,8'ha9,8'haa,8'hab:
-                selected_trace = '0; // unpublished snapshot or synchronous profile read
+            8'h90,8'h91,8'h92,8'h93,8'h94,8'h95,8'h96,8'h97,8'h98:
+                selected_trace = profile_snapshot[trace_index[3:0]];
             8'h99: selected_trace = 32'h50524631; // PRF1
+            8'h9a,8'h9b,8'h9c,8'h9d,8'h9e,8'h9f:
+                selected_trace = ta_snapshot[{1'b0, trace_index[2:0]} - 4'd2];
             8'ha8: selected_trace = 32'h54415431; // TAT1
+            8'ha9,8'haa,8'hab: selected_trace = ta_snapshot[4'd5 + {2'b0, trace_index[1:0]}];
             8'ha0: selected_trace = 32'h56425431; // VBT1
             8'ha1, 8'ha2, 8'ha3, 8'ha4, 8'ha5:
                 selected_trace = boot_snapshot[trace_index[2:0] - 3'd1];
