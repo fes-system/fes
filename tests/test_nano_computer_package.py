@@ -108,7 +108,7 @@ print(json.dumps(bad))
             with self.subTest(extra=extra):
                 destination = ROOT / 'out' / ('nano-computer-reject-' + uuid.uuid4().hex)
                 result = subprocess.run([sys.executable, PRODUCER / 'build.py', 'build', '--sealed-computer',
-                                         '--board-revision', '79d616e85e19d65f0d645b67a85ffe7e142dcdfc',
+                                         '--board-revision', '82e60cfbd4cd2c949e63fe8b39760679328a0e78',
                                          '--vendor-archive', '/nonexistent/nano-vendor.zip', '--output', destination, *extra],
                                         cwd=ROOT, capture_output=True, text=True, timeout=15)
                 self.assertNotEqual(result.returncode, 0)
