@@ -28,7 +28,12 @@ module pcp5_line_cache #(parameter int INDEX_BITS = 9, parameter bit UPDATE_STOR
     (* ramstyle = "M20K" *) logic [127:0] lines [SETS];
     (* ramstyle = "M20K" *) logic [TAG:0] tags [SETS];      // {valid, physical tag}
     (* ramstyle = "M20K" *) logic [TAG:0] store_tags [SETS];
-    initial for (int n=0; n<SETS; n++) begin tags[n] = '0; store_tags[n] = '0; end
+    // Quartus stops a loop at 5,000 iterations, so clear the tags in blocks.
+    localparam int CLEAR_BLOCK = 1 << (INDEX_BITS > 10 ? 10 : INDEX_BITS);
+    initial for (int part=0; part<SETS/CLEAR_BLOCK; part++)
+        for (int n=0; n<CLEAR_BLOCK; n++) begin
+            tags[part*CLEAR_BLOCK+n] = '0; store_tags[part*CLEAR_BLOCK+n] = '0;
+        end
     logic [TAG:0] probe_q;
     logic [27:0] probe_line_q;
     logic probe_collision;
