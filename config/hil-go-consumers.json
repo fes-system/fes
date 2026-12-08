@@ -1277,7 +1277,7 @@
           ]
         }
       ],
-      "role": "builder"
+      "role": "standalone"
     },
     "mister-agent": {
       "graphs": [
