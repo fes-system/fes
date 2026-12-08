@@ -80,7 +80,7 @@ bochs-lockstep:
 
 .PHONY: scalar-fetch
 scalar-fetch: $(OUT)/scalar-fetch/Vscalar_fetch_tb
-	@set -e; for test in a20 tail partial growth io memory arriving; do $< +case=$$test; done
+	@set -e; for test in a20 tail partial growth io memory; do $< +case=$$test; done
 
 $(OUT)/scalar-fetch/Vscalar_fetch_tb: $(FP_SOURCES) $(RTL) rtl/pcp5_divide.sv rtl/pcp5_descriptor.sv rtl/pcp5_gate32.sv rtl/pcp5_task32.sv rtl/pcp5_boot16.sv rtl/pcp5_system_exec.sv rtl/pcp5_cached_exec.sv sim/scalar_fetch_tb.sv Makefile
 	mkdir -p $(OUT)/scalar-fetch

@@ -76,6 +76,17 @@ module scalar_fetch_tb;
         if_ready=1; if_data=data; tick(); if_ready=0; #1;
     endtask
 
+    // A store completes on the clock its line reaches the window. The
+    // window does not keep that line and does not offer it to the packet.
+    task automatic written_on_arrival(input logic [27:0] line, input logic [4:0] held);
+        for (int n=0; n<12 && (!if_valid || requested != line); n++) tick();
+        if_ready=1; if_data='1; store_line=line; store_pulse=1; #1;
+        if (!if_valid || requested != line || insn_arriving_head || insn_arriving_ahead)
+            $fatal(1,"line %h written as it arrived was offered to the packet",line);
+        tick(); if_ready=0; store_pulse=0; #1;
+        if (count != held || pc != TARGET || retired != 0) $fatal(1,"line %h written as it arrived was kept",line);
+    endtask
+
     task automatic start_at_boundary;
         if_ready=0; io_ready=0; mem_ready=0; a20m=0; snoop=0; store_pulse=0; front_block=0;
         reset=1; tick(); reset=0; #1;
@@ -106,7 +117,9 @@ module scalar_fetch_tb;
             fill(28'h2,128'h12);
             expect_result(16'h1234,32'h31);
         end else if (scenario=="tail") begin
+            written_on_arrival(HEAD,5'd0);
             fill(HEAD,128'haab8 << 112);
+            written_on_arrival(AHEAD,5'd2);
             fill(AHEAD,128'haa);
             // pc386 DMA and CPU writes enter this fetch window as store_pulse.
             // Retire neither the old high immediate byte nor an incomplete MOV.
@@ -156,25 +169,6 @@ module scalar_fetch_tb;
             end
             mem_ready=1; tick();
             expect_result(16'h5678,32'h31);
-        end else if (scenario=="arriving") begin
-            // A store completes on the clock its line reaches the window,
-            // first for the line holding pc and then for the one after it.
-            // The window keeps neither, and offers neither to the packet.
-            for (int n=0; n<12 && (!if_valid || requested != HEAD); n++) tick();
-            if_ready=1; if_data=128'haab8 << 112; store_line=HEAD; store_pulse=1; #1;
-            if (!if_valid || requested != HEAD || insn_arriving_head || insn_arriving_ahead)
-                $fatal(1,"a head line written as it arrived was offered to the packet");
-            tick(); if_ready=0; store_pulse=0; #1;
-            if (count!=0 || pc!=TARGET) $fatal(1,"a head line written as it arrived was kept");
-            fill(HEAD,128'h34b8 << 112); // MOV AX,xx34h runs into the next line
-            for (int n=0; n<12 && (!if_valid || requested != AHEAD); n++) tick();
-            if_ready=1; if_data=128'haa; store_line=AHEAD; store_pulse=1; #1;
-            if (!if_valid || requested != AHEAD || insn_arriving_head || insn_arriving_ahead)
-                $fatal(1,"a following line written as it arrived was offered to the packet");
-            tick(); if_ready=0; store_pulse=0; #1;
-            if (count!=2 || pc!=TARGET || retired!=0) $fatal(1,"a following line written as it arrived was kept");
-            fill(AHEAD,128'h12);
-            expect_result(16'h1234,32'h31);
         end else $fatal(1,"unknown case %s",scenario);
         $display("PASS scalar fetch %s",scenario);
         $finish;
