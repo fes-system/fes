@@ -95,7 +95,7 @@ package that is compliant.
    point at the public `fes-system` repository, and sealed packages that already
    name the old URL need resealing or a durable mirror.
 3. **Linux image sources.** Each DE10 image build packs
-   `linux-sources.tar.xz`: Buildroot `legal-info` (licence texts, exact
+   `linux-sources.tar`: Buildroot `legal-info` (licence texts, exact
    sources and patches, and a package manifest) for the image packages and
    the toolchain (gcc, glibc, binutils, kernel headers), the `fes_window`
    module source, and a `SOURCE.md` naming the MiSTer kernel commit and

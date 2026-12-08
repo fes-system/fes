@@ -381,7 +381,7 @@ def export_release(output,rootfs,kernel,*,version,provenance,image_passes=None,b
     return result
 
 
-SOURCES_NAME='linux-sources.tar.xz'
+SOURCES_NAME='linux-sources.tar'
 
 
 def export_release_sources(release,image_output):

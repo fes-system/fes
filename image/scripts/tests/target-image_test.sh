@@ -136,14 +136,14 @@ export TARGET_IMAGE_TOOLCHAIN_PATH_LOG="$fixture/toolchain-paths.log"
 export CCACHE_LOG="$fixture/ccache.log"
 sh "$fixture/recipe/scripts/build-target-image.sh" native-dev
 test "$(cat "$fixture/output/native-dev/linux.img")" = native-image
-sources_sha=$(shasum -a 256 "$fixture/output/native-dev/linux-sources.tar.xz" | awk '{print $1}')
+sources_sha=$(shasum -a 256 "$fixture/output/native-dev/linux-sources.tar" | awk '{print $1}')
 grep -Fxq "sources_sha256=$sources_sha" "$fixture/output/native-dev/reproducibility.txt"
-tar -tJf "$fixture/output/native-dev/linux-sources.tar.xz" > "$fixture/sources.list"
+tar -tf "$fixture/output/native-dev/linux-sources.tar" > "$fixture/sources.list"
 for member in fes-linux-sources/SOURCE.md fes-linux-sources/legal-info/manifest.csv \
     fes-linux-sources/legal-info/licenses/busybox-1.33.1/LICENSE fes-linux-sources/fes-window/fes_window.c; do
   grep -Fxq "$member" "$fixture/sources.list"
 done
-tar -xJOf "$fixture/output/native-dev/linux-sources.tar.xz" fes-linux-sources/SOURCE.md |
+tar -xOf "$fixture/output/native-dev/linux-sources.tar" fes-linux-sources/SOURCE.md |
   grep -Fq d7adb20b4ca595838289406c083fff78f004a8c3
 test "$(head -n 1 "$fixture/toolchain-paths.log")" = /target-image-output/external-toolchain/host
 test "$(sed -n '2p' "$fixture/toolchain-paths.log")" = /target-image-output/external-toolchain/host

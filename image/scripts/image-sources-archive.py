@@ -10,7 +10,6 @@ boot media carry.
 """
 import argparse
 import io
-import lzma
 import os
 from pathlib import Path
 import stat
@@ -40,8 +39,11 @@ patches applied (`sources/`, `host-sources/`), and `manifest.csv`, which lists
 every package with its version and licence. The image links a prebuilt copy of
 the same Buildroot toolchain, so `legal-info` was generated from the
 internal-toolchain configuration of the image's defconfig, which adds gcc,
-glibc, binutils and the Linux kernel headers. FES's own `mister-runtime` is
-built from a local checkout and has no archive here.
+glibc, binutils and the Linux kernel headers. gcc's licence texts (`COPYING3`
+and `COPYING.RUNTIME`, for the libstdc++ and libgcc the image carries) are in
+its source archive under `host-sources/`, because Buildroot does not list them
+separately. FES's own `mister-runtime` is built from a local checkout of
+{FES_REPOSITORY} and has no archive here.
 
 ## Linux kernel and kernel modules
 
@@ -102,9 +104,8 @@ def write_archive(legal_info, output, epoch, image=IMAGE, root=ROOT):
     output = Path(output)
     temporary = output.with_name(output.name + f".new.{os.getpid()}")
     try:
-        # One xz thread and a fixed preset keep the bytes reproducible.
-        with lzma.open(temporary, "wb", preset=6) as compressed, \
-                tarfile.open(fileobj=compressed, mode="w", format=tarfile.PAX_FORMAT) as archive:
+        # Uncompressed: the sources are already-compressed upstream archives.
+        with tarfile.open(temporary, mode="w", format=tarfile.PAX_FORMAT) as archive:
             archive.addfile(info(f"{TOP}/SOURCE.md", len(notice)), io.BytesIO(notice))
             for name, path in entries:
                 mode = 0o755 if path.stat().st_mode & 0o111 else 0o644

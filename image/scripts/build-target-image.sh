@@ -708,7 +708,7 @@ final_dir=$output_root/$variant
 /bin/mkdir -p "$final_dir"
 image_tmp=$final_dir/linux.img.new.$$
 evidence_tmp=$final_dir/reproducibility.txt.new.$$
-sources_tmp=$final_dir/linux-sources.tar.xz.new.$$
+sources_tmp=$final_dir/linux-sources.tar.new.$$
 trap '/bin/rm -f "$image_tmp" "$evidence_tmp" "$sources_tmp"' EXIT INT TERM
 /bin/cp "$selected_image" "$image_tmp"
 python3 "$repo/scripts/image-sources-archive.py" "$selected_work/legal-info" "$sources_tmp" --epoch "$epoch"
@@ -727,7 +727,7 @@ fi
 if [ "$variant" = native-dev ]; then
   "$repo/scripts/native-extra-cores.sh" copy-records "$selected_work" "$final_dir"
 fi
-/bin/mv "$sources_tmp" "$final_dir/linux-sources.tar.xz"
+/bin/mv "$sources_tmp" "$final_dir/linux-sources.tar"
 /bin/mv "$evidence_tmp" "$final_dir/reproducibility.txt"
 /bin/mv "$image_tmp" "$final_dir/linux.img"
 /bin/rm -f "$final_dir/SINGLE-PASS-SCRATCH.txt"
