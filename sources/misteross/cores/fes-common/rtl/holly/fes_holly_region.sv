@@ -360,6 +360,29 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
         default: address = word_ptr;
     endcase
 
+    // These payloads retain history through all other states. Express the
+    // enables independently of the state machine's transition muxes.
+    wire uv_vertex_write = !reset && state == VERTEX && (batch_raw_word || batch_hit_word);
+    wire uv_rebase_write = !reset && state == UV_REBASE;
+    wire [25:0] uv_write_data = uv_rebase_write ? 26'(axis_uv - uv_origin) : decoded_uv;
+    for (genvar n = 0; n < 3; n++) begin : uv_payload
+        wire vertex_here = uv_vertex_write && vertex_index == 2'(n);
+        wire rebase_here = uv_rebase_write && uv_point == 2'(n);
+        always_ff @(posedge clk) begin
+            if ((vertex_here && field_index == 3 && isp[25]) || (rebase_here && !uv_axis))
+                wide_u[n] <= uv_write_data;
+            if ((vertex_here && field_index == 4) || (rebase_here && uv_axis))
+                wide_v[n] <= uv_write_data;
+        end
+    end
+    always_ff @(posedge clk) begin
+        if (!reset && state == SELECT_TRI && mask_bits[5]) minimum_z <= 32'h7f800000;
+        else if (!reset && state == SORT_Z && ready && rdata < minimum_z) minimum_z <= rdata;
+
+        if (!reset && state == TAG_START && raster_idle) run_owner <= '0;
+        else if (!reset && state == TAG_SCAN) run_owner <= scan_run_owner;
+    end
+
     always_ff @(posedge clk) begin
         if (reset) state <= IDLE;
         else case (state)
@@ -454,11 +477,9 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
                 word_ptr <= first_vertex + (scan ? 23'd8 : 23'd0);
                 vertex_index <= 0;
                 field_index <= 0;
-                minimum_z <= 32'h7f800000;
                 state <= scan ? SORT_Z : VERTEX;
             end
             SORT_Z: if (ready) begin
-                if (rdata < minimum_z) minimum_z <= rdata;
                 vertex_index <= vertex_index + 1'b1;
                 word_ptr <= word_ptr + stride;
                 if (vertex_index == 2) begin
@@ -532,11 +553,9 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
                         significand[vertex_index] <= {|batch_vertex_data[30:23], batch_vertex_data[22:0]};
                     end
                     3: if (isp[25]) begin
-                        wide_u[vertex_index] <= decoded_uv;
                         over_u[vertex_index] <= over_uv;
                     end else colors[vertex_index] <= batch_vertex_data;
                     4: begin
-                        wide_v[vertex_index] <= decoded_uv;
                         over_v[vertex_index] <= over_uv;
                     end
                     5: colors[vertex_index] <= batch_vertex_data;
@@ -566,8 +585,6 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
                 state <= UV_REBASE;
             end
             UV_REBASE: begin
-                if (uv_axis) wide_v[uv_point] <= axis_uv - uv_origin;
-                else wide_u[uv_point] <= axis_uv - uv_origin;
                 if (uv_point == 2) begin
                     uv_point <= 0;
                     state <= !uv_axis && repeat_v ? UV_RANGE : DRAW;
@@ -598,7 +615,6 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
             end
             TAG_START: if (raster_idle) begin
                 scan_pixel <= 0;
-                run_owner <= 0;
                 cached_valid <= 0;
                 state <= TAG_SCAN;
             end
@@ -607,7 +623,6 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
                 scan_pixel <= scan_next;
                 if (scan_finish) state <= TAG_FLUSH;
                 run_first <= scan_run_first;
-                run_owner <= scan_run_owner;
             end
             TAG_FLUSH: begin
                 bucket <= 0;
