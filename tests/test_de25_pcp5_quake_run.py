@@ -8,7 +8,6 @@ import io
 import json
 from pathlib import Path
 import subprocess
-import sys
 import tarfile
 import tempfile
 import unittest
@@ -74,6 +73,7 @@ class Fixture(unittest.TestCase):
             session.before, session.boot = True, "boot"
 
         def measure():
+            session.launches = 1
             session.arms["sound_off"] = {"complete": True, "frames": 969, "seconds": 193.2, "fps": 5.0}
         defaults = {"preflight": None, "prepare": None, "start_host": None, "prestate": prestate, "admit": None,
                     "measure": measure, "final_stop": None, "remove_package": "", "settle": (True, "")}
@@ -117,7 +117,8 @@ class Ledger(Fixture):
             self.assertIn(words, claim)
         self.assertIn(run.FREE, free)
         self.assertIn(f"image={'i' * 64} kit_sw={'k' * 64} boot=boot", free)
-        self.assertIn("quake=PASS (sound_off 969 frames 193.2 s 5.0 fps) hdmi=NOT_CHECKED", free)
+        self.assertIn("quake=PASS (sound_off 969 frames 193.2 s 5.0 fps) [bench.img media and 1 saved-disk delta(s) "
+                      "left on the kit: FogCast has no removal for them] hdmi=NOT_CHECKED", free)
         self.assertIn("restore=PASS", free)
         self.assertEqual(run.last_heading(self.status.read_text()), free)
         self.assertLess(session.calls.index("final_stop"), session.calls.index("settle"))
@@ -127,6 +128,7 @@ class Ledger(Fixture):
         session = self.session(admit=run.Abort("the kit's active bundle refuses the package"))
         self.assertEqual(self.execute(session), 1)
         self.assertNotIn("measure", session.calls)
+        self.assertNotIn("final_stop", session.calls)    # nothing was launched, so there is nothing to stop
         self.assertIn("settle", session.calls)
         self.assertIn(run.FREE, self.headings()[-1])
         self.assertIn("quake=FAIL", self.headings()[-1])
@@ -134,15 +136,20 @@ class Ledger(Fixture):
 
     def test_an_arm_the_log_does_not_prove_frees_the_kit_without_a_number(self):
         def measure():
+            session.launches = 1
             session.arms["sound_off"] = {"complete": False, "unverified_score": "969 frames 80.0 seconds 12.1 fps"}
         session = self.session(measure=measure)
         self.assertEqual(self.execute(session), 1)
-        self.assertIn("quake=FAIL (sound_off INCOMPLETE)", self.headings()[-1])
+        self.assertIn("quake=FAIL (sound_off INCOMPLETE) [bench.img", self.headings()[-1])
         self.assertNotIn("12.1", self.headings()[-1])
 
     def test_a_failed_restore_keeps_the_claim(self):
-        session = self.session(measure=TypeError("launch broke"), settle=(False, "after_lease_free"))
+        def measure():
+            session.launches = 1
+            raise TypeError("launch broke")
+        session = self.session(measure=measure, settle=(False, "after_lease_free"))
         self.assertEqual(self.execute(session), 1)
+        self.assertLess(session.calls.index("final_stop"), session.calls.index("settle"))
         last = self.headings()[-1]
         self.assertIn("KIT D25 RESTORE_INCOMPLETE", last)
         self.assertIn("after_lease_free", last)
@@ -155,6 +162,30 @@ class Ledger(Fixture):
         self.assertEqual(self.execute(session), 1)
         self.assertIn("RESTORE_INCOMPLETE", self.headings()[-1])
         self.assertNotIn("remove_package", session.calls)
+
+    def test_the_real_final_stop_waits_for_idle_and_gives_up_bounded(self):
+        class Clock:
+            now = 0.0
+
+            def monotonic(self):
+                return self.now
+
+            def sleep(self, seconds):
+                self.now += seconds
+        clock = Clock()
+        session = run.Session(self.args())
+        replies = iter([{}, {"state": "active"}, {"state": "idle"}])
+        session.http = mock.Mock(side_effect=lambda *a: next(replies))
+        session.launched = True
+        with quiet(), mock.patch.object(run.time, "monotonic", clock.monotonic), \
+                mock.patch.object(run.time, "sleep", clock.sleep):
+            session.final_stop()
+            self.assertFalse(session.launched)
+            self.assertEqual(session.http.call_args_list[0].args[:3], ("POST", "/api/v1/session/stop", {"target": "de25"}))
+            session.http = mock.Mock(return_value={"error": 503})
+            with self.assertRaisesRegex(run.Abort, "did not go idle"):
+                session.final_stop()
+        self.assertLessEqual(clock.now, 200)
 
     def test_an_interrupt_still_restores_and_closes_the_ledger(self):
         session = self.session(measure=run.Interrupted("SIGTERM"))
@@ -172,7 +203,7 @@ class Ledger(Fixture):
     def test_a_package_that_could_not_be_removed_is_named_and_does_not_block_the_release(self):
         session = self.session(remove_package="package left installed on the kit (removal refused: 409)")
         self.assertEqual(self.execute(session), 0)
-        self.assertIn("[package left installed on the kit", self.headings()[-1])
+        self.assertIn("[package left installed on the kit (removal refused: 409); bench.img media", self.headings()[-1])
         session = self.session(remove_package=OSError("connection reset"))
         self.status.write_text(self.status.read_text() + "\n" + FREE_LINE + "\n")
         self.assertEqual(self.execute(session), 0)
@@ -292,6 +323,11 @@ class Preflight(Fixture):
         self.bench.write_bytes(b"\1" + bytes(16 * 63 * 512 - 1))
         with self.assertRaisesRegex(run.Abort, "fixture identity mismatch"):
             self.preflight(self.package())
+
+    def test_a_path_the_guard_would_refuse_after_the_claim_is_refused_before_it(self):
+        for name in ("cbl", "run-jic-1", "reimage"):
+            with self.subTest(name), self.assertRaisesRegex(run.Abort, "command guard"):
+                self.preflight(self.package(), evidence=self.tmp / name / "evidence")
 
     def test_a_baseline_of_another_kit_and_a_used_evidence_directory_are_refused(self):
         (self.tmp / "evidence").mkdir()
@@ -471,6 +507,9 @@ class State(Fixture):
             made.http = mock.Mock(return_value={})
             return made
         with quiet():
+            unknown = session(None, [])
+            self.assertIn("not known", unknown.remove_package())
+            unknown.http.assert_not_called()
             there = session(True, [])
             self.assertIn("before this run", there.remove_package())
             there.http.assert_not_called()
@@ -486,6 +525,41 @@ class State(Fixture):
             refused = session(False, [[PACKAGE_ID]])
             refused.http.return_value = {"error": 409, "body": "selected"}
             self.assertIn("left installed", refused.remove_package())
+
+
+    def test_an_unreadable_package_list_does_not_stop_the_run(self):
+        session = run.Session(self.args())
+        session.bench, session.fog = self.tmp / "bench.img", mock.Mock()
+        session.fogcast = "fogcast"
+        session.http = mock.Mock(return_value={"error": 501, "body": "unavailable"})
+        session.fog.cli.side_effect = [(0, {"package_id": PACKAGE_ID}, ""),
+                                       (0, {"state": "compatible", "target_id": run.TARGET_ID}, ""),
+                                       (0, {"media_id": run.BENCH_SHA}, "")]
+        (self.tmp / "evidence/out").mkdir(parents=True)
+        with quiet():
+            session.admit()
+        self.assertIsNone(session.on_kit_before)
+        self.assertIn("will not be removed", session.notes[0])
+        session.fog.cli.side_effect = [(0, {"package_id": PACKAGE_ID}, ""), (0, {"state": "incompatible"}, "")]
+        with quiet(), self.assertRaisesRegex(run.Abort, "refuses the package"):
+            session.admit()
+        self.assertEqual(session.fog.cli.call_count, 5)      # no disk was imported after the refusal
+
+    def test_the_private_library_which_holds_the_fixture_is_outside_the_evidence_and_removed(self):
+        session = run.Session(self.args())
+        session.claimed, session.baseline, session.before = True, BASELINE, True
+        session.host = mock.Mock(pid=1)
+        session.library = self.tmp / "library"
+        (session.library / "fogcast").mkdir(parents=True)
+        (session.library / "fogcast/library.sqlite3").write_bytes(b"bench.img")
+        session.config = self.tmp / "config.toml"
+        session.config.write_text('agent = "secret"')
+        session.settle = mock.Mock(return_value=(True, ""))
+        with quiet():
+            self.assertEqual(session.finish(None), 1)        # nothing measured, the kit released
+        self.assertFalse(session.library.exists())
+        self.assertFalse(session.config.exists())
+        self.assertIn(run.FREE, self.headings()[-1])
 
 
 class Keyboard(Fixture):

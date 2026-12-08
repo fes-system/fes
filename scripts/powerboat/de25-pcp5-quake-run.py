@@ -17,7 +17,8 @@ comes only from the guest's own files, read back from the saved ATA delta after 
      fixed wait for FreeDOS, `time /t > clocka.log`, Quake to a ready console, fixed wait,
      `toggleconsole;timedemo demo1`, fixed wait with no key sent, the mode query, quit,
      `time /t > clockb.log`, Stop, then QCONSOLE.LOG and both clock files read from the delta;
-  6. Stop, removal of the package if this run put it on the kit, a fresh post-state snapshot and
+  6. Stop, removal of the package if this run put it on the kit (the bench.img media and the
+     saved-disk deltas stay: FogCast has no removal for them), a fresh post-state snapshot and
      scripts/de25_restore.py. Only on a pass is KIT D25 FREE (baseline verified) appended;
      otherwise KIT D25 RESTORE_INCOMPLETE, with the claim kept. It never reboots, reimages,
      writes QSPI or a JIC, installs a bundle, sends SysRq or cycles power, and it names no other
@@ -260,9 +261,11 @@ class Session:
         self.locks = []
         self.host = None              # the private host's Popen
         self.config = None            # the private host's configuration, which holds the credential
+        self.library = None           # the private host's library, which holds a copy of bench.img
+        self.launches = 0             # launches sent to the kit
         self.before = False           # baseline-before.json was captured
         self.admitted = False         # the package went to the private host
-        self.on_kit_before = None     # whether the kit already held the package
+        self.on_kit_before = None     # whether the kit already held the package; None when not known
         self.launched = False
         self.input = ""
         self.boot = ""
@@ -432,6 +435,9 @@ class Session:
                 raise Abort("the baseline's card receipt is missing or is not the recorded one")
         self.results["baseline"] = {key: self.baseline.get(key) for key in ("image_sha256", "kit_sw", "boot_id")}
 
+        for path in (self.out, args.package, self.bench):
+            if FORBIDDEN.search(str(path)):
+                raise Abort(f"this path would trip the runner's own command guard after the claim; use another: {path}")
         self.note("LOCAL", f"require tools sshpass and go, {KSSH}, {args.fogcast_source}/cmd/fogcast-api, "
                            f"port {API} free, and a fresh evidence directory {self.out}")
         for tool in ("sshpass", "go"):
@@ -455,7 +461,7 @@ class Session:
             return
         if not STATUS.parent.is_dir():
             raise Abort(f"missing: {STATUS.parent}")
-        for name in ("logs", "out", "private-home/.config/fogcast", "private-home/.local/share", "private-home/bin"):
+        for name in ("logs", "out", "private-home/.config/fogcast", "private-home/bin"):
             (self.out / name).mkdir(parents=True)
         (self.out / "verdict").write_text("NOTSTARTED\n")
         self.logging = True
@@ -505,12 +511,15 @@ class Session:
         self.note("LOCAL", f"write {self.config} (mode 0600, removed at exit): target de25 at http://{ADDRESS}:8182, "
                            f"target_id {TARGET_ID}, the agent credential just read (never printed), remote_input enabled")
         home = self.out / "private-home"
-        env = {**os.environ, "HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config"),
-               "XDG_DATA_HOME": str(home / ".local/share"), "FOGCAST_RECORDING_DIR": str(self.out / "out/recordings")}
         command = [str(home / "bin/fogcast-api"), "--config", str(self.config), "--listen", API, "--headless"]
+        self.note("LOCAL", "the private host's library (XDG_DATA_HOME), which will hold a copy of bench.img, is a "
+                           "temporary directory outside the evidence, removed at exit")
         self.note("KIT via private host", " ".join(command) + "  (background; ended by its PID at exit)")
         if self.dry:
             return
+        self.library = Path(tempfile.mkdtemp(prefix="de25-pcp5-quake-library-"))
+        env = {**os.environ, "HOME": str(home), "XDG_CONFIG_HOME": str(home / ".config"),
+               "XDG_DATA_HOME": str(self.library), "FOGCAST_RECORDING_DIR": str(self.out / "out/recordings")}
         if not re.fullmatch(r"[A-Za-z0-9._~-]{32,256}", token):
             raise Abort("could not read a valid J8G API credential")
         self.config.touch(mode=0o600)
@@ -579,7 +588,11 @@ class Session:
         return {item.get("package_id") for item in listed["packages"] if isinstance(item, dict)}
 
     def admit(self):
-        self.on_kit_before = self.package_id in self.kit_packages()
+        try:
+            self.on_kit_before = self.package_id in self.kit_packages()
+        except (Abort, OSError, ValueError) as error:
+            self.notes.append(f"the kit's package list was not readable before the install ({str(error)[:120]}); "
+                              "the package will not be removed")
         self.admitted = True
         installed = self.cli("core-install", self.args.package, dry={"package_id": self.package_id})
         if installed.get("package_id") != self.package_id:
@@ -665,6 +678,7 @@ class Session:
         # A new entry has no saved disk. One left by an earlier run would be booted in place of the fixture.
         self.kit(f"test ! -e {delta_directory(game)}", timeout=20, tries=2)
         self.launched = True
+        self.launches += 1
         response = self.api("POST", "/api/v1/session/launch", {"game_id": game, "target": TARGET}, timeout=180,
                             dry={"state": "active"})
         if response.get("state") != "active":
@@ -774,6 +788,8 @@ class Session:
         removal call only; a refusal is reported and the package left installed."""
         if not self.admitted or self.args.keep_installed:
             return ""
+        if self.on_kit_before is None:
+            return "package left installed on the kit (not known whether it was there before)"
         if self.on_kit_before:
             return "package was on the kit before this run and was left there"
         if not self.dry and self.package_id not in self.kit_packages():
@@ -821,7 +837,9 @@ class Session:
 
         restored, left = False, ""
         if self.claimed and (self.host is not None or self.dry):
-            stopped = attempt("final Stop", lambda: self.final_stop() or True)
+            # With no launch sent there is no session of this run to stop: the restore check's
+            # runtime-idle and lease-free checks decide alone.
+            stopped = attempt("final Stop", lambda: self.final_stop() or True) if self.launches else True
             if stopped:
                 for name, record in self.arms.items():
                     if "launched" in record and not record.get("read") and not self.dry:
@@ -846,9 +864,16 @@ class Session:
                 self.host.kill()
         if self.config is not None and not self.dry:
             self.config.unlink(missing_ok=True)   # it holds the agent credential
+        if self.library is not None:
+            shutil.rmtree(self.library, ignore_errors=True)      # it holds a copy of the private fixture
+            if self.library.exists():
+                self.notes.append(f"the private host's library could not be removed: {self.library}")
         if not self.claimed:
             return 3
         measured = (self.dry or all(self.arms.get(name, {}).get("complete") for name in self.arm_names())) and not failure
+        if self.launches:
+            left = "; ".join(filter(None, (left, f"bench.img media and {self.launches} saved-disk delta(s) left on the "
+                                                 "kit: FogCast has no removal for them")))
         if left:
             self.notes.append(left)
         self.results.update(restored=restored, measured=measured, problems=problems, notes=self.notes)
