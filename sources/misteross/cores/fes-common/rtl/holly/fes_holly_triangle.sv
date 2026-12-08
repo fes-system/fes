@@ -1,6 +1,6 @@
 // Generates covered fragments for one tile. Vertices use signed 12.14 or
 // 18.8 tile-local coordinates, with unsigned 32-bit reciprocal depth.
-module fes_holly_triangle (
+module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
     input  logic clk, reset, visibility_rows, discard_rows,
     input  logic tri_valid, clip_rows, skip_depth, wide_coordinates,
     input logic [9:0] span_first,
@@ -12,6 +12,8 @@ module fes_holly_triangle (
     input  logic fragment_ready,
     output logic [4:0] fragment_x, fragment_y,
     output logic [31:0] fragment_depth,
+    output logic fragment_pair,
+    output logic [31:0] fragment_depth_pair,
     output logic [34:0] triangle_area,
     output logic [2:0][34:0] fragment_weights,
     output logic mip_setup_valid,
@@ -55,6 +57,9 @@ module fes_holly_triangle (
     logic negative;
     plane_t signed_quotient, depth_row, depth_value, depth_dx, depth_dy, next_row_depth;
     logic advance, new_row;
+    logic row_pair_enabled;
+    logic [2:0] covered_next;
+    wire pair_advance = advance && fragment_pair;
 
     // Use all subpixel weight bits for triangles whose area fits the
     // interpolation interface. An inside edge is bounded by the area.
@@ -79,8 +84,17 @@ module fes_holly_triangle (
     assign new_row = &fragment_x;
     assign next_row_depth = depth_row + depth_dy;
     // Q12 coefficients each truncate toward zero. Saturate after interpolation.
-    assign fragment_depth = depth_value[80] ? 32'b0 :
-                            (|depth_value[79:44] ? 32'hffff_ffff : depth_value[43:12]);
+    function automatic logic [31:0] saturate_depth(input logic [80:12] p);
+        return p[80] ? 32'b0 : (|p[79:44] ? 32'hffff_ffff : p[43:12]);
+    endfunction
+    plane_t next_x_depth;
+    assign next_x_depth = depth_value + depth_dx;
+    assign fragment_depth = saturate_depth(depth_value[80:12]);
+    assign fragment_depth_pair = VIS_PAIR ? saturate_depth(next_x_depth[80:12]) : 32'd0;
+    // Scalar odd heads and single tails still use the original WALK.
+    // Sample eligibility with the row so it cannot change on a stalled beat.
+    assign fragment_pair = row_pair_enabled && fragment_valid && !fragment_x[0] &&
+                           fragment_x < last_x && (&covered_next);
     // Restoring radix four. The numerator has one leading zero, which
     // permits 41 identical steps for the signed 81-bit coefficient.
     assign shifted_remainder = {remainder, quotient[81:80]};
@@ -126,7 +140,8 @@ module fes_holly_triangle (
     plane_t depth_offset;
     assign mip_area = area;
     assign mip_setup_valid = state == DEPTH_PRODUCTS && coefficient == 0;
-    wire end_row = clip_rows ? fragment_x == last_x : new_row;
+    wire end_row = clip_rows ? (fragment_x == last_x ||
+                                (fragment_pair && (fragment_x | 5'd1) == last_x)) : new_row;
     // scan_y is the first row not yet written. Consume older rows without
     // waiting for the scan to finish, never reading the slot being written.
     wire row_available = !scanning || fragment_y < scan_y;
@@ -221,6 +236,9 @@ module fes_holly_triangle (
         assign mip_dy[OPPOSITE] = edge_dy[i][27:0];
         assign fragment_weights[OPPOSITE] = large_area ? scale_weight(edge_value[i][46:6]) : edge_value[i][34:0];
         assign covered[i] = !edge_value[i][46] && (edge_value[i] != 0 || top_left[i]);
+        edge_t next_x_edge;
+        assign next_x_edge = edge_value[i] + edge_dx[i];
+        assign covered_next[i] = VIS_PAIR && !next_x_edge[46] && (next_x_edge != 0 || top_left[i]);
         // The narrow per-pixel slopes are sign-extended coordinate deltas.
         // Keep their low bits so the three oriented gradients still sum to
         // zero. The origin and wide-coordinate path keep their existing scale.
@@ -311,7 +329,7 @@ module fes_holly_triangle (
                     edge_row[i] <= edge_row[i] + edge_dy[i];
                     edge_value[i] <= edge_row[i] + edge_dy[i];
                 end else begin
-                    edge_value[i] <= edge_value[i] + edge_dx[i];
+                    edge_value[i] <= edge_value[i] + (pair_advance ? edge_dx[i] <<< 1 : edge_dx[i]);
                 end
             end
         end
@@ -384,7 +402,7 @@ module fes_holly_triangle (
                 depth_row <= next_row_depth;
                 depth_value <= next_row_depth;
             end else begin
-                depth_value <= depth_value + depth_dx;
+                depth_value <= pair_advance ? depth_value + (depth_dx <<< 1) : next_x_depth;
             end
         end
     end
@@ -395,6 +413,7 @@ module fes_holly_triangle (
             fragment_x <= 0;
             fragment_y <= 0;
             coefficient <= 0;
+            row_pair_enabled <= 0;
         end else begin
             case (state)
                 IDLE: if (tri_valid) begin
@@ -404,6 +423,7 @@ module fes_holly_triangle (
                     vx <= tri_x;
                     vy <= tri_y;
                     vz <= tri_depth;
+                    row_pair_enabled <= 0;
                     state <= EDGE_DELTA;
                 end
                 EDGE_DELTA: state <= EDGE_PRODUCTS;
@@ -433,6 +453,7 @@ module fes_holly_triangle (
                         fragment_x <= row_left[4:0];
                         last_x <= row_end[4:0] - 1'b1;
                         offset_x <= row_left[4:0];
+                        row_pair_enabled <= VIS_PAIR && visibility_rows && scrub[5];
                         // Keep the exact X offset for rows that start at
                         // the same column. A new offset seeds the leading
                         // one with dx and evaluates only the remaining bits.
@@ -453,7 +474,7 @@ module fes_holly_triangle (
                 end
                 ROW_START: state <= WALK;
                 WALK: if (advance) begin
-                    fragment_x <= fragment_x + 1'b1;
+                    fragment_x <= fragment_x + (fragment_pair ? 5'd2 : 5'd1);
                     if (skip_depth && fragment_x == last_x) state <= IDLE;
                     else if (end_row) begin
                         fragment_y <= fragment_y + 1'b1;

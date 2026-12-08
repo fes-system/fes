@@ -13,7 +13,10 @@ module fes_holly_depth_tb;
     logic [46:0] mip_area;
     logic signed [2:0][27:0] mip_dx, mip_dy;
     wire unused = &{1'b0, triangle_area, fragment_weights, mip_setup_valid, mip_area, mip_dx, mip_dy};
-    fes_holly_triangle dut (.visibility_rows(1'b1), .discard_rows(1'b0),
+    logic unused_pair;
+    logic [31:0] unused_pair_depth;
+    fes_holly_triangle dut (
+        .fragment_pair(unused_pair), .fragment_depth_pair(unused_pair_depth),.visibility_rows(1'b1), .discard_rows(1'b0),
         .skip_depth(1'b0), .wide_coordinates(1'b0), .span_first('0), .span_last_x('0), .*);
 
     int cycle = 0, fragments = 0;

@@ -18,7 +18,10 @@ module fes_holly_visibility_tb;
     logic [31:0] depths[1024];
 
     initial forever #1ns clk = !clk;
+    logic unused_pair;
+    logic [31:0] unused_pair_depth;
     fes_holly_triangle dut (
+        .fragment_pair(unused_pair), .fragment_depth_pair(unused_pair_depth),
         .clk, .reset, .visibility_rows, .discard_rows, .tri_valid,
         .clip_rows(1'b1), .skip_depth(1'b0), .wide_coordinates(1'b0),
         .span_first(10'd0), .span_last_x(5'd31), .tri_ready, .tri_x, .tri_y, .tri_depth,

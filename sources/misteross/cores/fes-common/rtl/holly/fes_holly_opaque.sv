@@ -47,7 +47,9 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
     localparam logic [1:0] TRIANGLE = 1;
     logic draw, tri_ready, fragment_valid, tile_ready, tile_valid, submit_triangle, mip_metric_ready;
     logic [4:0] fragment_x, fragment_y;
-    logic [31:0] fragment_depth;
+    logic [31:0] fragment_depth, fragment_depth_pair;
+    logic fragment_pair;
+    localparam bit VIS_PAIR = TEXTURES && TAG_LANES == 4;
     logic [15:0] triangle_color;
     logic triangle_depth_equal;
     logic [2:0][34:0] fragment_weights;
@@ -103,11 +105,11 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
     logic mip_setup_valid;
     logic [46:0] mip_area;
     logic signed [2:0][27:0] mip_dx, mip_dy;
-    fes_holly_triangle triangle (
+    fes_holly_triangle #(.VIS_PAIR(VIS_PAIR)) triangle (
         .clk, .reset, .visibility_rows(visibility_pass),
         .discard_rows(cmd_valid && cmd_ready && cmd_op != TRIANGLE), .tri_valid(submit_triangle), .clip_rows(!resolve_pass), .skip_depth(resolve_pass), .span_first(resolve ? span_first : 10'd0), .span_last_x, .tri_ready, .tri_x, .tri_y, .tri_depth,
         .fragment_valid, .fragment_ready, .wide_coordinates, .mip_setup_valid, .mip_area, .mip_dx, .mip_dy,
-        .fragment_x, .fragment_y, .fragment_depth, .triangle_area, .fragment_weights
+        .fragment_x, .fragment_y, .fragment_depth, .fragment_pair, .fragment_depth_pair, .triangle_area, .fragment_weights
     );
 
     if (TEXTURES) begin : texture_raster
@@ -296,10 +298,11 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
                 texture_busy, texture_input_ready, shaded_x, shaded_y, shaded_depth} = '0;
     end
 
-    fes_holly_tile #(.BLENDING(TEXTURES), .DEPTH_PLANE(0), .TAG_LANES(TAG_LANES)) tile_buffer (
+    fes_holly_tile #(.BLENDING(TEXTURES), .DEPTH_PLANE(0), .TAG_LANES(TAG_LANES), .VIS_PAIR(VIS_PAIR)) tile_buffer (
         .clk, .reset, .dither, .cmd_valid(tile_valid), .cmd_ready(tile_ready),
         .cmd_op(draw ? ((visibility_pass || resolve_pass) ? 2'd3 : TRIANGLE) : cmd_op),
         .visibility(visibility_pass), .primitive_tag(active_tag), .tag_read, .tag_address, .tag_data,
+        .cmd_visibility_pair(draw && visibility_pass && fragment_pair), .cmd_depth_pair(fragment_depth_pair),
         .cmd_x(draw ? (textured && !visibility_pass ? shaded_x : fragment_x) : cmd_x),
         .cmd_y(draw ? (textured && !visibility_pass ? shaded_y : fragment_y) : cmd_y),
         .cmd_color(draw ? triangle_color : cmd_color),

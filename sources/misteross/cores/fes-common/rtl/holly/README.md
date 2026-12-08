@@ -33,6 +33,13 @@ calculation begins at its most significant set bit, with the same integer
 arithmetic and depth rounding. Once the depth-floor scrub finishes, a row
 with a retained offset or a new first column of 0 or 1 can enter the walker
 directly without a separate accumulator-load cycle.
+The Dreamcast frame can issue two aligned covered pixels from the same
+opaque visibility row in one clock. Depth and placeholder color use
+separate banks for even and odd pixels. The existing four-way owner
+store preserves tag scan order. Unpaired, uncovered, and nonvisibility
+work stays scalar, as do the standalone opaque and tile configurations.
+The `test-visibility_pair` target compares scalar and paired depth and
+owner updates, including ties, stalls, and cancellation.
 Once visibility has visited a complete row, it retains a conservative lower
 bound for that row's stored depth. Later spans skip the per-pixel test when
 their maximum depth is strictly below that bound. The bound is reset between

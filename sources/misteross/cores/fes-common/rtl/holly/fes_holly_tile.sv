@@ -1,10 +1,12 @@
 // One 32x32 tile with unsigned reciprocal depth and optional ARGB accumulation.
-module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 1, parameter int TAG_LANES = 1) (
+module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 1, parameter int TAG_LANES = 1, parameter bit VIS_PAIR = 0) (
     input  logic               clk, reset, dither,
     input  logic               cmd_valid,
     output logic               cmd_ready,
     input  logic [1:0]         cmd_op,
     input  logic               visibility,
+    input  logic               cmd_visibility_pair,
+    input  logic [31:0]        cmd_depth_pair,
     input  logic [26:0]        primitive_tag,
     input logic tag_read,
     input logic [9:0] tag_address,
@@ -77,7 +79,23 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
     end
 
     if (BLENDING) begin : alpha_blending
-        (* ramstyle = "M20K, no_rw_check" *) logic [31:0] depths [1024];
+        wire pair_accepted = VIS_PAIR && accepted && fast_cmd && visibility && cmd_visibility_pair;
+        logic fast_pair;
+        logic [31:0] pair_depth, pair_old_depth;
+        wire pair_write = VIS_PAIR && !reset && fast_pair &&
+                          (pair_depth > pair_old_depth || (depth_equal && pair_depth == pair_old_depth));
+        always_ff @(posedge clk) begin
+            fast_pair <= !reset && pair_accepted;
+            if (pair_accepted) pair_depth <= cmd_depth_pair;
+        end
+`ifdef VERILATOR
+        assert property (@(posedge clk) disable iff (reset)
+            pair_accepted |-> !cmd_x[0] && TAG_LANES == 4);
+        assert property (@(posedge clk) disable iff (reset)
+            pair_write |-> !address[0] && fast_pending && fast_visibility && !fog_resolve);
+        assert property (@(posedge clk) disable iff (reset)
+            pair_write |-> !(write_enable && color_address[0]));
+`endif
         logic [1:0][31:0] read_color;
         logic [3:0] drain_dither;
         logic drain_pending;
@@ -103,19 +121,64 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
         // Only the active bank participates in visibility, resolve and
         // blending. The other bank can stream completed colors independently.
         for (genvar bank = 0; bank < 2; ++bank) begin : colors
-            (* ramstyle = "M20K, no_rw_check" *) logic [31:0] pixels [1024];
             wire render_read = read_enable && draw_bank == 1'(bank);
             wire output_read = drain_read && drain_bank == 1'(bank);
+            wire [9:0] color_read_address = output_read ? drain_address : command_address;
+            if (!VIS_PAIR) begin : scalar
+                (* ramstyle = "M20K, no_rw_check" *) logic [31:0] pixels [1024];
+                always_ff @(posedge clk) begin
+                    if (render_read || output_read)
+                        read_color[bank] <= pixels[color_read_address];
+                    if (write_enable && draw_bank == 1'(bank))
+                        pixels[color_address] <= write_color;
+                end
+            end else begin : paired
+                logic parity_q;
+                logic [1:0][31:0] color_q;
+                always_ff @(posedge clk)
+                    if (render_read || output_read) parity_q <= color_read_address[0];
+                assign read_color[bank] = color_q[parity_q];
+                for (genvar parity = 0; parity < 2; ++parity) begin : lane
+                    (* ramstyle = "M20K, no_rw_check" *) logic [31:0] pixels [512];
+                    wire scalar_bank_write = write_enable && draw_bank == 1'(bank) && color_address[0] == 1'(parity);
+                    wire pair_bank_write = parity == 1 && pair_write && draw_bank == 1'(bank);
+                    wire [8:0] bank_write_address = pair_bank_write ? address[9:1] : color_address[9:1];
+                    always_ff @(posedge clk) begin
+                        if ((render_read || output_read) && color_read_address[0] == 1'(parity))
+                            color_q[parity] <= pixels[color_read_address[9:1]];
+                        if (scalar_bank_write || pair_bank_write)
+                            pixels[bank_write_address] <= write_color;
+                    end
+                end
+            end
+        end
+        if (!VIS_PAIR) begin : scalar_depth
+            (* ramstyle = "M20K, no_rw_check" *) logic [31:0] depths [1024];
+            assign pair_old_depth = 0;
             always_ff @(posedge clk) begin
-                if (render_read || output_read)
-                    read_color[bank] <= pixels[output_read ? drain_address : command_address];
-                if (write_enable && draw_bank == 1'(bank))
-                    pixels[color_address] <= write_color;
+                if (read_enable) pixel_depth <= depths[command_address];
+                if (!reset && depth_write) depths[address] <= write_depth;
+            end
+        end else begin : paired_depth
+            logic parity_q;
+            logic [1:0][31:0] depth_q;
+            always_ff @(posedge clk)
+                if (read_enable) parity_q <= command_address[0];
+            assign pixel_depth = depth_q[parity_q];
+            assign pair_old_depth = depth_q[1];
+            for (genvar parity = 0; parity < 2; ++parity) begin : lane
+                (* ramstyle = "M20K, no_rw_check" *) logic [31:0] depths [512];
+                wire scalar_bank_write = !reset && depth_write && address[0] == 1'(parity);
+                wire pair_bank_write = parity == 1 && pair_write;
+                always_ff @(posedge clk) begin
+                    if (read_enable && (command_address[0] == 1'(parity) || (parity == 1 && pair_accepted)))
+                        depth_q[parity] <= depths[command_address[9:1]];
+                    if (scalar_bank_write || pair_bank_write)
+                        depths[address[9:1]] <= pair_bank_write ? pair_depth : write_depth;
+                end
             end
         end
         always_ff @(posedge clk) begin
-            if (read_enable) pixel_depth <= depths[command_address];
-            if (!reset && depth_write) depths[address] <= write_depth;
             if (drain_read) drain_dither <= {drain_address[6:5], drain_address[1:0]};
             if (reset) drain_pending <= 0;
             else if (drain_read || pixel_ready) drain_pending <= drain_read;
@@ -140,15 +203,17 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
         end else begin : banked_owner
             for (genvar n = 0; n < 4; n++) begin : bank
                 (* ramstyle = "M20K, no_rw_check" *) logic [27:0] owners [256];
+                wire scalar_bank_write = !reset && depth_write && address[1:0] == 2'(n);
+                wire pair_bank_write = (n % 2) != 0 && pair_write && address[1] == (n >= 2);
                 always_ff @(posedge clk) begin
                     if (tag_read) tag_data[n] <= owners[tag_address[9:2]];
-                    if (!reset && depth_write && address[1:0] == 2'(n))
-                        owners[address[9:2]] <= {fast_write, write_tag};
+                    if (scalar_bank_write || pair_bank_write)
+                        owners[address[9:2]] <= {pair_bank_write || fast_write, write_tag};
                 end
             end
 `ifdef VERILATOR
             assert property (@(posedge clk) disable iff (reset)
-                tag_read |-> tag_address[1:0] == 0 && !depth_write);
+                tag_read |-> tag_address[1:0] == 0 && !depth_write && !pair_write);
 `endif
         end
         wire unused_color = &{1'b0, cmd_color};
@@ -207,7 +272,7 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
         always_ff @(posedge clk) if (accepted) color <= cmd_color;
         logic unused;
         assign tag_data = 0;
-        assign unused = &{1'b0, tag_read, tag_address, primitive_tag, cmd_blend, cmd_argb,
+        assign unused = &{1'b0, tag_read, tag_address, primitive_tag, cmd_blend, cmd_argb, cmd_visibility_pair, cmd_depth_pair,
                           dither, draw_bank, drain_bank, drain_read, drain_address, cmd_additive,
                           cmd_fog_mode, fog_table_wstrb, fog_rgb, fog_density, fog_table_data,
                           fog_table_word, fast_resolve};
