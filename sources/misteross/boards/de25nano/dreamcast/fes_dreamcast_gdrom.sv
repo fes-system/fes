@@ -211,9 +211,26 @@ module fes_dreamcast_gdrom (
     logic [31:0] vblank_in_tick, vblank_out_tick;
     logic [4:0] boot_length, boot_committed_length;
     logic boot_full;
-    // Keep this small diagnostic bank in logic. The slot/value/strobe stage
-    // separates reset-sensitive capture state from the bank's write inputs.
-    (* ramstyle = "logic" *) logic [127:0] boot_history [0:15];
+    // One staged 128-bit event writes all four word banks atomically.
+    // Read only committed slots, so a valid read cannot alias the pending write.
+    wire boot_history_select = &trace_index[7:6];
+    wire boot_history_read = !reset && host_read && host_address == 'h30 &&
+        boot_history_select && {1'b0, trace_index[5:2]} < boot_committed_length;
+    logic [3:0][31:0] boot_history_word;
+    logic [1:0] boot_history_bank;
+    logic boot_history_response;
+    logic [31:0] host_other_readdata;
+    assign host_readdata = boot_history_response ?
+        boot_history_word[boot_history_bank] : host_other_readdata;
+    for (genvar bank = 0; bank < 4; bank++) begin : gen_boot_history
+        (* ramstyle = "M20K" *) logic [31:0] words [0:15];
+        always_ff @(posedge clk) begin
+            if (boot_pending)
+                words[boot_pending_slot] <= boot_pending_value[bank * 32 +: 32];
+            if (boot_history_read && trace_index[1:0] == 2'(bank))
+                boot_history_word[bank] <= words[trace_index[5:2]];
+        end
+    end
     (* preserve *) logic boot_pending;
     (* preserve *) logic [3:0] boot_pending_slot;
     (* preserve *) logic [127:0] boot_pending_value;
@@ -294,7 +311,6 @@ module fes_dreamcast_gdrom (
             boot_pending_value <= {trace_fb_size, trace_fb_control,
                 vblank_in_count[14:0], vblank_out_count[14:0], trace_video_events[1:0], ticks};
         end
-        if (boot_pending) boot_history[boot_pending_slot] <= boot_pending_value;
     end
 
     always_comb
@@ -319,8 +335,7 @@ module fes_dreamcast_gdrom (
             8'had: selected_trace = aica_mailbox;
             8'hae: selected_trace = {30'b0, aica_fault, aica_running};
             8'haf: selected_trace = aica_fault_op;
-            8'b11??????: selected_trace = {1'b0, trace_index[5:2]} < boot_committed_length
-                ? boot_history[trace_index[5:2]][{trace_index[1:0],5'b0} +: 32] : '0;
+            8'b11??????: selected_trace = '0; // invalid slot or synchronous history read
             default: selected_trace = trace_data;
         endcase
 
@@ -350,7 +365,9 @@ module fes_dreamcast_gdrom (
         if (reset) begin
             host_readdatavalid <= 0;
             host_writeresponsevalid <= 0;
-            host_readdata <= 0;
+            host_other_readdata <= 0;
+            boot_history_response <= 0;
+            boot_history_bank <= '0;
             trace_index <= 0;
             c2_snapshot <= 0;
         end else begin
@@ -362,18 +379,20 @@ module fes_dreamcast_gdrom (
                     c2_snapshot <= trace_c2dma;
             end
             if (host_read) begin
+                boot_history_response <= boot_history_read;
+                if (boot_history_read) boot_history_bank <= trace_index[1:0];
                 case (host_address)
-                    'h00: host_readdata <= 32'h44434731; // DCG1
-                    'h04: host_readdata <= {epoch, 12'b0, aica_native, dma_pending, state == REQUEST, running};
-                    'h08: host_readdata <= {request_token, 9'b0, request_info};
-                    'h0c: host_readdata <= request_data;
-                    'h1c: host_readdata <= consumed;
-                    'h28: host_readdata <= {3'b0, request_address};
-                    'h30: host_readdata <= selected_trace;
-                    'h34: host_readdata <= trace_status;
-                    'h38: host_readdata <= trace_identity;
-                    'h3c: host_readdata <= {last_menu_buttons, menu_input[15:0]};
-                    default: host_readdata <= 0;
+                    'h00: host_other_readdata <= 32'h44434731; // DCG1
+                    'h04: host_other_readdata <= {epoch, 12'b0, aica_native, dma_pending, state == REQUEST, running};
+                    'h08: host_other_readdata <= {request_token, 9'b0, request_info};
+                    'h0c: host_other_readdata <= request_data;
+                    'h1c: host_other_readdata <= consumed;
+                    'h28: host_other_readdata <= {3'b0, request_address};
+                    'h30: host_other_readdata <= selected_trace;
+                    'h34: host_other_readdata <= trace_status;
+                    'h38: host_other_readdata <= trace_identity;
+                    'h3c: host_other_readdata <= {last_menu_buttons, menu_input[15:0]};
+                    default: host_other_readdata <= 0;
                 endcase
             end
         end

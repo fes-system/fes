@@ -531,6 +531,28 @@ public:
         tick();
         dut_.trace_video_events = 0;
         assert(word(0xa1) == 0x81 && word(0xc3) == 0x1413b53f && word(0xc7) == 0);
+
+        // The newly staged slot is still hidden at the exact edge the RAM
+        // writes it. The next accepted request can see the same full word.
+        write(0x2c, 0xc7);
+        dut_.trace_video_events = 2;
+        dut_.trace_fb_size = 0x1413b93f;
+        tick();
+        dut_.trace_video_events = 0;
+        assert(read(0x30) == 0);
+        assert(read(0x30) == 0x1413b93f);
+
+        // A published slot remains readable while another slot writes.
+        // Idle and index-select edges keep the prior read data available.
+        write(0x2c, 0xc3);
+        dut_.trace_video_events = 2;
+        dut_.trace_fb_size = 0x1413bd3f;
+        tick();
+        dut_.trace_video_events = 0;
+        assert(read(0x30) == 0x1413b53f);
+        write(0x2c, 0xcb);
+        assert(!dut_.host_readdatavalid && dut_.host_readdata == 0x1413b53f);
+        assert(read(0x30) == 0x1413bd3f);
     }
 
     void check_on_demand_scanout() {

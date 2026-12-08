@@ -175,7 +175,7 @@ TRACE_WRITE_SOURCES = {
     'dreamcast/fes_dreamcast_pvr_config.sv': 'fcca19f5f0a3b20593b5f8e5a55f81f40acd019dd0c97493e7422091a57577ed',
     'dreamcast/fes_holly_frame.sv': '22d669267f8a10ce7d6b3742d2f98595639dadae2ba6767b762ef424b6610a29',
     'dreamcast/fes_sh4_bram_system.sv': 'a81baa92dd2b5981efa20569cf433518c9f8475433de293f0e0df27b0d975242',
-    'dreamcast/fes_dreamcast_gdrom.sv': '152b84f98fa5ddbf813dbe03a46c87cfd4d383555d908fc580f05ea4b5ab29c6',
+    'dreamcast/fes_dreamcast_gdrom.sv': '9e0386e76fb2a38b4d6892191f45ff7e0e7b78eadc6e74cfe984aca1605afd38',
 }
 REPLICATED_TRACE_SOURCES = {
     'dreamcast/fes_holly_ta.sv': '12b278b7ce49e75d6eeccb8848b115db161e543cf85f8ac289baff9baebbee7d',
