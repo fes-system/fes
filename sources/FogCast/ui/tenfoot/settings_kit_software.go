@@ -8,11 +8,11 @@ import (
 // kitSoftwareView is the Settings view of kit software against the channel.
 // State is one of none, current, available or pending.
 type kitSoftwareView struct {
-	State           string
-	Version         string
-	SelectedVersion string
-	Automatic       bool
-	Reason          string
+	State          string
+	Version        string
+	RunningVersion string
+	Automatic      bool
+	Reason         string
 }
 
 // kitSoftwareService installs the channel's kit software through the kit's
@@ -92,7 +92,7 @@ func (a *App) settingsKitSoftwareValueLocked() string {
 		return "Select to check"
 	}
 	view := a.kitSoftwareView
-	current := strings.TrimSpace(view.SelectedVersion)
+	current := strings.TrimSpace(view.RunningVersion)
 	if current == "" {
 		current = "Unknown"
 	}

@@ -38,9 +38,9 @@ type SoftwareState string
 const (
 	// SoftwareNone: the channel publishes no kit software for this board.
 	SoftwareNone SoftwareState = "none"
-	// SoftwareCurrent: the kit already selects the channel's newest release.
+	// SoftwareCurrent: the kit already runs the channel's newest release.
 	SoftwareCurrent SoftwareState = "current"
-	// SoftwareAvailable: the channel's newest release differs from the selection.
+	// SoftwareAvailable: the channel's newest release differs from the running one.
 	SoftwareAvailable SoftwareState = "available"
 	// SoftwarePending: the supervisor holds a queued or running activation.
 	SoftwarePending SoftwareState = "pending"
@@ -52,15 +52,18 @@ type SoftwareOffer struct {
 	State    SoftwareState
 	SourceID string
 	Entry    corecatalog.SoftwareV2
-	// Board is the selected release's manifest board, the value kit_software
+	// Board is the running release's manifest board, the value kit_software
 	// entries carry as platform. BaseContract and Architecture are the
-	// selected release's, which the base image accepts exactly.
-	Board           string
-	BaseContract    string
-	Architecture    string
-	SelectedID      string
-	SelectedVersion string
-	PendingID       string
+	// running release's, which the base image accepts exactly. The running
+	// release is the active bundle: after an image change the supervisor
+	// runs the new image's factory release while it holds back a selection
+	// built for the old base.
+	Board          string
+	BaseContract   string
+	Architecture   string
+	RunningID      string
+	RunningVersion string
+	PendingID      string
 	// Automatic is true when installing Entry only moves the kit forward
 	// along its channel: the kit runs its base image's factory release, or an
 	// older release of the same channel. A release the kit already tried
@@ -77,17 +80,21 @@ const factoryVersionPrefix = "factory-"
 // for another base contract, or one in unusable (a bundle already found to
 // be built for another base), is passed over for the next newest.
 func PlanKitSoftware(sources []SourceState, status softwarecontrol.Status, releases []software.Release, unusable map[string]bool) (SoftwareOffer, error) {
-	offer := SoftwareOffer{State: SoftwareNone, SelectedID: status.Selected}
+	running := status.ActiveBundle
+	if !software.ValidID(running) {
+		running = status.Selected
+	}
+	offer := SoftwareOffer{State: SoftwareNone, RunningID: running}
 	for _, release := range releases {
-		if release.ID == status.Selected {
+		if release.ID == running {
 			offer.Board = release.Manifest.Board
 			offer.BaseContract = release.Manifest.BaseContract
 			offer.Architecture = release.Manifest.Architecture
-			offer.SelectedVersion = release.Manifest.Version
+			offer.RunningVersion = release.Manifest.Version
 		}
 	}
 	if offer.Board == "" {
-		return offer, errors.New("selected kit software is not in the kit's release inventory")
+		return offer, errors.New("running kit software is not in the kit's release inventory")
 	}
 	if status.Pending != nil {
 		offer.PendingID = status.Pending.Candidate
@@ -128,7 +135,7 @@ func PlanKitSoftware(sources []SourceState, status softwarecontrol.Status, relea
 		offer.State = SoftwarePending
 		offer.Reason = "switch pending until the kit is idle"
 		return offer, nil
-	case offer.Entry.ID == status.Selected:
+	case offer.Entry.ID == running:
 		offer.State = SoftwareCurrent
 		return offer, nil
 	}
@@ -146,12 +153,12 @@ func PlanKitSoftware(sources []SourceState, status softwarecontrol.Status, relea
 			return offer, nil
 		}
 	}
-	if strings.HasPrefix(offer.SelectedVersion, factoryVersionPrefix) {
+	if strings.HasPrefix(offer.RunningVersion, factoryVersionPrefix) {
 		offer.Automatic = true
 		return offer, nil
 	}
 	for _, sw := range entries {
-		if sw.ID == status.Selected && softwareNewer(offer.Entry, sw) {
+		if sw.ID == running && softwareNewer(offer.Entry, sw) {
 			offer.Automatic = true
 			return offer, nil
 		}

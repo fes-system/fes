@@ -235,7 +235,10 @@ A kit whose software the supervisor manages also follows its update channel
 of the official catalog sources only; a community source never supplies kit
 software. It matches an entry's `platform` to the board of the running release
 (`de10-nano`, `de25-nano`) and takes the newest entry by `published_at` that
-the base image can run. A bundle's base contract names the exact base image, so
+the base image can run. The running release is the active bundle: after an
+image update the supervisor runs the new image's factory release and holds back
+a selection built for the old base, so Tenfoot plans for the new base. A
+bundle's base contract names the exact base image, so
 an entry may carry the manifest's `base_contract`; Tenfoot passes over an entry
 for another contract. Without that field it learns the contract from the
 downloaded bundle, refuses a bundle for another base before sending it to the

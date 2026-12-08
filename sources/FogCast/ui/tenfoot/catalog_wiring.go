@@ -903,11 +903,11 @@ func (l *launcherKitSoftware) Offer(ctx context.Context, refresh bool) (kitSoftw
 		return kitSoftwareView{}, err
 	}
 	return kitSoftwareView{
-		State:           string(offer.State),
-		Version:         offer.Entry.Version,
-		SelectedVersion: offer.SelectedVersion,
-		Automatic:       offer.Automatic,
-		Reason:          offer.Reason,
+		State:          string(offer.State),
+		Version:        offer.Entry.Version,
+		RunningVersion: offer.RunningVersion,
+		Automatic:      offer.Automatic,
+		Reason:         offer.Reason,
 	}, nil
 }
 

@@ -1,3 +1,5 @@
+//go:build !tamago
+
 package hostclient
 
 import (

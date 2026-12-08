@@ -712,9 +712,10 @@ that identity was rewritten. Host `GET /api/v1/health` adds a `host` identity
 `target.api_version` when the target is reachable. Authenticated target health
 also reports managed software independently of that sealed base-image record.
 Target health carries only `software.active_bundle`, `base_identity`,
-`selected` and `generation`, and the host forwards them as `target.software`;
-the operation journal, requester labels and diagnostic error strings stay on
-the target's `GET /v1/kit/software`. Before exposing a selection, the agent
+`selected` and `generation`, and the host forwards them as `target.software`.
+The operation journal, requester labels and diagnostic error strings are not on
+the health path: they come only from the target's `GET /v1/kit/software`, which
+the host forwards whole as `GET /api/v1/kit/software`. Before exposing a selection, the agent
 checks that the complete bounded supervisor response has an unambiguous,
 well-formed status envelope and no storage error. If it cannot do so, health
 retains only the active bundle and base identity supplied at launch. The
@@ -737,6 +738,32 @@ requirements. The base record's runtime commit does not identify a running
 replacement bundle. Source revisions describe provenance, not runtime
 compatibility. FES retains exact component pins, native input locks, hashes and
 release receipts for reproducibility and exact-artifact acceptance.
+
+The host also forwards kit software control. `GET /api/v1/kit/software` returns
+the supervisor status. `POST /api/v1/kit/software/releases` takes one bounded
+`application/octet-stream` bundle and the release ID it must have in
+`X-FES-Kit-Software-ID`; it installs the bundle without selecting it.
+`POST /api/v1/kit/software/activate` takes `{candidate, requester}`; the host
+reads the current generation, sends one activation with a fresh operation ID,
+and the supervisor switches at its next idle boundary. Neither route claims a
+lease.
+
+On a kit whose launcher the supervisor manages (`FES_SOFTWARE_MANAGED=1`),
+Tenfoot follows the kit software of its update channel through these routes.
+`catalogmanager.PlanKitSoftware` takes the board, base contract and
+architecture from the running release (the active bundle, which after an
+image change is the new image's factory release while the old selection is
+held back) and picks the newest `kit_software` entry for that board from
+enabled official sources. Entries that name another `base_contract`, and
+bundles already found to be built for another base, are passed over. The
+manager downloads the blob into its staging directory, checks its size and
+SHA-256, inspects the bundle against the entry and the running base, installs
+it and queues activation. Two minutes after start and then hourly, Tenfoot
+does this on its own when the kit runs its factory release or an older
+release of the same channel (requester `catalog-updater-auto`), at most once
+per entry per process. It never retries a release whose switch was recovered
+or cancelled. Settings > Kit software shows the offer and installs it on
+request (requester `catalog-updater`).
 
 Connection compatibility uses the target's existing `api_version` contract:
 the host supports exactly `v1`. Missing, malformed or unsupported versions

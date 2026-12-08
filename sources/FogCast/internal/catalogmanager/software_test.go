@@ -81,7 +81,11 @@ func TestPlanKitSoftware(t *testing.T) {
 	otherBase, otherBaseBytes := testSoftwareBundle(t, "de10-nano", "kit-2026.12.10", "fes-base-v2")
 	otherBaseEntry := entryFor(otherBase, "2026-12-10T00:00:00Z", otherBaseBytes)
 	otherBaseEntry.BaseContract = "fes-base-v2"
-	releases := []software.Release{factory, older, newer, operator}
+	// After an image change the supervisor runs the new image's factory
+	// release and holds back the old selection.
+	factoryV2, _ := testSoftwareBundle(t, "de10-nano", "factory-ba5e00000002", "fes-base-v2")
+	heldBack := softwarecontrol.Status{State: softwarecontrol.State{Selected: newer.ID}, ActiveBundle: factoryV2.ID, HeldBack: newer.ID}
+	releases := []software.Release{factory, older, newer, operator, factoryV2}
 	channel := []SourceState{sourceWith(true, olderEntry, newerEntry, de25Entry)}
 
 	for _, tc := range []struct {
@@ -107,6 +111,7 @@ func TestPlanKitSoftware(t *testing.T) {
 		{"community sources never ship kit software", []SourceState{sourceWith(false, newerEntry)}, softwarecontrol.Status{State: softwarecontrol.State{Selected: factory.ID}}, SoftwareNone, false, "", nil},
 		{"other boards are ignored", []SourceState{sourceWith(true, de25Entry)}, softwarecontrol.Status{State: softwarecontrol.State{Selected: factory.ID}}, SoftwareNone, false, "", nil},
 		{"another base contract is passed over", []SourceState{sourceWith(true, olderEntry, otherBaseEntry)}, softwarecontrol.Status{State: softwarecontrol.State{Selected: factory.ID}}, SoftwareAvailable, true, older.ID, nil},
+		{"a held-back selection plans for the running base", []SourceState{sourceWith(true, olderEntry, newerEntry, otherBaseEntry)}, heldBack, SoftwareAvailable, true, otherBase.ID, nil},
 		{"an unusable bundle is passed over", channel, softwarecontrol.Status{State: softwarecontrol.State{Selected: factory.ID}}, SoftwareAvailable, true, older.ID, map[string]bool{newer.ID: true}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
