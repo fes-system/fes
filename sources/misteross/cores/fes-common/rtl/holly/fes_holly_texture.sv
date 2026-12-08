@@ -178,12 +178,13 @@ module fes_holly_texture (
 
     function automatic logic [19:0] texture_index(input logic [9:0] x, y);
         logic [19:0] interleaved;
-        logic [9:0] major;
+        logic [9:0] major, major_uninterleaved;
         for (int i = 0; i < 10; ++i)
             interleaved[2*i+:2] = {x[i] & minor_mask[i], y[i] & minor_mask[i]};
         major = width_log > height_log ? x : y;
+        major_uninterleaved = major & ~minor_mask;
         return linear_texture ? ((20'(y) << width_log) | 20'(x)) :
-               interleaved | (20'(major & ~minor_mask) << minor_log);
+               interleaved | (20'(major_uninterleaved) << minor_log);
     endfunction
 
     function automatic logic [19:0] sample_coord(input logic signed [17:0] uv, input logic [3:0] size_log, input logic half_axis);
