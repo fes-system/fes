@@ -1460,8 +1460,7 @@ public:
 			const bool has_capture = std::any_of(ifaces.begin(), ifaces.end(), [](const SupportedInterface& item) {
 				return item.id == PC386CaptureID && item.major == 1 && item.minor == 0;
 			});
-			if (desc.core.id != "fes.pc386" || desc.target.platform != "de25_nano" ||
-				!has_session || !has_capture)
+			if (desc.target.platform != "de25_nano" || !has_session || !has_capture)
 				return {ErrorCode::unsupported_target,
 					"active package does not support DE25 CPU HDMI capture path", "menu"};
 			cleanup_previous = cpu_hdmi_active_;

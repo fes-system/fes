@@ -2801,6 +2801,7 @@ static void TestCpuHdmiRuntimeLifecycle()
 	hardware.core_info.descriptor.abi = {"fes.computer", 1, 1};
 	hardware.core_info.descriptor.interfaces = {
 		{"fes.video.session-display", 1, 0, true},
+		{"fes.pc386.machine", 1, 0, true},
 		{capture_interface, 1, 0, false},
 	};
 	hardware.supported.abis = {{"fes.computer", 1, 1, {
