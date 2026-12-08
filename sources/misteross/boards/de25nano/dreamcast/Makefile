@@ -84,6 +84,10 @@ test-aica-wet:
 		+define+FES_WET_OBSERVE --top-module aica_wet_tb --Mdir "$(BUILD)/aica-wet" \
 		$(AICA_SRC) $(AICA_WET_SRC) sim/aica_wet_tb.sv
 	"$(BUILD)/aica-wet/Vaica_wet_tb"
+	$(VERILATOR) $(VERILATOR_WAIVERS) --binary --timing --timescale 1ns/1ps --assert -Wall -j 2 \
+		-Wno-PINCONNECTEMPTY --top-module aica_dsp_memory_tb --Mdir "$(BUILD)/aica-wet-memory" \
+		$(SH4)/banked_dsp.sv sim/aica_dsp_memory_tb.sv
+	"$(BUILD)/aica-wet-memory/Vaica_dsp_memory_tb"
 
 
 test-aica-boot:
