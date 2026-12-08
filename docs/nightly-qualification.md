@@ -203,9 +203,27 @@ python3 scripts/nightly_catalog.py stage --store ~/fes-scratch/nightly-catalog/s
   --output ~/fes-scratch/nightly-catalog/staged/nightly-$(date -u +%Y%m%d)
 ```
 
+Kit software reaches nightly from the HIL baseline. The auto-promoter
+promotes a kit software bundle only after it passes kit smoke on the kits,
+and `kit-software` keeps a copy of the promoted bundle (promotion builds are
+pruned). `stage --kit-software` then publishes the newest ten kept bundles
+as `kit_software` entries. A kit moves forward on its own only from an entry
+the index still lists
+([kit software releases](kit-software-releases.md)):
+
+```sh
+python3 scripts/nightly_catalog.py kit-software --baseline ~/lander-hilq/current.json \
+  --history ~/fes-scratch/nightly-catalog/kit-software
+```
+
+and add `--kit-software ~/fes-scratch/nightly-catalog/kit-software` to
+`stage`. Each bundle is built over the baseline image, so kits on another
+base image download it, find it is not for them and pass over it. The
+entries carry no `base_contract` yet.
+
 `stage` verifies the feed against the pinned key through the certificate
 (`verify --delegated --check-blobs`) and prints the index digest and the
-cells it published. `upload --feed DIR --host HOST` copies a staged feed to
+cells and kit software it published. `upload --feed DIR --host HOST` copies a staged feed to
 a new `generations/nightly-gen-*` directory on the catalog origin and
 switches `v2/nightly` to it. Blobs are append-only: the new generation also
 hard-links every blob of the previous one, so a kit still holding the

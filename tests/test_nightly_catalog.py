@@ -1,3 +1,5 @@
+import hashlib
+import json
 from pathlib import Path
 import sys
 import subprocess
@@ -62,6 +64,66 @@ class NightlySpecTest(unittest.TestCase):
             nightly_catalog.nightly_spec(self.spec(SPEC.replace("org.fes.official", "org.example")), {})
         with self.assertRaises(ValueError):
             nightly_catalog.nightly_spec(self.spec(), {("de10_nano", "fes.sms"): {"archive": "/x"}})
+
+
+class KitSoftwareHistoryTest(unittest.TestCase):
+    """kit-software keeps each promoted baseline bundle; stage reads the newest."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.work = Path(tmp.name)
+        self.history = self.work / "history"
+
+    def promote(self, name, data, promoted_at, state="PROMOTED"):
+        build = self.work / name / "build"
+        (build / "ks").mkdir(parents=True)
+        (build / "ks/bundle.tar").write_bytes(data)
+        bundle_id = hashlib.sha256(name.encode()).hexdigest()
+        tx = self.work / name / "tx"
+        tx.mkdir()
+        (tx / "transaction.json").write_text(json.dumps(dict(
+            state=state, build_dir=str(build),
+            candidate=dict(bundle=bundle_id, bundle_sha256=hashlib.sha256(data).hexdigest()))))
+        current = self.work / name / "current.json"
+        current.write_text(json.dumps(dict(
+            baseline_transaction=str(tx), kit_sw=bundle_id, promoted_at=promoted_at,
+            host_commit="a" * 40, image_good="b" * 64)))
+        return current, bundle_id
+
+    def test_keeps_each_promoted_bundle_once(self):
+        current, bundle_id = self.promote("one", b"bundle-one", "2026-12-08T16:46:19.972214+02:00")
+        added = nightly_catalog.add_kit_software(current, self.history)
+        self.assertEqual(added, dict(added=True, id=bundle_id, published_at="2026-12-08T14:46:19Z"))
+        self.assertEqual((self.history / f"{bundle_id}.tar").read_bytes(), b"bundle-one")
+        self.assertFalse(nightly_catalog.add_kit_software(current, self.history)["added"])
+        rows = nightly_catalog.kit_software_rows(self.history)
+        self.assertEqual(rows, [dict(id=bundle_id, bundle=str(self.history / f"{bundle_id}.tar"),
+                                     published_at="2026-12-08T14:46:19Z")])
+
+    def test_refuses_an_unpromoted_or_altered_bundle(self):
+        current, _ = self.promote("rolled-back", b"x", "2026-12-08T10:00:00+00:00", state="SMOKING")
+        with self.assertRaises(ValueError):
+            nightly_catalog.add_kit_software(current, self.history)
+        current, bundle_id = self.promote("altered", b"y", "2026-12-08T10:00:00+00:00")
+        (self.work / "altered/build/ks/bundle.tar").write_bytes(b"z")
+        with self.assertRaises(ValueError):
+            nightly_catalog.add_kit_software(current, self.history)
+        self.assertFalse((self.history / f"{bundle_id}.tar").exists())
+
+    def test_stage_lists_only_the_newest(self):
+        ids = []
+        for day in range(1, 13):
+            current, bundle_id = self.promote(f"b{day}", f"b{day}".encode(), f"2026-12-{day:02d}T10:00:00+00:00")
+            nightly_catalog.add_kit_software(current, self.history)
+            ids.append(bundle_id)
+        rows = nightly_catalog.kit_software_rows(self.history)
+        self.assertEqual([r["id"] for r in rows], ids[-nightly_catalog.KIT_SOFTWARE_KEEP:])
+        bundle = self.history / f"{ids[-1]}.tar"
+        bundle.chmod(0o644)
+        bundle.write_bytes(b"corrupt")
+        with self.assertRaises(ValueError):
+            nightly_catalog.kit_software_rows(self.history)
 
 
 GNU_MV = subprocess.run(["mv", "--version"], capture_output=True).returncode == 0
