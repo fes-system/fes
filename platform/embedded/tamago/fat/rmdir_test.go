@@ -11,7 +11,7 @@ import (
 	"io/fs"
 	"testing"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/block"
+	"github.com/fes-system/fes/platform/embedded/tamago/block"
 )
 
 func TestRemoveDirEmptyLFNReclaimAndRefusals(t *testing.T) {

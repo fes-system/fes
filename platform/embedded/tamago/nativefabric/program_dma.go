@@ -5,7 +5,7 @@ import (
 	"context"
 	"errors"
 
-	cg "github.com/DeanoC/fes/platform/embedded/tamago/computer/generated"
+	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
 )
 
 const (

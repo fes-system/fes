@@ -14,7 +14,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/block"
+	"github.com/fes-system/fes/platform/embedded/tamago/block"
 )
 
 // Rename renames or moves an existing regular file or directory within the

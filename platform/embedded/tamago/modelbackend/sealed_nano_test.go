@@ -17,10 +17,10 @@ import (
 	"github.com/DeanoC/FogCast/corepackage"
 	"github.com/DeanoC/FogCast/ui/gfx"
 	"github.com/DeanoC/FogCast/ui/tenfoot"
-	"github.com/DeanoC/fes/platform/embedded/tamago/embeddedcontrol"
-	"github.com/DeanoC/fes/platform/embedded/tamago/fabricmodel"
-	"github.com/DeanoC/fes/platform/embedded/tamago/nativefabric"
-	"github.com/DeanoC/fes/platform/embedded/tamago/runtimeadmission"
+	"github.com/fes-system/fes/platform/embedded/tamago/embeddedcontrol"
+	"github.com/fes-system/fes/platform/embedded/tamago/fabricmodel"
+	"github.com/fes-system/fes/platform/embedded/tamago/nativefabric"
+	"github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission"
 )
 
 type sealedActorCPU struct {

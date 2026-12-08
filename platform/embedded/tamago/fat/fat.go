@@ -22,7 +22,7 @@ import (
 	"time"
 	"unicode/utf16"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/block"
+	"github.com/fes-system/fes/platform/embedded/tamago/block"
 )
 
 var ErrCorrupt = errors.New("invalid FAT32 volume")

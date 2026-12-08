@@ -7,8 +7,8 @@ import (
 
 	"github.com/DeanoC/FogCast/kitlease"
 	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/fes/platform/embedded/tamago/agentapi"
-	"github.com/DeanoC/fes/platform/embedded/tamago/mdns"
+	"github.com/fes-system/fes/platform/embedded/tamago/agentapi"
+	"github.com/fes-system/fes/platform/embedded/tamago/mdns"
 )
 
 // programTarget observes the single local launcher. Its immutable owner came

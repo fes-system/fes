@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	g "github.com/DeanoC/fes/platform/embedded/tamago/embeddedcontrol/generated"
-	"github.com/DeanoC/fes/platform/embedded/tamago/packagestore"
-	"github.com/DeanoC/fes/platform/embedded/tamago/scanout"
+	g "github.com/fes-system/fes/platform/embedded/tamago/embeddedcontrol/generated"
+	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/platform/embedded/tamago/scanout"
 )
 
 // Actual retained packages, service, drivers and secure C publication decoder;

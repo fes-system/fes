@@ -7,8 +7,8 @@ import (
 	"io/fs"
 
 	"github.com/DeanoC/FogCast/corecatalog"
-	"github.com/DeanoC/fes/platform/embedded/tamago/agentapi"
-	"github.com/DeanoC/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/platform/embedded/tamago/agentapi"
+	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
 )
 
 // ProgramStartup is a RAM snapshot read before the menu contains storage.

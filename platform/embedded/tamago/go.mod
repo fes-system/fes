@@ -1,4 +1,4 @@
-module github.com/DeanoC/fes/platform/embedded/tamago
+module github.com/fes-system/fes/platform/embedded/tamago
 
 go 1.26.5
 

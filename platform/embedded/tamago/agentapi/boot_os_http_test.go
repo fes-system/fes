@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/bootconfig"
+	"github.com/fes-system/fes/platform/embedded/tamago/bootconfig"
 )
 
 type stubBootSwitcher struct {

@@ -5,8 +5,8 @@ import (
 	"context"
 	"errors"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/computer"
-	"github.com/DeanoC/fes/platform/embedded/tamago/nativefabric"
+	"github.com/fes-system/fes/platform/embedded/tamago/computer"
+	"github.com/fes-system/fes/platform/embedded/tamago/nativefabric"
 )
 
 // This private wrapper is selected only by the matched board startup. Its

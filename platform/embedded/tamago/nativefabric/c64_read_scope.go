@@ -4,9 +4,9 @@ package nativefabric
 import (
 	"errors"
 
-	cg "github.com/DeanoC/fes/platform/embedded/tamago/computer/generated"
-	g "github.com/DeanoC/fes/platform/embedded/tamago/embeddedcontrol/generated"
-	"github.com/DeanoC/fes/platform/embedded/tamago/maccontrol"
+	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
+	g "github.com/fes-system/fes/platform/embedded/tamago/embeddedcontrol/generated"
+	"github.com/fes-system/fes/platform/embedded/tamago/maccontrol"
 )
 
 // observeC64Scope compares two independently owned generations. Acquisition,

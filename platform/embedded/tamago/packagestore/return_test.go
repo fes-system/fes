@@ -10,7 +10,7 @@ import (
 	"testing/fstest"
 
 	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/fes/platform/embedded/tamago/sdcontrol"
+	"github.com/fes-system/fes/platform/embedded/tamago/sdcontrol"
 )
 
 type returnLease struct {

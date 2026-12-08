@@ -25,7 +25,7 @@ class GoInventoryTests(unittest.TestCase):
                     path = root / 'sources/FogCast/ui/rooms'
                 output = f'{package}\t{path}\texamples/a.md\texamples\n'
             else:
-                prefix = ('github.com/DeanoC/fes/platform/cmd/' if platform else
+                prefix = ('github.com/fes-system/fes/platform/cmd/' if platform else
                           'github.com/DeanoC/FogCast/cmd/')
                 dependency = ('github.com/DeanoC/FogCast/appliance/softwarecontrol' if platform else
                               'github.com/DeanoC/FogCast/ui/rooms')

@@ -10,8 +10,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/block"
-	"github.com/DeanoC/fes/platform/embedded/tamago/fat"
+	"github.com/fes-system/fes/platform/embedded/tamago/block"
+	"github.com/fes-system/fes/platform/embedded/tamago/fat"
 )
 
 func (m *Manager) nowUnixLocked() int64 {

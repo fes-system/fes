@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/bt/hci"
-	"github.com/DeanoC/fes/platform/embedded/tamago/input/controllers"
+	"github.com/fes-system/fes/platform/embedded/tamago/bt/hci"
+	"github.com/fes-system/fes/platform/embedded/tamago/input/controllers"
 )
 
 const (

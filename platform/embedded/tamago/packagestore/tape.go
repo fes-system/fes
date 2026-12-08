@@ -5,7 +5,7 @@ import (
 	"bytes"
 	"errors"
 
-	cg "github.com/DeanoC/fes/platform/embedded/tamago/computer/generated"
+	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
 )
 
 // MaxRetainedTapeBytes is the shared ZX81 unit-0 media size bound. The selected

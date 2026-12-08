@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/input/controllers"
+	"github.com/fes-system/fes/platform/embedded/tamago/input/controllers"
 )
 
 const (

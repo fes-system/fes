@@ -5,7 +5,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/fabricmodel"
+	"github.com/fes-system/fes/platform/embedded/tamago/fabricmodel"
 )
 
 const HPSFirstDiagnosticProfile = "de25-embedded-hps-first-diagnostic-v1"

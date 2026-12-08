@@ -6,7 +6,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/DeanoC/fes/platform/embedded/tamago/usbcontrol"
+	"github.com/fes-system/fes/platform/embedded/tamago/usbcontrol"
 )
 
 type programInputPolling interface {
