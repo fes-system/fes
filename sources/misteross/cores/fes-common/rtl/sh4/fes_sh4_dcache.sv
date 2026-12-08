@@ -37,6 +37,8 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
     logic write_valid, write_dirty, valid_value, dirty_value;
     logic [31:2] saved_addr;
     logic [13:2] saved_index;
+    wire [31:0] metadata_write_bank = 32'b1 << saved_index[13:9];
+    wire [15:0] metadata_write_line = 16'b1 << saved_index[8:5];
     logic saved_array, saved_data_array, saved_assoc, array_tag_write;
     logic [3:0] saved_wstrb;
     logic [31:0] saved_wdata, word_q;
@@ -132,15 +134,17 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
 
     // The following state applies a queued metadata update before the next
     // lookup. saved_index remains the line's index through that edge.
-    always_ff @(posedge clk) begin
-        if (reset || invalidate_all) begin
-            valid_lines <= '0;
-            dirty_lines <= '0;
-        end else begin
-            if (write_valid)
-                valid_lines[saved_index[13:5]] <= valid_value;
-            if (write_dirty)
-                dirty_lines[saved_index[13:5]] <= dirty_value;
+    for (genvar bank = 0; bank < 32; bank++) begin : metadata_bank
+        for (genvar line = 0; line < 16; line++) begin : metadata_line
+            always_ff @(posedge clk) begin
+                if (reset || invalidate_all) begin
+                    valid_lines[16*bank+line] <= 0;
+                    dirty_lines[16*bank+line] <= 0;
+                end else if (metadata_write_bank[bank] && metadata_write_line[line]) begin
+                    if (write_valid) valid_lines[16*bank+line] <= valid_value;
+                    if (write_dirty) dirty_lines[16*bank+line] <= dirty_value;
+                end
+            end
         end
     end
 
