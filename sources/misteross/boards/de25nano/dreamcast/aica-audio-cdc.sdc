@@ -23,9 +23,11 @@ proc dreamcast_audio_cdc::raw_lock_sinks {} {
     set sinks {}
     foreach reg {{lock_source[0]} {lock_source[1]} lock_meta lock_sync} {
         node reg "$base|$reg"
-        node pin "$base|$reg|d"
         lappend sinks [node pin "$base|$reg|clrn"]
     }
+    # The first stage D is tied high and may be absorbed into the primitive.
+    # The second stages must retain their timed receiving D pins.
+    foreach reg {{lock_source[1]} lock_sync} {node pin "$base|$reg|d"}
     return $sinks
 }
 proc dreamcast_audio_cdc::constrain {} {
