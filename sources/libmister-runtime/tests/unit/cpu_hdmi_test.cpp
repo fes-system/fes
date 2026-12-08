@@ -190,7 +190,6 @@ struct FakeCaptureRig {
 	}
 
 	std::atomic<std::uint32_t> poll_underflows{0};
-	std::atomic<std::uint32_t> next_present_underflows{0};
 	std::atomic<unsigned> poll_calls{0};
 };
 
