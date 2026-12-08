@@ -38,7 +38,15 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
     (* multstyle = "dsp" *) logic signed [53:0] products_x [3], products_y [3];
     (* multstyle = "dsp" *) logic signed [53:0] area_a, area_b;
     typedef logic signed [54:0] setup_edge_t;
-    edge_t area, edge_origin [3], edge_dx [3], edge_dy [3];
+    edge_t area, edge_origin [3];
+    // Differences of two signed 26-bit vertices lie strictly inside the
+    // signed 27-bit range, including after winding normalization.
+    logic signed [26:0] edge_dx_narrow [3], edge_dy_narrow [3];
+    wire edge_t edge_dx [3], edge_dy [3];
+    for (genvar slope = 0; slope < 3; slope++) begin : slope_extend
+        assign edge_dx[slope] = edge_t'(edge_dx_narrow[slope]);
+        assign edge_dy[slope] = edge_t'(edge_dy_narrow[slope]);
+    end
     logic [2:0] top_left, covered;
     edge_t edge_row [3], edge_value [3];
     logic [1:0] coefficient;
@@ -259,7 +267,10 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
                            scale_weight(coefficient == 0 ? edge_origin[i][46:6] :
                                         coefficient == 1 ? edge_dx[i][46:6] : edge_dy[i][46:6]);
 
-        edge_t probe, stride, row_delta, edge_offset;
+        edge_t probe, edge_offset;
+        logic signed [26:0] stride_narrow, row_delta_narrow;
+        wire edge_t stride = edge_t'(stride_narrow);
+        wire edge_t row_delta = edge_t'(row_delta_narrow);
         wire flipped = area[46];
         wire falling = flipped ? edge_dx[i] > 0 : edge_dx[i] < 0;
         wire edge_t oriented_origin = flipped ? -edge_origin[i] : edge_origin[i];
@@ -282,8 +293,8 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
         always_ff @(posedge clk) begin
             // Both increments are invariant under winding normalization.
             // They can track the edge coefficients without a stage enable.
-            stride <= edge_dx[i][46] ? -edge_dx[i] : edge_dx[i];
-            row_delta <= (flipped ^ falling) ? -edge_dy[i] : edge_dy[i];
+            stride_narrow <= 27'(edge_dx[i][46] ? -edge_dx[i] : edge_dx[i]);
+            row_delta_narrow <= 27'((flipped ^ falling) ? -edge_dy[i] : edge_dy[i]);
             if (!scanning) begin
                 boundary[i] <= 0;
                 // Rising: E for an inclusive edge, E-1 for an exclusive one.
@@ -326,16 +337,16 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
                 setup_edge_t unscaled_origin;
                 unscaled_origin = setup_edge_t'(products_x[i]) - setup_edge_t'(products_y[i]);
                 edge_origin[i] <= wide ? unscaled_origin[54:8] : edge_t'(unscaled_origin >>> 14);
-                edge_dx[i] <= -edge_t'(dy[i]);
-                edge_dy[i] <= edge_t'(dx[i]);
+                edge_dx_narrow[i] <= -dy[i];
+                edge_dy_narrow[i] <= dx[i];
                 // Y grows down; top and left edges include pixels on the edge.
                 top_left[i] <= dy[i] < 0 || (dy[i] == 0 && dx[i] > 0);
             end
             if (state == ORIENT) begin
                 if (area[46]) begin
                     edge_origin[i] <= -edge_origin[i];
-                    edge_dx[i] <= -edge_dx[i];
-                    edge_dy[i] <= -edge_dy[i];
+                    edge_dx_narrow[i] <= 27'(-edge_dx[i]);
+                    edge_dy_narrow[i] <= 27'(-edge_dy[i]);
                     top_left[i] <= !top_left[i];
                 end
                 edge_row[i] <= area[46] ? -edge_origin[i] : edge_origin[i];
