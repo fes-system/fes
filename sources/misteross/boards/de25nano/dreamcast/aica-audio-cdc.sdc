@@ -26,7 +26,7 @@ proc dreamcast_audio_cdc::constrain {} {
     set endpoints {}
     foreach pair $pairs {
         lassign $pair src dst
-        lappend endpoints [list [node reg "$base|$src"] [node pin "$base|$dst|d"]]
+        lappend endpoints [list [node reg "$base|$src"] [node reg "$base|$dst"] [node pin "$base|$dst|d"]]
     }
     foreach reg {request_sync ack_sync hold_sync} {node pin "$base|$reg|d"}
     set held [get_registers -nowarn [format {%s|held_sample[*]*} $base]]
@@ -45,10 +45,12 @@ proc dreamcast_audio_cdc::constrain {} {
     # physical flight leaves settling margin without using a fictitious
     # same-edge relationship between the two PLLs.
     foreach pair $endpoints {
-        lassign $pair launch capture_d
+        lassign $pair launch capture capture_d
         set_max_delay 10.000 -from $launch -to $capture_d
         set_min_delay 0.000 -from $launch -to $capture_d
-        set_net_delay -max 10.000 -from $launch -to $capture_d
+        # A D pin is valid for path delays, but the net query needs the
+        # register collection to resolve its nets in Quartus Pro.
+        set_net_delay -max 10.000 -from $launch -to $capture
         set_data_delay 10.000 -from $launch -to $capture_d
     }
     set_max_skew 10.000 -from $held -to $pcm
