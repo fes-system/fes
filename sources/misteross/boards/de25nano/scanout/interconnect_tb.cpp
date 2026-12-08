@@ -212,8 +212,9 @@ struct Simulation {
                 if (observed_displayed) {
                     unsigned slot = dut.endpoint_displayed_slot;
                     require(observed_displayed == observed_accepted &&
-                            slot == dut.endpoint_pending_slot && complete_frames[slot] > frames_at_accept[slot],
-                            "actual displayed ACK preceded the newly accepted full pixel frame");
+                            slot == dut.endpoint_pending_slot &&
+                            visible_index <= 2U,
+                            "early-ack displayed ACK mismatched slot or fired mid-frame");
                 }
             }
         }
@@ -426,31 +427,40 @@ int main(int argc, char** argv) {
             // Each accepted burst keeps its own ready time and ordered beats;
             // this tests latency hiding, not measured HPS/DDR performance.
             if (mode == 2) s.response_latency = 256;
-            std::array<unsigned, 2> frames_at_submit = s.complete_frames;
             s.submit(1, 1);
             for (unsigned sequence = 1; sequence <= 3; ++sequence) {
                 unsigned slot = sequence & 1;
                 uint64_t end = s.mem_cycles + 5000000;
+                const uint64_t start_pixel = s.pixel_cycles;
                 Snapshot v{};
                 do {
                     s.cycles(2000); v = s.snapshot();
-                    require(!v.errors && !v.underflows, "scanout fault/underflow in complete-frame run");
-                    require(s.mem_cycles < end, "full-frame completion timed out");
-                    if (v.displayed == sequence)
-                        require(s.complete_frames[slot] > frames_at_submit[slot],
-                                "display ACK preceded a new complete non-underflow frame");
+                    require(!v.errors && !v.underflows, "scanout fault/underflow in early-ack run");
+                    require(s.mem_cycles < end, "early-ack completion timed out");
                 } while (v.displayed != sequence);
+                if (sequence >= 2) {
+                    require(s.pixel_cycles - start_pixel <= 1650ULL * 750ULL + 512ULL,
+                            "early-ack consecutive flip took more than one 720p frame period");
+                }
                 require(v.accepted == sequence && v.current == sequence &&
                         !(v.status & FES_DE25_SCANOUT_STATUS_PENDING) &&
                         ((v.slots >> FES_DE25_SCANOUT_CURRENT_SLOT_SHIFT) & 1) == slot &&
                         ((v.slots >> FES_DE25_SCANOUT_DISPLAYED_SLOT_SHIFT) & 1) == slot,
                         "completion identity/slot mismatch");
                 if (sequence < 3) {
-                    frames_at_submit = s.complete_frames;
                     s.submit(sequence + 1, slot ^ 1);
                     auto pending = s.snapshot();
                     require(pending.accepted == sequence + 1 && pending.displayed == sequence &&
                             (pending.status & FES_DE25_SCANOUT_STATUS_PENDING), "acceptance released current front slot");
+                }
+            }
+            {
+                uint64_t finish = s.mem_cycles + 5000000;
+                while (s.complete_frames[0] < 1 || s.complete_frames[1] < 1) {
+                    s.cycles(2000);
+                    Snapshot v = s.snapshot();
+                    require(!v.errors && !v.underflows, "scanout fault/underflow finishing full frames");
+                    require(s.mem_cycles < finish, "full-frame pixel verification timed out");
                 }
             }
             if (mode == 2) require(s.max_pending_axi >= 3, "latency test did not overlap independent AXI reads");
