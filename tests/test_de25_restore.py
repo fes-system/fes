@@ -1,5 +1,6 @@
 import importlib.util
 import hashlib
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -64,6 +65,67 @@ class De25RestoreTests(unittest.TestCase):
         self.assertTrue(result['passed'], result['checks'])
         self.assertTrue(result['checks']['serial_recovery_receipt'])
         self.assertTrue(result['checks']['native_state_unchanged'])
+
+    def card_receipt_baseline(self, directory, base_image='image-id', digest=None):
+        receipt = Path(directory) / 'verdict.json'
+        receipt.write_text('{"verdict": "CARD_READY", "base_image": "%s"}' % base_image)
+        baseline = dict(self.baseline)
+        baseline['image_identity'] = {
+            'kind': 'card-receipt', 'receipt': str(receipt),
+            'receipt_sha256': digest or hashlib.sha256(receipt.read_bytes()).hexdigest(),
+        }
+        return baseline
+
+    def direct_root_state(self):
+        state = self.state.copy()
+        state['host_health'] = {'target': {'artifacts': {}, 'software': {'active_bundle': 'bundle-id'}}}
+        return state
+
+    def test_direct_root_card_without_receipt_fails_the_image_check(self):
+        state = self.direct_root_state()
+        result = restore.verify(self.baseline, state, state)
+        self.assertFalse(result['passed'])
+        self.assertFalse(result['checks']['before_image'])
+        self.assertNotIn('image_card_receipt', result['checks'])
+
+    def test_direct_root_card_passes_with_its_card_build_receipt(self):
+        with tempfile.TemporaryDirectory() as directory:
+            baseline = self.card_receipt_baseline(directory)
+            state = self.direct_root_state()
+            result = restore.verify(baseline, state, state)
+        self.assertTrue(result['passed'], result['checks'])
+        self.assertTrue(result['checks']['image_card_receipt'])
+
+    def test_card_receipt_must_match_its_digest_and_name_the_record_image(self):
+        state = self.direct_root_state()
+        with tempfile.TemporaryDirectory() as directory:
+            for baseline in (self.card_receipt_baseline(directory, digest='0' * 64),
+                             self.card_receipt_baseline(directory, base_image='other-image')):
+                result = restore.verify(baseline, state, state)
+                self.assertFalse(result['passed'])
+                self.assertFalse(result['checks']['image_card_receipt'])
+                self.assertFalse(result['checks']['after_image'])
+            baseline = self.card_receipt_baseline(directory)
+            Path(baseline['image_identity']['receipt']).unlink()
+            self.assertFalse(restore.verify(baseline, state, state)['passed'])
+
+    def test_card_receipt_never_excuses_a_different_reported_image(self):
+        changed = self.state.copy()
+        changed['host_health'] = {'target': {
+            'artifacts': {'image_sha256': 'wrong-image'}, 'software': {'active_bundle': 'bundle-id'},
+        }}
+        with tempfile.TemporaryDirectory() as directory:
+            baseline = self.card_receipt_baseline(directory)
+            result = restore.verify(baseline, changed, changed)
+        self.assertFalse(result['passed'])
+        self.assertTrue(result['checks']['image_card_receipt'])
+        self.assertFalse(result['checks']['before_image'])
+
+    def test_malformed_image_identity_is_rejected(self):
+        baseline = dict(self.baseline)
+        baseline['image_identity'] = {'kind': 'trust-me'}
+        with self.assertRaises(ValueError):
+            restore.verify(baseline, self.state, self.state)
 
     @staticmethod
     def set_native(state, text):

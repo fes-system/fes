@@ -280,3 +280,55 @@ class QuakeBenchmarkTests(unittest.TestCase):
                        {"soundinfo": {}}, {"guest_console_command": "timedemo demo1"}, {"clock_calibration": {}}):
             with self.subTest(change=change):
                 self.assertFalse(smoke.benchmark.met_target([row, {**repeat, **change}]))
+
+    def test_completed_pair_records_fps_without_gating_it(self):
+        # Deano, 7 Dec 2026 (#38): the pcp5 smoke records FPS and does not gate on 20 FPS.
+        row = {"frames": 969, "seconds": 195.4, "fps": 4.96, "mode": "320x200", "game_id": "first",
+               "guest_console_command": smoke.benchmark.CONSOLE_DEMO, "loud_windows": 80,
+               "soundinfo": {"samplebits": 8, "samples": 4096, "speed": 11025, "stereo": 0},
+               "clock_calibration": {"host_seconds": 210.0}, "host_timedemo_upper_seconds": 197.0}
+        repeat = {**row, "game_id": "second"}
+        self.assertTrue(smoke.benchmark.completed_pair([row, repeat]))
+        self.assertFalse(smoke.benchmark.met_target([row, repeat]))
+        self.assertFalse(smoke.benchmark.completed_pair([row, row]))
+        self.assertFalse(smoke.benchmark.completed_pair([row]))
+        for change in ({"frames": 968}, {"seconds": 0}, {"fps": 0}, {"mode": "640x480"},
+                       {"host_timedemo_upper_seconds": 0}, {"loud_windows": 2}, {"soundinfo": {}},
+                       {"guest_console_command": "timedemo demo1"}, {"clock_calibration": {}}):
+            with self.subTest(change=change):
+                self.assertFalse(smoke.benchmark.completed_pair([row, {**repeat, **change}]))
+
+    def test_pcp5_run_passes_slow_complete_audible_runs(self):
+        run = smoke.Smoke.__new__(smoke.Smoke)
+        run.args = SimpleNamespace(quake_pair=False, drives=Path("/nonexistent"), package=Path("p.fcore"))
+        run.package = "a" * 64
+        run.receipt = {"model": "pcp5", "checks": {}}
+        run.cli = Mock(return_value={"package_id": run.package})
+        slow = {"frames": 969, "seconds": 195.4, "fps": 4.96, "mode": "320x200",
+                "guest_console_command": smoke.benchmark.CONSOLE_DEMO, "loud_windows": 80,
+                "soundinfo": {"samplebits": 8, "samples": 4096, "speed": 11025, "stereo": 0},
+                "clock_calibration": {"host_seconds": 210.0}, "host_timedemo_upper_seconds": 197.0}
+
+        def quake(arm, trial=""):
+            name = f"quake_{arm}{trial}_demo1"
+            run.receipt["checks"][name] = {**slow, "game_id": name, "loud_windows": 0 if arm == "sound_off" else 80}
+        run.quake = Mock(side_effect=quake)
+        with patch.object(smoke.benchmark, "fixture_inputs", return_value={}):
+            run.run("pcp5")
+        self.assertEqual(run.quake.call_args_list, [call("sound_off"), call("sound_on"), call("sound_on", "_repeat")])
+        fps = run.receipt["checks"]["quake_fps"]
+        self.assertTrue(fps["pass"])
+        self.assertFalse(fps["fps_gated"])
+        self.assertFalse(fps["met_target"])
+        self.assertEqual(fps["fps"], [4.96, 4.96])
+        self.assertNotIn("quake_20fps", run.receipt["checks"])
+        run.receipt["checks"].clear()
+
+        def short(arm, trial=""):
+            quake(arm, trial)
+            if trial:
+                run.receipt["checks"][f"quake_{arm}{trial}_demo1"]["loud_windows"] = 0
+        run.quake = Mock(side_effect=short)
+        with patch.object(smoke.benchmark, "fixture_inputs", return_value={}), \
+                self.assertRaisesRegex(RuntimeError, "969 frames"):
+            run.run("pcp5")

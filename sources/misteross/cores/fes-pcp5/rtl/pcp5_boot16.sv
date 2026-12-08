@@ -389,7 +389,7 @@ module pcp5_boot16 (
     logic [15:0] gdt_limit, es_sel, fs_sel, gs_sel;
     logic [31:0] idt_base;
     logic [15:0] idt_limit;
-    logic idt_loaded, load_idt_pending, protected_iret, protected_iret_wide;
+    logic idt_loaded, load_idt_pending, protected_iret, protected_iret_wide, protected_call;
     assign protected_irq_enable = cr0[0] && !eflags[17] && idt_loaded && (current_cpl==0 || current_cpl==3);
     wire event_gate = phase==PM_EVENT;
     wire gate_ready, gate_done, gate_fault, gate_unsupported;
@@ -404,10 +404,11 @@ module pcp5_boot16 (
     pcp5_gate32 gate (
         .clk,.reset,.start(event_gate && gate_ready && !gate_done),.iret(protected_iret),
         .iret_wide(protected_iret_wide),
+        .call_gate(protected_call),.call_descriptor(desc_raw),.call_selector(selector),
         .ready(gate_ready),.done(gate_done),.fault(gate_fault),.unsupported(gate_unsupported),
         .vector(int_vector),.software(!hardware_interrupt && !processor_exception),.external_event(hardware_interrupt),
         // Both faults and external interrupts between REP iterations stack RF.
-        .fault_event(processor_exception || (hardware_interrupt && interrupt_during_rep)),.push_error(page_exception || (processor_exception && (int_vector==8'd11 || int_vector==8'd12 || int_vector==8'd13))),.error_code({16'd0,exception_code}),.cpl(current_cpl),
+        .fault_event(processor_exception || (hardware_interrupt && interrupt_during_rep)),.push_error(page_exception || (processor_exception && (int_vector==8'd10 || int_vector==8'd11 || int_vector==8'd12 || int_vector==8'd13))),.error_code({16'd0,exception_code}),.cpl(current_cpl),
         .eip(pending_ip),.esp(raw_data_a),.eflags,.cs,
         .ss(ss_sel),.tr(tr_sel),.tr_valid,.tr_is_32,.tr_base,.tr_limit,
         .ss_base,.ss_limit,.ss_big(ss_ar[14]),.ss_expand_down(ss_ar[2]),
@@ -750,7 +751,12 @@ module pcp5_boot16 (
     wire protected_far_return=cr0[0] && (op==8'hcb || op==8'hca);
     wire protected_far_operand=cr0[0] && far_mem;
     wire protected_extend=cr0[0] && ext_move && addr_mr[7:6]!=3;
-    wire pm_operand=protected_far_operand || protected_extend || pm_mov || pm_alu || protected_shift ||
+    // CWSDPMI's 16-bit ring-0 IRQ stub exchanges a stack word in protected mode.
+    wire protected_xchg=cr0[0] && memory_xchg;
+    // Its ring-0 IRET helper loads DS:ESI with LDS through 32-bit addressing.
+    // 0F-prefixed LSS/LFS/LGS keep 16-bit addressing only.
+    wire protected_pointer=cr0[0] && (op==8'hc4 || op==8'hc5);
+    wire pm_operand=protected_far_operand || protected_extend || pm_mov || pm_alu || protected_shift || protected_xchg || protected_pointer ||
                     memory_bts || protected_push_mem32 || protected_near || protected_multiply || protected_divisor;
     wire ea32=(pm_operand || lea) && (code32 ^ address_prefix);
     // Two-byte opcodes place ModR/M and any SIB/displacement one byte later.
@@ -837,7 +843,7 @@ module pcp5_boot16 (
     wire [31:0] far_selector_offset=mem_ea32 ? mem_disp32 : {16'd0,mem_alu_disp};
     wire [31:0] checked_offset=phase==FAR_PTR_CS ? far_selector_offset :
                                checked_string ? string_offset :
-                               phase==PTR_OFFSET ? {16'd0,mem_alu_disp} : first_ea_offset;
+                               phase==PTR_OFFSET ? (mem_ea32 ? mem_disp32 : {16'd0,mem_alu_disp}) : first_ea_offset;
 `ifndef PCP5_HIGH_CLOCK
     wire [32:0] operand_last={1'b0,checked_offset} + ((phase==PTR_SELECTOR || phase==FAR_PTR_CS) ? 33'd1 : mem_alu_byte ? 33'd0 : mem_alu_wide ? 33'd3 : 33'd1);
 `endif
@@ -1004,7 +1010,7 @@ module pcp5_boot16 (
             end else if (memory_stack) begin
                 supported=protected_push_mem32 || !code32; length=length+1+5'(modrm_extra);
             end else if (memory_xchg) begin
-                supported=!code32 && !cr0[0]; byte_mode=!op[0]; length=length+1+5'(disp_len);
+                supported=cr0[0] || !code32; byte_mode=!op[0]; length=length+1+5'(modrm_extra);
                 rhs=source(data_b,byte_mode,field[2],wide);
             end else if (xchg) begin
                 supported=xchg_acc || mr[7:6]==3; byte_mode=op==8'h86; length=length+5'(!xchg_acc);
@@ -1016,8 +1022,8 @@ module pcp5_boot16 (
                 supported=(cr0[0] && code32) || (!code32 && (!cr0[0] || !wide));
                 length=length+(op[0] ? 0 : 2);
             end else if (pointer_load) begin
-                supported=!code32 && addr_mr[7:6]!=3;
-                length=length+(ext_ptr ? 2 : 1)+5'(disp_len);
+                supported=(!code32 || protected_pointer) && addr_mr[7:6]!=3;
+                length=length+(ext_ptr ? 2 : 1)+5'(modrm_extra);
             end else if (stack_frame) begin
                 supported=protected_leave || (!code32 && !cr0[0] && (op[0] || bytes[28:24]==0));
                 length=length+(op[0] ? 0 : 3);
@@ -1857,6 +1863,7 @@ module pcp5_boot16 (
         processor_exception<=1;
         page_exception<=vector==8'd14;
         protected_iret<=0;
+        protected_call<=0;
         sti_shadow<=0;
         ss_shadow<=0;
         phase<=PM_EVENT;
@@ -1879,6 +1886,7 @@ module pcp5_boot16 (
             fs_base<=0; gs_base<=0; ldt_base<=0; ldt_limit<=0; ldt_sel<=0; ldt_valid<=0;
             tr_base<=0; tr_limit<=0; tr_sel<=0; tr_valid<=0; tr_is_32<=0;
             idt_base<=0; idt_limit<=16'h03ff; idt_loaded<=0;
+            protected_call<=0;
             pending_ip<=0; pending_addr<=0; saved<=0; target_ip<=0; selector<=0; segment<=0; pref32<=0;
             first_ea_offset<=0;
 `ifdef PCP5_HIGH_CLOCK
@@ -2033,7 +2041,7 @@ module pcp5_boot16 (
                         mem_has_index<=sib && operand_encoding[21:19]!=4; mem_index_reg<=operand_encoding[21:19]; mem_scale<=operand_encoding[23:22];
                         mem_disp32<=mov_moffs ? bytes[39:8] : disp32_len==4 ? ea32_displacement :
                                    disp32_len==1 ? {{24{ea32_displacement[7]}},ea32_displacement[7:0]} : 32'd0;
-                        mem_store<=pm_mov ? (store_selector || mov_imm || (!load_selector_mem && (mov_moffs ? op[1] : !op[1]))) : memory_bts || alu_store || memory_shift || (memory_stack && group_pop);
+                        mem_store<=pm_mov ? (store_selector || mov_imm || (!load_selector_mem && (mov_moffs ? op[1] : !op[1]))) : memory_bts || alu_store || memory_shift || (memory_stack && group_pop) || memory_xchg;
                         case (staged_segment)
                             0: mem_alu_segment<=es_base;
                             1: mem_alu_segment<=cs_base;
@@ -2214,12 +2222,20 @@ module pcp5_boot16 (
                 PTR_EA: begin
                     // LxS reads the selector before the offset. Address-size
                     // wrap applies separately to the start of each field.
-                    pending_addr<=mem_alu_segment+{16'd0,ptr_selector_offset}; mem_alu_disp<=mem_alu_offset;
-                    first_ea_offset<={16'd0,ptr_selector_offset};
+                    if (mem_ea32) begin
+                        pending_addr<=mem_alu_segment+operand_offset+(pref32 ? 32'd4 : 32'd2);
+                        first_ea_offset<=operand_offset+(pref32 ? 32'd4 : 32'd2);
+                        mem_disp32<=operand_offset; // offset field, after the EA's last use
+                    end else begin
+                        pending_addr<=mem_alu_segment+{16'd0,ptr_selector_offset};
+                        first_ea_offset<={16'd0,ptr_selector_offset};
+                    end
+                    mem_alu_disp<=mem_alu_offset;
                     phase<=PTR_SELECTOR;
                 end
                 PTR_SELECTOR: begin
-                    selector<=mem_rdata[15:0]; pending_addr<=mem_alu_segment+{16'd0,mem_alu_disp}; phase<=PTR_OFFSET;
+                    selector<=mem_rdata[15:0];
+                    pending_addr<=mem_alu_segment+(mem_ea32 ? mem_disp32 : {16'd0,mem_alu_disp}); phase<=PTR_OFFSET;
                 end
                 PTR_OFFSET: begin
                     if (cr0[0]) begin
@@ -2321,8 +2337,10 @@ module pcp5_boot16 (
                 LODS_INDEX: begin ip<=pending_ip; retired<=1; phase<=RUN; end
                 POP_WRITE,LEA_WRITE: begin phase<=RUN; ip<=pending_ip; retired<=1; end
                 PM_EVENT: if (gate_done) begin
-                    if (gate_fault && protected_iret && gate_switch_stack) begin
+                    protected_call<=0;
+                    if (gate_fault && (protected_call || (protected_iret && gate_switch_stack))) begin
                         // Faults validating an outer return retain the interrupted supervisor frame.
+                        // A faulting call-gate CALL restarts at the CALL.
                         if (gate_vector==14) enter_exception(ip,8'd14,system_fault_linear,system_fault_code);
                         else begin
                             enter_exception(ip,{3'd0,gate_vector},32'd0,4'd0);
@@ -2348,7 +2366,7 @@ module pcp5_boot16 (
                             !(gate_switch_stack && protected_iret && (ds_ar[6:5]!=3 || es_ar[6:5]!=3))) begin
                             handoff<=1; reclaimed<=0;
                         end
-                        if (!protected_iret) last_vector<=int_vector;
+                        if (!protected_iret && !protected_call) last_vector<=int_vector;
                     end
                 end
                 GDTR_BASE: begin
@@ -2368,7 +2386,12 @@ module pcp5_boot16 (
                         end else begin stopped<=1; stop_reason<=3; end
                     end else if (desc_operation==6) begin
                         if (desc_raw[44]) phase<=PM_CALL_CS;
-                        else begin stopped<=1; stop_reason<=1; end // hardware task calls and call gates
+                        else if (protected_irq_enable) begin
+                            // The gate sequencer checks the system descriptor and
+                            // stops on task calls and gate forms it does not implement.
+                            hardware_interrupt<=0; processor_exception<=0; page_exception<=0;
+                            protected_iret<=0; protected_call<=1; phase<=PM_EVENT;
+                        end else begin stopped<=1; stop_reason<=1; end
                     end else if (desc_raw[44]) begin
                         desc_operation<=2; phase<=DESCRIPTOR_LOAD;
                     end else begin

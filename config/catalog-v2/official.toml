@@ -784,3 +784,189 @@ archive = "fcore/de10_nano/fes.pc386.fcore"
   model = "386"
   media = "Hard disk .img"
   hint = "Choose a machine setup and hard disk image"
+
+# DE25-Nano rows. A kit lists only the rows for its own platform, so each
+# DE25 row repeats its DE10 row with the DE25 archive. Only cores with a
+# sealed DE25 package (docs/support-matrix.json de25_tier1) are listed.
+
+[[cores]]
+core_id = "fes.zx81"
+label = "Sinclair ZX81"
+system = "zx81"
+family_id = "zx81"
+description = "PAL · 8 KiB BASIC · 1 KiB RAM"
+core_class = "computer"
+standing = "supported"
+release_scope = "v1"
+license = "GPL-3.0-or-later"
+archive = "fcore/de25_nano/fes.zx81.fcore"
+
+  [cores.compatibility]
+  platform = "de25_nano"
+
+  [cores.media_profile]
+  extensions = [".p", ".o"]
+  requires_media = false
+  supports_saves = false
+  firmware_file = "an 8 KiB ZX81 BASIC ROM"
+
+  [cores.presentation]
+  family_label = "Sinclair ZX81"
+  order = 10
+  mark = "ZX81"
+  model = "ZX81"
+  media = "Cassette .p"
+  hint = "Type LOAD \"\", then RUN."
+  room = "example.core"
+
+  [[cores.presentation.facts]]
+  label = "Memory"
+  value = "1K, or 16K with the RAM pack"
+
+  [[cores.presentation.facts]]
+  label = "Saves"
+  value = "SAVE keeps your program as a new cassette"
+
+[[cores]]
+core_id = "fes.zx80"
+label = "Sinclair ZX80"
+system = "zx81"
+family_id = "zx81"
+description = "PAL · 4 KiB BASIC · 1 KiB RAM"
+core_class = "computer"
+standing = "experimental"
+release_scope = "v1"
+license = "GPL-3.0-or-later"
+archive = "fcore/de25_nano/fes.zx80.fcore"
+
+  [cores.compatibility]
+  platform = "de25_nano"
+
+  [cores.media_profile]
+  extensions = [".p", ".o"]
+  requires_media = false
+  supports_saves = false
+  firmware_file = "a 4 KiB ZX80 BASIC ROM"
+
+  [cores.presentation]
+  family_label = "Sinclair ZX81"
+  order = 20
+  mark = "ZX80"
+  model = "ZX80"
+  media = "Cassette .p"
+  hint = "Choose a saved program before starting."
+  room = "example.core"
+
+[[cores]]
+core_id = "fes.ts1000"
+label = "Timex Sinclair 1000"
+system = "zx81"
+family_id = "zx81"
+description = "NTSC · 8 KiB BASIC · 2 KiB RAM"
+core_class = "computer"
+standing = "experimental"
+release_scope = "v1"
+license = "GPL-3.0-or-later"
+archive = "fcore/de25_nano/fes.ts1000.fcore"
+
+  [cores.compatibility]
+  platform = "de25_nano"
+
+  [cores.media_profile]
+  extensions = [".p", ".o"]
+  requires_media = false
+  supports_saves = false
+  firmware_file = "an 8 KiB ZX81 or TS1000 ROM"
+
+  [cores.presentation]
+  family_label = "Sinclair ZX81"
+  order = 30
+  mark = "TS1000"
+  model = "TS1000"
+  media = "Cassette .p"
+  hint = "Type LOAD \"\", then RUN."
+  room = "example.core"
+
+[[cores]]
+core_id = "fes.ts1500"
+label = "Timex Sinclair 1500"
+system = "zx81"
+family_id = "zx81"
+description = "NTSC · 8 KiB BASIC · 16 KiB RAM"
+core_class = "computer"
+standing = "experimental"
+release_scope = "v1"
+license = "GPL-3.0-or-later"
+archive = "fcore/de25_nano/fes.ts1500.fcore"
+
+  [cores.compatibility]
+  platform = "de25_nano"
+
+  [cores.media_profile]
+  extensions = [".p", ".o"]
+  requires_media = false
+  supports_saves = false
+  firmware_file = "an 8 KiB TS1500 ROM"
+
+  [cores.presentation]
+  family_label = "Sinclair ZX81"
+  order = 40
+  mark = "TS1500"
+  model = "TS1500"
+  media = "Cassette .p"
+  hint = "Type LOAD \"\", then RUN."
+  room = "example.core"
+
+[[cores]]
+core_id = "fes.pcxt-dos"
+label = "PC/XT"
+system = "pcxt"
+family_id = "fes.pcxt-dos"
+core_class = "computer"
+standing = "experimental"
+release_scope = "v2"
+license = "GPL-3.0-or-later"
+archive = "fcore/de25_nano/fes.pcxt-dos.fcore"
+
+  [cores.compatibility]
+  platform = "de25_nano"
+
+  [cores.media_profile]
+  extensions = [".img", ".ima"]
+  requires_media = false
+  supports_saves = false
+
+  [cores.presentation]
+  family_label = "PC/XT"
+  order = 160
+  mark = "XT"
+  model = "PC/XT"
+  media = "Disk .img"
+  hint = "Drive A  ·  360 KiB floppy image"
+  drive = "Drive A"
+  shelf = true
+  room = "example.core"
+
+  [[cores.presentation.facts]]
+  label = "Firmware"
+  value = "Built in: GLaBIOS"
+
+  [[cores.presentation.facts]]
+  label = "Memory"
+  value = "640K"
+
+  [[cores.presentation.facts]]
+  label = "Picture"
+  value = "CGA"
+
+  [[cores.presentation.facts]]
+  label = "Sound"
+  value = "PC speaker"
+
+  [[cores.presentation.facts]]
+  label = "Drives"
+  value = "Drive A, 360K. No hard disk"
+
+  [[cores.presentation.facts]]
+  label = "Saves"
+  value = "A disk keeps its changes when you stop"

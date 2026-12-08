@@ -8,6 +8,7 @@ import (
 
 	"github.com/DeanoC/FogCast/internal/bridge"
 	"github.com/DeanoC/FogCast/internal/hidkeys"
+	"github.com/DeanoC/FogCast/internal/joymatrix"
 	"github.com/DeanoC/FogCast/internal/localhid"
 	"github.com/DeanoC/FogCast/internal/playhid"
 	"github.com/DeanoC/FogCast/protocol"
@@ -29,6 +30,8 @@ type CoreObservation struct {
 	Active   bool
 	Keyboard bool
 	CoreID   string
+	// Matrix is the keyboard-matrix joystick the active package declares.
+	Matrix joymatrix.Layout
 	// RuntimeInstance is the validated authority observed with this core.
 	RuntimeInstance string
 	// IdleConfirmed requires an explicit successful idle runtime response;
@@ -70,6 +73,7 @@ type controllerPortsSink struct {
 	haltPublish bool
 	keyboard    bool
 	coreID      string
+	matrix      joymatrix.Layout
 	localMatrix remoteinput.State
 	localKeys   map[remoteinput.Code]bool
 	// A disconnected raw pad reader cannot prove that a held control was
@@ -162,7 +166,7 @@ func (s *controllerPortsSink) updateObservationContext(ctx context.Context, obs 
 			s.hidBinding = &copy
 		}
 	}
-	sameMatrixCore := obs.Active && obs.Keyboard && obs.CoreID == s.coreID && obs.Generation == s.coreGeneration
+	sameMatrixCore := obs.Active && obs.Keyboard && obs.CoreID == s.coreID && obs.Matrix == s.matrix && obs.Generation == s.coreGeneration
 	if confirmed && s.keys != nil {
 		var next *MatrixBinding
 		if obs.Active && obs.Keyboard && obs.RuntimeInstance != "" && obs.Generation != 0 {
@@ -193,7 +197,7 @@ func (s *controllerPortsSink) updateObservationContext(ctx context.Context, obs 
 			}
 		}
 		if confirmed && obs.Active && obs.Keyboard && s.keys != nil {
-			desired := s.localMatrixKeysForCoreLocked(obs.CoreID)
+			desired := s.localMatrixKeysLocked()
 			if err := s.keys.suppressMappedKeys(ctx, desired); err != nil {
 				s.observed = false
 				return err
@@ -206,6 +210,7 @@ func (s *controllerPortsSink) updateObservationContext(ctx context.Context, obs 
 	if confirmed {
 		s.keyboard = obs.Keyboard
 		s.coreID = obs.CoreID
+		s.matrix = obs.Matrix
 		s.coreGeneration = obs.Generation
 		s.keyboardHID = obs.KeyboardHID != nil && s.hid != nil
 	}

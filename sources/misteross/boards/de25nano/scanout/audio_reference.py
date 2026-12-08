@@ -98,6 +98,7 @@ MACHINE_PLLS = {'fes.spectrum': SHARED_PLL, 'fes.spectrum128': SHARED_PLL, 'fes.
                 'fes.pentagon': SHARED_PLL, 'fes.atari-st': SHARED_PLL, 'fes.c64': SHARED_PLL,
                 'fes.pcxt-dos': PCXT_PLL}
 PER_MODEL_PLLS = {'fes.pc386': 'boards/de25nano/pc386/model_clocks.py',
+                  'fes.pcp5': 'boards/de25nano/pcp5/clocks.py',
                   'fes.ramtest': 'boards/de25nano/ramtest_managed/model_clocks.py'}
 # The board writes every machine's PLL IP into its project as this file.
 COMPILED_PLL = 'machine_pll.ip'

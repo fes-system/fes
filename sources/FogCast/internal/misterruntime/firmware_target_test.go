@@ -82,8 +82,10 @@ func de25UploadInput(t *testing.T, core string, size int) corepackage.ROMInput {
 		add("fes.media.spectrum-tape", 2, 0)
 	}
 	text = text[:start] + interfaces + text[end:]
-	if abi := corepackage.DE25ComputerABI(core); abi.Minor != 0 {
-		text = strings.Replace(text, "id = \"fes.simple-game\"\nmajor = 1\nminor = 0\n", fmt.Sprintf("id = \"fes.simple-game\"\nmajor = 1\nminor = %d\n", abi.Minor), 1)
+	// The PC/XT's floppy is a fes.computer 1.1 interface; the other
+	// fixture machines are built at 1.0.
+	if core == "fes.pcxt-dos" {
+		text = strings.Replace(text, "id = \"fes.simple-game\"\nmajor = 1\nminor = 0\n", "id = \"fes.simple-game\"\nmajor = 1\nminor = 1\n", 1)
 	}
 	for old, replacement := range map[string]string{
 		`id = "fes.pong"`:                   fmt.Sprintf("id = %q", core),

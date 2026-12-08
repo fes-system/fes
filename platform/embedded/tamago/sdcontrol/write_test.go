@@ -312,3 +312,137 @@ func TestOwnedFATPreferencesSurviveContainResumeAndIndependentReadback(t *testin
 		t.Fatal("independent FAT reader", err, string(got))
 	}
 }
+
+type overrideCIDCard struct {
+	*card
+	cidWord uint32
+}
+
+func (o *overrideCIDCard) Write32(r, v uint32) {
+	o.card.Write32(r, v)
+	if r == command && v>>24 == 2 {
+		o.regs[response] = o.cidWord
+		o.regs[response+4] = o.cidWord
+		o.regs[response+8] = o.cidWord
+		o.regs[response+12] = o.cidWord
+	}
+}
+
+func TestApplianceWritesConfigRejectedBeforeFirmwareOrMMIO(t *testing.T) {
+	cpu := callFunc(func([7]uint64) ([4]uint64, error) {
+		t.Fatal("invalid appliance write config contacted firmware")
+		return [4]uint64{}, nil
+	})
+	cases := []struct {
+		name string
+		cfg  Config
+		want string
+	}{
+		{
+			name: "missing-no-socket-wp",
+			cfg:  Config{InputClockHz: 200000000, AllowApplianceWrites: true},
+			want: "requires NoSocketWriteProtect",
+		},
+		{
+			name: "mutually-exclusive-write-card",
+			cfg:  Config{InputClockHz: 200000000, WriteCard: expectedWriteCard(8192), AllowApplianceWrites: true, NoSocketWriteProtect: true},
+			want: "mutually exclusive",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c := newCard()
+			s, err := Open(cpu, c, tc.cfg)
+			if err == nil || s != nil || c.accesses != 0 || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got s=%v err=%v accesses=%d, want %q", s, err, c.accesses, tc.want)
+			}
+		})
+	}
+}
+
+func TestApplianceWritesInvalidDiscoveredIdentityRetiresLease(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		cidWord uint32
+	}{
+		{name: "all-zero", cidWord: 0x00000000},
+		{name: "all-ff", cidWord: 0xffffffff},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			firmware, c := newRPC(t, "")
+			bad := &overrideCIDCard{card: c, cidWord: tc.cidWord}
+			s, err := Open(firmware, bad, Config{
+				InputClockHz:         200000000,
+				AllowApplianceWrites: true,
+				NoSocketWriteProtect: true,
+			})
+			if s == nil || !errors.Is(err, ErrRetired) ||
+				(!strings.Contains(err.Error(), "invalid discovered writable card") &&
+					!strings.Contains(err.Error(), "invalid card CID")) {
+				t.Fatalf("got s=%v err=%v", s, err)
+			}
+			receipt, valid := s.LastReceipt()
+			if valid || !receipt.Active || !c.active || firmware.stats[3] != 0 || len(c.written) != 0 || c.writing {
+				t.Fatalf("invalid discovered card left unexpected state: receipt=%+v valid=%v active=%v stats=%v", receipt, valid, c.active, firmware.stats)
+			}
+		})
+	}
+}
+
+func TestValidCardIdentity(t *testing.T) {
+	base := expectedWriteCard(8192)
+	if !validCardIdentity(base) {
+		t.Fatalf("expected valid card identity %+v", base)
+	}
+	allFF := [15]byte{}
+	for i := range allFF {
+		allFF[i] = 0xff
+	}
+	for _, tc := range []struct {
+		name string
+		id   sdhci.Identity
+	}{
+		{name: "zero-cid", id: sdhci.Identity{Sectors: 8192}},
+		{name: "all-ff-cid", id: sdhci.Identity{CID: allFF, Sectors: 8192}},
+		{name: "too-small", id: sdhci.Identity{CID: base.CID, Sectors: 512}},
+		{name: "unaligned", id: sdhci.Identity{CID: base.CID, Sectors: 8193}},
+		{name: "too-large", id: sdhci.Identity{CID: base.CID, Sectors: 1<<32 + 1024}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if validCardIdentity(tc.id) {
+				t.Fatalf("expected invalid identity for %s: %+v", tc.name, tc.id)
+			}
+		})
+	}
+}
+
+func TestApplianceWritesPersistAndRejectReplacementCard(t *testing.T) {
+	firmware, c := newRPC(t, "")
+	c.regs[0x224] &^= 1 << 19
+	s, err := Open(firmware, c, Config{
+		InputClockHz:         200000000,
+		AllowApplianceWrites: true,
+		NoSocketWriteProtect: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Identity() != expectedWriteCard(8192) {
+		t.Fatalf("identity=%+v", s.Identity())
+	}
+	data := bytes.Repeat([]byte{0x5a}, 512)
+	if err := s.WriteSectors(4, data); err != nil {
+		t.Fatal(err)
+	}
+	got := make([]byte, 512)
+	if err := s.ReadSectors(4, got); err != nil || !bytes.Equal(got, data) {
+		t.Fatalf("readback err=%v equal=%v", err, bytes.Equal(got, data))
+	}
+	if err := s.Quiesce(); err != nil {
+		t.Fatal(err)
+	}
+	c.cid++
+	if err := s.Resume(); !errors.Is(err, ErrRetired) {
+		t.Fatalf("replacement card admitted on resume: %v", err)
+	}
+}

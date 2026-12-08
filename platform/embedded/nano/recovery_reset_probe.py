@@ -173,7 +173,7 @@ def observe(raw, *, nonce):
     for bank in (a, b):
         channel = 1 << (core + 1) if core in (0, 2) else 0
         spares = 15 ^ (1 << core) if core in (0, 2) else 0
-        if (not channel or bank['kind'] not in (2, 3, 4) or bank['cause'] & ~5 or
+        if (not channel or bank['kind'] not in (2, 3, 4) or bank['cause'] & ~0x03000005 or
                 bank['per0'] & 0xff21bfbf != 0xff21bfbf or bank['bridge'] & 15 != 15 or
                 bank['cpus'] & spares != spares or bank['release'] & 15 or
                 (bank['config'] & 0xc00) >> 10 != core or bank['req'] & 0x1e != channel or

@@ -3,7 +3,8 @@
 This guide covers building, assembling, and using the opt-in Linux-free Tenfoot
 SD launcher on DE25-Nano (`FES_EXPERIMENTAL_DE25_EMBEDDED=1`). For system
 architecture, delegation, and launch/return diagrams, see
-[../ARCHITECTURE.md](../ARCHITECTURE.md).
+[../ARCHITECTURE.md](../ARCHITECTURE.md). To boot TamaGo alongside DE25-Nano Linux
+on one SD card without QSPI reflashing, see [../../../docs/de25-dualboot.md](../../../docs/de25-dualboot.md).
 
 ## How startup and persistence work
 

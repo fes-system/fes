@@ -236,3 +236,22 @@ class SoftwareSupervisorBuildTests(unittest.TestCase):
             self.assertEqual([call.args[1] for call in validate.call_args_list], ['aarch64', 'aarch64'])
             with self.assertRaises(ValueError):
                 fes_platform.build_kit_software(root, fogcast, {}, '../escape')
+
+    def test_aarch64_os_select_builds_fes_os_select_binary(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            write_tree(root / 'platform', {'go.mod': 'module github.com/DeanoC/fes/platform\n\ngo 1.26.5\n'})
+            fogcast = write_tree(root / 'sources/FogCast', {'appliance/go.mod': 'module github.com/DeanoC/FogCast/appliance\n\ngo 1.26.5\n'})
+            with mock.patch.object(fes_platform.subprocess, 'check_output', return_value='/selected/go1.26.5\n'), \
+                 mock.patch.object(fes_platform.subprocess, 'run') as compile_go, \
+                 mock.patch.object(appliance, 'validate_static_arm', return_value='b' * 64) as validate:
+                self.assertEqual(fes_platform.build_os_select(root, fogcast, {'GOARM': '5'}), 'b' * 64)
+            compile_go.assert_called_once()
+            call = compile_go.call_args
+            self.assertEqual(call.args[0][-1], './cmd/fes-os-select')
+            self.assertTrue(call.args[0][-2].endswith('fes-os-select-linux-aarch64'))
+            self.assertEqual(call.kwargs['env']['GOARCH'], 'arm64')
+            self.assertEqual(call.kwargs['env']['GOARM64'], 'v8.0')
+            self.assertNotIn('GOARM', call.kwargs['env'])
+            validate.assert_called_once()
+            self.assertEqual(validate.call_args.args[1], 'aarch64')

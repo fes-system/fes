@@ -308,6 +308,22 @@
       ],
       "role": "image"
     },
+    "fes-os-select": {
+      "graphs": [
+        {
+          "embed_patterns": [],
+          "embedded": [],
+          "packages": [
+            "platform/cmd/fes-os-select",
+            "platform/internal/dualboot"
+          ],
+          "targets": [
+            "linux-armv7"
+          ]
+        }
+      ],
+      "role": "image"
+    },
     "fes-parts": {
       "graphs": [
         {

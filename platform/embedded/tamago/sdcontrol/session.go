@@ -64,13 +64,30 @@ type Config struct {
 	// capacity. Zero selects read-only access. Physical write-protect and
 	// exclusive writable-media ownership still need platform qualification.
 	WriteCard sdhci.Identity
+	// AllowApplianceWrites authorizes writes to the discovered SD card using the
+	// board's trusted NoSocketWriteProtect property rather than a pinned
+	// WriteCard identity. Callers must enforce an appliance storage policy over
+	// protected partitions and files.
+	AllowApplianceWrites bool
 	// NoSocketWriteProtect is a trusted board-wiring property, not package
-	// policy or write permission. An expected WriteCard is still mandatory.
+	// policy or write permission. An expected WriteCard or explicit
+	// AllowApplianceWrites policy is still mandatory.
 	NoSocketWriteProtect bool
 	// Shared opts into concurrent SD access alongside active FPGA bridges and
 	// confirmed Ethernet using private SD generations for BootOwner.
 	Shared    bool
 	BootOwner uint64
+}
+
+func validCardIdentity(id sdhci.Identity) bool {
+	var nonzero, notFF byte
+	for _, b := range id.CID {
+		nonzero |= b
+		notFF |= ^b
+	}
+	// This driver supports CSD v2 SDHC/SDXC geometry only.
+	return nonzero != 0 && notFF != 0 && id.Sectors >= 1024 &&
+		id.Sectors <= 1<<32 && id.Sectors%1024 == 0
 }
 
 // Open grants the lease before the first register access. It returns a retired
@@ -92,19 +109,17 @@ func Open(cpu Caller, io sdhci.Registers, config Config) (*Session, error) {
 	if config.Shared && config.BootOwner == 0 {
 		return nil, fmt.Errorf("sdcontrol: Shared requires trusted BootOwner")
 	}
-	writable := config.WriteCard != (sdhci.Identity{})
-	if writable {
-		var nonzero, notFF byte
-		for _, b := range config.WriteCard.CID {
-			nonzero |= b
-			notFF |= ^b
-		}
-		// This driver supports CSD v2 SDHC/SDXC geometry only.
-		if nonzero == 0 || notFF == 0 || config.WriteCard.Sectors < 1024 ||
-			config.WriteCard.Sectors > 1<<32 || config.WriteCard.Sectors%1024 != 0 {
-			return nil, fmt.Errorf("sdcontrol: invalid expected writable card")
-		}
+	hasWriteCard := config.WriteCard != (sdhci.Identity{})
+	if hasWriteCard && config.AllowApplianceWrites {
+		return nil, fmt.Errorf("sdcontrol: WriteCard and AllowApplianceWrites are mutually exclusive")
 	}
+	if config.AllowApplianceWrites && !config.NoSocketWriteProtect {
+		return nil, fmt.Errorf("sdcontrol: AllowApplianceWrites requires NoSocketWriteProtect")
+	}
+	if hasWriteCard && !validCardIdentity(config.WriteCard) {
+		return nil, fmt.Errorf("sdcontrol: invalid expected writable card")
+	}
+	writable := hasWriteCard || config.AllowApplianceWrites
 	var firmware *Client
 	var err error
 	if config.Shared {
@@ -136,8 +151,11 @@ func Open(cpu Caller, io sdhci.Registers, config Config) (*Session, error) {
 	if err != nil {
 		return s, s.fail(err)
 	}
-	if writable && s.device.Identity() != config.WriteCard {
+	if hasWriteCard && s.device.Identity() != config.WriteCard {
 		return s, s.fail(fmt.Errorf("sdcontrol: writable card identity mismatch"))
+	}
+	if config.AllowApplianceWrites && !validCardIdentity(s.device.Identity()) {
+		return s, s.fail(fmt.Errorf("sdcontrol: invalid discovered writable card"))
 	}
 	s.busWidth.Store(int32(s.device.BusWidth()))
 	s.admaActive.Store(s.device.ADMA2Active())
