@@ -261,6 +261,8 @@ def artifact_names(directory):
     names = list(base.artifact_names()) + [LOCK, 'artifacts/artifacts.json',
                                          'factory-verify.json', 'boot.json', 'qemu-smoke.log']
     names += ['artifacts/bin/' + name for name in image_artifacts.BINARIES]
+    if 'notice_sha256' in manifest:
+        names.append('artifacts/' + image_artifacts.NOTICE)
     names += ['artifacts/' + p.relative_to(directory / 'artifacts').as_posix()
               for package in packages for p in [package['selection_path'], *package['directory'].iterdir()]]
     return names
@@ -323,10 +325,11 @@ def publish(args):
                    'build-target-image-lock-container', 'REVISION=' + revision], env=env)
         if not verify:
             manifest, packages = selected(args.artifacts)
+            notice = args.artifacts / image_artifacts.NOTICE if 'notice_sha256' in manifest else None
             image_artifacts.pack(args.artifacts / 'bin', packages[0]['directory'], packages[0]['selection_path'],
                                  manifest['provenance']['fogcast'], manifest['provenance']['runtime'],
-                                 output / 'artifacts', board='de25-nano')
-        image_artifacts.stage(output / 'artifacts', fogcast, board='de25-nano')
+                                 output / 'artifacts', board='de25-nano', notice=notice)
+        image_artifacts.stage(output / 'artifacts', fogcast, board='de25-nano', revision=revision)
         if not verify:
             (output / LOCK).write_text(runtime_lock(output / 'artifacts'))
         # The real selector must admit the package before any OS or compiler build.

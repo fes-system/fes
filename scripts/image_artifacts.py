@@ -16,6 +16,11 @@ import tomllib
 BINARIES = ('mister-agent', 'mister-runtime', 'fogcast-kit', 'fogcast-tenfoot',
             'fes-kit-data', 'fes-kit-software')
 BOARD = 'de10-nano'
+# The kit software licence notice the binaries were built with. A set carries
+# it so image assembly can prove the shipped notice describes these binaries.
+NOTICE = 'licenses/kit-software-notices.txt'
+CHECKOUT_NOTICE = 'licenses/kit-software-notices.txt'
+SHIPPED_NOTICE = '/usr/share/fes/software/share/licenses/THIRD_PARTY_NOTICES.txt'
 
 
 def target_architecture(board):
@@ -94,6 +99,11 @@ def load(root, *, board=BOARD):
         elf_class, machine = (1, 40) if architecture == 'armv7' else (2, 183)
         if header[:6] != b'\x7fELF' + bytes((elf_class, 1)) or header[18:20] != machine.to_bytes(2, 'little'):
             raise ValueError('bootstrap artifact must match the selected little-endian ARM ELF target: ' + name)
+    if 'notice_sha256' in manifest:
+        notice = root / NOTICE
+        if ((root / 'licenses').is_symlink() or notice.is_symlink() or not notice.is_file()
+                or sha(notice) != manifest['notice_sha256']):
+            raise ValueError('bootstrap artifact licence notice changed')
     from appliance import validate_static_arm
     for name in ('fes-kit-data', 'fes-kit-software'):
         try:
@@ -117,10 +127,28 @@ def load(root, *, board=BOARD):
     return manifest, packages
 
 
-def stage(root, fogcast, *, board=BOARD):
+def check_notice(root, manifest, fogcast, revision):
+    """Refuse assembly whose checkout notice may not describe these binaries.
+
+    The bundle ships the checkout's notice. A set that carries its own must
+    match it; a set without one must come from the checkout's FogCast revision.
+    """
+    shipped = Path(fogcast) / CHECKOUT_NOTICE
+    if 'notice_sha256' in manifest:
+        if shipped.is_symlink() or not shipped.is_file() or sha(shipped) != manifest['notice_sha256']:
+            raise ValueError('bootstrap artifact licence notice differs from this FogCast checkout; '
+                             'assemble at the artifacts\' FogCast revision or re-export them')
+    elif revision is not None and manifest['provenance']['fogcast'] != revision:
+        raise ValueError('bootstrap artifacts carry no licence notice and were built at FogCast '
+                         + manifest['provenance']['fogcast'] + ', not ' + revision
+                         + '; re-export them from an image that ships the notice or pack them with --notice')
+
+
+def stage(root, fogcast, *, board=BOARD, revision=None):
     """Copy validated inputs into the private assembly snapshot, then recheck."""
     from build import publish_file
     manifest, packages = load(root, board=board)
+    check_notice(root, manifest, fogcast, revision)
     architecture = target_architecture(board)
     destination = fogcast / 'bin'
     destination.mkdir(exist_ok=True)
@@ -134,7 +162,8 @@ def stage(root, fogcast, *, board=BOARD):
     return manifest, packages
 
 
-def pack(bin_dir, menu_package, menu_selection, fogcast_revision, runtime_revision, output, *, board=BOARD):
+def pack(bin_dir, menu_package, menu_selection, fogcast_revision, runtime_revision, output, *, board=BOARD,
+         notice=None):
     """Select independently produced binaries and MENU; never compile or deploy."""
     architecture = target_architecture(board)
     bin_dir, menu_package, menu_selection = map(Path, (bin_dir, menu_package, menu_selection))
@@ -153,6 +182,11 @@ def pack(bin_dir, menu_package, menu_selection, fogcast_revision, runtime_revisi
     manifest = {'format': 1, 'board': board, 'architecture': architecture,
                 'provenance': {'fogcast': fogcast_revision, 'runtime': runtime_revision},
                 'binaries': {name: sha(bin_dir / name) for name in BINARIES}, 'packages': [inputs]}
+    if notice is not None:
+        notice = Path(notice)
+        if notice.is_symlink() or not notice.is_file() or not notice.read_bytes().strip():
+            raise ValueError('licence notice input must be a non-empty regular file')
+        manifest['notice_sha256'] = sha(notice)
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.image-artifacts-', dir=output.parent) as temporary:
         root = Path(temporary) / 'artifacts'
@@ -167,6 +201,10 @@ def pack(bin_dir, menu_package, menu_selection, fogcast_revision, runtime_revisi
         selection_copy = root / 'fes-menu.package-selection.toml'
         shutil.copyfile(menu_selection, selection_copy)
         selection_copy.chmod(0o444)
+        if notice is not None:
+            (root / NOTICE).parent.mkdir()
+            shutil.copyfile(notice, root / NOTICE)
+            (root / NOTICE).chmod(0o444)
         (root / 'artifacts.json').write_text(json.dumps(manifest, sort_keys=True, indent=2) + '\n')
         load(root, board=board)
         root.rename(output)
@@ -211,6 +249,19 @@ def export(image_output, output, *, board=BOARD):
             source = ('/usr/sbin/' if name.startswith('fes-') else '/usr/share/fes/software/bin/') + name
             dump(source, 'bin/' + name)
             (root / 'bin' / name).chmod(0o555)
+        # Images built before the notice shipped have none; such a set is
+        # accepted only by assembly at its own FogCast revision.
+        (root / NOTICE).parent.mkdir()
+        subprocess.run(['debugfs', '-R', 'dump ' + SHIPPED_NOTICE + ' ' + NOTICE,
+                        str(image_output / 'linux.img')], cwd=root, check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        notice = root / NOTICE
+        has_notice = notice.is_file() and notice.stat().st_size > 0
+        if has_notice:
+            notice.chmod(0o444)
+        else:
+            notice.unlink(missing_ok=True)
+            notice.parent.rmdir()
         for package in packages:
             shutil.copytree(package['directory'], root / 'core-packages' / package['directory'].name)
             selection_copy = root / package['selection_path'].name
@@ -220,6 +271,8 @@ def export(image_output, output, *, board=BOARD):
                     'source_image_sha256': sha(image_output / 'linux.img'),
                     'binaries': {name: sha(root / 'bin' / name) for name in BINARIES},
                     'packages': records}
+        if has_notice:
+            manifest['notice_sha256'] = sha(notice)
         (root / 'factory.json').unlink()
         (root / 'artifacts.json').write_text(json.dumps(manifest, sort_keys=True, indent=2) + '\n')
         load(root)
@@ -244,6 +297,8 @@ def main():
     command.add_argument('--menu-selection', required=True, type=Path)
     command.add_argument('--fogcast-revision', required=True)
     command.add_argument('--runtime-revision', required=True)
+    command.add_argument('--notice', type=Path,
+                         help="the binaries' FogCast licenses/kit-software-notices.txt")
     command.add_argument('--output', required=True, type=Path)
     command = sub.add_parser('check')
     command.add_argument('--board', choices=(BOARD, 'de25-nano'), default=BOARD)
@@ -253,7 +308,8 @@ def main():
         export(args.image_output, args.output, board=args.board)
     elif args.action == 'pack':
         pack(args.bin_dir, args.menu_package, args.menu_selection,
-             args.fogcast_revision, args.runtime_revision, args.output, board=args.board)
+             args.fogcast_revision, args.runtime_revision, args.output, board=args.board,
+             notice=args.notice)
     else:
         load(args.directory, board=args.board)
 

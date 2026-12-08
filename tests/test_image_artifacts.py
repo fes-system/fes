@@ -236,6 +236,53 @@ class ImageArtifactsTests(ArtifactFixture):
                              self.manifest['binaries'][name])
         self.assertEqual((destination / 'bin/kit-software.revision').read_text().strip(), '1' * 40)
 
+    def add_notice(self, text=b'Third-party notice\n'):
+        (self.root / 'licenses').mkdir(exist_ok=True)
+        (self.root / artifacts.NOTICE).write_bytes(text)
+        self.manifest['notice_sha256'] = artifacts.sha(self.root / artifacts.NOTICE)
+        self.write_manifest()
+
+    @staticmethod
+    def checkout(destination, text=b'Third-party notice\n'):
+        (destination / 'licenses').mkdir(parents=True, exist_ok=True)
+        (destination / artifacts.CHECKOUT_NOTICE).write_bytes(text)
+        return destination
+
+    @needs_readelf
+    def test_stage_refuses_notice_less_set_from_another_fogcast_revision(self):
+        destination = self.checkout(self.root / 'snapshot')
+        with self.assertRaisesRegex(ValueError, 'carry no licence notice and were built at FogCast 1{40}, not 9{40}'):
+            artifacts.stage(self.root, destination, revision='9' * 40)
+        self.assertFalse((destination / 'bin').exists())
+        manifest, _ = artifacts.stage(self.root, destination, revision='1' * 40)
+        self.assertNotIn('notice_sha256', manifest)
+
+    @needs_readelf
+    def test_stage_requires_carried_notice_to_match_the_checkout(self):
+        self.add_notice()
+        destination = self.checkout(self.root / 'snapshot', b'Newer notice\n')
+        with self.assertRaisesRegex(ValueError, 'licence notice differs from this FogCast checkout'):
+            artifacts.stage(self.root, destination, revision='1' * 40)
+        self.assertFalse((destination / 'bin').exists())
+        self.checkout(destination)
+        # A matching notice proves the shipped text describes these binaries
+        # even when the checkout is at another revision.
+        manifest, _ = artifacts.stage(self.root, destination, revision='9' * 40)
+        self.assertEqual(manifest['notice_sha256'], artifacts.sha(destination / artifacts.CHECKOUT_NOTICE))
+
+    @needs_readelf
+    def test_changed_or_linked_notice_is_refused(self):
+        self.add_notice()
+        artifacts.load(self.root)
+        (self.root / artifacts.NOTICE).write_bytes(b'edited\n')
+        with self.assertRaisesRegex(ValueError, 'licence notice changed'):
+            artifacts.load(self.root)
+        (self.root / artifacts.NOTICE).unlink()
+        (self.root / 'other.txt').write_bytes(b'Third-party notice\n')
+        (self.root / artifacts.NOTICE).symlink_to(self.root / 'other.txt')
+        with self.assertRaisesRegex(ValueError, 'licence notice changed'):
+            artifacts.load(self.root)
+
     def test_missing_binary_never_calls_a_producer(self):
         (self.root / 'bin/fogcast-tenfoot').unlink()
         with patch('subprocess.run', side_effect=AssertionError('must not compile')):
@@ -317,6 +364,27 @@ class ImageArtifactsTests(ArtifactFixture):
         self.assertEqual(manifest['binaries'], self.manifest['binaries'])
         self.assertEqual(manifest['provenance'], {'fogcast': '3' * 40, 'runtime': '4' * 40})
         self.assertEqual((output / 'fes-menu.package-selection.toml').stat().st_mode & 0o777, 0o444)
+        self.assertNotIn('notice_sha256', manifest)
+        self.assertFalse((output / 'licenses').exists())
+
+    @needs_readelf
+    def test_pack_carries_the_binaries_licence_notice(self):
+        selection = self.root / 'menu.toml'
+        selection.write_text('core_id = "fes.menu"\npackage_id = "' + 'a' * 64 + '"\n')
+        notice = self.root / 'notice.txt'
+        notice.write_bytes(b'Third-party notice\n')
+        args = (self.root / 'bin', self.root / 'core-packages' / ('a' * 64), selection, '3' * 40, '4' * 40)
+        for bad in (self.root / 'absent.txt', self.root / 'empty.txt'):
+            (self.root / 'empty.txt').write_bytes(b'')
+            with self.assertRaisesRegex(ValueError, 'non-empty regular file'):
+                artifacts.pack(*args, self.root / 'refused', notice=bad)
+        output = self.root / 'packed'
+        with patch('subprocess.run', side_effect=inspect_only()):
+            manifest = artifacts.pack(*args, output, notice=notice)
+        self.assertEqual(manifest['notice_sha256'], artifacts.sha(notice))
+        self.assertEqual((output / artifacts.NOTICE).read_bytes(), notice.read_bytes())
+        self.assertEqual((output / artifacts.NOTICE).stat().st_mode & 0o777, 0o444)
+        self.assertEqual(artifacts.load(output)[0], manifest)
 
     @needs_readelf
     def test_runtime_without_menu_interface_records_is_refused_before_assembly(self):
@@ -354,6 +422,12 @@ class ImageArtifactsTests(ArtifactFixture):
 
     @needs_readelf
     def test_export_real_ext4_image(self):
+        self.export_real_ext4_image(notice=False)
+
+    def test_export_carries_the_image_bundle_notice(self):
+        self.export_real_ext4_image(notice=True)
+
+    def export_real_ext4_image(self, notice):
         tools = os.defpath + ':/usr/sbin:/sbin'
         mke2fs = shutil.which('mke2fs', path=tools)
         debugfs = shutil.which('debugfs', path=tools)
@@ -364,6 +438,9 @@ class ImageArtifactsTests(ArtifactFixture):
         (software / 'bin').mkdir(parents=True)
         (target / 'usr/sbin').mkdir(parents=True)
         (software / 'manifest.json').write_text(json.dumps({'provenance': self.manifest['provenance']}))
+        if notice:
+            (software / 'share/licenses').mkdir(parents=True)
+            (software / 'share/licenses/THIRD_PARTY_NOTICES.txt').write_bytes(b'Shipped notice\n')
         for name in artifacts.BINARIES:
             destination = target / 'usr/sbin' if name.startswith('fes-') else software / 'bin'
             shutil.copyfile(self.root / 'bin' / name, destination / name)
@@ -380,6 +457,12 @@ class ImageArtifactsTests(ArtifactFixture):
         with patch.dict(os.environ, {'PATH': tools}):
             artifacts.export(self.root, output)
         exported, _ = artifacts.load(output)
+        if notice:
+            self.assertEqual((output / artifacts.NOTICE).read_bytes(), b'Shipped notice\n')
+            self.assertEqual(exported['notice_sha256'], artifacts.sha(output / artifacts.NOTICE))
+        else:
+            self.assertNotIn('notice_sha256', exported)
+            self.assertFalse((output / 'licenses').exists())
         self.assertEqual(exported['binaries'], self.manifest['binaries'])
         self.assertEqual(exported['packages'], self.manifest['packages'])
         self.assertEqual(exported['provenance'], self.manifest['provenance'])

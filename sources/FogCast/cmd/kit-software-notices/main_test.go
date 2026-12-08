@@ -12,7 +12,7 @@ import (
 // third_party tree produce, or a bundle would ship stale licence text.
 func TestCommittedNoticeIsCurrent(t *testing.T) {
 	root := filepath.Join("..", "..")
-	want, err := build(root, kitArches, kitPackages, nativeComponents)
+	want, err := build(root, kitArches, kitPackages, nestedNotices, extraComponents)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -30,10 +30,18 @@ func TestNoticeNamesEveryLinkedModuleAndNativeComponent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"Go standard library and runtime", "modernc.org/sqlite ", "golang.org/x/sys ", "toml11 (compiled into mister-runtime)"} {
+	for _, name := range []string{"Go standard library and runtime", "modernc.org/sqlite ", "golang.org/x/sys ", "toml11 (compiled into mister-runtime)",
+		"GNU C Library 2.32 (statically linked into pc386-native-capture-reader)",
+		"SDL_GameControllerDB (embedded in fogcast-tenfoot)",
+		"aritm ZX81 tape by Mikael O. Bonnier (embedded in fogcast-kit)",
+		"character-display ZX81 tape by maziac (embedded in fogcast-kit)"} {
 		if !strings.Contains(string(text), "\n"+name) {
 			t.Errorf("notice does not name %q", name)
 		}
+	}
+	// The Go fonts' licence lives beside the TTF sources, not at x/image's root.
+	if !strings.Contains(string(text), "Copyright (c) 2016 Bigelow & Holmes Inc.") {
+		t.Error("notice lacks the Go fonts' Bigelow & Holmes licence")
 	}
 }
 

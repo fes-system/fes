@@ -1,9 +1,10 @@
 // Command kit-software-notices regenerates licenses/kit-software-notices.txt,
 // the third-party licence notice every kit software bundle ships at
 // share/licenses/THIRD_PARTY_NOTICES.txt. It lists every Go module the kit
-// binaries link on each kit architecture, the Go toolchain, and the C++
-// components mister-runtime compiles in, and copies each one's licence files
-// verbatim. A module with no licence file fails. A test keeps the committed
+// binaries link on each kit architecture, the Go toolchain, licence notices
+// nested inside linked modules, third-party data embedded in the Go binaries,
+// and the C and C++ code compiled into the bundle's native executables, and
+// copies each one's licence files verbatim. A module with no licence file fails. A test keeps the committed
 // file equal to this output, so a dependency change must regenerate it:
 //
 //	go run ./cmd/kit-software-notices   (from the FogCast module root)
@@ -31,7 +32,8 @@ type module struct {
 }
 
 type listedPackage struct {
-	Module *module
+	ImportPath string
+	Module     *module
 }
 
 type component struct {
@@ -45,10 +47,32 @@ var kitPackages = []string{"./cmd/mister-agent", "./cmd/fogcast-api", "./cmd/fog
 // kitArches are the GOARCH values of the DE10 and DE25 kits.
 var kitArches = []string{"arm", "arm64"}
 
-// nativeComponents are compiled into mister-runtime from libmister-runtime's
-// third_party tree, relative to the FogCast module root.
-var nativeComponents = []component{
+// nestedNotice is a licence a module keeps outside its root, required when a
+// linked package's import path starts with prefix. file is relative to the
+// module directory.
+type nestedNotice struct {
+	module, prefix, file string
+}
+
+// nestedNotices are licences the module-root scan cannot see.
+var nestedNotices = []nestedNotice{
+	// Go Regular and Go Bold, linked by fogcast-tenfoot, carry the Bigelow &
+	// Holmes font licence beside the TTF sources.
+	{module: "golang.org/x/image", prefix: "golang.org/x/image/font/gofont/", file: "font/gofont/ttfs/README"},
+}
+
+// extraComponents are third-party works outside the Go module graph, with
+// paths relative to the FogCast module root: C and C++ compiled into the
+// bundle's native executables, and third-party data embedded in the Go
+// binaries (config/hil-go-consumers.json lists every embedded file). FES's own
+// embedded data is first-party and not listed.
+var extraComponents = []component{
 	{name: "toml11 (compiled into mister-runtime)", files: []string{"../libmister-runtime/third_party/toml11/LICENSE"}},
+	{name: "GNU C Library 2.32 (statically linked into pc386-native-capture-reader)", files: []string{
+		"licenses/glibc-2.32/COPYING.LIB", "licenses/glibc-2.32/LICENSES"}},
+	{name: "SDL_GameControllerDB (embedded in fogcast-tenfoot)", files: []string{"ui/controller/gamecontrollerdb.LICENSE"}},
+	{name: "aritm ZX81 tape by Mikael O. Bonnier (embedded in fogcast-kit)", files: []string{"internal/zx81tapes/licenses/aritm-GPL-3.0.txt"}},
+	{name: "character-display ZX81 tape by maziac (embedded in fogcast-kit)", files: []string{"internal/zx81tapes/licenses/character-display-MIT.txt"}},
 }
 
 const noticePath = "licenses/kit-software-notices.txt"
@@ -56,7 +80,7 @@ const noticePath = "licenses/kit-software-notices.txt"
 func main() {
 	output := flag.String("o", noticePath, "notice file to write, relative to the FogCast module root")
 	flag.Parse()
-	text, err := build(".", kitArches, kitPackages, nativeComponents)
+	text, err := build(".", kitArches, kitPackages, nestedNotices, extraComponents)
 	if err == nil {
 		err = writeAtomic(*output, text)
 	}
@@ -68,15 +92,19 @@ func main() {
 
 // build runs from root, the FogCast module root, which package and
 // component paths are relative to.
-func build(root string, arches, packages []string, extras []component) ([]byte, error) {
+func build(root string, arches, packages []string, nested []nestedNotice, extras []component) ([]byte, error) {
 	modules := map[string]module{}
+	linked := map[string]bool{}
 	for _, arch := range arches {
-			listed, err := goList(root, arch, packages)
+		listed, imports, err := goList(root, arch, packages)
 		if err != nil {
 			return nil, err
 		}
 		for _, m := range listed {
 			modules[m.Path] = m
+		}
+		for _, path := range imports {
+			linked[path] = true
 		}
 	}
 	if len(modules) == 0 {
@@ -97,6 +125,11 @@ func build(root string, arches, packages []string, extras []component) ([]byte, 
 		files, err := licenceFiles(m.Dir, m.Replace != nil || m.Version == "")
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+		for _, n := range nested {
+			if n.module == path && linksPrefix(linked, n.prefix) {
+				files = append(files, filepath.Join(m.Dir, n.file))
+			}
 		}
 		name := path
 		if m.Version != "" {
@@ -136,8 +169,19 @@ func build(root string, arches, packages []string, extras []component) ([]byte, 
 	return b.Bytes(), nil
 }
 
-func goList(root, arch string, packages []string) ([]module, error) {
-	args := append([]string{"list", "-deps", "-json=Module"}, packages...)
+func linksPrefix(linked map[string]bool, prefix string) bool {
+	for path := range linked {
+		if strings.HasPrefix(path, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// goList returns the modules and the import paths of every non-standard
+// package the given commands link for one kit architecture.
+func goList(root, arch string, packages []string) ([]module, []string, error) {
+	args := append([]string{"list", "-deps", "-json=ImportPath,Module"}, packages...)
 	cmd := exec.Command("go", args...)
 	cmd.Dir = root
 	env := os.Environ()
@@ -146,16 +190,17 @@ func goList(root, arch string, packages []string) ([]module, error) {
 	cmd.Stderr = os.Stderr
 	out, err := cmd.Output()
 	if err != nil {
-		return nil, fmt.Errorf("go list for %s: %w", arch, err)
+		return nil, nil, fmt.Errorf("go list for %s: %w", arch, err)
 	}
 	var modules []module
+	var imports []string
 	decoder := json.NewDecoder(bytes.NewReader(out))
 	for {
 		var p listedPackage
 		if err := decoder.Decode(&p); errors.Is(err, io.EOF) {
 			break
 		} else if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if p.Module == nil {
 			continue // standard library
@@ -165,11 +210,12 @@ func goList(root, arch string, packages []string) ([]module, error) {
 			m.Dir = m.Replace.Dir
 		}
 		if m.Dir == "" {
-			return nil, fmt.Errorf("%s has no module directory", m.Path)
+			return nil, nil, fmt.Errorf("%s has no module directory", m.Path)
 		}
 		modules = append(modules, m)
+		imports = append(imports, p.ImportPath)
 	}
-	return modules, nil
+	return modules, imports, nil
 }
 
 func goEnv(name string) (string, error) {

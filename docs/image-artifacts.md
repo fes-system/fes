@@ -44,8 +44,15 @@ python3 scripts/image_artifacts.py pack \
   --menu-package /absolute/menu-package \
   --menu-selection /absolute/fes-menu.package-selection.toml \
   --fogcast-revision FULL_SOURCE_COMMIT --runtime-revision FULL_SOURCE_COMMIT \
+  --notice /absolute/fogcast/licenses/kit-software-notices.txt \
   --output /absolute/artifacts/bootstrap-v2
 ```
+
+`--notice` is the binaries' FogCast `licenses/kit-software-notices.txt`; `export`
+copies the notice the source image's bundle ships when it has one. The set
+records its digest. Image assembly ships its checkout's notice, so it refuses a
+set whose notice differs from the checkout's, and a set without a notice whose
+FogCast revision differs from the checkout's.
 
 The binary directory contains the six names listed below, without platform
 suffixes. To try a different binary, prepare a new input directory with that
