@@ -98,7 +98,7 @@ package that is compliant.
    BusyBox, BlueZ, util-linux, ntfs-3g) without licence texts or a source
    offer. Add `make legal-info` to the image build and publish its sources
    archive beside each image release.
-4. **Kit-software notices (done).** Every bundle ships
+4. **Kit-software notices (Go and toml11 done).** Every bundle ships
    `share/licenses/THIRD_PARTY_NOTICES.txt`, copied from
    `sources/FogCast/licenses/kit-software-notices.txt`. That file lists every Go
    module the kit binaries link on DE10 and DE25, the Go standard library, and
@@ -106,6 +106,8 @@ package that is compliant.
    Regenerate it with `go run ./cmd/kit-software-notices` from `sources/FogCast`;
    a FogCast test fails while it is stale, and the update packer refuses a
    payload whose copy differs. The first-party `fes_window.ko` driver is not
-   third-party and is not listed.
+   third-party and is not listed. Still open: the static
+   `pc386-native-capture-reader` that update bundles ship carries its C
+   library, whose licence is not in the notice yet.
 5. **EmuTOS source offer.** GPL-2.0 §3 needs `emutos-src-1.4.tar.gz` offered
    from the release page ([#1356](https://github.com/DeanoC/fes/issues/1356)).
