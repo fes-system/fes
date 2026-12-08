@@ -413,6 +413,15 @@ module fes_sh4_fp_arithmetic (
                 state <= RESOLVE_CLASS;
             end
             RESOLVE_CLASS: begin
+                logic emit, packed_sign;
+                logic [10:0] packed_exp;
+                logic a_resolve_source, b_resolve_source, nan_resolve_source;
+                emit = 0;
+                packed_sign = 0;
+                packed_exp = 0;
+                a_resolve_source = 0;
+                b_resolve_source = 0;
+                nan_resolve_source = 0;
                 normal_operands <= digit_root ? a_class == NORMAL && !a_sign :
                                    transfer == FROM_INT || (transfer == TO_SINGLE && a_class == NORMAL) ||
                                    (transfer == ARITHMETIC && a_class == NORMAL && b_class == NORMAL);
@@ -422,55 +431,97 @@ module fes_sh4_fp_arithmetic (
                 else if (transfer != ARITHMETIC)
                     state <= CONVERT;
                 else if (a_class == SIGNALING_NAN || (!digit_root && b_class == SIGNALING_NAN)) begin
-                    result_payload <= pack(1'b0, max_exponent, 52'h7_ffff_ffff_ffff);
+                    emit = 1;
+                    packed_exp = max_exponent;
+                    nan_resolve_source = 1;
                     causes[4] <= 1'b1;
-                end else if (a_class == QUIET_NAN || (!digit_root && b_class == QUIET_NAN))
-                    result_payload <= pack(1'b0, max_exponent, 52'h7_ffff_ffff_ffff);
+                end else if (a_class == QUIET_NAN || (!digit_root && b_class == QUIET_NAN)) begin
+                    emit = 1;
+                    packed_exp = max_exponent;
+                    nan_resolve_source = 1;
+                end
                 else if (digit_root) begin
                     if (a_sign && a_class != ZERO) begin
-                        result_payload <= pack(1'b0, max_exponent, 52'h7_ffff_ffff_ffff);
+                        emit = 1;
+                        packed_exp = max_exponent;
+                        nan_resolve_source = 1;
                         causes[4] <= 1'b1;
                     end else if (a_class == SUBNORMAL)
                         causes[5] <= 1'b1;
                     else if (a_class == NORMAL)
                         state <= ROOT_PREP;
                     else if (reciprocal_root && a_class == ZERO) begin
-                        result_payload <= pack(a_sign, max_exponent, '0);
+                        emit = 1;
+                        packed_sign = a_sign;
+                        packed_exp = max_exponent;
                         causes[3] <= 1'b1;
-                    end else
-                        result_payload <= pack(a_sign, reciprocal_root ? 11'b0 : a_exponent, '0);
+                    end else begin
+                        emit = 1;
+                        packed_sign = a_sign;
+                        packed_exp = reciprocal_root ? 11'b0 : a_exponent;
+                    end
                 end else if ((!(multiply || divide) && a_class == INFINITY &&
                               b_class == INFINITY && a_sign != b_sign) ||
                              (multiply && ((a_class == INFINITY && b_class == ZERO) ||
                                            (b_class == INFINITY && a_class == ZERO))) ||
                              (divide && a_class == b_class && (a_class inside {ZERO, INFINITY}))) begin
-                    result_payload <= pack(1'b0, max_exponent, 52'h7_ffff_ffff_ffff);
+                    emit = 1;
+                    packed_exp = max_exponent;
+                    nan_resolve_source = 1;
                     causes[4] <= 1'b1;
                 end else if (a_class == SUBNORMAL || b_class == SUBNORMAL)
                     causes[5] <= 1'b1;
                 else if (divide) begin
-                    if (a_class == INFINITY)
-                        result_payload <= pack(a_sign ^ b_sign, max_exponent, 52'b0);
+                    if (a_class == INFINITY) begin
+                        emit = 1;
+                        packed_sign = a_sign ^ b_sign;
+                        packed_exp = max_exponent;
+                    end
                     else if (b_class == ZERO) begin
-                        result_payload <= pack(a_sign ^ b_sign, max_exponent, 52'b0);
+                        emit = 1;
+                        packed_sign = a_sign ^ b_sign;
+                        packed_exp = max_exponent;
                         causes[3] <= 1'b1;
-                    end else if (a_class == ZERO || b_class == INFINITY)
-                        result_payload <= pack(a_sign ^ b_sign, 11'b0, 52'b0);
+                    end else if (a_class == ZERO || b_class == INFINITY) begin
+                        emit = 1;
+                        packed_sign = a_sign ^ b_sign;
+                    end
                     else
                         state <= DIVIDE_PREP;
-                end else if (a_class == INFINITY || b_class == INFINITY)
-                    result_payload <= pack(multiply ? a_sign ^ b_sign : a_class == INFINITY ? a_sign : b_sign,
-                                  max_exponent, 52'b0);
-                else if (multiply && (a_class == ZERO || b_class == ZERO))
-                    result_payload <= pack(a_sign ^ b_sign, 11'b0, 52'b0);
-                else if (a_class == ZERO && b_class == ZERO)
-                    result_payload <= pack(a_sign && b_sign, 11'b0, 52'b0);
-                else if (a_class == ZERO)
-                    result_payload <= pack(b_sign, b_exponent, b_sig[51:0]);
-                else if (b_class == ZERO)
-                    result_payload <= pack(a_sign, a_exponent, a_sig[51:0]);
+                end else if (a_class == INFINITY || b_class == INFINITY) begin
+                    emit = 1;
+                    packed_sign = multiply ? a_sign ^ b_sign : a_class == INFINITY ? a_sign : b_sign;
+                    packed_exp = max_exponent;
+                end
+                else if (multiply && (a_class == ZERO || b_class == ZERO)) begin
+                    emit = 1;
+                    packed_sign = a_sign ^ b_sign;
+                end
+                else if (a_class == ZERO && b_class == ZERO) begin
+                    emit = 1;
+                    packed_sign = a_sign && b_sign;
+                end
+                else if (a_class == ZERO) begin
+                    emit = 1;
+                    packed_sign = b_sign;
+                    packed_exp = b_exponent;
+                    b_resolve_source = 1;
+                end
+                else if (b_class == ZERO) begin
+                    emit = 1;
+                    packed_sign = a_sign;
+                    packed_exp = a_exponent;
+                    a_resolve_source = 1;
+                end
                 else
                     state <= multiply ? PRODUCT : ORDER;
+                // Select the finite inputs and canonical NaN before the
+                // single single/double result formatter, on this same edge.
+                if (emit)
+                    result_payload <= pack(packed_sign, packed_exp,
+                        ({52{a_resolve_source}} & a_sig[51:0]) |
+                        ({52{b_resolve_source}} & b_sig[51:0]) |
+                        ({52{nan_resolve_source}} & 52'h7_ffff_ffff_ffff));
             end
             MAC_CLASSIFY: begin
                 state <= DONE;
