@@ -5,6 +5,7 @@
 
 #include <array>
 #include <atomic>
+#include <condition_variable>
 #include <cstdint>
 #include <memory>
 #include <mutex>
@@ -51,10 +52,13 @@ public:
 	static constexpr unsigned kBloomWidth = kPictureWidth / 4;
 	static constexpr unsigned kBloomRingRows = 9;
 	static constexpr unsigned kBloomRadiusY = 4;
+	static constexpr unsigned kMaskedRingRows = kBloomRadiusY + 1;
 	static constexpr std::uint32_t kOpaqueAlphaMask = 0xFF000000u;
 
 	CpuHdmiScaler();
 
+	void ClearPillarboxes(std::uint32_t* dst, unsigned dst_stride_words) const;
+	void InvalidateFrameCache();
 	void ScaleFrame(const volatile std::uint32_t* src, unsigned src_stride_words,
 		unsigned src_w, unsigned src_h, CpuHdmiScaleMode mode,
 		std::uint32_t* dst, unsigned dst_stride_words);
@@ -69,6 +73,11 @@ public:
 		unsigned src_w, unsigned src_h, CpuHdmiScaleMode mode, CpuHdmiCrtMode crt,
 		std::uint32_t* dst, unsigned dst_stride_words,
 		unsigned oy_begin, unsigned oy_end);
+	void ScaleBandEx(const volatile std::uint32_t* src, unsigned src_stride_words,
+		unsigned src_w, unsigned src_h, CpuHdmiScaleMode mode, CpuHdmiCrtMode crt,
+		std::uint32_t* dst, unsigned dst_stride_words,
+		unsigned oy_begin, unsigned oy_end,
+		bool write_pillarboxes, std::uint32_t frame_token);
 	static void SourceRowsForBand(unsigned src_h, CpuHdmiScaleMode mode,
 		unsigned oy_begin, unsigned oy_end, unsigned* sy_begin, unsigned* sy_end);
 	static void SourceRowsForBand(unsigned src_h, CpuHdmiScaleMode mode, CpuHdmiCrtMode crt,
@@ -76,18 +85,17 @@ public:
 
 private:
 	void EnsureLuts(unsigned src_w, unsigned src_h, CpuHdmiScaleMode mode, CpuHdmiCrtMode crt);
-	void ScaleHorizRow(const std::uint32_t* src_row, std::uint32_t* dst_h_row,
-		CpuHdmiScaleMode mode) const;
-	void ScaleOutputRowUnmasked(const volatile std::uint32_t* src, unsigned src_stride_words,
-		unsigned src_w, CpuHdmiScaleMode mode, unsigned oy,
-		unsigned h_slot_sy[2], unsigned* prev_single_sy, std::uint32_t* dst_960);
+	void ScaleHorizRow(const volatile std::uint32_t* src, unsigned src_stride_words,
+		unsigned sy, unsigned src_w, std::uint32_t* dst_h_row,
+		CpuHdmiScaleMode mode);
+	const std::uint32_t* EnsureHorizRow(const volatile std::uint32_t* src,
+		unsigned src_stride_words, unsigned src_w, CpuHdmiScaleMode mode,
+		unsigned sy, unsigned h_slot_sy[2]);
 
 	alignas(64) std::uint32_t src_row_[kMaxSourceWidth];
 	alignas(64) std::uint32_t h_row_[2][kPictureWidth];
-	alignas(64) std::uint32_t scaled_row_[kPictureWidth];
-	alignas(64) std::uint32_t out_row_[kOutWidth];
-	alignas(64) std::uint32_t scaled_ring_[kBloomRingRows][kPictureWidth];
-	alignas(64) std::uint32_t bloom_bright_[kBloomWidth];
+	alignas(64) std::uint32_t masked_ring_[kMaskedRingRows][kPictureWidth];
+	alignas(64) std::uint32_t bloom_bright_padded_[4 + kBloomWidth + 4];
 	alignas(64) std::uint32_t bloom_h_ring_[kBloomRingRows][kBloomWidth];
 
 	unsigned cached_w_ = 0;
@@ -97,16 +105,86 @@ private:
 	CpuHdmiCrtMode cached_crt_ = CpuHdmiCrtMode::none;
 	bool crt_luts_valid_ = false;
 
+	// Contiguous-stripe frame cache state (only active when frame_token != 0).
+	std::uint32_t cached_frame_token_ = 0;
+	const volatile std::uint32_t* cached_src_ = nullptr;
+	unsigned cached_src_stride_ = 0;
+	unsigned cached_frame_w_ = 0;
+	unsigned cached_frame_h_ = 0;
+	CpuHdmiScaleMode cached_frame_mode_ = CpuHdmiScaleMode::bilinear;
+	CpuHdmiCrtMode cached_frame_crt_ = CpuHdmiCrtMode::none;
+	unsigned cached_next_oy_ = 0;
+	unsigned cached_h_slot_sy_[2] = {~0u, ~0u};
+	unsigned cached_next_r_ = 0;
+	unsigned cached_last_bloom_sy_ = ~0u;
+	unsigned cached_last_bloom_ring_ = 0;
+
 	std::array<std::uint16_t, kPictureWidth> x_idx0_{};
 	std::array<std::uint16_t, kPictureWidth> x_idx1_{};
 	std::array<std::uint16_t, kPictureWidth> x_w_{};
-	alignas(64) std::uint16_t x_w_vec_[kPictureWidth * 4]{};
-	alignas(64) std::uint16_t x_invw_vec_[kPictureWidth * 4]{};
+	alignas(64) std::uint8_t x_w8_[kPictureWidth * 4]{};
+	alignas(64) std::uint8_t x_invw8_[kPictureWidth * 4]{};
 	std::array<std::uint16_t, kPictureHeight> y_idx0_{};
 	std::array<std::uint16_t, kPictureHeight> y_idx1_{};
 	std::array<std::uint16_t, kPictureHeight> y_w_{};
 	alignas(64) std::uint8_t scan_gain_[kPictureHeight]{};
-	alignas(64) std::uint32_t mask_row_[2][kPictureWidth]{};
+};
+
+// Persistent sibling-core band helper used to parallelize scaling across dual
+// Cortex-A76 cores on DE25-Nano (and testable on host/TSan).
+class CpuHdmiBandHelper {
+public:
+	CpuHdmiBandHelper() = default;
+	~CpuHdmiBandHelper();
+
+	CpuHdmiBandHelper(const CpuHdmiBandHelper&) = delete;
+	CpuHdmiBandHelper& operator=(const CpuHdmiBandHelper&) = delete;
+
+	bool Start(int cpu, bool realtime);
+	void Stop();
+	bool Active() const { return active_; }
+	void InvalidateFrameCache() { scaler_.InvalidateFrameCache(); }
+
+	void Dispatch(const volatile std::uint32_t* src, unsigned src_stride_words,
+		unsigned src_w, unsigned src_h, CpuHdmiScaleMode mode, CpuHdmiCrtMode crt,
+		std::uint32_t* dst, unsigned dst_stride_words,
+		unsigned oy_begin, unsigned oy_end,
+		bool write_pillarboxes, std::uint32_t frame_token);
+	void Wait();
+
+private:
+	struct Job {
+		const volatile std::uint32_t* src = nullptr;
+		unsigned src_stride_words = 0;
+		unsigned src_w = 0;
+		unsigned src_h = 0;
+		CpuHdmiScaleMode mode = CpuHdmiScaleMode::bilinear;
+		CpuHdmiCrtMode crt = CpuHdmiCrtMode::none;
+		std::uint32_t* dst = nullptr;
+		unsigned dst_stride_words = 0;
+		unsigned oy_begin = 0;
+		unsigned oy_end = 0;
+		bool write_pillarboxes = true;
+		std::uint32_t frame_token = 0;
+	};
+
+	void ThreadMain(int cpu, bool realtime);
+
+	CpuHdmiScaler scaler_;
+	std::thread thread_;
+	std::mutex mutex_;
+	std::condition_variable cv_work_;
+	std::condition_variable cv_done_;
+	std::atomic<std::uint64_t> job_seq_{0};
+	std::atomic<std::uint64_t> done_seq_{0};
+	std::atomic<bool> stop_flag_{false};
+	std::atomic<bool> worker_sleeping_{false};
+	std::atomic<bool> waiter_sleeping_{false};
+	std::uint64_t dispatched_seq_ = 0;
+	bool active_ = false;
+	bool has_job_ = false;
+	bool job_done_ = true;
+	Job job_;
 };
 
 class CpuHdmiWorker {
@@ -124,7 +202,8 @@ public:
 	bool Running() const;
 
 private:
-	void Run(CpuHdmiRequest request, CpuHdmiMapping mapping, std::array<std::uint32_t, 3> initial);
+	void Run(CpuHdmiRequest request, CpuHdmiMapping mapping, std::array<std::uint32_t, 3> initial,
+		int helper_cpu);
 
 	mutable std::mutex mutex_;
 	std::unique_ptr<CpuHdmiBackend> backend_;

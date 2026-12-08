@@ -511,11 +511,22 @@ void TestCrtScalarReferenceAndScaleBandBitExact()
 	};
 	struct Case { unsigned w, h; CpuHdmiScaleMode scale; };
 	const Case cases[] = {
-		{720, 400, CpuHdmiScaleMode::bilinear},
 		{320, 400, CpuHdmiScaleMode::nearest},
+		{320, 400, CpuHdmiScaleMode::bilinear},
+		{640, 480, CpuHdmiScaleMode::nearest},
+		{640, 480, CpuHdmiScaleMode::bilinear},
+		{720, 400, CpuHdmiScaleMode::nearest},
+		{720, 400, CpuHdmiScaleMode::bilinear},
+		{800, 600, CpuHdmiScaleMode::nearest},
+		{800, 600, CpuHdmiScaleMode::bilinear},
+		{1, 1, CpuHdmiScaleMode::bilinear},
+		{3, 5, CpuHdmiScaleMode::nearest},
+		{319, 200, CpuHdmiScaleMode::bilinear},
+		{512, 384, CpuHdmiScaleMode::nearest},
+		{721, 401, CpuHdmiScaleMode::bilinear},
 	};
 	for (const auto& c : cases) {
-		std::vector<std::uint32_t> src(800u * c.h, 0u);
+		std::vector<std::uint32_t> src(800u * c.h, 0xCAFEBABEu);
 		for (unsigned y = 0; y < c.h; ++y) {
 			for (unsigned x = 0; x < c.w; ++x) {
 				// Include bright regions (>200) to exercise crt_full bloom + saturation.
@@ -554,8 +565,106 @@ void TestCrtScalarReferenceAndScaleBandBitExact()
 			}
 			for (std::size_t idx = 0; idx < kScanoutSlotWords; ++idx)
 				assert(banded[idx] == full[idx]);
+
+			// Verify ClearPillarboxes + ScaleBandEx contiguous frame_token cache
+			// (without rewriting pillarboxes) matches full bit-for-bit.
+			std::vector<std::uint32_t> cached_out(kScanoutSlotWords, 0x12345678u);
+			scaler.ClearPillarboxes(cached_out.data(), 1280u);
+			for (unsigned s = 0; s < 8; ++s) {
+				const unsigned oy0 = (s * 720u) / 8u;
+				const unsigned oy1 = ((s + 1u) * 720u) / 8u;
+				scaler.ScaleBandEx(src.data(), 800u, c.w, c.h, c.scale, crt,
+					cached_out.data(), 1280u, oy0, oy1, false, 777u);
+			}
+			for (std::size_t idx = 0; idx < kScanoutSlotWords; ++idx)
+				assert(cached_out[idx] == full[idx]);
 		}
 	}
+
+	// Verify tightly-allocated src (stride == src_w, no padding past src_w) for all
+	// specialized widths, and verify frame_token change / out-of-order bands never
+	// serve stale cached rows.
+	const unsigned spec_widths[] = {320u, 640u, 720u, 800u};
+	for (unsigned w : spec_widths) {
+		for (CpuHdmiScaleMode sm : {CpuHdmiScaleMode::nearest, CpuHdmiScaleMode::bilinear}) {
+			const unsigned h = 400u;
+			std::vector<std::uint32_t> tight_src(w * h, 0u);
+			for (unsigned y = 0; y < h; ++y)
+				for (unsigned x = 0; x < w; ++x)
+					tight_src[y * w + x] = ((x * 7u + y * 11u) & 0xFFu) |
+						((((x * 17u + y * 3u) & 0xFFu) << 8)) |
+						((((x * 5u + y * 23u) & 0xFFu) << 16));
+			std::vector<std::uint32_t> ref_unmasked, ref_crt;
+			// Build 800-stride copy for RefScaleFrame
+			std::vector<std::uint32_t> padded(800u * h, 0u);
+			for (unsigned y = 0; y < h; ++y)
+				std::memcpy(&padded[y * 800u], &tight_src[y * w], w * sizeof(std::uint32_t));
+			RefScaleFrame(padded, w, h, sm, &ref_unmasked);
+			RefApplyCrt(ref_unmasked, h, CpuHdmiCrtMode::crt_full, &ref_crt);
+
+			std::vector<std::uint32_t> out(kScanoutSlotWords, 0u);
+			scaler.ClearPillarboxes(out.data(), 1280u);
+			const unsigned order[8] = {7u, 2u, 0u, 1u, 5u, 6u, 3u, 4u};
+			for (unsigned idx = 0; idx < 8u; ++idx) {
+				const unsigned s = order[idx];
+				scaler.ScaleBandEx(tight_src.data(), w, w, h, sm, CpuHdmiCrtMode::crt_full,
+					out.data(), 1280u, (s * 720u) / 8u, ((s + 1u) * 720u) / 8u, false, 900u);
+			}
+			for (std::size_t i = 0; i < kScanoutSlotWords; ++i)
+				assert(out[i] == ref_crt[i]);
+
+			// Mutate same tight_src buffer in place and render with a new frame_token.
+			for (auto& px : tight_src) px ^= 0x003F7F1Fu;
+			for (unsigned y = 0; y < h; ++y)
+				std::memcpy(&padded[y * 800u], &tight_src[y * w], w * sizeof(std::uint32_t));
+			RefScaleFrame(padded, w, h, sm, &ref_unmasked);
+			RefApplyCrt(ref_unmasked, h, CpuHdmiCrtMode::crt_full, &ref_crt);
+			for (unsigned s = 0; s < 8u; ++s) {
+				scaler.ScaleBandEx(tight_src.data(), w, w, h, sm, CpuHdmiCrtMode::crt_full,
+					out.data(), 1280u, (s * 720u) / 8u, ((s + 1u) * 720u) / 8u, false, 901u);
+			}
+			for (std::size_t i = 0; i < kScanoutSlotWords; ++i)
+				assert(out[i] == ref_crt[i]);
+		}
+	}
+}
+
+void TestDualBandHelperBitExactAndLifecycle()
+{
+	mister::CpuHdmiScaler primary;
+	mister::CpuHdmiBandHelper helper;
+	assert(helper.Start(-1, false));
+	assert(helper.Active());
+
+	for (unsigned w : {320u, 720u}) {
+		const unsigned h = 400u;
+		std::vector<std::uint32_t> src(800u * h, 0u);
+		for (unsigned y = 0; y < h; ++y) {
+			for (unsigned x = 0; x < w; ++x) {
+				const std::uint32_t r = ((x * 19u + y * 5u + 40u) % 256u);
+				const std::uint32_t g = ((x * 7u + y * 17u + 90u) % 256u);
+				const std::uint32_t b = ((x * 13u + y * 11u + 140u) % 256u);
+				src[y * 800u + x] = (r << 16) | (g << 8) | b;
+			}
+		}
+		std::vector<std::uint32_t> ref_unmasked, ref_crt;
+		RefScaleFrame(src, w, h, CpuHdmiScaleMode::bilinear, &ref_unmasked);
+
+		for (CpuHdmiCrtMode crt : {CpuHdmiCrtMode::none, CpuHdmiCrtMode::crt_full}) {
+			RefApplyCrt(ref_unmasked, h, crt, &ref_crt);
+			std::vector<std::uint32_t> out(kScanoutSlotWords, 0u);
+			primary.ClearPillarboxes(out.data(), 1280u);
+			helper.Dispatch(src.data(), 800u, w, h, CpuHdmiScaleMode::bilinear, crt,
+				out.data(), 1280u, 0u, 360u, false, 0u);
+			primary.ScaleBandEx(src.data(), 800u, w, h, CpuHdmiScaleMode::bilinear, crt,
+				out.data(), 1280u, 360u, 720u, false, 0u);
+			helper.Wait();
+			for (std::size_t i = 0; i < kScanoutSlotWords; ++i)
+				assert(out[i] == ref_crt[i]);
+		}
+	}
+	helper.Stop();
+	assert(!helper.Active());
 }
 
 void TestWorkerStripeModeWithHardwareProgress()
@@ -739,6 +848,7 @@ int main()
 	TestScalerModesAndResolutions();
 	TestScaleBandBitExactWithScaleFrame();
 	TestCrtScalarReferenceAndScaleBandBitExact();
+	TestDualBandHelperBitExactAndLifecycle();
 	TestWorkerLifecycleSkippingAndTelemetry();
 	TestWorkerFailurePropagation();
 	TestWorkerStripeModeWithHardwareProgress();
