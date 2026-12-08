@@ -112,6 +112,14 @@ module fes_sh4 #(
     logic fp_vector_matrix, fp_dot_ready, fp_dot_done;
     logic fp_wait_arith, fp_wait_trig, fp_wait_final_dot, fp_check_ready;
     logic [31:0] fp_dot_value, fp_vector_value [0:3];
+    logic fp_matrix_op, fp_matrix_read_pair, fp_vector_offer;
+    logic fp_vector_wait, fp_vector_result_window;
+    logic [63:0] fp_matrix_fv_lo;
+    logic [31:0] fp_matrix_lhs, fp_dot_high_value;
+    logic [5:0] fp_dot_high_causes;
+    logic [1:0] fp_matrix_term_sent, fp_matrix_rows_done;
+    logic fp_dot_low_offer, fp_dot_high_offer;
+    logic fp_dot_low_ready, fp_dot_high_ready, fp_dot_low_done, fp_dot_high_done;
     logic [63:0] fp_write_value;
     logic [2:0] dec_fp_transfer, fp_transfer;
     logic fp_compare, fp_to_fpul, fp_completion_trap, fp_retire_trap;
@@ -890,7 +898,8 @@ module fes_sh4 #(
                          ir[3:0] == 4'hd ? (ir[7:4] inside {4'h4, 4'h5}) && fpscr[19] : fpscr[20];
     always_comb begin
         unique case (1'b1)
-            in_stage(stage, FP_VECTOR_LHS): fp_read_number = {ir[11:10], fp_vector_lane};
+            in_stage(stage, FP_VECTOR_LHS): fp_read_number = fp_matrix_op ?
+                                           {ir[11:10], fp_vector_lane[0], 1'b0} : {ir[11:10], fp_vector_lane};
             in_stage(stage, FP_VECTOR_RHS): fp_read_number = fp_vector_matrix ? {fp_vector_lane, fp_vector_row} :
                                            {ir[9:8], fp_vector_lane};
             in_stage(stage, FP_LHS): fp_read_number = fp_lhs_register;
@@ -925,6 +934,10 @@ module fes_sh4 #(
             fp_lhs <= fp_read_value;
         if (in_stage(stage, FP_ADDEND))
             fp_addend <= fp_read_value[31:0];
+        // The second matrix pair remains in fp_lhs. Keep only the first
+        // pair separately for both row groups.
+        if (in_stage(stage, FP_VECTOR_LHS) && fp_matrix_op && !fp_vector_lane[0])
+            fp_matrix_fv_lo <= fp_read_value;
     end
     // The issuing stage knows which completion ends this instruction.
     // A vector launch also has its lane and row before the dot product starts.
@@ -933,7 +946,7 @@ module fes_sh4 #(
             fp_wait_arith <= op == FLOAT_ARITH;
             fp_wait_trig <= op == FLOAT_TRIG;
             fp_wait_final_dot <= op == FLOAT_VECTOR && fp_vector_lane == 3 &&
-                                 (!fp_vector_matrix || fp_vector_row == 3);
+                                 (!fp_vector_matrix || fp_vector_row == 2);
         end
     end
     assign fp_check_ready = (fp_wait_arith && fp_arith_done) ||
@@ -979,6 +992,10 @@ module fes_sh4 #(
     // Vector operands, rows, and causes are only published after FP_CHECK.
     // Keep their scratch updates independent of the shared exception guard.
     always_ff @(posedge clk) begin
+        if (fp_vector_result_window && fp_dot_low_done)
+            fp_vector_value[fp_vector_row] <= fp_dot_value;
+        if (fp_vector_result_window && fp_matrix_op && fp_dot_high_done)
+            fp_vector_value[{fp_vector_row[1], 1'b1}] <= fp_dot_high_value;
         unique case (1'b1)
             in_stage(stage, EXECUTE): if (op == FLOAT_VECTOR) begin
                 fp_vector_lane <= 0;
@@ -987,11 +1004,15 @@ module fes_sh4 #(
             end
             in_stage(stage, FP_START): if (op == FLOAT_VECTOR && fp_dot_ready && fp_vector_lane != 3)
                 fp_vector_lane <= fp_vector_lane + 2'd1;
+            in_stage(stage, FP_VECTOR_LHS): if (fp_matrix_op)
+                fp_vector_lane <= {1'b0, !fp_vector_lane[0]};
             in_stage(stage, FP_WAIT): if (op == FLOAT_VECTOR && fp_dot_done) begin
                 fp_vector_lane <= 0;
-                fp_vector_value[fp_vector_row] <= fp_dot_value;
-                fp_vector_causes <= fp_vector_causes | fp_dot_causes;
-                fp_vector_row <= fp_vector_row + 2'd1;
+                // Each lane retains causes until the next accepted lane-zero
+                // term. That cannot occur while this pair is in FP_WAIT.
+                fp_vector_causes <= fp_vector_causes | fp_dot_causes |
+                                    (fp_matrix_op ? fp_dot_high_causes : 6'b0);
+                fp_vector_row <= fp_vector_row + (fp_matrix_op ? 2'd2 : 2'd1);
             end
             in_stage(stage, FP_CHECK): begin
                 fp_retire_causes <= fp_causes;
@@ -1003,6 +1024,46 @@ module fes_sh4 #(
         endcase
     end
     assign fp_vector_matrix = ir[4];
+    assign fp_matrix_op = op == FLOAT_VECTOR && fp_vector_matrix;
+    assign fp_matrix_read_pair = fp_matrix_op &&
+                                 (in_stage(stage, FP_VECTOR_LHS) || in_stage(stage, FP_VECTOR_RHS));
+    always_comb begin
+        case (fp_vector_lane)
+            0: fp_matrix_lhs = fp_matrix_fv_lo[63:32];
+            1: fp_matrix_lhs = fp_matrix_fv_lo[31:0];
+            2: fp_matrix_lhs = fp_lhs[63:32];
+            3: fp_matrix_lhs = fp_lhs[31:0];
+            default: fp_matrix_lhs = 0;
+        endcase
+    end
+
+    // Ready from a finite and a special/denormal row can arrive on
+    // different edges. A term advances only after both accept it once.
+    assign fp_vector_offer = in_stage(stage, FP_START) && op == FLOAT_VECTOR;
+    assign fp_vector_wait = in_stage(stage, FP_WAIT) && op == FLOAT_VECTOR;
+    // A special result can finish while its peer is still accepting the
+    // final term. Capture results before FP_WAIT as well as within it.
+    assign fp_vector_result_window = fp_vector_wait ||
+                                     (fp_matrix_op && fp_vector_offer && fp_vector_lane == 3);
+    assign fp_dot_low_offer = fp_vector_offer && (!fp_matrix_op || !fp_matrix_term_sent[0]);
+    assign fp_dot_high_offer = fp_vector_offer && fp_matrix_op && !fp_matrix_term_sent[1];
+    assign fp_dot_ready = fp_matrix_op ?
+                          (fp_matrix_term_sent[0] || fp_dot_low_ready) &&
+                          (fp_matrix_term_sent[1] || fp_dot_high_ready) : fp_dot_low_ready;
+    assign fp_dot_done = fp_matrix_op ?
+                         (fp_matrix_rows_done[0] || fp_dot_low_done) &&
+                         (fp_matrix_rows_done[1] || fp_dot_high_done) : fp_dot_low_done;
+    always_ff @(posedge clk) begin
+        if (core_reset || !fp_vector_offer || fp_dot_ready)
+            fp_matrix_term_sent <= 0;
+        else if (fp_matrix_op)
+            fp_matrix_term_sent <= fp_matrix_term_sent |
+                                    {fp_dot_high_offer && fp_dot_high_ready, fp_dot_low_offer && fp_dot_low_ready};
+        if (core_reset || !fp_matrix_op || !fp_vector_result_window || (fp_vector_wait && fp_dot_done))
+            fp_matrix_rows_done <= 0;
+        else
+            fp_matrix_rows_done <= fp_matrix_rows_done | {fp_dot_high_done, fp_dot_low_done};
+    end
     assign fp_causes = op == FLOAT_TRIG ? 6'b1 :
                        op == FLOAT_VECTOR ? fp_vector_causes : fp_scalar_causes;
     assign fp_write_number = in_stage(stage, FP_VECTOR_WRITE) ?
@@ -1054,7 +1115,8 @@ module fes_sh4 #(
                              op == FLOAT_OP ? fp_source[31:0] : system_load_value;
 
     fes_sh4_fpu_regs fpu_regs (
-        .clk, .reset(core_reset), .read_number(fp_read_number), .read_pair(in_stage(stage, DECODE) ? dec_fp_pair : fp_pair), .read_value(fp_read_value),
+        .clk, .reset(core_reset), .read_number(fp_read_number),
+        .read_pair(fp_matrix_read_pair || (in_stage(stage, DECODE) ? dec_fp_pair : fp_pair)), .read_value(fp_read_value),
         .read_other_bank(in_stage(stage, FP_VECTOR_RHS) && fp_vector_matrix),
         .write_register(fp_write_register), .write_number(fp_write_number), .write_pair(fp_pair), .write_value(fp_write_value),
         .write_fpul(fp_write_fpul), .write_fpscr(fp_write_fpscr),
@@ -1073,10 +1135,17 @@ module fes_sh4 #(
     );
 
     fes_sh4_fp_dot fp_dot (
-        .clk, .reset(core_reset), .start(in_stage(stage, FP_START) && op == FLOAT_VECTOR), .lane(fp_vector_lane),
+        .clk, .reset(core_reset), .start(fp_dot_low_offer), .lane(fp_vector_lane),
         .toward_zero(fpscr[0]), .flush_denormals(fpscr[18]),
-        .lhs(fp_lhs[31:0]), .rhs(fp_source[31:0]),
-        .ready(fp_dot_ready), .done(fp_dot_done), .value(fp_dot_value), .causes(fp_dot_causes)
+        .lhs(fp_matrix_op ? fp_matrix_lhs : fp_lhs[31:0]), .rhs(fp_matrix_op ? fp_source[63:32] : fp_source[31:0]),
+        .ready(fp_dot_low_ready), .done(fp_dot_low_done), .value(fp_dot_value), .causes(fp_dot_causes)
+    );
+
+    fes_sh4_fp_dot fp_dot_high (
+        .clk, .reset(core_reset), .start(fp_dot_high_offer), .lane(fp_vector_lane),
+        .toward_zero(fpscr[0]), .flush_denormals(fpscr[18]),
+        .lhs(fp_matrix_lhs), .rhs(fp_source[31:0]),
+        .ready(fp_dot_high_ready), .done(fp_dot_high_done), .value(fp_dot_high_value), .causes(fp_dot_high_causes)
     );
 
     fes_sh4_fsca fp_trig (
@@ -2147,7 +2216,8 @@ module fes_sh4 #(
                     stage <= stage_code(FP_START);
                 end
                 in_stage(stage, FP_VECTOR_LHS): begin
-                    stage <= stage_code(FP_VECTOR_RHS);
+                    if (!fp_matrix_op || fp_vector_lane[0])
+                        stage <= stage_code(FP_VECTOR_RHS);
                 end
                 in_stage(stage, FP_VECTOR_RHS): begin
                     stage <= stage_code(FP_START);
@@ -2156,13 +2226,14 @@ module fes_sh4 #(
                     if (op != FLOAT_VECTOR)
                         stage <= stage_code(FP_WAIT);
                     else if (fp_dot_ready)
-                        stage <= fp_vector_lane == 3 ? stage_code(FP_WAIT) : stage_code(FP_VECTOR_LHS);
+                        stage <= fp_vector_lane == 3 ? stage_code(FP_WAIT) :
+                                 stage_code(fp_matrix_op ? FP_VECTOR_RHS : FP_VECTOR_LHS);
                 end
                 in_stage(stage, FP_WAIT): begin
                     if (fp_check_ready)
                         stage <= stage_code(FP_CHECK);
                     else if (op == FLOAT_VECTOR && fp_dot_done)
-                        stage <= stage_code(FP_VECTOR_LHS);
+                        stage <= stage_code(fp_matrix_op ? FP_VECTOR_RHS : FP_VECTOR_LHS);
                 end
                 in_stage(stage, FP_CHECK): stage <= stage_code(FP_RETIRE);
                 in_stage(stage, FP_RETIRE): begin
