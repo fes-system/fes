@@ -257,18 +257,13 @@ module fes_holly_texture (
         for (genvar n = 0; n < 3; n++) begin : color_bit
             assign selected[n] = vertex_channel[n][divide_digit[2:0]];
         end
-        always_comb begin
-            case (selected)
-                3'b000: contribution = 0;
-                3'b001: contribution = 26'(color_weights[0]);
-                3'b010: contribution = 26'(color_weights[1]);
-                3'b011: contribution = 26'(color_pair_weights[0]);
-                3'b100: contribution = 26'(color_weights[2]);
-                3'b101: contribution = 26'(color_pair_weights[1]);
-                3'b110: contribution = 26'(color_pair_weights[2]);
-                default: contribution = divisor;
-            endcase
-        end
+        // Each channel chooses among the same eight precomputed sums.
+        // A balanced bit mux avoids seven wide one-hot decodes per lane.
+        assign contribution = selected[2] ?
+            (selected[1] ? (selected[0] ? divisor : 26'(color_pair_weights[2])) :
+                           (selected[0] ? 26'(color_pair_weights[1]) : 26'(color_weights[2]))) :
+            (selected[1] ? (selected[0] ? 26'(color_pair_weights[0]) : 26'(color_weights[1])) :
+                           (selected[0] ? 26'(color_weights[0]) : 26'd0));
         assign sum = {1'b0,remainder,1'b0} + {2'b0,contribution};
         assign trial1 = {1'b0,sum} - {3'b0,divisor};
         assign trial2 = {1'b0,sum} - {2'b0,divisor,1'b0};
