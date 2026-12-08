@@ -175,6 +175,13 @@ module fes_holly_triangle (
 
     wire empty_row = state == ROW_BOUNDS && row_available && (row_left >= row_end || skip_hidden_row);
     wire change_offset = state == ROW_BOUNDS && row_available && row_left < row_end && !skip_hidden_row && row_left[4:0] != offset_x;
+    // ROW_BOUNDS has already validated this row. If x is unchanged,
+    // use the retained offset; for x=0/1 use the same exact new seed that
+    // this edge writes into the offset register. Longer offsets stay serial.
+    // Wait for the floor scrub to finish before changing walker timing.
+    wire direct_row_start = !reset && visibility_rows && scrub[5] &&
+        state == ROW_BOUNDS && row_available && !empty_row &&
+        (!change_offset || row_left <= 1);
     wire final_row = fragment_y == (clip_rows ? last_row : 5'd31);
     wire step_y = (advance && end_row) || empty_row;
 
@@ -295,7 +302,10 @@ module fes_holly_triangle (
             end
             if (state == DEPTH_PRODUCTS)
                 depth_product[i] <= weight[i] * $signed({1'b0, vz[OPPOSITE]});
-            if (state == ROW_START) edge_value[i] <= edge_row[i] + edge_offset;
+            if (state == ROW_START || direct_row_start)
+                edge_value[i] <= edge_row[i] +
+                    ((direct_row_start && change_offset) ?
+                        (row_left == 0 ? '0 : edge_dx[i]) : edge_offset);
             if (advance || empty_row) begin
                 if (step_y) begin
                     edge_row[i] <= edge_row[i] + edge_dy[i];
@@ -365,7 +375,10 @@ module fes_holly_triangle (
         else if (change_offset) depth_offset <= row_left == 0 ? '0 : depth_dx;
         else if (state == ROW_OFFSET)
             depth_offset <= (depth_offset <<< 1) + (offset_bits[4] ? depth_dx : '0);
-        if (state == ROW_START) depth_value <= depth_row + depth_offset;
+        if (state == ROW_START || direct_row_start)
+            depth_value <= depth_row +
+                ((direct_row_start && change_offset) ?
+                    (row_left == 0 ? '0 : depth_dx) : depth_offset);
         if (advance || empty_row) begin
             if (step_y) begin
                 depth_row <= next_row_depth;
@@ -429,7 +442,8 @@ module fes_holly_triangle (
                             4'b001?: {offset_bits,offset_count} <= {row_left[1:0],3'b0,3'd1};
                             default: {offset_bits,offset_count} <= {row_left[0],4'b0,3'd0};
                         endcase
-                        state <= change_offset && row_left > 1 ? ROW_OFFSET : ROW_START;
+                        state <= direct_row_start ? WALK :
+                                 change_offset && row_left > 1 ? ROW_OFFSET : ROW_START;
                     end
                 end
                 ROW_OFFSET: begin

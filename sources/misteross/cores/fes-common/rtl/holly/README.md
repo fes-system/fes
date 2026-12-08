@@ -30,7 +30,9 @@ The edge scan stops at the last possible row and feeds completed row bounds
 to the walker while later rows are still being scanned. Rows with the same
 first column reuse the edge and depth offsets. For a new column the offset
 calculation begins at its most significant set bit, with the same integer
-arithmetic and depth rounding.
+arithmetic and depth rounding. Once the depth-floor scrub finishes, a row
+with a retained offset or a new first column of 0 or 1 can enter the walker
+directly without a separate accumulator-load cycle.
 Once visibility has visited a complete row, it retains a conservative lower
 bound for that row's stored depth. Later spans skip the per-pixel test when
 their maximum depth is strictly below that bound. The bound is reset between

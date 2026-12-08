@@ -12,7 +12,8 @@ module fes_holly_visibility_tb;
     logic unused_mip;
     logic [46:0] unused_mip_area;
     logic signed [2:0][27:0] unused_mip_dx, unused_mip_dy;
-    int fragments, cycle;
+    int fragments, cycle, folded_rows;
+    bit folded_edge;
     int owners[1024], owner;
     logic [31:0] depths[1024];
 
@@ -27,6 +28,10 @@ module fes_holly_visibility_tb;
     );
     always @(posedge clk) begin
         cycle <= cycle + 1;
+        folded_edge <= dut.direct_row_start;
+        if (dut.direct_row_start) folded_rows <= folded_rows + 1;
+        if (folded_edge) assert (dut.state == dut.WALK)
+            else $fatal(1, "A direct row start did not enter the walker");
         if (!reset && fragment_valid && fragment_ready) begin
             automatic logic [9:0] pixel = {fragment_y, fragment_x};
             if (fragment_depth > depths[pixel] || (depth_equal && fragment_depth == depths[pixel])) begin
@@ -38,6 +43,7 @@ module fes_holly_visibility_tb;
     assign fragment_ready = cycle % 7 != 2;
 
     task automatic draw(input logic [31:0] depth, input int expected_fragments, expected_owner);
+        automatic int initial_folded_rows = folded_rows;
         fragments = 0;
         tri_depth = {3{depth}};
         assert (tri_ready);
@@ -52,6 +58,8 @@ module fes_holly_visibility_tb;
         // emit nothing, and an equal-depth winner must still replace tags.
         assert (fragments == expected_fragments)
             else $fatal(1, "Expected %0d fragments, received %0d", expected_fragments, fragments);
+        assert ((folded_rows > initial_folded_rows) == (expected_fragments != 0))
+            else $fatal(1, "Visible rows must use direct starts and hidden rows must skip them");
         foreach (owners[p]) assert (owners[p] == expected_owner)
             else $fatal(1, "Wrong winning tag at pixel %0d", p);
     endtask
