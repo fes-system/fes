@@ -846,13 +846,16 @@ void TestLinuxBackendTogglesPresenterSuppression()
 		mister::Error SetCpuHdmiPresenterSuppressed(bool suppressed) override
 		{
 			history.push_back(suppressed);
-			if (fail_suppress) return {ErrorCode::io_failed, "injected suppress error"};
+			if (suppressed && fail_suppress_after_claim) {
+				current = true;
+				return {ErrorCode::io_failed, "injected post-claim suppress error"};
+			}
 			current = suppressed;
 			return {};
 		}
 		int cap_fd = -1;
 		int scan_fd = -1;
-		bool fail_suppress = false;
+		bool fail_suppress_after_claim = false;
 		bool current = false;
 		std::vector<bool> history;
 	};
@@ -867,11 +870,11 @@ void TestLinuxBackendTogglesPresenterSuppression()
 	assert(!hw.current);
 	assert((hw.history == std::vector<bool>{true, false}));
 
-	hw.fail_suppress = true;
+	hw.fail_suppress_after_claim = true;
 	hw.history.clear();
 	assert(!backend->Open(&map).ok());
 	assert(!hw.current);
-	assert((hw.history == std::vector<bool>{true}));
+	assert((hw.history == std::vector<bool>{true, false}));
 }
 
 } // namespace

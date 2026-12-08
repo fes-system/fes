@@ -401,12 +401,12 @@ public:
 			mapping->scanout_slots[i] = reinterpret_cast<std::uint32_t*>(
 				scan_bytes + static_cast<std::size_t>(i) * kScanoutSlotBytes);
 		}
+		presenter_suppressed_ = true;
 		error = hardware_.SetCpuHdmiPresenterSuppressed(true);
 		if (!error.ok()) {
 			Close();
 			return error;
 		}
-		presenter_suppressed_ = true;
 		return {};
 #else
 		(void)mapping;

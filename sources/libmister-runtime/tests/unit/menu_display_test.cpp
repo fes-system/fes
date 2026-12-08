@@ -106,7 +106,7 @@ void TestPresenterSuppressedControl()
  assert(display.SetPresenterSuppressed(false,1000).ok()&&!e.suppress_presenter);
  assert((e.commands==std::vector<std::array<unsigned,3>>{{{20,1,1}},{{20,1,0}}}));
  e.reject_suppress_index=true;e.suppress_presenter=false;
- assert(display.SetPresenterSuppressed(true,1000).ok()&&!gp.Poisoned()&&!e.suppress_presenter);
+ assert(!display.SetPresenterSuppressed(true,1000).ok()&&!gp.Poisoned()&&!e.suppress_presenter);
 }
 int main(){
  TestAmbiguousSessionSubmitOnlyRealignsAndQuiesces();

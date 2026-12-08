@@ -106,7 +106,7 @@ Observations from silicon:
    - `CpuHdmiWorker::RasterEstimator` interpolates line position between beacons at `kRasterLineNs = 22,222 ns` (`750` lines × `22.22 us` = `16.67 ms`).
 4. **Presenter DDR port-2 suppression (`suppress_presenter`)**:
    - The derived DE25 `pc386_presenter.sv` has a `suppress_ddr` input that stops its DDR port-2 reads (`~74 MB/s`) and blanks the presenter output while sync keeps running.
-   - `fes_de25_pc386_standard.v` drives `suppress_presenter` from `cpu_hdmi_owns_sync[1] && ui_active`, where `cpu_hdmi_owns_scanout` is controlled explicitly via `MENU_CONTROL(index=1, arg=1/0)` and auto-clears on `display_quiesced`, `MENU_CONTROL(0, QUIESCE)`, or `exec_reset`. `LinuxCpuHdmiBackend` claims suppression in `Open()` and clears it in `Close()`. That way Tenfoot surround and room overlays (which set `ui_active=1` without CPU-HDMI ownership) keep the FPGA machine picture visible behind alpha-0 cutouts while active CPU-HDMI stripe/beam sessions eliminate presenter DDR bandwidth contention.
+   - `fes_de25_pc386_standard.v` drives `suppress_presenter` from `cpu_hdmi_owns_sync[1] && ui_active`, where `cpu_hdmi_owns_scanout` is controlled explicitly via `MENU_CONTROL(index=1, arg=1/0)` and auto-clears on `!machine_reset_n`, `display_quiesced`, or `MENU_CONTROL(0, QUIESCE)`. `LinuxCpuHdmiBackend` claims suppression in `Open()` and clears it in `Close()`. That way Tenfoot surround and room overlays (which set `ui_active=1` without CPU-HDMI ownership) keep the FPGA machine picture visible behind alpha-0 cutouts while active CPU-HDMI stripe/beam sessions eliminate presenter DDR bandwidth contention.
 
 ### Delivery Modes (`--mode frame|stripe|beam --stripes 1..16`)
 

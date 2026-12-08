@@ -77,13 +77,7 @@ Error MenuDisplayDriver::Configure(std::uint64_t deadline)
 Error MenuDisplayDriver::Enable(std::uint64_t deadline)
 {return Command(FesApplicationOpcodeMenuControl,0,FesApplicationMenuControlEnable,deadline);}
 Error MenuDisplayDriver::SetPresenterSuppressed(bool suppressed,std::uint64_t deadline)
-{
- std::uint16_t response=0;
- Error error=gp_.Exchange(FesApplicationOpcodeMenuControl,1,suppressed?1:0,deadline,&response);
- if(!error.ok()&&!gp_.Poisoned()&&response==FesApplicationErrorInvalidIndex)
-  return {};
- return error;
-}
+{return Command(FesApplicationOpcodeMenuControl,1,suppressed?1:0,deadline);}
 Error MenuDisplayDriver::Submit(std::uint8_t slot,std::uint32_t sequence,std::uint64_t deadline)
 {
  if(slot>=FesApplicationMenuSlotCount||!sequence)return Invalid("invalid menu slot or sequence");

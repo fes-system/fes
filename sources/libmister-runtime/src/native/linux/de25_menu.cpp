@@ -464,7 +464,8 @@ Error LinuxDe25Menu::Enable(std::uint64_t d) {
 Error LinuxDe25Menu::SetPresenterSuppressed(bool suppressed,std::uint64_t d) {
  std::lock_guard<std::mutex> lock(mutex_);
  if(!session_control_)return {};
- Error e=session_control_->SetPresenterSuppressed(suppressed,d);
+ Error e=Deadline(d);
+ if(e.ok())e=session_control_->SetPresenterSuppressed(suppressed,d);
  if(e.ok())e=Deadline(d);
  return e;
 }
