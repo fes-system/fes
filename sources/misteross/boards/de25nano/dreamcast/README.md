@@ -385,6 +385,11 @@ its source. Bits 23:0 of field_address are the actual VRAM address and bit 24
 is the guest field. Match both interlaced addresses of each cube buffer when
 counting flips. Sequence gaps identify missed observations.
 
+Each raster writes its start timestamp into the slot it owns. Raster retirement
+hands that slot to the writer without copying the timestamp. If a new raster
+starts while the old framebuffer completion is recorded, the writer and host
+snapshot still observe the pre-edge records.
+
 The private mailbox selector at 0x2c accepts 0x90 to freeze both records. Read
 0x30 after selecting each word 0x90–0x98 in CSV order. Selector 0x99 identifies
 this layout as PRF1.

@@ -79,9 +79,12 @@ module fes_dreamcast_gdrom (
 
     // Capture each HDMI source acquisition, including repeated fields. The host
     // can distinguish interlace from game buffer flips using the field and address.
-    logic [31:0] ticks, started, frame_seq, write_stalls, texture_stalls, divisions;
+    logic [31:0] ticks, frame_seq, write_stalls, texture_stalls, divisions;
     logic active;
-    logic [3:0][31:0] retired_raster;
+    logic [1:0][31:0] raster_start;
+    logic retired_slot;
+    logic [2:0][31:0] retired_raster;
+    wire retire_raster = trace_render[5] && active;
     logic [24:0] last_address;
     logic [31:0] scan_tick, scan_seq;
     logic [5:0][31:0] completed;
@@ -89,7 +92,8 @@ module fes_dreamcast_gdrom (
     always_ff @(posedge clk) begin
         if (reset || !running) begin
             ticks <= 0;
-            started <= 0;
+            raster_start <= '0;
+            retired_slot <= 0;
             frame_seq <= 0;
             active <= 0;
             retired_raster <= '0;
@@ -102,17 +106,22 @@ module fes_dreamcast_gdrom (
             scan_seq <= 0;
         end else begin
             ticks <= ticks + 1'b1;
-            // A new raster may start before the old framebuffer row drains.
-            // Retain the old raster's identity until the writer retires it.
-            if (trace_render[5] && active)
-                retired_raster <= {divisions, texture_stalls, started, frame_seq};
+            // The writer reads the retired slot, while the active raster owns
+            // the other slot. Retirement hands over the slot, not its data.
+            if (retire_raster) begin
+                retired_slot <= ~retired_slot;
+                retired_raster <= {divisions, texture_stalls, frame_seq};
+            end
             if (trace_render[1]) begin
-                completed <= {retired_raster[3:2], write_stalls, ticks, retired_raster[1:0]};
+                completed <= {retired_raster[2:1], write_stalls, ticks,
+                              raster_start[retired_slot], retired_raster[0]};
                 write_stalls <= 0;
             end else if (trace_render[2])
                 write_stalls <= write_stalls + 1'b1;
             if (trace_render[0]) begin
-                started <= ticks;
+                // If START and raster done coincide, reuse the old retired
+                // slot. Same-edge writer completion still reads its old data.
+                raster_start[retire_raster ? retired_slot : ~retired_slot] <= ticks;
                 frame_seq <= frame_seq + 1'b1;
                 active <= 1;
                 texture_stalls <= 0;

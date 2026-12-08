@@ -392,6 +392,67 @@ public:
         assert(word(0x90) == 1 && word(0x96) == 2);
     }
 
+    void check_profile_timestamp_slots() {
+        constexpr unsigned start = 1, written = 2, drained = 0x20;
+        auto events = [&](unsigned mask) {
+            dut_.trace_render = mask;
+            tick();
+            dut_.trace_render = 0;
+        };
+        auto capture = [&] { write(0x2c, 0x90); };
+        auto start_tick = [&] { write(0x2c, 0x91); return read(0x30); };
+
+        events(start);
+        events(drained);
+        events(written);
+        capture();
+        assert(read(0x30) == 1);
+        const uint32_t first = start_tick();
+
+        events(start);
+        // All three events overlap. The writer still completes raster 1,
+        // raster 2 retires, raster 3 starts, and the host sees the old profile.
+        dut_.trace_render = start | drained | written;
+        capture();
+        dut_.trace_render = 0;
+        assert(read(0x30) == 1 && start_tick() == first);
+        capture();
+        assert(read(0x30) == 1 && start_tick() == first);
+
+        events(start | drained | written);
+        capture();
+        assert(read(0x30) == 2);
+        const uint32_t second = start_tick();
+        events(written);
+        capture();
+        assert(read(0x30) == 3 && start_tick() == second + 1);
+
+        events(drained);
+        events(written);
+        capture();
+        assert(read(0x30) == 4 && start_tick() > second + 1);
+
+        // A restart while already active replaces that unretired timestamp.
+        events(start);
+        events(start);
+        events(drained);
+        events(written);
+        capture();
+        assert(read(0x30) == 6);
+
+        // The !running edge clears both slots but the host snapshot on that
+        // edge still observes the most recently completed old record.
+        dut_.running = 0;
+        dut_.trace_render = start | drained | written;
+        capture();
+        dut_.trace_render = 0;
+        assert(read(0x30) == 6);
+        dut_.running = 1;
+        events(written);
+        capture();
+        assert(read(0x30) == 0 && start_tick() == 0);
+    }
+
     void check_ta_bank_trace() {
         auto word = [&](unsigned index) { write(0x2c, index); return read(0x30); };
         auto pvr = [&](unsigned reg, uint32_t data) {
@@ -757,6 +818,10 @@ int main(int argc, char** argv) {
     test.check_c2_trace();
     test.check_frame_profile();
     test.check_ta_bank_trace();
+    {
+        Test profile;
+        profile.check_profile_timestamp_slots();
+    }
     {
         Test boot;
         boot.check_boot_video();

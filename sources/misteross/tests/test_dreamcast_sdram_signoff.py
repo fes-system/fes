@@ -125,33 +125,6 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
             with self.assertRaises(BuildError):
                 signoff.verify_trace_guard(rows | corrupt, guard)
 
-    def test_decoder_trace_edge_keeps_the_matching_latched_cycle_bit(self):
-        src, dst = signoff.TRACE_DECODER, signoff.TRACE_SCOPE + 'started[25]'
-        tick = signoff.TRACE_SCOPE + 'ticks[25]~DUPLICATE'
-        load = signoff.TRACE_SCOPE + 'retired_raster[1][25]'
-        inputs = {src, tick, signoff.HOLLY_CLOCK_NODE, signoff.FABRIC_RELEASE, signoff.CAL_READY,
-                  signoff.CONTROLLER_COPY, signoff.PVR_CONSOLE+'boot_loader|running', signoff.PVR_MACHINE+'pvr_config|write_slot[6]'}
-        timing = [(corner, kind, src, dst, '0.2', signoff.BUS, signoff.BUS)
-                  for corner in MODELS for kind in ('setup', 'hold')]
-        cones = {(dst, 'IN', n) for n in inputs} | {(src,'OUT',dst), (dst,'OUT',load)}
-        with tempfile.TemporaryDirectory() as directory:
-            reports = Path(directory)
-            def check(rows=timing, edges=cones, buses=(signoff.TRACE_SCOPE+'started',)):
-                for filename, data in [('pvr-connection-timing.tsv', rows), ('pvr-connection-cones.tsv', edges)]:
-                    (reports / filename).write_text(''.join('\t'.join(r)+'\n' for r in data))
-                return signoff.verify_fitted_connections(reports, [], {}, buses)
-            self.assertEqual(check(), (set(), {(src,dst)}, False))
-            for edges in [cones-{(dst,'IN',tick)}, cones-{(src,'OUT',dst)}, cones|{(dst,'OUT','other')},
-                          cones-{(dst,'IN',signoff.FABRIC_RELEASE)}]:
-                with self.assertRaises(BuildError):
-                    check(edges=edges)
-            for rows in [timing[:-1], timing+timing[:1],
-                         [(*timing[0][:2],signoff.CAL_META,dst,*timing[0][4:]), *timing[1:]]]:
-                with self.assertRaises(BuildError):
-                    check(rows=rows)
-            with self.assertRaises(BuildError):
-                check(buses=())
-
     def test_single_controller_trace_requires_timed_guards_and_the_matching_capture(self):
         s = signoff
         clk, rst, bus = s.HOLLY_CLOCK_NODE, s.FABRIC_RELEASE, s.BUS
@@ -159,10 +132,8 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
         c0, c1, cal0, cal1 = s.CONTROLLER_META, s.CONTROLLER_READY, s.CAL_META, s.CAL_READY
         config = s.PVR_MACHINE + 'pvr_config|'
         slot = config + 'write_slot[4]'
-        start = s.PVR_MACHINE + 'renderer.frame|start_pending'
         scope = s.TRACE_SCOPE
-        sinks = [(slot, 'started', bit) for bit in (0, 28, 29)]
-        sinks += [(c1, 'fb_sof1', 0), (c1, 'ta_region', 0), (c1, 'ta_region', 18)]
+        sinks = [(c1, 'fb_sof1', 0), (c1, 'ta_region', 0), (c1, 'ta_region', 18)]
         trace = {(source, f'{scope}{name}[{bit}]') for source, name, bit in sinks}
         stages = {(emif_input, d0), (d0, d1), (d1, c0), (rst, c0), (c0, c1), (cal0, cal1)}
         inputs = {emif_input: {clk, rst}, d0: {clk, rst, emif_input}, d1: {clk, rst, d0},
@@ -175,11 +146,7 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
             dest = s.TRACE_SNAPSHOT_BUSES[scope + name][0]
             peers = {clk, rst, cal1, c1, s.PVR_CONSOLE + 'boot_loader|running', slot,
                      config + 'write_slot[6]', config + 'render_pending', config + 'write_pending'}
-            if source == slot:
-                tick = f'{scope}ticks[{bit}]' + ('~DUPLICATE' if bit == 28 else '')
-                peers.update({tick, start, s.TRACE_DECODER})
-            else:
-                peers.add(f'{config}write_data[{bit}]')
+            peers.add(f'{config}write_data[{bit}]')
             edges.update((register, 'IN', peer) for peer in peers)
             edges.add((register, 'OUT', f'{scope}{dest}[{bit}]'))
         timing = [(corner, kind, src, dst, '0.10', bus, bus) for src, dst in sorted(stages | trace)
@@ -209,15 +176,14 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
                                 (timing + copy_rows, with_copy - {(c0, 'OUT', copy)})]:
                 with self.assertRaises(BuildError):
                     check(rows, cones)
-            for removed in [(scope + 'started[0]', 'IN', start), (scope + 'started[29]', 'IN', s.TRACE_DECODER),
-                            (scope + 'started[28]', 'IN', scope + 'ticks[28]~DUPLICATE'),
-                            (scope + 'ta_region[18]', 'IN', config + 'write_data[18]'),
+            for removed in [(scope + 'ta_region[18]', 'IN', config + 'write_data[18]'),
                             (scope + 'fb_sof1[0]', 'IN', config + 'render_pending'),
-                            (slot, 'OUT', scope + 'started[0]')]:
+                            (scope + 'fb_sof1[0]', 'IN', slot),
+                            (c1, 'OUT', scope + 'fb_sof1[0]')]:
                 with self.subTest(removed=removed), self.assertRaises(BuildError):
                     check(cones=edges - {removed})
             for extra in [(c0, 'OUT', s.CONTROLLER_COPY), (emif_input, 'IN', 'unreviewed'),
-                          (cal0, 'OUT', c1), (scope + 'started[29]', 'OUT', scope + 'fb_sof1[0]')]:
+                          (cal0, 'OUT', c1), (scope + 'ta_region[18]', 'OUT', scope + 'fb_sof1[0]')]:
                 with self.subTest(extra=extra), self.assertRaises(BuildError):
                     check(cones=edges | {extra})
             for source, sink in stages:
@@ -225,7 +191,7 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
                     check(rows=[row for row in timing if row[2:4] != (source, sink)])
             for bad in (timing[:-1], [(*timing[0][:4], '-0.001', bus, bus), *timing[1:]],
                         [(*timing[0][:-1], s.CPU), *timing[1:]],
-                        [(*timing[0][:2], slot, scope + 'started[27]', *timing[0][4:]), *timing[1:]]):
+                        [(*timing[0][:2], slot, scope + 'fb_sof1[0]', *timing[0][4:]), *timing[1:]]):
                 with self.assertRaises(BuildError):
                     check(rows=bad)
 
@@ -274,7 +240,7 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
     def test_only_exact_diagnostic_snapshots_are_pipelining_advisories(self):
         names = list(signoff.TRACE_SNAPSHOT_BUSES)
         rule = 'FLP-40006 - Pipelining Registers That Might Be Recoverable'
-        drc = (f'; {rule} ; Low ; 3 ; 0 ; resource-usage ;\n'
+        drc = (f'; {rule} ; Low ; {len(names)} ; 0 ; resource-usage ;\n'
                f'\nStatus: FAIL\n; {rule} ;\n'
                '; Bus Name ; Recommended Pipelining Stage Adjustment ; Minimum Average Slack of One Bit Across Bus ; Bus Width ; Waived ;\n' +
                ''.join(f'; {name} ; -1 ; 8.9 ; {signoff.TRACE_SNAPSHOT_BUSES[name][1]} ; ;\n' for name in names))
@@ -286,16 +252,16 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
             drc.replace('25 ;', '24 ;', 1),
             drc.replace('-1 ;', '-2 ;', 1),
             drc.replace('8.9 ;', '-0.1 ;', 1),
-            drc.replace('3 ; 0 ; resource', '3 ; 1 ; resource'),
+            drc.replace(f'{len(names)} ; 0 ; resource', f'{len(names)} ; 1 ; resource'),
             drc.replace('Bus Width', 'Different Width'),
+            drc.replace(names[0], signoff.TRACE_SCOPE + 'started').replace('25 ;', '32 ;', 1),
+            drc.replace(names[0], signoff.TRACE_SCOPE + 'raster_start').replace('25 ;', '32 ;', 1),
         ):
             with self.assertRaises(BuildError):
                 signoff.trace_snapshot_rows(invalid)
 
     def test_trace_bus_bits_only_feed_matching_snapshots_and_meet_timing(self):
         names = list(signoff.TRACE_SNAPSHOT_BUSES)
-        started = signoff.TRACE_SCOPE + 'started'
-        ticks = signoff.TRACE_SCOPE + 'ticks'
         source = signoff.PVR_MACHINE + 'pvr_config|write_data[13]'
         pending = signoff.TRACE_SCOPE + 'fb_pending_sof'
         bus_clk = signoff.BUS
@@ -303,13 +269,11 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
                            f'load\t{bus}\t{bus}[{i}]\t{signoff.TRACE_SCOPE}{destination}[{i}]\n'
                            for bus, (destination, width) in signoff.TRACE_SNAPSHOT_BUSES.items() for i in range(width))
 
-        def ingress(bus, kind):
-            if bus == started:
-                return ticks + '[13]' if kind == 'hold' else signoff.PVR_MACHINE + 'pvr_config|write_slot[6]'
+        def ingress(kind):
             return source if kind == 'hold' else signoff.RELEASES['fabric'][0]
 
         sta = ''.join(f'{corner}\t{bus}\t-from\t{kind}\t{bus}[0]\t{signoff.TRACE_SCOPE}{destination}[0]\t0.19\t{bus_clk}\t{bus_clk}\n'
-                      f'{corner}\t{bus}\t-to\t{kind}\t{ingress(bus, kind)}\t{bus}[13]\t0.98\t{bus_clk}\t{bus_clk}\n'
+                      f'{corner}\t{bus}\t-to\t{kind}\t{ingress(kind)}\t{bus}[13]\t0.98\t{bus_clk}\t{bus_clk}\n'
                       for bus, (destination, _) in signoff.TRACE_SNAPSHOT_BUSES.items()
                       for corner in sorted(MODELS) for kind in ('setup', 'hold'))
         with tempfile.TemporaryDirectory() as temp:
@@ -330,7 +294,6 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
             for wrong in ('\n'.join(sta.splitlines()[1:]) + '\n',
                           sta.replace('\t0.19\t', '\t-0.01\t', 1),
                           sta.replace(bus_clk, signoff.CPU, 1),
-                          sta.replace(ticks + '[13]', ticks + '[14]', 1),
                           sta.replace(source, signoff.PVR_MACHINE + 'pvr_config|read_slot[0]', 1)):
                 timing.write_text(wrong)
                 with self.assertRaises(BuildError):

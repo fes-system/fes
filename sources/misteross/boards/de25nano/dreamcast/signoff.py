@@ -46,7 +46,6 @@ TRACE_SCOPE = PVR_CONSOLE + 'gdrom|'
 TRACE_SNAPSHOT_BUSES = {
     TRACE_SCOPE + 'fb_sof1': ('fb_pending_sof', 25),
     TRACE_SCOPE + 'ta_region': ('ta_pending_region', 23),
-    TRACE_SCOPE + 'started': ('retired_raster[1]', 32),
 }
 TRACE_ADDRESS_WRITE = re.compile(re.escape(PVR_MACHINE) +
     r'pvr_config\|(?:write_slot\[[0-6]\]|write_data\[(?:[0-9]|[12]\d|3[01])\])'
@@ -148,12 +147,9 @@ PVR_CONNECTIONS = {
     (PVR_TRANSFER_STATE, AICA_PVR_VALID): '-from',
 }
 
-TRACE_DECODER = PVR_MACHINE + 'renderer.frame|decoder|state[0]'
 PVR_CONFIG = PVR_MACHINE + 'pvr_config|'
 TRACE_WRITE_SLOT = PVR_CONFIG + 'write_slot[4]'
 RENDER_PENDING_COPY = PVR_CONFIG + 'render_pending~DUPLICATE'
-DECODER_SECOND_COPY = PVR_MACHINE + 'renderer.frame|decoder|state[1]~DUPLICATE'
-TICKS_28_COPY = TRACE_SCOPE + 'ticks[28]~DUPLICATE'
 CONTROLLER_META = GUEST + 'controller_sync[0]'
 CONTROLLER_READY = GUEST + 'controller_sync[1]'
 CONTROLLER_COPY = CONTROLLER_READY + '~DUPLICATE'
@@ -168,14 +164,14 @@ EMIF_READY_SOURCES = {
     EMIF_READY_IP + 'altera_std_synchronizer_nocut.v':
         '2426021d9930d3180478a304b76ec825efcc9c1984140dc5cf85e48e7164a9dd',
 }
-# These sources implement the PVR word decode, frame-begin event and GD-ROM
-# captures in the single-controller-register fit. Both project copies must
-# carry the reviewed bytes when that topology is used.
+# These sources implement the PVR word decode and GD-ROM captures in the
+# single-controller-register fit. Both project copies must carry the reviewed
+# bytes when that topology is used.
 TRACE_WRITE_SOURCES = {
     'dreamcast/fes_dreamcast_pvr_config.sv': 'fcca19f5f0a3b20593b5f8e5a55f81f40acd019dd0c97493e7422091a57577ed',
     'dreamcast/fes_holly_frame.sv': '22d669267f8a10ce7d6b3742d2f98595639dadae2ba6767b762ef424b6610a29',
     'dreamcast/fes_sh4_bram_system.sv': 'a81baa92dd2b5981efa20569cf433518c9f8475433de293f0e0df27b0d975242',
-    'dreamcast/fes_dreamcast_gdrom.sv': '9e0386e76fb2a38b4d6892191f45ff7e0e7b78eadc6e74cfe984aca1605afd38',
+    'dreamcast/fes_dreamcast_gdrom.sv': 'de4e36f9cc179b2f27f821f5c4047fa987387a4d657d50991081e294b86944e9',
 }
 REPLICATED_TRACE_SOURCES = {
     'dreamcast/fes_holly_ta.sv': '12b278b7ce49e75d6eeccb8848b115db161e543cf85f8ac289baff9baebbee7d',
@@ -189,7 +185,6 @@ AICA_VALID_SOURCES = {
 REPLICATED_TRACE_CONNECTIONS = {
     (CAL_READY, TRACE_SCOPE + 'fb_sof1[15]'), (CAL_READY, TRACE_SCOPE + 'ta_region[18]'),
     (CONTROLLER_READY, TRACE_SCOPE + 'fb_sof1[15]'),
-    (DECODER_SECOND_COPY, TRACE_SCOPE + 'started[26]'), (TICKS_28_COPY, TRACE_SCOPE + 'started[28]'),
 }
 # Reviewed complete register-to-register input cones, including the routed
 # aliases of write-slot decode and frame-begin. Match the complete fitted
@@ -197,19 +192,13 @@ REPLICATED_TRACE_CONNECTIONS = {
 CAPTURE_INPUT_SHA256 = {
     TRACE_SCOPE + 'fb_sof1[15]': 'f07402de6c30899576081888676bb8d68246ff9469d221d288976a5b6ea9e036',
     TRACE_SCOPE + 'ta_region[18]': '099ab672d819753ddddfa781414bc319b946e798b0a3dc053787744053e66abb',
-    TRACE_SCOPE + 'started[26]': '9fdf482112c0a94177f2c3741b8b9634b8e947e15c700aa89f76e7c0efcf55fc',
-    TRACE_SCOPE + 'started[28]': 'adef9de524abfa308d2b96c33b63995bd32001a0b679872dfdeb6c384c6c3e24',
     AICA_PVR_VALID: 'd9ba3d30e6c61823405b46041c322342adfb89da658743c6c14598737711306f',
     RENDER_PENDING_COPY: '2cdbb649da6b41105dbcf1065241bfc38f1143f7e2415f88dcdfdb711bd28d01',
-    DECODER_SECOND_COPY: '130efe71656bebabc6f0cefd3439c71396db64db8d231ebfe4dee536eb3acecf',
-    TICKS_28_COPY: '3e19941502f297f5486a66c8f1a7256263a1722cced59de6130c8c9cffde7a18',
 }
 TRACE_CONNECTIONS = {
-    (TRACE_DECODER, TRACE_SCOPE + 'started[25]'), (TRACE_DECODER, TRACE_SCOPE + 'started[26]'),
     (CAL_READY, TRACE_SCOPE + 'fb_sof1[22]'), (CONTROLLER_COPY, TRACE_SCOPE + 'fb_sof1[8]'),
     (CAL_READY, TRACE_SCOPE + 'ta_region[0]'), (CAL_READY, TRACE_SCOPE + 'ta_region[16]'),
-    (TRACE_WRITE_SLOT, TRACE_SCOPE + 'started[0]'), (TRACE_WRITE_SLOT, TRACE_SCOPE + 'started[28]'),
-    (TRACE_WRITE_SLOT, TRACE_SCOPE + 'started[29]'), (CONTROLLER_READY, TRACE_SCOPE + 'fb_sof1[0]'),
+    (CONTROLLER_READY, TRACE_SCOPE + 'fb_sof1[0]'),
     (CONTROLLER_READY, TRACE_SCOPE + 'ta_region[0]'), (CONTROLLER_READY, TRACE_SCOPE + 'ta_region[18]'),
 } | REPLICATED_TRACE_CONNECTIONS
 # Extra same-clock timing is conditional on the corresponding guard actually
@@ -222,7 +211,6 @@ GUARD_STAGES = {
     CAL_READY: ((CAL_META, CAL_READY),),
     CONTROLLER_COPY: (*CONTROLLER_STAGES, (CONTROLLER_META, CONTROLLER_COPY)),
     CONTROLLER_READY: TRACE_WRITE_STAGES,
-    TRACE_WRITE_SLOT: TRACE_WRITE_STAGES,
 }
 
 
@@ -468,17 +456,12 @@ def trace_snapshot_rows(drc):
     return rows
 
 
-def trace_snapshot_input(bus, source, sink):
-    if bus == TRACE_SCOPE + 'started':
-        return (source == sink.replace(TRACE_SCOPE + 'started', TRACE_SCOPE + 'ticks', 1) or
-                source == PVR_MACHINE + 'pvr_config|write_slot[6]')
+def trace_snapshot_input(source):
     return source == RELEASES['fabric'][0] or TRACE_ADDRESS_WRITE.fullmatch(source) is not None
 
 
 def verify_trace_snapshot_buses(reports, buses, connections=()):
-    # Each bit may feed only its matching diagnostic snapshot. Address bits
-    # preserve the STARTRENDER registers, and each cycle-counter bit preserves
-    # the retired raster's identity until the framebuffer write completes.
+    # Each address bit may feed only its matching STARTRENDER snapshot.
     edges = {(bus, f'{bus}[{i}]', f'{TRACE_SCOPE}{destination}[{i}]')
              for bus in buses for destination, width in (TRACE_SNAPSHOT_BUSES[bus],) for i in range(width)}
     roots = {(bus, driver) for bus, driver, _ in edges}
@@ -505,7 +488,7 @@ def verify_trace_snapshot_buses(reports, buses, connections=()):
         if extra:
             seen_connections.add(pair)
         require(extra or (direction == '-from' and (bus, source, sink) in edges) or
-                (direction == '-to' and (bus, sink) in roots and trace_snapshot_input(bus, source, sink)),
+                (direction == '-to' and (bus, sink) in roots and trace_snapshot_input(source)),
                 'render trace snapshot bus path leaves its reviewed endpoints')
         value = a.number(slack, 'render trace snapshot ' + kind)
         require(value >= 0, 'negative render trace snapshot slack')
@@ -711,12 +694,10 @@ def verify_trace_connection(neighbors, source, sink, replicated_captures):
             ((source, sink) == (CONTROLLER_READY, TRACE_SCOPE + 'ta_region[18]') and sink in replicated_captures)):
         verify_capture_inputs(neighbors, sink)
         verify_capture_copy(neighbors, RENDER_PENDING_COPY)
-        if source in (DECODER_SECOND_COPY, TICKS_28_COPY):
-            verify_capture_copy(neighbors, source)
         verify_trace_guard(neighbors, CONTROLLER_READY)
         verify_trace_guard(neighbors, CAL_READY)
         return
-    single_controller = source in (TRACE_WRITE_SLOT, CONTROLLER_READY)
+    single_controller = source == CONTROLLER_READY
     controller = CONTROLLER_READY if single_controller else CONTROLLER_COPY
     require({HOLLY_CLOCK_NODE, FABRIC_RELEASE, CAL_READY, controller, PVR_CONSOLE + 'boot_loader|running',
              PVR_CONFIG + 'write_slot[6]'} <= inputs, 'trace bit lacks the fitted clock, run and write guards')
@@ -725,20 +706,11 @@ def verify_trace_connection(neighbors, source, sink, replicated_captures):
         verify_trace_guard(neighbors, CAL_READY)
         require({PVR_CONFIG + 'write_pending', PVR_CONFIG + 'render_pending', TRACE_WRITE_SLOT} <= inputs,
                 'trace bit lacks its registered PVR write decode')
-    if source in (TRACE_DECODER, TRACE_WRITE_SLOT):
-        # TA decoder availability gates raster begin. The probe still samples
-        # the matching free-running counter bit when the frame actually begins.
-        tick = TRACE_SCOPE + 'ticks[' + bit + ('~DUPLICATE' if bit in ('25]', '28]') else '')
-        require(tick in inputs, 'frame-begin path lacks matching timestamp data')
-        if source == TRACE_WRITE_SLOT:
-            require({TRACE_DECODER, PVR_MACHINE + 'renderer.frame|start_pending'} <= inputs,
-                    'write-slot timestamp lacks the frame-begin controls')
-    else:
-        # Readiness gates the guest's registered write strobe. Data must come
-        # from the same software register bit, through the decoded write slot.
-        require(PVR_CONFIG + 'write_data[' + bit in inputs, 'guest-ready path lacks matching address data')
-        if not single_controller:
-            verify_trace_guard(neighbors, source)
+    # Readiness gates the registered write strobe. The matching software
+    # register bit must supply data through the decoded write slot.
+    require(PVR_CONFIG + 'write_data[' + bit in inputs, 'guest-ready path lacks matching address data')
+    if not single_controller:
+        verify_trace_guard(neighbors, source)
 
 
 def verify_fitted_connections(reports, endpoints, mux_grants, trace_buses=()):
@@ -777,8 +749,6 @@ def verify_fitted_connections(reports, endpoints, mux_grants, trace_buses=()):
     terminals = {node for pair in timed for node in pair}
     if replicated:
         terminals.add(RENDER_PENDING_COPY.removesuffix('~DUPLICATE'))
-        terminals.update(source.removesuffix('~DUPLICATE') for source, _ in replicated
-                         if source in (DECODER_SECOND_COPY, TICKS_28_COPY))
     if CHANNEL_OWNER_COPY in endpoints:
         terminals.update((CHANNEL_OWNER, CHANNEL_OWNER_COPY))
     neighbors = {}
@@ -1136,9 +1106,9 @@ def verify(directory, review):
     trace_timing = verify_trace_snapshot_buses(reports, trace_buses, trace_connections)
     trace_sources = {source for source, _ in trace_connections}
     witnessed_sources = {}
-    if trace_sources & {CONTROLLER_COPY, CONTROLLER_READY, TRACE_WRITE_SLOT}:
+    if trace_sources & {CONTROLLER_COPY, CONTROLLER_READY}:
         witnessed_sources.update(EMIF_READY_SOURCES)
-    if trace_sources & {CONTROLLER_READY, TRACE_WRITE_SLOT}:
+    if CONTROLLER_READY in trace_sources:
         witnessed_sources.update(TRACE_WRITE_SOURCES)
     if trace_connections & REPLICATED_TRACE_CONNECTIONS:
         witnessed_sources.update(EMIF_READY_SOURCES | TRACE_WRITE_SOURCES | REPLICATED_TRACE_SOURCES)
