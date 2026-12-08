@@ -206,9 +206,11 @@ python3 scripts/nightly_catalog.py stage --store ~/fes-scratch/nightly-catalog/s
 `stage` verifies the feed against the pinned key through the certificate
 (`verify --delegated --check-blobs`) and prints the index digest and the
 cells it published. `upload --feed DIR --host HOST` copies a staged feed to
-a new `generations/nightly-gen-*` directory on the catalog origin (hard
-links into the previous generation for unchanged blobs) and switches
-`v2/nightly` to it; the previous generation stays for rollback. Before the
+a new `generations/nightly-gen-*` directory on the catalog origin and
+switches `v2/nightly` to it. Blobs are append-only: the new generation also
+hard-links every blob of the previous one, so a kit still holding the
+previous index can download its archives from `v2/nightly/blobs/`. The
+previous generation stays for rollback. Before the
 first upload, widen the origin's Caddy `@index` matcher to
 `^/v2/[^/]+/(index|channel-key)\.json(\.sig)?$` so the certificate is served
 `no-cache` like the index. Upload only from a host that already trusts the

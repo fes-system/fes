@@ -147,10 +147,22 @@ def upload(feed, host, origin_root=ORIGIN_ROOT):
     generation = f"{CHANNEL}-gen-{index_sha[:12]}-{secrets.randbelow(1 << 32)}"
     live = f"{origin_root}/v2/{CHANNEL}"
     previous = subprocess.run(["ssh", host, "readlink", live], stdout=subprocess.PIPE, text=True).stdout.strip()
+    # --checksum: link-dest must never reuse a previous index or signature
+    # that only matches in size and mtime.
     link_dest = [f"--link-dest={origin_root}/generations/{Path(previous).name}"] if previous else []
-    subprocess.run(["rsync", "-a", "--chmod=D755,F644", *link_dest, str(feed) + "/",
+    subprocess.run(["rsync", "-a", "--checksum", *link_dest, str(feed) + "/",
                     f"{host}:{origin_root}/generations/{generation}/"], check=True)
-    switch = (f"set -e; cd {origin_root}/v2; ln -sfn ../generations/{generation} .{CHANNEL}.tmp; "
+    # Blobs are append-only: a kit still holding the previous index resolves
+    # its archives against the live channel, so the new generation keeps
+    # every earlier blob (hard links, never overwriting a new one).
+    gen_dir = f"{origin_root}/generations/{generation}"
+    carry = f"chmod -R u=rwX,go=rX {gen_dir}; "
+    if previous:
+        old = f"{origin_root}/generations/{Path(previous).name}/blobs"
+        new = f"{origin_root}/generations/{generation}/blobs"
+        carry = (f"if [ -d {old} ]; then mkdir -p {new}; "
+                 f"rsync -a --ignore-existing --link-dest={old} {old}/ {new}/; fi; ")
+    switch = (f"set -e; {carry}cd {origin_root}/v2; ln -sfn ../generations/{generation} .{CHANNEL}.tmp; "
               f"mv -T .{CHANNEL}.tmp {CHANNEL}; readlink {CHANNEL}")
     subprocess.run(["ssh", host, switch], check=True)
     return dict(generation=generation, previous=previous or None, index_sha256=index_sha)
