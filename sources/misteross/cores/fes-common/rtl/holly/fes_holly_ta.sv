@@ -36,11 +36,14 @@ module fes_holly_ta (
     logic [31:0] face_color, decoded_argb, intensity_color;
     logic [31:0] face_offset, decoded_offset, intensity_offset;
     logic [19:0] user_clip_rect;
-    logic [6:0][31:0] vertex_q, sprite_payload, polygon_payload;
+    (* ramstyle = "M20K, no_rw_check" *) logic [6:0][31:0] vertices [8];
+    logic [6:0][31:0] vertex_q, sprite_d, sprite_payload, polygon_payload;
     logic [2:0] strip_base;
-    assign vertex_word = vertex_q[read_field];
+    logic read_sprite_d;
+    assign vertex_word = read_sprite_d ? sprite_d[read_field] : vertex_q[read_field];
 
     logic sprite_mode, sprite_never, sprite_second;
+    logic [6:0][31:0] sprite_first;
     logic [1:0] sprite_point;
     logic [31:0] vert_x, vert_y, vert_z, vert_uv;
     logic [3:0][25:0] sprite_x, sprite_y;
@@ -60,7 +63,6 @@ module fes_holly_ta (
     logic [54:0] denominator, remainder;
     logic [6:0] divide_left;
     logic negative_plane;
-    wire [31:0] fourth_attribute;
 
     import fes_holly_coords::*;
 
@@ -135,39 +137,13 @@ module fes_holly_ta (
     // Keep the last pair of a continued strip in place and advance the ring
     // base instead of copying two wide vertices. The binner prefetches one
     // row while writing the preceding vertex or final header word.
-    // Row 8 is the fourth sprite corner, outside the ordinary strip ring.
-    // Patch individual fields on the original plane write edges.
-    wire write_row = state == VERTEX || state == SPRITE_STORE;
-    wire patch_d = state == SPRITE_WRITE;
-    wire first_packet = !reset_packet && state == INTERPRET &&
-                        !color_second && !sprite_second && words[0][31:29] == 3'd7 &&
-                        header && submit_mode && (sprite_mode || modifier_mode) && words[0][28];
-    wire first_read = (!reset_packet && state == INTERPRET && !color_second &&
-                       sprite_second && (!sprite_mode || !sprite_never)) ||
-                       state == SPRITE_CONVERT || state == SPRITE_STORE;
-    wire [2:0] ring_write = strip_base + (state == VERTEX ? strip_size[2:0] : 3'(sprite_point));
-    wire [2:0] ring_read = strip_base + read_vertex;
-    wire [3:0] write_slot = first_packet ? 4'd9 : (patch_d || (state == SPRITE_STORE && sprite_d_store)) ?
-                            4'd8 : {1'b0,ring_write};
-    wire [3:0] read_slot = first_read ? 4'd9 : (sprite_mode && !modifier_mode && read_vertex == 0) ?
-                           4'd8 : {1'b0,ring_read};
-    wire [6:0][31:0] vertex_data = (state == VERTEX || first_packet) ? polygon_payload : sprite_payload;
-    // A write may coincide with an unconsumed background prefetch. Never
-    // demand vendor-specific same-address read-during-write data.
-    wire read_issue = !((write_row || patch_d || first_packet) && write_slot == read_slot);
-    for (genvar f=0; f<7; f++) begin : field_ram
-        (* ramstyle = "M20K, no_rw_check" *) logic [31:0] vertices [16];
-        localparam bit PATCHABLE = f >= 2 && f <= 4;
-        wire patch_this = PATCHABLE && patch_d && (sprite_plane == plane_t'(f-2));
-        wire [31:0] write_data = (f >= 3 && first_packet) ? words[f+1] :
-                                 patch_this ? fourth_attribute : vertex_data[f];
-        always_ff @(posedge clk) begin
-            if (write_row || patch_this || first_packet)
-                vertices[write_slot] <= write_data;
-            if (read_issue) vertex_q[f] <= vertices[read_slot];
-        end
-    end
+    wire [2:0] write_vertex = strip_base + (state == VERTEX ? strip_size[2:0] : 3'(sprite_point));
+    wire [2:0] read_slot = strip_base + read_vertex;
     always_ff @(posedge clk) begin
+        if (state == VERTEX || (state == SPRITE_STORE && !sprite_d_store))
+            vertices[write_vertex] <= state == VERTEX ? polygon_payload : sprite_payload;
+        vertex_q <= vertices[read_slot];
+        read_sprite_d <= sprite_mode && !modifier_mode && read_vertex == 0;
         if (reset_packet || (state == RETAIN && strip_end)) strip_base <= 0;
         else if (state == RETAIN) strip_base <= strip_base + (strip_size[2:0] - 3'd2);
     end
@@ -222,15 +198,15 @@ module fes_holly_ta (
         vert_uv = 0;
         if (state inside {SPRITE_CONVERT, SPRITE_STORE}) begin
             if (modifier_mode) case (sprite_point)
-                0: {vert_x, vert_y, vert_z} = {vertex_q[0], vertex_q[1], vertex_q[2]};
-                1: {vert_x, vert_y, vert_z} = {vertex_q[3], vertex_q[4], vertex_q[5]};
-                default: {vert_x, vert_y, vert_z} = {vertex_q[6], words[0], words[1]};
+                0: {vert_x, vert_y, vert_z} = {sprite_first[0], sprite_first[1], sprite_first[2]};
+                1: {vert_x, vert_y, vert_z} = {sprite_first[3], sprite_first[4], sprite_first[5]};
+                default: {vert_x, vert_y, vert_z} = {sprite_first[6], words[0], words[1]};
             endcase
             else case (sprite_point)
-                0: {vert_x, vert_y, vert_z} = {words[2], words[3], vertex_q[2]};
-                1: {vert_x, vert_y, vert_z, vert_uv} = {vertex_q[6], words[0], words[1], words[7]};
-                2: {vert_x, vert_y, vert_z, vert_uv} = {vertex_q[0], vertex_q[1], vertex_q[2], words[5]};
-                3: {vert_x, vert_y, vert_z, vert_uv} = {vertex_q[3], vertex_q[4], vertex_q[5], words[6]};
+                0: {vert_x, vert_y, vert_z} = {words[2], words[3], sprite_first[2]};
+                1: {vert_x, vert_y, vert_z, vert_uv} = {sprite_first[6], words[0], words[1], words[7]};
+                2: {vert_x, vert_y, vert_z, vert_uv} = {sprite_first[0], sprite_first[1], sprite_first[2], words[5]};
+                3: {vert_x, vert_y, vert_z, vert_uv} = {sprite_first[3], sprite_first[4], sprite_first[5], words[6]};
             endcase
         end
     end
@@ -241,7 +217,7 @@ module fes_holly_ta (
     wire [55:0] divide_remainder = divide_bit ? divide_shifted - {1'b0,denominator} : divide_shifted;
     wire [31:0] fourth_magnitude = (sprite_plane == PLANE_Z && negative_plane) ? 32'd0 :
                                    (|quotient[89:32] ? 32'hffff_ffff : quotient[31:0]);
-    assign fourth_attribute = plane_float(fourth_magnitude, negative_plane, sprite_plane == PLANE_Z);
+    wire [31:0] fourth_attribute = plane_float(fourth_magnitude, negative_plane, sprite_plane == PLANE_Z);
     always_comb begin
         logic [31:0] depth, packed_uv;
         case (product_index)
@@ -376,10 +352,18 @@ module fes_holly_ta (
                 finite_vertex[strip_size[2:0]] <= finite_position;
             end
             SPRITE_STORE: begin
+                // Only corner D is subsequently patched by the sprite plane.
+                if (sprite_d_store) sprite_d <= sprite_payload;
                 vx[3'(sprite_point)] <= bin_coord(scaled_x);
                 vy[3'(sprite_point)] <= bin_coord(scaled_y);
                 finite_vertex[3'(sprite_point)] <= finite_position;
             end
+            SPRITE_WRITE: case (sprite_plane)
+                PLANE_Z: sprite_d[2] <= fourth_attribute;
+                PLANE_U: sprite_d[3] <= fourth_attribute;
+                PLANE_V: sprite_d[4] <= fourth_attribute;
+                default: ;
+            endcase
             RETAIN: begin
                 vx[0] <= vx[3'(strip_size-2)];
                 vx[1] <= vx[3'(strip_size-1)];
@@ -450,6 +434,7 @@ module fes_holly_ta (
                             strip_end <= words[0][28];
                             if (!sprite_mode && !modifier_mode) state <= CONVERT;
                             else if (words[0][28]) begin
+                                for (int i = 0; i < 7; i++) sprite_first[i] <= words[i+1];
                                 sprite_second <= 1;
                             end else fault <= 1;
                         end else fault <= 1;
