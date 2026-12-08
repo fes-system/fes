@@ -22,8 +22,9 @@ code alone and needs a kit run.
   refuses.
 - **"pad recovery denied by kit lease" is never logged on `main`.** It is
   returned as an error (`ui/tenfoot/sdl_keyboard_unavailable_recovery.go:52`),
-  and both callers drop it and retry every 250 ms. The log seen on Kit B came
-  from the temporary logging build.
+  and both callers drop it and retry every 250 ms. Where the line seen on
+  Kit B came from is **unverified**; the temporary logging build is the likely
+  source.
 - **The 503 `INPUT_UNCONFIRMED` was not a lease refusal.** A lease refusal is
   403 `KIT_LEASE_DENIED`. `INPUT_UNCONFIRMED` means the bridge receipt or PONG
   was missing (`host/remote_input_transport.go:317-332`). The host that
@@ -116,8 +117,7 @@ These are open. This page does not answer them.
 
 1. **The kit's own pad under another host's session.** Should an unpaired kit
    UI's pad drive a session another host launched (the Kit B case)? Today it
-   does not, while a paired UI's pad does. Either choice should apply to both
-   UIs.
+   does not, while a paired UI's pad does.
 2. **Which owners count as "ours".** Should a paired UI accept any `fogcast@`
    owner, or only the host it is paired to? The latter needs the paired host's
    owner string in the paired lease response.
