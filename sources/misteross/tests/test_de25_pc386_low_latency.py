@@ -264,6 +264,103 @@ int main(int argc, char** argv) {
 """
 
 
+# A 1-beat BEACON write held by cap_waitrequest across the source start-of-frame must not stop
+# that frame from being captured (review k72-r1 P2): every SOF where the writer is idle and no
+# frame is open begins capture, and the frame commits with a consecutive token.
+SCANOUT_SOF_BEACON_TB_CPP = r"""
+#include "Vpc386_vga_scanout.h"
+#include "Vpc386_vga_scanout___024root.h"
+#include "verilated.h"
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+
+static void require(bool cond, const char* msg) {
+    if (!cond) {
+        std::fprintf(stderr, "FAIL scanout_sof_beacon_tb: %s\n", msg);
+        std::exit(1);
+    }
+}
+
+int main(int argc, char** argv) {
+    Verilated::commandArgs(argc, argv);
+    Vpc386_vga_scanout dut;
+    auto* r = dut.rootp;
+    dut.clk = 0; dut.reset = 1; dut.system_clocks = 0; dut.misc = 0; dut.video_enable = 1;
+    dut.crtc_written = 1; dut.seq_reset = 3; dut.seq_clocking = 1; dut.char_map = 0; dut.shift_mode = 0;
+    dut.graphics = 1; dut.crtc0 = 44; dut.crtc1 = 39; dut.crtc6 = 52; dut.crtc7 = 0; dut.crtc8 = 0;
+    dut.crtc9 = 0; dut.crtc10 = 0; dut.crtc11 = 0; dut.crtc12 = 0; dut.crtc13 = 0; dut.crtc14 = 0;
+    dut.crtc15 = 0; dut.crtc16 = 49; dut.crtc17 = 0; dut.crtc18 = 47; dut.crtc19 = 40; dut.crtc20 = 0;
+    dut.crtc23 = 0; dut.crtc24 = 255; dut.attr_pas = 1; dut.attr_mode = 0; dut.overscan = 0;
+    dut.plane_enable = 15; dut.pel_pan = 0; dut.color_select = 0; dut.pel_mask = 0xff; dut.palette_value = 0;
+    dut.dac_write = 0; dut.dac_write_index = 0; dut.dac_write_data = 0; dut.dac_8bit = 1;
+    dut.dac_read_index = 0; dut.dac_read_cycle = 0; dut.vbe_enabled = 0; dut.vbe_bpp = 8; dut.vbe_xres = 0;
+    dut.vbe_yres = 0; dut.vbe_line_offset = 0; dut.vbe_start = 0; dut.fetch_grant = 1; dut.fetch_valid = 0;
+    dut.fetch_data = 0; dut.cap_waitrequest = 0; dut.present_buffer = 0; dut.beacon_valid = 0; dut.beacon_word = 0;
+
+    const uint32_t kCapBase = 0x06140000u;
+    const uint32_t kBeaconAddr = kCapBase + 0x3fff8u + 4u;
+    const unsigned kBeaconState = 7;
+    const unsigned kBeaconHold = 24;
+    uint32_t burst_left = 0, burst_addr = 0, beacon_wait = 0;
+    uint32_t commits = 0, last_token = 0, sof_eligible = 0, sof_during_beacon = 0, beacon_writes = 0;
+    bool stress = false;
+
+    for (uint64_t cyc = 0; cyc < 900000; ++cyc) {
+        dut.clk = 0;
+        if (cyc == 8) dut.reset = 0;
+        dut.system_clocks = cyc;
+        dut.fetch_valid = dut.fetch_request;
+        dut.fetch_data = 0x0102030405060708ull ^ cyc;
+        // After the first commit, keep a beacon pending through every vblank.
+        dut.beacon_valid = stress && !r->pc386_vga_scanout__DOT__frame_open;
+        dut.beacon_word = uint32_t(cyc & 0x3ff);
+        dut.cap_waitrequest = 0;
+        dut.eval();
+        const bool beacon_beat = dut.cap_write && dut.cap_address == kBeaconAddr && burst_left == 0;
+        if (beacon_beat) {
+            dut.cap_waitrequest = beacon_wait < kBeaconHold;
+            ++beacon_wait;
+            dut.eval();
+        } else beacon_wait = 0;
+
+        if (!dut.reset && r->pc386_vga_scanout__DOT__source_sof && r->pc386_vga_scanout__DOT__writer_idle &&
+            !r->pc386_vga_scanout__DOT__frame_open && !r->pc386_vga_scanout__DOT__frame_end_pending) {
+            ++sof_eligible;
+            if (r->pc386_vga_scanout__DOT__native_capture__DOT__state == kBeaconState) ++sof_during_beacon;
+            require(r->pc386_vga_scanout__DOT__begin_capture, "start-of-frame lost to an in-flight BEACON write");
+        }
+
+        if (!dut.reset && dut.cap_write && !dut.cap_waitrequest) {
+            if (burst_left == 0) { burst_left = dut.cap_burstcount; burst_addr = dut.cap_address; }
+            else burst_addr += 1;
+            if (burst_addr == kBeaconAddr) { beacon_wait = 0; ++beacon_writes; }
+            uint32_t off = burst_addr - kCapBase;
+            uint32_t slot = off >> 18, word = off & 0x3ffffu;
+            if (cyc > 30 && slot <= 2 && word == 0x3fff8u && dut.cap_writedata != 0) {
+                uint32_t tok = uint32_t(dut.cap_writedata & 0xffffffffu);
+                require(last_token == 0 || tok == last_token + 1, "COMMIT token skipped a frame");
+                last_token = tok;
+                ++commits;
+                stress = true;
+            }
+            --burst_left;
+        }
+        dut.clk = 1;
+        dut.eval();
+        if (sof_during_beacon >= 2 && commits >= 6) break;
+    }
+    require(dut.capture_drops == 0, "capture_drops under beacon stress");
+    require(beacon_writes >= 4, "beacon stress did not issue BEACON writes");
+    require(sof_during_beacon >= 1, "no start-of-frame landed on a BEACON write (case not exercised)");
+    require(commits >= 4, "too few committed frames under beacon stress");
+    std::printf("PASS scanout SOF during BEACON (%u of %u SOFs, %u commits, %u beacons)\n",
+                sof_during_beacon, sof_eligible, commits, beacon_writes);
+    return 0;
+}
+"""
+
+
 @unittest.skipUnless(shutil.which('verilator'), 'Verilator is required for DE25 low-latency RTL tests')
 class De25Pc386LowLatencyTests(unittest.TestCase):
     def test_vga_scanout_stripe_watermark_and_beacon(self):
@@ -288,6 +385,29 @@ class De25Pc386LowLatencyTests(unittest.TestCase):
             res = subprocess.run([str(mdir / 'Vpc386_vga_scanout')], check=False, capture_output=True, text=True)
             self.assertEqual(res.returncode, 0, f'stdout={res.stdout}\nstderr={res.stderr}')
             self.assertIn('PASS scanout TRAILER+3', res.stdout)
+
+    def test_vga_scanout_sof_during_beacon_still_captures(self):
+        derive = load(PC386 / 'derive.py', 'test_low_latency_derive_scanout_sof')
+        with tempfile.TemporaryDirectory(prefix='de25-ll-scanout-sof-') as tmp:
+            work = Path(tmp)
+            derived = work / 'pc386_vga_scanout.sv'
+            derived.write_bytes(derive.retarget_vga_scanout(
+                (ROOT / 'cores/fes-pc386/rtl/pc386_vga_scanout.sv').read_bytes())[0])
+            cpp = work / 'scanout_sof_tb.cpp'
+            cpp.write_text(SCANOUT_SOF_BEACON_TB_CPP)
+            mdir = work / 'obj'
+            subprocess.run([
+                'verilator', '--cc', '--exe', '--build', '-O3', '-Wall', '-Wno-DECLFILENAME',
+                '-Wno-UNUSEDSIGNAL', '-Wno-WIDTHTRUNC', '--public-flat-rw', '--top-module', 'pc386_vga_scanout',
+                '-GNATIVE_CAPTURE=1', '-GDOT0_N=1', '-GDOT0_D=2',
+                '--Mdir', str(mdir),
+                str(ROOT / 'cores/fes-pc386/rtl/pc386_rate.sv'),
+                str(ROOT / 'cores/fes-pc386/rtl/pc386_ram.sv'),
+                str(derived), str(cpp),
+            ], check=True)
+            res = subprocess.run([str(mdir / 'Vpc386_vga_scanout')], check=False, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, f'stdout={res.stdout}\nstderr={res.stderr}')
+            self.assertIn('PASS scanout SOF during BEACON', res.stdout)
 
     def test_presenter_suppress_ddr_stops_reads_and_keeps_sync(self):
         derive = load(PC386 / 'derive.py', 'test_low_latency_derive_presenter')

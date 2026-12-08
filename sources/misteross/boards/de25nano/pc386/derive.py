@@ -633,6 +633,13 @@ def retarget_vga(source: bytes) -> tuple[bytes, dict]:
 VGA_SCANOUT_UPSTREAM = "cores/fes-pc386/rtl/pc386_vga_scanout.sv"
 VGA_SCANOUT_UPSTREAM_SHA256 = "e7600d87e8fb8fa024dbec60ad64f59f910b3ccd096228aa00fc9839a819bf1a"
 VGA_SCANOUT_EDITS = (
+    (b"    wire trailer_ready;\n"
+     b"    wire source_sof = dot && line_end && vnext == 0;\n"
+     b"    wire begin_capture = source_sof && writer_idle && !frame_open && !frame_end_pending && trailer_ready;\n",
+     b"    wire trailer_ready;\n"
+     b"    wire trailer_sof_ok;\n"
+     b"    wire source_sof = dot && line_end && vnext == 0;\n"
+     b"    wire begin_capture = source_sof && writer_idle && !frame_open && !frame_end_pending && trailer_sof_ok;\n", 1),
     (b"    input wire cap_waitrequest,\n",
      b"    input wire cap_waitrequest,\n"
      b"    input wire beacon_valid,\n"
@@ -667,7 +674,11 @@ VGA_SCANOUT_EDITS = (
      b"        wire progress_due = frame_open && !frame_end_pending && width_seen != 10'd0 &&\n"
      b"                            ((progress_line == 10'd0 && write_line >= 10'd1) ||\n"
      b"                             (write_line >= progress_line + 10'd16));\n"
-     b"        assign trailer_want = progress_due || (beacon_pending && !frame_end_pending);\n", 1),
+     b"        assign trailer_want = progress_due || (beacon_pending && !frame_end_pending);\n"
+     b"        // A source start-of-frame may begin capture while a 1-beat BEACON write is in flight;\n"
+     b"        // the trailer then goes straight to INVALIDATE when that write completes.\n"
+     b"        reg sof_invalidate;\n"
+     b"        assign trailer_sof_ok = state == IDLE || state == BEACON;\n", 1),
     (b"        assign cap_address = trailer_ready ? pixel_address :\n"
      b"                             state == STAMP ? address + 29'd1 :\n"
      b"                             state == SIGNATURE ? address + 29'd2 : address;\n"
@@ -732,6 +743,7 @@ VGA_SCANOUT_EDITS = (
      b"                progress_line <= 10'd0;\n"
      b"                beacon_pending <= 1'b0;\n"
      b"                beacon_latched <= 32'd0;\n"
+     b"                sof_invalidate <= 1'b0;\n"
      b"            end else begin\n"
      b"                if (beacon_valid) begin\n"
      b"                    beacon_pending <= 1'b1;\n"
@@ -764,7 +776,13 @@ VGA_SCANOUT_EDITS = (
      b"                    INVALIDATE: if (!cap_waitrequest) state <= INVALIDATE_PROG;\n"
      b"                    INVALIDATE_PROG: if (!cap_waitrequest) state <= IDLE;\n"
      b"                    PROGRESS: if (!cap_waitrequest) begin progress_line <= write_line; state <= IDLE; end\n"
-     b"                    BEACON: if (!cap_waitrequest) state <= IDLE;\n"
+     b"                    BEACON: begin\n"
+     b"                        if (begin_capture) sof_invalidate <= 1'b1;\n"
+     b"                        if (!cap_waitrequest) begin\n"
+     b"                            state <= (sof_invalidate || begin_capture) ? INVALIDATE : IDLE;\n"
+     b"                            sof_invalidate <= 1'b0;\n"
+     b"                        end\n"
+     b"                    end\n"
      b"                    STAMP: if (!cap_waitrequest) state <= SIGNATURE;\n"
      b"                    SIGNATURE: if (!cap_waitrequest) state <= COMMIT;\n"
      b"                    COMMIT: if (!cap_waitrequest) state <= IDLE;\n"
@@ -774,7 +792,8 @@ VGA_SCANOUT_EDITS = (
      b"        end\n"
      b"    end else begin: hdmi_capture_only\n"
      b"        wire unused_beacon = ^{beacon_valid, beacon_word};\n"
-     b"        assign trailer_want = 1'b0;\n", 1),
+     b"        assign trailer_want = 1'b0;\n"
+     b"        assign trailer_sof_ok = 1'b1;\n", 1),
 )
 
 

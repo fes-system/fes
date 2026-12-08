@@ -201,7 +201,11 @@ module fes_de25_pc386_standard #(
         .display_argument(display_argument), .display_response_valid(response_valid),
         .display_response_error(response_error), .display_response_data(response_data),
         .display_quiesced(display_quiesced),
-        .suppress_presenter(ui_active), .beacon_valid(beacon_valid), .beacon_word(beacon_word),
+        // Presenter DDR suppression stays off: ui_active is also set by the Tenfoot surround and
+        // room overlays, which cut the machine picture out of the session plane with alpha 0.
+        // Suppressing on ui_active blanked that picture. Re-enable only with an explicit
+        // CPU-HDMI scanout-ownership control.
+        .suppress_presenter(1'b0), .beacon_valid(beacon_valid), .beacon_word(beacon_word),
         .p0_address(p0_address), .p0_burstcount(p0_burstcount), .p0_read(p0_read), .p0_write(p0_write),
         .p0_writedata(p0_writedata), .p0_byteenable(p0_byteenable), .p0_waitrequest(p0_waitrequest),
         .p0_readdata(p0_readdata), .p0_readdatavalid(p0_readdatavalid),

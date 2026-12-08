@@ -105,7 +105,8 @@ Observations from silicon:
    - `fes_de25_session_display.v`, `fes_de25_scanout.v`, and `fes_de25_pc386_standard.v` forward the 720p60 active scanout vertical line (`video_v`) into slot 0's trailer (`kBeaconWord = 10`, magic `0x54534152` `"RAST"` at `kBeaconMagicWord = 11`), updated every 16 HDMI scanlines across a toggle/grey CDC boundary (`pc386-clocks.sdc` false-path constrained).
    - `CpuHdmiWorker::RasterEstimator` interpolates line position between beacons at `kRasterLineNs = 22,222 ns` (`750` lines × `22.22 us` = `16.67 ms`).
 4. **Presenter DDR port-2 suppression (`suppress_presenter`)**:
-   - `fes_de25_pc386_standard.v` and `pc386_presenter.sv` (derived DE25 copy) gate off `pc386_presenter` DDR port-2 reads whenever `!ui_active`, eliminating `~74 MB/s` of redundant DDR read contention once the CPU HDMI path owns game scanout.
+   - The derived DE25 `pc386_presenter.sv` has a `suppress_ddr` input that stops its DDR port-2 reads (`~74 MB/s`) and blanks the machine picture while sync keeps running.
+   - `fes_de25_pc386_standard.v` ties `suppress_presenter` to `1'b0`. Driving it from `ui_active` blanked the machine picture under any session-plane client: the Tenfoot surround and the room overlay cut the machine out of the plane with alpha 0. Suppression needs an explicit CPU-HDMI scanout-ownership control before it can be re-enabled.
 
 ### Delivery Modes (`--mode frame|stripe|beam --stripes 1..16`)
 
