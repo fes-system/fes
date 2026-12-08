@@ -39,6 +39,7 @@ module banked_dsp (
     logic [15:0] p0, p1, p2, p3, cword, madrs_word;
     logic signed [31:0] temp_value, mems_value, memval_value, inp, acc, frc, yreg, shifted_q, bias_q;
     logic [2:0] cfg_ram_selected;
+    logic [1:0] cfg_program_selected;
     logic [31:0] cfg_other_rdata;
     logic use_mems;
     (* multstyle = "dsp" *) logic signed [63:0] product_q;
@@ -110,6 +111,13 @@ module banked_dsp (
     // are mutually exclusive. Select their operands before the only memory
     // access statements. Reset clears through the existing CFG scrub, not
     // through clear loops in these memory processes.
+    wire cfg_mpro = phase == IDLE && cfg_bank == 0;
+    wire cfg_coef = phase == IDLE && cfg_bank == 1;
+    wire cfg_madrs = phase == IDLE && cfg_bank == 2;
+    wire fetch_program = phase == FETCH;
+    wire [6:0] mpro_rd_addr = cfg_mpro ? cfg_addr[8:2] : pc;
+    wire [6:0] coef_rd_addr = cfg_coef ? cfg_addr[6:0] : pc;
+    wire [5:0] madrs_rd_addr = cfg_madrs ? cfg_addr[5:0] : p3[14:9];
     wire cfg_temp = phase == IDLE && cfg_bank == 3;
     wire cfg_mems = phase == IDLE && cfg_bank == 4;
     wire cfg_memval = phase == IDLE && cfg_bank == 5;
@@ -124,6 +132,12 @@ module banked_dsp (
     wire [4:0] mems_wr_addr = dsp_mems_wr ? p1[5:1] : cfg_addr[4:0];
     wire [1:0] memval_wr_addr = dsp_memval_wr ? pc[1:0] + 2'd2 : cfg_addr[1:0];
     always_ff @(posedge clk) begin
+        if (!reset && (fetch_program || (cfg_mpro && cfg_addr[1:0] == 0))) p0 <= prog0[mpro_rd_addr];
+        if (!reset && (fetch_program || (cfg_mpro && cfg_addr[1:0] == 1))) p1 <= prog1[mpro_rd_addr];
+        if (!reset && (fetch_program || (cfg_mpro && cfg_addr[1:0] == 2))) p2 <= prog2[mpro_rd_addr];
+        if (!reset && (fetch_program || (cfg_mpro && cfg_addr[1:0] == 3))) p3 <= prog3[mpro_rd_addr];
+        if (!reset && (fetch_program || cfg_coef)) cword <= coef[coef_rd_addr];
+        if (!reset && (operands_read || cfg_madrs)) madrs_word <= madrs[madrs_rd_addr];
         if (!reset && (cfg_temp || operands_read))
             temp_value <= temp_ram[temp_rd_addr];
         if (!reset && (cfg_mems || (operands_read && ira < 32)))
@@ -139,6 +153,14 @@ module banked_dsp (
     end
     always_comb begin
         case (cfg_ram_selected)
+            0: case (cfg_program_selected)
+                0: cfg_rdata = {16'b0,p0};
+                1: cfg_rdata = {16'b0,p1};
+                2: cfg_rdata = {16'b0,p2};
+                3: cfg_rdata = {16'b0,p3};
+            endcase
+            1: cfg_rdata = {16'b0,cword};
+            2: cfg_rdata = {16'b0,madrs_word};
             3: cfg_rdata = temp_value;
             4: cfg_rdata = mems_value;
             5: cfg_rdata = memval_value;
@@ -168,23 +190,14 @@ module banked_dsp (
             mdec <= 1;
             efreg <= '0;
             cfg_other_rdata <= 0;
-            cfg_ram_selected <= 0;
+            cfg_ram_selected <= 7;
         end else begin
             case (phase)
                 IDLE: begin
                     cfg_ram_selected <= cfg_bank;
+                    cfg_program_selected <= cfg_addr[1:0];
                     case (cfg_bank)
-                        0: case (cfg_addr[1:0])
-                            0: cfg_other_rdata <= {16'b0,prog0[cfg_addr[8:2]]};
-                            1: cfg_other_rdata <= {16'b0,prog1[cfg_addr[8:2]]};
-                            2: cfg_other_rdata <= {16'b0,prog2[cfg_addr[8:2]]};
-                            3: cfg_other_rdata <= {16'b0,prog3[cfg_addr[8:2]]};
-                        endcase
-                        1: cfg_other_rdata <= {16'b0,coef[cfg_addr[6:0]]};
-                        2: cfg_other_rdata <= {16'b0,madrs[cfg_addr[5:0]]};
-                        3: ;
-                        4: ;
-                        5: ;
+                        0, 1, 2, 3, 4, 5: ;
                         6: cfg_other_rdata <= {16'b0,efreg[cfg_addr[3:0]]};
                         7: case (cfg_addr)
                             0: cfg_other_rdata <= {11'b0,rbp_halfword,1'b0};
@@ -238,15 +251,10 @@ module banked_dsp (
                 FETCH: begin
                     // Preserve CFG data after the first instruction begins
                     // using RAM. At this edge its shared Q is still intact.
-                    if (cfg_ram_selected >= 3 && cfg_ram_selected <= 5) begin
+                    if (cfg_ram_selected <= 5) begin
                         cfg_other_rdata <= cfg_rdata;
-                        cfg_ram_selected <= 0;
+                        cfg_ram_selected <= 7;
                     end
-                    p0 <= prog0[pc];
-                    p1 <= prog1[pc];
-                    p2 <= prog2[pc];
-                    p3 <= prog3[pc];
-                    cword <= coef[pc];
                     phase <= OPERANDS;
                 end
                 OPERANDS: begin
@@ -254,7 +262,6 @@ module banked_dsp (
                         unsupported <= 1;
                         phase <= IDLE;
                     end else begin
-                        madrs_word <= madrs[p3[14:9]];
                         use_mems <= ira < 32;
                         if (ira >= 32 && ira < 50) inp <= 32'($signed(sample_ext[ira[0]])) <<< 8;
                         else inp <= 0;

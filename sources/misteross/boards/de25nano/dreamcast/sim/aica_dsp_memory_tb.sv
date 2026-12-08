@@ -54,8 +54,27 @@ module aica_dsp_memory_tb;
             cfg(b,1,32'h37d09268); same(32'ha1c05e17);
             @(negedge clk);same(32'h37d09268);
         end
+        // A software RMW reads old data on the write edge, for each
+        // fetched MPRO word and both additional execution-read memories.
+        for (int port_id=0; port_id<6; port_id++) begin
+            int bank, addr;
+            bank = port_id < 4 ? 0 : port_id - 3;
+            addr = port_id < 4 ? 504 + port_id : port_id == 4 ? 127 : 63;
+            cfg(bank,addr,32'h00005e17);
+            @(negedge clk);same(32'h00005e17);
+            cfg(bank,addr,32'h00009268); same(32'h00005e17);
+            @(negedge clk);same(32'h00009268);
+            cfg(bank,addr,0);
+            @(negedge clk);same(0);
+        end
         cfg(5,0,32'h8317a2bb);
         run_sample(3,1,32'h37d09268);
+        cfg(0,510,32'h0004);
+        cfg(1,127,32'h8267);
+        cfg(2,63,32'h1cab);
+        run_sample(0,510,32'h0004);
+        run_sample(1,127,32'h8267);
+        run_sample(2,63,32'h1cab);
         inspect(3,1,0);
         inspect(4,1,32'h8317a2bb);
         cfg(4,1,32'hffffabcd);
@@ -88,5 +107,5 @@ module aica_dsp_memory_tb;
         $display("PASS shared RAM old-data, held CFG, 512 clocks, warm payload retention and explicit scrub");
         $finish;
     end
-    initial begin #9000;$fatal(1,"timeout"); end
+    initial begin #16000;$fatal(1,"timeout"); end
 endmodule
