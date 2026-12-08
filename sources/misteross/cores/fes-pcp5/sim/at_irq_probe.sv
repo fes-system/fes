@@ -26,6 +26,8 @@ module at_irq_probe (
     output wire av_read, av_write,
     output wire [27:0] av_address,
     output wire [15:0] av_be,
+    output wire [7:0] av_burst,
+    output wire [1:0] av_demand,            // the line of the group the requester asked for
     output wire [127:0] av_wdata,
     input wire av_wait, av_rvalid,
     input wire [127:0] av_rdata,
@@ -60,6 +62,7 @@ module at_irq_probe (
         .read_strobe(strobe && !inta && !write),.write_strobe(strobe && !inta && write),
         .inta_strobe,.a0(port[0]),.wdata(wdata[7:0]),.rdata(pic_data),.irq({2'd0,x87_irq13,12'd0,irq0}),.intr(pic_intr)
     );
+    assign av_demand = cpu.memory.ram.demand_beat;
     pcp5_at_cpu cpu (
         .clk,.reset,.cpu_reset,.hold,.pair_enable(1'b1),.a20m(1'b0),.intr(manual ? manual_intr : pic_intr),
         .idle(),.inta_req,.inta_ack,.inta_vector(manual ? 8'h08 : vector),.last_vector,.x87_irq13,
@@ -67,7 +70,7 @@ module at_irq_probe (
         .dma_valid,.dma_write,.dma_addr,.dma_wdata,.dma_done,.dma_rdata,
         .mmio_valid(),.mmio_write(),.mmio_addr(),.mmio_wdata(),.mmio_be(),
         .mmio_ready(1'b0),.mmio_rvalid(1'b0),.mmio_rdata(32'd0),
-        .av_address,.av_read,.av_write,.av_be,.av_wdata,.av_wait,.av_rvalid,.av_rdata,
+        .av_address,.av_read,.av_write,.av_be,.av_burst,.av_wdata,.av_wait,.av_rvalid,.av_rdata,
         .debug_reg,.debug_data,.pc,.eip(),.cr0,.eflags,.cs,.stopped,.flat_active(),.stop_reason,.retire_count
     );
     assign bounded_fp_prepared=cpu.engine.fast.fp_prepared;

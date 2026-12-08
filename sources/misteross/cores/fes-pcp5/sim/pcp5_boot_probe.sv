@@ -26,6 +26,8 @@ module pcp5_boot_probe #(
     output wire av_read,av_write,
     output wire [27:0] av_address,
     output wire [15:0] av_be,
+    output wire [7:0] av_burst,
+    output wire [1:0] av_demand,            // the line of the group the requester asked for
     output wire [127:0] av_wdata,
     input wire av_wait,av_rvalid,
     input wire [127:0] av_rdata,
@@ -119,13 +121,14 @@ module pcp5_boot_probe #(
         .key_event_accept(),.key_event_queued(),.key_event_status(),.mouse_valid(1'b0),.mouse_dx(8'd0),.mouse_dy(8'd0),
         .mouse_buttons(2'd0),.mouse_ready()
     );
+    assign av_demand = cpu.memory.ram.demand_beat;
     pcp5_at_cpu cpu (
         .clk,.reset,.cpu_reset(cpu_reset || fast_reset),.intr(1'b0),.hold(1'b0),.pair_enable,.a20m(!a20 && !fast_a20),.idle(),
         .inta_req(),.inta_ack(1'b0),.inta_vector(8'd0),.last_vector(),.x87_irq13(),
         .io_valid,.io_write,.io_port,.io_size,.io_wdata,.io_ready(io_done),.io_rdata(device_data),
         .dma_valid(1'b0),.dma_write(1'b0),.dma_addr(24'd0),.dma_wdata(8'd0),.dma_done(),.dma_rdata(),
         .mmio_valid,.mmio_write,.mmio_addr,.mmio_wdata,.mmio_be,.mmio_ready,.mmio_rvalid,.mmio_rdata,
-        .av_address,.av_read,.av_write,.av_be,.av_wdata,.av_wait,.av_rvalid,.av_rdata,
+        .av_address,.av_read,.av_write,.av_be,.av_burst,.av_wdata,.av_wait,.av_rvalid,.av_rdata,
         .pc(fetch_addr),.eip(),.cr0,.eflags,.cs,.debug_reg,.debug_data,.stopped,.flat_active,.stop_reason,.retire_count
     );
 endmodule

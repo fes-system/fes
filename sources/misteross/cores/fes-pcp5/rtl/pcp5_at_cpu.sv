@@ -36,6 +36,7 @@ module pcp5_at_cpu #(
     output logic [27:0] av_address,
     output logic av_read, av_write,
     output logic [15:0] av_be,
+    output logic [7:0] av_burst,            // beats of this read; one for a write
     output logic [127:0] av_wdata,
     input logic av_wait, av_rvalid,
     input logic [127:0] av_rdata,
@@ -150,6 +151,6 @@ module pcp5_at_cpu #(
         .cpu_announce,.cpu_announce_write,.cpu_announce_addr,.cpu_announce_be,
         .dma_valid(dma_valid && !mem_lock),.dma_write,.dma_addr,.dma_wdata,.dma_done,.dma_rdata,
         .mmio_valid,.mmio_write,.mmio_addr,.mmio_wdata,.mmio_be,.mmio_ready,.mmio_rvalid,.mmio_rdata,
-        .av_address,.av_read,.av_write,.av_be,.av_wdata,.av_wait,.av_rvalid,.av_rdata
+        .av_address,.av_read,.av_write,.av_be,.av_burst,.av_wdata,.av_wait,.av_rvalid,.av_rdata
     );
 endmodule

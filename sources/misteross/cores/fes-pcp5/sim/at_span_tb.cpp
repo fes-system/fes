@@ -2,6 +2,7 @@
 #include "Vat_span_probe.h"
 #include "span_fixture.h"
 #include "span16_fixture.h"
+#include <deque>
 #include <array>
 #include <map>
 
@@ -37,7 +38,7 @@ struct Machine : GuestMemory {
     uint32_t entry_pc;
     unsigned cycles=0, issued=0, pairs=0, integer_during_fp=0;
     unsigned tick=0, return_at=0;
-    std::array<uint32_t,4> reply{};
+    std::deque<std::array<uint32_t,4>> beats;   // owed by the accepted burst, one a clock
 
     explicit Machine(bool enable, uint32_t entry=0xfffb, size_t bytes_of_ram=1u<<20)
         : record(runs[enable]), paired(enable), entry_pc(entry) {
@@ -100,13 +101,16 @@ struct Machine : GuestMemory {
             rtl.pair_enable=paired;
         }
         // Same backpressure patterns as cache_tb and bochs5_boot_tb, both
-        // returning a single accepted read three clocks later.
+        // returning an accepted read's first beat three clocks later.
         // Anchor the timed window's wait phase, not the synthetic setup's
         // duration. Changing fetch or paging can change the setup duration.
         const unsigned phase=span16_mode && measuring ? tick-record.entry_clock : tick;
         rtl.av_wait=!no_wait && (delay==Delay::CachedSpan ? phase%7<2 : phase%5==1);
-        rtl.av_rvalid=return_at!=0 && return_at==tick;
-        for (unsigned i=0;i<4;++i) rtl.av_rdata[i]=reply[i];
+        rtl.av_rvalid=!beats.empty() && return_at<=tick;
+        if (rtl.av_rvalid) {
+            for (unsigned i=0;i<4;++i) rtl.av_rdata[i]=beats.front()[i];
+            beats.pop_front();
+        }
         rtl.eval();
         const bool pending=rtl.fp_busy;
         Cycle idle=Other;
@@ -141,8 +145,12 @@ struct Machine : GuestMemory {
             check(rtl.av_address>=0x3400000 && rtl.av_address-0x3400000<mem.size()/16,"access outside guest DDR window");
             const unsigned at=(rtl.av_address-0x3400000)<<4;
             if (rtl.av_read) {
-                check(return_at<=tick,"second outstanding DDR read");
-                for (unsigned i=0;i<4;++i) reply[i]=word(at+4*i);
+                check(beats.empty(),"second outstanding DDR read");
+                check(rtl.av_burst==4 && at%64==0,"refill is not one aligned group");
+                for (unsigned n=0;n<rtl.av_burst;++n) {
+                    beats.emplace_back();
+                    for (unsigned i=0;i<4;++i) beats.back()[i]=word(at+16*n+4*i);
+                }
                 return_at=tick+3;
                 if (measuring) ++record.reads;
             } else {

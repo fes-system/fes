@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #include "Vat_irq_probe.h"
+#include <deque>
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -16,7 +17,7 @@ void check(bool value, const char *message) {
 struct Guest {
     Vat_irq_probe cpu;
     std::vector<uint8_t> ram = std::vector<uint8_t>(1<<20, 0);
-    std::array<unsigned,4> response{};
+    std::deque<std::array<unsigned,4>> beats;   // owed by the accepted burst, one a clock
     unsigned clocks=0, response_at=0, acks=0, pulses=0, writes=0, io_writes=0;
     bool previous_strobe=false, reading_operand=false;
     bool dma_accepted=false, block_writes=false, block_operand_read=false;
@@ -45,8 +46,11 @@ struct Guest {
         check(++clocks<20000,"guest timeout");
         cpu.clk=0;
         cpu.av_wait=(clocks%7)==0 || (block_writes && cpu.av_write);
-        cpu.av_rvalid=response_at==clocks;
-        for (unsigned i=0;i<4;i++) cpu.av_rdata[i]=response[i];
+        cpu.av_rvalid=!beats.empty() && response_at<=clocks;
+        if (cpu.av_rvalid) {
+            for (unsigned i=0;i<4;i++) cpu.av_rdata[i]=beats.front()[i];
+            beats.pop_front();
+        }
         cpu.eval();
         if (block_operand_read && cpu.av_read && cpu.av_address==operand_beat) {
             cpu.av_wait=1;
@@ -63,15 +67,19 @@ struct Guest {
             auto address=(cpu.av_address-0x3400000)<<4;
             check(address+16<=ram.size(),"guest memory out of range");
             if (cpu.av_read) {
-                check(response_at<=clocks,"overlapping DDR reads");
+                check(beats.empty(),"overlapping DDR reads");
+                check(cpu.av_burst==4 && address%64==0 && address+64<=ram.size(),"refill is not one aligned group");
                 reading_operand=cpu.av_address==operand_beat;
                 response_at=clocks+(reading_operand ? 18 : 3);
-                response.fill(0);
-            } else ++writes;
-            for (unsigned i=0;i<16;++i) {
-                unsigned shift=8*(i%4);
-                if (cpu.av_read) response[i/4]|=unsigned(ram[address+i])<<shift;
-                else if ((cpu.av_be>>i)&1) ram[address+i]=cpu.av_wdata[i/4]>>shift;
+                for (unsigned n=0;n<cpu.av_burst;++n) {
+                    beats.emplace_back();
+                    for (unsigned i=0;i<16;++i) beats.back()[i/4]|=unsigned(ram[address+16*n+i])<<(8*(i%4));
+                }
+            } else {
+                check(cpu.av_burst==1,"store is not one beat");
+                ++writes;
+                for (unsigned i=0;i<16;++i)
+                    if ((cpu.av_be>>i)&1) ram[address+i]=cpu.av_wdata[i/4]>>(8*(i%4));
             }
         }
         cpu.clk=1; cpu.eval();

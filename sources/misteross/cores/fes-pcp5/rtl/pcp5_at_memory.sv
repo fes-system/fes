@@ -65,6 +65,7 @@ module pcp5_at_memory #(
     output logic [27:0] av_address,
     output logic av_read, av_write,
     output logic [15:0] av_be,
+    output logic [7:0] av_burst,            // beats of this read; one for a write
     output logic [127:0] av_wdata,
     input logic av_wait, av_rvalid,
     input logic [127:0] av_rdata
@@ -531,7 +532,7 @@ module pcp5_at_memory #(
         .d_ready(ram_ready),.d_read_done(ram_read_done),.d_store_taken(ram_store_taken),
         .store_pending(ram_store_pending),.d_detach(grant_detached),.d_rdata(ram_rdata),
         .snoop(1'b0),.snoop_line(28'd0),.store_pulse,.store_line,
-        .av_address(ram_line),.av_read,.av_write,.av_be,.av_wdata,.av_wait,.av_rvalid,.av_rdata
+        .av_address(ram_line),.av_read,.av_write,.av_be,.av_burst,.av_wdata,.av_wait,.av_rvalid,.av_rdata
     );
 `ifndef SYNTHESIS
     // An announced request replaces only a completing one, and the

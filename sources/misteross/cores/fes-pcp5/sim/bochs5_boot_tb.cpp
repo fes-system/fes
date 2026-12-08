@@ -4,6 +4,7 @@
 #include "i386_oracle.h"
 #include "bochs5_boot_video.h"
 #include "bochs5_boot_disk.h"
+#include <deque>
 #include <algorithm>
 #include <array>
 #include <cstdint>
@@ -730,7 +731,7 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
     uint32_t flags_mask=fixture==Fixture::StackFlags ? 0x247fd7 : 0x7fd7;
     std::vector<unsigned> written;
     size_t verified_io=0;
-    std::array<uint32_t,4> line{};
+    std::deque<std::array<uint32_t,4>> beats;   // owed by the accepted burst, one a clock
     unsigned return_tick=0, near_reads=0, near_transfers=0, near_held=0;
     bool near_wait=false,held_read=false;
     unsigned held_address=0,held_be=0;
@@ -742,8 +743,11 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
     const unsigned clock_limit=(fixture==Fixture::Post || fixture==Fixture::VgaPost) ? 60000000 : 5000000;
     for (unsigned tick=0; tick<clock_limit; ++tick) {
         const uint32_t address=dut.fetch_addr;
-        dut.av_wait=near ? tick%8!=7 : tick%5==1; dut.av_rvalid=return_tick && return_tick==tick;
-        for (unsigned i=0;i<4;++i) dut.av_rdata[i]=line[i];
+        dut.av_wait=near ? tick%8!=7 : tick%5==1; dut.av_rvalid=!beats.empty() && return_tick<=tick;
+        if (dut.av_rvalid) {
+            for (unsigned i=0;i<4;++i) dut.av_rdata[i]=beats.front()[i];
+            beats.pop_front();
+        }
         dut.io_ready=tick%7!=3;
         if (refbus.video) video.drive(dut,tick);
         if (disk) disk->drive(dut,tick);
@@ -828,17 +832,24 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
         if (!dut.av_wait && (dut.av_read || dut.av_write)) {
             require(dut.av_address>=0x3400000 && dut.av_address<0x3410000,"DDR escaped fixture window");
             const unsigned base=(dut.av_address-0x3400000)<<4;
+            // A refill reads its whole group. Only the line the CPU asked
+            // for counts as a read of operand memory; a store names its own.
+            const unsigned demanded=dut.av_read ? base+16*dut.av_demand : base;
             if (near && near->mod!=3 && dut.fetch_addr==0xf0000+near->ip && dut.av_read &&
-                base==(near->source&~15u)) ++near_reads;
+                demanded==(near->source&~15u)) ++near_reads;
             if (fixture==Fixture::SelectorInvalid)
-                require(base!=0xfff0 && base!=0x10000,"invalid selector reached the addressed operand");
-            if (fixture==Fixture::UnsupportedLods) require(base!=0x8000,"unsupported LODS form read data");
-            if (fixture==Fixture::LimitFault) require(base!=0xfff0 && base!=0x10000,"faulting memory compare reached DDR");
+                require(demanded!=0xfff0 && demanded!=0x10000,"invalid selector reached the addressed operand");
+            if (fixture==Fixture::UnsupportedLods) require(demanded!=0x8000,"unsupported LODS form read data");
+            if (fixture==Fixture::LimitFault) require(demanded!=0xfff0 && demanded!=0x10000,"faulting memory compare reached DDR");
             if (dut.av_read) {
-                require(return_tick<=tick,"multiple outstanding Avalon reads");
-                return_tick=tick+3; line.fill(0);
-                for (unsigned i=0;i<16;++i)
-                    line[i/4]|=uint32_t(dutbus.ram[base+i])<<(8*(i%4));
+                require(beats.empty(),"multiple outstanding Avalon reads");
+                require(dut.av_burst==4 && base%64==0,"refill is not one aligned group");
+                return_tick=tick+3;
+                for (unsigned n=0;n<dut.av_burst;++n) {
+                    beats.emplace_back();
+                    for (unsigned i=0;i<16;++i)
+                        beats.back()[i/4]|=uint32_t(dutbus.ram[base+16*n+i])<<(8*(i%4));
+                }
             } else {
                 for (unsigned i=0;i<16;++i) if (dut.av_be & (1u<<i)) {
                     dutbus.ram[base+i]=dut.av_wdata[i/4]>>(8*(i%4));

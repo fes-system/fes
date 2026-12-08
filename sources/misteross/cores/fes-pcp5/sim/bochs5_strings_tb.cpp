@@ -1,6 +1,7 @@
 // String instructions under the Pentium oracle and the cached AT memory bus.
 #include "Vat_irq_probe.h"
 #include "i386_oracle.h"
+#include <deque>
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -137,7 +138,7 @@ unsigned install(Memory &bus,const Example &x) {
 struct Machine {
     Vat_irq_probe cpu;
     Memory mem;
-    std::array<uint32_t,4> response{};
+    std::deque<std::array<uint32_t,4>> beats;   // owed by the accepted burst, one a clock
     std::vector<uint32_t> written, reads;
     unsigned now=0,reply=0,destination_bytes=0,held_acks=0;
     bool acked=false,pending_io=false;
@@ -152,8 +153,11 @@ struct Machine {
     uint32_t reg(unsigned r) { cpu.debug_reg=r; cpu.eval(); return cpu.debug_data; }
     void tick(const Example &x,unsigned ip=0) {
         check(++now<12000,"MOVS fixture timeout");
-        cpu.clk=0; cpu.av_wait=now%9<5; cpu.av_rvalid=now==reply;
-        for (unsigned i=0;i<4;++i) cpu.av_rdata[i]=response[i];
+        cpu.clk=0; cpu.av_wait=now%9<5; cpu.av_rvalid=!beats.empty() && now>=reply;
+        if (cpu.av_rvalid) {
+            for (unsigned i=0;i<4;++i) cpu.av_rdata[i]=beats.front()[i];
+            beats.pop_front();
+        }
         // Keep INTA pending for multiple clocks before acknowledging once.
         cpu.manual_ack=cpu.inta_req && !acked && ++held_acks==5;
         cpu.fixture_io=x.io!=Example::None;
@@ -188,23 +192,33 @@ struct Machine {
         if (cpu.inta_req && cpu.manual_ack) { acked=true; cpu.manual_intr=0; }
         if (!cpu.av_wait && (cpu.av_read || cpu.av_write)) {
             uint32_t base=(cpu.av_address-0x3400000)<<4;
-            check(base+16<=mem.ram.size(),"invalid physical bus address");
+            // Sequential fetch may run past the fixture's megabyte into extended
+            // memory the machine has and the fixture does not. Those lines
+            // read as zero; a store there is still an error.
+            const bool beyond=cpu.av_read && base>=mem.ram.size() && base<(16u<<20);
+            check(base+16<=mem.ram.size() || beyond,"invalid physical bus address");
             // Zero-count fixtures execute in F000 and use operands in the
             // conventional RAM segments between 1000 and 5000.
             if (!x.count && x.repeated())
                 check(base<0x10000 || base>=0x60000,"zero-count REP touched operand memory");
             if (cpu.av_read) {
-                reads.push_back(base);
-                check(now>=reply,"overlapping Avalon reads");
-                reply=now+5; response.fill(0);
+                // A refill reads its whole group. Only the line the CPU
+                // asked for counts as a read of operand memory.
+                check(beats.empty(),"overlapping Avalon reads");
+                check(cpu.av_burst==4 && base%64==0 && mem.ram.size()%64==0,"refill is not one aligned group");
+                reads.push_back(base+16*cpu.av_demand);
+                reply=now+5;
+                for (unsigned n=0;n<cpu.av_burst;++n) {
+                    beats.emplace_back();
+                    for (unsigned b=0;b<16 && !beyond;++b) beats.back()[b/4]|=uint32_t(mem.ram[base+16*n+b])<<((b%4)*8);
+                }
             }
             // writes() already counted an acknowledged store it found waiting here.
             const bool counted=cpu.av_write && counted_early;
             if (cpu.av_write) counted_early=false;
-            for (unsigned b=0;b<16 && !counted;++b) {
+            for (unsigned b=0;b<16 && !counted && cpu.av_write;++b) {
                 const unsigned a=base+b,shift=(b%4)*8;
-                if (cpu.av_read) response[b/4]|=uint32_t(mem.ram[a])<<shift;
-                else if (cpu.av_be & (1u<<b)) {
+                if (cpu.av_be & (1u<<b)) {
                     mem.ram[a]=cpu.av_wdata[b/4]>>shift;
                     written.push_back(a);
                     if (a>=es_base && a<es_base+65536) {

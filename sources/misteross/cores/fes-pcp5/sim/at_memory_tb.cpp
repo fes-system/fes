@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #include "Vpcp5_at_memory.h"
 #include <array>
+#include <deque>
 #include <cstdint>
 #include <iostream>
 #include <stdexcept>
@@ -14,7 +15,8 @@ struct Machine {
     Vpcp5_at_memory rtl;
     std::vector<uint8_t> mem = std::vector<uint8_t>(1u << 24, 0);
     std::array<uint8_t, 1u << 17> vga{};
-    std::array<uint32_t,4> response{};
+    // Beats owed by the accepted burst, one a clock from ram_return.
+    std::deque<std::array<uint32_t,4>> beats;
     unsigned clock = 0, ram_return = 0, io_return = 0, io_cycles = 0;
     std::vector<uint32_t> ram_reads;
     unsigned ram_writes = 0;
@@ -27,11 +29,11 @@ struct Machine {
         rtl.clk = 0;
         rtl.cpu_fetch_hold = rtl.cpu_valid;
         rtl.av_wait = force_ram_wait || (!no_ram_wait && clock % 5 == 0);
-        rtl.av_rvalid = ram_return && ram_return == clock;
+        rtl.av_rvalid = !beats.empty() && ram_return <= clock;
         rtl.mmio_ready = clock % 3 != 0;
         rtl.mmio_rvalid = io_return && io_return == clock;
         rtl.mmio_rdata = rtl.mmio_rvalid ? io_response : 0xdeadbeef;
-        for (unsigned i = 0; i != 4; ++i) rtl.av_rdata[i] = response[i];
+        if (rtl.av_rvalid) for (unsigned i = 0; i != 4; ++i) rtl.av_rdata[i] = beats.front()[i];
         rtl.eval();
         cpu_done = rtl.cpu_ready;
         fetch_invalidated = rtl.fetch_invalidate;
@@ -51,13 +53,19 @@ struct Machine {
                       "write to ROM reached DDR");
             if (rtl.av_read) {
                 ram_reads.push_back(address);
-                check(ram_return <= clock, "multiple outstanding RAM reads");
-                response.fill(0);
+                check(beats.empty(), "multiple outstanding RAM reads");
+                check(rtl.av_burst == 4 && address%64 == 0, "refill is not one aligned group");
                 ram_return = clock + 3;
-            } else ++ram_writes;
-            for (unsigned i = 0; i != 16; ++i) {
-                if (rtl.av_read) response[i/4] |= uint32_t(mem[address+i]) << (8*(i%4));
-                if (rtl.av_write && (rtl.av_be & (1u<<i))) mem[address+i] = rtl.av_wdata[i/4] >> (8*(i%4));
+                for (unsigned n = 0; n != rtl.av_burst; ++n) {
+                    beats.emplace_back();
+                    for (unsigned i = 0; i != 16; ++i)
+                        beats.back()[i/4] |= uint32_t(mem[address+16*n+i]) << (8*(i%4));
+                }
+            } else {
+                check(rtl.av_burst == 1, "store is not one beat");
+                ++ram_writes;
+                for (unsigned i = 0; i != 16; ++i)
+                    if (rtl.av_be & (1u<<i)) mem[address+i] = rtl.av_wdata[i/4] >> (8*(i%4));
             }
         }
         if (rtl.mmio_valid && rtl.mmio_ready) {
@@ -72,6 +80,7 @@ struct Machine {
                 io_response |= uint32_t(vga[address+i]) << (8*i);
             }
         }
+        if (rtl.av_rvalid) beats.pop_front();
         rtl.clk=1; rtl.eval();
         ++clock;
     }

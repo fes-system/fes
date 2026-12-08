@@ -18,6 +18,7 @@ module at_span_probe(
     output wire av_read,av_write,
     output wire [27:0] av_address,
     output wire [15:0] av_be,
+    output wire [7:0] av_burst,
     output wire [127:0] av_wdata,
     input wire av_wait,av_rvalid,
     input wire [127:0] av_rdata
@@ -28,7 +29,7 @@ module at_span_probe(
         .mmio_write(),.mmio_ready(),.mmio_rvalid(),.mmio_addr(),.mmio_be(),.mmio_wdata(),.mmio_rdata(),
         .p1_address(),.p1_burstcount(),.p1_read(),.p1_write(),.p1_writedata(),.p1_byteenable(),
         .p1_waitrequest(1'b1),.p1_readdatavalid(1'b0),.p1_readdata(64'd0),
-        .av_read,.av_write,.av_address,.av_be,.av_wdata,.av_wait,.av_rvalid,.av_rdata,
+        .av_read,.av_write,.av_address,.av_be,.av_burst,.av_wdata,.av_wait,.av_rvalid,.av_rdata,
         .io_valid,.io_write(),.io_accepted(),.io_port(),.io_size(),.io_wdata(),.device_data(),
         .device_access(),.device_write(),.device_word(),.disk_valid(),.device_port(),.device_wdata(),
         .disk_write(),.disk_address(),.disk_ready(1'b0),.disk_rvalid(1'b0),.disk_rdata(64'd0),

@@ -10,7 +10,6 @@ wire p5_stop;
 assign cpu_stopped = p5_stop;
 assign cpu_retire = |p5_retired;
 assign cpu_sel = {64'd0,p5_cs,16'd0};
-assign cpu_ddr_burstcount = 8'd1;
 assign cpu_mmio_address[fes_i386_pkg::PA-3:18] = '0;
 assign cpu_halt = 1'b0;
 assign gov_hold = 1'b0;
@@ -29,6 +28,6 @@ pcp5_at_cpu #(.EMS(EMS_PAGES != 0)) cpu (
     .mmio_wdata(mem_wdata),.mmio_be(mem_byteenable),.mmio_ready(mem_ready),
     .mmio_rvalid(mem_rvalid),.mmio_rdata(mem_rdata),
     .av_address(cpu_ddr_address),.av_read(cpu_ddr_read),.av_write(cpu_ddr_write),
-    .av_be(cpu_ddr_byteenable),.av_wdata(cpu_ddr_writedata),.av_wait(cpu_ddr_waitrequest),
+    .av_be(cpu_ddr_byteenable),.av_burst(cpu_ddr_burstcount),.av_wdata(cpu_ddr_writedata),.av_wait(cpu_ddr_waitrequest),
     .av_rvalid(cpu_ddr_readdatavalid),.av_rdata(cpu_ddr_readdata)
 );

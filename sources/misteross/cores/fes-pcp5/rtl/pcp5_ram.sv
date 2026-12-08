@@ -118,8 +118,10 @@ endmodule
 // Physical RAM transport. Both pages of a split data write must already be
 // admitted RAM. MMIO and translation faults are handled before this port.
 // The memory owner quiesces outstanding Avalon reads before resetting it.
+// A refill reads its whole aligned group of lines in one burst. Every ROM,
+// VGA, page and RAM-top boundary is a group boundary, so no burst crosses one.
 module pcp5_ram #(
-    parameter int I_INDEX_BITS = 12, D_INDEX_BITS = 10
+    parameter int I_INDEX_BITS = 12, D_INDEX_BITS = 10, GROUP_BITS = 2
 ) (
     input logic clk, reset,
     output logic idle,
@@ -154,6 +156,7 @@ module pcp5_ram #(
     output logic [27:0] av_address,
     output logic av_read, av_write,
     output logic [15:0] av_be,
+    output logic [7:0] av_burst,
     output logic [127:0] av_wdata,
     input logic av_wait, av_rvalid,
     input logic [127:0] av_rdata
@@ -164,7 +167,9 @@ module pcp5_ram #(
     logic refill_single, data_response;
     logic [3:0] refill_offset;
     logic [31:0] low_part;
+    // bus_line is the store's line, or the line of the next refill beat.
     logic [27:0] bus_line;
+    logic [GROUP_BITS-1:0] demand_beat, beats_left;
     logic [15:0] bus_be;
     logic [127:0] bus_wdata;
     logic d_hit, d_lookup_done, d_early_match, i_lookup_done, i_cache_ready, d_cache_ready;
@@ -183,20 +188,21 @@ module pcp5_ram #(
     assign av_read = state == SEND_READ && !reset;
     assign av_write = state == SEND_WRITE && !reset;
     assign av_be = av_write ? bus_be : 16'hffff;
+    assign av_burst = state == SEND_READ ? 8'(1 << GROUP_BITS) : 8'd1;
     assign av_wdata = bus_wdata;
     assign store_pulse = av_write && !av_wait;
     assign store_line = bus_line;
     wire read_response = av_rvalid && (state == WAIT_DATA || (av_read && !av_wait));
-    // A snoop owns the tag write port on its clock, so the beat is dropped
-    // and the requester asks again.
+    // A snoop owns the tag write port on its clock, so the beat is dropped.
+    // A requester whose own beat is dropped asks again.
     wire fill = read_response && !discard && !snoop;
-    // A single-line operand can use the accepted beat on the same edge
-    // that fills L1. Split operands still assemble through the cache.
-    wire return_refill = fill && read_data_port && refill_single;
-    // I and D use separate synchronous RAMs. Servicing a D hit never uses
-    // Avalon, even while the I port waits for an instruction refill.
-    wire d_lookup_available = state == IDLE ||
-                             ((state == SEND_READ || state == WAIT_DATA) && !read_data_port);
+    wire demanded = bus_line[GROUP_BITS-1:0] == demand_beat;
+    // A single-line operand can use its beat on the same edge that fills
+    // L1. Split operands still assemble through the cache.
+    wire return_refill = fill && read_data_port && refill_single && demanded;
+    // Hits never use Avalon, so loads from resident lines go on while a
+    // refill of either cache is outstanding.
+    wire d_lookup_available = state != SEND_WRITE;
     // A store waiting on the bus changes only its own line. A load from
     // any other resident line need not wait for it.
     wire beside_store = state == SEND_WRITE && !second;
@@ -250,7 +256,7 @@ module pcp5_ram #(
             discard <= 0;
         end else begin
             data_response <= (early_hit && !d_early_fast) || (read_hit && (!split || second)) || return_refill;
-            if (snoop && snoop_line == bus_line && state != IDLE) discard <= 1;
+            if (snoop && snoop_line[27:GROUP_BITS] == bus_line[27:GROUP_BITS] && state != IDLE) discard <= 1;
             if (read_hit || store_pulse) begin
                 second <= split && !second;
                 if (read_hit) begin
@@ -278,12 +284,19 @@ module pcp5_ram #(
                         read_data_port <= need_d_fill;
                         refill_single <= !split;
                         refill_offset <= d_addr[3:0];
-                        bus_line <= need_d_fill ? d_line : if_line;
+                        bus_line <= {need_d_fill ? d_line[27:GROUP_BITS] : if_line[27:GROUP_BITS],GROUP_BITS'(0)};
+                        demand_beat <= need_d_fill ? d_line[GROUP_BITS-1:0] : if_line[GROUP_BITS-1:0];
+                        beats_left <= '1;
                     end
                 end
+                // No store is taken until the last beat has filled.
                 SEND_READ, WAIT_DATA: begin
-                    if (read_response) state <= IDLE;
-                    else if (av_read && !av_wait) state <= WAIT_DATA;
+                    if (av_read && !av_wait) state <= WAIT_DATA;
+                    if (read_response) begin
+                        bus_line[GROUP_BITS-1:0] <= bus_line[GROUP_BITS-1:0] + 1'b1;
+                        beats_left <= beats_left - 1'b1;
+                        if (beats_left == 0) state <= IDLE;
+                    end
                 end
                 SEND_WRITE: if (!av_wait) state <= IDLE;
                 default: state <= IDLE;
