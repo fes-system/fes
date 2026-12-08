@@ -161,17 +161,18 @@ func startProgramAgent(
 }
 
 type programBootSwitcher struct {
-	mu             sync.Mutex
-	vol            *storagepolicy.Volume
-	lease          *sdcontrol.Session
-	service        *nativefabric.ProgramService
-	hasCache       bool
-	cached         bootconfig.Config
-	cachedSource   string
-	cachedErr      error
-	rebootPending  bool
-	pendingTarget  string
-	pendingPersist bool
+	mu               sync.Mutex
+	vol              *storagepolicy.Volume
+	lease            *sdcontrol.Session
+	service          *nativefabric.ProgramService
+	deferRebootWrite bool
+	hasCache         bool
+	cached           bootconfig.Config
+	cachedSource     string
+	cachedErr        error
+	rebootPending    bool
+	pendingTarget    string
+	pendingPersist   bool
 }
 
 func newProgramBootSwitcher(
@@ -183,13 +184,14 @@ func newProgramBootSwitcher(
 	loadErr error,
 ) *programBootSwitcher {
 	return &programBootSwitcher{
-		vol:          vol,
-		lease:        lease,
-		service:      service,
-		hasCache:     vol != nil,
-		cached:       cfg,
-		cachedSource: src,
-		cachedErr:    loadErr,
+		vol:              vol,
+		lease:            lease,
+		service:          service,
+		deferRebootWrite: service != nil,
+		hasCache:         vol != nil,
+		cached:           cfg,
+		cachedSource:     src,
+		cachedErr:        loadErr,
 	}
 }
 
@@ -241,7 +243,7 @@ func (s *programBootSwitcher) SelectBootOS(ctx context.Context, req agentapi.Boo
 	if s.rebootPending {
 		return agentapi.BootOSResult{}, errors.New("boot switch reboot already pending")
 	}
-	if req.Reboot {
+	if req.Reboot && s.deferRebootWrite {
 		cfg := s.cached
 		if cfg.Default == "" {
 			cfg.Default = bootconfig.OSLinux
@@ -295,6 +297,9 @@ func (s *programBootSwitcher) SelectBootOS(ctx context.Context, req agentapi.Boo
 	}
 	if err != nil {
 		return agentapi.BootOSResult{}, err
+	}
+	if req.Reboot {
+		s.rebootPending = true
 	}
 	s.cached = cfg
 	s.cachedSource = "file"
