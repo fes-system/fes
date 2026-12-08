@@ -38,8 +38,13 @@
 // its throughput of one operation a clock, which `fes_x87_pipe` needs; 0
 // makes it one registered stage, for `fes_i386_x87`, which has one
 // operation in flight (#2027 slice 6).
+//
+// SHORT_NORMALIZE: 0 encodes the normalization shift in one stage and
+// applies it in the next. 1 does both in one stage, straight from the
+// captured request, so a result is ready one clock sooner.
 module fes_x87_core #(
-    parameter bit PIPELINED = 1'b1
+    parameter bit PIPELINED = 1'b1,
+    parameter bit SHORT_NORMALIZE = 1'b0
 ) (
     input  logic clk, reset, flush,
     // Admission. `ext_ready` is the consumer's own back pressure: the
@@ -99,6 +104,14 @@ module fes_x87_core #(
         .clk, .reset, .flush, .in_valid(normalized_valid && normalized_slow), .in_ready(slow_ready), .req(normalized),
         .out_valid(slow_valid), .out_ready(!fast_valid), .res(slow_raw)
     );
+    // The request and shifts the normalizing stage applies.
+    request_t aligning;
+    logic [5:0] apply_a, apply_b;
+    always_comb begin
+        aligning = SHORT_NORMALIZE ? dispatch : encoded;
+        apply_a = SHORT_NORMALIZE ? normalization_shift(dispatch.a[63:0]) : shift_a;
+        apply_b = SHORT_NORMALIZE ? normalization_shift(dispatch.b[63:0]) : shift_b;
+    end
     always_ff @(posedge clk) begin
         // Isolate virtual/CPU request wiring from unpacking and classification.
         // Only valid is reset; operands need no enable or reset fanout.
@@ -107,15 +120,15 @@ module fes_x87_core #(
         encoded <= dispatch;
         shift_a <= normalization_shift(dispatch.a[63:0]);
         shift_b <= normalization_shift(dispatch.b[63:0]);
-        normalized <= encoded;
-        normalized.ua.sign <= encoded.a[79];
-        normalized.ub.sign <= encoded.b[79];
-        normalized.ua.significand <= encoded.a[63:0] << shift_a;
-        normalized.ub.significand <= encoded.b[63:0] << shift_b;
-        normalized.ua.exponent <= (encoded.a[78:64] == 0 ? 18'sd1 :
-            $signed({3'd0,encoded.a[78:64]})) - $signed({12'd0,shift_a});
-        normalized.ub.exponent <= (encoded.b[78:64] == 0 ? 18'sd1 :
-            $signed({3'd0,encoded.b[78:64]})) - $signed({12'd0,shift_b});
+        normalized <= aligning;
+        normalized.ua.sign <= aligning.a[79];
+        normalized.ub.sign <= aligning.b[79];
+        normalized.ua.significand <= aligning.a[63:0] << apply_a;
+        normalized.ub.significand <= aligning.b[63:0] << apply_b;
+        normalized.ua.exponent <= (aligning.a[78:64] == 0 ? 18'sd1 :
+            $signed({3'd0,aligning.a[78:64]})) - $signed({12'd0,apply_a});
+        normalized.ub.exponent <= (aligning.b[78:64] == 0 ? 18'sd1 :
+            $signed({3'd0,aligning.b[78:64]})) - $signed({12'd0,apply_b});
         if (reset || flush) begin
             dispatch_valid <= 0;
             encoded_valid <= 0;
@@ -124,7 +137,7 @@ module fes_x87_core #(
         end else begin
             dispatch_valid <= accept;
             encoded_valid <= dispatch_valid;
-            normalized_valid <= encoded_valid;
+            normalized_valid <= SHORT_NORMALIZE ? dispatch_valid : encoded_valid;
             if (slow_valid && !fast_valid) slow_reserved <= 0;
             if (accept && is_slow) slow_reserved <= 1;
         end
