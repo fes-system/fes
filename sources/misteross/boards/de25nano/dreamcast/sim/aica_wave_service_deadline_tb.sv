@@ -1,0 +1,185 @@
+module aica_wave_service_deadline_tb;
+    timeunit 1ps; timeprecision 1ps;
+    bit clk, sdram_clk, reset = 1, bridge_reset = 1, sdram_reset = 1;
+    always #5000 clk = ~clk;
+    initial begin #2000; forever #10000 sdram_clk = ~sdram_clk; end
+    wire audio_muted, initialized, frame_start;
+    wire wet_fault, wet_overrun, pcm_valid, pcm_overrun;
+    wire signed [15:0] pcm_left, pcm_right;
+    wire valid, write, done;
+    wire [20:2] word_address;
+    wire [3:0] mask;
+    wire [31:0] wdata, rdata;
+    wire phy_initialized, req_valid, req_ready, req_write, rd_valid, wr_ack, phy_busy;
+    wire [22:0] req_addr;
+    wire [127:0] req_wdata, rd_data;
+    wire [15:0] req_be;
+    wire [31:0] violations;
+    wire voice_probe;
+    wire voice_demand;
+    wire [20:2] voice_word;
+    wire [5:0] voice_slot;
+    wire [63:0] voice_wanted;
+    wire [63:0] voice_playing;
+    wire voice_begin;
+    wire voice_save;
+    wire [15:0] voice_pos;
+    wire voice_held;
+    wire voice_cache_write;
+    wire voice_cache_invalidate;
+    wire voice_cfg;
+    wire [5:0] voice_cfg_slot;
+    wire voice_cfg_low;
+    wire [1:0] voice_cfg_mask;
+    wire [15:0] voice_cfg_data;
+    wire dsp_idle_hint;
+    wire dsp_active_hint;
+    wire dsp_cfg_hint;
+    wire [2:0] dsp_bank_hint;
+    wire [8:0] dsp_addr_hint;
+    wire [31:0] dsp_data_hint;
+    wire [19:0] dsp_base_hint;
+    wire [15:0] dsp_length_hint;
+    wire [15:0] dsp_dec_hint;
+    wire [1:0] wave_owner;
+    wire wave_voice_owned;
+    wire arm_store_pending;
+    wire [16:0] arm_store_line;
+    wire g2_store_pending;
+    wire [16:0] g2_store_line;
+    wire local_voice_ready,external_wave_invalidate;
+    wire [31:0] look_data;
+    fes_aica_boot_wet #(.MIX_AUDIO(1),.WET_DSP(1),.WAVE_SERVICE(1)) audio(
+        .voice_probe, .voice_demand, .voice_word, .voice_slot, .voice_wanted, .voice_playing, .voice_begin, .voice_save, .voice_pos, .voice_held, .voice_cache_write, .voice_cache_invalidate, .voice_cfg, .voice_cfg_slot, .voice_cfg_low, .voice_cfg_mask, .voice_cfg_data, .dsp_idle_hint, .dsp_active_hint, .dsp_cfg_hint, .dsp_bank_hint, .dsp_addr_hint, .dsp_data_hint, .dsp_base_hint, .dsp_length_hint, .dsp_dec_hint, .wave_owner, .wave_voice_owned, .arm_store_pending, .arm_store_line, .g2_store_pending, .g2_store_line, .frame_start, .frame_terminal(), .g2_dma_allow(1'b1),
+        .clk,.reset(audio_muted),.g2_valid(1'b0),.external_wave_invalidate,.g2_pio(1'b0),.g2_write(1'b0),.g2_address('0),
+        .g2_mask('0),.g2_wdata('0),.g2_rdata(),.g2_ready(),.g2_selected(),
+        .wave_valid(valid),.wave_write(write),.wave_word(word_address),.wave_mask(mask),.wave_wdata(wdata),.wave_ready(done),.wave_rdata(rdata),
+        .local_voice_ready,.local_voice_data(look_data),
+        .main_irq(),.arm_reset(),.arm_fault(),.arm_pc(),.arm_fault_op(),.arm_mailbox(),
+        .wet_ready(),.wet_done(),.wet_fault,.wet_overrun,.wet_ef0(),.pcm_valid,.pcm_overrun,.pcm_left,.pcm_right);
+    fes_dreamcast_aica_wave_service service(
+        .clk,.sdram_clk,.bridge_reset,.sdram_reset,
+        .audio_reset(reset),.audio_muted,.powered_reset_ack(),
+        .combine_enable(1'b1),.g2_valid(1'b0),.g2_pio(1'b0),.g2_write(1'b0),.g2_last(1'b0),
+        .g2_abort(1'b0),.g2_address('0),.g2_mask('0),.g2_wdata('0),
+        .group_route(),.group_ready(),.external_wave_invalidate,.g2_retire_pending(),.g2_retired(),
+        .look_enable(1'b1),.store_enable(1'b1),
+        .valid,.write,.word_address,.mask,.wdata,.done,.rdata,
+        .loader_valid(1'b0),.loader_write(1'b0),.loader_word('0),
+        .loader_mask('0),.loader_data('0),.loader_started(),.loader_done(),.loader_rdata(),
+        .idle(),.initialized,.local_voice_ready,.local_voice_data(look_data),
+        .voice_probe, .voice_demand, .voice_word, .voice_slot, .voice_wanted, .voice_playing, .voice_begin, .voice_save, .voice_pos, .voice_held, .voice_cache_write, .voice_cache_invalidate, .voice_cfg, .voice_cfg_slot, .voice_cfg_low, .voice_cfg_mask, .voice_cfg_data, .dsp_idle_hint, .dsp_active_hint, .dsp_cfg_hint, .dsp_bank_hint, .dsp_addr_hint, .dsp_data_hint, .dsp_base_hint, .dsp_length_hint, .dsp_dec_hint, .wave_owner, .wave_voice_owned, .arm_store_pending, .arm_store_line, .g2_store_pending, .g2_store_line,
+        .phy_initialized,.req_valid,.req_write,.req_addr,.req_wdata,.req_be,.req_ready,.rd_valid,.wr_ack,.phy_busy,.rd_data
+    );
+    fes_sdram_bench #(
+        .CLK_PS(20000), .CAS(2), .BURST(8), .CS_COUNT(2), .DE25_PHY(1),
+        .T_RCD_PS(22500), .T_RP_PS(22500), .T_RAS_PS(45000),
+        .T_RC_PS(67500), .T_RRD_PS(15000), .T_INIT_PS(100000000),
+        .M_T_RCD_PS(22500), .M_T_RP_PS(22500), .M_T_RAS_PS(45000),
+        .M_T_RC_PS(67500), .M_T_RRD_PS(15000), .M_T_INIT_PS(100000000), .M_INIT_ORDER(2)
+    ) board (
+        .clk(sdram_clk), .cap_clk(~sdram_clk), .step_clk(sdram_clk),
+        .reset(service.transport_sd), .ready(phy_initialized),
+        .req_valid,.req_ready,.req_write,.req_addr({9'b0,req_addr}),.req_wdata,.req_be,
+        .rd_valid,.rd_data,.wr_ack,.stop(1'b0),.busy(phy_busy),.fault('0),.fault_chip('0),.violations,.refreshes(),
+        .activates(),.columns(),.pin_cs_n(),.pin_ras_n(),.pin_cas_n(),.pin_we_n(),.pin_dq_oe(),.pin_dqm()
+    );
+    // Explicit synthetic geometry. Widely spaced voices provoke SDRAM row
+    // switches, and all 64 cross a BL8 boundary in the same frame.
+    function automatic int sample_value(int slot, int position);
+        return (slot & 1 ? -1 : 1) * (200 + slot + 3*position);
+    endfunction
+    function automatic int chip_index(int halfword);
+        return ((halfword>>10)&3)<<23 | ((halfword>>12)<<10) | (halfword&1023);
+    endfunction
+
+    `define MIX audio.dry_audio.with_dsp_voice.mixer
+    `define DSP audio.wet_audio.effect.dsp
+    wire dsp_accept = audio.wet_audio.effect.dsp_accept &&
+                      audio.wet_audio.held_wet && audio.wet_audio.effect.core_ready;
+    int cycle, start_cycle, frames, worst, boundary_hits;
+    bit checking, frame_open, frame_dsp_accepted;
+    initial begin
+        repeat (8) @(negedge clk);
+        bridge_reset=0; sdram_reset=0;
+        wait(initialized);
+        @(negedge clk); reset=0;
+        wait(audio.state==3'd1);
+        @(negedge clk);
+        // Seed configuration at an idle frame boundary. All data-side,
+        // mixer/PCM timing and planner events subsequently come from RTL.
+        audio.control.phase=32'd99955900;
+        audio.control.master=16'h000f;
+        audio.wet_audio.effect.regs.program_words=1;
+        `DSP.prog0[0]=16'h0200;
+        `DSP.rbl=16'h1fff;
+        for(int i=0;i<64;i++) begin
+            int addr;
+            logic [15:0] control, low_word;
+            addr='h40000+4096*i;
+            control=16'h4200 | 16'(addr>>16);
+            low_word=16'(addr);
+            audio.dry_audio.cfg_byte[0].storage[16*i]=control[7:0];
+            audio.dry_audio.cfg_byte[1].storage[16*i]=control[15:8];
+            audio.dry_audio.cfg_byte[0].storage[16*i+1]=low_word[7:0];
+            audio.dry_audio.cfg_byte[1].storage[16*i+1]=low_word[15:8];
+            audio.dry_audio.cfg_byte[0].storage[16*i+3]=8'h80;
+            audio.dry_audio.cfg_byte[1].storage[16*i+9]=8'h0f;
+            service.look.cfg_control[i]=control;
+            service.look.cfg_low[i]=low_word;
+            service.look.mirror_posheld[i]=17'h10000;
+            `MIX.saved[i]='{position:0,phase:512,previous:0,loop_previous:0,
+                           quant:127,loop_quant:127,loop_seen:0,
+                           aeg:0,aeg_state:2,aeg_held_key:1};
+            for(int j=0;j<=32;j++)
+                board.chip[0].model.mem[chip_index((addr>>1)+j)]=16'(sample_value(i,j));
+        end
+        `MIX.key_bits='1; `MIX.playing='1; `MIX.wanted='1;
+        checking=1;
+    end
+    always @(posedge clk) if(checking) begin
+        cycle++;
+        assert(!pcm_overrun && !wet_overrun && !wet_fault && violations==0 &&
+               (!frame_open || cycle-start_cycle<=2267))
+            else $fatal(1,"PCM16 frame %0d missed service deadline at %0d cycles",frames+1,cycle-start_cycle);
+        if(frame_start) begin
+            assert(!frame_open) else $fatal(1,"PCM16 frame %0d overlaps the previous sample",frames+2);
+            start_cycle=cycle;
+            frame_open=1;
+            frame_dsp_accepted=0;
+        end
+        if(dsp_accept) begin
+            assert(frame_open && !frame_dsp_accepted)
+                else $fatal(1,"unexpected or repeated DSP accept for PCM16 frame %0d",frames+1);
+            frame_dsp_accepted=1;
+        end
+        // This fixture stresses voice SDRAM traffic with DSP active, not
+        // DSP wave-memory contention.
+        assert(!audio.wet_audio.dsp_wave_valid) else $fatal(1,"unexpected DSP wave request");
+        if(service.look.present && !service.look.second && service.look.want_second &&
+           !service.look.voice_found && !service.look.ctl_q[10] &&
+           service.look.frame_live[service.look.desc_slot] && service.look.can_skip)
+            boundary_hits++;
+        if(pcm_valid) begin
+            int expected;
+            assert(frame_open && frame_dsp_accepted && audio.wet_audio.mix_valid)
+                else $fatal(1,"PCM16 frame %0d did not complete through the wet mix",frames+1);
+            frame_open=0;
+            expected=0;
+            for(int i=0;i<64;i++)
+                expected+=(sample_value(i,frames)>>>1)+(sample_value(i,frames+1)>>>1);
+            assert(pcm_left==16'(expected) && pcm_right==16'(expected))
+                else $fatal(1,"PCM16 frame %0d stereo mismatch (%0d,%0d) != %0d",frames+1,pcm_left,pcm_right,expected);
+            if(cycle-start_cycle>worst) worst=cycle-start_cycle;
+            frames++;
+            if(frames==32) begin
+                assert(boundary_hits>0 && worst<=2267);
+                $display("PASS wet PCM16 boundary/deadline frames=%0d boundary=%0d worst=%0d",frames,boundary_hits,worst);
+                $finish;
+            end
+        end
+    end
+    initial begin #2000000000; $fatal(1,"PCM16 boundary watchdog"); end
+    `undef MIX
+    `undef DSP
+endmodule
