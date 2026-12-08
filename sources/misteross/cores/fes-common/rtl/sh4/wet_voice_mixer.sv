@@ -239,13 +239,16 @@ module wet_voice_mixer (
         .clk, .reset,
         .start(state == PREPARE && needs_attack && frame_keys[slot] && !control[10]),
         .aeg(voice.aeg), .rate(effective_attack_rate),
+        .load_denominator(state == CONFIG && config_count == 9),
+        .load_factor(state == CONFIG && config_count == 10),
+        .table_word(voice_table_word),
         .busy(attack_busy), .done(attack_done), .quotient(attack_div)
     );
     wire [26:0] attack_drop = {1'b0, attack_div} + 27'd1;
     wire signed [26:0] attack_after = $signed({1'b0,voice.aeg}) - $signed(attack_drop);
     wire [4:0] decay_rate = voice.aeg_state==1 ? aeg_rates[9:5] :
                             voice.aeg_state==2 ? aeg_rates[14:10] : aeg_config[4:0];
-    wire [26:0] decay_after = {1'b0,voice.aeg} + {1'b0,decay_step(aeg_effective(decay_rate))};
+    wire [26:0] decay_after = {1'b0,voice.aeg} + {1'b0,decay_step_value};
     wire decay2_key_end = state == GAIN && voice.aeg_state == 2 && decay_after[26:16] >= 1023;
     wire release_ends = state == GAIN && voice.aeg_state == 3 && decay_after[26:16] >= 1023;
     wire [9:0] attenuation =
@@ -254,8 +257,8 @@ module wet_voice_mixer (
     wire [9:0] atten_other = attenuation + {3'b0, pan[3:0], 3'b0};
     wire [9:0] atten_left = pan[4] ? attenuation : atten_other;
     wire [9:0] atten_right = pan[4] ? atten_other : attenuation;
-    wire signed [16:0] gain_left = (pan[11:8] == 0 || (!pan[4] && (&pan[3:0]))) ? 0 : gain_q15(atten_left);
-    wire signed [16:0] gain_right = (pan[11:8] == 0 || (pan[4] && (&pan[3:0]))) ? 0 : gain_q15(atten_right);
+    wire signed [16:0] gain_left = $signed({1'b0,gain_left_value});
+    wire signed [16:0] gain_right = $signed({1'b0,gain_right_value});
     // The two products truncate before addition, including negative values.
     wire signed [16:0] interpolated = 17'(frac0 >>> 10) + 17'(frac1 >>> 10);
     (* multstyle = "dsp" *) wire signed [33:0] left_product = interpolated * gain_left;
@@ -266,7 +269,201 @@ module wet_voice_mixer (
     wire [9:0] dsp_att = (level[6] ? 10'd0 :
         {2'b0,level[15:8]} + {2'b0,voice.aeg[25:18]}) +
         {3'b0, (4'd15 - dsp_route[7:4]), 3'b0};
-    wire signed [16:0] dsp_gain = dsp_route[7:4] == 0 ? 0 : gain_q15(dsp_att);
+    function automatic logic [31:0] attack_den(input logic [5:0] table_rate);
+        case (table_rate)
+            6'd0: return 32'd0;
+            6'd1: return 32'd0;
+            6'd2: return 32'd3623066098;
+            6'd3: return 32'd3086320419;
+            6'd4: return 32'd2683761160;
+            6'd5: return 32'd2147015482;
+            6'd6: return 32'd1789185030;
+            6'd7: return 32'd1520812190;
+            6'd8: return 32'd1341896964;
+            6'd9: return 32'd1073524125;
+            6'd10: return 32'd894608899;
+            6'd11: return 32'd760422480;
+            6'd12: return 32'd670964867;
+            6'd13: return 32'd536778447;
+            6'd14: return 32'd447320834;
+            6'd15: return 32'd384700505;
+            6'd16: return 32'd339971699;
+            6'd17: return 32'd268405609;
+            6'd18: return 32'd223676802;
+            6'd19: return 32'd192366638;
+            6'd20: return 32'd170002235;
+            6'd21: return 32'd134219190;
+            6'd22: return 32'd111854788;
+            6'd23: return 32'd98436146;
+            6'd24: return 32'd85017505;
+            6'd25: return 32'd67125983;
+            6'd26: return 32'd58180223;
+            6'd27: return 32'd49234462;
+            6'd28: return 32'd42525143;
+            6'd29: return 32'd34026671;
+            6'd30: return 32'd28211929;
+            6'd31: return 32'd24633626;
+            6'd32: return 32'd21055324;
+            6'd33: return 32'd17029736;
+            6'd34: return 32'd13898724;
+            6'd35: return 32'd12109575;
+            6'd36: return 32'd10767715;
+            6'd37: return 32'd8531283;
+            6'd38: return 32'd6742142;
+            6'd39: return 32'd5847574;
+            6'd40: return 32'd5400291;
+            6'd41: return 32'd4237361;
+            6'd42: return 32'd3566445;
+            6'd43: return 32'd3074445;
+            6'd44: return 32'd2716630;
+            6'd45: return 32'd2135192;
+            6'd46: return 32'd1732673;
+            6'd47: return 32'd1553783;
+            6'd48: return 32'd1374899;
+            6'd49: return 32'd1106593;
+            6'd50: return 32'd927744;
+            6'd51: return 32'd838331;
+            6'd52: return 32'd748929;
+            6'd53: return 32'd614858;
+            6'd54: return 32'd525512;
+            6'd55: return 32'd449606;
+            6'd56: return 32'd413904;
+            6'd57: return 32'd324735;
+            6'd58: return 32'd271339;
+            6'd59: return 32'd231390;
+            6'd60: return 32'd213679;
+            6'd61: return 32'd191598;
+            6'd62: return 32'd65536;
+            6'd63: return 32'd65536;
+            default: return 0;
+        endcase
+    endfunction
+    function automatic logic [25:0] reciprocal(input logic [5:0] table_rate);
+        case (table_rate)
+            6'd2: return 26'd1213;
+            6'd3: return 26'd1425;
+            6'd4: return 26'd1638;
+            6'd5: return 26'd2048;
+            6'd6: return 26'd2458;
+            6'd7: return 26'd2891;
+            6'd8: return 26'd3277;
+            6'd9: return 26'd4096;
+            6'd10: return 26'd4916;
+            6'd11: return 26'd5783;
+            6'd12: return 26'd6554;
+            6'd13: return 26'd8193;
+            6'd14: return 26'd9831;
+            6'd15: return 26'd11432;
+            6'd16: return 26'd12936;
+            6'd17: return 26'd16385;
+            6'd18: return 26'd19662;
+            6'd19: return 26'd22862;
+            6'd20: return 26'd25870;
+            6'd21: return 26'd32767;
+            6'd22: return 26'd39319;
+            6'd23: return 26'd44679;
+            6'd24: return 26'd51731;
+            6'd25: return 26'd65519;
+            6'd26: return 26'd75593;
+            6'd27: return 26'd89328;
+            6'd28: return 26'd103422;
+            6'd29: return 26'd129252;
+            6'd30: return 26'd155893;
+            6'd31: return 26'd178538;
+            6'd32: return 26'd208880;
+            6'd33: return 26'd258256;
+            6'd34: return 26'd316435;
+            6'd35: return 26'd363187;
+            6'd36: return 26'd408447;
+            6'd37: return 26'd515519;
+            6'd38: return 26'd652321;
+            6'd39: return 26'd752114;
+            6'd40: return 26'd814409;
+            6'd41: return 26'd1037921;
+            6'd42: return 26'd1233173;
+            6'd43: return 26'd1430517;
+            6'd44: return 26'd1618934;
+            6'd45: return 26'd2059789;
+            6'd46: return 26'd2538301;
+            6'd47: return 26'd2830541;
+            6'd48: return 26'd3198814;
+            6'd49: return 26'd3974402;
+            6'd50: return 26'd4740582;
+            6'd51: return 26'd5246193;
+            6'd52: return 26'd5872447;
+            6'd53: return 26'd7152946;
+            6'd54: return 26'd8369069;
+            6'd55: return 26'd9782001;
+            6'd56: return 26'd10625764;
+            6'd57: return 26'd13543493;
+            6'd58: return 26'd16208678;
+            6'd59: return 26'd19007072;
+            6'd60: return 26'd20582492;
+            6'd61: return 26'd22954553;
+            default: return 0;
+        endcase
+    endfunction
+    // One initialized read-only table for direct L/R, wet send, master
+    // gain, decay, and the two attack-divider constants. Read each value
+    // in otherwise unused setup cycles; the mixer states do not change.
+    (* ramstyle = "M20K" *) logic [31:0] voice_lookup_rom [512];
+    initial begin
+        for (int i = 0; i < 256; i++)
+            voice_lookup_rom[i] = 32'($unsigned(gain_q15(10'(i))));
+        for (int i = 0; i < 64; i++) begin
+            voice_lookup_rom[256 + i] = 32'(decay_step(6'(i)));
+            voice_lookup_rom[320 + i] = attack_den(6'(i));
+            voice_lookup_rom[384 + i] = 32'(reciprocal(6'(i)));
+            voice_lookup_rom[448 + i] = 0;
+        end
+    end
+    function automatic logic [7:0] voice_gain_addr(
+        input logic [9:0] att, input logic muted);
+        return muted || att >= 255 ? 8'hff : att[7:0];
+    endfunction
+    logic [2:0] gain_phase;
+    logic [8:0] voice_table_address;
+    logic [31:0] voice_table_word;
+    logic [15:0] gain_left_value, gain_right_value, gain_dsp_value, master_gain_value;
+    logic [25:0] decay_step_value;
+    logic master_lookup_pending;
+    wire start_master_lookup = state == IDLE && sample_tick;
+    wire attack_table_read = state == CONFIG && (config_count == 8 || config_count == 9);
+    always_comb begin
+        case (gain_phase)
+            1: voice_table_address = {1'b0,voice_gain_addr(atten_right, pan[11:8] == 0 || (pan[4] && (&pan[3:0])))};
+            2: voice_table_address = {1'b0,voice_gain_addr(dsp_att, dsp_route[7:4] == 0)};
+            3: voice_table_address = {3'b100,aeg_effective(decay_rate)};
+            default: voice_table_address = {1'b0,voice_gain_addr(atten_left, pan[11:8] == 0 || (!pan[4] && (&pan[3:0])))};
+        endcase
+        if (attack_table_read)
+            voice_table_address = {config_count == 8 ? 3'b101 : 3'b110,effective_attack_rate};
+        if (start_master_lookup)
+            voice_table_address = {1'b0,voice_gain_addr({3'b0,(4'd15-master[3:0]),3'b0}, master[3:0] == 0)};
+    end
+    always_ff @(posedge clk) begin
+        if (start_master_lookup || attack_table_read || state == PREPARE ||
+            (gain_phase >= 1 && gain_phase <= 3))
+            voice_table_word <= voice_lookup_rom[voice_table_address];
+        master_lookup_pending <= !reset && start_master_lookup;
+        if (master_lookup_pending) master_gain_value <= voice_table_word[15:0];
+        if (reset) gain_phase <= 0;
+        else if (state == PREPARE) gain_phase <= 1;
+        else if (gain_phase == 4) gain_phase <= 0;
+        else if (gain_phase != 0) gain_phase <= gain_phase + 1'b1;
+        case (gain_phase)
+            1: gain_left_value <= voice_table_word[15:0];
+            2: gain_right_value <= voice_table_word[15:0];
+            3: gain_dsp_value <= voice_table_word[15:0];
+            4: decay_step_value <= voice_table_word[25:0];
+            default: ;
+        endcase
+    end
+`ifdef VERILATOR
+    assert property (@(posedge clk) disable iff (reset)
+        state == GAIN |-> gain_phase == 0 && !attack_table_read && !master_lookup_pending);
+`endif
+    wire signed [16:0] dsp_gain = $signed({1'b0,gain_dsp_value});
     (* multstyle = "dsp" *) wire signed [33:0] dsp_product = interpolated * dsp_gain;
     wire signed [19:0] dsp_send = 20'(dsp_product >>> 11);
     assign begin_frame = !reset && state == IDLE && sample_tick;
@@ -278,8 +475,7 @@ module wet_voice_mixer (
     assign pre_master_l=left_total;
     assign pre_master_r=right_total;
     assign frame_master=master_sample;
-    wire signed [16:0] master_gain = master_sample[3:0] == 0 ? 0 :
-                                      gain_q15({3'b0, (4'd15 - master_sample[3:0]), 3'b0});
+    wire signed [16:0] master_gain = $signed({1'b0,master_gain_value});
     wire signed [22:0] mono = 23'(left_total) + 23'(right_total);
     wire signed [21:0] left_out = master_sample[15] ? 22'(mono >>> 1) : left_total;
     wire signed [21:0] right_out = master_sample[15] ? 22'(mono >>> 1) : right_total;
