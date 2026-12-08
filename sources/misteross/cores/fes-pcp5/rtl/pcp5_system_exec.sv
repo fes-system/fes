@@ -440,8 +440,16 @@ module pcp5_system_exec (
                                                  !insn_any || (insn_full ? boot_count != 5'd16 : !packet_equals_head));
 `else
     wire [4:0] scalar_need = boot_need;
-    wire boot_extent_enough = boot_live_count >= boot_count;
-    wire boot_extent_changed = boot_live_count != boot_count;
+    // An unlocked window has no bytes at pc, the rest of pc's line, or all
+    // sixteen. Compare the saved count with each before the window says
+    // which it is, as that follows the live instruction translation.
+    wire [4:0] head_line_count = 5'd16 - {1'b0,fetch_addr[3:0]};
+    wire boot_extent_enough = front_block || (!insn_locked && !insn_any) ? boot_count == 0 :
+                              insn_locked ? insn_held_count >= boot_count :
+                              insn_full || head_line_count >= boot_count;
+    wire boot_extent_changed = front_block || (!insn_locked && !insn_any) ? boot_count != 0 :
+                               insn_locked ? insn_held_count != boot_count :
+                               insn_full ? boot_count != 5'd16 : head_line_count != boot_count;
 `endif
     assign fetch_required = flat_active ? (front_visible && flat_need <= front_room ? flat_need : 5'd0) : scalar_need;
     always_ff @(posedge clk) begin
