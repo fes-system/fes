@@ -272,7 +272,12 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
                            scale_weight(coefficient == 0 ? edge_origin[i][46:6] :
                                         coefficient == 1 ? edge_dx[i][46:6] : edge_dy[i][46:6]);
 
-        edge_t probe, edge_offset;
+        edge_t probe;
+        // A nonempty row starts in tile columns 0..31. ROW_OFFSET seeds
+        // the leading one, then appends at most four bits of that column.
+        // Each intermediate factor times the signed 27-bit slope fits s32.
+        logic signed [31:0] edge_offset_narrow;
+        wire edge_t edge_offset = edge_t'(edge_offset_narrow);
         logic signed [26:0] stride_narrow, row_delta_narrow;
         wire edge_t stride = edge_t'(stride_narrow);
         wire edge_t row_delta = edge_t'(row_delta_narrow);
@@ -318,14 +323,16 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
                     boundary[i] <= boundary[i] - 1'b1;
                 end else if (row_found) probe <= probe_step;
             end
-            if (state == ORIENT) edge_offset <= 0;
-            else if (change_offset) edge_offset <= row_left == 0 ? '0 : edge_dx[i];
+            if (state == ORIENT) edge_offset_narrow <= 0;
+            else if (change_offset) edge_offset_narrow <= row_left == 0 ? '0 : 32'(edge_dx[i]);
             else if (state == ROW_OFFSET)
-                edge_offset <= walked;
+                edge_offset_narrow <= 32'(walked);
         end
 `ifdef VERILATOR
         assert property (@(posedge clk) disable iff (reset)
             state == ROW_START |-> edge_offset == edge_dx[i] * edge_t'(fragment_x));
+        assert property (@(posedge clk) disable iff (reset)
+            state == ROW_OFFSET |-> walked == edge_t'($signed(walked[31:0])));
 `endif
 
         always_ff @(posedge clk) begin
