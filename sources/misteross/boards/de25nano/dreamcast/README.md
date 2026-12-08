@@ -172,6 +172,15 @@ The managed Dreamcast recipe uses High density packing to give the dense
 build more placement room. It records that Fitter setting in the package
 build identity and keeps the existing clock and timing signoff requirements.
 
+The optional `--mmu-cam-m20k` selector for private managed `project` and
+`synth` diagnostics uses 32 hard M20Ks for the SH-4 unified TLB comparison
+keys. Each block holds two 33-bit keys. The MMU compares one half in each of
+its existing MATCH and GROUP cycles. The recipe binds the storage selection
+and staged MMU RTL in the build identity. By default, including in packages
+and portable simulations, the original 64-entry parallel compare remains
+selected. The diagnostic does not admit a package or change the 200 MHz CPU
+target or timing signoff requirements.
+
 The build retains the fitted SOF, HPS-first split, core RBF and reports under
 `BUILD_DIR/fit-managed/managed/combined/hps`. With `MANAGED_PACKAGE=1` and
 `BUILD_DIR` inside `sources/misteross`, the standard MENU timing and signoff

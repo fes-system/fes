@@ -37,6 +37,9 @@ AICA_SERVICE_RTL = ("fes_dreamcast_aica_wave_service", "fes_aica_wave_store_queu
 AICA_SERVICE_PORTS = {'voice_probe': None, 'voice_demand': None, 'voice_word': '20:2', 'voice_slot': '5:0', 'voice_wanted': '63:0', 'voice_playing': '63:0', 'voice_begin': None, 'voice_save': None, 'voice_pos': '15:0', 'voice_held': None, 'voice_cache_write': None, 'voice_cache_invalidate': None, 'voice_cfg': None, 'voice_cfg_slot': '5:0', 'voice_cfg_low': None, 'voice_cfg_mask': '1:0', 'voice_cfg_data': '15:0', 'dsp_idle_hint': None, 'dsp_active_hint': None, 'dsp_cfg_hint': None, 'dsp_bank_hint': '2:0', 'dsp_addr_hint': '8:0', 'dsp_data_hint': '31:0', 'dsp_base_hint': '19:0', 'dsp_length_hint': '15:0', 'dsp_dec_hint': '15:0', 'wave_owner': '1:0', 'wave_voice_owned': None, 'arm_store_pending': None, 'arm_store_line': '16:0', 'g2_store_pending': None, 'g2_store_line': '16:0', 'frame_start': None, 'frame_terminal': None}
 AICA_SERVICE_CONSTRAINTS = "aica-wave-service-cdc.sdc"
 GDROM_SNAPSHOT_RTL = "fes_dreamcast_profile_m20k.sv"
+MMU_CAM_POLICY = "de25-explicit-32x2x33-m20k-v1"
+MMU_CAM_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DE25_MMU_CAM_M20K=1"
+MMU_CAM_RTL = "fes_sh4_mmu.sv"
 GDROM_SNAPSHOT_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DE25_GDROM_SNAPSHOT_M20K=1"
 GDROM_SNAPSHOT_STORAGE = "de25-explicit-18x32-m20k-v1"
 GAPC_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DC_GAPC_DIAGNOSTIC=1"
@@ -811,7 +814,10 @@ def machine_pll_bytes(pll, display):
 
 
 def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=False, native_aica=False,
-            aica_sdram=False, hps_boot=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False):
+            aica_sdram=False, hps_boot=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False,
+            mmu_cam_m20k=False):
+    if mmu_cam_m20k and not managed:
+        raise ValueError("MMU CAM M20K requires a private managed Dreamcast project")
     if gapc_diagnostic and not (managed and board_gdrom and hps_boot):
         raise ValueError("GAPC requires the private managed boot project")
     if aica_audio and not (managed and hps_boot and live_video and aica_sdram):
@@ -926,6 +932,7 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
         *(f'set_global_assignment -name IP_FILE {name}' for name in
           ("machine_pll.ip", "agilex_reset_release.ip", b_ip, "ip/EMIF_Qsys/EMIF_Qsys_reset_in.ip")),
         *(["set_global_assignment -name IP_FILE av_pll.ip"] if aica_audio else []),
+        *([MMU_CAM_MACRO] if mmu_cam_m20k else []),
         *([GDROM_SNAPSHOT_MACRO] if aica_wave_service else []),
         *([GAPC_MACRO] if gapc_diagnostic else []),
         *(f'set_global_assignment -name {"VERILOG" if name.endswith(".v") else "SYSTEMVERILOG"}_FILE {name}'
@@ -939,6 +946,7 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
     (directory / "inputs.json").write_text(json.dumps({
         "vendor_sha256": hps.digest(archive),
         "reference": ramtest.VENDOR_PREFIX,
+        **({"sh4_mmu_cam_storage": MMU_CAM_POLICY} if mmu_cam_m20k else {}),
         **({"gapc_diagnostic": GAPC_PROFILE} if gapc_diagnostic else {}),
         "source_sha256": {name: sha256((directory / name).read_bytes()).hexdigest()
                           for name in (*files, *rtl_files, "fes_sh4_fsca.hex", "clocks.sdc", "prepare-emif.tcl", "loader-jtag.tcl",

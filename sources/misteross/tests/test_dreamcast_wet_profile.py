@@ -85,11 +85,12 @@ class DreamcastWetProfileTests(unittest.TestCase):
                 self.assertEqual(stopped.exception.code, 2)
                 self.assertIn("requires project or synth", stderr.getvalue())
         with self.assertRaisesRegex(ValueError, "GAPC is synthesis-only"):
-            managed.build(SimpleNamespace(gapc_diagnostic=True, action="build", package=False), None, None, None)
+            managed.build(SimpleNamespace(gapc_diagnostic=True, mmu_cam_m20k=False, action="build", package=False), None, None, None)
 
     def test_gapc_canonical_design_and_tool_identity(self):
         abi = managed.menu.ABI
-        paths = {managed.RECIPE, abi, *managed.GAPC_PORT_SOURCES}
+        mmu = "cores/fes-common/rtl/sh4/" + build.MMU_CAM_RTL
+        paths = {managed.RECIPE, abi, mmu, *managed.GAPC_PORT_SOURCES}
         closure = {name: sha256((managed.ROOT / name).read_bytes()).hexdigest() for name in paths}
         envelope = dict(format=2, toolchain="quartus", repository="https://github.com/DeanoC/fes",
                         revision="1"*40, source_path="sources/misteross",
@@ -103,6 +104,12 @@ class DreamcastWetProfileTests(unittest.TestCase):
                                             gdrom=True, live_video=True, wip=True, native_aica=True,
                                             aica_sdram=True, aica_audio=True, **flags)
             off = json.loads(select())
+            explicit = json.loads(select(mmu_cam_m20k=True))
+            self.assertNotEqual(explicit["identities"]["design"], off["identities"]["design"])
+            self.assertEqual(explicit["identities"]["toolchain"], off["identities"]["toolchain"])
+            self.assertEqual(explicit["source_inputs"], off["source_inputs"])
+            self.assertEqual(explicit["parameters"]["sh4_mmu_cam_storage"], build.MMU_CAM_POLICY)
+
             raw = select(gapc_diagnostic=True, synthesis_entrypoint_sha256="b"*64, gapc_av_pll_sha256="d"*64)
             on = json.loads(raw)
             self.assertNotIn(managed.GAPC_RECORD_KEY, off["parameters"])
@@ -129,7 +136,7 @@ class DreamcastWetProfileTests(unittest.TestCase):
 
     def test_gapc_synthesis_only_runs_the_syn_entrypoint(self):
         opts = ["--output", "unused-result", "--vendor-archive", "unused-vendor.zip",
-                "--wip", "--native-aica", "--aica-sdram", "--aica-audio", "--gapc-diagnostic"]
+                "--wip", "--native-aica", "--aica-sdram", "--aica-audio", "--gapc-diagnostic", "--mmu-cam-m20k"]
         args = managed.parse_args(["synth", *opts])
         record = b'{"parameters":{}}'
         stage_hashes = {"golden_top.qsf": "a"*64}
@@ -158,14 +165,19 @@ class DreamcastWetProfileTests(unittest.TestCase):
                     patch.object(managed.menu, "execution_inputs", return_value={}), \
                     patch.object(managed, "build_record", return_value=record) as make_record, \
                     patch.object(managed, "prepare", return_value=(scanout, output, None, hps, None, local)) as stage, \
+                    patch.object(managed, "verify_mmu_cam_inputs", return_value=digest) as mmu, \
                     patch.object(managed, "verify_gapc_synthesis_inputs", return_value=stage_hashes) as verify, \
                     patch.object(managed, "verify_gdrom_route"), patch.object(managed, "export_package") as export:
                 managed.build(args, scanout, Path("vendor.zip"), output)
                 self.assertEqual(make_record.call_args.kwargs["synthesis_entrypoint_sha256"], digest)
                 self.assertTrue(make_record.call_args.kwargs["gapc_diagnostic"])
+                self.assertTrue(make_record.call_args.kwargs["mmu_cam_m20k"])
+                self.assertTrue(stage.call_args.kwargs["mmu_cam_m20k"])
                 self.assertIsNone(stage.call_args.kwargs["package_build_id"])
                 self.assertEqual(stage.call_args.kwargs["gapc_build_id"], managed.build_identity(record))
                 self.assertEqual(verify.call_count, 3)
+                self.assertEqual(mmu.call_count, 3)
+                self.assertEqual(json.loads((output / "synthesis.json").read_text())["mmu_cam_input_sha256"], digest)
                 self.assertEqual(auth.call_count, 3)
                 self.assertEqual(verify.call_args.kwargs["previous_qsf"], b"fixture QSF\n")
                 self.assertEqual([x.args[0][0] for x in hps.run_logged.call_args_list],
@@ -251,6 +263,14 @@ class DreamcastWetProfileTests(unittest.TestCase):
             self.assertEqual(service["parameters"]["dreamcast_gdrom_snapshot_storage"],
                              build.GDROM_SNAPSHOT_STORAGE)
             self.assertNotIn("dreamcast_gdrom_snapshot_storage", wet["parameters"])
+            mmu_key = "sh4_mmu_cam_storage"
+            mmu = "cores/fes-common/rtl/sh4/" + build.MMU_CAM_RTL
+            explicit = record(aica_audio=True, aica_wet_dsp=True, aica_wave_service=True, mmu_cam_m20k=True)
+            self.assertEqual(explicit["parameters"].pop(mmu_key), build.MMU_CAM_POLICY)
+            self.assertEqual(service, explicit)
+            for profile in (silent, dry, wet, service):
+                self.assertNotIn(mmu_key, profile["parameters"])
+                self.assertEqual(profile["source_inputs"][mmu], sha256((managed.ROOT / mmu).read_bytes()).hexdigest())
             snapshot = build.HERE / build.GDROM_SNAPSHOT_RTL
             self.assertEqual(service["source_inputs"][str(snapshot.relative_to(managed.ROOT))],
                              sha256(snapshot.read_bytes()).hexdigest())
@@ -265,6 +285,80 @@ class DreamcastWetProfileTests(unittest.TestCase):
         for name in roots:
             self.assertEqual(wet["source_inputs"].pop(name), sha256((managed.ROOT / name).read_bytes()).hexdigest())
         self.assertEqual(wet["source_inputs"], dry["source_inputs"])
+
+    def test_mmu_cam_selector_is_private_project_or_synth_only(self):
+        opts = ["--output", "unused-result", "--vendor-archive", "unused-vendor.zip"]
+        flag = "--mmu-cam-m20k"
+        self.assertFalse(managed.parse_args(["project", *opts]).mmu_cam_m20k)
+        project = managed.parse_args(["project", *opts, flag, "--wip"])
+        self.assertTrue(project.mmu_cam_m20k)
+        self.assertFalse(project.package)
+        audio = ["--wip", "--native-aica", "--aica-sdram", "--aica-audio"]
+        self.assertTrue(managed.parse_args(["synth", *opts, *audio, flag]).mmu_cam_m20k)
+        for args in (["build", *opts, flag], ["project", *opts, flag, "--package"],
+                     ["synth", *opts, *audio, flag, "--package"]):
+            with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+                managed.parse_args(args)
+        with self.assertRaisesRegex(ValueError, "synthesis-only"):
+            managed.build(SimpleNamespace(mmu_cam_m20k=True, action="build", package=False), None, None, None)
+        diagnostic = {"parameters": {"sh4_mmu_cam_storage": build.MMU_CAM_POLICY}}
+        with self.assertRaisesRegex(ValueError, "cannot export a package"):
+            managed.package_manifest(json.dumps(diagnostic), Path("unused"), wip=True, live_video=True)
+        with self.assertRaisesRegex(ValueError, "MMU CAM M20K cannot be packaged or sealed"):
+            managed.signoff.record_audio(diagnostic)
+
+    def test_mmu_cam_compile_binding(self):
+        rtl_name = build.MMU_CAM_RTL
+        policy = {"sh4_mmu_cam_storage": build.MMU_CAM_POLICY}
+        mmu = "cores/fes-common/rtl/sh4/" + rtl_name
+        rtl_bytes = (managed.ROOT / mmu).read_bytes()
+        digest = sha256(rtl_bytes).hexdigest()
+        fields = {"parameters": policy, "source_inputs": {mmu: digest}}
+        with tempfile.TemporaryDirectory() as temp:
+            project = Path(temp) / "project"
+            local = project / "dreamcast"
+            local.mkdir(parents=True)
+            source = local / rtl_name
+            source.write_bytes(rtl_bytes)
+            receipt = {"dreamcast": {**policy, "board_inputs": {**policy, "source_sha256": {rtl_name: digest}}}}
+            receipt_path = project.parent / "inputs.json"
+            receipt_path.write_text(json.dumps(receipt))
+            qsf = build.MMU_CAM_MACRO + "\nset_global_assignment -name SYSTEMVERILOG_FILE "
+            (local / (build.PROJECT + ".qsf")).write_text(qsf + rtl_name + "\n")
+            combined = project / "golden_top.qsf"
+            combined_qsf = qsf + "dreamcast/" + rtl_name + "\n"
+            combined.write_text(combined_qsf)
+            self.assertEqual(managed.verify_mmu_cam_inputs(project, fields), digest)
+            for changed in (combined_qsf.replace(build.MMU_CAM_MACRO, ""),
+                            combined_qsf.replace("M20K=1", "M20K=0"),
+                            combined_qsf + build.MMU_CAM_MACRO + "\n"):
+                combined.write_text(changed)
+                with self.assertRaisesRegex(ValueError, "MMU CAM macro"):
+                    managed.verify_mmu_cam_inputs(project, fields)
+            with self.assertRaisesRegex(ValueError, "MMU CAM macro"):
+                managed.mmu_cam_qsf(qsf + rtl_name + "\n", build.MMU_CAM_MACRO, selected=True)
+            combined.write_text(combined_qsf.replace("dreamcast/", "elsewhere/"))
+            with self.assertRaisesRegex(ValueError, "MMU CAM source assignment"):
+                managed.verify_mmu_cam_inputs(project, fields)
+            combined.write_text(combined_qsf)
+            with self.assertRaisesRegex(ValueError, "mismatched managed Dreamcast MMU CAM storage identity"):
+                managed.verify_mmu_cam_inputs(project, {**fields, "parameters": {}})
+            default_fields = {**fields, "parameters": {}}
+            for data in (receipt["dreamcast"], receipt["dreamcast"]["board_inputs"]):
+                del data["sh4_mmu_cam_storage"]
+            receipt_path.write_text(json.dumps(receipt))
+            with self.assertRaisesRegex(ValueError, "MMU CAM macro"):
+                managed.verify_mmu_cam_inputs(project, default_fields)
+            local_qsf = local / (build.PROJECT + ".qsf")
+            local_qsf.write_text(local_qsf.read_text().replace(build.MMU_CAM_MACRO + "\n", ""))
+            combined.write_text(combined_qsf.replace(build.MMU_CAM_MACRO + "\n", ""))
+            self.assertEqual(managed.verify_mmu_cam_inputs(project, default_fields), digest)
+            changed_source = rtl_bytes + b"// changed after capture\n"
+            source.write_bytes(changed_source)
+            receipt["dreamcast"]["board_inputs"]["source_sha256"][rtl_name] = sha256(changed_source).hexdigest()
+            receipt_path.write_text(json.dumps(receipt))
+            with self.assertRaisesRegex(ValueError, "MMU CAM source differs from canonical"):
+                managed.verify_mmu_cam_inputs(project, default_fields)
 
     def test_wave_service_cdc_targets_the_generated_console(self):
         def instances(rtl, module):
@@ -345,6 +439,26 @@ class DreamcastWetProfileTests(unittest.TestCase):
                     build.prepare(project, archive, managed=True, board_gdrom=True, live_video=True,
                                   native_aica=True, aica_sdram=True, hps_boot=True, **options)
                     projects[name] = {file.name: file.read_bytes() for file in project.iterdir()}
+                unmanaged = tree / "unmanaged"
+                unmanaged.mkdir()
+                build.prepare(unmanaged, archive)
+                unmanaged_qsf = (unmanaged / (build.PROJECT + ".qsf")).read_text()
+                self.assertNotIn("FES_DE25_MMU_CAM_M20K", unmanaged_qsf)
+                self.assertNotIn("sh4_mmu_cam_storage", json.loads((unmanaged / "inputs.json").read_text()))
+                self.assertEqual((unmanaged / build.MMU_CAM_RTL).read_bytes(), projects["silent"][build.MMU_CAM_RTL])
+                for files in projects.values():
+                    local_qsf = files[build.PROJECT + ".qsf"].decode()
+                    self.assertEqual(managed.mmu_cam_qsf(local_qsf, "", selected=False), [])
+                    self.assertNotIn("sh4_mmu_cam_storage", json.loads(files["inputs.json"]))
+                explicit = tree / "explicit"
+                explicit.mkdir()
+                build.prepare(explicit, archive, managed=True, mmu_cam_m20k=True)
+                explicit_qsf = (explicit / (build.PROJECT + ".qsf")).read_text()
+                self.assertEqual(managed.mmu_cam_qsf(explicit_qsf, "", selected=True), [build.MMU_CAM_MACRO])
+                self.assertEqual(json.loads((explicit / "inputs.json").read_text())["sh4_mmu_cam_storage"],
+                                 build.MMU_CAM_POLICY)
+                with self.assertRaisesRegex(ValueError, "requires a private managed"):
+                    build.prepare(unmanaged, archive, mmu_cam_m20k=True)
                 modules = {name + ".sv" for name in build.AICA_SERVICE_RTL} | {build.GDROM_SNAPSHOT_RTL}
                 self.assertEqual(set(projects["service"])-set(projects["wet"]), modules)
                 self.assertTrue(modules.isdisjoint(projects["wet"]))

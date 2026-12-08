@@ -97,7 +97,8 @@ HPS_READ_FIFO_SOURCE_HASHES = {
 
 
 def build_record(scanout, repository, revision, tools, execution, seed, gdrom=False, live_video=False,
-                 wip=False, *, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False, synthesis_entrypoint_sha256=None, gapc_av_pll_sha256=None):
+                 wip=False, *, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False, synthesis_entrypoint_sha256=None, gapc_av_pll_sha256=None,
+                 mmu_cam_m20k=False):
     if gapc_diagnostic and not all((wip, gdrom, live_video, native_aica, aica_sdram, aica_audio)):
         raise ValueError("GAPC requires the managed boot, video, and audio diagnostic")
     captured = scanout.capture(revision)
@@ -125,6 +126,8 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
     fields["parameters"].update(diagnostic="dreamcast-lpddr4-readback", cpu_clock_hz=200000000,
                                 holly_clock_hz=100000000, seed=seed, optimization_mode=OPTIMIZATION_MODE,
                                 fitter_density_packing_effort=FITTER_DENSITY_PACKING_EFFORT)
+    if mmu_cam_m20k:
+        fields["parameters"]["sh4_mmu_cam_storage"] = dreamcast.MMU_CAM_POLICY
     if gdrom:
         fields["parameters"].update(gdrom_transport="de25-hps-readonly-v1", rtc_power_on_seconds=dreamcast.GDROM_RTC)
     if live_video:
@@ -300,6 +303,47 @@ def verify_gdrom_route(project, hps):
         raise ValueError("Dreamcast GD-ROM endpoint must attach directly to the clock bridge")
 
 
+def mmu_cam_qsf(local_qsf, shell_qsf, *, selected):
+    """Carry the reviewed MMU storage selector across the managed QSF merge."""
+    macro = dreamcast.MMU_CAM_MACRO
+    macro_name = macro.partition("VERILOG_MACRO ")[2].partition("=")[0]
+    expected = [macro] if selected else []
+    if [line for line in local_qsf.splitlines() if macro_name in line] != expected or macro_name in shell_qsf:
+        raise ValueError("unexpected managed Dreamcast MMU CAM macro")
+    return expected
+
+
+def verify_mmu_cam_inputs(project, fields):
+    """Verify which storage implementation and RTL byte stream enter Quartus."""
+    rtl_name = dreamcast.MMU_CAM_RTL
+    source_path = "cores/fes-common/rtl/sh4/" + rtl_name
+    local = project / "dreamcast"
+    receipt = json.loads((project.parent / "inputs.json").read_text())["dreamcast"]
+    board = receipt["board_inputs"]
+    policy = fields["parameters"].get("sh4_mmu_cam_storage")
+    if policy not in (None, dreamcast.MMU_CAM_POLICY):
+        raise ValueError("unknown managed Dreamcast MMU CAM storage identity")
+    selected = policy is not None
+    for parameters in (fields["parameters"], receipt, board):
+        if (parameters.get("sh4_mmu_cam_storage") != policy or
+                ("sh4_mmu_cam_storage" in parameters) != selected):
+            raise ValueError("mismatched managed Dreamcast MMU CAM storage identity")
+
+    for path, prefix in ((local / (dreamcast.PROJECT + ".qsf"), ""), (project / "golden_top.qsf", "dreamcast/")):
+        qsf = path.read_text()
+        mmu_cam_qsf(qsf, "", selected=selected)
+        expected = "set_global_assignment -name SYSTEMVERILOG_FILE " + prefix + rtl_name
+        if [line for line in qsf.splitlines() if rtl_name in line] != [expected]:
+            raise ValueError("unexpected managed Dreamcast MMU CAM source assignment")
+    rtl = local / rtl_name
+    if not rtl.is_file() or rtl.is_symlink():
+        raise ValueError("missing or linked managed Dreamcast MMU CAM source")
+    digest = menu.sha(rtl)
+    if digest != fields["source_inputs"].get(source_path) or digest != board["source_sha256"].get(rtl_name):
+        raise ValueError("managed Dreamcast MMU CAM source differs from canonical input")
+    return digest
+
+
 def gdrom_snapshot_qsf(local_qsf, shell_qsf, *, selected):
     """Carry the only reviewed diagnostic macro across the managed QSF merge."""
     macro = dreamcast.GDROM_SNAPSHOT_MACRO
@@ -372,7 +416,8 @@ def gapc_audio_pll_bytes(archive):
 
 
 def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdrom=False, live_video=False,
-            wip=False, *, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False, gapc_build_id=None):
+            wip=False, *, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False, gapc_build_id=None,
+            mmu_cam_m20k=False):
     if gapc_diagnostic and (not (wip and gdrom and aica_audio) or package_build_id is not None):
         raise ValueError("GAPC requires a private non-package managed audio project")
     if gapc_build_id is not None and (not gapc_diagnostic or not re.fullmatch(r"[a-f0-9]{32}", gapc_build_id)):
@@ -382,7 +427,7 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
     staging.mkdir()
     _, ports, media = dreamcast.prepare(staging, archive, managed=True, board_gdrom=gdrom, live_video=live_video,
                                        hps_boot=wip, native_aica=native_aica, aica_sdram=aica_sdram, aica_audio=aica_audio, aica_wet_dsp=aica_wet_dsp, aica_wave_service=aica_wave_service,
-                                       gapc_diagnostic=gapc_diagnostic)
+                                       gapc_diagnostic=gapc_diagnostic, mmu_cam_m20k=mmu_cam_m20k)
     inputs = (staging / "inputs.json").read_bytes()
     build_id = package_build_id or gapc_build_id or hashlib.sha256(revision.encode() + inputs + str(seed).encode()).hexdigest()[:32]
     selected, combined, hps, display = scanout.prepare(
@@ -443,6 +488,7 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
                        local_qsf, re.M)
     assignments = [f"set_global_assignment -name {kind} dreamcast/{name}" for kind, name in files
                    if name not in {"agilex_reset_release.ip", "fes_de25_top_reset.v"}]
+    assignments.extend(mmu_cam_qsf(local_qsf, qsf, selected=mmu_cam_m20k))
     assignments.extend(gdrom_snapshot_qsf(local_qsf, qsf, selected=aica_wave_service))
     assignments.extend(gapc_qsf(local_qsf, qsf, selected=gapc_diagnostic))
     clocks = (local / "clocks.sdc").read_text()
@@ -489,6 +535,8 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
                             "emif_script_sha256": hps.digest(emif_script),
                             "qsf_sha256": hps.digest(qsf_path), "memory": "dedicated FPGA LPDDR4 B",
                             "host_access": "separate JTAG loader; managed HPS initiators unchanged"}
+    if mmu_cam_m20k:
+        receipt["dreamcast"]["sh4_mmu_cam_storage"] = dreamcast.MMU_CAM_POLICY
     if gapc_diagnostic:
         receipt["dreamcast"]["gapc_diagnostic"] = dreamcast.GAPC_PROFILE
         if gapc_build_id is not None:
@@ -640,6 +688,8 @@ def gapc_presyn_files(project, qsf):
 
 
 def build(args, scanout, archive, output):
+    if args.mmu_cam_m20k and (args.action != "synth" or args.package):
+        raise ValueError("MMU CAM M20K is synthesis-only and cannot export a package")
     if args.gapc_diagnostic and (args.action != "synth" or args.package):
         raise ValueError("GAPC is synthesis-only and cannot export a package")
     if args.aica_wet_dsp and (args.package or args.action == "build"):
@@ -663,7 +713,7 @@ def build(args, scanout, archive, output):
                               args.wip, native_aica=args.native_aica, aica_sdram=args.aica_sdram,
                               aica_audio=args.aica_audio, aica_wet_dsp=args.aica_wet_dsp, aica_wave_service=args.aica_wave_service,
                               gapc_diagnostic=args.gapc_diagnostic, synthesis_entrypoint_sha256=synthesis_sha,
-                              gapc_av_pll_sha256=gapc_av_pll_sha)
+                              gapc_av_pll_sha256=gapc_av_pll_sha, mmu_cam_m20k=args.mmu_cam_m20k)
         with menu.controlled_environment(env):
             identity = build_identity(record)
             scanout, selected, combined, hps, display, local = prepare(
@@ -672,7 +722,10 @@ def build(args, scanout, archive, output):
                 gapc_build_id=identity if args.gapc_diagnostic else None,
                 gapc_diagnostic=args.gapc_diagnostic,
                 gdrom=args.gdrom, live_video=args.live_video, wip=args.wip,
-                native_aica=args.native_aica, aica_sdram=args.aica_sdram, aica_audio=args.aica_audio, aica_wet_dsp=args.aica_wet_dsp, aica_wave_service=args.aica_wave_service)
+                native_aica=args.native_aica, aica_sdram=args.aica_sdram, aica_audio=args.aica_audio, aica_wet_dsp=args.aica_wet_dsp, aica_wave_service=args.aica_wave_service,
+                mmu_cam_m20k=args.mmu_cam_m20k)
+            fields = json.loads(record)
+            mmu_cam_sha = verify_mmu_cam_inputs(local.parent, fields)
             if args.gapc_diagnostic:
                 staged_qsf = (local.parent / "golden_top.qsf").read_bytes()
                 gapc_inputs = verify_gapc_synthesis_inputs(local.parent, record, staged_qsf=staged_qsf)
@@ -689,7 +742,8 @@ def build(args, scanout, archive, output):
             hps.run_logged([tools["qsys"], "--quartus-project=golden_top", "--script=dreamcast/prepare-emif.tcl"],
                            local.parent, output / "emif-generation.log")
             scanout.generate(selected, combined, hps, display, tools["quartus"], version, extra_reset_sdcs=RESET_SDCS)
-            parameters = json.loads(record)["parameters"]
+            verify_mmu_cam_inputs(local.parent, fields)
+            parameters = fields["parameters"]
             fifo_recipes = (
                 ("dreamcast_response_fifo", RESPONSE_FIFO_POLICY, response_fifo_storage),
                 ("dreamcast_hps_read_fifo", HPS_READ_FIFO_POLICY, hps_read_fifo_storage),
@@ -708,6 +762,7 @@ def build(args, scanout, archive, output):
                     generated_inputs = gapc_presyn_files(local.parent, presyn_qsf)
                     authenticate_gapc_synthesis(synthesis, identities["quartus"])
                 hps.run_logged([synthesis, "golden_top"], local.parent, output / "synthesis.log")
+                verify_mmu_cam_inputs(local.parent, fields)
                 if args.gapc_diagnostic:
                     if verify_gapc_synthesis_inputs(local.parent, record, staged_qsf=staged_qsf,
                                                     previous_qsf=presyn_qsf) != gapc_inputs:
@@ -728,6 +783,7 @@ def build(args, scanout, archive, output):
                     "revision": revision, "profile": audio.POLICY, "quartus": identities["quartus"],
                     "synthesis_entrypoint_sha256": synthesis_sha,
                     "build_inputs_sha256": hashlib.sha256(record).hexdigest(), "reports_sha256": reports,
+                    **({"mmu_cam_input_sha256": mmu_cam_sha} if args.mmu_cam_m20k else {}),
                     "scope": "synthesis only, no fitting, timing signoff, or bitstream",
                     **({"gapc_diagnostic": dreamcast.GAPC_PROFILE, "gapc_build_id": identity,
                         "gapc_compiled_sha256": gapc_inputs, "gapc_generated_sha256": generated_inputs,
@@ -776,6 +832,8 @@ def package_manifest(record, payload, *, wip, live_video):
     fields = json.loads(record)
     if GAPC_RECORD_KEY in fields["parameters"]:
         raise ValueError("GAPC diagnostic records cannot export a package")
+    if "sh4_mmu_cam_storage" in fields["parameters"]:
+        raise ValueError("MMU CAM M20K diagnostic records cannot export a package")
     signoff.record_audio(fields)
     manifest = tomllib.loads(menu.manifest(record, payload).decode())
     if wip:
@@ -809,7 +867,10 @@ def parse_args(argv=None):
     parser.add_argument("--live-video", action="store_true", help="Enable Bank B RGB565 live HDMI scanout")
     parser.add_argument("--wip", action="store_true", help="Build the opt-in fes.dreamcast WIP profile")
     parser.add_argument("--gapc-diagnostic", action="store_true", help="Select GAPC for private project staging or synthesis only")
+    parser.add_argument("--mmu-cam-m20k", action="store_true", help="Select experimental SH-4 MMU hard CAM for project or synthesis only")
     args = parser.parse_args(argv)
+    if args.mmu_cam_m20k and (args.action not in {"project", "synth"} or args.package):
+        parser.error("--mmu-cam-m20k requires project or synth without --package")
     if args.gapc_diagnostic and (args.action not in {"project", "synth"} or args.package or not (args.wip and args.aica_audio)):
         parser.error("--gapc-diagnostic requires project or synth with --wip --aica-audio and without --package")
     if args.aica_wave_service and not args.aica_wet_dsp:
@@ -826,7 +887,7 @@ def parse_args(argv=None):
         parser.error("synth is for the --aica-audio diagnostic")
     if args.wip:
         args.gdrom = args.live_video = True
-        args.package = not args.aica_audio or args.action == "build"
+        args.package = (not args.aica_audio or args.action == "build") and not args.mmu_cam_m20k
     if args.live_video and not args.gdrom:
         parser.error("--live-video requires --gdrom for the guest display timing")
     if args.native_aica and not args.gdrom:
@@ -848,7 +909,7 @@ def main():
         revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=dreamcast.HERE, text=True).strip()
         prepare(scanout, output, archive, revision, args.seed, gdrom=args.gdrom, live_video=args.live_video, wip=args.wip,
                 native_aica=args.native_aica, aica_sdram=args.aica_sdram, aica_audio=args.aica_audio, aica_wet_dsp=args.aica_wet_dsp, aica_wave_service=args.aica_wave_service,
-                gapc_diagnostic=args.gapc_diagnostic)
+                gapc_diagnostic=args.gapc_diagnostic, mmu_cam_m20k=args.mmu_cam_m20k)
 
 
 if __name__ == "__main__":
