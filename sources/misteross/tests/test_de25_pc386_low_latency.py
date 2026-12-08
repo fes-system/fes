@@ -429,6 +429,281 @@ class De25Pc386LowLatencyTests(unittest.TestCase):
             res = subprocess.run([str(mdir / 'Vpc386_presenter')], check=True, capture_output=True, text=True)
             self.assertIn('PASS presenter suppress_ddr', res.stdout)
 
+    def test_standard_wrapper_explicit_cpu_hdmi_suppress_presenter(self):
+        stubs = r"""
+module fes_de25_computer_transport(
+    input wire clk, reset_n, video_ready,
+    input wire [4:0] address, input wire read, write,
+    input wire [3:0] byteenable, input wire [31:0] writedata,
+    output wire [31:0] readdata, output wire readdatavalid, writeresponsevalid, waitrequest,
+    output wire [1:0] response, output reg [31:0] gpo = 0, input wire [31:0] gpi,
+    output wire transport_ready, faulted
+);
+    assign readdata = 0; assign readdatavalid = 0; assign writeresponsevalid = 0;
+    assign waitrequest = 0; assign response = 0; assign transport_ready = 1; assign faulted = 0;
+endmodule
+module fes_gp_crossing(
+    input wire transport_clk, machine_clk, input wire [31:0] gpo,
+    output wire [31:0] gpi, machine_gpo, input wire [31:0] machine_gpi
+);
+    assign gpi = 0; assign machine_gpo = gpo;
+endmodule
+module fes_de25_hps_window(
+    input wire reset_n, hold, grant_valid, input wire [31:0] grant_base,
+    input wire fault_clear, output wire [2:0] fault_port,
+    output wire fault_no_grant, fault_outside,
+    input wire p0_clk, p0_reset, output wire p0_drained,
+    input wire [27:0] p0_address, input wire [7:0] p0_burstcount, output wire p0_waitrequest,
+    output wire [127:0] p0_readdata, output wire p0_readdatavalid, input wire p0_read,
+    input wire [127:0] p0_writedata, input wire [15:0] p0_byteenable, input wire p0_write,
+    input wire p1_clk, p1_reset, output wire p1_drained,
+    input wire [28:0] p1_address, input wire [7:0] p1_burstcount, output wire p1_waitrequest,
+    output wire [63:0] p1_readdata, output wire p1_readdatavalid, input wire p1_read,
+    input wire [63:0] p1_writedata, input wire [7:0] p1_byteenable, input wire p1_write,
+    input wire p2_clk, p2_reset, output wire p2_drained,
+    input wire [28:0] p2_address, input wire [7:0] p2_burstcount, output wire p2_waitrequest,
+    output wire [63:0] p2_readdata, output wire p2_readdatavalid, input wire p2_read,
+    input wire [63:0] p2_writedata, input wire [7:0] p2_byteenable, input wire p2_write,
+    output wire [31:0] m0_address, output wire [7:0] m0_burstcount, output wire m0_read, m0_write,
+    output wire [127:0] m0_writedata, output wire [15:0] m0_byteenable,
+    input wire m0_waitrequest, input wire [127:0] m0_readdata, input wire m0_readdatavalid,
+    output wire [31:0] m1_address, output wire [7:0] m1_burstcount, output wire m1_read, m1_write,
+    output wire [63:0] m1_writedata, output wire [7:0] m1_byteenable,
+    input wire m1_waitrequest, input wire [63:0] m1_readdata, input wire m1_readdatavalid,
+    output wire [31:0] m2_address, output wire [7:0] m2_burstcount, output wire m2_read, m2_write,
+    output wire [63:0] m2_writedata, output wire [7:0] m2_byteenable,
+    input wire m2_waitrequest, input wire [63:0] m2_readdata, input wire m2_readdatavalid
+);
+    assign fault_port = 0; assign fault_no_grant = 0; assign fault_outside = 0;
+    assign p0_drained = 1; assign p0_waitrequest = 0; assign p0_readdata = 0; assign p0_readdatavalid = 0;
+    assign p1_drained = 1; assign p1_waitrequest = 0; assign p1_readdata = 0; assign p1_readdatavalid = 0;
+    assign p2_drained = 1; assign p2_waitrequest = 0; assign p2_readdata = 0; assign p2_readdatavalid = 0;
+    assign m0_address = 0; assign m0_burstcount = 0; assign m0_read = 0; assign m0_write = 0;
+    assign m0_writedata = 0; assign m0_byteenable = 0;
+    assign m1_address = 0; assign m1_burstcount = 0; assign m1_read = 0; assign m1_write = 0;
+    assign m1_writedata = 0; assign m1_byteenable = 0;
+    assign m2_address = 0; assign m2_burstcount = 0; assign m2_read = 0; assign m2_write = 0;
+    assign m2_writedata = 0; assign m2_byteenable = 0;
+endmodule
+module fes_de25_window_arbiter(
+    input wire clk, reset,
+    input wire [31:0] s0_address, input wire [7:0] s0_burstcount, input wire s0_read, s0_write,
+    input wire [127:0] s0_writedata, input wire [15:0] s0_byteenable,
+    output wire s0_waitrequest, output wire [127:0] s0_readdata, output wire s0_readdatavalid,
+    input wire [31:0] s1_address, input wire [7:0] s1_burstcount, input wire s1_read, s1_write,
+    input wire [63:0] s1_writedata, input wire [7:0] s1_byteenable,
+    output wire s1_waitrequest, output wire [63:0] s1_readdata, output wire s1_readdatavalid,
+    input wire [31:0] s2_address, input wire [7:0] s2_burstcount, input wire s2_read, s2_write,
+    input wire [63:0] s2_writedata, input wire [7:0] s2_byteenable,
+    output wire s2_waitrequest, output wire [63:0] s2_readdata, output wire s2_readdatavalid,
+    output wire [31:0] m_address, output wire [7:0] m_burstcount, output wire m_read, m_write,
+    output wire [127:0] m_writedata, output wire [15:0] m_byteenable,
+    input wire m_waitrequest, input wire [127:0] m_readdata,
+    input wire m_readdatavalid, m_writeresponsevalid, output wire idle
+);
+    assign s0_waitrequest = 0; assign s0_readdata = 0; assign s0_readdatavalid = 0;
+    assign s1_waitrequest = 0; assign s1_readdata = 0; assign s1_readdatavalid = 0;
+    assign s2_waitrequest = 0; assign s2_readdata = 0; assign s2_readdatavalid = 0;
+    assign m_address = 0; assign m_burstcount = 0; assign m_read = 0; assign m_write = 0;
+    assign m_writedata = 0; assign m_byteenable = 0; assign idle = 1;
+endmodule
+module fes_de25_hps_window_control(
+    input wire clk_sys, reset_n, input wire [5:0] address, input wire read, write,
+    input wire [3:0] byteenable, input wire [31:0] writedata,
+    output wire [31:0] readdata, output wire readdatavalid, writeresponsevalid, waitrequest,
+    output wire [1:0] response,
+    input wire machine_clk, machine_reset_n, output wire grant_valid,
+    output wire [31:0] grant_base, output wire fault_clear,
+    input wire machine_drained, machine_held,
+    input wire [2:0] fault_port, input wire fault_no_grant, fault_outside
+);
+    assign readdata = 0; assign readdatavalid = 0; assign writeresponsevalid = 0;
+    assign waitrequest = 0; assign response = 0; assign grant_valid = 1;
+    assign grant_base = 0; assign fault_clear = 0;
+endmodule
+module pc386_de25_ata_paged(
+    input wire clk, reset, output wire waitrequest, input wire read, write,
+    input wire [2:0] address, input wire [15:0] writedata, output wire [15:0] readdata,
+    output wire [28:0] disk_address, output wire [7:0] disk_burstcount,
+    output wire disk_read, disk_write, output wire [63:0] disk_writedata,
+    output wire [7:0] disk_byteenable, input wire disk_waitrequest,
+    input wire [63:0] disk_readdata, input wire disk_readdatavalid
+);
+    assign waitrequest = 0; assign readdata = 0;
+    assign disk_address = 0; assign disk_burstcount = 0; assign disk_read = 0;
+    assign disk_write = 0; assign disk_writedata = 0; assign disk_byteenable = 0;
+endmodule
+module pc386_system(
+    input wire clk, pixel_clk, pixel_locked, input wire [31:0] gpo,
+    input wire [127:0] build_id, output wire [31:0] gpi,
+    output reg exec_reset = 0, input wire ddr_hold, p0_reset, p1_reset, p2_reset,
+    output wire [27:0] video, output wire signed [15:0] sample,
+    output wire [31:0] status, output wire debug_valid, output wire [7:0] debug_byte,
+    output reg display_request = 0, output reg [6:0] display_opcode = 0,
+    output reg [7:0] display_index = 0, output reg [15:0] display_argument = 0,
+    input wire display_response_valid, display_response_error,
+    input wire [15:0] display_response_data, input wire display_quiesced,
+    input wire suppress_presenter, beacon_valid, input wire [31:0] beacon_word,
+    output wire [27:0] p0_address, output wire [7:0] p0_burstcount, output wire p0_read, p0_write,
+    output wire [127:0] p0_writedata, output wire [15:0] p0_byteenable,
+    input wire p0_waitrequest, input wire [127:0] p0_readdata, input wire p0_readdatavalid,
+    output wire [28:0] p1_address, output wire [7:0] p1_burstcount, output wire p1_read, p1_write,
+    output wire [63:0] p1_writedata, output wire [7:0] p1_byteenable,
+    input wire p1_waitrequest, input wire [63:0] p1_readdata, input wire p1_readdatavalid,
+    output wire [28:0] p2_address, output wire [7:0] p2_burstcount, output wire p2_read, p2_write,
+    output wire [63:0] p2_writedata, output wire [7:0] p2_byteenable,
+    input wire p2_waitrequest, input wire [63:0] p2_readdata, input wire p2_readdatavalid
+);
+    assign gpi = 0; assign video = 0; assign sample = 0; assign status = 0;
+    assign debug_valid = 0; assign debug_byte = 0;
+    assign p0_address = 0; assign p0_burstcount = 0; assign p0_read = 0; assign p0_write = 0;
+    assign p0_writedata = 0; assign p0_byteenable = 0;
+    assign p1_address = 0; assign p1_burstcount = 0; assign p1_read = 0; assign p1_write = 0;
+    assign p1_writedata = 0; assign p1_byteenable = 0;
+    assign p2_address = 0; assign p2_burstcount = 0; assign p2_read = 0; assign p2_write = 0;
+    assign p2_writedata = 0; assign p2_byteenable = 0;
+endmodule
+module fes_de25_session_display #(
+    parameter [127:0] BUILD_ID = 128'd0,
+    parameter [15:0] PICTURE_LEFT = 16'd0, PICTURE_TOP = 16'd0,
+    parameter [15:0] PICTURE_WIDTH = 16'd0, PICTURE_HEIGHT = 16'd0,
+    parameter [0:0] COMPLETE_FRAME_ACK = 1'b1
+) (
+    input wire clk_sys, pixel_clk, reset_n, exec_reset, clock_fault, display_ready, stream_ready,
+    input wire [27:0] machine, input wire request, input wire [6:0] opcode,
+    input wire [7:0] index, input wire [15:0] argument,
+    output reg response_valid = 0, output reg response_error = 0, output reg [15:0] response_data = 0,
+    output reg quiesced_sys = 1, output wire [27:0] video,
+    output reg ui_active = 0, output wire locked, faulted,
+    input wire [6:0] address, input wire read, write, input wire [3:0] byteenable,
+    input wire [31:0] writedata, output wire [31:0] readdata,
+    output wire readdatavalid, writeresponsevalid, output wire [1:0] response, output wire waitrequest,
+    output wire [31:0] avm_address, output wire [6:0] avm_burstcount, output wire avm_read,
+    output wire [15:0] avm_byteenable, input wire avm_waitrequest,
+    input wire [127:0] avm_readdata, input wire avm_readdatavalid, input wire [1:0] avm_response
+);
+    assign video = machine; assign locked = 1; assign faulted = 0;
+    assign readdata = 0; assign readdatavalid = 0; assign writeresponsevalid = 0;
+    assign response = 0; assign waitrequest = 0; assign avm_address = 0;
+    assign avm_burstcount = 0; assign avm_read = 0; assign avm_byteenable = 0;
+endmodule
+"""
+        tb_cpp = r"""
+#include "Vfes_de25_pc386_standard.h"
+#include "Vfes_de25_pc386_standard___024root.h"
+#include "verilated.h"
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+
+static void require(bool cond, const char* msg) {
+    if (!cond) {
+        std::fprintf(stderr, "FAIL standard_tb: %s\n", msg);
+        std::exit(1);
+    }
+}
+
+int main(int argc, char** argv) {
+    Verilated::commandArgs(argc, argv);
+    Vfes_de25_pc386_standard dut;
+    auto* r = dut.rootp;
+    dut.clk_sys = 0; dut.machine_clk = 0; dut.pixel_clk = 0;
+    dut.reset_n = 1; dut.pixel_reset_n = 1; dut.machine_reset_n = 1;
+    dut.video_ready = 1; dut.stream_ready = 1; dut.clock_fault = 0;
+    auto tick = [&](unsigned n = 1) {
+        for (unsigned i = 0; i < n; ++i) {
+            dut.machine_clk = 0; dut.pixel_clk = 0; dut.eval();
+            dut.machine_clk = 1; dut.pixel_clk = 1; dut.eval();
+        }
+    };
+    auto send = [&](uint8_t op, uint8_t idx, uint16_t arg, bool* out_err, uint16_t* out_data) {
+        r->fes_de25_pc386_standard__DOT__system__DOT__display_opcode = op;
+        r->fes_de25_pc386_standard__DOT__system__DOT__display_index = idx;
+        r->fes_de25_pc386_standard__DOT__system__DOT__display_argument = arg;
+        r->fes_de25_pc386_standard__DOT__system__DOT__display_request = 1;
+        bool seen_valid = false;
+        for (unsigned t = 0; t < 10; ++t) {
+            tick();
+            if (r->fes_de25_pc386_standard__DOT__display_mux_response_valid) {
+                seen_valid = true;
+                *out_err = r->fes_de25_pc386_standard__DOT__display_mux_response_error != 0;
+                *out_data = r->fes_de25_pc386_standard__DOT__display_mux_response_data;
+                break;
+            }
+        }
+        r->fes_de25_pc386_standard__DOT__system__DOT__display_request = 0;
+        tick(2);
+        require(seen_valid, "display_mux_response_valid did not assert");
+    };
+
+    tick(4);
+    // 1. Tenfoot/room overlay (ui_active=1, display_quiesced=0) WITHOUT CPU HDMI ownership keeps suppress_presenter=0.
+    r->fes_de25_pc386_standard__DOT__display__DOT__quiesced_sys = 0;
+    r->fes_de25_pc386_standard__DOT__display__DOT__ui_active = 1;
+    tick(6);
+    require(r->fes_de25_pc386_standard__DOT__suppress_presenter_pixel == 0,
+            "ui_active alone must not suppress presenter (Tenfoot overlay visibility)");
+
+    // 2. MENU_CONTROL(1, 1) rejected with INVALID_STATE (4) while display_quiesced=1.
+    r->fes_de25_pc386_standard__DOT__display__DOT__quiesced_sys = 1;
+    bool err = false; uint16_t data = 0;
+    send(0x14, 1, 1, &err, &data);
+    require(err && data == 4, "MENU_CONTROL(1,1) must reject with INVALID_STATE while quiesced");
+    tick(6);
+    require(r->fes_de25_pc386_standard__DOT__suppress_presenter_pixel == 0,
+            "rejected enable must not assert suppress_presenter");
+
+    // 3. Invalid argument returns INVALID_ARGUMENT (3).
+    r->fes_de25_pc386_standard__DOT__display__DOT__quiesced_sys = 0;
+    send(0x14, 1, 2, &err, &data);
+    require(err && data == 3, "MENU_CONTROL(1,2) must reject with INVALID_ARGUMENT");
+
+    // 4. MENU_CONTROL(1, 1) when session display is active sets suppress_presenter_pixel=1.
+    send(0x14, 1, 1, &err, &data);
+    require(!err && data == 0, "MENU_CONTROL(1,1) failed on active session display");
+    tick(6);
+    require(r->fes_de25_pc386_standard__DOT__suppress_presenter_pixel == 1,
+            "suppress_presenter_pixel did not assert for CPU HDMI");
+
+    // 5. MENU_CONTROL(1, 0) clears suppress_presenter_pixel=0 even if quiesced.
+    r->fes_de25_pc386_standard__DOT__display__DOT__quiesced_sys = 1;
+    send(0x14, 1, 0, &err, &data);
+    require(!err && data == 0, "MENU_CONTROL(1,0) must always succeed");
+    tick(6);
+    require(r->fes_de25_pc386_standard__DOT__suppress_presenter_pixel == 0,
+            "MENU_CONTROL(1,0) did not clear suppress_presenter_pixel");
+
+    // 6. Display quiescing automatically clears ownership too.
+    r->fes_de25_pc386_standard__DOT__display__DOT__quiesced_sys = 0;
+    send(0x14, 1, 1, &err, &data);
+    tick(6);
+    require(r->fes_de25_pc386_standard__DOT__suppress_presenter_pixel == 1, "re-enable failed");
+    r->fes_de25_pc386_standard__DOT__display__DOT__quiesced_sys = 1;
+    tick(6);
+    require(r->fes_de25_pc386_standard__DOT__suppress_presenter_pixel == 0,
+            "quiesce did not auto-clear suppress_presenter_pixel");
+
+    std::puts("PASS standard wrapper explicit CPU HDMI suppress_presenter");
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory(prefix='de25-ll-std-') as tmp:
+            work = Path(tmp)
+            stub_v = work / 'stubs.sv'
+            stub_v.write_text(stubs)
+            cpp = work / 'standard_tb.cpp'
+            cpp.write_text(tb_cpp)
+            mdir = work / 'obj'
+            subprocess.run([
+                'verilator', '--cc', '--exe', '--build', '-O2', '-Wall', '-Wno-DECLFILENAME',
+                '-Wno-UNUSEDSIGNAL', '-Wno-UNUSEDPARAM', '--public-flat-rw', '--top-module', 'fes_de25_pc386_standard',
+                '--Mdir', str(mdir),
+                str(PC386 / 'fes_de25_pc386_standard.v'),
+                str(stub_v), str(cpp),
+            ], check=True)
+            res = subprocess.run([str(mdir / 'Vfes_de25_pc386_standard')], check=True, capture_output=True, text=True)
+            self.assertIn('PASS standard wrapper explicit CPU HDMI suppress_presenter', res.stdout)
+
 
 if __name__ == '__main__':
     unittest.main()

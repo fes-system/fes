@@ -461,6 +461,13 @@ Error LinuxDe25Menu::Enable(std::uint64_t d) {
  // inventing a separate enable register or acknowledging an undisplayed frame.
  return Refresh(d);
 }
+Error LinuxDe25Menu::SetPresenterSuppressed(bool suppressed,std::uint64_t d) {
+ std::lock_guard<std::mutex> lock(mutex_);
+ if(!session_control_)return {};
+ Error e=session_control_->SetPresenterSuppressed(suppressed,d);
+ if(e.ok())e=Deadline(d);
+ return e;
+}
 void LinuxDe25Menu::Observation(MenuDisplayInfo* out,bool retired) const {
  *out={};out->geometry={FesDe25ScanoutFrameWidth,FesDe25ScanoutFrameHeight,FesDe25ScanoutFrameStride,FesDe25ScanoutFrameBytes,FesDe25ScanoutSlotBytes};
  out->pixel_format=FesApplicationMenuPixelFormat;

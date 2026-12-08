@@ -6,9 +6,12 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <fcntl.h>
 #include <memory>
 #include <mutex>
+#include <sys/mman.h>
 #include <thread>
+#include <unistd.h>
 #include <vector>
 
 namespace {
@@ -629,25 +632,29 @@ void TestWorkerBeamModeWithRasterBeaconAndPoll()
 	rig.poll_underflows.store(15); // +5 underflows observed during beam frames -> cumulative 7
 
 	// Frame 2: hold raster right inside stripe 0 [0, 90) until beam_waits fires,
-	// then move to safe vblank 725 to prove beam_waits triggers without tearing an active stripe.
+	// then move past stripe 0 (v=200) to prove beam_waits triggers without tearing an active stripe.
 	rig.SetRasterBeacon(2, 48);
 	rig.WriteCaptureRows(1, 0, 400, 320, 0x00ABCDEFu);
 	rig.SetCaptureProgress(1, 2, true, 320, 400, 400);
 	rig.CommitCapture(1, 2, 320, 400);
 	for (int i = 0; i < 400 && worker.Status().beam_waits < 1; ++i)
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
-	rig.SetRasterBeacon(2, 725);
+	rig.SetRasterBeacon(2, 200);
 	for (int i = 0; i < 400 && worker.Status().frames_presented < 2; ++i)
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 
-	// Drive 15+ more beam frames to exercise periodic PollScanout underflow read.
+	// Drive 15+ more beam frames to exercise periodic PollScanout underflow read,
+	// advancing the simulated raster beacon at ~720p60 rate so remaining stripes clear safely.
 	for (std::uint32_t f = 3; f <= 18; ++f) {
 		const unsigned slot = f % 3u;
+		rig.SetRasterBeacon(f, 200);
 		rig.WriteCaptureRows(slot, 0, 400, 320, 0x00112200u + f);
 		rig.SetCaptureProgress(slot, f, true, 320, 400, 400);
 		rig.CommitCapture(slot, f, 320, 400);
-		for (int i = 0; i < 200 && worker.Status().last_source_sequence < f; ++i)
+		for (int i = 0; i < 200 && worker.Status().last_source_sequence < f; ++i) {
 			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			rig.SetRasterBeacon(f, (200u + static_cast<unsigned>(i + 1) * 90u) % 750u);
+		}
 	}
 
 	const CpuHdmiStatus stopped = worker.Stop();
@@ -720,7 +727,7 @@ void TestWorkerBeamModeOutOfOrderSkipsHazardousStripe()
 	assert(mid.frames_presented == 1);
 
 	// Advance raster out of stripe 0 -> frame 2 completes cleanly.
-	rig.SetRasterBeacon(2, 725);
+	rig.SetRasterBeacon(2, 200);
 	for (int i = 0; i < 400 && worker.Status().frames_presented < 2; ++i)
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 
@@ -730,6 +737,141 @@ void TestWorkerBeamModeOutOfOrderSkipsHazardousStripe()
 	assert(stopped.stripes_rendered >= 16);
 	assert(stopped.beam_waits == 1);
 	assert(stopped.min_beam_margin_lines > 0);
+}
+
+void TestBeamPrefetchHazardAndFrameValidDrops()
+{
+	// 1. Vblank prefetch at v=720..749 must guard top stripe [0, oy_end) without blocking lower stripes.
+	{
+		FakeCaptureRig rig;
+		rig.SetRasterBeacon(1, 720);
+		CpuHdmiWorker worker;
+		CpuHdmiRequest req;
+		req.action = CpuHdmiAction::start;
+		req.mode = CpuHdmiDeliveryMode::beam;
+		req.stripes = 4;
+		req.realtime = false;
+		req.poll_us = 20;
+		CpuHdmiStatus status;
+		assert(worker.Start(req, std::unique_ptr<CpuHdmiBackend>(new FakeCpuHdmiBackend(rig)), &status).ok());
+
+		rig.PublishCapture(0, 1, 720, 400, 0x00102030u);
+		rig.SetCaptureProgress(0, 1, true, 720, 400, 400);
+		for (int i = 0; i < 400 && worker.Status().frames_presented < 1; ++i)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+
+		rig.SetRasterBeacon(2, 720);
+		rig.WriteCaptureRows(1, 0, 400, 720, 0x00203040u);
+		rig.SetCaptureProgress(1, 2, true, 720, 400, 400);
+		rig.CommitCapture(1, 2, 720, 400);
+		for (int i = 0; i < 400 && (worker.Status().stripes_rendered < 7 || worker.Status().beam_waits < 1); ++i)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		const CpuHdmiStatus mid = worker.Status();
+		assert(mid.stripes_rendered == 7);
+		assert(mid.beam_waits >= 1);
+		assert(mid.frames_presented == 1);
+
+		rig.SetRasterBeacon(2, 200);
+		for (int i = 0; i < 400 && worker.Status().frames_presented < 2; ++i)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		const CpuHdmiStatus stopped = worker.Stop();
+		assert(stopped.frames_presented >= 2);
+		assert(stopped.min_beam_margin_lines > 0);
+	}
+
+	// 2. Dropping frame_valid (bit 30) on an already-picked in-progress frame must race cleanly.
+	for (auto mode : {CpuHdmiDeliveryMode::stripe, CpuHdmiDeliveryMode::beam}) {
+		FakeCaptureRig rig;
+		if (mode == CpuHdmiDeliveryMode::beam) rig.SetRasterBeacon(1, 300);
+		CpuHdmiWorker worker;
+		CpuHdmiRequest req;
+		req.action = CpuHdmiAction::start;
+		req.mode = mode;
+		req.stripes = 4;
+		req.realtime = false;
+		req.poll_us = 25;
+		CpuHdmiStatus status;
+		assert(worker.Start(req, std::unique_ptr<CpuHdmiBackend>(new FakeCpuHdmiBackend(rig)), &status).ok());
+
+		// First frame establishes active slot cleanly.
+		rig.PublishCapture(0, 1, 720, 400, 0x00102030u);
+		if (mode == CpuHdmiDeliveryMode::beam) rig.SetCaptureProgress(0, 1, true, 720, 400, 400);
+		for (int i = 0; i < 400 && worker.Status().frames_presented < 1; ++i)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+
+		// Pick frame seq=2 in progress at line 100 (stripe 0 ready, stripes 1..3 waiting), then clear frame_valid!
+		rig.WriteCaptureRows(1, 0, 120, 720, 0x00405060u);
+		rig.SetCaptureProgress(1, 2, true, 720, 400, 120);
+		for (int i = 0; i < 400 && worker.Status().stripes_rendered < 5; ++i)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		rig.SetCaptureProgress(1, 2, false, 720, 400, 120);
+		for (int i = 0; i < 400 && worker.Status().slot_races < 1; ++i)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		assert(worker.Status().slot_races >= 1);
+
+		const CpuHdmiStatus stopped = worker.Stop();
+		assert(stopped.state == "stopped");
+	}
+}
+
+void TestLinuxBackendTogglesPresenterSuppression()
+{
+	class FakeLinuxHardware final : public mister::Hardware {
+	public:
+		FakeLinuxHardware()
+		{
+			cap_fd = memfd_create("cpu-hdmi-cap-test", MFD_CLOEXEC);
+			scan_fd = memfd_create("cpu-hdmi-scan-test", MFD_CLOEXEC);
+			assert(cap_fd >= 0 && scan_fd >= 0);
+			assert(ftruncate(cap_fd, 0x01600000) == 0);
+			assert(ftruncate(scan_fd, 0x00800000) == 0);
+		}
+		~FakeLinuxHardware() override
+		{
+			if (cap_fd >= 0) close(cap_fd);
+			if (scan_fd >= 0) close(scan_fd);
+		}
+		void SetFaultSink(mister::HardwareFaultSink*) override {}
+		mister::HardwareResult LoadIdle() override { return {}; }
+		mister::Error ShareMenuWindow(int* out) override
+		{
+			*out = fcntl(scan_fd, F_DUPFD_CLOEXEC, 0);
+			return *out >= 0 ? mister::Error{} : mister::Error{ErrorCode::io_failed, "dup scan"};
+		}
+		mister::Error DuplicateNativeCaptureWindow(int* out) override
+		{
+			*out = fcntl(cap_fd, F_DUPFD_CLOEXEC, 0);
+			return *out >= 0 ? mister::Error{} : mister::Error{ErrorCode::io_failed, "dup cap"};
+		}
+		mister::Error SetCpuHdmiPresenterSuppressed(bool suppressed) override
+		{
+			history.push_back(suppressed);
+			if (fail_suppress) return {ErrorCode::io_failed, "injected suppress error"};
+			current = suppressed;
+			return {};
+		}
+		int cap_fd = -1;
+		int scan_fd = -1;
+		bool fail_suppress = false;
+		bool current = false;
+		std::vector<bool> history;
+	};
+
+	FakeLinuxHardware hw;
+	auto backend = mister::CreateLinuxCpuHdmiBackend(hw);
+	CpuHdmiMapping map;
+	assert(backend->Open(&map).ok());
+	assert(hw.current);
+	assert((hw.history == std::vector<bool>{true}));
+	backend->Close();
+	assert(!hw.current);
+	assert((hw.history == std::vector<bool>{true, false}));
+
+	hw.fail_suppress = true;
+	hw.history.clear();
+	assert(!backend->Open(&map).ok());
+	assert(!hw.current);
+	assert((hw.history == std::vector<bool>{true}));
 }
 
 } // namespace
@@ -745,6 +887,8 @@ int main()
 	TestWorkerBeamModeWithRasterBeaconAndPoll();
 	TestWorkerBeamModeFallbackWithoutBeacon();
 	TestWorkerBeamModeOutOfOrderSkipsHazardousStripe();
+	TestBeamPrefetchHazardAndFrameValidDrops();
+	TestLinuxBackendTogglesPresenterSuppression();
 	std::puts("cpu_hdmi_test: passed");
 	return 0;
 }

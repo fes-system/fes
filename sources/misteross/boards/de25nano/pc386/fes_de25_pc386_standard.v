@@ -192,6 +192,76 @@ module fes_de25_pc386_standard #(
             beacon_valid <= 1'b1;
         end
     end
+    // Explicit CPU-HDMI presenter suppression (MENU_CONTROL index=1, arg=1/0).
+    // Only suppresses pc386_presenter DDR fetches when CPU HDMI explicitly claims
+    // scanout ownership (never from ui_active alone, so Tenfoot surround and room
+    // overlays keep the machine picture visible behind alpha-0 cutouts).
+    localparam [6:0] MENU_CONTROL_OPCODE = 7'h14;
+    localparam [7:0] MENU_CONTROL_CPU_HDMI_INDEX = 8'd1;
+    localparam [15:0] MENU_CONTROL_QUIESCE_ARG = 16'd0;
+    localparam [15:0] MENU_ERROR_INVALID_ARGUMENT = 16'h0003;
+    localparam [15:0] MENU_ERROR_INVALID_STATE = 16'h0004;
+    wire cpu_hdmi_ctrl_req = display_request &&
+        display_opcode == MENU_CONTROL_OPCODE &&
+        display_index == MENU_CONTROL_CPU_HDMI_INDEX;
+    (* preserve, noprune, dont_merge *) reg cpu_hdmi_owns_scanout = 1'b0;
+    reg cpu_hdmi_resp_valid = 1'b0, cpu_hdmi_resp_error = 1'b0;
+    reg [15:0] cpu_hdmi_resp_data = 16'd0;
+    always @(posedge machine_clk or negedge machine_reset_n) begin
+        if (!machine_reset_n) begin
+            cpu_hdmi_owns_scanout <= 1'b0;
+            cpu_hdmi_resp_valid <= 1'b0;
+            cpu_hdmi_resp_error <= 1'b0;
+            cpu_hdmi_resp_data <= 16'd0;
+        end else if (exec_reset) begin
+            cpu_hdmi_owns_scanout <= 1'b0;
+            cpu_hdmi_resp_valid <= 1'b0;
+            cpu_hdmi_resp_error <= 1'b0;
+            cpu_hdmi_resp_data <= 16'd0;
+        end else begin
+            if (display_quiesced ||
+                (display_request && display_opcode == MENU_CONTROL_OPCODE &&
+                 display_index == 8'd0 && display_argument == MENU_CONTROL_QUIESCE_ARG))
+                cpu_hdmi_owns_scanout <= 1'b0;
+            if (!display_request) begin
+                cpu_hdmi_resp_valid <= 1'b0;
+            end else if (cpu_hdmi_ctrl_req && !cpu_hdmi_resp_valid) begin
+                cpu_hdmi_resp_valid <= 1'b1;
+                if (display_argument == 16'd0) begin
+                    cpu_hdmi_owns_scanout <= 1'b0;
+                    cpu_hdmi_resp_error <= 1'b0;
+                    cpu_hdmi_resp_data <= 16'd0;
+                end else if (display_argument == 16'd1) begin
+                    if (display_quiesced) begin
+                        cpu_hdmi_resp_error <= 1'b1;
+                        cpu_hdmi_resp_data <= MENU_ERROR_INVALID_STATE;
+                    end else begin
+                        cpu_hdmi_owns_scanout <= 1'b1;
+                        cpu_hdmi_resp_error <= 1'b0;
+                        cpu_hdmi_resp_data <= 16'd0;
+                    end
+                end else begin
+                    cpu_hdmi_resp_error <= 1'b1;
+                    cpu_hdmi_resp_data <= MENU_ERROR_INVALID_ARGUMENT;
+                end
+            end
+        end
+    end
+    wire display_forward_request = display_request && !cpu_hdmi_ctrl_req;
+    wire display_mux_response_valid = cpu_hdmi_ctrl_req ? cpu_hdmi_resp_valid : response_valid;
+    wire display_mux_response_error = cpu_hdmi_ctrl_req ? cpu_hdmi_resp_error : response_error;
+    wire [15:0] display_mux_response_data = cpu_hdmi_ctrl_req ? cpu_hdmi_resp_data : response_data;
+    (* preserve, noprune, async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] cpu_hdmi_owns_sync = 2'b00;
+    (* preserve, noprune *) reg suppress_presenter_pixel = 1'b0;
+    always @(posedge pixel_clk) begin
+        if (!pixel_reset_n) begin
+            cpu_hdmi_owns_sync <= 2'b00;
+            suppress_presenter_pixel <= 1'b0;
+        end else begin
+            cpu_hdmi_owns_sync <= {cpu_hdmi_owns_sync[0], cpu_hdmi_owns_scanout};
+            suppress_presenter_pixel <= cpu_hdmi_owns_sync[1] && ui_active;
+        end
+    end
     /* verilator lint_off PINCONNECTEMPTY */
     pc386_system system (
         .clk(machine_clk), .pixel_clk(pixel_clk), .pixel_locked(pixel_reset_n),
@@ -200,14 +270,11 @@ module fes_de25_pc386_standard #(
         .p0_reset(p0_reset), .p1_reset(p1_reset), .p2_reset(p2_reset),
         .video(machine_video), .sample(audio_sample), .status(), .debug_valid(), .debug_byte(),
         .display_request(display_request), .display_opcode(display_opcode), .display_index(display_index),
-        .display_argument(display_argument), .display_response_valid(response_valid),
-        .display_response_error(response_error), .display_response_data(response_data),
+        .display_argument(display_argument), .display_response_valid(display_mux_response_valid),
+        .display_response_error(display_mux_response_error), .display_response_data(display_mux_response_data),
         .display_quiesced(display_quiesced),
-        // Presenter DDR suppression stays off: ui_active is also set by the Tenfoot surround and
-        // room overlays, which cut the machine picture out of the session plane with alpha 0.
-        // Suppressing on ui_active blanked that picture. Re-enable only with an explicit
-        // CPU-HDMI scanout-ownership control.
-        .suppress_presenter(1'b0), .beacon_valid(beacon_valid), .beacon_word(beacon_word),
+        // Suppress presenter DDR fetches only while CPU HDMI explicitly owns the active session plane.
+        .suppress_presenter(suppress_presenter_pixel), .beacon_valid(beacon_valid), .beacon_word(beacon_word),
         .p0_address(p0_address), .p0_burstcount(p0_burstcount), .p0_read(p0_read), .p0_write(p0_write),
         .p0_writedata(p0_writedata), .p0_byteenable(p0_byteenable), .p0_waitrequest(p0_waitrequest),
         .p0_readdata(p0_readdata), .p0_readdatavalid(p0_readdatavalid),
@@ -288,7 +355,7 @@ module fes_de25_pc386_standard #(
         .COMPLETE_FRAME_ACK(1'b0)) display (
         .clk_sys(machine_clk), .pixel_clk(pixel_clk), .reset_n(pixel_reset_n), .exec_reset(exec_reset),
         .clock_fault(display_clock_fault), .display_ready(video_ready), .stream_ready(stream_ready),
-        .machine(machine_video), .request(display_request), .opcode(display_opcode),
+        .machine(machine_video), .request(display_forward_request), .opcode(display_opcode),
         .index(display_index), .argument(display_argument), .response_valid(response_valid),
         .response_error(response_error), .response_data(response_data), .quiesced_sys(display_quiesced),
         .video(video), .ui_active(ui_active), .locked(), .faulted(display_faulted),

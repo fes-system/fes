@@ -2762,9 +2762,18 @@ static void TestCpuHdmiRuntimeLifecycle()
 			for (unsigned i = 0; i < 2; ++i)
 				mapping->scanout_slots[i] = rig_.scan.data() + i * kScanSlotWords;
 			rig_.closed.store(false);
-			return {};
+			const mister::Error err = hw_.SetCpuHdmiPresenterSuppressed(true);
+			if (err.ok()) suppressed_ = true;
+			return err;
 		}
-		void Close() override { rig_.closed.store(true); }
+		void Close() override
+		{
+			if (suppressed_) {
+				suppressed_ = false;
+				(void)hw_.SetCpuHdmiPresenterSuppressed(false);
+			}
+			rig_.closed.store(true);
+		}
 		mister::Error BackSlot(std::uint8_t* slot) override { return hw_.MenuBackSlot(slot); }
 		mister::Error Present(std::uint8_t slot, std::uint32_t poll_us, mister::MenuDisplayInfo* info) override
 		{
@@ -2773,6 +2782,7 @@ static void TestCpuHdmiRuntimeLifecycle()
 	private:
 		mister::Hardware& hw_;
 		Rig& rig_;
+		bool suppressed_ = false;
 	};
 
 	mister_test::FakeHardware hardware;
@@ -2814,7 +2824,12 @@ static void TestCpuHdmiRuntimeLifecycle()
 	assert(runtime.LoadCore("/fixture", pkg).ok());
 	const auto gen = runtime.status().generation;
 
-	// Start opens session display automatically and runs worker.
+	// Showing the session display alone (Tenfoot surround / room overlay) must NOT suppress presenter.
+	assert(runtime.SetSessionDisplay(pkg, gen, true, false).ok());
+	assert(!hardware.cpu_hdmi_presenter_suppressed);
+	assert(hardware.presenter_suppress_history.empty());
+
+	// Start runs CPU HDMI worker and enables presenter suppression.
 	assert(runtime.CpuHdmi(req, &st).ok());
 	assert(st.state == "running");
 	assert(st.mode == mister::CpuHdmiDeliveryMode::stripe);
@@ -2822,6 +2837,7 @@ static void TestCpuHdmiRuntimeLifecycle()
 	assert(st.crt == mister::CpuHdmiCrtMode::scanlines);
 	assert(runtime.status().menu_display.available);
 	assert(!runtime.status().menu_display.launcher_focus);
+	assert(hardware.cpu_hdmi_presenter_suppressed);
 
 	// External menu operations must be rejected while CPU HDMI owns session display.
 	std::unique_ptr<mister::MenuFrame> ext_frame;
@@ -2841,10 +2857,11 @@ static void TestCpuHdmiRuntimeLifecycle()
 	}
 	assert(st.frames_presented >= 1);
 
-	// Taking launcher focus stops CPU HDMI cleanly and closes backend before switching focus.
+	// Taking launcher focus stops CPU HDMI cleanly and clears presenter suppression before switching focus.
 	assert(runtime.SetSessionDisplay(pkg, gen, true, true).ok());
 	assert(runtime.status().menu_display.launcher_focus);
 	assert(rig.closed.load());
+	assert(!hardware.cpu_hdmi_presenter_suppressed);
 	{
 		mister::CpuHdmiRequest status_req;
 		status_req.action = mister::CpuHdmiAction::status;
@@ -2852,12 +2869,15 @@ static void TestCpuHdmiRuntimeLifecycle()
 		assert(st.state == "stopped");
 	}
 
-	// Returning to machine focus allows restarting CPU HDMI, and Stop() retires it cleanly.
+	// Returning to machine focus allows restarting CPU HDMI, and Stop() retires it and clears suppression.
 	assert(runtime.SetSessionDisplay(pkg, gen, true, false).ok());
 	assert(runtime.CpuHdmi(req, &st).ok());
 	assert(st.state == "running");
+	assert(hardware.cpu_hdmi_presenter_suppressed);
 	assert(runtime.Stop().ok());
 	assert(rig.closed.load());
+	assert(!hardware.cpu_hdmi_presenter_suppressed);
+	assert((hardware.presenter_suppress_history == std::vector<bool>{true, false, true, false}));
 	{
 		mister::CpuHdmiRequest status_req;
 		status_req.action = mister::CpuHdmiAction::status;
