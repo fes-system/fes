@@ -134,6 +134,10 @@ the existing MENU interfaces. The Dreamcast bus and JTAG loader reach only
 FPGA-side LPDDR4 bank B. The HPS and its Linux-managed DMA routes come from
 the standard managed shell.
 
+The managed Dreamcast recipe uses High density packing to give the dense
+build more placement room. It records that Fitter setting in the package
+build identity and keeps the existing clock and timing signoff requirements.
+
 The build retains the fitted SOF, HPS-first split, core RBF and reports under
 `BUILD_DIR/fit-managed/managed/combined/hps`. With `MANAGED_PACKAGE=1` and
 `BUILD_DIR` inside `sources/misteross`, the standard MENU timing and signoff
