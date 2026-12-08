@@ -364,6 +364,8 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
 
 
 def build(args, scanout, archive, output):
+    if args.aica_wet_dsp and (args.package or args.action == "build"):
+        raise ValueError("experimental wet DSP supports project and synthesis only")
     repository, revision = menu.require_clean_source(ROOT, pinned_inputs=(RECIPE, menu.ABI))
     if args.package and not output.is_relative_to(ROOT):
         raise ValueError("a managed package build must remain inside misteross")
@@ -449,7 +451,8 @@ def build(args, scanout, archive, output):
             raise ValueError("managed Dreamcast timing/signoff did not admit a package; retained timing.json")
         if (menu.require_clean_source(ROOT, pinned_inputs=(RECIPE, menu.ABI)) != (repository, revision) or
                 build_record(scanout, repository, revision, identities, execution, args.seed, args.gdrom, args.live_video,
-                             args.wip, native_aica=args.native_aica, aica_sdram=args.aica_sdram) != record):
+                             args.wip, native_aica=args.native_aica, aica_sdram=args.aica_sdram,
+                             aica_audio=args.aica_audio, aica_wet_dsp=args.aica_wet_dsp) != record):
             raise ValueError("Dreamcast build source changed during fitting")
         payload = output / "core.rbf"
         shutil.copyfile(selected / "combined/hps/linux-boot.core.rbf", payload)
@@ -458,6 +461,7 @@ def build(args, scanout, archive, output):
 
 
 def package_manifest(record, payload, *, wip, live_video):
+    signoff.record_audio(json.loads(record))
     manifest = tomllib.loads(menu.manifest(record, payload).decode())
     if wip:
         manifest["core"].update(id="fes.dreamcast", system="dc", name="Dreamcast (DE25 WIP)", version="0.1.0",
@@ -472,7 +476,7 @@ def package_manifest(record, payload, *, wip, live_video):
     return encode_manifest(manifest)
 
 
-def main():
+def parse_args(argv=None):
     parser = ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("project", "build", "synth"))
     parser.add_argument("--output", required=True, type=Path)
@@ -485,19 +489,23 @@ def main():
     parser.add_argument("--native-aica", action="store_true", help="Enable the fabric ARM/AICA boot endpoint")
     parser.add_argument("--aica-sdram", action="store_true", help="Route the fabric AICA wave memory to board SDRAM")
     parser.add_argument("--aica-wet-dsp", action="store_true", help="Enable experimental wet DSP in the audio diagnostic only")
-    parser.add_argument("--aica-audio", action="store_true", help="Enable the live stereo AICA synthesis profile")
+    parser.add_argument("--aica-audio", action="store_true", help="Enable verified dry AICA stereo in the managed Dreamcast build")
     parser.add_argument("--live-video", action="store_true", help="Enable Bank B RGB565 live HDMI scanout")
     parser.add_argument("--wip", action="store_true", help="Build the opt-in fes.dreamcast WIP profile")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     if args.aica_wet_dsp and not args.aica_audio:
         parser.error("--aica-wet-dsp requires --aica-audio")
-    if args.aica_audio and (args.action == "build" or args.package or not (args.wip and args.aica_sdram)):
-        parser.error("--aica-audio supports project and synthesis with --wip --aica-sdram until clock signoff is qualified")
+    if args.aica_wet_dsp and (args.action == "build" or args.package):
+        parser.error("--aica-wet-dsp supports project and synthesis only")
+    if args.aica_audio and not (args.wip and args.aica_sdram and args.native_aica):
+        parser.error("--aica-audio requires --wip --native-aica --aica-sdram")
+    if args.aica_audio and args.package and args.action != "build":
+        parser.error("an AICA audio package requires the build action")
     if args.action == "synth" and not args.aica_audio:
         parser.error("synth is for the --aica-audio diagnostic")
     if args.wip:
         args.gdrom = args.live_video = True
-        args.package = not args.aica_audio
+        args.package = not args.aica_audio or args.action == "build"
     if args.live_video and not args.gdrom:
         parser.error("--live-video requires --gdrom for the guest display timing")
     if args.native_aica and not args.gdrom:
@@ -506,6 +514,11 @@ def main():
         parser.error("--aica-sdram requires --native-aica")
     if not 1 <= args.seed < 2**31:
         parser.error("the fitter seed must be a positive 32-bit signed integer")
+    return args
+
+
+def main():
+    args = parse_args()
     scanout = menu.scanout(ROOT)
     output, archive = args.output.resolve(), args.vendor_archive.resolve()
     if args.action in ("build", "synth"):

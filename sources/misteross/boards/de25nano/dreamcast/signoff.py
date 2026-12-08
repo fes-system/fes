@@ -943,6 +943,7 @@ def verify_reviewed_source(project, name, expected):
 
 def record_audio(record):
     parameters = record['parameters']
+    require('dreamcast_aica_wet_dsp' not in parameters, 'experimental wet DSP cannot be packaged')
     if 'dreamcast_audio' not in parameters:
         return False
     expected = {

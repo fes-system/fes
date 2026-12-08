@@ -78,9 +78,9 @@ erase, and both VRAM aliases with byte strobes at the end of the 8 MiB window. C
 by channel-2 DMA, and use `BIOS_FRAMES` and `BIOS_FRAME_OUT` to record and verify
 framebuffer output.
 
-## Opt-in AICA stereo audio synthesis
+## Opt-in AICA stereo audio
 
-The managed `project` and `synth` commands accept `--aica-audio` in the
+The managed `project`, `synth` and `build` commands accept `--aica-audio` in the
 `--wip --native-aica --aica-sdram` configuration. This routes the native
 AICA dry mixer through a stereo rate converter and the DE25 HDMI I²S
 serializer. The mixer-visible configuration words are mirrored into two
@@ -106,11 +106,11 @@ python3 sources/misteross/boards/de25nano/dreamcast/managed.py synth \
 ```
 
 The synthesis command retains its input identity and Quartus reports,
-and produces no fitted or loadable artifact. The audio profile is not
-available for packaging until the new PLL, PCM crossings, and routed
-receiver setup and hold have been qualified. The default managed WIP
-profile still selects the silent path. The current dry path does not
-implement the AICA effects DSP.
+and produces no fitted or loadable artifact. A managed build runs the
+normal fitter and package checks, including the audio PLL, PCM crossings,
+and routed receiver setup and hold; it exports a package only if they pass.
+The default managed WIP profile still selects the silent path. The current
+dry path does not implement the AICA effects DSP.
 
 ## Headless board readback
 

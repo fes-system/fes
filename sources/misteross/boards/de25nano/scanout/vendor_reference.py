@@ -161,15 +161,31 @@ def validate_project(project, expected, core_id, *, standard_core=False):
             'hardware_acceptance': False}
 
 
-def output_findings(drc, *, timed_video=False):
+def output_findings(drc, *, timed_video=False, dreamcast_stereo=False):
+    require(not dreamcast_stereo or timed_video, 'Dreamcast stereo requires fitted HDMI video timing')
     sections = [s for s in re.split(r'(?m)^Status:\s*', drc)[1:]
                 if re.search(r'^; TMC-20012 - [^;]+;', s, re.M)]
     require(len(sections) == 1, 'missing/ambiguous output finding detail')
-    rows = [[c.strip() for c in line.split(';')[1:-1]] for line in sections[0].splitlines() if line.startswith(';')]
-    require(['Port', 'Reason', 'Waived'] in rows, 'missing output finding columns')
-    rows = [r for r in rows if len(r) == 3 and r[0] != 'Port']
+    if dreamcast_stereo:
+        lines = [line.strip() for line in sections[0].splitlines() if line.lstrip().startswith(';')]
+        require(all(line.endswith(';') for line in lines), 'malformed Dreamcast output finding row')
+        rows = [[cell.strip() for cell in line.split(';')[1:-1]] for line in lines]
+        titles = [row for row in rows if len(row) == 1 and row[0].startswith('TMC-20012 - ')]
+        header = ['Port', 'Reason', 'Waived']
+        require(len(titles) == 1 and rows[:2] == [titles[0], header] and
+                all(len(row) == 3 and row != header for row in rows[2:]),
+                'malformed Dreamcast output finding table')
+        rows = rows[2:]
+    else:
+        rows = [[c.strip() for c in line.split(';')[1:-1]] for line in sections[0].splitlines() if line.startswith(';')]
+        require(['Port', 'Reason', 'Waived'] in rows, 'missing output finding columns')
+        rows = [r for r in rows if len(r) == 3 and r[0] != 'Port']
     from boards.de25nano.scanout.video_outputs import PORTS
     expected = OUTPUTS - PORTS if timed_video else OUTPUTS
+    if dreamcast_stereo:
+        # Its source-synchronous I2S and LRCLK are timed as data. The
+        # returned vendor DRC row is only for the forwarded SCLK itself.
+        expected = expected | {'HDMI_SCLK'}
     require(len(rows) == len(expected) and {r[0] for r in rows} == expected and
             all(r[1] == 'No output delay was set on the output port.' and not r[2] for r in rows),
             'only the selected vendor-reference output findings are covered')

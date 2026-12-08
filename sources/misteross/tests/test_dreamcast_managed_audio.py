@@ -1,0 +1,113 @@
+"""Exercise the Dreamcast dry audio opt-in without running Quartus."""
+
+from contextlib import ExitStack, nullcontext, redirect_stderr, redirect_stdout
+from io import StringIO
+from pathlib import Path
+import sys
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from boards.de25nano.dreamcast import build as dreamcast
+
+# managed.py also runs as a script. Restore only its sibling alias so
+# all other imports retain their identity in the shared test interpreter.
+_missing = object()
+_previous_build = sys.modules.get('build', _missing)
+sys.modules['build'] = dreamcast
+try:
+    from boards.de25nano.dreamcast import managed
+finally:
+    if _previous_build is _missing:
+        sys.modules.pop('build', None)
+    else:
+        sys.modules['build'] = _previous_build
+
+
+class ManagedDryAudio(unittest.TestCase):
+    def arguments(self, action, stereo=True, extra=()):
+        flags = ['--wip', '--native-aica', '--aica-sdram', '--aica-audio'] if stereo else []
+        return [action, '--output', 'unused', '--vendor-archive', 'unused', *flags, *extra]
+
+    def test_only_ordinary_build_packages_the_dry_audio_profile(self):
+        for action in ('project', 'synth', 'build'):
+            with self.subTest(action=action):
+                args = managed.parse_args(self.arguments(action))
+                self.assertEqual(args.package, action == 'build')
+                self.assertTrue(args.gdrom and args.live_video and args.aica_sdram and args.aica_audio)
+        self.assertTrue(managed.parse_args(self.arguments('build', False, ['--wip'])).package)
+        self.assertFalse(managed.parse_args(self.arguments('build', False)).package)
+        with redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+            managed.parse_args(self.arguments('synth', extra=['--package']))
+
+    def test_wet_allowed_only_as_project_or_synthesis(self):
+        wet = ['--aica-wet-dsp']
+        for action in ('project', 'synth'):
+            args = managed.parse_args(self.arguments(action, extra=wet))
+            self.assertTrue(args.aica_wet_dsp)
+            self.assertFalse(args.package)
+        for args in (self.arguments('build', extra=wet), self.arguments('synth', extra=wet + ['--package'])):
+            with self.subTest(args=args), redirect_stderr(StringIO()), self.assertRaises(SystemExit):
+                managed.parse_args(args)
+        args = managed.parse_args(self.arguments('synth', extra=wet))
+        args.package = True
+        with patch.object(managed.menu, 'require_clean_source') as preflight:
+            with self.assertRaisesRegex(ValueError, 'wet DSP supports project and synthesis only'):
+                managed.build(args, None, None, None)
+            preflight.assert_not_called()
+
+    def test_package_recomputes_same_audio_record_and_obeys_admission(self):
+        for allowed in (False, True):
+            with self.subTest(admitted=allowed), tempfile.TemporaryDirectory() as temp, ExitStack() as stack:
+                root = Path(temp)
+                output = root / 'out'
+                selected = output / 'managed'
+                project = selected / 'combined/hps/project'
+                local = project / 'dreamcast'
+                local.mkdir(parents=True)
+                (project.parent / 'linux-boot.core.rbf').write_bytes(b'diagnostic test fixture')
+                tools = {'quartus': root / 'quartus_sh', 'qsys': root / 'qsys-script'}
+                hps = SimpleNamespace(run_logged=lambda *_, **__: None)
+                scanout = SimpleNamespace(generate=lambda *_, **__: None, compile_project=lambda *_, **__: None)
+                identity = {'quartus': '26.3 sha256:0000'}
+                record = b'{"parameters": {}, "source_inputs": {}}'
+                query = {'clock': 'dreamcast_guest|fabric_pll|machine_pll_outclk0'}
+                clock_checks = [{'clock': clock, 'type': kind} for clock in
+                                (query['clock'], 'dreamcast_guest|fabric_pll|machine_pll_outclk1', 'DRAM_CLK')
+                                for kind in ('Setup', 'Hold')]
+                baseline = {'all_reported_timing_pass': True, 'timing_checks': clock_checks}
+                replacements = ((managed, 'ROOT', root), (managed.dreamcast, 'quartus_lease', lambda *_, **__: nullcontext()))
+                for obj, attr, value in replacements:
+                    stack.enter_context(patch.object(obj, attr, value))
+                for obj, attr, value in (
+                    (managed.menu, 'require_clean_source', ('repository', 'revision')),
+                    (managed.menu, 'authenticate_tools', (tools, identity)),
+                    (managed.menu, 'execution_environment', {}), (managed.menu, 'execution_inputs', {}),
+                    (managed.menu, 'controlled_environment', nullcontext()),
+                    (managed, 'build_identity', 'identity'),
+                    (managed, 'prepare', (scanout, selected, None, hps, None, local)),
+                    (managed, 'verify_gdrom_route', None), (managed.signoff, 'verify_project_sources', None),
+                    (managed.menu.async_inputs, 'collect', 'review'), (managed.signoff, 'collect', None),
+                    (managed, 'package_manifest', 'manifest'),
+                ):
+                    stack.enter_context(patch.object(obj, attr, return_value=value))
+                records = stack.enter_context(patch.object(managed, 'build_record', return_value=record))
+                export = stack.enter_context(patch.object(managed, 'export_package', return_value='package.rbf'))
+                timing = stack.enter_context(patch.object(managed.menu, 'timing_evidence', side_effect=(
+                    baseline, {'package_timing_admission': allowed})))
+                args = managed.parse_args(self.arguments('build'))
+                if allowed:
+                    with redirect_stdout(StringIO()):
+                        managed.build(args, scanout, root / 'vendor.zip', output)
+                    self.assertEqual(records.call_count, 2)
+                    self.assertEqual(records.call_args_list[0], records.call_args_list[1])
+                    export.assert_called_once()
+                else:
+                    with self.assertRaisesRegex(ValueError, 'did not admit a package'):
+                        managed.build(args, scanout, root / 'vendor.zip', output)
+                    export.assert_not_called()
+                for call in records.call_args_list:
+                    self.assertIs(call.kwargs['aica_audio'], True)
+                    self.assertIs(call.kwargs['aica_wet_dsp'], False)
+                self.assertEqual(timing.call_args_list[-1].kwargs, {'async_review': 'review'})

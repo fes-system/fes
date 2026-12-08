@@ -42,7 +42,7 @@ class DreamcastWetProfileTests(unittest.TestCase):
         args = ["managed.py", action, "--output", "unused-result", "--vendor-archive", "unused-vendor.zip",
                 "--wip", "--native-aica", "--aica-sdram", *flags]
         with patch.object(sys, "argv", args), patch.object(managed.menu, "scanout") as scanout, \
-                patch.object(managed, "build") as synth, patch.object(managed, "prepare") as project, \
+                patch.object(managed, "build") as compile_, patch.object(managed, "prepare") as project, \
                 patch.object(managed.subprocess, "check_output", return_value="1" * 40), \
                 redirect_stderr(StringIO()) as stderr:
             if error is not None:
@@ -51,21 +51,21 @@ class DreamcastWetProfileTests(unittest.TestCase):
                 self.assertEqual(stopped.exception.code, 2)
                 self.assertIn(error, stderr.getvalue())
                 scanout.assert_not_called()
-                synth.assert_not_called()
+                compile_.assert_not_called()
                 project.assert_not_called()
                 return
             managed.main()
             scanout.assert_called_once_with(managed.ROOT)
-            if action == "synth":
-                synth.assert_called_once()
+            if action in {"synth", "build"}:
+                compile_.assert_called_once()
                 project.assert_not_called()
-                selected = synth.call_args.args[0]
+                selected = compile_.call_args.args[0]
                 self.assertTrue(selected.aica_audio)
-                self.assertFalse(selected.package)
+                self.assertEqual(selected.package, action == "build")
                 self.assertTrue(selected.gdrom and selected.live_video)
                 return selected.aica_wet_dsp
             project.assert_called_once()
-            synth.assert_not_called()
+            compile_.assert_not_called()
             self.assertTrue(project.call_args.kwargs["aica_audio"])
             self.assertTrue(project.call_args.kwargs["wip"])
             return project.call_args.kwargs["aica_wet_dsp"]
@@ -77,9 +77,10 @@ class DreamcastWetProfileTests(unittest.TestCase):
                 self.assertTrue(self.invoke(action, ["--aica-audio", "--aica-wet-dsp"]))
                 self.invoke(action, ["--aica-wet-dsp"], "--aica-wet-dsp requires --aica-audio")
                 self.invoke(action, ["--aica-audio", "--aica-wet-dsp", "--package"],
-                            "--aica-audio supports project and synthesis")
+                            "--aica-wet-dsp supports project and synthesis only")
+        self.assertFalse(self.invoke("build", ["--aica-audio"]))
         self.invoke("build", ["--aica-audio", "--aica-wet-dsp"],
-                    "--aica-audio supports project and synthesis")
+                    "--aica-wet-dsp supports project and synthesis only")
 
     def test_canonical_record_changes_only_wet_source_closure_and_policy(self):
         scanout = Mock()
