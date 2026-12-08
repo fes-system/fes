@@ -170,6 +170,24 @@ module fes_holly_bin (
         endcase
     end
 
+    wire walk_accept = state == WALK && ready;
+    wire walk_restart = resumed && (!safe_to_resume || rdata[31:28] != 4'hf);
+    wire set_slot_head = (state == MASK && 4'(tri_index)+4'd3 == strip_size) ||
+                         (walk_accept && walk_restart);
+    wire set_slot_tail = state == LOOKUP && safe_to_resume && cached.live && cached.tag == tail_tag;
+    wire set_slot_link = walk_accept && !walk_restart && rdata[31:28] != 4'hf && rdata[31:29] == 7;
+    wire set_slot_block = state == LINK && valid && ready;
+    wire set_slot_next = (state == APPEND && ready) ||
+                         (walk_accept && !walk_restart && rdata[31:28] != 4'hf && rdata[31:29] != 7);
+    wire update_slot = !reset && !init && !continuation &&
+                       (set_slot_head || set_slot_tail || set_slot_link || set_slot_block || set_slot_next);
+    wire [23:0] slot_value = ({24{set_slot_head}} & tile_head) |
+                             ({24{set_slot_tail}} & {1'b0,opb_page,cached.word_offset,2'b0}) |
+                             ({24{set_slot_link}} & {1'b0,rdata[22:2],2'b00}) |
+                             ({24{set_slot_block}} & new_block) |
+                             ({24{set_slot_next}} & (slot + 24'd4));
+    always_ff @(posedge clk) if (update_slot) slot <= slot_value;
+
     always_ff @(posedge clk) begin
         progress <= 0;
         if (reset) begin
@@ -257,7 +275,6 @@ module fes_holly_bin (
                 mask_bits[5-tri_index] <= intersects;
                 tri_index <= tri_index + 1'b1;
                 if (4'(tri_index)+4'd3 == strip_size) begin
-                    slot <= tile_head;
                     slot_index <= 0;
                     resumed <= 0;
                     if (!intersects && mask_bits == 0) state <= ADVANCE;
@@ -266,7 +283,6 @@ module fes_holly_bin (
             end
             LOOKUP: begin
                 if (safe_to_resume && cached.live && cached.tag == tail_tag) begin
-                    slot <= {1'b0,opb_page,cached.word_offset,2'b0};
                     slot_index <= cached.index_in_block;
                     resumed <= 1;
                 end
@@ -276,7 +292,6 @@ module fes_holly_bin (
                 if (resumed && (!safe_to_resume || rdata[31:28] != 4'hf)) begin
                     // A write can arrive while the tail read is outstanding.
                     // Drain that read before restarting at the physical head.
-                    slot <= tile_head;
                     slot_index <= 0;
                     resumed <= 0;
                 end else if (rdata[31:28] == 4'hf) begin
@@ -284,10 +299,8 @@ module fes_holly_bin (
                         state <= LINK;
                     else state <= APPEND;
                 end else if (rdata[31:29] == 7) begin
-                    slot <= {1'b0,rdata[22:2],2'b00};
                     slot_index <= 0;
                 end else begin
-                    slot <= slot + 4;
                     slot_index <= slot_index + 1'b1;
                 end
             end
@@ -295,12 +308,10 @@ module fes_holly_bin (
             else if (ready) begin
                 next_opb <= new_cursor;
                 progress <= 1;
-                slot <= new_block;
                 slot_index <= 0;
                 state <= APPEND;
             end
             APPEND: if (ready) begin
-                slot <= slot + 4;
                 slot_index <= slot_index + 1'b1;
                 state <= TERMINATE;
             end
