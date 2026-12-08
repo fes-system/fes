@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <iostream>
 #include <stdexcept>
 #include <utility>
@@ -22,6 +24,7 @@ struct Guest {
     unsigned clocks=0, response_at=0, acks=0, pulses=0, writes=0, io_writes=0;
     bool previous_strobe=false, reading_operand=false;
     bool dma_accepted=false, block_writes=false, block_operand_read=false;
+    bool free_bus=false;                        // no periodic waitrequest
     unsigned string_clocks=0;                   // clocks a fast REP MOVSD admission was open
     std::vector<std::array<unsigned,3>> vga;    // accepted VGA stores: word address, data, lanes
     uint8_t dma_data=0;
@@ -48,7 +51,7 @@ struct Guest {
     void tick() {
         check(++clocks<20000,"guest timeout");
         cpu.clk=0;
-        cpu.av_wait=(clocks%7)==0 || (block_writes && cpu.av_write);
+        cpu.av_wait=(!free_bus && (clocks%7)==0) || (block_writes && cpu.av_write);
         cpu.av_rvalid=!beats.empty() && response_at<=clocks;
         if (cpu.av_rvalid) {
             for (unsigned i=0;i<4;i++) cpu.av_rdata[i]=beats.front()[i];
@@ -619,6 +622,73 @@ void put_code(Guest& m, unsigned address, const std::vector<uint8_t>& code) {
     std::copy(code.begin(),code.end(),m.ram.begin()+address);
 }
 // What the instruction does to memory, one dword at a time in address order.
+// Clocks each instruction of a warm loop body takes to retire after its
+// predecessor, in flat paged mode with every x87 exception masked and no
+// bus backpressure. The operands are 1.5f, 2.25f and the double 3.125 at
+// 7080h; results go to 7090h and up.
+struct X87Step { std::vector<uint8_t> code; unsigned clocks; const char *name; };
+struct X87Run { std::vector<unsigned> clocks; std::array<unsigned,8> stored; unsigned eax; };
+X87Run x87_run(const std::vector<X87Step>& body, unsigned operands=0x7080) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000;
+    paged_packet_entry(m,start);
+    std::vector<uint8_t> code{0xdb,0xe3,0xbb,uint8_t(operands),uint8_t(operands>>8),0,0,0xb9,3,0,0,0}; // FNINIT; MOV EBX,operands; MOV ECX,3
+    const unsigned top=code.size();
+    for (auto& step : body) code.insert(code.end(),step.code.begin(),step.code.end());
+    code.push_back(0x49);                                       // DEC ECX
+    code.push_back(0x75); code.push_back(uint8_t(top-(code.size()+1))); // JNZ top
+    code.push_back(0xf4);
+    check(code.size()<=0x80,"x87 timing loop does not fit");
+    put_code(m,start,code);
+    const float a=1.5f, b=2.25f; const double c=3.125;
+    uint32_t bits; uint64_t wide;
+    memcpy(&bits,&a,4); m.put_dword(operands,bits);
+    memcpy(&bits,&b,4); m.put_dword(operands+4,bits);
+    memcpy(&wide,&c,8); m.put_dword(operands+8,uint32_t(wide)); m.put_dword(operands+12,uint32_t(wide>>32));
+    m.until([&]{return m.cpu.pc==start;});
+    m.free_bus=true;
+    std::vector<unsigned> retired_at;
+    for (unsigned clock=0;clock<2000 && !m.cpu.stopped;++clock) {
+        m.tick();
+        for (unsigned n=0;n<m.cpu.retire_count;++n) retired_at.push_back(clock);
+    }
+    const unsigned per_pass=body.size()+2;
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && retired_at.size()==3+3*per_pass,"x87 timing loop did not complete");
+    for (unsigned n=0;n<40;++n) m.tick();                      // let the last store reach the bus
+    X87Run run;
+    // The last pass runs from resident lines with a trained branch.
+    const unsigned first=3+2*per_pass;
+    for (unsigned n=0;n<body.size();++n) run.clocks.push_back(retired_at[first+n]-retired_at[first+n-1]);
+    for (unsigned n=0;n<8;++n) run.stored[n]=m.dword(operands+16+4*n);
+    run.eax=m.reg(0);
+    return run;
+}
+unsigned float_bits(float value) { uint32_t bits; memcpy(&bits,&value,4); return bits; }
+void x87_instruction_clocks() {
+    const std::vector<X87Step> body{
+        {{0xd9,0x03},5,"FLD m32 after a branch"}, {{0xd8,0x4b,0x04},3,"FMUL m32"},
+        {{0xdc,0x43,0x08},12,"FADD m64 of a product"}, {{0xd9,0x5b,0x10},9,"FSTP m32 of a sum"},
+        {{0xd9,0x03},3,"FLD m32"}, {{0xd9,0x43,0x04},3,"FLD m32"}, {{0xd9,0xc9},1,"FXCH"},
+        {{0xdd,0x5b,0x18},7,"FSTP m64"}, {{0xd9,0x5b,0x14},3,"FSTP m32"},
+        {{0xd9,0x03},3,"FLD m32"}, {{0xd9,0xc0},1,"FLD ST0"}, {{0xdd,0xd9},1,"FSTP ST1"},
+        {{0xd8,0x0b},3,"FMUL m32"}, {{0xdf,0xe0},9,"FNSTSW AX after a multiply"},
+        {{0xd8,0x5b,0x04},3,"FCOMP m32"}, {{0xdf,0xe0},9,"FNSTSW AX after a compare"},
+        {{0xd9,0x03},3,"FLD m32"}, {{0xd8,0x4b,0x04},3,"FMUL m32"}, {{0xd8,0x03},9,"FADD m32 of a product"},
+        {{0xd9,0x5b,0x10},9,"FSTP m32 of a sum"}};
+    const auto run=x87_run(body);
+    const double stored=1.5; uint64_t wide; memcpy(&wide,&stored,8);
+    check(run.stored[0]==float_bits(4.875f) && run.stored[1]==float_bits(2.25f) &&
+          run.stored[2]==uint32_t(wide) && run.stored[3]==uint32_t(wide>>32) && (run.eax&0xffff)==0x4000,
+          "x87 timing loop computed the wrong values");
+    bool exact=true;
+    for (unsigned n=0;n<body.size();++n) if (run.clocks[n]!=body[n].clocks) {
+        std::cerr<<"x87 clocks: "<<body[n].name<<" (step "<<n<<") took "<<run.clocks[n]<<", expected "<<body[n].clocks<<"\n";
+        exact=false;
+    }
+    check(exact,"warm x87 instructions did not take their pinned clocks");
+}
+
 void model_movsd(std::vector<uint8_t>& ram, unsigned src, unsigned dst, unsigned count) {
     for (unsigned n=0;n<count;++n) {
         const std::array<uint8_t,4> element={ram[src+4*n],ram[src+4*n+1],ram[src+4*n+2],ram[src+4*n+3]};
@@ -2098,6 +2168,7 @@ int main() {
         }
         paged_packet_store_then_load();
         paged_packet_load_chain();
+        x87_instruction_clocks();
         paged_packet_load_beside_store();
         paged_packet_split_load_behind_store();
         paged_packet_patch_branch_target(false); paged_packet_patch_branch_target(true);
