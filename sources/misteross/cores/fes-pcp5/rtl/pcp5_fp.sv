@@ -26,6 +26,95 @@ package pcp5_fp_format_pkg;
         endcase
         return REAL32;
     endfunction
+
+    // What an instruction that may wait in the issue queue needs of the
+    // register stack and does to it when it raises nothing unmasked. A
+    // load moves one or two dwords; a word operand does not queue, and
+    // neither does a store to memory.
+    // The stack fields follow the unit's own decode: supported exactly
+    // when the needed registers are valid and the pushed one is free.
+    typedef struct packed {
+        logic eligible, load, two_words;
+        logic need_st0, need_sti, need_free, sets_sti, push;
+        logic [1:0] pops;
+    } queue_class_t;
+
+    function automatic queue_class_t queue_class(input logic [7:0] op, rm_byte);
+        queue_class_t c;
+        logic memory;
+        logic [2:0] group;
+        c = '0;
+        memory = rm_byte[7:6] != 3;
+        group = rm_byte[5:3];
+        case (op)
+            8'hd8, 8'hda, 8'hdc, 8'hde: begin
+                if (memory) begin
+                    c.eligible = op != 8'hde;
+                    c.load = 1;
+                    c.need_st0 = 1;
+                    c.two_words = op == 8'hdc;
+                    c.pops = {1'b0,group == 3};
+                end else if (group inside {3'd2,3'd3}) begin
+                    // A register compare reports an empty operand itself.
+                    if (op == 8'hd8) begin
+                        c.eligible = 1;
+                        c.pops = {1'b0,group == 3};
+                    end else if (op == 8'hde && rm_byte == 8'hd9) begin
+                        c.eligible = 1;
+                        c.pops = 2'd2;
+                    end
+                end else if (op == 8'hda) begin
+                    if (rm_byte == 8'he9) begin
+                        c.eligible = 1;
+                        c.pops = 2'd2;
+                    end
+                end else begin
+                    c.eligible = 1;
+                    c.need_st0 = 1;
+                    c.need_sti = 1;
+                    c.pops = {1'b0,op == 8'hde};
+                end
+            end
+            8'hd9: begin
+                if (memory) begin
+                    if (group == 0) begin
+                        c.eligible = 1; c.load = 1; c.need_free = 1; c.push = 1;
+                    end
+                end else if (rm_byte[7:3] == 5'b11000) begin
+                    c.eligible = 1; c.need_sti = 1; c.need_free = 1; c.push = 1;
+                end else if (rm_byte[7:3] == 5'b11001) begin
+                    c.eligible = 1; c.need_st0 = 1; c.need_sti = 1;
+                end else if (rm_byte inside {8'he0,8'he1}) begin
+                    c.eligible = 1; c.need_st0 = 1;
+                end else if (rm_byte inside {8'he8,8'hee}) begin
+                    c.eligible = 1; c.need_free = 1; c.push = 1;
+                end
+            end
+            8'hdb: if (memory) begin
+                if (group == 0) begin
+                    c.eligible = 1; c.load = 1; c.need_free = 1; c.push = 1;
+                end
+            end
+            8'hdd: begin
+                if (memory) begin
+                    if (group == 0) begin
+                        c.eligible = 1; c.load = 1; c.two_words = 1; c.need_free = 1; c.push = 1;
+                    end
+                end else if (rm_byte[5:4] == 2'b01) begin
+                    c.eligible = 1; c.sets_sti = 1; c.pops = {1'b0,rm_byte[3]};
+                end else if (rm_byte[5:4] == 2'b10) begin
+                    c.eligible = 1; c.pops = {1'b0,rm_byte[3]};
+                end
+            end
+            8'hdf: if (memory) begin
+                if (group == 5) begin
+                    c.eligible = 1; c.load = 1; c.two_words = 1; c.need_free = 1; c.push = 1;
+                end
+            end
+            default: ;
+        endcase
+        return c;
+    endfunction
 endpackage
 
 module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
@@ -50,7 +139,15 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     output logic [47:0] mem_upper_wdata,
     output logic [15:0] status, control_word,
     output logic [79:0] st0,
-    output logic st0_valid
+    output logic st0_valid,
+    // The stack as the next issue finds it: its top, and which positions
+    // hold a value. queue_open: nothing outstanding can change the stack or
+    // the status word except an issue that does not hold younger ones.
+    // issue_holds: this instruction, issuing now, does hold them, and its
+    // effect on the stack is not yet known.
+    output logic [2:0] stack_top,
+    output logic [7:0] stack_valid,
+    output logic queue_open, issue_holds
 );
     import fes_x87_pkg::*;
     import fes_x87_trans_pkg::*;
@@ -78,6 +175,10 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     assign destination = to_i ? srci : src0;
 
     assign format = PREDECODED_FORMAT ? predecoded_format : decode_format(format_opcode,format_modrm);
+    assign stack_top = top;
+    for (genvar position=0; position<8; position++) begin : stack_position
+        assign stack_valid[position] = valid[names[position]];
+    end
 
     always_comb begin
         action = INVALID;
@@ -325,6 +426,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     // nothing younger may issue until the raising operation has retired.
     wire serial = |unmasked;
     wire masks_supported = (unmasked & 6'b111010) == 0;
+    assign queue_open = masks_supported && !pending_error && !trig_active && !exception_hold;
     wire [5:0] result_flags = result.flags | incoming_flags[result_slot];
     wire result_unmasked = |(result_flags & unmasked);
     wire returning_value = result_valid && !trig_active && writes_value[result_slot];
@@ -669,6 +771,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                       masks_supported && !(|(dispatch_flags[5:0] & unmasked & 6'b000101));
     wire hold_issue = serial && (action == ARITH ? empty_compare || risky_arithmetic : !clean_move);
     wire await_arithmetic = serial && risky_arithmetic;
+    assign issue_holds = hold_issue;
     wire nonwaiting = action inside {STORE_STATUS,STORE_CONTROL,STORE_ENV,INIT,CLEAR_FLAGS};
     assign waits_for_error = pending_error && action != INVALID && !nonwaiting;
     // Segment bounds depend on the encoded operand. An unmasked store
@@ -767,7 +870,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
         end
     end
 
-    fes_x87_core #(.PIPELINED(0)) arithmetic (
+    fes_x87_core #(.PIPELINED(0), .SHORT_NORMALIZE(1)) arithmetic (
         .clk, .reset, .flush(1'b0),
         .req_valid(trig_active ? trig_req : issue && action == ARITH && !empty_compare),
         .ext_ready(count < 8), .req_ready(arith_ready),
