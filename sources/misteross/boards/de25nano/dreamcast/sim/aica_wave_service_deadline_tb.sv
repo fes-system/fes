@@ -106,7 +106,7 @@ module aica_wave_service_deadline_tb;
     localparam int BULK_BASE='h30000;
     int cycle, start_cycle, frames, worst, boundary_hits, requests, reads, writes;
     int ring_prefetches, ring_hits;
-    int bulk_groups, overlapping_snoops, bulk_overlaps, bulk_cross_halves;
+    int bulk_groups, overlapping_snoops, bulk_overlaps;
     int active_voices;
     function automatic logic [15:0] ring_seed(input int offset);
         return 16'h6000 | 16'(((offset * 13) ^ (offset >> 3)) & 'h7ff);
@@ -231,8 +231,13 @@ module aica_wave_service_deadline_tb;
         if(service.look.ring_submit) ring_prefetches++;
         if(service.look.dsp_want && service.look.hit) ring_hits++;
         if(service.group_accept && service.group_retire) begin
+            logic [15:0] expected_unit;
+            expected_unit=16'((BULK_BASE>>4)+frames);
+            assert(bulk_pressure && service.group_accept_line=={expected_unit,1'b1} &&
+                   service.group_retire_line=={expected_unit,1'b0})
+                else $fatal(1,"wrong overlapping G2 snoop lines frame=%0d accept=%h retire=%h",
+                            frames+1,service.group_accept_line,service.group_retire_line);
             overlapping_snoops++;
-            if(service.group_accept_line!=service.group_retire_line) bulk_cross_halves++;
         end
         if(service.look.dsp_want && service.group_busy) bulk_overlaps++;
         if(!ring_traffic)
@@ -284,10 +289,9 @@ module aica_wave_service_deadline_tb;
                             else $fatal(1,"DSP write did not reach pins frame=%0d op=%0d",f+1,op);
                     end
                     if(bulk_pressure) begin
-                        assert(bulk_groups==FRAMES && overlapping_snoops==FRAMES &&
-                               bulk_cross_halves==FRAMES && bulk_overlaps>0)
-                            else $fatal(1,"missing G2 coverage groups=%0d simultaneous=%0d halves=%0d dsp=%0d",
-                                        bulk_groups,overlapping_snoops,bulk_cross_halves,bulk_overlaps);
+                        assert(bulk_groups==FRAMES && overlapping_snoops==FRAMES && bulk_overlaps>0)
+                            else $fatal(1,"missing G2 coverage groups=%0d simultaneous=%0d dsp=%0d",
+                                        bulk_groups,overlapping_snoops,bulk_overlaps);
                         for(int f=0;f<FRAMES;f++) for(int w=0;w<8;w++) begin
                             int addr;
                             addr=BULK_BASE+16*f+2*w;
@@ -295,9 +299,9 @@ module aica_wave_service_deadline_tb;
                                    ==bulk_data(f,w)) else $fatal(1,"wrong G2 pin data frame=%0d beat=%0d",f+1,w);
                         end
                     end
-                    $display("PASS joint PCM16 ring deadline alias_sets=%0d bulk=%0d frames=%0d DSP read=%0d write=%0d ring prefetch=%0d hit=%0d worst=%0d bulk retired=%0d simultaneous group snoops=%0d distinct halves=%0d DSP/group overlap=%0d",
+                    $display("PASS joint PCM16 ring deadline alias_sets=%0d bulk=%0d frames=%0d DSP read=%0d write=%0d ring prefetch=%0d hit=%0d worst=%0d bulk retired=%0d simultaneous exact-half snoops=%0d DSP/group overlap=%0d",
                              alias_sets,bulk_pressure,frames,reads,writes,ring_prefetches,ring_hits,worst,
-                             bulk_groups,overlapping_snoops,bulk_cross_halves,bulk_overlaps);
+                             bulk_groups,overlapping_snoops,bulk_overlaps);
                 end
                 $finish;
             end
