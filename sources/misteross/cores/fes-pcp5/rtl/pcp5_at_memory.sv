@@ -166,8 +166,11 @@ module pcp5_at_memory #(
             request_be <= cpu_announce_be;
             request_span <= 0;
         end else if (pending_cpu && cpu_ready) pending_cpu <= 0;
-        else if (!pending_cpu && paging && !hold && cpu_valid) begin
-            pending_cpu <= 1;
+        else if (!pending_cpu && paging && !hold) begin
+            // Nothing reads the request registers until one is pending, so
+            // they follow the handshake and only pending_cpu waits for it
+            // to be valid.
+            pending_cpu <= cpu_valid;
             request_write <= cpu_write;
             // A read-modify-write checks write access before reading its
             // operand. Only the subsequent explicit write changes its data.
@@ -514,12 +517,15 @@ module pcp5_at_memory #(
     wire read_returning = paging && owns_cpu &&
                           (phase == CPU_READ_RESPONSE || (phase == TRANSFER && ram_read_done));
     // An announcement arrives on the clock its predecessor completes, and
-    // is the next synchronous read whatever that predecessor was.
+    // is the next synchronous read whatever that predecessor was. With no
+    // request pending, only a request presented on this clock can use the
+    // read, so the address on the handshake is read whether or not it is
+    // valid.
     wire [31:0] lookup_addr = capture_announced || read_returning ? predicted_announced :
         phase != AVAILABLE ? pa :
         take_dma ? {8'd0,dma_addr} :
         walker_valid ? physical(walker_addr,a20m) :
-        paging && !pending_cpu ? (cpu_valid ? predicted_addr : predicted_announced) :
+        paging && !pending_cpu ? predicted_addr :
         paging ? paged_lookup_addr : pa;
     // An in-line paged store can present the translated payload to the existing
     // Avalon write holding register on the CPU grant edge. Its response still
