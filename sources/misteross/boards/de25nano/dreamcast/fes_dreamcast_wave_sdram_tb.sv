@@ -1,4 +1,4 @@
-module fes_dreamcast_wave_sdram_tb #(parameter bit MIX_AUDIO = 0);
+module fes_dreamcast_wave_sdram_tb #(parameter bit MIX_AUDIO = 0, I2S_AUDIO = 0);
     bit clk, sdram_clk, reset = 1, sdram_reset = 1;
     always #5000 clk <= !clk;
     always #10000 sdram_clk <= !sdram_clk;
@@ -22,8 +22,68 @@ module fes_dreamcast_wave_sdram_tb #(parameter bit MIX_AUDIO = 0);
         wire g2_ready, pcm_valid, pcm_overrun;
         wire signed [15:0] pcm_left, pcm_right;
         bit check_pcm;
+        localparam logic [31:0] FIRST = I2S_AUDIO ? {16'sd3560, -16'sd2048} : {16'sd6408, 16'sd6408};
+        localparam logic [31:0] SECOND = {-16'sd2560, 16'sd2848};
+        bit second = 0;
         int samples, dma_writes, min_period = 100000, max_period;
         int cycles, previous;
+
+        if (I2S_AUDIO) begin : stereo
+            wire mclk, bclk, lrclk, i2s, underflow, overflow;
+            bit expect_quiet, check_serial, check_restart, have_left, last_lrclk;
+            bit frame_quiet, frame_check, frame_restart;
+            int slot_bit, serial_first, serial_second, serial_quiet;
+            logic [31:0] received;
+            fes_dreamcast_audio transport (
+                .CLOCK0_50(sdram_clk), .ninit_done(sdram_reset), .clk,
+                .pcm_reset(reset), .pcm_valid, .pcm_left, .pcm_right,
+                .HDMI_MCLK(mclk), .HDMI_SCLK(bclk), .HDMI_LRCLK(lrclk), .HDMI_I2S(i2s),
+                .rate_underflow(underflow), .rate_overflow(overflow)
+            );
+
+            // Decode from the pins. I2S switches word select one BCLK before
+            // the MSB, so bit zero in each new slot is not payload data.
+            always @(posedge bclk) begin
+                if (lrclk != last_lrclk) begin
+                    slot_bit = 0;
+                    last_lrclk = lrclk;
+                    if (!lrclk) begin
+                        have_left = 1;
+                        frame_quiet = expect_quiet;
+                        frame_check = check_serial;
+                        frame_restart = check_restart;
+                    end
+                end else slot_bit++;
+                if (have_left && slot_bit >= 1 && slot_bit <= 16) begin
+                    received[(lrclk ? 16 : 32) - slot_bit] = i2s;
+                    if (lrclk && slot_bit == 16) begin
+                        if (frame_quiet) begin
+                            assert (received == 0) else $fatal(1, "old I2S frame after hold: %x", received);
+                            serial_quiet++;
+                        end
+                        // A fresh epoch can interpolate from silence into
+                        // SECOND. Neither channel may retain the old polarity.
+                        if (frame_restart)
+                            assert ($signed(received[31:16]) <= 0 && $signed(received[15:0]) >= 0)
+                                else $fatal(1, "stale left or right I2S word after release: %x", received);
+                        if (frame_check) begin
+                            assert (received == (second ? SECOND : FIRST))
+                                else $fatal(1, "bad I2S frame: %x", received);
+                            if (second) serial_second++;
+                            else serial_first++;
+                        end
+                    end
+                end
+            end
+            always @(posedge clk) if (!reset) assert (!underflow && !overflow);
+            // Expose the test PLL clock only to catch a wiring break in the
+            // physically forwarded reference path as well as the bit clocks.
+            initial begin
+                wait (!sdram_reset);
+                repeat (16) @(posedge mclk);
+                assert (!sdram_reset);
+            end
+        end
 
         fes_aica_boot #(.MIX_AUDIO(1)) audio (
             .clk, .reset, .g2_valid, .g2_pio(1'b1), .g2_write, .g2_address,
@@ -45,10 +105,26 @@ module fes_dreamcast_wave_sdram_tb #(parameter bit MIX_AUDIO = 0);
             g2_valid = 0;
         endtask
 
+        task automatic configure_voices(input bit alternate);
+            // All nine wave windows deliberately alias in the bridge cache.
+            for (int i = 0; i < 9; i++) begin
+                logic [31:0] wave;
+                wave = I2S_AUDIO && ((i >= 5) != alternate) ? 32'hfe00fe00 : 32'h02c802c8;
+                put(29'h0800000 + 29'(i*65536), wave);
+                put(29'h0800004 + 29'(i*65536), wave);
+                put(29'h0700000 + 29'(i*128), 32'h4200 | 32'(i));
+                put(29'h070000c + 29'(i*128), 32'd4);
+                put(29'h0700018 + 29'(i*128), 32'h7a00);
+                put(29'h0700024 + 29'(i*128), !I2S_AUDIO ? 32'h0f00 : i < 5 ? 32'h0f1f : 32'h0f0f);
+            end
+            put(29'h0702800, 32'h000f);
+            put(29'h0700000, 32'hc200);
+        endtask
+
         always @(posedge clk) begin
             cycles <= cycles + 1;
             if (check_pcm && pcm_valid) begin
-                assert (pcm_left == 16'sd6408 && pcm_right == 16'sd6408)
+                assert ({pcm_left, pcm_right} == (second ? SECOND : FIRST))
                     else $fatal(1, "AICA SDRAM sample %0d was %0d, %0d", samples, pcm_left, pcm_right);
                 if (samples != 0) begin
                     if (cycles - previous < min_period) min_period <= cycles - previous;
@@ -66,20 +142,9 @@ module fes_dreamcast_wave_sdram_tb #(parameter bit MIX_AUDIO = 0);
             reset = 0;
             sdram_reset = 0;
             wait (initialized);
-            // Deliberately alias all nine wave windows in the bridge cache.
-            // No ARM program or host shortcut supplies these sample bytes.
-            for (int i = 0; i < 9; i++) begin
-                put(29'h0800000 + 29'(i*65536), 32'h02c802c8);
-                put(29'h0800004 + 29'(i*65536), 32'h02c802c8);
-                put(29'h0700000 + 29'(i*128), 32'h4200 | 32'(i));
-                put(29'h070000c + 29'(i*128), 32'd4);
-                put(29'h0700018 + 29'(i*128), 32'h7a00);
-                put(29'h0700024 + 29'(i*128), 32'h0f00);
-            end
-            put(29'h0702800, 32'h000f);
-            put(29'h0700000, 32'hc200);
+            configure_voices(0);
             // Discard any result already in flight from before KEYONEX.
-            wait (pcm_valid && pcm_left == 16'sd6408 && pcm_right == 16'sd6408);
+            wait (pcm_valid && {pcm_left, pcm_right} == FIRST);
             @(negedge clk);
             check_pcm = 1;
             while (samples < 128) begin
@@ -89,7 +154,51 @@ module fes_dreamcast_wave_sdram_tb #(parameter bit MIX_AUDIO = 0);
             assert (dma_writes > 100 && reads >= 18 && reads < 128*9 && violations == 0 && refreshes > 100);
             $display("PASS %0d nine-voice PCM frames with %0d concurrent G2 writes, %0d SDRAM read bursts, %0d..%0d cycles between valid frames",
                      samples, dma_writes, reads, min_period, max_period);
-            $finish;
+        end
+        if (I2S_AUDIO) begin : check_i2s
+            initial begin
+                wait (stereo.received == FIRST);
+                @(negedge clk);
+                stereo.check_serial = 1;
+                wait (samples >= 128 && g2_valid == 0 && idle && !phy_busy);
+                assert (stereo.serial_first >= 100);
+                // Assert hold midway through an already latched frame.
+                // Only the next full left/right pair should be silent.
+                @(posedge stereo.lrclk);
+                @(negedge clk);
+                stereo.check_serial = 0;
+                check_pcm = 0;
+                reset = 1;
+                wait (stereo.transport.hold_sync);
+                stereo.expect_quiet = 1;
+                wait (stereo.serial_quiet == 3);
+                @(negedge clk);
+                stereo.expect_quiet = 0;
+                stereo.check_restart = 1;
+                second = 1;
+                reset = 0;
+                configure_voices(1);
+                wait (pcm_valid && {pcm_left, pcm_right} == SECOND);
+                @(negedge clk);
+                check_pcm = 1;
+                wait (stereo.received == SECOND);
+                @(negedge clk);
+                stereo.check_serial = 1;
+                while (stereo.serial_second < 16) begin
+                    put(29'h09f0000, 32'(dma_writes));
+                    dma_writes++;
+                end
+                assert (violations == 0);
+                $display("PASS board I2S: %0d initial, %0d silent and %0d restarted stereo frames, %0d G2 writes",
+                         stereo.serial_first, stereo.serial_quiet, stereo.serial_second, dma_writes);
+                $finish;
+            end
+        end else begin : finish_pcm
+            initial begin
+                wait (samples >= 128 && g2_valid == 0);
+                @(negedge clk);
+                $finish;
+            end
         end
     end
     fes_sdram_bench #(

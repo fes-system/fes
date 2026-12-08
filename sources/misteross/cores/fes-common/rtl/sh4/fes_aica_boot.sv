@@ -122,8 +122,6 @@ module fes_aica_boot #(parameter bit MIX_AUDIO = 0) (
     if (MIX_AUDIO) begin : dry_audio
         logic cfg_read;
         logic [10:0] cfg_word;
-        logic [15:0] cfg_mem_data, cfg_store_data;
-        logic [1:0] cfg_forward;
         logic [5:0] monitor_slot;
         logic monitor_afsel;
         logic [15:0] monitor_status, monitor_position;
@@ -141,17 +139,37 @@ module fes_aica_boot #(parameter bit MIX_AUDIO = 0) (
             else if (state == REGISTERS && write_access && reg_word == 13'h0a03 && lanes[1])
                 {monitor_afsel, monitor_slot} <= data[14:8];
         end
-        // The second read port observes exactly the accepted register bytes.
-        // Forward same-cycle writes so a mixed-port collision is defined.
         wire scratch_write = state == REGISTERS && !io_selected && !mixer_reg_selected && write_access;
-        wire bypass = scratch_write && reg_word == {2'b0, cfg_word};
-        always_ff @(posedge clk) if (cfg_read) begin
-            cfg_mem_data <= {regs_hi[{2'b0, cfg_word}], regs_lo[{2'b0, cfg_word}]};
-            cfg_store_data <= store_data;
-            cfg_forward <= bypass ? lanes[1:0] : 2'b0;
+        // The mixer reads words 0..10 from each 32-word slot. Mirror those
+        // words without adding a read port to the full ARM/G2 register RAM.
+        wire cfg_clear = !reset && state == CLEAR;
+        wire [12:0] cfg_write_word = cfg_clear ? clear_word : reg_word;
+        wire cfg_write = (cfg_clear || (scratch_write && !reset)) &&
+                         cfg_write_word[12:11] == 0 && !cfg_write_word[4] && cfg_write_word[3:0] < 4'd11;
+        wire [9:0] cfg_write_addr = {cfg_write_word[10:5], cfg_write_word[3:0]};
+        wire [9:0] cfg_read_addr = {cfg_word[10:5], cfg_word[3:0]};
+        wire [1:0] cfg_lanes = cfg_clear ? 2'b11 : lanes[1:0];
+        wire [15:0] cfg_write_data = cfg_clear ? 16'b0 : store_data;
+        logic [15:0] cfg_from_ram, cfg_forward_data;
+        logic [1:0] cfg_forward_lane;
+        wire [15:0] cfg_data;
+        // A masked write cannot corrupt a read of the other byte, since
+        // each lane has its own RAM. Explicit forwarding owns the colliding byte.
+        for (genvar lane = 0; lane < 2; lane++) begin : cfg_byte
+            (* ramstyle = "M20K, no_rw_check" *) logic [7:0] storage [0:1023];
+            always_ff @(posedge clk) begin
+                if (cfg_write && cfg_lanes[lane])
+                    storage[cfg_write_addr] <= cfg_write_data[8*lane+:8];
+                if (cfg_read)
+                    cfg_from_ram[8*lane+:8] <= storage[cfg_read_addr];
+            end
+            assign cfg_data[8*lane+:8] = cfg_forward_lane[lane] ?
+                        cfg_forward_data[8*lane+:8] : cfg_from_ram[8*lane+:8];
         end
-        wire [15:0] cfg_data = {cfg_forward[1] ? cfg_store_data[15:8] : cfg_mem_data[15:8],
-                                cfg_forward[0] ? cfg_store_data[7:0] : cfg_mem_data[7:0]};
+        always_ff @(posedge clk) if (cfg_read) begin
+            cfg_forward_lane <= scratch_write && !cfg_clear && reg_word == {2'b0, cfg_word} ? lanes[1:0] : 2'b0;
+            cfg_forward_data <= store_data;
+        end
         fes_aica_mixer mixer (
             .clk, .reset, .sample_tick(sample_tick && state != CLEAR), .master(audio_control),
             .key_write(scratch_write && reg_word[12:11] == 0 && reg_word[4:0] == 0 && lanes[1]),

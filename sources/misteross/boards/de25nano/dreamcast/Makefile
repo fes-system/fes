@@ -18,7 +18,7 @@ JOBS := ../../../scripts/quartus_jobs.py
 SH4 := ../../../cores/fes-common/rtl/sh4
 RUNTIME := $(abspath ../../../../libmister-runtime)
 
-.PHONY: project fit fit-managed sim readback-images test-readback test-loader test-wram-clear test-gdrom-mailbox test-aica-boot-io test-aica-boot test-aica-mixer test-aica-sdram test-aica-mixer-sdram test-live-video test-frameburst gdrom-hps
+.PHONY: project fit fit-managed sim readback-images test-readback test-loader test-wram-clear test-gdrom-mailbox test-aica-boot-io test-aica-boot test-aica-mixer test-aica-sdram test-aica-mixer-sdram test-aica-i2s test-live-video test-frameburst gdrom-hps
 project:
 	$(PYTHON) build.py project --output "$(BUILD)/project" --vendor-archive "$(VENDOR_ARCHIVE)"
 
@@ -106,6 +106,13 @@ test-aica-mixer-sdram:
 	mkdir -p "$(BUILD)/aica-mixer-sdram"
 	$(VERILATOR) $(WAVE_SDRAM_FLAGS) "-GMIX_AUDIO=1'b1" --Mdir "$(BUILD)/aica-mixer-sdram" $(WAVE_SDRAM_SRC) $(AICA_SRC)
 	"$(BUILD)/aica-mixer-sdram/Vfes_dreamcast_wave_sdram_tb"
+
+test-aica-i2s:
+	mkdir -p "$(BUILD)/aica-i2s"
+	$(VERILATOR) $(WAVE_SDRAM_FLAGS) "-GMIX_AUDIO=1'b1" "-GI2S_AUDIO=1'b1" --Mdir "$(BUILD)/aica-i2s" \
+		$(WAVE_SDRAM_SRC) $(AICA_SRC) fes_dreamcast_audio.sv fes_dreamcast_audio_rate.sv \
+		"$(SH4)/../fes_audio_i2s.v" sim/av_pll.sv
+	"$(BUILD)/aica-i2s/Vfes_dreamcast_wave_sdram_tb"
 
 gdrom-hps:
 	mkdir -p "$(BUILD)"

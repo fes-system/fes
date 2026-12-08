@@ -78,6 +78,31 @@ erase, and both VRAM aliases with byte strobes at the end of the 8 MiB window. C
 by channel-2 DMA, and use `BIOS_FRAMES` and `BIOS_FRAME_OUT` to record and verify
 framebuffer output.
 
+## Opt-in AICA stereo audio synthesis
+
+The managed `project` and `synth` commands accept `--aica-audio` in the
+`--wip --native-aica --aica-sdram` configuration. This routes the native
+AICA dry mixer through a stereo rate converter and the DE25 HDMI I²S
+serializer. The mixer-visible configuration words are mirrored into two
+byte RAMs, so feeding the mixer does not add a read port to the full
+ARM/G2 scratch RAM. Wave samples still use the board SDRAM controller.
+The audio PLL uses the same physical 50 MHz reference as the unchanged
+200/100 MHz machine PLL. Only the Dreamcast sidecar drives the audio pins.
+
+```sh
+make -C sources/misteross/boards/de25nano/dreamcast test-aica-i2s
+python3 sources/misteross/boards/de25nano/dreamcast/managed.py synth \
+  --wip --native-aica --aica-sdram --aica-audio \
+  --vendor-archive "$DE25_VENDOR_ARCHIVE" --output "$DREAMCAST_SYNTH_OUTPUT"
+```
+
+The synthesis command retains its input identity and Quartus reports,
+and produces no fitted or loadable artifact. The audio profile is not
+available for packaging until the new PLL, PCM crossings, and routed
+receiver setup and hold have been qualified. The default managed WIP
+profile still selects the silent path. The current dry path does not
+implement the AICA effects DSP.
+
 ## Headless board readback
 
 The JTAG-to-Avalon master stages the diagnostic ROM and settings in bank B

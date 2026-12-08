@@ -13,7 +13,7 @@ import xml.etree.ElementTree as ET
 import build as dreamcast
 
 from boards.de25nano.package.core_package import encode_manifest  # noqa: E402
-from boards.de25nano.dreamcast import signoff  # noqa: E402
+from boards.de25nano.dreamcast import audio, signoff  # noqa: E402
 from boards.de25nano.package.export_core_package import (  # noqa: E402
     build_identity, encode_build_record, export_package,
 )
@@ -55,7 +55,7 @@ HPS_READ_FIFO_SOURCE_HASHES = {
 
 
 def build_record(scanout, repository, revision, tools, execution, seed, gdrom=False, live_video=False,
-                 wip=False, *, native_aica=False, aica_sdram=False):
+                 wip=False, *, native_aica=False, aica_sdram=False, aica_audio=False):
     captured = scanout.capture(revision)
     fields = json.loads(menu.create_build_record(ROOT, repository, revision, tools, execution, captured))
     sh4 = dreamcast.RTL / "sh4"
@@ -69,6 +69,8 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
         source_roots.extend(str((sh4 / (name + ".sv")).relative_to(ROOT)) for name in dreamcast.AICA_RTL)
     if aica_sdram:
         source_roots.extend("cores/fes-common/rtl/sdram/" + name for name in dreamcast.SDRAM_RTL)
+    if aica_audio:
+        source_roots.append("cores/fes-common/rtl/fes_audio_i2s.v")
     roots, closure = menu.captured_source_closure(ROOT, source_roots, captured, RECIPE, menu.REVIEW_INPUTS)
     fields.update(recipe=RECIPE, recipe_sha256=closure[RECIPE], source_roots=roots, source_inputs=closure)
     fields["parameters"].update(diagnostic="dreamcast-lpddr4-readback", cpu_clock_hz=200000000,
@@ -87,6 +89,8 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
                                                  else "fabric-arm-boot-bank-b-v1")
     if aica_sdram:
         fields["parameters"]["dreamcast_scanout_reset"] = output_reset.SPLIT_RELEASE
+    if aica_audio:
+        fields["parameters"]["dreamcast_audio"] = audio.POLICY
     if wip and gdrom and live_video and native_aica and aica_sdram:
         fields["parameters"]["dreamcast_response_fifo"] = RESPONSE_FIFO_POLICY
         fields["parameters"]["dreamcast_hps_read_fifo"] = HPS_READ_FIFO_POLICY
@@ -231,12 +235,12 @@ def verify_gdrom_route(project, hps):
 
 
 def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdrom=False, live_video=False,
-            wip=False, *, native_aica=False, aica_sdram=False):
+            wip=False, *, native_aica=False, aica_sdram=False, aica_audio=False):
     output.mkdir(parents=True, exist_ok=False)
     staging = output / "board-inputs"
     staging.mkdir()
     _, ports, media = dreamcast.prepare(staging, archive, managed=True, board_gdrom=gdrom, live_video=live_video,
-                                       hps_boot=wip, native_aica=native_aica, aica_sdram=aica_sdram)
+                                       hps_boot=wip, native_aica=native_aica, aica_sdram=aica_sdram, aica_audio=aica_audio)
     inputs = (staging / "inputs.json").read_bytes()
     build_id = package_build_id or hashlib.sha256(revision.encode() + inputs + str(seed).encode()).hexdigest()[:32]
     selected, combined, hps, display = scanout.prepare(
@@ -273,12 +277,22 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
         top = scanout.replace_once(top, ".video_rgb(scanout_rgb), .video_de(scanout_de),",
                                   ".video_rgb(guest_video_select ? guest_video_rgb : scanout_rgb), "
                                   ".video_de(guest_video_select ? guest_video_de : scanout_de),")
-    sidecar = dreamcast.instance(dreamcast.PROJECT, "dreamcast_guest",
-                                  {**{name: name for name in ports | media}, **video})
+    audio_status = {}
+    if aica_audio:
+        # The scanout shell still supplies video and configures the transmitter.
+        # Disconnect its silent pins before the Dreamcast sidecar takes ownership.
+        for pin in audio.PINS:
+            top = scanout.replace_once(top, f".{pin}({pin})", f".{pin}()")
+        audio_status = {name: "dreamcast_" + name for name in audio.STATUS}
+    sidecar = "".join(f'    (* keep = "true" *) wire {net};\n' for net in audio_status.values())
+    sidecar += dreamcast.instance(dreamcast.PROJECT, "dreamcast_guest",
+                                   {**{name: name for name in ports | media}, **video, **audio_status})
     top_path.write_text(scanout.replace_once(top, "\nendmodule", "\n" + sidecar + "\nendmodule"))
     qsf_path = project / "golden_top.qsf"
     qsf = scanout.replace_once(qsf_path.read_text(), "set_global_assignment -name SEED 1\n",
                                f"set_global_assignment -name SEED {seed}\n")
+    if aica_audio:
+        audio.check_pins(qsf)
     for name in ports:
         if name != "ninit_done" and not re.search(rf"-name.* -to {name}(?:\[|\s|$)", qsf, re.M):
             raise ValueError("managed board shell lacks a Dreamcast pin assignment: " + name)
@@ -332,6 +346,8 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
         board.write_text(output_reset.separate_scanout_reset(board.read_text()))
         receipt["scanout"]["source_sha256"][board.name] = hps.digest(board)
         receipt["scanout"]["split_first_lock"] = True
+    if aica_audio:
+        receipt["dreamcast"]["aica_audio"] = audio.configure_transmitter(project, receipt)
     receipt_path.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n")
     return scanout, selected, combined, hps, display, local
 
@@ -343,15 +359,18 @@ def build(args, scanout, archive, output):
     with dreamcast.quartus_lease("pro", label="de25-dreamcast-managed"), TemporaryDirectory(
             prefix="dreamcast-build-home-", dir=output.parent) as home:
         tools, identities = menu.authenticate_tools(scanout, args.quartus_root)
+        synthesis = tools["quartus"].with_name("quartus_syn") if args.action == "synth" else None
+        synthesis_sha = menu.sha(synthesis) if synthesis is not None else None
         env = menu.execution_environment(Path(home), tools, license_file=args.license_file)
         execution = menu.execution_inputs(tools, env)
         record = build_record(scanout, repository, revision, identities, execution, args.seed, args.gdrom, args.live_video,
-                              args.wip, native_aica=args.native_aica, aica_sdram=args.aica_sdram)
+                              args.wip, native_aica=args.native_aica, aica_sdram=args.aica_sdram,
+                              aica_audio=args.aica_audio)
         with menu.controlled_environment(env):
             scanout, selected, combined, hps, display, local = prepare(
                 scanout, output, archive, revision, args.seed, package_build_id=build_identity(record),
                 gdrom=args.gdrom, live_video=args.live_video, wip=args.wip,
-                native_aica=args.native_aica, aica_sdram=args.aica_sdram)
+                native_aica=args.native_aica, aica_sdram=args.aica_sdram, aica_audio=args.aica_audio)
             if args.package:
                 # Check the reviewed wrappers and sampler before spending a Pro
                 # slot on fitting. Signoff still checks the fitted database.
@@ -375,6 +394,23 @@ def build(args, scanout, archive, output):
                 storage(scanout, selected / "combined/hps")
             if args.gdrom:
                 verify_gdrom_route(local.parent, hps)
+            if synthesis is not None:
+                hps.run_logged([synthesis, "golden_top"], local.parent, output / "synthesis.log")
+                reports = {path.name: hps.digest(path) for path in (local.parent / "output_files").glob("golden_top.syn.*")
+                           if path.suffix in (".rpt", ".summary") and path.is_file() and path.stat().st_size}
+                if "golden_top.syn.rpt" not in reports:
+                    raise ValueError("Quartus produced no AICA synthesis report")
+                if menu.require_clean_source(ROOT, pinned_inputs=(RECIPE, menu.ABI)) != (repository, revision):
+                    raise ValueError("Dreamcast build source changed during synthesis")
+                if menu.sha(synthesis) != synthesis_sha:
+                    raise ValueError("Quartus synthesis entrypoint changed during synthesis")
+                (output / "synthesis.json").write_text(json.dumps({
+                    "revision": revision, "profile": audio.POLICY, "quartus": identities["quartus"],
+                    "synthesis_entrypoint_sha256": synthesis_sha,
+                    "build_inputs_sha256": hashlib.sha256(record).hexdigest(), "reports_sha256": reports,
+                    "scope": "synthesis only, no fitting, timing signoff, or bitstream",
+                }, indent=2, sort_keys=True) + "\n")
+                return
             scanout.compile_project(selected, hps, display, tools["quartus"], extra_reset_sdcs=RESET_SDCS)
             for storage in generated_fifos:
                 storage(scanout, selected / "combined/hps")
@@ -426,7 +462,7 @@ def package_manifest(record, payload, *, wip, live_video):
 
 def main():
     parser = ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("project", "build"))
+    parser.add_argument("action", choices=("project", "build", "synth"))
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--vendor-archive", required=True, type=Path)
     parser.add_argument("--quartus-root", default="/data/altera_pro/26.3/quartus")
@@ -436,11 +472,17 @@ def main():
     parser.add_argument("--gdrom", action="store_true", help="Add the private HPS read-only GD-ROM transport")
     parser.add_argument("--native-aica", action="store_true", help="Enable the fabric ARM/AICA boot endpoint")
     parser.add_argument("--aica-sdram", action="store_true", help="Route the fabric AICA wave memory to board SDRAM")
+    parser.add_argument("--aica-audio", action="store_true", help="Enable the live stereo AICA synthesis profile")
     parser.add_argument("--live-video", action="store_true", help="Enable Bank B RGB565 live HDMI scanout")
     parser.add_argument("--wip", action="store_true", help="Build the opt-in fes.dreamcast WIP profile")
     args = parser.parse_args()
+    if args.aica_audio and (args.action == "build" or args.package or not (args.wip and args.aica_sdram)):
+        parser.error("--aica-audio supports project and synthesis with --wip --aica-sdram until clock signoff is qualified")
+    if args.action == "synth" and not args.aica_audio:
+        parser.error("synth is for the --aica-audio diagnostic")
     if args.wip:
-        args.package = args.gdrom = args.live_video = True
+        args.gdrom = args.live_video = True
+        args.package = not args.aica_audio
     if args.live_video and not args.gdrom:
         parser.error("--live-video requires --gdrom for the guest display timing")
     if args.native_aica and not args.gdrom:
@@ -451,12 +493,12 @@ def main():
         parser.error("the fitter seed must be a positive 32-bit signed integer")
     scanout = menu.scanout(ROOT)
     output, archive = args.output.resolve(), args.vendor_archive.resolve()
-    if args.action == "build":
+    if args.action in ("build", "synth"):
         build(args, scanout, archive, output)
     else:
         revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=dreamcast.HERE, text=True).strip()
         prepare(scanout, output, archive, revision, args.seed, gdrom=args.gdrom, live_video=args.live_video, wip=args.wip,
-                native_aica=args.native_aica, aica_sdram=args.aica_sdram)
+                native_aica=args.native_aica, aica_sdram=args.aica_sdram, aica_audio=args.aica_audio)
 
 
 if __name__ == "__main__":

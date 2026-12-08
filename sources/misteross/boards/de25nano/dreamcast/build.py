@@ -16,6 +16,7 @@ if str(MISTEROSS) not in sys.path:
     sys.path.insert(0, str(MISTEROSS))
 
 from scripts.quartus_tools import quartus_lease  # noqa: E402
+from boards.de25nano.dreamcast import audio  # noqa: E402
 
 RTL = MISTEROSS / "cores/fes-common/rtl"
 PROJECT = "de25nano_dreamcast"
@@ -101,13 +102,15 @@ def instance(module, name, connections, parameters=""):
 
 
 def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, board_gdrom=False,
-                   menu_controller=False, hps_boot=False, native_aica=False, aica_sdram=False):
+                   menu_controller=False, hps_boot=False, native_aica=False, aica_sdram=False, aica_audio=False):
     if hps_boot and not (board_loader and board_gdrom):
         raise ValueError("The HPS boot aperture needs the board loader and GD-ROM window")
     if native_aica and not board_gdrom:
         raise ValueError("The fabric AICA diagnostic needs the board GD-ROM endpoint")
     if aica_sdram and not native_aica:
         raise ValueError("The board SDRAM route needs fabric AICA")
+    if aica_audio and not aica_sdram:
+        raise ValueError("Live AICA audio requires board SDRAM")
     core = ports(RTL / "sh4" / (CORE + ".sv"))
     adapter = ports(HERE / (AXI + ".sv"))
     exposed_axi = {name: spec for name, spec in adapter.items() if name.startswith("axi_")}
@@ -119,6 +122,8 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     if aica_sdram:
         extras.update(sdram_clk=("input", ""), sdram_reset=("input", ""))
         extras.update({"sdram_" + name: spec for name, spec in SDRAM_PHY.items()})
+    if aica_audio:
+        extras.update(audio.PCM)
     gdrom = ports(HERE / (GDROM + ".sv")) if board_gdrom else {}
     media = {"gdrom_" + name.removeprefix("host_"): spec
              for name, spec in gdrom.items() if name.startswith("host_")}
@@ -363,22 +368,28 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     wire [31:0] aica_rdata, aica_pc, aica_mailbox, aica_fault_op;
     wire mailbox_g2_ready;
     wire [31:0] mailbox_g2_rdata;
-    wire unused_aica_pcm_valid, unused_aica_pcm_overrun;
+"""
+            if not aica_audio:
+                text += """    wire unused_aica_pcm_valid, unused_aica_pcm_overrun;
     wire [15:0] unused_aica_pcm_left, unused_aica_pcm_right;
+"""
+            text += """\
     wire aica_release = aica_selected && aica_ready && g2_valid && g2_pio && g2_write &&
                         (&g2_mask) && g2_address == 29'h00702c00 && g2_wdata == 32'h00000300;
     assign gd_g2_ready = aica_selected ? aica_ready : mailbox_g2_ready;
     assign gd_g2_rdata = aica_selected ? aica_rdata : mailbox_g2_rdata;
 """
+            pcm = {name: name if aica_audio else "unused_aica_" + name
+                   for name in audio.PCM if name != "pcm_reset"}
+            if aica_audio:
+                text += f"    assign pcm_reset = {machine_ports['reset']};\n"
             text += instance(AICA_RTL[0], "aica", {
                 "clk": "clk", "reset": machine_ports["reset"], **gd_g2,
                 "g2_selected": "aica_selected", "g2_ready": "aica_ready", "g2_rdata": "aica_rdata",
                 "main_irq": "aica_main_irq", "arm_reset": "aica_reset",
                 "arm_fault": "aica_fault", "arm_pc": "aica_pc", "arm_mailbox": "aica_mailbox",
-                "arm_fault_op": "aica_fault_op", **aica_ports,
-                "pcm_valid": "unused_aica_pcm_valid", "pcm_overrun": "unused_aica_pcm_overrun",
-                "pcm_left": "unused_aica_pcm_left", "pcm_right": "unused_aica_pcm_right",
-            })
+                "arm_fault_op": "aica_fault_op", **aica_ports, **pcm,
+            }, " #(.MIX_AUDIO(1'b1))" if aica_audio else "")
             machine_ports["holly_external_level"] = "holly_external_level | {2'b0, aica_main_irq, gd_irq[0]}"
             text += "    wire unused_aica_mailbox_irq = gd_irq[1];\n"
             gd_g2["g2_valid"] = "g2_valid && !aica_selected"
@@ -441,7 +452,7 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     return exposed_core, {**extras, **host, **media}
 
 
-def board_top(directory, core, extras, vendor, *, managed=False, live_video=False, aica_sdram=False):
+def board_top(directory, core, extras, vendor, *, managed=False, live_video=False, aica_sdram=False, aica_audio=False):
     emif = ports(vendor["EMIF_Qsys/EMIF_Qsys_bb.v"])
     lpddr = dict(re.findall(r"\.(" + PREFIX + r"(?:mem|oct|ref_clk)\w*)\s*\(\s*(LPDDR4B_\w+)\s*\)",
                             vendor["golden_top.v"]))
@@ -450,6 +461,8 @@ def board_top(directory, core, extras, vendor, *, managed=False, live_video=Fals
     physical = {"CLOCK0_50": ("input", ""), **{pin: emif[name] for name, pin in lpddr.items()}}
     if aica_sdram:
         physical.update(SDRAM_PINS)
+    if aica_audio:
+        physical.update(dict.fromkeys(audio.PINS, ("output", "")))
     outputs = {name: spec for name, spec in core.items() if spec[0] == "output"}
     outputs["vram_fault"] = ("output", "")
     virtual = {} if managed else outputs
@@ -459,7 +472,8 @@ def board_top(directory, core, extras, vendor, *, managed=False, live_video=Fals
     if media:
         media.update(gdrom_clk=("output", ""), gdrom_reset_n=("output", ""))
     video = LIVE_VIDEO if live_video else {}
-    text = header(PROJECT, {**physical, **virtual, **media, **video})
+    audio_status = dict.fromkeys(audio.STATUS, ("output", "")) if aica_audio else {}
+    text = header(PROJECT, {**physical, **virtual, **media, **video, **audio_status})
     if not managed:
         text += "    wire ninit_done;\n    agilex_reset_release configuration_reset (.ninit_done(ninit_done));\n"
     text += """
@@ -560,6 +574,13 @@ def board_top(directory, core, extras, vendor, *, managed=False, live_video=Fals
         for name in ("pvr_fb_read_control", "pvr_fb_read_size", "pvr_fb_read_address"):
             text += wire(name, core[name])
             console_ports[name] = name
+    if aica_audio:
+        text += "".join(wire(name, spec) for name, spec in audio.PCM.items() if name not in audio_status)
+        text += instance(audio.MODULE, "guest_audio", {
+            name: name for name in ("CLOCK0_50", "ninit_done", "clk", *audio.PINS, "pcm_reset", "pcm_valid",
+                                    "pcm_left", "pcm_right", "rate_underflow", "rate_overflow")
+        })
+        console_ports.update({name: name for name in audio.PCM})
     text += instance(SYSTEM, "console", {
         **console_ports,
         **({"scanout_latch": "scanout_latch" if live_video else "1'b0",
@@ -652,7 +673,9 @@ def field_for_lite(name, prefix):
 
 
 def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=False, native_aica=False,
-            aica_sdram=False, hps_boot=False):
+            aica_sdram=False, hps_boot=False, aica_audio=False):
+    if aica_audio and not (managed and hps_boot and live_video and aica_sdram):
+        raise ValueError("Live AICA audio needs the managed boot, video, and board SDRAM profile")
     ramtest = load(HERE.parent / "ramtest/build.py", "de25_ramtest_tools")
     hps = load(HERE.parent / "hps/build.py", "de25_hps_tools")
     display = load(HERE.parent / "display/build.py", "de25_display_tools")
@@ -660,7 +683,8 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
         raise ValueError("Vendor archive differs from the locked DE25 reference")
     core, extras = prepare_system(directory, GDROM_RTC if board_gdrom else 0,
                                   board_loader=True, board_gdrom=board_gdrom, menu_controller=board_gdrom,
-                                  hps_boot=hps_boot, native_aica=native_aica, aica_sdram=aica_sdram)
+                                  hps_boot=hps_boot, native_aica=native_aica, aica_sdram=aica_sdram,
+                                  aica_audio=aica_audio)
     with ZipFile(archive) as source:
         vendor_bytes = {name: source.read(ramtest.VENDOR_PREFIX + name) for name in (
             *ramtest.VENDOR_FILES, "golden_top.qsf", "EMIF_Qsys/EMIF_Qsys_bb.v", "agilex_reset_release.ip")}
@@ -700,7 +724,7 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
     (directory / "prepare-emif.tcl").write_text(script)
     shutil.copyfile(HERE / "loader-jtag.tcl", directory / "loader-jtag.tcl")
     physical, virtual, media = board_top(directory, core, extras, {key: data.decode() for key, data in vendor_bytes.items()},
-                                  managed=managed, live_video=live_video, aica_sdram=aica_sdram)
+                                  managed=managed, live_video=live_video, aica_sdram=aica_sdram, aica_audio=aica_audio)
     files = [PROJECT + ".sv", SYSTEM + ".sv", AXI + ".sv", LOADER + ".sv", PVR_TABLES + ".sv",
              "fes_dreamcast_flash.sv", "fes_de25_top_reset.v", "axil_driver_calibration.sv"]
     if board_gdrom:
@@ -724,6 +748,9 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
         shutil.copyfile(HERE / name, directory / name)
         for name in SDRAM_RTL:
             shutil.copyfile(RTL / "sdram" / name, directory / name)
+    if aica_audio:
+        audio.stage(directory, archive, display, HERE, RTL)
+        files.extend(audio.RTL)
     shutil.copyfile(HERE / "fes_dreamcast_flash.sv", directory / "fes_dreamcast_flash.sv")
     shutil.copyfile(HERE / (AXI + ".sv"), directory / (AXI + ".sv"))
     shutil.copyfile(HERE / (LOADER + ".sv"), directory / (LOADER + ".sv"))
@@ -756,6 +783,7 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
         'set_global_assignment -name QSYS_FILE dreamcast_emif_b.qsys',
         *(f'set_global_assignment -name IP_FILE {name}' for name in
           ("machine_pll.ip", "agilex_reset_release.ip", b_ip, "ip/EMIF_Qsys/EMIF_Qsys_reset_in.ip")),
+        *(["set_global_assignment -name IP_FILE av_pll.ip"] if aica_audio else []),
         *(f'set_global_assignment -name {"VERILOG" if name.endswith(".v") else "SYSTEMVERILOG"}_FILE {name}'
           for name in (*files, *rtl_files)),
         *pins,
@@ -769,7 +797,7 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
         "reference": ramtest.VENDOR_PREFIX,
         "source_sha256": {name: sha256((directory / name).read_bytes()).hexdigest()
                           for name in (*files, *rtl_files, "fes_sh4_fsca.hex", "clocks.sdc", "prepare-emif.tcl", "loader-jtag.tcl",
-                                       "machine_pll.ip", PROJECT + ".qsf")},
+                                       "machine_pll.ip", PROJECT + ".qsf", *(("av_pll.ip",) if aica_audio else ()))},
     }, indent=2) + "\n")
     return hps, physical, media
 
