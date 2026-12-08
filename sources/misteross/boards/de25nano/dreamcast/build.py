@@ -795,6 +795,21 @@ def field_for_lite(name, prefix):
     return name.removeprefix(prefix) not in {"clock_clk", "reset_n_reset_n"}
 
 
+def machine_pll_bytes(pll, display):
+    for old, new, count in ((b"52.222222", b"200.0", 1), (b"12.287582", b"100.0", 1),
+                            (b"52222222", b"200000000", 2), (b"12287582", b"100000000", 2)):
+        if pll.count(old) != count:
+            raise ValueError("Two-output PLL template changed")
+        pll = pll.replace(old, new)
+    params = display.pll_parameters(pll)
+    expected = {"gui_number_of_clocks": "2", "gui_output_clock_frequency0": "200.0",
+                "gui_output_clock_frequency1": "100.0", "gui_phase_shift0": "0.0",
+                "gui_phase_shift1": "0.0", "gui_reference_clock_frequency": "50.0"}
+    if any(params.get(k) != v for k, v in expected.items()):
+        raise ValueError("Invalid Dreamcast PLL configuration")
+    return pll
+
+
 def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=False, native_aica=False,
             aica_sdram=False, hps_boot=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False):
     if gapc_diagnostic and not (managed and board_gdrom and hps_boot):
@@ -816,19 +831,8 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
             *ramtest.VENDOR_FILES, "golden_top.qsf", "EMIF_Qsys/EMIF_Qsys_bb.v", "agilex_reset_release.ip")}
     # Reuse the board's two-output, zero-phase I/O PLL wrapper and update
     # its requested frequencies and exported interface metadata together.
-    pll = (HERE.parent / "machine/machine_pll.ip").read_bytes()
-    for old, new in ((b"52.222222", b"200.0"), (b"12.287582", b"100.0"),
-                     (b"52222222", b"200000000"), (b"12287582", b"100000000")):
-        if old not in pll:
-            raise ValueError("Two-output PLL template changed")
-        pll = pll.replace(old, new)
-    params = display.pll_parameters(pll)
-    expected = {"gui_number_of_clocks": "2", "gui_output_clock_frequency0": "200.0",
-                "gui_output_clock_frequency1": "100.0", "gui_phase_shift0": "0.0",
-                "gui_phase_shift1": "0.0", "gui_reference_clock_frequency": "50.0"}
-    if any(params.get(k) != v for k, v in expected.items()):
-        raise ValueError("Invalid Dreamcast PLL configuration")
-    (directory / "machine_pll.ip").write_bytes(pll)
+    (directory / "machine_pll.ip").write_bytes(
+        machine_pll_bytes((HERE.parent / "machine/machine_pll.ip").read_bytes(), display))
     for name in (*ramtest.VENDOR_FILES, "agilex_reset_release.ip"):
         if name == "golden_top.v":
             continue

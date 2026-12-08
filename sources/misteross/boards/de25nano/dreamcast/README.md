@@ -459,9 +459,16 @@ Compile the normal wrapper/board sources with the Verilog macro
 
 Preserve the 200 MHz CPU and 100 MHz Holly related-clock phase. Use
 `make test-gapc` for asset-free packet, aperture and host-reader tests. The
-private managed `project --gapc-diagnostic` route also requires
-`--wip --aica-audio --aica-sdram --native-aica`. It stages a project only and
-does not enable build, synthesis, or package export.
+private managed `project --gapc-diagnostic` and
+`synth --gapc-diagnostic` routes also require
+`--wip --aica-audio --aica-sdram --native-aica`. Only the latter invokes
+`quartus_syn`, with a GAPC-specific canonical build ID. The executable
+must match the pinned Quartus wrapper. The staged QSF and raw native QSF
+hashes are retained separately. The verifier admits only the known native
+generated-IP assignments and equivalent placement-option rewrite, while
+the clock/PLL, constraints and observed-domain RTL remain bound. This route
+does not fit, assemble, run timing signoff, or export a package. A fitted
+private diagnostic needs separate timing evidence and qualification.
 
 `make gapc-hps` builds the separate diagnostic reader for Linux on the HPS.
 On a fitted diagnostic image, `gapc-hps` emits raw CSV for up

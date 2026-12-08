@@ -1,6 +1,6 @@
 """Managed wet DSP selection and staging without vendor or game inputs."""
 
-from contextlib import redirect_stderr
+from contextlib import nullcontext, redirect_stderr
 from hashlib import sha256
 from io import StringIO
 import json
@@ -71,18 +71,150 @@ class DreamcastWetProfileTests(unittest.TestCase):
             self.assertTrue(project.call_args.kwargs["wip"])
             return project.call_args.kwargs["aica_wet_dsp"]
 
-    def test_gapc_only_selects_a_private_project(self):
+    def test_gapc_only_selects_private_project_or_synthesis(self):
         opts = ["--output", "unused-result", "--vendor-archive", "unused-vendor.zip",
                 "--wip", "--native-aica", "--aica-sdram", "--aica-audio"]
-        self.assertFalse(managed.parse_args(["project", *opts]).gapc_diagnostic)
-        selected = managed.parse_args(["project", *opts, "--gapc-diagnostic"])
-        self.assertTrue(selected.gapc_diagnostic and not selected.package)
-        for action, extra in (("build", []), ("synth", []), ("project", ["--package"])):
+        for action in ("project", "synth"):
+            self.assertFalse(managed.parse_args([action, *opts]).gapc_diagnostic)
+            selected = managed.parse_args([action, *opts, "--gapc-diagnostic"])
+            self.assertTrue(selected.gapc_diagnostic and not selected.package)
+        for action, extra in (("build", []), ("synth", ["--package"]), ("project", ["--package"])):
             with self.subTest(action=action, extra=extra), redirect_stderr(StringIO()) as stderr:
                 with self.assertRaises(SystemExit) as stopped:
                     managed.parse_args([action, *opts, "--gapc-diagnostic", *extra])
                 self.assertEqual(stopped.exception.code, 2)
-                self.assertIn("requires project --wip --aica-audio without --package", stderr.getvalue())
+                self.assertIn("requires project or synth", stderr.getvalue())
+        with self.assertRaisesRegex(ValueError, "GAPC is synthesis-only"):
+            managed.build(SimpleNamespace(gapc_diagnostic=True, action="build", package=False), None, None, None)
+
+    def test_gapc_canonical_design_and_tool_identity(self):
+        abi = managed.menu.ABI
+        paths = {managed.RECIPE, abi, *managed.GAPC_PORT_SOURCES}
+        closure = {name: sha256((managed.ROOT / name).read_bytes()).hexdigest() for name in paths}
+        envelope = dict(format=2, toolchain="quartus", repository="https://github.com/DeanoC/fes",
+                        revision="1"*40, source_path="sources/misteross",
+                        abi_definition=abi, abi_definition_sha256=closure[abi],
+                        dependencies={}, tools={"quartus": "fixture"}, parameters={})
+        scanout = SimpleNamespace(capture=lambda _: {})
+        with patch.object(managed.menu, "create_build_record", return_value=json.dumps(envelope)), \
+                patch.object(managed.menu, "captured_source_closure", return_value=(sorted(closure), closure)):
+            def select(**flags):
+                return managed.build_record(scanout, envelope["repository"], envelope["revision"], {}, {}, 1,
+                                            gdrom=True, live_video=True, wip=True, native_aica=True,
+                                            aica_sdram=True, aica_audio=True, **flags)
+            off = json.loads(select())
+            raw = select(gapc_diagnostic=True, synthesis_entrypoint_sha256="b"*64, gapc_av_pll_sha256="d"*64)
+            on = json.loads(raw)
+            self.assertNotIn(managed.GAPC_RECORD_KEY, off["parameters"])
+            self.assertEqual(on["parameters"][managed.GAPC_RECORD_KEY], build.GAPC_PROFILE)
+            self.assertEqual(on["identities"]["design"],
+                             json.loads(select(gapc_diagnostic=True, synthesis_entrypoint_sha256="c"*64, gapc_av_pll_sha256="d"*64))["identities"]["design"])
+            self.assertNotEqual(on["identities"]["design"], off["identities"]["design"])
+            self.assertNotEqual(on["identities"]["toolchain"],
+                                json.loads(select(gapc_diagnostic=True, synthesis_entrypoint_sha256="c"*64, gapc_av_pll_sha256="d"*64))["identities"]["toolchain"])
+            self.assertEqual(on["source_inputs"], off["source_inputs"])
+            self.assertEqual(on["tools"]["quartus_syn"], "sha256:" + "b"*64)
+            self.assertEqual(on["parameters"][managed.GAPC_AV_PLL_KEY], "d"*64)
+            with self.assertRaisesRegex(ValueError, "pinned archive audio PLL digest"):
+                select(gapc_diagnostic=True, synthesis_entrypoint_sha256="b"*64)
+            with self.assertRaisesRegex(ValueError, "authenticated synthesis entrypoint"):
+                select(gapc_diagnostic=True)
+            del closure[managed.GAPC_PORT_SOURCES[0]]
+            with self.assertRaisesRegex(ValueError, "source closure is incomplete"):
+                select(gapc_diagnostic=True, synthesis_entrypoint_sha256="b"*64, gapc_av_pll_sha256="d"*64)
+        with self.assertRaisesRegex(ValueError, "cannot export a package"):
+            managed.package_manifest(raw, None, wip=True, live_video=True)
+        with self.assertRaisesRegex(ValueError, "cannot be packaged or sealed"):
+            managed.signoff.record_audio(on)
+
+    def test_gapc_synthesis_only_runs_the_syn_entrypoint(self):
+        opts = ["--output", "unused-result", "--vendor-archive", "unused-vendor.zip",
+                "--wip", "--native-aica", "--aica-sdram", "--aica-audio", "--gapc-diagnostic"]
+        args = managed.parse_args(["synth", *opts])
+        record = b'{"parameters":{}}'
+        stage_hashes = {"golden_top.qsf": "a"*64}
+        digest = "b"*64
+        with tempfile.TemporaryDirectory() as temp:
+            output = Path(temp) / "output"
+            local = output / "project/dreamcast"
+            local.mkdir(parents=True)
+            (local.parent / "golden_top.qsf").write_bytes(b"fixture QSF\n")
+            result = local.parent / "output_files"
+            result.mkdir()
+            (result / "golden_top.syn.rpt").write_text("fixture")
+            scanout = Mock()
+            hps = SimpleNamespace(run_logged=Mock(), digest=Mock(return_value=digest))
+            with patch.object(managed.menu, "require_clean_source", return_value=("repo", "1"*40)), \
+                    patch.object(managed.dreamcast, "quartus_lease", return_value=nullcontext()), \
+                    patch.object(managed.menu, "controlled_environment", return_value=nullcontext()), \
+                    patch.object(managed.menu, "authenticate_tools",
+                                 return_value=({"quartus": Path("/tools/quartus"), "qsys": "/tools/qsys"},
+                                               {"quartus": "test-version"})), \
+                    patch.object(managed.menu, "sha", return_value=digest), \
+                    patch.object(managed, "authenticate_gapc_synthesis", return_value=digest) as auth, \
+                    patch.object(managed, "gapc_audio_pll_bytes", return_value=b"locked fixture"), \
+                    patch.object(managed, "gapc_presyn_files", return_value=stage_hashes), \
+                    patch.object(managed.menu, "execution_environment", return_value={}), \
+                    patch.object(managed.menu, "execution_inputs", return_value={}), \
+                    patch.object(managed, "build_record", return_value=record) as make_record, \
+                    patch.object(managed, "prepare", return_value=(scanout, output, None, hps, None, local)) as stage, \
+                    patch.object(managed, "verify_gapc_synthesis_inputs", return_value=stage_hashes) as verify, \
+                    patch.object(managed, "verify_gdrom_route"), patch.object(managed, "export_package") as export:
+                managed.build(args, scanout, Path("vendor.zip"), output)
+                self.assertEqual(make_record.call_args.kwargs["synthesis_entrypoint_sha256"], digest)
+                self.assertTrue(make_record.call_args.kwargs["gapc_diagnostic"])
+                self.assertIsNone(stage.call_args.kwargs["package_build_id"])
+                self.assertEqual(stage.call_args.kwargs["gapc_build_id"], managed.build_identity(record))
+                self.assertEqual(verify.call_count, 3)
+                self.assertEqual(auth.call_count, 3)
+                self.assertEqual(verify.call_args.kwargs["previous_qsf"], b"fixture QSF\n")
+                self.assertEqual([x.args[0][0] for x in hps.run_logged.call_args_list],
+                                 ["/tools/qsys", Path("/tools/quartus_syn")])
+                self.assertEqual(scanout.generate.call_count, 1)
+                scanout.compile_project.assert_not_called()
+                export.assert_not_called()
+                self.assertEqual(json.loads((output / "synthesis.json").read_text())["gapc_compiled_sha256"],
+                                 stage_hashes)
+
+    def test_gapc_native_qsf_fails_closed(self):
+        fixed = ["set_global_assignment -name SDC_FILE dreamcast/clocks.sdc", build.GAPC_MACRO,
+                 "set_global_assignment -name SEED 4",
+                 "set_global_assignment -name SYSTEMVERILOG_FILE dreamcast/gapc_roles.sv"]
+        pack = lambda lines: ("\n".join(lines)+"\n").encode()
+        initial = pack([managed.GAPC_NATIVE_LAST, managed.GAPC_NATIVE_OLD_OPT, *fixed])
+        partial = pack([managed.GAPC_NATIVE_OLD_OPT, *fixed, *managed.GAPC_NATIVE_IP[:2]])
+        expected = pack([*fixed, *managed.GAPC_NATIVE_OPT, *managed.GAPC_NATIVE_IP])
+        managed.gapc_native_qsf(initial, initial)
+        managed.gapc_native_qsf(initial, partial, previous=initial)
+        managed.gapc_native_qsf(initial, expected, previous=partial)
+        for changed in (
+            expected.replace(b"SEED 4", b"SEED 5"),
+            expected.replace(build.GAPC_MACRO.encode()+b"\n", b""),
+            expected+b"set_global_assignment -name SDC_FILE extra.sdc\n",
+            expected.replace(b"gapc_roles.sv", b"other.sv"),
+            expected.replace(b"MAXIMUM EFFORT", b"HIGH EFFORT"),
+            expected+managed.GAPC_NATIVE_IP[0].encode()+b"\n",
+        ):
+            with self.assertRaisesRegex(ValueError, "unexpected native GAPC QSF change"):
+                managed.gapc_native_qsf(initial, changed)
+        with self.assertRaisesRegex(ValueError, "normalization regressed"):
+            managed.gapc_native_qsf(initial, partial, previous=expected)
+
+    def test_gapc_syn_wrapper_must_match_authenticated_sha(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "quartus_syn"
+            path.write_bytes(b"locked")
+            path.chmod(0o755)
+            sha = sha256(path.read_bytes()).hexdigest()
+            identity = "locked Quartus version sha256:" + sha
+            self.assertEqual(managed.authenticate_gapc_synthesis(path, identity), sha)
+            path.write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "must match the pinned executable"):
+                managed.authenticate_gapc_synthesis(path, identity)
+            path.write_bytes(b"locked")
+            path.chmod(0o644)
+            with self.assertRaisesRegex(ValueError, "must match the pinned executable"):
+                managed.authenticate_gapc_synthesis(path, identity)
 
     def test_cli_wet_is_opt_in_for_project_and_synth_only(self):
         for action in ("project", "synth"):

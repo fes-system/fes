@@ -3,6 +3,7 @@ from argparse import ArgumentParser
 import hashlib
 import json
 from pathlib import Path
+import os
 import re
 import shutil
 import subprocess
@@ -28,6 +29,47 @@ QUARTUS_NEEDS_VENDOR = "de25"
 RECIPE = BOARD + "dreamcast/managed.py"
 OPTIMIZATION_MODE = "HIGH PERFORMANCE EFFORT WITH MAXIMUM PLACEMENT EFFORT"
 FITTER_DENSITY_PACKING_EFFORT = "HIGH"
+GAPC_RECORD_KEY = "dreamcast_gapc_diagnostic"
+GAPC_AV_PLL_KEY = "dreamcast_gapc_audio_pll_sha256"
+# Observed in the locked Quartus 26.3 managed projects. No arbitrary
+# assignment, comment, path, or source reordering is admitted.
+GAPC_NATIVE_LAST = 'set_global_assignment -name LAST_QUARTUS_VERSION "25.1.1 Pro Edition"'
+GAPC_NATIVE_OLD_OPT = 'set_global_assignment -name OPTIMIZATION_MODE "HIGH PERFORMANCE EFFORT WITH MAXIMUM PLACEMENT EFFORT"'
+GAPC_NATIVE_OPT = (
+    'set_global_assignment -name OPTIMIZATION_MODE "HIGH PERFORMANCE EFFORT" -comment "Use High Performance Effort optimization mode when optimizing for performance. High Performance Effort with Maximum Placement Effort optimization mode has been deprecated and will be removed in 27.1.1."',
+    'set_global_assignment -name GLOBAL_PLACEMENT_EFFORT "MAXIMUM EFFORT"',
+)
+GAPC_NATIVE_IP = (
+    'set_global_assignment -name IP_FILE dreamcast/ip/dreamcast_emif_b/dreamcast_emif_b_fabric100.ip',
+    'set_global_assignment -name IP_FILE dreamcast/ip/dreamcast_emif_b/dreamcast_emif_b_control50.ip',
+    'set_global_assignment -name IP_FILE dreamcast/ip/dreamcast_emif_b/dreamcast_emif_b_loader_jtag.ip',
+    'set_global_assignment -name IP_FILE peripheral_subsys/ip/peripheral_subsys/peripheral_subsys_fes_mailbox.ip',
+    'set_global_assignment -name IP_FILE peripheral_subsys/ip/peripheral_subsys/peripheral_subsys_fes_pixel_clk.ip',
+    'set_global_assignment -name IP_FILE peripheral_subsys/ip/peripheral_subsys/peripheral_subsys_fes_scanout_pixel_reset.ip',
+    'set_global_assignment -name IP_FILE peripheral_subsys/ip/peripheral_subsys/peripheral_subsys_fes_scanout_system_reset.ip',
+    'set_global_assignment -name IP_FILE peripheral_subsys/ip/peripheral_subsys/peripheral_subsys_fes_scanout.ip',
+    'set_global_assignment -name IP_FILE peripheral_subsys/ip/peripheral_subsys/peripheral_subsys_fes_ctrl_cdc.ip',
+    'set_global_assignment -name IP_FILE peripheral_subsys/ip/peripheral_subsys/peripheral_subsys_fes_mem_cdc.ip',
+    'set_global_assignment -name IP_FILE peripheral_subsys/ip/peripheral_subsys/peripheral_subsys_fes_scanout_guard.ip',
+    'set_global_assignment -name IP_FILE peripheral_subsys/ip/peripheral_subsys/peripheral_subsys_fes_gdrom_clock.ip',
+    'set_global_assignment -name IP_FILE peripheral_subsys/ip/peripheral_subsys/peripheral_subsys_fes_gdrom_reset.ip',
+    'set_global_assignment -name IP_FILE peripheral_subsys/ip/peripheral_subsys/peripheral_subsys_fes_gdrom_cdc.ip',
+    'set_global_assignment -name IP_FILE peripheral_subsys/ip/peripheral_subsys/peripheral_subsys_fes_gdrom_port.ip',
+    'set_global_assignment -name IP_FILE ip/qsys_top/qsys_top_fes_scanout_top_reset.ip',
+    'set_global_assignment -name IP_FILE ip/qsys_top/qsys_top_fes_scanout_pixel_clock.ip',
+    'set_global_assignment -name IP_FILE ip/qsys_top/qsys_top_fes_gdrom_top_clock.ip',
+    'set_global_assignment -name IP_FILE ip/qsys_top/qsys_top_fes_gdrom_top_reset.ip',
+)
+# These compiled files own its sampled ports or serve its tagged MMIO page.
+GAPC_PORT_SOURCES = tuple(
+    "cores/fes-common/rtl/sh4/" + name + ".sv" for name in (
+        "fes_sh4", "fes_sh4_bram_system", "fes_sh7091", "fes_sh7091_bus",
+        "fes_sh7091_intc", "fes_dreamcast_root_bus",
+    )
+) + tuple(BOARD + "dreamcast/" + name + ".sv" for name in (
+    *dreamcast.GAPC_RTL, "fes_dreamcast_gdrom", "fes_dreamcast_vram_axi",
+))
+
 RESET_SDCS = (
     "dreamcast/ip/EMIF_Qsys/EMIF_Qsys_emif_ddr4a_0/altera_reset_controller_1925/synth/altera_reset_controller.sdc",
     "dreamcast/ip/dreamcast_emif_b/dreamcast_emif_b_loader_jtag/altera_reset_controller_1925/synth/altera_reset_controller.sdc",
@@ -55,7 +97,9 @@ HPS_READ_FIFO_SOURCE_HASHES = {
 
 
 def build_record(scanout, repository, revision, tools, execution, seed, gdrom=False, live_video=False,
-                 wip=False, *, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False):
+                 wip=False, *, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False, synthesis_entrypoint_sha256=None, gapc_av_pll_sha256=None):
+    if gapc_diagnostic and not all((wip, gdrom, live_video, native_aica, aica_sdram, aica_audio)):
+        raise ValueError("GAPC requires the managed boot, video, and audio diagnostic")
     captured = scanout.capture(revision)
     fields = json.loads(menu.create_build_record(ROOT, repository, revision, tools, execution, captured))
     sh4 = dreamcast.RTL / "sh4"
@@ -106,6 +150,16 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
     if wip and gdrom and live_video and native_aica and aica_sdram:
         fields["parameters"]["dreamcast_response_fifo"] = RESPONSE_FIFO_POLICY
         fields["parameters"]["dreamcast_hps_read_fifo"] = HPS_READ_FIFO_POLICY
+    if gapc_diagnostic:
+        if not isinstance(synthesis_entrypoint_sha256, str) or not re.fullmatch(r"[a-f0-9]{64}", synthesis_entrypoint_sha256):
+            raise ValueError("GAPC requires an authenticated synthesis entrypoint")
+        fields["tools"]["quartus_syn"] = "sha256:" + synthesis_entrypoint_sha256
+        if not isinstance(gapc_av_pll_sha256, str) or not re.fullmatch(r"[a-f0-9]{64}", gapc_av_pll_sha256):
+            raise ValueError("GAPC requires the pinned archive audio PLL digest")
+        fields["parameters"][GAPC_AV_PLL_KEY] = gapc_av_pll_sha256
+        if not set(GAPC_PORT_SOURCES) <= closure.keys():
+            raise ValueError("GAPC source closure is incomplete")
+        fields["parameters"][GAPC_RECORD_KEY] = dreamcast.GAPC_PROFILE
     return encode_build_record(with_identities(fields, root=ROOT, policy=DESIGN_V2))
 
 
@@ -266,10 +320,63 @@ def gapc_qsf(local_qsf, shell_qsf, *, selected):
 
 
 
+def gapc_native_qsf(staged, actual, *, previous=None):
+    """Admit only the observed, monotonic native rewrite of an exact staged QSF."""
+    lines = staged.decode().split("\n")
+    if lines[-1] != "":
+        raise ValueError("GAPC initial QSF lacks its staged line terminator")
+    lines.pop()
+    if (lines.count(GAPC_NATIVE_LAST) != 1 or lines.count(GAPC_NATIVE_OLD_OPT) != 1 or
+            set(lines) & set((*GAPC_NATIVE_OPT, *GAPC_NATIVE_IP))):
+        raise ValueError("unexpected GAPC initial QSF normalization inputs")
+
+    def reviewed_delta(native):
+        after = native.decode().split("\n")
+        if after[-1] != "":
+            raise ValueError("unexpected native GAPC QSF change")
+        after.pop()
+        last_removed = GAPC_NATIVE_LAST not in after
+        opt_normalized = GAPC_NATIVE_OLD_OPT not in after
+        ip_files = tuple(line for line in GAPC_NATIVE_IP if line in after)
+        removed = ({GAPC_NATIVE_LAST} if last_removed else set()) | (
+            {GAPC_NATIVE_OLD_OPT} if opt_normalized else set())
+        expected = [line for line in lines if line not in removed]
+        if opt_normalized:
+            expected.extend(GAPC_NATIVE_OPT)
+        expected.extend(ip_files)
+        if after != expected:
+            raise ValueError("unexpected native GAPC QSF change")
+        return last_removed, opt_normalized, ip_files
+
+    last, opt, files = reviewed_delta(actual)
+    if previous is not None:
+        old_last, old_opt, old_files = reviewed_delta(previous)
+        if (old_last and not last) or (old_opt and not opt) or not set(old_files) <= set(files):
+            raise ValueError("native GAPC QSF normalization regressed")
+
+
+def authenticate_gapc_synthesis(synthesis, quartus_identity):
+    expected = quartus_identity.rpartition(" sha256:")[2]
+    if (not re.fullmatch(r"[a-f0-9]{64}", expected) or not synthesis.is_file() or
+            synthesis.is_symlink() or not os.access(synthesis, os.X_OK) or menu.sha(synthesis) != expected):
+        raise ValueError("GAPC quartus_syn must match the pinned executable Quartus wrapper")
+    return expected
+
+
+def gapc_audio_pll_bytes(archive):
+    hps = dreamcast.load(dreamcast.HERE.parent / "hps/build.py", "de25_hps_tools")
+    if hps.digest(archive) != hps.lock()["archive"]["sha256"]:
+        raise ValueError("GAPC audio PLL requires the locked vendor archive")
+    display = dreamcast.load(dreamcast.HERE.parent / "display/build.py", "de25_display_tools")
+    return audio.pll_bytes(archive, display)
+
+
 def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdrom=False, live_video=False,
-            wip=False, *, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False):
+            wip=False, *, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False, gapc_build_id=None):
     if gapc_diagnostic and (not (wip and gdrom and aica_audio) or package_build_id is not None):
         raise ValueError("GAPC requires a private non-package managed audio project")
+    if gapc_build_id is not None and (not gapc_diagnostic or not re.fullmatch(r"[a-f0-9]{32}", gapc_build_id)):
+        raise ValueError("invalid private GAPC synthesis identity")
     output.mkdir(parents=True, exist_ok=False)
     staging = output / "board-inputs"
     staging.mkdir()
@@ -277,7 +384,7 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
                                        hps_boot=wip, native_aica=native_aica, aica_sdram=aica_sdram, aica_audio=aica_audio, aica_wet_dsp=aica_wet_dsp, aica_wave_service=aica_wave_service,
                                        gapc_diagnostic=gapc_diagnostic)
     inputs = (staging / "inputs.json").read_bytes()
-    build_id = package_build_id or hashlib.sha256(revision.encode() + inputs + str(seed).encode()).hexdigest()[:32]
+    build_id = package_build_id or gapc_build_id or hashlib.sha256(revision.encode() + inputs + str(seed).encode()).hexdigest()[:32]
     selected, combined, hps, display = scanout.prepare(
         archive, output / "managed", revision, hps_first=True, linux_dma=True, package_build_id=build_id)
     directory = selected / "combined/hps"
@@ -384,6 +491,9 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
                             "host_access": "separate JTAG loader; managed HPS initiators unchanged"}
     if gapc_diagnostic:
         receipt["dreamcast"]["gapc_diagnostic"] = dreamcast.GAPC_PROFILE
+        if gapc_build_id is not None:
+            receipt["dreamcast"]["gapc_build_id"] = gapc_build_id
+
     if aica_wave_service:
         receipt["dreamcast"]["gdrom_snapshot_storage"] = dreamcast.GDROM_SNAPSHOT_STORAGE
     if gdrom:
@@ -401,7 +511,137 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
     return scanout, selected, combined, hps, display, local
 
 
+def verify_gapc_synthesis_inputs(project, record, *, staged_qsf=None, previous_qsf=None):
+    """Bind the compiled GAPC overlay, not a seal or fitter admission."""
+    fields = json.loads(record)
+    parameters = fields["parameters"]
+    if (fields.get("format") != 2 or not isinstance(fields.get("identities"), dict) or
+            parameters.get(GAPC_RECORD_KEY) != dreamcast.GAPC_PROFILE or
+            (parameters.get("cpu_clock_hz"), parameters.get("holly_clock_hz")) != (200_000_000, 100_000_000)):
+        raise ValueError("missing canonical GAPC policy or clock identity")
+    if not re.fullmatch(r"sha256:[a-f0-9]{64}", fields.get("tools", {}).get("quartus_syn", "")):
+        raise ValueError("missing canonical GAPC synthesis entrypoint")
+    source_inputs = fields["source_inputs"]
+    if encode_build_record(fields) != record:
+        raise ValueError("GAPC synthesis record is not canonical")
+
+    def blob(path):
+        if not path.is_file() or path.is_symlink():
+            raise ValueError("missing or linked GAPC synthesis input: " + str(path))
+        return path.read_bytes()
+
+    def digest(data):
+        return hashlib.sha256(data).hexdigest()
+
+    local = project / "dreamcast"
+    inputs = json.loads(blob(project.parent / "inputs.json"))
+    receipt = inputs["dreamcast"]
+    board = receipt["board_inputs"]
+    identity = build_identity(record)
+    integrate = blob(project / "integrate-mailbox.tcl")
+    build_ids = re.findall(r"^set_instance_parameter_value fes_scanout BUILD_ID (\S+)$",
+                           integrate.decode(), re.M)
+    if inputs["scanout"].get("build_id") != identity or build_ids != ["0x" + identity]:
+        raise ValueError("GAPC staged mailbox BUILD_ID differs from canonical synthesis identity")
+    staged = board["source_sha256"]
+    if (receipt.get("gapc_diagnostic") != dreamcast.GAPC_PROFILE or
+            board.get("gapc_diagnostic") != dreamcast.GAPC_PROFILE or
+            receipt.get("gapc_build_id") != identity):
+        raise ValueError("GAPC staging receipt is not bound to the synthesis identity")
+    local_name = dreamcast.PROJECT + ".qsf"
+    local_qsf = blob(local / local_name)
+    qsf = blob(project / "golden_top.qsf")
+    for data in (local_qsf, qsf):
+        gapc_qsf(data.decode(), "", selected=True)
+    initial_qsf = qsf if staged_qsf is None else staged_qsf
+    if staged.get(local_name) != digest(local_qsf) or receipt.get("qsf_sha256") != digest(initial_qsf):
+        raise ValueError("GAPC staged QSF digest changed")
+    gapc_native_qsf(initial_qsf, qsf, previous=previous_qsf)
+    board_sdcs = ["bank-b-ready.sdc", "gdrom-resets.sdc", "live-video.sdc", "aica-sdram.sdc"]
+    if parameters.get("dreamcast_aica_wave_service"):
+        board_sdcs.append(dreamcast.AICA_SERVICE_CONSTRAINTS)
+    board_sdcs.append(audio.CDC_CONSTRAINTS)
+    sdc_files = ["ghrd_timing.sdc", "fes_mailbox/fes_de25_top.sdc", "fes_mailbox/clocks.sdc",
+                 "dreamcast/clocks.sdc", *("dreamcast/"+name for name in board_sdcs), "jtag.sdc"]
+    if (re.findall(r"^.*-name SDC_FILE[^\n]*$", local_qsf.decode(), re.M) !=
+            ["set_global_assignment -name SDC_FILE clocks.sdc"] or
+            re.findall(r"^.*-name SDC_FILE[^\n]*$", qsf.decode(), re.M) !=
+            ["set_global_assignment -name SDC_FILE "+name for name in sdc_files]):
+        raise ValueError("unexpected GAPC compiled SDC list")
+    shell_top = digest(blob(project / "golden_top.v"))
+    if shell_top != inputs["scanout"]["compiled_top_sha256"]:
+        raise ValueError("GAPC staged shell wrapper changed")
+    hashes = {"staged_golden_top.qsf": digest(initial_qsf), "golden_top.v": shell_top,
+              "dreamcast/" + local_name: digest(local_qsf), "integrate-mailbox.tcl": digest(integrate)}
+
+    def assigned(qsf_text, kind, expected, basename):
+        lines = [line for line in qsf_text.splitlines()
+                 if ("-name " + kind) in line and basename in line]
+        if lines != [f"set_global_assignment -name {kind} {expected}"]:
+            raise ValueError("unexpected GAPC compiled assignment for " + basename)
+
+    for original in GAPC_PORT_SOURCES:
+        name = Path(original).name
+        actual = digest(blob(local / name))
+        if actual != source_inputs.get(original) or actual != staged.get(name):
+            raise ValueError("GAPC staged source differs from canonical input: " + original)
+        assigned(local_qsf.decode(), "SYSTEMVERILOG_FILE", name, name)
+        assigned(qsf.decode(), "SYSTEMVERILOG_FILE", "dreamcast/" + name, name)
+        hashes["dreamcast/" + name] = actual
+    for name in (dreamcast.SYSTEM + ".sv", dreamcast.PROJECT + ".sv", "machine_pll.ip", "av_pll.ip"):
+        actual = digest(blob(local / name))
+        if actual != staged.get(name):
+            raise ValueError("GAPC generated wrapper or PLL digest changed: " + name)
+        kind = "IP_FILE" if name.endswith(".ip") else "SYSTEMVERILOG_FILE"
+        assigned(qsf.decode(), kind, "dreamcast/" + name, name)
+        hashes["dreamcast/" + name] = actual
+    display = dreamcast.load(dreamcast.HERE.parent / "display/build.py", "de25_display_tools")
+    source_pll = blob(dreamcast.HERE.parent / "machine/machine_pll.ip")
+    if (digest(source_pll) != source_inputs.get(BOARD + "machine/machine_pll.ip") or
+            blob(local / "machine_pll.ip") != dreamcast.machine_pll_bytes(source_pll, display)):
+        raise ValueError("GAPC machine PLL differs from the canonical 200/100 MHz transform")
+    if hashes["dreamcast/av_pll.ip"] != parameters.get(GAPC_AV_PLL_KEY):
+        raise ValueError("GAPC audio PLL differs from the canonical locked archive transform")
+    clocks = digest(blob(local / "clocks.sdc"))
+    source_clocks = blob(dreamcast.HERE / "clocks.sdc")
+    original = BOARD + "dreamcast/clocks.sdc"
+    reference = source_clocks.replace(
+        b"create_clock -name board_ref50 -period 20.000 [get_ports CLOCK0_50]\n", b"").replace(
+        b"foreach dc_reset_chain {fabric_reset calibration_reset}",
+        b"foreach dc_reset_chain {dreamcast_guest|fabric_reset dreamcast_guest|calibration_reset}")
+    if (digest(source_clocks) != source_inputs.get(original) or
+            clocks != receipt["clock_constraints_sha256"] or clocks != digest(reference)):
+        raise ValueError("GAPC staged clocks changed")
+    assigned(qsf.decode(), "SDC_FILE", "dreamcast/clocks.sdc", "dreamcast/clocks.sdc")
+    hashes["dreamcast/clocks.sdc"] = clocks
+    for name in board_sdcs:
+        original = BOARD + "dreamcast/" + name
+        actual = digest(blob(local / name))
+        if actual != source_inputs.get(original):
+            raise ValueError("GAPC staged SDC differs from canonical input: " + original)
+        assigned(qsf.decode(), "SDC_FILE", "dreamcast/" + name, "dreamcast/" + name)
+        hashes["dreamcast/" + name] = actual
+    return hashes
+
+
+def gapc_presyn_files(project, qsf):
+    """Pin reviewed generated IP and all assigned SDC bytes after IP verification."""
+    def hash_file(path):
+        file = project / path
+        if not file.is_file() or file.is_symlink() or file.resolve() != file.absolute():
+            raise ValueError("missing or linked GAPC generated input: " + path)
+        return menu.sha(file)
+
+    sdcs = re.findall(r"^set_global_assignment -name SDC_FILE (\S+)$", qsf.decode(), re.M)
+    return {path: hash_file(path) for path in (
+        *sdcs, *RESET_SDCS, *(line.split()[-1] for line in GAPC_NATIVE_IP),
+    )}
+
+
+
 def build(args, scanout, archive, output):
+    if args.gapc_diagnostic and (args.action != "synth" or args.package):
+        raise ValueError("GAPC is synthesis-only and cannot export a package")
     if args.aica_wet_dsp and (args.package or args.action == "build"):
         raise ValueError("experimental wet DSP supports project and synthesis only")
     repository, revision = menu.require_clean_source(ROOT, pinned_inputs=(RECIPE, menu.ABI))
@@ -411,17 +651,31 @@ def build(args, scanout, archive, output):
             prefix="dreamcast-build-home-", dir=output.parent) as home:
         tools, identities = menu.authenticate_tools(scanout, args.quartus_root)
         synthesis = tools["quartus"].with_name("quartus_syn") if args.action == "synth" else None
-        synthesis_sha = menu.sha(synthesis) if synthesis is not None else None
+        if args.gapc_diagnostic:
+            synthesis_sha = authenticate_gapc_synthesis(synthesis, identities["quartus"])
+            gapc_av_pll_sha = hashlib.sha256(gapc_audio_pll_bytes(archive)).hexdigest()
+        else:
+            synthesis_sha = menu.sha(synthesis) if synthesis is not None else None
+            gapc_av_pll_sha = None
         env = menu.execution_environment(Path(home), tools, license_file=args.license_file)
         execution = menu.execution_inputs(tools, env)
         record = build_record(scanout, repository, revision, identities, execution, args.seed, args.gdrom, args.live_video,
                               args.wip, native_aica=args.native_aica, aica_sdram=args.aica_sdram,
-                              aica_audio=args.aica_audio, aica_wet_dsp=args.aica_wet_dsp, aica_wave_service=args.aica_wave_service)
+                              aica_audio=args.aica_audio, aica_wet_dsp=args.aica_wet_dsp, aica_wave_service=args.aica_wave_service,
+                              gapc_diagnostic=args.gapc_diagnostic, synthesis_entrypoint_sha256=synthesis_sha,
+                              gapc_av_pll_sha256=gapc_av_pll_sha)
         with menu.controlled_environment(env):
+            identity = build_identity(record)
             scanout, selected, combined, hps, display, local = prepare(
-                scanout, output, archive, revision, args.seed, package_build_id=build_identity(record),
+                scanout, output, archive, revision, args.seed,
+                package_build_id=None if args.gapc_diagnostic else identity,
+                gapc_build_id=identity if args.gapc_diagnostic else None,
+                gapc_diagnostic=args.gapc_diagnostic,
                 gdrom=args.gdrom, live_video=args.live_video, wip=args.wip,
                 native_aica=args.native_aica, aica_sdram=args.aica_sdram, aica_audio=args.aica_audio, aica_wet_dsp=args.aica_wet_dsp, aica_wave_service=args.aica_wave_service)
+            if args.gapc_diagnostic:
+                staged_qsf = (local.parent / "golden_top.qsf").read_bytes()
+                gapc_inputs = verify_gapc_synthesis_inputs(local.parent, record, staged_qsf=staged_qsf)
             if args.package:
                 # Check the reviewed wrappers and sampler before spending a Pro
                 # slot on fitting. Signoff still checks the fitted database.
@@ -447,7 +701,21 @@ def build(args, scanout, archive, output):
             if args.gdrom:
                 verify_gdrom_route(local.parent, hps)
             if synthesis is not None:
+                if args.gapc_diagnostic:
+                    if verify_gapc_synthesis_inputs(local.parent, record, staged_qsf=staged_qsf) != gapc_inputs:
+                        raise ValueError("GAPC compiled inputs changed during IP generation")
+                    presyn_qsf = (local.parent / "golden_top.qsf").read_bytes()
+                    generated_inputs = gapc_presyn_files(local.parent, presyn_qsf)
+                    authenticate_gapc_synthesis(synthesis, identities["quartus"])
                 hps.run_logged([synthesis, "golden_top"], local.parent, output / "synthesis.log")
+                if args.gapc_diagnostic:
+                    if verify_gapc_synthesis_inputs(local.parent, record, staged_qsf=staged_qsf,
+                                                    previous_qsf=presyn_qsf) != gapc_inputs:
+                        raise ValueError("GAPC compiled inputs changed during synthesis")
+                    postsyn_qsf = (local.parent / "golden_top.qsf").read_bytes()
+                    if gapc_presyn_files(local.parent, postsyn_qsf) != generated_inputs:
+                        raise ValueError("GAPC native IP or SDC bytes changed during synthesis")
+                    authenticate_gapc_synthesis(synthesis, identities["quartus"])
                 reports = {path.name: hps.digest(path) for path in (local.parent / "output_files").glob("golden_top.syn.*")
                            if path.suffix in (".rpt", ".summary") and path.is_file() and path.stat().st_size}
                 if "golden_top.syn.rpt" not in reports:
@@ -461,6 +729,12 @@ def build(args, scanout, archive, output):
                     "synthesis_entrypoint_sha256": synthesis_sha,
                     "build_inputs_sha256": hashlib.sha256(record).hexdigest(), "reports_sha256": reports,
                     "scope": "synthesis only, no fitting, timing signoff, or bitstream",
+                    **({"gapc_diagnostic": dreamcast.GAPC_PROFILE, "gapc_build_id": identity,
+                        "gapc_compiled_sha256": gapc_inputs, "gapc_generated_sha256": generated_inputs,
+                        "gapc_qsf_phase_sha256": {
+                            stage: hashlib.sha256(data).hexdigest() for stage, data in
+                            (("staged", staged_qsf), ("pre_syn", presyn_qsf), ("post_syn", postsyn_qsf))
+                        }} if args.gapc_diagnostic else {}),
                 }, indent=2, sort_keys=True) + "\n")
                 return
             scanout.compile_project(selected, hps, display, tools["quartus"], extra_reset_sdcs=RESET_SDCS)
@@ -499,7 +773,10 @@ def build(args, scanout, archive, output):
 
 
 def package_manifest(record, payload, *, wip, live_video):
-    signoff.record_audio(json.loads(record))
+    fields = json.loads(record)
+    if GAPC_RECORD_KEY in fields["parameters"]:
+        raise ValueError("GAPC diagnostic records cannot export a package")
+    signoff.record_audio(fields)
     manifest = tomllib.loads(menu.manifest(record, payload).decode())
     if wip:
         manifest["core"].update(id="fes.dreamcast", system="dc", name="Dreamcast (DE25 WIP)", version="0.1.0",
@@ -531,10 +808,10 @@ def parse_args(argv=None):
     parser.add_argument("--aica-audio", action="store_true", help="Enable verified dry AICA stereo in the managed Dreamcast build")
     parser.add_argument("--live-video", action="store_true", help="Enable Bank B RGB565 live HDMI scanout")
     parser.add_argument("--wip", action="store_true", help="Build the opt-in fes.dreamcast WIP profile")
-    parser.add_argument("--gapc-diagnostic", action="store_true", help="Stage a non-package GAPC managed audio project")
+    parser.add_argument("--gapc-diagnostic", action="store_true", help="Select GAPC for private project staging or synthesis only")
     args = parser.parse_args(argv)
-    if args.gapc_diagnostic and (args.action != "project" or args.package or not (args.wip and args.aica_audio)):
-        parser.error("--gapc-diagnostic requires project --wip --aica-audio without --package")
+    if args.gapc_diagnostic and (args.action not in {"project", "synth"} or args.package or not (args.wip and args.aica_audio)):
+        parser.error("--gapc-diagnostic requires project or synth with --wip --aica-audio and without --package")
     if args.aica_wave_service and not args.aica_wet_dsp:
         parser.error("--aica-wave-service requires --aica-wet-dsp")
     if args.aica_wet_dsp and not args.aica_audio:
