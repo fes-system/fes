@@ -34,7 +34,8 @@ class Fixture(unittest.TestCase):
         self.status = self.tmp / "STATUS.md"
         self.status.write_text("# J8G\n\n" + FREE_LINE + "\n")
         locks = (self.tmp / "a.lock", self.tmp / "b.lock")
-        for name, value in (("STATUS", self.status), ("LOCKS", locks)):
+        (self.tmp / "baseline.json").write_text(json.dumps(BASELINE))
+        for name, value in (("STATUS", self.status), ("LOCKS", locks), ("BASELINE", self.tmp / "baseline.json")):
             self.enterContext(mock.patch.object(run, name, value))
 
     def session(self, **stubs):
@@ -56,7 +57,7 @@ class Fixture(unittest.TestCase):
             session.before, session.boot = True, "boot"
         defaults = {"preflight": None, "prepare": None, "start_host": None, "prestate": prestate, "admit": None,
                     "measure": None, "snapshot": {}, "verify_restore": (True, ""), "menu": True, "api": {},
-                    "sleep": None, "stop_load": None}
+                    "sleep": None, "stop_load": None, "kit": ""}
         for name, effect in {**defaults, **stubs}.items():
             setattr(session, name, stage(name, effect))
         return session
@@ -90,7 +91,7 @@ class Ledger(Fixture):
 
     def test_a_clean_session_claims_then_frees(self):
         def measure():
-            session.results["launches"] = {phase: {"records": 2, "faults": 0} for phase in ("idle", "loaded")}
+            session.results["launches"] = {phase: {"counted": 2, "faults": 0} for phase in ("idle", "loaded")}
         session = self.session(measure=measure)
         self.assertEqual(self.execute(session), 0)
         claim, free = self.headings()[-2:]
@@ -113,8 +114,8 @@ class Ledger(Fixture):
 
     def test_a_failure_mid_run_stops_the_load_and_a_failed_restore_keeps_the_claim(self):
         def measure():
-            session.load = ([11, 12, 13], 10)
-            raise RuntimeError("launch broke")
+            session.load_attempted = True
+            raise TypeError("launch broke")
         session = self.session(measure=measure, verify_restore=(False, "after_runtime_idle"))
         self.assertEqual(self.execute(session), 1)
         self.assertLess(session.calls.index("stop_load"), session.calls.index("snapshot"))
@@ -135,6 +136,35 @@ class Ledger(Fixture):
         self.status.write_text(self.status.read_text() + "\n" + FREE_LINE + "\n")
         self.assertEqual(self.execute(session), 1)
         self.assertIn("no pre-state snapshot", self.headings()[-1])
+
+    def test_a_dead_terminal_does_not_cost_the_ledger_its_line(self):
+        class Gone(io.StringIO):
+            def write(self, _text):
+                raise BrokenPipeError("terminal gone")
+        session = self.session()
+        with contextlib.redirect_stdout(Gone()), contextlib.redirect_stderr(Gone()), \
+                mock.patch.object(run.signal, "signal"):
+            self.assertEqual(session.execute(), 1)       # nothing was measured, but the kit is released
+        self.assertIn("KIT D25 IN USE", self.headings()[-2])
+        self.assertIn(run.FREE, self.headings()[-1])
+
+    def test_a_runner_that_breaks_while_closing_still_closes_the_ledger(self):
+        session = self.session()
+        session.finish = mock.Mock(side_effect=AttributeError("broken"))
+        session.finish.__name__ = "finish"
+        real_claim = run.Session.claim.__get__(session)
+        self.assertEqual(self.execute(session), 1)
+        self.assertIn("RESTORE_INCOMPLETE", self.headings()[-1])
+        self.assertIn("failed while closing", self.headings()[-1])
+        self.assertTrue(callable(real_claim))
+
+    def test_a_load_left_on_the_kit_keeps_the_claim(self):
+        session = self.session()
+        session.host = None
+        session.kit = mock.Mock(side_effect=run.Abort("KIT command failed rc=1"))
+        self.assertEqual(self.execute(session), 1)
+        self.assertIn("RESTORE_INCOMPLETE", self.headings()[-1])
+        self.assertIn(run.LOAD_DIR, self.headings()[-1])
 
     def test_a_forbidden_kit_command_is_refused(self):
         session = self.session()
@@ -191,6 +221,129 @@ class DryRun(Fixture):
         self.assertLess(kill, readouts[1])
 
 
+class Whole(Fixture):
+    """Every real branch once, with the kit, the private host and the clock faked."""
+
+    def records(self, seconds):
+        decode = run.load_module(ROOT / "scripts/de25_ddrlat_decode.py", "decode_for_records")
+        chunk = bytearray(65536)
+        for number, began in enumerate(seconds):
+            record = bytearray(decode.RECORD_BYTES)
+            decode.HEADER.pack_into(record, 0, decode.MAGIC, 1, 16, 6, 256, number, number % 3, 1, 1,
+                                    int(began * 9.4e9 / 78), 1 << 27, 1 << 27, 39, 47000, 0, 0, 0, 0, 0,
+                                    2048 + 16 * number, 5, 0x100000, 0x1000000, 0)
+            struct.pack_into("<I", record, len(record) - 4, run.hashlib.sha256(b"").digest()[0] * 0
+                             + __import__("zlib").crc32(bytes(record[:-4])))
+            chunk[8192 * number:8192 * (number + 1)] = record
+        return bytes(chunk)
+
+    def test_two_launches_are_measured_and_the_kit_released(self):
+        clock = [1000.0]
+        base = hashlib.sha256(bytes(run.DISK_BYTES)).hexdigest()
+        state = {"session": {"state": "idle"}, "games": [], "kit": [], "deltas": {}}
+        package = "a" * 64
+
+        def delta(game, seconds):
+            chunk = self.records(seconds)
+            body = (b"FESDELT1" + bytes.fromhex(benchmark.digest(b"fes.pc386") + benchmark.digest(game.encode()) + base)
+                    + struct.pack("<4H3I", 0, 1, 0, 18, run.DISK_BYTES, 65536, 1) + b"fes.ata-disk.delta"
+                    + struct.pack("<I32s", 16, hashlib.sha256(chunk).digest()))
+            namespace = benchmark.digest("\0".join(("fes-media-data-v1", "fes.pc386", game, "0", base)).encode())
+            state["deltas"][namespace] = {"record.bin": body + hashlib.sha256(body).digest(),
+                                          "chunk-" + hashlib.sha256(chunk).hexdigest(): chunk}
+
+        class Host:
+            def __init__(self, *_):
+                pass
+
+            def req(self, path, data=None, timeout=45):
+                if path == "/api/v1/session/launch":
+                    state["session"] = {"state": "active", "game_id": data["game_id"], "target_id": run.TARGET_ID,
+                                        "core_package": {"package_id": package, "generation": len(state["games"])}}
+                    return {"state": "active"}
+                if path == "/api/v1/session/stop":
+                    state["session"] = {"state": "idle"}
+                    return {}
+                return dict(state["session"]) if path == "/api/v1/session" else {"ok": True}
+
+            def cli(self, *words):
+                if words[0] == "core-entry":
+                    state["games"].append(f"game{len(state['games'])}")
+                    # idle: windows at 1 s and 3 s; loaded: two before the load settles, two after
+                    delta(state["games"][-1], (1, 3) if len(state["games"]) == 1 else (1, 3, 17, 19))
+                    return 0, {"game_id": state["games"][-1]}, ""
+                reply = {"core-install": {"package_id": package}, "core-hard-disk-install": {"media_id": base},
+                         "core-check": {"state": "compatible", "target_id": run.TARGET_ID}}
+                return 0, reply.get(words[0], {}), ""
+
+        def fake_run(argv, **_):
+            argv = [str(word) for word in argv]
+            out = ""
+            if argv[0] == "go":
+                Path(argv[argv.index("-o") + 1]).write_text("")
+            elif argv[0] == run.KSSH:
+                state["kit"].append(argv[2])
+                if "agent.toml" in argv[2]:
+                    out = "t" * 40 + "\n"
+                elif "setsid" in argv[2]:
+                    out = "101 102 103\n"
+                elif argv[2].startswith("for p in 101"):
+                    out = "101 dd 100\n102 dd 100\n103 sh 100\n"
+            elif argv[1].endswith("snapshot.py"):
+                Path(argv[4]).write_text(json.dumps({"boot_id": "boot"}))
+            return subprocess.CompletedProcess(argv, 0, out, "")
+
+        def fake_output(argv, **_):
+            namespace, name = argv[2].removeprefix("cat ").rsplit("/", 2)[1:]
+            return state["deltas"][namespace][name]
+
+        args = mock.Mock(dry_run=False, evidence=self.tmp / "evidence", head=HEAD, windows=2,
+                         package=Path("/x/" + package + ".fcore"), package_sha256="p" * 64, restore_tool="tool",
+                         fogcast_source=ROOT / "sources/FogCast")
+        session = run.Session(args)
+
+        def preflight():
+            import de25_pc386_smoke
+            session.smoke, session.benchmark = de25_pc386_smoke, benchmark
+            session.decode = run.load_module(ROOT / "scripts/de25_ddrlat_decode.py", "decode_under_test")
+            runner = run.CORE_RUNNER.read_text()
+            session.snapshot_text, session.menu_text = run.snapshot_script(runner), run.menu_function(runner)
+            session.baseline = BASELINE
+            session.restore = mock.Mock(verify=lambda *_: {"passed": True, "checks": {"after_runtime_idle": True}})
+            session.open_evidence()
+        session.preflight = preflight
+        baseline = self.tmp / "baseline.json"
+        baseline.write_text(json.dumps(BASELINE))
+        popen = mock.Mock(pid=4242, poll=lambda: None)
+        fake_time = mock.Mock(monotonic=lambda: clock[0], sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+        with mock.patch.object(run, "BASELINE", baseline), mock.patch.object(run, "time", fake_time), \
+                mock.patch.object(run.subprocess, "run", side_effect=fake_run), \
+                mock.patch.object(run.subprocess, "check_output", side_effect=fake_output), \
+                mock.patch.object(run.subprocess, "Popen", return_value=popen), \
+                mock.patch("de25_conformance.Host", Host):
+            code = self.execute(session)
+        result = json.loads((self.tmp / "evidence/out/result.json").read_text())
+        self.assertEqual((code, result["problems"], result["notes"]), (0, [], []), result)
+        self.assertEqual(result["launches"]["idle"]["counted"], 2)
+        self.assertEqual((result["launches"]["loaded"]["records"], result["launches"]["loaded"]["counted"]), (4, 2))
+        loaded = json.loads((self.tmp / "evidence/out/ddrlat-loaded.json").read_text())["records"]
+        self.assertEqual([item["counted"] for item in loaded], [False, False, True, True])
+        self.assertIn(run.FREE, self.headings()[-1])
+        self.assertIn("boot=boot", self.headings()[-1])
+        self.assertIn("ddrlat=PASS", self.headings()[-1])
+        self.assertEqual((self.tmp / "evidence/verdict").read_text(), "PASS\n")
+        config = self.tmp / "evidence/private-home/.config/fogcast/config.toml"
+        self.assertEqual(config.stat().st_mode & 0o777, 0o600)
+        everything = (self.tmp / "evidence/logs/commands.log").read_text() + self.status.read_text()
+        self.assertNotIn("t" * 40, everything)
+        kit = state["kit"]
+        start = next(n for n, command in enumerate(kit) if "setsid" in command)
+        stop = next(n for n, command in enumerate(kit) if "kill $p" in command)
+        self.assertLess(start, stop)
+        self.assertEqual(kit[-1], run.load_gone_command())
+        popen.terminate.assert_called_once()
+
+
 class Borrowed(unittest.TestCase):
     def test_the_core_runner_still_has_the_snapshot_and_the_menu_check(self):
         text = run.CORE_RUNNER.read_text()
@@ -203,12 +356,28 @@ class Borrowed(unittest.TestCase):
         with self.assertRaises(run.Abort):
             run.snapshot_script(text.replace("snapshot.py", "other.py"))
 
-    def test_the_restore_tool_must_know_a_card_receipt(self):
-        tool = run.load_module(ROOT / "scripts/de25_restore.py", "restore_under_test")
-        session = run.Session(mock.Mock(dry_run=True, evidence=Path("/nonexistent"), head=HEAD, windows=40,
-                                        package=Path("/x/" + "a" * 64 + ".fcore"), package_sha256="p"))
-        self.assertTrue(hasattr(tool, "verify"))
-        self.assertEqual(session.commands, [])
+    def test_a_restore_tool_that_cannot_check_the_card_receipt_is_refused_before_the_claim(self):
+        package = next(Path("/data/projects/fes-de25-ddrlat").glob("*/packages/*.fcore"), None) \
+            if Path("/data/projects/fes-de25-ddrlat").is_dir() else None
+        if package is None or hasattr(run.load_module(ROOT / "scripts/de25_restore.py", "t"), "card_receipt_image"):
+            self.skipTest("needs the built ddrlat package and a restore tool older than the card receipt")
+        with tempfile.TemporaryDirectory() as tmp:
+            baseline = Path(tmp) / "baseline.json"
+            baseline.write_text(json.dumps({**BASELINE, "image_identity": {"kind": "card-receipt", "receipt": "/x",
+                                                                           "receipt_sha256": "0" * 64}}))
+            import tarfile
+            import tomllib
+            with tarfile.open(package) as archive:
+                head = tomllib.loads(archive.extractfile("manifest.toml").read().decode())["build"]["revision"]
+            args = mock.Mock(dry_run=True, evidence=Path(tmp) / "e", head=head, windows=40, package=package,
+                             package_sha256=hashlib.sha256(package.read_bytes()).hexdigest(),
+                             restore_tool=ROOT / "scripts/de25_restore.py", fogcast_source=ROOT / "sources/FogCast")
+            session = run.Session(args)
+            with mock.patch.object(run, "BASELINE", baseline), contextlib.redirect_stdout(io.StringIO()), \
+                    contextlib.redirect_stderr(io.StringIO()) as errors, mock.patch.object(run.signal, "signal"):
+                self.assertEqual(session.execute(), 3)
+            self.assertIn("cannot check", errors.getvalue())
+            self.assertFalse([line for tag, line in session.commands if tag in ("LEDGER", "KIT")])
 
 
 class Load(unittest.TestCase):
@@ -223,9 +392,15 @@ class Load(unittest.TestCase):
                 pids, session = run.parse_load(pids_text, identity)
                 self.assertNotEqual(session, int(Path("/proc/self/stat").read_text().rsplit(") ", 1)[1].split()[3]))
                 self.assertTrue(all(Path(f"/proc/{pid}").exists() for pid in pids))
-                stopped = subprocess.run(["sh", "-c", run.load_stop_command(pids, session)], capture_output=True,
+                self.assertEqual(Path(tmp, "load/sid").read_text().split(), [str(session)])
+                self.assertEqual(Path(tmp, "load/pids").read_text().split(), [str(pid) for pid in pids])
+                self.assertNotEqual(subprocess.run(["sh", "-c", run.load_gone_command()]).returncode, 0)
+                self.assertEqual(subprocess.run(["sh", "-c", run.load_start_command()], capture_output=True).returncode, 9)
+                stopped = subprocess.run(["sh", "-c", run.load_stop_command()], capture_output=True,
                                          text=True, timeout=30)
                 self.assertEqual(stopped.returncode, 0, stopped.stdout + stopped.stderr)
+                self.assertEqual(subprocess.run(["sh", "-c", run.load_gone_command()]).returncode, 0)
+                self.assertEqual(subprocess.run(["sh", "-c", run.load_stop_command()]).returncode, 0)
                 time.sleep(0.2)
                 for pid in pids:
                     stat = Path(f"/proc/{pid}/stat")

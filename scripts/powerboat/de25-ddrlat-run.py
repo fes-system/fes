@@ -122,13 +122,17 @@ def menu_function(text):
 
 def load_start_command():
     """Two 8 MiB dd writers and a cat loop over a 64 MiB tmpfs file, in a session of their own.
-    Prints the three PIDs."""
+    The kit keeps the session and the three PIDs in LOAD_DIR (sid, pids), so a stop needs nothing
+    from this side; the PIDs are printed too. What a failed start made is removed."""
     quiet = "</dev/null >/dev/null 2>&1"
-    inner = (f"dd if=/dev/zero of=/dev/null bs=8M {quiet} & echo $!; "
+    inner = (f"echo $$ > {LOAD_DIR}/sid; "
+             f"dd if=/dev/zero of=/dev/null bs=8M {quiet} & echo $!; "
              f"dd if=/dev/zero of=/dev/null bs=8M {quiet} & echo $!; "
              f"(while :; do cat {LOAD_DIR}/f; done) {quiet} & echo $!")
-    return (f"set -e; command -v setsid >/dev/null; mkdir {LOAD_DIR}; "
-            f"dd if=/dev/zero of={LOAD_DIR}/f bs=1M count=64 2>/dev/null; setsid sh -c {shlex.quote(inner)}")
+    return (f"command -v setsid >/dev/null || exit 7; mkdir {LOAD_DIR} || exit 9; "
+            f"dd if=/dev/zero of={LOAD_DIR}/f bs=1M count=64 2>/dev/null || "
+            f"{{ rm -f {LOAD_DIR}/f; rmdir {LOAD_DIR}; exit 8; }}; "
+            f"setsid sh -c {shlex.quote(inner)} > {LOAD_DIR}/pids </dev/null; cat {LOAD_DIR}/pids")
 
 
 SESSION_OF = "sed 's/.*) //' \"$f\" 2>/dev/null | awk '{print $4}'"
@@ -140,13 +144,20 @@ def load_identify_command(pids):
             "echo \"$p $(sed 's/.*(\\(.*\\)).*/\\1/' $f) $(" + SESSION_OF + ")\"; done")
 
 
-def load_stop_command(pids, session):
-    """Kill those PIDs alone, each only while it is still in the load's session; then nothing may
-    remain in that session, and the tmpfs file goes. Exit 0 only if the session is empty."""
-    return ("for p in " + " ".join(map(str, pids)) + f"; do f=/proc/$p/stat; [ \"$({SESSION_OF})\" = {session} ] && "
-            "kill $p; done; sleep 2; left=0; for f in /proc/[0-9]*/stat; do "
-            f"[ \"$({SESSION_OF})\" = {session} ] && {{ left=1; cat \"$f\"; }}; done; "
-            f"rm -f {LOAD_DIR}/f; rmdir {LOAD_DIR}; exit $left")
+def load_stop_command():
+    """Kill the PIDs LOAD_DIR records, each only while it is still in the session LOAD_DIR records;
+    then nothing may remain in that session, and only then does LOAD_DIR go. Exit 0 if there is
+    no LOAD_DIR left."""
+    return (f"d={LOAD_DIR}; [ -e $d ] || exit 0; sid=$(cat $d/sid 2>/dev/null); left=0; "
+            "case \"$sid\" in ''|*[!0-9]*) ;; *) "
+            f"for p in $(cat $d/pids 2>/dev/null); do f=/proc/$p/stat; [ \"$({SESSION_OF})\" = \"$sid\" ] && kill $p; done; "
+            "sleep 2; for f in /proc/[0-9]*/stat; do "
+            f"[ \"$({SESSION_OF})\" = \"$sid\" ] && {{ left=1; cat \"$f\"; }}; done;; esac; "
+            "[ $left = 0 ] && { rm -f $d/f $d/pids $d/sid; rmdir $d; }; [ ! -e $d ]")
+
+
+def load_gone_command():
+    return f"test ! -e {LOAD_DIR}"
 
 
 def parse_load(pids_text, identity_text):
@@ -197,11 +208,12 @@ class Session:
         self.commands = []            # every command, in order: (tag, text)
         self.logging = False          # the evidence directory is this session's
         self.claimed = False
+        self.closed = False           # the final ledger line is written
         self.locks = []
         self.host = None              # the private host's Popen
         self.before = False           # baseline-before.json was captured
         self.launched = False
-        self.load = None              # (pids, session) while the load runs
+        self.load_attempted = False   # a load start was sent to the kit and not yet undone
         self.boot = ""
         self.results = {"head": args.head, "package_sha256": args.package_sha256, "launches": {}}
         self.notes = []
@@ -212,10 +224,13 @@ class Session:
             raise Abort(f"refusing a forbidden command: {text}")
         self.commands.append((tag, text))
         line = f"[{tag}] {text}"
-        print(line, flush=True)
-        if self.logging:
-            with (self.out / "logs" / "commands.log").open("a") as log:
-                log.write(f"{now()} {line}\n")
+        try:
+            print(line, flush=True)
+            if self.logging:
+                with (self.out / "logs" / "commands.log").open("a") as log:
+                    log.write(f"{now()} {line}\n")
+        except (OSError, ValueError):
+            pass                      # a closed terminal or a full disk: the session goes on to its end
 
     def run(self, tag, argv, *, timeout, dry="", shown=None, check=True, env=None, cwd=None, stdout=None):
         self.note(tag, shown or " ".join(shlex.quote(str(word)) for word in argv) + f"  (timeout {timeout}s)")
@@ -256,12 +271,13 @@ class Session:
             time.sleep(seconds)
 
     def ledger(self, line):
-        self.note("LEDGER", f"append to {STATUS}: {line}")
+        # The line first: nothing about reporting it may come between the session and its ledger.
         if not self.dry:
             with STATUS.open("a") as ledger:
                 ledger.write("\n" + line + "\n")
                 ledger.flush()
                 os.fsync(ledger.fileno())
+        self.note("LEDGER", f"append to {STATUS}: {line}")
 
     # -- 1. Preflight: nothing here reaches the kit or the ledger.
     def preflight(self):
@@ -313,11 +329,14 @@ class Session:
         for path in (Path(KSSH), Path(VIDEO), STATUS.parent, args.fogcast_source / "cmd/fogcast-api"):
             if not path.exists():
                 raise Abort(f"missing: {path}")
-        if self.out.exists() and any(self.out.iterdir()):
-            raise Abort(f"the evidence directory is not fresh: {self.out}")
         with socket.socket() as probe:
             if probe.connect_ex(("127.0.0.1", int(API.rsplit(":", 1)[1]))) == 0:
                 raise Abort(f"something already listens on {API}")
+        self.open_evidence()
+
+    def open_evidence(self):
+        if self.out.exists() and any(self.out.iterdir()):
+            raise Abort(f"the evidence directory is not fresh: {self.out}")
         for name in ("logs", "out", "private-home/.config/fogcast", "private-home/.local/share", "private-home/bin"):
             (self.out / name).mkdir(parents=True)
         (self.out / "verdict").write_text("NOTSTARTED\n")
@@ -356,6 +375,8 @@ class Session:
             last = last_heading(STATUS.read_text())
             if FREE not in last:
                 raise Abort(f"the J8G ledger is not FREE: {last[:200]}")
+            if json.loads(BASELINE.read_text()) != self.baseline:
+                raise Abort("the baseline record changed between the preflight and the claim")
         self.ledger(claim_line(self.args.head, self.out, now()))
         self.claimed = True
 
@@ -373,15 +394,15 @@ class Session:
         """MENU on HDMI, by the runner's own function. Reads the capture device only."""
         script = f"D={shlex.quote(str(self.out))}\n{self.menu_text}\ncapture_restored_menu\n"
         self.note("HDMI", f"bash: hil-de25-core.sh capture_restored_menu ({label}): ffmpeg -f v4l2 -i {VIDEO}, "
-                          "tesseract, up to 12 tries  (timeout 420s)")
+                          "tesseract, up to 12 tries  (timeout 480s)")
         if self.dry:
             return True
         with (self.out / "logs" / f"menu-{label}.log").open("w") as log:
-            return subprocess.run(["bash", "-c", script], stdout=log, stderr=subprocess.STDOUT, timeout=420).returncode == 0
+            return subprocess.run(["bash", "-c", script], stdout=log, stderr=subprocess.STDOUT, timeout=480).returncode == 0
 
     def verify_restore(self, after_name, output):
-        self.note("LOCAL", f"python3 {self.args.restore_tool} --baseline {BASELINE} --before "
-                           f"{self.out}/out/baseline-before.json --after {self.out}/out/{after_name} > {output}")
+        self.note("LOCAL", f"{self.args.restore_tool} verify() in this process: --baseline {BASELINE} --before "
+                           f"{self.out}/out/baseline-before.json --after {self.out}/out/{after_name} > out/{output}")
         if self.dry:
             return True, ""
         result = self.restore.verify(self.baseline, json.loads((self.out / "out/baseline-before.json").read_text()),
@@ -392,8 +413,9 @@ class Session:
 
     def start_host(self):
         self.kit(f'test "$(cat /sys/class/net/eth0/address)" = {MAC}', timeout=20)
+        # check=False: a failure's output must never reach an error text, which reaches the ledger.
         token = self.kit('grep "^token" /media/fat/fogcast/agent.toml | cut -d= -f2 | xargs', timeout=20,
-                         dry="TOKEN").strip()
+                         dry="TOKEN", check=False).strip()
         config = self.out / "private-home/.config/fogcast/config.toml"
         self.note("LOCAL", f"write {config} (mode 0600): target de25 at http://{ADDRESS}:8182, target_id {TARGET_ID}, "
                            "the agent credential just read (never printed), remote_input enabled")
@@ -476,30 +498,21 @@ class Session:
             time.sleep(0.5)
 
     def start_load(self):
+        self.load_attempted = True    # from here the exit path stops the load, whatever this returns
         pids_text = self.kit(load_start_command(), timeout=40, dry="PID1 PID2 PID3")
         if self.dry:
             self.kit(load_identify_command(["PID1", "PID2", "PID3"]), timeout=20)
-            self.load = (["PID1", "PID2", "PID3"], "SESSION")
             return
-        pids = [int(word) for word in pids_text.split() if word.isdecimal()]
-        self.load = (pids, None)      # known to the exit path from here on
-        self.load = parse_load(pids_text, self.kit(load_identify_command(pids), timeout=20))
-        (self.out / "out/load-processes.json").write_text(json.dumps({"pids": self.load[0], "session": self.load[1],
-                                                                      "started": now()}) + "\n")
+        pids = [word for word in pids_text.split() if word.isdecimal()]
+        pids, session = parse_load(pids_text, self.kit(load_identify_command(pids), timeout=20))
+        self.keep("out/load-processes.json", json.dumps({"pids": pids, "session": session, "started": now()}) + "\n")
 
     def stop_load(self):
-        if self.load is None:
+        """The PIDs the kit recorded, and no others; LOAD_DIR gone is the proof."""
+        if not self.load_attempted:
             return
-        pids, session = self.load
-        if session is None:
-            # The load started but its session was never confirmed: its recorded PIDs alone,
-            # each only while it is still the dd or shell it was.
-            command = ("for p in " + " ".join(map(str, pids)) + "; do case \"$(cat /proc/$p/comm 2>/dev/null)\" in "
-                       f"dd|sh|ash) kill $p;; esac; done; rm -f {LOAD_DIR}/f; rmdir {LOAD_DIR}")
-        else:
-            command = load_stop_command(pids, session)
-        self.kit(command, timeout=40)
-        self.load = None
+        self.kit(load_stop_command(), timeout=40)
+        self.load_attempted = False
 
     def launch(self, phase, loaded):
         game = self.entry(phase)
@@ -516,23 +529,29 @@ class Session:
         if (live.get("state"), live.get("game_id"), live.get("target_id"), core.get("package_id")) != (
                 "active", game, TARGET_ID, self.package_id):
             raise Abort(f"the session is not the requested probe: {live}")
+        released = time.monotonic()   # the probe's clock count starts within a second or two of this
         record.update(launched=now(), generation=core.get("generation"))
-        seconds = self.args.windows * (WINDOW_SECONDS + RECORD_SECONDS) + 5
+        seconds = self.args.windows * (WINDOW_SECONDS + RECORD_SECONDS) + 8
+        window = [0.0, None]          # seconds after the launch in which a window counts for this phase
         if loaded:
             self.start_load()
             record["load_started"] = now()
+            window[0] = time.monotonic() - released + LOAD_SETTLE
             seconds += LOAD_SETTLE
         self.sleep(seconds, f"{self.args.windows} windows of the probe, {phase}")
-        live = self.api("/api/v1/session", dry={"state": "active"})
+        live = self.api("/api/v1/session", dry={"state": "active", "game_id": game})
         record["state_before_stop"] = live.get("state")
+        window[1] = time.monotonic() - released
         if loaded:
             self.stop_load()
             record["load_stopped"] = now()
+        if live.get("state") != "active" or live.get("game_id") != game:
+            raise Abort(f"the probe's session ended by itself: {live}")
         self.stop()
-        record["stopped"] = now()
-        self.readout(phase, game, record)
+        record.update(stopped=now(), counted_seconds=window)
+        self.readout(phase, game, record, window)
 
-    def readout(self, phase, game, record):
+    def readout(self, phase, game, record, window):
         saved = self.out / "out" / f"ddrlat-{phase}-disk.img"
         self.note("KIT", f"{KSSH} {KIT} 'cat /media/fat/fogcast/core-data/media/<sha256 of fes-media-data-v1, {CORE}, "
                          f"{game}, 0, {self.disk_id[:12]}...>/record.bin' and each chunk-<sha256> it names  "
@@ -554,12 +573,16 @@ class Session:
         decoded = [self.decode.summary(item) for item in self.decode.records([saved])]
         for item in decoded:
             item["faults"] = self.decode.faults(item)
+            # By the record's own clock, good to a second or two: wholly inside the phase's seconds.
+            began = item["start_clock"] / item["clock_hz"]
+            item["counted"] = window[0] <= began and began + item["run_seconds"] <= window[1]
         (self.out / "out" / f"ddrlat-{phase}.json").write_text(
             json.dumps({"format": "fes-ddrlat-v1", "records": decoded}, indent=1, sort_keys=True) + "\n")
-        record.update(records=len(decoded), faults=sum(bool(item["faults"]) for item in decoded),
+        counted = [item for item in decoded if item["counted"]]
+        record.update(records=len(decoded), counted=len(counted), faults=sum(bool(item["faults"]) for item in counted),
                       refused=max((item["records_refused"] for item in decoded), default=0))
-        if len(decoded) < self.args.windows:
-            self.notes.append(f"{phase}: measurement short, {len(decoded)} of {self.args.windows} windows")
+        if len(counted) < self.args.windows:
+            self.notes.append(f"{phase}: measurement short, {len(counted)} of {self.args.windows} windows")
 
     def measure(self):
         self.launch("idle", False)
@@ -576,20 +599,21 @@ class Session:
                 problems.append(f"{what}: {error}")
                 return None
 
-        if self.load is not None:
+        if self.load_attempted:
             attempt("stopping the HPS load", self.stop_load)
         restored = False
         if self.before:
             if self.host is not None or self.dry:
-                attempt("final Stop", lambda: self.api("/api/v1/session/stop", {"target": TARGET}, timeout=30))
-                attempt("settle", lambda: self.sleep(2, "after Stop"))
+                attempt("final Stop", self.final_stop)
+            if attempt("HPS load gone", lambda: self.kit(load_gone_command(), timeout=20)) is None:
+                problems.append(f"{LOAD_DIR} is still on the kit or could not be checked")
             attempt("post-state snapshot", lambda: self.snapshot("baseline-after.json"))
             verdict = attempt("restore verification",
                               lambda: self.verify_restore("baseline-after.json", "restore-verification.json"))
             if verdict and not verdict[0]:
                 problems.append("scripts/de25_restore.py failed: " + verdict[1])
             elif verdict and attempt("restored MENU", lambda: self.menu("after")):
-                restored = True
+                restored = not problems or problems == [failure]
             elif verdict:
                 problems.append("MENU not verified on HDMI after Stop")
         elif self.claimed:
@@ -603,7 +627,7 @@ class Session:
                 self.host.kill()
         if not self.claimed:
             return 3
-        measured = all(self.results["launches"].get(phase, {}).get("records", 0) >= self.args.windows
+        measured = all(self.results["launches"].get(phase, {}).get("counted", 0) >= self.args.windows
                        and not self.results["launches"][phase].get("faults") for phase in ("idle", "loaded"))
         measured = (measured or self.dry) and not failure
         self.results.update(restored=restored, measured=measured, problems=problems, notes=self.notes)
@@ -613,13 +637,27 @@ class Session:
                        f"ddrlat={'PASS' if measured else 'FAIL'}"
                        + (f" ({' '.join(str(failure).split())[:200]})" if failure else ""))
             self.ledger(free_line(self.baseline, self.boot, summary, self.out, now()))
+            self.closed = True
             code = 0 if measured else 1
         else:
             self.ledger(incomplete_line(self.args.head, "; ".join(map(str, problems)) or "restore not verified",
                                         self.out, now()))
+            self.closed = True
             code = 1
         self.keep("verdict", ("PASS" if code == 0 else "FAIL") + "\n")
         return code
+
+    def final_stop(self):
+        """Stop again, which is idempotent, and wait for idle as stop() does."""
+        self.api("/api/v1/session/stop", {"target": TARGET}, timeout=30)
+        deadline = time.monotonic() + 90
+        while not self.dry:
+            if self.api("/api/v1/session").get("state") == "idle":
+                return
+            if time.monotonic() >= deadline:
+                raise Abort("the session did not go idle after the final Stop")
+            time.sleep(1)
+        self.sleep(2, "after Stop")
 
     def keep(self, name, text):
         """An evidence file of the closing steps: its failure must not cost the ledger its line."""
@@ -628,10 +666,10 @@ class Session:
         try:
             (self.out / name).write_text(text)
         except OSError as error:
-            print(f"de25-ddrlat: could not write {name}: {error}", file=sys.stderr)
+            self.note("LOCAL", f"could not write {name}: {error}")
 
     def execute(self):
-        failure = None
+        failure, code = None, 1
         try:
             self.preflight()
             self.prepare()
@@ -642,18 +680,27 @@ class Session:
             self.measure()
         except Interrupted as signal_received:
             failure = f"interrupted by {signal_received}"
-        except (Abort, RuntimeError, OSError, ValueError, KeyError, subprocess.SubprocessError) as error:
+        except BaseException as error:           # whatever it is, the restore check and the ledger follow
             failure = f"{type(error).__name__}: {error}"
-        # From here nothing may stop the restore check and the ledger's final line.
-        for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-            signal.signal(number, signal.SIG_IGN)
-        try:
-            code = self.finish(failure)
         finally:
-            for handle in self.locks:
-                handle.close()
+            # From here nothing may stop the restore check and the ledger's final line.
+            for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+                signal.signal(number, signal.SIG_IGN)
+            try:
+                code = self.finish(failure)
+            except BaseException as error:       # finish() itself broke: the ledger must still say so
+                if self.claimed and not self.closed:
+                    self.ledger(incomplete_line(self.args.head, f"the runner failed while closing: {error!r}; "
+                                                f"earlier: {failure}", self.out, now()))
+                code = 1
+            finally:
+                for handle in self.locks:
+                    handle.close()
         if failure:
-            print("de25-ddrlat:", failure, file=sys.stderr)
+            try:
+                print("de25-ddrlat:", failure, file=sys.stderr)
+            except (OSError, ValueError):
+                pass
         return code
 
 
