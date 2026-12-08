@@ -36,15 +36,19 @@ def fixture_inputs(image):
             "pak0_sha256": digest(pak), "demo1_sha256": digest(pak[pos:pos + length])}
 
 
-def saved_logs(image, base_id, core, game):
-    """Read the stopped game's ATA delta without altering it or the base."""
-    namespace = digest("\0".join(("fes-media-data-v1", core, game, "0", base_id)).encode())
-    directory = f"/media/fat/fogcast/core-data/media/{namespace}"
-
+def kit_reader(directory):
     def read(name):
         return subprocess.check_output(["/home/deano/lander-hilq/kits/kssh", "D25", f"cat {directory}/{name}"],
                                        timeout=25)
+    return read
 
+
+def saved_disk(image, base_id, core, game, saved, read=None):
+    """Write the stopped game's disk (the base with its saved ATA delta) to `saved`, altering neither
+    the delta nor the base, and return the delta record's digest. `read` fetches one file of the
+    delta's directory by name; the default reads Kit D25."""
+    namespace = digest("\0".join(("fes-media-data-v1", core, game, "0", base_id)).encode())
+    read = read or kit_reader(f"/media/fat/fogcast/core-data/media/{namespace}")
     record = read("record.bin")
     size = image.stat().st_size
     identity = bytes.fromhex(digest(core.encode()) + digest(game.encode()) + base_id)
@@ -55,22 +59,28 @@ def saved_logs(image, base_id, core, game):
     if ((unit, major, minor, layout_len, disk_bytes, chunk_size) != (0, 1, 0, 18, size, 65536)
             or len(record) != 174 + 36 * count or record[124:142] != b"fes.ata-disk.delta"):
         raise ValueError("invalid saved ATA layout")
+    shutil.copyfile(image, saved)
+    prev = -1
+    with saved.open("r+b") as disk:
+        for index, checksum in struct.iter_unpack("<I32s", record[142:-32]):
+            offset = index * chunk_size
+            if index <= prev or offset >= size:
+                raise ValueError("invalid saved ATA chunk index")
+            chunk = read("chunk-" + checksum.hex())
+            if len(chunk) != min(size - offset, chunk_size) or hashlib.sha256(chunk).digest() != checksum:
+                raise ValueError("saved ATA chunk failed integrity check")
+            disk.seek(offset)
+            disk.write(chunk)
+            prev = index
+    return digest(record)
+
+
+def saved_logs(image, base_id, core, game):
+    """Read the stopped game's ATA delta without altering it or the base."""
     with tempfile.TemporaryDirectory() as tmp:
         saved = Path(tmp) / "saved.img"
-        shutil.copyfile(image, saved)
-        prev = -1
-        with saved.open("r+b") as disk:
-            for index, checksum in struct.iter_unpack("<I32s", record[142:-32]):
-                offset = index * chunk_size
-                if index <= prev or offset >= size:
-                    raise ValueError("invalid saved ATA chunk index")
-                chunk = read("chunk-" + checksum.hex())
-                if len(chunk) != min(size - offset, chunk_size) or hashlib.sha256(chunk).digest() != checksum:
-                    raise ValueError("saved ATA chunk failed integrity check")
-                disk.seek(offset)
-                disk.write(chunk)
-                prev = index
-        return [file_from_disk(saved, name) for name in ("ID1/QCONSOLE.LOG", "CLOCKA.LOG", "CLOCKB.LOG")], digest(record)
+        delta = saved_disk(image, base_id, core, game, saved)
+        return [file_from_disk(saved, name) for name in ("ID1/QCONSOLE.LOG", "CLOCKA.LOG", "CLOCKB.LOG")], delta
 
 
 def sound_info(log):
