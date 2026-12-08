@@ -5288,6 +5288,14 @@ source, item and digest, retaining partial bytes across failed or canceled
 jobs so HTTPS retries can resume; successful installs remove their staging
 files.
 
+Tenfoot fetches HTTPS catalog sources with Go's TLS verification and the host
+trust store. Kit images carry no CA roots, so `cmd/fogcast-tenfoot` links
+`golang.org/x/crypto/x509roots/fallback`. It is a bundled copy of the public
+web roots, and Go uses it only when the system has none. Only the Tenfoot
+binary links it, and it reaches kits in the kit software bundle, not the
+image. A signed index is still checked against its source's pinned key
+whatever roots verified the connection.
+
 After a core installs and is selected from a catalog (a downloaded `.fcore`
 or a local `.rbf` matched to a catalog recipe), `catalogmanager` records the
 verified `CoreV2` entry in `internal/coreinfo`: one JSON file per core id
