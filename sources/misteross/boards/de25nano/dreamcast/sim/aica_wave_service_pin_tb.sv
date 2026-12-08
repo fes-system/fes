@@ -32,6 +32,14 @@ module aica_wave_service_pin_tb;
     wire [127:0] req_wdata, rd_data;
     wire [15:0] req_be;
     wire [31:0] violations, refreshes;
+    bit saturation;
+    logic [4:0] recycle_tick;
+    logic [16:0] saturation_line = 17'h08000;
+    int accepted_reads, returned_reads, accepted_bulks, reads_between_bulks;
+    int legacy_stall_cycles, bulk_stall_cycles;
+    bit phy_stop, held_offer;
+    logic [167:0] held_request;
+    wire [167:0] request = {req_write, req_addr, req_wdata, req_be};
     localparam logic [28:0] TARGET = 29'h0810000;
     localparam logic [20:2] WAVE = 19'h04000, OTHER = 19'h08000;
     localparam logic [31:0] FIRST = 32'h52a10000, OLD = 32'hbeef1230, SENTINEL = 32'h89abcdef;
@@ -68,7 +76,7 @@ module aica_wave_service_pin_tb;
         .loader_valid,.loader_write,.loader_word,.loader_mask(4'hf),.loader_data,
         .loader_started,.loader_done,.loader_rdata,.idle,.initialized,.local_voice_ready(),.local_voice_data(),
         .voice_probe('0),.voice_demand('0),.voice_word('0),.voice_slot('0),
-        .voice_wanted('0),.voice_playing('0),.voice_begin('0),.voice_save('0),.voice_pos('0),.voice_held('0),
+        .voice_wanted('0),.voice_playing('0),.voice_begin(saturation && (&recycle_tick)),.voice_save('0),.voice_pos('0),.voice_held('0),
         .voice_cache_write('0),.voice_cache_invalidate('0),.voice_cfg('0),.voice_cfg_slot('0),
         .voice_cfg_low('0),.voice_cfg_mask('0),.voice_cfg_data('0),.dsp_idle_hint('0),.dsp_active_hint('0),
         .dsp_cfg_hint('0),.dsp_bank_hint('0),.dsp_addr_hint('0),.dsp_data_hint('0),
@@ -86,7 +94,7 @@ module aica_wave_service_pin_tb;
         .clk(sdram_clk), .cap_clk(~sdram_clk), .step_clk(sdram_clk),
         .reset(reset), .ready(phy_initialized),
         .req_valid,.req_ready,.req_write,.req_addr({9'b0,req_addr}),.req_wdata,.req_be,
-        .rd_valid,.rd_data,.wr_ack,.stop(1'b0),.busy(phy_busy),.fault('0),.fault_chip('0),.violations,.refreshes,
+        .rd_valid,.rd_data,.wr_ack,.stop(phy_stop),.busy(phy_busy),.fault('0),.fault_chip('0),.violations,.refreshes,
         .activates(),.columns(),.pin_cs_n(),.pin_ras_n(),.pin_cas_n(),.pin_we_n(),.pin_dq_oe(),.pin_dqm()
     );
     // Decode the actual chip-facing commands and all eight DQ/DQM cycles.
@@ -113,6 +121,49 @@ module aica_wave_service_pin_tb;
                 end else assert(board.p_dqm == 2'b11);
                 pin_words++;
             end
+        end
+    end
+
+    // Force only the synthetic descriptor source, not a handshake, PHY
+    // input/output, or result. Periodic empty sample epochs let the normal
+    // lookahead allocator recycle slots. Nothing here models a retail title.
+    always @(negedge clk) begin
+        if (saturation) begin
+            force service.look.present = 1'b1;
+            force service.look.can_skip = 1'b0;
+            force service.look.planned_line = saturation_line;
+        end else begin
+            release service.look.present;
+            release service.look.can_skip;
+            release service.look.planned_line;
+        end
+    end
+    always @(posedge clk) begin
+        recycle_tick <= recycle_tick+1'b1;
+        if (saturation && service.look.queued) saturation_line <= saturation_line+1'b1;
+    end
+    always @(posedge sdram_clk) begin
+        if (reset) held_offer <= 0;
+        else begin
+            if (held_offer)
+                assert(req_valid && request === held_request)
+                    else $fatal(1,"withdrawn or changed stalled SDRAM request");
+            held_offer <= req_valid && !req_ready;
+            if (req_valid && !req_ready) held_request <= request;
+        end
+        if (saturation) begin
+            if (req_valid && req_ready) begin
+                if (req_write) accepted_bulks <= accepted_bulks+1;
+                else begin
+                    accepted_reads <= accepted_reads+1;
+                    if (accepted_bulks == 1) reads_between_bulks <= reads_between_bulks+1;
+                end
+            end
+            if (req_valid && !req_ready) begin
+                if (req_write) bulk_stall_cycles <= bulk_stall_cycles+1;
+                else legacy_stall_cycles <= legacy_stall_cycles+1;
+            end
+            if (rd_valid) returned_reads <= returned_reads+1;
         end
     end
 
@@ -221,8 +272,55 @@ module aica_wave_service_pin_tb;
         if (scenario == "race") begin
             race(); prefix = 8;
         end else begin
+            if (scenario == "saturation" || scenario == "saturation-reset") begin
+                saturation = 1;
+                wait(accepted_reads >= 16); @(negedge clk);
+            end
             launch();
-            if (scenario == "normal") begin
+            if (scenario == "saturation") begin
+                int start_reads, start_returns;
+                wait(acks == 8); @(negedge clk);
+                start_reads = accepted_reads;
+                start_returns = returned_reads;
+                // Fixed observation window for this 100/50 MHz pin model,
+                // not an asserted latency bound under arbitrary PHY stalls.
+                repeat (3000) @(negedge clk);
+                $display("Saturation read accepts=%0d returns=%0d BL8=%0d completions=%0d",
+                         accepted_reads-start_reads, returned_reads-start_returns, pin_lines, completions);
+                assert(accepted_reads-start_reads > 100 && returned_reads-start_returns > 100);
+                assert(completions == 1 && retire_edges == 1 && faults == 0 &&
+                       pin_lines == 2 && pin_words == 16)
+                    else $fatal(1,"grouped writes starved during sustained lookahead traffic");
+                $display("Saturation legacy stall cycles=%0d reads between bulk handshakes=%0d",
+                         legacy_stall_cycles, reads_between_bulks);
+                assert(legacy_stall_cycles > 0 && accepted_bulks == 2 && reads_between_bulks == 64);
+                saturation = 0;
+                prefix = 8;
+            end else if (scenario == "saturation-reset") begin
+                wait(acks == 8); @(negedge clk);
+                // The idle controller normally accepts bulk immediately.
+                // Use its real stop input to stall the first bulk offer.
+                wait(req_valid && req_write); @(negedge sdram_clk);
+                assert(req_valid && req_write && req_ready);
+                phy_stop = 1;
+                wait(bulk_stall_cycles >= 4); @(negedge clk);
+                assert(completions == 0 && retire_edges == 0 && pin_lines == 0);
+                audio_reset = 1;
+                repeat (5) @(negedge sdram_clk);
+                assert(!reset_ack && req_valid && req_write && !req_ready);
+                phy_stop = 0;
+                wait(reset_ack); @(negedge clk);
+                assert(acks == 8 && completions == 0 && retire_edges == 1 && faults == 0 &&
+                       accepted_bulks == 2 && pin_lines == 2 && pin_words == 16 &&
+                       legacy_stall_cycles > 0 && bulk_stall_cycles >= 8)
+                    else $fatal(1,"reset drain ACK=%0d completion=%0d retire=%0d faults=%0d bulk=%0d BL8=%0d pin beats=%0d legacy stalls=%0d bulk stalls=%0d",
+                                acks, completions, retire_edges, faults, accepted_bulks, pin_lines,
+                                pin_words, legacy_stall_cycles, bulk_stall_cycles);
+                $display("Saturation reset legacy stall cycles=%0d bulk stall cycles=%0d",
+                         legacy_stall_cycles, bulk_stall_cycles);
+                saturation = 0;
+                prefix = 8;
+            end else if (scenario == "normal") begin
                 wait(acks == 3); @(negedge clk); pio = 1;
                 wait(acks == 8);
                 read_reg(27'h017de06,1);

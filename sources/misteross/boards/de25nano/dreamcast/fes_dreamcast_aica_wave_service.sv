@@ -228,18 +228,26 @@ module fes_dreamcast_aica_wave_service (
     wire [127:0] legacy_phy_data;
     wire [15:0] legacy_phy_be;
     logic bulk_active,bulk_seen_ack,bulk_offer,bulk_completion,legacy_blocked;
-    wire use_bulk=bulk_offer||(!legacy_phy_valid&&!fifo_empty&&!legacy_blocked&&!phy_busy);
-    assign req_valid=!transport_sd&&!bulk_active&&(use_bulk ? !fifo_empty : legacy_phy_valid);
+    // Give legacy port traffic a burst of grants, then let an already
+    // offered request and all in-flight PHY work finish before one bulk line.
+    localparam logic [6:0] LEGACY_QUOTA = 7'd64;
+    logic [6:0] legacy_grants;
+    wire bulk_turn = !fifo_empty && !legacy_blocked && legacy_grants == LEGACY_QUOTA;
+    wire use_bulk=bulk_offer||(!fifo_empty&&!legacy_blocked&&!phy_busy&&(!legacy_phy_valid||bulk_turn));
+    assign req_valid=!transport_sd&&!bulk_active&&(use_bulk ? !fifo_empty : legacy_phy_valid&&!bulk_turn);
     assign req_write=use_bulk||legacy_phy_write;
     assign req_addr=use_bulk ? {6'b0,bulk_packet[160:144]} : legacy_phy_addr;
     assign req_wdata=use_bulk ? bulk_packet[127:0] : legacy_phy_data;
     assign req_be=use_bulk ? bulk_packet[143:128] : legacy_phy_be;
-    assign legacy_phy_ready=!use_bulk&&!bulk_active&&!transport_sd&&req_ready;
+    assign legacy_phy_ready=!use_bulk&&!bulk_turn&&!bulk_active&&!transport_sd&&req_ready;
     assign bulk_fire=req_valid&&req_ready&&use_bulk;
     always_ff @(posedge sdram_clk) begin
-        if(transport_sd)begin bulk_offer<=0;bulk_active<=0;bulk_seen_ack<=0;bulk_completion<=0;legacy_blocked<=0;end
+        if(transport_sd)begin bulk_offer<=0;bulk_active<=0;bulk_seen_ack<=0;bulk_completion<=0;legacy_blocked<=0;legacy_grants<=0;end
         else begin
             if(req_valid)begin bulk_offer<=use_bulk&&!req_ready;legacy_blocked<=!use_bulk&&!req_ready;end
+            if(fifo_empty || bulk_fire)legacy_grants<=0;
+            else if(legacy_phy_ready&&legacy_phy_valid&&legacy_grants!=LEGACY_QUOTA)
+                legacy_grants<=legacy_grants+1'b1;
             if(bulk_fire)begin bulk_active<=1;bulk_seen_ack<=0;end
             if(bulk_active&&wr_ack)bulk_seen_ack<=1;
             if(bulk_active&&bulk_seen_ack&&!phy_busy)begin bulk_active<=0;bulk_completion<=!bulk_completion;end

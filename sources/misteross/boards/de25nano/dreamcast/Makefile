@@ -138,7 +138,7 @@ test-aica-wave-service:
 		--top-module aica_wave_service_pin_tb --Mdir "$(BUILD)/aica-wave-service/pin" \
 		-Wno-SYNCASYNCNET -y . -y "$(SH4)" sim/aica_wave_service_pin_tb.sv \
 		$(filter-out fes_dreamcast_wave_sdram_tb.sv,$(WAVE_SDRAM_SRC))
-	@set -e; for scenario in race normal reset-prefix reset-last reset-pin timeout-prefix timeout-last timeout-pin; do \
+	@set -e; for scenario in race normal saturation saturation-reset reset-prefix reset-last reset-pin timeout-prefix timeout-last timeout-pin; do \
 		"$(BUILD)/aica-wave-service/pin/Vaica_wave_service_pin_tb" +scenario=$$scenario; \
 	done
 
