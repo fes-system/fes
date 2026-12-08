@@ -33,9 +33,17 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
     state_t state;
     (* ramstyle = "M20K" *) logic [31:0] words [0:4095];
     (* ramstyle = "M20K" *) logic [21:0] tags [0:511];
-    // A bit per line records whether RAM contains metadata from this epoch.
-    // Resetting this bitmap invalidates both metadata bits at once.
-    logic [511:0] metadata_present;
+    // Only the coarse mask is reset. A first update of an unseen group
+    // starts from a zero word, so stale RAM cannot revive other lines.
+    (* ramstyle = "MLAB, no_rw_check" *) logic [15:0] metadata_groups [0:31];
+    logic [31:0] metadata_group_live;
+    logic metadata_group_live_q, metadata_saved_written;
+    logic [15:0] metadata_group_q, metadata_group_next;
+    logic metadata_write;
+    assign metadata_write = !reset && !invalidate_all && (write_valid || write_dirty);
+    assign metadata_group_next = (metadata_group_live_q ? metadata_group_q : '0) |
+                                 (16'b1 << saved_index[8:5]);
+    assign metadata_present_q = metadata_group_live_q && metadata_group_q[saved_index[8:5]];
     (* ramstyle = "M20K, no_rw_check" *) logic valid_lines [0:511];
     (* ramstyle = "M20K, no_rw_check" *) logic dirty_lines [0:511];
     logic metadata_present_q, line_valid_raw, line_dirty_raw;
@@ -125,7 +133,8 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
             word_q <= words[ram_read_addr];
         if (lookup) begin
             tag_q <= tags[index[13:5]];
-            metadata_present_q <= metadata_present[index[13:5]];
+            metadata_group_q <= metadata_groups[index[13:9]];
+            metadata_group_live_q <= metadata_group_live[index[13:9]];
             line_valid_raw <= valid_lines[index[13:5]];
             line_dirty_raw <= dirty_lines[index[13:5]];
         end
@@ -142,15 +151,24 @@ module fes_sh4_dcache #(parameter bit STREAM_WRAM_REFILL = 0) (
     // preserves indexed reads of dirty even when valid is clear.
     always_ff @(posedge clk) begin
         if (!reset && !invalidate_all) begin
-            if (write_valid || (write_dirty && !metadata_present[saved_index[13:5]]))
+            if (write_valid || (write_dirty && !(metadata_present_q || metadata_saved_written)))
                 valid_lines[saved_index[13:5]] <= write_valid && valid_value;
-            if (write_dirty || (write_valid && !metadata_present[saved_index[13:5]]))
+            if (write_dirty || (write_valid && !(metadata_present_q || metadata_saved_written)))
                 dirty_lines[saved_index[13:5]] <= write_dirty && dirty_value;
         end
+        if (metadata_write)
+            metadata_groups[saved_index[13:9]] <= metadata_group_next;
         if (reset || invalidate_all)
-            metadata_present <= '0;
-        else if (write_valid || write_dirty)
-            metadata_present[saved_index[13:5]] <= 1'b1;
+            metadata_group_live <= '0;
+        else if (metadata_write)
+            metadata_group_live[saved_index[13:9]] <= 1'b1;
+
+        // Only one line is active until DONE. The original bitmap read
+        // changes after the first write, but the lookup snapshot does not.
+        if (lookup)
+            metadata_saved_written <= 1'b0;
+        else if (metadata_write)
+            metadata_saved_written <= 1'b1;
     end
 
     always_ff @(posedge clk) begin
