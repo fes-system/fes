@@ -7,7 +7,7 @@ import re
 import shutil
 import subprocess
 
-from boards.de25nano.dreamcast import audio
+from boards.de25nano.dreamcast import audio, audio_signoff
 from boards.de25nano.scanout import async_inputs as a, machine_findings, video_outputs
 
 HERE = Path(__file__).resolve().parent
@@ -1134,14 +1134,17 @@ def collect(directory, review, quartus_sta):
     reports = output / 'reports'
     reports.mkdir()
     fit = bindings(directory)
-    # The common MENU STA queries can write local database state to their
-    # own copy. Start this query from the unmodified fitted project.
+    tool = Path(quartus_sta).resolve()
+    digest = a.sha(tool)
+    audio_receipt = None
+    if 'audio_sources_sha256' in fit:
+        audio_receipt = audio_signoff.collect(directory, output / 'audio', tool, fit, bindings)
+    # The MENU STA queries can write local database state. Start the common
+    # Dreamcast query from a fresh private copy, apart from both audio queries.
     copied = output / 'project-inputs'
     shutil.copytree(directory, copied)
     shutil.copyfile(directory.parent / 'build-inputs.json', output / 'build-inputs.json')
     require(bindings(copied) == fit, 'private review copy differs from the fitted database')
-    tool = Path(quartus_sta).resolve()
-    digest = a.sha(tool)
     drc = (directory / 'combined/hps/project/output_files/golden_top.tq.drc.signoff.rpt').read_text()
     command = signoff_command(tool, copied / 'combined/hps/project', reports, pvr_tension_endpoints(drc),
                               [row[0] for row in trace_snapshot_rows(drc)])
@@ -1154,6 +1157,8 @@ def collect(directory, review, quartus_sta):
     receipt = {'bindings': fit, 'tool_sha256': digest, 'command': command,
                'reports_sha256': {name: a.sha(reports / name) for name in
                                   REPORTS | ({SDRAM_REPORT} if 'sdram_constraints_sha256' in fit else set())}}
+    if audio_receipt is not None:
+        receipt['audio_receipt_sha256'] = audio_receipt
     (output / 'receipt.json').write_text(json.dumps(receipt, indent=2, sort_keys=True) + '\n')
 
 
@@ -1170,6 +1175,8 @@ def verify(directory, review):
             receipt['command'] == signoff_command(tool, output / 'project-inputs/combined/hps/project', reports,
                                                   pvr, trace_buses),
             'fit, tool or command changed')
+    aica_audio = 'audio_sources_sha256' in receipt['bindings']
+    require(('audio_receipt_sha256' in receipt) == aica_audio, 'missing or unexpected native audio proof')
     aica_sdram = 'sdram_constraints_sha256' in receipt['bindings']
     names = REPORTS | ({SDRAM_REPORT} if aica_sdram else set())
     require({p.name for p in reports.iterdir()} == names and
@@ -1200,7 +1207,10 @@ def verify(directory, review):
     findings = review_findings(drc, loads, pvr_timing)
     if trace_rows:
         findings.append({'id': 'FLP-40006', 'violations': len(trace_rows), 'basis': POLICY, 'rows': trace_rows})
+    aica_timing = audio_signoff.verify(Path(directory) / 'combined/hps/project', output / 'audio',
+                                     tool, receipt['audio_receipt_sha256']) if aica_audio else None
     return {'policy': POLICY, 'receipt_sha256': a.sha(output / 'receipt.json'),
+            **({'aica_audio_timing': aica_timing} if aica_audio else {}),
             'reset_rows': reset_rows(drc, aica_sdram), 'findings': findings,
             'worst_slack_ns': timing, 'pvr_tension_worst_slack_ns': pvr_timing,
             **({'render_trace_snapshot_worst_slack_ns': trace_timing} if trace_rows else {}),
