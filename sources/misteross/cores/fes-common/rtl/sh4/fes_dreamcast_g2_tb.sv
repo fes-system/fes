@@ -146,6 +146,61 @@ module fes_dreamcast_g2_tb (input logic clk, output logic finished = 0);
         verify_register(27'h017de05, 0);
         verify_register(27'h017de06, 0);
         verify_register(27'h017de32, 32'h8fa0);
+
+        // Program idle channel 1 on the exact edge channel 0 retires.
+        hardware_trigger = 0;
+        reset = 1;
+        repeat (2) @(negedge clk);
+        reset = 0;
+        wr(27'h017de2f, 32'h4659_007f);
+        wr(27'h017de00, 32'h0080_1000);
+        wr(27'h017de01, 32'h0c30_0400);
+        wr(27'h017de02, 32'd32);
+        wr(27'h017de05, 32'd1);
+        wr(27'h017de06, 32'd1);
+        while (!ddt_valid) @(negedge clk);
+        ddt_ready = 1;
+        @(negedge clk);
+        ddt_ready = 0;
+        for (int word = 0; word < 8; ++word) begin
+            device_valid = 1;
+            device_data = 32'h83ac_0000 + 32'(word);
+            @(negedge clk);
+        end
+        device_valid = 0;
+        device_done = 1;
+        @(negedge clk);
+        device_done = 0;
+        for (int word = 0; word < 8; ++word) begin
+            assert (g2_valid && g2_write && g2_channel == 0 &&
+                    g2_address == 29'h0080_1000 + 29'(word*4) &&
+                    g2_wdata == 32'h83ac_0000 + 32'(word))
+                else $fatal(1, "G2 concurrent MMIO test lost transfer word %0d", word);
+            if (word == 6) begin
+                reg_valid = 1;
+                reg_address = 27'h017de08;
+                reg_wstrb = 4'hf;
+                reg_wdata = 32'h1400_2460;
+            end
+            if (word == 7) begin
+                reg_valid = 0;
+                assert (dut.write_pending && dut.write_word == 6'd8 && unused_g2_last)
+                    else $fatal(1, "G2 concurrent MMIO test missed the retirement edge");
+            end
+            g2_ready = 1;
+            @(negedge clk);
+        end
+        g2_ready = 0;
+        assert (complete == 4'b0001 && !ddt_valid &&
+                {illegal_address, overrun, timeout_event} == 0)
+            else $fatal(1, "G2 concurrent MMIO test wrong terminal event");
+        verify_register(27'h017de00, 32'h0080_1020);
+        verify_register(27'h017de01, 32'h0c30_0420);
+        verify_register(27'h017de02, 32'd0);
+        verify_register(27'h017de32, 32'd32);
+        verify_register(27'h017de08, 32'h1400_2460);
+        verify_register(27'h017de36, 32'd0);
+        $display("PASS G2 channel-1 MMIO write on channel-0 retirement");
         finished = 1;
     end
 endmodule
