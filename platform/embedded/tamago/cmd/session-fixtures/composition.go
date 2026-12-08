@@ -18,9 +18,9 @@ import (
 	"strings"
 
 	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/misteross/expansion"
 	"github.com/fes-system/fes/platform/embedded/tamago/modelbackend"
 	"github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission"
+	"github.com/fes-system/fes/sources/fpga/expansion"
 )
 
 func digest(data []byte) string { sum := sha256.Sum256(data); return hex.EncodeToString(sum[:]) }

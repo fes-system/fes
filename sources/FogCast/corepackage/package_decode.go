@@ -12,7 +12,7 @@ import (
 	"os"
 	"unicode/utf8"
 
-	"github.com/DeanoC/misteross/expansion"
+	"github.com/fes-system/fes/sources/fpga/expansion"
 	"github.com/pelletier/go-toml/v2"
 )
 

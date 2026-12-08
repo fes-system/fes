@@ -5,7 +5,7 @@ import (
 	"reflect"
 
 	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/misteross/expansion"
+	"github.com/fes-system/fes/sources/fpga/expansion"
 )
 
 // SlotExpansionPath names the staged directory of the card in one physical

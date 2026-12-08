@@ -18,8 +18,8 @@ import (
 	"sync"
 
 	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/misteross/expansion"
 	"github.com/fes-system/fes/platform/embedded/tamago/sdcontrol"
+	"github.com/fes-system/fes/sources/fpga/expansion"
 )
 
 // Lease belongs exclusively to this store. LastReceipt is cached firmware

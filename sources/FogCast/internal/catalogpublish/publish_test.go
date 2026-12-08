@@ -22,7 +22,7 @@ import (
 	"github.com/DeanoC/FogCast/corepackage"
 	"github.com/DeanoC/FogCast/internal/catalogmanager"
 	"github.com/DeanoC/FogCast/ui/rooms"
-	"github.com/DeanoC/misteross/expansion"
+	"github.com/fes-system/fes/sources/fpga/expansion"
 )
 
 func buildTestVideoShellAndPart(t *testing.T) ([]byte, corepackage.Inspection, []byte, corepackage.FactoryVideoReference) {

@@ -15,7 +15,7 @@ import (
 	"testing"
 
 	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/misteross/expansion"
+	"github.com/fes-system/fes/sources/fpga/expansion"
 )
 
 // Python's catalog and core-dev admission tests consume these same cases.

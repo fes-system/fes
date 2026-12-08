@@ -10,7 +10,7 @@ import (
 	"os"
 
 	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/misteross/expansion"
+	"github.com/fes-system/fes/sources/fpga/expansion"
 )
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
