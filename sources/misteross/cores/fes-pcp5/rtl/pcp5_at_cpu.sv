@@ -56,6 +56,8 @@ module pcp5_at_cpu #(
     logic [5:0] insn_extent;
     logic insn_any, insn_full, insn_locked;
     logic [4:0] insn_held_count;
+    logic insn_arriving_head, insn_arriving_ahead;
+    logic [127:0] insn_arriving_line;
     logic fetch_mmio, fetch_page_fault, cpu_fault, cpu_valid, cpu_write, cpu_write_intent, cpu_ready, cpu_late_ready, exec_stopped;
     logic fetch_class_ready, fetch_executable;
     logic [31:0] cpu_addr, cpu_rdata, cpu_late_rdata, cpu_wdata;
@@ -123,6 +125,7 @@ module pcp5_at_cpu #(
 `endif
         .clk,.reset(reset || cpu_reset),.pair_enable(pair_enable && !a20m),.fetch_addr(fetch_pc),.eip(fetch_eip),.commit_eip(eip),.fetch_base,.insn_bytes(bytes),
         .insn_count(count),.insn_window,.insn_extent,.insn_any,.insn_full,.insn_locked,.insn_held_count,
+        .insn_arriving_head,.insn_arriving_ahead,.insn_arriving_line,
         .front_block,.fetch_invalidate,.mem_valid(cpu_valid),.mem_write(cpu_write),.mem_lock,
         .mem_fetch_hold(cpu_fetch_hold),.speculative,
         .mem_write_intent(cpu_write_intent),
@@ -144,6 +147,7 @@ module pcp5_at_cpu #(
         .clk,.reset(reset || (cpu_reset && idle)),.hold(hold || cpu_reset),.a20m,.idle,.cpu_inflight,.pc(fetch_pc),
         .fetch_eip,.fetch_base,.insn_bytes(bytes),.insn_count(count),.insn_window,.insn_extent,
         .insn_any,.insn_full,.insn_locked,.insn_held_count,
+        .insn_arriving_head,.insn_arriving_ahead,.insn_arriving_line,
         .paging(cr0[31]),.tlb_flush,.fetch_user(cs[1:0]==3),.data_user(cpu_user),
         .write_protect(cr0[16]),.page_size_extensions(cr4[4]),.directory(cr3[31:12]),.fetch_required,
         .fetch_page_fault,.cpu_fault,.fetch_invalidate,.code_store_hazard,.fault_linear,.fault_code,

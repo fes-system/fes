@@ -21,7 +21,7 @@ module pcp5_cached_exec (
 );
     logic [127:0] if_data, window_bytes;
     logic [4:0] window_count;
-    logic [27:0] requested_line, store_line;
+    logic [27:0] requested_line, lookup_line, store_line;
     logic if_ready, if_valid, store_pulse;
     logic data_valid, data_write, data_ready;
     logic [31:0] data_addr, data_wdata, data_rdata;
@@ -33,12 +33,13 @@ module pcp5_cached_exec (
     pcp5_fetch_window fetch (
         .clk,.reset,.pc,.head(pc[31:4]),.ahead(pc[31:4]+28'd1),.head_valid(1'b1),.ahead_valid(1'b1),
         .snoop,.snoop_line,.store_pulse,.store_line,.data_valid(data_valid && fp_owner),.data_ready,
-        .if_valid,.requested_line,.if_ready,.if_data,
+        .if_valid,.requested_line,.lookup_line,.if_ready,.if_data,
 `ifdef PCP5_HIGH_CLOCK
         .scalar_fetch_low(5'd0),.scalar_meta_bytes(),
 `endif
         .insn_bytes(window_bytes),.insn_count(window_count),.insn_window(),.insn_extent(),
-        .insn_any(),.insn_full(),.insn_locked(),.insn_held_count(),.held_lines()
+        .insn_any(),.insn_full(),.insn_locked(),.insn_held_count(),
+        .arriving_head(),.arriving_ahead(),.arriving_line(),.held_lines()
     );
     pcp5_exec exec (
         .bounded_x87(1'b0),.string_admit(1'b0),.string_busy(),.string_partial(),.fp_cr0(3'd0),.fp_cs(16'd0),.fp_ds(16'd0),.fp_ss(16'd0),
@@ -57,7 +58,7 @@ module pcp5_cached_exec (
     );
 
     pcp5_ram ram (
-        .clk,.reset,.idle(),.if_valid,.if_line(requested_line),.if_ready,.if_data,
+        .clk,.reset,.idle(),.if_valid,.if_line(requested_line),.if_lookup_line(lookup_line),.if_ready,.if_data,
         .d_valid(data_valid),.d_write(data_write),.d_addr(data_addr),.d_prefetch_line(data_addr[31:4]),.d_wdata(data_wdata),
         .d_be(data_be),.d_ready(data_ready),.d_read_done(),.d_store_taken(),.store_pending(),.d_detach(1'b0),.d_rdata(data_rdata),
         .d_early_read(1'b0),.d_early_line(28'd0),.d_early_offset(4'd0),.d_early_fast(1'b0),.d_early_done(),.d_early_rdata(),
@@ -77,6 +78,10 @@ module pcp5_fetch_window (
     input logic [27:0] snoop_line, store_line,
     output logic if_valid,
     output logic [27:0] requested_line,
+    // The line the instruction cache reads on this clock. It is the
+    // requested line until that has been read, and otherwise the line that
+    // will be requested next, whose answer is then ready as it is asked for.
+    output logic [27:0] lookup_line,
     input logic if_ready,
     input logic [127:0] if_data,
 `ifdef PCP5_HIGH_CLOCK
@@ -91,6 +96,10 @@ module pcp5_fetch_window (
     output logic [5:0] insn_extent,
     output logic insn_any, insn_full, insn_locked,
     output logic [4:0] insn_held_count,
+    // The line the window takes on this edge: the one holding pc, or the one
+    // after it. The packet register can take it from here on the same edge.
+    output logic arriving_head, arriving_ahead,
+    output logic [127:0] arriving_line,
     output logic [1:0][27:0] held_lines     // physical tags of both banks, valid or not
 );
     logic [127:0] line_buf [2];
@@ -104,6 +113,14 @@ module pcp5_fetch_window (
     wire fetch_bank = have_head ? ahead_bank : bank;
     assign requested_line = have_head ? ahead : head;
     assign if_valid = have_head ? ahead_valid && !have_ahead : head_valid;
+    // With both lines held, the next request is for the line after the ahead
+    // one, as pc enters that. With neither, the ahead line follows the head.
+    // A guess that is wrong, as at the end of a page, costs only the lookup.
+    logic [27:0] looked_line;
+    wire [27:0] after_ahead = {line_tag[!bank][27:8],line_tag[!bank][7:0] + 8'd1};
+    assign lookup_line = !have_head ? (looked_line == head ? ahead : head) :
+                         !have_ahead ? ahead : after_ahead;
+    always_ff @(posedge clk) looked_line <= lookup_line;
     wire [255:0] stream = {line_buf[!bank],line_buf[bank]};
     wire [247:0] window = 248'(stream >> {pc[3:0],3'b000});
     wire [5:0] window_extent = !have_head ? 6'd0 :
@@ -130,6 +147,9 @@ module pcp5_fetch_window (
     assign insn_held_count = locked_count;
     assign insn_window = window;
     assign insn_extent = window_extent;
+    assign arriving_head = if_valid && if_ready && !have_head;
+    assign arriving_ahead = if_valid && if_ready && have_head;
+    assign arriving_line = if_data;
     always_ff @(posedge clk) begin
         if (reset) begin
             line_valid <= 0;
