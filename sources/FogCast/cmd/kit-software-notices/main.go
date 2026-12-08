@@ -1,0 +1,230 @@
+// Command kit-software-notices regenerates licenses/kit-software-notices.txt,
+// the third-party licence notice every kit software bundle ships at
+// share/licenses/THIRD_PARTY_NOTICES.txt. It lists every Go module the kit
+// binaries link on each kit architecture, the Go toolchain, and the C++
+// components mister-runtime compiles in, and copies each one's licence files
+// verbatim. A module with no licence file fails. A test keeps the committed
+// file equal to this output, so a dependency change must regenerate it:
+//
+//	go run ./cmd/kit-software-notices   (from the FogCast module root)
+package main
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+type module struct {
+	Path    string
+	Version string
+	Dir     string
+	Replace *module
+}
+
+type listedPackage struct {
+	Module *module
+}
+
+type component struct {
+	name  string
+	files []string
+}
+
+// kitPackages are the Go commands a kit software bundle carries.
+var kitPackages = []string{"./cmd/mister-agent", "./cmd/fogcast-api", "./cmd/fogcast-tenfoot"}
+
+// kitArches are the GOARCH values of the DE10 and DE25 kits.
+var kitArches = []string{"arm", "arm64"}
+
+// nativeComponents are compiled into mister-runtime from libmister-runtime's
+// third_party tree, relative to the FogCast module root.
+var nativeComponents = []component{
+	{name: "toml11 (compiled into mister-runtime)", files: []string{"../libmister-runtime/third_party/toml11/LICENSE"}},
+}
+
+const noticePath = "licenses/kit-software-notices.txt"
+
+func main() {
+	output := flag.String("o", noticePath, "notice file to write, relative to the FogCast module root")
+	flag.Parse()
+	text, err := build(".", kitArches, kitPackages, nativeComponents)
+	if err == nil {
+		err = writeAtomic(*output, text)
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "kit-software-notices: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+// build runs from root, the FogCast module root, which package and
+// component paths are relative to.
+func build(root string, arches, packages []string, extras []component) ([]byte, error) {
+	modules := map[string]module{}
+	for _, arch := range arches {
+			listed, err := goList(root, arch, packages)
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range listed {
+			modules[m.Path] = m
+		}
+	}
+	if len(modules) == 0 {
+		return nil, errors.New("go list reported no modules")
+	}
+	goroot, err := goEnv("GOROOT")
+	if err != nil {
+		return nil, err
+	}
+	components := []component{{name: "Go standard library and runtime", files: []string{filepath.Join(goroot, "LICENSE")}}}
+	paths := make([]string, 0, len(modules))
+	for path := range modules {
+		paths = append(paths, path)
+	}
+	sort.Strings(paths)
+	for _, path := range paths {
+		m := modules[path]
+		files, err := licenceFiles(m.Dir, m.Replace != nil || m.Version == "")
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", path, err)
+		}
+		name := path
+		if m.Version != "" {
+			name += " " + m.Version
+		}
+		components = append(components, component{name: name, files: files})
+	}
+	for _, c := range extras {
+		files := make([]string, len(c.files))
+		for i, file := range c.files {
+			files[i] = filepath.Join(root, file)
+		}
+		components = append(components, component{name: c.name, files: files})
+	}
+	var b bytes.Buffer
+	b.WriteString("Third-party software in this FES kit software bundle\n\n")
+	b.WriteString("Each component below is followed by its licence text, copied verbatim.\n")
+	for _, c := range components {
+		fmt.Fprintf(&b, "\n%s\n%s\n", strings.Repeat("=", 78), c.name)
+		for _, file := range c.files {
+			data, err := os.ReadFile(file)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", c.name, err)
+			}
+			if len(bytes.TrimSpace(data)) == 0 {
+				return nil, fmt.Errorf("%s: empty licence file %s", c.name, filepath.Base(file))
+			}
+			fmt.Fprintf(&b, "\n--- %s ---\n\n", filepath.Base(file))
+			b.Write(bytes.TrimRight(data, "\n"))
+			b.WriteString("\n")
+		}
+	}
+	return b.Bytes(), nil
+}
+
+func goList(root, arch string, packages []string) ([]module, error) {
+	args := append([]string{"list", "-deps", "-json=Module"}, packages...)
+	cmd := exec.Command("go", args...)
+	cmd.Dir = root
+	env := os.Environ()
+	env = append(env, "GOOS=linux", "GOARCH="+arch, "CGO_ENABLED=0")
+	cmd.Env = env
+	cmd.Stderr = os.Stderr
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("go list for %s: %w", arch, err)
+	}
+	var modules []module
+	decoder := json.NewDecoder(bytes.NewReader(out))
+	for {
+		var p listedPackage
+		if err := decoder.Decode(&p); errors.Is(err, io.EOF) {
+			break
+		} else if err != nil {
+			return nil, err
+		}
+		if p.Module == nil {
+			continue // standard library
+		}
+		m := *p.Module
+		if m.Replace != nil {
+			m.Dir = m.Replace.Dir
+		}
+		if m.Dir == "" {
+			return nil, fmt.Errorf("%s has no module directory", m.Path)
+		}
+		modules = append(modules, m)
+	}
+	return modules, nil
+}
+
+func goEnv(name string) (string, error) {
+	out, err := exec.Command("go", "env", name).Output()
+	if err != nil {
+		return "", fmt.Errorf("go env %s: %w", name, err)
+	}
+	value := strings.TrimSpace(string(out))
+	if value == "" {
+		return "", fmt.Errorf("go env %s is empty", name)
+	}
+	return value, nil
+}
+
+// licenceFiles returns a module's licence files. A first-party module built
+// from this checkout (the main module or a local replace) has its licence at
+// the repository root, so the search walks up to the nearest directory that
+// has one.
+func licenceFiles(dir string, local bool) ([]string, error) {
+	for {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			return nil, err
+		}
+		var files []string
+		for _, e := range entries {
+			if e.Type().IsRegular() && isLicence(e.Name()) {
+				files = append(files, filepath.Join(dir, e.Name()))
+			}
+		}
+		if len(files) > 0 {
+			sort.Strings(files)
+			return files, nil
+		}
+		parent := filepath.Dir(dir)
+		if !local || parent == dir {
+			return nil, errors.New("no licence file")
+		}
+		dir = parent
+	}
+}
+
+func isLicence(name string) bool {
+	upper := strings.ToUpper(name)
+	for _, prefix := range []string{"LICENSE", "LICENCE", "COPYING", "NOTICE", "PATENTS"} {
+		if strings.HasPrefix(upper, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+func writeAtomic(path string, data []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	temp := path + ".tmp"
+	if err := os.WriteFile(temp, data, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(temp, path)
+}
