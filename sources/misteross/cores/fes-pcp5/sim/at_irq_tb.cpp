@@ -418,7 +418,7 @@ void paged_packet_line_crossing() {
     const unsigned second=1+body, third=1+2*body;
     // Each pass after the first finds every line in the instruction cache.
     // The line after the next is read while pc is still a line short of it.
-    check(retired_at[third-1]-retired_at[second]==11,
+    check(retired_at[third]-retired_at[second]==15,
           "a warm packet waited more than a clock for the line after the next");
 }
 
@@ -442,9 +442,9 @@ void paged_packet_redirect_crossing() {
     check(m.cpu.stopped && m.cpu.stop_reason==1 && retired_at.size()==1+passes*body && !m.reg(1) &&
           m.reg(0)==0x12345678,"redirected line-crossing move retired the wrong instructions");
     // The target's line is read on the clock after the jump is taken, and
-    // the line after it on the next.
-    check(retired_at[1+2*body+1]-retired_at[1+2*body]==5,
-          "a warm branch target waited for its second line to be read after its first arrived");
+    // the line after it on the next. Each reaches the packet as it arrives.
+    check(retired_at[1+2*body+1]-retired_at[1+2*body]==4,
+          "a warm branch target waited for more than the two reads of its lines");
 }
 
 void paged_packet_branch(bool taken, bool split) {
@@ -961,6 +961,74 @@ void paged_packet_patch_branch_target(bool translated) {
     m.until([&]{return bool(m.cpu.stopped);});
     check(m.cpu.pc==target+10 && m.cpu.stop_reason==1 && m.ram[target]==0x41 && m.writes==writes+1 &&
           m.reg(3)==1 && m.reg(1)==1,"patched branch target did not execute its new bytes exactly once");
+}
+
+// A store into the second line of a move that a jump then reaches. Both
+// lines are already in the instruction cache and the store's page is
+// translated, so neither line is fetched when the store is acknowledged.
+void paged_packet_patch_crossing_target() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned entry=0x3010, patcher=0x3014, first=0x3020, target=0x380e;
+    paged_packet_entry(m,entry);
+    m.put(entry,{0x85,0xdb,0x74,0x0c,                   // TEST EBX,EBX; JE first
+                 0xc6,0x05,0x10,0x68,0,0,0x41,          // MOV byte [6810h],41h: the alias of target+2
+                 0xe9,0xee,0x07,0,0});                  // JMP target
+    m.put(first,{0xc6,0x05,0xf0,0x6f,0,0,0,             // MOV byte [6FF0h],0
+                 0xe9,0xe2,0x07,0,0});                  // JMP target
+    m.put(target,{0xb8,0x44,0x33,0x22,0x11,             // MOV EAX,11223344h (patched to 11224144h)
+                  0x43,0x83,0xfb,0x02,0x74,0x05,        // INC EBX; CMP EBX,2; JE done
+                  0xe9,0xf2,0xf7,0xff,0xff,             // JMP entry
+                  0xf4});                               // done: HLT (diagnostic stop)
+    m.until([&]{return m.cpu.pc==patcher;});
+    check((m.cpu.cr0&0x80000000u) && m.reg(3)==1 && m.reg(0)==0x11223344,
+          "crossing patch target did not run once before its patch");
+    const auto writes=m.writes;
+    m.block_writes=true;
+    m.until([&]{return m.cpu.av_write && m.cpu.av_wait;});
+    for (unsigned i=0;i<12;++i) {
+        m.tick();
+        check(m.ram[target+2]==0x33 && m.reg(3)==1 && m.reg(0)==0x11223344,
+              "stale second-line bytes executed while their patch was held");
+    }
+    m.block_writes=false;
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.cpu.pc==target+16 && m.cpu.stop_reason==1 && m.ram[target+2]==0x41 && m.writes==writes+1 &&
+          m.reg(3)==2 && m.reg(0)==0x11224144,"patched second line did not execute its new bytes exactly once");
+}
+
+// A store two lines ahead of itself, into an instruction that straight-line
+// code then reaches. That line is in the instruction cache and the store's
+// page is translated, so the line is neither held nor requested when the
+// store is acknowledged.
+void paged_packet_patch_line_after_next() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned warm=0x37f0, start=0x3800, patcher=start+4, patched=start+0x24;
+    paged_packet_entry(m,warm);
+    m.put(warm,{0xc6,0x05,0xf0,0x6f,0,0,0,               // MOV byte [6FF0h],0
+                0xe9,0x04,0,0,0});                       // JMP start
+    m.put(start,{0x85,0xdb,0x74,0x07,                    // TEST EBX,EBX; JE start+0Bh
+                 0xc6,0x05,0x24,0x68,0,0,0x41,           // MOV byte [6824h],41h: the alias of patched
+                 0xba,1,0,0,0,0xbe,2,0,0,0,0xbf,3,0,0,0, // MOV EDX,1; MOV ESI,2; MOV EDI,3
+                 0xbd,4,0,0,0,0xba,5,0,0,0,              // MOV EBP,4; MOV EDX,5
+                 0x43,0x85,0xc9,0x75,0x05,               // INC EBX (patched to INC ECX); TEST ECX,ECX; JNE done
+                 0xe9,0xd2,0xff,0xff,0xff,               // JMP start
+                 0xf4});                                 // done: HLT (diagnostic stop)
+    m.until([&]{return m.cpu.pc==patcher;});
+    check((m.cpu.cr0&0x80000000u) && m.reg(3)==1 && !m.reg(1),"straight-line patch target did not run once before its patch");
+    const auto writes=m.writes;
+    m.block_writes=true;
+    m.until([&]{return m.cpu.av_write && m.cpu.av_wait;});
+    for (unsigned i=0;i<12;++i) {
+        m.tick();
+        check(m.ram[patched]==0x43 && m.reg(3)==1 && !m.reg(1),
+              "stale bytes two lines ahead executed while their patch was held");
+    }
+    m.block_writes=false;
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.cpu.pc==patched+10 && m.cpu.stop_reason==1 && m.ram[patched]==0x41 && m.writes==writes+1 &&
+          m.reg(3)==1 && m.reg(1)==1 && m.reg(2)==5,"patched line after the next did not execute its new bytes exactly once");
 }
 
 void scalar_same_linear_mode_switch() {
@@ -2158,6 +2226,8 @@ int main() {
         paged_packet_load_beside_store();
         paged_packet_split_load_behind_store();
         paged_packet_patch_branch_target(false); paged_packet_patch_branch_target(true);
+        paged_packet_patch_crossing_target();
+        paged_packet_patch_line_after_next();
         string_move_throughput();
         for (auto kind : {StringMove::Empty, StringMove::OverlapDword, StringMove::OverlapByte, StringMove::Long,
                           StringMove::Backward, StringMove::OtherSegment, StringMove::AfterSti}) string_move(kind);

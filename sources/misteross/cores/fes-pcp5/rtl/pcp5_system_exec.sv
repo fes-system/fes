@@ -22,6 +22,10 @@ module pcp5_system_exec (
     input logic [5:0] insn_extent,
     input logic insn_any, insn_full, insn_locked,
     input logic [4:0] insn_held_count,
+    // The line the fetch window takes on this edge, holding pc or following
+    // the line that does.
+    input logic insn_arriving_head, insn_arriving_ahead,
+    input logic [127:0] insn_arriving_line,
     input logic front_block, fetch_invalidate,
     output logic [4:0] fetch_required,
     // mem_fetch_hold marks a request whose owner still decodes from the
@@ -117,6 +121,27 @@ module pcp5_system_exec (
         end else begin : no_x87
             assign live_fp_geometry[n] = '0;
         end
+    end
+    // A line reaches the head on the edge the window takes it. The line
+    // holding pc gives a head as far as its own end. The line after it
+    // completes a head at pc that ended there.
+    wire [3:0] arriving_offset = fetch_addr[3:0];
+    wire [127:0] arriving_bytes = 128'(insn_arriving_line >> {arriving_offset,3'b000});
+    wire [4:0] arriving_count = 5'd16 - {1'b0,arriving_offset};
+    wire [127:0] joined_bytes = (head_bytes & ~({128{1'b1}} << {head_count[3:0],3'b000})) |
+                                (insn_arriving_line << {head_count[3:0],3'b000});
+    wire [3:0] arriving_length, joined_length;
+    pcp5_u_length arriving_predecode (.bytes(arriving_bytes[39:0]),.u_length(arriving_length));
+    pcp5_u_length joined_predecode (.bytes(joined_bytes[39:0]),.u_length(joined_length));
+    pcp5_fp_geometry_pkg::geometry_t arriving_fp_geometry, joined_fp_geometry;
+    if (STAGE_FP_GEOMETRY) begin : arriving_x87
+        pcp5_fp_geometry arriving_decode (.bytes(arriving_bytes[31:0]),
+            .count(arriving_count),.room(live_rooms[0]),.geometry(arriving_fp_geometry));
+        pcp5_fp_geometry joined_decode (.bytes(joined_bytes[31:0]),
+            .count(5'd16),.room(head_room),.geometry(joined_fp_geometry));
+    end else begin : no_arriving_x87
+        assign arriving_fp_geometry = '0;
+        assign joined_fp_geometry = '0;
     end
     // An operand owns its packet until the completion edge clears the claim.
     wire front_matches = head_valid && (front_claimed || head_eip == flat_fetch);
@@ -254,6 +279,20 @@ module pcp5_system_exec (
                 head_length <= live_lengths[step];
                 // The byte extent and x87 interpretation are one snapshot.
                 if (STAGE_FP_GEOMETRY) head_fp_geometry <= live_fp_geometry[step];
+            end else if (!front_claimed && !flat_start && insn_arriving_head) begin
+                head_valid <= 1;
+                head_eip <= flat_fetch;
+                head_bytes <= arriving_bytes;
+                head_count <= arriving_count;
+                head_room <= live_rooms[0];
+                head_length <= arriving_length;
+                if (STAGE_FP_GEOMETRY) head_fp_geometry <= arriving_fp_geometry;
+            end else if (!front_claimed && !flat_start && insn_arriving_ahead && front_matches &&
+                         head_count != 5'd16 && head_count == arriving_count) begin
+                head_bytes <= joined_bytes;
+                head_count <= 5'd16;
+                head_length <= joined_length;
+                if (STAGE_FP_GEOMETRY) head_fp_geometry <= joined_fp_geometry;
             end else if (!front_claimed && !flat_start && (!front_matches || head_count != live_counts[0])) begin
                 // Not at pc, or the window has since fetched more of it.
                 head_valid <= live_counts[0] != 0;
