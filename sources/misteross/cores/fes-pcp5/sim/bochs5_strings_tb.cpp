@@ -198,7 +198,10 @@ struct Machine {
                 check(now>=reply,"overlapping Avalon reads");
                 reply=now+5; response.fill(0);
             }
-            for (unsigned b=0;b<16;++b) {
+            // writes() already counted an acknowledged store it found waiting here.
+            const bool counted=cpu.av_write && counted_early;
+            if (cpu.av_write) counted_early=false;
+            for (unsigned b=0;b<16 && !counted;++b) {
                 const unsigned a=base+b,shift=(b%4)*8;
                 if (cpu.av_read) response[b/4]|=uint32_t(mem.ram[a])<<shift;
                 else if (cpu.av_be & (1u<<b)) {
@@ -221,6 +224,7 @@ struct Machine {
         }
         cpu.clk=1; cpu.eval(); cpu.clk=0; cpu.eval();
     }
+    bool counted_early=false;
     void state(const State &s,uint32_t flag_mask=UINT32_MAX) {
         check(cpu.pc==s.seg[SEG_CS].base+s.eip && cpu.cs==s.seg[SEG_CS].selector &&
               !((cpu.eflags^s.eflags)&flag_mask) && cpu.cr0==s.cr0,"PC, CS, flags or CR0 differ");
@@ -233,6 +237,15 @@ struct Machine {
         for (size_t i=0;i<n;++i) {
             const auto &w=step.writes.at(i);
             for (unsigned j=0;j<w.length;++j) bytes.push_back(w.physical+j);
+        }
+        // A retired store may still be waiting for the bus. It belongs to this step.
+        if (cpu.av_write && !counted_early && bytes.size()>written.size()) {
+            const uint32_t base=(cpu.av_address-0x3400000)<<4;
+            for (unsigned b=0;b<16;++b) if (cpu.av_be & (1u<<b)) {
+                mem.ram[base+b]=cpu.av_wdata[b/4]>>((b%4)*8);
+                written.push_back(base+b);
+            }
+            counted_early=true;
         }
         check(bytes==written,"MOVS write addresses or order differ");
         for (auto a:written) check(mem.ram[a]==oracle_mem.ram[a],"MOVS written data differs");

@@ -15,7 +15,8 @@ module pcp5_at_memory #(
     input logic paging, tlb_flush, fetch_user, data_user, write_protect, page_size_extensions,
     input logic [19:0] directory,
     input logic [4:0] fetch_required,
-    output logic fetch_page_fault, cpu_fault, fetch_invalidate,
+    // code_store_hazard: an acknowledged store has yet to reach a fetched line.
+    output logic fetch_page_fault, cpu_fault, fetch_invalidate, code_store_hazard,
     output logic [31:0] fault_linear,
     output logic [3:0] fault_code,
     output logic idle, cpu_inflight,
@@ -90,7 +91,17 @@ module pcp5_at_memory #(
     // All accepted RAM writes share this pulse, including DMA and the page
     // walker. Drop unissued snapshots conservatively without new ITLB/tag
     // logic in the issue path. An issued group owns its snapshot until reply.
-    assign fetch_invalidate = translation_flush || store_pulse;
+    // An acknowledged store may still be in the write holding register.
+    // No instruction issues from a line it is about to change.
+    logic ram_store_pending, ram_store_taken;
+    logic [1:0][27:0] held_lines;
+    logic detached_pending, detached_store;
+    always_ff @(posedge clk)
+        if (reset || store_pulse) detached_pending <= 0;
+        else if (detached_store) detached_pending <= 1;
+    assign code_store_hazard = detached_pending &&
+                             (store_line == held_lines[0] || store_line == held_lines[1] || store_line == fetch_line);
+    assign fetch_invalidate = translation_flush || store_pulse || code_store_hazard;
     wire [1:0][31:0] fetch_linear = {{pc[31:4]+28'd1,4'd0},{pc[31:4],4'd0}};
     logic pending_cpu, request_write, request_write_access, request_early_line, request_inline_store;
     function automatic logic inline_operand(input logic [3:0] be, input logic [3:0] offset);
@@ -102,6 +113,14 @@ module pcp5_at_memory #(
     // any, completes. The store data of an announced request is taken from
     // the handshake on its first clock and held from then on.
     wire capture_announced = paging && !hold && cpu_announce;
+    // Page-offset bits are common to a linear address and its physical line.
+    // An announced store that shares them with no instruction line held or
+    // arriving, on any clock up to its grant, is acknowledged once the write
+    // holding register has it. Any other store completes on the bus first.
+    function automatic logic near_code(input logic [7:0] slot);
+        return slot == held_lines[0][7:0] || slot == held_lines[1][7:0] || slot == fetch_line[7:0];
+    endfunction
+    logic request_detach, request_near;
     logic request_data_live;
     logic [31:0] request_addr, request_data_q;
     wire [31:0] request_data = request_data_live ? cpu_wdata : request_data_q;
@@ -116,6 +135,7 @@ module pcp5_at_memory #(
     wire request_available = paging ? pending_cpu : cpu_valid;
     always_ff @(posedge clk) begin
         if (request_data_live) request_data_q <= cpu_wdata;
+        request_near <= near_code(capture_announced ? cpu_announce_addr[11:4] : request_addr[11:4]);
         request_data_live <= !reset && capture_announced;
         if (reset) pending_cpu <= 0;
         else if (capture_announced) begin
@@ -124,6 +144,7 @@ module pcp5_at_memory #(
             request_write_access <= cpu_announce_write;
             request_early_line <= !cpu_announce_write && inline_announced;
             request_inline_store <= cpu_announce_write && inline_announced;
+            request_detach <= cpu_announce_write && inline_announced;
             request_addr <= cpu_announce_addr;
             request_be <= cpu_announce_be;
             request_span <= 0;
@@ -134,6 +155,7 @@ module pcp5_at_memory #(
             // A read-modify-write checks write access before reading its
             // operand. Only the subsequent explicit write changes its data.
             request_write_access <= cpu_write || cpu_write_intent;
+            request_detach <= 0;
             request_early_line <= !cpu_write && !cpu_write_intent && inline_cpu_operand;
             request_inline_store <= cpu_write && inline_cpu_operand;
             request_addr <= cpu_addr;
@@ -235,7 +257,7 @@ module pcp5_at_memory #(
         .if_valid(fetch_request),.requested_line(fetch_line),
         .if_ready(if_cached ? cache_if_ready : if_kind == OPEN_BUS),
         .if_data(if_cached ? cache_if_data : {128{1'b1}}),.insn_bytes,.insn_count,.insn_tail,.insn_extent,
-        .insn_any,.insn_full,.insn_locked,.insn_held_count
+        .insn_any,.insn_full,.insn_locked,.insn_held_count,.held_lines
     );
 
     typedef enum logic [1:0] {AVAILABLE, TRANSFER, MMIO_RESPONSE, CPU_READ_RESPONSE} phase_t;
@@ -352,7 +374,7 @@ module pcp5_at_memory #(
         if_fault_linear;
     assign fault_code = cpu_fault ? (data_walk_fault ? walker_fault_code : {1'b0,data_user,request_write_access,1'b1}) :
         if_fault_code;
-    assign cpu_inflight = (phase != AVAILABLE && !master_dma) || walk_pending || pending_cpu;
+    assign cpu_inflight = (phase != AVAILABLE && !master_dma) || walk_pending || pending_cpu || ram_store_pending;
     logic [1:0] index;
     logic [3:0] enables;
     logic [31:0] raw, wdata, assembled;
@@ -394,7 +416,7 @@ module pcp5_at_memory #(
     assign cpu_rdata = phase == CPU_READ_RESPONSE ? assembled : ram_rdata;
     assign dma_rdata = result[7:0];
     wire completed_master = phase==CPU_READ_RESPONSE || (finished && last && !stage_read);
-    assign cpu_ready = cpu_fault || (completed_master && owns_cpu);
+    assign cpu_ready = cpu_fault || (completed_master && owns_cpu) || detached_store;
     assign walker_ready = completed_master && master_walk;
     assign dma_done = finished && last && master_dma;
     // An acknowledge is sampled at the edge ending TRANSFER. A held request
@@ -403,7 +425,8 @@ module pcp5_at_memory #(
         if (reset) phase <= AVAILABLE;
         else case (phase)
             AVAILABLE: if (walker_valid || take_dma ||
-                           ((pending_cpu || !hold) && request_available && checked_operand && !cpu_fault)) begin
+                           ((pending_cpu || !hold) && request_available && checked_operand && !cpu_fault &&
+                            !detached_store)) begin
                 phase <= TRANSFER;
                 master_dma <= take_dma;
                 master_walk <= !take_dma && walker_valid;
@@ -483,6 +506,8 @@ module pcp5_at_memory #(
     wire grant_store = grant_payload && paging && pending_cpu && request_inline_store &&
                        !take_dma && !walker_valid && !translation_flush && !cpu_fault &&
                        data_hit[0] && !data_denied[0] && kind(paged_lookup_addr) == RAM;
+    wire grant_detached = grant_store && request_detach && !request_near;
+    assign detached_store = grant_detached && ram_store_taken;
     pcp5_ram ram (
         .clk,.reset,.idle(cache_idle),
         .if_valid(fetch_request && if_cached && !hold),.if_line(fetch_line),
@@ -492,7 +517,8 @@ module pcp5_at_memory #(
         .d_early_read(early_cpu_read),.d_early_line(paged_lookup_addr[31:4]),.d_early_offset(request_addr[3:0]),
         .d_wdata(grant_payload ? request_data : split ? {24'd0,byte_wdata} : wdata),
         .d_be(grant_payload ? request_be : split ? 4'd1 : enables),
-        .d_ready(ram_ready),.d_read_done(ram_read_done),.d_rdata(ram_rdata),
+        .d_ready(ram_ready),.d_read_done(ram_read_done),.d_store_taken(ram_store_taken),
+        .store_pending(ram_store_pending),.d_detach(grant_detached),.d_rdata(ram_rdata),
         .snoop(1'b0),.snoop_line(28'd0),.store_pulse,.store_line,
         .av_address(ram_line),.av_read,.av_write,.av_be,.av_wdata,.av_wait,.av_rvalid,.av_rdata
     );

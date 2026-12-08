@@ -12,7 +12,7 @@ module pcp5_line_cache #(parameter int INDEX_BITS = 9, parameter bit UPDATE_STOR
     input logic [127:0] fill_data,
     input logic invalidate,
     input logic [27:0] invalid_line,
-    input logic cpu_store,
+    input logic cpu_store, store_resident,  // store_resident: store_line was found resident when the store was taken
     input logic [27:0] store_line,
     input logic [15:0] store_be,
     input logic [127:0] store_data
@@ -28,7 +28,7 @@ module pcp5_line_cache #(parameter int INDEX_BITS = 9, parameter bit UPDATE_STOR
     // Only the data port looks up the store tag. With a completed lookup,
     // a miss leaves the unrelated resident line at this index intact.
     wire store_lookup = UPDATE_STORES && lookup == store_line && lookup_done;
-    wire update_store = cpu_store && store_lookup && hit;
+    wire update_store = cpu_store && ((store_lookup && hit) || (UPDATE_STORES && store_resident));
     wire [INDEX_BITS-1:0] write_index = fill ? fill_line[INDEX_BITS-1:0] : store_line[INDEX_BITS-1:0];
     // A write-through miss does not allocate. On a hit the physical store
     // updates the resident bytes, avoiding an otherwise compulsory refill.
@@ -49,7 +49,8 @@ module pcp5_line_cache #(parameter int INDEX_BITS = 9, parameter bit UPDATE_STOR
         else begin
             if (fill) valid[fill_line[INDEX_BITS-1:0]] <= 1;
             if (invalidate) valid[invalid_line[INDEX_BITS-1:0]] <= 0;
-            if (cpu_store && !store_lookup) valid[store_line[INDEX_BITS-1:0]] <= 0;
+            if (cpu_store && !store_lookup && !(UPDATE_STORES && store_resident))
+                valid[store_line[INDEX_BITS-1:0]] <= 0;
         end
     end
     // Both ports may use the registered data only for its exact physical line.
@@ -85,6 +86,12 @@ module pcp5_ram #(
     input logic [3:0] d_early_offset,
     input logic [3:0] d_be,
     output logic d_ready, d_read_done,       // d_read_done: this clock returns registered read data
+    // The write holding register takes a single-line store on this edge,
+    // and still holds one the bus has not accepted.
+    output logic d_store_taken, store_pending,
+    // The owner acknowledges this store itself when it is taken, so its
+    // bus write completes no later request.
+    input logic d_detach,
     output logic [31:0] d_rdata,
     input logic snoop,
     input logic [27:0] snoop_line,
@@ -100,7 +107,7 @@ module pcp5_ram #(
     typedef enum logic [1:0] {IDLE, SEND_READ, WAIT_DATA, SEND_WRITE} state_t;
     state_t state;
     logic second, read_data_port, discard;
-    logic refill_single, data_response;
+    logic refill_single, data_response, store_resident;
     logic [3:0] refill_offset;
     logic [31:0] low_part;
     logic [27:0] bus_line;
@@ -139,8 +146,11 @@ module pcp5_ram #(
     // The placed scalar design's worst path traversed instruction alignment,
     // the effective address, cached data shift and x87 operand conversion
     // inside one edge. A registered response ends the data path here.
-    assign d_ready = !reset && (data_response || (store_pulse && (!split || second)));
+    logic bus_detached;
+    assign d_ready = !reset && (data_response || (store_pulse && !bus_detached && (!split || second)));
     assign d_read_done = data_response;
+    assign d_store_taken = !reset && state == IDLE && !data_response && d_valid && d_write && !split && !second;
+    assign store_pending = state == SEND_WRITE;
 
     // The fetch window captures the accepted beat only for the current physical
     // request. An intervening invalidation still forces the usual refetch.
@@ -152,14 +162,16 @@ module pcp5_ram #(
     pcp5_line_cache #(.INDEX_BITS(I_INDEX_BITS)) icache (
         .clk,.reset,.prefetch(if_line),.lookup(if_line),.early_line(28'd0),.lookup_done(i_lookup_done),.hit(icache_hit),.early_match(),.data(icache_data),
         .fill(fill && !read_data_port),.fill_line(bus_line),.fill_data(av_rdata),
-        .invalidate(snoop),.invalid_line(snoop_line),.cpu_store(store_pulse),.store_line,.store_be(16'd0),.store_data(128'd0)
+        .invalidate(snoop),.invalid_line(snoop_line),.cpu_store(store_pulse),.store_resident(1'b0),.store_line,
+        .store_be(16'd0),.store_data(128'd0)
     );
     pcp5_line_cache #(.INDEX_BITS(D_INDEX_BITS),.UPDATE_STORES(1)) dcache (
         .clk,.reset,.prefetch(d_prefetch_line + 28'(second)),.lookup(d_line),
         .early_line(d_early_line),.lookup_done(d_lookup_done),
         .hit(d_hit),.early_match(d_early_match),.data(d_line_data),
         .fill(fill && read_data_port),.fill_line(bus_line),.fill_data(av_rdata),
-        .invalidate(snoop),.invalid_line(snoop_line),.cpu_store(store_pulse),.store_line,.store_be(bus_be),.store_data(bus_wdata)
+        .invalidate(snoop),.invalid_line(snoop_line),.cpu_store(store_pulse),.store_resident,.store_line,
+        .store_be(bus_be),.store_data(bus_wdata)
     );
 
     wire need_d_fill = !data_response && d_valid && !d_write && d_lookup_done && !d_hit;
@@ -189,6 +201,10 @@ module pcp5_ram #(
                     discard <= 0;
                     if (!data_response && d_valid && d_write) begin
                         state <= SEND_WRITE;
+                        // Data-port lookups wait for this write, so a line
+                        // found resident now is still resident when it lands.
+                        store_resident <= d_hit && !snoop;
+                        bus_detached <= d_detach;
                         bus_line <= d_line;
                         bus_be <= second ? {12'b0,mask[19:16]} : mask[15:0];
                         bus_wdata <= second ? {96'b0,shifted_write[159:128]} : shifted_write[127:0];

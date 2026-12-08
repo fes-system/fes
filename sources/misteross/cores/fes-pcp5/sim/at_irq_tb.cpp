@@ -458,6 +458,77 @@ void paged_packet_alias_write(bool split) {
           "paged alias store did not invalidate the next instruction bytes exactly once");
 }
 
+// A store nowhere near the fetched lines retires once the write holding
+// register has it. A load of the same bytes still waits for the bus write.
+void paged_packet_store_then_load() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000;
+    paged_packet_entry(m,start);
+    m.put(start,{0xc7,0x05,0x80,0x70,0,0,0x78,0x56,0x34,0x12, // MOV dword [7080h],12345678h
+                 0x8b,0x1d,0x80,0x70,0,0,                     // MOV EBX,[7080h]
+                 0x41,0xf4});                                 // INC ECX; HLT (diagnostic stop)
+    m.put_dword(0x7080,0xdeadbeef);
+    m.until([&]{return m.cpu.pc==start;});
+    const auto writes=m.writes;
+    m.block_writes=true;
+    unsigned retired=0;
+    do {
+        m.tick();
+        retired+=m.cpu.retire_count;
+    } while (!(m.cpu.av_write && m.cpu.av_wait));
+    for (unsigned i=0;i<5;++i) {
+        m.tick();
+        retired+=m.cpu.retire_count;
+        check(m.ram[0x7080]==0xef && !m.reg(3) && !m.reg(1),
+              "a load passed the held store it depends on");
+    }
+    check(retired==1 && m.cpu.pc==start+10,"acknowledged store did not retire while its bus write was held");
+    m.block_writes=false;
+    do {
+        m.tick();
+        retired+=m.cpu.retire_count;
+    } while (!m.cpu.stopped);
+    check(retired==3 && m.cpu.pc==start+17 && m.cpu.stop_reason==1 && m.writes==writes+1 &&
+          m.reg(3)==0x12345678 && m.reg(1)==1,"store followed by its load lost the stored value");
+}
+
+// The patched line is in the instruction cache but not in the fetch window
+// when its store is acknowledged. A jump there must wait for the write.
+// With the alias page already translated the store is acknowledged before
+// the target line arrives; otherwise its page walk lets the line arrive first.
+void paged_packet_patch_branch_target(bool translated) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    // The patching store and its jump sit in lines the first pass already
+    // fetched, so nothing else occupies the memory port when they run.
+    constexpr unsigned entry=0x3010, patcher=0x3014, first=0x3020, target=0x3800;
+    paged_packet_entry(m,entry);
+    m.put(entry,{0x85,0xdb,0x74,0x0c,                   // TEST EBX,EBX; JE first
+                 0xc6,0x05,0x00,0x68,0,0,0x41,          // MOV byte [6800h],41h: the alias of target
+                 0xe9,0xe0,0x07,0,0});                  // JMP target
+    if (translated) m.put(first,{0xc6,0x05,0xf0,0x6f,0,0,0, // MOV byte [6FF0h],0
+                                 0xe9,0xd4,0x07,0,0});      // JMP target
+    else m.put(first,{0xe9,0xdb,0x07,0,0});             // JMP target
+    m.put(target,{0x43,0x85,0xc9,0x75,0x05,             // INC EBX (patched to INC ECX); TEST ECX,ECX; JNE done
+                  0xe9,0x06,0xf8,0xff,0xff,             // JMP entry
+                  0xf4});                               // done: HLT (diagnostic stop)
+    m.until([&]{return m.cpu.pc==patcher;});
+    check((m.cpu.cr0&0x80000000u) && m.reg(3)==1 && !m.reg(1),"patch target did not run once before its patch");
+    const auto writes=m.writes;
+    m.block_writes=true;
+    m.until([&]{return m.cpu.av_write && m.cpu.av_wait;});
+    for (unsigned i=0;i<12;++i) {
+        m.tick();
+        check(m.ram[target]==0x43 && m.reg(3)==1 && !m.reg(1),
+              "stale branch-target bytes executed while their patch was held");
+    }
+    m.block_writes=false;
+    m.until([&]{return bool(m.cpu.stopped);});
+    check(m.cpu.pc==target+10 && m.cpu.stop_reason==1 && m.ram[target]==0x41 && m.writes==writes+1 &&
+          m.reg(3)==1 && m.reg(1)==1,"patched branch target did not execute its new bytes exactly once");
+}
+
 void scalar_same_linear_mode_switch() {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,0x10,0});
@@ -1646,6 +1717,8 @@ int main() {
             paged_packet_branch(false,split); paged_packet_branch(true,split);
             paged_packet_alias_write(split);
         }
+        paged_packet_store_then_load();
+        paged_packet_patch_branch_target(false); paged_packet_patch_branch_target(true);
         paged_packet_branch_page_end(false); paged_packet_branch_page_end(true);
         scalar_same_linear_mode_switch();
         scalar_source_refresh();

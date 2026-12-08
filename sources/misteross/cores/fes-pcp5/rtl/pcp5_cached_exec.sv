@@ -37,7 +37,7 @@ module pcp5_cached_exec (
         .scalar_fetch_low(5'd0),.scalar_meta_bytes(),
 `endif
         .insn_bytes(window_bytes),.insn_count(window_count),.insn_tail(),.insn_extent(),
-        .insn_any(),.insn_full(),.insn_locked(),.insn_held_count()
+        .insn_any(),.insn_full(),.insn_locked(),.insn_held_count(),.held_lines()
     );
     pcp5_exec exec (
         .bounded_x87(1'b0),.fp_cr0(3'd0),.fp_cs(16'd0),.fp_ds(16'd0),.fp_ss(16'd0),
@@ -58,7 +58,7 @@ module pcp5_cached_exec (
     pcp5_ram ram (
         .clk,.reset,.idle(),.if_valid,.if_line(requested_line),.if_ready,.if_data,
         .d_valid(data_valid),.d_write(data_write),.d_addr(data_addr),.d_prefetch_line(data_addr[31:4]),.d_wdata(data_wdata),
-        .d_be(data_be),.d_ready(data_ready),.d_read_done(),.d_rdata(data_rdata),
+        .d_be(data_be),.d_ready(data_ready),.d_read_done(),.d_store_taken(),.store_pending(),.d_detach(1'b0),.d_rdata(data_rdata),
         .d_early_read(1'b0),.d_early_line(28'd0),.d_early_offset(4'd0),
         .snoop,.snoop_line,.store_pulse,.store_line,
         .av_address,.av_read,.av_write,.av_be,.av_wdata,.av_wait,.av_rvalid,.av_rdata
@@ -87,11 +87,13 @@ module pcp5_fetch_window (
     output logic [55:0] insn_tail,
     output logic [5:0] insn_extent,
     output logic insn_any, insn_full, insn_locked,
-    output logic [4:0] insn_held_count
+    output logic [4:0] insn_held_count,
+    output logic [1:0][27:0] held_lines     // physical tags of both banks, valid or not
 );
     logic [127:0] line_buf [2];
     logic [27:0] line_tag [2];
     logic [1:0] line_valid;
+    assign held_lines = {line_tag[1],line_tag[0]};
     wire bank = pc[4];
     wire ahead_bank = !bank;
     wire have_head = head_valid && line_valid[bank] && line_tag[bank] == head && !(snoop && snoop_line == head);

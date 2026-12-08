@@ -113,7 +113,8 @@ module pcp5_at_cpu #(
     // A boundary exists only once integer execute is empty. Stop decode for
     // an enabled request so a continuous packet stream still presents one.
     wire irq_drain = flat_active && intr && eflags[9] && !irq_shadow && !hold;
-    wire front_block = interrupt_stop || front_irq || irq_drain || inta_pending ||
+    logic code_store_hazard;
+    wire front_block = interrupt_stop || front_irq || irq_drain || inta_pending || code_store_hazard ||
                        (FETCH_PIPELINE && !fetch_executable);
     pcp5_system_exec engine (
 `ifdef PCP5_HIGH_CLOCK
@@ -143,7 +144,7 @@ module pcp5_at_cpu #(
         .insn_any,.insn_full,.insn_locked,.insn_held_count,
         .paging(cr0[31]),.tlb_flush,.fetch_user(cs[1:0]==3),.data_user(cpu_user),
         .write_protect(cr0[16]),.page_size_extensions(cr4[4]),.directory(cr3[31:12]),.fetch_required,
-        .fetch_page_fault,.cpu_fault,.fetch_invalidate,.fault_linear,.fault_code,
+        .fetch_page_fault,.cpu_fault,.fetch_invalidate,.code_store_hazard,.fault_linear,.fault_code,
         .fetch_mmio,.fetch_class_ready,.fetch_executable,
         .cpu_valid,.cpu_fetch_hold,.cpu_write,.cpu_write_intent,.cpu_addr,.cpu_wdata,.cpu_be,.cpu_span,.cpu_ready,.cpu_rdata,
         .cpu_announce,.cpu_announce_write,.cpu_announce_addr,.cpu_announce_be,
