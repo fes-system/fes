@@ -31,7 +31,7 @@ module fes_dreamcast_pvr_config (
                            TA_NEXT_OPB = 7'h4d, TA_ITP_CURRENT = 7'h4e, TA_GLOB_TILE_CLIP = 7'h4f,
                            TA_ALLOC_CTRL = 7'h50, TA_LIST_INIT = 7'h51,
                            TA_LIST_CONT = 7'h58, TA_NEXT_OPB_INIT = 7'h59;
-    logic write_pending, render_pending, render_selected;
+    logic write_pending, render_pending, command_pending, render_selected;
     logic render_response, render_initialized, render_forward;
     logic render_write, start_render, ta_init;
     logic [127:0] render_valid;
@@ -76,9 +76,14 @@ module fes_dreamcast_pvr_config (
                           (reg_slot inside {ID, REVISION, STARTRENDER, SDRAM_REFRESH, SDRAM_ARB_CFG, SDRAM_CFG,
                                             TA_NEXT_OPB, TA_ITP_CURRENT, TA_LIST_INIT} || render_selected);
     assign render_write = render_pending && !reset;
-    assign start_render = write_pending && write_slot == STARTRENDER && !reset;
-    assign ta_init = write_pending && write_slot == TA_LIST_INIT && write_data[31] && !reset;
-    assign render_update = render_write || start_render || ta_init;
+    assign start_render = command_pending && !write_slot[6] && !reset;
+    assign ta_init = command_pending && write_slot[6] && !reset;
+    assign render_update = !reset && (render_pending || command_pending);
+`ifdef VERILATOR
+    assert property (@(posedge clk) disable iff (reset)
+        command_pending == (write_pending && (write_slot == STARTRENDER ||
+                            (write_slot == TA_LIST_INIT && write_data[31]))));
+`endif
     assign render_word = write_slot;
     assign render_data = write_data & (start_render ? 32'hffff_ffff :
                                        ta_init ? 32'h8000_0000 : render_mask(write_slot));
@@ -122,6 +127,11 @@ module fes_dreamcast_pvr_config (
 
         write_pending <= !reset && reg_valid && reg_selected && reg_wstrb == 4'hf;
         render_pending <= !reset && reg_valid && reg_selected && reg_wstrb == 4'hf && render_selected;
+        // Decode the command while its address and data are accepted. Both
+        // commands already capture write_slot on this edge. Bit 6 separates
+        // STARTRENDER from TA_LIST_INIT without decoding the captured slot again.
+        command_pending <= !reset && reg_valid && reg_selected && reg_wstrb == 4'hf &&
+                           (reg_slot == STARTRENDER || (reg_slot == TA_LIST_INIT && reg_wdata[31]));
         if (reg_valid && reg_wstrb == 4'hf) begin
             write_slot <= reg_slot;
             write_data <= reg_wdata;
