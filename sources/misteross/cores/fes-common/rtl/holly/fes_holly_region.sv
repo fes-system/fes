@@ -338,14 +338,6 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     // The opaque visibility test consumes the ISP word and XYZ. Fetch the
     // remaining material and vertex attributes only when a winning span resolves.
     wire depth_only = list_word == 1 && !resolving;
-    // All stream advances preserve the byte lane. Select the small stride
-    // before one word-address adder; absolute loads stay on their old edges.
-    wire depth_vertex_tail = state == VERTEX && depth_only && field_index == 3'd2;
-    wire [3:0] word_increment = state == SORT_Z ? stride[5:2] :
-                              state == BG_COLOR ? 4'd4 :
-                              depth_vertex_tail ? 4'(skip) + 4'd1 : 4'd1;
-    wire [22:0] word_ptr_advanced =
-        {word_ptr[22:2] + 21'(word_increment), word_ptr[1:0]};
     wire modifier_list = list_word inside {3'd2,3'd4};
     // Start the payload lookup on the same edge that installs word_ptr.
     // SORT_Z and all material/header/control requests keep the original bus.
@@ -430,7 +422,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
             BG_COLOR: if (ready) begin
                 bg_colors[vertex_index] <= rdata;
                 vertex_index <= vertex_index + 1'b1;
-                word_ptr <= word_ptr_advanced;
+                word_ptr <= word_ptr + 16;
                 if (vertex_index == 2) begin
                     bg_uniform <= !bg_gouraud || (bg_colors[0] == bg_colors[1] && bg_colors[1] == rdata);
                     state <= REGION;
@@ -486,7 +478,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
                     1: tsp <= rdata;
                     default: tcw <= rdata;
                 endcase
-                word_ptr <= word_ptr_advanced;
+                word_ptr <= word_ptr + 4;
                 header_word <= header_word + 1'b1;
                 if (depth_only || header_word == 2) state <= (drawing_sorted || resolving) ? SORT_VERTEX : SELECT_TRI;
             end
@@ -502,7 +494,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
             end
             SORT_Z: if (ready) begin
                 vertex_index <= vertex_index + 1'b1;
-                word_ptr <= word_ptr_advanced;
+                word_ptr <= word_ptr + stride;
                 if (vertex_index == 2) begin
                     candidate_triangle <= tri_index;
                     candidate <= {(rdata < minimum_z ? rdata : minimum_z),scan_ordinal};
@@ -558,7 +550,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
                 state <= VERTEX;
             end
             VERTEX: if (batch_raw_word || batch_hit_word) begin
-                word_ptr <= word_ptr_advanced;
+                word_ptr <= word_ptr + 4;
                 case (field_index)
                     0: begin
                         x[vertex_index] <= screen_coordinate;
@@ -584,6 +576,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
                     default: ;
                 endcase
                 if (depth_only ? field_index == 2 : field_index == skip+3'd2) begin
+                    if (depth_only) word_ptr <= word_ptr + 23'd4 + {18'b0,skip,2'b00};
                     field_index <= 0;
                     vertex_index <= vertex_index + 1'b1;
                     if (vertex_index == 2) begin
