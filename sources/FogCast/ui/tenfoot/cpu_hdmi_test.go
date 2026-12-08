@@ -218,3 +218,158 @@ func TestCpuHdmiSessionDispatchSuppressesSurroundAndRestartsOnChange(t *testing.
 	}
 	awaitAction("stop", "")
 }
+
+func TestCpuHdmiOffClosesScanoutWhenSurroundDisabled(t *testing.T) {
+	cpuReqs := make(chan protocol.CpuHdmiRequest, 4)
+	displayReqs := make(chan protocol.SessionDisplayRequest, 4)
+	sess := cpuHdmiKitSession()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/session/display":
+			var req protocol.SessionDisplayRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Error(err)
+			}
+			displayReqs <- req
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id":           sess.ID,
+				"state":        sess.State,
+				"game_id":      sess.GameID,
+				"target":       sess.Target,
+				"target_id":    sess.TargetID,
+				"core_package": sess.CorePackage,
+			})
+		case "/api/v1/session/cpu-hdmi":
+			var req protocol.CpuHdmiRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Error(err)
+			}
+			cpuReqs <- req
+			state := "running"
+			if req.Action == "stop" {
+				state = "stopped"
+			}
+			_ = json.NewEncoder(w).Encode(protocol.CpuHdmiStatus{State: state, Mode: req.Mode, Scale: req.Scale, CRT: req.CRT})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	app, _ := kitDisplayApp(t, server)
+	app.SetSurround(false)
+	app.mu.Lock()
+	app.session = sess
+	app.menuDisplay = &gfx.MenuDisplay{}
+	app.setCpuHdmiModeLocked("frame", false)
+	app.mu.Unlock()
+
+	select {
+	case req := <-cpuReqs:
+		if req.Action != "start" || req.Mode != "frame" {
+			t.Fatalf("got first cpu req %+v", req)
+		}
+	case <-time.After(testwait.Timeout):
+		t.Fatal("timed out waiting for cpu-hdmi start")
+	}
+	deadline := time.Now().Add(testwait.Timeout)
+	for {
+		app.mu.Lock()
+		busy := app.cpuHdmiBusy
+		app.mu.Unlock()
+		if !busy {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for cpuHdmiBusy to clear")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	app.mu.Lock()
+	app.setCpuHdmiModeLocked("off", false)
+	app.mu.Unlock()
+
+	select {
+	case req := <-cpuReqs:
+		if req.Action != "stop" {
+			t.Fatalf("got second cpu req %+v want stop", req)
+		}
+	case <-time.After(testwait.Timeout):
+		t.Fatal("timed out waiting for cpu-hdmi stop")
+	}
+	select {
+	case req := <-displayReqs:
+		if req.Visible == nil || *req.Visible {
+			t.Fatalf("expected visible:false plane close after stop, got %+v", req)
+		}
+	case <-time.After(testwait.Timeout):
+		t.Fatal("timed out waiting for physical plane close after CPU HDMI stop")
+	}
+}
+
+func TestCpuHdmiEnableClearsSurroundOverrideAndClosesSurroundFirst(t *testing.T) {
+	cpuReqs := make(chan protocol.CpuHdmiRequest, 4)
+	displayReqs := make(chan protocol.SessionDisplayRequest, 4)
+	sess := cpuHdmiKitSession()
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/session/display":
+			var req protocol.SessionDisplayRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Error(err)
+			}
+			displayReqs <- req
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"id":           sess.ID,
+				"state":        sess.State,
+				"game_id":      sess.GameID,
+				"target":       sess.Target,
+				"target_id":    sess.TargetID,
+				"core_package": sess.CorePackage,
+			})
+		case "/api/v1/session/cpu-hdmi":
+			var req protocol.CpuHdmiRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Error(err)
+			}
+			cpuReqs <- req
+			_ = json.NewEncoder(w).Encode(protocol.CpuHdmiStatus{State: "running", Mode: req.Mode, Scale: req.Scale, CRT: req.CRT})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	app, _ := kitDisplayApp(t, server)
+	app.mu.Lock()
+	app.session = sess
+	app.menuDisplay = &gfx.MenuDisplay{}
+	app.surround = true
+	app.sessionDisplay = protocol.SessionDisplayShown
+	override := true
+	app.displaySurroundOverride = &override
+	app.setCpuHdmiModeLocked("beam", false)
+	if app.displaySurroundOverride != nil {
+		app.mu.Unlock()
+		t.Fatal("displaySurroundOverride was not cleared when enabling CPU HDMI")
+	}
+	app.mu.Unlock()
+
+	select {
+	case req := <-displayReqs:
+		if req.Visible == nil || *req.Visible {
+			t.Fatalf("expected surround close first, got %+v", req)
+		}
+	case <-time.After(testwait.Timeout):
+		t.Fatal("timed out waiting for surround close")
+	}
+	select {
+	case req := <-cpuReqs:
+		if req.Action != "start" || req.Mode != "beam" {
+			t.Fatalf("expected cpu-hdmi beam start after surround close, got %+v", req)
+		}
+	case <-time.After(testwait.Timeout):
+		t.Fatal("timed out waiting for cpu-hdmi beam start after clearing override")
+	}
+}

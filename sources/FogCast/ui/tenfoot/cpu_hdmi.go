@@ -108,6 +108,7 @@ func (a *App) setCpuHdmiModeLocked(mode string, persist bool) {
 	norm := normalizeCpuHdmiMode(mode)
 	a.cpuHdmiMode = norm
 	a.cpuHdmiFailed = false
+	a.displaySurroundOverride = nil
 	if persist {
 		a.persistPrefsLocked("cpu-hdmi-mode")
 		a.status = "CPU HDMI " + cpuHdmiModeLabel(norm)
@@ -147,7 +148,7 @@ func (a *App) cpuHdmiDesiredLocked() bool {
 
 func (a *App) syncCpuHdmiLocked() {
 	if a.client == nil || a.session.State != "active" || !hostclient.CpuHdmiCapable(a.session.CorePackage) ||
-		a.stopPhase == "stopping" || a.retryStopLock || a.sessionDisplayBusy {
+		a.stopPhase == "stopping" || a.retryStopLock || a.sessionDisplayBusy || a.displayOutbound {
 		return
 	}
 	desiredKey := ""
@@ -207,8 +208,13 @@ func (a *App) syncCpuHdmiLocked() {
 		if a.cpuHdmiResync {
 			a.cpuHdmiResync = false
 			a.syncCpuHdmiLocked()
-		} else if a.cpuHdmiAppliedKey == "" {
-			a.syncSurroundLocked()
+		} else if prevKey != "" && a.cpuHdmiAppliedKey == "" {
+			if a.menuDisplay != nil && a.sessionReturnDisplayLocked() == protocol.SessionDisplayShown {
+				a.syncSurroundLocked()
+			} else if !a.launcherDisplayFocusedLocked() && !a.roomDuringPlay && !a.sessionDisplayBusy && !a.displayOutbound &&
+				a.stopPhase != "stopping" && !a.retryStopLock {
+				a.beginSessionDisplayLocked(protocol.SessionDisplayClosed, false)
+			}
 		}
 	}()
 }

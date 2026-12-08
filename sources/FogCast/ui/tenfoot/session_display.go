@@ -153,6 +153,9 @@ func (a *App) sessionReturnDisplayLocked() protocol.SessionDisplay {
 		a.diagnosticSurroundUntil = time.Time{}
 		a.diagnosticSurroundSession = hostclient.SessionResult{}
 	}
+	if a.cpuHdmiDesiredLocked() {
+		return protocol.SessionDisplayClosed
+	}
 	if a.displaySurroundOverride != nil {
 		if *a.displaySurroundOverride {
 			return protocol.SessionDisplayShown
