@@ -133,8 +133,18 @@ test-aica-sdram:
 	$(VERILATOR) $(WAVE_SDRAM_FLAGS) --Mdir "$(BUILD)/aica-sdram" $(WAVE_SDRAM_SRC)
 	"$(BUILD)/aica-sdram/Vfes_dreamcast_wave_sdram_tb"
 
+# Focused demand-read guard, voice/ring concurrency and snoop test.
+.PHONY: test-aica-wave-lookahead
+test-aica-wave-lookahead:
+	mkdir -p "$(BUILD)/aica-wave-lookahead"
+	$(VERILATOR) $(VERILATOR_WAIVERS) --binary --timing --assert -Wall -j 2 \
+		-Wno-PINCONNECTEMPTY -Wno-BLKSEQ -Wno-UNUSEDSIGNAL --timescale 1ns/1ps --top-module aica_wave_lookahead_tb \
+		--Mdir "$(BUILD)/aica-wave-lookahead" sim/aica_wave_lookahead_tb.sv \
+		fes_aica_wave_lookahead.sv fes_wave_dc_fifo.sv
+	"$(BUILD)/aica-wave-lookahead/Vaica_wave_lookahead_tb"
+
 # Synthetic protocol/data controls for the optional AICA wave service.
-test-aica-wave-service:
+test-aica-wave-service: test-aica-wave-lookahead
 	mkdir -p "$(BUILD)/aica-wave-service"
 	$(VERILATOR) $(filter-out --top-module fes_dreamcast_wave_sdram_tb,$(WAVE_SDRAM_FLAGS)) \
 		--top-module aica_wave_service_queue_tb --Mdir "$(BUILD)/aica-wave-service/queue" \
