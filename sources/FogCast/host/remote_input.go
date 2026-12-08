@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/DeanoC/FogCast/internal/joymatrix"
 	"github.com/DeanoC/FogCast/protocol"
 	"github.com/DeanoC/FogCast/remoteinput"
 )
@@ -143,6 +144,7 @@ type RemoteInput struct {
 	lastPing         uint64
 	inputState       remoteinput.State
 	keyboard         bool
+	matrix           joymatrix.Layout
 	controllerPorts  bool
 	keypadPorts      bool
 	mouse            bool
@@ -229,11 +231,31 @@ func (r *RemoteInput) AttachWithControllerPorts(ctx context.Context, core string
 	return r.attach(ctx, core, keyboard, ports, keypad, false)
 }
 
-func (r *RemoteInput) AttachWithMouse(ctx context.Context, core string, keyboard, ports, keypad, mouse bool) error {
-	return r.attach(ctx, core, keyboard, ports, keypad, mouse)
+// RemoteInputAttachment is what the host session established about the
+// active package's input interfaces.
+type RemoteInputAttachment struct {
+	Core     string
+	Keyboard bool // fes.keyboard 1.0 is active
+	Ports    bool
+	Keypad   bool
+	Mouse    bool
+	// Matrix is the keyboard-matrix joystick the package declares; pad input
+	// is sent as its keys only with the keyboard active.
+	Matrix joymatrix.Layout
+}
+
+// AttachInput attaches one session with every capability the host session
+// established.
+func (r *RemoteInput) AttachInput(ctx context.Context, attachment RemoteInputAttachment) error {
+	return r.attachWith(ctx, attachment)
 }
 
 func (r *RemoteInput) attach(ctx context.Context, core string, keyboard, ports, keypad, mouse bool) error {
+	return r.attachWith(ctx, RemoteInputAttachment{Core: core, Keyboard: keyboard, Ports: ports, Keypad: keypad, Mouse: mouse})
+}
+
+func (r *RemoteInput) attachWith(ctx context.Context, attachment RemoteInputAttachment) error {
+	core, keyboard, ports, keypad, mouse := attachment.Core, attachment.Keyboard, attachment.Ports, attachment.Keypad, attachment.Mouse
 	if err := validateBridgeCore(core); err != nil {
 		return ErrRemoteInputInvalid
 	}
@@ -265,6 +287,7 @@ func (r *RemoteInput) attach(ctx context.Context, core string, keyboard, ports, 
 	r.token = token
 	r.core = core
 	r.keyboard = keyboard
+	r.matrix = attachment.Matrix
 	r.controllerPorts = ports
 	r.keypadPorts = keypad
 	r.mouse = mouse
@@ -513,6 +536,7 @@ func (r *RemoteInput) Invalidate() {
 	r.token = nil
 	r.core = ""
 	r.keyboard = false
+	r.matrix = joymatrix.None
 	r.sequence = 0
 	r.ready = false
 	r.state = RemoteInputDetached

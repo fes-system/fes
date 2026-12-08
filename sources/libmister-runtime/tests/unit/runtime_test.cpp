@@ -2339,7 +2339,7 @@ static void PrepareCaptureComputer(mister_test::FakeHardware& hardware)
 {
 	hardware.core_info.descriptor.core.id = "fes.pc386";
 	hardware.core_info.descriptor.abi = {"fes.computer", 1, 1};
-	hardware.core_info.descriptor.interfaces = {{capture_interface, 1, 0, false}};
+	hardware.core_info.descriptor.interfaces = {{capture_interface, 1, 0, false}, {"fes.pc386.machine", 1, 0, true}};
 	hardware.supported.abis = {{"fes.computer", 1, 1, {}}};
 }
 
@@ -2433,9 +2433,13 @@ static void TestNativeCaptureLifecycle()
 	hardware.core_info.descriptor.interfaces[0] = {capture_interface, 1, 0, true};
 	reject_capture();
 	PrepareCaptureComputer(hardware);
-	hardware.core_info.descriptor.core.id = "fes.pcxt-dos";
+	hardware.core_info.descriptor.interfaces.pop_back(); // no pc386 machine
 	reject_capture();
 	PrepareCaptureComputer(hardware);
+	hardware.core_info.descriptor.interfaces.back().required = false;
+	reject_capture();
+	PrepareCaptureComputer(hardware);
+	hardware.core_info.descriptor.core.id = "fes.pc386-renamed"; // the id picks nothing
 	hardware.core_info.descriptor.target.platform = "de25_nano";
 	reject_capture();
 	hardware.core_info.descriptor.target.platform = "de10_nano";

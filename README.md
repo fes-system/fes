@@ -22,7 +22,9 @@ dedicated CI host/QEMU regressions and ongoing hardware qualification under
 defaults are unchanged.
 
 Use `make de25-embedded-image` and `make verify-de25-embedded-image` for
-the native Tenfoot SD card. The [launcher guide](platform/embedded/nano/launcher.md#3-build-and-verify-the-sd-image)
+the native Tenfoot SD card, or `make de25-dualboot-image` and
+`make verify-de25-dualboot-image` for the [Zero-QSPI dual-boot system](docs/de25-dualboot.md)
+fitting alongside Linux on one SD card. The [launcher guide](platform/embedded/nano/launcher.md#3-build-and-verify-the-sd-image)
 lists the matched boot, SDK, recovery and staging inputs.
 
 Agents: read [AGENTS.md](AGENTS.md), then the
@@ -36,7 +38,7 @@ the [forward plan](docs/plans/forward-plan.md). Core ABI, interfaces and
 standing are the [core status](docs/core-status.md) matrix. Boards, toolchains
 and support tiers are the [core support matrix](docs/support-matrix.md).
 
-- [DeepWiki](https://deepwiki.com/DeanoC/fes): Devin-generated guide to the FES codebase.
+- [DeepWiki](https://deepwiki.com/fes-system/fes): Devin-generated guide to the FES codebase.
 - [Getting started](docs/getting-started.md): setup, build choices, running the host and common failures.
 - [Bootable media](docs/bootable-media.md): build, provision and verify a flashable native image.
 - [Development](docs/development.md): worktrees, incremental builds and handoffs.
@@ -73,7 +75,7 @@ command also needs Node.js 18+ and ripgrep for the host UI lane. First-party sou
 are included here; external build dependencies retain their own locks.
 
 ```sh
-git clone git@github.com:DeanoC/fes.git
+git clone git@github.com:fes-system/fes.git
 cd fes
 make check
 make host

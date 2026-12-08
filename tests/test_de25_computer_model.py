@@ -111,5 +111,81 @@ class ComputerModelTests(unittest.TestCase):
                 print(ran.stdout.strip(), flush=True)
 
 
+class OpenFirmwareComputerModelTests(unittest.TestCase):
+    SNAPSHOT = '82e60cfbd4cd2c949e63fe8b39760679328a0e78'
+
+    @classmethod
+    def setUpClass(cls):
+        if subprocess.run(['git', 'cat-file', '-e', cls.SNAPSHOT + '^{commit}'], cwd=ROOT,
+                          capture_output=True).returncode:
+            raise unittest.SkipTest('snapshot commit not present in history')
+        fw_path = model.FIRMWARE_MODULE
+        fw_bytes = subprocess.check_output(['git', 'show', cls.SNAPSHOT + ':' + fw_path], cwd=ROOT)
+        with tempfile.TemporaryDirectory() as tmp:
+            mod_path = Path(tmp) / fw_path
+            mod_path.parent.mkdir(parents=True, exist_ok=True)
+            mod_path.write_bytes(fw_bytes)
+            fw_spec = importlib.util.spec_from_file_location('de25_open_fw_test', mod_path)
+            fw_mod = importlib.util.module_from_spec(fw_spec)
+            fw_spec.loader.exec_module(fw_mod)
+            cls.firmware = fw_mod
+            cls.sources = {
+                name: subprocess.check_output(['git', 'show', cls.SNAPSHOT + ':' + name], cwd=ROOT)
+                for name in fw_mod.INPUTS
+            }
+
+    def test_zx80_installs_generated_open_firmware_and_verifies_without_legacy_rom(self):
+        import hashlib
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory)
+            snapshot_dir = output / 'functional-source'
+            for name, data in self.sources.items():
+                dest = snapshot_dir / name
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(data)
+            project = output / 'hps/project'
+            (project / 'fes_mailbox').mkdir(parents=True)
+            (project / 'golden_top.qsf').write_text('set_global_assignment -name SEED 1\n')
+            zx81_files, zx81_record = self.firmware.generate(self.sources, output / 'seed-zx81', model='zx81')
+            for name, data in zx81_files.items():
+                (project / name).write_bytes(data)
+                (project / 'fes_mailbox' / name).write_bytes(data)
+            inputs = {
+                'functional_snapshot_sha256': {
+                    name: hashlib.sha256(data).hexdigest() for name, data in self.sources.items()
+                },
+                'computer': {
+                    'generated_firmware': zx81_record,
+                    'source_sha256': {
+                        name: hashlib.sha256(data).hexdigest() for name, data in zx81_files.items()
+                    },
+                },
+            }
+            model.install(output, inputs, self.sources, 'zx80')
+            self.assertEqual(inputs['computer_model'], 'zx80')
+            self.assertEqual(inputs['computer']['generated_firmware']['model'], 'zx80')
+            self.assertEqual(inputs['computer']['generated_firmware']['rom_bytes'], 4096)
+            self.assertIn('ZX81_MODEL_ZX80=1', (project / 'golden_top.qsf').read_text())
+            self.assertEqual(model.verify(project, inputs, self.sources), 'zx80')
+            self.assertEqual(model.verify(project, inputs, {}), 'zx80')
+
+            orig_hex = (project / 'zx8x.hex').read_bytes()
+            (project / 'zx8x.hex').write_bytes(b'00\n' + orig_hex[3:])
+            with self.assertRaises(ValueError):
+                model.verify(project, inputs, {})
+            (project / 'zx8x.hex').write_bytes(orig_hex)
+
+            wrong_model = copy.deepcopy(inputs)
+            wrong_model['computer_model'] = 'zx81'
+            with self.assertRaises(ValueError):
+                model.verify(project, wrong_model, {})
+
+            tampered_snapshot = copy.deepcopy(inputs)
+            first_key = next(iter(tampered_snapshot['functional_snapshot_sha256']))
+            tampered_snapshot['functional_snapshot_sha256'][first_key] = '0' * 64
+            with self.assertRaises(ValueError):
+                model.verify(project, tampered_snapshot, {})
+
+
 if __name__ == '__main__':
     unittest.main()

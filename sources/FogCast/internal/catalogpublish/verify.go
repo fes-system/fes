@@ -47,9 +47,34 @@ func Verify(ctx context.Context, opts VerifyOptions) (VerifyResult, error) {
 		return VerifyResult{}, err
 	}
 
-	idx, err := corecatalog.VerifyIndexV2(raw, string(sig), opts.PublicKey)
+	indexKey := opts.PublicKey
+	var channelKey *corecatalog.ChannelKeyV1
+	if opts.Delegated {
+		cert, err := readRootRegularBounded(root, corecatalog.ChannelKeyFile, maxSigBytes)
+		if err != nil {
+			return VerifyResult{}, err
+		}
+		certSig, err := readRootRegularBounded(root, corecatalog.ChannelKeySigFile, maxSigBytes)
+		if err != nil {
+			return VerifyResult{}, err
+		}
+		claimed, err := corecatalog.DecodeChannelKey(cert)
+		if err != nil {
+			return VerifyResult{}, err
+		}
+		ck, err := corecatalog.VerifyChannelKey(cert, string(certSig), opts.PublicKey, claimed.SourceID, claimed.Channel)
+		if err != nil {
+			return VerifyResult{}, err
+		}
+		channelKey, indexKey = &ck, ck.PublicKey()
+	}
+	idx, err := corecatalog.VerifyIndexV2(raw, string(sig), indexKey)
 	if err != nil {
 		return VerifyResult{}, err
+	}
+	if channelKey != nil && (idx.PublisherID != channelKey.SourceID || idx.Channel != channelKey.Channel) {
+		return VerifyResult{}, fmt.Errorf("catalogpublish: channel key certifies %s/%s, index is %s/%s",
+			channelKey.SourceID, channelKey.Channel, idx.PublisherID, idx.Channel)
 	}
 	canonical, err := corecatalog.CanonicalizeIndexV2(raw)
 	if err != nil {
@@ -75,6 +100,7 @@ func Verify(ctx context.Context, opts VerifyOptions) (VerifyResult, error) {
 		Index:        idx,
 		IndexSHA256:  hex.EncodeToString(sum[:]),
 		PublicKeyHex: hex.EncodeToString(opts.PublicKey),
+		ChannelKey:   channelKey,
 		BlobsChecked: blobsChecked,
 	}, nil
 }

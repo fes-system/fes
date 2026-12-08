@@ -11,6 +11,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/DeanoC/FogCast/internal/joymatrix"
 	"github.com/DeanoC/FogCast/protocol"
 	"github.com/DeanoC/FogCast/remoteinput"
 )
@@ -401,6 +402,7 @@ func (r *RemoteInput) detachLocked(ctx context.Context, reason string) {
 	r.token = nil
 	r.core = ""
 	r.keyboard = false
+	r.matrix = joymatrix.None
 	r.sequence = 0
 	r.ready = false
 	r.state = RemoteInputDetached

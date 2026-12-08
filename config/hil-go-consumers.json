@@ -308,6 +308,22 @@
       ],
       "role": "image"
     },
+    "fes-os-select": {
+      "graphs": [
+        {
+          "embed_patterns": [],
+          "embedded": [],
+          "packages": [
+            "platform/cmd/fes-os-select",
+            "platform/internal/dualboot"
+          ],
+          "targets": [
+            "linux-armv7"
+          ]
+        }
+      ],
+      "role": "image"
+    },
     "fes-parts": {
       "graphs": [
         {
@@ -386,7 +402,6 @@
             "sources/FogCast/internal/spectrumsnapshots",
             "sources/FogCast/internal/spectrumtapes",
             "sources/FogCast/internal/systems",
-            "sources/FogCast/internal/zx81family",
             "sources/FogCast/internal/zx81keys",
             "sources/FogCast/internal/zx81tapes",
             "sources/FogCast/kitlease",
@@ -447,7 +462,6 @@
             "sources/FogCast/internal/spectrumsnapshots",
             "sources/FogCast/internal/spectrumtapes",
             "sources/FogCast/internal/systems",
-            "sources/FogCast/internal/zx81family",
             "sources/FogCast/internal/zx81tapes",
             "sources/FogCast/kitlease",
             "sources/FogCast/librarymedia",
@@ -568,7 +582,6 @@
             "sources/FogCast/internal/spectrumsnapshots",
             "sources/FogCast/internal/spectrumtapes",
             "sources/FogCast/internal/systems",
-            "sources/FogCast/internal/zx81family",
             "sources/FogCast/internal/zx81keys",
             "sources/FogCast/internal/zx81tapes",
             "sources/FogCast/kitlease",
@@ -630,7 +643,6 @@
             "sources/FogCast/internal/spectrumsnapshots",
             "sources/FogCast/internal/spectrumtapes",
             "sources/FogCast/internal/systems",
-            "sources/FogCast/internal/zx81family",
             "sources/FogCast/internal/zx81tapes",
             "sources/FogCast/kitlease",
             "sources/FogCast/librarymedia",
@@ -709,7 +721,6 @@
             "sources/FogCast/internal/spectrumtapes",
             "sources/FogCast/internal/systems",
             "sources/FogCast/internal/version",
-            "sources/FogCast/internal/zx81family",
             "sources/FogCast/internal/zx81keys",
             "sources/FogCast/internal/zx81tapes",
             "sources/FogCast/kitlease",
@@ -777,7 +788,6 @@
             "sources/FogCast/internal/spectrumtapes",
             "sources/FogCast/internal/systems",
             "sources/FogCast/internal/version",
-            "sources/FogCast/internal/zx81family",
             "sources/FogCast/internal/zx81keys",
             "sources/FogCast/internal/zx81tapes",
             "sources/FogCast/kitlease",
@@ -864,7 +874,6 @@
             "sources/FogCast/internal/spectrumtapes",
             "sources/FogCast/internal/systems",
             "sources/FogCast/internal/version",
-            "sources/FogCast/internal/zx81family",
             "sources/FogCast/internal/zx81keys",
             "sources/FogCast/internal/zx81tapes",
             "sources/FogCast/kitlease",
@@ -951,7 +960,6 @@
             "sources/FogCast/internal/spectrumtapes",
             "sources/FogCast/internal/systems",
             "sources/FogCast/internal/version",
-            "sources/FogCast/internal/zx81family",
             "sources/FogCast/internal/zx81keys",
             "sources/FogCast/internal/zx81tapes",
             "sources/FogCast/kitlease",
@@ -1019,7 +1027,6 @@
             "sources/FogCast/internal/spectrumtapes",
             "sources/FogCast/internal/systems",
             "sources/FogCast/internal/version",
-            "sources/FogCast/internal/zx81family",
             "sources/FogCast/internal/zx81keys",
             "sources/FogCast/internal/zx81tapes",
             "sources/FogCast/kitlease",
@@ -1121,7 +1128,6 @@
             "sources/FogCast/internal/spectrumsnapshots",
             "sources/FogCast/internal/spectrumtapes",
             "sources/FogCast/internal/systems",
-            "sources/FogCast/internal/zx81family",
             "sources/FogCast/internal/zx81keys",
             "sources/FogCast/kitlease",
             "sources/FogCast/launcherconfig",
@@ -1223,7 +1229,6 @@
             "sources/FogCast/internal/spectrumsnapshots",
             "sources/FogCast/internal/spectrumtapes",
             "sources/FogCast/internal/systems",
-            "sources/FogCast/internal/zx81family",
             "sources/FogCast/internal/zx81keys",
             "sources/FogCast/kitlease",
             "sources/FogCast/launcherconfig",

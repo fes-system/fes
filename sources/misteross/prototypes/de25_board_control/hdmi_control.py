@@ -3,7 +3,7 @@ import hashlib
 from pathlib import Path
 
 BOARD_SOURCE = 'sources/misteross/boards/de25nano/zx81-hps/board.v'
-BOARD_SHA256 = 'a0d7f396a31746a1fa6a977f24d9aeef09a2f38a68537a50f85e7524ea08ff0b'
+BOARD_SHA256 = '4cfdcfd6e6d17fc38a34c9a413922cf8796b7fa643fc746094982f2dd441962e'
 CONFIG_SHA256 = 'b9b7c477173fee9b6cb5e3d6a6ba1122c7a0b539f205d807b1d61b22048fd391'
 IRQ = b'''    // INT is an asynchronous, active-low level. Its first stage is the
     // only raw-pin sink; both stages share the existing qualified 50 MHz reset.
@@ -27,9 +27,10 @@ def board(source, menu=False):
     source=source.replace(anchor, IRQ + anchor).replace(connection, b'.HDMI_TX_INT(hdmi_irq_sync[1])')
     if menu:
         before=b'    output wire pixel_clk,\n'
-        resets=b'    wire pll_locked, config_reset_n, pixel_reset_n;'
-        if source.count(before)!=1 or source.count(resets)!=1:raise ValueError('menu pixel reset export anchor changed')
-        source=source.replace(before,before+b'    output wire pixel_reset_n,\n').replace(resets,b'    wire pll_locked, config_reset_n;')
+        config_reset=b'    fes_de25_top_reset config_reset (.clk(CLOCK0_50), .ninit_done(ninit_done),\n                                     .pll_locked(pll_locked), .reset_n(config_reset_n));\n'
+        if source.count(before)!=1 or source.count(config_reset)!=1:raise ValueError('menu pixel reset export anchor changed')
+        pixel_reset=b'    fes_de25_top_reset pixel_reset (.clk(pixel_clk), .ninit_done(ninit_done),\n                                    .pll_locked(pll_locked), .reset_n(pixel_reset_n));\n'
+        source=source.replace(before,before+b'    output wire pixel_reset_n,\n').replace(config_reset,config_reset+pixel_reset)
     return source
 
 

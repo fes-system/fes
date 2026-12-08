@@ -17,7 +17,15 @@ import (
 )
 
 func hardwareBoundSession() hostclient.SessionResult {
-	return hostclient.SessionResult{ID: "same-host", State: "active", GameID: "fpga-zx81", Target: "kit", TargetID: "kit-id", FlightID: "flight", CorePackage: &hostclient.SessionCorePackage{PackageID: strings.Repeat("a", 64), Generation: 9}}
+	return hostclient.SessionResult{ID: "same-host", State: "active", GameID: "fpga-zx81", Target: "kit", TargetID: "kit-id", FlightID: "flight", CorePackage: &hostclient.SessionCorePackage{PackageID: strings.Repeat("a", 64), Generation: 9,
+		ActiveInterfaces: []hostclient.SessionCoreInterface{zx81TapeSessionInterface()}}}
+}
+
+// zx81TapeSessionInterface is the active ZX81 cassette unit that puts a
+// running package in the hardware room.
+func zx81TapeSessionInterface() hostclient.SessionCoreInterface {
+	tape := protocol.Zx81TapeInterface()
+	return hostclient.SessionCoreInterface{ID: tape.ID, Major: tape.Major, Minor: tape.Minor}
 }
 
 func TestHardwareRoomRejectsChangedPlayIdentity(t *testing.T) {
@@ -181,6 +189,7 @@ func TestPlayingSystemRoomReplacesStaleWorkshopSelection(t *testing.T) {
 	app.openRoomLocked(hardwareRoomID)
 	app.session = hardwareBoundSession()
 	app.session.GameID = "coleco-game"
+	app.session.CorePackage.ActiveInterfaces = nil
 	app.rememberPlayingSetupLocked("fes.coleco")
 	app.openPlayingHardwareRoomLocked()
 	if app.room == nil || app.room.ID() != systemRoomID || !app.roomDuringPlay || app.session.GameID != "coleco-game" || app.session.CorePackage.Generation != 9 {

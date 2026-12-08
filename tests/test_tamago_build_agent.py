@@ -157,6 +157,25 @@ class TamagoAgentBuildOptionTests(unittest.TestCase):
                             build.build(args)
                     self.assertFalse(output.exists())
 
+    def test_appliance_writable_storage_option(self):
+        build = _load_build()
+        shipped = json.loads(SHIPPED_FPGALOAD_PROFILE.read_bytes())
+        writable_plan = {'format': 1, 'scope': 'nano-owned-fat-storage-v1'}
+        self.assertFalse(build.appliance_writable_storage_option('fpgaload', False, None, shipped, True, True))
+        self.assertTrue(build.appliance_writable_storage_option('fpgaload', True, None, shipped, True, True))
+        self.assertEqual(build.sd_transfer_clock_option('fpgaload', 50000000, None, {'appliance': True}), 50000000)
+
+        for bad in (
+            ('probe', True, None, shipped, True, True),
+            ('fpgaload', True, writable_plan, shipped, True, True),
+            ('fpgaload', True, None, shipped, False, True),
+            ('fpgaload', True, None, shipped, True, False),
+            ('fpgaload', True, None, {'sd_control': None}, True, True),
+            ('fpgaload', 'yes', None, shipped, True, True),
+        ):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                build.appliance_writable_storage_option(*bad)
+
 
 if __name__ == '__main__':
     unittest.main()

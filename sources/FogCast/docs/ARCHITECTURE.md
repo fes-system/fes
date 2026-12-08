@@ -232,8 +232,10 @@ policies remain independent; inspection or retention grants no hardware access.
 
 A Nano package that instead requires `fes.fabric.firmware-upload` 1.0 seals the
 `gp-firmware-upload-v1` map, and its ROM source travels to the kit. The ROM
-input envelope admits it for a `de25-linux-computer-v1` `fes.computer` package
-of `fes.spectrum` (16384 or 32768 bytes) or `fes.atari-st` (196608 bytes), with
+input envelope admits it for any `de25-linux-computer-v1` package at a
+`fes.computer` 1.x this host supports (a minor bump is compatible) whose image
+is exactly the ROM `source_size` the sealed package declares, the size its
+producer built the endpoint for; no table names machines or sizes. It carries
 no expansion, slot card or part; an ST launch may carry its library disk. The
 kit stages the source as `firmware.rom` in place of `programmed.rbf`, with a
 receipt whose programmed digest and size are the package payload's, and sends
@@ -769,10 +771,10 @@ passes through the actual Unix client, so a running display cannot conceal an
 unreadable capability reply. Decoder rejection keeps native readiness false.
 Active-package validation accepts the declared DE25 BRAM computer, standard
 `de25-linux-computer-v1` computer and MENU profiles
-with the exact DE25 target, ABI family and observed build/ABI identity. The
-fes.computer minor is per machine (`corepackage.DE25ComputerABI`): 1.1 for the
-PC/XT, whose floppy is a 1.1 interface, and for the pc386, whose ATA disk,
-machine words and wall clock are; 1.0 for every other machine. A DE25 pc386
+with the exact DE25 target, ABI family and observed build/ABI identity. A
+machine may run any `fes.computer` 1.x the host supports
+(`corepackage.SupportedComputerABI`); the PC/XT and pc386 are built at 1.1 for
+their floppy, ATA disk, machine words and wall clock. A DE25 pc386
 session is then checked as the DE10 one is: its ATA disk unit, library disk
 binding and persistent media are board-neutral. A native
 computer status fixture exercises the actual Unix client after FPGA Start;
@@ -2799,9 +2801,10 @@ expansion slot's own bytes (`expansion.Manifest.CartSHA256`). It is
 not `Asset.ID`, not the archive `media_id`, and not
 `ProgrammedSHA256`. `ExpansionSlotBytesID` names that digest. The
 projection does not hash files again and does not link expansion bytes.
-A package-backed Catch title uses the browse system `catch` while its
-catalog storage platform remains `fpga`; its ROM-less entry needs only
-the package/ABI slot.
+A package-backed title browses under its core id without the namespace
+(`fes.coleco` is `coleco`, `fes.riscv` is `riscv`, a `community.foo.bar`
+core is `foo-bar`) while its catalog storage platform remains `fpga`; no core
+is listed by name. A ROM-less entry needs only the package/ABI slot.
 A title that cannot be named is skipped. A catalog entry names the
 title id (a catalog game id: lowercase ASCII slug), one execute kind,
 and the required slots. A launchable `fpga_native` entry requires a
@@ -4000,9 +4003,12 @@ not another network endpoint, and there is no additional virtual-device discover
 The agent serializes its local socket binds when temporarily changing the
 process umask, so concurrent input, control and software socket startup cannot
 restore another listener's temporary mask as the agent's permanent mask.
-For observed `fes.coleco`, `fes.sms` and `fes.sg1000` with active `fes.keyboard`
-1.0, the agent maps kit-local pad directions, left stick and A (plus Coleco B)
-onto that keyboard matrix. Each physical pad retains its own buttons and axes;
+For an active package that declares the optional
+`fes.joystick.keyboard-matrix` 1.x interface (today the Master System) with active
+`fes.keyboard` 1.0, the agent maps kit-local pad directions and left stick to
+Shift/Z/X/C and A to V on that keyboard matrix. The declaration, read from the
+package descriptor, decides this; the core id does not. Other buttons stay
+on the pad. Each physical pad retains its own buttons and axes;
 their desired matrix keys combine by OR, including opposing stick directions.
 A matrix post that fails stays unconfirmed. The next local pad frame first
 neutralizes that exact uncertain source while preserving confirmed remote
@@ -4042,8 +4048,8 @@ can list installed cores through the injected `kit.cores` client. A listed
 core names `keyboard` when its package requires `fes.keyboard.hid` or
 `fes.keyboard.events`, or plain
 `fes.keyboard` 1.0 with `fes.video.session-display` 1.0 and no cartridge ROM.
-Master System, SG-1000 and earlier ColecoVision reuse that matrix as a
-joystick, so it is not a keyboard requirement.
+The Master System reuses that matrix as a joystick
+(`fes.joystick.keyboard-matrix`), so it is not a keyboard requirement.
 
 A pad or USB keyboard on the kit writes input frames to
 `/run/fogcast/local-input.sock`; keyboard frames carry the key's USB HID usage
@@ -4624,6 +4630,12 @@ staging an existing entry, then uploads the image by digest and binds it to
 A: in the library load with the ATA disk empty. The BIOS tries A: then C:.
 B:-only images can be imported and inserted into B: during a running session.
 The live media path checks the geometry against the requested drive.
+These floppy paths follow the declared `fes.media.pc-floppy`, not the core ID.
+A disk's saved record uses namespace unit 1 for any core ID (`MediaRecordIdentity`),
+and a live A:/B: insert checks only the entry's package, because the units exist
+only on an active package that declares the drive. The runtime keeps its own
+check of both, so a renamed pc386 machine works once its runtime picks these
+by interface too.
 
 ## Initial Atari ST library disk
 
@@ -5041,9 +5053,11 @@ generation-bound acknowledgement succeeds. Capture, import, catalog, or
 acknowledgement failure returns `save_failed` and leaves the play active so Stop
 can be retried; the runtime independently refuses Stop while an unacknowledged
 SAVE remains. The capture directory is set to owner-only mode 0700 before it is
-passed to the runtime, even under a restrictive process umask. The selected core
-ID is retained with the launched play, so a known non-ZX81 library core skips
-this bookkeeping without another catalog read.
+passed to the runtime, even under a restrictive process umask. Whether a package
+saves is read from its installed descriptor, not its core id: a package that
+does not declare `fes.media.zx81-tape-write` (the ZX80, or any non-ZX81 core)
+skips this bookkeeping. The launched play keeps its package id, so that check
+needs no catalog read.
 For a bound ZX81 play, status, package, generation, or required tape-write
 capability mismatches return `save_failed` with structured expected and observed
 values in the host log. An empty capture means no SAVE is pending. When the
@@ -5310,10 +5324,15 @@ picker: `coreinfo.Store.Family("zx81")` lists the installed cores whose entry
 has `family_id` `zx81`, best standing first, each with its `description` as
 the detail line, and a package's standing in that room is its entry's
 `standing`. With no entries (nothing installed from a catalog, or a TamaGo
-card with no core records) the
-picker lists the family by core id (`zx81family.CoreIDs`). `internal/zx81family`
-otherwise keeps only the behaviour checks (rear expansion socket, ROM BASIC
-SAVE) until they move to a declared interface. The firmware card's "needs a
+card with no core records) the picker lists no models; there is no core-id
+fallback. The host's hardware room lists a machine whose installed package
+declares `fes.media.zx81-tape` 1.x or the ZX81 rear expansion socket, whatever
+its core id, and starter tapes go to a package that reads ZX81 `.p` programs.
+A running package returns to the hardware room when its session reports an
+active `fes.media.zx81-tape`, or the `fes.media.blob` cassette of an older
+`fes.simple-computer` package whose catalog entry has `family_id` `zx81` (the
+blob alone is not a ZX81 tape: the SMS package declares the same ABI and blob);
+any other core, or one with no catalog entry, uses the system room. The firmware card's "needs a
 ... ROM" copy is the entry's `media_profile.firmware_file`
 (`coreinfo.Store.FirmwareFile`). Whether a model's firmware is built in comes
 from the host: `GET /api/v1/library/firmware/bundled` marks each image
@@ -5442,7 +5461,7 @@ changing the `tamago` build boundary.
 
 ### Managed native pc386 recordings
 
-The host opts in by setting `FOGCAST_RECORDING_DIR` to an existing absolute output directory and `FOGCAST_RECORDING_ENCODER` to the absolute path of FES's `scripts/pc386_native_capture.py`. Python 3 and FFmpeg run on the host. The host can record one active native game session at a time under its existing target lease. The loaded DE10 pc386 package must declare the optional `fes.capture.pc386-native` 1.0 interface, and the runtime must report that interface active for the bound package and generation.
+The host opts in by setting `FOGCAST_RECORDING_DIR` to an existing absolute output directory and `FOGCAST_RECORDING_ENCODER` to the absolute path of FES's `scripts/pc386_native_capture.py`. Python 3 and FFmpeg run on the host. The host can record one active native game session at a time under its existing target lease. The loaded DE10 pc386 package must declare the optional `fes.capture.pc386-native` 1.0 interface, and the runtime must report that interface active for the bound package and generation. Eligibility is that active interface on `fes.computer` 1.1, not the core ID: the runtime reports it only for a machine that declares `fes.pc386.machine`, so a renamed pc386 machine records too. The CLI leaves this check to the service and the agent.
 
 `POST /api/v1/session/recording` accepts `{"action":"start"}`, `{"action":"status"}`, and `{"action":"stop","capture_id":"…"}`. Use the same session, target, optional target ID, package and generation headers as the session display endpoint. Status can also bind a capture ID. The paired listener requires its existing launcher bearer and matching target ID. Stop may return while the host is still receiving or encoding. Poll status until it reports `complete` with a filename or `failed` with an error.
 
