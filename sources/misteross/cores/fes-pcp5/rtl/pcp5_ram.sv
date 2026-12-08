@@ -257,7 +257,9 @@ module pcp5_ram #(
         end else begin
             data_response <= (early_hit && !d_early_fast) || (read_hit && (!split || second)) || return_refill;
             if (snoop && snoop_line[27:GROUP_BITS] == bus_line[27:GROUP_BITS] && state != IDLE) discard <= 1;
-            if (read_hit || store_pulse) begin
+            // A detached store is a single line and no longer the request on
+            // the port, so its bus write advances no half of the one that is.
+            if (read_hit || (store_pulse && !bus_detached)) begin
                 second <= split && !second;
                 if (read_hit) begin
                     if (!split || second) d_rdata <= second ? low_part | high_read : low_read;
