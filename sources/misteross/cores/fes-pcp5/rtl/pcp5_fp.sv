@@ -767,7 +767,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
         end
     end
 
-    fes_x87_core #(.PIPELINED(1)) arithmetic (
+    fes_x87_core #(.PIPELINED(0)) arithmetic (
         .clk, .reset, .flush(1'b0),
         .req_valid(trig_active ? trig_req : issue && action == ARITH && !empty_compare),
         .ext_ready(count < 8), .req_ready(arith_ready),
