@@ -26,7 +26,11 @@ P4 instruction reads bypass the cache and issue only when the CPU needs the
 instruction.
 
 The 16 KiB direct-mapped data cache uses 512 lines of 32 bytes with synchronous
-M20K data and tags and separate valid and dirty bits. Loads allocate on a miss.
+M20K data and tags and separate valid and dirty bits. A 32-entry presence RAM
+records which lines contain current metadata. Reset and CCR.OCI clear only its
+group-live mask. The first update of an invalidated group starts with all its
+other lines absent. Presence is read on the same lookup edge as the tag and
+metadata. Loads allocate on a miss.
 Write-through stores update resident bytes on a hit and write to the external
 bus without allocating on a miss. Copy-back stores allocate a line, update the
 selected bytes and mark it dirty. A dirty victim writes all eight words to its
