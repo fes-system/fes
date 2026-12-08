@@ -586,7 +586,8 @@ class Session:
 
     def measure(self):
         self.launch("idle", False)
-        self.launch("loaded", True)
+        if not self.args.idle_only:
+            self.launch("loaded", True)
 
     # -- 7. Whatever happened: the load gone, Stop, the restore check, one final ledger line.
     def finish(self, failure):
@@ -628,7 +629,8 @@ class Session:
         if not self.claimed:
             return 3
         measured = all(self.results["launches"].get(phase, {}).get("counted", 0) >= self.args.windows
-                       and not self.results["launches"][phase].get("faults") for phase in ("idle", "loaded"))
+                       and not self.results["launches"][phase].get("faults")
+                       for phase in (("idle",) if self.args.idle_only else ("idle", "loaded")))
         measured = (measured or self.dry) and not failure
         self.results.update(restored=restored, measured=measured, problems=problems, notes=self.notes)
         self.keep("out/result.json", json.dumps(self.results, indent=2, sort_keys=True, default=str) + "\n")
@@ -715,6 +717,8 @@ def main(argv=None):
                         help="scripts/de25_restore.py; origin/main's while the baseline names a card receipt")
     parser.add_argument("--fogcast-source", type=Path, default=REPOSITORY / "sources/FogCast",
                         help="the FogCast tree the private host is built from")
+    parser.add_argument("--idle-only", action="store_true",
+                        help="one launch with the HPS idle; start no load on the kit")
     parser.add_argument("--dry-run", action="store_true", help="print every command and ledger line; touch nothing")
     args = parser.parse_args(argv)
     args.evidence = args.evidence.resolve()
