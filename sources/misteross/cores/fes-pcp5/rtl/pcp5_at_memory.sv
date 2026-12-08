@@ -366,7 +366,12 @@ module pcp5_at_memory #(
     wire stage_read = !master_dma && !store && (split || !cacheable);
     wire shadow_claim;
     wire [31:0] shadow_rdata;
-    assign cpu_rdata = shadow_claim ? shadow_rdata : phase == CPU_READ_RESPONSE ? assembled : ram_rdata;
+    // The staged flag alone selects the staged data. It is set only for the
+    // one AVAILABLE cycle in which its pending request can be claimed, so the
+    // arbitration, hold and flush terms of the claim qualify cpu_ready and
+    // never the data that feeds scalar completion and the next address.
+    logic cert_staged;
+    assign cpu_rdata = cert_staged ? shadow_rdata : phase == CPU_READ_RESPONSE ? assembled : ram_rdata;
     assign dma_rdata = result[7:0];
     wire completed_master = phase==CPU_READ_RESPONSE || (finished && last && !stage_read);
     assign cpu_ready = cpu_fault || shadow_claim || (completed_master && owns_cpu);
@@ -478,7 +483,7 @@ module pcp5_at_memory #(
             cert_update[n] = cert_valid[n] && cert_virtual[n] == fill_staged_virtual && cert_user[n] == fill_staged_user;
         end
     end
-    logic cert_staged, cert_staged_user;
+    logic cert_staged_user;
     logic [31:0] cert_staged_data;
     // Pre-align and stage data during ordinary request capture. The response
     // remains in the original arbitration slot so same-slot DMA can win.
@@ -533,6 +538,12 @@ module pcp5_at_memory #(
     always @(posedge clk)
         if (!reset && shadow_claim)
             assert (checked_operand && !cpu_fault && !target_data && !walk_request);
+    // The data select is the staged flag without the claim's vetoes. A staged
+    // cycle is always the pending request's own AVAILABLE slot, where the only
+    // other reader of cpu_rdata is a faulting CPU request, and none can occur.
+    always @(posedge clk)
+        if (!reset && cert_staged)
+            assert (phase == AVAILABLE && pending_cpu && !cpu_fault && !walker_ready);
 `endif
     pcp5_ram ram (
         .clk,.reset,.idle(cache_idle),
