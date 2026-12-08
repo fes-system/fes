@@ -203,10 +203,12 @@ def ports(source, module):
 
 
 def guard_endpoint_wrapper(source):
-    # Qsys fixes the unused external raster option to zero in standalone MENU.
+    # Qsys fixes the unused external raster option to zero and enables early
+    # back-slot handoff (COMPLETE_FRAME_ACK=0) in standalone MENU.
     # Require that selected mode as well as the source-bound build identity.
     pattern = (r"\bfes_de25_scanout\s*#\s*\(\s*\.BUILD_ID\s*\(\s*BUILD_ID\s*\)\s*,"
-               r"\s*\.EXTERNAL_RASTER\s*\(\s*0\s*\)\s*\)\s+fes_scanout\s*\(")
+               r"\s*\.EXTERNAL_RASTER\s*\(\s*0\s*\)\s*,"
+               r"\s*\.COMPLETE_FRAME_ACK\s*\(\s*0\s*\)\s*\)\s+fes_scanout\s*\(")
     if len(re.findall(pattern, uncomment(source))) != 1:
         raise ValueError("unsupported generated endpoint wrapper")
 
