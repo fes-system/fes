@@ -140,8 +140,9 @@ module fes_dreamcast_gap_cpu_transport #(
     logic [31:0] rx_irq_total,rx_irq_unique;
     typedef enum logic [2:0] {RX_IDLE,RX_READ,RX_TAKE,RX_SEAL,RX_META} rx_t;
     rx_t rx;
-    // Two work/front banks. Only one bank is published via pin.
-    logic [31:0] host_banks[0:63];
+    // Two banks share one RAM. While a front record is pinned the
+    // receiver can write only the other bank.
+    (* ramstyle="M20K, no_rw_check" *) logic [31:0] host_banks[0:63];
     logic front,front_valid,staged,pinned;
     // Configuration-time token. Never reuse a lease after a logical
     // observer reset, even if an old host read is still in flight.
@@ -176,14 +177,25 @@ module fes_dreamcast_gap_cpu_transport #(
         endcase
         if (put_bin || put_aux || put_cpu) host_wdata=rx_data;
     end
+    wire write_host_word = !holly_reset && (put_bin || put_aux || put_cpu || rx==RX_META);
     always_ff @(posedge holly_clk) begin
         if (rx==RX_READ) rx_data <= packet[rx_index];
-        if (!holly_reset && (put_bin || put_aux || put_cpu || rx==RX_META))
+        if (write_host_word)
             host_banks[{!front,host_windex}] <= host_wdata;
     end
-    wire [4:0] host_rindex = trace_index==8'h8c ? 5'd0 :
-                              trace_index==8'h8d ? 5'd1 : {trace_index[7:4]==4'hc,trace_index[3:0]};
-    wire [31:0] host_word = host_banks[{front,host_rindex}];
+    // The mailbox latches trace_index on the selector write edge.
+    // Sample the incoming index on that same edge so the following
+    // data read sees the selected RAM word without an additional cycle.
+    wire [4:0] host_rindex = selected_index==8'h8c ? 5'd0 :
+                              selected_index==8'h8d ? 5'd1 :
+                              {selected_index[7:4]==4'hc,selected_index[3:0]};
+    wire read_host_word = !holly_reset && select_trace && pinned &&
+                          ((selected_index>=8'hb4 && selected_index<=8'hcf) ||
+                           selected_index inside {8'h8c,8'h8d});
+    logic [31:0] host_word;
+    always_ff @(posedge holly_clk)
+        if (read_host_word)
+            host_word <= host_banks[{front,host_rindex}];
     always_comb begin
         case (trace_index)
             8'hb0: trace_value=32'h47415043; // GAPC, GAPK ABI with true related-clock CPU adjunct

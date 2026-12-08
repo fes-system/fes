@@ -65,6 +65,17 @@ module gapc_packet_tb;
     end
     fes_dreamcast_gap_cpu_transport #(.PIN_EDGES(512)) dut(.cpu_profile(transported),
         .hist_overlap_admit(27'b0),.hist_overlap_ack(27'b0),.*);
+    int simultaneous;
+    always @(posedge holly_clk) if (dut.read_host_word && dut.write_host_word) begin
+        /* verilator lint_off BLKSEQ */
+        simultaneous++;
+        /* verilator lint_on BLKSEQ */
+    end
+    // This is the exact selector register behavior in the GD-ROM mailbox.
+    always_ff @(posedge holly_clk) begin
+        if (holly_reset) trace_index <= 0;
+        else if (select_trace) trace_index <= selected_index;
+    end
 
     bit measuring;
     int samples, owners[8], profile_words[16];
@@ -141,24 +152,24 @@ module gapc_packet_tb;
     task automatic check_packet(input logic [31:0] expect_lease, input bit keep_pin=0);
         logic [31:0] lease;
         select_slot(8'hb1);
-        trace_index=8'hb3;
+        select_slot(8'hb3);
         #1ps;
         lease=trace_value;
         assert(lease==expect_lease) else $fatal(1,"wrong pin: got %0d, expected %0d",lease,expect_lease);
-        trace_index=8'hb6;
+        select_slot(8'hb6);
         #1ps;
         assert(trace_value*2==32'(samples));
         for(int i=0;i<8;i++) begin
-            trace_index=8'hb8+8'(i);
+            select_slot(8'hb8+8'(i));
             #1ps;
             assert(trace_value==32'(owners[i])) else $fatal(1,"owner word %0d",i);
         end
         for(int i=0;i<16;i++) begin
-            trace_index=8'hc0+8'(i);
+            select_slot(8'hc0+8'(i));
             #1ps;
             assert(trace_value==32'(profile_words[i])) else $fatal(1,"CPU word %0d",i);
         end
-        trace_index=8'hb3;
+        select_slot(8'hb3);
         #1ps;
         assert(trace_value==lease);
         if(!keep_pin) select_slot(8'hb2);
@@ -199,30 +210,35 @@ module gapc_packet_tb;
         foreach (owners[i]) assert(owners[i]>0);
         foreach (profile_words[i]) assert(profile_words[i]>0);
         check_packet(1,1);
-        trace_index=8'hc0; #1ps; old_first=trace_value;
+        select_slot(8'hc0); #1ps; old_first=trace_value;
         frame(0);
-        repeat(88) @(negedge holly_clk);
-        trace_index=8'hb3; #1ps; assert(trace_value==1);
-        trace_index=8'hc0; #1ps; assert(trace_value==old_first);
+        // Cycle through every snapshot address while the receiver writes
+        // the next record into the opposite side of the same RAM.
+        for (int i=0;i<88;i++) begin
+            select_slot(i%3==0 ? 8'h8c + 8'(i%2) : 8'hb4 + 8'(i%28));
+        end
+        assert(simultaneous>=16) else $fatal(1,"opposite-bank overlap not covered");
+        select_slot(8'hb3); #1ps; assert(trace_value==1);
+        select_slot(8'hc0); #1ps; assert(trace_value==old_first);
         // Keep the new record staged behind the first pin, then deliver
         // another interval. Transport drops that collision, never the pin.
         frame(0);
         repeat(88) @(negedge holly_clk);
-        trace_index=8'hb2; #1ps; assert(trace_value==1);
-        trace_index=8'hc0; #1ps; assert(trace_value==old_first);
-        select_slot(8'hb2);
+        select_slot(8'hc0); #1ps; assert(trace_value==old_first);
+        // B2 both releases the lease and selects the drop count.
+        select_slot(8'hb2); #1ps; assert(trace_value==1);
         repeat(3) @(negedge holly_clk);
         select_slot(8'hb1);
-        trace_index=8'hb4; #1ps; assert(trace_value==2); // staged ordinal, not dropped 3
+        select_slot(8'hb4); #1ps; assert(trace_value==2); // staged ordinal, not dropped 3
         select_slot(8'hb2);
         select_slot(8'hb1);
-        trace_index=8'hb3; #1ps;
+        select_slot(8'hb3); #1ps;
         assert(trace_value==0) else $fatal(1,"released publication offered again");
         for(int i=1;i<=3;i++) begin
             bad_fixture=i;
             frame(0);
             repeat(88) @(negedge holly_clk);
-            trace_index=8'hb2; #1ps;
+            select_slot(8'hb2); #1ps;
             assert(trace_value==32'(1+i)) else $fatal(1,"bad fixture %0d did not drop",i);
         end
         bad_fixture=0;
@@ -237,20 +253,21 @@ module gapc_packet_tb;
         #100ps; cpu_reset=1; holly_reset=1;
         repeat(6) @(negedge holly_clk);
         cpu_reset=0; holly_reset=0;
-        trace_index=8'hb3; #1ps; assert(trace_value==0);
+        select_slot(8'hb3); #1ps; assert(trace_value==0);
         @(negedge holly_clk);
         frame(1);
         repeat(88) @(negedge holly_clk);
         check_packet(4,1); // Must not reuse tokens 1..3 after the logical reset.
         repeat(513) @(negedge holly_clk);
-        trace_index=8'hb3; #1ps; assert(trace_value==0);
+        select_slot(8'hb3); #1ps; assert(trace_value==0);
         select_slot(8'hb1);
-        trace_index=8'hb3; #1ps;
+        select_slot(8'hb3); #1ps;
         assert(trace_value==0) else $fatal(1,"expired publication offered again");
         @(negedge holly_clk);
         frame(0);
         repeat(88) @(negedge holly_clk);
         check_packet(5);
+        $display("PASS host snapshot bank overlap, %0d concurrent reads/writes",simultaneous);
         $display("PASS true 200/100 windows, %0d exact CPU slots, single-use front, lease expiry/reset and three rejected corrupt packets",total_slots);
         $finish;
     end
