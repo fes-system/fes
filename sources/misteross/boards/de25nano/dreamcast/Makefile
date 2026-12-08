@@ -162,7 +162,7 @@ test-aica-wave-service: test-aica-wave-lookahead
 		"$(BUILD)/aica-wave-service/pin/Vaica_wave_service_pin_tb" +scenario=$$scenario; \
 	done
 
-# Opt-in 64-voice PCM16 boundary/latency regression, entirely synthetic.
+# Opt-in PCM16 boundary and contended wave-service deadlines, entirely synthetic.
 .PHONY: test-aica-wave-deadline
 test-aica-wave-deadline:
 	mkdir -p "$(BUILD)/aica-wave-deadline"
@@ -172,6 +172,10 @@ test-aica-wave-deadline:
 		$(filter-out fes_dreamcast_wave_sdram_tb.sv,$(WAVE_SDRAM_SRC))
 	"$(BUILD)/aica-wave-deadline/Vaica_wave_service_deadline_tb"
 	"$(BUILD)/aica-wave-deadline/Vaica_wave_service_deadline_tb" +alias_sets
+	"$(BUILD)/aica-wave-deadline/Vaica_wave_service_deadline_tb" +ring_traffic
+	"$(BUILD)/aica-wave-deadline/Vaica_wave_service_deadline_tb" +ring_traffic +alias_sets
+	"$(BUILD)/aica-wave-deadline/Vaica_wave_service_deadline_tb" +ring_traffic +bulk_pressure
+	"$(BUILD)/aica-wave-deadline/Vaica_wave_service_deadline_tb" +ring_traffic +bulk_pressure +alias_sets
 
 test-aica-mixer-sdram:
 	mkdir -p "$(BUILD)/aica-mixer-sdram"

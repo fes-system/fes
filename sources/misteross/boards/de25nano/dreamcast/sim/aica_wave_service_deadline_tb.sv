@@ -49,6 +49,10 @@ module aica_wave_service_deadline_tb;
     wire [16:0] g2_store_line;
     wire local_voice_ready,external_wave_invalidate;
     wire [31:0] look_data;
+    bit ring_traffic,bulk_pressure,g2_valid,g2_last;
+    logic [28:0] g2_address;
+    logic [31:0] g2_wdata;
+    wire g2_ready,g2_route,g2_retired;
     fes_aica_boot_wet #(.MIX_AUDIO(1),.WET_DSP(1),.WAVE_SERVICE(1)) audio(
         .voice_probe, .voice_demand, .voice_word, .voice_slot, .voice_wanted, .voice_playing, .voice_begin, .voice_save, .voice_pos, .voice_held, .voice_cache_write, .voice_cache_invalidate, .voice_cfg, .voice_cfg_slot, .voice_cfg_low, .voice_cfg_mask, .voice_cfg_data, .dsp_idle_hint, .dsp_active_hint, .dsp_cfg_hint, .dsp_bank_hint, .dsp_addr_hint, .dsp_data_hint, .dsp_base_hint, .dsp_length_hint, .dsp_dec_hint, .wave_owner, .wave_voice_owned, .arm_store_pending, .arm_store_line, .g2_store_pending, .g2_store_line, .frame_start, .frame_terminal(), .g2_dma_allow(1'b1),
         .clk,.reset(audio_muted),.g2_valid(1'b0),.external_wave_invalidate,.g2_pio(1'b0),.g2_write(1'b0),.g2_address('0),
@@ -60,9 +64,9 @@ module aica_wave_service_deadline_tb;
     fes_dreamcast_aica_wave_service service(
         .clk,.sdram_clk,.bridge_reset,.sdram_reset,
         .audio_reset(reset),.audio_muted,.powered_reset_ack(),
-        .combine_enable(1'b1),.g2_valid(1'b0),.g2_pio(1'b0),.g2_write(1'b0),.g2_last(1'b0),
-        .g2_abort(1'b0),.g2_address('0),.g2_mask('0),.g2_wdata('0),
-        .group_route(),.group_ready(),.external_wave_invalidate,.g2_retire_pending(),.g2_retired(),
+        .combine_enable(1'b1),.g2_valid,.g2_pio(1'b0),.g2_write(1'b1),.g2_last,
+        .g2_abort(1'b0),.g2_address,.g2_mask(4'hf),.g2_wdata,
+        .group_route(g2_route),.group_ready(g2_ready),.external_wave_invalidate,.g2_retire_pending(),.g2_retired,
         .look_enable(1'b1),.store_enable(1'b1),
         .valid,.write,.word_address,.mask,.wdata,.done,.rdata,
         .loader_valid(1'b0),.loader_write(1'b0),.loader_word('0),
@@ -97,10 +101,32 @@ module aica_wave_service_deadline_tb;
     `define DSP audio.wet_audio.effect.dsp
     wire dsp_accept = audio.wet_audio.effect.dsp_accept &&
                       audio.wet_audio.held_wet && audio.wet_audio.effect.core_ready;
-    int cycle, start_cycle, frames, worst, boundary_hits;
+    localparam int FRAMES=32, DEADLINE=2267, VOICES=24, OPERATIONS=16;
+    localparam int START_DEC=33, RING_BASE='h10000;
+    localparam int BULK_BASE='h30000;
+    int cycle, start_cycle, frames, worst, boundary_hits, requests, reads, writes;
+    int ring_prefetches, ring_hits;
+    int bulk_groups, overlapping_snoops, bulk_overlaps, bulk_cross_halves;
+    int active_voices;
+    function automatic logic [15:0] ring_seed(input int offset);
+        return 16'h6000 | 16'(((offset * 13) ^ (offset >> 3)) & 'h7ff);
+    endfunction
+    function automatic int ring_offset(input int frame,input int op);
+        return ((op * 136) + START_DEC - frame) & 'h1fff;
+    endfunction
+    function automatic bit ring_write(input int op);
+        return op % 4 == 3;
+    endfunction
+    function automatic logic [31:0] bulk_data(input int frame,input int beat);
+        return 32'hbada_4000 | (32'(frame) << 4) | 32'(beat);
+    endfunction
     bit checking, frame_open, frame_dsp_accepted, alias_sets;
     initial begin
         alias_sets=$test$plusargs("alias_sets");
+        ring_traffic=$test$plusargs("ring_traffic");
+        bulk_pressure=$test$plusargs("bulk_pressure");
+        assert(!bulk_pressure || ring_traffic) else $fatal(1,"bulk pressure requires ring traffic");
+        active_voices=ring_traffic ? VOICES : 64;
         repeat (8) @(negedge clk);
         bridge_reset=0; sdram_reset=0;
         wait(initialized);
@@ -111,10 +137,30 @@ module aica_wave_service_deadline_tb;
         // mixer/PCM timing and planner events subsequently come from RTL.
         audio.control.phase=32'd99955900;
         audio.control.master=16'h000f;
-        audio.wet_audio.effect.regs.program_words=1;
-        `DSP.prog0[0]=16'h0200;
         `DSP.rbl=16'h1fff;
-        for(int i=0;i<64;i++) begin
+        if(ring_traffic) begin
+            // Read/write only. Zero bias and coefficient keep effect output silent.
+            audio.wet_audio.effect.regs.program_words=10'(2*OPERATIONS-1);
+            `DSP.rbp_halfword=20'(RING_BASE);
+            `DSP.mdec=17'(START_DEC);
+            for(int i=0;i<OPERATIONS;i++) begin
+                int pc;
+                logic [15:0] p2,p3,offset;
+                pc=2*i+1;
+                p2=(ring_write(i) ? 16'h4000 : 16'h2000) | 16'h0002;
+                p3=16'(i<<9);
+                offset=16'(i*136);
+                `DSP.prog2[pc]=p2; `DSP.prog3[pc]=p3; `DSP.madrs[i]=offset;
+                service.look.mirror_mpro2[pc]=p2; service.look.mirror_mpro3[pc]=p3;
+                service.look.mirror_madrs[i]=offset;
+            end
+            for(int i=0;i<8192;i++)
+                board.chip[0].model.mem[chip_index(RING_BASE+i)]=ring_seed(i);
+        end else begin
+            audio.wet_audio.effect.regs.program_words=1;
+            `DSP.prog0[0]=16'h0200;
+        end
+        for(int i=0;i<active_voices;i++) begin
             int addr;
             logic [15:0] control, low_word;
             addr='h40000+4096*i;
@@ -139,28 +185,76 @@ module aica_wave_service_deadline_tb;
             for(int j=0;j<=32;j++)
                 board.chip[0].model.mem[chip_index((addr>>1)+j)]=16'(sample_value(i,j));
         end
-        `MIX.key_bits='1; `MIX.playing='1; `MIX.wanted='1;
+        `MIX.key_bits=ring_traffic ? (64'd1<<VOICES)-1 : '1;
+        `MIX.playing=`MIX.key_bits; `MIX.wanted=`MIX.key_bits;
         checking=1;
+    end
+    initial begin
+        wait(checking);
+        if(bulk_pressure) for (int f=0;f<FRAMES;f++) begin
+            do @(posedge clk); while (!frame_start);
+            repeat(122) @(negedge clk);
+            for(int w=0;w<8;w++) begin
+                g2_valid=1; g2_last=w==7;
+                g2_address=(29'd4 << 21) | 29'(2*(BULK_BASE+16*f+2*w));
+                g2_wdata=bulk_data(f,w);
+                do @(posedge clk); while (!g2_ready);
+                assert(g2_route) else $fatal(1,"G2 pressure bypassed the grouped path");
+                @(negedge clk);
+                g2_valid=0;
+                // Legal host issue schedule: offer the first word of the
+                // second half at the next observable first-half retirement.
+                // Observe the natural pulse without forcing DUT handshakes.
+                if(w==3) do @(negedge clk); while(!service.group_retire);
+            end
+            do @(posedge clk); while (!g2_retired);
+            bulk_groups++;
+        end
     end
     always @(posedge clk) if(checking) begin
         cycle++;
         assert(!pcm_overrun && !wet_overrun && !wet_fault && violations==0 &&
-               (!frame_open || cycle-start_cycle<=2267))
+               (!frame_open || cycle-start_cycle<=DEADLINE))
             else $fatal(1,"PCM16 frame %0d missed service deadline at %0d cycles",frames+1,cycle-start_cycle);
         if(frame_start) begin
             assert(!frame_open) else $fatal(1,"PCM16 frame %0d overlaps the previous sample",frames+2);
             start_cycle=cycle;
             frame_open=1;
             frame_dsp_accepted=0;
+            requests=0;
         end
         if(dsp_accept) begin
             assert(frame_open && !frame_dsp_accepted)
                 else $fatal(1,"unexpected or repeated DSP accept for PCM16 frame %0d",frames+1);
             frame_dsp_accepted=1;
         end
-        // This fixture stresses voice SDRAM traffic with DSP active, not
-        // DSP wave-memory contention.
-        assert(!audio.wet_audio.dsp_wave_valid) else $fatal(1,"unexpected DSP wave request");
+        if(service.look.ring_submit) ring_prefetches++;
+        if(service.look.dsp_want && service.look.hit) ring_hits++;
+        if(service.group_accept && service.group_retire) begin
+            overlapping_snoops++;
+            if(service.group_accept_line!=service.group_retire_line) bulk_cross_halves++;
+        end
+        if(service.look.dsp_want && service.group_busy) bulk_overlaps++;
+        if(!ring_traffic)
+            assert(!audio.wet_audio.dsp_wave_valid) else $fatal(1,"unexpected DSP wave request");
+        if(ring_traffic && `DSP.wave_valid && `DSP.wave_ready) begin
+            int offset, expected_half;
+            offset=ring_offset(frames,requests);
+            expected_half=RING_BASE+offset;
+            assert(frame_open && frame_dsp_accepted && requests<OPERATIONS &&
+                   `DSP.pc==7'(2*requests+1) && `DSP.wave_addr==20'(expected_half) &&
+                   `DSP.wave_write==ring_write(requests))
+                else $fatal(1,"DSP request order/address mismatch frame=%0d op=%0d addr=%h expected=%h",frames+1,requests,`DSP.wave_addr,expected_half);
+            if(`DSP.wave_write) begin
+                assert(`DSP.wave_wdata==16'h6000) else $fatal(1,"wrong packed silence write");
+                writes++;
+            end else begin
+                assert(`DSP.wave_rdata==ring_seed(offset))
+                    else $fatal(1,"DSP read returned wrong data frame=%0d op=%0d got=%h expected=%h",frames+1,requests,`DSP.wave_rdata,ring_seed(offset));
+                reads++;
+            end
+            requests++;
+        end
         if(service.look.present && !service.look.second && service.look.want_second &&
            !service.look.voice_found && !service.look.ctl_q[10] &&
            service.look.frame_live[service.look.desc_slot] && service.look.can_skip)
@@ -171,15 +265,40 @@ module aica_wave_service_deadline_tb;
                 else $fatal(1,"PCM16 frame %0d did not complete through the wet mix",frames+1);
             frame_open=0;
             expected=0;
-            for(int i=0;i<64;i++)
+            assert(!ring_traffic || requests==OPERATIONS)
+                else $fatal(1,"PCM published before all DSP requests retired");
+            for(int i=0;i<active_voices;i++)
                 expected+=(sample_value(i,frames)>>>1)+(sample_value(i,frames+1)>>>1);
             assert(pcm_left==16'(expected) && pcm_right==16'(expected))
                 else $fatal(1,"PCM16 frame %0d stereo mismatch (%0d,%0d) != %0d",frames+1,pcm_left,pcm_right,expected);
             if(cycle-start_cycle>worst) worst=cycle-start_cycle;
             frames++;
-            if(frames==32) begin
-                assert(boundary_hits>0 && worst<=2267);
-                $display("PASS wet PCM16 boundary/deadline alias_sets=%0d frames=%0d boundary=%0d worst=%0d",alias_sets,frames,boundary_hits,worst);
+            if(frames==FRAMES) begin
+                if(!ring_traffic) begin
+                    assert(boundary_hits>0 && worst<=DEADLINE);
+                    $display("PASS wet PCM16 boundary/deadline alias_sets=%0d frames=%0d boundary=%0d worst=%0d",alias_sets,frames,boundary_hits,worst);
+                end else begin
+                    assert(worst<=DEADLINE && reads==FRAMES*12 && writes==FRAMES*4 && ring_prefetches>0 && ring_hits>0);
+                    for(int f=0;f<FRAMES;f++) for(int op=0;op<OPERATIONS;op++) if(ring_write(op)) begin
+                        assert(board.chip[0].model.mem[chip_index(RING_BASE+ring_offset(f,op))]==16'h6000)
+                            else $fatal(1,"DSP write did not reach pins frame=%0d op=%0d",f+1,op);
+                    end
+                    if(bulk_pressure) begin
+                        assert(bulk_groups==FRAMES && overlapping_snoops==FRAMES &&
+                               bulk_cross_halves==FRAMES && bulk_overlaps>0)
+                            else $fatal(1,"missing G2 coverage groups=%0d simultaneous=%0d halves=%0d dsp=%0d",
+                                        bulk_groups,overlapping_snoops,bulk_cross_halves,bulk_overlaps);
+                        for(int f=0;f<FRAMES;f++) for(int w=0;w<8;w++) begin
+                            int addr;
+                            addr=BULK_BASE+16*f+2*w;
+                            assert({board.chip[0].model.mem[chip_index(addr+1)],board.chip[0].model.mem[chip_index(addr)]}
+                                   ==bulk_data(f,w)) else $fatal(1,"wrong G2 pin data frame=%0d beat=%0d",f+1,w);
+                        end
+                    end
+                    $display("PASS joint PCM16 ring deadline alias_sets=%0d bulk=%0d frames=%0d DSP read=%0d write=%0d ring prefetch=%0d hit=%0d worst=%0d bulk retired=%0d simultaneous group snoops=%0d distinct halves=%0d DSP/group overlap=%0d",
+                             alias_sets,bulk_pressure,frames,reads,writes,ring_prefetches,ring_hits,worst,
+                             bulk_groups,overlapping_snoops,bulk_cross_halves,bulk_overlaps);
+                end
                 $finish;
             end
         end
