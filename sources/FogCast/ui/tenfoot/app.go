@@ -187,11 +187,19 @@ type App struct {
 	catalogSourcesSvc    CatalogSourcesService
 	catalogClose         func() error
 	catalogSetChannel    func(string)
-	thumbCache           ArtworkThumbCache
-	jobs                 chan workItem
-	results              chan workResult
-	maxGames             int
-	pageLimit            int
+	// kitSoftware, kitSoftwareView and the flags beside it back the Settings
+	// row for kit software from the catalog.
+	kitSoftware         kitSoftwareService
+	kitSoftwareView     kitSoftwareView
+	kitSoftwareHaveView bool
+	kitSoftwareLoading  bool
+	kitSoftwareBusy     bool
+	kitSoftwareErr      string
+	thumbCache          ArtworkThumbCache
+	jobs                chan workItem
+	results             chan workResult
+	maxGames            int
+	pageLimit           int
 
 	platforms                 []hostclient.Platform
 	platformID                string

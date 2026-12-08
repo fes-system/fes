@@ -228,6 +228,42 @@ network failure up to three times, and each of those reads fails within
 30 seconds. Install, activate, and cancel are not retried. A kit that still
 does not answer reports that it is not ready.
 
+## Install from the catalog
+
+A kit whose software the supervisor manages also follows its update channel
+(Settings > Updates > Update channel). Tenfoot reads the `kit_software` entries
+of the official catalog sources only; a community source never supplies kit
+software. It matches an entry's `platform` to the board of the running release
+(`de10-nano`, `de25-nano`) and takes the newest entry by `published_at` that
+the base image can run. The running release is the active bundle: after an
+image update the supervisor runs the new image's factory release and holds back
+a selection built for the old base, so Tenfoot plans for the new base. A
+bundle's base contract names the exact base image, so
+an entry may carry the manifest's `base_contract`; Tenfoot passes over an entry
+for another contract. Without that field it learns the contract from the
+downloaded bundle, refuses a bundle for another base before sending it to the
+kit, and passes over that entry until it restarts. Kits before this release
+reject unknown index fields, so the publisher writes `base_contract` only once
+every kit runs a release that reads it.
+
+Installing an entry downloads the bundle, checks its SHA-256 and size against
+the signed index, and checks that the bundle's release ID and board match the
+entry. It then sends the bundle through the kit host
+(`POST /api/v1/kit/software/releases`, with the expected ID in
+`X-FES-Kit-Software-ID`) and queues the switch
+(`POST /api/v1/kit/software/activate`). The supervisor still refuses a bundle the
+base image cannot run, switches only at the next idle boundary, and recovers
+from a release that fails its start check, exactly as for an operator install.
+
+Tenfoot checks soon after it starts and then hourly. It installs without asking
+only when the switch moves the kit forward along its channel: the kit runs its
+base image's factory release (`factory-` version), or an older entry of the same
+channel. It never repeats an entry the supervisor recovered from or that was
+cancelled. Any other newer entry, for example after an operator installed a
+bundle by hand or after a channel change, waits in Settings > Updates >
+Kit software, where Select installs it. Activations from the catalog record the
+requester `catalog-updater` (Select) or `catalog-updater-auto`.
+
 ## Activation and recovery
 
 Queueing does not stop, take over or expire the current owner's session. That

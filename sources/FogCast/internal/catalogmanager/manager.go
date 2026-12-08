@@ -87,6 +87,9 @@ type Config struct {
 	WorkDir     string
 	Sources     []corecatalog.Source
 	Concurrency int
+	// Software, when set, lets the manager install kit software releases
+	// from official sources.
+	Software SoftwareKit
 }
 
 type jobEntry struct {
@@ -102,6 +105,7 @@ type stagingLock struct {
 type Manager struct {
 	remote      *corecatalog.RemoteClient
 	cores       CoreInstaller
+	software    SoftwareKit
 	coreInfo    *coreinfo.Store
 	roomsDir    string
 	themesDir   string
@@ -120,6 +124,9 @@ type Manager struct {
 	sources   []SourceState
 	jobs      map[string]*jobEntry
 	closed    bool
+	// softwareUnusable holds kit software entries whose bundle turned out
+	// to be built for another base image.
+	softwareUnusable map[string]bool
 
 	stageMu      sync.Mutex
 	stageLocks   map[string]*stagingLock
@@ -155,6 +162,7 @@ func New(cfg Config) (*Manager, error) {
 	return &Manager{
 		remote:      remote,
 		cores:       cfg.Cores,
+		software:    cfg.Software,
 		coreInfo:    cfg.CoreInfo,
 		roomsDir:    strings.TrimSpace(cfg.RoomsDir),
 		themesDir:   strings.TrimSpace(cfg.ThemesDir),

@@ -92,6 +92,7 @@
           "packages": [
             "sources/FogCast/appliance/blockprobe",
             "sources/FogCast/appliance/software",
+            "sources/FogCast/appliance/softwarecontrol",
             "sources/FogCast/atarist",
             "sources/FogCast/cmd/fes-catalog-publish",
             "sources/FogCast/corecatalog",
@@ -177,6 +178,7 @@
           ],
           "packages": [
             "sources/FogCast/appliance/software",
+            "sources/FogCast/appliance/softwarecontrol",
             "sources/FogCast/atarist",
             "sources/FogCast/cmd/fes-catalog-publish",
             "sources/FogCast/corecatalog",
@@ -1107,6 +1109,8 @@
           ],
           "packages": [
             "sources/FogCast/appliance/blockprobe",
+            "sources/FogCast/appliance/software",
+            "sources/FogCast/appliance/softwarecontrol",
             "sources/FogCast/atarist",
             "sources/FogCast/cmd/fogcast-tenfoot",
             "sources/FogCast/corecatalog",
@@ -1210,6 +1214,8 @@
           ],
           "packages": [
             "sources/FogCast/appliance/blockprobe",
+            "sources/FogCast/appliance/software",
+            "sources/FogCast/appliance/softwarecontrol",
             "sources/FogCast/atarist",
             "sources/FogCast/cmd/fogcast-tenfoot",
             "sources/FogCast/corecatalog",
