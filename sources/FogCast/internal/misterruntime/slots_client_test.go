@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/misteross/expansion"
+	"github.com/fes-system/fes/sources/fpga/expansion"
 )
 
 func slotResponse(t *testing.T) (Protocol2Response, expansion.SlotComposition) {

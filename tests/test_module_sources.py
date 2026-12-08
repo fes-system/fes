@@ -115,15 +115,15 @@ class ModuleSourcesTest(unittest.TestCase):
     def test_host_and_arm_builds_resolve_committed_sibling_go_module(self):
         expansion = self.root / 'sources/misteross/expansion'
         expansion.mkdir(parents=True)
-        (expansion / 'go.mod').write_text('module github.com/DeanoC/misteross/expansion\n\ngo 1.23\n')
+        (expansion / 'go.mod').write_text('module github.com/fes-system/fes/sources/fpga/expansion\n\ngo 1.23\n')
         library = expansion / 'asset.go'
         library.write_text('package expansion\nconst Identity = "committed"\n')
         (self.module / 'go.mod').write_text(
             'module example.invalid/host\n\ngo 1.23\n'
-            'require github.com/DeanoC/misteross/expansion v0.0.0\n'
-            'replace github.com/DeanoC/misteross/expansion => ../misteross/expansion\n')
+            'require github.com/fes-system/fes/sources/fpga/expansion v0.0.0\n'
+            'replace github.com/fes-system/fes/sources/fpga/expansion => ../misteross/expansion\n')
         (self.module / 'main.go').write_text(
-            'package main\nimport "github.com/DeanoC/misteross/expansion"\n'
+            'package main\nimport "github.com/fes-system/fes/sources/fpga/expansion"\n'
             'func main() { println(expansion.Identity) }\n')
         self.commit(self.root, 'local Go module dependency')
         selected = git(self.root, 'rev-parse', 'HEAD')

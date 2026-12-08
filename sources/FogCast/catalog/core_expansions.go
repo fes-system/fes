@@ -11,7 +11,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/misteross/expansion"
+	"github.com/fes-system/fes/sources/fpga/expansion"
 )
 
 var ErrCoreExpansionNotFound = errors.New("catalog expansion not found")
