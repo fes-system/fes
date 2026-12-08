@@ -31,6 +31,9 @@ module fes_holly_texture_stream_tb;
     logic [5:0] snoop_fill_slot;
     logic [100:0] snoop_fill_entry;
     int raw_cycles, seam_folds, snoop_folds, blocked_quads, released_quads;
+    int metadata_collisions = 0;
+    logic metadata_check = 0;
+    logic [55:0] metadata_old;
     wire raw_collision = vq && material[62] && dut.sample_state == dut.FETCH &&
         dut.texel_valid && !dut.filter_quad && !(&dut.response_tap) &&
         dut.decoded_vq_fill &&
@@ -44,7 +47,8 @@ module fes_holly_texture_stream_tb;
     assign fragment_valid = active && sent < SAMPLES;
     assign weights = weight_set[sent < SAMPLES ? sent : 0];
     assign read_ready = read_valid && (!stall || (clock_count % 11 > 6));
-    assign color_ready = !hold_color && (!stall || (material[62] ? clock_count % 71 > 54 : clock_count % 23 > 12));
+    assign color_ready = !hold_color && (test_batch == 479 ? clock_count % 113 > 110 :
+        (!stall || (material[62] ? clock_count % 71 > 54 : clock_count % 23 > 12)));
 
     logic [1:0] uv_half = 0;
     fes_holly_texture dut (
@@ -149,7 +153,7 @@ module fes_holly_texture_stream_tb;
         for (int i = 0; i < 4; ++i)
             rgba[i] = lookup(x + (i & 1), y + (i >> 1), dw, dh);
         shade = packed_gouraud && d != 0 ? face[0] : material[51:20];
-        if (test_batch == 445) shade = w[2] != 0 ? face[2] : w[1] != 0 ? face[1] : face[0];
+        if (test_batch inside {445, 479}) shade = w[2] != 0 ? face[2] : w[1] != 0 ? face[1] : face[0];
         for (int i = 0; i < 4; ++i) begin
             int row0, row1;
             row0 = ((32-fx)*int'(rgba[0][8*i+:8]) + fx*int'(rgba[1][8*i+:8])) >> 5;
@@ -157,7 +161,7 @@ module fes_holly_texture_stream_tb;
             su = material[62] ? ((32-fy)*row0 + fy*row1) >> 5 : int'(rgba[0][8*i+:8]);
             sv = int'(shade[8*i+:8]);
             ch = ((su + int'(i == 3 && su == 255)) * (sv + int'(sv == 255))) >> 8;
-            if (i < 3) ch += int'(offset[test_batch == 445 ? (w[2] != 0 ? 2 : w[1] != 0 ? 1 : 0) : 0][8*i+:8]);
+            if (i < 3) ch += int'(offset[test_batch inside {445, 479} ? (w[2] != 0 ? 2 : w[1] != 0 ? 1 : 0) : 0][8*i+:8]);
             predict[8*i+:8] = ch > 255 ? 8'hff : 8'(ch);
         end
     endfunction
@@ -194,6 +198,23 @@ module fes_holly_texture_stream_tb;
     assert property (@(posedge clk) disable iff (reset)
         test_batch == 473 && dut.sample_state == dut.QUAD_ROW1 && !dut.row_ready |=>
             dut.sample_state == dut.ROW_SUM && !dut.quad_tail);
+
+    // A full two-entry metadata queue can read and overwrite one slot on
+    // the same edge. The blend stage must receive the old fragment's data.
+    wire metadata_collision = !reset && active && test_batch == 479 && dut.advance_blend &&
+        (dut.early_quad_take || (dut.launch_vertical && !dut.quad_tail)) &&
+        dut.metadata_write[0] == dut.metadata_read[0] &&
+        dut.filter_metadata[dut.metadata_read[0]] != {dut.face, dut.sample_offset};
+    always @(posedge clk) begin
+        metadata_check <= metadata_collision;
+        if (metadata_collision) begin
+            metadata_old <= dut.filter_metadata[dut.metadata_read[0]];
+            metadata_collisions <= metadata_collisions + 1;
+        end
+    end
+    always @(negedge clk) if (metadata_check)
+        assert ({dut.blend_face, dut.blend_offset} === metadata_old)
+            else $fatal(1, "same-slot metadata read did not return the old value");
 
     always @(posedge clk) begin
         snoop_fill_check <= active && test_batch == 471 && dut.fold_vq_address && test_vram_write;
@@ -260,7 +281,7 @@ module fes_holly_texture_stream_tb;
         logic [31:0] alias_color;
         repeat (3) @(negedge clk);
         reset = 0;
-        for (int batch = 0; batch <= 478; ++batch) begin
+        for (int batch = 0; batch <= 479; ++batch) begin
             int start_cycle;
             test_batch = batch;
             uv_half = 0;
@@ -429,9 +450,25 @@ module fes_holly_texture_stream_tb;
                 u = {-18'sd81911,18'sd99521,-18'sd124512};
                 v = {18'sd122313,-18'sd94134,18'sd71211};
             end
+            if (batch == 479) begin
+                // Vary the per-fragment interpolated shade while holding
+                // the output long enough to fill both metadata slots.
+                material = {1'b1, 4'b0, 6'b0, 32'hffffffff, 20'h200};
+                linear_texture = 0;
+                vq = 0;
+                mipmapped = 0;
+                half_offset = 0;
+                packed_gouraud = 1;
+                texture_format = 1;
+                u = {3{18'd512}};
+                v = {3{18'd512}};
+                depth = {3{24'h800000}};
+                face = {32'hff80c0ff,32'hff40c050,32'hffb09020};
+                offset = {24'h050306,24'h010b08,24'h100503};
+            end
             for (int n = 0; n < SAMPLES; ++n) begin
                 for (int i = 0; i < 3; ++i)
-                    weight_set[n][i] = (batch inside {439,445}) ? (i==n%3 ? (35'd1 << 30) : 0) :
+                    weight_set[n][i] = (batch inside {439,445,479}) ? (i==n%3 ? (35'd1 << 30) : 0) :
                                        batch >= 439 ? (35'd1 << 30) :
                                        n % 17 == 0 ? 0 : 35'({$urandom,$urandom} >> ($urandom_range(0,25)));
                 expected[n] = predict(weight_set[n]);
@@ -516,6 +553,11 @@ module fes_holly_texture_stream_tb;
                     else $fatal(1, "blocked quad did not resume through the ordinary row-sum path");
             end
             while (received < SAMPLES) @(negedge clk);
+            if (batch == 479) begin
+                assert (metadata_collisions > 0)
+                    else $fatal(1, "distinct-value metadata collision was not exercised");
+                $display("Distinct-value same-slot metadata collisions: %0d", metadata_collisions);
+            end
             if (batch == 0) begin
                 $display("48 same-line point lookups retired in %0d clocks", clock_count - start_cycle);
                 assert (clock_count - start_cycle <= 128)
