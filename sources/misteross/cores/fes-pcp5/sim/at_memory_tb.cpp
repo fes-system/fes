@@ -301,6 +301,20 @@ static void paged_l1_latency() {
     }
     check(m.ram_reads.size()==resident_reads,"correcting a set prediction caused a DDR refill");
 
+    // A store to a line that is not resident leaves the line sharing its
+    // set in place. The stored line itself is still read from DDR.
+    {
+        const uint32_t resident=m.transfer(line,15);
+        m.transfer(line+0x2000,15,true,0x5a5a1234);
+        for (unsigned i=0;i<20;i++) m.step();
+        auto reads_before=m.ram_reads.size();
+        check(m.transfer(line,15)==resident && m.ram_reads.size()==reads_before,
+              "store to an absent line evicted the resident line of its set");
+        check(m.transfer(line+0x2000,15)==0x5a5a1234 && m.ram_reads.size()==reads_before+1,
+              "stored line was not read back from DDR");
+        std::cout<<"PASS store to an absent line keeps its set's resident line\n";
+    }
+
     // A store away from the lines held for decode left them alone above. One
     // into the line at the fetch address or the line after it revokes them.
     for (uint32_t target : {page+8, page+0x18}) {
@@ -433,6 +447,16 @@ int main() {
         m.fetch(0x200,0xccbb4231);
         check(m.ram_reads.size()>=reads_before_reset+2,"reset left an instruction or data line resident");
         std::cout<<"PASS reset empties both caches\n";
+        // A data store sharing a resident instruction line's set leaves that
+        // line cached. Leaving and returning to it needs no DDR read.
+        m.fetch(0x600,0);
+        m.transfer(0x10200,15,true,0x11111111);
+        for (unsigned i=0;i<20;i++) m.step();
+        const auto reads_before_return=m.ram_reads.size();
+        m.fetch(0x200,0xccbb4231);
+        for (unsigned i=0;i<20;i++) m.step();
+        check(m.ram_reads.size()==reads_before_return,"data store evicted an instruction line it did not write");
+        std::cout<<"PASS data store keeps the instruction line of its set\n";
         m.rtl.a20m=0;
         check(m.transfer(0x1000000,15)==0xffffffff,"top of RAM aliased");
         m.rtl.pc=m.rtl.fetch_eip=0x9000; m.step(); m.step();

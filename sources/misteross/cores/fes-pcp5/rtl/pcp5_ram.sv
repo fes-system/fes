@@ -15,7 +15,10 @@ module pcp5_line_cache #(parameter int INDEX_BITS = 9, parameter bit UPDATE_STOR
     input logic [127:0] fill_data,
     input logic invalidate,                 // never on the clock of a fill
     input logic [27:0] invalid_line,
-    input logic cpu_store, store_resident,  // store_resident: store_line was found resident when the store was taken
+    // A store looks its own line up in a second copy of the tags, read
+    // at probe_line from the clock before cpu_store.
+    input logic [27:0] probe_line,
+    input logic cpu_store,
     input logic [27:0] store_line,
     input logic [15:0] store_be,
     input logic [127:0] store_data
@@ -24,7 +27,11 @@ module pcp5_line_cache #(parameter int INDEX_BITS = 9, parameter bit UPDATE_STOR
     localparam int TAG = 28 - INDEX_BITS;
     (* ramstyle = "M20K" *) logic [127:0] lines [SETS];
     (* ramstyle = "M20K" *) logic [TAG:0] tags [SETS];      // {valid, physical tag}
-    initial for (int n=0; n<SETS; n++) tags[n] = '0;
+    (* ramstyle = "M20K" *) logic [TAG:0] store_tags [SETS];
+    initial for (int n=0; n<SETS; n++) begin tags[n] = '0; store_tags[n] = '0; end
+    logic [TAG:0] probe_q;
+    logic [27:0] probe_line_q;
+    logic probe_collision;
     logic [27:0] request_q;
     logic [TAG:0] tag_q;
     logic collision;
@@ -33,12 +40,14 @@ module pcp5_line_cache #(parameter int INDEX_BITS = 9, parameter bit UPDATE_STOR
     logic [27:0] drop_line;
     assign ready = !sweeping;
     wire [INDEX_BITS-1:0] read_index = prefetch[INDEX_BITS-1:0];
-    // Only the data port looks up the store tag. With a completed lookup,
-    // a miss leaves the unrelated resident line at this index intact.
-    wire store_lookup = UPDATE_STORES && lookup == store_line && lookup_done;
-    wire update_store = cpu_store && ((store_lookup && hit) || (UPDATE_STORES && store_resident));
-    // A store whose line was not looked up may have changed a resident copy.
-    wire kill = cpu_store && !store_lookup && !(UPDATE_STORES && store_resident);
+    // The data cache takes a store into its resident line; the instruction
+    // cache drops that line. A store to a line that is not resident leaves
+    // the line sharing its index alone. Only a probe that could not be read
+    // drops that line unseen.
+    wire probe_known = probe_line_q == store_line && !probe_collision;
+    wire probe_hit = probe_known && probe_q == {1'b1,store_line[27:INDEX_BITS]};
+    wire update_store = cpu_store && UPDATE_STORES && probe_hit;
+    wire kill = cpu_store && (!probe_known || (!UPDATE_STORES && probe_hit));
     wire [INDEX_BITS-1:0] write_index = fill ? fill_line[INDEX_BITS-1:0] : store_line[INDEX_BITS-1:0];
     // A write-through miss does not allocate. On a hit the physical store
     // updates the resident bytes, avoiding an otherwise compulsory refill.
@@ -62,7 +71,13 @@ module pcp5_line_cache #(parameter int INDEX_BITS = 9, parameter bit UPDATE_STOR
         data <= lines[read_index];
         request_q <= prefetch;
         collision <= (tag_write && tag_index == read_index) || (update_store && write_index == read_index);
-        if (tag_write) tags[tag_index] <= {fill && !sweeping, fill_line[27:INDEX_BITS]};
+        if (tag_write) begin
+            tags[tag_index] <= {fill && !sweeping, fill_line[27:INDEX_BITS]};
+            store_tags[tag_index] <= {fill && !sweeping, fill_line[27:INDEX_BITS]};
+        end
+        probe_q <= store_tags[probe_line[INDEX_BITS-1:0]];
+        probe_line_q <= probe_line;
+        probe_collision <= tag_write && tag_index == probe_line[INDEX_BITS-1:0];
         if (fill) dirty <= 1;
         if (drop_now) begin
             drop_pending <= drop_pending && invalidate;
@@ -146,7 +161,7 @@ module pcp5_ram #(
     typedef enum logic [1:0] {IDLE, SEND_READ, WAIT_DATA, SEND_WRITE} state_t;
     state_t state;
     logic second, read_data_port, discard;
-    logic refill_single, data_response, store_resident;
+    logic refill_single, data_response;
     logic [3:0] refill_offset;
     logic [31:0] low_part;
     logic [27:0] bus_line;
@@ -202,6 +217,9 @@ module pcp5_ram #(
 
     // The fetch window captures the accepted beat only for the current physical
     // request. An intervening invalidation still forces the usual refetch.
+    // Read both tag copies at the store's line from the clock it is taken
+    // until the bus accepts it. No refill can start in between.
+    wire [27:0] store_probe = state == SEND_WRITE ? bus_line : d_line;
     wire icache_hit;
     wire [127:0] icache_data;
     wire fetch_refill = !reset && fill && !read_data_port && if_line == bus_line;
@@ -210,7 +228,7 @@ module pcp5_ram #(
     pcp5_line_cache #(.INDEX_BITS(I_INDEX_BITS)) icache (
         .clk,.reset,.ready(i_cache_ready),.prefetch(if_line),.lookup(if_line),.early_line(28'd0),.lookup_done(i_lookup_done),.hit(icache_hit),.early_match(),.data(icache_data),
         .fill(fill && !read_data_port),.fill_line(bus_line),.fill_data(av_rdata),
-        .invalidate(snoop),.invalid_line(snoop_line),.cpu_store(store_pulse),.store_resident(1'b0),.store_line,
+        .invalidate(snoop),.invalid_line(snoop_line),.probe_line(store_probe),.cpu_store(store_pulse),.store_line,
         .store_be(16'd0),.store_data(128'd0)
     );
     pcp5_line_cache #(.INDEX_BITS(D_INDEX_BITS),.UPDATE_STORES(1)) dcache (
@@ -218,7 +236,7 @@ module pcp5_ram #(
         .early_line(d_early_line),.lookup_done(d_lookup_done),
         .hit(d_hit),.early_match(d_early_match),.data(d_line_data),
         .fill(fill && read_data_port),.fill_line(bus_line),.fill_data(av_rdata),
-        .invalidate(snoop),.invalid_line(snoop_line),.cpu_store(store_pulse),.store_resident,.store_line,
+        .invalidate(snoop),.invalid_line(snoop_line),.probe_line(store_probe),.cpu_store(store_pulse),.store_line,
         .store_be(bus_be),.store_data(bus_wdata)
     );
 
@@ -251,9 +269,6 @@ module pcp5_ram #(
                         // A reset sweep owns both tag stores.
                     end else if (!data_response && d_valid && d_write) begin
                         state <= SEND_WRITE;
-                        // No refill starts before this write lands, so a
-                        // line found resident now is still resident then.
-                        store_resident <= d_hit && !snoop;
                         bus_detached <= d_detach;
                         bus_line <= d_line;
                         bus_be <= second ? {12'b0,mask[19:16]} : mask[15:0];
