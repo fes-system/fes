@@ -276,6 +276,66 @@ func (s *ProgramService) ParkMenu(ctx context.Context) error {
 	return s.ParkMenuWithStorage(ctx, nil)
 }
 
+// RunWithStorage executes action while SD storage is active across a temporary
+// MENU closure (or directly when shared storage is active), restoring MENU and
+// resuming network before returning.
+func (s *ProgramService) RunWithStorage(ctx context.Context, action func(context.Context) error) (result error) {
+	if action == nil {
+		return ErrProgramSession
+	}
+	p, view, err := s.begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer p.operation.Unlock()
+	if view.State != ProgramReady || view.Generation >= math.MaxUint64-1 {
+		return ErrProgramSession
+	}
+	if p.store.Shared() {
+		err = action(ctx)
+		if _, storageErr := p.store.ActiveReceipt(); storageErr != nil {
+			return p.fail(errors.Join(err, storageErr))
+		}
+		view.Generation++
+		if err != nil {
+			view.Error = err.Error()
+		} else {
+			view.Error = ""
+		}
+		p.publish(view)
+		return err
+	}
+	if err := p.pauseNetwork(ctx); err != nil {
+		return err
+	}
+	defer p.finishNetwork(&result)
+	view.State = ProgramLoading
+	view.Error = ""
+	p.publish(view)
+	if p.menu != nil {
+		if err = p.closeMenu(true); err != nil {
+			return p.fail(err)
+		}
+	}
+	view.Generation++
+	p.publish(view)
+	err = action(ctx)
+	if _, storageErr := p.store.ActiveReceipt(); storageErr != nil {
+		return p.fail(errors.Join(err, storageErr))
+	}
+	if p.menu != nil {
+		if restoreErr := p.restoreMenu(); restoreErr != nil {
+			return p.fail(errors.Join(err, restoreErr))
+		}
+	}
+	view.State = ProgramReady
+	if err != nil {
+		view.Error = err.Error()
+	}
+	p.publish(view)
+	return err
+}
+
 // ParkMenuWithStorage shuts down the displayed Ready menu and, when action is
 // non-nil, executes action with SD cleanly resumed across the MENU closure
 // (or still active in shared mode) before quiescing SD.

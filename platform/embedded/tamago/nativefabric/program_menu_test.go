@@ -439,3 +439,34 @@ func TestParkMenuWithStorageResumesClosedBridgeSDAndQuiesces(t *testing.T) {
 			fFail.r.f.lease.r.Active, fFail.s.Status())
 	}
 }
+
+func TestRunWithStoragePausesNetworkClosesMenuResumesAndRestores(t *testing.T) {
+	f := newProgramMenuFixture(t, "")
+	n, control := newProgramNetwork(t)
+	if err := f.s.AttachNetwork(control); err != nil {
+		t.Fatalf("AttachNetwork failed: %v", err)
+	}
+	if f.r.f.lease.r.Active {
+		t.Fatal("expected closed-bridge SD quiesced while MENU is active")
+	}
+	ran := false
+	var sawActiveSD bool
+	err := f.s.RunWithStorage(context.Background(), func(ctx context.Context) error {
+		ran = true
+		sawActiveSD = f.r.f.lease.r.Active
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("RunWithStorage failed: %v", err)
+	}
+	if !ran || !sawActiveSD {
+		t.Fatalf("expected action to run with active SD lease: ran=%t sawActiveSD=%t", ran, sawActiveSD)
+	}
+	if f.r.f.lease.r.Active || f.s.Status().State != ProgramReady {
+		t.Fatalf("expected SD quiesced and ProgramReady after RunWithStorage, got active=%t state=%+v",
+			f.r.f.lease.r.Active, f.s.Status())
+	}
+	if n.stops != 1 || n.starts != 1 {
+		t.Fatalf("expected RunWithStorage to pause and resume network once, got stops=%d starts=%d", n.stops, n.starts)
+	}
+}
