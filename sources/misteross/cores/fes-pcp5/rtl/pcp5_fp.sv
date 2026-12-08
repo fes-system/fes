@@ -485,7 +485,6 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
 
     wire [63:0] rounded_magnitude = integer_magnitude + 64'(round_increment);
     wire invalid_integer_operand = !valid[src0] || is_unsupported(arg0);
-`ifdef PCP5_HIGH_CLOCK
     // Test the signed bounds on the unshifted extended-real significand.
     wire [14:0] int_exponent = arg0[78:64];
     wire [63:0] int_significand = arg0[63:0];
@@ -518,14 +517,6 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     wire invalid_integer = invalid_integer_operand ||
                            (int_exponent[14] && (high_exp || (int_exponent[5] && !qword_integer_store))) ||
                            ((&at_band) && mode_equal && low_out);
-`else
-    wire invalid_int32 = invalid_integer_operand || arg0[78:64] > 15'd16414 ||
-                         |rounded_magnitude[63:32] ||
-                         (rounded_magnitude[31] && (!arg0[79] || |rounded_magnitude[30:0]));
-    wire invalid_int64 = invalid_integer_operand || arg0[78:64] > 15'd16446 ||
-                         (rounded_magnitude[63] && (!arg0[79] || |rounded_magnitude[62:0]));
-    wire invalid_integer = qword_integer_store ? invalid_int64 : invalid_int32;
-`endif
 
 `ifdef PCP5_HIGH_CLOCK
     // Form the incremented signed base in parallel with guard/sticky.
@@ -628,7 +619,6 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                                 real_store_flags : nonreal_dispatch_flags;
     // FISTP m64 still stores and pops for unmasked precision. It reports
     // that exception at the next waiting x87 instruction.
-`ifdef PCP5_HIGH_CLOCK
     // Dispatch only suppresses supported instructions for flags they can
     // unmask. Preserve all conversion flags independently for the ROB.
     wire converted_real_invalid = !valid[src0] || is_unsupported(arg0) || is_snan(arg0);
@@ -636,10 +626,6 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                              (action == STORE_REAL || action == ROUND_INTEGER) ? converted_real_invalid && unmasked[0] :
                              dispatch_stack_fault ? unmasked[0] :
                              action == LOAD && memory && (|(operand_flags & unmasked));
-`else
-    wire dispatch_unmasked = qword_integer_store ? invalid_int64 && unmasked[0] :
-                             |(dispatch_flags[5:0] & unmasked);
-`endif
     // Invalid operation and zero divide follow from the operands alone, and
     // every result-dependent exception must stay masked. Arithmetic on normal
     // or zero operands (a divide on normal operands only) therefore cannot
