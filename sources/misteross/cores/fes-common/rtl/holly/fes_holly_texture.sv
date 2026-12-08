@@ -517,10 +517,15 @@ module fes_holly_texture (
         bilinear_negative[0] <= point_negative[4];
         bilinear_negative[1] <= bilinear_negative[0];
     end
+    // Samples enter every two stream advances. Alternate the two radix
+    // digits on those advances; a stall holds both the phase and partials.
     for (genvar axis = 0; axis < 2; ++axis) begin : bilinear_digit
+        wire [43:0] shared_partial = divide_two_bits(
+            point_phase ? point_partial[4][axis] : bilinear_partial[0][axis],
+            point_phase ? point_divisor[4] : bilinear_divisor[0]);
         always_ff @(posedge clk) if (stream_advance && bilinear_stream) begin
-            bilinear_partial[0][axis] <= divide_two_bits(point_partial[4][axis], point_divisor[4]);
-            bilinear_partial[1][axis] <= divide_two_bits(bilinear_partial[0][axis], bilinear_divisor[0]);
+            if (point_phase) bilinear_partial[0][axis] <= shared_partial;
+            else bilinear_partial[1][axis] <= shared_partial;
         end
         wire [17:0] magnitude = 18'(bilinear_partial[1][axis]);
         assign bilinear_uv[axis] = bilinear_divisor[1] == 0 ? '0 :
