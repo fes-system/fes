@@ -35,7 +35,7 @@ module scalar_fetch_tb;
 `endif
         .clk,.reset,.pc,.head(translate(pc[31:4])),.ahead(translate(pc[31:4]+28'd1)),.head_valid(1'b1),.ahead_valid(1'b1),
         .snoop,.snoop_line,.store_pulse,.store_line,.data_valid(mem_fetch_hold),.data_ready(mem_ready && mem_valid),
-        .if_valid,.requested_line(requested),.if_ready,.if_data,.insn_bytes(bytes),.insn_count(count),.insn_window,.insn_extent,
+        .if_valid,.requested_line(requested),.lookup_line(),.if_ready,.if_data,.insn_bytes(bytes),.insn_count(count),.insn_window,.insn_extent,
         .insn_any,.insn_full,.insn_locked,.insn_held_count,.held_lines()
     );
     pcp5_system_exec cpu (

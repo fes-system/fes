@@ -126,7 +126,9 @@ module pcp5_ram #(
     input logic clk, reset,
     output logic idle,
     input logic if_valid,
-    input logic [27:0] if_line,
+    // if_lookup_line is the line read on this clock. An answer is given
+    // only for if_line, on the clock after that was the line read.
+    input logic [27:0] if_line, if_lookup_line,
     output logic if_ready,
     output logic [127:0] if_data,
     input logic d_valid, d_write,
@@ -232,7 +234,7 @@ module pcp5_ram #(
     assign if_ready = icache_hit || fetch_refill;
     assign if_data = fetch_refill ? av_rdata : icache_data;
     pcp5_line_cache #(.INDEX_BITS(I_INDEX_BITS)) icache (
-        .clk,.reset,.ready(i_cache_ready),.prefetch(if_line),.lookup(if_line),.early_line(28'd0),.lookup_done(i_lookup_done),.hit(icache_hit),.early_match(),.data(icache_data),
+        .clk,.reset,.ready(i_cache_ready),.prefetch(if_lookup_line),.lookup(if_line),.early_line(28'd0),.lookup_done(i_lookup_done),.hit(icache_hit),.early_match(),.data(icache_data),
         .fill(fill && !read_data_port),.fill_line(bus_line),.fill_data(av_rdata),
         .invalidate(snoop),.invalid_line(snoop_line),.probe_line(store_probe),.cpu_store(store_pulse),.store_line,
         .store_be(16'd0),.store_data(128'd0)

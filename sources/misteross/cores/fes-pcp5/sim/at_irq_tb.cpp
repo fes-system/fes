@@ -392,6 +392,61 @@ void paged_packet_throughput() {
           "consecutive packet test changed architectural results");
 }
 
+// Three passes over twelve five-byte moves. In every line, one of the first
+// two packets runs into the line after the next one.
+void paged_packet_line_crossing() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000, passes=3, body=14;
+    paged_packet_entry(m,start);
+    std::vector<uint8_t> code={0xb9,passes,0,0,0};            // MOV ECX,passes
+    for (unsigned n=0;n<12;++n) {
+        const uint8_t reg[6]={0,2,3,6,7,5};
+        code.insert(code.end(),{uint8_t(0xb8+reg[n%6]),uint8_t(n+1),0,0,0}); // MOV r32,n+1
+    }
+    code.insert(code.end(),{0x49,0x75,0xc1,0xf4});            // DEC ECX; JNZ start+5; HLT
+    std::copy(code.begin(),code.end(),m.ram.begin()+start);
+    m.until([&]{return m.cpu.pc==start;});
+    std::vector<unsigned> retired_at;
+    for (unsigned clock=0;clock<400 && !m.cpu.stopped;++clock) {
+        m.tick();
+        for (unsigned n=0;n<m.cpu.retire_count;++n) retired_at.push_back(clock);
+    }
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && retired_at.size()==1+passes*body && !m.reg(1) &&
+          m.reg(0)==7 && m.reg(2)==8 && m.reg(3)==9 && m.reg(6)==10 && m.reg(7)==11 && m.reg(5)==12,
+          "line-crossing pairs retired the wrong instructions");
+    const unsigned second=1+body, third=1+2*body;
+    // Each pass after the first finds every line in the instruction cache.
+    // The line after the next is read while pc is still a line short of it.
+    check(retired_at[third-1]-retired_at[second]==11,
+          "a warm packet waited more than a clock for the line after the next");
+}
+
+// A jump out of the fetched lines to a move that runs into the next line.
+void paged_packet_redirect_crossing() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000, passes=3, body=4;
+    paged_packet_entry(m,start);
+    m.put(start,{0xb9,passes,0,0,0,                      // MOV ECX,passes
+                 0xe9,0x84,0,0,0});                      // JMP start+8Eh
+    m.put(start+0x8e,{0xb8,0x78,0x56,0x34,0x12,          // MOV EAX,12345678h
+                      0x49,0x0f,0x85,0x6b,0xff,0xff,0xff, // DEC ECX; JNZ start+5
+                      0xf4});
+    m.until([&]{return m.cpu.pc==start;});
+    std::vector<unsigned> retired_at;
+    for (unsigned clock=0;clock<400 && !m.cpu.stopped;++clock) {
+        m.tick();
+        for (unsigned n=0;n<m.cpu.retire_count;++n) retired_at.push_back(clock);
+    }
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && retired_at.size()==1+passes*body && !m.reg(1) &&
+          m.reg(0)==0x12345678,"redirected line-crossing move retired the wrong instructions");
+    // The target's line is read on the clock after the jump is taken, and
+    // the line after it on the next.
+    check(retired_at[1+2*body+1]-retired_at[1+2*body]==5,
+          "a warm branch target waited for its second line to be read after its first arrived");
+}
+
 void paged_packet_branch(bool taken, bool split) {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
@@ -2098,6 +2153,8 @@ int main() {
         }
         paged_packet_store_then_load();
         paged_packet_load_chain();
+        paged_packet_redirect_crossing();
+        paged_packet_line_crossing();
         paged_packet_load_beside_store();
         paged_packet_split_load_behind_store();
         paged_packet_patch_branch_target(false); paged_packet_patch_branch_target(true);
