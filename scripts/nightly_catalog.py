@@ -6,8 +6,11 @@ ADR 0009: each board/core cell reaches nightly with every passing farm build.
 it, signs a nightly index with the farm's nightly key and checks the result
 against the pinned root key through the channel key certificate (ADR 0010).
 `upload` puts a staged feed live as a new generation on the catalog origin.
+`kit-software` keeps a copy of each promoted HIL baseline's kit software
+bundle, and `stage --kit-software` publishes the newest of them.
 """
 import argparse
+import datetime
 import hashlib
 import json
 from pathlib import Path
@@ -30,6 +33,68 @@ CHANNEL = "nightly"
 CHANNEL_KEY_FILES = ("channel-key.json", "channel-key.json.sig")
 PLATFORMS = {"de10-nano": "de10_nano", "de25-nano": "de25_nano"}
 ORIGIN_ROOT = "/srv/fes-catalog"
+KIT_SOFTWARE_ENTRIES = "entries.json"
+# Kits move forward on their own only from an entry the index still lists,
+# so a run of recent releases stays published.
+KIT_SOFTWARE_KEEP = 10
+
+
+def file_sha256(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def add_kit_software(baseline, history):
+    """Copy the promoted HIL baseline's kit software bundle into history.
+
+    The baseline is promoted only after the bundle passed kit smoke on the
+    kits, so it is the kit software the farm has qualified. Promotion builds
+    are pruned, so history keeps its own copy of every bundle it publishes.
+    """
+    current = nq.read(baseline)
+    tx = nq.read(Path(current["baseline_transaction"]) / "transaction.json")
+    candidate = tx["candidate"]
+    if tx.get("state") != "PROMOTED" or candidate["bundle"] != current["kit_sw"]:
+        raise ValueError("baseline transaction is not the promotion of the current kit software")
+    bundle_id = nq.hex_digest(candidate["bundle"])
+    bundle_sha = nq.hex_digest(candidate["bundle_sha256"])
+    promoted = datetime.datetime.fromisoformat(current["promoted_at"]).astimezone(datetime.timezone.utc)
+    history = Path(history)
+    history.mkdir(parents=True, exist_ok=True)
+    entries_path = history / KIT_SOFTWARE_ENTRIES
+    entries = nq.read(entries_path) if entries_path.exists() else []
+    if any(e["id"] == bundle_id for e in entries):
+        return dict(added=False, id=bundle_id)
+    target = history / f"{bundle_id}.tar"
+    source = Path(tx["build_dir"]) / "ks/bundle.tar"
+    with source.open("rb") as src, tempfile.NamedTemporaryFile(dir=history, prefix=".bundle-", delete=False) as tmp:
+        shutil.copyfileobj(src, tmp)
+    if file_sha256(tmp.name) != bundle_sha:
+        Path(tmp.name).unlink()
+        raise ValueError("promoted bundle does not match its recorded SHA-256: " + str(source))
+    Path(tmp.name).chmod(0o444)
+    Path(tmp.name).replace(target)
+    entries.append(dict(id=bundle_id, sha256=bundle_sha, revision=current["host_commit"],
+                        base_image=current["image_good"],
+                        published_at=promoted.strftime("%Y-%m-%dT%H:%M:%SZ")))
+    nq.write(entries_path, (json.dumps(entries, indent=2) + "\n").encode())
+    return dict(added=True, id=bundle_id, published_at=entries[-1]["published_at"])
+
+
+def kit_software_rows(history, keep=KIT_SOFTWARE_KEEP):
+    """The newest kit software bundles in history, checked against their record."""
+    history = Path(history)
+    entries = sorted(nq.read(history / KIT_SOFTWARE_ENTRIES), key=lambda e: (e["published_at"], e["id"]))
+    rows = []
+    for entry in entries[-keep:]:
+        bundle = history / f"{nq.hex_digest(entry['id'])}.tar"
+        if file_sha256(bundle) != nq.hex_digest(entry["sha256"]):
+            raise ValueError("kit software history copy is corrupt: " + str(bundle))
+        rows.append(dict(id=entry["id"], bundle=str(bundle), published_at=entry["published_at"]))
+    return rows
 
 
 def qualified_cells(store):
@@ -88,7 +153,7 @@ def publisher(args, publisher_bin):
     return json.loads(result.stdout)
 
 
-def stage(store, spec_path, key, channel_key_dir, root_pubkey, output, publisher_bin=None):
+def stage(store, spec_path, key, channel_key_dir, root_pubkey, output, publisher_bin=None, kit_software=None):
     output = Path(output).absolute().parent.resolve() / Path(output).name
     if output.exists() or output.is_symlink():
         raise FileExistsError(output)
@@ -97,6 +162,8 @@ def stage(store, spec_path, key, channel_key_dir, root_pubkey, output, publisher
             raise FileNotFoundError(Path(channel_key_dir) / name)
     cells = qualified_cells(store)
     spec, unlisted = nightly_spec(spec_path, cells)
+    if kit_software:
+        spec["kit_software"] = kit_software_rows(kit_software)
     output.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=output.parent, prefix=".nightly-") as tmp:
         spec_file = Path(tmp) / "nightly-spec.json"
@@ -115,6 +182,8 @@ def stage(store, spec_path, key, channel_key_dir, root_pubkey, output, publisher
                 blobs_checked=verified["blobs_checked"],
                 cores=[dict(platform=p, core_id=c, main=cells[(p, c)]["main"], object=cells[(p, c)]["object"])
                        for p, c in sorted(published)],
+                kit_software=[dict(id=k["id"], platform=k["platform"], version=k["version"],
+                                   published_at=k["published_at"]) for k in verified["index"].get("kit_software", [])],
                 unlisted=unlisted)
 
 
@@ -185,6 +254,11 @@ def main():
     s.add_argument("--root-pubkey", required=True, help="pinned official public key (hex or file)")
     s.add_argument("--output", type=Path, required=True)
     s.add_argument("--publisher", help="prebuilt fes-catalog-publish binary (default: go run)")
+    s.add_argument("--kit-software", type=Path, metavar="HISTORY",
+                   help="also publish the newest kit software bundles kept by `kit-software`")
+    k = commands.add_parser("kit-software", help="keep the promoted HIL baseline's kit software bundle")
+    k.add_argument("--baseline", type=Path, required=True, help="the HIL baseline record (current.json)")
+    k.add_argument("--history", type=Path, required=True)
     u = commands.add_parser("upload", help="make a staged feed the live nightly channel")
     u.add_argument("--feed", type=Path, required=True)
     u.add_argument("--host", required=True)
@@ -193,13 +267,16 @@ def main():
     if args.command == "mirror":
         mirror(args.remote_store, args.store)
         return 0
-    if args.command == "stage":
+    if args.command == "kit-software":
+        result = add_kit_software(args.baseline, args.history)
+    elif args.command == "stage":
         root_pubkey = args.root_pubkey
         if Path(root_pubkey).exists():
             root_pubkey = str(Path(root_pubkey).resolve())
         publisher_bin = str(Path(args.publisher).resolve()) if args.publisher else None
         result = stage(args.store.resolve(), args.spec.resolve(), args.key.resolve(), args.channel_key.resolve(),
-                       root_pubkey, args.output, publisher_bin)
+                       root_pubkey, args.output, publisher_bin,
+                       args.kit_software.resolve() if args.kit_software else None)
     else:
         result = upload(args.feed, args.host, args.origin_root)
     json.dump(result, sys.stdout, indent=2)
