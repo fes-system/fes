@@ -1,16 +1,19 @@
 // SPDX-License-Identifier: MIT
-// One synchronous lookup and one fill port. Only validity needs clearing.
+// One synchronous lookup and one fill port. The valid bit lives beside the
+// tag, so a cache of any depth costs block RAM alone. Configuration clears
+// the tags; a later reset sweeps them only if a line was ever filled.
 // Keep the output invalid during a same-index read/write collision, including
 // on parts configured to return the old RAM contents on that clock.
 module pcp5_line_cache #(parameter int INDEX_BITS = 9, parameter bit UPDATE_STORES = 0) (
     input logic clk, reset,
+    output logic ready,                     // clear while a reset sweep owns the tags
     input logic [27:0] prefetch, lookup, early_line,
     output logic lookup_done, hit, early_match,
     output logic [127:0] data,
     input logic fill,
     input logic [27:0] fill_line,
     input logic [127:0] fill_data,
-    input logic invalidate,
+    input logic invalidate,                 // never on the clock of a fill
     input logic [27:0] invalid_line,
     input logic cpu_store, store_resident,  // store_resident: store_line was found resident when the store was taken
     input logic [27:0] store_line,
@@ -18,17 +21,24 @@ module pcp5_line_cache #(parameter int INDEX_BITS = 9, parameter bit UPDATE_STOR
     input logic [127:0] store_data
 );
     localparam int SETS = 1 << INDEX_BITS;
+    localparam int TAG = 28 - INDEX_BITS;
     (* ramstyle = "M20K" *) logic [127:0] lines [SETS];
-    (* ramstyle = "M20K" *) logic [27:INDEX_BITS] tags [SETS];
-    logic [SETS-1:0] valid;
+    (* ramstyle = "M20K" *) logic [TAG:0] tags [SETS];      // {valid, physical tag}
+    initial for (int n=0; n<SETS; n++) tags[n] = '0;
     logic [27:0] request_q;
-    logic [27:INDEX_BITS] tag_q;
+    logic [TAG:0] tag_q;
     logic collision;
+    logic sweeping = 0, dirty = 0, drop_pending = 0;
+    logic [INDEX_BITS-1:0] sweep_index;
+    logic [27:0] drop_line;
+    assign ready = !sweeping;
     wire [INDEX_BITS-1:0] read_index = prefetch[INDEX_BITS-1:0];
     // Only the data port looks up the store tag. With a completed lookup,
     // a miss leaves the unrelated resident line at this index intact.
     wire store_lookup = UPDATE_STORES && lookup == store_line && lookup_done;
     wire update_store = cpu_store && ((store_lookup && hit) || (UPDATE_STORES && store_resident));
+    // A store whose line was not looked up may have changed a resident copy.
+    wire kill = cpu_store && !store_lookup && !(UPDATE_STORES && store_resident);
     wire [INDEX_BITS-1:0] write_index = fill ? fill_line[INDEX_BITS-1:0] : store_line[INDEX_BITS-1:0];
     // A write-through miss does not allocate. On a hit the physical store
     // updates the resident bytes, avoiding an otherwise compulsory refill.
@@ -37,40 +47,64 @@ module pcp5_line_cache #(parameter int INDEX_BITS = 9, parameter bit UPDATE_STOR
             if (fill || (update_store && store_be[lane]))
                 lines[write_index][8*lane+:8] <= fill ? fill_data[8*lane+:8] : store_data[8*lane+:8];
     end
+    // The tags have one write port. A fill or a store's own invalidation
+    // takes it first; an external invalidation waits one clock in drop_line,
+    // which masks every lookup of that line until it is written.
+    wire tag_busy = sweeping || fill || kill;
+    wire drop_now = !tag_busy && (drop_pending || invalidate);
+    wire [27:0] dropped = drop_pending ? drop_line : invalid_line;
+    wire tag_write = sweeping || fill || kill || drop_now;
+    wire [INDEX_BITS-1:0] tag_index = sweeping ? sweep_index : fill || kill ? write_index : dropped[INDEX_BITS-1:0];
+    // Two invalidations cannot both wait. Sweep rather than lose one.
+    wire drop_overflow = invalidate && drop_pending && tag_busy;
     always_ff @(posedge clk) begin
         tag_q <= tags[read_index];
         data <= lines[read_index];
         request_q <= prefetch;
-        collision <= (fill || update_store) && write_index == read_index;
-        if (fill) begin
-            tags[fill_line[INDEX_BITS-1:0]] <= fill_line[27:INDEX_BITS];
+        collision <= (tag_write && tag_index == read_index) || (update_store && write_index == read_index);
+        if (tag_write) tags[tag_index] <= {fill && !sweeping, fill_line[27:INDEX_BITS]};
+        if (fill) dirty <= 1;
+        if (drop_now) begin
+            drop_pending <= drop_pending && invalidate;
+            drop_line <= invalid_line;
+        end else if (invalidate) begin
+            drop_pending <= 1;
+            drop_line <= invalid_line;
         end
-        if (reset) valid <= '0;
-        else begin
-            if (fill) valid[fill_line[INDEX_BITS-1:0]] <= 1;
-            if (invalidate) valid[invalid_line[INDEX_BITS-1:0]] <= 0;
-            if (cpu_store && !store_lookup && !(UPDATE_STORES && store_resident))
-                valid[store_line[INDEX_BITS-1:0]] <= 0;
+        if ((reset && (dirty || fill)) || drop_overflow) begin
+            sweeping <= 1;
+            sweep_index <= 0;
+            drop_pending <= 0;
+        end else if (sweeping) begin
+            sweep_index <= sweep_index + 1'b1;
+            if (&sweep_index) begin
+                sweeping <= 0;
+                dirty <= 0;
+            end
         end
+`ifndef SYNTHESIS
+        assert (reset || !(fill && kill));
+        assert (reset || !(fill && invalidate));
+`endif
     end
+    wire dropping = (invalidate && invalid_line == request_q) || (drop_pending && drop_line == request_q);
     // Both ports may use the registered data only for its exact physical line.
-    wire resident = tag_q == request_q[27:INDEX_BITS] && valid[request_q[INDEX_BITS-1:0]] &&
-                    !(invalidate && invalid_line == request_q);
-    assign lookup_done = !reset && request_q == lookup && !collision;
+    wire resident = tag_q == {1'b1,request_q[27:INDEX_BITS]} && !dropping;
+    assign lookup_done = !reset && !sweeping && request_q == lookup && !collision;
     assign hit = lookup_done && resident;
     // The synchronous read may predict a set. Validate its registered set,
     // tag and snoop against the physical line of the admitted early load.
-    assign early_match = !reset && !collision &&
+    assign early_match = !reset && !sweeping && !collision &&
                           request_q[INDEX_BITS-1:0] == early_line[INDEX_BITS-1:0] &&
-                          tag_q == early_line[27:INDEX_BITS] && valid[request_q[INDEX_BITS-1:0]] &&
-                          !(invalidate && invalid_line == early_line);
+                          tag_q == {1'b1,early_line[27:INDEX_BITS]} &&
+                          !(invalidate && invalid_line == early_line) && !(drop_pending && drop_line == early_line);
 endmodule
 
 // Physical RAM transport. Both pages of a split data write must already be
 // admitted RAM. MMIO and translation faults are handled before this port.
 // The memory owner quiesces outstanding Avalon reads before resetting it.
 module pcp5_ram #(
-    parameter int I_INDEX_BITS = 9, D_INDEX_BITS = 10
+    parameter int I_INDEX_BITS = 12, D_INDEX_BITS = 10
 ) (
     input logic clk, reset,
     output logic idle,
@@ -113,7 +147,8 @@ module pcp5_ram #(
     logic [27:0] bus_line;
     logic [15:0] bus_be;
     logic [127:0] bus_wdata;
-    logic d_hit, d_lookup_done, d_early_match, i_lookup_done;
+    logic d_hit, d_lookup_done, d_early_match, i_lookup_done, i_cache_ready, d_cache_ready;
+    wire caches_ready = i_cache_ready && d_cache_ready;
     logic [127:0] d_line_data;
     wire [19:0] mask = {16'b0,d_be} << d_addr[3:0];
     wire split = |mask[19:16];
@@ -123,7 +158,7 @@ module pcp5_ram #(
     wire [31:0] high_read = d_line_data[31:0] << ((5'd16-offset)*8);
     wire [159:0] shifted_write = {128'b0,d_wdata} << {offset[3:0],3'b000};
 
-    assign idle = state == IDLE && !second && !data_response;
+    assign idle = state == IDLE && !second && !data_response && caches_ready;
     assign av_address = bus_line;
     assign av_read = state == SEND_READ && !reset;
     assign av_write = state == SEND_WRITE && !reset;
@@ -132,7 +167,9 @@ module pcp5_ram #(
     assign store_pulse = av_write && !av_wait;
     assign store_line = bus_line;
     wire read_response = av_rvalid && (state == WAIT_DATA || (av_read && !av_wait));
-    wire fill = read_response && !discard && !(snoop && snoop_line == bus_line);
+    // A snoop owns the tag write port on its clock, so the beat is dropped
+    // and the requester asks again.
+    wire fill = read_response && !discard && !snoop;
     // A single-line operand can use the accepted beat on the same edge
     // that fills L1. Split operands still assemble through the cache.
     wire return_refill = fill && read_data_port && refill_single;
@@ -149,7 +186,7 @@ module pcp5_ram #(
     logic bus_detached;
     assign d_ready = !reset && (data_response || (store_pulse && !bus_detached && (!split || second)));
     assign d_read_done = data_response;
-    assign d_store_taken = !reset && state == IDLE && !data_response && d_valid && d_write && !split && !second;
+    assign d_store_taken = !reset && state == IDLE && caches_ready && !data_response && d_valid && d_write && !split && !second;
     assign store_pending = state == SEND_WRITE;
 
     // The fetch window captures the accepted beat only for the current physical
@@ -160,13 +197,13 @@ module pcp5_ram #(
     assign if_ready = icache_hit || fetch_refill;
     assign if_data = fetch_refill ? av_rdata : icache_data;
     pcp5_line_cache #(.INDEX_BITS(I_INDEX_BITS)) icache (
-        .clk,.reset,.prefetch(if_line),.lookup(if_line),.early_line(28'd0),.lookup_done(i_lookup_done),.hit(icache_hit),.early_match(),.data(icache_data),
+        .clk,.reset,.ready(i_cache_ready),.prefetch(if_line),.lookup(if_line),.early_line(28'd0),.lookup_done(i_lookup_done),.hit(icache_hit),.early_match(),.data(icache_data),
         .fill(fill && !read_data_port),.fill_line(bus_line),.fill_data(av_rdata),
         .invalidate(snoop),.invalid_line(snoop_line),.cpu_store(store_pulse),.store_resident(1'b0),.store_line,
         .store_be(16'd0),.store_data(128'd0)
     );
     pcp5_line_cache #(.INDEX_BITS(D_INDEX_BITS),.UPDATE_STORES(1)) dcache (
-        .clk,.reset,.prefetch(d_prefetch_line + 28'(second)),.lookup(d_line),
+        .clk,.reset,.ready(d_cache_ready),.prefetch(d_prefetch_line + 28'(second)),.lookup(d_line),
         .early_line(d_early_line),.lookup_done(d_lookup_done),
         .hit(d_hit),.early_match(d_early_match),.data(d_line_data),
         .fill(fill && read_data_port),.fill_line(bus_line),.fill_data(av_rdata),
@@ -199,7 +236,9 @@ module pcp5_ram #(
             case (state)
                 IDLE: begin
                     discard <= 0;
-                    if (!data_response && d_valid && d_write) begin
+                    if (!caches_ready) begin
+                        // A reset sweep owns both tag stores.
+                    end else if (!data_response && d_valid && d_write) begin
                         state <= SEND_WRITE;
                         // Data-port lookups wait for this write, so a line
                         // found resident now is still resident when it lands.

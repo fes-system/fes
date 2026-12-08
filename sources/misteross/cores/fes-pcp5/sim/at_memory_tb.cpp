@@ -421,6 +421,18 @@ int main() {
         m.fetch(0x200,0xccbbaa90);
         m.transfer(0x200,1,true,0x75,true);
         m.fetch(0x200,0xccbbaa75);
+        // Reset must forget every resident line, whatever replaced its bytes.
+        check((m.transfer(0x200,15))==0xccbbaa75,"data line did not warm before reset");
+        for (unsigned i=0;i<40 && !m.rtl.idle;i++) m.step();
+        m.rtl.reset=1; m.step(); m.rtl.reset=0;
+        m.mem[0x200]=0x31; m.mem[0x201]=0x42;
+        const auto reads_before_reset=m.ram_reads.size();
+        for (unsigned i=0;i<20000 && !m.rtl.idle;i++) m.step();
+        check(m.rtl.idle,"caches never became ready after reset");
+        check(m.transfer(0x200,15)==0xccbb4231,"data cache served a line from before reset");
+        m.fetch(0x200,0xccbb4231);
+        check(m.ram_reads.size()>=reads_before_reset+2,"reset left an instruction or data line resident");
+        std::cout<<"PASS reset empties both caches\n";
         m.rtl.a20m=0;
         check(m.transfer(0x1000000,15)==0xffffffff,"top of RAM aliased");
         m.rtl.pc=m.rtl.fetch_eip=0x9000; m.step(); m.step();
