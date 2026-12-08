@@ -30,7 +30,7 @@ module pcp5_at_memory #(
     output logic [71:0] scalar_meta_bytes,
 `endif
     output logic [4:0] insn_count,
-    output logic [55:0] insn_tail,
+    output logic [119:0] insn_tail,
     output logic [5:0] insn_extent,
     output logic insn_any, insn_full, insn_locked,
     output logic [4:0] insn_held_count,

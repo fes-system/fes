@@ -18,7 +18,7 @@ module pcp5_system_exec (
     input logic [71:0] scalar_meta_bytes,
 `endif
     input logic [4:0] insn_count,
-    input logic [55:0] insn_tail,
+    input logic [119:0] insn_tail,
     input logic [5:0] insn_extent,
     input logic insn_any, insn_full, insn_locked,
     input logic [4:0] insn_held_count,
@@ -77,30 +77,33 @@ module pcp5_system_exec (
     logic [4:0] flat_need, boot_need;
     wire [32:0] to_code_end = {1'b0,cs_limit} - {1'b0,flat_fetch};
     wire [5:0] code_room = to_code_end[32] ? 6'd0 :
-                           (|to_code_end[31:5] || to_code_end[4:0] >= 5'd22) ? 6'd23 :
+                           |to_code_end[31:5] ? 6'd32 :
                            {1'b0,to_code_end[4:0]} + 6'd1;
     logic front_valid, front_claimed, front_reusable, flat_start, flat_finish, integer_busy, fp_owner;
     logic [31:0] front_eip;
-    logic [28:0] front_next_group;
-    logic [183:0] front_window;
-    logic [7:0][4:0] front_counts, front_rooms;
-    logic [7:0][3:0] front_lengths;
-    logic [7:0] front_forward;
-    logic [7:0][2:0] front_heads;
-    wire [183:0] live_window = {insn_tail,insn_bytes};
-    wire [7:0][3:0] live_lengths;
-    wire [7:0][4:0] live_counts, live_rooms;
-    wire [7:0] live_forward;
-    pcp5_fp_geometry_pkg::geometry_t live_fp_geometry[8], front_fp_geometry[8];
-    for (genvar n=0; n<8; n++) begin : predecode
+    logic [27:0] front_next_line;
+    // The registered packet offers a head at each of sixteen consecutive
+    // addresses, so the address after any packet is still one of its taps.
+    localparam int TAPS = 16;
+    logic [TAPS*8+119:0] front_window;
+    logic [TAPS-1:0][4:0] front_counts, front_rooms;
+    logic [TAPS-1:0][3:0] front_lengths;
+    logic [TAPS-1:0] front_forward;
+    logic [TAPS-1:0][3:0] front_heads;
+    wire [TAPS*8+119:0] live_window = {insn_tail,insn_bytes};
+    wire [TAPS-1:0][3:0] live_lengths;
+    wire [TAPS-1:0][4:0] live_counts, live_rooms;
+    wire [TAPS-1:0] live_forward;
+    pcp5_fp_geometry_pkg::geometry_t live_fp_geometry[TAPS], front_fp_geometry[TAPS];
+    for (genvar n=0; n<TAPS; n++) begin : predecode
         pcp5_u_length length (.bytes(live_window[n*8+:40]),.u_length(live_lengths[n]));
         assign live_counts[n] = n == 0 ? insn_count : insn_extent >= 6'(16+n) ? 5'd16 :
                                 insn_extent <= 6'(n) ? 5'd0 : 5'(insn_extent - 6'(n));
         assign live_rooms[n] = code_room >= 6'(16+n) ? 5'd16 :
                                code_room <= 6'(n) ? 5'd0 : 5'(code_room - 6'(n));
-        // Avoid issuing through a very short saved suffix while the live
-        // window may have grown enough to supply a V instruction as well.
-        assign live_forward[n] = n != 0 && insn_extent >= 6'(10+n);
+        // Any later tap holding a byte may issue. Its exact count limits the
+        // packet, and a longer live window refreshes the snapshot.
+        assign live_forward[n] = n != 0 && insn_extent > 6'(n);
         if (STAGE_FP_GEOMETRY) begin : x87
             pcp5_fp_geometry decode (.bytes(live_window[n*8+:32]),
                 .count(live_counts[n]),.room(live_rooms[n]),.geometry(live_fp_geometry[n]));
@@ -112,13 +115,13 @@ module pcp5_system_exec (
     // window. Stage the low address of every tap so the full-width byte mux
     // has neither an offset subtractor nor an operand-hold dependence.
     // An operand owns its EIP until the completion edge clears the claim.
-    wire [7:0] select_head;
-    for (genvar n=0; n<8; n++) begin : select_packet
-        assign select_head[n] = flat_fetch[2:0] == front_heads[n];
+    wire [TAPS-1:0] select_head;
+    for (genvar n=0; n<TAPS; n++) begin : select_packet
+        assign select_head[n] = flat_fetch[3:0] == front_heads[n];
     end
-    wire within_window = flat_fetch[2:0] < front_eip[2:0] ?
-                         flat_fetch[31:3] == front_next_group && !(&front_eip[31:3]) :
-                         flat_fetch[31:3] == front_eip[31:3];
+    wire within_window = flat_fetch[3:0] < front_eip[3:0] ?
+                         flat_fetch[31:4] == front_next_line && !(&front_eip[31:4]) :
+                         flat_fetch[31:4] == front_eip[31:4];
     wire front_matches = front_valid &&
                          (front_claimed || (within_window &&
                           (select_head[0] || (front_reusable && |(select_head & front_forward)))));
@@ -132,7 +135,7 @@ module pcp5_system_exec (
         front_room = 0;
         front_u_length = 0;
         selected_fp_geometry = '0;
-        for (int n=0; n<8; n++) begin
+        for (int n=0; n<TAPS; n++) begin
             front_bytes |= front_window[n*8+:128] & {128{select_head[n]}};
             front_count |= front_counts[n] & {5{select_head[n]}};
             front_room |= front_rooms[n] & {5{select_head[n]}};
@@ -252,8 +255,8 @@ module pcp5_system_exec (
             front_claimed <= 0;
             front_reusable <= 0;
             if (reset) begin
-                for (int n=0; n<8; n++) front_heads[n] <= 3'(n);
-                front_lengths <= {8{4'd1}};
+                for (int n=0; n<TAPS; n++) front_heads[n] <= 4'(n);
+                front_lengths <= {TAPS{4'd1}};
             end
         end else begin
             if (flat_finish) front_claimed <= 0;
@@ -268,7 +271,7 @@ module pcp5_system_exec (
                 front_reusable <= insn_count != 0;
                 if (insn_count != 0) begin
                     front_eip <= flat_fetch;
-                    front_next_group <= flat_fetch[31:3] + 29'd1;
+                    front_next_line <= flat_fetch[31:4] + 28'd1;
                     front_window <= live_window;
                     front_counts <= live_counts;
                     front_rooms <= live_rooms;
@@ -277,7 +280,7 @@ module pcp5_system_exec (
                     // Refresh and revoke both on exactly the same edges.
                     if (STAGE_FP_GEOMETRY) front_fp_geometry <= live_fp_geometry;
                     front_forward <= live_forward;
-                    for (int n=0; n<8; n++) front_heads[n] <= flat_fetch[2:0] + 3'(n);
+                    for (int n=0; n<TAPS; n++) front_heads[n] <= flat_fetch[3:0] + 4'(n);
                 end
             end
         end

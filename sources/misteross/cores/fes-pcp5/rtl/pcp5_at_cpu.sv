@@ -51,7 +51,7 @@ module pcp5_at_cpu #(
     logic [4:0] scalar_fetch_low;
     logic [71:0] scalar_meta_bytes;
 `endif
-    logic [55:0] insn_tail;
+    logic [119:0] insn_tail;
     logic [5:0] insn_extent;
     logic insn_any, insn_full, insn_locked;
     logic [4:0] insn_held_count;

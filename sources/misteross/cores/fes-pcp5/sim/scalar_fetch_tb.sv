@@ -11,7 +11,7 @@ module scalar_fetch_tb;
     logic [71:0] scalar_meta_bytes;
 `endif
     logic [4:0] count;
-    logic [55:0] insn_tail;
+    logic [119:0] insn_tail;
     logic [5:0] insn_extent;
     logic insn_any, insn_full, insn_locked;
     logic [4:0] insn_held_count;

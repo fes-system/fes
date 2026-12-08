@@ -84,7 +84,7 @@ module pcp5_fetch_window (
 `endif
     output logic [127:0] insn_bytes,
     output logic [4:0] insn_count,
-    output logic [55:0] insn_tail,
+    output logic [119:0] insn_tail,
     output logic [5:0] insn_extent,
     output logic insn_any, insn_full, insn_locked,
     output logic [4:0] insn_held_count,
@@ -102,7 +102,7 @@ module pcp5_fetch_window (
     assign requested_line = have_head ? ahead : head;
     assign if_valid = have_head ? ahead_valid && !have_ahead : head_valid;
     wire [255:0] stream = {line_buf[!bank],line_buf[bank]};
-    wire [183:0] window = 184'(stream >> {pc[3:0],3'b000});
+    wire [247:0] window = 248'(stream >> {pc[3:0],3'b000});
     wire [5:0] window_extent = !have_head ? 6'd0 :
                                (have_ahead ? 6'd32 : 6'd16) - {2'b0,pc[3:0]};
     wire [4:0] window_count = window_extent >= 6'd16 ? 5'd16 : window_extent[4:0];
@@ -126,7 +126,7 @@ module pcp5_fetch_window (
     assign insn_locked = locked;
     assign insn_held_count = locked_count;
     // A held operand may use its old bytes but cannot seed lookahead.
-    assign insn_tail = window[183:128];
+    assign insn_tail = window[247:128];
     assign insn_extent = locked ? 6'd0 : window_extent;
     always_ff @(posedge clk) begin
         if (reset) begin
