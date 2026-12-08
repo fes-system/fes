@@ -147,8 +147,13 @@ module pcp5_fetch_window (
     assign insn_held_count = locked_count;
     assign insn_window = window;
     assign insn_extent = window_extent;
-    assign arriving_head = if_valid && if_ready && !have_head;
-    assign arriving_ahead = if_valid && if_ready && have_head;
+    // A store or snoop of the requested line drops it as it arrives, so it
+    // is offered to no one.
+    wire arriving_dropped = (snoop && requested_line == snoop_line) ||
+                            (store_pulse && requested_line == store_line);
+    wire arriving = if_valid && if_ready && !arriving_dropped;
+    assign arriving_head = arriving && !have_head;
+    assign arriving_ahead = arriving && have_head;
     assign arriving_line = if_data;
     always_ff @(posedge clk) begin
         if (reset) begin
@@ -161,8 +166,8 @@ module pcp5_fetch_window (
                 line_buf[fetch_bank] <= if_data;
             end
             for (int n=0; n<2; n++) begin
-                if ((snoop && (line_tag[n] == snoop_line || (fetch_bank == 1'(n) && requested_line == snoop_line))) ||
-                    (store_pulse && (line_tag[n] == store_line || (fetch_bank == 1'(n) && requested_line == store_line))))
+                if ((snoop && line_tag[n] == snoop_line) || (store_pulse && line_tag[n] == store_line) ||
+                    (fetch_bank == 1'(n) && arriving_dropped))
                     line_valid[n] <= 0;
             end
             // Freeze the decoded instruction group across waits, even if

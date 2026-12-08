@@ -99,8 +99,10 @@ module pcp5_at_memory #(
     // All accepted RAM writes share store_pulse, including DMA and the page
     // walker. Unissued snapshots are taken from the two held lines at the
     // current pc, so a write to any other line leaves them intact. A write
-    // to a held or arriving line drops them. An issued group owns its
-    // snapshot until reply.
+    // to a held line drops them. The fetch window itself withholds a line
+    // written as it arrives, so the requested line, which follows the live
+    // translation, is not compared here. An issued group owns its snapshot
+    // until reply.
     // An acknowledged store may still be in the write holding register.
     // No instruction issues from a line it is about to change.
     logic ram_store_pending, ram_store_taken;
@@ -109,7 +111,7 @@ module pcp5_at_memory #(
     always_ff @(posedge clk)
         if (reset || store_pulse) detached_pending <= 0;
         else if (detached_store) detached_pending <= 1;
-    wire store_at_code = store_line == held_lines[0] || store_line == held_lines[1] || store_line == fetch_line;
+    wire store_at_code = store_line == held_lines[0] || store_line == held_lines[1];
     assign code_store_hazard = detached_pending && store_at_code;
     assign fetch_invalidate = translation_flush || (store_pulse && store_at_code) || code_store_hazard;
     wire [1:0][31:0] fetch_linear = {{pc[31:4]+28'd1,4'd0},{pc[31:4],4'd0}};
