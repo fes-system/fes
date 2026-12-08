@@ -57,7 +57,7 @@ module banked_dsp (
 
     assign dsp_idle_hint = !reset && phase == IDLE && !unsupported;
     assign dsp_cfg_hint = !reset && phase == IDLE && cfg_we &&
-                         ((cfg_bank == 0 && !|cfg_data[31:16]) ||
+                         ((cfg_bank == 0 && !(|cfg_data[31:16])) ||
                           (cfg_bank == 2 && cfg_addr < 64));
     assign dsp_bank_hint = cfg_bank;
     assign dsp_addr_hint = cfg_addr;
