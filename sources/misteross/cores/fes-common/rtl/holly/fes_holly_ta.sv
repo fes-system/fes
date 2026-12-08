@@ -368,13 +368,37 @@ module fes_holly_ta (
                 PLANE_V: sprite_d[4] <= fourth_attribute;
                 default: ;
             endcase
-            RETAIN: begin
-                vx[0] <= vx[3'(strip_size-2)];
-                vx[1] <= vx[3'(strip_size-1)];
-                vy[0] <= vy[3'(strip_size-2)];
-                vy[1] <= vy[3'(strip_size-1)];
-                finite_vertex[0] <= finite_vertex[3'(strip_size-2)];
-                finite_vertex[1] <= finite_vertex[3'(strip_size-1)];
+            // A strip without an end marker emits only at strip_limit.
+            // Its last two vertices seed the next strip; ended strips do not
+            // use retained coordinates.
+            RETAIN: if (!strip_end) begin
+                case (strip_limit)
+                    3: begin
+                        vx[0] <= vx[1]; vx[1] <= vx[2];
+                        vy[0] <= vy[1]; vy[1] <= vy[2];
+                        finite_vertex[0] <= finite_vertex[1];
+                        finite_vertex[1] <= finite_vertex[2];
+                    end
+                    4: begin
+                        vx[0] <= vx[2]; vx[1] <= vx[3];
+                        vy[0] <= vy[2]; vy[1] <= vy[3];
+                        finite_vertex[0] <= finite_vertex[2];
+                        finite_vertex[1] <= finite_vertex[3];
+                    end
+                    6: begin
+                        vx[0] <= vx[4]; vx[1] <= vx[5];
+                        vy[0] <= vy[4]; vy[1] <= vy[5];
+                        finite_vertex[0] <= finite_vertex[4];
+                        finite_vertex[1] <= finite_vertex[5];
+                    end
+                    8: begin
+                        vx[0] <= vx[6]; vx[1] <= vx[7];
+                        vy[0] <= vy[6]; vy[1] <= vy[7];
+                        finite_vertex[0] <= finite_vertex[6];
+                        finite_vertex[1] <= finite_vertex[7];
+                    end
+                    default: ;
+                endcase
             end
             default: ;
         endcase
@@ -505,5 +529,10 @@ module fes_holly_ta (
             endcase
         end
     end
+`ifdef VERILATOR
+    assert property (@(posedge clk) disable iff (reset_packet)
+        state == RETAIN && !strip_end |->
+        strip_size == strip_limit && strip_limit inside {3, 4, 6, 8});
+`endif
     wire unused_fields = &{1'b0, divide_remainder[55]};
 endmodule
