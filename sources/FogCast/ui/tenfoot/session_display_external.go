@@ -52,6 +52,7 @@ func (a *App) beginCoordinatedSessionDisplayLocked(target protocol.SessionDispla
 			a.beginColecoCartridgeControlsLocked()
 			a.openTapePickerLocked()
 		}
+		a.syncCpuHdmiLocked()
 		a.kickSessionPollLocked()
 	}()
 }

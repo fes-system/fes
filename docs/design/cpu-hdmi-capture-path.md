@@ -176,3 +176,10 @@ Measured live on sealed `.fcore` `d235614c` + FreeDOS (`720 x 400` bilinear) and
 Key takeaways from Run 2 silicon telemetry:
 - **`crt_full` fits inside the 16.67 ms 60 Hz budget on single-core Cortex-A76**: `15.900 ms` avg / `16.333 ms` max on `720 x 400` bilinear and `14.440 ms` avg / `14.721 ms` max on `320 x 400` bilinear (`65.84 fps`!).
 - **Out-of-order `beam` scheduler locks DOOM 1:1 at 70 Hz**: `doom_beam_none` jumped from `50.42 fps` (52 races) to **`70.23 fps` (`0` races, `0` skipped frames)** while cutting `beam_waits` by **82%** (`2,421 -> 427`) and keeping minimum beam guard clearance at **5 scanlines**.
+
+## FogCast Control Plane & Tenfoot UI Integration
+
+- **Protocol & admission (`sources/FogCast/protocol/cpu_hdmi.go`)**: `CpuHdmiCapable` admits an active `fes.computer` `1.1` package on `de25-linux-computer-v1` reporting `fes.video.session-display` `1.0`, `fes.capture.pc386-native` `1.0`, and `fes.fabric.de25-scanout` `1.3`. `DevelopmentMediaBinding.MatchesCpuHdmi` binds control calls to the exact `package_id` and `generation`.
+- **Target daemon & coordinator (`internal/misterruntime`, `internal/agent`, `internal/httpapi`, `targetclient`)**: Translates validated `start` (`mode`, `scale`, `crt`, `stripes`, `cpu`, `realtime`, `poll_us`), `status`, and `stop` actions to Protocol 2 `cpu_hdmi_start`/`cpu_hdmi_status`/`cpu_hdmi_stop`, served over `POST /v1/session/cpu-hdmi` under kit-lease and maintenance guards.
+- **Host API & client (`fogcast`, `internal/hostapi`, `hostclient`)**: `POST /api/v1/session/cpu-hdmi` checks launcher/session target binding (`X-FogCast-Session-Id`, package ID, generation, target) before forwarding to the captured kit.
+- **Tenfoot UI (`ui/tenfoot`)**: Adds persisted Display & sound settings (`CPU HDMI · DE25 pc386`, `CPU HDMI CRT · DE25 pc386`, `CPU HDMI scale · DE25 pc386`) and mutual exclusion with TV surround (`surroundOfferedLocked()` returns `false` while active, and `syncSurroundLocked` / `syncCpuHdmiLocked` serialize stop/close transitions). Exact-head `de25-j8g` HIL remains required before merge (alongside runtime presenter suppression PR #88).

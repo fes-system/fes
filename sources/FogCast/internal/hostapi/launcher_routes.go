@@ -371,7 +371,7 @@ func launcherSlotExpansionSelectionPath(path string) bool {
 }
 
 func launcherLiveMutation(method, path string) bool {
-	return method == http.MethodPost && (path == "/api/v1/session/display" || path == "/api/v1/session/recording" || path == "/api/v1/session/live-media" ||
+	return method == http.MethodPost && (path == "/api/v1/session/display" || path == "/api/v1/session/cpu-hdmi" || path == "/api/v1/session/recording" || path == "/api/v1/session/live-media" ||
 		path == "/api/v1/session/live-media/clear" || path == "/api/v1/session/cartridge")
 }
 
