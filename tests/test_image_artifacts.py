@@ -271,6 +271,15 @@ class ImageArtifactsTests(ArtifactFixture):
         self.assertEqual(manifest['notice_sha256'], artifacts.sha(destination / artifacts.CHECKOUT_NOTICE))
 
     @needs_readelf
+    def test_verification_restage_does_not_check_the_current_notice(self):
+        # Re-verifying an earlier assembly passes no revision: its receipt, not
+        # today's checkout, binds the notice it shipped.
+        destination = self.checkout(self.root / 'snapshot', b'Newer notice\n')
+        artifacts.stage(self.root, destination)
+        self.add_notice()
+        artifacts.stage(self.root, destination)
+
+    @needs_readelf
     def test_changed_or_linked_notice_is_refused(self):
         self.add_notice()
         artifacts.load(self.root)
@@ -424,6 +433,7 @@ class ImageArtifactsTests(ArtifactFixture):
     def test_export_real_ext4_image(self):
         self.export_real_ext4_image(notice=False)
 
+    @needs_readelf
     def test_export_carries_the_image_bundle_notice(self):
         self.export_real_ext4_image(notice=True)
 

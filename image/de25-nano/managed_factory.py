@@ -329,7 +329,10 @@ def publish(args):
             image_artifacts.pack(args.artifacts / 'bin', packages[0]['directory'], packages[0]['selection_path'],
                                  manifest['provenance']['fogcast'], manifest['provenance']['runtime'],
                                  output / 'artifacts', board='de25-nano', notice=notice)
-        image_artifacts.stage(output / 'artifacts', fogcast, board='de25-nano', revision=revision)
+        # Verification re-stages a factory built at an earlier commit; only a
+        # build ships this checkout's notice, so only a build checks it.
+        image_artifacts.stage(output / 'artifacts', fogcast, board='de25-nano',
+                              revision=None if verify else revision)
         if not verify:
             (output / LOCK).write_text(runtime_lock(output / 'artifacts'))
         # The real selector must admit the package before any OS or compiler build.

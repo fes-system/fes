@@ -115,6 +115,7 @@ package that is compliant.
    ([image artifacts](../image-artifacts.md)). First-party code and data
    (`fes_window.ko`, FES's own tapes and seeds) are not third-party. Still
    open: the static capture reader needs an LGPL-2.1 §6 relink or source
-   provision for glibc.
+   provision for glibc, and the notice does not yet say where the GPL-3.0
+   aritm tape's source is (`sources/FogCast/internal/zx81tapes/source`).
 5. **EmuTOS source offer.** GPL-2.0 §3 needs `emutos-src-1.4.tar.gz` offered
    from the release page ([#1356](https://github.com/DeanoC/fes/issues/1356)).

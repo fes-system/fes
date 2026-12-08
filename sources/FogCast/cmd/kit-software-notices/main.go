@@ -260,7 +260,7 @@ func licenceFiles(dir string, local bool) ([]string, error) {
 
 func isLicence(name string) bool {
 	upper := strings.ToUpper(name)
-	for _, prefix := range []string{"LICENSE", "LICENCE", "COPYING", "NOTICE", "PATENTS"} {
+	for _, prefix := range []string{"LICENSE", "LICENCE", "COPYING", "COPYRIGHT", "NOTICE", "PATENTS"} {
 		if strings.HasPrefix(upper, prefix) {
 			return true
 		}

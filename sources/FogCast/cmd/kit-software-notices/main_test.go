@@ -43,6 +43,10 @@ func TestNoticeNamesEveryLinkedModuleAndNativeComponent(t *testing.T) {
 	if !strings.Contains(string(text), "Copyright (c) 2016 Bigelow & Holmes Inc.") {
 		t.Error("notice lacks the Go fonts' Bigelow & Holmes licence")
 	}
+	// miekg/dns keeps CloudFlare's copyright in COPYRIGHT, beside its LICENSE.
+	if !strings.Contains(string(text), "Copyright 2014 CloudFlare") {
+		t.Error("notice lacks github.com/miekg/dns's COPYRIGHT file")
+	}
 }
 
 func TestLicenceFilesFailsClosedForThirdPartyModule(t *testing.T) {

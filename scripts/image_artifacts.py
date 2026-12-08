@@ -132,13 +132,17 @@ def check_notice(root, manifest, fogcast, revision):
 
     The bundle ships the checkout's notice. A set that carries its own must
     match it; a set without one must come from the checkout's FogCast revision.
+    revision is the checkout's FogCast revision when building; None skips the
+    check when re-verifying an assembly built earlier, whose receipt binds it.
     """
+    if revision is None:
+        return
     shipped = Path(fogcast) / CHECKOUT_NOTICE
     if 'notice_sha256' in manifest:
         if shipped.is_symlink() or not shipped.is_file() or sha(shipped) != manifest['notice_sha256']:
             raise ValueError('bootstrap artifact licence notice differs from this FogCast checkout; '
                              'assemble at the artifacts\' FogCast revision or re-export them')
-    elif revision is not None and manifest['provenance']['fogcast'] != revision:
+    elif manifest['provenance']['fogcast'] != revision:
         raise ValueError('bootstrap artifacts carry no licence notice and were built at FogCast '
                          + manifest['provenance']['fogcast'] + ', not ' + revision
                          + '; re-export them from an image that ships the notice or pack them with --notice')
