@@ -8,6 +8,16 @@
 // counts, at the arbiter's port 0 (w0, past the window's guard), the clocks
 // from a command's first presentation to its first beat: the probe's first-beat
 // latency less the guard's registers.
+//
+// So that the probe's zero check and its addresses are tested, the bench fills
+// the guest's first megabyte and the megabyte above 16 MiB with A5h (the
+// bench's ROM is A5h too) and plants DDRLAT_PLANTED bytes of it inside the
+// range the probe reads: the probe must count exactly the beats the bench saw
+// non-zero, and every command must lie in guest 1 MiB..16 MiB, a burst on a
+// 64-byte line.
+static constexpr uint32_t DDRLAT_LOW = 1u << 20, DDRLAT_HIGH = 16u << 20;
+static constexpr uint32_t DDRLAT_PLANT_AT = 9u << 20, DDRLAT_PLANTED = 128u << 10;
+static constexpr unsigned DDRLAT_CLEAR = 1, DDRLAT_DUMP = 4;   // pc386_ddrlat_cpu's ST_CLEAR and ST_DUMP
 struct DdrlatBurst {
     uint64_t taken;
     unsigned beats, left;
@@ -35,9 +45,17 @@ struct DdrlatWindow {
 std::vector<DdrlatWindow> ddrlat_windows;
 DdrlatWindow ddrlat_now;
 std::deque<DdrlatBurst> ddrlat_owed, ddrlat_w0_owed;
-uint64_t ddrlat_stall = 0, ddrlat_w0_presented = 0, ddrlat_taken_total = 0;
+uint64_t ddrlat_stall = 0, ddrlat_w0_presented = 0, ddrlat_taken_total = 0, ddrlat_misplaced = 0;
 bool ddrlat_w0_waiting = false, ddrlat_started = false;
 uint32_t ddrlat_window = 0;
+
+void ddrlat_plant() {
+    std::memset(window.at(pc386::GUEST_OFFSET), 0xa5, DDRLAT_LOW);
+    std::memset(window.at(pc386::GUEST_OFFSET + DDRLAT_HIGH), 0xa5, 1u << 20);
+    std::memset(window.at(pc386::GUEST_OFFSET + DDRLAT_PLANT_AT), 0xa5, DDRLAT_PLANTED);
+}
+
+unsigned ddrlat_state() { return top.rootp->pc386_de25_sim__DOT__system__DOT__cpu__DOT__lat_state; }
 
 // Before each rising edge, with the DDR models' outputs settled through the
 // window: what that edge will see.
@@ -47,12 +65,16 @@ void ddrlat_sample() {
     const uint32_t window_now = root->pc386_de25_sim__DOT__system__DOT__cpu__DOT__lat_window;
     if (!ddrlat_started) { ddrlat_started = true; ddrlat_window = window_now; }
     if (window_now != ddrlat_window) {
+        // The next window: this one's record is written. Back to 0 is the
+        // machine's reset, which lost the window it cut.
         ddrlat_now.window = ddrlat_window;
-        ddrlat_windows.push_back(ddrlat_now);
+        if (window_now == ddrlat_window + 1) ddrlat_windows.push_back(ddrlat_now);
         ddrlat_now = DdrlatWindow{};
         ddrlat_stall = 0;
         ddrlat_window = window_now;
     }
+    // The probe's clear starts its window, and after a hold starts it again.
+    if (ddrlat_state() == DDRLAT_CLEAR) { ddrlat_now = DdrlatWindow{}; ddrlat_stall = 0; }
     const bool read = root->pc386_de25_sim__DOT__system__DOT__cpu__DOT__ddr_read;
     const bool wait = root->pc386_de25_sim__DOT__system__DOT__cpu__DOT__ddr_waitrequest;
     const bool valid = root->pc386_de25_sim__DOT__system__DOT__cpu__DOT__ddr_readdatavalid;
@@ -81,6 +103,13 @@ void ddrlat_sample() {
         ++ddrlat_now.commands;
         ++ddrlat_taken_total;
         ddrlat_now.beats_per_read = burst;
+        const uint64_t word = root->pc386_de25_sim__DOT__system__DOT__cpu__DOT__ddr_address;
+        const uint64_t guest = word * 16 - 0x34000000ull;
+        if (word * 16 < 0x34000000ull || guest < DDRLAT_LOW || guest + 16 * burst > DDRLAT_HIGH ||
+            (burst != 1 && (burst != 4 || word % 4 != 0))) {
+            if (++ddrlat_misplaced <= 8)
+                std::printf("DDRLAT misplaced read word=%07llx burst=%u\n", (unsigned long long)word, burst);
+        }
         ddrlat_owed.push_back({cycles, burst, burst, 0});
     }
     const bool w0_read = root->pc386_de25_sim__DOT__w0_read;
@@ -119,25 +148,41 @@ static void ddrlat_json(std::ofstream &out, const char *name, const DdrlatHistog
     out << "]}" << (last ? "\n" : ",\n");
 }
 
-// The runtime's Stop, as stop() does it: the disk frozen and saved, then Hold,
-// which must drain the window with the probe's reads in flight. Then the
-// probe must issue nothing while held and start again when released.
+// Hold must drain the window with the probe's reads in flight, the held probe
+// must issue nothing, and it must start again when released.
+// A hold ends in the machine's reset, the probe's cold reset with it, so
+// each release starts again at window 0 and writes over the first record.
 void ddrlat_stop() {
+    exchange(OP_EXECUTION, 0, 0);
+    wait_window_drain();
+    check(true, "a hold drains the DE25 window with the probe's reads in flight");
+    uint64_t taken = ddrlat_taken_total;
+    for (unsigned n = 0; n < 4096; ++n) clock();
+    check(ddrlat_taken_total == taken && ddrlat_owed.empty() && top.window_drained,
+          "the held probe issues no read");
+    // A hold while the probe is writing a record, some sectors in: the drive
+    // is left mid-command, and the next window's record must still be written.
+    exchange(OP_EXECUTION, 0, 1);
+    const uint64_t until = cycles + (8ull << 20);
+    while (ddrlat_state() != DDRLAT_DUMP && cycles < until) clock();
+    for (unsigned n = 0; n < 150000; ++n) clock();
+    check(ddrlat_state() == DDRLAT_DUMP && ddrlat_taken_total > taken,
+          "the released probe reads again and reaches its record");
+    const uint64_t records = status(0) >> 32;
+    exchange(OP_EXECUTION, 0, 0);
+    wait_window_drain();
+    exchange(OP_EXECUTION, 0, 1);
+    while ((status(0) >> 32) < records + 1 && !((status(1) >> 24) & 0xff) && cycles < until) clock();
+    check((status(0) >> 32) == records + 1 && !((status(1) >> 24) & 0xff),
+          "a hold mid-record loses that window only: the next record is written and none refused");
+    // The runtime's Stop, as stop() does it: the disk frozen and saved, then Hold.
     exchange(OP_DISK_CONTROL, 0, FREEZE);
     exchange(OP_DISK_INFO, 7, 0);
     exchange(OP_DISK_CONTROL, 0, SAVED);
     exchange(OP_EXECUTION, 0, 0);
     wait_window_drain();
-    check(true, "Stop holds and drains the DE25 window with the probe's reads in flight");
-    uint64_t taken = ddrlat_taken_total;
-    for (unsigned n = 0; n < 4096; ++n) clock();
-    check(ddrlat_taken_total == taken && ddrlat_owed.empty() && top.window_drained,
-          "the held probe issues no read");
-    exchange(OP_EXECUTION, 0, 1);
-    for (unsigned n = 0; n < 4096; ++n) clock();
-    check(ddrlat_taken_total > taken, "the released probe reads again");
-    exchange(OP_EXECUTION, 0, 0);
-    wait_window_drain();
+    check(ddrlat_misplaced == 0, "every read lay in guest 1 MiB..16 MiB, a burst on a 64-byte line (" +
+                                     std::to_string(ddrlat_taken_total) + " reads)");
 
     std::ofstream disk(ddrlat_options.image, std::ios::binary);
     disk.write(reinterpret_cast<const char *>(paged_image.data()), std::streamsize(paged_image.size()));

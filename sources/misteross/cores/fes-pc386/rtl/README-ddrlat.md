@@ -64,7 +64,10 @@ those sectors. Little-endian:
 
 `scripts/de25_ddrlat_decode.py <disk image | delta chunk files | directory>`
 finds every intact record and writes JSON with each figure in clocks and in
-nanoseconds. On a kit the status ring shows progress: EIP is the window
+nanoseconds. A Stop (Execution hold) drains the window and then resets the
+machine, the probe with it: a later release starts again at window 0 and
+writes over the first records, so take one launch's records before the next.
+On a kit the status ring shows progress: EIP is the window
 number, the retired count is the records written, the vector is the count of
 records the drive refused.
 
@@ -75,7 +78,11 @@ records the drive refused.
 from `sources/misteross`: `system_tb` on the DE25 window path with the probe
 for a CPU, six windows of 2^18 clocks, the launch and Stop the runtime does.
 The disk the probe wrote is decoded with the decoder above and every histogram
-must equal the bench's own count at the probe's port, bin for bin. The bench's
+must equal the bench's own count at the probe's port, bin for bin. The bench
+fills the ROM, the guest's first megabyte and the megabyte above 16 MiB with
+A5h and plants 128 KiB of it at 9 MiB: every command must lie in 1..16 MiB and
+the probe's count of non-zero beats must be the bench's. It also holds the
+machine mid-window and mid-record and requires the next record to be written. The bench's
 DDR model stands in for `fes_win_cdc` and everything behind it, so the
 simulation proves the counting, the record and the guard's three clocks, and
 nothing about the real latency.

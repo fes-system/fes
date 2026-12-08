@@ -243,6 +243,9 @@ public:
         for (int n = 0; n < 32; ++n) clock();
         top.pixel_locked = 1;
         try {
+#ifdef FES_PC386_DDRLAT
+            ddrlat_plant();
+#endif
             launch();
             while (reason.empty()) {
                 clock();

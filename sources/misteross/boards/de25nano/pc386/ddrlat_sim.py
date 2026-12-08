@@ -48,8 +48,8 @@ def testbench(args, build) -> Path:
     """system_tb on pc386_de25_sim with the probe for a CPU, at the 486SX's DE25 rates."""
     output = sim.OUTPUT
     output.mkdir(parents=True, exist_ok=True)
-    rom = output / 'blank-rom.hex'
-    rom.write_text(('0' * 32 + '\n') * ROM_WORDS)
+    rom = output / 'filled-rom.hex'
+    rom.write_text(('a5' * 16 + '\n') * ROM_WORDS)
     parameters = {**build.machine_parameters(ddrlat.MODEL), 'ROM_HEX': f'"{rom}"', 'I486': f"1'b{de25.I486}",
                   'VBE': f"1'b{build.VBE}", 'X87_PRESENT': 0}
     swap = de25.derived_sources(output / 'derived' / 'rtl', ddrlat.MODEL)
@@ -81,6 +81,8 @@ def failures(records, expected, args, clock_hz, decode):
     found = []
     by_window = {record['window']: record for record in records}
     counted = {window['window']: window for window in expected['windows']}
+    # The bench's holds reset the machine, and the probe with it: window 0's record is the one written
+    # after the last of them, and the bench's count for a window is its last.
     if sorted(by_window) != list(range(args.windows)):
         found.append(f'records for windows {sorted(by_window)}, not 0..{args.windows - 1}')
     if not set(by_window) <= set(counted):
@@ -92,7 +94,10 @@ def failures(records, expected, args, clock_hz, decode):
             continue
         name = f'window {number}'
         phases[record['phase']] = phases.get(record['phase'], 0) + 1
-        found += [f'{name}: {fault}' for fault in decode.faults(record)]
+        # The bench plants non-zero memory, so here data errors are expected, and must be the bench's count.
+        found += [f'{name}: {fault}' for fault in decode.faults(record) if not fault.startswith('data_errors')]
+        if not record['data_errors']:
+            found.append(f'{name}: no read met the memory the bench planted')
         shape = {0: (1, 1), 1: (4, 1), 2: (4, 2)}[number % 3]
         if (record['phase'], record['beats_per_read'], record['outstanding']) != (number % 3, *shape):
             found.append(f'{name}: phase {record["phase"]} of {record["beats_per_read"]} beats, '
