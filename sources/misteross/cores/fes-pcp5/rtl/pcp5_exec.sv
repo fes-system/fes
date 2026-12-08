@@ -16,7 +16,10 @@ endpackage
 
 module pcp5_exec #(
     parameter bit REGISTERED_U_LENGTH = 0, LATE_FP_ADMISSION = 0,
-    parameter bit REGISTERED_FP_GEOMETRY = 0
+    parameter bit REGISTERED_FP_GEOMETRY = 0,
+    // The scalar owner redirects and writes registers only while
+    // scalar_active is high.
+    parameter bit SCALAR_HOLDS_ISSUE = 0
 ) (
     input logic clk, reset, pair_enable,
     input logic [3:1] fp_cr0,
@@ -374,8 +377,9 @@ module pcp5_exec #(
         end
     end
 
-    pcp5_uv #(.REGISTERED_U_LENGTH(REGISTERED_U_LENGTH)) integer_pipes (
+    pcp5_uv #(.REGISTERED_U_LENGTH(REGISTERED_U_LENGTH), .HELD_BY_OWNER(SCALAR_HOLDS_ISSUE)) integer_pipes (
         .clk, .reset, .pair_enable, .busy(integer_busy),
+        .issue_hold(scalar_active || store_ax || movs_write_back),
         .scalar_gpr_we(scalar_gpr_we || store_ax || movs_write_back), .scalar_flags_we,
         .scalar_gpr_addr(movs_write_back ? movs_write_reg : store_ax ? 3'd0 : scalar_gpr_addr),
         .scalar_gpr_data(movs_write_back ? movs_write_data :

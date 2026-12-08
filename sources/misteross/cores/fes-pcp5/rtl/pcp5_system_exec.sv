@@ -488,7 +488,8 @@ module pcp5_system_exec (
         .cs_base,.cs_limit,.ds_base,.ds_limit,.bounded_x87,.string_plain,.ss_base(),.ds_full(),.ss_full()
     );
     pcp5_exec #(.REGISTERED_U_LENGTH(1'b1),
-                .LATE_FP_ADMISSION(1'b1), .REGISTERED_FP_GEOMETRY(STAGE_FP_GEOMETRY)) fast (
+                .LATE_FP_ADMISSION(1'b1), .REGISTERED_FP_GEOMETRY(STAGE_FP_GEOMETRY),
+                .SCALAR_HOLDS_ISSUE(1'b1)) fast (
         .bounded_x87(bounded_x87),
         // The shadow of STI or a load of SS ends only at a retirement.
         .string_admit(string_plain_q && !flat_shadow),.string_busy,.string_partial,.fp_cr0(cr0[3:1]),.fp_cs(cs),.fp_ds(ds_sel),.fp_ss(ss_sel),.fp_unavailable(flat_fp_unavailable),

@@ -5,8 +5,14 @@
 // the architectural PC whenever busy is low. Memory transfers use byte
 // addresses and low-justified values; mem_fault cancels the transfer,
 // including any store side effect.
-module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0) (
+module pcp5_uv #(
+    parameter bit REGISTERED_U_LENGTH = 0,
+    // The owner of the scalar port raises issue_hold on every clock it may
+    // redirect or write through that port, so decode need not look at either.
+    parameter bit HELD_BY_OWNER = 0
+) (
     input wire clk, reset, redirect_valid, advance_external, pair_enable,
+    input wire issue_hold,
     input wire [31:0] redirect_pc,
     // Scalar operands and x87 effective addresses read the same register file
     // independently. Their owner writes it only while busy is low, and a
@@ -600,6 +606,12 @@ module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0) (
     wire x_fault = x_live && (x_stack_limit || (x_mem && mem_ready && mem_fault));
     // A write through the scalar port holds decode for that clock.
     wire port_busy = scalar_gpr_we || scalar_flags_we;
+    wire held = HELD_BY_OWNER ? issue_hold : redirect_valid || port_busy;
+    // A held decode issues nothing, so its view of execute may ignore the
+    // redirect the hold already covers.
+    wire x_issue_live = HELD_BY_OWNER ? x_valid && !x_wrong : x_live;
+    wire x_issue_done = x_issue_live && (!x_mem || mem_ready);
+    wire x_issue_fault = x_issue_live && (x_stack_limit || (x_mem && mem_ready && mem_fault));
     assign packet_finish = issue;
     assign packet_pair = paired;
     always_comb begin
@@ -633,9 +645,9 @@ module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0) (
         // to write. Stack adjustments are already in the ESP shadow.
         reads = (u.memory ? address_reads(u) : 8'd0) | (memory_in_v ? address_reads(v) : 8'd0);
         hazard = x_valid && !x_wrong && |(x_writes & reads);
-        issue = !reset && !redirect_valid && !advance_external && !port_busy && !stopped &&
+        issue = !reset && !held && !advance_external && !stopped &&
                 {1'b0,u.len} <= insn_count && u.supported && !hazard &&
-                (!x_valid || x_wrong || (x_done && !x_control));
+                (!x_valid || x_wrong || (x_issue_done && !x_control));
         paired = pair_eligible && !patches_v;
         stack_limit = u.stack_access && u_addr > 32'hffff_fffc;
         stack_next = u.store ? u_addr : u_addr + 32'd4 + (u.op == RET_NEAR ? u.imm : 0);
@@ -699,7 +711,7 @@ module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0) (
         end
     end
 
-    wire enter = issue && !x_fault;
+    wire enter = issue && !x_issue_fault;
     always_comb begin
         dm = memory_in_v && paired ? v : u;
         // A packet entering behind an unresolved branch may yet be wrong.
@@ -798,6 +810,7 @@ module pcp5_uv #(parameter bit REGISTERED_U_LENGTH = 0) (
     always_ff @(posedge clk) if (!reset) begin
         assert (x_valid || d_esp == gpr[4]);
         assert (!x_valid || !(scalar_gpr_we || scalar_flags_we || advance_external));
+        assert (!HELD_BY_OWNER || issue_hold || !(redirect_valid || port_busy));
     end
 `endif
 endmodule
