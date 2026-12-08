@@ -254,11 +254,11 @@ module fes_de25_pc386_standard #(
     (* preserve, noprune, async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] cpu_hdmi_owns_sync = 2'b00;
     (* preserve, noprune *) reg suppress_presenter_pixel = 1'b0;
     always @(posedge pixel_clk) begin
+        // Keep stage 0 reset-free (matching hdmi_vsync_sync / hdmi_line16_sync) so Quartus recognizes a pure 2-FF synchronizer.
+        cpu_hdmi_owns_sync <= {cpu_hdmi_owns_sync[0], cpu_hdmi_owns_scanout};
         if (!pixel_reset_n) begin
-            cpu_hdmi_owns_sync <= 2'b00;
             suppress_presenter_pixel <= 1'b0;
         end else begin
-            cpu_hdmi_owns_sync <= {cpu_hdmi_owns_sync[0], cpu_hdmi_owns_scanout};
             suppress_presenter_pixel <= cpu_hdmi_owns_sync[1] && ui_active;
         end
     end
