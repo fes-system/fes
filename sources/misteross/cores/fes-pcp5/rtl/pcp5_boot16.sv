@@ -856,9 +856,9 @@ module pcp5_boot16 (
     logic [1:0] mul_size; // 0 = byte, 1 = word, 2 = dword
     logic mul_signed, mul_implicit, mul_negative;
     logic [2:0] mul_dest;
-    logic [4:0] mul_iteration;
     logic [31:0] mul_hi, mul_lo, mul_term, mul_left, mul_right;
-    wire [32:0] mul_add={1'b0,mul_hi} + (mul_lo[0] ? {1'b0,mul_term} : 33'd0);
+    // Registered magnitudes feed one hard multiplier with a registered product.
+    logic [63:0] mul_product;
     wire mul_has_high=mul_implicit && mul_size!=0;
     function automatic logic [31:0] mul_operand(input logic [31:0] v,
                                                 input logic [1:0] size, input logic sign_extend);
@@ -2274,18 +2274,14 @@ module pcp5_boot16 (
                     mul_negative<=mul_signed && (mul_x[31]^mul_y[31]);
                     mul_lo<=mul_signed && mul_x[31] ? -mul_x : mul_x;
                     mul_term<=mul_signed && mul_y[31] ? -mul_y : mul_y;
-                    mul_hi<=0; mul_iteration<=0; phase<=MUL_STEP;
+                    phase<=MUL_STEP;
                 end
                 MUL_STEP: begin
-                    {mul_hi,mul_lo}<={mul_add,mul_lo[31:1]};
-                    mul_iteration<=mul_iteration+1'b1;
-                    if (&mul_iteration) phase<=MUL_SIGN;
+                    mul_product<=mul_lo*mul_term;
+                    phase<=MUL_SIGN;
                 end
                 MUL_SIGN: begin
-                    if (mul_negative) begin
-                        mul_lo<=-mul_lo;
-                        mul_hi<=~mul_hi+32'(mul_lo==0);
-                    end
+                    {mul_hi,mul_lo}<=mul_negative ? -mul_product : mul_product;
                     phase<=MUL_WRITE_LOW;
                 end
                 MUL_WRITE_LOW,MUL_WRITE_HIGH: begin
