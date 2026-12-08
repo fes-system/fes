@@ -182,9 +182,13 @@ module pcp5_ram #(
     // Avalon, even while the I port waits for an instruction refill.
     wire d_lookup_available = state == IDLE ||
                              ((state == SEND_READ || state == WAIT_DATA) && !read_data_port);
-    wire read_hit = d_lookup_available && !data_response && d_valid && !d_write && d_hit;
-    wire early_hit = d_lookup_available && !second && !data_response &&
-                     d_early_read && !d_valid && d_early_match;
+    // A store waiting on the bus changes only its own line. A load from
+    // any other resident line need not wait for it.
+    wire beside_store = state == SEND_WRITE && !second;
+    wire read_hit = (d_lookup_available || (beside_store && d_line != bus_line)) &&
+                    !data_response && d_valid && !d_write && d_hit;
+    wire early_hit = (d_lookup_available || (beside_store && d_early_line != bus_line)) && !second &&
+                     !data_response && d_early_read && !d_valid && d_early_match;
     // The placed scalar design's worst path traversed instruction alignment,
     // the effective address, cached data shift and x87 operand conversion
     // inside one edge. A registered response ends the data path here.
@@ -247,8 +251,8 @@ module pcp5_ram #(
                         // A reset sweep owns both tag stores.
                     end else if (!data_response && d_valid && d_write) begin
                         state <= SEND_WRITE;
-                        // Data-port lookups wait for this write, so a line
-                        // found resident now is still resident when it lands.
+                        // No refill starts before this write lands, so a
+                        // line found resident now is still resident then.
                         store_resident <= d_hit && !snoop;
                         bus_detached <= d_detach;
                         bus_line <= d_line;

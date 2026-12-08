@@ -493,6 +493,35 @@ void paged_packet_store_then_load() {
           m.reg(3)==0x12345678 && m.reg(1)==1,"store followed by its load lost the stored value");
 }
 
+// A store held on the bus delays a load from its own line only.
+void paged_packet_load_beside_store() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000;
+    paged_packet_entry(m,start);
+    m.put(start,{0x8b,0x15,0xc0,0x70,0,0,                     // MOV EDX,[70C0h]: warm the other line
+                 0x40,0x40,0x40,0x40,                         // INC EAX four times
+                 0xc7,0x05,0x80,0x70,0,0,0x78,0x56,0x34,0x12, // MOV dword [7080h],12345678h
+                 0x8b,0x1d,0xc4,0x70,0,0,                     // MOV EBX,[70C4h]
+                 0x41,0xf4});                                 // INC ECX; HLT (diagnostic stop)
+    m.put_dword(0x7080,0xdeadbeef);
+    m.put_dword(0x70c0,0x0badf00d);
+    m.put_dword(0x70c4,0x600dcafe);
+    m.until([&]{return m.cpu.pc==start;});
+    const auto writes=m.writes;
+    m.block_writes=true;
+    m.until([&]{return m.cpu.av_write && m.cpu.av_wait;});
+    for (unsigned i=0;i<12;++i) m.tick();
+    check(m.cpu.av_write && m.ram[0x7080]==0xef && m.reg(3)==0x600dcafe && m.reg(2)==0x0badf00d,
+          "a load from another resident line waited for a held store");
+    // The guest may already have stopped with its store still on the bus.
+    m.block_writes=false;
+    m.until([&]{return bool(m.cpu.stopped);});
+    for (unsigned i=0;i<8;++i) m.tick();
+    check(m.cpu.stop_reason==1 && m.writes==writes+1 && m.ram[0x7080]==0x78 && m.reg(1)==1,
+          "held store was lost behind the load that passed it");
+}
+
 // A load whose line was read at its predicted set is answered on the first
 // clock of its handshake, so loads from one warm line retire one a clock.
 void paged_packet_load_chain() {
@@ -1743,6 +1772,7 @@ int main() {
         }
         paged_packet_store_then_load();
         paged_packet_load_chain();
+        paged_packet_load_beside_store();
         paged_packet_patch_branch_target(false); paged_packet_patch_branch_target(true);
         paged_packet_branch_page_end(false); paged_packet_branch_page_end(true);
         scalar_same_linear_mode_switch();
