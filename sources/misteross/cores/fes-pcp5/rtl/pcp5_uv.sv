@@ -91,6 +91,9 @@ module pcp5_uv #(
         logic rmw;
         // PUSH m: a read of the operand, then a store of it four bytes below ESP.
         logic pushm;
+        // The Pentium pairs this in neither pipe (PENTOPT section 8 and its
+        // instruction list), so it issues alone here too.
+        logic np;
         logic [7:0] reads;
         logic [3:0] cc;
     } decoded_t;
@@ -119,10 +122,11 @@ module pcp5_uv #(
         logic [7:0] op, modrm, sib;
         logic [1:0] mode;
         logic [2:0] rm, extension;
-        logic has_modrm, dest_rm, read_dst, read_src, operand_prefix;
+        logic has_modrm, dest_rm, read_dst, read_src, operand_prefix, displacement_field;
         logic [3:0] immediate_bytes, pos, modrm_end;
         logic [127:0] tail;
         d = '0;
+        displacement_field = 0;
         // U accepts only unprefixed register shifts. D1 shifts by one;
         // C1 takes its count from the byte immediately after ModR/M.
         d.shift_count = bytes[4] ? 5'd1 : bytes[20:16];
@@ -410,6 +414,7 @@ module pcp5_uv #(
             has_sib = mode != 3 && rm == 4;
             displacement_byte = mode == 1;
             displacement_dword = mode == 2 || (mode == 0 && (rm == 5 || (has_sib && sib[2:0] == 5)));
+            displacement_field = mode != 3 && (displacement_byte || displacement_dword);
             // SIB and disp8 each add one byte. Disp32 adds four and is
             // mutually exclusive with disp8, so it is an independent bit.
             address_bytes = {displacement_dword, has_sib && displacement_byte, has_sib ^ displacement_byte};
@@ -460,6 +465,13 @@ module pcp5_uv #(
             d.len = d.len + immediate_bytes;
         end
         if (operand_prefix) d.len = d.len + 1'b1;
+        // Not pairable on the Pentium: these operations, an instruction with
+        // both a displacement and an immediate, and TEST with an immediate
+        // unless it tests the accumulator in a register.
+        d.np = (d.op inside {SAHF_OP, LAHF_OP, SET_DF, LEAVE_FRAME, RET_NEAR, JMP_INDIRECT, CALL_INDIRECT,
+                             MOV_ZX, MOV_SX, SETCC, NOT_OP, NEG_OP, SIGN_EXTEND}) ||
+               (d.immediate && displacement_field) ||
+               (d.op == TEST_OP && d.immediate && (d.memory || d.dst != 0));
         if (read_dst) d.reads |= mask(reg_id(d.dst, d.byte_size));
         if (read_src) d.reads |= mask(reg_id(d.src, d.byte_size || d.byte_src));
         if (d.base_used) d.reads |= mask(d.base);
@@ -730,14 +742,14 @@ module pcp5_uv #(
         // second four bytes below the first.
         push_pair = u.stack_access && v.stack_access && u.op == MOV && u.store && u.dst != 4 &&
                     ((v.op == MOV && v.store && v.dst != 4) || v.op == CALL_NEAR);
-        pair_eligible = pair_enable && v.supported && !u.rmw && !v.rmw && !u.pushm && !v.pushm &&
+        pair_eligible = pair_enable && v.supported && !u.rmw && !v.rmw && !u.pushm && !v.pushm && !u.np && !v.np &&
                  (!(u.stack_access || v.stack_access) || stack_pair || pop_pair || push_pair) &&
                  !u.word_size &&
                  {1'b0,v.len} <= v_available &&
                  v.op != SHL && v.op != SHR && v.op != SAR && v.op != JMP_INDIRECT &&
                  (!(u.memory && v.memory) || load_pair || pop_pair || push_pair) && u.op != JCC && u.op != JMP && u.op != JMP_INDIRECT &&
                  !(u.writes_reg && (v.reads[ud] || (v.writes_reg && ud == vd))) &&
-                 !((v.op == ADC || v.op == SBB) && u.op != MOV && u.op != LEA);
+                 v.op != ADC && v.op != SBB;
         // A V memory operand requires non-memory U, so U's code-store
         // overlap check cannot affect this choice.
         memory_in_v = pair_eligible && v.memory && !u.memory;
