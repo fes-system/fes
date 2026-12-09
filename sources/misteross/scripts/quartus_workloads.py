@@ -61,7 +61,10 @@ def _source_tree(repo: Path, revision: str) -> str | None:
         for entry in entries:
             if not entry:
                 continue
-            metadata, path = entry.split(b"\t", 1)
+            try:
+                metadata, path = entry.split(b"\t", 1)
+            except ValueError:
+                return None
             if path != MEASUREMENT_LEDGER:
                 build_entries.append(metadata + b"\t" + path)
         if not build_entries:
