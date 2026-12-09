@@ -39,6 +39,7 @@ module fes_holly_bin (
     logic [4:0] slot_index;
     logic [20:0] sizes;
     logic [7:0] block_bytes;
+    logic [1:0] block_size_shift;
     logic [23:0] tile_head, new_block, new_cursor;
     logic intersects;
     logic [2:0] below_x, above_x, below_y, above_y, finite_triangle;
@@ -47,9 +48,13 @@ module fes_holly_bin (
     // A list's allocation size is fixed throughout a tile initialization or
     // strip walk. Capture it before either starts driving the scene port.
     always_ff @(posedge clk)
-        if (state == INIT_LIST || (state == IDLE && strip_valid))
+        if (state == INIT_LIST || (state == IDLE && strip_valid)) begin
             block_bytes <= 8'd16 << size_code;
-    assign tile_head = heads[list] + ((24'(ty) * (24'(xmax)+1) + 24'(tx)) * 24'(block_bytes));
+            block_size_shift <= size_code;
+        end
+    // ty, xmax and tx are at most 63, so the complete tile index is <= 4095.
+    wire [11:0] tile_index = 12'(ty) * (12'(xmax) + 12'd1) + 12'(tx);
+    assign tile_head = heads[list] + (24'(tile_index) << (4'd4 + {2'b0, block_size_shift}));
     assign new_block = sizes[20] ? next_opb - 24'(block_bytes) : next_opb;
     assign new_cursor = sizes[20] ? new_block : next_opb + 24'(block_bytes);
     // Each tile owns its initial block. Additional blocks cannot alias any
