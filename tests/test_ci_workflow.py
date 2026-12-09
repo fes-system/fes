@@ -158,7 +158,9 @@ class ParentWorkflowTests(unittest.TestCase):
             self.assertIn(text, job)
         # A failing family or PC/XT COM holds back only the cells that need it.
         self.assertNotIn("needs.pcxt-com.result == 'success'", job)
-        self.assertLess(job.index('run: rm -rf -- qualification'), job.index('path: qualification'))
+        # Sealed outputs are read-only, so the stale tree is made writable before removal.
+        self.assertLess(job.index('chmod -R u+w -- qualification'), job.index('rm -rf -- qualification'))
+        self.assertLess(job.index('rm -rf -- qualification'), job.index('path: qualification'))
         workflow = (root / 'check.yml').read_text()
         output = workflow.split('      producers_sha: ${{ needs.plan', 1)[1].split('\n', 1)[0]
         for text in ("needs.plan.outputs.sim_tier == 'full'", "needs.fpga-producer.result == 'success'"):
