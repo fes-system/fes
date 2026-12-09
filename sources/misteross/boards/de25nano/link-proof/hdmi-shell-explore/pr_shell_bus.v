@@ -28,7 +28,10 @@ module fes_hdmi_pr_shell_bus (
     (* preserve, dont_merge, noprune *) reg [31:0]  slot_rsp_data_q = 32'd0;
     (* preserve, dont_merge, noprune *) reg [127:0] slot_core_rsp_q = 128'd0;
 
-    wire gate = !pr_reset && !pr_frozen && pr_running;
+    // Keep slot request path open during PROBE and DRAIN (when pr_running == 0);
+    // isolate strictly on pr_reset or pr_frozen.
+    wire _unused_ok = &{1'b0, pr_running};
+    wire gate = !pr_reset && !pr_frozen;
 
     always @(posedge clk) begin
         req_q            <= gate ? pr_req : 1'b0;
