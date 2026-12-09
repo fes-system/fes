@@ -1345,7 +1345,8 @@ int main(int argc,char **argv) {
             Bytes code={0xbe,0,0x80,0xb9,count,0,pref,0xad};
             run(*ref,refbus,reset_fixture(code),Fixture::UnsupportedLods);
         }
-        // 16-bit protected-mode LODS is supported; the mode-controls group checks it against Bochs.
+        // 16-bit protected-mode LODS is a supported form, so it is not among
+        // these cases. No lockstep group yet checks it against Bochs.
         Counts port_io=run(*ref,refbus,port_io_fixture(),Fixture::PortIo);
         run(*ref,refbus,reset_fixture({0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0xef}),Fixture::UnsupportedIo);
         for (uint8_t string_op : {0x6c,0x6d,0x6e,0x6f}) {
