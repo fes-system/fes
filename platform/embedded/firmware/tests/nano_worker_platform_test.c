@@ -28,6 +28,18 @@ static uint64_t mpidr = 0x81000000ULL;
 static uint64_t sctlr;
 static unsigned release_locked = 1U;
 static unsigned lock_held;
+#if defined(FES_TEST_WORKER_MMU_SCOPE) && FES_TEST_WORKER_MMU_SCOPE
+static unsigned mmu_failed, mmu_scope_calls;
+int fes_nano_mmu_platform_scope(void)
+{
+    mmu_scope_calls++;
+    if (current_el != 12U || mpidr != 0x81000000ULL || mmu_failed) {
+        mmu_failed = 1U;
+        return 0;
+    }
+    return 1;
+}
+#endif
 
 uint64_t read_current_el(void) { return current_el; }
 uint64_t read_mpidr(void) { return mpidr; }
@@ -169,20 +181,38 @@ int main(void)
     assert(fes_nano_platform_worker_cpu_on_admit(0x81000200ULL) < 0);
     mpidr = 0x81000200ULL;
     assert(fes_nano_platform_worker_cpu_on_admit(0x300ULL) < 0);
+#if defined(FES_TEST_WORKER_MMU_SCOPE) && FES_TEST_WORKER_MMU_SCOPE
+    assert(!mmu_failed && !mmu_scope_calls);
+#endif
     mpidr = 0x81000000ULL;
     current_el = 8U;
     assert(fes_nano_platform_worker_cpu_on_admit(0x200ULL) < 0);
+#if defined(FES_TEST_WORKER_MMU_SCOPE) && FES_TEST_WORKER_MMU_SCOPE
+    assert(!mmu_failed && !mmu_scope_calls);
+#endif
     current_el = 12U;
     assert(!lock_held);
     cases++;
 
     /* Admit worker CPU 2 (0x200) and CPU 3 (0x300) from primary core 0. */
     assert(fes_nano_platform_worker_cpu_on_admit(0x200ULL) == 0);
+#if defined(FES_TEST_WORKER_MMU_SCOPE) && FES_TEST_WORKER_MMU_SCOPE
+    assert(!mmu_failed && mmu_scope_calls == 1U);
+#endif
     assert(fes_nano_platform_worker_cpu_authorized(0x200ULL) == 1);
     assert(fes_nano_platform_worker_cpu_authorized(0x300ULL) == 0);
     assert(fes_nano_platform_worker_cpu_authorized(0x100ULL) == 0);
     assert(fes_nano_platform_worker_cpu_authorized(0x000ULL) == 0);
     assert(fes_nano_platform_worker_cpu_authorized(0x400ULL) == 0);
+
+    /* Secondary caller on already-authorized worker CPU 2 still cannot call CPU_ON,
+     * and does NOT trigger or poison CPU 0's MMU scope. */
+    mpidr = 0x81000200ULL;
+    assert(fes_nano_platform_worker_cpu_on_admit(0x300ULL) < 0);
+#if defined(FES_TEST_WORKER_MMU_SCOPE) && FES_TEST_WORKER_MMU_SCOPE
+    assert(!mmu_failed && mmu_scope_calls == 1U);
+#endif
+    mpidr = 0x81000000ULL;
 
     /* Self-authorization only succeeds on authorized secondary CPUs at EL3. */
     mpidr = 0x81000000ULL;

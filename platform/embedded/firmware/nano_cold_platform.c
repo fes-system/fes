@@ -1232,11 +1232,14 @@ int fes_nano_platform_worker_cpu_on_admit(uint64_t target_mpidr)
     unsigned target_core=0;
     int result=-1;
     fes_nano_bridge_platform_lock();
-    if (GET_EL(read_current_el())==MODE_EL3 && FES_COLD_CPU_MODE() &&
+    /* Verify primary EL3 caller identity and target before FES_COLD_CPU_MODE(),
+     * which checks the primary-only MMU scope and latches FES_MMU_FAILED on
+     * any non-primary MPIDR observation. */
+    if (GET_EL(read_current_el())==MODE_EL3 &&
         fes_nano_cold_cpu_release_locked()==1 && capture_valid &&
         captured.core==MPIDR_AFFLVL1_VAL(read_mpidr()) &&
         worker_core_from_mpidr(target_mpidr,&target_core)==0 &&
-        target_core!=captured.core &&
+        target_core!=captured.core && FES_COLD_CPU_MODE() &&
         fes_nano_cold_allow_worker_cpu(&provider,target_core)==0) {
         result=0;
     }

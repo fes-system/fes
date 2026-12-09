@@ -68,30 +68,49 @@ class NanoWorkerCpuTests(unittest.TestCase):
             (inc / "common/debug.h").write_text(
                 "#include <stdio.h>\n#define NOTICE(...) ((void)0)\n"
             )
-            (inc / "fes_nano_cold_profile.h").write_text(
-                "#define FES_NANO_COLD_CHAIN {0x42,0x17}\n"
-                "#define FES_NANO_COLD_OWNER_SEED 17ULL\n"
-                "#define FES_NANO_WORKER_CPUS 1\n"
-            )
-            worker_bin = base / "nano_worker_platform_test"
-            r = subprocess.run(
-                cc_flags + [
-                    "-DFES_NANO_COLD_SERIAL=1", "-DFES_NANO_WORKER_CPUS=1",
-                    "-I" + str(inc),
-                    *(str(FW / name) for name in (
-                        "nano_cold_platform.c", "nano_cold.c", "nano_boot.c",
-                        "nano_bridges.c", "nano_bridge_sip.c", "nano_sd.c",
-                        "nano_mac.c", "nano_usb_service.c",
-                        "tests/nano_worker_platform_test.c",
-                    )),
-                    "-o", str(worker_bin),
-                ],
-                capture_output=True, text=True, check=False,
-            )
-            self.assertEqual(r.returncode, 0, r.stderr)
-            r = subprocess.run([str(worker_bin)], capture_output=True, text=True, check=False)
-            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
-            self.assertIn("PASS 6 host worker platform cases", r.stdout)
+            for mmu in (False, True):
+                flags = []
+                mode_header = base / "nano_cpu_mode.h"
+                plat_src = FW / "nano_cold_platform.c"
+                if mmu:
+                    mode_header.write_text(
+                        "#ifndef FES_NANO_CPU_MODE_H\n"
+                        "#define FES_NANO_CPU_MODE_H\n"
+                        "int fes_nano_mmu_platform_scope(void);\n"
+                        "#define FES_COLD_CPU_MODE() fes_nano_mmu_platform_scope()\n"
+                        "#define FES_COLD_CPU_MODE_FROM(value) fes_nano_mmu_platform_scope()\n"
+                        "#endif\n"
+                    )
+                    plat_src = base / "nano_cold_platform.c"
+                    plat_src.write_bytes((FW / "nano_cold_platform.c").read_bytes())
+                    flags = ["-DFES_TEST_WORKER_MMU_SCOPE=1"]
+                elif mode_header.exists():
+                    mode_header.unlink()
+                (inc / "fes_nano_cold_profile.h").write_text(
+                    "#define FES_NANO_COLD_CHAIN {0x42,0x17}\n"
+                    "#define FES_NANO_COLD_OWNER_SEED 17ULL\n"
+                    "#define FES_NANO_WORKER_CPUS 1\n"
+                )
+                worker_bin = base / ("nano_worker_platform_mmu_test" if mmu else "nano_worker_platform_test")
+                r = subprocess.run(
+                    cc_flags + flags + [
+                        "-DFES_NANO_COLD_SERIAL=1", "-DFES_NANO_WORKER_CPUS=1",
+                        "-I" + str(inc),
+                        str(plat_src),
+                        *(str(FW / name) for name in (
+                            "nano_cold.c", "nano_boot.c",
+                            "nano_bridges.c", "nano_bridge_sip.c", "nano_sd.c",
+                            "nano_mac.c", "nano_usb_service.c",
+                            "tests/nano_worker_platform_test.c",
+                        )),
+                        "-o", str(worker_bin),
+                    ],
+                    capture_output=True, text=True, check=False,
+                )
+                self.assertEqual(r.returncode, 0, r.stderr)
+                r = subprocess.run([str(worker_bin)], capture_output=True, text=True, check=False)
+                self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+                self.assertIn("PASS 6 host worker platform cases", r.stdout)
 
     def test_psci_worker_cpu_hooks_and_invalidation(self):
         fixture = r'''
