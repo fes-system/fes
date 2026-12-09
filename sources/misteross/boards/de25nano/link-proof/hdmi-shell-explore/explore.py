@@ -1317,14 +1317,110 @@ def cmd_stage_b2(args):
     print(md_text)
 
 
+def cmd_package_b2(args: argparse.Namespace) -> None:
+    """Convert Stage B2 PR outputs into a verified Linux HPS-first deployment bundle."""
+    import shutil
+
+    stage_b2_dir = args.stage_b2_dir.resolve()
+    src_project = stage_b2_dir / "scanout-base/combined/hps/project"
+    if not src_project.is_dir():
+        raise FileNotFoundError(f"missing Stage B2 HPS project directory: {src_project}")
+    src_qsf = src_project / "golden_top.qsf"
+    src_boot = src_project / "software/u-boot/spl/u-boot-spl-dtb.hex"
+    src_out = src_project / "output_files"
+    src_sof = src_out / "pr_base_b2.sof"
+    slot_names = (
+        "persona_idle_b2.slot0.rbf",
+        "persona_zx81_b2.slot0.rbf",
+        "persona_486sx_b2.slot0.rbf",
+    )
+    for req in (src_qsf, src_boot, src_sof, *(src_out / n for n in slot_names)):
+        if not req.is_file():
+            raise FileNotFoundError(f"missing Stage B2 input file: {req}")
+
+    output = args.output.resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    hps_work = output / "hps-work"
+    if hps_work.exists():
+        shutil.rmtree(hps_work)
+    work_proj = hps_work / "project"
+    (work_proj / "software/u-boot/spl").mkdir(parents=True, exist_ok=True)
+    shutil.copy2(src_qsf, work_proj / "golden_top.qsf")
+    shutil.copy2(src_boot, work_proj / "software/u-boot/spl/u-boot-spl-dtb.hex")
+    staged_sof = hps_work / "pr_base_b2.sof"
+    shutil.copy2(src_sof, staged_sof)
+
+    tools = resolve_quartus(args.quartus_root)
+    hps = load(BOARD / "hps/build.py", "explore_hps")
+    hps_meta = hps.linux_configuration_artifacts(
+        hps_work, tools["quartus_sh"], staged_sof, hps_initialization="HPS FIRST"
+    )
+
+    bundle_specs = [("pr_base_b2.core.rbf", "linux-static-base", hps_work / "linux-boot.core.rbf")]
+    for name in slot_names:
+        bundle_specs.append((name, "pr-slot0-persona", src_out / name))
+
+    artifacts = {}
+    pof_ref = None
+    for filename, role, src_path in bundle_specs:
+        dst_path = output / filename
+        shutil.copy2(src_path, dst_path)
+        pfg = inspect_pfg(
+            tools,
+            dst_path,
+            output,
+            output / f"package-b2-{dst_path.name.replace('.', '_')}",
+            check_integrity=True,
+        )
+        if pfg.get("integrity") != "OK":
+            raise RuntimeError(f"integrity check failed for {filename}: {pfg!r}")
+        pof = (pfg.get("region_id"), pfg.get("hash"))
+        if not pof[0] or not pof[1]:
+            raise RuntimeError(f"missing POF0 metadata for {filename}: {pfg!r}")
+        if pof_ref is None:
+            pof_ref = pof
+        elif pof != pof_ref:
+            raise RuntimeError(f"POF0 mismatch for {filename}: {pof!r} != {pof_ref!r}")
+        artifacts[filename] = {
+            "role": role,
+            "size_bytes": dst_path.stat().st_size,
+            "sha256": sha(dst_path.read_bytes()),
+            "device": pfg.get("device"),
+            "region_id": pfg["region_id"],
+            "hash": pfg["hash"],
+            "integrity": pfg["integrity"],
+        }
+
+    manifest = {
+        "stage": "B2-linux-bundle",
+        "stage_b2_dir": str(stage_b2_dir),
+        "quartus": tools["version"],
+        "hps_initialization": hps_meta["hps_initialization"],
+        "bootloader_sha256": hps_meta["bootloader_sha256"],
+        "source_sof_sha256": hps_meta["compiled_sof_sha256"],
+        "pof0": {"region_id": pof_ref[0], "hash": pof_ref[1]},
+        "csr_offsets": {
+            "fes_pr_control": "0x10700",
+            "fes_pr_bridge_computer": "0x10300",
+            "fes_pr_bridge_win_ctrl": "0x10500",
+        },
+        "artifacts": artifacts,
+    }
+    (output / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    print(json.dumps(manifest, indent=2))
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest="cmd", required=True)
-    for name in ("stage-a1", "stage-a2", "probe-expand", "stage-b1", "stage-b2"):
+    for name in ("stage-a1", "stage-a2", "probe-expand", "stage-b1", "stage-b2", "package-b2"):
         sp = sub.add_parser(name)
         sp.add_argument("--output", required=True, type=Path)
-        sp.add_argument("--vendor-archive", type=Path)
         sp.add_argument("--quartus-root", type=Path)
+        if name == "package-b2":
+            sp.add_argument("--stage-b2-dir", required=True, type=Path)
+            continue
+        sp.add_argument("--vendor-archive", type=Path)
         if name == "stage-a2":
             sp.add_argument("--placement", required=True)
             sp.add_argument("--routing", required=True)
@@ -1349,8 +1445,10 @@ def main() -> int:
         cmd_probe_expand(args)
     elif args.cmd == "stage-b1":
         cmd_stage_b1(args)
-    else:
+    elif args.cmd == "stage-b2":
         cmd_stage_b2(args)
+    else:
+        cmd_package_b2(args)
     return 0
 
 
