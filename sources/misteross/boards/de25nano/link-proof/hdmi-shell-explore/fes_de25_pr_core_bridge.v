@@ -62,7 +62,8 @@ module fes_de25_pr_core_bridge #(
     output wire         slot_win_waitrequest,
     (* preserve, dont_merge, noprune *) output reg  [127:0] slot_win_readdata = 128'd0,
     (* preserve, dont_merge, noprune *) output reg          slot_win_readdatavalid = 1'b0,
-    (* preserve, dont_merge, noprune *) output reg          slot_win_writeresponsevalid = 1'b0
+    (* preserve, dont_merge, noprune *) output reg          slot_win_writeresponsevalid = 1'b0,
+    (* preserve, dont_merge, noprune *) output reg          slot_grant_valid = 1'b0
 );
     assign computer_waitrequest = 1'b0;
     assign win_ctrl_waitrequest = 1'b0;
@@ -138,6 +139,7 @@ module fes_de25_pr_core_bridge #(
             slot_win_readdata          <= 128'd0;
             slot_win_readdatavalid     <= 1'b0;
             slot_win_writeresponsevalid<= 1'b0;
+            slot_grant_valid           <= 1'b0;
             computer_readdata          <= 32'd0;
             computer_readdatavalid     <= 1'b0;
             computer_writeresponsevalid<= 1'b0;
@@ -160,6 +162,7 @@ module fes_de25_pr_core_bridge #(
             slot_win_readdata           <= pr_frozen_q ? 128'd0 : win_readdata;
             slot_win_readdatavalid      <= !pr_frozen_q && win_readdatavalid;
             slot_win_writeresponsevalid <= !pr_frozen_q && win_writeresponsevalid;
+            slot_grant_valid            <= !pr_frozen_q && grant_valid;
 
             // Skid buffer toward F2SDRAM
             if (!cmd_valid_q || !win_waitrequest) begin

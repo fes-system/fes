@@ -108,6 +108,6 @@ add_interface_port pr_freeze pr_frozen frozen Input 1
 add_interface slot conduit end
 set_interface_property slot associatedClock clk
 set_interface_property slot associatedReset reset
-foreach {port direction width} {slot_gpo Output 32 slot_gpi Input 32 slot_win_address Input 28 slot_win_burstcount Input 8 slot_win_read Input 1 slot_win_write Input 1 slot_win_writedata Input 128 slot_win_byteenable Input 16 slot_win_waitrequest Output 1 slot_win_readdata Output 128 slot_win_readdatavalid Output 1 slot_win_writeresponsevalid Output 1} {
+foreach {port direction width} {slot_gpo Output 32 slot_gpi Input 32 slot_win_address Input 28 slot_win_burstcount Input 8 slot_win_read Input 1 slot_win_write Input 1 slot_win_writedata Input 128 slot_win_byteenable Input 16 slot_win_waitrequest Output 1 slot_win_readdata Output 128 slot_win_readdatavalid Output 1 slot_win_writeresponsevalid Output 1 slot_grant_valid Output 1} {
     add_interface_port slot $port $port $direction $width
 }
