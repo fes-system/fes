@@ -113,10 +113,11 @@ module pcp5_at_cpu #(
     // At a page/context transition, an older packet cannot provide
     // permission for the new head. The existing claim bypass still lets a
     // bus operand already accepted by the machine finish.
-    // Executable fetch is already classified and not MMIO. For the staged
-    // front, check IRQ eligibility in parallel with that fetch check. PIC
-    // acknowledgement still uses the fully qualified architectural boundary.
-    wire front_irq = FETCH_PIPELINE ? irq_eligible : irq_boundary;
+    // Block decode for an eligible request in parallel with the fetch
+    // check, not after it: a head fetched from MMIO stops the CPU anyway,
+    // so whether its decode is blocked changes nothing. PIC acknowledgement
+    // still uses the fully qualified architectural boundary.
+    wire front_irq = irq_eligible;
     // A boundary exists only once integer execute is empty. Stop decode for
     // an enabled request so a continuous packet stream still presents one.
     wire irq_drain = flat_active && intr && eflags[9] && !irq_shadow && !hold;
