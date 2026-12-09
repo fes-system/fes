@@ -79,7 +79,7 @@ module pcp5_system_exec (
     logic [31:0] ds_limit, bounded_offset;
     logic [6:0] bounded_size;
     logic bounded_x87, fp_mem_ss, fp_mem_valid, flat_discard;
-    logic handoff, boot_stop, boot_retire, flat_stop, boot_boundary, fast_fp_busy, wide_operand_active, flat_fp_unavailable;
+    logic handoff, handoff_next, boot_stop, boot_retire, flat_stop, boot_boundary, fast_fp_busy, wide_operand_active, flat_fp_unavailable;
     logic fp_error_pending, flat_fp_error_wait;
     logic [1:0] boot_reason, flat_reason, flat_retire;
     logic gpr_we, flags_we;
@@ -97,6 +97,9 @@ module pcp5_system_exec (
                            |to_code_end[31:5] ? 6'd32 :
                            {1'b0,to_code_end[4:0]} + 6'd1;
     logic front_claimed, flat_start, flat_finish, flat_pair, flat_fp, integer_busy, fp_owner;
+    // The fast engine resumes on the clock a reclaimed instruction retires,
+    // rather than a clock later when the scalar sequencer reports it.
+    wire resume = handoff || handoff_next;
     // A REP MOVSD admission in the fast engine. It claims no head, and the
     // registers it owns are architectural only once it has written them back.
     logic string_plain, string_plain_q, string_busy, string_partial;
@@ -288,11 +291,28 @@ module pcp5_system_exec (
 
     // Invalidation can precede completion by several cycles. Drop the
     // unissued head immediately without tearing down a claimed operand.
+`ifdef PCP5_HIGH_CLOCK
+    wire resume_head = 1'b0;
+`else
+    // The fast engine resumes at the instruction the window already shows
+    // the scalar sequencer, so that is its head on its first clock.
+    wire resume_head = !flat_active && resume;
+`endif
+    wire [32:0] to_resume_end = {1'b0,cs_limit} - {1'b0,handoff_pc};
+    wire [4:0] resume_room = to_resume_end[32] ? 5'd0 : |to_resume_end[31:4] ? 5'd16 : to_resume_end[4:0] + 5'd1;
     always_ff @(posedge clk) begin
-        if (reset || !flat_active || reclaim) begin
+        if (reset || reclaim || (!flat_active && !resume_head)) begin
             head_valid <= 0;
             front_claimed <= 0;
             if (reset) head_length <= 4'd1;
+        end else if (!flat_active) begin
+            front_claimed <= 0;
+            head_valid <= !front_block && !fetch_invalidate && live_counts[0] != 0;
+            head_eip <= handoff_pc;
+            head_bytes <= insn_window[127:0];
+            head_count <= live_counts[0];
+            head_room <= resume_room;
+            head_length <= live_lengths[0];
         end else begin
             if (flat_finish) front_claimed <= 0;
             else if (flat_start) front_claimed <= 1;
@@ -363,7 +383,7 @@ module pcp5_system_exec (
     end
     always_ff @(posedge clk) begin
         if (reset || reclaim) flat_active <= 0;
-        else if (handoff) flat_active <= 1;
+        else if (resume) flat_active <= 1;
     end
     always_ff @(posedge clk) begin
         if (reset) begin flat_shadow<=0; flat_stopped<=0; end
@@ -372,7 +392,7 @@ module pcp5_system_exec (
             if (flat_stop && !flat_fp_error_wait) flat_stopped<=1;
         end else begin
             flat_stopped<=0;
-            if (handoff) flat_shadow<=boot_shadow;
+            if (resume) flat_shadow<=boot_shadow;
         end
     end
     assign irq_shadow = flat_active ? flat_shadow && flat_retire==0 : boot_shadow;
@@ -465,15 +485,22 @@ module pcp5_system_exec (
     logic flat_target_valid;
     assign fetch_target_valid = flat_active && flat_target_valid;
     assign fetch_required = flat_active ? (front_visible && flat_need <= front_room ? flat_need : 5'd0) : scalar_need;
+`ifdef PCP5_HIGH_CLOCK
+    wire packet_reclaim = 1'b0;
+`else
+    // The head the fast engine stopped at is the window's live instruction
+    // on the clock of the reclaim, so the sequencer starts with its packet.
+    wire packet_reclaim = flat_active && reclaim;
+`endif
     always_ff @(posedge clk) begin
-        if (reset || flat_active) begin
+        if (reset || (flat_active && !packet_reclaim)) begin
             packet_valid <= 0;
             io_held <= 0;
         end else begin
             io_held <= io_valid && !io_ready;
-            if (!matching_packet || boot_retire || (boot_boundary && !io_held && boot_extent_changed)) begin
+            if (flat_active || !matching_packet || boot_retire || (boot_boundary && !io_held && boot_extent_changed)) begin
                 packet_valid <= boot_live_count != 0;
-                packet_pc <= boot_fetch;
+                packet_pc <= fetch_addr;
                 boot_count <= boot_live_count;
                 boot_bytes <= insn_bytes;
                 packet_mode <= boot_mode;
@@ -509,7 +536,7 @@ module pcp5_system_exec (
         .mem_valid(boot_mem),.mem_write(boot_store),.mem_write_intent(boot_write_intent),.mem_lock,
         .mem_user(boot_mem_user),.mem_be(boot_be),.mem_span(boot_span),.mem_addr(boot_addr),.mem_wdata(boot_wdata),
         .mem_ready(mem_late_ready),.mem_fault,.mem_rdata(mem_late_rdata),.io_valid,.io_write,.io_port,.io_size,.io_wdata,.io_ready,.io_rdata,
-        .stopped(boot_stop),.boundary(boot_boundary),.stop_reason(boot_reason),.retired(boot_retire),.handoff,.flat_pc(handoff_pc),
+        .stopped(boot_stop),.boundary(boot_boundary),.stop_reason(boot_reason),.retired(boot_retire),.handoff,.handoff_next,.flat_pc(handoff_pc),
         .cs,.ds_sel,.ss_sel,.ip(boot_ip),.cr0,.cr2(),.cr3,.cr4,.tlb_flush,
         .cs_base,.cs_limit,.ds_base,.ds_limit,.bounded_x87,.string_plain,.ss_base(),.ds_full(),.ss_full()
     );
@@ -524,7 +551,7 @@ module pcp5_system_exec (
         .scalar_active(!flat_active),.scalar_read_a(read_a),.scalar_read_b(read_b),
         .scalar_a(operand_a),.scalar_b(operand_b),.scalar_gpr_we(gpr_we),.scalar_flags_we(flags_we),
         .scalar_gpr_addr(write_reg),.scalar_gpr_data(write_data),.scalar_flags_data(write_flags),
-        .redirect_valid(handoff && !flat_active),.redirect_pc(handoff_pc),.insn_bytes(front_bytes),
+        .redirect_valid(resume && !flat_active),.redirect_pc(handoff_pc),.insn_bytes(front_bytes),
         .registered_u_length(front_u_length),.packet_start(flat_start),.packet_finish(flat_finish),
         .packet_pair(flat_pair),.packet_fp(flat_fp),.packet_fp_length(flat_fp_length),
         .registered_fp_geometry(selected_fp_geometry),

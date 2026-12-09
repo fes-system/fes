@@ -644,6 +644,231 @@ void paged_load_behind_mispredict(unsigned pad) {
           "a load behind a mispredicted branch was requested or the taken path was lost");
 }
 
+// Whatever a pair behind a mispredicted branch would have moved stays put:
+// no register, stack pointer, memory dword or page-table bit changes.
+void paged_pair_behind_mispredict(unsigned pad, unsigned kind) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000;
+    paged_packet_entry(m,start);
+    m.put_dword(0xa020,0x8003);                          // linear 8000h: present, never accessed
+    std::vector<uint8_t> code={0xbe,0,0x80,0,0,0xbf,0,0x70,0,0,0xbc,0x10,0x80,0,0, // ESI=8000h EDI=7000h ESP=8010h
+                               0xbb,0x11,0,0,0,0xbd,0x22,0,0,0};                   // EBX=11h EBP=22h
+    for (unsigned n=0;n<pad;++n) code.push_back(0x90);
+    static const std::vector<uint8_t> wrong[]={
+        {0x8b,0x1e,0x8b,0x6e,0x04},                      // MOV EBX,[ESI]; MOV EBP,[ESI+4]
+        {0x5b,0x5d},                                     // POP EBX; POP EBP
+        {0x53,0x55},                                     // PUSH EBX; PUSH EBP
+        {0x89,0x1e,0x89,0x6e,0x04},                      // MOV [ESI],EBX; MOV [ESI+4],EBP
+        {0x53,0xe8,0,0,0,0}};                            // PUSH EBX; CALL next
+    const auto &body=wrong[kind];
+    code.insert(code.end(),{0x8b,0x17,0x85,0xc0,0x74,uint8_t(body.size()+1)}); // MOV EDX,[EDI]; TEST EAX,EAX; JZ over
+    code.insert(code.end(),body.begin(),body.end());
+    code.push_back(0xf4);
+    code.insert(code.end(),{0x8b,0x0f,0xf4});            // over: MOV ECX,[EDI]; HLT
+    std::copy(code.begin(),code.end(),m.ram.begin()+start);
+    m.put_dword(0x7000,0x600d600d);
+    for (unsigned at=0x8000;at<0x8020;at+=4) m.put_dword(at,0xbad00000+at);
+    for (unsigned clock=0;clock<600 && !m.cpu.stopped;++clock) m.tick();
+    bool memory=true;
+    for (unsigned at=0x8000;at<0x8020;at+=4) memory=memory && m.dword(at)==0xbad00000+at;
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && m.cpu.pc==start+code.size()-1 && m.reg(1)==0x600d600d &&
+          m.reg(2)==0x600d600d && m.reg(3)==0x11 && m.reg(5)==0x22 && m.reg(4)==0x8010 && memory &&
+          m.dword(0xa020)==0x8003,"a pair behind a mispredicted branch had an effect");
+}
+
+// An instruction the scalar sequencer runs for the fast engine: the fast
+// engine has the next packet in execute three clocks after it retires.
+void paged_scalar_excursion() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000, passes=6;
+    paged_packet_entry(m,start);
+    m.put(start,{0xb9,passes,0,0,0,0xb8,1,0,0,0,         // MOV ECX,passes; MOV EAX,1
+                 0x43,0x42,0xd3,0xe0,0x47,0x45,          // INC EBX; INC EDX; SHL EAX,CL; INC EDI; INC EBP
+                 0x49,0x75,0xf7,0xf4});                  // DEC ECX; JNZ loop; HLT
+    m.until([&]{return m.cpu.pc==start;});
+    std::vector<unsigned> retired_at;
+    for (unsigned clock=0;clock<600 && !m.cpu.stopped;++clock) {
+        m.tick();
+        for (unsigned n=0;n<m.cpu.retire_count;++n) retired_at.push_back(clock);
+    }
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && retired_at.size()==2+7*passes &&
+          m.reg(0)==1u<<(6+5+4+3+2+1) && m.reg(3)==passes,"scalar excursions retired the wrong instructions");
+    const unsigned shift=2+7*3+2;                        // the fourth pass's SHL
+    std::cout<<"scalar excursion: "<<retired_at[shift]-retired_at[shift-1]<<" clock(s) in, "
+             <<retired_at[shift+1]-retired_at[shift]<<" out\n";
+    // The high-clock profile stages the sequencer's packet and operands.
+    check(retired_at[shift]-retired_at[shift-1]==(m.cpu.high_clock ? 4u : 2u),
+          "a scalar instruction waited for execute to stand empty or for its packet");
+    check(retired_at[shift+1]-retired_at[shift]==(m.cpu.high_clock ? 4u : 3u),
+          "the fast engine resumed late after a scalar instruction");
+}
+// A scalar instruction directly behind stores reads what they wrote, and
+// one behind a faulting load is not run.
+void paged_scalar_behind_memory(unsigned pad) {
+    constexpr unsigned start=0x3000;
+    {
+        Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0x66,0xea,0,1,0,0,8,0});
+        paged_packet_entry(m,start);
+        std::vector<uint8_t> code={0xbe,0,0x70,0,0,0xbc,0,0x78,0,0,0xb8,5,0,0,0,0xba,7,0,0,0}; // ESI=7000h ESP=7800h EAX=5 EDX=7
+        for (unsigned n=0;n<pad;++n) code.push_back(0x90);
+        code.insert(code.end(),{0x89,0x06,0x83,0x06,0x01,        // MOV [ESI],EAX; ADD dword [ESI],1
+                                0x8b,0x3e,                       // MOV EDI,[ESI]
+                                0x50,0x52,0x83,0x04,0x24,0x01,   // PUSH EAX; PUSH EDX; ADD dword [ESP],1
+                                0x5b,0x5d,0xf4});                // POP EBX; POP EBP; HLT
+        std::copy(code.begin(),code.end(),m.ram.begin()+start);
+        for (unsigned clock=0;clock<800 && !m.cpu.stopped;++clock) m.tick();
+        check(m.cpu.stopped && m.cpu.stop_reason==1 && m.cpu.pc==start+code.size()-1 && m.reg(7)==6 &&
+              m.reg(3)==8 && m.reg(5)==5 && m.reg(4)==0x7800 && m.dword(0x7000)==6,
+              "a scalar instruction behind stores lost them");
+    }
+    {
+        Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0x66,0xea,0,1,0,0,8,0});
+        paged_packet_entry(m,start);
+        std::vector<uint8_t> code={0xbb,1,0,0,0,0xb9,4,0,0,0};   // EBX=1 ECX=4
+        for (unsigned n=0;n<pad;++n) code.push_back(0x90);
+        const unsigned load=code.size()+1;
+        code.insert(code.end(),{0x43,0xa1,0,0x40,0,0,            // INC EBX; MOV EAX,[4000h] (absent)
+                                0xd3,0xe3,0xf4});                // SHL EBX,CL; HLT
+        std::copy(code.begin(),code.end(),m.ram.begin()+start);
+        for (unsigned clock=0;clock<800 && !m.cpu.stopped;++clock) m.tick();
+        check(m.cpu.stopped && m.cpu.stop_reason==2 && m.cpu.pc==start+load && m.reg(3)==2,
+              "a scalar instruction ran behind a faulting load");
+    }
+    for (unsigned kind=0;kind<4;++kind) {
+        const bool indirect=kind&1, undefined=kind&2;
+        Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0x66,0xea,0,1,0,0,8,0});
+        paged_packet_entry(m,start);
+        std::vector<uint8_t> code={0xbb,1,0,0,0,0xb9,4,0,0,0,0xbe,0,0,0,0}; // EBX=1 ECX=4 ESI=over
+        for (unsigned n=0;n<pad;++n) code.push_back(0x90);
+        if (indirect) code.insert(code.end(),{0x43,0xff,0xe6});  // INC EBX; JMP ESI
+        else code.insert(code.end(),{0x85,0xc0,0x74,0x03});      // TEST EAX,EAX; JZ over (taken, predicted not)
+        if (undefined) code.insert(code.end(),{0x0f,0x0b,0xf4}); // UD2; HLT
+        else code.insert(code.end(),{0xd3,0xe3,0xf4});           // SHL EBX,CL; HLT
+        const unsigned over=start+code.size();
+        code[11]=uint8_t(over); code[12]=uint8_t(over>>8);
+        code.insert(code.end(),{0xba,1,0,0,0,0xf4});             // over: MOV EDX,1; HLT
+        std::copy(code.begin(),code.end(),m.ram.begin()+start);
+        for (unsigned clock=0;clock<800 && !m.cpu.stopped;++clock) m.tick();
+        check(m.cpu.stopped && m.cpu.stop_reason==1 && m.cpu.pc==start+code.size()-1 &&
+              m.reg(3)==(indirect ? 2u : 1u) && m.reg(2)==1,"a scalar instruction ran behind a transfer away from it");
+    }
+}
+// The fast engine stores into the scalar instruction directly behind it.
+void paged_store_into_scalar(unsigned pad, bool alias) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000;
+    paged_packet_entry(m,start);
+    std::vector<uint8_t> code={0xbe,0,0x70,0,0};         // MOV ESI,7000h
+    for (unsigned n=0;n<pad;++n) code.push_back(0x90);
+    const unsigned field=(alias ? 0x6000 : start)+code.size()+7+2;
+    code.insert(code.end(),{0xc6,0x05,uint8_t(field),uint8_t(field>>8),0,0,0x05,   // MOV byte [field],5
+                            0x83,0x06,0x01,0xf4});                                  // ADD dword [ESI],1; HLT
+    std::copy(code.begin(),code.end(),m.ram.begin()+start);
+    m.put_dword(0x7000,0x100);
+    for (unsigned clock=0;clock<600 && !m.cpu.stopped;++clock) m.tick();
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && m.cpu.pc==start+code.size()-1 && m.dword(0x7000)==0x105,
+          "the scalar sequencer ran an instruction older than the store into it");
+}
+// The scalar instruction reloads CR3 after the code page's entry has moved:
+// the fast engine resumes in the page the new translation names.
+void paged_resume_after_flush(unsigned pad) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000;
+    paged_packet_entry(m,start);
+    m.put_dword(0xa028,0xa063);                          // the page table at its own address
+    std::vector<uint8_t> code;
+    for (unsigned n=0;n<pad;++n) code.push_back(0x90);
+    code.insert(code.end(),{0xc7,0x05,0x0c,0xa0,0,0,0x63,0xb0,0,0,  // MOV dword [A00Ch],B063h
+                            0x0f,0x20,0xd8,0x0f,0x22,0xd8});        // MOV EAX,CR3; MOV CR3,EAX
+    const unsigned after=code.size();
+    code.insert(code.end(),{0xbb,1,0,0,0,0xf4});         // MOV EBX,1; HLT
+    std::copy(code.begin(),code.end(),m.ram.begin()+start);
+    const std::vector<uint8_t> moved={0xbb,2,0,0,0,0xf4};
+    std::copy(moved.begin(),moved.end(),m.ram.begin()+0xb000+after);
+    for (unsigned clock=0;clock<800 && !m.cpu.stopped;++clock) m.tick();
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && m.cpu.pc==start+code.size()-1 && m.reg(3)==2,
+          "the fast engine resumed in the page an older translation named");
+}
+// The fast engine resumes after a scalar instruction at each distance below
+// a byte-granular-ended code limit; the code room it takes there must let
+// the instructions that fit run.
+void paged_resume_near_code_limit(unsigned distance) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned limit=0x3fff;
+    const unsigned resume=limit-distance, start=resume-12;
+    paged_packet_entry(m,start);
+    m.put(0x308,{0x03,0x00,0,0,0,0x9a,0xc0,0});              // code limit 3FFFh (4 KiB granular)
+    m.put(start,{0xb8,1,0,0,0,0xb9,1,0,0,0,0xd3,0xe0,      // MOV EAX,1; MOV ECX,1; SHL EAX,CL
+                 0x42,0xf4});                              // resume: INC EDX; HLT
+    m.until([&]{return m.cpu.pc==start;});
+    const auto edx=m.reg(2);
+    for (unsigned clock=0;clock<600 && !m.cpu.stopped;++clock) m.tick();
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && m.cpu.pc==resume+1 && m.reg(0)==2 && m.reg(2)==edx+1,
+          "the fast engine resumed with the wrong code room below the limit");
+}
+// An instruction the fast engine resumes at that crosses the code limit is
+// not run.
+void paged_resume_across_code_limit(unsigned distance) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned limit=0x3fff;
+    const unsigned resume=limit-distance, start=resume-12;
+    paged_packet_entry(m,start);
+    m.put(0x308,{0x03,0x00,0,0,0,0x9a,0xc0,0});              // code limit 3FFFh (4 KiB granular)
+    m.put(start,{0xb8,1,0,0,0,0xb9,1,0,0,0,0xd3,0xe0,      // MOV EAX,1; MOV ECX,1; SHL EAX,CL
+                 0xbb,0x44,0x33,0x22,0x11});               // resume: MOV EBX,11223344h, past the limit
+    m.until([&]{return m.cpu.pc==start;});
+    const auto ebx=m.reg(3);
+    for (unsigned clock=0;clock<600 && !m.cpu.stopped;++clock) m.tick();
+    check(m.cpu.stopped && m.cpu.stop_reason==3 && m.cpu.pc==resume && m.reg(0)==2 && m.reg(3)==ebx,
+          "the fast engine resumed at an instruction that crosses the code limit");
+}
+// A DMA write changes the instruction the fast engine resumes at after a
+// scalar instruction, requested on each clock around the excursion.
+void dma_into_resume_head(unsigned at) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000, resume=start+12;
+    paged_packet_entry(m,start);
+    m.put(start,{0xb8,1,0,0,0,0xb9,1,0,0,0,0xd3,0xe0,      // MOV EAX,1; MOV ECX,1; SHL EAX,CL
+                 0xbb,0x11,0x22,0x33,0x44,0xf4});          // resume: MOV EBX,44332211h; HLT
+    m.until([&]{return m.cpu.pc==start;});
+    const auto ebx=m.reg(3);
+    unsigned accepted=~0u, written=~0u;
+    for (unsigned clock=0;clock<600 && !m.cpu.stopped;++clock) {
+        if (clock==at) { m.cpu.dma_addr=resume+1; m.cpu.dma_wdata=0x55; m.cpu.dma_write=1; m.cpu.dma_valid=1; }
+        m.tick();
+        if (m.dma_accepted) { m.cpu.dma_valid=0; accepted=clock; }
+        if (written==~0u && m.reg(3)!=ebx) written=clock;
+    }
+    // A write accepted before the instruction completes is what it runs.
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && m.cpu.pc==resume+5 &&
+          m.reg(3)==(accepted<written ? 0x44332255u : 0x44332211u),
+          "the fast engine resumed at an instruction older than a DMA write into it");
+}
+// The scalar instruction stores into the instruction the fast engine
+// resumes at, through its own address or an alias of its page.
+void paged_scalar_store_ahead(unsigned pad, bool alias) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000;
+    paged_packet_entry(m,start);
+    std::vector<uint8_t> code;
+    for (unsigned n=0;n<pad;++n) code.push_back(0x90);
+    const unsigned field=(alias ? 0x6000 : start)+code.size()+7+1;
+    code.insert(code.end(),{0x83,0x05,uint8_t(field),uint8_t(field>>8),0,0,0x01,   // ADD dword [field],1
+                            0xbb,0x10,0x32,0x54,0x76,0xf4});                        // MOV EBX,76543210h; HLT
+    std::copy(code.begin(),code.end(),m.ram.begin()+start);
+    for (unsigned clock=0;clock<600 && !m.cpu.stopped;++clock) m.tick();
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && m.cpu.pc==start+code.size()-1 && m.reg(3)==0x76543211,
+          "the fast engine resumed at an instruction older than the scalar store into it");
+}
+
 void paged_packet_branch_page_end(bool taken) {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
@@ -2845,8 +3070,17 @@ int main() {
         paged_packet_redirect_crossing();
         paged_target_stores();
         paged_load_behind_branch();
+        paged_scalar_excursion();
+        for (unsigned at=0;at<40;++at) dma_into_resume_head(at);
+        for (unsigned distance=1;distance<40;++distance) paged_resume_near_code_limit(distance);
+        for (unsigned distance=0;distance<4;++distance) paged_resume_across_code_limit(distance);
+        for (unsigned pad=0;pad<16;++pad) paged_resume_after_flush(pad);
+        for (unsigned pad=0;pad<20;++pad) for (bool alias : {false,true}) paged_store_into_scalar(pad,alias);
+        for (unsigned pad=0;pad<4;++pad) paged_scalar_behind_memory(pad);
+        for (unsigned pad=0;pad<20;++pad) for (bool alias : {false,true}) paged_scalar_store_ahead(pad,alias);
         paged_load_pair_behind_branch();
         for (unsigned pad=0;pad<4;++pad) paged_load_behind_mispredict(pad);
+        for (unsigned pad=0;pad<4;++pad) for (unsigned kind=0;kind<5;++kind) paged_pair_behind_mispredict(pad,kind);
         paged_straddling_transfers();
         paged_packet_line_crossing();
         x87_instruction_clocks();

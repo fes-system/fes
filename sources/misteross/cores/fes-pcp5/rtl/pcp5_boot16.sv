@@ -256,6 +256,7 @@ module pcp5_boot16 (
     input wire io_ready,
     input wire [31:0] io_rdata,
     output logic stopped, handoff, retired,
+    output wire handoff_next,              // handoff rises on the next clock
     output wire boundary,
     output logic [1:0] stop_reason,
     output wire [31:0] flat_pc,
@@ -450,7 +451,6 @@ module pcp5_boot16 (
     function automatic logic [31:0] stack_pointer(input logic [31:0] old, next);
         return stack_addr32 ? next : {old[31:16],next[15:0]};
     endfunction
-`ifdef PCP5_HIGH_CLOCK
     function automatic logic stack_end_fault(input logic [31:0] offset, limit,
                                               input logic expand_down, addr32, wide_access);
         // Move the span adjustment off the late phase-selected offset.
@@ -482,7 +482,17 @@ module pcp5_boot16 (
                                              limit!=0 && offset<=limit-32'd1);
         end
     endfunction
-`endif
+    // Whether a 16-bit offset plus span passes the top of a 64 KiB segment,
+    // compared against the span rather than after adding it to the offset.
+    function automatic logic past16(input logic [15:0] offset, input logic [16:0] span);
+        return {1'b0,offset} > 17'h10000-span;
+    endfunction
+    function automatic logic sequential_ip16_fault(input logic [15:0] origin, input logic [4:0] size);
+        logic [5:0] tail_sum;
+        tail_sum={1'b0,origin[4:0]}+{1'b0,size};
+        // An instruction may end exactly at the boundary, but not cross it.
+        return (&origin[15:5]) && tail_sum[5] && (|tail_sum[4:0]);
+    endfunction
     logic [7:0] int_vector;
     logic hardware_interrupt, processor_exception, page_exception, interrupt_during_rep, sti_shadow, ss_shadow;
     logic [15:0] exception_code;
@@ -497,12 +507,14 @@ module pcp5_boot16 (
     wire all_access=phase==PUSH_ALL || phase==POP_ALL_READ;
     wire [31:0] all_step=all_wide ? 32'd4 : 32'd2;
     wire [31:0] all_offset=stack_offset(phase==PUSH_ALL ? stack_cursor-all_step : stack_cursor);
-    wire [32:0] all_last={1'b0,all_offset}+(all_wide ? 33'd3 : 33'd1);
     wire [15:0] stack_step=(phase==RET_IP && return_near && pref32) ? 16'd4 : 16'd2;
     wire [15:0] frame_offset=(int_push || call_push) ?
                              stack_cursor[15:0]-stack_step : stack_cursor[15:0];
     assign fetch_addr = cs_base + ip;
     assign flat_pc = ip;
+    // A reclaimed instruction has retired at a boundary the fast engine
+    // may resume from. Nothing else is taken on this clock.
+    assign handoff_next = reclaimed && retired && boundary && cr0[0] && accelerate;
 
     function automatic logic [31:0] merge(input logic [31:0] old, val,
                                            input logic byte_mode, high, wide);
@@ -527,7 +539,6 @@ module pcp5_boot16 (
         result=address+delta;
         return d32 ? result : {16'd0,result[15:0]};
     endfunction
-`ifdef PCP5_HIGH_CLOCK
     function automatic logic [31:0] near_cc_full_target(input logic [31:0] origin, displacement,
                                                          input logic [4:0] size, input logic d32);
         logic [5:0] tail_sum;
@@ -550,13 +561,6 @@ module pcp5_boot16 (
                ((wide_target ? target[31:16]==limit[31:16] : limit[31:16]==0) && target[15:0]>limit[15:0]);
     endfunction
 
-    function automatic logic sequential_ip16_fault(input logic [15:0] origin, input logic [4:0] size);
-        logic [5:0] tail_sum;
-        tail_sum={1'b0,origin[4:0]}+{1'b0,size};
-        // An instruction may end exactly at the boundary, but not cross it.
-        return (&origin[15:5]) && tail_sum[5] && (|tail_sum[4:0]);
-    endfunction
-
     function automatic logic loop_target_out16(input logic [31:0] origin, input logic [7:0] rel8,
                                                  input logic [2:0] prefixes);
         logic signed [8:0] delta;
@@ -570,7 +574,6 @@ module pcp5_boot16 (
         if (!low_sum[9] && low_sum[8] && origin[15:8]==8'hff) return origin[31:16]!=16'hffff;
         return |origin[31:16];
     endfunction
-`endif
 
     wire pcp5_scalar_decode::header_t run_header = pcp5_scalar_decode::decode_run(insn_bytes, cr0[0], code32);
     wire lock_prefix = run_header.lock_prefix, has_seg = run_header.has_seg, prefix = run_header.prefix,
@@ -657,18 +660,23 @@ module pcp5_boot16 (
     logic allocating_frame;
     wire [15:0] frame_bytes=wide ? 16'd4 : 16'd2;
     wire [15:0] frame_slot=op[0] ? data_a[15:0] : data_b[15:0]-frame_bytes;
+    // frame_slot+frame_bytes passes 64 KiB: for the subtracted slot that is
+    // a nonzero offset below frame_bytes, which needs no subtraction first.
+    wire frame_wraps=op[0] ? past16(data_a[15:0],{1'b0,frame_bytes}) :
+                             data_b[15:0]!=0 && data_b[15:0]<frame_bytes;
     wire imm_push=op==8'h68 || op==8'h6a;
     logic checked_far_transfer, protected_segment_pop;
     logic read_far_pointer, read_near_pointer, branch_call, transfer_mov, read_selector;
     wire wide = code32 ^ prefix;
-`ifdef PCP5_HIGH_CLOCK
     wire near_cc_taken=op==8'h0f && mr[7:4]==8 && condition(mr[3:0],eflags);
     // Near Jcc has a fixed opcode/displacement extent regardless of the other
     // scalar decode paths. The 16-bit target only uses the low displacement bits.
     wire [4:0] near_cc_size=5'(prefix_count)+(wide ? 5'd6 : 5'd4);
     wire [31:0] near_cc_full=near_cc_full_target(ip,bytes[47:16],near_cc_size,code32);
-`endif
     wire [31:0] stack_write_offset=stack_offset(data_a-(pref32 ? 32'd4 : 32'd2));
+    // A 16-bit push slot plus its size passes 64 KiB exactly when the
+    // pointer it is taken from is nonzero and below that size.
+    wire push_wraps=data_a[15:0]!=0 && data_a[15:0]<(pref32 ? 16'd4 : 16'd2);
     wire flags_stack=op==8'h9c || op==8'h9d;
     wire all_stack=op[7:1]==7'h30;
     wire direct_stack_access=phase==RUN && (seg_stack || register_stack || flags_stack || protected_leave || op==8'he8);
@@ -844,25 +852,21 @@ module pcp5_boot16 (
     wire [31:0] checked_offset=phase==FAR_PTR_CS ? far_selector_offset :
                                checked_string ? string_offset :
                                phase==PTR_OFFSET ? (mem_ea32 ? mem_disp32 : {16'd0,mem_alu_disp}) : first_ea_offset;
-`ifndef PCP5_HIGH_CLOCK
-    wire [32:0] operand_last={1'b0,checked_offset} + ((phase==PTR_SELECTOR || phase==FAR_PTR_CS) ? 33'd1 : mem_alu_byte ? 33'd0 : mem_alu_wide ? 33'd3 : 33'd1);
-`endif
+    // The last byte of a 32-bit string element passes its segment limit,
+    // compared against the limit less the span rather than after an add.
+    wire [31:0] string_limit=string_destination ? es_limit : access_limit;
+    wire [31:0] string_extra={16'd0,string_step}-32'd1;
+    wire string_past_limit=string_limit<string_extra || string_offset>string_limit-string_extra;
     wire expand_down=!access_ar[3] && access_ar[2];
     // A flat 4 GiB segment on the Pentium permits operand bytes to wrap at 4 GiB.
     wire flat_wrap=access_limit==32'hffffffff &&
                    (checked_string ? (string_destination ? es_base : mem_alu_segment)==0 :
                                      first_ea_access && bit_memory_active && mem_alu_segment==0);
     wire checked_write=checked_string ? phase==MOVS_WRITE : mem_store;
-`ifdef PCP5_HIGH_CLOCK
     wire selector_word=phase==PTR_SELECTOR || phase==FAR_PTR_CS;
     wire segment_permits=seg_valid && (checked_write ? !access_ar[3] && access_ar[1] : !access_ar[3] || access_ar[1]) &&
                         segment_span_permits(checked_offset,access_limit,expand_down,access_ar[14],flat_wrap,
                                              !selector_word && mem_alu_byte,!selector_word && mem_alu_wide);
-`else
-    wire segment_permits=seg_valid && (checked_write ? !access_ar[3] && access_ar[1] : !access_ar[3] || access_ar[1]) &&
-                        (expand_down ? checked_offset>access_limit && operand_last<=(access_ar[14] ? 33'hffffffff : 33'hffff)
-                                     : flat_wrap || operand_last<={1'b0,access_limit});
-`endif
     wire [31:0] following_imm=ea32 ? 32'(bytes >> ((2+int'(modrm_extra))*8)) : disp_len==2 ? bytes[63:32] : disp_len==1 ? bytes[55:24] : bytes[47:16];
     wire flag_wide=(phase==ALU_EXEC || phase==STRING_COMPARE) ? mem_alu_wide : wide;
     logic [1:0] mul_size; // 0 = byte, 1 = word, 2 = dword
@@ -983,9 +987,6 @@ module pcp5_boot16 (
         end
         RUN: begin
             logic short_cc_taken, short_relative, direct_near;
-`ifndef PCP5_HIGH_CLOCK
-            logic near_cc_taken;
-`endif
             logic [31:0] relative_delta;
             if (cpuid) length=length+1;
             else if (memory_bts) length=length+2+5'(modrm_extra);
@@ -1385,28 +1386,20 @@ module pcp5_boot16 (
             endcase
             if (rep_prefix && length<rep_length) length=rep_length;
             n_ip=advance(ip,{27'd0,length},code32 || ((near_branch || loop_branch) && wide));
+            // CX is counted down by one, so the count stays nonzero unless it was one.
             loop_taken=loop_branch && (op==8'he3 ? data_a[15:0]==0 :
-                       write_data[15:0]!=0 && (op==8'he2 || op[0]==eflags[6]));
+                       data_a[15:0]!=16'd1 && (op==8'he2 || op[0]==eflags[6]));
             // These opcode classes are disjoint. Select the relative offset
             // before the carry chain, keeping each form's IP-width rules.
             short_cc_taken=op>=8'h70 && op<=8'h7f && condition(op[3:0],eflags);
             short_relative=short_cc_taken || op==8'heb || loop_taken;
             direct_near=op==8'he8 || op==8'he9;
-`ifdef PCP5_HIGH_CLOCK
             relative_delta=(short_relative ? {{24{mr[7]}},mr} : 32'd0) |
                            (direct_near ? (wide ? bytes[39:8] : {{16{bytes[23]}},bytes[23:8]}) : 32'd0);
             if (near_cc_taken)
                 n_ip=wide ? near_cc_full : {16'd0,near_cc_full[15:0]};
             else if (short_relative || direct_near)
                 n_ip=advance(n_ip,relative_delta,short_cc_taken ? code32 : wide);
-`else
-            near_cc_taken=op==8'h0f && mr[7:4]==8 && condition(mr[3:0],eflags);
-            relative_delta=(short_relative ? {{24{mr[7]}},mr} : 32'd0) |
-                           (near_cc_taken ? (wide ? bytes[47:16] : {{16{bytes[31]}},bytes[31:16]}) : 32'd0) |
-                           (direct_near ? (wide ? bytes[39:8] : {{16{bytes[23]}},bytes[23:8]}) : 32'd0);
-            if (short_relative || near_cc_taken || direct_near)
-                n_ip=advance(n_ip,relative_delta,short_cc_taken ? code32 : wide);
-`endif
         end
         PUSH_ALL,POP_ALL_READ: begin
             mem_valid=1; mem_write=phase==PUSH_ALL;
@@ -1703,47 +1696,34 @@ module pcp5_boot16 (
         // A 16-bit segment-limit fault requires system exception delivery
         // beyond this slice. Hold at the offending instruction before any
         // partial data write, segment change, or wrap into an adjacent segment.
-`ifdef PCP5_HIGH_CLOCK
         range_error=phase==RUN && !code32 && sequential_ip16_fault(ip[15:0],length);
-`else
-        range_error=phase==RUN && !code32 &&
-                    ({1'b0,ip[15:0]} + 17'(length) > 17'h10000);
-`endif
         if (phase==RUN && write_cr0 && bytes[21:19]==0 &&
             ((data_a[31] && !data_a[0]) || (data_a[29] && !data_a[30]))) range_error=1;
         if (!stack_addr32 && phase==POP_MEM_READ &&
-            {1'b0,data_a[15:0]}+(pref32 ? 17'd4 : 17'd2)>17'h10000) range_error=1;
+            past16(data_a[15:0],pref32 ? 17'd4 : 17'd2)) range_error=1;
         if (phase==RET_NEAR && (cr0[0] ? !target_in_cs : target_ip[31:16]!=0)) range_error=1;
         if (phase==PTR_SELECTOR && !mem_checked && first_ea_offset[15:0]==16'hffff) range_error=1;
-        if (phase==PTR_OFFSET && !mem_checked && {1'b0,mem_alu_disp}+(pref32 ? 17'd4 : 17'd2)>17'h10000) range_error=1;
-        if (phase==RUN && stack_frame && !protected_leave && supported && {1'b0,frame_slot}+{1'b0,frame_bytes}>17'h10000) range_error=1;
+        if (phase==PTR_OFFSET && !mem_checked && past16(mem_alu_disp,pref32 ? 17'd4 : 17'd2)) range_error=1;
+        if (phase==RUN && stack_frame && !protected_leave && supported && frame_wraps) range_error=1;
         // ENTER checks the final allocated stack operand after the saved BP write.
         if (phase==FRAME_SP && allocating_frame &&
-            {1'b0,stack_cursor[15:0]}+(pref32 ? 17'd4 : 17'd2)>17'h10000) range_error=1;
-`ifndef PCP5_HIGH_CLOCK
-        if (phase==RUN && loop_taken && wide && n_ip[31:16]!=0) range_error=1;
-`endif
+            past16(stack_cursor[15:0],pref32 ? 17'd4 : 17'd2)) range_error=1;
         if ((int_push || iret_pop || call_push || (ret_pop && !(return_near && (stack_addr32 || (cr0[0] && code32))))) &&
-            {1'b0,frame_offset}+{1'b0,stack_step}>17'h10000) range_error=1;
-        if (all_access && !cr0[0] && all_last>33'hffff) range_error=1;
+            past16(frame_offset,{1'b0,stack_step})) range_error=1;
+        if (all_access && !cr0[0] && all_offset>(all_wide ? 32'h0000fffc : 32'h0000fffe)) range_error=1;
         if (phase==FAR_PTR_CS && !mem_checked && mem_alu_disp==16'hffff) range_error=1;
         if (!stack_addr32 && ((phase==PUSH_STACK && !(cr0[0] && code32)) || (!cr0[0] && phase==NEAR_TRANSFER && branch_call)) &&
-            {1'b0,stack_write_offset[15:0]}+(pref32 ? 17'd4 : 17'd2)>17'h10000) range_error=1;
+            push_wraps) range_error=1;
         if (phase==RUN && has_seg && !(load_gdt && !cr0[0]) && !memory_alu && !far_mem && !near_branch && !staged_mov && !lods && !string_transfer && !divide && !seg_stack && !all_stack && !ext_move && !pointer_load && !memory_stack && !setcc && !multiply_memory && !lea && !reg_only_data && !memory_bts && !memory_xchg && !memory_shift && !machine_status && !load_gdt) supported=0;
         if (phase==RUN && has_seg && !(load_gdt && !cr0[0]) && seg_id[2] && !staged_mov && !pm_alu && !(memory_alu && !cr0[0]) && !lods && !far_mem && !near_branch && !string_transfer && !divide && !seg_stack && !all_stack && !ext_move && !pointer_load && !memory_stack && !setcc && !multiply_memory && !lea && !reg_only_data && !memory_bts && !memory_xchg && !memory_shift && !machine_status && !load_gdt) supported=0;
         if (phase==RUN && address_prefix && !cpuid && !bit_register && !register_setcc && !pm_operand && !lea && !addr_movs && !lods && !all_stack && op!=8'h90) supported=0;
-`ifndef PCP5_HIGH_CLOCK
-        if (phase==RUN && cr0[0] && op==8'h0f && mr[7:4]==8 && condition(mr[3:0],eflags) && n_ip>cs_limit)
-            range_error=1;
-`endif
         if ((phase==LODS_READ || phase==MOVS_READ || phase==MOVS_WRITE || phase==STRING_READ_DST || phase==INS_PORT) &&
             (checked_string ? !segment_permits :
-             string_addr32 ? ({1'b0,string_offset}+33'(string_step)-33'd1) >
-                              {1'b0,(string_destination ? es_limit : access_limit)} :
-                              {1'b0,data_b[15:0]}+{1'b0,string_step}>17'h10000)) range_error=1;
+             string_addr32 ? string_past_limit :
+                              past16(data_b[15:0],{1'b0,string_step}))) range_error=1;
         // Check the wrapped offset in the first request phase. A fault still
         // inhibits mem_valid, before translation or any architectural commit.
-        if (first_ea_access && !mem_checked && {1'b0,first_ea_offset[15:0]}+(mem_alu_byte ? 17'd1 : mem_alu_wide ? 17'd4 : 17'd2)>17'h10000)
+        if (first_ea_access && !mem_checked && past16(first_ea_offset[15:0],mem_alu_byte ? 17'd1 : mem_alu_wide ? 17'd4 : 17'd2))
             range_error=1;
         if ((first_ea_access || phase==PTR_SELECTOR || phase==PTR_OFFSET || phase==FAR_PTR_CS) && mem_checked && !segment_permits) range_error=1;
         stack_limit_fault=0;
@@ -1752,12 +1732,7 @@ module pcp5_boot16 (
             // while every GPR (including SP/ESP) and the old IP remain unchanged.
             if (!ss_valid) supported=0;
             if (!(ss_base==0 && ss_full)) begin
-`ifdef PCP5_HIGH_CLOCK
                 stack_limit_fault=stack_end_fault(all_offset,ss_limit,ss_ar[2],stack_addr32,all_wide);
-`else
-                stack_limit_fault=ss_ar[2] ? all_offset<=ss_limit ||
-                    all_last>(stack_addr32 ? 33'hffffffff : 33'hffff) : all_last>{1'b0,ss_limit};
-`endif
             end
             if (stack_limit_fault) range_error=1;
         end else if (cr0[0] && mem_valid && (direct_stack_access || staged_stack_access)) begin
@@ -1766,14 +1741,7 @@ module pcp5_boot16 (
             if (!(ss_base==0 && ss_full)) begin
                 // Check the offset beside linearization, not by subtracting
                 // the SS base from the already selected linear bus address.
-`ifdef PCP5_HIGH_CLOCK
                 stack_limit_fault=stack_end_fault(stack_bus_offset,ss_limit,ss_ar[2],stack_addr32,mem_be==15);
-`else
-                logic [32:0] stack_last;
-                stack_last={1'b0,stack_bus_offset}+(mem_be==15 ? 33'd3 : 33'd1);
-                stack_limit_fault=ss_ar[2] ? stack_bus_offset<=ss_limit ||
-                    stack_last>(stack_addr32 ? 33'hffffffff : 33'hffff) : stack_last>{1'b0,ss_limit};
-`endif
             end
             if (stack_limit_fault) range_error=1;
         end
@@ -1781,14 +1749,14 @@ module pcp5_boot16 (
             if ((phase==RUN && (op==8'h0f && load_gdt)) && bytes[39:24]>16'hfffa)
                 range_error=1;
             if (phase==RUN && (op==8'ha0 || op==8'ha1 || op==8'ha2 || op==8'ha3)) begin
-                if ({1'b0,bytes[23:8]} + (byte_mode ? 17'd1 : wide ? 17'd4 : 17'd2) > 17'h10000)
+                if (past16(bytes[23:8],byte_mode ? 17'd1 : wide ? 17'd4 : 17'd2))
                     range_error=1;
             end else if (!stack_addr32 && phase==RUN && (op==8'h9c || op==8'h9d || (register_stack && !(cr0[0] && code32)))) begin
                 if (stack_bus_offset > (wide ? 32'hfffc : 32'hfffe)) range_error=1;
             end else if (phase==RUN && simple_ea &&
                          (multiply || op==8'h88 || op==8'h89 || op==8'h8a || op==8'h8b || op==8'h8e ||
                           op==8'hc6 || op==8'hc7)) begin
-                if ({1'b0,ea_off} + (mem_be==15 ? 17'd4 : mem_be==3 ? 17'd2 : 17'd1) > 17'h10000)
+                if (past16(ea_off,mem_be==15 ? 17'd4 : mem_be==3 ? 17'd2 : 17'd1))
                     range_error=1;
             end else if (!stack_addr32 && ((phase==PUSH_STACK && !(cr0[0] && code32)) || (phase==RUN &&
                       ((seg_stack && !cr0[0]) || op==8'he8))) &&
@@ -1818,13 +1786,11 @@ module pcp5_boot16 (
         end
         mem_valid=mem_valid && valid && supported && !range_error;
         io_valid=io_valid && valid && supported && !range_error;
-`ifdef PCP5_HIGH_CLOCK
         // LOOP/JCXZ and near Jcc never request memory or I/O in RUN. Keep
         // their target checks off bus admission while still blocking retirement.
         if (phase==RUN && ((loop_taken && wide && loop_target_out16(ip,mr,prefix_count)) ||
             (cr0[0] && near_cc_taken && near_cc_limit_fault(near_cc_full,cs_limit,wide))))
             range_error=1;
-`endif
         memory_fault=mem_valid && mem_ready && mem_fault && !event_gate && !loading_descriptor && !task_image;
         complete=valid && supported && !range_error && (!mem_valid || mem_ready) && (!io_valid || io_ready) && !memory_fault;
         if ((stack_addr32 || (cr0[0] && (code32 || (phase==RUN && seg_stack)))) && eflags[16] && ((direct_stack_access && !pop_segment) ||
@@ -1912,7 +1878,7 @@ module pcp5_boot16 (
 `ifdef PCP5_HIGH_CLOCK
             end
 `endif
-        end else if (reclaimed && retired && boundary && cr0[0] && accelerate) begin
+        end else if (handoff_next) begin
             handoff<=1; reclaimed<=0;
         end else if (irq_enter && boundary) begin
             pending_ip<=ip; int_vector<=irq_vector;
