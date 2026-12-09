@@ -15,20 +15,25 @@ update_timing_netlist
 
 proc nodename {x} { return [get_node_info -name $x] }
 set ap {dreamcast_guest|console|aica|}
-set idle_leaf "${ap}dry_audio.with_dsp_voice.mixer|state.IDLE~DUPLICATE"
 set eligible_copies {}
-foreach leaf {{data[2]} {data[8]} {data[10]} {lanes[1]} write_access {dry_audio.with_dsp_voice.mixer|state.IDLE}} {
-    dict set eligible_copies "$ap$leaf~DUPLICATE" "$ap$leaf"
+foreach {role leaves} {
+    wet_routes {{data[2]} {data[8]} {data[10]} {lanes[1]} write_access}
+    frame_routes {{dry_audio.with_dsp_voice.mixer|state.IDLE}}
+    accepted_routes {{dry_audio.with_dsp_voice.mixer|state.OUTPUT_PCM}}
+} {
+    foreach leaf $leaves {
+        dict set eligible_copies "$ap$leaf~DUPLICATE" [list $role "$ap$leaf"]
+    }
 }
 set required_copies {}
 proc graph {stream role reg} {
-    global required_copies eligible_copies idle_leaf
+    global required_copies eligible_copies
     foreach {key dir} {from get_fanins to get_fanouts} {
         foreach_in_collection n [$dir $reg] {
             set name [nodename $n]
-            if {$key eq "from" && [dict exists $eligible_copies $name] &&
-                (($role eq "wet_routes" && $name ne $idle_leaf) || ($role eq "frame_routes" && $name eq $idle_leaf))} {
-                dict set required_copies [dict get $eligible_copies $name] 1
+            if {$key eq "from" && [dict exists $eligible_copies $name]} {
+                lassign [dict get $eligible_copies $name] selected root
+                if {$role eq $selected} {dict set required_copies $root 1}
             }
             puts $stream [join [list $role [nodename $reg] $key $name] "\t"]
         }

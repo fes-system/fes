@@ -19,11 +19,12 @@ ROLES = ("wet_routes", "frame_routes", "accepted_routes")
 NAMES = {role: {f"{W}{role}[{lane}][{bit}]" for lane in range(16) for bit in range(9)} for role in ROLES}
 ROLE_BY_NAME = {name: role for role, names in NAMES.items() for name in names}
 BUS = W + "wet_routes"
-POLICY = "de25-wet-route-epoch-v2"
+POLICY = "de25-wet-route-epoch-v3"
 REPORTS = ("paths.tsv", "register-cones.tsv", "register-inventory.tsv", "mixer-cmp.tsv")
 IDLE = A + "dry_audio.with_dsp_voice.mixer|state.IDLE"
+OUTPUT_PCM = A + "dry_audio.with_dsp_voice.mixer|state.OUTPUT_PCM"
 COPY_LEAVES = frozenset({A + "data[2]", A + "data[8]", A + "data[10]",
-                         A + "lanes[1]", A + "write_access", IDLE})
+                         A + "lanes[1]", A + "write_access", IDLE, OUTPUT_PCM})
 COPY = "~DUPLICATE"
 HOLLY_PLL = "dreamcast_guest|fabric_pll|machine_pll|tennm_ph2_iopll"
 NATIVE_DRC = "output_files/golden_top.tq.drc.signoff.rpt"
@@ -160,8 +161,8 @@ def inspect(directory):
                                  (A + "write_access", A + "write_access")):
                 input_role(cone[w, "from"], root, family, copies)
             input_role(cone[f, "from"], IDLE, IDLE, copies)
-            need(A+"state.REGISTERS" in cone[w,"from"] and
-                 A+"dry_audio.with_dsp_voice.mixer|state.OUTPUT_PCM" in cone[a,"from"], "sample capture role missing")
+            need(A+"state.REGISTERS" in cone[w,"from"], "MMIO capture state missing")
+            input_role(cone[a, "from"], OUTPUT_PCM, OUTPUT_PCM, copies)
             pairs["mmio_to_frame"].add((w,f))
             pairs["frame_to_accepted"].add((f,a))
 

@@ -106,6 +106,53 @@ class WetRouteSignoff(unittest.TestCase):
                     w.inspect(root)
             cmp.write_text(fresh_cmp)
 
+            # The a620 fitted topology has the one specific OUTPUT_PCM replica
+            # on all 144 accepted-route updates, not a lane/epoch replacement.
+            pcm = w.A + "dry_audio.with_dsp_voice.mixer|state.OUTPUT_PCM"
+            cloned_pcm = pcm + w.COPY
+            direct_graph = graph.read_text()
+            self.assertEqual(direct_graph.count("\tfrom\t" + pcm + "\n"), 144)
+            cloned_graph = direct_graph.replace("\tfrom\t" + pcm + "\n",
+                                                "\tfrom\t" + cloned_pcm + "\n")
+            graph.write_text(cloned_graph)
+            with self.assertRaises(ValueError):
+                w.inspect(root)  # Existing eligible replicas are not proof for this replica.
+            all_copies = fresh_copies | {pcm}
+            cloned_cmp = cmp_rows(all_copies)
+            cmp.write_text(cloned_cmp)
+            physical = w.inspect(root)
+            self.assertEqual(physical["timing_rows"], 2304)
+            self.assertEqual(physical["exact_route_output_mappings"], 432)
+            self.assertEqual(physical["validated_source_replicas"], sorted(r + w.COPY for r in all_copies))
+
+            leaf = ("accepted_routes", w.W + "accepted_routes[0][0]", "from")
+            line = "\t".join((*leaf, cloned_pcm)) + "\n"
+            self.assertEqual(cloned_graph.count(line), 1)
+            for name, substitute in (
+                ("unknown fitted suffix", "\t".join((*leaf, pcm + "~DUPLICATE_1")) + "\n"),
+                ("missing capture predicate", ""),
+                ("simultaneous original and copy", line + "\t".join((*leaf, pcm)) + "\n"),
+            ):
+                graph.write_text(cloned_graph.replace(line, substitute, 1))
+                with self.subTest(pcm_alias=name), self.assertRaises(ValueError):
+                    w.inspect(root)
+            graph.write_text(cloned_graph.replace("\tfrom\t" + w.W + "frame_routes[0][0]\n",
+                                                  "\tfrom\t" + w.W + "frame_routes[0][1]\n", 1))
+            with self.assertRaises(ValueError):
+                w.inspect(root)  # The correct role cannot admit a crossed route data lane.
+            graph.write_text(cloned_graph)
+
+            for pin, column, replacement in (("D", 10, "7"), ("ENA", 8, "1"), ("CLK", 10, "50")):
+                needle = "\t".join(("IN", pcm, cloned_pcm, {"CLK":"0", "D":"1", "ENA":"2"}[pin], pin)) + "\t"
+                lines = [r.split("\t") for r in cloned_cmp.splitlines() if r.startswith(needle)]
+                self.assertEqual(len(lines), 1)
+                before = "\t".join(lines[0]) + "\n"
+                lines[0][column] = replacement
+                cmp.write_text(cloned_cmp.replace(before, "\t".join(lines[0]) + "\n", 1))
+                with self.subTest(pcm_physical_pin=pin), self.assertRaises(ValueError):
+                    w.inspect(root)
+            cmp.write_text(cloned_cmp)
+
             live = root / "fitted"
             native = live / "combined/hps/project" / w.NATIVE_DRC
             native.parent.mkdir(parents=True)
