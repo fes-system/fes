@@ -726,14 +726,14 @@ unsigned float_bits(float value) { uint32_t bits; memcpy(&bits,&value,4); return
 void x87_instruction_clocks() {
     const std::vector<X87Step> body{
         {{0xd9,0x03},4,"FLD m32 after a branch"}, {{0xd8,0x4b,0x04},1,"FMUL m32"},
-        {{0xdc,0x43,0x08},6,"FADD m64 of a product"}, {{0xd9,0x5b,0x10},8,"FSTP m32 of a sum"},
+        {{0xdc,0x43,0x08},3,"FADD m64 of a product"}, {{0xd9,0x5b,0x10},5,"FSTP m32 of a sum"},
         {{0xd9,0x03},3,"FLD m32"}, {{0xd9,0x43,0x04},1,"FLD m32"}, {{0xd9,0xc9},1,"FXCH"},
         {{0xdd,0x5b,0x18},7,"FSTP m64"}, {{0xd9,0x5b,0x14},3,"FSTP m32"},
         {{0xd9,0x03},3,"FLD m32"}, {{0xd9,0xc0},1,"FLD ST0"}, {{0xdd,0xd9},1,"FSTP ST1"},
-        {{0xd8,0x0b},1,"FMUL m32"}, {{0xdf,0xe0},8,"FNSTSW AX after a multiply"},
-        {{0xd8,0x5b,0x04},3,"FCOMP m32"}, {{0xdf,0xe0},8,"FNSTSW AX after a compare"},
-        {{0xd9,0x03},3,"FLD m32"}, {{0xd8,0x4b,0x04},1,"FMUL m32"}, {{0xd8,0x03},6,"FADD m32 of a product"},
-        {{0xd9,0x5b,0x10},8,"FSTP m32 of a sum"}};
+        {{0xd8,0x0b},1,"FMUL m32"}, {{0xdf,0xe0},3,"FNSTSW AX after a multiply"},
+        {{0xd8,0x5b,0x04},3,"FCOMP m32"}, {{0xdf,0xe0},3,"FNSTSW AX after a compare"},
+        {{0xd9,0x03},3,"FLD m32"}, {{0xd8,0x4b,0x04},1,"FMUL m32"}, {{0xd8,0x03},3,"FADD m32 of a product"},
+        {{0xd9,0x5b,0x10},5,"FSTP m32 of a sum"}};
     const auto run=x87_run(body);
     const double stored=1.5; uint64_t wide; memcpy(&wide,&stored,8);
     check(run.stored[0]==float_bits(4.875f) && run.stored[1]==float_bits(2.25f) &&
@@ -751,8 +751,8 @@ void x87_instruction_clocks() {
 // head for the whole transfer and computes the same values.
 void x87_operand_lines() {
     const double stored=1.5*2.25+3.125+1.5;
-    for (auto [operands,load,multiply,add] : {std::array<unsigned,4>{0x708e,6,3,6}, std::array<unsigned,4>{0x7086,3,1,14},
-                                              std::array<unsigned,4>{0x7080,3,1,6}}) {
+    for (auto [operands,load,multiply,add] : {std::array<unsigned,4>{0x708e,6,3,3}, std::array<unsigned,4>{0x7086,3,1,11},
+                                              std::array<unsigned,4>{0x7080,3,1,3}}) {
         const std::vector<X87Step> body{
             {{0xd9,0x03},5,"FLD m32 after a branch"}, {{0xdd,0x5b,0x18},7,"FSTP m64"},
             {{0xd9,0x03},load,"FLD m32"}, {{0xd8,0x4b,0x04},multiply,"FMUL m32"},
@@ -799,10 +799,10 @@ void x87_queued_kinds() {
         {{0xd9,0x03},4,"FLD m32 after a branch"}, {{0xd8,0x4b,0x04},1,"FMUL m32"},
         {{0xdb,0x03},1,"FILD m32"}, {{0xdd,0x43,0x08},2,"FLD m64"}, {{0xd9,0xe0},1,"FCHS"},
         {{0xd9,0xc9},1,"FXCH"}, {{0xd8,0xd1},1,"FCOM ST1"}, {{0xd8,0xc2},1,"FADD ST2"},
-        {{0xd8,0x53,0x04},6,"FCOM m32 of a sum"}, {{0xd9,0xe8},1,"FLD1"}, {{0xde,0xc1},1,"FADDP ST1"},
-        {{0xdd,0xd2},6,"FST ST2 of a sum"}, {{0xdc,0x5b,0x08},1,"FCOMP m64"}, {{0xdf,0x6b,0x08},2,"FILD m64 into the freed register"},
+        {{0xd8,0x53,0x04},3,"FCOM m32 of a sum"}, {{0xd9,0xe8},1,"FLD1"}, {{0xde,0xc1},1,"FADDP ST1"},
+        {{0xdd,0xd2},3,"FST ST2 of a sum"}, {{0xdc,0x5b,0x08},1,"FCOMP m64"}, {{0xdf,0x6b,0x08},2,"FILD m64 into the freed register"},
         {{0xd9,0xe0},1,"FCHS"}, {{0xda,0xe9},1,"FUCOMPP"}, {{0xd9,0xee},1,"FLDZ"}, {{0xde,0xc1},1,"FADDP ST1"},
-        {{0xdd,0x5b,0x18},12,"FSTP m64 of a sum"}, {{0xdf,0xe0},2,"FNSTSW AX"}};
+        {{0xdd,0x5b,0x18},10,"FSTP m64 of a sum"}, {{0xdf,0xe0},1,"FNSTSW AX"}};
     const auto run=x87_run(body);
     const double stored=1069547520.0+3.375+1.0; uint64_t wide; memcpy(&wide,&stored,8);
     check(run.stored[2]==uint32_t(wide) && run.stored[3]==uint32_t(wide>>32) && (run.eax&0x7d00)==0x0100,

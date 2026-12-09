@@ -241,6 +241,68 @@ static void check_trig_snapshot() {
     std::cout<<"x87 trig snapshot sequence: "<<clocks<<" clocks\n";
 }
 
+// FNSTSW m16 behind one multiply stores the status that multiply leaves,
+// with its inexact flag and rounding direction, whichever clock of that
+// multiply it arrives on and however long the store holds the head.
+static void check_status_store() {
+    for (uint32_t operand : {0x3f8ccccdu, 0x3fd55555u}) // squares round down, then up
+    for (unsigned delay=0; delay<5; ++delay) {
+        Machine m;
+        m.word(0x800,0x007f);               // single precision, all masked
+        m.word(0x804,operand);
+        m.word(0x900,0xffffffff);
+        m.bytes({0xdb,0xe3});               // FNINIT
+        m.bytes({0xd9,0x2d}); m.imm(0x800); // FLDCW
+        m.fld(0x804);
+        m.bytes({0xd8,0x0d}); m.imm(0x804); // FMUL m32
+        for (unsigned n=0; n<delay; ++n) m.bytes({0x90});
+        m.bytes({0xdd,0x3d}); m.imm(0x900); // FNSTSW m16
+        m.bytes({0xd8,0x0d}); m.imm(0x804); // FMUL m32
+        m.bytes({0xdf,0xe0});               // FNSTSW AX
+        m.bytes({0xa3}); m.imm(0x910);      // MOV [0x910],EAX
+        m.bytes({0x9b,0x0f,0x0b});
+        m.run();
+        const uint32_t expected = operand == 0x3fd55555u ? 0xffff3a20 : 0xffff3820;
+        check(m.word(0x900)==expected,"FNSTSW m16 behind a multiply stored the wrong status");
+        check((m.word(0x910)&0xfdff)==0x3820,"FNSTSW AX behind a second multiply read the wrong status");
+    }
+}
+
+// A denormal operand goes through the normalizing stage; a normal one
+// issued with nothing ahead of it skips that stage. Both orders, back to
+// back, give the same products.
+static void check_denormal_operands() {
+    Machine m;
+    m.word(0x800,0x00000001);           // 2^-149, a single-precision denormal
+    m.word(0x804,0x40400000);           // 3.0
+    m.bytes({0xd9,0xe8});               // FLD1
+    m.bytes({0xd8,0x0d}); m.imm(0x800); // FMUL m32 denormal
+    m.bytes({0xd8,0x0d}); m.imm(0x804); // FMUL m32 normal, behind it
+    m.bytes({0xdb,0x3d}); m.imm(0x900); // FSTP m80
+    m.fld(0x804);
+    m.bytes({0xd8,0x0d}); m.imm(0x804); // FMUL m32 normal, nothing ahead
+    m.bytes({0xd8,0x0d}); m.imm(0x800); // FMUL m32 denormal, behind it
+    m.bytes({0xdb,0x3d}); m.imm(0x910);
+    m.fld(0x804);
+    m.bytes({0xd8,0x35}); m.imm(0x800); // FDIV m32 denormal, nothing ahead
+    m.bytes({0xdb,0x3d}); m.imm(0x920);
+    m.word(0x810,1); m.word(0x814,0); m.word(0x818,0); // 2^-16445, an extended denormal
+    m.word(0x820,0x71800000);           // 2^100
+    m.bytes({0xdb,0x2d}); m.imm(0x810); // FLD m80
+    m.bytes({0xd8,0x0d}); m.imm(0x820); // FMUL m32 of the denormal register, nothing ahead
+    m.bytes({0xdb,0x3d}); m.imm(0x930);
+    m.bytes({0x9b,0x0f,0x0b});
+    m.run();
+    check(m.word(0x930)==0 && m.word(0x934)==0x80000000 && (m.word(0x938)&0xffff)==0x0026,
+          "a multiply of a denormal register computed the wrong product");
+    check(m.word(0x920)==0 && m.word(0x924)==0xc0000000 && (m.word(0x928)&0xffff)==0x4095,
+          "a divide by a denormal computed the wrong quotient");
+    check(m.word(0x900)==0 && m.word(0x904)==0xc0000000 && (m.word(0x908)&0xffff)==0x3f6b,
+          "a normal multiply behind a denormal one computed the wrong product");
+    check(m.word(0x910)==0 && m.word(0x914)==0x90000000 && (m.word(0x918)&0xffff)==0x3f6d,
+          "a denormal multiply behind a normal one computed the wrong product");
+}
+
 static void check_store_forwarding() {
     for (bool serial : {false,true}) {
         Machine m;
@@ -266,8 +328,8 @@ static void check_store_forwarding() {
         }
         check(m.rtl.stopped && m.word(0x900)==2 && value_cycle && value_busy,
               "x87 return or ST0 visibility changed");
-        check(serial ? store_cycle>value_cycle && !store_busy : store_cycle==value_cycle && store_busy,
-              "x87 conversion did not honor its masked/serial forwarding cadence");
+        // A conversion that raises nothing unmasked stores on the clock its operand returns.
+        check(store_cycle==value_cycle && store_busy,"x87 conversion did not store its forwarded operand");
     }
 }
 
@@ -381,7 +443,7 @@ static void check_quake_mask_precision() {
         m.fld(a); m.fld(c);
         m.bytes({0xd8,0x35}); m.imm(d);     // An older FDIV m32 is still in flight.
         for (auto byte : test.code) m.mem.at(m.cursor++)=byte;
-        m.bytes({0xdf,0xe0});               // FNSTSW AX drains and reports the summary.
+        m.bytes({0xdf,0xe0});               // FNSTSW AX waits for both and reports the summary.
         const unsigned waiting=m.cursor;
         m.bytes({0xd9,0x1d}); m.imm(younger); // FSTP m32 is the next waiting instruction.
         m.bytes({0xd9,0xe8,0xd9,0xe8});     // Two FLD1 must never run behind an exception.
@@ -557,6 +619,8 @@ int main(int argc, char** argv) {
         check_signed_integer_store();
         check_trig_snapshot();
         check_store_forwarding();
+        check_denormal_operands();
+        check_status_store();
         check_compare_and_stack();
         check_quake_mask_precision();
         check_quake_mask_overlap();

@@ -117,6 +117,109 @@ package pcp5_fp_format_pkg;
     endfunction
 endpackage
 
+// The shared rounding (fes_x87_round) in one stage: at this core's machine
+// clock the denormalising shift, the increment and the packing fit in one
+// clock, so a result returns two clocks sooner. Same inputs, same results.
+module pcp5_fp_round (
+    input logic clk, reset, in_valid,
+    input fes_x87_pkg::raw_t raw,
+    output logic out_valid,
+    output fes_x87_pkg::result_t res
+);
+    import fes_x87_pkg::*;
+    raw_t denorm;
+    logic [63:0] truncated, ulp, mantissa;
+    logic guard_bit, tail, inexact, increment, tiny, precision_carry, discarded_raw, to_infinity;
+    logic [64:0] rounded;
+    logic signed [17:0] exponent;
+    logic [5:0] flags;
+    logic [79:0] packed_value;
+    always_comb begin
+        // x87 tests tininess after rounding to PC with an unbounded exponent.
+        case (raw.pc)
+            2'b00: begin
+                discarded_raw = |raw.significand[42:0];
+                precision_carry = &raw.significand[66:43] && (raw.rc != 0 || raw.significand[42]);
+            end
+            2'b10: begin
+                discarded_raw = |raw.significand[13:0];
+                precision_carry = &raw.significand[66:14] && (raw.rc != 0 || raw.significand[13]);
+            end
+            default: begin
+                discarded_raw = |raw.significand[2:0];
+                precision_carry = &raw.significand[66:3] && (raw.rc != 0 || raw.significand[2]);
+            end
+        endcase
+        if (raw.rc != 0)
+            precision_carry = precision_carry && discarded_raw &&
+                ((raw.rc == 1 && raw.sign) || (raw.rc == 2 && !raw.sign));
+        tiny = raw.exponent < 0 || (raw.exponent == 0 && !precision_carry);
+        denorm = raw;
+        if (raw.exponent < 1) begin
+            denorm.significand = shr_sticky(raw.significand,18'(18'sd1-raw.exponent));
+            denorm.exponent = 18'sd1;
+        end
+        case (denorm.pc)
+            2'b00: begin
+                truncated = denorm.significand[66:3] & 64'hffffff0000000000;
+                ulp = 64'h0000010000000000;
+                guard_bit = denorm.significand[42];
+                tail = |denorm.significand[41:0];
+            end
+            2'b10: begin
+                truncated = denorm.significand[66:3] & 64'hfffffffffffff800;
+                ulp = 64'h0000000000000800;
+                guard_bit = denorm.significand[13];
+                tail = |denorm.significand[12:0];
+            end
+            default: begin // PC=01 is reserved; deterministically use PC64.
+                truncated = denorm.significand[66:3];
+                ulp = 64'd1;
+                guard_bit = denorm.significand[2];
+                tail = |denorm.significand[1:0];
+            end
+        endcase
+        inexact = guard_bit | tail;
+        case (denorm.rc)
+            2'b00: increment = guard_bit && (tail || |(truncated & ulp));
+            2'b01: increment = denorm.sign && inexact;
+            2'b10: increment = !denorm.sign && inexact;
+            default: increment = 0;
+        endcase
+        rounded = {1'b0,truncated} + (increment ? {1'b0,ulp} : 65'd0);
+        mantissa = rounded[64] ? rounded[64:1] : rounded[63:0];
+        exponent = denorm.exponent + (rounded[64] ? 18'sd1 : 18'sd0);
+        flags = denorm.flags;
+        flags[5] = flags[5] | inexact;
+        // Masked underflow: tiny after PC rounding AND lost precision.
+        if (tiny && inexact) flags[4] = 1;
+        packed_value = {denorm.sign,exponent[14:0],mantissa};
+        if (mantissa == 0 || (exponent == 1 && !mantissa[63])) packed_value[78:64] = 0;
+        to_infinity = denorm.rc == 0 || (denorm.rc == 1 && denorm.sign) || (denorm.rc == 2 && !denorm.sign);
+        if (exponent >= 18'sd32767) begin
+            flags[3] = 1;
+            flags[5] = 1;
+            if (to_infinity) packed_value = {denorm.sign,15'h7fff,64'h8000000000000000};
+            else begin
+                case (denorm.pc)
+                    2'b00: mantissa = 64'hffffff0000000000;
+                    2'b10: mantissa = 64'hfffffffffffff800;
+                    default: mantissa = 64'hffffffffffffffff;
+                endcase
+                packed_value = {denorm.sign,15'h7ffe,mantissa};
+            end
+        end
+    end
+    always_ff @(posedge clk) begin
+        out_valid <= in_valid && !reset;
+        res.slot <= denorm.slot;
+        res.cc <= denorm.cc;
+        res.value <= denorm.special ? denorm.value : packed_value;
+        res.flags <= denorm.special ? denorm.flags : flags;
+        res.incremented <= !denorm.special && (exponent >= 18'sd32767 ? to_infinity : increment);
+    end
+endmodule
+
 module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     input logic clk, reset,
     input logic [7:0] opcode, modrm,
@@ -456,7 +559,20 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     assign retire = busy && done[head];
     wire pending_error = |(sticky[5:0] & unmasked);
     assign error_pending = pending_error;
-    assign status = {pending_error,condition_codes[2],top,condition_codes[1],c1,condition_codes[0],pending_error,sticky};
+    // FNSTSW reads the status word its one outstanding operation leaves, on
+    // the clock that operation retires or its result returns, when it
+    // raises nothing unmasked.
+    wire retiring_last = count == 4'd1 && retire && !(|(flags[head][5:0] & unmasked));
+    wire returning_last = count == 4'd1 && result_valid && !trig_active && !done[head] &&
+                          !result_unmasked && !deferred_pop;
+    wire status_settled = !busy || retiring_last || returning_last;
+    wire [6:0] sticky_now = retiring_last ? sticky | flags[head] :
+                            returning_last ? sticky | {1'b0,result_flags} : sticky;
+    wire [2:0] cc_now = !writes_cc[head] ? condition_codes :
+                        retiring_last ? cc[head] : returning_last ? result.cc : condition_codes;
+    wire c1_now = !writes_c1[head] ? c1 :
+                  retiring_last ? increments[head] : returning_last ? result.incremented : c1;
+    assign status = {pending_error,cc_now[2],top,cc_now[1],c1_now,cc_now[0],pending_error,sticky_now};
     wire st0_forward = commit_forward && returned == src0;
     assign st0 = st0_forward ? result.value : regs[src0];
     assign st0_valid = valid[src0] && (!pending[src0] || st0_forward);
@@ -732,7 +848,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     // every result-dependent exception must stay masked. Arithmetic on normal
     // or zero operands (a divide on normal operands only) therefore cannot
     // raise an unmasked exception and overlaps as it does fully masked.
-    // Register and real-store dispatch flags are final, so a clean move is
+    // Register, real-store and integer-store dispatch flags are final, so a clean move is
     // safe too. Classify the bypassed operands; this feeds registers only.
     function automatic logic is_normal(input logic [79:0] x);
         return x[63] && x[78:64] != 0 && x[78:64] != 15'h7fff;
@@ -753,7 +869,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
         default: arithmetic_safe = 0;
     endcase
     wire risky_arithmetic = action == ARITH && !empty_compare && !(masks_supported && arithmetic_safe);
-    wire clean_move = (action inside {LOAD,EXCHANGE,SIGN_CHANGE,STORE_REAL,STORE_REGISTER}) &&
+    wire clean_move = (action inside {LOAD,EXCHANGE,SIGN_CHANGE,STORE_INT,STORE_REAL,STORE_REGISTER}) &&
                       masks_supported && !(|(dispatch_flags[5:0] & unmasked & 6'b000101));
     wire hold_issue = serial && (action == ARITH ? empty_compare || risky_arithmetic : !clean_move);
     wire await_arithmetic = serial && risky_arithmetic;
@@ -792,8 +908,6 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
             STORE_INT, STORE_REAL: begin
                 supported = qword_integer_store || ((action == STORE_REAL || valid[src0]) && masks_supported);
                 ready &= !valid[src0] || available(src0);
-                // An integer conversion still drains the unit first.
-                if (action == STORE_INT && serial) ready &= !busy;
                 operand_be = 4'hf;
                 mem_store = 1;
                 mem_wdata = action == STORE_INT ? int_result[31:0] : wide_real_store ? real64_result[31:0] : real32_result;
@@ -820,7 +934,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
             end
             SIGN_CHANGE: begin supported = valid[src0]; ready &= available(src0); end
             LOAD_CONTROL, STORE_CONTROL, STORE_STATUS: begin
-                ready &= !busy;
+                ready &= action == STORE_STATUS ? status_settled : !busy;
                 operand_be = memory ? 4'b0011 : 4'b0000;
                 mem_store = memory && action != LOAD_CONTROL;
                 mem_wdata = {16'b0, action == STORE_STATUS ? status : control_word};
@@ -856,7 +970,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
         end
     end
 
-    fes_x87_core #(.PIPELINED(0), .SHORT_NORMALIZE(1)) arithmetic (
+    fes_x87_core #(.PIPELINED(0), .SHORT_NORMALIZE(1), .NORMAL_BYPASS(1)) arithmetic (
         .clk, .reset, .flush(1'b0),
         .req_valid(trig_active ? trig_req : issue && action == ARITH && !empty_compare),
         .ext_ready(count < 8), .req_ready(arith_ready),
@@ -867,8 +981,23 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
         .req_rc(trig_active ? 2'b00 : control_word[11:10]),
         .req_slot({1'b0,tail}), .raw_valid, .raw
     );
-    fes_x87_round rounding(.clk, .reset, .flush(1'b0), .in_valid(trig_active ? trig_done : raw_valid),
+    pcp5_fp_round rounding(.clk, .reset, .in_valid(trig_active ? trig_done : raw_valid),
                            .raw(round_input), .out_valid(result_valid), .res(result));
+`ifndef SYNTHESIS
+    // The shared three-stage rounding gives the same results two clocks later.
+    result_t reference_result, earlier_result [2];
+    logic reference_valid;
+    logic [1:0] earlier_valid;
+    fes_x87_round reference_rounding(.clk, .reset, .flush(1'b0), .in_valid(trig_active ? trig_done : raw_valid),
+                                     .raw(round_input), .out_valid(reference_valid), .res(reference_result));
+    always_ff @(posedge clk) begin
+        earlier_result[0] <= result;
+        earlier_result[1] <= earlier_result[0];
+        earlier_valid <= reset ? 2'b00 : {earlier_valid[0],result_valid};
+        if (!reset) assert (reference_valid == earlier_valid[1] &&
+                            (!reference_valid || reference_result == earlier_result[1]));
+    end
+`endif
 
     always_ff @(posedge clk) begin
         if (reset || (register_issue && action == INIT)) begin
