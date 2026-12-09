@@ -124,5 +124,14 @@ class StagingTests(unittest.TestCase):
                 builder.validate_staging(start,end,0x80000000,0xc0000000,exclusions)
 
 
+class EntryParityBuildTests(unittest.TestCase):
+    def test_entry_build_tracks_de25_standard_and_controllable_flags(self):
+        text = (ENTRY / 'build.py').read_text()
+        self.assertIn("receipt.get('de25_standard_cores', False)", text)
+        self.assertIn("main.expectedDE25StandardCores=1", text)
+        self.assertIn("receipt.get('agent_controllable', False)", text)
+        self.assertIn("main.expectedAgentControllable=1", text)
+
+
 if __name__ == '__main__':
     unittest.main()
