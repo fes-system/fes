@@ -160,8 +160,8 @@ module hdmi_pr_realcore_slot_zx81 (
             if (req_q && addr_q == 8'hff) begin
                 win_address    <= gpo_q[27:0] ^ counter[27:0];
                 win_burstcount <= addr_q;
-                win_read       <= gpo_q[0];
-                win_write      <= gpo_q[1];
+                win_read       <= grant_q && gpo_q[0];
+                win_write      <= grant_q && gpo_q[1];
                 win_writedata  <= {win_rdata_q[95:0], gpo_q};
                 win_byteenable <= gpo_q[15:0] ^ counter[15:0];
             end else begin
