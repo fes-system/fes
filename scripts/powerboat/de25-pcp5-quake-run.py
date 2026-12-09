@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""One bounded Kit D25 (J8G) claim: DOS Quake `timedemo demo1` on a sealed fes.pcp5 package.
+"""One bounded Kit D25 (J8G) claim: a DOS Quake timedemo (demo1 by default) on a sealed fes.pcp5 package.
 
 A core-only diagnostic timing run. It is not issue #40 qualification, installs no kit-software
 bundle and changes no image or boot configuration. J8G is off the HDMI switch, so nothing here
@@ -15,7 +15,7 @@ comes only from the guest's own files, read back from the saved ATA delta after 
      the pinned bench.img imported through FogCast's hard-disk install;
   5. one muted arm (and with --sound-on one audible arm), each its own library entry and launch:
      fixed wait for FreeDOS, `time /t > clocka.log`, Quake to a ready console, fixed wait,
-     `toggleconsole;timedemo demo1`, fixed wait with no key sent, the mode query, quit,
+     `toggleconsole;timedemo <demo>`, fixed wait with no key sent, the mode query, quit,
      `time /t > clockb.log`, Stop, then QCONSOLE.LOG and both clock files read from the delta;
   6. Stop, removal of the package if this run put it on the kit (the bench.img media and the
      saved-disk deltas stay: FogCast has no removal for them), a fresh post-state snapshot and
@@ -44,6 +44,7 @@ import shlex
 import shutil
 import signal
 import socket
+import struct
 import subprocess
 import sys
 import tarfile
@@ -90,7 +91,49 @@ QUAKE = {"sound_off": "quake -condebug -nosound -nocdaudio +exec mode0.cfg +map 
 DOS_KEY_SECONDS = 0.15          # as de25_pc386_smoke.Smoke.keys
 QUAKE_KEY_SECONDS = 0.4         # as the k38 CBL run typed into the Quake console at about 5 FPS
 POLL_SECONDS = 10               # the session is read this often during a wait
-DEMO_LOAD_SECONDS = 10          # allowed for demo1's map to load before its first timed frame
+DEMO_LOAD_SECONDS = 10          # allowed for the demo's map to load before its first timed frame
+# demo1's frame count is pinned. Another demo's count is the one its unique score line reports.
+DEMOS = {"demo1": 969, "demo2": None, "demo3": None}
+SCORE = re.compile(r"\b(\d+)\s+frames\s+(\d+\.\d)\s+seconds\s+(\d+\.\d)\s+fps\b", re.I)
+
+
+def pak_demo(image, demo):
+    """The digest of `demo`.dem in the pinned PAK, which must hold it exactly once."""
+    pak = benchmark.file_from_disk(image, "ID1/PAK0.PAK")
+    _, start, size = struct.unpack_from("<4sII", pak)
+    found = [(pos, length) for name, pos, length in struct.iter_unpack("<56sII", pak[start:start + size])
+             if name.rstrip(b"\0") == demo.encode() + b".dem"]
+    if len(found) != 1 or sum(found[0]) > len(pak):
+        raise ValueError(f"expected {demo}.dem in the pinned PAK")
+    pos, length = found[0]
+    return benchmark.digest(pak[pos:pos + length])
+
+
+def console_demo(demo):
+    return f"toggleconsole;timedemo {demo}"
+
+
+def demo_result(log, demo):
+    """The score, when it is self-consistent, has the demo's pinned frame count if it has one, and the
+    mode query after it answered 320x200."""
+    match = SCORE.search(log)
+    if not match:
+        return None
+    frames, seconds, fps = int(match[1]), float(match[2]), float(match[3])
+    mode = re.search(r"(?im)vid_describecurrentmode[ \t\r]*\n[ \t]*320[ \t]*x[ \t]*200[ \t\r]*$", log[match.end():])
+    if (mode and frames >= 100 and DEMOS[demo] in (None, frames) and seconds > 0 and fps > 0
+            and abs(frames / seconds - fps) <= 0.06):
+        return {"frames": frames, "seconds": seconds, "fps": fps, "mode": "320x200"}
+    return None
+
+
+def bound_demo(log, demo):
+    marker = re.search(r"(?m)^benchready[ \t]*$", log)
+    entered = list(re.finditer(r"(?m)^\]" + re.escape(console_demo(demo)) + r"[ \t]*$", log))
+    started = list(re.finditer(r"(?m)^Playing demo from " + re.escape(demo) + r"\.dem\.$", log))
+    scores = list(SCORE.finditer(log))
+    return bool(marker and len(entered) == len(started) == len(scores) == 1
+                and marker.end() < entered[0].start() < started[0].start() < scores[0].start())
 WAITS = {"boot_wait": (60, 10, 300), "ready_wait": (120, 30, 600), "demo_wait": (300, 60, 1200),
          "exit_wait": (30, 5, 120)}          # name: default, least, most (seconds)
 RESTORE_TRIES, RESTORE_PAUSE = 6, 10
@@ -165,20 +208,20 @@ def compose_state(health, agent_health, agent_status, lease, native):
             "native_sha256": hashlib.sha256(native.encode()).hexdigest()}
 
 
-def evaluate(raw, clock_a, clock_b, host_bracket, sound_on):
+def evaluate(raw, clock_a, clock_b, host_bracket, sound_on, demo="demo1"):
     """What the guest's own files prove. A frame rate is reported only when every stage is in the
     log in order, the score is unique and self-consistent, the mode query after it answered
     320x200, and the DOS clock tracked the host across the bracket."""
     log = raw.decode("latin-1").replace("\r", "") if raw is not None else ""
-    score = smoke.SCORE.search(log)
-    result = smoke.timedemo_result(log)
+    score = SCORE.search(log)
+    result = demo_result(log, demo)
     stages = [
         ("DOS wrote CLOCKA.LOG before Quake", clock_a is not None),
         ("Quake wrote QCONSOLE.LOG", raw is not None),
         ("the Quake console printed benchready", re.search(r"(?m)^benchready[ \t]*$", log) is not None),
         ("the console took the timedemo command",
-         re.search(r"(?m)^\]" + re.escape(benchmark.CONSOLE_DEMO) + r"[ \t]*$", log) is not None),
-        ("demo1 started", "Playing demo from demo1.dem." in log),
+         re.search(r"(?m)^\]" + re.escape(console_demo(demo)) + r"[ \t]*$", log) is not None),
+        (f"{demo} started", f"Playing demo from {demo}.dem." in log),
         ("the timedemo printed its score before any later key", score is not None),
         ("the score is self-consistent and the mode query after it answered 320x200", result is not None),
         ("Quake took quit", re.search(r"(?m)^\]quit[ \t]*$", log) is not None),
@@ -190,7 +233,7 @@ def evaluate(raw, clock_a, clock_b, host_bracket, sound_on):
     if raw is not None:
         out["log_sha256"] = benchmark.digest(raw)
     problems = []
-    if result and (len(smoke.SCORE.findall(log)) != 1 or not smoke.bound_console_demo(log)):
+    if result and (len(SCORE.findall(log)) != 1 or not bound_demo(log, demo)):
         problems.append("the log does not bind one timedemo to the ready console")
     clock = None
     if clock_a is not None and clock_b is not None:
@@ -416,9 +459,11 @@ class Session:
             raise Abort(f"fixture identity mismatch: {self.bench}")
         try:
             self.results["fixture"] = benchmark.fixture_inputs(self.bench)
+            if self.args.demo != "demo1":
+                self.results["fixture"][self.args.demo + "_sha256"] = pak_demo(self.bench, self.args.demo)
         except (ValueError, subprocess.SubprocessError) as error:
             raise Abort(f"the fixture's Quake files could not be read: {error}") from None
-        for text in (*QUAKE.values(), benchmark.CONSOLE_DEMO, "cd marks", "cd quakes", "time /t > clocka.log",
+        for text in (*QUAKE.values(), console_demo(self.args.demo), "cd marks", "cd quakes", "time /t > clocka.log",
                      "time /t > clockb.log", "soundinfo", "vid_describecurrentmode", "quit", "y"):
             key_tokens(text)
 
@@ -457,7 +502,8 @@ class Session:
                 + 90 + 180 + 90 + 60)        # typing, launch, Stop, read-back
         self.note("LOCAL", f"{arms} arm(s), at most {each}s each; a key follows the timedemo only after "
                            f"{self.args.demo_wait}s, so a demo slower than "
-                           f"{969 / (self.args.demo_wait - DEMO_LOAD_SECONDS):.1f} FPS reports INCOMPLETE, not a number")
+                           f"{(DEMOS[self.args.demo] or 969) / (self.args.demo_wait - DEMO_LOAD_SECONDS):.1f} FPS "
+                           f"(for about {DEMOS[self.args.demo] or 969} frames) reports INCOMPLETE, not a number")
         if self.dry:
             return
         if not STATUS.parent.is_dir():
@@ -670,7 +716,8 @@ class Session:
 
     def arm(self, name):
         sound_on = name == "sound_on"
-        record = {"command": QUAKE[name], "console_command": benchmark.CONSOLE_DEMO, "complete": False}
+        record = {"command": QUAKE[name], "console_command": console_demo(self.args.demo), "demo": self.args.demo,
+                  "complete": False}
         self.arms[name] = record
         entry = self.cli("core-entry", f"D25 pcp5 quake {name} {self.args.head[:12]} {self.run_id}", self.package_id,
                          "hard-disk", BENCH_SHA, dry={"game_id": f"GAME-{name}"})
@@ -709,8 +756,8 @@ class Session:
         clock_a = self.type_text("time /t > clocka.log", pace=DOS_KEY_SECONDS, escape=True)
         self.type_text(QUAKE[name], pace=DOS_KEY_SECONDS, escape=True)
         self.wait(args.ready_wait, "Quake loads the start map and opens its console (benchready)", game)
-        demo_enter = self.type_text(benchmark.CONSOLE_DEMO, pace=QUAKE_KEY_SECONDS)
-        self.wait(args.demo_wait, "timedemo demo1 runs all 969 frames; no key is sent before this ends", game)
+        demo_enter = self.type_text(console_demo(args.demo), pace=QUAKE_KEY_SECONDS)
+        self.wait(args.demo_wait, f"timedemo {args.demo} runs all its frames; no key is sent before this ends", game)
         record["demo_wait_seconds"] = args.demo_wait if self.dry else round(time.monotonic() - demo_enter, 1)
         if sound_on:
             self.type_text("soundinfo", pace=QUAKE_KEY_SECONDS)
@@ -763,7 +810,7 @@ class Session:
             if files[key] is not None:
                 self.keep(f"out/quake_{name}-{key.replace('_', '-')}.log", files[key])
         record.update(evaluate(files["qconsole"], files["clock_a"], files["clock_b"],
-                               record.get("host_bracket_seconds", 0.0), name == "sound_on"))
+                               record.get("host_bracket_seconds", 0.0), name == "sound_on", self.args.demo))
         if not record["complete"]:
             self.notes.append(f"{name}: {record['first_missing'] or '; '.join(record['problems'])} — not shown by the saved disk")
 
@@ -883,8 +930,10 @@ class Session:
             self.results.update({key: muted[key] for key in ("frames", "seconds", "fps")}, dos_clock=muted.get("dos_clock"))
         self.keep("out/result.json", json.dumps(self.results, indent=2, sort_keys=True, default=str) + "\n")
         if restored:
-            scores = "; ".join(f"{name} 969 frames <seconds> s <fps> fps" if self.dry
-                               else arm_summary(name, self.arms.get(name, {})) for name in self.arm_names())
+            label = "" if self.args.demo == "demo1" else f" {self.args.demo}"
+            scores = "; ".join(f"{name}{label} {DEMOS[self.args.demo] or '<frames>'} frames <seconds> s <fps> fps"
+                               if self.dry else f"{name}{label} " + arm_summary(name, self.arms.get(name, {})).split(" ", 1)[1]
+                               for name in self.arm_names())
             summary = (f"head={self.args.head} package={self.args.package.name} sha256={self.args.package_sha256} "
                        f"quake={'PASS' if measured else 'FAIL'} ({scores})"
                        + (f" ({' '.join(str(failure).split())[:200]})" if failure else "")
@@ -946,6 +995,8 @@ def main(argv=None):
     parser.add_argument("--drives", type=Path, default=Path(os.environ.get("FES_DE25_PC386_DRIVES", DRIVES)),
                         help="the directory holding the pinned bench.img")
     parser.add_argument("--sound-on", action="store_true", help="after the muted arm, run one audible arm")
+    parser.add_argument("--demo", choices=tuple(DEMOS), default="demo1",
+                        help="the timedemo to run (default demo1, whose 969 frames are pinned)")
     for name, (default, least, most) in WAITS.items():
         parser.add_argument("--" + name.replace("_", "-"), type=int, default=default,
                             help=f"seconds, {least}..{most} (default {default})")

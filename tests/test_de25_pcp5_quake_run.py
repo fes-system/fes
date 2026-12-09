@@ -50,7 +50,7 @@ class Fixture(unittest.TestCase):
             self.enterContext(mock.patch.object(run, name, value))
 
     def args(self, **changes):
-        values = dict(dry_run=False, evidence=self.tmp / "evidence", head=HEAD, sound_on=False, keep_installed=False,
+        values = dict(dry_run=False, evidence=self.tmp / "evidence", head=HEAD, sound_on=False, demo="demo1", keep_installed=False,
                       package=Path("/x/" + PACKAGE_ID + ".fcore"), package_sha256="p" * 64, drives=self.tmp,
                       restore_tool=ROOT / "scripts/de25_restore.py", fogcast_source=self.tmp / "FogCast",
                       **{name: default for name, (default, _, _) in run.WAITS.items()})
@@ -388,6 +388,18 @@ class Evidence(Fixture):
         self.assertEqual((result["frames"], result["seconds"], result["fps"], result["mode"]), (969, 193.2, 5.0, "320x200"))
         self.assertEqual(result["dos_clock"]["guest_seconds"], 337)
         self.assertAlmostEqual(result["clock_calibration"]["difference_seconds"], -0.4, places=3)
+
+    def test_another_demo_takes_its_frame_count_from_its_own_score(self):
+        log = LOG.replace("timedemo demo1", "timedemo demo3").replace("demo1.dem", "demo3.dem").replace(
+            "969 frames 193.2 seconds   5.0 fps", "1066 frames 213.2 seconds   5.0 fps")
+        result = run.evaluate(log.encode(), CLOCK_A, CLOCK_B, 337.4, False, "demo3")
+        self.assertTrue(result["complete"], result)
+        self.assertEqual((result["frames"], result["seconds"], result["fps"]), (1066, 213.2, 5.0))
+        # demo1 keeps its pinned 969 frames, and a log must name the demo the run asked for.
+        self.assertFalse(run.evaluate(log.replace("demo3", "demo1").encode(), CLOCK_A, CLOCK_B, 337.4, False)["complete"])
+        self.assertFalse(run.evaluate(LOG.encode(), CLOCK_A, CLOCK_B, 337.4, False, "demo3")["complete"])
+        inconsistent = log.replace("213.2 seconds", "193.2 seconds")
+        self.assertFalse(run.evaluate(inconsistent.encode(), CLOCK_A, CLOCK_B, 337.4, False, "demo3")["complete"])
 
     def test_each_missing_stage_is_named_and_gives_no_number(self):
         cases = {
