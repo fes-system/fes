@@ -3166,6 +3166,7 @@ static void owner_persistent_shell_blocks_hotswap_while_window_leased(struct kun
 	struct window_block *b = kunit_kzalloc(test, sizeof(*b), GFP_KERNEL);
 	struct owner_fixture *f = storage ? owner_fixture_create(test, false) : NULL;
 	struct fes_de25_dma_publish publish;
+	struct fes_de25_dma_info info;
 	struct file *window;
 
 	KUNIT_ASSERT_NOT_NULL(test, f);
@@ -3197,6 +3198,8 @@ static void owner_persistent_shell_blocks_hotswap_while_window_leased(struct kun
 	KUNIT_ASSERT_EQ(test, of_overlay_remove(&f->persona_overlay), 0);
 	KUNIT_ASSERT_EQ(test, owner_fixture_persona(f), 0);
 	KUNIT_EXPECT_EQ(test, f->persona_programs, 2U);
+	transport_display(f->device->endpoint);
+	KUNIT_ASSERT_EQ(test, poll_file(f->file, &info), 0);
 	publish = publish_for(f->file);
 	publish.sequence = 2;
 	publish.slot = 0;
