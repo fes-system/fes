@@ -205,6 +205,13 @@ def prepare_minimal_hdmi_pr_project(output: Path, vendor_archive: Path, tools: d
         shutil.copyfile(HERE / "fes_de25_pr_core_bridge.v", local / "fes_de25_pr_core_bridge.v")
         shutil.copyfile(HERE / "fes_de25_pr_core_bridge_hw.tcl", local / "fes_de25_pr_core_bridge_hw.tcl")
         if realcore_shell:
+            shell_path = local / "shell.v"
+            shell_old = "else if (opcode == 8'd2 && (state != FROZEN || (argument != PERSONA_A && argument != PERSONA_B)))"
+            shell_new = "else if (opcode == 8'd2 && (state != FROZEN || argument == 32'd0))"
+            shell_text = shell_path.read_text()
+            if shell_text.count(shell_old) != 1:
+                raise RuntimeError("unexpected fes_link_shell resume guard in shell.v")
+            shell_path.write_text(shell_text.replace(shell_old, shell_new))
             shutil.copyfile(HERE / "pr_video_mux.v", local / "pr_video_mux.v")
             shutil.copyfile(HERE / "personas_realcore.v", local / "personas_realcore.v")
             shutil.copyfile(HERE / "clocks_b2_static.sdc", local / "clocks_b2_static.sdc")
