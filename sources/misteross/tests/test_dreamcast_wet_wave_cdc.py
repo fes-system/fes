@@ -91,6 +91,51 @@ class WetWaveCDCTests(unittest.TestCase):
         self.emit('fab-topology.tsv', topology)
         self.emit('fab-cmp.tsv', cmp)
 
+    def make_request(self, duplicate=False):
+        base,copy,sink=wave.REQ_BASE,wave.REQ_COPY,wave.REQ_STAGE0
+        members=[base,copy] if duplicate else [base]
+        topology=[(kind,n,*rest) for n in members for kind,rest in (('REG',()),('CLOCK',(wave.H,)))]
+        topology.extend((('FANOUT',base,sink),('D_ROOT',sink,base),('D_DIRECT',sink,base),
+                         ('D_CONNECTION',base,sink,sink+'|d')))
+        data=wave.REQ_BRIDGE+'Select_101~0'
+        cmp=[]
+        for i,n in enumerate(members):
+            cmp.append(('REG',base,n,100+i,'FF',f'FF_X12_Y10_N{i}'))
+            cmp.extend(('IN',base,n,p,role,'',0,0,0,a,0,o,signal) for p,role,a,o,signal in (
+                       (0,'CLK',31,wave.PLL,wave.PLL+'~O_OUT_CLK1'),
+                       (1,'D',42,data,data),
+                       (5,'SCLR',68,wave.PREFIX+'transport_fab',wave.PREFIX+'transport_fab')))
+            cmp.append(('OUT',base,n,0,'Q',n,1))
+            cmp.append(('Q',base,n,0,*((412,1,sink,'FF','D') if n==base else
+                                       (42,4,data,'LCELL_COMB','DATAE'))))
+        if duplicate:
+            topology.extend(('FANOUT',copy,n) for n in members)
+        self.emit('request-topology.tsv',topology)
+        self.emit('request-cmp.tsv',cmp)
+
+    def test_request_replica_never_owns_crossing(self):
+        self.make_paths()
+        self.make_request(True)
+        summary=wave.review_paths(self.root)
+        self.assertEqual(set(summary['request']['sites']),{wave.REQ_BASE,wave.REQ_COPY})
+        self.assertEqual(summary['rows'],568)
+        for file,old,new in (
+            ('request-topology.tsv','REG\t'+wave.REQ_COPY,'REG\t'+wave.REQ_COPY+'2'),
+            ('request-topology.tsv','D_DIRECT\t'+wave.REQ_STAGE0+'\t'+wave.REQ_BASE,
+                                    'D_DIRECT\t'+wave.REQ_STAGE0+'\t'+wave.REQ_COPY),
+            ('request-cmp.tsv','DATAE','DATAD'),
+            ('request-cmp.tsv','\t1\tD\t\t0\t0\t0\t42','\t1\tD\t\t0\t0\t0\t43'),
+            ('request-cmp.tsv','FF_X12_Y10_N1','FF_X12_Y10_N0'),
+        ):
+            with self.subTest(file=file,new=new):
+                path=self.root/file
+                raw=path.read_text()
+                self.assertIn(old,raw)
+                path.write_text(raw.replace(old,new,1))
+                with self.assertRaises(ValueError):
+                    wave.review_paths(self.root)
+                path.write_text(raw)
+
     def make_paths(self,duplicate=False,single_reply=False,fabric_copy=False):
         reply={wave.BASE} if single_reply else wave.OUTPUTS
         rr=[('REG',n) for n in sorted(reply|{wave.SRC})]
@@ -108,6 +153,7 @@ class WetWaveCDCTests(unittest.TestCase):
                          for c in sorted(wave.CORNERS) for k in sorted(wave.KINDS))
         self.emit('paths.tsv',[header,*paths,*extra])
         self.make_fabric(fabric_copy)
+        self.make_request()
         self.make_bulk(duplicate)
         if fabric_copy:
             topology = self.root/'bulk-topology.tsv'

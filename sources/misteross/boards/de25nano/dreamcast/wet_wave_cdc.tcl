@@ -30,7 +30,10 @@ proc names {coll} {
     return [lsort $n]
 }
 proc endpoint {kind name} {
-    global fabric_regs
+    global fabric_regs request_regs
+    if {$kind eq "reg" && [info exists request_regs] && [dict exists $request_regs $name]} {
+        return [dict get $request_regs $name]
+    }
     if {$kind eq "reg" && [info exists fabric_regs] && [dict exists $fabric_regs $name]} {
         return [dict get $fabric_regs $name]
     }
@@ -52,19 +55,37 @@ proc literal_pin {name} {
     if {[llength $hits]!=1} {error "missing or ambiguous literal bulk pin $name"}
     return [lindex $hits 0]
 }
-proc replica_cmp_ports {stream targets pattern} {
-    if {[llength $targets]==1} {return}
+proc replica_cmp_ports {stream targets pattern {request_q 0}} {
+    if {[llength $targets]==1 && !$request_q} {return}
     read_atom_netlist -type cmp
     # Match broad family, then exact identity, never interpret bit brackets
     # as a glob when discovering physical copies.
     set seen {}
     foreach_in_collection atom [get_atom_nodes -matching $pattern] {
         set name [get_atom_node_info -node $atom -key NAME]
-        if {$name ni $targets} {continue}
+        if {$name ni $targets} {
+            if {$request_q && [string first [lindex $targets 0] $name]==0} {error "unexpected CMP request source $name"}
+            continue
+        }
         if {$name in $seen} {error "ambiguous physical replica FF $name"}
         lappend seen $name
         puts $stream [join [list REG [lindex $targets 0] $name $atom [get_atom_node_info -node $atom -key TYPE] \
             [get_atom_node_info -node $atom -key LOCATION]] "\t"]
+        if {$request_q} {
+            foreach o [get_atom_oports -node $atom] {
+                set typ [get_atom_port_info -node $atom -port_id $o -type oport -key type]
+                set signal [get_atom_port_info -node $atom -port_id $o -type oport -key name]
+                set peers [get_atom_port_info -node $atom -port_id $o -type oport -key fanout]
+                puts $stream [join [list OUT [lindex $targets 0] $name $o $typ $signal [llength $peers]] "\t"]
+                foreach peer $peers {
+                    if {[llength $peer]!=2} {error "invalid physical request Q receiver"}
+                    lassign $peer a p
+                    puts $stream [join [list Q [lindex $targets 0] $name $o $a $p \
+                        [get_atom_node_info -node $a -key NAME] [get_atom_node_info -node $a -key TYPE] \
+                        [get_atom_port_info -node $a -port_id $p -type iport -key type]] "\t"]
+                }
+            }
+        }
         foreach port [get_atom_iports -node $atom] {
             set fields {}
             foreach key {type literal_index is_logical_gnd is_logical_vcc is_inverted fanin} {
@@ -138,6 +159,50 @@ close $fab_topo
 if {$fab_copy in $fab_names} {
     lappend live_arcs [list local_reset_release $fab_stage0 $fab_copy holly holly]
 }
+# Literal-only admission for the request producer. Only the original owns
+# the stage-0 crossing, even when get_registers aliases both fitted FFs.
+set req_base {dreamcast_guest|console|wave_service|bridge|request_level}
+set req_copy "$req_base~DUPLICATE"
+set req_stage0 {dreamcast_guest|console|wave_service|bridge|request_sync[0]}
+set request_regs {}
+foreach_in_collection reg [get_registers -nowarn "$req_base*"] {
+    set n [get_node_info -name $reg]
+    if {[string first $req_base $n]!=0} {continue}
+    if {[dict exists $request_regs $n]} {error "ambiguous literal request source $n"}
+    dict set request_regs $n $reg
+}
+set req_names [lsort [dict keys $request_regs]]
+if {$req_names ne [list $req_base] && $req_names ne [list $req_base $req_copy]} {
+    error "unexpected fitted request source inventory: $req_names"
+}
+set req_pin [literal_pin "$req_stage0|d"]
+set req_roots [names [get_fanins $req_pin]]
+set req_direct [names [get_fanins -no_logic $req_pin]]
+if {$req_roots ne [list $req_base] || $req_direct ne [list $req_base]} {
+    error "request synchronizer D does not come solely and directly from the original"
+}
+set request_topo [open [file join $output request-topology.tsv] w]
+foreach n $req_names {
+    set sc [dict get $request_regs $n]
+    puts $request_topo [join [list REG $n] "\t"]
+    foreach_in_collection c [get_clocks -nowarn -of_objects $sc] {
+        puts $request_topo [join [list CLOCK $n [get_clock_info -name $c]] "\t"]
+    }
+    foreach sink [names [get_fanouts $sc]] {
+        puts $request_topo [join [list FANOUT $n $sink] "\t"]
+    }
+    set reaches [names [get_fanouts -through $req_pin $sc]]
+    if {($n eq $req_base && $reaches ne [list $req_stage0]) ||
+        ($n eq $req_copy && [llength $reaches])} {
+        error "unexpected request source through the exact synchronizer D"
+    }
+    foreach sink $reaches {
+        puts $request_topo [join [list D_CONNECTION $n $sink "$sink|d"] "\t"]
+    }
+}
+foreach n $req_roots {puts $request_topo [join [list D_ROOT $req_stage0 $n] "\t"]}
+foreach n $req_direct {puts $request_topo [join [list D_DIRECT $req_stage0 $n] "\t"]}
+close $request_topo
 set holistic {dreamcast_guest|fabric_pll|machine_pll_outclk1}
 set clock_roles(holly) [get_clocks $holistic]
 set refport [get_ports CLOCK0_50]
@@ -326,5 +391,8 @@ replica_cmp_ports $cmp $bulk_regs {*|wave_service|bulk_completion_sync*}
 close $cmp
 set cmp [open [file join $output fab-cmp.tsv] w]
 replica_cmp_ports $cmp $fab_names {*|wave_service|fab_rst*}
+close $cmp
+set cmp [open [file join $output request-cmp.tsv] w]
+replica_cmp_ports $cmp $req_names {*|wave_service|bridge|request_level*} 1
 close $cmp
 project_close

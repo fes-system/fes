@@ -9,7 +9,7 @@ import subprocess
 from boards.de25nano.dreamcast.wet_sdram import CORNERS, KINDS, need, profile_identity, sha, _bind_fit
 
 TCL=Path(__file__).with_suffix('.tcl')
-POLICY='de25-wet-wave-cdc-v4'
+POLICY='de25-wet-wave-cdc-v5'
 PREFIX='dreamcast_guest|console|wave_service|'
 H='dreamcast_guest|fabric_pll|machine_pll_outclk1'
 REF='fes_video_inst|video_clock|iopll_0_refclk'
@@ -30,6 +30,11 @@ FAB_REPORTS={'fab-topology.tsv','fab-cmp.tsv'}
 BULK_RESET={FAB_BASE, 'dreamcast_guest|fabric_reset|sync_regs[1]',
             'dreamcast_guest|wave_reset|sync_regs[1]'}
 BULK_REPORTS={'bulk-topology.tsv','bulk-reports.tsv','bulk-cmp.tsv'}
+REQ_BRIDGE=PREFIX+'bridge|'
+REQ_BASE=REQ_BRIDGE+'request_level'
+REQ_COPY=REQ_BASE+'~DUPLICATE'
+REQ_STAGE0=REQ_BRIDGE+'request_sync[0]'
+REQ_REPORTS={'request-topology.tsv','request-cmp.tsv'}
 CONSTRAINT='dreamcast/aica-wave-service-cdc.sdc'
 BOARD_KEY='boards/de25nano/'+CONSTRAINT
 
@@ -334,7 +339,79 @@ def reply_topology(root):
     return outputs
 
 
+def review_request(root):
+    """Prove the literal Holly source remains the sole exact REF stage-0 D."""
+    rows=tsv(root/'request-topology.tsv')
+    entries=set(map(tuple,rows))
+    need(len(entries)==len(rows),'duplicate request source topology row')
+    members={r[1] for r in rows if len(r)==2 and r[0]=='REG'}
+    need(members in ({REQ_BASE},{REQ_BASE,REQ_COPY}),'unexpected fitted request source inventory')
+    fanouts={tuple(r) for r in rows if len(r)==3 and r[0]=='FANOUT'}
+    required={('REG',n) for n in members}|{('CLOCK',n,H) for n in members}|{
+        ('D_CONNECTION',REQ_BASE,REQ_STAGE0,REQ_STAGE0+'|d'),
+        ('D_ROOT',REQ_STAGE0,REQ_BASE), ('D_DIRECT',REQ_STAGE0,REQ_BASE)}
+    need(entries==required|fanouts and ('FANOUT',REQ_BASE,REQ_STAGE0) in fanouts
+         and all(src in members and (not sink.startswith(REQ_BRIDGE+'request_sync') or
+             (src,sink)==(REQ_BASE,REQ_STAGE0)) for _,src,sink in fanouts),
+         'unexpected exact request D source or terminal fanout')
+    if REQ_COPY in members:
+        need(fanouts=={('FANOUT',REQ_BASE,REQ_STAGE0),('FANOUT',REQ_COPY,REQ_BASE),
+                       ('FANOUT',REQ_COPY,REQ_COPY)},'unexpected fitted request feedback fanout')
+    regs,pins,ports,out,edges={}, {}, {}, {}, set()
+    for tag,role,n,*rest in tsv(root/'request-cmp.tsv'):
+        need(role==REQ_BASE and n in members,'unknown physical request source')
+        if tag=='REG':
+            need(len(rest)==3 and n not in regs,'duplicate or malformed request CMP cell')
+            atom,primitive,site=rest
+            need(atom.isdecimal() and primitive=='FF' and re.fullmatch(r'FF_X\d+_Y\d+_N\d+',site),
+                 'invalid fitted request FF')
+            regs[n]=(atom,site); pins[n]={}; ports[n]=set()
+        elif tag=='IN':
+            need(len(rest)==10 and n in regs,'malformed request CMP pin')
+            port,func,literal,gnd,vcc,invert,driver,op,origin,signal=rest
+            need(port.isdecimal() and port not in ports[n] and func not in pins[n] and not literal
+                 and (gnd,vcc,invert)==('0','0','0'),'bad request CMP pin identity or polarity')
+            ports[n].add(port)
+            if (func,port,driver,op,origin,signal)==('ENA','7','','','',''):
+                need(n==REQ_BASE,'unexpected optional request replica enable')
+                continue
+            need(driver.isdecimal() and op.isdecimal() and origin and signal,'partial request CMP driver')
+            pins[n][func]=(driver,op,origin,signal)
+        elif tag=='OUT':
+            need(len(rest)==4 and n in regs and n not in out,'malformed request CMP output')
+            o,func,signal,count=rest
+            need(o.isdecimal() and func=='Q' and signal==n and count.isdecimal(),'invalid request CMP Q')
+            out[n]=(o,int(count))
+        elif tag=='Q':
+            need(len(rest)==6 and n in out and rest[0]==out[n][0]
+                 and all(v.isdecimal() for v in rest[1:3]),'invalid request CMP receiver')
+            item=(n,*rest)
+            need(item not in edges,'duplicate request CMP receiver')
+            edges.add(item)
+        else:
+            raise ValueError('unknown request CMP row')
+    need(set(regs)==set(out)==members and all(len({v[i] for v in regs.values()})==len(members) for i in (0,1))
+         and all(sum(e[0]==n for e in edges)==out[n][1] for n in members),
+         'incomplete request physical inventory')
+    base=pins[REQ_BASE]
+    need(set(base)=={'CLK','D','SCLR'} and base['CLK'][-2:]==(PLL,PLL+'~O_OUT_CLK1')
+         and base['SCLR'][-2:]==(PREFIX+'transport_fab',)*2 and base['D'][2].startswith(REQ_BRIDGE),
+         'wrong fitted request clock, data or clear')
+    need({(e[0],*e[-3:]) for e in edges if e[-3].startswith(REQ_BRIDGE+'request_sync')}==
+         {(REQ_BASE,REQ_STAGE0,'FF','D')},'unexpected fitted request synchronizer Q receiver')
+    if REQ_COPY in members:
+        need(base==pins[REQ_COPY],'request replica has different physical input driver')
+        need({tuple(e[-3:]) for e in edges if e[0]==REQ_BASE}=={(REQ_STAGE0,'FF','D')},
+             'unexpected original request Q receiver')
+        d_atom,_,d_name,d_signal=base['D']
+        need(d_name==d_signal==REQ_BRIDGE+'Select_101~0' and
+             {(e[2],*e[-3:]) for e in edges if e[0]==REQ_COPY}==
+             {(d_atom,d_name,'LCELL_COMB','DATAE')},'unexpected request replica Q receiver')
+    return {'source':REQ_BASE,'d':REQ_STAGE0+'|d','sites':{n:site for n,(_,site) in regs.items()}}
+
+
 def review_paths(root):
+    request=review_request(root)
     fab_outputs,fab_live=fabric_topology(root)
     bulk_outputs=bulk_topology(root,fab_outputs)
     outputs=reply_topology(root)
@@ -373,7 +450,7 @@ def review_paths(root):
     exceptions=(root/'exceptions.rpt').read_text()
     need('Report Exceptions Summary' in exceptions and PREFIX not in exceptions and CONSTRAINT not in exceptions,
          'unexpected explicit wave CDC timing exception')
-    return {'arcs':len(seen)//(len(CORNERS)*len(KINDS)),'rows':len(seen),'bulk':bulk,'fabric_live_d_sources':fab_live,
+    return {'arcs':len(seen)//(len(CORNERS)*len(KINDS)),'rows':len(seen),'bulk':bulk,'request':request,'fabric_live_d_sources':fab_live,
             **({'fabric_clear_copy_used':FAB_COPY} if FAB_COPY in fab_outputs else {}),
             'sites':dict((n,{'source':a,'destination':b}) for n,a,b in next(iter(all_sites))),
             'minimum_ns':{k:str(min(v for key,v in seen.items() if key[1]==k)) for k in sorted(KINDS)},
@@ -424,7 +501,7 @@ def _receipt(output, build, tool, profile, constraint, bindings):
     need(isinstance(bindings,dict) and bool(bindings),'missing independent enclosing fit bindings')
     paths=review_paths(reports)
     skew=review_skew(reports)
-    names=set(paths['reports'])|set(skew['reports'])|set(paths['bulk']['reports'])|BULK_REPORTS|FAB_REPORTS|{'paths.tsv','clocks.tsv','reply-reports.tsv','reply-topology.tsv','skew-reports.tsv',
+    names=set(paths['reports'])|set(skew['reports'])|set(paths['bulk']['reports'])|BULK_REPORTS|FAB_REPORTS|REQ_REPORTS|{'paths.tsv','clocks.tsv','reply-reports.tsv','reply-topology.tsv','skew-reports.tsv',
                                                         'exceptions.rpt','ignored.rpt'}
     need({p.name for p in reports.iterdir()}==names and
          all(p.is_file() and not p.is_symlink() for p in reports.iterdir()),'wrong wave CDC report inventory')
