@@ -209,15 +209,40 @@ static uint32_t alu(State& s, unsigned op, uint32_t a, uint32_t b) {
     return value;
 }
 
-static void randomized_oracle(bool pairing, bool overlap) {
+// With stack set, no instruction writes ESP but PUSH and POP, which mix
+// with moves and arithmetic that may read it.
+static void randomized_oracle(bool pairing, bool overlap, bool stack=false) {
     std::mt19937 rng(0x50435035);
     State s;
     Bytes stream;
     std::vector<State> accepted;
+    std::vector<uint32_t> pushed;
+    if (stack) {
+        stream.push_back(0xbc); append32(stream,0x20000);
+        s.g[4]=0x20000; s.next=stream.size(); accepted.push_back(s);
+    }
     for (int i=0;i<6000;++i) {
         unsigned dst=rng()%8, src=rng()%8, op=rng()%8;
         uint32_t immediate=rng();
-        switch (rng()%5) {
+        if (stack && dst==4) dst=5;
+        unsigned kind=rng()%(stack ? 8 : 5);
+        if (kind==7 && pushed.empty()) kind=6;
+        switch (kind) {
+        case 5: case 6:
+            if (kind==5) {
+                stream.push_back(0x68); append32(stream,immediate);
+                pushed.push_back(immediate);
+            } else {
+                stream.push_back(0x50+src);
+                pushed.push_back(s.g[src]);
+            }
+            s.g[4]-=4;
+            break;
+        case 7:
+            stream.push_back(0x58+dst);
+            s.g[dst]=pushed.back(); pushed.pop_back();
+            s.g[4]+=4;
+            break;
         case 0:
             stream.push_back(0xb8+dst); append32(stream, immediate);
             s.g[dst]=immediate;
@@ -258,6 +283,65 @@ static void randomized_oracle(bool pairing, bool overlap) {
             check(m.reg(reg)==expected.g[reg],"random register state");
     }
     check(!pairing || m.pairs>100, "random double issues");
+    for (size_t n=0; n<pushed.size(); ++n) {
+        uint32_t value=0;
+        for (unsigned i=0;i<4;++i) value|=uint32_t(m.mem[0x20000-4*(n+1)+i])<<(8*i);
+        check(value==pushed[n],"random stack contents");
+    }
+}
+
+// PUSH and POP pair with an instruction that has no memory operand and
+// leaves ESP alone, and a near CALL pairs in V.
+static void stack_pairs() {
+    auto word=[](Machine& m,unsigned at) { return m.mem[at]|m.mem[at+1]<<8|m.mem[at+2]<<16|m.mem[at+3]<<24; };
+    Machine m({0xbc,0,3,0,0, 0xb8,0x11,0,0,0,   // mov esp,300h / mov eax,11h
+               0x50, 0xbb,0x22,0,0,0,            // push eax / mov ebx,22h
+               0x41, 0x53,                       // inc ecx / push ebx
+               0x5a, 0xbe,5,0,0,0,               // pop edx / mov esi,5
+               0x49, 0x5f,                       // dec ecx / pop edi
+               0x50,                             // push eax alone: V reads ESP
+               0x89,0xe3, 0x90,                  // mov ebx,esp / nop
+               0x58,                             // pop eax alone: V reads EAX
+               0x89,0xc5, 0x41,                  // mov ebp,eax / inc ecx
+               0x90, 0xe8,1,0,0,0, 0xf4, 0xf4}); // nop / call
+    m.step(); m.step();
+    check(m.cpu.retire_count==2 && m.reg(4)==0x2fc && word(m,0x2fc)==0x11 && m.reg(3)==0x22, "PUSH paired in U");
+    m.step();
+    check(m.cpu.retire_count==2 && m.reg(4)==0x2f8 && word(m,0x2f8)==0x22 && m.reg(1)==1, "PUSH paired in V");
+    m.step();
+    check(m.cpu.retire_count==2 && m.reg(4)==0x2fc && m.reg(2)==0x22 && m.reg(6)==5, "POP paired in U");
+    m.step();
+    check(m.cpu.retire_count==2 && m.reg(4)==0x300 && m.reg(7)==0x11 && m.reg(1)==0, "POP paired in V");
+    m.step();
+    check(m.cpu.retire_count==1 && m.reg(4)==0x2fc, "PUSH paired with a read of ESP");
+    m.step();
+    check(m.cpu.retire_count==2 && m.reg(3)==0x2fc, "MOV read a stale ESP");
+    m.step();
+    check(m.cpu.retire_count==1 && m.reg(4)==0x300, "POP paired with a read of its register");
+    m.step();
+    check(m.cpu.retire_count==2 && m.reg(5)==0x11 && m.reg(1)==1, "MOV read a stale popped register");
+    m.step();
+    check(m.cpu.retire_count==2 && m.cpu.pc==41 && m.reg(4)==0x2fc && word(m,0x2fc)==40, "CALL paired in V");
+
+    // A fault in V's stack transfer commits U alone and leaves ESP.
+    Machine vf({0xbc,0,3,0,0, 0x90, 0x41, 0x53, 0xf4});
+    vf.step(); vf.step(16,true,true);
+    check(vf.cpu.stop_reason==2 && vf.cpu.pc==7 && vf.reg(1)==1 && vf.reg(4)==0x300 && !vf.writes &&
+          vf.cpu.retire_count==1 && vf.cpu.retire_pc0==6, "precise fault of a PUSH in V");
+    vf.resume(7); vf.step();
+    check(vf.reg(4)==0x2fc && vf.reg(1)==1 && vf.writes==1, "retry of a PUSH in V");
+    // A fault in U's stack transfer commits neither.
+    Machine uf({0xbc,0,3,0,0, 0x90, 0x5a, 0x41, 0xf4});
+    uf.step(); uf.step(16,true,true);
+    check(uf.cpu.stop_reason==2 && uf.cpu.pc==6 && uf.reg(1)==0 && uf.reg(4)==0x300 && !uf.cpu.retire_count,
+          "fault of a POP in U committed its pair");
+    uf.resume(6); uf.mem[0x300]=7; uf.step();
+    check(uf.cpu.retire_count==2 && uf.reg(2)==7 && uf.reg(1)==1 && uf.reg(4)==0x304, "retry of a POP in U");
+    // The segment limit stops a PUSH in V after U.
+    Machine wrap({0xbc,1,0,0,0, 0x90, 0x41, 0x53, 0xf4});
+    wrap.step(); wrap.step();
+    check(wrap.cpu.stop_reason==2 && wrap.cpu.pc==7 && wrap.reg(1)==1 && wrap.reg(4)==1 && !wrap.writes,
+          "stack limit of a PUSH in V");
 }
 
 static void stack_restart() {
@@ -323,12 +407,15 @@ int main() {
         shifts_and_memory_alu();
         conditional_branch_pairs();
         stack_restart();
+        stack_pairs();
         stack_frame_and_indirect_control();
         for (bool overlap : {false,true}) {
             randomized_oracle(false,overlap);
             randomized_oracle(true,overlap);
+            randomized_oracle(false,overlap,true);
+            randomized_oracle(true,overlap,true);
         }
-        std::puts("PASS PCP5 U/V integer issue: precise faults, original x86, 24000 differential instructions");
+        std::puts("PASS PCP5 U/V integer issue: precise faults, original x86, 48000 differential instructions");
     } catch (const std::exception& error) {
         std::fprintf(stderr,"FAIL: %s\n",error.what());
         return 1;
