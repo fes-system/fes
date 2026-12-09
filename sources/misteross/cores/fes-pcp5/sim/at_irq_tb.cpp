@@ -1192,6 +1192,27 @@ void x87_fxch_pairs_unmasked() {
         }
     check(exact,"FXCH did not pair as its partner allows");
 }
+// A paired FXCH leaves C1 clear even when its partner rounded up, as 1.5/2.25
+// does at 64-bit precision, and is the last instruction FNSTENV reports.
+void x87_fxch_pair_status() {
+    constexpr unsigned any=~0u;
+    auto body=[](bool exchange) {
+        std::vector<X87Step> b{{{0xd9,0x43,0x04},any,"FLD m32"}, {{0xd9,0x03},any,"FLD m32"},
+                               {{0xd8,0x73,0x04},any,"FDIV m32"}};
+        if (exchange) b.push_back({{0xd9,0xc9},0,"FXCH paired behind FDIV"});
+        b.insert(b.end(),{{{0xd9,0x73,0x14},any,"FNSTENV"}, {{0xdf,0xe0},any,"FNSTSW AX"},
+                          {{0xdd,0xd8},any,"FSTP ST0"}, {{0xdd,0xd8},any,"FSTP ST0"}});
+        return b;
+    };
+    const auto alone=x87_run(body(false)), paired=x87_run(body(true));
+    check(alone.eax&0x200,"1.5/2.25 did not round up, so C1 proves nothing");
+    check(paired.clocks[3]==0,"FXCH behind FDIV did not pair");
+    // FNSTENV at 7094h: FIP at 70A0h, FOP in the high half of 70A4h.
+    const unsigned fxch_ip=0x3000+12+3+2+3;
+    check(!(paired.eax&0x200) && !(paired.stored[2]&0x200),"a paired FXCH left C1 set");
+    if (paired.stored[4]!=fxch_ip || ((paired.stored[5]>>16)&0x7ff)!=0x1c9) std::cerr<<std::hex<<"FIP "<<paired.stored[4]<<" FOP "<<(paired.stored[5]>>16)<<std::dec<<"\n";
+    check(paired.stored[4]==fxch_ip && ((paired.stored[5]>>16)&0x7ff)==0x1c9,"a paired FXCH is not the last x87 instruction");
+}
 // Only an operand inside one sixteen-byte line leaves the head early. The
 // same chain with a dword or the qword across a line boundary keeps the
 // head for the whole transfer and computes the same values.
@@ -2963,6 +2984,7 @@ int main() {
         paged_packet_line_crossing();
         x87_instruction_clocks();
         x87_fxch_pairs_unmasked();
+        x87_fxch_pair_status();
         x87_operand_lines();
         x87_queued_stack();
         x87_queued_kinds();
