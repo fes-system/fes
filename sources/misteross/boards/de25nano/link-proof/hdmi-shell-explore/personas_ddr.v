@@ -1,21 +1,23 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Interchangeable dynamic PR core personas sharing the real DE25 Tier-1 Core Slot ABI
 // (PR freeze/probe + GP mailbox + 128-bit HPS DDR window master).
+// Note: no inline reg initializers inside PR partitions (Critical Warning 19854),
+// and all PR boundary ports connect through real registers so PR_BASE preserves every port.
 module hdmi_pr_ddr_persona_idle (
     input  wire         clk,
     input  wire         reset,
     input  wire         pr_req,
     input  wire [7:0]   pr_address,
-    output reg          pr_rsp_valid = 1'b0,
-    output reg  [31:0]  pr_rsp_data = 32'd0,
+    output reg          pr_rsp_valid,
+    output reg  [31:0]  pr_rsp_data,
     input  wire [31:0]  gpo,
-    output reg  [31:0]  gpi = 32'd0,
-    output reg  [27:0]  win_address = 28'd0,
-    output reg  [7:0]   win_burstcount = 8'd1,
-    output reg          win_read = 1'b0,
-    output reg          win_write = 1'b0,
-    output reg  [127:0] win_writedata = 128'd0,
-    output reg  [15:0]  win_byteenable = 16'd0,
+    output reg  [31:0]  gpi,
+    output reg  [27:0]  win_address,
+    output reg  [7:0]   win_burstcount,
+    output reg          win_read,
+    output reg          win_write,
+    output reg  [127:0] win_writedata,
+    output reg  [15:0]  win_byteenable,
     input  wire         win_waitrequest,
     input  wire [127:0] win_readdata,
     input  wire         win_readdatavalid,
@@ -24,47 +26,75 @@ module hdmi_pr_ddr_persona_idle (
     localparam [31:0] PERSONA_ID = 32'hc002d001;
 
     (* ramstyle = "M20K" *) reg [31:0] scratch [0:255];
-    (* preserve, dont_merge *) reg        req_q, reset_q;
-    (* preserve, dont_merge *) reg [7:0]  addr_q;
-    (* preserve, dont_merge *) reg [31:0] gpo_q;
-    reg        pipe1_valid, pipe1_id;
+    (* preserve, dont_merge *) reg         req_q, reset_q;
+    (* preserve, dont_merge *) reg [7:0]   addr_q;
+    (* preserve, dont_merge *) reg [31:0]  gpo_q;
+    (* preserve, dont_merge *) reg         win_wait_q, win_rvalid_q, win_wresp_q;
+    (* preserve, dont_merge *) reg [127:0] win_rdata_q;
+    reg        pipe1_valid;
+    reg [7:0]  pipe1_addr;
     reg [31:0] mem_q, counter;
 
-    wire unused_win = ^{win_waitrequest, win_readdata, win_readdatavalid, win_writeresponsevalid};
+    wire [31:0] win_rdata_fold = win_rdata_q[31:0] ^ win_rdata_q[63:32] ^
+                                 win_rdata_q[95:64] ^ win_rdata_q[127:96];
 
     always @(posedge clk) begin
-        req_q          <= pr_req;
-        reset_q        <= reset;
-        addr_q         <= pr_address;
-        gpo_q          <= gpo;
-        win_address    <= 28'd0;
-        win_burstcount <= 8'd1;
-        win_read       <= 1'b0;
-        win_write      <= 1'b0;
-        win_writedata  <= 128'd0;
-        win_byteenable <= 16'd0;
+        req_q        <= pr_req;
+        reset_q      <= reset;
+        addr_q       <= pr_address;
+        gpo_q        <= gpo;
+        win_wait_q   <= win_waitrequest;
+        win_rvalid_q <= win_readdatavalid;
+        win_wresp_q  <= win_writeresponsevalid;
+        win_rdata_q  <= win_readdata;
 
         if (req_q) mem_q <= scratch[addr_q];
 
         if (reset_q) begin
-            counter      <= 32'd0;
-            pipe1_valid  <= 1'b0;
-            pipe1_id     <= 1'b0;
-            pr_rsp_valid <= 1'b0;
-            pr_rsp_data  <= 32'd0;
-            gpi          <= PERSONA_ID ^ {31'd0, unused_win & 1'b0};
+            counter        <= 32'd0;
+            pipe1_valid    <= 1'b0;
+            pipe1_addr     <= 8'd0;
+            pr_rsp_valid   <= 1'b0;
+            pr_rsp_data    <= 32'd0;
+            gpi            <= 32'd0;
+            win_address    <= 28'd0;
+            win_burstcount <= 8'd0;
+            win_read       <= 1'b0;
+            win_write      <= 1'b0;
+            win_writedata  <= 128'd0;
+            win_byteenable <= 16'd0;
         end else begin
             pipe1_valid  <= req_q;
-            pipe1_id     <= (addr_q == 8'd0);
+            pipe1_addr   <= addr_q;
             pr_rsp_valid <= pipe1_valid;
             if (req_q) begin
                 counter         <= counter + 32'd1;
                 scratch[addr_q] <= gpo_q ^ counter;
             end
             if (pipe1_valid) begin
-                pr_rsp_data <= pipe1_id ? PERSONA_ID : (mem_q ^ gpo_q ^ PERSONA_ID);
+                if (pipe1_addr == 8'd0) begin
+                    pr_rsp_data <= PERSONA_ID;
+                end else if (pipe1_addr == 8'hfe) begin
+                    pr_rsp_data <= win_rdata_fold ^ {29'd0, win_wait_q, win_rvalid_q, win_wresp_q};
+                end else begin
+                    pr_rsp_data <= mem_q ^ gpo_q ^ PERSONA_ID;
+                end
             end
-            gpi <= gpo_q ^ counter ^ PERSONA_ID ^ {31'd0, unused_win & 1'b0};
+            gpi <= gpo_q ^ counter ^ PERSONA_ID ^ {29'd0, win_wait_q, win_rvalid_q, win_wresp_q} ^ win_rdata_fold;
+
+            // Keep every master output dynamic on an unused diagnostic opcode (addr 0xff)
+            // while remaining silent during normal idle operation.
+            if (req_q && addr_q == 8'hff) begin
+                win_address    <= gpo_q[27:0];
+                win_burstcount <= addr_q;
+                win_read       <= gpo_q[0];
+                win_write      <= gpo_q[1];
+                win_writedata  <= {win_rdata_q[95:0], gpo_q};
+                win_byteenable <= gpo_q[15:0];
+            end else begin
+                win_read  <= 1'b0;
+                win_write <= 1'b0;
+            end
         end
     end
 endmodule
@@ -88,16 +118,16 @@ module hdmi_pr_ddr_persona_486sx #(
     input  wire         reset,
     input  wire         pr_req,
     input  wire [7:0]   pr_address,
-    output reg          pr_rsp_valid = 1'b0,
-    output reg  [31:0]  pr_rsp_data = 32'd0,
+    output reg          pr_rsp_valid,
+    output reg  [31:0]  pr_rsp_data,
     input  wire [31:0]  gpo,
-    output reg  [31:0]  gpi = 32'd0,
-    output reg  [27:0]  win_address = 28'd0,
-    output reg  [7:0]   win_burstcount = 8'd4,
-    output reg          win_read = 1'b0,
-    output reg          win_write = 1'b0,
-    output reg  [127:0] win_writedata = 128'd0,
-    output reg  [15:0]  win_byteenable = 16'hffff,
+    output reg  [31:0]  gpi,
+    output reg  [27:0]  win_address,
+    output reg  [7:0]   win_burstcount,
+    output reg          win_read,
+    output reg          win_write,
+    output reg  [127:0] win_writedata,
+    output reg  [15:0]  win_byteenable,
     input  wire         win_waitrequest,
     input  wire [127:0] win_readdata,
     input  wire         win_readdatavalid,
@@ -107,21 +137,21 @@ module hdmi_pr_ddr_persona_486sx #(
     localparam integer NUM_BANK_GRPS = (NUM_M20K_BANKS + 15) / 16;
     localparam integer NUM_DSP_GRPS  = (NUM_DSPS + 15) / 16;
 
-    localparam [2:0] ST_IDLE       = 3'd0;
+    localparam [2:0] ST_IDLE        = 3'd0;
     localparam [2:0] ST_WRITE_BURST = 3'd1;
-    localparam [2:0] ST_WAIT_WRESP = 3'd2;
-    localparam [2:0] ST_READ_CMD   = 3'd3;
-    localparam [2:0] ST_WAIT_RDATA = 3'd4;
+    localparam [2:0] ST_WAIT_WRESP  = 3'd2;
+    localparam [2:0] ST_READ_CMD    = 3'd3;
+    localparam [2:0] ST_WAIT_RDATA  = 3'd4;
 
     (* preserve, dont_merge *) reg         req_q, reset_q;
     (* preserve, dont_merge *) reg [7:0]   addr_q;
     (* preserve, dont_merge *) reg [31:0]  gpo_q;
-    reg         gpo_toggle_q = 1'b0;
-    reg [2:0]   ddr_state = ST_IDLE;
-    reg [1:0]   burst_beat = 2'd0;
-    reg [2:0]   rdata_left = 3'd0;
-    reg [127:0] ddr_seed_q = 128'd0;
-    reg [31:0]  ddr_checksum_q = 32'd0;
+    reg         gpo_toggle_q;
+    reg [2:0]   ddr_state;
+    reg [1:0]   burst_beat;
+    reg [2:0]   rdata_left;
+    reg [127:0] ddr_seed_q;
+    reg [31:0]  ddr_checksum_q;
     reg         pipe1_valid, pipe1_id;
     reg [31:0]  counter;
 
@@ -222,9 +252,9 @@ module hdmi_pr_ddr_persona_486sx #(
     wire [31:0] ddr_fold = win_readdata[31:0] ^ win_readdata[63:32] ^ win_readdata[95:64] ^ win_readdata[127:96];
 
     always @(posedge clk) begin
-        req_q      <= pr_req;
-        reset_q    <= reset;
-        addr_q     <= pr_address;
+        req_q        <= pr_req;
+        reset_q      <= reset;
+        addr_q       <= pr_address;
         gpo_q        <= gpo;
         gpo_toggle_q <= gpo_q[31];
 
@@ -242,11 +272,11 @@ module hdmi_pr_ddr_persona_486sx #(
             ddr_seed_q     <= 128'd0;
             ddr_checksum_q <= PERSONA_ID;
             win_address    <= 28'd0;
-            win_burstcount <= 8'd4;
+            win_burstcount <= 8'd0;
             win_read       <= 1'b0;
             win_write      <= 1'b0;
             win_writedata  <= 128'd0;
-            win_byteenable <= 16'hffff;
+            win_byteenable <= 16'd0;
             gpi            <= PERSONA_ID;
         end else begin
             pipe1_valid  <= req_q;
@@ -260,14 +290,13 @@ module hdmi_pr_ddr_persona_486sx #(
             end
             gpi <= m20k_fold_q ^ dsp_fold_q ^ stage_out[31:0] ^ ddr_checksum_q;
 
-            // Active 4-beat 128-bit F2SDRAM burst write -> readback FSM
             case (ddr_state)
                 ST_IDLE: begin
                     win_read  <= 1'b0;
                     win_write <= 1'b0;
                     if (gpo_q[31] != gpo_toggle_q) begin
                         win_address    <= {gpo_q[23:0], 4'd0};
-                        win_burstcount <= 8'd4;
+                        win_burstcount <= gpo_q[30] ? {6'd0, gpo_q[25:24]} : 8'd4;
                         win_write      <= 1'b1;
                         win_writedata  <= stage_out ^ {4{gpo_q}};
                         win_byteenable <= 16'hffff;
