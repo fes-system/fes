@@ -423,6 +423,10 @@ func (p *ContentPage) upload(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if info, err := os.Stat(folder); err != nil || !info.IsDir() {
+		writeError(w, http.StatusConflict, "FOLDER_MISSING", "the games folder "+folder+" is missing")
+		return
+	}
 	if free, ok := contentFreeBytes(folder); ok && r.ContentLength > free-contentReserveBytes {
 		writeError(w, http.StatusInsufficientStorage, "NO_SPACE", "the card does not have room for this file")
 		return
@@ -525,6 +529,14 @@ func (p *ContentPage) systemFolder(ctx context.Context, system protocol.System) 
 	ids := map[string]bool{}
 	for _, root := range libraries {
 		if root.System == system {
+			// A kit's configured folder may not exist yet (the image ships
+			// sms-main before any game). Make it only inside the kit's games
+			// folder; elsewhere a missing folder may be an unmounted disk.
+			if _, err := os.Stat(root.Path); errors.Is(err, fs.ErrNotExist) && contentWithin(p.gamesRoot, root.Path) {
+				if err := os.MkdirAll(root.Path, 0o755); err != nil {
+					return "", err
+				}
+			}
 			return root.Path, nil
 		}
 		ids[root.ID] = true
@@ -542,6 +554,11 @@ func (p *ContentPage) systemFolder(ctx context.Context, system protocol.System) 
 		return "", err
 	}
 	return folder, nil
+}
+
+func contentWithin(parent, child string) bool {
+	relative, err := filepath.Rel(parent, filepath.Clean(child))
+	return err == nil && relative != "." && relative != ".." && !strings.HasPrefix(relative, "../")
 }
 
 func (p *ContentPage) deleteGame(w http.ResponseWriter, r *http.Request) {

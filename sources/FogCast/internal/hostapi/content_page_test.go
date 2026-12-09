@@ -308,3 +308,26 @@ func TestContentPageDeleteMapsHostErrors(t *testing.T) {
 		}
 	}
 }
+
+// The kit image configures sms-main before the card has its folder.
+func TestContentPageMakesAConfiguredFolderInsideTheGamesFolder(t *testing.T) {
+	page, fake, client, games := contentPageFixture(t)
+	outside := filepath.Join(t.TempDir(), "unmounted")
+	fake.libraries = []catalog.Root{
+		{ID: "sms-main", System: "sms", Path: filepath.Join(games, "sms")},
+		{ID: "gg-main", System: "gg", Path: outside},
+	}
+	client.login(contentPIN(t, page))
+	if response := client.do(http.MethodPut, "/api/upload?system=sms&name=Game.sms", []byte("rom"), true); response.StatusCode != http.StatusOK {
+		t.Fatalf("upload into a missing configured folder = %d", response.StatusCode)
+	}
+	if _, err := os.Stat(filepath.Join(games, "sms", "Game.sms")); err != nil {
+		t.Fatal(err)
+	}
+	if response := client.do(http.MethodPut, "/api/upload?system=gg&name=Game.gg", []byte("rom"), true); response.StatusCode != http.StatusConflict {
+		t.Fatal("made a folder outside the games folder")
+	}
+	if _, err := os.Stat(outside); err == nil {
+		t.Fatal("made a folder outside the games folder")
+	}
+}

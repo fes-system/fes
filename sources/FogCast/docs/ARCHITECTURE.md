@@ -3389,8 +3389,10 @@ history stay), `DELETE /api/games/{id}` (the scanned-game removal above) and
 `POST /api/cleanup` (unused-media cleanup). An upload needs a
 `Content-Length` that leaves 64 MiB free on the card, a plain file name with
 one of the system's extensions (or ZIP, or a disc track type for cue/gdi
-systems), and goes to the system's first library folder; a system with none
-gets `/media/fat/games/<system>` and a `<system>-main` library entry. The body
+systems), and goes to the system's first library folder, made if it is
+missing and inside `/media/fat/games` (a missing folder elsewhere answers
+409); a system with none gets `/media/fat/games/<system>` and a
+`<system>-main` library entry. The body
 is written to a hidden `.part` file beside the target, synced, then linked
 (new name; an existing name is refused) or renamed (replace) into place, and
 a library scan follows; uploads during a scan queue one more scan.
