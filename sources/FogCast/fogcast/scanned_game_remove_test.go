@@ -72,8 +72,34 @@ func TestRemoveScannedGameDeletesTheFileAndUserReferences(t *testing.T) {
 	if state, err := s.users.State(ctx, id); err != nil || state.Favorite {
 		t.Fatalf("user state %+v %v", state, err)
 	}
-	if err := s.RemoveScannedGame(ctx, id); !errors.As(err, &api) || api.Code != protocol.CodeROMNotFound {
+	if err := s.RemoveScannedGame(ctx, id); err != nil {
 		t.Fatalf("second removal = %v", err)
+	}
+}
+
+// A removal whose user-state commit failed leaves the file and row gone and
+// the favourite behind; retrying the same id clears it.
+func TestRemoveScannedGameRetryClearsLeftUserReferences(t *testing.T) {
+	ctx := context.Background()
+	s, id, file := scannedGameFixture(t, true)
+	if err := s.SetFavorite(ctx, id, true); err != nil {
+		t.Fatal(err)
+	}
+	root := s.roots[0]
+	if err := s.catalog.(scannedGameRemover).RemoveScannedGame(ctx, id, root); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(file); !errors.Is(err, fs.ErrNotExist) {
+		t.Fatalf("file survived: %v", err)
+	}
+	if state, err := s.users.State(ctx, id); err != nil || !state.Favorite {
+		t.Fatalf("setup user state %+v %v", state, err)
+	}
+	if err := s.RemoveScannedGame(ctx, id); err != nil {
+		t.Fatalf("retry = %v", err)
+	}
+	if state, err := s.users.State(ctx, id); err != nil || state.Favorite {
+		t.Fatalf("user state after retry %+v %v", state, err)
 	}
 }
 

@@ -18,7 +18,7 @@ var (
 	// record of it; a rescan settles which file the game is.
 	ErrScannedGameChanged = errors.New("catalog scanned game source changed since the last scan")
 	// ErrScannedGameShared is a cue or gdi companion that another sheet in the
-	// same folder also names, so deleting it would break that game.
+	// library also names, so deleting it would break that game.
 	ErrScannedGameShared = errors.New("catalog scanned game shares a file with another game")
 )
 
@@ -88,8 +88,8 @@ func (s *Store) RemoveScannedGame(ctx context.Context, gameID string, root Root)
 	return nil
 }
 
-// sheetCompanions lists the regular files a cue or gdi sheet names, beside
-// it, and refuses when another sheet in the same folder names one of them.
+// sheetCompanions lists the regular files a cue or gdi sheet names, and
+// refuses when another sheet anywhere in the library names one of them.
 func sheetCompanions(directory *os.Root, sheet string) ([]string, error) {
 	switch strings.ToLower(path.Ext(sheet)) {
 	case ".cue", ".gdi":
@@ -132,31 +132,34 @@ func sheetCompanions(directory *os.Root, sheet string) ([]string, error) {
 	if len(companions) == 0 {
 		return nil, nil
 	}
-	listing, err := directory.Open(folder)
-	if err != nil {
-		return nil, fmt.Errorf("list scanned game folder: %w", err)
-	}
-	entries, err := listing.ReadDir(-1)
-	_ = listing.Close()
-	if err != nil {
-		return nil, fmt.Errorf("list scanned game folder: %w", err)
-	}
-	for _, entry := range entries {
-		other := join(entry.Name())
-		extension := strings.ToLower(path.Ext(entry.Name()))
+	// A sheet anywhere under the root may name one of these files through a
+	// subfolder or parent path, so every other sheet in the library is read.
+	err = fs.WalkDir(directory.FS(), ".", func(other string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		extension := strings.ToLower(path.Ext(other))
 		if other == sheet || !entry.Type().IsRegular() || (extension != ".cue" && extension != ".gdi") {
-			continue
+			return nil
 		}
 		names, err := read(other)
 		if err != nil {
-			// An unreadable sibling might name our files; keep them.
-			return nil, ErrScannedGameShared
+			// An unreadable sheet might name our files; keep them.
+			return ErrScannedGameShared
 		}
 		for _, name := range names {
-			if companion, err := NormalizeRelativePath(join(name)); err == nil && mine[companion] {
-				return nil, ErrScannedGameShared
+			companion, err := NormalizeRelativePath(path.Join(path.Dir(other), name))
+			if err == nil && mine[companion] {
+				return ErrScannedGameShared
 			}
 		}
+		return nil
+	})
+	if errors.Is(err, ErrScannedGameShared) {
+		return nil, ErrScannedGameShared
+	}
+	if err != nil {
+		return nil, fmt.Errorf("check scanned game sheets: %w", err)
 	}
 	return companions, nil
 }

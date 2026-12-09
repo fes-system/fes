@@ -1565,9 +1565,11 @@ admission and the root's scan lease it rechecks that the file is still the
 regular file the last scan recorded (size and modification time; otherwise
 409, rescan first), deletes it, then its catalog row, recents, favorite,
 collection memberships and edition choices. A cue or gdi sheet takes the
-companion files it names with it, unless another sheet in the same folder
-names one of them (400). A game that a kit is playing gives 409 as for titles.
-A file that is already gone only loses its row. Tenfoot on the kit offers this
+companion files it names with it, unless another sheet anywhere in that
+library folder names one of them (400). A game that a kit is playing gives 409
+as for titles. A file that is already gone only loses its row. An id with no
+game left answers 200 after clearing any user state still held for it, so a
+removal whose user-state commit failed finishes on retry. Tenfoot on the kit offers this
 from Details for a game without a package (paired launchers do not), with a
 confirmation that says the file is deleted. On a kit, `/media/fat/games` is
 FESDATA3's game tree; if FESDATA3 later falls back to FAT, the FAT copy the

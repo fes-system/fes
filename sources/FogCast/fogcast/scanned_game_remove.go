@@ -34,6 +34,10 @@ func (s *Service) RemoveScannedGame(parent context.Context, gameID string) error
 	}
 	defer release()
 	game, err := s.Game(ctx, gameID)
+	var apiErr *protocol.APIError
+	if errors.As(err, &apiErr) && apiErr.Code == protocol.CodeROMNotFound {
+		return s.clearRemovedScannedGame(ctx, gameID)
+	}
 	if err != nil {
 		return err
 	}
@@ -68,11 +72,33 @@ func (s *Service) RemoveScannedGame(parent context.Context, gameID string) error
 		}
 		return nil
 	})
-	var apiErr *protocol.APIError
 	if err != nil && !errors.As(err, &apiErr) {
 		return canonicalError(protocol.CodeInternal, safeContextError(err))
 	}
 	return err
+}
+
+// clearRemovedScannedGame finishes a removal whose file and catalog row went
+// but whose user-state commit failed: a retry finds no game, so it clears the
+// favourites, collections and play state still held for the id. A title kept
+// for an interrupted core-entry removal belongs to that path and is left.
+func (s *Service) clearRemovedScannedGame(ctx context.Context, gameID string) error {
+	if store, ok := s.catalog.(removableCoreEntryCatalog); ok {
+		retained, err := store.RetainedCoreEntry(ctx, gameID)
+		if err != nil {
+			return mapCoreEntryError(err)
+		}
+		if retained {
+			return canonicalError(protocol.CodeROMNotFound, nil)
+		}
+	}
+	err := s.users.MutateGame(ctx, func(m *libraryuser.GameMutation) error {
+		return m.RemoveGameReferences(ctx, gameID)
+	})
+	if err != nil {
+		return canonicalError(protocol.CodeInternal, safeContextError(err))
+	}
+	return nil
 }
 
 func mapScannedGameError(err error) error {

@@ -110,6 +110,10 @@ func TestRemoveScannedGameDeletesSheetCompanionsUnlessShared(t *testing.T) {
 	mustWriteScannerFile(t, filepath.Join(dir, "Pair", "Shared.bin"), []byte("audio"))
 	mustWriteScannerFile(t, filepath.Join(dir, "Pair", "One.cue"), sheet("Shared.bin"))
 	mustWriteScannerFile(t, filepath.Join(dir, "Pair", "Two.cue"), sheet("Shared.bin"))
+	// A sheet in a parent folder names a track that a subfolder's sheet names too.
+	mustWriteScannerFile(t, filepath.Join(dir, "Nested", "Tracks", "Common.bin"), []byte("audio"))
+	mustWriteScannerFile(t, filepath.Join(dir, "Nested", "Outer.cue"), sheet("Tracks/Common.bin"))
+	mustWriteScannerFile(t, filepath.Join(dir, "Nested", "Tracks", "Inner.cue"), sheet("Common.bin"))
 	root := Root{ID: "lib-pcecd", System: protocol.PceCDPlatform, Path: dir}
 	if _, err := (Scanner{Store: s}).Scan(ctx, []Root{root}); err != nil {
 		t.Fatal(err)
@@ -127,7 +131,11 @@ func TestRemoveScannedGameDeletesSheetCompanionsUnlessShared(t *testing.T) {
 	if err := s.RemoveScannedGame(ctx, one, root); !errors.Is(err, ErrScannedGameShared) {
 		t.Fatalf("shared companion: %v", err)
 	}
-	for _, name := range []string{"Pair/One.cue", "Pair/Shared.bin"} {
+	outer := scannedGameID(t, s, root, "Nested/Outer.cue")
+	if err := s.RemoveScannedGame(ctx, outer, root); !errors.Is(err, ErrScannedGameShared) {
+		t.Fatalf("companion shared across folders: %v", err)
+	}
+	for _, name := range []string{"Pair/One.cue", "Pair/Shared.bin", "Nested/Outer.cue", "Nested/Tracks/Common.bin"} {
 		if _, err := os.Lstat(filepath.Join(dir, name)); err != nil {
 			t.Fatalf("%s removed: %v", name, err)
 		}
