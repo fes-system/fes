@@ -57,10 +57,20 @@ module hdmi_pr_persona_idle (
     end
 endmodule
 
+`ifndef BIG_NUM_M20K_BANKS
+`define BIG_NUM_M20K_BANKS 200
+`endif
+`ifndef BIG_NUM_DSPS
+`define BIG_NUM_DSPS 24
+`endif
+`ifndef BIG_NUM_STAGES
+`define BIG_NUM_STAGES 180
+`endif
+
 module hdmi_pr_persona_big #(
-    parameter integer NUM_M20K_BANKS = 180,
-    parameter integer NUM_DSPS       = 24,
-    parameter integer NUM_STAGES     = 48
+    parameter integer NUM_M20K_BANKS = `BIG_NUM_M20K_BANKS,
+    parameter integer NUM_DSPS       = `BIG_NUM_DSPS,
+    parameter integer NUM_STAGES     = `BIG_NUM_STAGES
 ) (
     input  wire         clk,
     input  wire         reset,
@@ -72,6 +82,7 @@ module hdmi_pr_persona_big #(
     output reg  [127:0] core_rsp
 );
     localparam [31:0] PERSONA_ID = 32'hc001d002;
+    localparam integer NUM_BANK_GRPS = (NUM_M20K_BANKS + 15) / 16;
 
     (* preserve, dont_merge *) reg         req_q;
     (* preserve, dont_merge *) reg         reset_q;
@@ -82,9 +93,7 @@ module hdmi_pr_persona_big #(
     reg        pipe1_id;
     reg [31:0] counter;
 
-    wire [31:0] m20k_fold;
     wire [127:0] stage_out;
-    wire [31:0] dsp_fold;
 
     // Configurable M20K storage banks inside PR partition.
     wire [31:0] bank_rdata [0:NUM_M20K_BANKS-1];
@@ -103,18 +112,23 @@ module hdmi_pr_persona_big #(
         end
     endgenerate
 
-    // Configurable registered arithmetic/logic stages to exercise LAB/ALM capacity cleanly at 100 MHz.
+    // Configurable registered arithmetic/logic stages (4 independent 32-bit lanes)
+    // to exercise LAB/ALM capacity cleanly at 100 MHz without 128-bit carry chains.
     (* preserve *) reg [127:0] pipe_stage [0:NUM_STAGES-1];
-    genvar s;
+    genvar s, k;
     generate
         for (s = 0; s < NUM_STAGES; s = s + 1) begin : g_alm
-            always @(posedge clk) begin
-                if (reset_q) begin
-                    pipe_stage[s] <= {4{s[31:0]}};
-                end else if (s == 0) begin
-                    pipe_stage[s] <= core_req_q + {4{counter}};
-                end else begin
-                    pipe_stage[s] <= pipe_stage[s-1] ^ ({pipe_stage[s-1][95:0], pipe_stage[s-1][127:96]} + {96'd0, s[31:0]});
+            for (k = 0; k < 4; k = k + 1) begin : g_lane
+                localparam integer NEXT_K = (k + 1) % 4;
+                always @(posedge clk) begin
+                    if (reset_q) begin
+                        pipe_stage[s][k*32 +: 32] <= s[31:0] ^ k[31:0];
+                    end else if (s == 0) begin
+                        pipe_stage[s][k*32 +: 32] <= core_req_q[k*32 +: 32] + (counter ^ k[31:0]);
+                    end else begin
+                        pipe_stage[s][k*32 +: 32] <= pipe_stage[s-1][k*32 +: 32] ^
+                            (pipe_stage[s-1][NEXT_K*32 +: 32] + (s[31:0] + k[31:0]));
+                    end
                 end
             end
         end
@@ -143,21 +157,48 @@ module hdmi_pr_persona_big #(
         end
     endgenerate
 
-    reg [31:0] mem_reduce;
-    reg [31:0] dsp_reduce;
-    integer idx;
-    always @(*) begin
-        mem_reduce = 32'd0;
-        for (idx = 0; idx < NUM_M20K_BANKS; idx = idx + 1) begin
-            mem_reduce = mem_reduce ^ bank_rdata[idx];
+    // Two-stage registered M20K reduction + registered DSP reduction so a 200-M20K
+    // floorplan across the full PR die closes 100 MHz cleanly.
+    reg [31:0] bank_grp_q [0:NUM_BANK_GRPS-1];
+    reg [31:0] m20k_fold_q;
+    reg [31:0] dsp_fold_q;
+
+    genvar g;
+    generate
+        for (g = 0; g < NUM_BANK_GRPS; g = g + 1) begin : g_bank_grp
+            integer j;
+            reg [31:0] grp_xor;
+            always @(*) begin
+                grp_xor = 32'd0;
+                for (j = g * 16; j < (g + 1) * 16; j = j + 1) begin
+                    if (j < NUM_M20K_BANKS) begin
+                        grp_xor = grp_xor ^ bank_rdata[j];
+                    end
+                end
+            end
+            always @(posedge clk) begin
+                if (reset_q) begin
+                    bank_grp_q[g] <= 32'd0;
+                end else begin
+                    bank_grp_q[g] <= grp_xor;
+                end
+            end
         end
-        dsp_reduce = 32'd0;
+    endgenerate
+
+    integer idx;
+    reg [31:0] m20k_fold_next;
+    reg [31:0] dsp_fold_next;
+    always @(*) begin
+        m20k_fold_next = 32'd0;
+        for (idx = 0; idx < NUM_BANK_GRPS; idx = idx + 1) begin
+            m20k_fold_next = m20k_fold_next ^ bank_grp_q[idx];
+        end
+        dsp_fold_next = 32'd0;
         for (idx = 0; idx < NUM_DSPS; idx = idx + 1) begin
-            dsp_reduce = dsp_reduce ^ dsp_lanes[idx];
+            dsp_fold_next = dsp_fold_next ^ dsp_lanes[idx];
         end
     end
-    assign m20k_fold = mem_reduce;
-    assign dsp_fold  = dsp_reduce;
 
     always @(posedge clk) begin
         req_q      <= req;
@@ -169,18 +210,22 @@ module hdmi_pr_persona_big #(
             counter     <= 32'd0;
             pipe1_valid <= 1'b0;
             pipe1_id    <= 1'b0;
+            m20k_fold_q <= 32'd0;
+            dsp_fold_q  <= 32'd0;
             rsp_valid   <= 1'b0;
             rsp_data    <= 32'd0;
             core_rsp    <= 128'd0;
         end else begin
             pipe1_valid <= req_q;
             pipe1_id    <= (addr_q == 8'd0);
+            m20k_fold_q <= m20k_fold_next;
+            dsp_fold_q  <= dsp_fold_next;
             rsp_valid   <= pipe1_valid;
             if (req_q) counter <= counter + 32'd1;
             if (pipe1_valid) begin
-                rsp_data <= pipe1_id ? PERSONA_ID : (m20k_fold ^ dsp_fold ^ stage_out[31:0] ^ PERSONA_ID);
+                rsp_data <= pipe1_id ? PERSONA_ID : (m20k_fold_q ^ dsp_fold_q ^ stage_out[31:0] ^ PERSONA_ID);
             end
-            core_rsp <= stage_out ^ {4{m20k_fold ^ dsp_fold}};
+            core_rsp <= stage_out ^ {4{m20k_fold_q ^ dsp_fold_q}};
         end
     end
 endmodule

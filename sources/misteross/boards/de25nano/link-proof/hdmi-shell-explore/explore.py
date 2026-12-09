@@ -76,6 +76,57 @@ def resolve_vendor_archive(explicit: Path | None) -> Path:
     return candidate.resolve()
 
 
+def parse_report_table(text: str, title: str) -> list[dict[str, str]]:
+    match = re.search(r"^;\s*" + re.escape(title) + r"\s*;\s*$", text, re.MULTILINE)
+    if match is None:
+        return []
+    block = text[match.end():].split("\n\n", 1)[0]
+    rows = [[cell.strip() for cell in line.strip().strip(";").split(";")]
+            for line in block.splitlines() if line.strip().startswith(";")]
+    if len(rows) < 2 or any(len(row) != len(rows[0]) for row in rows):
+        return []
+    return [dict(zip(rows[0], row)) for row in rows[1:]]
+
+
+def parse_logiclock_place_info(place_rpt: Path) -> list[dict[str, str]]:
+    if not place_rpt.is_file():
+        return []
+    txt = place_rpt.read_text(errors="replace")
+    for title in (
+        "Logic Lock Region Resource Usage Summary",
+        "Logic Lock Region Statistics",
+        "Logic Lock Region Constraints",
+        "Fitter Logic Lock Region Summary",
+    ):
+        rows = parse_report_table(txt, title)
+        if rows:
+            return rows
+    return []
+
+
+def inspect_pfg(tools: dict[str, Path], target: Path, cwd: Path, prefix: Path, *, check_integrity: bool) -> dict:
+    info_log = prefix.with_suffix(".info.log")
+    run([str(tools["quartus_pfg"]), "-i", str(target)], cwd, info_log)
+    info_txt = info_log.read_text(errors="replace")
+    rid = re.findall(r"^POF0 region ID:\s*(0x[0-9A-Fa-f]{8})\s*$", info_txt, re.M)
+    rhash = re.findall(r"^POF0 hash:\s*([0-9A-Fa-f]{64})\s*$", info_txt, re.M)
+    dev = re.findall(r"^Device name:\s*(\S+)\s*$", info_txt, re.M)
+    out = {
+        "file": target.name,
+        "size_bytes": target.stat().st_size,
+        "device": dev[0] if dev else None,
+        "region_id": rid[0].lower() if rid else None,
+        "hash": rhash[0].lower() if rhash else None,
+    }
+    if check_integrity:
+        int_log = prefix.with_suffix(".integrity.log")
+        run([str(tools["quartus_pfg"]), "--check_integrity", str(target)], cwd, int_log)
+        int_txt = int_log.read_text(errors="replace")
+        status = re.findall(r"^\s*Integrity status:\s*(\S+)\s*$", int_txt, re.M)
+        out["integrity"] = status[0] if len(status) == 1 else "MISSING"
+    return out
+
+
 def parse_fit_summary(fit_rpt: Path) -> dict:
     txt = fit_rpt.read_text(errors="replace")
     summary = {}
@@ -370,9 +421,9 @@ def cmd_stage_a2(args):
         partition + sdc_lines
     )
     big_params = (
-        f'set_parameter -name NUM_M20K_BANKS {args.big_m20ks} -to slot_inst\n'
-        f'set_parameter -name NUM_DSPS {args.big_dsps} -to slot_inst\n'
-        f'set_parameter -name NUM_STAGES {args.big_stages} -to slot_inst\n'
+        f'set_global_assignment -name VERILOG_MACRO "BIG_NUM_M20K_BANKS={args.big_m20ks}"\n'
+        f'set_global_assignment -name VERILOG_MACRO "BIG_NUM_DSPS={args.big_dsps}"\n'
+        f'set_global_assignment -name VERILOG_MACRO "BIG_NUM_STAGES={args.big_stages}"\n'
     )
     (project / "persona_big.qsf").write_text(
         common + 'set_global_assignment -name REVISION_TYPE PR_IMPL\n' +
@@ -382,20 +433,115 @@ def cmd_stage_a2(args):
         sdc_lines
     )
 
-    results = {}
+    results = {
+        "stage": "A2",
+        "meta": meta,
+        "tools": tools["version"],
+        "project": str(project),
+        "placement": args.placement,
+        "routing": args.routing,
+        "big_config": {"m20k_banks": args.big_m20ks, "dsps": args.big_dsps, "stages": args.big_stages},
+        "revisions": {},
+    }
+    base_pof = None
     for rev in ("pr_base", "persona_idle", "persona_big"):
-        run([str(tools["quartus_sh"]), "--flow", "compile", PROJECT, "-c", rev],
-            project, project / f"stage-a2-{rev}-compile.log")
-        fit = parse_fit_summary(project / f"output_files/{rev}.fit.rpt")
+        compile_log = project / f"stage-a2-{rev}-compile.log"
+        run([str(tools["quartus_sh"]), "--flow", "compile", PROJECT, "-c", rev], project, compile_log)
+        fit_rpt = project / f"output_files/{rev}.fit.rpt"
+        fit_txt = fit_rpt.read_text(errors="replace")
+        fit = parse_fit_summary(fit_rpt)
         sta = parse_sta_summary(project / f"output_files/{rev}.sta.rpt")
-        pr_rbf = list((project / "output_files").glob(f"{rev}*.pr_partition.rbf")) + list((project / "output_files").glob(f"{rev}*.rbf"))
-        results[rev] = {
+        slacks = [float(r["slack"]) for r in sta if re.fullmatch(r"-?[0-9.]+", r["slack"])]
+        neg_sta = [r for r in sta if r["slack"].startswith("-")]
+        logiclock = parse_report_table(fit_txt, "Logic Lock Region Constraints")
+        place_logiclock = parse_logiclock_place_info(project / f"output_files/{rev}.fit.place.rpt")
+        reuse = parse_report_table(fit_txt, "Partial Reconfiguration and Periphery Reuse Statistics")
+        root_reused = None
+        if rev != "pr_base":
+            root_reused = 'Loading "final" snapshot for partition "root_partition"' in compile_log.read_text(errors="replace")
+            if not root_reused:
+                raise RuntimeError(f"{rev}: root_partition final snapshot was not reused")
+
+        out_dir = project / "output_files"
+        pfg_info = {}
+        if rev == "pr_base":
+            sof = out_dir / "pr_base.sof"
+            if not sof.is_file():
+                raise RuntimeError(f"missing {sof}")
+            pfg_info["sof"] = inspect_pfg(tools, sof, project, output / f"pfg-{rev}-sof", check_integrity=False)
+            base_pof = pfg_info["sof"]
+        else:
+            slot_rbf = out_dir / f"{rev}.slot0.rbf"
+            if not slot_rbf.is_file():
+                candidates = sorted(out_dir.glob(f"{rev}*.rbf"))
+                if not candidates:
+                    raise RuntimeError(f"{rev}: missing .slot0.rbf in {out_dir}")
+                slot_rbf = candidates[0]
+            info = inspect_pfg(tools, slot_rbf, project, output / f"pfg-{rev}-slot0", check_integrity=True)
+            if info["integrity"] != "OK":
+                raise RuntimeError(f"{rev}: quartus_pfg --check_integrity failed: {info}")
+            if base_pof and (info["region_id"] != base_pof["region_id"] or info["hash"] != base_pof["hash"]):
+                raise RuntimeError(f"{rev}: POF0 identity mismatch vs pr_base: {info} != {base_pof}")
+            pfg_info["slot0_rbf"] = info
+            slot_pmsf = out_dir / f"{rev}.slot0.pmsf"
+            if slot_pmsf.is_file():
+                pfg_info["slot0_pmsf_bytes"] = slot_pmsf.stat().st_size
+
+        pr_rbf = sorted(set(out_dir.glob(f"{rev}*.pr_partition.rbf")) | set(out_dir.glob(f"{rev}*.rbf")))
+        results["revisions"][rev] = {
             "summary": fit["summary"],
-            "sta_worst_slack": min((float(r["slack"]) for r in sta if re.fullmatch(r"-?[0-9.]+", r["slack"])), default=None),
+            "entities": fit["entities"],
+            "logic_lock_constraints": logiclock,
+            "logic_lock_place": place_logiclock,
+            "partition_reuse": reuse,
+            "root_partition_reused": root_reused,
+            "sta_worst_slack": min(slacks, default=None),
+            "sta_negative_rows": neg_sta,
+            "sta_rows": len(sta),
+            "pfg": pfg_info,
             "rbfs": {p.name: p.stat().st_size for p in pr_rbf},
         }
     (output / "stage-a2-summary.json").write_text(json.dumps(results, indent=2) + "\n")
-    print(json.dumps(results, indent=2))
+
+    lines = [
+        "# DE25 Minimal HDMI+PR Shell (Stage A2) Summary",
+        f"- Device: `{DEVICE}`",
+        f"- Revision: `{meta['revision']}` (dirty={meta['dirty']})",
+        f"- Placement region (`slot_inst`): `{args.placement}`",
+        f"- Routing region (`slot_inst`): `{args.routing}`",
+        f"- Big persona config: `M20K={args.big_m20ks}`, `DSPs={args.big_dsps}`, `stages={args.big_stages}`",
+        "",
+    ]
+    for rev in ("pr_base", "persona_idle", "persona_big"):
+        r = results["revisions"][rev]
+        s = r["summary"]
+        lines.append(f"## Revision `{rev}`")
+        for k in ("Logic utilization (in ALMs)", "Total dedicated logic registers", "Total RAM Blocks", "Total DSP Blocks", "Total PLLs"):
+            if k in s:
+                lines.append(f"- **{k}**: {s[k]}")
+        slot_ents = [e for e in r["entities"] if e["path"] == "slot_inst" or e["path"].endswith("|slot_inst")]
+        if slot_ents:
+            se = slot_ents[0]
+            lines.append(f"- **`slot_inst` usage**: ALMs={se['alms']}, Regs={se['registers']}, M20Ks={se['m20ks']}, DSPs={se['dsps']}")
+        if r["root_partition_reused"] is not None:
+            lines.append(f"- **`root_partition` final snapshot reused**: `{r['root_partition_reused']}`")
+        lines.append(f"- **STA worst slack**: `{r['sta_worst_slack']} ns` (negative rows={len(r['sta_negative_rows'])}/{r['sta_rows']})")
+        if "slot0_rbf" in r["pfg"]:
+            p = r["pfg"]["slot0_rbf"]
+            lines.append(f"- **`{p['file']}`**: `{p['size_bytes']}` bytes ({p['size_bytes']/1024/1024:.2f} MiB), integrity=`{p['integrity']}`, POF0=`{p['region_id']}`")
+        elif "sof" in r["pfg"]:
+            p = r["pfg"]["sof"]
+            lines.append(f"- **`{p['file']}`**: `{p['size_bytes']}` bytes, POF0=`{p['region_id']}`, hash=`{p['hash']}`")
+        if r["logic_lock_constraints"]:
+            lines.append(f"- **Logic Lock Constraints**: `{json.dumps(r['logic_lock_constraints'])}`")
+        if r["logic_lock_place"]:
+            lines.append(f"- **Logic Lock Place Stats**: `{json.dumps(r['logic_lock_place'])}`")
+        if r["partition_reuse"]:
+            lines.append(f"- **Partition Reuse**: `{json.dumps(r['partition_reuse'])}`")
+        lines.append("")
+    md_text = "\n".join(lines) + "\n"
+    (output / "stage-a2-summary.md").write_text(md_text)
+    print(md_text)
 
 
 def main() -> int:
@@ -409,9 +555,9 @@ def main() -> int:
         if name == "stage-a2":
             sp.add_argument("--placement", required=True)
             sp.add_argument("--routing", required=True)
-            sp.add_argument("--big-m20ks", type=int, default=180)
+            sp.add_argument("--big-m20ks", type=int, default=200)
             sp.add_argument("--big-dsps", type=int, default=24)
-            sp.add_argument("--big-stages", type=int, default=320)
+            sp.add_argument("--big-stages", type=int, default=180)
     args = p.parse_args()
     if args.cmd == "stage-a1":
         cmd_stage_a1(args)

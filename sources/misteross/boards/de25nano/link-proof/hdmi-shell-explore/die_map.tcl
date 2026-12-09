@@ -1,4 +1,4 @@
-# Read-only post-fit chip_planner die map & static-shell bounding-box extractor.
+# Read-only post-fit atom die map & static-shell bounding-box extractor.
 set project_dir  [lindex $quartus(args) 0]
 set project_name [lindex $quartus(args) 1]
 set revision     [lindex $quartus(args) 2]
@@ -6,8 +6,8 @@ set out_json     [lindex $quartus(args) 3]
 
 cd $project_dir
 project_open -preserve_revision_order -revision $revision $project_name
-load_package chip_planner
-read_netlist
+load_package atoms
+read_atom_netlist
 
 set buckets [dict create]
 set io_locs [dict create]
@@ -23,8 +23,9 @@ set all_x1 -1
 set all_y0 999999
 set all_y1 -1
 
-foreach_in_collection node [get_nodes -type all] {
-    set loc [get_node_info -node $node -info location]
+foreach_in_collection node [get_atom_nodes] {
+    set loc ""
+    if {[catch {set loc [get_atom_node_info -node $node -key LOCATION]}] || $loc eq ""} { continue }
     if {![regexp {^([A-Z0-9]+)_X(\d+)_Y(\d+)} $loc -> kind x y]} { continue }
     set xi [expr {int($x)}]
     set yi [expr {int($y)}]
@@ -34,7 +35,7 @@ foreach_in_collection node [get_nodes -type all] {
     if {$yi < $all_y0} { set all_y0 $yi }
     if {$yi > $all_y1} { set all_y1 $yi }
 
-    if {$kind eq "LABCELL" || $kind eq "MLABCELL" || $kind eq "FF"} {
+    if {$kind eq "LABCELL" || $kind eq "MLABCELL" || $kind eq "FF" || $kind eq "LAB" || $kind eq "MLAB"} {
         dict set lab_cols $xi 1
         dict set lab_ys   $yi 1
     } elseif {$kind eq "M20K"} {
@@ -45,7 +46,8 @@ foreach_in_collection node [get_nodes -type all] {
         dict set dsp_ys   $yi 1
     }
 
-    set name [get_node_info -node $node -info name]
+    set name ""
+    catch {set name [get_atom_node_info -node $node -key NAME]}
     set grp ""
     if {[string match "slot_inst*" $name]} {
         set grp "SLOT_INST"
@@ -94,7 +96,9 @@ puts $fh [format {  "die_bounds": {"x0": %d, "x1": %d, "y0": %d, "y1": %d},} $al
 puts $fh [format {  "observed_lab_cols": [%s],} [join [lsort -integer [dict keys $lab_cols]] ", "]]
 puts $fh [format {  "observed_lab_ys": [%s],} [join [lsort -integer [dict keys $lab_ys]] ", "]]
 puts $fh [format {  "observed_m20k_cols": [%s],} [join [lsort -integer [dict keys $m20k_cols]] ", "]]
+puts $fh [format {  "observed_m20k_ys": [%s],} [join [lsort -integer [dict keys $m20k_ys]] ", "]]
 puts $fh [format {  "observed_dsp_cols": [%s],} [join [lsort -integer [dict keys $dsp_cols]] ", "]]
+puts $fh [format {  "observed_dsp_ys": [%s],} [join [lsort -integer [dict keys $dsp_ys]] ", "]]
 
 puts $fh "  \"kinds\": \{"
 set kkeys [lsort [dict keys $kinds]]
