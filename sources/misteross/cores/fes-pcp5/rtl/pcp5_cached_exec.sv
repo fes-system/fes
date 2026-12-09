@@ -63,7 +63,7 @@ module pcp5_cached_exec (
         .clk,.reset,.idle(),.if_valid,.if_line(requested_line),.if_lookup_line(lookup_line),.if_ready,.if_data,
         .if_beat_data(),.if_beat_exact(),
         .d_valid(data_valid),.d_write(data_write),.d_addr(data_addr),.d_prefetch_line(data_addr[31:4]),.d_wdata(data_wdata),
-        .d_be(data_be),.d_ready(data_ready),.d_read_done(),.d_store_taken(),.store_pending(),.d_detach(1'b0),.d_rdata(data_rdata),
+        .d_be(data_be),.d_ready(data_ready),.d_read_done(),.d_store_taken(),.store_pending(),.acked_pending(),.acked_line(),.d_detach(1'b0),.d_rdata(data_rdata),
         .d_early_read(1'b0),.d_early_line(28'd0),.d_early_offset(4'd0),.d_early_fast(1'b0),.d_early_done(),.d_early_rdata(),
         .d_early_second(4'd0),.d_early_second_rdata(),.d_store_pair(1'b0),.d_second_wdata(32'd0),
         .snoop,.snoop_line,.store_pulse,.store_line,
