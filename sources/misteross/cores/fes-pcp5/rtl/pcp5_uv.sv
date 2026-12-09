@@ -40,6 +40,16 @@ module pcp5_uv #(
     output logic announce, announce_write,
     output logic [31:0] announce_addr,
     output logic [3:0] announce_be,
+    // The announced transfer has a second of its kind in the same
+    // sixteen-byte line, at announce_second: a load of any size, or a dword
+    // store of mem_second_wdata. mem_pair_done on the reply says both were
+    // made, the second load returning mem_second_rdata; without it only
+    // the first was.
+    output logic announce_pair,
+    output logic [3:0] announce_second,
+    output logic [31:0] mem_second_wdata,
+    input wire mem_pair_done,
+    input wire [31:0] mem_second_rdata,
     output logic stopped,
     output logic [1:0] stop_reason,
     output logic [1:0] retire_count,
@@ -459,7 +469,8 @@ module pcp5_uv #(
     endfunction
 
     typedef struct packed {logic [31:0] value, flags;} result_t;
-    function automatic result_t execute(input decoded_t d, input logic [31:0] f, input logic full_lane);
+    function automatic result_t execute(input decoded_t d, input logic [31:0] f, input logic full_lane,
+                                        input logic [31:0] loaded);
         result_t r;
         logic [31:0] a, b, value, old, right_fill;
         logic [32:0] sum;
@@ -469,8 +480,8 @@ module pcp5_uv #(
         b = d.immediate ? d.imm : read_reg(d.src, d.byte_size || d.byte_src);
         if (d.memory && !d.store) begin
             // CMP r/m32,r32, CMP r/m32,imm and TEST r/m32,r32 read memory on the left.
-            if (d.op != MOV && !d.writes_reg && d.memory_left) a = mem_rdata;
-            else b = mem_rdata;
+            if (d.op != MOV && !d.writes_reg && d.memory_left) a = loaded;
+            else b = loaded;
         end
         if (d.byte_size) begin
             a = {24'd0,a[7:0]};
@@ -574,11 +585,15 @@ module pcp5_uv #(
         return (d.base_used ? agu_gpr[d.base] : 0) +
                (d.index_used ? agu_gpr[d.index] << d.scale : 0) + d.displacement;
     endfunction
+    function automatic logic in_line(input decoded_t d, input logic [3:0] offset);
+        return (d.byte_size || d.byte_src) || ((d.word_size || d.word_src) ? offset != 15 : offset <= 12);
+    endfunction
     function automatic logic [7:0] address_reads(input decoded_t d);
         return (d.base_used ? mask(d.base) : 8'd0) | (d.index_used ? mask(d.index) : 8'd0);
     endfunction
 
-    logic x_valid, x_paired, x_memory_in_v, x_mem, x_stack_limit, x_control;
+    logic x_valid, x_paired, x_memory_in_v, x_mem, x_stack_limit, x_control, x_dual;
+    logic [3:0] x_second;
     // A conditional branch enters execute with a predicted direction, and
     // decode follows it. The packet that entered behind a branch resolving
     // the other way is marked wrong and leaves without effect.
@@ -594,15 +609,20 @@ module pcp5_uv #(
 
     result_t ru, rv;
     logic issue, pair_eligible, paired, memory_in_v, stack_limit, control, patches_v, hazard;
+    logic stack_pair, stack_in_v, stack_issue, load_pair, one_line, dual, pop_pair, pop_dual, settled, push_pair, push_dual;
+    decoded_t ds;
     logic [4:0] v_available;
     logic [2:0] ud, vd, xud, xvd;
-    logic [31:0] vpc, nextpc, u_addr, v_addr, v_fallthrough, stack_next;
+    logic [31:0] vpc, nextpc, u_addr, v_addr, v_fallthrough, stack_next, stack_base;
     logic [7:0] reads;
     // The packet in execute ends on this clock. A resolving control transfer
     // supplies pc on that edge, so decode restarts one clock later.
     // A redirect abandons that packet and any transfer it has not completed.
     wire x_live = x_valid && !x_wrong && !redirect_valid;
-    wire x_done = x_live && (!x_mem || mem_ready);
+    // A reply that answers only the first of two loads retires U. V stays
+    // in execute as a packet of its own and asks for its operand.
+    wire x_half = x_dual && x_mem && mem_ready && !mem_fault && !mem_pair_done;
+    wire x_done = x_live && (!x_mem || mem_ready) && !x_half;
     wire x_fault = x_live && (x_stack_limit || (x_mem && mem_ready && mem_fault));
     // A write through the scalar port holds decode for that clock.
     wire port_busy = scalar_gpr_we || scalar_flags_we;
@@ -610,7 +630,7 @@ module pcp5_uv #(
     // A held decode issues nothing, so its view of execute may ignore the
     // redirect the hold already covers.
     wire x_issue_live = HELD_BY_OWNER ? x_valid && !x_wrong : x_live;
-    wire x_issue_done = x_issue_live && (!x_mem || mem_ready);
+    wire x_issue_done = x_issue_live && (!x_mem || mem_ready) && !x_half;
     wire x_issue_fault = x_issue_live && (x_stack_limit || (x_mem && mem_ready && mem_fault));
     assign packet_finish = issue;
     assign packet_pair = paired;
@@ -631,16 +651,38 @@ module pcp5_uv #(
         v_available = insn_count - {1'b0,u.len};
         // Execute evaluates V with U's flags, so any flag producer may pair
         // with a following conditional branch.
-        pair_eligible = pair_enable && v.supported && !u.stack_access && !v.stack_access &&
+        // PUSH or POP of a register other than ESP pairs with an instruction
+        // that has no memory operand and neither reads nor writes ESP. A
+        // near CALL pairs in V the same way.
+        stack_pair = u.stack_access ?
+                     u.op == MOV && !v.stack_access && !v.reads[4] && !(v.writes_reg && vd == 4) &&
+                     u.dst != 4 && (v.op inside {MOV, ADD, LOR, LAND, SUB, LXOR, CMP, TEST_OP, INC, DEC, LEA}) :
+                     (v.op == CALL_NEAR || (v.op == MOV && v.dst != 4)) && !(u.writes_reg && ud == 4);
+        // Two loads pair when they lie in one line and in different
+        // dwords of it, so one line read answers both.
+        load_pair = u.memory && v.memory && !u.store && !v.store && !u.stack_access && !v.stack_access &&
+                    !(u.writes_reg && ud == 4);
+        // Two POPs are two such loads, the second four bytes above the first.
+        pop_pair = u.stack_access && v.stack_access && u.op == MOV && v.op == MOV && !u.store && !v.store &&
+                   u.dst != 4 && v.dst != 4;
+        // A PUSH followed by a PUSH or a near CALL is two dword stores, the
+        // second four bytes below the first.
+        push_pair = u.stack_access && v.stack_access && u.op == MOV && u.store && u.dst != 4 &&
+                    ((v.op == MOV && v.store && v.dst != 4) || v.op == CALL_NEAR);
+        pair_eligible = pair_enable && v.supported &&
+                 (!(u.stack_access || v.stack_access) || stack_pair || pop_pair || push_pair) &&
                  !u.word_size &&
                  {1'b0,v.len} <= v_available &&
                  v.op != SHL && v.op != SHR && v.op != SAR && v.op != JMP_INDIRECT &&
-                 !(u.memory && v.memory) && u.op != JCC && u.op != JMP && u.op != JMP_INDIRECT &&
+                 (!(u.memory && v.memory) || load_pair || pop_pair || push_pair) && u.op != JCC && u.op != JMP && u.op != JMP_INDIRECT &&
                  !(u.writes_reg && (v.reads[ud] || (v.writes_reg && ud == vd))) &&
                  !((v.op == ADC || v.op == SBB) && u.op != MOV && u.op != LEA);
         // A V memory operand requires non-memory U, so U's code-store
         // overlap check cannot affect this choice.
-        memory_in_v = pair_eligible && v.memory;
+        memory_in_v = pair_eligible && v.memory && !u.memory;
+        stack_in_v = pair_eligible && v.stack_access;
+        stack_issue = u.stack_access || stack_in_v;
+        ds = u.stack_access ? u : v;
         // An address may not use a register the packet in execute has yet
         // to write. Stack adjustments are already in the ESP shadow.
         reads = (u.memory ? address_reads(u) : 8'd0) | (memory_in_v ? address_reads(v) : 8'd0);
@@ -648,9 +690,24 @@ module pcp5_uv #(
         issue = !reset && !held && !advance_external && !stopped &&
                 {1'b0,u.len} <= insn_count && u.supported && !hazard &&
                 (!x_valid || x_wrong || (x_issue_done && !x_control));
-        paired = pair_eligible && !patches_v;
-        stack_limit = u.stack_access && u_addr > 32'hffff_fffc;
-        stack_next = u.store ? u_addr : u_addr + 32'd4 + (u.op == RET_NEAR ? u.imm : 0);
+        // The second load's address must be final, and the packet must be
+        // announced: behind a predicted branch each load would wait.
+        one_line = u_addr[31:4] == v_addr[31:4] && u_addr[3:2] != v_addr[3:2] &&
+                   in_line(u, u_addr[3:0]) && in_line(v, v_addr[3:0]);
+        settled = !(x_valid && !x_wrong && (x_predicted || |(x_writes & address_reads(v))));
+        pop_dual = pair_eligible && pop_pair && u_addr[3:0] <= 8 && settled;
+        push_dual = pair_eligible && push_pair && u_addr[3:0] >= 4 && settled && !patches_v;
+        dual = (pair_eligible && load_pair && one_line && settled) || pop_dual || push_dual;
+        paired = pair_eligible && !patches_v && (!(load_pair || pop_pair || push_pair) || dual);
+        // A stack transfer is at ESP, four below it, or at EBP for LEAVE. Its
+        // limit check and the ESP it leaves come from those registers
+        // rather than from the address adder.
+        stack_base = ds.op == LEAVE_FRAME ? agu_gpr[5] : d_esp;
+        stack_limit = stack_issue && (ds.store ? stack_base >= 32'd1 && stack_base <= 32'd3 :
+                                                 stack_base > 32'hffff_fffc);
+        stack_next = ds.store ? (push_dual ? stack_base - 32'd8 : stack_base - 32'd4) :
+                     (pop_dual ? stack_base + 32'd8 : stack_base + 32'd4) +
+                     (u.op == RET_NEAR ? u.imm : 0);
         // Returns and indirect transfers resolve in execute, and pc holds at
         // such a packet until it commits. A conditional branch is predicted
         // by a two-bit counter selected by its packet's address.
@@ -659,7 +716,8 @@ module pcp5_uv #(
         predict_taken = direction[pc[8:0]][1];
         nextpc = vpc;
         if (u.op == JMP || u.op == CALL_NEAR || (u.op == JCC && predict_taken)) nextpc = vpc + u.imm;
-        if (paired) nextpc = v.op == JMP || (v.op == JCC && predict_taken) ? v_fallthrough + v.imm : v_fallthrough;
+        if (paired) nextpc = v.op == JMP || v.op == CALL_NEAR || (v.op == JCC && predict_taken) ?
+                             v_fallthrough + v.imm : v_fallthrough;
     end
 
     // Execute stage. Operands are read here, after every older packet has
@@ -668,8 +726,8 @@ module pcp5_uv #(
     assign mispredict = x_done && !x_fault && x_predicted && x_taken != x_predicted_taken;
     logic [31:0] resolved;
     always_comb begin
-        ru = execute(xu, eflags, 1'b1);
-        rv = execute(xv, ru.flags, 1'b0);
+        ru = execute(xu, eflags, 1'b1, mem_rdata);
+        rv = execute(xv, ru.flags, 1'b0, x_dual ? mem_second_rdata : mem_rdata);
     end
     always_comb begin
         xud = reg_id(xu.dst, xu.byte_size);
@@ -680,8 +738,10 @@ module pcp5_uv #(
         mem_be = (xm.byte_size || xm.byte_src) ? 4'b0001 :
                  (xm.word_src || xm.word_size) ? 4'b0011 : 4'b1111;
         mem_addr = x_addr;
-        mem_wdata = (xu.op == CALL_NEAR || xu.op == CALL_INDIRECT) ? x_vpc : xm.immediate ? xm.imm :
+        mem_wdata = (xu.op == CALL_NEAR || xu.op == CALL_INDIRECT) ? x_vpc :
+                    xm.op == CALL_NEAR ? x_next : xm.immediate ? xm.imm :
                     read_reg(xm.src, xm.byte_size);
+        mem_second_wdata = xv.op == CALL_NEAR ? x_next : xv.immediate ? xv.imm : gpr[xv.src];
         case (xu.op)
             RET_NEAR: resolved = mem_rdata;
             JMP_INDIRECT: resolved = xu.memory ? mem_rdata : gpr[xu.dst];
@@ -694,7 +754,7 @@ module pcp5_uv #(
     logic esp_we;
     logic [31:0] esp_data;
     wire x_commit = x_done && !x_fault;
-    wire x_stack_write = xu.stack_access && !(xu.writes_reg && xud == 4);
+    wire x_stack_write = xm.stack_access && !(xu.writes_reg && xud == 4);
     always_comb begin
         esp_we = 0;
         esp_data = x_esp;
@@ -723,6 +783,8 @@ module pcp5_uv #(
         announce_addr = u.memory ? u_addr : v_addr;
         announce_be = (dm.byte_size || dm.byte_src) ? 4'b0001 :
                       (dm.word_src || dm.word_size) ? 4'b0011 : 4'b1111;
+        announce_pair = announce && dual;
+        announce_second = push_pair ? u_addr[3:0] - 4'd4 : pop_pair ? u_addr[3:0] + 4'd4 : v_addr[3:0];
     end
     always_ff @(posedge clk) begin
         retire_count <= 0;
@@ -753,11 +815,25 @@ module pcp5_uv #(
                     retire_pc0 <= x_pc;
                     pc <= x_vpc;
                 end
+            end else if (x_live && x_half) begin
+                if (xu.writes_reg) gpr[xud] <= ru.value;
+                // The first of two stack transfers moves ESP by itself. The
+                // shadow and x_esp already hold where the second leaves it.
+                if (xu.stack_access) gpr[4] <= xu.store ? x_addr : x_addr + 32'd4;
+                eflags <= ru.flags & ~32'h0001_0000;
+                retire_count <= 1;
+                retire_pc0 <= x_pc;
+                xu <= xv;
+                x_paired <= 0;
+                x_dual <= 0;
+                x_pc <= x_vpc;
+                x_vpc <= x_next;
+                x_addr[3:0] <= x_second;
             end else if (x_done) begin
                 if (xu.writes_reg) gpr[xud] <= ru.value;
                 // POP ESP uses the popped value already written by U.
+                if (x_paired && xv.writes_reg) gpr[xvd] <= rv.value;
                 if (x_stack_write) gpr[4] <= x_esp;
-                else if (x_paired && xv.writes_reg) gpr[xvd] <= rv.value;
                 eflags <= (x_paired ? rv.flags : ru.flags) & ~32'h0001_0000;
                 retire_count <= x_paired ? 2 : 1;
                 retire_pc0 <= x_pc;
@@ -770,6 +846,8 @@ module pcp5_uv #(
                 xv <= v;
                 x_paired <= paired;
                 x_memory_in_v <= memory_in_v;
+                x_dual <= paired && (load_pair || pop_pair || push_pair);
+                x_second <= announce_second;
                 x_mem <= !stack_limit && (u.memory || memory_in_v);
                 x_stack_limit <= stack_limit;
                 x_control <= control;
@@ -792,7 +870,7 @@ module pcp5_uv #(
             // A stack packet entering execute advances the shadow at once.
             // Any other write of ESP, and a faulting stack packet, reloads it.
             // A packet entering behind a mispredicted branch leaves it alone.
-            if (enter && !mispredict && u.stack_access && !(u.writes_reg && ud == 4)) d_esp <= stack_next;
+            if (enter && !mispredict && stack_issue && !(u.writes_reg && ud == 4)) d_esp <= stack_next;
             else if (esp_we) d_esp <= esp_data;
             else if (x_fault || redirect_valid || mispredict) d_esp <= gpr[4];
 

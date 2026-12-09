@@ -209,15 +209,53 @@ static uint32_t alu(State& s, unsigned op, uint32_t a, uint32_t b) {
     return value;
 }
 
-static void randomized_oracle(bool pairing, bool overlap) {
+// With stack set, no instruction writes ESP but PUSH and POP, which mix
+// with moves and arithmetic that may read it, and with loads from a few
+// lines of data that the memory answers singly or in pairs at random.
+static uint8_t data_byte(uint32_t at) { return uint8_t(at*37+11); }
+static void randomized_oracle(bool pairing, bool overlap, bool stack=false) {
     std::mt19937 rng(0x50435035);
     State s;
     Bytes stream;
     std::vector<State> accepted;
+    std::vector<uint32_t> pushed;
+    if (stack) {
+        stream.push_back(0xbc); append32(stream,0x20000);
+        s.g[4]=0x20000; s.next=stream.size(); accepted.push_back(s);
+    }
     for (int i=0;i<6000;++i) {
         unsigned dst=rng()%8, src=rng()%8, op=rng()%8;
         uint32_t immediate=rng();
-        switch (rng()%5) {
+        if (stack && dst==4) dst=5;
+        unsigned kind=rng()%(stack ? 11 : 5);
+        if (kind==7 && pushed.empty()) kind=6;
+        switch (kind) {
+        case 8: case 9: case 10: {
+            uint32_t at=0x30000+rng()%29, value=0;
+            for (unsigned n=0;n<4;++n) value|=uint32_t(data_byte(at+n))<<(8*n);
+            stream.push_back(kind==8 ? 0x8b : (op<<3)|3); stream.push_back(0x05|(dst<<3)); append32(stream,at);
+            if (kind==8) s.g[dst]=value;
+            else {
+                uint32_t result=alu(s,op,s.g[dst],value);
+                if (op!=7) s.g[dst]=result;
+            }
+            break;
+        }
+        case 5: case 6:
+            if (kind==5) {
+                stream.push_back(0x68); append32(stream,immediate);
+                pushed.push_back(immediate);
+            } else {
+                stream.push_back(0x50+src);
+                pushed.push_back(s.g[src]);
+            }
+            s.g[4]-=4;
+            break;
+        case 7:
+            stream.push_back(0x58+dst);
+            s.g[dst]=pushed.back(); pushed.pop_back();
+            s.g[4]+=4;
+            break;
         case 0:
             stream.push_back(0xb8+dst); append32(stream, immediate);
             s.g[dst]=immediate;
@@ -244,6 +282,8 @@ static void randomized_oracle(bool pairing, bool overlap) {
     }
     stream.push_back(0xf4);
     Machine m(stream,pairing);
+    m.pair_answers=Machine::PairRandom;
+    for (uint32_t at=0x30000; at<0x30040; ++at) m.mem[at]=data_byte(at);
     // With overlap the next packet decodes while this one executes, so pc
     // runs ahead of the committed state checked here.
     m.overlap=overlap;
@@ -253,11 +293,195 @@ static void randomized_oracle(bool pairing, bool overlap) {
         check(m.cpu.retire_count && m.cpu.retire_count <= (pairing?2:1), "random retirement count");
         count+=m.cpu.retire_count;
         const State& expected=accepted.at(count-1);
-        check((overlap || m.cpu.pc==expected.next) && m.cpu.eflags==expected.flags,"random PC and flags");
+        check(m.cpu.commit_pc==expected.next && m.cpu.eflags==expected.flags,"random PC and flags");
         for (unsigned reg=0;reg<8;++reg)
             check(m.reg(reg)==expected.g[reg],"random register state");
     }
     check(!pairing || m.pairs>100, "random double issues");
+    check(!pairing || !stack || (m.both>10 && m.halves>10), "random pairs of loads");
+    check(pairing || (!m.both && !m.halves), "pair of loads announced with pairing off");
+    for (size_t n=0; n<pushed.size(); ++n) {
+        uint32_t value=0;
+        for (unsigned i=0;i<4;++i) value|=uint32_t(m.mem[0x20000-4*(n+1)+i])<<(8*i);
+        check(value==pushed[n],"random stack contents");
+    }
+}
+
+// Two loads from different dwords of one line pair. A reply that answers
+// only the first retires U and leaves V to ask for its own.
+static void load_pairs() {
+    auto fill=[](Machine& m) { for (unsigned i=0;i<64;++i) m.mem[0x100+i]=i+1; };
+    const Bytes body{0xbb,0,1,0,0, 0xb8,5,0,0,0,     // mov ebx,100h / mov eax,5
+                     0x03,0x03, 0x8b,0x4b,0x04,      // add eax,[ebx] / mov ecx,[ebx+4]
+                     0x8a,0x13,                      // mov dl,[ebx] alone: the same dword
+                     0x8a,0x4b,0x01,                 // mov cl,[ebx+1] alone: the next line
+                     0x8b,0x73,0x10,                 // mov esi,[ebx+16] alone: V crosses the line
+                     0x8b,0x7b,0x1d,                 // mov edi,[ebx+29]
+                     0xf4};
+    for (auto answers : {Machine::PairAlways, Machine::PairNever}) {
+        Machine m(body); fill(m); m.pair_answers=answers;
+        m.step(); m.step();
+        if (answers==Machine::PairAlways) check(m.cpu.retire_count==2 && m.both==1, "loads in one line did not pair");
+        else {
+            check(m.cpu.retire_count==1 && m.cpu.retire_pc0==10 && m.reg(0)==0x04030206 && m.reg(1)==0 && m.cpu.pc==15,
+                  "a reply to the first load alone did not retire U alone");
+            m.step();
+            check(m.cpu.retire_count==1 && m.cpu.retire_pc0==12 && m.halves==1, "V did not follow as its own packet");
+        }
+        check(m.reg(0)==0x04030206 && m.reg(1)==0x08070605, "paired loads");
+        m.step(); check(m.cpu.retire_count==1 && m.reg(2)==1, "loads of one dword paired");
+        m.step(); check(m.cpu.retire_count==1 && m.reg(1)==0x08070602, "loads of two lines paired");
+        m.step(); check(m.cpu.retire_count==1 && m.reg(6)==0x14131211, "a load crossing the line paired");
+        m.run();
+        check(m.reg(7)==0x21201f1e && m.both==(answers==Machine::PairAlways) && m.halves==(answers==Machine::PairNever),
+              "unpaired loads were announced as a pair");
+    }
+    // Two POPs are a pair of loads. A half answer moves ESP once.
+    for (auto answers : {Machine::PairAlways, Machine::PairNever}) {
+        Machine m({0xbc,0x20,1,0,0, 0x90, 0x58, 0x5a, 0x5b, 0x5e, 0x5f, 0x5d, 0xf4}); // esp=120h; pop eax,edx,ebx,esi,edi,ebp
+        fill(m); m.pair_answers=answers;
+        m.step(); m.step();
+        if (answers==Machine::PairAlways) check(m.cpu.retire_count==2 && m.both==1, "POPs in one line did not pair");
+        else {
+            check(m.cpu.retire_count==1 && m.reg(0)==0x24232221 && m.reg(4)==0x124 && m.reg(2)==0,
+                  "the first POP of a half-answered pair");
+            m.step(16,true,true);
+            check(m.cpu.stop_reason==2 && m.cpu.pc==7 && m.reg(4)==0x124 && m.reg(2)==0, "fault of the second POP");
+            m.resume(7); m.step();
+        }
+        check(m.reg(0)==0x24232221 && m.reg(2)==0x28272625 && m.reg(4)==0x128, "paired POPs");
+        m.step();
+        if (answers==Machine::PairNever) m.step();
+        // 128h and 12Ch share a line; 130h starts the next, so EDI's POP pairs with EBP's.
+        check(m.reg(3)==0x2c2b2a29 && m.reg(6)==0x302f2e2d && m.reg(4)==0x130, "second pair of POPs");
+        m.run();
+        check(m.reg(7)==0x34333231 && m.reg(5)==0x38373635 && m.reg(4)==0x138, "POPs across lines");
+    }
+    // POPs that would straddle a line issue singly.
+    Machine straddle({0xbc,0x2c,1,0,0, 0x90, 0x58, 0x5a, 0xf4}); fill(straddle);
+    straddle.step(); straddle.step();
+    check(straddle.cpu.retire_count==1 && straddle.reg(0)==0x302f2e2d && straddle.reg(4)==0x130 && !straddle.both,
+          "POPs in two lines paired");
+    // A fault on the pair's reply stops at U with nothing retired.
+    Machine uf({0xbb,0,1,0,0, 0x90, 0x03,0x03, 0x8b,0x4b,0x04, 0xf4}); fill(uf);
+    uf.step(); uf.step(16,true,true);
+    check(uf.cpu.stop_reason==2 && uf.cpu.pc==6 && !uf.cpu.retire_count && uf.reg(0)==0 && uf.reg(1)==0,
+          "fault of the first load of a pair");
+    uf.resume(6); uf.step();
+    check(uf.cpu.retire_count==2 && uf.reg(0)==0x04030201 && uf.reg(1)==0x08070605, "retry of a pair of loads");
+    // V's own request can fault, or be abandoned, after U has retired once.
+    for (bool fault : {true,false}) {
+        Machine vf({0xbb,0,1,0,0, 0xb8,5,0,0,0, 0x03,0x03, 0x8b,0x4b,0x04, 0xf4}); fill(vf);
+        vf.pair_answers=Machine::PairNever;
+        vf.step(); vf.step();
+        check(vf.cpu.retire_count==1 && vf.reg(0)==0x04030206, "U of a half-answered pair");
+        if (fault) {
+            vf.step(16,true,true);
+            check(vf.cpu.stop_reason==2 && vf.cpu.pc==12 && !vf.cpu.retire_count && vf.reg(1)==0,
+                  "fault of V after U retired");
+        }
+        vf.resume(12); vf.step();
+        check(vf.cpu.retire_count==1 && vf.cpu.retire_pc0==12 && vf.reg(0)==0x04030206 && vf.reg(1)==0x08070605,
+              "V after U retired replayed U or lost its load");
+    }
+    // The second address is not final while execute has yet to write its base.
+    Machine late({0xbb,0,1,0,0, 0xbe,0,1,0,0,        // mov ebx,100h / mov esi,100h
+                  0xbe,0x20,1,0,0, 0x90,             // mov esi,120h / nop
+                  0x8b,0x03, 0x8b,0x4e,0x04, 0xf4}); // mov eax,[ebx] / mov ecx,[esi+4]
+    fill(late); late.overlap=true;
+    late.run();
+    check(late.reg(0)==0x04030201 && late.reg(1)==0x28272625, "second load used a stale base");
+}
+
+// PUSH and POP pair with an instruction that has no memory operand and
+// leaves ESP alone, and a near CALL pairs in V.
+static void stack_pairs() {
+    auto word=[](Machine& m,unsigned at) { return m.mem[at]|m.mem[at+1]<<8|m.mem[at+2]<<16|m.mem[at+3]<<24; };
+    Machine m({0xbc,0,3,0,0, 0xb8,0x11,0,0,0,   // mov esp,300h / mov eax,11h
+               0x50, 0xbb,0x22,0,0,0,            // push eax / mov ebx,22h
+               0x41, 0x53,                       // inc ecx / push ebx
+               0x5a, 0xbe,5,0,0,0,               // pop edx / mov esi,5
+               0x49, 0x5f,                       // dec ecx / pop edi
+               0x50,                             // push eax alone: V reads ESP
+               0x89,0xe3, 0x90,                  // mov ebx,esp / nop
+               0x58,                             // pop eax alone: V reads EAX
+               0x89,0xc5, 0x41,                  // mov ebp,eax / inc ecx
+               0x90, 0xe8,1,0,0,0, 0xf4, 0xf4}); // nop / call
+    m.step(); m.step();
+    check(m.cpu.retire_count==2 && m.reg(4)==0x2fc && word(m,0x2fc)==0x11 && m.reg(3)==0x22, "PUSH paired in U");
+    m.step();
+    check(m.cpu.retire_count==2 && m.reg(4)==0x2f8 && word(m,0x2f8)==0x22 && m.reg(1)==1, "PUSH paired in V");
+    m.step();
+    check(m.cpu.retire_count==2 && m.reg(4)==0x2fc && m.reg(2)==0x22 && m.reg(6)==5, "POP paired in U");
+    m.step();
+    check(m.cpu.retire_count==2 && m.reg(4)==0x300 && m.reg(7)==0x11 && m.reg(1)==0, "POP paired in V");
+    m.step();
+    check(m.cpu.retire_count==1 && m.reg(4)==0x2fc, "PUSH paired with a read of ESP");
+    m.step();
+    check(m.cpu.retire_count==2 && m.reg(3)==0x2fc, "MOV read a stale ESP");
+    m.step();
+    check(m.cpu.retire_count==1 && m.reg(4)==0x300, "POP paired with a read of its register");
+    m.step();
+    check(m.cpu.retire_count==2 && m.reg(5)==0x11 && m.reg(1)==1, "MOV read a stale popped register");
+    m.step();
+    check(m.cpu.retire_count==2 && m.cpu.pc==41 && m.reg(4)==0x2fc && word(m,0x2fc)==40, "CALL paired in V");
+
+    // A PUSH followed by a PUSH or a near CALL stores two dwords of one line.
+    for (auto answers : {Machine::PairAlways, Machine::PairNever}) {
+        Machine p({0xbc,0x30,1,0,0, 0xb8,0x44,0x33,0x22,0x11,   // mov esp,130h / mov eax,11223344h
+                   0x50, 0x68,0x78,0x56,0x34,0x12,              // push eax / push 12345678h
+                   0x50, 0xe8,1,0,0,0, 0xf4,                    // push eax / call
+                   0x50,0x90, 0x50,0x90, 0x50,0x90,             // push eax / nop, three times
+                   0x50, 0x50, 0xf4});                          // push eax, push eax: two lines
+        p.pair_answers=answers;
+        p.step(); p.step();
+        if (answers==Machine::PairAlways) check(p.cpu.retire_count==2 && p.both==1, "PUSHes in one line did not pair");
+        else {
+            check(p.cpu.retire_count==1 && p.reg(4)==0x12c && p.writes==1, "the first PUSH of a half-answered pair");
+            p.step(16,true,true);
+            check(p.cpu.stop_reason==2 && p.cpu.pc==11 && p.reg(4)==0x12c && p.writes==1, "fault of the second PUSH");
+            p.resume(11); p.step();
+        }
+        check(p.reg(4)==0x128 && word(p,0x12c)==0x11223344 && word(p,0x128)==0x12345678 && p.writes==2, "paired PUSHes");
+        p.step();
+        if (answers==Machine::PairNever) p.step();
+        check(p.reg(4)==0x120 && word(p,0x124)==0x11223344 && word(p,0x120)==22 && p.cpu.pc==23 && p.writes==4,
+              "PUSH paired with CALL");
+        p.step(); p.step(); p.step(); p.step();
+        check(p.cpu.retire_count==1 && p.reg(4)==0x110 && p.writes==8, "PUSHes in two lines paired");
+        p.run();
+        check(p.reg(4)==0x10c && word(p,0x110)==0x11223344 && word(p,0x10c)==0x11223344 &&
+              p.both==(answers==Machine::PairAlways ? 2u : 0u), "PUSHes across lines");
+    }
+    // A fault on the reply to two PUSHes stores neither.
+    Machine pf({0xbc,0x30,1,0,0, 0x90, 0x50, 0x53, 0xf4});
+    pf.step(); pf.step(16,true,true);
+    check(pf.cpu.stop_reason==2 && pf.cpu.pc==6 && pf.reg(4)==0x130 && !pf.writes && !pf.cpu.retire_count,
+          "fault of the first PUSH of a pair");
+    // A fault in V's stack transfer commits U alone and leaves ESP.
+    Machine vf({0xbc,0,3,0,0, 0x90, 0x41, 0x53, 0xf4});
+    vf.step(); vf.step(16,true,true);
+    check(vf.cpu.stop_reason==2 && vf.cpu.pc==7 && vf.reg(1)==1 && vf.reg(4)==0x300 && !vf.writes &&
+          vf.cpu.retire_count==1 && vf.cpu.retire_pc0==6, "precise fault of a PUSH in V");
+    vf.resume(7); vf.step();
+    check(vf.reg(4)==0x2fc && vf.reg(1)==1 && vf.writes==1, "retry of a PUSH in V");
+    // A fault in U's stack transfer commits neither.
+    Machine uf({0xbc,0,3,0,0, 0x90, 0x5a, 0x41, 0xf4});
+    uf.step(); uf.step(16,true,true);
+    check(uf.cpu.stop_reason==2 && uf.cpu.pc==6 && uf.reg(1)==0 && uf.reg(4)==0x300 && !uf.cpu.retire_count,
+          "fault of a POP in U committed its pair");
+    uf.resume(6); uf.mem[0x300]=7; uf.step();
+    check(uf.cpu.retire_count==2 && uf.reg(2)==7 && uf.reg(1)==1 && uf.reg(4)==0x304, "retry of a POP in U");
+    // The segment limit stops a PUSH in V after U.
+    Machine wrap({0xbc,1,0,0,0, 0x90, 0x41, 0x53, 0xf4});
+    wrap.step(); wrap.step();
+    check(wrap.cpu.stop_reason==2 && wrap.cpu.pc==7 && wrap.reg(1)==1 && wrap.reg(4)==1 && !wrap.writes,
+          "stack limit of a PUSH in V");
+    // A POP whose dword crosses the end of the segment stops the same way.
+    Machine top({0xbc,0xfe,0xff,0xff,0xff, 0x90, 0x41, 0x5b, 0xf4});
+    top.step(); top.step();
+    check(top.cpu.stop_reason==2 && top.cpu.pc==7 && top.reg(1)==1 && top.reg(4)==0xfffffffe && !top.cpu.mem_valid,
+          "stack limit of a POP in V");
 }
 
 static void stack_restart() {
@@ -323,12 +547,16 @@ int main() {
         shifts_and_memory_alu();
         conditional_branch_pairs();
         stack_restart();
+        stack_pairs();
+        load_pairs();
         stack_frame_and_indirect_control();
         for (bool overlap : {false,true}) {
             randomized_oracle(false,overlap);
             randomized_oracle(true,overlap);
+            randomized_oracle(false,overlap,true);
+            randomized_oracle(true,overlap,true);
         }
-        std::puts("PASS PCP5 U/V integer issue: precise faults, original x86, 24000 differential instructions");
+        std::puts("PASS PCP5 U/V integer issue: precise faults, original x86, 48000 differential instructions");
     } catch (const std::exception& error) {
         std::fprintf(stderr,"FAIL: %s\n",error.what());
         return 1;

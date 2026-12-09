@@ -153,6 +153,13 @@ module pcp5_ram #(
     input logic d_early_fast,
     output logic d_early_done,
     output logic [31:0] d_early_rdata,
+    // The same line read at a second offset, for a pair of loads.
+    input logic [3:0] d_early_second,
+    output logic [31:0] d_early_second_rdata,
+    // The single-line store taken on this edge carries a second dword,
+    // d_second_wdata at offset d_early_second of the same line.
+    input logic d_store_pair,
+    input logic [31:0] d_second_wdata,
     input logic [3:0] d_be,
     output logic d_ready, d_read_done,       // d_read_done: this clock returns registered read data
     // The write holding register takes a single-line store on this edge,
@@ -195,6 +202,8 @@ module pcp5_ram #(
     wire [31:0] low_read = 32'(d_line_data >> {offset[3:0],3'b000});
     wire [31:0] high_read = d_line_data[31:0] << ((5'd16-offset)*8);
     wire [159:0] shifted_write = {128'b0,d_wdata} << {offset[3:0],3'b000};
+    wire [15:0] second_mask = d_store_pair ? 16'hf << d_early_second : 16'd0;
+    wire [127:0] second_write = {96'b0,d_second_wdata} << {d_early_second,3'b000};
 
     assign idle = state == IDLE && !second && !data_response && caches_ready;
     assign av_address = bus_line;
@@ -229,6 +238,7 @@ module pcp5_ram #(
     logic bus_detached;
     assign d_early_done = early_hit && d_early_fast;
     assign d_early_rdata = 32'(d_line_data >> {d_early_offset,3'b0});
+    assign d_early_second_rdata = 32'(d_line_data >> {d_early_second,3'b0});
     assign d_ready = !reset && (data_response || (store_pulse && !bus_detached && (!split || second)));
     assign d_read_done = data_response;
     assign d_store_taken = !reset && state == IDLE && caches_ready && !data_response && d_valid && d_write && !split && !second;
@@ -295,8 +305,10 @@ module pcp5_ram #(
                         state <= SEND_WRITE;
                         bus_detached <= d_detach;
                         bus_line <= d_line;
-                        bus_be <= second ? {12'b0,mask[19:16]} : mask[15:0];
+                        bus_be <= second ? {12'b0,mask[19:16]} : mask[15:0] | second_mask;
                         bus_wdata <= second ? {96'b0,shifted_write[159:128]} : shifted_write[127:0];
+                        for (int lane=0; lane<16; lane++)
+                            if (second_mask[lane]) bus_wdata[8*lane+:8] <= second_write[8*lane+:8];
                     end else if (need_d_fill || need_i_fill) begin
                         state <= SEND_READ;
                         read_data_port <= need_d_fill;

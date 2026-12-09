@@ -624,7 +624,8 @@ void paged_packet_split_load_behind_store() {
 }
 
 // A load whose line was read at its predicted set is answered on the first
-// clock of its handshake, so loads from one warm line retire one a clock.
+// clock of its handshake, and that line read answers a second load from
+// another of its dwords, so loads from one warm line retire two a clock.
 void paged_packet_load_chain() {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
@@ -644,7 +645,38 @@ void paged_packet_load_chain() {
     }
     check(m.cpu.stopped && m.cpu.stop_reason==1 && retired_at.size()==9 && m.reg(0)==value[0] &&
           m.reg(2)==value[1] && m.reg(6)==value[2] && m.reg(7)==value[3],"chained loads returned the wrong values");
-    check(retired_at[8]-retired_at[5]==3,"warm loads from one line did not retire on consecutive clocks");
+    // The first pair finds its line absent: the refill answers only its first load.
+    check(retired_at[2]>retired_at[1],"a refill answered both loads of a pair");
+    check(retired_at[4]==retired_at[3] && retired_at[6]==retired_at[5] && retired_at[8]==retired_at[7],
+          "warm loads from one line did not retire in pairs");
+    check(retired_at[7]-retired_at[3]==2,"warm pairs of loads did not retire on consecutive clocks");
+}
+
+// Two PUSHes into one line are one write of both dwords, acknowledged
+// together, and the POPs that read them back are a pair of loads.
+void paged_packet_push_pairs() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000;
+    paged_packet_entry(m,start);
+    m.put(start,{0xbc,0x90,0x70,0,0, 0x90,                         // MOV ESP,7090h; NOP
+                 0x68,1,1,1,1, 0x68,2,2,2,2, 0x68,3,3,3,3, 0x68,4,4,4,4,   // PUSH four dwords
+                 0x58,0x5a,0x5e,0x5f,                              // POP EAX, EDX, ESI, EDI
+                 0xf4});                                           // HLT (diagnostic stop)
+    m.until([&]{return m.cpu.pc==start;});
+    std::vector<unsigned> retired_at;
+    for (unsigned clock=0;clock<400 && !m.cpu.stopped;++clock) {
+        m.tick();
+        for (unsigned n=0;n<m.cpu.retire_count;++n) retired_at.push_back(clock);
+    }
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && retired_at.size()==10 && m.reg(4)==0x7090 &&
+          m.dword(0x708c)==0x01010101 && m.dword(0x7088)==0x02020202 && m.dword(0x7084)==0x03030303 &&
+          m.dword(0x7080)==0x04040404 && m.reg(0)==0x04040404 && m.reg(2)==0x03030303 &&
+          m.reg(6)==0x02020202 && m.reg(7)==0x01010101,"paired PUSHes and POPs moved the wrong values");
+    // The second pair of PUSHes waits for the write holding register, and the
+    // first pair of POPs reads the line it holds, so that pair is answered singly.
+    check(retired_at[3]==retired_at[2] && retired_at[5]==retired_at[4],"PUSHes into one line did not retire in pairs");
+    check(retired_at[7]>retired_at[6] && retired_at[9]==retired_at[8],"POPs from one line did not retire as expected");
 }
 
 // Flat paged protected mode for the string tests: identity pages except an
@@ -2606,6 +2638,7 @@ int main() {
         }
         paged_packet_store_then_load();
         paged_packet_load_chain();
+        paged_packet_push_pairs();
         paged_packet_redirect_crossing();
         paged_packet_line_crossing();
         x87_instruction_clocks();

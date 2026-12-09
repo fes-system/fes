@@ -51,6 +51,16 @@ module pcp5_at_memory #(
     input logic cpu_announce, cpu_announce_write,
     input logic [31:0] cpu_announce_addr,
     input logic [3:0] cpu_announce_be,
+    // An announced transfer may name a second of its kind in its own line,
+    // at cpu_announce_second: a load, or a dword store of cpu_second_wdata,
+    // which is valid with the request. Only a load answered on its own
+    // clock, or a store acknowledged as the write holding register takes
+    // it, serves both, and says so with cpu_pair_done.
+    input logic cpu_announce_pair,
+    input logic [3:0] cpu_announce_second,
+    input logic [31:0] cpu_second_wdata,
+    output logic cpu_pair_done,
+    output logic [31:0] cpu_second_rdata,
     output logic cpu_ready,
     output logic [31:0] cpu_rdata,
     // The same response without an announced load answered on its own
@@ -118,7 +128,8 @@ module pcp5_at_memory #(
     logic pending_cpu, request_write, request_write_access, request_early_line, request_inline_store;
     // An announced in-line load found in its predicted set completes on the
     // first clock of its handshake, with the bytes the line read returns.
-    logic request_fast, ram_early_done;
+    logic request_fast, ram_early_done, request_pair, request_store_pair;
+    logic [3:0] request_second;
     logic [31:0] ram_early_rdata;
     function automatic logic inline_operand(input logic [3:0] be, input logic [3:0] offset);
         return be == 4'h1 || (be == 4'h3 && offset != 15) || (be == 4'hf && offset <= 12);
@@ -160,6 +171,9 @@ module pcp5_at_memory #(
             request_write_access <= cpu_announce_write;
             request_early_line <= !cpu_announce_write && inline_announced;
             request_fast <= !cpu_announce_write && inline_announced;
+            request_pair <= !cpu_announce_write && inline_announced && cpu_announce_pair;
+            request_store_pair <= cpu_announce_write && inline_announced && cpu_announce_pair;
+            request_second <= cpu_announce_second;
             request_inline_store <= cpu_announce_write && inline_announced;
             request_detach <= cpu_announce_write && inline_announced;
             request_addr <= cpu_announce_addr;
@@ -177,6 +191,8 @@ module pcp5_at_memory #(
             request_write_access <= cpu_write || cpu_write_intent;
             request_detach <= 0;
             request_fast <= 0;
+            request_pair <= 0;
+            request_store_pair <= 0;
             request_early_line <= !cpu_write && !cpu_write_intent && inline_cpu_operand;
             request_inline_store <= cpu_write && inline_cpu_operand;
             request_addr <= cpu_addr;
@@ -450,12 +466,14 @@ module pcp5_at_memory #(
     assign dma_done = finished && last && master_dma;
     // An acknowledge is sampled at the edge ending TRANSFER. A held request
     // can repeat only when its master presents the next transaction.
+    // A store that the write holding register will acknowledge waits here
+    // for that register rather than for the bus.
     always_ff @(posedge clk) begin
         if (reset) phase <= AVAILABLE;
         else case (phase)
             AVAILABLE: if (walker_valid || take_dma ||
                            ((pending_cpu || !hold) && request_available && checked_operand && !cpu_fault &&
-                            !detached_store && !ram_early_done)) begin
+                            !grant_detached && !ram_early_done)) begin
                 phase <= TRANSFER;
                 master_dma <= take_dma;
                 master_walk <= !take_dma && walker_valid;
@@ -542,6 +560,8 @@ module pcp5_at_memory #(
                        data_hit[0] && !data_denied[0] && kind(paged_lookup_addr) == RAM;
     wire grant_detached = grant_store && request_detach && !request_near;
     assign detached_store = grant_detached && ram_store_taken;
+    wire grant_store_pair = grant_detached && request_store_pair;
+    assign cpu_pair_done = (ram_early_done && request_pair) || (detached_store && request_store_pair);
     pcp5_ram ram (
         .clk,.reset,.idle(cache_idle),
         .if_valid(fetch_request && if_cached && !hold),.if_line(fetch_line),.if_lookup_line(fetch_lookup_line),
@@ -551,6 +571,8 @@ module pcp5_at_memory #(
         .d_addr(grant_payload ? paged_lookup_addr : pa),.d_prefetch_line(lookup_addr[31:4]),
         .d_early_read(early_cpu_read),.d_early_line(paged_lookup_addr[31:4]),.d_early_offset(request_addr[3:0]),
         .d_early_fast(request_fast),.d_early_done(ram_early_done),.d_early_rdata(ram_early_rdata),
+        .d_early_second(request_second),.d_early_second_rdata(cpu_second_rdata),
+        .d_store_pair(grant_store_pair),.d_second_wdata(cpu_second_wdata),
         .d_wdata(grant_payload ? request_data : split ? {24'd0,byte_wdata} : wdata),
         .d_be(grant_payload ? request_be : split ? 4'd1 : enables),
         .d_ready(ram_ready),.d_read_done(ram_read_done),.d_store_taken(ram_store_taken),
