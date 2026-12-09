@@ -145,10 +145,13 @@ module pcp5_at_memory #(
     // An announcement arrives only as its owner's previous transfer, if
     // any, completes. The store data of an announced request is taken from
     // the handshake on its first clock and held from then on.
-    wire capture_announced = paging && !hold && cpu_announce && !cpu_announce_void;
-    // What is read on this clock is chosen before the announcement is known
-    // to stand. A read for a void announcement answers no one.
+    // What is read on this clock, and what the request registers take, is
+    // chosen before the announcement is known to stand: whether it is void
+    // follows the data of the transfer completing on this clock. A void
+    // announcement leaves no request pending, so its read answers no one
+    // and nothing reads the registers it filled.
     wire read_announced = paging && !hold && cpu_announce;
+    wire capture_announced = read_announced && !cpu_announce_void;
     // Page-offset bits are common to a linear address and its physical line.
     // An announced store that shares them with no instruction line held or
     // arriving, on any clock up to its grant, is acknowledged once the write
@@ -171,11 +174,11 @@ module pcp5_at_memory #(
     wire request_available = paging ? pending_cpu : cpu_valid;
     always_ff @(posedge clk) begin
         if (request_data_live) request_data_q <= cpu_wdata;
-        request_near <= near_code(capture_announced ? cpu_announce_addr[11:4] : request_addr[11:4]);
+        request_near <= near_code(read_announced ? cpu_announce_addr[11:4] : request_addr[11:4]);
         request_data_live <= !reset && capture_announced;
         if (reset) pending_cpu <= 0;
-        else if (capture_announced) begin
-            pending_cpu <= 1;
+        else if (read_announced) begin
+            pending_cpu <= !cpu_announce_void;
             request_write <= cpu_announce_write;
             request_write_access <= cpu_announce_write;
             request_early_line <= !cpu_announce_write && inline_announced;
