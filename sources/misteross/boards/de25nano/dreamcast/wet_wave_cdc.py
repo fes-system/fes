@@ -9,7 +9,7 @@ import subprocess
 from boards.de25nano.dreamcast.wet_sdram import CORNERS, KINDS, need, profile_identity, sha, _bind_fit
 
 TCL=Path(__file__).with_suffix('.tcl')
-POLICY='de25-wet-wave-cdc-v1'
+POLICY='de25-wet-wave-cdc-v3'
 PREFIX='dreamcast_guest|console|wave_service|'
 H='dreamcast_guest|fabric_pll|machine_pll_outclk1'
 REF='fes_video_inst|video_clock|iopll_0_refclk'
@@ -18,6 +18,13 @@ CLOCKS={'holly':H,'ref50':REF}
 SRC=PREFIX+'bridge|reply_sync[0]'
 BASE=PREFIX+'bridge|reply_sync[1]'
 OUTPUTS={BASE,BASE+'~DUPLICATE'}
+BULK_SRC=PREFIX+'bulk_completion_sync[1]'
+BULK_BASE=PREFIX+'bulk_completion_sync[2]'
+BULK_COPY=BULK_BASE+'~DUPLICATE'
+BULK_CLOCK=PLL+'~c1cntr_reg'
+BULK_RESET={PREFIX+'fab_rst[1]', 'dreamcast_guest|fabric_reset|sync_regs[1]',
+            'dreamcast_guest|wave_reset|sync_regs[1]'}
+BULK_REPORTS={'bulk-topology.tsv','bulk-reports.tsv','bulk-cmp.tsv'}
 CONSTRAINT='dreamcast/aica-wave-service-cdc.sdc'
 BOARD_KEY='boards/de25nano/'+CONSTRAINT
 
@@ -67,8 +74,12 @@ def nonnegative(s):
     return n
 
 
-def numeric_paths(report):
-    arcs=expected_arcs()+[('bridge_control_release',SRC,BASE+'~DUPLICATE','holly','holly')]
+def numeric_paths(report, bulk_outputs=(), reply_outputs=OUTPUTS):
+    arcs=expected_arcs()
+    if BASE+'~DUPLICATE' in reply_outputs:
+        arcs.append(('bridge_control_release',SRC,BASE+'~DUPLICATE','holly','holly'))
+    if BULK_COPY in bulk_outputs:
+        arcs.append(('bulk_complete',BULK_SRC,BULK_COPY,'holly','holly'))
     expected={(c,k,role,a,b,CLOCKS[x],CLOCKS[y]) for c in CORNERS for k in KINDS for role,a,b,x,y in arcs}
     rows=tsv(report)
     need(rows.pop(0)==['corner','kind','role','source','sink','from_clock','to_clock','slack_ns'],'wrong wave timing schema')
@@ -81,11 +92,17 @@ def numeric_paths(report):
     return seen
 
 
-def full_reply(text,kind,corner):
-    need(len(re.findall(r'^Report Timing: Found 2 '+kind+r' paths \(0 violated\)\.',text,re.M))==1,
+def full_reply(text,kind,corner,outputs=OUTPUTS):
+    return full_data_paths(text,kind,corner,SRC,outputs)
+
+
+def full_data_paths(text,kind,corner,source_name,sink_names):
+    count=len(sink_names)
+    noun='paths?' if count==1 else 'paths'
+    need(len(re.findall(r'^Report Timing: Found '+str(count)+' '+kind+' '+noun+r' \(0 violated\)\.',text,re.M))==1,
          'wrong reply path count')
     chunks=re.split(r'^Path #[12]: '+kind.capitalize()+r' slack is ([+\-\d.]+)\s*\n',text,flags=re.M)
-    need(len(chunks)==5,'wrong full reply path section count')
+    need(len(chunks)==1+2*count,'wrong full reply path section count')
     result={}
     for slack,block in zip(chunks[1::2],chunks[2::2]):
         head=block.split('; Statistics',1)[0]
@@ -94,10 +111,19 @@ def full_reply(text,kind,corner):
             need(len(vals)==1,'missing or duplicate full reply field '+name)
             return vals[0]
         src,dst=field('From Node'),field('To Node')
-        need(src==SRC and dst in OUTPUTS and dst not in result and field('Launch Clock')==H==field('Latch Clock') and
+        need(src==source_name and dst in sink_names and dst not in result and field('Launch Clock')==H==field('Latch Clock') and
              field('Worst-Case Operating Conditions')==corner and field('SDC Exception')=='No SDC Exception on Path',
              'wrong full reply path endpoint, clock, corner or exception')
         need(nonnegative(field('Slack'))==nonnegative(slack),'inconsistent full reply slack')
+        if source_name==SRC:
+            edges={}
+            for line in block.splitlines():
+                parts=[v.strip() for v in line.split(';')[1:-1]]
+                if len(parts)==8 and parts[-1] in ('launch edge time','latch edge time'):
+                    need(parts[-1] not in edges,'ambiguous reply clock edge')
+                    edges[parts[-1]]=number(parts[0])
+            need(edges=={'launch edge time':0,'latch edge time':10 if kind=='setup' else 0},
+                 'reply timegraph selected an unexpected or opposite clock phase')
         a=block.find('; Data Arrival Path'); b=block.find('; Data Required Path')
         need(0<=a<b,'missing full reply timing sections')
         arr=[[v.strip() for v in x.split(';')[1:-1]] for x in block[a:b].splitlines() if x.startswith(';')]
@@ -106,11 +132,11 @@ def full_reply(text,kind,corner):
             need(len(hits)==1 and re.fullmatch(r'FF_X\d+_Y\d+_N\d+',hits[0]),'missing exact physical reply register endpoint')
             return hits[0]
         source=site(src+'|q'); dest=site(dst+'|d')
-        need(not any(len(r)==8 and r[5]==dest and r[7].endswith(('|ena','|clrn','|aclr')) for r in arr),
+        need(not any(len(r)==8 and r[5]==dest and r[7].endswith(('|ena','|clrn','|aclr') + (('|sclr',) if source_name==BULK_SRC else ())) for r in arr),
              'unexpected control pin in reply data path')
         result[dst]=(nonnegative(slack),source,dest)
-    need(set(result)==OUTPUTS and len({x[1] for x in result.values()})==1 and
-         len({x[2] for x in result.values()})==2 and all(x[1]!=x[2] for x in result.values()),
+    need(set(result)==sink_names and len({x[1] for x in result.values()})==1 and
+         len({x[2] for x in result.values()})==count and all(x[1]!=x[2] for x in result.values()),
          'reply flops are not distinct physical D sinks')
     return result
 
@@ -154,8 +180,108 @@ def skew_rows(text, default_corner=None):
     return seen
 
 
+def bulk_topology(root):
+    rows=tsv(root/'bulk-topology.tsv')
+    need(rows.pop(0)==['role','register','pin','peer'],'wrong bulk topology schema')
+    seen=set()
+    outputs=set()
+    for role,reg,pin,peer in rows:
+        need(role=='root' and reg in (BULK_BASE,BULK_COPY) and (reg,pin,peer) not in seen,
+             'unknown or duplicate bulk physical topology row')
+        outputs.add(reg)
+        seen.add((reg,pin,peer))
+    need(BULK_BASE in outputs and seen=={(reg,reg+'|'+pin,peer) for reg in outputs
+         for pin,peers in (('clk',{BULK_CLOCK}),('d',{BULK_SRC}),('sclr',BULK_RESET)) for peer in peers},
+         'incomplete or unexpected bulk clock, D or synchronous clear roots')
+    return outputs
+
+
+def review_bulk_cmp(root, outputs, sites):
+    rows=tsv(root/'bulk-cmp.tsv')
+    if outputs=={BULK_BASE}:
+        need(not rows,'unexpected bulk CMP replica evidence')
+        return
+    regs, pins, ports={}, {}, {}
+    for typ,role,reg,*fields in rows:
+        need(role==BULK_BASE and reg in outputs,'unknown bulk CMP register')
+        if typ=='REG':
+            need(len(fields)==3 and reg not in regs,'duplicate or malformed bulk CMP register')
+            atom,primitive,site=fields
+            need(atom.isdecimal() and primitive=='FF' and site==sites[reg][1],'bulk CMP and TimeQuest sites disagree')
+            regs[reg]=atom
+            pins[reg]={}
+            ports[reg]=set()
+        elif typ=='IN':
+            need(len(fields)==10 and reg in pins,'malformed bulk CMP pin')
+            port,func,literal,gnd,vcc,invert,driver,op,origin,signal=fields
+            key=func,literal
+            need(port.isdecimal() and port not in ports[reg] and func and key not in pins[reg] and
+                 all(flag in ('0','1') for flag in (gnd,vcc,invert)) and (gnd,vcc)!=('1','1'),
+                 'unexpected or duplicate bulk CMP pin role')
+            ports[reg].add(port)
+            if func=='ENA':
+                # ab8 CMP enumerates an unconnected default ENA port on the
+                # original but not on the copy. Never disregard a driven pin.
+                need(reg==BULK_BASE and port=='7' and literal=='' and
+                     (gnd,vcc,invert,driver,op,origin,signal)==('0','0','0','','','',''),
+                     'unexpected physical bulk enable')
+                continue
+            need(driver.isdecimal() and op.isdecimal() and origin and signal,
+                 'partial bulk CMP pin driver')
+            pins[reg][key]=(gnd,vcc,invert,driver,op,origin,signal)
+        else:
+            raise ValueError('unknown bulk CMP row')
+    need(set(regs)==outputs and len(set(regs.values()))==2,'missing distinct bulk CMP atoms')
+    original=pins[BULK_BASE]
+    need(original==pins[BULK_COPY],'bulk replica differs in physical inputs or polarity')
+    expected={'CLK':(PLL,PLL+'~O_OUT_CLK1'),'D':(BULK_SRC,BULK_SRC),
+              'SCLR':(PREFIX+'transport_fab',PREFIX+'transport_fab')}
+    need(set(original)=={(func,'') for func in expected},'unexpected bulk CMP input roles')
+    for func,role in expected.items():
+        pin=original[func,'']
+        need(pin[:3]==('0','0','0') and pin[-2:]==role,
+             'bulk CMP source or polarity differs at '+func)
+
+
+def review_bulk(root,outputs,seen):
+    rows=tsv(root/'bulk-reports.tsv')
+    need(rows.pop(0)==['corner','kind','sink','file'],'wrong bulk detail manifest')
+    reports, sites={}, {}
+    for c,k,n,file in rows:
+        key=c,k,n
+        need(c in CORNERS and k in KINDS and n in outputs and key not in reports and
+             re.fullmatch(r'bulk-[0-3]-'+k+r'-[01]\.rpt',file) and file not in reports.values(),
+             'unknown or duplicate bulk detail report')
+        p=root/file
+        need(p.is_file() and not p.is_symlink(),'missing or linked bulk report')
+        slack,launch,latch=full_data_paths(p.read_text(),k,c,BULK_SRC,{n})[n]
+        need(slack==seen[c,k,'bulk_complete',BULK_SRC,n,H,H],'bulk full detail and numerical timing differ')
+        need(sites.setdefault(n,(launch,latch))==(launch,latch),'bulk physical location moved across corners')
+        reports[key]=file
+    need(set(reports)=={(c,k,n) for c in CORNERS for k in KINDS for n in outputs} and
+         len({launch for launch,_ in sites.values()})==1 and len({latch for _,latch in sites.values()})==len(outputs),
+         'incomplete or shared bulk physical timing endpoints')
+    review_bulk_cmp(root,outputs,sites)
+    return {'sites':{name:list(pair) for name,pair in sites.items()},'reports':sorted(reports.values())}
+
+
+def reply_topology(root):
+    rows=tsv(root/'reply-topology.tsv')
+    entries=set(map(tuple,rows))
+    need(len(entries)==len(rows),'duplicate reply topology row')
+    outputs={r[1] for r in rows if len(r)==2 and r[0]=='REG' and r[1]!=SRC}
+    need(outputs in ({BASE},OUTPUTS),'unexpected exact fitted reply destination inventory')
+    required={('REG',n) for n in outputs|{SRC}}|{('DIRECT_FANOUT',n) for n in outputs}|{
+        ('D_CONNECTION',n,n+'|d',n) for n in outputs}
+    need(entries==required,'missing exact direct reply D topology')
+    return outputs
+
+
 def review_paths(root):
-    seen=numeric_paths(root/'paths.tsv')
+    bulk_outputs=bulk_topology(root)
+    outputs=reply_topology(root)
+    seen=numeric_paths(root/'paths.tsv',bulk_outputs,outputs)
+    bulk=review_bulk(root,bulk_outputs,seen)
     clocks=tsv(root/'clocks.tsv')
     need(clocks.pop(0)==['role','clock','period_ns','waveform','master','targets'] and len(clocks)==2,
          'wrong fitted wave clock inventory')
@@ -176,8 +302,8 @@ def review_paths(root):
         need(c in CORNERS and k in KINDS and m and m[2]==k and (c,k) not in pair_reports,'wrong replica report manifest')
         raw=root/path
         need(raw.is_file() and not raw.is_symlink(),'missing or linked replica timing report')
-        parsed=full_reply(raw.read_text(),k,c)
-        need({n:v[0] for n,v in parsed.items()}=={n:seen[(c,k,'bridge_control_release',SRC,n,H,H)] for n in OUTPUTS},
+        parsed=full_reply(raw.read_text(),k,c,outputs)
+        need({n:v[0] for n,v in parsed.items()}=={n:seen[(c,k,'bridge_control_release',SRC,n,H,H)] for n in outputs},
              'replica full and numeric reports disagree')
         all_sites.add(tuple(sorted((n,*rest) for n,(_, *rest) in parsed.items())))
         pair_reports[c,k]=path
@@ -189,7 +315,7 @@ def review_paths(root):
     exceptions=(root/'exceptions.rpt').read_text()
     need('Report Exceptions Summary' in exceptions and PREFIX not in exceptions and CONSTRAINT not in exceptions,
          'unexpected explicit wave CDC timing exception')
-    return {'arcs':71,'rows':len(seen),'sites':dict((n,{'source':a,'destination':b}) for n,a,b in next(iter(all_sites))),
+    return {'arcs':len(seen)//(len(CORNERS)*len(KINDS)),'rows':len(seen),'bulk':bulk,'sites':dict((n,{'source':a,'destination':b}) for n,a,b in next(iter(all_sites))),
             'minimum_ns':{k:str(min(v for key,v in seen.items() if key[1]==k)) for k in sorted(KINDS)},
             'reports':sorted(pair_reports.values())}
 
@@ -238,7 +364,7 @@ def _receipt(output, build, tool, profile, constraint, bindings):
     need(isinstance(bindings,dict) and bool(bindings),'missing independent enclosing fit bindings')
     paths=review_paths(reports)
     skew=review_skew(reports)
-    names=set(paths['reports'])|set(skew['reports'])|{'paths.tsv','clocks.tsv','reply-reports.tsv','skew-reports.tsv',
+    names=set(paths['reports'])|set(skew['reports'])|set(paths['bulk']['reports'])|BULK_REPORTS|{'paths.tsv','clocks.tsv','reply-reports.tsv','reply-topology.tsv','skew-reports.tsv',
                                                         'exceptions.rpt','ignored.rpt'}
     need({p.name for p in reports.iterdir()}==names and
          all(p.is_file() and not p.is_symlink() for p in reports.iterdir()),'wrong wave CDC report inventory')

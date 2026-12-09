@@ -1,7 +1,10 @@
 """Asset-free scoped wet-wave CDC receipt verification."""
+import json
 from pathlib import Path
+import shutil
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from boards.de25nano.dreamcast import wet_wave_cdc as wave
 
@@ -21,23 +24,67 @@ class WetWaveCDCTests(unittest.TestCase):
         return [(c,k,role,s,d,wave.CLOCKS[x],wave.CLOCKS[y],'0.001')
                 for c in sorted(wave.CORNERS) for k in sorted(wave.KINDS) for role,s,d,x,y in arcs]
 
-    def full(self,c,k):
-        text=f'Report Timing: Found 2 {k} paths (0 violated).\n'
-        for i,sink in enumerate(sorted(wave.OUTPUTS),1):
+    def full(self,c,k,outputs=wave.OUTPUTS):
+        text=f'Report Timing: Found {len(outputs)} {k} paths (0 violated).\n'
+        for i,sink in enumerate(sorted(outputs),1):
             text+=f'Path #{i}: {k.capitalize()} slack is 0.001\n'
             for name,value in [('From Node',wave.SRC),('To Node',sink),('Launch Clock',wave.H),
                                ('Latch Clock',wave.H),('Worst-Case Operating Conditions',c),
                                ('SDC Exception','No SDC Exception on Path'),('Slack','0.001')]:
                 text+=f'; {name} ; {value} ;\n'
-            text+='; Data Arrival Path ;\n'
+            text+='; Data Arrival Path ;\n; 0 ; 0 ; ; ; ; ; ; launch edge time ;\n'
             text+=f'; 0 ; 0 ; RR ; CELL ; 1 ; FF_X10_Y10_N0 ; ALM Register ; {wave.SRC}|q ;\n'
             text+=f'; 0 ; 0 ; RR ; CELL ; 1 ; FF_X10_Y11_N{i} ; ALM Register ; {sink}|d ;\n'
-            text+='; Data Required Path ;\n; Statistics ;\n'
+            phase=10 if k=='setup' else 0
+            text+=f'; Data Required Path ;\n; {phase} ; 0 ; ; ; ; ; ; latch edge time ;\n; Statistics ;\n'
         return text
 
-    def make_paths(self):
+    def make_bulk(self,duplicate=False):
+        sinks={wave.BULK_BASE,wave.BULK_COPY} if duplicate else {wave.BULK_BASE}
+        topology=[('role','register','pin','peer')]
+        manifest=[('corner','kind','sink','file')]
+        cmp=[]
+        for i,n in enumerate(sorted(sinks)):
+            topology.extend(('root',n,n+'|'+pin,peer)
+                            for pin,peers in (('clk',{wave.BULK_CLOCK}),('d',{wave.BULK_SRC}),
+                                              ('sclr',wave.BULK_RESET)) for peer in sorted(peers))
+            if duplicate:
+                cmp.append(('REG',wave.BULK_BASE,n,str(20+i),'FF',f'FF_X12_Y10_N{i}'))
+                cmp.extend(('IN',wave.BULK_BASE,n,str(p),func,'',0,0,0,driver,'0',origin,signal)
+                           for p,(func,driver,origin,signal) in enumerate((
+                               ('CLK','1',wave.PLL,wave.PLL+'~O_OUT_CLK1'),('D','2',wave.BULK_SRC,wave.BULK_SRC),
+                               ('SCLR','3',wave.PREFIX+'transport_fab',wave.PREFIX+'transport_fab'))))
+                if n==wave.BULK_BASE:
+                    cmp.append(('IN',wave.BULK_BASE,n,'7','ENA','',0,0,0,'','','',''))
+            for j,c in enumerate(sorted(wave.CORNERS)):
+                for kind in sorted(wave.KINDS):
+                    name=f'bulk-{j}-{kind}-{i}.rpt'
+                    manifest.append((c,kind,n,name))
+                    text=f'Report Timing: Found 1 {kind} path (0 violated).\n'
+                    text+=f'Path #1: {kind.capitalize()} slack is 0.001\n'
+                    for field,value in [('From Node',wave.BULK_SRC),('To Node',n),('Launch Clock',wave.H),
+                                        ('Latch Clock',wave.H),('Worst-Case Operating Conditions',c),
+                                        ('SDC Exception','No SDC Exception on Path'),('Slack','0.001')]:
+                        text+=f'; {field} ; {value} ;\n'
+                    text+=f'; Data Arrival Path ;\n; 0 ; 0 ; RR ; CELL ; 1 ; FF_X11_Y10_N0 ; ALM Register ; {wave.BULK_SRC}|q ;\n'
+                    text+=f'; 0 ; 0 ; RR ; CELL ; 1 ; FF_X12_Y10_N{i} ; ALM Register ; {n}|d ;\n; Data Required Path ;\n; Statistics ;\n'
+                    (self.root/name).write_text(text)
+        self.emit('bulk-topology.tsv',topology)
+        self.emit('bulk-reports.tsv',manifest)
+        self.emit('bulk-cmp.tsv',cmp)
+
+    def make_paths(self,duplicate=False,single_reply=False):
+        reply={wave.BASE} if single_reply else wave.OUTPUTS
+        rr=[('REG',n) for n in sorted(reply|{wave.SRC})]
+        rr += [('DIRECT_FANOUT',n) for n in sorted(reply)]
+        rr += [('D_CONNECTION',n,n+'|d',n) for n in sorted(reply)]
+        self.emit('reply-topology.tsv',rr)
         header=('corner','kind','role','source','sink','from_clock','to_clock','slack_ns')
-        self.emit('paths.tsv',[header,*self.paths()])
+        extra=[(c,k,'bulk_complete',wave.BULK_SRC,wave.BULK_COPY,wave.H,wave.H,'0.001')
+               for c in sorted(wave.CORNERS) for k in sorted(wave.KINDS)] if duplicate else []
+        paths=[row for row in self.paths() if not (single_reply and row[4]==wave.BASE+'~DUPLICATE')]
+        self.emit('paths.tsv',[header,*paths,*extra])
+        self.make_bulk(duplicate)
         self.emit('clocks.tsv',[('role','clock','period_ns','waveform','master','targets'),
                                 ('ref50',wave.REF,20,'0 10','','CLOCK0_50'),
                                 ('holly',wave.H,10,'0 5',wave.PLL+'|ref_clk0','{'+wave.PLL+'|out_clk[1]}')])
@@ -46,7 +93,7 @@ class WetWaveCDCTests(unittest.TestCase):
             for k in sorted(wave.KINDS):
                 name=f'reply-{i}-{k}.rpt'
                 self.manifest.append((c,k,name))
-                (self.root/name).write_text(self.full(c,k))
+                (self.root/name).write_text(self.full(c,k,reply))
         self.emit('reply-reports.tsv',self.manifest)
         (self.root/'exceptions.rpt').write_text('Report Exceptions Summary\n')
         (self.root/'ignored.rpt').write_text('No constraints were ignored.\n')
@@ -74,6 +121,52 @@ class WetWaveCDCTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,'wrong fitted wave clock'):
             wave.review_paths(self.root)
 
+    def test_native_single_path_plural_headline(self):
+        self.make_paths(duplicate=True)
+        for file in self.root.glob('bulk-*.rpt'):
+            file.write_text(file.read_text().replace(' path (0 violated).', ' paths (0 violated).', 1))
+        self.assertEqual(wave.review_paths(self.root)['rows'], 576)
+
+    def test_bulk_replica_must_bind_both_exact_physical_paths_and_ports(self):
+        self.make_paths(duplicate=True)
+        proof=wave.review_paths(self.root)
+        self.assertEqual((proof['arcs'],proof['rows']),(72,576))
+        self.assertEqual(set(proof['bulk']['sites']),{wave.BULK_BASE,wave.BULK_COPY})
+        for name,old,new in (
+             ('bulk-topology.tsv',wave.BULK_SRC,wave.PREFIX+'bulk_completion_sync[0]'),
+             ('bulk-topology.tsv','|sclr','|clrn'),
+             ('bulk-0-setup-1.rpt',wave.BULK_COPY+'|d',wave.BULK_COPY+'|sclr'),
+             ('bulk-0-setup-1.rpt','FF_X12_Y10_N1','FF_X12_Y10_N0'),
+             ('bulk-cmp.tsv','\tSCLR\t\t0\t0\t0','\tSCLR\t\t0\t0\t1')):
+            path=self.root/name
+            old_text=path.read_text()
+            self.assertIn(old,old_text)
+            path.write_text(old_text.replace(old,new,1))
+            with self.subTest(file=name,mutation=new), self.assertRaises(ValueError):
+                wave.review_paths(self.root)
+            path.write_text(old_text)
+        path=self.root/'paths.tsv'
+        path.write_text('\n'.join(l for l in path.read_text().splitlines() if wave.BULK_COPY not in l)+'\n')
+        with self.assertRaisesRegex(ValueError,'incomplete exact fitted wave arcs'):
+            wave.review_paths(self.root)
+
+    def test_reply_singleton_still_requires_exact_same_phase_physical_d(self):
+        self.make_paths(duplicate=True,single_reply=True)
+        proof=wave.review_paths(self.root)
+        self.assertEqual((proof['arcs'],proof['rows'],set(proof['sites'])),(71,568,{wave.BASE}))
+        detail=self.root/'reply-0-setup.rpt'
+        original=detail.read_text()
+        self.assertIn('; 10 ; 0 ; ; ; ; ; ; latch edge time',original)
+        detail.write_text(original.replace('; 10 ; 0 ; ; ; ; ; ; latch edge time',
+                                          '; 5 ; 0 ; ; ; ; ; ; latch edge time'))
+        with self.assertRaisesRegex(ValueError,'opposite clock phase'):
+            wave.review_paths(self.root)
+        detail.write_text(original)
+        topo=self.root/'reply-topology.tsv'
+        topo.write_text('\n'.join(l for l in topo.read_text().splitlines() if not l.startswith('D_CONNECTION'))+'\n')
+        with self.assertRaisesRegex(ValueError,'missing exact direct reply D topology'):
+            wave.review_paths(self.root)
+
     def skew_text(self):
         data=''
         for c in sorted(wave.CORNERS):
@@ -81,6 +174,43 @@ class WetWaveCDCTests(unittest.TestCase):
             for (s,d),limit in wave.skew_limits().items():
                 data+=f'; set_max_skew ; {limit-1}.000 ; {limit}.000 ; 1.000 ; [get_registers {{{s}[*]}}] ; [get_registers {{{d}[*]}}] ; ; ; ; {wave.CONSTRAINT}:11 ;\n'
         return data
+
+    def test_collect_verify_roundtrip_bulk_physical_sites(self):
+        fixture=self.root/'fixture'
+        fixture.mkdir()
+        top=self.root
+        self.root=fixture
+        self.make_paths(duplicate=True,single_reply=True)
+        sections=self.skew_text().splitlines(keepends=True)
+        manifest=[('corner','file')]
+        stride=1+len(wave.skew_limits())
+        for i,c in enumerate(sorted(wave.CORNERS)):
+            name=f'skew-{i}.rpt'
+            (fixture/name).write_text(''.join(sections[i*stride:(i+1)*stride]))
+            manifest.append((c,name))
+        self.emit('skew-reports.tsv',manifest)
+
+        tool=top/'mock-quartus-sta'
+        tool.write_text('fixture tool bytes only')
+        build=top/'build-inputs.json'
+        build.write_text('fixture build bytes only')
+        output=top/'output'
+        def reports_from_fixture(argv, **kwargs):
+            shutil.copytree(fixture,Path(argv[-2]))
+        args=(top/'fitted',top/'copy',output,tool,object())
+        with (patch.object(wave,'_inputs',return_value=(top/'copy',tool,build,{'design':'fixture'},'d'*64)),
+              patch.object(wave,'_bind_fit',return_value={'fit':'fixture'}),
+              patch.object(wave.subprocess,'run',side_effect=reports_from_fixture)):
+            produced=wave.collect(*args)
+            stored=json.loads((output/'receipt.json').read_text())
+            self.assertEqual(stored,produced)
+            self.assertEqual(wave.verify(*args),stored)
+            site=stored['timed_arcs']['bulk']['sites'][wave.BULK_COPY]
+            self.assertIsInstance(site,list)
+            site[1]='FF_X1_Y1_N1'
+            (output/'receipt.json').write_text(json.dumps(stored))
+            with self.assertRaisesRegex(ValueError,'receipt changed'):
+                wave.verify(*args)
 
     def test_exact_skew_limit_malformed_row_and_corner_coverage(self):
         text=self.skew_text()
