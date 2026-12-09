@@ -226,7 +226,7 @@ def prepare_minimal_hdmi_pr_project(output: Path, vendor_archive: Path, tools: d
         shutil.copyfile(HERE / "personas.v", local / "personas.v")
 
     if revision is not None:
-        scanout.managed_fabric_helper(project.parent).retire_managed_emif_reference(project)
+        load(project / "fes_mailbox/linux_dma.py", "explore_linux_dma").retire_managed_emif_reference(project)
     else:
         sdc_path = project / "ghrd_timing.sdc"
         dup = 'create_clock -name EMIF_REF_CLOCK -period "166.6666MHz" [get_ports LPDDR4A_REFCLK_p]'
@@ -497,8 +497,8 @@ endmodule
     run([str(tools["quartus_ipgenerate"]), "--generate_project_ip_files", "--synthesis=verilog", PROJECT],
         project, project / "explore-ip-gen.log")
     if revision is not None:
-        scanout.repair_generated_reset_timing(project.parent)
-        reset_helper = scanout.shared_reset_helper(project.parent)
+        scanout.write_vendor_reset_timing(project.parent)
+        reset_helper = load(project / "fes_mailbox/shared_resets.py", "explore_shared_resets")
         reset_helper.ORIGINAL_SHA256[reset_helper.PARENT] = sha((project / reset_helper.PARENT).read_bytes())
         reset_helper.apply(project.parent)
     return project, {"build_id": build_id, "revision": head_rev, "dirty": bool(dirty)}
