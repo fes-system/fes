@@ -303,7 +303,12 @@ module pcp5_exec #(
     // to 64 dwords, each an announced load and then an announced store, so
     // a resident in-line element costs two clocks. Elements are strictly
     // sequential: a load is requested only after the previous store is
-    // acknowledged. Every exit first writes the three registers back, one a
+    // acknowledged. Two elements whose source dwords share a line, and
+    // whose destination dwords share one, move as a pair of loads and then
+    // a pair of stores when the first store cannot reach the second load,
+    // so a resident pair also costs two clocks. A pair the memory answers
+    // singly continues as single elements.
+    // Every exit first writes the three registers back, one a
     // clock, with completed elements only. The count reaching zero retires
     // the instruction. A full admission with elements left releases the
     // port with pc still at the prefix, so the head is admitted again
@@ -314,8 +319,18 @@ module pcp5_exec #(
     typedef enum logic [1:0] {MOVS_RETIRE, MOVS_YIELD, MOVS_STOP} movs_exit_t;
     movs_state_t movs_state;
     movs_exit_t movs_exit;
-    logic [31:0] movs_source, movs_dest, movs_left, movs_data;
+    logic [31:0] movs_source, movs_dest, movs_left, movs_data, movs_second;
     logic [5:0] movs_budget;
+    // The load in flight was announced as a pair, and the store in flight
+    // carries the pair that load returned.
+    logic movs_pair, movs_two;
+    // Page offsets are common to linear and physical addresses, so they
+    // alone show whether the first store could reach the second load.
+    function automatic logic movs_pairs(input logic [31:0] source, dest, left, input logic [5:0] budget);
+        logic [11:0] apart;
+        apart = dest[11:0] - source[11:0] - 12'd4;
+        return left >= 2 && budget != 0 && source[3:0] <= 8 && dest[3:0] <= 8 && apart >= 4 && apart <= 12'hffc;
+    endfunction
     logic [31:0] string_source, string_dest, string_count;
     wire movs_candidate = !scalar_active && !integer_busy && !wide_operand_active && string_admit &&
                           fcount >= 2 && insn_bytes[15:0] == 16'ha5f3 && !eflags[10] && !eflags[8];
@@ -327,12 +342,27 @@ module pcp5_exec #(
     wire movs_storing = movs_state == MOVS_STORE;
     wire movs_moved = movs_mem_valid && mem_ready && !mem_fault;
     wire movs_refused = movs_mem_valid && mem_ready && mem_fault;
-    wire movs_more = movs_left != 1 && movs_budget != 0;
-    // Each request is announced on the clock its predecessor completes.
-    // The next source address is already in movs_source during a store.
+    // A pair of loads answered together, and a pair of stores taken together.
+    wire movs_loaded_two = movs_pair && mem_pair_done;
+    wire movs_stored_two = movs_two && mem_pair_done;
+    // The second of a pair of loads still to store, after its first alone.
+    wire movs_store_second = movs_two && !mem_pair_done;
+    wire [1:0] movs_step = movs_stored_two ? 2'd2 : 2'd1;
+    wire movs_more = movs_store_second ||
+                     (movs_left != 32'(movs_step) && movs_budget >= 6'(movs_step));
+    wire [31:0] movs_next_dest = movs_dest + (movs_stored_two ? 32'd8 : 32'd4);
+    // Each request is announced on the clock its predecessor completes,
+    // except the second store of a pair taken singly, which follows from
+    // its handshake. The next source address is already in movs_source
+    // during a store.
     wire movs_announce = (movs_state == MOVS_ENTER && movs_left != 0) ||
-                         (movs_moved && (!movs_storing || movs_more));
+                         (movs_moved && (!movs_storing || (movs_more && !movs_store_second)));
     wire movs_announce_write = movs_state == MOVS_LOAD;
+    wire movs_announce_pair = movs_state == MOVS_ENTER ? movs_pairs(movs_source,movs_dest,movs_left,movs_budget) :
+                              movs_storing ? movs_pairs(movs_source,movs_next_dest,movs_left - 32'(movs_step),
+                                                        movs_budget - 6'(movs_step)) :
+                              movs_loaded_two;
+    wire [3:0] movs_announce_second = (movs_announce_write ? movs_dest[3:0] : movs_source[3:0]) + 4'd4;
     wire movs_write_back = movs_state inside {MOVS_SOURCE, MOVS_DEST, MOVS_COUNT};
     wire [2:0] movs_write_reg = movs_state == MOVS_SOURCE ? 3'd6 : movs_state == MOVS_DEST ? 3'd7 : 3'd1;
     wire [31:0] movs_write_data = movs_state == MOVS_SOURCE ? movs_source :
@@ -360,10 +390,16 @@ module pcp5_exec #(
                     movs_budget <= '1;
                     string_partial <= 0;
                 end
-                MOVS_ENTER: movs_state <= movs_left == 0 ? MOVS_IDLE : MOVS_LOAD;
+                MOVS_ENTER: begin
+                    movs_state <= movs_left == 0 ? MOVS_IDLE : MOVS_LOAD;
+                    movs_pair <= movs_announce_pair;
+                    movs_two <= 0;
+                end
                 MOVS_LOAD: if (movs_moved) begin
                     movs_data <= mem_rdata;
-                    movs_source <= movs_source + 32'd4;
+                    movs_second <= mem_second_rdata;
+                    movs_two <= movs_loaded_two;
+                    movs_source <= movs_source + (movs_loaded_two ? 32'd8 : 32'd4);
                     movs_state <= MOVS_STORE;
                 end else if (movs_refused) begin
                     movs_exit <= MOVS_STOP;
@@ -371,14 +407,18 @@ module pcp5_exec #(
                     movs_state <= MOVS_SOURCE;
                 end
                 MOVS_STORE: if (movs_moved) begin
-                    movs_dest <= movs_dest + 32'd4;
-                    movs_left <= movs_left - 32'd1;
-                    movs_budget <= movs_budget - 6'd1;
-                    movs_exit <= movs_left == 1 ? MOVS_RETIRE : MOVS_YIELD;
-                    movs_state <= movs_more ? MOVS_LOAD : MOVS_SOURCE;
+                    movs_dest <= movs_next_dest;
+                    movs_left <= movs_left - 32'(movs_step);
+                    movs_budget <= movs_budget - 6'(movs_step);
+                    movs_exit <= movs_left == 32'(movs_step) ? MOVS_RETIRE : MOVS_YIELD;
+                    movs_data <= movs_second;
+                    movs_two <= 0;
+                    movs_pair <= movs_announce_pair;
+                    movs_state <= movs_store_second ? MOVS_STORE : movs_more ? MOVS_LOAD : MOVS_SOURCE;
                 end else if (movs_refused) begin
-                    // The element's load had already advanced the source.
-                    movs_source <= movs_source - 32'd4;
+                    // The loads of the elements not stored had already
+                    // advanced the source.
+                    movs_source <= movs_source - (movs_two ? 32'd8 : 32'd4);
                     movs_exit <= MOVS_STOP;
                     movs_fault <= 1;
                     movs_state <= MOVS_SOURCE;
@@ -415,6 +455,8 @@ module pcp5_exec #(
     // The integer pipes are empty for the whole of a string admission, so
     // registered state alone selects its announcements.
     logic uv_announce, uv_announce_write, uv_announce_pair;
+    logic [3:0] uv_announce_second;
+    logic [31:0] uv_second_data;
     logic [31:0] uv_announce_addr;
     logic [3:0] uv_announce_be;
     // A queued transfer is announced as the instruction enters, and the
@@ -431,7 +473,9 @@ module pcp5_exec #(
                                 !announce_held && !x87_head && uv_announce_write;
     assign mem_announce_addr = announce_held ? held_announce_addr : x87_head ? addr : uv_announce_addr;
     assign mem_announce_be = announce_held || x87_head ? 4'hf : uv_announce_be;
-    assign mem_announce_pair = !movs_active && uv_announce_pair;
+    assign mem_announce_second = movs_active ? movs_announce_second : uv_announce_second;
+    assign mem_second_wdata = movs_active ? movs_second : uv_second_data;
+    assign mem_announce_pair = movs_active ? movs_announce && movs_announce_pair : uv_announce_pair;
     // A queued instruction decodes from its own copy, not the fetched head.
     assign fp_owner = fp_head && !operand_request && !queue_enter;
     assign packet_start = prepare_operand || (fp_mem_valid && !mem_late_ready && !queue_unanswered);
@@ -568,7 +612,7 @@ module pcp5_exec #(
         .mem_addr(uv_addr), .mem_wdata(uv_data), .mem_be(uv_be),
         .announce(uv_announce), .announce_write(uv_announce_write),
         .announce_addr(uv_announce_addr), .announce_be(uv_announce_be),
-        .announce_pair(uv_announce_pair), .announce_second(mem_announce_second), .mem_second_wdata,
+        .announce_pair(uv_announce_pair), .announce_second(uv_announce_second), .mem_second_wdata(uv_second_data),
         .mem_pair_done, .mem_second_rdata,
         .mem_ready(mem_ready && !fp_head && !movs_active && !queue_busy), .mem_fault, .mem_rdata, .stopped(uv_stopped),
         .stop_reason(uv_reason), .retire_count(uv_count), .retire_pc0(uv_pc0), .retire_pc1,

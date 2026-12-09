@@ -993,7 +993,46 @@ void string_move_throughput() {
     check(m.cpu.pc==measured+2 && m.cpu.stop_reason==1 && retired==1 && m.reg(1)==0 &&
           m.reg(6)==string_src+4*count && m.reg(7)==string_dst+0x400+4*count && same_memory(m,expected),
           "fast REP MOVSD lost data, a register or its single retirement");
-    check(clocks<=3*count,"resident REP MOVSD cost more than three clocks an element");
+    check(2*clocks<=3*count,"resident aligned REP MOVSD cost more than three clocks a pair of elements");
+}
+
+// Every alignment of source and destination in their lines, and every
+// distance at which a store can reach a later load, copies as the
+// sequential instruction does. The copy runs twice so the second finds its
+// lines resident and moves what it can in pairs.
+void string_move_case(unsigned src, unsigned dst, unsigned count) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000;
+    string_entry(m,start);
+    std::vector<uint8_t> code={0xfc};
+    for (unsigned pass=0;pass<2;++pass) {
+        const auto setup=string_setup(src,dst,count);
+        code.insert(code.end(),setup.begin(),setup.end());
+        code.insert(code.end(),{0xf3,0xa5});
+    }
+    code.push_back(0xf4);
+    put_code(m,start,code);
+    fill_pattern(m,string_src,0x800);
+    fill_pattern(m,string_dst,0x800);
+    auto expected=m.ram;
+    model_movsd(expected,src,dst,count);
+    model_movsd(expected,src,dst,count);
+    do m.tick(); while (!m.cpu.stopped);
+    for (unsigned i=0;i<8;++i) m.tick();
+    if (!(m.cpu.pc==start+code.size()-1 && m.cpu.stop_reason==1 && m.reg(1)==0 && m.reg(6)==src+4*count &&
+          m.reg(7)==dst+4*count && same_memory(m,expected))) {
+        std::cerr<<"REP MOVSD src "<<std::hex<<src<<" dst "<<dst<<std::dec<<" count "<<count<<"\n";
+        check(false,"REP MOVSD alignment or overlap case copied the wrong bytes or left the wrong registers");
+    }
+}
+void string_move_alignments() {
+    for (unsigned count : {1u,2u,3u,7u,66u,131u})
+        for (unsigned from : {0u,1u,4u,8u,11u,12u})
+            for (unsigned to : {0u,3u,4u,8u,12u,15u}) string_move_case(string_src+0x100+from,string_dst+0x100+to,count);
+    for (int apart : {-12,-8,-5,-4,-3,-1,1,2,3,4,5,6,7,8,9,12,16,0x1004,0x1008})
+        for (unsigned from : {0u,2u,4u,8u,12u})
+            for (unsigned count : {2u,9u,70u}) string_move_case(string_src+0x200+from,string_src+0x200+from+apart,count);
 }
 
 enum class StringMove { Empty, OverlapDword, OverlapByte, Long, Backward, OtherSegment, AfterSti };
@@ -2507,6 +2546,7 @@ int main() {
         paged_packet_patch_crossing_target();
         paged_packet_patch_line_after_next();
         string_move_throughput();
+        string_move_alignments();
         for (auto kind : {StringMove::Empty, StringMove::OverlapDword, StringMove::OverlapByte, StringMove::Long,
                           StringMove::Backward, StringMove::OtherSegment, StringMove::AfterSti}) string_move(kind);
         string_move_interrupt();
