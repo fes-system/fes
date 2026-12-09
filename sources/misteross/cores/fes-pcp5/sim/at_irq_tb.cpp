@@ -698,7 +698,9 @@ void paged_scalar_excursion() {
     const unsigned shift=2+7*3+2;                        // the fourth pass's SHL
     std::cout<<"scalar excursion: "<<retired_at[shift]-retired_at[shift-1]<<" clock(s) in, "
              <<retired_at[shift+1]-retired_at[shift]<<" out\n";
-    check(retired_at[shift]-retired_at[shift-1]==3,"a scalar instruction waited for execute to stand empty");
+    // The high-clock profile stages the sequencer's packet and operands.
+    check(retired_at[shift]-retired_at[shift-1]==(m.cpu.high_clock ? 4u : 2u),
+          "a scalar instruction waited for execute to stand empty or for its packet");
     check(retired_at[shift+1]-retired_at[shift]==4,"the fast engine resumed late after a scalar instruction");
 }
 // A scalar instruction directly behind stores reads what they wrote, and
@@ -751,6 +753,23 @@ void paged_scalar_behind_memory(unsigned pad) {
         check(m.cpu.stopped && m.cpu.stop_reason==1 && m.cpu.pc==start+code.size()-1 &&
               m.reg(3)==(indirect ? 2u : 1u) && m.reg(2)==1,"a scalar instruction ran behind a transfer away from it");
     }
+}
+// The fast engine stores into the scalar instruction directly behind it.
+void paged_store_into_scalar(unsigned pad, bool alias) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000;
+    paged_packet_entry(m,start);
+    std::vector<uint8_t> code={0xbe,0,0x70,0,0};         // MOV ESI,7000h
+    for (unsigned n=0;n<pad;++n) code.push_back(0x90);
+    const unsigned field=(alias ? 0x6000 : start)+code.size()+7+2;
+    code.insert(code.end(),{0xc6,0x05,uint8_t(field),uint8_t(field>>8),0,0,0x05,   // MOV byte [field],5
+                            0x83,0x06,0x01,0xf4});                                  // ADD dword [ESI],1; HLT
+    std::copy(code.begin(),code.end(),m.ram.begin()+start);
+    m.put_dword(0x7000,0x100);
+    for (unsigned clock=0;clock<600 && !m.cpu.stopped;++clock) m.tick();
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && m.cpu.pc==start+code.size()-1 && m.dword(0x7000)==0x105,
+          "the scalar sequencer ran an instruction older than the store into it");
 }
 // The scalar instruction stores into the instruction the fast engine
 // resumes at, through its own address or an alias of its page.
@@ -2825,6 +2844,7 @@ int main() {
         paged_target_stores();
         paged_load_behind_branch();
         paged_scalar_excursion();
+        for (unsigned pad=0;pad<20;++pad) for (bool alias : {false,true}) paged_store_into_scalar(pad,alias);
         for (unsigned pad=0;pad<4;++pad) paged_scalar_behind_memory(pad);
         for (unsigned pad=0;pad<20;++pad) for (bool alias : {false,true}) paged_scalar_store_ahead(pad,alias);
         paged_load_pair_behind_branch();

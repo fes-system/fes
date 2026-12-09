@@ -468,15 +468,22 @@ module pcp5_system_exec (
     logic flat_target_valid;
     assign fetch_target_valid = flat_active && flat_target_valid;
     assign fetch_required = flat_active ? (front_visible && flat_need <= front_room ? flat_need : 5'd0) : scalar_need;
+`ifdef PCP5_HIGH_CLOCK
+    wire packet_reclaim = 1'b0;
+`else
+    // The head the fast engine stopped at is the window's live instruction
+    // on the clock of the reclaim, so the sequencer starts with its packet.
+    wire packet_reclaim = flat_active && reclaim;
+`endif
     always_ff @(posedge clk) begin
-        if (reset || flat_active) begin
+        if (reset || (flat_active && !packet_reclaim)) begin
             packet_valid <= 0;
             io_held <= 0;
         end else begin
             io_held <= io_valid && !io_ready;
-            if (!matching_packet || boot_retire || (boot_boundary && !io_held && boot_extent_changed)) begin
+            if (flat_active || !matching_packet || boot_retire || (boot_boundary && !io_held && boot_extent_changed)) begin
                 packet_valid <= boot_live_count != 0;
-                packet_pc <= boot_fetch;
+                packet_pc <= fetch_addr;
                 boot_count <= boot_live_count;
                 boot_bytes <= insn_bytes;
                 packet_mode <= boot_mode;
