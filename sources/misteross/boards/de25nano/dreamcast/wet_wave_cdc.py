@@ -9,7 +9,7 @@ import subprocess
 from boards.de25nano.dreamcast.wet_sdram import CORNERS, KINDS, need, profile_identity, sha, _bind_fit
 
 TCL=Path(__file__).with_suffix('.tcl')
-POLICY='de25-wet-wave-cdc-v3'
+POLICY='de25-wet-wave-cdc-v4'
 PREFIX='dreamcast_guest|console|wave_service|'
 H='dreamcast_guest|fabric_pll|machine_pll_outclk1'
 REF='fes_video_inst|video_clock|iopll_0_refclk'
@@ -22,7 +22,12 @@ BULK_SRC=PREFIX+'bulk_completion_sync[1]'
 BULK_BASE=PREFIX+'bulk_completion_sync[2]'
 BULK_COPY=BULK_BASE+'~DUPLICATE'
 BULK_CLOCK=PLL+'~c1cntr_reg'
-BULK_RESET={PREFIX+'fab_rst[1]', 'dreamcast_guest|fabric_reset|sync_regs[1]',
+FAB_SRC=PREFIX+'fab_rst[0]'
+FAB_BASE=PREFIX+'fab_rst[1]'
+FAB_COPY=FAB_BASE+'~DUPLICATE'
+FAB_LIVE={PREFIX+name for name in ('look|requests|wlive1','look|results|rlive1','bulk_writes|wlive1')}
+FAB_REPORTS={'fab-topology.tsv','fab-cmp.tsv'}
+BULK_RESET={FAB_BASE, 'dreamcast_guest|fabric_reset|sync_regs[1]',
             'dreamcast_guest|wave_reset|sync_regs[1]'}
 BULK_REPORTS={'bulk-topology.tsv','bulk-reports.tsv','bulk-cmp.tsv'}
 CONSTRAINT='dreamcast/aica-wave-service-cdc.sdc'
@@ -74,8 +79,13 @@ def nonnegative(s):
     return n
 
 
-def numeric_paths(report, bulk_outputs=(), reply_outputs=OUTPUTS):
-    arcs=expected_arcs()
+def numeric_paths(report, bulk_outputs=(), reply_outputs=OUTPUTS, *, fab_outputs=None, fab_live=None):
+    fab_outputs={FAB_BASE} if fab_outputs is None else fab_outputs
+    fab_live=dict.fromkeys(FAB_LIVE,FAB_BASE) if fab_live is None else fab_live
+    arcs=[(role,fab_live[b] if role=='live_cross' and a==FAB_BASE else a,b,x,y)
+          for role,a,b,x,y in expected_arcs()]
+    if FAB_COPY in fab_outputs:
+        arcs.append(('local_reset_release',FAB_SRC,FAB_COPY,'holly','holly'))
     if BASE+'~DUPLICATE' in reply_outputs:
         arcs.append(('bridge_control_release',SRC,BASE+'~DUPLICATE','holly','holly'))
     if BULK_COPY in bulk_outputs:
@@ -180,7 +190,49 @@ def skew_rows(text, default_corner=None):
     return seen
 
 
-def bulk_topology(root):
+def fabric_topology(root):
+    """Prove the two reset roles before admitting any reassigned arc."""
+    rows=tsv(root/'fab-topology.tsv')
+    entries=set(map(tuple,rows))
+    need(len(entries)==len(rows),'duplicate fabric CDC topology row')
+    outputs={r[1] for r in rows if len(r)==2 and r[0]=='REG'}
+    need(outputs in ({FAB_BASE},{FAB_BASE,FAB_COPY}),'unexpected fitted fabric CDC stage-1 inventory')
+    live={r[2]:r[1] for r in rows if len(r)==4 and r[0]=='LIVE_D'}
+    need(set(live)==FAB_LIVE and set(live.values())<=outputs,'wrong fabric CDC live D ownership')
+    expected={('REG',n) for n in outputs}|{('LOCAL_D',n,n+'|d',FAB_SRC) for n in outputs}|{
+        ('LIVE_D',n,sink,sink+'|d') for sink,n in live.items()}
+    need(entries==expected,'unexpected or ambiguous fitted fabric CDC D topology')
+    rows=tsv(root/'fab-cmp.tsv')
+    if outputs=={FAB_BASE}:
+        need(not rows,'unexpected fabric CDC CMP replica evidence')
+        return outputs,live
+    cells,pins,ports={},{},{}
+    for tag,role,n,*rest in rows:
+        need(role==FAB_BASE and n in outputs,'unknown fabric CDC CMP register')
+        if tag=='REG':
+            need(len(rest)==3 and n not in cells,'malformed or duplicate fabric CDC CMP cell')
+            atom,primitive,site=rest
+            need(atom.isdecimal() and primitive=='FF' and re.fullmatch(r'FF_X\d+_Y\d+_N\d+',site),
+                 'invalid fabric CDC CMP physical FF')
+            cells[n]=(atom,site); pins[n]={}; ports[n]=set()
+        else:
+            need(tag=='IN' and len(rest)==10 and n in cells,'malformed fabric CDC CMP pin')
+            port,func,literal,gnd,vcc,invert,driver,op,origin,signal=rest
+            need(port.isdecimal() and port not in ports[n] and func not in pins[n] and not literal and
+                 gnd==vcc=='0' and invert in ('0','1') and driver.isdecimal() and op.isdecimal(),
+                 'invalid fabric CDC CMP pin identity')
+            ports[n].add(port)
+            pins[n][func]=(invert,driver,op,origin,signal)
+    need(set(cells)==outputs and all(len({x[i] for x in cells.values()})==2 for i in (0,1))
+         and pins[FAB_BASE]==pins[FAB_COPY],'fabric CDC replica not the same physical stage-1 function')
+    hard=PREFIX+'hard_reset'
+    expected={'CLK':('0',PLL,PLL+'~O_OUT_CLK1'),'D':('0',FAB_SRC,FAB_SRC),'CLRN':('1',hard,hard)}
+    need({k:(v[0],*v[-2:]) for k,v in pins[FAB_BASE].items()}==expected,
+         'wrong fitted fabric CDC clock, data, or asynchronous preset polarity')
+    return outputs,live
+
+
+def bulk_topology(root, fab_outputs=(FAB_BASE,)):
     rows=tsv(root/'bulk-topology.tsv')
     need(rows.pop(0)==['role','register','pin','peer'],'wrong bulk topology schema')
     seen=set()
@@ -190,8 +242,13 @@ def bulk_topology(root):
              'unknown or duplicate bulk physical topology row')
         outputs.add(reg)
         seen.add((reg,pin,peer))
-    need(BULK_BASE in outputs and seen=={(reg,reg+'|'+pin,peer) for reg in outputs
-         for pin,peers in (('clk',{BULK_CLOCK}),('d',{BULK_SRC}),('sclr',BULK_RESET)) for peer in peers},
+    fixed_reset=BULK_RESET-{FAB_BASE}
+    expected={(reg,reg+'|'+pin,peer) for reg in outputs
+              for pin,peers in (('clk',{BULK_CLOCK}),('d',{BULK_SRC}),('sclr',fixed_reset)) for peer in peers}
+    fab_roots=seen-expected
+    need(BULK_BASE in outputs and expected<=seen and len(fab_roots)==len(outputs) and
+         {reg for reg,_,_ in fab_roots}==outputs and
+         all(pin==reg+'|sclr' and peer in fab_outputs for reg,pin,peer in fab_roots),
          'incomplete or unexpected bulk clock, D or synchronous clear roots')
     return outputs
 
@@ -278,9 +335,10 @@ def reply_topology(root):
 
 
 def review_paths(root):
-    bulk_outputs=bulk_topology(root)
+    fab_outputs,fab_live=fabric_topology(root)
+    bulk_outputs=bulk_topology(root,fab_outputs)
     outputs=reply_topology(root)
-    seen=numeric_paths(root/'paths.tsv',bulk_outputs,outputs)
+    seen=numeric_paths(root/'paths.tsv',bulk_outputs,outputs,fab_outputs=fab_outputs,fab_live=fab_live)
     bulk=review_bulk(root,bulk_outputs,seen)
     clocks=tsv(root/'clocks.tsv')
     need(clocks.pop(0)==['role','clock','period_ns','waveform','master','targets'] and len(clocks)==2,
@@ -315,7 +373,9 @@ def review_paths(root):
     exceptions=(root/'exceptions.rpt').read_text()
     need('Report Exceptions Summary' in exceptions and PREFIX not in exceptions and CONSTRAINT not in exceptions,
          'unexpected explicit wave CDC timing exception')
-    return {'arcs':len(seen)//(len(CORNERS)*len(KINDS)),'rows':len(seen),'bulk':bulk,'sites':dict((n,{'source':a,'destination':b}) for n,a,b in next(iter(all_sites))),
+    return {'arcs':len(seen)//(len(CORNERS)*len(KINDS)),'rows':len(seen),'bulk':bulk,'fabric_live_d_sources':fab_live,
+            **({'fabric_clear_copy_used':FAB_COPY} if FAB_COPY in fab_outputs else {}),
+            'sites':dict((n,{'source':a,'destination':b}) for n,a,b in next(iter(all_sites))),
             'minimum_ns':{k:str(min(v for key,v in seen.items() if key[1]==k)) for k in sorted(KINDS)},
             'reports':sorted(pair_reports.values())}
 
@@ -364,7 +424,7 @@ def _receipt(output, build, tool, profile, constraint, bindings):
     need(isinstance(bindings,dict) and bool(bindings),'missing independent enclosing fit bindings')
     paths=review_paths(reports)
     skew=review_skew(reports)
-    names=set(paths['reports'])|set(skew['reports'])|set(paths['bulk']['reports'])|BULK_REPORTS|{'paths.tsv','clocks.tsv','reply-reports.tsv','reply-topology.tsv','skew-reports.tsv',
+    names=set(paths['reports'])|set(skew['reports'])|set(paths['bulk']['reports'])|BULK_REPORTS|FAB_REPORTS|{'paths.tsv','clocks.tsv','reply-reports.tsv','reply-topology.tsv','skew-reports.tsv',
                                                         'exceptions.rpt','ignored.rpt'}
     need({p.name for p in reports.iterdir()}==names and
          all(p.is_file() and not p.is_symlink() for p in reports.iterdir()),'wrong wave CDC report inventory')

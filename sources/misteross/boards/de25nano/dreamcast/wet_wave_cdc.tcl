@@ -30,6 +30,10 @@ proc names {coll} {
     return [lsort $n]
 }
 proc endpoint {kind name} {
+    global fabric_regs
+    if {$kind eq "reg" && [info exists fabric_regs] && [dict exists $fabric_regs $name]} {
+        return [dict get $fabric_regs $name]
+    }
     if {$kind eq "reg"} {
         set coll [get_registers -nowarn $name]
     } else {
@@ -48,16 +52,16 @@ proc literal_pin {name} {
     if {[llength $hits]!=1} {error "missing or ambiguous literal bulk pin $name"}
     return [lindex $hits 0]
 }
-proc bulk_cmp_ports {stream targets} {
+proc replica_cmp_ports {stream targets pattern} {
     if {[llength $targets]==1} {return}
     read_atom_netlist -type cmp
     # Match broad family, then exact identity, never interpret bit brackets
     # as a glob when discovering physical copies.
     set seen {}
-    foreach_in_collection atom [get_atom_nodes -matching {*|wave_service|bulk_completion_sync*}] {
+    foreach_in_collection atom [get_atom_nodes -matching $pattern] {
         set name [get_atom_node_info -node $atom -key NAME]
         if {$name ni $targets} {continue}
-        if {$name in $seen} {error "ambiguous physical bulk FF $name"}
+        if {$name in $seen} {error "ambiguous physical replica FF $name"}
         lappend seen $name
         puts $stream [join [list REG [lindex $targets 0] $name $atom [get_atom_node_info -node $atom -key TYPE] \
             [get_atom_node_info -node $atom -key LOCATION]] "\t"]
@@ -67,7 +71,7 @@ proc bulk_cmp_ports {stream targets} {
                 lappend fields [get_atom_port_info -node $atom -port_id $port -type iport -key $key]
             }
             lassign $fields type literal gnd vcc invert fanin
-            if {[llength $fanin] ni {0 2}} {error "invalid physical bulk pin driver"}
+            if {[llength $fanin] ni {0 2}} {error "invalid physical replica pin driver"}
             lassign $fanin driver op
             set origin {}; set signal {}
             if {[llength $fanin]} {
@@ -77,8 +81,62 @@ proc bulk_cmp_ports {stream targets} {
             puts $stream [join [list IN [lindex $targets 0] $name $port $type $literal $gnd $vcc $invert $driver $op $origin $signal] "\t"]
         }
     }
-    if {[lsort $seen] ne $targets} {error "missing exact physical bulk completion instance"}
+    if {[lsort $seen] ne $targets} {error "missing exact physical replica instance"}
     unload_atom_netlist
+}
+# TimeQuest may match both physical copies for the bracketed basename.
+# Enumerate the exact family, keep distinct handles, and bind each live D
+# endpoint to its own unique source. Never relabel a replica path as original.
+set fab_stage0 {dreamcast_guest|console|wave_service|fab_rst[0]}
+set fab_base {dreamcast_guest|console|wave_service|fab_rst[1]}
+set fab_copy "$fab_base~DUPLICATE"
+set fabric_regs {}
+foreach_in_collection reg [get_registers -nowarn {dreamcast_guest|console|wave_service|fab_rst*}] {
+    set n [get_node_info -name $reg]
+    if {[string first $fab_base $n]!=0} {continue}
+    if {[dict exists $fabric_regs $n]} {error "ambiguous literal fabric reset FF $n"}
+    dict set fabric_regs $n $reg
+}
+set fab_names [lsort [dict keys $fabric_regs]]
+if {$fab_names ne [list $fab_base] && $fab_names ne [list $fab_base $fab_copy]} {
+    error "unexpected fabric reset stage-1 register inventory: $fab_names"
+}
+set fab_topo [open [file join $output fab-topology.tsv] w]
+set fab_pins {}
+foreach n $fab_names {
+    set pin [literal_pin "$n|d"]
+    if {[names [get_fanouts -no_logic -through $pin [endpoint reg $fab_stage0]]] ne [list $n]} {
+        error "fabric reset stage-0 does not drive exact $n D"
+    }
+    dict set fab_pins $n $pin
+    puts $fab_topo [join [list REG $n] "\t"]
+    puts $fab_topo [join [list LOCAL_D $n "$n|d" $fab_stage0] "\t"]
+}
+set live_arcs {}
+foreach arc $expected_arcs {
+    lassign $arc role src sink fc tc
+    if {$role eq "live_cross" && $src eq $fab_base} {
+        set pin [literal_pin "$sink|d"]
+        set live_sources {}
+        foreach n $fab_names {
+            set peers [names [get_fanouts -through $pin [dict get $fabric_regs $n]]]
+            if {$peers eq [list $sink]} {
+                lappend live_sources $n
+            } elseif {[llength $peers]} {
+                error "unexpected fabric-live D fanout for $n -> $sink"
+            }
+        }
+        if {[llength $live_sources]!=1} {error "missing or ambiguous fabric-live D source for $sink"}
+        set n [lindex $live_sources 0]
+        puts $fab_topo [join [list LIVE_D $n $sink "$sink|d"] "\t"]
+        lappend live_arcs [list $role $n $sink $fc $tc]
+    } else {
+        lappend live_arcs $arc
+    }
+}
+close $fab_topo
+if {$fab_copy in $fab_names} {
+    lappend live_arcs [list local_reset_release $fab_stage0 $fab_copy holly holly]
 }
 set holistic {dreamcast_guest|fabric_pll|machine_pll_outclk1}
 set clock_roles(holly) [get_clocks $holistic]
@@ -167,7 +225,7 @@ foreach_in_collection corner $corners {
     update_timing_netlist
     set model [get_operating_conditions_info -display_name $corner]
     lappend models $model
-    foreach arc $expected_arcs {
+    foreach arc $live_arcs {
         lassign $arc role src sink fc tc
         set sc [endpoint reg $src]
         if {$role eq "bridge_control_release" && $src eq $reply_src && $sink eq $reply_base} {
@@ -228,7 +286,11 @@ foreach_in_collection corner $corners {
             }
             continue
         }
-        set dc [endpoint pin "$sink|d"]
+        if {[dict exists $fab_pins $sink]} {
+            set dc [dict get $fab_pins $sink]
+        } else {
+            set dc [endpoint pin "$sink|d"]
+        }
         foreach kind {setup hold} {
             set paths [get_timing_paths -$kind -from $sc -to $dc -npaths 1]
             if {[get_collection_size $paths] != 1} { error "$model $kind missing path $src -> $sink" }
@@ -260,6 +322,9 @@ report_exceptions -file [file join $output exceptions.rpt]
 report_sdc -ignored -file [file join $output ignored.rpt]
 delete_timing_netlist
 set cmp [open [file join $output bulk-cmp.tsv] w]
-bulk_cmp_ports $cmp $bulk_regs
+replica_cmp_ports $cmp $bulk_regs {*|wave_service|bulk_completion_sync*}
+close $cmp
+set cmp [open [file join $output fab-cmp.tsv] w]
+replica_cmp_ports $cmp $fab_names {*|wave_service|fab_rst*}
 close $cmp
 project_close

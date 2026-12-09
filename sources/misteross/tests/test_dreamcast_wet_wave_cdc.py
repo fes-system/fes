@@ -73,7 +73,25 @@ class WetWaveCDCTests(unittest.TestCase):
         self.emit('bulk-reports.tsv',manifest)
         self.emit('bulk-cmp.tsv',cmp)
 
-    def make_paths(self,duplicate=False,single_reply=False):
+    def make_fabric(self, copy):
+        original, clone, stage0 = wave.FAB_BASE, wave.FAB_COPY, wave.FAB_SRC
+        sinks = (original, clone) if copy else (original,)
+        topology = [('REG', n) for n in sinks] + [('LOCAL_D', n, n+'|d', stage0) for n in sinks]
+        topology += [('LIVE_D', sinks[-1], dst, dst+'|d') for dst in sorted(wave.FAB_LIVE)]
+        cmp = []
+        hard = wave.PREFIX+'hard_reset'
+        if copy:
+            for i, n in enumerate(sinks):
+                cmp.append(('REG', original, n, str(60+i), 'FF', f'FF_X18_Y11_N{i}'))
+                cmp.extend(('IN', original, n, str(p), func, '', 0, 0, invert, 80+p, p, source, signal)
+                           for p, (func, invert, source, signal) in enumerate((
+                               ('CLK', 0, wave.PLL, wave.PLL+'~O_OUT_CLK1'),
+                               ('D', 0, stage0, stage0),
+                               ('CLRN', 1, hard, hard))))
+        self.emit('fab-topology.tsv', topology)
+        self.emit('fab-cmp.tsv', cmp)
+
+    def make_paths(self,duplicate=False,single_reply=False,fabric_copy=False):
         reply={wave.BASE} if single_reply else wave.OUTPUTS
         rr=[('REG',n) for n in sorted(reply|{wave.SRC})]
         rr += [('DIRECT_FANOUT',n) for n in sorted(reply)]
@@ -83,8 +101,17 @@ class WetWaveCDCTests(unittest.TestCase):
         extra=[(c,k,'bulk_complete',wave.BULK_SRC,wave.BULK_COPY,wave.H,wave.H,'0.001')
                for c in sorted(wave.CORNERS) for k in sorted(wave.KINDS)] if duplicate else []
         paths=[row for row in self.paths() if not (single_reply and row[4]==wave.BASE+'~DUPLICATE')]
+        if fabric_copy:
+            paths = [(*r[:3], wave.FAB_COPY, *r[4:]) if r[2]=='live_cross' and r[3]==wave.FAB_BASE else r
+                     for r in paths]
+            extra.extend((c,k,'local_reset_release',wave.FAB_SRC,wave.FAB_COPY,wave.H,wave.H,'0.001')
+                         for c in sorted(wave.CORNERS) for k in sorted(wave.KINDS))
         self.emit('paths.tsv',[header,*paths,*extra])
+        self.make_fabric(fabric_copy)
         self.make_bulk(duplicate)
+        if fabric_copy:
+            topology = self.root/'bulk-topology.tsv'
+            topology.write_text(topology.read_text().replace(wave.FAB_BASE, wave.FAB_COPY))
         self.emit('clocks.tsv',[('role','clock','period_ns','waveform','master','targets'),
                                 ('ref50',wave.REF,20,'0 10','','CLOCK0_50'),
                                 ('holly',wave.H,10,'0 5',wave.PLL+'|ref_clk0','{'+wave.PLL+'|out_clk[1]}')])
@@ -97,6 +124,37 @@ class WetWaveCDCTests(unittest.TestCase):
         self.emit('reply-reports.tsv',self.manifest)
         (self.root/'exceptions.rpt').write_text('Report Exceptions Summary\n')
         (self.root/'ignored.rpt').write_text('No constraints were ignored.\n')
+
+    def test_fabric_reset_replica_keeps_distinct_local_and_live_d_arcs(self):
+        self.make_paths(duplicate=True, fabric_copy=True)
+        proof = wave.review_paths(self.root)
+        self.assertEqual((proof['arcs'], proof['rows']), (73, 584))
+        self.assertEqual(proof['fabric_clear_copy_used'], wave.FAB_COPY)
+        self.assertEqual(proof['fabric_live_d_sources'], dict.fromkeys(wave.FAB_LIVE, wave.FAB_COPY))
+        paths = self.root/'paths.tsv'
+        complete = paths.read_text()
+        for role, broken in (
+            ('local_reset_release', complete.replace('\t'+wave.FAB_COPY+'\t', '\t'+wave.FAB_BASE+'\t', 1)),
+            ('live_cross', '\n'.join(row for row in complete.splitlines()
+                                     if not ('live_cross' in row and wave.FAB_COPY in row))+'\n'),
+        ):
+            paths.write_text(broken)
+            with self.subTest(role=role), self.assertRaises(ValueError):
+                wave.review_paths(self.root)
+        paths.write_text(complete)
+        topo = self.root/'fab-topology.tsv'
+        complete_topo = topo.read_text()
+        row = next(r for r in complete_topo.splitlines() if r.startswith('LIVE_D'))
+        for bad in (complete_topo.replace(row, row.replace('|d', '|sclr'), 1),
+                    complete_topo + row.replace(wave.FAB_COPY,wave.FAB_BASE)+'\n'):
+            topo.write_text(bad)
+            with self.assertRaisesRegex(ValueError, 'ambiguous fitted fabric CDC D topology'):
+                wave.review_paths(self.root)
+        topo.write_text(complete_topo)
+        cmp = self.root/'fab-cmp.tsv'
+        cmp.write_text(cmp.read_text().replace('\tCLRN\t\t0\t0\t1','\tCLRN\t\t0\t0\t0',1))
+        with self.assertRaisesRegex(ValueError, 'not the same physical stage-1 function'):
+            wave.review_paths(self.root)
 
     def test_exact_native_arc_roles_and_sites_reject_changed_d_pin(self):
         self.make_paths()

@@ -8,20 +8,22 @@ from unittest.mock import patch
 from boards.de25nano.dreamcast import wet_pvr_reset as p
 
 
-def drc(node, count):
-    row = [node, "(64, 22)", str(count), "(58, 22)", "23", "236468", ""]
+def drc(node, count, site="(64, 22)"):
+    row = [node, site, str(count), "(58, 22)", "23", "236468", ""]
     table = "".join("; " + " ; ".join(r) + " ;\n" for r in (p.TMC_COLUMNS, row))
     return "; TMC-20602 - Endpoint Tension ; Low ; 1 ; 0 ;\nStatus: FAIL\n; TMC-20602 - Endpoint Tension ;\n" + table
 
 
-def fixture(nodes, role):
-    _, atom, roots = p.profile([role])
+def fixture(nodes, role, count=1):
+    _, atom, roots = p.profile([role] if isinstance(role, str) else role)
     rows = [("inventory", *nodes), ("clock", p.BUS, "10.000", "0.000 5.000")]
     loads = {}
     for n in nodes:
         target = n.replace("pvr_display|soft_reset[1]", "renderer.frame|raster_done")
-        loads[n] = (1, hashlib.sha256((target + "\n").encode()).hexdigest())
-        rows.extend([("cell", n, atom), ("to", n, target), ("async", n, "408", "0")])
+        targets = {target} | {target + f"[{bit}]" for bit in range(count - 1)}
+        loads[n] = (count, hashlib.sha256(("\n".join(sorted(targets)) + "\n").encode()).hexdigest())
+        rows.extend([("cell", n, atom), ("async", n, "408", "0")])
+        rows.extend(("to", n, peer) for peer in sorted(targets))
         for pin, sources in roots.items():
             rows.extend(("root", n, pin, peer) for peer in sorted(sources))
         rows.extend(("from", n, peer) for peer in sorted(set().union(*roots.values())))
@@ -44,6 +46,30 @@ class WetPvrNative(unittest.TestCase):
                 p.advisory(drc(node, count+1))
         with self.assertRaisesRegex(ValueError, "advisory name"):
             p.advisory(drc(p.BASE+"~DUPLICATE_1", 10183))
+
+    def test_exact_a620_site_and_complete_proof(self):
+        row = p.advisory(drc(p.BASE, 10033, "(68, 22)"))
+        with self.assertRaisesRegex(ValueError, "endpoint count"):
+            p.advisory(drc(p.BASE, 10033, "(68, 23)"))
+        with self.assertRaisesRegex(ValueError, "endpoint count"):
+            p.advisory(drc(p.BASE, 10034, "(68, 22)"))
+        proof, loads = fixture((p.BASE,), row, count=10033)
+        with TemporaryDirectory() as work, patch.object(p, "A620_BASE_LOADS", loads):
+            report = Path(work)/"proof.tsv"
+            report.write_text(proof)
+            verified = p.inspect(report, row)
+            self.assertEqual(verified["timing_rows"], 24)
+            self.assertEqual(verified["loads"], {p.BASE: 10033})
+            for old, new, error in (
+                ("\tena\t" + p.P + "write_pending\n", "\tena\t" + p.P + "write_pending~DUPLICATE\n", "roots"),
+                ("\t0.234\t", "\t0.000\t", "nonpositive"),
+                ("\t" + p.G + "console|machine|renderer.frame|raster_done[0]\n",
+                 "\t" + p.G + "console|machine|renderer.frame|other_local\n", "load inventory"),
+            ):
+                self.assertIn(old, proof)
+                report.write_text(proof.replace(old, new, 1))
+                with self.subTest(error=error), self.assertRaisesRegex(ValueError, error):
+                    p.inspect(report, row)
 
     def test_exact_advisory_join_and_mutants(self):
         with TemporaryDirectory() as work:

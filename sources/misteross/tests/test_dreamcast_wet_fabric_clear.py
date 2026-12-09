@@ -44,6 +44,19 @@ def reports(root, *, wet):
 
 
 class WetFabricClearTest(unittest.TestCase):
+    def test_wave_cdc_and_reset_copy_must_describe_the_same_receivers(self):
+        copy = s.wet_reset.F_COPY
+        s.verify_wave_clear_join({}, {})
+        native = {'fabric_clear_replica': {'sites': {copy: 'FF_X1_Y2_N3'},
+                                          'q_loads': {copy: {'sdram': 3}}}}
+        cdc = {'fabric_clear_copy_used': copy,
+               'fabric_live_d_sources': dict.fromkeys(('request', 'result', 'bulk'), copy)}
+        s.verify_wave_clear_join(native, cdc)
+        for reset, wave in (({}, cdc), (native, {}),
+                            (native, {**cdc, 'fabric_live_d_sources': {'request': copy}})):
+            with self.subTest(wave=wave), self.assertRaisesRegex(BuildError, 'replica|reset-copy census'):
+                s.verify_wave_clear_join(reset, wave)
+
     def test_requires_exact_witness_with_old_reset_rules_intact(self):
         with TemporaryDirectory() as work:
             root = Path(work)

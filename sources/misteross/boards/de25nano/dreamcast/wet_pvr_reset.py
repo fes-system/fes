@@ -38,6 +38,13 @@ REPLICA_LOADS = {
     BASE: (19, "fb61f67842ffca59fb0a7090178dbf1e18fb9195cb31ffa02e7d6664ed6eb115"),
     REPLICA: (9955, "9c24ce67835304ee1e063e404aa684f167849e350de13720a374d11be2d8f18b"),
 }
+# a620's literal base FF has the original D roots but no ENA-input copies.
+# Keep its independently observed site and complete terminal census separate.
+A620_BASE_DRC = (BASE, "(68, 22)", "10033")
+A620_BASE_ENA = CONTROLS | {P + "write_pending"} | {P + f"write_slot[{bit}]" for bit in range(8)}
+A620_BASE_LOADS = {
+    BASE: (10033, "f08f9809c3419f4927c260c0f9866fbc7bea3948a9430ef557e09a3aabdd53a4"),
+}
 LOCAL = tuple(G + "console|" + group + "|" for group in ("machine", "gdrom", "vram", "pvr_tables"))
 TMC_COLUMNS = ["Register Name", "Register Location", "Number of Endpoints", "Endpoint Centroid",
                "Average Distance of Endpoints to Centroid", "Total Distance of Endpoints to Centroid (Tension)", "Waived"]
@@ -73,13 +80,16 @@ def advisory(drc):
          len({r[0] for r in rows}) == len(rows) and all(len(r) == len(cols) and not r[-1] for r in rows),
          "changed TMC detail inventory")
     related = [r for r in rows if r[0].startswith(BASE)]
-    need(len(related) == 1 and (related[0][0], related[0][2]) in
-         {(BASE, str(ORIGINAL_LOADS[BASE][0])), (REPLICA, str(REPLICA_LOADS[REPLICA][0]))},
+    need(len(related) == 1 and
+         (tuple(related[0][:3]) == A620_BASE_DRC or (related[0][0], related[0][2]) in
+          {(BASE, str(ORIGINAL_LOADS[BASE][0])), (REPLICA, str(REPLICA_LOADS[REPLICA][0]))}),
          "unexpected exact fitted PVR advisory name or endpoint count")
     return related[0]
 
 
 def profile(advisory_row):
+    if tuple(advisory_row[:3]) == A620_BASE_DRC:
+        return A620_BASE_LOADS, "tennm_ff", {"clk": {CLOCK}, "d": ORIGINAL_D, "ena": A620_BASE_ENA}
     if advisory_row[0] == BASE:
         return ORIGINAL_LOADS, "tennm_ff", {"clk": {CLOCK}, "d": ORIGINAL_D, "ena": ORIGINAL_ENA}
     need(advisory_row[0] == REPLICA, "unrecognized fitted SOFTRESET advisory")
@@ -169,6 +179,8 @@ def inspect(report, advisory_row):
     counts,digests=check_cones(edges, nodes, advisory_row, loads, pin_roots)
     expected = {(c, r, n, k) for c in CORNERS for r in ("from", "to", "data") for n in nodes for k in ("setup", "hold")}
     need(set(timing) == expected, "missing corner, direction or bit-one D timing")
+    if tuple(advisory_row[:3]) == A620_BASE_DRC:
+        need(all(value > 0 for value in timing.values()), "nonpositive timing in a620 fitted SOFTRESET layout")
     need(all(timing[c,"to",n,k] <= timing[c,"data",n,k]
              for c in CORNERS for n in nodes for k in ("setup", "hold")), "D timing contradicts worst incoming timing")
     return {"role": advisory_row[0], "loads": counts, "load_inventory_sha256": digests, "timing_rows": len(timing), "async_candidate_pins": asyncs[BASE],

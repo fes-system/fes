@@ -1354,7 +1354,20 @@ def verify_wet(directory, output, tool, expected):
         proofs[role] = helper.verify(directory, copied, result, tool, wet_copy_bindings(directory, copied))
         require(proofs[role]['policy'] == helper.POLICY and a.sha(receipt) == expected[role],
                 'fixed wet proof policy or receipt changed: ' + role)
+    verify_wave_clear_join(proofs['reset-roles'], proofs['wave-cdc']['timed_arcs'])
     return proofs
+
+
+def verify_wave_clear_join(reset, cdc):
+    """Require both same-fit witnesses for any replica used in wave CDC."""
+    copy = wet_reset.F_COPY
+    native = reset.get('fabric_clear_replica')
+    require(cdc.get('fabric_clear_copy_used') == (copy if native is not None else None),
+            'wave CDC fabric replica disagrees with the verified reset-pin proof')
+    if native is not None:
+        require(copy in native['sites'] and
+                native['q_loads'][copy]['sdram'] == sum(src == copy for src in cdc['fabric_live_d_sources'].values()),
+                'wave CDC live reset receivers disagree with the physical reset-copy census')
 
 
 def collect(directory, review, quartus_sta):
