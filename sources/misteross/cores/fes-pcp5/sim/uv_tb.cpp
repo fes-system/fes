@@ -538,6 +538,28 @@ static void stack_frame_and_indirect_control() {
           "indirect control transfer or call frame");
 }
 
+// Bytes stay offered while a packet executes, so a head the pipes refuse is
+// in view as a faulting packet completes. The pipes report the fault at the
+// faulting instruction, not a refused head behind it.
+static void fault_ahead_of_refused_head() {
+    auto run = [](Machine& m, bool fault) {
+        m.overlap = true;
+        for (unsigned n=0; n<40 && !m.cpu.stopped; ++n) m.step(16,true,fault);
+    };
+    Machine u({0x8b,0x03,0x41,0xf4});                          // MOV EAX,[EBX]; INC ECX; HLT
+    run(u,true);
+    check(u.cpu.stopped && u.cpu.stop_reason==2 && u.cpu.pc==0 && u.reg(1)==0,
+          "a U fault was reported as the refused head behind it");
+    Machine v({0x40,0x89,0x0b,0xf4});                          // INC EAX; MOV [EBX],ECX; HLT
+    run(v,true);
+    check(v.cpu.stopped && v.cpu.stop_reason==2 && v.cpu.pc==1 && v.reg(0)==1 && v.writes==0,
+          "a V fault was reported as the refused head behind it");
+    Machine s({0xbc,2,0,0,0,0x50,0xf4});                       // MOV ESP,2; PUSH EAX; HLT
+    run(s,false);
+    check(s.cpu.stopped && s.cpu.stop_reason==2 && s.cpu.pc==5 && s.reg(4)==2 && s.writes==0,
+          "a stack limit fault was reported as the refused head behind it");
+}
+
 int main() {
     try {
         issue_and_flags();
@@ -550,6 +572,7 @@ int main() {
         stack_pairs();
         load_pairs();
         stack_frame_and_indirect_control();
+        fault_ahead_of_refused_head();
         for (bool overlap : {false,true}) {
             randomized_oracle(false,overlap);
             randomized_oracle(true,overlap);

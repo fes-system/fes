@@ -920,6 +920,9 @@ module pcp5_uv #(
         assert (x_valid || d_esp == gpr[4]);
         assert (!x_valid || !(scalar_gpr_we || scalar_flags_we || advance_external));
         assert (!memory_in_v || paired);
+        // pc holds at a return or indirect transfer until it commits, so the
+        // head decode shows is that packet's own and the pipes never refuse it.
+        assert (!(x_valid && x_control && !x_wrong) || pc == x_pc);
         assert (!HELD_BY_OWNER || issue_hold || !(redirect_valid || port_busy));
     end
 `endif

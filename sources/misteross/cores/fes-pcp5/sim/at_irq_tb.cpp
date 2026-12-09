@@ -793,6 +793,64 @@ void paged_resume_after_flush(unsigned pad) {
     check(m.cpu.stopped && m.cpu.stop_reason==1 && m.cpu.pc==start+code.size()-1 && m.reg(3)==2,
           "the fast engine resumed in the page an older translation named");
 }
+// The fast engine resumes after a scalar instruction at each distance below
+// a byte-granular-ended code limit; the code room it takes there must let
+// the instructions that fit run.
+void paged_resume_near_code_limit(unsigned distance) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned limit=0x3fff;
+    const unsigned resume=limit-distance, start=resume-12;
+    paged_packet_entry(m,start);
+    m.put(0x308,{0x03,0x00,0,0,0,0x9a,0xc0,0});              // code limit 3FFFh (4 KiB granular)
+    m.put(start,{0xb8,1,0,0,0,0xb9,1,0,0,0,0xd3,0xe0,      // MOV EAX,1; MOV ECX,1; SHL EAX,CL
+                 0x42,0xf4});                              // resume: INC EDX; HLT
+    m.until([&]{return m.cpu.pc==start;});
+    const auto edx=m.reg(2);
+    for (unsigned clock=0;clock<600 && !m.cpu.stopped;++clock) m.tick();
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && m.cpu.pc==resume+1 && m.reg(0)==2 && m.reg(2)==edx+1,
+          "the fast engine resumed with the wrong code room below the limit");
+}
+// An instruction the fast engine resumes at that crosses the code limit is
+// not run.
+void paged_resume_across_code_limit(unsigned distance) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned limit=0x3fff;
+    const unsigned resume=limit-distance, start=resume-12;
+    paged_packet_entry(m,start);
+    m.put(0x308,{0x03,0x00,0,0,0,0x9a,0xc0,0});              // code limit 3FFFh (4 KiB granular)
+    m.put(start,{0xb8,1,0,0,0,0xb9,1,0,0,0,0xd3,0xe0,      // MOV EAX,1; MOV ECX,1; SHL EAX,CL
+                 0xbb,0x44,0x33,0x22,0x11});               // resume: MOV EBX,11223344h, past the limit
+    m.until([&]{return m.cpu.pc==start;});
+    const auto ebx=m.reg(3);
+    for (unsigned clock=0;clock<600 && !m.cpu.stopped;++clock) m.tick();
+    check(m.cpu.stopped && m.cpu.stop_reason==3 && m.cpu.pc==resume && m.reg(0)==2 && m.reg(3)==ebx,
+          "the fast engine resumed at an instruction that crosses the code limit");
+}
+// A DMA write changes the instruction the fast engine resumes at after a
+// scalar instruction, requested on each clock around the excursion.
+void dma_into_resume_head(unsigned at) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000, resume=start+12;
+    paged_packet_entry(m,start);
+    m.put(start,{0xb8,1,0,0,0,0xb9,1,0,0,0,0xd3,0xe0,      // MOV EAX,1; MOV ECX,1; SHL EAX,CL
+                 0xbb,0x11,0x22,0x33,0x44,0xf4});          // resume: MOV EBX,44332211h; HLT
+    m.until([&]{return m.cpu.pc==start;});
+    const auto ebx=m.reg(3);
+    unsigned accepted=~0u, written=~0u;
+    for (unsigned clock=0;clock<600 && !m.cpu.stopped;++clock) {
+        if (clock==at) { m.cpu.dma_addr=resume+1; m.cpu.dma_wdata=0x55; m.cpu.dma_write=1; m.cpu.dma_valid=1; }
+        m.tick();
+        if (m.dma_accepted) { m.cpu.dma_valid=0; accepted=clock; }
+        if (written==~0u && m.reg(3)!=ebx) written=clock;
+    }
+    // A write accepted before the instruction completes is what it runs.
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && m.cpu.pc==resume+5 &&
+          m.reg(3)==(accepted<written ? 0x44332255u : 0x44332211u),
+          "the fast engine resumed at an instruction older than a DMA write into it");
+}
 // The scalar instruction stores into the instruction the fast engine
 // resumes at, through its own address or an alias of its page.
 void paged_scalar_store_ahead(unsigned pad, bool alias) {
@@ -2866,6 +2924,9 @@ int main() {
         paged_target_stores();
         paged_load_behind_branch();
         paged_scalar_excursion();
+        for (unsigned at=0;at<40;++at) dma_into_resume_head(at);
+        for (unsigned distance=1;distance<40;++distance) paged_resume_near_code_limit(distance);
+        for (unsigned distance=0;distance<4;++distance) paged_resume_across_code_limit(distance);
         for (unsigned pad=0;pad<16;++pad) paged_resume_after_flush(pad);
         for (unsigned pad=0;pad<20;++pad) for (bool alias : {false,true}) paged_store_into_scalar(pad,alias);
         for (unsigned pad=0;pad<4;++pad) paged_scalar_behind_memory(pad);
