@@ -624,7 +624,8 @@ void paged_packet_split_load_behind_store() {
 }
 
 // A load whose line was read at its predicted set is answered on the first
-// clock of its handshake, so loads from one warm line retire one a clock.
+// clock of its handshake, and that line read answers a second load from
+// another of its dwords, so loads from one warm line retire two a clock.
 void paged_packet_load_chain() {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
@@ -644,7 +645,11 @@ void paged_packet_load_chain() {
     }
     check(m.cpu.stopped && m.cpu.stop_reason==1 && retired_at.size()==9 && m.reg(0)==value[0] &&
           m.reg(2)==value[1] && m.reg(6)==value[2] && m.reg(7)==value[3],"chained loads returned the wrong values");
-    check(retired_at[8]-retired_at[5]==3,"warm loads from one line did not retire on consecutive clocks");
+    // The first pair finds its line absent: the refill answers only its first load.
+    check(retired_at[2]>retired_at[1],"a refill answered both loads of a pair");
+    check(retired_at[4]==retired_at[3] && retired_at[6]==retired_at[5] && retired_at[8]==retired_at[7],
+          "warm loads from one line did not retire in pairs");
+    check(retired_at[7]-retired_at[3]==2,"warm pairs of loads did not retire on consecutive clocks");
 }
 
 // Flat paged protected mode for the string tests: identity pages except an

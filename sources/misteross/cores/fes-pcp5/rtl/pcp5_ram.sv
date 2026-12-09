@@ -153,6 +153,9 @@ module pcp5_ram #(
     input logic d_early_fast,
     output logic d_early_done,
     output logic [31:0] d_early_rdata,
+    // The same line read at a second offset, for a pair of loads.
+    input logic [3:0] d_early_second,
+    output logic [31:0] d_early_second_rdata,
     input logic [3:0] d_be,
     output logic d_ready, d_read_done,       // d_read_done: this clock returns registered read data
     // The write holding register takes a single-line store on this edge,
@@ -229,6 +232,7 @@ module pcp5_ram #(
     logic bus_detached;
     assign d_early_done = early_hit && d_early_fast;
     assign d_early_rdata = 32'(d_line_data >> {d_early_offset,3'b0});
+    assign d_early_second_rdata = 32'(d_line_data >> {d_early_second,3'b0});
     assign d_ready = !reset && (data_response || (store_pulse && !bus_detached && (!split || second)));
     assign d_read_done = data_response;
     assign d_store_taken = !reset && state == IDLE && caches_ready && !data_response && d_valid && d_write && !split && !second;

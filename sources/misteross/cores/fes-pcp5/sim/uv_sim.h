@@ -28,6 +28,12 @@ struct Machine {
     std::vector<unsigned> retired;
     unsigned writes = 0, pairs = 0, mem_u = 0, mem_v = 0;
     bool overlap = false;
+    // How the memory answers an announced pair of loads: never, always, or
+    // at random. both counts the replies that answered two.
+    enum { PairNever, PairAlways, PairRandom } pair_answers = PairAlways;
+    unsigned both = 0, halves = 0;
+    bool pair_announced = false;
+    uint32_t pair_addr = 0, pair_second = 0, pair_seed = 0x2545f491;
 
     explicit Machine(Bytes program = {}, bool pairing = true) : code(std::move(program)) {
         cpu.clk = 0;
@@ -63,8 +69,11 @@ struct Machine {
         cpu.mem_ready = ready;
         cpu.mem_fault = fault;
         cpu.mem_rdata = 0;
+        cpu.mem_pair_done = 0;
+        cpu.mem_second_rdata = 0;
         cpu.eval();
         bool access = cpu.mem_valid;
+        if (cpu.redirect_valid) pair_announced = false;
         if (access && ready && !fault) {
             unsigned n = cpu.mem_be == 1 ? 1 : cpu.mem_be == 3 ? 2 : 4;
             check(cpu.mem_be == 1 || cpu.mem_be == 3 || cpu.mem_be == 15, "invalid byte enable");
@@ -75,8 +84,24 @@ struct Machine {
                 else cpu.mem_rdata |= uint32_t(byte) << (8*i);
             }
             if (cpu.mem_write) ++writes;
+            if (pair_announced) {
+                check(!cpu.mem_write && cpu.mem_addr == pair_addr, "announced pair of loads was not requested");
+                pair_seed = pair_seed * 1664525u + 1013904223u;
+                if (pair_answers == PairAlways || (pair_answers == PairRandom && (pair_seed >> 16 & 1))) {
+                    cpu.mem_pair_done = 1;
+                    for (unsigned i=0; i<4 && (pair_addr&~15u)+pair_second+i < mem.size(); ++i)
+                        cpu.mem_second_rdata |= uint32_t(mem[(pair_addr&~15u)+pair_second+i]) << (8*i);
+                    ++both;
+                } else ++halves;
+            }
         }
+        if (access && ready) pair_announced = false;
         cpu.eval();
+        if (cpu.announce) {
+            pair_announced = cpu.announce_pair;
+            pair_addr = cpu.announce_addr;
+            pair_second = cpu.announce_second;
+        }
         cpu.clk = 1;
         cpu.eval();
         if (cpu.retire_count) retired.push_back(cpu.retire_pc0);

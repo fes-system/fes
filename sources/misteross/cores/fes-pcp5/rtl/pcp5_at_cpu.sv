@@ -70,7 +70,9 @@ module pcp5_at_cpu #(
     logic cpu_fetch_hold, speculative;
     logic cpu_announce, cpu_announce_write;
     logic [31:0] cpu_announce_addr;
-    logic [3:0] cpu_announce_be;
+    logic [3:0] cpu_announce_be, cpu_announce_second;
+    logic cpu_announce_pair, cpu_pair_done;
+    logic [31:0] cpu_second_rdata;
     // pc and eip report the oldest instruction not yet retired. Fetch runs
     // ahead of it while a packet occupies integer execute.
     logic [31:0] fetch_pc, fetch_eip;
@@ -132,6 +134,8 @@ module pcp5_at_cpu #(
         .mem_addr(cpu_addr),.mem_wdata(cpu_wdata),.mem_be(cpu_be),.mem_span(cpu_span),.fetch_required,
         .mem_announce(cpu_announce),.mem_announce_write(cpu_announce_write),
         .mem_announce_addr(cpu_announce_addr),.mem_announce_be(cpu_announce_be),
+        .mem_announce_pair(cpu_announce_pair),.mem_announce_second(cpu_announce_second),
+        .mem_pair_done(cpu_pair_done),.mem_second_rdata(cpu_second_rdata),
         .mem_ready(cpu_ready),.mem_fault(cpu_fault),.mem_user(cpu_user),.mem_rdata(cpu_rdata),
         .mem_late_ready(cpu_late_ready),.mem_late_rdata(cpu_late_rdata),
         .fetch_exception,.fault_linear,.fault_code,
@@ -154,6 +158,7 @@ module pcp5_at_cpu #(
         .fetch_mmio,.fetch_class_ready,.fetch_executable,
         .cpu_valid,.cpu_fetch_hold,.cpu_write,.cpu_write_intent,.cpu_addr,.cpu_wdata,.cpu_be,.cpu_span,.cpu_ready,.cpu_rdata,.cpu_late_ready,.cpu_late_rdata,
         .cpu_announce,.cpu_announce_write,.cpu_announce_addr,.cpu_announce_be,
+        .cpu_announce_pair,.cpu_announce_second,.cpu_pair_done,.cpu_second_rdata,
         .dma_valid(dma_valid && !mem_lock),.dma_write,.dma_addr,.dma_wdata,.dma_done,.dma_rdata,
         .mmio_valid,.mmio_write,.mmio_addr,.mmio_wdata,.mmio_be,.mmio_ready,.mmio_rvalid,.mmio_rdata,
         .av_address,.av_read,.av_write,.av_be,.av_burst,.av_wdata,.av_wait,.av_rvalid,.av_rdata

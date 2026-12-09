@@ -38,6 +38,10 @@ module pcp5_system_exec (
     output logic mem_announce, mem_announce_write,
     output logic [31:0] mem_announce_addr,
     output logic [3:0] mem_announce_be,
+    output logic mem_announce_pair,
+    output logic [3:0] mem_announce_second,
+    input logic mem_pair_done,
+    input logic [31:0] mem_second_rdata,
     input logic mem_ready, mem_fault,
     input logic [31:0] mem_rdata,
     // The response without the same-clock answer to an announced load. Only
@@ -387,6 +391,9 @@ module pcp5_system_exec (
     logic flat_announce;
     logic [31:0] flat_announce_addr;
     assign mem_announce = flat_active && flat_announce;
+    // Two offsets share a line only if the segment base keeps its alignment.
+    logic flat_announce_pair;
+    assign mem_announce_pair = flat_announce_pair && ds_base[3:0] == 0;
     assign mem_announce_addr = ds_base + flat_announce_addr;
     assign mem_wdata = flat_active ? flat_wdata : boot_wdata;
     assign mem_be = flat_active ? flat_be : boot_be;
@@ -519,6 +526,7 @@ module pcp5_system_exec (
         .packet_admit(front_visible && allow_fast_head && !shadow_packet),.fetch_required(flat_need),.pc(flat_fetch),.commit_pc(flat_commit),
         .mem_valid(flat_mem),.mem_write(flat_store),.mem_addr(flat_addr),.mem_wdata(flat_wdata),.mem_be(flat_be),.mem_span(flat_span),
         .mem_announce(flat_announce),.mem_announce_write,.mem_announce_addr(flat_announce_addr),.mem_announce_be,
+        .mem_announce_pair(flat_announce_pair),.mem_announce_second,.mem_pair_done,.mem_second_rdata,
         .mem_ready(mem_ready || bounded_operand_fault),.mem_fault(mem_fault || bounded_operand_fault),
         .mem_late_ready(mem_late_ready || bounded_operand_fault),.mem_late_rdata,
         .mem_rdata,.stopped(flat_stop),.stop_reason(flat_reason),.retire_count(flat_retire),

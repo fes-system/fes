@@ -210,7 +210,9 @@ static uint32_t alu(State& s, unsigned op, uint32_t a, uint32_t b) {
 }
 
 // With stack set, no instruction writes ESP but PUSH and POP, which mix
-// with moves and arithmetic that may read it.
+// with moves and arithmetic that may read it, and with loads from a few
+// lines of data that the memory answers singly or in pairs at random.
+static uint8_t data_byte(uint32_t at) { return uint8_t(at*37+11); }
 static void randomized_oracle(bool pairing, bool overlap, bool stack=false) {
     std::mt19937 rng(0x50435035);
     State s;
@@ -225,9 +227,20 @@ static void randomized_oracle(bool pairing, bool overlap, bool stack=false) {
         unsigned dst=rng()%8, src=rng()%8, op=rng()%8;
         uint32_t immediate=rng();
         if (stack && dst==4) dst=5;
-        unsigned kind=rng()%(stack ? 8 : 5);
+        unsigned kind=rng()%(stack ? 11 : 5);
         if (kind==7 && pushed.empty()) kind=6;
         switch (kind) {
+        case 8: case 9: case 10: {
+            uint32_t at=0x30000+rng()%29, value=0;
+            for (unsigned n=0;n<4;++n) value|=uint32_t(data_byte(at+n))<<(8*n);
+            stream.push_back(kind==8 ? 0x8b : (op<<3)|3); stream.push_back(0x05|(dst<<3)); append32(stream,at);
+            if (kind==8) s.g[dst]=value;
+            else {
+                uint32_t result=alu(s,op,s.g[dst],value);
+                if (op!=7) s.g[dst]=result;
+            }
+            break;
+        }
         case 5: case 6:
             if (kind==5) {
                 stream.push_back(0x68); append32(stream,immediate);
@@ -269,6 +282,8 @@ static void randomized_oracle(bool pairing, bool overlap, bool stack=false) {
     }
     stream.push_back(0xf4);
     Machine m(stream,pairing);
+    m.pair_answers=Machine::PairRandom;
+    for (uint32_t at=0x30000; at<0x30040; ++at) m.mem[at]=data_byte(at);
     // With overlap the next packet decodes while this one executes, so pc
     // runs ahead of the committed state checked here.
     m.overlap=overlap;
@@ -278,16 +293,78 @@ static void randomized_oracle(bool pairing, bool overlap, bool stack=false) {
         check(m.cpu.retire_count && m.cpu.retire_count <= (pairing?2:1), "random retirement count");
         count+=m.cpu.retire_count;
         const State& expected=accepted.at(count-1);
-        check((overlap || m.cpu.pc==expected.next) && m.cpu.eflags==expected.flags,"random PC and flags");
+        check(m.cpu.commit_pc==expected.next && m.cpu.eflags==expected.flags,"random PC and flags");
         for (unsigned reg=0;reg<8;++reg)
             check(m.reg(reg)==expected.g[reg],"random register state");
     }
     check(!pairing || m.pairs>100, "random double issues");
+    check(!pairing || !stack || (m.both>10 && m.halves>10), "random pairs of loads");
+    check(pairing || (!m.both && !m.halves), "pair of loads announced with pairing off");
     for (size_t n=0; n<pushed.size(); ++n) {
         uint32_t value=0;
         for (unsigned i=0;i<4;++i) value|=uint32_t(m.mem[0x20000-4*(n+1)+i])<<(8*i);
         check(value==pushed[n],"random stack contents");
     }
+}
+
+// Two loads from different dwords of one line pair. A reply that answers
+// only the first retires U and leaves V to ask for its own.
+static void load_pairs() {
+    auto fill=[](Machine& m) { for (unsigned i=0;i<64;++i) m.mem[0x100+i]=i+1; };
+    const Bytes body{0xbb,0,1,0,0, 0xb8,5,0,0,0,     // mov ebx,100h / mov eax,5
+                     0x03,0x03, 0x8b,0x4b,0x04,      // add eax,[ebx] / mov ecx,[ebx+4]
+                     0x8a,0x13,                      // mov dl,[ebx] alone: the same dword
+                     0x8a,0x4b,0x01,                 // mov cl,[ebx+1] alone: the next line
+                     0x8b,0x73,0x10,                 // mov esi,[ebx+16] alone: V crosses the line
+                     0x8b,0x7b,0x1d,                 // mov edi,[ebx+29]
+                     0xf4};
+    for (auto answers : {Machine::PairAlways, Machine::PairNever}) {
+        Machine m(body); fill(m); m.pair_answers=answers;
+        m.step(); m.step();
+        if (answers==Machine::PairAlways) check(m.cpu.retire_count==2 && m.both==1, "loads in one line did not pair");
+        else {
+            check(m.cpu.retire_count==1 && m.cpu.retire_pc0==10 && m.reg(0)==0x04030206 && m.reg(1)==0 && m.cpu.pc==15,
+                  "a reply to the first load alone did not retire U alone");
+            m.step();
+            check(m.cpu.retire_count==1 && m.cpu.retire_pc0==12 && m.halves==1, "V did not follow as its own packet");
+        }
+        check(m.reg(0)==0x04030206 && m.reg(1)==0x08070605, "paired loads");
+        m.step(); check(m.cpu.retire_count==1 && m.reg(2)==1, "loads of one dword paired");
+        m.step(); check(m.cpu.retire_count==1 && m.reg(1)==0x08070602, "loads of two lines paired");
+        m.step(); check(m.cpu.retire_count==1 && m.reg(6)==0x14131211, "a load crossing the line paired");
+        m.run();
+        check(m.reg(7)==0x21201f1e && m.both==(answers==Machine::PairAlways) && m.halves==(answers==Machine::PairNever),
+              "unpaired loads were announced as a pair");
+    }
+    // A fault on the pair's reply stops at U with nothing retired.
+    Machine uf({0xbb,0,1,0,0, 0x90, 0x03,0x03, 0x8b,0x4b,0x04, 0xf4}); fill(uf);
+    uf.step(); uf.step(16,true,true);
+    check(uf.cpu.stop_reason==2 && uf.cpu.pc==6 && !uf.cpu.retire_count && uf.reg(0)==0 && uf.reg(1)==0,
+          "fault of the first load of a pair");
+    uf.resume(6); uf.step();
+    check(uf.cpu.retire_count==2 && uf.reg(0)==0x04030201 && uf.reg(1)==0x08070605, "retry of a pair of loads");
+    // V's own request can fault, or be abandoned, after U has retired once.
+    for (bool fault : {true,false}) {
+        Machine vf({0xbb,0,1,0,0, 0xb8,5,0,0,0, 0x03,0x03, 0x8b,0x4b,0x04, 0xf4}); fill(vf);
+        vf.pair_answers=Machine::PairNever;
+        vf.step(); vf.step();
+        check(vf.cpu.retire_count==1 && vf.reg(0)==0x04030206, "U of a half-answered pair");
+        if (fault) {
+            vf.step(16,true,true);
+            check(vf.cpu.stop_reason==2 && vf.cpu.pc==12 && !vf.cpu.retire_count && vf.reg(1)==0,
+                  "fault of V after U retired");
+        }
+        vf.resume(12); vf.step();
+        check(vf.cpu.retire_count==1 && vf.cpu.retire_pc0==12 && vf.reg(0)==0x04030206 && vf.reg(1)==0x08070605,
+              "V after U retired replayed U or lost its load");
+    }
+    // The second address is not final while execute has yet to write its base.
+    Machine late({0xbb,0,1,0,0, 0xbe,0,1,0,0,        // mov ebx,100h / mov esi,100h
+                  0xbe,0x20,1,0,0, 0x90,             // mov esi,120h / nop
+                  0x8b,0x03, 0x8b,0x4e,0x04, 0xf4}); // mov eax,[ebx] / mov ecx,[esi+4]
+    fill(late); late.overlap=true;
+    late.run();
+    check(late.reg(0)==0x04030201 && late.reg(1)==0x28272625, "second load used a stale base");
 }
 
 // PUSH and POP pair with an instruction that has no memory operand and
@@ -408,6 +485,7 @@ int main() {
         conditional_branch_pairs();
         stack_restart();
         stack_pairs();
+        load_pairs();
         stack_frame_and_indirect_control();
         for (bool overlap : {false,true}) {
             randomized_oracle(false,overlap);

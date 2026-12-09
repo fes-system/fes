@@ -61,6 +61,12 @@ module pcp5_exec #(
     output logic mem_announce, mem_announce_write,
     output logic [31:0] mem_announce_addr,
     output logic [3:0] mem_announce_be,
+    // The announced load has a second at mem_announce_second of its line.
+    // mem_pair_done on the reply says mem_second_rdata answers it.
+    output logic mem_announce_pair,
+    output logic [3:0] mem_announce_second,
+    input logic mem_pair_done,
+    input logic [31:0] mem_second_rdata,
     input logic mem_ready, mem_fault,
     input logic [31:0] mem_rdata,
     // The response without the same-clock answer to an announced load.
@@ -407,7 +413,7 @@ module pcp5_exec #(
     assign mem_be = movs_active || operand_request ? 4'hf : fp_head ? fp_beat_be : uv_be;
     // The integer pipes are empty for the whole of a string admission, so
     // registered state alone selects its announcements.
-    logic uv_announce, uv_announce_write;
+    logic uv_announce, uv_announce_write, uv_announce_pair;
     logic [31:0] uv_announce_addr;
     logic [3:0] uv_announce_be;
     // A queued transfer is announced as the instruction enters, and the
@@ -424,6 +430,7 @@ module pcp5_exec #(
                                 !announce_held && !x87_head && uv_announce_write;
     assign mem_announce_addr = announce_held ? held_announce_addr : x87_head ? addr : uv_announce_addr;
     assign mem_announce_be = announce_held || x87_head ? 4'hf : uv_announce_be;
+    assign mem_announce_pair = !movs_active && uv_announce_pair;
     // A queued instruction decodes from its own copy, not the fetched head.
     assign fp_owner = fp_head && !operand_request && !queue_enter;
     assign packet_start = prepare_operand || (fp_mem_valid && !mem_late_ready && !queue_unanswered);
@@ -560,6 +567,8 @@ module pcp5_exec #(
         .mem_addr(uv_addr), .mem_wdata(uv_data), .mem_be(uv_be),
         .announce(uv_announce), .announce_write(uv_announce_write),
         .announce_addr(uv_announce_addr), .announce_be(uv_announce_be),
+        .announce_pair(uv_announce_pair), .announce_second(mem_announce_second),
+        .mem_pair_done, .mem_second_rdata,
         .mem_ready(mem_ready && !fp_head && !movs_active && !queue_busy), .mem_fault, .mem_rdata, .stopped(uv_stopped),
         .stop_reason(uv_reason), .retire_count(uv_count), .retire_pc0(uv_pc0), .retire_pc1,
         .scalar_read_a, .scalar_read_b, .scalar_a, .scalar_b,
