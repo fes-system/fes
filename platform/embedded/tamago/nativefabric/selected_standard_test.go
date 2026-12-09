@@ -14,6 +14,7 @@ import (
 	"hash/crc32"
 	"io/fs"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,7 +23,7 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/platform/embedded/tamago/agentapi"
 	"github.com/fes-system/fes/platform/embedded/tamago/computer"
 	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
 	g "github.com/fes-system/fes/platform/embedded/tamago/embeddedcontrol/generated"
@@ -30,6 +31,8 @@ import (
 	"github.com/fes-system/fes/platform/embedded/tamago/maccontrol"
 	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
 	"github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/targetclient"
 )
 
 func standardPackageFixture(
@@ -1189,6 +1192,7 @@ type standardScopedCPU struct {
 	system     *programMenuCPU
 	owner, mac uint64
 	active     bool
+	checks     int
 }
 
 func (c *standardScopedCPU) Invoke(a [7]uint64) ([4]uint64, error) {
@@ -1201,6 +1205,7 @@ func (c *standardScopedCPU) Invoke(a [7]uint64) ([4]uint64, error) {
 			a != [7]uint64{uint64(g.FesEmbeddedC64ScopeCall), c.mac, c.owner, uint64(g.FesEmbeddedC64ScopeCookie), c.system.state.Generation} {
 			return [4]uint64{uint64(g.FesEmbeddedC64ScopeRejected), uint64(g.FesEmbeddedC64ScopeTag) << 32}, nil
 		}
+		c.checks++
 		return [4]uint64{0, uint64(g.FesEmbeddedC64ScopeTag) << 32, c.system.state.Generation, c.mac}, nil
 	}
 	return c.CPUTransport.Invoke(a)
@@ -1268,6 +1273,16 @@ func TestDE25StandardCoreNetworkInMenuOnlyAndLiveKeyboard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	ep := &c64ScopeEndpoint{Endpoint: agentapi.NewLinkEndpoint(lan.link, "02:00:00:00:00:02")}
+	const bearer = "test-standard-scoped-observation-only"
+	cfg := agentapi.Provisioning{TargetID: "ae31209a-c49c-4add-a5b1-287b7ea4caf0", Token: bearer, Port: 8181}
+	if _, err := backend.NewControllableTargetService(ep, cfg, f.s.Status().Owner, "ae31209a-c49c-4add-a5b1-287b7ea4caf1", nil); err != nil {
+		t.Fatal(err)
+	}
+	base := &url.URL{Scheme: "http", Host: "native-fixture.invalid:8181"}
+	wire := &http.Client{Transport: ep}
+	authenticated := targetclient.NewClient(base, bearer, wire).WithKitLease(targetclient.NewKitLease(base, bearer, wire, "host", "test"))
+
 	launchReq, _ := http.NewRequest(http.MethodPost, "http://native.invalid/api/v1/session/launch", strings.NewReader(`{"game_id":"zx80"}`))
 	resp, err := backend.RoundTrip(launchReq)
 	if err != nil || resp.StatusCode != 200 {
@@ -1292,6 +1307,18 @@ func TestDE25StandardCoreNetworkInMenuOnlyAndLiveKeyboard(t *testing.T) {
 	if !c64LiveMailboxWord(uint32(cg.FesComputerOpcodeKeyboardEvent)<<24) ||
 		!c64LiveMailboxWord(uint32(cg.FesComputerOpcodeKeyboardStatus)<<24) {
 		t.Fatal("c64LiveMailboxWord rejected KeyboardEvent/KeyboardStatus")
+	}
+
+	status := f.s.Status()
+	beforeChecks := scopeCPU.checks
+	lease, err := authenticated.KitLeaseStatus(ctx)
+	if err != nil || lease.State != "held" || !lease.TargetReady || lease.Owner != "fogcast-agent" || scopeCPU.checks != beforeChecks+1 {
+		t.Fatalf("authenticated lease did not use live standard-core proof: lease=%+v err=%v checks=%d before=%d", lease, err, scopeCPU.checks, beforeChecks)
+	}
+	info, err := authenticated.Status(ctx)
+	if err != nil || info.State != "active" || info.ObservedCore == nil || *info.ObservedCore != "fes.zx80" ||
+		info.CorePackage == nil || info.CorePackage.PackageID != status.Identity.PackageID || scopeCPU.checks != beforeChecks+2 {
+		t.Fatalf("ordinary target status lost running standard core: info=%+v err=%v checks=%d before=%d", info, err, scopeCPU.checks, beforeChecks)
 	}
 
 	stopReq, _ := http.NewRequest(http.MethodPost, "http://native.invalid/api/v1/session/stop", strings.NewReader(`{}`))

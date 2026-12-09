@@ -17,3 +17,12 @@ func invokeMAC(request [7]uint64, selected bool, invoke func([7]uint64) ([4]uint
 	}
 	return invoke(request)
 }
+
+func invokeCoreScope(request [7]uint64, selected bool, invoke func([7]uint64) ([4]uint64, error)) ([4]uint64, error) {
+	if !selected || invoke == nil || request[0] != uint64(g.FesEmbeddedC64ScopeCall) ||
+		request[1] == 1 || request[2] == 0 || request[3] != uint64(g.FesEmbeddedC64ScopeCookie) ||
+		request[4] == 0 || request[5] != 0 || request[6] != 0 {
+		return [4]uint64{}, errors.New("DE25: invalid or disabled core control observation")
+	}
+	return invoke(request)
+}
