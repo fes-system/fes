@@ -117,6 +117,109 @@ package pcp5_fp_format_pkg;
     endfunction
 endpackage
 
+// The shared rounding (fes_x87_round) in one stage: at this core's machine
+// clock the denormalising shift, the increment and the packing fit in one
+// clock, so a result returns two clocks sooner. Same inputs, same results.
+module pcp5_fp_round (
+    input logic clk, reset, in_valid,
+    input fes_x87_pkg::raw_t raw,
+    output logic out_valid,
+    output fes_x87_pkg::result_t res
+);
+    import fes_x87_pkg::*;
+    raw_t denorm;
+    logic [63:0] truncated, ulp, mantissa;
+    logic guard_bit, tail, inexact, increment, tiny, precision_carry, discarded_raw, to_infinity;
+    logic [64:0] rounded;
+    logic signed [17:0] exponent;
+    logic [5:0] flags;
+    logic [79:0] packed_value;
+    always_comb begin
+        // x87 tests tininess after rounding to PC with an unbounded exponent.
+        case (raw.pc)
+            2'b00: begin
+                discarded_raw = |raw.significand[42:0];
+                precision_carry = &raw.significand[66:43] && (raw.rc != 0 || raw.significand[42]);
+            end
+            2'b10: begin
+                discarded_raw = |raw.significand[13:0];
+                precision_carry = &raw.significand[66:14] && (raw.rc != 0 || raw.significand[13]);
+            end
+            default: begin
+                discarded_raw = |raw.significand[2:0];
+                precision_carry = &raw.significand[66:3] && (raw.rc != 0 || raw.significand[2]);
+            end
+        endcase
+        if (raw.rc != 0)
+            precision_carry = precision_carry && discarded_raw &&
+                ((raw.rc == 1 && raw.sign) || (raw.rc == 2 && !raw.sign));
+        tiny = raw.exponent < 0 || (raw.exponent == 0 && !precision_carry);
+        denorm = raw;
+        if (raw.exponent < 1) begin
+            denorm.significand = shr_sticky(raw.significand,18'(18'sd1-raw.exponent));
+            denorm.exponent = 18'sd1;
+        end
+        case (denorm.pc)
+            2'b00: begin
+                truncated = denorm.significand[66:3] & 64'hffffff0000000000;
+                ulp = 64'h0000010000000000;
+                guard_bit = denorm.significand[42];
+                tail = |denorm.significand[41:0];
+            end
+            2'b10: begin
+                truncated = denorm.significand[66:3] & 64'hfffffffffffff800;
+                ulp = 64'h0000000000000800;
+                guard_bit = denorm.significand[13];
+                tail = |denorm.significand[12:0];
+            end
+            default: begin // PC=01 is reserved; deterministically use PC64.
+                truncated = denorm.significand[66:3];
+                ulp = 64'd1;
+                guard_bit = denorm.significand[2];
+                tail = |denorm.significand[1:0];
+            end
+        endcase
+        inexact = guard_bit | tail;
+        case (denorm.rc)
+            2'b00: increment = guard_bit && (tail || |(truncated & ulp));
+            2'b01: increment = denorm.sign && inexact;
+            2'b10: increment = !denorm.sign && inexact;
+            default: increment = 0;
+        endcase
+        rounded = {1'b0,truncated} + (increment ? {1'b0,ulp} : 65'd0);
+        mantissa = rounded[64] ? rounded[64:1] : rounded[63:0];
+        exponent = denorm.exponent + (rounded[64] ? 18'sd1 : 18'sd0);
+        flags = denorm.flags;
+        flags[5] = flags[5] | inexact;
+        // Masked underflow: tiny after PC rounding AND lost precision.
+        if (tiny && inexact) flags[4] = 1;
+        packed_value = {denorm.sign,exponent[14:0],mantissa};
+        if (mantissa == 0 || (exponent == 1 && !mantissa[63])) packed_value[78:64] = 0;
+        to_infinity = denorm.rc == 0 || (denorm.rc == 1 && denorm.sign) || (denorm.rc == 2 && !denorm.sign);
+        if (exponent >= 18'sd32767) begin
+            flags[3] = 1;
+            flags[5] = 1;
+            if (to_infinity) packed_value = {denorm.sign,15'h7fff,64'h8000000000000000};
+            else begin
+                case (denorm.pc)
+                    2'b00: mantissa = 64'hffffff0000000000;
+                    2'b10: mantissa = 64'hfffffffffffff800;
+                    default: mantissa = 64'hffffffffffffffff;
+                endcase
+                packed_value = {denorm.sign,15'h7ffe,mantissa};
+            end
+        end
+    end
+    always_ff @(posedge clk) begin
+        out_valid <= in_valid && !reset;
+        res.slot <= denorm.slot;
+        res.cc <= denorm.cc;
+        res.value <= denorm.special ? denorm.value : packed_value;
+        res.flags <= denorm.special ? denorm.flags : flags;
+        res.incremented <= !denorm.special && (exponent >= 18'sd32767 ? to_infinity : increment);
+    end
+endmodule
+
 module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     input logic clk, reset,
     input logic [7:0] opcode, modrm,
@@ -867,8 +970,23 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
         .req_rc(trig_active ? 2'b00 : control_word[11:10]),
         .req_slot({1'b0,tail}), .raw_valid, .raw
     );
-    fes_x87_round rounding(.clk, .reset, .flush(1'b0), .in_valid(trig_active ? trig_done : raw_valid),
+    pcp5_fp_round rounding(.clk, .reset, .in_valid(trig_active ? trig_done : raw_valid),
                            .raw(round_input), .out_valid(result_valid), .res(result));
+`ifndef SYNTHESIS
+    // The shared three-stage rounding gives the same results two clocks later.
+    result_t reference_result, earlier_result [2];
+    logic reference_valid;
+    logic [1:0] earlier_valid;
+    fes_x87_round reference_rounding(.clk, .reset, .flush(1'b0), .in_valid(trig_active ? trig_done : raw_valid),
+                                     .raw(round_input), .out_valid(reference_valid), .res(reference_result));
+    always_ff @(posedge clk) begin
+        earlier_result[0] <= result;
+        earlier_result[1] <= earlier_result[0];
+        earlier_valid <= reset ? 2'b00 : {earlier_valid[0],result_valid};
+        if (!reset) assert (reference_valid == earlier_valid[1] &&
+                            (!reference_valid || reference_result == earlier_result[1]));
+    end
+`endif
 
     always_ff @(posedge clk) begin
         if (reset || (register_issue && action == INIT)) begin
