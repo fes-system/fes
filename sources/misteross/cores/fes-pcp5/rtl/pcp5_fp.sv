@@ -633,17 +633,19 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     logic [31:0] last_ip, last_data;
     logic [15:0] last_cs, last_ds;
     logic [10:0] last_opcode;
-    function automatic logic [1:0] register_tag(input logic [2:0] name);
-        logic [79:0] value;
-        value = regs[name];
-        if (!valid[name]) return 2'b11;
+    // Tag each physical register, then order the 2-bit tags by stack name,
+    // so the tag word selects tags rather than whole 80-bit registers.
+    function automatic logic [1:0] register_tag(input logic [79:0] value, input logic in_use);
+        if (!in_use) return 2'b11;
         if (is_zero(value)) return 2'b01;
         if (value[63] && value[78:64] != 0 && value[78:64] != 15'h7fff) return 2'b00;
         return 2'b10;
     endfunction
+    logic [1:0] physical_tag [8];
     logic [15:0] tag_word;
     always_comb begin
-        for (int i=0; i<8; i++) tag_word[2*i+:2] = register_tag(names[i]);
+        for (int i=0; i<8; i++) physical_tag[i] = register_tag(regs[i], valid[i]);
+        for (int i=0; i<8; i++) tag_word[2*i+:2] = physical_tag[names[i]];
     end
     assign mem_load_env = action == LOAD_ENV;
     assign mem_env = mem_load_env || action == STORE_ENV;
