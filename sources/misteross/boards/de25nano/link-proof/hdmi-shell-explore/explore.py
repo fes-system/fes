@@ -258,7 +258,9 @@ endmodule
         project, project / "explore-ip-gen.log")
     if revision is not None:
         scanout.repair_generated_reset_timing(project.parent)
-        scanout.shared_reset_helper(project.parent).apply(project.parent)
+        reset_helper = scanout.shared_reset_helper(project.parent)
+        reset_helper.ORIGINAL_SHA256[reset_helper.PARENT] = sha((project / reset_helper.PARENT).read_bytes())
+        reset_helper.apply(project.parent)
     return project, {"build_id": build_id, "revision": head_rev, "dirty": bool(dirty)}
 
 
