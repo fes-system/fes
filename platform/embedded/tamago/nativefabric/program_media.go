@@ -336,12 +336,14 @@ func (p *programService) setupStandardCore(
 		}
 	}
 
-	var held computer.FetchActivity
-	if err := sample(&held); err != nil {
-		return err
-	}
-	if held != o.Held {
-		return fmt.Errorf("%w: fetches changed during held standard core setup", ErrProgramExecution)
+	if sample != nil {
+		var held computer.FetchActivity
+		if err := sample(&held); err != nil {
+			return err
+		}
+		if held != o.Held {
+			return fmt.Errorf("%w: fetches changed during held standard core setup", ErrProgramExecution)
+		}
 	}
 	return nil
 }

@@ -50,6 +50,12 @@ func NetworkAdapter() string { return profileNetworkAdapter }
 // NetworkInMenuOnly keeps this adapter contained while a core owns the GP port.
 func NetworkInMenuOnly() bool { return profileNetworkInMenuOnly }
 
+func currentMACReceipt() (maccontrol.Receipt, bool) {
+	networkLock.Lock()
+	defer networkLock.Unlock()
+	return ownedNetworkDevice.MACReceipt()
+}
+
 // C64NetworkScope is populated exclusively by the matched package build.
 func C64NetworkScope() (string, func() (maccontrol.Receipt, bool)) {
 	if profileC64NetworkScope == "" {
@@ -60,11 +66,16 @@ func C64NetworkScope() (string, func() (maccontrol.Receipt, bool)) {
 	if len(parts) != 3 || parts[0] != "fes-c64-gp-v1" || len(parts[1]) != 64 || len(parts[2]) != 64 {
 		panic("invalid compiled C64 network scope")
 	}
-	return parts[1], func() (maccontrol.Receipt, bool) {
-		networkLock.Lock()
-		defer networkLock.Unlock()
-		return ownedNetworkDevice.MACReceipt()
+	return parts[1], currentMACReceipt
+}
+
+// NetworkMACReceipt returns the retained MAC receipt callback when an
+// explicitly paired-Ethernet board build permits scoped core execution.
+func NetworkMACReceipt() func() (maccontrol.Receipt, bool) {
+	if !profileNetworkEnabled || !profileNetworkInMenuOnly {
+		return nil
 	}
+	return currentMACReceipt
 }
 
 // NetworkStartupTimeout includes the selected physical device open and, when

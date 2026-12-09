@@ -21,7 +21,7 @@ static unsigned fes_nano_program_control_failed;
 static int fes_nano_program_uses_held_control(uint32_t role)
 {
 #if defined(FES_NANO_SPECTRUM48) && FES_NANO_SPECTRUM48
-    if(role==FES_NANO_PROGRAM_ROLE_SPECTRUM48)return 1;
+    if(fes_nano_program_is_upload_shell_role(role))return 1;
 #endif
     return role==FES_NANO_PROGRAM_ROLE_COMPUTER;
 }
@@ -32,7 +32,7 @@ static int fes_nano_program_role_resources(uint32_t role,uint32_t abi,
     if(role==FES_NANO_PROGRAM_ROLE_MENU)
         return abi==FES_NANO_PROGRAM_MENU_ABI && !p->rom_bytes;
 #if defined(FES_NANO_SPECTRUM48) && FES_NANO_SPECTRUM48
-    if(role==FES_NANO_PROGRAM_ROLE_SPECTRUM48)
+    if(fes_nano_program_is_upload_shell_role(role))
         return fes_nano_program_has_spectrum48_resources(p);
 #endif
     return role==FES_NANO_PROGRAM_ROLE_COMPUTER && abi==FES_NANO_PROGRAM_COMPUTER_ABI && p->rom_bytes;

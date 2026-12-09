@@ -209,7 +209,7 @@ func TestSharedCoreShellPALC64RetainedROMBoundary(t *testing.T) {
 
 	// Supply a hypothetical new role directly to C to separate the secure
 	// allowlist rejection from the caller's matching allowlist.
-	const candidateRole programRole = 4
+	const candidateRole programRole = 5
 	if _, _, err := encodeRoleProgramBinding(source, config, candidateRole, nil); err == nil {
 		t.Fatal("unknown role admitted by the Go publisher")
 	}

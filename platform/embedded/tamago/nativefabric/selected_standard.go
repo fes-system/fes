@@ -281,7 +281,7 @@ func (l *ProgramLoader) preflightDE25Standard(selection *packagestore.Selection)
 		ProgrammedSHA256:        r.CoreSHA256,
 	}
 	p := &selectedProgram{
-		role:             programRoleUploadShell,
+		role:             programRoleStandard,
 		standardCore:     true,
 		hasHPSWindow:     hasWindow,
 		hasAtaPaged:      hasAta,
