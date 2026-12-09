@@ -3358,8 +3358,14 @@ launcher and group restarts do not restore snapshots.
 
 The checkpoint covers `state/library.sqlite3`, including core entries and embedded
 firmware/media. It does not roll back separate settings, favorites/history,
-configuration, package files or media-cache. Retained catalogs are preserved
-under the software control directory's `catalog-transitions/`; they are not
+configuration, package files or media-cache. The supervisor retains at least the
+three newest catalog transitions by journal sequence, plus ledger and active
+operation references, rollback targets and source/schema evidence needed by
+Apply or recovery. Other operation directories, including their retained rollback
+and recovery catalogs, are retired only after an atomic move outside
+`catalog-transitions/`. Prune errors are logged without failing activation.
+Existing kit snapshots become eligible only after the next successful catalog
+transition with this supervisor installed. Retained catalogs are not
 automatically merged. The image-owned supervisor is required: updating the
 userspace bundle alone cannot retrofit the hook. Software activation additionally
 checks that the exact supervised host serves its recorded revision, without

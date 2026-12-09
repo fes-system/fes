@@ -464,9 +464,18 @@ the runtime, agent and launcher are running.
 
 Only the main catalog is restored. Configuration, library settings, favorites,
 history, package files and media-cache remain current. Checkpoints and retained
-catalogs remain beneath the software control directory's `catalog-transitions/`;
-they are not automatically merged into a later catalog or deleted. These offline
-helper commands require the host to be stopped and are not an online backup API.
+catalogs live beneath the software control directory's `catalog-transitions/`.
+After a successful catalog transition, the supervisor retains at least the three
+newest transitions by journal sequence, along with transitions referenced by
+the software receipt ledger or active operation, rollback targets, and the
+source/schema evidence that Apply or recovery may need. Other transition
+directories, including their `rollback-retain/` and `recovery-retain/` data, are
+retired only after being atomically moved outside the journal. A pruning error
+is logged and does not fail activation. Existing snapshots on a kit are first
+eligible for pruning after the next successful catalog transition with this
+supervisor installed. The retained catalogs are not automatically merged into
+a later catalog. Offline helper commands require the host to be stopped and are
+not an online backup API.
 
 The transition hook is part of the OS-owned supervisor. A userspace bundle alone
 cannot add it to an older image. Install and qualify an image containing the
