@@ -144,7 +144,10 @@ jobs:
       cancel-in-progress: false
     steps:
       - name: Remove stale qualification checkout
-        run: rm -rf -- qualification
+        # Sealed package outputs are read-only; make the stale tree writable first.
+        run: |
+          if [ -e qualification ]; then chmod -R u+w -- qualification; fi
+          rm -rf -- qualification
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.sha }}

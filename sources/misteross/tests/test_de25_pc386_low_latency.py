@@ -68,6 +68,7 @@ int main(int argc, char** argv) {
     dut.fetch_grant = 1;
     dut.fetch_valid = 0;
     dut.fetch_data = 0x1122334455667788ull;
+    dut.font_shadow_data = 0;
     dut.cap_waitrequest = 0;
     dut.present_buffer = 0;
     dut.beacon_valid = 0;
@@ -296,7 +297,7 @@ int main(int argc, char** argv) {
     dut.dac_write = 0; dut.dac_write_index = 0; dut.dac_write_data = 0; dut.dac_8bit = 1;
     dut.dac_read_index = 0; dut.dac_read_cycle = 0; dut.vbe_enabled = 0; dut.vbe_bpp = 8; dut.vbe_xres = 0;
     dut.vbe_yres = 0; dut.vbe_line_offset = 0; dut.vbe_start = 0; dut.fetch_grant = 1; dut.fetch_valid = 0;
-    dut.fetch_data = 0; dut.cap_waitrequest = 0; dut.present_buffer = 0; dut.beacon_valid = 0; dut.beacon_word = 0;
+    dut.fetch_data = 0; dut.font_shadow_data = 0; dut.cap_waitrequest = 0; dut.present_buffer = 0; dut.beacon_valid = 0; dut.beacon_word = 0;
 
     const uint32_t kCapBase = 0x06140000u;
     const uint32_t kBeaconAddr = kCapBase + 0x3fff8u + 4u;
@@ -428,6 +429,233 @@ class De25Pc386LowLatencyTests(unittest.TestCase):
             ], check=True)
             res = subprocess.run([str(mdir / 'Vpc386_presenter')], check=True, capture_output=True, text=True)
             self.assertIn('PASS presenter suppress_ddr', res.stdout)
+
+    def test_vga_text_font_shadow_and_burst_fetch(self):
+        derive = load(PC386 / 'derive.py', 'test_low_latency_derive_vga_burst')
+        vga_tb_cpp = r"""
+#include "Vpc386_vga.h"
+#include "verilated.h"
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <deque>
+#include <unordered_map>
+
+static void require(bool cond, const char* msg) {
+    if (!cond) {
+        std::fprintf(stderr, "FAIL vga_burst_tb: %s\n", msg);
+        std::exit(1);
+    }
+}
+
+struct PendingBeat {
+    uint64_t ready_cyc;
+    uint64_t data;
+};
+
+int main(int argc, char** argv) {
+    Verilated::commandArgs(argc, argv);
+    Vpc386_vga dut;
+    dut.clk = 0; dut.reset = 1; dut.system_clocks = 0;
+    dut.io_valid = 0; dut.io_write = 0; dut.io_word = 0; dut.io_port = 0; dut.io_wdata = 0;
+    dut.mem_valid = 0; dut.mem_write = 0; dut.mem_lfb = 0; dut.mem_address = 0; dut.mem_byteenable = 0; dut.mem_wdata = 0;
+    dut.p1_waitrequest = 0; dut.p1_readdata = 0; dut.p1_readdatavalid = 0;
+    dut.cap_waitrequest = 0; dut.present_buffer = 0; dut.beacon_valid = 0; dut.beacon_word = 0;
+
+    std::unordered_map<uint32_t, uint64_t> vram;
+    const uint32_t kVramBase = 0x06100000u;
+    const uint32_t kCapBase  = 0x06140000u;
+    std::deque<PendingBeat> p1_fifo;
+    bool wr_active = false;
+    uint32_t wr_addr = 0, wr_left = 0;
+    uint32_t max_burst_seen = 0, burst32_count = 0, total_p1_reads = 0, font_ddr_reads = 0;
+    uint32_t nonblack_cap_px = 0, cap_beats = 0, p1_rd_nonzero = 0;
+    uint32_t first_wr_off = 0xffffffffu, first_rd_off = 0xffffffffu;
+    uint64_t first_wr_val = 0;
+    bool record_stats = false;
+    const uint64_t kLatency = 500; // 500-cycle DDR read stall per burst!
+
+    uint64_t cyc = 0;
+    auto tick = [&]() {
+        dut.clk = 0;
+        dut.system_clocks = cyc;
+        dut.p1_readdatavalid = 0;
+        if (!p1_fifo.empty() && cyc >= p1_fifo.front().ready_cyc) {
+            dut.p1_readdata = p1_fifo.front().data;
+            dut.p1_readdatavalid = 1;
+            p1_fifo.pop_front();
+        }
+        dut.eval();
+        if (dut.p1_write && !dut.p1_waitrequest) {
+            if (!wr_active) {
+                wr_active = true;
+                wr_addr = dut.p1_address;
+                wr_left = dut.p1_burstcount;
+            }
+            uint64_t old = vram.count(wr_addr) ? vram[wr_addr] : 0ull;
+            uint64_t mask = 0;
+            for (int b = 0; b < 8; ++b) if ((dut.p1_byteenable >> b) & 1) mask |= (0xffull << (8 * b));
+            uint64_t nw = (old & ~mask) | (dut.p1_writedata & mask);
+            vram[wr_addr] = nw;
+            if (nw != 0 && first_wr_off == 0xffffffffu) { first_wr_off = wr_addr - kVramBase; first_wr_val = nw; }
+            ++wr_addr;
+            if (--wr_left == 0) wr_active = false;
+        }
+        if (dut.p1_read && !dut.p1_waitrequest) {
+            uint32_t off = dut.p1_address - kVramBase;
+            if (record_stats) {
+                ++total_p1_reads;
+                if (first_rd_off == 0xffffffffu) first_rd_off = off;
+                if (dut.p1_burstcount > max_burst_seen) max_burst_seen = dut.p1_burstcount;
+                if (dut.p1_burstcount == 32) ++burst32_count;
+                if (off >= 0x2000u) ++font_ddr_reads;
+            }
+            for (uint32_t b = 0; b < dut.p1_burstcount; ++b) {
+                uint64_t val = vram.count(dut.p1_address + b) ? vram[dut.p1_address + b] : 0ull;
+                if (record_stats && val != 0) ++p1_rd_nonzero;
+                p1_fifo.push_back({cyc + kLatency + b, val});
+            }
+        }
+        if (record_stats && dut.cap_write && !dut.cap_waitrequest) {
+            uint32_t off = dut.cap_address - kCapBase;
+            if (off < 3u * 0x40000u && (off & 0x3ffffu) < 0x3fff0u) {
+                ++cap_beats;
+                uint64_t wd = dut.cap_writedata;
+                if ((wd & 0xffffffull) != 0) ++nonblack_cap_px;
+                if (((wd >> 32) & 0xffffffull) != 0) ++nonblack_cap_px;
+            }
+        }
+        dut.clk = 1;
+        dut.eval();
+        ++cyc;
+    };
+    for (int i = 0; i < 8; ++i) tick();
+    dut.reset = 0;
+    tick();
+
+    auto outb = [&](uint16_t port, uint8_t val) {
+        dut.io_valid = 1; dut.io_write = 1; dut.io_word = 0; dut.io_port = port; dut.io_wdata = val;
+        for (int g = 0; g < 64 && !dut.io_done; ++g) tick();
+        require(dut.io_done, "io write timeout");
+        dut.io_valid = 0; tick();
+    };
+    auto wr_seq = [&](uint8_t idx, uint8_t val) { outb(0x3c4, idx); outb(0x3c5, val); };
+    auto wr_gc  = [&](uint8_t idx, uint8_t val) { outb(0x3ce, idx); outb(0x3cf, val); };
+    auto wr_crtc = [&](uint8_t idx, uint8_t val) { outb(0x3d4, idx); outb(0x3d5, val); };
+    auto wr_attr = [&](uint8_t idx, uint8_t val) {
+        dut.io_valid = 1; dut.io_write = 0; dut.io_word = 0; dut.io_port = 0x3da;
+        for (int g = 0; g < 64 && !dut.io_done; ++g) tick();
+        dut.io_valid = 0; tick();
+        outb(0x3c0, idx); outb(0x3c0, val);
+    };
+    auto wr_mmio = [&](uint32_t dword_addr, uint8_t be, uint32_t wdata) {
+        dut.mem_valid = 1; dut.mem_write = 1; dut.mem_lfb = 0;
+        dut.mem_address = (dword_addr >> 2) & 0x7ffffu;
+        dut.mem_byteenable = be; dut.mem_wdata = wdata;
+        for (int g = 0; g < 128 && !dut.mem_ready; ++g) tick();
+        require(dut.mem_ready, "mmio write timeout");
+        dut.mem_valid = 0; tick();
+    };
+
+    // Basic Mode 3 (80 cols, 8x16, 32 lines active so simulation finishes quickly) + font in plane 2.
+    outb(0x3c2, 0x67); // color mode, enable RAM
+    outb(0x3c3, 0x01); // video enable
+    wr_seq(0x00, 0x03); wr_seq(0x01, 0x00); // 9-dot char, dot clock /1
+    wr_seq(0x02, 0x04); // map mask = plane 2 (font)
+    wr_seq(0x03, 0x00); // char map 0
+    wr_seq(0x04, 0x06); // extended, sequential (planar) for font load
+    wr_gc(0x05, 0x00);  // write mode 0
+    wr_gc(0x06, 0x04);  // map A0000-AFFFF, planar
+    wr_gc(0x08, 0xff);  // bit mask = all 8 bits enabled
+    for (uint32_t r = 0; r < 16; r += 4) {
+        wr_mmio(0x00000u + 0x41u * 32u + r, 0x0f, 0xAAAAAAAAu);
+    }
+
+    wr_seq(0x02, 0x03); // planes 0 & 1
+    wr_seq(0x04, 0x02); // odd/even enabled
+    wr_gc(0x05, 0x10);  // host odd/even
+    wr_gc(0x06, 0x0e);  // map B8000-BFFFF (32K, odd/even)
+    for (uint32_t i = 0; i < 82 * 3; i += 2) {
+        wr_mmio(0x18000u + i * 2u, 0x0f, 0x07410741u);
+    }
+    wr_crtc(0x11, 0x00);
+    for (int i = 0; i < 16; ++i) wr_crtc(uint8_t(i), 0);
+    wr_crtc(0x00, 94);  // htotal = 99 chars
+    wr_crtc(0x01, 79);  // hde = 80 chars -> columns_wanted = 82!
+    wr_crtc(0x06, 36);  // vtotal = 38 lines
+    wr_crtc(0x07, 0x00);
+    wr_crtc(0x09, 15);  // 16 scanlines/row
+    wr_crtc(0x11, 0x00);
+    wr_crtc(0x12, 31);  // vde = 32 lines
+    wr_crtc(0x10, 34);  // vrs = 34 (in vblank)
+    wr_crtc(0x13, 40);  // offset = 80 words/row
+    wr_crtc(0x14, 0x00);
+    wr_crtc(0x17, 0xa3); // word mode (bit 6 = 0, bits 1:0 = 11 -> crtc23 = 0xa3)
+    wr_crtc(0x0e, 0x00); wr_crtc(0x0f, 0x02); // cursor at col 2
+    wr_crtc(0x0a, 0x00); wr_crtc(0x0b, 0x0f); // cursor rows 0..15
+
+    wr_attr(0x10, 0x04); // LGE on, text
+    wr_attr(0x12, 0x0f); // color plane enable = all 4 planes!
+    wr_attr(0x07, 0x07); // palette 7 -> DAC 7
+    wr_attr(0x00, 0x00); // palette 0 -> DAC 0
+    outb(0x3da, 0x00);
+    outb(0x3c0, 0x20);   // PAS=1
+    outb(0x3c6, 0xff);   // pel_mask
+    outb(0x3c8, 0x07); outb(0x3c9, 0x3f); outb(0x3c9, 0x3f); outb(0x3c9, 0x3f); // white DAC 7
+
+    // Let coalescer drain and CRTC align for one frame before counting stats cleanly.
+    for (int i = 0; i < 150000; ++i) tick();
+    uint32_t uf_before = dut.scanout_underflows;
+    record_stats = true;
+    bool collision_injected = false;
+
+    for (uint64_t c = 0; c < 400000; ++c) {
+        if (!collision_injected && c == 50000) {
+            dut.mem_valid = 1; dut.mem_write = 1; dut.mem_lfb = 0;
+            dut.mem_address = (0x00000u + 0x41u * 32u + 8u) >> 2;
+            dut.mem_byteenable = 0x0f; dut.mem_wdata = 0x55555555u;
+        } else if (dut.mem_valid && dut.mem_ready) {
+            dut.mem_valid = 0;
+            collision_injected = true;
+        }
+        tick();
+        if (dut.frame_count >= 6 && c > 250000) break;
+    }
+
+    uint32_t uf_delta = dut.scanout_underflows - uf_before;
+    require(max_burst_seen == 32, "expected 32-beat scanout burst reads");
+    require(burst32_count >= 20, "too few 32-beat bursts issued");
+    require(font_ddr_reads == 0, "unexpected Port-1 DDR read in font region");
+    require(uf_delta == 0, "scanout_underflows under 500-cycle DDR stall");
+    require(nonblack_cap_px >= 1000, "captured text picture had too few lit pixels");
+    std::printf("PASS vga burst+font_shadow: reads=%u burst32=%u font_ddr=%u uf=%u cap_px=%u\n",
+                total_p1_reads, burst32_count, font_ddr_reads, uf_delta, nonblack_cap_px);
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory(prefix='de25-ll-vga-burst-') as tmp:
+            work = Path(tmp)
+            for name, fn in (('pc386_vga.sv', derive.retarget_vga), ('pc386_vga_scanout.sv', derive.retarget_vga_scanout)):
+                (work / name).write_bytes(fn((ROOT / 'cores/fes-pc386/rtl' / name).read_bytes())[0])
+            cpp = work / 'vga_burst_tb.cpp'
+            cpp.write_text(vga_tb_cpp)
+            mdir = work / 'obj'
+            subprocess.run([
+                'verilator', '--cc', '--exe', '--build', '-O3', '-Wall', '-Wno-DECLFILENAME',
+                '-Wno-UNUSEDSIGNAL', '-Wno-WIDTHTRUNC', '-DPC386_RAM_COLLISION',
+                '--top-module', 'pc386_vga',
+                '-GNATIVE_CAPTURE=1', '-GVBE=1', '-GDOT0_N=1', '-GDOT0_D=2', '-GDOT1_N=1', '-GDOT1_D=2',
+                '--Mdir', str(mdir),
+                str(ROOT / 'cores/fes-pc386/rtl/pc386_rate.sv'),
+                str(ROOT / 'cores/fes-pc386/rtl/pc386_ram.sv'),
+                str(ROOT / 'cores/fes-pc386/rtl/pc386_dispi.sv'),
+                str(work / 'pc386_vga_scanout.sv'),
+                str(work / 'pc386_vga.sv'),
+                str(cpp),
+            ], check=True)
+            res = subprocess.run([str(mdir / 'Vpc386_vga')], check=False, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, f'stdout={res.stdout}\nstderr={res.stderr}')
+            self.assertIn('PASS vga burst+font_shadow', res.stdout)
 
 
 if __name__ == '__main__':

@@ -1727,18 +1727,17 @@ in-process `CpuHdmiWorker` (`src/linux/cpu_hdmi.cpp`) controlled over protocol 2
 CLI (`cpu-hdmi-start`, `cpu-hdmi-status`, `cpu-hdmi-stop`). On start, it ensures
 the session display plane is shown with game focus. When `cpu < 0` (the default),
 it inspects sysfs `midr_el1` (`implementer 0x41`, `part 0xD0B`) across CPUs in
-`sched_getaffinity`: if `crt == crt_full` and two or more Cortex-A76 cores are
-available, it pins the primary worker to the highest Cortex-A76 core (`cpu3` on
-DE25) and spawns a companion `CpuHdmiBandHelper` thread (executing
-`WindowWriteFence()` / `dsb sy` after each band) pinned to the second-highest
-Cortex-A76 core (`cpu2` on DE25), both requesting `SCHED_FIFO` priority `50`
-when `realtime` is enabled (falling back cleanly on `EPERM`); for `none`,
-`scanlines`, `grille`, and `shadow_mask` (or when only one Cortex-A76 core is
-available) it pins only the single primary worker to the highest Cortex-A76 core
-so concurrent Normal-NC bursts do not starve FPGA `pc386_vga_scanout` Port-1
-font fetches, and with zero Cortex-A76 cores it falls back to the highest CPU
-in process affinity. Passing an explicit `cpu >= 0` pins a single worker thread
-to that core with no helper thread even for `crt_full`. It opens the capture
+`sched_getaffinity`: if `crt != none` (`scanlines`, `grille`, `shadow_mask`, or
+`crt_full`) and two or more Cortex-A76 cores are available, it pins the primary
+worker to the highest Cortex-A76 core (`cpu3` on DE25) and spawns a companion
+`CpuHdmiBandHelper` thread (executing `WindowWriteFence()` / `dsb sy` after each
+band) pinned to the second-highest Cortex-A76 core (`cpu2` on DE25), both
+requesting `SCHED_FIFO` priority `50` when `realtime` is enabled (falling back
+cleanly on `EPERM`); for `none` (or when only one Cortex-A76 core is available)
+it pins only the single primary worker to the highest Cortex-A76 core, and with
+zero Cortex-A76 cores it falls back to the highest CPU in process affinity.
+Passing an explicit `cpu >= 0` pins a single worker thread to that core with no
+helper thread even when a CRT preset is active. It opens the capture
 and scanout shared `mmap` views while closing both descriptors immediately,
 clears scanout pillarboxes once per slot (`ClearPillarboxes`), and scales newest
 valid `FVC1` slots (nearest or bilinear, optional CRT presets, opaque alpha
