@@ -9,16 +9,19 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"syscall"
 
 	"github.com/fes-system/fes/sources/software/appliance/software"
 )
 
 const catalogRecordLimit = 64 << 10
+const catalogTransitionRetention = 3
 
 // CatalogTransitions uses the existing software worker lock. The caller must
 // positively verify hostRoot as persistent FESDATA3 storage before opening it,
@@ -32,7 +35,8 @@ type CatalogTransitions struct {
 	identities                       catalogDirectories
 	journalIdentity                  catalogDirectory
 	// command is instance-local injection for filesystem/journal tests.
-	command func(context.Context, string, []string) (catalogImage, error)
+	command   func(context.Context, string, []string) (catalogImage, error)
+	removeAll func(string) error
 }
 
 type catalogDirectory struct {
@@ -360,6 +364,181 @@ func (m *CatalogTransitions) records() ([]catalogRecord, error) {
 	return records, nil
 }
 
+// prune retains the newest records, active operation records, and the bounded
+// rollback/readability evidence for the current and previous selections. It
+// also retains records linked by a kept record's Target. It only removes a
+// directory from the journal after atomically moving it outside the journal;
+// partial recursive deletion therefore cannot make records() reject the tree.
+func (m *CatalogTransitions) prune() error {
+	if err := m.repository.check(); err != nil {
+		return err
+	}
+	journal, err := catalogDirectoryIdentity(m.root)
+	if err != nil {
+		return err
+	}
+	if journal != m.journalIdentity {
+		return errors.New("catalog journal storage identity changed")
+	}
+	identities, err := catalogRootIdentities(m.hostRoot)
+	if err != nil {
+		return err
+	}
+	if identities != m.identities {
+		return errors.New("kit catalog storage identity changed")
+	}
+	records, err := m.records()
+	if err != nil {
+		return err
+	}
+	state, err := m.repository.Read()
+	if err != nil {
+		return err
+	}
+	keep := make(map[string]bool)
+	markID := func(id string) {
+		if software.ValidID(id) {
+			keep[id] = true
+		}
+	}
+	// Start with the newest N by journal sequence.
+	slices.SortFunc(records, func(a, b catalogRecord) int {
+		if a.Sequence > b.Sequence {
+			return -1
+		}
+		if a.Sequence < b.Sequence {
+			return 1
+		}
+		return 0
+	})
+	for i, record := range records {
+		if i < catalogTransitionRetention {
+			markID(record.Request.ID)
+		}
+	}
+	if state.Pending != nil {
+		markID(state.Pending.ID)
+	}
+	if state.Unreleased != nil {
+		markID(state.Unreleased.ID)
+	}
+
+	// Apply looks up a rollback snapshot by the target bundle in Source, not
+	// Request.Candidate: Source is the bundle that ran before the transition.
+	// Keep the newest usable snapshot for the current and previous selections.
+	// An unknown legacy recovery target also needs observed schema evidence;
+	// retain only the schema Pareto frontier for those same two selections.
+	selectionSources := map[string]bool{}
+	if software.ValidID(state.Selected) {
+		selectionSources[state.Selected] = true
+	}
+	if software.ValidID(state.Previous) {
+		selectionSources[state.Previous] = true
+	}
+	newestSource := make(map[string]bool)
+	maxSchema := make(map[string]int)
+	for _, record := range records { // sequence descending
+		if !selectionSources[record.Source] {
+			continue
+		}
+		if !newestSource[record.Source] && record.Phase != "preparing" {
+			markID(record.Request.ID)
+			newestSource[record.Source] = true
+		}
+		if record.Phase == "preparing" || !record.Before.Present {
+			continue
+		}
+		if schema, exists := maxSchema[record.Source]; !exists || record.Before.Schema > schema {
+			markID(record.Request.ID)
+			maxSchema[record.Source] = record.Before.Schema
+		}
+	}
+
+	byID := make(map[string]catalogRecord, len(records))
+	for _, record := range records {
+		byID[record.Request.ID] = record
+	}
+	// A record's rollback snapshot may be used when the record itself remains.
+	for changed := true; changed; {
+		changed = false
+		for id := range keep {
+			record, exists := byID[id]
+			if exists && record.Target != "" && !keep[record.Target] {
+				keep[record.Target] = true
+				changed = true
+			}
+		}
+	}
+
+	retiredRoot := filepath.Join(m.repository.root, "catalog-transition-retired")
+	if err := catalogPrivateDirectory(retiredRoot); err != nil {
+		return err
+	}
+	removeAll := m.removeAll
+	if removeAll == nil {
+		removeAll = os.RemoveAll
+	}
+	// A prior prune may have renamed an eligible operation out of the journal
+	// and then failed partway through removal. Retry those private, ID-named
+	// directories on every later successful prune so they cannot strand large
+	// snapshots indefinitely.
+	retiredEntries, err := os.ReadDir(retiredRoot)
+	if err != nil {
+		return err
+	}
+	for _, entry := range retiredEntries {
+		if !software.ValidID(entry.Name()) || !entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
+			return errors.New("foreign retired catalog transition entry")
+		}
+		path := filepath.Join(retiredRoot, entry.Name())
+		if _, err := catalogDirectoryIdentity(path); err != nil {
+			return err
+		}
+		if err := removeAll(path); err != nil {
+			return fmt.Errorf("remove previously retired catalog transition %s: %w", entry.Name(), err)
+		}
+		if err := catalogSyncDirectory(retiredRoot); err != nil {
+			return err
+		}
+	}
+	for _, record := range records {
+		id := record.Request.ID
+		if keep[id] {
+			continue
+		}
+		victim := m.opRoot(id)
+		if _, err := catalogDirectoryIdentity(victim); err != nil {
+			return err
+		}
+		retired := filepath.Join(retiredRoot, id)
+		if _, err := os.Lstat(retired); err == nil {
+			return fmt.Errorf("catalog transition retirement destination already exists: %s", id)
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if err := os.Rename(victim, retired); err != nil {
+			return err
+		}
+		// Persist the journal removal before attempting recursive deletion.
+		if err := errors.Join(catalogSyncDirectory(m.root), catalogSyncDirectory(retiredRoot)); err != nil {
+			return err
+		}
+		if err := removeAll(retired); err != nil {
+			return err
+		}
+		if err := catalogSyncDirectory(retiredRoot); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (m *CatalogTransitions) pruneBestEffort() {
+	if err := m.prune(); err != nil {
+		log.Printf("software catalog transition retention: %v", err)
+	}
+}
+
 // Apply first preserves this operation's live catalog. A known target bundle
 // receives its prior snapshot only when the live schema is newer. Unknown
 // legacy targets are attempted with the protected live catalog; startup must
@@ -398,7 +577,11 @@ func (m *CatalogTransitions) Apply(ctx context.Context, op Operation, source str
 		return ErrConflict
 	}
 	if record.Phase == "applied" {
-		return m.verifySnapshot(ctx, record)
+		if err := m.verifySnapshot(ctx, record); err != nil {
+			return err
+		}
+		m.pruneBestEffort()
+		return nil
 	}
 	if record.Phase != "preparing" && record.Phase != "prepared" {
 		return ErrConflict
@@ -475,7 +658,11 @@ func (m *CatalogTransitions) Apply(ctx context.Context, op Operation, source str
 		}
 	}
 	record.Phase = "applied"
-	return m.write(record, op, "applying")
+	if err := m.write(record, op, "applying"); err != nil {
+		return err
+	}
+	m.pruneBestEffort()
+	return nil
 }
 
 // Recover restores this operation's own pre-activation catalog, including when
@@ -515,6 +702,7 @@ func (m *CatalogTransitions) Recover(ctx context.Context, op Operation, target s
 		if current != record.Before {
 			return errors.New("recovered catalog changed before software recovery completed")
 		}
+		m.pruneBestEffort()
 		return nil
 	}
 	if record.Phase != "recovering" {
@@ -534,7 +722,11 @@ func (m *CatalogTransitions) Recover(ctx context.Context, op Operation, target s
 		return err
 	}
 	record.Phase = "recovered"
-	return m.write(record, op, "recovering")
+	if err := m.write(record, op, "recovering"); err != nil {
+		return err
+	}
+	m.pruneBestEffort()
+	return nil
 }
 
 // A held-back selection may recover with a different factory from the bundle
