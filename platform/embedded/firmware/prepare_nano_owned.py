@@ -97,11 +97,13 @@ def inputs():
     return [HERE / name for name in ("prepare_nano_owned.py", "nano_digest.py", "nano_mailbox.py", "nano_start_trace.py", "nano_secure_mmio.py", "nano_secure_mmio.h", "nano_mailbox_observe.inc", "nano_mailbox_observe.h", "nano_mailbox_status.inc", "verify.py", "nano_bridges.c", "nano_bridges.h", "nano_boot.c", "nano_boot.h", "nano_bridge_sip.c", "nano_bridge_sip.h", "nano_bridge_platform.h", "nano_bridge_platform.inc", "nano_owned_sip.inc", "nano_computer_control.inc", "nano_window_control.inc", "nano_program_control.inc", "generated/fes_embedded_bridges.h", "nano_sd.h", "nano_sd.c", "generated/fes_embedded_sd.h", "nano_mac.c", "nano_mac.h", "generated/fes_embedded_mac.h", "nano_usb_service.c", "nano_usb_service.h", "nano_usb_platform.h", "nano_usb_platform.c", "nano_usb_board.c", "nano_usb_board.h", "nano_usb_boot.inc", "nano_usb_composition.c", "nano_usb_composition.h", "nano_cold.h", "generated/fes_embedded_usb.h", "nano_identity.h", "nano_identity.c", "nano_configuration.h", "nano_configuration.c", "nano_program.h", "nano_program.c", "nano_rom.h", "nano_rom.c", "nano_rom_platform.inc", "generated/fes_embedded_rom.h", "nano_smmu.h", "nano_smmu.c", "nano_fabric_stop.c", "nano_fabric_stop.h", "nano_probe_stop.c", "nano_probe_stop.h", "nano_ddr_firewall.c", "nano_ddr_firewall.h", "nano_ddr_read.c", "nano_ddr_read.h", "nano_hps_io.c", "nano_hps_io.h", "generated/fes_de25_ddr_probe.h", "generated/fes_embedded_control.h", "nano_tape.h", "nano_tape.c", "nano_tape_service.h", "nano_tape_service.c", "nano_tape_platform.inc", "generated/fes_embedded_tape.h", "generated/fes_computer.h", "generated/fes_de25_computer.h")] + [HERE/name for name in ('nano_cpu_mode.h','nano_mmu.h','nano_mmu.c','nano_mmu_platform.h','nano_mmu_platform.c','nano_mmu_memory.c','nano_mmu_memory.h','nano_mmu_transition.S','nano_mmu_transition.h','nano_mmu_logging.inc','nano_firmware_mmu.py')] + [HERE.parent/'nano/mmu_status.py',HERE.parent/'nano/mmu_logging.py',HERE.parent/'nano/mmu_mailbox_view.py'] + nano_capability_profile.inputs() + nano_sdm_probe_profile.inputs() + nano_sdm_fault_profile.inputs() + nano_sdm_input_profile.inputs()
 
 
-def psci_source(text, cold_serial=False):
+def psci_source(text, cold_serial=False, worker_cpus=False):
     names = ("socfpga_pwr_domain_on", "socfpga_pwr_domain_off", "socfpga_pwr_domain_suspend",
              "socfpga_pwr_domain_on_finish", "socfpga_pwr_domain_suspend_finish", "socfpga_system_off",
              "socfpga_system_reset", "socfpga_system_reset2")
-    if cold_serial:
+    if worker_cpus and not cold_serial:
+        raise ValueError("worker CPUs require the cold serial profile")
+    if cold_serial and not worker_cpus:
         old = function(text, "socfpga_pwr_domain_on")
         # Denial precedes every reset/vector/power write and does not retire a
         # still-valid owner. This profile never grants a secondary CPU lifecycle.
@@ -113,7 +115,18 @@ def psci_source(text, cold_serial=False):
 """)
         names = names[1:]
     for name in names:
-        text, count = re.subn(r"(\b" + name + r"\([^;]*?\)\s*\{)", r"\1\n\tfes_nano_bridge_platform_invalidate();", text, count=1)
+        if cold_serial and worker_cpus and name == "socfpga_pwr_domain_on":
+            hook = ("\tif (fes_nano_platform_worker_cpu_authorized(mpidr) != 1) {\n"
+                    "\t\tfes_nano_bridge_platform_invalidate();\n"
+                    "\t\treturn PSCI_E_INTERN_FAIL;\n"
+                    "\t}")
+        elif cold_serial and worker_cpus and name in ("socfpga_pwr_domain_off", "socfpga_pwr_domain_on_finish"):
+            hook = ("\tif (fes_nano_platform_worker_cpu_self_authorized() != 1) {\n"
+                    "\t\tfes_nano_bridge_platform_invalidate();\n"
+                    "\t}")
+        else:
+            hook = "\tfes_nano_bridge_platform_invalidate();"
+        text, count = re.subn(r"(\b" + name + r"\([^;]*?\)\s*\{)", r"\1\n" + hook, text, count=1)
         if count != 1: raise ValueError("owned PSCI context changed: " + name)
     # A separate trusted held-lock entry must not recurse through PSCI's
     # ordinary invalidator or select the RSU branch. Preserve the cold path's
@@ -133,15 +146,42 @@ void fes_nano_platform_cold_reset_request(void)
 }
 #endif
 '''
-    return '#include "nano_bridge_platform.h"\n' + text
+    headers = '#include "nano_bridge_platform.h"\n'
+    if cold_serial and worker_cpus:
+        headers += '#include "nano_cold.h"\n'
+    return headers + text
 
 
-def psci_frontend_source(text):
+def psci_frontend_source(text, worker_cpus=False):
     old = function(text, "psci_cpu_on")
-    # The platform callback only permits SUCCESS/INTERN_FAIL, after PSCI has
-    # already set ON_PENDING. Deny here before validation, locks, bookkeeping
-    # or hardware. Both 32-bit and 64-bit CPU_ON dispatch through this function.
-    text = text.replace(old, """int psci_cpu_on(u_register_t target_cpu, uintptr_t entrypoint, u_register_t context_id)
+    if worker_cpus:
+        replacement = """int psci_cpu_on(u_register_t target_cpu, uintptr_t entrypoint, u_register_t context_id)
+{
+\tint rc;
+\tentry_point_info_t ep;
+
+\tif (!is_valid_mpidr(target_cpu))
+\t\treturn PSCI_E_INVALID_PARAMS;
+
+\trc = psci_validate_entry_point(&ep, entrypoint, context_id);
+\tif (rc != PSCI_E_SUCCESS)
+\t\treturn rc;
+
+\tif (fes_nano_platform_worker_cpu_on_admit(target_cpu) != 0)
+\t\treturn PSCI_E_DENIED;
+
+\treturn psci_cpu_on_start(target_cpu, &ep);
+}
+int fes_nano_cold_cpu_release_locked(void)
+{
+\treturn 1;
+}
+"""
+    else:
+        # The platform callback only permits SUCCESS/INTERN_FAIL, after PSCI has
+        # already set ON_PENDING. Deny here before validation, locks, bookkeeping
+        # or hardware. Both 32-bit and 64-bit CPU_ON dispatch through this function.
+        replacement = """int psci_cpu_on(u_register_t target_cpu, uintptr_t entrypoint, u_register_t context_id)
 {
 \t(void)target_cpu;
 \t(void)entrypoint;
@@ -152,7 +192,8 @@ int fes_nano_cold_cpu_release_locked(void)
 {
 \treturn 1;
 }
-""")
+"""
+    text = text.replace(old, replacement)
     return '#include "nano_cold.h"\n' + text
 
 
@@ -181,6 +222,7 @@ def cold_setup_source(text):
 
 
 def install(source, cold_profile=None, cold_header=None):
+    worker_cpus = bool(cold_profile.get('worker_cpus', False)) if cold_profile is not None else False
     rom_policy = rom_compile_policy(cold_profile)
     digest = nano_digest.install(source, cold_profile is not None and
                                 cold_profile.get('hps_configuration') is not None)
@@ -220,6 +262,8 @@ def install(source, cold_profile=None, cold_header=None):
         for name in ("nano_cold.c", "nano_cold_platform.c", "nano_sd_platform.c", "nano_smmu.c", "nano_fabric_stop.c", "nano_probe_stop.c", "nano_ddr_firewall.c", "nano_ddr_read.c", "nano_hps_io.c"):
             (source/'plat/intel/soc/common'/name).write_bytes((HERE/name).read_bytes())
         mk.write_text(mk.read_text()+"\nTF_CFLAGS += -DFES_NANO_COLD_SERIAL=1\nBL31_SOURCES += plat/intel/soc/common/nano_cold.c plat/intel/soc/common/nano_cold_platform.c plat/intel/soc/common/nano_sd_platform.c plat/intel/soc/common/nano_smmu.c plat/intel/soc/common/nano_fabric_stop.c plat/intel/soc/common/nano_probe_stop.c plat/intel/soc/common/nano_ddr_firewall.c plat/intel/soc/common/nano_ddr_read.c plat/intel/soc/common/nano_hps_io.c\n")
+        if worker_cpus:
+            mk.write_text(mk.read_text()+"\nTF_CFLAGS += -DFES_NANO_WORKER_CPUS=1\n")
         if cold_profile.get('usb_pio'):
             for name in ('nano_usb_board.h','nano_usb_boot.inc','nano_usb_composition.h'):
                 (include/name).write_bytes((HERE/name).read_bytes())
@@ -232,10 +276,10 @@ def install(source, cold_profile=None, cold_header=None):
             mk.write_text(mk.read_text() + '\n' + rom_policy['make_rules'])
         setup.write_text(cold_setup_source(setup.read_text()))
     psci = source / PSCI
-    psci.write_text(psci_source(psci.read_text(), cold_serial=cold_profile is not None))
+    psci.write_text(psci_source(psci.read_text(), cold_serial=cold_profile is not None, worker_cpus=worker_cpus))
     frontend = source / PSCI_FRONTEND
     if cold_profile is not None:
-        frontend.write_text(psci_frontend_source(frontend.read_text()))
+        frontend.write_text(psci_frontend_source(frontend.read_text(), worker_cpus=worker_cpus))
     nano_capability_profile.install(source,cold_profile)
     ram_binding = nano_firmware_ram.install(source, cold_profile) if cold_profile is not None else None
     import nano_firmware_mmu
@@ -268,5 +312,6 @@ def install(source, cold_profile=None, cold_header=None):
             "configuration_mailbox_observer": mailbox,
             "configuration_start_observer": start_trace,
             "secure_control_mmio": secure_mmio,
-            "secondary_release_locked": cold_profile is not None,
+            "secondary_release_locked": (cold_profile is not None and not worker_cpus),
+            "worker_cpus": worker_cpus,
             "expected_boot_state": "validated cold serial record or rejection; hardware unqualified" if cold_profile else "recognized owned service, NOT_READY"}

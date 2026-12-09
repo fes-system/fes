@@ -100,6 +100,9 @@ struct fes_nano_cold {
     struct fes_nano_cold_sample before;
     unsigned finish_stage;
     uint32_t sd_clock_before, reset_readback;
+    /* Authorized non-primary worker CPUs released after cold-boot proof.
+     * Mutated only under the BL31 platform lock for validated targets. */
+    uint32_t worker_cpu_mask;
 };
 uint32_t fes_nano_cold_checksum(const struct fes_nano_cold_record *);
 int fes_nano_cold_begin(struct fes_nano_cold *, struct fes_nano_cold_io,
@@ -109,6 +112,13 @@ int fes_nano_cold_finish(struct fes_nano_cold *, unsigned entry_verified,
 int fes_nano_cold_consume(struct fes_nano_cold *, const struct fes_nano_cold_record *,
                            struct fes_nano_cold_io, const uint8_t chain[32], uint64_t owner);
 int fes_nano_cold_owns(void *, uint64_t owner, uint64_t epoch);
+int fes_nano_cold_allow_worker_cpu(struct fes_nano_cold *, unsigned cpu);
+int fes_nano_cold_worker_cpu_authorized(const struct fes_nano_cold *, unsigned cpu);
+#if defined(FES_NANO_WORKER_CPUS) && FES_NANO_WORKER_CPUS
+int fes_nano_platform_worker_cpu_on_admit(uint64_t target_mpidr);
+int fes_nano_platform_worker_cpu_authorized(uint64_t target_mpidr);
+int fes_nano_platform_worker_cpu_self_authorized(void);
+#endif
 /* Trusted shared-master observation only. Sample the independent producer
  * bitmap between fresh cold samples, before the live USB containment audit.
  * The callback must be bounded/read-only; no NS argument supplies it. Publish

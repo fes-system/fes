@@ -18,22 +18,28 @@ static int sample(struct fes_nano_cold *s, struct fes_nano_cold_sample *v)
         s->io.read(s->io.context,FES_COLD_PCH_STATUS,&v->pch_status) ||
         s->io.read(s->io.context,FES_COLD_BOOT_CONFIG,&v->boot_config);
 }
-static int parked(const struct fes_nano_cold_sample *v, unsigned core)
+static int parked_with_workers(const struct fes_nano_cold_sample *v, unsigned core, uint32_t workers)
 {
-    if (core!=0 && core!=2) return 0;
-    const uint32_t spares=15U^(1U<<core), channel=1U<<(core+1);
+    if ((core!=0 && core!=2) || (workers & ~15U) || (workers & (1U<<core))) return 0;
+    const uint32_t allowed=(1U<<core)|workers, spares=15U^allowed, channel=1U<<(core+1);
+    const uint32_t worker_channels=(workers<<1) & FES_NANO_COLD_CPU_CHANNELS;
     /* SDM fresh entry parks non-boot CPUs. CPUINRESET is not a live bitmap:
      * the executing EL3 primary's bit can remain set. Require independent
      * boot selection, sole CPU power request/ack and untouched spare power
-     * controllers as well as their unreleased reset history. Zero PWRSTAT is
-     * a reset-default observation, not an invented universal power-off code.
-     * Actual MPIDR/EL checks are in the trusted SPL/BL31 adapters. */
+     * controllers as well as their unreleased reset history. When opt-in
+     * worker CPUs have been authorized post-boot, tolerate state changes only
+     * for those explicitly recorded worker bits/channels while continuing to
+     * fail if any unauthorized spare CPU leaves reset. */
     if (((v->boot_config & FES_NANO_COLD_BOOT_CORE)>>10)!=core ||
-        (v->cpus & spares)!=spares || (v->release & 15U) ||
-        (v->pch_request & FES_NANO_COLD_CPU_CHANNELS)!=channel ||
-        (v->pch_status & FES_NANO_COLD_CPU_CHANNELS)!=channel) return 0;
-    for (unsigned i=0;i<4;i++) if (i!=core && v->power[i]) return 0;
+        (v->cpus & spares)!=spares || (v->release & (15U & ~workers)) ||
+        ((v->pch_request & FES_NANO_COLD_CPU_CHANNELS) & ~worker_channels)!=channel ||
+        ((v->pch_status & FES_NANO_COLD_CPU_CHANNELS) & ~worker_channels)!=channel) return 0;
+    for (unsigned i=0;i<4;i++) if (!(allowed & (1U<<i)) && v->power[i]) return 0;
     return 1;
+}
+static int parked(const struct fes_nano_cold_sample *v, unsigned core)
+{
+    return parked_with_workers(v, core, 0U);
 }
 static int initial(const struct fes_nano_cold_sample *v, unsigned core)
 {
@@ -47,11 +53,19 @@ static int initial(const struct fes_nano_cold_sample *v, unsigned core)
         (v->per0 & FES_NANO_COLD_UNUSED) == FES_NANO_COLD_UNUSED &&
         (v->bridge & 15U) == 15U;
 }
+static int stable_with_workers(const struct fes_nano_cold_sample *a, const struct fes_nano_cold_sample *b,
+                               unsigned core, uint32_t workers)
+{
+    const uint32_t fixed_release=~(15U & workers);
+    return parked_with_workers(a,core,workers) && parked_with_workers(b,core,workers) &&
+        a->cause == b->cause && a->boot_kind==b->boot_kind &&
+        (a->release & fixed_release) == (b->release & fixed_release) &&
+        a->boot_config==b->boot_config &&
+        (a->bridge & 15U) == (b->bridge & 15U);
+}
 static int stable(const struct fes_nano_cold_sample *a, const struct fes_nano_cold_sample *b, unsigned core)
 {
-    return parked(a,core) && parked(b,core) && a->cause == b->cause && a->boot_kind==b->boot_kind &&
-        a->release == b->release && a->boot_config==b->boot_config &&
-        (a->bridge & 15U) == (b->bridge & 15U);
+    return stable_with_workers(a, b, core, 0U);
 }
 static int io_valid(struct fes_nano_cold_io io)
 { return io.read && io.write && io.barrier && io.wait; }
@@ -78,6 +92,7 @@ int fes_nano_cold_begin(struct fes_nano_cold *s, struct fes_nano_cold_io io,
     memset(&s->before,0,sizeof(s->before));
     s->finish_stage=FES_COLD_FINISH_NONE;
     s->sd_clock_before=s->reset_readback=0;
+    s->worker_cpu_mask=0;
     struct fes_nano_cold_record *r = &s->record;
     r->magic=FES_NANO_COLD_MAGIC; r->version=FES_NANO_COLD_VERSION; r->size=sizeof(*r); r->core=core;
     r->boot=(struct fes_nano_boot_record){.magic=FES_NANO_BOOT_MAGIC,.version=1,.size=sizeof(r->boot),
@@ -195,6 +210,7 @@ static int owned(struct fes_nano_cold *s,uint64_t owner,uint64_t epoch,
     if (!s || !s->valid || s->failed || owner!=s->record.boot.owner || epoch!=s->record.boot.epoch) return 0;
     struct fes_nano_cold_sample expected=s->record.last;
     unsigned control=s->control_expected,ddr=s->ddr_expected,core=s->record.core;
+    uint32_t workers=s->worker_cpu_mask;
     if (control > 1 || ddr > 1 || (ddr && !control)) return fail(s);
     if (control) expected.bridge &= ~FES_NANO_BRIDGES_CONTROL;
     if (ddr) expected.bridge &= ~8U;
@@ -202,7 +218,7 @@ static int owned(struct fes_nano_cold *s,uint64_t owner,uint64_t epoch,
         uint32_t released,after;
         struct fes_nano_cold_sample last;
         if (released_devices(s,&released) || (released & FES_NANO_COLD_SD_RESET) ||
-            owned_sample(s,&now,probe!=0) || !stable(&expected,&now,core) ||
+            owned_sample(s,&now,probe!=0) || !stable_with_workers(&expected,&now,core,workers) ||
             (now.per0 & FES_NANO_MASTER_RESET)!=(FES_NANO_MASTER_RESET & ~released)) return fail(s);
         if (!probe) {
             if (usb_contained(s,released)) return fail(s);
@@ -213,15 +229,16 @@ static int owned(struct fes_nano_cold *s,uint64_t owner,uint64_t epoch,
         if (error) {fail(s);return error<0 ? error : -1;}
         if (bits & ~FES_NANO_PRODUCERS_ALL) return fail(s);
         if (usb_contained(s,released) || released_devices(s,&after) || after!=released ||
-            owned_sample(s,&last,1) || !stable(&now,&last,core) ||
+            owned_sample(s,&last,1) || !stable_with_workers(&now,&last,core,workers) ||
             (last.per0 & FES_NANO_MASTER_RESET)!=(FES_NANO_MASTER_RESET & ~released) ||
             !s->valid || s->failed || owner!=s->record.boot.owner || epoch!=s->record.boot.epoch ||
             s->control_expected!=control || s->ddr_expected!=ddr || s->record.core!=core ||
+            s->worker_cpu_mask!=workers ||
             now.bridge!=last.bridge || now.per0!=last.per0) return fail(s);
         *observation=(struct fes_nano_cold_observation){last.bridge,last.per0,bits};
         return 1;
     }
-    if (sample(s,&now) || !stable(&expected,&now,core) ||
+    if (sample(s,&now) || !stable_with_workers(&expected,&now,core,workers) ||
         (now.per0 & FES_NANO_MASTER_RESET) != FES_NANO_MASTER_RESET) return fail(s);
     return 1;
 }
@@ -282,6 +299,7 @@ static int device_scope(struct fes_nano_cold *s, uint64_t owner,
     if (!s || !s->valid || s->failed || active > 1 ||
         owner != s->record.boot.owner || epoch != s->record.boot.epoch) return -1;
     unsigned control=s->control_expected,ddr=s->ddr_expected,core=s->record.core;
+    uint32_t workers=s->worker_cpu_mask;
     if (s->devices_bound) {
         uint32_t owned,released,after;
         struct fes_nano_cold_sample expected=s->record.last;
@@ -296,31 +314,33 @@ static int device_scope(struct fes_nano_cold *s, uint64_t owner,
         if (s->control_expected) expected.bridge &= ~FES_NANO_BRIDGES_CONTROL;
         if (s->ddr_expected) expected.bridge &= ~8U;
         uint32_t per0=FES_NANO_MASTER_RESET & ~released;
-        if (owned_sample(s,&first,observe!=0) || !stable(&expected,&first,s->record.core) ||
+        if (owned_sample(s,&first,observe!=0) || !stable_with_workers(&expected,&first,s->record.core,workers) ||
             (first.per0 & FES_NANO_MASTER_RESET)!=per0 ||
             (mask==FES_NANO_COLD_SD_RESET && usb_contained(s,released))) return fail(s);
         if (observe) {
             if (observe(context) ||
                 released_devices(s,&after) || after!=owned ||
-                owned_sample(s,&last,1) || !stable(&first,&last,s->record.core) ||
+                owned_sample(s,&last,1) || !stable_with_workers(&first,&last,s->record.core,workers) ||
                 (last.per0 & FES_NANO_MASTER_RESET)!=per0 ||
                 !s->valid || s->failed || owner!=s->record.boot.owner ||
                 epoch!=s->record.boot.epoch || s->control_expected!=control ||
-                s->ddr_expected!=ddr || s->record.core!=core) return fail(s);
+                s->ddr_expected!=ddr || s->record.core!=core ||
+                s->worker_cpu_mask!=workers) return fail(s);
         }
         return 0;
     }
     if (s->control_expected || s->ddr_expected) return -1;
     uint32_t expected = FES_NANO_MASTER_RESET & ~(active ? mask : 0U);
-    if (owned_sample(s,&first,observe!=0) || !stable(&s->record.last, &first, s->record.core) ||
+    if (owned_sample(s,&first,observe!=0) || !stable_with_workers(&s->record.last, &first, s->record.core, workers) ||
         (first.per0 & FES_NANO_MASTER_RESET) != expected) return fail(s);
     if (observe) {
         if (observe(context) ||
-            owned_sample(s,&last,1) || !stable(&first, &last, s->record.core) ||
+            owned_sample(s,&last,1) || !stable_with_workers(&first, &last, s->record.core, workers) ||
             (last.per0 & FES_NANO_MASTER_RESET) != expected ||
             !s->valid || s->failed || owner!=s->record.boot.owner ||
             epoch!=s->record.boot.epoch || s->control_expected!=control ||
-            s->ddr_expected!=ddr || s->record.core!=core) return fail(s);
+            s->ddr_expected!=ddr || s->record.core!=core ||
+            s->worker_cpu_mask!=workers) return fail(s);
     }
     return 0;
 }
@@ -359,8 +379,21 @@ int fes_nano_cold_consume(struct fes_nano_cold *s, const struct fes_nano_cold_re
         (r->last.per0 & FES_NANO_MASTER_RESET)!=FES_NANO_MASTER_RESET ||
         (r->sd_before & FES_NANO_COLD_SD_BUSY) || (r->sd_after & FES_NANO_COLD_SD_BUSY) ||
         (r->sd_mode & 1U) || (r->sd_clock & 4U)) return fail(s);
-    s->io=io; s->record=*r; s->valid=1;
+    s->io=io; s->record=*r; s->valid=1; s->worker_cpu_mask=0;
     return fes_nano_cold_owns(s,owner,r->boot.epoch)==1 ? 0 : fail(s);
+}
+int fes_nano_cold_allow_worker_cpu(struct fes_nano_cold *s, unsigned cpu)
+{
+    if (!s || !s->valid || s->failed || cpu > 3 || cpu == s->record.core) return -1;
+    if (fes_nano_cold_owns(s,s->record.boot.owner,s->record.boot.epoch)!=1) return -1;
+    s->worker_cpu_mask|=(1U<<cpu);
+    (s->io.barrier)(s->io.context);
+    return 0;
+}
+int fes_nano_cold_worker_cpu_authorized(const struct fes_nano_cold *s, unsigned cpu)
+{
+    return s && s->valid && !s->failed && cpu < 4 && cpu != s->record.core &&
+        ((s->worker_cpu_mask & (1U<<cpu)) != 0);
 }
 int fes_nano_cold_quiesce(void *p, uint32_t producers)
 {

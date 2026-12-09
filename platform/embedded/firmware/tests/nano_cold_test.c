@@ -380,5 +380,69 @@ int main(void)
         if(mutation)bad.checksum=fes_nano_cold_checksum(&bad);
         assert(fes_nano_cold_consume(&target,&bad,ops(&h),chain,17)<0);cases++;
     }
+    /* Opt-in worker CPU authorization: cold boot still enforces all secondaries
+     * parked; once post-boot worker admission authorizes cpu2/cpu3, those CPUs
+     * can leave reset / transition ON<->OFF while unauthorized cpu1 still fails. */
+    {
+        struct hw h;init(&h,0);struct fes_nano_cold spl={0},bl31={0};struct fes_nano_cold_record r;
+        assert(!fes_nano_cold_begin(&spl,ops(&h),chain,17,7,0));
+        assert(!fes_nano_cold_finish(&spl,1,&r));
+        assert(!fes_nano_cold_consume(&bl31,&r,ops(&h),chain,17));
+        assert(fes_nano_cold_allow_worker_cpu(0,2)<0);
+        assert(fes_nano_cold_allow_worker_cpu(&bl31,0)<0);
+        assert(fes_nano_cold_allow_worker_cpu(&bl31,4)<0);
+        assert(!fes_nano_cold_worker_cpu_authorized(&bl31,0));
+        assert(!fes_nano_cold_worker_cpu_authorized(&bl31,2));
+        assert(!fes_nano_cold_allow_worker_cpu(&bl31,2));
+        assert(!fes_nano_cold_worker_cpu_authorized(&bl31,0));
+        assert(!fes_nano_cold_worker_cpu_authorized(&bl31,1));
+        assert(fes_nano_cold_worker_cpu_authorized(&bl31,2)==1);
+        assert(!fes_nano_cold_worker_cpu_authorized(&bl31,3));
+        assert(!fes_nano_cold_worker_cpu_authorized(&bl31,4));
+        /* Cold-boot consume must still reject unparked workers at boot. */
+        struct fes_nano_cold bad_boot={0};
+        struct hw unparked=h;unparked.r[FES_COLD_CPUS]&=~4U;unparked.r[FES_COLD_RELEASE]|=4U;
+        assert(fes_nano_cold_consume(&bad_boot,&r,ops(&unparked),chain,17)<0);
+        /* Authorized cpu2 boots up, then transitions OFF and back ON, and cpu3 joins. */
+        h.r[FES_COLD_CPUS]&=~4U;h.r[FES_COLD_RELEASE]|=4U;
+        h.r[FES_COLD_PCH_REQUEST]|=8U;h.r[FES_COLD_PCH_STATUS]|=8U;h.r[FES_COLD_CPU2_POWER]=0x90000021U;
+        assert(fes_nano_cold_owns(&bl31,17,7)==1);
+        assert(!fes_nano_cold_sd_scope(&bl31,17,7,0));
+        assert(!fes_nano_cold_usb_scope(&bl31,17,7,0));
+        assert(!fes_nano_cold_allow_worker_cpu(&bl31,3));
+        assert(fes_nano_cold_worker_cpu_authorized(&bl31,3)==1);
+        h.r[FES_COLD_CPUS]&=~8U;h.r[FES_COLD_RELEASE]|=8U;
+        h.r[FES_COLD_PCH_REQUEST]|=16U;h.r[FES_COLD_PCH_STATUS]|=16U;h.r[FES_COLD_CPU3_POWER]=0x90000021U;
+        assert(fes_nano_cold_owns(&bl31,17,7)==1);
+        /* Authorized cpu2 powers down while ownership stays valid. */
+        h.r[FES_COLD_PCH_REQUEST]&=~8U;h.r[FES_COLD_PCH_STATUS]&=~8U;h.r[FES_COLD_CPU2_POWER]=0U;
+        assert(fes_nano_cold_owns(&bl31,17,7)==1);
+        /* Control open/close while worker CPUs 2 & 3 are running. */
+        assert(!fes_nano_cold_control_target(&bl31,17,7,1));h.r[FES_COLD_BRG]=13;
+        assert(fes_nano_cold_owns(&bl31,17,7)==1);
+        assert(!fes_nano_cold_control_target(&bl31,17,7,0));h.r[FES_COLD_BRG]=15;
+        assert(fes_nano_cold_owns(&bl31,17,7)==1);
+        cases++;
+        /* Any unauthorized CPU (cpu1) leaving reset or touching pch/power still fails forever. */
+        for(unsigned fault=0;fault<5;fault++) {
+            struct hw f=h;struct fes_nano_cold s2={0};struct fes_nano_cold_record r2;
+            init(&f,0);
+            assert(!fes_nano_cold_begin(&s2,ops(&f),chain,17,7,0)&&!fes_nano_cold_finish(&s2,1,&r2));
+            struct fes_nano_cold b2={0};
+            assert(!fes_nano_cold_consume(&b2,&r2,ops(&f),chain,17));
+            assert(!fes_nano_cold_allow_worker_cpu(&b2,2));
+            switch(fault) {
+            case 0:f.r[FES_COLD_CPUS]&=~2U;break;
+            case 1:f.r[FES_COLD_RELEASE]|=2U;break;
+            case 2:f.r[FES_COLD_PCH_REQUEST]|=4U;break;
+            case 3:f.r[FES_COLD_PCH_STATUS]|=4U;break;
+            case 4:f.r[FES_COLD_CPU1_POWER]=0x90000021U;break;
+            }
+            assert(fes_nano_cold_owns(&b2,17,7)!=1);
+            assert(fes_nano_cold_sd_scope(&b2,17,7,0)<0);
+            assert(fes_nano_cold_allow_worker_cpu(&b2,3)<0);
+            cases++;
+        }
+    }
     printf("PASS %u actual cold/PIO ownership cases; register model only\n",cases);
 }
