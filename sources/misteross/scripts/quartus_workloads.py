@@ -14,6 +14,9 @@ from pathlib import Path
 import subprocess
 import tomllib
 
+# Install Quartus' audit hook before this module handles classified commands.
+from scripts import quartus_tools as _quartus_tools  # noqa: F401, E402
+
 ROOT = Path(__file__).resolve().parents[1]
 MEASUREMENTS = ROOT / "scripts" / "quartus-workload-measurements.toml"
 SCHEMA_VERSION = 1
@@ -22,6 +25,7 @@ IDENTITY_CLASS = "identity-probe"
 MEASURED_FIT_CLASS = "measured-fit"
 GROWN_CLASS = "observed-growth"
 GIB_KIB = 1024 * 1024
+MEASUREMENT_LEDGER = b"sources/misteross/scripts/quartus-workload-measurements.toml"
 
 
 def _full(peak_gib: int, reason: str, workload_class: str = FULL_CLASS) -> dict:
@@ -38,16 +42,29 @@ def _command_digest(command: list[str]) -> str:
 def _source_tree(repo: Path, revision: str) -> str | None:
     try:
         # A caller-supplied commit does not prove that the files the compiler
-        # will read are clean. Refuse reduced classes for any dirty source tree.
+        # will read are clean. The ledger contains observations about a source
+        # tree, so exclude it from both this check and the input identity.
         dirty = subprocess.run(
             ["git", "-C", str(repo), "status", "--porcelain", "--untracked-files=all",
-             "--", "sources/misteross"],
+             "--", "sources/misteross",
+             ":(exclude)sources/misteross/scripts/quartus-workload-measurements.toml"],
             text=True, capture_output=True, check=False)
         if dirty.returncode or dirty.stdout.strip():
             return None
-        return subprocess.check_output(
-            ["git", "-C", str(repo), "rev-parse", f"{revision}:sources/misteross"],
-            text=True, stderr=subprocess.DEVNULL).strip()
+        entries = subprocess.check_output(
+            ["git", "-C", str(repo), "ls-tree", "-r", "-z", revision,
+             "--", "sources/misteross"], stderr=subprocess.DEVNULL).split(b"\0")
+        build_entries = []
+        for entry in entries:
+            if not entry:
+                continue
+            metadata, path = entry.split(b"\t", 1)
+            if path != MEASUREMENT_LEDGER:
+                build_entries.append(metadata + b"\t" + path)
+        if not build_entries:
+            return None
+        payload = b"\0".join(sorted(build_entries))
+        return hashlib.sha256(payload).hexdigest()
     except (OSError, subprocess.CalledProcessError):
         return None
 

@@ -3,6 +3,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from unittest import mock
 
@@ -13,6 +14,36 @@ from scripts import quartus_workloads as workloads  # noqa: E402
 
 
 class WorkloadClassificationTests(unittest.TestCase):
+    @staticmethod
+    def _repo():
+        temporary = tempfile.TemporaryDirectory()
+        repo = Path(temporary.name)
+        source = repo / "sources/misteross"
+        source.mkdir(parents=True)
+        (source / "project.qsf").write_text("set_global_assignment -name FAMILY Agilex 5\n")
+        ledger = source / "scripts/quartus-workload-measurements.toml"
+        ledger.parent.mkdir(parents=True)
+        ledger.write_text("schema_version = 1\n")
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        subprocess.run(["git", "-C", str(repo), "config", "user.email", "test@example.invalid"], check=True)
+        subprocess.run(["git", "-C", str(repo), "config", "user.name", "test"], check=True)
+        subprocess.run(["git", "-C", str(repo), "add", "sources/misteross"], check=True)
+        subprocess.run(["git", "-C", str(repo), "commit", "-qm", "initial inputs"], check=True)
+        return temporary, repo, source, ledger
+
+    @staticmethod
+    def _commit(repo, message):
+        subprocess.run(["git", "-C", str(repo), "add", "sources/misteross"], check=True)
+        subprocess.run(["git", "-C", str(repo), "commit", "-qm", message], check=True)
+
+    @staticmethod
+    def _fit(command, tree):
+        return {"id": "test-fit", "edition": "pro", "source_tree": tree,
+                "command_sha256": workloads._command_digest(command),
+                "measured_peak_kib": 6 * workloads.GIB_KIB,
+                "headroom_kib": 2 * workloads.GIB_KIB,
+                "source": "synthetic reproducibility fixture"}
+
     def test_exact_identity_probe_uses_recorded_peak_plus_headroom(self):
         result = workloads.classify(["quartus_sh", "--version"], "pro", 26)
 
@@ -66,6 +97,69 @@ class WorkloadClassificationTests(unittest.TestCase):
                 stale_revision = workloads.classify(command, "pro", 26, repo=repo, revision=commit)
                 self.assertEqual((stale_revision["class"], stale_revision["reserved_peak_gib"]),
                                  ("full-pro", 26))
+
+    def test_committed_ledger_entry_preserves_identity_and_enables_recorded_fit(self):
+        temporary, repo, _source, ledger = self._repo()
+        with temporary:
+            command = ["python3", "scripts/fit_i386_device.py", "--device", "de25", "--design", "machine"]
+            recorded_tree = workloads._source_tree(repo, "HEAD")
+            record = self._fit(command, recorded_tree)
+            ledger.write_text(
+                "schema_version = 1\n\n[[fit_measurements]]\n"
+                f'id = "{record["id"]}"\nedition = "pro"\n'
+                f'source_tree = "{record["source_tree"]}"\n'
+                f'command_sha256 = "{record["command_sha256"]}"\n'
+                f'measured_peak_kib = {record["measured_peak_kib"]}\n'
+                f'headroom_kib = {record["headroom_kib"]}\n')
+            self._commit(repo, "record reproducible fit")
+
+            self.assertEqual(workloads._source_tree(repo, "HEAD"), recorded_tree)
+            self.assertEqual(tomllib.loads(ledger.read_text())["fit_measurements"][0]["source_tree"], recorded_tree)
+            real_measurement_rows = workloads._measurement_rows
+            with mock.patch.object(workloads, "_measurement_rows",
+                                   side_effect=lambda: real_measurement_rows(ledger)):
+                result = workloads.classify(command, "pro", 26, repo=repo)
+
+            self.assertEqual((result["class"], result["reserved_peak_gib"]), ("measured-fit", 8))
+
+    def test_tracked_edits_added_sources_and_untracked_sources_refuse_fit_class(self):
+        temporary, repo, source, _ledger = self._repo()
+        with temporary:
+            command = ["build-fit"]
+            baseline = workloads._source_tree(repo, "HEAD")
+            record = self._fit(command, baseline)
+            with mock.patch.object(workloads, "_measurement_rows", return_value=[record]):
+                project = source / "project.qsf"
+                project.write_text("dirty tracked build input\n")
+                self.assertIsNone(workloads._source_tree(repo, "HEAD"))
+                self.assertEqual(workloads.classify(command, "pro", 26, repo=repo)["class"], "full-pro")
+
+                project.write_text("set_global_assignment -name FAMILY Agilex 5\n")
+                (source / "new-build-input.tcl").write_text(
+                    "set_global_assignment -name OPTIMIZATION_MODE SPEED\n")
+                self._commit(repo, "add build input")
+                changed_tree = workloads._source_tree(repo, "HEAD")
+                self.assertNotEqual(changed_tree, baseline)
+                self.assertEqual(workloads.classify(command, "pro", 26, repo=repo)["class"], "full-pro")
+
+                (source / "local-untracked.qsf").write_text("untracked build input\n")
+                self.assertIsNone(workloads._source_tree(repo, "HEAD"))
+                self.assertEqual(workloads.classify(command, "pro", 26, repo=repo)["class"], "full-pro")
+
+    def test_dirty_ledger_is_ignored_but_dirty_other_source_refuses_fit(self):
+        temporary, repo, source, ledger = self._repo()
+        with temporary:
+            command = ["build-fit"]
+            tree = workloads._source_tree(repo, "HEAD")
+            record = self._fit(command, tree)
+            with mock.patch.object(workloads, "_measurement_rows", return_value=[record]):
+                ledger.write_text("uncommitted ledger edit\n")
+                self.assertEqual(workloads._source_tree(repo, "HEAD"), tree)
+                self.assertEqual(workloads.classify(command, "pro", 26, repo=repo)["class"], "measured-fit")
+
+                (source / "local-build-change.sv").write_text("dirty source\n")
+                self.assertIsNone(workloads._source_tree(repo, "HEAD"))
+                self.assertEqual(workloads.classify(command, "pro", 26, repo=repo)["class"], "full-pro")
 
     def test_peak_at_or_above_full_pro_estimate_stays_full(self):
         record = {"id": "large-fit", "edition": "pro", "source_tree": "tree",

@@ -218,9 +218,23 @@ The host file's peak_rss_gib remains the conservative full-build peak on
 the machine where the file is installed; otherwise HOST_PEAK_RSS_GIB in
 quartus_tools.py. Exact direct Quartus version probes use the recorded
 identity measurement in quartus-workload-measurements.toml plus headroom.
-Fits use a smaller class only when both the exact source tree and canonical
-command digest match a recorded measurement. Unknown, changed, and stale
-workloads use the full configured Pro peak. Missing, stale, or incompatible
+Fits use a smaller class only when both the exact build-input identity and
+canonical command digest match a recorded measurement. The identity is a
+SHA-256 of the sorted `git ls-tree -r` entries under `sources/misteross`,
+excluding `scripts/quartus-workload-measurements.toml`. The ledger stores
+observations about those inputs and is not read by the build. The working tree
+must be clean for every other tracked and untracked path under
+`sources/misteross`; a dirty ledger alone is allowed. To record a fit, first
+commit the build inputs and compute the identity from a clean checkout before
+adding the row, for example from `sources/misteross/`:
+
+```sh
+python3 -c 'from pathlib import Path; from scripts.quartus_workloads import _source_tree; print(_source_tree(Path("../..").resolve(), "HEAD"))'
+```
+
+Copy that value into `source_tree` in the measurement row. Committing or editing
+the ledger does not change it. Unknown, changed, and stale workloads use the
+full configured Pro peak. Missing, stale, or incompatible
 holder metadata is also charged at full peak. Each active lease publishes its
 verified class and reservation beside the slot lock; process identity and start
 time bind that record to the lock holder. An idle
