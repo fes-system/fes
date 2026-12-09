@@ -499,6 +499,17 @@ module fes_aica_boot_wet #(parameter bit MIX_AUDIO = 0, WET_DSP = 0, WAVE_SERVIC
         end
     end
 
+    // Stage only the offered CPU address in IDLE. If the mixer wins, its
+    // own address drives MIX_WAVE and the CPU offer is not acknowledged.
+    // The next actual CPU grant captures its then-current address again.
+    // Keep ownership, masks and write data under the original arbitration.
+    always_ff @(posedge clk) begin
+        if (!reset && state == IDLE && (arm_valid || g2_request)) begin
+            if (select_arm) access_address <= arm_address[20:0];
+            else access_address <= g2_address[20:0];
+        end
+    end
+
     always_ff @(posedge clk) begin
         if (reset) begin
             state <= CLEAR;
@@ -520,14 +531,12 @@ module fes_aica_boot_wet #(parameter bit MIX_AUDIO = 0, WET_DSP = 0, WAVE_SERVIC
                     arm_owner <= select_arm;
                     last_arm <= select_arm;
                     if (select_arm) begin
-                        access_address <= arm_address[20:0];
                         arm_access_size <= arm_size;
                         write_access <= arm_write;
                         lanes <= arm_lanes;
                         data <= arm_data;
                         state <= arm_address[23] ? REGISTERS : WAVE;
                     end else begin
-                        access_address <= g2_address[20:0];
                         write_access <= g2_write;
                         lanes <= g2_mask;
                         data <= g2_wdata;

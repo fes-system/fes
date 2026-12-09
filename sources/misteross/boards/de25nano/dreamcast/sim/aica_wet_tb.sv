@@ -36,6 +36,7 @@ module aica_wet_test_channel #(parameter bit WET = 1, parameter int PASSIVE_BOUN
     wire [15:0] wet_ef0;
     wire read_launch, host_valid, finish_pulse, sample_ready, dsp_pending;
     wire passive_held, sample_begin, raw_pcm_valid;
+    wire dormant_address_checked;
     bit synthetic_tick, passive_score, block_publish;
     int passive_frames, held_while_begin;
     if (WET) begin : opt_in
@@ -57,6 +58,41 @@ module aica_wet_test_channel #(parameter bit WET = 1, parameter int PASSIVE_BOUN
         assign passive_held=dut.wet_audio.finish_held && !dut.wet_audio.held_wet;
         assign sample_begin=dut.wet_begin;
         assign raw_pcm_valid=dut.dry_pcm_valid;
+        if (PASSIVE_BOUNDARY == 0) begin : check_dormant_address
+            bit complete;
+            assign dormant_address_checked = complete;
+            // A G2 write arrives on a genuine voice miss. The voice wins
+            // without using or acknowledging the newly staged address. After the mixer
+            // releases, the G2 write must use its own unmodified payload.
+            initial begin
+                wait(!reset);
+                do @(negedge clk); while (!(dut.state == 1 && dut.mixer_request &&
+                                           !dut.last_mixer && !g2_valid && !dut.arm_valid));
+                force g2_valid = 1'b1;
+                force g2_write = 1'b1;
+                force g2_address = 29'h09abc34;
+                force g2_mask = 4'b0011;
+                force g2_wdata = 32'h12345678;
+                @(negedge clk);
+                assert(dut.wave_voice_owned && !g2_ready && !wave_write &&
+                       wave_word==dut.mixer_word && dut.access_address==21'h1abc34)
+                  else $fatal(1,"dormant G2 staging changed the winning voice transaction");
+                do @(negedge clk); while (!wave_valid || !wave_write);
+                assert(wave_word==19'h6af0d && wave_mask==4'b0011 && wave_wdata==32'h12345678)
+                  else $fatal(1,"deferred G2 write changed address, mask or data");
+                do @(negedge clk); while (!g2_ready);
+                @(negedge clk);
+                release g2_valid;
+                release g2_write;
+                release g2_address;
+                release g2_mask;
+                release g2_wdata;
+                $display("PASS dormant G2 staging preserves voice arbitration and deferred write");
+                complete = 1;
+            end
+        end else begin : no_dormant_address_check
+            assign dormant_address_checked = 1'b1;
+        end
         if(PASSIVE_BOUNDARY != 0) begin : compressed_tick
             // Compress only the gap between two real mixer transactions
             // to hit the same timing as a late SDRAM-bound passive frame.
@@ -83,6 +119,7 @@ module aica_wet_test_channel #(parameter bit WET = 1, parameter int PASSIVE_BOUN
             .main_irq(),.arm_reset(),.arm_fault(),.arm_pc(),.arm_fault_op(),.arm_mailbox(),
             .pcm_valid,.pcm_overrun,.pcm_left,.pcm_right,.wet_ready,.wet_done,.wet_fault,.wet_overrun,.wet_ef0);
         assign {read_launch,host_valid,finish_pulse,sample_ready,dsp_pending,passive_held,sample_begin,raw_pcm_valid}=8'b0;
+        assign dormant_address_checked = 1'b1;
     end
 
     int frames, collisions, faults, samples;
@@ -272,6 +309,8 @@ module aica_wet_test_channel #(parameter bit WET = 1, parameter int PASSIVE_BOUN
         @(negedge clk);score=0;
         assert(frames==16 && collisions==(WET ? 16 : 0) && samples==(WET ? 16 : 0));
         end
+        assert (dormant_address_checked)
+          else $fatal(1,"dormant G2 staging scenario did not complete");
         passed=1;
     end
 endmodule
