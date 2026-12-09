@@ -28,6 +28,9 @@ module pcp5_system_exec (
     input logic [127:0] insn_arriving_line,
     input logic front_block, fetch_invalidate,
     output logic [4:0] fetch_required,
+    // The fast head will transfer to this line of the page of fetch_addr.
+    output logic fetch_target_valid,
+    output logic [7:0] fetch_target,
     // mem_fetch_hold marks a request whose owner still decodes from the
     // fetched head. speculative marks a fetch PC ahead of the committed one.
     output logic mem_valid, mem_write, mem_write_intent, mem_lock, mem_user, mem_fetch_hold, speculative,
@@ -459,6 +462,8 @@ module pcp5_system_exec (
                                insn_locked ? insn_held_count != boot_count :
                                insn_full ? boot_count != 5'd16 : head_line_count != boot_count;
 `endif
+    logic flat_target_valid;
+    assign fetch_target_valid = flat_active && flat_target_valid;
     assign fetch_required = flat_active ? (front_visible && flat_need <= front_room ? flat_need : 5'd0) : scalar_need;
     always_ff @(posedge clk) begin
         if (reset || flat_active) begin
@@ -524,7 +529,7 @@ module pcp5_system_exec (
         .packet_pair(flat_pair),.packet_fp(flat_fp),.packet_fp_length(flat_fp_length),
         .registered_fp_geometry(selected_fp_geometry),
         .insn_count(allow_fast_head && !shadow_packet ? fast_count : 5'd0),.fp_decode_count,
-        .packet_admit(front_visible && allow_fast_head && !shadow_packet),.fetch_required(flat_need),.pc(flat_fetch),.commit_pc(flat_commit),
+        .packet_admit(front_visible && allow_fast_head && !shadow_packet),.fetch_required(flat_need),.fetch_target_valid(flat_target_valid),.fetch_target,.pc(flat_fetch),.commit_pc(flat_commit),
         .mem_valid(flat_mem),.mem_write(flat_store),.mem_addr(flat_addr),.mem_wdata(flat_wdata),.mem_be(flat_be),.mem_span(flat_span),
         .mem_announce(flat_announce),.mem_announce_write,.mem_announce_addr(flat_announce_addr),.mem_announce_be,
         .mem_announce_pair(flat_announce_pair),.mem_announce_second,.mem_second_wdata,.mem_pair_done,.mem_second_rdata,

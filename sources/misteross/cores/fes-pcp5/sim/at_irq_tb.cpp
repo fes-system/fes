@@ -424,7 +424,8 @@ void paged_packet_line_crossing() {
     // Each pass after the first finds every line in the instruction cache.
     // The line after the next is read while pc is still a line short of it,
     // and completes the packet after a single instruction as it arrives.
-    check(retired_at[third]-retired_at[second]==12,
+    std::cout<<"warm line-crossing pass: "<<retired_at[third]-retired_at[second]<<" clocks\n";
+    check(retired_at[third]-retired_at[second]==11,
           "a warm packet waited more than a clock for the line after the next");
 }
 
@@ -447,10 +448,100 @@ void paged_packet_redirect_crossing() {
     }
     check(m.cpu.stopped && m.cpu.stop_reason==1 && retired_at.size()==1+passes*body && !m.reg(1) &&
           m.reg(0)==0x12345678,"redirected line-crossing move retired the wrong instructions");
-    // The target's line is read on the clock after the jump is taken, and
-    // the line after it on the next. Each reaches the packet as it arrives.
-    check(retired_at[1+2*body+1]-retired_at[1+2*body]==4,
+    // The target's line is read on the clock the jump is taken, and the
+    // line after it on the next. Each reaches the packet as it arrives.
+    std::cout<<"warm branch target: "<<retired_at[1+2*body+1]-retired_at[1+2*body]<<" clocks\n";
+    check(retired_at[1+2*body+1]-retired_at[1+2*body]==3,
           "a warm branch target waited for more than the two reads of its lines");
+}
+
+// A store into the line a transfer is about to reach, through the code's
+// own address or a writable alias of it, a varying number of clocks before
+// the transfer. The target's line is resident from an earlier visit, and
+// fetch reads it as decode names it, so the visit after the store must
+// still see the stored byte.
+void paged_target_store(unsigned kind, bool alias, unsigned lead, unsigned gap, unsigned target_offset) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000;
+    const unsigned target=start+0x80+target_offset;
+    paged_packet_entry(m,start);
+    std::vector<uint8_t> code={0xbc,0,0x78,0,0,0xb2,2,0xbe};       // MOV ESP,7800h; MOV DL,2; MOV ESI,imm32
+    const unsigned stored=(alias ? 0x6000 : start)+0x81+target_offset;
+    for (unsigned n=0;n<4;++n) code.push_back(uint8_t(stored>>(8*n)));
+    const auto rel32=[&](uint8_t opcode) {
+        code.push_back(opcode);
+        const unsigned rel=target-(start+code.size()+4);
+        for (unsigned n=0;n<4;++n) code.push_back(uint8_t(rel>>(8*n)));
+    };
+    rel32(0xe8);                                                   // CALL target: EAX=1
+    for (unsigned n=0;n<lead;++n) code.push_back(0x90);
+    if (kind!=0) {                                                 // MOV EDI,back; PUSH EDI
+        code.push_back(0xbf);
+        const unsigned at=code.size();
+        code.insert(code.end(),{0,0,0,0,0x57});
+        const unsigned back=start+code.size()+2+gap+(kind==1 ? 5 : 2);
+        for (unsigned n=0;n<4;++n) code[at+n]=uint8_t(back>>(8*n));
+    }
+    code.insert(code.end(),{0x88,0x16});                           // MOV [ESI],DL
+    for (unsigned n=0;n<gap;++n) code.push_back(0x90);
+    if (kind==0) rel32(0xe8);                                      // CALL target
+    else if (kind==1) rel32(0xe9);                                 // JMP target
+    else { code.push_back(0xeb); code.push_back(uint8_t(target-(start+code.size()+1))); }
+    code.push_back(0xf4);
+    check(code.size()<=0x80 && (kind!=2 || target-(start+code.size()-1)<0x80),"target store fixture does not fit");
+    std::copy(code.begin(),code.end(),m.ram.begin()+start);
+    m.put(target,{0xb8,1,0,0,0,0xc3});                             // MOV EAX,1; RET
+    for (unsigned clock=0;clock<2000 && !m.cpu.stopped;++clock) m.tick();
+    if (!(m.cpu.stopped && m.cpu.stop_reason==1 && m.cpu.pc==start+code.size()-1 && m.reg(0)==2 && m.reg(4)==0x7800)) {
+        std::cerr<<"target store kind "<<kind<<" alias "<<alias<<" lead "<<lead<<" gap "<<gap<<" offset "<<target_offset
+                 <<" eax "<<m.reg(0)<<"\n";
+        check(false,"a transfer reached its target without the byte just stored there");
+    }
+}
+// A transfer whose own bytes run into a line not yet fetched still gets
+// that line: naming its target never displaces a line the head needs.
+void paged_straddling_transfer(unsigned kind, unsigned offset, bool backward) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3100;
+    const unsigned target=backward ? start-0x40 : start+0x60;
+    paged_packet_entry(m,start);
+    std::vector<uint8_t> code={0xbc,0,0x78,0,0,0xb9,3,0,0,0};       // MOV ESP,7800h; MOV ECX,3
+    while (code.size()<offset) code.push_back(0x90);
+    const unsigned loop=start+code.size();
+    if (kind==2) code.insert(code.end(),{0x49,0x0f,0x85});         // DEC ECX; JNZ target
+    else code.push_back(kind==0 ? 0xe9 : 0xe8);                    // JMP or CALL target
+    const unsigned rel=target-(start+code.size()+4);
+    for (unsigned n=0;n<4;++n) code.push_back(uint8_t(rel>>(8*n)));
+    code.push_back(0xf4);
+    std::copy(code.begin(),code.end(),m.ram.begin()+start);
+    // The target counts a visit and, for the conditional form, returns to
+    // the branch until it falls through.
+    std::vector<uint8_t> body={0x40};                              // INC EAX
+    if (kind==2) {
+        body.push_back(0xe9);
+        const unsigned back=loop-(target+body.size()+4);
+        for (unsigned n=0;n<4;++n) body.push_back(uint8_t(back>>(8*n)));
+    } else body.push_back(0xf4);
+    std::copy(body.begin(),body.end(),m.ram.begin()+target);
+    for (unsigned clock=0;clock<3000 && !m.cpu.stopped;++clock) m.tick();
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && m.reg(0)==(kind==2 ? 2u : 1u) &&
+          m.cpu.pc==(kind==2 ? start+code.size()-1 : target+1),
+          "a transfer running into an unfetched line did not complete");
+}
+void paged_straddling_transfers() {
+    for (unsigned kind=0;kind<3;++kind)
+        for (unsigned offset=10;offset<16;++offset)
+            for (bool backward : {false,true}) paged_straddling_transfer(kind,offset,backward);
+}
+
+void paged_target_stores() {
+    for (unsigned kind=0;kind<3;++kind)
+        for (bool alias : {false,true})
+            for (unsigned lead=0;lead<4;++lead)
+                for (unsigned gap=0;gap<6;++gap)
+                    for (unsigned offset : {0u,0xdu}) paged_target_store(kind,alias,lead,gap,offset);
 }
 
 void paged_packet_branch(bool taken, bool split) {
@@ -757,7 +848,7 @@ X87Run x87_run(const std::vector<X87Step>& body, unsigned operands=0x7080) {
 unsigned float_bits(float value) { uint32_t bits; memcpy(&bits,&value,4); return bits; }
 void x87_instruction_clocks() {
     const std::vector<X87Step> body{
-        {{0xd9,0x03},4,"FLD m32 after a branch"}, {{0xd8,0x4b,0x04},1,"FMUL m32"},
+        {{0xd9,0x03},3,"FLD m32 after a branch"}, {{0xd8,0x4b,0x04},1,"FMUL m32"},
         {{0xdc,0x43,0x08},3,"FADD m64 of a product"}, {{0xd9,0x5b,0x10},5,"FSTP m32 of a sum"},
         {{0xd9,0x03},3,"FLD m32"}, {{0xd9,0x43,0x04},1,"FLD m32"}, {{0xd9,0xc9},1,"FXCH"},
         {{0xdd,0x5b,0x18},7,"FSTP m64"}, {{0xd9,0x5b,0x14},3,"FSTP m32"},
@@ -786,7 +877,7 @@ void x87_operand_lines() {
     for (auto [operands,load,multiply,add] : {std::array<unsigned,4>{0x708e,6,3,3}, std::array<unsigned,4>{0x7086,3,1,11},
                                               std::array<unsigned,4>{0x7080,3,1,3}}) {
         const std::vector<X87Step> body{
-            {{0xd9,0x03},5,"FLD m32 after a branch"}, {{0xdd,0x5b,0x18},7,"FSTP m64"},
+            {{0xd9,0x03},4,"FLD m32 after a branch"}, {{0xdd,0x5b,0x18},7,"FSTP m64"},
             {{0xd9,0x03},load,"FLD m32"}, {{0xd8,0x4b,0x04},multiply,"FMUL m32"},
             {{0xdc,0x43,0x08},add,"FADD m64 of a product"}, {{0xd8,0x03},9,"FADD m32 of a sum"},
             {{0xd9,0x5b,0x10},9,"FSTP m32 of a sum"}};
@@ -828,7 +919,7 @@ void x87_queued_stack() {
 // the head at once.
 void x87_queued_kinds() {
     const std::vector<X87Step> body{
-        {{0xd9,0x03},4,"FLD m32 after a branch"}, {{0xd8,0x4b,0x04},1,"FMUL m32"},
+        {{0xd9,0x03},3,"FLD m32 after a branch"}, {{0xd8,0x4b,0x04},1,"FMUL m32"},
         {{0xdb,0x03},1,"FILD m32"}, {{0xdd,0x43,0x08},2,"FLD m64"}, {{0xd9,0xe0},1,"FCHS"},
         {{0xd9,0xc9},1,"FXCH"}, {{0xd8,0xd1},1,"FCOM ST1"}, {{0xd8,0xc2},1,"FADD ST2"},
         {{0xd8,0x53,0x04},3,"FCOM m32 of a sum"}, {{0xd9,0xe8},1,"FLD1"}, {{0xde,0xc1},1,"FADDP ST1"},
@@ -2532,6 +2623,8 @@ int main() {
         paged_packet_load_chain();
         paged_packet_push_pairs();
         paged_packet_redirect_crossing();
+        paged_target_stores();
+        paged_straddling_transfers();
         paged_packet_line_crossing();
         x87_instruction_clocks();
         x87_operand_lines();

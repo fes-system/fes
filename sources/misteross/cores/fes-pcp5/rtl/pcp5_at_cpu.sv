@@ -48,6 +48,8 @@ module pcp5_at_cpu #(
 );
     logic [127:0] bytes;
     logic [4:0] count, fetch_required;
+    logic fetch_target_valid;
+    logic [7:0] fetch_target;
 `ifdef PCP5_HIGH_CLOCK
     logic [4:0] scalar_fetch_low;
     logic [71:0] scalar_meta_bytes;
@@ -131,7 +133,7 @@ module pcp5_at_cpu #(
         .front_block,.fetch_invalidate,.mem_valid(cpu_valid),.mem_write(cpu_write),.mem_lock,
         .mem_fetch_hold(cpu_fetch_hold),.speculative,
         .mem_write_intent(cpu_write_intent),
-        .mem_addr(cpu_addr),.mem_wdata(cpu_wdata),.mem_be(cpu_be),.mem_span(cpu_span),.fetch_required,
+        .mem_addr(cpu_addr),.mem_wdata(cpu_wdata),.mem_be(cpu_be),.mem_span(cpu_span),.fetch_required,.fetch_target_valid,.fetch_target,
         .mem_announce(cpu_announce),.mem_announce_write(cpu_announce_write),
         .mem_announce_addr(cpu_announce_addr),.mem_announce_be(cpu_announce_be),
         .mem_announce_pair(cpu_announce_pair),.mem_announce_second(cpu_announce_second),
@@ -153,7 +155,7 @@ module pcp5_at_cpu #(
         .insn_any,.insn_full,.insn_locked,.insn_held_count,
         .insn_arriving_head,.insn_arriving_ahead,.insn_arriving_line,
         .paging(cr0[31]),.tlb_flush,.fetch_user(cs[1:0]==3),.data_user(cpu_user),
-        .write_protect(cr0[16]),.page_size_extensions(cr4[4]),.directory(cr3[31:12]),.fetch_required,
+        .write_protect(cr0[16]),.page_size_extensions(cr4[4]),.directory(cr3[31:12]),.fetch_required,.fetch_target_valid,.fetch_target,
         .fetch_page_fault,.cpu_fault,.fetch_invalidate,.code_store_hazard,.fault_linear,.fault_code,
         .fetch_mmio,.fetch_class_ready,.fetch_executable,
         .cpu_valid,.cpu_fetch_hold,.cpu_write,.cpu_write_intent,.cpu_addr,.cpu_wdata,.cpu_be,.cpu_span,.cpu_ready,.cpu_rdata,.cpu_late_ready,.cpu_late_rdata,

@@ -30,6 +30,10 @@ module pcp5_uv #(
     input wire [3:0] registered_u_length,
     output wire packet_finish, packet_pair, busy,
     output wire [4:0] fetch_required,
+    // The complete head holds a transfer decode will follow to
+    // fetch_target, the line of its target within the page of pc.
+    output logic fetch_target_valid,
+    output logic [7:0] fetch_target,
     output logic mem_valid, mem_write,
     output logic [31:0] mem_addr, mem_wdata,
     output logic [3:0] mem_be,
@@ -718,6 +722,22 @@ module pcp5_uv #(
         if (u.op == JMP || u.op == CALL_NEAR || (u.op == JCC && predict_taken)) nextpc = vpc + u.imm;
         if (paired) nextpc = v.op == JMP || v.op == CALL_NEAR || (v.op == JCC && predict_taken) ?
                              v_fallthrough + v.imm : v_fallthrough;
+    end
+
+    // A relative transfer decode will take, whether or not its packet can
+    // issue on this clock, names its target line for fetch to read early.
+    // V is named only behind a U that falls through.
+    logic u_follows, v_follows;
+    logic [11:0] u_target, v_target;
+    always_comb begin
+        u_follows = u.op == JMP || u.op == CALL_NEAR || (u.op == JCC && predict_taken);
+        v_follows = v.op == JMP || v.op == CALL_NEAR || (v.op == JCC && predict_taken);
+        u_target = vpc[11:0] + u.imm[11:0];
+        v_target = v_fallthrough[11:0] + v.imm[11:0];
+        fetch_target_valid = u.supported && {1'b0,u.len} <= insn_count &&
+                             (u_follows || (v_follows && v.supported && {1'b0,v.len} <= v_available &&
+                                            !(u.op inside {JCC, RET_NEAR, JMP_INDIRECT, CALL_INDIRECT})));
+        fetch_target = u_follows ? u_target[11:4] : v_target[11:4];
     end
 
     // Execute stage. Operands are read here, after every older packet has

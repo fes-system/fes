@@ -52,6 +52,8 @@ module pcp5_exec #(
     output logic string_busy, string_partial,
     output logic [3:0] packet_fp_length,
     output logic [4:0] fetch_required,
+    output logic fetch_target_valid,
+    output logic [7:0] fetch_target,
     output logic [31:0] pc, commit_pc,
     output logic mem_valid, mem_write,
     output logic [31:0] mem_addr, mem_wdata,
@@ -608,7 +610,7 @@ module pcp5_exec #(
                      queue_flush || operand_fault ? operand_pc :
                      pc + 32'(movs_active ? 4'd2 : length)), .pc, .commit_pc(uv_commit_pc), .insn_bytes,
         .insn_count(fp_head || movs_head || scalar_active || queue_busy ? 5'd0 : insn_count), .registered_u_length,
-        .packet_finish(uv_finish), .packet_pair(uv_pair), .fetch_required(uv_fetch_required), .mem_valid(uv_mem_valid), .mem_write(uv_mem_write),
+        .packet_finish(uv_finish), .packet_pair(uv_pair), .fetch_required(uv_fetch_required), .fetch_target_valid, .fetch_target, .mem_valid(uv_mem_valid), .mem_write(uv_mem_write),
         .mem_addr(uv_addr), .mem_wdata(uv_data), .mem_be(uv_be),
         .announce(uv_announce), .announce_write(uv_announce_write),
         .announce_addr(uv_announce_addr), .announce_be(uv_announce_be),

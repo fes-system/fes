@@ -33,6 +33,7 @@ module pcp5_cached_exec (
     pcp5_fetch_window fetch (
         .clk,.reset,.pc,.head(pc[31:4]),.ahead(pc[31:4]+28'd1),.head_valid(1'b1),.ahead_valid(1'b1),
         .snoop,.snoop_line,.store_pulse,.store_line,.data_valid(data_valid && fp_owner),.data_ready,
+        .target_valid(1'b0),.target(8'd0),
         .if_valid,.requested_line,.lookup_line,.if_ready,.if_data,.if_early_data(if_data),.if_early_exact(1'b1),
 `ifdef PCP5_HIGH_CLOCK
         .scalar_fetch_low(5'd0),.scalar_meta_bytes(),
@@ -49,7 +50,7 @@ module pcp5_cached_exec (
         .scalar_gpr_addr(3'd0),.scalar_gpr_data(32'd0),.scalar_flags_data(32'd0),.redirect_valid(1'b0),.redirect_pc(32'd0),
         .insn_bytes(window_bytes),.insn_count(issue_count),.fp_decode_count(issue_count),.packet_admit(1'b1),
         .registered_fp_geometry('0),.registered_u_length(4'd0),
-        .packet_start(),.packet_finish(),.packet_pair(),.packet_fp(),.packet_fp_length(),.fetch_required(),
+        .packet_start(),.packet_finish(),.packet_pair(),.packet_fp(),.packet_fp_length(),.fetch_required(),.fetch_target_valid(),.fetch_target(),
         .pc,.commit_pc(),.mem_valid(data_valid),.mem_write(data_write),.mem_addr(data_addr),.mem_wdata(data_wdata),
         .mem_be(data_be),.mem_span(),.mem_announce(),.mem_announce_write(),.mem_announce_addr(),.mem_announce_be(),
         .mem_announce_pair(),.mem_announce_second(),.mem_second_wdata(),.mem_pair_done(1'b0),.mem_second_rdata(32'd0),
@@ -79,6 +80,11 @@ module pcp5_fetch_window (
     input logic head_valid, ahead_valid,
     input logic snoop, store_pulse, data_valid, data_ready,
     input logic [27:0] snoop_line, store_line,
+    // Decode will leave pc for this line of its page. With the head held,
+    // the lookup reads that line instead of the next sequential one, so it
+    // is answered on the clock pc arrives there.
+    input logic target_valid,
+    input logic [7:0] target,
     output logic if_valid,
     output logic [27:0] requested_line,
     // The line the instruction cache reads on this clock. It is the
@@ -127,6 +133,7 @@ module pcp5_fetch_window (
     logic [27:0] looked_line;
     wire [27:0] after_ahead = {line_tag[!bank][27:8],line_tag[!bank][7:0] + 8'd1};
     assign lookup_line = !have_head ? (looked_line == head ? ahead : head) :
+                         target_valid ? {head[27:8],target} :
                          !have_ahead ? ahead : after_ahead;
     always_ff @(posedge clk) looked_line <= lookup_line;
     wire [255:0] stream = {line_buf[!bank],line_buf[bank]};

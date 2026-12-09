@@ -15,6 +15,9 @@ module pcp5_at_memory #(
     input logic paging, tlb_flush, fetch_user, data_user, write_protect, page_size_extensions,
     input logic [19:0] directory,
     input logic [4:0] fetch_required,
+    // Decode will transfer to this line of the page of pc.
+    input logic fetch_target_valid,
+    input logic [7:0] fetch_target,
     // code_store_hazard: an acknowledged store has yet to reach a fetched line.
     output logic fetch_page_fault, cpu_fault, fetch_invalidate, code_store_hazard,
     output logic [31:0] fault_linear,
@@ -291,6 +294,7 @@ module pcp5_at_memory #(
 `endif
         .snoop(1'b0),.snoop_line(28'd0),.store_pulse,.store_line,
         .data_valid(cpu_fetch_hold),.data_ready(cpu_ready),
+        .target_valid(fetch_target_valid && !hold),.target(fetch_target),
         .if_valid(fetch_request),.requested_line(fetch_line),.lookup_line(fetch_lookup_line),
         .if_ready(if_cached ? cache_if_ready : if_kind == OPEN_BUS),
         .if_data(if_cached ? cache_if_data : {128{1'b1}}),
