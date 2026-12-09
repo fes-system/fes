@@ -650,7 +650,8 @@ void TestDualBandHelperBitExactAndLifecycle()
 		std::vector<std::uint32_t> ref_unmasked, ref_crt;
 		RefScaleFrame(src, w, h, CpuHdmiScaleMode::bilinear, &ref_unmasked);
 
-		for (CpuHdmiCrtMode crt : {CpuHdmiCrtMode::none, CpuHdmiCrtMode::crt_full}) {
+		for (CpuHdmiCrtMode crt : {CpuHdmiCrtMode::none, CpuHdmiCrtMode::scanlines,
+				CpuHdmiCrtMode::grille, CpuHdmiCrtMode::shadow_mask, CpuHdmiCrtMode::crt_full}) {
 			RefApplyCrt(ref_unmasked, h, crt, &ref_crt);
 			std::vector<std::uint32_t> out(kScanoutSlotWords, 0u);
 			primary.ClearPillarboxes(out.data(), 1280u);

@@ -1091,6 +1091,7 @@ void CpuHdmiBandHelper::ThreadMain(int cpu, bool realtime)
 		scaler_.ScaleBandEx(job.src, job.src_stride_words, job.src_w, job.src_h,
 			job.mode, job.crt, job.dst, job.dst_stride_words,
 			job.oy_begin, job.oy_end, job.write_pillarboxes, job.frame_token);
+		WindowWriteFence();
 		{
 			std::lock_guard<std::mutex> lock(mutex_);
 			job_done_ = true;
@@ -1120,6 +1121,7 @@ void CpuHdmiBandHelper::ThreadMain(int cpu, bool realtime)
 		scaler_.ScaleBandEx(job.src, job.src_stride_words, job.src_w, job.src_h,
 			job.mode, job.crt, job.dst, job.dst_stride_words,
 			job.oy_begin, job.oy_end, job.write_pillarboxes, job.frame_token);
+		WindowWriteFence();
 		handled_seq = next_seq;
 		done_seq_.store(handled_seq, std::memory_order_seq_cst);
 		if (waiter_sleeping_.load(std::memory_order_seq_cst)) {
@@ -1214,11 +1216,11 @@ Error CpuHdmiWorker::Start(const CpuHdmiRequest& request, std::unique_ptr<CpuHdm
 				highest = cpu;
 				if (IsCortexA76Cpu(cpu)) a76_cpus.push_back(cpu);
 			}
-			if (a76_cpus.size() >= 2u) {
+			if (a76_cpus.size() >= 2u && normalized.crt == CpuHdmiCrtMode::crt_full) {
 				normalized.cpu = a76_cpus.back();
 				helper_cpu = a76_cpus[a76_cpus.size() - 2u];
-			} else if (a76_cpus.size() == 1u) {
-				normalized.cpu = a76_cpus[0];
+			} else if (!a76_cpus.empty()) {
+				normalized.cpu = a76_cpus.back();
 			} else {
 				normalized.cpu = highest;
 			}
@@ -1434,7 +1436,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 
 		auto scale_band_maybe_dual = [&](unsigned oy_begin, unsigned oy_end) {
 			const bool worth_dual = helper.Active() && (oy_end - oy_begin) >= 48u &&
-				(request.scale != CpuHdmiScaleMode::nearest || request.crt != CpuHdmiCrtMode::none);
+				request.crt == CpuHdmiCrtMode::crt_full;
 			if (worth_dual) {
 				const unsigned mid = oy_begin + ((oy_end - oy_begin) / 2u);
 				helper.Dispatch(mapping.capture_slots[frame.slot_index],

@@ -517,13 +517,16 @@ Opt-in DE25 `fes.pc386` CPU HDMI presentation (`cpu-hdmi-start`,
 slots read-only and scales frames directly into the allocated `de25-dma` session
 scanout slots (`PixelFormatPremultipliedRgba`), reporting stage timings and
 frame counters without modifying existing `status` fields. When `--cpu N` is
-omitted (`cpu < 0`) and at least two Cortex-A76 cores (`MIDR_EL1` `0x41`/`0xD0B`)
-are present in process affinity, `CpuHdmiWorker` pins its primary thread to the
-highest Cortex-A76 core and pairs a companion `CpuHdmiBandHelper` thread on the
-second Cortex-A76 core (both attempting `SCHED_FIFO` priority `50` unless
-`--no-rt` is set), parallelizing horizontal stripes/halves across both cores
-while keeping `nearest` + `none` single-threaded; passing `--cpu N` pins a
-single worker thread to CPU `N` with no helper thread so operators can reserve
-the remaining core. This software-first path has host, sanitizer, QEMU, and
-standalone `/tmp` Kit D25 (`de25-j8g`) Cortex-A76 benchmark coverage; managed
-Kit D25 (`de25-j8g`) exact-artifact acceptance remains pending.
+omitted (`cpu < 0`) and `crt_full` is requested with at least two Cortex-A76
+cores (`MIDR_EL1` `0x41`/`0xD0B`) in process affinity, `CpuHdmiWorker` pins its
+primary thread to the highest Cortex-A76 core and pairs a companion
+`CpuHdmiBandHelper` thread (with `WindowWriteFence()` `dsb sy` on helper band
+completion) on the second Cortex-A76 core (both attempting `SCHED_FIFO` priority
+`50` unless `--no-rt` is set). For `none`, `scanlines`, `grille`, and
+`shadow_mask`, `CpuHdmiWorker` runs single-core on the highest Cortex-A76 core
+(`~6.4–7.3 ms` per frame) so concurrent Normal-NC DDR writes do not contend
+with `pc386_vga_scanout` Port-1 text/font fetches; passing `--cpu N` pins a
+single worker thread to CPU `N` with no helper thread even for `crt_full`. This
+software-first path has host, sanitizer, QEMU, and standalone `/tmp` Kit D25
+(`de25-j8g`) Cortex-A76 benchmark coverage; managed Kit D25 (`de25-j8g`)
+exact-artifact acceptance remains pending.
