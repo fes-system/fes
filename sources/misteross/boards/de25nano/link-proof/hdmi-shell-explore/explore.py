@@ -1083,10 +1083,10 @@ def stage_zx81_sources(project: Path, output: Path) -> str:
         'set_global_assignment -name SEARCH_PATH fes_zx81',
         'set_global_assignment -name MIF_FILE fes_zx81/zx8x.mif',
     ]
-    for sv in ("fes_z80_alu.sv", "fes_z80_engine.sv", "fes_z80_bus.sv", "fes_z80_nmos.sv", "zx81_machine.sv"):
+    for sv in ("fes_z80_alu.sv", "fes_z80_engine.sv", "fes_z80_bus.sv", "fes_z80_nmos.sv", "zx81_machine.sv", "fes_computer_mailbox.v"):
         qsf_lines.append(f'set_global_assignment -name SYSTEMVERILOG_FILE fes_zx81/{sv}')
     for v in (
-        "fes_computer_mailbox.v", "zx81_machine_clock.v", "zx81_keyboard.v",
+        "zx81_machine_clock.v", "zx81_keyboard.v",
         "zx81_tape_store.v", "zx81_dpram.v", "zx81_video_720p.v",
         "fes_zx81_core.v", "persona_zx81_wrapper.v",
     ):
