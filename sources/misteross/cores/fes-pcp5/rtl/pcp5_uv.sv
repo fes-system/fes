@@ -958,9 +958,16 @@ module pcp5_uv #(
         x_read <= x_pc_next[8:0];
         read_once <= 1;
     end
-    // The counter RAMs were read at the addresses pc and x_pc now hold.
-    always_ff @(posedge clk) if (read_once) begin
-        assert (pc_read == pc[8:0] && x_read == x_pc[8:0]);
+    // The counter RAMs were read at the addresses pc and x_pc now hold, and
+    // give the counters a table of flops read there would.
+    logic [1:0] direction_reference [512];
+    initial for (int i = 0; i < 512; i++) direction_reference[i] = 2'd1;
+    always_ff @(posedge clk) begin
+        if (direction_write) direction_reference[x_pc[8:0]] <= counted;
+        if (read_once) begin
+            assert (pc_read == pc[8:0] && x_read == x_pc[8:0]);
+            assert (pc_counter == direction_reference[pc[8:0]] && x_counter == direction_reference[x_pc[8:0]]);
+        end
     end
     // The scalar sequencer and x87 unit own the register file only while
     // execute is empty, when the ESP shadow equals the architectural ESP.
