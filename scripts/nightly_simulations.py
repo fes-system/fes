@@ -34,16 +34,21 @@ def family_results(jobs):
             for family, targets in TARGETS.items()}
 
 
+# GitHub answers 502 for 100-job pages of a rerun attempt that carries the
+# earlier attempt's jobs; 50 per page is served.
+PAGE_SIZE = 50
+
+
 def fetch_jobs(api, repository, run_id, attempt, token):
     jobs, page = [], 1
     while True:
         request = urllib.request.Request(
-            f'{api}/repos/{repository}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100&page={page}',
+            f'{api}/repos/{repository}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page={PAGE_SIZE}&page={page}',
             headers={'Authorization': 'Bearer ' + token, 'Accept': 'application/vnd.github+json'})
         with urllib.request.urlopen(request, timeout=60) as response:
             batch = json.load(response)['jobs']
         jobs.extend(batch)
-        if len(batch) < 100:
+        if len(batch) < PAGE_SIZE:
             return jobs
         page += 1
 
