@@ -15,9 +15,11 @@ import (
 const (
 	FuncSMCCCVersion uint32 = 0x80000000 // SMCCC_VERSION (SMC32/HVC32)
 	FuncVersion      uint32 = 0x84000000 // PSCI_VERSION (SMC32/HVC32)
+	FuncCPUOff       uint32 = 0x84000002 // PSCI_CPU_OFF (SMC32/HVC32)
 	FuncSystemOff    uint32 = 0x84000008 // PSCI_SYSTEM_OFF (SMC32/HVC32)
 	FuncSystemReset  uint32 = 0x84000009 // PSCI_SYSTEM_RESET (SMC32/HVC32)
 	FuncFeatures     uint32 = 0x8400000a // PSCI_FEATURES (SMC32/HVC32)
+	FuncCPUOn        uint32 = 0xc4000003 // PSCI_CPU_ON (SMC64/HVC64)
 	FuncAffinityInfo uint32 = 0xc4000004 // PSCI_AFFINITY_INFO (SMC64/HVC64)
 	FuncSystemReset2 uint32 = 0xc4000012 // PSCI_SYSTEM_RESET2 (SMC64/HVC64)
 )
@@ -37,6 +39,8 @@ const (
 	statusInvalidParameters int32 = -2
 	statusDenied            int32 = -3
 	statusNoEntropy         int32 = -3
+	statusAlreadyOn         int32 = -4
+	statusOnPending         int32 = -5
 	statusInternalFailure   int32 = -6
 )
 
@@ -46,6 +50,8 @@ var (
 	ErrUnsupported       = errors.New("psci: operation not supported")
 	ErrInvalidParameters = errors.New("psci: invalid parameters")
 	ErrDenied            = errors.New("psci: operation denied")
+	ErrAlreadyOn         = errors.New("psci: CPU is already on")
+	ErrOnPending         = errors.New("psci: CPU power-on already pending")
 	ErrInternalFailure   = errors.New("psci: internal firmware failure")
 	ErrNoEntropy         = errors.New("psci: TRNG entropy unavailable")
 	ErrReturned          = errors.New("psci: terminal power/reset call returned unexpectedly")
@@ -85,6 +91,10 @@ func psciError(code int32) error {
 		return ErrInvalidParameters
 	case statusDenied:
 		return ErrDenied
+	case statusAlreadyOn:
+		return ErrAlreadyOn
+	case statusOnPending:
+		return ErrOnPending
 	case statusInternalFailure:
 		return ErrInternalFailure
 	default:
@@ -141,6 +151,7 @@ type Capabilities struct {
 	SystemOff    bool
 	SystemReset  bool
 	SystemReset2 bool
+	CPUOn        bool
 	AffinityInfo bool
 	TRNGMajor    uint16
 	TRNGMinor    uint16
@@ -233,11 +244,13 @@ func (c *Client) Probe() (Capabilities, error) {
 		if psciMaj > 1 || (psciMaj == 1 && psciMin >= 1) {
 			caps.SystemReset2 = c.Supports(FuncSystemReset2)
 		}
+		caps.CPUOn = c.Supports(FuncCPUOn)
 		caps.AffinityInfo = c.Supports(FuncAffinityInfo)
 	} else if psciMaj == 0 && psciMin >= 2 {
-		// PSCI 0.2 requires SYSTEM_OFF, SYSTEM_RESET, and AFFINITY_INFO without PSCI_FEATURES.
+		// PSCI 0.2 requires SYSTEM_OFF, SYSTEM_RESET, CPU_ON, and AFFINITY_INFO without PSCI_FEATURES.
 		caps.SystemOff = true
 		caps.SystemReset = true
+		caps.CPUOn = true
 		caps.AffinityInfo = true
 	}
 	hasSMCCC11 := caps.HasSMCCC && (caps.SMCCCMajor > 1 || (caps.SMCCCMajor == 1 && caps.SMCCCMinor >= 1))
@@ -303,6 +316,29 @@ func (c *Client) SystemReset() error {
 // reset with resetType=0). On success this call does not return.
 func (c *Client) SystemReset2(resetType uint32, cookie uint64) error {
 	r0, _, _, _, err := c.call(FuncSystemReset2, uint64(resetType), cookie, 0)
+	if err != nil {
+		return err
+	}
+	if err := psciError(int32(r0)); err != nil {
+		return err
+	}
+	return ErrReturned
+}
+
+// CPUOn starts a powered-down secondary CPU identified by targetCPU affinity
+// (MPIDR format) at physical entryPoint with contextID passed in X0.
+func (c *Client) CPUOn(targetCPU, entryPoint, contextID uint64) error {
+	r0, _, _, _, err := c.call(FuncCPUOn, targetCPU, entryPoint, contextID)
+	if err != nil {
+		return err
+	}
+	return psciError(int32(r0))
+}
+
+// CPUOff powers down the calling CPU via PSCI_CPU_OFF. On success this call
+// does not return.
+func (c *Client) CPUOff() error {
+	r0, _, _, _, err := c.call(FuncCPUOff, 0, 0, 0)
 	if err != nil {
 		return err
 	}

@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"sync"
 	"time"
+	"unsafe"
 )
 
 // Memory must be dedicated, pinned, CPU-writable Normal noncacheable memory
@@ -23,6 +24,20 @@ type Memory interface {
 	Size() uint64
 	Write(offset uint64, src []byte) error
 	Publish() error
+}
+
+// DirectMemory is an optional Memory extension exposing the backing physical/
+// virtual address of the Normal Non-Cacheable scanout buffer so parallel
+// bare-metal worker CPUs can convert bands directly into scanout RAM.
+type DirectMemory interface {
+	Memory
+	DirectBuffer() (base uintptr, size uint64)
+}
+
+// RGBABandConverter converts an RGBA8888 sub-rectangle into little-endian
+// opaque XRGB8888 rows across one or more worker CPUs.
+type RGBABandConverter interface {
+	ConvertRGBAToXRGB(srcBase uintptr, srcStride int, dstBase uintptr, dstStride int, width, height int) error
 }
 
 // SurfaceStats reports cumulative presentation and dirty-rectangle transfer activity.
@@ -40,11 +55,24 @@ type SurfaceStats struct {
 type Surface struct {
 	mu                    sync.Mutex
 	memory                Memory
+	converter             RGBABandConverter
 	width, height, stride int
 	scratch               []byte
 	rowsPerWrite          int
 	fault                 error
 	stats                 SurfaceStats
+}
+
+// SetBandConverter configures an optional parallel band converter (such as an
+// smp.Pool) used when s.memory also implements DirectMemory. Passing nil
+// reverts to single-core buffered conversion via Memory.Write.
+func (s *Surface) SetBandConverter(c RGBABandConverter) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.converter = c
+	s.mu.Unlock()
 }
 
 // CheckFrame validates dimensions and storage before a platform changes reader
@@ -130,7 +158,30 @@ func (s *Surface) PresentRect(frame *image.RGBA, rect image.Rectangle) error {
 
 func (s *Surface) presentRegionLocked(frame *image.RGBA, rect image.Rectangle) error {
 	w := rect.Dx()
+	h := rect.Dy()
 	rowBytes := w * 4
+	if s.converter != nil {
+		if dm, ok := s.memory.(DirectMemory); ok {
+			if dstBase, dstSize := dm.DirectBuffer(); dstBase != 0 && uint64(s.stride)*uint64(s.height) <= dstSize {
+				srcPtr := uintptr(unsafe.Pointer(&frame.Pix[rect.Min.Y*frame.Stride+rect.Min.X*4]))
+				dstPtr := dstBase + uintptr(rect.Min.Y*s.stride+rect.Min.X*4)
+				err := s.converter.ConvertRGBAToXRGB(srcPtr, frame.Stride, dstPtr, s.stride, w, h)
+				runtime.KeepAlive(frame.Pix)
+				if err != nil {
+					s.fault = fmt.Errorf("scanout: uncertain parallel copy; window retained until reboot: %w", err)
+					s.stats.Faulted = true
+					return s.fault
+				}
+				s.stats.BytesWritten += uint64(rowBytes) * uint64(h)
+				if err := s.memory.Publish(); err != nil {
+					s.fault = fmt.Errorf("scanout: uncertain publication; window retained until reboot: %w", err)
+					s.stats.Faulted = true
+					return s.fault
+				}
+				return nil
+			}
+		}
+	}
 	contiguous := w == s.width && s.stride == s.width*4
 	// The scratch buffer bounds every write. Schedule other runnable workers by
 	// elapsed time so an idle network poller cannot take a turn per write.

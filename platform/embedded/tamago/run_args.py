@@ -6,7 +6,7 @@ import subprocess
 
 def build_parser(root, doc):
     parser = argparse.ArgumentParser(description=doc)
-    parser.add_argument("program", choices=("probe", "mapcheck", "fabric", "packages", "admission", "play", "tenfoot", "storage", "sdwrite", "sdfile", "keyboard", "network", "programfetch", "display", "fpga", "sdpackages", "hpsio", "usbcheck", "fpgaload"))
+    parser.add_argument("program", choices=("probe", "mapcheck", "smp", "fabric", "packages", "admission", "play", "tenfoot", "storage", "sdwrite", "sdfile", "keyboard", "network", "programfetch", "display", "fpga", "sdpackages", "hpsio", "usbcheck", "fpgaload"))
     parser.add_argument("--export-root", type=Path, help="private Nano export root containing FES/CORESEL.JSN and FES/UI.JSON (programfetch only)")
     parser.add_argument("--program-id", help="catalogue ID from the selected export (programfetch only)")
     parser.add_argument("--compiler", required=True, type=Path)

@@ -18,6 +18,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/tamago/network"
 	"github.com/fes-system/fes/platform/embedded/tamago/psci"
 	"github.com/fes-system/fes/platform/embedded/tamago/rtc"
+	"github.com/fes-system/fes/platform/embedded/tamago/smp"
 	"github.com/fes-system/fes/platform/embedded/tamago/usb"
 	"github.com/usbarmory/tamago/dma"
 )
@@ -29,8 +30,9 @@ func CounterFrequency() uint64          { return qemuvirt.CounterFrequency() }
 func GIC() *gic.Controller              { return qemuvirt.GIC() }
 func PSCI() *psci.Client                { return qemuvirt.PSCI() }
 func PowerOff() error                   { return qemuvirt.PowerOff() }
-func Reset() error                      { return qemuvirt.Reset() }
-func EntropySource() psci.EntropySource { return qemuvirt.EntropySource() }
+func Reset() error                         { return qemuvirt.Reset() }
+func OpenWorkerPool(maxCPUs int) (*smp.Pool, error) { return qemuvirt.OpenWorkerPool(maxCPUs) }
+func EntropySource() psci.EntropySource    { return qemuvirt.EntropySource() }
 func RTC() (*rtc.PL031, error)          { return qemuvirt.RTC() }
 func WallClock() *rtc.Clock             { return qemuvirt.WallClock() }
 func WallTime() (time.Time, bool)       { return qemuvirt.WallTime() }
