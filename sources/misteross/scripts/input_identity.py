@@ -62,6 +62,12 @@ V2_PACKAGING_INPUTS = frozenset({
     'boards/de25nano/dreamcast/signoff.py',
     'boards/de25nano/dreamcast/signoff.tcl',
     'boards/de25nano/dreamcast/wet_hps_compat.py',
+    # New finished-fit readers. Do not extend the required V1 wet inventory,
+    # which would make already recorded layouts impossible to verify.
+    'boards/de25nano/dreamcast/wet-pvr-folded.tcl',
+    'boards/de25nano/dreamcast/wet_pvr_folded_physical.py',
+    'boards/de25nano/dreamcast/wet_pvr_folded_function.py',
+    'boards/de25nano/dreamcast/wet_pvr_folded_startup.py',
 })
 # Scoped to records which explicitly select this immutable role table. The
 # same paths were design inputs in already recorded Dreamcast fits.

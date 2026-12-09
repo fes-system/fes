@@ -1,10 +1,11 @@
-"""One exact wet-fit ISP SOFTRESET advisory, separate from the stock alias."""
+"""Exact wet-fit ISP SOFTRESET evidence, separate from the stock aliases."""
 from collections import defaultdict
 from decimal import Decimal
 import hashlib
 import json
 from pathlib import Path
 import re
+import shutil
 import subprocess
 
 from boards.de25nano.scanout import machine_findings
@@ -59,6 +60,18 @@ SOURCES = {
     "fes_de25_dreamcast_system": "e010f63d828421da2d154b39923634ae83af6634cad5c5920a064fdfe3cd03f2",
 }
 DRC = "output_files/golden_top.tq.drc.signoff.rpt"
+PROJECT = Path("combined/hps/project")
+FOLDED_EDA_VO = Path("simulation/questa/golden_top.vo")
+FOLDED_REPORT_NAMES = ("physical.tsv", "proof.tsv")
+
+
+def folded(row):
+    # There is no suffix-only fallback into the folded proof.
+    if row is None:
+        return False
+    from boards.de25nano.dreamcast.wet_pvr_folded_physical import ADVISORY
+
+    return tuple(row) == ADVISORY
 
 
 def need(ok, what):
@@ -89,7 +102,7 @@ def advisory(drc):
     if not related:
         return None
     need(len(related) == 1 and
-         (tuple(related[0][:3]) == A620_BASE_DRC or (related[0][0], related[0][2]) in
+         (folded(related[0]) or tuple(related[0][:3]) == A620_BASE_DRC or (related[0][0], related[0][2]) in
           {(BASE, str(ORIGINAL_LOADS[BASE][0])), (REPLICA, str(REPLICA_LOADS[REPLICA][0]))}),
          "unexpected exact fitted PVR advisory name or endpoint count")
     return related[0]
@@ -196,14 +209,23 @@ def inspect(report, advisory_row):
 
 
 def _inputs(directory, tool):
-    project = directory / "combined/hps/project"
+    project = directory / PROJECT
     native = project / DRC
     source_hashes = {leaf: sha(project / "dreamcast" / (leaf+".sv")) for leaf in SOURCES}
     need(source_hashes == SOURCES, "changed staged SOFTRESET source contract")
     need(native.is_file() and not native.is_symlink(), "missing/linked " + str(native))
     data = native.read_bytes()
-    return {"tool": sha(tool), "collector": sha(HERE/"wet-pvr-reset.tcl"), "verifier": sha(Path(__file__)),
-            "drc": hashlib.sha256(data).hexdigest(), "sources": source_hashes}, advisory(data.decode())
+    raw = advisory(data.decode())
+    inputs = {"tool": sha(tool), "collector": sha(HERE/"wet-pvr-reset.tcl"), "verifier": sha(Path(__file__)),
+              "drc": hashlib.sha256(data).hexdigest(), "sources": source_hashes}
+    if folded(raw):
+        eda, atoms, primitives = _folded_tools(tool)
+        inputs["folded"] = {key: sha(path) for key, path in {
+            "collector": HERE/"wet-pvr-folded.tcl", "physical": HERE/"wet_pvr_folded_physical.py",
+            "function": HERE/"wet_pvr_folded_function.py", "startup": HERE/"wet_pvr_folded_startup.py",
+            "eda": eda, "vendor_atoms": atoms, "vendor_primitives": primitives,
+        }.items()}
+    return inputs, raw
 
 
 def _command(tool, copy, out):
@@ -233,6 +255,86 @@ def _bound_inputs(directory, project_copy, tool, bindings):
     return fit, inputs, raw
 
 
+def _folded_tools(tool):
+    from boards.de25nano.dreamcast.signoff import ControllerFunctionalProof as model
+
+    install = tool.parent.parent.parent
+    return (tool.with_name('quartus_eda').resolve(strict=True),
+            install/model.ATOMS_REL, install/model.PRIMS_REL)
+
+
+def _folded_commands(tool, project_copy, output):
+    from boards.de25nano.dreamcast.signoff import fitted_eda_command
+
+    sta = [str(tool), '-t', str(HERE/'wet-pvr-folded.tcl'), str(project_copy/PROJECT), str(output/'reports')]
+    return sta, fitted_eda_command(tool)
+
+
+def _folded_receipt(directory, project_copy, output, tool, selected, *, has_receipt):
+    from boards.de25nano.dreamcast import signoff, wet_pvr_folded_function, wet_pvr_folded_physical, wet_pvr_folded_startup
+
+    fit, inputs, raw = selected
+    need(folded(raw), "not the exact folded SOFTRESET advisory")
+    expected = {'reports', 'native.log', 'eda-inputs', 'eda.log', 'build-inputs.json'}
+    if has_receipt:
+        expected.add('receipt.json')
+    need(output.is_dir() and not output.is_symlink() and {p.name for p in output.iterdir()} == expected,
+         "unexpected folded SOFTRESET evidence inventory")
+    reports = output/'reports'
+    need(reports.is_dir() and not reports.is_symlink() and
+         {p.name for p in reports.iterdir()} == set(FOLDED_REPORT_NAMES), "unexpected folded physical report inventory")
+    eda = output/'eda-inputs'
+    need(eda.is_dir() and not eda.is_symlink(), "missing or linked folded EDA copy")
+    original_record = sha(directory.parent/'build-inputs.json')
+    need(sha(output/'build-inputs.json') == original_record, "folded EDA build record differs from selected fit")
+    diagnostics = signoff.controller_eda_binding(directory, eda)
+    vo = eda/PROJECT/FOLDED_EDA_VO
+    need(vo.is_file() and not vo.is_symlink() and vo.resolve() == vo.absolute(), "missing or linked fitted SOFTRESET export")
+    _, atoms, primitives = _folded_tools(tool)
+
+    def report_hashes():
+        return {name: sha(reports/name) for name in FOLDED_REPORT_NAMES}
+
+    def export_hash():
+        with vo.open('rb') as stream:
+            return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+    evidence = report_hashes()
+    export = export_hash()
+    logs = {name: sha(output/name) for name in ('native.log', 'eda.log')}
+    physical = wet_pvr_folded_physical.inspect(reports/'physical.tsv', reports/'proof.tsv', raw)
+    function = wet_pvr_folded_function.inspect(vo, atoms, primitives)
+    startup = wet_pvr_folded_startup.inspect(directory/PROJECT, vo)
+    need(function.get('vo_sha256') == startup.get('export_vo_sha256') == export and
+         physical.get('active_atoms') == sorted([BASE, *function['alias_instances']]),
+         "folded SOFTRESET physical, Boolean and startup inventories disagree")
+    need(function.get('requires_startup_reset_edge') is True and startup.get('reset_edge_before_observation') is True,
+         "folded SOFTRESET function was not joined to an exact reset-before-release proof")
+    need(report_hashes() == evidence and export_hash() == export and
+         logs == {name: sha(output/name) for name in logs} and
+         sha(output/'build-inputs.json') == original_record and
+         signoff.controller_eda_binding(directory, eda) == diagnostics,
+         "folded SOFTRESET fitted evidence changed during verification")
+    sta_argv, eda_argv = _folded_commands(tool, project_copy, output)
+    return {"policy": POLICY, "inputs": inputs, "bindings": fit, "advisory": raw,
+            "command": sta_argv, "eda_command": eda_argv, "eda_diagnostics": diagnostics,
+            "logs_sha256": logs, "reports_sha256": evidence, "vo_sha256": export,
+            "proof": {"physical": physical, "function": function, "startup": startup}}
+
+
+def _collect_folded(directory, project_copy, output, tool, bindings, selected):
+    fit, _, _ = selected
+    eda = output/'eda-inputs'
+    shutil.copytree(directory, eda)
+    shutil.copyfile(directory.parent/'build-inputs.json', output/'build-inputs.json')
+    need(bindings(eda) == fit, "folded SOFTRESET EDA copy differs from selected fit")
+    sta_argv, eda_argv = _folded_commands(tool, project_copy, output)
+    for command, logname, workdir in ((sta_argv, 'native.log', None), (eda_argv, 'eda.log', eda/PROJECT)):
+        with (output/logname).open('xb') as log:
+            subprocess.run(command, cwd=workdir, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=600)
+    return _folded_receipt(directory, project_copy, output, tool, selected, has_receipt=False)
+
+
 def collect(directory, project_copy, output, tool, bindings):
     """The callback authenticates the canonical fitted DB and staged inputs."""
     directory, project_copy, output, tool = map(Path,(directory,project_copy,output,tool))
@@ -241,6 +343,8 @@ def collect(directory, project_copy, output, tool, bindings):
     output.mkdir()
     if raw is None:
         receipt = _absence_receipt(fit, inputs)
+    elif folded(raw):
+        receipt = _collect_folded(directory, project_copy, output, tool, bindings, selected)
     else:
         cmd = _command(tool, project_copy, output/"reports")
         with (output/"native.log").open("xb") as log:
@@ -269,6 +373,12 @@ def verify(directory, project_copy, output, tool, bindings):
         need(sha(receipt)==rec_digest and _bound_inputs(directory,project_copy,tool,bindings)==selected,
              "fitted SOFTRESET absence changed while verifying")
         return {"policy": POLICY, "receipt_sha256": rec_digest, "advisory": None, "role": None}
+    if folded(raw):
+        actual = _folded_receipt(directory, project_copy, output, tool, selected, has_receipt=True)
+        need(json.loads(receipt.read_bytes()) == actual and sha(receipt) == rec_digest and
+             _bound_inputs(directory, project_copy, tool, bindings) == selected, "folded SOFTRESET receipt changed")
+        return {"policy": POLICY, "receipt_sha256": rec_digest, "advisory": raw, "role": raw[0],
+                "folded_layout": actual['proof']}
     report = _report(output)
     digest = sha(report)
     actual = {"policy":POLICY, "inputs":inputs, "bindings":fit,

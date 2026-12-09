@@ -493,6 +493,7 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
             data = ''.join('\t'.join(row) + '\n' for row in rows)
             path.write_text(data)
             self.assertEqual(signoff.verify_pvr_tension(reports, [target]), {target: '0.012'})
+            self.assertEqual(signoff.verify_pvr_tension(reports, [target], writer_reset=None), {target: '0.012'})
             for invalid in (data.replace('\t0.012\t', '\t-0.012\t', 1),
                             data.replace(d, signoff.REF, 1),
                             '\n'.join(data.splitlines()[1:]) + '\n'):

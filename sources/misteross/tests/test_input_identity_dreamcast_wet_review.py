@@ -22,6 +22,8 @@ COMPILER = {
     BOARD + 'aica-wave-service-cdc.sdc', BOARD + 'fes_dreamcast_aica_wave_service.sv',
 }
 OTHER = {BOARD + 'signoff.py', BOARD + 'wet-future.tcl'}
+FOLDED_READERS = {BOARD + name for name in ('wet-pvr-folded.tcl', 'wet_pvr_folded_physical.py',
+                                          'wet_pvr_folded_function.py', 'wet_pvr_folded_startup.py')}
 
 
 def fields():
@@ -83,6 +85,19 @@ class DreamcastWetReviewIdentityTests(unittest.TestCase):
         base_design = ii.functional_key(base)
         base['parameters']['seed'] = 5
         self.assertNotEqual(base_design, ii.functional_key(ii.with_identities(base, policy=ii.DESIGN_V2)))
+
+    def test_new_folded_readers_do_not_change_v1_requirement_or_hardware_identity(self):
+        selected = self.select()
+        base = ii.with_identities(selected, policy=ii.DESIGN_V2)
+        self.assertTrue(FOLDED_READERS.isdisjoint(ii.DREAMCAST_WET_REVIEW_INPUTS))
+        for path in sorted(FOLDED_READERS):
+            with self.subTest(path=path):
+                self.assertEqual(ii.input_role(path, ii.DESIGN_V2), 'packaging')
+                added = copy.deepcopy(selected)
+                added['source_inputs'][path] = '3' * 64
+                qualified = ii.with_identities(added, policy=ii.DESIGN_V2)
+                self.assertEqual(qualified['identities']['design'], base['identities']['design'])
+                self.assertNotEqual(qualified['identities']['record'], base['identities']['record'])
 
     def test_selector_is_scoped_and_fails_closed(self):
         for key, value in ((ii.DREAMCAST_WET_REVIEW_ROLE_KEY, 'unknown'),

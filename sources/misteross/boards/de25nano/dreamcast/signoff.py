@@ -934,6 +934,8 @@ def verify_pvr_tension(reports, endpoints, mux_grants=None, c2_links=(), connect
     # clock into the named bus-side DMA captures. Never accept a cut or
     # absent path, or infer a relationship from the endpoint name alone.
     require(owner_copy == (CHANNEL_OWNER_COPY in endpoints), 'channel-0 owner replica lacks fitted proof')
+    if writer_reset is None:
+        writer_reset = ()  # No writer-reset proof was selected for this fit.
     if owner_copy:
         endpoints = set(endpoints) | {CHANNEL_OWNER}
     expected = {(corner, target, direction, kind) for corner in video_outputs.MODELS for target in endpoints
@@ -2293,13 +2295,17 @@ def controller_eda_binding(directory, exported):
             'changed': {name: [old[name], new[name]] for name in sorted(changed)}}
 
 
+def fitted_eda_command(tool):
+    return [str(tool.with_name('quartus_eda').resolve(strict=True)), 'golden_top', '-c', 'golden_top',
+            '--simulation', '--tool=modelsim', '--format=verilog', '--read_settings_files=on', '--write_settings_files=off']
+
+
 def controller_commands(tool, output, advisory=None):
     project = output / 'eda-inputs' / CONTROLLER_PROJECT
     mode = 'controller-ready-replicas' if isinstance(advisory, dict) else 'controller-ready'
     native = [str(tool), '-t', str(HERE / 'signoff.tcl'),
               str(output / 'sta-inputs' / CONTROLLER_PROJECT), str(output / 'reports'), mode]
-    eda = [str(tool.with_name('quartus_eda').resolve(strict=True)), 'golden_top', '-c', 'golden_top',
-           '--simulation', '--tool=modelsim', '--format=verilog', '--read_settings_files=on', '--write_settings_files=off']
+    eda = fitted_eda_command(tool)
     model = tool.parent.parent / 'eda/fv_lib/verilog/tennm/tennm_atoms.sv'
     return native, eda, project, model
 

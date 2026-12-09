@@ -7,10 +7,14 @@ import unittest
 from unittest.mock import patch
 
 from boards.de25nano.dreamcast import wet_pvr_reset as p
+from boards.de25nano.dreamcast.wet_pvr_folded_physical import ADVISORY as FOLDED_ADVISORY
 
 
 def drc(node, count, site="(64, 22)"):
-    row = [node, site, str(count), "(58, 22)", "23", "236468", ""]
+    return drc_row([node, site, str(count), "(58, 22)", "23", "236468", ""])
+
+
+def drc_row(row):
     table = "".join("; " + " ; ".join(r) + " ;\n" for r in (p.TMC_COLUMNS, row))
     return "; TMC-20602 - Endpoint Tension ; Low ; 1 ; 0 ;\nStatus: FAIL\n; TMC-20602 - Endpoint Tension ;\n" + table
 
@@ -126,6 +130,54 @@ class WetPvrNative(unittest.TestCase):
                 p.advisory(drc(node, count+1))
         with self.assertRaisesRegex(ValueError, "advisory name"):
             p.advisory(drc(p.BASE+"~DUPLICATE_1", 10183))
+
+    def test_folded_drc_does_not_grant_alias_suffixes_or_other_layouts(self):
+        self.assertEqual(p.advisory(drc_row(FOLDED_ADVISORY)), list(FOLDED_ADVISORY))
+        for column, value in ((0, FOLDED_ADVISORY[0].replace('I21', 'I12')), (1, '(63, 30)'),
+                              (2, '8704'), (3, '(57, 23)'), (4, '23'), (5, '198785'), (6, 'yes')):
+            row = list(FOLDED_ADVISORY)
+            row[column] = value
+            with self.subTest(column=column), self.assertRaises(ValueError):
+                p.advisory(drc_row(row))
+
+    def test_folded_receipt_requires_same_vo_same_atoms_and_startup(self):
+        from boards.de25nano.dreamcast import signoff, wet_pvr_folded_function, wet_pvr_folded_physical, wet_pvr_folded_startup
+
+        with TemporaryDirectory() as work:
+            root = Path(work).resolve()
+            original, copied, output, tool = (root/n for n in ('native', 'copied', 'out', 'sta'))
+            reports = output/'reports'
+            reports.mkdir(parents=True)
+            (root/'build-inputs.json').write_text('record')
+            (output/'build-inputs.json').write_text('record')
+            for name in p.FOLDED_REPORT_NAMES:
+                (reports/name).write_text(name)
+            for name in ('native.log', 'eda.log'):
+                (output/name).write_text(name)
+            vo = output/'eda-inputs'/p.PROJECT/p.FOLDED_EDA_VO
+            vo.parent.mkdir(parents=True)
+            vo.write_text('fixture VO')
+            digest = p.sha(vo)
+            selected = ({'fit': 'same'}, {'inputs': 'same'}, list(FOLDED_ADVISORY))
+            alias = FOLDED_ADVISORY[0]
+            physical = {'active_atoms': sorted([p.BASE, alias])}
+            function = {'requires_startup_reset_edge': True, 'alias_instances': [alias], 'vo_sha256': digest}
+            startup = {'reset_edge_before_observation': True, 'export_vo_sha256': digest}
+            with (patch.object(signoff, 'controller_eda_binding', return_value={}),
+                  patch.object(p, '_folded_tools', return_value=(tool, tool, tool)),
+                  patch.object(p, '_folded_commands', return_value=(['STA'], ['EDA'])),
+                  patch.object(wet_pvr_folded_physical, 'inspect', return_value=physical),
+                  patch.object(wet_pvr_folded_function, 'inspect', return_value=function),
+                  patch.object(wet_pvr_folded_startup, 'inspect', return_value=startup)):
+                result = p._folded_receipt(original, copied, output, tool, selected, has_receipt=False)
+                self.assertEqual(result['proof']['startup'], startup)
+                self.assertEqual(result['vo_sha256'], digest)
+                for evidence, key, replacement in ((startup, 'export_vo_sha256', '0'*64),
+                                                     (startup, 'reset_edge_before_observation', False),
+                                                     (function, 'requires_startup_reset_edge', False),
+                                                     (physical, 'active_atoms', [p.BASE])):
+                    with self.subTest(key=key), patch.dict(evidence, {key: replacement}), self.assertRaises(ValueError):
+                        p._folded_receipt(original, copied, output, tool, selected, has_receipt=False)
 
     def test_exact_a620_site_and_complete_proof(self):
         row = p.advisory(drc(p.BASE, 10033, "(68, 22)"))
