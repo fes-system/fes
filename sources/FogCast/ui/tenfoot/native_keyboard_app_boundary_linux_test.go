@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/internal/localhid"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/localhid"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func readyNativeBindingApp(t *testing.T) *App {

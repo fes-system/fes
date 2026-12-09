@@ -5,13 +5,13 @@ import (
 	"io"
 	"time"
 
-	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/FogCast/internal/flightdiag"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/internal/flightdiag"
 
-	"github.com/DeanoC/FogCast/internal/misterruntime"
+	"github.com/fes-system/fes/sources/software/internal/misterruntime"
 
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/misteross/expansion"
+	"github.com/fes-system/fes/sources/fpga/expansion"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func (c *Coordinator) Initialize(ctx context.Context) {

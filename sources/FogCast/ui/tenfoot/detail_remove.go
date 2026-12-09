@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/DeanoC/FogCast/hostclient"
+	"github.com/fes-system/fes/sources/software/hostclient"
 )
 
 // detailRemoveRects places the action in the visible Details pane. In the

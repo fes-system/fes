@@ -3,7 +3,7 @@ package tenfoot
 import (
 	"context"
 	"errors"
-	"github.com/DeanoC/FogCast/internal/localcores"
+	"github.com/fes-system/fes/sources/software/internal/localcores"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/ui/rooms"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 const homeRoomScript = `

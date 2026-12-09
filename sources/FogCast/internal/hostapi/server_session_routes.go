@@ -5,9 +5,9 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/FogCast/fogcast"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/fogcast"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func registerSessionRoutes(mux *http.ServeMux, service Service, session *sessionCoordinator, mediaPreview http.Handler) {
@@ -148,6 +148,7 @@ func registerSessionRoutes(mux *http.ServeMux, service Service, session *session
 	registerDevelopmentMediaRoute(mux, session)
 	registerLiveMediaSessionRoutes(mux, session)
 	registerSessionDisplayRoute(mux, session)
+	registerCpuHdmiRoute(mux, session)
 	registerCartridgeSessionRoute(mux, session)
 	mux.HandleFunc("POST /api/v1/session/stop", func(w http.ResponseWriter, r *http.Request) {
 		stamp, retainLease, releaseIdle, expected, explicitTarget, err := decodeOptionalStopRequest(w, r)

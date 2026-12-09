@@ -12,12 +12,12 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/DeanoC/FogCast/appliance/software"
-	"github.com/DeanoC/FogCast/corecatalog"
-	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/FogCast/ui/rooms"
-	"github.com/DeanoC/FogCast/ui/theme"
-	"github.com/DeanoC/misteross/expansion"
+	"github.com/fes-system/fes/sources/fpga/expansion"
+	"github.com/fes-system/fes/sources/software/appliance/software"
+	"github.com/fes-system/fes/sources/software/corecatalog"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
+	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
 func (p *publisher) buildIndex(spec Spec, publishedAt string) (corecatalog.IndexV2, error) {

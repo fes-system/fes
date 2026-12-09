@@ -15,8 +15,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/hostclient"
 	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/sources/software/hostclient"
 )
 
 func programExport(t *testing.T, id string, request packagestore.Request, files map[string][]byte) map[string][]byte {
@@ -32,6 +32,10 @@ func programExport(t *testing.T, id string, request packagestore.Request, files 
 	if request.Tape != (packagestore.TapeRequest{}) {
 		tape := request.Tape
 		choice.Tape = &tape
+	}
+	if request.Disk != (packagestore.TapeRequest{}) {
+		disk := request.Disk
+		choice.Disk = &disk
 	}
 	result["FES/CORESEL.JSN"] = programJSON(t, programChoices{1, "nano-program-selection-v1", []programChoice{choice}})
 	result["FES/UI.JSON"] = []byte(fmt.Sprintf("{\"entries\":[{\"id\":%q,\"program\":0,\"title\":\"Downloaded core\"}],\"format\":1,\"scope\":\"nano-tenfoot-catalog-v1\"}\n", id))

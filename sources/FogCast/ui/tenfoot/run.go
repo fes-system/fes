@@ -11,12 +11,12 @@ import (
 
 	"fmt"
 
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/internal/coreinfo"
-	"github.com/DeanoC/FogCast/ui/gfx"
-	"github.com/DeanoC/FogCast/ui/localfeed"
-	"github.com/DeanoC/FogCast/ui/rooms"
-	"github.com/DeanoC/FogCast/ui/theme"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/coreinfo"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/localfeed"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
+	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
 // Options configure the native launcher window.
@@ -93,7 +93,10 @@ type Options struct {
 	ReducedMotionSet bool
 	// Surround draws the TV surround around a running machine on kit HDMI,
 	// from tenfoot.json surround. It defaults on.
-	Surround bool
+	Surround     bool
+	CpuHdmiMode  string
+	CpuHdmiCRT   string
+	CpuHdmiScale string
 	// AllCores lists cores outside the v1 release. It is also set by
 	// FOGCAST_TENFOOT_ALL_CORES or tenfoot.json all_cores.
 	AllCores bool
@@ -247,6 +250,15 @@ func (o Options) normalized() Options {
 		o.ReducedMotion = prefs.ReducedMotion
 	}
 	o.Surround = prefsErr != nil || prefs.Surround == nil || *prefs.Surround
+	if prefsErr == nil {
+		o.CpuHdmiMode = normalizeCpuHdmiMode(prefs.CpuHdmiMode)
+		o.CpuHdmiCRT = normalizeCpuHdmiCRT(prefs.CpuHdmiCRT)
+		o.CpuHdmiScale = normalizeCpuHdmiScale(prefs.CpuHdmiScale)
+	} else {
+		o.CpuHdmiMode = "off"
+		o.CpuHdmiCRT = "none"
+		o.CpuHdmiScale = "bilinear"
+	}
 	o.AllCores = o.AllCores || envTruthy(os.Getenv("FOGCAST_TENFOOT_ALL_CORES")) || prefsErr == nil && prefs.AllCores
 	return o
 }
@@ -393,6 +405,9 @@ func configuredApp(opts Options) (*App, error) {
 	app.SetSafeAreaPct(opts.SafeAreaPct)
 	app.SetReducedMotion(opts.ReducedMotion)
 	app.SetSurround(opts.Surround)
+	app.SetCpuHdmiMode(opts.CpuHdmiMode)
+	app.SetCpuHdmiCRT(opts.CpuHdmiCRT)
+	app.SetCpuHdmiScale(opts.CpuHdmiScale)
 	app.SetAllCores(opts.AllCores)
 	if prefs := opts.prefsPath(); prefs != "" {
 		app.coreInfo = coreinfo.New(filepath.Join(filepath.Dir(prefs), "core-info"))

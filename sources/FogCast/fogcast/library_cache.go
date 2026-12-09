@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 const romCacheMemoTTL = 5 * time.Second

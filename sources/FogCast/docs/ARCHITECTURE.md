@@ -629,7 +629,7 @@ The caller's private `077` umask does not change those final artifact modes;
 image assembly still requires exact `0555` directories and `0444` members.
 
 Appliance release manifests and immutable image storage form the independent
-Go module `github.com/DeanoC/FogCast/appliance` in `appliance/`. The store lives
+Go module `github.com/fes-system/fes/sources/software/appliance` in `appliance/`. The store lives
 in `appliance/store`; both boot selection and target update handling consume
 that single implementation. Format 1 is manifest format `1.0`. A manifest may
 omit `manifest_format`; readers treat that as `1.0`. `manifest_format` is
@@ -5071,6 +5071,18 @@ authority for kit status and lifecycle admission. Scoped Stop and status use
 the corresponding kit record. Library firmware and media bindings, including
 post-Start delivery, use the selected kit's play context.
 
+An active `de25-linux-computer-v1` package on `fes.computer` 1.1 that reports
+`fes.video.session-display` 1.0, `fes.capture.pc386-native` 1.0, and
+`fes.fabric.de25-scanout` 1.3 also exposes DE25 CPU-driven HDMI capture
+control across `POST /v1/session/cpu-hdmi` (target agent under kit-lease and
+maintenance guards) and `POST /api/v1/session/cpu-hdmi` (host API bound by
+captured target, package identity, generation, and `X-FogCast-Session-Id`),
+backed by Protocol 2 `cpu_hdmi_start`, `cpu_hdmi_status`, and `cpu_hdmi_stop`.
+Tenfoot exposes persistent Display & sound rows (`CPU HDMI · DE25 pc386`,
+`CPU HDMI CRT · DE25 pc386`, `CPU HDMI scale · DE25 pc386`), suppresses TV
+surround while CPU HDMI capture mode is active, and serializes surround and
+CPU HDMI teardown when switching between them or opening launcher focus.
+
 On Stop of a running library ZX81 package that requires
 `fes.media.zx81-tape-write` 1.0, FogCast captures a completed BASIC SAVE for the
 captured game and package generation, imports its `.p` bytes into core media,
@@ -5314,6 +5326,14 @@ installs (`Core`, `Room`, `Theme`) and exposes `RoomsAdapter` for
 source, item and digest, retaining partial bytes across failed or canceled
 jobs so HTTPS retries can resume; successful installs remove their staging
 files.
+
+Tenfoot fetches HTTPS catalog sources with Go's TLS verification and the host
+trust store. Kit images carry no CA roots, so `cmd/fogcast-tenfoot` links
+`golang.org/x/crypto/x509roots/fallback`. It is a bundled copy of the public
+web roots, and Go uses it only when the system has none. Only the Tenfoot
+binary links it, and it reaches kits in the kit software bundle, not the
+image. A signed index is still checked against its source's pinned key
+whatever roots verified the connection.
 
 After a core installs and is selected from a catalog (a downloaded `.fcore`
 or a local `.rbf` matched to a catalog recipe), `catalogmanager` records the

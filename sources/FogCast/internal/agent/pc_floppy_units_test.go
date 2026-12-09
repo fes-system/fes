@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/agent"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/internal/agent"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // pc386UnitRuntime answers a pc386 insert or eject with the runtime's units.

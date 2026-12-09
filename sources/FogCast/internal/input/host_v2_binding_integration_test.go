@@ -7,10 +7,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/host"
-	"github.com/DeanoC/FogCast/internal/kitlease"
-	"github.com/DeanoC/FogCast/internal/localhid"
-	"github.com/DeanoC/FogCast/ui/localfeed"
+	"github.com/fes-system/fes/sources/software/host"
+	"github.com/fes-system/fes/sources/software/internal/kitlease"
+	"github.com/fes-system/fes/sources/software/internal/localhid"
+	"github.com/fes-system/fes/sources/software/ui/localfeed"
 )
 
 // memoryTargetBridge connects a real host RemoteInput to the target bridge

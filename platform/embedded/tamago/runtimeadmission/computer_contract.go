@@ -2,9 +2,9 @@
 package runtimeadmission
 
 import (
-	"github.com/DeanoC/FogCast/corepackage"
 	c "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
 	g "github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission/generated"
+	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
 func isComputer(d corepackage.Descriptor) bool {
@@ -21,7 +21,7 @@ func computerContract(d corepackage.Descriptor) error {
 		return reject("unsupported_abi", "computer may link only a firmware ROM")
 	}
 	present := make(map[string]bool)
-	mediaUnits, buses := 0, 0
+	mediaUnits, buses, keyboards := 0, 0, 0
 	for _, i := range d.Interfaces {
 		if i.ID == "fes.embedded.rom" && nanoComputerROM(d) {
 			if !i.Required || !current(i) {
@@ -37,13 +37,16 @@ func computerContract(d corepackage.Descriptor) error {
 		known := media || bus
 		switch i.ID {
 		case c.FesComputerInterfaceVideoFixed720p60ID, c.FesComputerInterfaceKeyboardHidID,
+			c.FesComputerInterfaceKeyboardEventsID,
 			c.FesComputerInterfaceMouseRelativeID, c.FesComputerInterfaceMediaAtariStFloppyWriteID,
 			c.FesComputerInterfaceMediaZx81TapeWriteID, c.FesComputerInterfaceMediaSpectrumDiskID,
 			c.FesComputerInterfaceMediaAtariStFloppyGeometryID, c.FesComputerInterfaceGamepadPortsID,
 			c.FesComputerInterfaceAudioPcmS16Stereo48kID, c.FesComputerInterfaceMemoryHpsDdrID,
 			c.FesComputerInterfaceVideoSessionDisplayID, displayPlane,
-			c.FesComputerInterfaceMediaPcxtFloppyWriteID, c.FesComputerInterfacePersistenceWordsID,
-			c.FesComputerInterfacePc386MachineID, c.FesComputerInterfaceRtcWallClockID:
+			c.FesComputerInterfaceMediaPcxtFloppyWriteID, c.FesComputerInterfaceMediaPcFloppyID,
+			c.FesComputerInterfacePersistenceWordsID,
+			c.FesComputerInterfacePc386MachineID, c.FesComputerInterfacePcxtMachineID,
+			c.FesComputerInterfaceRtcWallClockID:
 			known = true
 		}
 		version := current(i)
@@ -71,13 +74,21 @@ func computerContract(d corepackage.Descriptor) error {
 		if media {
 			mediaUnits++
 		}
+		if i.ID == c.FesComputerInterfaceKeyboardHidID || i.ID == c.FesComputerInterfaceKeyboardEventsID {
+			keyboards++
+		}
 	}
 	for _, id := range []string{c.FesComputerInterfaceMediaAtaDiskID, c.FesComputerInterfaceMediaPcxtFloppyID,
-		c.FesComputerInterfaceMediaPcxtFloppyWriteID, c.FesComputerInterfacePersistenceWordsID,
-		c.FesComputerInterfacePc386MachineID, c.FesComputerInterfaceRtcWallClockID} {
+		c.FesComputerInterfaceMediaPcxtFloppyWriteID, c.FesComputerInterfaceMediaPcFloppyID,
+		c.FesComputerInterfacePersistenceWordsID, c.FesComputerInterfacePc386MachineID,
+		c.FesComputerInterfacePcxtMachineID, c.FesComputerInterfaceRtcWallClockID,
+		c.FesComputerInterfaceKeyboardEventsID} {
 		if present[id] && d.ABI.Minor < 1 {
 			return reject("unsupported_abi", "computer capability bits 16..31 require ABI 1.1")
 		}
+	}
+	if keyboards > 1 {
+		return incompatible("a computer declares one keyboard interface")
 	}
 	display, ddr := present[c.FesComputerInterfaceVideoSessionDisplayID], present[c.FesComputerInterfaceMemoryHpsDdrID]
 	if display && !ddr {
@@ -102,24 +113,33 @@ func computerContract(d corepackage.Descriptor) error {
 	if present[c.FesComputerInterfaceMediaAtaDiskID] && !ddr {
 		return incompatible("ATA disk requires HPS DDR")
 	}
+	if present[c.FesComputerInterfaceMediaPcFloppyID] && (!present[c.FesComputerInterfaceMediaAtaDiskID] || !ddr) {
+		return incompatible("PC floppy requires the ATA disk and HPS DDR")
+	}
 	if mediaUnits > 1 || buses > 1 {
 		return incompatible("computer declares more than one unit-0 medium or expansion bus")
 	}
 	if !present[c.FesComputerInterfaceVideoFixed720p60ID] {
 		return incompatible("computer requires fixed video")
 	}
-	words, layout := false, false
+	words, layouts := false, 0
 	for _, i := range d.Interfaces {
-		if i.ID != c.FesComputerInterfacePersistenceWordsID && i.ID != c.FesComputerInterfacePc386MachineID {
+		if i.ID == c.FesComputerInterfacePersistenceWordsID {
+			if words || !i.Required || !current(i) {
+				return incompatible("unsupported persistence transport or layout declaration")
+			}
+			words = true
+			continue
+		}
+		if i.ID != c.FesComputerInterfacePc386MachineID && i.ID != c.FesComputerInterfacePcxtMachineID {
 			continue
 		}
 		if !i.Required || !current(i) {
 			return incompatible("unsupported persistence transport or layout declaration")
 		}
-		words = words || i.ID == c.FesComputerInterfacePersistenceWordsID
-		layout = layout || i.ID == c.FesComputerInterfacePc386MachineID
+		layouts++
 	}
-	if words != layout {
+	if (words && layouts != 1) || (!words && layouts != 0) {
 		return incompatible("persistence requires exactly one registered layout")
 	}
 	return nil

@@ -14,13 +14,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/DeanoC/FogCast/ui/gfx"
-	"github.com/DeanoC/FogCast/ui/tenfoot"
 	"github.com/fes-system/fes/platform/embedded/tamago/board/de25nano"
 	"github.com/fes-system/fes/platform/embedded/tamago/bootconfig"
 	"github.com/fes-system/fes/platform/embedded/tamago/bt/l2cap"
 	"github.com/fes-system/fes/platform/embedded/tamago/computer"
 	"github.com/fes-system/fes/platform/embedded/tamago/gic"
+	"github.com/fes-system/fes/platform/embedded/tamago/hpswindow"
 	"github.com/fes-system/fes/platform/embedded/tamago/input"
 	"github.com/fes-system/fes/platform/embedded/tamago/input/usbhub"
 	"github.com/fes-system/fes/platform/embedded/tamago/nativefabric"
@@ -29,10 +28,11 @@ import (
 	"github.com/fes-system/fes/platform/embedded/tamago/sdcontrol"
 	"github.com/fes-system/fes/platform/embedded/tamago/sdhci"
 	"github.com/fes-system/fes/platform/embedded/tamago/serial"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/tenfoot"
 )
 
 // Remain rooted even if the UI stops with an uncertain native transition.
-var nativeProgramBackend *nativefabric.ProgramBackend
 var nativeProgramPlatform tenfoot.Platform
 
 const tenfootSerialLinked = true
@@ -131,6 +131,29 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 	if err := programService.AttachPreferences(startup.Preferences); err != nil {
 		panic(err)
 	}
+	if err := programService.SetWallClock(func() time.Time {
+		if now, ok := de25nano.WallTime(); ok {
+			return now
+		}
+		return time.Now().UTC()
+	}); err != nil {
+		panic(err)
+	}
+	if hpsWindowBase != 0 && hpsWindowSpan != 0 {
+		if err := programService.SetHPSWindowOpener(func(_ context.Context, generation uint64, span uint64) (*hpswindow.Window, error) {
+			grantSpan := hpsWindowSpan
+			if span > 0 && span < grantSpan {
+				grantSpan = span
+			}
+			return de25nano.OpenHPSWindow(de25nano.HPSWindowConfig{
+				Base:       hpsWindowBase,
+				Span:       grantSpan,
+				Generation: generation,
+			})
+		}); err != nil {
+			panic(err)
+		}
+	}
 	defer func() {
 		if paired && programService.Status().State != nativefabric.ProgramParked && programService.Status().State != nativefabric.ProgramRebootRequired {
 			_ = programService.Retire(errors.New("native Tenfoot exited before owned menu shutdown"))
@@ -172,7 +195,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 			}()
 		}
 	}
-	iface, sntpSyncer, cleanupNetwork, err := startProgramNetwork(activeGIC, startup.Agent, targetOpts)
+	iface, sntpSyncer, publishNetwork, cleanupNetwork, err := startProgramNetwork(activeGIC, startup.Agent, targetOpts)
 	if err != nil {
 		panic(err)
 	}
@@ -196,6 +219,9 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		}
 	}
 	nativeProgramBackend.SetStagedSourceError(startup.StagedError)
+	if err := publishNetwork(); err != nil {
+		panic(err)
+	}
 	// Launch requests include bounded SD reads and configuration. The existing
 	// request-service budget is 100 seconds, independent of the 20s SDM bound.
 	client := tenfoot.NewClient("http://native.invalid", &http.Client{Transport: nativeProgramBackend, Timeout: 100 * time.Second})

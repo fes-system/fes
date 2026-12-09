@@ -3,7 +3,7 @@ package hostclient
 import (
 	"context"
 	"encoding/json"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 	"net/http"
 	"net/http/httptest"
 	"strings"

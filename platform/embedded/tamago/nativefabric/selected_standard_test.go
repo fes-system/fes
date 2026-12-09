@@ -1,0 +1,1182 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+package nativefabric
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"crypto/sha512"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"hash/crc32"
+	"io/fs"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"testing/fstest"
+	"time"
+
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/platform/embedded/tamago/computer"
+	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
+	"github.com/fes-system/fes/platform/embedded/tamago/hpswindow"
+	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission"
+)
+
+func standardPackageFixture(
+	t *testing.T,
+	loader *ProgramLoader,
+	spec runtimeadmission.DE25StandardCore,
+	firmwareSize int,
+	tape packagestore.TapeRequest,
+	disk packagestore.TapeRequest,
+) (packagestore.Request, map[string][]byte, []byte, []byte) {
+	t.Helper()
+	fixtures := "../../../../sources/FogCast/corepackage/testdata/core-bundle-v3"
+	dir := t.TempDir()
+	read := func(name string) []byte {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(fixtures, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	payload := read("payloads/fes-fixture.rbf")
+
+	var extra strings.Builder
+	emitIface := func(id string, major, minor uint16, required bool) {
+		extra.WriteString(fmt.Sprintf(`
+[[interfaces]]
+id = %q
+major = %d
+minor = %d
+required = %v
+`, id, major, minor, required))
+	}
+	// Emit DE25 standard shell interfaces matching runtimeadmission.de25StandardShell.
+	emitIface("fes.video.fixed-720p60", 1, 0, true)
+	emitIface("fes.audio.pcm-s16-stereo-48k", 1, 0, true)
+	emitIface("fes.fabric.de25-scanout", 1, 3, true)
+	emitIface("fes.video.session-display", 1, 0, true)
+	emitIface("fes.fabric.video.display-plane", 1, 0, true)
+	if spec.Gamepad {
+		emitIface("fes.gamepad.ports", 1, 0, true)
+	}
+	if !spec.KeyEvents {
+		emitIface("fes.keyboard.hid", 1, 0, true)
+	}
+	for _, ifc := range spec.Interfaces {
+		emitIface(ifc.ID, ifc.Major, ifc.Minor, ifc.Required)
+	}
+
+	var rom []byte
+	var linked *corepackage.LinkedArchive
+	payloadSum := fmt.Sprintf("%x", sha256.Sum256(payload))
+	formatVer := 2
+	hasFirmware := spec.FirmwareBytes[0] > 0
+	if hasFirmware {
+		formatVer = 3
+		if firmwareSize == 0 {
+			firmwareSize = int(spec.FirmwareBytes[0])
+		}
+		romMap := fmt.Appendf(nil,
+			`{"format":1,"device":%q,"encoding":"gp-firmware-upload-v1","base_sha256":%q,"source_size":%d}`,
+			loader.platform.Device, payloadSum, firmwareSize,
+		)
+		if err := os.WriteFile(filepath.Join(dir, "rom-map.json"), romMap, 0600); err != nil {
+			t.Fatal(err)
+		}
+		extra.WriteString(fmt.Sprintf(`
+[rom]
+id = "firmware"
+role = "firmware"
+source_size = %d
+file = "rom-map.json"
+size = %d
+sha256 = %q
+`, firmwareSize, len(romMap), fmt.Sprintf("%x", sha256.Sum256(romMap))))
+	}
+
+	manifest := fmt.Sprintf(`format = %d
+
+[core]
+id = %q
+name = %q
+description = "Synthetic DE25 standard test bundle."
+version = "1.0.0"
+
+[target]
+platform = %q
+device = %q
+programming_profile = %q
+
+[payload]
+file = "core.rbf"
+size = %d
+sha256 = %q
+
+[abi]
+id = "fes.computer"
+major = 1
+minor = %d
+
+[build]
+id = "0123456789abcdef0123456789abcdef"
+repository = "https://example.invalid/fes-standard"
+revision = "1111111111111111111111111111111111111111"
+recipe_sha256 = "2222222222222222222222222222222222222222222222222222222222222222"
+toolchain = "synthetic fixture generator 1.0 (test-only)"
+%s
+`, formatVer, spec.ID, spec.ID, loader.platform.Platform, loader.platform.Device,
+		runtimeadmission.DE25LinuxComputerProfile, len(payload), payloadSum, spec.ABIMinor, extra.String())
+
+	if err := os.WriteFile(filepath.Join(dir, "manifest.toml"), []byte(manifest), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "core.rbf"), payload, 0600); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := corepackage.CanonicalArchive(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	archive, err := corepackage.RetainArchive(t.Context(), int64(len(raw)), bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inspection := archive.Inspection()
+	d := inspection.Descriptor
+
+	base := loader.control.ArchitecturalLWBase + loader.control.BridgeBase
+	chunks := make([]string, (len(payload)-1)/loader.configuration.ChunkBytes+1)
+	for idx := range chunks {
+		start := idx * loader.configuration.ChunkBytes
+		end := min(start+loader.configuration.ChunkBytes, len(payload))
+		chunks[idx] = fmt.Sprintf("%x", sha512.Sum384(payload[start:end]))
+	}
+	record := uploadShellRecord{
+		Format:            1,
+		Scope:             "nano-compiled-de25-program-v1",
+		BootContextSHA256: hex.EncodeToString(loader.boot.digest[:]),
+		HandoffSHA256:     strings.Repeat("1", 64),
+		PackageID:         inspection.PackageID,
+		BuildID:           d.Build.ID,
+		CoreSize:          len(payload),
+		CoreSHA256:        d.Payload.SHA256,
+		CoreSHA384:        fmt.Sprintf("%x", sha512.Sum384(payload)),
+		ChunkSHA384:       chunks,
+		ComputerCPUBase:   base + uint64(cg.FesDe25ComputerPeripheralOffset),
+		ScanoutCPUBase:    base + uint64(cg.FesDe25ScanoutPeripheralOffset),
+		ProbeCPUBase:      loader.control.FabricStop.ProbeCPUBase,
+	}
+
+	prefix := "FES/" + strings.ToUpper(strings.NewReplacer(".", "_", "-", "_").Replace(spec.ID))
+	files := map[string][]byte{
+		prefix + ".FCP": raw,
+	}
+	req := packagestore.Request{
+		Path:         prefix + ".FCP",
+		PackageID:    inspection.PackageID,
+		MetadataPath: prefix + ".JSN",
+		Tape:         tape,
+		Disk:         disk,
+	}
+	if d.Format == 3 && d.ROM != nil {
+		rom = bytes.Repeat([]byte{0x42, 0x99}, int(d.ROM.SourceSize)/2)
+		linked, err = archive.LinkROMs(t.Context(), []corepackage.ROMSource{{ID: d.ROM.ID, Role: d.ROM.Role, Data: rom}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		record.ROMSourceSHA256 = fmt.Sprintf("%x", sha256.Sum256(rom))
+		record.ROMReceiptSHA256 = linked.ReceiptSHA256()
+		req.ReceiptSHA256 = linked.ReceiptSHA256()
+		req.Sources = []packagestore.Source{{
+			ID:     d.ROM.ID,
+			Role:   d.ROM.Role,
+			Path:   prefix + ".ROM",
+			SHA256: record.ROMSourceSHA256,
+		}}
+		files[prefix+".ROM"] = rom
+	}
+	metadata := programJSON(t, record)
+	req.MetadataSHA256 = fmt.Sprintf("%x", sha256.Sum256(metadata))
+	files[prefix+".JSN"] = metadata
+	return req, files, rom, payload
+}
+
+func TestDE25StandardCoresPreflightAll13Cores(t *testing.T) {
+	r, _ := mixedMenuTest(t)
+	loader, err := r.f.loader.WithDE25StandardCores()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, spec := range runtimeadmission.DE25StandardCores() {
+		t.Run(spec.ID, func(t *testing.T) {
+			req, files, rom, _ := standardPackageFixture(t, loader, spec, int(spec.FirmwareBytes[0]), packagestore.TapeRequest{}, packagestore.TapeRequest{})
+			for k, v := range files {
+				r.f.files.files[k] = &fstest.MapFile{Data: v}
+			}
+			sel, err := r.f.store.Retain(t.Context(), req)
+			if err != nil {
+				t.Fatalf("Retain failed for %s: %v", spec.ID, err)
+			}
+			sharedOnly, _ := r.f.loader.WithSharedCoreShell()
+			if plan, err := sharedOnly.Preflight(sel); err == nil || plan != nil {
+				t.Fatalf("WithSharedCoreShell unexpectedly admitted %s", spec.ID)
+			}
+			plan, err := loader.Preflight(sel)
+			if err != nil {
+				t.Fatalf("Preflight failed for %s: %v", spec.ID, err)
+			}
+			if plan.Identity().CoreID != spec.ID {
+				t.Fatalf("got CoreID %q, want %q", plan.Identity().CoreID, spec.ID)
+			}
+			if len(rom) != len(plan.state.program.firmware) {
+				t.Fatalf("firmware size mismatch: got %d want %d", len(plan.state.program.firmware), len(rom))
+			}
+		})
+	}
+}
+
+type standardMockPort struct {
+	cpu     *computerCPU
+	minor   uint16
+	caps    uint32
+	buildID string
+	gpo     uint32
+	gpi     uint32
+	held    bool
+	fetches uint32
+
+	// Firmware upload state
+	fwBegin         [2]uint16
+	fwExpectedBytes uint32
+	fwState         uint16
+	fwBuf           []byte
+	firmware        []byte
+
+	// Persistence data state
+	dataWords [72]uint16
+	dataCount uint16
+	dataTag   uint16
+	dataMajor uint16
+	dataMinor uint16
+	dataWrite bool
+
+	// Wall clock
+	wallWords [3]uint16
+	wallSynced bool
+
+	// ATA disk state
+	ataSectors   uint32
+	ataCommitted bool
+
+	// Media units
+	mediaUnits [2]struct {
+		data   []byte
+		dirty  bool
+		frozen bool
+		epoch  uint16
+	}
+	mediaBegin [4]uint16
+	mediaMin   uint32
+	mediaMax   uint32
+	mediaBuf   []byte
+	snapOffset uint32
+	snapLen    uint32
+	snapTag    uint16
+	snapMajor  uint16
+	snapMinor  uint16
+	kbEvents   int
+}
+
+func newStandardMockPort(cpu *computerCPU, minor uint16, caps uint32, buildID string, dataCount uint16) *standardMockPort {
+	return &standardMockPort{
+		cpu:       cpu,
+		minor:     minor,
+		caps:      caps,
+		buildID:   buildID,
+		held:      true,
+		dataCount: dataCount,
+		dataTag:   uint16(cg.FesComputerPc386MachineTag),
+		dataMajor: computer.Pc386MachineLayout.Major,
+		dataMinor: computer.Pc386MachineLayout.Minor,
+		snapTag:   uint16(cg.FesComputerPcxtFloppyLayoutTag),
+		snapMajor: uint16(cg.FesComputerPcxtFloppyLayoutMajor),
+		snapMinor: uint16(cg.FesComputerPcxtFloppyLayoutMinor),
+		gpi:       cg.FesComputerSignature,
+	}
+}
+
+func (p *standardMockPort) idWord(index uint32) uint16 {
+	switch index {
+	case cg.FesComputerIdentityMagic0Index:
+		return uint16(cg.FesComputerIdentityMagic0)
+	case cg.FesComputerIdentityMagic1Index:
+		return uint16(cg.FesComputerIdentityMagic1)
+	case cg.FesComputerIdentityTransportMajorIndex:
+		return uint16(cg.FesComputerTransportMajor)
+	case cg.FesComputerIdentityTransportMinorIndex:
+		return uint16(cg.FesComputerTransportMinor)
+	case cg.FesComputerIdentityAbiTagIndex:
+		return uint16(cg.FesComputerAbiTag)
+	case cg.FesComputerIdentityAbiMajorIndex:
+		return uint16(cg.FesComputerABIMajor)
+	case cg.FesComputerIdentityAbiMinorIndex:
+		return p.minor
+	case cg.FesComputerIdentityCapabilitiesIndex:
+		return uint16(p.caps)
+	case cg.FesComputerIdentityCapabilitiesHighIndex:
+		return uint16(p.caps >> 16)
+	default:
+		if index >= cg.FesComputerIdentityBuildIDStartIndex && index < cg.FesComputerIdentityBuildIDStartIndex+8 {
+			b, _ := hex.DecodeString(p.buildID)
+			i := int(index - cg.FesComputerIdentityBuildIDStartIndex)
+			return uint16(b[2*i]) | uint16(b[2*i+1])<<8
+		}
+		return 0
+	}
+}
+
+func (p *standardMockPort) Read32(offset uint32) (uint32, error) {
+	switch offset {
+	case cg.FesDe25ComputerIdOffset:
+		return cg.FesDe25ComputerIdentity, nil
+	case cg.FesDe25ComputerVersionOffset:
+		return cg.FesDe25ComputerVersion, nil
+	case cg.FesDe25ComputerStatusOffset:
+		return cg.FesDe25ComputerStatusReady, nil
+	case cg.FesDe25ComputerGpoOffset:
+		return p.gpo, nil
+	case cg.FesDe25ComputerGpiOffset:
+		return p.gpi, nil
+	case cg.FesDe25ComputerFaultOffset:
+		return 0, nil
+	case cg.FesDe25ComputerFetchCountOffset:
+		if !p.held {
+			p.fetches++
+		}
+		return p.fetches, nil
+	case cg.FesDe25ComputerFetchAddressOffset:
+		return 0x100, nil
+	}
+	return 0, fmt.Errorf("unexpected read offset 0x%x", offset)
+}
+
+func (p *standardMockPort) Write32(offset uint32, word uint32) error {
+	if offset != cg.FesDe25ComputerGpoOffset {
+		return fmt.Errorf("unexpected write offset 0x%x", offset)
+	}
+	p.gpo = word
+	opcode := (word >> 24) & 0x7f
+	index := (word >> 16) & 0xff
+	arg := uint16(word)
+
+	var resp uint16
+	switch opcode {
+	case cg.FesComputerOpcodeIdentity:
+		resp = p.idWord(index)
+	case cg.FesComputerOpcodeExecution:
+		p.held = arg == uint16(cg.FesComputerExecutionHoldReset)
+		if !p.held {
+			p.fetches++
+		}
+	case cg.FesFirmwareUploadOpcodeBegin:
+		if index < 2 {
+			p.fwBegin[index] = arg
+		}
+		if index == 0 {
+			p.fwBuf = p.fwBuf[:0]
+			p.fwState = uint16(cg.FesFirmwareUploadStateLoading)
+		} else if index == 1 {
+			size := int(uint32(p.fwBegin[0]) | uint32(p.fwBegin[1])<<16)
+			if cap(p.fwBuf) < size {
+				p.fwBuf = make([]byte, 0, size)
+			}
+		}
+	case cg.FesFirmwareUploadOpcodeData:
+		p.fwBuf = append(p.fwBuf, byte(arg), byte(arg>>8))
+	case cg.FesFirmwareUploadOpcodeCommit:
+		size := int(uint32(p.fwBegin[0]) | uint32(p.fwBegin[1])<<16)
+		if size > 0 && len(p.fwBuf) >= size {
+			p.firmware = bytes.Clone(p.fwBuf[:size])
+			p.fwState = uint16(cg.FesFirmwareUploadStateReady)
+		}
+	case cg.FesFirmwareUploadOpcodeInfo:
+		size := p.fwExpectedBytes
+		if size == 0 {
+			size = uint32(p.fwBegin[0]) | uint32(p.fwBegin[1])<<16
+		}
+		rec := uint32(len(p.fwBuf))
+		state := p.fwState
+		if state == 0 && p.fwExpectedBytes != 0 {
+			state = uint16(cg.FesFirmwareUploadStateEmpty)
+		}
+		switch index {
+		case cg.FesFirmwareUploadInfoBytesLow:
+			resp = uint16(size)
+		case cg.FesFirmwareUploadInfoBytesHigh:
+			resp = uint16(size >> 16)
+		case cg.FesFirmwareUploadInfoState:
+			resp = state
+		case cg.FesFirmwareUploadInfoReceivedLow:
+			resp = uint16(rec)
+		case cg.FesFirmwareUploadInfoReceivedHigh:
+			resp = uint16(rec >> 16)
+		}
+	case cg.FesComputerOpcodeDataInfo:
+		switch index {
+		case cg.FesComputerDataInfoWordCountIndex:
+			resp = p.dataCount
+		case cg.FesComputerDataInfoLayoutTagIndex:
+			resp = p.dataTag
+		case cg.FesComputerDataInfoLayoutMajorIndex:
+			resp = p.dataMajor
+		case cg.FesComputerDataInfoLayoutMinorIndex:
+			resp = p.dataMinor
+		}
+	case cg.FesComputerOpcodeDataControl:
+		switch uint32(arg) {
+		case cg.FesComputerDataBegin:
+			p.dataWrite = true
+		case cg.FesComputerDataCommit, cg.FesComputerDataFreeze, cg.FesComputerDataResume:
+			p.dataWrite = false
+		}
+	case cg.FesComputerOpcodeDataWrite:
+		if p.dataWrite && int(index) < len(p.dataWords) {
+			p.dataWords[index] = arg
+		}
+	case cg.FesComputerOpcodeDataRead:
+		if int(index) < len(p.dataWords) {
+			resp = p.dataWords[index]
+		}
+	case cg.FesComputerOpcodeWallClock:
+		if index < 4 {
+			p.wallWords[min(index, 2)] = arg
+			if index == 3 {
+				p.wallSynced = true
+			}
+		}
+	case cg.FesComputerOpcodeDiskInfo:
+		unit := index / cg.FesComputerDiskInfoStride
+		field := index % cg.FesComputerDiskInfoStride
+		if unit == cg.FesComputerAtaDiskUnit {
+			switch field {
+			case cg.FesComputerDiskInfoStateField:
+				if p.ataCommitted {
+					resp = uint16(cg.FesComputerMediaStateReady)
+				} else {
+					resp = uint16(cg.FesComputerMediaStateEmpty)
+				}
+			case cg.FesComputerDiskInfoMinLoField:
+				resp = uint16(cg.FesDe25AtaPagedMinSectors)
+			case cg.FesComputerDiskInfoMinHiField:
+				resp = uint16(cg.FesDe25AtaPagedMinSectors >> 16)
+			case cg.FesComputerDiskInfoMaxLoField:
+				resp = uint16(cg.FesDe25AtaPagedMaxSectors & 0xffff)
+			case cg.FesComputerDiskInfoMaxHiField:
+				resp = uint16(cg.FesDe25AtaPagedMaxSectors >> 16)
+			case cg.FesComputerDiskInfoFlagsField:
+				resp = 0
+			}
+		}
+	case cg.FesComputerOpcodeDiskCommit:
+		if index == 0 {
+			p.ataSectors = uint32(arg)
+		} else if index == 1 {
+			p.ataSectors |= uint32(arg) << 16
+		}
+	case cg.FesComputerOpcodeDiskControl:
+		if index == cg.FesComputerAtaDiskUnit && uint32(arg) == cg.FesComputerDiskControlCommit {
+			p.ataCommitted = true
+		}
+	case cg.FesComputerOpcodeMediaInfo:
+		unit := index / cg.FesComputerMediaInfoStride
+		field := index % cg.FesComputerMediaInfoStride
+		if int(unit) < len(p.mediaUnits) {
+			minB, maxB := p.mediaMin, p.mediaMax
+			if maxB == 0 {
+				minB, maxB = 512, 3<<20
+			}
+			switch field {
+			case cg.FesComputerMediaInfoMinLoField:
+				resp = uint16(minB)
+			case cg.FesComputerMediaInfoMinHiField:
+				resp = uint16(minB >> 16)
+			case cg.FesComputerMediaInfoMaxLoField:
+				resp = uint16(maxB)
+			case cg.FesComputerMediaInfoMaxHiField:
+				resp = uint16(maxB >> 16)
+			case cg.FesComputerMediaInfoChunkMaxField:
+				resp = uint16(cg.FesComputerMediaChunkMaxBytes)
+			case cg.FesComputerMediaInfoStateField:
+				if p.mediaUnits[unit].data != nil {
+					resp = uint16(cg.FesComputerMediaStateReady)
+				} else {
+					resp = uint16(cg.FesComputerMediaStateEmpty)
+				}
+			}
+		}
+	case cg.FesComputerOpcodeMediaBegin:
+		field := index % cg.FesComputerMediaHeaderStride
+		p.mediaBegin[field] = arg
+		if field == 0 {
+			p.mediaBuf = p.mediaBuf[:0]
+		} else if field == 1 {
+			total := int(uint32(p.mediaBegin[0]) | uint32(p.mediaBegin[1])<<16)
+			if cap(p.mediaBuf) < total {
+				p.mediaBuf = make([]byte, 0, total)
+			}
+		}
+	case cg.FesComputerOpcodeMediaData:
+		p.mediaBuf = append(p.mediaBuf, byte(arg), byte(arg>>8))
+	case cg.FesComputerOpcodeMediaCommit:
+		if int(index) < len(p.mediaUnits) {
+			total := int(uint32(p.mediaBegin[cg.FesComputerMediaBeginTotalLoWord]) | uint32(p.mediaBegin[cg.FesComputerMediaBeginTotalHiWord])<<16)
+			if len(p.mediaBuf) >= total {
+				p.mediaUnits[index].data = bytes.Clone(p.mediaBuf[:total])
+				p.mediaUnits[index].dirty = false
+				p.mediaUnits[index].epoch++
+			}
+		}
+	case cg.FesComputerOpcodeMediaEject:
+		if int(index) < len(p.mediaUnits) {
+			p.mediaUnits[index].data = nil
+			p.mediaUnits[index].dirty = false
+			p.mediaUnits[index].epoch++
+		}
+	case cg.FesComputerOpcodeMediaSnapshotInfo:
+		unit := index / cg.FesComputerMediaSnapshotInfoStride
+		field := index % cg.FesComputerMediaSnapshotInfoStride
+		if int(unit) < len(p.mediaUnits) {
+			u := p.mediaUnits[unit]
+			switch field {
+			case cg.FesComputerMediaSnapshotFlagsField:
+				if u.data != nil {
+					resp = uint16(cg.FesComputerMediaSnapshotReadyMask)
+					if u.dirty {
+						resp |= uint16(cg.FesComputerMediaSnapshotDirtyMask)
+					}
+					if u.frozen {
+						resp |= uint16(cg.FesComputerMediaSnapshotFrozenMask)
+					}
+				}
+			case cg.FesComputerMediaSnapshotLayoutTagField:
+				resp = p.snapTag
+			case cg.FesComputerMediaSnapshotLayoutMajorField:
+				resp = p.snapMajor
+			case cg.FesComputerMediaSnapshotLayoutMinorField:
+				resp = p.snapMinor
+			case cg.FesComputerMediaSnapshotSizeLoField:
+				resp = uint16(len(u.data))
+			case cg.FesComputerMediaSnapshotSizeHiField:
+				resp = uint16(len(u.data) >> 16)
+			case cg.FesComputerMediaSnapshotChunkMaxField:
+				resp = uint16(cg.FesComputerMediaChunkMaxBytes)
+			case cg.FesComputerMediaSnapshotEpochField:
+				resp = u.epoch
+			}
+		}
+	case cg.FesComputerOpcodeMediaSnapshotControl:
+		if int(index) < len(p.mediaUnits) {
+			switch uint32(arg) {
+			case cg.FesComputerMediaSnapshotFreeze:
+				p.mediaUnits[index].frozen = true
+			case cg.FesComputerMediaSnapshotResume:
+				p.mediaUnits[index].frozen = false
+			case cg.FesComputerMediaSnapshotSaved:
+				p.mediaUnits[index].dirty = false
+			}
+		}
+	case cg.FesComputerOpcodeMediaSnapshotChunk:
+		unit := index / 3
+		field := index % 3
+		switch field {
+		case 0:
+			p.snapOffset = (p.snapOffset & 0xffff0000) | uint32(arg)
+		case 1:
+			p.snapOffset = (p.snapOffset & 0x0000ffff) | (uint32(arg) << 16)
+		case 2:
+			_ = unit
+			p.snapLen = uint32(arg)
+		}
+	case cg.FesComputerOpcodeMediaSnapshotData:
+		// Read from unit 0 (or active unit) snapshot chunk.
+		data := p.mediaUnits[0].data
+		off := int(p.snapOffset) + int(index)*2
+		if off+1 < len(data) {
+			resp = uint16(data[off]) | uint16(data[off+1])<<8
+		} else if off < len(data) {
+			resp = uint16(data[off])
+		}
+	case cg.FesComputerOpcodeKeyboardEvent:
+		p.kbEvents++
+		resp = uint16(cg.FesComputerKeyboardStatusAcceptedMask)
+	case cg.FesComputerOpcodeKeyboardStatus:
+		resp = uint16(cg.FesComputerKeyboardStatusAcceptedMask)
+	}
+
+	p.gpi = cg.FesComputerSignature | uint32(resp)
+	if word&cg.FesComputerRequestMask != 0 {
+		p.gpi |= cg.FesComputerAckMask
+	}
+	return nil
+}
+
+func TestDE25StandardCoreLifecycleWindowATAAndMediaAPI(t *testing.T) {
+	r, _ := mixedMenuTest(t)
+	loader, err := r.f.loader.WithDE25StandardCores()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pc386Spec, ok := runtimeadmission.FindDE25StandardCore("fes.pc386")
+	if !ok {
+		t.Fatal("missing fes.pc386 spec")
+	}
+
+	ataDisk := make([]byte, int(cg.FesDe25AtaPagedMinBytes))
+	ataDisk[0] = 0xfa
+	ataReq := packagestore.TapeRequest{
+		Path:   "FES/HD0.IMG",
+		Format: packagestore.AtaDiskFormat,
+		SHA256: fmt.Sprintf("%x", sha256.Sum256(ataDisk)),
+		Size:   int64(len(ataDisk)),
+	}
+	req, files, _, _ := standardPackageFixture(t, loader, pc386Spec, int(pc386Spec.FirmwareBytes[0]), packagestore.TapeRequest{}, ataReq)
+	files[ataReq.Path] = ataDisk
+	for k, v := range files {
+		r.f.files.files[k] = &fstest.MapFile{Data: v}
+	}
+
+	minor, caps, _ := runtimeadmission.DE25StandardCoreCapabilities("fes.pc386")
+	mockPort := newStandardMockPort(r.f.cpu.computerCPU, minor, caps, "0123456789abcdef0123456789abcdef", computer.Pc386MachineLayout.WordCount)
+	r.f.cpu.port = mockPort
+
+	svc := r.f.s
+	svc.state.loader = loader
+	r.f.loader.boot.cpu = r.f.cpu
+	sl := &sharedTestLease{r: r.f.lease.r}
+	sl.r.Shared = true
+	sharedStore, err := packagestore.New(r.f.files.files, sl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc.state.store = sharedStore
+	winMem := &fakeWindowMem{buf: make([]byte, int(cg.FesDe25AtaPagedWindowOffset)+int(cg.FesDe25AtaPagedWindowBytes))}
+	winIO := &fakeWindowIO{regs: map[uint32]uint32{
+		cg.FesDe25HpsWindowIdOffset:      cg.FesDe25HpsWindowIdentity,
+		cg.FesDe25HpsWindowVersionOffset: cg.FesDe25HpsWindowVersion,
+		cg.FesDe25HpsWindowStatusOffset:  cg.FesDe25HpsWindowStatusHeld | cg.FesDe25HpsWindowStatusDrained,
+	}}
+	if err := svc.SetHPSWindowOpener(func(ctx context.Context, gen uint64, span uint64) (*hpswindow.Window, error) {
+		return hpswindow.Open(winIO, winMem, hpswindow.GrantConfig{
+			Base:       0x2000_0000,
+			Span:       uint64(len(winMem.buf)),
+			Generation: gen,
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	fixedNow := time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC)
+	if err := svc.SetWallClock(func() time.Time { return fixedNow }); err != nil {
+		t.Fatal(err)
+	}
+
+	pcxtSpec, ok := runtimeadmission.FindDE25StandardCore("fes.pcxt-dos")
+	if !ok {
+		t.Fatal("missing fes.pcxt-dos spec")
+	}
+	floppy := bytes.Repeat([]byte{0xeb, 0x3c}, int(cg.FesComputerPcxtFloppyBytes)/2)
+	floppyReq := packagestore.TapeRequest{
+		Path:   "FES/FD0.IMG",
+		Format: packagestore.PcxtFloppyFormat,
+		SHA256: fmt.Sprintf("%x", sha256.Sum256(floppy)),
+		Size:   int64(len(floppy)),
+	}
+	pcxtReq, pcxtFiles, _, _ := standardPackageFixture(t, loader, pcxtSpec, int(pcxtSpec.FirmwareBytes[0]), floppyReq, packagestore.TapeRequest{})
+	pcxtFiles[floppyReq.Path] = floppy
+	for k, v := range pcxtFiles {
+		r.f.files.files[k] = &fstest.MapFile{Data: v}
+	}
+
+	backend, err := NewProgramBackend(svc, []ProgramEntry{
+		{ID: "pc386-dos", Title: "PC/386", Request: req},
+		{ID: "pcxt-dos", Title: "PC/XT", Request: pcxtReq},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	launchReq, _ := http.NewRequest(http.MethodPost, "http://native.invalid/api/v1/session/launch", strings.NewReader(`{"game_id":"pc386-dos"}`))
+	resp, err := backend.RoundTrip(launchReq)
+	if err != nil || resp.StatusCode != 200 {
+		var body []byte
+		if resp != nil && resp.Body != nil {
+			buf := new(bytes.Buffer)
+			_, _ = buf.ReadFrom(resp.Body)
+			body = buf.Bytes()
+		}
+		t.Fatalf("launch failed: status=%v err=%v body=%s", resp, err, string(body))
+	}
+	if !mockPort.ataCommitted || !mockPort.wallSynced {
+		t.Fatalf("standard pc386 startup incomplete: ata=%v wall=%v", mockPort.ataCommitted, mockPort.wallSynced)
+	}
+
+	healthReq, _ := http.NewRequest(http.MethodGet, "http://native.invalid/api/v1/health", nil)
+	hResp, err := backend.RoundTrip(healthReq)
+	if err != nil || hResp.StatusCode != 200 {
+		t.Fatalf("health failed: %v", err)
+	}
+	var healthBody map[string]any
+	if err := json.NewDecoder(hResp.Body).Decode(&healthBody); err != nil {
+		t.Fatal(err)
+	}
+	if units, ok := healthBody["media_units"].([]any); !ok || len(units) != 1 {
+		t.Fatalf("expected 1 active ATA media_unit in health, got %v", healthBody["media_units"])
+	}
+
+	stopReq, _ := http.NewRequest(http.MethodPost, "http://native.invalid/api/v1/session/stop", strings.NewReader(`{}`))
+	stopResp, err := backend.RoundTrip(stopReq)
+	if err != nil || stopResp.StatusCode != 200 {
+		t.Fatalf("stop failed: resp=%v err=%v", stopResp, err)
+	}
+	if winIO.regs[cg.FesDe25HpsWindowStatusOffset]&cg.FesDe25HpsWindowStatusGranted != 0 {
+		t.Fatalf("expected HPS window released after stop")
+	}
+
+	// Now launch pcxt-dos with firmware + floppy and test live media swap/save/eject!
+	pcxtMinor, pcxtCaps, _ := runtimeadmission.DE25StandardCoreCapabilities("fes.pcxt-dos")
+	pcxtPort := newStandardMockPort(r.f.cpu.computerCPU, pcxtMinor, pcxtCaps, "0123456789abcdef0123456789abcdef", computer.PcxtMachineLayout.WordCount)
+	pcxtPort.fwExpectedBytes = uint32(pcxtSpec.FirmwareBytes[0])
+	pcxtPort.fwState = uint16(cg.FesFirmwareUploadStateEmpty)
+	pcxtPort.mediaMin = cg.FesComputerPcxtFloppyBytes
+	pcxtPort.mediaMax = cg.FesComputerPcxtFloppyBytes
+	pcxtPort.dataTag = uint16(cg.FesComputerPcxtMachineTag)
+	pcxtPort.dataMajor = computer.PcxtMachineLayout.Major
+	pcxtPort.dataMinor = computer.PcxtMachineLayout.Minor
+	r.f.cpu.port = pcxtPort
+	r.f.loader.boot.cpu = &batchedStandardCPU{reloadCPU: r.f.cpu, port: pcxtPort}
+
+	launchPCXT, _ := http.NewRequest(http.MethodPost, "http://native.invalid/api/v1/session/launch", strings.NewReader(`{"game_id":"pcxt-dos"}`))
+	resp2, err := backend.RoundTrip(launchPCXT)
+	if err != nil || resp2.StatusCode != 200 {
+		var body []byte
+		if resp2 != nil && resp2.Body != nil {
+			buf := new(bytes.Buffer)
+			_, _ = buf.ReadFrom(resp2.Body)
+			body = buf.Bytes()
+		}
+		t.Fatalf("pcxt launch failed: status=%v err=%v body=%s", resp2, err, string(body))
+	}
+	if len(pcxtPort.firmware) != int(pcxtSpec.FirmwareBytes[0]) {
+		t.Fatalf("expected pcxt firmware %d bytes, got %d", pcxtSpec.FirmwareBytes[0], len(pcxtPort.firmware))
+	}
+
+	floppy2 := bytes.Repeat([]byte{0x90}, int(cg.FesComputerPcxtFloppyBytes))
+	swapBody := fmt.Sprintf(`{"unit":0,"format":%q,"data_base64":%q}`, packagestore.PcxtFloppyFormat, base64.StdEncoding.EncodeToString(floppy2))
+	swapReq, _ := http.NewRequest(http.MethodPost, "http://native.invalid/api/v1/session/media/swap", strings.NewReader(swapBody))
+	sResp, err := backend.RoundTrip(swapReq)
+	if err != nil || sResp.StatusCode != 200 {
+		t.Fatalf("media swap failed: resp=%v err=%v", sResp, err)
+	}
+
+	pcxtPort.mediaUnits[0].dirty = true
+	pcxtPort.mediaUnits[0].data[0] = 0xfe
+	_ = crc32.ChecksumIEEE(pcxtPort.mediaUnits[0].data)
+	saveReq, _ := http.NewRequest(http.MethodPost, "http://native.invalid/api/v1/session/media/save", strings.NewReader(`{"unit":0}`))
+	saveResp, err := backend.RoundTrip(saveReq)
+	if err != nil || saveResp.StatusCode != http.StatusConflict {
+		t.Fatalf("expected read-only media save failure (409), got resp=%v err=%v", saveResp, err)
+	}
+	if pcxtPort.mediaUnits[0].frozen || !pcxtPort.mediaUnits[0].dirty {
+		t.Fatalf("expected read-only media save to resume (frozen=%v dirty=%v)", pcxtPort.mediaUnits[0].frozen, pcxtPort.mediaUnits[0].dirty)
+	}
+
+	ejectReq, _ := http.NewRequest(http.MethodPost, "http://native.invalid/api/v1/session/media/eject", strings.NewReader(`{"unit":0}`))
+	eResp, err := backend.RoundTrip(ejectReq)
+	if err != nil || eResp.StatusCode != 200 {
+		t.Fatalf("media eject failed: resp=%v err=%v", eResp, err)
+	}
+
+	stopReq2, _ := http.NewRequest(http.MethodPost, "http://native.invalid/api/v1/session/stop", strings.NewReader(`{}`))
+	if stopResp2, err := backend.RoundTrip(stopReq2); err != nil || stopResp2.StatusCode != 200 {
+		t.Fatalf("pcxt stop failed: resp=%v err=%v", stopResp2, err)
+	}
+}
+
+type batchedStandardCPU struct {
+	*reloadCPU
+	port *standardMockPort
+}
+
+func (b *batchedStandardCPU) WithSpectrumROMBatch(base uint64, send func(computer.IO) error) error {
+	return send(b.port)
+}
+func (b *batchedStandardCPU) WithHeldMediaBatch(base uint64, send func(computer.IO) error) error {
+	return send(b.port)
+}
+func (b *batchedStandardCPU) WithLiveMediaBatch(base uint64, send func(computer.IO) error) error {
+	return send(b.port)
+}
+
+type fakeWindowIO struct {
+	mu   sync.Mutex
+	regs map[uint32]uint32
+}
+
+func (f *fakeWindowIO) Read32(offset uint32) uint32 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.regs[offset]
+}
+
+func (f *fakeWindowIO) Write32(offset uint32, value uint32) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.regs[offset] = value
+	if offset == cg.FesDe25HpsWindowCommandOffset {
+		switch value {
+		case cg.FesDe25HpsWindowCommandGrant:
+			f.regs[cg.FesDe25HpsWindowStatusOffset] = cg.FesDe25HpsWindowStatusGranted | cg.FesDe25HpsWindowStatusHeld | cg.FesDe25HpsWindowStatusDrained
+		case cg.FesDe25HpsWindowCommandClear:
+			f.regs[cg.FesDe25HpsWindowStatusOffset] = cg.FesDe25HpsWindowStatusHeld | cg.FesDe25HpsWindowStatusDrained
+		}
+	}
+}
+
+type fakeWindowMem struct {
+	mu  sync.Mutex
+	buf []byte
+}
+
+func (m *fakeWindowMem) Slice(offset, length uint64) ([]byte, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.buf[offset : offset+length], nil
+}
+
+func (m *fakeWindowMem) Barrier() {}
+
+type rwStandardFS struct {
+	fstest.MapFS
+}
+
+func (r *rwStandardFS) MkdirAll(ctx context.Context, name string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	r.MapFS[name] = &fstest.MapFile{Mode: fs.ModeDir | 0o755}
+	return nil
+}
+
+func (r *rwStandardFS) ReplaceFile(ctx context.Context, name string, data []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	r.MapFS[name] = &fstest.MapFile{Data: bytes.Clone(data), Mode: 0o644}
+	return nil
+}
+
+func makeStandardSNA48() []byte {
+	const size = 27 + 3*(16<<10)
+	buf := make([]byte, size)
+	buf[0] = 0x3f
+	buf[19] = 0x04
+	buf[25] = 1
+	binary.LittleEndian.PutUint16(buf[23:25], 0x5ffe)
+	binary.LittleEndian.PutUint16(buf[27+0x1ffe:27+0x2000], 0x8123)
+	return buf
+}
+
+func makeStandardSNA128() []byte {
+	const size = 27 + 3*(16<<10) + 4 + 5*(16<<10)
+	buf := make([]byte, size)
+	buf[0] = 0x3f
+	buf[19] = 0x04
+	buf[25] = 1
+	binary.LittleEndian.PutUint16(buf[23:25], 0x8000)
+	binary.LittleEndian.PutUint16(buf[27+3*(16<<10):], 0x9000)
+	return buf
+}
+
+func TestDE25StandardCodexReviewParityFixes(t *testing.T) {
+	r, _ := mixedMenuTest(t)
+	loader, err := r.f.loader.WithDE25StandardCores()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rwFS := &rwStandardFS{MapFS: r.f.files.files}
+	sl := &sharedTestLease{r: r.f.lease.r}
+	sl.r.Shared = true
+	store, err := packagestore.New(rwFS, sl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := r.f.s
+	svc.state.loader = loader
+	svc.state.store = store
+
+	pcxtSpec, ok := runtimeadmission.FindDE25StandardCore("fes.pcxt-dos")
+	if !ok {
+		t.Fatal("missing fes.pcxt-dos spec")
+	}
+	floppyA := bytes.Repeat([]byte{0x11, 0x22}, int(cg.FesComputerPcxtFloppyBytes)/2)
+	floppyAReq := packagestore.TapeRequest{
+		Path:   "FES/FLOPPYA.IMG",
+		Format: packagestore.PcxtFloppyFormat,
+		SHA256: fmt.Sprintf("%x", sha256.Sum256(floppyA)),
+		Size:   int64(len(floppyA)),
+	}
+	reqA, filesA, _, _ := standardPackageFixture(t, loader, pcxtSpec, int(pcxtSpec.FirmwareBytes[0]), floppyAReq, packagestore.TapeRequest{})
+	filesA[floppyAReq.Path] = floppyA
+	for k, v := range filesA {
+		rwFS.MapFS[k] = &fstest.MapFile{Data: v}
+	}
+
+	// Second catalog entry sharing the EXACT same core package, different floppy image.
+	floppyB := bytes.Repeat([]byte{0x33, 0x44}, int(cg.FesComputerPcxtFloppyBytes)/2)
+	floppyBReq := packagestore.TapeRequest{
+		Path:   "FES/FLOPPYB.IMG",
+		Format: packagestore.PcxtFloppyFormat,
+		SHA256: fmt.Sprintf("%x", sha256.Sum256(floppyB)),
+		Size:   int64(len(floppyB)),
+	}
+	rwFS.MapFS[floppyBReq.Path] = &fstest.MapFile{Data: floppyB}
+	reqB := reqA
+	reqB.Tape = floppyBReq
+
+	// Spectrum fixture with valid 48K .sna and 128K .sna test images.
+	specSpec, ok := runtimeadmission.FindDE25StandardCore("fes.spectrum")
+	if !ok {
+		t.Fatal("missing fes.spectrum spec")
+	}
+	sna48 := makeStandardSNA48()
+	sna48Req := packagestore.TapeRequest{
+		Path:   "FES/GAME48.SNA",
+		Format: packagestore.SpectrumSnapshotFormat,
+		SHA256: fmt.Sprintf("%x", sha256.Sum256(sna48)),
+		Size:   int64(len(sna48)),
+	}
+	reqSpec48, filesSpec, _, _ := standardPackageFixture(t, loader, specSpec, int(specSpec.FirmwareBytes[0]), sna48Req, packagestore.TapeRequest{})
+	filesSpec[sna48Req.Path] = sna48
+	for k, v := range filesSpec {
+		rwFS.MapFS[k] = &fstest.MapFile{Data: v}
+	}
+
+	pcxtMinor, pcxtCaps, _ := runtimeadmission.DE25StandardCoreCapabilities("fes.pcxt-dos")
+	pcxtPort := newStandardMockPort(r.f.cpu.computerCPU, pcxtMinor, pcxtCaps, "0123456789abcdef0123456789abcdef", computer.PcxtMachineLayout.WordCount)
+	pcxtPort.fwExpectedBytes = uint32(pcxtSpec.FirmwareBytes[0])
+	pcxtPort.fwState = uint16(cg.FesFirmwareUploadStateEmpty)
+	pcxtPort.mediaMin = cg.FesComputerPcxtFloppyBytes
+	pcxtPort.mediaMax = cg.FesComputerPcxtFloppyBytes
+	pcxtPort.dataTag = uint16(cg.FesComputerPcxtMachineTag)
+	pcxtPort.dataMajor = computer.PcxtMachineLayout.Major
+	pcxtPort.dataMinor = computer.PcxtMachineLayout.Minor
+	r.f.cpu.port = pcxtPort
+	r.f.loader.boot.cpu = &batchedStandardCPU{reloadCPU: r.f.cpu, port: pcxtPort}
+
+	winMem := &fakeWindowMem{buf: make([]byte, int(cg.FesDe25AtaPagedWindowOffset)+int(cg.FesDe25AtaPagedWindowBytes))}
+	winIO := &fakeWindowIO{regs: map[uint32]uint32{
+		cg.FesDe25HpsWindowIdOffset:      cg.FesDe25HpsWindowIdentity,
+		cg.FesDe25HpsWindowVersionOffset: cg.FesDe25HpsWindowVersion,
+		cg.FesDe25HpsWindowStatusOffset:  cg.FesDe25HpsWindowStatusHeld | cg.FesDe25HpsWindowStatusDrained,
+	}}
+	if err := svc.SetHPSWindowOpener(func(ctx context.Context, gen uint64, span uint64) (*hpswindow.Window, error) {
+		return hpswindow.Open(winIO, winMem, hpswindow.GrantConfig{Base: 0x2000_0000, Span: uint64(len(winMem.buf)), Generation: gen})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SetWallClock(func() time.Time { return time.Date(2026, 12, 8, 12, 0, 0, 0, time.UTC) }); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Verify PC386 ATA delta base mismatch is rejected cleanly.
+	pc386Spec, _ := runtimeadmission.FindDE25StandardCore("fes.pc386")
+	ataDisk := make([]byte, int(cg.FesDe25AtaPagedMinBytes))
+	ataReq := packagestore.TapeRequest{
+		Path:   "FES/HD_MISMATCH.IMG",
+		Format: packagestore.AtaDiskFormat,
+		SHA256: fmt.Sprintf("%x", sha256.Sum256(ataDisk)),
+		Size:   int64(len(ataDisk)),
+	}
+	req386, files386, _, _ := standardPackageFixture(t, loader, pc386Spec, int(pc386Spec.FirmwareBytes[0]), packagestore.TapeRequest{}, ataReq)
+	files386[ataReq.Path] = ataDisk
+	for k, v := range files386 {
+		rwFS.MapFS[k] = &fstest.MapFile{Data: v}
+	}
+	plan386, err := loader.Preflight(func() *packagestore.Selection {
+		s, e := store.Retain(t.Context(), req386)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return s
+	}())
+	if err != nil {
+		t.Fatal(err)
+	}
+	badAtaKey := svc.state.mediaSaveKey(plan386.Identity(), 1, ataReq.SHA256)
+	rwFS.MapFS["FES/SAVES/"+badAtaKey] = &fstest.MapFile{Mode: fs.ModeDir | 0o755}
+	rwFS.MapFS["FES/SAVES/"+badAtaKey+"/COMMIT.JSN"] = &fstest.MapFile{Data: []byte(`{"sectors":2048,"cylinders":2,"heads":16,"sectors_per_track":63,"crc":0,"flags":0,"base_sha256":"deadbeef"}`)}
+
+	backend, err := NewProgramBackend(svc, []ProgramEntry{
+		{ID: "pcxt-a", Title: "PC/XT A", Request: reqA},
+		{ID: "pcxt-b", Title: "PC/XT B", Request: reqB},
+		{ID: "spec-sna48", Title: "Spectrum SNA48", Request: reqSpec48},
+		{ID: "pc386-mismatch", Title: "PC/386 Mismatch", Request: req386},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	postJSON := func(path, body string) *http.Response {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodPost, "http://native.invalid"+path, strings.NewReader(body))
+		resp, err := backend.RoundTrip(req)
+		if err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		return resp
+	}
+
+	// 1. Launch pcxt-a: mutate persistence word + dirty floppy, live-save floppy, then stop.
+	if resp := postJSON("/api/v1/session/launch", `{"game_id":"pcxt-a"}`); resp.StatusCode != 200 {
+		t.Fatalf("pcxt-a launch failed: %d", resp.StatusCode)
+	}
+	pcxtPort.dataWords[cg.FesComputerPcxtVideoCardIndex] = 1
+	pcxtPort.mediaUnits[0].dirty = true
+	pcxtPort.mediaUnits[0].data[0] = 0xaa
+	if resp := postJSON("/api/v1/session/media/save", `{"unit":0}`); resp.StatusCode != 200 {
+		t.Fatalf("writable media/save failed: %d", resp.StatusCode)
+	}
+	if pcxtPort.mediaUnits[0].dirty || pcxtPort.mediaUnits[0].frozen {
+		t.Fatalf("writable media/save left dirty=%v frozen=%v; expected both cleared", pcxtPort.mediaUnits[0].dirty, pcxtPort.mediaUnits[0].frozen)
+	}
+	if resp := postJSON("/api/v1/session/stop", `{}`); resp.StatusCode != 200 {
+		t.Fatalf("pcxt-a stop failed: %d", resp.StatusCode)
+	}
+
+	// Clear mock RAM/words to simulate fresh FPGA core reload, then launch pcxt-b (same core+package, different floppy):
+	// floppy B must NOT load floppy A's saved bytes, while saved machine words restore.
+	pcxtPort.fwState = uint16(cg.FesFirmwareUploadStateEmpty)
+	pcxtPort.fwBuf = nil
+	pcxtPort.fwBegin = [2]uint16{}
+	pcxtPort.mediaUnits[0].data = nil
+	pcxtPort.mediaUnits[0].dirty = false
+	pcxtPort.dataWords = [72]uint16{}
+	if resp := postJSON("/api/v1/session/launch", `{"game_id":"pcxt-b"}`); resp.StatusCode != 200 {
+		buf := new(bytes.Buffer)
+		_, _ = buf.ReadFrom(resp.Body)
+		t.Fatalf("pcxt-b launch failed: %d body=%s status=%+v", resp.StatusCode, buf.String(), svc.Status())
+	}
+	if pcxtPort.dataWords[cg.FesComputerPcxtVideoCardIndex] != 1 {
+		t.Fatalf("persistence words lost on stop/relaunch: got 0x%x want 1", pcxtPort.dataWords[cg.FesComputerPcxtVideoCardIndex])
+	}
+	if pcxtPort.mediaUnits[0].data[0] != 0x33 {
+		t.Fatalf("cross-medium save leak: pcxt-b got byte 0x%x want 0x33", pcxtPort.mediaUnits[0].data[0])
+	}
+	if resp := postJSON("/api/v1/session/stop", `{}`); resp.StatusCode != 200 {
+		t.Fatalf("pcxt-b stop failed: %d", resp.StatusCode)
+	}
+
+	// Relaunch pcxt-a: verify floppy A's saved byte (0xaa) restores.
+	pcxtPort.fwState = uint16(cg.FesFirmwareUploadStateEmpty)
+	pcxtPort.fwBuf = nil
+	pcxtPort.fwBegin = [2]uint16{}
+	pcxtPort.mediaUnits[0].data = nil
+	pcxtPort.mediaUnits[0].dirty = false
+	if resp := postJSON("/api/v1/session/launch", `{"game_id":"pcxt-a"}`); resp.StatusCode != 200 {
+		t.Fatalf("pcxt-a relaunch failed: %d", resp.StatusCode)
+	}
+	if pcxtPort.mediaUnits[0].data[0] != 0xaa {
+		t.Fatalf("expected floppy A saved byte 0xaa, got 0x%x", pcxtPort.mediaUnits[0].data[0])
+	}
+	if resp := postJSON("/api/v1/session/stop", `{}`); resp.StatusCode != 200 {
+		t.Fatalf("pcxt-a relaunch stop failed: %d", resp.StatusCode)
+	}
+
+	// 3. Spectrum .sna conversion (48K -> ZXRS) & 128K .sna rejection on 48K core.
+	specMinor, specCaps, _ := runtimeadmission.DE25StandardCoreCapabilities("fes.spectrum")
+	specPort := newStandardMockPort(r.f.cpu.computerCPU, specMinor, specCaps, "0123456789abcdef0123456789abcdef", 0)
+	specPort.fwExpectedBytes = uint32(specSpec.FirmwareBytes[0])
+	specPort.fwState = uint16(cg.FesFirmwareUploadStateEmpty)
+	specPort.mediaMin = cg.FesComputerSpectrumTapeMinBytes
+	specPort.mediaMax = cg.FesComputerSpectrumTapeMaxBytes
+	r.f.cpu.port = specPort
+	r.f.loader.boot.cpu = &batchedStandardCPU{reloadCPU: r.f.cpu, port: specPort}
+
+	if resp := postJSON("/api/v1/session/launch", `{"game_id":"spec-sna48"}`); resp.StatusCode != 200 {
+		t.Fatalf("spec-sna48 launch failed: %d", resp.StatusCode)
+	}
+	if len(specPort.mediaUnits[0].data) < 8 || string(specPort.mediaUnits[0].data[:4]) != "ZXRS" {
+		t.Fatalf("expected .sna to convert to ZXRS stream, got %x", specPort.mediaUnits[0].data[:min(8, len(specPort.mediaUnits[0].data))])
+	}
+	sna128 := makeStandardSNA128()
+	swap128Body := fmt.Sprintf(`{"unit":0,"format":%q,"data_base64":%q}`, packagestore.SpectrumSnapshotFormat, base64.StdEncoding.EncodeToString(sna128))
+	if resp := postJSON("/api/v1/session/media/swap", swap128Body); resp.StatusCode == 200 {
+		t.Fatalf("expected 128K .sna swap on 48K Spectrum core to fail")
+	}
+	if resp := postJSON("/api/v1/session/stop", `{}`); resp.StatusCode != 200 {
+		t.Fatalf("spec-sna48 stop failed: %d", resp.StatusCode)
+	}
+
+	// Also verify 128K .sna is rejected during Preflight on 48K Spectrum core.
+	sna128Req := packagestore.TapeRequest{
+		Path:   "FES/GAME128.SNA",
+		Format: packagestore.SpectrumSnapshotFormat,
+		SHA256: fmt.Sprintf("%x", sha256.Sum256(sna128)),
+		Size:   int64(len(sna128)),
+	}
+	reqSpec128, files128, _, _ := standardPackageFixture(t, loader, specSpec, int(specSpec.FirmwareBytes[0]), sna128Req, packagestore.TapeRequest{})
+	files128[sna128Req.Path] = sna128
+	for k, v := range files128 {
+		rwFS.MapFS[k] = &fstest.MapFile{Data: v}
+	}
+	sel128, err := store.Retain(t.Context(), reqSpec128)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loader.Preflight(sel128); err == nil {
+		t.Fatalf("expected Preflight to reject 128K .sna on 48K-only fes.spectrum")
+	}
+
+	// 4. ATA base_sha256 mismatch must fail launch instead of mounting stale deltas.
+	if resp := postJSON("/api/v1/session/launch", `{"game_id":"pc386-mismatch"}`); resp.StatusCode == 200 {
+		t.Fatalf("expected ATA base_sha256 mismatch to reject launch")
+	}
+}
+
+func TestWithSharedCoreShellAndDE25StandardCores(t *testing.T) {
+	r, _ := mixedMenuTest(t)
+	sharedLoader, err := r.f.loader.WithSharedCoreShell()
+	if err != nil {
+		t.Fatalf("WithSharedCoreShell failed: %v", err)
+	}
+	combined, err := sharedLoader.WithDE25StandardCores()
+	if err != nil {
+		t.Fatalf("WithDE25StandardCores on shared loader failed: %v", err)
+	}
+
+	spec, ok := runtimeadmission.FindDE25StandardCore("fes.zx81")
+	if !ok {
+		t.Fatal("missing fes.zx81 spec")
+	}
+	reqStd, filesStd, _, _ := standardPackageFixture(t, combined, spec, 0, packagestore.TapeRequest{}, packagestore.TapeRequest{})
+	for k, v := range filesStd {
+		r.f.files.files[k] = &fstest.MapFile{Data: v}
+	}
+	selStd, err := r.f.store.Retain(t.Context(), reqStd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := combined.Preflight(selStd); err != nil {
+		t.Fatalf("combined loader failed preflight on DE25 standard core: %v", err)
+	}
+}

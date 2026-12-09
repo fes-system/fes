@@ -10,19 +10,19 @@ import (
 	"sync"
 	"time"
 
-	"github.com/DeanoC/FogCast/corecatalog"
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/internal/coreinfo"
-	"github.com/DeanoC/FogCast/internal/localhid"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/remoteinput"
-	"github.com/DeanoC/FogCast/storage"
-	"github.com/DeanoC/FogCast/ui/gfx"
-	"github.com/DeanoC/FogCast/ui/inputmap"
-	"github.com/DeanoC/FogCast/ui/localfeed"
-	"github.com/DeanoC/FogCast/ui/rooms"
-	"github.com/DeanoC/FogCast/ui/shared"
-	"github.com/DeanoC/FogCast/ui/theme"
+	"github.com/fes-system/fes/sources/software/corecatalog"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/coreinfo"
+	"github.com/fes-system/fes/sources/software/internal/localhid"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/remoteinput"
+	"github.com/fes-system/fes/sources/software/storage"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/inputmap"
+	"github.com/fes-system/fes/sources/software/ui/localfeed"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
+	"github.com/fes-system/fes/sources/software/ui/shared"
+	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
 const (
@@ -441,6 +441,13 @@ type App struct {
 	startupFrameNextCheck    time.Time
 	sessionDisplayUncertain  bool
 	surround, surroundFailed bool
+	cpuHdmiMode              string
+	cpuHdmiCRT               string
+	cpuHdmiScale             string
+	cpuHdmiAppliedKey        string
+	cpuHdmiBusy              bool
+	cpuHdmiResync            bool
+	cpuHdmiFailed            bool
 	sessionDisplayEpoch      uint64
 	sessionDisplayBinding    hostclient.SessionResult
 	sessionDisplayWait       chan struct{}
@@ -799,6 +806,9 @@ func NewApp(client *Client, width, height, maxGames int) *App {
 		sessionKick:        make(chan struct{}, 1),
 		nativeKeyboardWake: make(chan struct{}, 1),
 		stopPhase:          "idle",
+		cpuHdmiMode:        "off",
+		cpuHdmiCRT:         "none",
+		cpuHdmiScale:       "bilinear",
 		attractPrefEnabled: true,
 		attractIdle:        attractIdleDuration(defaultAttractIdleSeconds),
 		attractCycle:       defaultAttractCycle,

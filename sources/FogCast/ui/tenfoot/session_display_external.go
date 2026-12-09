@@ -6,9 +6,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/sessiondisplayipc"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/ui/gfx"
+	"github.com/fes-system/fes/sources/software/internal/sessiondisplayipc"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
 )
 
 // beginCoordinatedSessionDisplayLocked sends a normal host request without
@@ -52,6 +52,7 @@ func (a *App) beginCoordinatedSessionDisplayLocked(target protocol.SessionDispla
 			a.beginColecoCartridgeControlsLocked()
 			a.openTapePickerLocked()
 		}
+		a.syncCpuHdmiLocked()
 		a.kickSessionPollLocked()
 	}()
 }
@@ -199,6 +200,9 @@ func (a *App) prepareExternalSessionDisplay(ctx context.Context, request session
 			return nil
 		}
 		a.sessionDisplay = request.Display
+		if request.Display == protocol.SessionDisplayFocused || request.Display == protocol.SessionDisplayClosed {
+			a.cpuHdmiAppliedKey = ""
+		}
 		if request.Display.Focus == protocol.SessionFocusMachine {
 			visible := request.Display.Visible
 			a.displaySurroundOverride = &visible

@@ -5,9 +5,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/DeanoC/FogCast/corecatalog"
-	"github.com/DeanoC/FogCast/internal/coreinfo"
-	"github.com/DeanoC/FogCast/internal/coreinfo/coreinfotest"
+	"github.com/fes-system/fes/sources/software/corecatalog"
+	"github.com/fes-system/fes/sources/software/internal/coreinfo"
+	"github.com/fes-system/fes/sources/software/internal/coreinfo/coreinfotest"
 )
 
 var releaseFixtureDir string

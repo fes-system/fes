@@ -4,10 +4,10 @@ import (
 	"context"
 	"sort"
 
-	"github.com/DeanoC/FogCast/internal/kitcontent"
-	"github.com/DeanoC/FogCast/internal/kitpackages"
-	"github.com/DeanoC/FogCast/internal/localcores"
-	"github.com/DeanoC/FogCast/internal/meshcontent"
+	"github.com/fes-system/fes/sources/software/internal/kitcontent"
+	"github.com/fes-system/fes/sources/software/internal/kitpackages"
+	"github.com/fes-system/fes/sources/software/internal/localcores"
+	"github.com/fes-system/fes/sources/software/internal/meshcontent"
 )
 
 // durableMeshInventory publishes factory package ids plus durable packages

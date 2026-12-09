@@ -3,8 +3,8 @@ package misterruntime
 import (
 	"context"
 
-	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // ataDiskRequest is load_library_core's optional ata_disk object: a staged

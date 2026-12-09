@@ -45,7 +45,7 @@ TAMAGO_CI_INPUTS = frozenset({
     'sources/libmister-runtime/src/daemon/json.hpp',
     'sources/libmister-runtime/src/runtime.cpp',
 })
-FOGCAST_MODULE_PREFIX = 'github.com/DeanoC/FogCast'
+FOGCAST_MODULE_PREFIX = 'github.com/fes-system/fes/sources/software'
 _GO_KEYWORDS = frozenset({
     'break', 'default', 'func', 'interface', 'select', 'case', 'defer', 'go',
     'map', 'struct', 'chan', 'else', 'goto', 'package', 'switch', 'const',

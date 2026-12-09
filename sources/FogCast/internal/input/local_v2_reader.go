@@ -8,7 +8,7 @@ import (
 	"net"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/localhid"
+	"github.com/fes-system/fes/sources/software/internal/localhid"
 )
 
 // readLocalControlLine distinguishes a bounded newline JSON control header

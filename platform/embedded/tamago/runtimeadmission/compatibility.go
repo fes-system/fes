@@ -4,8 +4,8 @@ package runtimeadmission
 import (
 	"strings"
 
-	"github.com/DeanoC/FogCast/corepackage"
 	g "github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission/generated"
+	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
 // ProgrammingProfile is supplied by trusted platform integration. It describes
@@ -126,6 +126,16 @@ func planePair(display, plane bool) error {
 // This is the runtime's ABI contract policy, independent of a board's profile
 // table. Platform I/O availability and live identity remain separate checks.
 func checkContract(d corepackage.Descriptor) error {
+	if d.Target.Platform == "de25_nano" {
+		switch d.Target.ProgrammingProfile {
+		case DE25LinuxMenuProfile:
+			return CheckDE25MenuContract(d)
+		case DE25LinuxDreamcastProfile:
+			return checkDE25AllocatedApplication(d, true)
+		case DE25LinuxComputerProfile, DE25LinuxStaticComputerProfile:
+			return CheckDE25StandardComputerContract(d)
+		}
+	}
 	if nanoComputerProfile(d) && !nanoComputerROM(d) {
 		return reject("unsupported_abi", "native Nano computer requires ABI 1.0 and one held firmware ROM")
 	}

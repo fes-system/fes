@@ -7,8 +7,8 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/DeanoC/FogCast/internal/flightdiag"
-	"github.com/DeanoC/FogCast/internal/kitlease"
+	"github.com/fes-system/fes/sources/software/internal/flightdiag"
+	"github.com/fes-system/fes/sources/software/internal/kitlease"
 )
 
 const (

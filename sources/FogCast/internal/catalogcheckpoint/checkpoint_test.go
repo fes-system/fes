@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/catalog"
+	"github.com/fes-system/fes/sources/software/catalog"
 )
 
 func raw(t *testing.T, path string) *sql.DB {

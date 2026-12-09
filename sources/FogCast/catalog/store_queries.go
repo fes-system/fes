@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 	"golang.org/x/text/cases"
 	"golang.org/x/text/unicode/norm"
 )

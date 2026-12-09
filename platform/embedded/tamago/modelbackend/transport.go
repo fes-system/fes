@@ -7,7 +7,7 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/DeanoC/FogCast/hostclient"
+	"github.com/fes-system/fes/sources/software/hostclient"
 )
 
 func response(request *http.Request, status int, body []byte) *http.Response {

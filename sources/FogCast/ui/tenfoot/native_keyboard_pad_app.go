@@ -1,8 +1,8 @@
 package tenfoot
 
 import (
-	"github.com/DeanoC/FogCast/internal/localhid"
-	"github.com/DeanoC/FogCast/ui/localfeed"
+	"github.com/fes-system/fes/sources/software/internal/localhid"
+	"github.com/fes-system/fes/sources/software/ui/localfeed"
 )
 
 // All helpers here run under App.mu and never perform I/O. The Feed's

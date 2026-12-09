@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/ui/rooms"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 // Exercise the actual installed-cores Home room with only the controls on a

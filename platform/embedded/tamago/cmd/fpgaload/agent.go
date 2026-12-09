@@ -11,7 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/DeanoC/FogCast/targethttp"
+	"github.com/google/uuid"
+
 	"github.com/fes-system/fes/platform/embedded/tamago/adv7513"
 	"github.com/fes-system/fes/platform/embedded/tamago/agentapi"
 	"github.com/fes-system/fes/platform/embedded/tamago/block"
@@ -26,6 +27,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/tamago/sdhci"
 	"github.com/fes-system/fes/platform/embedded/tamago/storagepolicy"
 	"github.com/fes-system/fes/platform/embedded/tamago/wdt"
+	"github.com/fes-system/fes/sources/software/targethttp"
 )
 
 func startProgramAgent(
@@ -118,34 +120,60 @@ func startProgramAgent(
 		}
 	}
 
-	ctrl := agentapi.NewStateController(agentapi.StateControllerConfig{
-		Board:   board.Name,
-		Address: iface.Address(),
-	})
-	svc, err := agentapi.NewService(agentapi.ServiceConfig{
-		Endpoint:             iface,
-		Port:                 spec.Port,
-		TargetID:             spec.TargetID,
-		Token:                token,
-		AllowUnauthenticated: spec.AllowUnauthenticated,
-		AdvertiseMDNS:        spec.MDNS,
-		MDNSInstance:         spec.MDNSInstance,
-		MDNSHost:             spec.MDNSHost,
-		Controller:           ctrl,
-		Packages:             pkgStore,
-		OTA:                  otaMgr,
-		BootSwitch:           bootSwitch,
-		OnBootSwitchReboot:   onBootSwitchReboot,
-		HDMI:                 hdmiCtrl,
-		Storage:              storageMetrics,
-		Watchdog:             wdtSup,
-		Clock:                de25nano.WallClock(),
-		SNTP:                 sntpSyncer,
-		GIC:                  g,
-		OnError: func(err error) {
+	var svc *agentapi.Service
+	if expectedAgentControllable == "1" {
+		if spec.AllowUnauthenticated || token == "" || nativeProgramBackend == nil || programNetworkBootOwner == 0 {
+			return func() {}, errors.New("native controllable agentapi requires token, native backend, and boot owner")
+		}
+		bootID := programCardBootID
+		if bootID == "" {
+			if id := de25nano.BootID(); id != ([16]byte{}) {
+				bootID = uuid.UUID(id).String()
+			}
+		}
+		if bootID == "" {
+			return func() {}, errors.New("native controllable agentapi requires non-empty boot ID")
+		}
+		svc, err = nativeProgramBackend.NewControllableTargetServiceWithOptions(iface, agentapi.Provisioning{
+			TargetID: spec.TargetID,
+			Token:    token,
+			Port:     spec.Port,
+		}, programNetworkBootOwner, bootID, nativefabric.TargetServiceOptions{
+			BootSwitch:         bootSwitch,
+			OnBootSwitchReboot: onBootSwitchReboot,
+		}, func(err error) {
 			fmt.Printf("FES_NATIVE_AGENT_ERROR err=%q\n", err)
-		},
-	})
+		})
+	} else {
+		ctrl := agentapi.NewStateController(agentapi.StateControllerConfig{
+			Board:   board.Name,
+			Address: iface.Address(),
+		})
+		svc, err = agentapi.NewService(agentapi.ServiceConfig{
+			Endpoint:             iface,
+			Port:                 spec.Port,
+			TargetID:             spec.TargetID,
+			Token:                token,
+			AllowUnauthenticated: spec.AllowUnauthenticated,
+			AdvertiseMDNS:        spec.MDNS,
+			MDNSInstance:         spec.MDNSInstance,
+			MDNSHost:             spec.MDNSHost,
+			Controller:           ctrl,
+			Packages:             pkgStore,
+			OTA:                  otaMgr,
+			BootSwitch:           bootSwitch,
+			OnBootSwitchReboot:   onBootSwitchReboot,
+			HDMI:                 hdmiCtrl,
+			Storage:              storageMetrics,
+			Watchdog:             wdtSup,
+			Clock:                de25nano.WallClock(),
+			SNTP:                 sntpSyncer,
+			GIC:                  g,
+			OnError: func(err error) {
+				fmt.Printf("FES_NATIVE_AGENT_ERROR err=%q\n", err)
+			},
+		})
+	}
 	if err != nil {
 		return func() {}, err
 	}

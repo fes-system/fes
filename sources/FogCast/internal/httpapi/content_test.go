@@ -13,8 +13,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DeanoC/FogCast/internal/httpapi"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/internal/httpapi"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 const v2Digest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"

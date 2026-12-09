@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/ui/gfx"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
 )
 
 // SetMenuDisplay connects physical presentation to the session controls. The
@@ -138,7 +138,7 @@ func (a *App) launcherDisplayFocusedLocked() bool {
 // kit's HDMI while the machine keeps input. A surround that fails stays off
 // for the rest of that session.
 func (a *App) surroundOfferedLocked() bool {
-	return a.surround && !a.surroundFailed && a.menuDisplay != nil && a.session.State == "active" &&
+	return a.surround && !a.surroundFailed && !a.cpuHdmiDesiredLocked() && a.menuDisplay != nil && a.session.State == "active" &&
 		hostclient.SessionDisplayCapable(a.session.CorePackage)
 }
 
@@ -152,6 +152,9 @@ func (a *App) sessionReturnDisplayLocked() protocol.SessionDisplay {
 		}
 		a.diagnosticSurroundUntil = time.Time{}
 		a.diagnosticSurroundSession = hostclient.SessionResult{}
+	}
+	if a.cpuHdmiDesiredLocked() {
+		return protocol.SessionDisplayClosed
 	}
 	if a.displaySurroundOverride != nil {
 		if *a.displaySurroundOverride {
@@ -169,6 +172,7 @@ func (a *App) sessionReturnDisplayLocked() protocol.SessionDisplay {
 // input. Launcher transitions, an uncertain plane and Stop take precedence.
 func (a *App) syncSurroundLocked() {
 	if a.menuDisplay == nil || a.session.State != "active" || a.sessionDisplayBusy || a.sessionDisplayUncertain ||
+		a.cpuHdmiAppliedKey != "" || a.cpuHdmiBusy ||
 		a.roomDuringPlay || a.launcherDisplayFocusedLocked() || a.stopPhase == "stopping" || a.retryStopLock {
 		return
 	}
@@ -320,6 +324,10 @@ func (a *App) beginSessionDisplayLocked(target protocol.SessionDisplay, openTape
 			}
 			a.finishRoomSessionResumeLocked()
 		}
+		if target == protocol.SessionDisplayFocused || target == protocol.SessionDisplayClosed {
+			a.cpuHdmiAppliedKey = ""
+		}
+		a.syncCpuHdmiLocked()
 		a.kickSessionPollLocked()
 	}()
 }
@@ -330,6 +338,9 @@ func (a *App) invalidateSessionDisplayLocked() {
 	a.sessionDisplayNonHandoff = false
 	a.sessionDisplay = protocol.SessionDisplayClosed
 	a.surroundFailed = false
+	a.cpuHdmiAppliedKey = ""
+	a.cpuHdmiFailed = false
+	a.cpuHdmiResync = false
 	a.displaySurroundOverride = nil
 	a.sessionDisplayUncertain = false
 	a.sessionDisplayBinding = hostclient.SessionResult{}

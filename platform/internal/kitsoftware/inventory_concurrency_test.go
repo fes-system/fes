@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/appliance/software"
+	"github.com/fes-system/fes/sources/software/appliance/software"
 )
 
 type pausedUpload struct {

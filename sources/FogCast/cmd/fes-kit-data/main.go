@@ -5,9 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/DeanoC/FogCast/appliance/store"
-	"github.com/DeanoC/FogCast/internal/appliancedata"
-	"github.com/DeanoC/FogCast/internal/applianceupdate"
+	"github.com/fes-system/fes/sources/software/appliance/store"
+	"github.com/fes-system/fes/sources/software/internal/appliancedata"
+	"github.com/fes-system/fes/sources/software/internal/applianceupdate"
 	"os"
 )
 

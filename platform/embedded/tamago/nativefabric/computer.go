@@ -383,11 +383,11 @@ func (v *HPSContextVerifier) OpenComputer(ctx context.Context, control, raw []by
 		return nil, errors.New("native fabric: computer build encoding invalid")
 	}
 	copy(wantID.Build[:], build)
-	spectrum := binding.program != nil && binding.program.role == programRoleUploadShell
+	spectrum := binding.program != nil && (binding.program.role == programRoleUploadShell || binding.program.standardCore)
 	if spectrum {
 		s.port.romBatch, _ = cpu.(spectrumROMBatchPlatform)
 		s.port.mediaBatch, _ = cpu.(heldMediaBatchPlatform)
-		if binding.program.identity.ProgrammingProfile == c64Profile {
+		if binding.program.identity.ProgrammingProfile == c64Profile || binding.program.standardCore {
 			s.port.liveMediaBatch, _ = cpu.(liveMediaBatchPlatform)
 		}
 	}

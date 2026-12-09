@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/corepackage"
 	"github.com/fes-system/fes/platform/embedded/tamago/fabricmodel"
+	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
 func fixture(t *testing.T, mutate func(string) string) *corepackage.Archive {

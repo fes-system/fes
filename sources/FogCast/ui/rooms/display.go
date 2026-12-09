@@ -5,8 +5,8 @@
 package rooms
 
 import (
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/ui/gfx"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
 )
 
 // OpKind is one display-list primitive.

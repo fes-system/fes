@@ -49,6 +49,7 @@ type AppliancePolicy struct {
 	RequireCID                bool
 	AllowAdditionalPartitions bool
 	SkipBootBackupCheck       bool
+	AllowDirtyBootByte        bool
 	MinSectors                uint64
 	MaxSectors                uint64
 	ProtectedFiles            []string
@@ -58,12 +59,14 @@ type AppliancePolicy struct {
 
 // DualBootAppliancePolicy returns the storage policy for shared Linux + TamaGo
 // dual-boot SD cards: allows additional Linux partitions, requires non-trivial
-// CID, verifies boot FIT payloads, and blocks writes/removals/renames on shared
+// CID, verifies boot FIT payloads, permits Linux vfat BS_Reserved1 dirty/I/O
+// bits on the primary boot sector, and blocks writes/removals/renames on shared
 // boot/Linux artifacts and the /fogcast namespace.
 func DualBootAppliancePolicy() AppliancePolicy {
 	return AppliancePolicy{
 		RequireCID:                true,
 		AllowAdditionalPartitions: true,
+		AllowDirtyBootByte:        true,
 		ProtectedFiles:            []string{"u-boot.itb", "FES/UPLOAD.BIN"},
 		WriteProtectedPaths: []string{
 			"u-boot.itb",
@@ -363,7 +366,7 @@ func partitionAppliance(media Device, sectors uint64, policy AppliancePolicy) (*
 		if err := media.ReadSectors(target.first+backup, copyBoot); err != nil {
 			return nil, nil, nil, 0, 0, err
 		}
-		if !bytes.Equal(boot, copyBoot) {
+		if !bootSectorsMatch(boot, copyBoot, policy.AllowDirtyBootByte) {
 			return nil, nil, nil, 0, 0, fmt.Errorf("storage policy: boot backup differs")
 		}
 		backupLBA = target.first + backup
@@ -371,6 +374,21 @@ func partitionAppliance(media Device, sectors uint64, policy AppliancePolicy) (*
 		backupLBA = target.first + backup
 	}
 	return &confined{Device: media, first: target.first, end: target.first + target.count, backup: backupLBA}, mbr, boot, target.first, target.count, nil
+}
+
+// bootSectorsMatch checks the primary and backup FAT32 boot sectors for equality.
+// When allowDirtyByte is set, only Microsoft FAT32 / Linux vfat BS_Reserved1
+// dirty/IO-error flag bits (0x01 and 0x02 at byte 65) may differ on the primary sector.
+func bootSectorsMatch(primary, backup []byte, allowDirtyByte bool) bool {
+	if len(primary) != block.SectorSize || len(backup) != block.SectorSize {
+		return false
+	}
+	if !allowDirtyByte {
+		return bytes.Equal(primary, backup)
+	}
+	return bytes.Equal(primary[:65], backup[:65]) &&
+		bytes.Equal(primary[66:], backup[66:]) &&
+		(primary[65]&^0x03) == (backup[65]&^0x03)
 }
 
 func checkReadableFile(ctx context.Context, v *fat.Volume, name string) error {

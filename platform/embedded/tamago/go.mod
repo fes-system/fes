@@ -3,7 +3,7 @@ module github.com/fes-system/fes/platform/embedded/tamago
 go 1.26.5
 
 require (
-	github.com/DeanoC/FogCast v0.0.0
+	github.com/fes-system/fes/sources/software v0.0.0
 	github.com/google/uuid v1.6.0
 	github.com/soypat/lneto v0.3.2
 	github.com/usbarmory/tamago v1.26.5
@@ -31,8 +31,8 @@ require (
 )
 
 require (
-	github.com/DeanoC/FogCast/appliance v0.0.0 // indirect
-	github.com/DeanoC/misteross/expansion v0.0.0 // indirect
+	github.com/fes-system/fes/sources/software/appliance v0.0.0 // indirect
+	github.com/fes-system/fes/sources/fpga/expansion v0.0.0 // indirect
 	github.com/geoffgarside/ber v1.1.0 // indirect
 	github.com/hirochachacha/go-smb2 v1.1.0 // indirect
 	github.com/pelletier/go-toml/v2 v2.4.3 // indirect
@@ -43,8 +43,8 @@ require (
 	golang.org/x/text v0.40.0 // indirect
 )
 
-replace github.com/DeanoC/FogCast => ../../../sources/FogCast
+replace github.com/fes-system/fes/sources/software => ../../../sources/FogCast
 
-replace github.com/DeanoC/FogCast/appliance => ../../../sources/FogCast/appliance
+replace github.com/fes-system/fes/sources/software/appliance => ../../../sources/FogCast/appliance
 
-replace github.com/DeanoC/misteross/expansion => ../../../sources/misteross/expansion
+replace github.com/fes-system/fes/sources/fpga/expansion => ../../../sources/misteross/expansion

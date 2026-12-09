@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func (c *Client) ReplaceLiveMedia(ctx context.Context, path, packageID string, generation uint64) (Protocol2Response, error) {

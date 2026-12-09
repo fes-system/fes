@@ -1,6 +1,6 @@
 package zx81keys
 
-import "github.com/DeanoC/FogCast/remoteinput"
+import "github.com/fes-system/fes/sources/software/remoteinput"
 
 // Linux KEY_* codes used by kit evdev keyboards (linux/input-event-codes.h).
 const (

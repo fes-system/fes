@@ -7,9 +7,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/DeanoC/FogCast/ui/tenfoot"
 	"github.com/fes-system/fes/platform/embedded/tamago/input"
 	"github.com/fes-system/fes/platform/embedded/tamago/usb"
+	"github.com/fes-system/fes/sources/software/ui/tenfoot"
 )
 
 // ProgramInputPlatform routes one exclusively owned typed USB source through

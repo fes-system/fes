@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DeanoC/FogCast/ui/tenfoot/attractvideo"
+	"github.com/fes-system/fes/sources/software/ui/tenfoot/attractvideo"
 )
 
 func TestOpenFetchedAttractVideoSkipsFetchWhenUnavailable(t *testing.T) {

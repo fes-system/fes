@@ -2,7 +2,7 @@
 
 package bridge
 
-import "github.com/DeanoC/FogCast/protocol"
+import "github.com/fes-system/fes/sources/software/protocol"
 
 // FakeSink is used by tests and makes non-Linux builds explicit: no device is opened.
 type FakeSink struct {

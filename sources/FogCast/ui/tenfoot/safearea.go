@@ -10,8 +10,8 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/DeanoC/FogCast/ui/inputmap"
-	"github.com/DeanoC/FogCast/ui/rooms"
+	"github.com/fes-system/fes/sources/software/ui/inputmap"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 // kitPersistentStateDir is the writable FAT directory the kit software
@@ -121,6 +121,12 @@ type tenfootPrefs struct {
 	// Surround draws the TV surround around a running machine on kit HDMI.
 	// Unset is on.
 	Surround *bool `json:"surround,omitempty"`
+	// CpuHdmiMode selects the DE25 pc386 CPU HDMI path ("off", "beam", "stripe", "frame").
+	CpuHdmiMode string `json:"cpu_hdmi_mode,omitempty"`
+	// CpuHdmiCRT selects the DE25 CPU HDMI CRT shader preset.
+	CpuHdmiCRT string `json:"cpu_hdmi_crt,omitempty"`
+	// CpuHdmiScale selects the DE25 CPU HDMI scaling filter.
+	CpuHdmiScale string `json:"cpu_hdmi_scale,omitempty"`
 	// AllCores lists cores outside the v1 release, for development and HIL.
 	AllCores bool `json:"all_cores,omitempty"`
 	// RoomsDir overrides the room pack directory.

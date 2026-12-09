@@ -8,8 +8,8 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/DeanoC/FogCast/atarist"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/atarist"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // What a kit holds for a shelf disk beside its imported image.

@@ -3,7 +3,7 @@ package protocol
 import (
 	"regexp"
 
-	"github.com/DeanoC/FogCast/corepackage"
+	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
 const (

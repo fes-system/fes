@@ -9,12 +9,12 @@ import (
 	"runtime"
 	"strings"
 
-	release "github.com/DeanoC/FogCast/appliance"
-	"github.com/DeanoC/FogCast/appliance/store"
-	"github.com/DeanoC/FogCast/internal/agent"
-	"github.com/DeanoC/FogCast/internal/appliancesplash"
-	"github.com/DeanoC/FogCast/internal/applianceupdate"
-	"github.com/DeanoC/FogCast/internal/rebootguard"
+	release "github.com/fes-system/fes/sources/software/appliance"
+	"github.com/fes-system/fes/sources/software/appliance/store"
+	"github.com/fes-system/fes/sources/software/internal/agent"
+	"github.com/fes-system/fes/sources/software/internal/appliancesplash"
+	"github.com/fes-system/fes/sources/software/internal/applianceupdate"
+	"github.com/fes-system/fes/sources/software/internal/rebootguard"
 )
 
 const applianceFactory = "/.fes-bootstrap/etc/fes/factory.json"

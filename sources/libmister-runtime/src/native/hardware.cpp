@@ -3500,7 +3500,7 @@ Error NativeHardware::MenuBackSlot(std::uint8_t* slot) const
 }
 Error NativeHardware::PresentMenuSlot(std::uint8_t slot,const MenuDraw& draw,MenuDisplayInfo* output)
 {
- return PresentMenuSlotInternal(slot,draw,1000,false,output);
+ return PresentMenuSlotInternal(slot,draw,200,false,output);
 }
 Error NativeHardware::PresentMenuSlotPaced(std::uint8_t slot,std::uint32_t poll_us,MenuDisplayInfo* output)
 {
@@ -3613,8 +3613,7 @@ Error NativeHardware::PresentMenuSlotInternal(std::uint8_t slot,const MenuDraw& 
    *output=info;return {};
   }
   if(clock_.NowMs()>=deadline){error={ErrorCode::io_failed,"menu display completion timed out","menu"};break;}
-  if(paced_scanout) std::this_thread::sleep_for(std::chrono::microseconds(poll_us));
-  else std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  std::this_thread::sleep_for(std::chrono::microseconds(poll_us));
  }
  return FailMenuPresent(error);
 }

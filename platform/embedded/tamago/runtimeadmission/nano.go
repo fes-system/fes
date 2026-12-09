@@ -2,8 +2,9 @@
 package runtimeadmission
 
 import (
-	"github.com/DeanoC/FogCast/corepackage"
 	n "github.com/fes-system/fes/platform/embedded/tamago/board/de25nano/generated"
+	de25gen "github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission/de25generated"
+	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
 // Freeze the generated registry before any caller can mutate its exported
@@ -16,11 +17,24 @@ var nanoComputerPairs = func() []ProgrammingProfile {
 	return profiles
 }()
 
+var de25LinuxPairs = func() []ProgrammingProfile {
+	profiles := make([]ProgrammingProfile, 0, len(de25gen.De25NanoProgrammingProfilePairs))
+	for _, p := range de25gen.De25NanoProgrammingProfilePairs {
+		profiles = append(profiles, ProgrammingProfile{p.Profile, p.ABI, p.Major, p.DiagnosticOnly})
+	}
+	return profiles
+}()
+
 // NewNanoComputerCompatibility selects the shared native computer pairing.
 // It supplies no driver inventory, live boot proof or physical activation.
 // RuntimeCompatibility must separately require the integration's actual drivers.
 func NewNanoComputerCompatibility() (*Compatibility, error) {
 	return NewCompatibility(Target{n.De25NanoProgrammingPlatform, n.De25NanoProgrammingDevice}, nanoComputerPairs)
+}
+
+// NewDE25Compatibility selects the DE25 standard programming profile registry.
+func NewDE25Compatibility() (*Compatibility, error) {
+	return NewCompatibility(Target{de25gen.De25NanoProgrammingPlatform, de25gen.De25NanoProgrammingDevice}, de25LinuxPairs)
 }
 
 // The CPU-fed ROM is a separate platform delivery endpoint, not an extra GP

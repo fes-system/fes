@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DeanoC/FogCast/hostclient"
+	"github.com/fes-system/fes/sources/software/hostclient"
 )
 
 var errLibrarySuperseded = errors.New("library load superseded")

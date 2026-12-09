@@ -6,7 +6,7 @@ import (
 	"math"
 	"runtime"
 
-	"github.com/DeanoC/FogCast/ui/menudisplay"
+	"github.com/fes-system/fes/sources/software/ui/menudisplay"
 )
 
 // Software is a CGO-free Device with portable Go and an optional ARM NEON alpha

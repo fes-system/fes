@@ -23,6 +23,7 @@ var (
 	expectedAgentHost                 string
 	expectedAgentOTA                  string
 	expectedAgentPackages             string
+	expectedAgentControllable         string
 )
 
 func parseProgramAgentSpec() (agentapi.StartupSpec, bool, error) {
@@ -39,6 +40,14 @@ func parseProgramAgentSpec() (agentapi.StartupSpec, bool, error) {
 }
 
 func prepareProgramAgent(writable bool) error {
+	if expectedAgentControllable != "" {
+		if expectedAgentControllable != "1" {
+			return errors.New("native agentapi controllable flag must be 1 when set")
+		}
+		if !de25nano.NetworkEnabled() || !tenfootSerialLinked || expectedSelectedPrograms != "1" || expectedTenfootSerial != "1" || expectedCompiledMenuProgram == "" {
+			return errors.New("native agentapi controllable mode requires network-enabled paired Tenfoot")
+		}
+	}
 	spec, enabled, err := parseProgramAgentSpec()
 	if err != nil {
 		return err

@@ -3,7 +3,7 @@ package corecatalog
 import (
 	"fmt"
 
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 type RuntimeABI struct {

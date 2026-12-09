@@ -10,8 +10,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/DeanoC/FogCast/hostclient"
 	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/sources/software/hostclient"
 )
 
 const stagedSourceID = "native-staged"
@@ -26,7 +26,7 @@ func (b *ProgramBackend) SetStagedSourceError(err error) {
 }
 
 func sameProgramRequest(a, b packagestore.Request) bool {
-	if a.Path != b.Path || a.PackageID != b.PackageID || a.ReceiptSHA256 != b.ReceiptSHA256 || a.MetadataPath != b.MetadataPath || a.MetadataSHA256 != b.MetadataSHA256 || a.Tape != b.Tape || len(a.Sources) != len(b.Sources) || len(a.Parts) != len(b.Parts) {
+	if a.Path != b.Path || a.PackageID != b.PackageID || a.ReceiptSHA256 != b.ReceiptSHA256 || a.MetadataPath != b.MetadataPath || a.MetadataSHA256 != b.MetadataSHA256 || a.Tape != b.Tape || a.Disk != b.Disk || len(a.Sources) != len(b.Sources) || len(a.Parts) != len(b.Parts) {
 		return false
 	}
 	for i := range a.Sources {

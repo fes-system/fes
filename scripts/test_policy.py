@@ -168,8 +168,8 @@ HOST_RACE_FOCUS = ('(Concurrent|Concurrency|Race|Cancel|Cancellation|Barrier|'
 FOGCAST_MODULE = 'sources/FogCast'
 APPLIANCE_MODULE = 'sources/FogCast/appliance'
 EXPANSION_MODULE = 'sources/misteross/expansion'
-EXPENSIVE_HOST_PACKAGES = ('github.com/DeanoC/FogCast/fogcast',
-                           'github.com/DeanoC/FogCast/corepackage')
+EXPENSIVE_HOST_PACKAGES = ('github.com/fes-system/fes/sources/software/fogcast',
+                           'github.com/fes-system/fes/sources/software/corepackage')
 
 
 def _under(path, root):

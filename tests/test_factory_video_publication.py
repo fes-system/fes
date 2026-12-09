@@ -49,8 +49,8 @@ import (
     "fmt"
     "io"
     "os"
-    "github.com/DeanoC/FogCast/corecatalog"
-    "github.com/DeanoC/FogCast/corepackage"
+    "github.com/fes-system/fes/sources/software/corecatalog"
+    "github.com/fes-system/fes/sources/software/corepackage"
 )
 func check() error {
     catalog, err := corecatalog.Load(os.Args[1])

@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/DeanoC/misteross/expansion"
+	"github.com/fes-system/fes/sources/fpga/expansion"
 )
 
 // MaxROMInputSize bounds the package, source ROM, one optional single-socket

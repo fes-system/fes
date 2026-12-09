@@ -12,9 +12,9 @@ import (
 	"io"
 	"io/fs"
 
-	"github.com/DeanoC/FogCast/corecatalog"
-	"github.com/DeanoC/FogCast/corepackage"
 	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/sources/software/corecatalog"
+	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
 type stagedExportReader struct {
@@ -154,6 +154,13 @@ func buildStagedCatalog(ctx context.Context, files fs.FS, ids []string) (map[str
 			tape := r.Tape
 			choice.Tape = &tape
 			names = append(names, tape.Path)
+		}
+		if r.Disk != (packagestore.TapeRequest{}) {
+			disk := r.Disk
+			choice.Disk = &disk
+			if disk.Format != packagestore.AtaDiskFormat {
+				names = append(names, disk.Path)
+			}
 		}
 		upload := map[string][]byte{}
 		sums := map[string]string{}

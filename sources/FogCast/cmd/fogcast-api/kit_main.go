@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/DeanoC/FogCast/internal/kitmemory"
+	"github.com/fes-system/fes/sources/software/internal/kitmemory"
 )
 
 // kitBinaryName is the kit bundle's name for this binary. The bundle builds
