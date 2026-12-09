@@ -123,6 +123,7 @@ func TestTenfootKitRequestPathsMatchLauncherPolicy(t *testing.T) {
 		{"POST", "/api/v1/library/zx81-tapes/unknown/import", false},
 		{"POST", "/api/v1/library/zx81-tapes/../settings/import", false},
 		{"POST", "/api/v1/session/display", true},
+		{"POST", "/api/v1/session/cpu-hdmi", true},
 		{"GET", "/api/v1/library/firmware", false},
 		{"GET", "/api/v1/library/firmware/bundled", true},
 		{"PUT", "/api/v1/library/firmware/bundled", false},
