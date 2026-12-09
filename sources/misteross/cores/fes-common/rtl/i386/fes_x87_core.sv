@@ -117,13 +117,20 @@ module fes_x87_core #(
         .clk, .reset, .flush, .in_valid(normalized_valid && normalized_slow), .in_ready(slow_ready), .req(normalized),
         .out_valid(slow_valid), .out_ready(!fast_valid), .res(slow_raw)
     );
+    // A zero exponent field holds a denormal, whose exponent is that of 1.
+    function automatic logic signed [17:0] biased(input logic [14:0] field);
+        return field == 0 ? 18'sd1 : $signed({3'd0,field});
+    endfunction
     // The request and shifts the normalizing stage applies.
-    request_t aligning;
+    // A bypassing request joins after the shifters, which only a staged
+    // request needs.
+    request_t staged, aligning;
     logic [5:0] apply_a, apply_b;
     always_comb begin
-        aligning = bypass_open ? request : SHORT_NORMALIZE ? dispatch : encoded;
-        apply_a = bypass_open ? 6'd0 : SHORT_NORMALIZE ? normalization_shift(dispatch.a[63:0]) : shift_a;
-        apply_b = bypass_open ? 6'd0 : SHORT_NORMALIZE ? normalization_shift(dispatch.b[63:0]) : shift_b;
+        staged = SHORT_NORMALIZE ? dispatch : encoded;
+        aligning = bypass_open ? request : staged;
+        apply_a = SHORT_NORMALIZE ? normalization_shift(dispatch.a[63:0]) : shift_a;
+        apply_b = SHORT_NORMALIZE ? normalization_shift(dispatch.b[63:0]) : shift_b;
     end
     always_ff @(posedge clk) begin
         // Isolate virtual/CPU request wiring from unpacking and classification.
@@ -136,12 +143,12 @@ module fes_x87_core #(
         normalized <= aligning;
         normalized.ua.sign <= aligning.a[79];
         normalized.ub.sign <= aligning.b[79];
-        normalized.ua.significand <= aligning.a[63:0] << apply_a;
-        normalized.ub.significand <= aligning.b[63:0] << apply_b;
-        normalized.ua.exponent <= (aligning.a[78:64] == 0 ? 18'sd1 :
-            $signed({3'd0,aligning.a[78:64]})) - $signed({12'd0,apply_a});
-        normalized.ub.exponent <= (aligning.b[78:64] == 0 ? 18'sd1 :
-            $signed({3'd0,aligning.b[78:64]})) - $signed({12'd0,apply_b});
+        normalized.ua.significand <= bypass_open ? request.a[63:0] : staged.a[63:0] << apply_a;
+        normalized.ub.significand <= bypass_open ? request.b[63:0] : staged.b[63:0] << apply_b;
+        normalized.ua.exponent <= bypass_open ? biased(request.a[78:64]) :
+            biased(staged.a[78:64]) - $signed({12'd0,apply_a});
+        normalized.ub.exponent <= bypass_open ? biased(request.b[78:64]) :
+            biased(staged.b[78:64]) - $signed({12'd0,apply_b});
         if (reset || flush) begin
             dispatch_valid <= 0;
             encoded_valid <= 0;
