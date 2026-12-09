@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DeanoC/FogCast/fogcast"
-	"github.com/DeanoC/FogCast/internal/hostapi"
+	"github.com/fes-system/fes/sources/software/fogcast"
+	"github.com/fes-system/fes/sources/software/internal/hostapi"
 )
 
 const testLauncherJSON = `{"listen":"0.0.0.0:8789","token":"12345678901234567890123456789012","target_id":"73dc9f5f-1a12-4a95-a820-a9b4e600769a"}`

@@ -44,6 +44,7 @@ var expectedWritableStoragePlan, expectedApplianceWritableStorage, expectedSDTra
 var expectedSDBusWidth, expectedSDMultiBlock, expectedSDCMD23, expectedSDADMA2 string
 var programWritableStorageSelected bool
 var programService *nativefabric.ProgramService
+var nativeProgramBackend *nativefabric.ProgramBackend
 var retained *nativefabric.ConfigurationTransfer
 var programClockTarget interface{ SetClock(func() time.Time) }
 var programBlockMetrics *block.Metrics
@@ -76,8 +77,8 @@ func main() {
 		panic("shared core shell requires the paired native platform")
 	}
 	if expectedDE25StandardCores != "" && (expectedDE25StandardCores != "1" || expectedCompiledSpectrum48 != "" ||
-		expectedCompiledMenuProgram == "" || expectedSelectedPrograms != "1" || expectedTenfootSerial != "1" || expectedSharedCoreShell != "") {
-		panic("DE25 standard cores require the paired native platform without shared core shell")
+		expectedCompiledMenuProgram == "" || expectedSelectedPrograms != "1" || expectedTenfootSerial != "1") {
+		panic("DE25 standard cores require the paired native platform")
 	}
 	if expectedHPSWindowBase != "" || expectedHPSWindowSpan != "" {
 		if expectedHPSWindowBase == "" || expectedHPSWindowSpan == "" {

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DeanoC/FogCast/corepackage"
+	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
 // These compiled-in fixture drivers are deliberately independent of each

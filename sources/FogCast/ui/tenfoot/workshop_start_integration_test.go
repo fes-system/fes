@@ -9,13 +9,13 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/DeanoC/FogCast/catalog"
-	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/FogCast/fogcast"
-	"github.com/DeanoC/FogCast/internal/hostapi"
-	"github.com/DeanoC/FogCast/kitlease"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/ui/rooms"
+	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/fogcast"
+	"github.com/fes-system/fes/sources/software/internal/hostapi"
+	"github.com/fes-system/fes/sources/software/kitlease"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 const (

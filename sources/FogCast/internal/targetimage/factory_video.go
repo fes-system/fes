@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"sort"
 
-	"github.com/DeanoC/FogCast/corepackage"
 	"github.com/fes-system/fes/sources/fpga/expansion"
+	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
 const FactoryVideoSelectionName = "fes-core-video-parts.json"

@@ -14,13 +14,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/FogCast/ui/gfx"
-	"github.com/DeanoC/FogCast/ui/tenfoot"
 	"github.com/fes-system/fes/platform/embedded/tamago/embeddedcontrol"
 	"github.com/fes-system/fes/platform/embedded/tamago/fabricmodel"
 	"github.com/fes-system/fes/platform/embedded/tamago/nativefabric"
 	"github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/tenfoot"
 )
 
 type sealedActorCPU struct {

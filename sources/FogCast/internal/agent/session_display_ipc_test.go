@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/agent"
-	"github.com/DeanoC/FogCast/internal/sessiondisplayipc"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/internal/agent"
+	"github.com/fes-system/fes/sources/software/internal/sessiondisplayipc"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func displayIPCTestCoordinator(t *testing.T, launcherPath string) (*agent.Coordinator, *displayRuntime, protocol.DevelopmentMediaBinding) {

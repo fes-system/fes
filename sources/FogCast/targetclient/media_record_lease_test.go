@@ -12,8 +12,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/targetclient"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/targetclient"
 )
 
 // A discard borrows the kit lease when the caller holds none. Successful and

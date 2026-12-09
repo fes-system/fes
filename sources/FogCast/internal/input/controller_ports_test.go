@@ -5,9 +5,9 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/DeanoC/FogCast/internal/misterruntime"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/remoteinput"
+	"github.com/fes-system/fes/sources/software/internal/misterruntime"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/remoteinput"
 )
 
 type portWrite struct {

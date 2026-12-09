@@ -9,8 +9,8 @@ import (
 	"strings"
 	"unsafe"
 
-	"github.com/DeanoC/FogCast/ui/controller"
-	"github.com/DeanoC/FogCast/ui/inputmap"
+	"github.com/fes-system/fes/sources/software/ui/controller"
+	"github.com/fes-system/fes/sources/software/ui/inputmap"
 	"golang.org/x/sys/unix"
 )
 

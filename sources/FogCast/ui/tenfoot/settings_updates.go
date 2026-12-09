@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DeanoC/FogCast/ui/rooms"
-	"github.com/DeanoC/FogCast/ui/theme"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
+	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
 const (

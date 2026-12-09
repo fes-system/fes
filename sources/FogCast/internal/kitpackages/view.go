@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/DeanoC/FogCast/corepackage"
+	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
 // ErrStoreUnavailable reports that the durable store could not be opened.

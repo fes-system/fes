@@ -11,8 +11,8 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/DeanoC/FogCast/protocol"
 	"github.com/fes-system/fes/sources/fpga/expansion"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 var (

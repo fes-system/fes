@@ -5,8 +5,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/DeanoC/FogCast/ui/tenfoot"
 	"github.com/fes-system/fes/platform/embedded/tamago/input"
+	"github.com/fes-system/fes/sources/software/ui/tenfoot"
 )
 
 func TestProgramInputStartupRequiresNeutralThenFreshPress(t *testing.T) {

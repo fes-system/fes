@@ -17,10 +17,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/targethttp"
 	"github.com/fes-system/fes/platform/embedded/tamago/network"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/targethttp"
 	gnet "github.com/usbarmory/go-net"
 )
 

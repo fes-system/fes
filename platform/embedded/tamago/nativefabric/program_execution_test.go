@@ -9,9 +9,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/ui/tenfoot"
 	"github.com/fes-system/fes/platform/embedded/tamago/computer"
 	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
+	"github.com/fes-system/fes/sources/software/ui/tenfoot"
 )
 
 type executionCPU struct {

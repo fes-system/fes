@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/appliance/software"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/appliance/software"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 type inventoryTestClient struct {

@@ -226,11 +226,11 @@ RULES = [
     # reports the imports below. store and software are already full above.
     # Overlay code also imports these packages; missing the image binary is
     # worse than retesting an overlay edit on a full image. *_test.go is none.
-    #   github.com/DeanoC/FogCast/appliance            fes-boot, fes-kit-data
+    #   github.com/fes-system/fes/sources/software/appliance            fes-boot, fes-kit-data
     #     (sources/FogCast/appliance/*.go; release.go is the only non-test file)
-    #   github.com/DeanoC/FogCast/appliance/blockprobe fes-boot, fes-kit-data,
+    #   github.com/fes-system/fes/sources/software/appliance/blockprobe fes-boot, fes-kit-data,
     #                                                  fes-kit-software
-    #   github.com/DeanoC/FogCast/appliance/softwarecontrol
+    #   github.com/fes-system/fes/sources/software/appliance/softwarecontrol
     #                                                  fes-kit-software, and
     #                                                  fes-kit-data via
     #                                                  applianceupdate -> agent -> protocol

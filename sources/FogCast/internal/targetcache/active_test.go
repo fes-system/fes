@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/targetcache"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/internal/targetcache"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func TestActiveCommitPublishesPrivateAtomicRecordAndTouchesLaunchedEntry(t *testing.T) {

@@ -629,7 +629,7 @@ The caller's private `077` umask does not change those final artifact modes;
 image assembly still requires exact `0555` directories and `0444` members.
 
 Appliance release manifests and immutable image storage form the independent
-Go module `github.com/DeanoC/FogCast/appliance` in `appliance/`. The store lives
+Go module `github.com/fes-system/fes/sources/software/appliance` in `appliance/`. The store lives
 in `appliance/store`; both boot selection and target update handling consume
 that single implementation. Format 1 is manifest format `1.0`. A manifest may
 omit `manifest_format`; readers treat that as `1.0`. `manifest_format` is
@@ -1557,6 +1557,23 @@ different target configurations is not established. A cleanup failure can hide
 the title before reporting an error, and the same ID can be retried. The CLI
 exposes `fogcast core-remove GAME_ID`; tenfoot Details asks for confirmation
 bound to the title shown. A response cannot close another title's Details.
+
+`DELETE /api/v1/games/{id}` deletes a scanned game (a raw or ZIP file in a
+configured library folder) on a kit host only; a desktop host's folders belong
+to the person's computer or share, and it answers 400. Under lifecycle
+admission and the root's scan lease it rechecks that the file is still the
+regular file the last scan recorded (size and modification time; otherwise
+409, rescan first), deletes it, then its catalog row, recents, favorite,
+collection memberships and edition choices. A cue or gdi sheet takes the
+companion files it names with it, unless another sheet anywhere in that
+library folder names one of them (400). A game that a kit is playing gives 409
+as for titles. A file that is already gone only loses its row. An id with no
+game left answers 200 after clearing any user state still held for it, so a
+removal whose user-state commit failed finishes on retry. Tenfoot on the kit offers this
+from Details for a game without a package (paired launchers do not), with a
+confirmation that says the file is deleted. On a kit, `/media/fat/games` is
+FESDATA3's game tree; if FESDATA3 later falls back to FAT, the FAT copy the
+one-time migration left can bring a deleted file back.
 
 The kit reconnects with the existing `launcher.json` API URL on that launcher
 listener. See [the host connection contract](launcher-host.md).

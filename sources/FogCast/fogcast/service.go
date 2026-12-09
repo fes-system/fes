@@ -10,16 +10,16 @@ import (
 	"sync"
 	"time"
 
-	"github.com/DeanoC/FogCast/catalog"
-	"github.com/DeanoC/FogCast/internal/discovery"
-	"github.com/DeanoC/FogCast/internal/localcores"
-	"github.com/DeanoC/FogCast/internal/meshcontent"
-	"github.com/DeanoC/FogCast/internal/meshpref"
-	"github.com/DeanoC/FogCast/librarymedia"
-	"github.com/DeanoC/FogCast/libraryuser"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/romsource"
-	"github.com/DeanoC/FogCast/targetclient"
+	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/internal/discovery"
+	"github.com/fes-system/fes/sources/software/internal/localcores"
+	"github.com/fes-system/fes/sources/software/internal/meshcontent"
+	"github.com/fes-system/fes/sources/software/internal/meshpref"
+	"github.com/fes-system/fes/sources/software/librarymedia"
+	"github.com/fes-system/fes/sources/software/libraryuser"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/romsource"
+	"github.com/fes-system/fes/sources/software/targetclient"
 )
 
 type Progress struct {

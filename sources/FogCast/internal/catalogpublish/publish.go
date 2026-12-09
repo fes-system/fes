@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DeanoC/FogCast/corecatalog"
+	"github.com/fes-system/fes/sources/software/corecatalog"
 )
 
 const (

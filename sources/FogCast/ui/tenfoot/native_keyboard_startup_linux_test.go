@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/localhid"
-	"github.com/DeanoC/FogCast/remoteinput"
-	"github.com/DeanoC/FogCast/ui/localfeed"
+	"github.com/fes-system/fes/sources/software/internal/localhid"
+	"github.com/fes-system/fes/sources/software/remoteinput"
+	"github.com/fes-system/fes/sources/software/ui/localfeed"
 )
 
 func nativeWaitFor(t *testing.T, what string, pred func() bool) {

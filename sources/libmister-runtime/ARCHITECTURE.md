@@ -1725,14 +1725,29 @@ For an active DE25 `fes.pc386` session declaring `fes.capture.pc386-native`
 in-process `CpuHdmiWorker` (`src/linux/cpu_hdmi.cpp`) controlled over protocol 2
 (`cpu_hdmi_start`, `cpu_hdmi_status`, `cpu_hdmi_stop`) and the `mister-runtime`
 CLI (`cpu-hdmi-start`, `cpu-hdmi-status`, `cpu-hdmi-stop`). On start, it ensures
-the session display plane is shown with game focus, pins its thread (by default
-to the highest CPU in process affinity with optional `SCHED_FIFO`), opens the
-capture and scanout shared `mmap` views while closing both descriptors
-immediately, and scales newest valid `FVC1` slots (nearest or bilinear, opaque
-alpha `0xFF`, `960x720` inside `1280x720`) directly into `de25-dma` back slots.
-Scanout completion uses `Hardware::PresentMenuSlotPaced` and
-`LinuxDe25Menu::PollScanout`, which polls only kernel `FES_DE25_DMA_POLL` without
-GP `ReadInfo` transactions. While active, external `BeginMenuFrame` and
+the session display plane is shown with game focus. When `cpu < 0` (the default),
+it inspects sysfs `midr_el1` (`implementer 0x41`, `part 0xD0B`) across CPUs in
+`sched_getaffinity`: if `crt == crt_full` and two or more Cortex-A76 cores are
+available, it pins the primary worker to the highest Cortex-A76 core (`cpu3` on
+DE25) and spawns a companion `CpuHdmiBandHelper` thread (executing
+`WindowWriteFence()` / `dsb sy` after each band) pinned to the second-highest
+Cortex-A76 core (`cpu2` on DE25), both requesting `SCHED_FIFO` priority `50`
+when `realtime` is enabled (falling back cleanly on `EPERM`); for `none`,
+`scanlines`, `grille`, and `shadow_mask` (or when only one Cortex-A76 core is
+available) it pins only the single primary worker to the highest Cortex-A76 core
+so concurrent Normal-NC bursts do not starve FPGA `pc386_vga_scanout` Port-1
+font fetches, and with zero Cortex-A76 cores it falls back to the highest CPU
+in process affinity. Passing an explicit `cpu >= 0` pins a single worker thread
+to that core with no helper thread even for `crt_full`. It opens the capture
+and scanout shared `mmap` views while closing both descriptors immediately,
+clears scanout pillarboxes once per slot (`ClearPillarboxes`), and scales newest
+valid `FVC1` slots (nearest or bilinear, optional CRT presets, opaque alpha
+`0xFF`, `960x720` inside `1280x720`) directly into `de25-dma` back slots via
+Cortex-A76-tuned ARMv8.0-A NEON assembly kernels
+(`src/linux/cpu_hdmi_aarch64_asm.hpp` with `stnp` non-temporal stores and
+contiguous-stripe row reuse via `ScaleBandEx`). Scanout completion uses `Hardware::PresentMenuSlotPaced`
+and `LinuxDe25Menu::PollScanout`, which polls only kernel `FES_DE25_DMA_POLL`
+without GP `ReadInfo` transactions. While active, external `BeginMenuFrame` and
 `ShareMenuWindow` calls are refused as busy; launcher focus switches, display
-hide, core `Stop`, faults, or worker failures synchronously stop the worker and
+hide, core `Stop`, faults, or worker failures synchronously stop both threads and
 unmap both views before releasing kernel grants.

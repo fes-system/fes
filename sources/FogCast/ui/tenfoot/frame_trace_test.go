@@ -8,9 +8,9 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/DeanoC/FogCast/ui/gfx"
-	"github.com/DeanoC/FogCast/ui/menudisplay"
-	"github.com/DeanoC/FogCast/ui/rooms"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/menudisplay"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 func TestKeyRoutingTraceIsOptInBoundedAndDoesNotRecordKeys(t *testing.T) {

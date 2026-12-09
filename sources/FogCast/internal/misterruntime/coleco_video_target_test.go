@@ -14,9 +14,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/FogCast/internal/misterruntime"
 	"github.com/fes-system/fes/sources/fpga/expansion"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/internal/misterruntime"
 )
 
 // colecoVideoTargetInput is the format-4 Coleco native-video shell: the 8 KiB

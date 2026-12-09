@@ -10,9 +10,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DeanoC/FogCast/catalog"
-	"github.com/DeanoC/FogCast/internal/kitcontent"
-	"github.com/DeanoC/FogCast/internal/meshcontent"
+	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/internal/kitcontent"
+	"github.com/fes-system/fes/sources/software/internal/meshcontent"
 )
 
 const meshDialBackoff = 5 * time.Second

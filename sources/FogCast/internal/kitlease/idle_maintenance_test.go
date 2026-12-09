@@ -10,7 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	contract "github.com/DeanoC/FogCast/kitlease"
+	contract "github.com/fes-system/fes/sources/software/kitlease"
 )
 
 func TestQueuedMaintenanceWaitsForOwnerAndDrainedRelease(t *testing.T) {

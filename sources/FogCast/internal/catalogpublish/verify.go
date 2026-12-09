@@ -12,7 +12,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/DeanoC/FogCast/corecatalog"
+	"github.com/fes-system/fes/sources/software/corecatalog"
 )
 
 // Verify checks a published directory's canonical index.json, Ed25519 signature,

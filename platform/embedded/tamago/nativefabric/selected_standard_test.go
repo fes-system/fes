@@ -22,7 +22,7 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/DeanoC/FogCast/corepackage"
+	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/platform/embedded/tamago/computer"
 	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
 	"github.com/fes-system/fes/platform/embedded/tamago/hpswindow"
@@ -1150,5 +1150,33 @@ func TestDE25StandardCodexReviewParityFixes(t *testing.T) {
 	// 4. ATA base_sha256 mismatch must fail launch instead of mounting stale deltas.
 	if resp := postJSON("/api/v1/session/launch", `{"game_id":"pc386-mismatch"}`); resp.StatusCode == 200 {
 		t.Fatalf("expected ATA base_sha256 mismatch to reject launch")
+	}
+}
+
+func TestWithSharedCoreShellAndDE25StandardCores(t *testing.T) {
+	r, _ := mixedMenuTest(t)
+	sharedLoader, err := r.f.loader.WithSharedCoreShell()
+	if err != nil {
+		t.Fatalf("WithSharedCoreShell failed: %v", err)
+	}
+	combined, err := sharedLoader.WithDE25StandardCores()
+	if err != nil {
+		t.Fatalf("WithDE25StandardCores on shared loader failed: %v", err)
+	}
+
+	spec, ok := runtimeadmission.FindDE25StandardCore("fes.zx81")
+	if !ok {
+		t.Fatal("missing fes.zx81 spec")
+	}
+	reqStd, filesStd, _, _ := standardPackageFixture(t, combined, spec, 0, packagestore.TapeRequest{}, packagestore.TapeRequest{})
+	for k, v := range filesStd {
+		r.f.files.files[k] = &fstest.MapFile{Data: v}
+	}
+	selStd, err := r.f.store.Retain(t.Context(), reqStd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := combined.Preflight(selStd); err != nil {
+		t.Fatalf("combined loader failed preflight on DE25 standard core: %v", err)
 	}
 }

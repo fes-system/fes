@@ -3,7 +3,7 @@ package fogcast
 import (
 	"fmt"
 
-	"github.com/DeanoC/FogCast/internal/meshcontent"
+	"github.com/fes-system/fes/sources/software/internal/meshcontent"
 )
 
 // MeshLibraryDocument is the JSON body of GET /api/v1/library/titles.

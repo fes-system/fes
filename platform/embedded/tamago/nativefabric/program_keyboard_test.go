@@ -6,8 +6,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/DeanoC/FogCast/hostclient"
 	"github.com/fes-system/fes/platform/embedded/tamago/usb"
+	"github.com/fes-system/fes/sources/software/hostclient"
 )
 
 func keyboardFixture(t *testing.T) (*serviceFixture, *ProgramBackend, *hostclient.Client, hostclient.SessionResult, ProgramKeyboard) {

@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/testwait"
+	"github.com/fes-system/fes/sources/software/internal/testwait"
 )
 
 func contentionPair() (base, now contentionSnapshot) {

@@ -5,8 +5,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/FogCast/protocol/internal/generated"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/protocol/internal/generated"
 )
 
 // fes.media.pc-floppy 1.0: pc386's drive A: (unit 1, 3.5" 1.44M) and B:

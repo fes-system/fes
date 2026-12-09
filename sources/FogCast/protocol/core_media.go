@@ -1,6 +1,6 @@
 package protocol
 
-import "github.com/DeanoC/FogCast/corepackage"
+import "github.com/fes-system/fes/sources/software/corepackage"
 
 // CoreMediaCapabilities describes the host's supported interpretation of an
 // installed package's declared contract. It is not a live target observation.

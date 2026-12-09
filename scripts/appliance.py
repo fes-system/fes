@@ -381,6 +381,41 @@ def export_release(output,rootfs,kernel,*,version,provenance,image_passes=None,b
     return result
 
 
+SOURCES_NAME='linux-sources.tar'
+
+
+def export_release_sources(release,image_output):
+    """Place the image's corresponding-source archive beside its sealed release.
+
+    The archive sits in the release's parent directory, keyed by rootfs SHA-256
+    in the default layout, so the sealed release bundle keeps its exact files.
+    Its digest must match the image build's evidence.
+    """
+    image_output=Path(image_output)
+    evidence=dict(line.split('=',1) for line in regular(image_output/'reproducibility.txt').read_text().splitlines() if '=' in line)
+    expected=evidence.get('sources_sha256','')
+    if not re.fullmatch('[0-9a-f]{64}',expected):
+        raise ValueError('image evidence names no corresponding-source archive; rebuild the image')
+    source=regular(image_output/SOURCES_NAME)
+    if digest(source)!=expected: raise ValueError('corresponding-source archive differs from image evidence')
+    destination=Path(release).parent/SOURCES_NAME
+    if destination.exists() or destination.is_symlink():
+        if digest(regular(destination))!=expected:
+            raise ValueError('existing corresponding-source archive differs: '+str(destination))
+        return destination
+    temporary=destination.with_name(f'.{SOURCES_NAME}.{os.getpid()}')
+    try:
+        shutil.copyfile(source,temporary)
+        if digest(temporary)!=expected: raise ValueError('corresponding-source archive changed during export')
+        temporary.chmod(0o444)
+        with temporary.open('rb') as stream: os.fsync(stream.fileno())
+        temporary.rename(destination)
+    finally:
+        temporary.unlink(missing_ok=True)
+    sync_directory(destination.parent)
+    return destination
+
+
 def cached_media_container(root,runtime,lock):
     """Require the existing pinned container; this operation never builds/pulls."""
     try: from . import media_container
@@ -531,6 +566,8 @@ def main():
                 # Identical rootfs and manifest bytes can carry one- or two-pass evidence.
                 output=args.output or root/'out'/args.profile/'appliance/releases'/p.rootfs_sha256/(hashlib.sha256(canonical(manifest)).hexdigest()+f'-{p.image_passes}pass')
                 result=export_release(output,rootfs,kernel,version=version,provenance=p,image_passes=args.image_passes,**artifact_args)
+                if args.board==BOARD:
+                    export_release_sources(result.directory,root/'out'/args.profile)
             else:
                 factory=load_manifest(args.release/'release.json',**artifact_args)
                 if recorded_image_passes(args.release, factory) != p.image_passes:

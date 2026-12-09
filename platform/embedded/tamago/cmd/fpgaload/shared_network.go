@@ -75,34 +75,35 @@ func prepareProgramNetwork(v *nativefabric.HPSContextVerifier) error {
 	return nil
 }
 
-func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning, targetOpts nativefabric.TargetServiceOptions) (*network.Interface, *network.SNTPSyncer, func(), error) {
+func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning, targetOpts nativefabric.TargetServiceOptions) (*network.Interface, *network.SNTPSyncer, func() error, func(), error) {
+	noopPublish := func() error { return nil }
 	spec, err := parseProgramNetworkSpec()
 	if err != nil {
-		return nil, nil, func() {}, err
+		return nil, nil, noopPublish, func() {}, err
 	}
 	if !de25nano.NetworkEnabled() {
 		if provision != nil {
 			fmt.Println("FES_NATIVE_AGENT_UNAVAILABLE reason=ethernet-disabled")
 		}
-		return nil, nil, func() {}, nil
+		return nil, nil, noopPublish, func() {}, nil
 	}
 	// CNTPCT may repeat after cold reset. The physical target uses one fresh
 	// UUID for this boot, independent of the stable SD-provisioned target ID.
 	adapter := de25nano.NetworkAdapter()
 	if adapter != "" && provision == nil {
 		fmt.Println("FES_NATIVE_AGENT_UNAVAILABLE reason=pairing-required")
-		return nil, nil, func() {}, nil
+		return nil, nil, noopPublish, func() {}, nil
 	}
 	if adapter != "" {
 		// The first MENU frame has completed. A contained query cannot start
 		// DMA. Only an explicit unsupported reply permits local-only use.
 		available, err := maccontrol.Available(context.Background(), de25nano.FabricCPUTransport{}, programNetworkBootOwner)
 		if err != nil {
-			return nil, nil, func() {}, err
+			return nil, nil, noopPublish, func() {}, err
 		}
 		if !available {
 			fmt.Println("FES_NATIVE_AGENT_UNAVAILABLE reason=mac-supplier-unavailable")
-			return nil, nil, func() {}, nil
+			return nil, nil, noopPublish, func() {}, nil
 		}
 	}
 	bootID := programCardBootID
@@ -115,7 +116,7 @@ func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning, ta
 		if bootID == "" {
 			fmt.Println("FES_NATIVE_AGENT_UNAVAILABLE reason=boot-entropy-unavailable")
 			if adapter != "" {
-				return nil, nil, func() {}, nil
+				return nil, nil, noopPublish, func() {}, nil
 			}
 			provision = nil
 		}
@@ -155,21 +156,21 @@ func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning, ta
 		return controller, err
 	})
 	if err != nil {
-		return nil, nil, func() {}, err
+		return nil, nil, noopPublish, func() {}, err
 	}
 
 	var cleanups []func()
-	runCleanups := func() {
+	runCleanups := sync.OnceFunc(func() {
 		for i := len(cleanups) - 1; i >= 0; i-- {
 			cleanups[i]()
 		}
-	}
+	})
 
 	if g != nil && iface != nil {
 		if err := iface.EnableIRQ(g); err != nil {
 			if !errors.Is(err, gic.ErrUnsupported) {
 				runCleanups()
-				return nil, nil, func() {}, err
+				return nil, nil, noopPublish, func() {}, err
 			}
 		} else {
 			cleanups = append(cleanups, func() { iface.DisableIRQ(g) })
@@ -190,7 +191,7 @@ func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning, ta
 		})
 		if err != nil {
 			runCleanups()
-			return nil, nil, func() {}, err
+			return nil, nil, noopPublish, func() {}, err
 		}
 		if programClockTarget != nil {
 			programClockTarget.SetClock(func() time.Time { t, _ := de25nano.WallTime(); return t })
@@ -204,7 +205,7 @@ func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning, ta
 			syncCancel()
 			syncer.Stop()
 			runCleanups()
-			return nil, nil, func() {}, err
+			return nil, nil, noopPublish, func() {}, err
 		}
 		sntpSyncer = syncer
 		cleanups = append(cleanups, func() { syncCancel(); syncer.Stop() })
@@ -272,9 +273,19 @@ func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning, ta
 			var next *agentapi.Service
 			var err error
 			if currentTarget == nil {
-				next, err = programService.NewTargetServiceWithOptions(endpoint, *provision, programNetworkBootOwner, bootID, targetOpts, func(err error) {
-					fmt.Printf("FES_NATIVE_AGENT_ERROR err=%q\n", err)
-				})
+				if expectedAgentControllable == "1" {
+					if nativeProgramBackend == nil {
+						stop()
+						return errors.New("native controllable agentapi requires nativeProgramBackend")
+					}
+					next, err = nativeProgramBackend.NewControllableTargetServiceWithOptions(endpoint, *provision, programNetworkBootOwner, bootID, targetOpts, func(err error) {
+						fmt.Printf("FES_NATIVE_AGENT_ERROR err=%q\n", err)
+					})
+				} else {
+					next, err = programService.NewTargetServiceWithOptions(endpoint, *provision, programNetworkBootOwner, bootID, targetOpts, func(err error) {
+						fmt.Printf("FES_NATIVE_AGENT_ERROR err=%q\n", err)
+					})
+				}
 			} else {
 				next, err = currentTarget.OnNewEndpoint(endpoint)
 			}
@@ -298,18 +309,24 @@ func startProgramNetwork(g *gic.Controller, provision *agentapi.Provisioning, ta
 		stopServices = stop
 		return nil
 	}
-	if err = publish(iface); err != nil {
-		runCleanups()
-		return nil, nil, func() {}, err
-	}
-	cleanups = append(cleanups, withdraw)
-	if spec.DHCP && adapter != "" && provision != nil {
-		err = iface.RecoverDHCPAfterPause(controller, networkLifetime, network.DHCPConfig{Hostname: spec.DHCPHostname},
-			withdraw, publish, func(err error) { fmt.Printf("FES_NATIVE_AGENT_UNAVAILABLE reason=dhcp-reacquisition err=%q\n", err) })
-		if err != nil {
+	// Defer endpoint publishing until the caller constructs and populates
+	// nativeProgramBackend, while opening the network before NewProgramBackend
+	// so StartNetworkWithTimeout runs while backendClaimed is still false.
+	publishTarget := func() error {
+		if err := publish(iface); err != nil {
 			runCleanups()
-			return nil, nil, func() {}, err
+			return err
 		}
+		cleanups = append(cleanups, withdraw)
+		if spec.DHCP && adapter != "" && provision != nil {
+			err := iface.RecoverDHCPAfterPause(controller, networkLifetime, network.DHCPConfig{Hostname: spec.DHCPHostname},
+				withdraw, publish, func(err error) { fmt.Printf("FES_NATIVE_AGENT_UNAVAILABLE reason=dhcp-reacquisition err=%q\n", err) })
+			if err != nil {
+				runCleanups()
+				return err
+			}
+		}
+		return nil
 	}
-	return iface, sntpSyncer, runCleanups, nil
+	return iface, sntpSyncer, publishTarget, runCleanups, nil
 }

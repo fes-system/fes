@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DeanoC/FogCast/internal/catalogpublish"
+	"github.com/fes-system/fes/sources/software/internal/catalogpublish"
 )
 
 func TestCLIKeygenPublishAndVerifyRoundTrip(t *testing.T) {

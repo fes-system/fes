@@ -3,7 +3,7 @@ package gfx
 import (
 	"image"
 
-	"github.com/DeanoC/FogCast/ui/menudisplay"
+	"github.com/fes-system/fes/sources/software/ui/menudisplay"
 )
 
 // Mask is coverage, one byte a pixel in rows of W bytes, that DrawMask draws

@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/DeanoC/FogCast/ui/tenfoot"
+	"github.com/fes-system/fes/sources/software/ui/tenfoot"
 )
 
 // EnableLifecycleTrace is called before the native App starts. Diagnostic output

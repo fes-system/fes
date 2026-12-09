@@ -3,7 +3,7 @@ package kitsoftware
 import (
 	"bytes"
 	"context"
-	"github.com/DeanoC/FogCast/appliance/software"
+	"github.com/fes-system/fes/sources/software/appliance/software"
 	"os"
 	"path/filepath"
 	"testing"

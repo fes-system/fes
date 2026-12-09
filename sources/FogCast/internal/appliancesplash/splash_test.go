@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	store "github.com/DeanoC/FogCast/appliance/store"
+	store "github.com/fes-system/fes/sources/software/appliance/store"
 )
 
 func writeIdle(t *testing.T, dir string, payload []byte) (idle, record, sum string) {

@@ -3,7 +3,7 @@ package inputmap
 import (
 	"fmt"
 
-	"github.com/DeanoC/FogCast/remoteinput"
+	"github.com/fes-system/fes/sources/software/remoteinput"
 )
 
 // Remapper applies a Profile to a pad's normalized events.

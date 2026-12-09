@@ -3,8 +3,8 @@ package fogcast
 import (
 	"context"
 
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/targetclient"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/targetclient"
 )
 
 // RecordingControl addresses the already-held kit that owns a single play.

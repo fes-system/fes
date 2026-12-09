@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/remoteinput"
+	"github.com/fes-system/fes/sources/software/remoteinput"
 )
 
 func padButtonFor(player uint8, code remoteinput.Code, down bool) remoteinput.Event {

@@ -12,9 +12,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/kitlease"
-	contract "github.com/DeanoC/FogCast/kitlease"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/internal/kitlease"
+	contract "github.com/fes-system/fes/sources/software/kitlease"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 const Socket = "/run/fogcast/software-admission.sock"

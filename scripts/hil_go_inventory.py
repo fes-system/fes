@@ -39,7 +39,7 @@ TARGETS = (
     ('darwin-arm64-sdl3', 'darwin', 'arm64', '1', 'sdl3'),
 )
 PREFIXES = {
-    'github.com/DeanoC/FogCast': 'sources/FogCast',
+    'github.com/fes-system/fes/sources/software': 'sources/FogCast',
     'github.com/fes-system/fes/sources/fpga/expansion': 'sources/misteross/expansion',
     'github.com/fes-system/fes/platform': 'platform',
 }
@@ -117,7 +117,7 @@ def generate(root=ROOT):
         appliance = root / 'sources/FogCast/appliance'
         work.write_text('go 1.26.5\n\nuse (\n\t' + (root / 'platform').as_posix() +
                         '\n\t' + appliance.as_posix() + '\n)\n\nreplace '
-                        'github.com/DeanoC/FogCast/appliance v0.0.0 => ' + appliance.as_posix() + '\n')
+                        'github.com/fes-system/fes/sources/software/appliance v0.0.0 => ' + appliance.as_posix() + '\n')
         env = os.environ.copy()
         env.update(GOENV='off', GOWORK=str(work), GOFLAGS='-mod=readonly',
                    GOOS='linux', GOARCH='arm', GOARM='7', CGO_ENABLED='0')

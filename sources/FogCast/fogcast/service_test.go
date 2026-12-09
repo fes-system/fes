@@ -20,11 +20,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/catalog"
-	"github.com/DeanoC/FogCast/libraryuser"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/romsource"
-	"github.com/DeanoC/FogCast/targetclient"
+	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/libraryuser"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/romsource"
+	"github.com/fes-system/fes/sources/software/targetclient"
 )
 
 const serviceDigest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"

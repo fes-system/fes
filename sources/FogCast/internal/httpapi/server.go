@@ -19,8 +19,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/input"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/internal/input"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 type Controller interface {

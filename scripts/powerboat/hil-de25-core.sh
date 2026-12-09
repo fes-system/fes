@@ -27,7 +27,23 @@ if ! command -v ffmpeg >/dev/null || ! command -v tesseract >/dev/null; then
   exit 3
 fi
 SOURCE_WORKTREE=; HOSTPID=; TMPDIR_PATH=
+CLAIMED=0; MUTATED=0
+# A claim that aborts before the kit-software install has changed nothing on
+# J8G: release it FREE so a stale IN USE line cannot block every later run.
+release_unmutated(){
+  [ "${CLAIMED:-0}" = 1 ] || return 0
+  [ "${MUTATED:-0}" = 0 ] || return 0
+  [ -n "${STATUS:-}" ] && [ -f "$STATUS" ] || return 0
+  last=$(awk '/^## /{line=$0} END{print line}' "$STATUS")
+  case "$last" in
+    *"KIT D25 IN USE"*"PR $PR"*"$HEAD"*) ;;
+    *) return 0 ;;
+  esac
+  printf '\n## KIT D25 FREE (baseline verified) — de25-j8g; preflight abort before software mutation for PR %s head %s; previous baseline unchanged; released %s. Evidence %s\n' "$PR" "$HEAD" "$(date -Is)" "$D" >> "$STATUS"
+  echo "preflight abort; J8G released FREE (no software mutation)" | tee -a "$D/logs/driver.log" >/dev/null || true
+}
 cleanup(){
+  release_unmutated || true
   [ -n "$HOSTPID" ] && { kill "$HOSTPID" 2>/dev/null || true; wait "$HOSTPID" 2>/dev/null || true; }
   [ -z "$SOURCE_WORKTREE" ] || git -C "$SOURCE_BASE" worktree remove --force "$SOURCE_WORKTREE" >/dev/null 2>&1 || true
   [ -z "$TMPDIR_PATH" ] || rm -rf "$TMPDIR_PATH"
@@ -250,11 +266,12 @@ assert b['target_id']=='e2a51a4f-bae2-4041-a4e4-51f6774d4e45'
 PY
 TAG="lander-hilq D25 fes#$PR @ $HEAD"
 printf '\n## KIT D25 IN USE (de25-j8g) — owner HILQ, PR %s, head %s, scope exact-head package HIL; evidence %s; started %s.\n' "$PR" "$HEAD" "$D" "$(date -Is)" >> "$STATUS"
+CLAIMED=1
 echo "START $TAG" | tee -a "$D/logs/driver.log"
 PASS=0; RESTORE=0; HOSTPID=; SWAP_HOME=$D/private-home; API=127.0.0.1:19789
 fail(){ echo "$*" | tee -a "$D/logs/driver.log"; }
 # Verify the authenticated network endpoint's independent hardware identity before mutation.
-if ! /home/deano/lander-hilq/kits/kssh D25 "test \"\$(cat /sys/class/net/eth0/address)\" = 02:8e:2a:b1:d3:bd" >"$D/logs/identity.txt" 2>&1; then fail "network MAC identity check failed"; echo NOTSTARTED > "$D/verdict"; exit 3; fi
+if ! /home/deano/lander-hilq/kits/kssh D25 "test \"\$(cat /sys/class/net/eth0/address)\" = 02:69:84:5a:00:43" >"$D/logs/identity.txt" 2>&1; then fail "network MAC identity check failed"; echo NOTSTARTED > "$D/verdict"; exit 3; fi
 # Copy the host library to a run-local home and point a private API at J8G.
 # Enable remote input: without it the host has no input bridge, so attach,
 # tap and event all fail and no typed key reaches the core (fes#2262).
@@ -311,7 +328,7 @@ agent_status=json.loads(subprocess.check_output(['/home/deano/lander-hilq/kits/k
 lease=json.loads(subprocess.check_output(['/home/deano/lander-hilq/kits/kssh',kit,'T=$(grep "^token" /media/fat/fogcast/agent.toml | cut -d= -f2 | xargs); curl -fsS -H "Authorization: Bearer $T" http://127.0.0.1:8182/v1/kit/lease'],text=True,timeout=20))
 native=subprocess.check_output(['/home/deano/lander-hilq/kits/kssh',kit,"printf 'boot_id='; cat /proc/sys/kernel/random/boot_id; printf '\\nkernel='; uname -r; printf '\\nmac='; cat /sys/class/net/eth0/address; printf '\\nmounts\\n'; awk '$2==\"/\" || $2==\"/media/fat\" || $2==\"/run/fogcast/fesdata3\"' /proc/mounts"],text=True,timeout=20)
 conn=(health.get('target') or {}).get('connection') or {}
-serial='TRWU8J8G' if kit=='D25' and native.split('mac=',1)[-1].splitlines()[0]=='02:8e:2a:b1:d3:bd' else ''
+serial='TRWU8J8G' if kit=='D25' and native.split('mac=',1)[-1].splitlines()[0]=='02:69:84:5a:00:43' else ''
 raw={'kit':'de25-j8g','serial':serial,'target_id':conn.get('target_id'),'boot_id':conn.get('boot_id'),'host_health':health,'agent_health':agent_health,'agent_status':agent_status,'lease':lease,'native_readonly':native,'native_sha256':hashlib.sha256(native.encode()).hexdigest()}
 open(dest,'w').write(json.dumps(raw,indent=2,sort_keys=True)+'\n')
 if not serial or raw['target_id']!='e2a51a4f-bae2-4041-a4e4-51f6774d4e45': raise SystemExit('J8G identity mismatch')
@@ -324,6 +341,7 @@ software_status(){
   local output=$1
   (cd "$FES_SOURCE/sources/FogCast" && GOFLAGS=-mod=readonly timeout 120 "${SOFTWARE_CLI[@]}" --action status) >"$output" 2>"$D/logs/software-status-poll.log"
 }
+MUTATED=1
 (cd "$FES_SOURCE/sources/FogCast" && GOFLAGS=-mod=readonly timeout 900 "${SOFTWARE_CLI[@]}" --action install --bundle "$SW_BUNDLE") >"$D/out/software-install.json" 2>"$D/logs/software-install.log" || { fail "exact-head kit-software install failed"; echo FAIL > "$D/verdict"; }
 if [ "$(cat "$D/verdict" 2>/dev/null || true)" != FAIL ]; then
   (cd "$FES_SOURCE/sources/FogCast" && GOFLAGS=-mod=readonly timeout 900 "${SOFTWARE_CLI[@]}" --action activate --candidate "$SW_BUNDLE_ID" --requester "lander-hilq-$PR") >"$D/out/software-activate.json" 2>"$D/logs/software-activate.log" || fail "exact-head kit-software activation request failed"

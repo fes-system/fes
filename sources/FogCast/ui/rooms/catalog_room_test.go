@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/ui/theme"
+	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
 func TestCatalogRoomRendersFiltersAndTriggersActions(t *testing.T) {

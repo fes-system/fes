@@ -3,7 +3,7 @@ package tenfoot
 // Shared overlay geometry for draw and pointer hit-testing.
 // Numbers match the current sofa chrome in draw.go.
 
-import "github.com/DeanoC/FogCast/ui/rooms"
+import "github.com/fes-system/fes/sources/software/ui/rooms"
 
 type rectI struct {
 	X, Y, W, H int

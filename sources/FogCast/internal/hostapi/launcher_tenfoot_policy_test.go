@@ -14,6 +14,7 @@ func TestTenfootKitRequestPathsMatchLauncherPolicy(t *testing.T) {
 		{"GET", "/api/v1/games/window", true},
 		{"GET", "/api/v1/games/fpga-zx81", true},
 		{"GET", "/api/v1/games/../settings", false},
+		{"DELETE", "/api/v1/games/fpga-zx81", false},
 		{"GET", "/api/v1/platforms", true},
 		{"GET", "/api/v1/health", true},
 		{"GET", "/api/v1/launcher/kit-lease", true},

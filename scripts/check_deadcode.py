@@ -119,7 +119,7 @@ def findings(root, tools, work, lane):
     patterns = [module_path(root, m) + '/...' for m in MODULES]
     deadcode, staticcheck = tools
     found = set()
-    out = run(root, [str(deadcode), '-test', '-json', '-filter', 'github.com/DeanoC/', *patterns], work, lane, {0})
+    out = run(root, [str(deadcode), '-test', '-json', '-filter', 'github.com/fes-system/fes/', *patterns], work, lane, {0})
     for package in json.loads(out or 'null') or []:
         for func in package['Funcs']:
             if not func.get('Generated'):
