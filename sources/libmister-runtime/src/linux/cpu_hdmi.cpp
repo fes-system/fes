@@ -338,6 +338,12 @@ public:
 			mapping->scanout_slots[i] = reinterpret_cast<std::uint32_t*>(
 				scan_bytes + static_cast<std::size_t>(i) * kScanoutSlotBytes);
 		}
+		presenter_suppressed_ = true;
+		error = hardware_.SetCpuHdmiPresenterSuppressed(true);
+		if (!error.ok()) {
+			Close();
+			return error;
+		}
 		return {};
 #else
 		(void)mapping;
@@ -348,6 +354,10 @@ public:
 	void Close() override
 	{
 #if defined(__linux__)
+		if (presenter_suppressed_) {
+			presenter_suppressed_ = false;
+			(void)hardware_.SetCpuHdmiPresenterSuppressed(false);
+		}
 		if (scanout_view_) {
 			(void)munmap(scanout_view_, kScanoutViewBytes);
 			scanout_view_ = nullptr;
@@ -379,6 +389,7 @@ private:
 #if defined(__linux__)
 	void* capture_view_ = nullptr;
 	void* scanout_view_ = nullptr;
+	bool presenter_suppressed_ = false;
 #endif
 };
 
@@ -1307,17 +1318,18 @@ bool IsBeamHazard(std::uint32_t est_v, unsigned oy_begin, unsigned oy_end)
 {
 	constexpr std::uint32_t kBeamGuardAhead = 16u;
 	constexpr std::uint32_t kBeamGuardBehind = 4u;
-	if (est_v >= 746u && oy_begin < kBeamGuardAhead) return true;
-	if (est_v < CpuHdmiScaler::kPictureHeight)
-		return (est_v + kBeamGuardAhead >= oy_begin) && (est_v <= oy_end + kBeamGuardBehind);
-	return false;
+	// The scanout reader prefetches the top lines during vertical blank (v=720..749).
+	if (est_v >= CpuHdmiScaler::kPictureHeight) return oy_begin < kBeamGuardAhead;
+	return (est_v + kBeamGuardAhead >= oy_begin) && (est_v <= oy_end + kBeamGuardBehind);
 }
 
 std::int32_t BeamSafetyMargin(std::uint32_t est_v, unsigned oy_begin, unsigned oy_end)
 {
 	if (est_v >= kRasterTotalLines) est_v %= kRasterTotalLines;
-	if (est_v >= CpuHdmiScaler::kPictureHeight)
+	if (est_v >= CpuHdmiScaler::kPictureHeight) {
+		if (oy_begin < 16u) return 0;
 		return static_cast<std::int32_t>((kRasterTotalLines - est_v) + oy_begin);
+	}
 	if (est_v < oy_begin)
 		return static_cast<std::int32_t>(oy_begin - est_v);
 	if (est_v > oy_end) {
@@ -1544,7 +1556,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 					frame.write_line = frame.height;
 				} else {
 					const CaptureProgress prog = ReadCaptureProgress(cap_trailer);
-					if (!prog.valid || prog.token != frame.sequence ||
+					if (!prog.valid || !prog.frame_valid || prog.token != frame.sequence ||
 						prog.width != frame.width || prog.height != frame.height) {
 						frame_raced = true;
 						break;
@@ -1666,7 +1678,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 				const std::uint32_t after_commit = LoadTrailerSequence(cap_trailer);
 				if (after_commit != frame.sequence) {
 					const CaptureProgress after_prog = ReadCaptureProgress(cap_trailer);
-					if (!after_prog.valid || after_prog.token != frame.sequence) {
+					if (!after_prog.valid || !after_prog.frame_valid || after_prog.token != frame.sequence) {
 						frame_raced = true;
 						break;
 					}
@@ -1708,7 +1720,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 						break;
 					}
 					const CaptureProgress prog = ReadCaptureProgress(cap_trailer);
-					if (!prog.valid || prog.token != frame.sequence ||
+					if (!prog.valid || !prog.frame_valid || prog.token != frame.sequence ||
 						prog.width != frame.width || prog.height != frame.height) {
 						frame_raced = true;
 						break;
@@ -1735,7 +1747,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 				const std::uint32_t after_commit = LoadTrailerSequence(cap_trailer);
 				if (after_commit != frame.sequence) {
 					const CaptureProgress after_prog = ReadCaptureProgress(cap_trailer);
-					if (!after_prog.valid || after_prog.token != frame.sequence) {
+					if (!after_prog.valid || !after_prog.frame_valid || after_prog.token != frame.sequence) {
 						frame_raced = true;
 						break;
 					}
@@ -1767,7 +1779,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 				const std::uint32_t commit = LoadTrailerSequence(cap_trailer);
 				if (commit == frame.sequence && cap_trailer[4] == kCaptureMagic) break;
 				const CaptureProgress prog = ReadCaptureProgress(cap_trailer);
-				if (!prog.valid || prog.token != frame.sequence) {
+				if (!prog.valid || !prog.frame_valid || prog.token != frame.sequence) {
 					frame_raced = true;
 					break;
 				}

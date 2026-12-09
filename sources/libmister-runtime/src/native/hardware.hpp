@@ -129,6 +129,7 @@ public:
  Error PresentMenuSlot(std::uint8_t,const MenuDraw&,MenuDisplayInfo*) override;
  Error PresentMenuSlotPaced(std::uint8_t,std::uint32_t,MenuDisplayInfo*) override;
  Error PollMenuScanout(MenuDisplayInfo*) override;
+ Error SetCpuHdmiPresenterSuppressed(bool) override;
 	Error FlushSave() override;
 	Error FlushFaultSave() override;
 	bool HasPersistentCartridge() const override { return bool(cartridge_backup_); }
