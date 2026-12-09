@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -90,5 +91,22 @@ func TestStatusRepliesOmitInputAgentInstanceWithoutInput(t *testing.T) {
 	var status protocol.Status
 	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &status) != nil || status.InputAgentInstance != "" {
 		t.Fatalf("status=%d body=%s", w.Code, w.Body)
+	}
+}
+
+// Naming the input agent on replies must not hide the matched route from the
+// request log.
+func TestStatusInputAgentKeepsRequestLogRoute(t *testing.T) {
+	var logs strings.Builder
+	handler := httpapi.New(&fakeController{}, "bearer", "test", slog.New(slog.NewJSONHandler(&logs, nil)),
+		httpapi.WithDevelopment(&staleAgentDisplayController{}), httpapi.WithInput(agentInstanceInput{id: strings.Repeat("a", 32)}))
+	r := httptest.NewRequest(http.MethodPost, "/v1/session/display", strings.NewReader(`{"visible":true}`))
+	r.Header.Set("Authorization", "Bearer bearer")
+	r.Header.Set("Content-Type", "application/json")
+	(protocol.DevelopmentMediaBinding{PackageID: strings.Repeat("a", 64), Generation: 9}).SetHeaders(r.Header)
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, r)
+	if w.Code != http.StatusOK || !strings.Contains(logs.String(), `"route":"/v1/session/display"`) {
+		t.Fatalf("status=%d logs=%s", w.Code, logs.String())
 	}
 }
