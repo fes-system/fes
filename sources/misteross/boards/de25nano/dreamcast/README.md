@@ -224,6 +224,9 @@ also requires a separate Q/D/clear-pin proof. Its eight fabric-release
 timings must match the common reset census exactly, and its related SDRAM
 clock consumers are timed independently. Both wave-service synchronizers
 require four-corner recovery and removal through their physical clear pins.
+For the reviewed folded controller-ready stage, verify its fitted bypass and
+video reset polarity from a final Verilog export as well as four-corner
+native timing. A new stage or an unreviewed fitted alias still fails signoff.
 These checks do not replace the common board timing or change the dry
 diagnostic profile. The wet build record binds post-fit checker files and
 receipts without making those files inputs to the hardware BUILD_ID. Older

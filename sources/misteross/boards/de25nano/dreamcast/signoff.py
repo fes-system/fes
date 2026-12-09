@@ -1,10 +1,15 @@
 """Source-bound review of the additional managed Dreamcast signoff rows."""
 
+from collections import defaultdict
+from decimal import Decimal
 import hashlib
+from itertools import product
 import json
+import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 
 from boards.de25nano.dreamcast import (
@@ -1370,6 +1375,605 @@ def verify_wave_clear_join(reset, cdc):
                 'wave CDC live reset receivers disagree with the physical reset-copy census')
 
 
+class ControllerPhysicalProof:
+    """Exact a620 folded carrier identity; never a functional or seal decision."""
+    G = "dreamcast_guest|"
+    STAGE = G + "controller_sync[0]"
+    BASE = G + "controller_sync[1]"
+    CARRIER = BASE + "~DUPLICATE.comb"
+    ALIAS = BASE + "~DUPLICATE_BLOCK_INPUT_MUX_PASSTHROUGH_X72_Y25_N0_I35_dff"
+    RESET = G + "fabric_reset|sync_regs[1]"
+    WIRE = RESET + "~_wirecell"
+    LUT = G + "video_memory_reset~0"
+    PLL = G + "fabric_pll|machine_pll|tennm_ph2_iopll"
+    CLOCK_ROOT = PLL + "~c1cntr_reg"
+    CLOCK = G + "fabric_pll|machine_pll_outclk1"
+    ATOMS = {STAGE, BASE, CARRIER, ALIAS, RESET, WIRE, LUT, PLL}
+    LOADS = (6162, "6629b35b09351295f1092408f39b7b87347e0735ce7959a21196a6dea69edb05")
+    TMC_COLUMNS = ["Register Name", "Register Location", "Number of Endpoints", "Endpoint Centroid",
+                   "Average Distance of Endpoints to Centroid", "Total Distance of Endpoints to Centroid (Tension)", "Waived"]
+    ROLES = {"data": STAGE, "reset": RESET, "out": ALIAS}
+    TIMING_KEYS = frozenset(product(wet_reset.CORNERS, ROLES, ('setup', 'hold')))
+
+    @classmethod
+    def need(cls, ok, message):
+        if not ok:
+            raise ValueError("controller ready: " + message)
+
+    @classmethod
+    def contents(cls, path):
+        path = Path(path)
+        cls.need(path.is_file() and not path.is_symlink(), "missing or linked report")
+        return path.read_bytes()
+
+    @classmethod
+    def load_digest(cls, rows):
+        return hashlib.sha256("".join("\t".join(x) + "\n" for x in sorted(rows)).encode()).hexdigest()
+
+    @classmethod
+    def advisory(cls, drc):
+        """Select the exact unwaived folded pair, or leave legacy roots alone."""
+        text = cls.contents(drc).decode()
+        # Clean and older fits need not have a TMC-20602 detail table. Only
+        # exact row-shaped decorated controller names activate this proof.
+        named = set(re.findall(r"^;[ \t]*(" + re.escape(cls.BASE) +
+                                         r"[^;\s]*)[ \t]*;", text, re.M))
+        decorated = named - {cls.BASE, cls.BASE + "~DUPLICATE"}
+        if not decorated:
+            return None
+        cls.need(decorated == {cls.ALIAS}, "unknown controller fitted alias")
+        counts = re.findall(r"^; TMC-20602 - [^;]+; Low\s*;\s*(\d+)\s*;\s*(\d+)\s*;", text, re.M)
+        cls.need(len(counts) == 1 and counts[0][1] == "0" and counts[0][0] != "0",
+                 "malformed or waived native DRC inventory")
+        columns, rows = machine_findings.table(text, "TMC-20602")
+        cls.need(columns == cls.TMC_COLUMNS and counts[0][0] == str(len(rows))
+                 and all(len(x) == len(columns) for x in rows) and len({r[0] for r in rows}) == len(rows)
+                 and all(not row[-1] for row in rows), "malformed or waived native DRC inventory")
+        related = [row for row in rows if row[0].startswith(cls.BASE)]
+        expected = {(cls.BASE, "(72, 25)", "37622", "(62, 24)", "35", "1344088", ""),
+                    (cls.ALIAS, "(72, 25)", str(cls.LOADS[0]), "(67, 20)", "18", "115803", "")}
+        cls.need(len(related) == 2 and {tuple(row) for row in related} == expected,
+             "DRC does not name exact unwaived controller base and alias")
+        return next(row for row in related if row[0] == cls.ALIAS)
+
+    @classmethod
+    def report_names(cls):
+        return {"native.tsv"} | {f"arc-{i:02d}.rpt" for i in range(len(cls.TIMING_KEYS))}
+
+    @classmethod
+    def inspect(cls, report_dir, drc):
+        """Check physical identity and timing. Does not settle bypass Boolean polarity."""
+        out = Path(report_dir)
+        cls.need(out.is_dir() and not out.is_symlink() and {p.name for p in out.iterdir()} == cls.report_names(),
+             "unexpected report inventory")
+        groups = defaultdict(list)
+        widths = {
+            "ATOM": 4, "INPUT": 7, "KEY": 3, "OUTPUT": 6, "PIN": 2, "ROOT": 2, "CLOCK": 3,
+            "QCOUNT": 1, "Q": 2, "ASYNC": 1, "STA": 3, "EDGE": 6, "TIME": 15, "POINT": 7,
+        }
+        for line in cls.contents(out / "native.tsv").decode().splitlines():
+            category, *row = line.split("\t")
+            cls.need(len(row) == widths.get(category, -1), "unknown or malformed native row")
+            groups[category].append(tuple(row))
+
+        def rows(role):
+            z = groups[role]
+            cls.need(len(set(z)) == len(z), "duplicate " + role + " row")
+            return set(z)
+
+        atoms = {}
+        locations = {}
+        for net, atom, kind, site in rows("ATOM"):
+            cls.need(net not in atoms and atom.isdecimal() and bool(site), "ambiguous atom identity")
+            atoms[net], locations[net] = (atom, kind), site
+        cls.need(atoms.keys() == cls.ATOMS and len({a for a, _ in atoms.values()}) == len(cls.ATOMS)
+             and len(set(locations.values())) == len(cls.ATOMS), "changed physical atom inventory")
+        aid = lambda net: atoms[net][0]
+        cls.need(all(atoms[x][1] == "FF" for x in (cls.STAGE, cls.BASE, cls.CARRIER, cls.ALIAS, cls.RESET))
+             and atoms[cls.WIRE][1] == atoms[cls.LUT][1] == "LCELL_COMB"
+             and atoms[cls.PLL][1] == "IOPLL", "changed physical atom kind")
+        cls.need(locations[cls.ALIAS] == "BLOCK_INPUT_MUX_PASSTHROUGH_X72_Y25_N0_I35",
+             "changed literal physical alias")
+        flags = {(n, key): v for n, key, v in rows("KEY")}
+        cls.need(len(flags) == len(rows("KEY")), "physical key redefined")
+        expected = {(n, k): "0" for n in (cls.STAGE, cls.BASE, cls.CARRIER, cls.ALIAS, cls.RESET)
+                    for k in ("BOOL_FF_IS_BYPASSED", "BOOL_IS_LATCH", "BOOL_IS_TRANSPARENT", "BOOL_IS_TBFF")}
+        expected[cls.CARRIER, "BOOL_FF_IS_BYPASSED"] = "1"
+        expected[cls.ALIAS, "ENUM_PHYS_MODE"] = "HIPI"
+        expected[cls.WIRE, "oport_lutmask"] = "FF00FF00FF00FF00"
+        expected[cls.LUT, "oport_lutmask"] = "F0F00000F0F"
+        expected[cls.PLL, "oport_51"] = cls.PLL + "~O_OUT_CLK1"
+        cls.need(flags == expected, "changed bypass, primitive mode, or literal LUT mask")
+
+        pins = defaultdict(set)
+        for n, index, mode, src, inv, gnd, vcc in rows("INPUT"):
+            pins[n].add((index, mode, src, inv, gnd, vcc))
+        def i(index, mode, net, port=0):
+            return (str(index), mode, f"{aid(net)} {port}", "0", "0", "0")
+        clock = i(0, "CLK", cls.PLL, 51)
+        base_inputs = {clock, i(1, "D", cls.STAGE), i(5, "SCLR", cls.WIRE)}
+        # An unconnected ENA is present on the literal LAB base only.
+        cls.need(pins == {
+            cls.BASE: base_inputs | {("7", "ENA", "", "0", "0", "0")}, cls.CARRIER: base_inputs,
+            cls.ALIAS: {clock, i(1, "D", cls.CARRIER)}, cls.WIRE: {i(3, "DATAD", cls.RESET)},
+            cls.LUT: {i(2, "DATAC", cls.RESET), i(4, "DATAE", cls.ALIAS)},
+        }, "wrong physical CLK, D, SCLR, or reset LUT input pins")
+        cls.need(rows("OUTPUT") == {
+            (cls.ALIAS, "0", "Q", cls.ALIAS, aid(cls.LUT), "4"),
+            (cls.CARRIER, "0", "Q", cls.CARRIER, aid(cls.ALIAS), "1"),
+        }, "missing physical carrier or exact sole alias Q consumer")
+        cls.need(rows("STA") == {
+            (cls.ALIAS, "tennm_ff_hipi", locations[cls.ALIAS]),
+            (cls.CARRIER, "tennm_ff", locations[cls.CARRIER]),
+        }, "changed TimeQuest alias or bypassed carrier role")
+        cls.need(rows("PIN") == {(cls.ALIAS, cls.ALIAS + "|" + p) for p in ("d", "clk")},
+             "changed TimeQuest input pins")
+        cls.need(rows("ROOT") == {(cls.ALIAS + "|d", cls.STAGE), (cls.ALIAS + "|d", cls.RESET), (cls.ALIAS + "|clk", cls.CLOCK_ROOT)},
+             "changed folded D or PLL root")
+        cls.need(rows("CLOCK") == {(cls.ALIAS, cls.CLOCK, "10.000"), (cls.STAGE, cls.CLOCK, "10.000"),
+                              (cls.RESET, cls.CLOCK, "10.000")}, "changed clock binding")
+        cls.need(rows("EDGE") == {
+            (cls.STAGE + "|q", cls.CARRIER + "|d", "synchronous", "IC", "0", "positive"),
+            (cls.CARRIER + "|d", cls.CARRIER + "|q", "asynchronous", "CELL", "0", "positive"),
+            (cls.CARRIER + "|sclr", cls.CARRIER + "|q", "asynchronous", "CELL", "0", "unknown"),
+            (cls.CARRIER + "|q", cls.ALIAS + "|d", "synchronous", "IC", "0", "negative"),
+            (cls.ALIAS + "|q", cls.LUT + "|datae", "synchronous", "IC", "0", "positive"),
+        }, "changed, disabled, or unsupported TimeQuest edge/polarity")
+        loads = rows("Q")
+        cls.need(rows("ASYNC") == {("0",)} and rows("QCOUNT") == {(str(len(loads)),)}
+             and (len(loads), cls.load_digest(loads)) == cls.LOADS and all(c == cls.CLOCK for _, c in loads)
+             and len({n for n, _ in loads}) == len(loads), "changed complete synchronous load inventory")
+        drc_row = cls.advisory(drc)
+        cls.need(drc_row is not None, "physical folded evidence has no exact DRC selection")
+
+        arcs = {}
+        files = set()
+        for c, role, kind, source, target, fc, tc, launch, latch, finv, tinv, multicycle, slack, count, file in rows("TIME"):
+            key = (c, role, kind)
+            cls.need(key in cls.TIMING_KEYS and key not in arcs and source == cls.ROLES[role] and count == "1"
+                 and fc == tc == cls.CLOCK and finv == tinv == "0" and multicycle == "1 1 0 0"
+                 and Decimal(latch) - Decimal(launch) == (10 if kind == "setup" else 0)
+                 and re.fullmatch(r"[+]?[0-9]+(?:\.[0-9]+)?", slack),
+                 "wrong corner, clock edge, path count, or negative slack")
+            cls.need((role == "out" and (target, cls.CLOCK) in loads) or
+                 (role != "out" and target in (cls.ALIAS, cls.ALIAS + "|d")), "wrong timing terminal")
+            cls.need(file in cls.report_names() - {"native.tsv"} and file not in files, "unbound full timing detail")
+            detail = cls.contents(out / file).decode()
+            path = list(re.finditer(r'^Path #1: ' + kind.capitalize() + r' slack is ([+-]?[0-9]+(?:\.[0-9]+)?)[ \t]*$', detail, re.M))
+            cls.need(len(path) == 1 and Decimal(path[0][1]) == Decimal(slack), 'wrong exact timing path summary')
+            header = detail[path[0].end():].split('\n; Statistics', 1)[0]
+            def field(name):
+                vals = re.findall(r"^;\s*" + re.escape(name) + r"\s*;\s*([^;\n]+?)\s*;", header, re.M)
+                cls.need(len(vals) == 1, "missing or ambiguous full timing detail " + name)
+                return vals[0]
+            cls.need(len(re.findall(r"^Report Timing: Found 1 " + kind + r" paths? \(0 violated\)\.", detail, re.M)) == 1
+                 and field("Worst-Case Operating Conditions") == c and field("From Node") == source
+                 and field("To Node") in ({target} if role == "out" else {cls.ALIAS, cls.ALIAS + "|d"})
+                 and field("Launch Clock") == fc and field("Latch Clock") == tc
+                 and Decimal(field("Slack")) == Decimal(slack) and field("SDC Exception") == "No SDC Exception on Path",
+                 "full detail disagreement or exception")
+            files.add(file)
+            arcs[key] = Decimal(slack)
+        cls.need(arcs.keys() == cls.TIMING_KEYS and files | {"native.tsv"} == cls.report_names(), "incomplete four-corner timing grid")
+
+        point_groups = defaultdict(dict)
+        for c, role, kind, ix, node, typ, site in rows("POINT"):
+            key = (c, role, kind)
+            cls.need(key in cls.TIMING_KEYS and ix.isdecimal() and int(ix) not in point_groups[key],
+                 "unknown or duplicate native arrival point")
+            point_groups[key][int(ix)] = (node, typ, site)
+        cls.need(point_groups.keys() == cls.TIMING_KEYS, "missing complete fitted arrival points")
+        for key, group in point_groups.items():
+            _, role, _ = key
+            cls.need(set(group) == set(range(len(group))), "non-contiguous arrival points")
+            arrival = [group[i] for i in range(len(group))]
+            if role == "out":
+                cls.need((cls.ALIAS + "|q", "utco", locations[cls.ALIAS]) in arrival, "outgoing path not clocked by exact alias")
+                continue
+            pin = "|d" if role == "data" else "|sclr"
+            source = cls.ROLES[role]
+            required = [(source + "|q", "utco", locations[source])]
+            if role == "reset":
+                required += [(cls.WIRE + "|datad", "ic", locations[cls.WIRE]), (cls.WIRE + "|combout", "cell", locations[cls.WIRE])]
+            required += [(cls.CARRIER + pin, "ic", locations[cls.CARRIER]),
+                         (cls.CARRIER + "|q", "cell", locations[cls.CARRIER]),
+                         (cls.ALIAS + "|d", "ic", locations[cls.ALIAS])]
+            cls.need(all(p in arrival for p in required) and [arrival.index(p) for p in required] ==
+                 sorted(arrival.index(p) for p in required)
+                 and sum(p[1] == "utco" for p in arrival) == 1, "reset/data path did not traverse one bypass before active alias")
+        return {"advisory": drc_row, "candidate": cls.ALIAS, "clock": cls.CLOCK, "q_loads": len(loads),
+                "timed_arcs": len(arcs), "minimum_ns": {k: str(min(v for key, v in arcs.items() if key[2] == k))
+                                                       for k in ("setup", "hold")},
+                "physical_stage_identity": True}
+
+
+class ControllerFunctionalProof:
+    """One exact fitted layout, not a generic Agilex or four-state simulator."""
+
+    POLICY = "de25-wet-controller-a620-functional-v1"
+    VO_SHA = "8a1a3fcc2cf73cbca18041ce9079920d25d3114e91384d2e026c26dfc4270d8c"
+    VO_BYTES = 245870054
+    ATOMS_REL = "quartus/eda/fv_lib/verilog/tennm/tennm_atoms.sv"
+    ATOMS_SHA = "207a74c1be7834ce3982e8e8105d7e91a0c1ff694149992d9d1b04d2a8b976de"
+    PRIMS_REL = "ip/altera/ethernet/intel_eth_gts/example_project/common/altera_primitives.v"
+    PRIMS_SHA = "8d4e5b0f7bc9b3baf28a832081058d599833b719ed8de4b055780c91079b15cf"
+    G = "dreamcast_guest|"
+    C0 = G + "controller_sync[0]"
+    C1 = G + "controller_sync[1]"
+    CARRIER = C1 + "~DUPLICATE.comb"
+    ALIAS = C1 + "~DUPLICATE_BLOCK_INPUT_MUX_PASSTHROUGH_X72_Y25_N0_I35_dff"
+    RELEASE = G + "fabric_reset|sync_regs[1]"
+    WIRE = RELEASE + "~_wirecell"
+    VIDEO = G + "video_memory_reset~0"
+    TERMINAL = G + "console|vram|i899"
+    CLOCK = G + "fabric_pll|machine_pll|tennm_ph2_iopll~O_OUT_CLK1"
+    IDLE = G + "console|vram|state.IDLE~DUPLICATE_q"
+    NAMES = (RELEASE, C0, C1, CARRIER, ALIAS, WIRE, VIDEO, TERMINAL)
+    CARRIER_SINKS = frozenset(map((G + "controller_sync[1]~DUPLICATE").__add__, (
+        "_BLOCK_INPUT_MUX_PASSTHROUGH_X72_Y25_N0_I35_dff",
+        "_BLOCK_INPUT_MUX_PASSTHROUGH_X72_Y25_N0_I15_dff",
+        "_BLOCK_INPUT_MUX_PASSTHROUGH_X72_Y25_N0_I20_dff",
+        "_R6_X77_Y24_N0_I5_dff", "_R6_X73_Y25_N0_I9_dff",
+        "_C4_X70_Y20_N0_I19_dff", "_C4_X72_Y20_N0_I19_dff", "_C4_X72_Y21_N0_I19_dff",
+    )))
+    # Digest of canonical [primitive, sorted parameters, sorted ports] records,
+    # including constants, empty outputs, escaped net/bit names and polarity.
+    CONE_SHA = "6e2c95508859f7db79ed10e09acfd54162b8a4361588504e6afb23cea58fc066"
+
+    @staticmethod
+    def _need(ok, what):
+        if not ok:
+            raise ValueError("controller fitted functional proof: " + what)
+
+    @staticmethod
+    def _open(path):
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW
+                                 | os.O_NONBLOCK)
+        try:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise ValueError("controller fitted functional proof: not a regular file")
+            return os.fdopen(fd, "rb")
+        except BaseException:
+            os.close(fd)
+            raise
+
+    @classmethod
+    def _sections(cls, stream):
+        """Read full bytes once, retaining only bounded Quartus instance records."""
+        digest = hashlib.sha256()
+        size = 0
+        prefix, active, found = [], None, {}
+        start = re.compile(rb"\s*(tennm_ff|tennm_lcell_comb)\s*#\(\s*$")
+        wanted = set(cls.NAMES) | cls.CARRIER_SINKS
+        names = {name.encode(): name for name in wanted}
+        named = re.compile(rb"\s*\\(\S+)\s+\(\s*$")
+        connection = re.compile(
+            rb"^\.([a-z0-9_]+)\(\s*(~?)\\([^\s()]+)\s+(\[\d+\])?\s*\)\s*[,)]")
+        protected = {n.encode() for n in (cls.C0, cls.C1, cls.RELEASE, cls.CARRIER + "_q",
+                     cls.ALIAS + "_q", cls.VIDEO + "_combout", cls.WIRE + "_combout",
+                     cls.TERMINAL + "~combout")}
+        direct = {(cls.CARRIER + "_q").encode(): (cls.CARRIER_SINKS, b"d"),
+                  (cls.ALIAS + "_q").encode(): ({cls.VIDEO}, b"datae")}
+        drivers, uses, assignment = {}, {net: set() for net in direct}, b""
+        local_mentions = {n.split(b"[", 1)[0] for n in protected}
+        for raw in iter(lambda: stream.readline(1 << 20), b""):
+            cls._need(len(raw) < 1 << 20, "overlong VO line")
+            digest.update(raw)
+            size += len(raw)
+            line = raw.split(b"//", 1)[0].strip()
+            if assignment or line.startswith((b"assign ", b"defparam ")):
+                assignment += b" " + line
+                cls._need(len(assignment) < 1 << 20, "overlong VO assignment")
+                if b";" in line:
+                    cls._need(not any(b"\\" + n in assignment for n in local_mentions),
+                              "unexpected assignment or parameter override in fitted cone")
+                    assignment = b""
+            if line.startswith(b".") and b"dreamcast_guest|" in line:
+                edge = connection.match(line)
+                if edge:
+                    net = edge[3] + (edge[4] or b"")
+                    if net in protected and edge[1] in (b"q", b"combout", b"sumout", b"cout", b"shareout"):
+                        cls._need(active is not None and net not in drivers and not edge[2],
+                                  "unknown or duplicate fitted cone driver")
+                        drivers[net] = active
+                    elif net in direct:
+                        users, port = direct[net]
+                        cls._need(active in users and active not in uses[net] and edge[1] == port,
+                                  "unexpected immediate carrier or alias consumer")
+                        uses[net].add(active)
+            if active is not None:
+                if line:
+                    body.append(line)
+                    cls._need(len(body) <= 64, "overlong fitted instance")
+                    if line.endswith(b");"):
+                        found[active] = cls._instance(b" ".join(body).decode("ascii"), active)
+                        active = None
+                continue
+            if start.fullmatch(line):
+                prefix = [line]
+                continue
+            match = named.fullmatch(line) if line.startswith(b"\\") else None
+            if match and match[1] in names:
+                active = names[match[1]]
+                cls._need(active not in found and prefix, "missing or repeated literal fitted instance")
+                body = [*prefix, line]
+                prefix = []
+            elif prefix and line.startswith(b".") and len(prefix) < 12:
+                prefix.append(line)
+            elif line:
+                prefix = []
+        cls._need(active is None and not assignment and found.keys() == wanted and
+                  drivers.keys() == protected and all(uses[net] == users for net, (users, _) in direct.items()) and
+                  all(found[n][0] == "tennm_ff" and found[n][2].get("d", "").lstrip("~") == cls.CARRIER + "_q"
+                      for n in cls.CARRIER_SINKS),
+                  "incomplete fitted cone or direct connectivity")
+        return {name: found[name] for name in cls.NAMES}, digest.hexdigest(), size
+
+    @classmethod
+    def _instance(cls, text, name):
+        m = re.fullmatch(
+            r"(tennm_ff|tennm_lcell_comb)\s*#\((.*?)\)\s*\\"
+            + re.escape(name) + r"\s+\((.*)\);", text)
+        cls._need(m is not None, "malformed exact fitted instance " + name)
+        def fields(body, pattern, normalize):
+            out, offset = {}, 0
+            token = re.compile(r"\s*\.([a-z0-9_]+)\s*\((" + pattern + r")\)\s*(,|$)")
+            while offset < len(body):
+                t = token.match(body, offset)
+                cls._need(t is not None and t[1] not in out, "unknown or repeated instance field " + name)
+                out[t[1]] = normalize(t[2])
+                offset = t.end()
+                cls._need(bool(t[3]) == (offset < len(body)), "misframed instance field " + name)
+            return out
+        params = fields(m[2], r'\s*(?:"[a-z_]+"|64\x27h[0-9A-Fa-f]{16})\s*', str.strip)
+        pins = fields(m[3], r"\s*(?:~?\\[^\s()]+\s+(?:\[\d+\])?|gnd|vcc|devclrn|devpor)?\s*",
+                      lambda value: re.sub(r"\s+", "", value).replace("\\", ""))
+        return [m[1], params, pins]
+
+    @classmethod
+    def _models(cls, model, primitives):
+        hashes, model_text = {}, {}
+        for role, path, expected in (("tennm_atoms", model, cls.ATOMS_SHA),
+                                     ("altera_primitives", primitives, cls.PRIMS_SHA)):
+            with cls._open(Path(path)) as stream:
+                raw = stream.read(4 << 20)
+            actual = hashlib.sha256(raw).hexdigest()
+            cls._need(len(raw) < 4 << 20 and actual == expected, "unreviewed vendor model: " + role)
+            hashes[role] = actual
+            model_text[role] = raw.decode("utf-8")
+        indexes = re.findall(
+            r"combout_tmp = lut_mask\[\{([a-z_, ]+)\}\];", model_text["tennm_atoms"])
+        cls._need(len(indexes) == 1, "vendor LUT index equation missing")
+        order = tuple(x.strip().removesuffix("_in") for x in reversed(indexes[0].split(",")))
+        cls._need(order == tuple("data" + char for char in "abcdef"), "wrong vendor LUT indexing")
+        primitive = re.findall(
+            r"^primitive PRIM_GDFF_LOW \(.*?^endprimitive", model_text["altera_primitives"],
+            re.MULTILINE | re.DOTALL)
+        cls._need(len(primitive) == 1, "vendor dffeas table missing")
+        edge_rows = re.findall(
+            r"^\s*([01?])\s+\(01\)\s+1\s+0\s+0\s+0\s+\?\s+([01])\s+([0?])\s+\?\s*:\s*\?\s*:\s*([01]);",
+            primitive[0], re.MULTILINE)
+        ff_table = {}
+        for d, sclr in product((0, 1), repeat=2):
+            bits = [int(q) for data, clear, sload, q in edge_rows
+                    if data in ("?", str(d)) and clear == str(sclr) and sload in ("?", "0")]
+            cls._need(len(bits) == 1, "unresolved enabled rising-edge vendor primitive entry")
+            ff_table[d, sclr] = bits[0]
+        return hashes, order, ff_table
+
+    @classmethod
+    def _evaluate(cls, cells, order, ff_table):
+        # Reductions of the pinned tennm_ff, dffeas/PRIM_GDFF_LOW and
+        # tennm_lcell_comb normal-mode equations. Exact instance pin, parameter
+        # and mode records below authenticate these reductions before use.
+        def value(expr, signals):
+            if expr in ("gnd", "vcc", "devclrn", "devpor"):
+                return int(expr != "gnd")
+            invert = expr.startswith("~")
+            return signals[expr[1:] if invert else expr] ^ invert
+
+        def lut(name, signals):
+            _, params, pins = cells[name]
+            index = sum(value(pins[port], signals) << idx for idx, port in enumerate(order))
+            signals[pins["combout"]] = int(params["lut_mask"][4:], 16) >> index & 1
+
+        def ff_data(name, signals, *, bypass=False):
+            _, params, pins = cells[name]
+            d = value(pins["d"], signals)
+            sclr = value(pins["sclr"], signals) | value(pins["sclr1"], signals)
+            # ena=1, power is good, no async load or clear on the four
+            # controller FFs, no synchronous load; the low dffeas branch.
+            return (d & (1 ^ sclr)) if bypass else ff_table[d, sclr]
+
+        def combinational(signals):
+            for name in (cls.WIRE,):
+                lut(name, signals)
+            carrier = cells[cls.CARRIER][2]
+            signals[carrier["q"]] = ff_data(cls.CARRIER, signals, bypass=True)
+            for name in (cls.VIDEO, cls.TERMINAL):
+                lut(name, signals)
+
+        term = cells[cls.TERMINAL][2]["combout"]
+        video = cells[cls.VIDEO][2]["combout"]
+        alias_q = cells[cls.ALIAS][2]["q"]
+        controller = cells[cls.C0][2]["d"]
+        rows = []
+        # An arbitrary state of the intended synchronizer is permitted after
+        # its reset edge. Induct on alias_q == base_q, sampling both sides.
+        for release, ready_in, idle, stage0, base in product((0, 1), repeat=5):
+            signals = {cls.RELEASE: release, controller: ready_in, cls.IDLE: idle,
+                       cls.C0: stage0, cls.C1: base, alias_q: base}
+            combinational(signals)
+            before = signals[video], signals[term]
+            cls._need(before == (release & base, 1 ^ (release & base & idle)),
+                      "wrong pre-edge fitted VRAM reset polarity")
+            nxt = {cells[name][2]["q"]: ff_data(name, signals)
+                   for name in (cls.C0, cls.C1, cls.ALIAS)}
+            cls._need(nxt == {cls.C0: release & ready_in, cls.C1: release & stage0,
+                              alias_q: release & stage0}, "wrong fitted state or extra active edge")
+            signals.update(nxt)
+            combinational(signals)
+            after = signals[video], signals[term]
+            cls._need(after == (release & stage0, 1 ^ (release & stage0 & idle)),
+                      "wrong post-edge fitted VRAM reset polarity")
+            rows.append([release, ready_in, idle, stage0, base, *before, *after, *nxt.values()])
+        # With release=0 the same recurrence drives all three physical active
+        # FFs to 0 regardless of pre-reset independent power-up values.
+        for ready_in, idle, stage0, base, alias in product((0, 1), repeat=5):
+            signals = {cls.RELEASE: 0, controller: ready_in, cls.IDLE: idle,
+                       cls.C0: stage0, cls.C1: base, alias_q: alias}
+            combinational(signals)
+            cls._need(all(ff_data(n, signals) == 0 for n in (cls.C0, cls.C1, cls.ALIAS)),
+                      "reset fails to establish alias equivalence from independent state")
+        return rows
+
+    @staticmethod
+    def _canonical_digest(value):
+        return hashlib.sha256(json.dumps(
+            value, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()).hexdigest()
+
+    @classmethod
+    def inspect(cls, vo, model, primitives=None):
+        """Consume the full VO of the caller-authenticated successful final export."""
+        model = Path(model)
+        if primitives is None:
+            relative = Path(cls.ATOMS_REL)
+            cls._need(tuple(model.parts[-len(relative.parts):]) == relative.parts,
+                      "cannot locate companion primitive model in audited installation")
+            primitives = model.parents[len(relative.parts)-1] / cls.PRIMS_REL
+        with cls._open(Path(vo)) as stream:
+            cells, digest, size = cls._sections(stream)
+        cone = cls._canonical_digest(cells)
+        cls._need(cone == cls.CONE_SHA, "changed exact fitted controller instances or pin mapping")
+        models, order, ff_table = cls._models(model, primitives)
+        rows = cls._evaluate(cells, order, ff_table)
+        return {"policy": cls.POLICY, "functional_polarity_proven": True,
+                "vo_sha256": digest, "vo_bytes": size,
+                "model_sha256": models, "connected_instances_sha256": cone,
+                "alias": cls.ALIAS, "terminal": cls.TERMINAL, "cases": len(rows),
+                "audited_carrier_d_consumers": sorted(cls.CARRIER_SINKS),
+                "reset_establishment_cases": 32, "transition_table_sha256": cls._canonical_digest(rows)}
+
+
+CONTROLLER_PROOF_POLICY = 'de25-wet-controller-ready-v1'
+CONTROLLER_PROJECT = Path('combined/hps/project')
+CONTROLLER_VO = Path('simulation/questa/golden_top.vo')
+
+
+def controller_eda_binding(directory, exported):
+    """Normalize only the known Quartus 26.3 messages and log of a private EDA copy."""
+    before, after = bindings(directory), bindings(exported)
+    old, new = (entry['fit']['compiled_database'] for entry in (before, after))
+    base = '_compiler/golden_top/_flat/26.3.0/'
+    message = base + 'legacy/1/golden_top.eda.qmsgdb'
+    report_only = {message, base + 'legacy/1/runlog.db',
+                   base + '_all/1/report.cmp.model', base + '_all/1/report.cmp.rdb'}
+    added, removed = new.keys() - old.keys(), old.keys() - new.keys()
+    changed = {name for name in old.keys() & new.keys() if old[name] != new[name]}
+    require(not removed and added <= {message} and changed <= report_only and
+            after | {'fit': after['fit'] | {'compiled_database': old}} == before,
+            'controller EDA export changed fitted state outside its known diagnostics')
+    return {'added': {name: new[name] for name in sorted(added)},
+            'changed': {name: [old[name], new[name]] for name in sorted(changed)}}
+
+
+def controller_commands(tool, output):
+    project = output / 'eda-inputs' / CONTROLLER_PROJECT
+    native = [str(tool), '-t', str(HERE / 'signoff.tcl'),
+              str(output / 'sta-inputs' / CONTROLLER_PROJECT), str(output / 'reports'), 'controller-ready']
+    eda = [str(tool.with_name('quartus_eda').resolve(strict=True)), 'golden_top', '-c', 'golden_top',
+           '--simulation', '--tool=modelsim', '--format=verilog', '--read_settings_files=on', '--write_settings_files=off']
+    model = tool.parent.parent / 'eda/fv_lib/verilog/tennm/tennm_atoms.sv'
+    return native, eda, project, model
+
+
+def controller_tool_inputs(tool, eda_tool, model):
+    model_root = model.parents[len(Path(ControllerFunctionalProof.ATOMS_REL).parts) - 1]
+    paths = (tool, eda_tool, model, model_root / ControllerFunctionalProof.PRIMS_REL,
+             Path(__file__), HERE / 'signoff.tcl')
+    require(all(path.is_file() and not path.is_symlink() for path in paths),
+            'missing or linked controller tool/model inputs')
+    return {str(path): a.sha(path) for path in paths}
+
+
+def controller_proof_receipt(directory, output, tool, advisory):
+    fit = bindings(directory)
+    sta_copy, eda_copy = (output / name for name in ('sta-inputs', 'eda-inputs'))
+    require(not output.is_symlink() and output.is_dir() and
+            all(path.is_dir() and not path.is_symlink() for path in (sta_copy, eda_copy)) and
+            wet_copy_bindings(directory, sta_copy)(sta_copy) == fit,
+            'controller timing proof is not bound to the exact selected fit')
+    eda_diagnostics = controller_eda_binding(directory, eda_copy)
+    native, eda, project, model = controller_commands(tool, output)
+    eda_log = output / 'eda.log'
+    require(all(path.is_file() and not path.is_symlink() for path in (eda_log, output / 'native.log')),
+            'missing or linked controller native logs')
+    text = eda_log.read_text()
+    require('Info (16677): Loading final database.' in text and
+            all(f'Loading "final" snapshot for partition "{part}".' in text
+                for part in ('root_partition', 'auto_fab_0')) and
+            f'Generated file golden_top.vo in folder "{project / CONTROLLER_VO.parent}/"' in text and
+            'Quartus Prime EDA Netlist Writer was successful. 0 errors, 0 warnings' in text,
+            'missing successful fitted EDA export provenance')
+    reports = output / 'reports'
+    drc = directory / CONTROLLER_PROJECT / 'output_files/golden_top.tq.drc.signoff.rpt'
+    require(ControllerPhysicalProof.advisory(drc) == advisory, 'controller physical nomination changed')
+    report_hashes = {name: a.sha(reports / name) for name in sorted(ControllerPhysicalProof.report_names())}
+    physical = ControllerPhysicalProof.inspect(reports, drc)
+    vo = project / CONTROLLER_VO
+    require(vo.is_file() and vo.resolve() == vo, 'missing or linked fitted controller Verilog export')
+    vo_sha = a.sha(vo)
+    function = ControllerFunctionalProof.inspect(vo, model)
+    require(physical['advisory'] == advisory and physical['candidate'] == advisory[0] and
+            physical['physical_stage_identity'] is True and function['functional_polarity_proven'] is True and
+            function['alias'] == advisory[0] and function['vo_sha256'] == vo_sha,
+            'controller physical and functional proofs did not establish the nominated role')
+    require(a.sha(vo) == vo_sha and bindings(directory) == fit and
+            all(a.sha(reports / name) == digest for name, digest in report_hashes.items()),
+            'controller fitted evidence changed while verifying')
+    return {'policy': CONTROLLER_PROOF_POLICY, 'bindings': fit, 'advisory': advisory,
+            'commands': {'native': native, 'eda': eda, 'eda_workdir': str(project)},
+            'tool_inputs_sha256': controller_tool_inputs(tool, Path(eda[0]), model),
+            'report_sha256': report_hashes, 'vo_sha256': vo_sha, 'eda_diagnostics': eda_diagnostics,
+            'logs_sha256': {name: a.sha(output / name) for name in ('native.log', 'eda.log')},
+            'physical': physical, 'function': function}
+
+
+def collect_controller_proof(directory, output, tool, advisory):
+    output.mkdir()
+    before = bindings(directory)
+    for leaf in ('sta-inputs', 'eda-inputs'):
+        shutil.copytree(directory, output / leaf)
+    shutil.copyfile(directory.parent / 'build-inputs.json', output / 'build-inputs.json')
+    require(all(bindings(output / leaf) == before for leaf in ('sta-inputs', 'eda-inputs')),
+            'controller proof copies differ from the selected fitted inputs')
+    native, eda, project, model = controller_commands(tool, output)
+    inputs = controller_tool_inputs(tool, Path(eda[0]), model)
+    for command, logname, wd in ((native, 'native.log', None), (eda, 'eda.log', project)):
+        with (output / logname).open('xb') as log:
+            subprocess.run(command, cwd=wd, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=600)
+    receipt = controller_proof_receipt(directory, output, tool, advisory)
+    require(receipt['bindings'] == before and receipt['tool_inputs_sha256'] == inputs,
+            'controller fit, model or native tool changed during collection')
+    path = output / 'receipt.json'
+    with path.open('x') as stream:
+        stream.write(json.dumps(receipt, sort_keys=True, indent=2) + '\n')
+    return a.sha(path)
+
+
+def verify_controller_proof(directory, output, tool, advisory, digest):
+    path = output / 'receipt.json'
+    require(not output.is_symlink() and output.is_dir() and
+            {p.name for p in output.iterdir()} == {'build-inputs.json', 'eda-inputs', 'sta-inputs', 'eda.log',
+                                                 'native.log', 'reports', 'receipt.json'} and a.sha(path) == digest,
+            'controller proof inventory or receipt binding changed')
+    actual = controller_proof_receipt(directory, output, tool, advisory)
+    require(json.loads(path.read_bytes()) == actual and a.sha(path) == digest,
+            'controller receipt differs from fitted physical and functional evidence')
+    return {'policy': CONTROLLER_PROOF_POLICY, 'receipt_sha256': digest, 'advisory': advisory,
+            'physical': actual['physical'], 'function': actual['function']}
+
+
 def collect(directory, review, quartus_sta):
     directory = Path(directory).resolve()
     output = Path(review) / 'dreamcast-sidecar'
@@ -1390,7 +1994,9 @@ def collect(directory, review, quartus_sta):
     shutil.copytree(directory, copied)
     shutil.copyfile(directory.parent / 'build-inputs.json', output / 'build-inputs.json')
     require(bindings(copied) == fit, 'private review copy differs from the fitted database')
-    drc = (directory / 'combined/hps/project/output_files/golden_top.tq.drc.signoff.rpt').read_text()
+    drc_path = directory / 'combined/hps/project/output_files/golden_top.tq.drc.signoff.rpt'
+    drc = drc_path.read_text()
+    controller = ControllerPhysicalProof.advisory(drc_path) if wet else None
     command = signoff_command(tool, copied / 'combined/hps/project', reports, pvr_tension_endpoints(drc),
                               [row[0] for row in trace_snapshot_rows(drc, wet=wet)], wet=wet)
     with (output / 'quartus-sta.log').open('wb') as stream:
@@ -1407,6 +2013,9 @@ def collect(directory, review, quartus_sta):
         receipt['audio_receipt_sha256'] = audio_receipt
     if wet:
         receipt['wet_receipts_sha256'] = collect_wet(directory, output, tool)
+        if controller is not None:
+            receipt['controller_ready_sha256'] = collect_controller_proof(directory, output / 'controller-ready',
+                                                                         tool, controller)
         require(bindings(directory) == fit and a.sha(tool) == digest, 'fit or tool changed during wet review')
     (output / 'receipt.json').write_text(json.dumps(receipt, indent=2, sort_keys=True) + '\n')
 
@@ -1417,9 +2026,14 @@ def verify(directory, review):
     reports = output / 'reports'
     receipt = json.loads((output / 'receipt.json').read_text())
     tool = Path(receipt['command'][0])
-    drc = (directory / 'combined/hps/project/output_files/golden_top.tq.drc.signoff.rpt').read_text()
+    drc_path = directory / 'combined/hps/project/output_files/golden_top.tq.drc.signoff.rpt'
+    drc = drc_path.read_text()
     fit = bindings(directory)
     wet = WET_WIP_KEY in fit
+    controller = ControllerPhysicalProof.advisory(drc_path) if wet else None
+    require(('controller_ready_sha256' in receipt) == (controller is not None) and
+            (controller is not None or not os.path.lexists(output / 'controller-ready')),
+            'missing or unexpected wet controller proof')
     pvr = pvr_tension_endpoints(drc)
     trace_rows = trace_snapshot_rows(drc, wet=wet)
     trace_buses = [row[0] for row in trace_rows]
@@ -1471,6 +2085,11 @@ def verify(directory, review):
             wet_endpoints.add(wet_reset.PD)
         if replica is not None:
             wet_endpoints.add(wet_reset.F_COPY)
+    controller_ready = None
+    if controller is not None:
+        controller_ready = verify_controller_proof(directory, output / 'controller-ready', tool, controller,
+                                                   receipt['controller_ready_sha256'])
+        wet_endpoints.add(ControllerPhysicalProof.ALIAS)
     findings = review_findings(drc, loads, pvr_timing, wet_endpoints=wet_endpoints)
     if wet:
         wet_row = wet_proofs['mix-routes']['advisory']
@@ -1482,6 +2101,7 @@ def verify(directory, review):
                                      tool, receipt['audio_receipt_sha256']) if aica_audio else None
     return {'policy': POLICY, 'receipt_sha256': a.sha(output / 'receipt.json'),
             **({'aica_audio_timing': aica_timing} if aica_audio else {}),
+            **({'controller_ready_proof': controller_ready} if controller_ready else {}),
             'reset_rows': reset_rows(drc, aica_sdram, wet=wet), 'findings': findings,
             'worst_slack_ns': timing, 'pvr_tension_worst_slack_ns': pvr_timing,
             **({'render_trace_snapshot_worst_slack_ns': trace_timing} if trace_buses else {}),

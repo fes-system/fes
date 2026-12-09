@@ -1,5 +1,206 @@
 # Query the fitted reset releases and the one Bank B hard-IP timing exception.
 load_package sta
+# Query one literal controller-ready route replica on an authenticated private
+# fitted copy. This mode is independent of the ordinary and wet common queries.
+if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] eq "controller-ready"} {
+    load_package atoms
+    namespace eval ::controller_ready_review {
+        proc row {args} {
+            variable f
+            foreach field $args {if {[regexp {[\r\n\t]} $field]} {error "unsafe native field"}}
+            puts $f [join $args \t]
+        }
+        proc name {obj} {get_node_info -name $obj}
+        proc atom {obj key} {get_atom_node_info -node $obj -key $key}
+        proc port {obj p direction key} {get_atom_port_info -node $obj -port_id $p -type $direction -key $key}
+        proc exact {kind label} {
+            if {$kind eq "reg"} {set c [get_registers -nowarn $label]
+            } else {set c [get_pins -compatibility_mode -nocase -nowarn $label]}
+            set got {}
+            foreach_in_collection x $c {if {[name $x] eq $label} {lappend got $x}}
+            if {[llength $got] != 1} {error "missing or ambiguous exact $kind $label"}
+            return [lindex $got 0]
+        }
+        proc arc_edge {src dst} {
+            set to [exact pin $dst]
+            set got {}
+            foreach e [get_node_info -synch_edges $to] {
+                if {[name [get_edge_info -src $e]] eq $src && [name [get_edge_info -dst $e]] eq $dst} {lappend got $e}
+            }
+            if {[llength $got] != 1} {error "missing or ambiguous exact edge $src -> $dst"}
+            set e [lindex $got 0]
+            row EDGE $src $dst [get_edge_info -type $e] [get_edge_info -delay_type $e] \
+                [get_edge_info -is_disabled $e] [get_edge_info -unateness $e]
+        }
+        proc collect {project out} {
+            variable f
+            if {![catch {file lstat $out state}] && $state(type) ne "directory"} {
+                error "bad controller-ready report directory"
+            }
+            set out [file normalize $out]
+            file mkdir $out
+            foreach n [glob -nocomplain -tails -directory $out * .*] {
+                if {$n ni {. ..}} {error "report directory must be empty"}
+            }
+            set f [open [file join $out native.tsv] {WRONLY CREAT EXCL}]
+            set g {dreamcast_guest|}
+            set stage "${g}controller_sync\[0\]"
+            set base "${g}controller_sync\[1\]"
+            set carrier "$base~DUPLICATE.comb"
+            set alias "${base}~DUPLICATE_BLOCK_INPUT_MUX_PASSTHROUGH_X72_Y25_N0_I35_dff"
+            set reset "${g}fabric_reset|sync_regs\[1\]"
+            set wire "$reset~_wirecell"
+            set lut "${g}video_memory_reset~0"
+            set pll "${g}fabric_pll|machine_pll|tennm_ph2_iopll"
+            set required [list $stage $base $carrier $alias $reset $wire $lut $pll]
+            cd $project
+            project_open golden_top -revision golden_top
+            read_atom_netlist -type cmp
+            set nodes {}
+            foreach pattern {{dreamcast_guest|controller_sync*} {dreamcast_guest|fabric_reset|sync_regs*} {dreamcast_guest|video_memory_reset*} {dreamcast_guest|fabric_pll|machine_pll|tennm_ph2_iopll*}} {
+                foreach_in_collection a [get_atom_nodes -matching $pattern] {
+                    set n [atom $a NAME]
+                    if {$n ni $required} {continue}
+                    if {[dict exists $nodes $n]} {error "duplicate physical atom"}
+                    dict set nodes $n $a
+                    row ATOM $n $a [atom $a TYPE] [atom $a LOCATION]
+                }
+            }
+            if {[lsort [dict keys $nodes]] ne [lsort $required]} {error "incomplete physical atom inventory"}
+            foreach n [list $stage $base $carrier $alias $reset] {
+                set a [dict get $nodes $n]
+                foreach key {BOOL_FF_IS_BYPASSED BOOL_IS_LATCH BOOL_IS_TRANSPARENT BOOL_IS_TBFF} {
+                    row KEY $n $key [atom $a $key]
+                }
+            }
+            row KEY $alias ENUM_PHYS_MODE [atom [dict get $nodes $alias] ENUM_PHYS_MODE]
+            foreach n [list $wire $lut] {
+                set a [dict get $nodes $n]
+                if {[get_atom_oports -node $a] ne "0"} {error "changed physical LUT output inventory"}
+                row KEY $n oport_lutmask [port $a 0 oport lutmask]
+            }
+            foreach n [list $base $carrier $alias $wire $lut] {
+                set a [dict get $nodes $n]
+                foreach i [get_atom_iports -node $a] {
+                    row INPUT $n $i [port $a $i iport type] [port $a $i iport fanin] \
+                        [port $a $i iport is_inverted] [port $a $i iport is_logical_gnd] [port $a $i iport is_logical_vcc]
+                }
+            }
+            set p [dict get $nodes $pll]
+            set signal [port $p 51 oport name]
+            if {$signal ne "$pll~O_OUT_CLK1"} {error "changed literal physical PLL output"}
+            row KEY $pll oport_51 $signal
+            foreach n [list $carrier $alias] {
+                set a [dict get $nodes $n]
+                if {[get_atom_oports -node $a] ne "0"} {error "unexpected Q output inventory"}
+                set fans [port $a 0 oport fanout]
+                if {$n eq $carrier} {
+                    set checked {}
+                    foreach q $fans {if {$q eq [list [dict get $nodes $alias] 1]} {lappend checked $q}}
+                    set fans $checked
+                }
+                foreach q $fans {
+                    if {[llength $q] != 2} {error "invalid physical Q fanout"}
+                    row OUTPUT $n 0 [port $a 0 oport type] [port $a 0 oport name] {*}$q
+                }
+            }
+            unload_atom_netlist
+
+            create_timing_netlist
+            read_sdc
+            update_timing_netlist
+            foreach n [list $carrier $alias $stage $reset] {
+                set reg [exact reg $n]
+                set cell [get_node_info -cell $reg]
+                if {$n in [list $carrier $alias]} {
+                    row STA $n [get_cell_info -wysiwyg_type $cell] [get_cell_info -location $cell]
+                }
+                if {$n eq $carrier} {continue}
+                foreach_in_collection clk [get_clocks -nowarn -of_objects $reg] {
+                    row CLOCK $n [get_clock_info -name $clk] [get_clock_info -period $clk]
+                }
+                if {$n ne $alias} {continue}
+                foreach_in_collection pin [get_cell_info -in_pins $cell] {
+                    row PIN $n [name $pin]
+                    foreach_in_collection src [get_fanins $pin] {row ROOT [name $pin] [name $src]}
+                }
+                set sinks [get_fanouts $reg]
+                row QCOUNT [get_collection_size $sinks]
+                foreach_in_collection sink $sinks {
+                    set clocks {}
+                    foreach_in_collection clk [get_clocks -nowarn -of_objects $sink] {lappend clocks [get_clock_info -name $clk]}
+                    row Q [name $sink] [lsort -unique $clocks]
+                }
+                set aps [get_pins -compatibility_mode -nocase -nowarn {*|clrn *|prn *|aclr *|aset *|aload *|asdata}]
+                if {![get_collection_size $aps]} {error "empty TimeQuest async pin census"}
+                row ASYNC [get_collection_size [get_fanouts -through $aps $reg]]
+            }
+            arc_edge "$stage|q" "$carrier|d"
+            arc_edge "$carrier|d" "$carrier|q"
+            arc_edge "$carrier|sclr" "$carrier|q"
+            arc_edge "$carrier|q" "$alias|d"
+            arc_edge "$alias|q" "$lut|datae"
+            flush $f
+
+            set seq 0
+            set seen {}
+            foreach_in_collection corner [get_available_operating_conditions] {
+                set_operating_conditions $corner
+                update_timing_netlist
+                set model [get_operating_conditions_info -display_name $corner]
+                lappend seen $model
+                foreach {role src} [list data $stage reset $reset out $alias] {
+                    set opts [list -from [exact reg $src] -npaths 1]
+                    if {$role ne "out"} {lappend opts -to [exact pin "$alias|d"]}
+                    foreach kind {setup hold} {
+                        set timing_args [list -$kind {*}$opts]
+                        set pp [get_timing_paths {*}$timing_args]
+                        if {[get_collection_size $pp] != 1} {error "missing exact $model $role $kind"}
+                        foreach_in_collection p $pp {
+                            set fc [get_clock_info -name [get_path_info -from_clock $p]]
+                            set tc [get_clock_info -name [get_path_info -to_clock $p]]
+                            set slack [get_path_info -slack $p]
+                            if {$fc ne $tc || $fc ne {dreamcast_guest|fabric_pll|machine_pll_outclk1} ||
+                                ![regexp {^[+]?[0-9]+(\.[0-9]+)?$} $slack]} {
+                                error "unexpected $model controller-ready $role $kind clocks or slack"
+                            }
+                            set file [format {arc-%02d.rpt} $seq]
+                            incr seq
+                            report_timing {*}$timing_args -detail full_path -file [file join $out $file]
+                            set mc {}
+                            foreach k {setup_start_multicycle setup_end_multicycle hold_start_multicycle hold_end_multicycle} {
+                                lappend mc [get_path_info -$k $p]
+                            }
+                            row TIME $model $role $kind [name [get_path_info -from $p]] [name [get_path_info -to $p]] \
+                                $fc $tc \
+                                [get_path_info -launch_time $p] [get_path_info -latch_time $p] \
+                                [get_path_info -from_clock_is_inverted $p] [get_path_info -to_clock_is_inverted $p] \
+                                $mc $slack 1 $file
+                            set pi 0
+                            foreach_in_collection point [get_path_info -arrival_points $p] {
+                                set node [get_point_info -node $point]
+                                if {$node eq ""} {continue}
+                                row POINT $model $role $kind $pi [name $node] [get_point_info -type $point] \
+                                    [get_point_info -location $point]
+                                incr pi
+                            }
+                        }
+                    }
+                }
+                flush $f
+            }
+            if {$seq != 24 || [lsort $seen] ne [lsort {{Slow fix4 100C Model} {Slow fix4 0C Model} {Slow fix4a 0C Model} {Fast fix4 0C Model}}]} {
+                error "unexpected exact controller timing grid"
+            }
+            close $f
+            delete_timing_netlist
+            project_close
+        }
+    }
+    ::controller_ready_review::collect [lindex $quartus(args) 0] [lindex $quartus(args) 1]
+    return
+}
+
 cd [lindex $quartus(args) 0]
 set output [lindex $quartus(args) 1]
 project_open golden_top
