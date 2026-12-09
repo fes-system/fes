@@ -180,7 +180,7 @@ def parse_sta_summary(sta_rpt: Path) -> list[dict]:
     return rows
 
 
-def prepare_minimal_hdmi_pr_project(output: Path, vendor_archive: Path, tools: dict, *, persona_entity: str = "hdmi_pr_persona_idle", persona_params: dict | None = None) -> tuple[Path, dict]:
+def prepare_minimal_hdmi_pr_project(output: Path, vendor_archive: Path, tools: dict, *, persona_entity: str = "hdmi_pr_persona_idle", persona_params: dict | None = None, ddr_bridge: bool = False) -> tuple[Path, dict]:
     scanout = load(BOARD / "scanout/build.py", "explore_scanout")
     head_rev = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     dirty = subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=normal"], cwd=ROOT, text=True).strip()
@@ -201,7 +201,14 @@ def prepare_minimal_hdmi_pr_project(output: Path, vendor_archive: Path, tools: d
         dst.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(LINK_PROOF / rel, dst)
     shutil.copyfile(HERE / "pr_shell_bus.v", local / "pr_shell_bus.v")
-    shutil.copyfile(HERE / "personas.v", local / "personas.v")
+    if ddr_bridge:
+        shutil.copyfile(HERE / "fes_de25_pr_core_bridge.v", local / "fes_de25_pr_core_bridge.v")
+        shutil.copyfile(HERE / "fes_de25_pr_core_bridge_hw.tcl", local / "fes_de25_pr_core_bridge_hw.tcl")
+        shutil.copyfile(HERE / "personas_ddr.v", local / "personas_ddr.v")
+        if persona_entity == "hdmi_pr_persona_idle":
+            persona_entity = "hdmi_pr_ddr_persona_idle"
+    else:
+        shutil.copyfile(HERE / "personas.v", local / "personas.v")
 
     if revision is not None:
         scanout.managed_fabric_helper(project.parent).retire_managed_emif_reference(project)
@@ -210,7 +217,7 @@ def prepare_minimal_hdmi_pr_project(output: Path, vendor_archive: Path, tools: d
         dup = 'create_clock -name EMIF_REF_CLOCK -period "166.6666MHz" [get_ports LPDDR4A_REFCLK_p]'
         sdc_path.write_text(sdc_path.read_text().replace(dup, "# retired duplicate EMIF_REF_CLOCK"))
 
-    # Wire fes_pr_control into integrate-mailbox.tcl
+    # Wire fes_pr_control (+ optional fes_de25_pr_core_bridge) into integrate-mailbox.tcl
     vh = (local / "generated/fes_de25_pr_control.vh").read_text()
     m = re.search(r"^`define FES_DE25_PR_CONTROL_PERIPHERAL_OFFSET 32'h([0-9a-f]{8})$", vh, re.M)
     if not m:
@@ -236,6 +243,30 @@ set_interface_property fes_pr_slot EXPORT_OF subsys_periph.fes_pr_slot
 add_interface fes_pr_diagnostic conduit end
 set_interface_property fes_pr_diagnostic EXPORT_OF subsys_periph.fes_pr_diagnostic
 """
+    if ddr_bridge:
+        periph_insert += f"""add_instance fes_pr_bridge fes_de25_pr_core_bridge 1.0
+set_instance_parameter_value fes_pr_bridge BUILD_ID 0x{build_id}
+add_connection periph_clk.out_clk fes_pr_bridge.clk
+add_connection periph_rst_in.out_reset fes_pr_bridge.reset
+add_connection pb_cpu_0.m0 fes_pr_bridge.computer
+set_connection_parameter_value pb_cpu_0.m0/fes_pr_bridge.computer baseAddress 0x10300
+add_connection pb_cpu_0.m0 fes_pr_bridge.win_ctrl
+set_connection_parameter_value pb_cpu_0.m0/fes_pr_bridge.win_ctrl baseAddress 0x10500
+add_interface fes_win_mem avalon start
+set_interface_property fes_win_mem EXPORT_OF fes_pr_bridge.win
+add_interface fes_pr_bridge_freeze conduit end
+set_interface_property fes_pr_bridge_freeze EXPORT_OF fes_pr_bridge.pr_freeze
+add_interface fes_pr_bridge_slot conduit end
+set_interface_property fes_pr_bridge_slot EXPORT_OF fes_pr_bridge.slot
+"""
+        top_exports += """add_connection subsys_periph.fes_win_mem subsys_hps.f2sdram_adapter_axi4_sub
+set_connection_parameter_value subsys_periph.fes_win_mem/subsys_hps.f2sdram_adapter_axi4_sub baseAddress 0x0
+set_domain_assignment {$system} qsys_mm.maxAdditionalLatency 0
+add_interface fes_pr_bridge_freeze conduit end
+set_interface_property fes_pr_bridge_freeze EXPORT_OF subsys_periph.fes_pr_bridge_freeze
+add_interface fes_pr_bridge_slot conduit end
+set_interface_property fes_pr_bridge_slot EXPORT_OF subsys_periph.fes_pr_bridge_slot
+"""
     script = script.replace(periph_anchor, periph_insert + "\n" + periph_anchor)
     script = script.replace(top_anchor, top_exports + top_anchor)
     (project / "integrate-mailbox.tcl").write_text(script)
@@ -245,21 +276,77 @@ set_interface_property fes_pr_diagnostic EXPORT_OF subsys_periph.fes_pr_diagnost
     top_qsys_anchor = "qsys_top soc_inst ("
     if top.count(top_qsys_anchor) != 1 or top.count("endmodule") != 1:
         raise RuntimeError("unexpected golden_top.v anchors")
-    top = top.replace(top_qsys_anchor, """wire pr_req, pr_reset, pr_rsp_valid, pr_frozen, pr_running;
+    ddr_wires = ""
+    ddr_soc_ports = ""
+    if ddr_bridge:
+        ddr_wires = """wire [31:0]  slot_gpo, slot_gpi;
+wire [27:0]  slot_win_address;
+wire [7:0]   slot_win_burstcount;
+wire         slot_win_read, slot_win_write, slot_win_waitrequest, slot_win_readdatavalid, slot_win_writeresponsevalid;
+wire [127:0] slot_win_writedata, slot_win_readdata;
+wire [15:0]  slot_win_byteenable;
+"""
+        ddr_soc_ports = """.fes_pr_bridge_freeze_frozen(pr_frozen),
+.fes_pr_bridge_slot_slot_gpo(slot_gpo), .fes_pr_bridge_slot_slot_gpi(slot_gpi),
+.fes_pr_bridge_slot_slot_win_address(slot_win_address), .fes_pr_bridge_slot_slot_win_burstcount(slot_win_burstcount),
+.fes_pr_bridge_slot_slot_win_read(slot_win_read), .fes_pr_bridge_slot_slot_win_write(slot_win_write),
+.fes_pr_bridge_slot_slot_win_writedata(slot_win_writedata), .fes_pr_bridge_slot_slot_win_byteenable(slot_win_byteenable),
+.fes_pr_bridge_slot_slot_win_waitrequest(slot_win_waitrequest), .fes_pr_bridge_slot_slot_win_readdata(slot_win_readdata),
+.fes_pr_bridge_slot_slot_win_readdatavalid(slot_win_readdatavalid), .fes_pr_bridge_slot_slot_win_writeresponsevalid(slot_win_writeresponsevalid),
+"""
+    top = top.replace(top_qsys_anchor, f"""wire pr_req, pr_reset, pr_rsp_valid, pr_frozen, pr_running;
 wire [7:0] pr_address;
 wire [31:0] pr_rsp_data, pr_isolated_data, pr_static_count, pr_retired, pr_last_data;
-qsys_top soc_inst (
+{ddr_wires}qsys_top soc_inst (
 .fes_pr_slot_req(pr_req), .fes_pr_slot_address(pr_address), .fes_pr_slot_reset(pr_reset),
 .fes_pr_slot_rsp_valid(pr_rsp_valid), .fes_pr_slot_rsp_data(pr_rsp_data),
 .fes_pr_diagnostic_frozen(pr_frozen), .fes_pr_diagnostic_running(pr_running),
 .fes_pr_diagnostic_isolated_data(pr_isolated_data), .fes_pr_diagnostic_static_count(pr_static_count),
 .fes_pr_diagnostic_retired(pr_retired), .fes_pr_diagnostic_last_data(pr_last_data),
-""")
+{ddr_soc_ports}""")
     param_str = ""
     if persona_params:
         parts = [f".{k}({v})" for k, v in persona_params.items()]
         param_str = "#(" + ", ".join(parts) + ") "
-    top = top.replace("endmodule", f"""
+    if ddr_bridge:
+        slot_inst_rtl = f"""
+wire slot_req, slot_rsp_valid;
+wire [7:0] slot_address;
+wire [31:0] slot_rsp_data;
+wire [127:0] slot_core_req, pr_latched_core_rsp;
+fes_hdmi_pr_shell_bus pr_bus_inst (
+    .clk(system_clk_100_internal),
+    .pr_reset(pr_reset), .pr_frozen(pr_frozen), .pr_running(pr_running),
+    .pr_req(pr_req), .pr_address(pr_address), .pr_static_count(pr_static_count),
+    .pr_rsp_valid(pr_rsp_valid), .pr_rsp_data(pr_rsp_data),
+    .slot_req(slot_req), .slot_address(slot_address), .slot_core_req(slot_core_req),
+    .slot_rsp_valid(slot_rsp_valid), .slot_rsp_data(slot_rsp_data), .slot_core_rsp({{4{{pr_static_count}}}}),
+    .latched_core_rsp(pr_latched_core_rsp)
+);
+{persona_entity} {param_str}slot_inst (
+    .clk(system_clk_100_internal),
+    .reset(pr_reset),
+    .pr_req(slot_req),
+    .pr_address(slot_address),
+    .pr_rsp_valid(slot_rsp_valid),
+    .pr_rsp_data(slot_rsp_data),
+    .gpo(slot_gpo),
+    .gpi(slot_gpi),
+    .win_address(slot_win_address),
+    .win_burstcount(slot_win_burstcount),
+    .win_read(slot_win_read),
+    .win_write(slot_win_write),
+    .win_writedata(slot_win_writedata),
+    .win_byteenable(slot_win_byteenable),
+    .win_waitrequest(slot_win_waitrequest),
+    .win_readdata(slot_win_readdata),
+    .win_readdatavalid(slot_win_readdatavalid),
+    .win_writeresponsevalid(slot_win_writeresponsevalid)
+);
+endmodule
+"""
+    else:
+        slot_inst_rtl = f"""
 wire slot_req, slot_rsp_valid;
 wire [7:0] slot_address;
 wire [31:0] slot_rsp_data;
@@ -284,15 +371,23 @@ fes_hdmi_pr_shell_bus pr_bus_inst (
     .core_rsp(slot_core_rsp)
 );
 endmodule
-""")
+"""
+    top = top.replace("endmodule", slot_inst_rtl)
     (project / "golden_top.v").write_text(top)
 
     # Update golden_top.qsf
     qsf = (project / "golden_top.qsf").read_text()
+    if ddr_bridge:
+        extra_files = (
+            'set_global_assignment -name VERILOG_FILE fes_link/fes_de25_pr_core_bridge.v\n'
+            'set_global_assignment -name VERILOG_FILE fes_link/personas_ddr.v\n'
+        )
+    else:
+        extra_files = 'set_global_assignment -name VERILOG_FILE fes_link/personas.v\n'
     qsf += (
         '\nset_global_assignment -name IP_SEARCH_PATHS "custom_ip/**/*;fes_mailbox;fes_link"\n'
-        'set_global_assignment -name VERILOG_FILE fes_link/pr_shell_bus.v\n'
-        'set_global_assignment -name VERILOG_FILE fes_link/personas.v\n'
+        'set_global_assignment -name VERILOG_FILE fes_link/pr_shell_bus.v\n' +
+        extra_files +
         'set_global_assignment -name SDC_FILE fes_link/clocks.sdc\n'
         'set_instance_assignment -name NOT_GATE_PUSH_BACK OFF -to "soc_inst|subsys_periph|fes_pr_control|fes_pr_control|slot_reset"\n'
         f'set_global_assignment -name VERILOG_MACRO "FES_DE25_PR_BUILD_ID=128\'h{build_id}"\n'
@@ -757,10 +852,108 @@ def cmd_probe_expand(args):
     print(md_text)
 
 
+def cmd_stage_b1(args):
+    placement = args.placement
+    routing = args.routing
+    for r in (placement, routing):
+        if not re.fullmatch(r"(?:X[0-9]+ Y[0-9]+ X[0-9]+ Y[0-9]+(?:\s*;\s*|\s+|$))+", r):
+            raise ValueError(f"invalid region format: {r}")
+    output = args.output.resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    tools = resolve_quartus(args.quartus_root)
+    vendor = resolve_vendor_archive(args.vendor_archive)
+    project, meta = prepare_minimal_hdmi_pr_project(output, vendor, tools, ddr_bridge=True)
+
+    common, partition, sdc_lines = split_qsf((project / "golden_top.qsf").read_text())
+    reserved = region_qsf(placement, routing)
+    revs = ("pr_base_b1", "persona_idle_ddr", "persona_486sx_ddr")
+    (project / f"{PROJECT}.qpf").write_text(
+        'QUARTUS_VERSION = "26.3"\n' + "".join(f'PROJECT_REVISION = "{r}"\n' for r in revs)
+    )
+    (project / "pr_base_b1.qsf").write_text(
+        common + 'set_global_assignment -name REVISION_TYPE PR_BASE\n' +
+        partition + reserved +
+        'set_instance_assignment -name EXPORT_PARTITION_SNAPSHOT_FINAL root_b1.qdb -to |\n' +
+        sdc_lines
+    )
+    (project / "persona_idle_ddr.qsf").write_text(
+        common + 'set_global_assignment -name REVISION_TYPE PR_IMPL\n' +
+        'set_instance_assignment -name QDB_FILE_PARTITION root_b1.qdb -to |\n' +
+        partition + sdc_lines
+    )
+    big_params = (
+        f'set_global_assignment -name VERILOG_MACRO "DDR_NUM_M20K_BANKS={args.big_m20ks}"\n'
+        f'set_global_assignment -name VERILOG_MACRO "DDR_NUM_DSPS={args.big_dsps}"\n'
+        f'set_global_assignment -name VERILOG_MACRO "DDR_NUM_STAGES={args.big_stages}"\n'
+    )
+    (project / "persona_486sx_ddr.qsf").write_text(
+        common + 'set_global_assignment -name REVISION_TYPE PR_IMPL\n' +
+        'set_instance_assignment -name QDB_FILE_PARTITION root_b1.qdb -to |\n' +
+        partition + big_params +
+        'set_instance_assignment -name ENTITY_REBINDING hdmi_pr_ddr_persona_486sx -to slot_inst\n' +
+        sdc_lines
+    )
+
+    results = {
+        "stage": "B1",
+        "meta": meta,
+        "tools": tools["version"],
+        "project": str(project),
+        "placement": placement,
+        "routing": routing,
+        "big_config": {"m20k_banks": args.big_m20ks, "dsps": args.big_dsps, "stages": args.big_stages},
+        "revisions": {},
+    }
+    base_pof = None
+    for rev in revs:
+        res = compile_and_analyze_rev(tools, project, output, rev,
+                                      is_base=(rev == "pr_base_b1"), base_pof=base_pof, log_prefix="stage-b1")
+        if rev == "pr_base_b1":
+            base_pof = res["pfg"]["sof"]
+        results["revisions"][rev] = res
+    (output / "stage-b1-summary.json").write_text(json.dumps(results, indent=2) + "\n")
+
+    lines = [
+        "# DE25 Minimal HDMI + PR + 128-bit F2SDRAM Shell (Stage B1) Summary",
+        f"- Device: `{DEVICE}` (`46,800` ALMs, `358` M20Ks, `188` DSPs)",
+        f"- Revision: `{meta['revision']}` (dirty={meta['dirty']})",
+        f"- Placement region (`slot_inst`): `{placement}`",
+        f"- Routing region (`slot_inst`): `{routing}`",
+        f"- `persona_486sx_ddr` config: `M20K_BANKS={args.big_m20ks}`, `DSPs={args.big_dsps}`, `stages={args.big_stages}`",
+        "",
+    ]
+    for rev in revs:
+        r = results["revisions"][rev]
+        c = r["capacities"]
+        lines.append(f"## Revision `{rev}`")
+        lines.append(
+            f"- **Static Shell (excl. PR)**: ALMs=`{c.get('root_static_alms_used')}/{c.get('root_static_alms_cap')}`, "
+            f"M20Ks=`{c.get('root_static_m20ks_used')}/{c.get('root_static_m20ks_cap')}`"
+        )
+        lines.append(
+            f"- **`slot0` PR Slot**: ALMs=`{c.get('slot0_alms_used')}/{c.get('slot0_alms_cap')}`, "
+            f"M20Ks=`{c.get('slot0_m20ks_used')}/{c.get('slot0_m20ks_cap')}`, "
+            f"DSPs=`{c.get('slot0_dsps_used')}/{c.get('slot0_dsps_cap')}`"
+        )
+        if r["root_partition_reused"] is not None:
+            lines.append(f"- **`root_partition` final snapshot reused**: `{r['root_partition_reused']}` (preserved=`{c.get('total_preserved_core_logic')}`)")
+        lines.append(f"- **STA worst slack**: `{r['sta_worst_slack']} ns` (neg={len(r['sta_negative_rows'])}/{r['sta_rows']}, CritWarns=`{r['critical_warnings']}`)")
+        if "slot0_rbf" in r["pfg"]:
+            p = r["pfg"]["slot0_rbf"]
+            lines.append(f"- **`{p['file']}`**: `{p['size_bytes']}` B ({p['size_bytes']/1024/1024:.2f} MiB), integrity=`{p['integrity']}`, POF0=`{p['region_id']}`")
+        elif "sof" in r["pfg"]:
+            p = r["pfg"]["sof"]
+            lines.append(f"- **`{p['file']}`**: `{p['size_bytes']}` B, POF0=`{p['region_id']}`, hash=`{p['hash']}`")
+        lines.append("")
+    md_text = "\n".join(lines) + "\n"
+    (output / "stage-b1-summary.md").write_text(md_text)
+    print(md_text)
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest="cmd", required=True)
-    for name in ("stage-a1", "stage-a2", "probe-expand"):
+    for name in ("stage-a1", "stage-a2", "probe-expand", "stage-b1"):
         sp = sub.add_parser(name)
         sp.add_argument("--output", required=True, type=Path)
         sp.add_argument("--vendor-archive", type=Path)
@@ -771,13 +964,21 @@ def main() -> int:
             sp.add_argument("--big-m20ks", type=int, default=200)
             sp.add_argument("--big-dsps", type=int, default=24)
             sp.add_argument("--big-stages", type=int, default=180)
+        elif name == "stage-b1":
+            sp.add_argument("--placement", default="X2 Y5 X100 Y49")
+            sp.add_argument("--routing", default="X1 Y4 X101 Y50")
+            sp.add_argument("--big-m20ks", type=int, default=200)
+            sp.add_argument("--big-dsps", type=int, default=48)
+            sp.add_argument("--big-stages", type=int, default=225)
     args = p.parse_args()
     if args.cmd == "stage-a1":
         cmd_stage_a1(args)
     elif args.cmd == "stage-a2":
         cmd_stage_a2(args)
-    else:
+    elif args.cmd == "probe-expand":
         cmd_probe_expand(args)
+    else:
+        cmd_stage_b1(args)
     return 0
 
 

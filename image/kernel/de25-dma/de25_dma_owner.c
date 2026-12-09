@@ -50,7 +50,7 @@ struct fes_de25_owner {
 	phys_addr_t window_storage;
 	bool window_ready, window_leased;
 	u32 next_epoch;
-	bool ready, leased, static_started, static_pending;
+	bool ready, leased, static_started, static_pending, persistent_shell;
 #if IS_ENABLED(CONFIG_FES_DE25_DMA_KUNIT_TEST)
 	bool test_fixture, test_registered;
 	struct fes_de25_dma_guard *test_borrowed_guard, *test_guard_template;
@@ -428,6 +428,11 @@ static int owner_notify(struct notifier_block *nb, unsigned long action, void *d
 		ret = -EINVAL;
 		goto done;
 	}
+	if (IS_ENABLED(CONFIG_FES_DE25_STATIC_EXPANSION) &&
+	    owner->persistent_shell && nd->target == owner->static_slot) {
+		ret = owner_persistent_shell_notify(owner, action, nd);
+		goto done;
+	}
 	if ((action == OF_OVERLAY_PRE_APPLY || action == OF_OVERLAY_PRE_REMOVE) &&
 	    (owner->leased || owner->window_leased)) {
 		ret = -EBUSY;
@@ -443,12 +448,13 @@ static int owner_notify(struct notifier_block *nb, unsigned long action, void *d
 	case OF_OVERLAY_PRE_APPLY:
 	case OF_OVERLAY_PRE_REMOVE:
 		if (action == OF_OVERLAY_PRE_APPLY && nd->target == owner->region &&
-		    static_profile(nd->overlay)) {
+		    (static_profile(nd->overlay) || persistent_shell_profile(nd->overlay))) {
 			if (!IS_ENABLED(CONFIG_FES_DE25_STATIC_EXPANSION)) {
 				ret = -EOPNOTSUPP;
 				break;
 			}
-			if (!static_base_valid(nd->overlay)) {
+			if (!(static_profile(nd->overlay) ? static_base_valid(nd->overlay) :
+			      persistent_base_valid(nd->overlay))) {
 				ret = -EINVAL;
 				break;
 			}
@@ -478,6 +484,27 @@ static int owner_notify(struct notifier_block *nb, unsigned long action, void *d
 			owner->static_slot = of_get_child_by_name(owner->region, STATIC_SLOT);
 			if (!owner->static_slot)
 				ret = -EINVAL;
+			break;
+		}
+		if (IS_ENABLED(CONFIG_FES_DE25_STATIC_EXPANSION) &&
+		    persistent_shell_profile(nd->overlay)) {
+			if (owner->static_slot || !persistent_base_valid(nd->overlay)) {
+				ret = -EINVAL;
+				break;
+			}
+			owner->static_slot = of_get_child_by_name(owner->region, STATIC_SLOT);
+			if (!owner->static_slot) {
+				ret = -EINVAL;
+				break;
+			}
+			owner->persistent_shell = true;
+			ret = owner_arm_guard(owner);
+			if (ret) {
+				owner_clear_static(owner);
+				break;
+			}
+			if (owner->window_base)
+				owner->window_ready = true;
 			break;
 		}
 		profile = of_get_compatible_child(nd->overlay, "fes,de25-linux-dma-scanout");
