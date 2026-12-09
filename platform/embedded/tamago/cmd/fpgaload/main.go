@@ -19,6 +19,7 @@ import (
 	"github.com/fes-system/fes/platform/embedded/tamago/board"
 	"github.com/fes-system/fes/platform/embedded/tamago/board/de25nano"
 	"github.com/fes-system/fes/platform/embedded/tamago/computer"
+	"github.com/fes-system/fes/platform/embedded/tamago/ext4"
 	"github.com/fes-system/fes/platform/embedded/tamago/fat"
 	"github.com/fes-system/fes/platform/embedded/tamago/nativefabric"
 	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
@@ -280,6 +281,17 @@ func main() {
 		if err == nil {
 			programWritableFS = writableVol
 			programWritableVol = writableVol
+			ext4Vol, ext4Err := ext4.MountPartitionByLabel(programBlockMetrics, "FESDATA3", ext4.Options{})
+			if ext4Err == nil {
+				if attachErr := writableVol.AttachReadOnlyMount(nativefabric.FESData3MountPrefix, ext4Vol); attachErr != nil {
+					fmt.Printf("FES_NATIVE_FESDATA3_WARN err=%v\n", attachErr)
+				} else {
+					info := ext4Vol.Info()
+					fmt.Printf("FES_NATIVE_FESDATA3_MOUNTED label=%s block_size=%d blocks=%d\n", info.Label, info.BlockSize, info.BlockCount)
+				}
+			} else if !errors.Is(ext4Err, ext4.ErrPartitionNotFound) {
+				fmt.Printf("FES_NATIVE_FESDATA3_WARN err=%v\n", ext4Err)
+			}
 		}
 	} else {
 		volume, err = fat.Mount(programBlockMetrics)

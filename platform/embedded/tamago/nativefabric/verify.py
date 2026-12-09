@@ -63,7 +63,7 @@ def main():
     # Freeze the source set across compilation and execution. The generated
     # fixtures are independently built from the existing production oracle.
     files = set()
-    for directory in (HERE, TAMAGO / "storagepolicy", TAMAGO / "packagestore", TAMAGO / "fat", TAMAGO / "block", TAMAGO / "sdcontrol", TAMAGO / "sdhci", TAMAGO / "board/arm64map", TAMAGO / "board/de25nano", TAMAGO / "embeddedcontrol", TAMAGO / "fabricmodel", TAMAGO / "framefixture", TAMAGO / "nativefabriccheck", TAMAGO / "modelbackend", TAMAGO / "runtimeadmission", TAMAGO / "scanout", TAMAGO / "usbcontrol", TAMAGO / "dwc2", FIRMWARE):
+    for directory in (HERE, TAMAGO / "storagepolicy", TAMAGO / "packagestore", TAMAGO / "ext4", TAMAGO / "fat", TAMAGO / "block", TAMAGO / "sdcontrol", TAMAGO / "sdhci", TAMAGO / "board/arm64map", TAMAGO / "board/de25nano", TAMAGO / "embeddedcontrol", TAMAGO / "fabricmodel", TAMAGO / "framefixture", TAMAGO / "nativefabriccheck", TAMAGO / "modelbackend", TAMAGO / "runtimeadmission", TAMAGO / "scanout", TAMAGO / "usbcontrol", TAMAGO / "dwc2", FIRMWARE):
         files.update(p for p in directory.rglob("*") if p.is_file() and p.suffix in (".go", ".py", ".cpp", ".hpp", ".h", ".c", ".inc"))
     files.update((TAMAGO / "go.mod", TAMAGO / "go.sum", FPGA / "cores/fes-common/rtl/fes_embedded_control.sv",
                   FPGA / "cores/fes-common/generated/fes_embedded_control.vh",

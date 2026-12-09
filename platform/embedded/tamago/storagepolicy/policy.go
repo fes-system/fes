@@ -17,6 +17,7 @@ import (
 	"io/fs"
 	"path"
 	"strings"
+	"sync"
 
 	"github.com/fes-system/fes/platform/embedded/tamago/block"
 	"github.com/fes-system/fes/platform/embedded/tamago/fat"
@@ -456,15 +457,17 @@ func partition(media Device, p Plan) (*confined, []byte, []byte, error) {
 // Its owner must serialize SD access; Check is called only under an active lease.
 type Volume struct {
 	*fat.Volume
-	device    Device
-	mode      MountMode
-	plan      Plan
-	appliance AppliancePolicy
-	identity  sdhci.Identity
-	sectors   uint64
-	partFirst uint64
-	partCount uint64
-	mbr, boot []byte
+	device         Device
+	mode           MountMode
+	plan           Plan
+	appliance      AppliancePolicy
+	identity       sdhci.Identity
+	sectors        uint64
+	partFirst      uint64
+	partCount      uint64
+	mbr, boot      []byte
+	mountMu        sync.RWMutex
+	readOnlyMounts map[string]fs.FS
 }
 
 func Mount(ctx context.Context, media Device, p Plan) (*Volume, error) {
@@ -672,6 +675,7 @@ func (v *Volume) Remount(ctx context.Context) (*Volume, error) {
 		!bytes.Equal(next.mbr, v.mbr) || !bytes.Equal(next.boot, v.boot) {
 		return nil, fmt.Errorf("storage policy: remounted boot metadata differs")
 	}
+	v.copyReadOnlyMountsTo(next)
 	return next, nil
 }
 
@@ -688,9 +692,6 @@ func (v *Volume) checkWritePath(name string, blockAncestors bool) error {
 	if v == nil || v.Volume == nil {
 		return fmt.Errorf("storage policy: missing checked volume")
 	}
-	if v.mode != ModeAppliance || (len(v.appliance.WriteProtectedPaths) == 0 && len(v.appliance.ProtectedPrefixes) == 0) {
-		return nil
-	}
 	clean := normalizePolicyPath(name)
 	checkList := func(entries []string) error {
 		for _, entry := range entries {
@@ -705,6 +706,14 @@ func (v *Volume) checkWritePath(name string, blockAncestors bool) error {
 				return fmt.Errorf("%w: %s", ErrWriteProtected, name)
 			}
 		}
+		return nil
+	}
+	if roPrefixes := v.readOnlyMountPrefixes(); len(roPrefixes) > 0 {
+		if err := checkList(roPrefixes); err != nil {
+			return err
+		}
+	}
+	if v.mode != ModeAppliance || (len(v.appliance.WriteProtectedPaths) == 0 && len(v.appliance.ProtectedPrefixes) == 0) {
 		return nil
 	}
 	if err := checkList(v.appliance.WriteProtectedPaths); err != nil {
