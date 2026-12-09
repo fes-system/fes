@@ -7,7 +7,7 @@ import (
 
 	"github.com/DeanoC/FogCast/hostclient"
 	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/misteross/expansion"
+	"github.com/fes-system/fes/sources/fpga/expansion"
 	lua "github.com/yuin/gopher-lua"
 )
 

@@ -2,11 +2,16 @@
 package nativefabric
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 
 	"github.com/DeanoC/FogCast/kitlease"
 	"github.com/DeanoC/FogCast/protocol"
+	"github.com/DeanoC/FogCast/targethttp"
 	"github.com/fes-system/fes/platform/embedded/tamago/agentapi"
 	"github.com/fes-system/fes/platform/embedded/tamago/mdns"
 )
@@ -122,6 +127,130 @@ func (t programTarget) Status() protocol.Status {
 // Stop never grants network callers control of the locally held session.
 func (t programTarget) Stop(context.Context) (protocol.Status, *protocol.APIError) {
 	return t.Status(), &protocol.APIError{Code: protocol.CodeKitLeaseDenied, Message: "native launcher owns this session"}
+}
+
+// NewControllableTargetService publishes the running native launcher with remote
+// launch/stop control enabled over ProgramBackend (ReadOnly: false).
+func (b *ProgramBackend) NewControllableTargetService(endpoint agentapi.Endpoint, config agentapi.Provisioning, bootOwner uint64, bootID string, onError func(error)) (*agentapi.Service, error) {
+	if b == nil || b.service == nil || b.service.state == nil || bootOwner == 0 || !mdns.ValidID(bootID) {
+		return nil, ErrProgramSession
+	}
+	b.operation.Lock()
+	defer b.operation.Unlock()
+	view := b.service.Status()
+	if b.service.state.network == nil || view.Owner != bootOwner || view.State != ProgramReady || view.Generation != 0 {
+		return nil, ErrProgramSession
+	}
+	target := controllableProgramTarget{
+		programTarget: programTarget{b.service, bootOwner, bootID},
+		backend:       b,
+	}
+	return agentapi.NewService(agentapi.ServiceConfig{
+		Endpoint:      endpoint,
+		Port:          config.Port,
+		TargetID:      config.TargetID,
+		Token:         config.Token,
+		Controller:    target,
+		Launcher:      target,
+		KitLease:      controllableKitLease{target.programTarget},
+		ReadOnly:      false,
+		AdvertiseMDNS: true,
+		OnError:       onError,
+	})
+}
+
+type controllableProgramTarget struct {
+	programTarget
+	backend *ProgramBackend
+}
+
+func (t controllableProgramTarget) Launch(ctx context.Context, req targethttp.LaunchRequest) (protocol.Status, *protocol.APIError) {
+	var gameID string
+	t.backend.viewMu.RLock()
+	for _, entry := range t.backend.entries {
+		if req.GameID != "" && entry.ID != req.GameID {
+			continue
+		}
+		if req.PackageID != "" && entry.Request.PackageID != req.PackageID {
+			continue
+		}
+		if req.GameID != "" || req.PackageID != "" || (req.CoreID != "" && entry.ID == req.CoreID) {
+			gameID = entry.ID
+			break
+		}
+	}
+	t.backend.viewMu.RUnlock()
+	if gameID == "" {
+		return t.Status(), &protocol.APIError{Code: protocol.CodeBadRequest, Message: "requested game or core package is not in native catalog"}
+	}
+	body, _ := json.Marshal(map[string]string{"game_id": gameID})
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://native.invalid/api/v1/session/launch", bytes.NewReader(body))
+	if err != nil {
+		return t.Status(), &protocol.APIError{Code: protocol.CodeBadRequest, Message: err.Error()}
+	}
+	resp, err := t.backend.RoundTrip(httpReq)
+	if err != nil {
+		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: err.Error()}
+	}
+	if resp != nil && resp.Body != nil {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+	}
+	if resp.StatusCode != http.StatusOK {
+		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: fmt.Sprintf("launch rejected with HTTP %d", resp.StatusCode)}
+	}
+	return t.Status(), nil
+}
+
+func (t controllableProgramTarget) Stop(ctx context.Context) (protocol.Status, *protocol.APIError) {
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://native.invalid/api/v1/session/stop", bytes.NewReader([]byte(`{}`)))
+	if err != nil {
+		return t.Status(), &protocol.APIError{Code: protocol.CodeBadRequest, Message: err.Error()}
+	}
+	resp, err := t.backend.RoundTrip(httpReq)
+	if err != nil {
+		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: err.Error()}
+	}
+	if resp != nil && resp.Body != nil {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+	}
+	if resp.StatusCode != http.StatusOK {
+		return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: fmt.Sprintf("stop rejected with HTTP %d", resp.StatusCode)}
+	}
+	return t.Status(), nil
+}
+
+type controllableKitLease struct{ target programTarget }
+
+func (l controllableKitLease) Status() kitlease.Status {
+	v, observed := l.target.observe()
+	result := kitlease.Status{State: "blocked", TargetReachable: true}
+	if !observed {
+		result.Reason = "native observation unavailable"
+		return result
+	}
+	if v.Owner != l.target.owner {
+		result.Reason = "native boot ownership changed"
+		return result
+	}
+	result.Generation = fmt.Sprintf("%s-%016x-%d", l.target.bootID, v.Owner, v.Generation)
+	switch v.State {
+	case ProgramReady:
+		result.State = "free"
+		result.TargetReady = true
+	case ProgramRunning, ProgramLoading, ProgramReturning:
+		result.State = "held"
+		result.Owner = "fogcast-agent"
+		result.Purpose = "remote-session"
+		result.TargetReady = v.State == ProgramRunning
+	case ProgramRebootRequired:
+		result.State = "recovery-required"
+		result.Reason = string(v.State)
+	default:
+		result.Reason = string(v.State)
+	}
+	return result
 }
 
 type programKitLease struct{ target programTarget }

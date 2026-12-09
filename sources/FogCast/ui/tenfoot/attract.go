@@ -135,6 +135,12 @@ func (a *App) persistPrefsLocked(field string) error {
 		existing.ReducedMotion = a.reducedMotion
 	case "surround":
 		existing.Surround = boolPtr(a.surround)
+	case "cpu-hdmi-mode":
+		existing.CpuHdmiMode = normalizeCpuHdmiMode(a.cpuHdmiMode)
+	case "cpu-hdmi-crt":
+		existing.CpuHdmiCRT = normalizeCpuHdmiCRT(a.cpuHdmiCRT)
+	case "cpu-hdmi-scale":
+		existing.CpuHdmiScale = normalizeCpuHdmiScale(a.cpuHdmiScale)
 	case "firmware-info":
 		existing.FirmwareInfoSeen = a.firmwareCardSeenListLocked()
 	case "controllers":

@@ -32,7 +32,7 @@ require (
 
 require (
 	github.com/DeanoC/FogCast/appliance v0.0.0 // indirect
-	github.com/DeanoC/misteross/expansion v0.0.0 // indirect
+	github.com/fes-system/fes/sources/fpga/expansion v0.0.0 // indirect
 	github.com/geoffgarside/ber v1.1.0 // indirect
 	github.com/hirochachacha/go-smb2 v1.1.0 // indirect
 	github.com/pelletier/go-toml/v2 v2.4.3 // indirect
@@ -47,4 +47,4 @@ replace github.com/DeanoC/FogCast => ../../../sources/FogCast
 
 replace github.com/DeanoC/FogCast/appliance => ../../../sources/FogCast/appliance
 
-replace github.com/DeanoC/misteross/expansion => ../../../sources/misteross/expansion
+replace github.com/fes-system/fes/sources/fpga/expansion => ../../../sources/misteross/expansion

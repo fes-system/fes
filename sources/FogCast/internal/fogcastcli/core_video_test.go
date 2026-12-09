@@ -16,7 +16,7 @@ import (
 	"testing"
 
 	"github.com/DeanoC/FogCast/catalog"
-	"github.com/DeanoC/misteross/expansion"
+	"github.com/fes-system/fes/sources/fpga/expansion"
 )
 
 func cliVideoArchive(t *testing.T) (string, []byte, catalog.CoreVideoPart) {

@@ -263,7 +263,7 @@ func guardUpdateAdmission(next http.Handler, token string, s *applianceupdate.Se
 			return
 		}
 		switch r.URL.Path {
-		case "/v1/launcher/pairing", "/v1/session/display", "/v1/development/media-stream", "/v1/development/media", "/v1/development/live-media", "/v1/development/clear-media", "/v1/development/insert-media", "/v1/development/eject-media", "/v1/library/media/insert", "/v1/library/media/save", "/v1/library/media/record/discard", "/v1/library/core/load", "/v1/library/core/compose", "/v1/library/core/parts", "/v1/library/core/settings", "/v1/library/disk-images", "/v1/development/rbf", "/v1/development/core", "/v1/development/core/parts", "/v1/development/reboot", "/v1/input/attach", "/v1/input/local-keyboard", "/v1/input/detach", "/v1/input/stream":
+		case "/v1/launcher/pairing", "/v1/session/display", "/v1/session/cpu-hdmi", "/v1/development/media-stream", "/v1/development/media", "/v1/development/live-media", "/v1/development/clear-media", "/v1/development/insert-media", "/v1/development/eject-media", "/v1/library/media/insert", "/v1/library/media/save", "/v1/library/media/record/discard", "/v1/library/core/load", "/v1/library/core/compose", "/v1/library/core/parts", "/v1/library/core/settings", "/v1/library/disk-images", "/v1/development/rbf", "/v1/development/core", "/v1/development/core/parts", "/v1/development/reboot", "/v1/input/attach", "/v1/input/local-keyboard", "/v1/input/detach", "/v1/input/stream":
 			guarded.ServeHTTP(w, r)
 		default:
 			next.ServeHTTP(w, r)

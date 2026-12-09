@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/misteross/expansion"
+	"github.com/fes-system/fes/sources/fpga/expansion"
 )
 
 func stVideoResponse(t *testing.T) (Protocol2Response, expansion.PartsComposition, corepackage.ROMLinkIdentity) {

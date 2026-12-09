@@ -183,14 +183,15 @@ Key takeaways from Run 2 silicon telemetry:
 
 ---
 
-## Phase 4: Cortex-A76 NEON Assembly & Dual-Core Band Execution
+## Phase 4: Cortex-A76 NEON Assembly & Dual-Core `crt_full` Execution
 
 1. **Cortex-A76-tuned ARMv8.0-A NEON kernels (`sources/libmister-runtime/src/linux/cpu_hdmi_aarch64_asm.hpp`)**:
    - Retains ARMv8.0-A instruction encodings for Cortex-A53 compatibility while tuning dual-issue `V0`/`V1` scheduling, zero stack spills, `prfm pldl1strm` L1 prefetching, and `stnp` non-temporal scanout stores for Normal-NC DDR.
    - Replaces per-row copies with specialized direct-from-Normal-NC horizontal scalers (`320`/`640`/`720`/`800`, `nearest` and `bilinear`), fuses vertical interpolation + bright-pass downsample + grille + scanline scaling (`fes_cpu_hdmi_produce_crt_full_row_a64`), uses symmetric `umlal` horizontal bloom (`fes_cpu_hdmi_blur_bloom_h_a64`), and fuses 5-tap vertical bloom + additive glow + `stnp` store (`fes_cpu_hdmi_add_bloom_store_a64`).
-2. **L1 compression & stripe caching (`cpu_hdmi.hpp`, `cpu_hdmi.cpp`)**:
+2. **L1 compression, stripe caching & cross-core Normal-NC ordering (`cpu_hdmi.hpp`, `cpu_hdmi.cpp`)**:
    - Compacts L1 buffers to `masked_ring_[5][960]`, `bloom_bright_padded_[4 + 240 + 4]`, and `uint8_t` horizontal interpolation weights (`x_w8_`/`x_invw8_`).
    - Moves pillarbox clearing out of hot per-frame/per-band loops via once-per-slot `ClearPillarboxes`, and reuses contiguous stripe rows via `ScaleBandEx(..., frame_token)` with `InvalidateFrameCache`.
+   - `CpuHdmiBandHelper::ThreadMain` issues `WindowWriteFence()` (`dsb sy` on AArch64) after helper band stores so `cpu2`'s `stnp` writes drain to DDR before `cpu3` publishes; default dual-A76 dispatch is scoped to `crt_full` (`none`/`scanlines`/`grille`/`shadow_mask` run single-core on `cpu3` in `~6.4–7.3 ms` to avoid starving FPGA `pc386_vga_scanout` Port-1 text/font fetches).
 3. **Standalone Kit D25 (`de25-j8g`, `cpu2`/`cpu3` Cortex-A76) benchmark (`7c4b375e8` vs `728c3c5d2`)**:
    - Verified `cpu_hdmi_test.opt` bit-exact on physical silicon (`cpu_hdmi_test: passed`). Managed Kit D25 exact-artifact bundle HIL remains pending.
 
@@ -200,3 +201,12 @@ Key takeaways from Run 2 silicon telemetry:
 | `640 x 480` | 15.568 ms | 16.069 ms | 7.597 ms | 6.645 ms | **3.835 ms** | 3.891 ms | 2.05x / **4.06x** |
 | `720 x 400` | 14.485 ms | 15.029 ms | 7.240 ms | 6.453 ms | **3.542 ms** | 3.765 ms | 2.00x / **4.09x** |
 | `800 x 600` | 16.229 ms | 17.012 ms | 7.762 ms | 6.773 ms | **3.989 ms** | 4.019 ms | 2.09x / **4.07x** |
+
+---
+
+## FogCast Control Plane & Tenfoot UI Integration
+
+- **Protocol & admission (`sources/FogCast/protocol/cpu_hdmi.go`)**: `CpuHdmiCapable` admits an active `fes.computer` `1.1` package on `de25-linux-computer-v1` reporting `fes.video.session-display` `1.0`, `fes.capture.pc386-native` `1.0`, and `fes.fabric.de25-scanout` `1.3`. `DevelopmentMediaBinding.MatchesCpuHdmi` binds control calls to the exact `package_id` and `generation`.
+- **Target daemon & coordinator (`internal/misterruntime`, `internal/agent`, `internal/httpapi`, `targetclient`)**: Translates validated `start` (`mode`, `scale`, `crt`, `stripes`, `cpu`, `realtime`, `poll_us`), `status`, and `stop` actions to Protocol 2 `cpu_hdmi_start`/`cpu_hdmi_status`/`cpu_hdmi_stop`, served over `POST /v1/session/cpu-hdmi` under kit-lease and maintenance guards.
+- **Host API & client (`fogcast`, `internal/hostapi`, `hostclient`)**: `POST /api/v1/session/cpu-hdmi` checks launcher/session target binding (`X-FogCast-Session-Id`, package ID, generation, target) before forwarding to the captured kit.
+- **Tenfoot UI (`ui/tenfoot`)**: Adds persisted Display & sound settings (`CPU HDMI · DE25 pc386`, `CPU HDMI CRT · DE25 pc386`, `CPU HDMI scale · DE25 pc386`) and mutual exclusion with TV surround (`surroundOfferedLocked()` returns `false` while active, and `syncSurroundLocked` / `syncCpuHdmiLocked` serialize stop/close transitions). Exact-head `de25-j8g` HIL remains required before merge (alongside runtime presenter suppression PR #88).

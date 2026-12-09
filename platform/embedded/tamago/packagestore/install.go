@@ -75,8 +75,13 @@ func blobHash(data []byte) string { h := sha256.Sum256(data); return hex.EncodeT
 // never destinations; all persistent paths derive from the copied file bytes.
 // The caller must not mutate input while this call is copying it.
 func PrepareInstall(ctx context.Context, request Request, files map[string][]byte) (*InstallPlan, error) {
-	if ctx == nil || len(files) < 1 || len(files) > 7 || len(request.Sources) > 2 || len(request.Parts) > 2 {
+	if ctx == nil || len(files) < 1 || len(files) > 8 || len(request.Sources) > 2 || len(request.Parts) > 2 || request.Tape.Format == AtaDiskFormat {
 		return nil, ErrState
+	}
+	if request.Disk.Format == AtaDiskFormat {
+		if err := request.Disk.Validate(); err != nil {
+			return nil, err
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -88,6 +93,9 @@ func PrepareInstall(ctx context.Context, request Request, files map[string][]byt
 	}
 	if request.Tape.Path != "" {
 		required[request.Tape.Path] = true
+	}
+	if request.Disk.Path != "" && request.Disk.Format != AtaDiskFormat {
+		required[request.Disk.Path] = true
 	}
 	for _, s := range request.Sources {
 		required[s.Path] = true
@@ -130,15 +138,26 @@ func PrepareInstall(ctx context.Context, request Request, files map[string][]byt
 	if request.Tape.Path != "" {
 		request.Tape.Path = destinations[request.Tape.Path]
 	}
+	if request.Disk.Path != "" && request.Disk.Format != AtaDiskFormat {
+		request.Disk.Path = destinations[request.Disk.Path]
+	}
 	for i := range request.Sources {
 		request.Sources[i].Path = destinations[request.Sources[i].Path]
 	}
 	for i := range request.Parts {
 		request.Parts[i].Path = destinations[request.Parts[i].Path]
 	}
-	selection, err := retainSelection(ctx, retained, request)
+	retainReq := request
+	if retainReq.Disk.Format == AtaDiskFormat {
+		retainReq.Disk = TapeRequest{}
+	}
+	selection, err := retainSelection(ctx, retained, retainReq)
 	if err != nil {
 		return nil, err
+	}
+	if request.Disk.Format == AtaDiskFormat {
+		selection.diskFormat = request.Disk.Format
+		selection.diskMeta = request.Disk
 	}
 	if err = ctx.Err(); err != nil {
 		return nil, err
@@ -241,8 +260,13 @@ func (s *Store) readStaged(ctx context.Context, name string, limit int64) (data 
 // StageInstall snapshots exactly the manifest-bound input files into RAM before
 // the menu owns SD. Package/ROM validators still decide content validity.
 func (s *Store) StageInstall(ctx context.Context, request Request, checksums map[string]string, maxBytes int) (plan *InstallPlan, err error) {
-	if s == nil || ctx == nil || maxBytes < 1 || maxBytes > MaxInstallBytes || len(checksums) < 1 || len(checksums) > 7 || len(request.Sources) > 2 || len(request.Parts) > 2 {
+	if s == nil || ctx == nil || maxBytes < 1 || maxBytes > MaxInstallBytes || len(checksums) < 1 || len(checksums) > 8 || len(request.Sources) > 2 || len(request.Parts) > 2 || request.Tape.Format == AtaDiskFormat {
 		return nil, ErrState
+	}
+	if request.Disk.Format == AtaDiskFormat {
+		if err := request.Disk.Validate(); err != nil {
+			return nil, err
+		}
 	}
 	request = copyRequest(request)
 	required := map[string]bool{request.Path: true}
@@ -251,6 +275,9 @@ func (s *Store) StageInstall(ctx context.Context, request Request, checksums map
 	}
 	if request.Tape.Path != "" {
 		required[request.Tape.Path] = true
+	}
+	if request.Disk.Path != "" && request.Disk.Format != AtaDiskFormat {
+		required[request.Disk.Path] = true
 	}
 	for _, f := range request.Sources {
 		required[f.Path] = true

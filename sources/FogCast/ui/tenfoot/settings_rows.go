@@ -207,6 +207,9 @@ func (a *App) settingsDisplayRowsLocked() []SettingsRow {
 		{ID: "theme", Label: "Theme", Value: a.settingsThemeValueLocked()},
 		{ID: "reduced-motion", Label: "Reduced motion", Value: motion},
 		{ID: "surround", Label: "TV surround · kit HDMI", Value: surround},
+		{ID: "cpu-hdmi-mode", Label: "CPU HDMI · DE25 pc386", Value: cpuHdmiModeLabel(a.cpuHdmiMode)},
+		{ID: "cpu-hdmi-crt", Label: "CPU HDMI CRT · DE25 pc386", Value: cpuHdmiCRTLabel(a.cpuHdmiCRT)},
+		{ID: "cpu-hdmi-scale", Label: "CPU HDMI scale · DE25 pc386", Value: cpuHdmiScaleLabel(a.cpuHdmiScale)},
 	}
 	if a.settingsHostRowsLocked() {
 		rows = append(rows, SettingsRow{ID: "video-profile", Label: "Video preference · next launch", Value: a.settingsVideoValueLocked()})
@@ -602,7 +605,7 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 		return settingsActionHint(kind, "add catalog source", "", leave)
 	case "home":
 		return settingsActionHint(kind, "go home", "Left/Right start screen", leave)
-	case "reduced-motion", "surround", "all-cores":
+	case "reduced-motion", "surround", "all-cores", "cpu-hdmi-mode", "cpu-hdmi-crt", "cpu-hdmi-scale":
 		return settingsActionHint(kind, "toggle", "Left/Right", leave)
 	case "resolution", "versions", "kit-id", "wired", "bt-adapter", "bt-none":
 		return backWord(kind) + " " + leave
