@@ -596,6 +596,31 @@ void paged_load_behind_branch() {
     std::cout<<"load behind a branch: "<<retired_at[branch+1]-retired_at[branch]<<" clock(s)\n";
     check(retired_at[branch+1]-retired_at[branch]==1,"a load behind a correctly predicted branch waited a clock");
 }
+// Two loads from one line behind such a branch are announced as a pair.
+void paged_load_pair_behind_branch() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000, passes=6;
+    paged_packet_entry(m,start);
+    m.put(start,{0xbe,0,0x70,0,0,0xb9,passes,0,0,0,      // MOV ESI,7000h; MOV ECX,passes
+                 0x49,0x74,0x08,                          // DEC ECX; JZ done
+                 0x8b,0x06,0x8b,0x56,0x04,0x43,0xeb,0xf5, // MOV EAX,[ESI]; MOV EDX,[ESI+4]; INC EBX; JMP loop
+                 0xf4});
+    m.put_dword(0x7000,0x5a5a1234);
+    m.put_dword(0x7004,0x0badf00d);
+    m.until([&]{return m.cpu.pc==start;});
+    std::vector<unsigned> retired_at;
+    for (unsigned clock=0;clock<400 && !m.cpu.stopped;++clock) {
+        m.tick();
+        for (unsigned n=0;n<m.cpu.retire_count;++n) retired_at.push_back(clock);
+    }
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && retired_at.size()==2+6*(passes-1)+2 &&
+          m.reg(0)==0x5a5a1234 && m.reg(2)==0x0badf00d && m.reg(3)==passes-1,
+          "load pairs behind a branch retired the wrong instructions");
+    const unsigned branch=2+6*3+1;
+    check(retired_at[branch+1]-retired_at[branch]==1 && retired_at[branch+2]==retired_at[branch+1],
+          "two loads from one line behind a correctly predicted branch did not retire together on the next clock");
+}
 // A load behind a branch that resolves the other way is never requested:
 // the page it names keeps a clear accessed bit.
 void paged_load_behind_mispredict(unsigned pad) {
@@ -2673,6 +2698,7 @@ int main() {
         paged_packet_redirect_crossing();
         paged_target_stores();
         paged_load_behind_branch();
+        paged_load_pair_behind_branch();
         for (unsigned pad=0;pad<4;++pad) paged_load_behind_mispredict(pad);
         paged_straddling_transfers();
         paged_packet_line_crossing();

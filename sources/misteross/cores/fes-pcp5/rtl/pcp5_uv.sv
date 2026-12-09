@@ -697,11 +697,10 @@ module pcp5_uv #(
         issue = !reset && !held && !advance_external && !stopped &&
                 {1'b0,u.len} <= insn_count && u.supported && !hazard &&
                 (!x_valid || x_wrong || (x_issue_done && !x_control));
-        // The second load's address must be final, and the packet must be
-        // announced: behind a predicted branch each load would wait.
+        // The second load's address must be final.
         one_line = u_addr[31:4] == v_addr[31:4] && u_addr[3:2] != v_addr[3:2] &&
                    in_line(u, u_addr[3:0]) && in_line(v, v_addr[3:0]);
-        settled = !(x_valid && !x_wrong && (x_predicted || |(x_writes & address_reads(v))));
+        settled = !(x_valid && !x_wrong && |(x_writes & address_reads(v)));
         pop_dual = pair_eligible && pop_pair && u_addr[3:0] <= 8 && settled;
         push_dual = pair_eligible && push_pair && u_addr[3:0] >= 4 && settled && !patches_v;
         dual = (pair_eligible && load_pair && one_line && settled) || pop_dual || push_dual;
