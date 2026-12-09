@@ -62,6 +62,10 @@ section is listed only when it has rows; Controllers appears while at least one 
   pick that is about to become a title is never removed. The catalog keeps
   the freed space and new imports fill it first; the file does not shrink.
   Listed where the launcher edits the host's library, not on a paired kit.
+- **Deleting games:** Details on a game from a games folder (not a core
+  title) offers Remove; confirming deletes its file from the card (with the
+  tracks a cue or gdi sheet names) and its favourite and play history. Core
+  titles keep their Remove, which hides the title and keeps its data.
 - **About & help:** Versions (the kit software bundle and base image that
   `fes-kit-software` started tenfoot with), Kit ID (`target_id`), Run setup
   again, Diagnostics (Show all cores, DIAGNOSTIC RBF, Release kit) and

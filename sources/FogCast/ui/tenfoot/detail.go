@@ -30,7 +30,9 @@ type DetailSnapshot struct {
 	RemoveAvailable bool
 	RemoveConfirm   bool
 	RemoveBusy      bool
-	RemoveError     string
+	// RemoveDeletesFile is a scanned game: removal deletes its file.
+	RemoveDeletesFile bool
+	RemoveError       string
 }
 
 func screenshotWorkKey(handle string) string {
@@ -434,7 +436,7 @@ func (a *App) detailSnapshotLocked() DetailSnapshot {
 	}
 	if a.detailRemoveID != "" {
 		if a.detailRemoveBusy {
-			hint = "Removing title..."
+			hint = "Removing..."
 		} else {
 			hint = selectWord(a.affinity.current.Kind) + " remove  " + backWord(a.affinity.current.Kind) + " cancel"
 		}
@@ -446,14 +448,15 @@ func (a *App) detailSnapshotLocked() DetailSnapshot {
 		}
 	}
 	return DetailSnapshot{
-		Open:            a.detailOpen,
-		Index:           index,
-		Count:           len(ids),
-		Hint:            hint,
-		RemoveAvailable: a.detailRemoveTargetLocked() != "",
-		RemoveConfirm:   a.detailRemoveID != "",
-		RemoveBusy:      a.detailRemoveBusy,
-		RemoveError:     a.detailRemoveError,
+		Open:              a.detailOpen,
+		Index:             index,
+		Count:             len(ids),
+		Hint:              hint,
+		RemoveAvailable:   a.detailRemoveTargetLocked() != "",
+		RemoveConfirm:     a.detailRemoveID != "",
+		RemoveBusy:        a.detailRemoveBusy,
+		RemoveDeletesFile: a.detailRemoveDeletesFileLocked(),
+		RemoveError:       a.detailRemoveError,
 	}
 }
 
