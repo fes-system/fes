@@ -43,6 +43,7 @@ module pcp5_cached_exec (
         .arriving_head(),.arriving_ahead(),.arriving_line(),.held_lines()
     );
     pcp5_exec exec (
+        .announce_base(32'd0),
         .bounded_x87(1'b0),.string_admit(1'b0),.string_busy(),.string_partial(),.fp_cr0(3'd0),.fp_cs(16'd0),.fp_ds(16'd0),.fp_ss(16'd0),
         .fp_unavailable(),.fp_error_pending(),.fp_error_wait(),.bounded_offset(),.bounded_size(),.fp_mem_ss(),.fp_mem_valid(),.mem_discard(),
         .clk,.reset,.pair_enable,.integer_busy(),.fp_owner,.scalar_active(1'b0),.scalar_read_a(3'd0),.scalar_read_b(3'd0),

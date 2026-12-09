@@ -45,6 +45,8 @@ module pcp5_uv #(
     // The announcing packet is entering behind a branch that resolves the
     // other way on this clock, so its transfer will never be requested.
     output logic announce_void,
+    // Added to the operand offset to give announce_addr as a linear address.
+    input wire [31:0] announce_base,
     output logic [31:0] announce_addr,
     output logic [3:0] announce_be,
     // The announced transfer has a second of its kind in the same
@@ -592,6 +594,17 @@ module pcp5_uv #(
         return (d.base_used ? agu_gpr[d.base] : 0) +
                (d.index_used ? agu_gpr[d.index] << d.scale : 0) + d.displacement;
     endfunction
+    // The linear address of an operand: the segment base joins the address
+    // terms in one carry-save step, not as a second add after the offset.
+    function automatic logic [31:0] agu_linear(input decoded_t d, input logic [31:0] base);
+        logic [31:0] a, b, c, sum, carry;
+        a = d.base_used ? agu_gpr[d.base] : 0;
+        b = d.index_used ? agu_gpr[d.index] << d.scale : 0;
+        c = d.displacement;
+        sum = a ^ b ^ c;
+        carry = (a & b) | ((a | b) & c);
+        return sum + (carry << 1) + base;
+    endfunction
     function automatic logic in_line(input decoded_t d, input logic [3:0] offset);
         return (d.byte_size || d.byte_src) || ((d.word_size || d.word_src) ? offset != 15 : offset <= 12);
     endfunction
@@ -809,7 +822,7 @@ module pcp5_uv #(
         announce = enter && !stack_limit && (u.memory || memory_in_v);
         announce_void = mispredict;
         announce_write = dm.store;
-        announce_addr = u.memory ? u_addr : v_addr;
+        announce_addr = agu_linear(dm, announce_base);
         announce_be = (dm.byte_size || dm.byte_src) ? 4'b0001 :
                       (dm.word_src || dm.word_size) ? 4'b0011 : 4'b1111;
         announce_pair = announce && dual;

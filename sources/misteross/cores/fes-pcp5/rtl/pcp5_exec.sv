@@ -63,6 +63,8 @@ module pcp5_exec #(
     output logic mem_announce, mem_announce_write,
     // The announced transfer is not to be captured: it will not be requested.
     output logic mem_announce_void,
+    // mem_announce_addr is this base plus the operand offset.
+    input wire [31:0] announce_base,
     output logic [31:0] mem_announce_addr,
     output logic [3:0] mem_announce_be,
     // The announced load has a second at mem_announce_second of its line.
@@ -476,7 +478,8 @@ module pcp5_exec #(
     assign mem_announce_void = !movs_active && !queue_announce && uv_announce_void;
     assign mem_announce_write = movs_active ? movs_announce_write :
                                 !announce_held && !x87_head && uv_announce_write;
-    assign mem_announce_addr = announce_held ? held_announce_addr : x87_head ? addr : uv_announce_addr;
+    assign mem_announce_addr = announce_held || x87_head ?
+                               announce_base + (announce_held ? held_announce_addr : addr) : uv_announce_addr;
     assign mem_announce_be = announce_held || x87_head ? 4'hf : uv_announce_be;
     assign mem_announce_second = movs_active ? movs_announce_second : uv_announce_second;
     assign mem_second_wdata = movs_active ? movs_second : uv_second_data;
@@ -616,7 +619,7 @@ module pcp5_exec #(
         .packet_finish(uv_finish), .packet_pair(uv_pair), .fetch_required(uv_fetch_required), .fetch_target_valid, .fetch_target, .mem_valid(uv_mem_valid), .mem_write(uv_mem_write),
         .mem_addr(uv_addr), .mem_wdata(uv_data), .mem_be(uv_be),
         .announce(uv_announce), .announce_write(uv_announce_write), .announce_void(uv_announce_void),
-        .announce_addr(uv_announce_addr), .announce_be(uv_announce_be),
+        .announce_base, .announce_addr(uv_announce_addr), .announce_be(uv_announce_be),
         .announce_pair(uv_announce_pair), .announce_second(uv_announce_second), .mem_second_wdata(uv_second_data),
         .mem_pair_done, .mem_second_rdata,
         .mem_ready(mem_ready && !fp_head && !movs_active && !queue_busy), .mem_fault, .mem_rdata, .stopped(uv_stopped),

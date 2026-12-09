@@ -418,7 +418,8 @@ module pcp5_system_exec (
     // Two offsets share a line only if the segment base keeps its alignment.
     logic flat_announce_pair;
     assign mem_announce_pair = flat_announce_pair && ds_base[3:0] == 0;
-    assign mem_announce_addr = ds_base + flat_announce_addr;
+    // The fast engine adds the segment base inside its address generation.
+    assign mem_announce_addr = flat_announce_addr;
     assign mem_wdata = flat_active ? flat_wdata : boot_wdata;
     assign mem_be = flat_active ? flat_be : boot_be;
     wire unhandled_fp_exception = (flat_fp_unavailable || flat_fp_error_wait) && !protected_irq_enable;
@@ -543,7 +544,7 @@ module pcp5_system_exec (
     pcp5_exec #(.REGISTERED_U_LENGTH(1'b1),
                 .LATE_FP_ADMISSION(1'b1), .REGISTERED_FP_GEOMETRY(STAGE_FP_GEOMETRY),
                 .SCALAR_HOLDS_ISSUE(1'b1)) fast (
-        .bounded_x87(bounded_x87),
+        .bounded_x87(bounded_x87), .announce_base(ds_base),
         // The shadow of STI or a load of SS ends only at a retirement.
         .string_admit(string_plain_q && !flat_shadow),.string_busy,.string_partial,.fp_cr0(cr0[3:1]),.fp_cs(cs),.fp_ds(ds_sel),.fp_ss(ss_sel),.fp_unavailable(flat_fp_unavailable),
         .fp_error_pending,.fp_error_wait(flat_fp_error_wait),
