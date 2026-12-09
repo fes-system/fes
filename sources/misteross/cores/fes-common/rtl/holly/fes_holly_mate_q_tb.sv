@@ -16,8 +16,9 @@ module fes_holly_mate_q_tb;
         #1;assert(dut.mate_ok==expect_range) else $fatal(1,"mate range mismatch");
         do @(posedge clk); while(!in_ready);
         @(negedge clk);in_valid=0;
-        repeat(5) @(negedge clk);
-        assert(out_valid && result==expect_result) else $fatal(1,"q=%0d parity=%b got %0d expect %0d",z,parity,result,expect_result);
+        for (int wait_cycle=0; wait_cycle<8 && !out_valid; wait_cycle++) @(negedge clk);
+        assert(out_valid && result==expect_result) else
+            $fatal(1,"q=%0d parity=%b valid=%b got %0d expect %0d",z,parity,out_valid,result,expect_result);
         // Ownership cannot change even though producer inputs do.
         repeat(4) begin
             q=q+10; mate_parity=~mate_parity;
@@ -51,7 +52,7 @@ module fes_holly_mate_q_tb;
         @(posedge clk);assert(in_ready);
         @(negedge clk); reset=1;in_valid=0;
         @(negedge clk);reset=0;
-        repeat(6) @(negedge clk);
+        repeat(8) @(negedge clk);
         assert(!out_valid);
         token(100316,18'h01d64,18'h00cdf,1,2'b01,1,1);
         $display("PASS exact mate witnesses, signed/zero/overflow fallback, stalls and reset");

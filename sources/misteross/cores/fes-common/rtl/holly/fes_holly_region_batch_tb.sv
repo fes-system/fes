@@ -65,9 +65,9 @@ module fes_holly_region_batch_tb;
             tag_data[lane] <= used_block==BLOCK && int'(tag_address)+lane<32 ? {1'b1,TAG_BITS} : 28'd0;
 
     logic [1:0] uv_half;
-    wire unused_regular_bilinear;
+    wire regular_bilinear;
     fes_holly_region #(.TAG_LANES(4)) dut (
-        .regular_bilinear(unused_regular_bilinear),
+        .regular_bilinear,
         .uv_half(uv_half),
         .clk,.reset,.start,.region_base(scene_region_base),.render_context(4'd0),
         .six_words(1'b1),.feed_presort(global_presort),.background_tag(27'd0),.background_depth(32'd0),
@@ -150,7 +150,8 @@ module fes_holly_region_batch_tb;
             end
             if (!visibility) assert (material[51:20] == COLOR)
                 else $fatal(1,"wrong full vertex color");
-            assert(!sorted_translucent || (!visibility && !resolve && !punch_through));
+            assert(!sorted_translucent || (!visibility && !resolve && !punch_through && !regular_bilinear));
+            assert(!regular_bilinear || resolve);
             assert(!visibility || primitive_tag == TAG_BITS || used_block != BLOCK);
             if (visibility) vis_draws++;
             else if (resolve) resolve_draws++;

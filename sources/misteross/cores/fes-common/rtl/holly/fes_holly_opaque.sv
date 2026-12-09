@@ -328,7 +328,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
         logic geom_small, geom_winner;
         wire lod_opaque_small = LOCAL_MIP && resolve && material[57:52]==6'b100100 && material[67:66]==1;
         wire lod_opaque_large = LOCAL_MIP && resolve && material[57:52]==6'b101101 && material[67:66]==0;
-        logic geom_requested, geom_busy, geom_valid, geom_crossing, geom_narrow;
+        logic geom_requested, geom_busy, geom_valid, geom_narrow;
         logic geom_launched, geom_voted, geom_vote;
         logic [2:0][17:0] geom_q;
         logic [71:0] geom_coeff;
@@ -338,8 +338,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
             else if(load_context) begin
                 geom_small<=lod_opaque_small;
                 geom_winner<=lod_opaque_small || lod_opaque_large;
-                geom_requested<=LOCAL_MIP&&((sorted_translucent&&material[57:52]==6'b101101&&material[67:66]==0)||
-                                 lod_opaque_small || lod_opaque_large) &&
+                geom_requested<=(lod_opaque_small || lod_opaque_large) &&
                     regular_bilinear && mip_d_adjust==4 &&
                     material[70:69]==2'b11 && !material[65] &&
                     material[64] && material[63] && material[62] &&
@@ -354,16 +353,15 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
                 geom_launched<=0;geom_voted<=0;geom_vote<=0;
             end else if(geom_narrow) geom_launched<=1;
             else if(geom_launched&&!geom_busy&&!mip_pending&&!geom_voted) begin
-                // Affine interval shortcut only bounds the original at-point Q.
-                // Valid opaque setup must vote, including all possible mate Qs.
-                geom_vote<=geom_valid&&(geom_winner||geom_crossing);
+                // The region scheduler selects regular bilinear only during
+                // opaque resolve. Valid setup must test all possible mate Qs.
+                geom_vote<=geom_valid;
                 geom_voted<=1;
             end
         end
         fes_holly_plod_setup live_geometry(.clk,.reset,.clear(load_context||(cmd_valid&&cmd_ready&&cmd_op!=TRIANGLE)),.start(geom_narrow),
-            .half_texture(geom_small),.area(mip_area[27:0]),.dx(mip_dx),.dy(mip_dy),.u,.v,.q(geom_q),
-            .busy(geom_busy),.valid(geom_valid),.exponent(geom_exp),.coeff(geom_coeff),
-            .affine(mip_drop),.crossing_possible(geom_crossing));
+            .area(mip_area[27:0]),.dx(mip_dx),.dy(mip_dy),.u,.v,.q(geom_q),
+            .busy(geom_busy),.valid(geom_valid),.exponent(geom_exp),.coeff(geom_coeff));
 
         fes_holly_texture #(.TOKEN_MIP(LOCAL_MIP)) sampler (
             .perspective_dividing, .clk, .reset, .invalidate_all(texture_invalidate),
@@ -390,7 +388,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
         assign perspective_dividing = 0;
         logic unused;
         assign unused = &{1'b0, texture_depth, fragment_weights, triangle_area, tri_argb, tri_offset, tri_u, tri_v, tri_uv_half, material, texture_half_offset,
-                          mip_d_adjust, mip_setup_valid, mip_area, mip_dx, mip_dy,
+                          regular_bilinear, mip_d_adjust, mip_setup_valid, mip_area, mip_dx, mip_dy,
                           texture_ready, texture_data, texture_invalidate, texture_write, texture_write_word, texture_write_span};
         assign {untextured_argb, blend_fragment, additive_fragment, gouraud, rgb_valid, textured, shaded_valid, shaded_color, texture_valid, texture_address,
                 texture_busy, texture_input_ready, shaded_x, shaded_y, shaded_depth} = '0;
