@@ -70,6 +70,8 @@ V2_PACKAGING_INPUTS = frozenset({
     'boards/de25nano/dreamcast/wet_pvr_folded_startup.py',
     'boards/de25nano/dreamcast/wet-pvr-line-path.tcl',
     'boards/de25nano/dreamcast/wet_pvr_line_path.py',
+    'boards/de25nano/dreamcast/wet-audio-cdc-topology.tcl',
+    'boards/de25nano/dreamcast/wet_audio_cdc_topology.py',
 })
 # Scoped to records which explicitly select this immutable role table. The
 # same paths were design inputs in already recorded Dreamcast fits.

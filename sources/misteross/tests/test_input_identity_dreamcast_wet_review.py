@@ -22,9 +22,10 @@ COMPILER = {
     BOARD + 'aica-wave-service-cdc.sdc', BOARD + 'fes_dreamcast_aica_wave_service.sv',
 }
 OTHER = {BOARD + 'signoff.py', BOARD + 'wet-future.tcl'}
-PVR_FINISHED_FIT_READERS = {BOARD + name for name in ('wet-pvr-folded.tcl', 'wet_pvr_folded_physical.py',
+WET_FINISHED_FIT_READERS = {BOARD + name for name in ('wet-pvr-folded.tcl', 'wet_pvr_folded_physical.py',
                                                     'wet_pvr_folded_function.py', 'wet_pvr_folded_startup.py',
-                                                    'wet-pvr-line-path.tcl', 'wet_pvr_line_path.py')}
+                                                    'wet-pvr-line-path.tcl', 'wet_pvr_line_path.py',
+                                                    'wet-audio-cdc-topology.tcl', 'wet_audio_cdc_topology.py')}
 
 
 def fields():
@@ -87,11 +88,11 @@ class DreamcastWetReviewIdentityTests(unittest.TestCase):
         base['parameters']['seed'] = 5
         self.assertNotEqual(base_design, ii.functional_key(ii.with_identities(base, policy=ii.DESIGN_V2)))
 
-    def test_new_pvr_readers_do_not_change_v1_requirement_or_hardware_identity(self):
+    def test_new_wet_readers_do_not_change_v1_requirement_or_hardware_identity(self):
         selected = self.select()
         base = ii.with_identities(selected, policy=ii.DESIGN_V2)
-        self.assertTrue(PVR_FINISHED_FIT_READERS.isdisjoint(ii.DREAMCAST_WET_REVIEW_INPUTS))
-        for path in sorted(PVR_FINISHED_FIT_READERS):
+        self.assertTrue(WET_FINISHED_FIT_READERS.isdisjoint(ii.DREAMCAST_WET_REVIEW_INPUTS))
+        for path in sorted(WET_FINISHED_FIT_READERS):
             with self.subTest(path=path):
                 self.assertEqual(ii.input_role(path, ii.DESIGN_V2), 'packaging')
                 added = copy.deepcopy(selected)

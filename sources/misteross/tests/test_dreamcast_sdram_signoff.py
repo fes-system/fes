@@ -919,3 +919,35 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
                 signoff.verify_pvr_tension(reports, [line.SOURCE], wet=True, direct_line=wrong)
             (reports/'pvr-tension.tsv').write_text('')
             self.assertEqual(signoff.direct_line_selection(drc, reports, wet=True), [])
+
+    def test_audio_cdc_selection_accepts_exact_directions_width_and_unwaived_rows(self):
+        from boards.de25nano.dreamcast import audio_signoff as audio
+
+        def table(rule, severity, columns, rows):
+            return (f'; {rule} - Crossing ; {severity} ; {len(rows)} ; 0 ;\n',
+                    f'Status: FAIL\n; {rule} - Crossing ;\n' +
+                    ''.join('; ' + ' ; '.join(row) + ' ;\n' for row in (columns, *rows)))
+
+        def assemble(*tables):
+            return ''.join(summary for summary, _ in tables) + ''.join(detail for _, detail in tables)
+
+        audio_base = audio.BASE+'|'
+        bit_columns = ['From', 'To', 'From Clock', 'To Clock', 'Reason', 'Waived']
+        bit_rows = [[audio_base+start, audio_base+stop, launch, latch, 'Asynchronous transfer', '']
+                    for start, stop, launch, latch in audio.CDC[:3]]
+        bundle_columns = ['Source Nodes', 'Synchronization Nodes', 'From Clock', 'To Clock',
+                          'Chain Length', 'CDC Type', 'Transfer Width', 'Waived']
+        bundle_rows = [[audio_base+'held_sample[*]', audio_base+'pcm[*]', audio.SRC, audio.MCLK,
+                        '2', 'CE-Type CDC Bus', '32', '']]
+        bits = table('CDC-50002', 'High', bit_columns, bit_rows)
+        bundle = table('CDC-50102', 'Low', bundle_columns, bundle_rows)
+        drc = assemble(bits, bundle)
+        self.assertEqual([row['id'] for row in signoff.wet_audio_cdc_rows(drc, wet=True)], ['CDC-50002', 'CDC-50102'])
+        self.assertEqual(signoff.wet_audio_cdc_rows(drc, wet=False), [])
+        for invalid in (drc.replace('High ; 3 ; 0', 'High ; 3 ; 1'), drc.replace('High ; 3 ; 0', 'Low ; 3 ; 0'),
+                        drc.replace('|request_meta', '|request_sync'),
+                        assemble(table('CDC-50002', 'High', bit_columns, [bit_rows[0]]*3), bundle),
+                        drc.replace(' ; 2 ; CE-Type CDC Bus ; 32 ;', ' ; 1 ; CE-Type CDC Bus ; 32 ;'),
+                        drc.replace(' ; CE-Type CDC Bus ; 32 ;', ' ; CE-Type CDC Bus ; 31 ;')):
+            with self.subTest(drc=invalid), self.assertRaises(BuildError):
+                signoff.wet_audio_cdc_rows(invalid, wet=True)

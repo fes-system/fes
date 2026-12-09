@@ -2580,6 +2580,113 @@ def verify_direct_line(directory, output, tool, selection, digest):
     return actual['proof']
 
 
+def wet_audio_cdc_rows(drc, *, wet):
+    """Select only the exact independently constrained fitted audio roles."""
+    if not wet:
+        return []
+    audio = audio_signoff.BASE
+    policies = (
+        ('CDC-50002', 'High', ['From', 'To', 'From Clock', 'To Clock', 'Reason', 'Waived'],
+         {(audio+'|'+source, audio+'|'+sink, launch, latch, 'Asynchronous transfer', '')
+          for source, sink, launch, latch in audio_signoff.CDC[:3]}),
+        ('CDC-50102', 'Low', ['Source Nodes', 'Synchronization Nodes', 'From Clock', 'To Clock',
+                             'Chain Length', 'CDC Type', 'Transfer Width', 'Waived'],
+         {(audio+'|held_sample[*]', audio+'|pcm[*]', audio_signoff.SRC, audio_signoff.MCLK,
+           '2', 'CE-Type CDC Bus', '32', '')}),
+    )
+    selected = []
+    for rule, severity, columns, expected in policies:
+        count = unwaived_violations(drc, rule)
+        summary = re.findall(r'^; '+rule+r' - [^;]+;\s*(\w+)\s*;\s*\d+\s*;\s*0\s*;', drc, re.M)
+        require(summary == [severity], 'unexpected Dreamcast audio CDC severity')
+        if not count:
+            continue
+        cols, rows = machine_findings.table(drc, rule)
+        require(cols == columns and count == len(rows) == len(expected) and set(map(tuple, rows)) == expected,
+                'unexpected Dreamcast audio CDC topology finding: '+rule)
+        selected.append({'id': rule, 'violations': count, 'rows': rows})
+    return selected
+
+
+AUDIO_CDC_TOPOLOGY_POLICY = 'de25-wet-audio-cdc-native-v1'
+
+
+def audio_cdc_inputs(directory, tool):
+    original = audio_signoff.original_inputs(directory/'combined/hps/project')
+    return {'audio': original, 'tool': a.sha(tool), 'signoff': a.sha(Path(__file__)),
+            'collector': a.sha(HERE/'wet-audio-cdc-topology.tcl'), 'verifier': a.sha(HERE/'wet_audio_cdc_topology.py')}
+
+
+def audio_cdc_command(tool, output):
+    return [str(tool), '-t', str(HERE/'wet-audio-cdc-topology.tcl'),
+            str(output/'project-inputs/combined/hps/project'), str(output/'reports')]
+
+
+def audio_cdc_receipt(directory, output, tool, findings, timing_digest):
+    from boards.de25nano.dreamcast import wet_audio_cdc_topology
+
+    project = output/'project-inputs'
+    before = bindings(directory)
+    check_copy = wet_copy_bindings(directory, project)
+    inputs = audio_cdc_inputs(directory, tool)
+    timing_receipt = output.parent/'audio/receipt.json'
+    require(a.sha(timing_receipt) == timing_digest and project.is_dir() and not project.is_symlink() and
+            check_copy(project) == before and audio_cdc_inputs(project, tool) == inputs,
+            'audio CDC topology and audio timing do not use the same fitted inputs')
+    reports = output/'reports'
+    require(reports.is_dir() and not reports.is_symlink() and {p.name for p in reports.iterdir()} == {'timing.tsv', 'physical.tsv'},
+            'unexpected fitted Dreamcast audio CDC report inventory')
+
+    def report_hashes():
+        return {name: a.sha(reports/name) for name in ('timing.tsv', 'physical.tsv')}
+
+    hashes = report_hashes()
+    log = a.sha(output/'native.log')
+    proof = wet_audio_cdc_topology.inspect(reports)
+    require(proof.get('control_chains') == 3 and proof.get('pcm_lanes') == 32 and
+            report_hashes() == hashes and a.sha(output/'native.log') == log and
+            a.sha(timing_receipt) == timing_digest and bindings(directory) == before and
+            check_copy(project) == before and audio_cdc_inputs(directory, tool) == inputs,
+            'incomplete or changed fitted audio CDC topology or timing evidence')
+    return {'policy': AUDIO_CDC_TOPOLOGY_POLICY, 'bindings': before, 'inputs': inputs,
+            'command': audio_cdc_command(tool, output), 'native_log_sha256': log, 'reports_sha256': hashes,
+            'audio_timing_receipt_sha256': timing_digest, 'findings': findings, 'proof': proof}
+
+
+def collect_audio_cdc(directory, output, tool, findings, timing_digest):
+    output.mkdir()
+    project = output/'project-inputs'
+    shutil.copytree(directory, project)
+    shutil.copyfile(directory.parent/'build-inputs.json', output/'build-inputs.json')
+    before = bindings(directory)
+    inputs = audio_cdc_inputs(directory, tool)
+    require(bindings(project) == before and audio_cdc_inputs(project, tool) == inputs,
+            'audio CDC private copy differs before collection')
+    with (output/'native.log').open('xb') as log:
+        subprocess.run(audio_cdc_command(tool, output), stdout=log, stderr=subprocess.STDOUT, check=True, timeout=600)
+    receipt = audio_cdc_receipt(directory, output, tool, findings, timing_digest)
+    require(receipt['bindings'] == before and receipt['inputs'] == inputs, 'audio CDC fit or proof inputs changed')
+    path = output/'receipt.json'
+    with path.open('x') as stream:
+        stream.write(json.dumps(receipt, sort_keys=True, indent=2)+'\n')
+    return a.sha(path)
+
+
+def verify_audio_cdc(directory, output, tool, findings, audio_timing, digest):
+    path = output/'receipt.json'
+    require(audio_timing and audio_timing.get('policy') == audio_signoff.POLICY and
+            audio_timing.get('net_delay_pairs') == 35 and audio_timing.get('fitted_corner_count') == 4 and
+            audio_timing.get('effective_exception_paths') == 420 and audio_timing.get('skew_corners') == 4,
+            'audio CDC findings lack full independent fitted timing proof')
+    require(output.is_dir() and not output.is_symlink() and
+            {entry.name for entry in output.iterdir()} == {'build-inputs.json', 'project-inputs', 'reports',
+                                                          'native.log', 'receipt.json'} and a.sha(path) == digest,
+            'missing or unexpected audio CDC proof receipt')
+    actual = audio_cdc_receipt(directory, output, tool, findings, audio_timing['receipt_sha256'])
+    require(json.loads(path.read_bytes()) == actual and a.sha(path) == digest, 'changed fitted audio CDC proof receipt')
+    return {**actual['proof'], 'policy': AUDIO_CDC_TOPOLOGY_POLICY, 'receipt_sha256': digest}
+
+
 def collect(directory, review, quartus_sta):
     directory = Path(directory).resolve()
     output = Path(review) / 'dreamcast-sidecar'
@@ -2632,6 +2739,10 @@ def collect(directory, review, quartus_sta):
         direct_line = direct_line_selection(drc, reports, wet=True)
         if direct_line:
             receipt['direct_line_sha256'] = collect_direct_line(directory, output/'direct-line', tool, direct_line)
+        audio_cdc = wet_audio_cdc_rows(drc, wet=True)
+        if audio_cdc:
+            require(audio_receipt, 'wet audio CDC has no independently collected audio timing receipt')
+            receipt['audio_cdc_sha256'] = collect_audio_cdc(directory, output/'audio-cdc', tool, audio_cdc, audio_receipt)
         require(bindings(directory) == fit and a.sha(tool) == digest, 'fit or tool changed during wet review')
     (output / 'receipt.json').write_text(json.dumps(receipt, indent=2, sort_keys=True) + '\n')
 
@@ -2738,8 +2849,19 @@ def verify(directory, review):
         findings.append({'id': 'FLP-40006', 'violations': len(trace_rows), 'basis': POLICY, 'rows': trace_rows})
     aica_timing = audio_signoff.verify(Path(directory) / 'combined/hps/project', output / 'audio',
                                      tool, receipt['audio_receipt_sha256']) if aica_audio else None
+    audio_cdc = wet_audio_cdc_rows(drc, wet=wet)
+    require(('audio_cdc_sha256' in receipt) == bool(audio_cdc) and
+            (audio_cdc or not os.path.lexists(output/'audio-cdc')), 'missing or unexpected wet audio CDC proof')
+    audio_cdc_proof = None
+    if audio_cdc:
+        audio_cdc_proof = verify_audio_cdc(directory, output/'audio-cdc', tool, audio_cdc, aica_timing,
+                                          receipt['audio_cdc_sha256'])
+        findings.extend({**finding, 'basis': AUDIO_CDC_TOPOLOGY_POLICY,
+                         'topology_receipt_sha256': audio_cdc_proof['receipt_sha256'],
+                         'timing_receipt_sha256': aica_timing['receipt_sha256']} for finding in audio_cdc)
     return {'policy': POLICY, 'receipt_sha256': a.sha(output / 'receipt.json'),
             **({'aica_audio_timing': aica_timing} if aica_audio else {}),
+            **({'audio_cdc_topology_proof': audio_cdc_proof} if audio_cdc_proof else {}),
             **({'controller_ready_proof': controller_ready} if controller_ready else {}),
             **({'writer_reset_proof': writer_reset} if writer_reset else {}),
             **({'direct_line_path_proof': direct_line_proof} if direct_line_proof else {}),
