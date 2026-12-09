@@ -116,15 +116,20 @@ module fes_aica_wave_lookahead #(parameter bit INTEGRATED_SNOOPS=0)(
                           (group_accept && group_accept_line==line) ||
                           (group_retire && group_retire_line==line);
     endfunction
+    // Compare the demanded line before selecting any snoop address.
+    // Keep the shared compact matcher for cache entries and enqueue poison.
+    wire write_conflict=(committed_write && changed_line==wanted_line) ||
+                        (group_accept && group_accept_line==wanted_line) ||
+                        (group_retire && group_retire_line==wanted_line);
 `ifndef SYNTHESIS
     if (INTEGRATED_SNOOPS) begin : snoop_contract
         always_ff @(posedge clk) if (!transport_reset) begin
             assert (!(committed_write && (group_accept || group_retire)));
             assert (!(group_accept && group_retire) || group_accept_line[16:1]==group_retire_line[16:1]);
+            assert (write_conflict == snoop_matches(wanted_line));
         end
     end
 `endif
-    wire write_conflict=snoop_matches(wanted_line);
     wire submit_full,submit_empty,result_full,result_empty;
     wire [20:0] req_packet;
     wire [131:0] result_packet;
