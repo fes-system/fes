@@ -4984,6 +4984,12 @@ retires held keys and neutralizes the mouse. HID keyboard holds and keys pressed
 while focused are suppressed per source until release; delayed frames cannot
 cross a focus cycle. A refused transition reconciles a pending neutral before
 resuming machine input, and an unconfirmed neutral remains retryable.
+Every agent reply that returns session status (`GET /v1/status`, session
+display, live and unit media, development loads, Stop) carries the same
+fresh, validated `input_agent_instance`; the controller's own value is never
+passed on. Tenfoot applies each reply as a session observation and treats a
+different input agent instance as a different play, so a reply without it
+would retire the keyboard and close the room it had just opened.
 Controller-port releases received
 while the launcher has focus clear their retained source snapshot without
 being sent to the core, so released buttons cannot replay when focus returns.
