@@ -51,9 +51,12 @@ def _source_tree(repo: Path, revision: str) -> str | None:
             text=True, capture_output=True, check=False)
         if dirty.returncode or dirty.stdout.strip():
             return None
-        entries = subprocess.check_output(
+        listing = subprocess.check_output(
             ["git", "-C", str(repo), "ls-tree", "-r", "-z", revision,
-             "--", "sources/misteross"], stderr=subprocess.DEVNULL).split(b"\0")
+             "--", "sources/misteross"], stderr=subprocess.DEVNULL)
+        if isinstance(listing, str):
+            listing = listing.encode()
+        entries = listing.split(b"\0")
         build_entries = []
         for entry in entries:
             if not entry:
