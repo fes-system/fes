@@ -241,6 +241,33 @@ static void check_trig_snapshot() {
     std::cout<<"x87 trig snapshot sequence: "<<clocks<<" clocks\n";
 }
 
+// FNSTSW m16 behind one multiply stores the status that multiply leaves,
+// with its inexact flag and rounding direction, whichever clock of that
+// multiply it arrives on and however long the store holds the head.
+static void check_status_store() {
+    for (uint32_t operand : {0x3f8ccccdu, 0x3fd55555u}) // squares round down, then up
+    for (unsigned delay=0; delay<5; ++delay) {
+        Machine m;
+        m.word(0x800,0x007f);               // single precision, all masked
+        m.word(0x804,operand);
+        m.word(0x900,0xffffffff);
+        m.bytes({0xdb,0xe3});               // FNINIT
+        m.bytes({0xd9,0x2d}); m.imm(0x800); // FLDCW
+        m.fld(0x804);
+        m.bytes({0xd8,0x0d}); m.imm(0x804); // FMUL m32
+        for (unsigned n=0; n<delay; ++n) m.bytes({0x90});
+        m.bytes({0xdd,0x3d}); m.imm(0x900); // FNSTSW m16
+        m.bytes({0xd8,0x0d}); m.imm(0x804); // FMUL m32
+        m.bytes({0xdf,0xe0});               // FNSTSW AX
+        m.bytes({0xa3}); m.imm(0x910);      // MOV [0x910],EAX
+        m.bytes({0x9b,0x0f,0x0b});
+        m.run();
+        const uint32_t expected = operand == 0x3fd55555u ? 0xffff3a20 : 0xffff3820;
+        check(m.word(0x900)==expected,"FNSTSW m16 behind a multiply stored the wrong status");
+        check((m.word(0x910)&0xfdff)==0x3820,"FNSTSW AX behind a second multiply read the wrong status");
+    }
+}
+
 // A denormal operand goes through the normalizing stage; a normal one
 // issued with nothing ahead of it skips that stage. Both orders, back to
 // back, give the same products.
@@ -593,6 +620,7 @@ int main(int argc, char** argv) {
         check_trig_snapshot();
         check_store_forwarding();
         check_denormal_operands();
+        check_status_store();
         check_compare_and_stack();
         check_quake_mask_precision();
         check_quake_mask_overlap();
