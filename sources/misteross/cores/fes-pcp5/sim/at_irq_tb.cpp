@@ -701,7 +701,8 @@ void paged_scalar_excursion() {
     // The high-clock profile stages the sequencer's packet and operands.
     check(retired_at[shift]-retired_at[shift-1]==(m.cpu.high_clock ? 4u : 2u),
           "a scalar instruction waited for execute to stand empty or for its packet");
-    check(retired_at[shift+1]-retired_at[shift]==4,"the fast engine resumed late after a scalar instruction");
+    check(retired_at[shift+1]-retired_at[shift]==(m.cpu.high_clock ? 4u : 3u),
+          "the fast engine resumed late after a scalar instruction");
 }
 // A scalar instruction directly behind stores reads what they wrote, and
 // one behind a faulting load is not run.
@@ -770,6 +771,27 @@ void paged_store_into_scalar(unsigned pad, bool alias) {
     for (unsigned clock=0;clock<600 && !m.cpu.stopped;++clock) m.tick();
     check(m.cpu.stopped && m.cpu.stop_reason==1 && m.cpu.pc==start+code.size()-1 && m.dword(0x7000)==0x105,
           "the scalar sequencer ran an instruction older than the store into it");
+}
+// The scalar instruction reloads CR3 after the code page's entry has moved:
+// the fast engine resumes in the page the new translation names.
+void paged_resume_after_flush(unsigned pad) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000;
+    paged_packet_entry(m,start);
+    m.put_dword(0xa028,0xa063);                          // the page table at its own address
+    std::vector<uint8_t> code;
+    for (unsigned n=0;n<pad;++n) code.push_back(0x90);
+    code.insert(code.end(),{0xc7,0x05,0x0c,0xa0,0,0,0x63,0xb0,0,0,  // MOV dword [A00Ch],B063h
+                            0x0f,0x20,0xd8,0x0f,0x22,0xd8});        // MOV EAX,CR3; MOV CR3,EAX
+    const unsigned after=code.size();
+    code.insert(code.end(),{0xbb,1,0,0,0,0xf4});         // MOV EBX,1; HLT
+    std::copy(code.begin(),code.end(),m.ram.begin()+start);
+    const std::vector<uint8_t> moved={0xbb,2,0,0,0,0xf4};
+    std::copy(moved.begin(),moved.end(),m.ram.begin()+0xb000+after);
+    for (unsigned clock=0;clock<800 && !m.cpu.stopped;++clock) m.tick();
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && m.cpu.pc==start+code.size()-1 && m.reg(3)==2,
+          "the fast engine resumed in the page an older translation named");
 }
 // The scalar instruction stores into the instruction the fast engine
 // resumes at, through its own address or an alias of its page.
@@ -2844,6 +2866,7 @@ int main() {
         paged_target_stores();
         paged_load_behind_branch();
         paged_scalar_excursion();
+        for (unsigned pad=0;pad<16;++pad) paged_resume_after_flush(pad);
         for (unsigned pad=0;pad<20;++pad) for (bool alias : {false,true}) paged_store_into_scalar(pad,alias);
         for (unsigned pad=0;pad<4;++pad) paged_scalar_behind_memory(pad);
         for (unsigned pad=0;pad<20;++pad) for (bool alias : {false,true}) paged_scalar_store_ahead(pad,alias);

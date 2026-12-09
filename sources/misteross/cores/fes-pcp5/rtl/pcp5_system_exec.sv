@@ -97,6 +97,9 @@ module pcp5_system_exec (
                            |to_code_end[31:5] ? 6'd32 :
                            {1'b0,to_code_end[4:0]} + 6'd1;
     logic front_claimed, flat_start, flat_finish, flat_pair, flat_fp, integer_busy, fp_owner;
+    // The fast engine resumes on the clock a reclaimed instruction retires,
+    // rather than a clock later when the scalar sequencer reports it.
+    wire resume = handoff || handoff_next;
     // A REP MOVSD admission in the fast engine. It claims no head, and the
     // registers it owns are architectural only once it has written them back.
     logic string_plain, string_plain_q, string_busy, string_partial;
@@ -288,11 +291,28 @@ module pcp5_system_exec (
 
     // Invalidation can precede completion by several cycles. Drop the
     // unissued head immediately without tearing down a claimed operand.
+`ifdef PCP5_HIGH_CLOCK
+    wire resume_head = 1'b0;
+`else
+    // The fast engine resumes at the instruction the window already shows
+    // the scalar sequencer, so that is its head on its first clock.
+    wire resume_head = !flat_active && resume;
+`endif
+    wire [32:0] to_resume_end = {1'b0,cs_limit} - {1'b0,handoff_pc};
+    wire [4:0] resume_room = to_resume_end[32] ? 5'd0 : |to_resume_end[31:4] ? 5'd16 : to_resume_end[4:0] + 5'd1;
     always_ff @(posedge clk) begin
-        if (reset || !flat_active || reclaim) begin
+        if (reset || reclaim || (!flat_active && !resume_head)) begin
             head_valid <= 0;
             front_claimed <= 0;
             if (reset) head_length <= 4'd1;
+        end else if (!flat_active) begin
+            front_claimed <= 0;
+            head_valid <= !front_block && !fetch_invalidate && live_counts[0] != 0;
+            head_eip <= handoff_pc;
+            head_bytes <= insn_window[127:0];
+            head_count <= live_counts[0];
+            head_room <= resume_room;
+            head_length <= live_lengths[0];
         end else begin
             if (flat_finish) front_claimed <= 0;
             else if (flat_start) front_claimed <= 1;
@@ -361,9 +381,6 @@ module pcp5_system_exec (
             flat_fault_code <= bounded_operand_fault ? 4'd0 : fault_code;
         end
     end
-    // The fast engine resumes on the clock a reclaimed instruction retires,
-    // rather than a clock later when the scalar sequencer reports it.
-    wire resume = handoff || handoff_next;
     always_ff @(posedge clk) begin
         if (reset || reclaim) flat_active <= 0;
         else if (resume) flat_active <= 1;
