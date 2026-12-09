@@ -101,8 +101,7 @@ module fes_holly_plod_setup (
     always_comb begin
         emax=0;hi=q[0];lo=q[0];allow=1;
         for(int i=0;i<3;i++) begin
-            if(abs28($signed(dx[i]))>emax)emax=abs28($signed(dx[i]));
-            if(abs28($signed(dy[i]))>emax)emax=abs28($signed(dy[i]));
+            emax |= abs28($signed(dx[i])) | abs28($signed(dy[i]));
             if(q[i]>hi)hi=q[i];
             if(q[i]<lo)lo=q[i];
             iu[i]=12'((19'($signed(u[i]))+19'sd8)>>>4);
