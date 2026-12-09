@@ -133,9 +133,14 @@ func TestCatalogTransitionPruneErrorDoesNotFailApplyOrBreakJournal(t *testing.T)
 		writeRetentionRecord(t, f.manager, uint64(i), retentionID(i), testFactoryID, 21, "")
 	}
 	removeCalls := 0
-	f.manager.removeAll = func(string) error {
+	failFirstRemoval := true
+	f.manager.removeAll = func(path string) error {
 		removeCalls++
-		return errors.New("injected remove failure")
+		if failFirstRemoval {
+			failFirstRemoval = false
+			return errors.New("injected remove failure")
+		}
+		return os.RemoveAll(path)
 	}
 	f.set(21, "before apply")
 	op := f.operation("a", testCandidateID)
@@ -161,6 +166,10 @@ func TestCatalogTransitionPruneErrorDoesNotFailApplyOrBreakJournal(t *testing.T)
 	f.recovering(op)
 	if err := f.manager.Recover(context.Background(), op, op.Previous); err != nil {
 		t.Fatalf("Recover failed after pruning: %v", err)
+	}
+	retired, err := os.ReadDir(filepath.Join(f.repo.root, "catalog-transition-retired"))
+	if err != nil || len(retired) != 0 {
+		t.Fatalf("retired transition retry left %d entries, err=%v", len(retired), err)
 	}
 	if err := complete(f.repo, op, "recovering", "recovered", "injected recovery"); err != nil {
 		t.Fatal(err)

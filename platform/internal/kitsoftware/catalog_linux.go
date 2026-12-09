@@ -471,6 +471,29 @@ func (m *CatalogTransitions) prune() error {
 	if removeAll == nil {
 		removeAll = os.RemoveAll
 	}
+	// A prior prune may have renamed an eligible operation out of the journal
+	// and then failed partway through removal. Retry those private, ID-named
+	// directories on every later successful prune so they cannot strand large
+	// snapshots indefinitely.
+	retiredEntries, err := os.ReadDir(retiredRoot)
+	if err != nil {
+		return err
+	}
+	for _, entry := range retiredEntries {
+		if !software.ValidID(entry.Name()) || !entry.IsDir() || entry.Type()&os.ModeSymlink != 0 {
+			return errors.New("foreign retired catalog transition entry")
+		}
+		path := filepath.Join(retiredRoot, entry.Name())
+		if _, err := catalogDirectoryIdentity(path); err != nil {
+			return err
+		}
+		if err := removeAll(path); err != nil {
+			return fmt.Errorf("remove previously retired catalog transition %s: %w", entry.Name(), err)
+		}
+		if err := catalogSyncDirectory(retiredRoot); err != nil {
+			return err
+		}
+	}
 	for _, record := range records {
 		id := record.Request.ID
 		if keep[id] {
