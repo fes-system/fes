@@ -79,7 +79,9 @@ module fes_x87_core #(
     logic fast_valid, slow_valid, slow_ready;
     logic accept, is_slow, dispatch_valid, encoded_valid, normalized_valid;
     logic normalized_slow, slow_reserved;
-    if (NORMAL_BYPASS && !SHORT_NORMALIZE) $error("NORMAL_BYPASS needs SHORT_NORMALIZE");
+    if (NORMAL_BYPASS && !SHORT_NORMALIZE) begin : g_bypass_needs_short
+        $error("NORMAL_BYPASS needs SHORT_NORMALIZE");
+    end
     // The data takes the bypass whenever the capture stage is empty; only
     // the valid bits see the request itself.
     wire bypass_open = NORMAL_BYPASS && !dispatch_valid;
