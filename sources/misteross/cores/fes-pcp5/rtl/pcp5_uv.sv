@@ -97,6 +97,9 @@ module pcp5_uv #(
         // Clocks the Pentium spends beyond the first, alone in U and with
         // its operand in the cache.
         logic [1:0] extra;
+        // A 66h or 0Fh prefix, which the Pentium decodes in a clock of its
+        // own; the 0Fh of a near Jcc excepted.
+        logic prefixed;
         logic [7:0] reads;
         logic [3:0] cc;
     } decoded_t;
@@ -468,6 +471,7 @@ module pcp5_uv #(
             d.len = d.len + immediate_bytes;
         end
         if (operand_prefix) d.len = d.len + 1'b1;
+        d.prefixed = operand_prefix || (op == 8'h0f && d.op != JCC);
         // Not pairable on the Pentium: these operations, an instruction with
         // both a displacement and an immediate, and TEST with an immediate
         // unless it tests the accumulator in a register.
@@ -664,6 +668,10 @@ module pcp5_uv #(
     initial for (int i = 0; i < 512; i++) begin direction_at_pc[i] = 2'd1; direction_at_x[i] = 2'd1; end
     logic [31:0] pc_next, x_pc_next;
     logic [1:0] pc_counter_q, x_counter_q, written_counter;
+    // The Pentium hides a prefix's decode clock behind an instruction of
+    // more than one clock, or any stall, among the two before it (PENTOPT
+    // section 13). Charge it only when both entered on successive clocks.
+    logic entered_last, entered_before;
     logic direction_write, pc_written, x_written;
     wire [1:0] pc_counter = pc_written ? written_counter : pc_counter_q;
     wire [1:0] x_counter = x_written ? written_counter : x_counter_q;
@@ -782,6 +790,7 @@ module pcp5_uv #(
                 (memory_in_v ? address_reads(v) : 8'd0);
         hazard = x_valid && !x_wrong && |(x_writes & reads);
         issue = !reset && !held && !advance_external && !stopped &&
+                !(u.prefixed && entered_last && entered_before) &&
                 {1'b0,u.len} <= insn_count && u.supported && !hazard &&
                 (!x_valid || x_wrong || (x_issue_done && !x_control));
         // The second load's address must be final.
@@ -920,6 +929,8 @@ module pcp5_uv #(
             x_store <= 0;
             x_tail <= 0;
             x_extra <= 0;
+            entered_last <= 0;
+            entered_before <= 0;
             d_esp <= 0;
             for (int i = 0; i < 8; i++) gpr[i] <= 0;
         end else begin
@@ -936,6 +947,8 @@ module pcp5_uv #(
                 x_gap <= 0;
                 x_store <= 1;
             end
+            entered_last <= enter;
+            if (enter) entered_before <= entered_last;
             if (enter) x_extra <= u.extra;
             else if (!x_live) x_extra <= 0;
             else if (x_counting) x_extra <= x_extra - 1'b1;
