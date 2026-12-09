@@ -86,8 +86,10 @@ AICA dry mixer through a stereo rate converter and the DE25 HDMI I²S
 serializer. The mixer-visible configuration words are mirrored into two
 byte RAMs, so feeding the mixer does not add a read port to the full
 ARM/G2 scratch RAM. Wave samples still use the board SDRAM controller.
-The audio PLL uses the same physical 50 MHz reference as the unchanged
-200/100 MHz machine PLL. Only the Dreamcast sidecar drives the audio pins.
+The dry audio diagnostic uses the same physical 50 MHz reference as the
+200/100 MHz machine PLL. The fixed wet profile described below uses the
+board's separate `CLOCK1_50` reference for the same nominal 12.288 MHz audio
+PLL. Only the Dreamcast sidecar drives the audio pins.
 The diagnostic SDC places a 10 ns flight bound on the 32 held PCM bits
 and three first-stage control paths between Holly and the audio PLL.
 It leaves the receiving-domain stages and downstream PLL reset recovery
@@ -710,6 +712,15 @@ and the stock AICA trace. Do not combine it with individual design selectors.
 The profile has its own build identity and does not change ordinary `--wip`.
 Only `build` can export a private WIP package. It runs the existing managed
 source, timing, async input, reset and HDMI reviews, plus fitted wet mixer
-routes, reset roles, SDRAM, wave CDC and PVR reset-copy checks. Package admission
-binds those checks to the exact build record and RBF. Project/synthesis output
-and the previous diagnostic fit cannot qualify this profile for the kit.
+routes, reset roles, SDRAM, wave CDC and PVR reset-copy checks. The fixed wet
+layout keeps the video PLL at `IOPLL_X63_Y0_N91` and places the audio PLL at
+`IOPLL_X106_Y53_N346` off `CLOCK1_50`, outside the HPS I/O bank. Neither change
+alters the SH-4 or Holly clock target or audio crossing bounds.
+
+Wet package admission also checks the HPS-first compatibility of the exact
+compiled phase pair. The Quartus assembler and native PFG must report the
+board baseline HPS I/O hash. The conversion receipt and assembler checksum
+bind the phase files to the same fitted SOF whose timing was reviewed. PFG
+must also report an intact fabric payload. This is a package check, not a
+flash, boot-image change or claim of kit acceptance. Project/synthesis output
+and a private placement fit cannot qualify a package for the kit.

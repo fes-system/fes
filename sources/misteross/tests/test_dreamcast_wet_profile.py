@@ -73,7 +73,8 @@ class DreamcastWetProfileTests(unittest.TestCase):
         envelope = dict(format=2, toolchain="quartus", repository="https://github.com/fes-system/fes.git",
                         revision="1"*40, source_path="sources/misteross", abi_definition=abi,
                         abi_definition_sha256=sha256((managed.ROOT / abi).read_bytes()).hexdigest(),
-                        dependencies={}, tools={"quartus": "fixture"},
+                        dependencies={}, tools={name: "Version 26.3.0 Build 114 fixture sha256:" + h * 64
+                                                for name, h in (("quartus", "0"), ("pfg", "1"), ("pfg_native", "2"))},
                         parameters={"hps_initialization": "HPS FIRST", "linux_dma": True})
         flags = {key: True for key in managed.WET_WIP_FLAGS}
         with patch.object(managed.menu, "create_build_record", return_value=json.dumps(envelope)):
@@ -86,6 +87,7 @@ class DreamcastWetProfileTests(unittest.TestCase):
             self.assertEqual(baseline["source_inputs"], fixed["source_inputs"])
             self.assertEqual(baseline["parameters"] | {
                 managed.WET_WIP_KEY: managed.WET_WIP_PROFILE,
+                "dreamcast_hps_io_compatibility": managed.signoff.wet_hps_compat.POLICY,
                 DREAMCAST_WET_REVIEW_ROLE_KEY: DREAMCAST_WET_REVIEW_ROLE_V1,
             }, fixed["parameters"])
             self.assertNotIn(DREAMCAST_WET_REVIEW_ROLE_KEY, baseline["parameters"])
@@ -111,7 +113,22 @@ class DreamcastWetProfileTests(unittest.TestCase):
             seal = {"record_sha256": sha256(request).hexdigest(), "payload_sha256": sha256(payload.read_bytes()).hexdigest(),
                     "proof_policies": policy}
             timing = {"package_timing_admission": True, "async_input_review": {"dreamcast_sidecar_review": {"wet_fit": seal}}}
+            with self.assertRaisesRegex(ValueError, "missing fitted receipt"):
+                managed.signoff.require_wet_admission(fixed, timing, payload, wip=True, live_video=True)
+            hps = managed.signoff.wet_hps_compat
+            proof = {"policy": hps.POLICY, "hps_io_hash": hps.TARGET, "quartus_version": "26.3.0 Build 114",
+                     "quartus_pfg_sha256": {"launcher": "1" * 64, "native": "2" * 64},
+                     "record_sha256": seal["record_sha256"], "artifacts": dict.fromkeys(hps.ARTIFACTS, "3" * 64),
+                     "reports": dict.fromkeys(hps.LOGS, "4" * 64)}
+            proof["artifacts"][hps.CORE] = seal["payload_sha256"]
+            seal["hps_io_compatibility"] = proof
             managed.signoff.require_wet_admission(fixed, timing, payload, wip=True, live_video=True)
+            for field, value in (("hps_io_hash", "e" * 64), ("record_sha256", "e" * 64)):
+                previous = proof[field]
+                proof[field] = value
+                with self.subTest(field=field), self.assertRaisesRegex(ValueError, "HPS I/O compatibility"):
+                    managed.signoff.require_wet_admission(fixed, timing, payload, wip=True, live_video=True)
+                proof[field] = previous
             revised_sources = fixed["source_inputs"] | {
                 "boards/de25nano/dreamcast/wet_reset.py": "9" * 64,
             }

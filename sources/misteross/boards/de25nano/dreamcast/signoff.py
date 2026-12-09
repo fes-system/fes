@@ -13,7 +13,7 @@ import stat
 import subprocess
 
 from boards.de25nano.dreamcast import (
-    audio, audio_signoff, build, wet_pvr_reset, wet_reset, wet_routes_signoff, wet_sdram,
+    audio, audio_signoff, build, wet_hps_compat, wet_pvr_reset, wet_reset, wet_routes_signoff, wet_sdram,
 )
 from boards.de25nano.package.export_core_package import encode_build_record
 from boards.de25nano.scanout import async_inputs as a, machine_findings, video_outputs
@@ -1035,6 +1035,8 @@ def review_findings(drc, loads, pvr_endpoints, *, wet_endpoints=()):
 
 
 AICA_WET_WRAPPERS = {
+    'golden_top.v': 'd5a79e410e65e0c97bee37a70c618442a9e1f87875f3bbb75ff18a792e839056',
+    'dreamcast/de25nano_dreamcast.sv': '2d9f52aab1af4fb8a8a593fe7234303483f605e4c949eb73b5449bce300f938e',
     # Generated wrapper with the selected G2/PCM/ARM and wave service wiring.
     'dreamcast/fes_de25_dreamcast_system.sv': 'e010f63d828421da2d154b39923634ae83af6634cad5c5920a064fdfe3cd03f2',
     'dreamcast/fes_holly_texture.sv': build.holly_gouraud.SAMPLER_SHA256,
@@ -1064,6 +1066,7 @@ def record_wet_profile(record):
         return False
     selected = {
         WET_WIP_KEY: WET_WIP_PROFILE, 'seed': WET_WIP_SEED, 'cpu_clock_hz': 200_000_000,
+        'dreamcast_hps_io_compatibility': wet_hps_compat.POLICY,
         'holly_clock_hz': 100_000_000, 'dreamcast_aica_wet_dsp': 'experimental-g2-wet-v1',
         'dreamcast_aica_wave_service': 'experimental-open-dma-v1',
         'dreamcast_gdrom_snapshot_storage': build.GDROM_SNAPSHOT_STORAGE,
@@ -1124,6 +1127,7 @@ def require_wet_admission(record, timing, payload, *, wip, live_video):
             seal.get('payload_sha256') == a.sha(payload) and
             seal.get('proof_policies') == {name: helper.POLICY for name, helper in wet_review_jobs().items()},
             'fixed wet WIP profile has no fitted package admission for this record and payload')
+    wet_hps_compat.verify_payload(seal.get('hps_io_compatibility'), encode_build_record(record), payload)
 
 
 def verify_audio_sources(project, source_inputs):
@@ -2498,6 +2502,10 @@ def collect(directory, review, quartus_sta):
     if audio_receipt is not None:
         receipt['audio_receipt_sha256'] = audio_receipt
     if wet:
+        canonical = (directory.parent / 'build-inputs.json').read_bytes()
+        wet_hps_compat.collect(directory / 'combined/hps', output / 'hps-io-compatibility',
+                               tool.with_name('quartus_pfg'), canonical)
+        receipt['hps_io_compatibility_sha256'] = a.sha(output / 'hps-io-compatibility/receipt.json')
         receipt['wet_receipts_sha256'] = collect_wet(directory, output, tool)
         if controller is not None:
             receipt['controller_ready_sha256'] = collect_controller_proof(directory, output / 'controller-ready',
@@ -2531,6 +2539,14 @@ def verify(directory, review):
                                                   pvr, trace_buses, wet=wet),
             'fit, tool or command changed')
     require(('wet_receipts_sha256' in receipt) == wet, 'missing or unexpected native wet proofs')
+    require(('hps_io_compatibility_sha256' in receipt) == wet,
+            'missing or unexpected native HPS I/O compatibility proof')
+    hps_io_compatibility = None
+    if wet:
+        canonical = (directory.parent / 'build-inputs.json').read_bytes()
+        hps_io_compatibility = wet_hps_compat.verify_fitted(directory / 'combined/hps',
+            output / 'hps-io-compatibility', tool.with_name('quartus_pfg'), canonical,
+            receipt_sha256=receipt['hps_io_compatibility_sha256'])
     aica_audio = 'audio_sources_sha256' in receipt['bindings']
     require(('audio_receipt_sha256' in receipt) == aica_audio, 'missing or unexpected native audio proof')
     aica_sdram = 'sdram_constraints_sha256' in receipt['bindings']
@@ -2607,5 +2623,6 @@ def verify(directory, review):
             **({'aica_sdram_worst_slack_ns': sdram_timing(reports)} if dry_sdram else {}),
             **({'wet_fit': {'record_sha256': fit['fit']['build_record_sha256'],
                             'payload_sha256': fit['fit']['artifacts']['linux-boot.core.rbf'],
-                            'proof_policies': {role: value['policy'] for role, value in wet_proofs.items()}},
+                            'proof_policies': {role: value['policy'] for role, value in wet_proofs.items()},
+                            'hps_io_compatibility': hps_io_compatibility},
                 'wet_proofs': wet_proofs} if wet else {})}

@@ -36,7 +36,8 @@ class InputIdentityTests(unittest.TestCase):
                 self.assertNotEqual(before['identities']['record'], after['identities']['record'])
 
     def test_dreamcast_postfit_review_does_not_move_the_v2_build_id(self):
-        review_paths = ('boards/de25nano/dreamcast/signoff.py', 'boards/de25nano/dreamcast/signoff.tcl')
+        review_paths = ('boards/de25nano/dreamcast/signoff.py', 'boards/de25nano/dreamcast/signoff.tcl',
+                        'boards/de25nano/dreamcast/wet_hps_compat.py')
         design_paths = ('boards/de25nano/dreamcast/bank-b-ready.sdc',
                         'boards/de25nano/dreamcast/managed.py',
                         'cores/fes-common/rtl/holly/fes_holly_bin.sv')

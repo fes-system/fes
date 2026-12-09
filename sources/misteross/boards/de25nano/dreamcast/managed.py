@@ -36,6 +36,10 @@ GAPC_RECORD_KEY = "dreamcast_gapc_diagnostic"
 GAPC_AV_PLL_KEY = "dreamcast_gapc_audio_pll_sha256"
 WET_WIP_KEY = signoff.WET_WIP_KEY
 WET_WIP_PROFILE = signoff.WET_WIP_PROFILE
+WET_AUDIO_PLL_SITES = {
+    "fes_video_inst|video_clock|iopll_0|tennm_ph2_iopll": "IOPLL_X63_Y0_N91",
+    "dreamcast_guest|guest_audio|audio_clock|iopll_0|tennm_ph2_iopll": "IOPLL_X106_Y53_N346",
+}
 WET_WIP_SEED = signoff.WET_WIP_SEED
 WET_WIP_FLAGS = (
     "wip", "gdrom", "live_video", "native_aica", "aica_sdram", "aica_audio",
@@ -233,6 +237,7 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
         fields["parameters"][GAPC_RECORD_KEY] = dreamcast.GAPC_PROFILE
     if wet_wip_profile is not None:
         fields["parameters"][WET_WIP_KEY] = wet_wip_profile
+        fields["parameters"]["dreamcast_hps_io_compatibility"] = signoff.wet_hps_compat.POLICY
         fields["parameters"][DREAMCAST_WET_REVIEW_ROLE_KEY] = DREAMCAST_WET_REVIEW_ROLE_V1
     return encode_build_record(with_identities(fields, root=ROOT, policy=DESIGN_V2))
 
@@ -856,7 +861,8 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
                                        holly_stream_reciprocal=holly_stream_reciprocal,
                                        holly_gouraud_reciprocal=holly_gouraud_reciprocal,
                                        gdrom_copy_publish_storage=gdrom_copy_publish_storage,
-                                       aica_live_trace_ram=aica_live_trace_ram)
+                                       aica_live_trace_ram=aica_live_trace_ram,
+                                       **({"wet_audio_ref": True} if wet_wip_profile is not None else {}))
     inputs = (staging / "inputs.json").read_bytes()
     build_id = (package_build_id or icache_validity_build_id or gapc_build_id or
                 holly_gouraud_build_id or gdrom_copy_publish_build_id or aica_live_trace_build_id or
@@ -904,8 +910,10 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
             top = scanout.replace_once(top, f".{pin}({pin})", f".{pin}()")
         audio_status = {name: "dreamcast_" + name for name in audio.STATUS}
     sidecar = "".join(f'    (* keep = "true" *) wire {net};\n' for net in audio_status.values())
+    clock_connection = {"CLOCK1_50": "CLOCK1_50"} if wet_wip_profile is not None else {}
     sidecar += dreamcast.instance(dreamcast.PROJECT, "dreamcast_guest",
-                                   {**{name: name for name in ports | media}, **video, **audio_status})
+                                   {**clock_connection, **{name: name for name in ports | media},
+                                    **video, **audio_status})
     top_path.write_text(scanout.replace_once(top, "\nendmodule", "\n" + sidecar + "\nendmodule"))
     qsf_path = project / "golden_top.qsf"
     qsf = scanout.replace_once(qsf_path.read_text(), "set_global_assignment -name SEED 1\n",
@@ -961,7 +969,11 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
         shutil.copyfile(dreamcast.HERE / audio.CDC_CONSTRAINTS, local / audio.CDC_CONSTRAINTS)
         assignments.append("set_global_assignment -name SDC_FILE dreamcast/" + audio.CDC_CONSTRAINTS)
     assignments.append("set_global_assignment -name SDC_FILE jtag.sdc")
-    qsf_path.write_text(qsf + "\n" + "\n".join(assignments) + "\n")
+    qsf = qsf + "\n" + "\n".join(assignments) + "\n"
+    if wet_wip_profile is not None:
+        qsf = wet_audio_locations(qsf)
+        scanout.managed_fabric_helper(directory).add_wet_audio_reference(project)
+    qsf_path.write_text(qsf)
     shutil.copyfile(local / "fes_sh4_fsca.hex", project / "fes_sh4_fsca.hex")
     if holly_stream_reciprocal:
         # The sampler uses a literal $readmemh basename. Quartus runs in project.
@@ -1150,6 +1162,29 @@ def gapc_presyn_files(project, qsf):
 
 
 
+def wet_audio_locations(qsf, *, staged=False):
+    for pin in ('set_location_assignment PIN_V16  -to CLOCK1_50',
+                'set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to CLOCK1_50',
+                'set_global_assignment -name HPS_INITIALIZATION "HPS FIRST"'):
+        if qsf.splitlines().count(pin) != 1:
+            raise ValueError("the wet audio reference requires the stock V16 and HPS-first assignments")
+    ref_locs = re.findall(r"""(?m)^[ \t]*set_location_assignment[ \t]+(\S+)[ \t]+-to[ \t]+['"{]?CLOCK1_50['"}]?[ \t]*$""", qsf)
+    if ref_locs != ["PIN_V16"]:
+        raise ValueError("the wet audio reference has conflicting CLOCK1_50 locations")
+    for atom, site in WET_AUDIO_PLL_SITES.items():
+        assignment = f"set_location_assignment {site} -to {{{atom}}}"
+        matches = [line.strip() for line in qsf.splitlines() if
+                   re.match(r"[ \t]*set_location_assignment[ \t]", line) and
+                   (atom in line or re.search(r"\b" + site + r"\b", line))]
+        if matches != ([assignment] if staged else []):
+            raise ValueError("wet PLL location assignment changed or is ambiguous: " + atom)
+    if staged:
+        return qsf
+    return qsf + "\n# Keep video outside the HPS I/O bank and move audio to CLOCK1_50.\n" + "".join(
+        f"set_location_assignment {site} -to {{{atom}}}\n"
+        for atom, site in WET_AUDIO_PLL_SITES.items())
+
+
 def verify_wet_wip_inputs(project, fields):
     """Bind the profile selection and stock trace across the native stages."""
     inputs = json.loads((project.parent / "inputs.json").read_text())
@@ -1161,6 +1196,7 @@ def verify_wet_wip_inputs(project, fields):
             inputs["scanout"].get("build_id") != identity or
             re.findall(r"^set_instance_parameter_value fes_scanout BUILD_ID (\S+)$", tcl, re.M) != ["0x" + identity]):
         raise ValueError("wrong fixed wet WIP profile staging identity")
+    wet_audio_locations((project / "golden_top.qsf").read_text(), staged=True)
     trace = dreamcast.aica_live_trace
     verify_aica_live_trace_inputs(project, fields)
     signoff.verify_reviewed_source(project, "dreamcast/" + trace.RTL, trace.RAW_SHA256)
@@ -1199,6 +1235,12 @@ def build(args, scanout, archive, output):
     with dreamcast.quartus_lease("pro", label="de25-dreamcast-managed"), ExitStack() as scratch:
         home = scratch.enter_context(TemporaryDirectory(prefix="dreamcast-build-home-", dir=output.parent))
         tools, identities = menu.authenticate_tools(scanout, args.quartus_root)
+        if wet:
+            pfg = signoff.wet_hps_compat.pfg_digests(tools["pfg"])
+            quartus_version, launcher_digest = identities["pfg"].rsplit(" sha256:", 1)
+            if pfg["launcher"] != launcher_digest:
+                raise ValueError("the wet PFG launcher changed after toolchain authentication")
+            identities["pfg_native"] = quartus_version + " sha256:" + pfg["native"]
         synthesis = tools["quartus"].with_name("quartus_syn") if args.action == "synth" else None
         if args.gapc_diagnostic:
             synthesis_sha = authenticate_gapc_synthesis(synthesis, identities["quartus"])
@@ -1268,7 +1310,9 @@ def build(args, scanout, archive, output):
             version = identities["quartus"].split(" sha256:")[0]
             hps.run_logged([tools["qsys"], "--quartus-project=golden_top", "--script=dreamcast/prepare-emif.tcl"],
                            local.parent, output / "emif-generation.log")
-            scanout.generate(selected, combined, hps, display, tools["quartus"], version, extra_reset_sdcs=RESET_SDCS)
+            managed_clock_options = {"wet_audio_ref": True} if wet else {}
+            scanout.generate(selected, combined, hps, display, tools["quartus"], version,
+                             extra_reset_sdcs=RESET_SDCS, **managed_clock_options)
             if wet_wip_profile is not None:
                 verify_wet_wip_inputs(local.parent, fields)
             verify_mmu_cam_inputs(local.parent, fields)
@@ -1378,7 +1422,8 @@ def build(args, scanout, archive, output):
                 }, indent=2, sort_keys=True) + "\n")
                 return
             prefit_qsf = qsf_path.read_bytes() if wet else None
-            scanout.compile_project(selected, hps, display, tools["quartus"], extra_reset_sdcs=RESET_SDCS)
+            scanout.compile_project(selected, hps, display, tools["quartus"],
+                                    extra_reset_sdcs=RESET_SDCS, **managed_clock_options)
             if wet:
                 verify_wet_wip_inputs(local.parent, fields)
                 verify_mmu_cam_inputs(local.parent, fields)
@@ -1418,6 +1463,10 @@ def build(args, scanout, archive, output):
         if (menu.require_clean_source(ROOT, pinned_inputs=(RECIPE, menu.ABI)) != (repository, revision) or
                 build_record(*record_args, **record_options) != record):
             raise ValueError("Dreamcast build source changed during fitting")
+        if wet:
+            _, _, expected_pfg = signoff.wet_hps_compat.tool_identities(record)
+            if signoff.wet_hps_compat.pfg_digests(tools["pfg"]) != expected_pfg:
+                raise ValueError("the wet PFG executable changed before package export")
         payload = output / "core.rbf"
         shutil.copyfile(selected / "combined/hps/linux-boot.core.rbf", payload)
         proof = {"timing": timing} if wet else {}

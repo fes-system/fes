@@ -55,13 +55,13 @@ PACKAGING_INPUTS = frozenset({
     # no source bytes to a compiler, so it cannot change what is built.
     'boards/de25nano/scanout/async_inputs.py',
 })
-# The managed Dreamcast recipe uses this pair to validate input hashes and
-# collect/review reports on a private copy of a completed fit. The Tcl is
-# used only for the post-fit STA queries. Neither file generates compiler
-# inputs or changes fitted constraints. Keep both in the full source record.
+# These Dreamcast checkers only inspect completed fits and configuration
+# artifacts. They generate no compiler inputs or fitted constraints. Keep
+# all of them in the full source record without changing the hardware ID.
 V2_PACKAGING_INPUTS = frozenset({
     'boards/de25nano/dreamcast/signoff.py',
     'boards/de25nano/dreamcast/signoff.tcl',
+    'boards/de25nano/dreamcast/wet_hps_compat.py',
 })
 # Scoped to records which explicitly select this immutable role table. The
 # same paths were design inputs in already recorded Dreamcast fits.

@@ -716,7 +716,7 @@ def verify_handoff(project, hps, *, split_first_lock=False):
         "runtime_admission": "not-qualified", "global_reset_ownership": "not-qualified"}
 
 
-def generate(output, combined, hps, display, tool, version, *, extra_reset_sdcs=()):
+def generate(output, combined, hps, display, tool, version, *, extra_reset_sdcs=(), wet_audio_ref=False):
     combined.generate(output / "combined", hps, display, tool, version)
     directory = output / "combined/hps"
     if timed_reset_release(json.loads((directory / "inputs.json").read_text())):
@@ -738,7 +738,7 @@ def verify_generated(output, hps, verifier_revision=None, *, extra_reset_sdcs=()
         generation["scanout"]["shared_fifo_resets"] = shared_reset_helper(directory).verify(directory)
     generation["scanout"]["hdmi_inputs"] = verify_hdmi_inputs(directory / "project", inputs, hps)
     if timed_reset_release(inputs):
-        generation["scanout"]["managed_fabric"] = verify_managed_fabric(directory, hps)
+        generation["scanout"]["managed_fabric"] = verify_managed_fabric(directory, hps, wet_audio_ref=wet_audio_ref)
     selected = json.loads((directory / "inputs.json").read_text())["scanout"].get("linux_dma")
     if selected is not None:
         helper = load(directory / "project/fes_mailbox/linux_dma.py", "scanout_generated_linux_dma")
@@ -766,12 +766,14 @@ def managed_fabric_helper(directory):
     return helper
 
 
-def verify_managed_fabric(directory, hps):
+def verify_managed_fabric(directory, hps, *, wet_audio_ref=False):
     inputs = json.loads((directory / "inputs.json").read_text())
     selected = inputs["scanout"].get("linux_dma") or {}
     options = {"window": selected.get("master_ownership") == "scanout+window"}
     if "gdrom_integration_sha256" in inputs.get("dreamcast", {}):
         options["gdrom"] = True
+    if wet_audio_ref:
+        options["wet_audio_ref"] = True
     return managed_fabric_helper(directory).verify_managed_fabric(directory / "project", hps, **options)
 
 
@@ -788,7 +790,7 @@ def shared_reset_helper(directory):
     return helper
 
 
-def compile_project(output, hps, display, tool, *, extra_reset_sdcs=()):
+def compile_project(output, hps, display, tool, *, extra_reset_sdcs=(), wet_audio_ref=False):
     directory = output / "combined/hps"
     inputs = json.loads((directory / "inputs.json").read_text())
     managed_fabric = None
@@ -797,7 +799,7 @@ def compile_project(output, hps, display, tool, *, extra_reset_sdcs=()):
         sharing = shared_reset_helper(directory).verify(directory)
         if json.loads((directory / "generation.json").read_text())["scanout"]["shared_fifo_resets"] != sharing:
             raise ValueError("shared FIFO reset wiring differs from the generated receipt")
-        managed_fabric = verify_managed_fabric(directory, hps)
+        managed_fabric = verify_managed_fabric(directory, hps, wet_audio_ref=wet_audio_ref)
         if json.loads((directory / "generation.json").read_text())["scanout"]["managed_fabric"] != managed_fabric:
             raise ValueError("managed fabric differs from the generated receipt")
     artifact = hps.compile_project(directory, tool)
@@ -808,7 +810,7 @@ def compile_project(output, hps, display, tool, *, extra_reset_sdcs=()):
         sharing = shared_reset_helper(directory).verify(directory)
         if json.loads((directory / "generation.json").read_text())["scanout"]["shared_fifo_resets"] != sharing:
             raise ValueError("compiled shared FIFO reset wiring differs from the generated receipt")
-        managed_fabric = verify_managed_fabric(directory, hps)
+        managed_fabric = verify_managed_fabric(directory, hps, wet_audio_ref=wet_audio_ref)
         if json.loads((directory / "generation.json").read_text())["scanout"]["managed_fabric"] != managed_fabric:
             raise ValueError("compiled managed fabric differs from the generated receipt")
     verify_hdmi_inputs(directory / "project", inputs, hps)

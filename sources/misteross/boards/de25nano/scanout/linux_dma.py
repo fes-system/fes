@@ -274,13 +274,22 @@ def retired_jtag_sdc(original):
     return original.replace(before, b'# Canonical MENU has no fabric JTAG interfaces.\n')
 
 
-def _debug_constraint_receipt(original, derived, *, generated_emif=False):
+def wet_audio_reference_sdc(source):
+    anchor = b"set_time_format -unit ns -decimal_places 3\n"
+    if source.count(anchor) != 1 or b"CLOCK1_50" in source:
+        raise ValueError("wet audio reference SDC anchor changed")
+    return source.replace(anchor, anchor +
+        b"\ncreate_clock -name dreamcast_audio_ref50 -period 20.000 [get_ports CLOCK1_50]\n")
+
+
+def _debug_constraint_receipt(original, derived, *, generated_emif=False, wet_audio_ref=False):
     return {'policy': MANAGED_FABRIC, 'original_file': 'managed-constraints-originals/ghrd_timing.sdc',
             'derived_file': 'project/ghrd_timing.sdc', 'retired_source': 'source ./jtag.sdc',
             'original_sha256': hashlib.sha256(original).hexdigest(),
             'derived_sha256': hashlib.sha256(derived).hexdigest(),
             'retained_jtag_sdc_sha256': JTAG_SDC_SHA256,
-            **({'emif_reference': dict(EMIF_REFERENCE)} if generated_emif else {})}
+            **({'emif_reference': dict(EMIF_REFERENCE)} if generated_emif else {}),
+            **({'dreamcast_audio_reference': 'clock1-50-v1'} if wet_audio_ref else {})}
 
 
 def _generated_emif_sdc(original):
@@ -319,14 +328,31 @@ def retire_managed_jtag_constraints(project):
     return receipt
 
 
-def verify_managed_debug_constraints(project):
+def add_wet_audio_reference(project):
+    review = verify_managed_debug_constraints(project)
+    if 'emif_reference' in review:
+        raise ValueError("the wet Dreamcast audio root requires the canonical managed GHRD SDC")
+    original = (project.parent / 'managed-constraints-originals/ghrd_timing.sdc').read_bytes()
+    derived = wet_audio_reference_sdc(retired_jtag_sdc(original))
+    (project / 'ghrd_timing.sdc').write_bytes(derived)
+    receipt = _debug_constraint_receipt(original, derived, wet_audio_ref=True)
+    (project.parent / 'managed-debug-constraints.json').write_text(json.dumps(receipt, indent=2, sort_keys=True) + '\n')
+    return verify_managed_debug_constraints(project, wet_audio_ref=True)
+
+
+def verify_managed_debug_constraints(project, *, wet_audio_ref=False):
     original = (project.parent / 'managed-constraints-originals/ghrd_timing.sdc').read_bytes()
     receipt = json.loads((project.parent / 'managed-debug-constraints.json').read_text())
     generated_emif = 'emif_reference' in receipt
     derived = _generated_emif_sdc(original) if generated_emif else retired_jtag_sdc(original)
+    if wet_audio_ref:
+        if generated_emif:
+            raise ValueError("the wet Dreamcast audio root cannot override the generated EMIF SDC")
+        derived = wet_audio_reference_sdc(derived)
     if (hashlib.sha256((project / 'jtag.sdc').read_bytes()).hexdigest() != JTAG_SDC_SHA256 or
             (project / 'ghrd_timing.sdc').read_bytes() != derived or
-            receipt != _debug_constraint_receipt(original, derived, generated_emif=generated_emif)):
+            receipt != _debug_constraint_receipt(original, derived, generated_emif=generated_emif,
+                                                 wet_audio_ref=wet_audio_ref)):
         raise ValueError('managed fabric retired JTAG constraint source or receipt changed')
     return receipt
 
@@ -413,7 +439,7 @@ def _managed_parent(data):
             if name.startswith(('fpga2hps_', 'hps2fpga_')) or name in ('fpga2hps', 'hps2fpga')}
 
 
-def verify_managed_fabric(project, hps, *, window=False, gdrom=False):
+def verify_managed_fabric(project, hps, *, window=False, gdrom=False, wet_audio_ref=False):
     """Check the complete graph and actual absence of the disabled interface.
 
     window: the build selected fes.fabric.de25-hps-window, whose master and
@@ -422,13 +448,15 @@ def verify_managed_fabric(project, hps, *, window=False, gdrom=False):
     bridge without adding an ingress into HPS."""
     if window and gdrom:
         raise ValueError('the Dreamcast diagnostic cannot select the standard HPS window')
+    if wet_audio_ref and not gdrom:
+        raise ValueError('the wet audio reference requires managed Dreamcast fabric')
     graph = _managed_fabric_graph(project, hps, window, gdrom)
     top = project / 'qsys_top/synth/qsys_top.v'
     if _managed_parent(top.read_bytes()):
         raise ValueError('managed fabric generated parent retains unused F2H/H2F ports')
     return {**graph, 'unused_f2h_interface': 'disabled and absent',
             'unused_h2f_interface': 'disabled and absent', 'generated_parent_sha256': hps.digest(top),
-            'retired_debug_constraints': verify_managed_debug_constraints(project)}
+            'retired_debug_constraints': verify_managed_debug_constraints(project, wet_audio_ref=wet_audio_ref)}
 
 
 def verify(project, hps, profile):

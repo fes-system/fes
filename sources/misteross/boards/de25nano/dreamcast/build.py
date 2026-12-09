@@ -591,13 +591,19 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     return exposed_core, {**extras, **host, **media}
 
 
-def board_top(directory, core, extras, vendor, *, managed=False, live_video=False, aica_sdram=False, aica_audio=False):
+def board_top(directory, core, extras, vendor, *, managed=False, live_video=False, aica_sdram=False,
+              aica_audio=False, wet_audio_ref=False):
+    if wet_audio_ref and not (managed and aica_audio):
+        raise ValueError("the wet audio reference requires managed Dreamcast audio")
     emif = ports(vendor["EMIF_Qsys/EMIF_Qsys_bb.v"])
     lpddr = dict(re.findall(r"\.(" + PREFIX + r"(?:mem|oct|ref_clk)\w*)\s*\(\s*(LPDDR4B_\w+)\s*\)",
                             vendor["golden_top.v"]))
     if len(lpddr) != 12:
         raise ValueError("FPGA LPDDR4 port map changed")
-    physical = {"CLOCK0_50": ("input", ""), **{pin: emif[name] for name, pin in lpddr.items()}}
+    physical = {"CLOCK0_50": ("input", "")}
+    if wet_audio_ref:
+        physical["CLOCK1_50"] = ("input", "")
+    physical.update({pin: emif[name] for name, pin in lpddr.items()})
     if aica_sdram:
         physical.update(SDRAM_PINS)
     if aica_audio:
@@ -715,10 +721,13 @@ def board_top(directory, core, extras, vendor, *, managed=False, live_video=Fals
             console_ports[name] = name
     if aica_audio:
         text += "".join(wire(name, spec) for name, spec in audio.PCM.items() if name not in audio_status)
-        text += instance(audio.MODULE, "guest_audio", {
+        audio_ports = {
             name: name for name in ("CLOCK0_50", "ninit_done", "clk", *audio.PINS, "pcm_reset", "pcm_valid",
                                     "pcm_left", "pcm_right", "rate_underflow", "rate_overflow")
-        })
+        }
+        if wet_audio_ref:
+            audio_ports["CLOCK0_50"] = "CLOCK1_50"
+        text += instance(audio.MODULE, "guest_audio", audio_ports)
         console_ports.update({name: name for name in audio.PCM})
     text += instance(SYSTEM, "console", {
         **console_ports,
@@ -835,7 +844,7 @@ def icache_validity_record(digest):
 def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=False, native_aica=False,
             aica_sdram=False, hps_boot=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False,
             mmu_cam_m20k=False, icache_validity_tdp=False, holly_stream_reciprocal=False, holly_gouraud_reciprocal=False, gdrom_copy_publish_storage=False,
-            aica_live_trace_ram=False):
+            aica_live_trace_ram=False, wet_audio_ref=False):
     if aica_live_trace_ram and not (managed and board_gdrom and hps_boot and aica_audio and aica_wet_dsp and aica_wave_service):
         raise ValueError("AICA live trace RAM requires the private managed wet wave profile")
     if gdrom_copy_publish_storage and not (managed and board_gdrom and aica_wave_service):
@@ -890,7 +899,8 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
     (directory / "prepare-emif.tcl").write_text(script)
     shutil.copyfile(HERE / "loader-jtag.tcl", directory / "loader-jtag.tcl")
     physical, virtual, media = board_top(directory, core, extras, {key: data.decode() for key, data in vendor_bytes.items()},
-                                  managed=managed, live_video=live_video, aica_sdram=aica_sdram, aica_audio=aica_audio)
+                                  managed=managed, live_video=live_video, aica_sdram=aica_sdram, aica_audio=aica_audio,
+                                  wet_audio_ref=wet_audio_ref)
     files = [PROJECT + ".sv", SYSTEM + ".sv", AXI + ".sv", LOADER + ".sv", PVR_TABLES + ".sv",
              "fes_dreamcast_flash.sv", "fes_de25_top_reset.v", "axil_driver_calibration.sv"]
     if board_gdrom:
