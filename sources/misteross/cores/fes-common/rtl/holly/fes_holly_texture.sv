@@ -127,7 +127,7 @@ module fes_holly_texture (
     logic row_valid, vertical_valid, blend_valid, bilinear_shade_valid;
     logic [31:0] blend_face;
     logic [23:0] blend_offset, shade_offset;
-    logic [55:0] filter_metadata [2];
+    logic [55:0] filter_metadata [4];
     logic [1:0] metadata_write, metadata_read;
     logic [31:0] vertical_row0, vertical_row1;
     logic [5:0] vertical_fraction, vertical_inverse;
@@ -929,8 +929,8 @@ module fes_holly_texture (
     // At most the row and multiply stages have unread shade metadata.
     // Buffer the values rather than copying them through those stages.
     always_ff @(posedge clk) begin
-        if (early_quad_take || (launch_vertical && !quad_tail)) filter_metadata[metadata_write[0]] <= {face, sample_offset};
-        if (advance_blend) {blend_face, blend_offset} <= filter_metadata[metadata_read[0]];
+        if (early_quad_take || (launch_vertical && !quad_tail)) filter_metadata[metadata_write] <= {face, sample_offset};
+        if (advance_blend) {blend_face, blend_offset} <= filter_metadata[metadata_read];
     end
 `ifdef VERILATOR
     assert property (@(posedge clk) disable iff (reset)
