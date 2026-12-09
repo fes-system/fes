@@ -1,0 +1,158 @@
+package catalog
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+)
+
+// agedMediaStore imports with a clock UnusedMediaGrace in the past, so the
+// objects are old enough to collect when the clock moves back to now.
+func agedMediaStore(t *testing.T) (*Store, func()) {
+	t.Helper()
+	s, _ := mediaTestStore(t)
+	now := time.Now()
+	s.clock = func() time.Time { return now.Add(-UnusedMediaGrace - time.Minute) }
+	return s, func() { s.clock = func() time.Time { return now } }
+}
+
+func TestRemoveUnusedMediaKeepsEveryReferenceAndRecentImports(t *testing.T) {
+	ctx := context.Background()
+	s, age := agedMediaStore(t)
+	// A new catalog already holds the historical Coleco seed, used by nothing.
+	base, err := s.MediaStorage(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkg := strings.Repeat("a", 64)
+	importMedia := func(value string) CoreMedia {
+		t.Helper()
+		media, _, err := s.ImportCoreMedia(ctx, []byte(value))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return media
+	}
+	removedTitle := importMedia("removed title cartridge")
+	orphan := importMedia("picked but never used")
+	selected := importMedia("selected cartridge")
+	saved := importMedia("saved program")
+	rom := importMedia("named ROM")
+	expansion := importMedia("expansion card")
+	video := importMedia("video part")
+	setDisk := importMedia("disk two of a set")
+	pending := remoteCacheImport(t, s, "pending remote cassette")
+
+	gone, err := s.CreateCoreMediaEntry(ctx, "Removed", "fes.sms", pkg, "blob", removedTitle.MediaID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry, err := s.CreateCoreMediaEntry(ctx, "Selected", "fes.sms", pkg, "disk", selected.MediaID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.RemoveCoreEntry(ctx, gone.GameID); err != nil {
+		t.Fatal(err)
+	}
+	retained, err := s.CreateCoreEntry(ctx, "Retained SAVE", "fes.zx81", pkg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, statement := range []struct {
+		sql  string
+		args []any
+	}{
+		{`INSERT INTO zx81_saves(game_id,media_id,name,created_at) VALUES (?,?,?,1)`, []any{retained.GameID, saved.MediaID, "S"}},
+		{`INSERT INTO core_entry_roms(game_id,package_id,rom_id,media_id,source_size) VALUES (?,?,?,?,?)`, []any{entry.GameID, pkg, "rom", rom.MediaID, rom.Size}},
+		{`INSERT INTO core_expansions(expansion_id,media_id,shell_package_id) VALUES (?,?,?)`, []any{strings.Repeat("b", 64), expansion.MediaID, pkg}},
+		{`INSERT INTO core_video_parts(part_id,media_id,shell_package_id,profile) VALUES (?,?,?,'direct')`, []any{strings.Repeat("c", 64), video.MediaID, pkg}},
+		{`INSERT INTO core_entry_media_set(game_id,position,media_id,media_name) VALUES (?,2,?,'Disk 2')`, []any{entry.GameID, setDisk.MediaID}},
+	} {
+		if _, err := s.db.ExecContext(ctx, statement.sql, statement.args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.RemoveCoreEntry(ctx, retained.GameID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.CreateRemoteCoreEntry(ctx, "Pending", "fes.zx81", pkg, RemoteCoreEntryOrigin{SourceID: "home", SourceGameID: "pending", MediaID: pending.MediaID}); err != nil {
+		t.Fatal(err)
+	}
+	age()
+	recent := importMedia("imported just now")
+
+	usage, err := s.MediaStorage(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantBytes := base.UnusedBytes + removedTitle.Size + orphan.Size
+	if usage.MediaObjects != base.MediaObjects+10 || usage.UnusedObjects != base.UnusedObjects+2 || usage.UnusedBytes != wantBytes || usage.CatalogBytes <= 0 {
+		t.Fatalf("usage: %+v", usage)
+	}
+	result, err := s.RemoveUnusedMedia(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.DeletedObjects != base.UnusedObjects+2 || result.DeletedBytes != wantBytes || result.Storage.MediaObjects != 8 || result.Storage.UnusedObjects != 0 {
+		t.Fatalf("cleanup: %+v", result)
+	}
+	for _, media := range []CoreMedia{removedTitle, orphan} {
+		if _, err := s.CoreMediaInfo(ctx, media.MediaID); !errors.Is(err, ErrCoreMediaNotFound) {
+			t.Fatalf("%s survived cleanup: %v", media.MediaID, err)
+		}
+	}
+	for _, media := range []CoreMedia{selected, saved, rom, expansion, video, setDisk, pending, recent} {
+		if _, err := s.CoreMediaInfo(ctx, media.MediaID); err != nil {
+			t.Fatalf("%s was removed: %v", media.MediaID, err)
+		}
+	}
+	var chunks int
+	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM core_media_chunks c WHERE NOT EXISTS (SELECT 1 FROM core_media m WHERE m.media_id = c.media_id)`).Scan(&chunks); err != nil || chunks != 0 {
+		t.Fatalf("orphan chunks %d %v", chunks, err)
+	}
+}
+
+func TestReimportRestartsUnusedMediaGrace(t *testing.T) {
+	ctx := context.Background()
+	s, age := agedMediaStore(t)
+	base, err := s.MediaStorage(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	media, _, err := s.ImportCoreMedia(ctx, []byte("picked again"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	age()
+	if _, created, err := s.ImportCoreMedia(ctx, []byte("picked again")); err != nil || created {
+		t.Fatalf("reimport: %v %v", created, err)
+	}
+	result, err := s.RemoveUnusedMedia(ctx)
+	if err != nil || result.DeletedObjects != base.UnusedObjects {
+		t.Fatalf("cleanup removed a fresh reimport: %+v %v", result, err)
+	}
+	if _, err := s.CoreMediaInfo(ctx, media.MediaID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMediaStorageDoesNotReserveWriter(t *testing.T) {
+	s, path := mediaTestStore(t)
+	other, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	tx, err := other.db.BeginTx(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if _, err := s.MediaStorage(ctx); err != nil {
+		t.Fatalf("storage read blocked by writer: %v", err)
+	}
+}

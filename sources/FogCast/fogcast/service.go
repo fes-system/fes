@@ -195,6 +195,9 @@ type Service struct {
 	roots               []catalog.Root
 	rootsByID           map[string]catalog.Root
 	configPath          string
+	// storageDir is the catalog's directory; its volume is the one that
+	// library storage reports. Empty leaves disk space unknown.
+	storageDir          string
 	configWriteMu       sync.Mutex
 	librarySources      []LibrarySourceConfig // guarded by libraryMu
 	targets             []TargetConfig

@@ -26,10 +26,11 @@ type RemoteCacheUsage struct {
 	NextAfter          string              `json:"next_after,omitempty"`
 }
 
+// mediaUnreferenced holds for an object m that nothing in the library uses.
 // A remote origin remains a reference even if the source is removed or the
 // pending selection was consumed. Protect retained SAVE rows explicitly:
 // their FK cascades on deletion and is not a protection against data loss.
-const remoteCacheUnreferenced = `
+const mediaUnreferenced = `
  NOT EXISTS (SELECT 1 FROM core_entries e WHERE e.media_id = m.media_id)
  AND NOT EXISTS (SELECT 1 FROM remote_core_entries r WHERE r.media_id = m.media_id)
  AND NOT EXISTS (SELECT 1 FROM core_entry_roms r WHERE r.media_id = m.media_id)
@@ -67,10 +68,10 @@ func (s *Store) RemoteCassetteCache(ctx context.Context, after string, limit int
 	if err = conn.QueryRowContext(ctx, `SELECT count(*), coalesce(sum(m.size),0)`+base).Scan(&usage.TrackedObjects, &usage.TrackedBytes); err != nil {
 		return usage, err
 	}
-	if err = conn.QueryRowContext(ctx, `SELECT count(*), coalesce(sum(m.size),0)`+base+` WHERE `+remoteCacheUnreferenced).Scan(&usage.ReclaimableObjects, &usage.ReclaimableBytes); err != nil {
+	if err = conn.QueryRowContext(ctx, `SELECT count(*), coalesce(sum(m.size),0)`+base+` WHERE `+mediaUnreferenced).Scan(&usage.ReclaimableObjects, &usage.ReclaimableBytes); err != nil {
 		return usage, err
 	}
-	rows, err := conn.QueryContext(ctx, `SELECT m.media_id, m.size`+base+` WHERE m.media_id > ? AND `+remoteCacheUnreferenced+` ORDER BY m.media_id LIMIT ?`, after, limit+1)
+	rows, err := conn.QueryContext(ctx, `SELECT m.media_id, m.size`+base+` WHERE m.media_id > ? AND `+mediaUnreferenced+` ORDER BY m.media_id LIMIT ?`, after, limit+1)
 	if err != nil {
 		return usage, err
 	}
@@ -128,7 +129,7 @@ func (s *Store) RemoveRemoteCassetteCache(ctx context.Context, ids []string) (re
 	defer tx.Rollback()
 	for _, id := range ids {
 		var size int64
-		query := `SELECT m.size FROM core_media m JOIN remote_cached_media c ON c.media_id = m.media_id WHERE m.media_id = ? AND ` + remoteCacheUnreferenced
+		query := `SELECT m.size FROM core_media m JOIN remote_cached_media c ON c.media_id = m.media_id WHERE m.media_id = ? AND ` + mediaUnreferenced
 		err = tx.QueryRowContext(ctx, query, id).Scan(&size)
 		if errors.Is(err, sql.ErrNoRows) {
 			result.Skipped = append(result.Skipped, id)

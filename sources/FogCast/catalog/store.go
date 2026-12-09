@@ -48,6 +48,15 @@ type Store struct {
 	scanLeaseDirectoryErr  error
 	scanLeaseDirectoryOnce sync.Once
 	memoryScanLease        chan struct{}
+	// clock is time.Now unless a test sets it.
+	clock func() time.Time
+}
+
+func (s *Store) now() time.Time {
+	if s.clock != nil {
+		return s.clock()
+	}
+	return time.Now()
 }
 
 const maxCatalogOpenConnections = 4

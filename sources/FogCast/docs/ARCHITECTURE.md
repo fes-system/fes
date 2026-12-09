@@ -3347,6 +3347,23 @@ provenance stays protected rather than being inferred to be remote-only.
 Cleanup frees catalog database pages for SQLite to reuse; it does not compact
 the database or promise additional filesystem free space.
 
+### Library storage
+
+`GET /api/v1/library/storage` reports the catalog's stored media (objects and
+bytes), the unused share, the catalog file's size and free pages, and the free
+and total bytes of the volume holding the catalog (FESDATA3 on a kit; zero
+where the platform cannot read it). `POST
+/api/v1/library/storage/unused-media/cleanup` removes, in one writer
+transaction, every object that no title, named ROM, expansion, video part,
+disk-set member, saved ZX81 program or remote origin references, whatever its
+provenance, except objects imported in the last 15 minutes. It holds the
+service's lifecycle admission, so it does not interleave with launch
+preparation or title edits in the same host. Removing a title keeps its bytes;
+this is what then frees them. Like remote-cache cleanup, freed pages are reused
+by later imports and the file does not shrink. Tenfoot's Settings → Storage
+calls both routes. Neither is exposed by the paired-launcher or source
+listeners.
+
 ## Persistent kit software releases
 
 The FES base-image `fes-kit-software` supervisor owns the agent, native runtime

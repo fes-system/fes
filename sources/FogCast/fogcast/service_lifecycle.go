@@ -106,6 +106,7 @@ func Open(ctx context.Context, paths Paths, httpClient *http.Client) (*Service, 
 		return fail("configure FogCast target", err)
 	}
 	options := []ServiceOption{WithConfigPath(paths.Config), withTargetClientFactory(targetClientFactory), func(s *Service) {
+		s.storageDir = filepath.Dir(paths.Index)
 		s.closeKitLeases = func(ctx context.Context) error {
 			leaseMu.Lock()
 			defer leaseMu.Unlock()
