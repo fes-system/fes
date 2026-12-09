@@ -1170,7 +1170,8 @@ void x87_instruction_clocks() {
 // Quake's runtime unmasks invalid operations and zero divides, so an x87
 // instruction may hold younger issue. FXCH still pairs behind one that
 // cannot raise anything, and runs alone behind one that holds: here 0/1.5,
-// whose zero dividend is not a normal operand.
+// whose zero dividend is not a normal operand. An FXCH that an integer
+// instruction follows runs alone too, as on the Pentium.
 void x87_fxch_pairs_unmasked() {
     constexpr unsigned any=~0u, alone=~1u;
     const std::vector<X87Step> body{
@@ -1178,6 +1179,8 @@ void x87_fxch_pairs_unmasked() {
         {{0xd9,0x03},any,"FLD m32"}, {{0xd9,0x43,0x04},any,"FLD m32"},
         {{0xd9,0xc9},0,"FXCH paired behind FLD"}, {{0xd8,0xc1},any,"FADD ST,ST1"},
         {{0xd9,0xc9},0,"FXCH paired behind FADD"}, {{0xd9,0x5b,0x10},any,"FSTP m32"},
+        {{0xd9,0xc0},any,"FLD ST0"}, {{0xd9,0xc9},alone,"FXCH before an integer instruction"},
+        {{0x90},any,"NOP"}, {{0xdd,0xd8},any,"FSTP ST0"},
         {{0xd9,0xee},any,"FLDZ"}, {{0xd8,0x33},any,"FDIV m32 of zero"},
         {{0xd9,0xc9},alone,"FXCH behind a holding divide"},
         {{0xd9,0x5b,0x14},any,"FSTP m32"}, {{0xd9,0x5b,0x18},any,"FSTP m32"}};
