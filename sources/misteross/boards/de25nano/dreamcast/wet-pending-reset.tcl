@@ -45,21 +45,32 @@ proc atom_inputs {f role a depth seenVar} {
         if {[llength $x]} {atom_inputs $f $role $b [expr {$depth+1}] seen}
     }
 }
-proc native_atoms {out} {
-    global base copy
+proc native_atoms {out members singleton} {
+    global base
     set f [open [file join $out cmp.tsv] {WRONLY CREAT EXCL}]
     try {
         set found {}
         foreach_in_collection a [get_atom_nodes -matching "$base*"] {
             set name [atom_name $a]
-            if {$name ni [list $base $copy]} {continue}
+            if {$singleton && [atom_type $a] ne "FF"} {continue}
+            if {$name ni $members} {
+                if {$singleton} {error "unreviewed fitted reset FF $name"}
+                continue
+            }
             if {[dict exists $found $name]} {error "ambiguous exact CMP reset atom $name"}
             dict set found $name $a
             emit $f REG $name $a [atom_type $a] [get_atom_node_info -node $a -key LOCATION]
+            if {$singleton} {
+                foreach flag {BOOL_FF_IS_BYPASSED BOOL_IS_LATCH BOOL_IS_TRANSPARENT BOOL_IS_TBFF} {
+                    set value [get_atom_node_info -node $a -key $flag]
+                    emit $f MODE $name $flag $value
+                    if {$value ne "0"} {error "reset_pending atom is not an ordinary active FF"}
+                }
+            }
             set seen {}
             atom_inputs $f $name $a 0 seen
         }
-        if {[lsort [dict keys $found]] ne [lsort [list $base $copy]]} {error "incomplete CMP reset family"}
+        if {[lsort [dict keys $found]] ne [lsort $members]} {error "incomplete CMP reset family"}
     } finally {close $f}
 }
 proc node {value} {get_node_info -name $value}
@@ -85,18 +96,52 @@ proc timing {f model role name kind args} {
             [get_path_info -slack $p] [join $points ";"]
     }
 }
-proc native_timing {out} {
+proc outbound {f b out model kind r serial} {
+    global base holly ref
+    set cap 32768
+    set ps [get_timing_paths -$kind -from $r -npaths $cap -nworst 1]
+    set n [get_collection_size $ps]
+    emit $b BATCH $model $kind $n
+    if {!$n || $n >= $cap} {error "empty or capped complete outgoing query"}
+    set seen {}
+    foreach_in_collection p $ps {
+        set src [node [get_path_info -from $p]]
+        set dst [node [get_path_info -to $p]]
+        set fc [get_clock_info -name [get_path_info -from_clock $p]]
+        set tc [get_clock_info -name [get_path_info -to_clock $p]]
+        set v [get_path_info -slack $p]
+        set points {}
+        foreach_in_collection point [get_path_info -arrival_points $p] {
+            set q [get_point_info -node $point]
+            if {$q ne ""} {lappend points [node $q]}
+        }
+        if {$src ne $base || $fc ne $holly || $tc ni [list $holly $ref] ||
+            [dict exists $seen $dst] || [llength $points]<4 || [lindex $points 1] ne "$base|q" ||
+            ![string is double -strict $v]} {error "unbound or duplicate outgoing endpoint $dst $fc $tc"}
+        # Hash/compare full end-to-end report membership offline; avoid the
+        # quadratic endpoint-list update of lsearch on ~14k wires.
+        dict set seen $dst 1
+        emit $b TIMED $model $kind $src $dst $fc $tc $v [lindex $points end-1] [lindex $points end]
+    }
+    set file [format "out-%02d-%s.rpt" $serial $kind]
+    report_timing -$kind -from $r -npaths 1 -detail full_path -file [file join $out $file]
+    emit $f FULL $model $kind $file
+    flush $b
+}
+proc native_timing {out members singleton} {
     global base copy holly ref
     set f [open [file join $out timing.tsv] {WRONLY CREAT EXCL}]
+    set b {}
     try {
+        if {$singleton} {set b [open [file join $out outbound.tsv] {WRONLY CREAT EXCL}]}
         set aps [get_pins -compatibility_mode -nocase -nowarn {*|clrn *|prn *|aclr *|aset *|aload *|asdata}]
         if {![get_collection_size $aps]} {error "empty native async pin census"}
         set regs {}
         foreach_in_collection r [get_registers -nowarn "$base*"] {lappend regs [node $r]}
-        if {[lsort $regs] ne [lsort [list $base $copy]]} {error "changed reset family inventory $regs"}
+        if {[lsort $regs] ne [lsort $members]} {error "changed reset family inventory $regs"}
         set srcdict {}
         set discoveries {}
-        foreach n [list $base $copy] {
+        foreach n $members {
             set r [exact reg $n]
             dict set srcdict $n $r
             set cell [get_node_info -cell $r]
@@ -139,7 +184,7 @@ proc native_timing {out} {
             dict set discoveries $n $pinset
         }
         flush $f
-        set models {}
+        set models {}; set serial 0
         foreach_in_collection c [get_available_operating_conditions] {
             set_operating_conditions $c
             update_timing_netlist
@@ -148,6 +193,7 @@ proc native_timing {out} {
             dict for {n r} $srcdict {
                 foreach k {setup hold} {
                     timing $f $model outgoing $n $k -from $r
+                    if {$singleton} {outbound $f $b $out $model $k $r $serial}
                     timing $f $model incoming $n $k -to $r
                     timing $f $model data $n $k -to [exact pin "$n|d"]
                 }
@@ -158,13 +204,20 @@ proc native_timing {out} {
                 }
             }
             flush $f
+            incr serial
         }
         if {[lsort $models] ne [lsort {{Slow fix4 100C Model} {Slow fix4 0C Model} {Slow fix4a 0C Model} {Fast fix4 0C Model}}]} {
             error "unexpected fitted corner inventory"
         }
-    } finally {close $f}
+        if {$singleton} {emit $b END $serial}
+    } finally {
+        close $f
+        if {$b ne ""} {close $b}
+    }
 }
-proc main {project out} {
+proc main {project out {singleton 0}} {
+    global base copy
+    set members [expr {$singleton ? [list $base] : [list $base $copy]}]
     set project [file normalize $project]
     set out [file normalize $out]
     if {![file isdirectory $out] || [string first "${project}/" "${out}/"]==0} {
@@ -176,8 +229,8 @@ proc main {project out} {
     project_open golden_top -revision golden_top
     try {
         read_atom_netlist -type cmp
-        try {native_atoms $out} finally {unload_atom_netlist}
+        try {native_atoms $out $members $singleton} finally {unload_atom_netlist}
         create_timing_netlist
-        try {read_sdc; update_timing_netlist; native_timing $out} finally {delete_timing_netlist}
+        try {read_sdc; update_timing_netlist; native_timing $out $members $singleton} finally {delete_timing_netlist}
     } finally {project_close}
 }

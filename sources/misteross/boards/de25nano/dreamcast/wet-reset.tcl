@@ -3,7 +3,7 @@
 load_package sta
 if {[llength $quartus(args)] ni {2 3}} {error "need project directory, new output directory and optional wide mode"}
 lassign $quartus(args) project output pending_mode
-if {$pending_mode ni {{} wide-pending}} {error "unknown wet reset pending mode"}
+if {$pending_mode ni {{} wide-pending singleton-pending}} {error "unknown wet reset pending mode"}
 set output [file normalize $output]
 if {[file exists $output]} {error "audit output already exists"}
 file mkdir $output
@@ -152,7 +152,8 @@ set fab_family [list $fab1]
 if {$fab_copy in [names [get_registers -nowarn "${fab1}*"]]} {lappend fab_family $fab_copy}
 # Do not infer identity from the suffix. This report inventories the exact
 # family and its directional timing; the separate CMP role proves the copy.
-set tension [list $pending $pending_copy $w1 $fab1]
+set pending_family [expr {$pending_mode eq "singleton-pending" ? [list $pending] : [list $pending $pending_copy]}]
+set tension [concat $pending_family [list $w1 $fab1]]
 if {$fab_copy in $fab_family} {lappend tension $fab_copy}
 set pending_source_pairs {}
 foreach leaf {{bridge|host_state.IDLE} {look|outstanding[3]} {storeq|occupancy[3]}} {
@@ -163,7 +164,7 @@ foreach leaf {{bridge|host_state.IDLE} {look|outstanding[3]} {storeq|occupancy[3
 set pending_source_uses {}
 set aliases [open [file join $output endpoint-aliases.tsv] w]
 puts $aliases "role\tregister\tdirection\tterminal"
-foreach {base wanted} [list $pending [list $pending $pending_copy] $w1 [list $w1] $fab1 $fab_family] {
+foreach {base wanted} [list $pending $pending_family $w1 [list $w1] $fab1 $fab_family] {
     # Audit the entire prefix collection separately; exact lookup is not
     # permission to drop a fitted replica from the timing or cone review.
     set members [names [get_registers -nowarn "${base}*"]]
@@ -308,7 +309,7 @@ if {[dict size $pending_source_uses]} {
 }
 project_close
 
-if {$pending_mode eq "wide-pending"} {
+if {$pending_mode ne ""} {
     source [file join [file dirname [info script]] wet-pending-reset.tcl]
-    main $project $output
+    main $project $output [expr {$pending_mode eq "singleton-pending"}]
 }

@@ -335,3 +335,59 @@ class WetPendingResetTests(unittest.TestCase):
             (copy / wet.PROJECT / 'dreamcast' / Path(changed).name).write_bytes(b'different source')
             with self.assertRaisesRegex(ValueError, 'changed b99d wide reset consumer source'):
                 wet.wide_pending_advisory(original, copy, record)
+
+
+    def test_b4_singleton_requires_exact_unwaived_original_and_copy(self):
+        from boards.de25nano.dreamcast.wet_pvr_reset import TMC_COLUMNS
+
+        original, copy = self.root/'managed', self.root/'copy'
+        payload = b'fixture staged service source'
+        sha = hashlib.sha256(payload).hexdigest()
+        record = {'source_inputs': {wet.WIDE_SVC_SOURCE: sha}}
+
+        def write(row, count=1, waived=0):
+            body = ('; TMC-20602 - Endpoint Tension ; Low ; '+str(count)+' ; '+str(waived)+' ;\n'
+                    'Status: FAIL\n; TMC-20602 - Endpoint Tension ;\n'
+                    + '; ' + ' ; '.join(TMC_COLUMNS) + ' ;\n'
+                    + '; ' + ' ; '.join(row) + ' ;\n')
+            for root in (original, copy):
+                project = root/wet.PROJECT
+                p = project/wet.WIDE_DRC
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_text(body)
+                source = project/'dreamcast'/Path(wet.WIDE_SVC_SOURCE).name
+                source.parent.mkdir(parents=True, exist_ok=True)
+                source.write_bytes(payload)
+
+        row = list(wet.B4_SINGLETON_DRC)
+        write(row)
+        with patch.object(wet, 'WIDE_SVC_SHA', sha):
+            self.assertEqual(wet.singleton_pending_advisory(original, copy, record)['row'], row)
+            self.assertIsNone(wet.wide_pending_advisory(original, copy, record))
+            for index, bad in ((1,'(85, 27)'), (2,'9681'), (6,'Yes')):
+                changed = row.copy()
+                changed[index] = bad
+                write(changed)
+                with self.subTest(index=index), self.assertRaisesRegex(ValueError, 'singleton reset pending DRC role'):
+                    wet.singleton_pending_advisory(original, copy, record)
+            write(row, count=2)
+            with self.assertRaisesRegex(ValueError, 'singleton reset pending DRC role'):
+                wet.singleton_pending_advisory(original, copy, record)
+            write(row)
+            path = copy/wet.PROJECT/wet.WIDE_DRC
+            path.write_bytes(path.read_bytes()+b'\n')
+            with self.assertRaisesRegex(ValueError, 'copied singleton DRC'):
+                wet.singleton_pending_advisory(original, copy, record)
+            write(row)
+            with self.assertRaisesRegex(ValueError, 'source function'):
+                wet.singleton_pending_advisory(original, copy, {'source_inputs':{}})
+
+    def test_b4_rejects_nonterminal_or_wrong_capture_pin(self):
+        base = wet.WAVE_REG+'register'
+        self.assertTrue(wet.singleton_capture_pin(base,base+'|d'))
+        self.assertFalse(wet.singleton_capture_pin(base,base+'|clrn'))
+        self.assertFalse(wet.singleton_capture_pin(base,base+'~DUPLICATE|d'))
+        files = wet.report_names(False, singleton=True)
+        self.assertTrue({'timing.tsv','cmp.tsv','outbound.tsv','out-03-hold.rpt'} <= files)
+        self.assertEqual(wet.command(Path('sta'),Path('project'),Path('out'),singleton=True)[-1],
+                         'singleton-pending')

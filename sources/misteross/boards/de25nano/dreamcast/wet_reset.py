@@ -67,13 +67,14 @@ def detail(t,kind,source,pin,fclk,tclk,corner,slack):
 def rows(path):
     must(path.is_file() and not path.is_symlink(),f"missing or linked artifact {path}")
     return list(csv.reader(path.read_text().splitlines(),delimiter="\t"))
-def inspect(out, *, wide_pending=False, wide_layout=None):
+def inspect(out, *, wide_pending=False, wide_layout=None, singleton=False):
     """Check report semantics only. This does not admit a fitted artifact."""
     out = Path(out)
     must(out.is_dir() and not out.is_symlink(), "unexpected wet reset evidence inventory")
     names = {p.name for p in out.iterdir()}
     pending_sources = PENDING_SOURCE_REPORT in names
-    must(not (wide_pending and pending_sources) and names == report_names(wide_pending, pending_sources),
+    must(not (wide_pending and singleton) and not ((wide_pending or singleton) and pending_sources) and
+         names == report_names(wide_pending, pending_sources, singleton=singleton),
          "unexpected wet reset evidence inventory")
     expected={}
     data=((A+"|lock_source[0]",A+"|lock_source[1]",H),
@@ -114,7 +115,7 @@ def inspect(out, *, wide_pending=False, wide_layout=None):
     return {"timed_arcs": len(got), "physical_pairs": len(locations),
             "arc_minimum_ns": minima_as_strings(minima),
             **supplemental(out, clear_pins, wide_pending=wide_pending, wide_layout=wide_layout,
-                           pending_sources=pending_sources)}
+                           pending_sources=pending_sources, singleton=singleton)}
 P=W+"|reset_pending"
 PD=P+"~DUPLICATE"
 F=W+"|fab_rst[1]"
@@ -128,7 +129,7 @@ WAVE_CUTS={V+f"[{i}]|clrn" for i in range(2)}
 def contents(p):
     must(p.is_file() and not p.is_symlink(),f"missing/linked {p}")
     return p.read_bytes()
-def supplemental(out, clear_pins, *, wide_pending=False, wide_layout=None, pending_sources=False):
+def supplemental(out, clear_pins, *, wide_pending=False, wide_layout=None, pending_sources=False, singleton=False):
     wave_fanout = verify_topology(out, clear_pins)
     cut=rows(out/"assertion-cuts.tsv")
     expected={(c,k,source,pin,"0") for c in CORNERS for k in ("recovery","removal")
@@ -168,7 +169,9 @@ def supplemental(out, clear_pins, *, wide_pending=False, wide_layout=None, pendi
         _, _, clear_replica, _ = wide_layout_roles(wide_layout)
         must(has_copy == clear_replica, 'selected pending layout has a different fitted fabric clear role')
     wide_proof = verify_wide_pending(out, edges, layout=wide_layout) if wide_pending else None
-    verify_reset_cones(edges, wide_pending=wide_pending, has_copy=has_copy, pending_sources=pending_sources)
+    singleton_proof = verify_singleton_pending(out, edges) if singleton else None
+    verify_reset_cones(edges, wide_pending=wide_pending, has_copy=has_copy, pending_sources=pending_sources,
+                       singleton=singleton)
     physical_sources = None
     if pending_sources:
         path = out/PENDING_SOURCE_REPORT
@@ -178,7 +181,7 @@ def supplemental(out, clear_pins, *, wide_pending=False, wide_layout=None, pendi
     table=rows(out/"endpoint-tension.tsv")
     must(table.pop(0)==["corner","role","direction","kind","source","sink","from_clock","to_clock","slack"],
          "wrong TMC schema")
-    anchors = (P, PD, WR, F, F_COPY) if has_copy else (P, PD, WR, F)
+    anchors = (*((P,) if singleton else (P, PD)), WR, F, *((F_COPY,) if has_copy else ()))
     exp={(c,r,d,k) for c in CORNERS for r in anchors for d in ("-from","-to") for k in ("setup","hold")}
     seen=set(); minima=defaultdict(list)
     for c,r,d,k,s,t,fc,tc,n in table:
@@ -196,7 +199,8 @@ def supplemental(out, clear_pins, *, wide_pending=False, wide_layout=None, pendi
             "endpoint_tension_paths": len(seen), "endpoint_minimum_ns": minima_as_strings(minima),
             **({'wave_clear_replica_required': F_COPY} if has_copy else {}),
             **({'pending_source_replicas': physical_sources} if pending_sources else {}),
-            **({"wide_pending_replica": wide_proof} if wide_pending else {})}
+            **({"wide_pending_replica": wide_proof} if wide_pending else {}),
+            **({"singleton_pending": singleton_proof} if singleton else {})}
 
 G = 'dreamcast_guest|'
 SDM = ('auto_fab_0|alt_sld_fab_0|alt_sld_fab_0|configresetfabric|conf_reset_src|'
@@ -280,8 +284,11 @@ def verify_topology(out, clear_pins):
     return fanout[WR]
 
 
-def verify_reset_cones(edges, *, wide_pending=False, has_copy=False, pending_sources=False):
-    if wide_pending:
+def verify_reset_cones(edges, *, wide_pending=False, has_copy=False, pending_sources=False, singleton=False):
+    if singleton:
+        must((PD, 'in') not in edges and (PD, 'out') not in edges and not has_copy and
+             edges[P, 'in'] == B4_SINGLETON_INPUTS, 'unreviewed b4 singleton synchronous reset roots')
+    elif wide_pending:
         must(edges[P, 'in'] == edges[PD, 'in'] and
              {name.removesuffix('~DUPLICATE') for name in edges[P, 'in']} == LOGICAL_PEND_INPUTS,
              'wide reset-pending registered control roles differ')
@@ -296,7 +303,7 @@ def verify_reset_cones(edges, *, wide_pending=False, has_copy=False, pending_sou
     if has_copy:
         must(edges[F_COPY, 'in'] == edges[F, 'in'] and F_COPY in edges[WR, 'out'],
              'fabric clear replica lacks the fitted release or stage-0 input')
-    scopes = {P: WAVE_SECTIONS + (AUDIO_REG,), F: WAVE_SECTIONS}
+    scopes = {P: PENDING_SCOPES if singleton else WAVE_SECTIONS + (AUDIO_REG,), F: WAVE_SECTIONS}
     if has_copy:
         scopes[F_COPY] = WAVE_SECTIONS
     for reg, sections in scopes.items():
@@ -333,6 +340,22 @@ WIDE_SVC_SOURCE = 'boards/de25nano/dreamcast/fes_dreamcast_aica_wave_service.sv'
 WIDE_SVC_SHA = '5746e76af05aa4e59cc3f9fdc6ce8af70f2b156194cd7fcbcf057f1ee6daf29d'
 WIDE_DRC = 'output_files/golden_top.tq.drc.signoff.rpt'
 WIDE_DRC_COUNT = '9651'
+B4_SINGLETON_DRC = (P, '(85, 26)', '9616', '(101, 21)', '16', '161690', '')
+B4_SINGLETON_SITE = 'FF_X85_Y26_N56'
+B4_SINGLETON_LOADS = {P: (9681, '36945a93bf5b12acab09a35bde5768fb0d8cd62efa87660231d3da0396ac9ed6')}
+B4_SINGLETON_Q = {P: {
+    (WAVE_REG + 'audio_muted~0','LCELL_COMB','DATAB'),
+    (G + 'console|aica|i201~0','LCELL_COMB','DATAA'),
+    (WAVE_REG + 'group|i1916~0','LCELL_COMB','DATAF'),
+    (WAVE_REG + 'i14~0','LCELL_COMB','DATAD'),
+}}
+_B4_COPY_ROOTS = {WAVE_REG + n for n in ('look|outstanding[1]', 'storeq|owner.NONE', 'bridge|host_state.IDLE',
+                                         'storeq|occupancy[2]', 'storeq|occupancy[1]', 'storeq|occupancy[0]')}
+B4_SINGLETON_INPUTS = (LOGICAL_PEND_INPUTS - _B4_COPY_ROOTS) | {n + '~DUPLICATE' for n in _B4_COPY_ROOTS}
+B4_SINGLETON_MODES = {'BOOL_' + n for n in ('FF_IS_BYPASSED','IS_LATCH','IS_TRANSPARENT','IS_TBFF')}
+B4_SINGLETON_FILES = {'cmp.tsv', 'timing.tsv', 'outbound.tsv'} | {
+    f'out-{i:02d}-{kind}.rpt' for i in range(4) for kind in ('setup','hold')}
+
 REPLICATED_CLEAR_LAYOUT = 'physical-fabric-clear-copy-v1'
 REPLICATED_CLEAR_DRC = ('(88, 25)', '9539')
 REPLICATED_CLEAR_LOADS = {
@@ -395,13 +418,22 @@ def wide_layout_roles(layout):
     must(layout is None, 'unreviewed pending reset layout')
     return WIDE_LOADS, WIDE_Q_ROLES, False, None
 
-def wide_cmp(cmp, *, layout=None):
+def wide_cmp(cmp, *, layout=None, singleton=False):
     _, q_roles, _, advisory_site = wide_layout_roles(layout)
+    members = {P} if singleton else PENDING_NODES
+    if singleton:
+        q_roles = B4_SINGLETON_Q
+    modes = {}
     ff={}; nodes={}; qedges=defaultdict(set); out_count={}; inports=defaultdict(dict)
     functions=defaultdict(list); truncated=set()
     for tag,n,*x in rows(cmp):
-        must(n in PENDING_NODES,'unexpected physical reset scope')
-        if tag=='REG':
+        must(n in members,'unexpected physical reset scope')
+        if tag=='MODE':
+            mode, value = x
+            must(singleton and mode in B4_SINGLETON_MODES and value=='0' and mode not in modes,
+                 'unexpected physical singleton FF mode')
+            modes[mode] = value
+        elif tag=='REG':
             must(n not in ff and len(x)==3 and x[2],'invalid FF role record'); ff[n]=x
         elif tag=='NODE':
             must(len(x)==3 and (n,x[0]) not in nodes,'ambiguous atom');nodes[n,x[0]]=x[1:]
@@ -420,7 +452,7 @@ def wide_cmp(cmp, *, layout=None):
             truncated.add(n)
         else:
             raise ValueError('unknown CMP row')
-    must(set(ff) == PENDING_NODES and ff[P][0] != ff[PD][0] and ff[P][2] != ff[PD][2] and
+    must(set(ff) == members and (singleton or (ff[P][0] != ff[PD][0] and ff[P][2] != ff[PD][2])) and
          all(kind == 'FF' and re.fullmatch(r'FF_X[0-9]+_Y[0-9]+_N[0-9]+', location)
              for _, kind, location in ff.values()), 'reset replicas do not occupy separate physical FFs')
     must(all(nodes.get((n, atom)) == [n, 'FF'] for n, (atom, _, _) in ff.items()),
@@ -446,12 +478,16 @@ def wide_cmp(cmp, *, layout=None):
     # If fitting duplicates a combinational driver, CMP NODE/IN/FUNC
     # records permit a separate LUT-equivalence follow-up. Don't relax to
     # a shared transitive terminal set: that does not prove a function.
-    must(ni[P] == ni[PD], 'different physical wide reset input driver or polarity')
+    if singleton:
+        must(set(modes)==B4_SINGLETON_MODES and ff[P][2]==B4_SINGLETON_SITE,
+             'wrong ordinary FF mode or physical singleton site')
+    else:
+        must(ni[P] == ni[PD], 'different physical wide reset input driver or polarity')
     must(len(ni[P]) == len(WIDE_INPUT_SIGNALS) and {
         port[0]: tuple(port[7:]) for port in ni[P] if port[2:5] == ('0', '0', '0') and port[5]
     } == WIDE_INPUT_SIGNALS, 'wide reset input does not match the reviewed clock/data/synchronous clear')
-    must({n: {tuple(edge[-3:]) for edge in qe[n]} for n in PENDING_NODES} == q_roles and
-         all(len(qe[n]) == len(q_roles[n]) for n in PENDING_NODES), 'unreviewed direct wide reset Q load')
+    must({n: {tuple(edge[-3:]) for edge in qe[n]} for n in members} == q_roles and
+         all(len(qe[n]) == len(q_roles[n]) for n in members), 'unreviewed direct wide reset Q load')
     if advisory_site is not None:
         # Match the advisory to the physical role after proving its FF and Q loads.
         x, y = re.fullmatch(r'FF_X([0-9]+)_Y([0-9]+)_N[0-9]+', ff[PD][2]).groups()
@@ -466,33 +502,44 @@ def wide_terminal_digest(terminals):
     return len(terminals), hashlib.sha256(('\n'.join(sorted(terminals)) + '\n').encode()).hexdigest()
 
 
-def wide_timing(path, *, layout=None):
+def wide_timing(path, *, layout=None, singleton=False):
     loads, _, clear_replica, _ = wide_layout_roles(layout)
+    members = {P} if singleton else PENDING_NODES
+    if singleton:
+        loads = B4_SINGLETON_LOADS
+    full = {}
+    worst = {}
     cone=defaultdict(set); clocks={}; regs={}; aps={}; async_terms=defaultdict(set)
     async_pins=defaultdict(set); pins=defaultdict(dict); roots=defaultdict(set); counts={}; results={}
     for tag,*x in rows(path):
         if tag=='TQREG':
-            n,kind=x; must(n not in regs and n in PENDING_NODES and kind=='tennm_ff','bad TQ reset FF');regs[n]=kind
+            n,kind=x; must(n not in regs and n in members and kind=='tennm_ff','bad TQ reset FF');regs[n]=kind
         elif tag=='CLK':
             n,clk,period,wave=x
-            must(n in PENDING_NODES and n not in clocks and clk==H and Decimal(period)==10 and
+            must(n in members and n not in clocks and clk==H and Decimal(period)==10 and
                  tuple(map(Decimal,wave.split()))==(0,5),'wrong exact reset FF clock')
             clocks[n]=clk
         elif tag in ('INFAN','OUTFAN'):
-            n,v=x;must(n in PENDING_NODES and v and v not in cone[n,tag],'duplicate exact TQ terminal');cone[n,tag].add(v)
+            n,v=x;must(n in members and v and v not in cone[n,tag],'duplicate exact TQ terminal');cone[n,tag].add(v)
         elif tag=='INPUT_PIN':
-            n,p,s=x;must(n in PENDING_NODES and p.startswith(n+'|') and p not in pins[n],'bad FF pin census');pins[n][p]=s
+            n,p,s=x;must(n in members and p.startswith(n+'|') and p not in pins[n],'bad FF pin census');pins[n][p]=s
         elif tag=='PIN_ROOT':
             n,p,r=x;must(p in pins[n] and r not in roots[n,p],'bad FF pin root');roots[n,p].add(r)
         elif tag=='ASYNC':
             n,bound,hits=x
-            must(n in PENDING_NODES and n not in aps and int(bound)>0 and int(hits)>=0,'incomplete async census')
+            must(n in members and n not in aps and int(bound)>0 and int(hits)>=0,'incomplete async census')
             aps[n]=(int(bound),int(hits))
         elif tag=='ASYNC_TERM':
-            n,t=x;must(n in PENDING_NODES and t not in async_terms[n],'duped async terminal');async_terms[n].add(t)
+            n,t=x;must(n in members and t not in async_terms[n],'duped async terminal');async_terms[n].add(t)
         elif tag=='ASYNC_PIN':
             n,t,pin=x;must(t in async_terms[n] and pin.rsplit('|',1)[-1] in PENDING_ASYNC and pin not in async_pins[n,t],'bad actual async pin')
             async_pins[n,t].add(pin)
+        elif tag=='FULL':
+            model, kind, name = x
+            must(singleton and model in CORNERS and kind in ('setup','hold') and
+                 (model,kind) not in full and name in B4_SINGLETON_FILES and name.endswith('-'+kind+'.rpt') and
+                 name not in full.values(), 'unexpected singleton full timing record')
+            full[model,kind] = name
         elif tag=='COUNT':
             m,r,n,k,c=x;key=(m,r,n,k)
             must(key not in counts and c=='1','empty or repeated native timing result');counts[key]=1
@@ -504,11 +551,11 @@ def wide_timing(path, *, layout=None):
             must(len(pts) >= 4 and pts[:2] == [src, src + '|q'], 'missing exact physical Q launch pin')
             if r=='async':
                 origin,p=n.split(' -> ',1)
-                must(origin in PENDING_NODES and p in {v for (o,t),z in async_pins.items() if o==origin for v in z} and
+                must(origin in members and p in {v for (o,t),z in async_pins.items() if o==origin for v in z} and
                      src==origin and dst in (p,p.rsplit('|',1)[0]) and fc==H and tc in (H,R) and
                      k in ('recovery','removal') and p in pts,'async result missing exact register pin or clock')
             else:
-                must(n in PENDING_NODES and k in ('setup','hold') and fc in (H,R) and tc in (H,R),
+                must(n in members and k in ('setup','hold') and fc in (H,R) and tc in (H,R),
                      'unexpected reset timing clock or role')
                 if r=='outgoing':
                     peer = dst.removesuffix('|d')
@@ -519,6 +566,8 @@ def wide_timing(path, *, layout=None):
                                   pts[-2] == peer.removesuffix('~reg0') + '|portadatain[0]')
                     must(src == n and peer in cone[n, 'OUTFAN'] and fc == H and pts[-1] == peer and
                          (sync_pin or m20k_input), 'outgoing path outside observed synchronous role')
+                    if singleton:
+                        worst[m,k] = (peer, pts[-2], Decimal(slack))
                 elif r in ('incoming','data'):
                     must(dst in (n, n+'|d') and src in cone[n, 'INFAN'] and tc == H and
                          pts[-1] == n and pts[-2] in {n + '|d', n + '|sclr'},
@@ -527,29 +576,39 @@ def wide_timing(path, *, layout=None):
                 else:raise ValueError('unrecognized timing role')
             results[key]=Decimal(slack)
         else:raise ValueError('unknown TimeQuest row')
-    must(set(regs)==set(clocks)==set(aps)==PENDING_NODES and len(set(a for a,_ in aps.values()))==1,'incomplete two-role clock/async inventory')
-    must(all(len(async_terms[n])==aps[n][1] and all(async_pins[n,t] for t in async_terms[n]) for n in PENDING_NODES),
+    must(set(regs)==set(clocks)==set(aps)==members and len(set(a for a,_ in aps.values()))==1,'incomplete two-role clock/async inventory')
+    must(all(len(async_terms[n])==aps[n][1] and all(async_pins[n,t] for t in async_terms[n]) for n in members),
          'async physical endpoints incomplete')
     pin_roles={}
-    for role in PENDING_NODES:
+    for role in members:
         must(pins[role]=={role+'|'+s:s for s in ('clk','d','sclr')},'unexpected functional TimeQuest FF input pins')
         pin_roles[role]={s:sorted(roots[role,role+'|'+s]) for s in ('clk','d','sclr')}
         must(pin_roles[role]['clk']==[G+'fabric_pll|machine_pll|tennm_ph2_iopll~c1cntr_reg'] and
              set(pin_roles[role]['sclr'])=={G+'fabric_reset|sync_regs[1]', WR, F_COPY if clear_replica else F},
              'unexpected physical clock or synchronous-clear roots')
-    must(pin_roles[P]==pin_roles[PD],'physical registered pins have different terminal roots')
-    exp={(m,r,n,k) for m in CORNERS for r in ('incoming','outgoing','data') for n in PENDING_NODES for k in ('setup','hold')}
+    if singleton:
+        must(set(pin_roles[P]['d']) | set(pin_roles[P]['clk']) | set(pin_roles[P]['sclr']) == B4_SINGLETON_INPUTS,
+             'singleton pending pin roots do not cover the exact reset inputs')
+    else:
+        must(pin_roles[P]==pin_roles[PD],'physical registered pins have different terminal roots')
+    exp={(m,r,n,k) for m in CORNERS for r in ('incoming','outgoing','data') for n in members for k in ('setup','hold')}
     exp|={(m,'async',f'{n} -> {p}',k) for m in CORNERS for (n,_),pp in async_pins.items()
           for p in pp for k in ('recovery','removal')}
     must(set(counts)==set(results)==exp,'timing does not cover every required role/corner/kind')
     must(all(cone[n,'INFAN'] and cone[n,'OUTFAN'] and
-             all(x.startswith(PENDING_SCOPES) for x in cone[n,'OUTFAN']) for n in PENDING_NODES),'unreviewed terminal section')
-    must(cone[P,'INFAN']==cone[PD,'INFAN'] and
-         {x.removesuffix('~DUPLICATE') for x in cone[P,'INFAN']}==LOGICAL_PEND_INPUTS,
-         'different or unreviewed transitive reset root inventories')
-    must(all(not async_terms[n] for n in PENDING_NODES), 'unreviewed asynchronous wide reset pending load')
+             all(x.startswith(PENDING_SCOPES) for x in cone[n,'OUTFAN']) for n in members),'unreviewed terminal section')
+    if singleton:
+        must(cone[P,'INFAN']==B4_SINGLETON_INPUTS, 'unreviewed singleton transitive reset root inventory')
+    else:
+        must(cone[P,'INFAN']==cone[PD,'INFAN'] and
+             {x.removesuffix('~DUPLICATE') for x in cone[P,'INFAN']}==LOGICAL_PEND_INPUTS,
+             'different or unreviewed transitive reset root inventories')
+    must(all(not async_terms[n] for n in members), 'unreviewed asynchronous wide reset pending load')
     original_only = cone[P, 'OUTFAN'] - cone[PD, 'OUTFAN']
-    if layout == B99D_WIDE_LAYOUT:
+    if singleton:
+        must(set(full)==set(worst)=={(c,k) for c in CORNERS for k in ('setup','hold')},
+             'incomplete singleton worst timing reports')
+    elif layout == B99D_WIDE_LAYOUT:
         must({P, PD} <= original_only and
              all(x.startswith(G + 'console|aica|cpu|') for x in original_only - {P, PD}) and
              wide_terminal_digest(original_only) == B99D_WIDE_ORIGINAL_ONLY,
@@ -557,12 +616,13 @@ def wide_timing(path, *, layout=None):
     else:
         must(original_only == ({P, PD} if clear_replica else set()),
              'wide reset original terminal redistribution differs')
-    for n in PENDING_NODES:
+    for n in members:
         actual = cone[n, 'OUTFAN']
         must(wide_terminal_digest(actual) == loads[n], 'unreviewed complete wide reset terminal inventory')
     return {'clock':H,'inputs':sorted(cone[P,'INFAN']),'functional_pin_roots':pin_roles[P],
-            'terminal_loads':{n:sorted(cone[n,'OUTFAN']) for n in PENDING_NODES},
-            'async_pins':{n:sorted({p for (o,_),z in async_pins.items() if o==n for p in z}) for n in PENDING_NODES},
+            'terminal_loads':{n:sorted(cone[n,'OUTFAN']) for n in members},
+            'async_pins':{n:sorted({p for (o,_),z in async_pins.items() if o==n for p in z}) for n in members},
+            **({'full': full, 'worst': worst} if singleton else {}),
             'timing_count':len(results),'minimum_ns':{k:str(min(v for key,v in results.items() if key[-1]==k))
                    for k in sorted({key[-1] for key in results})}}
 
@@ -591,6 +651,105 @@ def verify_wide_pending(out, legacy_edges=None, *, layout=None):
     }
 
 
+
+_B4_AICA = G + 'console|aica|'
+_B4_CAPTURE_ALIASES = {
+    ('cpu|reg_m[0]', f'cpu|mult_0~DATAOUTA0|ena[{i}]') for i in range(2)
+} | {
+    ('cpu|reg_s[0]~_Duplicate', f'cpu|mult_0~mac_1|ena[{i}]') for i in range(2)
+} | {
+    ('dry_audio.with_dsp_voice.mixer|attack_unit|product[0]',
+     'dry_audio.with_dsp_voice.mixer|attack_unit|mult_0~mac|ena[0]'),
+    ('wet_audio.effect|dsp|mult_0~mac_2_pl[0][0]',
+     'wet_audio.effect|dsp|mult_0~DATAOUTA0_1|ena[0]'),
+    ('wet_audio.effect|dsp|mult_0~mult_hh_pl[0][0]',
+     'wet_audio.effect|dsp|mult_0~mac|ena[0]'),
+}
+
+def singleton_capture_pin(dest, pin):
+    """Match the native penultimate path point, not just a register report alias."""
+    physical = pin.rsplit('|', 1)[0]
+    suffix = pin.rsplit('|', 1)[-1]
+    direct = {'d','sclr','ena','ena0','ena1','ena[0]','ena[1]','ena[2]','portaaddr[3]',
+              'portadatain[0]','portawe','portbaddr[0]','portbaddr[1]','portbaddr[4]',
+              'portbaddr[5]','portbaddr[6]','portbaddr[8]','portbre','portaaddr[0]','portaaddr[1]',
+              'portaaddr[2]','portaaddr[5]','portaaddr[8]','portbaddrstall','portabyteenamasks[0]'}
+    if suffix not in direct:
+        return False
+    if physical == re.sub(r'~(?:reg[01]|OUTPUT_REG)$', '', dest):
+        return True
+    mul = re.fullmatch(re.escape(_B4_AICA + 'wet_audio.output_mix|mult_0') +
+                       r'~mult_hl_pl\[[0-9]+\]\[[0-9]+\]', dest)
+    return (mul is not None and pin == _B4_AICA + 'wet_audio.output_mix|mult_0~mac|ena[0]' or
+            dest.startswith(_B4_AICA) and pin.startswith(_B4_AICA) and
+            (dest.removeprefix(_B4_AICA), pin.removeprefix(_B4_AICA)) in _B4_CAPTURE_ALIASES)
+
+def singleton_detail(path, corner, kind, dst, pin, slack):
+    t = contents(path).decode()
+    must(len(re.findall(r'^Report Timing: Found 1 ' + kind + r' paths? \(0 violated\)\.', t, re.M))==1,
+         'wrong singleton path count')
+    one = re.search(r'^Path #1: ' + kind.capitalize() + r' slack is ([+\-\d.]+)\s*$', t, re.M)
+    must(one is not None and num(one[1])==slack, 'wrong singleton full path headline')
+    head = t[one.end():].split('; Statistics',1)[0]
+    for key, value in {'From Node': P, 'To Node': dst, 'Launch Clock': H, 'Latch Clock': H,
+                       'Worst-Case Operating Conditions': corner, 'SDC Exception': 'No SDC Exception on Path',
+                       'Slack': str(slack)}.items():
+        fields = re.findall(r'^;\s*' + re.escape(key) + r'\s*;\s*([^;\n]+?)\s*;', head, re.M)
+        must(fields==[value], 'singleton full path summary differs: ' + key)
+    begin, end = t.find('; Data Arrival Path', one.end()), t.find('; Data Required Path', one.end())
+    must(one.end() <= begin < end, 'missing singleton full path arrival and required sections')
+    points = [[a.strip() for a in line.strip(';').split(';')] for line in t[begin:end].splitlines()
+              if line.startswith(';') and len(line.strip(';').split(';'))==8]
+    must([row[-3] for row in points if row[-1]==P+'|q'] == [B4_SINGLETON_SITE] and
+         sum(row[-1]==pin for row in points)==1, 'full singleton path differs from CMP launch or physical capture pin')
+
+def verify_singleton_pending(out, legacy_edges=None):
+    cmp = wide_cmp(out/'cmp.tsv', singleton=True)
+    timing = wide_timing(out/'timing.tsv', singleton=True)
+    loads = set(timing['terminal_loads'][P])
+    keys = {(c,k) for c in CORNERS for k in ('setup','hold')}
+    batch = set()
+    seen = defaultdict(dict)
+    ended = False
+    for tag,*x in rows(out/'outbound.tsv'):
+        must(not ended, 'extra singleton evidence after native end')
+        if tag=='BATCH':
+            corner,kind,count = x
+            key = corner,kind
+            must(key in keys and key not in batch and count==str(len(loads)), 'wrong singleton batch coverage')
+            batch.add(key)
+        elif tag=='TIMED':
+            corner,kind,src,dst,fc,tc,slack,pin,last = x
+            key = corner,kind
+            must(key in batch and src==P and fc==tc==H and dst==last and dst in loads and
+                 dst not in seen[key] and singleton_capture_pin(dst,pin), 'unbound singleton physical destination')
+            seen[key][dst] = num(slack), pin
+        elif tag=='END':
+            must(x==['4'], 'wrong singleton native end marker')
+            ended = True
+        else:
+            raise ValueError('unknown singleton outbound row')
+    must(ended and set(seen)==batch==keys, 'missing singleton outgoing check or model')
+    minima = defaultdict(list)
+    for (corner,kind), terminals in seen.items():
+        must(set(terminals)==loads, 'singleton has an untimed physical terminal')
+        worst_dst, pin, slack = timing['worst'][corner,kind]
+        must(terminals[worst_dst]==(slack,pin) and slack==min(value[0] for value in terminals.values()),
+             'singleton worst path not joined to full timed census')
+        singleton_detail(out/timing['full'][corner,kind], corner,kind,worst_dst,pin,slack)
+        minima[kind].append(slack)
+    if legacy_edges is not None:
+        must((PD,'in') not in legacy_edges and (PD,'out') not in legacy_edges and
+             set(timing['inputs'])==legacy_edges[P,'in'] and loads==legacy_edges[P,'out'],
+             'base reset topology disagrees with singleton fitted proof')
+    return {
+        'advisory':P,'clock':H,'physical_site':cmp['atoms'][P][2],
+        'direct_physical_Q_load_count':len(cmp['direct_physical_Q_edges'][P]),
+        'terminal_load_count':len(loads),'terminal_inventory_sha256':B4_SINGLETON_LOADS[P][1],
+        'timed_outgoing_paths':sum(map(len,seen.values())),
+        'async_pins':timing['async_pins'][P], 'minimum_ns':minima_as_strings(minima),
+    }
+
 HERE = Path(__file__).resolve().parent
 POLICY = "de25-wet-reset-roles-v2"
 REPORTS = frozenset({
@@ -607,14 +766,15 @@ def digest(path):
     return hashlib.sha256(contents(path)).hexdigest()
 
 
-def report_names(wide_pending, pending_sources=False):
-    return (REPORTS | ({'cmp.tsv', 'timing.tsv'} if wide_pending else set()) |
+def report_names(wide_pending, pending_sources=False, *, singleton=False):
+    return (REPORTS | (B4_SINGLETON_FILES if singleton else set()) |
+            ({'cmp.tsv', 'timing.tsv'} if wide_pending else set()) |
             ({PENDING_SOURCE_REPORT} if pending_sources else set()))
 
 
-def command(tool, project_copy, reports, *, wide_pending=False):
+def command(tool, project_copy, reports, *, wide_pending=False, singleton=False):
     return [str(tool), "-t", str(HERE / "wet-reset.tcl"), str(project_copy / PROJECT), str(reports),
-            *(["wide-pending"] if wide_pending else [])]
+            *(["wide-pending"] if wide_pending else ["singleton-pending"] if singleton else [])]
 
 
 def wide_pending_advisory(directory, project_copy, record):
@@ -664,6 +824,30 @@ def wide_pending_advisory(directory, project_copy, record):
             **({'layout': layout} if layout else {})}
 
 
+def singleton_pending_advisory(directory, project_copy, record):
+    drc = directory / PROJECT / WIDE_DRC
+    if not drc.exists():
+        return None
+    data = contents(drc)
+    text = data.decode()
+    if PD in text or not re.search(r'^;\s*' + re.escape(P) + r'\s*;', text, re.M):
+        return None
+    from boards.de25nano.dreamcast.wet_pvr_reset import TMC_COLUMNS
+    cols, findings = machine_findings.table(text, 'TMC-20602')
+    count = re.findall(r'^; TMC-20602 - [^;]+; Low\s*;\s*(\d+)\s*;\s*(\d+)\s*;', text, re.M)
+    relevant = [row for row in findings if row[0]==P]
+    must(cols==TMC_COLUMNS and count==[(str(len(findings)), '0')] and
+         all(len(row)==len(cols) and not row[-1] for row in findings) and
+         len({row[0] for row in findings})==len(findings) and
+         relevant==[list(B4_SINGLETON_DRC)], 'unreviewed or waived singleton reset pending DRC role')
+    must(contents(project_copy/PROJECT/WIDE_DRC)==data, 'copied singleton DRC differs from selected fit')
+    must(record.get('source_inputs',{}).get(WIDE_SVC_SOURCE)==WIDE_SVC_SHA and
+         all(digest(root/PROJECT/'dreamcast/fes_dreamcast_aica_wave_service.sv')==WIDE_SVC_SHA
+             for root in (directory, project_copy)), 'changed singleton reset pending source function')
+    return {'row':relevant[0], 'report_sha256':hashlib.sha256(data).hexdigest(),
+            'reviewed_source_sha256':WIDE_SVC_SHA}
+
+
 def selected_fit(directory, project_copy, bindings):
     """Bind the fit and the build record that authorizes this exact profile."""
     must(directory != project_copy and directory not in project_copy.parents and
@@ -677,14 +861,20 @@ def selected_fit(directory, project_copy, bindings):
     fit = bindings(directory)
     must(fit == bindings(project_copy), "wet reset private project copy differs from fitted bindings")
     wide = wide_pending_advisory(directory, project_copy, fields)
+    singleton = singleton_pending_advisory(directory, project_copy, fields)
     return {"fit_bindings": fit, "build_inputs_sha256": hashlib.sha256(record).hexdigest(),
-            **({"wide_pending_advisory": wide} if wide else {})}
+            **({"wide_pending_advisory": wide} if wide else {}),
+            **({"singleton_pending_advisory": singleton} if singleton else {})}
 
 def read_reset_roles(fit, output):
     reports = output / "reports"
     advisory = fit.get('wide_pending_advisory')
     wide = advisory is not None
-    result = inspect(reports, wide_pending=wide, wide_layout=advisory.get('layout') if wide else None)
+    singleton = 'singleton_pending_advisory' in fit
+    result = inspect(reports, wide_pending=wide, wide_layout=advisory.get('layout') if wide else None,
+                     singleton=singleton)
+    if singleton:
+        result['singleton_pending']['drc_binding'] = fit['singleton_pending_advisory']
     if wide:
         result['wide_pending_replica']['drc_binding'] = fit['wide_pending_advisory']
     return result
@@ -720,6 +910,7 @@ def fabric_clear_replica(directory, project_copy, output, tool, *, collect=False
 def build_receipt(fit, inputs, argv, output, result, replica):
     reports = output / 'reports'
     wide = 'wide_pending_advisory' in fit
+    singleton = 'singleton_pending_advisory' in fit
     must((result.get('wave_clear_replica_required') == F_COPY) == (replica is not None),
          'missing or unexpected physical fabric clear replica proof')
     if replica:
@@ -731,17 +922,18 @@ def build_receipt(fit, inputs, argv, output, result, replica):
         "command": argv,
         "native_log_sha256": digest(output / "native.log"),
         "reports_sha256": {name: digest(reports / name) for name in sorted(
-            report_names(wide, 'pending_source_replicas' in result))},
+            report_names(wide, 'pending_source_replicas' in result, singleton=singleton))},
         "result": result,
         **({'fabric_clear_replica': replica} if replica else {}),
     }
 
 
-def input_digests(tool, *, wide_pending=False):
+def input_digests(tool, *, wide_pending=False, singleton=False):
     return {"tool": digest(tool), "collector": digest(HERE / "wet-reset.tcl"),
             "verifier": digest(Path(__file__)),
-            **({"pending_source_verifier": digest(Path(wet_routes_signoff.__file__))} if not wide_pending else {}),
-            **({"wide_pending_collector": digest(HERE / "wet-pending-reset.tcl")} if wide_pending else {})}
+            **({"pending_source_verifier": digest(Path(wet_routes_signoff.__file__))} if not (wide_pending or singleton) else {}),
+            **({"wide_pending_collector": digest(HERE / "wet-pending-reset.tcl")} if wide_pending else {}),
+            **({"singleton_pending_collector": digest(HERE / "wet-pending-reset.tcl")} if singleton else {})}
 
 
 def collect(directory, project_copy, output, tool, bindings):
@@ -751,15 +943,16 @@ def collect(directory, project_copy, output, tool, bindings):
          project_copy not in output.parents, "wet reset reports must be outside fitted projects")
     fit = selected_fit(directory, project_copy, bindings)
     wide = 'wide_pending_advisory' in fit
-    inputs = input_digests(tool, wide_pending=wide)
-    argv = command(tool, project_copy, output / "reports", wide_pending=wide)
+    singleton = 'singleton_pending_advisory' in fit
+    inputs = input_digests(tool, wide_pending=wide, singleton=singleton)
+    argv = command(tool, project_copy, output / "reports", wide_pending=wide, singleton=singleton)
     output.mkdir()
     with (output / "native.log").open("xb") as log:
         subprocess.run(argv, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=600)
     result = read_reset_roles(fit, output)
     replica = (fabric_clear_replica(directory, project_copy, output, tool, collect=True)
                if result.get('wave_clear_replica_required') else None)
-    must(fit == selected_fit(directory, project_copy, bindings) and inputs == input_digests(tool, wide_pending=wide),
+    must(fit == selected_fit(directory, project_copy, bindings) and inputs == input_digests(tool, wide_pending=wide, singleton=singleton),
          "fit or native inputs changed while collecting wet reset proof")
     receipt = build_receipt(fit, inputs, argv, output, result, replica)
     (output / "receipt.json").write_text(json.dumps(receipt, sort_keys=True, indent=2) + "\n")
@@ -772,7 +965,8 @@ def verify(directory, project_copy, output, tool, bindings):
     data = contents(path)
     fit = selected_fit(directory, project_copy, bindings)
     wide = 'wide_pending_advisory' in fit
-    inputs = input_digests(tool, wide_pending=wide)
+    singleton = 'singleton_pending_advisory' in fit
+    inputs = input_digests(tool, wide_pending=wide, singleton=singleton)
     result = read_reset_roles(fit, output)
     required = result.get('wave_clear_replica_required') == F_COPY
     inventory = {"reports", "native.log", "receipt.json"}
@@ -781,7 +975,7 @@ def verify(directory, project_copy, output, tool, bindings):
     must(output.is_dir() and not output.is_symlink() and {p.name for p in output.iterdir()} == inventory,
          "unexpected wet reset sidecar inventory")
     replica = fabric_clear_replica(directory, project_copy, output, tool) if required else None
-    actual = build_receipt(fit, inputs, command(tool, project_copy, output / "reports", wide_pending=wide),
+    actual = build_receipt(fit, inputs, command(tool, project_copy, output / "reports", wide_pending=wide, singleton=singleton),
                            output, result, replica)
     must(json.loads(data) == actual, "wet reset receipt differs from fitted inputs, outputs or command")
     return {"policy": POLICY, "receipt_sha256": hashlib.sha256(data).hexdigest(), **actual["result"]}

@@ -40,6 +40,7 @@ class WetWaveCDCTests(unittest.TestCase):
         return text
 
     def make_bulk(self,duplicate=False):
+        self.emit('bulk-producer-topology.tsv',[('REG',wave.PRODUCER)])
         sinks={wave.BULK_BASE,wave.BULK_COPY} if duplicate else {wave.BULK_BASE}
         topology=[('role','register','pin','peer')]
         manifest=[('corner','kind','sink','file')]
@@ -90,6 +91,42 @@ class WetWaveCDCTests(unittest.TestCase):
                                ('CLRN', 1, hard, hard))))
         self.emit('fab-topology.tsv', topology)
         self.emit('fab-cmp.tsv', cmp)
+
+    def make_sdram(self, copy):
+        members=[wave.SD_BASE,wave.SD_COPY] if copy else [wave.SD_BASE]
+        topo=[('REG',n) for n in members] + [('LOCAL_D',n,n+'|d',wave.SD_SRC) for n in members]
+        topo.extend(('LIVE_D',wave.SD_BASE,n,n+'|d') for n in sorted(wave.SD_LIVE))
+        cmp,manifest=[],[('corner','kind','source','pin','slack_ns','file')]
+        if copy:
+            sites={n:f'FF_X50_Y40_N{i}' for i,n in enumerate([wave.SD_SRC,*members,*wave.SD_CLEAR_SOURCES])}
+            for i,n in enumerate(members):
+                cmp.append(('REG',wave.SD_BASE,n,60+i,'FF',sites[n]))
+                hard=wave.PREFIX+'hard_reset'
+                ref='CLOCK0_50~input'
+                cmp.extend(('IN',wave.SD_BASE,n,port,kind,'',0,0,invert,driver,0,src,src)
+                           for port,kind,invert,driver,src in (
+                               (0,'CLK',0,78,ref),(1,'D',0,79,wave.SD_SRC),(3,'CLRN',1,80,hard)))
+            for c in sorted(wave.CORNERS):
+                for k in ('recovery','removal'):
+                    for s,fc in wave.SD_CLEAR_SOURCES.items():
+                        for n in [wave.SD_SRC,*members]:
+                            name=f'sd-clear-{len(manifest)-1:02d}.rpt'
+                            pin=n+'|clrn'
+                            manifest.append((c,k,s,pin,'0.123',name))
+                            report=f'Report Timing: Found 1 {k} paths (0 violated).\n'
+                            report+=f'Path #1: {k.capitalize()} slack is 0.123\n'
+                            fields=(('From Node',s),('To Node',n),('Launch Clock',fc),('Latch Clock',wave.REF),
+                                    ('Worst-Case Operating Conditions',c),('SDC Exception','No SDC Exception on Path'),
+                                    ('Slack','0.123'))
+                            report+=''.join(f'; {key} ; {v} ;\n' for key,v in fields)
+                            report+='; Data Arrival Path ;\n'
+                            for reg,terminal in ((s,s+'|q'),(n,pin)):
+                                report+=f'; 0 ; 0 ; RR ; CELL ; 1 ; {sites[reg]} ; ALM Register ; {terminal} ;\n'
+                            report+='; Data Required Path ;\n'
+                            (self.root/name).write_text(report)
+        self.emit('sd-topology.tsv',topo)
+        self.emit('sd-cmp.tsv',cmp)
+        self.emit('sd-clear-reports.tsv',manifest)
 
     def make_request(self, duplicate=False):
         base,copy,sink=wave.REQ_BASE,wave.REQ_COPY,wave.REQ_STAGE0
@@ -190,7 +227,7 @@ class WetWaveCDCTests(unittest.TestCase):
                     wave.review_paths(self.root)
                 path.write_text(raw)
 
-    def make_paths(self,duplicate=False,single_reply=False,fabric_copy=False,init_copy=False):
+    def make_paths(self,duplicate=False,single_reply=False,fabric_copy=False,init_copy=False,sdram_copy=False):
         reply={wave.BASE} if single_reply else wave.OUTPUTS
         rr=[('REG',n) for n in sorted(reply|{wave.SRC})]
         rr += [('DIRECT_FANOUT',n) for n in sorted(reply)]
@@ -205,12 +242,16 @@ class WetWaveCDCTests(unittest.TestCase):
                      for r in paths]
             extra.extend((c,k,'local_reset_release',wave.FAB_SRC,wave.FAB_COPY,wave.H,wave.H,'0.001')
                          for c in sorted(wave.CORNERS) for k in sorted(wave.KINDS))
+        if sdram_copy:
+            extra.extend((c,k,'local_reset_release',wave.SD_SRC,wave.SD_COPY,wave.REF,wave.REF,'0.001')
+                         for c in sorted(wave.CORNERS) for k in sorted(wave.KINDS))
         if init_copy:
             extra.extend((c,k,wave.INIT_ROLE,wave.INIT_ZERO,wave.INIT_COPY,wave.H,wave.H,'0.001')
                          for c in sorted(wave.CORNERS) for k in sorted(wave.KINDS))
         self.emit('paths.tsv',[header,*paths,*extra])
         self.make_initialized(init_copy)
         self.make_fabric(fabric_copy)
+        self.make_sdram(sdram_copy)
         self.make_request()
         self.make_bulk(duplicate)
         if fabric_copy:
@@ -258,6 +299,103 @@ class WetWaveCDCTests(unittest.TestCase):
         cmp = self.root/'fab-cmp.tsv'
         cmp.write_text(cmp.read_text().replace('\tCLRN\t\t0\t0\t1','\tCLRN\t\t0\t0\t0',1))
         with self.assertRaisesRegex(ValueError, 'not the same physical stage-1 function'):
+            wave.review_paths(self.root)
+
+    def test_sdram_reset_replica_proves_both_d_paths_and_all_async_arcs(self):
+        self.make_paths(sdram_copy=True)
+        proof=wave.review_paths(self.root)
+        self.assertEqual((proof['arcs'],proof['rows']),(72,576))
+        self.assertEqual(proof['sdram_clear_copy_used'],wave.SD_COPY)
+        self.assertEqual(proof['sdram_live_d_sources'],dict.fromkeys(wave.SD_LIVE,wave.SD_BASE))
+        self.assertEqual(proof['sdram_clear_timing']['arcs'],48)
+        for file, edit in (
+            ('paths.tsv',lambda t:'\n'.join(r for r in t.splitlines() if wave.SD_COPY not in r)+'\n'),
+            ('sd-cmp.tsv',lambda t:t.replace('\tCLRN\t\t0\t0\t1','\tCLRN\t\t0\t0\t0',1)),
+            ('sd-clear-reports.tsv',lambda t:'\n'.join(t.splitlines()[:-1])+'\n'),
+            ('sd-clear-00.rpt',lambda t:t.replace('No SDC Exception on Path','set_false_path',1)),
+            ('sd-clear-00.rpt',lambda t:t.replace('FF_X50_Y40_N0','FF_X50_Y41_N0',1)),
+            ('sd-topology.tsv',lambda t:t.replace(wave.SD_BASE+'\t'+sorted(wave.SD_LIVE)[0],
+                                                    wave.SD_COPY+'\t'+sorted(wave.SD_LIVE)[0])),
+        ):
+            with self.subTest(file=file):
+                path=self.root/file
+                raw=path.read_text()
+                changed=edit(raw)
+                self.assertNotEqual(raw,changed)
+                path.write_text(changed)
+                with self.assertRaises(ValueError):
+                    wave.review_paths(self.root)
+                path.write_text(raw)
+
+    def make_producer(self):
+        src,copy,stage,d=wave.PRODUCER,wave.PRODUCER_COPY,wave.PRODUCER_STAGE0,wave.PRODUCER_D
+        self.emit('bulk-producer-topology.tsv', [
+            ('REG',src),('REG',copy),('CLOCK',src,wave.REF),('CLOCK',copy,wave.REF),
+            ('FANOUT',src,stage),('FANOUT',copy,src),('FANOUT',copy,copy),('CROSS',src,stage+'|d')])
+        cmp=[]; manifest=[('corner','kind','sink','file')]; paths=[]
+        sites={src:'FF_X10_Y11_N1',copy:'FF_X10_Y10_N0'}
+        for i,n in enumerate((src,copy)):
+            cmp.extend([('REG',src,n,81+i,'FF',sites[n]),
+                        ('IN',src,n,0,'CLK','',0,0,0,32,0,'CLOCK0_50~input','CLOCK0_50~input'),
+                        ('IN',src,n,1,'D','',0,0,0,42,0,d,d),
+                        ('OUT',src,n,0,'Q',n,1)])
+            if n==src:
+                cmp.append(('Q',src,n,0,100,1,stage,'FF','D'))
+            else:
+                cmp.append(('Q',src,n,0,42,4,d,'LCELL_COMB','DATAE'))
+            for j,c in enumerate(sorted(wave.CORNERS)):
+                for kind in sorted(wave.KINDS):
+                    name=f'bulk-producer-{j}-{kind}-{i}.rpt'
+                    manifest.append((c,kind,n,name))
+                    text=self.full(c,kind,{n},copy).replace(wave.H,wave.REF)
+                    text=text.replace('; 10 ; 0 ; ; ; ; ; ; latch edge time','; 20 ; 0 ; ; ; ; ; ; latch edge time')
+                    if n==copy:
+                        text=text.replace('FF_X10_Y11_N1',sites[copy])
+                    (self.root/name).write_text(text)
+                    paths.append((c,kind,'bulk_producer_feedback',copy,n,wave.REF,wave.REF,'0.001'))
+        self.emit('bulk-producer-cmp.tsv',cmp)
+        self.emit('bulk-producer-reports.tsv',manifest)
+        p=self.root/'paths.tsv'
+        with p.open('a') as f:
+            for r in paths:f.write('\t'.join(r)+'\n')
+
+    def test_bulk_producer_copy_keeps_original_crossing_and_times_feedback(self):
+        self.make_paths()
+        self.make_producer()
+        proof=wave.review_paths(self.root)
+        self.assertEqual(proof['arcs'],73)
+        p=proof['bulk_producer']
+        self.assertEqual(p['crossing_source'],wave.PRODUCER)
+        self.assertEqual(len(p['reports']),16)
+        with patch.object(wave,'_inventory',return_value='mock'),patch.object(wave,'review_skew',return_value={'reports':[]}):
+            review=self.root/'review'
+            review.mkdir()
+            (review/'expected-arcs.tsv').write_text('mock')
+            shutil.copytree(self.root,review/'reports',ignore=shutil.ignore_patterns('review'))
+            with self.assertRaisesRegex(ValueError,'independent fitted Boolean/startup evidence'):
+                wave._receipt(review,self.root/'unused',self.root/'unused',{},'x',{'checked':'fit'})
+
+        cmp=self.root/'bulk-producer-cmp.tsv'
+        original=cmp.read_text()
+        cmp.write_text(original.replace('LCELL_COMB\tDATAE','LCELL_COMB\tDATAD'))
+        with self.assertRaisesRegex(ValueError,'physical Q receiver'):
+            wave.review_paths(self.root)
+        cmp.write_text(original)
+        report=self.root/'bulk-producer-0-setup-1.rpt'
+        original=report.read_text()
+        report.write_text(original.replace('No SDC Exception on Path','set_false_path'))
+        with self.assertRaisesRegex(ValueError,'endpoint, clock, corner or exception'):
+            wave.review_paths(self.root)
+        report.write_text(original)
+        p=self.root/'paths.tsv'
+        p.write_text('\n'.join(p.read_text().splitlines()[:-1])+'\n')
+        with self.assertRaisesRegex(ValueError,'incomplete exact fitted wave arcs'):
+            wave.review_paths(self.root)
+
+    def test_bulk_producer_inventory_is_never_optional(self):
+        self.make_paths()
+        (self.root/'bulk-producer-topology.tsv').unlink()
+        with self.assertRaisesRegex(ValueError,'missing or linked CDC report'):
             wave.review_paths(self.root)
 
     def test_exact_native_arc_roles_and_sites_reject_changed_d_pin(self):

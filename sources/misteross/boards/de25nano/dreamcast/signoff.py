@@ -2611,6 +2611,89 @@ def wet_audio_cdc_rows(drc, *, wet):
 AUDIO_CDC_TOPOLOGY_POLICY = 'de25-wet-audio-cdc-native-v1'
 
 
+AUDIO_B4_POLICY = 'de25-wet-audio-cdc-native-eda-b4-v1'
+
+
+def audio_b4_eda_custody(directory, output, tool, inspect):
+    """Receipt-only function. Never copy or run tools in verification."""
+    eda_copy = output / 'eda-inputs'
+    project = eda_copy / CONTROLLER_PROJECT
+    model = tool.parent.parent / 'eda/fv_lib/verilog/tennm/tennm_atoms.sv'
+    root = model.parents[len(Path(ControllerFunctionalProof.ATOMS_REL).parts) - 1]
+    primitives = root / ControllerFunctionalProof.PRIMS_REL
+    command = fitted_eda_command(tool)
+    require(eda_copy.is_dir() and not eda_copy.is_symlink() and
+            project.is_dir() and project.resolve() == project, 'missing private b4 audio EDA fit copy')
+    fit = bindings(directory)
+    cache_changes = controller_eda_binding(directory, eda_copy)
+    inputs = controller_tool_inputs(tool, Path(command[0]), model)
+    log = output / 'eda.log'
+    vo = project / CONTROLLER_VO
+    require(all(p.is_file() and p.resolve() == p for p in (log, vo)), 'missing private b4 audio export')
+    log_sha, vo_sha = a.sha(log), a.sha(vo)
+    text = log.read_text()
+    require('Info (16677): Loading final database.' in text and
+            all(f'Loading "final" snapshot for partition "{part}".' in text for part in ('root_partition', 'auto_fab_0')) and
+            f'Generated file golden_top.vo in folder "{project / CONTROLLER_VO.parent}/"' in text and
+            'Quartus Prime EDA Netlist Writer was successful. 0 errors, 0 warnings' in text,
+            'missing successful fitted b4 audio EDA provenance')
+    proof = inspect(vo, model, primitives)
+    require(proof.get('physical_and_boolean_audio_guards_proven') is True and
+            proof.get('vo_sha256') == vo_sha and proof.get('exact_lanes') == 32 and
+            proof.get('phase_replicas') == [2, 4, 6, 7] and
+            proof.get('mute_root_cases') == 32 and proof.get('base_phase_increment_cases') == 256,
+            'incomplete b4 audio EDA proof')
+    require(a.sha(vo) == vo_sha and a.sha(log) == log_sha and bindings(directory) == fit and
+            controller_eda_binding(directory, eda_copy) == cache_changes and
+            controller_tool_inputs(tool, Path(command[0]), model) == inputs,
+            'b4 audio EDA proof changed while verifying')
+    return {'policy': AUDIO_B4_POLICY, 'bindings': fit, 'eda_command': command,
+            'eda_workdir': str(project), 'tool_inputs_sha256': inputs,
+            'eda_diagnostics': cache_changes, 'eda_log_sha256': log_sha,
+            'vo_sha256': vo_sha, 'functional': proof}
+
+
+def collect_audio_b4_eda(directory, output, tool):
+    """Call only from collect_audio_cdc under the caller's existing lease."""
+    eda_copy = output / 'eda-inputs'
+    project = eda_copy / CONTROLLER_PROJECT
+    model = tool.parent.parent / 'eda/fv_lib/verilog/tennm/tennm_atoms.sv'
+    expected = bindings(directory)
+    command = fitted_eda_command(tool)
+    inputs = controller_tool_inputs(tool, Path(command[0]), model)
+    shutil.copytree(directory, eda_copy)
+    require(bindings(directory) == bindings(eda_copy) == expected and not (project / CONTROLLER_VO).exists(),
+            'b4 audio EDA pre-export copy does not match the live fit')
+    with (output / 'eda.log').open('xb') as log:
+        subprocess.run(command, cwd=project, stdout=log, stderr=subprocess.STDOUT, check=True, timeout=600)
+    return expected, inputs
+
+
+def audio_cdc_b4_build_record(directory, output):
+    original, copied = directory.parent / 'build-inputs.json', output / 'build-inputs.json'
+    require(all(p.is_file() and p.resolve() == p for p in (original, copied)) and
+            original.read_bytes() == copied.read_bytes(),
+            'b4 audio EDA uses a changed or linked managed build record')
+    record = json.loads(original.read_bytes())
+    require(record_wet_profile(record), 'b4 audio EDA requires canonical wet inputs')
+    sources = record['source_inputs']
+    for name in ('signoff.py', 'wet_audio_cdc_topology.py', 'wet-audio-cdc-topology.tcl'):
+        require(sources.get('boards/de25nano/dreamcast/' + name) == a.sha(HERE / name),
+                'b4 audio proof code is not bound to the canonical full record: ' + name)
+    return a.sha(original)
+
+
+def audio_cdc_inventory(output, profile, *, collecting=False):
+    usual = {'build-inputs.json', 'project-inputs', 'reports', 'native.log'}
+    if not collecting:
+        usual.add('receipt.json')
+    if profile == 'b4':
+        usual |= {'eda-inputs', 'eda.log'}
+    require(profile in ('legacy', 'b4') and output.is_dir() and not output.is_symlink() and
+            {entry.name for entry in output.iterdir()} == usual,
+            'missing or unexpected audio CDC proof receipt')
+
+
 def audio_cdc_inputs(directory, tool):
     original = audio_signoff.original_inputs(directory/'combined/hps/project')
     return {'audio': original, 'tool': a.sha(tool), 'signoff': a.sha(Path(__file__)),
@@ -2622,7 +2705,7 @@ def audio_cdc_command(tool, output):
             str(output/'project-inputs/combined/hps/project'), str(output/'reports')]
 
 
-def audio_cdc_receipt(directory, output, tool, findings, timing_digest):
+def audio_cdc_receipt(directory, output, tool, findings, timing_digest, *, collecting=False):
     from boards.de25nano.dreamcast import wet_audio_cdc_topology
 
     project = output/'project-inputs'
@@ -2642,15 +2725,25 @@ def audio_cdc_receipt(directory, output, tool, findings, timing_digest):
 
     hashes = report_hashes()
     log = a.sha(output/'native.log')
-    proof = wet_audio_cdc_topology.inspect(reports)
+    profile = wet_audio_cdc_topology.select_profile(reports)
+    audio_cdc_inventory(output, profile, collecting=collecting)
+    proof = wet_audio_cdc_topology.inspect(reports, profile=profile)
+    eda = {}
+    if profile == 'b4':
+        record_sha = audio_cdc_b4_build_record(directory, output)
+        eda = audio_b4_eda_custody(directory, output, tool, wet_audio_cdc_topology.inspect_b4_vo)
+        require(eda['bindings'] == before and audio_cdc_b4_build_record(directory, output) == record_sha,
+                'audio EDA proof uses a different fit or managed build record')
+        eda['build_inputs_sha256'] = record_sha
     require(proof.get('control_chains') == 3 and proof.get('pcm_lanes') == 32 and
             report_hashes() == hashes and a.sha(output/'native.log') == log and
             a.sha(timing_receipt) == timing_digest and bindings(directory) == before and
             check_copy(project) == before and audio_cdc_inputs(directory, tool) == inputs,
             'incomplete or changed fitted audio CDC topology or timing evidence')
-    return {'policy': AUDIO_CDC_TOPOLOGY_POLICY, 'bindings': before, 'inputs': inputs,
+    return {'policy': AUDIO_B4_POLICY if eda else AUDIO_CDC_TOPOLOGY_POLICY, 'bindings': before, 'inputs': inputs,
             'command': audio_cdc_command(tool, output), 'native_log_sha256': log, 'reports_sha256': hashes,
-            'audio_timing_receipt_sha256': timing_digest, 'findings': findings, 'proof': proof}
+            'audio_timing_receipt_sha256': timing_digest, 'findings': findings, 'proof': proof,
+            **({'eda': eda} if eda else {})}
 
 
 def collect_audio_cdc(directory, output, tool, findings, timing_digest):
@@ -2664,8 +2757,20 @@ def collect_audio_cdc(directory, output, tool, findings, timing_digest):
             'audio CDC private copy differs before collection')
     with (output/'native.log').open('xb') as log:
         subprocess.run(audio_cdc_command(tool, output), stdout=log, stderr=subprocess.STDOUT, check=True, timeout=600)
-    receipt = audio_cdc_receipt(directory, output, tool, findings, timing_digest)
-    require(receipt['bindings'] == before and receipt['inputs'] == inputs, 'audio CDC fit or proof inputs changed')
+    from boards.de25nano.dreamcast import wet_audio_cdc_topology
+    reports = output / 'reports'
+    profile = wet_audio_cdc_topology.select_profile(reports)
+    pre_export = None
+    if profile == 'b4':
+        audio_cdc_b4_build_record(directory, output)
+        # Never launch a new tool for a merely similar or malformed inventory.
+        wet_audio_cdc_topology.inspect(reports, profile='b4')
+        pre_export = collect_audio_b4_eda(directory, output, tool)
+    receipt = audio_cdc_receipt(directory, output, tool, findings, timing_digest, collecting=True)
+    require(receipt['bindings'] == before and receipt['inputs'] == inputs and
+            ((pre_export is None and 'eda' not in receipt) or
+             pre_export == (receipt['eda']['bindings'], receipt['eda']['tool_inputs_sha256'])),
+            'audio CDC fit or proof inputs changed')
     path = output/'receipt.json'
     with path.open('x') as stream:
         stream.write(json.dumps(receipt, sort_keys=True, indent=2)+'\n')
@@ -2679,12 +2784,12 @@ def verify_audio_cdc(directory, output, tool, findings, audio_timing, digest):
             audio_timing.get('effective_exception_paths') == 420 and audio_timing.get('skew_corners') == 4,
             'audio CDC findings lack full independent fitted timing proof')
     require(output.is_dir() and not output.is_symlink() and
-            {entry.name for entry in output.iterdir()} == {'build-inputs.json', 'project-inputs', 'reports',
-                                                          'native.log', 'receipt.json'} and a.sha(path) == digest,
+            path.is_file() and not path.is_symlink() and a.sha(path) == digest,
             'missing or unexpected audio CDC proof receipt')
     actual = audio_cdc_receipt(directory, output, tool, findings, audio_timing['receipt_sha256'])
     require(json.loads(path.read_bytes()) == actual and a.sha(path) == digest, 'changed fitted audio CDC proof receipt')
-    return {**actual['proof'], 'policy': AUDIO_CDC_TOPOLOGY_POLICY, 'receipt_sha256': digest}
+    return {**actual['proof'], 'policy': actual['policy'], 'receipt_sha256': digest,
+            **({'eda_proof': actual['eda']['functional']} if 'eda' in actual else {})}
 
 
 def collect(directory, review, quartus_sta):
@@ -2856,7 +2961,7 @@ def verify(directory, review):
     if audio_cdc:
         audio_cdc_proof = verify_audio_cdc(directory, output/'audio-cdc', tool, audio_cdc, aica_timing,
                                           receipt['audio_cdc_sha256'])
-        findings.extend({**finding, 'basis': AUDIO_CDC_TOPOLOGY_POLICY,
+        findings.extend({**finding, 'basis': audio_cdc_proof['policy'],
                          'topology_receipt_sha256': audio_cdc_proof['receipt_sha256'],
                          'timing_receipt_sha256': aica_timing['receipt_sha256']} for finding in audio_cdc)
     return {'policy': POLICY, 'receipt_sha256': a.sha(output / 'receipt.json'),

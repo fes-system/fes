@@ -1,5 +1,8 @@
 """Fixed wet wave exact arcs, reply replica physical paths and Gray skew."""
 import csv
+import hashlib
+from itertools import product
+import shutil
 from decimal import Decimal
 import json
 from pathlib import Path
@@ -9,7 +12,7 @@ import subprocess
 from boards.de25nano.dreamcast.wet_sdram import CORNERS, KINDS, need, profile_identity, sha, _bind_fit
 
 TCL=Path(__file__).with_suffix('.tcl')
-POLICY='de25-wet-wave-cdc-v6'
+POLICY='de25-wet-wave-cdc-v8'
 PREFIX='dreamcast_guest|console|wave_service|'
 H='dreamcast_guest|fabric_pll|machine_pll_outclk1'
 REF='fes_video_inst|video_clock|iopll_0_refclk'
@@ -27,9 +30,23 @@ FAB_BASE=PREFIX+'fab_rst[1]'
 FAB_COPY=FAB_BASE+'~DUPLICATE'
 FAB_LIVE={PREFIX+name for name in ('look|requests|wlive1','look|results|rlive1','bulk_writes|wlive1')}
 FAB_REPORTS={'fab-topology.tsv','fab-cmp.tsv'}
+SD_SRC=PREFIX+'sd_rst[0]'
+SD_BASE=PREFIX+'sd_rst[1]'
+SD_COPY=SD_BASE+'~DUPLICATE'
+SD_LIVE={PREFIX+name for name in ('look|requests|rlive1','look|results|wlive1','bulk_writes|rlive1')}
+SD_REPORTS={'sd-topology.tsv','sd-cmp.tsv','sd-clear-reports.tsv'}
+SD_CLEAR_SOURCES={'dreamcast_guest|fabric_reset|sync_regs[1]': H,
+                  'dreamcast_guest|wave_reset|sync_regs[1]': REF}
 BULK_RESET={FAB_BASE, 'dreamcast_guest|fabric_reset|sync_regs[1]',
             'dreamcast_guest|wave_reset|sync_regs[1]'}
 BULK_REPORTS={'bulk-topology.tsv','bulk-reports.tsv','bulk-cmp.tsv'}
+PRODUCER=PREFIX+'bulk_completion'
+PRODUCER_COPY=PRODUCER+'~DUPLICATE'
+PRODUCERS={PRODUCER,PRODUCER_COPY}
+PRODUCER_STAGE0=PREFIX+'bulk_completion_sync[0]'
+PRODUCER_D=PREFIX+'i695~0'
+PRODUCER_REPORTS={'bulk-producer-topology.tsv','bulk-producer-cmp.tsv','bulk-producer-reports.tsv'}
+
 REQ_BRIDGE=PREFIX+'bridge|'
 REQ_BASE=REQ_BRIDGE+'request_level'
 REQ_COPY=REQ_BASE+'~DUPLICATE'
@@ -89,19 +106,27 @@ def nonnegative(s):
     return n
 
 
-def numeric_paths(report, bulk_outputs=(), reply_outputs=OUTPUTS, *, fab_outputs=None, fab_live=None, init_outputs=()):
+def numeric_paths(report, bulk_outputs=(), reply_outputs=OUTPUTS, *,
+                  fab_outputs=None, fab_live=None, sd_outputs=None, sd_live=None, init_outputs=(), producer_copy=False):
     fab_outputs={FAB_BASE} if fab_outputs is None else fab_outputs
     fab_live=dict.fromkeys(FAB_LIVE,FAB_BASE) if fab_live is None else fab_live
-    arcs=[(role,fab_live[b] if role=='live_cross' and a==FAB_BASE else a,b,x,y)
+    sd_outputs={SD_BASE} if sd_outputs is None else sd_outputs
+    sd_live=dict.fromkeys(SD_LIVE,SD_BASE) if sd_live is None else sd_live
+    live={**fab_live,**sd_live}
+    arcs=[(role,live[b] if role=='live_cross' else a,b,x,y)
           for role,a,b,x,y in expected_arcs()]
     if FAB_COPY in fab_outputs:
         arcs.append(('local_reset_release',FAB_SRC,FAB_COPY,'holly','holly'))
+    if SD_COPY in sd_outputs:
+        arcs.append(('local_reset_release',SD_SRC,SD_COPY,'ref50','ref50'))
     if BASE+'~DUPLICATE' in reply_outputs:
         arcs.append(('bridge_control_release',SRC,BASE+'~DUPLICATE','holly','holly'))
     if BULK_COPY in bulk_outputs:
         arcs.append(('bulk_complete',BULK_SRC,BULK_COPY,'holly','holly'))
     if INIT_COPY in init_outputs:
         arcs.append((INIT_ROLE,INIT_ZERO,INIT_COPY,'holly','holly'))
+    if producer_copy:
+        arcs.extend(('bulk_producer_feedback',PRODUCER_COPY,n,'ref50','ref50') for n in PRODUCERS)
     expected={(c,k,role,a,b,CLOCKS[x],CLOCKS[y]) for c in CORNERS for k in KINDS for role,a,b,x,y in arcs}
     rows=tsv(report)
     need(rows.pop(0)==['corner','kind','role','source','sink','from_clock','to_clock','slack_ns'],'wrong wave timing schema')
@@ -118,7 +143,7 @@ def full_reply(text,kind,corner,outputs=OUTPUTS):
     return full_data_paths(text,kind,corner,SRC,outputs)
 
 
-def full_data_paths(text,kind,corner,source_name,sink_names):
+def full_data_paths(text,kind,corner,source_name,sink_names, *, clock=H, cycle_ns=10, allow_self=False):
     count=len(sink_names)
     noun='paths?' if count==1 else 'paths'
     need(len(re.findall(r'^Report Timing: Found '+str(count)+' '+kind+' '+noun+r' \(0 violated\)\.',text,re.M))==1,
@@ -133,18 +158,18 @@ def full_data_paths(text,kind,corner,source_name,sink_names):
             need(len(vals)==1,'missing or duplicate full reply field '+name)
             return vals[0]
         src,dst=field('From Node'),field('To Node')
-        need(src==source_name and dst in sink_names and dst not in result and field('Launch Clock')==H==field('Latch Clock') and
+        need(src==source_name and dst in sink_names and dst not in result and field('Launch Clock')==clock==field('Latch Clock') and
              field('Worst-Case Operating Conditions')==corner and field('SDC Exception')=='No SDC Exception on Path',
              'wrong full reply path endpoint, clock, corner or exception')
         need(nonnegative(field('Slack'))==nonnegative(slack),'inconsistent full reply slack')
-        if source_name in (SRC,INIT_ZERO):
+        if source_name in (SRC,INIT_ZERO,PRODUCER_COPY):
             edges={}
             for line in block.splitlines():
                 parts=[v.strip() for v in line.split(';')[1:-1]]
                 if len(parts)==8 and parts[-1] in ('launch edge time','latch edge time'):
                     need(parts[-1] not in edges,'ambiguous reply clock edge')
                     edges[parts[-1]]=number(parts[0])
-            need(edges=={'launch edge time':0,'latch edge time':10 if kind=='setup' else 0},
+            need(edges=={'launch edge time':0,'latch edge time':cycle_ns if kind=='setup' else 0},
                  'reply timegraph selected an unexpected or opposite clock phase')
         a=block.find('; Data Arrival Path'); b=block.find('; Data Required Path')
         need(0<=a<b,'missing full reply timing sections')
@@ -154,11 +179,11 @@ def full_data_paths(text,kind,corner,source_name,sink_names):
             need(len(hits)==1 and re.fullmatch(r'FF_X\d+_Y\d+_N\d+',hits[0]),'missing exact physical reply register endpoint')
             return hits[0]
         source=site(src+'|q'); dest=site(dst+'|d')
-        need(not any(len(r)==8 and r[5]==dest and r[7].endswith(('|ena','|clrn','|aclr') + (('|sclr',) if source_name in (BULK_SRC,INIT_ZERO) else ())) for r in arr),
+        need(not any(len(r)==8 and r[5]==dest and r[7].endswith(('|ena','|clrn','|aclr') + (('|sclr',) if source_name in (BULK_SRC,INIT_ZERO,PRODUCER_COPY) else ())) for r in arr),
              'unexpected control pin in reply data path')
         result[dst]=(nonnegative(slack),source,dest)
     need(set(result)==sink_names and len({x[1] for x in result.values()})==1 and
-         len({x[2] for x in result.values()})==count and all(x[1]!=x[2] for x in result.values()),
+         len({x[2] for x in result.values()})==count and (allow_self or all(x[1]!=x[2] for x in result.values())),
          'reply flops are not distinct physical D sinks')
     return result
 
@@ -202,46 +227,90 @@ def skew_rows(text, default_corner=None):
     return seen
 
 
-def fabric_topology(root):
-    """Prove the two reset roles before admitting any reassigned arc."""
-    rows=tsv(root/'fab-topology.tsv')
+def reset_topology(root, domain, stage0, base, receivers, clock_input):
+    """Bind the physical release pair before timing either literal D and Q."""
+    prefix, label = ('fab', 'fabric') if domain=='holly' else ('sd', 'SDRAM')
+    copy=base+'~DUPLICATE'
+    rows=tsv(root/f'{prefix}-topology.tsv')
     entries=set(map(tuple,rows))
-    need(len(entries)==len(rows),'duplicate fabric CDC topology row')
+    need(len(entries)==len(rows),f'duplicate {label} CDC topology row')
     outputs={r[1] for r in rows if len(r)==2 and r[0]=='REG'}
-    need(outputs in ({FAB_BASE},{FAB_BASE,FAB_COPY}),'unexpected fitted fabric CDC stage-1 inventory')
+    need(outputs in ({base},{base,copy}),f'unexpected fitted {label} CDC stage-1 inventory')
     live={r[2]:r[1] for r in rows if len(r)==4 and r[0]=='LIVE_D'}
-    need(set(live)==FAB_LIVE and set(live.values())<=outputs,'wrong fabric CDC live D ownership')
-    expected={('REG',n) for n in outputs}|{('LOCAL_D',n,n+'|d',FAB_SRC) for n in outputs}|{
+    need(set(live)==receivers and set(live.values())<=outputs,f'wrong {label} CDC live D ownership')
+    expected={('REG',n) for n in outputs}|{('LOCAL_D',n,n+'|d',stage0) for n in outputs}|{
         ('LIVE_D',n,sink,sink+'|d') for sink,n in live.items()}
-    need(entries==expected,'unexpected or ambiguous fitted fabric CDC D topology')
-    rows=tsv(root/'fab-cmp.tsv')
-    if outputs=={FAB_BASE}:
-        need(not rows,'unexpected fabric CDC CMP replica evidence')
-        return outputs,live
+    need(entries==expected,f'unexpected or ambiguous fitted {label} CDC D topology')
+    rows=tsv(root/f'{prefix}-cmp.tsv')
+    if outputs=={base}:
+        need(not rows,f'unexpected {label} CDC CMP replica evidence')
+        return outputs,live,{}
     cells,pins,ports={},{},{}
     for tag,role,n,*rest in rows:
-        need(role==FAB_BASE and n in outputs,'unknown fabric CDC CMP register')
+        need(role==base and n in outputs,f'unknown {label} CDC CMP register')
         if tag=='REG':
-            need(len(rest)==3 and n not in cells,'malformed or duplicate fabric CDC CMP cell')
+            need(len(rest)==3 and n not in cells,f'malformed or duplicate {label} CDC CMP cell')
             atom,primitive,site=rest
             need(atom.isdecimal() and primitive=='FF' and re.fullmatch(r'FF_X\d+_Y\d+_N\d+',site),
-                 'invalid fabric CDC CMP physical FF')
+                 f'invalid {label} CDC CMP physical FF')
             cells[n]=(atom,site); pins[n]={}; ports[n]=set()
         else:
-            need(tag=='IN' and len(rest)==10 and n in cells,'malformed fabric CDC CMP pin')
+            need(tag=='IN' and len(rest)==10 and n in cells,f'malformed {label} CDC CMP pin')
             port,func,literal,gnd,vcc,invert,driver,op,origin,signal=rest
             need(port.isdecimal() and port not in ports[n] and func not in pins[n] and not literal and
                  gnd==vcc=='0' and invert in ('0','1') and driver.isdecimal() and op.isdecimal(),
-                 'invalid fabric CDC CMP pin identity')
+                 f'invalid {label} CDC CMP pin identity')
             ports[n].add(port)
             pins[n][func]=(invert,driver,op,origin,signal)
     need(set(cells)==outputs and all(len({x[i] for x in cells.values()})==2 for i in (0,1))
-         and pins[FAB_BASE]==pins[FAB_COPY],'fabric CDC replica not the same physical stage-1 function')
+         and pins[base]==pins[copy],f'{label} CDC replica not the same physical stage-1 function')
     hard=PREFIX+'hard_reset'
-    expected={'CLK':('0',PLL,PLL+'~O_OUT_CLK1'),'D':('0',FAB_SRC,FAB_SRC),'CLRN':('1',hard,hard)}
-    need({k:(v[0],*v[-2:]) for k,v in pins[FAB_BASE].items()}==expected,
-         'wrong fitted fabric CDC clock, data, or asynchronous preset polarity')
+    expected={'CLK':('0',*clock_input),'D':('0',stage0,stage0),'CLRN':('1',hard,hard)}
+    need({k:(v[0],*v[-2:]) for k,v in pins[base].items()}==expected,
+         f'wrong fitted {label} CDC clock, data, or asynchronous preset polarity')
+    return outputs,live,{n:x[1] for n,x in cells.items()}
+
+
+
+def fabric_topology(root):
+    outputs,live,_=reset_topology(root,'holly',FAB_SRC,FAB_BASE,FAB_LIVE,(PLL,PLL+'~O_OUT_CLK1'))
     return outputs,live
+
+
+def sdram_topology(root):
+    return reset_topology(root,'ref50',SD_SRC,SD_BASE,SD_LIVE,('CLOCK0_50~input',)*2)
+
+
+def sdram_clears(root, outputs, sites):
+    """Prove assertion/release to every physical receiver when stage 1 is copied."""
+    from boards.de25nano.dreamcast.wet_reset import detail
+
+    rows=tsv(root/'sd-clear-reports.tsv')
+    need(rows and rows.pop(0)==['corner','kind','source','pin','slack_ns','file'],
+         'wrong SDRAM reset clear report schema')
+    expected={(c,k,s,t+'|clrn') for c in CORNERS for k in ('recovery','removal')
+              for s in SD_CLEAR_SOURCES for t in outputs|{SD_SRC}} if SD_COPY in outputs else set()
+    seen,files,minima=set(),set(),{}
+    positions=dict(sites)
+    for c,k,s,pin,slack,file in rows:
+        key=c,k,s,pin
+        m=re.fullmatch(r'sd-clear-[0-9]{2}\.rpt',file)
+        need(key in expected and key not in seen and m and file not in files,
+             'unexpected or repeated SDRAM reset clear report')
+        raw=root/file
+        need(raw.is_file() and not raw.is_symlink(),'missing or linked SDRAM reset clear report')
+        value=nonnegative(slack)
+        start,end=detail(raw.read_text(),k,s,pin,SD_CLEAR_SOURCES[s],REF,c,value)
+        sink=pin.removesuffix('|clrn')
+        need(positions.setdefault(s,start)==start and positions.setdefault(sink,end)==end,
+             'SDRAM reset clear timed a different physical register')
+        minima[k]=min(value,minima.get(k,value))
+        seen.add(key)
+        files.add(file)
+    need(seen==expected and len(set(positions.values()))==len(positions),
+         'incomplete or aliased SDRAM reset clear timing')
+    return {'arcs':len(seen),'sites':positions,'minimum_ns':{k:str(v) for k,v in sorted(minima.items())},
+            'reports':sorted(files)}
 
 
 def bulk_topology(root, fab_outputs=(FAB_BASE,)):
@@ -504,14 +573,101 @@ def review_initialized(root, sinks, seen):
     return {'sites':sites,'reports':sorted(reports.values())}
 
 
+def producer_present(root):
+    topology=tsv(root/'bulk-producer-topology.tsv')
+    if topology==[['REG',PRODUCER]]:
+        for name in PRODUCER_REPORTS-{'bulk-producer-topology.tsv'}:
+            need(not (root/name).exists() and not (root/name).is_symlink(),'unexpected singleton bulk producer evidence')
+        return False
+    need(['REG',PRODUCER_COPY] in topology,'malformed bulk producer topology inventory')
+    return True
+
+def review_bulk_producer(root, seen):
+    topology=tsv(root/'bulk-producer-topology.tsv')
+    expect={('REG',n) for n in PRODUCERS}|{('CLOCK',n,REF) for n in PRODUCERS}|{
+        ('FANOUT',PRODUCER,PRODUCER_STAGE0),('FANOUT',PRODUCER_COPY,PRODUCER),
+        ('FANOUT',PRODUCER_COPY,PRODUCER_COPY),('CROSS',PRODUCER,PRODUCER_STAGE0+'|d')}
+    need(len(topology)==len(expect) and set(map(tuple,topology))==expect,
+         'wrong fitted bulk producer scope or crossing source')
+    regs,pins,ports,out,edges={}, {}, {}, {}, set()
+    for tag,role,n,*rest in tsv(root/'bulk-producer-cmp.tsv'):
+        need(role==PRODUCER and n in PRODUCERS,'unknown physical bulk producer')
+        if tag=='REG':
+            need(len(rest)==3 and n not in regs,'duplicate or malformed producer CMP cell')
+            atom,primitive,site=rest
+            need(atom.isdecimal() and primitive=='FF' and re.fullmatch(r'FF_X\d+_Y\d+_N\d+',site),
+                 'invalid fitted bulk producer FF')
+            regs[n]=(atom,site); pins[n]={}; ports[n]=set()
+        elif tag=='IN':
+            need(len(rest)==10 and n in regs,'malformed bulk producer CMP pin')
+            port,func,literal,gnd,vcc,invert,driver,op,origin,signal=rest
+            need(port.isdecimal() and port not in ports[n] and func not in pins[n] and not literal
+                 and (gnd,vcc,invert)==('0','0','0'),'bad bulk producer CMP pin identity or polarity')
+            ports[n].add(port)
+            if func=='ENA':
+                need((driver,op,origin,signal)==('','','',''),'active bulk producer enable')
+                continue
+            need(driver.isdecimal() and op.isdecimal() and origin and signal,'partial bulk producer CMP driver')
+            pins[n][func]=(driver,op,origin,signal)
+        elif tag=='OUT':
+            need(len(rest)==4 and n in regs and n not in out,'malformed bulk producer Q output')
+            o,func,signal,count=rest
+            need(o.isdecimal() and func=='Q' and signal==n and count=='1','wrong fitted producer Q fanout count')
+            out[n]=o
+        elif tag=='Q':
+            need(len(rest)==6 and n in out and rest[0]==out[n]
+                 and all(v.isdecimal() for v in rest[1:3]),'invalid fitted bulk producer Q receiver')
+            item=(n,*rest)
+            need(item not in edges,'duplicate fitted bulk producer Q receiver')
+            edges.add(item)
+        else:
+            raise ValueError('unknown bulk producer CMP row')
+    need(set(regs)==set(out)==PRODUCERS and all(len({v[i] for v in regs.values()})==2 for i in (0,1))
+         and len(edges)==2 and all(sum(e[0]==n for e in edges)==1 for n in PRODUCERS),
+         'incomplete bulk producer physical inventory')
+    base=pins[PRODUCER]
+    need(base==pins[PRODUCER_COPY] and set(base)=={'CLK','D'} and
+         base['CLK'][-2:]==('CLOCK0_50~input',)*2 and base['D'][-2:]==(PRODUCER_D,)*2,
+         'bulk producer physical CLK/D or control differs')
+    need({(e[0],*e[-3:]) for e in edges}=={
+        (PRODUCER,PRODUCER_STAGE0,'FF','D'),(PRODUCER_COPY,PRODUCER_D,'LCELL_COMB','DATAE')} and
+        next(e[2] for e in edges if e[0]==PRODUCER_COPY)==base['D'][0],
+        'wrong fitted bulk producer physical Q receiver')
+    manifest=tsv(root/'bulk-producer-reports.tsv')
+    need(manifest.pop(0)==['corner','kind','sink','file'],'wrong bulk producer timing manifest')
+    reports={}; indexes={}; mins={}
+    for c,k,n,name in manifest:
+        m=re.fullmatch(r'bulk-producer-([0-3])-(setup|hold)-([01])\.rpt',name)
+        need(c in CORNERS and k in KINDS and n in PRODUCERS and m and m[2]==k and
+             int(m[3])==int(n==PRODUCER_COPY) and (c,k,n) not in reports and
+             indexes.setdefault(c,m[1])==m[1], 'wrong bulk producer native full report filename')
+        path=root/name
+        need(path.is_file() and not path.is_symlink(),'missing or linked bulk producer full timing report')
+        slack,launch,latch=full_data_paths(path.read_text(),k,c,PRODUCER_COPY,{n},clock=REF,
+                                           cycle_ns=20,allow_self=True)[n]
+        need(launch==regs[PRODUCER_COPY][1] and latch==regs[n][1] and
+             slack==seen[c,k,'bulk_producer_feedback',PRODUCER_COPY,n,REF,REF],
+             'bulk producer timing does not match CMP sites or numerical path')
+        mins[k]=min(slack,mins.get(k,slack))
+        reports[c,k,n]=name
+    need(len(set(indexes.values()))==4 and set(reports)=={(c,k,n) for c in CORNERS for k in KINDS for n in PRODUCERS},
+         'incomplete bulk producer local timing coverage')
+    return {'crossing_source':PRODUCER,'crossing_destination':PRODUCER_STAGE0+'|d',
+            'sites':{n:site for n,(_,site) in regs.items()},'feedback_lut':PRODUCER_D,
+            'reports':sorted(reports.values()),'minimum_ns':{k:str(v) for k,v in sorted(mins.items())}}
+
+
 def review_paths(root):
     request=review_request(root)
     init_outputs=initialized_topology(root)
     fab_outputs,fab_live=fabric_topology(root)
+    sd_outputs,sd_live,sd_sites=sdram_topology(root)
+    sd_clears=sdram_clears(root,sd_outputs,sd_sites)
     bulk_outputs=bulk_topology(root,fab_outputs)
     outputs=reply_topology(root)
     seen=numeric_paths(root/'paths.tsv',bulk_outputs,outputs,fab_outputs=fab_outputs,fab_live=fab_live,
-                       init_outputs=init_outputs)
+                       sd_outputs=sd_outputs,sd_live=sd_live,init_outputs=init_outputs,producer_copy=producer_present(root))
+    producer=review_bulk_producer(root,seen) if producer_present(root) else None
     initialized=review_initialized(root,init_outputs,seen)
     bulk=review_bulk(root,bulk_outputs,seen)
     clocks=tsv(root/'clocks.tsv')
@@ -549,9 +705,12 @@ def review_paths(root):
          'unexpected explicit wave CDC timing exception')
     return {'arcs':len(seen)//(len(CORNERS)*len(KINDS)),'rows':len(seen),'bulk':bulk,'request':request,'initialized':initialized,'fabric_live_d_sources':fab_live,
             **({'fabric_clear_copy_used':FAB_COPY} if FAB_COPY in fab_outputs else {}),
+            'sdram_live_d_sources':sd_live, 'sdram_clear_timing':sd_clears,
+            **({'sdram_clear_copy_used':SD_COPY} if SD_COPY in sd_outputs else {}),
             'sites':dict((n,{'source':a,'destination':b}) for n,a,b in next(iter(all_sites))),
             'minimum_ns':{k:str(min(v for key,v in seen.items() if key[1]==k)) for k in sorted(KINDS)},
-            'reports':sorted(pair_reports.values())}
+            'reports':sorted(pair_reports.values()),
+            **({'bulk_producer':producer} if producer else {})}
 
 
 def review_skew(root):
@@ -592,14 +751,27 @@ def _inventory():
     return ''.join('\t'.join(arc) + '\n' for arc in expected_arcs())
 
 
-def _receipt(output, build, tool, profile, constraint, bindings):
+def _receipt(output, build, tool, profile, constraint, bindings, *, directory=None, collect=False):
     reports=output/'reports'
     need((output/'expected-arcs.tsv').read_text()==_inventory(),'fitted wave CDC query inventory changed')
     need(isinstance(bindings,dict) and bool(bindings),'missing independent enclosing fit bindings')
     paths=review_paths(reports)
     skew=review_skew(reports)
-    names=set(paths['reports'])|set(skew['reports'])|set(paths['bulk']['reports'])|BULK_REPORTS|FAB_REPORTS|REQ_REPORTS|INIT_REPORTS|set(paths['initialized']['reports'])|{'paths.tsv','clocks.tsv','reply-reports.tsv','reply-topology.tsv','skew-reports.tsv',
+    producer=paths.get('bulk_producer')
+    if producer:
+        need(directory is not None,'bulk producer requires independent fitted Boolean/startup evidence')
+        eda=_producer_eda(directory,output,tool,producer,collect=collect)
+        need(eda['fit']==bindings and eda['result']['reset_edge_before_observation'] is True,
+             'bulk producer function is not bound to the exact admitted fit/startup')
+        paths['bulk_producer']['fitted_function']=eda
+    else:
+        need(not (output/'producer-eda').exists() and not (output/'producer-eda').is_symlink(),
+             'unexpected bulk producer fitted EDA evidence')
+    names=set(paths['reports'])|set(skew['reports'])|set(paths['bulk']['reports'])|BULK_REPORTS|FAB_REPORTS|SD_REPORTS|set(paths['sdram_clear_timing']['reports'])|REQ_REPORTS|INIT_REPORTS|set(paths['initialized']['reports'])|{'paths.tsv','clocks.tsv','reply-reports.tsv','reply-topology.tsv','skew-reports.tsv',
                                                         'exceptions.rpt','ignored.rpt'}
+    names.add('bulk-producer-topology.tsv')
+    if 'bulk_producer' in paths:
+        names.update(PRODUCER_REPORTS | set(paths['bulk_producer']['reports']))
     need({p.name for p in reports.iterdir()}==names and
          all(p.is_file() and not p.is_symlink() for p in reports.iterdir()),'wrong wave CDC report inventory')
     return {'policy':POLICY,'identity':profile,'bindings':bindings,
@@ -607,6 +779,166 @@ def _receipt(output, build, tool, profile, constraint, bindings):
             'verifier_sha256':sha(Path(__file__)),'constraint_sha256':constraint,
             'reports_sha256':{k:sha(reports/k) for k in sorted(names)},
             'timed_arcs':paths,'gray_skew':skew}
+
+
+# The fit binding authenticates the enclosing generated sources and native
+# DB. These two source hashes separately freeze the RTL recurrence and its
+# release-chain semantics before using a fitted Boolean/startup proof.
+PRODUCER_SOURCES={
+    'dreamcast/fes_dreamcast_aica_wave_service.sv':
+        '5746e76af05aa4e59cc3f9fdc6ce8af70f2b156194cd7fcbcf057f1ee6daf29d',
+    'dreamcast/fes_de25_top_reset.v':
+        '02b156aa9c08bbe5e1e4244f6c068fcfba84ea96f4132624d14de4034e79ce8a',
+}
+PRODUCER_PROJECT=Path('combined/hps/project')
+PRODUCER_VO=Path('simulation/questa/golden_top.vo')
+_P_STEM='dreamcast_guest|'
+_P_WR=_P_STEM+'wave_reset|sync_regs'
+_P_FR=_P_STEM+'fabric_reset|sync_regs'
+_P_RESET=_P_STEM+'fabric_reset|async_reset_n'
+_P_SDM='auto_fab_0|alt_sld_fab_0|alt_sld_fab_0|agilexconfigreset|user_reset|'
+_P_REF='CLOCK0_50~input_o'
+_P_HOLLY=PLL+'~O_OUT_CLK1'
+_P_ACK=PREFIX+'bulk_seen_ack'
+_P_PHY='dreamcast_guest|wave_phy|controller|'
+
+
+def _producer_atom(text, name, model):
+    literal='\n\\'+name+' (\n'
+    offset=text.find(literal)
+    need(offset>=0 and text.find(literal,offset+len(literal))<0,'missing or duplicate fitted bulk atom '+name)
+    end=offset+len(literal)
+    start=text.rfind('// Location: ', max(0,offset-32768),offset)
+    stop=text.find(');',end,end+32768)
+    head=re.fullmatch(r'// Location: (\S+)\n'+model+r' #\(\n(.+?)\)\n',text[start:offset+1],re.S)
+    need(start>=0 and stop>=0 and head is not None,'unrecognized fitted bulk primitive '+name)
+    ports=re.findall(r'^\s*\.([a-z0-9_]+)\(([^()]*)\)[,]?',
+                     re.sub(r'(?m)^\s*//[^\n]*','',text[end:stop]),re.M)
+    need(len(dict(ports))==len(ports),'duplicate fitted bulk pin')
+    ports={k:re.sub(r'\s+','',v).replace('\\','') for k,v in ports}
+    return head[1],head[2],ports
+
+
+def _producer_ff(text,name,clk,d,q,*,clrn='vcc',sclr='gnd',power='dont_care'):
+    site,params,ports=_producer_atom(text,name,'tennm_ff')
+    expected={'clk':clk,'d':d,'q':q,'asdata':'vcc','clrn':clrn,'aload':'gnd','sclr':sclr,
+              'sload':'gnd','ena':'vcc','sclr1':'gnd','devclrn':'devclrn','devpor':'devpor'}
+    need(re.findall(r'\.([a-z_]+)\s*\("([a-z_]+)"\)',params)==
+         [('is_wysiwyg','true'),('power_up',power)] and ports==expected,
+         'wrong fitted bulk clock, D, Q or control: '+name)
+    return site
+
+
+def _producer_lut(text,name,inputs,out,f):
+    site,params,ports=_producer_atom(text,name,'tennm_lcell_comb')
+    mask=re.fullmatch(r'\s*\.extended_lut \("off"\),\s*\.lut_mask \(64\x27h([\dA-Fa-f]{16})\),'
+                      r'\s*\.shared_arith \("off"\)\s*',params)
+    actual={p:inputs.get(p,'gnd') for p in (f'data{a}' for a in 'abcdefgh')}
+    actual.update({'cin':'gnd','sharein':'gnd','combout':out,'sumout':'','cout':'','shareout':''})
+    need(mask is not None and ports==actual,'unreviewed fitted bulk pin list, controls or LUT mode: '+name)
+    for bits in product((0,1), repeat=len(inputs)):
+        values=dict(zip(inputs,bits))
+        i=sum((values.get(p,0)^actual[p].startswith('~'))<<k
+              for k,p in enumerate(f'data{a}' for a in 'abcdef'))
+        need((int(mask[1],16)>>i)&1==f(*bits),'fitted bulk LUT differs from expected Boolean function: '+name)
+    return site,mask[1]
+
+
+def bulk_producer_boolean_startup(text, sites):
+    # Literal EDA joins the post-fit atom's Q/controls to the exact native
+    # timing and CMP sites. Don't infer power-up values from a spelling.
+    q=PRODUCER+'~q'; copy_q=PRODUCER_COPY+'_q'
+    d=PRODUCER_D+'_combout'
+    found={PRODUCER:_producer_ff(text,PRODUCER,_P_REF,d,q),
+           PRODUCER_COPY:_producer_ff(text,PRODUCER_COPY,_P_REF,d,copy_q)}
+    need(found==sites,'bulk producer EDA and CMP register sites differ')
+    local,mask=_producer_lut(text,PRODUCER_D,{
+        'dataa':'~'+PREFIX+'bulk_active~q','datab':'~'+_P_ACK+'~DUPLICATE_q',
+        'datac':'~'+PREFIX+'transport_sd~0_combout','datad':'~'+_P_PHY+'busy~1_combout',
+        'datae':'~'+copy_q},d,lambda a,k,run,idle,old:run&(old^(a&k&idle)))
+    for n,wire in ((_P_ACK,_P_ACK+'~q'),(_P_ACK+'~DUPLICATE',_P_ACK+'~DUPLICATE_q')):
+        _producer_ff(text,n,_P_REF,PREFIX+'i694~0_combout',wire)
+    _producer_lut(text,_P_PHY+'busy~1',{
+        'dataa':'~'+_P_PHY+'wr_left[2]~LRTM_q','datab':'~'+_P_PHY+'reduce_or_21~combout',
+        'datac':'~'+_P_PHY+'q1_v~LRTM_q','datad':'~'+_P_PHY+'rd_beat[2]~LRTM_q'},
+        _P_PHY+'busy~1_combout',lambda *busy:not any(busy))
+    for n in range(3):
+        stage=PREFIX+f'bulk_completion_sync[{n}]'
+        input_q=q if n==0 else PREFIX+f'bulk_completion_sync[{n-1}]'
+        _producer_ff(text,stage,_P_HOLLY,input_q,stage,sclr=PREFIX+'transport_fab~combout')
+    _producer_lut(text,PREFIX+'transport_sd~0',{'datac':'~'+_P_WR+'[1]','datad':'~'+_P_FR+'[1]',
+                  'datae':'~'+SD_BASE},PREFIX+'transport_sd~0_combout',lambda w,f,s:w&f&s)
+    _producer_lut(text,PREFIX+'hard_reset',{'datac':'~'+_P_FR+'[1]','datae':'~'+_P_WR+'[1]'},
+                  PREFIX+'hard_reset~combout',lambda f,w:not(f&w))
+    _producer_lut(text,PREFIX+'transport_fab',{'datac':'~'+PREFIX+'hard_reset~combout','datae':'~'+FAB_BASE},
+                  PREFIX+'transport_fab~combout',lambda hard,ready:hard or not ready)
+    gpio=_producer_atom(text,_P_SDM+'sdm_gpo_out_user_reset','tennm_sdm_gpio_out')
+    need(gpio[2]=={'gpio_o':_P_SDM+'conf_reset'} and re.fullmatch(r'\s*\.bitpos \(15\),\s*\.role \("user_reset"\)\s*',gpio[1]),
+         'wrong fitted bulk configuration reset origin')
+    pll=_producer_atom(text,PLL,'tennm_ph2_iopll')[2]
+    need(all(pll.get(k)==v for k,v in {'ref_clk0':_P_REF,'reset':_P_SDM+'conf_reset','lock':PLL+'_LOCK_driver',
+                                      'out_clk':PLL+'_OUT_CLK_bus'}.items()) and
+         re.search(r'(?m)^assign\s+\\'+re.escape(PLL+'~O_LOCK')+r'\s+=\s+\\'+re.escape(PLL+'_LOCK_driver')+r'\s*;',text) and
+         re.search(r'(?m)^assign\s+\\'+re.escape(_P_HOLLY)+r'\s+=\s+\\'+
+                   re.escape(PLL+'_OUT_CLK_bus')+r'\s*\[1\]\s*;',text),
+         'wrong fitted bulk clock or reset lineage')
+    ar=_P_RESET+'~combout'
+    _producer_lut(text,_P_RESET,{'dataa':'~'+_P_SDM+'conf_reset','datad':'~'+PLL+'~O_LOCK'},ar,
+                  lambda conf,lock:conf or not lock)
+    _producer_ff(text,_P_WR+'[0]',_P_REF,'vcc',_P_WR+'[0]',clrn='~'+ar)
+    _producer_ff(text,_P_WR+'[1]',_P_REF,_P_WR+'[0]',_P_WR+'[1]',clrn='~'+ar)
+    # Config reset or PLL loss first clears WR[0:1]. For either value
+    # of fabric/SD/traffic/unspecified completion, until WR is released
+    # common D=0 and the consumer transport reset holds. The first
+    # running REF edge after this clear therefore writes both to zero.
+    return {'fitted_lut':local,'lutmask':mask,'recurrence_cases':32,
+            'configuration_or_pll_reset_asserts_wave_pair':True,
+            'reset_edge_before_observation':True,'dont_care_por_not_used':True}
+
+
+def _producer_eda(directory, output, tool, structural, *, collect=False):
+    from boards.de25nano.dreamcast import signoff
+    directory=Path(directory).resolve(strict=True)
+    eda=output/'producer-eda'
+    exported=eda/'project-inputs'
+    project=exported/PRODUCER_PROJECT
+    selected=directory/PRODUCER_PROJECT
+    argv=signoff.fitted_eda_command(tool)
+    tool_path=Path(argv[0])
+    log=eda/'eda.log'
+    vo=project/PRODUCER_VO
+    original=signoff.bindings(directory)
+    source=lambda p:{name:sha(p/name) for name in PRODUCER_SOURCES}
+    need(source(selected)==PRODUCER_SOURCES,'unreviewed bulk producer startup RTL')
+    tool_sha=sha(tool_path)
+    if collect:
+        eda.mkdir()
+        shutil.copytree(directory,exported)
+        shutil.copyfile(directory.parent/'build-inputs.json',eda/'build-inputs.json')
+        need(signoff.bindings(exported)==original and source(project)==PRODUCER_SOURCES and not vo.exists(),
+             'bulk producer EDA inputs changed or VO is stale')
+        with log.open('xb') as f:
+            subprocess.run(argv,cwd=project,stdout=f,stderr=subprocess.STDOUT,check=True,timeout=600)
+    need(eda.is_dir() and not eda.is_symlink() and {p.name for p in eda.iterdir()}==
+         {'project-inputs','build-inputs.json','eda.log'} and source(project)==PRODUCER_SOURCES,
+         'wrong bulk producer EDA evidence inventory or staged RTL')
+    diagnostics=signoff.controller_eda_binding(directory,exported)
+    need(log.is_file() and not log.is_symlink(),'missing bulk producer EDA native log')
+    message=log.read_text()
+    need('Info (16677): Loading final database.' in message and
+         all(f'Loading "final" snapshot for partition "{part}".' in message for part in ('root_partition','auto_fab_0')) and
+         f'Generated file golden_top.vo in folder "{vo.parent}/"' in message and
+         'Quartus Prime EDA Netlist Writer was successful. 0 errors, 0 warnings' in message,
+         'unverified bulk producer fitted export provenance')
+    need(vo.is_file() and not vo.is_symlink() and 0<vo.stat().st_size<=512*2**20,'missing or oversized fitted bulk VO')
+    raw=vo.read_bytes()
+    vo_sha=hashlib.sha256(raw).hexdigest()
+    function=bulk_producer_boolean_startup(raw.decode(),structural['sites'])
+    need(sha(vo)==vo_sha and sha(tool_path)==tool_sha and signoff.bindings(directory)==original and
+         signoff.controller_eda_binding(directory,exported)==diagnostics,
+         'bulk producer original fit, fitted export or tool changed while verifying')
+    return {'fit':original,'eda_diagnostics':diagnostics,'tool':tool_sha,'command':argv,
+            'log_sha256':sha(log),'vo_sha256':vo_sha,'source_sha256':PRODUCER_SOURCES,'result':function}
 
 
 def collect(directory, project_copy, output, tool, bindings):
@@ -624,7 +956,7 @@ def collect(directory, project_copy, output, tool, bindings):
     need(_inputs(directory,project_copy,tool)==(project,tool,build,profile,sdc) and
          identity==(sha(tool),sha(TCL),sha(build),sha(inventory)),'wave CDC inputs changed during collection')
     need(_bind_fit(directory,project_copy,bindings)==bound,'wave CDC fit binding changed during collection')
-    result=_receipt(output,build,tool,profile,sdc,bound)
+    result=_receipt(output,build,tool,profile,sdc,bound,directory=directory,collect=True)
     (output/'receipt.json').write_text(json.dumps(result,indent=2,sort_keys=True) + '\n')
     return result
 
@@ -634,6 +966,6 @@ def verify(directory, project_copy, output, tool, bindings):
     _,tool,build,profile,sdc=_inputs(directory,project_copy,tool)
     output=Path(output)
     stored=json.loads((output/'receipt.json').read_text())
-    actual=_receipt(output,build,tool,profile,sdc,bound)
+    actual=_receipt(output,build,tool,profile,sdc,bound,directory=directory)
     need(stored==actual,'wave CDC receipt changed')
     return actual
