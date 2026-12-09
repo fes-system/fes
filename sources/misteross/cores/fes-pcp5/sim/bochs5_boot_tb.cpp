@@ -36,7 +36,10 @@ void require(bool v,const char* reason) { if (!v) throw std::runtime_error(reaso
 
 class BusModel final : public Bus {
 public:
-    PageMemory ram{1024*1024};
+    // 1 MiB and, with A20 enabled, the high memory area above it, which
+    // prefetch past the end of an F000 code segment reads.
+    static constexpr unsigned ram_bytes=1024*1024+65536;
+    PageMemory ram{ram_bytes};
     std::vector<Io> io;
     const std::vector<Io>* observed=nullptr;
     bool disk_attached=false;
@@ -46,7 +49,7 @@ public:
     bool video_address(uint32_t addr) const { return video && addr>=0xa0000 && addr<0xc0000; }
     static unsigned offset(uint32_t addr) {
         if (addr>=0xffff0000) addr=0xf0000+(addr&65535);
-        if (addr>=1024*1024) throw std::runtime_error("unmapped BIOS fixture address");
+        if (addr>=ram_bytes) throw std::runtime_error("unmapped BIOS fixture address");
         return addr;
     }
     bool video_rom(uint32_t addr) const { return video && addr>=0xc0000 && addr<0xc8000; }
@@ -704,7 +707,7 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
     refbus.observed=&dutbus.io;
     refbus.disk_attached=dutbus.disk_attached=disk!=nullptr;
     refbus.video.reset();
-    if (fixture==Fixture::VgaPost || fixture==Fixture::VgaMemory) refbus.video=pc386::make_vga_reference();
+    if (fixture==Fixture::VgaPost || fixture==Fixture::VgaMemory) refbus.video=pc386::make_vga_reference(false);
     refbus.video_bytes.clear();
     BootVideo video;
     boot_image(refbus,rom,fixture,vga);
@@ -832,7 +835,7 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
             std::copy_n(&dut.av_wdata[0],4,held_data.begin());
         }
         if (!dut.av_wait && (dut.av_read || dut.av_write)) {
-            require(dut.av_address>=0x3400000 && dut.av_address<0x3410000,"DDR escaped fixture window");
+            require(dut.av_address>=0x3400000 && dut.av_address<0x3400000+BusModel::ram_bytes/16,"DDR escaped fixture window");
             const unsigned base=(dut.av_address-0x3400000)<<4;
             // A refill reads its whole group. Only the line the CPU asked
             // for counts as a read of operand memory; a store names its own.
@@ -1166,7 +1169,7 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
                 const auto s=ref.get_state();
                 const auto first=dutbus.ram[c.stop];
                 require(!c.lods && !c.stores && c.stop==s.seg[SEG_CS].base+s.eip &&
-                        (first==0xf2 || first==0xf3 || first==0x67 || ((s.cr0&1) && first==0xac)),
+                        (first==0xf2 || first==0xf3 || first==0x67),
                         "unsupported LODS form changed state");
             } else if (fixture==Fixture::PortIo) {
                 const auto s=ref.get_state();
@@ -1342,7 +1345,8 @@ int main(int argc,char **argv) {
             Bytes code={0xbe,0,0x80,0xb9,count,0,pref,0xad};
             run(*ref,refbus,reset_fixture(code),Fixture::UnsupportedLods);
         }
-        run(*ref,refbus,reset_fixture({0xbe,0,0x80,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0xac}),Fixture::UnsupportedLods);
+        // 16-bit protected-mode LODS is a supported form, so it is not among
+        // these cases. No lockstep group yet checks it against Bochs.
         Counts port_io=run(*ref,refbus,port_io_fixture(),Fixture::PortIo);
         run(*ref,refbus,reset_fixture({0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0xef}),Fixture::UnsupportedIo);
         for (uint8_t string_op : {0x6c,0x6d,0x6e,0x6f}) {

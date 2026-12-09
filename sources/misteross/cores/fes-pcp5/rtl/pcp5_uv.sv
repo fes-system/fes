@@ -35,13 +35,19 @@ module pcp5_uv #(
     output logic fetch_target_valid,
     output logic [7:0] fetch_target,
     output logic mem_valid, mem_write,
+    // The read of a read-modify-write checks write access and reports any
+    // fault as a write's.
+    output logic mem_write_intent,
     output logic [31:0] mem_addr, mem_wdata,
     output logic [3:0] mem_be,
     input wire mem_ready, mem_fault,
     input wire [31:0] mem_rdata,
     // The transfer of the packet entering execute on this edge. The same
     // request follows on the mem_* handshake from the next clock.
-    output logic announce, announce_write,
+    output logic announce, announce_write, announce_write_intent,
+    // The announcement is a read-modify-write's store, from the packet in
+    // execute rather than the head, which may hold any instruction.
+    output logic announce_held,
     // The announcing packet is entering behind a branch that resolves the
     // other way on this clock, so its transfer will never be requested.
     output logic announce_void,
@@ -81,6 +87,8 @@ module pcp5_uv #(
         logic base_used, index_used, immediate, memory, store, byte_size, word_size, byte_src, word_src;
         logic [31:0] imm, displacement;
         logic writes_reg, memory_left, stack_access, rotate_right;
+        // An ALU or INC/DEC memory destination: a read, then a write of the result.
+        logic rmw;
         logic [7:0] reads;
         logic [3:0] cc;
     } decoded_t;
@@ -132,15 +140,16 @@ module pcp5_uv #(
         read_dst = 0;
         read_src = 0;
         immediate_bytes = 0;
-        // An ALU memory destination would require an atomic read-modify-write
-        // transaction. Leave those instructions at the dispatcher's side exit.
+        // An ALU memory destination reads its operand, then writes the result
+        // back to the same address, as one instruction alone in U.
         if (op < 8'h40 && op[2:0] < 6) begin
             d.op = group_op(op[5:3]);
             has_modrm = !op[2];
             dest_rm = !op[1];
             d.byte_size = !op[0];
-            d.supported = !has_modrm || mode == 3 || !dest_rm || d.op == CMP;
-            d.writes_reg = d.op != CMP;
+            d.supported = 1;
+            d.rmw = has_modrm && dest_rm && mode != 3 && d.op != CMP;
+            d.writes_reg = d.op != CMP && !d.rmw;
             read_dst = 1;
             read_src = has_modrm;
             if (!has_modrm) immediate_bytes = d.byte_size ? 1 : 4;
@@ -215,12 +224,14 @@ module pcp5_uv #(
                 end
                 8'hfe,8'hff: begin
                     d.len = 2;
-                    if (extension[2:1] == 0 && mode == 3) begin
+                    if (extension[2:1] == 0) begin
                         d.supported = 1;
                         d.op = extension[0] ? DEC : INC;
                         d.byte_size = !op[0];
-                        d.dst = rm;
-                        d.writes_reg = 1;
+                        has_modrm = 1;
+                        dest_rm = 1;
+                        d.rmw = mode != 3;
+                        d.writes_reg = mode == 3;
                         read_dst = 1;
                     end else if (op[0] && extension == 4) begin
                         d.supported = 1;
@@ -306,8 +317,9 @@ module pcp5_uv #(
                     dest_rm = 1;
                     d.byte_size = op == 8'h80;
                     d.op = group_op(extension);
-                    d.supported = mode == 3 || d.op == CMP;
-                    d.writes_reg = d.op != CMP;
+                    d.supported = 1;
+                    d.rmw = mode != 3 && d.op != CMP;
+                    d.writes_reg = d.op != CMP && !d.rmw;
                     read_dst = 1;
                     immediate_bytes = op == 8'h81 ? 4 : 1;
                 end
@@ -419,8 +431,10 @@ module pcp5_uv #(
         end
         if (operand_prefix) begin
             // Word-sized stack and control transfers have separate
-            // pointer and stack update rules.
-            d.supported &= !d.stack_access && (d.op inside
+            // pointer and stack update rules. The Pentium spends a clock
+            // decoding the prefix, which a word read-modify-write's three
+            // clocks here would not, so it stays with the sequencer.
+            d.supported &= !d.stack_access && !d.rmw && (d.op inside
                 {MOV, ADD, LOR, ADC, SBB, LAND, SUB, LXOR, CMP, TEST_OP, INC, DEC, LEA, SAHF_OP, LAHF_OP,
                  SET_DF, SETCC, NOT_OP, NEG_OP, SIGN_EXTEND} ||
                 ((d.op inside {MOV_SX, MOV_ZX}) && d.byte_src));
@@ -562,7 +576,8 @@ module pcp5_uv #(
             end
         end
         r.value = value;
-        if (d.byte_size) begin
+        if (d.rmw) ;
+        else if (d.byte_size) begin
             old = gpr[reg_id(d.dst, 1'b1)];
             if (d.dst[2]) r.value = {old[31:16],value[7:0],old[7:0]};
             else r.value = {old[31:8],value[7:0]};
@@ -605,10 +620,19 @@ module pcp5_uv #(
     // decode follows it. The packet that entered behind a branch resolving
     // the other way is marked wrong and leaves without effect.
     logic x_predicted, x_predicted_taken, x_wrong;
-    logic [1:0] direction [512];
     logic jcc_packet, predict_taken, mispredict;
+    // The counters live in block RAM: one copy read at pc, one at x_pc.
+    // Each copy reads at the address its register takes on the next edge,
+    // and a counter written on that edge bypasses the RAM's output.
     // Any contents predict safely. Start every counter weakly not taken.
-    initial for (int i = 0; i < 512; i++) direction[i] = 2'd1;
+    (* ramstyle = "M20K, no_rw_check" *) logic [1:0] direction_at_pc [512];
+    (* ramstyle = "M20K, no_rw_check" *) logic [1:0] direction_at_x [512];
+    initial for (int i = 0; i < 512; i++) begin direction_at_pc[i] = 2'd1; direction_at_x[i] = 2'd1; end
+    logic [31:0] pc_next, x_pc_next;
+    logic [1:0] pc_counter_q, x_counter_q, written_counter;
+    logic direction_write, pc_written, x_written;
+    wire [1:0] pc_counter = pc_written ? written_counter : pc_counter_q;
+    wire [1:0] x_counter = x_written ? written_counter : x_counter_q;
     logic [31:0] x_pc, x_vpc, x_addr, x_next, x_target, x_esp;
     logic [7:0] x_writes;
     assign busy = x_valid;
@@ -626,11 +650,19 @@ module pcp5_uv #(
     // supplies pc on that edge, so decode restarts one clock later.
     // A redirect abandons that packet and any transfer it has not completed.
     wire x_live = x_valid && !x_wrong && !redirect_valid;
+    // A read-modify-write reads its operand, holds the result for one clock
+    // while it announces the store, and then writes it: three clocks, as on
+    // the Pentium. x_gap is the clock between, when it makes no request.
+    logic x_gap, x_store;
+    logic [31:0] x_rmw_value, x_rmw_flags;
+    wire x_wants = x_mem && !x_gap;
+    wire x_rmw_wait = xu.rmw && !x_store && !(x_wants && mem_ready && mem_fault);
+    wire x_read_back = x_live && xu.rmw && !x_gap && !x_store && x_mem && mem_ready && !mem_fault;
     // A reply that answers only the first of two loads retires U. V stays
     // in execute as a packet of its own and asks for its operand.
     wire x_half = x_dual && x_mem && mem_ready && !mem_fault && !mem_pair_done;
-    wire x_done = x_live && (!x_mem || mem_ready) && !x_half;
-    wire x_fault = x_live && (x_stack_limit || (x_mem && mem_ready && mem_fault));
+    wire x_done = x_live && (!x_wants || mem_ready) && !x_half && !x_rmw_wait;
+    wire x_fault = x_live && (x_stack_limit || (x_wants && mem_ready && mem_fault));
     // The packet in execute completes on this clock and leaves pc where
     // it is, at a head that is the pipes' own to refuse: an x87 or
     // repeated head is offered to them only while execute is empty.
@@ -642,8 +674,8 @@ module pcp5_uv #(
     // A held decode issues nothing, so its view of execute may ignore the
     // redirect the hold already covers.
     wire x_issue_live = HELD_BY_OWNER ? x_valid && !x_wrong : x_live;
-    wire x_issue_done = x_issue_live && (!x_mem || mem_ready) && !x_half;
-    wire x_issue_fault = x_issue_live && (x_stack_limit || (x_mem && mem_ready && mem_fault));
+    wire x_issue_done = x_issue_live && (!x_wants || mem_ready) && !x_half && !x_rmw_wait;
+    wire x_issue_fault = x_issue_live && (x_stack_limit || (x_wants && mem_ready && mem_fault));
     assign packet_finish = issue;
     assign packet_pair = paired;
     always_comb begin
@@ -681,7 +713,7 @@ module pcp5_uv #(
         // second four bytes below the first.
         push_pair = u.stack_access && v.stack_access && u.op == MOV && u.store && u.dst != 4 &&
                     ((v.op == MOV && v.store && v.dst != 4) || v.op == CALL_NEAR);
-        pair_eligible = pair_enable && v.supported &&
+        pair_eligible = pair_enable && v.supported && !u.rmw && !v.rmw &&
                  (!(u.stack_access || v.stack_access) || stack_pair || pop_pair || push_pair) &&
                  !u.word_size &&
                  {1'b0,v.len} <= v_available &&
@@ -724,7 +756,7 @@ module pcp5_uv #(
         // by a two-bit counter selected by its packet's address.
         control = u.op inside {RET_NEAR, JMP_INDIRECT, CALL_INDIRECT};
         jcc_packet = u.op == JCC || (paired && v.op == JCC);
-        predict_taken = direction[pc[8:0]][1];
+        predict_taken = pc_counter[1];
         nextpc = vpc;
         if (u.op == JMP || u.op == CALL_NEAR || (u.op == JCC && predict_taken)) nextpc = vpc + u.imm;
         if (paired) nextpc = v.op == JMP || v.op == CALL_NEAR || (v.op == JCC && predict_taken) ?
@@ -760,12 +792,13 @@ module pcp5_uv #(
         xud = reg_id(xu.dst, xu.byte_size);
         xvd = reg_id(xv.dst, xv.byte_size);
         xm = x_memory_in_v ? xv : xu;
-        mem_valid = x_live && x_mem;
-        mem_write = mem_valid && xm.store;
+        mem_valid = x_live && x_wants;
+        mem_write = mem_valid && (xm.store || x_store);
+        mem_write_intent = mem_valid && xm.rmw && !x_store;
         mem_be = (xm.byte_size || xm.byte_src) ? 4'b0001 :
                  (xm.word_src || xm.word_size) ? 4'b0011 : 4'b1111;
         mem_addr = x_addr;
-        mem_wdata = (xu.op == CALL_NEAR || xu.op == CALL_INDIRECT) ? x_vpc :
+        mem_wdata = x_store ? x_rmw_value : (xu.op == CALL_NEAR || xu.op == CALL_INDIRECT) ? x_vpc :
                     xm.op == CALL_NEAR ? x_next : xm.immediate ? xm.imm :
                     read_reg(xm.src, xm.byte_size);
         mem_second_wdata = xv.op == CALL_NEAR ? x_next : xv.immediate ? xv.imm : gpr[xv.src];
@@ -799,20 +832,26 @@ module pcp5_uv #(
     end
 
     wire enter = issue && !x_issue_fault;
+    logic enter_announce;
     always_comb begin
         // One instruction of a packet has a memory operand. Whether V joins
         // the packet decides if its operand is used, not which address is sent.
         dm = u.memory ? u : v;
         // A packet entering behind a branch that resolves on this clock is
         // announced as any other, and the announcement is void if the
-        // branch resolves against the prediction decode followed.
-        announce = enter && !stack_limit && (u.memory || memory_in_v);
+        // branch resolves against the prediction decode followed. Nothing
+        // enters while a read-modify-write is in execute, and its store is
+        // announced from registers on the clock between read and write.
+        enter_announce = enter && !stack_limit && (u.memory || memory_in_v);
+        announce = enter_announce || (x_live && x_gap);
+        announce_held = x_gap;
         announce_void = mispredict;
-        announce_write = dm.store;
-        announce_addr = u.memory ? u_addr : v_addr;
-        announce_be = (dm.byte_size || dm.byte_src) ? 4'b0001 :
+        announce_write = x_gap || dm.store;
+        announce_write_intent = !x_gap && u.rmw;
+        announce_addr = x_gap ? x_addr : u.memory ? u_addr : v_addr;
+        announce_be = x_gap ? mem_be : (dm.byte_size || dm.byte_src) ? 4'b0001 :
                       (dm.word_src || dm.word_size) ? 4'b0011 : 4'b1111;
-        announce_pair = announce && dual;
+        announce_pair = enter_announce && dual;
         announce_second = push_pair ? u_addr[3:0] - 4'd4 : pop_pair ? u_addr[3:0] + 4'd4 : v_addr[3:0];
     end
     always_ff @(posedge clk) begin
@@ -825,13 +864,22 @@ module pcp5_uv #(
             retire_pc0 <= 0;
             retire_pc1 <= 0;
             x_valid <= 0;
+            x_gap <= 0;
+            x_store <= 0;
             d_esp <= 0;
             for (int i = 0; i < 8; i++) gpr[i] <= 0;
         end else begin
             if (x_done || redirect_valid || x_wrong) x_valid <= 0;
-            if (x_done && !x_fault && x_predicted) begin
-                if (x_taken && direction[x_pc[8:0]] != 2'd3) direction[x_pc[8:0]] <= direction[x_pc[8:0]] + 2'd1;
-                if (!x_taken && direction[x_pc[8:0]] != 2'd0) direction[x_pc[8:0]] <= direction[x_pc[8:0]] - 2'd1;
+            if (enter || x_done || !x_live) begin
+                x_gap <= 0;
+                x_store <= 0;
+            end else if (x_read_back) begin
+                x_gap <= 1;
+                x_rmw_value <= ru.value;
+                x_rmw_flags <= ru.flags;
+            end else if (x_gap) begin
+                x_gap <= 0;
+                x_store <= 1;
             end
             if (x_fault) begin
                 stopped <= 1;
@@ -863,7 +911,7 @@ module pcp5_uv #(
                 // POP ESP uses the popped value already written by U.
                 if (x_paired && xv.writes_reg) gpr[xvd] <= rv.value;
                 if (x_stack_write) gpr[4] <= x_esp;
-                eflags <= (x_paired ? rv.flags : ru.flags) & ~32'h0001_0000;
+                eflags <= (x_store ? x_rmw_flags : x_paired ? rv.flags : ru.flags) & ~32'h0001_0000;
                 retire_count <= x_paired ? 2 : 1;
                 retire_pc0 <= x_pc;
                 retire_pc1 <= x_vpc;
@@ -913,7 +961,57 @@ module pcp5_uv #(
             end
         end
     end
+    // The values pc and x_pc take on the next edge, in the order the
+    // block above assigns them.
+    always_comb begin
+        pc_next = pc;
+        x_pc_next = x_pc;
+        if (reset) pc_next = 0;
+        else begin
+            if (x_fault) pc_next = x_memory_in_v ? x_vpc : x_pc;
+            else if (x_live && x_half) x_pc_next = x_vpc;
+            else if (x_done && (x_control || mispredict)) pc_next = resolved;
+            if (enter) begin
+                x_pc_next = pc;
+                if (!control && !mispredict) pc_next = nextpc;
+            end
+            if (redirect_valid || advance_external) pc_next = redirect_pc;
+        end
+    end
+    // A resolved branch counts toward its own direction, saturating.
+    assign direction_write = !reset && x_done && !x_fault && x_predicted;
+    wire [1:0] counted = x_taken ? (x_counter == 2'd3 ? 2'd3 : x_counter + 2'd1) :
+                                   (x_counter == 2'd0 ? 2'd0 : x_counter - 2'd1);
+    always_ff @(posedge clk) begin
+        if (direction_write) begin
+            direction_at_pc[x_pc[8:0]] <= counted;
+            direction_at_x[x_pc[8:0]] <= counted;
+        end
+        pc_counter_q <= direction_at_pc[pc_next[8:0]];
+        x_counter_q <= direction_at_x[x_pc_next[8:0]];
+        written_counter <= counted;
+        pc_written <= direction_write && x_pc[8:0] == pc_next[8:0];
+        x_written <= direction_write && x_pc[8:0] == x_pc_next[8:0];
+    end
 `ifndef SYNTHESIS
+    logic [8:0] pc_read, x_read;
+    logic read_once = 0;
+    always_ff @(posedge clk) begin
+        pc_read <= pc_next[8:0];
+        x_read <= x_pc_next[8:0];
+        read_once <= 1;
+    end
+    // The counter RAMs were read at the addresses pc and x_pc now hold, and
+    // give the counters a table of flops read there would.
+    logic [1:0] direction_reference [512];
+    initial for (int i = 0; i < 512; i++) direction_reference[i] = 2'd1;
+    always_ff @(posedge clk) begin
+        if (direction_write) direction_reference[x_pc[8:0]] <= counted;
+        if (read_once) begin
+            assert (pc_read == pc[8:0] && x_read == x_pc[8:0]);
+            assert (pc_counter == direction_reference[pc[8:0]] && x_counter == direction_reference[x_pc[8:0]]);
+        end
+    end
     // The scalar sequencer and x87 unit own the register file only while
     // execute is empty, when the ESP shadow equals the architectural ESP.
     always_ff @(posedge clk) if (!reset) begin
@@ -970,15 +1068,17 @@ module pcp5_u_length (
 
         primary_modrm = (arithmetic && !op[2]) || op[7:2] == 6'h22 ||
                         (op inside {8'h8d,8'hc6,8'hc7,8'hc1,8'hd1,8'h80,8'h81,8'h83,8'h84,8'h85}) ||
-                        (op == 8'hff && second[5:3] == 4) || test_group;
+                        (op[7:1] == 7'h7f && (second[5:4] == 0 || (op[0] && second[5:3] == 4))) || test_group;
         extended_modrm = escaped && (second inside {8'hb6,8'hb7,8'hbe,8'hbf});
         primary_address = address_shape(second,third);
         extended_address = address_shape(third,fourth);
         address_bytes = primary_modrm ? primary_address.bytes : extended_modrm ? extended_address.bytes : 3'd0;
 
         moffs = op[7:2] == 6'h28;
+        // FXCH is counted too: it pairs behind an x87 instruction.
         two_head_bytes = primary_modrm || escaped || repeated ||
-                         (op inside {8'hc2,8'hc0,8'hd0,8'hd2,8'hd3,8'hf6,8'hf7,8'hfe,8'hff});
+                         (op inside {8'hc2,8'hc0,8'hd0,8'hd2,8'hd3,8'hf6,8'hf7,8'hfe,8'hff}) ||
+                         (op == 8'hd9 && second[7:3] == 5'b11001);
         three_head_bytes = op == 8'hc2 || (repeated && second == 8'h66 && !operand_prefix) ||
                            (escaped && (extended_modrm || second[7:4] == 4'h9 ||
                             (second inside {8'ha4,8'ha5,8'hac,8'had,8'hba}) || (second & 8'he7) == 8'ha3));

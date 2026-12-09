@@ -713,14 +713,14 @@ void paged_scalar_behind_memory(unsigned pad) {
         paged_packet_entry(m,start);
         std::vector<uint8_t> code={0xbe,0,0x70,0,0,0xbc,0,0x78,0,0,0xb8,5,0,0,0,0xba,7,0,0,0}; // ESI=7000h ESP=7800h EAX=5 EDX=7
         for (unsigned n=0;n<pad;++n) code.push_back(0x90);
-        code.insert(code.end(),{0x89,0x06,0x83,0x06,0x01,        // MOV [ESI],EAX; ADD dword [ESI],1
+        code.insert(code.end(),{0x89,0x06,0xd1,0x26,             // MOV [ESI],EAX; SHL dword [ESI],1
                                 0x8b,0x3e,                       // MOV EDI,[ESI]
-                                0x50,0x52,0x83,0x04,0x24,0x01,   // PUSH EAX; PUSH EDX; ADD dword [ESP],1
+                                0x50,0x52,0xd1,0x24,0x24,        // PUSH EAX; PUSH EDX; SHL dword [ESP],1
                                 0x5b,0x5d,0xf4});                // POP EBX; POP EBP; HLT
         std::copy(code.begin(),code.end(),m.ram.begin()+start);
         for (unsigned clock=0;clock<800 && !m.cpu.stopped;++clock) m.tick();
-        check(m.cpu.stopped && m.cpu.stop_reason==1 && m.cpu.pc==start+code.size()-1 && m.reg(7)==6 &&
-              m.reg(3)==8 && m.reg(5)==5 && m.reg(4)==0x7800 && m.dword(0x7000)==6,
+        check(m.cpu.stopped && m.cpu.stop_reason==1 && m.cpu.pc==start+code.size()-1 && m.reg(7)==10 &&
+              m.reg(3)==14 && m.reg(5)==5 && m.reg(4)==0x7800 && m.dword(0x7000)==10,
               "a scalar instruction behind stores lost them");
     }
     {
@@ -765,12 +765,48 @@ void paged_store_into_scalar(unsigned pad, bool alias) {
     for (unsigned n=0;n<pad;++n) code.push_back(0x90);
     const unsigned field=(alias ? 0x6000 : start)+code.size()+7+2;
     code.insert(code.end(),{0xc6,0x05,uint8_t(field),uint8_t(field>>8),0,0,0x05,   // MOV byte [field],5
-                            0x83,0x06,0x01,0xf4});                                  // ADD dword [ESI],1; HLT
+                            0xc1,0x26,0x01,0xf4});                                  // SHL dword [ESI],1; HLT
     std::copy(code.begin(),code.end(),m.ram.begin()+start);
     m.put_dword(0x7000,0x100);
     for (unsigned clock=0;clock<600 && !m.cpu.stopped;++clock) m.tick();
-    check(m.cpu.stopped && m.cpu.stop_reason==1 && m.cpu.pc==start+code.size()-1 && m.dword(0x7000)==0x105,
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && m.cpu.pc==start+code.size()-1 && m.dword(0x7000)==0x2000,
           "the scalar sequencer ran an instruction older than the store into it");
+}
+// The same stores and reads around read-modify-writes in the pipes. Stores
+// patch the immediate of the read-modify-write directly behind them, and a
+// read-modify-write patches the one behind it.
+void paged_memory_alu_order(unsigned pad, bool alias, bool rmw_patch) {
+    constexpr unsigned start=0x3000;
+    {
+        Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0x66,0xea,0,1,0,0,8,0});
+        paged_packet_entry(m,start);
+        std::vector<uint8_t> code={0xbe,0,0x70,0,0,0xbc,0,0x78,0,0,0xb8,5,0,0,0,0xba,7,0,0,0};
+        for (unsigned n=0;n<pad;++n) code.push_back(0x90);
+        code.insert(code.end(),{0x89,0x06,0x83,0x06,0x01,        // MOV [ESI],EAX; ADD dword [ESI],1
+                                0x8b,0x3e,                       // MOV EDI,[ESI]
+                                0x50,0x52,0x83,0x04,0x24,0x01,   // PUSH EAX; PUSH EDX; ADD dword [ESP],1
+                                0x5b,0x5d,0xf4});                // POP EBX; POP EBP; HLT
+        std::copy(code.begin(),code.end(),m.ram.begin()+start);
+        for (unsigned clock=0;clock<800 && !m.cpu.stopped;++clock) m.tick();
+        for (unsigned n=0;n<40;++n) m.tick();
+        check(m.cpu.stopped && m.cpu.stop_reason==1 && m.cpu.pc==start+code.size()-1 && m.reg(7)==6 &&
+              m.reg(3)==8 && m.reg(5)==5 && m.reg(4)==0x7800 && m.dword(0x7000)==6,
+              "a read-modify-write between stores and reads lost one");
+    }
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0x66,0xea,0,1,0,0,8,0});
+    paged_packet_entry(m,start);
+    std::vector<uint8_t> code={0xbe,0,0x70,0,0};         // MOV ESI,7000h
+    for (unsigned n=0;n<pad;++n) code.push_back(0x90);
+    const unsigned field=(alias ? 0x6000 : start)+code.size()+7+2;
+    if (rmw_patch) code.insert(code.end(),{0x80,0x05,uint8_t(field),uint8_t(field>>8),0,0,0x04}); // ADD byte [field],4
+    else code.insert(code.end(),{0xc6,0x05,uint8_t(field),uint8_t(field>>8),0,0,0x05});          // MOV byte [field],5
+    code.insert(code.end(),{0x83,0x06,0x01,0xf4});                                                 // ADD dword [ESI],1; HLT
+    std::copy(code.begin(),code.end(),m.ram.begin()+start);
+    m.put_dword(0x7000,0x100);
+    for (unsigned clock=0;clock<600 && !m.cpu.stopped;++clock) m.tick();
+    for (unsigned n=0;n<40;++n) m.tick();
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && m.cpu.pc==start+code.size()-1 && m.dword(0x7000)==0x105,
+          "a read-modify-write ran older than the store into it");
 }
 // The scalar instruction reloads CR3 after the code page's entry has moved:
 // the fast engine resumes in the page the new translation names.
@@ -1106,7 +1142,7 @@ void put_code(Guest& m, unsigned address, const std::vector<uint8_t>& code) {
 // bus backpressure. The operands are 1.5f, 2.25f and the double 3.125 at
 // 7080h; results go to 7090h and up.
 struct X87Step { std::vector<uint8_t> code; unsigned clocks; const char *name; };
-struct X87Run { std::vector<unsigned> clocks; std::array<unsigned,8> stored; unsigned eax; };
+struct X87Run { std::vector<unsigned> clocks; std::array<unsigned,13> stored; unsigned eax; };
 X87Run x87_run(const std::vector<X87Step>& body, unsigned operands=0x7080) {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
@@ -1139,7 +1175,7 @@ X87Run x87_run(const std::vector<X87Step>& body, unsigned operands=0x7080) {
     // The last pass runs from resident lines with a trained branch.
     const unsigned first=3+2*per_pass;
     for (unsigned n=0;n<body.size();++n) run.clocks.push_back(retired_at[first+n]-retired_at[first+n-1]);
-    for (unsigned n=0;n<8;++n) run.stored[n]=m.dword(operands+16+4*n);
+    for (unsigned n=0;n<run.stored.size();++n) run.stored[n]=m.dword(operands+16+4*n);
     run.eax=m.reg(0);
     return run;
 }
@@ -1148,7 +1184,7 @@ void x87_instruction_clocks() {
     const std::vector<X87Step> body{
         {{0xd9,0x03},3,"FLD m32 after a branch"}, {{0xd8,0x4b,0x04},1,"FMUL m32"},
         {{0xdc,0x43,0x08},3,"FADD m64 of a product"}, {{0xd9,0x5b,0x10},5,"FSTP m32 of a sum"},
-        {{0xd9,0x03},3,"FLD m32"}, {{0xd9,0x43,0x04},1,"FLD m32"}, {{0xd9,0xc9},1,"FXCH"},
+        {{0xd9,0x03},3,"FLD m32"}, {{0xd9,0x43,0x04},1,"FLD m32"}, {{0xd9,0xc9},0,"FXCH paired behind FLD"},
         {{0xdd,0x5b,0x18},7,"FSTP m64"}, {{0xd9,0x5b,0x14},3,"FSTP m32"},
         {{0xd9,0x03},3,"FLD m32"}, {{0xd9,0xc0},1,"FLD ST0"}, {{0xdd,0xd9},1,"FSTP ST1"},
         {{0xd8,0x0b},1,"FMUL m32"}, {{0xdf,0xe0},3,"FNSTSW AX after a multiply"},
@@ -1166,6 +1202,55 @@ void x87_instruction_clocks() {
         exact=false;
     }
     check(exact,"warm x87 instructions did not take their pinned clocks");
+}
+// Quake's runtime unmasks invalid operations and zero divides, so an x87
+// instruction may hold younger issue. FXCH still pairs behind one that
+// cannot raise anything, and runs alone behind one that holds: here 0/1.5,
+// whose zero dividend is not a normal operand. An FXCH that an integer
+// instruction follows runs alone too, as on the Pentium.
+void x87_fxch_pairs_unmasked() {
+    constexpr unsigned any=~0u, alone=~1u;
+    const std::vector<X87Step> body{
+        {{0xc7,0x43,0x40,0x7a,0x03,0,0},any,"MOV [EBX+40],37Ah"}, {{0xd9,0x6b,0x40},any,"FLDCW"},
+        {{0xd9,0x03},any,"FLD m32"}, {{0xd9,0x43,0x04},any,"FLD m32"},
+        {{0xd9,0xc9},0,"FXCH paired behind FLD"}, {{0xd8,0xc1},any,"FADD ST,ST1"},
+        {{0xd9,0xc9},0,"FXCH paired behind FADD"}, {{0xd9,0x5b,0x10},any,"FSTP m32"},
+        {{0xd9,0xc0},any,"FLD ST0"}, {{0xd9,0xc9},alone,"FXCH before an integer instruction"},
+        {{0x90},any,"NOP"}, {{0xdd,0xd8},any,"FSTP ST0"},
+        {{0xd9,0xee},any,"FLDZ"}, {{0xd8,0x33},any,"FDIV m32 of zero"},
+        {{0xd9,0xc9},alone,"FXCH behind a holding divide"},
+        {{0xd9,0x5b,0x14},any,"FSTP m32"}, {{0xd9,0x5b,0x18},any,"FSTP m32"}};
+    const auto run=x87_run(body);
+    check(run.stored[0]==float_bits(2.25f) && run.stored[1]==float_bits(3.75f) && run.stored[2]==0,
+          "unmasked x87 pairs computed the wrong values");
+    bool exact=true;
+    for (unsigned n=0;n<body.size();++n)
+        if (body[n].clocks==alone ? run.clocks[n]==0 : body[n].clocks!=any && run.clocks[n]!=body[n].clocks) {
+            std::cerr<<"x87 clocks: "<<body[n].name<<" (step "<<n<<") took "<<run.clocks[n]<<"\n";
+            exact=false;
+        }
+    check(exact,"FXCH did not pair as its partner allows");
+}
+// A paired FXCH leaves C1 clear even when its partner rounded up, as 1.5/2.25
+// does at 64-bit precision, and is the last instruction FNSTENV reports.
+void x87_fxch_pair_status() {
+    constexpr unsigned any=~0u;
+    auto body=[](bool exchange) {
+        std::vector<X87Step> b{{{0xd9,0x43,0x04},any,"FLD m32"}, {{0xd9,0x03},any,"FLD m32"},
+                               {{0xd8,0x73,0x04},any,"FDIV m32"}};
+        if (exchange) b.push_back({{0xd9,0xc9},0,"FXCH paired behind FDIV"});
+        b.insert(b.end(),{{{0xd9,0x73,0x14},any,"FNSTENV"}, {{0xdf,0xe0},any,"FNSTSW AX"},
+                          {{0xdd,0xd8},any,"FSTP ST0"}, {{0xdd,0xd8},any,"FSTP ST0"}});
+        return b;
+    };
+    const auto alone=x87_run(body(false)), paired=x87_run(body(true));
+    check(alone.eax&0x200,"1.5/2.25 did not round up, so C1 proves nothing");
+    check(paired.clocks[3]==0,"FXCH behind FDIV did not pair");
+    // FNSTENV at 7094h: FIP at 70A0h, FOP in the high half of 70A4h.
+    const unsigned fxch_ip=0x3000+12+3+2+3;
+    check(!(paired.eax&0x200) && !(paired.stored[2]&0x200),"a paired FXCH left C1 set");
+    if (paired.stored[4]!=fxch_ip || ((paired.stored[5]>>16)&0x7ff)!=0x1c9) std::cerr<<std::hex<<"FIP "<<paired.stored[4]<<" FOP "<<(paired.stored[5]>>16)<<std::dec<<"\n";
+    check(paired.stored[4]==fxch_ip && ((paired.stored[5]>>16)&0x7ff)==0x1c9,"a paired FXCH is not the last x87 instruction");
 }
 // Only an operand inside one sixteen-byte line leaves the head early. The
 // same chain with a dword or the qword across a line boundary keeps the
@@ -1219,7 +1304,7 @@ void x87_queued_kinds() {
     const std::vector<X87Step> body{
         {{0xd9,0x03},3,"FLD m32 after a branch"}, {{0xd8,0x4b,0x04},1,"FMUL m32"},
         {{0xdb,0x03},1,"FILD m32"}, {{0xdd,0x43,0x08},2,"FLD m64"}, {{0xd9,0xe0},1,"FCHS"},
-        {{0xd9,0xc9},1,"FXCH"}, {{0xd8,0xd1},1,"FCOM ST1"}, {{0xd8,0xc2},1,"FADD ST2"},
+        {{0xd9,0xc9},0,"FXCH paired behind FCHS"}, {{0xd8,0xd1},1,"FCOM ST1"}, {{0xd8,0xc2},1,"FADD ST2"},
         {{0xd8,0x53,0x04},3,"FCOM m32 of a sum"}, {{0xd9,0xe8},1,"FLD1"}, {{0xde,0xc1},1,"FADDP ST1"},
         {{0xdd,0xd2},3,"FST ST2 of a sum"}, {{0xdc,0x5b,0x08},1,"FCOMP m64"}, {{0xdf,0x6b,0x08},2,"FILD m64 into the freed register"},
         {{0xd9,0xe0},1,"FCHS"}, {{0xda,0xe9},1,"FUCOMPP"}, {{0xd9,0xee},1,"FLDZ"}, {{0xde,0xc1},1,"FADDP ST1"},
@@ -2495,7 +2580,8 @@ void protected_memory_alu() {
 }
 
 enum class PagedAccess { Data, SplitStore, SplitEnvironment, SplitInteger, Fetch, SplitFetch,
-                         SplitScalarBts, SplitScalarBtsSib, SplitFpPrefix, SplitFpSib };
+                         SplitScalarBts, SplitScalarBtsSib, SplitFpPrefix, SplitFpSib,
+                         MemoryAlu, ReadOnlyMemoryAlu, SplitMemoryAlu };
 
 void protected_ea_range_before_page_walk(bool stack) {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
@@ -2643,7 +2729,9 @@ void protected_lods_restart_and_wrap(LodsCase kind) {
     }
 }
 
-void protected_page_fault(PagedAccess access, bool bounded=false) {
+// hold, if not ~0u, is raised for two clocks that many after the faulting
+// instruction is first at the head.
+void protected_page_fault(PagedAccess access, bool bounded=false, unsigned hold=~0u) {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
     m.put(0x200,{23,0,0,5,0,0});
@@ -2673,6 +2761,24 @@ void protected_page_fault(PagedAccess access, bool bounded=false) {
     case PagedAccess::Data:
         m.put(0x12c,{0x8b,0x15,0,0x40,0,0,0xf4}); // MOV EDX,[4000h]
         m.put_dword(0x8000,0xcafef00d);
+        break;
+    case PagedAccess::SplitMemoryAlu:
+        // Neither half of a split read-modify-write is written before the
+        // fault in its second page.
+        m.put(0x12c,{0x83,0x05,0xfe,0x3f,0,0,0x05,0xf4}); // ADD dword [3FFEh],5
+        m.put_dword(0x3ffc,0x00105555);
+        break;
+    case PagedAccess::MemoryAlu:
+    case PagedAccess::ReadOnlyMemoryAlu:
+        // The read of a read-modify-write faults as a write, whether its page
+        // is absent or present but read-only, and changes nothing.
+        m.put(0x12c,{0x83,0x05,0,0x40,0,0,0x05,0xf4}); // ADD dword [4000h],5
+        m.put_dword(0x8000,0x10);
+        if (access==PagedAccess::ReadOnlyMemoryAlu) {
+            m.put_dword(0xa010,0x8001);
+            m.put(0x400,{0x0f,0x20,0xd6,0xc7,0x05,0x10,0xa0,0,0,0x03,0x80,0,0,
+                         0x0f,0x20,0xd8,0x0f,0x22,0xd8,0x83,0xc4,0x04,0xcf}); // ... reload CR3 ...
+        }
         break;
     case PagedAccess::SplitStore:
         m.put(0x12c,{0x89,0x1d,0xfe,0x3f,0,0,0xf4}); // MOV [3FFEh],EBX
@@ -2727,14 +2833,29 @@ void protected_page_fault(PagedAccess access, bool bounded=false) {
         m.put_dword(0x3500,0x1122a55a);
         break;
     }
+    if (hold!=~0u) {
+        m.until([&]{return m.cpu.pc==fault_ip;});
+        for (unsigned clock=0;m.cpu.pc!=0x400;++clock) {
+            m.cpu.hold=clock>=hold && clock<hold+2;
+            m.tick();
+        }
+        m.cpu.hold=0;
+    }
     m.until([&]{return m.cpu.pc==0x400;});
-    const unsigned error=access==PagedAccess::SplitStore || access==PagedAccess::SplitEnvironment ||
-                         access==PagedAccess::SplitInteger ? 2 : 0;
+    const unsigned error=access==PagedAccess::ReadOnlyMemoryAlu ? 3 :
+                         access==PagedAccess::SplitStore || access==PagedAccess::SplitEnvironment ||
+                         access==PagedAccess::SplitInteger || access==PagedAccess::MemoryAlu ||
+                         access==PagedAccess::SplitMemoryAlu ? 2 : 0;
     const unsigned stack=access==PagedAccess::SplitInteger ? 0x3ff0 : 0x7000;
     check(m.cpu.last_vector==14 && !m.cpu.retire_count && m.reg(4)==stack-16 &&
           m.dword(stack-12)==fault_ip && m.dword(stack-8)==8 &&
           m.dword(stack-16)==error,
           "incorrect paged fault frame or retirement");
+    if (access==PagedAccess::MemoryAlu || access==PagedAccess::ReadOnlyMemoryAlu)
+        check(m.dword(0x8000)==0x10 && m.cpu.cr2==0x4000,"faulting memory ALU wrote or lost CR2");
+    if (access==PagedAccess::SplitMemoryAlu)
+        check(m.dword(0x3ffc)==0x00105555 && m.dword(0x8000)==0 && m.cpu.cr2==0x4000,
+              "faulting split memory ALU wrote a half or lost CR2");
     if (access==PagedAccess::SplitInteger)
         check(m.dword(0x3ffc)==0x11223344 && m.dword(0x8000)==0xa1b2c3d4,
               "FISTP wrote before the second page passed translation");
@@ -2755,6 +2876,16 @@ void protected_page_fault(PagedAccess access, bool bounded=false) {
     switch (access) {
     case PagedAccess::Data:
         check(m.reg(2)==0xcafef00d && m.cpu.pc==0x132,"faulting load did not restart");
+        break;
+    case PagedAccess::MemoryAlu:
+    case PagedAccess::ReadOnlyMemoryAlu:
+        for (unsigned n=0;n<40;++n) m.tick();   // let the store reach the bus
+        check(m.dword(0x8000)==0x15 && m.cpu.pc==0x133,"faulting memory ALU did not restart once");
+        break;
+    case PagedAccess::SplitMemoryAlu:
+        for (unsigned n=0;n<40;++n) m.tick();
+        check(m.dword(0x3ffc)==0x00155555 && m.dword(0x8000)==0 && m.cpu.pc==0x133,
+              "faulting split memory ALU did not restart once");
         break;
     case PagedAccess::SplitStore:
         check(m.word(0x3ffe)==0x5678 && m.word(0x8000)==0x1234 && m.cpu.pc==0x132,
@@ -3050,6 +3181,98 @@ void cwsdpmi_ring3_irq(bool flat) {
     check(m.acks==2 && !m.cpu.pic_intr,"PIC did not acknowledge both keyboard IRQs and accept their EOIs");
 }
 }
+// A byte or dword read-modify-write takes three clocks alone in U, as on
+// the Pentium, in each of its forms, and an x87 instruction may follow it
+// directly. Each writes a line other than the one written before it. INC
+// and DEC keep CF for ADC. The word form, which the Pentium decodes a clock
+// longer, takes at least four, and one whose base was just written at least
+// two more than a load in its place. Results are those of three passes.
+void memory_alu_clocks() {
+    constexpr unsigned any=~0u;
+    const std::vector<X87Step> body{
+        {{0x8b,0x03},any,"MOV EAX,[EBX]"},
+        {{0x83,0x43,0x10,0x05},3,"ADD dword [EBX+10h],5"},
+        {{0xff,0x43,0x20},3,"INC dword [EBX+20h]"},
+        {{0x01,0x43,0x18},3,"ADD [EBX+18h],EAX"},
+        {{0x28,0x7b,0x30},3,"SUB byte [EBX+30h],BH"},
+        {{0xfe,0x4c,0x23,0x1d},3,"DEC byte [EBX+1Dh] by SIB"},
+        {{0x83,0x53,0x24,0x00},3,"ADC dword [EBX+24h],0"},
+        {{0xff,0x05,0xb4,0x70,0,0},3,"INC dword [70B4h]"},
+        {{0xd9,0x03},any,"FLD m32 behind a store"}, {{0xd9,0x5b,0x28},any,"FSTP m32"},
+        {{0x8d,0x73,0x14},any,"LEA ESI,[EBX+14h]"}, {{0x8b,0x16},any,"MOV EDX,[ESI] behind its base"},
+        {{0x8d,0x73,0x2c},any,"LEA ESI,[EBX+2Ch]"}, {{0xff,0x06},any,"INC dword [ESI] behind its base"},
+        {{0x83,0x43,0x3e,0x07},any,"ADD dword [EBX+3Eh],7 across lines"},
+        {{0x66,0x83,0x43,0x1e,0xff},any,"ADD word [EBX+1Eh],-1"}};
+    const auto run=x87_run(body);
+    bool exact=true;
+    for (unsigned n=0;n<body.size();++n) if (body[n].clocks!=any && run.clocks[n]!=body[n].clocks) {
+        std::cerr<<"memory ALU clocks: "<<body[n].name<<" took "<<run.clocks[n]<<", expected "<<body[n].clocks<<"\n";
+        exact=false;
+    }
+    check(run.stored[0]==15 && run.stored[2]==3u*float_bits(1.5f) && run.stored[3]==0xfffdfd00 &&
+          run.stored[4]==3 && run.stored[5]==2 && run.stored[6]==float_bits(1.5f) &&
+          run.stored[8]==0xb0 && run.stored[9]==3 && run.stored[7]==3 &&
+          run.stored[11]==0x150000 && run.stored[12]==0,
+          "memory ALU loop computed the wrong values");
+    std::cerr<<"memory ALU: word form "<<run.clocks[15]<<" clocks, load behind its base "<<run.clocks[11]
+             <<", read-modify-write behind its base "<<run.clocks[13]<<", across lines "<<run.clocks[14]<<"\n";
+    check(run.clocks[15]>=4 && run.clocks[13]>=run.clocks[11]+2 && run.clocks[14]>=3,
+          "a read-modify-write ran faster than the Pentium");
+    check(exact,"read-modify-write instructions did not take their pinned clocks");
+}
+// Hold drops the announcement of either transfer of a read-modify-write.
+// The handshake then carries the same request, the read with its intent.
+void memory_alu_hold(unsigned at, unsigned length) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000;
+    paged_packet_entry(m,start);
+    put_code(m,start,{0xbb,0x80,0x70,0,0,0xb9,4,0,0,0,                   // EBX=7080h ECX=4
+                      0x83,0x43,0x10,0x05,0xff,0x43,0x14,0x49,0x75,0xf6,0xf4}); // ADD [EBX+10h],5; INC [EBX+14h]; LOOP; HLT
+    m.until([&]{return m.cpu.pc==start;});
+    for (unsigned clock=0;clock<2000 && !m.cpu.stopped;++clock) {
+        m.cpu.hold=clock>=at && clock<at+length;
+        m.tick();
+    }
+    m.cpu.hold=0;
+    for (unsigned n=0;n<40;++n) m.tick();
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && m.dword(0x7090)==20 && m.dword(0x7094)==4,
+          "a held read-modify-write lost or repeated a transfer");
+}
+// An interrupt finds a boundary in a loop of read-modify-writes, wherever
+// in the loop it arrives, and each one before it wrote once. Paged, the
+// read and store are announced.
+void irq_memory_alu_stream(bool paged, unsigned delay) {
+    Guest m({0xfb,0x90,0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    const unsigned loop=paged ? 0x3000 : 0x10b;
+    if (paged) paged_packet_entry(m,loop);
+    else {
+        m.put(0x200,{23,0,0,3,0,0});
+        m.put(0x308,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+        m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0});
+    }
+    const uint8_t counter=paged ? 0x70 : 0x20;
+    m.put(loop,{0x83,0x05,0,counter,0,0,0x01,0x43,0xeb,0xf6}); // ADD dword [counter],1; INC EBX; JMP loop
+    m.until([&]{return m.cpu.pc==loop;});
+    const unsigned ebx=m.reg(3), count=m.dword(counter<<8);
+    unsigned retired=0;
+    for (unsigned i=0;i<(paged ? 300 : 48)+delay;i++) {
+        m.tick();
+        retired+=m.cpu.retire_count;
+    }
+    check(retired>=8 && !m.cpu.stopped,"memory ALU loop did not run before the request");
+    m.cpu.manual_intr=1;
+    for (unsigned waited=0; !m.cpu.stopped; ++waited) {
+        check(waited<64,"a stream of read-modify-writes starved the interrupt");
+        m.tick();
+    }
+    const unsigned at=m.cpu.pc-loop, incs=m.reg(3)-ebx;
+    check(m.cpu.stop_reason==3 && !m.cpu.inta_req && !m.cpu.integer_busy && (at==0 || at==7 || at==8),
+          "interrupt did not stop a memory ALU loop at an instruction boundary");
+    for (unsigned n=0;n<40;++n) m.tick();
+    check(m.dword(counter<<8)-count==incs+(at==7),"an interrupted memory ALU loop lost or repeated a store");
+}
+// Clocks per instruction: a warm 16-pass loop of eight copies, less the empty loop.
 int main() {
     try {
         pic_timer(); exchange_dma(false); exchange_dma(true);
@@ -3077,6 +3300,8 @@ int main() {
         for (unsigned pad=0;pad<16;++pad) paged_resume_after_flush(pad);
         for (unsigned pad=0;pad<20;++pad) for (bool alias : {false,true}) paged_store_into_scalar(pad,alias);
         for (unsigned pad=0;pad<4;++pad) paged_scalar_behind_memory(pad);
+        for (unsigned pad=0;pad<20;++pad) for (bool alias : {false,true}) for (bool rmw : {false,true})
+            paged_memory_alu_order(pad,alias,rmw);
         for (unsigned pad=0;pad<20;++pad) for (bool alias : {false,true}) paged_scalar_store_ahead(pad,alias);
         paged_load_pair_behind_branch();
         for (unsigned pad=0;pad<4;++pad) paged_load_behind_mispredict(pad);
@@ -3084,6 +3309,11 @@ int main() {
         paged_straddling_transfers();
         paged_packet_line_crossing();
         x87_instruction_clocks();
+        x87_fxch_pairs_unmasked();
+        x87_fxch_pair_status();
+        memory_alu_clocks();
+        for (unsigned at=0;at<40;++at) for (unsigned length : {1u,2u,3u}) memory_alu_hold(at,length);
+        for (bool paged : {false,true}) for (unsigned delay=0;delay<12;++delay) irq_memory_alu_stream(paged,delay);
         x87_operand_lines();
         x87_queued_stack();
         x87_queued_kinds();
@@ -3140,10 +3370,13 @@ int main() {
         for (auto access : {PagedAccess::Data, PagedAccess::SplitStore, PagedAccess::SplitEnvironment,
                             PagedAccess::SplitInteger, PagedAccess::Fetch, PagedAccess::SplitFetch,
                             PagedAccess::SplitScalarBts, PagedAccess::SplitScalarBtsSib,
-                            PagedAccess::SplitFpPrefix, PagedAccess::SplitFpSib})
+                            PagedAccess::SplitFpPrefix, PagedAccess::SplitFpSib,
+                            PagedAccess::MemoryAlu, PagedAccess::ReadOnlyMemoryAlu, PagedAccess::SplitMemoryAlu})
             protected_page_fault(access);
         protected_page_fault(PagedAccess::SplitEnvironment,true);
         protected_page_fault(PagedAccess::SplitInteger,true);
+        for (unsigned hold=0;hold<10;++hold) for (auto access : {PagedAccess::MemoryAlu,PagedAccess::SplitMemoryAlu})
+            protected_page_fault(access,false,hold);
         paged_packet_throughput();
         protected_xchg_and_lds(false); protected_xchg_and_lds(true);
         cwsdpmi_ring3_irq(false); cwsdpmi_ring3_irq(true);

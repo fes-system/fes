@@ -9,7 +9,7 @@
 
 // One refill burst: the aligned group of cache lines the RAM unit reads.
 static constexpr unsigned group_lines=8, group_bytes=16*group_lines;
-// Physical lines this far apart share a set of the direct-mapped data cache.
+// Physical lines this far apart share a set of the two-way data cache.
 static constexpr uint32_t data_cache_bytes=256*1024;
 static void check(bool ok, const char *message) {
     if (!ok) throw std::runtime_error(message);
@@ -412,6 +412,45 @@ static void paging() {
           "RMW preflight ignored write permission on a cached page");
 }
 
+// The data cache has two ways: lines data_cache_bytes apart share a set,
+// and both stay resident until a third replaces the one used less recently.
+static void two_way_data_cache(Machine& m) {
+    const uint32_t g = 0x200000, h = g + data_cache_bytes, i = g + 2*data_cache_bytes;
+    for (uint32_t base : {g, h, i})
+        for (uint32_t n = 0; n != group_bytes; ++n) m.mem[base+n] = uint8_t((base >> 16) + 7*n);
+    auto word = [&](uint32_t a) {
+        return uint32_t(m.mem[a]) | uint32_t(m.mem[a+1])<<8 | uint32_t(m.mem[a+2])<<16 | uint32_t(m.mem[a+3])<<24;
+    };
+    auto reads = [&] { return m.ram_reads.size(); };
+    auto settle = [&] { for (unsigned n = 0; n != 20; ++n) m.step(); };
+    check(m.transfer(g,15)==word(g) && m.transfer(h,15)==word(h),"same-set lines did not read");
+    auto before = reads();
+    check(m.transfer(g,15)==word(g) && m.transfer(h,15)==word(h) && reads()==before,
+          "two lines of one set did not both stay resident");
+    // With g used last in set 0, i replaces h there. h's group filled the
+    // group's other sets after g's, so i replaces g's lines in those.
+    check(m.transfer(g,15)==word(g),"resident line lost");
+    check(m.transfer(i,15)==word(i) && reads()==before+1,"third line of a set was not refilled");
+    before = reads();
+    check(m.transfer(g,15)==word(g) && reads()==before,"refill replaced the line used last");
+    check(m.transfer(h,15)==word(h) && reads()==before+1,"refill kept the line used less recently");
+    std::cout<<"PASS two-way data cache keeps two lines a set and replaces the less recent\n";
+    // Set 0 holds g and h, the other sets i and h. With g used last, set 0
+    // would replace h, but refilling g's group (for g+16) must rewrite g in
+    // its own way and keep h beside it.
+    check(m.transfer(g,15)==word(g),"resident line lost before the group refill");
+    settle();
+    before = reads();
+    check(m.transfer(g+16,15)==word(g+16) && reads()==before+1,"absent line of a partly resident group not refilled");
+    check(m.transfer(g,15)==word(g) && m.transfer(h,15)==word(h) && reads()==before+1,
+          "group refill displaced its resident line's set-mate");
+    m.transfer(g,15,true,0x13572468);
+    settle();
+    check(m.transfer(g,15)==0x13572468 && word(g)==0x13572468 && reads()==before+1,
+          "store to a refilled group's resident line read back stale");
+    std::cout<<"PASS group refill leaves resident lines in their ways\n";
+}
+
 int main() {
     try {
         paged_l1_latency();
@@ -473,6 +512,7 @@ int main() {
         for (unsigned i=0;i<20;i++) m.step();
         check(m.ram_reads.size()==reads_before_return,"data store evicted an instruction line it did not write");
         std::cout<<"PASS data store keeps the instruction line of its set\n";
+        two_way_data_cache(m);
         m.rtl.a20m=0;
         check(m.transfer(0x1000000,15)==0xffffffff,"top of RAM aliased");
         m.rtl.pc=m.rtl.fetch_eip=0x9000; m.step(); m.step();
