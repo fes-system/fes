@@ -564,8 +564,12 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
                 w.writer_selection(raw, wet=True)
         with tempfile.TemporaryDirectory() as temp:
             report = Path(temp) / 'pvr-tension.tsv'
+            self.assertEqual(signoff.writer_reset_selection(report.parent, wet=False), set())
+            report.write_text('')
+            self.assertEqual(signoff.writer_reset_selection(report.parent, wet=True), set())
             data = ''.join('\t'.join(row) + '\n' for row in rows)
             report.write_text(data)
+            self.assertEqual(signoff.writer_reset_selection(report.parent, wet=True), selection)
             with self.assertRaisesRegex(BuildError, 'leaves the Holly machine'):
                 signoff.verify_pvr_tension(report.parent, targets, wet=True)
             self.assertEqual(signoff.verify_pvr_tension(report.parent, targets, wet=True, writer_reset=selection),

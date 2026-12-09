@@ -2402,6 +2402,15 @@ def writer_reset_command(tool, output):
             str(output / 'reports'), 'writer-capture']
 
 
+def writer_reset_selection(reports, *, wet):
+    if not wet:
+        return set()
+    # The common collector writes this file even when there are no PVR
+    # advisories. Keep that valid empty case on the ordinary proof path.
+    rows = (line.split('\t') for line in (reports / 'pvr-tension.tsv').read_text().splitlines())
+    return wet_pvr_reset.writer_selection(rows, wet=True)
+
+
 def writer_reset_receipt(directory, output, tool, selection):
     project = output / 'project-inputs'
     before = bindings(directory)
@@ -2493,7 +2502,7 @@ def collect(directory, review, quartus_sta):
         if controller is not None:
             receipt['controller_ready_sha256'] = collect_controller_proof(directory, output / 'controller-ready',
                                                                          tool, controller)
-        writer = wet_pvr_reset.writer_selection(report_rows(reports, 'pvr-tension.tsv', 9), wet=wet)
+        writer = writer_reset_selection(reports, wet=wet)
         if writer:
             receipt['writer_reset_sha256'] = collect_writer_reset(directory, output / 'writer-reset', tool, writer)
         require(bindings(directory) == fit and a.sha(tool) == digest, 'fit or tool changed during wet review')
@@ -2541,7 +2550,7 @@ def verify(directory, review):
     c2_links = verify_pvr_c2_cones(reports, pvr)
     connections, trace_connections, owner_copy = verify_fitted_connections(
         reports, pvr, mux_grants, trace_buses, wet=wet)
-    writer = wet_pvr_reset.writer_selection(report_rows(reports, 'pvr-tension.tsv', 9), wet=wet)
+    writer = writer_reset_selection(reports, wet=wet)
     require(('writer_reset_sha256' in receipt) == bool(writer) and
             (writer or not os.path.lexists(output / 'writer-reset')), 'missing or unexpected writer reset proof')
     writer_reset = verify_writer_reset(directory, output / 'writer-reset', tool, writer,
