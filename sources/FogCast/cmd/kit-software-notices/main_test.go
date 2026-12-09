@@ -49,6 +49,25 @@ func TestNoticeNamesEveryLinkedModuleAndNativeComponent(t *testing.T) {
 	}
 }
 
+// GPL-3.0 section 6(a): the aritm tape ships with its complete source.
+func TestNoticeCarriesAritmCorrespondingSource(t *testing.T) {
+	root := filepath.Join("..", "..")
+	text, err := os.ReadFile(filepath.Join(root, noticePath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := os.ReadFile(filepath.Join(root, "internal/zx81tapes/source/aritm-zx81.bas"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(text), "\n--- aritm-zx81.bas ---\n\n"+string(source)) {
+		t.Error("notice does not carry aritm-zx81.bas verbatim")
+	}
+	if !strings.Contains(string(text), "863e12a32830722acc041359a611cf364f97ea04") {
+		t.Error("notice does not name the aritm upstream commit")
+	}
+}
+
 func TestLicenceFilesFailsClosedForThirdPartyModule(t *testing.T) {
 	dir := t.TempDir()
 	if _, err := licenceFiles(dir, false); err == nil {
