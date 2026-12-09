@@ -3157,7 +3157,7 @@ static void owner_persistent_shell_arms_guard_and_allows_live_hdmi_hotswap(struc
 	KUNIT_ASSERT_EQ(test, fes_de25_owner_test_ioctl(f->owner, FES_DE25_DMA_OWNER_IDLE, 0), 0);
 	KUNIT_ASSERT_EQ(test, of_overlay_remove(&f->persona_overlay), 0);
 	KUNIT_ASSERT_EQ(test, of_overlay_remove(&f->profile_overlay), 0);
-	KUNIT_EXPECT_EQ(test, f->device->regs[FES_DE25_SCANOUT_GUARD_EPOCH_OFFSET / 4], 0U);
+	KUNIT_EXPECT_EQ(test, fes_de25_owner_test_ioctl(f->owner, FES_DE25_DMA_OWNER_ALLOC, 0), -ENODEV);
 }
 
 static void owner_persistent_shell_blocks_hotswap_while_window_leased(struct kunit *test)
