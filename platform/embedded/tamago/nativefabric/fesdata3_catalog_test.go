@@ -51,8 +51,9 @@ func TestReadFESData3CoreLibraryMergesAndDeduplicates(t *testing.T) {
 			t.Fatalf("ReadProgramStartup without fesdata3: %v", err)
 		}
 
-		// 2. Add a valid DE25 standard core package (fes.zx81), a non-playable menu core (fes.menu),
-		// a missing-archive selection, and a duplicate package ID already in base entries.
+		// 2. Add a valid format-2 DE25 standard core package (fes.zx81), a format-3
+		// firmware-upload core (fes.c64) whose archive exists but lacks firmware sources,
+		// a non-playable menu core (fes.menu), and a missing-archive selection.
 		loader, err := f.r.f.loader.WithDE25StandardCores()
 		if err != nil {
 			t.Fatal(err)
@@ -64,6 +65,13 @@ func TestReadFESData3CoreLibraryMergesAndDeduplicates(t *testing.T) {
 		req, files, _, _ := standardPackageFixture(t, loader, spec, 0, packagestore.TapeRequest{}, packagestore.TapeRequest{})
 		f.r.f.files.files[FESData3MountPrefix+"/core-library/archives/"+req.PackageID+".fcore"] = &fstest.MapFile{Data: files[req.Path]}
 
+		c64Spec, ok := runtimeadmission.FindDE25StandardCore("fes.c64")
+		if !ok {
+			t.Fatal("missing fes.c64 spec")
+		}
+		c64Req, c64Files, _, _ := standardPackageFixture(t, loader, c64Spec, 0, packagestore.TapeRequest{}, packagestore.TapeRequest{})
+		f.r.f.files.files[FESData3MountPrefix+"/core-library/archives/"+c64Req.PackageID+".fcore"] = &fstest.MapFile{Data: c64Files[c64Req.Path]}
+
 		missingPkg := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 		menuPkg := "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 		f.r.f.files.files[FESData3MountPrefix+"/core-library/archives/"+menuPkg+".fcore"] = &fstest.MapFile{Data: []byte("menu")}
@@ -72,7 +80,8 @@ func TestReadFESData3CoreLibraryMergesAndDeduplicates(t *testing.T) {
 			"version": 1,
 			"selections": []map[string]string{
 				{"core_id": "fes.menu", "package_id": menuPkg},
-				{"core_id": "fes.c64", "package_id": missingPkg},
+				{"core_id": "fes.ramtest", "package_id": missingPkg},
+				{"core_id": "fes.c64", "package_id": c64Req.PackageID},
 				{"core_id": "fes.zx81", "package_id": req.PackageID},
 			},
 		})
@@ -255,13 +264,57 @@ func TestEndToEndFESData3Ext4RetainViaStoragePolicy(t *testing.T) {
 		t.Fatalf("expected 1 zx81 entry from FESDATA3 ext4, got %+v", startup.Entries)
 	}
 
-	// Retain the .fcore directly out of the FESDATA3 ext4 partition via packagestore!
+	// Retain, preflight, launch to ProgramRunning, and return cleanly to ProgramReady
+	// using the discovered FESDATA3 request (no pre-generated shell metadata file).
 	sel, err := store.Retain(ctx, startup.Entries[0].Request)
 	if err != nil {
 		t.Fatalf("store.Retain from FESDATA3 ext4: %v", err)
 	}
 	if sel.Archive().Inspection().PackageID != req.PackageID {
 		t.Fatalf("Retain PackageID = %s, want %s", sel.Archive().Inspection().PackageID, req.PackageID)
+	}
+	if len(sel.Metadata()) != 0 {
+		t.Fatalf("expected empty Metadata on raw FESDATA3 archive selection, got %d bytes", len(sel.Metadata()))
+	}
+
+	plan, err := loader.Preflight(sel)
+	if err != nil {
+		t.Fatalf("loader.Preflight(FESDATA3 selection) failed: %v", err)
+	}
+	if plan.Identity().CoreID != "fes.zx81" {
+		t.Fatalf("Preflight CoreID = %s, want fes.zx81", plan.Identity().CoreID)
+	}
+
+	// Drive full ProgramService.Launch -> ProgramRunning -> Return on mock standard port.
+	f2 := newProgramMenuFixtureContext(t, ctx, "", func(f2 *programMenuFixture) {
+		var err error
+		f2.r.f.loader, err = f2.r.f.loader.WithDE25StandardCores()
+		if err != nil {
+			t.Fatal(err)
+		}
+		f2.cpu.configuration.sharedShell = true
+		f2.r.f.files.files[startup.Entries[0].Request.Path] = &fstest.MapFile{
+			Data: files[req.Path],
+		}
+	})
+	minor, caps, _ := runtimeadmission.DE25StandardCoreCapabilities("fes.zx81")
+	f2.r.f.cpu.port = newStandardMockPort(f2.r.f.cpu.computerCPU, minor, caps, "0123456789abcdef0123456789abcdef", 0)
+	svc := f2.s
+	if svc.Status().State != ProgramReady {
+		t.Fatalf("expected ProgramReady, got %s", svc.Status().State)
+	}
+	sess, err := svc.Launch(ctx, svc.Status().Generation, startup.Entries[0].Request)
+	if err != nil {
+		t.Fatalf("ProgramService.Launch(FESDATA3 entry) failed: %v", err)
+	}
+	if st := svc.Status(); st.State != ProgramRunning || st.Identity.CoreID != "fes.zx81" {
+		t.Fatalf("post-launch status = %+v, want ProgramRunning fes.zx81", st)
+	}
+	if _, err := svc.Return(ctx, sess); err != nil {
+		t.Fatalf("ProgramService.Return failed: %v", err)
+	}
+	if st := svc.Status(); st.State != ProgramReady {
+		t.Fatalf("post-return status = %s, want ProgramReady", st.State)
 	}
 	if _, err := fs.ReadFile(vol, "fesdata3/core-library/selections.json"); err != nil {
 		t.Fatalf("fs.ReadFile fesdata3: %v", err)

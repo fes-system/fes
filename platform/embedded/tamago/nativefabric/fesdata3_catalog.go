@@ -30,19 +30,19 @@ type fesData3SelectionFile struct {
 }
 
 var de25CoreTitles = map[string]string{
-	"fes.zx81":       "ZX81",
-	"fes.c64":        "Commodore 64",
-	"fes.zxspectrum": "ZX Spectrum",
-	"fes.bbcmicro":   "BBC Micro",
-	"fes.amstrad":    "Amstrad CPC",
-	"fes.oric":       "Oric",
-	"fes.msx1":       "MSX1",
-	"fes.nes":        "NES",
-	"fes.snes":       "SNES",
-	"fes.megadrive":  "Mega Drive",
-	"fes.atarist":    "Atari ST",
-	"fes.pcxt":       "PC/XT",
-	"fes.pc386":      "PC 386",
+	"fes.zx81":          "ZX81",
+	"fes.zx80":          "ZX80",
+	"fes.ts1000":        "Timex Sinclair 1000",
+	"fes.ts1500":        "Timex Sinclair 1500",
+	"fes.spectrum":      "ZX Spectrum",
+	"fes.spectrum128":   "ZX Spectrum 128",
+	"fes.spectrum-plus3": "ZX Spectrum +3",
+	"fes.pentagon":      "Pentagon 128",
+	"fes.atari-st":      "Atari ST",
+	"fes.c64":           "Commodore 64",
+	"fes.pcxt-dos":      "PC/XT",
+	"fes.ramtest":       "RAM Tester",
+	"fes.pc386":         "PC 386",
 }
 
 func coreDisplayTitle(coreID, id string) string {
@@ -99,7 +99,8 @@ func ReadFESData3CoreLibrary(ctx context.Context, store *packagestore.Store, ini
 		if !nonzeroDigest(sel.PackageID) || seenPkg[sel.PackageID] {
 			continue
 		}
-		if _, ok := runtimeadmission.FindDE25StandardCore(sel.CoreID); !ok {
+		spec, ok := runtimeadmission.FindDE25StandardCore(sel.CoreID)
+		if !ok || spec.FirmwareBytes[0] != 0 {
 			continue
 		}
 		id := strings.TrimPrefix(sel.CoreID, "fes.")
