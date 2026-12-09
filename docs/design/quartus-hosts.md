@@ -63,7 +63,7 @@ held.
   `run` on the selected host). A producer that calls `locate_quartus` directly
   takes a slot but does not wait for memory or reserve its peak. Starting two
   Powerboat Pro producers directly can therefore consume 52 GiB and breach
-  the documented 24 GiB host reserve. Run producer commands through `run` to
+  the documented 20 GiB host reserve. Run producer commands through `run` to
   honor the host reserve; a direct producer invocation is limited by slot
   count only. The producer inherits the wrapper's lease and does not take a
   second slot. For example, from `sources/misteross`:
@@ -86,7 +86,7 @@ slots to run an 8-thread DE25 fit concurrently.
 | Host | RAM | Kept back | Pro slots | Lite slots |
 |---|---|---|---|---|
 | chip-30x0-ai-dev (fes-build-3090) | 23 GB | 8 GB | `/tmp/lander-quartus-3090.lock` | `/tmp/fes-quartus-lite-1.lock`, `/tmp/lander-quartus-3090.lock` |
-| powerboat | 62 GB | 24 GB | `/tmp/fes-quartus-pro-1.lock`, `/tmp/lander-quartus-powerboat-pro.lock` | `/tmp/fes-quartus-lite-1.lock`, `/tmp/fes-quartus-lite-2.lock`, `/tmp/lander-quartus-lite.lock` |
+| powerboat | 62 GB | 20 GB | `/tmp/fes-quartus-pro-1.lock`, `/tmp/lander-quartus-powerboat-pro.lock` | `/tmp/fes-quartus-lite-1.lock`, `/tmp/fes-quartus-lite-2.lock`, `/tmp/lander-quartus-lite.lock` |
 | fes-gcp-burst (optional GCE `c3d-standard-16`) | 62 GB | 8 GB | `/tmp/fes-quartus-pro-1.lock`, `/tmp/fes-quartus-pro-2.lock` | `/tmp/fes-quartus-lite-1.lock`, `/tmp/fes-quartus-lite-2.lock`, `/tmp/fes-quartus-lite-3.lock` |
 | any other host | | | refused. `FES_QUARTUS_ALLOW_UNLISTED=1` takes `/tmp/fes-quartus-pro-1.lock` | the same opt-in takes `/tmp/fes-quartus-lite-1.lock` |
 
@@ -213,9 +213,31 @@ every host.
 
 ### Sizing
 
-`admit()` reserves one job's measured resident peak before it starts Quartus.
-The host file's `[peak_rss_gib]` is that number on the machine where the file
-is installed; otherwise `HOST_PEAK_RSS_GIB` in `quartus_tools.py`. An idle
+admit() reserves one verified workload peak before it starts Quartus.
+The host file's peak_rss_gib remains the conservative full-build peak on
+the machine where the file is installed; otherwise HOST_PEAK_RSS_GIB in
+quartus_tools.py. Exact direct Quartus version probes use the recorded
+identity measurement in quartus-workload-measurements.toml plus headroom.
+Fits use a smaller class only when both the exact build-input identity and
+canonical command digest match a recorded measurement. The identity is a
+SHA-256 of the sorted `git ls-tree -r` entries under `sources/misteross`,
+excluding `scripts/quartus-workload-measurements.toml`. The ledger stores
+observations about those inputs and is not read by the build. The working tree
+must be clean for every other tracked and untracked path under
+`sources/misteross`; a dirty ledger alone is allowed. To record a fit, first
+commit the build inputs and compute the identity from a clean checkout before
+adding the row, for example from `sources/misteross/`:
+
+```sh
+python3 -c 'from pathlib import Path; from scripts.quartus_workloads import _source_tree; print(_source_tree(Path("../..").resolve(), "HEAD"))'
+```
+
+Copy that value into `source_tree` in the measurement row. Committing or editing
+the ledger does not change it. Unknown, changed, and stale workloads use the
+full configured Pro peak. Missing, stale, or incompatible
+holder metadata is also charged at full peak. Each active lease publishes its
+verified class and reservation beside the slot lock; process identity and start
+time bind that record to the lock holder. An idle
 host must still be able to admit every individual slot (the peak fits in RAM
 minus the reserve), and every Pro slot at that peak fits in physical RAM.
 `PoolTests` checks this. The sum of every Pro slot and every Lite slot at the
@@ -234,15 +256,16 @@ the new job.
 | DE10 ZX81 Lite seal, leased run (`build_fes_zx81_quartus.py`) | **2.20 GiB RSS**; Quartus reports 2.74 GB virtual | the same |
 | DE25 Quartus Pro on Powerboat and fes-gcp-burst | **about 26 GiB RSS** | `peak-rss.json` from leased runs on those hosts, 3 Dec 2026 |
 
-Powerboat keeps 24 GB back because it also carries Deano's harness, the
+Powerboat keeps 20 GB back because it also carries Deano's harness, the
 kits, GPU routes and other sessions' simulations. On 21 Nov its baseline with
 no Quartus job ran 14–23 GB used, of which the harness processes were about
-1.3 GiB resident; 24 GB covers the top of that range.
+1.3 GiB resident; the host-owned pool file remains authoritative.
 
 Quartus reports peak *virtual* memory per stage, which bounds resident memory
 from above for the smaller fits in the table. Those figures are not the
 DE25 Pro jobs that ran on Powerboat and fes-gcp-burst on 3 Dec 2026: their
-`peak-rss.json` resident peak was about 26 GiB. Reserving 9 GiB admitted a
+`peak-rss.json` resident peak was about 26 GiB. A fit without a matching
+measurement remains reserved at 26 GiB. Reserving 9 GiB admitted a
 second and a third job while each one still had room to grow into that 26.
 `PEAK_RSS_GIB` for Pro is 26, and Lite stays 6. chip overrides Pro to 9: its
 measured fits are the smaller rows above, it has 23 GB, and a 26 GiB
@@ -251,10 +274,11 @@ reservation could never be admitted there.
 chip's pool still fits one Pro job beside one Lite job at those figures
 (9 + 6 = 15 of 15 GB). fes-gcp-burst fits two Pro jobs at 26 GiB (52 of the
 54 GB left after the 8 GB reserve) and does not fit those two plus every
-Lite slot; `admit()` holds the extra job. Powerboat's two Pro slots at 26 GiB
-are 52 GB, which fits in 62 GB and does not fit beside the 24 GB harness
-reserve. The second Pro job waits while that memory is actually in use. A
-host file can set a different peak without editing the checkout.
+Lite slot; `admit()` holds the extra job. Powerboat has a 42 GiB pool cap after its 20 GiB reserve. Two full Pro jobs
+still need 52 GiB and cannot be admitted together. A 1 GiB verified identity
+probe can fit beside a normal 26 GiB Pro fit, subject to live available memory.
+The pool cap, slot locks, FIFO lease behavior, timeout and heartbeat remain in
+force. A host file can set a different full peak without editing the checkout.
 
 ## Running on whichever host is free
 

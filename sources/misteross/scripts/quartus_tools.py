@@ -351,7 +351,7 @@ HOST_PEAK_RSS_GIB = {
 }
 # Each host's RAM and what it keeps back for everything else. See
 # docs/design/quartus-hosts.md. tests/test_quartus_lease.py checks the pools.
-HOST_RAM_GIB = {"chip-30x0-ai-dev": (23, 8), "powerboat": (62, 24), "fes-gcp-burst": (62, 8)}
+HOST_RAM_GIB = {"chip-30x0-ai-dev": (23, 8), "powerboat": (62, 20), "fes-gcp-burst": (62, 8)}
 
 
 @dataclass(frozen=True)
