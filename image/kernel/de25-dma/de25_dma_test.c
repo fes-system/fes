@@ -3198,6 +3198,8 @@ static void owner_persistent_shell_blocks_hotswap_while_window_leased(struct kun
 	KUNIT_ASSERT_EQ(test, owner_fixture_persona(f), 0);
 	KUNIT_EXPECT_EQ(test, f->persona_programs, 2U);
 	publish = publish_for(f->file);
+	publish.sequence = 2;
+	publish.slot = 0;
 	KUNIT_EXPECT_EQ(test, fes_de25_dma_publish(f->file, &publish), 0);
 	KUNIT_ASSERT_EQ(test, fes_de25_owner_test_reap(f->owner), 0);
 	owner_fixture_close_client(f);
