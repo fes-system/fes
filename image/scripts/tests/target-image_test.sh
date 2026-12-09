@@ -70,7 +70,6 @@ mkdir -p "$fixture/recipe/scripts"
 cp "$build_script" "$fixture/recipe/scripts/build-target-image.sh"
 cp "$repo/scripts/toolchain_cache.py" "$fixture/recipe/scripts/toolchain_cache.py"
 cp "$repo/scripts/image-sources-archive.py" "$fixture/recipe/scripts/"
-cp "$repo/../boot-media.lock.toml" "$fixture/"
 mkdir -p "$fixture/recipe/kernel"
 cp -R "$repo/kernel/fes-window" "$fixture/recipe/kernel/"
 cp "$repo/scripts/target-image-container.sh" \

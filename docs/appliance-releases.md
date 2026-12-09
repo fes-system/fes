@@ -157,8 +157,10 @@ archive, `linux-sources.tar`, read-only in the `<rootfs-sha256>` directory
 beside the sealed release. Its SHA-256 must match `sources_sha256` in the
 image's `reproducibility.txt`. The image build packs it from Buildroot
 `legal-info` for the image packages and toolchain, the `fes_window` module
-source, and a `SOURCE.md` naming the exact upstream kernel, kernel module and
-U-Boot sources. Nothing publishes it yet ([#79](https://github.com/fes-system/fes/issues/79)). Its FES revision identifies the actual cold build; later
+source, and a `SOURCE.md` naming the exact upstream kernel and kernel module
+sources and where U-Boot comes from. The U-Boot hashes stay in the release
+revision's `boot-media.lock.toml`, because one image can ship with more than
+one boot-media lock. Nothing publishes it yet ([#79](https://github.com/fes-system/fes/issues/79)). Its FES revision identifies the actual cold build; later
 documentation or assembly-only commits do not force recompilation when selected
 sources and build recipe match.
 

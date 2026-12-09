@@ -17,16 +17,14 @@ import tarfile
 import tomllib
 
 IMAGE = Path(__file__).resolve().parents[1]
-ROOT = IMAGE.parent
 TOP = "fes-linux-sources"
 FES_REPOSITORY = "https://github.com/fes-system/fes"
 KERNEL_REPOSITORY = "https://github.com/MiSTer-devel/Linux-Kernel_MiSTer"
 IMAGE_CREATOR_REPOSITORY = "https://github.com/MiSTer-devel/Linux_Image_creator_MiSTer"
 
 
-def source_notice(image=IMAGE, root=ROOT):
+def source_notice(image=IMAGE):
     lock = tomllib.loads((image / "build/target-image.sources.lock.toml").read_text())
-    media = tomllib.loads((root / "boot-media.lock.toml").read_text())
     kernel, creator, buildroot = lock["kernel"], lock["image_creator"], lock["buildroot"]
     return f"""# Corresponding source for the FES DE10 Linux image
 
@@ -61,14 +59,15 @@ built against that kernel commit.
 
 ## U-Boot
 
-The boot media carry MiSTer's `uboot.img` (upstream SHA-256
-`{media['uboot_upstream']['sha256']}`) with one change: its compiled-in
+The boot media carry MiSTer's `uboot.img` with one change: its compiled-in
 default environment loads `core=idle.rbf` instead of `core=menu.rbf`, and the
-legacy-image CRC-32s are recomputed. The result has SHA-256
-`{media['uboot']['sha256']}`. FES makes that change with
+legacy-image CRC-32s are recomputed. FES makes that change with
 `scripts/media_uboot.py` in {FES_REPOSITORY}. U-Boot is licensed
 GPL-2.0-or-later. The upstream `uboot.img` comes from MiSTer's image creator,
-{IMAGE_CREATOR_REPOSITORY}, at commit `{creator['commit']}`.
+{IMAGE_CREATOR_REPOSITORY}. The upstream and modified SHA-256s are in
+`boot-media.lock.toml` at the FES revision a release names: this archive
+belongs to the image, and one image can ship with more than one boot-media
+lock.
 """
 
 
@@ -87,11 +86,11 @@ def members(legal_info, fes_window):
     return sorted(found)
 
 
-def write_archive(legal_info, output, epoch, image=IMAGE, root=ROOT):
+def write_archive(legal_info, output, epoch, image=IMAGE):
     legal_info = Path(legal_info)
     if not (legal_info / "manifest.csv").is_file():
         raise ValueError(f"{legal_info}: no Buildroot legal-info manifest.csv")
-    notice = source_notice(image, root).encode()
+    notice = source_notice(image).encode()
     entries = members(legal_info, image / "kernel/fes-window")
 
     def info(name, size, mode=0o644):
