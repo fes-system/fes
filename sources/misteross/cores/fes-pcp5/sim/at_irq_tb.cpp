@@ -1271,6 +1271,57 @@ void paged_packet_reset_drains_buffer() {
     check(m.dword(0x7080)==1 && m.dword(0x7100)==2,"a warm reset discarded buffered stores");
 }
 
+// A store from the first line of a code group still streaming in, through
+// an alias, into a later line of that group: the patched line runs its new
+// bytes exactly once.
+void paged_packet_patch_streaming_group() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned entry=0x3010, group=0x3800, patched=0x3830;
+    paged_packet_entry(m,entry);
+    m.put(entry,{0xe9,0xeb,0x07,0,0});                      // JMP 3800h: a cold group
+    m.put(group,{0xc6,0x05,0x30,0x68,0,0,0x41});            // MOV byte [6830h],41h: the alias of 3830h
+    for (unsigned a=group+7; a<patched; ++a) m.ram[a]=0x90; // NOP up to the patched line
+    m.put(patched,{0x43,0xf4});                             // INC EBX (patched to INC ECX); HLT
+    m.until([&]{return m.cpu.pc==entry;});
+    const auto ebx=m.reg(3), ecx=m.reg(1);
+    m.until([&]{return bool(m.cpu.stopped);});
+    for (unsigned i=0;i<20;++i) m.tick();
+    check(m.cpu.pc==patched+1 && m.cpu.stop_reason==1 && m.ram[patched]==0x41 && m.reg(1)==ecx+1 && m.reg(3)==ebx,
+          "a line of a streaming code group ran stale bytes after a store into it");
+}
+
+// ISA DMA meets a store waiting in the write buffer behind a held one: a
+// DMA read returns the stored byte, and a DMA write lands after the store.
+void paged_packet_dma_behind_buffered_store(bool dma_write) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000;
+    paged_packet_entry(m,start);
+    m.put(start,{0x8b,0x15,0x00,0x71,0,0,                     // MOV EDX,[7100h]: warm its line
+                 0xc7,0x05,0x80,0x70,0,0,1,0,0,0,             // MOV dword [7080h],1
+                 0xc7,0x05,0x00,0x71,0,0,0x22,0,0,0,          // MOV dword [7100h],22h
+                 0xeb,0xfe});                                 // JMP $
+    m.ram[0x7100]=0x11;
+    m.until([&]{return m.cpu.pc==start;});
+    m.until([&]{return m.cpu.pc==start+6;});
+    m.block_writes=true;
+    m.until([&]{return m.cpu.av_write && m.cpu.av_wait;});
+    for (unsigned i=0;i<12;++i) m.tick();
+    check(m.cpu.pc==start+26,"both stores were not acknowledged");
+    m.cpu.dma_addr=0x7100; m.cpu.dma_write=dma_write; m.cpu.dma_wdata=0x33; m.cpu.dma_valid=1;
+    for (unsigned i=0;i<12;++i) {
+        m.tick();
+        check(!m.dma_accepted,"DMA passed a store still in the write buffer");
+    }
+    m.block_writes=false;
+    m.until([&]{return m.dma_accepted;});
+    m.cpu.dma_valid=0;
+    for (unsigned i=0;i<20;++i) m.tick();
+    check(dma_write ? m.ram[0x7100]==0x33 && m.dword(0x7080)==1 : m.dma_data==0x22 && m.ram[0x7100]==0x22,
+          "DMA and a buffered store to the same byte left the wrong value");
+}
+
 // Flat paged protected mode for the string tests: identity pages except an
 // absent page 4, an IRQ gate that counts in EBX, and a #PF handler that maps
 // 4000h to 8000h. Selector 18h is a data segment based at 1000h.
@@ -3319,6 +3370,8 @@ int main() {
         paged_packet_load_behind_buffered_store();
         paged_packet_patch_behind_held_store();
         paged_packet_reset_drains_buffer();
+        paged_packet_patch_streaming_group();
+        paged_packet_dma_behind_buffered_store(false); paged_packet_dma_behind_buffered_store(true);
         std::cout<<"PASS PCP5 write buffer: two stores, refills and loads behind them, code patches\n";
         paged_packet_load_chain();
         paged_packet_push_pairs();
