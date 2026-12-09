@@ -222,6 +222,63 @@ class WetRouteSignoff(unittest.TestCase):
             cmp.write_text(data9_cmp.replace(old, old.replace("\t600\t0\t", "\t601\t0\t"), 1))
             with self.assertRaisesRegex(ValueError, "different physical inputs"):
                 w.inspect(root)
+            # c2cc selects the exact data[4] replica on all sixteen bit-4
+            # routes. Keep the data[9] physical proof live in the same graph.
+            data4 = w.A + "data[4]"
+            data4_copy = data4 + w.COPY
+            expected_lanes = {
+                "\t".join(("wet_routes", w.W + f"wet_routes[{lane}][4]", "from", data4))
+                for lane in range(16)
+            }
+            self.assertEqual({row for row in data9_graph.splitlines() if row.endswith("\t" + data4)},
+                             expected_lanes)
+            data4_graph = data9_graph.replace("\tfrom\t" + data4 + "\n",
+                                              "\tfrom\t" + data4_copy + "\n")
+            graph.write_text(data4_graph)
+            cmp.write_text(data9_cmp)
+            with self.assertRaises(ValueError):
+                w.inspect(root)
+            data4_cmp = cmp_rows(fresh_copies | {data4, data9})
+            cmp.write_text(data4_cmp)
+            verified = w.inspect(root)
+            self.assertEqual(verified["validated_source_replicas"],
+                             sorted(r + w.COPY for r in fresh_copies | {data4, data9}))
+            self.assertEqual((verified["exact_route_output_mappings"], verified["timing_rows"]), (432, 2304))
+
+            bit4 = "\t".join(("wet_routes", w.W + "wet_routes[0][4]", "from", data4_copy)) + "\n"
+            bit3 = "\t".join(("wet_routes", w.W + "wet_routes[0][3]", "from", w.A + "data[3]")) + "\n"
+            for name, old, new in (
+                ("unknown fitted suffix", bit4, bit4.replace(data4_copy, data4_copy + "_1")),
+                ("other lane bit", bit3, bit3.replace(w.A + "data[3]", data4_copy)),
+            ):
+                self.assertIn(old, data4_graph)
+                graph.write_text(data4_graph.replace(old, new, 1))
+                with self.subTest(data4_alias=name), self.assertRaises(ValueError):
+                    w.inspect(root)
+            graph.write_text(data4_graph)
+            for pin, port, column, replacement in (("CLK", "0", 9, "501"), ("D", "1", 9, "7"),
+                                                   ("ENA", "2", 9, "601"), ("D", "1", 8, "1")):
+                needle = "\t".join(("IN", data4, data4_copy, port, pin)) + "\t"
+                line, = [r for r in data4_cmp.splitlines() if r.startswith(needle)]
+                fields = line.split("\t")
+                self.assertNotEqual(fields[column], replacement)
+                fields[column] = replacement
+                cmp.write_text(data4_cmp.replace(line, "\t".join(fields), 1))
+                with self.subTest(data4_pin=pin, replacement=replacement), \
+                     self.assertRaisesRegex(ValueError, "different physical inputs"):
+                    w.inspect(root)
+            # Even equal CMP inputs are insufficient if the data pin is
+            # undriven on both FFs.
+            no_d = []
+            for line in data4_cmp.splitlines():
+                fields = line.split("\t")
+                if fields[0:2] == ["IN", data4] and fields[4] == "D":
+                    fields[9:] = ["", "", "", ""]
+                no_d.append("\t".join(fields))
+            cmp.write_text("\n".join(no_d) + "\n")
+            with self.assertRaisesRegex(ValueError, "physical data driver"):
+                w.inspect(root)
+
             graph.write_text(cloned_graph)
             cmp.write_text(cloned_cmp)
 

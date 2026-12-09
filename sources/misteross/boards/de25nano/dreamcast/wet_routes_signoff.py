@@ -23,7 +23,7 @@ POLICY = "de25-wet-route-epoch-v3"
 REPORTS = ("paths.tsv", "register-cones.tsv", "register-inventory.tsv", "mixer-cmp.tsv")
 IDLE = A + "dry_audio.with_dsp_voice.mixer|state.IDLE"
 OUTPUT_PCM = A + "dry_audio.with_dsp_voice.mixer|state.OUTPUT_PCM"
-COPY_LEAVES = frozenset({A + "data[2]", A + "data[8]", A + "data[9]", A + "data[10]", A + "data[11]",
+COPY_LEAVES = frozenset({A + "data[2]", A + "data[4]", A + "data[8]", A + "data[9]", A + "data[10]", A + "data[11]",
                          A + "lanes[1]", A + "write_access", IDLE, OUTPUT_PCM})
 COPY = "~DUPLICATE"
 HOLLY_PLL = "dreamcast_guest|fabric_pll|machine_pll|tennm_ph2_iopll"
@@ -82,7 +82,8 @@ def input_role(cone, root, family, copies):
     leaves = {term for term in cone if term.startswith(family)}
     if leaves == {root}:
         return
-    need(root in COPY_LEAVES and leaves == {root + COPY}, "MMIO or sample route's fitted source differs")
+    need(root in COPY_LEAVES and leaves == {root + COPY},
+         f"MMIO or sample route's fitted source differs for {root}: {sorted(leaves)}")
     copies.add(root)
 
 

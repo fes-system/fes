@@ -17,7 +17,7 @@ proc nodename {x} { return [get_node_info -name $x] }
 set ap {dreamcast_guest|console|aica|}
 set eligible_copies {}
 foreach {role leaves} {
-    wet_routes {{data[2]} {data[8]} {data[9]} {data[10]} {data[11]} {lanes[1]} write_access}
+    wet_routes {{data[2]} {data[4]} {data[8]} {data[9]} {data[10]} {data[11]} {lanes[1]} write_access}
     frame_routes {{dry_audio.with_dsp_voice.mixer|state.IDLE}}
     accepted_routes {{dry_audio.with_dsp_voice.mixer|state.OUTPUT_PCM}}
 } {
@@ -124,10 +124,10 @@ if {[dict size $required_copies]} {
         foreach name [list $role "$role~DUPLICATE"] {
             if {![dict exists $atom_by_name $name]} {error "missing physical mixer original or replica: $name"}
             set atom [dict get $atom_by_name $name]
-            if {$role eq [format {%sdata[9]} $ap]} {
+            if {$role in [list [format {%sdata[4]} $ap] [format {%sdata[9]} $ap]]} {
                 foreach key {BOOL_FF_IS_BYPASSED BOOL_IS_LATCH BOOL_IS_TRANSPARENT BOOL_IS_TBFF} {
                     if {[get_atom_node_info -node $atom -key $key] ne "0"} {
-                        error "physical mixer data[9] is not an ordinary active FF: $name"
+                        error "physical mixer source is not an ordinary active FF: $name"
                     }
                 }
             }
