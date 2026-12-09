@@ -673,9 +673,9 @@ void paged_packet_push_pairs() {
           m.dword(0x708c)==0x01010101 && m.dword(0x7088)==0x02020202 && m.dword(0x7084)==0x03030303 &&
           m.dword(0x7080)==0x04040404 && m.reg(0)==0x04040404 && m.reg(2)==0x03030303 &&
           m.reg(6)==0x02020202 && m.reg(7)==0x01010101,"paired PUSHes and POPs moved the wrong values");
-    // The second pair of PUSHes finds the write holding register full, and the
-    // first pair of POPs reads the line it holds, so each is answered singly.
-    check(retired_at[3]==retired_at[2] && retired_at[5]>retired_at[4],"PUSHes into one line did not retire as expected");
+    // The second pair of PUSHes waits for the write holding register, and the
+    // first pair of POPs reads the line it holds, so that pair is answered singly.
+    check(retired_at[3]==retired_at[2] && retired_at[5]==retired_at[4],"PUSHes into one line did not retire in pairs");
     check(retired_at[7]>retired_at[6] && retired_at[9]==retired_at[8],"POPs from one line did not retire as expected");
 }
 

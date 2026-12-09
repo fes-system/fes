@@ -466,12 +466,14 @@ module pcp5_at_memory #(
     assign dma_done = finished && last && master_dma;
     // An acknowledge is sampled at the edge ending TRANSFER. A held request
     // can repeat only when its master presents the next transaction.
+    // A store that the write holding register will acknowledge waits here
+    // for that register rather than for the bus.
     always_ff @(posedge clk) begin
         if (reset) phase <= AVAILABLE;
         else case (phase)
             AVAILABLE: if (walker_valid || take_dma ||
                            ((pending_cpu || !hold) && request_available && checked_operand && !cpu_fault &&
-                            !detached_store && !ram_early_done)) begin
+                            !grant_detached && !ram_early_done)) begin
                 phase <= TRANSFER;
                 master_dma <= take_dma;
                 master_walk <= !take_dma && walker_valid;
