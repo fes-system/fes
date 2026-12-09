@@ -25,7 +25,9 @@ import (
 	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/platform/embedded/tamago/computer"
 	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
+	g "github.com/fes-system/fes/platform/embedded/tamago/embeddedcontrol/generated"
 	"github.com/fes-system/fes/platform/embedded/tamago/hpswindow"
+	"github.com/fes-system/fes/platform/embedded/tamago/maccontrol"
 	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
 	"github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission"
 )
@@ -360,13 +362,10 @@ func (p *standardMockPort) Read32(offset uint32) (uint32, error) {
 		return p.gpi, nil
 	case cg.FesDe25ComputerFaultOffset:
 		return 0, nil
-	case cg.FesDe25ComputerFetchCountOffset:
-		if !p.held {
-			p.fetches++
-		}
-		return p.fetches, nil
-	case cg.FesDe25ComputerFetchAddressOffset:
-		return 0x100, nil
+	case cg.FesDe25ComputerFetchCountOffset, cg.FesDe25ComputerFetchAddressOffset:
+		// Standard Linux DE25 cores (de25-linux-computer-v1) do not map 0x1c and use
+		// 0x18 for VIDEO_STATUS; reading fetch counters would trigger an Avalon SLVERR.
+		return 0, fmt.Errorf("unexpected standard core read offset 0x%x (SLVERR)", offset)
 	}
 	return 0, fmt.Errorf("unexpected read offset 0x%x", offset)
 }
@@ -728,6 +727,10 @@ func TestDE25StandardCoreLifecycleWindowATAAndMediaAPI(t *testing.T) {
 	}
 	if !mockPort.ataCommitted || !mockPort.wallSynced {
 		t.Fatalf("standard pc386 startup incomplete: ata=%v wall=%v", mockPort.ataCommitted, mockPort.wallSynced)
+	}
+	fetch, ok := svc.FetchObservation()
+	if !ok || fetch.Scope != "nano-de25-standard-fetch-v1" || fetch.Polls != 1 || fetch.Delta != 0 {
+		t.Fatalf("unexpected standard FetchObservation: ok=%v obs=%+v", ok, fetch)
 	}
 
 	healthReq, _ := http.NewRequest(http.MethodGet, "http://native.invalid/api/v1/health", nil)
@@ -1178,5 +1181,129 @@ func TestWithSharedCoreShellAndDE25StandardCores(t *testing.T) {
 	}
 	if _, err := combined.Preflight(selStd); err != nil {
 		t.Fatalf("combined loader failed preflight on DE25 standard core: %v", err)
+	}
+}
+
+type standardScopedCPU struct {
+	CPUTransport
+	system     *programMenuCPU
+	owner, mac uint64
+	active     bool
+}
+
+func (c *standardScopedCPU) Invoke(a [7]uint64) ([4]uint64, error) {
+	if a[0] == uint64(g.FesEmbeddedC64ScopeCall) {
+		if !c.active && c.system.kind == programRoleStandard && c.system.state.ResetMask == 13 &&
+			a == [7]uint64{uint64(g.FesEmbeddedC64ScopeCall), 0, c.owner, uint64(g.FesEmbeddedC64ScopeCookie), c.system.state.Generation} {
+			return [4]uint64{0, uint64(g.FesEmbeddedC64ScopeTag) << 32, c.system.state.Generation, c.mac}, nil
+		}
+		if !c.active || c.system.kind != programRoleStandard || c.system.state.ResetMask != 13 ||
+			a != [7]uint64{uint64(g.FesEmbeddedC64ScopeCall), c.mac, c.owner, uint64(g.FesEmbeddedC64ScopeCookie), c.system.state.Generation} {
+			return [4]uint64{uint64(g.FesEmbeddedC64ScopeRejected), uint64(g.FesEmbeddedC64ScopeTag) << 32}, nil
+		}
+		return [4]uint64{0, uint64(g.FesEmbeddedC64ScopeTag) << 32, c.system.state.Generation, c.mac}, nil
+	}
+	return c.CPUTransport.Invoke(a)
+}
+
+func TestDE25StandardCoreNetworkInMenuOnlyAndLiveKeyboard(t *testing.T) {
+	ctx := t.Context()
+	var scopeCPU *standardScopedCPU
+	var zxPort *standardMockPort
+	f := newProgramMenuFixtureContext(t, ctx, "", func(f *programMenuFixture) {
+		f.networkInMenuOnly = true
+		sharedLoader, err := f.r.f.loader.WithSharedCoreShell()
+		if err != nil {
+			t.Fatal(err)
+		}
+		stdLoader, err := sharedLoader.WithDE25StandardCores()
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.r.f.loader = stdLoader
+		f.cpu.configuration.sharedShell = true
+		scopeCPU = &standardScopedCPU{
+			CPUTransport: f.r.f.loader.boot.cpu.(CPUTransport),
+			system:       f.cpu,
+			owner:        f.cpu.state.Owner,
+			mac:          2,
+			active:       true,
+		}
+		f.r.f.loader.boot.cpu = scopeCPU
+		f.configureC64 = func(options *ProgramMenuOptions) {
+			options.StandardMACReceipt = func() (maccontrol.Receipt, bool) {
+				return maccontrol.Receipt{Owner: scopeCPU.owner, Generation: scopeCPU.mac, Active: scopeCPU.active, Confirmed: scopeCPU.active}, true
+			}
+		}
+	})
+
+	zx80Spec, ok := runtimeadmission.FindDE25StandardCore("fes.zx80")
+	if !ok {
+		t.Fatal("missing fes.zx80 spec")
+	}
+	zxReq, zxFiles, _, _ := standardPackageFixture(t, f.r.f.loader, zx80Spec, 0, packagestore.TapeRequest{}, packagestore.TapeRequest{})
+	for k, v := range zxFiles {
+		f.r.f.files.files[k] = &fstest.MapFile{Data: v}
+	}
+	minor, caps, _ := runtimeadmission.DE25StandardCoreCapabilities("fes.zx80")
+	zxPort = newStandardMockPort(f.r.f.cpu.computerCPU, minor, caps, "0123456789abcdef0123456789abcdef", 0)
+	f.r.f.cpu.port = zxPort
+	f.r.f.loader.boot.cpu = scopeCPU
+
+	lan, control := newProgramNetwork(t)
+	if err := f.s.AttachNetwork(control); err != nil {
+		t.Fatal(err)
+	}
+	lan.stop = func() { scopeCPU.active = false; scopeCPU.mac++ }
+	lan.start = func() {
+		if f.s.Status().State == ProgramRunning {
+			scopeCPU.mac += 2
+		}
+		scopeCPU.active = true
+	}
+
+	backend, err := NewProgramBackend(f.s, []ProgramEntry{
+		{ID: "zx80", Title: "ZX80", Request: zxReq},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	launchReq, _ := http.NewRequest(http.MethodPost, "http://native.invalid/api/v1/session/launch", strings.NewReader(`{"game_id":"zx80"}`))
+	resp, err := backend.RoundTrip(launchReq)
+	if err != nil || resp.StatusCode != 200 {
+		t.Fatalf("zx80 launch with NetworkInMenuOnly failed: resp=%v err=%v", resp, err)
+	}
+	if err := lan.link.Available(); err != nil {
+		t.Fatalf("expected network to stay available while zx80 is running: %v", err)
+	}
+	fetch, ok := f.s.FetchObservation()
+	if !ok || fetch.Scope != "nano-de25-standard-fetch-v1" || fetch.Polls != 1 || fetch.Delta != 0 {
+		t.Fatalf("unexpected zx80 FetchObservation: ok=%v obs=%+v", ok, fetch)
+	}
+	port := f.s.state.computer.port
+	for _, off := range []uint32{cg.FesDe25ComputerFetchCountOffset, cg.FesDe25ComputerFetchAddressOffset} {
+		if _, err := port.Read32(off); err == nil {
+			t.Fatalf("computerIO allowed standard-core read at 0x%x", off)
+		}
+	}
+	if err := f.s.state.computer.Computer().Keyboard(ctx, [9]uint16{0: 1 << 5}); err != nil {
+		t.Fatalf("expected Keyboard while MAC active to succeed: %v", err)
+	}
+	if !c64LiveMailboxWord(uint32(cg.FesComputerOpcodeKeyboardEvent)<<24) ||
+		!c64LiveMailboxWord(uint32(cg.FesComputerOpcodeKeyboardStatus)<<24) {
+		t.Fatal("c64LiveMailboxWord rejected KeyboardEvent/KeyboardStatus")
+	}
+
+	stopReq, _ := http.NewRequest(http.MethodPost, "http://native.invalid/api/v1/session/stop", strings.NewReader(`{}`))
+	stopResp, err := backend.RoundTrip(stopReq)
+	if err != nil || stopResp.StatusCode != 200 {
+		var body bytes.Buffer
+		if stopResp != nil && stopResp.Body != nil {
+			_, _ = body.ReadFrom(stopResp.Body)
+		}
+		t.Fatalf("zx80 stop failed: resp=%v err=%v body=%s", stopResp, err, body.String())
+	}
+	if err := lan.link.Available(); err != nil {
+		t.Fatalf("expected network to recover in menu after zx80 stop: %v", err)
 	}
 }

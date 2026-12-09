@@ -48,7 +48,8 @@ static void lifecycle_write(uint64_t address,uint32_t value)
 #if defined(FES_NANO_SPECTRUM48) && FES_NANO_SPECTRUM48
  if(address==FES_NANO_SPECTRUM48_SCANOUT_BASE+0x0c){
   assert(value==2 || value==8);
-  if(value==2)scanout_status|=0x80000000U;else scanout_serial++;
+  if(value==2 && configuration_program.role!=FES_NANO_PROGRAM_ROLE_STANDARD)scanout_status|=0x80000000U;
+  else if(value==8)scanout_serial++;
   return;
  }
 #endif
@@ -152,6 +153,8 @@ static void lifecycle_return(void)
  assert(lifecycle_control(FES_EMBEDDED_BRIDGE_CONTROL,17,configuration.generation,r)==1 && !r[0]);
 #ifdef FES_NANO_MAC_C64_SCOPE_SUPPLIER
  if(!menu)test_c64_window();
+#elif defined(FES_NANO_MAC_STANDARD_SCOPE_TEST)
+ if(!menu)test_standard_window();
 #endif
  if(menu){
   assert(lifecycle_control(FES_EMBEDDED_BRIDGE_RELEASE | (8ULL<<FES_EMBEDDED_BRIDGE_RELEASE_SHIFT),17,r[3],r)==1 && !r[0]);
@@ -170,7 +173,7 @@ static void lifecycle_return(void)
  uint64_t returned=configuration.generation+(menu ? 3:2);
  assert(lifecycle_control(FES_EMBEDDED_BRIDGE_CLOSE | (menu ? 0:FES_EMBEDDED_BRIDGE_REQUEST_HELD),17,r[3],r)==1 && !r[0]);
  assert(r[3]==returned && fabric_stop.done && !fabric_stop.failed);
- if(!menu)assert(fabric_stop.disable_issued==lifecycle_active_reader);
+ if(!menu && configuration_program.role!=FES_NANO_PROGRAM_ROLE_STANDARD)assert(fabric_stop.disable_issued==lifecycle_active_reader);
  assert(!call(&model.base,FES_EMBEDDED_SD_RESUME));native_prepare(&model.base);
  assert(!call(&model.base,FES_EMBEDDED_SD_PREPARE));model.base.h.srs[0x234/4]=0;
  assert(!call(&model.base,FES_EMBEDDED_SD_STOP));

@@ -18,9 +18,14 @@ const (
 	programRoleMenu        programRole = 1
 	programRoleComputer    programRole = 2
 	programRoleUploadShell programRole = 3
+	programRoleStandard    programRole = 4
 	programRoleVersion                 = 3
 	programRoleOffset                  = 632
 )
+
+func (r programRole) isUploadShell() bool {
+	return r == programRoleUploadShell || r == programRoleStandard
+}
 
 func (r programRole) controlABI() uint32 {
 	switch r {
@@ -30,6 +35,8 @@ func (r programRole) controlABI() uint32 {
 		return 0x10203041
 	case programRoleUploadShell:
 		return 0x10203044
+	case programRoleStandard:
+		return 0x10203045
 	default:
 		return 0
 	}

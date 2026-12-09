@@ -68,7 +68,9 @@ func (p *inputBatchPort) Write32(offset, value uint32) error {
 	}
 	opcode := (value >> 24) & 0x7f
 	switch opcode {
-	case g.FesComputerOpcodeKeyboardHid, g.FesComputerOpcodeControllerButtons, g.FesComputerOpcodeMouseRelative:
+	case g.FesComputerOpcodeKeyboardHid, g.FesComputerOpcodeKeyboardEvent,
+		g.FesComputerOpcodeKeyboardStatus, g.FesComputerOpcodeControllerButtons,
+		g.FesComputerOpcodeMouseRelative:
 	default:
 		return errors.New("DE25: non-input opcode rejected in input batch")
 	}

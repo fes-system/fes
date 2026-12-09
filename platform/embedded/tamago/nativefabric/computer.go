@@ -86,6 +86,7 @@ type computerIO struct {
 	want             BridgeSnapshot
 	base             uint64
 	retired          bool
+	standardCore     bool
 	c64MACGeneration uint64
 	c64GrantPending  bool
 	closing          bool
@@ -216,7 +217,7 @@ func (c *computerIO) access(offset uint32, write bool, value uint32) (uint32, er
 	defer c.mu.Unlock()
 	valid := offset == cg.FesDe25ComputerIdOffset || offset == cg.FesDe25ComputerVersionOffset || offset == cg.FesDe25ComputerStatusOffset ||
 		offset == cg.FesDe25ComputerGpoOffset || offset == cg.FesDe25ComputerGpiOffset || offset == cg.FesDe25ComputerFaultOffset ||
-		offset == cg.FesDe25ComputerFetchCountOffset || offset == cg.FesDe25ComputerFetchAddressOffset
+		(!c.standardCore && (offset == cg.FesDe25ComputerFetchCountOffset || offset == cg.FesDe25ComputerFetchAddressOffset))
 	if c.retired || !valid || write && offset != cg.FesDe25ComputerGpoOffset {
 		return 0, errors.New("native fabric: computer aperture retired or access outside contract")
 	}
@@ -336,7 +337,7 @@ func (v *HPSContextVerifier) OpenComputer(ctx context.Context, control, raw []by
 	}
 	binding := *transfer.binding
 	menu := binding.menuReturn
-	fromMenu := binding.program != nil && (binding.program.role == programRoleComputer || binding.program.role == programRoleUploadShell) && binding.program.loader.menu != nil &&
+	fromMenu := binding.program != nil && (binding.program.role == programRoleComputer || binding.program.role.isUploadShell()) && binding.program.loader.menu != nil &&
 		menu != nil && menu.self == menu && menu.verifier == v && v.menuSession == menu &&
 		menu.closed && menu.closeErr == nil && menu.nextAttempted && menu.returned.Frames > 0 &&
 		((menu.storageResumed && menu.returned.After.Generation <= math.MaxUint64-3 && binding.source.Bridges.Generation == menu.returned.After.Generation+3) ||
@@ -375,7 +376,7 @@ func (v *HPSContextVerifier) OpenComputer(ctx context.Context, control, raw []by
 	if opened != want {
 		return nil, errors.New("native fabric: computer control opening changed unexpected ownership or paths")
 	}
-	s := &ComputerSession{v: v, source: source, mapSHA: sha256.Sum256(raw), port: &computerIO{cpu: cpu, bridges: b, want: want, base: m.CPUBase}}
+	s := &ComputerSession{v: v, source: source, mapSHA: sha256.Sum256(raw), port: &computerIO{cpu: cpu, bridges: b, want: want, base: m.CPUBase, standardCore: binding.program != nil && binding.program.standardCore}}
 	s.port.inputBatch, _ = cpu.(inputBatchPlatform)
 	wantID := computer.Identity{Minor: m.Minor, Capabilities: m.Capabilities}
 	build, err := hex.DecodeString(m.BuildID)
@@ -383,7 +384,7 @@ func (v *HPSContextVerifier) OpenComputer(ctx context.Context, control, raw []by
 		return nil, errors.New("native fabric: computer build encoding invalid")
 	}
 	copy(wantID.Build[:], build)
-	spectrum := binding.program != nil && (binding.program.role == programRoleUploadShell || binding.program.standardCore)
+	spectrum := binding.program != nil && (binding.program.role.isUploadShell() || binding.program.standardCore)
 	if spectrum {
 		s.port.romBatch, _ = cpu.(spectrumROMBatchPlatform)
 		s.port.mediaBatch, _ = cpu.(heldMediaBatchPlatform)
