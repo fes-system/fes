@@ -70,32 +70,37 @@ class DreamcastWetProfileTests(unittest.TestCase):
         scanout = Mock()
         abi = managed.menu.ABI
         scanout.capture.return_value = {"sources/misteross/" + abi: (managed.ROOT / abi).read_bytes()}
-        envelope = dict(format=2, toolchain="quartus", repository="https://github.com/fes-system/fes.git",
-                        revision="1"*40, source_path="sources/misteross", abi_definition=abi,
-                        abi_definition_sha256=sha256((managed.ROOT / abi).read_bytes()).hexdigest(),
-                        dependencies={}, tools={name: "Version 26.3.0 Build 114 fixture sha256:" + h * 64
-                                                for name, h in (("quartus", "0"), ("pfg", "1"), ("pfg_native", "2"))},
-                        parameters={"hps_initialization": "HPS FIRST", "linux_dma": True})
+        version = "Version 26.3.0 Build 114 fixture sha256:"
+        tools = {name: version + h * 64 for name, h in
+                 (("quartus", "0"), ("pfg", "1"), ("qsys", "3"), ("ipgenerate", "4"))}
+        native = version + "2" * 64
         flags = {key: True for key in managed.WET_WIP_FLAGS}
-        with patch.object(managed.menu, "create_build_record", return_value=json.dumps(envelope)):
-            def record(**overrides):
-                return managed.build_record(scanout, envelope["repository"], envelope["revision"],
-                                            {}, {}, 4, **(flags | overrides))
-            baseline = json.loads(record())
-            request = record(wet_wip_profile=managed.WET_WIP_PROFILE)
-            fixed = json.loads(request)
-            self.assertEqual(baseline["source_inputs"], fixed["source_inputs"])
-            self.assertEqual(baseline["parameters"] | {
-                managed.WET_WIP_KEY: managed.WET_WIP_PROFILE,
-                "dreamcast_hps_io_compatibility": managed.signoff.wet_hps_compat.POLICY,
-                DREAMCAST_WET_REVIEW_ROLE_KEY: DREAMCAST_WET_REVIEW_ROLE_V1,
-            }, fixed["parameters"])
-            self.assertNotIn(DREAMCAST_WET_REVIEW_ROLE_KEY, baseline["parameters"])
-            self.assertTrue(DREAMCAST_WET_REVIEW_INPUTS <= fixed["source_inputs"].keys())
-            self.assertNotEqual(baseline["identities"]["design"], fixed["identities"]["design"])
-            for flag in managed.WET_WIP_FLAGS:
-                with self.subTest(flag=flag), self.assertRaisesRegex(ValueError, "requires its exact"):
-                    record(wet_wip_profile=managed.WET_WIP_PROFILE, **{flag: False})
+
+        def record(**overrides):
+            return managed.build_record(scanout, "https://github.com/fes-system/fes.git", "1" * 40,
+                                        tools, {"toolchain": "quartus"}, 4, **(flags | overrides))
+
+        baseline = json.loads(record())
+        wet = {"wet_wip_profile": managed.WET_WIP_PROFILE, "pfg_native_identity": native}
+        request = record(**wet)
+        fixed = json.loads(request)
+        self.assertEqual(baseline["tools"], tools)
+        self.assertEqual(fixed["tools"], tools | {"pfg_native": native})
+        self.assertEqual(baseline["source_inputs"], fixed["source_inputs"])
+        self.assertEqual(baseline["parameters"] | {
+            managed.WET_WIP_KEY: managed.WET_WIP_PROFILE,
+            "dreamcast_hps_io_compatibility": managed.signoff.wet_hps_compat.POLICY,
+            DREAMCAST_WET_REVIEW_ROLE_KEY: DREAMCAST_WET_REVIEW_ROLE_V1,
+        }, fixed["parameters"])
+        self.assertNotIn(DREAMCAST_WET_REVIEW_ROLE_KEY, baseline["parameters"])
+        self.assertTrue(DREAMCAST_WET_REVIEW_INPUTS <= fixed["source_inputs"].keys())
+        self.assertNotEqual(baseline["identities"]["design"], fixed["identities"]["design"])
+        for invalid in ({"wet_wip_profile": managed.WET_WIP_PROFILE}, {"pfg_native_identity": native}):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "requires the native PFG identity"):
+                record(**invalid)
+        for flag in managed.WET_WIP_FLAGS:
+            with self.subTest(flag=flag), self.assertRaisesRegex(ValueError, "requires its exact"):
+                record(**wet, **{flag: False})
         with self.assertRaisesRegex(ValueError, "no fitted package admission"):
             managed.package_manifest(request, None, wip=True, live_video=True)
         self.assertTrue(managed.signoff.record_audio(fixed))

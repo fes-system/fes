@@ -124,8 +124,11 @@ HPS_READ_FIFO_SOURCE_HASHES = {
 def build_record(scanout, repository, revision, tools, execution, seed, gdrom=False, live_video=False,
                  wip=False, *, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False, synthesis_entrypoint_sha256=None, gapc_av_pll_sha256=None,
                  mmu_cam_m20k=False, icache_validity_tdp=False, holly_stream_reciprocal=False, holly_gouraud_reciprocal=False, gdrom_copy_publish_storage=False, aica_live_trace_ram=False,
-                 wet_wip_profile=None):
+                 wet_wip_profile=None, pfg_native_identity=None):
     validate_wet_wip_profile(wet_wip_profile, seed, locals())
+    if (pfg_native_identity is not None and not isinstance(pfg_native_identity, str) or
+            (wet_wip_profile is not None) != (pfg_native_identity is not None)):
+        raise ValueError("only the fixed wet profile requires the native PFG identity")
     if aica_live_trace_ram and not (wip and gdrom and aica_audio and aica_wet_dsp and aica_wave_service):
         raise ValueError("AICA live trace RAM requires the private managed wet wave profile")
     if gdrom_copy_publish_storage and not (gdrom and aica_wave_service):
@@ -236,6 +239,9 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
             raise ValueError("GAPC source closure is incomplete")
         fields["parameters"][GAPC_RECORD_KEY] = dreamcast.GAPC_PROFILE
     if wet_wip_profile is not None:
+        # The shared MENU builder validates its four standard tool identities.
+        # The native PFG executable is additional Dreamcast evidence only.
+        fields["tools"]["pfg_native"] = pfg_native_identity
         fields["parameters"][WET_WIP_KEY] = wet_wip_profile
         fields["parameters"]["dreamcast_hps_io_compatibility"] = signoff.wet_hps_compat.POLICY
         fields["parameters"][DREAMCAST_WET_REVIEW_ROLE_KEY] = DREAMCAST_WET_REVIEW_ROLE_V1
@@ -1235,12 +1241,13 @@ def build(args, scanout, archive, output):
     with dreamcast.quartus_lease("pro", label="de25-dreamcast-managed"), ExitStack() as scratch:
         home = scratch.enter_context(TemporaryDirectory(prefix="dreamcast-build-home-", dir=output.parent))
         tools, identities = menu.authenticate_tools(scanout, args.quartus_root)
+        pfg_native_identity = None
         if wet:
             pfg = signoff.wet_hps_compat.pfg_digests(tools["pfg"])
             quartus_version, launcher_digest = identities["pfg"].rsplit(" sha256:", 1)
             if pfg["launcher"] != launcher_digest:
                 raise ValueError("the wet PFG launcher changed after toolchain authentication")
-            identities["pfg_native"] = quartus_version + " sha256:" + pfg["native"]
+            pfg_native_identity = quartus_version + " sha256:" + pfg["native"]
         synthesis = tools["quartus"].with_name("quartus_syn") if args.action == "synth" else None
         if args.gapc_diagnostic:
             synthesis_sha = authenticate_gapc_synthesis(synthesis, identities["quartus"])
@@ -1257,7 +1264,8 @@ def build(args, scanout, archive, output):
                               gapc_av_pll_sha256=gapc_av_pll_sha, mmu_cam_m20k=args.mmu_cam_m20k,
                               icache_validity_tdp=icache_validity_tdp, holly_stream_reciprocal=args.holly_stream_reciprocal,
                               holly_gouraud_reciprocal=holly_gouraud_reciprocal, gdrom_copy_publish_storage=gdrom_copy_publish_storage,
-                              aica_live_trace_ram=aica_live_trace_ram, wet_wip_profile=wet_wip_profile)
+                              aica_live_trace_ram=aica_live_trace_ram, wet_wip_profile=wet_wip_profile,
+                              pfg_native_identity=pfg_native_identity)
         record = build_record(*record_args, **record_options)
         with menu.controlled_environment(env):
             identity = build_identity(record)
