@@ -644,6 +644,39 @@ void paged_load_behind_mispredict(unsigned pad) {
           "a load behind a mispredicted branch was requested or the taken path was lost");
 }
 
+// Whatever a pair behind a mispredicted branch would have moved stays put:
+// no register, stack pointer, memory dword or page-table bit changes.
+void paged_pair_behind_mispredict(unsigned pad, unsigned kind) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000;
+    paged_packet_entry(m,start);
+    m.put_dword(0xa020,0x8003);                          // linear 8000h: present, never accessed
+    std::vector<uint8_t> code={0xbe,0,0x80,0,0,0xbf,0,0x70,0,0,0xbc,0x10,0x80,0,0, // ESI=8000h EDI=7000h ESP=8010h
+                               0xbb,0x11,0,0,0,0xbd,0x22,0,0,0};                   // EBX=11h EBP=22h
+    for (unsigned n=0;n<pad;++n) code.push_back(0x90);
+    static const std::vector<uint8_t> wrong[]={
+        {0x8b,0x1e,0x8b,0x6e,0x04},                      // MOV EBX,[ESI]; MOV EBP,[ESI+4]
+        {0x5b,0x5d},                                     // POP EBX; POP EBP
+        {0x53,0x55},                                     // PUSH EBX; PUSH EBP
+        {0x89,0x1e,0x89,0x6e,0x04},                      // MOV [ESI],EBX; MOV [ESI+4],EBP
+        {0x53,0xe8,0,0,0,0}};                            // PUSH EBX; CALL next
+    const auto &body=wrong[kind];
+    code.insert(code.end(),{0x8b,0x17,0x85,0xc0,0x74,uint8_t(body.size()+1)}); // MOV EDX,[EDI]; TEST EAX,EAX; JZ over
+    code.insert(code.end(),body.begin(),body.end());
+    code.push_back(0xf4);
+    code.insert(code.end(),{0x8b,0x0f,0xf4});            // over: MOV ECX,[EDI]; HLT
+    std::copy(code.begin(),code.end(),m.ram.begin()+start);
+    m.put_dword(0x7000,0x600d600d);
+    for (unsigned at=0x8000;at<0x8020;at+=4) m.put_dword(at,0xbad00000+at);
+    for (unsigned clock=0;clock<600 && !m.cpu.stopped;++clock) m.tick();
+    bool memory=true;
+    for (unsigned at=0x8000;at<0x8020;at+=4) memory=memory && m.dword(at)==0xbad00000+at;
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && m.cpu.pc==start+code.size()-1 && m.reg(1)==0x600d600d &&
+          m.reg(2)==0x600d600d && m.reg(3)==0x11 && m.reg(5)==0x22 && m.reg(4)==0x8010 && memory &&
+          m.dword(0xa020)==0x8003,"a pair behind a mispredicted branch had an effect");
+}
+
 void paged_packet_branch_page_end(bool taken) {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
@@ -2700,6 +2733,7 @@ int main() {
         paged_load_behind_branch();
         paged_load_pair_behind_branch();
         for (unsigned pad=0;pad<4;++pad) paged_load_behind_mispredict(pad);
+        for (unsigned pad=0;pad<4;++pad) for (unsigned kind=0;kind<5;++kind) paged_pair_behind_mispredict(pad,kind);
         paged_straddling_transfers();
         paged_packet_line_crossing();
         x87_instruction_clocks();
