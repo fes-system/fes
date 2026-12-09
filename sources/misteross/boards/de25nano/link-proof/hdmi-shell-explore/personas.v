@@ -83,6 +83,7 @@ module hdmi_pr_persona_big #(
 );
     localparam [31:0] PERSONA_ID = 32'hc001d002;
     localparam integer NUM_BANK_GRPS = (NUM_M20K_BANKS + 15) / 16;
+    localparam integer NUM_DSP_GRPS  = (NUM_DSPS + 15) / 16;
 
     (* preserve, dont_merge *) reg         req_q;
     (* preserve, dont_merge *) reg         reset_q;
@@ -157,9 +158,10 @@ module hdmi_pr_persona_big #(
         end
     endgenerate
 
-    // Two-stage registered M20K reduction + registered DSP reduction so a 200-M20K
-    // floorplan across the full PR die closes 100 MHz cleanly.
+    // Two-stage registered M20K + DSP reduction so large multi-column floorplans
+    // close 100 MHz cleanly.
     reg [31:0] bank_grp_q [0:NUM_BANK_GRPS-1];
+    reg [31:0] dsp_grp_q  [0:NUM_DSP_GRPS-1];
     reg [31:0] m20k_fold_q;
     reg [31:0] dsp_fold_q;
 
@@ -184,6 +186,25 @@ module hdmi_pr_persona_big #(
                 end
             end
         end
+        for (g = 0; g < NUM_DSP_GRPS; g = g + 1) begin : g_dsp_grp
+            integer dj;
+            reg [31:0] dsp_grp_xor;
+            always @(*) begin
+                dsp_grp_xor = 32'd0;
+                for (dj = g * 16; dj < (g + 1) * 16; dj = dj + 1) begin
+                    if (dj < NUM_DSPS) begin
+                        dsp_grp_xor = dsp_grp_xor ^ dsp_lanes[dj];
+                    end
+                end
+            end
+            always @(posedge clk) begin
+                if (reset_q) begin
+                    dsp_grp_q[g] <= 32'd0;
+                end else begin
+                    dsp_grp_q[g] <= dsp_grp_xor;
+                end
+            end
+        end
     endgenerate
 
     integer idx;
@@ -195,8 +216,8 @@ module hdmi_pr_persona_big #(
             m20k_fold_next = m20k_fold_next ^ bank_grp_q[idx];
         end
         dsp_fold_next = 32'd0;
-        for (idx = 0; idx < NUM_DSPS; idx = idx + 1) begin
-            dsp_fold_next = dsp_fold_next ^ dsp_lanes[idx];
+        for (idx = 0; idx < NUM_DSP_GRPS; idx = idx + 1) begin
+            dsp_fold_next = dsp_fold_next ^ dsp_grp_q[idx];
         end
     end
 

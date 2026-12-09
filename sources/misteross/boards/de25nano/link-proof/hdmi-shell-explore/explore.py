@@ -376,6 +376,149 @@ def cmd_stage_a1(args):
     print(md_text)
 
 
+def split_qsf(base_qsf: str) -> tuple[str, str, str]:
+    qsf_lines = base_qsf.splitlines()
+    sdc_lines = "\n".join(l for l in qsf_lines if l.startswith("set_global_assignment -name SDC_FILE ")) + "\n"
+    common = "\n".join(l for l in qsf_lines if not l.startswith("set_global_assignment -name SDC_FILE ")) + "\n"
+    common += "set_global_assignment -name ENABLE_PR_POF_ID ON\n"
+    partition = (
+        'set_instance_assignment -name PARTITION slot0 -to slot_inst\n'
+        'set_instance_assignment -name PARTIAL_RECONFIGURATION_PARTITION ON -to slot_inst\n'
+    )
+    return common, partition, sdc_lines
+
+
+def region_qsf(placement: str, routing: str) -> str:
+    return (
+        f'set_instance_assignment -name PLACE_REGION "{placement}" -to slot_inst\n'
+        f'set_instance_assignment -name ROUTE_REGION "{routing}" -to slot_inst\n'
+        'set_instance_assignment -name RESERVE_PLACE_REGION ON -to slot_inst\n'
+        'set_instance_assignment -name RESERVE_ROUTE_REGION ON -to slot_inst\n'
+        'set_instance_assignment -name CORE_ONLY_PLACE_REGION ON -to slot_inst\n'
+    )
+
+
+def _pair_nums(text: str) -> tuple[float, float] | tuple[None, None]:
+    m = re.search(r"([0-9]+(?:\.[0-9]+)?)\s*/\s*([0-9]+(?:\.[0-9]+)?)", text or "")
+    return (float(m.group(1)), float(m.group(2))) if m else (None, None)
+
+
+def parse_reuse_capacities(reuse: list[dict[str, str]]) -> dict:
+    in_excl = False
+    out = {}
+    for row in reuse:
+        stat = row.get("Statistic", "")
+        if stat == "Exclude Partial Reconfigurable Sub-blocks":
+            in_excl = True
+            continue
+        if not in_excl:
+            continue
+        root_val = row.get("root_partition", "")
+        slot_val = row.get("slot0", "")
+        if stat == "ALMs needed [=A-B+C]":
+            out["root_static_alms_used"], out["root_static_alms_cap"] = _pair_nums(root_val)
+            out["slot0_alms_used"], out["slot0_alms_cap"] = _pair_nums(slot_val)
+        elif stat == "M20Ks":
+            out["root_static_m20ks_used"], out["root_static_m20ks_cap"] = _pair_nums(root_val)
+            out["slot0_m20ks_used"], out["slot0_m20ks_cap"] = _pair_nums(slot_val)
+        elif stat == "DSP Blocks needed [=A-B]":
+            _, out["root_static_dsps_cap"] = _pair_nums(root_val)
+            out["slot0_dsps_used"], out["slot0_dsps_cap"] = _pair_nums(slot_val)
+        elif stat == "Total Preserved Core Logic":
+            out["total_preserved_core_logic"] = root_val
+    return out
+
+
+def compile_and_analyze_rev(
+    tools: dict,
+    project: Path,
+    output: Path,
+    rev: str,
+    *,
+    is_base: bool,
+    base_pof: dict | None,
+    log_prefix: str,
+) -> dict:
+    compile_log = project / f"{log_prefix}-{rev}-compile.log"
+    run([str(tools["quartus_sh"]), "--flow", "compile", PROJECT, "-c", rev], project, compile_log)
+    log_txt = compile_log.read_text(errors="replace")
+    crit_warns = len(re.findall(r"^Critical Warning \(", log_txt, re.M))
+
+    fit_rpt = project / f"output_files/{rev}.fit.rpt"
+    fit_txt = fit_rpt.read_text(errors="replace")
+    fit = parse_fit_summary(fit_rpt)
+    sta = parse_sta_summary(project / f"output_files/{rev}.sta.rpt")
+    slacks = [float(r["slack"]) for r in sta if re.fullmatch(r"-?[0-9.]+", r["slack"])]
+    neg_sta = [r for r in sta if r["slack"].startswith("-")]
+    logiclock = parse_report_table(fit_txt, "Logic Lock Region Constraints")
+    place_logiclock = parse_logiclock_place_info(project / f"output_files/{rev}.fit.place.rpt")
+    reuse = parse_report_table(fit_txt, "Partial Reconfiguration and Periphery Reuse Statistics")
+    caps = parse_reuse_capacities(reuse)
+
+    root_reused = None
+    if not is_base:
+        root_reused = 'Loading "final" snapshot for partition "root_partition"' in log_txt
+        if not root_reused:
+            raise RuntimeError(f"{rev}: root_partition final snapshot was not reused")
+
+    out_dir = project / "output_files"
+    pfg_info = {}
+    if is_base:
+        sof = out_dir / f"{rev}.sof"
+        if not sof.is_file():
+            raise RuntimeError(f"missing {sof}")
+        pfg_info["sof"] = inspect_pfg(tools, sof, project, output / f"pfg-{rev}-sof", check_integrity=False)
+    else:
+        slot_rbf = out_dir / f"{rev}.slot0.rbf"
+        if not slot_rbf.is_file():
+            candidates = sorted(out_dir.glob(f"{rev}*.rbf"))
+            if not candidates:
+                raise RuntimeError(f"{rev}: missing .slot0.rbf in {out_dir}")
+            slot_rbf = candidates[0]
+        info = inspect_pfg(tools, slot_rbf, project, output / f"pfg-{rev}-slot0", check_integrity=True)
+        if info["integrity"] != "OK":
+            raise RuntimeError(f"{rev}: quartus_pfg --check_integrity failed: {info}")
+        if base_pof and (info["region_id"] != base_pof["region_id"] or info["hash"] != base_pof["hash"]):
+            raise RuntimeError(f"{rev}: POF0 identity mismatch vs base: {info} != {base_pof}")
+        pfg_info["slot0_rbf"] = info
+        slot_pmsf = out_dir / f"{rev}.slot0.pmsf"
+        if slot_pmsf.is_file():
+            pfg_info["slot0_pmsf_bytes"] = slot_pmsf.stat().st_size
+
+    pr_rbf = sorted(set(out_dir.glob(f"{rev}*.pr_partition.rbf")) | set(out_dir.glob(f"{rev}*.rbf")))
+    return {
+        "status": "pass",
+        "critical_warnings": crit_warns,
+        "summary": fit["summary"],
+        "entities": fit["entities"],
+        "logic_lock_constraints": logiclock,
+        "logic_lock_place": place_logiclock,
+        "capacities": caps,
+        "partition_reuse": reuse,
+        "root_partition_reused": root_reused,
+        "sta_worst_slack": min(slacks, default=None),
+        "sta_negative_rows": neg_sta,
+        "sta_rows": len(sta),
+        "pfg": pfg_info,
+        "rbfs": {p.name: p.stat().st_size for p in pr_rbf},
+    }
+
+
+def write_big_qsf(project: Path, rev: str, qdb: str, common: str, partition: str, sdc_lines: str, m20ks: int, dsps: int, stages: int) -> None:
+    big_params = (
+        f'set_global_assignment -name VERILOG_MACRO "BIG_NUM_M20K_BANKS={m20ks}"\n'
+        f'set_global_assignment -name VERILOG_MACRO "BIG_NUM_DSPS={dsps}"\n'
+        f'set_global_assignment -name VERILOG_MACRO "BIG_NUM_STAGES={stages}"\n'
+    )
+    (project / f"{rev}.qsf").write_text(
+        common + 'set_global_assignment -name REVISION_TYPE PR_IMPL\n' +
+        f'set_instance_assignment -name QDB_FILE_PARTITION {qdb} -to |\n' +
+        partition + big_params +
+        'set_instance_assignment -name ENTITY_REBINDING hdmi_pr_persona_big -to slot_inst\n' +
+        sdc_lines
+    )
+
+
 def cmd_stage_a2(args):
     for r in (args.placement, args.routing):
         if not re.fullmatch(r"(?:X[0-9]+ Y[0-9]+ X[0-9]+ Y[0-9]+(?:\s*;\s*|\s+|$))+", r):
@@ -386,23 +529,8 @@ def cmd_stage_a2(args):
     vendor = resolve_vendor_archive(args.vendor_archive)
     project, meta = prepare_minimal_hdmi_pr_project(output, vendor, tools)
 
-    base_qsf = (project / "golden_top.qsf").read_text()
-    # Clean out SDC lines and place them after PR assignments matching link-proof/build.py
-    qsf_lines = base_qsf.splitlines()
-    sdc_lines = "\n".join(l for l in qsf_lines if l.startswith("set_global_assignment -name SDC_FILE ")) + "\n"
-    common = "\n".join(l for l in qsf_lines if not l.startswith("set_global_assignment -name SDC_FILE ")) + "\n"
-    common += "set_global_assignment -name ENABLE_PR_POF_ID ON\n"
-    partition = (
-        'set_instance_assignment -name PARTITION slot0 -to slot_inst\n'
-        'set_instance_assignment -name PARTIAL_RECONFIGURATION_PARTITION ON -to slot_inst\n'
-    )
-    reserved = (
-        f'set_instance_assignment -name PLACE_REGION "{args.placement}" -to slot_inst\n'
-        f'set_instance_assignment -name ROUTE_REGION "{args.routing}" -to slot_inst\n'
-        'set_instance_assignment -name RESERVE_PLACE_REGION ON -to slot_inst\n'
-        'set_instance_assignment -name RESERVE_ROUTE_REGION ON -to slot_inst\n'
-        'set_instance_assignment -name CORE_ONLY_PLACE_REGION ON -to slot_inst\n'
-    )
+    common, partition, sdc_lines = split_qsf((project / "golden_top.qsf").read_text())
+    reserved = region_qsf(args.placement, args.routing)
     (project / f"{PROJECT}.qpf").write_text(
         'QUARTUS_VERSION = "26.3"\n'
         'PROJECT_REVISION = "pr_base"\n'
@@ -420,18 +548,8 @@ def cmd_stage_a2(args):
         'set_instance_assignment -name QDB_FILE_PARTITION root_partition.qdb -to |\n' +
         partition + sdc_lines
     )
-    big_params = (
-        f'set_global_assignment -name VERILOG_MACRO "BIG_NUM_M20K_BANKS={args.big_m20ks}"\n'
-        f'set_global_assignment -name VERILOG_MACRO "BIG_NUM_DSPS={args.big_dsps}"\n'
-        f'set_global_assignment -name VERILOG_MACRO "BIG_NUM_STAGES={args.big_stages}"\n'
-    )
-    (project / "persona_big.qsf").write_text(
-        common + 'set_global_assignment -name REVISION_TYPE PR_IMPL\n' +
-        'set_instance_assignment -name QDB_FILE_PARTITION root_partition.qdb -to |\n' +
-        partition + big_params +
-        'set_instance_assignment -name ENTITY_REBINDING hdmi_pr_persona_big -to slot_inst\n' +
-        sdc_lines
-    )
+    write_big_qsf(project, "persona_big", "root_partition.qdb", common, partition, sdc_lines,
+                  args.big_m20ks, args.big_dsps, args.big_stages)
 
     results = {
         "stage": "A2",
@@ -445,62 +563,11 @@ def cmd_stage_a2(args):
     }
     base_pof = None
     for rev in ("pr_base", "persona_idle", "persona_big"):
-        compile_log = project / f"stage-a2-{rev}-compile.log"
-        run([str(tools["quartus_sh"]), "--flow", "compile", PROJECT, "-c", rev], project, compile_log)
-        fit_rpt = project / f"output_files/{rev}.fit.rpt"
-        fit_txt = fit_rpt.read_text(errors="replace")
-        fit = parse_fit_summary(fit_rpt)
-        sta = parse_sta_summary(project / f"output_files/{rev}.sta.rpt")
-        slacks = [float(r["slack"]) for r in sta if re.fullmatch(r"-?[0-9.]+", r["slack"])]
-        neg_sta = [r for r in sta if r["slack"].startswith("-")]
-        logiclock = parse_report_table(fit_txt, "Logic Lock Region Constraints")
-        place_logiclock = parse_logiclock_place_info(project / f"output_files/{rev}.fit.place.rpt")
-        reuse = parse_report_table(fit_txt, "Partial Reconfiguration and Periphery Reuse Statistics")
-        root_reused = None
-        if rev != "pr_base":
-            root_reused = 'Loading "final" snapshot for partition "root_partition"' in compile_log.read_text(errors="replace")
-            if not root_reused:
-                raise RuntimeError(f"{rev}: root_partition final snapshot was not reused")
-
-        out_dir = project / "output_files"
-        pfg_info = {}
+        res = compile_and_analyze_rev(tools, project, output, rev,
+                                      is_base=(rev == "pr_base"), base_pof=base_pof, log_prefix="stage-a2")
         if rev == "pr_base":
-            sof = out_dir / "pr_base.sof"
-            if not sof.is_file():
-                raise RuntimeError(f"missing {sof}")
-            pfg_info["sof"] = inspect_pfg(tools, sof, project, output / f"pfg-{rev}-sof", check_integrity=False)
-            base_pof = pfg_info["sof"]
-        else:
-            slot_rbf = out_dir / f"{rev}.slot0.rbf"
-            if not slot_rbf.is_file():
-                candidates = sorted(out_dir.glob(f"{rev}*.rbf"))
-                if not candidates:
-                    raise RuntimeError(f"{rev}: missing .slot0.rbf in {out_dir}")
-                slot_rbf = candidates[0]
-            info = inspect_pfg(tools, slot_rbf, project, output / f"pfg-{rev}-slot0", check_integrity=True)
-            if info["integrity"] != "OK":
-                raise RuntimeError(f"{rev}: quartus_pfg --check_integrity failed: {info}")
-            if base_pof and (info["region_id"] != base_pof["region_id"] or info["hash"] != base_pof["hash"]):
-                raise RuntimeError(f"{rev}: POF0 identity mismatch vs pr_base: {info} != {base_pof}")
-            pfg_info["slot0_rbf"] = info
-            slot_pmsf = out_dir / f"{rev}.slot0.pmsf"
-            if slot_pmsf.is_file():
-                pfg_info["slot0_pmsf_bytes"] = slot_pmsf.stat().st_size
-
-        pr_rbf = sorted(set(out_dir.glob(f"{rev}*.pr_partition.rbf")) | set(out_dir.glob(f"{rev}*.rbf")))
-        results["revisions"][rev] = {
-            "summary": fit["summary"],
-            "entities": fit["entities"],
-            "logic_lock_constraints": logiclock,
-            "logic_lock_place": place_logiclock,
-            "partition_reuse": reuse,
-            "root_partition_reused": root_reused,
-            "sta_worst_slack": min(slacks, default=None),
-            "sta_negative_rows": neg_sta,
-            "sta_rows": len(sta),
-            "pfg": pfg_info,
-            "rbfs": {p.name: p.stat().st_size for p in pr_rbf},
-        }
+            base_pof = res["pfg"]["sof"]
+        results["revisions"][rev] = res
     (output / "stage-a2-summary.json").write_text(json.dumps(results, indent=2) + "\n")
 
     lines = [
@@ -544,10 +611,156 @@ def cmd_stage_a2(args):
     print(md_text)
 
 
+def cmd_probe_expand(args):
+    output = args.output.resolve()
+    output.mkdir(parents=True, exist_ok=True)
+    tools = resolve_quartus(args.quartus_root)
+    vendor = resolve_vendor_archive(args.vendor_archive)
+    project, meta = prepare_minimal_hdmi_pr_project(output, vendor, tools)
+
+    common, partition, sdc_lines = split_qsf((project / "golden_top.qsf").read_text())
+    candidates = [
+        ("rect83", "X2 Y5 X100 Y49", "X1 Y4 X101 Y50"),
+        ("rect86", "X2 Y5 X104 Y50", "X1 Y4 X105 Y51"),
+        ("lshape88", "X2 Y5 X100 Y49; X101 Y5 X118 Y18", "X1 Y4 X101 Y50; X100 Y4 X119 Y19"),
+    ]
+    qpf_revs = [f"probe_{name}" for name, _, _ in candidates] + ["best_idle", "best_big"]
+    (project / f"{PROJECT}.qpf").write_text(
+        'QUARTUS_VERSION = "26.3"\n' + "".join(f'PROJECT_REVISION = "{r}"\n' for r in qpf_revs)
+    )
+
+    sweep = {}
+    for name, placement, routing in candidates:
+        rev = f"probe_{name}"
+        qdb = f"root_{name}.qdb"
+        (project / f"{rev}.qsf").write_text(
+            common + 'set_global_assignment -name REVISION_TYPE PR_BASE\n' +
+            partition + region_qsf(placement, routing) +
+            f'set_instance_assignment -name EXPORT_PARTITION_SNAPSHOT_FINAL {qdb} -to |\n' +
+            sdc_lines
+        )
+        try:
+            res = compile_and_analyze_rev(tools, project, output, rev, is_base=True, base_pof=None, log_prefix="probe")
+            res.update({"placement": placement, "routing": routing, "qdb": qdb})
+            sweep[name] = res
+        except RuntimeError as exc:
+            err_lines = [l for l in str(exc).splitlines() if "Error (" in l or "Critical Warning (" in l]
+            if not err_lines:
+                err_lines = str(exc).splitlines()[-15:]
+            sweep[name] = {
+                "status": "fail",
+                "placement": placement,
+                "routing": routing,
+                "error_excerpt": "\n".join(err_lines[:20]),
+            }
+
+    passing = [
+        (name, info) for name, info in sweep.items()
+        if info.get("status") == "pass" and len(info.get("sta_negative_rows", [])) == 0
+    ]
+    clean = [(name, info) for name, info in passing if info.get("critical_warnings", 0) == 0]
+    pool = clean or passing
+    if not pool:
+        summary = {"stage": "probe-expand", "meta": meta, "sweep": sweep, "best": None}
+        (output / "probe-expand-summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+        raise RuntimeError("all probe-expand candidates failed:\n" + json.dumps(sweep, indent=2))
+
+    best_name, best_info = max(pool, key=lambda kv: kv[1].get("capacities", {}).get("slot0_alms_cap") or 0.0)
+    caps = best_info["capacities"]
+    slot_alms_cap = caps.get("slot0_alms_cap") or 35640.0
+    slot_m20ks_cap = caps.get("slot0_m20ks_cap") or 250.0
+    big_stages = max(180, min(265, int(slot_alms_cap * 0.85 / 136)))
+    big_m20ks = max(200, min(335, int(slot_m20ks_cap * 0.85 / 0.8)))
+    big_dsps = 64
+
+    best_qdb = best_info["qdb"]
+    best_pof = best_info["pfg"]["sof"]
+    (project / "best_idle.qsf").write_text(
+        common + 'set_global_assignment -name REVISION_TYPE PR_IMPL\n' +
+        f'set_instance_assignment -name QDB_FILE_PARTITION {best_qdb} -to |\n' +
+        partition + sdc_lines
+    )
+    write_big_qsf(project, "best_big", best_qdb, common, partition, sdc_lines, big_m20ks, big_dsps, big_stages)
+
+    best_impls = {}
+    for rev in ("best_idle", "best_big"):
+        try:
+            best_impls[rev] = compile_and_analyze_rev(
+                tools, project, output, rev, is_base=False, base_pof=best_pof, log_prefix="probe"
+            )
+        except RuntimeError as exc:
+            best_impls[rev] = {"status": "fail", "error_excerpt": "\n".join(str(exc).splitlines()[-20:])}
+
+    summary = {
+        "stage": "probe-expand",
+        "meta": meta,
+        "tools": tools["version"],
+        "project": str(project),
+        "sweep": sweep,
+        "best_candidate": best_name,
+        "big_config": {"m20k_banks": big_m20ks, "dsps": big_dsps, "stages": big_stages},
+        "best_impls": best_impls,
+    }
+    (output / "probe-expand-summary.json").write_text(json.dumps(summary, indent=2) + "\n")
+
+    lines = [
+        "# DE25 Expanded PR Floorplan Sweep Summary",
+        f"- Device: `{DEVICE}` (`46,800` ALMs, `358` M20Ks, `188` DSPs)",
+        f"- Revision: `{meta['revision']}`",
+        "",
+        "## Candidate PR Base Sweep",
+        "| Candidate | Placement | Routing | Status | `slot0` ALMs Cap | `slot0` M20Ks Cap | `slot0` DSPs Cap | Static ALMs (Used/Cap) | Static M20Ks | STA Worst | Crit Warns |",
+        "| --- | --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for name, _, _ in candidates:
+        info = sweep[name]
+        if info["status"] != "pass":
+            lines.append(f"| `{name}` | `{info['placement']}` | `{info['routing']}` | **FAIL** | - | - | - | - | - | - | - |")
+            continue
+        c = info["capacities"]
+        sa = f"{c.get('root_static_alms_used')}/{c.get('root_static_alms_cap')}"
+        sm = f"{c.get('root_static_m20ks_used')}/{c.get('root_static_m20ks_cap')}"
+        lines.append(
+            f"| `{name}` | `{info['placement']}` | `{info['routing']}` | PASS | "
+            f"{c.get('slot0_alms_cap')} | {c.get('slot0_m20ks_cap')} | {c.get('slot0_dsps_cap')} | "
+            f"{sa} | {sm} | {info['sta_worst_slack']} ns | {info['critical_warnings']} |"
+        )
+    lines.append("")
+    for name, _, _ in candidates:
+        if sweep[name]["status"] != "pass":
+            lines.append(f"### Failure diagnostic (`{name}`)")
+            lines.append("```")
+            lines.append(sweep[name]["error_excerpt"])
+            lines.append("```")
+            lines.append("")
+
+    lines.append(f"## Winning Slot (`{best_name}`) PR Implementation Stress Test")
+    lines.append(f"- Auto-sized `best_big` config: `M20K_BANKS={big_m20ks}`, `DSPs={big_dsps}`, `stages={big_stages}`")
+    for rev in ("best_idle", "best_big"):
+        r = best_impls[rev]
+        if r.get("status") != "pass":
+            lines.append(f"- **`{rev}`**: **FAIL**\n```\n{r.get('error_excerpt')}\n```")
+            continue
+        c = r["capacities"]
+        p = r["pfg"]["slot0_rbf"]
+        lines.append(
+            f"- **`{rev}`**: ALMs=`{c.get('slot0_alms_used')}/{c.get('slot0_alms_cap')}`, "
+            f"M20Ks=`{c.get('slot0_m20ks_used')}/{c.get('slot0_m20ks_cap')}`, "
+            f"DSPs=`{c.get('slot0_dsps_used')}/{c.get('slot0_dsps_cap')}`, "
+            f"Preserved=`{c.get('total_preserved_core_logic')}`, "
+            f"STA worst=`{r['sta_worst_slack']} ns` (neg={len(r['sta_negative_rows'])}), "
+            f"CritWarns=`{r['critical_warnings']}`, "
+            f"`{p['file']}`=`{p['size_bytes']}` B ({p['size_bytes']/1024/1024:.2f} MiB, `{p['integrity']}`)"
+        )
+    md_text = "\n".join(lines) + "\n"
+    (output / "probe-expand-summary.md").write_text(md_text)
+    print(md_text)
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest="cmd", required=True)
-    for name in ("stage-a1", "stage-a2"):
+    for name in ("stage-a1", "stage-a2", "probe-expand"):
         sp = sub.add_parser(name)
         sp.add_argument("--output", required=True, type=Path)
         sp.add_argument("--vendor-archive", type=Path)
@@ -561,8 +774,10 @@ def main() -> int:
     args = p.parse_args()
     if args.cmd == "stage-a1":
         cmd_stage_a1(args)
-    else:
+    elif args.cmd == "stage-a2":
         cmd_stage_a2(args)
+    else:
+        cmd_probe_expand(args)
     return 0
 
 
