@@ -889,3 +889,33 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
                 path.write_text(invalid)
                 with self.assertRaises(BuildError):
                     signoff.sdram_timing(reports)
+
+    def test_exact_pvr_direct_line_connection_requires_matching_native_role(self):
+        from boards.de25nano.dreamcast import wet_pvr_line_path as line, wet_pvr_reset
+
+        with tempfile.TemporaryDirectory() as work:
+            reports = Path(work)
+            rows = []
+            peer = signoff.PVR_MACHINE + 'renderer.frame|state[0]'
+            for corner in signoff.video_outputs.MODELS:
+                for kind in ('setup', 'hold'):
+                    sink = line.SINK if corner == 'Slow fix4 0C Model' and kind == 'hold' else peer
+                    rows += [[corner, line.SOURCE, '-from', kind, line.SOURCE, sink, '1.178', signoff.BUS, signoff.BUS],
+                             [corner, line.SOURCE, '-to', kind, peer, line.SOURCE, '2.500', signoff.BUS, signoff.BUS]]
+            (reports/'pvr-tension.tsv').write_text(''.join('\t'.join(row)+'\n' for row in rows))
+            drc = ('; TMC-20602 - Endpoint Tension ; Low ; 1 ; 0 ;\nStatus: FAIL\n; TMC-20602 - Endpoint Tension ;\n' +
+                   ''.join('; ' + ' ; '.join(row) + ' ;\n' for row in (wet_pvr_reset.TMC_COLUMNS, line.ADVISORY)))
+            direct = signoff.direct_line_selection(drc, reports, wet=True)
+            self.assertEqual(len(direct), 1)
+            self.assertEqual(signoff.direct_line_selection(drc, reports, wet=False), [])
+            with self.assertRaisesRegex(ValueError, 'direct grant to VRAM'):
+                signoff.direct_line_selection(drc.replace(line.ADVISORY[2], '9999'), reports, wet=True)
+            with self.assertRaisesRegex(ValueError, 'leaves the Holly machine'):
+                signoff.verify_pvr_tension(reports, [line.SOURCE], wet=True)
+            self.assertEqual(signoff.verify_pvr_tension(reports, [line.SOURCE], wet=True, direct_line=direct),
+                             {line.SOURCE: '1.178'})
+            wrong = [direct[0][:6] + ['1.179'] + direct[0][7:]]
+            with self.assertRaisesRegex(ValueError, 'does not match the reviewed local-address path'):
+                signoff.verify_pvr_tension(reports, [line.SOURCE], wet=True, direct_line=wrong)
+            (reports/'pvr-tension.tsv').write_text('')
+            self.assertEqual(signoff.direct_line_selection(drc, reports, wet=True), [])

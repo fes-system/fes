@@ -928,7 +928,7 @@ def verify_fitted_connections(reports, endpoints, mux_grants, trace_buses=(), *,
 
 
 def verify_pvr_tension(reports, endpoints, mux_grants=None, c2_links=(), connections=(), owner_copy=False, *,
-                       wet=False, writer_reset=()):
+                       wet=False, writer_reset=(), direct_line=()):
     # Each fitted advisory must have setup and hold in both directions at
     # every corner. The only other clock pair is the related SH-4 issue
     # clock into the named bus-side DMA captures. Never accept a cut or
@@ -946,6 +946,8 @@ def verify_pvr_tension(reports, endpoints, mux_grants=None, c2_links=(), connect
     used_c2_links = set()
     used_connections = set()
     used_writer = set()
+    used_direct_line = set()
+    direct_line = {tuple(row[:4]): tuple(row[4:]) for row in direct_line}
     minimum = {}
     pvr_pairs = pvr_connections(wet)
     for line in (reports / 'pvr-tension.tsv').read_text().splitlines():
@@ -970,7 +972,14 @@ def verify_pvr_tension(reports, endpoints, mux_grants=None, c2_links=(), connect
         if proved_connection:
             require(same_bus, 'reviewed PVR connection leaves the Holly clock')
             used_connections.add(link)
-        if key in writer_reset:
+        if key in direct_line:
+            from boards.de25nano.dreamcast import wet_pvr_line_path as line
+
+            require(wet and same_bus and target in local and direction == '-from' and
+                    (source, sink) == (line.SOURCE, line.SINK) and direct_line[key] == tuple(row[4:]),
+                    'PVR direct line proof does not match the reviewed local-address path')
+            used_direct_line.add(key)
+        elif key in writer_reset:
             require(wet and same_bus and target in local and direction == '-to' and kind == 'setup' and
                     source == wet_pvr_reset.WRITER_SOURCE and target in wet_pvr_reset.WRITER_TARGETS.values(),
                     'framebuffer writer proof does not match the reviewed setup peer')
@@ -995,6 +1004,7 @@ def verify_pvr_tension(reports, endpoints, mux_grants=None, c2_links=(), connect
     require(used_connections == set(connections), 'fitted PVR connection has no matching worst-path report')
     require(used_c2_links == set(c2_links), 'fitted C2 cone has no matching timed path')
     require(used_writer == set(writer_reset), 'fitted writer proof has no matching worst-path report')
+    require(used_direct_line == set(direct_line), 'fitted PVR direct line proof has no matching worst-path report')
     return {name: str(slack) for name, slack in minimum.items()}
 
 
@@ -2470,6 +2480,106 @@ def verify_writer_reset(directory, output, tool, selection, digest):
     return {'receipt_sha256': digest, **actual['proof']}
 
 
+def direct_line_selection(drc, reports, *, wet):
+    if not wet:
+        return []
+    from boards.de25nano.dreamcast import wet_pvr_line_path as line
+
+    paths = [line.split('\t') for line in (reports/'pvr-tension.tsv').read_text().splitlines()]
+    require(all(len(row) == 9 for row in paths), 'malformed PVR bus path')
+    selected = [row for row in paths
+                if row[1] == line.SOURCE and row[2] == '-from' and row[4:6] == [line.SOURCE, line.SINK]]
+    if selected:
+        cols, rows = machine_findings.table(drc, 'TMC-20602')
+        require(cols == wet_pvr_reset.TMC_COLUMNS and
+                [row for row in rows if row[0] == line.SOURCE] == [list(line.ADVISORY)] and
+                len({tuple(row[:4]) for row in selected}) == len(selected) and
+                all(row[0] in video_outputs.MODELS and row[3] in ('setup', 'hold') and
+                    row[7:] == [BUS, BUS] for row in selected),
+                'unexpected direct grant to VRAM line-address advisory or clock')
+    return selected
+
+
+DIRECT_LINE_SOURCES = {
+    'dreamcast/fes_de25_dreamcast_system.sv': AICA_SYSTEM_RVALID_SOURCES['dreamcast/fes_de25_dreamcast_system.sv'],
+    'dreamcast/fes_dreamcast_vram_axi.sv': AICA_SYSTEM_RVALID_SOURCES['dreamcast/fes_dreamcast_vram_axi.sv'],
+    'dreamcast/fes_sh4_bram_system.sv': wet_pvr_reset.SOURCES['fes_sh4_bram_system'],
+}
+
+
+def direct_line_inputs(directory, tool):
+    project = directory/'combined/hps/project'
+    for name, digest in DIRECT_LINE_SOURCES.items():
+        verify_reviewed_source(project, name, digest)
+    return {'sources': DIRECT_LINE_SOURCES, 'tool': a.sha(tool), 'signoff': a.sha(Path(__file__)),
+            'verifier': a.sha(HERE/'wet_pvr_line_path.py'), 'collector': a.sha(HERE/'wet-pvr-line-path.tcl')}
+
+
+def direct_line_command(tool, output):
+    return [str(tool), '-t', str(HERE/'wet-pvr-line-path.tcl'),
+            str(output/'project-inputs/combined/hps/project'), str(output/'reports')]
+
+
+def direct_line_receipt(directory, output, tool, selection):
+    from boards.de25nano.dreamcast import wet_pvr_line_path as line
+
+    project = output/'project-inputs'
+    before = bindings(directory)
+    bound_copy = wet_copy_bindings(directory, project)
+    inputs = direct_line_inputs(directory, tool)
+    require(project.is_dir() and not project.is_symlink() and
+            bound_copy(project) == before and direct_line_inputs(project, tool) == inputs,
+            'direct line path was not queried from an exact fitted copy')
+    reports = output/'reports'
+    require(reports.is_dir() and not reports.is_symlink() and
+            all(path.is_file() and not path.is_symlink() for path in reports.iterdir()),
+            'missing or linked direct line evidence')
+    hashes = {path.name: a.sha(path) for path in sorted(reports.iterdir())}
+    native = a.sha(output/'native.log')
+    proof = line.inspect(reports)
+    require(all(a.number(slack, 'common direct line timing') ==
+                a.number(proof['slack_ns'][corner][kind], 'direct pin timing')
+                for corner, _, _, kind, _, _, slack, _, _ in selection),
+            'direct line proof slack differs from the original worst pair')
+    require(hashes == {path.name: a.sha(path) for path in sorted(reports.iterdir())} and
+            native == a.sha(output/'native.log') and bindings(directory) == before and
+            bound_copy(project) == before and direct_line_inputs(directory, tool) == inputs,
+            'direct line physical evidence changed during verification')
+    return {'bindings': before, 'inputs': inputs, 'command': direct_line_command(tool, output),
+            'native_log_sha256': native, 'reports_sha256': hashes, 'selection': selection, 'proof': proof}
+
+
+def collect_direct_line(directory, output, tool, selection):
+    output.mkdir()
+    inputs = direct_line_inputs(directory, tool)
+    project = output/'project-inputs'
+    shutil.copytree(directory, project)
+    shutil.copyfile(directory.parent/'build-inputs.json', output/'build-inputs.json')
+    before = bindings(directory)
+    require(bindings(project) == before and direct_line_inputs(project, tool) == inputs,
+            'direct line private copy differs before collection')
+    with (output/'native.log').open('xb') as log:
+        subprocess.run(direct_line_command(tool, output), stdout=log, stderr=subprocess.STDOUT, check=True, timeout=600)
+    receipt = direct_line_receipt(directory, output, tool, selection)
+    require(receipt['bindings'] == before and receipt['inputs'] == inputs,
+            'direct line selected fit or collector changed during extraction')
+    path = output/'receipt.json'
+    with path.open('x') as stream:
+        stream.write(json.dumps(receipt, sort_keys=True, indent=2)+'\n')
+    return a.sha(path)
+
+
+def verify_direct_line(directory, output, tool, selection, digest):
+    path = output/'receipt.json'
+    require(output.is_dir() and not output.is_symlink() and
+            {entry.name for entry in output.iterdir()} == {'build-inputs.json', 'project-inputs', 'reports',
+                                                          'native.log', 'receipt.json'} and a.sha(path) == digest,
+            'missing or unexpected direct line sidecar or receipt')
+    actual = direct_line_receipt(directory, output, tool, selection)
+    require(json.loads(path.read_bytes()) == actual and a.sha(path) == digest, 'changed direct line proof receipt')
+    return actual['proof']
+
+
 def collect(directory, review, quartus_sta):
     directory = Path(directory).resolve()
     output = Path(review) / 'dreamcast-sidecar'
@@ -2519,6 +2629,9 @@ def collect(directory, review, quartus_sta):
         writer = writer_reset_selection(reports, wet=wet)
         if writer:
             receipt['writer_reset_sha256'] = collect_writer_reset(directory, output / 'writer-reset', tool, writer)
+        direct_line = direct_line_selection(drc, reports, wet=True)
+        if direct_line:
+            receipt['direct_line_sha256'] = collect_direct_line(directory, output/'direct-line', tool, direct_line)
         require(bindings(directory) == fit and a.sha(tool) == digest, 'fit or tool changed during wet review')
     (output / 'receipt.json').write_text(json.dumps(receipt, indent=2, sort_keys=True) + '\n')
 
@@ -2577,7 +2690,13 @@ def verify(directory, review):
             (writer or not os.path.lexists(output / 'writer-reset')), 'missing or unexpected writer reset proof')
     writer_reset = verify_writer_reset(directory, output / 'writer-reset', tool, writer,
                                        receipt['writer_reset_sha256']) if writer else None
-    pvr_timing = verify_pvr_tension(reports, pvr, mux_grants, c2_links, connections, owner_copy, wet=wet, writer_reset=writer)
+    direct_line = direct_line_selection(drc, reports, wet=wet)
+    require(('direct_line_sha256' in receipt) == bool(direct_line) and
+            (direct_line or not os.path.lexists(output/'direct-line')), 'missing or unexpected direct line path proof')
+    direct_line_proof = verify_direct_line(directory, output/'direct-line', tool, direct_line,
+                                          receipt['direct_line_sha256']) if direct_line else None
+    pvr_timing = verify_pvr_tension(reports, pvr, mux_grants, c2_links, connections, owner_copy, wet=wet,
+                                    writer_reset=writer, direct_line=direct_line)
     trace_timing = verify_trace_snapshot_buses(reports, trace_buses, trace_connections)
     trace_sources = {source for source, _ in trace_connections}
     witnessed_sources = {}
@@ -2623,6 +2742,7 @@ def verify(directory, review):
             **({'aica_audio_timing': aica_timing} if aica_audio else {}),
             **({'controller_ready_proof': controller_ready} if controller_ready else {}),
             **({'writer_reset_proof': writer_reset} if writer_reset else {}),
+            **({'direct_line_path_proof': direct_line_proof} if direct_line_proof else {}),
             'reset_rows': reset_rows(drc, aica_sdram, wet=wet), 'findings': findings,
             'worst_slack_ns': timing, 'pvr_tension_worst_slack_ns': pvr_timing,
             **({'render_trace_snapshot_worst_slack_ns': trace_timing} if trace_buses else {}),
