@@ -9,7 +9,7 @@ import subprocess
 from boards.de25nano.dreamcast.wet_sdram import CORNERS, KINDS, need, profile_identity, sha, _bind_fit
 
 TCL=Path(__file__).with_suffix('.tcl')
-POLICY='de25-wet-wave-cdc-v5'
+POLICY='de25-wet-wave-cdc-v6'
 PREFIX='dreamcast_guest|console|wave_service|'
 H='dreamcast_guest|fabric_pll|machine_pll_outclk1'
 REF='fes_video_inst|video_clock|iopll_0_refclk'
@@ -35,6 +35,11 @@ REQ_BASE=REQ_BRIDGE+'request_level'
 REQ_COPY=REQ_BASE+'~DUPLICATE'
 REQ_STAGE0=REQ_BRIDGE+'request_sync[0]'
 REQ_REPORTS={'request-topology.tsv','request-cmp.tsv'}
+INIT_ZERO=REQ_BRIDGE+'initialized_sync[0]'
+INIT_BASE=REQ_BRIDGE+'initialized_sync[1]'
+INIT_COPY=INIT_BASE+'~DUPLICATE'
+INIT_ROLE='bridge_initialized_release'
+INIT_REPORTS={'initialized-topology.tsv','initialized-cmp.tsv','initialized-reports.tsv'}
 CONSTRAINT='dreamcast/aica-wave-service-cdc.sdc'
 BOARD_KEY='boards/de25nano/'+CONSTRAINT
 
@@ -84,7 +89,7 @@ def nonnegative(s):
     return n
 
 
-def numeric_paths(report, bulk_outputs=(), reply_outputs=OUTPUTS, *, fab_outputs=None, fab_live=None):
+def numeric_paths(report, bulk_outputs=(), reply_outputs=OUTPUTS, *, fab_outputs=None, fab_live=None, init_outputs=()):
     fab_outputs={FAB_BASE} if fab_outputs is None else fab_outputs
     fab_live=dict.fromkeys(FAB_LIVE,FAB_BASE) if fab_live is None else fab_live
     arcs=[(role,fab_live[b] if role=='live_cross' and a==FAB_BASE else a,b,x,y)
@@ -95,6 +100,8 @@ def numeric_paths(report, bulk_outputs=(), reply_outputs=OUTPUTS, *, fab_outputs
         arcs.append(('bridge_control_release',SRC,BASE+'~DUPLICATE','holly','holly'))
     if BULK_COPY in bulk_outputs:
         arcs.append(('bulk_complete',BULK_SRC,BULK_COPY,'holly','holly'))
+    if INIT_COPY in init_outputs:
+        arcs.append((INIT_ROLE,INIT_ZERO,INIT_COPY,'holly','holly'))
     expected={(c,k,role,a,b,CLOCKS[x],CLOCKS[y]) for c in CORNERS for k in KINDS for role,a,b,x,y in arcs}
     rows=tsv(report)
     need(rows.pop(0)==['corner','kind','role','source','sink','from_clock','to_clock','slack_ns'],'wrong wave timing schema')
@@ -130,7 +137,7 @@ def full_data_paths(text,kind,corner,source_name,sink_names):
              field('Worst-Case Operating Conditions')==corner and field('SDC Exception')=='No SDC Exception on Path',
              'wrong full reply path endpoint, clock, corner or exception')
         need(nonnegative(field('Slack'))==nonnegative(slack),'inconsistent full reply slack')
-        if source_name==SRC:
+        if source_name in (SRC,INIT_ZERO):
             edges={}
             for line in block.splitlines():
                 parts=[v.strip() for v in line.split(';')[1:-1]]
@@ -147,7 +154,7 @@ def full_data_paths(text,kind,corner,source_name,sink_names):
             need(len(hits)==1 and re.fullmatch(r'FF_X\d+_Y\d+_N\d+',hits[0]),'missing exact physical reply register endpoint')
             return hits[0]
         source=site(src+'|q'); dest=site(dst+'|d')
-        need(not any(len(r)==8 and r[5]==dest and r[7].endswith(('|ena','|clrn','|aclr') + (('|sclr',) if source_name==BULK_SRC else ())) for r in arr),
+        need(not any(len(r)==8 and r[5]==dest and r[7].endswith(('|ena','|clrn','|aclr') + (('|sclr',) if source_name in (BULK_SRC,INIT_ZERO) else ())) for r in arr),
              'unexpected control pin in reply data path')
         result[dst]=(nonnegative(slack),source,dest)
     need(set(result)==sink_names and len({x[1] for x in result.values()})==1 and
@@ -410,12 +417,102 @@ def review_request(root):
     return {'source':REQ_BASE,'d':REQ_STAGE0+'|d','sites':{n:site for n,(_,site) in regs.items()}}
 
 
+def initialized_topology(root):
+    rows=tsv(root/'initialized-topology.tsv')
+    entries=set(map(tuple,rows))
+    members={r[1] for r in rows if len(r)==2 and r[0]=='REG'}
+    need(members in ({INIT_ZERO,INIT_BASE},{INIT_ZERO,INIT_BASE,INIT_COPY}),
+         'unexpected initialized synchronizer FF inventory')
+    sinks=members-{INIT_ZERO}
+    need(len(entries)==len(rows) and entries=={('REG',n) for n in members}|{
+        ('D',INIT_ZERO,n,n+'|d') for n in sinks},'unexpected initialized stage-0 Q to stage-1 D topology')
+    return sinks
+
+
+def review_initialized_cmp(root, sinks, sites):
+    members=sinks|{INIT_ZERO}
+    regs,pins,outputs,edges={}, {}, {}, {}
+    for typ,role,n,*rest in tsv(root/'initialized-cmp.tsv'):
+        need(role==INIT_ZERO and n in members,'unknown physical initialized synchronizer FF')
+        if typ=='REG':
+            need(len(rest)==3 and n not in regs,'ambiguous physical initialized synchronizer FF')
+            atom,primitive,site=rest
+            need(atom.isdecimal() and primitive=='FF' and site==sites[n] and
+                 re.fullmatch(r'FF_X\d+_Y\d+_N\d+',site),'initialized CMP and TimeQuest sites disagree')
+            regs[n]=atom; pins[n]={}; edges[n]=set()
+        elif typ=='IN':
+            need(len(rest)==10 and n in regs,'malformed initialized CMP input')
+            port,func,literal,gnd,vcc,invert,driver,op,origin,signal=rest
+            expected_port={'CLK':'0','D':'1'}
+            need(func in expected_port and port==expected_port[func] and func not in pins[n] and not literal and
+                 (gnd,vcc,invert)==('0','0','0') and driver.isdecimal() and op.isdecimal() and origin and signal,
+                 'unexpected initialized CMP input or control')
+            pins[n][func]=(driver,op,origin,signal)
+        elif typ=='OUT':
+            need(len(rest)==4 and n in regs and n not in outputs,'ambiguous initialized CMP output')
+            o,func,signal,count=rest
+            need(o.isdecimal() and func=='Q' and signal==n and count.isdecimal() and int(count)>0,
+                 'invalid initialized physical Q port')
+            outputs[n]=(o,int(count))
+        elif typ=='Q':
+            need(len(rest)==6 and n in outputs and rest[0]==outputs[n][0] and
+                 all(x.isdecimal() for x in rest[1:3]) and tuple(rest[1:]) not in edges[n],
+                 'invalid initialized physical Q receiver')
+            edges[n].add(tuple(rest[1:]))
+        else:
+            raise ValueError('unknown initialized CMP report row')
+    need(set(regs)==set(outputs)==members and len(set(regs.values()))==len(members) and
+         all(len(edges[n])==outputs[n][1] for n in members),'incomplete initialized physical FF/Q inventory')
+    need(all(set(pins[n])=={'CLK','D'} and pins[n]['CLK']==pins[INIT_ZERO]['CLK'] for n in members)
+         and pins[INIT_ZERO]['CLK'][-2:]==(PLL,PLL+'~O_OUT_CLK1'),
+         'wrong initialized physical Holly clock or control')
+    need(all(pins[n]['D']==(regs[INIT_ZERO],outputs[INIT_ZERO][0],INIT_ZERO,INIT_ZERO) for n in sinks) and
+         edges[INIT_ZERO]=={(regs[n],'1',n,'FF','D') for n in sinks},'wrong initialized physical stage-1 D')
+    if INIT_COPY in sinks:
+        # Exact fitted fanout of the reviewed split. Both branches reach
+        # only their own combinational loads, never another sync receiver.
+        console=PREFIX.removesuffix('wave_service|')
+        allowed={INIT_BASE:{(console+'i476~0','LCELL_COMB','DATAB'),
+                            (console+'boot_memory_ready~0','LCELL_COMB','DATAD'),
+                            (console+'i476~2','LCELL_COMB','DATAD')},
+                 INIT_COPY:{(PREFIX+'mixer_look~2xsyn_14','LCELL_COMB','DATAD'),
+                            (REQ_BRIDGE+'started~0','LCELL_COMB','DATAD')}}
+        need(all({e[-3:] for e in edges[n]}==allowed[n] and len(edges[n])==len(allowed[n]) for n in sinks),
+             'unreviewed initialized replica Q receivers')
+
+
+def review_initialized(root, sinks, seen):
+    manifest=tsv(root/'initialized-reports.tsv')
+    need(manifest.pop(0)==['corner','kind','file'],'wrong initialized native full-report manifest')
+    reports={}; numbers={}; sites={}
+    for c,k,file in manifest:
+        m=re.fullmatch(r'initialized-([0-3])-(setup|hold)\.rpt',file)
+        need(c in CORNERS and k in KINDS and m and m[2]==k and (c,k) not in reports and
+             file not in reports.values(),'unknown or duplicate initialized native full report')
+        need(numbers.setdefault(c,m[1])==m[1],'crossed initialized native corners')
+        path=root/file
+        need(path.is_file() and not path.is_symlink(),'missing or linked initialized native full report')
+        for n,(slack,launch,latch) in full_data_paths(path.read_text(),k,c,INIT_ZERO,sinks).items():
+            need(slack==seen[c,k,INIT_ROLE,INIT_ZERO,n,H,H],'initialized full and numerical timing differ')
+            need(sites.setdefault(INIT_ZERO,launch)==launch and sites.setdefault(n,latch)==latch,
+                 'initialized native timing sites differ across paths')
+        reports[c,k]=file
+    need(set(reports)=={(c,k) for c in CORNERS for k in KINDS} and len(set(numbers.values()))==4 and
+         set(sites)==sinks|{INIT_ZERO} and len(set(sites.values()))==len(sites),
+         'incomplete initialized timing coverage or shared FF site')
+    review_initialized_cmp(root,sinks,sites)
+    return {'sites':sites,'reports':sorted(reports.values())}
+
+
 def review_paths(root):
     request=review_request(root)
+    init_outputs=initialized_topology(root)
     fab_outputs,fab_live=fabric_topology(root)
     bulk_outputs=bulk_topology(root,fab_outputs)
     outputs=reply_topology(root)
-    seen=numeric_paths(root/'paths.tsv',bulk_outputs,outputs,fab_outputs=fab_outputs,fab_live=fab_live)
+    seen=numeric_paths(root/'paths.tsv',bulk_outputs,outputs,fab_outputs=fab_outputs,fab_live=fab_live,
+                       init_outputs=init_outputs)
+    initialized=review_initialized(root,init_outputs,seen)
     bulk=review_bulk(root,bulk_outputs,seen)
     clocks=tsv(root/'clocks.tsv')
     need(clocks.pop(0)==['role','clock','period_ns','waveform','master','targets'] and len(clocks)==2,
@@ -450,7 +547,7 @@ def review_paths(root):
     exceptions=(root/'exceptions.rpt').read_text()
     need('Report Exceptions Summary' in exceptions and PREFIX not in exceptions and CONSTRAINT not in exceptions,
          'unexpected explicit wave CDC timing exception')
-    return {'arcs':len(seen)//(len(CORNERS)*len(KINDS)),'rows':len(seen),'bulk':bulk,'request':request,'fabric_live_d_sources':fab_live,
+    return {'arcs':len(seen)//(len(CORNERS)*len(KINDS)),'rows':len(seen),'bulk':bulk,'request':request,'initialized':initialized,'fabric_live_d_sources':fab_live,
             **({'fabric_clear_copy_used':FAB_COPY} if FAB_COPY in fab_outputs else {}),
             'sites':dict((n,{'source':a,'destination':b}) for n,a,b in next(iter(all_sites))),
             'minimum_ns':{k:str(min(v for key,v in seen.items() if key[1]==k)) for k in sorted(KINDS)},
@@ -501,7 +598,7 @@ def _receipt(output, build, tool, profile, constraint, bindings):
     need(isinstance(bindings,dict) and bool(bindings),'missing independent enclosing fit bindings')
     paths=review_paths(reports)
     skew=review_skew(reports)
-    names=set(paths['reports'])|set(skew['reports'])|set(paths['bulk']['reports'])|BULK_REPORTS|FAB_REPORTS|REQ_REPORTS|{'paths.tsv','clocks.tsv','reply-reports.tsv','reply-topology.tsv','skew-reports.tsv',
+    names=set(paths['reports'])|set(skew['reports'])|set(paths['bulk']['reports'])|BULK_REPORTS|FAB_REPORTS|REQ_REPORTS|INIT_REPORTS|set(paths['initialized']['reports'])|{'paths.tsv','clocks.tsv','reply-reports.tsv','reply-topology.tsv','skew-reports.tsv',
                                                         'exceptions.rpt','ignored.rpt'}
     need({p.name for p in reports.iterdir()}==names and
          all(p.is_file() and not p.is_symlink() for p in reports.iterdir()),'wrong wave CDC report inventory')

@@ -24,16 +24,16 @@ class WetWaveCDCTests(unittest.TestCase):
         return [(c,k,role,s,d,wave.CLOCKS[x],wave.CLOCKS[y],'0.001')
                 for c in sorted(wave.CORNERS) for k in sorted(wave.KINDS) for role,s,d,x,y in arcs]
 
-    def full(self,c,k,outputs=wave.OUTPUTS):
+    def full(self,c,k,outputs=wave.OUTPUTS,source=wave.SRC):
         text=f'Report Timing: Found {len(outputs)} {k} paths (0 violated).\n'
         for i,sink in enumerate(sorted(outputs),1):
             text+=f'Path #{i}: {k.capitalize()} slack is 0.001\n'
-            for name,value in [('From Node',wave.SRC),('To Node',sink),('Launch Clock',wave.H),
+            for name,value in [('From Node',source),('To Node',sink),('Launch Clock',wave.H),
                                ('Latch Clock',wave.H),('Worst-Case Operating Conditions',c),
                                ('SDC Exception','No SDC Exception on Path'),('Slack','0.001')]:
                 text+=f'; {name} ; {value} ;\n'
             text+='; Data Arrival Path ;\n; 0 ; 0 ; ; ; ; ; ; launch edge time ;\n'
-            text+=f'; 0 ; 0 ; RR ; CELL ; 1 ; FF_X10_Y10_N0 ; ALM Register ; {wave.SRC}|q ;\n'
+            text+=f'; 0 ; 0 ; RR ; CELL ; 1 ; FF_X10_Y10_N0 ; ALM Register ; {source}|q ;\n'
             text+=f'; 0 ; 0 ; RR ; CELL ; 1 ; FF_X10_Y11_N{i} ; ALM Register ; {sink}|d ;\n'
             phase=10 if k=='setup' else 0
             text+=f'; Data Required Path ;\n; {phase} ; 0 ; ; ; ; ; ; latch edge time ;\n; Statistics ;\n'
@@ -136,7 +136,61 @@ class WetWaveCDCTests(unittest.TestCase):
                     wave.review_paths(self.root)
                 path.write_text(raw)
 
-    def make_paths(self,duplicate=False,single_reply=False,fabric_copy=False):
+    def make_initialized(self, duplicate=False):
+        zero,base,copy=wave.INIT_ZERO,wave.INIT_BASE,wave.INIT_COPY
+        sinks=[base,copy] if duplicate else [base]
+        topology=[('REG',n) for n in [zero,*sinks]]+[('D',zero,n,n+'|d') for n in sinks]
+        cmp=[]
+        console=wave.PREFIX.removesuffix('wave_service|')
+        for i,n in enumerate([zero,*sinks]):
+            cmp.append(('REG',zero,n,100+i,'FF','FF_X10_Y10_N0' if not i else f'FF_X10_Y11_N{i}'))
+            cmp.append(('IN',zero,n,0,'CLK','',0,0,0,50,51,wave.PLL,wave.PLL+'~O_OUT_CLK1'))
+            driver='init_data' if n==zero else zero
+            cmp.append(('IN',zero,n,1,'D','',0,0,0,30 if n==zero else 100,0,driver,driver))
+            consumers={zero:[(101+j,1,r,'FF','D') for j,r in enumerate(sinks)],
+                base:[(201,1,console+'i476~0','LCELL_COMB','DATAB'),
+                      (202,3,console+'boot_memory_ready~0','LCELL_COMB','DATAD'),
+                      (203,3,console+'i476~2','LCELL_COMB','DATAD')],
+                copy:[(204,3,wave.PREFIX+'mixer_look~2xsyn_14','LCELL_COMB','DATAD'),
+                      (205,3,wave.REQ_BRIDGE+'started~0','LCELL_COMB','DATAD')]}[n]
+            cmp.append(('OUT',zero,n,0,'Q',n,len(consumers)))
+            cmp.extend(('Q',zero,n,0,*edge) for edge in consumers)
+        self.emit('initialized-topology.tsv',topology)
+        self.emit('initialized-cmp.tsv',cmp)
+        manifest=[('corner','kind','file')]
+        for i,c in enumerate(sorted(wave.CORNERS)):
+            for k in sorted(wave.KINDS):
+                name=f'initialized-{i}-{k}.rpt'
+                manifest.append((c,k,name))
+                (self.root/name).write_text(self.full(c,k,sinks,source=zero))
+        self.emit('initialized-reports.tsv',manifest)
+
+    def test_initialized_replica_requires_both_literal_data_paths(self):
+        self.make_paths(init_copy=True)
+        proof=wave.review_paths(self.root)
+        self.assertEqual(set(proof['initialized']['sites']),{wave.INIT_ZERO,wave.INIT_BASE,wave.INIT_COPY})
+        self.assertEqual(proof['rows'],576)
+        for file,old,new in (
+            ('initialized-topology.tsv',wave.INIT_COPY+'|d',wave.INIT_COPY+'|sclr'),
+            ('initialized-cmp.tsv','DATAD','DATAF'),
+            ('initialized-cmp.tsv','\t1\tD\t\t0\t0\t0\t100','\t1\tD\t\t0\t0\t1\t100'),
+            ('initialized-cmp.tsv','\t1\tD\t\t0\t0\t0\t100','\t1\tENA\t\t0\t0\t0\t100'),
+            ('initialized-0-setup.rpt','No SDC Exception on Path','False Path'),
+            ('initialized-0-setup.rpt','; 10 ; 0 ; ; ; ; ; ; latch edge time','; 5 ; 0 ; ; ; ; ; ; latch edge time'),
+            ('initialized-0-setup.rpt',wave.INIT_COPY+'|d',wave.INIT_COPY+'|ena'),
+            ('initialized-0-hold.rpt','FF_X10_Y11_N2','FF_X10_Y11_N1'),
+            ('paths.tsv',wave.INIT_COPY+'\t',wave.INIT_BASE+'\t'),
+        ):
+            with self.subTest(file=file,new=new):
+                path=self.root/file
+                raw=path.read_text()
+                self.assertIn(old,raw)
+                path.write_text(raw.replace(old,new,1))
+                with self.assertRaises(ValueError):
+                    wave.review_paths(self.root)
+                path.write_text(raw)
+
+    def make_paths(self,duplicate=False,single_reply=False,fabric_copy=False,init_copy=False):
         reply={wave.BASE} if single_reply else wave.OUTPUTS
         rr=[('REG',n) for n in sorted(reply|{wave.SRC})]
         rr += [('DIRECT_FANOUT',n) for n in sorted(reply)]
@@ -151,7 +205,11 @@ class WetWaveCDCTests(unittest.TestCase):
                      for r in paths]
             extra.extend((c,k,'local_reset_release',wave.FAB_SRC,wave.FAB_COPY,wave.H,wave.H,'0.001')
                          for c in sorted(wave.CORNERS) for k in sorted(wave.KINDS))
+        if init_copy:
+            extra.extend((c,k,wave.INIT_ROLE,wave.INIT_ZERO,wave.INIT_COPY,wave.H,wave.H,'0.001')
+                         for c in sorted(wave.CORNERS) for k in sorted(wave.KINDS))
         self.emit('paths.tsv',[header,*paths,*extra])
+        self.make_initialized(init_copy)
         self.make_fabric(fabric_copy)
         self.make_request()
         self.make_bulk(duplicate)

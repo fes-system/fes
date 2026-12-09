@@ -55,8 +55,8 @@ proc literal_pin {name} {
     if {[llength $hits]!=1} {error "missing or ambiguous literal bulk pin $name"}
     return [lindex $hits 0]
 }
-proc replica_cmp_ports {stream targets pattern {request_q 0}} {
-    if {[llength $targets]==1 && !$request_q} {return}
+proc replica_cmp_ports {stream targets pattern {record_q 0}} {
+    if {[llength $targets]==1 && !$record_q} {return}
     read_atom_netlist -type cmp
     # Match broad family, then exact identity, never interpret bit brackets
     # as a glob when discovering physical copies.
@@ -64,14 +64,14 @@ proc replica_cmp_ports {stream targets pattern {request_q 0}} {
     foreach_in_collection atom [get_atom_nodes -matching $pattern] {
         set name [get_atom_node_info -node $atom -key NAME]
         if {$name ni $targets} {
-            if {$request_q && [string first [lindex $targets 0] $name]==0} {error "unexpected CMP request source $name"}
+            if {$record_q && [string match $pattern $name]} {error "unexpected CMP physical family member $name"}
             continue
         }
         if {$name in $seen} {error "ambiguous physical replica FF $name"}
         lappend seen $name
         puts $stream [join [list REG [lindex $targets 0] $name $atom [get_atom_node_info -node $atom -key TYPE] \
             [get_atom_node_info -node $atom -key LOCATION]] "\t"]
-        if {$request_q} {
+        if {$record_q} {
             foreach o [get_atom_oports -node $atom] {
                 set typ [get_atom_port_info -node $atom -port_id $o -type oport -key type]
                 set signal [get_atom_port_info -node $atom -port_id $o -type oport -key name]
@@ -203,6 +203,42 @@ foreach n $req_names {
 foreach n $req_roots {puts $request_topo [join [list D_ROOT $req_stage0 $n] "\t"]}
 foreach n $req_direct {puts $request_topo [join [list D_DIRECT $req_stage0 $n] "\t"]}
 close $request_topo
+# Prove the complete stage-0 Q fanout before timing every literal stage-1 D.
+set init_family {dreamcast_guest|console|wave_service|bridge|initialized_sync}
+set init_zero "${init_family}\[0\]"
+set init_base "${init_family}\[1\]"
+set init_copy "${init_base}~DUPLICATE"
+set init_regs {}
+foreach_in_collection reg [get_registers -nowarn "$init_family*"] {
+    set n [get_node_info -name $reg]
+    if {[string first $init_family $n]!=0} {continue}
+    if {[dict exists $init_regs $n]} {error "ambiguous literal initialized synchronizer FF $n"}
+    dict set init_regs $n $reg
+}
+set init_names [lsort [dict keys $init_regs]]
+if {$init_names ne [list $init_zero $init_base] && $init_names ne [list $init_zero $init_base $init_copy]} {
+    error "unexpected fitted initialized synchronizer inventory: $init_names"
+}
+set init_sinks [lrange $init_names 1 end]
+set init_src [dict get $init_regs $init_zero]
+set init_topo [open [file join $output initialized-topology.tsv] w]
+foreach n $init_names {
+    puts $init_topo [join [list REG $n] "\t"]
+}
+if {[names [get_fanouts $init_src]] ne $init_sinks ||
+    [names [get_fanouts -no_logic $init_src]] ne $init_sinks} {error "unexpected initialized stage-0 Q fanout"}
+set init_pins {}
+foreach n $init_sinks {
+    set d [literal_pin "$n|d"]
+    if {[names [get_fanins $d]] ne [list $init_zero] ||
+        [names [get_fanins -no_logic $d]] ne [list $init_zero] ||
+        [names [get_fanouts -no_logic -through $d $init_src]] ne [list $n]} {
+        error "invalid initialized stage-0 direct Q to $n D"
+    }
+    dict set init_pins $n $d
+    puts $init_topo [join [list D $init_zero $n "$n|d"] "\t"]
+}
+close $init_topo
 set holistic {dreamcast_guest|fabric_pll|machine_pll_outclk1}
 set clock_roles(holly) [get_clocks $holistic]
 set refport [get_ports CLOCK0_50]
@@ -284,6 +320,8 @@ foreach n $bulk_regs {
 close $bf
 set br [open [file join $output bulk-reports.tsv] w]
 puts $br "corner\tkind\tsink\tfile"
+set ir [open [file join $output initialized-reports.tsv] w]
+puts $ir "corner\tkind\tfile"
 set mr 0
 foreach_in_collection corner $corners {
     set_operating_conditions $corner
@@ -351,6 +389,34 @@ foreach_in_collection corner $corners {
             }
             continue
         }
+        if {$role eq "bridge_initialized_release"} {
+            foreach kind {setup hold} {
+                foreach n $init_sinks {
+                    set paths [get_timing_paths -$kind -from $init_src -to [dict get $init_pins $n] -npaths 1]
+                    if {[get_collection_size $paths]!=1} {error "$model $kind missing initialized D path $n"}
+                    foreach_in_collection path $paths {
+                        set a [get_node_info -name [get_path_info -from $path]]
+                        set b [get_node_info -name [get_path_info -to $path]]
+                        set x [get_clock_info -name [get_path_info -from_clock $path]]
+                        set y [get_clock_info -name [get_path_info -to_clock $path]]
+                        set slack [get_path_info -slack $path]
+                        if {$a ne $init_zero || ($b ne $n && $b ne "$n|d") || $x ne $holistic || $y ne $holistic ||
+                            ![regexp {^[+-]?[0-9]+(\.[0-9]+)?$} $slack] || $slack < 0} {
+                            error "$model $kind invalid exact initialized D path $a -> $b ($slack)"
+                        }
+                        puts $pf [join [list $model $kind $role $a $b $x $y $slack] "\t"]
+                    }
+                }
+                set opts [list -$kind -from $init_src -npaths 256 -nworst 1]
+                if {[get_collection_size [get_timing_paths {*}$opts]] != [llength $init_sinks]} {
+                    error "$model $kind initialized timed Q fanout differs from its fitted D destinations"
+                }
+                set file "initialized-$mr-$kind.rpt"
+                report_timing {*}$opts -detail full_path -file [file join $output $file]
+                puts $ir [join [list $model $kind $file] "\t"]
+            }
+            continue
+        }
         if {[dict exists $fab_pins $sink]} {
             set dc [dict get $fab_pins $sink]
         } else {
@@ -378,6 +444,7 @@ foreach_in_collection corner $corners {
     puts $sf [join [list $model $skew_file] "\t"]
     incr mr
 }
+close $ir
 close $br
 close $sf
 close $rr
@@ -394,5 +461,8 @@ replica_cmp_ports $cmp $fab_names {*|wave_service|fab_rst*}
 close $cmp
 set cmp [open [file join $output request-cmp.tsv] w]
 replica_cmp_ports $cmp $req_names {*|wave_service|bridge|request_level*} 1
+close $cmp
+set cmp [open [file join $output initialized-cmp.tsv] w]
+replica_cmp_ports $cmp $init_names {*|wave_service|bridge|initialized_sync*} 1
 close $cmp
 project_close
