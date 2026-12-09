@@ -40,7 +40,7 @@ set_interface_property computer holdTime 0
 set_interface_property computer timingUnits Cycles
 set_interface_property computer isMemoryDevice false
 set_interface_property computer isNonVolatileStorage false
-add_interface_port computer computer_address address Input 3
+add_interface_port computer computer_address address Input 5
 add_interface_port computer computer_read read Input 1
 add_interface_port computer computer_write write Input 1
 add_interface_port computer computer_byteenable byteenable Input 4
@@ -69,7 +69,7 @@ set_interface_property win_ctrl holdTime 0
 set_interface_property win_ctrl timingUnits Cycles
 set_interface_property win_ctrl isMemoryDevice false
 set_interface_property win_ctrl isNonVolatileStorage false
-add_interface_port win_ctrl win_ctrl_address address Input 4
+add_interface_port win_ctrl win_ctrl_address address Input 6
 add_interface_port win_ctrl win_ctrl_read read Input 1
 add_interface_port win_ctrl win_ctrl_write write Input 1
 add_interface_port win_ctrl win_ctrl_byteenable byteenable Input 4

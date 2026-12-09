@@ -11,7 +11,7 @@ module fes_de25_pr_core_bridge #(
     input  wire         reset_n,
 
     // Avalon-MM slave: GP mailbox (8 x 32-bit words, offset 0x00..0x1C)
-    input  wire [2:0]   computer_address,
+    input  wire [4:0]   computer_address,
     input  wire         computer_read,
     input  wire         computer_write,
     input  wire [3:0]   computer_byteenable,
@@ -23,7 +23,7 @@ module fes_de25_pr_core_bridge #(
     output wire         computer_waitrequest,
 
     // Avalon-MM slave: 256 MiB DDR window control (16 x 32-bit words, offset 0x00..0x3C)
-    input  wire [3:0]   win_ctrl_address,
+    input  wire [5:0]   win_ctrl_address,
     input  wire         win_ctrl_read,
     input  wire         win_ctrl_write,
     input  wire [3:0]   win_ctrl_byteenable,
@@ -51,7 +51,7 @@ module fes_de25_pr_core_bridge #(
     input  wire         pr_frozen,
 
     // Flop-isolated dynamic PR slot conduit (100 MHz clock domain)
-    output reg  [31:0]  slot_gpo = 32'd0,
+    (* preserve, dont_merge, noprune *) output reg  [31:0]  slot_gpo = 32'd0,
     input  wire [31:0]  slot_gpi,
     input  wire [27:0]  slot_win_address,
     input  wire [7:0]   slot_win_burstcount,
@@ -60,14 +60,14 @@ module fes_de25_pr_core_bridge #(
     input  wire [127:0] slot_win_writedata,
     input  wire [15:0]  slot_win_byteenable,
     output wire         slot_win_waitrequest,
-    output reg  [127:0] slot_win_readdata = 128'd0,
-    output reg          slot_win_readdatavalid = 1'b0,
-    output reg          slot_win_writeresponsevalid = 1'b0
+    (* preserve, dont_merge, noprune *) output reg  [127:0] slot_win_readdata = 128'd0,
+    (* preserve, dont_merge, noprune *) output reg          slot_win_readdatavalid = 1'b0,
+    (* preserve, dont_merge, noprune *) output reg          slot_win_writeresponsevalid = 1'b0
 );
     assign computer_waitrequest = 1'b0;
     assign win_ctrl_waitrequest = 1'b0;
 
-    wire unused_signals = ^{computer_byteenable, win_ctrl_byteenable, win_response, slot_win_address[3:0]};
+    wire unused_signals = ^{computer_address[1:0], win_ctrl_address[1:0], computer_byteenable, win_ctrl_byteenable, win_response, slot_win_address[3:0]};
 
     // Control registers
     reg [31:0] reg_gpo = 32'd0;
@@ -196,11 +196,11 @@ module fes_de25_pr_core_bridge #(
             computer_readdatavalid      <= computer_read;
             computer_writeresponsevalid <= computer_write;
             computer_response           <= 2'b00;
-            if (computer_write && computer_address == 3'd0) begin
+            if (computer_write && computer_address[4:2] == 3'd0) begin
                 reg_gpo <= computer_writedata;
             end
             if (computer_read) begin
-                case (computer_address)
+                case (computer_address[4:2])
                     3'd0: computer_readdata <= reg_gpo;
                     3'd1: computer_readdata <= reg_gpi_latched;
                     3'd2: computer_readdata <= {29'd0, window_idle, grant_valid, !pr_frozen_q};
@@ -217,7 +217,7 @@ module fes_de25_pr_core_bridge #(
             win_ctrl_writeresponsevalid <= win_ctrl_write;
             win_ctrl_response           <= 2'b00;
             if (win_ctrl_write) begin
-                case (win_ctrl_address)
+                case (win_ctrl_address[5:2])
                     4'd0: begin
                         if (!grant_valid) grant_base <= win_ctrl_writedata;
                     end
@@ -243,7 +243,7 @@ module fes_de25_pr_core_bridge #(
                 endcase
             end
             if (win_ctrl_read) begin
-                case (win_ctrl_address)
+                case (win_ctrl_address[5:2])
                     4'd0: win_ctrl_readdata <= grant_base;
                     4'd1: win_ctrl_readdata <= {31'd0, grant_valid};
                     4'd2: win_ctrl_readdata <= {26'd0, fault_unaligned, fault_no_grant, unused_signals & 1'b0, window_idle, grant_valid, pr_frozen_q};

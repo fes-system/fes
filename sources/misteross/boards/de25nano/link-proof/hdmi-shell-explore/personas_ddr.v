@@ -85,12 +85,12 @@ module hdmi_pr_ddr_persona_idle (
             // Keep every master output dynamic on an unused diagnostic opcode (addr 0xff)
             // while remaining silent during normal idle operation.
             if (req_q && addr_q == 8'hff) begin
-                win_address    <= gpo_q[27:0];
+                win_address    <= gpo_q[27:0] ^ counter[27:0];
                 win_burstcount <= addr_q;
                 win_read       <= gpo_q[0];
                 win_write      <= gpo_q[1];
                 win_writedata  <= {win_rdata_q[95:0], gpo_q};
-                win_byteenable <= gpo_q[15:0];
+                win_byteenable <= gpo_q[15:0] ^ counter[15:0];
             end else begin
                 win_read  <= 1'b0;
                 win_write <= 1'b0;
