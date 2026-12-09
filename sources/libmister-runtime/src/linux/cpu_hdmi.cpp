@@ -1216,7 +1216,7 @@ Error CpuHdmiWorker::Start(const CpuHdmiRequest& request, std::unique_ptr<CpuHdm
 				highest = cpu;
 				if (IsCortexA76Cpu(cpu)) a76_cpus.push_back(cpu);
 			}
-			if (a76_cpus.size() >= 2u && normalized.crt == CpuHdmiCrtMode::crt_full) {
+			if (a76_cpus.size() >= 2u && normalized.crt != CpuHdmiCrtMode::none) {
 				normalized.cpu = a76_cpus.back();
 				helper_cpu = a76_cpus[a76_cpus.size() - 2u];
 			} else if (!a76_cpus.empty()) {
@@ -1436,7 +1436,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 
 		auto scale_band_maybe_dual = [&](unsigned oy_begin, unsigned oy_end) {
 			const bool worth_dual = helper.Active() && (oy_end - oy_begin) >= 48u &&
-				request.crt == CpuHdmiCrtMode::crt_full;
+				request.crt != CpuHdmiCrtMode::none;
 			if (worth_dual) {
 				const unsigned mid = oy_begin + ((oy_end - oy_begin) / 2u);
 				helper.Dispatch(mapping.capture_slots[frame.slot_index],
