@@ -977,8 +977,10 @@ module pcp5_u_length (
         address_bytes = primary_modrm ? primary_address.bytes : extended_modrm ? extended_address.bytes : 3'd0;
 
         moffs = op[7:2] == 6'h28;
+        // FXCH is counted too: it pairs behind an x87 instruction.
         two_head_bytes = primary_modrm || escaped || repeated ||
-                         (op inside {8'hc2,8'hc0,8'hd0,8'hd2,8'hd3,8'hf6,8'hf7,8'hfe,8'hff});
+                         (op inside {8'hc2,8'hc0,8'hd0,8'hd2,8'hd3,8'hf6,8'hf7,8'hfe,8'hff}) ||
+                         (op == 8'hd9 && second[7:3] == 5'b11001);
         three_head_bytes = op == 8'hc2 || (repeated && second == 8'h66 && !operand_prefix) ||
                            (escaped && (extended_modrm || second[7:4] == 4'h9 ||
                             (second inside {8'ha4,8'ha5,8'hac,8'had,8'hba}) || (second & 8'he7) == 8'ha3));

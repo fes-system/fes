@@ -233,6 +233,12 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     input logic [31:0] instruction_offset, data_offset,
     input logic [15:0] code_selector, data_selector,
     input logic issue, register_issue,
+    // An FXCH paired behind this issue: it exchanges ST(0) with
+    // ST(exchange_index) of the stack this instruction leaves, unless this
+    // instruction holds younger issue, when it is left to run on its own.
+    input logic exchange,
+    input logic [2:0] exchange_index,
+    input logic [31:0] exchange_ip,
     output logic supported, ready, busy, error_pending, waits_for_error,
     output logic [3:0] mem_be,
     output logic [2:0] mem_extra_words,
@@ -508,7 +514,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     logic [5:0] incoming_flags [8];
     logic [6:0] flags [8], sticky;  // SF and the six exception bits
     logic [2:0] cc [8], condition_codes;
-    logic [7:0] increments, writes_c1;
+    logic [7:0] increments, writes_c1, clears_c1;
     logic c1, raw_valid, result_valid, arith_ready, retire;
     logic deferred_pop, deferred_pop_two;
     logic exception_hold;
@@ -571,7 +577,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     wire [2:0] cc_now = !writes_cc[head] ? condition_codes :
                         retiring_last ? cc[head] : returning_last ? result.cc : condition_codes;
     wire c1_now = !writes_c1[head] ? c1 :
-                  retiring_last ? increments[head] : returning_last ? result.incremented : c1;
+                  retiring_last ? increments[head] : returning_last ? result.incremented && !clears_c1[head] : c1;
     assign status = {pending_error,cc_now[2],top,cc_now[1],c1_now,cc_now[0],pending_error,sticky_now};
     wire st0_forward = commit_forward && returned == src0;
     assign st0 = st0_forward ? result.value : regs[src0];
@@ -874,6 +880,10 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     wire hold_issue = serial && (action == ARITH ? empty_compare || risky_arithmetic : !clean_move);
     wire await_arithmetic = serial && risky_arithmetic;
     assign issue_holds = hold_issue;
+    // The stack the issuing instruction leaves, and the paired FXCH on it.
+    wire exchanging = exchange && !hold_issue;
+    wire [2:0] left_top = action == LOAD ? top - 3'd1 : pop ? top + (compare_pop2 ? 3'd2 : 3'd1) : top;
+    wire [2:0] exchanged = left_top + exchange_index;
     wire nonwaiting = action inside {STORE_STATUS,STORE_CONTROL,STORE_ENV,INIT,CLEAR_FLAGS};
     assign waits_for_error = pending_error && action != INVALID && !nonwaiting;
     // Segment bounds depend on the encoded operand. An unmasked store
@@ -1049,7 +1059,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                 done[result_slot] <= 1;
                 flags[result_slot] <= {1'b0,result_flags};
                 cc[result_slot] <= result.cc;
-                increments[result_slot] <= result.incremented && !result_unmasked;
+                increments[result_slot] <= result.incremented && !result_unmasked && !clears_c1[result_slot];
                 if (result_unmasked) writes_cc[result_slot] <= 0;
                 // Older safe results may return first. The stack names are
                 // unchanged since the holder issued.
@@ -1070,9 +1080,9 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
             if (issue) begin
                 if (action inside {LOAD,EXCHANGE,ARITH,STORE_INT,SIGN_CHANGE,STORE_REAL,STORE_REGISTER,
                                    ROUND_INTEGER,STORE_REAL80,TRIG}) begin
-                    last_ip <= instruction_offset;
+                    last_ip <= exchanging ? exchange_ip : instruction_offset;
                     last_cs <= code_selector;
-                    last_opcode <= {opcode[2:0],modrm};
+                    last_opcode <= exchanging ? {8'h39,exchange_index} : {opcode[2:0],modrm};
                     if (memory) begin
                         last_data <= data_offset;
                         last_ds <= data_selector;
@@ -1082,9 +1092,10 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                 incoming_flags[tail] <= memory && action == ARITH ? operand_flags : 6'b0;
                 flags[tail] <= dispatch_flags;
                 writes_cc[tail] <= (compare_op && !dispatch_unmasked) || action == TRIG;
-                writes_c1[tail] <= action inside {ARITH,LOAD,EXCHANGE,SIGN_CHANGE,STORE_INT,STORE_REAL,
+                clears_c1[tail] <= exchanging;
+                writes_c1[tail] <= exchanging || action inside {ARITH,LOAD,EXCHANGE,SIGN_CHANGE,STORE_INT,STORE_REAL,
                                                  STORE_REGISTER,ROUND_INTEGER,STORE_REAL80,TRIG};
-                increments[tail] <= action == STORE_REAL ? real_store_increment :
+                increments[tail] <= exchanging ? 1'b0 : action == STORE_REAL ? real_store_increment :
                                     action == ROUND_INTEGER ? integral_up : action == STORE_INT && int_increment;
                 writes_value[tail] <= action == ARITH && !compare_op;
                 result_dest[tail] <= destination;
@@ -1152,6 +1163,12 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
                     if (compare_pop2) valid[names[top + 3'd1]] <= 0;
                     top <= top + (compare_pop2 ? 3'd2 : 3'd1);
                 end
+                // Only loads, arithmetic and sign changes pair with FXCH,
+                // and none of them renames, so the names are still these.
+                if (exchanging) begin
+                    names[left_top] <= names[exchanged];
+                    names[exchanged] <= names[left_top];
+                end
             end
         end
     end
@@ -1164,6 +1181,15 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
         assert (!exception_hold || (busy && hold_slot == tail - 3'd1));
         assert (!issue || !exception_hold);
         assert (!deferred_pop || exception_hold);
+        // A paired FXCH finds both of its registers full once its partner
+        // has issued, raises nothing, and follows no other partner.
+        if (issue && exchanging) begin
+            assert (action inside {LOAD,ARITH,SIGN_CHANGE} && !dispatch_unmasked && !await_arithmetic);
+            assert ((action == LOAD && names[left_top] == push_reg) || (valid[names[left_top]] && !(pop && names[left_top] == src0)));
+            assert ((action == LOAD && names[exchanged] == push_reg) ||
+                    (valid[names[exchanged]] && !(pop && names[exchanged] == src0) &&
+                     !(compare_pop2 && names[exchanged] == names[top + 3'd1])));
+        end
     end
 `endif
 endmodule

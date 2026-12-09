@@ -1148,7 +1148,7 @@ void x87_instruction_clocks() {
     const std::vector<X87Step> body{
         {{0xd9,0x03},3,"FLD m32 after a branch"}, {{0xd8,0x4b,0x04},1,"FMUL m32"},
         {{0xdc,0x43,0x08},3,"FADD m64 of a product"}, {{0xd9,0x5b,0x10},5,"FSTP m32 of a sum"},
-        {{0xd9,0x03},3,"FLD m32"}, {{0xd9,0x43,0x04},1,"FLD m32"}, {{0xd9,0xc9},1,"FXCH"},
+        {{0xd9,0x03},3,"FLD m32"}, {{0xd9,0x43,0x04},1,"FLD m32"}, {{0xd9,0xc9},0,"FXCH paired behind FLD"},
         {{0xdd,0x5b,0x18},7,"FSTP m64"}, {{0xd9,0x5b,0x14},3,"FSTP m32"},
         {{0xd9,0x03},3,"FLD m32"}, {{0xd9,0xc0},1,"FLD ST0"}, {{0xdd,0xd9},1,"FSTP ST1"},
         {{0xd8,0x0b},1,"FMUL m32"}, {{0xdf,0xe0},3,"FNSTSW AX after a multiply"},
@@ -1166,6 +1166,31 @@ void x87_instruction_clocks() {
         exact=false;
     }
     check(exact,"warm x87 instructions did not take their pinned clocks");
+}
+// Quake's runtime unmasks invalid operations and zero divides, so an x87
+// instruction may hold younger issue. FXCH still pairs behind one that
+// cannot raise anything, and runs alone behind one that holds: here 0/1.5,
+// whose zero dividend is not a normal operand.
+void x87_fxch_pairs_unmasked() {
+    constexpr unsigned any=~0u, alone=~1u;
+    const std::vector<X87Step> body{
+        {{0xc7,0x43,0x40,0x7a,0x03,0,0},any,"MOV [EBX+40],37Ah"}, {{0xd9,0x6b,0x40},any,"FLDCW"},
+        {{0xd9,0x03},any,"FLD m32"}, {{0xd9,0x43,0x04},any,"FLD m32"},
+        {{0xd9,0xc9},0,"FXCH paired behind FLD"}, {{0xd8,0xc1},any,"FADD ST,ST1"},
+        {{0xd9,0xc9},0,"FXCH paired behind FADD"}, {{0xd9,0x5b,0x10},any,"FSTP m32"},
+        {{0xd9,0xee},any,"FLDZ"}, {{0xd8,0x33},any,"FDIV m32 of zero"},
+        {{0xd9,0xc9},alone,"FXCH behind a holding divide"},
+        {{0xd9,0x5b,0x14},any,"FSTP m32"}, {{0xd9,0x5b,0x18},any,"FSTP m32"}};
+    const auto run=x87_run(body);
+    check(run.stored[0]==float_bits(2.25f) && run.stored[1]==float_bits(3.75f) && run.stored[2]==0,
+          "unmasked x87 pairs computed the wrong values");
+    bool exact=true;
+    for (unsigned n=0;n<body.size();++n)
+        if (body[n].clocks==alone ? run.clocks[n]==0 : body[n].clocks!=any && run.clocks[n]!=body[n].clocks) {
+            std::cerr<<"x87 clocks: "<<body[n].name<<" (step "<<n<<") took "<<run.clocks[n]<<"\n";
+            exact=false;
+        }
+    check(exact,"FXCH did not pair as its partner allows");
 }
 // Only an operand inside one sixteen-byte line leaves the head early. The
 // same chain with a dword or the qword across a line boundary keeps the
@@ -1219,7 +1244,7 @@ void x87_queued_kinds() {
     const std::vector<X87Step> body{
         {{0xd9,0x03},3,"FLD m32 after a branch"}, {{0xd8,0x4b,0x04},1,"FMUL m32"},
         {{0xdb,0x03},1,"FILD m32"}, {{0xdd,0x43,0x08},2,"FLD m64"}, {{0xd9,0xe0},1,"FCHS"},
-        {{0xd9,0xc9},1,"FXCH"}, {{0xd8,0xd1},1,"FCOM ST1"}, {{0xd8,0xc2},1,"FADD ST2"},
+        {{0xd9,0xc9},0,"FXCH paired behind FCHS"}, {{0xd8,0xd1},1,"FCOM ST1"}, {{0xd8,0xc2},1,"FADD ST2"},
         {{0xd8,0x53,0x04},3,"FCOM m32 of a sum"}, {{0xd9,0xe8},1,"FLD1"}, {{0xde,0xc1},1,"FADDP ST1"},
         {{0xdd,0xd2},3,"FST ST2 of a sum"}, {{0xdc,0x5b,0x08},1,"FCOMP m64"}, {{0xdf,0x6b,0x08},2,"FILD m64 into the freed register"},
         {{0xd9,0xe0},1,"FCHS"}, {{0xda,0xe9},1,"FUCOMPP"}, {{0xd9,0xee},1,"FLDZ"}, {{0xde,0xc1},1,"FADDP ST1"},
@@ -2937,6 +2962,7 @@ int main() {
         paged_straddling_transfers();
         paged_packet_line_crossing();
         x87_instruction_clocks();
+        x87_fxch_pairs_unmasked();
         x87_operand_lines();
         x87_queued_stack();
         x87_queued_kinds();

@@ -129,6 +129,10 @@ module pcp5_exec #(
     import pcp5_fp_format_pkg::queue_class_t;
     logic operand_valid, operand_memory, operand_two, operand_beat, operand_done;
     logic issue_valid, issue_memory;
+    // Each queued instruction may carry the FXCH paired behind it.
+    logic operand_fxch, issue_fxch;
+    logic [2:0] operand_fxch_index, issue_fxch_index;
+    logic [3:0] operand_length, issue_length;
     logic [7:0] operand_opcode, operand_modrm, issue_opcode, issue_modrm;
     pcp5_fp_format_pkg::format_t operand_format, issue_format;
     logic [31:0] operand_pc, issue_pc, operand_address, operand_next, issue_address;
@@ -295,6 +299,39 @@ module pcp5_exec #(
     wire fp_mem_success = fp_mem_valid && mem_late_ready && !mem_fault;
     wire fp_handshake = fp_request && (fp_be == 0 || (fp_mem_success && fp_final_word));
     assign queue_unanswered = queue_head && fp_mem_valid && !mem_late_ready && head_class.load;
+
+    // FXCH pairs in V behind FLD m32real, m64real or ST(i), real arithmetic
+    // and compares, FCHS and FABS, as on the Pentium. The two leave the head
+    // together when the packet already holds the FXCH and both of its
+    // registers will be full. An instruction that turns out to hold younger
+    // issue runs alone, and fetch returns to its FXCH on the next clock.
+    function automatic logic pairs_with_fxch(input logic [7:0] op, rm_byte);
+        logic memory;
+        memory = rm_byte[7:6] != 3;
+        case (op)
+            8'hd8, 8'hdc: return 1;
+            8'hde: return !memory && rm_byte != 8'hd9;
+            8'hd9: return memory ? rm_byte[5:3] == 0 : rm_byte[7:3] == 5'b11000 || rm_byte inside {8'he0,8'he1};
+            8'hdd: return memory && rm_byte[5:3] == 0;
+            default: return 0;
+        endcase
+    endfunction
+    wire [15:0] after_x87 = 16'(insn_bytes >> {fp_geometry.length,3'b000});
+    wire [2:0] fxch_index = after_x87[10:8];
+    wire [2:0] fxch_other = entered_top + fxch_index;
+    wire fold = !wide_operand_active && !fp_geometry.cw_prefix && !bounded_x87 && !eflags[16] &&
+                head_class.eligible && pairs_with_fxch(insn_bytes[7:0],insn_bytes[15:8]) &&
+                after_x87[7:0] == 8'hd9 && after_x87[15:11] == 5'b11001 &&
+                fcount >= {1'b0,fp_geometry.length} + 5'd2 &&
+                entered_valid[entered_top] && entered_valid[fxch_other];
+    wire fold_leaving = fold && (fp_handshake || queue_enter);
+    wire unit_issue = fp_handshake || issue_queued;
+    wire unit_exchange = issue_valid ? issue_fxch : fold;
+    wire [31:0] exchange_ip = issue_valid ? issue_pc + 32'(issue_length) : pc + 32'(length);
+    logic fp_retired_two, unfold;
+    // The bytes the head leaves: a string admission's two, or the x87 instruction and its FXCH.
+    wire [4:0] head_step = movs_active ? 5'd2 : {1'b0,length} + (fold_leaving ? 5'd2 : 5'd0);
+    logic [31:0] unfold_pc;
     // DF E0 reads EAX on the existing base port (ModR/M r/m=0). The
     // x87 unit drains older status updates before accepting FNSTSW AX.
     wire store_ax = fp_request && opcode == 8'hdf && modrm == 8'he0;
@@ -338,7 +375,7 @@ module pcp5_exec #(
     logic [31:0] string_source, string_dest, string_count;
     wire movs_candidate = !scalar_active && !integer_busy && !wide_operand_active && string_admit &&
                           fcount >= 2 && insn_bytes[15:0] == 16'ha5f3 && !eflags[10] && !eflags[8];
-    wire movs_start = !movs_active && movs_candidate && (!LATE_FP_ADMISSION || packet_admit) &&
+    wire movs_start = !movs_active && movs_candidate && (!LATE_FP_ADMISSION || packet_admit) && !unfold &&
                       !reset && !redirect_valid && !uv_stopped && !fp_fault && !movs_fault;
     // Decode never sees a head this unit may take.
     wire movs_head = movs_candidate || movs_active;
@@ -489,10 +526,10 @@ module pcp5_exec #(
     assign packet_finish = movs_active ? movs_finish :
                            fp_head ? fp_handshake || queue_enter || (fp_mem_valid && mem_late_ready && mem_fault) :
                            uv_finish;
-    assign packet_pair = !fp_head && !movs_active && uv_pair;
+    assign packet_pair = fp_head ? fold_leaving : !movs_active && uv_pair;
     assign packet_fp = fp_head || movs_active;
     assign packet_fp_length = movs_active ? 4'd2 : length;
-    assign retire_count = fp_retired ? 2'd1 : uv_count;
+    assign retire_count = fp_retired ? (fp_retired_two ? 2'd2 : 2'd1) : uv_count;
     assign retire_pc0 = fp_retired ? fp_retired_pc : uv_pc0;
 
     assign commit_pc = issue_valid ? issue_pc : operand_valid && !operand_dead ? operand_pc : uv_commit_pc;
@@ -500,6 +537,9 @@ module pcp5_exec #(
     assign mem_discard = operand_request && queue_discard;
     always_ff @(posedge clk) begin
         fp_retired <= fp_handshake || movs_finish || issue_queued;
+        fp_retired_two <= unit_issue && unit_exchange && !issue_holds;
+        unfold <= !reset && !redirect_valid && unit_issue && unit_exchange && issue_holds;
+        unfold_pc <= exchange_ip;
         if (issue_queued) fp_retired_pc <= issue_pc;
         else if (fp_handshake || movs_finish) fp_retired_pc <= pc;
         queue_flush <= !reset && issue_queued && issue_holds;
@@ -525,6 +565,9 @@ module pcp5_exec #(
                 issue_modrm <= operand_modrm;
                 issue_format <= operand_format;
                 issue_pc <= operand_pc;
+                issue_fxch <= operand_fxch;
+                issue_fxch_index <= operand_fxch_index;
+                issue_length <= operand_length;
                 issue_address <= operand_address;
                 issue_selector <= operand_selector;
                 // A load's last dword comes from the reply, or was held
@@ -551,6 +594,9 @@ module pcp5_exec #(
                 operand_modrm <= insn_bytes[15:8];
                 operand_format <= fp_geometry.memory_format;
                 operand_pc <= pc;
+                operand_fxch <= fold;
+                operand_fxch_index <= fxch_index;
+                operand_length <= length;
                 operand_address <= addr;
                 operand_next <= addr + 32'd4;
                 operand_selector <= fp_operand_selector;
@@ -600,7 +646,7 @@ module pcp5_exec #(
 
     pcp5_uv #(.REGISTERED_U_LENGTH(REGISTERED_U_LENGTH), .HELD_BY_OWNER(SCALAR_HOLDS_ISSUE)) integer_pipes (
         .clk, .reset, .pair_enable, .busy(uv_busy),
-        .issue_hold(scalar_active || store_ax || movs_write_back),
+        .issue_hold(scalar_active || store_ax || movs_write_back || unfold),
         .scalar_gpr_we(scalar_gpr_we || store_ax || movs_write_back), .scalar_flags_we,
         .scalar_gpr_addr(movs_write_back ? movs_write_reg : store_ax ? 3'd0 : scalar_gpr_addr),
         .scalar_gpr_data(movs_write_back ? movs_write_data :
@@ -608,10 +654,10 @@ module pcp5_exec #(
         .scalar_flags_data, .redirect_valid,
         // Entering the queue moves pc on. A fault on that operand puts it
         // back, as does discarding what entered behind a holding issue.
-        .advance_external(fp_handshake || movs_finish || queue_enter || operand_fault || (queue_flush && queue_busy)),
-        .redirect_pc(redirect_valid ? redirect_pc : queue_flush && issue_valid ? issue_pc :
+        .advance_external(fp_handshake || movs_finish || queue_enter || operand_fault || (queue_flush && queue_busy) || unfold),
+        .redirect_pc(redirect_valid ? redirect_pc : unfold ? unfold_pc : queue_flush && issue_valid ? issue_pc :
                      queue_flush || operand_fault ? operand_pc :
-                     pc + 32'(movs_active ? 4'd2 : length)), .pc, .commit_pc(uv_commit_pc), .insn_bytes,
+                     pc + 32'(head_step)), .pc, .commit_pc(uv_commit_pc), .insn_bytes,
         .insn_count(fp_head || movs_head || scalar_active || queue_busy ? 5'd0 : insn_count), .registered_u_length,
         .packet_finish(uv_finish), .packet_pair(uv_pair), .fetch_required(uv_fetch_required), .fetch_target_valid, .fetch_target, .mem_valid(uv_mem_valid), .mem_write(uv_mem_write),
         .mem_addr(uv_addr), .mem_wdata(uv_data), .mem_be(uv_be),
@@ -640,6 +686,7 @@ module pcp5_exec #(
         .mem_rdata(issue_valid ? issue_data[31:0] : fp_operand_low),
         .mem_upper(issue_valid ? {16'd0,issue_data[63:32]} : fp_operand_upper),
         .issue(fp_handshake || issue_queued),
+        .exchange(unit_exchange), .exchange_index(issue_valid ? issue_fxch_index : fxch_index), .exchange_ip,
         .register_issue((fp_request && !has_operand) || (issue_queued && !issue_memory)),
         .env_read({fp_env_read,mem_late_rdata}),.env_index(fp_word),
         .instruction_offset(issue_valid ? issue_pc : pc),
