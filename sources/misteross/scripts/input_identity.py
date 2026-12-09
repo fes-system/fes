@@ -63,6 +63,20 @@ V2_PACKAGING_INPUTS = frozenset({
     'boards/de25nano/dreamcast/signoff.py',
     'boards/de25nano/dreamcast/signoff.tcl',
 })
+# Scoped to records which explicitly select this immutable role table. The
+# same paths were design inputs in already recorded Dreamcast fits.
+DREAMCAST_WET_REVIEW_ROLE_KEY = 'dreamcast_wet_review_roles'
+DREAMCAST_WET_REVIEW_ROLE_V1 = 'postfit-packaging-v1'
+DREAMCAST_WET_REVIEW_INPUTS = frozenset(
+    'boards/de25nano/dreamcast/' + name for name in (
+        'wet_routes_signoff.py', 'wet-routes.tcl',
+        'wet_reset.py', 'wet-reset.tcl', 'wet-pending-reset.tcl',
+        'wet_wave_reset_replica.py', 'wet-wave-reset-replica.tcl',
+        'wet_sdram.py', 'wet_sdram.tcl',
+        'wet_wave_cdc.py', 'wet_wave_cdc.tcl',
+        'wet_pvr_reset.py', 'wet-pvr-reset.tcl',
+    )
+)
 TOOLCHAIN_INPUTS = frozenset({
     'scripts/bootstrap.sh', 'scripts/lockfile.py', 'scripts/toolchain_cache.py',
     'scripts/functional_execution.py', 'scripts/compiler_read_audit.py',
@@ -282,13 +296,14 @@ def _require_firmware_output(fields):
 
 def projections(fields):
     policy = _policy(fields)
+    review_inputs = _dreamcast_wet_review_inputs(fields, policy)
     if policy == DESIGN_V2:
         _require_firmware_output(fields)
     design = {key: value for key, value in fields.items()
               if key not in ('repository', 'revision', 'source_path', 'source_roots',
                              'tools', 'toolchain', 'source_inputs', 'parameters', 'identities')}
     design['source_inputs'] = {path: value for path, value in fields['source_inputs'].items()
-                               if input_role(path, policy) == 'design'}
+                               if path not in review_inputs and input_role(path, policy) == 'design'}
     design['parameters'] = {key: value for key, value in fields['parameters'].items()
                             if key not in TOOLCHAIN_PARAMETERS}
     toolchain = {
@@ -301,6 +316,19 @@ def projections(fields):
     if 'toolchain' in fields:
         toolchain['toolchain'] = fields['toolchain']
     return design, toolchain
+
+
+def _dreamcast_wet_review_inputs(fields, policy):
+    p = fields['parameters']
+    if DREAMCAST_WET_REVIEW_ROLE_KEY not in p:
+        return ()
+    if (policy != DESIGN_V2 or p[DREAMCAST_WET_REVIEW_ROLE_KEY] != DREAMCAST_WET_REVIEW_ROLE_V1
+            or fields.get('recipe') != 'boards/de25nano/dreamcast/managed.py'
+            or p.get('core_id') != 'fes.dreamcast'
+            or p.get('dreamcast_wet_wip_profile') != 'de25-wet-wip-v1'
+            or not DREAMCAST_WET_REVIEW_INPUTS <= fields['source_inputs'].keys()):
+        raise ValueError('invalid Dreamcast wet post-fit review role selection')
+    return DREAMCAST_WET_REVIEW_INPUTS
 
 
 def identities(fields):
@@ -349,6 +377,8 @@ def with_identities(fields, *, root=None, policy=DESIGN_V1):
 def validate_identities(fields):
     enabled = fields.get('parameters', {}).get('identity_policy')
     if enabled is None and 'identities' not in fields:
+        if DREAMCAST_WET_REVIEW_ROLE_KEY in fields.get('parameters', {}):
+            raise ValueError('Dreamcast wet post-fit review roles require design-v2 identities')
         return  # Historical artifacts retain their original identity semantics.
     if enabled not in POLICIES or fields.get('identities') != identities(fields):
         raise ValueError('build record identities do not match canonical inputs')

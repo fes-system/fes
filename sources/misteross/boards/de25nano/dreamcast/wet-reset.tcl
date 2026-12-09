@@ -32,7 +32,14 @@ proc endpoint {kind name} {
             if {[llength $exact] != 1} {error "missing/ambiguous literal reg $name"}
             return [lindex $exact 0]
         }
-        pin {set coll [get_pins -compatibility_mode -nocase -nowarn $name]}
+        pin {
+            set exact {}
+            foreach_in_collection pin [get_pins -compatibility_mode -nocase -nowarn $name] {
+                if {[get_node_info -name $pin] eq $name} {lappend exact $pin}
+            }
+            if {[llength $exact] != 1} {error "missing/ambiguous literal pin $name"}
+            return [lindex $exact 0]
+        }
         port {set coll [get_ports $name]}
         default {error "unknown endpoint kind $kind"}
     }
@@ -47,9 +54,8 @@ proc clear_pin {r} {
     foreach s {clrn aclr} {
         set p "$r|$s"
         set c [get_pins -compatibility_mode -nocase -nowarn $p]
-        if {[get_collection_size $c]} {
-            exactly [names $c] [list $p] "ambiguous clear pin $r"
-            lappend hits $p
+        foreach_in_collection pin $c {
+            if {[get_node_info -name $pin] eq $p} {lappend hits $p}
         }
     }
     if {[llength $hits] != 1} {error "expected exactly one physical clear pin for $r, got $hits"}
@@ -141,10 +147,16 @@ puts $tf "corner\trole\tdirection\tkind\tsource\tsink\tfrom_clock\tto_clock\tsla
 set pending "$svc|reset_pending"
 set pending_copy "${pending}~DUPLICATE"
 set fab1 "$svc|fab_rst\[1\]"
+set fab_copy "${fab1}~DUPLICATE"
+set fab_family [list $fab1]
+if {$fab_copy in [names [get_registers -nowarn "${fab1}*"]]} {lappend fab_family $fab_copy}
+# Do not infer identity from the suffix. This report inventories the exact
+# family and its directional timing; the separate CMP role proves the copy.
 set tension [list $pending $pending_copy $w1 $fab1]
+if {$fab_copy in $fab_family} {lappend tension $fab_copy}
 set aliases [open [file join $output endpoint-aliases.tsv] w]
 puts $aliases "role\tregister\tdirection\tterminal"
-foreach {base wanted} [list $pending [list $pending $pending_copy] $w1 [list $w1] $fab1 [list $fab1]] {
+foreach {base wanted} [list $pending [list $pending $pending_copy] $w1 [list $w1] $fab1 $fab_family] {
     # Audit the entire prefix collection separately; exact lookup is not
     # permission to drop a fitted replica from the timing or cone review.
     set members [names [get_registers -nowarn "${base}*"]]
@@ -230,7 +242,7 @@ foreach_in_collection corner $corners {
     }
 }
 exactly [lsort $models] [lsort {{Slow fix4 100C Model} {Slow fix4 0C Model} {Slow fix4a 0C Model} {Fast fix4 0C Model}}] "wrong operating conditions"
-exactly $tcount 64 "wrong TMC directional row count"
+exactly $tcount [expr {16 * [llength $tension]}] "wrong TMC directional row count"
 exactly $i 72 "wrong full-detail arc count"
 close $pf
 close $xf

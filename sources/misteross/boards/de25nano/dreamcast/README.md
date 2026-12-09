@@ -219,11 +219,15 @@ package export.
 For the fixed wet WIP profile, a mixer snapshot may consume one of the exact
 reviewed replicas only if the fitted data, clock and control drivers and
 polarities match the original. The wave reset pending replica requires its
-own fitted load census and timing proof. Both wave-service synchronizers
-require four-corner recovery and removal through their physical clear pins
-when the fabric reset drives them on the Holly and related SDRAM clocks.
+own fitted load census and timing proof. A fitted fabric-reset stage copy
+also requires a separate Q/D/clear-pin proof. Its eight fabric-release
+timings must match the common reset census exactly, and its related SDRAM
+clock consumers are timed independently. Both wave-service synchronizers
+require four-corner recovery and removal through their physical clear pins.
 These checks do not replace the common board timing or change the dry
-diagnostic profile.
+diagnostic profile. The wet build record binds post-fit checker files and
+receipts without making those files inputs to the hardware BUILD_ID. Older
+records retain the identity policy they were built with.
 
 ## Live HDMI diagnostic
 

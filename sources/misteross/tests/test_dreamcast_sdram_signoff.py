@@ -237,6 +237,56 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
                 with self.assertRaises(BuildError):
                     check(paths, edges)
 
+    def test_a620_read_valid_diagnostic_needs_exact_wet_pair_and_complete_cone(self):
+        s = signoff
+        src, dst = s.VRAM_DONE, s.AICA_SYSTEM_RVALID
+        fifo = s.GDROM_CDC + 'cmd_fifo|my_altera_avalon_dc_fifo_cmd_fifo|'
+        roots = {
+            src, s.PVR_CONSOLE + 'vram|stream_taken', s.PVR_CONSOLE + 'vram|single_rvalid',
+            s.FABRIC_RELEASE, s.HOLLY_CLOCK_NODE, s.GDROM_CDC + 'stop_cmd_r',
+            s.CONTROLLER_READY + '~DUPLICATE_C4_X72_Y20_N0_I19_dff',
+            fifo + 'out_valid',
+            *(f'{fifo}out_payload[{i}]' for i in (1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 37, 43, 44, 45)),
+            *(f'{fifo}out_payload[{i}]~DUPLICATE' for i in (5, 38, 42, 44)),
+        }
+        paths = [(corner, kind, src, dst, '0.315', s.BUS, s.BUS)
+                 for corner in MODELS for kind in ('setup', 'hold')]
+        edges = [(src, 'OUT', dst), (dst, 'OUT', s.AICA_SYSTEM_RVALID_HOST)]
+        edges += [(dst, 'IN', root) for root in sorted(roots)]
+        with tempfile.TemporaryDirectory() as directory:
+            reports = Path(directory)
+
+            def verify(timing=paths, cone=edges, *, wet=True):
+                for name, rows in (('pvr-connection-timing.tsv', timing), ('pvr-connection-cones.tsv', cone)):
+                    (reports / name).write_text(''.join('\t'.join(row) + '\n' for row in rows))
+                return s.verify_fitted_connections(reports, [src], {}, wet=wet)
+
+            self.assertEqual(len(roots), 27)
+            self.assertEqual(verify()[0], {(src, '-from', dst)})
+            with self.assertRaises(BuildError):
+                verify(wet=False)
+            with self.assertRaises(BuildError):
+                verify(timing=paths[:-1])
+            with self.assertRaises(BuildError):
+                verify(timing=[(*paths[0][:4], '-0.001', *paths[0][5:]), *paths[1:]])
+            with self.assertRaises(BuildError):
+                verify(timing=[(*paths[0][:-1], s.CPU), *paths[1:]])
+            for cone in (edges[1:], [edges[0], *edges[2:]],
+                         edges + [(dst, 'OUT', s.TRACE_SCOPE + 'host_readdata[10]')],
+                         edges + [(dst, 'IN', s.PVR_CONSOLE + 'vram|system_owner')],
+                         [row for row in edges if row[2] != fifo + 'out_payload[44]~DUPLICATE']):
+                with self.subTest(cone=cone), self.assertRaises(BuildError):
+                    verify(cone=cone)
+
+            # Bit 106 retains the original local-ready rule. Bit 107 does
+            # not gain that broad name admission or a dry nomination.
+            self.assertTrue(s.pvr_live_trace_peer(src, dst.replace('[107]', '[106]')))
+            self.assertFalse(s.pvr_live_trace_peer(src, dst))
+            dry = s.signoff_command('sta', 'project', reports, [src], [])
+            wet = s.signoff_command('sta', 'project', reports, [src], [], wet=True)
+            self.assertNotIn(dst, dry)
+            self.assertIn(dst, wet)
+
     def test_only_exact_diagnostic_snapshots_are_pipelining_advisories(self):
         names = list(signoff.TRACE_SNAPSHOT_BUSES)
         rule = 'FLP-40006 - Pipelining Registers That Might Be Recoverable'

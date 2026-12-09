@@ -21,7 +21,9 @@ from boards.de25nano.package.export_core_package import (  # noqa: E402
 from boards.de25nano.producers import build_menu_package as menu  # noqa: E402
 from boards.de25nano.scanout import output_reset  # noqa: E402
 from boards.de25nano.scanout.shared_resets import checked_file, instance_ports  # noqa: E402
-from scripts.input_identity import DESIGN_V2, with_identities  # noqa: E402
+from scripts.input_identity import (  # noqa: E402
+    DESIGN_V2, DREAMCAST_WET_REVIEW_ROLE_KEY, DREAMCAST_WET_REVIEW_ROLE_V1, with_identities,
+)
 
 ROOT = dreamcast.MISTEROSS
 BOARD = "boards/de25nano/"
@@ -230,6 +232,7 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
         fields["parameters"][GAPC_RECORD_KEY] = dreamcast.GAPC_PROFILE
     if wet_wip_profile is not None:
         fields["parameters"][WET_WIP_KEY] = wet_wip_profile
+        fields["parameters"][DREAMCAST_WET_REVIEW_ROLE_KEY] = DREAMCAST_WET_REVIEW_ROLE_V1
     return encode_build_record(with_identities(fields, root=ROOT, policy=DESIGN_V2))
 
 

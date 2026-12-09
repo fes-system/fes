@@ -33,9 +33,10 @@ if {![string is integer -strict $trace_count] || $trace_count < 0 || $trace_coun
 set connection_count [lindex $quartus(args) 4]
 set profile [lindex $quartus(args) 5]
 if {$profile ni {ordinary wet}} {error "unknown Dreamcast fitted review profile"}
-# Five PVR connections and seventeen trace connections can be nominated. The
-# query adds evidence only for a directed pair observed in the bus reports.
-if {![string is integer -strict $connection_count] || $connection_count < 0 || $connection_count > 22} {
+# The fixed wet profile can also nominate the exact diagnostic system
+# read-valid arc. Query only directed pairs observed in the bus reports.
+set connection_limit [expr {$profile eq "wet" ? 23 : 22}]
+if {![string is integer -strict $connection_count] || $connection_count < 0 || $connection_count > $connection_limit} {
     error "invalid exact PVR connection count"
 }
 set trace_start [expr {6 + 4 * $connection_count}]

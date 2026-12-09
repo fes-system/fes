@@ -15,6 +15,10 @@ from zipfile import ZipFile
 
 from boards.de25nano.dreamcast import build
 from boards.de25nano.display import build as display
+from scripts.input_identity import (
+    DESIGN_V2, DREAMCAST_WET_REVIEW_INPUTS, DREAMCAST_WET_REVIEW_ROLE_KEY, DREAMCAST_WET_REVIEW_ROLE_V1,
+    with_identities,
+)
 
 
 # managed.py is also invoked as a script by the board Makefile. Restore
@@ -80,8 +84,12 @@ class DreamcastWetProfileTests(unittest.TestCase):
             request = record(wet_wip_profile=managed.WET_WIP_PROFILE)
             fixed = json.loads(request)
             self.assertEqual(baseline["source_inputs"], fixed["source_inputs"])
-            self.assertEqual(baseline["parameters"] | {managed.WET_WIP_KEY: managed.WET_WIP_PROFILE},
-                             fixed["parameters"])
+            self.assertEqual(baseline["parameters"] | {
+                managed.WET_WIP_KEY: managed.WET_WIP_PROFILE,
+                DREAMCAST_WET_REVIEW_ROLE_KEY: DREAMCAST_WET_REVIEW_ROLE_V1,
+            }, fixed["parameters"])
+            self.assertNotIn(DREAMCAST_WET_REVIEW_ROLE_KEY, baseline["parameters"])
+            self.assertTrue(DREAMCAST_WET_REVIEW_INPUTS <= fixed["source_inputs"].keys())
             self.assertNotEqual(baseline["identities"]["design"], fixed["identities"]["design"])
             for flag in managed.WET_WIP_FLAGS:
                 with self.subTest(flag=flag), self.assertRaisesRegex(ValueError, "requires its exact"):
@@ -104,6 +112,13 @@ class DreamcastWetProfileTests(unittest.TestCase):
                     "proof_policies": policy}
             timing = {"package_timing_admission": True, "async_input_review": {"dreamcast_sidecar_review": {"wet_fit": seal}}}
             managed.signoff.require_wet_admission(fixed, timing, payload, wip=True, live_video=True)
+            revised_sources = fixed["source_inputs"] | {
+                "boards/de25nano/dreamcast/wet_reset.py": "9" * 64,
+            }
+            revised = with_identities(fixed | {"source_inputs": revised_sources}, policy=DESIGN_V2)
+            self.assertEqual(fixed["identities"]["design"], revised["identities"]["design"])
+            with self.assertRaisesRegex(ValueError, "no fitted package admission"):
+                managed.signoff.require_wet_admission(revised, timing, payload, wip=True, live_video=True)
             for name in ("record_sha256", "payload_sha256", "proof_policies"):
                 old = seal.pop(name)
                 with self.subTest(name=name), self.assertRaisesRegex(ValueError, "no fitted package admission"):

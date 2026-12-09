@@ -69,3 +69,44 @@ class WetFabricClearTest(unittest.TestCase):
             proof.write_text('')
             with self.assertRaisesRegex(BuildError, 'unexpected reset timing path'):
                 s.review_reports(root, wet=True)
+
+    def test_replica_needs_matching_sidecar_and_all_eight_common_paths(self):
+        with TemporaryDirectory() as work:
+            root = Path(work)
+            reports(root, wet=True)
+            copy = s.wet_reset.F_COPY
+            paths = root / 'paths.tsv'
+            loads = root / 'loads.tsv'
+            ordinary_paths = paths.read_text()
+            ordinary_loads = loads.read_text()
+            source = s.RELEASES['fabric'][0]
+            rows = [(model, 'fabric', kind, source, copy, svalue, s.BUS, s.BUS)
+                    for model in sorted(s.video_outputs.MODELS)
+                    for kind, svalue in (('recovery', '1.283'), ('removal', '0.148'))]
+            sidecar = {f'{model}/{kind}': slack for model, _, kind, _, _, slack, _, _ in rows}
+            loads.write_text(ordinary_loads + '\t'.join(('fabric', source, copy)) + '\n')
+
+            def common(records):
+                paths.write_text(ordinary_paths + ''.join('\t'.join(row) + '\n' for row in records))
+
+            common(rows)
+            admitted, _ = s.review_reports(root, wet=True, fabric_clear_copy_timing=sidecar)
+            self.assertIn(copy, admitted['fabric'])
+            with self.assertRaises(BuildError):
+                s.review_reports(root, wet=True)
+            incomplete = dict(list(sidecar.items())[:-1])
+            with self.assertRaisesRegex(BuildError, 'incomplete authenticated fabric clear replica timing'):
+                s.review_reports(root, wet=True, fabric_clear_copy_timing=incomplete)
+            bad = dict(sidecar)
+            bad[next(iter(bad))] = '1.284'
+            with self.assertRaisesRegex(BuildError, 'exact-pin and full fabric clear timing disagree'):
+                s.review_reports(root, wet=True, fabric_clear_copy_timing=bad)
+            for records in (rows[:-1], [], rows + [rows[-1]],
+                            [(*rows[0][:-1], s.REF), *rows[1:]]):
+                common(records)
+                with self.assertRaises(BuildError):
+                    s.review_reports(root, wet=True, fabric_clear_copy_timing=sidecar)
+            common(rows)
+            loads.write_text(ordinary_loads)
+            with self.assertRaisesRegex(BuildError, 'unexpected reset timing path'):
+                s.review_reports(root, wet=True, fabric_clear_copy_timing=sidecar)

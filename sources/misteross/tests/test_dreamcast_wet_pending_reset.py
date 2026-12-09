@@ -90,6 +90,72 @@ class WetPendingResetTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'negative or malformed timing path|async physical endpoints incomplete'):
                     self.verify()
 
+    def test_replicated_clear_layout_requires_native_pending_pair_geometry(self):
+        shared = {wet.WAVE_REG + f'common[{i}]' for i in range(4215)}
+        terminals = {wet.P: shared | {wet.P, wet.PD},
+                     wet.PD: shared | {wet.WAVE_REG + f'copy_only[{i}]' for i in range(5388)}}
+        luts = {wet.P: [
+            ('group|i1916~0', 'DATAD'), ('storeq|i1223~0', 'DATAA'),
+            ('i14~0', 'DATAC'), ('storeq|accept_post~0', 'DATAF')],
+            wet.PD: [('storeq|snoop~2xsyn', 'DATAC'), ('audio_muted~0', 'DATAD')]}
+        cmp = []
+        timing = []
+        existing_load = wet.WAVE_REG + 'accepted_load'
+        for row in self.cmp:
+            tag, role, *fields = row
+            if tag == 'REG':
+                cmp.append((*row[:-1], 'FF_X88_Y25_N2' if role == wet.P else 'FF_X88_Y25_N1'))
+            elif tag == 'QCOUNT':
+                cmp.append((*row[:-1], len(luts[role])))
+                cmp.extend(('QEDGE', role, 0, 100+i, i, wet.WAVE_REG+leaf, 'LCELL_COMB', pin)
+                           for i, (leaf, pin) in enumerate(luts[role]))
+            elif tag != 'QEDGE':
+                cmp.append(row)
+        for row in self.timing:
+            tag, *fields = row
+            if tag == 'OUTFAN':
+                continue
+            if tag == 'PIN_ROOT' and fields[-1] == wet.F:
+                row = (*row[:-1], wet.F_COPY)
+            if tag == 'TIMING':
+                if fields[1] == 'outgoing':
+                    row = tuple((v.replace(existing_load, wet.WAVE_REG + 'common[0]') if isinstance(v, str) else v)
+                                for v in row)
+                row = (*row[:-2], '1.283' if fields[3] == 'setup' else '0.148', row[-1])
+            timing.append(row)
+        timing[:0] = [('OUTFAN', role, node) for role, nodes in terminals.items() for node in sorted(nodes)]
+        census = {role: (len(nodes), hashlib.sha256(('\n'.join(sorted(nodes))+'\n').encode()).hexdigest())
+                  for role, nodes in terminals.items()}
+
+        def verify(cmp_rows=cmp, timing_rows=timing):
+            self.write('cmp.tsv', cmp_rows)
+            self.write('timing.tsv', timing_rows)
+            with patch.object(wet, 'REPLICATED_CLEAR_LOADS', census):
+                return wet.verify_wide_pending(self.root, layout=wet.REPLICATED_CLEAR_LAYOUT)
+
+        result = verify()
+        self.assertEqual(result['direct_physical_Q_load_counts'], {wet.P: 4, wet.PD: 2})
+        self.assertEqual({k: v['count'] for k, v in result['terminal_loads'].items()}, {wet.P: 4217, wet.PD: 9603})
+        self.assertEqual(result['minimum_ns'], {'setup': '1.283', 'hold': '0.148'})
+
+        wrong_site = [(*row[:-1], 'FF_X89_Y25_N1') if row[:2] == ('REG', wet.PD) else row for row in cmp]
+        with self.assertRaisesRegex(ValueError, 'placement differs'):
+            verify(cmp_rows=wrong_site)
+        loose_q = [(*row[:-3], wet.WAVE_REG + 'unreviewed', *row[-2:])
+                   if row[0:2] == ('QEDGE', wet.PD) and row[-3].endswith('audio_muted~0') else row for row in cmp]
+        with self.assertRaisesRegex(ValueError, 'unreviewed direct wide reset Q load'):
+            verify(cmp_rows=loose_q)
+        root = ('PIN_ROOT', wet.PD, wet.PD + '|sclr', wet.F_COPY)
+        self.assertIn(root, timing)
+        for wrong in ([row for row in timing if row != root],
+                      [(*row[:-1], wet.F) if row == root else row for row in timing]):
+            with self.assertRaisesRegex(ValueError, 'unexpected physical clock or synchronous-clear roots'):
+                verify(timing_rows=wrong)
+        with self.assertRaisesRegex(ValueError, 'terminal redistribution differs'):
+            verify(timing_rows=[row for row in timing if row != ('OUTFAN', wet.P, wet.PD)])
+        with self.assertRaisesRegex(ValueError, 'unreviewed complete wide reset terminal inventory'):
+            verify(timing_rows=timing + [('OUTFAN', wet.PD, wet.WAVE_REG + 'unreviewed_local_load')])
+
     def test_advisory_requires_exact_canonical_source_and_no_waiver(self):
         original, copy = self.root/'managed', self.root/'copy'
         leaf = 'dreamcast/fes_dreamcast_aica_wave_service.sv'
@@ -110,6 +176,14 @@ class WetPendingResetTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'unreviewed or waived'):
                 wet.wide_pending_advisory(original, copy, record)
             row[-1] = ''
+            row[1:3] = ['(88, 25)', '9539']
+            self.assertEqual(wet.wide_pending_advisory(original, copy, record)['layout'],
+                             wet.REPLICATED_CLEAR_LAYOUT)
+            for loc, count in (('(89, 25)', '9539'), ('(88, 25)', '9538')):
+                row[1:3] = [loc, count]
+                with self.subTest(location=loc, endpoints=count), self.assertRaisesRegex(ValueError, 'unreviewed or waived'):
+                    wet.wide_pending_advisory(original, copy, record)
+            row[1:3] = ['(88, 25)', '9539']
             (copy / wet.PROJECT / leaf).write_bytes(b'different source')
             with self.assertRaisesRegex(ValueError, 'changed wide reset pending source function'):
                 wet.wide_pending_advisory(original, copy, record)

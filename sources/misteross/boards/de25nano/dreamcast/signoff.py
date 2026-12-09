@@ -149,6 +149,10 @@ WAVE_CLEAR_CLOCKS = {PVR_CONSOLE + f'wave_service|{bank}_rst[{bit}]': clock
 WAVE_CLEAR_REPORT = 'wet-fabric-clear.tsv'
 PVR_TRANSFER_STATE = PVR_MACHINE + 'pvr_dma|state.TRANSFER'
 AICA_PVR_VALID = TRACE_SCOPE + 'aica_trace|live_sample[112]'
+VRAM_DONE = PVR_CONSOLE + 'vram|state.DONE'
+AICA_SYSTEM_RVALID = TRACE_SCOPE + 'aica_trace|live_sample[107]'
+AICA_SYSTEM_RVALID_HOST = TRACE_SCOPE + 'host_other_readdata[11]'
+WET_PVR_CONNECTIONS = {(VRAM_DONE, AICA_SYSTEM_RVALID): '-from'}
 PVR_CONNECTIONS = {
     (PVR_MACHINE + 'c2dma|destination[11]~BLOCK_INPUT_MUX_PASSTHROUGH_X74_Y16_N0_I76_dff', PVR_ROW_BIT): '-from',
     (PVR_MACHINE + 'renderer.framebuffer|write_address[11]~BLOCK_INPUT_MUX_PASSTHROUGH_X74_Y16_N0_I9_dff',
@@ -193,6 +197,14 @@ AICA_VALID_SOURCES = {
     'dreamcast/fes_dreamcast_pvr_dma.sv': 'ac304f605127c7bb117b4c41b868df9226c5e25899dcff257c1219288ae2ab7f',
     'dreamcast/fes_dreamcast_aica_trace.sv': '71edb7ef12265c19a1e17c0ac7980c737c0f829fe7842d1d5214c2732981fe2f',
 }
+# The wet wrapper maps system_rvalid to trace flag 11. The ordinary
+# VRAM-ready flag (bit 106) remains on its pre-existing review path.
+AICA_SYSTEM_RVALID_SOURCES = {
+    'dreamcast/fes_de25_dreamcast_system.sv': 'e010f63d828421da2d154b39923634ae83af6634cad5c5920a064fdfe3cd03f2',
+    'dreamcast/fes_dreamcast_gdrom.sv': '4499256599c9f2510870f1a478d10c3f519c488ec28a27ff11de27841aac55fc',
+    'dreamcast/fes_dreamcast_aica_trace.sv': AICA_VALID_SOURCES['dreamcast/fes_dreamcast_aica_trace.sv'],
+    'dreamcast/fes_dreamcast_vram_axi.sv': 'a1a71fd69dc42e85ff8952ddf86b08f1834768d4d3cc6756d692afeb77eb5f67',
+}
 REPLICATED_TRACE_CONNECTIONS = {
     (CAL_READY, TRACE_SCOPE + 'fb_sof1[15]'), (CAL_READY, TRACE_SCOPE + 'ta_region[18]'),
     (CONTROLLER_READY, TRACE_SCOPE + 'fb_sof1[15]'),
@@ -204,6 +216,9 @@ CAPTURE_INPUT_SHA256 = {
     TRACE_SCOPE + 'fb_sof1[15]': 'f07402de6c30899576081888676bb8d68246ff9469d221d288976a5b6ea9e036',
     TRACE_SCOPE + 'ta_region[18]': '099ab672d819753ddddfa781414bc319b946e798b0a3dc053787744053e66abb',
     AICA_PVR_VALID: 'd9ba3d30e6c61823405b46041c322342adfb89da658743c6c14598737711306f',
+    # Exact a620 seed-4 native cone: D roots for stream reply + scalar
+    # read-valid, and the complete GD-ROM command selector/enable cone.
+    AICA_SYSTEM_RVALID: '97e389c04d1166bfb7e632f544613356e688d64efd60732966b7cdc35b6432cb',
     RENDER_PENDING_COPY: '2cdbb649da6b41105dbcf1065241bfc38f1143f7e2415f88dcdfdb711bd28d01',
 }
 TRACE_CONNECTIONS = {
@@ -442,7 +457,7 @@ def review_wet_fabric_clear(reports):
     return {key: value for key, (_, value) in paths.items()}
 
 
-def review_reports(reports, gdrom=False, *, wet=False):
+def review_reports(reports, gdrom=False, *, wet=False, fabric_clear_copy_timing=None):
     loads = {name: set() for name in RELEASES}
     for name, source, target in report_rows(reports, 'loads.tsv', 3):
         gdrom_load = (gdrom and name == 'fabric' and
@@ -459,6 +474,15 @@ def review_reports(reports, gdrom=False, *, wet=False):
     endpoints = {name: set() for name in (*RELEASES, 'bank_b')}
     seen, minimum = set(), {}
     wave_paths = review_wet_fabric_clear(reports) if wet else {}
+    wave_clocks = dict(WAVE_CLEAR_CLOCKS)
+    if fabric_clear_copy_timing is not None:
+        expected = {(corner, kind) for corner in video_outputs.MODELS for kind in ('recovery', 'removal')}
+        require(wet and set(fabric_clear_copy_timing) == {f'{corner}/{kind}' for corner, kind in expected},
+                'incomplete authenticated fabric clear replica timing')
+        wave_paths.update({(corner, kind, wet_reset.F_COPY):
+                           a.number(fabric_clear_copy_timing[f'{corner}/{kind}'], 'fabric clear replica ' + kind)
+                           for corner, kind in expected})
+        wave_clocks[wet_reset.F_COPY] = BUS
     wave_seen = set()
     for model, name, kind, source, target, slack, launch, latch in report_rows(reports, 'paths.tsv', 8):
         key = model, name, kind, target
@@ -468,7 +492,7 @@ def review_reports(reports, gdrom=False, *, wet=False):
                     launch == latch == BUS, 'unexpected Bank B hard-IP path')
         else:
             wave_key = model, kind, target
-            wave_clear = name == 'fabric' and latch == WAVE_CLEAR_CLOCKS.get(target) and wave_key in wave_paths
+            wave_clear = name == 'fabric' and latch == wave_clocks.get(target) and wave_key in wave_paths
             require(name in RELEASES and kind in ('recovery', 'removal') and source == RELEASES[name][0] and
                     launch == RELEASES[name][2] and target in loads[name] and
                     (latch == launch or (name == 'hdmi_config' and latch == 'adv7513_config' and
@@ -800,12 +824,17 @@ def verify_trace_connection(neighbors, source, sink, replicated_captures):
         verify_trace_guard(neighbors, source)
 
 
-def verify_fitted_connections(reports, endpoints, mux_grants, trace_buses=()):
+def pvr_connections(wet):
+    return PVR_CONNECTIONS | WET_PVR_CONNECTIONS if wet else PVR_CONNECTIONS
+
+
+def verify_fitted_connections(reports, endpoints, mux_grants, trace_buses=(), *, wet=False):
     # Pair timing covers only the named PVR or trace connection and its required
     # synchronizer stages. Other registers sharing a fanout are not eligible.
     timed = {}
     links, trace_pairs = set(), set()
     stage_pairs = {pair for trace in TRACE_CONNECTIONS for pair in trace_stages(*trace)}
+    pvr_pairs = pvr_connections(wet)
     for line in (reports / 'pvr-connection-timing.tsv').read_text().splitlines():
         row = line.split('\t')
         require(len(row) == 7, 'malformed exact PVR connection timing')
@@ -813,8 +842,8 @@ def verify_fitted_connections(reports, endpoints, mux_grants, trace_buses=()):
         pair = source, sink
         require(corner in video_outputs.MODELS and kind in ('setup', 'hold') and launch == latch == BUS,
                 'unreviewed fitted connection clock or corner')
-        if pair in PVR_CONNECTIONS:
-            direction = PVR_CONNECTIONS[pair]
+        if pair in pvr_pairs:
+            direction = pvr_pairs[pair]
             target, peer = (source, sink) if direction == '-from' else (sink, source)
             require(target in endpoints, 'exact PVR connection has no nominated endpoint')
             links.add((target, direction, peer))
@@ -865,6 +894,13 @@ def verify_fitted_connections(reports, endpoints, mux_grants, trace_buses=()):
             verify_capture_inputs(neighbors, sink)
             require(neighbors.get((sink, 'OUT')) == {TRACE_SCOPE + 'host_readdata[16]'},
                     'AICA PVR-valid sample feeds a different load')
+        elif sink == AICA_SYSTEM_RVALID:
+            # Streamed reply valid reads from DONE through stream_taken,
+            # ORed with registered single_rvalid. The fitted sample must
+            # retain the full data/enable cone and feed only its host bit.
+            verify_capture_inputs(neighbors, sink)
+            require(neighbors.get((sink, 'OUT')) == {AICA_SYSTEM_RVALID_HOST},
+                    'system read-valid sample feeds a non-diagnostic load')
         elif sink == PVR_ROW_BIT:
             # Both client addresses reach the shared PVR bus. Only a granted
             # framebuffer burst captures its address in row_group.
@@ -886,7 +922,7 @@ def verify_fitted_connections(reports, endpoints, mux_grants, trace_buses=()):
     return links, trace_pairs, verify_channel_owner(neighbors, endpoints)
 
 
-def verify_pvr_tension(reports, endpoints, mux_grants=None, c2_links=(), connections=(), owner_copy=False):
+def verify_pvr_tension(reports, endpoints, mux_grants=None, c2_links=(), connections=(), owner_copy=False, *, wet=False):
     # Each fitted advisory must have setup and hold in both directions at
     # every corner. The only other clock pair is the related SH-4 issue
     # clock into the named bus-side DMA captures. Never accept a cut or
@@ -902,6 +938,7 @@ def verify_pvr_tension(reports, endpoints, mux_grants=None, c2_links=(), connect
     used_c2_links = set()
     used_connections = set()
     minimum = {}
+    pvr_pairs = pvr_connections(wet)
     for line in (reports / 'pvr-tension.tsv').read_text().splitlines():
         row = line.split('\t')
         require(len(row) == 9, 'malformed PVR bus path')
@@ -920,7 +957,7 @@ def verify_pvr_tension(reports, endpoints, mux_grants=None, c2_links=(), connect
         require(same_bus or timed_issue, 'unexpected PVR bus clock pair')
         peer = sink if direction == '-from' else source
         link = target, direction, peer
-        proved_connection = link in connections and PVR_CONNECTIONS.get((source, sink)) == direction
+        proved_connection = link in connections and pvr_pairs.get((source, sink)) == direction
         if proved_connection:
             require(same_bus, 'reviewed PVR connection leaves the Holly clock')
             used_connections.add(link)
@@ -1242,7 +1279,7 @@ def signoff_command(tool, project, reports, pvr, trace_buses, *, wet=False):
     aliases = [target for target in pvr if PVR_MUX_ALIAS.fullmatch(target)]
     trace_banks = [field for bus in trace_buses for field in (bus, str(TRACE_SNAPSHOT_BUSES[bus][1]))]
     pairs = []
-    for (source, sink), direction in PVR_CONNECTIONS.items():
+    for (source, sink), direction in pvr_connections(wet).items():
         target = source if direction == '-from' else sink
         if target in pvr:
             pairs.extend((target, source, sink, 'none'))
@@ -1387,13 +1424,17 @@ def verify(directory, review):
             all(p.is_file() and not p.is_symlink() for p in reports.iterdir()) and
             receipt['reports_sha256'] == {name: a.sha(reports / name) for name in names}, 'changed fitted reports')
     gdrom = 'gdrom_reset_derivation_sha256' in receipt['bindings']
-    loads, timing = review_reports(reports, gdrom, wet=wet)
+    wet_proofs = verify_wet(directory, output, tool, receipt['wet_receipts_sha256']) if wet else {}
+    replica = wet_proofs['reset-roles'].get('fabric_clear_replica') if wet else None
+    replica_clear_timing = replica['fabric_clear_slack_ns'] if replica is not None else None
+    loads, timing = review_reports(reports, gdrom, wet=wet, fabric_clear_copy_timing=replica_clear_timing)
     require(report_rows(reports, 'bank-b-ready.tsv', 2) == [[CAL_META, CAL_READY]],
             'Bank B calibration first stage does not feed exactly one second stage')
     mux_grants = verify_pvr_mux_cones(reports, pvr)
     c2_links = verify_pvr_c2_cones(reports, pvr)
-    connections, trace_connections, owner_copy = verify_fitted_connections(reports, pvr, mux_grants, trace_buses)
-    pvr_timing = verify_pvr_tension(reports, pvr, mux_grants, c2_links, connections, owner_copy)
+    connections, trace_connections, owner_copy = verify_fitted_connections(
+        reports, pvr, mux_grants, trace_buses, wet=wet)
+    pvr_timing = verify_pvr_tension(reports, pvr, mux_grants, c2_links, connections, owner_copy, wet=wet)
     trace_timing = verify_trace_snapshot_buses(reports, trace_buses, trace_connections)
     trace_sources = {source for source, _ in trace_connections}
     witnessed_sources = {}
@@ -1405,15 +1446,18 @@ def verify(directory, review):
         witnessed_sources.update(EMIF_READY_SOURCES | TRACE_WRITE_SOURCES | REPLICATED_TRACE_SOURCES)
     if (PVR_TRANSFER_STATE, '-from', AICA_PVR_VALID) in connections:
         witnessed_sources.update(AICA_VALID_SOURCES)
+    if (VRAM_DONE, '-from', AICA_SYSTEM_RVALID) in connections:
+        witnessed_sources.update(AICA_SYSTEM_RVALID_SOURCES)
     for tree in (Path(directory), output / 'project-inputs'):
         for name, digest in witnessed_sources.items():
             verify_reviewed_source(tree / 'combined/hps/project', name, digest)
-    wet_proofs = verify_wet(directory, output, tool, receipt['wet_receipts_sha256']) if wet else {}
     wet_endpoints = set()
     if wet:
         wet_endpoints.update((wet_reset.P, wet_reset.WR, wet_reset.F, wet_proofs['pvr-reset']['role']))
         if 'wide_pending_replica' in wet_proofs['reset-roles']:
             wet_endpoints.add(wet_reset.PD)
+        if replica is not None:
+            wet_endpoints.add(wet_reset.F_COPY)
     findings = review_findings(drc, loads, pvr_timing, wet_endpoints=wet_endpoints)
     if wet:
         wet_row = wet_proofs['mix-routes']['advisory']
