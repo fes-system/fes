@@ -48,6 +48,34 @@ module fes_holly_bin_tb;
         if (edit) ram[edited_word] <= edit_data;
     end
     fes_holly_bin dut (.*);
+    // Boundary regression: inspect accepted external scene transactions,
+    // not the DUT's internal address expression. The existing small RAM
+    // aliases addresses, so all 4096 INIT_TILE writes must also be checked.
+    bit boundary_init_watch = 0, boundary_walk_watch = 0;
+    int boundary_init_count = 0, boundary_step = 0;
+    int boundary_walk_count = 0, boundary_append_count = 0;
+    logic [22:0] boundary_base = 0, boundary_head = 0;
+    // The testbench samples these counters on falling edges.
+    /* verilator lint_off BLKSEQ */
+    always @(posedge clk) if (!reset && valid && ready) begin
+        if (boundary_init_watch && dut.state == dut.INIT_TILE) begin
+            assert (address == 23'(int'(boundary_base) + boundary_init_count*boundary_step))
+                else $fatal(1,"tile init address %h count %0d base %h step %0d",address,boundary_init_count,boundary_base,boundary_step);
+            assert (write && wdata == 32'hf0000000);
+            boundary_init_count = boundary_init_count + 1;
+        end
+        if (boundary_walk_watch && dut.state == dut.WALK) begin
+            assert (!write && address == boundary_head)
+                else $fatal(1,"tile walk address %h expected %h",address,boundary_head);
+            boundary_walk_count = boundary_walk_count + 1;
+        end
+        if (boundary_walk_watch && dut.state == dut.APPEND) begin
+            assert (write && address == boundary_head)
+                else $fatal(1,"tile append address %h expected %h",address,boundary_head);
+            boundary_append_count = boundary_append_count + 1;
+        end
+    end
+    /* verilator lint_on BLKSEQ */
     task automatic submit;
         strip_valid=1;
         do @(negedge clk); while (!strip_ready && !fault);
@@ -257,6 +285,62 @@ module fes_holly_bin_tb;
         for (int i=0;i<8;i++) submit();
         assert (!fault && !dut.trusted);
     endtask
+    task automatic check_boundary_sizes;
+        // Each enabled list code has one full 64x64 initialization. Rotate
+        // list and size on continuation so block_size_shift must recapture.
+        for (int first_code=1; first_code<=3; first_code++) begin
+            int second_code, index, before_itp;
+            second_code = first_code == 3 ? 1 : first_code + 1;
+            reset=1; @(negedge clk); reset=0;
+            list=0; strip_size=3; textured=0; shadow=0; user_clip_mode=0;
+            finite_vertex='1; clip_x=63; clip_y=63;
+            vx='0; vy='0;
+            vx[0]=16'd32264; vx[1]=16'd32280; vx[2]=16'd32264;
+            vy[0]=16'd32264; vy[1]=16'd32264; vy[2]=16'd32280;
+            isp_base='h400; isp_limit='hfff; ol_limit='h2fffff; opb_init='h210000;
+            ol_base='h100000; alloc=21'(first_code);
+            boundary_base=ol_base; boundary_step=16 << first_code; boundary_init_count=0; boundary_init_watch=1;
+            // Interrupt an in-progress initialization with reset, then start
+            // again and require all addresses to be regenerated from zero.
+            init=1; @(negedge clk); init=0;
+            do @(negedge clk); while (boundary_init_count < 17 && !fault);
+            assert (!fault && boundary_init_count >= 17);
+            boundary_init_watch=0; reset=1; @(negedge clk); reset=0;
+            assert (idle && !valid);
+            boundary_init_count=0; boundary_init_watch=1;
+            init=1; @(negedge clk); init=0;
+            do @(negedge clk); while (!idle && !fault);
+            boundary_init_watch=0;
+            assert (!fault && boundary_init_count==4096)
+                else $fatal(1,"first init count %0d code %0d",boundary_init_count,first_code);
+            index=63*64+63;
+            boundary_head=23'(int'(ol_base)+index*boundary_step);
+            boundary_walk_count=0; boundary_append_count=0; boundary_walk_watch=1;
+            before_itp=int'(itp);
+            submit();
+            boundary_walk_watch=0;
+            assert (!fault && boundary_walk_count==1 && boundary_append_count==1 &&
+                    ram[boundary_head[12:2]] == (32'h40200000 | 32'(before_itp >> 2)))
+                else $fatal(1,"first boundary walk/append missing code %0d",first_code);
+            // Continue with new list base and a different allocation size.
+            ol_base='h180000; list=2; alloc=21'(second_code << 8);
+            boundary_base=ol_base; boundary_step=16 << second_code; boundary_init_count=0; boundary_init_watch=1;
+            continuation=1; @(negedge clk); continuation=0;
+            do @(negedge clk); while (!idle && !fault);
+            boundary_init_watch=0;
+            assert (!fault && boundary_init_count==4096)
+                else $fatal(1,"continued init count %0d code %0d",boundary_init_count,second_code);
+            boundary_head=23'(int'(ol_base)+index*boundary_step);
+            boundary_walk_count=0; boundary_append_count=0; boundary_walk_watch=1;
+            before_itp=int'(itp);
+            submit();
+            boundary_walk_watch=0;
+            assert (!fault && boundary_walk_count==1 && boundary_append_count==1 &&
+                    ram[boundary_head[12:2]] == (32'h40200000 | 32'(before_itp >> 2)))
+                else $fatal(1,"continued boundary walk/append missing code %0d",second_code);
+            $display("Boundary PASS: code %0d -> %0d, 4096 + 4096 init writes, reset interruption, max-tile WALK + APPEND each", first_code, second_code);
+        end
+    endtask
     initial begin
         repeat (3) @(negedge clk);
         reset=0;
@@ -275,6 +359,7 @@ module fes_holly_bin_tb;
         check_tail_collision();
         check_allocation_overlap(0);
         check_allocation_overlap(1);
+        check_boundary_sizes();
         $display("Native ISP words, OPB links, clipping, finite masks, modifiers and bounded strip walks PASS");
         $finish;
     end
