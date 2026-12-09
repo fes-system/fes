@@ -52,6 +52,9 @@ module pcp5_at_memory #(
     // Its translation and cache lookup start now. The request itself, and
     // any store data, still arrive on the handshake above.
     input logic cpu_announce, cpu_announce_write,
+    // The announcement on this clock is void: its transfer will not be
+    // requested. Its address may still be the one read on this clock.
+    input logic cpu_announce_void,
     input logic [31:0] cpu_announce_addr,
     input logic [3:0] cpu_announce_be,
     // An announced transfer may name a second of its kind in its own line,
@@ -142,7 +145,10 @@ module pcp5_at_memory #(
     // An announcement arrives only as its owner's previous transfer, if
     // any, completes. The store data of an announced request is taken from
     // the handshake on its first clock and held from then on.
-    wire capture_announced = paging && !hold && cpu_announce;
+    wire capture_announced = paging && !hold && cpu_announce && !cpu_announce_void;
+    // What is read on this clock is chosen before the announcement is known
+    // to stand. A read for a void announcement answers no one.
+    wire read_announced = paging && !hold && cpu_announce;
     // Page-offset bits are common to a linear address and its physical line.
     // An announced store that shares them with no instruction line held or
     // arriving, on any clock up to its grant, is acknowledged once the write
@@ -547,7 +553,7 @@ module pcp5_at_memory #(
     // request pending, only a request presented on this clock can use the
     // read, so the address on the handshake is read whether or not it is
     // valid.
-    wire [31:0] lookup_addr = capture_announced || read_returning ? predicted_announced :
+    wire [31:0] lookup_addr = read_announced || read_returning ? predicted_announced :
         phase != AVAILABLE ? pa :
         take_dma ? {8'd0,dma_addr} :
         walker_valid ? physical(walker_addr,a20m) :

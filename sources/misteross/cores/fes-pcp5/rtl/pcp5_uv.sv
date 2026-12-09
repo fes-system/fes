@@ -42,6 +42,9 @@ module pcp5_uv #(
     // The transfer of the packet entering execute on this edge. The same
     // request follows on the mem_* handshake from the next clock.
     output logic announce, announce_write,
+    // The announcing packet is entering behind a branch that resolves the
+    // other way on this clock, so its transfer will never be requested.
+    output logic announce_void,
     output logic [31:0] announce_addr,
     output logic [3:0] announce_be,
     // The announced transfer has a second of its kind in the same
@@ -796,9 +799,11 @@ module pcp5_uv #(
         // One instruction of a packet has a memory operand. Whether V joins
         // the packet decides if its operand is used, not which address is sent.
         dm = u.memory ? u : v;
-        // A packet entering behind an unresolved branch may yet be wrong.
-        // Its transfer is requested only by the handshake, once it is not.
-        announce = enter && !stack_limit && (u.memory || memory_in_v) && !(x_valid && x_predicted);
+        // A packet entering behind a branch that resolves on this clock is
+        // announced as any other, and the announcement is void if the
+        // branch resolves against the prediction decode followed.
+        announce = enter && !stack_limit && (u.memory || memory_in_v);
+        announce_void = mispredict;
         announce_write = dm.store;
         announce_addr = u.memory ? u_addr : v_addr;
         announce_be = (dm.byte_size || dm.byte_src) ? 4'b0001 :

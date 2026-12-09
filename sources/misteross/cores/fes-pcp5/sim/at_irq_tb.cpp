@@ -571,6 +571,54 @@ void paged_packet_branch(bool taken, bool split) {
           "fast paged branch paired incorrectly or executed a stale fall-through packet");
 }
 
+// A load entering behind a branch that resolves as predicted is announced
+// with it, so it completes on its own clock.
+void paged_load_behind_branch() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000, passes=6;
+    paged_packet_entry(m,start);
+    m.put(start,{0xbe,0,0x70,0,0,0xb9,passes,0,0,0,      // MOV ESI,7000h; MOV ECX,passes
+                 0x49,0x74,0x05,                          // DEC ECX; JZ done
+                 0x8b,0x06,0x43,0xeb,0xf8,                // MOV EAX,[ESI]; INC EBX; JMP loop
+                 0xf4});
+    m.put_dword(0x7000,0x5a5a1234);
+    m.until([&]{return m.cpu.pc==start;});
+    std::vector<unsigned> retired_at;
+    for (unsigned clock=0;clock<400 && !m.cpu.stopped;++clock) {
+        m.tick();
+        for (unsigned n=0;n<m.cpu.retire_count;++n) retired_at.push_back(clock);
+    }
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && retired_at.size()==2+5*(passes-1)+2 &&
+          m.reg(0)==0x5a5a1234 && m.reg(3)==passes-1,"loads behind a branch retired the wrong instructions");
+    // The fourth pass: its branch, then the load and its neighbour.
+    const unsigned branch=2+5*3+1;
+    std::cout<<"load behind a branch: "<<retired_at[branch+1]-retired_at[branch]<<" clock(s)\n";
+    check(retired_at[branch+1]-retired_at[branch]==1,"a load behind a correctly predicted branch waited a clock");
+}
+// A load behind a branch that resolves the other way is never requested:
+// the page it names keeps a clear accessed bit.
+void paged_load_behind_mispredict(unsigned pad) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000;
+    paged_packet_entry(m,start);
+    m.put_dword(0xa020,0x8003);                          // linear 8000h: present, never accessed
+    std::vector<uint8_t> code={0xbe,0,0x80,0,0,0xbf,0,0x70,0,0}; // MOV ESI,8000h; MOV EDI,7000h
+    for (unsigned n=0;n<pad;++n) code.push_back(0x90);
+    code.insert(code.end(),{0x8b,0x17,                   // MOV EDX,[EDI]
+                            0x85,0xc0,0x74,0x03,         // TEST EAX,EAX; JZ over (taken, predicted not)
+                            0x8b,0x1e,0xf4,              // MOV EBX,[ESI]; HLT
+                            0x8b,0x0f,0xf4});            // over: MOV ECX,[EDI]; HLT
+    std::copy(code.begin(),code.end(),m.ram.begin()+start);
+    m.put_dword(0x7000,0x600d600d);
+    m.put_dword(0x8000,0xbadbadba);
+    for (unsigned clock=0;clock<600 && !m.cpu.stopped;++clock) m.tick();
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && m.cpu.pc==start+code.size()-1 && m.reg(1)==0x600d600d &&
+          m.reg(2)==0x600d600d && m.reg(3)==0 && m.dword(0xa020)==0x8003,
+          "a load behind a mispredicted branch was requested or the taken path was lost");
+}
+
 void paged_packet_branch_page_end(bool taken) {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
@@ -2624,6 +2672,8 @@ int main() {
         paged_packet_push_pairs();
         paged_packet_redirect_crossing();
         paged_target_stores();
+        paged_load_behind_branch();
+        for (unsigned pad=0;pad<4;++pad) paged_load_behind_mispredict(pad);
         paged_straddling_transfers();
         paged_packet_line_crossing();
         x87_instruction_clocks();

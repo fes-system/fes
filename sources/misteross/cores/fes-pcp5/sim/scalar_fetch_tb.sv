@@ -53,7 +53,7 @@ module scalar_fetch_tb;
         .insn_window,.insn_extent,.insn_any,.insn_full,.insn_locked,.insn_held_count,
         .insn_arriving_head,.insn_arriving_ahead,.insn_arriving_line,
         .front_block,.fetch_invalidate(store_pulse || snoop),
-        .mem_valid,.mem_write(),.mem_addr,.mem_wdata(),.mem_be(),.mem_span(),.mem_announce(),.mem_announce_write(),.mem_announce_addr(),.mem_announce_be(),.mem_announce_pair(),.mem_announce_second(),.mem_second_wdata(),.mem_pair_done(1'b0),.mem_second_rdata(32'd0),.mem_ready,.mem_late_ready(mem_ready),.mem_fault(1'b0),
+        .mem_valid,.mem_write(),.mem_addr,.mem_wdata(),.mem_be(),.mem_span(),.mem_announce(),.mem_announce_void(),.mem_announce_write(),.mem_announce_addr(),.mem_announce_be(),.mem_announce_pair(),.mem_announce_second(),.mem_second_wdata(),.mem_pair_done(1'b0),.mem_second_rdata(32'd0),.mem_ready,.mem_late_ready(mem_ready),.mem_fault(1'b0),
         .fetch_exception(1'b0),.fault_linear(32'd0),.fault_code(4'd0),
         .mem_rdata(32'h5678),.mem_late_rdata(32'h5678),.io_valid,.io_write,.io_port(port),.io_size(),.io_wdata(),.io_ready,.io_rdata(32'd0),
         .stopped,.flat_active(),.boundary(),.stop_reason(),.retire_count(retired),

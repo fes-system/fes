@@ -38,7 +38,7 @@ module pcp5_system_exec (
     output logic [3:0] mem_be,
     output logic [6:0] mem_span,
     // A flat integer transfer one clock before its mem_valid.
-    output logic mem_announce, mem_announce_write,
+    output logic mem_announce, mem_announce_write, mem_announce_void,
     output logic [31:0] mem_announce_addr,
     output logic [3:0] mem_announce_be,
     output logic mem_announce_pair,
@@ -531,7 +531,7 @@ module pcp5_system_exec (
         .insn_count(allow_fast_head && !shadow_packet ? fast_count : 5'd0),.fp_decode_count,
         .packet_admit(front_visible && allow_fast_head && !shadow_packet),.fetch_required(flat_need),.fetch_target_valid(flat_target_valid),.fetch_target,.pc(flat_fetch),.commit_pc(flat_commit),
         .mem_valid(flat_mem),.mem_write(flat_store),.mem_addr(flat_addr),.mem_wdata(flat_wdata),.mem_be(flat_be),.mem_span(flat_span),
-        .mem_announce(flat_announce),.mem_announce_write,.mem_announce_addr(flat_announce_addr),.mem_announce_be,
+.mem_announce(flat_announce),.mem_announce_void,.mem_announce_write,.mem_announce_addr(flat_announce_addr),.mem_announce_be,
         .mem_announce_pair(flat_announce_pair),.mem_announce_second,.mem_second_wdata,.mem_pair_done,.mem_second_rdata,
         .mem_ready(mem_ready || bounded_operand_fault),.mem_fault(mem_fault || bounded_operand_fault),
         .mem_late_ready(mem_late_ready || bounded_operand_fault),.mem_late_rdata,

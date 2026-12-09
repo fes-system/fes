@@ -61,6 +61,8 @@ module pcp5_exec #(
     output logic [6:0] mem_span,
     // The integer transfer that the mem_* handshake requests from the next clock.
     output logic mem_announce, mem_announce_write,
+    // The announced transfer is not to be captured: it will not be requested.
+    output logic mem_announce_void,
     output logic [31:0] mem_announce_addr,
     output logic [3:0] mem_announce_be,
     // The announced load has a second at mem_announce_second of its line.
@@ -456,7 +458,7 @@ module pcp5_exec #(
     assign mem_be = movs_active || operand_request ? 4'hf : fp_head ? fp_beat_be : uv_be;
     // The integer pipes are empty for the whole of a string admission, so
     // registered state alone selects its announcements.
-    logic uv_announce, uv_announce_write, uv_announce_pair;
+    logic uv_announce, uv_announce_write, uv_announce_pair, uv_announce_void;
     logic [3:0] uv_announce_second;
     logic [31:0] uv_second_data;
     logic [31:0] uv_announce_addr;
@@ -471,6 +473,7 @@ module pcp5_exec #(
     wire [31:0] held_announce_addr = !movs_active ? operand_next : movs_announce_write ? movs_dest : movs_source;
     wire x87_head = fp_geometry.present && fp_geometry.x87_opcode;
     assign mem_announce = movs_active ? movs_announce : queue_announce || uv_announce;
+    assign mem_announce_void = !movs_active && !queue_announce && uv_announce_void;
     assign mem_announce_write = movs_active ? movs_announce_write :
                                 !announce_held && !x87_head && uv_announce_write;
     assign mem_announce_addr = announce_held ? held_announce_addr : x87_head ? addr : uv_announce_addr;
@@ -612,7 +615,7 @@ module pcp5_exec #(
         .insn_count(fp_head || movs_head || scalar_active || queue_busy ? 5'd0 : insn_count), .registered_u_length,
         .packet_finish(uv_finish), .packet_pair(uv_pair), .fetch_required(uv_fetch_required), .fetch_target_valid, .fetch_target, .mem_valid(uv_mem_valid), .mem_write(uv_mem_write),
         .mem_addr(uv_addr), .mem_wdata(uv_data), .mem_be(uv_be),
-        .announce(uv_announce), .announce_write(uv_announce_write),
+        .announce(uv_announce), .announce_write(uv_announce_write), .announce_void(uv_announce_void),
         .announce_addr(uv_announce_addr), .announce_be(uv_announce_be),
         .announce_pair(uv_announce_pair), .announce_second(uv_announce_second), .mem_second_wdata(uv_second_data),
         .mem_pair_done, .mem_second_rdata,
