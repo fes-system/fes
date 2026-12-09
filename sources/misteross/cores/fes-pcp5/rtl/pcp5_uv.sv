@@ -613,7 +613,7 @@ module pcp5_uv #(
     decoded_t ds;
     logic [4:0] v_available;
     logic [2:0] ud, vd, xud, xvd;
-    logic [31:0] vpc, nextpc, u_addr, v_addr, v_fallthrough, stack_next;
+    logic [31:0] vpc, nextpc, u_addr, v_addr, v_fallthrough, stack_next, stack_base;
     logic [7:0] reads;
     // The packet in execute ends on this clock. A resolving control transfer
     // supplies pc on that edge, so decode restarts one clock later.
@@ -699,9 +699,14 @@ module pcp5_uv #(
         push_dual = pair_eligible && push_pair && u_addr[3:0] >= 4 && settled && !patches_v;
         dual = (pair_eligible && load_pair && one_line && settled) || pop_dual || push_dual;
         paired = pair_eligible && !patches_v && (!(load_pair || pop_pair || push_pair) || dual);
-        stack_limit = stack_issue && (u.stack_access ? u_addr : v_addr) > 32'hffff_fffc;
-        stack_next = ds.store ? (u.stack_access ? u_addr : v_addr) - (push_dual ? 32'd4 : 32'd0) :
-                     (u.stack_access ? u_addr : v_addr) + (pop_dual ? 32'd8 : 32'd4) +
+        // A stack transfer is at ESP, four below it, or at EBP for LEAVE. Its
+        // limit check and the ESP it leaves come from those registers
+        // rather than from the address adder.
+        stack_base = ds.op == LEAVE_FRAME ? agu_gpr[5] : d_esp;
+        stack_limit = stack_issue && (ds.store ? stack_base >= 32'd1 && stack_base <= 32'd3 :
+                                                 stack_base > 32'hffff_fffc);
+        stack_next = ds.store ? (push_dual ? stack_base - 32'd8 : stack_base - 32'd4) :
+                     (pop_dual ? stack_base + 32'd8 : stack_base + 32'd4) +
                      (u.op == RET_NEAR ? u.imm : 0);
         // Returns and indirect transfers resolve in execute, and pc holds at
         // such a packet until it commits. A conditional branch is predicted

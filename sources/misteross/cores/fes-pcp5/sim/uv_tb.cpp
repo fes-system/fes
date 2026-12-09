@@ -477,6 +477,11 @@ static void stack_pairs() {
     wrap.step(); wrap.step();
     check(wrap.cpu.stop_reason==2 && wrap.cpu.pc==7 && wrap.reg(1)==1 && wrap.reg(4)==1 && !wrap.writes,
           "stack limit of a PUSH in V");
+    // A POP whose dword crosses the end of the segment stops the same way.
+    Machine top({0xbc,0xfe,0xff,0xff,0xff, 0x90, 0x41, 0x5b, 0xf4});
+    top.step(); top.step();
+    check(top.cpu.stop_reason==2 && top.cpu.pc==7 && top.reg(1)==1 && top.reg(4)==0xfffffffe && !top.cpu.mem_valid,
+          "stack limit of a POP in V");
 }
 
 static void stack_restart() {
