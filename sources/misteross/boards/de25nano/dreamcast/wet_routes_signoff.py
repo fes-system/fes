@@ -19,8 +19,13 @@ ROLES = ("wet_routes", "frame_routes", "accepted_routes")
 NAMES = {role: {f"{W}{role}[{lane}][{bit}]" for lane in range(16) for bit in range(9)} for role in ROLES}
 ROLE_BY_NAME = {name: role for role, names in NAMES.items() for name in names}
 BUS = W + "wet_routes"
-POLICY = "de25-wet-route-epoch-v1"
-REPORTS = ("paths.tsv", "register-cones.tsv", "register-inventory.tsv")
+POLICY = "de25-wet-route-epoch-v2"
+REPORTS = ("paths.tsv", "register-cones.tsv", "register-inventory.tsv", "mixer-cmp.tsv")
+IDLE = A + "dry_audio.with_dsp_voice.mixer|state.IDLE"
+COPY_LEAVES = frozenset({A + "data[2]", A + "data[8]", A + "data[10]",
+                         A + "lanes[1]", A + "write_access", IDLE})
+COPY = "~DUPLICATE"
+HOLLY_PLL = "dreamcast_guest|fabric_pll|machine_pll|tennm_ph2_iopll"
 NATIVE_DRC = "output_files/golden_top.tq.drc.signoff.rpt"
 COLUMNS = ["Bus Name", "Recommended Pipelining Stage Adjustment",
            "Minimum Average Slack of One Bit Across Bus", "Bus Width", "Waived"]
@@ -70,6 +75,61 @@ def split_flp_rows(drc):
     return [row for row in rows if row[0] != BUS], wet
 
 
+def input_role(cone, root, family, copies):
+    # Never strip an arbitrary fitted suffix. Each family must select exactly
+    # the requested logical bit, or the one named replica proved below.
+    leaves = {term for term in cone if term.startswith(family)}
+    if leaves == {root}:
+        return
+    need(root in COPY_LEAVES and leaves == {root + COPY}, "MMIO or sample route's fitted source differs")
+    copies.add(root)
+
+
+def inspect_copies(path, required):
+    """Prove each used literal copy has the same physical FF drivers and polarities."""
+    cells, inputs = {}, defaultdict(dict)
+    with path.open(newline="") as stream:
+        for row in csv.reader(stream, delimiter="\t"):
+            need(len(row) >= 3, "malformed physical mixer row")
+            kind, role, name, *fields = row
+            need(role in required and name in (role, role + COPY), "unexpected physical mixer register")
+            if kind == "REG":
+                need(len(fields) == 3 and name not in cells, "duplicate or malformed physical mixer register")
+                atom, primitive, site = fields
+                need(primitive == "FF" and atom.isdecimal() and re.fullmatch(r"FF_X\d+_Y\d+_N\d+", site),
+                     "physical mixer source is not an exact fitted FF")
+                cells[name] = atom, site
+            else:
+                need(kind == "IN" and len(fields) == 10 and name in cells, "malformed physical mixer FF input")
+                port, function, literal, gnd, vcc, invert, driver, output, driver_name, signal = fields
+                need(port.isdecimal() and function and port not in inputs[name] and
+                     all(flag in ("0", "1") for flag in (gnd, vcc, invert)) and (gnd, vcc) != ("1", "1"),
+                     "invalid or duplicate physical mixer FF port")
+                driven = driver.isdecimal() and output.isdecimal() and bool(driver_name and signal)
+                need(driven or not (driver or output or driver_name or signal), "partial physical mixer FF driver")
+                inputs[name][port] = function, literal, gnd, vcc, invert, driver, output, driver_name, signal
+    inventory = {name for role in required for name in (role, role + COPY)}
+    need(set(cells) == set(inputs) == inventory and all(len({cell[i] for cell in cells.values()}) == len(cells)
+                                                        for i in (0, 1)),
+         "incomplete or shared physical mixer FF inventory")
+    for role in required:
+        # Fitter port numbers may differ across copies. Compare the entire
+        # function and literal identity, not just a transitive set of inputs.
+        def by_function(name):
+            values = {(entry[0], entry[1]): entry[2:] for entry in inputs[name].values()}
+            need(len(values) == len(inputs[name]), "ambiguous physical mixer pin function")
+            return values
+
+        original, clone = by_function(role), by_function(role + COPY)
+        need(original == clone, "mixer FF replica has different physical inputs")
+        clocks = [value for (function, _), value in original.items() if function == "CLK"]
+        data = [value for (function, _), value in original.items() if function == "D"]
+        need(len(clocks) == len(data) == 1 and clocks[0][:3] == ("0", "0", "0") and
+             clocks[0][-2:] == (HOLLY_PLL, HOLLY_PLL + "~O_OUT_CLK1") and bool(data[0][3]),
+             "mixer FF replica lacks the exact Holly clock or a physical data driver")
+    return sorted(role + COPY for role in required)
+
+
 def inspect(directory):
     """Verify all 432 exact registers/mappings and 2,304 timed associations."""
     inv = list(tsv(directory/"register-inventory.tsv", ["role", "register", "clocks"]))
@@ -84,6 +144,7 @@ def inspect(directory):
          "missing fitted cone")
 
     pairs = {"mmio_to_frame": set(), "frame_to_accepted": set()}
+    copies = set()
     for lane in range(16):
         for bit in range(9):
             ending = f"[{lane}][{bit}]"
@@ -93,16 +154,18 @@ def inspect(directory):
             for name, previous in ((f,w),(a,f)):
                 need({peer for peer in cone[name,"from"] if peer.startswith(tuple(W+role for role in ROLES))} == {previous},
                      "snapshot is driven by another epoch or lane")
-            source_data = f"{A}data[{bit if bit<5 else bit+3}]" + ("~DUPLICATE" if bit==7 else "")
-            lb = A+("lanes[0]" if bit<5 else "lanes[1]~DUPLICATE")
-            need({source_data, lb, A+"write_access", A+"state.REGISTERS"} <= cone[w,"from"] and
-                 {x for x in cone[w,"from"] if x.startswith(A+"data[")} == {source_data} and
-                 {x for x in cone[w,"from"] if x.startswith(A+"lanes[")} == {lb}, "MMIO route bit's fitted source differs")
-            need(A+"dry_audio.with_dsp_voice.mixer|state.IDLE~DUPLICATE" in cone[f,"from"] and
+            source_data = f"{A}data[{bit if bit<5 else bit+3}]"
+            byte = f"{A}lanes[{int(bit >= 5)}]"
+            for root, family in ((source_data, A + "data["), (byte, A + "lanes["),
+                                 (A + "write_access", A + "write_access")):
+                input_role(cone[w, "from"], root, family, copies)
+            input_role(cone[f, "from"], IDLE, IDLE, copies)
+            need(A+"state.REGISTERS" in cone[w,"from"] and
                  A+"dry_audio.with_dsp_voice.mixer|state.OUTPUT_PCM" in cone[a,"from"], "sample capture role missing")
             pairs["mmio_to_frame"].add((w,f))
             pairs["frame_to_accepted"].add((f,a))
 
+    physical_copies = inspect_copies(directory / "mixer-cmp.tsv", copies)
     timings = set()
     minima = {}
     for corner,role,kind,src,dst,fc,tc,s in tsv(directory/"paths.tsv",
@@ -118,7 +181,8 @@ def inspect(directory):
                 for kind in ("setup","hold") for src,dst in arcs}
     need(timings == expected, "incomplete fitted timing coverage")
     return dict(three_route_register_banks_bits=144, exact_route_output_mappings=432,
-                timing_rows=len(timings), path_minima_ns={"/".join(k):str(v) for k,v in sorted(minima.items())})
+                validated_source_replicas=physical_copies, timing_rows=len(timings),
+                path_minima_ns={"/".join(k):str(v) for k,v in sorted(minima.items())})
 
 
 def command(tool, project, reports):

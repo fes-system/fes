@@ -143,6 +143,10 @@ CHANNEL_OWNER_COPY = CHANNEL_OWNER + '~DUPLICATE'
 PVR_READY_WORD = re.compile(re.escape(PVR_MUX_REGION + 'word_ptr[2]') +
                             r'(?:~BLOCK_INPUT_MUX_PASSTHROUGH_X\d+_Y\d+_N\d+_I\d+_dff)?')
 FABRIC_RELEASE = GUEST + 'fabric_reset|sync_regs[1]'
+WAVE_RELEASE = GUEST + 'wave_reset|sync_regs[1]'
+WAVE_CLEAR_CLOCKS = {PVR_CONSOLE + f'wave_service|{bank}_rst[{bit}]': clock
+                     for bank, clock in (('fab', BUS), ('sd', REF)) for bit in (0, 1)}
+WAVE_CLEAR_REPORT = 'wet-fabric-clear.tsv'
 PVR_TRANSFER_STATE = PVR_MACHINE + 'pvr_dma|state.TRANSFER'
 AICA_PVR_VALID = TRACE_SCOPE + 'aica_trace|live_sample[112]'
 PVR_CONNECTIONS = {
@@ -405,7 +409,40 @@ def review_gdrom_release_copy(reports, present):
             'GD-ROM reset copy has different sources or non-FIFO loads')
 
 
-def review_reports(reports, gdrom=False):
+def review_wet_fabric_clear(reports):
+    roots, paths = {}, {}
+    for line in (reports / WAVE_CLEAR_REPORT).read_text().splitlines():
+        row = line.split('\t')
+        require(len(row) == 9, 'invalid wet fabric clear witness row')
+        role, target, clear, source, model, kind, launch, latch, delay = row
+        require(target in WAVE_CLEAR_CLOCKS and clear in {target + '|clrn', target + '|aclr'},
+                'unexpected wet fabric clear pin')
+        if role == 'fanin':
+            key = target, clear
+            terms = roots.setdefault(key, set())
+            require(not any((model, kind, launch, latch, delay)) and
+                    source in {FABRIC_RELEASE, WAVE_RELEASE} and source not in terms,
+                    'unexpected wet fabric clear root')
+            terms.add(source)
+        else:
+            key = model, kind, target
+            require(role == 'path' and model in video_outputs.MODELS and kind in ('recovery', 'removal') and
+                    source == FABRIC_RELEASE and launch == BUS and latch == WAVE_CLEAR_CLOCKS[target] and key not in paths,
+                    'unexpected exact-pin fabric reset timing row')
+            paths[key] = (clear, a.number(delay, 'wet fabric clear ' + kind))
+    if not roots and not paths:
+        return {}
+    selected = {target: clear for target, clear in roots}
+    require(len(roots) == len(WAVE_CLEAR_CLOCKS) and selected.keys() == WAVE_CLEAR_CLOCKS.keys() and
+            all(terms == {FABRIC_RELEASE, WAVE_RELEASE} for terms in roots.values()) and
+            set(paths) == {(model, kind, target) for model in video_outputs.MODELS
+                           for kind in ('recovery', 'removal') for target in WAVE_CLEAR_CLOCKS} and
+            all(clear == selected[target] for (_, _, target), (clear, _) in paths.items()),
+            'incomplete exact-pin wet fabric clear coverage')
+    return {key: value for key, (_, value) in paths.items()}
+
+
+def review_reports(reports, gdrom=False, *, wet=False):
     loads = {name: set() for name in RELEASES}
     for name, source, target in report_rows(reports, 'loads.tsv', 3):
         gdrom_load = (gdrom and name == 'fabric' and
@@ -421,6 +458,8 @@ def review_reports(reports, gdrom=False):
 
     endpoints = {name: set() for name in (*RELEASES, 'bank_b')}
     seen, minimum = set(), {}
+    wave_paths = review_wet_fabric_clear(reports) if wet else {}
+    wave_seen = set()
     for model, name, kind, source, target, slack, launch, latch in report_rows(reports, 'paths.tsv', 8):
         key = model, name, kind, target
         require(model in video_outputs.MODELS and key not in seen, 'unexpected or duplicate timing path')
@@ -428,10 +467,17 @@ def review_reports(reports, gdrom=False):
             require(kind in ('setup', 'hold') and (source, target) == (BANK_SOURCE, BANK_TARGET) and
                     launch == latch == BUS, 'unexpected Bank B hard-IP path')
         else:
+            wave_key = model, kind, target
+            wave_clear = name == 'fabric' and latch == WAVE_CLEAR_CLOCKS.get(target) and wave_key in wave_paths
             require(name in RELEASES and kind in ('recovery', 'removal') and source == RELEASES[name][0] and
                     launch == RELEASES[name][2] and target in loads[name] and
                     (latch == launch or (name == 'hdmi_config' and latch == 'adv7513_config' and
-                                         target.startswith('fes_video_inst|hdmi_config|'))), 'unexpected reset timing path')
+                                         target.startswith('fes_video_inst|hdmi_config|')) or wave_clear),
+                    'unexpected reset timing path')
+            if wave_clear:
+                require(a.number(slack, name + ' ' + kind) == wave_paths[wave_key],
+                        'exact-pin and full fabric clear timing disagree')
+                wave_seen.add(wave_key)
         seen.add(key)
         endpoints[name].add(target)
         value = a.number(slack, name + ' ' + kind)
@@ -440,7 +486,8 @@ def review_reports(reports, gdrom=False):
                 for name, targets in endpoints.items() for target in targets
                 for kind in (('setup', 'hold') if name == 'bank_b' else ('recovery', 'removal'))}
     require(all(endpoints.values()) and seen == expected, 'incomplete per-corner reset or Bank B timing')
-    fabric = endpoints['fabric']
+    require(wave_seen == set(wave_paths), 'unmatched physical fabric clear witnesses')
+    fabric = endpoints['fabric'] - {target for _, _, target in wave_seen}
     emif = {ARCH + 'lock_sync_inst|' + name for name in ('din_s1', 'dreg[0]', 'dreg[1]')}
     if gdrom:
         gdrom_local_release = GDROM_LOCAL_RELEASE | ({GDROM_RELEASE_COPY} if gdrom_copy_present else set())
@@ -1304,7 +1351,8 @@ def collect(directory, review, quartus_sta):
     require(bindings(directory) == fit and a.sha(tool) == digest, 'fit or tool changed during review')
     receipt = {'bindings': fit, 'tool_sha256': digest, 'command': command,
                'reports_sha256': {name: a.sha(reports / name) for name in
-                                  REPORTS | ({SDRAM_REPORT} if dry_sdram else set())}}
+                                  REPORTS | ({SDRAM_REPORT} if dry_sdram else set()) |
+                                  ({WAVE_CLEAR_REPORT} if wet else set())}}
     if audio_receipt is not None:
         receipt['audio_receipt_sha256'] = audio_receipt
     if wet:
@@ -1334,12 +1382,12 @@ def verify(directory, review):
     require(('audio_receipt_sha256' in receipt) == aica_audio, 'missing or unexpected native audio proof')
     aica_sdram = 'sdram_constraints_sha256' in receipt['bindings']
     dry_sdram = aica_sdram and not wet
-    names = REPORTS | ({SDRAM_REPORT} if dry_sdram else set())
+    names = REPORTS | ({SDRAM_REPORT} if dry_sdram else set()) | ({WAVE_CLEAR_REPORT} if wet else set())
     require({p.name for p in reports.iterdir()} == names and
             all(p.is_file() and not p.is_symlink() for p in reports.iterdir()) and
             receipt['reports_sha256'] == {name: a.sha(reports / name) for name in names}, 'changed fitted reports')
     gdrom = 'gdrom_reset_derivation_sha256' in receipt['bindings']
-    loads, timing = review_reports(reports, gdrom)
+    loads, timing = review_reports(reports, gdrom, wet=wet)
     require(report_rows(reports, 'bank-b-ready.tsv', 2) == [[CAL_META, CAL_READY]],
             'Bank B calibration first stage does not feed exactly one second stage')
     mux_grants = verify_pvr_mux_cones(reports, pvr)

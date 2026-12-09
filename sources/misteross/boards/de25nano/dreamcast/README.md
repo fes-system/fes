@@ -216,6 +216,15 @@ Holly clock. Quartus's generated register numbers and coordinates are not
 used as proof of the connection. Changed rows and unreviewed findings block
 package export.
 
+For the fixed wet WIP profile, a mixer snapshot may consume one of the exact
+reviewed replicas only if the fitted data, clock and control drivers and
+polarities match the original. The wave reset pending replica requires its
+own fitted load census and timing proof. Both wave-service synchronizers
+require four-corner recovery and removal through their physical clear pins
+when the fabric reset drives them on the Holly and related SDRAM clocks.
+These checks do not replace the common board timing or change the dry
+diagnostic profile.
+
 ## Live HDMI diagnostic
 
 Set `MANAGED_GDROM=1 MANAGED_LIVE_VIDEO=1` on `make fit-managed` to enable

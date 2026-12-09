@@ -1,6 +1,7 @@
 # Read the live wet route epoch bus from the fitted project.
 # This collector neither changes constraints nor decides release eligibility.
 load_package sta
+load_package atoms
 if {[llength $quartus(args)] != 2} {error "need project and new output"}
 lassign $quartus(args) project output
 set output [file normalize $output]
@@ -13,10 +14,23 @@ read_sdc
 update_timing_netlist
 
 proc nodename {x} { return [get_node_info -name $x] }
+set ap {dreamcast_guest|console|aica|}
+set idle_leaf "${ap}dry_audio.with_dsp_voice.mixer|state.IDLE~DUPLICATE"
+set eligible_copies {}
+foreach leaf {{data[2]} {data[8]} {data[10]} {lanes[1]} write_access {dry_audio.with_dsp_voice.mixer|state.IDLE}} {
+    dict set eligible_copies "$ap$leaf~DUPLICATE" "$ap$leaf"
+}
+set required_copies {}
 proc graph {stream role reg} {
+    global required_copies eligible_copies idle_leaf
     foreach {key dir} {from get_fanins to get_fanouts} {
         foreach_in_collection n [$dir $reg] {
-            puts $stream [join [list $role [nodename $reg] $key [nodename $n]] "\t"]
+            set name [nodename $n]
+            if {$key eq "from" && [dict exists $eligible_copies $name] &&
+                (($role eq "wet_routes" && $name ne $idle_leaf) || ($role eq "frame_routes" && $name eq $idle_leaf))} {
+                dict set required_copies [dict get $eligible_copies $name] 1
+            }
+            puts $stream [join [list $role [nodename $reg] $key $name] "\t"]
         }
     }
 }
@@ -76,4 +90,53 @@ if {[lsort $models] ne [lsort {{Slow fix4 100C Model} {Slow fix4 0C Model} {Slow
     error "unexpected fitted corners"
 }
 delete_timing_netlist
+
+# TimeQuest roots establish the role, not physical equivalence. For every
+# used candidate read both actual CMP FFs and all their immediate drivers.
+proc atom_name {atom} {get_atom_node_info -node $atom -key NAME}
+proc atom_pin {atom port dir key} {get_atom_port_info -node $atom -port_id $port -type $dir -key $key}
+proc cmp_row {stream args} {
+    foreach field $args {
+        if {[regexp {[\t\n]} $field]} {error "invalid physical mixer field"}
+    }
+    puts $stream [join $args "\t"]
+}
+set f [open [file join $output mixer-cmp.tsv] w]
+if {[dict size $required_copies]} {
+    read_atom_netlist -type cmp
+    set atom_by_name {}
+    # CMP's wildcard matcher treats the brackets of a bus bit as character
+    # classes. Enumerate the AICA scope once and use literal dictionary keys.
+    foreach_in_collection atom [get_atom_nodes -matching "$ap*"] {
+        set name [atom_name $atom]
+        if {[dict exists $eligible_copies $name] ||
+            [dict exists $required_copies $name]} {
+            if {[dict exists $atom_by_name $name]} {error "ambiguous physical mixer register: $name"}
+            dict set atom_by_name $name $atom
+        }
+    }
+    foreach role [lsort [dict keys $required_copies]] {
+        foreach name [list $role "$role~DUPLICATE"] {
+            if {![dict exists $atom_by_name $name]} {error "missing physical mixer original or replica: $name"}
+            set atom [dict get $atom_by_name $name]
+            cmp_row $f REG $role $name $atom [get_atom_node_info -node $atom -key TYPE] \
+                [get_atom_node_info -node $atom -key LOCATION]
+            foreach port [get_atom_iports -node $atom] {
+                set pair [atom_pin $atom $port iport fanin]
+                set driver {}; set driver_port {}; set driver_name {}; set signal {}
+                if {[llength $pair] == 2} {
+                    lassign $pair driver driver_port
+                    set driver_name [atom_name $driver]
+                    set signal [atom_pin $driver $driver_port oport name]
+                } elseif {[llength $pair]} {error "malformed physical mixer register driver"}
+                cmp_row $f IN $role $name $port [atom_pin $atom $port iport type] \
+                    [atom_pin $atom $port iport literal_index] [atom_pin $atom $port iport is_logical_gnd] \
+                    [atom_pin $atom $port iport is_logical_vcc] [atom_pin $atom $port iport is_inverted] \
+                    $driver $driver_port $driver_name $signal
+            }
+        }
+    }
+    unload_atom_netlist
+}
+close $f
 project_close

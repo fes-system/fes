@@ -178,6 +178,49 @@ proc paths_to_tsv {stream model name kind paths limit} {
     }
 }
 
+# Fabric release also reaches the two wet reset synchronizers, on Holly and
+# the related SDRAM clock. A path to the register alone cannot prove its role.
+proc wet_clear_witness {stream model kind source paths} {
+    global wave_clear_clocks wave_clear_pins
+    set fabric [get_node_info -name $source]
+    foreach_in_collection path $paths {
+        set sink [get_path_info -to $path]
+        set target [get_node_info -name $sink]
+        set latch [get_clock_info -name [get_path_info -to_clock $path]]
+        if {![dict exists $wave_clear_clocks $target] ||
+            $latch ne [dict get $wave_clear_clocks $target]} {continue}
+        if {![dict exists $wave_clear_pins $target]} {
+            set matches {}
+            foreach leaf {clrn aclr} {
+                set clear "$target|$leaf"
+                foreach_in_collection pin [get_pins -compatibility_mode -nocase -nowarn $clear] {
+                    if {[get_node_info -name $pin] eq $clear} {lappend matches $pin}
+                }
+            }
+            if {[llength $matches] != 1} {error "missing or ambiguous exact wave clear pin: $target"}
+            set pin [lindex $matches 0]
+            dict set wave_clear_pins $target $pin
+            set clear [get_node_info -name $pin]
+            foreach_in_collection driver [get_fanins $pin] {
+                puts $stream [join [list fanin $target $clear [get_node_info -name $driver] {} {} {} {} {}] "\t"]
+            }
+        }
+        set pin [dict get $wave_clear_pins $target]
+        set clear [get_node_info -name $pin]
+        set exact [get_timing_paths -$kind -from $source -to $pin -npaths 1]
+        if {[get_collection_size $exact] != 1} {error "missing $kind timing through $clear at $model"}
+        foreach_in_collection p $exact {
+            if {[get_node_info -name [get_path_info -from $p]] ne $fabric ||
+                [get_node_info -name [get_path_info -to $p]] ni [list $target $clear]} {
+                error "changed directed wave clear timing endpoints"
+            }
+            puts $stream [join [list path $target $clear $fabric $model $kind \
+                [get_clock_info -name [get_path_info -from_clock $p]] \
+                [get_clock_info -name [get_path_info -to_clock $p]] [get_path_info -slack $p]] "\t"]
+        }
+    }
+}
+
 set timing [open [file join $output paths.tsv] w]
 set c2_paths [dict create]
 set mode_prefix [format {%sc2dma|lmmode[} $pvr_machine]
@@ -185,6 +228,15 @@ set mirror_prefix [format {%sc2dma|destination[23]} $pvr_machine]
 set boot_running "$guest|console|boot_loader|running"
 set vram_scope "$guest|console|vram|"
 if {$profile eq "wet" && ![file exists dreamcast/aica-sdram.sdc]} {error "missing fitted wet SDRAM constraints"}
+if {$profile eq "wet"} {
+    set wave_clear [open [file join $output wet-fabric-clear.tsv] w]
+    set wave_clear_clocks [dict create \
+        {dreamcast_guest|console|wave_service|fab_rst[0]} {dreamcast_guest|fabric_pll|machine_pll_outclk1} \
+        {dreamcast_guest|console|wave_service|fab_rst[1]} {dreamcast_guest|fabric_pll|machine_pll_outclk1} \
+        {dreamcast_guest|console|wave_service|sd_rst[0]} {fes_video_inst|video_clock|iopll_0_refclk} \
+        {dreamcast_guest|console|wave_service|sd_rst[1]} {fes_video_inst|video_clock|iopll_0_refclk}]
+    set wave_clear_pins [dict create]
+}
 # Wet timing is checked by the separate native bridge and pin proof.
 set wave_enabled [expr {$profile eq "ordinary" && [file exists dreamcast/aica-sdram.sdc]}]
 if {$wave_enabled} {
@@ -252,7 +304,11 @@ foreach_in_collection corner $corners {
     dict for {name pattern} $chains {
         set reg [get_registers $pattern]
         foreach kind {recovery removal} {
-            paths_to_tsv $timing $model $name $kind [get_timing_paths -$kind -from $reg -npaths 4096 -nworst 1] 4096
+            set paths [get_timing_paths -$kind -from $reg -npaths 4096 -nworst 1]
+            paths_to_tsv $timing $model $name $kind $paths 4096
+            if {$profile eq "wet" && $name eq "fabric"} {
+                wet_clear_witness $wave_clear $model $kind $reg $paths
+            }
         }
     }
     set sink [get_registers $selector]
@@ -272,6 +328,7 @@ foreach_in_collection corner $corners {
 close $pvr_timing
 close $timing
 close $trace_timing
+if {$profile eq "wet"} {close $wave_clear}
 if {$wave_enabled} {close $wave_timing}
 # The path itself must have all the normal corner checks. Independently
 # record its fitted source, direct upload grant and adapter output cone.

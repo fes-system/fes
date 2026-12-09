@@ -16,6 +16,22 @@ def drc(*rows, count=None, waived=0):
     )
 
 
+def cmp_rows(copies):
+    rows = []
+    for i, role in enumerate(sorted(copies)):
+        for j, name in enumerate((role, role + w.COPY)):
+            atom = 2 * i + j
+            data = str(230 + i)
+            rows.extend((
+                ("REG", role, name, str(atom), "FF", f"FF_X1_Y2_N{atom}"),
+                ("IN", role, name, "0", "CLK", "", "0", "0", "0", "500", "51",
+                 w.HOLLY_PLL, w.HOLLY_PLL + "~O_OUT_CLK1"),
+                ("IN", role, name, "1", "D", "", "0", "0", "0", data, "0", role + "~comb", role + "~comb"),
+                ("IN", role, name, "2", "ENA", "", "0", "0", "0", "600", "0", role + "~ena", role + "~ena"),
+            ))
+    return "".join("\t".join(r) + "\n" for r in rows)
+
+
 class WetRouteSignoff(unittest.TestCase):
     def test_exact_bus_dispatch_and_no_waiver(self):
         wet = [w.BUS, "-1", "8.779", "144", ""]
@@ -51,10 +67,14 @@ class WetRouteSignoff(unittest.TestCase):
                                 paths.append((corner,role,k,s,t,w.H,w.H,"0.104"))
             for name,rows in zip(("register-inventory.tsv","register-cones.tsv","paths.tsv"),(inv,cone,paths)):
                 (root/name).write_text("".join("\t".join(r)+"\n" for r in rows))
+            cmp = root / "mixer-cmp.tsv"
+            old_copies = {w.A + "data[10]", w.A + "lanes[1]", w.IDLE}
+            cmp.write_text(cmp_rows(old_copies))
             self.assertEqual(w.inspect(root)["timing_rows"],2304)
             for name,old,new in (
                 ("register-cones.tsv","|controls[0][0]","|controls[1][0]"),
                 ("register-cones.tsv","|data[0]","|data[1]"),
+                ("register-cones.tsv","|data[0]","|data[0]~DUPLICATE"),
                 ("register-inventory.tsv",w.H,"foreign-clock"),
                 ("paths.tsv","\t0.104","\t-0.104"),
                 ("paths.tsv","frame_routes[0][0]","frame_routes[1][0]"),
@@ -66,6 +86,25 @@ class WetRouteSignoff(unittest.TestCase):
                 with self.subTest(file=name,mutation=new), self.assertRaises(ValueError):
                     w.inspect(root)
                 p.write_text(text)
+
+            graph = root / "register-cones.tsv"
+            old_graph = graph.read_text()
+            fresh_copies = old_copies - {w.A + "lanes[1]"} | {w.A + "data[2]", w.A + "data[8]", w.A + "write_access"}
+            graph.write_text(old_graph.replace("|lanes[1]~DUPLICATE\n", "|lanes[1]\n")
+                             .replace("|write_access\n", "|write_access~DUPLICATE\n")
+                             .replace("|data[2]\n", "|data[2]~DUPLICATE\n")
+                             .replace("|data[8]\n", "|data[8]~DUPLICATE\n"))
+            with self.assertRaises(ValueError):
+                w.inspect(root)
+            fresh_cmp = cmp_rows(fresh_copies)
+            cmp.write_text(fresh_cmp)
+            self.assertEqual(w.inspect(root)["validated_source_replicas"], sorted(r + w.COPY for r in fresh_copies))
+            for old, new in (("\t600\t0\t", "\t601\t0\t"), ("\tENA\t\t0\t0\t0", "\tENA\t\t0\t0\t1"),
+                             ("~O_OUT_CLK1", "~O_OUT_CLK0"), ("FF_X1_Y2_N1", "FF_X1_Y2_N0")):
+                cmp.write_text(fresh_cmp.replace(old, new, 1))
+                with self.subTest(cmp=new), self.assertRaises(ValueError):
+                    w.inspect(root)
+            cmp.write_text(fresh_cmp)
 
             live = root / "fitted"
             native = live / "combined/hps/project" / w.NATIVE_DRC
