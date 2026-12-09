@@ -722,10 +722,10 @@ def generate(output, combined, hps, display, tool, version, *, extra_reset_sdcs=
     if timed_reset_release(json.loads((directory / "inputs.json").read_text())):
         repair_generated_reset_timing(directory, extra_reset_sdcs=extra_reset_sdcs)
         shared_reset_helper(directory).apply(directory)
-    verify_generated(output, hps, extra_reset_sdcs=extra_reset_sdcs)
+    verify_generated(output, hps, extra_reset_sdcs=extra_reset_sdcs, wet_audio_ref=wet_audio_ref)
 
 
-def verify_generated(output, hps, verifier_revision=None, *, extra_reset_sdcs=()):
+def verify_generated(output, hps, verifier_revision=None, *, extra_reset_sdcs=(), wet_audio_ref=False):
     directory = output / "combined/hps"
     path = directory / "generation.json"
     generation = json.loads(path.read_text())

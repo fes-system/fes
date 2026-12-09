@@ -33,6 +33,29 @@ class ScanoutBuildTests(unittest.TestCase):
             return B.prepare(self.fixture.archive, self.root / "prepared", revision, hps_first=hps_first, linux_dma=linux_dma,
                              package_build_id=package_build_id)
 
+    def test_timed_generation_passes_clock_selection_to_fabric_verification(self):
+        directory = self.root / "combined/hps"
+        directory.mkdir(parents=True)
+        (directory / "inputs.json").write_text('{"scanout": {}}')
+        generation = directory / "generation.json"
+        combined, hps, display = mock.Mock(), mock.Mock(), mock.Mock()
+        with mock.patch.object(B, "timed_reset_release", return_value=True), \
+             mock.patch.object(B, "repair_generated_reset_timing"), \
+             mock.patch.object(B, "shared_reset_helper") as reset, \
+             mock.patch.object(B, "verify_generated_reset_timing", return_value={}), \
+             mock.patch.object(B, "verify_handoff", return_value={}), \
+             mock.patch.object(B, "verify_hdmi_inputs", return_value={}), \
+             mock.patch.object(B, "verify_managed_fabric", return_value={"checked": True}) as fabric:
+            reset.return_value.verify.return_value = {}
+            for wet in (False, True):
+                with self.subTest(wet=wet):
+                    generation.write_text('{"combined_display": {}}')
+                    options = {"wet_audio_ref": True} if wet else {}
+                    B.generate(self.root, combined, hps, display, None, "test", **options)
+                    fabric.assert_called_with(directory, hps, wet_audio_ref=wet)
+                    self.assertEqual(json.loads(generation.read_text())["scanout"]["managed_fabric"],
+                                     {"checked": True})
+
     def test_registered_hdmi_outputs_keep_the_adv7513_contract(self):
         sources = B.capture()
         prefix = "sources/misteross/boards/de25nano/scanout/"
