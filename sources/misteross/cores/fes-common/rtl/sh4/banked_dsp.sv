@@ -31,7 +31,7 @@ module banked_dsp (
     input  logic [15:0] wave_rdata
 );
     typedef enum logic [2:0] {
-        IDLE, FETCH, OPERANDS, MULTIPLY, COMMIT, WAVE_READ, WAVE_WRITE
+        IDLE, FETCH, OPERANDS, MULTIPLY, COMMIT, WAVE_READ, WAVE_WRITE, WAVE_READ_DRAIN
     } phase_t;
     phase_t phase;
     logic [6:0] pc;
@@ -54,6 +54,9 @@ module banked_dsp (
     logic [6:0] dst_temp;
     logic [15:0] write_packed;
     logic [20:1] wave_address_q;
+    logic wave_read_pending = 1'b0;
+    logic [15:0] wave_read_packed_q;
+    logic [1:0] wave_read_slot_q;
 
     assign dsp_idle_hint = !reset && phase == IDLE && !unsupported;
     assign dsp_cfg_hint = !reset && phase == IDLE && cfg_we &&
@@ -125,7 +128,7 @@ module banked_dsp (
         return 32'($signed(magnitude)) >>> exponent;
     endfunction
 
-    // CFG in IDLE and execution in OPERANDS/COMMIT/MULTIPLY/WAVE_READ
+    // CFG in IDLE and all instruction phases, including ring read writeback,
     // are mutually exclusive. Select their operands before the only memory
     // access statements. Reset clears through the existing CFG scrub, not
     // through clear loops in these memory processes.
@@ -142,13 +145,13 @@ module banked_dsp (
     wire operands_read = phase == OPERANDS && !invalid;
     wire dsp_temp_wr = phase == COMMIT && p0[8];
     wire dsp_mems_wr = phase == MULTIPLY && p1[6];
-    wire dsp_memval_wr = phase == WAVE_READ && wave_ready;
+    wire capture_wave_read = !reset && phase == WAVE_READ && wave_ready;
     wire [6:0] temp_rd_addr = cfg_temp ? cfg_addr[6:0] : temp_index;
     wire [4:0] mems_rd_addr = cfg_mems ? cfg_addr[4:0] : ira[4:0];
     wire [1:0] memval_rd_addr = cfg_memval ? cfg_addr[1:0] : pc[1:0];
     wire [6:0] temp_wr_addr = dsp_temp_wr ? dst_temp : cfg_addr[6:0];
     wire [4:0] mems_wr_addr = dsp_mems_wr ? p1[5:1] : cfg_addr[4:0];
-    wire [1:0] memval_wr_addr = dsp_memval_wr ? pc[1:0] + 2'd2 : cfg_addr[1:0];
+    wire [1:0] memval_wr_addr = wave_read_pending ? wave_read_slot_q : cfg_addr[1:0];
     always_ff @(posedge clk) begin
         if (!reset && (fetch_program || (cfg_mpro && cfg_addr[1:0] == 0))) p0 <= prog0[mpro_rd_addr];
         if (!reset && (fetch_program || (cfg_mpro && cfg_addr[1:0] == 1))) p1 <= prog1[mpro_rd_addr];
@@ -166,8 +169,16 @@ module banked_dsp (
             temp_ram[temp_wr_addr] <= dsp_temp_wr ? shifted_q : cfg_data;
         if (!reset && (dsp_mems_wr || (cfg_mems && cfg_we && cfg_addr < 32)))
             mems[mems_wr_addr] <= dsp_mems_wr ? memval_value : cfg_data;
-        if (!reset && (dsp_memval_wr || (cfg_memval && cfg_we && cfg_addr < 4)))
-            memval[memval_wr_addr] <= dsp_memval_wr ? unpack(wave_rdata) : cfg_data;
+        // Register the accepted halfword before unpacking it. Shared wave
+        // arbitration and store forwarding no longer feed the MEMVAL RAM D.
+        wave_read_pending <= capture_wave_read;
+        if (capture_wave_read) begin
+            wave_read_packed_q <= wave_rdata;
+            wave_read_slot_q <= pc[1:0] + 2'd2;
+        end
+        // DSP reset preserves MEMVAL, including a read accepted before reset.
+        if (wave_read_pending || (!reset && cfg_memval && cfg_we && cfg_addr < 4))
+            memval[memval_wr_addr] <= wave_read_pending ? unpack(wave_read_packed_q) : cfg_data;
     end
     always_comb begin
         case (cfg_ram_selected)
@@ -305,9 +316,13 @@ module banked_dsp (
                     else advance_pc();
                 end
                 WAVE_READ: if (wave_ready) begin
+                    // Writeback overlaps the next FETCH or the paired write.
+                    // A final unpaired read must drain before exposing IDLE.
                     if (p2[14]) phase <= WAVE_WRITE;
+                    else if (&pc) phase <= WAVE_READ_DRAIN;
                     else advance_pc();
                 end
+                WAVE_READ_DRAIN: advance_pc();
                 WAVE_WRITE: if (wave_ready) advance_pc();
                 default: phase <= IDLE;
             endcase
