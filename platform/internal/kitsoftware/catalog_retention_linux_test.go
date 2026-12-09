@@ -13,6 +13,10 @@ import (
 func retentionID(n int) string { return fmt.Sprintf("%064x", n) }
 
 func writeRetentionRecord(t *testing.T, m *CatalogTransitions, sequence uint64, id, source string, schema int, target string) {
+	writeRetentionRecordFor(t, m, sequence, id, source, testCandidateID, schema, target)
+}
+
+func writeRetentionRecordFor(t *testing.T, m *CatalogTransitions, sequence uint64, id, source, candidate string, schema int, target string) {
 	t.Helper()
 	root := m.opRoot(id)
 	if err := os.Mkdir(root, 0700); err != nil {
@@ -20,7 +24,7 @@ func writeRetentionRecord(t *testing.T, m *CatalogTransitions, sequence uint64, 
 	}
 	record := catalogRecord{
 		Version: 1, Sequence: sequence,
-		Request: Request{ID: id, Candidate: testCandidateID}, Previous: testFactoryID,
+		Request: Request{ID: id, Candidate: candidate}, Previous: testFactoryID,
 		Source: source, HostRoot: m.hostRoot, Directories: m.identities,
 		Helper: m.helper, Phase: "applied", Before: imageFor([]byte(fmt.Sprintf("catalog-%d", sequence)), schema), Target: target,
 	}
@@ -71,24 +75,31 @@ func TestCatalogTransitionRetentionKeepsNewestThreeAndDeletesRest(t *testing.T) 
 	}
 }
 
-func TestCatalogTransitionRetentionKeepsReferencesAndRecoveryEvidence(t *testing.T) {
+func TestCatalogTransitionRetentionKeepsActiveAndSelectionRecordsButDropsOldReceipt(t *testing.T) {
 	f := newCatalogFixture(t)
-	// The oldest high-schema record remains evidence for recoveryReadable.
-	writeRetentionRecord(t, f.manager, 1, retentionID(1), testCandidateID, 90, "")
-	// This older, lower-schema record is dominated by the next record for the
-	// same source and should not be retained just as readability evidence.
-	writeRetentionRecord(t, f.manager, 2, retentionID(2), testCandidateID, 40, "")
-	writeRetentionRecord(t, f.manager, 3, retentionID(3), testCandidateID, 70, "")
-	writeRetentionRecord(t, f.manager, 4, retentionID(4), testCandidateID, 60, "")
-	writeRetentionRecord(t, f.manager, 5, retentionID(5), testCandidateID, 80, "")
-	writeRetentionRecord(t, f.manager, 6, retentionID(6), testFactoryID, 70, "")
-	writeRetentionRecord(t, f.manager, 7, retentionID(7), testFactoryID, 60, retentionID(1))
-	writeRetentionRecord(t, f.manager, 8, retentionID(8), testFactoryID, 50, "")
+	otherSource := retentionID(90)
+	// This old receipt must not pin its 178 MB catalog snapshot.
+	writeRetentionRecord(t, f.manager, 1, retentionID(1), otherSource, 10, "")
+	// Source, rather than Candidate, is the bundle whose pre-transition
+	// snapshot Apply can use when returning to the selected bundle. The older
+	// schema-90 row remains recovery evidence; schema 40 is dominated, while
+	// schema 70 is the newest observed proof for targets requiring schema 70.
+	writeRetentionRecordFor(t, f.manager, 2, retentionID(2), testCandidateID, retentionID(91), 90, "")
+	writeRetentionRecordFor(t, f.manager, 3, retentionID(3), testCandidateID, retentionID(92), 40, "")
+	writeRetentionRecordFor(t, f.manager, 4, retentionID(4), testCandidateID, retentionID(93), 70, "")
+	writeRetentionRecordFor(t, f.manager, 5, retentionID(5), testFactoryID, retentionID(94), 50, "")
+	writeRetentionRecord(t, f.manager, 6, retentionID(6), otherSource, 60, retentionID(8))
+	writeRetentionRecord(t, f.manager, 7, retentionID(7), otherSource, 70, "")
+	writeRetentionRecord(t, f.manager, 8, retentionID(8), otherSource, 80, "")
+	writeRetentionRecord(t, f.manager, 9, retentionID(9), otherSource, 90, "")
+	writeRetentionRecord(t, f.manager, 10, retentionID(10), otherSource, 100, "")
+	writeRetentionRecord(t, f.manager, 11, retentionID(11), otherSource, 110, "")
 	if err := f.repo.Update(func(state *State) error {
-		state.Receipts[retentionID(2)] = Receipt{Request: Request{ID: retentionID(2), Candidate: testCandidateID, Requester: "retention-test"}, Result: "accepted"}
-		state.Pending = &Operation{Request: Request{ID: retentionID(3), Candidate: testCandidateID, Requester: "retention-test"}, Previous: state.Selected, Phase: "applying"}
+		state.Selected = testCandidateID
+		state.Previous = testFactoryID
+		state.Receipts[retentionID(1)] = Receipt{Request: Request{ID: retentionID(1), Candidate: testCandidateID, Requester: "retention-test"}, Result: "accepted"}
+		state.Pending = &Operation{Request: Request{ID: retentionID(6), Candidate: testCandidateID, Requester: "retention-test"}, Previous: state.Selected, Phase: "applying"}
 		state.Generation = 0
-		state.Unreleased = nil
 		return nil
 	}); err != nil {
 		t.Fatal(err)
@@ -97,17 +108,19 @@ func TestCatalogTransitionRetentionKeepsReferencesAndRecoveryEvidence(t *testing
 		t.Fatal(err)
 	}
 	got := transitionIDs(t, f.manager)
-	for _, id := range []int{1, 2, 3, 5, 6, 7, 8} {
+	for _, id := range []int{2, 4, 5, 6, 8, 9, 10, 11} {
 		if !got[retentionID(id)] {
 			t.Errorf("required transition %d was pruned", id)
 		}
 	}
-	if got[retentionID(4)] {
-		t.Error("dominated transition 4 was retained")
+	for _, id := range []int{1, 3, 7} {
+		if got[retentionID(id)] {
+			t.Errorf("unneeded transition %d was retained", id)
+		}
 	}
 	t.Run("unreleased completion", func(t *testing.T) {
 		g := newCatalogFixture(t)
-		for i := 1; i <= 5; i++ {
+		for i := 1; i <= 6; i++ {
 			writeRetentionRecord(t, g.manager, uint64(i), retentionID(i), testFactoryID, i, "")
 		}
 		request := Request{ID: retentionID(1), Candidate: testCandidateID, Requester: "retention-test"}

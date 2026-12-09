@@ -465,13 +465,24 @@ the runtime, agent and launcher are running.
 Only the main catalog is restored. Configuration, library settings, favorites,
 history, package files and media-cache remain current. Checkpoints and retained
 catalogs live beneath the software control directory's `catalog-transitions/`.
-After a successful catalog transition, the supervisor retains at least the three
-newest transitions by journal sequence, along with transitions referenced by
-the software receipt ledger or active operation, rollback targets, and the
-source/schema evidence that Apply or recovery may need. Other transition
-directories, including their `rollback-retain/` and `recovery-retain/` data, are
-retired only after being atomically moved outside the journal. A pruning error
-is logged and does not fail activation. Existing snapshots on a kit are first
+After a successful catalog transition, the supervisor keeps the three newest
+transitions by journal sequence, the pending operation and unreleased completion,
+and the bounded rollback/readability records for the current and previous
+selections. A record is associated with a selection by `Source`, the bundle
+that ran before that transition: `Apply` looks up the target bundle in `Source`
+when it chooses a prior snapshot. `Request.Candidate` names the bundle moved
+to, so matching only candidates would miss the snapshot used when rolling back
+to the previous selection. Kept records also retain any transition named by
+their rollback `Target`. Old receipt-ledger IDs alone do not retain snapshots.
+
+For the current and previous source bundles, pruning keeps the newest usable
+record for `Apply` and the schema Pareto records that `recoveryReadable` may
+need to prove an unknown legacy recovery bundle can reopen a checkpoint. Other
+sources' historical readability evidence is dropped; a known helper reports
+its supported schema directly. Other transition directories, including their
+`rollback-retain/` and `recovery-retain/` data, are retired only after being
+atomically moved outside the journal. A pruning error is logged and does not
+fail activation. Existing snapshots on a kit, including CBL, are first
 eligible for pruning after the next successful catalog transition with this
 supervisor installed. The retained catalogs are not automatically merged into
 a later catalog. Offline helper commands require the host to be stopped and are

@@ -3358,13 +3358,24 @@ launcher and group restarts do not restore snapshots.
 
 The checkpoint covers `state/library.sqlite3`, including core entries and embedded
 firmware/media. It does not roll back separate settings, favorites/history,
-configuration, package files or media-cache. The supervisor retains at least the
-three newest catalog transitions by journal sequence, plus ledger and active
-operation references, rollback targets and source/schema evidence needed by
-Apply or recovery. Other operation directories, including their retained rollback
-and recovery catalogs, are retired only after an atomic move outside
-`catalog-transitions/`. Prune errors are logged without failing activation.
-Existing kit snapshots become eligible only after the next successful catalog
+configuration, package files or media-cache. The supervisor keeps at least the
+three newest catalog transitions by journal sequence, the pending operation and
+unreleased completion, and bounded rollback/readability records for the current
+and previous selections. A selection maps to `Source`, the bundle that ran
+before the transition, because `Apply` chooses a target snapshot by matching
+that field. `Request.Candidate` is the bundle moved to and would not identify
+the snapshot `Apply` needs when returning to the previous selection. Kept
+records also retain transitions named by their rollback `Target`; old receipt
+IDs alone do not pin snapshots.
+
+For those two selection sources, pruning keeps the newest usable record for
+`Apply` and the schema Pareto evidence `recoveryReadable` may need to prove that
+an unknown legacy recovery bundle can reopen a checkpoint. Evidence for other
+sources is dropped; a known helper reports its supported schema directly.
+Other operation directories, including their retained rollback and recovery
+catalogs, are retired only after an atomic move outside `catalog-transitions/`.
+Prune errors are logged without failing activation. Existing kit snapshots,
+including CBL, become eligible only after the next successful catalog
 transition with this supervisor installed. Retained catalogs are not
 automatically merged. The image-owned supervisor is required: updating the
 userspace bundle alone cannot retrofit the hook. Software activation additionally

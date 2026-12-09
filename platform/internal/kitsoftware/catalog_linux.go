@@ -364,10 +364,10 @@ func (m *CatalogTransitions) records() ([]catalogRecord, error) {
 	return records, nil
 }
 
-// prune retains the newest records, records the software state can still
-// reference directly, every rollback/readability record that can be selected
-// for a source, and records linked by a kept record's Target. It only removes
-// a directory from the journal after atomically moving it outside the journal;
+// prune retains the newest records, active operation records, and the bounded
+// rollback/readability evidence for the current and previous selections. It
+// also retains records linked by a kept record's Target. It only removes a
+// directory from the journal after atomically moving it outside the journal;
 // partial recursive deletion therefore cannot make records() reject the tree.
 func (m *CatalogTransitions) prune() error {
 	if err := m.repository.check(); err != nil {
@@ -416,10 +416,6 @@ func (m *CatalogTransitions) prune() error {
 			markID(record.Request.ID)
 		}
 	}
-	// Ledger IDs map directly to catalog-transition directory names.
-	for id := range state.Receipts {
-		markID(id)
-	}
 	if state.Pending != nil {
 		markID(state.Pending.ID)
 	}
@@ -427,13 +423,24 @@ func (m *CatalogTransitions) prune() error {
 		markID(state.Unreleased.ID)
 	}
 
-	// Apply chooses the newest usable record for a Source. recoveryReadable
-	// chooses the newest record whose observed schema is high enough. Keep the
-	// Pareto frontier (newest records that establish each source's schema highs)
-	// so both selections remain possible for any future target schema.
+	// Apply looks up a rollback snapshot by the target bundle in Source, not
+	// Request.Candidate: Source is the bundle that ran before the transition.
+	// Keep the newest usable snapshot for the current and previous selections.
+	// An unknown legacy recovery target also needs observed schema evidence;
+	// retain only the schema Pareto frontier for those same two selections.
+	selectionSources := map[string]bool{}
+	if software.ValidID(state.Selected) {
+		selectionSources[state.Selected] = true
+	}
+	if software.ValidID(state.Previous) {
+		selectionSources[state.Previous] = true
+	}
 	newestSource := make(map[string]bool)
 	maxSchema := make(map[string]int)
 	for _, record := range records { // sequence descending
+		if !selectionSources[record.Source] {
+			continue
+		}
 		if !newestSource[record.Source] && record.Phase != "preparing" {
 			markID(record.Request.ID)
 			newestSource[record.Source] = true
