@@ -1169,6 +1169,9 @@ X87Run x87_run(const std::vector<X87Step>& body, unsigned operands=0x7080) {
         for (unsigned n=0;n<m.cpu.retire_count;++n) retired_at.push_back(clock);
     }
     const unsigned per_pass=body.size()+2;
+    if (!(m.cpu.stopped && m.cpu.stop_reason==1 && retired_at.size()==3+3*per_pass))
+        std::cerr<<"x87 timing loop stopped at "<<std::hex<<m.cpu.pc<<std::dec<<" for reason "<<int(m.cpu.stop_reason)
+                 <<" after "<<retired_at.size()<<" of "<<3+3*per_pass<<" instructions\n";
     check(m.cpu.stopped && m.cpu.stop_reason==1 && retired_at.size()==3+3*per_pass,"x87 timing loop did not complete");
     for (unsigned n=0;n<40;++n) m.tick();                      // let the last store reach the bus
     X87Run run;
@@ -3165,6 +3168,96 @@ void push_memory_clocks() {
           "PUSH m loop pushed the wrong values");
     check(exact,"PUSH m did not take its pinned clocks");
 }
+// Instructions the Pentium spends more than a clock on, alone in U with
+// their operands in the cache, take as many here (PENTOPT's integer list).
+void pentium_multiclock() {
+    constexpr unsigned any=~0u;
+    const std::vector<X87Step> body{
+        {{0xbc,0,0x78,0,0},any,"MOV ESP,7800h"}, {{0x89,0xc2},any,"MOV EDX,EAX"},
+        {{0x0f,0xb6,0x03},3,"MOVZX EAX,byte [EBX]"},
+        {{0x0f,0xb7,0xf2},3,"MOVZX ESI,DX"},
+        {{0x0f,0xbe,0x7b,0x01},3,"MOVSX EDI,byte [EBX+1]"},
+        {{0x98},3,"CWDE"},
+        {{0x99},2,"CDQ"},
+        {{0x9f},2,"LAHF"},
+        {{0x9e},2,"SAHF"},
+        {{0xfc},2,"CLD"},
+        {{0xf7,0x03,1,0,0,0},2,"TEST dword [EBX],1"},
+        {{0x83,0x7b,0x04,0x05},2,"CMP dword [EBX+4],5"},
+        {{0x0f,0x94,0xc2},1,"SETZ DL"},
+        {{0x55},any,"PUSH EBP"}, {{0x89,0xe5},any,"MOV EBP,ESP"}, {{0x99},2,"CDQ"},
+        {{0xc9},3,"LEAVE"},
+        {{0x89,0x43,0x24},any,"MOV [EBX+24h],EAX"}, {{0x89,0x73,0x28},any,"MOV [EBX+28h],ESI"},
+        {{0x89,0x7b,0x2c},any,"MOV [EBX+2Ch],EDI"}};
+    const auto run=x87_run(body);
+    bool exact=true;
+    for (unsigned n=0;n<body.size();++n) if (body[n].clocks!=any && run.clocks[n]!=body[n].clocks) {
+        std::cerr<<"Pentium clocks: "<<body[n].name<<" took "<<run.clocks[n]<<", expected "<<body[n].clocks<<"\n";
+        exact=false;
+    }
+    // 1.5f is 3fc00000h, so MOVZX and MOVSX read 0; LAHF then puts the
+    // flags of DEC ECX (ZF clear, SF clear on the last pass: 02h) in AH.
+    check((run.stored[5]&0xffff)==0x0200 && run.stored[7]==0,
+          "multi-clock loop computed the wrong values");
+    check(exact,"Pentium multi-clock instructions did not take their pinned clocks");
+}
+// Hold over any clock of a loop of multi-clock instructions leaves each
+// one's result: MOVZX of memory, TEST and CMP of memory with an immediate,
+// CDQ and LEAVE, between stores the next packet announces as the wait ends.
+void multiclock_hold(unsigned at, unsigned length) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000;
+    paged_packet_entry(m,start);
+    put_code(m,start,{0xbb,0x80,0x70,0,0,0xbc,0,0x78,0,0,0xb9,4,0,0,0,0x31,0xf6,  // EBX=7080h ESP=7800h ECX=4 ESI=0
+                      0x0f,0xb6,0x43,0x10,       // MOVZX EAX,byte [EBX+10h]
+                      0x01,0xc6,                 // ADD ESI,EAX
+                      0xf7,0x43,0x10,1,0,0,0,    // TEST dword [EBX+10h],1
+                      0x99,                      // CDQ
+                      0x89,0x53,0x14,            // MOV [EBX+14h],EDX
+                      0x55,0x89,0xe5,0xc9,       // PUSH EBP / MOV EBP,ESP / LEAVE
+                      0x83,0x7b,0x10,0x07,       // CMP dword [EBX+10h],7
+                      0xff,0x43,0x10,            // INC dword [EBX+10h]
+                      0x49,0x75,0xe1,0xf4});     // DEC ECX / JNZ / HLT
+    m.put_dword(0x7090,5);
+    m.until([&]{return m.cpu.pc==start;});
+    for (unsigned clock=0;clock<2000 && !m.cpu.stopped;++clock) {
+        m.cpu.hold=clock>=at && clock<at+length;
+        m.tick();
+    }
+    m.cpu.hold=0;
+    for (unsigned n=0;n<40;++n) m.tick();
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && m.dword(0x7090)==9 && m.reg(6)==5+6+7+8 &&
+          m.reg(4)==0x7800 && m.dword(0x7094)==0,
+          "a held multi-clock instruction lost or repeated its result");
+}
+// An interrupt finds a boundary in a loop of multi-clock instructions.
+void irq_multiclock_stream(unsigned delay) {
+    Guest m({0xfb,0x90,0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    const unsigned loop=0x3005;
+    paged_packet_entry(m,0x3000);
+    m.put(0x3000,{0xbc,0,0x78,0,0});                         // MOV ESP,7800h
+    m.put(loop,{0x0f,0xb6,0x05,0,0x70,0,0, 0x98, 0x9f, 0x43, 0xeb,0xf4}); // MOVZX EAX,byte [7000h]; CWDE; LAHF; INC EBX; JMP loop
+    m.put_dword(0x7000,0x81);
+    m.until([&]{return m.cpu.pc==loop;});
+    const unsigned ebx=m.reg(3);
+    unsigned retired=0;
+    for (unsigned i=0;i<300+delay;i++) {
+        m.tick();
+        retired+=m.cpu.retire_count;
+    }
+    check(retired>=8 && !m.cpu.stopped,"multi-clock loop did not run before the request");
+    m.cpu.manual_intr=1;
+    for (unsigned waited=0; !m.cpu.stopped; ++waited) {
+        check(waited<64,"a stream of multi-clock instructions starved the interrupt");
+        m.tick();
+    }
+    const unsigned at=m.cpu.pc-loop;
+    check(m.cpu.stop_reason==3 && !m.cpu.inta_req && !m.cpu.integer_busy &&
+          (at==0 || at==7 || at==8 || at==9 || at==10) && m.reg(3)-ebx>=1 &&
+          (at==0 || (m.reg(0)&0xff)==0x81) && (at<9 || (m.reg(0)&0xff00)!=0x8100),
+          "interrupt did not stop a multi-clock loop at an instruction boundary");
+}
 // Hold drops the announcement of either transfer of a PUSH m. The
 // handshake then carries the same request.
 void push_memory_hold(unsigned at, unsigned length) {
@@ -3263,6 +3356,9 @@ int main() {
         for (unsigned at=0;at<40;++at) for (unsigned length : {1u,2u,3u}) memory_alu_hold(at,length);
         for (bool paged : {false,true}) for (unsigned delay=0;delay<12;++delay) irq_memory_alu_stream(paged,delay);
         push_memory_clocks();
+        pentium_multiclock();
+        for (unsigned at=0;at<60;++at) for (unsigned length : {1u,2u,3u}) multiclock_hold(at,length);
+        for (unsigned delay=0;delay<16;++delay) irq_multiclock_stream(delay);
         for (unsigned at=0;at<40;++at) for (unsigned length : {1u,2u,3u}) push_memory_hold(at,length);
         for (bool paged : {false,true}) for (unsigned delay=0;delay<12;++delay) irq_push_memory_stream(paged,delay);
         x87_operand_lines();

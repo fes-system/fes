@@ -94,6 +94,9 @@ module pcp5_uv #(
         // The Pentium pairs this in neither pipe (PENTOPT section 8 and its
         // instruction list), so it issues alone here too.
         logic np;
+        // Clocks the Pentium spends beyond the first, alone in U and with
+        // its operand in the cache.
+        logic [1:0] extra;
         logic [7:0] reads;
         logic [3:0] cc;
     } decoded_t;
@@ -472,6 +475,14 @@ module pcp5_uv #(
                              MOV_ZX, MOV_SX, SETCC, NOT_OP, NEG_OP, SIGN_EXTEND}) ||
                (d.immediate && displacement_field) ||
                (d.op == TEST_OP && d.immediate && (d.memory || d.dst != 0));
+        // MOVZX/MOVSX, CBW/CWDE and LEAVE take three clocks; CWD/CDQ,
+        // LAHF/SAHF, CLD/STD, TEST m,i, and a compare of memory with an
+        // immediate that also has a displacement take two.
+        d.extra = (d.op inside {MOV_ZX, MOV_SX, LEAVE_FRAME} || (d.op == SIGN_EXTEND && d.dst != 2)) ? 2'd2 :
+                  (d.op inside {SAHF_OP, LAHF_OP, SET_DF} || (d.op == SIGN_EXTEND && d.dst == 2) ||
+                   (d.memory && d.immediate && !d.store && !d.rmw &&
+                    (d.op == TEST_OP || (displacement_field &&
+                     d.op inside {ADD, LOR, ADC, SBB, LAND, SUB, LXOR, CMP})))) ? 2'd1 : 2'd0;
         if (read_dst) d.reads |= mask(reg_id(d.dst, d.byte_size));
         if (read_src) d.reads |= mask(reg_id(d.src, d.byte_size || d.byte_src));
         if (d.base_used) d.reads |= mask(d.base);
@@ -680,10 +691,18 @@ module pcp5_uv #(
     // the value read on the next: two clocks, as on the Pentium.
     logic x_gap, x_store;
     logic [31:0] x_rmw_value, x_rmw_flags;
+    // An instruction the Pentium takes more clocks over waits out the
+    // rest once its operand has arrived: x_tail holds its result while
+    // x_extra counts the clocks left.
+    logic x_tail;
+    logic [1:0] x_extra;
     wire x_two_step = xu.rmw || xu.pushm;
-    wire x_wants = x_mem && !x_gap;
+    wire x_wants = x_mem && !x_gap && !x_tail;
     // A PUSH m that entered past the stack limit makes no request and faults.
-    wire x_rmw_wait = x_two_step && !x_store && !x_stack_limit && !(x_wants && mem_ready && mem_fault);
+    wire x_rmw_wait = (x_two_step && !x_store || x_extra != 0) && !x_stack_limit && !(x_wants && mem_ready && mem_fault);
+    wire x_counting = x_live && x_extra != 0 && !x_stack_limit && (!x_wants || (mem_ready && !mem_fault));
+    wire [31:0] u_value = x_tail ? x_rmw_value : ru.value;
+    wire [31:0] u_flags = x_tail ? x_rmw_flags : ru.flags;
     wire x_read_back = x_live && x_two_step && !x_gap && !x_store && x_mem && mem_ready && !mem_fault;
     // From registers alone: a PUSH m in execute that has not yet stored.
     wire x_push_read = x_valid && xu.pushm && !x_store;
@@ -855,7 +874,7 @@ module pcp5_uv #(
         end else if (x_commit && x_stack_write) esp_we = 1;
         else if ((x_commit || (x_fault && x_memory_in_v)) && xu.writes_reg && xud == 4) begin
             esp_we = 1;
-            esp_data = ru.value;
+            esp_data = u_value;
         end else if (x_commit && x_paired && xv.writes_reg && xvd == 4) begin
             esp_we = 1;
             esp_data = rv.value;
@@ -899,6 +918,8 @@ module pcp5_uv #(
             x_valid <= 0;
             x_gap <= 0;
             x_store <= 0;
+            x_tail <= 0;
+            x_extra <= 0;
             d_esp <= 0;
             for (int i = 0; i < 8; i++) gpr[i] <= 0;
         end else begin
@@ -914,6 +935,15 @@ module pcp5_uv #(
             end else if (x_gap) begin
                 x_gap <= 0;
                 x_store <= 1;
+            end
+            if (enter) x_extra <= u.extra;
+            else if (!x_live) x_extra <= 0;
+            else if (x_counting) x_extra <= x_extra - 1'b1;
+            if (enter || !x_live) x_tail <= 0;
+            else if (x_counting && !x_tail) begin
+                x_tail <= 1;
+                x_rmw_value <= ru.value;
+                x_rmw_flags <= ru.flags;
             end
             if (x_fault) begin
                 stopped <= 1;
@@ -941,11 +971,11 @@ module pcp5_uv #(
                 x_vpc <= x_next;
                 x_addr[3:0] <= x_second;
             end else if (x_done) begin
-                if (xu.writes_reg) gpr[xud] <= ru.value;
+                if (xu.writes_reg) gpr[xud] <= u_value;
                 // POP ESP uses the popped value already written by U.
                 if (x_paired && xv.writes_reg) gpr[xvd] <= rv.value;
                 if (x_stack_write) gpr[4] <= x_esp;
-                eflags <= (x_store ? x_rmw_flags : x_paired ? rv.flags : ru.flags) & ~32'h0001_0000;
+                eflags <= (x_store ? x_rmw_flags : x_paired ? rv.flags : u_flags) & ~32'h0001_0000;
                 retire_count <= x_paired ? 2 : 1;
                 retire_pc0 <= x_pc;
                 retire_pc1 <= x_vpc;
