@@ -3193,10 +3193,15 @@ static void owner_persistent_shell_blocks_hotswap_while_window_leased(struct kun
 	/* Releasing ONLY the DDR window permits PR hot-swap while HDMI stays open. */
 	KUNIT_EXPECT_EQ(test, window->f_op->unlocked_ioctl(window, FES_DE25_DMA_WINDOW_REVOKE, 0), 0L);
 	__fput_sync(window);
-	KUNIT_EXPECT_EQ(test, fes_de25_owner_test_reap(f->owner), 0);
+	KUNIT_EXPECT_EQ(test, fes_de25_owner_test_ioctl(f->owner, FES_DE25_DMA_OWNER_WINDOW_REAP, 0), 0);
 	KUNIT_ASSERT_EQ(test, of_overlay_remove(&f->persona_overlay), 0);
 	KUNIT_ASSERT_EQ(test, owner_fixture_persona(f), 0);
 	KUNIT_EXPECT_EQ(test, f->persona_programs, 2U);
+	publish = publish_for(f->file);
+	KUNIT_EXPECT_EQ(test, fes_de25_dma_publish(f->file, &publish), 0);
+	KUNIT_ASSERT_EQ(test, fes_de25_owner_test_reap(f->owner), 0);
+	owner_fixture_close_client(f);
+	KUNIT_EXPECT_EQ(test, fes_de25_owner_test_ioctl(f->owner, FES_DE25_DMA_OWNER_IDLE, 0), 0);
 }
 
 static void owner_persistent_shell_tier2_transition_requires_hdmi_drain(struct kunit *test)

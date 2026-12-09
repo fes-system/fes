@@ -266,7 +266,7 @@ add_connection periph_rst_in.out_reset fes_pr_bridge.reset
 add_connection pb_cpu_0.m0 fes_pr_bridge.computer
 set_connection_parameter_value pb_cpu_0.m0/fes_pr_bridge.computer baseAddress 0x10300
 add_connection pb_cpu_0.m0 fes_pr_bridge.win_ctrl
-set_connection_parameter_value pb_cpu_0.m0/fes_pr_bridge.win_ctrl baseAddress 0x10500
+set_connection_parameter_value pb_cpu_0.m0/fes_pr_bridge.win_ctrl baseAddress 0x10400
 add_interface fes_win_mem avalon start
 set_interface_property fes_win_mem EXPORT_OF fes_pr_bridge.win
 add_interface fes_pr_bridge_freeze conduit end
@@ -1409,7 +1409,7 @@ def cmd_package_b2(args: argparse.Namespace) -> None:
         "csr_offsets": {
             "fes_pr_control": "0x10700",
             "fes_pr_bridge_computer": "0x10300",
-            "fes_pr_bridge_win_ctrl": "0x10500",
+            "fes_pr_bridge_win_ctrl": "0x10400",
         },
         "artifacts": artifacts,
     }

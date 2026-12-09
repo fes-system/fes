@@ -269,6 +269,22 @@ static int owner_reap(struct fes_de25_owner *owner)
 	return ret;
 }
 
+static int owner_window_reap(struct fes_de25_owner *owner)
+{
+	int ret = 0;
+
+	mutex_lock(&owner->allocation_lock);
+	if (owner->window_active) {
+		ret = fes_de25_window_revoke_owned(owner->window_active);
+		if (!ret) {
+			fes_de25_window_put(owner->window_active);
+			owner->window_active = NULL;
+		}
+	}
+	mutex_unlock(&owner->allocation_lock);
+	return ret;
+}
+
 static int owner_idle(struct fes_de25_owner *owner)
 {
 	int ret;
@@ -315,6 +331,8 @@ static long owner_ioctl(struct file *control, unsigned int command, unsigned lon
 		return owner_idle(owner);
 	if (command == FES_DE25_DMA_OWNER_REAP)
 		return owner_reap(owner);
+	if (command == FES_DE25_DMA_OWNER_WINDOW_REAP)
+		return owner_window_reap(owner);
 	if (command == FES_DE25_DMA_OWNER_WINDOW_ABI)
 		return owner->window_base ? (long)FES_DE25_DMA_WINDOW_VERSION : -ENODEV;
 	if (command != FES_DE25_DMA_OWNER_ALLOC && command != FES_DE25_DMA_OWNER_WINDOW_ALLOC)

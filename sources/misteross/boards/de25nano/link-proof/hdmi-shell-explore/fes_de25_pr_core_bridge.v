@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 // Static PR-boundary bridge combining:
 //   - computer Avalon-MM slave (0x10300): registered GP mailbox (gpo / gpi)
-//   - win_ctrl Avalon-MM slave (0x10500): 256 MiB HPS DDR grant control & counters
+//   - win_ctrl Avalon-MM slave (0x10400): fes.fabric.de25-hps-window 1.0 (0x44325748)
 //   - win Avalon-MM master (128-bit -> F2SDRAM) with registered freeze isolation
 // Every wire crossing to/from the dynamic PR slot (slot_inst) is flop-registered.
 module fes_de25_pr_core_bridge #(
@@ -68,22 +68,35 @@ module fes_de25_pr_core_bridge #(
     assign computer_waitrequest = 1'b0;
     assign win_ctrl_waitrequest = 1'b0;
 
-    wire unused_signals = ^{computer_address[1:0], win_ctrl_address[1:0], computer_byteenable, win_ctrl_byteenable, win_response, slot_win_address[3:0]};
+    localparam [31:0] WIN_IDENTITY  = 32'h44325748;
+    localparam [31:0] WIN_VERSION   = 32'h00010000;
+    localparam [31:0] WIN_SPAN      = 32'h10000000;
+    localparam [31:0] WIN_ALIGN     = 32'h00001000;
+    localparam [31:0] WIN_CMD_GRANT = 32'h00000001;
+    localparam [31:0] WIN_CMD_CLEAR = 32'h00000002;
+
+    wire unused_signals = ^{computer_address[1:0], win_ctrl_address[1:0], computer_byteenable,
+                            win_response, slot_win_address[3:0]};
 
     // Control registers
     reg [31:0] reg_gpo = 32'd0;
     reg [31:0] reg_gpi_latched = 32'd0;
-    reg [31:0] grant_base = 32'd0;
+    reg [31:0] base_lo = 32'd0;
+    reg [31:0] base_hi = 32'd0;
+    reg [31:0] span_reg = 32'd0;
+    reg [31:0] gen_lo = 32'd0;
+    reg [31:0] gen_hi = 32'd0;
     reg        grant_valid = 1'b0;
+    reg        fault_command = 1'b0;
     reg        fault_no_grant = 1'b0;
-    reg        fault_unaligned = 1'b0;
+    reg        fault_outside = 1'b0;
 
     (* preserve, dont_merge, noprune *) reg pr_frozen_q = 1'b1;
     (* preserve, dont_merge, noprune *) reg [31:0] slot_gpi_q = 32'd0;
 
-    // 1-deep skid/output register toward F2SDRAM
+    // 1-deep skid/output register toward F2SDRAM (byte-addressed 32-bit rebased)
     reg        cmd_valid_q = 1'b0;
-    reg [27:0] cmd_addr_q = 28'd0;
+    reg [31:0] cmd_addr_q = 32'd0;
     reg [7:0]  cmd_burst_q = 8'd1;
     reg        cmd_read_q = 1'b0;
     reg        cmd_write_q = 1'b0;
@@ -94,13 +107,23 @@ module fes_de25_pr_core_bridge #(
     reg [15:0] outstanding_writes = 16'd0;
     reg [7:0]  write_beats_left = 8'd0;
 
-    wire window_idle = !cmd_valid_q && (outstanding_reads == 16'd0) && (outstanding_writes == 16'd0);
+    wire win_held = pr_frozen_q;
+    wire window_idle = !cmd_valid_q && (write_beats_left == 8'd0) &&
+                       (outstanding_reads == 16'd0) && (outstanding_writes == 16'd0);
+    wire [32:0] grant_end = {1'b0, base_lo} + {1'b0, WIN_SPAN};
+    wire win_acceptable = (span_reg == WIN_SPAN) && ((base_lo & (WIN_ALIGN - 32'd1)) == 32'd0) &&
+                          (base_hi == 32'd0) && (grant_end <= 33'h1_0000_0000) &&
+                          ((gen_lo | gen_hi) != 32'd0);
+    wire win_fault_any = fault_command || fault_no_grant || fault_outside;
+    wire [31:0] win_status_word = {28'd0, win_fault_any, win_held, window_idle, grant_valid};
+    wire [31:0] win_fault_word = {21'd0, fault_command, fault_outside, fault_no_grant, 5'd0,
+                                  (fault_no_grant || fault_outside) ? 3'd1 : 3'd0};
 
     // Block new slot requests when frozen, ungranted, or while output buffer is stalled
     wire slot_blocked = pr_frozen_q || !grant_valid;
     assign slot_win_waitrequest = slot_blocked || (cmd_valid_q && win_waitrequest);
 
-    assign win_address    = {grant_base[31:28], cmd_addr_q};
+    assign win_address    = cmd_addr_q;
     assign win_burstcount = cmd_burst_q;
     assign win_read       = cmd_valid_q && cmd_read_q;
     assign win_write      = cmd_valid_q && cmd_write_q;
@@ -109,6 +132,9 @@ module fes_de25_pr_core_bridge #(
 
     wire cmd_accepted = cmd_valid_q && !win_waitrequest;
     wire slot_issuing = !slot_blocked && !(cmd_valid_q && win_waitrequest) && (slot_win_read ^ slot_win_write);
+    wire [7:0] next_write_beats_left = (cmd_accepted && cmd_write_q) ?
+        ((write_beats_left == 8'd0) ? (cmd_burst_q - 8'd1) : (write_beats_left - 8'd1)) :
+        write_beats_left;
     wire [15:0] read_inc  = (cmd_accepted && cmd_read_q) ? {8'd0, cmd_burst_q} : 16'd0;
     wire [15:0] read_dec  = win_readdatavalid ? 16'd1 : 16'd0;
     wire        first_write_beat = cmd_accepted && cmd_write_q && (write_beats_left == 8'd0);
@@ -122,12 +148,17 @@ module fes_de25_pr_core_bridge #(
             reg_gpi_latched            <= 32'd0;
             slot_gpo                   <= 32'd0;
             slot_gpi_q                 <= 32'd0;
-            grant_base                 <= 32'd0;
+            base_lo                    <= 32'd0;
+            base_hi                    <= 32'd0;
+            span_reg                   <= 32'd0;
+            gen_lo                     <= 32'd0;
+            gen_hi                     <= 32'd0;
             grant_valid                <= 1'b0;
+            fault_command              <= 1'b0;
             fault_no_grant             <= 1'b0;
-            fault_unaligned            <= 1'b0;
+            fault_outside              <= 1'b0;
             cmd_valid_q                <= 1'b0;
-            cmd_addr_q                 <= 28'd0;
+            cmd_addr_q                 <= 32'd0;
             cmd_burst_q                <= 8'd1;
             cmd_read_q                 <= 1'b0;
             cmd_write_q                <= 1'b0;
@@ -164,11 +195,18 @@ module fes_de25_pr_core_bridge #(
             slot_win_writeresponsevalid <= !pr_frozen_q && win_writeresponsevalid;
             slot_grant_valid            <= !pr_frozen_q && grant_valid;
 
-            // Skid buffer toward F2SDRAM
+            // Skid buffer toward F2SDRAM (with burst-safe dummy write padding on freeze)
             if (!cmd_valid_q || !win_waitrequest) begin
-                if (slot_issuing) begin
+                if (pr_frozen_q && (next_write_beats_left != 8'd0)) begin
                     cmd_valid_q  <= 1'b1;
-                    cmd_addr_q   <= {slot_win_address[27:4], 4'd0};
+                    cmd_read_q   <= 1'b0;
+                    cmd_write_q  <= 1'b1;
+                    cmd_wdata_q  <= 128'd0;
+                    cmd_byteen_q <= 16'h0000;
+                end else if (slot_issuing) begin
+                    cmd_valid_q  <= 1'b1;
+                    cmd_addr_q   <= {base_lo[31:12] + {4'd0, slot_win_address[27:12]},
+                                     slot_win_address[11:4], 4'd0};
                     cmd_burst_q  <= (slot_win_burstcount == 8'd0) ? 8'd1 : slot_win_burstcount;
                     cmd_read_q   <= slot_win_read;
                     cmd_write_q  <= slot_win_write;
@@ -182,13 +220,7 @@ module fes_de25_pr_core_bridge #(
             // Outstanding burst counters
             outstanding_reads  <= outstanding_reads + read_inc - read_dec;
             outstanding_writes <= outstanding_writes + write_inc - write_dec;
-            if (cmd_accepted && cmd_write_q) begin
-                if (write_beats_left == 8'd0) begin
-                    write_beats_left <= cmd_burst_q - 8'd1;
-                end else begin
-                    write_beats_left <= write_beats_left - 8'd1;
-                end
-            end
+            write_beats_left   <= next_write_beats_left;
 
             // Flag illegal slot DDR attempts while ungranted (never forwards to F2SDRAM)
             if (!pr_frozen_q && !grant_valid && (slot_win_read || slot_win_write)) begin
@@ -215,46 +247,47 @@ module fes_de25_pr_core_bridge #(
                 endcase
             end
 
-            // win_ctrl Avalon-MM slave
+            // win_ctrl Avalon-MM slave (fes.fabric.de25-hps-window 1.0, 0x44325748)
             win_ctrl_readdatavalid      <= win_ctrl_read;
             win_ctrl_writeresponsevalid <= win_ctrl_write;
             win_ctrl_response           <= 2'b00;
             if (win_ctrl_write) begin
-                case (win_ctrl_address[5:2])
-                    4'd0: begin
-                        if (!grant_valid) grant_base <= win_ctrl_writedata;
-                    end
-                    4'd1: begin
-                        if (win_ctrl_writedata[1]) begin
-                            fault_no_grant  <= 1'b0;
-                            fault_unaligned <= 1'b0;
-                        end
-                        if (win_ctrl_writedata[0]) begin
-                            if (grant_base[27:0] == 28'd0) begin
-                                grant_valid <= 1'b1;
-                            end else begin
-                                fault_unaligned <= 1'b1;
-                                win_ctrl_response <= 2'b10;
-                            end
-                        end else if (window_idle) begin
-                            grant_valid <= 1'b0;
+                if (win_ctrl_byteenable != 4'b1111) begin
+                    win_ctrl_response <= 2'b10;
+                end else case (win_ctrl_address)
+                    6'h0c: begin
+                        if (win_ctrl_writedata == WIN_CMD_GRANT && !grant_valid && win_held &&
+                            window_idle && win_acceptable && !win_fault_any) begin
+                            grant_valid <= 1'b1;
+                        end else if (win_ctrl_writedata == WIN_CMD_CLEAR && win_held && window_idle) begin
+                            grant_valid    <= 1'b0;
+                            fault_command  <= 1'b0;
+                            fault_no_grant <= 1'b0;
+                            fault_outside  <= 1'b0;
                         end else begin
                             win_ctrl_response <= 2'b10;
+                            fault_command     <= 1'b1;
                         end
                     end
-                    default: ;
+                    6'h10: if (grant_valid) win_ctrl_response <= 2'b10; else base_lo <= win_ctrl_writedata;
+                    6'h14: if (grant_valid) win_ctrl_response <= 2'b10; else base_hi <= win_ctrl_writedata;
+                    6'h18: if (grant_valid) win_ctrl_response <= 2'b10; else span_reg <= win_ctrl_writedata;
+                    6'h1c: if (grant_valid) win_ctrl_response <= 2'b10; else gen_lo <= win_ctrl_writedata;
+                    6'h20: if (grant_valid) win_ctrl_response <= 2'b10; else gen_hi <= win_ctrl_writedata;
+                    default: win_ctrl_response <= 2'b10;
                 endcase
             end
             if (win_ctrl_read) begin
-                case (win_ctrl_address[5:2])
-                    4'd0: win_ctrl_readdata <= grant_base;
-                    4'd1: win_ctrl_readdata <= {31'd0, grant_valid};
-                    4'd2: win_ctrl_readdata <= {26'd0, fault_unaligned, fault_no_grant, unused_signals & 1'b0, window_idle, grant_valid, pr_frozen_q};
-                    4'd3: win_ctrl_readdata <= {outstanding_writes, outstanding_reads};
-                    4'd4: win_ctrl_readdata <= BUILD_ID[127:96];
-                    4'd5: win_ctrl_readdata <= BUILD_ID[95:64];
-                    4'd6: win_ctrl_readdata <= BUILD_ID[63:32];
-                    4'd7: win_ctrl_readdata <= BUILD_ID[31:0];
+                case (win_ctrl_address)
+                    6'h00: win_ctrl_readdata <= WIN_IDENTITY;
+                    6'h04: win_ctrl_readdata <= WIN_VERSION;
+                    6'h08: win_ctrl_readdata <= win_status_word;
+                    6'h10: win_ctrl_readdata <= base_lo;
+                    6'h14: win_ctrl_readdata <= base_hi;
+                    6'h18: win_ctrl_readdata <= span_reg;
+                    6'h1c: win_ctrl_readdata <= gen_lo;
+                    6'h20: win_ctrl_readdata <= gen_hi;
+                    6'h24: win_ctrl_readdata <= win_fault_word;
                     default: win_ctrl_readdata <= 32'd0;
                 endcase
             end
