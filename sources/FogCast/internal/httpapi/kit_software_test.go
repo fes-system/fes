@@ -11,11 +11,11 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/DeanoC/FogCast/appliance/software"
-	"github.com/DeanoC/FogCast/appliance/softwarecontrol"
-	"github.com/DeanoC/FogCast/internal/httpapi"
-	"github.com/DeanoC/FogCast/internal/testsock"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/appliance/software"
+	"github.com/fes-system/fes/sources/software/appliance/softwarecontrol"
+	"github.com/fes-system/fes/sources/software/internal/httpapi"
+	"github.com/fes-system/fes/sources/software/internal/testsock"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func softwareSocket(t *testing.T, handler http.Handler) string {

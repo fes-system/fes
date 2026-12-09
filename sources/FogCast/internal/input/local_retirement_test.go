@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/DeanoC/FogCast/internal/joymatrix"
-	"github.com/DeanoC/FogCast/internal/localhid"
+	"github.com/fes-system/fes/sources/software/internal/joymatrix"
+	"github.com/fes-system/fes/sources/software/internal/localhid"
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/zx81keys"
-	"github.com/DeanoC/FogCast/remoteinput"
+	"github.com/fes-system/fes/sources/software/internal/zx81keys"
+	"github.com/fes-system/fes/sources/software/remoteinput"
 )
 
 type localRetirementRig struct {

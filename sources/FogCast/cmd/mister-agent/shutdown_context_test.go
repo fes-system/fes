@@ -11,11 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/agent"
-	"github.com/DeanoC/FogCast/internal/agentconfig"
-	"github.com/DeanoC/FogCast/internal/httpapi"
-	"github.com/DeanoC/FogCast/internal/targetcache"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/internal/agent"
+	"github.com/fes-system/fes/sources/software/internal/agentconfig"
+	"github.com/fes-system/fes/sources/software/internal/httpapi"
+	"github.com/fes-system/fes/sources/software/internal/targetcache"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 type shutdownOwnedRuntime struct {

@@ -2,7 +2,7 @@ package protocol
 
 import (
 	"encoding/json"
-	"github.com/DeanoC/FogCast/corepackage"
+	"github.com/fes-system/fes/sources/software/corepackage"
 	"os"
 	"testing"
 )

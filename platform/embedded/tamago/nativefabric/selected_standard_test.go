@@ -22,7 +22,7 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/DeanoC/FogCast/corepackage"
+	"github.com/fes-system/fes/sources/software/corepackage"
 	"github.com/fes-system/fes/platform/embedded/tamago/computer"
 	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
 	"github.com/fes-system/fes/platform/embedded/tamago/hpswindow"

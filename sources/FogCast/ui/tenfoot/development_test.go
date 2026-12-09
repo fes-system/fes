@@ -2,7 +2,7 @@ package tenfoot
 
 import (
 	"encoding/json"
-	"github.com/DeanoC/FogCast/hostclient"
+	"github.com/fes-system/fes/sources/software/hostclient"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func TestOpenDevelopmentRBFFileRejectsEmptyAndDirectory(t *testing.T) {

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/hostclient"
+	"github.com/fes-system/fes/sources/software/hostclient"
 )
 
 // coreScreenHost is a room host that also answers the hardware read, as a

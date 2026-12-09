@@ -6,9 +6,9 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/kitlease"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/remoteinput"
+	"github.com/fes-system/fes/sources/software/internal/kitlease"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/remoteinput"
 )
 
 func (c *TargetController) retryLocalDeparture(ctx context.Context, frame protocol.InputFrame, leaseCtx context.Context) bool {

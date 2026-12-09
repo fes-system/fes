@@ -12,9 +12,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/DeanoC/FogCast/ui/tenfoot"
 	"github.com/fes-system/fes/platform/embedded/tamago/input"
 	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/sources/software/ui/tenfoot"
 )
 
 // ReadProgramCatalog binds friendly UI names to the already selected program

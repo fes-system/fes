@@ -5,7 +5,7 @@ package tenfoot
 import (
 	"context"
 
-	"github.com/DeanoC/FogCast/ui/localfeed"
+	"github.com/fes-system/fes/sources/software/ui/localfeed"
 )
 
 // nativeKeyboardWatchConnection is a synchronous watcher for the exact

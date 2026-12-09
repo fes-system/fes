@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/testwait"
+	"github.com/fes-system/fes/sources/software/internal/testwait"
 )
 
 // A kit that is its own host can be busy for half a minute with a library

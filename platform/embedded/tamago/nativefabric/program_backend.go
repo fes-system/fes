@@ -10,8 +10,8 @@ import (
 	"net/http"
 	"sync"
 
-	"github.com/DeanoC/FogCast/hostclient"
 	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/sources/software/hostclient"
 )
 
 // ProgramEntry binds a UI identifier to a platform-selected retained request.

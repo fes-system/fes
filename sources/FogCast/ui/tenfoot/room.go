@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/DeanoC/FogCast/ui/rooms"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 // SetRooms installs the discovered room packs. dir is shown in settings.

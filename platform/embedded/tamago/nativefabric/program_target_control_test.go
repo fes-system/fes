@@ -16,14 +16,14 @@ import (
 	"testing/fstest"
 	"time"
 
-	"github.com/DeanoC/FogCast/kitlease"
-	"github.com/DeanoC/FogCast/protocol"
 	"github.com/fes-system/fes/platform/embedded/tamago/agentapi"
 	"github.com/fes-system/fes/platform/embedded/tamago/bootconfig"
 	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
 	"github.com/fes-system/fes/platform/embedded/tamago/network"
 	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
 	"github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission"
+	"github.com/fes-system/fes/sources/software/kitlease"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 type targetWireDev struct {

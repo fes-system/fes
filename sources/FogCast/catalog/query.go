@@ -9,7 +9,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 var ErrInvalidQuery = errors.New("catalog query is invalid")

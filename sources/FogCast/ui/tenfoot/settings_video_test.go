@@ -2,7 +2,7 @@ package tenfoot
 
 import (
 	"encoding/json"
-	"github.com/DeanoC/FogCast/internal/testwait"
+	"github.com/fes-system/fes/sources/software/internal/testwait"
 	"net/http"
 	"net/http/httptest"
 	"testing"

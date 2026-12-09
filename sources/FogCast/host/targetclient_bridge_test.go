@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/targetclient"
+	"github.com/fes-system/fes/sources/software/targetclient"
 )
 
 func TestKitLeaseSharedWithInputConnectAndDetach(t *testing.T) {

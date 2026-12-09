@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DeanoC/FogCast/catalog"
-	"github.com/DeanoC/FogCast/internal/bundledfirmware"
+	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/internal/bundledfirmware"
 )
 
 // bundledFirmwareFixture writes one bundled object for coreID's romID and

@@ -5,8 +5,8 @@ VERSION ?= 0.1.0
 REVISION ?= $(shell git rev-parse --verify HEAD 2>/dev/null || printf unknown)
 CONTAINER_RUNTIME ?= docker
 LIBMISTER_RUNTIME_DIR ?= $(abspath ../libmister-runtime)
-LDFLAGS = -s -w -X github.com/DeanoC/FogCast/internal/version.Version=$(VERSION)
-FOGCAST_LDFLAGS = $(LDFLAGS) -X github.com/DeanoC/FogCast/internal/version.Revision=$(REVISION)
+LDFLAGS = -s -w -X github.com/fes-system/fes/sources/software/internal/version.Version=$(VERSION)
+FOGCAST_LDFLAGS = $(LDFLAGS) -X github.com/fes-system/fes/sources/software/internal/version.Revision=$(REVISION)
 FOGCAST_GOOS ?= $(shell go env GOOS)
 FOGCAST_GOARCH ?= $(shell go env GOARCH)
 FOGCAST_OUTPUT ?= bin/fogcast

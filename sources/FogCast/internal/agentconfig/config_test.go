@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DeanoC/FogCast/internal/agentconfig"
+	"github.com/fes-system/fes/sources/software/internal/agentconfig"
 )
 
 const validAgentConfig = `listen_address = "0.0.0.0:8182"

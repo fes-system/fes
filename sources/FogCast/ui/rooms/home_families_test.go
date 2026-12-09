@@ -13,12 +13,12 @@ import (
 
 	lua "github.com/yuin/gopher-lua"
 
-	"github.com/DeanoC/FogCast/corecatalog"
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/internal/coreinfo"
-	"github.com/DeanoC/FogCast/internal/coreinfo/coreinfotest"
-	"github.com/DeanoC/FogCast/internal/localcores"
-	"github.com/DeanoC/FogCast/internal/testwait"
+	"github.com/fes-system/fes/sources/software/corecatalog"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/coreinfo"
+	"github.com/fes-system/fes/sources/software/internal/coreinfo/coreinfotest"
+	"github.com/fes-system/fes/sources/software/internal/localcores"
+	"github.com/fes-system/fes/sources/software/internal/testwait"
 )
 
 // homeServices answers Home's admitted computer and library reads.

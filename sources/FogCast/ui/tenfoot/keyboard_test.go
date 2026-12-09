@@ -2,7 +2,7 @@ package tenfoot
 
 import (
 	"encoding/json"
-	"github.com/DeanoC/FogCast/hostclient"
+	"github.com/fes-system/fes/sources/software/hostclient"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/zx81keys"
+	"github.com/fes-system/fes/sources/software/internal/zx81keys"
 )
 
 func TestCommandFromKeyBrowseNav(t *testing.T) {

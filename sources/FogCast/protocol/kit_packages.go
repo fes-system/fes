@@ -1,6 +1,6 @@
 package protocol
 
-import "github.com/DeanoC/FogCast/corepackage"
+import "github.com/fes-system/fes/sources/software/corepackage"
 
 const (
 	CodeCorePackageStoreUnavailable ErrorCode = "CORE_PACKAGE_STORE_UNAVAILABLE"

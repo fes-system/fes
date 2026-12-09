@@ -6,7 +6,7 @@ import (
 	"net"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/localcores"
+	"github.com/fes-system/fes/sources/software/internal/localcores"
 	lua "github.com/yuin/gopher-lua"
 )
 

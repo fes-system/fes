@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/localhid"
+	"github.com/fes-system/fes/sources/software/internal/localhid"
 )
 
 func TestNativeShutdownRetiresAndConfirmsBeforeStop(t *testing.T) {

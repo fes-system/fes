@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // CpuHdmiCapable reports an active DE25 session exposing session-display,

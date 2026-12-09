@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DeanoC/FogCast/corepackage"
+	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
 const maxSigBytes = 4096

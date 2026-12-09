@@ -15,8 +15,8 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/DeanoC/FogCast/internal/flightdiag"
-	contract "github.com/DeanoC/FogCast/kitlease"
+	"github.com/fes-system/fes/sources/software/internal/flightdiag"
+	contract "github.com/fes-system/fes/sources/software/kitlease"
 )
 
 type admittedContextKey struct{}

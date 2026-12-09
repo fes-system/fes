@@ -4,8 +4,8 @@ import (
 	"context"
 	"reflect"
 
-	"github.com/DeanoC/FogCast/corepackage"
 	"github.com/fes-system/fes/sources/fpga/expansion"
+	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
 // SlotExpansionPath names the staged directory of the card in one physical

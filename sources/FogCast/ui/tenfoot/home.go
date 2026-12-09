@@ -5,8 +5,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/ui/rooms"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 // Home row kinds. The overlay lists pinned rooms, recently played games,

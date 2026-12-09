@@ -16,8 +16,8 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/DeanoC/FogCast/corepackage"
 	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
 // Use a fixture bitstream with the producer's real PAL C64 firmware and disk

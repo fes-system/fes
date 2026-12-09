@@ -5,7 +5,7 @@ import (
 	"errors"
 	"net"
 
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 const (

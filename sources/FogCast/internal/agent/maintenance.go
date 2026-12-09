@@ -5,7 +5,7 @@ import (
 	"errors"
 	"sync"
 
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // SetUpdateBlocked gates the existing launch and development health admission.

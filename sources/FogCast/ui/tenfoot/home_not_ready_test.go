@@ -4,9 +4,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DeanoC/FogCast/internal/localcores"
-	"github.com/DeanoC/FogCast/ui/gfx"
-	"github.com/DeanoC/FogCast/ui/rooms"
+	"github.com/fes-system/fes/sources/software/internal/localcores"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 )
 
 func TestHeroNotReadyAndEmptyStatesFitAt720pSafeAnd1024x600(t *testing.T) {

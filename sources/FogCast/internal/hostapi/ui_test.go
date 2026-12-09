@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DeanoC/FogCast/internal/hostapi"
+	"github.com/fes-system/fes/sources/software/internal/hostapi"
 )
 
 func TestUIHandlerReturnsMinimalStatusHTML(t *testing.T) {

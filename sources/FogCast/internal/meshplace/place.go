@@ -26,7 +26,7 @@
 // substitute a different node.
 package meshplace
 
-import "github.com/DeanoC/FogCast/internal/meshcontent"
+import "github.com/fes-system/fes/sources/software/internal/meshcontent"
 
 // Outcome is the host-local result of one placement. It is not a wire
 // value and it is not sofa copy.

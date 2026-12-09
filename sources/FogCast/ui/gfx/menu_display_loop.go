@@ -5,7 +5,7 @@ import (
 	"image"
 	"time"
 
-	"github.com/DeanoC/FogCast/ui/menudisplay"
+	"github.com/fes-system/fes/sources/software/ui/menudisplay"
 )
 
 func (d *MenuDisplay) run() {

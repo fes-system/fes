@@ -591,7 +591,7 @@ class CoreBuildTest(unittest.TestCase):
 
             def fake_git(path, *args):
                 if args[:1] == ('show',):
-                    return 'module github.com/DeanoC/FogCast\n'
+                    return 'module github.com/fes-system/fes/sources/software\n'
                 if args[:1] == ('rev-parse',):
                     return '8' * 40
                 if args[:1] == ('status',):

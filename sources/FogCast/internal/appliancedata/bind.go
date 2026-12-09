@@ -13,7 +13,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/DeanoC/FogCast/appliance/store"
+	"github.com/fes-system/fes/sources/software/appliance/store"
 )
 
 const (

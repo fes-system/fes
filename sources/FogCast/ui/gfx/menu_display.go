@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/DeanoC/FogCast/ui/menudisplay"
+	"github.com/fes-system/fes/sources/software/ui/menudisplay"
 )
 
 // MenuPresenter is the runtime menu client a MenuDisplay submits to.

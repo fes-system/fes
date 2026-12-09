@@ -9,8 +9,8 @@ import (
 	"io"
 	"net/http"
 
-	"github.com/DeanoC/FogCast/appliance/software"
-	"github.com/DeanoC/FogCast/appliance/softwarecontrol"
+	"github.com/fes-system/fes/sources/software/appliance/software"
+	"github.com/fes-system/fes/sources/software/appliance/softwarecontrol"
 )
 
 // KitSoftwareIDHeader matches the host API's expected-release header.

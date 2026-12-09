@@ -2,10 +2,10 @@
 package runtimeadmission
 
 import (
-	"github.com/DeanoC/FogCast/corepackage"
 	c "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
 	de25gen "github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission/de25generated"
 	g "github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission/generated"
+	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
 const (

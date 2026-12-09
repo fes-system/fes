@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/DeanoC/FogCast/libraryuser"
+	"github.com/fes-system/fes/sources/software/libraryuser"
 	_ "modernc.org/sqlite"
 )
 

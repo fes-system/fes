@@ -7,11 +7,11 @@ import (
 	"errors"
 	"time"
 
-	"github.com/DeanoC/FogCast/ui/tenfoot"
 	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
 	"github.com/fes-system/fes/platform/embedded/tamago/input"
 	"github.com/fes-system/fes/platform/embedded/tamago/input/usbhub"
 	"github.com/fes-system/fes/platform/embedded/tamago/usb"
+	"github.com/fes-system/fes/sources/software/ui/tenfoot"
 )
 
 func (p *ProgramMultiInputPlatform) serviceMenuInput(ctx context.Context) error {

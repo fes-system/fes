@@ -6,7 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/DeanoC/FogCast/internal/atomicwrite"
+	"github.com/fes-system/fes/sources/software/internal/atomicwrite"
 )
 
 func writeAtomicDevelopmentRBF(path string, size int64, content io.Reader) error {

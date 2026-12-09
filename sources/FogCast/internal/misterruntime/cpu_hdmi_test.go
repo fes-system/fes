@@ -6,7 +6,7 @@ import (
 	"sort"
 	"testing"
 
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func addProtocol2Interface(base map[string]any, id string, major, minor int) {

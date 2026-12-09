@@ -11,8 +11,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/targetclient"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/targetclient"
 )
 
 const contentDigest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"

@@ -6,7 +6,7 @@ import (
 	"io"
 	"os"
 
-	"github.com/DeanoC/FogCast/appliance/software"
+	"github.com/fes-system/fes/sources/software/appliance/software"
 )
 
 // RetainFactory installs the authenticated read-only factory before selecting it
