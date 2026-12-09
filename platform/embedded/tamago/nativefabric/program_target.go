@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"time"
 
 	"github.com/DeanoC/FogCast/kitlease"
 	"github.com/DeanoC/FogCast/protocol"
@@ -132,6 +133,12 @@ func (t programTarget) Stop(context.Context) (protocol.Status, *protocol.APIErro
 // NewControllableTargetService publishes the running native launcher with remote
 // launch/stop control enabled over ProgramBackend (ReadOnly: false).
 func (b *ProgramBackend) NewControllableTargetService(endpoint agentapi.Endpoint, config agentapi.Provisioning, bootOwner uint64, bootID string, onError func(error)) (*agentapi.Service, error) {
+	return b.NewControllableTargetServiceWithOptions(endpoint, config, bootOwner, bootID, TargetServiceOptions{}, onError)
+}
+
+// NewControllableTargetServiceWithOptions publishes the running native launcher with remote
+// launch/stop control enabled over ProgramBackend (ReadOnly: false) plus optional platform handlers.
+func (b *ProgramBackend) NewControllableTargetServiceWithOptions(endpoint agentapi.Endpoint, config agentapi.Provisioning, bootOwner uint64, bootID string, opts TargetServiceOptions, onError func(error)) (*agentapi.Service, error) {
 	if b == nil || b.service == nil || b.service.state == nil || bootOwner == 0 || !mdns.ValidID(bootID) {
 		return nil, ErrProgramSession
 	}
@@ -146,16 +153,18 @@ func (b *ProgramBackend) NewControllableTargetService(endpoint agentapi.Endpoint
 		backend:       b,
 	}
 	return agentapi.NewService(agentapi.ServiceConfig{
-		Endpoint:      endpoint,
-		Port:          config.Port,
-		TargetID:      config.TargetID,
-		Token:         config.Token,
-		Controller:    target,
-		Launcher:      target,
-		KitLease:      controllableKitLease{target.programTarget},
-		ReadOnly:      false,
-		AdvertiseMDNS: true,
-		OnError:       onError,
+		Endpoint:           endpoint,
+		Port:               config.Port,
+		TargetID:           config.TargetID,
+		Token:              config.Token,
+		Controller:         target,
+		Launcher:           target,
+		KitLease:           controllableKitLease{target.programTarget},
+		ReadOnly:           false,
+		BootSwitch:         opts.BootSwitch,
+		OnBootSwitchReboot: opts.OnBootSwitchReboot,
+		AdvertiseMDNS:      true,
+		OnError:            onError,
 	})
 }
 
@@ -184,6 +193,29 @@ func (t controllableProgramTarget) Launch(ctx context.Context, req targethttp.La
 		return t.Status(), &protocol.APIError{Code: protocol.CodeBadRequest, Message: "requested game or core package is not in native catalog"}
 	}
 	body, _ := json.Marshal(map[string]string{"game_id": gameID})
+	if t.backend.service.state.menu != nil && t.backend.service.state.menu.networkInMenuOnly {
+		if view := t.backend.service.Status(); view.State != ProgramReady {
+			return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: fmt.Sprintf("launch unavailable in state %s", view.State)}
+		}
+		go func() {
+			time.Sleep(250 * time.Millisecond)
+			launchCtx, cancel := context.WithTimeout(context.Background(), 100*time.Second)
+			defer cancel()
+			httpReq, err := http.NewRequestWithContext(launchCtx, http.MethodPost, "http://native.invalid/api/v1/session/launch", bytes.NewReader(body))
+			if err != nil {
+				return
+			}
+			resp, err := t.backend.RoundTrip(httpReq)
+			if resp != nil && resp.Body != nil {
+				_, _ = io.Copy(io.Discard, resp.Body)
+				_ = resp.Body.Close()
+			}
+			if err != nil {
+				return
+			}
+		}()
+		return protocol.Status{State: protocol.StateLaunching}, nil
+	}
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://native.invalid/api/v1/session/launch", bytes.NewReader(body))
 	if err != nil {
 		return t.Status(), &protocol.APIError{Code: protocol.CodeBadRequest, Message: err.Error()}

@@ -134,11 +134,14 @@ func startProgramAgent(
 		if bootID == "" {
 			return func() {}, errors.New("native controllable agentapi requires non-empty boot ID")
 		}
-		svc, err = nativeProgramBackend.NewControllableTargetService(iface, agentapi.Provisioning{
+		svc, err = nativeProgramBackend.NewControllableTargetServiceWithOptions(iface, agentapi.Provisioning{
 			TargetID: spec.TargetID,
 			Token:    token,
 			Port:     spec.Port,
-		}, programNetworkBootOwner, bootID, func(err error) {
+		}, programNetworkBootOwner, bootID, nativefabric.TargetServiceOptions{
+			BootSwitch:         bootSwitch,
+			OnBootSwitchReboot: onBootSwitchReboot,
+		}, func(err error) {
 			fmt.Printf("FES_NATIVE_AGENT_ERROR err=%q\n", err)
 		})
 	} else {

@@ -33,7 +33,6 @@ import (
 )
 
 // Remain rooted even if the UI stops with an uncertain native transition.
-var nativeProgramBackend *nativefabric.ProgramBackend
 var nativeProgramPlatform tenfoot.Platform
 
 const tenfootSerialLinked = true
@@ -196,7 +195,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 			}()
 		}
 	}
-	iface, sntpSyncer, cleanupNetwork, err := startProgramNetwork(activeGIC, startup.Agent, targetOpts)
+	iface, sntpSyncer, publishNetwork, cleanupNetwork, err := startProgramNetwork(activeGIC, startup.Agent, targetOpts)
 	if err != nil {
 		panic(err)
 	}
@@ -220,6 +219,9 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		}
 	}
 	nativeProgramBackend.SetStagedSourceError(startup.StagedError)
+	if err := publishNetwork(); err != nil {
+		panic(err)
+	}
 	// Launch requests include bounded SD reads and configuration. The existing
 	// request-service budget is 100 seconds, independent of the 20s SDM bound.
 	client := tenfoot.NewClient("http://native.invalid", &http.Client{Transport: nativeProgramBackend, Timeout: 100 * time.Second})
