@@ -142,7 +142,7 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
     sh4 = dreamcast.RTL / "sh4"
     core_qsf = sh4 / (dreamcast.CORE + ".qsf")
     rtl_files = re.findall(r"^set_global_assignment -name SYSTEMVERILOG_FILE (\S+)$", core_qsf.read_text(), re.M)
-    rtl_paths = [dreamcast.RTL / ("holly" if name.startswith("fes_holly") else "sh4") / name for name in rtl_files]
+    rtl_paths = [dreamcast.rtl_source(name) for name in rtl_files]
     source_roots = [*menu.SOURCE_ROOTS, BOARD + "dreamcast", BOARD + "ramtest/build.py", BOARD + "ramtest/emif-b.tcl",
                     BOARD + "machine/machine_pll.ip",
                     *(str(path.relative_to(ROOT)) for path in (*rtl_paths, core_qsf, sh4 / "fes_sh4_fsca.hex"))]

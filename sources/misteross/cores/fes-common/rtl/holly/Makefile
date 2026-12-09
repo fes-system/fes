@@ -5,12 +5,12 @@ QUARTUS_ROOTDIR ?= /data/altera_pro/26.3/quartus
 BUILD_DIR ?= ../../../../../../out/holly
 BUILD := $(abspath $(BUILD_DIR))
 TOP ?= fes_holly_opaque
-RTL := fes_holly_tile.sv fes_holly_fog.sv fes_holly_mip_affine.sv fes_holly_triangle.sv fes_holly_opaque.sv fes_holly_texture.sv fes_holly_texture_cache.sv fes_holly_framebuffer.sv
+RTL := fes_holly_tile.sv fes_holly_fog.sv fes_holly_mip_affine.sv fes_holly_triangle.sv fes_holly_opaque.sv fes_holly_texture.sv fes_holly_plod_setup.sv fes_holly_plod_qfifo.sv narrow_vote_pipe.sv fes_holly_texture_cache.sv fes_holly_framebuffer.sv
 REGION_RTL := fes_holly_coords.sv fes_holly_page_epoch_table.sv fes_holly_batch_epoch_watch.sv fes_holly_vertex_batch_payload.sv fes_holly_region.sv
 FRAME_RTL := $(REGION_RTL) fes_holly_bin.sv fes_holly_region_line.sv fes_holly_ta.sv fes_holly_frame.sv
 QUARTUS_JOBS := $(abspath ../../../../scripts/quartus_jobs.py)
 
-HOLLY_TESTS := tile fog mip_affine opaque framebuffer texture_cache texture texture_stream gouraud intensity sprite guard_band depth visibility visibility_pair bin sort region_batch region_line isp_reset
+HOLLY_TESTS := tile fog mip_affine opaque framebuffer texture_cache texture texture_stream gouraud intensity ta_float sprite guard_band depth visibility visibility_pair bin sort region_batch region_line isp_reset mate_q mate_qfifo
 
 .PHONY: test $(addprefix test-,$(HOLLY_TESTS)) ta-replay-model frame-replay-model frame-walk-profile fit
 test: $(addprefix test-,$(HOLLY_TESTS))
@@ -21,6 +21,7 @@ test-sort test-region_batch: RTL += $(REGION_RTL)
 
 test-bin: RTL += fes_holly_bin.sv
 test-region_line: RTL += fes_holly_region_line.sv
+test-ta_float: RTL += fes_holly_coords.sv fes_holly_ta.sv
 
 test-texture test-gouraud test-intensity test-sprite test-guard_band test-isp_reset: RTL += $(FRAME_RTL)
 

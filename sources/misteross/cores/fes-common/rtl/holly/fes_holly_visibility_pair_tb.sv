@@ -49,8 +49,11 @@ module fes_holly_visibility_pair_tb;
   fes_holly_triangle g0 (`TPORT(0),.fragment_pair(unused_scalar_pair),.fragment_depth_pair(unused_scalar_depth));
   fes_holly_triangle #(.VIS_PAIR(1)) g1 (`TPORT(1),.fragment_pair(pair),.fragment_depth_pair(z2));
 `undef TPORT
+  wire [1:0] unused_prefetch_grant, unused_prefetch_return;
 `define MPORT(i) .clk, .reset, .dither(1'b0), .cmd_valid(cv[i]), .cmd_ready(tready[i]), .cmd_op(op[i]), \
                 .visibility(vis && !clearing), .primitive_tag(tag), .tag_read(1'b0), .tag_address(10'd0), \
+                .prefetch_depth(1'b0), .carried_depth(1'b0), .prefetch_address(10'd0), \
+                .prefetch_grant(unused_prefetch_grant[i]), .prefetch_return(unused_prefetch_return[i]), \
                 .tag_data(unused_tags[i]), .cmd_x(x[i]), .cmd_y(y[i]), .cmd_color(16'd0), .cmd_depth(base_z[i]), \
                 .cmd_depth_equal(equal), .cmd_blend(1'b0), .cmd_keep_depth(1'b0), .cmd_additive(1'b0), \
                 .cmd_argb(placeholder), .cmd_fog_mode(2'd2), .fog_table_wstrb(2'd0), \

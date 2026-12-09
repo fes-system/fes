@@ -52,6 +52,9 @@ module fes_holly_texture_stream_tb;
         .invalidate_all(test_invalidate), .write_valid(test_vram_write), .write_word(test_write_word), .write_span(3'b0),
         .fragment_valid, .fragment_ready, .weights, .depth, .u, .v, .material, .uv_half,
         .texture_format, .linear_texture, .packed_gouraud, .half_offset, .vq, .mipmapped, .mip_drop, .mip_pending,
+        .project_q('0), .project_parity('0), .geom_mate(1'b0),
+        .geom_wait(1'b0), .geom_enable(1'b0), .geom_track(1'b0), .geom_clear(1'b0),
+        .geom_small(1'b0), .geom_coeff('0), .geom_exp('0),
         .vertex_colors(face), .vertex_offsets(offset),
         .read_valid, .read_ready, .read_address, .read_data, .color_valid, .color_ready, .color
     );

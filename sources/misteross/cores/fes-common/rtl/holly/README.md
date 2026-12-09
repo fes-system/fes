@@ -100,6 +100,13 @@ that guard band. While writing the ISP parameters, the binner accumulates a
 tile rectangle from the finite vertices. It visits only that rectangle in
 screen order, retaining the per-triangle pixel-center and user-clip tests
 and the full screen stride for object pointer blocks.
+Single-volume textured floating-color vertices arrive in two 32-byte
+parts. The TA retains position, UV and end-of-strip from the first
+part, then reads the base and offset ARGB floats from the second. It
+emits the vertex only after both parts arrive. This supports both
+32-bit and 16-bit UVs within the existing textured material modes.
+`test-ta_float` checks both UV widths, base and offset colors, input stalls,
+backpressure on strip output, and a reset or new list during the second part.
 Opaque, flat untextured sprite headers supply packed ARGB and a 64-byte
 vertex parameter per quad. For the existing opaque render states the TA emits
 a two-triangle strip and derives the fourth reciprocal depth from the other

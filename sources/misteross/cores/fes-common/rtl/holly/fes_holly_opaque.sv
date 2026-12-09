@@ -10,6 +10,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
     input  logic [31:0] clear_argb, clear_depth,
     input  logic cmd_depth_equal, visibility, resolve, repeat_decoded, sorted_translucent, punch_through,
     input  logic [7:0] alpha_ref,
+    input logic regular_bilinear,
     input  logic [1:0] fog_mode, fog_table_wstrb,
     input  logic [3:0] mip_d_adjust,
     input  logic [23:0] fog_rgb,
@@ -103,6 +104,8 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
         end
 
     logic mip_setup_valid;
+    logic winner_prefetch, winner_carried, winner_grant, winner_return;
+    wire [31:0] winner_read = pixel_depth;
     logic [46:0] mip_area;
     logic signed [2:0][27:0] mip_dx, mip_dy;
     fes_holly_triangle #(.VIS_PAIR(VIS_PAIR)) triangle (
@@ -175,7 +178,47 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
         // The first span owns the in-flight sampler tokens. Keep its immutable
         // material, LOD and vertex inputs while the walker starts its next span.
         assign repeat_context_ready = !mip_pending && half_offset == texture_half_offset;
-        assign texture_input_ready = sampler_ready && !pending[4];
+        wire winner_q_mode = geom_winner && geom_vote;
+        wire winner_wait_verdict = geom_winner && geom_requested && !(geom_voted || winner_bypass);
+        wire winner_q_ready = winner_return || winner_parked;
+        logic winner_parked, winner_bypass;
+        logic [31:0] winner_hold;
+        wire [31:0] shade_q = winner_q_mode ? (winner_return ? winner_read : winner_hold) : fragment_depth;
+        assign winner_prefetch = shade_valid && textured && winner_q_mode && !winner_q_ready && !pending[4];
+        assign winner_carried = winner_q_mode && draw && resolve_pass;
+        assign texture_input_ready = sampler_ready && !pending[4] && !winner_wait_verdict &&
+                                     (!winner_q_mode || winner_q_ready);
+        always_ff @(posedge clk) begin
+            if (reset || load_context || (cmd_valid && cmd_ready && cmd_op != TRIANGLE)) begin
+                winner_bypass<=0;
+                winner_parked<=0;
+            end else begin
+                if (geom_winner && mip_setup_valid && (|mip_area[46:28])) winner_bypass<=1;
+                if (enqueue) winner_parked<=0;
+                else if (winner_return) begin
+                    winner_hold<=winner_read;
+                    winner_parked<=1;
+                end
+            end
+        end
+`ifdef VERILATOR
+        logic [9:0] winner_request_address;
+        logic [26:0] winner_request_tag;
+        logic winner_request_bank;
+        always_ff @(posedge clk) if(winner_grant) begin
+            winner_request_address<={fragment_y,fragment_x};
+            winner_request_tag<=active_tag;
+            winner_request_bank<=draw_bank;
+        end
+        assert property (@(posedge clk) disable iff (reset)
+            winner_return || winner_parked |-> winner_q_mode && shade_valid &&
+            {fragment_y,fragment_x}==winner_request_address && active_tag==winner_request_tag &&
+            draw_bank==winner_request_bank && !load_context);
+        assert property (@(posedge clk) disable iff (reset)
+            winner_carried && dequeue |-> pending!=0);
+        assert property (@(posedge clk) disable iff (reset)
+            winner_grant |-> !winner_q_ready && resolve_pass && !visibility_pass);
+`endif
         assign enqueue = shade_valid && textured && texture_input_ready;
         assign dequeue = shaded_valid && tile_ready;
         assign {shaded_x, shaded_y, shaded_depth} = position_head;
@@ -190,7 +233,10 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
                 active_material == material && u == tri_u && v == tri_v && uv_half == tri_uv_half && depth == texture_depth &&
                 active_bias == mip_d_adjust && active_fog_mode == fog_mode);
         assert property (@(posedge clk) disable iff (reset)
-            shaded_valid |-> (pending != 0 && position_head === positions[read_slot]));
+            shaded_valid |-> (pending != 0 && position_head === positions[read_slot]))
+        else $fatal(1,"position mismatch pending=%0d rd=%0d wr=%0d q=%h expected=%h color=%h fast=%0d state=%d",
+            pending,read_slot,write_slot,position_head,positions[read_slot],shaded_color,
+            sampler.fast_count,sampler.sample_state);
 `endif
 
         always_ff @(posedge clk) begin
@@ -200,7 +246,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
                 write_slot <= 0;
             end else begin
                 if (enqueue) begin
-                    positions[write_slot] <= {fragment_x, fragment_y, fragment_depth};
+                    positions[write_slot] <= {fragment_x, fragment_y, shade_q};
                     write_slot <= write_slot + 1'b1;
                 end
                 if (dequeue)
@@ -273,20 +319,72 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
             end
         end
         assign textured = active_material[63];
-        fes_holly_texture sampler (
+        // A stock iterative stream has no early reciprocal token rendezvous.
+`ifdef FES_DE25_HOLLY_GOURAUD_RECIPROCAL
+        localparam bit LOCAL_MIP = 1;
+`else
+        localparam bit LOCAL_MIP = 0;
+`endif
+        logic geom_small, geom_winner;
+        wire lod_opaque_small = LOCAL_MIP && resolve && material[57:52]==6'b100100 && material[67:66]==1;
+        wire lod_opaque_large = LOCAL_MIP && resolve && material[57:52]==6'b101101 && material[67:66]==0;
+        logic geom_requested, geom_busy, geom_valid, geom_crossing, geom_narrow;
+        logic geom_launched, geom_voted, geom_vote;
+        logic [2:0][17:0] geom_q;
+        logic [71:0] geom_coeff;
+        logic signed [3:0] geom_exp;
+        always_ff @(posedge clk) begin
+            if(reset) begin geom_requested<=0; geom_small<=0; geom_winner<=0; end
+            else if(load_context) begin
+                geom_small<=lod_opaque_small;
+                geom_winner<=lod_opaque_small || lod_opaque_large;
+                geom_requested<=LOCAL_MIP&&((sorted_translucent&&material[57:52]==6'b101101&&material[67:66]==0)||
+                                 lod_opaque_small || lod_opaque_large) &&
+                    regular_bilinear && mip_d_adjust==4 &&
+                    material[70:69]==2'b11 && !material[65] &&
+                    material[64] && material[63] && material[62] &&
+                    tri_uv_half==0 && !wide_coordinates &&
+                    !(|tri_depth[0][31:18]) && !(|tri_depth[1][31:18]) && !(|tri_depth[2][31:18]);
+                for(int i=0;i<3;i++)geom_q[i]<=tri_depth[i][17:0];
+            end
+        end
+        assign geom_narrow=geom_requested&&mip_setup_valid&&!(|mip_area[46:28])&&(!geom_winner||!geom_launched);
+        always_ff @(posedge clk) begin
+            if(reset||load_context||(cmd_valid&&cmd_ready&&cmd_op!=TRIANGLE)) begin
+                geom_launched<=0;geom_voted<=0;geom_vote<=0;
+            end else if(geom_narrow) geom_launched<=1;
+            else if(geom_launched&&!geom_busy&&!mip_pending&&!geom_voted) begin
+                // Affine interval shortcut only bounds the original at-point Q.
+                // Valid opaque setup must vote, including all possible mate Qs.
+                geom_vote<=geom_valid&&(geom_winner||geom_crossing);
+                geom_voted<=1;
+            end
+        end
+        fes_holly_plod_setup live_geometry(.clk,.reset,.clear(load_context||(cmd_valid&&cmd_ready&&cmd_op!=TRIANGLE)),.start(geom_narrow),
+            .half_texture(geom_small),.area(mip_area[27:0]),.dx(mip_dx),.dy(mip_dy),.u,.v,.q(geom_q),
+            .busy(geom_busy),.valid(geom_valid),.exponent(geom_exp),.coeff(geom_coeff),
+            .affine(mip_drop),.crossing_possible(geom_crossing));
+
+        fes_holly_texture #(.TOKEN_MIP(LOCAL_MIP)) sampler (
             .perspective_dividing, .clk, .reset, .invalidate_all(texture_invalidate),
             .write_valid(texture_write), .write_word(texture_write_word), .write_span(texture_write_span),
-            .fragment_valid(shade_valid && textured && !pending[4]),
+            .fragment_valid(shade_valid && textured && !pending[4] && !winner_wait_verdict &&
+                            (!winner_q_mode || winner_q_ready)),
             .fragment_ready(sampler_ready), .weights(fragment_weights),
             .depth, .u, .v, .uv_half, .texture_format(active_material[67:66]), .linear_texture(active_material[65]),
             .vq(active_material[69]), .mipmapped(active_material[70]),
-            .mip_drop, .mip_pending, .material(active_material[62:0]), .packed_gouraud(active_material[64]),
+            .mip_drop, .mip_pending, .project_q(shade_q), .project_parity({fragment_y[0],fragment_x[0]}),
+            .geom_mate(geom_winner), .geom_wait(geom_busy||(geom_launched&&!geom_voted)),
+            .geom_enable(geom_vote),.geom_track(geom_winner ? winner_q_mode : geom_requested),.geom_clear(load_context),
+            .geom_small,.geom_coeff,.geom_exp, .material(active_material[62:0]), .packed_gouraud(active_material[64]),
             .vertex_colors(colors), .vertex_offsets(offsets), .half_offset,
             .read_valid(texture_valid), .read_ready(texture_ready),
             .read_address(texture_address), .read_data(texture_data),
             .color_valid(shaded_valid), .color_ready(draw && tile_ready), .color(shaded_color)
         );
     end else begin : opaque_only
+        assign {winner_prefetch,winner_carried} = 2'b0;
+        wire unused_winner = &{1'b0,winner_grant,winner_return,winner_read};
         assign mip_metric_ready = 1'b1;
         assign repeat_context_ready = 1'b0;
         assign perspective_dividing = 0;
@@ -301,6 +399,8 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
     fes_holly_tile #(.BLENDING(TEXTURES), .DEPTH_PLANE(0), .TAG_LANES(TAG_LANES), .VIS_PAIR(VIS_PAIR)) tile_buffer (
         .clk, .reset, .dither, .cmd_valid(tile_valid), .cmd_ready(tile_ready),
         .cmd_op(draw ? ((visibility_pass || resolve_pass) ? 2'd3 : TRIANGLE) : cmd_op),
+        .prefetch_depth(winner_prefetch), .carried_depth(winner_carried), .prefetch_address({fragment_y,fragment_x}),
+        .prefetch_grant(winner_grant),.prefetch_return(winner_return),
         .visibility(visibility_pass), .primitive_tag(active_tag), .tag_read, .tag_address, .tag_data,
         .cmd_visibility_pair(draw && visibility_pass && fragment_pair), .cmd_depth_pair(fragment_depth_pair),
         .cmd_x(draw ? (textured && !visibility_pass ? shaded_x : fragment_x) : cmd_x),

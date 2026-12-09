@@ -28,7 +28,7 @@ module fes_holly_ta (
     logic [31:0] words [8];
     logic [2:0] beat;
     logic list_open, header, submit_mode, float_color_mode, intensity_mode, uv16, strip_end;
-    logic color_second;
+    logic color_second, float_vertex_second;
     logic [3:0] strip_limit, next_strip_limit;
     logic opaque_mode, texture_mode, translucent_mode, finite_position;
     logic signed [25:0] scaled_x, scaled_y;
@@ -83,7 +83,20 @@ module fes_holly_ta (
     logic [15:0] color_word;
     logic [55:0] packet_colors;
     wire [8:0] factor = color_factor(color_word);
-    wire [7:0] component = factor == 0 ? 8'd0 : factor[7:0] - 8'd1;
+    // 255 times the positive FP32 high word, clamped and truncated.
+    // Use this only for the split float color form, keeping old paths intact.
+    function automatic logic [7:0] split_color_byte(input logic [15:0] high_word);
+        logic [7:0] exponent, mantissa;
+        exponent = high_word[14:7];
+        mantissa = {1'b1,high_word[6:0]};
+        if (exponent == 255 && |high_word[6:0]) return 8'd255;
+        if (high_word[15] || exponent < 119) return 8'd0;
+        if (exponent >= 127) return 8'd255;
+        // The high byte of (mantissa << 8) - mantissa is mantissa - 1.
+        return (mantissa - 8'd1) >> (3'd6 - exponent[2:0]);
+    endfunction
+    wire [7:0] component = float_vertex_second ? split_color_byte(color_word) :
+                            factor == 0 ? 8'd0 : factor[7:0] - 8'd1;
     wire [63:0] next_colors = {packet_colors,component};
     always_ff @(posedge clk) begin
         color_beat_valid <= ready && valid;
@@ -119,7 +132,8 @@ module fes_holly_ta (
 
     wire reset_packet = reset || new_list;
     assign ready = state == RECEIVE && !reset_packet;
-    assign idle = state == RECEIVE && beat == 0 && !sprite_second && !color_second;
+    assign idle = state == RECEIVE && beat == 0 && !sprite_second && !color_second && !float_vertex_second;
+    wire split_float_vertex = textured && float_color_mode && !intensity_mode && !sprite_mode;
     assign strip_valid = state == EMIT && !reset_packet;
     assign next_strip_limit = strip_length(words[0][19:18]);
     wire sprite_header = words[0][31:29] == 5;
@@ -166,7 +180,8 @@ module fes_holly_ta (
     // Single-volume packed and intensity polygons with direct or VQ texture
     // data. The sampler uses the highest stored image of a mip chain.
     wire texture_object = (words[0][6:0] inside {7'h08, 7'h09, 7'h0a, 7'h0b,
-                                                 7'h0e, 7'h0f, 7'h28, 7'h2a, 7'h2b, 7'h2e});
+                                                 7'h0e, 7'h0f, 7'h28, 7'h2a, 7'h2b, 7'h2e}) ||
+                          words[0][6:3] == 4'b0011;
     assign texture_mode = ((list == 0 && opaque_replace) ||
                            (list == 2 && ((words[2] & 32'hff70_1000) inside {32'h9410_0000, 32'h8410_0000})) ||
                            (list == 4 && ((words[2] & 32'hfff8_1000) inside {32'h9490_0000, 32'h2090_0000}))) &&
@@ -307,7 +322,7 @@ module fes_holly_ta (
     // snapshots it for the strips that follow, independently of global clip.
     always_ff @(posedge clk) begin
         if (reset) user_clip_rect <= {6'd0, 6'd39, 4'd0, 4'd14};
-        else if (!new_list && state == INTERPRET && !sprite_second && !color_second &&
+        else if (!new_list && state == INTERPRET && !sprite_second && !color_second && !float_vertex_second &&
                  strip_size == 0 && words[0][31:29] == 1)
             user_clip_rect <= {words[4][5:0], words[6][5:0], words[5][3:0], words[7][3:0]};
     end
@@ -317,8 +332,12 @@ module fes_holly_ta (
     // An EMIT strip remains untouched until the binner finishes reading it.
     always_ff @(posedge clk) begin
         case (state)
-            RECEIVE: if (valid) words[beat] <= data;
-            INTERPRET: if (color_second) begin
+            // The second half is eight color DWORDs, not another PCW.
+            // Preserve XYZ, UV, and end-of-strip from the first half in words.
+            RECEIVE: if (valid && !float_vertex_second) words[beat] <= data;
+            INTERPRET: if (float_vertex_second) begin
+                {decoded_argb, decoded_offset} <= next_colors;
+            end else if (color_second) begin
                 {face_color, face_offset} <= next_colors;
             end
             CONVERT, SPRITE_CONVERT: if (state == CONVERT && global_header) begin
@@ -342,9 +361,11 @@ module fes_holly_ta (
                 scaled_y <= scaled(vert_y, 4);
                 finite_position <= vert_x[30:23] != 8'hff && vert_y[30:23] != 8'hff &&
                                    vert_z[30:23] != 8'hff;
-                decoded_argb <= float_color_mode ? packet_colors[31:0] :
-                    intensity_mode ? intensity_color : words[6];
-                decoded_offset <= intensity_mode ? intensity_offset : words[7];
+                if (!split_float_vertex) begin
+                    decoded_argb <= float_color_mode ? packet_colors[31:0] :
+                        intensity_mode ? intensity_color : words[6];
+                    decoded_offset <= intensity_mode ? intensity_offset : words[7];
+                end
             end
             VERTEX: begin
                 vx[strip_size[2:0]] <= bin_coord(scaled_x);
@@ -389,6 +410,7 @@ module fes_holly_ta (
             fault <= 0;
             sprite_second <= 0;
             color_second <= 0;
+            float_vertex_second <= 0;
         end else begin
             case (state)
                 RECEIVE: if (valid) begin
@@ -403,7 +425,10 @@ module fes_holly_ta (
                 end
                 INTERPRET: begin
                     state <= RECEIVE;
-                    if (color_second) color_second <= 0;
+                    if (float_vertex_second) begin
+                        float_vertex_second <= 0;
+                        state <= CONVERT;
+                    end else if (color_second) color_second <= 0;
                     else if (sprite_second) begin
                         sprite_second <= 0;
                         if (!sprite_mode || !sprite_never) begin
@@ -432,7 +457,9 @@ module fes_holly_ta (
                         end else fault <= 1;
                         7: if (header && submit_mode) begin
                             strip_end <= words[0][28];
-                            if (!sprite_mode && !modifier_mode) state <= CONVERT;
+                            if (split_float_vertex && !modifier_mode) begin
+                                float_vertex_second <= 1;
+                            end else if (!sprite_mode && !modifier_mode) state <= CONVERT;
                             else if (words[0][28]) begin
                                 for (int i = 0; i < 7; i++) sprite_first[i] <= words[i+1];
                                 sprite_second <= 1;

@@ -9,6 +9,9 @@ set_global_assignment -name SYSTEMVERILOG_FILE fes_holly_mip_affine.sv
 set_global_assignment -name SYSTEMVERILOG_FILE fes_holly_triangle.sv
 set_global_assignment -name SYSTEMVERILOG_FILE fes_holly_opaque.sv
 set_global_assignment -name SYSTEMVERILOG_FILE fes_holly_texture.sv
+set_global_assignment -name SYSTEMVERILOG_FILE fes_holly_plod_setup.sv
+set_global_assignment -name SYSTEMVERILOG_FILE fes_holly_plod_qfifo.sv
+set_global_assignment -name SYSTEMVERILOG_FILE narrow_vote_pipe.sv
 set_global_assignment -name SYSTEMVERILOG_FILE fes_holly_texture_cache.sv
 set_global_assignment -name SDC_FILE fes_holly_opaque.sdc
 set_instance_assignment -name VIRTUAL_PIN ON -to *

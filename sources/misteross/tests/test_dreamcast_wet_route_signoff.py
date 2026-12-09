@@ -279,6 +279,42 @@ class WetRouteSignoff(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "physical data driver"):
                 w.inspect(root)
 
+            # b4dfa15 uses lane 0's replica for the 80 low-byte routes
+            # and data bit 1's replica for 16 routes. Require both proofs.
+            roles = {w.A + "lanes[0]": 80, w.A + "data[1]": 16}
+            exact_graph = direct_graph
+            for source, count in roles.items():
+                direct = "\tfrom\t" + source + "\n"
+                self.assertEqual(exact_graph.count(direct), count)
+                exact_graph = exact_graph.replace(direct, "\tfrom\t" + source + w.COPY + "\n")
+            graph.write_text(exact_graph)
+            proven = fresh_copies | roles.keys()
+            exact_cmp = cmp_rows(proven)
+            for source in roles:
+                cmp.write_text(cmp_rows(proven - {source}))
+                with self.subTest(missing_copy=source), self.assertRaisesRegex(ValueError, "physical mixer FF inventory"):
+                    w.inspect(root)
+            cmp.write_text(exact_cmp)
+            physical = w.inspect(root)
+            self.assertEqual((physical["exact_route_output_mappings"], physical["timing_rows"]), (432, 2304))
+            self.assertEqual(physical["validated_source_replicas"], sorted(role + w.COPY for role in proven))
+            for source, bit in ((w.A + "lanes[0]", 5), (w.A + "data[1]", 2)):
+                prefix = "\t".join(("wet_routes", w.W + f"wet_routes[0][{bit}]", "from")) + "\t"
+                original = w.A + ("lanes[1]" if bit == 5 else "data[2]" + w.COPY)
+                self.assertIn(prefix + original + "\n", exact_graph)
+                graph.write_text(exact_graph.replace(prefix + original + "\n", prefix + source + w.COPY + "\n", 1))
+                with self.subTest(wrong_copy=source), self.assertRaisesRegex(ValueError, "fitted source differs"):
+                    w.inspect(root)
+            graph.write_text(exact_graph)
+            for source in roles:
+                needle = "\t".join(("IN", source, source + w.COPY, "1", "D")) + "\t"
+                line, = [r for r in exact_cmp.splitlines() if r.startswith(needle)]
+                fields = line.split("\t")
+                fields[8] = "1"  # invert the replica's physical data input
+                cmp.write_text(exact_cmp.replace(line, "\t".join(fields), 1))
+                with self.subTest(inverted_copy=source), self.assertRaisesRegex(ValueError, "different physical inputs"):
+                    w.inspect(root)
+
             graph.write_text(cloned_graph)
             cmp.write_text(cloned_cmp)
 

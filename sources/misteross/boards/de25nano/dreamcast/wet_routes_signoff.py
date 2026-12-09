@@ -23,8 +23,8 @@ POLICY = "de25-wet-route-epoch-v3"
 REPORTS = ("paths.tsv", "register-cones.tsv", "register-inventory.tsv", "mixer-cmp.tsv")
 IDLE = A + "dry_audio.with_dsp_voice.mixer|state.IDLE"
 OUTPUT_PCM = A + "dry_audio.with_dsp_voice.mixer|state.OUTPUT_PCM"
-COPY_LEAVES = frozenset({A + "data[2]", A + "data[4]", A + "data[8]", A + "data[9]", A + "data[10]", A + "data[11]",
-                         A + "lanes[1]", A + "write_access", IDLE, OUTPUT_PCM})
+COPY_LEAVES = frozenset({A + "data[1]", A + "data[2]", A + "data[4]", A + "data[8]", A + "data[9]", A + "data[10]", A + "data[11]",
+                         A + "lanes[0]", A + "lanes[1]", A + "write_access", IDLE, OUTPUT_PCM})
 COPY = "~DUPLICATE"
 HOLLY_PLL = "dreamcast_guest|fabric_pll|machine_pll|tennm_ph2_iopll"
 NATIVE_DRC = "output_files/golden_top.tq.drc.signoff.rpt"

@@ -4,8 +4,8 @@ from hashlib import sha256
 from pathlib import Path
 
 
-STOCK_SHA256 = "3b0e0714ee74a559ba0cb4e0f6657c4b22f2c27fe46c461bb0a61aaa20ec158e"
-SAMPLER_SHA256 = "c495ec30d8ce6f925d0f9f488cdf33b779410d71face4acc5957618f585a9c6a"
+STOCK_SHA256 = "aea7591e9db972b49139f443d6e1b0b51e483a331e42b4ce82e101e2cc4e5a5f"
+SAMPLER_SHA256 = "d2452a05cb1ab9719bcb7200cf3248172cddea21cad7c2695b72a05c911b9d71"
 ROM_SHA256 = "609f2825110330bd88cf25f69f49fa292f388a24641fabe3a31c956c5bd9cb8e"
 SOURCES = ("holly_reciprocal.py", "holly_uv_reciprocal.sv")
 
@@ -82,6 +82,8 @@ def derive(stock):
                    "    wire signed [14:0] stream_x", TAIL)
     replace_once("bilinear_zero <= {bilinear_zero[1:0], bilinear_divisor[1] == 0};",
                  "bilinear_zero <= {bilinear_zero[1:0], bilinear_divisor_zero[1]};")
+    replace_once("    // Only the reciprocal-profile derivation exposes an early quotient.\n    wire reciprocal_valid = 1'b0;\n    wire reciprocal_zero = 1'b0;\n    wire [1:0][17:0] reciprocal_uv = '0;\n", "")
+    replace_once('{(bilinear_divisor[1] == 0),bilinear_uv}', '{bilinear_divisor_zero[1],bilinear_uv}')
     helper = Path(__file__).with_name(SOURCES[1]).read_bytes()
     sampler = text.encode() + b"\n" + helper
     if sha256(sampler).hexdigest() != SAMPLER_SHA256:

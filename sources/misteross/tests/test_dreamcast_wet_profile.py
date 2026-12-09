@@ -437,6 +437,10 @@ class DreamcastWetProfileTests(unittest.TestCase):
             gouraud = build.holly_gouraud
             opts = dict(aica_audio=True, aica_wet_dsp=True, aica_wave_service=True, holly_stream_reciprocal=True)
             selected = record(**opts, holly_gouraud_reciprocal=True)
+            for name in ("fes_holly_plod_setup.sv", "fes_holly_plod_qfifo.sv", "narrow_vote_pipe.sv"):
+                path = "cores/fes-common/rtl/holly/" + name
+                self.assertIn(path, selected["source_roots"])
+                self.assertEqual(selected["source_inputs"][path], sha256((managed.ROOT / path).read_bytes()).hexdigest())
             snapshot = build.gdrom_copy_publish
             combined = record(**opts, holly_gouraud_reciprocal=True, gdrom_copy_publish_storage=True)
             self.assertEqual(combined["source_inputs"][managed.BOARD + "dreamcast/" + snapshot.RTL],
@@ -754,7 +758,7 @@ class DreamcastWetProfileTests(unittest.TestCase):
         g = build.holly_gouraud
         selected = g.derive(stream)
         self.assertEqual(sha256(selected).hexdigest(),
-                         "d62d9aec736a97a20e05f730ce7029e2983e796cdce2242b0615ce58bd811718")
+                         "01a654a77a49174c54b4c9fe4a8083eec1cfc0ff87af57634b092a518f892a2b")
         self.assertEqual(sha256(rgba_bytes).hexdigest(),
                          "3361cead2e3eca3e3831c3c836ebf78720b3e68f0ac8cbb46ffa26cade9d6fb0")
         with self.assertRaisesRegex(ValueError, "reviewed streaming sampler"):
