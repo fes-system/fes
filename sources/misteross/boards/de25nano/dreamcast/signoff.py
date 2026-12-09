@@ -14,6 +14,7 @@ import subprocess
 
 from boards.de25nano.dreamcast import (
     audio, audio_signoff, build, wet_hps_compat, wet_pvr_reset, wet_reset, wet_routes_signoff, wet_sdram,
+    wet_wave_cdc,
 )
 from boards.de25nano.package.export_core_package import encode_build_record
 from boards.de25nano.scanout import async_inputs as a, machine_findings, video_outputs
@@ -462,7 +463,8 @@ def review_wet_fabric_clear(reports):
     return {key: value for key, (_, value) in paths.items()}
 
 
-def review_reports(reports, gdrom=False, *, wet=False, fabric_clear_copy_timing=None):
+def review_reports(reports, gdrom=False, *, wet=False, fabric_clear_copy_timing=None,
+                   sdram_clear_copy_timing=None):
     loads = {name: set() for name in RELEASES}
     for name, source, target in report_rows(reports, 'loads.tsv', 3):
         gdrom_load = (gdrom and name == 'fabric' and
@@ -480,14 +482,22 @@ def review_reports(reports, gdrom=False, *, wet=False, fabric_clear_copy_timing=
     seen, minimum = set(), {}
     wave_paths = review_wet_fabric_clear(reports) if wet else {}
     wave_clocks = dict(WAVE_CLEAR_CLOCKS)
-    if fabric_clear_copy_timing is not None:
-        expected = {(corner, kind) for corner in video_outputs.MODELS for kind in ('recovery', 'removal')}
-        require(wet and set(fabric_clear_copy_timing) == {f'{corner}/{kind}' for corner, kind in expected},
-                'incomplete authenticated fabric clear replica timing')
-        wave_paths.update({(corner, kind, wet_reset.F_COPY):
-                           a.number(fabric_clear_copy_timing[f'{corner}/{kind}'], 'fabric clear replica ' + kind)
+    # Both independent fitted proofs supply exact clear-pin timing.
+    # Require the common reset report to agree at every corner for the
+    # literal same endpoint and clock.
+    copy_witnesses = ((wet_reset.F_COPY, BUS, 'fabric', fabric_clear_copy_timing),
+                      (wet_wave_cdc.SD_COPY, REF, 'SDRAM', sdram_clear_copy_timing))
+    expected = {(corner, kind) for corner in video_outputs.MODELS for kind in ('recovery', 'removal')}
+    for target, latch, role, witness in copy_witnesses:
+        if witness is None:
+            continue
+        require(wet and isinstance(witness, dict) and
+                set(witness) == {f'{corner}/{kind}' for corner, kind in expected},
+                f'incomplete authenticated {role} clear replica timing')
+        wave_paths.update({(corner, kind, target):
+                           a.number(witness[f'{corner}/{kind}'], f'{role} clear replica {kind}')
                            for corner, kind in expected})
-        wave_clocks[wet_reset.F_COPY] = BUS
+        wave_clocks[target] = latch
     wave_seen = set()
     for model, name, kind, source, target, slack, launch, latch in report_rows(reports, 'paths.tsv', 8):
         key = model, name, kind, target
@@ -1397,6 +1407,17 @@ def verify_wave_clear_join(reset, cdc):
         require(copy in native['sites'] and
                 native['q_loads'][copy]['sdram'] == sum(src == copy for src in cdc['fabric_live_d_sources'].values()),
                 'wave CDC live reset receivers disagree with the physical reset-copy census')
+
+
+def verified_sdram_copy_clear_timing(cdc):
+    copy = cdc.get('sdram_clear_copy_used')
+    clear = cdc['sdram_clear_timing']
+    key = 'fabric_to_sdram_copy_slack_ns'
+    require(copy in (None, wet_wave_cdc.SD_COPY) and
+            ((key in clear) == (copy is not None)) and
+            (copy is None or copy in clear['sites']),
+            'SDRAM clear replica disagrees with the verified wave CDC proof')
+    return clear.get(key)
 
 
 class ControllerPhysicalProof:
@@ -2894,7 +2915,9 @@ def verify(directory, review):
     wet_proofs = verify_wet(directory, output, tool, receipt['wet_receipts_sha256']) if wet else {}
     replica = wet_proofs['reset-roles'].get('fabric_clear_replica') if wet else None
     replica_clear_timing = replica['fabric_clear_slack_ns'] if replica is not None else None
-    loads, timing = review_reports(reports, gdrom, wet=wet, fabric_clear_copy_timing=replica_clear_timing)
+    sdram_clear_timing = verified_sdram_copy_clear_timing(wet_proofs['wave-cdc']['timed_arcs']) if wet else None
+    loads, timing = review_reports(reports, gdrom, wet=wet, fabric_clear_copy_timing=replica_clear_timing,
+                                   sdram_clear_copy_timing=sdram_clear_timing)
     require(report_rows(reports, 'bank-b-ready.tsv', 2) == [[CAL_META, CAL_READY]],
             'Bank B calibration first stage does not feed exactly one second stage')
     mux_grants = verify_pvr_mux_cones(reports, pvr)

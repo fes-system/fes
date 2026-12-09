@@ -512,6 +512,36 @@ class WetWaveCDCTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'receipt changed'):
                 wave.verify(*args)
 
+    def test_common_signoff_map_selects_only_exact_fabric_to_sdram_copy(self):
+        self.make_paths(sdram_copy=True)
+        manifest = self.root / 'sd-clear-reports.tsv'
+        header, *original = manifest.read_text().splitlines()
+        rows = [header]
+        expected = {}
+        chosen = None
+        for i, line in enumerate(original, 1):
+            corner, kind, source, pin, _, name = line.split('\t')
+            value = f'0.{i:03d}'
+            path = self.root / name
+            path.write_text(path.read_text().replace('0.123', value))
+            row = (corner, kind, source, pin, value, name)
+            rows.append('\t'.join(row))
+            if source == wave.SD_FABRIC_RELEASE and pin == wave.SD_COPY + '|clrn':
+                expected[f'{corner}/{kind}'] = value
+                chosen = i, row
+        key = 'fabric_to_sdram_copy_slack_ns'
+        manifest.write_text('\n'.join(rows) + '\n')
+        self.assertEqual(len(expected), 8)
+        self.assertEqual(wave.review_paths(self.root)['sdram_clear_timing'][key], expected)
+        # A summary-only edit cannot change the independently timed path.
+        index, changed = chosen
+        rows[index] = '\t'.join((*changed[:-2], '9.001', changed[-1]))
+        manifest.write_text('\n'.join(rows) + '\n')
+        with self.assertRaises(ValueError):
+            wave.review_paths(self.root)
+        self.make_paths()
+        self.assertNotIn(key, wave.review_paths(self.root)['sdram_clear_timing'])
+
     def test_exact_skew_limit_malformed_row_and_corner_coverage(self):
         text=self.skew_text()
         self.assertEqual(len(wave.skew_rows(text)),24)

@@ -35,7 +35,8 @@ SD_BASE=PREFIX+'sd_rst[1]'
 SD_COPY=SD_BASE+'~DUPLICATE'
 SD_LIVE={PREFIX+name for name in ('look|requests|rlive1','look|results|wlive1','bulk_writes|rlive1')}
 SD_REPORTS={'sd-topology.tsv','sd-cmp.tsv','sd-clear-reports.tsv'}
-SD_CLEAR_SOURCES={'dreamcast_guest|fabric_reset|sync_regs[1]': H,
+SD_FABRIC_RELEASE='dreamcast_guest|fabric_reset|sync_regs[1]'
+SD_CLEAR_SOURCES={SD_FABRIC_RELEASE: H,
                   'dreamcast_guest|wave_reset|sync_regs[1]': REF}
 BULK_RESET={FAB_BASE, 'dreamcast_guest|fabric_reset|sync_regs[1]',
             'dreamcast_guest|wave_reset|sync_regs[1]'}
@@ -291,6 +292,7 @@ def sdram_clears(root, outputs, sites):
     expected={(c,k,s,t+'|clrn') for c in CORNERS for k in ('recovery','removal')
               for s in SD_CLEAR_SOURCES for t in outputs|{SD_SRC}} if SD_COPY in outputs else set()
     seen,files,minima=set(),set(),{}
+    fabric_to_copy={}
     positions=dict(sites)
     for c,k,s,pin,slack,file in rows:
         key=c,k,s,pin
@@ -305,12 +307,20 @@ def sdram_clears(root, outputs, sites):
         need(positions.setdefault(s,start)==start and positions.setdefault(sink,end)==end,
              'SDRAM reset clear timed a different physical register')
         minima[k]=min(value,minima.get(k,value))
+        if s==SD_FABRIC_RELEASE and pin==SD_COPY+'|clrn':
+            need(re.fullmatch(r'[0-9]+\.[0-9]{3}',slack) is not None,
+                 'invalid exact fabric-to-SDRAM-copy slack precision')
+            fabric_to_copy[f'{c}/{k}']=slack
         seen.add(key)
         files.add(file)
     need(seen==expected and len(set(positions.values()))==len(positions),
          'incomplete or aliased SDRAM reset clear timing')
+    if SD_COPY in outputs:
+        need(set(fabric_to_copy)=={f'{c}/{k}' for c in CORNERS for k in ('recovery','removal')},
+             'incomplete exact fabric-to-SDRAM-copy slack evidence')
     return {'arcs':len(seen),'sites':positions,'minimum_ns':{k:str(v) for k,v in sorted(minima.items())},
-            'reports':sorted(files)}
+            'reports':sorted(files),
+            **({'fabric_to_sdram_copy_slack_ns':fabric_to_copy} if SD_COPY in outputs else {})}
 
 
 def bulk_topology(root, fab_outputs=(FAB_BASE,)):
