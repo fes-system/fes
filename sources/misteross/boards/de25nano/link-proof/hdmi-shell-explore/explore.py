@@ -1082,6 +1082,7 @@ def stage_zx81_sources(project: Path, output: Path) -> str:
     qsf_lines = [
         'set_global_assignment -name SEARCH_PATH fes_zx81',
         'set_global_assignment -name MIF_FILE fes_zx81/zx8x.mif',
+        'set_global_assignment -name VERILOG_MACRO QUARTUS=1',
     ]
     for sv in ("fes_z80_alu.sv", "fes_z80_engine.sv", "fes_z80_bus.sv", "fes_z80_nmos.sv", "zx81_machine.sv", "fes_computer_mailbox.v"):
         qsf_lines.append(f'set_global_assignment -name SYSTEMVERILOG_FILE fes_zx81/{sv}')
