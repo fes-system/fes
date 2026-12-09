@@ -336,6 +336,32 @@ static void load_pairs() {
         check(m.reg(7)==0x21201f1e && m.both==(answers==Machine::PairAlways) && m.halves==(answers==Machine::PairNever),
               "unpaired loads were announced as a pair");
     }
+    // Two POPs are a pair of loads. A half answer moves ESP once.
+    for (auto answers : {Machine::PairAlways, Machine::PairNever}) {
+        Machine m({0xbc,0x20,1,0,0, 0x90, 0x58, 0x5a, 0x5b, 0x5e, 0x5f, 0x5d, 0xf4}); // esp=120h; pop eax,edx,ebx,esi,edi,ebp
+        fill(m); m.pair_answers=answers;
+        m.step(); m.step();
+        if (answers==Machine::PairAlways) check(m.cpu.retire_count==2 && m.both==1, "POPs in one line did not pair");
+        else {
+            check(m.cpu.retire_count==1 && m.reg(0)==0x24232221 && m.reg(4)==0x124 && m.reg(2)==0,
+                  "the first POP of a half-answered pair");
+            m.step(16,true,true);
+            check(m.cpu.stop_reason==2 && m.cpu.pc==7 && m.reg(4)==0x124 && m.reg(2)==0, "fault of the second POP");
+            m.resume(7); m.step();
+        }
+        check(m.reg(0)==0x24232221 && m.reg(2)==0x28272625 && m.reg(4)==0x128, "paired POPs");
+        m.step();
+        if (answers==Machine::PairNever) m.step();
+        // 128h and 12Ch share a line; 130h starts the next, so EDI's POP pairs with EBP's.
+        check(m.reg(3)==0x2c2b2a29 && m.reg(6)==0x302f2e2d && m.reg(4)==0x130, "second pair of POPs");
+        m.run();
+        check(m.reg(7)==0x34333231 && m.reg(5)==0x38373635 && m.reg(4)==0x138, "POPs across lines");
+    }
+    // POPs that would straddle a line issue singly.
+    Machine straddle({0xbc,0x2c,1,0,0, 0x90, 0x58, 0x5a, 0xf4}); fill(straddle);
+    straddle.step(); straddle.step();
+    check(straddle.cpu.retire_count==1 && straddle.reg(0)==0x302f2e2d && straddle.reg(4)==0x130 && !straddle.both,
+          "POPs in two lines paired");
     // A fault on the pair's reply stops at U with nothing retired.
     Machine uf({0xbb,0,1,0,0, 0x90, 0x03,0x03, 0x8b,0x4b,0x04, 0xf4}); fill(uf);
     uf.step(); uf.step(16,true,true);

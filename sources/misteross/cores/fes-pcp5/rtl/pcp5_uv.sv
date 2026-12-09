@@ -606,7 +606,7 @@ module pcp5_uv #(
 
     result_t ru, rv;
     logic issue, pair_eligible, paired, memory_in_v, stack_limit, control, patches_v, hazard;
-    logic stack_pair, stack_in_v, stack_issue, load_pair, one_line, dual;
+    logic stack_pair, stack_in_v, stack_issue, load_pair, one_line, dual, pop_pair, pop_dual, settled;
     decoded_t ds;
     logic [4:0] v_available;
     logic [2:0] ud, vd, xud, xvd;
@@ -659,11 +659,15 @@ module pcp5_uv #(
         // dwords of it, so one line read answers both.
         load_pair = u.memory && v.memory && !u.store && !v.store && !u.stack_access && !v.stack_access &&
                     !(u.writes_reg && ud == 4);
-        pair_eligible = pair_enable && v.supported && (!(u.stack_access || v.stack_access) || stack_pair) &&
+        // Two POPs are two such loads, the second four bytes above the first.
+        pop_pair = u.stack_access && v.stack_access && u.op == MOV && v.op == MOV && !u.store && !v.store &&
+                   u.dst != 4 && v.dst != 4;
+        pair_eligible = pair_enable && v.supported &&
+                 (!(u.stack_access || v.stack_access) || stack_pair || pop_pair) &&
                  !u.word_size &&
                  {1'b0,v.len} <= v_available &&
                  v.op != SHL && v.op != SHR && v.op != SAR && v.op != JMP_INDIRECT &&
-                 (!(u.memory && v.memory) || load_pair) && u.op != JCC && u.op != JMP && u.op != JMP_INDIRECT &&
+                 (!(u.memory && v.memory) || load_pair || pop_pair) && u.op != JCC && u.op != JMP && u.op != JMP_INDIRECT &&
                  !(u.writes_reg && (v.reads[ud] || (v.writes_reg && ud == vd))) &&
                  !((v.op == ADC || v.op == SBB) && u.op != MOV && u.op != LEA);
         // A V memory operand requires non-memory U, so U's code-store
@@ -683,12 +687,14 @@ module pcp5_uv #(
         // announced: behind a predicted branch each load would wait.
         one_line = u_addr[31:4] == v_addr[31:4] && u_addr[3:2] != v_addr[3:2] &&
                    in_line(u, u_addr[3:0]) && in_line(v, v_addr[3:0]);
-        dual = pair_eligible && load_pair && one_line &&
-               !(x_valid && !x_wrong && (x_predicted || |(x_writes & address_reads(v))));
-        paired = pair_eligible && !patches_v && (!load_pair || dual);
+        settled = !(x_valid && !x_wrong && (x_predicted || |(x_writes & address_reads(v))));
+        pop_dual = pair_eligible && pop_pair && u_addr[3:0] <= 8 && settled;
+        dual = (pair_eligible && load_pair && one_line && settled) || pop_dual;
+        paired = pair_eligible && !patches_v && (!(load_pair || pop_pair) || dual);
         stack_limit = stack_issue && (u.stack_access ? u_addr : v_addr) > 32'hffff_fffc;
         stack_next = ds.store ? (u.stack_access ? u_addr : v_addr) :
-                     (u.stack_access ? u_addr : v_addr) + 32'd4 + (u.op == RET_NEAR ? u.imm : 0);
+                     (u.stack_access ? u_addr : v_addr) + (pop_dual ? 32'd8 : 32'd4) +
+                     (u.op == RET_NEAR ? u.imm : 0);
         // Returns and indirect transfers resolve in execute, and pc holds at
         // such a packet until it commits. A conditional branch is predicted
         // by a two-bit counter selected by its packet's address.
@@ -764,7 +770,7 @@ module pcp5_uv #(
         announce_be = (dm.byte_size || dm.byte_src) ? 4'b0001 :
                       (dm.word_src || dm.word_size) ? 4'b0011 : 4'b1111;
         announce_pair = announce && dual;
-        announce_second = v_addr[3:0];
+        announce_second = pop_pair ? u_addr[3:0] + 4'd4 : v_addr[3:0];
     end
     always_ff @(posedge clk) begin
         retire_count <= 0;
@@ -797,6 +803,9 @@ module pcp5_uv #(
                 end
             end else if (x_live && x_half) begin
                 if (xu.writes_reg) gpr[xud] <= ru.value;
+                // The first of two POPs moves ESP by itself. The shadow
+                // and x_esp already hold where the second leaves it.
+                if (xu.stack_access) gpr[4] <= x_addr + 32'd4;
                 eflags <= ru.flags & ~32'h0001_0000;
                 retire_count <= 1;
                 retire_pc0 <= x_pc;
@@ -823,8 +832,8 @@ module pcp5_uv #(
                 xv <= v;
                 x_paired <= paired;
                 x_memory_in_v <= memory_in_v;
-                x_dual <= paired && load_pair;
-                x_second <= v_addr[3:0];
+                x_dual <= paired && (load_pair || pop_pair);
+                x_second <= announce_second;
                 x_mem <= !stack_limit && (u.memory || memory_in_v);
                 x_stack_limit <= stack_limit;
                 x_control <= control;
