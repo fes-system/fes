@@ -63,9 +63,10 @@ type Pool struct {
 	slots   []*workerSlot
 	stacks  []uintptr
 	pending []uint64
-	active  []bool
-	booted  []bool
-	closed  bool
+	active   []bool
+	booted   []bool
+	closed   bool
+	rgbaArgs [MaxWorkers + 1]RGBAToXRGBArgs
 
 	bootTimeout     time.Duration
 	shutdownTimeout time.Duration
@@ -314,6 +315,9 @@ func (p *Pool) ParallelBands(totalRows, minRowsPerWorker int, makeJob func(yBegi
 	if totalRows <= 0 {
 		return nil
 	}
+	if p == nil {
+		return ErrPoolClosed
+	}
 	if makeJob == nil {
 		return errors.New("smp: nil band job constructor")
 	}
@@ -323,6 +327,10 @@ func (p *Pool) ParallelBands(totalRows, minRowsPerWorker int, makeJob func(yBegi
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	return p.parallelBandsLocked(totalRows, minRowsPerWorker, makeJob)
+}
+
+func (p *Pool) parallelBandsLocked(totalRows, minRowsPerWorker int, makeJob func(yBegin, yEnd int) (Kernel, uint64, uint64, uint64, uint64)) error {
 	if p.closed {
 		return ErrPoolClosed
 	}
@@ -387,17 +395,21 @@ func (p *Pool) ParallelBands(totalRows, minRowsPerWorker int, makeJob func(yBegi
 // ConvertRGBAToXRGB converts a width x height RGBA8888 rectangle at srcBase
 // into opaque little-endian XRGB8888 at dstBase using online worker CPUs + CPU 0.
 func (p *Pool) ConvertRGBAToXRGB(srcBase uintptr, srcStride int, dstBase uintptr, dstStride int, width, height int) error {
+	if p == nil {
+		return ErrPoolClosed
+	}
 	if width <= 0 || height <= 0 {
 		return nil
 	}
 	if srcBase == 0 || dstBase == 0 || srcStride < width*4 || dstStride < width*4 {
 		return errors.New("smp: invalid RGBA conversion geometry or buffer")
 	}
-	var args [MaxWorkers + 1]RGBAToXRGBArgs
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	nextBand := 0
 	kernel := KernelRGBAToXRGB()
-	err := p.ParallelBands(height, 16, func(yBegin, yEnd int) (Kernel, uint64, uint64, uint64, uint64) {
-		slot := &args[nextBand]
+	err := p.parallelBandsLocked(height, 16, func(yBegin, yEnd int) (Kernel, uint64, uint64, uint64, uint64) {
+		slot := &p.rgbaArgs[nextBand]
 		nextBand++
 		*slot = RGBAToXRGBArgs{
 			Src:       uint64(srcBase) + uint64(yBegin)*uint64(srcStride),
@@ -409,7 +421,7 @@ func (p *Pool) ConvertRGBAToXRGB(srcBase uintptr, srcStride int, dstBase uintptr
 		}
 		return kernel, uint64(uintptr(unsafe.Pointer(slot))), 0, 0, 0
 	})
-	runtime.KeepAlive(args)
+	runtime.KeepAlive(p)
 	return err
 }
 
