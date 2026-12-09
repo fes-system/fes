@@ -2080,7 +2080,10 @@ def verify(directory, review):
             verify_reviewed_source(tree / 'combined/hps/project', name, digest)
     wet_endpoints = set()
     if wet:
-        wet_endpoints.update((wet_reset.P, wet_reset.WR, wet_reset.F, wet_proofs['pvr-reset']['role']))
+        wet_endpoints.update((wet_reset.P, wet_reset.WR, wet_reset.F))
+        pvr_role = wet_proofs['pvr-reset']['role']
+        if pvr_role is not None:
+            wet_endpoints.add(pvr_role)
         if 'wide_pending_replica' in wet_proofs['reset-roles']:
             wet_endpoints.add(wet_reset.PD)
         if replica is not None:

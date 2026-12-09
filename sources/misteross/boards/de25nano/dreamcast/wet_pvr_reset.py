@@ -72,14 +72,22 @@ def sha(path):
 
 
 def advisory(drc):
+    """Return one reviewed advisory, or None after checking the whole rule."""
     rule = "TMC-20602"
     counts = re.findall(r"^; TMC-20602 - [^;]+; Low\s*;\s*(\d+)\s*;\s*(\d+)\s*;", drc, re.M)
     need(len(counts) == 1 and counts[0][1] == "0", "ambiguous or waived TMC summary")
     cols, rows = machine_findings.table(drc, rule)
     need(cols == TMC_COLUMNS and len(rows) == int(counts[0][0]) and
-         len({r[0] for r in rows}) == len(rows) and all(len(r) == len(cols) and not r[-1] for r in rows),
+         all(len(r) == len(cols) and r[0] and not r[-1] and
+             all(re.fullmatch(r"\(\d+, \d+\)", r[i]) for i in (1, 3)) and
+             all(re.fullmatch(r"[0-9]+", r[i]) for i in (2, 4, 5)) and int(r[2]) > 0
+             for r in rows) and len({r[0] for r in rows}) == len(rows),
          "changed TMC detail inventory")
-    related = [r for r in rows if r[0].startswith(BASE)]
+    # A renamed, case-changed, other-bit or decorated PVR soft reset is
+    # not proof of absence. Only the exact affirmative profiles may pass.
+    related = [r for r in rows if re.search(r"pvr[_ -]?display.*soft[_ -]?reset", r[0], re.I)]
+    if not related:
+        return None
     need(len(related) == 1 and
          (tuple(related[0][:3]) == A620_BASE_DRC or (related[0][0], related[0][2]) in
           {(BASE, str(ORIGINAL_LOADS[BASE][0])), (REPLICA, str(REPLICA_LOADS[REPLICA][0]))}),
@@ -192,8 +200,10 @@ def _inputs(directory, tool):
     native = project / DRC
     source_hashes = {leaf: sha(project / "dreamcast" / (leaf+".sv")) for leaf in SOURCES}
     need(source_hashes == SOURCES, "changed staged SOFTRESET source contract")
+    need(native.is_file() and not native.is_symlink(), "missing/linked " + str(native))
+    data = native.read_bytes()
     return {"tool": sha(tool), "collector": sha(HERE/"wet-pvr-reset.tcl"), "verifier": sha(Path(__file__)),
-            "drc": sha(native), "sources": source_hashes}, advisory(native.read_text())
+            "drc": hashlib.sha256(data).hexdigest(), "sources": source_hashes}, advisory(data.decode())
 
 
 def _command(tool, copy, out):
@@ -207,40 +217,65 @@ def _report(output):
     return reports/"proof.tsv"
 
 
-def collect(directory, project_copy, output, tool, bindings):
-    """The callback authenticates the canonical fitted DB and staged inputs."""
-    directory, project_copy, output, tool = map(Path,(directory,project_copy,output,tool))
+def _absence_receipt(fit, inputs):
+    # The fitted rule grants no SOFTRESET advisory. This is not a physical
+    # claim about the topology of an unqueried register.
+    return {"policy": POLICY, "inputs": inputs, "bindings": fit,
+            "advisory": None, "command": None, "report_sha256": None}
+
+
+def _bound_inputs(directory, project_copy, tool, bindings):
     fit = bindings(directory)
     need(isinstance(fit,dict) and bool(fit) and directory.resolve()!=project_copy.resolve() and
          bindings(project_copy)==fit, "exact fitted copy authentication failed")
     inputs, raw = _inputs(directory,tool)
     need(_inputs(project_copy,tool)==(inputs,raw), "fitted copy disagrees with source/DRC inputs")
+    return fit, inputs, raw
+
+
+def collect(directory, project_copy, output, tool, bindings):
+    """The callback authenticates the canonical fitted DB and staged inputs."""
+    directory, project_copy, output, tool = map(Path,(directory,project_copy,output,tool))
+    selected = _bound_inputs(directory,project_copy,tool,bindings)
+    fit, inputs, raw = selected
     output.mkdir()
-    cmd = _command(tool, project_copy, output/"reports")
-    with (output/"native.log").open("xb") as log:
-        subprocess.run(cmd,stdout=log,stderr=subprocess.STDOUT,check=True,timeout=600)
-    report = _report(output)
-    digest = sha(report)
-    inspect(report, raw)
-    need(sha(report)==digest and _inputs(directory,tool)==(inputs,raw) and bindings(directory)==fit,
+    if raw is None:
+        receipt = _absence_receipt(fit, inputs)
+    else:
+        cmd = _command(tool, project_copy, output/"reports")
+        with (output/"native.log").open("xb") as log:
+            subprocess.run(cmd,stdout=log,stderr=subprocess.STDOUT,check=True,timeout=600)
+        report = _report(output)
+        digest = sha(report)
+        inspect(report, raw)
+        need(sha(report)==digest, "fitted SOFTRESET report changed")
+        receipt = {"policy": POLICY, "inputs": inputs, "bindings": fit, "command":cmd, "report_sha256":digest}
+    need(_bound_inputs(directory,project_copy,tool,bindings)==selected,
          "fitted SOFTRESET evidence changed while collecting")
-    receipt = {"policy": POLICY, "inputs": inputs, "bindings": fit, "command":cmd, "report_sha256":digest}
-    (output/"receipt.json").write_text(json.dumps(receipt,sort_keys=True,indent=2)+"\n")
+    with (output/"receipt.json").open("x") as stream:
+        stream.write(json.dumps(receipt,sort_keys=True,indent=2)+"\n")
 
 
 def verify(directory, project_copy, output, tool, bindings):
     directory, project_copy, output, tool = map(Path,(directory,project_copy,output,tool))
-    fit = bindings(directory)
-    need(isinstance(fit,dict) and bool(fit), "missing authenticated fitted binding")
-    inputs, raw = _inputs(directory,tool)
-    report = _report(output)
+    selected = _bound_inputs(directory,project_copy,tool,bindings)
+    fit, inputs, raw = selected
     receipt = output/"receipt.json"
     rec_digest = sha(receipt)
+    if raw is None:
+        need(output.is_dir() and not output.is_symlink() and
+             {p.name for p in output.iterdir()} == {"receipt.json"}, "unexpected no-advisory evidence inventory")
+        need(json.loads(receipt.read_bytes())==_absence_receipt(fit,inputs), "SOFTRESET receipt changed")
+        need(sha(receipt)==rec_digest and _bound_inputs(directory,project_copy,tool,bindings)==selected,
+             "fitted SOFTRESET absence changed while verifying")
+        return {"policy": POLICY, "receipt_sha256": rec_digest, "advisory": None, "role": None}
+    report = _report(output)
     digest = sha(report)
     actual = {"policy":POLICY, "inputs":inputs, "bindings":fit,
               "command":_command(tool, project_copy, output/"reports"), "report_sha256":digest}
     need(json.loads(receipt.read_bytes())==actual, "SOFTRESET receipt changed")
     result = inspect(report, raw)
-    need(sha(report)==digest and sha(receipt)==rec_digest and _inputs(directory,tool)==(inputs,raw)
-         and bindings(directory)==fit, "fitted SOFTRESET evidence changed while verifying")
+    need(sha(report)==digest and sha(receipt)==rec_digest and
+         _bound_inputs(directory,project_copy,tool,bindings)==selected,
+         "fitted SOFTRESET evidence changed while verifying")
     return {"policy":POLICY, "receipt_sha256":rec_digest, "advisory":raw, **result}

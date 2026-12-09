@@ -1,5 +1,6 @@
 """Asset-free exact advisory-to-physical-proof join tests."""
 import hashlib
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -39,6 +40,85 @@ def fixture(nodes, role, count=1):
 
 
 class WetPvrNative(unittest.TestCase):
+    def test_exact_native_rule_can_prove_no_softreset_advisory(self):
+        complete = drc(p.G + "console|other", 17)
+        self.assertIsNone(p.advisory(complete))
+        for invalid in (
+            complete.replace("Low ; 1 ; 0", "Low ; 2 ; 0", 1),
+            complete.replace("Low ; 1 ; 0", "Low ; 1 ; 1", 1),
+            complete.replace(" ; 17 ;", " ; invalid ;"),
+            complete.replace("236468 ;  ;", "236468 ; yes ;"),
+            complete.replace("Register Location", "Unrecognized Location"),
+            complete.replace("Status: FAIL\n", "", 1),
+            drc(p.BASE.replace("soft_reset[1]", "soft_reset[0]"), 17),
+            drc(p.BASE.replace("soft_reset", "SOFT_RESET"), 17),
+            drc(p.BASE + "~UNKNOWN", 17),
+        ):
+            with self.subTest(drc=invalid), self.assertRaises(ValueError):
+                p.advisory(invalid)
+
+    def test_absence_receipt_binds_fit_sources_and_both_complete_native_rules(self):
+        with TemporaryDirectory() as work:
+            root = Path(work)
+            original, copied, out, tool = (root/n for n in ("original", "copied", "review", "sta"))
+            tool.write_bytes(b"selected native tool")
+            leaf = "fes_dreamcast_pvr_display"
+            source = b"reviewed fixture HDL"
+            pinned = {leaf: hashlib.sha256(source).hexdigest()}
+            text = drc(p.G + "console|other", 17)
+            projects = [n/"combined/hps/project" for n in (original, copied)]
+            for project in projects:
+                drc_file = project/p.DRC
+                drc_file.parent.mkdir(parents=True)
+                drc_file.write_text(text)
+                (project/"dreamcast").mkdir()
+                (project/"dreamcast"/(leaf+".sv")).write_bytes(source)
+                (project/"fixture-qdb").write_bytes(b"same fit")
+
+            def bound(directory):
+                return {"fixture-qdb": p.sha(directory/"combined/hps/project/fixture-qdb")}
+
+            with patch.object(p, "SOURCES", pinned), patch.object(p.subprocess, "run") as query:
+                p.collect(original, copied, out, tool, bound)
+                result = p.verify(original, copied, out, tool, bound)
+                query.assert_not_called()
+                self.assertEqual(set(x.name for x in out.iterdir()), {"receipt.json"})
+                self.assertIsNone(result["advisory"])
+                self.assertIsNone(result["role"])
+                self.assertNotIn("timing_rows", result)
+
+                receipt = out/"receipt.json"
+                raw = receipt.read_bytes()
+                self.assertEqual(result["receipt_sha256"], hashlib.sha256(raw).hexdigest())
+                for key, value in (("advisory", [p.BASE]), ("command", []), ("report_sha256", "0"*64)):
+                    record = json.loads(raw)
+                    record[key] = value
+                    receipt.write_text(json.dumps(record))
+                    with self.subTest(key=key), self.assertRaisesRegex(ValueError, "SOFTRESET receipt changed"):
+                        p.verify(original, copied, out, tool, bound)
+                receipt.write_bytes(raw)
+                (out/"native.log").touch()
+                with self.assertRaisesRegex(ValueError, "no-advisory evidence inventory"):
+                    p.verify(original, copied, out, tool, bound)
+                (out/"native.log").unlink()
+
+                new_row = drc(p.BASE, 10183)
+                (projects[1]/p.DRC).write_text(new_row)
+                with self.assertRaisesRegex(ValueError, "copy disagrees"):
+                    p.verify(original, copied, out, tool, bound)
+                (projects[0]/p.DRC).write_text(new_row)
+                with self.assertRaisesRegex(ValueError, "physical report inventory"):
+                    p.verify(original, copied, out, tool, bound)
+                for project in projects:
+                    (project/p.DRC).write_text(text)
+                (projects[1]/"fixture-qdb").write_bytes(b"other fit")
+                with self.assertRaisesRegex(ValueError, "copy authentication"):
+                    p.verify(original, copied, out, tool, bound)
+                (projects[1]/"fixture-qdb").write_bytes(b"same fit")
+                (projects[1]/"dreamcast"/(leaf+".sv")).write_bytes(b"other HDL")
+                with self.assertRaisesRegex(ValueError, "changed staged SOFTRESET source contract"):
+                    p.verify(original, copied, out, tool, bound)
+
     def test_exact_profiles_and_native_counts(self):
         for node, count in ((p.BASE, 10183), (p.REPLICA, 9955)):
             self.assertEqual(p.advisory(drc(node, count))[0], node)

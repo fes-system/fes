@@ -187,3 +187,60 @@ class WetPendingResetTests(unittest.TestCase):
             (copy / wet.PROJECT / leaf).write_bytes(b'different source')
             with self.assertRaisesRegex(ValueError, 'changed wide reset pending source function'):
                 wet.wide_pending_advisory(original, copy, record)
+
+    def test_direct_clear_layout_joins_exact_site_q_roles_and_scope(self):
+        cmp_rows = []
+        for row in self.cmp:
+            tag, role, *fields = row
+            if tag == 'REG':
+                cmp_rows.append((*row[:-1], 'FF_X84_Y25_N38' if role == wet.P else 'FF_X84_Y25_N37'))
+            elif tag == 'QCOUNT':
+                keys = wet.DIRECT_CLEAR_Q[role]
+                cmp_rows.append((*row[:-1], len(keys)))
+                cmp_rows.extend(('QEDGE', role, 0, 100+i, i, *edge) for i, edge in enumerate(sorted(keys)))
+            elif tag != 'QEDGE':
+                cmp_rows.append(row)
+
+        def verify(cmp=cmp_rows, timing=self.timing):
+            self.write('cmp.tsv', cmp)
+            self.write('timing.tsv', timing)
+            with patch.object(wet, 'DIRECT_CLEAR_LOADS', self.loads):
+                return wet.verify_wide_pending(self.root, layout=wet.DIRECT_CLEAR_LAYOUT)
+
+        result = verify()
+        self.assertEqual(result['timing_count'], 48)
+        self.assertEqual(result['direct_physical_Q_load_counts'], {wet.P: 1, wet.PD: 3})
+        wrong_site = [(*r[:-1], 'FF_X83_Y25_N37') if r[:2] == ('REG', wet.PD) else r for r in cmp_rows]
+        with self.assertRaisesRegex(ValueError, 'placement differs'):
+            verify(cmp=wrong_site)
+        wrong_clear = [(*r[:-1], wet.F_COPY) if r[0] == 'PIN_ROOT' and r[-1] == wet.F else r
+                       for r in self.timing]
+        with self.assertRaisesRegex(ValueError, 'synchronous-clear roots'):
+            verify(timing=wrong_clear)
+        changed_terminal = [(*r[:-1], wet.WAVE_REG + 'unreviewed')
+                            if r[:2] == ('OUTFAN', wet.PD) and r[-1].endswith('another_load') else r
+                            for r in self.timing]
+        with self.assertRaisesRegex(ValueError, 'unreviewed complete wide reset terminal inventory'):
+            verify(timing=changed_terminal)
+
+    def test_direct_clear_advisory_binds_full_row(self):
+        original, copy = self.root/'managed', self.root/'copy'
+        leaf = 'dreamcast/fes_dreamcast_aica_wave_service.sv'
+        source = b'exact fixture wave reset source'
+        digest = hashlib.sha256(source).hexdigest()
+        for directory in (original, copy):
+            for name, data in ((wet.WIDE_DRC, wet.PD.encode()), (leaf, source)):
+                path = directory/wet.PROJECT/name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+        columns = ['Register Name', 'Register Location', 'Number of Endpoints', 'Endpoint Centroid',
+                   'Average Distance of Endpoints to Centroid', 'Total Distance of Endpoints to Centroid', 'Waived']
+        row = list(wet.DIRECT_CLEAR_DRC)
+        record = {'source_inputs': {wet.WIDE_SVC_SOURCE: digest}}
+        with patch.object(wet, 'WIDE_SVC_SHA', digest), patch.object(wet.machine_findings, 'table', return_value=(columns, [row])):
+            self.assertEqual(wet.wide_pending_advisory(original, copy, record)['layout'], wet.DIRECT_CLEAR_LAYOUT)
+            for column, value in ((1, '(85, 25)'), (2, '9950'), (3, '(103, 21)'), (4, '17'), (5, '168216'), (6, 'Yes')):
+                before, row[column] = row[column], value
+                with self.subTest(column=column), self.assertRaisesRegex(ValueError, 'unreviewed or waived'):
+                    wet.wide_pending_advisory(original, copy, record)
+                row[column] = before

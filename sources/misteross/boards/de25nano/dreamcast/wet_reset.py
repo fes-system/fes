@@ -159,7 +159,9 @@ def supplemental(out, clear_pins, *, wide_pending=False, wide_layout=None):
              "unexpected/duplicate exact TMC cone edge")
         edges[reg,direction].add(term)
     has_copy = any(reg == F_COPY for reg, _ in edges)
-    must(wide_layout is None or has_copy, 'selected pending layout lacks the fitted fabric clear replica')
+    if wide_layout is not None:
+        _, _, clear_replica, _ = wide_layout_roles(wide_layout)
+        must(has_copy == clear_replica, 'selected pending layout has a different fitted fabric clear role')
     wide_proof = verify_wide_pending(out, edges, layout=wide_layout) if wide_pending else None
     verify_reset_cones(edges, wide_pending=wide_pending, has_copy=has_copy)
     must(edges[WR, "out"] == wave_fanout, "wave release fanout disagrees with tension cone")
@@ -323,10 +325,30 @@ REPLICATED_CLEAR_Q = {
     PD: {(WAVE_REG + leaf, 'LCELL_COMB', pin) for leaf, pin in (
         ('storeq|snoop~2xsyn', 'DATAC'), ('audio_muted~0', 'DATAD'))},
 }
+DIRECT_CLEAR_LAYOUT = 'physical-fabric-clear-direct-v1'
+DIRECT_CLEAR_DRC = (PD, '(84, 25)', '9949', '(102, 21)', '16', '168215', '')
+DIRECT_CLEAR_LOADS = {
+    P: (1811, 'd99f61672ce4ea1e36555a5bb9f0232d7be5a80d283fafdc80b8ac1a4eb8ab4a'),
+    PD: (10014, '6ece5e7665bb74b639add1c995b1dff1482b9c6491546248b5885426cb33960e'),
+}
+DIRECT_CLEAR_Q = {
+    P: {(WAVE_REG + 'storeq|accept_post~0', 'LCELL_COMB', 'DATAC')},
+    PD: {(WAVE_REG + leaf, 'LCELL_COMB', pin) for leaf, pin in (
+        ('i14~0', 'DATAD'), ('group|i1916~0', 'DATAD'), ('audio_muted~0', 'DATAE'))},
+}
+
+
+def wide_layout_roles(layout):
+    """Keep the physical placement and clear topology independent."""
+    if layout == REPLICATED_CLEAR_LAYOUT:
+        return REPLICATED_CLEAR_LOADS, REPLICATED_CLEAR_Q, True, REPLICATED_CLEAR_DRC[0]
+    if layout == DIRECT_CLEAR_LAYOUT:
+        return DIRECT_CLEAR_LOADS, DIRECT_CLEAR_Q, False, DIRECT_CLEAR_DRC[1]
+    must(layout is None, 'unreviewed pending reset layout')
+    return WIDE_LOADS, WIDE_Q_ROLES, False, None
 
 def wide_cmp(cmp, *, layout=None):
-    must(layout in (None, REPLICATED_CLEAR_LAYOUT), 'unreviewed pending reset layout')
-    q_roles = REPLICATED_CLEAR_Q if layout else WIDE_Q_ROLES
+    _, q_roles, _, advisory_site = wide_layout_roles(layout)
     ff={}; nodes={}; qedges=defaultdict(set); out_count={}; inports=defaultdict(dict)
     functions=defaultdict(list); truncated=set()
     for tag,n,*x in rows(cmp):
@@ -382,17 +404,16 @@ def wide_cmp(cmp, *, layout=None):
     } == WIDE_INPUT_SIGNALS, 'wide reset input does not match the reviewed clock/data/synchronous clear')
     must({n: {tuple(edge[-3:]) for edge in qe[n]} for n in PENDING_NODES} == q_roles and
          all(len(qe[n]) == len(q_roles[n]) for n in PENDING_NODES), 'unreviewed direct wide reset Q load')
-    if layout:
+    if advisory_site is not None:
         # Match the advisory to the physical role after proving its FF and Q loads.
         x, y = re.fullmatch(r'FF_X([0-9]+)_Y([0-9]+)_N[0-9]+', ff[PD][2]).groups()
-        must(f'({x}, {y})' == REPLICATED_CLEAR_DRC[0], 'wide pending placement differs from the native advisory')
+        must(f'({x}, {y})' == advisory_site, 'wide pending placement differs from the native advisory')
     must(not truncated,'bounded physical function evidence truncated')
     return {'atoms':ff,'raw_common_input_signature':ni[P],'direct_physical_Q_edges':qe}
 
 
 def wide_timing(path, *, layout=None):
-    must(layout in (None, REPLICATED_CLEAR_LAYOUT), 'unreviewed pending reset layout')
-    loads = REPLICATED_CLEAR_LOADS if layout else WIDE_LOADS
+    loads, _, clear_replica, _ = wide_layout_roles(layout)
     cone=defaultdict(set); clocks={}; regs={}; aps={}; async_terms=defaultdict(set)
     async_pins=defaultdict(set); pins=defaultdict(dict); roots=defaultdict(set); counts={}; results={}
     for tag,*x in rows(path):
@@ -460,7 +481,7 @@ def wide_timing(path, *, layout=None):
         must(pins[role]=={role+'|'+s:s for s in ('clk','d','sclr')},'unexpected functional TimeQuest FF input pins')
         pin_roles[role]={s:sorted(roots[role,role+'|'+s]) for s in ('clk','d','sclr')}
         must(pin_roles[role]['clk']==[G+'fabric_pll|machine_pll|tennm_ph2_iopll~c1cntr_reg'] and
-             set(pin_roles[role]['sclr'])=={G+'fabric_reset|sync_regs[1]', WR, F_COPY if layout else F},
+             set(pin_roles[role]['sclr'])=={G+'fabric_reset|sync_regs[1]', WR, F_COPY if clear_replica else F},
              'unexpected physical clock or synchronous-clear roots')
     must(pin_roles[P]==pin_roles[PD],'physical registered pins have different terminal roots')
     exp={(m,r,n,k) for m in CORNERS for r in ('incoming','outgoing','data') for n in PENDING_NODES for k in ('setup','hold')}
@@ -473,7 +494,7 @@ def wide_timing(path, *, layout=None):
          {x.removesuffix('~DUPLICATE') for x in cone[P,'INFAN']}==LOGICAL_PEND_INPUTS,
          'different or unreviewed transitive reset root inventories')
     must(all(not async_terms[n] for n in PENDING_NODES), 'unreviewed asynchronous wide reset pending load')
-    must(cone[P, 'OUTFAN'] - cone[PD, 'OUTFAN'] == ({P, PD} if layout else set()),
+    must(cone[P, 'OUTFAN'] - cone[PD, 'OUTFAN'] == ({P, PD} if clear_replica else set()),
          'wide reset original terminal redistribution differs')
     for n in PENDING_NODES:
         actual = cone[n, 'OUTFAN']
@@ -491,7 +512,7 @@ def verify_wide_pending(out, legacy_edges=None, *, layout=None):
     """Prove the sampled physical reset allocation and its full local use."""
     cmp = wide_cmp(out / 'cmp.tsv', layout=layout)
     timing = wide_timing(out / 'timing.tsv', layout=layout)
-    loads = REPLICATED_CLEAR_LOADS if layout else WIDE_LOADS
+    loads, _, _, _ = wide_layout_roles(layout)
     if legacy_edges is not None:
         for n in PENDING_NODES:
             must(set(timing['inputs']) == legacy_edges[n, 'in'] and
@@ -551,14 +572,16 @@ def wide_pending_advisory(directory, project_copy, record):
     must(len(cols) >= 4 and cols[:3] == ['Register Name', 'Register Location', 'Number of Endpoints'] and
          cols[-1] == 'Waived' and len(relevant) == 1 and len(relevant[0]) == len(cols) and
          relevant[0][-1] == '' and (relevant[0][2] == WIDE_DRC_COUNT or
-                                    tuple(relevant[0][1:3]) == REPLICATED_CLEAR_DRC),
+                                    tuple(relevant[0][1:3]) == REPLICATED_CLEAR_DRC or
+                                    tuple(relevant[0]) == DIRECT_CLEAR_DRC),
          'unreviewed or waived wide reset pending DRC role')
     must(contents(project_copy / PROJECT / WIDE_DRC) == data,
          'wide pending copied DRC differs from selected fit')
     must(record.get('source_inputs', {}).get(WIDE_SVC_SOURCE) == WIDE_SVC_SHA and
          all(digest(root / PROJECT / 'dreamcast/fes_dreamcast_aica_wave_service.sv') == WIDE_SVC_SHA
              for root in (directory, project_copy)), 'changed wide reset pending source function')
-    layout = REPLICATED_CLEAR_LAYOUT if tuple(relevant[0][1:3]) == REPLICATED_CLEAR_DRC else None
+    layout = (DIRECT_CLEAR_LAYOUT if tuple(relevant[0]) == DIRECT_CLEAR_DRC else
+              REPLICATED_CLEAR_LAYOUT if tuple(relevant[0][1:3]) == REPLICATED_CLEAR_DRC else None)
     return {'row': relevant[0], 'report_sha256': hashlib.sha256(data).hexdigest(),
             'reviewed_source_sha256': WIDE_SVC_SHA, **({'layout': layout} if layout else {})}
 
