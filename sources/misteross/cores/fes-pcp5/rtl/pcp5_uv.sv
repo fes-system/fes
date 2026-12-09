@@ -605,10 +605,19 @@ module pcp5_uv #(
     // decode follows it. The packet that entered behind a branch resolving
     // the other way is marked wrong and leaves without effect.
     logic x_predicted, x_predicted_taken, x_wrong;
-    logic [1:0] direction [512];
     logic jcc_packet, predict_taken, mispredict;
+    // The counters live in block RAM: one copy read at pc, one at x_pc.
+    // Each copy reads at the address its register takes on the next edge,
+    // and a counter written on that edge bypasses the RAM's output.
     // Any contents predict safely. Start every counter weakly not taken.
-    initial for (int i = 0; i < 512; i++) direction[i] = 2'd1;
+    (* ramstyle = "M20K, no_rw_check" *) logic [1:0] direction_at_pc [512];
+    (* ramstyle = "M20K, no_rw_check" *) logic [1:0] direction_at_x [512];
+    initial for (int i = 0; i < 512; i++) begin direction_at_pc[i] = 2'd1; direction_at_x[i] = 2'd1; end
+    logic [31:0] pc_next, x_pc_next;
+    logic [1:0] pc_counter_q, x_counter_q, written_counter;
+    logic direction_write, pc_written, x_written;
+    wire [1:0] pc_counter = pc_written ? written_counter : pc_counter_q;
+    wire [1:0] x_counter = x_written ? written_counter : x_counter_q;
     logic [31:0] x_pc, x_vpc, x_addr, x_next, x_target, x_esp;
     logic [7:0] x_writes;
     assign busy = x_valid;
@@ -724,7 +733,7 @@ module pcp5_uv #(
         // by a two-bit counter selected by its packet's address.
         control = u.op inside {RET_NEAR, JMP_INDIRECT, CALL_INDIRECT};
         jcc_packet = u.op == JCC || (paired && v.op == JCC);
-        predict_taken = direction[pc[8:0]][1];
+        predict_taken = pc_counter[1];
         nextpc = vpc;
         if (u.op == JMP || u.op == CALL_NEAR || (u.op == JCC && predict_taken)) nextpc = vpc + u.imm;
         if (paired) nextpc = v.op == JMP || v.op == CALL_NEAR || (v.op == JCC && predict_taken) ?
@@ -829,10 +838,6 @@ module pcp5_uv #(
             for (int i = 0; i < 8; i++) gpr[i] <= 0;
         end else begin
             if (x_done || redirect_valid || x_wrong) x_valid <= 0;
-            if (x_done && !x_fault && x_predicted) begin
-                if (x_taken && direction[x_pc[8:0]] != 2'd3) direction[x_pc[8:0]] <= direction[x_pc[8:0]] + 2'd1;
-                if (!x_taken && direction[x_pc[8:0]] != 2'd0) direction[x_pc[8:0]] <= direction[x_pc[8:0]] - 2'd1;
-            end
             if (x_fault) begin
                 stopped <= 1;
                 stop_reason <= 2;
@@ -913,7 +918,50 @@ module pcp5_uv #(
             end
         end
     end
+    // The values pc and x_pc take on the next edge, in the order the
+    // block above assigns them.
+    always_comb begin
+        pc_next = pc;
+        x_pc_next = x_pc;
+        if (reset) pc_next = 0;
+        else begin
+            if (x_fault) pc_next = x_memory_in_v ? x_vpc : x_pc;
+            else if (x_live && x_half) x_pc_next = x_vpc;
+            else if (x_done && (x_control || mispredict)) pc_next = resolved;
+            if (enter) begin
+                x_pc_next = pc;
+                if (!control && !mispredict) pc_next = nextpc;
+            end
+            if (redirect_valid || advance_external) pc_next = redirect_pc;
+        end
+    end
+    // A resolved branch counts toward its own direction, saturating.
+    assign direction_write = !reset && x_done && !x_fault && x_predicted;
+    wire [1:0] counted = x_taken ? (x_counter == 2'd3 ? 2'd3 : x_counter + 2'd1) :
+                                   (x_counter == 2'd0 ? 2'd0 : x_counter - 2'd1);
+    always_ff @(posedge clk) begin
+        if (direction_write) begin
+            direction_at_pc[x_pc[8:0]] <= counted;
+            direction_at_x[x_pc[8:0]] <= counted;
+        end
+        pc_counter_q <= direction_at_pc[pc_next[8:0]];
+        x_counter_q <= direction_at_x[x_pc_next[8:0]];
+        written_counter <= counted;
+        pc_written <= direction_write && x_pc[8:0] == pc_next[8:0];
+        x_written <= direction_write && x_pc[8:0] == x_pc_next[8:0];
+    end
 `ifndef SYNTHESIS
+    logic [8:0] pc_read, x_read;
+    logic read_once = 0;
+    always_ff @(posedge clk) begin
+        pc_read <= pc_next[8:0];
+        x_read <= x_pc_next[8:0];
+        read_once <= 1;
+    end
+    // The counter RAMs were read at the addresses pc and x_pc now hold.
+    always_ff @(posedge clk) if (read_once) begin
+        assert (pc_read == pc[8:0] && x_read == x_pc[8:0]);
+    end
     // The scalar sequencer and x87 unit own the register file only while
     // execute is empty, when the ESP shadow equals the architectural ESP.
     always_ff @(posedge clk) if (!reset) begin
