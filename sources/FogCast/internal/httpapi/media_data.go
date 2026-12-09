@@ -214,6 +214,6 @@ func registerMediaDataRoutes(mux *http.ServeMux, token string, controller Develo
 			writeAPIError(w, statusForError(apiErr.Code), apiErr)
 			return
 		}
-		writeJSON(w, http.StatusOK, status)
+		writeStatus(w, r, status)
 	}))))
 }

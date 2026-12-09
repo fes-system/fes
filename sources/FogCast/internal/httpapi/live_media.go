@@ -41,7 +41,7 @@ func replaceLiveMediaHandler(controller DevelopmentController) http.Handler {
 			writeAPIError(w, statusForError(apiErr.Code), apiErr)
 			return
 		}
-		writeJSON(w, http.StatusOK, status)
+		writeStatus(w, r, status)
 	})
 }
 
@@ -66,6 +66,6 @@ func clearLiveMediaHandler(controller DevelopmentController) http.Handler {
 			writeAPIError(w, statusForError(apiErr.Code), apiErr)
 			return
 		}
-		writeJSON(w, http.StatusOK, status)
+		writeStatus(w, r, status)
 	})
 }
