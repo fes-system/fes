@@ -704,7 +704,7 @@ Counts run(Oracle &ref,BusModel &refbus,const Bytes &rom,Fixture fixture,unsigne
     refbus.observed=&dutbus.io;
     refbus.disk_attached=dutbus.disk_attached=disk!=nullptr;
     refbus.video.reset();
-    if (fixture==Fixture::VgaPost || fixture==Fixture::VgaMemory) refbus.video=pc386::make_vga_reference();
+    if (fixture==Fixture::VgaPost || fixture==Fixture::VgaMemory) refbus.video=pc386::make_vga_reference(false);
     refbus.video_bytes.clear();
     BootVideo video;
     boot_image(refbus,rom,fixture,vga);
