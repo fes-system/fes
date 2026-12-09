@@ -615,6 +615,8 @@ type App struct {
 	settingsConfirm string
 	// settingsWired is the kit's wired link, read as Settings or Network opens.
 	settingsWired string
+	// storage is the host library storage shown by Settings → Storage.
+	storage settingsStorageState
 	// settingsFirmware is the host's bundled firmware for Settings › Firmware.
 	settingsFirmware settingsFirmware
 	// Settings › Updates live snapshot, Update all compatible, and custom sources wizard.

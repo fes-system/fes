@@ -139,6 +139,7 @@ func New(service Service, options ...ServerOption) http.Handler {
 	registerMeshHostContent(mux, service)
 	registerLibraryTitles(mux, service)
 	registerLibrarySources(mux, service)
+	registerLibraryStorage(mux, service)
 	registerLibraryScan(mux, service)
 	session := newSessionCoordinator(service, config.remoteInput, config.media)
 	session.remoteInputFactory = config.remoteInputFactory

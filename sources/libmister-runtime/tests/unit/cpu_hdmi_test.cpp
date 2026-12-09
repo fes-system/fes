@@ -639,8 +639,10 @@ void TestDualBandHelperBitExactAndLifecycle()
 	assert(helper.Start(-1, false));
 	assert(helper.Active());
 
-	for (unsigned w : {320u, 720u}) {
-		const unsigned h = 400u;
+	struct Res { unsigned w, h; };
+	for (const Res& res : {Res{320u, 200u}, Res{320u, 400u}, Res{720u, 400u}}) {
+		const unsigned w = res.w;
+		const unsigned h = res.h;
 		std::vector<std::uint32_t> src(800u * h, 0u);
 		for (unsigned y = 0; y < h; ++y) {
 			for (unsigned x = 0; x < w; ++x) {

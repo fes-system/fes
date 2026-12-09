@@ -1558,6 +1558,23 @@ the title before reporting an error, and the same ID can be retried. The CLI
 exposes `fogcast core-remove GAME_ID`; tenfoot Details asks for confirmation
 bound to the title shown. A response cannot close another title's Details.
 
+`DELETE /api/v1/games/{id}` deletes a scanned game (a raw or ZIP file in a
+configured library folder) on a kit host only; a desktop host's folders belong
+to the person's computer or share, and it answers 400. Under lifecycle
+admission and the root's scan lease it rechecks that the file is still the
+regular file the last scan recorded (size and modification time; otherwise
+409, rescan first), deletes it, then its catalog row, recents, favorite,
+collection memberships and edition choices. A cue or gdi sheet takes the
+companion files it names with it, unless another sheet anywhere in that
+library folder names one of them (400). A game that a kit is playing gives 409
+as for titles. A file that is already gone only loses its row. An id with no
+game left answers 200 after clearing any user state still held for it, so a
+removal whose user-state commit failed finishes on retry. Tenfoot on the kit offers this
+from Details for a game without a package (paired launchers do not), with a
+confirmation that says the file is deleted. On a kit, `/media/fat/games` is
+FESDATA3's game tree; if FESDATA3 later falls back to FAT, the FAT copy the
+one-time migration left can bring a deleted file back.
+
 The kit reconnects with the existing `launcher.json` API URL on that launcher
 listener. See [the host connection contract](launcher-host.md).
 
@@ -3330,6 +3347,23 @@ provenance stays protected rather than being inferred to be remote-only.
 Cleanup frees catalog database pages for SQLite to reuse; it does not compact
 the database or promise additional filesystem free space.
 
+### Library storage
+
+`GET /api/v1/library/storage` reports the catalog's stored media (objects and
+bytes), the unused share, the catalog file's size and free pages, and the free
+and total bytes of the volume holding the catalog (FESDATA3 on a kit; zero
+where the platform cannot read it). `POST
+/api/v1/library/storage/unused-media/cleanup` removes, in one writer
+transaction, every object that no title, named ROM, expansion, video part,
+disk-set member, saved ZX81 program or remote origin references, whatever its
+provenance, except objects imported in the last 15 minutes. It holds the
+service's lifecycle admission, so it does not interleave with launch
+preparation or title edits in the same host. Removing a title keeps its bytes;
+this is what then frees them. Like remote-cache cleanup, freed pages are reused
+by later imports and the file does not shrink. Tenfoot's Settings → Storage
+calls both routes. Neither is exposed by the paired-launcher or source
+listeners.
+
 ## Persistent kit software releases
 
 The FES base-image `fes-kit-software` supervisor owns the agent, native runtime
@@ -5064,6 +5098,19 @@ without reprogramming the core. A tape unit without the plane does not open
 the kit routes. Older packages keep prelaunch controls and the separate
 host renderer keeps its live routes. The shared wire layout is in
 [mister-packages session display](../../mister-packages/docs/session-display.md).
+
+Admission (`protocol.DevelopmentMediaBinding.MatchesSessionDisplay`, used by
+the target agent and the host) also admits a `fes.computer` generation whose
+observed unit 0 is the Apple II floppy, C64 disk, Atari ST floppy, PC/XT
+floppy, Spectrum tape or the pc386 `fes.media.ata-disk` 1.0, with the same
+plane requirements. The ATA disk is admitted only on `fes.computer` 1.1 and
+only at the size ceiling its active interfaces imply: 128 MiB on DE10, or
+2 GiB when `fes.fabric.de25-ata-paged` 1.0 is active. On DE25 the runtime
+keeps the plane shown while an HPS-window machine such as pc386 runs and
+answers a close (`visible: false`) with `busy`. A pc386 session can return
+input to the machine through the shown surround; with the surround off,
+tenfoot's close is refused and the plane stays uncertain until Stop.
+End-to-end kit evidence for the pc386 overlay is tracked in #104.
 
 The session service records every kit's game, development load, package
 rejection, and recovery state in `plays[target]`. That per-kit record is the

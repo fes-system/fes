@@ -7,7 +7,10 @@ sys.path.insert(0, str(ROOT))
 sys.path.insert(0, str(ROOT / 'scripts'))
 
 from scripts.ci_simulations import TARGETS
-from scripts.nightly_simulations import family_results
+from scripts.nightly_simulations import PAGE_SIZE, family_results, fetch_jobs
+from unittest import mock
+import io
+import json
 import nightly_qualification as nightly
 import recipes
 
@@ -37,6 +40,20 @@ class FamilyResultsTest(unittest.TestCase):
 
 
 class CellFamiliesTest(unittest.TestCase):
+    def test_fetch_jobs_pages_until_a_short_page(self):
+        pages = [[{'name': str(n)} for n in range(PAGE_SIZE)], [{'name': 'last'}]]
+        urls = []
+
+        def urlopen(request, timeout):
+            urls.append(request.full_url)
+            return io.BytesIO(json.dumps({'jobs': pages[len(urls) - 1]}).encode())
+
+        with mock.patch('urllib.request.urlopen', urlopen):
+            result = fetch_jobs('https://api', 'o/r', '7', '3', 't')
+        self.assertEqual(len(result), PAGE_SIZE + 1)
+        self.assertEqual(urls, [f'https://api/repos/o/r/actions/runs/7/attempts/3/jobs?per_page={PAGE_SIZE}&page={n}'
+                                for n in (1, 2)])
+
     def test_every_registered_cell_names_known_families(self):
         for board in recipes.BOARDS:
             for core, recipe in recipes.load_recipes(board=board).items():
