@@ -53,6 +53,10 @@ section is listed only when it has rows; Controllers appears while at least one 
 - **Network:** on the kit, the wired link (`eth0`; the image has no Wi-Fi).
   A host launcher lists its kit targets here instead.
 - **Updates:** Cores (install cores and add games). #1350 adds the rest.
+- **Deleting games:** Details on a game from a games folder (not a core
+  title) offers Remove; confirming deletes its file from the card (with the
+  tracks a cue or gdi sheet names) and its favourite and play history. Core
+  titles keep their Remove, which hides the title and keeps its data.
 - **About & help:** Versions (the kit software bundle and base image that
   `fes-kit-software` started tenfoot with), Kit ID (`target_id`), Run setup
   again, Diagnostics (Show all cores, DIAGNOSTIC RBF, Release kit) and
