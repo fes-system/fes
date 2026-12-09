@@ -137,6 +137,12 @@ def instance(module, name, connections, parameters=""):
         f"        .{port}({signal})" for port, signal in connections.items()) + "\n    );\n"
 
 
+def rtl_source(name):
+    """Use the same canonical source for staging and the managed input record."""
+    group = "holly" if name.startswith("fes_holly") or name == "narrow_vote_pipe.sv" else "sh4"
+    return RTL / group / name
+
+
 def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, board_gdrom=False,
                    menu_controller=False, hps_boot=False, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False):
     if gapc_diagnostic and not (board_loader and board_gdrom):
@@ -953,8 +959,7 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
     rtl_files = re.findall(r"^set_global_assignment -name SYSTEMVERILOG_FILE (\S+)$",
                            (RTL / "sh4" / (CORE + ".qsf")).read_text(), re.M)
     for name in (*rtl_files, "fes_sh4_fsca.hex"):
-        origin = "holly" if name.startswith("fes_holly") else "sh4"
-        source = RTL / origin / name
+        source = rtl_source(name)
         target = directory / name
         if holly_stream_reciprocal and name == HOLLY_SAMPLER_RTL:
             sampler = holly_reciprocal.derive(source.read_bytes())

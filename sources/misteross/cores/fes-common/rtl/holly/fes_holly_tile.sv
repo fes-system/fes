@@ -8,6 +8,9 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
     input  logic               cmd_visibility_pair,
     input  logic [31:0]        cmd_depth_pair,
     input  logic [26:0]        primitive_tag,
+    input logic prefetch_depth, carried_depth,
+    input logic [9:0] prefetch_address,
+    output logic prefetch_grant, prefetch_return,
     input logic tag_read,
     input logic [9:0] tag_address,
     output logic [TAG_LANES-1:0][27:0] tag_data,
@@ -53,7 +56,9 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
     // Operation 3 accepts one tile-local visibility or resolve fragment per
     // clock. A triangle visits each pixel once; triangle setup separates
     // successive visits by different polygons.
-    logic fast_pending, fast_visibility;
+    logic fast_pending, fast_visibility, fast_carried_depth;
+    wire accept_carried_depth = BLENDING && carried_depth && fast_cmd && !visibility;
+    wire legacy_depth_read = read_enable && !accept_carried_depth;
     wire fast_cmd = BLENDING && cmd_op == 3;
     wire fast_depth_pass = base_depth > pixel_depth ||
                            (depth_equal && base_depth == pixel_depth);
@@ -75,7 +80,10 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
 
     always_ff @(posedge clk) begin
         fast_pending <= !reset && accepted && fast_cmd;
-        if (accepted) fast_visibility <= visibility;
+        if (accepted) begin
+            fast_visibility <= visibility;
+            fast_carried_depth <= accept_carried_depth;
+        end
     end
 
     if (BLENDING) begin : alpha_blending
@@ -113,7 +121,7 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
             .clk, .reset, .fog_rgb, .fog_density,
             .table_word(fog_table_word), .table_wstrb(fog_table_wstrb), .table_data(fog_table_data),
             .valid(fast_resolve || (state == DEPTH_TEST && depth_pass && fog_fragment)),
-            .depth(fast_resolve ? pixel_depth : fragment_depth), .argb(source_argb),
+            .depth(fast_resolve ? (fast_carried_depth ? base_depth : pixel_depth) : fragment_depth), .argb(source_argb),
             .mode(fragment_fog_mode), .metadata({fast_resolve,address}),
             .busy(fog_busy), .out_valid(fog_valid), .out_argb(fogged), .out_metadata(fog_metadata)
         );
@@ -152,18 +160,20 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
                 end
             end
         end
+        wire [9:0] depth_read_address = prefetch_grant ? prefetch_address : command_address;
+        wire depth_read_enable = legacy_depth_read || prefetch_grant;
         if (!VIS_PAIR) begin : scalar_depth
             (* ramstyle = "M20K, no_rw_check" *) logic [31:0] depths [1024];
             assign pair_old_depth = 0;
             always_ff @(posedge clk) begin
-                if (read_enable) pixel_depth <= depths[command_address];
+                if (depth_read_enable) pixel_depth <= depths[depth_read_address];
                 if (!reset && depth_write) depths[address] <= write_depth;
             end
         end else begin : paired_depth
             logic parity_q;
             logic [1:0][31:0] depth_q;
             always_ff @(posedge clk)
-                if (read_enable) parity_q <= command_address[0];
+                if (depth_read_enable) parity_q <= depth_read_address[0];
             assign pixel_depth = depth_q[parity_q];
             assign pair_old_depth = depth_q[1];
             for (genvar parity = 0; parity < 2; ++parity) begin : lane
@@ -171,19 +181,27 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
                 wire scalar_bank_write = !reset && depth_write && address[0] == 1'(parity);
                 wire pair_bank_write = parity == 1 && pair_write;
                 always_ff @(posedge clk) begin
-                    if (read_enable && (command_address[0] == 1'(parity) || (parity == 1 && pair_accepted)))
-                        depth_q[parity] <= depths[command_address[9:1]];
+                    if (depth_read_enable && (depth_read_address[0] == 1'(parity) || (parity == 1 && pair_accepted)))
+                        depth_q[parity] <= depths[depth_read_address[9:1]];
                     if (scalar_bank_write || pair_bank_write)
                         depths[address[9:1]] <= pair_bank_write ? pair_depth : write_depth;
                 end
             end
         end
         always_ff @(posedge clk) begin
+            prefetch_return <= prefetch_grant;
             if (drain_read) drain_dither <= {drain_address[6:5], drain_address[1:0]};
             if (reset) drain_pending <= 0;
             else if (drain_read || pixel_ready) drain_pending <= drain_read;
         end
         assign pixel_valid = drain_pending && !reset;
+        assign prefetch_grant = prefetch_depth && !reset && !legacy_depth_read && !depth_write && !pair_write;
+`ifdef VERILATOR
+        assert property (@(posedge clk) disable iff (reset)
+            prefetch_grant |-> !legacy_depth_read && !depth_write && !pair_write);
+        assert property (@(posedge clk) disable iff (reset)
+            accepted && carried_depth |-> fast_cmd && !visibility);
+`endif
 `ifdef VERILATOR
         assert property (@(posedge clk) disable iff (reset)
             drain_read && draw_bank == drain_bank |-> !read_enable && !write_enable);
@@ -272,10 +290,11 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
         always_ff @(posedge clk) if (accepted) color <= cmd_color;
         logic unused;
         assign tag_data = 0;
+        assign {prefetch_grant,prefetch_return} = 0;
         assign unused = &{1'b0, tag_read, tag_address, primitive_tag, cmd_blend, cmd_argb, cmd_visibility_pair, cmd_depth_pair,
                           dither, draw_bank, drain_bank, drain_read, drain_address, cmd_additive,
                           cmd_fog_mode, fog_table_wstrb, fog_rgb, fog_density, fog_table_data,
-                          fog_table_word, fast_resolve};
+                          fog_table_word, fast_resolve, fast_carried_depth, prefetch_depth, prefetch_address, legacy_depth_read};
         assign pixel_color = tile_read[15:0];
         assign write_color = color;
         assign blend = 0;

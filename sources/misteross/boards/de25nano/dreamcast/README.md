@@ -683,6 +683,15 @@ the staged and native QSFs. Standard builds leave it off. This option does
 not admit a fitted artifact to packaging or sealing, and a synthesis
 result does not establish 200 MHz timing.
 
+The wet renderer uses the perspective quotient at the paired pixel in
+each axis to select the texture level for supported small opaque VQ and
+mipmapped 256-pixel opaque or sorted translucent VQ materials. The vote
+stays with the winning fragment through tile replay and stalls. If the
+paired quotient is outside the supported signed range, the sampler retains
+the existing affine estimate. The stock non-Gouraud profile retains its
+original selection. The Holly `test-mate_q` and `test-mate_qfifo` targets
+exercise parity, stalled outputs, reset, and queue wrap.
+
 For the exact reciprocal Gouraud diagnostic, append
 `--holly-gouraud-reciprocal` to an existing managed `project` or `synth`
 command using `--holly-stream-reciprocal`. It is not a build, package, or seal

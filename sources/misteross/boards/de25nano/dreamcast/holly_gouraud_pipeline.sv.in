@@ -65,7 +65,7 @@
                 expected_n <= 34'(vertex_channel[0])*34'(sum_weights[0])
                              +34'(vertex_channel[1])*34'(sum_weights[1])
                              +34'(vertex_channel[2])*34'(sum_weights[2]);
-            if (!reset && take_full && interpolate_shade && divisor != 0)
+            if (!reset && (full_fire || (take_full && !full_owned)) && interpolate_shade && divisor != 0)
                 assert (result == 8'(expected_n / 34'(divisor)))
                     else $fatal(1, "Gouraud division differs at take_full, channel %0d", c);
         end

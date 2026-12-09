@@ -51,7 +51,9 @@ module fes_holly_sort_tb;
     always_ff @(posedge clk) if (tag_read)
         for (int lane = 0; lane < 4; lane++) tag_data[lane] <= owner(int'(tag_address)+lane);
     logic [1:0] unused_uv_half;
+    wire unused_regular_bilinear;
     fes_holly_region #(.TAG_LANES(4)) dut(
+        .regular_bilinear(unused_regular_bilinear),
         .uv_half(unused_uv_half),
         .batch_line_available(1'b0), .batch_snoop(1'b0), .batch_snoop_line(18'd0), .batch_allow_hit(1'b0),
         .repeat_decoded(unused_repeat_decoded), .mip_d_adjust(unused_mip_d), .fog_mode(unused_fog_mode), .region_base(23'd0), .render_context(4'd0),
