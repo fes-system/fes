@@ -331,3 +331,27 @@ func TestContentPageMakesAConfiguredFolderInsideTheGamesFolder(t *testing.T) {
 		t.Fatal("made a folder outside the games folder")
 	}
 }
+
+// Two sessions adding games for two new systems at once both keep their
+// library.
+func TestContentPageAddsConcurrentNewSystemsWithoutLosingOne(t *testing.T) {
+	page, fake, client, _ := contentPageFixture(t)
+	client.login(contentPIN(t, page))
+	var wg sync.WaitGroup
+	for _, target := range []string{"/api/upload?system=sms&name=A.sms", "/api/upload?system=gg&name=B.gg", "/api/upload?system=nes&name=C.nes"} {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			request, _ := http.NewRequest(http.MethodPut, client.server.URL+target, bytes.NewReader([]byte("rom")))
+			request.Header.Set(contentHeader, "1")
+			request.AddCookie(client.cookie)
+			if response, err := client.server.Client().Do(request); err == nil {
+				_ = response.Body.Close()
+			}
+		}()
+	}
+	wg.Wait()
+	if libraries := fake.LibrarySettings().Libraries; len(libraries) != 3 {
+		t.Fatalf("libraries %+v", libraries)
+	}
+}

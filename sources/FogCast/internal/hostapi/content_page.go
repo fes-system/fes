@@ -76,6 +76,12 @@ type ContentPage struct {
 	// tries serializes wrong PINs, so the delay applies to all of them.
 	tries sync.Mutex
 
+	// publishMu makes the no-overwrite check and the rename one step, and
+	// makes adding a system's library one read-modify-write, among this
+	// page's requests. FAT (the fallback games store) has no hard links, so
+	// a link cannot do the first.
+	publishMu sync.Mutex
+
 	scanMu      sync.Mutex
 	scanning    bool
 	scanPending bool
@@ -445,7 +451,7 @@ func (p *ContentPage) upload(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "INTERNAL", "could not check the games folder")
 		return
 	}
-	if err := writeContentFile(folder, name, http.MaxBytesReader(w, r.Body, r.ContentLength), r.ContentLength, replace); err != nil {
+	if err := p.writeContentFile(folder, name, http.MaxBytesReader(w, r.Body, r.ContentLength), r.ContentLength, replace); err != nil {
 		if errors.Is(err, fs.ErrExist) {
 			writeError(w, http.StatusConflict, "EXISTS", "a file with this name is already on the card")
 			return
@@ -483,7 +489,7 @@ func (p *ContentPage) gameFile(ctx context.Context, gameID string) (string, stri
 // writeContentFile writes a hidden temporary file beside the target and
 // renames it into place only once every byte is on the card, so a broken
 // upload never leaves a half game where the scanner would read it.
-func writeContentFile(folder, name string, body io.Reader, length int64, replace bool) (err error) {
+func (p *ContentPage) writeContentFile(folder, name string, body io.Reader, length int64, replace bool) (err error) {
 	temp, err := os.CreateTemp(folder, ".fes-upload-*.part")
 	if err != nil {
 		return err
@@ -511,20 +517,23 @@ func writeContentFile(folder, name string, body io.Reader, length int64, replace
 		return err
 	}
 	target := filepath.Join(folder, name)
-	if replace {
-		return os.Rename(tempName, target)
+	p.publishMu.Lock()
+	defer p.publishMu.Unlock()
+	if !replace {
+		if _, err := os.Lstat(target); err == nil {
+			return fs.ErrExist
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
 	}
-	// Link refuses an existing name, so two uploads of one new name cannot
-	// overwrite each other.
-	if err := os.Link(tempName, target); err != nil {
-		return err
-	}
-	return os.Remove(tempName)
+	return os.Rename(tempName, target)
 }
 
 // systemFolder is the folder a system's uploads go to: its first library
 // folder, or a new one under the games folder that it adds to the library.
 func (p *ContentPage) systemFolder(ctx context.Context, system protocol.System) (string, error) {
+	p.publishMu.Lock()
+	defer p.publishMu.Unlock()
 	libraries := p.service.LibrarySettings().Libraries
 	ids := map[string]bool{}
 	for _, root := range libraries {

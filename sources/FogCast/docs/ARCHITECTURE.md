@@ -3393,9 +3393,12 @@ systems), and goes to the system's first library folder, made if it is
 missing and inside `/media/fat/games` (a missing folder elsewhere answers
 409); a system with none gets `/media/fat/games/<system>` and a
 `<system>-main` library entry. The body
-is written to a hidden `.part` file beside the target, synced, then linked
-(new name; an existing name is refused) or renamed (replace) into place, and
-a library scan follows; uploads during a scan queue one more scan.
+is written to a hidden `.part` file beside the target, synced, then renamed
+into place; without `replace=1` an existing name is refused, checked and
+renamed under one page-wide lock, since FAT (the fallback games store) has no
+hard links. The same lock makes adding a system's library one
+read-modify-write. A library scan follows; uploads during a scan queue one
+more scan.
 
 ## Persistent kit software releases
 
