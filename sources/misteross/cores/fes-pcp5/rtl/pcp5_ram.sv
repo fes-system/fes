@@ -160,7 +160,7 @@ module pcp5_line_cache2 #(parameter int INDEX_BITS = 14) (
     (* ramstyle = "M20K" *) logic [TAG:0] tags1 [SETS];
     (* ramstyle = "M20K" *) logic [TAG:0] store_tags0 [SETS];
     (* ramstyle = "M20K" *) logic [TAG:0] store_tags1 [SETS];
-    (* ramstyle = "M20K" *) logic replace1 [SETS];   // the way a refill replaces: 1 when way 0 was used last
+    (* ramstyle = "M20K" *) logic [0:0] replace1 [SETS];   // the way a refill replaces: 1 when way 0 was used last
     localparam int CLEAR_BLOCK = 1 << (SET_BITS > 10 ? 10 : SET_BITS);
     initial for (int part=0; part<SETS/CLEAR_BLOCK; part++)
         for (int n=0; n<CLEAR_BLOCK; n++) begin
@@ -231,6 +231,16 @@ module pcp5_line_cache2 #(parameter int INDEX_BITS = 14) (
     wire [SET_BITS-1:0] tag_set = sweeping ? sweep_index : fill ? fill_set : kill ? store_set : set_of(dropped);
     wire [TAG:0] tag_value0 = fill0 && !sweeping ? valid_tag(fill_line) : '0;
     wire [TAG:0] tag_value1 = fill1 && !sweeping ? valid_tag(fill_line) : '0;
+    // The use bit: a fill makes the other way the next to go. A hit's
+    // update, a clock later, waits in use_pending while fills hold the
+    // single write port; a newer hit replaces it.
+    wire use_write = fill || use_valid;
+    wire [SET_BITS-1:0] use_write_set = fill ? fill_set : use_set;
+    wire use_write_value = fill ? !fill_way1 : !use_way;
+    always_ff @(posedge clk) begin
+        if (use_write) replace1[use_write_set] <= use_write_value;
+        replace1_q <= replace1[set_of(probe_address)];
+    end
     wire drop_overflow = invalidate && drop_pending && tag_busy;
     always_ff @(posedge clk) begin
         tag0_q <= tags0[read_index];
@@ -244,14 +254,8 @@ module pcp5_line_cache2 #(parameter int INDEX_BITS = 14) (
         if (tag_write1) begin tags1[tag_set] <= tag_value1; store_tags1[tag_set] <= tag_value1; end
         probe0_q <= store_tags0[set_of(probe_address)];
         probe1_q <= store_tags1[set_of(probe_address)];
-        replace1_q <= replace1[set_of(probe_address)];
         probe_line_q <= probe_address;
         probe_collision <= (tag_write0 || tag_write1) && tag_set == set_of(probe_address);
-        // The use bit: a fill makes the other way the next to go. A hit's
-        // update, a clock later, waits in use_pending while fills hold the
-        // write port; a newer hit replaces it.
-        if (fill) replace1[fill_set] <= !fill_way1;
-        else if (use_valid) replace1[use_set] <= !use_way;
         use_pending <= fill && use_valid;
         if (used_valid) begin pending_set <= used_set; pending_way <= used_way; end
         if (fill) dirty <= 1;
