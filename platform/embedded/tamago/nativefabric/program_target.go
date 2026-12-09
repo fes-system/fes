@@ -159,7 +159,7 @@ func (b *ProgramBackend) NewControllableTargetServiceWithOptions(endpoint agenta
 		Token:              config.Token,
 		Controller:         target,
 		Launcher:           target,
-		KitLease:           controllableKitLease{target.programTarget},
+		KitLease:           controllableKitLease{target: target.programTarget, backend: b},
 		ReadOnly:           false,
 		BootSwitch:         opts.BootSwitch,
 		OnBootSwitchReboot: opts.OnBootSwitchReboot,
@@ -168,9 +168,24 @@ func (b *ProgramBackend) NewControllableTargetServiceWithOptions(endpoint agenta
 	})
 }
 
+type pendingMenuLaunch struct {
+	cancel    context.CancelFunc
+	settled   chan struct{}
+	cancelled bool
+	started   bool
+}
+
 type controllableProgramTarget struct {
 	programTarget
 	backend *ProgramBackend
+}
+
+func (t controllableProgramTarget) Status() protocol.Status {
+	st := t.programTarget.Status()
+	if st.State == protocol.StateIdle && t.backend.hasPendingLaunch() {
+		return protocol.Status{State: protocol.StateLaunching}
+	}
+	return st
 }
 
 func (t controllableProgramTarget) Launch(ctx context.Context, req targethttp.LaunchRequest) (protocol.Status, *protocol.APIError) {
@@ -194,14 +209,48 @@ func (t controllableProgramTarget) Launch(ctx context.Context, req targethttp.La
 	}
 	body, _ := json.Marshal(map[string]string{"game_id": gameID})
 	if t.backend.service.state.menu != nil && t.backend.service.state.menu.networkInMenuOnly {
+		t.backend.pendingMu.Lock()
+		if t.backend.pendingLaunch != nil {
+			t.backend.pendingMu.Unlock()
+			return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: "launch already pending"}
+		}
 		if view := t.backend.service.Status(); view.State != ProgramReady {
+			t.backend.pendingMu.Unlock()
 			return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: fmt.Sprintf("launch unavailable in state %s", view.State)}
 		}
+		launchCtx, cancel := context.WithCancel(context.Background())
+		pl := &pendingMenuLaunch{cancel: cancel, settled: make(chan struct{})}
+		t.backend.pendingLaunch = pl
+		t.backend.pendingMu.Unlock()
 		go func() {
-			time.Sleep(250 * time.Millisecond)
-			launchCtx, cancel := context.WithTimeout(context.Background(), 100*time.Second)
-			defer cancel()
-			httpReq, err := http.NewRequestWithContext(launchCtx, http.MethodPost, "http://native.invalid/api/v1/session/launch", bytes.NewReader(body))
+			defer func() {
+				cancel()
+				t.backend.pendingMu.Lock()
+				if t.backend.pendingLaunch == pl {
+					t.backend.pendingLaunch = nil
+				}
+				t.backend.pendingMu.Unlock()
+				close(pl.settled)
+			}()
+			timer := time.NewTimer(250 * time.Millisecond)
+			defer timer.Stop()
+			select {
+			case <-launchCtx.Done():
+				return
+			case <-timer.C:
+			}
+			t.backend.pendingMu.Lock()
+			cancelled := pl.cancelled || launchCtx.Err() != nil
+			if !cancelled {
+				pl.started = true
+			}
+			t.backend.pendingMu.Unlock()
+			if cancelled {
+				return
+			}
+			reqCtx, reqCancel := context.WithTimeout(context.Background(), 100*time.Second)
+			defer reqCancel()
+			httpReq, err := http.NewRequestWithContext(reqCtx, http.MethodPost, "http://native.invalid/api/v1/session/launch", bytes.NewReader(body))
 			if err != nil {
 				return
 			}
@@ -209,9 +258,6 @@ func (t controllableProgramTarget) Launch(ctx context.Context, req targethttp.La
 			if resp != nil && resp.Body != nil {
 				_, _ = io.Copy(io.Discard, resp.Body)
 				_ = resp.Body.Close()
-			}
-			if err != nil {
-				return
 			}
 		}()
 		return protocol.Status{State: protocol.StateLaunching}, nil
@@ -235,6 +281,22 @@ func (t controllableProgramTarget) Launch(ctx context.Context, req targethttp.La
 }
 
 func (t controllableProgramTarget) Stop(ctx context.Context) (protocol.Status, *protocol.APIError) {
+	if t.backend != nil {
+		t.backend.pendingMu.Lock()
+		pl := t.backend.pendingLaunch
+		if pl != nil && !pl.started {
+			pl.cancelled = true
+			pl.cancel()
+		}
+		t.backend.pendingMu.Unlock()
+		if pl != nil {
+			select {
+			case <-pl.settled:
+			case <-ctx.Done():
+				return t.Status(), &protocol.APIError{Code: protocol.CodeUnavailable, Message: ctx.Err().Error()}
+			}
+		}
+	}
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://native.invalid/api/v1/session/stop", bytes.NewReader([]byte(`{}`)))
 	if err != nil {
 		return t.Status(), &protocol.APIError{Code: protocol.CodeBadRequest, Message: err.Error()}
@@ -253,7 +315,10 @@ func (t controllableProgramTarget) Stop(ctx context.Context) (protocol.Status, *
 	return t.Status(), nil
 }
 
-type controllableKitLease struct{ target programTarget }
+type controllableKitLease struct {
+	target  programTarget
+	backend *ProgramBackend
+}
 
 func (l controllableKitLease) Status() kitlease.Status {
 	v, observed := l.target.observe()
@@ -269,8 +334,15 @@ func (l controllableKitLease) Status() kitlease.Status {
 	result.Generation = fmt.Sprintf("%s-%016x-%d", l.target.bootID, v.Owner, v.Generation)
 	switch v.State {
 	case ProgramReady:
-		result.State = "free"
-		result.TargetReady = true
+		if l.backend.hasPendingLaunch() {
+			result.State = "held"
+			result.Owner = "fogcast-agent"
+			result.Purpose = "remote-session"
+			result.TargetReady = false
+		} else {
+			result.State = "free"
+			result.TargetReady = true
+		}
 	case ProgramRunning, ProgramLoading, ProgramReturning:
 		result.State = "held"
 		result.Owner = "fogcast-agent"
