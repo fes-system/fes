@@ -631,6 +631,11 @@ module pcp5_uv #(
     wire x_half = x_dual && x_mem && mem_ready && !mem_fault && !mem_pair_done;
     wire x_done = x_live && (!x_mem || mem_ready) && !x_half;
     wire x_fault = x_live && (x_stack_limit || (x_mem && mem_ready && mem_fault));
+    // The packet in execute completes on this clock and leaves pc where
+    // it is, at a head that is the pipes' own to refuse: an x87 or
+    // repeated head is offered to them only while execute is empty.
+    wire x_leaves = x_done && !x_fault && !x_control && !x_predicted &&
+                    !(insn_bytes[7:3] == 5'b11011 || (insn_bytes[7:0] inside {8'h66,8'h9b,8'hf2,8'hf3}));
     // A write through the scalar port holds decode for that clock.
     wire port_busy = scalar_gpr_we || scalar_flags_we;
     wire held = HELD_BY_OWNER ? issue_hold : redirect_valid || port_busy;
@@ -886,7 +891,7 @@ module pcp5_uv #(
                 x_esp <= stack_next;
                 x_writes <= (u.writes_reg ? mask(ud) : 8'd0) | (paired && v.writes_reg ? mask(vd) : 8'd0);
                 if (!control && !mispredict) pc <= nextpc;
-            end else if (!stopped && !x_valid && !redirect_valid && !advance_external && !port_busy &&
+            end else if (!stopped && (!x_valid || x_leaves) && !redirect_valid && !advance_external && !port_busy &&
                          !u.supported && {1'b0,u.len} <= insn_count) begin
                 stopped <= 1;
                 stop_reason <= 1;

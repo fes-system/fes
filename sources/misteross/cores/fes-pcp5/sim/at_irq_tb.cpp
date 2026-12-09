@@ -698,7 +698,59 @@ void paged_scalar_excursion() {
     const unsigned shift=2+7*3+2;                        // the fourth pass's SHL
     std::cout<<"scalar excursion: "<<retired_at[shift]-retired_at[shift-1]<<" clock(s) in, "
              <<retired_at[shift+1]-retired_at[shift]<<" out\n";
+    check(retired_at[shift]-retired_at[shift-1]==3,"a scalar instruction waited for execute to stand empty");
     check(retired_at[shift+1]-retired_at[shift]==4,"the fast engine resumed late after a scalar instruction");
+}
+// A scalar instruction directly behind stores reads what they wrote, and
+// one behind a faulting load is not run.
+void paged_scalar_behind_memory(unsigned pad) {
+    constexpr unsigned start=0x3000;
+    {
+        Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0x66,0xea,0,1,0,0,8,0});
+        paged_packet_entry(m,start);
+        std::vector<uint8_t> code={0xbe,0,0x70,0,0,0xbc,0,0x78,0,0,0xb8,5,0,0,0,0xba,7,0,0,0}; // ESI=7000h ESP=7800h EAX=5 EDX=7
+        for (unsigned n=0;n<pad;++n) code.push_back(0x90);
+        code.insert(code.end(),{0x89,0x06,0x83,0x06,0x01,        // MOV [ESI],EAX; ADD dword [ESI],1
+                                0x8b,0x3e,                       // MOV EDI,[ESI]
+                                0x50,0x52,0x83,0x04,0x24,0x01,   // PUSH EAX; PUSH EDX; ADD dword [ESP],1
+                                0x5b,0x5d,0xf4});                // POP EBX; POP EBP; HLT
+        std::copy(code.begin(),code.end(),m.ram.begin()+start);
+        for (unsigned clock=0;clock<800 && !m.cpu.stopped;++clock) m.tick();
+        check(m.cpu.stopped && m.cpu.stop_reason==1 && m.cpu.pc==start+code.size()-1 && m.reg(7)==6 &&
+              m.reg(3)==8 && m.reg(5)==5 && m.reg(4)==0x7800 && m.dword(0x7000)==6,
+              "a scalar instruction behind stores lost them");
+    }
+    {
+        Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0x66,0xea,0,1,0,0,8,0});
+        paged_packet_entry(m,start);
+        std::vector<uint8_t> code={0xbb,1,0,0,0,0xb9,4,0,0,0};   // EBX=1 ECX=4
+        for (unsigned n=0;n<pad;++n) code.push_back(0x90);
+        const unsigned load=code.size()+1;
+        code.insert(code.end(),{0x43,0xa1,0,0x40,0,0,            // INC EBX; MOV EAX,[4000h] (absent)
+                                0xd3,0xe3,0xf4});                // SHL EBX,CL; HLT
+        std::copy(code.begin(),code.end(),m.ram.begin()+start);
+        for (unsigned clock=0;clock<800 && !m.cpu.stopped;++clock) m.tick();
+        check(m.cpu.stopped && m.cpu.stop_reason==2 && m.cpu.pc==start+load && m.reg(3)==2,
+              "a scalar instruction ran behind a faulting load");
+    }
+    for (unsigned kind=0;kind<4;++kind) {
+        const bool indirect=kind&1, undefined=kind&2;
+        Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0x66,0xea,0,1,0,0,8,0});
+        paged_packet_entry(m,start);
+        std::vector<uint8_t> code={0xbb,1,0,0,0,0xb9,4,0,0,0,0xbe,0,0,0,0}; // EBX=1 ECX=4 ESI=over
+        for (unsigned n=0;n<pad;++n) code.push_back(0x90);
+        if (indirect) code.insert(code.end(),{0x43,0xff,0xe6});  // INC EBX; JMP ESI
+        else code.insert(code.end(),{0x85,0xc0,0x74,0x03});      // TEST EAX,EAX; JZ over (taken, predicted not)
+        if (undefined) code.insert(code.end(),{0x0f,0x0b,0xf4}); // UD2; HLT
+        else code.insert(code.end(),{0xd3,0xe3,0xf4});           // SHL EBX,CL; HLT
+        const unsigned over=start+code.size();
+        code[11]=uint8_t(over); code[12]=uint8_t(over>>8);
+        code.insert(code.end(),{0xba,1,0,0,0,0xf4});             // over: MOV EDX,1; HLT
+        std::copy(code.begin(),code.end(),m.ram.begin()+start);
+        for (unsigned clock=0;clock<800 && !m.cpu.stopped;++clock) m.tick();
+        check(m.cpu.stopped && m.cpu.stop_reason==1 && m.cpu.pc==start+code.size()-1 &&
+              m.reg(3)==(indirect ? 2u : 1u) && m.reg(2)==1,"a scalar instruction ran behind a transfer away from it");
+    }
 }
 // The scalar instruction stores into the instruction the fast engine
 // resumes at, through its own address or an alias of its page.
@@ -2773,6 +2825,7 @@ int main() {
         paged_target_stores();
         paged_load_behind_branch();
         paged_scalar_excursion();
+        for (unsigned pad=0;pad<4;++pad) paged_scalar_behind_memory(pad);
         for (unsigned pad=0;pad<20;++pad) for (bool alias : {false,true}) paged_scalar_store_ahead(pad,alias);
         paged_load_pair_behind_branch();
         for (unsigned pad=0;pad<4;++pad) paged_load_behind_mispredict(pad);
