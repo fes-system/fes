@@ -52,6 +52,8 @@ module pcp5_at_memory #(
     // Its translation and cache lookup start now. The request itself, and
     // any store data, still arrive on the handshake above.
     input logic cpu_announce, cpu_announce_write,
+    // The announced load is a read-modify-write's: it checks write access.
+    input logic cpu_announce_write_intent,
     // The announcement on this clock is void: its transfer will not be
     // requested. Its address may still be the one read on this clock.
     input logic cpu_announce_void,
@@ -180,7 +182,7 @@ module pcp5_at_memory #(
         else if (read_announced) begin
             pending_cpu <= !cpu_announce_void;
             request_write <= cpu_announce_write;
-            request_write_access <= cpu_announce_write;
+            request_write_access <= cpu_announce_write || cpu_announce_write_intent;
             request_early_line <= !cpu_announce_write && inline_announced;
             request_fast <= !cpu_announce_write && inline_announced;
             request_pair <= !cpu_announce_write && inline_announced && cpu_announce_pair;
@@ -603,7 +605,8 @@ module pcp5_at_memory #(
             assert (!capture_announced || !pending_cpu || cpu_ready);
             assert (!ram_early_done || !walker_ready);
             assert (!announced || (cpu_valid && cpu_addr == request_addr && cpu_be == request_be &&
-                                   cpu_write == request_write && !cpu_write_intent && cpu_span == 0));
+                                   cpu_write == request_write && (cpu_write || cpu_write_intent) == request_write_access &&
+                                   cpu_span == 0));
         end
     end
 `endif

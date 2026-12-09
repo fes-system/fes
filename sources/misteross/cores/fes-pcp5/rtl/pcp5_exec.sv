@@ -56,11 +56,13 @@ module pcp5_exec #(
     output logic [7:0] fetch_target,
     output logic [31:0] pc, commit_pc,
     output logic mem_valid, mem_write,
+    // A read-modify-write's read: write access is checked, and a fault is a write's.
+    output logic mem_write_intent,
     output logic [31:0] mem_addr, mem_wdata,
     output logic [3:0] mem_be,
     output logic [6:0] mem_span,
     // The integer transfer that the mem_* handshake requests from the next clock.
-    output logic mem_announce, mem_announce_write,
+    output logic mem_announce, mem_announce_write, mem_announce_write_intent,
     // The announced transfer is not to be captured: it will not be requested.
     output logic mem_announce_void,
     output logic [31:0] mem_announce_addr,
@@ -192,7 +194,7 @@ module pcp5_exec #(
 `else
     wire [31:0] addr = displacement + address_base + address_index;
 `endif
-    logic uv_stopped, uv_mem_valid, uv_mem_write, uv_finish, uv_pair, supported, ready, fp_write;
+    logic uv_stopped, uv_mem_valid, uv_mem_write, uv_write_intent, uv_finish, uv_pair, supported, ready, fp_write;
     logic [31:0] uv_addr, uv_data, fp_data;
     logic [47:0] fp_upper_data;
     logic [3:0] uv_be, fp_be;
@@ -481,6 +483,7 @@ module pcp5_exec #(
     // occupied, and no other x87 instruction requests until it is empty.
     assign mem_valid = movs_active ? movs_mem_valid : operand_request ? 1'b1 : fp_head ? fp_mem_valid : uv_mem_valid;
     assign mem_write = movs_active ? movs_storing : operand_request ? 1'b0 : fp_head ? fp_write : uv_mem_write;
+    assign mem_write_intent = !movs_active && !operand_request && !fp_head && uv_write_intent;
     assign mem_addr = movs_active ? (movs_storing ? movs_dest : movs_source) :
                       operand_request ? (operand_beat ? operand_next : operand_address) :
                       fp_head ? fp_beat_addr : uv_addr;
@@ -496,7 +499,7 @@ module pcp5_exec #(
     assign mem_be = movs_active || operand_request ? 4'hf : fp_head ? fp_beat_be : uv_be;
     // The integer pipes are empty for the whole of a string admission, so
     // registered state alone selects its announcements.
-    logic uv_announce, uv_announce_write, uv_announce_pair, uv_announce_void;
+    logic uv_announce, uv_announce_write, uv_announce_write_intent, uv_announce_held, uv_announce_pair, uv_announce_void;
     logic [3:0] uv_announce_second;
     logic [31:0] uv_second_data;
     logic [31:0] uv_announce_addr;
@@ -509,11 +512,14 @@ module pcp5_exec #(
     wire queue_announce = operand_announce || (queue_enter && head_class.load);
     wire announce_held = movs_active || (operand_request && !operand_last);
     wire [31:0] held_announce_addr = !movs_active ? operand_next : movs_announce_write ? movs_dest : movs_source;
-    wire x87_head = fp_geometry.present && fp_geometry.x87_opcode;
+    // A store the integer pipes announce from execute may have an x87
+    // instruction at the head behind it.
+    wire x87_head = fp_geometry.present && fp_geometry.x87_opcode && !uv_announce_held;
     assign mem_announce = movs_active ? movs_announce : queue_announce || uv_announce;
     assign mem_announce_void = !movs_active && !queue_announce && uv_announce_void;
     assign mem_announce_write = movs_active ? movs_announce_write :
                                 !announce_held && !x87_head && uv_announce_write;
+    assign mem_announce_write_intent = !movs_active && !announce_held && !x87_head && uv_announce_write_intent;
     assign mem_announce_addr = announce_held ? held_announce_addr : x87_head ? addr : uv_announce_addr;
     assign mem_announce_be = announce_held || x87_head ? 4'hf : uv_announce_be;
     assign mem_announce_second = movs_active ? movs_announce_second : uv_announce_second;
@@ -661,8 +667,10 @@ module pcp5_exec #(
                      pc + 32'(head_step)), .pc, .commit_pc(uv_commit_pc), .insn_bytes,
         .insn_count(fp_head || movs_head || scalar_active || queue_busy ? 5'd0 : insn_count), .registered_u_length,
         .packet_finish(uv_finish), .packet_pair(uv_pair), .fetch_required(uv_fetch_required), .fetch_target_valid, .fetch_target, .mem_valid(uv_mem_valid), .mem_write(uv_mem_write),
+        .mem_write_intent(uv_write_intent),
         .mem_addr(uv_addr), .mem_wdata(uv_data), .mem_be(uv_be),
-        .announce(uv_announce), .announce_write(uv_announce_write), .announce_void(uv_announce_void),
+        .announce(uv_announce), .announce_write(uv_announce_write), .announce_write_intent(uv_announce_write_intent),
+        .announce_held(uv_announce_held), .announce_void(uv_announce_void),
         .announce_addr(uv_announce_addr), .announce_be(uv_announce_be),
         .announce_pair(uv_announce_pair), .announce_second(uv_announce_second), .mem_second_wdata(uv_second_data),
         .mem_pair_done, .mem_second_rdata,

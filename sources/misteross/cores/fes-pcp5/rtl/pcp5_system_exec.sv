@@ -38,7 +38,7 @@ module pcp5_system_exec (
     output logic [3:0] mem_be,
     output logic [6:0] mem_span,
     // A flat integer transfer one clock before its mem_valid.
-    output logic mem_announce, mem_announce_write, mem_announce_void,
+    output logic mem_announce, mem_announce_write, mem_announce_write_intent, mem_announce_void,
     output logic [31:0] mem_announce_addr,
     output logic [3:0] mem_announce_be,
     output logic mem_announce_pair,
@@ -223,10 +223,12 @@ module pcp5_system_exec (
     wire [7:0] third_opcode_byte = operand_prefix ? front_bytes[31:24] : front_bytes[23:16];
     wire [4:0] opcode_count = operand_prefix ? 5'd2 : 5'd1;
     wire memory_mode = second_opcode_byte[7:6]!=3;
-    wire memory_alu_head = memory_mode &&
-                            ((opcode[7:6]==0 && opcode[2:1]==0 && opcode[5:3]!=7) ||
-                             ((opcode inside {8'h80,8'h81,8'h83}) && second_opcode_byte[5:3]!=7) ||
-                             (opcode[7:1]==7'h7f && second_opcode_byte[5:4]==0));
+    // The pipes run byte and dword read-modify-writes. A word one costs the
+    // Pentium a prefix decode clock more, so the sequencer runs it.
+    wire word_memory_alu_head = operand_prefix && memory_mode &&
+                                ((opcode[7:6]==0 && opcode[2:1]==0 && opcode[5:3]!=7) ||
+                                 ((opcode inside {8'h80,8'h81,8'h83}) && second_opcode_byte[5:3]!=7) ||
+                                 (opcode[7:1]==7'h7f && second_opcode_byte[5:4]==0));
     wire memory_stack_head = !operand_prefix && opcode==8'hff && memory_mode && second_opcode_byte[5:3]==6;
     wire near_transfer_head = opcode==8'hff && (second_opcode_byte[5:3] inside {3'd2,3'd4});
     wire far_transfer_head = opcode==8'hff && memory_mode &&
@@ -259,7 +261,7 @@ module pcp5_system_exec (
                          (opcode[7:2] inside {6'h39,6'h3b}) ||
                          (opcode inside {8'h60,8'h61,8'h8c,8'h8e,8'h9a,8'h9c,8'h9d,8'hca,8'hcb,8'hcd,8'hcf,
                                          8'hea,8'hfa,8'hfb}))) ||
-                       (fast_raw_count > opcode_count && (memory_alu_head || memory_stack_head ||
+                       (fast_raw_count > opcode_count && (word_memory_alu_head || memory_stack_head ||
                         near_transfer_head || far_transfer_head ||
                         divide_head || modrm_multiply_head || shift_head || double_shift_head || bit_test_head ||
                         repeated_string_head ||
@@ -409,7 +411,8 @@ module pcp5_system_exec (
     assign mem_valid = flat_active ? flat_mem && !bounded_operand_fault : boot_mem;
     assign mem_fetch_hold = mem_valid && (!flat_active || fp_owner);
     assign mem_write = flat_active ? flat_store : boot_store;
-    assign mem_write_intent = !flat_active && boot_write_intent;
+    logic flat_write_intent;
+    assign mem_write_intent = flat_active ? flat_write_intent : boot_write_intent;
     assign mem_user = flat_active ? cs[1:0]==3 : boot_mem_user;
     assign mem_addr = flat_active ? ds_base + flat_addr : boot_addr;
     logic flat_announce;
@@ -557,8 +560,8 @@ module pcp5_system_exec (
         .registered_fp_geometry(selected_fp_geometry),
         .insn_count(allow_fast_head && !shadow_packet ? fast_count : 5'd0),.fp_decode_count,
         .packet_admit(front_visible && allow_fast_head && !shadow_packet),.fetch_required(flat_need),.fetch_target_valid(flat_target_valid),.fetch_target,.pc(flat_fetch),.commit_pc(flat_commit),
-        .mem_valid(flat_mem),.mem_write(flat_store),.mem_addr(flat_addr),.mem_wdata(flat_wdata),.mem_be(flat_be),.mem_span(flat_span),
-.mem_announce(flat_announce),.mem_announce_void,.mem_announce_write,.mem_announce_addr(flat_announce_addr),.mem_announce_be,
+        .mem_valid(flat_mem),.mem_write(flat_store),.mem_write_intent(flat_write_intent),.mem_addr(flat_addr),.mem_wdata(flat_wdata),.mem_be(flat_be),.mem_span(flat_span),
+.mem_announce(flat_announce),.mem_announce_void,.mem_announce_write,.mem_announce_write_intent,.mem_announce_addr(flat_announce_addr),.mem_announce_be,
         .mem_announce_pair(flat_announce_pair),.mem_announce_second,.mem_second_wdata,.mem_pair_done,.mem_second_rdata,
         .mem_ready(mem_ready || bounded_operand_fault),.mem_fault(mem_fault || bounded_operand_fault),
         .mem_late_ready(mem_late_ready || bounded_operand_fault),.mem_late_rdata,
