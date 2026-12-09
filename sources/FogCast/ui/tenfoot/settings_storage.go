@@ -3,6 +3,8 @@ package tenfoot
 import (
 	"context"
 	"fmt"
+	"net"
+	"strings"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
 )
@@ -17,6 +19,8 @@ type settingsStorageState struct {
 	// gen discards a reply that arrives after the section was opened again.
 	gen   int
 	usage hostclient.LibraryStorage
+	// page is the kit's LAN games page, when this host serves one.
+	page hostclient.ContentPage
 }
 
 // settingsStorageAvailableLocked lists Storage only where this launcher edits
@@ -52,11 +56,39 @@ func (a *App) settingsStorageRowsLocked() []SettingsRow {
 			unused = fmt.Sprintf("%s  ·  %s", storageItems(u.UnusedObjects), formatStorageSize(u.UnusedBytes))
 		}
 	}
-	return []SettingsRow{
+	rows := []SettingsRow{
 		{ID: "storage-space", Label: "Card space", Value: space},
 		{ID: "storage-media", Label: "Library media", Value: media},
 		{ID: "storage-unused", Label: "Unused media", Value: unused},
 	}
+	if st.page.Port != 0 {
+		rows = append(rows, SettingsRow{ID: "storage-page", Label: "Games from a computer", Value: a.contentPageValueLocked()})
+	}
+	return rows
+}
+
+// contentPageValueLocked is the address to open in a browser on the same
+// network and the PIN that page asks for.
+func (a *App) contentPageValueLocked() string {
+	page := a.storage.page
+	address := kitWiredAddress()
+	if address == "" {
+		return fmt.Sprintf("no network  ·  PIN %s", page.PIN)
+	}
+	return fmt.Sprintf("http://%s:%d  ·  PIN %s", address, page.Port, page.PIN)
+}
+
+// kitWiredAddress is the kit's IPv4 address on its wired port, or "".
+func kitWiredAddress() string {
+	_, address, ok := strings.Cut(kitWiredStatus(), "·")
+	if !ok {
+		return ""
+	}
+	address = strings.TrimSpace(address)
+	if ip := net.ParseIP(address); ip == nil || ip.To4() == nil {
+		return ""
+	}
+	return address
 }
 
 func (a *App) refreshSettingsStorageLocked() {
@@ -66,17 +98,24 @@ func (a *App) refreshSettingsStorageLocked() {
 	st := &a.storage
 	st.gen++
 	st.loading, st.failed = true, false
-	gen, client, ctx := st.gen, a.client, a.ctx
+	gen, client, ctx, kit := st.gen, a.client, a.ctx, a.kitDisplay
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	go func() {
 		usage, err := client.LibraryStorage(ctx)
+		var page hostclient.ContentPage
+		if kit {
+			// Only the kit's own screen shows the PIN; a host without the
+			// page answers 404 and the row stays hidden.
+			page, _ = client.ContentPage(ctx)
+		}
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		if a.storage.gen != gen {
 			return
 		}
+		a.storage.page = page
 		a.storage.loading = false
 		if err != nil {
 			a.storage.failed = true

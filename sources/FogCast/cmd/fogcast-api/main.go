@@ -21,6 +21,7 @@ import (
 	"github.com/fes-system/fes/sources/software/catalog"
 	"github.com/fes-system/fes/sources/software/fogcast"
 	"github.com/fes-system/fes/sources/software/host"
+	"github.com/fes-system/fes/sources/software/internal/appliancedata"
 	"github.com/fes-system/fes/sources/software/internal/hostapi"
 	"github.com/fes-system/fes/sources/software/internal/kithost"
 	"github.com/fes-system/fes/sources/software/internal/mediasession"
@@ -514,6 +515,7 @@ func runWithComposer(ctx context.Context, args []string, stdout, stderr io.Write
 	configPath := flags.String("config", "", "FogCast configuration path")
 	launcherPath := flags.String("launcher-config", "", "private JSON configuration for the optional paired-kit listener")
 	sourceListen := flags.String("source-listen", "", "optional read-only library source listen address")
+	contentListen := flags.String("content-listen", "", "kit mode: LAN address of the PIN-protected page for adding and deleting games")
 	metadataConfigPath := flags.String("metadata-config", "", "FogCast configuration path supplying the metadata section")
 	previewCaptureDevice := flags.String("preview-capture-device", "", "local capture device shown in the FPGA Play surface")
 	headless := flags.Bool("headless", false, "API-only: do not start local capture or session preview")
@@ -651,9 +653,41 @@ func runWithComposer(ctx context.Context, args []string, stdout, stderr io.Write
 	}
 	defer listener.Close()
 
+	serveErrors := make(chan error, 4)
+	serveCount := 1
 	mux := http.NewServeMux()
 	mux.Handle("/", hostapi.UIHandler())
 	mux.Handle("/api/", handler)
+	var contentServer *http.Server
+	if *contentListen != "" {
+		content, ok := fogcastService.(hostapi.ContentPageService)
+		if !*kitMode || !ok {
+			fmt.Fprintln(stderr, "fogcast-api: the content page runs only on a kit host")
+			return 2
+		}
+		page, err := hostapi.NewContentPage(ctx, content, appliancedata.DefaultLibraryFATRoot)
+		if err != nil {
+			fmt.Fprintln(stderr, "fogcast-api: content page setup failed")
+			return 1
+		}
+		contentListener, err := net.Listen("tcp", *contentListen)
+		if err != nil {
+			// The kit still plays without its LAN page; the screen shows none.
+			fmt.Fprintf(stderr, "fogcast-api: content page listen on %s failed: %v\n", *contentListen, err)
+			contentListener = nil
+		}
+		if contentListener != nil {
+			defer contentListener.Close()
+			page.SetPort(contentListener.Addr().(*net.TCPAddr).Port)
+			contentServer = &http.Server{Handler: page.Handler(), BaseContext: func(net.Listener) context.Context { return ctx }, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second, MaxHeaderBytes: 16 << 10}
+			defer contentServer.Close()
+			go func() { serveErrors <- contentServer.Serve(contentListener) }()
+			serveCount++
+			fmt.Fprintf(stdout, "FogCast content page listening on http://%s\n", contentListener.Addr())
+		}
+		// The PIN is read only by the kit's own screen, over loopback.
+		mux.Handle("GET /api/v1/content-page", page.LoopbackHandler())
+	}
 	server := &http.Server{
 		Handler:           mux,
 		BaseContext:       func(net.Listener) context.Context { return ctx },
@@ -665,8 +699,6 @@ func runWithComposer(ctx context.Context, args []string, stdout, stderr io.Write
 		MaxHeaderBytes: 16 << 10,
 	}
 	defer server.Close()
-	serveErrors := make(chan error, 3)
-	serveCount := 1
 	var launcherServer *http.Server
 	if launcherConfig != nil {
 		launcherHandler, err := hostapi.NewLauncherHandler(handler, launcherConfig.LauncherConfig)
@@ -712,6 +744,12 @@ func runWithComposer(ctx context.Context, args []string, stdout, stderr io.Write
 	case <-ctx.Done():
 		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
+		if contentServer != nil {
+			if err := contentServer.Shutdown(shutdownCtx); err != nil {
+				fmt.Fprintln(stderr, "fogcast-api: content page shutdown failed")
+				return 1
+			}
+		}
 		if sourceServer != nil {
 			if err := sourceServer.Shutdown(shutdownCtx); err != nil {
 				fmt.Fprintln(stderr, "fogcast-api: library source shutdown failed")

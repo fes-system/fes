@@ -652,7 +652,7 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 		return settingsActionHint(kind, "type path", "", leave) + " · not a game session · HDMI/input may be down"
 	case "release-kit":
 		return settingsActionHint(kind, "release kit", "Returning to the menu keeps it", leave)
-	case "storage-space", "storage-media":
+	case "storage-space", "storage-media", "storage-page":
 		return backWord(kind) + " " + leave
 	case "storage-unused":
 		if a.settingsConfirm == "storage-unused" {

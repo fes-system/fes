@@ -39,3 +39,18 @@ func (c *Client) RemoveUnusedMedia(ctx context.Context) (UnusedMediaCleanup, err
 	err := c.libraryOperation().doJSON(ctx, http.MethodPost, "/api/v1/library/storage/unused-media/cleanup", nil, &result)
 	return result, err
 }
+
+// ContentPage is GET /api/v1/content-page on a kit host's loopback API: the
+// port of the LAN page for adding and deleting games, and the PIN it asks
+// for.
+type ContentPage struct {
+	Port int    `json:"port"`
+	PIN  string `json:"pin"`
+}
+
+// ContentPage reads the kit's LAN games page. A host without one answers 404.
+func (c *Client) ContentPage(ctx context.Context) (ContentPage, error) {
+	var result ContentPage
+	err := c.getJSON(ctx, "/api/v1/content-page", &result)
+	return result, err
+}
