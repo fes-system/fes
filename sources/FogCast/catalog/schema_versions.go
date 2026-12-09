@@ -325,3 +325,15 @@ const schemaV28 = `
 ALTER TABLE core_entries ADD COLUMN disk_translation INTEGER NOT NULL DEFAULT 0 CHECK (disk_translation BETWEEN 0 AND 3);
 PRAGMA user_version = 28;
 `
+
+// Schema 29 records when each object was last imported. An import returns a
+// digest that a later request binds to a title; unused-media cleanup leaves
+// recent imports alone so it cannot remove bytes between those two steps.
+// Objects imported before this version have no row and count as old.
+const schemaV29 = `
+CREATE TABLE IF NOT EXISTS core_media_imports (
+  media_id TEXT PRIMARY KEY REFERENCES core_media(media_id) ON DELETE CASCADE,
+  imported_ns INTEGER NOT NULL
+);
+PRAGMA user_version = 29;
+`
