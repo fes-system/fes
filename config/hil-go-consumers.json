@@ -818,12 +818,14 @@
         {
           "embed_patterns": [
             "sources/FogCast/catalog/seeds/coleco-controllers.hex",
+            "sources/FogCast/internal/hostapi/content_page.html",
             "sources/FogCast/internal/zx81tapes/assets/aritm.p",
             "sources/FogCast/internal/zx81tapes/assets/character-display.p",
             "sources/FogCast/internal/zx81tapes/assets/guess-number.p"
           ],
           "embedded": [
             "sources/FogCast/catalog/seeds/coleco-controllers.hex",
+            "sources/FogCast/internal/hostapi/content_page.html",
             "sources/FogCast/internal/zx81tapes/assets/aritm.p",
             "sources/FogCast/internal/zx81tapes/assets/character-display.p",
             "sources/FogCast/internal/zx81tapes/assets/guess-number.p"
@@ -909,12 +911,14 @@
         {
           "embed_patterns": [
             "sources/FogCast/catalog/seeds/coleco-controllers.hex",
+            "sources/FogCast/internal/hostapi/content_page.html",
             "sources/FogCast/internal/zx81tapes/assets/aritm.p",
             "sources/FogCast/internal/zx81tapes/assets/character-display.p",
             "sources/FogCast/internal/zx81tapes/assets/guess-number.p"
           ],
           "embedded": [
             "sources/FogCast/catalog/seeds/coleco-controllers.hex",
+            "sources/FogCast/internal/hostapi/content_page.html",
             "sources/FogCast/internal/zx81tapes/assets/aritm.p",
             "sources/FogCast/internal/zx81tapes/assets/character-display.p",
             "sources/FogCast/internal/zx81tapes/assets/guess-number.p"
@@ -987,12 +991,14 @@
         {
           "embed_patterns": [
             "sources/FogCast/catalog/seeds/coleco-controllers.hex",
+            "sources/FogCast/internal/hostapi/content_page.html",
             "sources/FogCast/internal/zx81tapes/assets/aritm.p",
             "sources/FogCast/internal/zx81tapes/assets/character-display.p",
             "sources/FogCast/internal/zx81tapes/assets/guess-number.p"
           ],
           "embedded": [
             "sources/FogCast/catalog/seeds/coleco-controllers.hex",
+            "sources/FogCast/internal/hostapi/content_page.html",
             "sources/FogCast/internal/zx81tapes/assets/aritm.p",
             "sources/FogCast/internal/zx81tapes/assets/character-display.p",
             "sources/FogCast/internal/zx81tapes/assets/guess-number.p"
