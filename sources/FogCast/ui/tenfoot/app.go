@@ -441,6 +441,13 @@ type App struct {
 	startupFrameNextCheck    time.Time
 	sessionDisplayUncertain  bool
 	surround, surroundFailed bool
+	cpuHdmiMode              string
+	cpuHdmiCRT               string
+	cpuHdmiScale             string
+	cpuHdmiAppliedKey        string
+	cpuHdmiBusy              bool
+	cpuHdmiResync            bool
+	cpuHdmiFailed            bool
 	sessionDisplayEpoch      uint64
 	sessionDisplayBinding    hostclient.SessionResult
 	sessionDisplayWait       chan struct{}
@@ -799,6 +806,9 @@ func NewApp(client *Client, width, height, maxGames int) *App {
 		sessionKick:        make(chan struct{}, 1),
 		nativeKeyboardWake: make(chan struct{}, 1),
 		stopPhase:          "idle",
+		cpuHdmiMode:        "off",
+		cpuHdmiCRT:         "none",
+		cpuHdmiScale:       "bilinear",
 		attractPrefEnabled: true,
 		attractIdle:        attractIdleDuration(defaultAttractIdleSeconds),
 		attractCycle:       defaultAttractCycle,

@@ -52,6 +52,7 @@ func (a *App) beginCoordinatedSessionDisplayLocked(target protocol.SessionDispla
 			a.beginColecoCartridgeControlsLocked()
 			a.openTapePickerLocked()
 		}
+		a.syncCpuHdmiLocked()
 		a.kickSessionPollLocked()
 	}()
 }
@@ -199,6 +200,9 @@ func (a *App) prepareExternalSessionDisplay(ctx context.Context, request session
 			return nil
 		}
 		a.sessionDisplay = request.Display
+		if request.Display == protocol.SessionDisplayFocused || request.Display == protocol.SessionDisplayClosed {
+			a.cpuHdmiAppliedKey = ""
+		}
 		if request.Display.Focus == protocol.SessionFocusMachine {
 			visible := request.Display.Visible
 			a.displaySurroundOverride = &visible

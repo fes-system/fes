@@ -62,6 +62,27 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 		case CmdLeft, CmdRight, CmdSelect:
 			a.setSurroundLocked(!a.surround, true)
 		}
+	case "cpu-hdmi-mode":
+		switch cmd {
+		case CmdLeft:
+			a.setCpuHdmiModeLocked(stepCpuHdmiMode(a.cpuHdmiMode, -1), true)
+		case CmdRight, CmdSelect:
+			a.setCpuHdmiModeLocked(stepCpuHdmiMode(a.cpuHdmiMode, 1), true)
+		}
+	case "cpu-hdmi-crt":
+		switch cmd {
+		case CmdLeft:
+			a.setCpuHdmiCRTLocked(stepCpuHdmiCRT(a.cpuHdmiCRT, -1), true)
+		case CmdRight, CmdSelect:
+			a.setCpuHdmiCRTLocked(stepCpuHdmiCRT(a.cpuHdmiCRT, 1), true)
+		}
+	case "cpu-hdmi-scale":
+		switch cmd {
+		case CmdLeft:
+			a.setCpuHdmiScaleLocked(stepCpuHdmiScale(a.cpuHdmiScale, -1), true)
+		case CmdRight, CmdSelect:
+			a.setCpuHdmiScaleLocked(stepCpuHdmiScale(a.cpuHdmiScale, 1), true)
+		}
 	case "all-cores":
 		switch cmd {
 		case CmdLeft, CmdRight, CmdSelect:

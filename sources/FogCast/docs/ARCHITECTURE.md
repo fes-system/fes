@@ -5071,6 +5071,18 @@ authority for kit status and lifecycle admission. Scoped Stop and status use
 the corresponding kit record. Library firmware and media bindings, including
 post-Start delivery, use the selected kit's play context.
 
+An active `de25-linux-computer-v1` package on `fes.computer` 1.1 that reports
+`fes.video.session-display` 1.0, `fes.capture.pc386-native` 1.0, and
+`fes.fabric.de25-scanout` 1.3 also exposes DE25 CPU-driven HDMI capture
+control across `POST /v1/session/cpu-hdmi` (target agent under kit-lease and
+maintenance guards) and `POST /api/v1/session/cpu-hdmi` (host API bound by
+captured target, package identity, generation, and `X-FogCast-Session-Id`),
+backed by Protocol 2 `cpu_hdmi_start`, `cpu_hdmi_status`, and `cpu_hdmi_stop`.
+Tenfoot exposes persistent Display & sound rows (`CPU HDMI · DE25 pc386`,
+`CPU HDMI CRT · DE25 pc386`, `CPU HDMI scale · DE25 pc386`), suppresses TV
+surround while CPU HDMI capture mode is active, and serializes surround and
+CPU HDMI teardown when switching between them or opening launcher focus.
+
 On Stop of a running library ZX81 package that requires
 `fes.media.zx81-tape-write` 1.0, FogCast captures a completed BASIC SAVE for the
 captured game and package generation, imports its `.p` bytes into core media,

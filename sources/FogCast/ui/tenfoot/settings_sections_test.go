@@ -65,7 +65,7 @@ func TestSettingsKitSectionsShowTheKitsOwnFacts(t *testing.T) {
 		t.Fatalf("network = %#v", snap.Settings)
 	}
 	focusSettingsRow(t, app, "resolution", now)
-	if snap := app.Snapshot(); settingsLabels(snap) != "Resolution, Safe area, Theme, Reduced motion, TV surround · kit HDMI" || snap.Settings.Rows[0].Value != "1280×720" {
+	if snap := app.Snapshot(); settingsLabels(snap) != "Resolution, Safe area, Theme, Reduced motion, TV surround · kit HDMI, CPU HDMI · DE25 pc386, CPU HDMI CRT · DE25 pc386, CPU HDMI scale · DE25 pc386" || snap.Settings.Rows[0].Value != "1280×720" {
 		t.Fatalf("display = %#v", snap.Settings)
 	}
 	focusSettingsRow(t, app, "versions", now)

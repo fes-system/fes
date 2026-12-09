@@ -334,6 +334,7 @@ func (a *App) Tick(now time.Time) Command {
 	a.tickLearnLocked(now)
 	a.pollSettingsScanLocked(now)
 	a.syncSurroundLocked()
+	a.syncCpuHdmiLocked()
 	// Stop drains a shown plane, so its frames fail without a display fault.
 	if a.sessionDisplay.Visible && !a.sessionDisplayBusy && a.stopPhase != "stopping" && a.menuDisplay != nil {
 		if err := a.menuDisplay.LastError(); err != nil {
