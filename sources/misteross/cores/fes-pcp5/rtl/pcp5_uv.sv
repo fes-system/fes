@@ -30,6 +30,10 @@ module pcp5_uv #(
     input wire [3:0] registered_u_length,
     output wire packet_finish, packet_pair, busy,
     output wire [4:0] fetch_required,
+    // The complete head holds a transfer decode will follow to
+    // fetch_target, the line of its target within the page of pc.
+    output logic fetch_target_valid,
+    output logic [7:0] fetch_target,
     output logic mem_valid, mem_write,
     output logic [31:0] mem_addr, mem_wdata,
     output logic [3:0] mem_be,
@@ -38,6 +42,9 @@ module pcp5_uv #(
     // The transfer of the packet entering execute on this edge. The same
     // request follows on the mem_* handshake from the next clock.
     output logic announce, announce_write,
+    // The announcing packet is entering behind a branch that resolves the
+    // other way on this clock, so its transfer will never be requested.
+    output logic announce_void,
     output logic [31:0] announce_addr,
     output logic [3:0] announce_be,
     // The announced transfer has a second of its kind in the same
@@ -690,11 +697,10 @@ module pcp5_uv #(
         issue = !reset && !held && !advance_external && !stopped &&
                 {1'b0,u.len} <= insn_count && u.supported && !hazard &&
                 (!x_valid || x_wrong || (x_issue_done && !x_control));
-        // The second load's address must be final, and the packet must be
-        // announced: behind a predicted branch each load would wait.
+        // The second load's address must be final.
         one_line = u_addr[31:4] == v_addr[31:4] && u_addr[3:2] != v_addr[3:2] &&
                    in_line(u, u_addr[3:0]) && in_line(v, v_addr[3:0]);
-        settled = !(x_valid && !x_wrong && (x_predicted || |(x_writes & address_reads(v))));
+        settled = !(x_valid && !x_wrong && |(x_writes & address_reads(v)));
         pop_dual = pair_eligible && pop_pair && u_addr[3:0] <= 8 && settled;
         push_dual = pair_eligible && push_pair && u_addr[3:0] >= 4 && settled && !patches_v;
         dual = (pair_eligible && load_pair && one_line && settled) || pop_dual || push_dual;
@@ -718,6 +724,22 @@ module pcp5_uv #(
         if (u.op == JMP || u.op == CALL_NEAR || (u.op == JCC && predict_taken)) nextpc = vpc + u.imm;
         if (paired) nextpc = v.op == JMP || v.op == CALL_NEAR || (v.op == JCC && predict_taken) ?
                              v_fallthrough + v.imm : v_fallthrough;
+    end
+
+    // A relative transfer decode will take, whether or not its packet can
+    // issue on this clock, names its target line for fetch to read early.
+    // V is named only behind a U that falls through.
+    logic u_follows, v_follows;
+    logic [11:0] u_target, v_target;
+    always_comb begin
+        u_follows = u.op == JMP || u.op == CALL_NEAR || (u.op == JCC && predict_taken);
+        v_follows = v.op == JMP || v.op == CALL_NEAR || (v.op == JCC && predict_taken);
+        u_target = vpc[11:0] + u.imm[11:0];
+        v_target = v_fallthrough[11:0] + v.imm[11:0];
+        fetch_target_valid = u.supported && {1'b0,u.len} <= insn_count &&
+                             (u_follows || (v_follows && v.supported && {1'b0,v.len} <= v_available &&
+                                            !(u.op inside {JCC, RET_NEAR, JMP_INDIRECT, CALL_INDIRECT})));
+        fetch_target = u_follows ? u_target[11:4] : v_target[11:4];
     end
 
     // Execute stage. Operands are read here, after every older packet has
@@ -776,9 +798,11 @@ module pcp5_uv #(
         // One instruction of a packet has a memory operand. Whether V joins
         // the packet decides if its operand is used, not which address is sent.
         dm = u.memory ? u : v;
-        // A packet entering behind an unresolved branch may yet be wrong.
-        // Its transfer is requested only by the handshake, once it is not.
-        announce = enter && !stack_limit && (u.memory || memory_in_v) && !(x_valid && x_predicted);
+        // A packet entering behind a branch that resolves on this clock is
+        // announced as any other, and the announcement is void if the
+        // branch resolves against the prediction decode followed.
+        announce = enter && !stack_limit && (u.memory || memory_in_v);
+        announce_void = mispredict;
         announce_write = dm.store;
         announce_addr = u.memory ? u_addr : v_addr;
         announce_be = (dm.byte_size || dm.byte_src) ? 4'b0001 :

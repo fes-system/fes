@@ -35,6 +35,7 @@ module scalar_fetch_tb;
 `ifdef PCP5_HIGH_CLOCK
         .scalar_fetch_low,.scalar_meta_bytes,
 `endif
+        .target_valid(1'b0),.target(8'd0),
         .clk,.reset,.pc,.head(translate(pc[31:4])),.ahead(translate(pc[31:4]+28'd1)),.head_valid(1'b1),.ahead_valid(1'b1),
         .snoop,.snoop_line,.store_pulse,.store_line,.data_valid(mem_fetch_hold),.data_ready(mem_ready && mem_valid),
         .if_valid,.requested_line(requested),.lookup_line(),.if_ready,.if_data,.if_early_data(if_data),.if_early_exact(1'b1),.insn_bytes(bytes),.insn_count(count),.insn_window,.insn_extent,
@@ -48,11 +49,11 @@ module scalar_fetch_tb;
 `endif
         .mem_lock(),.mem_user(),.mem_write_intent(),.mem_fetch_hold,.speculative(),
         .irq_enter(1'b0),.irq_vector(8'd0),.irq_shadow(),.x87_irq13(),.last_vector(),
-        .clk,.protected_irq_enable(),.fetch_required(),.reset,.pair_enable(1'b0),.fetch_addr(pc),.eip,.commit_eip(),.fetch_base(),.insn_bytes(bytes),.insn_count(count),
+        .clk,.protected_irq_enable(),.fetch_required(),.fetch_target_valid(),.fetch_target(),.reset,.pair_enable(1'b0),.fetch_addr(pc),.eip,.commit_eip(),.fetch_base(),.insn_bytes(bytes),.insn_count(count),
         .insn_window,.insn_extent,.insn_any,.insn_full,.insn_locked,.insn_held_count,
         .insn_arriving_head,.insn_arriving_ahead,.insn_arriving_line,
         .front_block,.fetch_invalidate(store_pulse || snoop),
-        .mem_valid,.mem_write(),.mem_addr,.mem_wdata(),.mem_be(),.mem_span(),.mem_announce(),.mem_announce_write(),.mem_announce_addr(),.mem_announce_be(),.mem_announce_pair(),.mem_announce_second(),.mem_second_wdata(),.mem_pair_done(1'b0),.mem_second_rdata(32'd0),.mem_ready,.mem_late_ready(mem_ready),.mem_fault(1'b0),
+        .mem_valid,.mem_write(),.mem_addr,.mem_wdata(),.mem_be(),.mem_span(),.mem_announce(),.mem_announce_void(),.mem_announce_write(),.mem_announce_addr(),.mem_announce_be(),.mem_announce_pair(),.mem_announce_second(),.mem_second_wdata(),.mem_pair_done(1'b0),.mem_second_rdata(32'd0),.mem_ready,.mem_late_ready(mem_ready),.mem_fault(1'b0),
         .fetch_exception(1'b0),.fault_linear(32'd0),.fault_code(4'd0),
         .mem_rdata(32'h5678),.mem_late_rdata(32'h5678),.io_valid,.io_write,.io_port(port),.io_size(),.io_wdata(),.io_ready,.io_rdata(32'd0),
         .stopped,.flat_active(),.boundary(),.stop_reason(),.retire_count(retired),
