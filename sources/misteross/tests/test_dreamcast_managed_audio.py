@@ -82,9 +82,8 @@ class ManagedDryAudio(unittest.TestCase):
                 for obj, attr, value in replacements:
                     stack.enter_context(patch.object(obj, attr, value))
                 for obj, attr, value in (
-                    (managed.menu, 'require_clean_source', ('repository', 'revision')),
                     (managed.menu, 'authenticate_tools', (tools, identity)),
-                    (managed.menu, 'execution_environment', {}), (managed.menu, 'execution_inputs', {}),
+                    (managed.menu, 'execution_inputs', {}),
                     (managed.menu, 'controlled_environment', nullcontext()),
                     (managed, 'build_identity', 'identity'),
                     (managed, 'prepare', (scanout, selected, None, hps, None, local)),
@@ -96,12 +95,34 @@ class ManagedDryAudio(unittest.TestCase):
                     (managed, 'package_manifest', 'manifest'),
                 ):
                     stack.enter_context(patch.object(obj, attr, return_value=value))
+                homes = []
+                real_environment = managed.menu.execution_environment
+                license_file = root / 'selected-license.dat'
+                license_file.write_bytes(b'license fixture')
+
+                def execution_environment(home, selected_tools, **kwargs):
+                    homes.append(home)
+                    env = real_environment(home, selected_tools, **kwargs)
+                    self.assertEqual(Path(env['LM_LICENSE_FILE']).read_bytes(), b'license fixture')
+                    (home / '.quartus').mkdir()
+                    (home / '.quartus/preferences').write_bytes(b'test fixture')
+                    return env
+
+                def clean_source(*_args, **_kwargs):
+                    self.assertFalse(any(home.exists() for home in homes),
+                                     'temporary tool HOME still lives in checkout at source recheck')
+                    return 'repository', 'revision'
+
+                stack.enter_context(patch.object(managed.menu, 'execution_environment',
+                                                 side_effect=execution_environment))
+                stack.enter_context(patch.object(managed.menu, 'require_clean_source',
+                                                 side_effect=clean_source))
                 record_args = signature(managed.build_record)
                 records = stack.enter_context(patch.object(managed, 'build_record', return_value=record))
                 export = stack.enter_context(patch.object(managed, 'export_package', return_value='package.rbf'))
                 timing = stack.enter_context(patch.object(managed.menu, 'timing_evidence', side_effect=(
                     baseline, {'package_timing_admission': allowed})))
-                args = managed.parse_args(self.arguments('build'))
+                args = managed.parse_args(self.arguments('build', extra=['--license-file', str(license_file)]))
                 if allowed:
                     with redirect_stdout(StringIO()):
                         managed.build(args, scanout, root / 'vendor.zip', output)
@@ -116,6 +137,8 @@ class ManagedDryAudio(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, 'did not admit a package'):
                         managed.build(args, scanout, root / 'vendor.zip', output)
                     export.assert_not_called()
+                self.assertEqual(len(homes), 1)
+                self.assertFalse(homes[0].exists())
                 for call in records.call_args_list:
                     self.assertIs(call.kwargs['aica_audio'], True)
                     self.assertIs(call.kwargs['aica_wet_dsp'], False)

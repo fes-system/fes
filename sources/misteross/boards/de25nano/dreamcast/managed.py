@@ -1,5 +1,6 @@
 """Build a managed DE25 MENU shell with the headless Dreamcast diagnostic."""
 from argparse import ArgumentParser
+from contextlib import ExitStack
 import hashlib
 import json
 from pathlib import Path
@@ -1195,8 +1196,8 @@ def build(args, scanout, archive, output):
     repository, revision = menu.require_clean_source(ROOT, pinned_inputs=(RECIPE, menu.ABI))
     if args.package and not output.is_relative_to(ROOT):
         raise ValueError("a managed package build must remain inside misteross")
-    with dreamcast.quartus_lease("pro", label="de25-dreamcast-managed"), TemporaryDirectory(
-            prefix="dreamcast-build-home-", dir=output.parent) as home:
+    with dreamcast.quartus_lease("pro", label="de25-dreamcast-managed"), ExitStack() as scratch:
+        home = scratch.enter_context(TemporaryDirectory(prefix="dreamcast-build-home-", dir=output.parent))
         tools, identities = menu.authenticate_tools(scanout, args.quartus_root)
         synthesis = tools["quartus"].with_name("quartus_syn") if args.action == "synth" else None
         if args.gapc_diagnostic:
@@ -1331,6 +1332,8 @@ def build(args, scanout, archive, output):
                            if path.suffix in (".rpt", ".summary") and path.is_file() and path.stat().st_size}
                 if "golden_top.syn.rpt" not in reports:
                     raise ValueError("Quartus produced no AICA synthesis report")
+                # Tool HOME may be a non-ignored sibling of the build output.
+                scratch.close()
                 if menu.require_clean_source(ROOT, pinned_inputs=(RECIPE, menu.ABI)) != (repository, revision):
                     raise ValueError("Dreamcast build source changed during synthesis")
                 if menu.sha(synthesis) != synthesis_sha:
@@ -1409,6 +1412,9 @@ def build(args, scanout, archive, output):
             timing_path.write_text(json.dumps(timing, indent=2, sort_keys=True) + "\n")
         if not timing["package_timing_admission"]:
             raise ValueError("managed Dreamcast timing/signoff did not admit a package; retained timing.json")
+        # No Quartus invocation follows. Remove its private HOME before checking
+        # the same source closure again, without ignoring any checkout files.
+        scratch.close()
         if (menu.require_clean_source(ROOT, pinned_inputs=(RECIPE, menu.ABI)) != (repository, revision) or
                 build_record(*record_args, **record_options) != record):
             raise ValueError("Dreamcast build source changed during fitting")
