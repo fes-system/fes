@@ -142,9 +142,9 @@ static void retire_after_refill(unsigned read_delay) {
         m.step();
         if (m.returned.count(line)) response_clock=m.returned[line];
         if (m.rtl.retire_count && m.rtl.retire_pc0==0) {
-            // MOVZX takes the Pentium's three clocks once its operand arrives.
-            check(response_clock && edge==response_clock+3,
-                  "cold MOVZX did not retire three clocks after its Avalon response");
+            // MOVZX's three Pentium clocks have run out during the refill.
+            check(response_clock && edge==response_clock+1,
+                  "cold MOVZX did not retire one clock after its Avalon response");
             retired=true;
         }
     }

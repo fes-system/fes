@@ -699,16 +699,17 @@ module pcp5_uv #(
     // the value read on the next: two clocks, as on the Pentium.
     logic x_gap, x_store;
     logic [31:0] x_rmw_value, x_rmw_flags;
-    // An instruction the Pentium takes more clocks over waits out the
-    // rest once its operand has arrived: x_tail holds its result while
-    // x_extra counts the clocks left.
+    // An instruction the Pentium takes more clocks over runs for at least
+    // that many: x_extra counts its clocks from entry, whether or not its
+    // operand has arrived, and x_tail holds its result once it has.
     logic x_tail;
     logic [1:0] x_extra;
     wire x_two_step = xu.rmw || xu.pushm;
     wire x_wants = x_mem && !x_gap && !x_tail;
     // A PUSH m that entered past the stack limit makes no request and faults.
     wire x_rmw_wait = (x_two_step && !x_store || x_extra != 0) && !x_stack_limit && !(x_wants && mem_ready && mem_fault);
-    wire x_counting = x_live && x_extra != 0 && !x_stack_limit && (!x_wants || (mem_ready && !mem_fault));
+    wire x_counting = x_live && x_extra != 0 && !x_stack_limit;
+    wire x_arrived = x_counting && (!x_wants || (mem_ready && !mem_fault));
     wire [31:0] u_value = x_tail ? x_rmw_value : ru.value;
     wire [31:0] u_flags = x_tail ? x_rmw_flags : ru.flags;
     wire x_read_back = x_live && x_two_step && !x_gap && !x_store && x_mem && mem_ready && !mem_fault;
@@ -953,7 +954,7 @@ module pcp5_uv #(
             else if (!x_live) x_extra <= 0;
             else if (x_counting) x_extra <= x_extra - 1'b1;
             if (enter || !x_live) x_tail <= 0;
-            else if (x_counting && !x_tail) begin
+            else if (x_arrived && !x_tail) begin
                 x_tail <= 1;
                 x_rmw_value <= ru.value;
                 x_rmw_flags <= ru.flags;

@@ -3284,6 +3284,25 @@ void pentium_prefix_clocks() {
     }
     check(exact,"prefixed instructions did not take their pinned clocks");
 }
+// Behind a store to its line, where a plain load takes more than a clock,
+// a multi-clock instruction takes the larger of that load's clocks and the
+// Pentium's: its clocks run from entry, not from its operand's arrival.
+void pentium_multiclock_slow_read() {
+    constexpr unsigned any=~0u;
+    auto behind_store = [&](std::vector<uint8_t> load) {
+        const std::vector<X87Step> body{
+            {{0x89,0xc2},any,"MOV EDX,EAX"}, {{0x83,0xc2,0x01},any,"ADD EDX,1"},
+            {{0x89,0x53,0x24},any,"MOV [EBX+24h],EDX"}, {load,any,"load behind the store"},
+            {{0x89,0xc6},any,"MOV ESI,EAX"}};
+        return x87_run(body).clocks[3];
+    };
+    const unsigned plain=behind_store({0x8b,0x43,0x28});                 // MOV EAX,[EBX+28h]
+    const unsigned movzx=behind_store({0x0f,0xb6,0x43,0x28});           // MOVZX EAX,byte [EBX+28h]
+    const unsigned test=behind_store({0xf7,0x43,0x28,1,0,0,0});         // TEST dword [EBX+28h],1
+    std::cerr<<"behind a store: load "<<plain<<", MOVZX "<<movzx<<", TEST m,i "<<test<<"\n";
+    check(plain>1 && movzx==std::max(plain,3u) && test==std::max(plain,2u),
+          "a multi-clock instruction behind a slow read took more than the larger count");
+}
 // Hold drops the announcement of either transfer of a PUSH m. The
 // handshake then carries the same request.
 void push_memory_hold(unsigned at, unsigned length) {
@@ -3384,6 +3403,7 @@ int main() {
         push_memory_clocks();
         pentium_multiclock();
         pentium_prefix_clocks();
+        pentium_multiclock_slow_read();
         for (unsigned at=0;at<60;++at) for (unsigned length : {1u,2u,3u}) multiclock_hold(at,length);
         for (unsigned delay=0;delay<16;++delay) irq_multiclock_stream(delay);
         for (unsigned at=0;at<40;++at) for (unsigned length : {1u,2u,3u}) push_memory_hold(at,length);
