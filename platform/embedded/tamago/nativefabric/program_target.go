@@ -58,12 +58,12 @@ func (s *ProgramService) NewTargetServiceWithOptions(endpoint agentapi.Endpoint,
 	})
 }
 
-// A running C64 with an explicitly selected onboard supplier needs a fresh
+// A running core with an explicitly selected scoped MAC receipt needs a fresh
 // protected observation for each remote read. In-flight local work wins.
 func (t programTarget) observe() (ProgramServiceStatus, bool) {
 	view := t.service.Status()
 	p := t.service.state
-	if p.menu == nil || p.menu.c64MACReceipt == nil || view.State != ProgramRunning {
+	if p.menu == nil || (p.menu.c64MACReceipt == nil && p.menu.standardMACReceipt == nil) || view.State != ProgramRunning {
 		return view, true
 	}
 	if !p.operation.TryLock() {
@@ -74,9 +74,7 @@ func (t programTarget) observe() (ProgramServiceStatus, bool) {
 	if view.State != ProgramRunning {
 		return view, true
 	}
-	if view.Owner != t.owner || view.Identity.PackageID != p.menu.c64NetworkPackageID ||
-		view.Identity.CoreID != "fes.c64" || view.Identity.ProgrammingProfile != c64Profile ||
-		p.computer == nil || p.closed {
+	if _, ok := p.menu.scopedMACReceipt(view.Identity); !ok || view.Owner != t.owner || p.computer == nil || p.closed {
 		return view, false
 	}
 	active, retired := p.computer.port.scopedState()
