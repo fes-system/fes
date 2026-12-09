@@ -730,8 +730,8 @@ void x87_instruction_clocks() {
         {{0xd9,0x03},3,"FLD m32"}, {{0xd9,0x43,0x04},1,"FLD m32"}, {{0xd9,0xc9},1,"FXCH"},
         {{0xdd,0x5b,0x18},7,"FSTP m64"}, {{0xd9,0x5b,0x14},3,"FSTP m32"},
         {{0xd9,0x03},3,"FLD m32"}, {{0xd9,0xc0},1,"FLD ST0"}, {{0xdd,0xd9},1,"FSTP ST1"},
-        {{0xd8,0x0b},1,"FMUL m32"}, {{0xdf,0xe0},6,"FNSTSW AX after a multiply"},
-        {{0xd8,0x5b,0x04},3,"FCOMP m32"}, {{0xdf,0xe0},6,"FNSTSW AX after a compare"},
+        {{0xd8,0x0b},1,"FMUL m32"}, {{0xdf,0xe0},4,"FNSTSW AX after a multiply"},
+        {{0xd8,0x5b,0x04},3,"FCOMP m32"}, {{0xdf,0xe0},4,"FNSTSW AX after a compare"},
         {{0xd9,0x03},3,"FLD m32"}, {{0xd8,0x4b,0x04},1,"FMUL m32"}, {{0xd8,0x03},4,"FADD m32 of a product"},
         {{0xd9,0x5b,0x10},6,"FSTP m32 of a sum"}};
     const auto run=x87_run(body);
@@ -802,7 +802,7 @@ void x87_queued_kinds() {
         {{0xd8,0x53,0x04},4,"FCOM m32 of a sum"}, {{0xd9,0xe8},1,"FLD1"}, {{0xde,0xc1},1,"FADDP ST1"},
         {{0xdd,0xd2},4,"FST ST2 of a sum"}, {{0xdc,0x5b,0x08},1,"FCOMP m64"}, {{0xdf,0x6b,0x08},2,"FILD m64 into the freed register"},
         {{0xd9,0xe0},1,"FCHS"}, {{0xda,0xe9},1,"FUCOMPP"}, {{0xd9,0xee},1,"FLDZ"}, {{0xde,0xc1},1,"FADDP ST1"},
-        {{0xdd,0x5b,0x18},10,"FSTP m64 of a sum"}, {{0xdf,0xe0},2,"FNSTSW AX"}};
+        {{0xdd,0x5b,0x18},10,"FSTP m64 of a sum"}, {{0xdf,0xe0},1,"FNSTSW AX"}};
     const auto run=x87_run(body);
     const double stored=1069547520.0+3.375+1.0; uint64_t wide; memcpy(&wide,&stored,8);
     check(run.stored[2]==uint32_t(wide) && run.stored[3]==uint32_t(wide>>32) && (run.eax&0x7d00)==0x0100,

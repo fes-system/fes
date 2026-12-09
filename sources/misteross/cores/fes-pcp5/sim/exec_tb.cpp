@@ -266,8 +266,8 @@ static void check_store_forwarding() {
         }
         check(m.rtl.stopped && m.word(0x900)==2 && value_cycle && value_busy,
               "x87 return or ST0 visibility changed");
-        check(serial ? store_cycle>value_cycle && !store_busy : store_cycle==value_cycle && store_busy,
-              "x87 conversion did not honor its masked/serial forwarding cadence");
+        // A conversion that raises nothing unmasked stores on the clock its operand returns.
+        check(store_cycle==value_cycle && store_busy,"x87 conversion did not store its forwarded operand");
     }
 }
 
@@ -381,7 +381,7 @@ static void check_quake_mask_precision() {
         m.fld(a); m.fld(c);
         m.bytes({0xd8,0x35}); m.imm(d);     // An older FDIV m32 is still in flight.
         for (auto byte : test.code) m.mem.at(m.cursor++)=byte;
-        m.bytes({0xdf,0xe0});               // FNSTSW AX drains and reports the summary.
+        m.bytes({0xdf,0xe0});               // FNSTSW AX waits for both and reports the summary.
         const unsigned waiting=m.cursor;
         m.bytes({0xd9,0x1d}); m.imm(younger); // FSTP m32 is the next waiting instruction.
         m.bytes({0xd9,0xe8,0xd9,0xe8});     // Two FLD1 must never run behind an exception.

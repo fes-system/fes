@@ -559,7 +559,20 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     assign retire = busy && done[head];
     wire pending_error = |(sticky[5:0] & unmasked);
     assign error_pending = pending_error;
-    assign status = {pending_error,condition_codes[2],top,condition_codes[1],c1,condition_codes[0],pending_error,sticky};
+    // FNSTSW reads the status word its one outstanding operation leaves, on
+    // the clock that operation retires or its result returns, when it
+    // raises nothing unmasked.
+    wire retiring_last = count == 4'd1 && retire && !(|(flags[head][5:0] & unmasked));
+    wire returning_last = count == 4'd1 && result_valid && !trig_active && !done[head] &&
+                          !result_unmasked && !deferred_pop;
+    wire status_settled = !busy || retiring_last || returning_last;
+    wire [6:0] sticky_now = retiring_last ? sticky | flags[head] :
+                            returning_last ? sticky | {1'b0,result_flags} : sticky;
+    wire [2:0] cc_now = !writes_cc[head] ? condition_codes :
+                        retiring_last ? cc[head] : returning_last ? result.cc : condition_codes;
+    wire c1_now = !writes_c1[head] ? c1 :
+                  retiring_last ? increments[head] : returning_last ? result.incremented : c1;
+    assign status = {pending_error,cc_now[2],top,cc_now[1],c1_now,cc_now[0],pending_error,sticky_now};
     wire st0_forward = commit_forward && returned == src0;
     assign st0 = st0_forward ? result.value : regs[src0];
     assign st0_valid = valid[src0] && (!pending[src0] || st0_forward);
@@ -835,7 +848,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
     // every result-dependent exception must stay masked. Arithmetic on normal
     // or zero operands (a divide on normal operands only) therefore cannot
     // raise an unmasked exception and overlaps as it does fully masked.
-    // Register and real-store dispatch flags are final, so a clean move is
+    // Register, real-store and integer-store dispatch flags are final, so a clean move is
     // safe too. Classify the bypassed operands; this feeds registers only.
     function automatic logic is_normal(input logic [79:0] x);
         return x[63] && x[78:64] != 0 && x[78:64] != 15'h7fff;
@@ -856,7 +869,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
         default: arithmetic_safe = 0;
     endcase
     wire risky_arithmetic = action == ARITH && !empty_compare && !(masks_supported && arithmetic_safe);
-    wire clean_move = (action inside {LOAD,EXCHANGE,SIGN_CHANGE,STORE_REAL,STORE_REGISTER}) &&
+    wire clean_move = (action inside {LOAD,EXCHANGE,SIGN_CHANGE,STORE_INT,STORE_REAL,STORE_REGISTER}) &&
                       masks_supported && !(|(dispatch_flags[5:0] & unmasked & 6'b000101));
     wire hold_issue = serial && (action == ARITH ? empty_compare || risky_arithmetic : !clean_move);
     wire await_arithmetic = serial && risky_arithmetic;
@@ -895,8 +908,6 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
             STORE_INT, STORE_REAL: begin
                 supported = qword_integer_store || ((action == STORE_REAL || valid[src0]) && masks_supported);
                 ready &= !valid[src0] || available(src0);
-                // An integer conversion still drains the unit first.
-                if (action == STORE_INT && serial) ready &= !busy;
                 operand_be = 4'hf;
                 mem_store = 1;
                 mem_wdata = action == STORE_INT ? int_result[31:0] : wide_real_store ? real64_result[31:0] : real32_result;
@@ -923,7 +934,7 @@ module pcp5_fp #(parameter bit PREDECODED_FORMAT = 0) (
             end
             SIGN_CHANGE: begin supported = valid[src0]; ready &= available(src0); end
             LOAD_CONTROL, STORE_CONTROL, STORE_STATUS: begin
-                ready &= !busy;
+                ready &= action == STORE_STATUS ? status_settled : !busy;
                 operand_be = memory ? 4'b0011 : 4'b0000;
                 mem_store = memory && action != LOAD_CONTROL;
                 mem_wdata = {16'b0, action == STORE_STATUS ? status : control_word};
