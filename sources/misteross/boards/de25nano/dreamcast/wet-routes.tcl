@@ -17,7 +17,7 @@ proc nodename {x} { return [get_node_info -name $x] }
 set ap {dreamcast_guest|console|aica|}
 set eligible_copies {}
 foreach {role leaves} {
-    wet_routes {{data[2]} {data[8]} {data[10]} {lanes[1]} write_access}
+    wet_routes {{data[2]} {data[8]} {data[10]} {data[11]} {lanes[1]} write_access}
     frame_routes {{dry_audio.with_dsp_voice.mixer|state.IDLE}}
     accepted_routes {{dry_audio.with_dsp_voice.mixer|state.OUTPUT_PCM}}
 } {

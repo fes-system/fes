@@ -153,6 +153,53 @@ class WetRouteSignoff(unittest.TestCase):
                     w.inspect(root)
             cmp.write_text(cloned_cmp)
 
+            # f622 uses data[11]~DUPLICATE on every bit-8 MMIO route.
+            # No other data bit gains an alias through this proof.
+            data11 = w.A + "data[11]"
+            data11_copy = data11 + w.COPY
+            data11_lanes = {
+                "\t".join(("wet_routes", w.W + f"wet_routes[{lane}][8]", "from", data11))
+                for lane in range(16)
+            }
+            self.assertEqual({row for row in direct_graph.splitlines() if row.endswith("\t" + data11)},
+                             data11_lanes)
+            data11_graph = direct_graph.replace("\tfrom\t" + data11 + "\n",
+                                               "\tfrom\t" + data11_copy + "\n")
+            data11_cmp = cmp_rows(fresh_copies | {data11})
+            graph.write_text(data11_graph)
+            cmp.write_text(fresh_cmp)
+            with self.assertRaises(ValueError):
+                w.inspect(root)  # Name alone cannot replace physical proof.
+            cmp.write_text(data11_cmp)
+            verified = w.inspect(root)
+            self.assertIn(data11_copy, verified["validated_source_replicas"])
+            self.assertEqual((verified["exact_route_output_mappings"], verified["timing_rows"]), (432, 2304))
+
+            bit8 = "\t".join(("wet_routes", w.W + "wet_routes[0][8]", "from", data11_copy)) + "\n"
+            bit7_data = "\t".join(("wet_routes", w.W + "wet_routes[0][7]", "from",
+                                   w.A + "data[10]" + w.COPY)) + "\n"
+            for name, old, new in (
+                ("second alias", bit8, bit8 + bit8.rstrip("\n") + "_1\n"),
+                ("base plus replica", bit8, bit8 + bit8.replace(data11_copy, data11)),
+                ("wrong logical bit", bit7_data, bit7_data.replace(w.A + "data[10]" + w.COPY, data11_copy)),
+            ):
+                self.assertIn(old, data11_graph)
+                graph.write_text(data11_graph.replace(old, new, 1))
+                with self.subTest(data11_route=name), self.assertRaises(ValueError):
+                    w.inspect(root)
+            graph.write_text(data11_graph)
+            for pin, column, replacement in (("D", 10, "7"), ("ENA", 8, "1")):
+                needle = "\t".join(("IN", data11, data11_copy, {"D":"1", "ENA":"2"}[pin], pin)) + "\t"
+                lines = [r.split("\t") for r in data11_cmp.splitlines() if r.startswith(needle)]
+                self.assertEqual(len(lines), 1)
+                before = "\t".join(lines[0]) + "\n"
+                lines[0][column] = replacement
+                cmp.write_text(data11_cmp.replace(before, "\t".join(lines[0]) + "\n", 1))
+                with self.subTest(data11_physical_pin=pin), self.assertRaises(ValueError):
+                    w.inspect(root)
+            graph.write_text(cloned_graph)
+            cmp.write_text(cloned_cmp)
+
             live = root / "fitted"
             native = live / "combined/hps/project" / w.NATIVE_DRC
             native.parent.mkdir(parents=True)
