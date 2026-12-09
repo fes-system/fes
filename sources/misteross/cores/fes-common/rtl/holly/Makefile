@@ -10,7 +10,7 @@ REGION_RTL := fes_holly_coords.sv fes_holly_page_epoch_table.sv fes_holly_batch_
 FRAME_RTL := $(REGION_RTL) fes_holly_bin.sv fes_holly_region_line.sv fes_holly_ta.sv fes_holly_frame.sv
 QUARTUS_JOBS := $(abspath ../../../../scripts/quartus_jobs.py)
 
-HOLLY_TESTS := tile fog mip_affine opaque framebuffer texture_cache texture texture_stream gouraud intensity sprite guard_band depth visibility visibility_pair bin sort region_batch region_line isp_reset
+HOLLY_TESTS := tile fog mip_affine opaque framebuffer texture_cache texture texture_stream gouraud intensity ta_float sprite guard_band depth visibility visibility_pair bin sort region_batch region_line isp_reset
 
 .PHONY: test $(addprefix test-,$(HOLLY_TESTS)) ta-replay-model frame-replay-model frame-walk-profile fit
 test: $(addprefix test-,$(HOLLY_TESTS))
@@ -21,6 +21,7 @@ test-sort test-region_batch: RTL += $(REGION_RTL)
 
 test-bin: RTL += fes_holly_bin.sv
 test-region_line: RTL += fes_holly_region_line.sv
+test-ta_float: RTL += fes_holly_coords.sv fes_holly_ta.sv
 
 test-texture test-gouraud test-intensity test-sprite test-guard_band test-isp_reset: RTL += $(FRAME_RTL)
 

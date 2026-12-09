@@ -1,0 +1,133 @@
+module fes_holly_ta_float_tb;
+    logic clk = 0;
+    always #5 clk <= !clk;
+
+    logic reset = 1, new_list = 0;
+    logic valid = 0, last = 0, strip_ready = 0;
+    logic [31:0] data = 0;
+    logic [2:0] read_vertex = 0, read_field = 0;
+    wire ready, idle, strip_valid, textured, shadow, fault;
+    wire [3:0] strip_size;
+    wire [31:0] vertex_word, isp, tsp, tcw;
+    wire [2:0] unused_list;
+    wire [7:0][15:0] unused_vx, unused_vy;
+    wire [7:0] unused_finite_vertex;
+    wire [1:0] unused_user_clip_mode;
+    wire [5:0] unused_user_xmin, unused_user_xmax;
+    wire [3:0] unused_user_ymin, unused_user_ymax;
+    wire [4:0] list_done;
+    fes_holly_ta dut (.list(unused_list), .vx(unused_vx), .vy(unused_vy),
+        .finite_vertex(unused_finite_vertex),
+        .user_clip_mode(unused_user_clip_mode), .user_xmin(unused_user_xmin),
+        .user_xmax(unused_user_xmax), .user_ymin(unused_user_ymin), .user_ymax(unused_user_ymax), .*);
+
+    localparam logic [31:0] ISP = 32'hc8800000, TSP = 32'h2009a4e4, TCW = 32'h880d3650;
+    localparam logic [31:0] X = 32'h41800000, Y = 32'h42000000, Z = 32'h3f800000;
+    localparam logic [31:0] U = 32'h3e800000, V = 32'hbf000000;
+    localparam logic [31:0] HALF = 32'h3f000000, QUARTER = 32'h3e800000;
+    localparam logic [31:0] B[8] = '{32'he0000000, HALF, QUARTER, 32'h3f400000,
+                                      Z, 32'hbf800000, 32'h3e000000, 32'h40000000};
+
+    initial begin
+        repeat (2000) @(posedge clk);
+        $fatal(1, "TA test timed out");
+    end
+
+    always @(posedge clk) begin
+        if (!reset && !new_list && fault) $fatal(1, "unexpected TA fault");
+    end
+
+    task automatic word_in(input logic [31:0] value, input bit eop, input int gap);
+        repeat (gap) @(negedge clk);
+        data = value;
+        valid = 1;
+        last = eop;
+        do @(posedge clk); while (!ready);
+        @(negedge clk);
+        valid = 0;
+        last = 0;
+    endtask
+
+    task automatic packet(input logic [31:0] words[8]);
+        for (int i = 0; i < 8; i++) word_in(words[i], i == 7, i % 3);
+        repeat (4) @(negedge clk);
+    endtask
+
+    task automatic init_list(input bit restart_list);
+        reset = !restart_list;
+        new_list = restart_list;
+        valid = 1;
+        last = 1;
+        @(posedge clk);
+        assert (!ready && !strip_valid) else $fatal(1, "reset did not block handshakes");
+        @(negedge clk);
+        reset = 0;
+        new_list = 0;
+        valid = 0;
+        last = 0;
+        @(negedge clk);
+        assert (ready && idle && !fault && strip_size == 0) else $fatal(1, "list not empty");
+    endtask
+
+    task automatic header(input bit uv16);
+        packet('{32'h808c009e | 32'(uv16), ISP, TSP, TCW, 0, 0, 0, 0});
+        assert (idle && textured && shadow && tsp == TSP && tcw == TCW &&
+                isp == {ISP[31:26], 3'b111, uv16, ISP[21:0]});
+    endtask
+
+    task automatic first_half(input bit uv16, input logic [3:0] idx, input bit end_strip);
+        packet('{end_strip ? 32'hf0000000 : 32'he0000000, X, Y, Z,
+                 uv16 ? {U[31:16], V[31:16]} : U, uv16 ? 32'hdeadcafe : V,
+                 32'hf00dcafe, 32'hf00ddead});
+        assert (!idle && !strip_valid && strip_size == idx);
+    endtask
+
+    task automatic send_strip(input bit uv16);
+        logic [31:0] expected[7];
+        header(uv16);
+        for (int j = 0; j < 3; j++) begin
+            first_half(uv16, 4'(j), j == 2);
+            // B[0] resembles a TA vertex opcode for the first two vertices.
+            // It is a color word and must not affect framing or end-of-strip.
+            for (int i = 0; i < 8; i++) begin
+                assert (ready && !idle && !strip_valid && strip_size == 4'(j));
+                word_in((j == 2 && i == 0) ? 32'h7fc10000 : B[i], i == 7, i % 3);
+            end
+            repeat (4) @(negedge clk);
+            assert (strip_valid == (j == 2) && strip_size == 4'(j + 1));
+        end
+        for (int j = 0; j < 3; j++) begin
+            expected = '{X, Y, Z, U, V, j == 2 ? 32'hff7f3fbf : 32'h007f3fbf, 32'hff001fff};
+            for (int i = 0; i < 7; i++) begin
+                read_vertex = 3'(j);
+                read_field = 3'(i);
+                @(negedge clk);
+                assert (strip_valid && !ready && vertex_word == expected[i])
+                    else $fatal(1, "UV16=%0b v%0d field%0d got %08x expected %08x",
+                                uv16, j, i, vertex_word, expected[i]);
+            end
+        end
+        strip_ready = 1;
+        @(negedge clk);
+        strip_ready = 0;
+        repeat (3) @(negedge clk);
+        assert (ready && idle && strip_size == 0);
+        for (int i = 0; i < 8; i++) word_in(0, i == 7, 0);
+        @(negedge clk);
+        assert (list_done == 1 && idle);
+    endtask
+
+    initial begin
+        @(negedge clk);
+        init_list(0);
+        for (int i = 0; i < 2; i++) begin
+            header(1'(i));
+            first_half(1'(i), 0, 0);
+            for (int j = 0; j < 4; j++) word_in(B[j], 0, j % 3);
+            init_list(1'(i));
+            send_strip(1'(i));
+        end
+        $display("Holly split float TA UV32/UV16 framing, ARGB, and reset PASS");
+        $finish;
+    end
+endmodule
