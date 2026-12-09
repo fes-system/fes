@@ -1580,9 +1580,9 @@ void mode_controls(Oracle &ref,Memory &bus) {
         Bytes cx2_zero=cx2, cx2_clear=cx2;
         cx2_zero.insert(cx2_zero.end(),zero_flag.begin(),zero_flag.end());
         cx2_clear.insert(cx2_clear.end(),clear_zero.begin(),clear_zero.end());
-        // The count decides from CX before its decrement. A taken short
-        // transfer's own limit check is not made here (see the gap noted
-        // with these cases), so each taken case lands on the limit.
+        // The count decides from CX before its decrement. Each taken case
+        // lands on the limit: the sequencer does not yet raise #GP at a
+        // LOOP whose target passes a protected code limit, as Bochs does.
         limited(cx2,with(0xe2),1,0,0);           // LOOP: CX 2 counts to 1 and is taken
         limited(cx0,with(0xe2),1,0,0);           // CX 0 counts to FFFF and is taken
         limited(cx1,with(0xe2),1,1,0,true);      // CX 1 counts to 0 and falls through
