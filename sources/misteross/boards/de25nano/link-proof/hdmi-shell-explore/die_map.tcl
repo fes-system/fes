@@ -96,16 +96,16 @@ puts $fh [format {  "observed_lab_ys": [%s],} [join [lsort -integer [dict keys $
 puts $fh [format {  "observed_m20k_cols": [%s],} [join [lsort -integer [dict keys $m20k_cols]] ", "]]
 puts $fh [format {  "observed_dsp_cols": [%s],} [join [lsort -integer [dict keys $dsp_cols]] ", "]]
 
-puts $fh {  "kinds": {}
+puts $fh "  \"kinds\": \{"
 set kkeys [lsort [dict keys $kinds]]
 for {set i 0} {$i < [llength $kkeys]} {incr i} {
     set k [lindex $kkeys $i]
     set comma [expr {$i + 1 < [llength $kkeys] ? "," : ""}]
     puts $fh [format {    "%s": %d%s} $k [dict get $kinds $k] $comma]
 }
-puts $fh {  },}
+puts $fh "  \},"
 
-puts $fh {  "groups": {}
+puts $fh "  \"groups\": \{"
 set gkeys [lsort [dict keys $buckets]]
 for {set i 0} {$i < [llength $gkeys]} {incr i} {
     set g [lindex $gkeys $i]
@@ -118,7 +118,7 @@ for {set i 0} {$i < [llength $gkeys]} {incr i} {
     }
     puts $fh [format {    "%s": {"x0": %d, "x1": %d, "y0": %d, "y1": %d, "nodes": %d, "kinds": [%s]}%s} $g $x0 $x1 $y0 $y1 $cnt $kjson $comma]
 }
-puts $fh {  }}
+puts $fh "  \}"
 puts $fh "}"
 close $fh
 project_close
