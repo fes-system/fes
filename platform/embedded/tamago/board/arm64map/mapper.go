@@ -182,6 +182,56 @@ func (m *Mapper) unusedAttribute(state CPUState) error {
 	return nil
 }
 
+// ensureAttributeLocked promotes MAIR slot 2 to Normal Non-Cacheable (0x44)
+// once for this boot after verifying no active descriptor already references
+// slot 2. Caller must hold m.mu.
+func (m *Mapper) ensureAttributeLocked(cpu CPUState) error {
+	if m.attribute {
+		if cpu.MAIR != 0x44ff00 {
+			return m.fail(errors.New("owned DMA attribute changed"))
+		}
+		return nil
+	}
+	if cpu.MAIR != 0xff00 {
+		return m.fail(errors.New("DMA attribute was initialized by another owner"))
+	}
+	if err := m.unusedAttribute(cpu); err != nil {
+		return m.fail(err)
+	}
+	if err := m.io.SetDMAAttribute(); err != nil {
+		return m.fail(err)
+	}
+	expected := cpu
+	expected.MAIR = 0x44ff00
+	actual, err := m.io.State()
+	if err != nil {
+		return m.fail(err)
+	}
+	if actual != expected {
+		return m.fail(errors.New("DMA attribute update/readback changed CPU state"))
+	}
+	m.attribute = true
+	return nil
+}
+
+// EnsureAttribute initializes MAIR slot 2 (Normal Non-Cacheable) ahead of
+// secondary-CPU startup so all CPUs share identical MAIR_EL1 configuration.
+func (m *Mapper) EnsureAttribute() error {
+	if m == nil {
+		return errors.New("mapper unavailable")
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.failed {
+		return errors.New("mapper retired until reboot")
+	}
+	state, err := m.io.State()
+	if err != nil {
+		return m.fail(err)
+	}
+	return m.ensureAttributeLocked(state)
+}
+
 func (m *Mapper) Map(base, size uint64) (Observation, error) {
 	if m == nil {
 		return Observation{}, errors.New("mapper unavailable")
@@ -198,28 +248,8 @@ func (m *Mapper) Map(base, size uint64) (Observation, error) {
 	if err != nil {
 		return Observation{}, m.fail(err)
 	}
-	if !m.attribute {
-		if before.CPU.MAIR != 0xff00 {
-			return Observation{}, m.fail(errors.New("DMA attribute was initialized by another owner"))
-		}
-		if err = m.unusedAttribute(before.CPU); err != nil {
-			return Observation{}, m.fail(err)
-		}
-		if err = m.io.SetDMAAttribute(); err != nil {
-			return Observation{}, m.fail(err)
-		}
-		expected := before.CPU
-		expected.MAIR = 0x44ff00
-		actual, e := m.io.State()
-		if e != nil {
-			return Observation{}, m.fail(e)
-		}
-		if actual != expected {
-			return Observation{}, m.fail(errors.New("DMA attribute update/readback changed CPU state"))
-		}
-		m.attribute = true
-	} else if before.CPU.MAIR != 0x44ff00 {
-		return Observation{}, m.fail(errors.New("owned DMA attribute changed"))
+	if err := m.ensureAttributeLocked(before.CPU); err != nil {
+		return Observation{}, err
 	}
 	// Validate every target again before the first invalidation. No unsupported
 	// descriptor late in the range can cause a partial successful conversion.

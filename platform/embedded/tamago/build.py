@@ -792,7 +792,7 @@ def build(args):
     require_experiment()
     if args.interactive or args.disk is not None or args.qemu is not None or args.display is not None:
         raise ValueError("Nano selection cross-builds only; QEMU/disk/interactive/display options are not accepted")
-    if args.program in ("play", "mapcheck"):
+    if args.program in ("play", "mapcheck", "smp"):
         raise ValueError(args.program+" is a QEMU exercise; use the selected Nano program for a board cross-build")
     if args.profile is None:
         raise ValueError("--board de25-nano requires --profile from the firmware handoff")
