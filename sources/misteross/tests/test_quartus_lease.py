@@ -1485,7 +1485,20 @@ class JobsTests(unittest.TestCase):
         record = json.loads((run_dir / "peak-rss.json").read_text())
         self.assertEqual(record["slot"], self.pools["lite"][0])
         self.assertGreater(record["peak_rss_kib"], 64 * 1024)
+        receipt = json.loads((run_dir / "result.json").read_text())
+        self.assertEqual(receipt["workload"]["class"], "full")
+        self.assertEqual(receipt["reserved_peak_gib"], 6)
         self.assertIsNone(qt.held_quartus_lease("lite"))
+
+    def test_remote_receipt_records_verified_identity_class_and_evidence(self):
+        script, _ = self.jobs.remote_script(
+            commit="a" * 40, host="powerboat", home="/home/u", edition="pro",
+            label="identity", command=["quartus_sh", "--version"],
+            stamp="20261209T000000Z", origin="https://github.com/fes-system/fes.git")
+
+        self.assertIn("identity-probe", script)
+        self.assertIn('"reserved_peak_gib": 1', script)
+        self.assertIn("quartus-pro-identity-v1", script)
 
     def test_cli_run_accepts_standard_as_lite_alias(self):
         marker = Path(self.directory.name) / "standard-started"
@@ -1872,6 +1885,18 @@ class JobsTests(unittest.TestCase):
             timer.cancel()
         self.assertEqual(code, 128 + signal.SIGTERM)
 
+    def test_cancellation_removes_holder_class_metadata_after_reaping_job(self):
+        slot = self.pools["lite"][0]
+        timer = threading.Timer(0.5, lambda: os.kill(os.getpid(), signal.SIGTERM))
+        timer.start()
+        try:
+            code = self.jobs.run("lite", "metadata-cancel", ["sleep", "10"], sample_seconds=0.1)
+        finally:
+            timer.cancel()
+
+        self.assertEqual(code, 128 + signal.SIGTERM)
+        self.assertFalse(self.jobs._holder_metadata_path(slot).exists())
+
     def test_every_outcome_is_notified(self):
         run_dir = Path(self.directory.name) / "notified"
         run_dir.mkdir()
@@ -1967,6 +1992,25 @@ class JobsTests(unittest.TestCase):
         # enough that it cannot admit another Pro job. Powerboat can.
         probes["chip-30x0-ai-dev"]["reserved_kib"] = 32 * gib
         self.assertEqual(self.pick("pro", probes), "powerboat")
+
+    def test_pick_uses_the_same_probe_class_and_pool_cap_as_worker_admission(self):
+        gib = 1024 ** 2
+        probes = {
+            "powerboat": {"host": "powerboat", "free": 1, "available_kib": 62 * gib,
+                          "reserved_kib": 0, "committed_kib": 26 * gib,
+                          "pool_cap_kib": 42 * gib, "host_reserve_kib": 20 * gib,
+                          "slots": {"/p": False}},
+            "chip-30x0-ai-dev": {"host": "chip-30x0-ai-dev", "free": 0,
+                                 "available_kib": 23 * gib, "reserved_kib": 0,
+                                 "committed_kib": 0, "pool_cap_kib": 15 * gib,
+                                 "host_reserve_kib": 8 * gib, "slots": {"/c": True}},
+        }
+        with mock.patch.object(self.jobs, "probe", lambda host, _edition, timeout=60: probes[host]):
+            host, _, ready = self.jobs.pick("pro", command=["quartus_sh", "--version"])
+            self.assertEqual((host, ready), ("powerboat", True))
+
+            host, _, ready = self.jobs.pick("pro", command=["quartus_sh", "--flow", "compile", "top"])
+            self.assertEqual((host, ready), ("powerboat", False))
 
     def test_probe_reports_reservations_from_the_other_edition_pool(self):
         # Host selection must use the same cross-edition pool reservations as

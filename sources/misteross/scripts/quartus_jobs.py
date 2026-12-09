@@ -68,7 +68,7 @@ REPO = ROOT.parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from scripts import gcp_burst, quartus_tools  # noqa: E402
+from scripts import gcp_burst, quartus_tools, quartus_workloads  # noqa: E402
 
 # Build hosts: the SSH name that reaches each (its hostname is the same), and
 # each edition's QUARTUS_ROOTDIR there. Local hosts are always tried before an
@@ -155,9 +155,27 @@ def tree_rss(root):
     return total
 
 held_peaks = {}
-for path, peak in config["peaks"].items():
+for path, row in config["peaks"].items():
     for pid in held.get(key(path), set()) - waiting:
-        held_peaks[pid] = held_peaks.get(pid, 0) + int(peak)
+        peak = int(row["full_peak_gib"])
+        try:
+            metadata = json.load(open(path + ".quartus-job.json"))
+            start = start_time(pid)
+            measured = metadata.get("reserved_peak_gib")
+            if (metadata.get("schema_version") == 1 and metadata.get("pid") == pid
+                    and metadata.get("start_time") == start
+                    and metadata.get("edition") == row["edition"]
+                    and metadata.get("class") in ("identity-probe", "measured-fit",
+                                                  "observed-growth", "full-pro", "full")
+                    and isinstance(measured, int) and not isinstance(measured, bool)
+                    and 1 <= measured <= peak
+                    and (metadata.get("class") not in ("full-pro", "full") or measured == peak)
+                    and isinstance(metadata.get("evidence"), dict)
+                    and metadata["evidence"].get("kind")):
+                peak = measured
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
+        held_peaks[pid] = held_peaks.get(pid, 0) + peak * 1024 * 1024
 groups = {}
 for holder, peak in held_peaks.items():
     top, parent, seen = holder, parents.get(holder), set()
@@ -167,6 +185,7 @@ for holder, peak in held_peaks.items():
         parent = parents.get(parent)
     groups[top] = groups.get(top, 0) + peak
 reserved = sum(max(0, peak - tree_rss(top)) for top, peak in groups.items())
+committed = sum(groups.values())
 
 def command(pid):
     try: return open("/proc/%d/cmdline" % pid, "rb").read(4096).replace(b"\0", b" ").decode(errors="replace").strip()[:120]
@@ -176,6 +195,8 @@ print(json.dumps({"slots": {p: key(p) in held for p in config["slots"]},
                   "holders": {p: [[pid, command(pid)] for pid in sorted(held.get(key(p), ()))]
                               for p in config["slots"]},
                   "available_kib": mem["MemAvailable"], "reserved_kib": reserved,
+                  "committed_kib": committed, "pool_cap_kib": config.get("pool_cap_kib"),
+                  "host_reserve_kib": config.get("host_reserve_kib", 0),
                   "home": os.path.expanduser("~")}))
 """
 
@@ -187,11 +208,18 @@ def local_host() -> str:
 def probe(host: str, edition: str, timeout: float = 60) -> dict:
     slots = list(quartus_tools.lease_pool(edition, host))
     peaks = {}
+    pool = quartus_tools.resolve_pool(host)
     for name in ("lite", "pro"):
-        peak_kib = quartus_tools.peak_rss_gib(name, host) * 1024 * 1024
+        peak_gib = pool.peaks[name]
         for path in quartus_tools.lease_pool(name, host):
-            peaks[path] = max(peaks.get(path, 0), peak_kib)
-    config = json.dumps({"slots": slots, "peaks": peaks, "waiters": ADMISSION_WAITERS}, separators=(",", ":"))
+            prior = peaks.get(path)
+            if prior is None or peak_gib > prior["full_peak_gib"]:
+                peaks[path] = {"edition": name, "full_peak_gib": peak_gib}
+    cap = None if pool.ram_gib is None else pool.ram_gib - (pool.reserve_gib or 0)
+    config = json.dumps({"slots": slots, "peaks": peaks, "waiters": ADMISSION_WAITERS,
+                         "pool_cap_kib": None if cap is None else cap * 1024 * 1024,
+                         "host_reserve_kib": (pool.reserve_gib or 0) * 1024 * 1024},
+                        separators=(",", ":"))
     # The probe program goes on stdin, never in an ssh argument.
     command = [sys.executable, "-", config] if host == local_host() else \
         [*SSH, host, shlex.join(["python3", "-", config])]
@@ -215,7 +243,7 @@ def probe(host: str, edition: str, timeout: float = 60) -> dict:
 REPROBE_SECONDS = 60
 
 
-def not_ready_reason(p: dict, edition: str) -> str | None:
+def not_ready_reason(p: dict, edition: str, workload: dict | None = None) -> str | None:
     """Why a probed host cannot admit one edition job after existing
     reservations, or None when it can."""
     if "error" in p:
@@ -227,17 +255,31 @@ def not_ready_reason(p: dict, edition: str) -> str | None:
             " (held by " + ", ".join(f"pid {pid}" + (f" `{name}`" if name else "") for pid, name in holders) + ")"
             if holders else ""))
     gib = 1024 ** 2
-    need = quartus_tools.peak_rss_gib(edition, p["host"]) * gib
-    if _admissible_kib(p) < need:
+    need_gib = (workload or {}).get("reserved_peak_gib", quartus_tools.peak_rss_gib(edition, p["host"]))
+    need = need_gib * gib
+    reserve = p.get("host_reserve_kib", 0)
+    if _admissible_kib(p) < need + reserve:
         reasons.append(f"not enough unreserved memory: {_admissible_kib(p) // gib} GiB unreserved "
                        f"({p['available_kib'] // gib} GiB available, {p.get('reserved_kib', 0) // gib} GiB "
-                       f"reserved), {need // gib} GiB needed")
+                       f"reserved), {need // gib} GiB needed plus {reserve // gib} GiB host reserve")
+    cap = p.get("pool_cap_kib")
+    committed_after = p.get("committed_kib", 0) + need
+    if cap is not None and committed_after > cap:
+        reasons.append(f"committed peaks would be {committed_after // gib} GiB, "
+                       f"above the {cap // gib} GiB pool cap")
     return " and ".join(reasons) or None
 
 
-def is_ready(p: dict, edition: str) -> bool:
+def is_ready(p: dict, edition: str, workload: dict | None = None) -> bool:
     """A probed host can admit one edition job after existing reservations."""
-    return not_ready_reason(p, edition) is None
+    return not_ready_reason(p, edition, workload) is None
+
+
+def _workload_for(command: list[str] | None, edition: str, host: str,
+                  revision: str = "HEAD") -> dict:
+    return quartus_workloads.classify(
+        command or [], quartus_tools.edition_class(edition),
+        quartus_tools.peak_rss_gib(edition, host), repo=REPO, revision=revision)
 
 
 def _admissible_kib(p: dict) -> int:
@@ -475,7 +517,8 @@ def _wake_burst_host(host: str, deadline: float) -> bool:
 
 
 def pick(edition: str, timeout: float = 60, *, allow_burst: bool = True,
-         command: list[str] | None = None, needs_vendor: str | None = None) -> tuple[str | None, list[dict], bool]:
+         command: list[str] | None = None, needs_vendor: str | None = None,
+         revision: str = "HEAD") -> tuple[str | None, list[dict], bool]:
     """The host to run an edition job on, every probe, and whether that host
     is ready: a free slot and the unreserved memory for one job. Local hosts
     are always preferred when ready; configured burst hosts are probed only
@@ -486,7 +529,9 @@ def pick(edition: str, timeout: float = 60, *, allow_burst: bool = True,
     probes = [probe(host, edition, timeout=timeout / len(LOCAL_HOSTS)) for host in LOCAL_HOSTS]
 
     def ready(p):
-        return is_ready(p, edition)
+        workload = _workload_for(command, edition, p["host"], revision)
+        p["workload"] = workload
+        return is_ready(p, edition, workload)
 
     def rank(p):
         # A free slot below the memory threshold counts for nothing.
@@ -765,10 +810,12 @@ def _start_time(pid: int) -> str:
 
 def _running_job_peaks_kib(own_slot: str) -> dict[int, int]:
     """Peak memory committed by each other running Quartus job, in KiB."""
-    peaks: dict[str, int] = {}
+    peaks: dict[str, tuple[int, str]] = {}
     for name in ("lite", "pro"):
         for path in quartus_tools.lease_pool(name):
-            peaks[path] = max(peaks.get(path, 0), quartus_tools.peak_rss_gib(name) * 1024 * 1024)
+            peak = quartus_tools.peak_rss_gib(name)
+            if path not in peaks or peak > peaks[path][0]:
+                peaks[path] = (peak, name)
     waiting = set()
     try:
         names = os.listdir(ADMISSION_WAITERS)
@@ -787,11 +834,12 @@ def _running_job_peaks_kib(own_slot: str) -> dict[int, int]:
     # runner) may grow to the sum of their peaks, and its tree's memory
     # counts once against that sum.
     held: dict[int, int] = {}
-    for path, peak in peaks.items():
+    for path, (full_peak, edition) in peaks.items():
         if path == own_slot:
             continue
         for holder in quartus_tools.flock_holders(path) - {os.getpid()} - waiting:
-            held[holder] = held.get(holder, 0) + peak
+            held[holder] = held.get(holder, 0) + (
+                _holder_peak_gib(path, holder, edition, full_peak) * 1024 * 1024)
     # Holders nested in one process tree (a run wrapper and the seed runner
     # below it) are one job: their peaks add up, and the tree's memory, read
     # at its topmost holder, counts once.
@@ -805,6 +853,73 @@ def _running_job_peaks_kib(own_slot: str) -> dict[int, int]:
     return groups
 
 
+def _holder_metadata_path(slot: str) -> Path:
+    return Path(slot + ".quartus-job.json")
+
+
+def _holder_peak_gib(slot: str, pid: int, edition: str, full_peak_gib: int) -> int:
+    try:
+        metadata = json.loads(_holder_metadata_path(slot).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return full_peak_gib
+    if not isinstance(metadata, dict) or metadata.get("edition") != edition:
+        return full_peak_gib
+    peak = quartus_workloads.valid_holder_metadata(
+        metadata, pid=pid, start_time=_start_time(pid), full_peak_gib=full_peak_gib)
+    return peak if peak is not None else full_peak_gib
+
+
+def _write_holder_metadata(slot: str, edition: str, workload: dict) -> None:
+    metadata = {"schema_version": quartus_workloads.SCHEMA_VERSION,
+                "pid": os.getpid(), "start_time": _start_time(os.getpid()),
+                "edition": quartus_tools.edition_class(edition),
+                "class": workload["class"],
+                "reserved_peak_gib": workload["reserved_peak_gib"],
+                "evidence": workload["evidence"]}
+    path = _holder_metadata_path(slot)
+    temporary = path.with_name(path.name + f".{os.getpid()}.tmp")
+    temporary.write_text(json.dumps(metadata, separators=(",", ":")) + "\n", encoding="utf-8")
+    os.replace(temporary, path)
+
+
+def _remove_holder_metadata(slot: str, pid: int, start_time: str) -> None:
+    path = _holder_metadata_path(slot)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if data.get("pid") == pid and data.get("start_time") == start_time:
+            path.unlink(missing_ok=True)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, AttributeError):
+        pass
+
+
+def _update_holder_growth(slot: str, edition: str, workload: dict,
+                          peak_rss_kib: int) -> None:
+    observed_gib = (peak_rss_kib + 1024 * 1024 - 1) // (1024 * 1024)
+    if observed_gib <= workload["reserved_peak_gib"]:
+        return
+    full_peak = quartus_tools.peak_rss_gib(edition)
+    reserved = min(full_peak, observed_gib)
+    workload["reserved_peak_gib"] = reserved
+    workload["class"] = quartus_workloads.GROWN_CLASS
+    workload["evidence"] = {
+        "kind": "observed-peak-growth", "prior_evidence": workload.get("evidence"),
+        "observed_peak_rss_kib": peak_rss_kib, "reserved_peak_gib": reserved}
+    path = _holder_metadata_path(slot)
+    try:
+        metadata = json.loads(path.read_text(encoding="utf-8"))
+        if (metadata.get("pid") != os.getpid()
+                or metadata.get("start_time") != _start_time(os.getpid())):
+            return
+        metadata.update({"class": workload["class"],
+                         "reserved_peak_gib": reserved,
+                         "evidence": workload["evidence"]})
+        temporary = path.with_name(path.name + f".{os.getpid()}.tmp")
+        temporary.write_text(json.dumps(metadata, separators=(",", ":")) + "\n", encoding="utf-8")
+        os.replace(temporary, path)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, AttributeError):
+        pass
+
+
 def _outstanding_from_peaks_kib(job_peaks: dict[int, int]) -> int:
     """Memory the running jobs may still grow into, in KiB."""
     return sum(max(0, peak - _tree_rss_kib(pid)) for pid, peak in job_peaks.items())
@@ -815,7 +930,8 @@ def outstanding_kib(own_slot: str) -> int:
     return _outstanding_from_peaks_kib(_running_job_peaks_kib(own_slot))
 
 
-def admit(edition: str, slot: str, deadline: float = float("inf")) -> bool:
+def admit(edition: str, slot: str, deadline: float = float("inf"),
+          command: list[str] | None = None) -> bool:
     """Wait for memory reserve and pool capacity before starting a job.
 
     The host-wide lock serialises the check, so a new holder is included in
@@ -824,7 +940,8 @@ def admit(edition: str, slot: str, deadline: float = float("inf")) -> bool:
     pool = quartus_tools.resolve_pool()
     edition = quartus_tools.edition_class(edition)
     gib_kib = 1024 * 1024
-    need = pool.peaks[edition] * gib_kib
+    workload = quartus_workloads.classify(command or [], edition, pool.peaks[edition], repo=REPO)
+    need = workload["reserved_peak_gib"] * gib_kib
     reserve = (pool.reserve_gib or 0) * gib_kib
     pool_cap = None if pool.ram_gib is None else (pool.ram_gib - (pool.reserve_gib or 0)) * gib_kib
     marker = Path(ADMISSION_WAITERS, str(os.getpid()))
@@ -844,6 +961,7 @@ def admit(edition: str, slot: str, deadline: float = float("inf")) -> bool:
                 pool_ready = pool_cap is None or committed_after <= pool_cap
                 if memory_ready and pool_ready:
                     # Admitted: from here on others reserve this job's peak.
+                    _write_holder_metadata(slot, edition, workload)
                     marker.unlink(missing_ok=True)
                     return True
                 # Waiting, under the lock: no other admission counts this one.
@@ -1199,7 +1317,11 @@ def run(edition: str, label: str, command: list[str], sample_seconds: float = 5.
         cap_seconds: float = DEFAULT_CAP_MINUTES * 60, deadline_epoch: float | None = None) -> int:
     """_run, with a notification of how it ended: finished, failed, refused
     or a wrapper error."""
+    peak = quartus_tools.peak_rss_gib(edition)
+    workload = quartus_workloads.classify(
+        command, quartus_tools.edition_class(edition), peak, repo=REPO)
     base = {"host": local_host(), "edition": edition, "label": label, "command": command,
+            "workload": workload, "reserved_peak_gib": workload["reserved_peak_gib"],
             "finished_utc": None}
     run_dir = os.environ.get("FES_QUARTUS_RUN_DIR")
     if run_dir:
@@ -1222,6 +1344,9 @@ def run(edition: str, label: str, command: list[str], sample_seconds: float = 5.
     # crashed (139) or chose a high exit code failed.
     status = "cancelled" if outcome.get("cancelled") else \
         {0: "finished", 75: "refused", 124: "capped"}.get(code, "failed")
+    if "workload" in outcome:
+        base["workload"] = outcome["workload"]
+        base["reserved_peak_gib"] = outcome.get("reserved_peak_gib", base["reserved_peak_gib"])
     notify(dict(base, finished_utc=datetime.now(timezone.utc).isoformat(), status=status, exit=code))
     return code
 
@@ -1239,6 +1364,9 @@ def _run(edition: str, label: str, command: list[str], sample_seconds: float,
     if not math.isfinite(cap_seconds) or cap_seconds <= 0:
         raise SystemExit(f"the time cap must be finite and positive, not {cap_seconds}")
     run_dir = os.environ.get("FES_QUARTUS_RUN_DIR")
+    workload = quartus_workloads.classify(
+        command, quartus_tools.edition_class(edition),
+        quartus_tools.peak_rss_gib(edition), repo=REPO)
     for place in {Path.cwd(), *([Path(run_dir)] if run_dir else [])}:
         free = shutil.disk_usage(place).free / 1024 ** 3
         if free < MIN_FREE_GIB:
@@ -1260,7 +1388,7 @@ def _run(edition: str, label: str, command: list[str], sample_seconds: float,
         try:
             slot = stack.enter_context(quartus_tools.quartus_lease(
                 edition, label=label or Path(command[0]).name, deadline=deadline))
-            admitted = admit(edition, slot, deadline)
+            admitted = admit(edition, slot, deadline, command)
         except quartus_tools.QuartusLeaseTimeout:
             print(f"quartus_jobs: time cap of {cap_seconds / 60:g} min reached waiting for a slot; "
                   "nothing was started", file=sys.stderr, flush=True)
@@ -1278,6 +1406,8 @@ def _run(edition: str, label: str, command: list[str], sample_seconds: float,
             print(f"quartus_jobs: time cap of {cap_seconds / 60:g} min reached waiting for memory; "
                   "nothing was started", file=sys.stderr, flush=True)
             return 124
+        holder_start = _start_time(os.getpid())
+        stack.callback(_remove_holder_metadata, slot, os.getpid(), holder_start)
         was_subreaper = _set_subreaper(True)
         before = _children_of_self()
         pending_signal: list[int] = []
@@ -1312,7 +1442,10 @@ def _run(edition: str, label: str, command: list[str], sample_seconds: float,
                 _signal_all([process.pid], pending_signal[0])
             while True:
                 live = scan()
-                peak = max(peak, sum(live.values()))
+                observed = sum(live.values())
+                if observed > peak:
+                    peak = observed
+                    _update_holder_growth(slot, edition, workload, peak)
                 if code is None:
                     try:
                         code = process.wait(timeout=sample_seconds)
@@ -1369,8 +1502,12 @@ def _run(edition: str, label: str, command: list[str], sample_seconds: float,
         if pending_signal and outcome is not None:
             outcome["cancelled"] = True
         record = {"host": local_host(), "edition": edition, "slot": slot, "command": command,
+                  "workload": workload, "reserved_peak_gib": workload["reserved_peak_gib"],
                   "exit": code, "capped": capped, "cap_seconds": cap_seconds,
                   "peak_rss_kib": peak, "sample_seconds": sample_seconds}
+        if outcome is not None:
+            outcome["workload"] = workload
+            outcome["reserved_peak_gib"] = workload["reserved_peak_gib"]
         print(f"quartus_jobs: peak RSS {peak / 1024 ** 2:.2f} GiB (every process of the job, sampled every "
               f"{sample_seconds:g} s), exit {code}", file=sys.stderr, flush=True)
         if run_dir:
@@ -1410,7 +1547,11 @@ def remote_script(*, commit: str, host: str, home: str, edition: str, label: str
     cache = expand(TOOLCHAIN_CACHES[host])
     inner = [part.replace("{run}", run_dir).replace("{cache}", cache) for part in command]
     q = shlex.quote
-    job = {"commit": commit, "host": host, "edition": edition, "command": inner}
+    workload = quartus_workloads.classify(
+        command, quartus_tools.edition_class(edition),
+        quartus_tools.peak_rss_gib(edition, host), repo=REPO, revision=commit)
+    job = {"commit": commit, "host": host, "edition": edition, "command": inner,
+           "workload": workload, "reserved_peak_gib": workload["reserved_peak_gib"]}
     script = "\n".join([
         "set -euo pipefail",
         f"mkdir -p {q(PROJECTS)}/runs",
@@ -1479,7 +1620,7 @@ def _select_host(edition: str, asked: str, deadline: float, label: str, command:
         left = max(deadline - time.monotonic(), 1)
         if asked == "auto":
             host, probes, ready = pick(edition, timeout=min(60, left), allow_burst=burst_allowed,
-                                        command=command, needs_vendor=requirement)
+                                        command=command, needs_vendor=requirement, revision=commit)
             can_wake_for_vendor = (burst_allowed and any(
                 bhost not in _VENDOR_BLOCK for bhost in active_burst_hosts()))
             if (needs_de25 and host is None and
@@ -1509,7 +1650,9 @@ def _select_host(edition: str, asked: str, deadline: float, label: str, command:
                             continue
                     refreshed = probe(bhost, edition, timeout=min(30, max(deadline - time.monotonic(), 1)))
                     probes = [p for p in probes if p["host"] != bhost] + [refreshed]
-                    if is_ready(refreshed, edition):
+                    refreshed_workload = _workload_for(command, edition, bhost, commit)
+                    refreshed["workload"] = refreshed_workload
+                    if is_ready(refreshed, edition, refreshed_workload):
                         host, ready = bhost, True
                         break
         else:
@@ -1546,7 +1689,8 @@ def _select_host(edition: str, asked: str, deadline: float, label: str, command:
                           f"the locked archive must be installed at {DE25_VENDOR_DIR}",
                           file=sys.stderr, flush=True)
                     return 2
-            ready = is_ready(probes[0], edition)
+            ready = is_ready(probes[0], edition,
+                             _workload_for(command, edition, probes[0]["host"], commit))
         if all("error" in p for p in probes):
             print("quartus_jobs: no build host answered: " + "; ".join(p["error"] for p in probes),
                   file=sys.stderr, flush=True)
@@ -1563,7 +1707,9 @@ def _select_host(edition: str, asked: str, deadline: float, label: str, command:
                     "finished_utc": datetime.now(timezone.utc).isoformat(), "status": "capped", "exit": 124})
             return 124
         subject = "no build host" if asked == "auto" else asked
-        reasons = "; ".join(f"{p['host']}: {not_ready_reason(p, edition)}" for p in probes)
+        reasons = "; ".join(
+            f"{p['host']}: {not_ready_reason(p, edition, p.get('workload') or
+                _workload_for(command, edition, p['host'], commit))}" for p in probes)
         print(f"quartus_jobs: {subject} is not ready for {edition}: {reasons}; "
               f"probing again in {REPROBE_SECONDS} s", file=sys.stderr, flush=True)
         time.sleep(max(0, min(REPROBE_SECONDS, deadline - time.monotonic())))
@@ -1629,6 +1775,7 @@ def remote(edition: str, host: str, revision: str, label: str, command: list[str
         return selected
     host, probes = selected
     chosen = next(p for p in probes if p["host"] == host)
+    chosen_workload = chosen.get("workload") or _workload_for(command, edition, host, commit)
     if "error" in chosen:
         raise SystemExit(f"{host} did not answer: {chosen['error']}")
     print(f"quartus_jobs: running on {host}", file=sys.stderr, flush=True)
@@ -1693,6 +1840,7 @@ def remote(edition: str, host: str, revision: str, label: str, command: list[str
     # (a crash on the host, ssh's own 255, a failed setup) is a failure.
     status = "cancelled" if cancelled else {0: "finished", 75: "refused", 124: "capped"}.get(code, "remote-failed")
     notify({"host": host, "edition": edition, "label": label, "command": command, "commit": commit,
+            "workload": chosen_workload, "reserved_peak_gib": chosen_workload["reserved_peak_gib"],
             "run_dir": run_dir, "finished_utc": datetime.now(timezone.utc).isoformat(),
             "status": status, "exit": code})
     return result.returncode
