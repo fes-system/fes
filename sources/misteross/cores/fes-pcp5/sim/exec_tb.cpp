@@ -241,6 +241,41 @@ static void check_trig_snapshot() {
     std::cout<<"x87 trig snapshot sequence: "<<clocks<<" clocks\n";
 }
 
+// A denormal operand goes through the normalizing stage; a normal one
+// issued with nothing ahead of it skips that stage. Both orders, back to
+// back, give the same products.
+static void check_denormal_operands() {
+    Machine m;
+    m.word(0x800,0x00000001);           // 2^-149, a single-precision denormal
+    m.word(0x804,0x40400000);           // 3.0
+    m.bytes({0xd9,0xe8});               // FLD1
+    m.bytes({0xd8,0x0d}); m.imm(0x800); // FMUL m32 denormal
+    m.bytes({0xd8,0x0d}); m.imm(0x804); // FMUL m32 normal, behind it
+    m.bytes({0xdb,0x3d}); m.imm(0x900); // FSTP m80
+    m.fld(0x804);
+    m.bytes({0xd8,0x0d}); m.imm(0x804); // FMUL m32 normal, nothing ahead
+    m.bytes({0xd8,0x0d}); m.imm(0x800); // FMUL m32 denormal, behind it
+    m.bytes({0xdb,0x3d}); m.imm(0x910);
+    m.fld(0x804);
+    m.bytes({0xd8,0x35}); m.imm(0x800); // FDIV m32 denormal, nothing ahead
+    m.bytes({0xdb,0x3d}); m.imm(0x920);
+    m.word(0x810,1); m.word(0x814,0); m.word(0x818,0); // 2^-16445, an extended denormal
+    m.word(0x820,0x71800000);           // 2^100
+    m.bytes({0xdb,0x2d}); m.imm(0x810); // FLD m80
+    m.bytes({0xd8,0x0d}); m.imm(0x820); // FMUL m32 of the denormal register, nothing ahead
+    m.bytes({0xdb,0x3d}); m.imm(0x930);
+    m.bytes({0x9b,0x0f,0x0b});
+    m.run();
+    check(m.word(0x930)==0 && m.word(0x934)==0x80000000 && (m.word(0x938)&0xffff)==0x0026,
+          "a multiply of a denormal register computed the wrong product");
+    check(m.word(0x920)==0 && m.word(0x924)==0xc0000000 && (m.word(0x928)&0xffff)==0x4095,
+          "a divide by a denormal computed the wrong quotient");
+    check(m.word(0x900)==0 && m.word(0x904)==0xc0000000 && (m.word(0x908)&0xffff)==0x3f6b,
+          "a normal multiply behind a denormal one computed the wrong product");
+    check(m.word(0x910)==0 && m.word(0x914)==0x90000000 && (m.word(0x918)&0xffff)==0x3f6d,
+          "a denormal multiply behind a normal one computed the wrong product");
+}
+
 static void check_store_forwarding() {
     for (bool serial : {false,true}) {
         Machine m;
@@ -557,6 +592,7 @@ int main(int argc, char** argv) {
         check_signed_integer_store();
         check_trig_snapshot();
         check_store_forwarding();
+        check_denormal_operands();
         check_compare_and_stack();
         check_quake_mask_precision();
         check_quake_mask_overlap();

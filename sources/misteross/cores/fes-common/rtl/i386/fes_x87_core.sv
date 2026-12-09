@@ -42,9 +42,15 @@
 // SHORT_NORMALIZE: 0 encodes the normalization shift in one stage and
 // applies it in the next. 1 does both in one stage, straight from the
 // captured request, so a result is ready one clock sooner.
+//
+// NORMAL_BYPASS (with SHORT_NORMALIZE): a request whose two significands
+// already have their integer bits needs no shift. When no request is in the
+// capture stage, it goes straight to the normalized stage, one clock sooner
+// again. A request behind a captured one follows it through that stage.
 module fes_x87_core #(
     parameter bit PIPELINED = 1'b1,
-    parameter bit SHORT_NORMALIZE = 1'b0
+    parameter bit SHORT_NORMALIZE = 1'b0,
+    parameter bit NORMAL_BYPASS = 1'b0
 ) (
     input  logic clk, reset, flush,
     // Admission. `ext_ready` is the consumer's own back pressure: the
@@ -73,6 +79,11 @@ module fes_x87_core #(
     logic fast_valid, slow_valid, slow_ready;
     logic accept, is_slow, dispatch_valid, encoded_valid, normalized_valid;
     logic normalized_slow, slow_reserved;
+    if (NORMAL_BYPASS && !SHORT_NORMALIZE) $error("NORMAL_BYPASS needs SHORT_NORMALIZE");
+    // The data takes the bypass whenever the capture stage is empty; only
+    // the valid bits see the request itself.
+    wire bypass_open = NORMAL_BYPASS && !dispatch_valid;
+    wire bypass = bypass_open && accept && req_a[63] && req_b[63];
 
     assign is_slow = req_op == OP_DIV || req_op == OP_SQRT;
     assign normalized_slow = normalized.op == OP_DIV || normalized.op == OP_SQRT;
@@ -108,9 +119,9 @@ module fes_x87_core #(
     request_t aligning;
     logic [5:0] apply_a, apply_b;
     always_comb begin
-        aligning = SHORT_NORMALIZE ? dispatch : encoded;
-        apply_a = SHORT_NORMALIZE ? normalization_shift(dispatch.a[63:0]) : shift_a;
-        apply_b = SHORT_NORMALIZE ? normalization_shift(dispatch.b[63:0]) : shift_b;
+        aligning = bypass_open ? request : SHORT_NORMALIZE ? dispatch : encoded;
+        apply_a = bypass_open ? 6'd0 : SHORT_NORMALIZE ? normalization_shift(dispatch.a[63:0]) : shift_a;
+        apply_b = bypass_open ? 6'd0 : SHORT_NORMALIZE ? normalization_shift(dispatch.b[63:0]) : shift_b;
     end
     always_ff @(posedge clk) begin
         // Isolate virtual/CPU request wiring from unpacking and classification.
@@ -135,9 +146,9 @@ module fes_x87_core #(
             normalized_valid <= 0;
             slow_reserved <= 0;
         end else begin
-            dispatch_valid <= accept;
+            dispatch_valid <= accept && !bypass;
             encoded_valid <= dispatch_valid;
-            normalized_valid <= SHORT_NORMALIZE ? dispatch_valid : encoded_valid;
+            normalized_valid <= bypass || (SHORT_NORMALIZE ? dispatch_valid : encoded_valid);
             if (slow_valid && !fast_valid) slow_reserved <= 0;
             if (accept && is_slow) slow_reserved <= 1;
         end
