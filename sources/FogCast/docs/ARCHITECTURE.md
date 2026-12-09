@@ -5082,6 +5082,19 @@ the kit routes. Older packages keep prelaunch controls and the separate
 host renderer keeps its live routes. The shared wire layout is in
 [mister-packages session display](../../mister-packages/docs/session-display.md).
 
+Admission (`protocol.DevelopmentMediaBinding.MatchesSessionDisplay`, used by
+the target agent and the host) also admits a `fes.computer` generation whose
+observed unit 0 is the Apple II floppy, C64 disk, Atari ST floppy, PC/XT
+floppy, Spectrum tape or the pc386 `fes.media.ata-disk` 1.0, with the same
+plane requirements. The ATA disk is admitted only on `fes.computer` 1.1 and
+only at the size ceiling its active interfaces imply: 128 MiB on DE10, or
+2 GiB when `fes.fabric.de25-ata-paged` 1.0 is active. On DE25 the runtime
+keeps the plane shown while an HPS-window machine such as pc386 runs and
+answers a close (`visible: false`) with `busy`. A pc386 session can return
+input to the machine through the shown surround; with the surround off,
+tenfoot's close is refused and the plane stays uncertain until Stop.
+End-to-end kit evidence for the pc386 overlay is tracked in #104.
+
 The session service records every kit's game, development load, package
 rejection, and recovery state in `plays[target]`. That per-kit record is the
 authority for kit status and lifecycle admission. Scoped Stop and status use
