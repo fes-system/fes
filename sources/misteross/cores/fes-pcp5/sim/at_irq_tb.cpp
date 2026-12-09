@@ -2581,7 +2581,7 @@ void protected_memory_alu() {
 
 enum class PagedAccess { Data, SplitStore, SplitEnvironment, SplitInteger, Fetch, SplitFetch,
                          SplitScalarBts, SplitScalarBtsSib, SplitFpPrefix, SplitFpSib,
-                         MemoryAlu, ReadOnlyMemoryAlu, SplitMemoryAlu };
+                         MemoryAlu, ReadOnlyMemoryAlu, SplitMemoryAlu, PushMemory };
 
 void protected_ea_range_before_page_walk(bool stack) {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
@@ -2768,6 +2768,11 @@ void protected_page_fault(PagedAccess access, bool bounded=false, unsigned hold=
         m.put(0x12c,{0x83,0x05,0xfe,0x3f,0,0,0x05,0xf4}); // ADD dword [3FFEh],5
         m.put_dword(0x3ffc,0x00105555);
         break;
+    case PagedAccess::PushMemory:
+        // The read of a PUSH m faults as a read and leaves ESP.
+        m.put(0x12c,{0xff,0x35,0,0x40,0,0,0xf4}); // PUSH dword [4000h]
+        m.put_dword(0x8000,0x5a5aa5a5);
+        break;
     case PagedAccess::MemoryAlu:
     case PagedAccess::ReadOnlyMemoryAlu:
         // The read of a read-modify-write faults as a write, whether its page
@@ -2871,11 +2876,15 @@ void protected_page_fault(PagedAccess access, bool bounded=false, unsigned hold=
               m.dword(0x3ffc)!=0xdeadbeef && m.dword(0x8000)==0xfeedcafe,
               "FNSTENV did not write each valid field before its page fault");
     m.until([&]{return bool(m.cpu.stopped);});
-    check(m.reg(4)==stack && m.reg(6)==0x4000 && (m.dword(0xa010)&1),
+    check(m.reg(4)==stack-(access==PagedAccess::PushMemory ? 4 : 0) && m.reg(6)==0x4000 && (m.dword(0xa010)&1),
           "IRETD lost ESP or page fault linear address");
     switch (access) {
     case PagedAccess::Data:
         check(m.reg(2)==0xcafef00d && m.cpu.pc==0x132,"faulting load did not restart");
+        break;
+    case PagedAccess::PushMemory:
+        for (unsigned n=0;n<40;++n) m.tick();
+        check(m.dword(0x6ffc)==0x5a5aa5a5 && m.cpu.pc==0x132,"faulting PUSH m did not restart once");
         break;
     case PagedAccess::MemoryAlu:
     case PagedAccess::ReadOnlyMemoryAlu:
@@ -3125,6 +3134,92 @@ void irq_memory_alu_stream(bool paged, unsigned delay) {
     for (unsigned n=0;n<40;++n) m.tick();
     check(m.dword(counter<<8)-count==incs+(at==7),"an interrupted memory ALU loop lost or repeated a store");
 }
+// PUSH m takes two clocks alone in U, as on the Pentium: behind another
+// PUSH m, behind a PUSH whose ESP is still in execute, and addressed by ESP
+// itself. Directly behind MOV ESP it waits a clock for the address, as the
+// Pentium's AGI stall does. An x87 instruction may come directly before or
+// after it. The ESP-addressed operands lie in a line no store of the loop
+// has just written.
+void push_memory_clocks() {
+    constexpr unsigned any=~0u;
+    const std::vector<X87Step> body{
+        {{0xbc,0,0x78,0,0},any,"MOV ESP,7800h"},
+        {{0xff,0x73,0x04},3,"PUSH dword [EBX+4] behind MOV ESP"},
+        {{0xff,0x74,0x24,0x24},2,"PUSH dword [ESP+24h] behind a PUSH m"},
+        {{0x50},any,"PUSH EAX"},
+        {{0xff,0x74,0x24,0x2c},2,"PUSH dword [ESP+2Ch] behind a PUSH"},
+        {{0xd9,0x03},any,"FLD m32"},
+        {{0xff,0x33},any,"PUSH dword [EBX] behind an x87 load"},
+        {{0xd9,0x5b,0x28},any,"FSTP m32 behind a PUSH m"},
+        {{0x5a},any,"POP EDX"}, {{0x89,0x53,0x30},any,"MOV [EBX+30h],EDX"},
+        {{0x5a},any,"POP EDX"}, {{0x89,0x53,0x34},any,"MOV [EBX+34h],EDX"},
+        {{0xc7,0x05,0x20,0x78,0,0,0x44,0x33,0x22,0x11},any,"MOV dword [7820h],11223344h"}};
+    const auto run=x87_run(body);
+    bool exact=true;
+    for (unsigned n=0;n<body.size();++n) if (body[n].clocks!=any && run.clocks[n]!=body[n].clocks) {
+        std::cerr<<"PUSH m clocks: "<<body[n].name<<" took "<<run.clocks[n]<<", expected "<<body[n].clocks<<"\n";
+        exact=false;
+    }
+    std::cerr<<"PUSH m: behind an x87 load "<<run.clocks[6]<<" clocks, FSTP behind it "<<run.clocks[7]<<"\n";
+    check(run.stored[8]==float_bits(1.5f) && run.stored[9]==0x11223344 && run.stored[6]==float_bits(1.5f),
+          "PUSH m loop pushed the wrong values");
+    check(exact,"PUSH m did not take its pinned clocks");
+}
+// Hold drops the announcement of either transfer of a PUSH m. The
+// handshake then carries the same request.
+void push_memory_hold(unsigned at, unsigned length) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000;
+    paged_packet_entry(m,start);
+    put_code(m,start,{0xbb,0x80,0x70,0,0,0xbc,0,0x78,0,0,0xb9,4,0,0,0,0x31,0xf6,  // EBX=7080h ESP=7800h ECX=4 ESI=0
+                      0xff,0x43,0x10,0xff,0x73,0x10,0x5a,0x01,0xd6,0x49,0x75,0xf4,0xf4}); // INC [EBX+10h]; PUSH [EBX+10h]; POP EDX; ADD ESI,EDX; DEC ECX; JNZ; HLT
+    m.until([&]{return m.cpu.pc==start;});
+    for (unsigned clock=0;clock<2000 && !m.cpu.stopped;++clock) {
+        m.cpu.hold=clock>=at && clock<at+length;
+        m.tick();
+    }
+    m.cpu.hold=0;
+    for (unsigned n=0;n<40;++n) m.tick();
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && m.dword(0x7090)==4 && m.reg(6)==10 && m.reg(4)==0x7800,
+          "a held PUSH m lost or repeated a transfer");
+}
+// An interrupt finds a boundary in a loop of PUSH m and POP, wherever in
+// the loop it arrives, and each PUSH m before it stored once.
+void irq_push_memory_stream(bool paged, unsigned delay) {
+    Guest m({0xfb,0x90,0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    const unsigned loop=paged ? 0x3005 : 0x110;
+    if (paged) {
+        paged_packet_entry(m,0x3000);
+        m.put(0x3000,{0xbc,0,0x78,0,0});                         // MOV ESP,7800h
+    } else {
+        m.put(0x200,{23,0,0,3,0,0});
+        m.put(0x308,{0xff,0xff,0,0,0,0x9a,0xcf,0,0xff,0xff,0,0,0,0x92,0xcf,0});
+        m.put(0x100,{0xb8,16,0,0,0,0x8e,0xd8,0x8e,0xc0,0x8e,0xd0,0xbc,0,0x60,0,0}); // ... MOV ESP,6000h
+    }
+    const uint8_t counter=paged ? 0x70 : 0x20;
+    m.put(loop,{0xff,0x35,0,counter,0,0,0x58,0x43,0xeb,0xf6}); // PUSH dword [counter]; POP EAX; INC EBX; JMP loop
+    m.put_dword(counter<<8,0x13572468);
+    m.until([&]{return m.cpu.pc==loop;});
+    const unsigned ebx=m.reg(3), top=m.reg(4);
+    unsigned retired=0;
+    for (unsigned i=0;i<(paged ? 300 : 48)+delay;i++) {
+        m.tick();
+        retired+=m.cpu.retire_count;
+    }
+    check(retired>=8 && !m.cpu.stopped,"PUSH m loop did not run before the request");
+    m.cpu.manual_intr=1;
+    for (unsigned waited=0; !m.cpu.stopped; ++waited) {
+        check(waited<64,"a stream of PUSH m starved the interrupt");
+        m.tick();
+    }
+    const unsigned at=m.cpu.pc-loop;
+    check(m.cpu.stop_reason==3 && !m.cpu.inta_req && !m.cpu.integer_busy && (at==0 || at==6 || at==7 || at==8),
+          "interrupt did not stop a PUSH m loop at an instruction boundary");
+    check(m.reg(4)==top-(at==6 ? 4 : 0) && m.dword(top-4)==0x13572468 && m.reg(3)-ebx>=1 &&
+          (at==0 || at==8 || m.reg(0)==0x13572468 || at==6),
+          "an interrupted PUSH m loop lost or repeated a transfer");
+}
 // Clocks per instruction: a warm 16-pass loop of eight copies, less the empty loop.
 int main() {
     try {
@@ -3167,6 +3262,9 @@ int main() {
         memory_alu_clocks();
         for (unsigned at=0;at<40;++at) for (unsigned length : {1u,2u,3u}) memory_alu_hold(at,length);
         for (bool paged : {false,true}) for (unsigned delay=0;delay<12;++delay) irq_memory_alu_stream(paged,delay);
+        push_memory_clocks();
+        for (unsigned at=0;at<40;++at) for (unsigned length : {1u,2u,3u}) push_memory_hold(at,length);
+        for (bool paged : {false,true}) for (unsigned delay=0;delay<12;++delay) irq_push_memory_stream(paged,delay);
         x87_operand_lines();
         x87_queued_stack();
         x87_queued_kinds();
@@ -3224,11 +3322,12 @@ int main() {
                             PagedAccess::SplitInteger, PagedAccess::Fetch, PagedAccess::SplitFetch,
                             PagedAccess::SplitScalarBts, PagedAccess::SplitScalarBtsSib,
                             PagedAccess::SplitFpPrefix, PagedAccess::SplitFpSib,
-                            PagedAccess::MemoryAlu, PagedAccess::ReadOnlyMemoryAlu, PagedAccess::SplitMemoryAlu})
+                            PagedAccess::MemoryAlu, PagedAccess::ReadOnlyMemoryAlu, PagedAccess::SplitMemoryAlu,
+                            PagedAccess::PushMemory})
             protected_page_fault(access);
         protected_page_fault(PagedAccess::SplitEnvironment,true);
         protected_page_fault(PagedAccess::SplitInteger,true);
-        for (unsigned hold=0;hold<10;++hold) for (auto access : {PagedAccess::MemoryAlu,PagedAccess::SplitMemoryAlu})
+        for (unsigned hold=0;hold<10;++hold) for (auto access : {PagedAccess::MemoryAlu,PagedAccess::SplitMemoryAlu,PagedAccess::PushMemory})
             protected_page_fault(access,false,hold);
         paged_packet_throughput();
         std::cout<<"PASS PCP5 AT IRQ and faults: 8259, protected frames, IRET/EOI, held accesses, flags, and paged restart\n";

@@ -560,6 +560,70 @@ static void fault_ahead_of_refused_head() {
           "a stack limit fault was reported as the refused head behind it");
 }
 
+// PUSH m reads its operand, then stores it four bytes below ESP: alone in U,
+// a read and then a store, the store announced as the read completes. A
+// fault on either transfer leaves ESP and memory as they were, and a PUSH m
+// past the stack limit stops without a transfer.
+static void push_memory() {
+    const Bytes code{0xbc,0,2,0,0, 0xbb,0,1,0,0,           // mov esp,200h / mov ebx,100h
+                     0xff,0x33,                            // push dword [ebx]
+                     0xff,0x74,0x24,0x04,                  // push dword [esp+4]
+                     0xff,0x35,4,1,0,0,                    // push dword [104h]
+                     0x41, 0xff,0x73,0x08, 0x90, 0xf4};    // inc ecx / push dword [ebx+8] / nop
+    Machine m(code);
+    auto put = [&](uint32_t address, uint32_t value) { for (int i=0;i<4;++i) m.mem[address+i]=uint8_t(value>>(8*i)); };
+    auto word = [](Machine& at, unsigned address) { return uint32_t(at.mem[address]|at.mem[address+1]<<8|at.mem[address+2]<<16|at.mem[address+3]<<24); };
+    put(0x100,0x11223344); put(0x104,0x55667788); put(0x108,0x99aabbcc); put(0x200,0xa1b2c3d4);
+    m.step();
+    check(m.cpu.retire_count==2 && m.reg(4)==0x200 && m.reg(3)==0x100, "PUSH m fixture");
+    // Entry, the read, then the store, announced on the clock the read completes.
+    bool store_announced=false;
+    unsigned clocks=0;
+    for (; clocks<8; ++clocks) {
+        m.pair_write=false;
+        m.tick(16,true,false);
+        if (m.pair_write) {
+            check(m.pair_addr==0x1fc && !m.writes, "PUSH m announced its store");
+            store_announced=true;
+        }
+        if (m.cpu.retire_count) break;
+    }
+    check(m.cpu.retire_count==1 && m.cpu.retire_pc0==10 && store_announced && clocks==2 && m.reg(4)==0x1fc &&
+          word(m,0x1fc)==0x11223344 && m.writes==1, "PUSH m alone in U");
+    m.step();
+    check(m.cpu.retire_count==1 && m.cpu.retire_pc0==12 && m.reg(4)==0x1f8 && word(m,0x1f8)==0xa1b2c3d4,
+          "PUSH m addressed by ESP before its own decrement");
+    // A fault on the read leaves everything; so does one on the store.
+    m.step(16,true,true);
+    check(m.cpu.stop_reason==2 && m.cpu.pc==16 && m.reg(4)==0x1f8 && m.writes==2 && !m.cpu.retire_count,
+          "fault of the read of PUSH m");
+    m.resume(16);
+    bool read_done=false;
+    for (unsigned n=0; n<8 && !m.cpu.stopped; ++n) {
+        m.pair_write=false;
+        m.tick(16,true,read_done);
+        if (m.pair_write) read_done=true;
+    }
+    check(m.cpu.stopped && m.cpu.stop_reason==2 && m.cpu.pc==16 && m.reg(4)==0x1f8 && m.writes==2 &&
+          read_done && !m.cpu.retire_count, "fault of the store of PUSH m");
+    m.resume(16); m.step();
+    check(m.cpu.retire_count==1 && m.reg(4)==0x1f4 && word(m,0x1f4)==0x55667788 && m.writes==3, "retry of PUSH m");
+    // Neither an instruction before nor one after pairs with it.
+    m.step();
+    check(m.cpu.retire_count==1 && m.cpu.retire_pc0==22 && m.reg(1)==1, "INC paired with a PUSH m in V");
+    m.step();
+    check(m.cpu.retire_count==1 && m.cpu.retire_pc0==23 && word(m,0x1f0)==0x99aabbcc, "PUSH m paired in U");
+    m.run();
+    check(m.reg(4)==0x1f0 && m.writes==4, "PUSH m sequence");
+    // The stack limit stops a PUSH m before either transfer.
+    Machine wrap({0xbc,2,0,0,0, 0xbb,0,1,0,0, 0xff,0x33, 0xf4});
+    wrap.step();
+    unsigned accesses=0;
+    for (unsigned n=0; n<12 && !wrap.cpu.stopped; ++n) { wrap.tick(16,true,false); if (wrap.cpu.mem_valid) ++accesses; }
+    check(wrap.cpu.stopped && wrap.cpu.stop_reason==2 && wrap.cpu.pc==10 && wrap.reg(4)==2 && !wrap.writes && !accesses && !wrap.cpu.busy,
+          "stack limit of a PUSH m");
+}
+
 int main() {
     try {
         issue_and_flags();
@@ -573,6 +637,7 @@ int main() {
         load_pairs();
         stack_frame_and_indirect_control();
         fault_ahead_of_refused_head();
+        push_memory();
         for (bool overlap : {false,true}) {
             randomized_oracle(false,overlap);
             randomized_oracle(true,overlap);

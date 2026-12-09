@@ -89,6 +89,8 @@ module pcp5_uv #(
         logic writes_reg, memory_left, stack_access, rotate_right;
         // An ALU or INC/DEC memory destination: a read, then a write of the result.
         logic rmw;
+        // PUSH m: a read of the operand, then a store of it four bytes below ESP.
+        logic pushm;
         logic [7:0] reads;
         logic [3:0] cc;
     } decoded_t;
@@ -233,6 +235,15 @@ module pcp5_uv #(
                         d.rmw = mode != 3;
                         d.writes_reg = mode == 3;
                         read_dst = 1;
+                    end else if (op[0] && extension == 6 && mode != 3) begin
+                        // PUSH m reads its operand at the ModR/M address and
+                        // stores it as a PUSH does: two clocks alone in U.
+                        d.supported = 1;
+                        d.pushm = 1;
+                        d.stack_access = 1;
+                        d.store = 1;
+                        has_modrm = 1;
+                        dest_rm = 1;
                     end else if (op[0] && extension == 4) begin
                         d.supported = 1;
                         d.op = JMP_INDIRECT;
@@ -653,11 +664,17 @@ module pcp5_uv #(
     // A read-modify-write reads its operand, holds the result for one clock
     // while it announces the store, and then writes it: three clocks, as on
     // the Pentium. x_gap is the clock between, when it makes no request.
+    // PUSH m announces its store on the clock its read completes and writes
+    // the value read on the next: two clocks, as on the Pentium.
     logic x_gap, x_store;
     logic [31:0] x_rmw_value, x_rmw_flags;
+    wire x_two_step = xu.rmw || xu.pushm;
     wire x_wants = x_mem && !x_gap;
-    wire x_rmw_wait = xu.rmw && !x_store && !(x_wants && mem_ready && mem_fault);
-    wire x_read_back = x_live && xu.rmw && !x_gap && !x_store && x_mem && mem_ready && !mem_fault;
+    // A PUSH m that entered past the stack limit makes no request and faults.
+    wire x_rmw_wait = x_two_step && !x_store && !x_stack_limit && !(x_wants && mem_ready && mem_fault);
+    wire x_read_back = x_live && x_two_step && !x_gap && !x_store && x_mem && mem_ready && !mem_fault;
+    // From registers alone: a PUSH m in execute that has not yet stored.
+    wire x_push_read = x_valid && xu.pushm && !x_store;
     // A reply that answers only the first of two loads retires U. V stays
     // in execute as a packet of its own and asks for its operand.
     wire x_half = x_dual && x_mem && mem_ready && !mem_fault && !mem_pair_done;
@@ -713,7 +730,7 @@ module pcp5_uv #(
         // second four bytes below the first.
         push_pair = u.stack_access && v.stack_access && u.op == MOV && u.store && u.dst != 4 &&
                     ((v.op == MOV && v.store && v.dst != 4) || v.op == CALL_NEAR);
-        pair_eligible = pair_enable && v.supported && !u.rmw && !v.rmw &&
+        pair_eligible = pair_enable && v.supported && !u.rmw && !v.rmw && !u.pushm && !v.pushm &&
                  (!(u.stack_access || v.stack_access) || stack_pair || pop_pair || push_pair) &&
                  !u.word_size &&
                  {1'b0,v.len} <= v_available &&
@@ -728,8 +745,10 @@ module pcp5_uv #(
         stack_issue = u.stack_access || stack_in_v;
         ds = u.stack_access ? u : v;
         // An address may not use a register the packet in execute has yet
-        // to write. Stack adjustments are already in the ESP shadow.
-        reads = (u.memory ? address_reads(u) : 8'd0) | (memory_in_v ? address_reads(v) : 8'd0);
+        // to write. Stack adjustments are already in the ESP shadow. A PUSH m
+        // also takes its store address from ESP.
+        reads = (u.memory ? address_reads(u) | (u.pushm ? 8'h10 : 8'd0) : 8'd0) |
+                (memory_in_v ? address_reads(v) : 8'd0);
         hazard = x_valid && !x_wrong && |(x_writes & reads);
         issue = !reset && !held && !advance_external && !stopped &&
                 {1'b0,u.len} <= insn_count && u.supported && !hazard &&
@@ -793,11 +812,11 @@ module pcp5_uv #(
         xvd = reg_id(xv.dst, xv.byte_size);
         xm = x_memory_in_v ? xv : xu;
         mem_valid = x_live && x_wants;
-        mem_write = mem_valid && (xm.store || x_store);
+        mem_write = mem_valid && ((xm.store && !xm.pushm) || x_store);
         mem_write_intent = mem_valid && xm.rmw && !x_store;
         mem_be = (xm.byte_size || xm.byte_src) ? 4'b0001 :
                  (xm.word_src || xm.word_size) ? 4'b0011 : 4'b1111;
-        mem_addr = x_addr;
+        mem_addr = xu.pushm && x_store ? x_esp : x_addr;
         mem_wdata = x_store ? x_rmw_value : (xu.op == CALL_NEAR || xu.op == CALL_INDIRECT) ? x_vpc :
                     xm.op == CALL_NEAR ? x_next : xm.immediate ? xm.imm :
                     read_reg(xm.src, xm.byte_size);
@@ -841,15 +860,17 @@ module pcp5_uv #(
         // announced as any other, and the announcement is void if the
         // branch resolves against the prediction decode followed. Nothing
         // enters while a read-modify-write is in execute, and its store is
-        // announced from registers on the clock between read and write.
+        // announced from registers on the clock between read and write. A
+        // PUSH m announces its store as its read completes, at the ESP it
+        // leaves, which execute already holds.
         enter_announce = enter && !stack_limit && (u.memory || memory_in_v);
-        announce = enter_announce || (x_live && x_gap);
-        announce_held = x_gap;
+        announce = enter_announce || (x_live && x_gap) || (x_read_back && xu.pushm);
+        announce_held = x_gap || x_push_read;
         announce_void = mispredict;
-        announce_write = x_gap || dm.store;
-        announce_write_intent = !x_gap && u.rmw;
-        announce_addr = x_gap ? x_addr : u.memory ? u_addr : v_addr;
-        announce_be = x_gap ? mem_be : (dm.byte_size || dm.byte_src) ? 4'b0001 :
+        announce_write = announce_held || (dm.store && !dm.pushm);
+        announce_write_intent = !announce_held && u.rmw;
+        announce_addr = x_gap ? x_addr : x_push_read ? x_esp : u.memory ? u_addr : v_addr;
+        announce_be = x_gap ? mem_be : x_push_read ? 4'b1111 : (dm.byte_size || dm.byte_src) ? 4'b0001 :
                       (dm.word_src || dm.word_size) ? 4'b0011 : 4'b1111;
         announce_pair = enter_announce && dual;
         announce_second = push_pair ? u_addr[3:0] - 4'd4 : pop_pair ? u_addr[3:0] + 4'd4 : v_addr[3:0];
@@ -874,8 +895,9 @@ module pcp5_uv #(
                 x_gap <= 0;
                 x_store <= 0;
             end else if (x_read_back) begin
-                x_gap <= 1;
-                x_rmw_value <= ru.value;
+                x_gap <= !xu.pushm;
+                x_store <= xu.pushm;
+                x_rmw_value <= xu.pushm ? mem_rdata : ru.value;
                 x_rmw_flags <= ru.flags;
             end else if (x_gap) begin
                 x_gap <= 0;
@@ -1068,7 +1090,8 @@ module pcp5_u_length (
 
         primary_modrm = (arithmetic && !op[2]) || op[7:2] == 6'h22 ||
                         (op inside {8'h8d,8'hc6,8'hc7,8'hc1,8'hd1,8'h80,8'h81,8'h83,8'h84,8'h85}) ||
-                        (op[7:1] == 7'h7f && (second[5:4] == 0 || (op[0] && second[5:3] == 4))) || test_group;
+                        (op[7:1] == 7'h7f && (second[5:4] == 0 || (op[0] && (second[5:3] == 4 || second[5:3] == 6)))) ||
+                        test_group;
         extended_modrm = escaped && (second inside {8'hb6,8'hb7,8'hbe,8'hbf});
         primary_address = address_shape(second,third);
         extended_address = address_shape(third,fourth);
