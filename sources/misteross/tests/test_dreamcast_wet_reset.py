@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from boards.de25nano.dreamcast import wet_reset as wet
+from boards.de25nano.dreamcast import wet_routes_signoff as routes
 
 
 def table(out, file, fields, rows):
@@ -183,6 +184,97 @@ class DreamcastWetResetTest(unittest.TestCase):
                         wet.inspect(reports)
                 finally:
                     artifact.write_text(original)
+
+    def test_exact_c2cc_pending_source_replicas_require_physical_pin_proof(self):
+        reports = self.root / "c2cc-reports"
+        write_reports(reports)
+        copy = "~DUPLICATE"
+        bridge_idle = wet.W + "|bridge|host_state.IDLE"
+        reply = wet.W + "|bridge|reply_sync[1]"
+        group_active = wet.W + "|group|active"
+        outstanding = wet.W + "|look|outstanding[3]"
+        occupancy = wet.W + "|storeq|occupancy[3]"
+        replacements = {
+            bridge_idle: bridge_idle + copy,
+            reply + copy: reply,
+            group_active + copy: group_active,
+            outstanding: outstanding + copy,
+            occupancy: occupancy + copy,
+        }
+        self.assertEqual(len(wet.PEND_INPUTS_REPLICA_LAYOUT), 21)
+        self.assertEqual(wet.PEND_INPUTS_REPLICA_LAYOUT,
+                         (wet.PEND_INPUTS - replacements.keys()) | set(replacements.values()))
+        self.assertEqual(wet.PEND_NEW_SOURCES, {bridge_idle, outstanding, occupancy})
+
+        alias_file = reports / "endpoint-aliases.tsv"
+        with alias_file.open(newline="") as stream:
+            legacy = list(csv.reader(stream, delimiter="\t"))
+        header, *aliases = legacy
+        for row in aliases:
+            if row[1] in (wet.P, wet.PD) and row[2] == "in":
+                row[3] = replacements.get(row[3], row[3])
+        for node in (wet.P, wet.PD):
+            self.assertEqual({row[3] for row in aliases if row[1:3] == [node, "in"]},
+                             wet.PEND_INPUTS_REPLICA_LAYOUT)
+        table(reports, alias_file.name, header, aliases)
+        with self.assertRaises(ValueError):
+            wet.inspect(reports)  # Exact TimeQuest names without physical debug data are insufficient.
+
+        cmp_rows = []
+        for i, original in enumerate(sorted(wet.PEND_NEW_SOURCES)):
+            for j, name in enumerate((original, original + copy)):
+                n = 2 * i + j
+                cmp_rows.extend((
+                    ["REG", original, name, str(n), "FF", f"FF_X1_Y2_N{n}"],
+                    ["IN", original, name, "0", "CLK", "", "0", "0", "0", "500", "51",
+                     routes.HOLLY_PLL, routes.HOLLY_PLL + "~O_OUT_CLK1"],
+                    ["IN", original, name, "1", "D", "", "0", "0", "0", str(230 + i), "0",
+                     original + "~comb", original + "~comb"],
+                    ["IN", original, name, "2", "ENA", "", "0", "0", "0", str(310 + i), "0",
+                     original + "~enable", original + "~enable"],
+                ))
+
+        proof_table = wet.PENDING_SOURCE_REPORT
+        table(reports, proof_table, None, cmp_rows)
+        proof = wet.inspect(reports)
+        self.assertEqual(proof["pending_source_replicas"], sorted(n + copy for n in wet.PEND_NEW_SOURCES))
+        self.assertEqual((proof["timed_arcs"], proof["endpoint_tension_paths"]), (72, 64))
+
+        bridge_copy = bridge_idle + copy
+        for node in (wet.P, wet.PD):
+            accepted = [wet.P, node, "in", bridge_copy]
+            self.assertIn(accepted, aliases)
+            for name, substitute in (
+                ("one-sided old selection", [[wet.P, node, "in", bridge_idle]]),
+                ("unknown fitted suffix", [[wet.P, node, "in", bridge_copy + "_1"]]),
+                ("missing source", []),
+                ("original and replica", [accepted, [wet.P, node, "in", bridge_idle]]),
+            ):
+                changed = [new for row in aliases for new in (substitute if row == accepted else [row])]
+                table(reports, alias_file.name, header, changed)
+                with self.subTest(pending_node=node, mutation=name), self.assertRaises(ValueError):
+                    wet.inspect(reports)
+        table(reports, alias_file.name, header, aliases)
+
+        for pin, index, changed in (("CLK", 9, "501"), ("D", 9, "99"), ("ENA", 8, "1")):
+            modified = [r[:] for r in cmp_rows]
+            row, = [r for r in modified if r[0] == "IN" and r[2] == bridge_copy and r[4] == pin]
+            row[index] = changed
+            table(reports, proof_table, None, modified)
+            with self.subTest(physical_pin=pin), self.assertRaisesRegex(ValueError, "different physical inputs"):
+                wet.inspect(reports)
+        without_clone = [r for r in cmp_rows if r[2] != bridge_copy]
+        table(reports, proof_table, None, without_clone)
+        with self.assertRaises(ValueError):
+            wet.inspect(reports)
+
+        # Only the exact new cone can carry this additional report.
+        legacy_reports = self.root / "legacy-reports"
+        write_reports(legacy_reports)
+        self.assertNotIn("pending_source_replicas", wet.inspect(legacy_reports))
+        table(legacy_reports, proof_table, None, cmp_rows)
+        with self.assertRaises(ValueError):
+            wet.inspect(legacy_reports)
 
     def test_receipt_rejects_artifact_tool_log_and_command_changes(self):
         self.collect()

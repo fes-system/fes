@@ -9,6 +9,7 @@ from collections import defaultdict
 from decimal import Decimal
 from pathlib import Path
 
+from boards.de25nano.dreamcast import wet_routes_signoff
 from boards.de25nano.scanout import machine_findings
 CORNERS={"Slow fix4 100C Model","Slow fix4 0C Model","Slow fix4a 0C Model","Fast fix4 0C Model"}
 H="dreamcast_guest|fabric_pll|machine_pll_outclk1"
@@ -69,7 +70,10 @@ def rows(path):
 def inspect(out, *, wide_pending=False, wide_layout=None):
     """Check report semantics only. This does not admit a fitted artifact."""
     out = Path(out)
-    must(out.is_dir() and not out.is_symlink() and {p.name for p in out.iterdir()} == report_names(wide_pending),
+    must(out.is_dir() and not out.is_symlink(), "unexpected wet reset evidence inventory")
+    names = {p.name for p in out.iterdir()}
+    pending_sources = PENDING_SOURCE_REPORT in names
+    must(not (wide_pending and pending_sources) and names == report_names(wide_pending, pending_sources),
          "unexpected wet reset evidence inventory")
     expected={}
     data=((A+"|lock_source[0]",A+"|lock_source[1]",H),
@@ -109,7 +113,8 @@ def inspect(out, *, wide_pending=False, wide_layout=None):
     clear_pins = {(source, pin) for source, pin in locations if not pin.endswith("|d")}
     return {"timed_arcs": len(got), "physical_pairs": len(locations),
             "arc_minimum_ns": minima_as_strings(minima),
-            **supplemental(out, clear_pins, wide_pending=wide_pending, wide_layout=wide_layout)}
+            **supplemental(out, clear_pins, wide_pending=wide_pending, wide_layout=wide_layout,
+                           pending_sources=pending_sources)}
 P=W+"|reset_pending"
 PD=P+"~DUPLICATE"
 F=W+"|fab_rst[1]"
@@ -123,7 +128,7 @@ WAVE_CUTS={V+f"[{i}]|clrn" for i in range(2)}
 def contents(p):
     must(p.is_file() and not p.is_symlink(),f"missing/linked {p}")
     return p.read_bytes()
-def supplemental(out, clear_pins, *, wide_pending=False, wide_layout=None):
+def supplemental(out, clear_pins, *, wide_pending=False, wide_layout=None, pending_sources=False):
     wave_fanout = verify_topology(out, clear_pins)
     cut=rows(out/"assertion-cuts.tsv")
     expected={(c,k,source,pin,"0") for c in CORNERS for k in ("recovery","removal")
@@ -163,7 +168,12 @@ def supplemental(out, clear_pins, *, wide_pending=False, wide_layout=None):
         _, _, clear_replica, _ = wide_layout_roles(wide_layout)
         must(has_copy == clear_replica, 'selected pending layout has a different fitted fabric clear role')
     wide_proof = verify_wide_pending(out, edges, layout=wide_layout) if wide_pending else None
-    verify_reset_cones(edges, wide_pending=wide_pending, has_copy=has_copy)
+    verify_reset_cones(edges, wide_pending=wide_pending, has_copy=has_copy, pending_sources=pending_sources)
+    physical_sources = None
+    if pending_sources:
+        path = out/PENDING_SOURCE_REPORT
+        must(path.is_file() and not path.is_symlink(), 'missing or linked pending input replica proof')
+        physical_sources = wet_routes_signoff.inspect_copies(path, PEND_NEW_SOURCES)
     must(edges[WR, "out"] == wave_fanout, "wave release fanout disagrees with tension cone")
     table=rows(out/"endpoint-tension.tsv")
     must(table.pop(0)==["corner","role","direction","kind","source","sink","from_clock","to_clock","slack"],
@@ -185,6 +195,7 @@ def supplemental(out, clear_pins, *, wide_pending=False, wide_layout=None):
     return {"raw_assertion_paths_cut": len(cut), "effective_assertion_exceptions": len(expected_cuts),
             "endpoint_tension_paths": len(seen), "endpoint_minimum_ns": minima_as_strings(minima),
             **({'wave_clear_replica_required': F_COPY} if has_copy else {}),
+            **({'pending_source_replicas': physical_sources} if pending_sources else {}),
             **({"wide_pending_replica": wide_proof} if wide_pending else {})}
 
 G = 'dreamcast_guest|'
@@ -202,6 +213,15 @@ LOGICAL_PEND_INPUTS = {P, F, WR, MPLL + '~c1cntr_reg'} | {G + name for name in (
 PEND_INPUT_COPIES = {P} | {WAVE_REG + name for name in (
     "bridge|reply_sync[1]", "group|active", "loader_owner", "look|outstanding[2]", "storeq|owner.NONE")}
 PEND_INPUTS = (LOGICAL_PEND_INPUTS - PEND_INPUT_COPIES) | {name + "~DUPLICATE" for name in PEND_INPUT_COPIES}
+# Second literal narrow layout. Both pending FFs use the same terminals, but
+# three other logical roots are replicated while reply and group use originals.
+PEND_NEW_SOURCES = {WAVE_REG + name for name in (
+    'bridge|host_state.IDLE', 'look|outstanding[3]', 'storeq|occupancy[3]')}
+PEND_REPLICA_LAYOUT_COPIES = (PEND_INPUT_COPIES - {WAVE_REG + name for name in (
+    'bridge|reply_sync[1]', 'group|active')}) | PEND_NEW_SOURCES
+PEND_INPUTS_REPLICA_LAYOUT = ((LOGICAL_PEND_INPUTS - PEND_REPLICA_LAYOUT_COPIES) |
+                             {name + '~DUPLICATE' for name in PEND_REPLICA_LAYOUT_COPIES})
+PENDING_SOURCE_REPORT = 'pending-source-cmp.tsv'
 WAVE_SECTIONS = tuple(G + p for p in (
     'console|aica|', 'console|boot_loader|', 'console|gdrom|aica_trace|', 'console|hps_boot|',
     'console|machine|', 'console|vram|', 'console|wave_service|', 'memory|loader_jtag|', 'wave_phy|controller|'))
@@ -260,13 +280,14 @@ def verify_topology(out, clear_pins):
     return fanout[WR]
 
 
-def verify_reset_cones(edges, *, wide_pending=False, has_copy=False):
+def verify_reset_cones(edges, *, wide_pending=False, has_copy=False, pending_sources=False):
     if wide_pending:
         must(edges[P, 'in'] == edges[PD, 'in'] and
              {name.removesuffix('~DUPLICATE') for name in edges[P, 'in']} == LOGICAL_PEND_INPUTS,
              'wide reset-pending registered control roles differ')
     else:
-        must(edges[P, 'in'] == edges[PD, 'in'] == PEND_INPUTS,
+        expected = PEND_INPUTS_REPLICA_LAYOUT if pending_sources else PEND_INPUTS
+        must(edges[P, 'in'] == edges[PD, 'in'] == expected,
              'reset-pending copy or registered control roles differ')
         must(edges[PD, 'out'] == {P, PD}, 'reset-pending copy drives unexpected destinations')
     must(edges[WR, 'in'] == {V + '[0]', MPLL + '~pll_ctrl_reg', SDM, 'CLOCK0_50'} and
@@ -586,8 +607,9 @@ def digest(path):
     return hashlib.sha256(contents(path)).hexdigest()
 
 
-def report_names(wide_pending):
-    return REPORTS | ({'cmp.tsv', 'timing.tsv'} if wide_pending else set())
+def report_names(wide_pending, pending_sources=False):
+    return (REPORTS | ({'cmp.tsv', 'timing.tsv'} if wide_pending else set()) |
+            ({PENDING_SOURCE_REPORT} if pending_sources else set()))
 
 
 def command(tool, project_copy, reports, *, wide_pending=False):
@@ -708,7 +730,8 @@ def build_receipt(fit, inputs, argv, output, result, replica):
         "inputs_sha256": inputs,
         "command": argv,
         "native_log_sha256": digest(output / "native.log"),
-        "reports_sha256": {name: digest(reports / name) for name in sorted(report_names(wide))},
+        "reports_sha256": {name: digest(reports / name) for name in sorted(
+            report_names(wide, 'pending_source_replicas' in result))},
         "result": result,
         **({'fabric_clear_replica': replica} if replica else {}),
     }
@@ -717,6 +740,7 @@ def build_receipt(fit, inputs, argv, output, result, replica):
 def input_digests(tool, *, wide_pending=False):
     return {"tool": digest(tool), "collector": digest(HERE / "wet-reset.tcl"),
             "verifier": digest(Path(__file__)),
+            **({"pending_source_verifier": digest(Path(wet_routes_signoff.__file__))} if not wide_pending else {}),
             **({"wide_pending_collector": digest(HERE / "wet-pending-reset.tcl")} if wide_pending else {})}
 
 

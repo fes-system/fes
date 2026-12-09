@@ -154,6 +154,13 @@ if {$fab_copy in [names [get_registers -nowarn "${fab1}*"]]} {lappend fab_family
 # family and its directional timing; the separate CMP role proves the copy.
 set tension [list $pending $pending_copy $w1 $fab1]
 if {$fab_copy in $fab_family} {lappend tension $fab_copy}
+set pending_source_pairs {}
+foreach leaf {{bridge|host_state.IDLE} {look|outstanding[3]} {storeq|occupancy[3]}} {
+    set role "$svc|$leaf"
+    dict set pending_source_pairs $role $role
+    dict set pending_source_pairs "$role~DUPLICATE" $role
+}
+set pending_source_uses {}
 set aliases [open [file join $output endpoint-aliases.tsv] w]
 puts $aliases "role\tregister\tdirection\tterminal"
 foreach {base wanted} [list $pending [list $pending $pending_copy] $w1 [list $w1] $fab1 $fab_family] {
@@ -166,7 +173,13 @@ foreach {base wanted} [list $pending [list $pending $pending_copy] $w1 [list $w1
         set inputs [names [get_fanins $obj]]
         set outputs [names [get_fanouts $obj]]
         if {![llength $inputs] || ![llength $outputs]} {error "missing full terminal topology for $name"}
-        foreach leaf $inputs {puts $aliases [join [list $base $name in $leaf] "\t"]}
+        foreach leaf $inputs {
+            if {$pending_mode eq "" && $base eq $pending && [dict exists $pending_source_pairs $leaf] &&
+                [dict get $pending_source_pairs $leaf] ne $leaf} {
+                dict set pending_source_uses [list $name $leaf] 1
+            }
+            puts $aliases [join [list $base $name in $leaf] "\t"]
+        }
         foreach leaf $outputs {puts $aliases [join [list $base $name out $leaf] "\t"]}
     }
     flush $aliases
@@ -250,6 +263,49 @@ close $tf
 report_exceptions -file [file join $output exceptions.rpt]
 report_sdc -ignored -file [file join $output ignored.rpt]
 delete_timing_netlist
+
+# The TimeQuest terminal census establishes where a replica is used. Do not
+# infer equivalence from its spelling. Read every immediate pin on the six
+# literal ordinary FFs so the verifier can compare drivers and polarity.
+proc pending_atom {atom key} {get_atom_node_info -node $atom -key $key}
+proc pending_pin {atom port dir key} {get_atom_port_info -node $atom -port_id $port -type $dir -key $key}
+proc pending_cmp {output svc pairs} {
+    load_package atoms
+    read_atom_netlist -type cmp
+    set f [open [file join $output pending-source-cmp.tsv] {WRONLY CREAT EXCL}]
+    set seen {}
+    foreach_in_collection atom [get_atom_nodes -matching "$svc|*"] {
+        set name [pending_atom $atom NAME]
+        if {![dict exists $pairs $name]} {continue}
+        if {[dict exists $seen $name]} {error "duplicate pending source $name"}
+        dict set seen $name 1
+        set role [dict get $pairs $name]
+        foreach key {BOOL_FF_IS_BYPASSED BOOL_IS_LATCH BOOL_IS_TRANSPARENT BOOL_IS_TBFF} {
+            if {[pending_atom $atom $key] ne "0"} {error "pending source is not an ordinary active FF: $name"}
+        }
+        puts $f [join [list REG $role $name $atom [pending_atom $atom TYPE] [pending_atom $atom LOCATION]] "\t"]
+        foreach port [get_atom_iports -node $atom] {
+            set pair [pending_pin $atom $port iport fanin]
+            set driver {}; set driver_port {}; set driver_name {}; set signal {}
+            if {[llength $pair] == 2} {
+                lassign $pair driver driver_port
+                set driver_name [pending_atom $driver NAME]
+                set signal [pending_pin $driver $driver_port oport name]
+            } elseif {[llength $pair]} {error "malformed physical pending register driver"}
+            puts $f [join [list IN $role $name $port [pending_pin $atom $port iport type] \
+                [pending_pin $atom $port iport literal_index] [pending_pin $atom $port iport is_logical_gnd] \
+                [pending_pin $atom $port iport is_logical_vcc] [pending_pin $atom $port iport is_inverted] \
+                $driver $driver_port $driver_name $signal] "\t"]
+        }
+    }
+    exactly [lsort [dict keys $seen]] [lsort [dict keys $pairs]] "incomplete pending source physical scope"
+    close $f
+    unload_atom_netlist
+}
+if {[dict size $pending_source_uses]} {
+    exactly [dict size $pending_source_uses] 6 "missing literal replicated input at a pending register"
+    pending_cmp $output $svc $pending_source_pairs
+}
 project_close
 
 if {$pending_mode eq "wide-pending"} {
