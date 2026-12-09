@@ -66,6 +66,12 @@ section is listed only when it has rows; Controllers appears while at least one 
   title) offers Remove; confirming deletes its file from the card (with the
   tracks a cue or gdi sheet names) and its favourite and play history. Core
   titles keep their Remove, which hides the title and keeps its data.
+- **Games from a computer:** on the kit, Storage also shows the address of
+  the kit's games page (`http://<kit address>:8080`) and its six-digit PIN.
+  A browser on the same network opens it, enters the PIN, and can upload
+  games into a system's folder (making the folder if the kit has none),
+  replace or delete a game's file, and remove unused media. Ten wrong PINs
+  make a new PIN; reopen Storage to read it.
 - **About & help:** Versions (the kit software bundle and base image that
   `fes-kit-software` started tenfoot with), Kit ID (`target_id`), Run setup
   again, Diagnostics (Show all cores, DIAGNOSTIC RBF, Release kit) and

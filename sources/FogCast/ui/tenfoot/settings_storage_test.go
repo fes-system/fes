@@ -82,3 +82,43 @@ func TestFormatStorageSize(t *testing.T) {
 		}
 	}
 }
+
+// On the kit, Storage shows the LAN games page's address and PIN when the
+// host serves one, and no row when it answers 404.
+func TestSettingsStorageShowsTheKitGamesPage(t *testing.T) {
+	previous := kitWiredStatus
+	kitWiredStatus = func() string { return "Connected  ·  192.0.2.7" }
+	t.Cleanup(func() { kitWiredStatus = previous })
+	for _, serves := range []bool{true, false} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/api/v1/library/settings":
+				_ = json.NewEncoder(w).Encode(map[string]any{"selected_target": "dev", "targets": []map[string]any{{"name": "dev"}}})
+			case "/api/v1/library/storage":
+				_ = json.NewEncoder(w).Encode(map[string]any{"media_objects": 1, "disk_total_bytes": 1 << 20})
+			case "/api/v1/content-page":
+				if serves {
+					_ = json.NewEncoder(w).Encode(map[string]any{"port": 8080, "pin": "042517"})
+					return
+				}
+				http.NotFound(w, r)
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		app := newTestApp(NewClient(server.URL, server.Client()), 1280, 720, 0)
+		app.SetKitDisplay("fes-kit-test")
+		now := time.Now()
+		app.HandleCommand(CmdSettings, now)
+		focusSettingsRow(t, app, "storage-space", now)
+		waitSnapshot(t, app, func(Snapshot) bool { return storageRow(app, "storage-media") == "1 item  ·  0 bytes" })
+		got := storageRow(app, "storage-page")
+		if serves && got != "http://192.0.2.7:8080  ·  PIN 042517" {
+			t.Fatalf("games page row = %q", got)
+		}
+		if !serves && got != "" {
+			t.Fatalf("games page row without a page = %q", got)
+		}
+		server.Close()
+	}
+}

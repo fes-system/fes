@@ -1,0 +1,610 @@
+package hostapi
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	_ "embed"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"math/big"
+	"net/http"
+	"os"
+	"path"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/fogcast"
+	"github.com/fes-system/fes/sources/software/internal/systems"
+	"github.com/fes-system/fes/sources/software/protocol"
+)
+
+// The content page is a small web page a kit serves on the LAN so a person
+// can add, replace and delete games on the kit's card from a browser. It is
+// for a game console on a home network: a six-digit PIN that the TV shows
+// opens a session cookie, and that is all the protection it has.
+
+//go:embed content_page.html
+var contentPageHTML []byte
+
+const (
+	contentSessionCookie = "fes_content"
+	contentHeader        = "X-FES-Content"
+	contentPINTries      = 10
+	contentSessionTTL    = 12 * time.Hour
+	contentMaxSessions   = 32
+	// contentReserveBytes is left free on the card after an upload, so the
+	// catalog, saves and the host's own state still have room.
+	contentReserveBytes = 64 << 20
+)
+
+// contentPageFailureDelay slows wrong PINs; tests shorten it.
+var contentPageFailureDelay = time.Second
+
+// ContentPageService is what the content page needs from the host.
+type ContentPageService interface {
+	LibrarySettings() fogcast.LibraryConfig
+	PatchLibrarySettings(context.Context, fogcast.LibraryConfigPatch) error
+	Scan(context.Context) (catalog.ScanReport, error)
+	Games(context.Context) ([]catalog.Game, error)
+	Game(context.Context, string) (catalog.Game, error)
+	RemoveScannedGame(context.Context, string) error
+	LibraryStorage(context.Context) (fogcast.LibraryStorage, error)
+	RemoveUnusedMedia(context.Context) (fogcast.UnusedMediaCleanup, error)
+}
+
+// ContentPage holds the PIN and sessions of the kit's LAN content page.
+type ContentPage struct {
+	service ContentPageService
+	// gamesRoot is where a system's new games folder is made when the kit
+	// has none for it yet.
+	gamesRoot string
+	port      int
+
+	mu       sync.Mutex
+	pin      string
+	failures int
+	sessions map[string]time.Time
+	// tries serializes wrong PINs, so the delay applies to all of them.
+	tries sync.Mutex
+
+	scanMu      sync.Mutex
+	scanning    bool
+	scanPending bool
+	scanCtx     context.Context
+}
+
+// NewContentPage makes a content page with a fresh PIN. ctx bounds the
+// library scans it starts after uploads.
+func NewContentPage(ctx context.Context, service ContentPageService, gamesRoot string) (*ContentPage, error) {
+	if service == nil || !filepath.IsAbs(gamesRoot) {
+		return nil, errors.New("content page needs the host service and an absolute games folder")
+	}
+	pin, err := newContentPIN()
+	if err != nil {
+		return nil, err
+	}
+	return &ContentPage{service: service, gamesRoot: filepath.Clean(gamesRoot), pin: pin,
+		sessions: map[string]time.Time{}, scanCtx: ctx}, nil
+}
+
+func newContentPIN() (string, error) {
+	n, err := rand.Int(rand.Reader, big.NewInt(1_000_000))
+	if err != nil {
+		return "", fmt.Errorf("content page PIN: %w", err)
+	}
+	return fmt.Sprintf("%06d", n.Int64()), nil
+}
+
+// SetPort records the port the page is served on. Until it is set the kit's
+// screen is told there is no page.
+func (p *ContentPage) SetPort(port int) {
+	p.mu.Lock()
+	p.port = port
+	p.mu.Unlock()
+}
+
+// ContentPageInfo is what the kit's own screen shows.
+type ContentPageInfo struct {
+	Port int    `json:"port"`
+	PIN  string `json:"pin"`
+}
+
+// LoopbackHandler serves the PIN to the kit's own screen. Mount it only on
+// the loopback API.
+func (p *ContentPage) LoopbackHandler() http.Handler {
+	return noStore(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			writeError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "method not allowed")
+			return
+		}
+		p.mu.Lock()
+		info := ContentPageInfo{Port: p.port, PIN: p.pin}
+		p.mu.Unlock()
+		if info.Port == 0 {
+			writeError(w, http.StatusNotFound, "CONTENT_PAGE_UNAVAILABLE", "the content page is not running")
+			return
+		}
+		writeJSON(w, http.StatusOK, info)
+	}))
+}
+
+// Handler serves the page and its API on the LAN listener.
+func (p *ContentPage) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'")
+		w.Header().Set("X-Frame-Options", "DENY")
+		_, _ = w.Write(contentPageHTML)
+	})
+	mux.HandleFunc("POST /api/login", p.login)
+	mux.HandleFunc("POST /api/logout", p.authorized(p.logout))
+	mux.HandleFunc("GET /api/state", p.authorized(p.state))
+	mux.HandleFunc("PUT /api/upload", p.authorized(p.upload))
+	mux.HandleFunc("DELETE /api/games/{id}", p.authorized(p.deleteGame))
+	mux.HandleFunc("POST /api/cleanup", p.authorized(p.cleanup))
+	return noStore(mux)
+}
+
+// authorized needs a live session cookie and, on every request, the custom
+// header a cross-site form or link cannot send.
+func (p *ContentPage) authorized(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get(contentHeader) != "1" {
+			writeError(w, http.StatusForbidden, "FORBIDDEN", "request is missing the content page header")
+			return
+		}
+		cookie, err := r.Cookie(contentSessionCookie)
+		if err != nil || !p.validSession(cookie.Value) {
+			writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "enter the PIN shown on the TV")
+			return
+		}
+		next(w, r)
+	}
+}
+
+func (p *ContentPage) validSession(token string) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	expires, ok := p.sessions[token]
+	if !ok {
+		return false
+	}
+	if time.Now().After(expires) {
+		delete(p.sessions, token)
+		return false
+	}
+	return true
+}
+
+func (p *ContentPage) login(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get(contentHeader) != "1" {
+		writeError(w, http.StatusForbidden, "FORBIDDEN", "request is missing the content page header")
+		return
+	}
+	var body struct {
+		PIN string `json:"pin"`
+	}
+	if decodeSingleJSON(w, r, &body) != nil {
+		return
+	}
+	p.tries.Lock()
+	defer p.tries.Unlock()
+	p.mu.Lock()
+	ok := len(body.PIN) == len(p.pin) && subtle.ConstantTimeCompare([]byte(body.PIN), []byte(p.pin)) == 1
+	if !ok {
+		p.failures++
+		if p.failures >= contentPINTries {
+			if pin, err := newContentPIN(); err == nil {
+				p.pin = pin
+				p.failures = 0
+			}
+		}
+		p.mu.Unlock()
+		time.Sleep(contentPageFailureDelay)
+		writeError(w, http.StatusUnauthorized, "WRONG_PIN", "that PIN is not the one on the TV")
+		return
+	}
+	p.failures = 0
+	now := time.Now()
+	for token, expires := range p.sessions {
+		if now.After(expires) {
+			delete(p.sessions, token)
+		}
+	}
+	if len(p.sessions) >= contentMaxSessions {
+		var oldest string
+		for token, expires := range p.sessions {
+			if oldest == "" || expires.Before(p.sessions[oldest]) {
+				oldest = token
+			}
+		}
+		delete(p.sessions, oldest)
+	}
+	raw := make([]byte, 32)
+	if _, err := rand.Read(raw); err != nil {
+		p.mu.Unlock()
+		writeError(w, http.StatusInternalServerError, "INTERNAL", "could not start a session")
+		return
+	}
+	token := hex.EncodeToString(raw)
+	p.sessions[token] = now.Add(contentSessionTTL)
+	p.mu.Unlock()
+	http.SetCookie(w, &http.Cookie{Name: contentSessionCookie, Value: token, Path: "/", HttpOnly: true,
+		SameSite: http.SameSiteStrictMode, MaxAge: int(contentSessionTTL / time.Second)})
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (p *ContentPage) logout(w http.ResponseWriter, r *http.Request) {
+	if cookie, err := r.Cookie(contentSessionCookie); err == nil {
+		p.mu.Lock()
+		delete(p.sessions, cookie.Value)
+		p.mu.Unlock()
+	}
+	http.SetCookie(w, &http.Cookie{Name: contentSessionCookie, Value: "", Path: "/", HttpOnly: true,
+		SameSite: http.SameSiteStrictMode, MaxAge: -1})
+	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+type contentSystem struct {
+	ID         protocol.System `json:"id"`
+	Label      string          `json:"label"`
+	Extensions []string        `json:"extensions"`
+	Folder     string          `json:"folder,omitempty"`
+}
+
+type contentGame struct {
+	ID           string          `json:"id"`
+	System       protocol.System `json:"system"`
+	Title        string          `json:"title"`
+	RelativePath string          `json:"relative_path"`
+	Folder       string          `json:"folder"`
+	SizeBytes    int64           `json:"size_bytes"`
+}
+
+type contentState struct {
+	Storage  fogcast.LibraryStorage `json:"storage"`
+	Systems  []contentSystem        `json:"systems"`
+	Games    []contentGame          `json:"games"`
+	Scanning bool                   `json:"scanning"`
+}
+
+func (p *ContentPage) state(w http.ResponseWriter, r *http.Request) {
+	storage, err := p.service.LibraryStorage(r.Context())
+	if err != nil {
+		writeCoreLibraryError(w, err)
+		return
+	}
+	games, err := p.service.Games(r.Context())
+	if err != nil {
+		writeSessionError(w, err)
+		return
+	}
+	roots := map[string]catalog.Root{}
+	folders := map[protocol.System]string{}
+	for _, root := range p.service.LibrarySettings().Libraries {
+		roots[root.ID] = root
+		if _, ok := folders[root.System]; !ok {
+			folders[root.System] = root.Path
+		}
+	}
+	state := contentState{Storage: storage, Systems: []contentSystem{}, Games: []contentGame{}}
+	platforms := catalog.DefaultPlatforms()
+	for _, system := range contentSystems() {
+		platform, _ := platforms.Lookup(system)
+		state.Systems = append(state.Systems, contentSystem{ID: system, Label: platform.Label,
+			Extensions: contentExtensions(platform), Folder: folders[system]})
+	}
+	for _, game := range games {
+		root, ok := roots[game.LibraryID]
+		if !ok || (game.Kind != catalog.SourceKindRaw && game.Kind != catalog.SourceKindZIP) {
+			continue
+		}
+		var size int64
+		if info, err := os.Lstat(filepath.Join(root.Path, filepath.FromSlash(game.RelativePath))); err == nil {
+			size = info.Size()
+		}
+		state.Games = append(state.Games, contentGame{ID: game.ID, System: game.System, Title: game.Title,
+			RelativePath: game.RelativePath, Folder: root.Path, SizeBytes: size})
+	}
+	sort.Slice(state.Games, func(i, j int) bool {
+		if state.Games[i].System != state.Games[j].System {
+			return state.Games[i].System < state.Games[j].System
+		}
+		return strings.ToLower(state.Games[i].Title) < strings.ToLower(state.Games[j].Title)
+	})
+	p.scanMu.Lock()
+	state.Scanning = p.scanning || p.scanPending
+	p.scanMu.Unlock()
+	writeJSON(w, http.StatusOK, state)
+}
+
+// contentSystems are the systems a game file can be added for: every row of
+// the system table with file extensions, in label order.
+func contentSystems() []protocol.System {
+	rows := systems.Rows()
+	sort.Slice(rows, func(i, j int) bool { return rows[i].Label < rows[j].Label })
+	var result []protocol.System
+	for _, row := range rows {
+		if len(row.Extensions) == 0 || row.PlatformID == protocol.SystemPong {
+			continue
+		}
+		result = append(result, row.PlatformID)
+	}
+	return result
+}
+
+// contentExtensions are the file kinds the scanner reads for a platform: its
+// own extensions, ZIP, and for disc systems the track files a sheet names.
+func contentExtensions(platform catalog.Platform) []string {
+	set := map[string]struct{}{".zip": {}}
+	for extension := range platform.Extensions {
+		set[extension] = struct{}{}
+	}
+	_, cue := platform.Extensions[".cue"]
+	_, gdi := platform.Extensions[".gdi"]
+	if cue || gdi {
+		for _, extension := range []string{".bin", ".img", ".iso", ".raw", ".wav"} {
+			set[extension] = struct{}{}
+		}
+	}
+	extensions := make([]string, 0, len(set))
+	for extension := range set {
+		extensions = append(extensions, extension)
+	}
+	sort.Strings(extensions)
+	return extensions
+}
+
+var errContentName = errors.New("content file name is not allowed")
+
+func contentFileName(name string, platform catalog.Platform) (string, error) {
+	if name == "" || len(name) > 200 || strings.ContainsAny(name, "/\\\x00") || strings.HasPrefix(name, ".") ||
+		name != strings.TrimSpace(name) {
+		return "", errContentName
+	}
+	extension := strings.ToLower(path.Ext(name))
+	for _, allowed := range contentExtensions(platform) {
+		if extension == allowed {
+			return name, nil
+		}
+	}
+	return "", errContentName
+}
+
+func (p *ContentPage) upload(w http.ResponseWriter, r *http.Request) {
+	if r.ContentLength <= 0 {
+		writeError(w, http.StatusLengthRequired, "LENGTH_REQUIRED", "upload needs its length")
+		return
+	}
+	query := r.URL.Query()
+	var folder, name string
+	replace := query.Get("replace") == "1"
+	if gameID := query.Get("game"); gameID != "" {
+		// Replace one game's file in place, keeping its name and so its
+		// identity, favourite and play history.
+		var ok bool
+		if folder, name, ok = p.gameFile(r.Context(), gameID); !ok {
+			writeError(w, http.StatusNotFound, "GAME_NOT_FOUND", "that game is no longer on the card; reload")
+			return
+		}
+		if !strings.EqualFold(path.Ext(query.Get("name")), path.Ext(name)) {
+			writeError(w, http.StatusBadRequest, "BAD_NAME", "the new file must be the same kind ("+path.Ext(name)+") as the old one")
+			return
+		}
+		replace = true
+	} else {
+		system := protocol.System(query.Get("system"))
+		allowed := false
+		for _, candidate := range contentSystems() {
+			allowed = allowed || candidate == system
+		}
+		platform, ok := catalog.DefaultPlatforms().Lookup(system)
+		if !allowed || !ok {
+			writeError(w, http.StatusBadRequest, "BAD_REQUEST", "pick a system")
+			return
+		}
+		var err error
+		if name, err = contentFileName(query.Get("name"), platform); err != nil {
+			writeError(w, http.StatusBadRequest, "BAD_NAME", "this file type is not one "+platform.Label+" games use")
+			return
+		}
+		if folder, err = p.systemFolder(r.Context(), system); err != nil {
+			writeError(w, http.StatusInternalServerError, "INTERNAL", "could not make the games folder")
+			return
+		}
+	}
+	if free, ok := contentFreeBytes(folder); ok && r.ContentLength > free-contentReserveBytes {
+		writeError(w, http.StatusInsufficientStorage, "NO_SPACE", "the card does not have room for this file")
+		return
+	}
+	target := filepath.Join(folder, name)
+	if info, err := os.Lstat(target); err == nil {
+		if !replace {
+			writeError(w, http.StatusConflict, "EXISTS", "a file with this name is already on the card")
+			return
+		}
+		if !info.Mode().IsRegular() {
+			writeError(w, http.StatusConflict, "EXISTS", "a folder or link with this name is in the way")
+			return
+		}
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		writeError(w, http.StatusInternalServerError, "INTERNAL", "could not check the games folder")
+		return
+	}
+	if err := writeContentFile(folder, name, http.MaxBytesReader(w, r.Body, r.ContentLength), r.ContentLength, replace); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			writeError(w, http.StatusConflict, "EXISTS", "a file with this name is already on the card")
+			return
+		}
+		writeError(w, http.StatusInternalServerError, "UPLOAD_FAILED", "the upload did not finish; nothing was changed")
+		return
+	}
+	p.requestScan()
+	writeJSON(w, http.StatusOK, map[string]any{"name": name, "replaced": replace})
+}
+
+// gameFile is the folder and file name of a scanned game in a library
+// folder.
+func (p *ContentPage) gameFile(ctx context.Context, gameID string) (string, string, bool) {
+	if protocol.ValidateGameID(gameID) != nil {
+		return "", "", false
+	}
+	game, err := p.service.Game(ctx, gameID)
+	if err != nil || (game.Kind != catalog.SourceKindRaw && game.Kind != catalog.SourceKindZIP) {
+		return "", "", false
+	}
+	relative, err := catalog.NormalizeRelativePath(game.RelativePath)
+	if err != nil {
+		return "", "", false
+	}
+	for _, root := range p.service.LibrarySettings().Libraries {
+		if root.ID == game.LibraryID {
+			full := filepath.Join(root.Path, filepath.FromSlash(relative))
+			return filepath.Dir(full), filepath.Base(full), true
+		}
+	}
+	return "", "", false
+}
+
+// writeContentFile writes a hidden temporary file beside the target and
+// renames it into place only once every byte is on the card, so a broken
+// upload never leaves a half game where the scanner would read it.
+func writeContentFile(folder, name string, body io.Reader, length int64, replace bool) (err error) {
+	temp, err := os.CreateTemp(folder, ".fes-upload-*.part")
+	if err != nil {
+		return err
+	}
+	tempName := temp.Name()
+	defer func() {
+		if err != nil {
+			_ = os.Remove(tempName)
+		}
+	}()
+	written, err := io.Copy(temp, body)
+	if err == nil && written != length {
+		err = io.ErrUnexpectedEOF
+	}
+	if err == nil {
+		err = temp.Sync()
+	}
+	if closeErr := temp.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	if err := os.Chmod(tempName, 0o644); err != nil {
+		return err
+	}
+	target := filepath.Join(folder, name)
+	if replace {
+		return os.Rename(tempName, target)
+	}
+	// Link refuses an existing name, so two uploads of one new name cannot
+	// overwrite each other.
+	if err := os.Link(tempName, target); err != nil {
+		return err
+	}
+	return os.Remove(tempName)
+}
+
+// systemFolder is the folder a system's uploads go to: its first library
+// folder, or a new one under the games folder that it adds to the library.
+func (p *ContentPage) systemFolder(ctx context.Context, system protocol.System) (string, error) {
+	libraries := p.service.LibrarySettings().Libraries
+	ids := map[string]bool{}
+	for _, root := range libraries {
+		if root.System == system {
+			return root.Path, nil
+		}
+		ids[root.ID] = true
+	}
+	folder := filepath.Join(p.gamesRoot, string(system))
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		return "", err
+	}
+	id := string(system) + "-main"
+	for n := 2; ids[id]; n++ {
+		id = string(system) + "-main-" + strconv.Itoa(n)
+	}
+	next := append(libraries, catalog.Root{ID: id, System: system, Path: folder})
+	if err := p.service.PatchLibrarySettings(ctx, fogcast.LibraryConfigPatch{Libraries: &next}); err != nil {
+		return "", err
+	}
+	return folder, nil
+}
+
+func (p *ContentPage) deleteGame(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if protocol.ValidateGameID(id) != nil {
+		writeError(w, http.StatusBadRequest, "BAD_REQUEST", "game ID is invalid")
+		return
+	}
+	if err := p.service.RemoveScannedGame(r.Context(), id); err != nil {
+		var apiErr *protocol.APIError
+		if errors.As(err, &apiErr) {
+			switch apiErr.Code {
+			case protocol.CodeBusy:
+				writeError(w, http.StatusConflict, "BUSY", "this game is being played; stop it first")
+				return
+			case protocol.CodeStaleRevision:
+				writeError(w, http.StatusConflict, "CHANGED", "the file changed since the last scan; reload and retry")
+				return
+			case protocol.CodeUnsupportedOperation:
+				writeError(w, http.StatusBadRequest, "SHARED", "this game shares files with another game")
+				return
+			}
+		}
+		writeSessionError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"game_id": id})
+}
+
+func (p *ContentPage) cleanup(w http.ResponseWriter, r *http.Request) {
+	result, err := p.service.RemoveUnusedMedia(r.Context())
+	if err != nil {
+		writeCoreLibraryError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+// requestScan runs one library scan after an upload. Uploads during a scan
+// ask for one more scan when it ends, so the last file is always picked up.
+func (p *ContentPage) requestScan() {
+	p.scanMu.Lock()
+	defer p.scanMu.Unlock()
+	if p.scanning {
+		p.scanPending = true
+		return
+	}
+	p.scanning = true
+	go p.runScans()
+}
+
+func (p *ContentPage) runScans() {
+	for {
+		if p.scanCtx.Err() == nil {
+			_, _ = p.service.Scan(p.scanCtx)
+		}
+		p.scanMu.Lock()
+		if !p.scanPending || p.scanCtx.Err() != nil {
+			p.scanning, p.scanPending = false, false
+			p.scanMu.Unlock()
+			return
+		}
+		p.scanPending = false
+		p.scanMu.Unlock()
+	}
+}

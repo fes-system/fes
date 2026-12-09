@@ -3364,6 +3364,37 @@ by later imports and the file does not shrink. Tenfoot's Settings → Storage
 calls both routes. Neither is exposed by the paired-launcher or source
 listeners.
 
+### Kit games page
+
+A kit host (`fogcast-kit host`, which adds `-content-listen :8080`) serves a
+small web page on the LAN for adding, replacing and deleting games on the
+card from a browser (`internal/hostapi/content_page.go`, page embedded from
+`content_page.html`). `-content-listen` is refused outside kit mode; if the
+port cannot be bound the host runs on without the page. The page is for a
+game console on a home network, so its protection is proportionate: a
+six-digit PIN from `crypto/rand`, held in memory, opens a 12-hour HttpOnly
+`SameSite=Strict` session cookie, and every API call must also carry the
+`X-FES-Content: 1` header, which a cross-site form or link cannot send. Wrong
+PINs are answered after a one-second delay, one at a time, and ten wrong PINs
+replace the PIN. There is no TLS and no account. The kit's screen reads the
+PIN and port from `GET /api/v1/content-page`, which only the loopback API
+serves; the paired-launcher and source listeners do not.
+
+The page's API: `GET /api/state` (storage as in Library storage, the systems
+a file can be added for with their file types and folder, and the scanned
+games in library folders with their file sizes), `PUT /api/upload`
+(`system` and `name`, optional `replace=1`; or `game` and `name` to replace
+that game's file in place, same extension, so its id, favourite and play
+history stay), `DELETE /api/games/{id}` (the scanned-game removal above) and
+`POST /api/cleanup` (unused-media cleanup). An upload needs a
+`Content-Length` that leaves 64 MiB free on the card, a plain file name with
+one of the system's extensions (or ZIP, or a disc track type for cue/gdi
+systems), and goes to the system's first library folder; a system with none
+gets `/media/fat/games/<system>` and a `<system>-main` library entry. The body
+is written to a hidden `.part` file beside the target, synced, then linked
+(new name; an existing name is refused) or renamed (replace) into place, and
+a library scan follows; uploads during a scan queue one more scan.
+
 ## Persistent kit software releases
 
 The FES base-image `fes-kit-software` supervisor owns the agent, native runtime
