@@ -677,6 +677,47 @@ void paged_pair_behind_mispredict(unsigned pad, unsigned kind) {
           m.dword(0xa020)==0x8003,"a pair behind a mispredicted branch had an effect");
 }
 
+// An instruction the scalar sequencer runs for the fast engine: the fast
+// engine has the next packet in execute three clocks after it retires.
+void paged_scalar_excursion() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000, passes=6;
+    paged_packet_entry(m,start);
+    m.put(start,{0xb9,passes,0,0,0,0xb8,1,0,0,0,         // MOV ECX,passes; MOV EAX,1
+                 0x43,0x42,0xd3,0xe0,0x47,0x45,          // INC EBX; INC EDX; SHL EAX,CL; INC EDI; INC EBP
+                 0x49,0x75,0xf7,0xf4});                  // DEC ECX; JNZ loop; HLT
+    m.until([&]{return m.cpu.pc==start;});
+    std::vector<unsigned> retired_at;
+    for (unsigned clock=0;clock<600 && !m.cpu.stopped;++clock) {
+        m.tick();
+        for (unsigned n=0;n<m.cpu.retire_count;++n) retired_at.push_back(clock);
+    }
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && retired_at.size()==2+7*passes &&
+          m.reg(0)==1u<<(6+5+4+3+2+1) && m.reg(3)==passes,"scalar excursions retired the wrong instructions");
+    const unsigned shift=2+7*3+2;                        // the fourth pass's SHL
+    std::cout<<"scalar excursion: "<<retired_at[shift]-retired_at[shift-1]<<" clock(s) in, "
+             <<retired_at[shift+1]-retired_at[shift]<<" out\n";
+    check(retired_at[shift+1]-retired_at[shift]==4,"the fast engine resumed late after a scalar instruction");
+}
+// The scalar instruction stores into the instruction the fast engine
+// resumes at, through its own address or an alias of its page.
+void paged_scalar_store_ahead(unsigned pad, bool alias) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000;
+    paged_packet_entry(m,start);
+    std::vector<uint8_t> code;
+    for (unsigned n=0;n<pad;++n) code.push_back(0x90);
+    const unsigned field=(alias ? 0x6000 : start)+code.size()+7+1;
+    code.insert(code.end(),{0x83,0x05,uint8_t(field),uint8_t(field>>8),0,0,0x01,   // ADD dword [field],1
+                            0xbb,0x10,0x32,0x54,0x76,0xf4});                        // MOV EBX,76543210h; HLT
+    std::copy(code.begin(),code.end(),m.ram.begin()+start);
+    for (unsigned clock=0;clock<600 && !m.cpu.stopped;++clock) m.tick();
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && m.cpu.pc==start+code.size()-1 && m.reg(3)==0x76543211,
+          "the fast engine resumed at an instruction older than the scalar store into it");
+}
+
 void paged_packet_branch_page_end(bool taken) {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
@@ -2731,6 +2772,8 @@ int main() {
         paged_packet_redirect_crossing();
         paged_target_stores();
         paged_load_behind_branch();
+        paged_scalar_excursion();
+        for (unsigned pad=0;pad<20;++pad) for (bool alias : {false,true}) paged_scalar_store_ahead(pad,alias);
         paged_load_pair_behind_branch();
         for (unsigned pad=0;pad<4;++pad) paged_load_behind_mispredict(pad);
         for (unsigned pad=0;pad<4;++pad) for (unsigned kind=0;kind<5;++kind) paged_pair_behind_mispredict(pad,kind);

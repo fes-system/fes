@@ -79,7 +79,7 @@ module pcp5_system_exec (
     logic [31:0] ds_limit, bounded_offset;
     logic [6:0] bounded_size;
     logic bounded_x87, fp_mem_ss, fp_mem_valid, flat_discard;
-    logic handoff, boot_stop, boot_retire, flat_stop, boot_boundary, fast_fp_busy, wide_operand_active, flat_fp_unavailable;
+    logic handoff, handoff_next, boot_stop, boot_retire, flat_stop, boot_boundary, fast_fp_busy, wide_operand_active, flat_fp_unavailable;
     logic fp_error_pending, flat_fp_error_wait;
     logic [1:0] boot_reason, flat_reason, flat_retire;
     logic gpr_we, flags_we;
@@ -361,9 +361,12 @@ module pcp5_system_exec (
             flat_fault_code <= bounded_operand_fault ? 4'd0 : fault_code;
         end
     end
+    // The fast engine resumes on the clock a reclaimed instruction retires,
+    // rather than a clock later when the scalar sequencer reports it.
+    wire resume = handoff || handoff_next;
     always_ff @(posedge clk) begin
         if (reset || reclaim) flat_active <= 0;
-        else if (handoff) flat_active <= 1;
+        else if (resume) flat_active <= 1;
     end
     always_ff @(posedge clk) begin
         if (reset) begin flat_shadow<=0; flat_stopped<=0; end
@@ -372,7 +375,7 @@ module pcp5_system_exec (
             if (flat_stop && !flat_fp_error_wait) flat_stopped<=1;
         end else begin
             flat_stopped<=0;
-            if (handoff) flat_shadow<=boot_shadow;
+            if (resume) flat_shadow<=boot_shadow;
         end
     end
     assign irq_shadow = flat_active ? flat_shadow && flat_retire==0 : boot_shadow;
@@ -509,7 +512,7 @@ module pcp5_system_exec (
         .mem_valid(boot_mem),.mem_write(boot_store),.mem_write_intent(boot_write_intent),.mem_lock,
         .mem_user(boot_mem_user),.mem_be(boot_be),.mem_span(boot_span),.mem_addr(boot_addr),.mem_wdata(boot_wdata),
         .mem_ready(mem_late_ready),.mem_fault,.mem_rdata(mem_late_rdata),.io_valid,.io_write,.io_port,.io_size,.io_wdata,.io_ready,.io_rdata,
-        .stopped(boot_stop),.boundary(boot_boundary),.stop_reason(boot_reason),.retired(boot_retire),.handoff,.flat_pc(handoff_pc),
+        .stopped(boot_stop),.boundary(boot_boundary),.stop_reason(boot_reason),.retired(boot_retire),.handoff,.handoff_next,.flat_pc(handoff_pc),
         .cs,.ds_sel,.ss_sel,.ip(boot_ip),.cr0,.cr2(),.cr3,.cr4,.tlb_flush,
         .cs_base,.cs_limit,.ds_base,.ds_limit,.bounded_x87,.string_plain,.ss_base(),.ds_full(),.ss_full()
     );
@@ -524,7 +527,7 @@ module pcp5_system_exec (
         .scalar_active(!flat_active),.scalar_read_a(read_a),.scalar_read_b(read_b),
         .scalar_a(operand_a),.scalar_b(operand_b),.scalar_gpr_we(gpr_we),.scalar_flags_we(flags_we),
         .scalar_gpr_addr(write_reg),.scalar_gpr_data(write_data),.scalar_flags_data(write_flags),
-        .redirect_valid(handoff && !flat_active),.redirect_pc(handoff_pc),.insn_bytes(front_bytes),
+        .redirect_valid(resume && !flat_active),.redirect_pc(handoff_pc),.insn_bytes(front_bytes),
         .registered_u_length(front_u_length),.packet_start(flat_start),.packet_finish(flat_finish),
         .packet_pair(flat_pair),.packet_fp(flat_fp),.packet_fp_length(flat_fp_length),
         .registered_fp_geometry(selected_fp_geometry),

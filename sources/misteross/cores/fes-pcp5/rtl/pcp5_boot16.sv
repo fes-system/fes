@@ -256,6 +256,7 @@ module pcp5_boot16 (
     input wire io_ready,
     input wire [31:0] io_rdata,
     output logic stopped, handoff, retired,
+    output wire handoff_next,              // handoff rises on the next clock
     output wire boundary,
     output logic [1:0] stop_reason,
     output wire [31:0] flat_pc,
@@ -502,6 +503,9 @@ module pcp5_boot16 (
                              stack_cursor[15:0]-stack_step : stack_cursor[15:0];
     assign fetch_addr = cs_base + ip;
     assign flat_pc = ip;
+    // A reclaimed instruction has retired at a boundary the fast engine
+    // may resume from. Nothing else is taken on this clock.
+    assign handoff_next = reclaimed && retired && boundary && cr0[0] && accelerate;
 
     function automatic logic [31:0] merge(input logic [31:0] old, val,
                                            input logic byte_mode, high, wide);
@@ -1904,7 +1908,7 @@ module pcp5_boot16 (
 `ifdef PCP5_HIGH_CLOCK
             end
 `endif
-        end else if (reclaimed && retired && boundary && cr0[0] && accelerate) begin
+        end else if (handoff_next) begin
             handoff<=1; reclaimed<=0;
         end else if (irq_enter && boundary) begin
             pending_ip<=ip; int_vector<=irq_vector;
