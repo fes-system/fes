@@ -65,6 +65,7 @@ module pcp5_exec #(
     // mem_pair_done on the reply says mem_second_rdata answers it.
     output logic mem_announce_pair,
     output logic [3:0] mem_announce_second,
+    output logic [31:0] mem_second_wdata,
     input logic mem_pair_done,
     input logic [31:0] mem_second_rdata,
     input logic mem_ready, mem_fault,
@@ -567,7 +568,7 @@ module pcp5_exec #(
         .mem_addr(uv_addr), .mem_wdata(uv_data), .mem_be(uv_be),
         .announce(uv_announce), .announce_write(uv_announce_write),
         .announce_addr(uv_announce_addr), .announce_be(uv_announce_be),
-        .announce_pair(uv_announce_pair), .announce_second(mem_announce_second),
+        .announce_pair(uv_announce_pair), .announce_second(mem_announce_second), .mem_second_wdata,
         .mem_pair_done, .mem_second_rdata,
         .mem_ready(mem_ready && !fp_head && !movs_active && !queue_busy), .mem_fault, .mem_rdata, .stopped(uv_stopped),
         .stop_reason(uv_reason), .retire_count(uv_count), .retire_pc0(uv_pc0), .retire_pc1,

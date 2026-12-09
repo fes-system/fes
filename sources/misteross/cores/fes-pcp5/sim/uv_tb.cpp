@@ -426,6 +426,38 @@ static void stack_pairs() {
     m.step();
     check(m.cpu.retire_count==2 && m.cpu.pc==41 && m.reg(4)==0x2fc && word(m,0x2fc)==40, "CALL paired in V");
 
+    // A PUSH followed by a PUSH or a near CALL stores two dwords of one line.
+    for (auto answers : {Machine::PairAlways, Machine::PairNever}) {
+        Machine p({0xbc,0x30,1,0,0, 0xb8,0x44,0x33,0x22,0x11,   // mov esp,130h / mov eax,11223344h
+                   0x50, 0x68,0x78,0x56,0x34,0x12,              // push eax / push 12345678h
+                   0x50, 0xe8,1,0,0,0, 0xf4,                    // push eax / call
+                   0x50,0x90, 0x50,0x90, 0x50,0x90,             // push eax / nop, three times
+                   0x50, 0x50, 0xf4});                          // push eax, push eax: two lines
+        p.pair_answers=answers;
+        p.step(); p.step();
+        if (answers==Machine::PairAlways) check(p.cpu.retire_count==2 && p.both==1, "PUSHes in one line did not pair");
+        else {
+            check(p.cpu.retire_count==1 && p.reg(4)==0x12c && p.writes==1, "the first PUSH of a half-answered pair");
+            p.step(16,true,true);
+            check(p.cpu.stop_reason==2 && p.cpu.pc==11 && p.reg(4)==0x12c && p.writes==1, "fault of the second PUSH");
+            p.resume(11); p.step();
+        }
+        check(p.reg(4)==0x128 && word(p,0x12c)==0x11223344 && word(p,0x128)==0x12345678 && p.writes==2, "paired PUSHes");
+        p.step();
+        if (answers==Machine::PairNever) p.step();
+        check(p.reg(4)==0x120 && word(p,0x124)==0x11223344 && word(p,0x120)==22 && p.cpu.pc==23 && p.writes==4,
+              "PUSH paired with CALL");
+        p.step(); p.step(); p.step(); p.step();
+        check(p.cpu.retire_count==1 && p.reg(4)==0x110 && p.writes==8, "PUSHes in two lines paired");
+        p.run();
+        check(p.reg(4)==0x10c && word(p,0x110)==0x11223344 && word(p,0x10c)==0x11223344 &&
+              p.both==(answers==Machine::PairAlways ? 2u : 0u), "PUSHes across lines");
+    }
+    // A fault on the reply to two PUSHes stores neither.
+    Machine pf({0xbc,0x30,1,0,0, 0x90, 0x50, 0x53, 0xf4});
+    pf.step(); pf.step(16,true,true);
+    check(pf.cpu.stop_reason==2 && pf.cpu.pc==6 && pf.reg(4)==0x130 && !pf.writes && !pf.cpu.retire_count,
+          "fault of the first PUSH of a pair");
     // A fault in V's stack transfer commits U alone and leaves ESP.
     Machine vf({0xbc,0,3,0,0, 0x90, 0x41, 0x53, 0xf4});
     vf.step(); vf.step(16,true,true);

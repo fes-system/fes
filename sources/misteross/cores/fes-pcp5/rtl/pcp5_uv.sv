@@ -40,11 +40,14 @@ module pcp5_uv #(
     output logic announce, announce_write,
     output logic [31:0] announce_addr,
     output logic [3:0] announce_be,
-    // The announced load has a second in the same sixteen-byte line, at
-    // announce_second. mem_pair_done on the reply says mem_second_rdata
-    // answers it; without that only the first load is answered.
+    // The announced transfer has a second of its kind in the same
+    // sixteen-byte line, at announce_second: a load of any size, or a dword
+    // store of mem_second_wdata. mem_pair_done on the reply says both were
+    // made, the second load returning mem_second_rdata; without it only
+    // the first was.
     output logic announce_pair,
     output logic [3:0] announce_second,
+    output logic [31:0] mem_second_wdata,
     input wire mem_pair_done,
     input wire [31:0] mem_second_rdata,
     output logic stopped,
@@ -606,7 +609,7 @@ module pcp5_uv #(
 
     result_t ru, rv;
     logic issue, pair_eligible, paired, memory_in_v, stack_limit, control, patches_v, hazard;
-    logic stack_pair, stack_in_v, stack_issue, load_pair, one_line, dual, pop_pair, pop_dual, settled;
+    logic stack_pair, stack_in_v, stack_issue, load_pair, one_line, dual, pop_pair, pop_dual, settled, push_pair, push_dual;
     decoded_t ds;
     logic [4:0] v_available;
     logic [2:0] ud, vd, xud, xvd;
@@ -662,12 +665,16 @@ module pcp5_uv #(
         // Two POPs are two such loads, the second four bytes above the first.
         pop_pair = u.stack_access && v.stack_access && u.op == MOV && v.op == MOV && !u.store && !v.store &&
                    u.dst != 4 && v.dst != 4;
+        // A PUSH followed by a PUSH or a near CALL is two dword stores, the
+        // second four bytes below the first.
+        push_pair = u.stack_access && v.stack_access && u.op == MOV && u.store && u.dst != 4 &&
+                    ((v.op == MOV && v.store && v.dst != 4) || v.op == CALL_NEAR);
         pair_eligible = pair_enable && v.supported &&
-                 (!(u.stack_access || v.stack_access) || stack_pair || pop_pair) &&
+                 (!(u.stack_access || v.stack_access) || stack_pair || pop_pair || push_pair) &&
                  !u.word_size &&
                  {1'b0,v.len} <= v_available &&
                  v.op != SHL && v.op != SHR && v.op != SAR && v.op != JMP_INDIRECT &&
-                 (!(u.memory && v.memory) || load_pair || pop_pair) && u.op != JCC && u.op != JMP && u.op != JMP_INDIRECT &&
+                 (!(u.memory && v.memory) || load_pair || pop_pair || push_pair) && u.op != JCC && u.op != JMP && u.op != JMP_INDIRECT &&
                  !(u.writes_reg && (v.reads[ud] || (v.writes_reg && ud == vd))) &&
                  !((v.op == ADC || v.op == SBB) && u.op != MOV && u.op != LEA);
         // A V memory operand requires non-memory U, so U's code-store
@@ -689,10 +696,11 @@ module pcp5_uv #(
                    in_line(u, u_addr[3:0]) && in_line(v, v_addr[3:0]);
         settled = !(x_valid && !x_wrong && (x_predicted || |(x_writes & address_reads(v))));
         pop_dual = pair_eligible && pop_pair && u_addr[3:0] <= 8 && settled;
-        dual = (pair_eligible && load_pair && one_line && settled) || pop_dual;
-        paired = pair_eligible && !patches_v && (!(load_pair || pop_pair) || dual);
+        push_dual = pair_eligible && push_pair && u_addr[3:0] >= 4 && settled && !patches_v;
+        dual = (pair_eligible && load_pair && one_line && settled) || pop_dual || push_dual;
+        paired = pair_eligible && !patches_v && (!(load_pair || pop_pair || push_pair) || dual);
         stack_limit = stack_issue && (u.stack_access ? u_addr : v_addr) > 32'hffff_fffc;
-        stack_next = ds.store ? (u.stack_access ? u_addr : v_addr) :
+        stack_next = ds.store ? (u.stack_access ? u_addr : v_addr) - (push_dual ? 32'd4 : 32'd0) :
                      (u.stack_access ? u_addr : v_addr) + (pop_dual ? 32'd8 : 32'd4) +
                      (u.op == RET_NEAR ? u.imm : 0);
         // Returns and indirect transfers resolve in execute, and pc holds at
@@ -728,6 +736,7 @@ module pcp5_uv #(
         mem_wdata = (xu.op == CALL_NEAR || xu.op == CALL_INDIRECT) ? x_vpc :
                     xm.op == CALL_NEAR ? x_next : xm.immediate ? xm.imm :
                     read_reg(xm.src, xm.byte_size);
+        mem_second_wdata = xv.op == CALL_NEAR ? x_next : xv.immediate ? xv.imm : gpr[xv.src];
         case (xu.op)
             RET_NEAR: resolved = mem_rdata;
             JMP_INDIRECT: resolved = xu.memory ? mem_rdata : gpr[xu.dst];
@@ -770,7 +779,7 @@ module pcp5_uv #(
         announce_be = (dm.byte_size || dm.byte_src) ? 4'b0001 :
                       (dm.word_src || dm.word_size) ? 4'b0011 : 4'b1111;
         announce_pair = announce && dual;
-        announce_second = pop_pair ? u_addr[3:0] + 4'd4 : v_addr[3:0];
+        announce_second = push_pair ? u_addr[3:0] - 4'd4 : pop_pair ? u_addr[3:0] + 4'd4 : v_addr[3:0];
     end
     always_ff @(posedge clk) begin
         retire_count <= 0;
@@ -803,9 +812,9 @@ module pcp5_uv #(
                 end
             end else if (x_live && x_half) begin
                 if (xu.writes_reg) gpr[xud] <= ru.value;
-                // The first of two POPs moves ESP by itself. The shadow
-                // and x_esp already hold where the second leaves it.
-                if (xu.stack_access) gpr[4] <= x_addr + 32'd4;
+                // The first of two stack transfers moves ESP by itself. The
+                // shadow and x_esp already hold where the second leaves it.
+                if (xu.stack_access) gpr[4] <= xu.store ? x_addr : x_addr + 32'd4;
                 eflags <= ru.flags & ~32'h0001_0000;
                 retire_count <= 1;
                 retire_pc0 <= x_pc;
@@ -832,7 +841,7 @@ module pcp5_uv #(
                 xv <= v;
                 x_paired <= paired;
                 x_memory_in_v <= memory_in_v;
-                x_dual <= paired && (load_pair || pop_pair);
+                x_dual <= paired && (load_pair || pop_pair || push_pair);
                 x_second <= announce_second;
                 x_mem <= !stack_limit && (u.memory || memory_in_v);
                 x_stack_limit <= stack_limit;

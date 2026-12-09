@@ -34,6 +34,7 @@ struct Machine {
     unsigned both = 0, halves = 0;
     bool pair_announced = false;
     uint32_t pair_addr = 0, pair_second = 0, pair_seed = 0x2545f491;
+    bool pair_write = false;
 
     explicit Machine(Bytes program = {}, bool pairing = true) : code(std::move(program)) {
         cpu.clk = 0;
@@ -85,12 +86,16 @@ struct Machine {
             }
             if (cpu.mem_write) ++writes;
             if (pair_announced) {
-                check(!cpu.mem_write && cpu.mem_addr == pair_addr, "announced pair of loads was not requested");
+                check(cpu.mem_write == pair_write && cpu.mem_addr == pair_addr, "announced pair was not requested");
                 pair_seed = pair_seed * 1664525u + 1013904223u;
                 if (pair_answers == PairAlways || (pair_answers == PairRandom && (pair_seed >> 16 & 1))) {
                     cpu.mem_pair_done = 1;
-                    for (unsigned i=0; i<4 && (pair_addr&~15u)+pair_second+i < mem.size(); ++i)
-                        cpu.mem_second_rdata |= uint32_t(mem[(pair_addr&~15u)+pair_second+i]) << (8*i);
+                    for (unsigned i=0; i<4 && (pair_addr&~15u)+pair_second+i < mem.size(); ++i) {
+                        uint8_t& byte = mem[(pair_addr&~15u)+pair_second+i];
+                        if (pair_write) byte = cpu.mem_second_wdata >> (8*i);
+                        else cpu.mem_second_rdata |= uint32_t(byte) << (8*i);
+                    }
+                    if (pair_write) ++writes;
                     ++both;
                 } else ++halves;
             }
@@ -100,6 +105,7 @@ struct Machine {
         if (cpu.announce) {
             pair_announced = cpu.announce_pair;
             pair_addr = cpu.announce_addr;
+            pair_write = cpu.announce_write;
             pair_second = cpu.announce_second;
         }
         cpu.clk = 1;
