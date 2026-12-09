@@ -338,12 +338,39 @@ DIRECT_CLEAR_Q = {
 }
 
 
+B99D_WIDE_LAYOUT = 'physical-fabric-clear-direct-arm-partition-v1'
+B99D_WIDE_DRC = (PD, '(85, 26)', '9168', '(101, 20)', '17', '156760', '')
+B99D_WIDE_SITES = {P: 'FF_X85_Y26_N56', PD: 'FF_X85_Y26_N55'}
+B99D_WIDE_LOADS = {
+    P: (1972, '146003cf8df53fbe14c7f7eed88feff969fe18bd39cdac1b8202e8b5e5b5fb7e'),
+    PD: (9232, 'ec735ce4cc35185bf18affc666073b3b692c61bb9025cd14ab1542a6285c821f'),
+}
+B99D_WIDE_ORIGINAL_ONLY = (586, 'ffd980056c33f2380126b9d0a6c8dcdc0161376d2cb8753123b8ba6f0e9a36dc')
+B99D_WIDE_Q = {
+    P: {(G + 'console|aica|i201~0', 'LCELL_COMB', 'DATAB'),
+        (WAVE_REG + 'i14~0', 'LCELL_COMB', 'DATAD')},
+    PD: {(WAVE_REG + 'audio_muted~0', 'LCELL_COMB', 'DATAA'),
+         (WAVE_REG + 'group|i1916~0', 'LCELL_COMB', 'DATAA')},
+}
+# The changed original-only fanout contains AICA ARM synchronous loads.
+# Keep the selected implementation of that guard, and the related wave
+# lookahead source, tied to the exact staged bytes.
+B99D_WIDE_SOURCES = {
+    'cores/fes-common/rtl/sh4/fes_aica_boot_wet.sv':
+        '6072062e70496d092dd060e7144211c90df030b82ac80441041e1a6c7f40e1a5',
+    'boards/de25nano/dreamcast/fes_aica_wave_lookahead.sv':
+        'cf37acd1d54f716d48e7633ca9e99b91b7747eac1fcfd87f409bf62281409a22',
+}
+
+
 def wide_layout_roles(layout):
     """Keep the physical placement and clear topology independent."""
     if layout == REPLICATED_CLEAR_LAYOUT:
         return REPLICATED_CLEAR_LOADS, REPLICATED_CLEAR_Q, True, REPLICATED_CLEAR_DRC[0]
     if layout == DIRECT_CLEAR_LAYOUT:
         return DIRECT_CLEAR_LOADS, DIRECT_CLEAR_Q, False, DIRECT_CLEAR_DRC[1]
+    if layout == B99D_WIDE_LAYOUT:
+        return B99D_WIDE_LOADS, B99D_WIDE_Q, False, B99D_WIDE_DRC[1]
     must(layout is None, 'unreviewed pending reset layout')
     return WIDE_LOADS, WIDE_Q_ROLES, False, None
 
@@ -408,8 +435,14 @@ def wide_cmp(cmp, *, layout=None):
         # Match the advisory to the physical role after proving its FF and Q loads.
         x, y = re.fullmatch(r'FF_X([0-9]+)_Y([0-9]+)_N[0-9]+', ff[PD][2]).groups()
         must(f'({x}, {y})' == advisory_site, 'wide pending placement differs from the native advisory')
+    if layout == B99D_WIDE_LAYOUT:
+        must({n: ff[n][2] for n in ff} == B99D_WIDE_SITES, 'unknown b99d pending pair FF sites')
     must(not truncated,'bounded physical function evidence truncated')
     return {'atoms':ff,'raw_common_input_signature':ni[P],'direct_physical_Q_edges':qe}
+
+
+def wide_terminal_digest(terminals):
+    return len(terminals), hashlib.sha256(('\n'.join(sorted(terminals)) + '\n').encode()).hexdigest()
 
 
 def wide_timing(path, *, layout=None):
@@ -494,12 +527,18 @@ def wide_timing(path, *, layout=None):
          {x.removesuffix('~DUPLICATE') for x in cone[P,'INFAN']}==LOGICAL_PEND_INPUTS,
          'different or unreviewed transitive reset root inventories')
     must(all(not async_terms[n] for n in PENDING_NODES), 'unreviewed asynchronous wide reset pending load')
-    must(cone[P, 'OUTFAN'] - cone[PD, 'OUTFAN'] == ({P, PD} if clear_replica else set()),
-         'wide reset original terminal redistribution differs')
+    original_only = cone[P, 'OUTFAN'] - cone[PD, 'OUTFAN']
+    if layout == B99D_WIDE_LAYOUT:
+        must({P, PD} <= original_only and
+             all(x.startswith(G + 'console|aica|cpu|') for x in original_only - {P, PD}) and
+             wide_terminal_digest(original_only) == B99D_WIDE_ORIGINAL_ONLY,
+             'wide reset original terminal redistribution differs')
+    else:
+        must(original_only == ({P, PD} if clear_replica else set()),
+             'wide reset original terminal redistribution differs')
     for n in PENDING_NODES:
         actual = cone[n, 'OUTFAN']
-        digest = hashlib.sha256(('\n'.join(sorted(actual)) + '\n').encode()).hexdigest()
-        must((len(actual), digest) == loads[n], 'unreviewed complete wide reset terminal inventory')
+        must(wide_terminal_digest(actual) == loads[n], 'unreviewed complete wide reset terminal inventory')
     return {'clock':H,'inputs':sorted(cone[P,'INFAN']),'functional_pin_roots':pin_roles[P],
             'terminal_loads':{n:sorted(cone[n,'OUTFAN']) for n in PENDING_NODES},
             'async_pins':{n:sorted({p for (o,_),z in async_pins.items() if o==n for p in z}) for n in PENDING_NODES},
@@ -573,17 +612,34 @@ def wide_pending_advisory(directory, project_copy, record):
          cols[-1] == 'Waived' and len(relevant) == 1 and len(relevant[0]) == len(cols) and
          relevant[0][-1] == '' and (relevant[0][2] == WIDE_DRC_COUNT or
                                     tuple(relevant[0][1:3]) == REPLICATED_CLEAR_DRC or
-                                    tuple(relevant[0]) == DIRECT_CLEAR_DRC),
+                                    tuple(relevant[0]) in (DIRECT_CLEAR_DRC, B99D_WIDE_DRC)),
          'unreviewed or waived wide reset pending DRC role')
     must(contents(project_copy / PROJECT / WIDE_DRC) == data,
          'wide pending copied DRC differs from selected fit')
     must(record.get('source_inputs', {}).get(WIDE_SVC_SOURCE) == WIDE_SVC_SHA and
          all(digest(root / PROJECT / 'dreamcast/fes_dreamcast_aica_wave_service.sv') == WIDE_SVC_SHA
              for root in (directory, project_copy)), 'changed wide reset pending source function')
-    layout = (DIRECT_CLEAR_LAYOUT if tuple(relevant[0]) == DIRECT_CLEAR_DRC else
-              REPLICATED_CLEAR_LAYOUT if tuple(relevant[0][1:3]) == REPLICATED_CLEAR_DRC else None)
+    reviewed_sources = {}
+    if tuple(relevant[0]) == B99D_WIDE_DRC:
+        from boards.de25nano.dreamcast.wet_pvr_reset import TMC_COLUMNS
+        count = re.findall(r'^; TMC-20602 - [^;]+; Low\s*;\s*(\d+)\s*;\s*(\d+)\s*;', text, re.M)
+        must(cols == TMC_COLUMNS and count == [(str(len(findings)), '0')] and
+             all(len(r) == len(cols) and not r[-1] for r in findings) and
+             len({r[0] for r in findings}) == len(findings),
+             'b99d wide reset needs a complete unwaived TMC inventory')
+        source_inputs = record.get('source_inputs', {})
+        for name, sha in B99D_WIDE_SOURCES.items():
+            must(source_inputs.get(name) == sha and
+                 all(digest(root / PROJECT / 'dreamcast' / Path(name).name) == sha
+                     for root in (directory, project_copy)), 'changed b99d wide reset consumer source')
+        reviewed_sources = {'reviewed_consumer_sources_sha256': B99D_WIDE_SOURCES}
+        layout = B99D_WIDE_LAYOUT
+    else:
+        layout = (DIRECT_CLEAR_LAYOUT if tuple(relevant[0]) == DIRECT_CLEAR_DRC else
+                  REPLICATED_CLEAR_LAYOUT if tuple(relevant[0][1:3]) == REPLICATED_CLEAR_DRC else None)
     return {'row': relevant[0], 'report_sha256': hashlib.sha256(data).hexdigest(),
-            'reviewed_source_sha256': WIDE_SVC_SHA, **({'layout': layout} if layout else {})}
+            'reviewed_source_sha256': WIDE_SVC_SHA, **reviewed_sources,
+            **({'layout': layout} if layout else {})}
 
 
 def selected_fit(directory, project_copy, bindings):

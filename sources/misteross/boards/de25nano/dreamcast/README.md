@@ -226,7 +226,11 @@ clock consumers are timed independently. Both wave-service synchronizers
 require four-corner recovery and removal through their physical clear pins.
 For the reviewed folded controller-ready stage, verify its fitted bypass and
 video reset polarity from a final Verilog export as well as four-corner
-native timing. A new stage or an unreviewed fitted alias still fails signoff.
+native timing. The reviewed physical replica layout also times each active
+copy and its sinks on both related clocks. When fabric release is the
+worst setup peer of the reviewed framebuffer writer captures, a separate
+fitted proof checks the actual address enable path and its directed setup
+and hold at all four corners. A new stage or an unreviewed alias still fails.
 These checks do not replace the common board timing or change the dry
 diagnostic profile. The wet build record binds post-fit checker files and
 receipts without making those files inputs to the hardware BUILD_ID. Older

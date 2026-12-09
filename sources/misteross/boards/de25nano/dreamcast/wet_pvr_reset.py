@@ -279,3 +279,157 @@ def verify(directory, project_copy, output, tool, bindings):
          _bound_inputs(directory,project_copy,tool,bindings)==selected,
          "fitted SOFTRESET evidence changed while verifying")
     return {"policy":POLICY, "receipt_sha256":rec_digest, "advisory":raw, **result}
+
+# One pictured synchronous capture gate on the wet framebuffer writer. The
+# exact CMP cut below was checked against the final fitted Verilog, including
+# the writer-enable and port-done LUTs over all 4,096 cut input combinations.
+# Write validity is reset separately, so a held address need not initialize.
+WRITER_POLICY = "de25-wet-pvr-writer-reset-native-v1"
+WRITER_STEM = G + "console|machine|renderer.framebuffer|write_address"
+WRITER_SOURCE = G + "fabric_reset|sync_regs[1]"
+WRITER_ALIASES = {11: "~DUPLICATE", 13: "~BLOCK_INPUT_MUX_PASSTHROUGH_X69_Y17_N0_I18_dff",
+                  22: "~BLOCK_INPUT_MUX_PASSTHROUGH_X69_Y17_N0_I40_dff"}
+WRITER_TARGETS = {str(i): f"{WRITER_STEM}[{i}]" + WRITER_ALIASES.get(i, "") for i in range(9, 23)}
+WRITER_VIA = {WRITER_TARGETS[str(i)]: f"{WRITER_STEM}[{i}]~.comb" for i in (13, 22)}
+WRITER_REPORTS = {"physical.tsv", "endpoints.tsv", "directed.tsv"} | {
+    f"writer-reset-arc-{i:03d}.rpt" for i in range(112)
+}
+WRITER_PHYSICAL = "0c5b628184e12dcbcbe4051329f9e30bf9ddc3c63d26f5814188d5b2803603b3"
+WRITER_TERMINALS = "3d40feacb43694799f321d0ca5564ee86c3a67cff5ef5d16689332726256fce5"
+WRITER_HOST_SOURCES = {
+    "boards/de25nano/dreamcast/build.py": "ebe2f305ce1c5edb14b5feb85521ddeb2dbb823df7edf019a7150c3f12df9577",
+    "cores/fes-common/rtl/holly/fes_holly_framebuffer.sv": SOURCES["fes_holly_framebuffer"],
+    "cores/fes-common/rtl/sh4/fes_sh4_bram_system.sv": SOURCES["fes_sh4_bram_system"],
+    "cores/fes-common/rtl/sh4/fes_dreamcast_peripheral_bus.sv": "8862071f4d4d0065f6ce3ed63d62a14c1cfe3295b0d3046bf943b1b01507e130",
+}
+
+
+def writer_selection(pvr_rows, *, wet):
+    """Select precisely the newly observed directed setup peers, or none."""
+    if not wet:
+        return set()
+    result = set()
+    raw = set()
+    for row in pvr_rows:
+        need(len(row) == 9, "malformed writer-selection timing row")
+        c, dst, direction, k, src, sink, _, _, _ = row
+        if not (dst.startswith(WRITER_STEM + "[") and direction == "-to" and src == WRITER_SOURCE):
+            continue
+        key = c, dst, direction, k
+        need(key not in raw and dst == sink, "duplicate/detached writer selection")
+        raw.add(key)
+    if raw:
+        result = {(c, n, "-to", "setup") for c in CORNERS for n in WRITER_TARGETS.values()}
+        need(raw == result, "unreviewed framebuffer writer reset shape")
+    return result
+
+
+def writer_input_bindings(directory, tool):
+    project = directory / "combined/hps/project"
+    selected = json.loads((directory.parent / "build-inputs.json").read_bytes())["source_inputs"]
+    need(all(selected.get(n) == h for n, h in WRITER_HOST_SOURCES.items()), "changed writer source contract")
+    sources = {"dreamcast/" + key.rsplit("/", 1)[1]: h for key, h in WRITER_HOST_SOURCES.items() if key.endswith(".sv")}
+    sources["dreamcast/fes_de25_dreamcast_system.sv"] = SOURCES["fes_de25_dreamcast_system"]
+    need(all(sha(project / key) == value for key, value in sources.items()), "changed compiled writer capture or reset wiring")
+    return {"build_record": sha(directory.parent / "build-inputs.json"), "tool": sha(tool),
+            "verifier": sha(Path(__file__)), "collector": sha(HERE / "wet-pvr-reset.tcl"),
+            "staged_sources": sources, "drc": sha(project / DRC)}
+
+
+def fitted_digest(rows):
+    return hashlib.sha256("".join("\t".join(row) + "\n" for row in sorted(rows)).encode()).hexdigest()
+
+
+def writer_physical_digest(path):
+    widths = {"ATOM": 6, "FFKEY": 4, "INPUT": 12, "OUTPUT": 7, "SINK": 8}
+    rows = [line.split("\t") for line in path.read_text().splitlines()]
+    need(all(len(r) == widths.get(r[0], -1) for r in rows), "malformed writer CMP row")
+    atoms = {r[1]: r[2] for r in rows if r[0] == "ATOM"}
+    need(len(atoms) == len(set(atoms.values())) == sum(r[0] == "ATOM" for r in rows) == 37 and
+         all(a.isdecimal() for a in atoms), "unknown or duplicate writer physical atom")
+    hits = dict(atoms)
+    normalized = []
+    for r in rows:
+        kind, atom = r[:2]
+        need(atom in atoms, "unknown writer physical atom ID")
+        body = r[2:]
+        if kind == "ATOM":
+            need(body[0] == atoms[atom], "changed writer physical role")
+        elif kind == "INPUT":
+            peer, peer_name = r[5], r[7]
+            if peer.isdecimal():
+                need(hits.setdefault(peer, peer_name) == peer_name and bool(peer_name),
+                     "inconsistent writer input driver")
+            body = r[2:5] + r[6:]
+        elif kind == "SINK":
+            peer, peer_name = r[3], r[5]
+            need(peer.isdecimal() and hits.setdefault(peer, peer_name) == peer_name and bool(peer_name),
+                 "inconsistent writer output load")
+            body = r[2:3] + r[4:]
+        normalized.append((kind, atoms[atom], *body))
+    need(len(set(normalized)) == len(normalized), "duplicate writer CMP evidence")
+    return fitted_digest(normalized)
+
+
+def inspect_writer(directory):
+    directory = Path(directory)
+    need(directory.is_dir() and not directory.is_symlink() and {p.name for p in directory.iterdir()} == WRITER_REPORTS,
+         "unexpected writer proof inventory")
+    for name in WRITER_REPORTS:
+        path = directory / name
+        need(path.is_file() and not path.is_symlink(), "missing/linked writer evidence")
+    need(writer_physical_digest(directory / "physical.tsv") == WRITER_PHYSICAL,
+         "changed physical writer capture-enable/data cone")
+    endpoints = [tuple(row.split("\t")) for row in (directory / "endpoints.tsv").read_text().splitlines()]
+    need(len(endpoints) == len(set(endpoints)) == 3132 and fitted_digest(endpoints) == WRITER_TERMINALS,
+         "changed writer TimeQuest clock, roots or input terminals")
+    rows = defaultdict(list)
+    widths = {"COUNT": 7, "PATH": 16, "POINT": 4}
+    for line in (directory / "directed.tsv").read_text().splitlines():
+        category, *row = line.split("\t")
+        need(len(row) == widths.get(category, -1), "changed writer timing evidence")
+        rows[category].append(tuple(row))
+    need(rows.keys() == widths.keys() and all(len(r) == len(set(r)) for r in rows.values()),
+         "missing/duplicate writer evidence")
+    points = defaultdict(dict)
+    for f, i, node, kind in rows["POINT"]:
+        need(i.isdecimal() and int(i) not in points[f], "duplicate writer arrival point")
+        points[f][int(i)] = (node, kind)
+    seen, counts, files, minima = set(), set(), set(), {}
+    for c, bit, k, src, dst, pin, fc, tc, slack, launch, latch, arrival, required, mc, exception, file in rows["PATH"]:
+        key = c, bit, k
+        need(key not in seen and c in CORNERS and bit in WRITER_TARGETS and k in {"setup", "hold"} and
+             dst == WRITER_TARGETS[bit] and src == WRITER_SOURCE and fc == tc == BUS, "wrong directed writer timing identity")
+        carrier = WRITER_VIA.get(dst)
+        need(pin == dst + ("|d" if carrier else "|ena") and mc == "1 1 0 0" and
+             exception == "No SDC Exception on Path" and Decimal(latch) - Decimal(launch) == (10 if k == "setup" else 0)
+             and re.fullmatch(r"[+]?[0-9]+(?:\.[0-9]+)?", slack or ""), "changed writer capture pin or timing relationship")
+        need(file in WRITER_REPORTS and file.endswith(".rpt") and file not in files, "unbound writer timing report")
+        value = Decimal(slack)
+        seq = [x for _, x in sorted(points[file].items())]
+        chain = [(src + "|q", "utco"), (WRITER_STEM + "[28]~0|combout", "cell")]
+        if carrier:
+            chain += [(carrier + "|ena", "ic"), (carrier + "|q", "cell")]
+        chain += [(pin, "ic")]
+        need(all(p in seq for p in chain) and [seq.index(p) for p in chain] == sorted(seq.index(p) for p in chain) and
+             sum(t == "utco" for _, t in seq) == 1, "writer timing did not traverse its actual capture enable")
+        text = (directory / file).read_text()
+        matches = list(re.finditer(r"^Path #1: " + k.capitalize() +
+                                   r" slack is ([+-]?[0-9]+(?:\.[0-9]+)?)[ \t]*$", text, re.M))
+        need(len(matches) == 1 and Decimal(matches[0][1]) == value and
+             len(re.findall(r"^Report Timing: Found 1 " + k + r" paths? \(0 violated\)\.", text, re.M)) == 1,
+             "wrong writer detailed path count or slack")
+        header = text[matches[0].end():].split("\n; Statistics", 1)[0]
+        for field, expected in (("From Node", src), ("To Node", dst), ("Launch Clock", fc), ("Latch Clock", tc),
+                                ("Worst-Case Operating Conditions", c), ("SDC Exception", exception),
+                                ("Data Arrival Time", arrival), ("Data Required Time", required), ("Slack", slack)):
+            values = re.findall(r"^;\s*" + re.escape(field) + r"\s*;\s*([^;\n]+?)\s*;", header, re.M)
+            need(values == [expected], "writer detailed timing disagreement: " + field)
+        seen.add(key)
+        files.add(file)
+        minima[k] = min(minima.get(k, value), value)
+        counts.add((c, bit, dst, pin, k, "1", file))
+    need(seen == {(c, i, k) for c in CORNERS for i in WRITER_TARGETS for k in ("setup", "hold")} and
+         counts == set(rows["COUNT"]) and set(points) == files and len(files) == 112, "incomplete writer four-corner grid")
+    return {"policy": WRITER_POLICY, "targets": sorted(WRITER_TARGETS.values()), "paths": len(seen),
+            "minimum_ns": {key: str(value) for key, value in minima.items()}}

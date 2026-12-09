@@ -201,6 +201,186 @@ if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] eq "controller-re
     return
 }
 
+# b99d has one direct stage-1 LAB and six HIPI copies fed by a bypassed
+# carrier. Time every physical copy, separating both related output clocks.
+if {[llength $quartus(args)] == 3 && [lindex $quartus(args) 2] eq "controller-ready-replicas"} {
+    load_package atoms
+    lassign $quartus(args) project out
+    set out [file normalize $out]
+    file mkdir $out
+    foreach n [glob -nocomplain -tails -directory $out * .*] {
+        if {$n ni {. ..}} {error "controller replica report directory must be empty"}
+    }
+    cd $project
+    project_open golden_top -revision golden_top
+    proc row {args} {
+        global f
+        foreach part $args {if {[regexp {[\r\n\t]} $part]} {error "unsafe native field"}}
+        puts $f [join $args \t]
+    }
+    proc cmp_atom {atom key} {get_atom_node_info -node $atom -key $key}
+    proc cmp_pin {atom port side key} {get_atom_port_info -node $atom -port_id $port -type $side -key $key}
+    proc collect_cmp {out} {
+        global f
+        set f [open [file join $out controller-cmp.tsv] {WRONLY CREAT EXCL}]
+        set g {dreamcast_guest|}
+        set base "${g}controller_sync"
+        set release "${g}fabric_reset|sync_regs\[1\]"
+        set video "${g}video_memory_reset~0"
+        set family [list "$base*" "${g}fabric_reset|sync_regs*" "${g}video_memory_reset*"]
+        set pins_to_trace [list "${base}\[1\]~.comb" $video "${video}_Duplicate"]
+        read_atom_netlist -type cmp
+        foreach pat $family {
+            foreach_in_collection atom [get_atom_nodes -matching $pat] {
+                set name [cmp_atom $atom NAME]
+                if {![string match "$base*" $name] && $name ni [list $release "${release}~_wirecell" $video "${video}_Duplicate"]} {
+                    continue
+                }
+                set kind [cmp_atom $atom TYPE]
+                row ATOM $name $kind [cmp_atom $atom LOCATION]
+                if {$kind eq "FF"} {
+                    foreach key {BOOL_FF_IS_BYPASSED BOOL_IS_LATCH BOOL_IS_TRANSPARENT BOOL_IS_TBFF ENUM_PHYS_MODE} {
+                        row KEY $name $key [cmp_atom $atom $key]
+                    }
+                }
+                foreach i [get_atom_iports -node $atom] {
+                    set driver [cmp_pin $atom $i iport fanin]
+                    set source {}; set source_port {}; set source_signal {}
+                    if {[llength $driver] == 2} {
+                        lassign $driver n source_port
+                        set source [cmp_atom $n NAME]
+                        set source_signal [cmp_pin $n $source_port oport name]
+                    } elseif {[llength $driver]} {error "unexpected fitted input driver"}
+                    row INPUT $name $i [cmp_pin $atom $i iport type] $source $source_port $source_signal \
+                        [cmp_pin $atom $i iport is_inverted] [cmp_pin $atom $i iport is_logical_gnd] [cmp_pin $atom $i iport is_logical_vcc]
+                }
+                foreach o [get_atom_oports -node $atom] {
+                    set mask {}
+                    catch {set mask [cmp_pin $atom $o oport lutmask]}
+                    set sinks [cmp_pin $atom $o oport fanout]
+                    row OUTPUT $name $o [cmp_pin $atom $o oport type] [cmp_pin $atom $o oport name] $mask [llength $sinks]
+                    if {$name ni $pins_to_trace} {continue}
+                    foreach sink $sinks {
+                        if {[llength $sink] != 2} {error "unexpected fitted output load"}
+                        lassign $sink n i
+                        row SINK $name $o $i [cmp_atom $n NAME] [cmp_atom $n TYPE] [cmp_pin $n $i iport type]
+                    }
+                }
+            }
+        }
+        unload_atom_netlist
+        close $f
+    }
+    collect_cmp $out
+    create_timing_netlist
+    read_sdc
+    update_timing_netlist
+    set f [open [file join $out controller-grid.tsv] {WRONLY CREAT EXCL}]
+    fconfigure $f -buffering line
+    proc nm {object} {get_node_info -name $object}
+    proc find {kind name} {
+        if {$kind eq "pin"} {
+            set coll [get_pins -compatibility_mode -nocase -nowarn $name]
+        } else {
+            set coll [get_registers -nowarn $name]
+        }
+        set found {}
+        foreach_in_collection n $coll {if {[nm $n] eq $name} {lappend found $n}}
+        if {[llength $found] != 1} {error "ambiguous or missing exact $kind $name"}
+        return [lindex $found 0]
+    }
+    proc by_clock {node} {
+        set result {}
+        foreach_in_collection c [get_clocks -nowarn -of_objects $node] {
+            lappend result [get_clock_info -name $c]
+        }
+        return [lsort -unique $result]
+    }
+    proc one_path {out corner root role domain setup index args} {
+        set opts [list -$setup -npaths 1 {*}$args]
+        set paths [get_timing_paths {*}$opts]
+        if {[get_collection_size $paths] != 1} {error "missing $corner $root $role $domain $setup"}
+        set file [format "path-%03d.rpt" $index]
+        report_timing {*}$opts -detail full_path -file [file join $out $file]
+        foreach_in_collection p $paths {
+            set fc [get_clock_info -name [get_path_info -from_clock $p]]
+            set tc [get_clock_info -name [get_path_info -to_clock $p]]
+            set mc {}
+            foreach k {setup_start_multicycle setup_end_multicycle hold_start_multicycle hold_end_multicycle} {
+                lappend mc [get_path_info -$k $p]
+            }
+            row PATH $corner $root $role $domain $setup [nm [get_path_info -from $p]] [nm [get_path_info -to $p]] \
+                $fc $tc [get_path_info -launch_time $p] [get_path_info -latch_time $p] \
+                [get_path_info -from_clock_is_inverted $p] [get_path_info -to_clock_is_inverted $p] \
+                $mc [get_path_info -slack $p] $file
+            set i 0
+            foreach_in_collection point [get_path_info -arrival_points $p] {
+                set n [get_point_info -node $point]
+                if {$n eq ""} continue
+                row POINT $file $i [nm $n] [get_point_info -type $point] [get_point_info -location $point]
+                incr i
+            }
+        }
+    }
+    set base {dreamcast_guest|controller_sync[1]}
+    set stage {dreamcast_guest|controller_sync[0]}
+    set release {dreamcast_guest|fabric_reset|sync_regs[1]}
+    set clock100 {dreamcast_guest|fabric_pll|machine_pll_outclk1}
+    set clock200 {dreamcast_guest|fabric_pll|machine_pll_outclk0}
+    set stage_reg [find reg $stage]
+    set release_reg [find reg $release]
+    set roots {}
+    foreach suffix {DUPLICATE C4_X64_Y17_N0_I17_dff C4_X64_Y26_N0_I18_dff BLOCK_INPUT_MUX_PASSTHROUGH_X64_Y25_N0_I15_dff BLOCK_INPUT_MUX_PASSTHROUGH_X64_Y25_N0_I69_dff R6_X53_Y25_N0_I19_dff R6_X65_Y21_N0_I9_dff} {
+        set root "$base~$suffix"
+        dict set roots $root [find reg $root]
+    }
+    set asyncpins [get_pins -compatibility_mode -nocase -nowarn {*|clrn *|prn *|aclr *|aset *|aload *|asdata}]
+    if {![get_collection_size $asyncpins]} {error "empty async pin census"}
+    set domains {}
+    dict for {root reg} $roots {
+        set names [get_fanouts $reg]
+        row QCOUNT $root [get_collection_size $names]
+        row ASYNC $root [get_collection_size [get_fanouts -through $asyncpins $reg]]
+        foreach_in_collection n $names {
+            set c [by_clock $n]
+            if {[llength $c] != 1 || $c ni [list $clock100 $clock200]} {error "unexpected fanout clock $root $c"}
+            row Q $root [nm $n] $c
+            dict incr domains $root,$c
+        }
+    }
+    set i 0
+    foreach_in_collection c [get_available_operating_conditions] {
+        set_operating_conditions $c
+        update_timing_netlist
+        set corner [get_operating_conditions_info -display_name $c]
+        row CORNER $corner
+        dict for {root reg} $roots {
+            set d [find pin "$root|d"]
+            if {$root eq "$base~DUPLICATE"} {
+                set clear [find pin "$root|sclr"]
+            } else {
+                set clear $d
+            }
+            foreach k {setup hold} {
+                one_path $out $corner $root data $clock100 $k $i -from $stage_reg -to $d
+                incr i
+                one_path $out $corner $root reset $clock100 $k $i -from $release_reg -to $clear
+                incr i
+                foreach cd [list $clock100 $clock200] {
+                    if {![dict exists $domains $root,$cd]} continue
+                    one_path $out $corner $root out $cd $k $i -from $reg -to_clock $cd
+                    incr i
+                }
+            }
+        }
+    }
+    row TOTAL $i
+    close $f
+    delete_timing_netlist
+    project_close
+    return
+}
+
 cd [lindex $quartus(args) 0]
 set output [lindex $quartus(args) 1]
 project_open golden_top

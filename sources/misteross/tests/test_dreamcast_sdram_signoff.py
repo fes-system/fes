@@ -544,6 +544,37 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
             with self.assertRaisesRegex(BuildError, 'leaves the Holly machine'):
                 signoff.verify_pvr_tension(reports, [target])
 
+    def test_writer_reset_only_admits_proved_direction_and_exact_fitted_targets(self):
+        w = signoff.wet_pvr_reset
+        targets = set(w.WRITER_TARGETS.values())
+        peer = signoff.PVR_MACHINE + 'renderer.framebuffer|first_address[9]'
+        b = signoff.BUS
+        rows = []
+        for corner in MODELS:
+            for dest in targets:
+                for kind in ('setup', 'hold'):
+                    source = w.WRITER_SOURCE if kind == 'setup' else peer
+                    rows.append((corner, dest, '-to', kind, source, dest, '0.184', b, b))
+                    rows.append((corner, dest, '-from', kind, dest, peer, '0.300', b, b))
+        selection = w.writer_selection(rows, wet=True)
+        self.assertEqual(len(selection), 56)
+        self.assertEqual(w.writer_selection(rows, wet=False), set())
+        for raw in (rows[1:], rows + [rows[0]], [(*rows[0][:3], 'hold', *rows[0][4:]), *rows[1:]]):
+            with self.assertRaises(ValueError):
+                w.writer_selection(raw, wet=True)
+        with tempfile.TemporaryDirectory() as temp:
+            report = Path(temp) / 'pvr-tension.tsv'
+            data = ''.join('\t'.join(row) + '\n' for row in rows)
+            report.write_text(data)
+            with self.assertRaisesRegex(BuildError, 'leaves the Holly machine'):
+                signoff.verify_pvr_tension(report.parent, targets, wet=True)
+            self.assertEqual(signoff.verify_pvr_tension(report.parent, targets, wet=True, writer_reset=selection),
+                             dict.fromkeys(targets, '0.184'))
+            for damaged in (data.replace('\t0.184\t', '\t-0.184\t', 1), data.replace('\t' + b + '\t', '\tforeign\t', 1)):
+                report.write_text(damaged)
+                with self.assertRaises(BuildError):
+                    signoff.verify_pvr_tension(report.parent, targets, wet=True, writer_reset=selection)
+
     def test_texture_source_still_matches_the_divider_review(self):
         source = (Path(__file__).resolve().parents[1] /
                   'cores/fes-common/rtl/holly/fes_holly_texture.sv')

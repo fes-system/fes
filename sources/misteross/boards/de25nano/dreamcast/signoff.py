@@ -927,7 +927,8 @@ def verify_fitted_connections(reports, endpoints, mux_grants, trace_buses=(), *,
     return links, trace_pairs, verify_channel_owner(neighbors, endpoints)
 
 
-def verify_pvr_tension(reports, endpoints, mux_grants=None, c2_links=(), connections=(), owner_copy=False, *, wet=False):
+def verify_pvr_tension(reports, endpoints, mux_grants=None, c2_links=(), connections=(), owner_copy=False, *,
+                       wet=False, writer_reset=()):
     # Each fitted advisory must have setup and hold in both directions at
     # every corner. The only other clock pair is the related SH-4 issue
     # clock into the named bus-side DMA captures. Never accept a cut or
@@ -942,6 +943,7 @@ def verify_pvr_tension(reports, endpoints, mux_grants=None, c2_links=(), connect
     mux_grants = mux_grants or {}
     used_c2_links = set()
     used_connections = set()
+    used_writer = set()
     minimum = {}
     pvr_pairs = pvr_connections(wet)
     for line in (reports / 'pvr-tension.tsv').read_text().splitlines():
@@ -966,7 +968,12 @@ def verify_pvr_tension(reports, endpoints, mux_grants=None, c2_links=(), connect
         if proved_connection:
             require(same_bus, 'reviewed PVR connection leaves the Holly clock')
             used_connections.add(link)
-        if target in local and not proved_connection:
+        if key in writer_reset:
+            require(wet and same_bus and target in local and direction == '-to' and kind == 'setup' and
+                    source == wet_pvr_reset.WRITER_SOURCE and target in wet_pvr_reset.WRITER_TARGETS.values(),
+                    'framebuffer writer proof does not match the reviewed setup peer')
+            used_writer.add(key)
+        elif target in local and not proved_connection:
             require(same_bus and pvr_local_peer(target, peer, direction),
                     'PVR grant or framebuffer address path leaves the Holly machine')
         transfer = CHANNEL_OWNER if owner_copy and target == CHANNEL_OWNER_COPY else target
@@ -985,6 +992,7 @@ def verify_pvr_tension(reports, endpoints, mux_grants=None, c2_links=(), connect
     require(not expected, 'missing fitted PVR bus paths')
     require(used_connections == set(connections), 'fitted PVR connection has no matching worst-path report')
     require(used_c2_links == set(c2_links), 'fitted C2 cone has no matching timed path')
+    require(used_writer == set(writer_reset), 'fitted writer proof has no matching worst-path report')
     return {name: str(slack) for name, slack in minimum.items()}
 
 
@@ -1421,7 +1429,9 @@ class ControllerPhysicalProof:
         decorated = named - {cls.BASE, cls.BASE + "~DUPLICATE"}
         if not decorated:
             return None
-        cls.need(decorated == {cls.ALIAS}, "unknown controller fitted alias")
+        replicas = ControllerReplicaPhysicalProof
+        replica_aliases = {r[0] for r in replicas.DRC_ROWS} - {replicas.LAB}
+        cls.need(decorated in ({cls.ALIAS}, replica_aliases), "unknown controller fitted alias")
         counts = re.findall(r"^; TMC-20602 - [^;]+; Low\s*;\s*(\d+)\s*;\s*(\d+)\s*;", text, re.M)
         cls.need(len(counts) == 1 and counts[0][1] == "0" and counts[0][0] != "0",
                  "malformed or waived native DRC inventory")
@@ -1430,6 +1440,8 @@ class ControllerPhysicalProof:
                  and all(len(x) == len(columns) for x in rows) and len({r[0] for r in rows}) == len(rows)
                  and all(not row[-1] for row in rows), "malformed or waived native DRC inventory")
         related = [row for row in rows if row[0].startswith(cls.BASE)]
+        if decorated == replica_aliases:
+            return replicas.selection(related)
         expected = {(cls.BASE, "(72, 25)", "37622", "(62, 24)", "35", "1344088", ""),
                     (cls.ALIAS, "(72, 25)", str(cls.LOADS[0]), "(67, 20)", "18", "115803", "")}
         cls.need(len(related) == 2 and {tuple(row) for row in related} == expected,
@@ -1855,6 +1867,406 @@ class ControllerFunctionalProof:
                 "reset_establishment_cases": 32, "transition_table_sha256": cls._canonical_digest(rows)}
 
 
+class ControllerReplicaFunctionalProof(ControllerFunctionalProof):
+    """Functional proof for the explicit b99d seven-copy fitted layout."""
+
+    POLICY = "de25-wet-controller-b99d-functional-v1"
+    CONE_SHA = "75196575549f104315353d7231224ec3ef8775b8442c2af5bd4a76abb51a1a42"
+
+    @staticmethod
+    def _roles():
+        from types import SimpleNamespace
+        G = ControllerFunctionalProof.G
+        C0, C1 = ControllerFunctionalProof.C0, ControllerFunctionalProof.C1
+        RELEASE = ControllerFunctionalProof.RELEASE
+        WIRE, VIDEO = ControllerFunctionalProof.WIRE, ControllerFunctionalProof.VIDEO
+        CARRIER = C1 + "~.comb"
+        LAB = C1 + "~DUPLICATE"
+        RESET_HIPI = C1 + "~R6_X65_Y21_N0_I9_dff"
+        VIDEO_CLEAR = VIDEO + "_Duplicate"
+        TERMINAL = ControllerFunctionalProof.TERMINAL
+        READY_IN = G + "memory|emif_lpddr4b|emif_qsys_emif_ddr4a_0|emif_arch_top|arch_emif_0.arch0_1ch_per_io.arch_0|lock_sync_inst|dreg[1]"
+        FABRIC_CLOCK = ControllerFunctionalProof.CLOCK
+        BYPASS_Q = CARRIER + "_q"
+        HIPI = tuple(C1 + "~" + role + "_dff" for role in (
+            "C4_X64_Y17_N0_I17", "C4_X64_Y26_N0_I18",
+            "BLOCK_INPUT_MUX_PASSTHROUGH_X64_Y25_N0_I15",
+            "BLOCK_INPUT_MUX_PASSTHROUGH_X64_Y25_N0_I69",
+            "R6_X53_Y25_N0_I19", "R6_X65_Y21_N0_I9",
+        ))
+        ACTIVE = (LAB, *HIPI)
+        FFS = (C0, CARRIER, *ACTIVE)
+        Q = {name: name if name == C0 else name + "_q" for name in FFS}
+        LUTS = (WIRE, VIDEO, VIDEO_CLEAR, TERMINAL)
+        WIRE_Q = WIRE + "_combout"
+        VID_Q = VIDEO + "_combout"
+        VCLEAR_Q = VIDEO_CLEAR + "_combout"
+        SAFE_FF = {"aload": "gnd", "asdata": "vcc", "clk": FABRIC_CLOCK, "clrn": "vcc",
+                   "devclrn": "devclrn", "devpor": "devpor", "ena": "vcc", "sclr1": "gnd", "sload": "gnd"}
+        D_AND_CLEAR = {C0: (READY_IN, WIRE_Q), LAB: (C0, WIRE_Q), CARRIER: (C0, WIRE_Q),
+                       **{name: (BYPASS_Q, "gnd") for name in HIPI}}
+        REQUIRED = set((*FFS, RELEASE, *LUTS))
+        PROTECTED_NODES = set(Q.values()) | {RELEASE, WIRE_Q, VID_Q, VCLEAR_Q, TERMINAL + "~combout"}
+        DRIVERS = {
+            **{out: (name, "q") for name, out in Q.items()},
+            RELEASE: (RELEASE, "q"),
+            **{out: (name, "combout") for name, out in zip(LUTS, (WIRE_Q, VID_Q, VCLEAR_Q, TERMINAL + "~combout"))},
+        }
+        return SimpleNamespace(
+            G=G, C0=C0, RELEASE=RELEASE, WIRE=WIRE, VIDEO=VIDEO, CARRIER=CARRIER, LAB=LAB,
+            RESET_HIPI=RESET_HIPI, VIDEO_CLEAR=VIDEO_CLEAR, TERMINAL=TERMINAL,
+            READY_IN=READY_IN, BYPASS_Q=BYPASS_Q, HIPI=HIPI, ACTIVE=ACTIVE, FFS=FFS,
+            Q=Q, LUTS=LUTS, WIRE_Q=WIRE_Q, VID_Q=VID_Q, VCLEAR_Q=VCLEAR_Q,
+            SAFE_FF=SAFE_FF, D_AND_CLEAR=D_AND_CLEAR, REQUIRED=REQUIRED,
+            PROTECTED_NODES=PROTECTED_NODES, DRIVERS=DRIVERS,
+        )
+
+    @classmethod
+    def _sections(cls, vo):
+        from collections import defaultdict
+        roles = cls._roles()
+        protected = {name.encode(): name for name in roles.PROTECTED_NODES}
+        protected_prefix = re.compile(rb"\\(?:" + b"|".join(map(re.escape, protected)) + rb")(?:\s*\[\d+\])?(?=[\s\W]|$)")
+        # A vector index in the VO can be separated from its escaped scalar prefix.
+        refs = re.compile(rb"^\.([a-z0-9_]+)\(\s*(~?)\\([^\s()]+)\s+(\[\d+\])?\s*\)\s*[,)]")
+        start = re.compile(rb"(tennm_ff|tennm_lcell_comb)\s*#\(\s*$")
+        named = re.compile(rb"\\(\S+)\s+\(\s*$")
+        drivers, uses, cells = {}, defaultdict(list), {}
+        prefix, assignment = [], b""
+        current = active = None
+        h, size = hashlib.sha256(), 0
+        with ControllerFunctionalProof._open(Path(vo)) as stream:
+            for index, raw in enumerate(iter(lambda: stream.readline(1 << 20), b""), 1):
+                cls._need(len(raw) < 1 << 20, "overlong VO line")
+                h.update(raw)
+                size += len(raw)
+                line = raw.split(b"//", 1)[0].strip()
+                if assignment or line.startswith((b"assign ", b"defparam ")):
+                    assignment += b" " + line
+                    cls._need(len(assignment) < 1 << 20, "overlong VO assignment")
+                    if b";" in line:
+                        flattened = re.sub(rb"([^\s])\s+(\[\d+\])", rb"\1\2", assignment)
+                        cls._need(not protected_prefix.search(flattened), f"unexpected cone override at line {index}")
+                        assignment = b""
+                if line.startswith(b".") and b"dreamcast_guest|" in line:
+                    r = refs.match(line)
+                    if r:
+                        net = protected.get(r[3] + (r[4] or b""))
+                        if net:
+                            port = r[1].decode("ascii")
+                            cls._need(current is not None, f"unscoped cone edge for {net}")
+                            if port in ("q", "combout", "sumout", "cout", "shareout"):
+                                cls._need(net not in drivers and not r[2], "multiple or inverted cone drivers")
+                                drivers[net] = (current, port)
+                            else:
+                                uses[net].append((current, port, bool(r[2])))
+                if active is not None:
+                    if line:
+                        body.append(line)
+                        cls._need(len(body) <= 64, "overlong fitted instance")
+                        if line.endswith(b");"):
+                            cells[active] = ControllerFunctionalProof._instance(b" ".join(body).decode("ascii"), active)
+                            active = current = None
+                    continue
+                if start.fullmatch(line):
+                    prefix = [line]
+                    current = None
+                    continue
+                n = named.fullmatch(line) if line.startswith(b"\\") else None
+                if n:
+                    current = n[1].decode("ascii")
+                    if current in roles.REQUIRED:
+                        cls._need(current not in cells and prefix, f"missing or repeated instance {current}")
+                        active = current
+                        body = [*prefix, line]
+                    prefix = []
+                elif prefix and line.startswith(b".") and len(prefix) < 12:
+                    prefix.append(line)
+                elif line:
+                    prefix = []
+                    if line.endswith(b");"):
+                        current = None
+        cls._need(active is None and not assignment and cells.keys() == roles.REQUIRED and drivers == roles.DRIVERS,
+             "incomplete cone or unexpected driver")
+        cls._need(sorted(uses[roles.BYPASS_Q]) == sorted((name, "d", False) for name in roles.HIPI),
+             "unexpected fitted EDA carrier fanout")
+        return cells, uses, h.hexdigest(), size
+
+    @classmethod
+    def _evaluate(cls, cells, model):
+        roles = cls._roles()
+        _, order, ff_table = model
+        for name in roles.FFS:
+            primitive, params, pins = cells[name]
+            want = {"is_wysiwyg": '"true"', "power_up": '"dont_care"'}
+            if name == roles.CARRIER:
+                want["bypassed"] = '"true"'
+            d, sclr = roles.D_AND_CLEAR[name]
+            cls._need(primitive == "tennm_ff" and params == want and pins == roles.SAFE_FF | {"d": d, "q": roles.Q[name], "sclr": sclr},
+                 "unexpected fitted FF mode, inactive controls, clock, data or clear: " + name)
+        for name in roles.LUTS:
+            primitive, params, pins = cells[name]
+            cls._need(primitive == "tennm_lcell_comb" and set(params) == {"extended_lut", "lut_mask", "shared_arith"}
+                 and params["extended_lut"] == params["shared_arith"] == '"off"'
+                 and all(pins[k] == "gnd" for k in ("cin", "sharein", "datag", "datah"))
+                 and all(pins[k] == "" for k in ("cout", "shareout", "sumout")), "unreviewed LUT mode")
+        idle_candidates = {v.removeprefix("~") for v in cells[roles.TERMINAL][2].values()} - {"gnd", "vcc", "", roles.TERMINAL + "~combout", roles.VID_Q}
+        cls._need(idle_candidates == {roles.G + "console|vram|state.IDLE~q"}, "changed VRAM terminal source")
+        idle_input = idle_candidates.pop()
+
+        def value(expr, signals):
+            if expr in ("gnd", "vcc"):
+                return int(expr == "vcc")
+            return signals[expr.removeprefix("~")] ^ expr.startswith("~")
+
+        def lut(name, signals):
+            _, params, pins = cells[name]
+            index = sum(value(pins[port], signals) << idx for idx, port in enumerate(order))
+            v = (int(params["lut_mask"][4:], 16) >> index) & 1
+            signals[pins["combout"]] = v
+            return v
+
+        def video(signals):
+            return tuple(lut(n, signals) for n in (roles.VIDEO, roles.VIDEO_CLEAR, roles.TERMINAL))
+
+        def advance(signals):
+            lut(roles.WIRE, signals)
+            cls._need(signals[roles.WIRE_Q] == (1 ^ signals[roles.RELEASE]), "fabric SCLR polarity")
+            # Enabled, non-load mode for tennm_ff, verified above. Vendor bypass
+            # branch is ena ? (~sclr_in && d) : q_out, separate from dffeas.
+            cp = cells[roles.CARRIER][2]
+            signals[cp["q"]] = value(cp["d"], signals) & (1 ^ value(cp["sclr"], signals))
+            return {roles.Q[n]: ff_table[value(cells[n][2]["d"], signals), value(cells[n][2]["sclr"], signals)]
+                    for n in (roles.C0, *roles.ACTIVE)}
+
+        rows = []
+        for release, ready_in, stage0, idle, *old in product((0, 1), repeat=4+len(roles.ACTIVE)):
+            signals = {roles.RELEASE: release, roles.READY_IN: ready_in, roles.C0: stage0, idle_input: idle,
+                       **dict(zip((roles.Q[n] for n in roles.ACTIVE), old, strict=True))}
+            before = video(signals)
+            ready_before = release & old[0]
+            reset_before = 1 ^ (release & signals[roles.Q[roles.RESET_HIPI]])
+            cls._need(before == (ready_before, reset_before, 1 ^ (ready_before & idle)),
+                 "fitted pre-edge video/LAB polarity")
+            nxt = advance(signals)
+            cls._need(nxt == {roles.C0: release & ready_in, **{roles.Q[n]: release & stage0 for n in roles.ACTIVE}},
+                 "stage-1 copies do not update together from old stage0")
+            signals.update(nxt)
+            after = video(signals)
+            expected_ready = release & stage0
+            cls._need(after == (expected_ready, 1 ^ expected_ready, 1 ^ (expected_ready & idle)),
+                 "fitted post-edge video/LAB polarity")
+            rows.append([release, ready_in, stage0, idle, *old, *before, *nxt.values(), *after])
+        return rows
+
+    @classmethod
+    def inspect(cls, vo, model, physical_video_receivers):
+        """Call only after the b99d literal DRC + CMP + four-corner proof passes.
+
+        physical_video_receivers maps "ena" and "sclr" to the exact noninverted
+        CMP receiver name sets of the nominal ready and separate reset LUTs.
+        Use distinct evidence to derive these sets, never reuse VO-derived sets.
+        """
+        roles = cls._roles()
+        cells, uses, digest, size = cls._sections(vo)
+        cls._need(set(physical_video_receivers) == {"ena", "sclr"}, "missing physical video receiver roles")
+        for out, port, count in ((roles.VID_Q, "ena", 17), (roles.VCLEAR_Q, "sclr", 33)):
+            edges = [(node, neg) for node, pin, neg in uses[out] if pin == port]
+            cls._need(len(edges) == count and all(not neg for _, neg in edges) and
+                 {node for node, _ in edges} == set(physical_video_receivers[port]),
+                 "CMP/EDA video receiver inventory or polarity differs")
+        cone = ControllerFunctionalProof._canonical_digest(cells)
+        cls._need(cone == cls.CONE_SHA,
+             "changed exact fitted controller instances or pin mapping")
+        model = Path(model)
+        rel = Path(ControllerFunctionalProof.ATOMS_REL)
+        cls._need(model.parts[-len(rel.parts):] == rel.parts, "unexpected model path")
+        models = ControllerFunctionalProof._models(model, model.parents[len(rel.parts) - 1] / ControllerFunctionalProof.PRIMS_REL)
+        rows = cls._evaluate(cells, models)
+        return {"policy": cls.POLICY,
+                "functional_polarity_proven": True, "vo_sha256": digest, "vo_bytes": size,
+                "model_sha256": models[0], "connected_instances_sha256": cone,
+                "active_stage1": sorted(roles.ACTIVE), "terminal": roles.TERMINAL, "cases": len(rows),
+                "audited_carrier_d_consumers": sorted(roles.HIPI), "reset_establishment_cases": len(rows) // 2,
+                "transition_table_sha256": ControllerFunctionalProof._canonical_digest(rows)}
+
+
+class ControllerReplicaPhysicalProof(ControllerPhysicalProof):
+    """Literal b99d placement, native input roles and two-clock timing proof."""
+
+    LAYOUT = "direct-and-bypassed-replicas-v1"
+    LAB = ControllerPhysicalProof.BASE + "~DUPLICATE"
+    CARRIER = ControllerPhysicalProof.BASE + "~.comb"
+    C100 = ControllerPhysicalProof.CLOCK
+    C200 = C100.removesuffix("1") + "0"
+    DRC_ROWS = (
+        (LAB, "(64, 25)", "32353", "(70, 25)", "31", "1006601", ""),
+        (ControllerPhysicalProof.BASE + "~R6_X53_Y25_N0_I19_dff", "(53, 25)", "14945", "(42, 17)", "27", "412629", ""),
+        (ControllerPhysicalProof.BASE + "~C4_X64_Y17_N0_I17_dff", "(64, 17)", "5228", "(75, 31)", "21", "114934", ""),
+    )
+    Q_SHA = "c828bd6f24b5977d90a231ba1a8e96aa849869811c65879a5fd86a3e3c5f31a9"
+    TEXT_REPORTS = {"controller-cmp.tsv", "controller-grid.tsv"}
+    PATH_COUNT = 176
+
+    @classmethod
+    def selection(cls, related):
+        cls.need(len(related) == len(cls.DRC_ROWS) and {tuple(r) for r in related} == set(cls.DRC_ROWS),
+                 "unknown replicated controller DRC identity")
+        return {"layout": cls.LAYOUT, "rows": [list(r) for r in cls.DRC_ROWS]}
+
+    @classmethod
+    def report_names(cls):
+        return cls.TEXT_REPORTS | {f"path-{i:03d}.rpt" for i in range(cls.PATH_COUNT)}
+
+    @classmethod
+    def _rows(cls, path, widths):
+        groups = defaultdict(list)
+        for line in cls.contents(path).decode().splitlines():
+            category, *row = line.split("\t")
+            cls.need(len(row) == widths.get(category, -1), f"malformed controller {category} evidence")
+            groups[category].append(tuple(row))
+        cls.need(groups.keys() == widths.keys() and all(len(v) == len(set(v)) for v in groups.values()),
+                 "missing or duplicate controller native rows")
+        return {key: set(value) for key, value in groups.items()}
+
+    @classmethod
+    def inspect_cmp(cls, path):
+        r = ControllerReplicaFunctionalProof._roles()
+        rows = cls._rows(path, {"ATOM": 3, "KEY": 3, "INPUT": 9, "OUTPUT": 6, "SINK": 6})
+        sites = {r.C0: "FF_X75_Y7_N35", r.CARRIER: "FF_X64_Y25_N28", r.LAB: "FF_X64_Y25_N29",
+                 r.RELEASE: "FF_X81_Y27_N16", r.WIRE: "MLABCELL_X84_Y35_N48",
+                 r.VIDEO: "LABCELL_X64_Y25_N21", r.VIDEO_CLEAR: "MLABCELL_X72_Y17_N21",
+                 **{h: h.removeprefix(cls.BASE + "~").removesuffix("_dff") for h in r.HIPI}}
+        ffs = {*r.FFS, r.RELEASE}
+        cls.need(rows["ATOM"] == {(n, "FF" if n in ffs else "LCELL_COMB", s) for n, s in sites.items()},
+                 "different controller CMP register family or site")
+        keys = {(n, key, "0") for n in ffs for key in ("BOOL_IS_LATCH", "BOOL_IS_TRANSPARENT", "BOOL_IS_TBFF")}
+        keys |= {(n, "BOOL_FF_IS_BYPASSED", str(int(n == r.CARRIER))) for n in ffs}
+        keys |= {(n, "ENUM_PHYS_MODE", "HIPI" if n in r.HIPI else "LAB") for n in ffs}
+        cls.need(rows["KEY"] == keys, "different controller physical primitive mode")
+
+        def pin(name, index, mode, src="", port="", *, inv="0", signal=None):
+            return name, str(index), mode, src, str(port), src if signal is None else signal, inv, "0", "0"
+
+        reset_signal = cls.G + "fabric_reset|async_reset_n"
+        inputs = {pin(n, 0, "CLK", cls.PLL, 51, signal=cls.PLL + "~O_OUT_CLK1") for n in ffs}
+        inputs |= {pin(r.C0, 1, "D", r.READY_IN, 0),
+                   pin(r.RELEASE, 1, "D", cls.G + "fabric_reset|sync_regs[0]", 0),
+                   pin(r.RELEASE, 3, "CLRN", reset_signal, 0, inv="1"),
+                   pin(r.C0, 7, "ENA"), pin(r.CARRIER, 7, "ENA")}
+        inputs |= {pin(n, 1, "D", r.C0, 0) for n in (r.LAB, r.CARRIER)}
+        inputs |= {pin(n, 1, "D", r.CARRIER, 0) for n in r.HIPI}
+        inputs |= {pin(n, 5, "SCLR", r.WIRE, 0) for n in (r.C0, r.LAB, r.CARRIER)}
+        inputs |= {pin(r.WIRE, 4, "DATAE", r.RELEASE, 0), pin(r.VIDEO, 3, "DATAD", r.LAB, 0),
+                   pin(r.VIDEO, 4, "DATAE", r.RELEASE, 0),
+                   pin(r.VIDEO_CLEAR, 2, "DATAC", r.RESET_HIPI, 0), pin(r.VIDEO_CLEAR, 3, "DATAD", r.RELEASE, 0)}
+        cls.need(rows["INPUT"] == inputs, "changed controller D, PLL, clear or video LUT driver")
+
+        counts = {r.C0: 2, r.CARRIER: 6, r.LAB: 12, r.RELEASE: 217, **dict(zip(r.HIPI, (3, 1, 1, 1, 1, 2), strict=True))}
+        outputs = {(n, "0", "Q", n, "", str(c)) for n, c in counts.items()}
+        outputs |= {(n, "0", "COMBOUT", n, mask, str(count)) for n, mask, count in (
+            (r.WIRE, "FFFF0000FFFF0000", 812), (r.VIDEO, "FF000000FF", 83), (r.VIDEO_CLEAR, "FFF0FFF0FFF0FFF0", 33))}
+        cls.need(rows["OUTPUT"] == outputs, "different controller CMP output or video LUT truth mask")
+        sinks = defaultdict(set)
+        for name, out, pin_index, peer, kind, port in rows["SINK"]:
+            cls.need(out == "0" and pin_index.isdecimal(), "bad controller output pin")
+            sinks[name].add((pin_index, peer, kind, port))
+        cls.need(sinks.keys() == {r.CARRIER, r.VIDEO, r.VIDEO_CLEAR} and
+                 sinks[r.CARRIER] == {("1", h, "FF", "D") for h in r.HIPI} and
+                 (len(sinks[r.VIDEO]), cls.load_digest(sinks[r.VIDEO])) ==
+                 (83, "5e193e0aefbe4de98b293847feb98e800ec9f3563584a780cf2c7deacd7be02e") and
+                 (len(sinks[r.VIDEO_CLEAR]), cls.load_digest(sinks[r.VIDEO_CLEAR])) ==
+                 (33, "32a08a85f9d0394995e4f69f7cb6390fa07b7b61a99ad324ee8e9a34174a669a"),
+                 "different complete controller CMP fanout")
+        return sites, {"ena": sorted(p for _, p, k, f in sinks[r.VIDEO] if (k, f) == ("FF", "ENA")),
+                       "sclr": sorted(p for _, p, k, f in sinks[r.VIDEO_CLEAR] if (k, f) == ("FF", "SCLR"))}
+
+    @classmethod
+    def _check_report(cls, path, corner, kind, src, dst, fc, tc, slack):
+        text = cls.contents(path).decode()
+        matches = list(re.finditer(r"^Path #1: " + kind.capitalize() +
+                                   r" slack is ([+-]?[0-9]+(?:\.[0-9]+)?)[ \t]*$", text, re.M))
+        cls.need(len(matches) == 1 and Decimal(matches[0][1]) == slack, "different controller detailed slack")
+        header = text[matches[0].end():].split("\n; Statistics", 1)[0]
+        for field, expected in (("From Node", src), ("To Node", dst), ("Launch Clock", fc), ("Latch Clock", tc),
+                                ("Worst-Case Operating Conditions", corner), ("SDC Exception", "No SDC Exception on Path")):
+            actual = re.findall(r"^;\s*" + re.escape(field) + r"\s*;\s*([^;\n]+?)\s*;", header, re.M)
+            cls.need(actual == [expected], "different controller detailed " + field)
+        cls.need(len(re.findall(r"^Report Timing: Found 1 " + kind + r" paths? \(0 violated\)\.", text, re.M)) == 1,
+                 "missing controller detailed timing coverage")
+
+    @classmethod
+    def inspect(cls, directory, drc):
+        directory = Path(directory)
+        cls.need(directory.is_dir() and not directory.is_symlink() and
+                 {p.name for p in directory.iterdir()} == cls.report_names(), "unexpected replica report inventory")
+        advisory = ControllerPhysicalProof.advisory(drc)
+        cls.need(advisory == cls.selection(cls.DRC_ROWS), "replica evidence lacks exact DRC selection")
+        sites, receivers = cls.inspect_cmp(directory / "controller-cmp.tsv")
+        r = ControllerReplicaFunctionalProof._roles()
+        rows = cls._rows(directory / "controller-grid.tsv", {
+            "Q": 3, "QCOUNT": 2, "ASYNC": 2, "CORNER": 1, "PATH": 16, "POINT": 5, "TOTAL": 1,
+        })
+        corners = set(wet_reset.CORNERS)
+        kinds = {"setup", "hold"}
+        expected = {(c, n, role, clock, k) for n in r.ACTIVE
+                    for c, (role, clock), k in product(corners, [("data", cls.C100), ("reset", cls.C100), ("out", cls.C100)]
+                                                      + ([("out", cls.C200)] if n == r.LAB else []), kinds)}
+        cls.need(len(expected) == cls.PATH_COUNT and rows["TOTAL"] == {(str(cls.PATH_COUNT),)} and
+                 rows["CORNER"] == {(c,) for c in corners}, "changed replica path scope")
+        loads = defaultdict(set)
+        for root, leaf, clock in rows["Q"]:
+            loads[root, clock].add(leaf)
+        cls.need(cls.load_digest(rows["Q"]) == cls.Q_SHA and
+                 set(loads) == {(n, cls.C100) for n in r.ACTIVE} | {(r.LAB, cls.C200)} and
+                 rows["QCOUNT"] == {(n, str(sum(len(z) for (a0, _), z in loads.items() if a0 == n))) for n in r.ACTIVE}
+                 and rows["ASYNC"] == {(n, "0") for n in r.ACTIVE}, "different complete controller TimeQuest fanout")
+        points = defaultdict(dict)
+        for file, ordinal, node, kind, site in rows["POINT"]:
+            cls.need(ordinal.isdecimal() and int(ordinal) not in points[file], "invalid controller path point")
+            points[file][int(ordinal)] = (node, kind, site)
+
+        minima, seen, files = {}, set(), set()
+        for c, n, role, clock, k, src, dst, fc, tc, launch, latch, finv, tinv, multicycle, slack, f in rows["PATH"]:
+            key = c, n, role, clock, k
+            cls.need(key in expected and key not in seen and f in cls.report_names() - cls.TEXT_REPORTS and f not in files
+                     and re.fullmatch(r"[+]?[0-9]+(?:\.[0-9]+)?", slack), "unknown or negative raw controller path")
+            age = (10 if clock == cls.C100 else 5) if k == "setup" else 0
+            want_source = r.C0 if role == "data" else r.RELEASE if role == "reset" else n
+            cls.need(src == want_source and fc == cls.C100 and tc == clock and finv == tinv == "0" and multicycle == "1 1 0 0"
+                     and Decimal(latch) - Decimal(launch) == age, "wrong controller related-clock edge")
+            need_points = [(src + "|q", "utco", sites[src])]
+            if role == "out":
+                cls.need(dst in loads[n, clock], "outgoing controller report names a different sink clock partition")
+            else:
+                cls.need(dst in (n, n + "|d", n + "|sclr"), "controller path did not reach its actual FF")
+                pin = "|d"
+                if role == "reset":
+                    need_points += [(r.WIRE + "|datae", "ic", sites[r.WIRE]), (r.WIRE + "|combout", "cell", sites[r.WIRE])]
+                    pin = "|sclr"
+                if n in r.HIPI:
+                    need_points += [(r.CARRIER + pin, "ic", sites[r.CARRIER]), (r.CARRIER + "|q", "cell", sites[r.CARRIER])]
+                    pin = "|d"
+                need_points += [(n + pin, "ic", sites[n])]
+            detail = points[f]
+            cls.need(set(detail) == set(range(len(detail))), "missing native controller arrival point")
+            arrival = [detail[i] for i in range(len(detail))]
+            cls.need(all(x in arrival for x in need_points) and
+                     [arrival.index(x) for x in need_points] == sorted(arrival.index(x) for x in need_points) and
+                     sum(x[1] == "utco" for x in arrival) == 1, "extra active stage or wrong controller arrival topology")
+            value = Decimal(slack)
+            cls._check_report(directory / f, c, k, src, dst, fc, tc, value)
+            minima[k] = min(minima.get(k, value), value)
+            seen.add(key)
+            files.add(f)
+        cls.need(seen == expected and set(points) == files and files | cls.TEXT_REPORTS == cls.report_names(),
+                 "incomplete controller fit timing proof")
+        return {"advisory": advisory, "candidates": sorted(r[0] for r in advisory["rows"]),
+                "active_stage1": sorted(r.ACTIVE), "carrier_sinks": sorted(r.HIPI), "video_receivers": receivers,
+                "physical_stage_identity": True, "timed_arcs": len(seen),
+                "minimum_ns": {key: str(value) for key, value in minima.items()}}
+
+
 CONTROLLER_PROOF_POLICY = 'de25-wet-controller-ready-v1'
 CONTROLLER_PROJECT = Path('combined/hps/project')
 CONTROLLER_VO = Path('simulation/questa/golden_top.vo')
@@ -1877,10 +2289,11 @@ def controller_eda_binding(directory, exported):
             'changed': {name: [old[name], new[name]] for name in sorted(changed)}}
 
 
-def controller_commands(tool, output):
+def controller_commands(tool, output, advisory=None):
     project = output / 'eda-inputs' / CONTROLLER_PROJECT
+    mode = 'controller-ready-replicas' if isinstance(advisory, dict) else 'controller-ready'
     native = [str(tool), '-t', str(HERE / 'signoff.tcl'),
-              str(output / 'sta-inputs' / CONTROLLER_PROJECT), str(output / 'reports'), 'controller-ready']
+              str(output / 'sta-inputs' / CONTROLLER_PROJECT), str(output / 'reports'), mode]
     eda = [str(tool.with_name('quartus_eda').resolve(strict=True)), 'golden_top', '-c', 'golden_top',
            '--simulation', '--tool=modelsim', '--format=verilog', '--read_settings_files=on', '--write_settings_files=off']
     model = tool.parent.parent / 'eda/fv_lib/verilog/tennm/tennm_atoms.sv'
@@ -1904,7 +2317,7 @@ def controller_proof_receipt(directory, output, tool, advisory):
             wet_copy_bindings(directory, sta_copy)(sta_copy) == fit,
             'controller timing proof is not bound to the exact selected fit')
     eda_diagnostics = controller_eda_binding(directory, eda_copy)
-    native, eda, project, model = controller_commands(tool, output)
+    native, eda, project, model = controller_commands(tool, output, advisory)
     eda_log = output / 'eda.log'
     require(all(path.is_file() and not path.is_symlink() for path in (eda_log, output / 'native.log')),
             'missing or linked controller native logs')
@@ -1918,15 +2331,25 @@ def controller_proof_receipt(directory, output, tool, advisory):
     reports = output / 'reports'
     drc = directory / CONTROLLER_PROJECT / 'output_files/golden_top.tq.drc.signoff.rpt'
     require(ControllerPhysicalProof.advisory(drc) == advisory, 'controller physical nomination changed')
-    report_hashes = {name: a.sha(reports / name) for name in sorted(ControllerPhysicalProof.report_names())}
-    physical = ControllerPhysicalProof.inspect(reports, drc)
+    replicated = isinstance(advisory, dict)
+    proof_type = ControllerReplicaPhysicalProof if replicated else ControllerPhysicalProof
+    report_hashes = {name: a.sha(reports / name) for name in sorted(proof_type.report_names())}
+    physical = proof_type.inspect(reports, drc)
     vo = project / CONTROLLER_VO
     require(vo.is_file() and vo.resolve() == vo, 'missing or linked fitted controller Verilog export')
     vo_sha = a.sha(vo)
-    function = ControllerFunctionalProof.inspect(vo, model)
-    require(physical['advisory'] == advisory and physical['candidate'] == advisory[0] and
+    if replicated:
+        function = ControllerReplicaFunctionalProof.inspect(vo, model, physical['video_receivers'])
+        role_matches = (physical['candidates'] == sorted(r[0] for r in advisory['rows']) and
+                        set(physical['candidates']) <= set(function['active_stage1']) and
+                        physical['active_stage1'] == function['active_stage1'] and
+                        physical['carrier_sinks'] == function['audited_carrier_d_consumers'])
+    else:
+        function = ControllerFunctionalProof.inspect(vo, model)
+        role_matches = physical['candidate'] == function['alias'] == advisory[0]
+    require(physical['advisory'] == advisory and role_matches and
             physical['physical_stage_identity'] is True and function['functional_polarity_proven'] is True and
-            function['alias'] == advisory[0] and function['vo_sha256'] == vo_sha,
+            function['vo_sha256'] == vo_sha,
             'controller physical and functional proofs did not establish the nominated role')
     require(a.sha(vo) == vo_sha and bindings(directory) == fit and
             all(a.sha(reports / name) == digest for name, digest in report_hashes.items()),
@@ -1947,7 +2370,7 @@ def collect_controller_proof(directory, output, tool, advisory):
     shutil.copyfile(directory.parent / 'build-inputs.json', output / 'build-inputs.json')
     require(all(bindings(output / leaf) == before for leaf in ('sta-inputs', 'eda-inputs')),
             'controller proof copies differ from the selected fitted inputs')
-    native, eda, project, model = controller_commands(tool, output)
+    native, eda, project, model = controller_commands(tool, output, advisory)
     inputs = controller_tool_inputs(tool, Path(eda[0]), model)
     for command, logname, wd in ((native, 'native.log', None), (eda, 'eda.log', project)):
         with (output / logname).open('xb') as log:
@@ -1972,6 +2395,60 @@ def verify_controller_proof(directory, output, tool, advisory, digest):
             'controller receipt differs from fitted physical and functional evidence')
     return {'policy': CONTROLLER_PROOF_POLICY, 'receipt_sha256': digest, 'advisory': advisory,
             'physical': actual['physical'], 'function': actual['function']}
+
+
+def writer_reset_command(tool, output):
+    return [str(tool), '-t', str(HERE / 'wet-pvr-reset.tcl'), str(output / 'project-inputs' / CONTROLLER_PROJECT),
+            str(output / 'reports'), 'writer-capture']
+
+
+def writer_reset_receipt(directory, output, tool, selection):
+    project = output / 'project-inputs'
+    before = bindings(directory)
+    require(project.is_dir() and not project.is_symlink() and wet_copy_bindings(directory, project)(project) == before,
+            'writer reset proof is not bound to the exact selected fit')
+    original = wet_pvr_reset.writer_input_bindings(directory, tool)
+    require(wet_pvr_reset.writer_input_bindings(project, tool) == original,
+            'writer reset fitted copy does not match the selected sources')
+    reports = output / 'reports'
+    attestation = {name: wet_pvr_reset.sha(reports / name) for name in sorted(wet_pvr_reset.WRITER_REPORTS)}
+    proof = wet_pvr_reset.inspect_writer(reports)
+    require(set(proof['targets']) == {target for _, target, _, _ in selection} and
+            attestation == {name: wet_pvr_reset.sha(reports / name) for name in attestation} and
+            bindings(directory) == before and wet_copy_bindings(directory, project)(project) == before,
+            'writer reset proof or fitted bytes changed while verifying')
+    return {'policy': wet_pvr_reset.WRITER_POLICY, 'bindings': before, 'inputs': original,
+            'command': writer_reset_command(tool, output), 'selected_timing': sorted(map(list, selection)),
+            'native_log_sha256': wet_pvr_reset.sha(output / 'native.log'), 'reports_sha256': attestation, 'proof': proof}
+
+
+def collect_writer_reset(directory, output, tool, selection):
+    output.mkdir()
+    before = bindings(directory)
+    inputs = wet_pvr_reset.writer_input_bindings(directory, tool)
+    project = output / 'project-inputs'
+    shutil.copytree(directory, project)
+    shutil.copyfile(directory.parent / 'build-inputs.json', output / 'build-inputs.json')
+    require(bindings(project) == before and wet_pvr_reset.writer_input_bindings(project, tool) == inputs,
+            'writer reset proof copy differs from the selected fitted inputs')
+    with (output / 'native.log').open('xb') as log:
+        subprocess.run(writer_reset_command(tool, output), stdout=log, stderr=subprocess.STDOUT, check=True, timeout=600)
+    receipt = writer_reset_receipt(directory, output, tool, selection)
+    require(receipt['bindings'] == before and receipt['inputs'] == inputs, 'fitted writer inputs changed during collection')
+    path = output / 'receipt.json'
+    with path.open('x') as stream:
+        stream.write(json.dumps(receipt, sort_keys=True, indent=2) + '\n')
+    return a.sha(path)
+
+
+def verify_writer_reset(directory, output, tool, selection, digest):
+    path = output / 'receipt.json'
+    require(output.is_dir() and not output.is_symlink() and
+            {p.name for p in output.iterdir()} == {'build-inputs.json', 'project-inputs', 'reports', 'native.log', 'receipt.json'} and
+            wet_pvr_reset.sha(path) == digest, 'writer reset proof receipt inventory changed')
+    actual = writer_reset_receipt(directory, output, tool, selection)
+    require(json.loads(path.read_bytes()) == actual and wet_pvr_reset.sha(path) == digest, 'writer reset receipt differs')
+    return {'receipt_sha256': digest, **actual['proof']}
 
 
 def collect(directory, review, quartus_sta):
@@ -2016,6 +2493,9 @@ def collect(directory, review, quartus_sta):
         if controller is not None:
             receipt['controller_ready_sha256'] = collect_controller_proof(directory, output / 'controller-ready',
                                                                          tool, controller)
+        writer = wet_pvr_reset.writer_selection(report_rows(reports, 'pvr-tension.tsv', 9), wet=wet)
+        if writer:
+            receipt['writer_reset_sha256'] = collect_writer_reset(directory, output / 'writer-reset', tool, writer)
         require(bindings(directory) == fit and a.sha(tool) == digest, 'fit or tool changed during wet review')
     (output / 'receipt.json').write_text(json.dumps(receipt, indent=2, sort_keys=True) + '\n')
 
@@ -2061,7 +2541,12 @@ def verify(directory, review):
     c2_links = verify_pvr_c2_cones(reports, pvr)
     connections, trace_connections, owner_copy = verify_fitted_connections(
         reports, pvr, mux_grants, trace_buses, wet=wet)
-    pvr_timing = verify_pvr_tension(reports, pvr, mux_grants, c2_links, connections, owner_copy, wet=wet)
+    writer = wet_pvr_reset.writer_selection(report_rows(reports, 'pvr-tension.tsv', 9), wet=wet)
+    require(('writer_reset_sha256' in receipt) == bool(writer) and
+            (writer or not os.path.lexists(output / 'writer-reset')), 'missing or unexpected writer reset proof')
+    writer_reset = verify_writer_reset(directory, output / 'writer-reset', tool, writer,
+                                       receipt['writer_reset_sha256']) if writer else None
+    pvr_timing = verify_pvr_tension(reports, pvr, mux_grants, c2_links, connections, owner_copy, wet=wet, writer_reset=writer)
     trace_timing = verify_trace_snapshot_buses(reports, trace_buses, trace_connections)
     trace_sources = {source for source, _ in trace_connections}
     witnessed_sources = {}
@@ -2092,7 +2577,8 @@ def verify(directory, review):
     if controller is not None:
         controller_ready = verify_controller_proof(directory, output / 'controller-ready', tool, controller,
                                                    receipt['controller_ready_sha256'])
-        wet_endpoints.add(ControllerPhysicalProof.ALIAS)
+        verified = controller_ready['physical']
+        wet_endpoints.update(verified['candidates'] if isinstance(controller, dict) else [verified['candidate']])
     findings = review_findings(drc, loads, pvr_timing, wet_endpoints=wet_endpoints)
     if wet:
         wet_row = wet_proofs['mix-routes']['advisory']
@@ -2105,6 +2591,7 @@ def verify(directory, review):
     return {'policy': POLICY, 'receipt_sha256': a.sha(output / 'receipt.json'),
             **({'aica_audio_timing': aica_timing} if aica_audio else {}),
             **({'controller_ready_proof': controller_ready} if controller_ready else {}),
+            **({'writer_reset_proof': writer_reset} if writer_reset else {}),
             'reset_rows': reset_rows(drc, aica_sdram, wet=wet), 'findings': findings,
             'worst_slack_ns': timing, 'pvr_tension_worst_slack_ns': pvr_timing,
             **({'render_trace_snapshot_worst_slack_ns': trace_timing} if trace_buses else {}),

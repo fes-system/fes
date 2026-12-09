@@ -197,6 +197,31 @@ class WetRouteSignoff(unittest.TestCase):
                 cmp.write_text(data11_cmp.replace(before, "\t".join(lines[0]) + "\n", 1))
                 with self.subTest(data11_physical_pin=pin), self.assertRaises(ValueError):
                     w.inspect(root)
+
+            data9 = w.A + "data[9]"
+            data9_copy = data9 + w.COPY
+            data9_graph = direct_graph.replace("\tfrom\t" + data9 + "\n", "\tfrom\t" + data9_copy + "\n")
+            self.assertEqual(data9_graph.count("\tfrom\t" + data9_copy + "\n"), 16)
+            graph.write_text(data9_graph)
+            cmp.write_text(fresh_cmp)
+            with self.assertRaises(ValueError):
+                w.inspect(root)
+            data9_cmp = cmp_rows(fresh_copies | {data9})
+            cmp.write_text(data9_cmp)
+            verified = w.inspect(root)
+            self.assertIn(data9_copy, verified["validated_source_replicas"])
+            self.assertEqual((verified["exact_route_output_mappings"], verified["timing_rows"]), (432, 2304))
+            for name in (data9 + "~DUPLICATE_1", w.A + "data[8]" + w.COPY):
+                graph.write_text(data9_graph.replace("\tfrom\t" + data9_copy + "\n",
+                                                     "\tfrom\t" + name + "\n", 1))
+                with self.subTest(data9_alias=name), self.assertRaises(ValueError):
+                    w.inspect(root)
+            graph.write_text(data9_graph)
+            entr = "\t".join(("IN", data9, data9_copy, "2", "ENA")) + "\t"
+            old = next(line for line in data9_cmp.splitlines() if line.startswith(entr))
+            cmp.write_text(data9_cmp.replace(old, old.replace("\t600\t0\t", "\t601\t0\t"), 1))
+            with self.assertRaisesRegex(ValueError, "different physical inputs"):
+                w.inspect(root)
             graph.write_text(cloned_graph)
             cmp.write_text(cloned_cmp)
 

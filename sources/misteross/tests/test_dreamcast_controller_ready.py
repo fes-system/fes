@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 from boards.de25nano.dreamcast.signoff import (
     ControllerFunctionalProof as f, ControllerPhysicalProof as c, controller_eda_binding,
+    ControllerReplicaPhysicalProof as replica,
 )
 from scripts.fes_build_common import BuildError
 
@@ -16,6 +17,21 @@ def tsv(rows):
 
 
 class ControllerReadyProofTest(unittest.TestCase):
+    def test_replica_nomination_requires_literal_unwaived_complete_shape(self):
+        def write(rows, summary=True):
+            self.drc.write_text(f"; TMC-20602 - Endpoint Tension ; Low ; {len(rows)} ; {int(not summary)} ;\n"
+                                "Status: FAIL\n; TMC-20602 - Endpoint Tension ;\n"
+                                + "".join("; " + " ; ".join(r) + " ;\n" for r in [c.TMC_COLUMNS, *rows]))
+        rows = [list(r) for r in replica.DRC_ROWS]
+        write(rows)
+        self.assertEqual(c.advisory(self.drc), replica.selection(rows))
+        for selected, summary in ((rows[:-1], True), (rows, False),
+                                  (rows + [[c.BASE, *rows[0][1:]]], True),
+                                  ([rows[0], rows[1], [rows[2][0], '(64, 18)', *rows[2][2:]]], True)):
+            with self.subTest(rows=selected, unwaived=summary), self.assertRaises(ValueError):
+                write(selected, summary)
+                c.advisory(self.drc)
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

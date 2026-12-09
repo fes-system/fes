@@ -244,3 +244,94 @@ class WetPendingResetTests(unittest.TestCase):
                 with self.subTest(column=column), self.assertRaisesRegex(ValueError, 'unreviewed or waived'):
                     wet.wide_pending_advisory(original, copy, record)
                 row[column] = before
+
+    def test_b99d_direct_copy_not_replicated_and_disjoint_arm_partition(self):
+        caller = wet.G + 'console|aica|cpu|fixture'
+        cmp = []
+        timing = self.timing.copy()
+        for r in self.cmp:
+            if r[0] == 'REG':
+                cmp.append((*r[:-1], wet.B99D_WIDE_SITES[r[1]]))
+            elif r[0] == 'QCOUNT':
+                q = wet.B99D_WIDE_Q[r[1]]
+                cmp.append((*r[:-1], len(q)))
+                cmp.extend(('QEDGE', r[1], 0, 100+i, i, *leaf) for i, leaf in enumerate(sorted(q)))
+            elif r[0] != 'QEDGE':
+                cmp.append(r)
+        timing.extend(('OUTFAN', wet.P, v) for v in (wet.P,wet.PD,caller))
+        loads = {role: wet.wide_terminal_digest({r[-1] for r in timing if r[:2]==('OUTFAN',role)})
+                 for role in wet.PENDING_NODES}
+        def verify(c=cmp,t=timing):
+            self.write('cmp.tsv', c)
+            self.write('timing.tsv', t)
+            with patch.object(wet,'B99D_WIDE_LOADS',loads), patch.object(
+                    wet,'B99D_WIDE_ORIGINAL_ONLY',wet.wide_terminal_digest({wet.P,wet.PD,caller})):
+                return wet.verify_wide_pending(self.root, layout=wet.B99D_WIDE_LAYOUT)
+        self.assertEqual(verify()['direct_physical_Q_load_counts'],{wet.P:2,wet.PD:2})
+        for rejected, pattern in (
+            ([r for r in timing if r != ('OUTFAN',wet.P,caller)] +
+                [('OUTFAN',wet.P,wet.G+'console|aica|cpu|different')], 'original terminal redistribution'),
+            ([(r[:-1]+(wet.F_COPY,)) if r[0]=='PIN_ROOT' and r[-1]==wet.F else r for r in timing],
+             'synchronous-clear roots'),
+            (timing[:-1], 'original terminal redistribution'),
+        ):
+            with self.subTest(pattern=pattern), self.assertRaisesRegex(ValueError,pattern):
+                verify(t=rejected)
+        changed = [(*r[:-1],'FF_X85_Y26_N54') if r[:2]==('REG',wet.P) else r for r in cmp]
+        with self.assertRaisesRegex(ValueError,'unknown b99d pending pair FF sites'):
+            verify(c=changed)
+
+    def test_b99d_advisory_binds_unwaived_table_copies_and_consumer_sources(self):
+        from boards.de25nano.dreamcast.wet_pvr_reset import TMC_COLUMNS
+
+        original, copy = self.root / 'managed', self.root / 'copy'
+        names = {wet.WIDE_SVC_SOURCE, *wet.B99D_WIDE_SOURCES}
+        payloads = {name: name.encode() for name in names}
+        digests = {name: hashlib.sha256(data).hexdigest() for name, data in payloads.items()}
+        sources = {name: digests[name] for name in wet.B99D_WIDE_SOURCES}
+        record = {'source_inputs': digests.copy()}
+        row = list(wet.B99D_WIDE_DRC)
+
+        def write_reports(count=1, waived=0):
+            drc = (f'; TMC-20602 - Registers with High Timing Path Endpoint Tension ; Low ; {count} ; {waived} ;\n'
+                   f'; {wet.PD} ;\n').encode()
+            for root in (original, copy):
+                project = root / wet.PROJECT
+                path = project / wet.WIDE_DRC
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(drc)
+                for name, data in payloads.items():
+                    leaf = project / 'dreamcast' / Path(name).name
+                    leaf.parent.mkdir(exist_ok=True)
+                    leaf.write_bytes(data)
+
+        write_reports()
+        with patch.object(wet, 'WIDE_SVC_SHA', digests[wet.WIDE_SVC_SOURCE]), \
+                patch.object(wet, 'B99D_WIDE_SOURCES', sources), \
+                patch.object(wet.machine_findings, 'table', return_value=(TMC_COLUMNS, [row])):
+            selected = wet.wide_pending_advisory(original, copy, record)
+            self.assertEqual(selected['layout'], wet.B99D_WIDE_LAYOUT)
+            self.assertEqual(selected['reviewed_consumer_sources_sha256'], sources)
+
+            for count, waived in ((2, 0), (1, 1)):
+                write_reports(count, waived)
+                with self.subTest(count=count, waived=waived), self.assertRaisesRegex(
+                        ValueError, 'complete unwaived TMC inventory'):
+                    wet.wide_pending_advisory(original, copy, record)
+
+            write_reports()
+            target = copy / wet.PROJECT / wet.WIDE_DRC
+            target.write_bytes(target.read_bytes() + b'\n')
+            with self.assertRaisesRegex(ValueError, 'copied DRC differs'):
+                wet.wide_pending_advisory(original, copy, record)
+
+            write_reports()
+            changed = next(iter(sources))
+            record['source_inputs'][changed] = '0' * 64
+            with self.assertRaisesRegex(ValueError, 'changed b99d wide reset consumer source'):
+                wet.wide_pending_advisory(original, copy, record)
+
+            record['source_inputs'][changed] = digests[changed]
+            (copy / wet.PROJECT / 'dreamcast' / Path(changed).name).write_bytes(b'different source')
+            with self.assertRaisesRegex(ValueError, 'changed b99d wide reset consumer source'):
+                wet.wide_pending_advisory(original, copy, record)
