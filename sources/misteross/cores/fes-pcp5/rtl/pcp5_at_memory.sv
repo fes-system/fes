@@ -130,6 +130,8 @@ module pcp5_at_memory #(
     // for DE25's dearer DDR writes.
     localparam int WB_CAP = 4;
     localparam bit WB_COMBINE = 1;
+    // The data cache writes back, as the P5's; hold flushes it.
+    localparam bit WRITE_BACK = 0;
     logic [WB_CAP:0] acked_pending;
     logic [WB_CAP:0][27:0] acked_line;
     function automatic logic at_code(input logic [27:0] line);
@@ -586,8 +588,8 @@ module pcp5_at_memory #(
     assign detached_store = grant_detached && ram_store_taken;
     wire grant_store_pair = grant_detached && request_store_pair;
     assign cpu_pair_done = (ram_early_done && request_pair) || (detached_store && request_store_pair);
-    pcp5_ram #(.WB_CAP(WB_CAP),.WB_COMBINE(WB_COMBINE)) ram (
-        .clk,.reset,.idle(cache_idle),
+    pcp5_ram #(.WB_CAP(WB_CAP),.WB_COMBINE(WB_COMBINE),.WRITE_BACK(WRITE_BACK)) ram (
+        .clk,.reset,.flush(hold),.idle(cache_idle),
         .if_valid(fetch_request && if_cached && !hold),.if_line(fetch_line),.if_lookup_line(fetch_lookup_line),
         .if_ready(cache_if_ready),.if_data(cache_if_data),
         .if_beat_data(cache_if_beat_data),.if_beat_exact(cache_if_beat_exact),
