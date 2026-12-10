@@ -15,7 +15,7 @@ module fes_de25_session_display #(
     input wire clk_sys, pixel_clk, reset_n, exec_reset,
     input wire clock_fault, display_ready, stream_ready,
     input wire [27:0] machine,
-    input wire crop_960,
+    input wire crop_960 = 1'b0,
     input wire request,
     input wire [6:0] opcode,
     input wire [7:0] index,

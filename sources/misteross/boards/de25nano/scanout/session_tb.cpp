@@ -41,7 +41,7 @@ public:
         dut.computer_byteenable = 15; dut.computer_writedata = 0;
         dut.expansion_running = 1; dut.peek_addr = 0x5000; dut.pixel_reset_n = 0;
 #else
-        dut.exec_reset = 0; dut.crop_960 = 0;
+        dut.exec_reset = 0;
 #endif
         dut.clock_fault = 0; dut.stream_ready = 1; dut.display_ready = 1;
 #ifdef FES_DE25_STANDARD_CORE

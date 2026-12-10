@@ -118,7 +118,7 @@ module fes_de25_zx81_standard #(
     fes_de25_session_display #(.BUILD_ID(BUILD_ID)) display (
         .clk_sys(clk_sys), .pixel_clk(pixel_clk), .reset_n(pixel_reset_n), .exec_reset(exec_reset),
         .clock_fault(display_clock_fault), .display_ready(video_ready), .stream_ready(stream_ready),
-        .machine(machine_video), .crop_960(1'b0), .request(display_request), .opcode(display_opcode),
+        .machine(machine_video), .request(display_request), .opcode(display_opcode),
         .index(display_index), .argument(display_argument), .response_valid(response_valid),
         .response_error(response_error), .response_data(response_data), .quiesced_sys(display_quiesced),
         .video(video), .ui_active(ui_active), .locked(), .faulted(display_faulted),
