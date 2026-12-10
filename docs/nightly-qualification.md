@@ -252,7 +252,7 @@ On Powerboat install `nightly-kit-launch.py` at the client's SSH entry point,
 the launcher checks the binding and main ancestry, then loads the worker,
 receipt validator and smoke adapters from a private checkout of that SHA.
 HILQ owns the kit claims and restore.
-A `DE10` requirement expands to B then A. A `DE25` requirement expands to CBL then J8G (`D25`), each driven by the same serial-bound DE25 runner. CBL leads because it is normally on the shared HDMI capture switch. Explicit `A`, `B`, `TRWU8J8G`, and `TRWU8CBL` still name those kits. A digest-specific
+A `DE10` requirement expands to B then A. A `DE25` requirement expands to CBL then J8G (`D25`), each driven by the same serial-bound DE25 runner. CBL leads because it is normally on the shared HDMI capture switch. Every DE25 cell is treated as a video cell unless its request explicitly sets `hil.video` to `false`; for those video cells, the worker skips automatically expanded J8G while CBL is unavailable. Set `FES_NIGHTLY_ALLOW_J8G_VIDEO=1` or `DE25_HDMI_SWITCH=J8G` to allow that fallback after routing the shared HDMI switch to J8G. The first variable accepts only unset, empty, `0`, or `1`; the second accepts only unset, empty, `CBL`, or `J8G`. A DE25 cell explicitly naming `D25` or `TRWU8J8G` still selects J8G directly, and no-video cells can use the fallback without opt-in. Explicit `A`, `B`, `TRWU8J8G`, and `TRWU8CBL` still name those kits. A digest-specific
 run directory retains the raw kit evidence and verified sealed package for
 retries. If all designated kits are busy, the worker checks again for up to 45
 minutes, every 60 seconds by default. Set `FES_NIGHTLY_KIT_WAIT_SECONDS` to

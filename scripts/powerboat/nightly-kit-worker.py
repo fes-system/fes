@@ -88,6 +88,20 @@ def kit_wait_settings():
     return wait, poll
 
 
+def j8g_video_allowed():
+    allow = os.environ.get("FES_NIGHTLY_ALLOW_J8G_VIDEO", "")
+    if allow not in ("", "0", "1"):
+        raise ValueError("FES_NIGHTLY_ALLOW_J8G_VIDEO must be unset, empty, 0, or 1")
+    switch = os.environ.get("DE25_HDMI_SWITCH", "")
+    if switch not in ("", "CBL", "J8G"):
+        raise ValueError("DE25_HDMI_SWITCH must be unset, empty, CBL, or J8G")
+    return allow == "1" or switch == "J8G"
+
+
+def cell_needs_video(req):
+    return req["board"] == "de25-nano" and req["hil"].get("video") is not False
+
+
 def kit_log(message):
     print(f"nightly kit worker: {message}", file=sys.stderr, flush=True)
 
@@ -183,7 +197,12 @@ def accept(binding):
             (build / "core-build.result").write_text(line)
         checker = stage_hil_check(head, req.get("policy_main", head), req["hil"], run / "checker")
         wait_seconds, poll_seconds = kit_wait_settings()
-        kits = concrete_kits(board, req["hil"]["kits"])
+        requested_kits = req["hil"]["kits"]
+        kits = concrete_kits(board, requested_kits)
+        explicit_j8g = any(name in ("TRWU8J8G", "D25") for name in requested_kits)
+        automatic_de25_fallback = board == "de25-nano" and "DE25" in requested_kits and not explicit_j8g
+        skip_video_j8g = (automatic_de25_fallback and cell_needs_video(req) and
+                          not j8g_video_allowed())
         kit_log(f"wait start: kits={', '.join(kits)} timeout={wait_seconds}s interval={poll_seconds}s")
         deadline = time.monotonic() + wait_seconds
         attempts = {}
@@ -191,6 +210,10 @@ def accept(binding):
         while True:
             poll_round += 1
             for kit in kits:
+                if kit == "D25" and skip_video_j8g:
+                    kit_log("kit D25 skipped: DE25 video cells use CBL unless the HDMI switch is on J8G "
+                            "(FES_NIGHTLY_ALLOW_J8G_VIDEO=1 or DE25_HDMI_SWITCH=J8G)")
+                    continue
                 heading, free = kit_is_free(kit)
                 kit_log(f"poll {poll_round}: kit {kit}: {heading!r}")
                 if not free:
