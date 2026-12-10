@@ -31,7 +31,7 @@ HEX64 = re.compile(r"[0-9a-f]{64}\Z")
 def package_build_environment(env=None, recipe=None):
     """Build a child environment for a format-2 producer without selecting cache mode."""
     mapped = producer_environment(env, recipe=recipe)
-    if recipe is not None and _de25_gpu_router(env, recipe) == 'CUDA':
+    if recipe is not None and _yosys_quartus_gpu_router(env, recipe) == 'CUDA':
         source_env = os.environ if env is None else env
         for name in ('CUDA_HOME', 'CUDACXX', 'CUDA_PATH'):
             if name in source_env:
@@ -47,8 +47,10 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def _de25_gpu_router(env, recipe):
-    if recipe.board != 'de25-nano' or recipe.toolchain != 'quartus' or recipe.front_end != 'yosys':
+def _yosys_quartus_gpu_router(env, recipe):
+    """The GPU router of a Yosys-fronted Quartus producer that routes on a GPU."""
+    if not (_is_de10_pc386(recipe) or (recipe.board == 'de25-nano' and recipe.toolchain == 'quartus'
+                                       and recipe.front_end == 'yosys')):
         return None
     source_env = os.environ if env is None else env
     configured = source_env.get('FES_GPU_ROUTER')
@@ -64,8 +66,8 @@ def _de25_gpu_router(env, recipe):
     return 'HIP'
 
 
-def _de25_gpu_router_arguments(env, recipe):
-    router = _de25_gpu_router(env, recipe)
+def _yosys_quartus_gpu_router_arguments(env, recipe):
+    router = _yosys_quartus_gpu_router(env, recipe)
     return ['--gpu-router', router] if router else []
 
 
@@ -194,6 +196,12 @@ if "--selection-only" in sys.argv:
     else:
         identities = {"selection-only": "not authenticated"}
     options["execution"] = {"selection_only": True, "gpu_device": "lease", "toolchain": "quartus"}
+    # A producer that records its GPU router must select the same router it
+    # will authenticate, or the selection and the authenticated record differ.
+    import inspect
+    if ("--gpu-router" in sys.argv
+            and "gpu_router" in inspect.signature(producer.create_build_record).parameters):
+        options["gpu_router"] = sys.argv[sys.argv.index("--gpu-router") + 1]
 else:
     kwargs = {"cache_root": cache_root}
     if "--gpu-router" in sys.argv:
@@ -232,11 +240,11 @@ sys.stdout.buffer.write(producer.create_build_record(root, repository, revision,
 '''
     cache_root = str(recipe.cache_root)
     child_env = package_build_environment(env, recipe=recipe)
-    selected_router = selected_gpu_router(recipe, path=child_env.get('PATH')) or _de25_gpu_router(env, recipe)
+    selected_router = selected_gpu_router(recipe, path=child_env.get('PATH')) or _yosys_quartus_gpu_router(env, recipe)
     gpu_router_arguments = (
         ["--gpu-router", selected_router]
-        if not selection_only and (selected_router == CUDA_ROUTER
-                                  or (recipe.board == 'de25-nano' and selected_router is not None))
+        if (selected_router == CUDA_ROUTER
+                or ((recipe.board == 'de25-nano' or _is_de10_pc386(recipe)) and selected_router is not None))
         else []
     )
     command = [sys.executable, "-c", program, recipe.producer_module, recipe.authenticate,
@@ -495,10 +503,11 @@ def _build_package(source, recipe=None, env=None):
     report_path = Path(source) / "build" / optional_cores.PRODUCER_REPORT_NAME
     _discard_producer_report(report_path)
     child_env = package_build_environment(env, recipe=recipe)
-    selected_router = selected_gpu_router(recipe, path=child_env.get('PATH')) or _de25_gpu_router(env, recipe)
+    selected_router = selected_gpu_router(recipe, path=child_env.get('PATH')) or _yosys_quartus_gpu_router(env, recipe)
     gpu_router_arguments = (
         ["--gpu-router", selected_router]
-        if selected_router == CUDA_ROUTER or (recipe.board == 'de25-nano' and selected_router is not None)
+        if selected_router == CUDA_ROUTER or ((recipe.board == 'de25-nano' or _is_de10_pc386(recipe))
+                                             and selected_router is not None)
         else []
     )
     try:
