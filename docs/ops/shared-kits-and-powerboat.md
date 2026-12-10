@@ -1,20 +1,46 @@
 # Shared Kits and Powerboat
 
-Policy root: [AGENTS.md](../../AGENTS.md).
+Policy root: [AGENTS.md](../../AGENTS.md). This is the only copy of these
+rules. Decided by Deano, 10 Dec 2026.
 
 Outside agent sessions have ignored these rules. Obey them.
+
+Kits of the same type are equivalent. Any core is fine on any kit of that
+type, whichever one is free.
+
+- DE10-Nano: Kit A and Kit B.
+- DE25-Nano: J8G (serial `TRWU8J8G`, kit id `de25-j8g`) and CBL (serial
+  `TRWU8CBL`, kit id `de25-cbl`). CBL is a normal DE25 kit. It is not on
+  recovery hold.
+
+Never substitute across types. A DE10 pass does not satisfy DE25, or the
+reverse. Each kit keeps its own claim ledger, locks, serial-bound identity
+check, card-write guard and restore baseline. One job per kit at a time.
+
+Both DE25 kits share one physical HDMI capture switch. CBL is the kit
+normally routed to capture. J8G is captured only when the owner flips the
+switch by hand on request. DE25 jobs that need video default to CBL. A J8G
+video job waits for that switch. The capture node is
+`/dev/v4l/by-id/fes-ms2109-hil`. Do not open the raw MS2109 device.
+
+Bare-metal TamaGo (`platform/embedded/`) needs exact-head DE25 kit HIL, the
+same as Linux. A flaky result is investigated and rerun, not waived. QEMU,
+host tests and DE25-Nano cross-builds stay the CI lane. SD boot trials need
+no separate human approval beyond the kit claim. Flash, JTAG and QSPI writes
+still need the owner's direct message as approval (`source` =
+`direct-user-message` on that exact plan). The current uploader is still
+CBL-specific; giving it a kit argument is a follow-up.
 
 1. MUST claim the kit before you touch it, and log the result when you
    finish. There is no separate Powerboat host claim. Record owner, PR,
    and start time in that kit's Powerboat status file:
-   `~/kit-status/kitA-STATUS.md`, `kitB-STATUS.md`, or
-   `de25-TRWU8J8G-STATUS.md` for Kit D25. That
-   log is the single source of truth. NEVER take a kit that is leased or
-   claimed by someone else. NEVER use a Slack reservation, and NEVER
+   `~/kit-status/kitA-STATUS.md`, `kitB-STATUS.md`,
+   `de25-TRWU8J8G-STATUS.md` (J8G), or `de25-TRWU8CBL-STATUS.md` (CBL).
+   That log is the single source of truth. NEVER take a kit that is leased
+   or claimed by someone else. NEVER use a Slack reservation, and NEVER
    require a person to be present.
-2. Kits A and B are both designated test kits. They are interchangeable.
-   DE25 paths use Kit D25 (`de25-j8g`, serial `TRWU8J8G`); never substitute
-   a DE10 kit for its HIL gate.
+2. Pick any free kit of the required type. Restore that kit's own baseline
+   when you finish. DE25 restore follows [the DE25 kit HIL guide](../de25-kit-hil.md).
 3. When a task installs a bundle, install that PR bundle on the kit's
    running image. A core-only run that does not change the bundle does not
    install one. Software goes before the image: before an image change,
@@ -41,7 +67,7 @@ Outside agent sessions have ignored these rules. Obey them.
 8. NEVER run interactive OAuth or browser logins on Powerboat. Its harness
    `BROWSER` setting makes `xdg-open` loop and fork-bomb the host.
 
-Firmware, ROMs, media and software may be placed on either kit. Use the
+Firmware, ROMs, media and software may be placed on either kit of the right type. Use the
 applicable kit lease and supported install, activation or media-delivery path;
 these rules do not require keeping those artifacts on a host or Powerboat.
 

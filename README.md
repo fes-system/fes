@@ -162,7 +162,7 @@ Quartus variant of a core, built on a pinned host authorized for its edition
 and device, with a license when required, under the shared
 [Quartus lease](docs/design/quartus-hosts.md). The integrated path selects
 exactly one producer per core and board, and does not yet select between OSS
-and Quartus variants of one core; a failed HIP route never falls back to
+and Quartus variants of one core; a failed GPU route never falls back to
 Quartus. Downloads are checked against component locks; image compilation runs
 with networking disabled (one pass by default, or two independent build roots
 with `IMAGE_PASSES=2`).

@@ -95,9 +95,16 @@ RULES = [
     ('config/**', 'full', 'config'), ('Makefile', 'full', 'build-system'),
     ('scripts/build.py', 'full', 'build-system'),
     ('scripts/environment.py', 'full', 'build-system'),
-    # Bare-metal TamaGo is an opt-in, Linux-free target. It has no Kit D25
-    # deployment path yet; validate it with host tests, QEMU and cross-builds.
-    ('platform/embedded/**', 'none', None),
+    # Docs, host tests and fixtures under the bare-metal tree deploy nothing.
+    # Source does: TamaGo needs DE25 kit HIL, same as Linux. QEMU, host tests
+    # and cross-builds stay the CI lane and do not replace that kit run.
+    ('platform/embedded/**/*.md', 'none', None),
+    ('platform/embedded/**/*_test.go', 'none', None),
+    ('platform/embedded/**/*_test.c', 'none', None),
+    ('platform/embedded/**/*_test.cpp', 'none', None),
+    ('platform/embedded/**/tests/**', 'none', None),
+    ('platform/embedded/**/testdata/**', 'none', None),
+    ('platform/embedded/**', 'overlay', 'tamago'),
     ('scripts/media*.py', 'full', 'boot-media'), ('platform/**', 'full', 'platform'),
     ('sources/FogCast/build/**', 'full', 'image'),
     ('sources/FogCast/Makefile', 'full', 'build-system'),
@@ -190,9 +197,10 @@ RULES = [
     # disks in fogcast-api.
     ('sources/FogCast/cmd/fes-spectrum-restore/**', 'none', None),
     ('sources/FogCast/cmd/fes-spectrum-disk/**', 'none', None),
-    # RetainArchive and Archive are currently used only by the Linux-free
-    # TamaGo target; the callsite boundary is guarded in test_hil_plan.py.
-    ('sources/FogCast/corepackage/archive.go', 'none', None),
+    # RetainArchive and Archive ship on the TamaGo kit path. The callsite
+    # boundary is guarded in test_hil_plan.py. Import reachability must not
+    # also classify this file as a Linux kit binary (see EMBEDDED_ONLY_GO_INPUTS).
+    ('sources/FogCast/corepackage/archive.go', 'overlay', 'tamago'),
     ('sources/FogCast/cmd/*/**', 'full', 'fogcast-unmapped-command'),
     # ui/** is compiled into fogcast-kit, fogcast-tenfoot and fogcast-api, so it
     # falls through to kit-go+host below.

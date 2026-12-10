@@ -251,5 +251,6 @@ launched it, returned to the library and parked the board.
 [Factory recovery and native reinstall](../../../docs/validation/2026-11-27-de25-r1-factory-recovery/README.md) ·
 [R1 trial](https://github.com/DeanoC/fes/pull/2026) ·
 [Lifecycle qualification](https://github.com/DeanoC/fes/issues/1867)
-Standard DE25 HIL uses Kit D25 (`TRWU8J8G`) on Linux; never access `TRWU8CBL`
-without an explicit assignment and lease.
+Bare-metal TamaGo needs exact-head HIL on a DE25 kit (J8G or CBL). SD boot
+trials need no separate human approval. Flash, JTAG and QSPI writes still
+need the owner's direct message.

@@ -12,9 +12,9 @@ import sys
 import time
 
 GPU_MONITOR_INTERVAL = 0.05
-# Deano-approved defaults (fes#874): Lander's GPU phases yield to the harness
-# whenever a GPU frees.
-YIELDING_OWNERS = frozenset({'lander'})
+# No owner yields (Deano, 10 Dec 2026). The yield queue stays so a leftover
+# ticket cannot block a whole-command lease; the default set is empty.
+YIELDING_OWNERS = frozenset()
 PHASE_REQUEST_LIMIT = 256
 PHASE_REPLY_TIMEOUT = 5.0
 ACQUIRE_RE = re.compile(r'ACQUIRE ([0-9]+)\Z')

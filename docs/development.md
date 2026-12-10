@@ -442,9 +442,9 @@ One lease holder owns the kit for the duration of a test. The lease is sufficien
 for ordinary diagnostics; coordinate disruptive deployment, service replacement
 or reboot separately.
 
-Route DE25 package, runtime, board and image changes to Kit D25 (`de25-j8g`,
-serial `TRWU8J8G`) using the [DE25 kit HIL guide](de25-kit-hil.md). Route DE10
-paths to Kit A or B. DE25 remains Quartus Pro 26.3 only, running on either
+Route DE25 package, runtime, board, image and TamaGo changes to any DE25 kit
+using the [DE25 kit HIL guide](de25-kit-hil.md). Video jobs default to CBL.
+Route DE10 paths to any DE10 kit. DE25 remains Quartus Pro 26.3 only, running on either
 Powerboat or `fes-build-3090` under the shared
 [Quartus lease](design/quartus-hosts.md) (`quartus_jobs.py pick` / `remote`).
 The exact-head HIL gate includes visible DE25 capture, input,

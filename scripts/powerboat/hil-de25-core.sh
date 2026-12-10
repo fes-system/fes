@@ -1,6 +1,7 @@
 #!/bin/bash
-# Exact-head J8G HIL: claim both D25 locks, isolate the host DB, smoke the package,
-# and release FREE only after native restore and visible MENU verification.
+# Exact-head HIL for J8G (serial TRWU8J8G). CBL is another DE25 kit and is not
+# this script's board. Claim both J8G locks, isolate the host DB, smoke the
+# package, and release FREE only after native restore and visible MENU verification.
 set -Eeuo pipefail
 KIT=$1 PR=$2 HEAD=$3 B=$4 D=$5
 POLICY_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
