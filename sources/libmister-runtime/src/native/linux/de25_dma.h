@@ -154,6 +154,7 @@ struct fes_de25_dma_window_info {
 
 #define FES_DE25_DMA_OWNER_WINDOW_ABI _IO(0xD5, 0x15)
 #define FES_DE25_DMA_OWNER_WINDOW_ALLOC _IO(0xD5, 0x16)
+#define FES_DE25_DMA_OWNER_WINDOW_REAP _IO(0xD5, 0x17)
 #define FES_DE25_DMA_WINDOW_INFO _IOWR(0xD5, 0x20, struct fes_de25_dma_window_info)
 #define FES_DE25_DMA_WINDOW_REVOKE _IO(0xD5, 0x21)
 

@@ -1,7 +1,7 @@
 {
   "status": "passed",
   "kind": "actual-dual-client-combined-ZX81-PR-RTL",
-  "source_revision": "fdb2a3835123fd24aa6506e069896e263868eac9",
+  "source_revision": "275f3ed53b03f6898da02801d1fed9e1a4cb96be",
   "production_source_committed": true,
   "test_source_committed": true,
   "compiler_source_sha256": {
@@ -124,10 +124,10 @@
     "sources/libmister-runtime/src/native/core_composition.hpp": "3f2df836517ed9cfdf2eaa484df3fba6fdabaf80212427b36e44ae4c0a6d8984",
     "sources/libmister-runtime/src/native/ata_disk.hpp": "30105690b55e9a26383a746dcdec3c126fd5391970de3fadbc23078cba6bcc1d",
     "sources/libmister-runtime/src/native/fes_gp.hpp": "9686106a25d3637e696e96958203c1952561c9f0c2ef4824d6c597f8aca3a40e",
-    "sources/libmister-runtime/src/native/de25_pr_control.hpp": "c084cfe3acd464072b29e3997ffb71accf4addf9d1f30a2db71600a8b6d136dc",
+    "sources/libmister-runtime/src/native/de25_pr_control.hpp": "432199a0650cb2176fc0f2bcfe7988cfb4cc1d0833aab04abef1ed53ec908c6c",
     "sources/libmister-runtime/src/native/menu_admission.hpp": "1110199f2bb0fd8cbb2c4140a44f63c8458d9e5e1531d4ec3e5ad91fd2fdea46",
     "sources/libmister-runtime/src/native/pc386_machine.hpp": "a276c03830d412271d45893c4cf397f93187bb6d103ad68dfe6f12b5dbd6d3a7",
-    "sources/libmister-runtime/src/native/de25_hps_window.hpp": "9ed0d09ce7436c0fc4cddf66b6ce8e2e42c266db4239f89ee80272d0ec82fa64",
+    "sources/libmister-runtime/src/native/de25_hps_window.hpp": "8576d62a2f9639f5b24840e9543d5d519f38461987e42d518a3ab871eef72329",
     "sources/libmister-runtime/src/native/de25_computer.hpp": "b4d9232a6848bf705c9789e32ac56d2863e637ddfe4db8bb82b4394682330c52",
     "sources/libmister-runtime/src/native/de25_core_driver.hpp": "945cc77c75617bb98cf269c34bfe452f726843a83b5a6059cced3bb64d78fecc",
     "sources/libmister-runtime/src/native/input.hpp": "b89b3a19150a5044cef8e74a346f88fe4cba737b2a2253c5fcdab657fe80bc37",
@@ -161,13 +161,13 @@
     "sources/libmister-runtime/src/native/linux/i2c.hpp": "f848c7c3d2350f10390d43de3941ad16d67a8ddb062f0d6f1ac1214b0ad60eb7",
     "sources/libmister-runtime/src/native/linux/window_driver.hpp": "b12c19c1ab9ff252165cf94430a63f298a5e3715393c34f99aec98f8ce561309",
     "sources/libmister-runtime/src/native/linux/spi.hpp": "ba7653aa6de1c052bb974bee687bc0427b73f5fac318992d4b1e540e99c711f8",
-    "sources/libmister-runtime/src/native/linux/de25_fpga_manager.hpp": "1ad96863a9917fe11e0c1a97d13ce0dbacff5998bf86c0f1725d9b83d133d31a",
+    "sources/libmister-runtime/src/native/linux/de25_fpga_manager.hpp": "6060b8a13880f30f9e3dbb43d4924768ff56fef7bcc4d96a5cdee7b7b93c10cf",
     "sources/misteross/boards/de25nano/zx81-hps/cosim/basic_observer.hpp": "f96bed7a258b3adc04cd9eaa19aaa253e99106f8291c575080dc9b7ecad57795",
     "sources/misteross/boards/de25nano/zx81-hps/cosim/wire.hpp": "6c4163f395e78f46d897fcc005e6486c5ecc49666e6bf05a00e5279a8f9fcee9",
     "sources/misteross/boards/de25nano/zx81-hps/cosim/basic.hpp": "3e0fab18c35ede2dc5501dc9d27ba25a75da95e8e7e412eb4640801825a123f7",
     "sources/libmister-runtime/include/libmister-runtime/runtime.h": "2066894f33659c78f50b42cad48989fabbf8568777142c172f2b03790cdc4b6f",
     "sources/libmister-runtime/src/native/de25_computer.cpp": "2f63d82082bcd98f281d6e01cd16e6de6f9affe3fa247a8b332be5d51096dd20",
-    "sources/libmister-runtime/src/native/de25_pr_control.cpp": "99938d34482403ba61be766ecfb1ad1e8b23ad8de4ca507386abeb91aa258904",
+    "sources/libmister-runtime/src/native/de25_pr_control.cpp": "375bf3583a6dd6f6c908b7f0a87696620055744ce64df7830982bf35b20dfe80",
     "sources/misteross/boards/de25nano/zx81-hps/client_proof.py": "099dad0ab677b8253624d844838a23dafbe6dbd77a9881b054e936065cff2a45"
   },
   "results": [
@@ -350,8 +350,8 @@
     "verilator": "Verilator 5.032 2025-01-01 rev (Debian 5.032-1+b2)",
     "cxx": "c++ (Debian 14.2.0-19) 14.2.0\nCopyright (C) 2024 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.",
     "builder_image": "sha256:ea200655b92ab1211bc8b326c6e799815f1d648b2d5e5a6c982f597cb2b9650d",
-    "sdk_volume": "fes-de25-proof-sdk-i81",
-    "sdk_before": "e0e538aa3b4c3135b7c7881c1b4f2225c9e56f7d40ce43aa5acb77dfa38fe327  /build/sdk/bin/aarch64-buildroot-linux-gnu-g++\n29f631250421bf3c2fbe113fadf1cc1b89e8714c3530a43db06b507ada50145f  /build/sdk/bin/aarch64-buildroot-linux-gnu-g++.br_real\n",
+    "sdk_volume": "fes-de25-proof-sdk-pr-hdmi",
+    "sdk_before": "22d2dc762fc081ab1345034b926390ab8ec38e942673cd75504b0b692a0fbbb8  /build/sdk/bin/aarch64-buildroot-linux-gnu-g++\n490c2d94571365a4ac341337a681ca7429b39824c490818f8ec7c378bd1a1689  /build/sdk/bin/aarch64-buildroot-linux-gnu-g++.br_real\n",
     "qemu_sha256": "73cc2584f119f9e74c85c0a8549dbb6fd104ae3897a06a7500797f9e5b4d0943",
     "qemu_version": "qemu-aarch64 version 10.0.13 (Debian 1:10.0.13+ds-0+deb13u1)\nCopyright (c) 2003-2025 Fabrice Bellard and the QEMU Project developers\n",
     "native_tools_sha256": {
@@ -361,9 +361,9 @@
   },
   "selected_build_id": "00112233445566778899aabbccddeeff",
   "binaries_sha256": {
-    "client-native": "cd110c1d00b69910b8bf96c6a0b914b1036bb791e17c577b9536ecf229ba351a",
-    "Vfes_de25_combined_sim": "d6d4a7ce2592d3e341953a3695a5e2866d826d0835ca0086c9e65f02f4baf63f",
-    "client-aarch64": "05a18adfbe36351217d79a603a76b8cc0112dec1c81902c17bea85f30f039be1"
+    "client-native": "e54ca0d5a6a98f59b50649ba25f05eb749531c99c4d4f6a2e6b70bfe524c2668",
+    "Vfes_de25_combined_sim": "760129ce908a2ec89be67c1180c14b3e9f320c3ca982ae1fd99c3858e48611cb",
+    "client-aarch64": "55f0a04bbe4745e63bb78f3d53e7ebc5d75386e7658e073c8a6593a626368d6e"
   },
   "physical_PR": "selection-mux-model-only",
   "memory": "behavioral",

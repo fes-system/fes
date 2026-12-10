@@ -263,5 +263,25 @@ int main()
 	TestConfigurationFailureAndIdentity();
 	TestSequenceExhaustion();
 	TestDeadlinesAndClockRegressions();
+	{
+		Endpoint endpoint;
+		TestClock clock;
+		De25PrControl strict(endpoint, clock);
+		Identify(strict, clock);
+		assert(!strict.Reconfigure(0xc001d001u, [] { return Error{}; }, clock.now + 10000).ok());
+
+		De25PrControl flex(endpoint, clock, /*allow_core_personas=*/true);
+		De25PrIdentity identity;
+		assert(flex.Identify(kBuild, clock.now + 10000, &identity).ok());
+		assert(identity.frozen && !flex.Reconfigure(0u, [] { return Error{}; }, clock.now + 10000).ok());
+		for (const auto persona : {0xc001d001u, 0xc001d002u, 0xc001d003u, 0xc001d001u}) {
+			assert(flex.Reconfigure(persona, [&] {
+				endpoint.loaded_persona = persona;
+				return Error{};
+			}, clock.now + 10000).ok());
+			assert(endpoint.registers[FesDe25PrControlPersonaIdOffset] == persona);
+		}
+		assert(endpoint.registers[FesDe25PrControlCompletedSeqOffset] == 8);
+	}
 	std::puts("PASS: DE25 PR identity, freeze/configure/resume, sequencing and terminal-failure controls");
 }

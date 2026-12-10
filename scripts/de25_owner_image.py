@@ -133,6 +133,7 @@ def root_changes(base_record, kernel_record, revision, base_mdev):
                 'kernel_notes_sha256': kernel_record['kernel_notes_sha256']}
     if kernel.static_expansion_mode(kernel_record):
         manifest['static_expansion_contract'] = kernel.STATIC_CONTRACT
+        manifest['hdmi_pr_shell_contract'] = kernel.PERSISTENT_SHELL_CONTRACT
     return {NETWORK_ID: ((ROOT / NETWORK_ID_SOURCE).read_bytes(), 0o755),
             'etc/fes-kernel-release': ((kernel.RELEASE + '\n').encode(), 0o644),
             'etc/init.d/S15fpga': ((ROOT / PROFILE / 'S15fpga').read_bytes(), 0o755),

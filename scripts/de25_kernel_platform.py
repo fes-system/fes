@@ -22,6 +22,7 @@ PROFILE = "image/kernel/de25-platform"
 DTB = "intel/socfpga_agilex5_de25_nano.dtb"
 RELEASE = "6.12.11-fes-de25-owner"
 STATIC_CONTRACT = "de25-cold-persona-retained-v1"
+PERSISTENT_SHELL_CONTRACT = "de25-hdmi-pr-shell-v1"
 ENABLED = ("FES_DE25_DMA", "FES_DE25_DMA_PLATFORM", "OF_OVERLAY", "OF_CONFIGFS",
            "CONFIGFS_FS", "FPGA", "FPGA_MGR_STRATIX10_SOC", "FPGA_BRIDGE",
            "FPGA_REGION", "OF_FPGA_REGION", "INTEL_STRATIX10_SERVICE", "ARM_SMMU_V3",
@@ -145,7 +146,9 @@ def integrate(kernel, source):
 
 def static_expansion_mode(record):
     enabled = record.get("static_expansion_enabled", False)
-    if type(enabled) is not bool or record.get("static_expansion_contract") != (STATIC_CONTRACT if enabled else None):
+    if (type(enabled) is not bool
+            or record.get("static_expansion_contract") != (STATIC_CONTRACT if enabled else None)
+            or record.get("hdmi_pr_shell_contract") != (PERSISTENT_SHELL_CONTRACT if enabled else None)):
         raise ValueError("invalid static-expansion kernel contract")
     return enabled
 
@@ -245,6 +248,7 @@ def inside(jobs, revision, static_expansion=False, sdm_containment=False):
               "compiler": subprocess.check_output([str(prefix) + "gcc", "--version"], text=True).splitlines()[0], "files": {}}
     if static_expansion:
         result["static_expansion_contract"] = STATIC_CONTRACT
+        result["hdmi_pr_shell_contract"] = PERSISTENT_SHELL_CONTRACT
     for name, path in files.items():
         shutil.copyfile(path, export / name)
         result["files"][name] = {"sha256": dep.digest(export / name), "size": path.stat().st_size}

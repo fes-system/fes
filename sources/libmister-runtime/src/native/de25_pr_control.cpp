@@ -51,7 +51,13 @@ bool KnownPersona(std::uint32_t persona)
 }
 } // namespace
 
-De25PrControl::De25PrControl(Mmio& io, Clock& clock) : io_(io), clock_(clock) {}
+De25PrControl::De25PrControl(Mmio& io, Clock& clock, bool allow_core_personas)
+	: io_(io), clock_(clock), allow_core_personas_(allow_core_personas) {}
+
+bool De25PrControl::ValidPersona(std::uint32_t persona) const
+{
+	return allow_core_personas_ ? persona != 0 : KnownPersona(persona);
+}
 
 bool De25PrControl::Poisoned() const
 {
@@ -147,7 +153,7 @@ Error De25PrControl::ReadSnapshot(Snapshot* result)
 		if (!(status & FesDe25PrControlStatusBusy)) {
 			if (!(status & (FesDe25PrControlStatusFrozen | FesDe25PrControlStatusRunning)))
 				return Fail("idle DE25 PR endpoint is neither frozen nor running");
-			if ((status & FesDe25PrControlStatusRunning) && !KnownPersona(persona))
+			if ((status & FesDe25PrControlStatusRunning) && !ValidPersona(persona))
 				return Fail("running DE25 PR endpoint has an unknown persona");
 		}
 		*result = {status, after, persona};
@@ -268,7 +274,7 @@ Error De25PrControl::Reconfigure(std::uint32_t persona, const ConfigurePersona& 
 	std::uint64_t deadline)
 {
 	std::lock_guard<std::mutex> lock(mutex_);
-	if (!KnownPersona(persona) || !configure)
+	if (!ValidPersona(persona) || !configure)
 		return Invalid("select one known diagnostic persona and a configuration callback");
 	Error error = RequireIdentity();
 	if (!error.ok()) return error;
