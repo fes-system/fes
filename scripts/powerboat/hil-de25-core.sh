@@ -351,8 +351,25 @@ python3 "$D/snapshot.py" "http://$API" "$KIT" "$D/out/baseline-before.json" || {
 # checks de25_restore.py applies after the run.
 BEFORE_CHECK_TOOL="$FES_SOURCE/scripts/de25_restore.py"
 [ -f "$BEFORE_CHECK_TOOL" ] || BEFORE_CHECK_TOOL="$ROOT/wt/scripts/de25_restore.py"
-if ! python3 "$BEFORE_CHECK_TOOL" --baseline "$BASE" --before "$D/out/baseline-before.json" \
-    --after "$D/out/baseline-before.json" >"$D/out/baseline-before-verification.json" 2>"$D/logs/baseline-before-verification.log"; then
+before_check(){
+  python3 "$BEFORE_CHECK_TOOL" --baseline "$BASE" --before "$D/out/baseline-before.json" \
+    --after "$D/out/baseline-before.json" >"$D/out/baseline-before-verification.json" 2>"$D/logs/baseline-before-verification.log"
+}
+# Deano 2026-12-10: a legitimate reboot (power cycle, card reseat) changes only
+# the boot ID. When that is the sole difference, and identity, image, bundle,
+# idle MENU, lease and native state all match, re-record the boot ID (the record
+# is backed up first) and carry on. Any other mismatch still blocks below.
+BOOT_RERECORD=$POLICY_DIR/de25_boot_rerecord.py
+if ! before_check && [ -f "$BOOT_RERECORD" ] && \
+    python3 "$BOOT_RERECORD" --baseline "$BASE" --before "$D/out/baseline-before.json" \
+      --verification "$D/out/baseline-before-verification.json" --run-id "hilq-$(printf '%s' "$PR" | tr -c 'A-Za-z0-9._-' '_')-${HEAD:0:8}" \
+      --evidence "$D" >"$D/out/boot-rerecord.json" 2>"$D/logs/boot-rerecord.log"; then
+  RR_OLD=$(jq -r '.old_boot_id' "$D/out/boot-rerecord.json"); RR_NEW=$(jq -r '.new_boot_id' "$D/out/boot-rerecord.json")
+  RR_BACKUP=$(jq -r '.backup' "$D/out/boot-rerecord.json")
+  echo "baseline boot ID re-recorded: $RR_OLD -> $RR_NEW (backup $RR_BACKUP)" | tee -a "$D/logs/driver.log"
+  printf -- '- %s %s baseline boot ID re-recorded by PR %s head %s: %s -> %s; only the boot ID differed; backup %s. Evidence %s\n' "$(date -Is)" "$KIT_ID" "$PR" "$HEAD" "$RR_OLD" "$RR_NEW" "$RR_BACKUP" "$D" >> "$STATUS"
+fi
+if ! before_check; then
   PRE_FAILED=$(jq -r '[(.checks // {}) | to_entries[] | select(.value != true) | .key | select(test("^(before_|native_state_matches_baseline|image_card_receipt)"))] | join(",")' "$D/out/baseline-before-verification.json" 2>/dev/null || true)
   [ -n "$PRE_FAILED" ] || PRE_FAILED="verifier error: $(tail -n 1 "$D/logs/baseline-before-verification.log" 2>/dev/null | tr -d '\n' | cut -c1-200)"
   fail "pre-mutation baseline check failed ($PRE_FAILED); no kit change made"
@@ -587,6 +604,35 @@ if python3 "$RESTORE_TOOL" --baseline "$BASE" --before "$D/out/baseline-before.j
 else
   fail "DE25 restore verification failed on first check ($(restore_failed_checks "$D/out/restore-verification.json")); re-checking"
   if restore_recheck; then VERIFIED=1; else fail "DE25 restore verification failed; ledger remains claimed for operator recovery"; fi
+fi
+# Deano 2026-12-10: under load right after a restore the Tenfoot Home room can
+# miss its script budget and show "Room failed: Home ... B reopens Home". Look
+# at one frame first; only when that overlay is on screen, press Back (KEY_ESC)
+# once with de25_menu_back, then run the unchanged MENU check. Never more than
+# one press per run.
+MENU_BACK_CMD=${HIL_DE25_MENU_BACK_CMD:-}
+room_overlay_visible(){
+  local probe screen
+  probe=$(mktemp -d "$D/out/restore-menu-overlay.XXXXXX") || return 1
+  timeout -k 3s 15s ffmpeg -nostdin -hide_banner -loglevel error \
+    -f v4l2 -i /dev/v4l/by-id/fes-ms2109-hil -vf 'select=gte(n\,10)' \
+    -frames:v 1 -threads 1 "$probe/probe.png" >"$probe/probe.capture.log" 2>&1 && [ -s "$probe/probe.png" ] || return 1
+  timeout -k 3s 10s tesseract "$probe/probe.png" stdout --psm 11 >"$probe/probe.txt" 2>"$probe/probe.ocr.log" || return 1
+  screen=$(<"$probe/probe.txt")
+  grep -Eiq '\bRoom[[:space:]]+failed\b' <<< "${screen//$'\n'/ }"
+}
+press_menu_back(){
+  if [ -n "$MENU_BACK_CMD" ]; then "$MENU_BACK_CMD"; return; fi
+  local bin=$D/out/de25-menu-back
+  (cd "${POLICY_DIR:?}/de25_menu_back" && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOFLAGS=-mod=mod \
+    go build -buildvcs=false -trimpath -o "$bin" .) || return 1
+  /home/deano/lander-hilq/kits/kssh "$KIT" -i \
+    'cat > /tmp/fes-menu-back && chmod 700 /tmp/fes-menu-back && /tmp/fes-menu-back; rc=$?; rm -f /tmp/fes-menu-back; exit $rc' < "$bin"
+}
+if [ "$VERIFIED" = 1 ] && room_overlay_visible; then
+  echo "restored MENU shows the Room failed overlay; pressing Back once" | tee -a "$D/logs/driver.log"
+  press_menu_back >"$D/logs/menu-back.log" 2>&1 || fail "MENU Back press failed; running the MENU check anyway"
+  sleep 3
 fi
 if [ "$VERIFIED" = 1 ]; then
   if capture_restored_menu; then RESTORE=1; else fail "DE25 restored MENU not verified; ledger remains claimed for operator recovery"; fi

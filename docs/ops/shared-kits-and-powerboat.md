@@ -54,6 +54,34 @@ CBL-specific; giving it a kit argument is a follow-up.
    activate the baseline bundle. Verify the active bundle before logging the
    kit restored. Confirm the kit is idle and lease-free before you release
    it.
+
+   A claim that cannot end FREE ends in one of two states, and they mean
+   different things:
+   - `HELD` is a deliberate keep-out: bench or card work, a physical test,
+     an operator investigation. Set and clear it only with
+     `~/lander-hilq/kit_hold.py` (repo: `scripts/powerboat/kit_hold.py`):
+     `kit_hold.py hold KIT --owner NAME --reason TEXT [--for 4h | --until ISO]`,
+     `kit_hold.py release KIT --owner NAME (--unchanged | --verified EVIDENCE)`,
+     and `kit_hold.py status` to show every kit's state. Every scheduler
+     treats HELD as not free, exactly like a claim. An expired hold stays
+     HELD and `status` flags it EXPIRED. Releasing someone else's hold needs
+     `--force`. `--unchanged` re-issues the FREE heading the kit had before
+     the hold, and is refused if the kit was not FREE then. Otherwise verify
+     the baseline and pass the evidence with `--verified`. The tool refuses
+     while any of the kit's locks is held by a running job.
+   - `RESTORE_INCOMPLETE` means a job changed the kit and could not prove it
+     is back on its baseline. Only a runner or a recovery that found that
+     state writes it. NEVER write RESTORE_INCOMPLETE as a hold or a
+     "keep out" note; use HELD.
+
+   The DE25 exact-head runners re-record the baseline's boot ID on their own
+   when a legitimate reboot is the only difference from the record (same
+   kit, serial, MAC, target, image, bundle and native state; agent ready,
+   idle at the MENU with no core, lease free). The record is backed up as
+   `<record>.before-boot-rerecord-<run>-<UTC>.json` and the kit's status
+   file gets a `- … baseline boot ID re-recorded … old -> new` line. Any
+   other mismatch still stops the job before it changes the kit.
+
 4. MUST keep Kit B's `u-boot.txt` line `usb-storage.quirks=152d:0583:i`.
 5. Destructive actions need Deano's explicit OK: reimage, an image or
    boot-config change, killing other people's processes, and closing PRs.

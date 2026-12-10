@@ -65,6 +65,11 @@ def kit_is_free(kit):
         ledger, heading_kit = f"kit{kit}-STATUS.md", kit
     entries = (Path.home() / "kit-status" / ledger).read_text().splitlines()
     heading = next((s for s in reversed(entries) if s.startswith("## ")), "")
+    # A deliberate HELD keep-out (scripts/powerboat/kit_hold.py) is never free,
+    # whatever text follows its state.
+    state = re.search(r"\bKIT \S+ (FREE|IN USE|HELD|HOLD|RESTORE_INCOMPLETE|CLAIMED)\b", heading)
+    if state and state.group(1) in ("HELD", "HOLD"):
+        return heading, False
     return heading, f"KIT {heading_kit} FREE" in heading
 
 
