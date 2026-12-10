@@ -669,6 +669,12 @@ public:
   (void)suppressed;
   return {};
  }
+ // Selects packed 960x720 active-box DDR scanout fetches (crop_960=1) instead
+ // of full 1280x720 fetches when supported by the FPGA session display.
+ virtual Error SetCpuHdmiScanoutCrop(bool crop_960) {
+  (void)crop_960;
+  return {ErrorCode::unsupported_interface, "CPU HDMI scanout crop unsupported", "menu"};
+ }
 	virtual bool HasPersistentCartridge() const { return false; }
 	virtual Error FlushSave() { return {}; }
 	// Fault retirement revokes asynchronous input before capturing bound media.

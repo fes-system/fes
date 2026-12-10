@@ -32,6 +32,11 @@ public:
 		(void)info;
 		return {};
 	}
+	virtual Error SetScanoutCrop(bool crop_960)
+	{
+		(void)crop_960;
+		return {ErrorCode::unsupported_interface, "CPU HDMI scanout crop unsupported", "menu"};
+	}
 };
 
 std::unique_ptr<CpuHdmiBackend> CreateLinuxCpuHdmiBackend(Hardware& hardware);
@@ -91,6 +96,7 @@ public:
 	static void CompositeOverlayOverBlack(const CpuHdmiOverlayView* overlay,
 		std::uint32_t* dst, unsigned dst_stride_words,
 		unsigned oy_begin, unsigned oy_end);
+	static void FillCroppedBlack(std::uint32_t* dst);
 
 	void ClearPillarboxes(std::uint32_t* dst, unsigned dst_stride_words) const;
 	void InvalidateFrameCache();

@@ -469,6 +469,15 @@ Error LinuxDe25Menu::SetPresenterSuppressed(bool suppressed,std::uint64_t d) {
  if(e.ok())e=Deadline(d);
  return e;
 }
+Error LinuxDe25Menu::SetScanoutCrop(bool crop_960,std::uint64_t d) {
+ std::lock_guard<std::mutex> lock(mutex_);
+ if(!session_control_)
+  return {ErrorCode::unsupported_interface,"CPU HDMI scanout crop unsupported","menu"};
+ Error e=Deadline(d);
+ if(e.ok())e=session_control_->SetScanoutCrop(crop_960,d);
+ if(e.ok())e=Deadline(d);
+ return e;
+}
 void LinuxDe25Menu::Observation(MenuDisplayInfo* out,bool retired) const {
  *out={};out->geometry={FesDe25ScanoutFrameWidth,FesDe25ScanoutFrameHeight,FesDe25ScanoutFrameStride,FesDe25ScanoutFrameBytes,FesDe25ScanoutSlotBytes};
  out->pixel_format=FesApplicationMenuPixelFormat;

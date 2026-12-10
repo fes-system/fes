@@ -16,6 +16,7 @@ module fes_de25_scanout #(
     input wire clock_fault, display_ready, stream_ready,
     input wire [10:0] raster_h,
     input wire [9:0] raster_v,
+    input wire crop_960,
     input wire [6:0] address,
     input wire read, write,
     input wire [3:0] byteenable,
@@ -177,7 +178,7 @@ module fes_de25_scanout #(
         .PRESERVE_RASTER_ON_RESET(1'b1), .DMA_GUARD_BASE(FIXED_GRANT_BASE)) video (
         .presentation_ready(display_ready), .clk(clk), .rst(!reset_n || local_clear), .enable(video_enable), .quiesce(!running),
         .window_base(grant_base), .window_base_valid(configured),
-        .raster_h(raster_h), .raster_v(raster_v),
+        .raster_h(raster_h), .raster_v(raster_v), .crop_960(crop_960),
         .submit_valid(queued_submit), .submit_slot(pending_slot), .submit_sequence(accepted_sequence),
         .submit_ready(video_submit_ready), .displayed_sequence(video_displayed_sequence),
         .frame_presented(video_frame_presented),

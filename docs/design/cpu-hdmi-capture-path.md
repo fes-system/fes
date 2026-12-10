@@ -12,6 +12,7 @@ This document records:
 4. **Phase 4 (PR #93 — `optimize_crt_full_scalar`)**: Cortex-A76-tuned ARMv8.0-A NEON assembly kernels (`sources/libmister-runtime/src/linux/cpu_hdmi_aarch64_asm.hpp`), compacted L1 working buffers (`masked_ring_[5][960]`, once-per-slot `ClearPillarboxes`, `ScaleBandEx` stripe caching), and default dual-Cortex-A76 (`MIDR_EL1` `0x41`/`0xD0B`) `CpuHdmiBandHelper` parallelism cutting `crt_full` bilinear scaling to **3.45–3.99 ms** (~4.1× faster than commit `728c3c5d2`) on `de25-j8g`.
 5. **Milestone 1 (PR #134 — `cpu_hdmi_overlay_compositing`)**: Continuous CPU-side premultiplied `ARGB8888` Tenfoot surround and focused launcher overlay compositing via an 8 MiB 2-slot `memfd` + 3-buffer staging queue, keeping CPU HDMI live across focus handoffs.
 6. **Milestone 2 (`cpu_hdmi_compact_capture`)**: Compact `FVI1` (`INDEX8`, 800 B/row + 1 KiB widened `BGRX8888` DAC LUT at `slot_base + 0x1FF800` + `TRAILER+5` `{fmt_magic, token}`) enabled via `MENU_CONTROL(1, 3)`, 63-frame mid-frame `dac_write`/`b_black != sof_black` fallback to `FVC1` (`frame_valid <= 0` abort on torn frames), and runtime/native decoder support for both `FVI1` and `FV56` (`RGB565`, 1,600 B/row).
+7. **Milestone 3 (`cpu_hdmi_active_box_crop`)**: Active-box `crop_960` scanout (`MENU_CONTROL(1, 7/5)`), packing clean `960x720` frames (`172,800` 128-bit DDR beats instead of `230,400`, a **25%** scanout DDR read/write reduction) while `fes_menu_video` emits black opaque (`alpha=0xFF`) pillarboxes for `h < 160` and `h >= 1120` and atomically switches to full `1280x720` whenever a Tenfoot overlay opens.
 
 ---
 
@@ -225,3 +226,16 @@ Key takeaways from Run 2 silicon telemetry:
 2. **Runtime & Native Reader (`sources/libmister-runtime/src/linux/cpu_hdmi.{hpp,cpp}`, `scripts/pc386_native_capture_reader.c`)**:
    - `CpuHdmiScaler`, `CpuHdmiBandHelper`, and `CpuHdmiWorker` dispatch `FVC1` (`BGRX8888`), `FVI1` (`INDEX8`), and `FV56` (`RGB565`, `1600` B/row) capture frames identically across `frame`, `stripe`, and `beam` modes, expanding compact rows into L1 `src_row_` (0-LSB bit-exact with `FVC1`) before entering the NEON horizontal scalers and CRT/overlay compositors, and preserving `last_frame_palette` for paused `overlay_only_refresh`.
    - `scripts/pc386_native_capture_reader.c` selects `FVC1` and `FVI1` slots uniformly, reads the 1 KiB palette at `trailer - 496` words (same mapped tail 4 KiB page), uses `800`-byte row stride for cache invalidation/grants/uncached `ldp` copies, and expands into pixels prior to CRC32 verification and network streaming.
+
+---
+
+## Milestone 3: Active-Box `crop_960` Scanout (`960x720`, `-25%` Scanout DDR Bandwidth)
+
+1. **DE25 Scanout RTL & SDC (`fes_menu_reader.v`, `fes_menu_video.v`, `fes_de25_scanout.v`, `fes_de25_session_display.v`, `fes_de25_pc386_standard.v`, `pc386-clocks.sdc`)**:
+   - `MENU_CONTROL(index=1)` bit 2 (`arg=5` without compact `FVI1`, `arg=7` with compact `FVI1`) sets `cpu_hdmi_crop_960` (2-FF synchronized across `machine_clk -> pixel_clk` into `crop_960_pixel = cpu_hdmi_crop_sync[1] && cpu_hdmi_owns_sync[1]`, intentionally not gated by `ui_active` so Frame 1 already fetches `960x720`).
+   - `fes_menu_video` latches `pending_crop` on `submit_valid && submit_ready`, promotes `fetch_crop` at `DRAIN -> START` (`v == 720`), updates `current_crop` on `FETCH -> DISPLAY` at `frame_end`, gates `pixel_ready`, `raster_index`, `underflows`, and `first_fault_state` on `active_de = de && (!current_crop || (h >= 160 && h < 1120))`, and outputs black with opaque `alpha = 0xFF` on `pillarbox_de`.
+   - `fes_menu_reader` latches `selected_crop <= crop_960` at `start` and fetches exact `172,800` 128-bit beats (`691,200` pixels = `2,764,800` bytes) instead of `230,400` beats (`3,686,400` bytes), keeping existing `fes.fabric.de25-scanout` 1.3 and kernel UAPI unchanged.
+2. **Runtime State Machine & Packed Scaler (`sources/libmister-runtime/`)**:
+   - Adds `Hardware::SetCpuHdmiScanoutCrop` / `MenuDisplay::SetScanoutCrop` (`MENU_CONTROL(1, 7)` for `crop_960=1`, `MENU_CONTROL(1, 3)` for `crop_960=0`), probing once cleanly with fallback to `1280x720` if an older bitstream or mock rejects crop.
+   - `CpuHdmiScaler::ScaleBandEx` detects packed `dst_stride_words == 960` (`dst_x_offset = 0`), skipping all pillarbox writes; `FillCroppedBlack` clears `960x720` words when returning to black.
+   - `CpuHdmiWorker` uses `crop_960=1` whenever `active_overlay == nullptr`, forces a double-buffered `Present` across `0 <-> 1` crop transitions (never in-place `beam` overwrite), and invalidates per-slot pillarbox versions when a slot held cropped data.

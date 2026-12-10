@@ -799,7 +799,7 @@ module fes_de25_session_display #(
     parameter [0:0] COMPLETE_FRAME_ACK = 1'b1
 ) (
     input wire clk_sys, pixel_clk, reset_n, exec_reset, clock_fault, display_ready, stream_ready,
-    input wire [27:0] machine, input wire request, input wire [6:0] opcode,
+    input wire [27:0] machine, input wire crop_960, input wire request, input wire [6:0] opcode,
     input wire [7:0] index, input wire [15:0] argument,
     output reg response_valid = 0, output reg response_error = 0, output reg [15:0] response_data = 0,
     output reg quiesced_sys = 1, output wire [27:0] video,
@@ -897,8 +897,35 @@ int main(int argc, char** argv) {
             "suppress_presenter_pixel did not assert for MENU_CONTROL(1,3)");
     require(r->fes_de25_pc386_standard__DOT__cpu_hdmi_compact_index8 == 1,
             "cpu_hdmi_compact_index8 did not assert for MENU_CONTROL(1,3)");
+    require(r->fes_de25_pc386_standard__DOT__crop_960_pixel == 0,
+            "crop_960_pixel must stay 0 for MENU_CONTROL(1,3)");
 
-    // 4b. MENU_CONTROL(1, 1) keeps scanout claimed and clears compact index8.
+    // 4a. MENU_CONTROL(1, 7) enables crop_960 alongside compact index8, even before ui_active rises.
+    r->fes_de25_pc386_standard__DOT__display__DOT__ui_active = 0;
+    send(0x14, 1, 7, &err, &data);
+    require(!err && data == 0, "MENU_CONTROL(1,7) failed on active session display");
+    tick(6);
+    require(r->fes_de25_pc386_standard__DOT__cpu_hdmi_compact_index8 == 1,
+            "cpu_hdmi_compact_index8 did not assert for MENU_CONTROL(1,7)");
+    require(r->fes_de25_pc386_standard__DOT__crop_960_pixel == 1,
+            "crop_960_pixel did not assert for MENU_CONTROL(1,7) with ui_active=0");
+    require(r->fes_de25_pc386_standard__DOT__suppress_presenter_pixel == 0,
+            "suppress_presenter_pixel must wait for ui_active=1");
+    r->fes_de25_pc386_standard__DOT__display__DOT__ui_active = 1;
+    tick(6);
+    require(r->fes_de25_pc386_standard__DOT__suppress_presenter_pixel == 1,
+            "suppress_presenter_pixel did not assert after ui_active=1");
+
+    // 4a2. MENU_CONTROL(1, 5) keeps crop_960 and clears compact index8.
+    send(0x14, 1, 5, &err, &data);
+    require(!err && data == 0, "MENU_CONTROL(1,5) failed on active session display");
+    tick(6);
+    require(r->fes_de25_pc386_standard__DOT__crop_960_pixel == 1,
+            "crop_960_pixel did not stay 1 for MENU_CONTROL(1,5)");
+    require(r->fes_de25_pc386_standard__DOT__cpu_hdmi_compact_index8 == 0,
+            "cpu_hdmi_compact_index8 did not clear for MENU_CONTROL(1,5)");
+
+    // 4b. MENU_CONTROL(1, 1) keeps scanout claimed and clears compact index8 and crop_960.
     send(0x14, 1, 1, &err, &data);
     require(!err && data == 0, "MENU_CONTROL(1,1) failed on active session display");
     tick(6);
@@ -906,13 +933,17 @@ int main(int argc, char** argv) {
             "suppress_presenter_pixel did not assert for CPU HDMI");
     require(r->fes_de25_pc386_standard__DOT__cpu_hdmi_compact_index8 == 0,
             "cpu_hdmi_compact_index8 did not clear for MENU_CONTROL(1,1)");
+    require(r->fes_de25_pc386_standard__DOT__crop_960_pixel == 0,
+            "crop_960_pixel did not clear for MENU_CONTROL(1,1)");
 
-    // 5. MENU_CONTROL(1, 0) clears both flags even if quiesced.
-    send(0x14, 1, 3, &err, &data);
-    require(!err && data == 0, "MENU_CONTROL(1,3) re-enable failed");
+    // 5. MENU_CONTROL(1, 0) clears all three flags even if quiesced.
+    send(0x14, 1, 7, &err, &data);
+    require(!err && data == 0, "MENU_CONTROL(1,7) re-enable failed");
     tick(6);
     require(r->fes_de25_pc386_standard__DOT__cpu_hdmi_compact_index8 == 1,
             "cpu_hdmi_compact_index8 did not re-enable");
+    require(r->fes_de25_pc386_standard__DOT__crop_960_pixel == 1,
+            "crop_960_pixel did not re-enable");
     r->fes_de25_pc386_standard__DOT__display__DOT__quiesced_sys = 1;
     send(0x14, 1, 0, &err, &data);
     require(!err && data == 0, "MENU_CONTROL(1,0) must always succeed");
@@ -921,19 +952,24 @@ int main(int argc, char** argv) {
             "MENU_CONTROL(1,0) did not clear suppress_presenter_pixel");
     require(r->fes_de25_pc386_standard__DOT__cpu_hdmi_compact_index8 == 0,
             "MENU_CONTROL(1,0) did not clear cpu_hdmi_compact_index8");
+    require(r->fes_de25_pc386_standard__DOT__crop_960_pixel == 0,
+            "MENU_CONTROL(1,0) did not clear crop_960_pixel");
 
-    // 6. Display quiescing automatically clears both ownership and compact index8.
+    // 6. Display quiescing automatically clears ownership, compact index8, and crop_960.
     r->fes_de25_pc386_standard__DOT__display__DOT__quiesced_sys = 0;
-    send(0x14, 1, 3, &err, &data);
+    send(0x14, 1, 7, &err, &data);
     tick(6);
     require(r->fes_de25_pc386_standard__DOT__suppress_presenter_pixel == 1, "re-enable failed");
     require(r->fes_de25_pc386_standard__DOT__cpu_hdmi_compact_index8 == 1, "compact re-enable failed");
+    require(r->fes_de25_pc386_standard__DOT__crop_960_pixel == 1, "crop re-enable failed");
     r->fes_de25_pc386_standard__DOT__display__DOT__quiesced_sys = 1;
     tick(6);
     require(r->fes_de25_pc386_standard__DOT__suppress_presenter_pixel == 0,
             "quiesce did not auto-clear suppress_presenter_pixel");
     require(r->fes_de25_pc386_standard__DOT__cpu_hdmi_compact_index8 == 0,
             "quiesce did not auto-clear cpu_hdmi_compact_index8");
+    require(r->fes_de25_pc386_standard__DOT__crop_960_pixel == 0,
+            "quiesce did not auto-clear crop_960_pixel");
 
     std::puts("PASS standard wrapper explicit CPU HDMI suppress_presenter");
     return 0;
@@ -1253,6 +1289,278 @@ int main(int argc, char** argv) {
             res = subprocess.run([str(mdir / 'Vpc386_vga_scanout')], check=False, capture_output=True, text=True)
             self.assertEqual(res.returncode, 0, f'stdout={res.stdout}\nstderr={res.stderr}')
             self.assertIn('PASS compact FVI1 palette', res.stdout)
+
+    def test_menu_video_crop_960_active_box_and_switch(self):
+        display = load(ROOT / 'boards/de25nano/display/build.py', 'test_low_latency_crop_display')
+        tb_cpp = r"""
+#include "Vfes_menu_video.h"
+#include "verilated.h"
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <deque>
+#include <vector>
+
+static void require(bool cond, const char* msg) {
+    if (!cond) {
+        std::fprintf(stderr, "FAIL crop_tb: %s\n", msg);
+        std::exit(1);
+    }
+}
+
+static inline uint32_t packed_crop_px(uint32_t slot, uint32_t x, uint32_t y) {
+    uint32_t idx = y * 960u + x;
+    uint8_t r = uint8_t((x + slot * 31u + 17u) & 0xffu);
+    uint8_t g = uint8_t((y + slot * 53u + 29u) & 0xffu);
+    uint8_t b = uint8_t((idx ^ (idx >> 8) ^ (slot * 0x5au)) & 0xffu);
+    return 0xff000000u | (uint32_t(r) << 16) | (uint32_t(g) << 8) | b;
+}
+
+static inline uint32_t full_px(uint32_t slot, uint32_t x, uint32_t y) {
+    uint8_t r = uint8_t(((x ^ 0x44u) + slot * 19u + 7u) & 0xffu);
+    uint8_t g = uint8_t((y + 91u) & 0xffu);
+    uint8_t b = uint8_t((x + y + 11u) & 0xffu);
+    return 0x80000000u | (uint32_t(r) << 16) | (uint32_t(g) << 8) | b;
+}
+
+int main(int argc, char** argv) {
+    Verilated::commandArgs(argc, argv);
+    Vfes_menu_video dut;
+    dut.clk = 0; dut.rst = 1; dut.enable = 1; dut.quiesce = 0;
+    dut.presentation_ready = 1;
+    dut.window_base = 0x20000000u; dut.window_base_valid = 1;
+    dut.raster_h = 0; dut.raster_v = 0;
+    dut.submit_valid = 0; dut.submit_slot = 0; dut.submit_sequence = 0;
+    dut.crop_960 = 1;
+    dut.waitrequest = 0; dut.readdatavalid = 0; dut.response = 0;
+    for (int i = 0; i < 4; ++i) dut.readdata[i] = 0;
+
+    std::deque<uint32_t> pending_addrs;
+    uint32_t h = 0, v = 720;
+    uint64_t frame_beats = 0;
+
+    auto step_frame = [&](bool expect_crop, uint32_t expected_slot, bool check_pixels) {
+        frame_beats = 0;
+        uint64_t checked_active = 0, checked_pillarbox = 0;
+        for (uint32_t cyc = 0; cyc < 1650u * 750u; ++cyc) {
+            dut.clk = 0;
+            dut.raster_h = h;
+            dut.raster_v = v;
+            dut.readdatavalid = 0;
+            if (!pending_addrs.empty()) {
+                uint32_t word_addr = pending_addrs.front();
+                pending_addrs.pop_front();
+                uint32_t slot_words = word_addr - (0x20000000u >> 4);
+                uint32_t slot = slot_words >> 18;
+                uint32_t beat = slot_words & 0x3ffffu;
+                for (uint32_t lane = 0; lane < 4; ++lane) {
+                    uint32_t px_idx = beat * 4u + lane;
+                    uint32_t px = 0;
+                    if (slot == 0) {
+                        uint32_t px_y = px_idx / 960u;
+                        uint32_t px_x = px_idx % 960u;
+                        px = (px_y < 720u) ? packed_crop_px(slot, px_x, px_y) : 0u;
+                    } else {
+                        uint32_t px_y = px_idx / 1280u;
+                        uint32_t px_x = px_idx % 1280u;
+                        px = (px_y < 720u) ? full_px(slot, px_x, px_y) : 0u;
+                    }
+                    dut.readdata[lane] = px;
+                }
+                dut.readdatavalid = 1;
+            }
+            dut.eval();
+            if (dut.read && !dut.waitrequest) {
+                frame_beats += dut.burstcount;
+                for (uint32_t b = 0; b < dut.burstcount; ++b) {
+                    pending_addrs.push_back(dut.address + b);
+                }
+            }
+            if (check_pixels && v < 720u && h < 1280u) {
+                require(dut.de == 1, "DE expected in active raster");
+                if (expect_crop) {
+                    if (h < 160u || h >= 1120u) {
+                        require(dut.rgb == 0u && dut.alpha == 0xffu, "crop pillarbox must output black with opaque alpha");
+                        ++checked_pillarbox;
+                    } else {
+                        uint32_t exp = packed_crop_px(expected_slot, h - 160u, v);
+                        require(dut.rgb == (exp & 0xffffffu) && dut.alpha == ((exp >> 24) & 0xffu),
+                                "crop active-box pixel mismatch");
+                        ++checked_active;
+                    }
+                } else {
+                    uint32_t exp = full_px(expected_slot, h, v);
+                    require(dut.rgb == (exp & 0xffffffu) && dut.alpha == ((exp >> 24) & 0xffu),
+                            "full-frame pixel mismatch");
+                    ++checked_active;
+                }
+            }
+            dut.clk = 1;
+            dut.eval();
+            if (++h == 1650u) { h = 0; if (++v == 750u) v = 0; }
+        }
+        require(dut.underflows == 0, "unexpected scanout underflows");
+        if (check_pixels) {
+            if (expect_crop) {
+                require(checked_active == 960u * 720u && checked_pillarbox == 320u * 720u, "checked count mismatch (crop)");
+            } else {
+                require(checked_active == 1280u * 720u, "checked count mismatch (full)");
+            }
+        }
+    };
+
+    for (int i = 0; i < 8; ++i) { dut.clk = 0; dut.eval(); dut.clk = 1; dut.eval(); }
+    dut.rst = 0;
+
+    auto submit_wait = [&](bool crop, uint32_t slot, uint32_t seq) {
+        dut.crop_960 = crop ? 1 : 0;
+        dut.submit_valid = 1;
+        dut.submit_slot = slot;
+        dut.submit_sequence = seq;
+        for (uint32_t guard = 0; guard < 1650u * 750u * 2u; ++guard) {
+            dut.clk = 0;
+            dut.raster_h = h;
+            dut.raster_v = v;
+            dut.readdatavalid = 0;
+            if (!pending_addrs.empty()) {
+                uint32_t word_addr = pending_addrs.front();
+                pending_addrs.pop_front();
+                uint32_t slot_words = word_addr - (0x20000000u >> 4);
+                uint32_t s = slot_words >> 18;
+                uint32_t beat = slot_words & 0x3ffffu;
+                for (uint32_t lane = 0; lane < 4; ++lane) {
+                    uint32_t px_idx = beat * 4u + lane;
+                    uint32_t px = 0;
+                    if (s == 0) {
+                        uint32_t px_y = px_idx / 960u;
+                        uint32_t px_x = px_idx % 960u;
+                        px = (px_y < 720u) ? packed_crop_px(s, px_x, px_y) : 0u;
+                    } else {
+                        uint32_t px_y = px_idx / 1280u;
+                        uint32_t px_x = px_idx % 1280u;
+                        px = (px_y < 720u) ? full_px(s, px_x, px_y) : 0u;
+                    }
+                    dut.readdata[lane] = px;
+                }
+                dut.readdatavalid = 1;
+            }
+            if (dut.read && !dut.waitrequest) {
+                for (uint32_t b = 0; b < dut.burstcount; ++b) pending_addrs.push_back(dut.address + b);
+            }
+            dut.eval();
+            bool accepted = (dut.submit_valid && dut.submit_ready);
+            dut.clk = 1;
+            dut.eval();
+            if (++h == 1650u) { h = 0; if (++v == 750u) v = 0; }
+            if (accepted) {
+                dut.submit_valid = 0;
+                break;
+            }
+        }
+        require(dut.submit_valid == 0, "submit_ready timeout");
+        while (dut.displayed_sequence != seq) step_frame(crop, slot, false);
+    };
+
+    // Frame 1: crop_960 = 1 -> verify exact 172,800 DDR beats & opaque black pillarboxes.
+    submit_wait(true, 0, 1);
+    // Wait until frame boundary (v=720, h=0) cleanly, then verify one full frame.
+    for (uint32_t cyc = 0; cyc < 1650u * 750u && !(v == 720u && h == 0u); ++cyc) {
+        dut.clk = 0; dut.raster_h = h; dut.raster_v = v; dut.readdatavalid = 0;
+        if (!pending_addrs.empty()) {
+            uint32_t word_addr = pending_addrs.front(); pending_addrs.pop_front();
+            uint32_t slot_words = word_addr - (0x20000000u >> 4);
+            uint32_t beat = slot_words & 0x3ffffu;
+            for (uint32_t lane = 0; lane < 4; ++lane) {
+                uint32_t px_idx = beat * 4u + lane;
+                uint32_t px_y = px_idx / 960u, px_x = px_idx % 960u;
+                dut.readdata[lane] = (px_y < 720u) ? packed_crop_px(0, px_x, px_y) : 0u;
+            }
+            dut.readdatavalid = 1;
+        }
+        if (dut.read && !dut.waitrequest)
+            for (uint32_t b = 0; b < dut.burstcount; ++b) pending_addrs.push_back(dut.address + b);
+        dut.eval(); dut.clk = 1; dut.eval();
+        if (++h == 1650u) { h = 0; if (++v == 750u) v = 0; }
+    }
+    step_frame(true, 0, true);
+    require(frame_beats == 172800u, "crop_960=1 must fetch exactly 172,800 beats");
+    require(dut.displayed_sequence == 1u, "sequence 1 not displayed");
+
+    // Atomic transition: switch to full 1280x720 slot 1 with crop_960 = 0.
+    submit_wait(false, 1, 2);
+    for (uint32_t cyc = 0; cyc < 1650u * 750u && !(v == 720u && h == 0u); ++cyc) {
+        dut.clk = 0; dut.raster_h = h; dut.raster_v = v; dut.readdatavalid = 0;
+        if (!pending_addrs.empty()) {
+            uint32_t word_addr = pending_addrs.front(); pending_addrs.pop_front();
+            uint32_t slot_words = word_addr - (0x20000000u >> 4);
+            uint32_t beat = slot_words & 0x3ffffu;
+            for (uint32_t lane = 0; lane < 4; ++lane) {
+                uint32_t px_idx = beat * 4u + lane;
+                uint32_t px_y = px_idx / 1280u, px_x = px_idx % 1280u;
+                dut.readdata[lane] = (px_y < 720u) ? full_px(1, px_x, px_y) : 0u;
+            }
+            dut.readdatavalid = 1;
+        }
+        if (dut.read && !dut.waitrequest)
+            for (uint32_t b = 0; b < dut.burstcount; ++b) pending_addrs.push_back(dut.address + b);
+        dut.eval(); dut.clk = 1; dut.eval();
+        if (++h == 1650u) { h = 0; if (++v == 750u) v = 0; }
+    }
+    step_frame(false, 1, true);
+    require(frame_beats == 230400u, "crop_960=0 overlay frame must fetch 230,400 beats");
+    require(dut.displayed_sequence == 2u, "sequence 2 not displayed");
+
+    // Switch back to crop_960 = 1 on slot 0.
+    submit_wait(true, 0, 3);
+    for (uint32_t cyc = 0; cyc < 1650u * 750u && !(v == 720u && h == 0u); ++cyc) {
+        dut.clk = 0; dut.raster_h = h; dut.raster_v = v; dut.readdatavalid = 0;
+        if (!pending_addrs.empty()) {
+            uint32_t word_addr = pending_addrs.front(); pending_addrs.pop_front();
+            uint32_t slot_words = word_addr - (0x20000000u >> 4);
+            uint32_t beat = slot_words & 0x3ffffu;
+            for (uint32_t lane = 0; lane < 4; ++lane) {
+                uint32_t px_idx = beat * 4u + lane;
+                uint32_t px_y = px_idx / 960u, px_x = px_idx % 960u;
+                dut.readdata[lane] = (px_y < 720u) ? packed_crop_px(0, px_x, px_y) : 0u;
+            }
+            dut.readdatavalid = 1;
+        }
+        if (dut.read && !dut.waitrequest)
+            for (uint32_t b = 0; b < dut.burstcount; ++b) pending_addrs.push_back(dut.address + b);
+        dut.eval(); dut.clk = 1; dut.eval();
+        if (++h == 1650u) { h = 0; if (++v == 750u) v = 0; }
+    }
+    step_frame(true, 0, true);
+    require(frame_beats == 172800u, "return to crop_960=1 must fetch 172,800 beats");
+    require(dut.displayed_sequence == 3u, "sequence 3 not displayed");
+
+    std::puts("PASS fes_menu_video crop_960=1 active-box (172800 beats) & overlay 0<->1 switch");
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory(prefix='de25-ll-crop-') as tmp:
+            work = Path(tmp)
+            reader, _ = display.retarget_menu_ram(
+                (ROOT / 'boards/de25nano/shared-rtl/fes_menu_reader.v').read_bytes())
+            reader_v = work / 'fes_menu_reader_de25.v'
+            reader_v.write_bytes(reader)
+            cpp = work / 'crop_tb.cpp'
+            cpp.write_text(tb_cpp)
+            mdir = work / 'obj'
+            subprocess.run([
+                'verilator', '--cc', '--exe', '--build', '-O3', '-Wall', '-Wno-DECLFILENAME',
+                '-Wno-UNUSEDSIGNAL', '-Wno-PINCONNECTEMPTY', '--top-module', 'fes_menu_video',
+                '-GDYNAMIC_BASE=1\'b1', '-GMAX_BURST_BEATS=8\'d64', '-GMAX_OUTSTANDING_BEATS=9\'d511',
+                '-GEXTERNAL_RASTER=1\'b1', '-GCOMPLETE_FRAME_ACK=1\'b0', '-GCHECK_PRESENTATION=1\'b1',
+                '-GREAD_AHEAD=1\'b1', '-GRESET_ABORTS_TRAFFIC=1\'b1', '-GFIFO_ADDR_BITS=11',
+                '--Mdir', str(mdir),
+                str(reader_v),
+                str(ROOT / 'boards/de25nano/shared-rtl/fes_menu_video.v'),
+                str(cpp),
+            ], check=True)
+            res = subprocess.run([str(mdir / 'Vfes_menu_video')], check=False, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, f'stdout={res.stdout}\nstderr={res.stderr}')
+            self.assertIn('PASS fes_menu_video crop_960=1 active-box', res.stdout)
 
 
 if __name__ == '__main__':

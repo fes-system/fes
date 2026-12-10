@@ -15,6 +15,7 @@ module fes_de25_session_display #(
     input wire clk_sys, pixel_clk, reset_n, exec_reset,
     input wire clock_fault, display_ready, stream_ready,
     input wire [27:0] machine,
+    input wire crop_960,
     input wire request,
     input wire [6:0] opcode,
     input wire [7:0] index,
@@ -99,7 +100,7 @@ module fes_de25_session_display #(
     fes_de25_scanout #(.BUILD_ID(BUILD_ID), .EXTERNAL_RASTER(1'b1),
         .FIXED_GRANT_BASE(FIXED_GRANT_BASE), .COMPLETE_FRAME_ACK(COMPLETE_FRAME_ACK)) memory (
         .clk(pixel_clk), .reset_n(reset_n), .clock_fault(clock_fault), .display_ready(display_ready), .stream_ready(stream_ready),
-        .raster_h(raster_h), .raster_v(raster_v), .address(address), .read(read), .write(write),
+        .raster_h(raster_h), .raster_v(raster_v), .crop_960(crop_960), .address(address), .read(read), .write(write),
         .byteenable(byteenable), .writedata(writedata), .readdata(readdata),
         .readdatavalid(readdatavalid), .writeresponsevalid(writeresponsevalid),
         .response(response), .waitrequest(waitrequest), .avm_address(avm_address),

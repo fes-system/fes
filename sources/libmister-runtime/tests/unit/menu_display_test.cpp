@@ -36,9 +36,11 @@ public:
   if(op==20) {
    if(index==1){
     if(reject_suppress_index){data=2;error=true;}
-    else if(arg==0){suppress_presenter=false;compact_index8=false;data=0;}
-    else if(arg==1){suppress_presenter=true;compact_index8=false;data=0;}
-    else if(arg==3&&!reject_compact_index8){suppress_presenter=true;compact_index8=true;data=0;}
+    else if(arg==0){suppress_presenter=false;compact_index8=false;crop_960=false;data=0;}
+    else if(arg==1){suppress_presenter=true;compact_index8=false;crop_960=false;data=0;}
+    else if(arg==3&&!reject_compact_index8){suppress_presenter=true;compact_index8=true;crop_960=false;data=0;}
+    else if(arg==5&&!reject_crop_960){suppress_presenter=true;compact_index8=false;crop_960=true;data=0;}
+    else if(arg==7&&!reject_compact_index8&&!reject_crop_960){suppress_presenter=true;compact_index8=true;crop_960=true;data=0;}
     else{data=3;error=true;}
    }
    else if(index!=0){data=2;error=true;}
@@ -50,7 +52,9 @@ public:
  }
  bool suppress_presenter=false;
  bool compact_index8=false;
+ bool crop_960=false;
  bool reject_compact_index8=false;
+ bool reject_crop_960=false;
  bool reject_suppress_index=false;
 };
 void TestAmbiguousSessionSubmitOnlyRealignsAndQuiesces()
@@ -110,11 +114,17 @@ void TestSessionPlaneReportsFormatAndPicture()
 void TestPresenterSuppressedControl()
 {
  Endpoint e;TestClock clock;FesGp gp(e,clock);MenuDisplayDriver display(gp,clock);
- assert(display.SetPresenterSuppressed(true,1000).ok()&&e.suppress_presenter&&e.compact_index8);
- assert(display.SetPresenterSuppressed(false,1000).ok()&&!e.suppress_presenter&&!e.compact_index8);
- assert((e.commands==std::vector<std::array<unsigned,3>>{{{20,1,3}},{{20,1,0}}}));
+ assert(display.SetPresenterSuppressed(true,1000).ok()&&e.suppress_presenter&&e.compact_index8&&!e.crop_960);
+ assert(display.SetScanoutCrop(true,1000).ok()&&e.suppress_presenter&&e.compact_index8&&e.crop_960);
+ assert(display.SetScanoutCrop(false,1000).ok()&&e.suppress_presenter&&e.compact_index8&&!e.crop_960);
+ assert(display.SetPresenterSuppressed(false,1000).ok()&&!e.suppress_presenter&&!e.compact_index8&&!e.crop_960);
+ assert((e.commands==std::vector<std::array<unsigned,3>>{{{20,1,3}},{{20,1,7}},{{20,1,3}},{{20,1,0}}}));
  e.commands.clear();
- e.reject_compact_index8=true;e.suppress_presenter=false;e.compact_index8=false;
+ e.reject_crop_960=true;
+ assert(!display.SetScanoutCrop(true,1000).ok()&&!gp.Poisoned()&&!e.crop_960);
+ assert((e.commands==std::vector<std::array<unsigned,3>>{{{20,1,7}}}));
+ e.commands.clear();
+ e.reject_crop_960=false;e.reject_compact_index8=true;e.suppress_presenter=false;e.compact_index8=false;
  assert(!display.SetPresenterSuppressed(true,1000).ok()&&!gp.Poisoned()&&!e.suppress_presenter&&!e.compact_index8);
  assert((e.commands==std::vector<std::array<unsigned,3>>{{{20,1,3}}}));
  e.commands.clear();

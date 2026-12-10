@@ -94,7 +94,7 @@ set_parameter_property COMPLETE_FRAME_ACK HDL_PARAMETER true
 set_parameter_property COMPLETE_FRAME_ACK VISIBLE false
 add_interface session conduit end
 foreach {port direction width} {
-    raster_h Input 11 raster_v Input 10 video_alpha Output 8
+    raster_h Input 11 raster_v Input 10 crop_960 Input 1 video_alpha Output 8
     scanout_running Output 1 scanout_drained Output 1 scanout_pending Output 1
     scanout_sequence Output 32 scanout_underflows Output 32 scanout_errors Output 32
 } {

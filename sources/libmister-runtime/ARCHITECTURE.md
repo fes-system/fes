@@ -1742,11 +1742,16 @@ it falls back to the highest CPU in process affinity. Passing an explicit
 when a CRT preset is active. It opens the capture and scanout shared `mmap`
 views while closing both descriptors immediately, clears scanout pillarboxes
 once per slot when no overlay is active (`WritePillarboxesRow`), requests
-compact `FVI1` (`INDEX8`) capture via `MENU_CONTROL(index=1, arg=3)`, and
+compact `FVI1` (`INDEX8`) capture via `MENU_CONTROL(index=1, arg=3)` (or `arg=7`
+with active-box `crop_960` packed `960x720` scanout when no Tenfoot overlay is
+active, cutting scanout DDR traffic by 25% while FPGA `fes_menu_video` emits
+black `alpha=0xFF` pillarboxes, and falling back atomically to `arg=3` /
+`1280x720` when overlays open or on older bitstreams), and
 scales newest valid `FVC1` (`BGRX8888`, 3,200 B/row), `FV56` (`RGB565`, 1,600
 B/row), or `FVI1` (`INDEX8`, 800 B/row + 1 KiB `BGRX8888` palette at `+0x1FF800`
 and `TRAILER+5` early format word) slots (nearest or bilinear, optional CRT
-presets, opaque alpha `0xFF`, `960x720` inside `1280x720`) directly into `de25-dma` back
+presets, opaque alpha `0xFF`, packed `960x720` or `960x720` inside `1280x720`)
+directly into `de25-dma` back
 slots via Cortex-A76-tuned ARMv8.0-A NEON assembly kernels
 (`src/linux/cpu_hdmi_aarch64_asm.hpp` with `stnp` non-temporal stores and
 contiguous-stripe row reuse via `ScaleBandEx`). Scanout completion uses
