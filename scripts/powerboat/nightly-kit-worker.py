@@ -31,6 +31,30 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
+# Family names from hil_requirements expand to the kits this worker can drive.
+# DE25 is J8G (D25). CBL is the same type, and this worker has no CBL runner.
+TYPE_KITS = {"DE10": ["B", "A"], "DE25": ["D25"]}
+
+
+def concrete_kits(board, names):
+    """Expand type tokens, and keep a letter or serial as that one kit."""
+    allowed = TYPE_KITS["DE25"] if board == "de25-nano" else TYPE_KITS["DE10"]
+    expanded = []
+    for name in names:
+        if name in TYPE_KITS:
+            chosen = TYPE_KITS[name]
+        elif name == "TRWU8J8G":
+            chosen = ["D25"]
+        else:
+            chosen = [name]
+        for kit in chosen:
+            if kit not in allowed:
+                raise ValueError("registered kit incompatible with board")
+            if kit not in expanded:
+                expanded.append(kit)
+    return expanded
+
+
 def kit_is_free(kit):
     ledger = "de25-TRWU8J8G-STATUS.md" if kit == "D25" else f"kit{kit}-STATUS.md"
     entries = (Path.home() / "kit-status" / ledger).read_text().splitlines()
@@ -153,17 +177,14 @@ def accept(binding):
             (build / "core-build.result").write_text(line)
         checker = stage_hil_check(head, req.get("policy_main", head), req["hil"], run / "checker")
         wait_seconds, poll_seconds = kit_wait_settings()
-        kits = ["D25" if name == "TRWU8J8G" else name for name in req["hil"]["kits"]]
+        kits = concrete_kits(board, req["hil"]["kits"])
         kit_log(f"wait start: kits={', '.join(kits)} timeout={wait_seconds}s interval={poll_seconds}s")
         deadline = time.monotonic() + wait_seconds
         attempts = {}
         poll_round = 0
         while True:
             poll_round += 1
-            for kit_name in req["hil"]["kits"]:
-                kit = "D25" if kit_name == "TRWU8J8G" else kit_name
-                if kit not in (["D25"] if board == "de25-nano" else ["B", "A"]):
-                    raise ValueError("registered kit incompatible with board")
+            for kit in kits:
                 heading, free = kit_is_free(kit)
                 kit_log(f"poll {poll_round}: kit {kit}: {heading!r}")
                 if not free:

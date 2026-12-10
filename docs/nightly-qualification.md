@@ -252,7 +252,7 @@ On Powerboat install `nightly-kit-launch.py` at the client's SSH entry point,
 the launcher checks the binding and main ancestry, then loads the worker,
 receipt validator and smoke adapters from a private checkout of that SHA.
 HILQ owns the kit claims and restore.
-DE10 tries B then A. DE25 uses the serial-bound D25 watcher. A digest-specific
+A `DE10` requirement expands to B then A. A `DE25` requirement expands to the serial-bound J8G watcher (`D25`). Explicit `A`, `B`, and `TRWU8J8G` still name those kits. This worker has no CBL runner. A digest-specific
 run directory retains the raw kit evidence and verified sealed package for
 retries. If all designated kits are busy, the worker checks again for up to 45
 minutes, every 60 seconds by default. Set `FES_NIGHTLY_KIT_WAIT_SECONDS` to
