@@ -397,7 +397,147 @@ func TestPoolGracefulSingleCoreDeniedAndFaultDetection(t *testing.T) {
 }
 
 func TestBuiltInKernelDescriptors(t *testing.T) {
-	if KernelCopyWords().Name != "copy_words" || KernelFill32().Name != "fill32" || KernelRGBAToXRGB().Name != "rgba_to_xrgb" {
+	if KernelCopyWords().Name != "copy_words" || KernelFill32().Name != "fill32" || KernelRGBAToXRGB().Name != "rgba_to_xrgb" || KernelRGBAToXRGBDual().Name != "rgba_to_xrgb_dual" {
 		t.Fatal("unexpected built-in kernel descriptor name")
+	}
+}
+
+func TestRGBAToXRGBDualArgsOffsets(t *testing.T) {
+	var a RGBAToXRGBDualArgs
+	checks := []struct {
+		name string
+		got  uintptr
+		want uintptr
+	}{
+		{"Src", unsafe.Offsetof(a.Src), 0},
+		{"Dst", unsafe.Offsetof(a.Dst), 8},
+		{"Mirror", unsafe.Offsetof(a.Mirror), 16},
+		{"SrcStride", unsafe.Offsetof(a.SrcStride), 24},
+		{"DstStride", unsafe.Offsetof(a.DstStride), 32},
+		{"MirrorStride", unsafe.Offsetof(a.MirrorStride), 40},
+		{"Width", unsafe.Offsetof(a.Width), 48},
+		{"Height", unsafe.Offsetof(a.Height), 56},
+	}
+	for _, c := range checks {
+		if c.got != c.want {
+			t.Fatalf("RGBAToXRGBDualArgs.%s offset=%d, want %d", c.name, c.got, c.want)
+		}
+	}
+	if size := unsafe.Sizeof(a); size != 64 {
+		t.Fatalf("sizeof(RGBAToXRGBDualArgs)=%d, want 64", size)
+	}
+}
+
+func TestPoolConvertRGBAToXRGBDual(t *testing.T) {
+	// Non-multiple-of-8 width and padded strides to exercise tail and strides across 4 bands.
+	const w, h = 13, 64
+	const srcStride, dstStride, mirStride = w*4 + 8, w*4 + 12, w*4 + 16
+	src := make([]byte, h*srcStride)
+	dst := make([]byte, h*dstStride)
+	mir := make([]byte, h*mirStride)
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			off := y*srcStride + x*4
+			src[off], src[off+1], src[off+2], src[off+3] = byte(x*7+y), byte(y*3+x), byte(x^y), byte(0x20+x)
+		}
+	}
+	srcBase := uint64(uintptr(unsafe.Pointer(&src[0])))
+	dstBase := uint64(uintptr(unsafe.Pointer(&dst[0])))
+	mirBase := uint64(uintptr(unsafe.Pointer(&mir[0])))
+
+	var bandsMu sync.Mutex
+	var bands []RGBAToXRGBDualArgs
+	var pool *Pool
+	dualHostKernel := Kernel{
+		Name:  "rgba_dual_stub",
+		Entry: 0,
+		HostFunc: func(a0, _, _, _ uint64) uint64 {
+			if a0 == 0 || pool == nil {
+				return 0
+			}
+			var args RGBAToXRGBDualArgs
+			found := false
+			for i := range pool.rgbaDualArgs {
+				if uint64(uintptr(unsafe.Pointer(&pool.rgbaDualArgs[i]))) == a0 {
+					args = pool.rgbaDualArgs[i]
+					found = true
+					break
+				}
+			}
+			if !found {
+				return 0
+			}
+			bandsMu.Lock()
+			bands = append(bands, args)
+			bandsMu.Unlock()
+			sOff0 := int(args.Src - srcBase)
+			dOff0 := int(args.Dst - dstBase)
+			mOff0 := int(args.Mirror - mirBase)
+			for y := 0; y < int(args.Height); y++ {
+				srcRow := src[sOff0+y*int(args.SrcStride):]
+				dstRow := dst[dOff0+y*int(args.DstStride):]
+				mirRow := mir[mOff0+y*int(args.MirrorStride):]
+				for x := 0; x < int(args.Width); x++ {
+					off := x * 4
+					r, g, bl := srcRow[off], srcRow[off+1], srcRow[off+2]
+					dstRow[off], dstRow[off+1], dstRow[off+2], dstRow[off+3] = bl, g, r, 0xff
+					mirRow[off], mirRow[off+1], mirRow[off+2], mirRow[off+3] = bl, g, r, 0xff
+				}
+			}
+			return args.Width * args.Height
+		},
+	}
+
+	b := newFakeBackend(MaxWorkers, map[uint64]Kernel{
+		uint64(KernelRGBAToXRGBDual().Entry): dualHostKernel,
+	})
+	var err error
+	pool, err = NewPool(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := pool.Start([]uint64{1, 2, 3}); err != nil || n != 3 {
+		t.Fatalf("Start=(%d, %v)", n, err)
+	}
+	defer func() {
+		_ = pool.Shutdown()
+		b.wg.Wait()
+	}()
+
+	if err := pool.ConvertRGBAToXRGBDual(
+		uintptr(unsafe.Pointer(&src[0])), srcStride,
+		uintptr(unsafe.Pointer(&dst[0])), dstStride,
+		uintptr(unsafe.Pointer(&mir[0])), mirStride,
+		w, h,
+	); err != nil {
+		t.Fatalf("ConvertRGBAToXRGBDual: %v", err)
+	}
+	if len(bands) != 4 {
+		t.Fatalf("dispatched bands=%d, want 4", len(bands))
+	}
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			sOff := y*srcStride + x*4
+			dOff := y*dstStride + x*4
+			mOff := y*mirStride + x*4
+			want := [4]byte{src[sOff+2], src[sOff+1], src[sOff], 0xff}
+			if [4]byte(dst[dOff:dOff+4]) != want || [4]byte(mir[mOff:mOff+4]) != want {
+				t.Fatalf("pixel (%d,%d) dst=%v mir=%v want=%v", x, y, dst[dOff:dOff+4], mir[mOff:mOff+4], want)
+			}
+		}
+	}
+
+	// Invalid arguments must fail without dispatching.
+	if err := pool.ConvertRGBAToXRGBDual(0, srcStride, uintptr(unsafe.Pointer(&dst[0])), dstStride, uintptr(unsafe.Pointer(&mir[0])), mirStride, w, h); err == nil {
+		t.Fatal("expected error for zero srcBase")
+	}
+	if err := pool.ConvertRGBAToXRGBDual(uintptr(unsafe.Pointer(&src[0])), srcStride, uintptr(unsafe.Pointer(&dst[0])), dstStride, 0, mirStride, w, h); err == nil {
+		t.Fatal("expected error for zero mirrorBase")
+	}
+	if err := pool.ConvertRGBAToXRGBDual(uintptr(unsafe.Pointer(&src[0])), w*4-4, uintptr(unsafe.Pointer(&dst[0])), dstStride, uintptr(unsafe.Pointer(&mir[0])), mirStride, w, h); err == nil {
+		t.Fatal("expected error for short srcStride")
+	}
+	if err := pool.ConvertRGBAToXRGBDual(uintptr(unsafe.Pointer(&src[0])), srcStride, uintptr(unsafe.Pointer(&dst[0])), dstStride, uintptr(unsafe.Pointer(&mir[0])), w*4-4, w, h); err == nil {
+		t.Fatal("expected error for short mirrorStride")
 	}
 }

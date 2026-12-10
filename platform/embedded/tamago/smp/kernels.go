@@ -21,6 +21,20 @@ type RGBAToXRGBArgs struct {
 	Height    uint64
 }
 
+// RGBAToXRGBDualArgs holds scalar arguments for KernelRGBAToXRGBDual, writing
+// opaque XRGB8888 rows to both Dst (e.g. Normal-NC scanout RAM via STNP) and
+// Mirror (e.g. a cached shadow/expected buffer via STP) in one pass.
+type RGBAToXRGBDualArgs struct {
+	Src          uint64
+	Dst          uint64
+	Mirror       uint64
+	SrcStride    uint64
+	DstStride    uint64
+	MirrorStride uint64
+	Width        uint64
+	Height       uint64
+}
+
 // KernelCopyWords returns a Kernel that copies arg2 uint32 words from arg1 to arg0.
 func KernelCopyWords() Kernel {
 	return Kernel{
@@ -44,5 +58,14 @@ func KernelRGBAToXRGB() Kernel {
 	return Kernel{
 		Name:  "rgba_to_xrgb",
 		Entry: rgbaToXRGBEntry(),
+	}
+}
+
+// KernelRGBAToXRGBDual returns a Kernel taking arg0 = uintptr(&RGBAToXRGBDualArgs)
+// and writing converted opaque XRGB8888 rows to both Dst (STNP) and Mirror (STP).
+func KernelRGBAToXRGBDual() Kernel {
+	return Kernel{
+		Name:  "rgba_to_xrgb_dual",
+		Entry: rgbaToXRGBDualEntry(),
 	}
 }

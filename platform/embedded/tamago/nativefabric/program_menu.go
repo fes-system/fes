@@ -31,6 +31,7 @@ type ProgramMenuOptions struct {
 	StandardMACReceipt  func() (maccontrol.Receipt, bool)
 	Request             packagestore.Request
 	Reserve             func([]byte) (*Region, error)
+	BandConverter       scanout.RGBABandConverter
 	Limits              scanout.MenuLimits
 	// Observe must be bounded and must not reenter service operations. Its
 	// failure retires the owner; observations cannot authorize any transition.
@@ -44,6 +45,7 @@ type programServiceMenu struct {
 	networkInMenuOnly                     bool
 	request                               packagestore.Request
 	reserve                               func([]byte) (*Region, error)
+	bandConverter                         scanout.RGBABandConverter
 	limits                                scanout.MenuLimits
 	plan                                  *StoredConfigurationPlan
 	transfer                              *ConfigurationTransfer
@@ -82,7 +84,7 @@ func NewProgramServiceWithMenu(ctx context.Context, loader *ProgramLoader, store
 		return s, err
 	}
 	p := s.state
-	p.menu = &programServiceMenu{networkInMenuOnly: options.NetworkInMenuOnly, c64NetworkPackageID: options.C64NetworkPackageID, c64MACReceipt: options.C64MACReceipt, standardMACReceipt: options.StandardMACReceipt, request: options.Request, reserve: options.Reserve, limits: options.Limits, observe: options.Observe,
+	p.menu = &programServiceMenu{networkInMenuOnly: options.NetworkInMenuOnly, c64NetworkPackageID: options.C64NetworkPackageID, c64MACReceipt: options.C64MACReceipt, standardMACReceipt: options.StandardMACReceipt, request: options.Request, reserve: options.Reserve, bandConverter: options.BandConverter, limits: options.Limits, observe: options.Observe,
 		frame: stdimage.NewRGBA(stdimage.Rect(0, 0, 1280, 720))}
 	p.operation.Lock()
 	defer p.operation.Unlock()
@@ -147,7 +149,7 @@ func (p *programService) loadMenu(ctx context.Context) error {
 	if err = p.configureTransfer(ctx, m.transfer); err != nil {
 		return err
 	}
-	m.session, err = p.loader.openMenu(ctx, context.Background(), m.transfer, m.limits)
+	m.session, err = p.loader.openMenu(ctx, context.Background(), m.transfer, m.limits, m.bandConverter)
 	m.closed = false
 	if err != nil {
 		return err

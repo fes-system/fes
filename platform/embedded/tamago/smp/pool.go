@@ -65,8 +65,9 @@ type Pool struct {
 	pending []uint64
 	active   []bool
 	booted   []bool
-	closed   bool
-	rgbaArgs [MaxWorkers + 1]RGBAToXRGBArgs
+	closed       bool
+	rgbaArgs     [MaxWorkers + 1]RGBAToXRGBArgs
+	rgbaDualArgs [MaxWorkers + 1]RGBAToXRGBDualArgs
 
 	bootTimeout     time.Duration
 	shutdownTimeout time.Duration
@@ -418,6 +419,42 @@ func (p *Pool) ConvertRGBAToXRGB(srcBase uintptr, srcStride int, dstBase uintptr
 			DstStride: uint64(dstStride),
 			Width:     uint64(width),
 			Height:    uint64(yEnd - yBegin),
+		}
+		return kernel, uint64(uintptr(unsafe.Pointer(slot))), 0, 0, 0
+	})
+	runtime.KeepAlive(p)
+	return err
+}
+
+// ConvertRGBAToXRGBDual converts a width x height RGBA8888 rectangle at srcBase
+// into opaque little-endian XRGB8888 in both dstBase and mirrorBase in one pass
+// using online worker CPUs + CPU 0.
+func (p *Pool) ConvertRGBAToXRGBDual(srcBase uintptr, srcStride int, dstBase uintptr, dstStride int, mirrorBase uintptr, mirrorStride int, width, height int) error {
+	if p == nil {
+		return ErrPoolClosed
+	}
+	if width <= 0 || height <= 0 {
+		return nil
+	}
+	if srcBase == 0 || dstBase == 0 || mirrorBase == 0 || srcStride < width*4 || dstStride < width*4 || mirrorStride < width*4 {
+		return errors.New("smp: invalid dual RGBA conversion geometry or buffer")
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	nextBand := 0
+	kernel := KernelRGBAToXRGBDual()
+	err := p.parallelBandsLocked(height, 16, func(yBegin, yEnd int) (Kernel, uint64, uint64, uint64, uint64) {
+		slot := &p.rgbaDualArgs[nextBand]
+		nextBand++
+		*slot = RGBAToXRGBDualArgs{
+			Src:          uint64(srcBase) + uint64(yBegin)*uint64(srcStride),
+			Dst:          uint64(dstBase) + uint64(yBegin)*uint64(dstStride),
+			Mirror:       uint64(mirrorBase) + uint64(yBegin)*uint64(mirrorStride),
+			SrcStride:    uint64(srcStride),
+			DstStride:    uint64(dstStride),
+			MirrorStride: uint64(mirrorStride),
+			Width:        uint64(width),
+			Height:       uint64(yEnd - yBegin),
 		}
 		return kernel, uint64(uintptr(unsafe.Pointer(slot))), 0, 0, 0
 	})

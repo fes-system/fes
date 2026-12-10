@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"image"
 	"math"
+	"runtime"
 	"sync/atomic"
 	"time"
+	"unsafe"
 
 	"github.com/fes-system/fes/platform/embedded/tamago/embeddedcontrol"
 	g "github.com/fes-system/fes/platform/embedded/tamago/embeddedcontrol/generated"
@@ -16,6 +18,7 @@ import (
 
 const (
 	MenuWriteRows          = 16
+	MenuDirectBandRows     = 144
 	MenuControlABI  uint32 = 0x10203043
 	MenuArenaBytes  uint64 = 8 << 20
 	menuSlotBytes   uint64 = 4 << 20
@@ -34,15 +37,25 @@ const (
 	menuDisabled    uint32 = 32
 )
 
+// DirectMenuMemory is an optional Memory extension exposing direct pointers
+// to the active menu slot (and optional shadow mirror) so parallel worker CPUs
+// can convert bands directly while still bracketing every band with Owns().
+type DirectMenuMemory interface {
+	Memory
+	DirectSlot(slot uint32) (dstBase uintptr, mirrorBase uintptr, size uint64, ok bool)
+	RecordDirectWrite(slot uint32, bytes uint64) error
+}
+
 // MenuHooks are trusted platform services for one already enabled read scope.
 // Memory is an exclusive boot-pinned, uncached 8 MiB reservation. Owns checks
 // the secure platform owner and mappings before/after every I/O and CPU copy;
 // it must still work after this endpoint disables. No hook may release Memory.
 // This driver supplies no boot, bridge, physical mapping or HDMI admission.
 type MenuHooks struct {
-	IO     embeddedcontrol.IO
-	Memory Memory
-	Owns   func() error
+	IO            embeddedcontrol.IO
+	Memory        Memory
+	Owns          func() error
+	BandConverter RGBABandConverter
 }
 
 // MenuFrame observes a complete scanned frame within the still-owned scope.
@@ -408,6 +421,55 @@ func (o *menuOperation) submitReady() error {
 		m.limits.Yield()
 	}
 }
+func (m *MenuPresenter) presentDirect(o *menuOperation, frame *image.RGBA) (used bool, err error) {
+	if m.hooks.BandConverter == nil {
+		return false, nil
+	}
+	dm, ok := m.hooks.Memory.(DirectMenuMemory)
+	if !ok {
+		return false, nil
+	}
+	dstBase, mirrorBase, slotSize, directOK := dm.DirectSlot(m.slot)
+	if !directOK || dstBase == 0 || slotSize < 1280*720*4 {
+		return false, nil
+	}
+	dual, hasDual := m.hooks.BandConverter.(DualRGBABandConverter)
+	for y := 0; y < 720; y += MenuDirectBandRows {
+		rows := min(MenuDirectBandRows, 720-y)
+		if err := o.check(); err != nil {
+			return true, err
+		}
+		srcPtr := uintptr(unsafe.Pointer(&frame.Pix[y*frame.Stride]))
+		dstPtr := dstBase + uintptr(y*5120)
+		if mirrorBase != 0 {
+			mirPtr := mirrorBase + uintptr(y*5120)
+			if hasDual {
+				err = dual.ConvertRGBAToXRGBDual(srcPtr, frame.Stride, dstPtr, 5120, mirPtr, 5120, 1280, rows)
+			} else {
+				err = m.hooks.BandConverter.ConvertRGBAToXRGB(srcPtr, frame.Stride, dstPtr, 5120, 1280, rows)
+				if err == nil {
+					err = m.hooks.BandConverter.ConvertRGBAToXRGB(srcPtr, frame.Stride, mirPtr, 5120, 1280, rows)
+				}
+			}
+		} else {
+			err = m.hooks.BandConverter.ConvertRGBAToXRGB(srcPtr, frame.Stride, dstPtr, 5120, 1280, rows)
+		}
+		runtime.KeepAlive(frame.Pix)
+		if err != nil {
+			return true, err
+		}
+		copied := uint64(rows * 5120)
+		if err := dm.RecordDirectWrite(m.slot, copied); err != nil {
+			return true, err
+		}
+		o.failure.CopiedBytes += copied
+		if err := o.check(); err != nil {
+			return true, err
+		}
+	}
+	return true, (menuMemory{m, m.slot}).Publish()
+}
+
 func (m *MenuPresenter) Present(frame *image.RGBA) error {
 	if m == nil {
 		return ErrReaderArgument
@@ -441,8 +503,12 @@ func (m *MenuPresenter) PresentFrame(ctx context.Context, frame *image.RGBA) (re
 		return result, err
 	}
 	o.failure.Stage = "copy"
-	if err = m.surfaces[m.slot].Present(frame); err != nil {
+	if usedDirect, err := m.presentDirect(o, frame); err != nil {
 		return result, err
+	} else if !usedDirect {
+		if err = m.surfaces[m.slot].Present(frame); err != nil {
+			return result, err
+		}
 	}
 	if err = o.phase(m.limits.Timeout); err != nil {
 		return result, err
