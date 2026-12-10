@@ -128,6 +128,7 @@ class KernelIdentityTests(unittest.TestCase):
                   'sdm_containment_enabled': containment}
         if enabled:
             record['static_expansion_contract'] = owner.kernel.STATIC_CONTRACT
+            record['hdmi_pr_shell_contract'] = owner.kernel.PERSISTENT_SHELL_CONTRACT
         self.save_candidate(root, record)
         return record
 
@@ -144,6 +145,8 @@ class KernelIdentityTests(unittest.TestCase):
                 manifest = json.loads(changes['usr/share/fes/kernel-modules.json'][0])
                 self.assertEqual(manifest.get('static_expansion_contract'),
                                  owner.kernel.STATIC_CONTRACT if enabled else None)
+                self.assertEqual(manifest.get('hdmi_pr_shell_contract'),
+                                 owner.kernel.PERSISTENT_SHELL_CONTRACT if enabled else None)
 
     def test_resealed_config_cannot_claim_static_support_absent_from_actual_image(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -153,7 +156,9 @@ class KernelIdentityTests(unittest.TestCase):
             (root/'kernel.config').write_bytes(configuration)
             record['files']['kernel.config'] = {'sha256': hashlib.sha256(configuration).hexdigest(),
                                                'size': len(configuration)}
-            record.update(static_expansion_enabled=True, static_expansion_contract=owner.kernel.STATIC_CONTRACT)
+            record.update(static_expansion_enabled=True,
+                          static_expansion_contract=owner.kernel.STATIC_CONTRACT,
+                          hdmi_pr_shell_contract=owner.kernel.PERSISTENT_SHELL_CONTRACT)
             self.save_candidate(root, record)
             with self.assertRaisesRegex(ValueError, 'actual kernel Image'):
                 owner.selected_kernel(root)
