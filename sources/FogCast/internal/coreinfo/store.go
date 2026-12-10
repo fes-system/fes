@@ -16,7 +16,7 @@ import (
 	"regexp"
 	"sync"
 
-	"github.com/DeanoC/FogCast/corecatalog"
+	"github.com/fes-system/fes/sources/software/corecatalog"
 )
 
 // Same shape the catalog accepts for core_id; it is also a safe file name.

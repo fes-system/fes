@@ -14,8 +14,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/DeanoC/FogCast/ui/gfx"
-	"github.com/DeanoC/FogCast/ui/tenfoot"
 	"github.com/fes-system/fes/platform/embedded/tamago/board/de25nano"
 	"github.com/fes-system/fes/platform/embedded/tamago/bootconfig"
 	"github.com/fes-system/fes/platform/embedded/tamago/bt/l2cap"
@@ -30,10 +28,11 @@ import (
 	"github.com/fes-system/fes/platform/embedded/tamago/sdcontrol"
 	"github.com/fes-system/fes/platform/embedded/tamago/sdhci"
 	"github.com/fes-system/fes/platform/embedded/tamago/serial"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/tenfoot"
 )
 
 // Remain rooted even if the UI stops with an uncertain native transition.
-var nativeProgramBackend *nativefabric.ProgramBackend
 var nativeProgramPlatform tenfoot.Platform
 
 const tenfootSerialLinked = true
@@ -118,7 +117,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		load, done := context.WithTimeout(context.Background(), 100*time.Second)
 		c64Package, c64Receipt := de25nano.C64NetworkScope()
 		programService, err = nativefabric.NewProgramServiceWithMenu(load, loader, store, de25nano.ReserveConfiguration, limits,
-			nativefabric.ProgramMenuOptions{NetworkInMenuOnly: de25nano.NetworkInMenuOnly(), C64NetworkPackageID: c64Package, C64MACReceipt: c64Receipt, Request: startup.Menu, Reserve: de25nano.ReserveMenuMemory,
+			nativefabric.ProgramMenuOptions{NetworkInMenuOnly: de25nano.NetworkInMenuOnly(), C64NetworkPackageID: c64Package, C64MACReceipt: c64Receipt, StandardMACReceipt: de25nano.NetworkMACReceipt(), Request: startup.Menu, Reserve: de25nano.ReserveMenuMemory,
 				Observe: emitProgramMenu,
 				Limits: scanout.MenuLimits{PublicationTimeout: 4 * time.Second,
 					ReaderLimits: scanout.ReaderLimits{Timeout: time.Second, MaxPolls: 64, Now: time.Now, Yield: func() { time.Sleep(time.Millisecond) }}}})
@@ -196,7 +195,7 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 			}()
 		}
 	}
-	iface, sntpSyncer, cleanupNetwork, err := startProgramNetwork(activeGIC, startup.Agent, targetOpts)
+	iface, sntpSyncer, publishNetwork, cleanupNetwork, err := startProgramNetwork(activeGIC, startup.Agent, targetOpts)
 	if err != nil {
 		panic(err)
 	}
@@ -220,6 +219,9 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		}
 	}
 	nativeProgramBackend.SetStagedSourceError(startup.StagedError)
+	if err := publishNetwork(); err != nil {
+		panic(err)
+	}
 	// Launch requests include bounded SD reads and configuration. The existing
 	// request-service budget is 100 seconds, independent of the 20s SDM bound.
 	client := tenfoot.NewClient("http://native.invalid", &http.Client{Transport: nativeProgramBackend, Timeout: 100 * time.Second})

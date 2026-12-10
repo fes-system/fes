@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DeanoC/FogCast/appliance"
+	"github.com/fes-system/fes/sources/software/appliance"
 )
 
 func TestReadReleaseManifestRequiresSelectedBoard(t *testing.T) {

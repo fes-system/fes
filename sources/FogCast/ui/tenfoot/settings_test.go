@@ -2,8 +2,8 @@ package tenfoot
 
 import (
 	"encoding/json"
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/internal/testwait"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/testwait"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/ui/theme"
+	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
 func appSettingsCommitState(app *App) (idleSeconds int, hydrated bool) {
@@ -163,7 +163,7 @@ func TestAppSettingsOverlayOpenCloseAndLocalPrefs(t *testing.T) {
 	for _, row := range snap.Settings.Rows {
 		listed = append(listed, row.Label)
 	}
-	if !snap.Settings.Open || snap.Settings.Title != "Settings" || snap.Settings.Index != 0 || strings.Join(listed, ", ") != "Games folders, Firmware, Display & sound, Network, Updates, About & help" {
+	if !snap.Settings.Open || snap.Settings.Title != "Settings" || snap.Settings.Index != 0 || strings.Join(listed, ", ") != "Games folders, Firmware, Display & sound, Network, Updates, Storage, About & help" {
 		t.Fatalf("snapshot = %#v", snap.Settings)
 	}
 	focusSettingsRow(t, app, "safe-area", now)

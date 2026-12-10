@@ -370,9 +370,9 @@ func TestRemoteCacheRecognizesEverySchemaForeignKeyToMedia(t *testing.T) {
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		t.Fatal(err)
 	}
-	// core_media_chunks and the provenance marker are storage owned by the
+	// core_media_chunks, the provenance marker and the import time are storage owned by the
 	// candidate itself. Every other FK requires an explicit protection rule.
-	want := map[string]bool{"core_media_chunks": true, "remote_cached_media": true, "core_entry_roms": true, "core_expansions": true, "core_video_parts": true, "zx81_saves": true, "core_entry_media_set": true}
+	want := map[string]bool{"core_media_chunks": true, "remote_cached_media": true, "core_media_imports": true, "core_entry_roms": true, "core_expansions": true, "core_video_parts": true, "zx81_saves": true, "core_entry_media_set": true}
 	for _, table := range tables {
 		quoted := `"` + strings.ReplaceAll(table, `"`, `""`) + `"`
 		fk, err := s.db.QueryContext(ctx, `PRAGMA foreign_key_list(`+quoted+`)`)

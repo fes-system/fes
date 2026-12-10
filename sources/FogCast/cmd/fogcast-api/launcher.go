@@ -8,8 +8,8 @@ import (
 	"os"
 	"strconv"
 
-	"github.com/DeanoC/FogCast/fogcast"
-	"github.com/DeanoC/FogCast/internal/hostapi"
+	"github.com/fes-system/fes/sources/software/fogcast"
+	"github.com/fes-system/fes/sources/software/internal/hostapi"
 )
 
 type launcherListenerConfig struct {

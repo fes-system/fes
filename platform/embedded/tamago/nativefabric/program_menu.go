@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/platform/embedded/tamago/computer"
+	"github.com/fes-system/fes/platform/embedded/tamago/fabricmodel"
 	"github.com/fes-system/fes/platform/embedded/tamago/maccontrol"
 	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
 	"github.com/fes-system/fes/platform/embedded/tamago/scanout"
@@ -25,6 +26,9 @@ type ProgramMenuOptions struct {
 	// retained real driver receipt. A package cannot request it at runtime.
 	C64NetworkPackageID string
 	C64MACReceipt       func() (maccontrol.Receipt, bool)
+	// StandardMACReceipt enables SMMU-scoped MAC grants during standard
+	// DE25 shared-shell cores when NetworkInMenuOnly is enabled.
+	StandardMACReceipt  func() (maccontrol.Receipt, bool)
 	Request             packagestore.Request
 	Reserve             func([]byte) (*Region, error)
 	Limits              scanout.MenuLimits
@@ -36,6 +40,7 @@ type ProgramMenuOptions struct {
 type programServiceMenu struct {
 	c64NetworkPackageID                   string
 	c64MACReceipt                         func() (maccontrol.Receipt, bool)
+	standardMACReceipt                    func() (maccontrol.Receipt, bool)
 	networkInMenuOnly                     bool
 	request                               packagestore.Request
 	reserve                               func([]byte) (*Region, error)
@@ -63,7 +68,8 @@ func NewProgramServiceWithMenu(ctx context.Context, loader *ProgramLoader, store
 		return nil, err
 	}
 	if (options.C64NetworkPackageID != "") != (options.C64MACReceipt != nil) ||
-		options.C64MACReceipt != nil && (!options.NetworkInMenuOnly || !nonzeroDigest(options.C64NetworkPackageID)) {
+		options.C64MACReceipt != nil && (!options.NetworkInMenuOnly || !nonzeroDigest(options.C64NetworkPackageID)) ||
+		options.StandardMACReceipt != nil && !options.NetworkInMenuOnly {
 		return nil, errors.New("native C64: compiled package and board MAC receipt required together")
 	}
 	options.Request.Sources = append([]packagestore.Source(nil), options.Request.Sources...)
@@ -76,7 +82,7 @@ func NewProgramServiceWithMenu(ctx context.Context, loader *ProgramLoader, store
 		return s, err
 	}
 	p := s.state
-	p.menu = &programServiceMenu{networkInMenuOnly: options.NetworkInMenuOnly, c64NetworkPackageID: options.C64NetworkPackageID, c64MACReceipt: options.C64MACReceipt, request: options.Request, reserve: options.Reserve, limits: options.Limits, observe: options.Observe,
+	p.menu = &programServiceMenu{networkInMenuOnly: options.NetworkInMenuOnly, c64NetworkPackageID: options.C64NetworkPackageID, c64MACReceipt: options.C64MACReceipt, standardMACReceipt: options.StandardMACReceipt, request: options.Request, reserve: options.Reserve, limits: options.Limits, observe: options.Observe,
 		frame: stdimage.NewRGBA(stdimage.Rect(0, 0, 1280, 720))}
 	p.operation.Lock()
 	defer p.operation.Unlock()
@@ -89,6 +95,19 @@ func NewProgramServiceWithMenu(ctx context.Context, loader *ProgramLoader, store
 	view.State = ProgramReady
 	p.publish(view)
 	return s, nil
+}
+
+func (m *programServiceMenu) scopedMACReceipt(id fabricmodel.PackageIdentity) (func() (maccontrol.Receipt, bool), bool) {
+	if m == nil {
+		return nil, false
+	}
+	if m.c64MACReceipt != nil && id.CoreID == "fes.c64" && id.ProgrammingProfile == c64Profile && id.PackageID == m.c64NetworkPackageID {
+		return m.c64MACReceipt, true
+	}
+	if m.standardMACReceipt != nil && id.ProgrammingProfile == de25StandardProfile {
+		return m.standardMACReceipt, true
+	}
+	return nil, false
 }
 
 func (p *programService) loadMenu(ctx context.Context) error {

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DeanoC/FogCast/hostclient"
+	"github.com/fes-system/fes/sources/software/hostclient"
 	lua "github.com/yuin/gopher-lua"
 )
 

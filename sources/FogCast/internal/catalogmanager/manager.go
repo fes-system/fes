@@ -22,11 +22,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/DeanoC/FogCast/corecatalog"
-	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/FogCast/internal/coreinfo"
-	"github.com/DeanoC/FogCast/ui/rooms"
-	"github.com/DeanoC/FogCast/ui/theme"
+	"github.com/fes-system/fes/sources/software/corecatalog"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/internal/coreinfo"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
+	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
 type JobKind string

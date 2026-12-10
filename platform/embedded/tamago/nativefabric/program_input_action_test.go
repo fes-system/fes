@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/DeanoC/FogCast/ui/tenfoot"
 	"github.com/fes-system/fes/platform/embedded/tamago/input"
+	"github.com/fes-system/fes/sources/software/ui/tenfoot"
 )
 
 func TestProgramInputActionDistinguishesStartupSources(t *testing.T) {

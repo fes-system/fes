@@ -14,12 +14,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/ui/gfx"
-	"github.com/DeanoC/FogCast/ui/tenfoot"
 	"github.com/fes-system/fes/platform/embedded/tamago/fabricmodel"
 	"github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission"
 	"github.com/fes-system/fes/platform/embedded/tamago/scanout"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/tenfoot"
 )
 
 func fixtures(t *testing.T) (runtimeadmission.Policy, Config, func(string) ([]byte, error)) {

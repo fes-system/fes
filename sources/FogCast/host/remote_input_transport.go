@@ -11,9 +11,9 @@ import (
 	"sort"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/joymatrix"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/remoteinput"
+	"github.com/fes-system/fes/sources/software/internal/joymatrix"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/remoteinput"
 )
 
 func (r *RemoteInput) connectLocked(ctx context.Context) error {

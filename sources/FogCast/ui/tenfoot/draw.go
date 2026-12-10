@@ -6,9 +6,9 @@ import (
 	"os"
 	"strings"
 
-	"github.com/DeanoC/FogCast/ui/gfx"
-	"github.com/DeanoC/FogCast/ui/shared"
-	"github.com/DeanoC/FogCast/ui/theme"
+	"github.com/fes-system/fes/sources/software/ui/gfx"
+	"github.com/fes-system/fes/sources/software/ui/shared"
+	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
 // gpuTexture is a Device-backed bitmap plus the CPU source used to decide

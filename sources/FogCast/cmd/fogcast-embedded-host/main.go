@@ -16,7 +16,7 @@ import (
 	"path/filepath"
 	"syscall"
 
-	"github.com/DeanoC/FogCast/fogcast"
+	"github.com/fes-system/fes/sources/software/fogcast"
 )
 
 func run() (result error) {

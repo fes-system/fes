@@ -6,9 +6,9 @@ import (
 	"errors"
 	"io/fs"
 
-	"github.com/DeanoC/FogCast/corecatalog"
 	"github.com/fes-system/fes/platform/embedded/tamago/agentapi"
 	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/sources/software/corecatalog"
 )
 
 // ProgramStartup is a RAM snapshot read before the menu contains storage.
@@ -60,6 +60,11 @@ func ReadProgramStartup(ctx context.Context, store *packagestore.Store, writable
 	}
 	if err != nil {
 		return nil, err
+	}
+	if fesEntries, fesErr := ReadFESData3CoreLibrary(ctx, store, entries); fesErr == nil {
+		entries = fesEntries
+	} else if _, activeErr := store.ActiveReceipt(); activeErr != nil {
+		return nil, errors.Join(fesErr, activeErr)
 	}
 	startup := &ProgramStartup{Entries: entries, PreferencesMode: "ram"}
 	if paired {

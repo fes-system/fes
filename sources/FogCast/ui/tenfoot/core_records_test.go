@@ -3,8 +3,8 @@ package tenfoot
 import (
 	"testing"
 
-	"github.com/DeanoC/FogCast/corecatalog"
-	"github.com/DeanoC/FogCast/internal/coreinfo/coreinfotest"
+	"github.com/fes-system/fes/sources/software/corecatalog"
+	"github.com/fes-system/fes/sources/software/internal/coreinfo/coreinfotest"
 )
 
 func TestSetCoreRecordsGivesATamaGoAppTheStagedEntries(t *testing.T) {

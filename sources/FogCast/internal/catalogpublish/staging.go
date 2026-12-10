@@ -12,7 +12,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/DeanoC/FogCast/corecatalog"
+	"github.com/fes-system/fes/sources/software/corecatalog"
 )
 
 func (p *publisher) stagePreviews(paths []string) ([]corecatalog.BlobRef, error) {

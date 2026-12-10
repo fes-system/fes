@@ -16,6 +16,12 @@ import (
 type displayMemory struct{}
 
 func (displayMemory) Size() uint64 { return profileDisplayBytes }
+func (displayMemory) DirectBuffer() (uintptr, uint64) {
+	if !profileDisplayEnabled || profileDisplayBase == 0 || profileDisplayBytes == 0 {
+		return 0, 0
+	}
+	return uintptr(profileDisplayBase), profileDisplayBytes
+}
 func (displayMemory) Write(offset uint64, src []byte) error {
 	if offset > profileDisplayBytes || uint64(len(src)) > profileDisplayBytes-offset {
 		return fmt.Errorf("de25-nano: display copy outside boot-owned window")

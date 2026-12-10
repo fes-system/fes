@@ -481,6 +481,55 @@ def agent_runtime_options(
     return port, target_id, allow_unauthenticated, mdns, instance, host, ota, packages
 
 
+def de25_standard_option(program, enabled, menu_program_map, selected, computer_reload, computer_storage_return, tenfoot_serial, spectrum_program):
+    if enabled is None:
+        enabled = False
+    if type(enabled) is not bool:
+        raise ValueError('--de25-standard-cores must be boolean')
+    if not enabled:
+        return False
+    if (program != 'fpgaload' or menu_program_map is None or not selected or
+            not computer_reload or not computer_storage_return or not tenfoot_serial or spectrum_program is not None):
+        raise ValueError('--de25-standard-cores requires paired-menu fpgaload without Spectrum48')
+    return True
+
+
+def agent_controllable_option(program, enabled, menu_program_map, selected, tenfoot_serial, has_network, allow_unauthenticated):
+    if enabled is None:
+        enabled = False
+    if type(enabled) is not bool:
+        raise ValueError('--agent-controllable must be boolean')
+    if not enabled:
+        return False
+    if (program != 'fpgaload' or menu_program_map is None or not selected or
+            not tenfoot_serial or not has_network or allow_unauthenticated):
+        raise ValueError('--agent-controllable requires authenticated network-enabled paired-menu Tenfoot')
+    return True
+
+
+def hps_window_option(base_raw, span_raw):
+    if base_raw is None:
+        base_raw = ''
+    if span_raw is None:
+        span_raw = ''
+    if not isinstance(base_raw, str) or not isinstance(span_raw, str):
+        raise ValueError('--hps-window-base and --hps-window-span must be strings')
+    base_raw = base_raw.strip()
+    span_raw = span_raw.strip()
+    if not base_raw and not span_raw:
+        return '', ''
+    if not base_raw or not span_raw:
+        raise ValueError('--hps-window-base and --hps-window-span must both be set')
+    try:
+        base = int(base_raw, 0)
+        span = int(span_raw, 0)
+    except ValueError as err:
+        raise ValueError('invalid --hps-window-base or --hps-window-span integer') from err
+    if base <= 0 or span <= 0 or span > 0x20000000 or base + span >= (1 << 64):
+        raise ValueError('invalid --hps-window-base or --hps-window-span range')
+    return base_raw, span_raw
+
+
 def writable_storage_option(program,path,profile,selected,tenfoot):
     if path is None:return None
     if program!='fpgaload' or selected is not True or tenfoot is not True or profile['sd_control'] is None:
@@ -743,7 +792,7 @@ def build(args):
     require_experiment()
     if args.interactive or args.disk is not None or args.qemu is not None or args.display is not None:
         raise ValueError("Nano selection cross-builds only; QEMU/disk/interactive/display options are not accepted")
-    if args.program in ("play", "mapcheck"):
+    if args.program in ("play", "mapcheck", "smp"):
         raise ValueError(args.program+" is a QEMU exercise; use the selected Nano program for a board cross-build")
     if args.profile is None:
         raise ValueError("--board de25-nano requires --profile from the firmware handoff")
@@ -987,6 +1036,19 @@ def build(args):
         identity=c64_scope.identity_from_proof(c64_proof,c64_record)
         scope_marker=launcher_ethernet.c64_marker(identity)
         paired_mac.update(c64_scope=identity,network_scope='published-menu-and-matched-c64')
+    de25_standard_cores = de25_standard_option(
+        args.program, getattr(args, 'de25_standard_cores', False),
+        menu_program_map, selected_programs, computer_reload, computer_storage_return, tenfoot_serial, spectrum_program,
+    )
+    agent_controllable = agent_controllable_option(
+        args.program, getattr(args, 'agent_controllable', False),
+        menu_program_map, selected_programs, tenfoot_serial, bool(paired_mac or net), agent_allow_unauthenticated,
+    )
+    hps_window_base, hps_window_span = hps_window_option(
+        getattr(args, 'hps_window_base', ''), getattr(args, 'hps_window_span', ''),
+    )
+    if (hps_window_base or hps_window_span) and not de25_standard_cores:
+        raise ValueError('--hps-window-base and --hps-window-span require --de25-standard-cores')
     (output / "handoff.json").write_bytes(raw)
     if context is not None:(output/'hps-context.json').write_bytes(hps.encode(context))
     if io_map is not None:(output/'hps-io.json').write_bytes(hps.encode(io_map))
@@ -1209,6 +1271,12 @@ def build(args):
         link_flags += " -X main.expectedSharedCoreShell=1"
     elif spectrum_program is not None:
         link_flags += ' -X main.expectedCompiledSpectrum48=' + base64.b64encode(hps.encode(spectrum_program)).decode()
+    if de25_standard_cores:
+        link_flags += " -X main.expectedDE25StandardCores=1"
+    if agent_controllable:
+        link_flags += " -X main.expectedAgentControllable=1"
+    if hps_window_base:
+        link_flags += f" -X main.expectedHPSWindowBase={hps_window_base} -X main.expectedHPSWindowSpan={hps_window_span}"
     command = [str(compiler), "build", *options, "-trimpath", "-ldflags", link_flags, "-o", str(elf), "./cmd/" + args.program]
     with (output / "build.log").open("w") as log:
         subprocess.run(command, cwd=APP, env=env, stdout=log, stderr=subprocess.STDOUT, check=True)
@@ -1294,6 +1362,10 @@ def build(args):
         raise ValueError('writable storage plan changed or was not linked')
     if appliance_writable and b'1' not in data:
         raise ValueError('appliance writable storage setting was not linked')
+    if (de25_standard_cores or agent_controllable) and b'1' not in data:
+        raise ValueError('selected DE25 parity or controllable agent flag was not linked')
+    if hps_window_base and (hps_window_base.encode() not in data or hps_window_span.encode() not in data):
+        raise ValueError('selected HPS window base/span was not linked')
     report = {**({"launcher_ethernet": paired_mac} if paired_mac else {}),
               "status": "cross-built", "board": "de25-nano", "program": args.program,
               "sd_write_plan":sd_write_plan,"sd_write_plan_sha256":hashlib.sha256(base64.b64decode(sd_write_encoded)).hexdigest() if sd_write_encoded else None,
@@ -1337,6 +1409,9 @@ def build(args):
               **({"spectrum48_program": spectrum_program, "spectrum48_program_sha256": hps.digest(spectrum_program)}
                  if spectrum_program is not None and not shared_shell else {}),
               **({"shared_core_shell": True} if shared_shell else {}),
+              **({"de25_standard_cores": True} if de25_standard_cores else {}),
+              **({"agent_controllable": True} if agent_controllable else {}),
+              **({"hps_window_base": hps_window_base, "hps_window_span": hps_window_span} if hps_window_base else {}),
               **({"tenfoot_uart_only": True} if uart_only else {}),
               "hps_menu_project":str(menu_project) if menu_project else None,
               "hps_menu_program":menu_program_map,"hps_menu_program_sha256":hps.digest(menu_program_map) if menu_program_map else None,

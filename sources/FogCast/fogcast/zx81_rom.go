@@ -9,8 +9,8 @@ import (
 	"os"
 	"os/exec"
 
-	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // MachineROMLinker replaces the empty ZX81 machine ROM in an already placed RBF.

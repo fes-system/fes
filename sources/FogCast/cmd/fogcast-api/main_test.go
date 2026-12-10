@@ -17,14 +17,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/catalog"
-	"github.com/DeanoC/FogCast/fogcast"
-	"github.com/DeanoC/FogCast/host"
-	"github.com/DeanoC/FogCast/internal/metadata"
-	"github.com/DeanoC/FogCast/internal/remotemedia"
-	"github.com/DeanoC/FogCast/kitlease"
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/targetclient"
+	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/fogcast"
+	"github.com/fes-system/fes/sources/software/host"
+	"github.com/fes-system/fes/sources/software/internal/metadata"
+	"github.com/fes-system/fes/sources/software/internal/remotemedia"
+	"github.com/fes-system/fes/sources/software/kitlease"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/targetclient"
 )
 
 func serveComposition(t *testing.T, handler http.Handler, method, path, body string) *httptest.ResponseRecorder {

@@ -16,10 +16,10 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/FogCast/protocol"
 	"github.com/fes-system/fes/platform/embedded/tamago/fat"
 	"github.com/fes-system/fes/platform/embedded/tamago/ota"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 const (

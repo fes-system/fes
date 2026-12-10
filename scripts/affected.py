@@ -45,7 +45,7 @@ TAMAGO_CI_INPUTS = frozenset({
     'sources/libmister-runtime/src/daemon/json.hpp',
     'sources/libmister-runtime/src/runtime.cpp',
 })
-FOGCAST_MODULE_PREFIX = 'github.com/DeanoC/FogCast'
+FOGCAST_MODULE_PREFIX = 'github.com/fes-system/fes/sources/software'
 _GO_KEYWORDS = frozenset({
     'break', 'default', 'func', 'interface', 'select', 'case', 'defer', 'go',
     'map', 'struct', 'chan', 'else', 'goto', 'package', 'switch', 'const',
@@ -422,6 +422,7 @@ def native_sd_input(path):
                              'platform/embedded/tamago/cmd/sdfile/',
                              'platform/embedded/tamago/fatcheck/',
                              'platform/embedded/tamago/storagepolicy/',
+                             'platform/embedded/tamago/ext4/',
                              'platform/embedded/tamago/fat/',
                              'platform/embedded/tamago/sdhci/')) or
             path in ('platform/embedded/firmware/nano_sd.h',
@@ -495,6 +496,7 @@ def native_fabric_input(path):
                              'platform/embedded/tamago/board/de25nano/',
                              'platform/embedded/tamago/nativefabric/',
                              'platform/embedded/tamago/storagepolicy/',
+                             'platform/embedded/tamago/ext4/',
                              'platform/embedded/tamago/packagestore/',
                              'platform/embedded/tamago/usbcontrol/',
                              'platform/embedded/tamago/nativefabriccheck/',

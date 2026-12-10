@@ -19,8 +19,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/input"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/internal/input"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 type Controller interface {
@@ -70,14 +70,8 @@ func New(controller Controller, token string, version string, logger *slog.Logge
 		}); ok {
 			status = observer.StatusWithRuntimeInput(r.Context())
 		}
-		status.InputAgentInstance = ""
-		if source, ok := settings.input.(interface{ LocalAgentInstance() (string, error) }); ok {
-			if id, err := source.LocalAgentInstance(); err == nil && protocol.ValidInputAgentInstance(id) {
-				status.InputAgentInstance = id
-			}
-		}
 		setRequestState(r, status)
-		writeJSON(w, http.StatusOK, status)
+		writeStatus(w, r, status)
 	})))
 	mux.Handle("GET /v1/capabilities", authenticate(token, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		provider, ok := controller.(interface {
@@ -136,7 +130,39 @@ func New(controller Controller, token string, version string, logger *slog.Logge
 		registerKitLeaseRoutes(mux, token, settings.kitLease)
 		handler = guardKitLease(handler, token, settings.kitLease)
 	}
-	return requestLogger(logger, rejectInvalidV2RouteShapes(handler))
+	// The instance source wraps the logger, not the mux: a request copied
+	// inside the logger would carry the matched route to a copy it never sees.
+	return withInputAgentInstance(requestLogger(logger, rejectInvalidV2RouteShapes(handler)), settings.input)
+}
+
+type inputAgentSourceKey struct{}
+
+type localAgentInstanceSource interface{ LocalAgentInstance() (string, error) }
+
+// withInputAgentInstance lets every status reply name this agent's input
+// authority, as GET /v1/status does. A client that applies a mutation reply
+// (session display, media, Stop) would otherwise read the missing value as a
+// different agent and end its play.
+func withInputAgentInstance(next http.Handler, input InputController) http.Handler {
+	source, ok := input.(localAgentInstanceSource)
+	if !ok {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), inputAgentSourceKey{}, source)))
+	})
+}
+
+// writeStatus answers 200 with status. The input agent instance is never
+// taken from the controller: it is read fresh and validated, or omitted.
+func writeStatus(w http.ResponseWriter, r *http.Request, status protocol.Status) {
+	status.InputAgentInstance = ""
+	if source, ok := r.Context().Value(inputAgentSourceKey{}).(localAgentInstanceSource); ok {
+		if id, err := source.LocalAgentInstance(); err == nil && protocol.ValidInputAgentInstance(id) {
+			status.InputAgentInstance = id
+		}
+	}
+	writeJSON(w, http.StatusOK, status)
 }
 
 func registerInputRoutes(mux *http.ServeMux, token string, controller InputController) {
@@ -446,7 +472,7 @@ func stopHandler(controller Controller) http.Handler {
 			writeAPIError(w, statusForError(apiErr.Code), apiErr)
 			return
 		}
-		writeJSON(w, http.StatusOK, status)
+		writeStatus(w, r, status)
 	})
 }
 

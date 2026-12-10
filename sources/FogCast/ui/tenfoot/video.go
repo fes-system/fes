@@ -5,7 +5,7 @@ import (
 	"image"
 	"os"
 
-	"github.com/DeanoC/FogCast/ui/tenfoot/attractvideo"
+	"github.com/fes-system/fes/sources/software/ui/tenfoot/attractvideo"
 )
 
 // attractPlayer is a pull-based attract clip. Frame must not block for long.

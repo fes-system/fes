@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DeanoC/FogCast/protocol"
 	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 type installedProgramRecord struct {

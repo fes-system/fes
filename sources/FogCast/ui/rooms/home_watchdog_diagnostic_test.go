@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/localcores"
+	"github.com/fes-system/fes/sources/software/internal/localcores"
 )
 
 // TestHomeWatchdogDiagnostic runs the embedded Home on a target CPU with the

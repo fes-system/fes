@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/remoteinput"
+	"github.com/fes-system/fes/sources/software/remoteinput"
 )
 
 func TestPairedSDLKeyboardNavigationRemainsAvailable(t *testing.T) {

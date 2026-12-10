@@ -37,7 +37,9 @@ type listedPackage struct {
 }
 
 type component struct {
-	name  string
+	name string
+	// note, when set, is printed under the name before the files.
+	note  string
 	files []string
 }
 
@@ -71,9 +73,21 @@ var extraComponents = []component{
 	{name: "GNU C Library 2.32 (statically linked into pc386-native-capture-reader)", files: []string{
 		"licenses/glibc-2.32/COPYING.LIB", "licenses/glibc-2.32/LICENSES"}},
 	{name: "SDL_GameControllerDB (embedded in fogcast-tenfoot)", files: []string{"ui/controller/gamecontrollerdb.LICENSE"}},
-	{name: "aritm ZX81 tape by Mikael O. Bonnier (embedded in fogcast-kit)", files: []string{"internal/zx81tapes/licenses/aritm-GPL-3.0.txt"}},
+	// GPL-3.0 section 6(a): the tape's complete corresponding source travels
+	// with it. The source is unmodified upstream and converted with ZXText2P.
+	{name: "aritm ZX81 tape by Mikael O. Bonnier (embedded in fogcast-kit)", note: aritmSourceNote, files: []string{
+		"internal/zx81tapes/licenses/aritm-GPL-3.0.txt", "internal/zx81tapes/source/aritm-zx81.bas"}},
 	{name: "character-display ZX81 tape by maziac (embedded in fogcast-kit)", files: []string{"internal/zx81tapes/licenses/character-display-MIT.txt"}},
 }
+
+const aritmSourceNote = `The complete corresponding source, aritm-zx81.bas, follows its licence. It is
+unmodified from https://github.com/mobluse/aritmjs at commit
+863e12a32830722acc041359a611cf364f97ea04. The embedded aritm.p is built from it
+with ZXText2P 1.00 by Chris Cowley (zxtext2p.c SHA-256
+09626ebd2e6c2b8d69c786380af4e672ca2fcaca889e9136acca792a6f513453):
+
+    cc -O2 zxtext2p.c -lm -o zxtext2p
+    ./zxtext2p -o aritm.p aritm-zx81.bas`
 
 const noticePath = "licenses/kit-software-notices.txt"
 
@@ -142,20 +156,24 @@ func build(root string, arches, packages []string, nested []nestedNotice, extras
 		for i, file := range c.files {
 			files[i] = filepath.Join(root, file)
 		}
-		components = append(components, component{name: c.name, files: files})
+		components = append(components, component{name: c.name, note: c.note, files: files})
 	}
 	var b bytes.Buffer
 	b.WriteString("Third-party software in this FES kit software bundle\n\n")
-	b.WriteString("Each component below is followed by its licence text, copied verbatim.\n")
+	b.WriteString("Each component below is followed by its licence text, copied verbatim, and\n")
+	b.WriteString("by its source where its licence requires the source to travel with it.\n")
 	for _, c := range components {
 		fmt.Fprintf(&b, "\n%s\n%s\n", strings.Repeat("=", 78), c.name)
+		if c.note != "" {
+			fmt.Fprintf(&b, "\n%s\n", c.note)
+		}
 		for _, file := range c.files {
 			data, err := os.ReadFile(file)
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", c.name, err)
 			}
 			if len(bytes.TrimSpace(data)) == 0 {
-				return nil, fmt.Errorf("%s: empty licence file %s", c.name, filepath.Base(file))
+				return nil, fmt.Errorf("%s: empty file %s", c.name, filepath.Base(file))
 			}
 			fmt.Fprintf(&b, "\n--- %s ---\n\n", filepath.Base(file))
 			// Trailing spaces carry no licence text and fail the repository's

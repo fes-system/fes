@@ -3,9 +3,9 @@ package playhid
 import (
 	"testing"
 
-	"github.com/DeanoC/FogCast/internal/hidkeys"
-	"github.com/DeanoC/FogCast/internal/zx81keys"
-	"github.com/DeanoC/FogCast/remoteinput"
+	"github.com/fes-system/fes/sources/software/internal/hidkeys"
+	"github.com/fes-system/fes/sources/software/internal/zx81keys"
+	"github.com/fes-system/fes/sources/software/remoteinput"
 )
 
 func TestChromeStopEscBackspaceNotLetterS(t *testing.T) {

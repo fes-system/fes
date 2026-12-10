@@ -663,6 +663,12 @@ public:
   (void)output;
   return {ErrorCode::unsupported_interface,"menu display unavailable"};
  }
+ // Notifies the FPGA core whether the CPU HDMI path owns scanout so it can
+ // suppress presenter DDR fetches without blanking Tenfoot/overlay frames.
+ virtual Error SetCpuHdmiPresenterSuppressed(bool suppressed) {
+  (void)suppressed;
+  return {};
+ }
 	virtual bool HasPersistentCartridge() const { return false; }
 	virtual Error FlushSave() { return {}; }
 	// Fault retirement revokes asynchronous input before capturing bound media.

@@ -5,9 +5,9 @@ import (
 	"errors"
 	"time"
 
-	"github.com/DeanoC/FogCast/fogcast"
-	"github.com/DeanoC/FogCast/host"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/fogcast"
+	"github.com/fes-system/fes/sources/software/host"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func (s *sessionCoordinator) status(ctx context.Context) (sessionResult, error) {

@@ -1,9 +1,9 @@
-module github.com/DeanoC/FogCast
+module github.com/fes-system/fes/sources/software
 
 go 1.26.5
 
 require (
-	github.com/DeanoC/FogCast/appliance v0.0.0
+	github.com/fes-system/fes/sources/software/appliance v0.0.0
 	github.com/fes-system/fes/sources/fpga/expansion v0.0.0
 	github.com/brutella/dnssd v1.2.14
 	github.com/google/uuid v1.6.0
@@ -19,7 +19,7 @@ require (
 	modernc.org/sqlite v1.55.0
 )
 
-replace github.com/DeanoC/FogCast/appliance => ./appliance
+replace github.com/fes-system/fes/sources/software/appliance => ./appliance
 
 replace github.com/fes-system/fes/sources/fpga/expansion => ../misteross/expansion
 

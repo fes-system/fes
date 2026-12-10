@@ -6,8 +6,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/DeanoC/FogCast/internal/localhid"
-	"github.com/DeanoC/FogCast/remoteinput"
+	"github.com/fes-system/fes/sources/software/internal/localhid"
+	"github.com/fes-system/fes/sources/software/remoteinput"
 )
 
 func nativeMappedPadPress() remoteinput.Event {

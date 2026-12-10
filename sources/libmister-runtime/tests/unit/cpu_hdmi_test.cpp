@@ -6,9 +6,12 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
+#include <fcntl.h>
 #include <memory>
 #include <mutex>
+#include <sys/mman.h>
 #include <thread>
+#include <unistd.h>
 #include <vector>
 
 namespace {
@@ -511,11 +514,22 @@ void TestCrtScalarReferenceAndScaleBandBitExact()
 	};
 	struct Case { unsigned w, h; CpuHdmiScaleMode scale; };
 	const Case cases[] = {
-		{720, 400, CpuHdmiScaleMode::bilinear},
 		{320, 400, CpuHdmiScaleMode::nearest},
+		{320, 400, CpuHdmiScaleMode::bilinear},
+		{640, 480, CpuHdmiScaleMode::nearest},
+		{640, 480, CpuHdmiScaleMode::bilinear},
+		{720, 400, CpuHdmiScaleMode::nearest},
+		{720, 400, CpuHdmiScaleMode::bilinear},
+		{800, 600, CpuHdmiScaleMode::nearest},
+		{800, 600, CpuHdmiScaleMode::bilinear},
+		{1, 1, CpuHdmiScaleMode::bilinear},
+		{3, 5, CpuHdmiScaleMode::nearest},
+		{319, 200, CpuHdmiScaleMode::bilinear},
+		{512, 384, CpuHdmiScaleMode::nearest},
+		{721, 401, CpuHdmiScaleMode::bilinear},
 	};
 	for (const auto& c : cases) {
-		std::vector<std::uint32_t> src(800u * c.h, 0u);
+		std::vector<std::uint32_t> src(800u * c.h, 0xCAFEBABEu);
 		for (unsigned y = 0; y < c.h; ++y) {
 			for (unsigned x = 0; x < c.w; ++x) {
 				// Include bright regions (>200) to exercise crt_full bloom + saturation.
@@ -554,8 +568,109 @@ void TestCrtScalarReferenceAndScaleBandBitExact()
 			}
 			for (std::size_t idx = 0; idx < kScanoutSlotWords; ++idx)
 				assert(banded[idx] == full[idx]);
+
+			// Verify ClearPillarboxes + ScaleBandEx contiguous frame_token cache
+			// (without rewriting pillarboxes) matches full bit-for-bit.
+			std::vector<std::uint32_t> cached_out(kScanoutSlotWords, 0x12345678u);
+			scaler.ClearPillarboxes(cached_out.data(), 1280u);
+			for (unsigned s = 0; s < 8; ++s) {
+				const unsigned oy0 = (s * 720u) / 8u;
+				const unsigned oy1 = ((s + 1u) * 720u) / 8u;
+				scaler.ScaleBandEx(src.data(), 800u, c.w, c.h, c.scale, crt,
+					cached_out.data(), 1280u, oy0, oy1, false, 777u);
+			}
+			for (std::size_t idx = 0; idx < kScanoutSlotWords; ++idx)
+				assert(cached_out[idx] == full[idx]);
 		}
 	}
+
+	// Verify tightly-allocated src (stride == src_w, no padding past src_w) for all
+	// specialized widths, and verify frame_token change / out-of-order bands never
+	// serve stale cached rows.
+	const unsigned spec_widths[] = {320u, 640u, 720u, 800u};
+	for (unsigned w : spec_widths) {
+		for (CpuHdmiScaleMode sm : {CpuHdmiScaleMode::nearest, CpuHdmiScaleMode::bilinear}) {
+			const unsigned h = 400u;
+			std::vector<std::uint32_t> tight_src(w * h, 0u);
+			for (unsigned y = 0; y < h; ++y)
+				for (unsigned x = 0; x < w; ++x)
+					tight_src[y * w + x] = ((x * 7u + y * 11u) & 0xFFu) |
+						((((x * 17u + y * 3u) & 0xFFu) << 8)) |
+						((((x * 5u + y * 23u) & 0xFFu) << 16));
+			std::vector<std::uint32_t> ref_unmasked, ref_crt;
+			// Build 800-stride copy for RefScaleFrame
+			std::vector<std::uint32_t> padded(800u * h, 0u);
+			for (unsigned y = 0; y < h; ++y)
+				std::memcpy(&padded[y * 800u], &tight_src[y * w], w * sizeof(std::uint32_t));
+			RefScaleFrame(padded, w, h, sm, &ref_unmasked);
+			RefApplyCrt(ref_unmasked, h, CpuHdmiCrtMode::crt_full, &ref_crt);
+
+			std::vector<std::uint32_t> out(kScanoutSlotWords, 0u);
+			scaler.ClearPillarboxes(out.data(), 1280u);
+			const unsigned order[8] = {7u, 2u, 0u, 1u, 5u, 6u, 3u, 4u};
+			for (unsigned idx = 0; idx < 8u; ++idx) {
+				const unsigned s = order[idx];
+				scaler.ScaleBandEx(tight_src.data(), w, w, h, sm, CpuHdmiCrtMode::crt_full,
+					out.data(), 1280u, (s * 720u) / 8u, ((s + 1u) * 720u) / 8u, false, 900u);
+			}
+			for (std::size_t i = 0; i < kScanoutSlotWords; ++i)
+				assert(out[i] == ref_crt[i]);
+
+			// Mutate same tight_src buffer in place and render with a new frame_token.
+			for (auto& px : tight_src) px ^= 0x003F7F1Fu;
+			for (unsigned y = 0; y < h; ++y)
+				std::memcpy(&padded[y * 800u], &tight_src[y * w], w * sizeof(std::uint32_t));
+			RefScaleFrame(padded, w, h, sm, &ref_unmasked);
+			RefApplyCrt(ref_unmasked, h, CpuHdmiCrtMode::crt_full, &ref_crt);
+			for (unsigned s = 0; s < 8u; ++s) {
+				scaler.ScaleBandEx(tight_src.data(), w, w, h, sm, CpuHdmiCrtMode::crt_full,
+					out.data(), 1280u, (s * 720u) / 8u, ((s + 1u) * 720u) / 8u, false, 901u);
+			}
+			for (std::size_t i = 0; i < kScanoutSlotWords; ++i)
+				assert(out[i] == ref_crt[i]);
+		}
+	}
+}
+
+void TestDualBandHelperBitExactAndLifecycle()
+{
+	mister::CpuHdmiScaler primary;
+	mister::CpuHdmiBandHelper helper;
+	assert(helper.Start(-1, false));
+	assert(helper.Active());
+
+	struct Res { unsigned w, h; };
+	for (const Res& res : {Res{320u, 200u}, Res{320u, 400u}, Res{720u, 400u}}) {
+		const unsigned w = res.w;
+		const unsigned h = res.h;
+		std::vector<std::uint32_t> src(800u * h, 0u);
+		for (unsigned y = 0; y < h; ++y) {
+			for (unsigned x = 0; x < w; ++x) {
+				const std::uint32_t r = ((x * 19u + y * 5u + 40u) % 256u);
+				const std::uint32_t g = ((x * 7u + y * 17u + 90u) % 256u);
+				const std::uint32_t b = ((x * 13u + y * 11u + 140u) % 256u);
+				src[y * 800u + x] = (r << 16) | (g << 8) | b;
+			}
+		}
+		std::vector<std::uint32_t> ref_unmasked, ref_crt;
+		RefScaleFrame(src, w, h, CpuHdmiScaleMode::bilinear, &ref_unmasked);
+
+		for (CpuHdmiCrtMode crt : {CpuHdmiCrtMode::none, CpuHdmiCrtMode::scanlines,
+				CpuHdmiCrtMode::grille, CpuHdmiCrtMode::shadow_mask, CpuHdmiCrtMode::crt_full}) {
+			RefApplyCrt(ref_unmasked, h, crt, &ref_crt);
+			std::vector<std::uint32_t> out(kScanoutSlotWords, 0u);
+			primary.ClearPillarboxes(out.data(), 1280u);
+			helper.Dispatch(src.data(), 800u, w, h, CpuHdmiScaleMode::bilinear, crt,
+				out.data(), 1280u, 0u, 360u, false, 0u);
+			primary.ScaleBandEx(src.data(), 800u, w, h, CpuHdmiScaleMode::bilinear, crt,
+				out.data(), 1280u, 360u, 720u, false, 0u);
+			helper.Wait();
+			for (std::size_t i = 0; i < kScanoutSlotWords; ++i)
+				assert(out[i] == ref_crt[i]);
+		}
+	}
+	helper.Stop();
+	assert(!helper.Active());
 }
 
 void TestWorkerStripeModeWithHardwareProgress()
@@ -629,25 +744,29 @@ void TestWorkerBeamModeWithRasterBeaconAndPoll()
 	rig.poll_underflows.store(15); // +5 underflows observed during beam frames -> cumulative 7
 
 	// Frame 2: hold raster right inside stripe 0 [0, 90) until beam_waits fires,
-	// then move to safe vblank 725 to prove beam_waits triggers without tearing an active stripe.
+	// then move past stripe 0 (v=200) to prove beam_waits triggers without tearing an active stripe.
 	rig.SetRasterBeacon(2, 48);
 	rig.WriteCaptureRows(1, 0, 400, 320, 0x00ABCDEFu);
 	rig.SetCaptureProgress(1, 2, true, 320, 400, 400);
 	rig.CommitCapture(1, 2, 320, 400);
 	for (int i = 0; i < 400 && worker.Status().beam_waits < 1; ++i)
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
-	rig.SetRasterBeacon(2, 725);
+	rig.SetRasterBeacon(2, 200);
 	for (int i = 0; i < 400 && worker.Status().frames_presented < 2; ++i)
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 
-	// Drive 15+ more beam frames to exercise periodic PollScanout underflow read.
+	// Drive 15+ more beam frames to exercise periodic PollScanout underflow read,
+	// advancing the simulated raster beacon at ~720p60 rate so remaining stripes clear safely.
 	for (std::uint32_t f = 3; f <= 18; ++f) {
 		const unsigned slot = f % 3u;
+		rig.SetRasterBeacon(f, 200);
 		rig.WriteCaptureRows(slot, 0, 400, 320, 0x00112200u + f);
 		rig.SetCaptureProgress(slot, f, true, 320, 400, 400);
 		rig.CommitCapture(slot, f, 320, 400);
-		for (int i = 0; i < 200 && worker.Status().last_source_sequence < f; ++i)
+		for (int i = 0; i < 200 && worker.Status().last_source_sequence < f; ++i) {
 			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+			rig.SetRasterBeacon(f, (200u + static_cast<unsigned>(i + 1) * 90u) % 750u);
+		}
 	}
 
 	const CpuHdmiStatus stopped = worker.Stop();
@@ -720,7 +839,7 @@ void TestWorkerBeamModeOutOfOrderSkipsHazardousStripe()
 	assert(mid.frames_presented == 1);
 
 	// Advance raster out of stripe 0 -> frame 2 completes cleanly.
-	rig.SetRasterBeacon(2, 725);
+	rig.SetRasterBeacon(2, 200);
 	for (int i = 0; i < 400 && worker.Status().frames_presented < 2; ++i)
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 
@@ -732,6 +851,144 @@ void TestWorkerBeamModeOutOfOrderSkipsHazardousStripe()
 	assert(stopped.min_beam_margin_lines > 0);
 }
 
+void TestBeamPrefetchHazardAndFrameValidDrops()
+{
+	// 1. Vblank prefetch at v=720..749 must guard top stripe [0, oy_end) without blocking lower stripes.
+	{
+		FakeCaptureRig rig;
+		rig.SetRasterBeacon(1, 720);
+		CpuHdmiWorker worker;
+		CpuHdmiRequest req;
+		req.action = CpuHdmiAction::start;
+		req.mode = CpuHdmiDeliveryMode::beam;
+		req.stripes = 4;
+		req.realtime = false;
+		req.poll_us = 20;
+		CpuHdmiStatus status;
+		assert(worker.Start(req, std::unique_ptr<CpuHdmiBackend>(new FakeCpuHdmiBackend(rig)), &status).ok());
+
+		rig.PublishCapture(0, 1, 720, 400, 0x00102030u);
+		rig.SetCaptureProgress(0, 1, true, 720, 400, 400);
+		for (int i = 0; i < 400 && worker.Status().frames_presented < 1; ++i)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+
+		rig.SetRasterBeacon(2, 720);
+		rig.WriteCaptureRows(1, 0, 400, 720, 0x00203040u);
+		rig.SetCaptureProgress(1, 2, true, 720, 400, 400);
+		rig.CommitCapture(1, 2, 720, 400);
+		for (int i = 0; i < 400 && (worker.Status().stripes_rendered < 7 || worker.Status().beam_waits < 1); ++i)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		const CpuHdmiStatus mid = worker.Status();
+		assert(mid.stripes_rendered == 7);
+		assert(mid.beam_waits >= 1);
+		assert(mid.frames_presented == 1);
+
+		rig.SetRasterBeacon(2, 200);
+		for (int i = 0; i < 400 && worker.Status().frames_presented < 2; ++i)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		const CpuHdmiStatus stopped = worker.Stop();
+		assert(stopped.frames_presented >= 2);
+		assert(stopped.min_beam_margin_lines > 0);
+	}
+
+	// 2. Dropping frame_valid (bit 30) on an already-picked in-progress frame must race cleanly.
+	for (auto mode : {CpuHdmiDeliveryMode::stripe, CpuHdmiDeliveryMode::beam}) {
+		FakeCaptureRig rig;
+		if (mode == CpuHdmiDeliveryMode::beam) rig.SetRasterBeacon(1, 300);
+		CpuHdmiWorker worker;
+		CpuHdmiRequest req;
+		req.action = CpuHdmiAction::start;
+		req.mode = mode;
+		req.stripes = 4;
+		req.realtime = false;
+		req.poll_us = 25;
+		CpuHdmiStatus status;
+		assert(worker.Start(req, std::unique_ptr<CpuHdmiBackend>(new FakeCpuHdmiBackend(rig)), &status).ok());
+
+		// First frame establishes active slot cleanly.
+		rig.PublishCapture(0, 1, 720, 400, 0x00102030u);
+		if (mode == CpuHdmiDeliveryMode::beam) rig.SetCaptureProgress(0, 1, true, 720, 400, 400);
+		for (int i = 0; i < 400 && worker.Status().frames_presented < 1; ++i)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+
+		// Pick frame seq=2 in progress at line 100 (stripe 0 ready, stripes 1..3 waiting), then clear frame_valid!
+		rig.WriteCaptureRows(1, 0, 120, 720, 0x00405060u);
+		rig.SetCaptureProgress(1, 2, true, 720, 400, 120);
+		for (int i = 0; i < 400 && worker.Status().stripes_rendered < 5; ++i)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		rig.SetCaptureProgress(1, 2, false, 720, 400, 120);
+		for (int i = 0; i < 400 && worker.Status().slot_races < 1; ++i)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		assert(worker.Status().slot_races >= 1);
+
+		const CpuHdmiStatus stopped = worker.Stop();
+		assert(stopped.state == "stopped");
+	}
+}
+
+void TestLinuxBackendTogglesPresenterSuppression()
+{
+	class FakeLinuxHardware final : public mister::Hardware {
+	public:
+		FakeLinuxHardware()
+		{
+			cap_fd = memfd_create("cpu-hdmi-cap-test", MFD_CLOEXEC);
+			scan_fd = memfd_create("cpu-hdmi-scan-test", MFD_CLOEXEC);
+			assert(cap_fd >= 0 && scan_fd >= 0);
+			assert(ftruncate(cap_fd, 0x01600000) == 0);
+			assert(ftruncate(scan_fd, 0x00800000) == 0);
+		}
+		~FakeLinuxHardware() override
+		{
+			if (cap_fd >= 0) close(cap_fd);
+			if (scan_fd >= 0) close(scan_fd);
+		}
+		void SetFaultSink(mister::HardwareFaultSink*) override {}
+		mister::HardwareResult LoadIdle() override { return {}; }
+		mister::Error ShareMenuWindow(int* out) override
+		{
+			*out = fcntl(scan_fd, F_DUPFD_CLOEXEC, 0);
+			return *out >= 0 ? mister::Error{} : mister::Error{ErrorCode::io_failed, "dup scan"};
+		}
+		mister::Error DuplicateNativeCaptureWindow(int* out) override
+		{
+			*out = fcntl(cap_fd, F_DUPFD_CLOEXEC, 0);
+			return *out >= 0 ? mister::Error{} : mister::Error{ErrorCode::io_failed, "dup cap"};
+		}
+		mister::Error SetCpuHdmiPresenterSuppressed(bool suppressed) override
+		{
+			history.push_back(suppressed);
+			if (suppressed && fail_suppress_after_claim) {
+				current = true;
+				return {ErrorCode::io_failed, "injected post-claim suppress error"};
+			}
+			current = suppressed;
+			return {};
+		}
+		int cap_fd = -1;
+		int scan_fd = -1;
+		bool fail_suppress_after_claim = false;
+		bool current = false;
+		std::vector<bool> history;
+	};
+
+	FakeLinuxHardware hw;
+	auto backend = mister::CreateLinuxCpuHdmiBackend(hw);
+	CpuHdmiMapping map;
+	assert(backend->Open(&map).ok());
+	assert(hw.current);
+	assert((hw.history == std::vector<bool>{true}));
+	backend->Close();
+	assert(!hw.current);
+	assert((hw.history == std::vector<bool>{true, false}));
+
+	hw.fail_suppress_after_claim = true;
+	hw.history.clear();
+	assert(!backend->Open(&map).ok());
+	assert(!hw.current);
+	assert((hw.history == std::vector<bool>{true, false}));
+}
+
 } // namespace
 
 int main()
@@ -739,12 +996,15 @@ int main()
 	TestScalerModesAndResolutions();
 	TestScaleBandBitExactWithScaleFrame();
 	TestCrtScalarReferenceAndScaleBandBitExact();
+	TestDualBandHelperBitExactAndLifecycle();
 	TestWorkerLifecycleSkippingAndTelemetry();
 	TestWorkerFailurePropagation();
 	TestWorkerStripeModeWithHardwareProgress();
 	TestWorkerBeamModeWithRasterBeaconAndPoll();
 	TestWorkerBeamModeFallbackWithoutBeacon();
 	TestWorkerBeamModeOutOfOrderSkipsHazardousStripe();
+	TestBeamPrefetchHazardAndFrameValidDrops();
+	TestLinuxBackendTogglesPresenterSuppression();
 	std::puts("cpu_hdmi_test: passed");
 	return 0;
 }

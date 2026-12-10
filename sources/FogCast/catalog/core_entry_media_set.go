@@ -8,7 +8,7 @@ import (
 	"io"
 	"slices"
 
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // MaxCoreEntryDisks is the most media one title's set holds, disk 1 included.

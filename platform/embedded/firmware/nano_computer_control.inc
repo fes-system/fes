@@ -101,7 +101,7 @@ static int fes_nano_computer_control(uint32_t fid, uint64_t operation,
     if (!result[0]) {
         int endpoint;
 #if defined(FES_NANO_SPECTRUM48) && FES_NANO_SPECTRUM48
-        if(p->abi==FES_NANO_PROGRAM_SPECTRUM48_ABI)
+        if(fes_nano_program_is_upload_shell_abi(p->abi))
             endpoint=fes_nano_platform_spectrum48_ready(c,owner,result[3]);
         else
 #endif
@@ -118,7 +118,7 @@ static int fes_nano_computer_control(uint32_t fid, uint64_t operation,
         p->active=0;
 #if defined(FES_NANO_COLD_ROM) && FES_NANO_COLD_ROM
 #if defined(FES_NANO_SPECTRUM48) && FES_NANO_SPECTRUM48
-        if(p->abi!=FES_NANO_PROGRAM_SPECTRUM48_ABI)
+        if(!fes_nano_program_is_upload_shell_abi(p->abi))
 #endif
             fes_nano_platform_computer_rom_report();
 #endif

@@ -7,8 +7,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/DeanoC/FogCast/internal/bridge"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/internal/bridge"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // BeginCoreReplacement closes the active producer, waits for its in-flight

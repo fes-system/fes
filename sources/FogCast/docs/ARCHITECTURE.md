@@ -629,7 +629,7 @@ The caller's private `077` umask does not change those final artifact modes;
 image assembly still requires exact `0555` directories and `0444` members.
 
 Appliance release manifests and immutable image storage form the independent
-Go module `github.com/DeanoC/FogCast/appliance` in `appliance/`. The store lives
+Go module `github.com/fes-system/fes/sources/software/appliance` in `appliance/`. The store lives
 in `appliance/store`; both boot selection and target update handling consume
 that single implementation. Format 1 is manifest format `1.0`. A manifest may
 omit `manifest_format`; readers treat that as `1.0`. `manifest_format` is
@@ -1557,6 +1557,23 @@ different target configurations is not established. A cleanup failure can hide
 the title before reporting an error, and the same ID can be retried. The CLI
 exposes `fogcast core-remove GAME_ID`; tenfoot Details asks for confirmation
 bound to the title shown. A response cannot close another title's Details.
+
+`DELETE /api/v1/games/{id}` deletes a scanned game (a raw or ZIP file in a
+configured library folder) on a kit host only; a desktop host's folders belong
+to the person's computer or share, and it answers 400. Under lifecycle
+admission and the root's scan lease it rechecks that the file is still the
+regular file the last scan recorded (size and modification time; otherwise
+409, rescan first), deletes it, then its catalog row, recents, favorite,
+collection memberships and edition choices. A cue or gdi sheet takes the
+companion files it names with it, unless another sheet anywhere in that
+library folder names one of them (400). A game that a kit is playing gives 409
+as for titles. A file that is already gone only loses its row. An id with no
+game left answers 200 after clearing any user state still held for it, so a
+removal whose user-state commit failed finishes on retry. Tenfoot on the kit offers this
+from Details for a game without a package (paired launchers do not), with a
+confirmation that says the file is deleted. On a kit, `/media/fat/games` is
+FESDATA3's game tree; if FESDATA3 later falls back to FAT, the FAT copy the
+one-time migration left can bring a deleted file back.
 
 The kit reconnects with the existing `launcher.json` API URL on that launcher
 listener. See [the host connection contract](launcher-host.md).
@@ -3330,6 +3347,59 @@ provenance stays protected rather than being inferred to be remote-only.
 Cleanup frees catalog database pages for SQLite to reuse; it does not compact
 the database or promise additional filesystem free space.
 
+### Library storage
+
+`GET /api/v1/library/storage` reports the catalog's stored media (objects and
+bytes), the unused share, the catalog file's size and free pages, and the free
+and total bytes of the volume holding the catalog (FESDATA3 on a kit; zero
+where the platform cannot read it). `POST
+/api/v1/library/storage/unused-media/cleanup` removes, in one writer
+transaction, every object that no title, named ROM, expansion, video part,
+disk-set member, saved ZX81 program or remote origin references, whatever its
+provenance, except objects imported in the last 15 minutes. It holds the
+service's lifecycle admission, so it does not interleave with launch
+preparation or title edits in the same host. Removing a title keeps its bytes;
+this is what then frees them. Like remote-cache cleanup, freed pages are reused
+by later imports and the file does not shrink. Tenfoot's Settings → Storage
+calls both routes. Neither is exposed by the paired-launcher or source
+listeners.
+
+### Kit games page
+
+A kit host (`fogcast-kit host`, which adds `-content-listen :8080`) serves a
+small web page on the LAN for adding, replacing and deleting games on the
+card from a browser (`internal/hostapi/content_page.go`, page embedded from
+`content_page.html`). `-content-listen` is refused outside kit mode; if the
+port cannot be bound the host runs on without the page. The page is for a
+game console on a home network, so its protection is proportionate: a
+six-digit PIN from `crypto/rand`, held in memory, opens a 12-hour HttpOnly
+`SameSite=Strict` session cookie, and every API call must also carry the
+`X-FES-Content: 1` header, which a cross-site form or link cannot send. Wrong
+PINs are answered after a one-second delay, one at a time, and ten wrong PINs
+replace the PIN. There is no TLS and no account. The kit's screen reads the
+PIN and port from `GET /api/v1/content-page`, which only the loopback API
+serves; the paired-launcher and source listeners do not.
+
+The page's API: `GET /api/state` (storage as in Library storage, the systems
+a file can be added for with their file types and folder, and the scanned
+games in library folders with their file sizes), `PUT /api/upload`
+(`system` and `name`, optional `replace=1`; or `game` and `name` to replace
+that game's file in place, same extension, so its id, favourite and play
+history stay), `DELETE /api/games/{id}` (the scanned-game removal above) and
+`POST /api/cleanup` (unused-media cleanup). An upload needs a
+`Content-Length` that leaves 64 MiB free on the card, a plain file name with
+one of the system's extensions (or ZIP, or a disc track type for cue/gdi
+systems), and goes to the system's first library folder, made if it is
+missing and inside `/media/fat/games` (a missing folder elsewhere answers
+409); a system with none gets `/media/fat/games/<system>` and a
+`<system>-main` library entry. The body
+is written to a hidden `.part` file beside the target, synced, then renamed
+into place; without `replace=1` an existing name is refused, checked and
+renamed under one page-wide lock, since FAT (the fallback games store) has no
+hard links. The same lock makes adding a system's library one
+read-modify-write. A library scan follows; uploads during a scan queue one
+more scan.
+
 ## Persistent kit software releases
 
 The FES base-image `fes-kit-software` supervisor owns the agent, native runtime
@@ -3358,8 +3428,25 @@ launcher and group restarts do not restore snapshots.
 
 The checkpoint covers `state/library.sqlite3`, including core entries and embedded
 firmware/media. It does not roll back separate settings, favorites/history,
-configuration, package files or media-cache. Retained catalogs are preserved
-under the software control directory's `catalog-transitions/`; they are not
+configuration, package files or media-cache. The supervisor keeps at least the
+three newest catalog transitions by journal sequence, the pending operation and
+unreleased completion, and bounded rollback/readability records for the current
+and previous selections. A selection maps to `Source`, the bundle that ran
+before the transition, because `Apply` chooses a target snapshot by matching
+that field. `Request.Candidate` is the bundle moved to and would not identify
+the snapshot `Apply` needs when returning to the previous selection. Kept
+records also retain transitions named by their rollback `Target`; old receipt
+IDs alone do not pin snapshots.
+
+For those two selection sources, pruning keeps the newest usable record for
+`Apply` and the schema Pareto evidence `recoveryReadable` may need to prove that
+an unknown legacy recovery bundle can reopen a checkpoint. Evidence for other
+sources is dropped; a known helper reports its supported schema directly.
+Other operation directories, including their retained rollback and recovery
+catalogs, are retired only after an atomic move outside `catalog-transitions/`.
+Prune errors are logged without failing activation. Existing kit snapshots,
+including CBL, become eligible only after the next successful catalog
+transition with this supervisor installed. Retained catalogs are not
 automatically merged. The image-owned supervisor is required: updating the
 userspace bundle alone cannot retrofit the hook. Software activation additionally
 checks that the exact supervised host serves its recorded revision, without
@@ -4914,6 +5001,12 @@ retires held keys and neutralizes the mouse. HID keyboard holds and keys pressed
 while focused are suppressed per source until release; delayed frames cannot
 cross a focus cycle. A refused transition reconciles a pending neutral before
 resuming machine input, and an unconfirmed neutral remains retryable.
+Every agent reply that returns session status (`GET /v1/status`, session
+display, live and unit media, development loads, Stop) carries the same
+fresh, validated `input_agent_instance`; the controller's own value is never
+passed on. Tenfoot applies each reply as a session observation and treats a
+different input agent instance as a different play, so a reply without it
+would retire the keyboard and close the room it had just opened.
 Controller-port releases received
 while the launcher has focus clear their retained source snapshot without
 being sent to the core, so released buttons cannot replay when focus returns.
@@ -5064,6 +5157,19 @@ without reprogramming the core. A tape unit without the plane does not open
 the kit routes. Older packages keep prelaunch controls and the separate
 host renderer keeps its live routes. The shared wire layout is in
 [mister-packages session display](../../mister-packages/docs/session-display.md).
+
+Admission (`protocol.DevelopmentMediaBinding.MatchesSessionDisplay`, used by
+the target agent and the host) also admits a `fes.computer` generation whose
+observed unit 0 is the Apple II floppy, C64 disk, Atari ST floppy, PC/XT
+floppy, Spectrum tape or the pc386 `fes.media.ata-disk` 1.0, with the same
+plane requirements. The ATA disk is admitted only on `fes.computer` 1.1 and
+only at the size ceiling its active interfaces imply: 128 MiB on DE10, or
+2 GiB when `fes.fabric.de25-ata-paged` 1.0 is active. On DE25 the runtime
+keeps the plane shown while an HPS-window machine such as pc386 runs and
+answers a close (`visible: false`) with `busy`. A pc386 session can return
+input to the machine through the shown surround; with the surround off,
+tenfoot's close is refused and the plane stays uncertain until Stop.
+End-to-end kit evidence for the pc386 overlay is tracked in #104.
 
 The session service records every kit's game, development load, package
 rejection, and recovery state in `plays[target]`. That per-kit record is the

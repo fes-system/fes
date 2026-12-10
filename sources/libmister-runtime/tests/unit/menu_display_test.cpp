@@ -33,11 +33,17 @@ public:
   if(op==1){if(index>=identity.size()||arg){data=3;error=true;}else data=identity[index];}
   if(op==18){if(index>=words.size()||arg){data=3;error=true;}else data=words[index];}
   if(op==19) words[9]=9;
-  if(op==20) words[9]=(arg?3:9)|(words[9]&16);
+  if(op==20) {
+   if(index==1){if(reject_suppress_index){data=2;error=true;}else if(arg>1){data=3;error=true;}else{suppress_presenter=arg!=0;data=0;}}
+   else if(index!=0){data=2;error=true;}
+   else words[9]=(arg?3:9)|(words[9]&16);
+  }
   if(op==22&&index==3)data=blit_state;
   if(op==22&&index==4)data=blit_completed;
   response=0xf5000000u|unsigned(toggle)*0x800000u|unsigned(error)*0x400000u|data;return {};
  }
+ bool suppress_presenter=false;
+ bool reject_suppress_index=false;
 };
 void TestAmbiguousSessionSubmitOnlyRealignsAndQuiesces()
 {
@@ -93,10 +99,20 @@ void TestSessionPlaneReportsFormatAndPicture()
  e.words[16]=0;assert(!display.ReadInfo(1000,&info).ok());
  e.words[16]=656;e.words[7]=3;assert(!display.ReadInfo(1000,&info).ok());
 }
+void TestPresenterSuppressedControl()
+{
+ Endpoint e;TestClock clock;FesGp gp(e,clock);MenuDisplayDriver display(gp,clock);
+ assert(display.SetPresenterSuppressed(true,1000).ok()&&e.suppress_presenter);
+ assert(display.SetPresenterSuppressed(false,1000).ok()&&!e.suppress_presenter);
+ assert((e.commands==std::vector<std::array<unsigned,3>>{{{20,1,1}},{{20,1,0}}}));
+ e.reject_suppress_index=true;e.suppress_presenter=false;
+ assert(!display.SetPresenterSuppressed(true,1000).ok()&&!gp.Poisoned()&&!e.suppress_presenter);
+}
 int main(){
  TestAmbiguousSessionSubmitOnlyRealignsAndQuiesces();
  TestBlitRunAndState();
  TestSessionPlaneReportsFormatAndPicture();
+ TestPresenterSuppressedControl();
  Endpoint e;TestClock clock;FesGp gp(e,clock);MenuDisplayDriver display(gp,clock);MenuDisplayInfo info;
  assert(display.ReadInfo(1000,&info).ok());assert(info.geometry.frame_bytes==3686400&&info.geometry.slot_bytes==4194304);
  assert(info.displayed_sequence==0x12345678u&&info.underflows==7&&info.quiesced&&!info.enabled);

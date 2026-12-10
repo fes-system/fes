@@ -3,8 +3,8 @@ package rooms
 import (
 	"strings"
 
-	"github.com/DeanoC/FogCast/hostclient"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // ClassifyGames maps a library result set onto Checking, Missing, Needs a

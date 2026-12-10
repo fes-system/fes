@@ -1,0 +1,23 @@
+schema_version = 1
+notes = "Fit records grant a reduced class only with both the exact sources/misteross git tree and canonical command digest. Historic RSS figures without both identities remain audit evidence only. Dreamcast peaks at 25.97 and 26.01 GiB stay at the configured full Pro peak."
+
+[[fit_measurements]]
+id = "dreamcast-fit-2026-12-09-a"
+edition = "pro"
+measured_peak_kib = 27231519
+headroom_kib = 0
+source = "fes-system/fes issue #100: Dreamcast fit measured 25.97 GiB RSS; source-tree and command digests were not captured, so this row cannot grant a reduced class"
+
+[[fit_measurements]]
+id = "dreamcast-fit-2026-12-09-b"
+edition = "pro"
+measured_peak_kib = 27273462
+headroom_kib = 0
+source = "fes-system/fes issue #100: Dreamcast fit measured 26.01 GiB RSS; source-tree and command digests were not captured, so this row cannot grant a reduced class"
+
+[[identity_measurements]]
+id = "quartus-pro-identity-v1"
+command_sha256 = "3e122e815deef3aecbcda2e60fab917668d4a9d27d2bf5386c56cf59f05fe2e4"
+measured_peak_kib = 283116
+headroom_kib = 764108
+source = "fes-system/fes issue #100: Powerboat Quartus Pro identity-only probe measured 0.27 GiB sampled RSS; 0.73 GiB headroom rounds the reservation to 1 GiB"

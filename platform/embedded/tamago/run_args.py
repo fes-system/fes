@@ -6,7 +6,7 @@ import subprocess
 
 def build_parser(root, doc):
     parser = argparse.ArgumentParser(description=doc)
-    parser.add_argument("program", choices=("probe", "mapcheck", "fabric", "packages", "admission", "play", "tenfoot", "storage", "sdwrite", "sdfile", "keyboard", "network", "programfetch", "display", "fpga", "sdpackages", "hpsio", "usbcheck", "fpgaload"))
+    parser.add_argument("program", choices=("probe", "mapcheck", "smp", "fabric", "packages", "admission", "play", "tenfoot", "storage", "sdwrite", "sdfile", "keyboard", "network", "programfetch", "display", "fpga", "sdpackages", "hpsio", "usbcheck", "fpgaload"))
     parser.add_argument("--export-root", type=Path, help="private Nano export root containing FES/CORESEL.JSN and FES/UI.JSON (programfetch only)")
     parser.add_argument("--program-id", help="catalogue ID from the selected export (programfetch only)")
     parser.add_argument("--compiler", required=True, type=Path)
@@ -33,6 +33,12 @@ def build_parser(root, doc):
     parser.add_argument("--sd-scratch-inspect", action="store_true", help="read-only candidate plan discovery; Nano storage diagnostic only")
     parser.add_argument("--hps-first-project", type=Path, help="sealed HPS-first project for the Nano context diagnostics")
     parser.add_argument("--shared-core-shell", action="store_true", help="opt-in fixed upload shell for trusted SD packages")
+    parser.add_argument("--de25-standard-cores", action="store_true",
+                        help="opt in to loading and running all 13 DE25 standard cores on the shared native upload shell")
+    parser.add_argument("--hps-window-base", default="",
+                        help="optional physical HPS DDR base address for DE25 HPS window cores")
+    parser.add_argument("--hps-window-span", default="",
+                        help="optional byte span for DE25 HPS window cores (requires --hps-window-base)")
     parser.add_argument("--c64-build", type=Path, help="native C64 FPGA producer build with its signoff fit")
     parser.add_argument("--c64-package", type=Path, help="sealed native C64 archive")
     parser.add_argument("--c64-rom", type=Path, help="36 KiB C64 firmware bundle")
@@ -105,6 +111,8 @@ def build_parser(root, doc):
                         help="opt in to /v1/ota* A/B endpoints on network-enabled Nano fpgaload (requires --writable-storage-plan)")
     parser.add_argument("--agent-packages", action="store_true",
                         help="opt in to /v1/core-packages and /v1/core-selections endpoints on network-enabled Nano fpgaload (requires --writable-storage-plan)")
+    parser.add_argument("--agent-controllable", action="store_true",
+                        help="opt in to remote launch/stop control on native agentapi (requires paired-menu Tenfoot and authenticated network)")
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--module-cache", type=Path,
                         default=root / "out/embedded-base-tools/tamago/mod")
@@ -146,7 +154,7 @@ def parse_and_validate_args(root, require_experiment, doc, argv=None):
         except (ValueError, OSError, subprocess.CalledProcessError) as error:
             parser.error(str(error))
         return None, None, None
-    if any((args.shared_core_shell, args.spectrum48_build, args.spectrum48_package, args.spectrum48_rom, args.spectrum48_tape,
+    if any((args.shared_core_shell, args.de25_standard_cores, args.spectrum48_build, args.spectrum48_package, args.spectrum48_rom, args.spectrum48_tape,
             args.c64_build, args.c64_package, args.c64_rom, args.c64_d64, args.c64_disk_swap, args.zx81_tape, args.tenfoot_uart_only)):
         parser.error("native upload shell requires --board de25-nano")
     if args.arm64_features:
@@ -162,7 +170,8 @@ def parse_and_validate_args(root, require_experiment, doc, argv=None):
             or args.watchdog_timeout or args.watchdog_clock_hz or args.hdmi_bus is not None or args.hdmi_clock_hz or args.hdmi_addr
             or args.hdmi_audio or args.c64_network_scope or args.paired_ethernet or args.network_dhcp or args.network_dhcp_hostname or args.network_sntp_server or args.network_sntp_port
             or args.network_allow_100m or args.network_recover_link_flap or args.agent_port or args.agent_target_id
-            or args.agent_allow_unauthenticated or args.agent_mdns or args.agent_instance or args.agent_host or args.agent_ota or args.agent_packages):
+            or args.agent_allow_unauthenticated or args.agent_mdns or args.agent_instance or args.agent_host or args.agent_ota or args.agent_packages
+            or args.agent_controllable or args.hps_window_base or args.hps_window_span):
         parser.error("--profile, --package-id and --hps-first-project require --board de25-nano")
     if args.program in ("fpga", "sdpackages", "hpsio", "usbcheck", "fpgaload"):
         parser.error("this diagnostic requires the Nano firmware service; QEMU does not emulate it")

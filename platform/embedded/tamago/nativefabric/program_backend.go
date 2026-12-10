@@ -10,8 +10,8 @@ import (
 	"net/http"
 	"sync"
 
-	"github.com/DeanoC/FogCast/hostclient"
 	"github.com/fes-system/fes/platform/embedded/tamago/packagestore"
+	"github.com/fes-system/fes/sources/software/hostclient"
 )
 
 // ProgramEntry binds a UI identifier to a platform-selected retained request.
@@ -54,6 +54,26 @@ type ProgramBackend struct {
 	catalogBytes  int
 	stagedError   error
 	c64Disks      *ProgramC64DiskSet
+	pendingMu     sync.Mutex
+	pendingLaunch *pendingMenuLaunch
+}
+
+func (b *ProgramBackend) hasPendingLaunch() bool {
+	if b == nil {
+		return false
+	}
+	b.pendingMu.Lock()
+	defer b.pendingMu.Unlock()
+	return b.pendingLaunch != nil
+}
+
+func (b *ProgramBackend) hasQueuedLaunch() bool {
+	if b == nil {
+		return false
+	}
+	b.pendingMu.Lock()
+	defer b.pendingMu.Unlock()
+	return b.pendingLaunch != nil && !b.pendingLaunch.started
 }
 
 func NewProgramBackend(service *ProgramService, entries []ProgramEntry) (*ProgramBackend, error) {
@@ -219,6 +239,9 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 	}
 	v := b.service.Status()
 	if path == "/api/v1/session/launch" {
+		if b.hasQueuedLaunch() {
+			return programError(r, 409, "BUSY", "a deferred launch is already pending")
+		}
 		if b.inputFault != nil {
 			return programError(r, 409, "INPUT_UNAVAILABLE", b.inputFault.Error())
 		}

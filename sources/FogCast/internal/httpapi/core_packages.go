@@ -10,9 +10,9 @@ import (
 	"reflect"
 	"regexp"
 
-	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/FogCast/internal/kitpackages"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/internal/kitpackages"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 // CorePackageInspector queries runtime compatibility without activating a core.

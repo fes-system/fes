@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/DeanoC/FogCast/ui/theme"
+	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
 func (a *App) settingsSnapshotLocked() SettingsSnapshot {
@@ -76,6 +76,8 @@ func (a *App) settingsRowsLocked() []SettingsRow {
 		return a.settingsUpdatesRowsLocked()
 	case settingsSectionCatalogSources:
 		return a.settingsCatalogSourcesRowsLocked()
+	case settingsSectionStorage:
+		return a.settingsStorageRowsLocked()
 	case settingsSectionAbout:
 		return a.settingsAboutRowsLocked()
 	case settingsSectionDiagnostics:
@@ -98,7 +100,11 @@ func (a *App) settingsSectionsLocked() []string {
 	if len(a.settingsNetworkRowsLocked()) > 0 {
 		ids = append(ids, settingsSectionNetwork)
 	}
-	ids = append(ids, settingsSectionUpdates, settingsSectionAbout)
+	ids = append(ids, settingsSectionUpdates)
+	if a.settingsStorageAvailableLocked() {
+		ids = append(ids, settingsSectionStorage)
+	}
+	ids = append(ids, settingsSectionAbout)
 	if a.allCores {
 		ids = append(ids, settingsSectionBrowse)
 	}
@@ -150,6 +156,8 @@ func (a *App) settingsSectionSummaryLocked(id string) string {
 		return "1 kit"
 	case settingsSectionUpdates:
 		return a.settingsUpdatesSectionSummaryLocked()
+	case settingsSectionStorage:
+		return "Card space, unused media"
 	case settingsSectionAbout:
 		return "Version, setup, diagnostics, reset"
 	case settingsSectionBrowse:
@@ -644,6 +652,13 @@ func (a *App) settingsRowHintLocked(kind InputKind) string {
 		return settingsActionHint(kind, "type path", "", leave) + " · not a game session · HDMI/input may be down"
 	case "release-kit":
 		return settingsActionHint(kind, "release kit", "Returning to the menu keeps it", leave)
+	case "storage-space", "storage-media", "storage-page":
+		return backWord(kind) + " " + leave
+	case "storage-unused":
+		if a.settingsConfirm == "storage-unused" {
+			return settingsActionHint(kind, "remove unused media", "Up/Down cancel", leave)
+		}
+		return settingsActionHint(kind, "remove", "", leave)
 	}
 	return settingsDefaultHint(kind, leave)
 }

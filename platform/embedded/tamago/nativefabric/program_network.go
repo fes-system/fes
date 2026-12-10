@@ -6,6 +6,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/fes-system/fes/platform/embedded/tamago/maccontrol"
 	"github.com/fes-system/fes/platform/embedded/tamago/network"
 )
 
@@ -121,7 +122,14 @@ func (p *programService) pauseNetwork(ctx context.Context) error {
 		return p.networkFailure(err)
 	}
 	if scoped {
-		r, ok := p.menu.c64MACReceipt()
+		p.viewMu.Lock()
+		id := p.view.Identity
+		p.viewMu.Unlock()
+		macReceipt, ok := p.menu.scopedMACReceipt(id)
+		if !ok {
+			return p.networkFailure(errors.New("native C64: no MAC stop receipt"))
+		}
+		r, ok := macReceipt()
 		if !ok {
 			return p.networkFailure(errors.New("native C64: no MAC stop receipt"))
 		}
@@ -139,10 +147,12 @@ func (p *programService) finishNetwork(result *error) {
 		return
 	}
 	p.viewMu.Lock()
-	c64 := p.view.State == ProgramRunning && p.menu != nil && p.menu.c64MACReceipt != nil &&
-		p.view.Identity.CoreID == "fes.c64" && p.view.Identity.ProgrammingProfile == c64Profile &&
-		p.view.Identity.PackageID == p.menu.c64NetworkPackageID && p.computer != nil && !p.closed
-	allowRunning := p.menu == nil || !p.menu.networkInMenuOnly || c64
+	var macReceipt func() (maccontrol.Receipt, bool)
+	scopedCore := false
+	if p.view.State == ProgramRunning && p.menu != nil && p.computer != nil && !p.closed {
+		macReceipt, scopedCore = p.menu.scopedMACReceipt(p.view.Identity)
+	}
+	allowRunning := p.menu == nil || !p.menu.networkInMenuOnly || scopedCore
 	healthy := p.view.State == ProgramReady || p.view.State == ProgramRunning && allowRunning
 	parked := p.view.State == ProgramParked
 	p.viewMu.Unlock()
@@ -152,8 +162,8 @@ func (p *programService) finishNetwork(result *error) {
 		}
 		return
 	}
-	if c64 {
-		r, ok := p.menu.c64MACReceipt()
+	if scopedCore {
+		r, ok := macReceipt()
 		if !ok {
 			*result = errors.Join(*result, p.networkFailure(errors.New("native C64: missing previous MENU stop")))
 			return
@@ -165,21 +175,21 @@ func (p *programService) finishNetwork(result *error) {
 		}
 		if !eligible {
 			return
-		} // C64 keeps running locally with the MAC paused.
+		} // Scoped core keeps running locally with the MAC paused.
 	}
 	// Resume has its own bounded platform deadline independent of the
 	// completed program transition, which may already have timed out.
 	var err error
-	if c64 {
+	if scopedCore {
 		confirm := func() error {
-			r, ok := p.menu.c64MACReceipt()
+			r, ok := macReceipt()
 			if !ok {
 				return errors.New("native C64: missing confirmed MAC receipt")
 			}
 			return p.computer.port.enterC64Scope(r)
 		}
 		stopped := func() error {
-			r, ok := p.menu.c64MACReceipt()
+			r, ok := macReceipt()
 			if !ok {
 				return errors.New("native C64: missing MAC stop after DHCP failure")
 			}

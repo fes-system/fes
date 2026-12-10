@@ -61,7 +61,7 @@ def _digest(path):
     return digest(path)
 
 PLATFORM_MODULE = 'github.com/fes-system/fes/platform'
-APPLIANCE_MODULE = 'github.com/DeanoC/FogCast/appliance'
+APPLIANCE_MODULE = 'github.com/fes-system/fes/sources/software/appliance'
 PACKAGE = './cmd/fes-boot'
 BUILD_FLAGS = ('-trimpath', '-buildvcs=false', '-ldflags=-s -w -buildid=')
 BUILD_ENV = {

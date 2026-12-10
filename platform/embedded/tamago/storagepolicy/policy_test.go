@@ -536,3 +536,66 @@ func TestDualBootAppliancePolicyProtectionAndLinuxPartition(t *testing.T) {
 		}
 	}
 }
+
+func TestDualBootAppliancePolicyAllowsFATDirtyByteOnly(t *testing.T) {
+	const (
+		totalSectors = 131072
+		fatStart     = 2048
+		fatCount     = 66600
+		backupSec    = 6
+	)
+	for _, tc := range []struct {
+		name    string
+		offset  int
+		val     byte
+		wantErr bool
+	}{
+		{name: "dirty-0x01", offset: 65, val: 0x01, wantErr: false},
+		{name: "io-err-0x02", offset: 65, val: 0x02, wantErr: false},
+		{name: "dirty-and-io-0x03", offset: 65, val: 0x03, wantErr: false},
+		{name: "unexpected-bit-0x04", offset: 65, val: 0x04, wantErr: true},
+		{name: "neighbor-byte-64", offset: 64, val: 0x01, wantErr: true},
+		{name: "neighbor-byte-66", offset: 66, val: 0x01, wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			card := newSyntheticFATCard(0x5a, totalSectors, fatStart, fatCount, 0x0c, false)
+			ctx := context.Background()
+			prep, err := MountAppliance(ctx, card, AppliancePolicy{AllowAdditionalPartitions: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := prep.MkdirAll(ctx, "FES"); err != nil {
+				t.Fatal(err)
+			}
+			for name, data := range map[string][]byte{
+				"u-boot.itb":     []byte("selector"),
+				"FES/UPLOAD.BIN": []byte("tamago"),
+			} {
+				if err := prep.CreateFile(ctx, name, data); err != nil {
+					t.Fatal(err)
+				}
+			}
+			sec := card.data[fatStart]
+			sec[tc.offset] = tc.val
+			card.data[fatStart] = sec
+			// Ensure backup sector remains unmodified at offset 65 == 0.
+			if card.data[fatStart+backupSec][tc.offset] == tc.val {
+				t.Fatalf("expected backup sector to keep original byte")
+			}
+
+			vol, err := MountAppliance(ctx, card, DualBootAppliancePolicy())
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected boot backup error for %s", tc.name)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("expected DualBootAppliancePolicy to tolerate %s, got %v", tc.name, err)
+			}
+			if vol == nil {
+				t.Fatal("expected mounted volume")
+			}
+		})
+	}
+}

@@ -11,7 +11,7 @@ import "C"
 import (
 	"time"
 
-	"github.com/DeanoC/FogCast/remoteinput"
+	"github.com/fes-system/fes/sources/software/remoteinput"
 )
 
 func logicalFromSDLButton(code C.int) remoteinput.Code {

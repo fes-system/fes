@@ -5,7 +5,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/protocol"
 )
 
 func (s *Service) Health(parent context.Context) (protocol.Health, error) {

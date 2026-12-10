@@ -22,6 +22,9 @@ public:
  virtual Error Enable(std::uint64_t deadline)=0;
  virtual Error Submit(std::uint8_t slot,std::uint32_t sequence,std::uint64_t deadline)=0;
  virtual Error Quiesce(std::uint64_t deadline,const CoreDescriptor* identity=nullptr,MenuDisplayInfo* output=nullptr)=0;
+ virtual Error SetPresenterSuppressed(bool suppressed,std::uint64_t deadline) {
+  (void)suppressed;(void)deadline;return {};
+ }
  virtual Error RunBlit(std::uint32_t first,std::uint32_t count,std::uint8_t slot,std::uint64_t deadline)=0;
  virtual Error ReadBlit(std::uint64_t deadline,MenuBlitState*)=0;
 };
@@ -33,6 +36,7 @@ public:
  Error Enable(std::uint64_t deadline) override;
  Error Submit(std::uint8_t slot,std::uint32_t sequence,std::uint64_t deadline) override;
  Error Quiesce(std::uint64_t deadline,const CoreDescriptor* identity=nullptr,MenuDisplayInfo* output=nullptr) override;
+ Error SetPresenterSuppressed(bool suppressed,std::uint64_t deadline) override;
  // Starts the blitter on count commands from first into slot. The ACK means
  // started; ReadBlit reports completion.
  Error RunBlit(std::uint32_t first,std::uint32_t count,std::uint8_t slot,std::uint64_t deadline) override;

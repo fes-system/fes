@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/DeanoC/FogCast/appliance/software"
+	"github.com/fes-system/fes/sources/software/appliance/software"
 	"golang.org/x/sys/unix"
 )
 

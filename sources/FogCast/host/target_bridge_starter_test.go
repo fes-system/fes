@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/DeanoC/FogCast/targetclient"
+	"github.com/fes-system/fes/sources/software/targetclient"
 )
 
 func TestHTTPBridgeStarterUsesAuthenticatedTargetLease(t *testing.T) {

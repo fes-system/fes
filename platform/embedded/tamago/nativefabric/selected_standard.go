@@ -11,8 +11,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/DeanoC/FogCast/corepackage"
-	"github.com/DeanoC/FogCast/protocol"
+	"github.com/fes-system/fes/sources/software/corepackage"
+	"github.com/fes-system/fes/sources/software/protocol"
 	"github.com/fes-system/fes/platform/embedded/tamago/computer"
 	cg "github.com/fes-system/fes/platform/embedded/tamago/computer/generated"
 	"github.com/fes-system/fes/platform/embedded/tamago/fabricmodel"
@@ -76,6 +76,66 @@ func (l *ProgramLoader) decodeStandardShell(compiled []byte, requireFirmware boo
 	return &uploadShellProgram{record, bytes.Clone(compiled), config, configRaw}, nil
 }
 
+func (l *ProgramLoader) deriveStandardShell(selection *packagestore.Selection, payload []byte, coreSHA384 string, chunkSHA384 []string, hasFirmware bool) (*uploadShellProgram, error) {
+	if l == nil || l.boot == nil || l.control.FabricStop == nil {
+		return nil, errors.New("native fabric: DE25 standard shell requires initialized loader")
+	}
+	i := selection.Inspection()
+	d := i.Descriptor
+	if d.Target.Platform != l.platform.Platform || d.Target.Device != l.platform.Device ||
+		d.Payload.Size <= 0 || d.Payload.Size > MaxProgramBytes || d.Payload.Size%4 != 0 {
+		return nil, errors.New("native fabric: selection differs from DE25 standard platform")
+	}
+	if coreSHA384 == "" || len(chunkSHA384) == 0 {
+		if len(payload) != int(d.Payload.Size) {
+			return nil, errors.New("native fabric: core size differs from compiled package")
+		}
+		cfg := l.configuration
+		cfg.CoreSize = int(d.Payload.Size)
+		cfg.CoreSHA256 = d.Payload.SHA256
+		if err := populateProgramConfiguration(&cfg, payload); err != nil {
+			return nil, err
+		}
+		if cfg.CoreSHA256 != d.Payload.SHA256 {
+			return nil, errors.New("native fabric: core SHA-256 differs from package descriptor")
+		}
+		coreSHA384 = cfg.CoreSHA384
+		chunkSHA384 = cfg.ChunkSHA384
+	}
+	var romSourceSHA256, romReceiptSHA256 string
+	if hasFirmware {
+		linked := selection.Linked()
+		if linked == nil || linked.Receipt().ROMLink == nil {
+			return nil, errors.New("native fabric: DE25 firmware-upload package requires its retained firmware receipt")
+		}
+		romSourceSHA256 = linked.Receipt().ROMLink.SourceSHA256
+		romReceiptSHA256 = linked.ReceiptSHA256()
+	}
+	base := l.control.ArchitecturalLWBase + l.control.BridgeBase
+	record := uploadShellRecord{
+		Format:            1,
+		Scope:             "nano-compiled-de25-program-v1",
+		BootContextSHA256: hex.EncodeToString(l.boot.digest[:]),
+		HandoffSHA256:     l.control.HandoffSHA256,
+		PackageID:         i.PackageID,
+		BuildID:           d.Build.ID,
+		CoreSize:          int(d.Payload.Size),
+		CoreSHA256:        d.Payload.SHA256,
+		CoreSHA384:        coreSHA384,
+		ChunkSHA384:       slices.Clone(chunkSHA384),
+		ROMSourceSHA256:   romSourceSHA256,
+		ROMReceiptSHA256:  romReceiptSHA256,
+		ComputerCPUBase:   base + uint64(cg.FesDe25ComputerPeripheralOffset),
+		ScanoutCPUBase:    base + uint64(cg.FesDe25ScanoutPeripheralOffset),
+		ProbeCPUBase:      l.control.FabricStop.ProbeCPUBase,
+	}
+	raw, err := canonicalProgramRecord(record)
+	if err != nil {
+		return nil, err
+	}
+	return l.decodeStandardShell(raw, hasFirmware)
+}
+
 func (l *ProgramLoader) preflightDE25Standard(selection *packagestore.Selection) (*StoredConfigurationPlan, error) {
 	i := selection.Inspection()
 	d := i.Descriptor
@@ -94,12 +154,53 @@ func (l *ProgramLoader) preflightDE25Standard(selection *packagestore.Selection)
 	hasWindow := runtimeadmission.DeclaresDE25HPSWindow(d)
 	hasAta := runtimeadmission.DeclaresDE25AtaPaged(d)
 
-	shell, err := l.decodeStandardShell(selection.Metadata(), hasFirmware)
-	if err != nil {
-		return nil, err
+	var shell *uploadShellProgram
+	var payload []byte
+	metadata := selection.Metadata()
+	if len(metadata) > 0 {
+		shell, err = l.decodeStandardShell(metadata, hasFirmware)
+		if err != nil {
+			return nil, err
+		}
+		if !bytes.Equal(metadata, shell.raw) {
+			return nil, errors.New("native fabric: selection differs from DE25 standard shell record")
+		}
+	} else {
+		if d.Target.Platform != l.platform.Platform || d.Target.Device != l.platform.Device ||
+			d.Payload.Size <= 0 || d.Payload.Size > MaxProgramBytes || d.Payload.Size%4 != 0 {
+			return nil, errors.New("native fabric: selection differs from DE25 standard platform")
+		}
+		key := preflightCacheKey{
+			packageID:  i.PackageID,
+			buildID:    d.Build.ID,
+			coreSHA256: d.Payload.SHA256,
+			coreSize:   int(d.Payload.Size),
+			chunkBytes: l.configuration.ChunkBytes,
+		}
+		if cached, coreSHA384, chunkSHA384, ok := l.planCache.get(key); ok {
+			shell, err = l.deriveStandardShell(selection, nil, coreSHA384, chunkSHA384, hasFirmware)
+			if err != nil {
+				return nil, err
+			}
+			payload = cached
+		} else {
+			l.planCache.recordExtract()
+			payload, err = io.ReadAll(io.LimitReader(selection.Archive().Payload(), d.Payload.Size+1))
+			if err != nil {
+				return nil, err
+			}
+			shell, err = l.deriveStandardShell(selection, payload, "", nil, hasFirmware)
+			if err != nil {
+				return nil, err
+			}
+			if err := checkConfigurationBytes(shell.configuration, payload); err != nil {
+				return nil, err
+			}
+			l.planCache.put(key, payload, shell.configuration.CoreSHA384, shell.configuration.ChunkSHA384)
+		}
 	}
 	r := shell.record
-	if !bytes.Equal(selection.Metadata(), shell.raw) || i.PackageID != r.PackageID || d.Build.ID != r.BuildID ||
+	if i.PackageID != r.PackageID || d.Build.ID != r.BuildID ||
 		d.Target.Platform != l.platform.Platform || d.Target.Device != l.platform.Device ||
 		d.Payload.Size != int64(r.CoreSize) || d.Payload.SHA256 != r.CoreSHA256 {
 		return nil, errors.New("native fabric: selection differs from DE25 standard shell record")
@@ -135,29 +236,30 @@ func (l *ProgramLoader) preflightDE25Standard(selection *packagestore.Selection)
 		}
 	}
 
-	key := preflightCacheKey{
-		packageID:  i.PackageID,
-		buildID:    d.Build.ID,
-		coreSHA256: shell.configuration.CoreSHA256,
-		coreSize:   shell.configuration.CoreSize,
-		chunkBytes: shell.configuration.ChunkBytes,
-	}
-	var payload []byte
-	if cached, coreSHA384, chunkSHA384, ok := l.planCache.get(key); ok {
-		if coreSHA384 != shell.configuration.CoreSHA384 || !slices.Equal(chunkSHA384, shell.configuration.ChunkSHA384) {
-			return nil, errors.New("native fabric: staged core differs from compiled package")
+	if payload == nil {
+		key := preflightCacheKey{
+			packageID:  i.PackageID,
+			buildID:    d.Build.ID,
+			coreSHA256: shell.configuration.CoreSHA256,
+			coreSize:   shell.configuration.CoreSize,
+			chunkBytes: shell.configuration.ChunkBytes,
 		}
-		payload = cached
-	} else {
-		l.planCache.recordExtract()
-		payload, err = io.ReadAll(io.LimitReader(selection.Archive().Payload(), d.Payload.Size+1))
-		if err != nil {
-			return nil, err
+		if cached, coreSHA384, chunkSHA384, ok := l.planCache.get(key); ok {
+			if coreSHA384 != shell.configuration.CoreSHA384 || !slices.Equal(chunkSHA384, shell.configuration.ChunkSHA384) {
+				return nil, errors.New("native fabric: staged core differs from compiled package")
+			}
+			payload = cached
+		} else {
+			l.planCache.recordExtract()
+			payload, err = io.ReadAll(io.LimitReader(selection.Archive().Payload(), d.Payload.Size+1))
+			if err != nil {
+				return nil, err
+			}
+			if err := checkConfigurationBytes(shell.configuration, payload); err != nil {
+				return nil, err
+			}
+			l.planCache.put(key, payload, shell.configuration.CoreSHA384, shell.configuration.ChunkSHA384)
 		}
-		if err := checkConfigurationBytes(shell.configuration, payload); err != nil {
-			return nil, err
-		}
-		l.planCache.put(key, payload, shell.configuration.CoreSHA384, shell.configuration.ChunkSHA384)
 	}
 
 	tape, disk, media0Fmt, media0BaseSHA, media1Fmt, media1BaseSHA, media1Req, err := admitStandardInitialMedia(selection, d, capabilities, hasWindow, hasAta)
@@ -179,7 +281,7 @@ func (l *ProgramLoader) preflightDE25Standard(selection *packagestore.Selection)
 		ProgrammedSHA256:        r.CoreSHA256,
 	}
 	p := &selectedProgram{
-		role:             programRoleUploadShell,
+		role:             programRoleStandard,
 		standardCore:     true,
 		hasHPSWindow:     hasWindow,
 		hasAtaPaged:      hasAta,

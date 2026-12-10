@@ -125,6 +125,7 @@ static uint32_t role_abi(unsigned role)
 {
     if(role==FES_NANO_PROGRAM_ROLE_MENU)return FES_NANO_PROGRAM_MENU_ABI;
     if(role==FES_NANO_PROGRAM_ROLE_SPECTRUM48)return FES_NANO_PROGRAM_SPECTRUM48_ABI;
+    if(role==FES_NANO_PROGRAM_ROLE_STANDARD)return FES_NANO_PROGRAM_STANDARD_ABI;
     return FES_NANO_PROGRAM_COMPUTER_ABI;
 }
 static void publish(unsigned role,unsigned seed)
@@ -206,9 +207,10 @@ int main(int argc,char **argv)
         else assert(!fes_nano_program_enable_spectrum48(&program,&selected));
         uint32_t previous_build[4]={0};
         for(unsigned cycle=0;cycle<(shared ? 5U : 4U);cycle++) {
-            unsigned role=(cycle%2)!=shared ? FES_NANO_PROGRAM_ROLE_MENU : FES_NANO_PROGRAM_ROLE_SPECTRUM48;
+            unsigned role=(cycle%2)!=shared ? FES_NANO_PROGRAM_ROLE_MENU :
+                (shared && cycle==2) ? FES_NANO_PROGRAM_ROLE_STANDARD : FES_NANO_PROGRAM_ROLE_SPECTRUM48;
             transfer(role,cycle);
-            if(shared && role==FES_NANO_PROGRAM_ROLE_SPECTRUM48) {
+            if(shared && fes_nano_program_is_upload_shell_role(role)) {
                 uint32_t build[4];
                 assert(fes_nano_program_has_spectrum48_resources(&program) &&
                        !fes_nano_program_build(&program,build) && memcmp(build,previous_build,sizeof(build)));

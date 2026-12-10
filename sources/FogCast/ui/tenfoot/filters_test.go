@@ -2,7 +2,7 @@ package tenfoot
 
 import (
 	"encoding/json"
-	"github.com/DeanoC/FogCast/hostclient"
+	"github.com/fes-system/fes/sources/software/hostclient"
 	"net/http"
 	"net/http/httptest"
 	"strings"

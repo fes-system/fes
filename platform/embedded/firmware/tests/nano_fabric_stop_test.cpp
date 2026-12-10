@@ -200,7 +200,60 @@ int main() {
             require(fes_nano_fabric_stop(&f.stop)==-22 && !f.reads && !f.probe_reads && !f.writes,"unqualified callback touched hardware");f.retired();cases++;
         }
         auto ddr=ddr_read_cases();
-        std::cout<<"{\"status\":\"passed\",\"cases\":"<<cases<<",\"read_failure_points\":"<<points
+        unsigned std_cases=0;
+        {
+            struct StdScanout {
+                uint32_t status=0x48; /* SC_DRAINED|SC_DISPLAY_READY, FIXED_GRANT_BASE=0 -> no SC_RETIRED */
+                uint32_t serial=7;
+                uint32_t build[4]={1,2,3,4};
+                unsigned probe_calls=0, stops=0;
+                bool retired_injected=false, owned=true;
+            } st;
+            auto owns=[](void *c){return static_cast<StdScanout*>(c)->owned ? 1 : 0;};
+            auto rd=[](void *c,uint32_t off,uint32_t *val){
+                auto &s=*static_cast<StdScanout*>(c);
+                switch(off){
+                case 0x00:*val=0x44325343U;return 0;
+                case 0x04:*val=0x10003U;return 0;
+                case 0x08:case 0x30:*val=s.status;return 0;
+                case 0x2c:*val=s.serial;return 0;
+                case 0x34:case 0x38:case 0x54:case 0x58:case 0x5c:case 0x60:*val=0;return 0;
+                case 0x64:case 0x68:case 0x6c:case 0x70:*val=s.build[(off-0x64)/4];return 0;
+                default:return -5;
+                }
+            };
+            auto wr=[](void *c,uint32_t off,uint32_t val){
+                auto &s=*static_cast<StdScanout*>(c);
+                if(off!=0x0c)return -5;
+                if(val==2){s.stops++;if(s.retired_injected)s.status|=0x80000000U;}
+                else if(val==8)s.serial++;
+                else return -5;
+                return 0;
+            };
+            auto wt=[](void *){};
+            auto prd=[](void *c,uint32_t,uint32_t *){static_cast<StdScanout*>(c)->probe_calls++;return -5;};
+            auto pwr=[](void *c,uint32_t,uint32_t){static_cast<StdScanout*>(c)->probe_calls++;return -5;};
+            struct fes_nano_fabric_stop stop={};
+            stop.io={&st,owns,rd,wr,wt};
+            stop.probe.io={&st,owns,prd,pwr,wt};
+            stop.abi=UINT32_C(0x10203045);
+            std::copy(std::begin(st.build),std::end(st.build),stop.build);
+            stop.bus_base=0x95000000U;stop.bytes=(8U<<20);stop.cookie=11;stop.qualified=1;
+            require(!fes_nano_fabric_scanout_ready(&stop),"standard scanout ready failed");
+            require(!fes_nano_fabric_stop(&stop) && stop.done && stop.disable_issued==1 && st.stops==1 && st.probe_calls==0,"standard scanout stop failed");
+            require(!fes_nano_fabric_stopped(&stop) && st.stops==1 && st.probe_calls==0,"standard scanout stopped replayed");
+            std_cases++;
+
+            StdScanout bad;bad.retired_injected=true;
+            struct fes_nano_fabric_stop bad_stop={};
+            bad_stop.io={&bad,owns,rd,wr,wt};
+            bad_stop.abi=UINT32_C(0x10203045);
+            std::copy(std::begin(bad.build),std::end(bad.build),bad_stop.build);
+            bad_stop.bus_base=0x95000000U;bad_stop.bytes=(8U<<20);bad_stop.cookie=11;bad_stop.qualified=1;
+            require(fes_nano_fabric_stop(&bad_stop)<0,"standard scanout admitted unexpected SC_RETIRED");
+            std_cases++;
+        }
+        std::cout<<"{\"status\":\"passed\",\"cases\":"<<(cases+std_cases)<<",\"read_failure_points\":"<<points
                  <<",\"ddr_read_cases\":"<<ddr[0]<<",\"ddr_read_failure_points\":"<<ddr[1]
                  <<",\"hardware_access\":false,\"bridge_authority\":false,\"memory_released\":false}\n";
         return 0;

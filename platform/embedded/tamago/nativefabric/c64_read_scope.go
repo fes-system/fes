@@ -89,9 +89,17 @@ func c64LiveMailboxWord(value uint32) bool {
 	// Live chunk words and picker registers use their own bounded BSP ports.
 	// Execution, initial ROM upload and unbatched media data stay contained.
 	switch (value & cg.FesComputerOpcodeMask) >> 24 {
-	case cg.FesComputerOpcodeKeyboardHid, cg.FesComputerOpcodeControllerButtons,
+	case cg.FesComputerOpcodeKeyboardHid, cg.FesComputerOpcodeKeyboardEvent,
+		cg.FesComputerOpcodeKeyboardStatus, cg.FesComputerOpcodeControllerButtons,
 		cg.FesComputerOpcodeMouseRelative, cg.FesComputerOpcodeMediaInfo,
-		cg.FesComputerOpcodeMediaBegin, cg.FesComputerOpcodeMediaCommit:
+		cg.FesComputerOpcodeMediaBegin, cg.FesComputerOpcodeMediaCommit,
+		cg.FesComputerOpcodeMediaEject, cg.FesComputerOpcodeMediaSnapshotInfo,
+		cg.FesComputerOpcodeMediaSnapshotControl, cg.FesComputerOpcodeMediaSnapshotChunk,
+		cg.FesComputerOpcodeMediaSnapshotData, cg.FesComputerOpcodeDiskInfo,
+		cg.FesComputerOpcodeDiskControl, cg.FesComputerOpcodeDiskCommit,
+		cg.FesComputerOpcodeDiskDirty, cg.FesComputerOpcodeDataInfo,
+		cg.FesComputerOpcodeDataControl, cg.FesComputerOpcodeDataRead,
+		cg.FesComputerOpcodeDataWrite, cg.FesComputerOpcodeWallClock:
 		return true
 	}
 	return false

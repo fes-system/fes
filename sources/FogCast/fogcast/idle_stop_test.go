@@ -8,8 +8,8 @@ import (
 	"net/url"
 	"testing"
 
-	"github.com/DeanoC/FogCast/protocol"
-	"github.com/DeanoC/FogCast/targetclient"
+	"github.com/fes-system/fes/sources/software/protocol"
+	"github.com/fes-system/fes/sources/software/targetclient"
 )
 
 // A pre-dispatch launch rejection never claims the kit. Stop must still be

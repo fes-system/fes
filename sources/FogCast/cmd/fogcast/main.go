@@ -8,8 +8,8 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/DeanoC/FogCast/fogcast"
-	"github.com/DeanoC/FogCast/internal/fogcastcli"
+	"github.com/fes-system/fes/sources/software/fogcast"
+	"github.com/fes-system/fes/sources/software/internal/fogcastcli"
 )
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer, open fogcastcli.OpenService) int {

@@ -3,6 +3,7 @@ import dataclasses
 import contextlib
 import hashlib
 import json
+import stat
 import os
 from pathlib import Path
 import shutil
@@ -195,6 +196,7 @@ class ReleaseTests(unittest.TestCase):
                 stack.enter_context(mock.patch.object(media,'operation',return_value=contextlib.nullcontext()))
                 stack.enter_context(mock.patch.object(appliance,'verified_inputs',return_value=(self.rootfs,self.kernel,p,self.root,{},None)))
                 export=stack.enter_context(mock.patch.object(appliance,'export_release'))
+                stack.enter_context(mock.patch.object(appliance,'export_release_sources'))
                 stack.enter_context(mock.patch('builtins.print'))
                 appliance.main()
                 self.assertEqual(export.call_args.kwargs['image_passes'],1)
@@ -211,6 +213,7 @@ class ReleaseTests(unittest.TestCase):
                 stack.enter_context(mock.patch.object(media,'operation',return_value=contextlib.nullcontext()))
                 stack.enter_context(mock.patch.object(appliance,'verified_inputs',return_value=(self.rootfs,self.kernel,p,self.root,{},None)))
                 export=stack.enter_context(mock.patch.object(appliance,'export_release'))
+                stack.enter_context(mock.patch.object(appliance,'export_release_sources'))
                 stack.enter_context(mock.patch('builtins.print'))
                 appliance.main()
             outputs[passes]=(export.call_args.args[0],p)
@@ -225,6 +228,30 @@ class ReleaseTests(unittest.TestCase):
         self.assertEqual(appliance.export_release(second.directory,self.rootfs,self.kernel,version='dev.1',provenance=p2),second)
         with self.assertRaisesRegex(ValueError,'immutable release destination differs'):
             appliance.export_release(first.directory,self.rootfs,self.kernel,version='dev.1',provenance=p2)
+
+    def test_release_sources_sit_beside_the_sealed_release(self):
+        image=self.root/'image-out';image.mkdir()
+        archive=image/appliance.SOURCES_NAME
+        archive.write_bytes(b'sources')
+        (image/'reproducibility.txt').write_text('image_passes=1\nsources_sha256='+appliance.digest(archive)+'\n')
+        release=self.root/'releases'/'rootfs-sha'/'manifest-1pass'
+        release.mkdir(parents=True)
+        placed=appliance.export_release_sources(release,image)
+        self.assertEqual(placed,release.parent/appliance.SOURCES_NAME)
+        self.assertEqual(placed.read_bytes(),b'sources')
+        self.assertEqual(stat.S_IMODE(placed.stat().st_mode),0o444)
+        # Re-export is idempotent; a different archive at the same place fails closed.
+        self.assertEqual(appliance.export_release_sources(release,image),placed)
+        archive.chmod(0o644);archive.write_bytes(b'changed')
+        (image/'reproducibility.txt').write_text('sources_sha256='+appliance.digest(archive)+'\n')
+        with self.assertRaisesRegex(ValueError,'existing corresponding-source archive differs'):
+            appliance.export_release_sources(release,image)
+        (image/'reproducibility.txt').write_text('sources_sha256='+'0'*64+'\n')
+        with self.assertRaisesRegex(ValueError,'differs from image evidence'):
+            appliance.export_release_sources(release,image)
+        (image/'reproducibility.txt').write_text('image_passes=1\n')
+        with self.assertRaisesRegex(ValueError,'no corresponding-source archive'):
+            appliance.export_release_sources(release,image)
 
     def test_reject_mismatched_provenance_and_unknown_manifest(self):
         p = dataclasses.replace(provenance(self.rootfs,self.kernel),rootfs_sha256='0'*64)

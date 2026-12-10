@@ -4,9 +4,9 @@ import (
 	"context"
 	"errors"
 
-	"github.com/DeanoC/FogCast/catalog"
-	"github.com/DeanoC/FogCast/corepackage"
 	"github.com/fes-system/fes/sources/fpga/expansion"
+	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/corepackage"
 )
 
 // videoReadiness is scoped to one catalog listing. It snapshots the selected
