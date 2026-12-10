@@ -1206,7 +1206,7 @@ int fes_nano_cold_mmu_admit(void)
      * engine independently reads the complete live reset/CPU/master scope. */
     struct fes_nano_bridges *b=&fes_nano_owned_bridges;
     return capture_valid && captured.core==0 && provider.valid && !provider.failed &&
-        !provider.control_expected && !provider.ddr_expected &&
+        !provider.control_expected && !provider.ddr_expected && !provider.worker_cpu_mask &&
         provider.devices_attempted && provider.devices_bound &&
         sd_platform.initialized && !sd_platform.failed && !sd_platform.active && !sd_platform.prepared &&
         usb_platform.initialized && !usb_platform.failed && !usb_platform.active && !usb_platform.confirmed &&
@@ -1216,5 +1216,49 @@ int fes_nano_cold_mmu_admit(void)
         b->state.never_enabled && b->state.owner==provider.record.boot.owner &&
         b->epoch==provider.record.boot.epoch &&
         fes_nano_cold_owns(&provider,provider.record.boot.owner,provider.record.boot.epoch)==1;
+}
+#endif
+#if defined(FES_NANO_WORKER_CPUS) && FES_NANO_WORKER_CPUS
+static int worker_core_from_mpidr(uint64_t mpidr, unsigned *core)
+{
+    if ((mpidr & ~0x300ULL)!=0ULL || !core) return -1;
+    unsigned value=(unsigned)((mpidr >> 8) & 3U);
+    if (value > 3U) return -1;
+    *core=value;
+    return 0;
+}
+int fes_nano_platform_worker_cpu_on_admit(uint64_t target_mpidr)
+{
+    unsigned target_core=0;
+    int result=-1;
+    fes_nano_bridge_platform_lock();
+    /* Verify primary EL3 caller identity and target before FES_COLD_CPU_MODE(),
+     * which checks the primary-only MMU scope and latches FES_MMU_FAILED on
+     * any non-primary MPIDR observation. */
+    if (GET_EL(read_current_el())==MODE_EL3 &&
+        fes_nano_cold_cpu_release_locked()==1 && capture_valid &&
+        captured.core==MPIDR_AFFLVL1_VAL(read_mpidr()) &&
+        worker_core_from_mpidr(target_mpidr,&target_core)==0 &&
+        target_core!=captured.core && FES_COLD_CPU_MODE() &&
+        fes_nano_cold_allow_worker_cpu(&provider,captured.boot.owner,captured.boot.epoch,target_core)==0) {
+        result=0;
+    }
+    fes_nano_bridge_platform_unlock();
+    return result;
+}
+int fes_nano_platform_worker_cpu_authorized(uint64_t target_mpidr)
+{
+    unsigned target_core=0;
+    dsbsy();
+    if (GET_EL(read_current_el())!=MODE_EL3 || !capture_valid ||
+        worker_core_from_mpidr(target_mpidr,&target_core)!=0) return 0;
+    return fes_nano_cold_worker_cpu_authorized(&provider,target_core)==1;
+}
+int fes_nano_platform_worker_cpu_self_authorized(void)
+{
+    dsbsy();
+    if (GET_EL(read_current_el())!=MODE_EL3 || !capture_valid) return 0;
+    unsigned self_core=(unsigned)MPIDR_AFFLVL1_VAL(read_mpidr());
+    return fes_nano_cold_worker_cpu_authorized(&provider,self_core)==1;
 }
 #endif

@@ -55,10 +55,14 @@ def checked_bl31(bl31_build, cold_profile=None, *, require_sdm_trng=False, jitte
     if cold_profile is None:
         if receipt.get("bridge_mode") != "strict":
             raise ValueError("U-Boot packaging requires the strict bridge mode; owned-unready is a firmware component only")
-    elif (receipt.get('bridge_mode')!='owned-cold-serial' or receipt.get('native_boot_profile')!=cold_profile or
-          receipt.get('owned_bridge_binding',{}).get('boot_proof_installed') is not True or
-          receipt.get('owned_bridge_binding',{}).get('secondary_release_locked') is not True):
-        raise ValueError('native boot requires the matched owned cold serial SPL/BL31 profile')
+    else:
+        want_workers = bool(cold_profile.get('worker_cpus', False))
+        binding = receipt.get('owned_bridge_binding', {})
+        if (receipt.get('bridge_mode')!='owned-cold-serial' or receipt.get('native_boot_profile')!=cold_profile or
+                binding.get('boot_proof_installed') is not True or
+                binding.get('secondary_release_locked') is not (not want_workers) or
+                bool(binding.get('worker_cpus', False)) is not want_workers):
+            raise ValueError('native boot requires the matched owned cold serial SPL/BL31 profile')
     blob = component.read_bytes()
     image_elf = elf.read_bytes()
     if (receipt.get("status") != "built" or receipt.get("reference_revision") != prepare_tfa.TERASIC_REVISION or
@@ -94,7 +98,7 @@ def checked_bl31(bl31_build, cold_profile=None, *, require_sdm_trng=False, jitte
         binding=receipt.get('owned_bridge_binding',{}).get('firmware_mmu')
         if binding is None:raise ValueError('selected MMU install binding missing')
         nano_firmware_mmu.verify_installed(bl31_build/'source',binding)
-        proof=nano_firmware_mmu.verify_live_image(image_elf,cold_profile['chain_sha256'])
+        proof=nano_firmware_mmu.verify_live_image(image_elf,cold_profile['chain_sha256'],worker_cpus=bool(cold_profile.get('worker_cpus', False)))
         if receipt.get('firmware_mmu_proof')!=proof:raise ValueError('selected MMU ELF proof differs')
     import nano_capability_profile
     nano_capability_profile.verify_installed(bl31_build/"source",receipt.get("owned_bridge_binding",{}).get("capability_observation"),cold_profile)
@@ -124,8 +128,18 @@ def checked_bl31(bl31_build, cold_profile=None, *, require_sdm_trng=False, jitte
         want_dma = '#define FES_NANO_SD_DMA ' + str(int(bool(cold_profile.get('sd_dma', False)))) + '\n'
         if want_dma not in header_text:
             raise ValueError('BL31 header differs from expected FES_NANO_SD_DMA selection')
-        if cold_profile.get('sd_dma', False) and 'fes_nano_sd_platform_enable_dma' not in build_terasic.nano_firmware_ram.symbols(image_elf):
+        want_workers = bool(cold_profile.get('worker_cpus', False))
+        want_workers_line = '#define FES_NANO_WORKER_CPUS ' + str(int(want_workers)) + '\n'
+        if want_workers_line not in header_text:
+            raise ValueError('BL31 header differs from expected FES_NANO_WORKER_CPUS selection')
+        syms = build_terasic.nano_firmware_ram.symbols(image_elf)
+        if cold_profile.get('sd_dma', False) and 'fes_nano_sd_platform_enable_dma' not in syms:
             raise ValueError('selected SD DMA BL31 is missing fes_nano_sd_platform_enable_dma')
+        has_worker_admit = 'fes_nano_platform_worker_cpu_on_admit' in syms
+        if want_workers and not has_worker_admit:
+            raise ValueError('selected worker-CPU BL31 is missing fes_nano_platform_worker_cpu_on_admit')
+        if not want_workers and has_worker_admit:
+            raise ValueError('non-worker BL31 unexpectedly exports fes_nano_platform_worker_cpu_on_admit')
         if any(sha(ROOT/name)!=expected for name,expected in receipt['producer_sources'].items()):
             raise ValueError('cold BL31 producer sources differ')
         sources=tuple(ROOT/name for name in receipt['producer_sources'])
@@ -182,6 +196,7 @@ def main():
     parser.add_argument("--nano-mac-menu-supplier",action="store_true",help="attach the matched private MAC lease only after a real published MENU frame")
     parser.add_argument("--nano-mac-handoff",action="store_true",help="verify retained SDM boundaries for a prospective MAC domain; requires source rearm and PIO SD")
     parser.add_argument("--nano-sdm-source-recovery",action="store_true",help="explicit completed-source terminal cold-reset diagnostic; requires source rearm")
+    parser.add_argument("--nano-worker-cpus",action="store_true",help="require the matched secondary worker CPU policy in BL31")
     args = parser.parse_args()
     if args.dualboot_selector:
         if args.trampoline_build is None or args.bl31_build is not None or args.native_entry_build is not None or args.network_recovery or args.native_autoboot or args.nano_sdm_trng or args.nano_jitter:
@@ -228,6 +243,8 @@ def main():
         parser.error("network recovery and native handoff are separate boot profiles")
     if args.nano_firmware_ocram and args.native_entry_build is None:
         parser.error('OCRAM firmware requires the exact cold native entry')
+    if args.nano_worker_cpus and args.native_entry_build is None:
+        parser.error('worker CPUs require --native-entry-build')
     repo = args.reference_repo.resolve()
     output = args.output.absolute()
     if not private_path(output) or output.exists():
@@ -272,7 +289,7 @@ def main():
         if args.native_entry_build is not None:
             spec=importlib.util.spec_from_file_location('fes_nano_cold_profile',HERE.parent/'nano/cold_profile.py')
             cold=importlib.util.module_from_spec(spec);spec.loader.exec_module(cold)
-            cold_profile=cold.make(args.native_entry_build.absolute(),firmware_ram=args.nano_firmware_ocram,firmware_mmu=args.nano_firmware_mmu,capability_observe=args.nano_capability_observe,sdm_arm_probe=args.nano_sdm_arm_probe,sdm_fault64=args.nano_sdm_fault64,sdm_input_transfer=args.nano_sdm_input_transfer,sdm_source_rearm=args.nano_sdm_source_rearm,sdm_source_recovery=args.nano_sdm_source_recovery,mac_handoff=args.nano_mac_handoff,mac_table_trial=args.nano_mac_table_trial,mac_coexistence_trial=args.nano_mac_coexistence_trial,mac_menu_supplier=args.nano_mac_menu_supplier,mac_c64_scope_supplier=args.nano_mac_c64_scope_supplier)
+            cold_profile=cold.make(args.native_entry_build.absolute(),firmware_ram=args.nano_firmware_ocram,firmware_mmu=args.nano_firmware_mmu,capability_observe=args.nano_capability_observe,sdm_arm_probe=args.nano_sdm_arm_probe,sdm_fault64=args.nano_sdm_fault64,sdm_input_transfer=args.nano_sdm_input_transfer,sdm_source_rearm=args.nano_sdm_source_rearm,sdm_source_recovery=args.nano_sdm_source_recovery,mac_handoff=args.nano_mac_handoff,mac_table_trial=args.nano_mac_table_trial,mac_coexistence_trial=args.nano_mac_coexistence_trial,mac_menu_supplier=args.nano_mac_menu_supplier,mac_c64_scope_supplier=args.nano_mac_c64_scope_supplier,worker_cpus=args.nano_worker_cpus)
         receipt_path, receipt_bytes, receipt, component, blob, sources, elf, image_elf, segments = checked_bl31(bl31_build,cold_profile,require_sdm_trng=args.nano_sdm_trng, jitter_mode=args.nano_jitter)
     revision = git(repo, "rev-parse", "--verify", "HEAD^{commit}").decode().strip()
     if revision != UBOOT_REVISION or git(repo, "status", "--porcelain", "--untracked-files=all"):
@@ -370,7 +387,7 @@ def main():
         spec = importlib.util.spec_from_file_location("fes_nano_prepare", HERE.parent / "nano/prepare_uboot.py")
         nano_prepare = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(nano_prepare)
-        native = nano_prepare.prepare(build_repo, entry_build, hashlib.sha256(blob).hexdigest(), len(blob),firmware_ram=args.nano_firmware_ocram,firmware_mmu=args.nano_firmware_mmu,autoboot=args.native_autoboot,capability_observe=args.nano_capability_observe,sdm_arm_probe=args.nano_sdm_arm_probe,sdm_fault64=args.nano_sdm_fault64,sdm_input_transfer=args.nano_sdm_input_transfer,sdm_source_rearm=args.nano_sdm_source_rearm,sdm_source_recovery=args.nano_sdm_source_recovery,mac_handoff=args.nano_mac_handoff,mac_table_trial=args.nano_mac_table_trial,mac_coexistence_trial=args.nano_mac_coexistence_trial,mac_menu_supplier=args.nano_mac_menu_supplier,mac_c64_scope_supplier=args.nano_mac_c64_scope_supplier)
+        native = nano_prepare.prepare(build_repo, entry_build, hashlib.sha256(blob).hexdigest(), len(blob),firmware_ram=args.nano_firmware_ocram,firmware_mmu=args.nano_firmware_mmu,autoboot=args.native_autoboot,capability_observe=args.nano_capability_observe,sdm_arm_probe=args.nano_sdm_arm_probe,sdm_fault64=args.nano_sdm_fault64,sdm_input_transfer=args.nano_sdm_input_transfer,sdm_source_rearm=args.nano_sdm_source_rearm,sdm_source_recovery=args.nano_sdm_source_recovery,mac_handoff=args.nano_mac_handoff,mac_table_trial=args.nano_mac_table_trial,mac_coexistence_trial=args.nano_mac_coexistence_trial,mac_menu_supplier=args.nano_mac_menu_supplier,mac_c64_scope_supplier=args.nano_mac_c64_scope_supplier,worker_cpus=args.nano_worker_cpus)
         if native['cold_boot_profile']!=cold_profile: raise ValueError('SPL and BL31 cold chain differ')
         (build/'fes-entry.img').write_bytes((entry_build/'entry.img').read_bytes())
     commands = []
