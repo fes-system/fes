@@ -311,7 +311,10 @@ endmodule
 // VGA, page and RAM-top boundary is a group boundary, so no burst crosses one.
 module pcp5_ram #(
     // D_INDEX_BITS: log2 of the data cache's lines, over D_WAYS ways.
-    parameter int I_INDEX_BITS = 12, D_INDEX_BITS = 14, GROUP_BITS = 3, D_WAYS = 2
+    parameter int I_INDEX_BITS = 12, D_INDEX_BITS = 14, GROUP_BITS = 3, D_WAYS = 2,
+    // WB_CAP: stores the write buffer holds, counting the one on the bus. WB_COMBINE: a
+    // store to the youngest waiting store's line merges into it.
+    parameter int WB_CAP = 2, parameter bit WB_COMBINE = 0
 ) (
     input logic clk, reset,
     output logic idle,
@@ -352,8 +355,8 @@ module pcp5_ram #(
     output logic d_store_taken, store_pending,
     // The lines of the acknowledged stores still in the write buffer: the
     // one on the bus, if acknowledged, and those waiting behind it.
-    output logic [2:0] acked_pending,
-    output logic [2:0][27:0] acked_line,
+    output logic [WB_CAP:0] acked_pending,
+    output logic [WB_CAP:0][27:0] acked_line,
     // The owner acknowledges this store itself when it is taken, so its
     // bus write completes no later request.
     input logic d_detach,
@@ -407,13 +410,19 @@ module pcp5_ram #(
     // is empty, so no read passes a buffered write. Each store still changes
     // a resident line when the bus accepts it, so a load from a line with a
     // store pending waits for that store.
-    logic [1:0] waiting;
-    logic [1:0][27:0] waiting_line;
-    logic [1:0][15:0] waiting_be;
-    logic [1:0][127:0] waiting_data;
+    logic [WB_CAP-1:0] waiting;
+    logic [WB_CAP-1:0][27:0] waiting_line;
+    logic [WB_CAP-1:0][15:0] waiting_be;
+    logic [WB_CAP-1:0][127:0] waiting_data;
+    logic [$clog2(WB_CAP+1)-1:0] waiting_count;
+    always_comb begin
+        waiting_count = '0;
+        for (int n = 0; n < WB_CAP; n++) waiting_count += waiting[n];
+    end
     function automatic logic pending_at(input logic [27:0] line);
-        return (state == SEND_WRITE && bus_line == line) || (waiting[0] && waiting_line[0] == line) ||
-               (waiting[1] && waiting_line[1] == line);
+        logic at = state == SEND_WRITE && bus_line == line;
+        for (int n = 0; n < WB_CAP; n++) at |= waiting[n] && waiting_line[n] == line;
+        return at;
     endfunction
     assign idle = state == IDLE && !waiting[0] && !second && !data_response && caches_ready;
     assign av_address = bus_line;
@@ -455,14 +464,19 @@ module pcp5_ram #(
     // counting as one of the two. Registered state alone decides.
     wire store_offered = !reset && caches_ready && !data_response && d_valid && d_write && !split && !second;
     wire direct_store = state == IDLE && !waiting[0];
-    wire buffer_store = d_detach && (state == IDLE ? waiting[0] && !waiting[1] :
-                                     state == SEND_WRITE ? !waiting[0] : !waiting[1]);
-    assign d_store_taken = store_offered && (direct_store || buffer_store);
-    wire buffer_take = store_offered && !direct_store && buffer_store;
+    wire buffer_store = d_detach && (state == IDLE ? waiting[0] && 32'(waiting_count) < WB_CAP :
+                                     state == SEND_WRITE ? 32'(waiting_count) < WB_CAP - 1 : 32'(waiting_count) < WB_CAP);
     wire buffer_drain = state == IDLE && caches_ready && waiting[0];
+    // The youngest waiting store, unless it leaves for the bus on this edge.
+    wire [$clog2(WB_CAP+1)-1:0] youngest = waiting_count - 1'b1;
+    wire merge_store = WB_COMBINE && d_detach && waiting_count != 0 && !(buffer_drain && waiting_count == 1) &&
+                       waiting_line[youngest] == d_line;
+    assign d_store_taken = store_offered && (direct_store || merge_store || buffer_store);
+    wire merge_take = store_offered && !direct_store && merge_store;
+    wire buffer_take = store_offered && !direct_store && !merge_store && buffer_store;
     assign store_pending = state == SEND_WRITE || waiting[0];
-    assign acked_pending = {waiting[1], waiting[0], state == SEND_WRITE && bus_detached};
-    assign acked_line = {waiting_line[1], waiting_line[0], bus_line};
+    assign acked_pending = {waiting, state == SEND_WRITE && bus_detached};
+    assign acked_line = {waiting_line, bus_line};
 
     // The fetch window captures the accepted beat only for the current physical
     // request. An intervening invalidation still forces the usual refetch.
@@ -576,30 +590,37 @@ module pcp5_ram #(
         end
     end
     // Waiting stores move up as the first leaves for the bus; a store taken
-    // on the same edge goes behind those that remain.
+    // on the same edge goes behind those that remain, or merges into the
+    // youngest of them.
     always_ff @(posedge clk) begin
         if (reset) waiting <= 0;
         else begin
+            automatic logic [WB_CAP-1:0] w = waiting;
+            automatic logic [WB_CAP-1:0][27:0] wl = waiting_line;
+            automatic logic [WB_CAP-1:0][15:0] wb = waiting_be;
+            automatic logic [WB_CAP-1:0][127:0] wd = waiting_data;
+            automatic int c = int'(waiting_count);
             if (buffer_drain) begin
-                waiting <= {1'b0, waiting[1]};
-                waiting_line[0] <= waiting_line[1];
-                waiting_be[0] <= waiting_be[1];
-                waiting_data[0] <= waiting_data[1];
+                for (int n = 0; n < WB_CAP - 1; n++) begin
+                    w[n] = w[n+1]; wl[n] = wl[n+1]; wb[n] = wb[n+1]; wd[n] = wd[n+1];
+                end
+                w[WB_CAP-1] = 0;
+                c = c - 1;
+            end
+            if (merge_take) begin
+                wb[c-1] = wb[c-1] | store_be;
+                for (int lane = 0; lane < 16; lane++)
+                    if (store_be[lane]) wd[c-1][8*lane+:8] = store_data[8*lane+:8];
             end
             if (buffer_take) begin
-                if (buffer_drain ? waiting[1] : waiting[0]) begin
-                    waiting[1] <= 1;
-                    waiting_line[1] <= d_line; waiting_be[1] <= store_be; waiting_data[1] <= store_data;
-                end else begin
-                    waiting[0] <= 1;
-                    waiting_line[0] <= d_line; waiting_be[0] <= store_be; waiting_data[0] <= store_data;
-                end
+                w[c] = 1; wl[c] = d_line; wb[c] = store_be; wd[c] = store_data;
             end
+            waiting <= w; waiting_line <= wl; waiting_be <= wb; waiting_data <= wd;
         end
 `ifndef SYNTHESIS
-        assert (reset || !(waiting[1] && !waiting[0]));
-        // At most two stores, counting the one on the bus.
-        assert (reset || !(waiting[1] && state == SEND_WRITE));
+        // Waiting stores are contiguous from 0 and, with the one on the bus, at most WB_CAP.
+        assert (reset || waiting == WB_CAP'((1 << waiting_count) - 1));
+        assert (reset || 32'(waiting_count) + (state == SEND_WRITE ? 1 : 0) <= WB_CAP);
 `endif
     end
 endmodule
