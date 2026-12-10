@@ -137,6 +137,10 @@ public:
  // OWNER_REAP: retires what the owner still pins, window first. Only the
  // menu's own retirement may reap while a scanout allocation exists.
  virtual Error Reap()=0;
+ // OWNER_WINDOW_REAP: retires only the revoked window allocation while
+ // leaving any live persistent HDMI scanout allocation intact. An older
+ // kernel without this ioctl answers ENOTTY (*supported = false, ok).
+ virtual Error ReapWindow(bool* supported)=0;
  virtual void Close(int fd)=0;
 };
 // The kernel's state bits on WINDOW_INFO (FES_DE25_DMA_REVOKED and the rest).
@@ -147,10 +151,11 @@ constexpr std::uint32_t kDe25WindowAbi=1;
 // the range's offset, and its revoke unmaps it. The window mapping is the
 // owner's coherent DMA mapping, uncached on the DE25, so nothing is written
 // back: a full barrier before the range ends puts every CPU store in DDR,
-// and the next mapping reads DDR. Release is WINDOW_REVOKE. The owner keeps
-// a revoked window pinned until OWNER_REAP, and allocates nothing while it
-// does: where no scanout allocation is left for the menu's retirement to
-// reap, Release reaps. The owner's window ABI is probed once, on first use.
+// and the next mapping reads DDR. Release calls WINDOW_REVOKE followed by
+// OWNER_WINDOW_REAP (retiring the window even while a persistent HDMI scanout
+// allocation remains active), and falls back to OWNER_INFO + OWNER_REAP only
+// when an older kernel answers ENOTTY to OWNER_WINDOW_REAP. The owner's
+// window ABI is probed once, on first use.
 class De25KernelWindowOwner final : public De25WindowOperations {
 public:
  explicit De25KernelWindowOwner(De25WindowKernel&);

@@ -372,6 +372,7 @@ public:
  Calls calls;
  mister::native::De25WindowKernelInfo info;
  bool offered = true, fail_probe = false, revoked = false, fail_revoke = false;
+ bool window_reap_supported = true, fail_window_reap = false;
  std::uint32_t abi = 1;
  int next = 40, open = 0, probes = 0;
  std::map<std::uint64_t, std::vector<unsigned char>> storage;  // by mapping offset
@@ -451,6 +452,15 @@ public:
  mister::Error Reap() override
  {
   calls.push_back("reap");
+  return {};
+ }
+ mister::Error ReapWindow(bool* supported) override
+ {
+  calls.push_back("window reap");
+  *supported = false;
+  if (fail_window_reap) return {mister::ErrorCode::io_failed, "DE25 owner window reap: Resource temporarily unavailable"};
+  if (!window_reap_supported) return {};
+  *supported = true;
   return {};
  }
  void Close(int fd) override
@@ -546,22 +556,58 @@ void TestKernelOwnerRangesMapAtTheirOffsetAndReleaseRevokesOnce()
   }).ok());
   assert(window.Check().ok());
   assert(window.Release().ok() && !window.Ready());
-  // No scanout allocation is left for the menu's retirement to reap, so the
-  // release reaps the revoked window itself: the owner allocates again.
-  assert(Calls(kernel.calls.end() - 4, kernel.calls.end()) ==
-   Calls({"revoke 40", "owner info", "reap", "close 40"}));
-  // A second session allocates afresh.
+  // OWNER_WINDOW_REAP retires the revoked window directly without touching scanout.
+  assert(Calls(kernel.calls.end() - 3, kernel.calls.end()) ==
+   Calls({"revoke 40", "window reap", "close 40"}));
+  // A second session allocates afresh even with a persistent display scanout active.
   kernel.revoked = false;
   kernel.info.state = mister::native::kDe25WindowExposed;
   kernel.info.generation = 8;
-  // With a session display allocated, the menu's retirement reaps both.
   kernel.scanout = true;
   assert(window.Open(kBuild).ok() && window.Release().ok());
   const std::size_t n = kernel.calls.size();
-  assert(kernel.calls[n - 3].rfind("revoke ", 0) == 0 && kernel.calls[n - 2] == "owner info" &&
+  assert(kernel.calls[n - 3].rfind("revoke ", 0) == 0 && kernel.calls[n - 2] == "window reap" &&
    kernel.calls[n - 1].rfind("close ", 0) == 0);
  }
  assert(kernel.open == 0);
+}
+
+void TestKernelOwnerWindowReapFallbackAndErrors()
+{
+ {
+  // Older kernel answers ENOTTY to OWNER_WINDOW_REAP: fall back to OWNER_INFO + OWNER_REAP when no scanout exists.
+  Kernel kernel;
+  kernel.window_reap_supported = false;
+  mister::native::De25KernelWindowOwner owner(kernel);
+  mister::native::De25HpsWindow window(owner);
+  assert(window.Open(kBuild).ok() && window.Ready());
+  assert(window.Release().ok() && !window.Ready());
+  assert(Calls(kernel.calls.end() - 5, kernel.calls.end()) ==
+   Calls({"revoke 40", "window reap", "owner info", "reap", "close 40"}));
+  // With a scanout allocated on the older kernel, skip full OWNER_REAP.
+  kernel.revoked = false;
+  kernel.info.state = mister::native::kDe25WindowExposed;
+  kernel.info.generation = 8;
+  kernel.scanout = true;
+  assert(window.Open(kBuild).ok() && window.Release().ok());
+  const std::size_t n = kernel.calls.size();
+  assert(kernel.calls[n - 4].rfind("revoke ", 0) == 0 && kernel.calls[n - 3] == "window reap" &&
+   kernel.calls[n - 2] == "owner info" && kernel.calls[n - 1].rfind("close ", 0) == 0);
+ }
+ {
+  // Error from OWNER_WINDOW_REAP propagates, poisons the window, and skips fallback reap.
+  Kernel kernel;
+  kernel.fail_window_reap = true;
+  mister::native::De25KernelWindowOwner owner(kernel);
+  mister::native::De25HpsWindow window(owner);
+  assert(window.Open(kBuild).ok() && window.Ready());
+  assert(window.Release().code == mister::ErrorCode::io_failed);
+  assert(!window.Ready());
+  assert(window.Release().code == mister::ErrorCode::unsupported_interface);
+  assert(window.Open(kBuild).code == mister::ErrorCode::unsupported_interface);
+  assert(Calls(kernel.calls.end() - 2, kernel.calls.end()) ==
+   Calls({"revoke 40", "window reap"}));
+ }
 }
 
 void TestKernelOwnerRangeRules()
@@ -641,6 +687,7 @@ int main()
  TestKernelOwnerProbesTheWindowAbiOnce();
  TestKernelOwnerReportsOnlyATrustedExposedWindow();
  TestKernelOwnerRangesMapAtTheirOffsetAndReleaseRevokesOnce();
+ TestKernelOwnerWindowReapFallbackAndErrors();
  TestKernelOwnerRangeRules();
  puts("de25_hps_window_test: PASS");
  return 0;

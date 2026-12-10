@@ -230,6 +230,15 @@ public:
   Error e=OpenOwner(&owner_);if(!e.ok())return e;
   return ioctl(owner_,FES_DE25_DMA_OWNER_REAP,0UL)<0?WindowIo("DE25 owner reap of the window"):Error{};
  }
+ Error ReapWindow(bool* supported) override {
+  *supported=false;
+  Error e=OpenOwner(&owner_);if(!e.ok())return e;
+  if(ioctl(owner_,FES_DE25_DMA_OWNER_WINDOW_REAP,0UL)<0) {
+   if(errno==ENOTTY)return {};
+   return WindowIo("DE25 owner window reap");
+  }
+  *supported=true;return {};
+ }
  void Close(int fd) override {close(fd);}
 };
 #else
@@ -260,6 +269,7 @@ public:
  void Barrier() override {}
  Error ScanoutAllocated(bool*) override {return NoWindowKernel();}
  Error Reap() override {return NoWindowKernel();}
+ Error ReapWindow(bool* supported) override {*supported=false;return NoWindowKernel();}
  void Close(int) override {}
 };
 #endif
