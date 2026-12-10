@@ -675,6 +675,7 @@ module pcp5_uv #(
     result_t ru, rv;
     logic issue, pair_eligible, paired, memory_in_v, stack_limit, control, patches_v, hazard;
     logic stack_pair, stack_in_v, stack_issue, load_pair, one_line, dual, pop_pair, pop_dual, settled, push_pair, push_dual;
+    logic store_pair, store_dual;
     decoded_t ds;
     logic [4:0] v_available;
     logic [2:0] ud, vd, xud, xvd;
@@ -762,12 +763,18 @@ module pcp5_uv #(
         // second four bytes below the first.
         push_pair = u.stack_access && v.stack_access && u.op == MOV && u.store && u.dst != 4 &&
                     ((v.op == MOV && v.store && v.dst != 4) || v.op == CALL_NEAR);
+        // Two MOV stores pair when V stores an aligned dword in U's line and
+        // U's bytes lie in another dword of it, so one line write takes
+        // both; the Pentium pairs them perfectly only in different dwords
+        // and banks (PENTOPT 10.2, 10.3).
+        store_pair = u.memory && v.memory && u.store && v.store && !u.stack_access && !v.stack_access &&
+                     u.op == MOV && v.op == MOV && !v.byte_size && !v.word_size;
         pair_eligible = pair_enable && v.supported && !u.rmw && !v.rmw && !u.pushm && !v.pushm && !u.np && !v.np &&
                  (!(u.stack_access || v.stack_access) || stack_pair || pop_pair || push_pair) &&
                  !u.word_size &&
                  {1'b0,v.len} <= v_available &&
                  v.op != SHL && v.op != SHR && v.op != SAR && v.op != JMP_INDIRECT &&
-                 (!(u.memory && v.memory) || load_pair || pop_pair || push_pair) && u.op != JCC && u.op != JMP && u.op != JMP_INDIRECT &&
+                 (!(u.memory && v.memory) || load_pair || pop_pair || push_pair || store_pair) && u.op != JCC && u.op != JMP && u.op != JMP_INDIRECT &&
                  !(u.writes_reg && (v.reads[ud] || (v.writes_reg && ud == vd))) &&
                  v.op != ADC && v.op != SBB;
         // A V memory operand requires non-memory U, so U's code-store
@@ -791,8 +798,11 @@ module pcp5_uv #(
         settled = !(x_valid && !x_wrong && |(x_writes & address_reads(v)));
         pop_dual = pair_eligible && pop_pair && u_addr[3:0] <= 8 && settled;
         push_dual = pair_eligible && push_pair && u_addr[3:0] >= 4 && settled && !patches_v;
-        dual = (pair_eligible && load_pair && one_line && settled) || pop_dual || push_dual;
-        paired = pair_eligible && !patches_v && (!(load_pair || pop_pair || push_pair) || dual);
+        store_dual = pair_eligible && store_pair && settled && v_addr[1:0] == 0 &&
+                     u_addr[31:4] == v_addr[31:4] && u_addr[3:2] != v_addr[3:2] &&
+                     (u.byte_size || (u.word_size ? u_addr[1:0] != 3 : u_addr[1:0] == 0));
+        dual = (pair_eligible && load_pair && one_line && settled) || pop_dual || push_dual || store_dual;
+        paired = pair_eligible && !patches_v && (!(load_pair || pop_pair || push_pair || store_pair) || dual);
         // A stack transfer is at ESP, four below it, or at EBP for LEAVE. Its
         // limit check and the ESP it leaves come from those registers
         // rather than from the address adder.
@@ -988,7 +998,7 @@ module pcp5_uv #(
                 xv <= v;
                 x_paired <= paired;
                 x_memory_in_v <= memory_in_v;
-                x_dual <= paired && (load_pair || pop_pair || push_pair);
+                x_dual <= paired && (load_pair || pop_pair || push_pair || store_pair);
                 x_second <= announce_second;
                 x_mem <= !stack_limit && (u.memory || memory_in_v);
                 x_stack_limit <= stack_limit;

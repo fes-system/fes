@@ -3501,6 +3501,79 @@ void pentium_multiclock_slow_read() {
     check(plain>1 && movzx==std::max(plain,3u) && test==std::max(plain,2u),
           "a multi-clock instruction behind a slow read took more than the larger count");
 }
+// Two MOV stores pair when V stores an aligned dword in U's sixteen-byte
+// line and U's bytes lie in another dword of it (PENTOPT 10.2): not in one
+// dword, not across lines, not a misaligned V.
+void store_pair_clocks() {
+    constexpr unsigned any=~0u, alone=~1u;
+    const std::vector<X87Step> body{
+        {{0xba,0x11,0x11,0x11,0x11},any,"MOV EDX,11111111h"}, {{0xbe,0x22,0x22,0x22,0x22},any,"MOV ESI,22222222h"},
+        {{0x89,0x53,0x10},any,"MOV [EBX+10h],EDX"}, {{0x89,0x73,0x14},0,"MOV [EBX+14h],ESI paired in its line"},
+        {{0x89,0x73,0x1c},any,"MOV [EBX+1Ch],ESI"}, {{0x89,0x53,0x20},alone,"MOV [EBX+20h],EDX in the next line"},
+        {{0x89,0x73,0x24},0,"MOV [EBX+24h],ESI paired behind it"},
+        {{0x88,0x53,0x28},any,"MOV [EBX+28h],DL"}, {{0x89,0x73,0x28},alone,"MOV [EBX+28h],ESI in the same dword"},
+        {{0x89,0x53,0x2c},0,"MOV [EBX+2Ch],EDX paired behind it"},
+        {{0x88,0x53,0x30},any,"MOV [EBX+30h],DL"}, {{0x89,0x73,0x36},alone,"MOV [EBX+36h],ESI misaligned"},
+        {{0x90},any,"NOP"}};
+    const auto run=x87_run(body);
+    bool exact=true;
+    for (unsigned n=0;n<body.size();++n)
+        if ((body[n].clocks==alone && run.clocks[n]==0) || (body[n].clocks!=any && body[n].clocks!=alone && run.clocks[n]!=body[n].clocks)) {
+            std::cerr<<"store pair clocks: "<<body[n].name<<" took "<<run.clocks[n]<<"\n";
+            exact=false;
+        }
+    check(run.stored[0]==0x11111111 && run.stored[1]==0x22222222 && run.stored[3]==0x22222222 &&
+          run.stored[4]==0x11111111 && run.stored[5]==0x22222222 && run.stored[6]==0x22222222 &&
+          run.stored[7]==0x11111111 && run.stored[8]==0x11 && run.stored[9]==0x22220000,
+          "paired stores wrote the wrong values");
+    check(exact,"MOV stores did not pair as the Pentium's do");
+}
+// Hold at any clock of a loop of paired stores loses or repeats nothing.
+void store_pair_hold(unsigned at, unsigned length) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000;
+    paged_packet_entry(m,start);
+    put_code(m,start,{0xbb,0x80,0x70,0,0,0xb9,6,0,0,0,0x31,0xd2,      // EBX=7080h ECX=6 EDX=0
+                      0x42,0x89,0xd6,0x81,0xc6,0,1,0,0,              // INC EDX / MOV ESI,EDX / ADD ESI,100h
+                      0x89,0x53,0x10,0x89,0x73,0x14,                 // MOV [EBX+10h],EDX / MOV [EBX+14h],ESI
+                      0x01,0x53,0x18,                                // ADD [EBX+18h],EDX
+                      0x49,0x75,0xeb,0xf4});                         // DEC ECX / JNZ / HLT
+    m.until([&]{return m.cpu.pc==start;});
+    for (unsigned clock=0;clock<2000 && !m.cpu.stopped;++clock) {
+        m.cpu.hold=clock>=at && clock<at+length;
+        m.tick();
+    }
+    m.cpu.hold=0;
+    for (unsigned n=0;n<40;++n) m.tick();
+    check(m.cpu.stopped && m.cpu.stop_reason==1 && m.dword(0x7090)==6 && m.dword(0x7094)==0x106 &&
+          m.dword(0x7098)==21,"a held pair of stores lost or repeated its result");
+}
+// An interrupt stops a loop of paired stores at a boundary, with memory
+// matching the instructions retired.
+void irq_store_pair_stream(unsigned delay) {
+    Guest m({0xfb,0x90,0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    const unsigned loop=0x3005;
+    paged_packet_entry(m,0x3000);
+    m.put(0x3000,{0xbb,0x80,0x70,0,0});                                    // MOV EBX,7080h
+    m.put(loop,{0x42,0x89,0xd6,0x89,0x53,0x10,0x89,0x73,0x14,0xeb,0xf5});    // INC EDX; MOV ESI,EDX; two stores; JMP loop
+    m.until([&]{return m.cpu.pc==loop;});
+    unsigned retired=0;
+    for (unsigned i=0;i<300+delay;i++) { m.tick(); retired+=m.cpu.retire_count; }
+    check(retired>=8 && !m.cpu.stopped,"store pair loop did not run before the request");
+    m.cpu.manual_intr=1;
+    for (unsigned waited=0; !m.cpu.stopped; ++waited) {
+        check(waited<64,"a stream of paired stores starved the interrupt");
+        m.tick();
+    }
+    for (unsigned n=0;n<40;++n) m.tick();
+    const unsigned at=m.cpu.pc-loop, edx=m.reg(2), esi=m.reg(6);
+    const bool stored_u=at==0 || at==6 || at==9, stored_v=at==0 || at==9;
+    check(m.cpu.stop_reason==3 && (at==0 || at==1 || at==3 || at==6 || at==9) &&
+          esi==(at==1 ? edx-1 : edx) &&
+          m.dword(0x7090)==(stored_u ? edx : edx-1) && m.dword(0x7094)==(stored_v ? esi : edx-1),
+          "interrupt did not stop a store pair loop at a boundary");
+}
 // Hold drops the announcement of either transfer of a PUSH m. The
 // handshake then carries the same request.
 void push_memory_hold(unsigned at, unsigned length) {
@@ -3607,6 +3680,9 @@ int main() {
         for (unsigned at=0;at<40;++at) for (unsigned length : {1u,2u,3u}) memory_alu_hold(at,length);
         for (bool paged : {false,true}) for (unsigned delay=0;delay<12;++delay) irq_memory_alu_stream(paged,delay);
         push_memory_clocks();
+        store_pair_clocks();
+        for (unsigned at=0;at<60;++at) for (unsigned length : {1u,2u,3u}) store_pair_hold(at,length);
+        for (unsigned delay=0;delay<16;++delay) irq_store_pair_stream(delay);
         pentium_multiclock();
         pentium_multiclock_slow_read();
         for (unsigned at=0;at<60;++at) for (unsigned length : {1u,2u,3u}) multiclock_hold(at,length);
