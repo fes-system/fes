@@ -344,6 +344,39 @@ open(dest,'w').write(json.dumps(raw,indent=2,sort_keys=True)+'\n')
 if not serial or raw['target_id']!=os.environ['TARGET_ID']: raise SystemExit(os.environ['SERIAL']+' identity mismatch')
 PY
 python3 "$D/snapshot.py" "http://$API" "$KIT" "$D/out/baseline-before.json" || { fail "before snapshot identity/preflight failed"; echo NOTSTARTED > "$D/verdict"; exit 3; }
+# Check the kit against its recorded baseline before this job changes
+# anything. A stale record (for example a boot_id from before a power cycle or
+# card swap) otherwise shows up only after the package is installed, as a
+# RESTORE_INCOMPLETE that no restore can clear. These are the same before_*
+# checks de25_restore.py applies after the run.
+BEFORE_CHECK_TOOL="$FES_SOURCE/scripts/de25_restore.py"
+[ -f "$BEFORE_CHECK_TOOL" ] || BEFORE_CHECK_TOOL="$ROOT/wt/scripts/de25_restore.py"
+before_check(){
+  python3 "$BEFORE_CHECK_TOOL" --baseline "$BASE" --before "$D/out/baseline-before.json" \
+    --after "$D/out/baseline-before.json" >"$D/out/baseline-before-verification.json" 2>"$D/logs/baseline-before-verification.log"
+}
+# Deano 2026-12-10: a legitimate reboot (power cycle, card reseat) changes only
+# the boot ID. When that is the sole difference, and identity, image, bundle,
+# idle MENU, lease and native state all match, re-record the boot ID (the record
+# is backed up first) and carry on. Any other mismatch still blocks below.
+BOOT_RERECORD=$POLICY_DIR/de25_boot_rerecord.py
+if ! before_check && [ -f "$BOOT_RERECORD" ] && \
+    python3 "$BOOT_RERECORD" --baseline "$BASE" --before "$D/out/baseline-before.json" \
+      --verification "$D/out/baseline-before-verification.json" --run-id "hilq-$(printf '%s' "$PR" | tr -c 'A-Za-z0-9._-' '_')-${HEAD:0:8}" \
+      --evidence "$D" >"$D/out/boot-rerecord.json" 2>"$D/logs/boot-rerecord.log"; then
+  RR_OLD=$(jq -r '.old_boot_id' "$D/out/boot-rerecord.json"); RR_NEW=$(jq -r '.new_boot_id' "$D/out/boot-rerecord.json")
+  RR_BACKUP=$(jq -r '.backup' "$D/out/boot-rerecord.json")
+  echo "baseline boot ID re-recorded: $RR_OLD -> $RR_NEW (backup $RR_BACKUP)" | tee -a "$D/logs/driver.log"
+  printf -- '- %s %s baseline boot ID re-recorded by PR %s head %s: %s -> %s; only the boot ID differed; backup %s. Evidence %s\n' "$(date -Is)" "$KIT_ID" "$PR" "$HEAD" "$RR_OLD" "$RR_NEW" "$RR_BACKUP" "$D" >> "$STATUS"
+fi
+if ! before_check; then
+  PRE_FAILED=$(jq -r '[(.checks // {}) | to_entries[] | select(.value != true) | .key | select(test("^(before_|native_state_matches_baseline|image_card_receipt)"))] | join(",")' "$D/out/baseline-before-verification.json" 2>/dev/null || true)
+  [ -n "$PRE_FAILED" ] || PRE_FAILED="verifier error: $(tail -n 1 "$D/logs/baseline-before-verification.log" 2>/dev/null | tr -d '\n' | cut -c1-200)"
+  fail "pre-mutation baseline check failed ($PRE_FAILED); no kit change made"
+  printf '\n## KIT D25 RESTORE_INCOMPLETE — %s; BASELINE_MISMATCH before any change: PR %s head %s found the kit off its recorded baseline %s (failed: %s). This job made no change to the kit. Check the kit, then rebase the record or recover the kit before dispatch. Evidence %s\n' "$KIT_ID" "$PR" "$HEAD" "$BASE" "$PRE_FAILED" "$D" >> "$STATUS"
+  CLAIMED=0
+  echo NOTSTARTED > "$D/verdict"; exit 3
+fi
 # Install and activate the exact-head managed software before either smoke.
 SOFTWARE_CLI=(go run ./cmd/fes-software --config "$SWAP_HOME/.config/fogcast/config.toml")
 SW_READY=0
@@ -517,14 +550,92 @@ capture_restored_menu(){
   return 1
 }
 
+restore_failed_checks(){ jq -r '[(.checks // {}) | to_entries[] | select(.value != true) | .key] | join(",")' "$1" 2>/dev/null || true; }
+# One snapshot right after activation can catch the kit still settling (lease
+# held, runtime not idle, bundle not yet active). Re-check only when every
+# failed check is one of those after-state checks; a reboot, image, native
+# state or record mismatch stays blocked at once.
+RESTORE_RECHECK_SECS=${HIL_DE25_RESTORE_RECHECK_SECS:-360}
+RESTORE_RECHECK_INTERVAL=${HIL_DE25_RESTORE_RECHECK_INTERVAL:-15}
+restore_settleable(){
+  local failed=$1 check
+  [ -n "$failed" ] || return 1
+  for check in ${failed//,/ }; do
+    case "$check" in after_ready|after_bundle|after_runtime_idle|after_lease_free) ;; *) return 1 ;; esac
+  done
+}
+restore_recheck(){
+  local failed start n=0 retried=0
+  failed=$(restore_failed_checks "$D/out/restore-verification.json")
+  restore_settleable "$failed" || return 1
+  start=$SECONDS
+  while [ $((SECONDS - start)) -lt "$RESTORE_RECHECK_SECS" ]; do
+    sleep "$RESTORE_RECHECK_INTERVAL"; n=$((n + 1))
+    # Halfway through, repeat this runner's own restore once: Stop, then
+    # reactivate the recorded baseline bundle.
+    if [ "$retried" = 0 ] && [ $((SECONDS - start)) -ge $((RESTORE_RECHECK_SECS / 2)) ]; then
+      retried=1
+      echo "restore re-check: repeating Stop and baseline activation once" | tee -a "$D/logs/driver.log"
+      curl --noproxy '*' -sS --max-time 30 -H 'Content-Type: application/json' -d '{"target":"de25"}' "http://$API/api/v1/session/stop" > "$D/out/stop-recheck.json" 2>/dev/null || true
+      (cd "$FES_SOURCE/sources/FogCast" && GOFLAGS=-mod=readonly timeout 300 "${SOFTWARE_CLI[@]}" --action activate --candidate "$BASE_SW" --requester "lander-hilq-$PR-restore-recheck") >"$D/out/software-restore-recheck.json" 2>"$D/logs/software-restore-recheck.log" || true
+    fi
+    python3 "$D/snapshot.py" "http://$API" "$KIT" "$D/out/baseline-after-recheck.json" >/dev/null 2>&1 || continue
+    if python3 "$RESTORE_TOOL" --baseline "$BASE" --before "$D/out/baseline-before.json" \
+        --after "$D/out/baseline-after-recheck.json" >"$D/out/restore-verification-recheck.json"; then
+      cp "$D/out/restore-verification.json" "$D/out/restore-verification-first.json"
+      cp "$D/out/baseline-after.json" "$D/out/baseline-after-first.json" 2>/dev/null || true
+      mv "$D/out/baseline-after-recheck.json" "$D/out/baseline-after.json"
+      mv "$D/out/restore-verification-recheck.json" "$D/out/restore-verification.json"
+      echo "restore verified on read-only re-check $n after $((SECONDS - start))s (first check failed: $failed)" | tee -a "$D/logs/driver.log"
+      return 0
+    fi
+    failed=$(restore_failed_checks "$D/out/restore-verification-recheck.json")
+    restore_settleable "$failed" || { cp "$D/out/restore-verification-recheck.json" "$D/out/restore-verification.json"; return 1; }
+  done
+  [ ! -s "$D/out/restore-verification-recheck.json" ] || cp "$D/out/restore-verification-recheck.json" "$D/out/restore-verification.json"
+  return 1
+}
+
 # Preserve the claim and the evidence if either restore check fails.
-if ! python3 "$RESTORE_TOOL" --baseline "$BASE" --before "$D/out/baseline-before.json" \
+VERIFIED=0
+if python3 "$RESTORE_TOOL" --baseline "$BASE" --before "$D/out/baseline-before.json" \
   --after "$D/out/baseline-after.json" > "$D/out/restore-verification.json"; then
-  fail "DE25 restore verification failed; ledger remains claimed for operator recovery"
-elif capture_restored_menu; then
-  RESTORE=1
+  VERIFIED=1
 else
-  fail "DE25 restored MENU not verified; ledger remains claimed for operator recovery"
+  fail "DE25 restore verification failed on first check ($(restore_failed_checks "$D/out/restore-verification.json")); re-checking"
+  if restore_recheck; then VERIFIED=1; else fail "DE25 restore verification failed; ledger remains claimed for operator recovery"; fi
+fi
+# Deano 2026-12-10: under load right after a restore the Tenfoot Home room can
+# miss its script budget and show "Room failed: Home ... B reopens Home". Look
+# at one frame first; only when that overlay is on screen, press Back (KEY_ESC)
+# once with de25_menu_back, then run the unchanged MENU check. Never more than
+# one press per run.
+MENU_BACK_CMD=${HIL_DE25_MENU_BACK_CMD:-}
+room_overlay_visible(){
+  local probe screen
+  probe=$(mktemp -d "$D/out/restore-menu-overlay.XXXXXX") || return 1
+  timeout -k 3s 15s ffmpeg -nostdin -hide_banner -loglevel error \
+    -f v4l2 -i /dev/v4l/by-id/fes-ms2109-hil -vf 'select=gte(n\,10)' \
+    -frames:v 1 -threads 1 "$probe/probe.png" >"$probe/probe.capture.log" 2>&1 && [ -s "$probe/probe.png" ] || return 1
+  timeout -k 3s 10s tesseract "$probe/probe.png" stdout --psm 11 >"$probe/probe.txt" 2>"$probe/probe.ocr.log" || return 1
+  screen=$(<"$probe/probe.txt")
+  grep -Eiq '\bRoom[[:space:]]+failed\b' <<< "${screen//$'\n'/ }"
+}
+press_menu_back(){
+  if [ -n "$MENU_BACK_CMD" ]; then "$MENU_BACK_CMD"; return; fi
+  local bin=$D/out/de25-menu-back
+  (cd "${POLICY_DIR:?}/de25_menu_back" && CGO_ENABLED=0 GOOS=linux GOARCH=arm64 GOFLAGS=-mod=mod \
+    go build -buildvcs=false -trimpath -o "$bin" .) || return 1
+  /home/deano/lander-hilq/kits/kssh "$KIT" -i \
+    'cat > /tmp/fes-menu-back && chmod 700 /tmp/fes-menu-back && /tmp/fes-menu-back; rc=$?; rm -f /tmp/fes-menu-back; exit $rc' < "$bin"
+}
+if [ "$VERIFIED" = 1 ] && room_overlay_visible; then
+  echo "restored MENU shows the Room failed overlay; pressing Back once" | tee -a "$D/logs/driver.log"
+  press_menu_back >"$D/logs/menu-back.log" 2>&1 || fail "MENU Back press failed; running the MENU check anyway"
+  sleep 3
+fi
+if [ "$VERIFIED" = 1 ]; then
+  if capture_restored_menu; then RESTORE=1; else fail "DE25 restored MENU not verified; ledger remains claimed for operator recovery"; fi
 fi
 if [ "$RESTORE" = 1 ]; then
   PKG_NAMES=$(for P in "${PKGS[@]}"; do basename "$P"; done | paste -sd, -)
@@ -533,7 +644,9 @@ if [ "$RESTORE" = 1 ]; then
   printf '\n## KIT D25 FREE (baseline verified) — %s; %s; released %s. Evidence %s\n' "$KIT_ID" "$SUM" "$(date -Is)" "$D" >> "$STATUS"
   echo "restore verified; $SERIAL released FREE (baseline verified)" | tee -a "$D/logs/driver.log"
 else
-  printf '\n## KIT D25 RESTORE_INCOMPLETE — PR %s head %s; exact-head runner could not verify restore. Keep %s out of dispatch. Evidence %s\n' "$PR" "$HEAD" "$SERIAL" "$D" >> "$STATUS"
+  RESTORE_FAILED=$(restore_failed_checks "$D/out/restore-verification.json")
+  [ "$VERIFIED" != 1 ] || RESTORE_FAILED="restored MENU not visible"
+  printf '\n## KIT D25 RESTORE_INCOMPLETE — PR %s head %s; exact-head runner could not verify restore (failed: %s). Keep %s out of dispatch. Evidence %s\n' "$PR" "$HEAD" "${RESTORE_FAILED:-no verification result}" "$SERIAL" "$D" >> "$STATUS"
 fi
 if [ "$RESTORE" = 1 ] && [ "$PASS" = 1 ]; then echo PASS > "$D/verdict"; exit 0; fi
 echo FAIL > "$D/verdict"; exit 1

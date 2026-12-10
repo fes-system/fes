@@ -30,6 +30,7 @@ STATICCHECK = 'honnef.co/go/tools/cmd/staticcheck@2025.1.1'
 MODULES = (
     'platform',
     'platform/embedded/tamago',
+    'scripts/powerboat/de25_menu_back',
     'sources/FogCast',
     'sources/FogCast/appliance',
     'sources/mister-packages',
