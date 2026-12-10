@@ -16,6 +16,12 @@ permissions:
 jobs:
   regression:
     uses: ./.github/workflows/check.yml
+    # A called workflow cannot exceed its caller's permissions; check.yml reads
+    # pull requests and checks for push narrowing (unused on nightly events).
+    permissions:
+      contents: read
+      pull-requests: read
+      checks: read
   pcxt-com:
     # Configure this environment to allow protected main only before enabling
     # this job. A dispatchable workflow on another ref must not use this host.
