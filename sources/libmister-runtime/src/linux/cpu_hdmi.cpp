@@ -1547,10 +1547,13 @@ void CpuHdmiWorker::SetOverlayVisible(bool visible)
 	if (overlay_visible_ == visible) return;
 	overlay_visible_ = visible;
 	if (!visible) {
+		const bool had_published = has_published_overlay_;
 		has_published_overlay_ = false;
 		pending_idx_ = -1;
+		if (had_published) overlay_seq_.fetch_add(1u, std::memory_order_release);
+	} else if (has_published_overlay_) {
+		overlay_seq_.fetch_add(1u, std::memory_order_release);
 	}
-	overlay_seq_.fetch_add(1u, std::memory_order_release);
 }
 
 std::uint64_t CpuHdmiWorker::OverlayFramesComposited() const
@@ -1840,7 +1843,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 				frame.in_progress = false;
 				frame.write_line = frame.height;
 				overlay_only_refresh = true;
-			} else if (active_overlay != nullptr) {
+			} else if (active_overlay != nullptr || has_active_slot) {
 				std::uint8_t black_slot = 0;
 				const Error slot_err = backend_->BackSlot(&black_slot);
 				if (!slot_err.ok()) {
@@ -1867,7 +1870,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 				last_scanout_poll_ns = NowNs();
 				slot_pillarbox_version[black_slot] = pillarbox_version;
 				last_rendered_overlay_gen = overlay_gen_seen;
-				{
+				if (active_overlay != nullptr) {
 					std::lock_guard<std::mutex> ov_lock(overlay_mutex_);
 					++overlay_frames_composited_;
 				}

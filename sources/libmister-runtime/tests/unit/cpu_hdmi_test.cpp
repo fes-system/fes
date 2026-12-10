@@ -1163,9 +1163,29 @@ void TestOverlayMemfdLifecycleAndDecoupledRefresh()
 	assert(active_scan[0] == 0xFF203040u);
 	assert(active_scan[CpuHdmiScaler::kPictureLeft] == 0xFF112233u);
 
+	// Hiding overlay before the first capture frame arrives must clear scanout to opaque black.
+	worker.SetOverlayVisible(false);
+	const std::uint32_t* cleared_scan = await_present(2u);
+	assert(cleared_scan[0] == 0xFF000000u);
+	assert(cleared_scan[CpuHdmiScaler::kPictureLeft] == 0xFF000000u);
+
+	// Re-showing overlay and publishing fresh pixels before capture starts composites over black.
+	worker.SetOverlayVisible(true);
+	assert(worker.OverlayBackSlot(&slot).ok());
+	assert(slot == 0);
+	auto* slot0_px = reinterpret_cast<std::uint32_t*>(ov_bytes);
+	std::memset(slot0_px, 0, CpuHdmiScaler::kOverlaySlotBytes);
+	slot0_px[0] = 0x80203040u;
+	slot0_px[CpuHdmiScaler::kPictureLeft] = 0xFF112233u;
+	assert(worker.PublishOverlaySlot(slot, &ov_info).ok());
+	assert(ov_info.displayed_sequence == 2);
+	const std::uint32_t* reshow_scan = await_present(3u);
+	assert(reshow_scan[0] == 0xFF203040u);
+	assert(reshow_scan[CpuHdmiScaler::kPictureLeft] == 0xFF112233u);
+
 	// Publish one capture frame and verify compositing with game pixels + left pillarbox UI.
 	rig.PublishCapture(0, 1, 320, 400, 0x00404040u);
-	const std::uint32_t* scan_after_cap = await_present(2u);
+	const std::uint32_t* scan_after_cap = await_present(4u);
 	assert(worker.Status().frames_presented == 1);
 	assert(scan_after_cap[0] == 0xFF203040u);
 	assert(scan_after_cap[CpuHdmiScaler::kPictureLeft] == 0xFF112233u);
@@ -1174,14 +1194,15 @@ void TestOverlayMemfdLifecycleAndDecoupledRefresh()
 	// Update overlay in the OTHER slot without emitting any new capture frame -> decoupled refresh!
 	const std::uint64_t comp_before = worker.OverlayFramesComposited();
 	assert(worker.OverlayBackSlot(&slot).ok());
-	assert(slot == 0);
-	auto* slot0_px = reinterpret_cast<std::uint32_t*>(ov_bytes);
-	std::memset(slot0_px, 0, CpuHdmiScaler::kOverlaySlotBytes);
-	slot0_px[0] = 0x80050607u;
-	slot0_px[CpuHdmiScaler::kPictureLeft] = 0x80102030u;
+	assert(slot == 1);
+	slot1_px = reinterpret_cast<std::uint32_t*>(
+		ov_bytes + static_cast<std::size_t>(slot) * CpuHdmiScaler::kOverlaySlotBytes);
+	std::memset(slot1_px, 0, CpuHdmiScaler::kOverlaySlotBytes);
+	slot1_px[0] = 0x80050607u;
+	slot1_px[CpuHdmiScaler::kPictureLeft] = 0x80102030u;
 	assert(worker.PublishOverlaySlot(slot, &ov_info).ok());
-	assert(ov_info.displayed_sequence == 2);
-	const std::uint32_t* scan_after_refresh = await_present(3u);
+	assert(ov_info.displayed_sequence == 3);
+	const std::uint32_t* scan_after_refresh = await_present(5u);
 	assert(worker.OverlayFramesComposited() > comp_before);
 	assert(worker.Status().frames_presented == 1);
 	assert(scan_after_refresh[0] == 0xFF050607u);
@@ -1190,7 +1211,7 @@ void TestOverlayMemfdLifecycleAndDecoupledRefresh()
 
 	// Hiding overlay restores black pillarboxes and clean game picture via decoupled refresh.
 	worker.SetOverlayVisible(false);
-	const std::uint32_t* scan_after_hide = await_present(4u);
+	const std::uint32_t* scan_after_hide = await_present(6u);
 	assert(scan_after_hide[0] == 0xFF000000u);
 	assert(scan_after_hide[CpuHdmiScaler::kPictureLeft] == 0xFF404040u);
 
