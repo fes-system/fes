@@ -43,6 +43,23 @@ class NanoWorkerCpuTests(unittest.TestCase):
             self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
             self.assertRegex(r.stdout, r"^PASS [0-9]+ actual cold/PIO ownership cases")
 
+            cold_mac_bin = base / "nano_cold_mac_supplier_test"
+            r = subprocess.run(
+                cc_flags + [
+                    "-DFES_NANO_MAC_MENU_SUPPLIER=1",
+                    *(str(FW / name) for name in (
+                        "nano_cold.c", "nano_boot.c", "nano_bridges.c",
+                        "nano_bridge_sip.c", "tests/nano_cold_test.c",
+                    )),
+                    "-o", str(cold_mac_bin),
+                ],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(r.returncode, 0, r.stderr)
+            r = subprocess.run([str(cold_mac_bin)], capture_output=True, text=True, check=False)
+            self.assertEqual(r.returncode, 0, r.stderr + r.stdout)
+            self.assertRegex(r.stdout, r"^PASS [0-9]+ actual cold/PIO ownership cases")
+
             inc = base / "include"
             (inc / "drivers").mkdir(parents=True)
             (inc / "lib").mkdir()

@@ -179,6 +179,7 @@ int main(void)
     assert(fes_nano_platform_worker_cpu_on_admit(0x101ULL) < 0);
     assert(fes_nano_platform_worker_cpu_on_admit(0x10000ULL) < 0);
     assert(fes_nano_platform_worker_cpu_on_admit(0x81000200ULL) < 0);
+    assert(masters.owns(masters.context,record.owner,record.epoch)==1);
     mpidr = 0x81000200ULL;
     assert(fes_nano_platform_worker_cpu_on_admit(0x300ULL) < 0);
 #if defined(FES_TEST_WORKER_MMU_SCOPE) && FES_TEST_WORKER_MMU_SCOPE
@@ -234,6 +235,11 @@ int main(void)
     pch_status |= 8U;
     power[2] = 0x90000021U;
     assert(masters.owns(masters.context, record.owner, record.epoch) == 1);
+    /* CPU reset and power observations use dedicated registers; PER0 remains
+     * the peripheral reset mask while authorized CPU2 is released. */
+    assert(!(cpus&4U) && (cpu_release&4U) && (pch_request&8U) &&
+           (pch_status&8U) && power[2]==0x90000021U);
+    assert(per0==FES_NANO_MASTER_RESET);
     assert(fes_nano_platform_worker_cpu_on_admit(0x300ULL) == 0);
     mpidr = 0x81000300ULL;
     assert(fes_nano_platform_worker_cpu_self_authorized() == 1);

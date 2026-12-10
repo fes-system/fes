@@ -184,28 +184,34 @@ int fes_nano_cold_finish(struct fes_nano_cold *s, unsigned entry_verified,
     s->valid=1; *out=*r;
     return 0;
 }
-static int released_devices(struct fes_nano_cold *s, uint32_t *released)
+static int released_devices_read(struct fes_nano_cold *s, uint32_t *released,unsigned admission)
 {
+    if (!s || !released) return -1;
     *released=0;
     if (!s->devices_bound) return 0;
-    if (!s->devices.snapshot || !s->devices.usb_contained ||
-        s->devices.snapshot(s->devices.context,released)!=1 ||
+    int (*snapshot)(void *,uint32_t *)=admission ? s->devices.admission_snapshot : s->devices.snapshot;
+    if (!snapshot || !s->devices.usb_contained || snapshot(s->devices.context,released)!=1 ||
         (*released & ~(FES_NANO_COLD_USB_RESET|FES_NANO_COLD_SD_RESET)) ||
         ((*released & FES_NANO_COLD_USB_RESET)!=0 &&
-         (*released & FES_NANO_COLD_USB_RESET)!=FES_NANO_COLD_USB_RESET)) return fail(s);
+         (*released & FES_NANO_COLD_USB_RESET)!=FES_NANO_COLD_USB_RESET)) return -1;
 #if defined(FES_NANO_MAC_MENU_SUPPLIER) && FES_NANO_MAC_MENU_SUPPLIER
     uint32_t mac=0;
     if(fes_nano_menu_mac_reset_mask(s,&mac)!=1 || (mac && mac!=0x101U) ||
-       (mac && (*released&FES_NANO_COLD_SD_RESET)))return fail(s);
+       (mac && (*released&FES_NANO_COLD_SD_RESET)))return -1;
     *released|=mac;
 #endif
     return 0;
 }
-static int usb_contained(struct fes_nano_cold *s, uint32_t released)
+static int released_devices(struct fes_nano_cold *s, uint32_t *released)
+{ return released_devices_read(s,released,0) ? fail(s) : 0; }
+static int usb_contained_read(struct fes_nano_cold *s, uint32_t released)
 {
     return (released & FES_NANO_COLD_USB_RESET) &&
-        s->devices.usb_contained(s->devices.context)!=1 ? fail(s) : 0;
+        (!s || !s->devices_bound || !s->devices.usb_contained ||
+         s->devices.usb_contained(s->devices.context)!=1) ? -1 : 0;
 }
+static int usb_contained(struct fes_nano_cold *s, uint32_t released)
+{ return usb_contained_read(s,released) ? fail(s) : 0; }
 static int owned_sample(struct fes_nano_cold *s,struct fes_nano_cold_sample *v,unsigned ordered)
 {
     if (ordered) (s->io.barrier)(s->io.context);
@@ -269,6 +275,7 @@ int fes_nano_cold_bind_devices(struct fes_nano_cold *s,uint64_t owner,uint64_t e
     s->devices_attempted=1;
     uint32_t released;
     if (s->control_expected || s->ddr_expected || !ops.snapshot || !ops.usb_contained ||
+        !ops.admission_snapshot ||
         fes_nano_cold_owns(s,owner,epoch)!=1 ||
         ops.snapshot(ops.context,&released)!=1 || released) return fail(s);
     s->devices=ops;s->devices_bound=1;
@@ -392,10 +399,24 @@ int fes_nano_cold_consume(struct fes_nano_cold *s, const struct fes_nano_cold_re
     s->io=io; s->record=*r; s->valid=1; s->worker_cpu_mask=0;
     return fes_nano_cold_owns(s,owner,r->boot.epoch)==1 ? 0 : fail(s);
 }
-int fes_nano_cold_allow_worker_cpu(struct fes_nano_cold *s, unsigned cpu)
+int fes_nano_cold_allow_worker_cpu(struct fes_nano_cold *s,uint64_t owner,uint64_t epoch,unsigned cpu)
 {
-    if (!s || !s->valid || s->failed || cpu > 3 || cpu == s->record.core) return -1;
-    if (fes_nano_cold_owns(s,s->record.boot.owner,s->record.boot.epoch)!=1) return -1;
+    if (!s || !s->valid || s->failed || !owner || !epoch ||
+        owner!=s->record.boot.owner || epoch!=s->record.boot.epoch ||
+        cpu > 3 || cpu == s->record.core) return -1;
+    struct fes_nano_cold_sample expected=s->record.last,now;
+    unsigned control=s->control_expected,ddr=s->ddr_expected,core=s->record.core;
+    uint32_t workers=s->worker_cpu_mask,released;
+    if (control>1 || ddr>1 || (ddr && !control)) return -1;
+    if (control) expected.bridge&=~FES_NANO_BRIDGES_CONTROL;
+    if (ddr) expected.bridge&=~8U;
+    /* CPU_ON is an admission decision, so an unavailable or mismatched
+     * observation denies this target without retiring the cold owner. Device
+     * releases are trusted cached policy; PER0 is checked against that exact
+     * state, while stable_with_workers checks CPU reset, power and PCH state. */
+    if (released_devices_read(s,&released,1) ||
+        sample(s,&now) || !stable_with_workers(&expected,&now,core,workers) ||
+        (now.per0 & FES_NANO_MASTER_RESET)!=(FES_NANO_MASTER_RESET & ~released)) return -1;
     s->worker_cpu_mask|=(1U<<cpu);
     (s->io.barrier)(s->io.context);
     return 0;

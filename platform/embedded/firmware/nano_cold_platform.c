@@ -1240,7 +1240,7 @@ int fes_nano_platform_worker_cpu_on_admit(uint64_t target_mpidr)
         captured.core==MPIDR_AFFLVL1_VAL(read_mpidr()) &&
         worker_core_from_mpidr(target_mpidr,&target_core)==0 &&
         target_core!=captured.core && FES_COLD_CPU_MODE() &&
-        fes_nano_cold_allow_worker_cpu(&provider,target_core)==0) {
+        fes_nano_cold_allow_worker_cpu(&provider,captured.boot.owner,captured.boot.epoch,target_core)==0) {
         result=0;
     }
     fes_nano_bridge_platform_unlock();

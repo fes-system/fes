@@ -83,6 +83,9 @@ struct fes_nano_cold_device_ops {
     int (*snapshot)(void *, uint32_t *released);
     int (*usb_contained)(void *); /* exactly 1: fresh bus-clock/owner/reset,
                                   * DMA/IRQ disabled and AHB idle; no PHY grant */
+    /* Read-only admission view. A mismatch denies CPU_ON without retiring the
+     * cold owner or the device composition. */
+    int (*admission_snapshot)(void *, uint32_t *released);
 };
 struct fes_nano_cold {
     struct fes_nano_cold_io io;
@@ -112,7 +115,7 @@ int fes_nano_cold_finish(struct fes_nano_cold *, unsigned entry_verified,
 int fes_nano_cold_consume(struct fes_nano_cold *, const struct fes_nano_cold_record *,
                            struct fes_nano_cold_io, const uint8_t chain[32], uint64_t owner);
 int fes_nano_cold_owns(void *, uint64_t owner, uint64_t epoch);
-int fes_nano_cold_allow_worker_cpu(struct fes_nano_cold *, unsigned cpu);
+int fes_nano_cold_allow_worker_cpu(struct fes_nano_cold *,uint64_t owner,uint64_t epoch,unsigned cpu);
 int fes_nano_cold_worker_cpu_authorized(const struct fes_nano_cold *, unsigned cpu);
 #if defined(FES_NANO_WORKER_CPUS) && FES_NANO_WORKER_CPUS
 int fes_nano_platform_worker_cpu_on_admit(uint64_t target_mpidr);
