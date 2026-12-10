@@ -405,15 +405,25 @@ module pcp5_ram #(
     // one on the bus, leave in the order taken. Only acknowledged single-line
     // stores wait in it; any other store, and any refill, starts only when it
     // is empty, so no read passes a buffered write. Each store still changes
-    // a resident line when the bus accepts it, so a load from a line with a
-    // store pending waits for that store.
+    // a resident line when the bus accepts it, so a load from a dword of a
+    // line with a store pending to that dword waits for that store. The
+    // line's other dwords are current and may be read; a store landing on
+    // the index read makes that read collide and retry.
     logic [1:0] waiting;
     logic [1:0][27:0] waiting_line;
     logic [1:0][15:0] waiting_be;
     logic [1:0][127:0] waiting_data;
-    function automatic logic pending_at(input logic [27:0] line);
-        return (state == SEND_WRITE && bus_line == line) || (waiting[0] && waiting_line[0] == line) ||
-               (waiting[1] && waiting_line[1] == line);
+    function automatic logic [3:0] dwords_of(input logic [15:0] be);
+        return {|be[15:12], |be[11:8], |be[7:4], |be[3:0]};
+    endfunction
+    // The dword at a load's offset, and the next one when it is misaligned.
+    function automatic logic [3:0] load_dwords(input logic [3:0] offset);
+        return (4'b0001 << offset[3:2]) | (offset[1:0] != 0 ? 4'b0010 << offset[3:2] : 4'b0000);
+    endfunction
+    function automatic logic pending_at(input logic [27:0] line, input logic [3:0] dwords);
+        return (state == SEND_WRITE && bus_line == line && |(dwords_of(bus_be) & dwords)) ||
+               (waiting[0] && waiting_line[0] == line && |(dwords_of(waiting_be[0]) & dwords)) ||
+               (waiting[1] && waiting_line[1] == line && |(dwords_of(waiting_be[1]) & dwords));
     endfunction
     assign idle = state == IDLE && !waiting[0] && !second && !data_response && caches_ready;
     assign av_address = bus_line;
@@ -437,9 +447,12 @@ module pcp5_ram #(
     // its own line. A load from any other resident line need not wait for
     // it; a split store's second half holds every load.
     wire split_store = state == SEND_WRITE && second;
-    wire read_hit = !split_store && !pending_at(d_line) &&
+    wire [3:0] late_dwords = second ? 4'b0001 : load_dwords(d_addr[3:0]);
+    // A pair's second load is counted whether or not this one is a pair.
+    wire [3:0] early_dwords = load_dwords(d_early_offset) | load_dwords(d_early_second);
+    wire read_hit = !split_store && !pending_at(d_line, late_dwords) &&
                     !data_response && d_valid && !d_write && d_hit;
-    wire early_hit = !pending_at(d_early_line) && !second &&
+    wire early_hit = !pending_at(d_early_line, early_dwords) && !second &&
                      !data_response && d_early_read && !d_valid && d_early_match;
     // The placed scalar design's worst path traversed instruction alignment,
     // the effective address, cached data shift and x87 operand conversion

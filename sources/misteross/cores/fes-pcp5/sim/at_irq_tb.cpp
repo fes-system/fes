@@ -1212,6 +1212,42 @@ void paged_packet_load_behind_buffered_store() {
           "a load behind a buffered store lost the stored value");
 }
 
+// A load from another dword of a line with a buffered store reads it at
+// once; a load straddling into the stored dword, or the second load of a
+// pair that is that dword, waits for the store and reads its value.
+void paged_packet_load_beside_buffered_store(bool pair) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000;
+    paged_packet_entry(m,start);
+    std::vector<uint8_t> code{0x8b,0x15,0x00,0x71,0,0,                 // MOV EDX,[7100h]: warm its line
+                              0x40,0x40,0x40,0x40,                     // INC EAX four times
+                              0xc7,0x05,0x80,0x70,0,0,1,0,0,0,         // MOV dword [7080h],1
+                              0xc7,0x05,0x00,0x71,0,0,2,0,0,0,         // MOV dword [7100h],2
+                              0x8b,0x35,0x08,0x71,0,0};                // MOV ESI,[7108h]
+    if (pair) code.insert(code.end(),{0x8b,0x1d,0x00,0x71,0,0});       // MOV EBX,[7100h]: its pair
+    else code.insert(code.end(),{0x8b,0x1d,0x01,0x71,0,0});            // MOV EBX,[7101h]: straddles
+    code.insert(code.end(),{0x41,0xf4});                               // INC ECX; HLT (diagnostic stop)
+    for (unsigned i=0;i<code.size();++i) m.ram[start+i]=code[i];
+    m.put_dword(0x7100,0xdeadbeef);
+    m.put_dword(0x7104,0x55667788);
+    m.put_dword(0x7108,0x12345678);
+    m.until([&]{return m.cpu.pc==start;});
+    m.block_writes=true;
+    m.until([&]{return m.cpu.av_write && m.cpu.av_wait;});
+    for (unsigned i=0;i<12;++i) {
+        m.tick();
+        check(!m.reg(3) && !m.reg(1),"a load read a dword whose buffered store was still waiting");
+    }
+    // A pair whose second load waits may answer its first alone.
+    check(pair || m.reg(6)==0x12345678,"a load from another dword waited for a buffered store");
+    m.block_writes=false;
+    m.until([&]{return bool(m.cpu.stopped);});
+    for (unsigned i=0;i<20;++i) m.tick();   // the guest stops with stores still buffered
+    check(m.cpu.stop_reason==1 && m.reg(6)==0x12345678 && m.reg(3)==(pair ? 2u : 0x88000000u) && m.reg(1)==1,
+          "a load beside a buffered store read the wrong value");
+}
+
 // A code patch acknowledged behind a store held on the bus: a jump to the
 // patched line must wait for it, as for a patch on the bus itself.
 void paged_packet_patch_behind_held_store() {
@@ -3647,6 +3683,8 @@ int main() {
         paged_packet_two_buffered_stores();
         paged_packet_stores_beside_refill();
         paged_packet_load_behind_buffered_store();
+        paged_packet_load_beside_buffered_store(false);
+        paged_packet_load_beside_buffered_store(true);
         paged_packet_patch_behind_held_store();
         paged_packet_reset_drains_buffer();
         paged_packet_patch_streaming_group();
