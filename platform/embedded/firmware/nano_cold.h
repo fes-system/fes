@@ -90,22 +90,22 @@ struct fes_nano_cold_device_ops {
 struct fes_nano_cold {
     struct fes_nano_cold_io io;
     struct fes_nano_cold_record record;
-    unsigned attempted, valid, failed;
-    /* Secure read-only control transaction only. The trusted raw driver arms
-     * the expected mask before its write, then owns() verifies the readback.
-     * No non-secure operation can supply this field or open a data path. */
-    unsigned control_expected;
-    /* Private bounded DDR diagnostic only. The raw driver arms this exact
-     * F2SDRAM0 bit while control is open; no SiP caller can supply it. */
-    unsigned ddr_expected;
     struct fes_nano_cold_device_ops devices;
-    unsigned devices_attempted, devices_bound;
     struct fes_nano_cold_sample before;
-    unsigned finish_stage;
     uint32_t sd_clock_before, reset_readback;
     /* Authorized non-primary worker CPUs released after cold-boot proof.
      * Mutated only under the BL31 platform lock for validated targets. */
     uint32_t worker_cpu_mask;
+    uint8_t attempted, valid, failed;
+    /* Secure read-only control transaction only. The trusted raw driver arms
+     * the expected mask before its write, then owns() verifies the readback.
+     * No non-secure operation can supply this field or open a data path. */
+    uint8_t control_expected;
+    /* Private bounded DDR diagnostic only. The raw driver arms this exact
+     * F2SDRAM0 bit while control is open; no SiP caller can supply it. */
+    uint8_t ddr_expected;
+    uint8_t devices_attempted, devices_bound;
+    uint8_t finish_stage;
 };
 uint32_t fes_nano_cold_checksum(const struct fes_nano_cold_record *);
 int fes_nano_cold_begin(struct fes_nano_cold *, struct fes_nano_cold_io,

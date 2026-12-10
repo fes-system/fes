@@ -289,7 +289,7 @@ int fes_nano_cold_control_target(struct fes_nano_cold *s, uint64_t owner,
      * reaches that mask the next ownership observation must reject. */
     if (!s || s->ddr_expected || control_open > 1 || control_open == s->control_expected ||
         fes_nano_cold_owns(s,owner,epoch)!=1) return -1;
-    s->control_expected=control_open;
+    s->control_expected=(uint8_t)control_open;
     return 0;
 }
 int fes_nano_cold_ddr_target(struct fes_nano_cold *s,uint64_t owner,uint64_t epoch)
