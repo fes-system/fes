@@ -177,6 +177,317 @@ class ProducerUnitTests(unittest.TestCase):
                 )
                 self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
 
+    def test_pr_core_bridge_registered_waitrequest_and_bounds_sim(self):
+        if shutil.which('verilator') is None:
+            self.skipTest('verilator unavailable')
+        bridge_v = MISTEROSS / producer.SHELL_DIR / 'fes_de25_pr_core_bridge.v'
+        tb_cpp = r'''
+#include "Vfes_de25_pr_core_bridge.h"
+#include "verilated.h"
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <deque>
+#include <vector>
+
+struct Beat {
+    uint32_t addr;
+    uint8_t burst;
+    bool read;
+    bool write;
+    uint32_t w0, w1, w2, w3;
+    uint16_t be;
+};
+
+static uint64_t sim_time = 0;
+double sc_time_stamp() { return double(sim_time); }
+
+static void fail(const char* msg, uint64_t cyc) {
+    std::fprintf(stderr, "FAIL @cyc=%llu: %s\n", static_cast<unsigned long long>(cyc), msg);
+    std::exit(1);
+}
+
+static uint32_t win_ctrl_read(Vfes_de25_pr_core_bridge* t, uint8_t addr, uint64_t& cyc) {
+    t->win_ctrl_address = addr;
+    t->win_ctrl_read = 1;
+    t->win_ctrl_write = 0;
+    t->clk = 0; t->eval(); sim_time += 5;
+    t->clk = 1; t->eval(); sim_time += 5; cyc++;
+    t->win_ctrl_read = 0;
+    t->clk = 0; t->eval(); sim_time += 5;
+    uint32_t val = t->win_ctrl_readdata;
+    if (!t->win_ctrl_readdatavalid) fail("win_ctrl_readdatavalid missing", cyc);
+    t->clk = 1; t->eval(); sim_time += 5; cyc++;
+    return val;
+}
+
+static void win_ctrl_write(Vfes_de25_pr_core_bridge* t, uint8_t addr, uint32_t data, uint64_t& cyc) {
+    t->win_ctrl_address = addr;
+    t->win_ctrl_byteenable = 0xf;
+    t->win_ctrl_writedata = data;
+    t->win_ctrl_write = 1;
+    t->win_ctrl_read = 0;
+    t->clk = 0; t->eval(); sim_time += 5;
+    t->clk = 1; t->eval(); sim_time += 5; cyc++;
+    t->win_ctrl_write = 0;
+    t->clk = 0; t->eval(); sim_time += 5;
+    if (!t->win_ctrl_writeresponsevalid || t->win_ctrl_response != 0)
+        fail("win_ctrl_write failed", cyc);
+    t->clk = 1; t->eval(); sim_time += 5; cyc++;
+}
+
+int main(int argc, char** argv) {
+    Verilated::commandArgs(argc, argv);
+    auto* t = new Vfes_de25_pr_core_bridge;
+    uint64_t cyc = 0;
+
+    auto step = [&](bool pulse_rvalid = false, uint32_t r0 = 0, bool pulse_wresp = false) {
+        t->win_readdatavalid = pulse_rvalid ? 1 : 0;
+        t->win_readdata[0] = r0; t->win_readdata[1] = 0; t->win_readdata[2] = 0; t->win_readdata[3] = 0;
+        t->win_writeresponsevalid = pulse_wresp ? 1 : 0;
+        t->clk = 0; t->eval(); sim_time += 5;
+        t->clk = 1; t->eval(); sim_time += 5; cyc++;
+    };
+
+    t->reset_n = 0;
+    t->pr_frozen = 1;
+    t->win_waitrequest = 0;
+    t->slot_win_read = 0;
+    t->slot_win_write = 0;
+    t->slot_win_burstcount = 1;
+    for (int i = 0; i < 4; ++i) {
+        step();
+        if (t->slot_win_waitrequest != 1) fail("waitrequest must stay 1 during reset", cyc);
+    }
+    t->reset_n = 1;
+    step();
+    step();
+    if (t->slot_win_waitrequest != 1) fail("waitrequest must stay 1 while frozen/ungranted", cyc);
+
+    // 1. Grant window while frozen, verify ungranted stay-blocked before unfreeze, then unfreeze.
+    const uint32_t base_lo = 0x30000000U;
+    win_ctrl_write(t, 0x10, base_lo, cyc);
+    win_ctrl_write(t, 0x14, 0, cyc);
+    win_ctrl_write(t, 0x18, 0x10000000U, cyc);
+    win_ctrl_write(t, 0x1c, 1, cyc);
+    win_ctrl_write(t, 0x20, 0, cyc);
+    win_ctrl_write(t, 0x0c, 1, cyc); // WIN_CMD_GRANT
+    step();
+    if (t->slot_win_waitrequest != 1) fail("waitrequest must stay 1 while pr_frozen=1", cyc);
+
+    t->pr_frozen = 0;
+    step();
+    step();
+    step();
+    if (t->slot_win_waitrequest != 0) fail("waitrequest must drop to 0 after grant + unfreeze", cyc);
+    if (t->slot_grant_valid != 1) fail("slot_grant_valid must assert", cyc);
+
+    // 2. Back-to-back reads and 4-beat writes under alternating/random win_waitrequest backpressure.
+    std::vector<Beat> tx;
+    for (uint32_t i = 0; i < 6; ++i) {
+        tx.push_back(Beat{0x00100000U + i * 0x40U, 2, true, false, 0, 0, 0, 0, 0xffff});
+    }
+    for (uint32_t b = 0; b < 4; ++b) {
+        tx.push_back(Beat{0x00200000U + b * 0x10U, 4, false, true, 0xa000U + b, 0xb000U + b, 0, 0, uint16_t(0x00ffU + b)});
+    }
+    for (uint32_t b = 0; b < 4; ++b) {
+        tx.push_back(Beat{0x00300000U + b * 0x10U, 4, false, true, 0xc000U + b, 0, 0, 0, 0xffff});
+    }
+
+    std::vector<Beat> captured;
+    size_t idx = 0;
+    uint32_t rbeats_owed = 0, wresp_owed = 0, write_rem = 0;
+    for (int tick = 0; tick < 80; ++tick) {
+        t->win_waitrequest = ((tick % 3) == 1 || (tick % 5) == 2) ? 1 : 0;
+        if (idx < tx.size()) {
+            const auto& b = tx[idx];
+            t->slot_win_address = b.addr;
+            t->slot_win_burstcount = b.burst;
+            t->slot_win_read = b.read ? 1 : 0;
+            t->slot_win_write = b.write ? 1 : 0;
+            t->slot_win_writedata[0] = b.w0;
+            t->slot_win_writedata[1] = b.w1;
+            t->slot_win_writedata[2] = b.w2;
+            t->slot_win_writedata[3] = b.w3;
+            t->slot_win_byteenable = b.be;
+        } else {
+            t->slot_win_read = 0;
+            t->slot_win_write = 0;
+        }
+        t->clk = 0; t->eval(); sim_time += 5;
+        bool up_accept = (idx < tx.size()) && (t->slot_win_waitrequest == 0);
+        bool dn_accept = (t->win_read || t->win_write) && (t->win_waitrequest == 0);
+        if (t->win_read && t->win_write) fail("win_read and win_write both high", cyc);
+        if (dn_accept) {
+            captured.push_back(Beat{
+                t->win_address, uint8_t(t->win_burstcount), t->win_read != 0, t->win_write != 0,
+                t->win_writedata[0], t->win_writedata[1], t->win_writedata[2], t->win_writedata[3],
+                uint16_t(t->win_byteenable)
+            });
+            if (t->win_read) rbeats_owed += t->win_burstcount;
+            if (t->win_write) {
+                if (write_rem == 0) {
+                    wresp_owed++;
+                    write_rem = t->win_burstcount - 1;
+                } else {
+                    write_rem--;
+                }
+            }
+        }
+        t->win_readdatavalid = (rbeats_owed > 0) ? 1 : 0;
+        if (rbeats_owed > 0) rbeats_owed--;
+        t->win_writeresponsevalid = (wresp_owed > 0 && (tick & 1) == 0) ? 1 : 0;
+        if (t->win_writeresponsevalid) wresp_owed--;
+        t->clk = 1; t->eval(); sim_time += 5; cyc++;
+        if (up_accept) idx++;
+    }
+    t->slot_win_read = 0; t->slot_win_write = 0; t->win_waitrequest = 0;
+    t->win_readdatavalid = 0; t->win_writeresponsevalid = 0;
+    for (int i = 0; i < 8; ++i) step();
+    if (idx != tx.size()) fail("not all upstream beats accepted", cyc);
+    if (captured.size() != tx.size()) fail("downstream beat count mismatch", cyc);
+    for (size_t i = 0; i < tx.size(); ++i) {
+        if (captured[i].addr != base_lo + tx[i].addr ||
+            captured[i].burst != tx[i].burst ||
+            captured[i].read != tx[i].read ||
+            captured[i].write != tx[i].write ||
+            captured[i].w0 != tx[i].w0 ||
+            captured[i].be != tx[i].be) {
+            fail("captured downstream beat mismatch", cyc);
+        }
+    }
+    uint32_t st = win_ctrl_read(t, 0x08, cyc);
+    if ((st & 0x2U) == 0) fail("window_idle must be 1 after traffic completes", cyc);
+
+    // 3. Out-of-bounds burst: must NOT forward to F2SDRAM, latches fault_outside (bit 9).
+    t->slot_win_address = 0x0ffffff0U;
+    t->slot_win_burstcount = 2;
+    t->slot_win_read = 1;
+    t->slot_win_write = 0;
+    for (int i = 0; i < 8; ++i) {
+        step();
+        if (t->win_read || t->win_write) fail("OOB read must never forward to F2SDRAM", cyc);
+    }
+    t->slot_win_read = 0;
+    if (t->slot_win_waitrequest != 1) fail("waitrequest must latch high on fault_outside", cyc);
+    uint32_t flt = win_ctrl_read(t, 0x24, cyc);
+    if ((flt & (1U << 9)) == 0) fail("WIN_FAULT bit 9 (fault_outside) missing", cyc);
+    t->pr_frozen = 1;
+    step(); step();
+    win_ctrl_write(t, 0x0c, 2, cyc); // WIN_CMD_CLEAR
+
+    // 4a. Mid-write-burst freeze with queued beat: 4-beat write, freeze after beat 0 leaves in_fifo -> beats 2,3 padded with be=0.
+    win_ctrl_write(t, 0x0c, 1, cyc); // re-grant
+    t->pr_frozen = 0;
+    step(); step(); step();
+    int total_writes = 0, padded_writes = 0;
+    bool beat0_seen = false, wresp_sent = false;
+    for (int tick = 0; tick < 20; ++tick) {
+        if (tick < 4 && !t->pr_frozen) {
+            t->slot_win_address = 0x00400000U + uint32_t(tick) * 0x10U;
+            t->slot_win_burstcount = 4;
+            t->slot_win_write = 1;
+            t->slot_win_writedata[0] = 0xdeadbeefU;
+            t->slot_win_byteenable = 0xffff;
+        } else {
+            t->slot_win_write = 0;
+        }
+        t->clk = 0; t->eval(); sim_time += 5;
+        if (t->win_write && !t->win_waitrequest) {
+            total_writes++;
+            if (t->win_byteenable == 0) padded_writes++;
+            if (!beat0_seen) {
+                beat0_seen = true;
+                t->pr_frozen = 1; // freeze mid-burst on the very next cycle
+            }
+        }
+        bool fire_wresp = (beat0_seen && total_writes == 4 && !wresp_sent);
+        t->win_writeresponsevalid = fire_wresp ? 1 : 0;
+        if (fire_wresp) wresp_sent = true;
+        t->clk = 1; t->eval(); sim_time += 5; cyc++;
+    }
+    t->win_writeresponsevalid = 0;
+    step(); step();
+    if (total_writes != 4 || padded_writes != 2) fail("mid-burst freeze did not emit 2 post-freeze padding beats", cyc);
+    st = win_ctrl_read(t, 0x08, cyc);
+    if ((st & 0x2U) == 0) fail("window_idle must be 1 after padded burst completes", cyc);
+    win_ctrl_write(t, 0x0c, 2, cyc); // WIN_CMD_CLEAR
+
+    // 4b. Mid-write-burst freeze after beat 0 with upstream gap: must emit 3 zero-be padding beats.
+    win_ctrl_write(t, 0x0c, 1, cyc);
+    t->pr_frozen = 0;
+    step(); step(); step();
+    total_writes = 0; padded_writes = 0; beat0_seen = false; wresp_sent = false;
+    for (int tick = 0; tick < 20; ++tick) {
+        if (tick == 0) {
+            t->slot_win_address = 0x00410000U;
+            t->slot_win_burstcount = 4;
+            t->slot_win_write = 1;
+            t->slot_win_writedata[0] = 0xcafebabeU;
+            t->slot_win_byteenable = 0xffff;
+        } else {
+            t->slot_win_write = 0;
+        }
+        t->clk = 0; t->eval(); sim_time += 5;
+        if (t->win_write && !t->win_waitrequest) {
+            total_writes++;
+            if (t->win_byteenable == 0) padded_writes++;
+            if (!beat0_seen) {
+                beat0_seen = true;
+                t->pr_frozen = 1;
+            }
+        }
+        bool fire_wresp = (beat0_seen && total_writes == 4 && !wresp_sent);
+        t->win_writeresponsevalid = fire_wresp ? 1 : 0;
+        if (fire_wresp) wresp_sent = true;
+        t->clk = 1; t->eval(); sim_time += 5; cyc++;
+    }
+    t->win_writeresponsevalid = 0;
+    step(); step();
+    if (total_writes != 4 || padded_writes != 3) fail("mid-burst freeze after gap did not emit 3 padding beats", cyc);
+    st = win_ctrl_read(t, 0x08, cyc);
+    if ((st & 0x2U) == 0) fail("window_idle must be 1 after 4b padded burst", cyc);
+    win_ctrl_write(t, 0x0c, 2, cyc);
+
+    // 5. Ungranted access while unfrozen: never forwards, latches fault_no_grant (bit 8).
+    t->pr_frozen = 0;
+    step(); step();
+    t->slot_win_address = 0x00001000U;
+    t->slot_win_burstcount = 1;
+    t->slot_win_write = 1;
+    for (int i = 0; i < 6; ++i) {
+        step();
+        if (t->win_read || t->win_write) fail("ungranted write must never forward", cyc);
+    }
+    t->slot_win_write = 0;
+    flt = win_ctrl_read(t, 0x24, cyc);
+    if ((flt & (1U << 8)) == 0) fail("WIN_FAULT bit 8 (fault_no_grant) missing", cyc);
+
+    std::printf("PASS\n");
+    delete t;
+    return 0;
+}
+'''
+        with tempfile.TemporaryDirectory() as temp:
+            work = Path(temp)
+            tb_path = work / 'pr_core_bridge_tb.cpp'
+            tb_path.write_text(tb_cpp, encoding='utf-8')
+            subprocess.run(
+                [
+                    'verilator', '--cc', '--exe', '--build', '-O2', '-Wall',
+                    '--top-module', 'fes_de25_pr_core_bridge',
+                    '--Mdir', str(work / 'obj'),
+                    str(bridge_v), str(tb_path),
+                ],
+                check=True, capture_output=True, text=True,
+            )
+            res = subprocess.run(
+                [str(work / 'obj' / 'Vfes_de25_pr_core_bridge')],
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(res.returncode, 0, msg=res.stdout + res.stderr)
+            self.assertIn('PASS', res.stdout)
+
 
 if __name__ == '__main__':
     unittest.main()

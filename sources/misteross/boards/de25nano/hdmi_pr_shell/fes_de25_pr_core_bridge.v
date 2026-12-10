@@ -59,7 +59,7 @@ module fes_de25_pr_core_bridge #(
     input  wire         slot_win_write,
     input  wire [127:0] slot_win_writedata,
     input  wire [15:0]  slot_win_byteenable,
-    output wire         slot_win_waitrequest,
+    (* preserve, dont_merge, noprune *) output reg          slot_win_waitrequest = 1'b1,
     (* preserve, dont_merge, noprune *) output reg  [127:0] slot_win_readdata = 128'd0,
     (* preserve, dont_merge, noprune *) output reg          slot_win_readdatavalid = 1'b0,
     (* preserve, dont_merge, noprune *) output reg          slot_win_writeresponsevalid = 1'b0,
@@ -94,6 +94,17 @@ module fes_de25_pr_core_bridge #(
     (* preserve, dont_merge, noprune *) reg pr_frozen_q = 1'b1;
     (* preserve, dont_merge, noprune *) reg [31:0] slot_gpi_q = 32'd0;
 
+    // 4-entry registered ingress FIFO on PR slot Avalon-MM master commands
+    reg [23:0]  in_addr_q   [0:3];
+    reg [7:0]   in_burst_q  [0:3];
+    reg         in_read_q   [0:3];
+    reg         in_write_q  [0:3];
+    reg [127:0] in_wdata_q  [0:3];
+    reg [15:0]  in_byteen_q [0:3];
+    reg [1:0]   in_wr_ptr = 2'd0;
+    reg [1:0]   in_rd_ptr = 2'd0;
+    reg [2:0]   in_count  = 3'd0;
+
     // 1-deep skid/output register toward F2SDRAM (byte-addressed 32-bit rebased)
     reg        cmd_valid_q = 1'b0;
     reg [31:0] cmd_addr_q = 32'd0;
@@ -108,7 +119,7 @@ module fes_de25_pr_core_bridge #(
     reg [7:0]  write_beats_left = 8'd0;
 
     wire win_held = pr_frozen_q;
-    wire window_idle = !cmd_valid_q && (write_beats_left == 8'd0) &&
+    wire window_idle = (in_count == 3'd0) && !cmd_valid_q && (write_beats_left == 8'd0) &&
                        (outstanding_reads == 16'd0) && (outstanding_writes == 16'd0);
     wire [32:0] grant_end = {1'b0, base_lo} + {1'b0, WIN_SPAN};
     wire win_acceptable = (span_reg == WIN_SPAN) && ((base_lo & (WIN_ALIGN - 32'd1)) == 32'd0) &&
@@ -119,9 +130,16 @@ module fes_de25_pr_core_bridge #(
     wire [31:0] win_fault_word = {21'd0, fault_command, fault_outside, fault_no_grant, 5'd0,
                                   (fault_no_grant || fault_outside) ? 3'd1 : 3'd0};
 
-    wire [7:0]  eff_burst     = (slot_win_burstcount == 8'd0) ? 8'd1 : slot_win_burstcount;
-    wire [28:0] burst_end     = {1'b0, slot_win_address[27:4], 4'd0} + {17'd0, eff_burst, 4'd0};
-    wire        burst_in_span = (burst_end <= 29'h1000_0000);
+    wire         head_valid     = (in_count != 3'd0);
+    wire [23:0]  head_addr      = in_addr_q[in_rd_ptr];
+    wire [7:0]   head_burst     = in_burst_q[in_rd_ptr];
+    wire         head_read      = in_read_q[in_rd_ptr];
+    wire         head_write     = in_write_q[in_rd_ptr];
+    wire [127:0] head_wdata     = in_wdata_q[in_rd_ptr];
+    wire [15:0]  head_byteen    = in_byteen_q[in_rd_ptr];
+    wire [7:0]   head_eff_burst = (head_burst == 8'd0) ? 8'd1 : head_burst;
+    wire [28:0]  head_burst_end = {1'b0, head_addr, 4'd0} + {17'd0, head_eff_burst, 4'd0};
+    wire         head_in_span   = (head_burst_end <= 29'h1000_0000);
 
     // Block new slot requests when frozen, ungranted, or faulted
     wire slot_blocked = pr_frozen_q || !grant_valid || fault_outside || fault_no_grant;
@@ -133,14 +151,16 @@ module fes_de25_pr_core_bridge #(
     assign win_writedata  = cmd_wdata_q;
     assign win_byteenable = cmd_byteen_q;
 
-    wire cmd_accepted = cmd_valid_q && !win_waitrequest;
+    wire cmd_slot_ready = !cmd_valid_q || !win_waitrequest;
+    wire cmd_accepted   = cmd_valid_q && !win_waitrequest;
     wire [7:0] next_write_beats_left = (cmd_accepted && cmd_write_q) ?
         ((write_beats_left == 8'd0) ? (cmd_burst_q - 8'd1) : (write_beats_left - 8'd1)) :
         write_beats_left;
-    wire slot_new_cmd  = slot_win_read || (slot_win_write && (next_write_beats_left == 8'd0));
-    wire slot_outside  = !pr_frozen_q && grant_valid && !fault_outside && !fault_no_grant && slot_new_cmd && !burst_in_span;
-    assign slot_win_waitrequest = slot_blocked || slot_outside || (cmd_valid_q && win_waitrequest);
-    wire slot_issuing  = !slot_blocked && !slot_outside && !(cmd_valid_q && win_waitrequest) && (slot_win_read ^ slot_win_write);
+    wire head_new_cmd  = head_read || (head_write && (next_write_beats_left == 8'd0));
+    wire head_outside  = cmd_slot_ready && !slot_blocked && head_valid && head_new_cmd && !head_in_span;
+    wire in_push       = !slot_win_waitrequest && !slot_blocked && (slot_win_read ^ slot_win_write);
+    wire in_pop        = cmd_slot_ready && !slot_blocked && head_valid && !head_outside;
+    wire flush_in_fifo = pr_frozen_q || fault_outside || fault_no_grant || head_outside;
     wire [15:0] read_inc  = (cmd_accepted && cmd_read_q) ? {8'd0, cmd_burst_q} : 16'd0;
     wire [15:0] read_dec  = win_readdatavalid ? 16'd1 : 16'd0;
     wire        first_write_beat = cmd_accepted && cmd_write_q && (write_beats_left == 8'd0);
@@ -170,6 +190,10 @@ module fes_de25_pr_core_bridge #(
             cmd_write_q                <= 1'b0;
             cmd_wdata_q                <= 128'd0;
             cmd_byteen_q               <= 16'd0;
+            slot_win_waitrequest       <= 1'b1;
+            in_wr_ptr                  <= 2'd0;
+            in_rd_ptr                  <= 2'd0;
+            in_count                   <= 3'd0;
             outstanding_reads          <= 16'd0;
             outstanding_writes         <= 16'd0;
             write_beats_left           <= 8'd0;
@@ -201,23 +225,51 @@ module fes_de25_pr_core_bridge #(
             slot_win_writeresponsevalid <= !pr_frozen_q && win_writeresponsevalid;
             slot_grant_valid            <= !pr_frozen_q && grant_valid;
 
+            // Registered PR-slot ingress FIFO and flop-registered waitrequest
+            slot_win_waitrequest <= pr_frozen || pr_frozen_q || !grant_valid || fault_outside ||
+                                    head_outside || fault_no_grant || (in_count >= 3'd2);
+            if (flush_in_fifo) begin
+                in_wr_ptr <= 2'd0;
+                in_rd_ptr <= 2'd0;
+                in_count  <= 3'd0;
+            end else begin
+                if (in_push) begin
+                    in_addr_q[in_wr_ptr]   <= slot_win_address[27:4];
+                    in_burst_q[in_wr_ptr]  <= slot_win_burstcount;
+                    in_read_q[in_wr_ptr]   <= slot_win_read;
+                    in_write_q[in_wr_ptr]  <= slot_win_write;
+                    in_wdata_q[in_wr_ptr]  <= slot_win_writedata;
+                    in_byteen_q[in_wr_ptr] <= slot_win_byteenable;
+                    in_wr_ptr              <= in_wr_ptr + 2'd1;
+                end
+                if (in_pop) begin
+                    in_rd_ptr <= in_rd_ptr + 2'd1;
+                end
+                case ({in_push, in_pop})
+                    2'b10:   in_count <= in_count + 3'd1;
+                    2'b01:   in_count <= in_count - 3'd1;
+                    default: in_count <= in_count;
+                endcase
+            end
+
             // Skid buffer toward F2SDRAM (with burst-safe dummy write padding on freeze)
-            if (!cmd_valid_q || !win_waitrequest) begin
-                if (pr_frozen_q && (next_write_beats_left != 8'd0)) begin
+            if (cmd_slot_ready) begin
+                if ((pr_frozen_q || fault_outside || fault_no_grant || head_outside) &&
+                    (next_write_beats_left != 8'd0)) begin
                     cmd_valid_q  <= 1'b1;
                     cmd_read_q   <= 1'b0;
                     cmd_write_q  <= 1'b1;
                     cmd_wdata_q  <= 128'd0;
                     cmd_byteen_q <= 16'h0000;
-                end else if (slot_issuing) begin
+                end else if (in_pop) begin
                     cmd_valid_q  <= 1'b1;
-                    cmd_addr_q   <= {base_lo[31:12] + {4'd0, slot_win_address[27:12]},
-                                     slot_win_address[11:4], 4'd0};
-                    cmd_burst_q  <= eff_burst;
-                    cmd_read_q   <= slot_win_read;
-                    cmd_write_q  <= slot_win_write;
-                    cmd_wdata_q  <= slot_win_writedata;
-                    cmd_byteen_q <= slot_win_byteenable;
+                    cmd_addr_q   <= {base_lo[31:12] + {4'd0, head_addr[23:8]},
+                                     head_addr[7:0], 4'd0};
+                    cmd_burst_q  <= head_eff_burst;
+                    cmd_read_q   <= head_read;
+                    cmd_write_q  <= head_write;
+                    cmd_wdata_q  <= head_wdata;
+                    cmd_byteen_q <= head_byteen;
                 end else begin
                     cmd_valid_q <= 1'b0;
                 end
@@ -232,7 +284,7 @@ module fes_de25_pr_core_bridge #(
             if (!pr_frozen_q && !grant_valid && (slot_win_read || slot_win_write)) begin
                 fault_no_grant <= 1'b1;
             end
-            if (slot_outside) begin
+            if (head_outside) begin
                 fault_outside <= 1'b1;
             end
 
