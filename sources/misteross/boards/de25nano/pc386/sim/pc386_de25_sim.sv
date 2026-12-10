@@ -117,7 +117,7 @@ module pc386_de25_sim #(
         .video(video), .display_request(), .display_opcode(), .display_index(), .display_argument(),
         .display_response_valid(1'b0), .display_response_error(1'b0), .display_response_data(16'd0),
         .display_quiesced(1'b1),
-        .suppress_presenter(1'b0), .beacon_valid(1'b0), .beacon_word(32'd0),
+        .suppress_presenter(1'b0), .compact_index8(1'b0), .beacon_valid(1'b0), .beacon_word(32'd0),
         .sample(sample), .status(status), .debug_valid(debug_valid), .debug_byte(debug_byte),
         .p0_address(q0_address), .p0_burstcount(q0_burstcount), .p0_read(q0_read), .p0_write(q0_write),
         .p0_writedata(q0_writedata), .p0_byteenable(q0_byteenable), .p0_waitrequest(q0_waitrequest),

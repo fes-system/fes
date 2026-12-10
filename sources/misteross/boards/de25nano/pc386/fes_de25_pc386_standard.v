@@ -192,7 +192,8 @@ module fes_de25_pc386_standard #(
             beacon_valid <= 1'b1;
         end
     end
-    // Explicit CPU-HDMI presenter suppression (MENU_CONTROL index=1, arg=1/0).
+    // Explicit CPU-HDMI presenter suppression and capture format control
+    // (MENU_CONTROL index=1, arg=0 release, arg=1 FVC1, arg=3 FVI1 compact index8).
     // Only suppresses pc386_presenter DDR fetches when CPU HDMI explicitly claims
     // scanout ownership (never from ui_active alone, so Tenfoot surround and room
     // overlays keep the machine picture visible behind alpha-0 cutouts).
@@ -205,33 +206,39 @@ module fes_de25_pc386_standard #(
         display_opcode == MENU_CONTROL_OPCODE &&
         display_index == MENU_CONTROL_CPU_HDMI_INDEX;
     (* preserve, noprune, dont_merge *) reg cpu_hdmi_owns_scanout = 1'b0;
+    (* preserve, noprune, dont_merge *) reg cpu_hdmi_compact_index8 = 1'b0;
     reg cpu_hdmi_resp_valid = 1'b0, cpu_hdmi_resp_error = 1'b0;
     reg [15:0] cpu_hdmi_resp_data = 16'd0;
     always @(posedge machine_clk or negedge machine_reset_n) begin
         if (!machine_reset_n) begin
             cpu_hdmi_owns_scanout <= 1'b0;
+            cpu_hdmi_compact_index8 <= 1'b0;
             cpu_hdmi_resp_valid <= 1'b0;
             cpu_hdmi_resp_error <= 1'b0;
             cpu_hdmi_resp_data <= 16'd0;
         end else begin
             if (display_quiesced ||
                 (display_request && display_opcode == MENU_CONTROL_OPCODE &&
-                 display_index == 8'd0 && display_argument == MENU_CONTROL_QUIESCE_ARG))
+                 display_index == 8'd0 && display_argument == MENU_CONTROL_QUIESCE_ARG)) begin
                 cpu_hdmi_owns_scanout <= 1'b0;
+                cpu_hdmi_compact_index8 <= 1'b0;
+            end
             if (!display_request) begin
                 cpu_hdmi_resp_valid <= 1'b0;
             end else if (cpu_hdmi_ctrl_req && !cpu_hdmi_resp_valid) begin
                 cpu_hdmi_resp_valid <= 1'b1;
                 if (display_argument == 16'd0) begin
                     cpu_hdmi_owns_scanout <= 1'b0;
+                    cpu_hdmi_compact_index8 <= 1'b0;
                     cpu_hdmi_resp_error <= 1'b0;
                     cpu_hdmi_resp_data <= 16'd0;
-                end else if (display_argument == 16'd1) begin
+                end else if (display_argument == 16'd1 || display_argument == 16'd3) begin
                     if (display_quiesced) begin
                         cpu_hdmi_resp_error <= 1'b1;
                         cpu_hdmi_resp_data <= MENU_ERROR_INVALID_STATE;
                     end else begin
                         cpu_hdmi_owns_scanout <= 1'b1;
+                        cpu_hdmi_compact_index8 <= (display_argument == 16'd3);
                         cpu_hdmi_resp_error <= 1'b0;
                         cpu_hdmi_resp_data <= 16'd0;
                     end
@@ -269,7 +276,8 @@ module fes_de25_pc386_standard #(
         .display_response_error(display_mux_response_error), .display_response_data(display_mux_response_data),
         .display_quiesced(display_quiesced),
         // Suppress presenter DDR fetches only while CPU HDMI explicitly owns the active session plane.
-        .suppress_presenter(suppress_presenter_pixel), .beacon_valid(beacon_valid), .beacon_word(beacon_word),
+        .suppress_presenter(suppress_presenter_pixel), .compact_index8(cpu_hdmi_compact_index8),
+        .beacon_valid(beacon_valid), .beacon_word(beacon_word),
         .p0_address(p0_address), .p0_burstcount(p0_burstcount), .p0_read(p0_read), .p0_write(p0_write),
         .p0_writedata(p0_writedata), .p0_byteenable(p0_byteenable), .p0_waitrequest(p0_waitrequest),
         .p0_readdata(p0_readdata), .p0_readdatavalid(p0_readdatavalid),
