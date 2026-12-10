@@ -77,7 +77,7 @@ func TestCpuHdmiSettingsCycleAndPersist(t *testing.T) {
 	}
 }
 
-func TestCpuHdmiSessionDispatchSuppressesSurroundAndRestartsOnChange(t *testing.T) {
+func TestCpuHdmiSessionDispatchKeepsSurroundAndRestartsOnChange(t *testing.T) {
 	gotReq := make(chan protocol.CpuHdmiRequest, 8)
 	var mu sync.Mutex
 	var activeSession hostclient.SessionResult
@@ -153,7 +153,7 @@ func TestCpuHdmiSessionDispatchSuppressesSurroundAndRestartsOnChange(t *testing.
 	}
 	app.mu.Unlock()
 
-	// Switch to DE25 pc386 capture-capable session with surround suppressed.
+	// Switch to DE25 pc386 capture-capable session with surround remaining offered.
 	next := cpuHdmiKitSession()
 	mu.Lock()
 	activeSession = next
@@ -161,9 +161,9 @@ func TestCpuHdmiSessionDispatchSuppressesSurroundAndRestartsOnChange(t *testing.
 	app.mu.Lock()
 	app.invalidateSessionDisplayLocked()
 	app.session = next
-	if app.surroundOfferedLocked() {
+	if !app.surroundOfferedLocked() {
 		app.mu.Unlock()
-		t.Fatal("surround must be suppressed while CPU HDMI mode is active")
+		t.Fatal("surround should remain offered while CPU HDMI mode is active")
 	}
 	app.syncSurroundLocked()
 	app.syncCpuHdmiLocked()
@@ -171,7 +171,7 @@ func TestCpuHdmiSessionDispatchSuppressesSurroundAndRestartsOnChange(t *testing.
 
 	awaitAction("start", "none")
 
-	// Wait until idle so the next change observes appliedKey != desiredKey cleanly.
+	// Wait until idle so subsequent checks observe cpuHdmiBusy == false cleanly.
 	deadline := time.Now().Add(testwait.Timeout)
 	for {
 		app.mu.Lock()
@@ -184,6 +184,22 @@ func TestCpuHdmiSessionDispatchSuppressesSurroundAndRestartsOnChange(t *testing.
 			t.Fatal("timed out waiting for initial cpu-hdmi start completion")
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+
+	// Opening focused launcher room / overlay must NOT stop CPU HDMI.
+	app.mu.Lock()
+	app.openPlayingHardwareRoomLocked()
+	app.sessionDisplay = protocol.SessionDisplayFocused
+	app.syncCpuHdmiLocked()
+	busyAfterFocus := app.cpuHdmiBusy
+	app.mu.Unlock()
+	if busyAfterFocus {
+		t.Fatal("opening focused room unexpectedly restarted or stopped CPU HDMI")
+	}
+	select {
+	case req := <-gotReq:
+		t.Fatalf("unexpected cpu-hdmi request on focused overlay transition: %+v", req)
+	case <-time.After(20 * time.Millisecond):
 	}
 
 	// Switching CRT preset stops previous worker and restarts with new CRT preset.
@@ -219,7 +235,7 @@ func TestCpuHdmiSessionDispatchSuppressesSurroundAndRestartsOnChange(t *testing.
 	awaitAction("stop", "")
 }
 
-func TestCpuHdmiOffClosesScanoutWhenSurroundDisabled(t *testing.T) {
+func TestCpuHdmiKeepsRunningAcrossSurroundAndFocusedOverlay(t *testing.T) {
 	cpuReqs := make(chan protocol.CpuHdmiRequest, 4)
 	displayReqs := make(chan protocol.SessionDisplayRequest, 4)
 	sess := cpuHdmiKitSession()
@@ -257,20 +273,27 @@ func TestCpuHdmiOffClosesScanoutWhenSurroundDisabled(t *testing.T) {
 	t.Cleanup(server.Close)
 
 	app, _ := kitDisplayApp(t, server)
-	app.SetSurround(false)
 	app.mu.Lock()
 	app.session = sess
 	app.menuDisplay = &gfx.MenuDisplay{}
-	app.setCpuHdmiModeLocked("frame", false)
+	app.surround = true
+	app.sessionDisplay = protocol.SessionDisplayShown
+	override := true
+	app.displaySurroundOverride = &override
+	app.setCpuHdmiModeLocked("beam", false)
+	if app.displaySurroundOverride == nil || !*app.displaySurroundOverride {
+		app.mu.Unlock()
+		t.Fatal("displaySurroundOverride should be preserved when enabling CPU HDMI")
+	}
 	app.mu.Unlock()
 
 	select {
 	case req := <-cpuReqs:
-		if req.Action != "start" || req.Mode != "frame" {
-			t.Fatalf("got first cpu req %+v", req)
+		if req.Action != "start" || req.Mode != "beam" {
+			t.Fatalf("got first cpu req %+v want beam start", req)
 		}
 	case <-time.After(testwait.Timeout):
-		t.Fatal("timed out waiting for cpu-hdmi start")
+		t.Fatal("timed out waiting for cpu-hdmi beam start")
 	}
 	deadline := time.Now().Add(testwait.Timeout)
 	for {
@@ -286,90 +309,48 @@ func TestCpuHdmiOffClosesScanoutWhenSurroundDisabled(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 
+	// Transitioning through external focused and return display updates keeps CPU HDMI active.
+	app.mu.Lock()
+	app.beginSessionDisplayLocked(protocol.SessionDisplayFocused, false)
+	app.mu.Unlock()
+	select {
+	case req := <-displayReqs:
+		if req.Visible == nil || !*req.Visible ||
+			(req.Focus != "" && req.Focus != protocol.SessionFocusLauncher) {
+			t.Fatalf("expected focused display req, got %+v", req)
+		}
+	case <-time.After(testwait.Timeout):
+		t.Fatal("timed out waiting for focused display req")
+	}
+	deadline = time.Now().Add(testwait.Timeout)
+	for {
+		app.mu.Lock()
+		busy := app.sessionDisplayBusy
+		app.mu.Unlock()
+		if !busy {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for sessionDisplayBusy to clear")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	select {
+	case req := <-cpuReqs:
+		t.Fatalf("CPU HDMI should not stop when opening focused overlay: %+v", req)
+	case <-time.After(20 * time.Millisecond):
+	}
+
+	// Turning CPU HDMI mode off stops CPU HDMI while preserving surround.
 	app.mu.Lock()
 	app.setCpuHdmiModeLocked("off", false)
 	app.mu.Unlock()
-
 	select {
 	case req := <-cpuReqs:
 		if req.Action != "stop" {
-			t.Fatalf("got second cpu req %+v want stop", req)
+			t.Fatalf("expected cpu-hdmi stop, got %+v", req)
 		}
 	case <-time.After(testwait.Timeout):
 		t.Fatal("timed out waiting for cpu-hdmi stop")
-	}
-	select {
-	case req := <-displayReqs:
-		if req.Visible == nil || *req.Visible {
-			t.Fatalf("expected visible:false plane close after stop, got %+v", req)
-		}
-	case <-time.After(testwait.Timeout):
-		t.Fatal("timed out waiting for physical plane close after CPU HDMI stop")
-	}
-}
-
-func TestCpuHdmiEnableClearsSurroundOverrideAndClosesSurroundFirst(t *testing.T) {
-	cpuReqs := make(chan protocol.CpuHdmiRequest, 4)
-	displayReqs := make(chan protocol.SessionDisplayRequest, 4)
-	sess := cpuHdmiKitSession()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/api/v1/session/display":
-			var req protocol.SessionDisplayRequest
-			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-				t.Error(err)
-			}
-			displayReqs <- req
-			_ = json.NewEncoder(w).Encode(map[string]any{
-				"id":           sess.ID,
-				"state":        sess.State,
-				"game_id":      sess.GameID,
-				"target":       sess.Target,
-				"target_id":    sess.TargetID,
-				"core_package": sess.CorePackage,
-			})
-		case "/api/v1/session/cpu-hdmi":
-			var req protocol.CpuHdmiRequest
-			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-				t.Error(err)
-			}
-			cpuReqs <- req
-			_ = json.NewEncoder(w).Encode(protocol.CpuHdmiStatus{State: "running", Mode: req.Mode, Scale: req.Scale, CRT: req.CRT})
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	t.Cleanup(server.Close)
-
-	app, _ := kitDisplayApp(t, server)
-	app.mu.Lock()
-	app.session = sess
-	app.menuDisplay = &gfx.MenuDisplay{}
-	app.surround = true
-	app.sessionDisplay = protocol.SessionDisplayShown
-	override := true
-	app.displaySurroundOverride = &override
-	app.setCpuHdmiModeLocked("beam", false)
-	if app.displaySurroundOverride != nil {
-		app.mu.Unlock()
-		t.Fatal("displaySurroundOverride was not cleared when enabling CPU HDMI")
-	}
-	app.mu.Unlock()
-
-	select {
-	case req := <-displayReqs:
-		if req.Visible == nil || *req.Visible {
-			t.Fatalf("expected surround close first, got %+v", req)
-		}
-	case <-time.After(testwait.Timeout):
-		t.Fatal("timed out waiting for surround close")
-	}
-	select {
-	case req := <-cpuReqs:
-		if req.Action != "start" || req.Mode != "beam" {
-			t.Fatalf("expected cpu-hdmi beam start after surround close, got %+v", req)
-		}
-	case <-time.After(testwait.Timeout):
-		t.Fatal("timed out waiting for cpu-hdmi beam start after clearing override")
 	}
 }

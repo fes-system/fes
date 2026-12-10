@@ -18,9 +18,11 @@ namespace {
 
 using mister::CpuHdmiAction;
 using mister::CpuHdmiBackend;
+using mister::CpuHdmiBandHelper;
 using mister::CpuHdmiCrtMode;
 using mister::CpuHdmiDeliveryMode;
 using mister::CpuHdmiMapping;
+using mister::CpuHdmiOverlayView;
 using mister::CpuHdmiRequest;
 using mister::CpuHdmiScaleMode;
 using mister::CpuHdmiScaler;
@@ -28,6 +30,7 @@ using mister::CpuHdmiStatus;
 using mister::CpuHdmiWorker;
 using mister::Error;
 using mister::ErrorCode;
+using mister::MenuDisplayInfo;
 using mister::MenuDisplayInfo;
 
 constexpr std::uint32_t kCaptureMagic = 0x31435646u; // FVC1
@@ -989,6 +992,216 @@ void TestLinuxBackendTogglesPresenterSuppression()
 	assert((hw.history == std::vector<bool>{true, false}));
 }
 
+std::uint32_t ReferenceCompositePixel(std::uint32_t base_px, std::uint32_t ov_px)
+{
+	if (ov_px == 0) return base_px | 0xFF000000u;
+	const std::uint32_t a = (ov_px >> 24) & 0xFFu;
+	const std::uint32_t mw = 256u - a - (a >> 7);
+	const std::uint32_t c0 = std::min<std::uint32_t>(
+		255u, (ov_px & 0xFFu) + (((base_px & 0xFFu) * mw) >> 8));
+	const std::uint32_t c1 = std::min<std::uint32_t>(
+		255u, ((ov_px >> 8) & 0xFFu) + ((((base_px >> 8) & 0xFFu) * mw) >> 8));
+	const std::uint32_t c2 = std::min<std::uint32_t>(
+		255u, ((ov_px >> 16) & 0xFFu) + ((((base_px >> 16) & 0xFFu) * mw) >> 8));
+	return 0xFF000000u | (c2 << 16) | (c1 << 8) | c0;
+}
+
+void TestOverlayAlphaCompositeBitExactAndDualBand()
+{
+	constexpr unsigned kSrcW = 320u;
+	constexpr unsigned kSrcH = 400u;
+	std::vector<std::uint32_t> src(kSrcH * CpuHdmiScaler::kCaptureStrideWords, 0u);
+	for (unsigned y = 0; y < kSrcH; ++y) {
+		for (unsigned x = 0; x < kSrcW; ++x) {
+			const std::uint8_t r = static_cast<std::uint8_t>((x * 5u + y * 3u) & 0xFFu);
+			const std::uint8_t g = static_cast<std::uint8_t>((x * 7u + y * 11u) & 0xFFu);
+			const std::uint8_t b = static_cast<std::uint8_t>((x * 13u + y * 2u) & 0xFFu);
+			src[y * CpuHdmiScaler::kCaptureStrideWords + x] =
+				(static_cast<std::uint32_t>(r) << 16) |
+				(static_cast<std::uint32_t>(g) << 8) | b;
+		}
+	}
+
+	std::vector<std::uint32_t> ov_pixels(
+		CpuHdmiScaler::kOutHeight * CpuHdmiScaler::kOutStrideWords, 0u);
+	// Exercise all 256 alpha values, zero-alpha additive pixels, clipping, and sparse rows.
+	for (unsigned oy = 0; oy < CpuHdmiScaler::kOutHeight; ++oy) {
+		if (oy >= 120u && oy < 240u) continue; // Keep a clean empty band in center and pillarboxes.
+		std::uint32_t* row = ov_pixels.data() + oy * CpuHdmiScaler::kOutStrideWords;
+		if (oy < 80u) {
+			for (unsigned x = 0; x < CpuHdmiScaler::kPictureLeft; ++x)
+				row[x] = 0x80203040u;
+		}
+		if (oy >= 640u) {
+			for (unsigned x = CpuHdmiScaler::kPictureLeft + CpuHdmiScaler::kPictureWidth;
+				x < CpuHdmiScaler::kOutWidth; ++x)
+				row[x] = 0xFF102030u;
+		}
+		if (oy < 300u || oy >= 420u) {
+			for (unsigned x = 0; x < CpuHdmiScaler::kPictureWidth; ++x) {
+				if ((oy == 10u || oy == 500u) && x < 256u) {
+					const std::uint32_t a = x;
+					row[CpuHdmiScaler::kPictureLeft + x] =
+						(a << 24) | 0x004080C0u;
+				} else if (oy == 25u) {
+					// Zero-alpha non-zero RGB + overflow saturation test.
+					row[CpuHdmiScaler::kPictureLeft + x] =
+						(x & 1u) ? 0x00102030u : 0x40F0F0F0u;
+				}
+			}
+		}
+	}
+
+	CpuHdmiOverlayView ov_view;
+	CpuHdmiScaler::AnalyzeOverlay(ov_pixels.data(), CpuHdmiScaler::kOutStrideWords, &ov_view);
+	assert(ov_view.left_pillarbox_nonempty);
+	assert(ov_view.right_pillarbox_nonempty);
+	assert(ov_view.center_nonempty);
+	assert(ov_view.row_center_nonempty[10] == 1);
+	assert(ov_view.row_center_nonempty[150] == 0);
+	assert(ov_view.row_center_nonempty[500] == 1);
+
+	CpuHdmiScaler ref_scaler;
+	CpuHdmiScaler ov_scaler;
+	std::vector<std::uint32_t> base_out(CpuHdmiScaler::kOutHeight * CpuHdmiScaler::kOutStrideWords, 0u);
+	std::vector<std::uint32_t> ov_out(CpuHdmiScaler::kOutHeight * CpuHdmiScaler::kOutStrideWords, 0u);
+
+	const CpuHdmiScaleMode modes[] = {CpuHdmiScaleMode::nearest, CpuHdmiScaleMode::bilinear};
+	const CpuHdmiCrtMode crts[] = {
+		CpuHdmiCrtMode::none, CpuHdmiCrtMode::scanlines,
+		CpuHdmiCrtMode::grille, CpuHdmiCrtMode::shadow_mask, CpuHdmiCrtMode::crt_full,
+	};
+	for (CpuHdmiScaleMode mode : modes) {
+		for (CpuHdmiCrtMode crt : crts) {
+			std::fill(base_out.begin(), base_out.end(), 0x12345678u);
+			std::fill(ov_out.begin(), ov_out.end(), 0x87654321u);
+			ref_scaler.ScaleFrame(src.data(), CpuHdmiScaler::kCaptureStrideWords, kSrcW, kSrcH,
+				mode, crt, base_out.data(), CpuHdmiScaler::kOutStrideWords);
+			ov_scaler.ScaleFrame(src.data(), CpuHdmiScaler::kCaptureStrideWords, kSrcW, kSrcH,
+				mode, crt, ov_out.data(), CpuHdmiScaler::kOutStrideWords, &ov_view);
+			for (unsigned oy = 0; oy < CpuHdmiScaler::kOutHeight; ++oy) {
+				for (unsigned ox = 0; ox < CpuHdmiScaler::kOutWidth; ++ox) {
+					const std::size_t idx =
+						static_cast<std::size_t>(oy) * CpuHdmiScaler::kOutStrideWords + ox;
+					const std::uint32_t want = ReferenceCompositePixel(base_out[idx], ov_pixels[idx]);
+					assert(ov_out[idx] == want);
+				}
+			}
+		}
+	}
+
+	// Verify dual-band CpuHdmiBandHelper with CRT full + overlay matches single-band bit-for-bit.
+	std::vector<std::uint32_t> dual_out(CpuHdmiScaler::kOutHeight * CpuHdmiScaler::kOutStrideWords, 0u);
+	CpuHdmiBandHelper helper;
+	assert(helper.Start(-1, false));
+	helper.Dispatch(src.data(), CpuHdmiScaler::kCaptureStrideWords, kSrcW, kSrcH,
+		CpuHdmiScaleMode::bilinear, CpuHdmiCrtMode::crt_full,
+		dual_out.data(), CpuHdmiScaler::kOutStrideWords, 0u, 360u, true, 0u, &ov_view);
+	ov_scaler.ScaleBandEx(src.data(), CpuHdmiScaler::kCaptureStrideWords, kSrcW, kSrcH,
+		CpuHdmiScaleMode::bilinear, CpuHdmiCrtMode::crt_full,
+		dual_out.data(), CpuHdmiScaler::kOutStrideWords, 360u, 720u, true, 0u, &ov_view);
+	helper.Wait();
+	helper.Stop();
+	assert(dual_out == ov_out);
+
+	// Verify black-background overlay compositing matches reference over 0xFF000000.
+	std::vector<std::uint32_t> black_out(CpuHdmiScaler::kOutHeight * CpuHdmiScaler::kOutStrideWords, 0u);
+	CpuHdmiScaler::CompositeOverlayOverBlack(&ov_view, black_out.data(),
+		CpuHdmiScaler::kOutStrideWords, 0u, CpuHdmiScaler::kOutHeight);
+	for (std::size_t i = 0; i < black_out.size(); ++i)
+		assert(black_out[i] == ReferenceCompositePixel(0xFF000000u, ov_pixels[i]));
+}
+
+void TestOverlayMemfdLifecycleAndDecoupledRefresh()
+{
+	FakeCaptureRig rig;
+	CpuHdmiWorker worker;
+	CpuHdmiRequest req;
+	req.action = CpuHdmiAction::start;
+	req.scale = CpuHdmiScaleMode::nearest;
+	req.mode = CpuHdmiDeliveryMode::frame;
+	req.stripes = 4;
+	req.crt = CpuHdmiCrtMode::none;
+	req.realtime = false;
+	req.poll_us = 25;
+	CpuHdmiStatus status;
+	assert(worker.Start(req, std::unique_ptr<CpuHdmiBackend>(new FakeCpuHdmiBackend(rig)), &status,
+		false).ok());
+
+	int ov_fd = -1;
+	assert(worker.DupOverlayFd(&ov_fd).ok());
+	assert(ov_fd >= 0);
+	void* ov_map = mmap(nullptr, CpuHdmiScaler::kOverlayViewBytes, PROT_READ | PROT_WRITE,
+		MAP_SHARED, ov_fd, 0);
+	close(ov_fd);
+	assert(ov_map != MAP_FAILED);
+	auto* ov_bytes = static_cast<std::uint8_t*>(ov_map);
+
+	auto await_present = [&](unsigned want_calls) -> const std::uint32_t* {
+		for (int i = 0; i < 400 && rig.present_calls.load() < want_calls; ++i)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		assert(rig.present_calls.load() >= want_calls);
+		const std::uint8_t front_slot = rig.back_slot.load() ^ 1u;
+		return rig.scanout_mem.data() + static_cast<std::size_t>(front_slot) * kScanoutSlotWords;
+	};
+
+	// Make overlay visible and publish a bar before any capture frame arrives (black background).
+	worker.SetOverlayVisible(true);
+	std::uint8_t slot = 99;
+	assert(worker.OverlayBackSlot(&slot).ok());
+	assert(slot == 1);
+	auto* slot1_px = reinterpret_cast<std::uint32_t*>(
+		ov_bytes + static_cast<std::size_t>(slot) * CpuHdmiScaler::kOverlaySlotBytes);
+	slot1_px[0] = 0x80203040u;
+	slot1_px[CpuHdmiScaler::kPictureLeft] = 0xFF112233u;
+	MenuDisplayInfo ov_info;
+	assert(worker.PublishOverlaySlot(slot, &ov_info).ok());
+	assert(ov_info.displayed_sequence == 1);
+
+	const std::uint32_t* active_scan = await_present(1u);
+	assert(worker.OverlayFramesComposited() >= 1);
+	assert(active_scan[0] == 0xFF203040u);
+	assert(active_scan[CpuHdmiScaler::kPictureLeft] == 0xFF112233u);
+
+	// Publish one capture frame and verify compositing with game pixels + left pillarbox UI.
+	rig.PublishCapture(0, 1, 320, 400, 0x00404040u);
+	const std::uint32_t* scan_after_cap = await_present(2u);
+	assert(worker.Status().frames_presented == 1);
+	assert(scan_after_cap[0] == 0xFF203040u);
+	assert(scan_after_cap[CpuHdmiScaler::kPictureLeft] == 0xFF112233u);
+	assert(scan_after_cap[CpuHdmiScaler::kPictureLeft + 1] == 0xFF404040u);
+
+	// Update overlay in the OTHER slot without emitting any new capture frame -> decoupled refresh!
+	const std::uint64_t comp_before = worker.OverlayFramesComposited();
+	assert(worker.OverlayBackSlot(&slot).ok());
+	assert(slot == 0);
+	auto* slot0_px = reinterpret_cast<std::uint32_t*>(ov_bytes);
+	std::memset(slot0_px, 0, CpuHdmiScaler::kOverlaySlotBytes);
+	slot0_px[0] = 0x80050607u;
+	slot0_px[CpuHdmiScaler::kPictureLeft] = 0x80102030u;
+	assert(worker.PublishOverlaySlot(slot, &ov_info).ok());
+	assert(ov_info.displayed_sequence == 2);
+	const std::uint32_t* scan_after_refresh = await_present(3u);
+	assert(worker.OverlayFramesComposited() > comp_before);
+	assert(worker.Status().frames_presented == 1);
+	assert(scan_after_refresh[0] == 0xFF050607u);
+	assert(scan_after_refresh[CpuHdmiScaler::kPictureLeft] ==
+		ReferenceCompositePixel(0xFF404040u, 0x80102030u));
+
+	// Hiding overlay restores black pillarboxes and clean game picture via decoupled refresh.
+	worker.SetOverlayVisible(false);
+	const std::uint32_t* scan_after_hide = await_present(4u);
+	assert(scan_after_hide[0] == 0xFF000000u);
+	assert(scan_after_hide[CpuHdmiScaler::kPictureLeft] == 0xFF404040u);
+
+	(void)munmap(ov_map, CpuHdmiScaler::kOverlayViewBytes);
+	const CpuHdmiStatus stopped = worker.Stop();
+	assert(stopped.state == "stopped");
+	// Scanout buffers must be zeroed cleanly before closing presenter suppression.
+	for (std::size_t i = 0; i < 2u * kScanoutSlotWords; ++i)
+		assert(rig.scanout_mem[i] == 0u);
+}
+
 } // namespace
 
 int main()
@@ -1005,6 +1218,8 @@ int main()
 	TestWorkerBeamModeOutOfOrderSkipsHazardousStripe();
 	TestBeamPrefetchHazardAndFrameValidDrops();
 	TestLinuxBackendTogglesPresenterSuppression();
+	TestOverlayAlphaCompositeBitExactAndDualBand();
+	TestOverlayMemfdLifecycleAndDecoupledRefresh();
 	std::puts("cpu_hdmi_test: passed");
 	return 0;
 }

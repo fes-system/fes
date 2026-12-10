@@ -19,6 +19,7 @@
 #include <signal.h>
 #include <cerrno>
 #if defined(__linux__)
+#include <sys/mman.h>
 #include <sys/prctl.h>
 #include <sys/wait.h>
 #endif
@@ -2828,8 +2829,9 @@ static void TestCpuHdmiRuntimeLifecycle()
 	assert(runtime.SetSessionDisplay(pkg, gen, true, false).ok());
 	assert(!hardware.cpu_hdmi_presenter_suppressed);
 	assert(hardware.presenter_suppress_history.empty());
+	const auto hw_menu_gen = runtime.status().menu_display.generation;
 
-	// Start runs CPU HDMI worker and enables presenter suppression.
+	// Start runs CPU HDMI worker, enables presenter suppression, and rebinds open overlay to memfd.
 	assert(runtime.CpuHdmi(req, &st).ok());
 	assert(st.state == "running");
 	assert(st.mode == mister::CpuHdmiDeliveryMode::stripe);
@@ -2837,15 +2839,35 @@ static void TestCpuHdmiRuntimeLifecycle()
 	assert(st.crt == mister::CpuHdmiCrtMode::scanlines);
 	assert(runtime.status().menu_display.available);
 	assert(!runtime.status().menu_display.launcher_focus);
+	assert(!runtime.status().menu_display.blitter);
+	assert(!runtime.status().menu_display.frame_mapping);
+	assert(runtime.status().menu_display.generation != hw_menu_gen);
 	assert(hardware.cpu_hdmi_presenter_suppressed);
 
-	// External menu operations must be rejected while CPU HDMI owns session display.
-	std::unique_ptr<mister::MenuFrame> ext_frame;
-	assert(runtime.BeginMenuFrame(runtime.status().menu_display.generation, &ext_frame).code == ErrorCode::busy);
+	// External menu overlay operations now succeed through CpuHdmi memfd while running.
 	int shared_fd = -1;
-	bool blitter = false;
-	std::uint16_t minor = 0;
-	assert(runtime.ShareMenuWindow(runtime.status().menu_display.generation, &shared_fd, &blitter, &minor).code == ErrorCode::busy);
+	bool blitter = true;
+	std::uint16_t minor = 9;
+	bool frame_mapping = true;
+	assert(runtime.ShareMenuWindow(runtime.status().menu_display.generation,
+		&shared_fd, &blitter, &minor, false, &frame_mapping).ok());
+	assert(shared_fd >= 0);
+	assert(!blitter && minor == 0 && !frame_mapping);
+	void* ov_map = mmap(nullptr, 2u * 4u * 1024u * 1024u, PROT_READ | PROT_WRITE,
+		MAP_SHARED, shared_fd, 0);
+	close(shared_fd);
+	assert(ov_map != MAP_FAILED);
+
+	std::unique_ptr<mister::MenuFrame> ext_frame;
+	assert(runtime.BeginMenuFrame(runtime.status().menu_display.generation, &ext_frame).ok());
+	auto* ov_slot = reinterpret_cast<std::uint32_t*>(
+		static_cast<std::uint8_t*>(ov_map) + static_cast<std::size_t>(ext_frame->slot()) * (4u << 20));
+	ov_slot[0] = 0x80203040u;
+	ov_slot[160] = 0xFF123456u;
+	mister::MenuDisplayInfo ov_info;
+	assert(runtime.PresentMenuFrame(runtime.status().menu_display.generation, *ext_frame, &ov_info).ok());
+	ext_frame.reset();
+	assert(ov_info.displayed_sequence == 1);
 
 	rig.Publish(0, 1, 0x00112233u);
 	for (int i = 0; i < 400; ++i) {
@@ -2857,22 +2879,51 @@ static void TestCpuHdmiRuntimeLifecycle()
 	}
 	assert(st.frames_presented >= 1);
 
-	// Taking launcher focus stops CPU HDMI cleanly and clears presenter suppression before switching focus.
+	// Taking launcher focus KEEPS CPU HDMI running, preserves presenter suppression, and keeps overlay active.
 	assert(runtime.SetSessionDisplay(pkg, gen, true, true).ok());
+	assert(runtime.status().menu_display.available);
 	assert(runtime.status().menu_display.launcher_focus);
-	assert(rig.closed.load());
-	assert(!hardware.cpu_hdmi_presenter_suppressed);
+	assert(!rig.closed.load());
+	assert(hardware.cpu_hdmi_presenter_suppressed);
 	{
 		mister::CpuHdmiRequest status_req;
 		status_req.action = mister::CpuHdmiAction::status;
 		assert(runtime.CpuHdmi(status_req, &st).ok());
-		assert(st.state == "stopped");
+		assert(st.state == "running");
+	}
+	assert(runtime.BeginMenuFrame(runtime.status().menu_display.generation, &ext_frame).ok());
+	assert(runtime.PresentMenuFrame(runtime.status().menu_display.generation, *ext_frame, &ov_info).ok());
+	ext_frame.reset();
+
+	// Hiding session display refuses external menu frames while keeping CPU HDMI running.
+	assert(runtime.SetSessionDisplay(pkg, gen, false, false).ok());
+	assert(!runtime.status().menu_display.available);
+	assert(!runtime.status().menu_display.launcher_focus);
+	assert(runtime.BeginMenuFrame(runtime.status().menu_display.generation, &ext_frame).code == ErrorCode::busy);
+	{
+		mister::CpuHdmiRequest status_req;
+		status_req.action = mister::CpuHdmiAction::status;
+		assert(runtime.CpuHdmi(status_req, &st).ok());
+		assert(st.state == "running");
 	}
 
-	// Returning to machine focus allows restarting CPU HDMI, and Stop() retires it and clears suppression.
-	assert(runtime.SetSessionDisplay(pkg, gen, true, false).ok());
+	// Stopping CPU HDMI explicitly while paused focused overlay also works cleanly.
+	assert(runtime.SetSessionDisplay(pkg, gen, true, true).ok());
+	mister::CpuHdmiRequest stop_req;
+	stop_req.action = mister::CpuHdmiAction::stop;
+	assert(runtime.CpuHdmi(stop_req, &st).ok());
+	assert(st.state == "stopped");
+	assert(rig.closed.load());
+	assert(!hardware.cpu_hdmi_presenter_suppressed);
+	assert(runtime.status().menu_display.available);
+	assert(runtime.status().menu_display.launcher_focus);
+
+	// Starting CPU HDMI while launcher ALREADY holds focus succeeds and keeps overlay open!
+	(void)munmap(ov_map, 2u * 4u * 1024u * 1024u);
 	assert(runtime.CpuHdmi(req, &st).ok());
 	assert(st.state == "running");
+	assert(runtime.status().menu_display.available);
+	assert(runtime.status().menu_display.launcher_focus);
 	assert(hardware.cpu_hdmi_presenter_suppressed);
 	assert(runtime.Stop().ok());
 	assert(rig.closed.load());

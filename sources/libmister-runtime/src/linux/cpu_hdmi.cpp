@@ -12,6 +12,7 @@
 #include <vector>
 
 #if defined(__linux__)
+#include <fcntl.h>
 #include <pthread.h>
 #include <sched.h>
 #include <sys/mman.h>
@@ -30,6 +31,12 @@ constexpr unsigned CpuHdmiScaler::kCaptureStrideWords;
 constexpr unsigned CpuHdmiScaler::kOutWidth;
 constexpr unsigned CpuHdmiScaler::kOutHeight;
 constexpr unsigned CpuHdmiScaler::kOutStrideWords;
+constexpr unsigned CpuHdmiScaler::kOverlayWidth;
+constexpr unsigned CpuHdmiScaler::kOverlayHeight;
+constexpr unsigned CpuHdmiScaler::kOverlayStrideWords;
+constexpr unsigned CpuHdmiScaler::kOverlaySlotCount;
+constexpr std::size_t CpuHdmiScaler::kOverlaySlotBytes;
+constexpr std::size_t CpuHdmiScaler::kOverlayViewBytes;
 constexpr unsigned CpuHdmiScaler::kPictureLeft;
 constexpr unsigned CpuHdmiScaler::kPictureWidth;
 constexpr unsigned CpuHdmiScaler::kPictureHeight;
@@ -484,6 +491,107 @@ inline void FillPillarboxesRow(std::uint32_t* dst_row)
 		dst_row[x] = CpuHdmiScaler::kOpaqueAlphaMask;
 }
 
+bool RegionNonZero(const std::uint32_t* ptr, unsigned count)
+{
+	unsigned x = 0;
+#if defined(__aarch64__) && !defined(__SANITIZE_ADDRESS__) && !defined(__SANITIZE_THREAD__)
+	uint32x4_t acc0 = vdupq_n_u32(0);
+	uint32x4_t acc1 = vdupq_n_u32(0);
+	for (; x + 8u <= count; x += 8u) {
+		acc0 = vorrq_u32(acc0, vld1q_u32(ptr + x));
+		acc1 = vorrq_u32(acc1, vld1q_u32(ptr + x + 4u));
+	}
+	acc0 = vorrq_u32(acc0, acc1);
+	for (; x + 4u <= count; x += 4u)
+		acc0 = vorrq_u32(acc0, vld1q_u32(ptr + x));
+	if (vmaxvq_u32(acc0) != 0) return true;
+#endif
+	std::uint32_t scalar_acc = 0;
+	for (; x < count; ++x) scalar_acc |= ptr[x];
+	return scalar_acc != 0;
+}
+
+inline std::uint32_t CompositeOverlayPixelScalar(std::uint32_t game_px, std::uint32_t ov_px)
+{
+	if (ov_px == 0) return game_px | CpuHdmiScaler::kOpaqueAlphaMask;
+	const std::uint32_t a = (ov_px >> 24) & 0xFFu;
+	const std::uint32_t mw = 256u - a - (a >> 7);
+	const std::uint32_t c0 = std::min<std::uint32_t>(
+		255u, (ov_px & 0xFFu) + (((game_px & 0xFFu) * mw) >> 8));
+	const std::uint32_t c1 = std::min<std::uint32_t>(
+		255u, ((ov_px >> 8) & 0xFFu) + ((((game_px >> 8) & 0xFFu) * mw) >> 8));
+	const std::uint32_t c2 = std::min<std::uint32_t>(
+		255u, ((ov_px >> 16) & 0xFFu) + ((((game_px >> 16) & 0xFFu) * mw) >> 8));
+	return CpuHdmiScaler::kOpaqueAlphaMask | (c2 << 16) | (c1 << 8) | c0;
+}
+
+void CompositeOverlayRowAndStore(const std::uint32_t* game_row,
+	const std::uint32_t* ov_row, std::uint32_t* dst_row, unsigned count)
+{
+	unsigned x = 0;
+#if defined(__aarch64__) && !defined(__SANITIZE_ADDRESS__) && !defined(__SANITIZE_THREAD__)
+	static const std::uint8_t kAlphaTblBytes[16] = {
+		3, 3, 3, 3, 7, 7, 7, 7, 11, 11, 11, 11, 15, 15, 15, 15,
+	};
+	const uint8x16_t a_tbl = vld1q_u8(kAlphaTblBytes);
+	const uint32x4_t alpha_mask = vdupq_n_u32(CpuHdmiScaler::kOpaqueAlphaMask);
+	for (; x + 4u <= count; x += 4u) {
+		const uint8x16_t g = vreinterpretq_u8_u32(vld1q_u32(game_row + x));
+		const uint8x16_t ov = vreinterpretq_u8_u32(vld1q_u32(ov_row + x));
+		const uint8x16_t a_bytes = vqtbl1q_u8(ov, a_tbl);
+		const uint8x16_t inv_a = vmvnq_u8(a_bytes);
+		const uint8x16_t inv_a_hi = vshrq_n_u8(inv_a, 7);
+		const uint16x8_t mw_lo = vaddl_u8(vget_low_u8(inv_a), vget_low_u8(inv_a_hi));
+		const uint16x8_t mw_hi = vaddl_u8(vget_high_u8(inv_a), vget_high_u8(inv_a_hi));
+		const uint16x8_t p_lo = vmulq_u16(vmovl_u8(vget_low_u8(g)), mw_lo);
+		const uint16x8_t p_hi = vmulq_u16(vmovl_u8(vget_high_u8(g)), mw_hi);
+		const uint8x16_t atten = vcombine_u8(vshrn_n_u16(p_lo, 8), vshrn_n_u16(p_hi, 8));
+		const uint8x16_t out = vqaddq_u8(ov, atten);
+		vst1q_u32(dst_row + x, vorrq_u32(vreinterpretq_u32_u8(out), alpha_mask));
+	}
+#endif
+	for (; x < count; ++x)
+		dst_row[x] = CompositeOverlayPixelScalar(game_row[x], ov_row[x]);
+}
+
+void WriteOverlayOverBlackRow(const std::uint32_t* ov_row, std::uint32_t* dst_row, unsigned count)
+{
+	unsigned x = 0;
+#if defined(__aarch64__) && !defined(__SANITIZE_ADDRESS__) && !defined(__SANITIZE_THREAD__)
+	const uint32x4_t alpha_mask = vdupq_n_u32(CpuHdmiScaler::kOpaqueAlphaMask);
+	for (; x + 4u <= count; x += 4u)
+		vst1q_u32(dst_row + x, vorrq_u32(vld1q_u32(ov_row + x), alpha_mask));
+#endif
+	for (; x < count; ++x)
+		dst_row[x] = ov_row[x] | CpuHdmiScaler::kOpaqueAlphaMask;
+}
+
+inline void WritePillarboxesRow(std::uint32_t* dst_row, unsigned oy,
+	const CpuHdmiOverlayView* overlay)
+{
+	if (!overlay || !overlay->pixels ||
+		(!overlay->left_pillarbox_nonempty && !overlay->right_pillarbox_nonempty)) {
+		FillPillarboxesRow(dst_row);
+		return;
+	}
+	const std::uint32_t* ov_row =
+		overlay->pixels + static_cast<std::size_t>(oy) * overlay->stride_words;
+	if (overlay->left_pillarbox_nonempty) {
+		WriteOverlayOverBlackRow(ov_row, dst_row, CpuHdmiScaler::kPictureLeft);
+	} else {
+		for (unsigned x = 0; x < CpuHdmiScaler::kPictureLeft; ++x)
+			dst_row[x] = CpuHdmiScaler::kOpaqueAlphaMask;
+	}
+	constexpr unsigned kRightStart = CpuHdmiScaler::kPictureLeft + CpuHdmiScaler::kPictureWidth;
+	constexpr unsigned kRightWidth = CpuHdmiScaler::kOutWidth - kRightStart;
+	if (overlay->right_pillarbox_nonempty) {
+		WriteOverlayOverBlackRow(ov_row + kRightStart, dst_row + kRightStart, kRightWidth);
+	} else {
+		for (unsigned x = kRightStart; x < CpuHdmiScaler::kOutWidth; ++x)
+			dst_row[x] = CpuHdmiScaler::kOpaqueAlphaMask;
+	}
+}
+
 inline std::uint32_t GrilleMaskForX(unsigned ox)
 {
 	static const std::uint32_t kTriad[3] = {
@@ -816,12 +924,57 @@ const std::uint32_t* CpuHdmiScaler::EnsureHorizRow(const volatile std::uint32_t*
 	return h_row_[slot];
 }
 
+void CpuHdmiScaler::AnalyzeOverlay(const std::uint32_t* src, unsigned src_stride_words,
+	CpuHdmiOverlayView* out)
+{
+	if (!out) return;
+	out->pixels = src;
+	out->stride_words = src_stride_words;
+	out->left_pillarbox_nonempty = false;
+	out->right_pillarbox_nonempty = false;
+	out->center_nonempty = false;
+	out->row_center_nonempty.fill(0);
+	if (!src || src_stride_words < kOutWidth) return;
+
+	constexpr unsigned kRightStart = kPictureLeft + kPictureWidth;
+	constexpr unsigned kRightWidth = kOutWidth - kRightStart;
+	for (unsigned oy = 0; oy < kOutHeight; ++oy) {
+		const std::uint32_t* row = src + static_cast<std::size_t>(oy) * src_stride_words;
+		if (!out->left_pillarbox_nonempty && RegionNonZero(row, kPictureLeft))
+			out->left_pillarbox_nonempty = true;
+		if (RegionNonZero(row + kPictureLeft, kPictureWidth)) {
+			out->row_center_nonempty[oy] = 1;
+			out->center_nonempty = true;
+		}
+		if (!out->right_pillarbox_nonempty && RegionNonZero(row + kRightStart, kRightWidth))
+			out->right_pillarbox_nonempty = true;
+	}
+}
+
+void CpuHdmiScaler::CompositeOverlayOverBlack(const CpuHdmiOverlayView* overlay,
+	std::uint32_t* dst, unsigned dst_stride_words, unsigned oy_begin, unsigned oy_end)
+{
+	const unsigned clamped_end = std::min(oy_end, kPictureHeight);
+	for (unsigned oy = oy_begin; oy < clamped_end; ++oy) {
+		std::uint32_t* dst_row = dst + static_cast<std::size_t>(oy) * dst_stride_words;
+		WritePillarboxesRow(dst_row, oy, overlay);
+		if (overlay && overlay->pixels && overlay->row_center_nonempty[oy]) {
+			const std::uint32_t* ov_row =
+				overlay->pixels + static_cast<std::size_t>(oy) * overlay->stride_words;
+			WriteOverlayOverBlackRow(ov_row + kPictureLeft, dst_row + kPictureLeft, kPictureWidth);
+		} else {
+			for (unsigned x = 0; x < kPictureWidth; ++x)
+				dst_row[kPictureLeft + x] = kOpaqueAlphaMask;
+		}
+	}
+}
+
 void CpuHdmiScaler::ScaleFrame(const volatile std::uint32_t* src, unsigned src_stride_words,
 	unsigned src_w, unsigned src_h, CpuHdmiScaleMode mode,
 	std::uint32_t* dst, unsigned dst_stride_words)
 {
 	ScaleBandEx(src, src_stride_words, src_w, src_h, mode, CpuHdmiCrtMode::none,
-		dst, dst_stride_words, 0, kPictureHeight, true, 0);
+		dst, dst_stride_words, 0, kPictureHeight, true, 0, nullptr);
 }
 
 void CpuHdmiScaler::ScaleFrame(const volatile std::uint32_t* src, unsigned src_stride_words,
@@ -829,7 +982,15 @@ void CpuHdmiScaler::ScaleFrame(const volatile std::uint32_t* src, unsigned src_s
 	std::uint32_t* dst, unsigned dst_stride_words)
 {
 	ScaleBandEx(src, src_stride_words, src_w, src_h, mode, crt,
-		dst, dst_stride_words, 0, kPictureHeight, true, 0);
+		dst, dst_stride_words, 0, kPictureHeight, true, 0, nullptr);
+}
+
+void CpuHdmiScaler::ScaleFrame(const volatile std::uint32_t* src, unsigned src_stride_words,
+	unsigned src_w, unsigned src_h, CpuHdmiScaleMode mode, CpuHdmiCrtMode crt,
+	std::uint32_t* dst, unsigned dst_stride_words, const CpuHdmiOverlayView* overlay)
+{
+	ScaleBandEx(src, src_stride_words, src_w, src_h, mode, crt,
+		dst, dst_stride_words, 0, kPictureHeight, true, 0, overlay);
 }
 
 void CpuHdmiScaler::ScaleBand(const volatile std::uint32_t* src, unsigned src_stride_words,
@@ -838,7 +999,7 @@ void CpuHdmiScaler::ScaleBand(const volatile std::uint32_t* src, unsigned src_st
 	unsigned oy_begin, unsigned oy_end)
 {
 	ScaleBandEx(src, src_stride_words, src_w, src_h, mode, CpuHdmiCrtMode::none,
-		dst, dst_stride_words, oy_begin, oy_end, true, 0);
+		dst, dst_stride_words, oy_begin, oy_end, true, 0, nullptr);
 }
 
 void CpuHdmiScaler::ScaleBand(const volatile std::uint32_t* src, unsigned src_stride_words,
@@ -847,14 +1008,15 @@ void CpuHdmiScaler::ScaleBand(const volatile std::uint32_t* src, unsigned src_st
 	unsigned oy_begin, unsigned oy_end)
 {
 	ScaleBandEx(src, src_stride_words, src_w, src_h, mode, crt,
-		dst, dst_stride_words, oy_begin, oy_end, true, 0);
+		dst, dst_stride_words, oy_begin, oy_end, true, 0, nullptr);
 }
 
 void CpuHdmiScaler::ScaleBandEx(const volatile std::uint32_t* src, unsigned src_stride_words,
 	unsigned src_w, unsigned src_h, CpuHdmiScaleMode mode, CpuHdmiCrtMode crt,
 	std::uint32_t* dst, unsigned dst_stride_words,
 	unsigned oy_begin, unsigned oy_end,
-	bool write_pillarboxes, std::uint32_t frame_token)
+	bool write_pillarboxes, std::uint32_t frame_token,
+	const CpuHdmiOverlayView* overlay)
 {
 	const unsigned clamped_end = std::min(oy_end, kPictureHeight);
 	if (oy_begin >= clamped_end) return;
@@ -919,12 +1081,20 @@ void CpuHdmiScaler::ScaleBandEx(const volatile std::uint32_t* src, unsigned src_
 			const unsigned r3 = std::min(kPictureHeight - 1u, oy + 2u);
 			const unsigned r4 = std::min(kPictureHeight - 1u, oy + 4u);
 			std::uint32_t* dst_row = dst + static_cast<std::size_t>(oy) * dst_stride_words;
-			if (write_pillarboxes) FillPillarboxesRow(dst_row);
+			if (write_pillarboxes) WritePillarboxesRow(dst_row, oy, overlay);
+			const bool has_ov = overlay && overlay->pixels && overlay->row_center_nonempty[oy];
+			std::uint32_t* active_dst = has_ov ? out_row_scratch_ : (dst_row + kPictureLeft);
 			AddBloomAndStoreRow(
 				masked_ring_[oy % kMaskedRingRows],
 				bloom_h_ring_[r0 % kBloomRingRows], bloom_h_ring_[r1 % kBloomRingRows],
 				bloom_h_ring_[r2 % kBloomRingRows], bloom_h_ring_[r3 % kBloomRingRows],
-				bloom_h_ring_[r4 % kBloomRingRows], dst_row + kPictureLeft);
+				bloom_h_ring_[r4 % kBloomRingRows], active_dst);
+			if (has_ov) {
+				const std::uint32_t* ov_row =
+					overlay->pixels + static_cast<std::size_t>(oy) * overlay->stride_words;
+				CompositeOverlayRowAndStore(out_row_scratch_, ov_row + kPictureLeft,
+					dst_row + kPictureLeft, kPictureWidth);
+			}
 		}
 	} else {
 		for (unsigned oy = oy_begin; oy < clamped_end; ++oy) {
@@ -936,12 +1106,20 @@ void CpuHdmiScaler::ScaleBandEx(const volatile std::uint32_t* src, unsigned src_
 			const std::uint32_t* h1 = single_row ? h0
 				: EnsureHorizRow(src, src_stride_words, w, mode, y1, h_slot_sy);
 			std::uint32_t* dst_row = dst + static_cast<std::size_t>(oy) * dst_stride_words;
-			if (write_pillarboxes) FillPillarboxesRow(dst_row);
+			if (write_pillarboxes) WritePillarboxesRow(dst_row, oy, overlay);
+			const bool has_ov = overlay && overlay->pixels && overlay->row_center_nonempty[oy];
+			std::uint32_t* active_dst = has_ov ? out_row_scratch_ : (dst_row + kPictureLeft);
 			if (crt == CpuHdmiCrtMode::none) {
-				VertStoreNoneRow(h0, h1, single_row ? 0u : yw, dst_row + kPictureLeft);
+				VertStoreNoneRow(h0, h1, single_row ? 0u : yw, active_dst);
 			} else {
 				VertStoreCrtRow(h0, h1, single_row ? 0u : yw, scan_gain_[oy], crt, oy,
-					dst_row + kPictureLeft);
+					active_dst);
+			}
+			if (has_ov) {
+				const std::uint32_t* ov_row =
+					overlay->pixels + static_cast<std::size_t>(oy) * overlay->stride_words;
+				CompositeOverlayRowAndStore(out_row_scratch_, ov_row + kPictureLeft,
+					dst_row + kPictureLeft, kPictureWidth);
 			}
 		}
 	}
@@ -1025,20 +1203,21 @@ void CpuHdmiBandHelper::Dispatch(const volatile std::uint32_t* src, unsigned src
 	unsigned src_w, unsigned src_h, CpuHdmiScaleMode mode, CpuHdmiCrtMode crt,
 	std::uint32_t* dst, unsigned dst_stride_words,
 	unsigned oy_begin, unsigned oy_end,
-	bool write_pillarboxes, std::uint32_t frame_token)
+	bool write_pillarboxes, std::uint32_t frame_token,
+	const CpuHdmiOverlayView* overlay)
 {
 #if defined(__SANITIZE_THREAD__)
 	std::unique_lock<std::mutex> lock(mutex_);
 	cv_done_.wait(lock, [this] { return job_done_; });
 	job_ = {src, src_stride_words, src_w, src_h, mode, crt, dst, dst_stride_words,
-		oy_begin, oy_end, write_pillarboxes, frame_token};
+		oy_begin, oy_end, write_pillarboxes, frame_token, overlay};
 	has_job_ = true;
 	job_done_ = false;
 	cv_work_.notify_one();
 #else
 	if (done_seq_.load(std::memory_order_acquire) != dispatched_seq_) Wait();
 	job_ = {src, src_stride_words, src_w, src_h, mode, crt, dst, dst_stride_words,
-		oy_begin, oy_end, write_pillarboxes, frame_token};
+		oy_begin, oy_end, write_pillarboxes, frame_token, overlay};
 	++dispatched_seq_;
 	job_seq_.store(dispatched_seq_, std::memory_order_seq_cst);
 	if (worker_sleeping_.load(std::memory_order_seq_cst)) {
@@ -1101,7 +1280,7 @@ void CpuHdmiBandHelper::ThreadMain(int cpu, bool realtime)
 		}
 		scaler_.ScaleBandEx(job.src, job.src_stride_words, job.src_w, job.src_h,
 			job.mode, job.crt, job.dst, job.dst_stride_words,
-			job.oy_begin, job.oy_end, job.write_pillarboxes, job.frame_token);
+			job.oy_begin, job.oy_end, job.write_pillarboxes, job.frame_token, job.overlay);
 		WindowWriteFence();
 		{
 			std::lock_guard<std::mutex> lock(mutex_);
@@ -1131,7 +1310,7 @@ void CpuHdmiBandHelper::ThreadMain(int cpu, bool realtime)
 		const Job job = job_;
 		scaler_.ScaleBandEx(job.src, job.src_stride_words, job.src_w, job.src_h,
 			job.mode, job.crt, job.dst, job.dst_stride_words,
-			job.oy_begin, job.oy_end, job.write_pillarboxes, job.frame_token);
+			job.oy_begin, job.oy_end, job.write_pillarboxes, job.frame_token, job.overlay);
 		WindowWriteFence();
 		handled_seq = next_seq;
 		done_seq_.store(handled_seq, std::memory_order_seq_cst);
@@ -1196,8 +1375,192 @@ bool IsCortexA76Cpu(int cpu)
 } // namespace
 #endif
 
+Error CpuHdmiWorker::InitOverlayStorageLocked(bool initial_visible)
+{
+	TeardownOverlayStorage();
+#if defined(__linux__)
+	const int fd = memfd_create("fes-cpu-hdmi-overlay", MFD_CLOEXEC);
+	if (fd < 0)
+		return {ErrorCode::io_failed, "failed to create CPU HDMI overlay memfd", "menu"};
+	if (ftruncate(fd, static_cast<off_t>(CpuHdmiScaler::kOverlayViewBytes)) != 0) {
+		close(fd);
+		return {ErrorCode::io_failed, "failed to size CPU HDMI overlay memfd", "menu"};
+	}
+	void* map = mmap(nullptr, CpuHdmiScaler::kOverlayViewBytes, PROT_READ | PROT_WRITE,
+		MAP_SHARED, fd, 0);
+	if (map == MAP_FAILED) {
+		close(fd);
+		return {ErrorCode::io_failed, "failed to map CPU HDMI overlay memfd", "menu"};
+	}
+	overlay_memfd_ = fd;
+	overlay_map_ = static_cast<std::uint8_t*>(map);
+#else
+	overlay_memfd_ = -1;
+	overlay_map_ = nullptr;
+#endif
+	const std::size_t words =
+		static_cast<std::size_t>(CpuHdmiScaler::kOutWidth) * CpuHdmiScaler::kOutHeight;
+	for (auto& buf : overlay_buffers_) {
+		buf.pixels.assign(words, 0u);
+		buf.view = {};
+	}
+	std::lock_guard<std::mutex> lock(overlay_mutex_);
+	overlay_visible_ = initial_visible;
+	has_published_overlay_ = false;
+	overlay_front_slot_ = 0;
+	overlay_displayed_seq_ = 0;
+	render_idx_ = -1;
+	pending_idx_ = -1;
+	overlay_frames_composited_ = 0;
+	overlay_seq_.store(1, std::memory_order_release);
+	return {};
+}
+
+void CpuHdmiWorker::TeardownOverlayStorage()
+{
+	std::lock_guard<std::mutex> publish_lock(publish_mutex_);
+	std::lock_guard<std::mutex> overlay_lock(overlay_mutex_);
+#if defined(__linux__)
+	if (overlay_map_) {
+		(void)munmap(overlay_map_, CpuHdmiScaler::kOverlayViewBytes);
+		overlay_map_ = nullptr;
+	}
+	if (overlay_memfd_ >= 0) {
+		close(overlay_memfd_);
+		overlay_memfd_ = -1;
+	}
+#endif
+	for (auto& buf : overlay_buffers_) {
+		buf.pixels.clear();
+		buf.pixels.shrink_to_fit();
+		buf.view = {};
+	}
+	overlay_visible_ = false;
+	has_published_overlay_ = false;
+	overlay_front_slot_ = 0;
+	overlay_displayed_seq_ = 0;
+	render_idx_ = -1;
+	pending_idx_ = -1;
+}
+
+Error CpuHdmiWorker::DupOverlayFd(int* fd) const
+{
+	if (!fd) return {ErrorCode::invalid_request, "missing overlay descriptor output", "menu"};
+	*fd = -1;
+#if defined(__linux__)
+	std::lock_guard<std::mutex> lock(overlay_mutex_);
+	if (!running_.load(std::memory_order_acquire) || overlay_memfd_ < 0)
+		return {ErrorCode::busy, "CPU HDMI overlay descriptor unavailable", "menu"};
+	const int dup_fd = fcntl(overlay_memfd_, F_DUPFD_CLOEXEC, 0);
+	if (dup_fd < 0)
+		return {ErrorCode::io_failed, "failed to duplicate CPU HDMI overlay memfd", "menu"};
+	*fd = dup_fd;
+	return {};
+#else
+	return {ErrorCode::unsupported_target, "CPU HDMI overlay requires Linux", "menu"};
+#endif
+}
+
+Error CpuHdmiWorker::OverlayBackSlot(std::uint8_t* slot) const
+{
+	if (!slot) return {ErrorCode::invalid_request, "missing overlay slot output", "menu"};
+	std::lock_guard<std::mutex> lock(overlay_mutex_);
+	if (!running_.load(std::memory_order_acquire))
+		return {ErrorCode::busy, "CPU HDMI overlay unavailable", "menu"};
+	*slot = static_cast<std::uint8_t>(overlay_front_slot_ ^ 1u);
+	return {};
+}
+
+Error CpuHdmiWorker::PublishOverlaySlot(std::uint8_t slot, MenuDisplayInfo* info)
+{
+	if (!info) return {ErrorCode::invalid_request, "missing menu completion output", "menu"};
+	std::lock_guard<std::mutex> publish_lock(publish_mutex_);
+	int free_idx = -1;
+	const std::uint32_t* slot_src = nullptr;
+	{
+		std::lock_guard<std::mutex> lock(overlay_mutex_);
+		if (!running_.load(std::memory_order_acquire) || !overlay_map_)
+			return {ErrorCode::busy, "CPU HDMI overlay unavailable", "menu"};
+		if (slot >= CpuHdmiScaler::kOverlaySlotCount ||
+			slot != static_cast<std::uint8_t>(overlay_front_slot_ ^ 1u)) {
+			return {ErrorCode::invalid_request, "menu commit names the displayed slot", "menu"};
+		}
+		for (int i = 0; i < 3; ++i) {
+			if (i != render_idx_ && i != pending_idx_) {
+				free_idx = i;
+				break;
+			}
+		}
+		if (free_idx < 0) free_idx = 0;
+		slot_src = reinterpret_cast<const std::uint32_t*>(
+			overlay_map_ + static_cast<std::size_t>(slot) * CpuHdmiScaler::kOverlaySlotBytes);
+	}
+
+	OverlaySlotBuffer& target = overlay_buffers_[free_idx];
+	const std::size_t row_bytes =
+		static_cast<std::size_t>(CpuHdmiScaler::kOverlayWidth) * sizeof(std::uint32_t);
+	for (unsigned oy = 0; oy < CpuHdmiScaler::kOverlayHeight; ++oy) {
+		std::memcpy(
+			target.pixels.data() + static_cast<std::size_t>(oy) * CpuHdmiScaler::kOverlayWidth,
+			slot_src + static_cast<std::size_t>(oy) * CpuHdmiScaler::kOverlayStrideWords,
+			row_bytes);
+	}
+	CpuHdmiScaler::AnalyzeOverlay(target.pixels.data(), CpuHdmiScaler::kOverlayWidth, &target.view);
+
+	std::uint32_t seq = 0;
+	{
+		std::lock_guard<std::mutex> lock(overlay_mutex_);
+		if (!running_.load(std::memory_order_acquire))
+			return {ErrorCode::busy, "CPU HDMI overlay stopped", "menu"};
+		overlay_front_slot_ = slot;
+		pending_idx_ = free_idx;
+		has_published_overlay_ = true;
+		++overlay_displayed_seq_;
+		seq = overlay_displayed_seq_;
+		overlay_seq_.fetch_add(1u, std::memory_order_release);
+	}
+
+	*info = {};
+	info->geometry = {
+		CpuHdmiScaler::kOverlayWidth,
+		CpuHdmiScaler::kOverlayHeight,
+		CpuHdmiScaler::kOverlayStrideWords * 4u,
+		static_cast<std::uint32_t>(CpuHdmiScaler::kOverlaySlotBytes),
+		CpuHdmiScaler::kOverlaySlotCount,
+	};
+	info->pixel_format = 2u;
+	info->picture = {
+		CpuHdmiScaler::kPictureLeft,
+		0u,
+		CpuHdmiScaler::kPictureWidth,
+		CpuHdmiScaler::kPictureHeight,
+	};
+	info->configured = true;
+	info->enabled = true;
+	info->displayed_sequence = seq;
+	return {};
+}
+
+void CpuHdmiWorker::SetOverlayVisible(bool visible)
+{
+	std::lock_guard<std::mutex> lock(overlay_mutex_);
+	if (overlay_visible_ == visible) return;
+	overlay_visible_ = visible;
+	if (!visible) {
+		has_published_overlay_ = false;
+		pending_idx_ = -1;
+	}
+	overlay_seq_.fetch_add(1u, std::memory_order_release);
+}
+
+std::uint64_t CpuHdmiWorker::OverlayFramesComposited() const
+{
+	std::lock_guard<std::mutex> lock(overlay_mutex_);
+	return overlay_frames_composited_;
+}
+
 Error CpuHdmiWorker::Start(const CpuHdmiRequest& request, std::unique_ptr<CpuHdmiBackend> backend,
-	CpuHdmiStatus* result)
+	CpuHdmiStatus* result, bool initial_overlay_visible)
 {
 	if (!backend || !result)
 		return {ErrorCode::invalid_request, "CPU HDMI requires backend and status output", "menu"};
@@ -1257,6 +1620,23 @@ Error CpuHdmiWorker::Start(const CpuHdmiRequest& request, std::unique_ptr<CpuHdm
 		return opened;
 	}
 
+	const Error ov_init = InitOverlayStorageLocked(initial_overlay_visible);
+	if (!ov_init.ok()) {
+		backend->Close();
+		std::lock_guard<std::mutex> lock(mutex_);
+		status_ = {};
+		status_.state = "failed";
+		status_.error = ov_init.message;
+		status_.scale = normalized.scale;
+		status_.mode = normalized.mode;
+		status_.stripes = normalized.stripes;
+		status_.crt = normalized.crt;
+		status_.cpu = normalized.cpu;
+		status_.poll_us = normalized.poll_us;
+		*result = status_;
+		return ov_init;
+	}
+
 	std::array<std::uint32_t, kCaptureSlotCount> initial = {{0, 0, 0}};
 	for (unsigned i = 0; i < kCaptureSlotCount; ++i)
 		initial[i] = LoadTrailerSequence(mapping.capture_trailers[i]);
@@ -1292,6 +1672,7 @@ Error CpuHdmiWorker::Start(const CpuHdmiRequest& request, std::unique_ptr<CpuHdm
 			*result = status_;
 		}
 		if (owned) owned->Close();
+		TeardownOverlayStorage();
 		return {ErrorCode::io_failed, "failed to spawn CPU HDMI worker thread", "menu"};
 	}
 	return {};
@@ -1309,6 +1690,7 @@ CpuHdmiStatus CpuHdmiWorker::Stop()
 		snapshot = status_;
 	}
 	if (owned) owned->Close();
+	TeardownOverlayStorage();
 	return snapshot;
 }
 
@@ -1371,7 +1753,13 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 	CpuHdmiScaler scaler;
 	CpuHdmiBandHelper helper;
 	if (helper_cpu >= 0) (void)helper.Start(helper_cpu, request.realtime);
-	bool pillarboxes_cleared[kScanoutSlotCount] = {false, false};
+	std::uint64_t overlay_gen_seen = 0;
+	const CpuHdmiOverlayView* active_overlay = nullptr;
+	std::uint64_t pillarbox_version = 1;
+	std::uint64_t slot_pillarbox_version[kScanoutSlotCount] = {0, 0};
+	std::uint64_t last_rendered_overlay_gen = 0;
+	bool has_last_frame = false;
+	CapturedFrame last_frame;
 
 	RasterEstimator raster;
 	std::uint32_t last_presented = 0;
@@ -1391,6 +1779,23 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 	std::uint64_t wait_start = NowNs();
 
 	while (!stop_requested_.load(std::memory_order_acquire)) {
+		const std::uint64_t latest_ov_seq = overlay_seq_.load(std::memory_order_acquire);
+		if (latest_ov_seq != overlay_gen_seen) {
+			std::lock_guard<std::mutex> ov_lock(overlay_mutex_);
+			if (overlay_visible_ && has_published_overlay_) {
+				if (pending_idx_ >= 0) {
+					render_idx_ = pending_idx_;
+					pending_idx_ = -1;
+				}
+				active_overlay =
+					(render_idx_ >= 0) ? &overlay_buffers_[render_idx_].view : nullptr;
+			} else {
+				active_overlay = nullptr;
+			}
+			overlay_gen_seen = overlay_seq_.load(std::memory_order_relaxed);
+			++pillarbox_version;
+		}
+
 		bool seen_progress = false;
 		CapturedFrame frame;
 		const bool found = (request.mode == CpuHdmiDeliveryMode::frame)
@@ -1415,9 +1820,65 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 			}
 		}
 
+		bool overlay_only_refresh = false;
 		if (!found) {
-			std::this_thread::sleep_for(std::chrono::microseconds(request.poll_us));
-			continue;
+			const bool overlay_dirty = (last_rendered_overlay_gen != overlay_gen_seen);
+			if (!overlay_dirty) {
+				std::this_thread::sleep_for(std::chrono::microseconds(request.poll_us));
+				continue;
+			}
+			if (has_last_frame) {
+				const volatile std::uint32_t* last_trailer =
+					mapping.capture_trailers[last_frame.slot_index];
+				if (LoadTrailerSequence(last_trailer) != last_frame.sequence ||
+					last_trailer[4] != kCaptureMagic) {
+					// Capture slot updated; retry loop immediately to pick up the new frame.
+					has_last_frame = false;
+					continue;
+				}
+				frame = last_frame;
+				frame.in_progress = false;
+				frame.write_line = frame.height;
+				overlay_only_refresh = true;
+			} else if (active_overlay != nullptr) {
+				std::uint8_t black_slot = 0;
+				const Error slot_err = backend_->BackSlot(&black_slot);
+				if (!slot_err.ok()) {
+					failure_message = slot_err.message;
+					break;
+				}
+				if (black_slot >= kScanoutSlotCount) {
+					failure_message = "invalid scanout back slot";
+					break;
+				}
+				CpuHdmiScaler::CompositeOverlayOverBlack(active_overlay,
+					mapping.scanout_slots[black_slot], CpuHdmiScaler::kOutStrideWords,
+					0u, CpuHdmiScaler::kPictureHeight);
+				WindowWriteFence();
+				if (stop_requested_.load(std::memory_order_acquire)) break;
+				MenuDisplayInfo info;
+				const Error present_err = backend_->Present(black_slot, request.poll_us, &info);
+				if (!present_err.ok()) {
+					failure_message = present_err.message;
+					break;
+				}
+				active_slot = black_slot;
+				has_active_slot = true;
+				last_scanout_poll_ns = NowNs();
+				slot_pillarbox_version[black_slot] = pillarbox_version;
+				last_rendered_overlay_gen = overlay_gen_seen;
+				{
+					std::lock_guard<std::mutex> ov_lock(overlay_mutex_);
+					++overlay_frames_composited_;
+				}
+				std::lock_guard<std::mutex> lock(mutex_);
+				status_.last_displayed_sequence = info.displayed_sequence;
+				continue;
+			} else {
+				last_rendered_overlay_gen = overlay_gen_seen;
+				std::this_thread::sleep_for(std::chrono::microseconds(request.poll_us));
+				continue;
+			}
 		}
 		const std::uint64_t cap_seen_ns = NowNs();
 
@@ -1440,11 +1901,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 			}
 		}
 
-		if (!pillarboxes_cleared[target_slot]) {
-			scaler.ClearPillarboxes(mapping.scanout_slots[target_slot],
-				CpuHdmiScaler::kOutStrideWords);
-			pillarboxes_cleared[target_slot] = true;
-		}
+		const bool need_pillarboxes = (slot_pillarbox_version[target_slot] != pillarbox_version);
 
 		auto scale_band_maybe_dual = [&](unsigned oy_begin, unsigned oy_end) {
 			const bool worth_dual = helper.Active() && (oy_end - oy_begin) >= 48u &&
@@ -1454,17 +1911,20 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 				helper.Dispatch(mapping.capture_slots[frame.slot_index],
 					CpuHdmiScaler::kCaptureStrideWords, frame.width, frame.height,
 					request.scale, request.crt, mapping.scanout_slots[target_slot],
-					CpuHdmiScaler::kOutStrideWords, oy_begin, mid, false, 0);
+					CpuHdmiScaler::kOutStrideWords, oy_begin, mid, need_pillarboxes, 0,
+					active_overlay);
 				scaler.ScaleBandEx(mapping.capture_slots[frame.slot_index],
 					CpuHdmiScaler::kCaptureStrideWords, frame.width, frame.height,
 					request.scale, request.crt, mapping.scanout_slots[target_slot],
-					CpuHdmiScaler::kOutStrideWords, mid, oy_end, false, 0);
+					CpuHdmiScaler::kOutStrideWords, mid, oy_end, need_pillarboxes, 0,
+					active_overlay);
 				helper.Wait();
 			} else {
 				scaler.ScaleBandEx(mapping.capture_slots[frame.slot_index],
 					CpuHdmiScaler::kCaptureStrideWords, frame.width, frame.height,
 					request.scale, request.crt, mapping.scanout_slots[target_slot],
-					CpuHdmiScaler::kOutStrideWords, oy_begin, oy_end, false, frame.sequence);
+					CpuHdmiScaler::kOutStrideWords, oy_begin, oy_end, need_pillarboxes,
+					frame.sequence, active_overlay);
 			}
 			WindowWriteFence();
 		};
@@ -1475,8 +1935,10 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 			if (LoadTrailerSequence(mapping.capture_trailers[frame.slot_index]) != frame.sequence) {
 				scaler.InvalidateFrameCache();
 				helper.InvalidateFrameCache();
-				std::lock_guard<std::mutex> lock(mutex_);
-				++status_.slot_races;
+				if (!overlay_only_refresh) {
+					std::lock_guard<std::mutex> lock(mutex_);
+					++status_.slot_races;
+				}
 				continue;
 			}
 
@@ -1489,6 +1951,23 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 			if (!present_err.ok()) {
 				failure_message = present_err.message;
 				break;
+			}
+
+			slot_pillarbox_version[target_slot] = pillarbox_version;
+			last_rendered_overlay_gen = overlay_gen_seen;
+			last_frame = frame;
+			last_frame.in_progress = false;
+			last_frame.write_line = frame.height;
+			has_last_frame = true;
+			if (active_overlay != nullptr) {
+				std::lock_guard<std::mutex> ov_lock(overlay_mutex_);
+				++overlay_frames_composited_;
+			}
+
+			if (overlay_only_refresh) {
+				std::lock_guard<std::mutex> lock(mutex_);
+				status_.last_displayed_sequence = info.displayed_sequence;
+				continue;
 			}
 
 			const std::uint64_t dist = (last_presented == 0) ? 1u : SequenceDistance(last_presented, frame.sequence);
@@ -1662,11 +2141,13 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 					helper.Dispatch(mapping.capture_slots[frame.slot_index],
 						CpuHdmiScaler::kCaptureStrideWords, frame.width, frame.height,
 						request.scale, request.crt, mapping.scanout_slots[target_slot],
-						CpuHdmiScaler::kOutStrideWords, st_b.oy_begin, st_b.oy_end, false, frame.sequence);
+						CpuHdmiScaler::kOutStrideWords, st_b.oy_begin, st_b.oy_end, need_pillarboxes,
+						frame.sequence, active_overlay);
 					scaler.ScaleBandEx(mapping.capture_slots[frame.slot_index],
 						CpuHdmiScaler::kCaptureStrideWords, frame.width, frame.height,
 						request.scale, request.crt, mapping.scanout_slots[target_slot],
-						CpuHdmiScaler::kOutStrideWords, st_a.oy_begin, st_a.oy_end, false, frame.sequence);
+						CpuHdmiScaler::kOutStrideWords, st_a.oy_begin, st_a.oy_end, need_pillarboxes,
+						frame.sequence, active_overlay);
 					helper.Wait();
 					WindowWriteFence();
 				} else {
@@ -1768,8 +2249,10 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 		if (frame_raced) {
 			scaler.InvalidateFrameCache();
 			helper.InvalidateFrameCache();
-			std::lock_guard<std::mutex> lock(mutex_);
-			++status_.slot_races;
+			if (!overlay_only_refresh) {
+				std::lock_guard<std::mutex> lock(mutex_);
+				++status_.slot_races;
+			}
 			continue;
 		}
 
@@ -1789,8 +2272,10 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 			if (frame_raced) {
 				scaler.InvalidateFrameCache();
 				helper.InvalidateFrameCache();
-				std::lock_guard<std::mutex> lock(mutex_);
-				++status_.slot_races;
+				if (!overlay_only_refresh) {
+					std::lock_guard<std::mutex> lock(mutex_);
+					++status_.slot_races;
+				}
 				continue;
 			}
 
@@ -1811,6 +2296,23 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 					last_poll_underflows = init_poll.underflows;
 					has_poll_underflow_base = true;
 				}
+			}
+
+			slot_pillarbox_version[target_slot] = pillarbox_version;
+			last_rendered_overlay_gen = overlay_gen_seen;
+			last_frame = frame;
+			last_frame.in_progress = false;
+			last_frame.write_line = frame.height;
+			has_last_frame = true;
+			if (active_overlay != nullptr) {
+				std::lock_guard<std::mutex> ov_lock(overlay_mutex_);
+				++overlay_frames_composited_;
+			}
+
+			if (overlay_only_refresh) {
+				std::lock_guard<std::mutex> lock(mutex_);
+				status_.last_displayed_sequence = info.displayed_sequence;
+				continue;
 			}
 
 			const std::uint64_t dist = (last_presented == 0) ? 1u : SequenceDistance(last_presented, frame.sequence);
@@ -1841,6 +2343,17 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 			status_.last_displayed_sequence = info.displayed_sequence;
 			wait_start = after_present_ns;
 		} else {
+			slot_pillarbox_version[target_slot] = pillarbox_version;
+			last_rendered_overlay_gen = overlay_gen_seen;
+			last_frame = frame;
+			last_frame.in_progress = false;
+			last_frame.write_line = frame.height;
+			has_last_frame = true;
+			if (active_overlay != nullptr) {
+				std::lock_guard<std::mutex> ov_lock(overlay_mutex_);
+				++overlay_frames_composited_;
+			}
+
 			// Beam-raced direct scanout complete for this frame: periodic health/underflow check.
 			const std::uint64_t after_frame_ns = NowNs();
 			++beam_frames_since_poll;
@@ -1876,6 +2389,8 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 					status_.last_displayed_sequence = poll_info.displayed_sequence;
 			}
 
+			if (overlay_only_refresh) continue;
+
 			const std::uint64_t dist = (last_presented == 0) ? 1u : SequenceDistance(last_presented, frame.sequence);
 			last_presented = frame.sequence;
 
@@ -1908,6 +2423,16 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 #endif
 
 	helper.Stop();
+	if (failure_message.empty()) {
+		for (unsigned s = 0; s < kScanoutSlotCount; ++s) {
+			if (mapping.scanout_slots[s]) {
+				std::memset(mapping.scanout_slots[s], 0,
+					static_cast<std::size_t>(CpuHdmiScaler::kOutHeight) *
+						CpuHdmiScaler::kOutStrideWords * sizeof(std::uint32_t));
+			}
+		}
+		WindowWriteFence();
+	}
 	backend_->Close();
 	const std::uint64_t finished_ns = NowNs();
 	{
