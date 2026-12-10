@@ -247,7 +247,9 @@ backpressure and reset. The same native fit supplies the four-corner
 timing, the bulk FIFO live release, and the pending-reset consumers. Two
 additional high-fanout advisories require the full registered cones and
 the worst incoming and outgoing paths for the Holly texture half-offset and
-G2 write-word registers. The alternate layout is selected only for its
+G2 write-word registers. The HDMI audio crossing proof checks both guard
+LUT truth tables at their placed pins, all three control chains and all
+32 held PCM lanes. The alternate layout is selected only for its
 authenticated RBF. Replaying a saved fit preserves its original build
 record in the package. The area proof also records the clean checker
 revision, verifies both Git source closures and compares the design,

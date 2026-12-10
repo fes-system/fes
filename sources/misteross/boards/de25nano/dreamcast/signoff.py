@@ -2665,7 +2665,7 @@ def audio_cdc_receipt(directory, output, tool, findings, timing_digest):
 
     hashes = report_hashes()
     log = a.sha(output/'native.log')
-    proof = wet_audio_cdc_topology.inspect(reports)
+    proof = wet_audio_cdc_topology.inspect(reports, area=wet_routes_signoff.area_fit(before))
     require(proof.get('control_chains') == 3 and proof.get('pcm_lanes') == 32 and
             report_hashes() == hashes and a.sha(output/'native.log') == log and
             a.sha(timing_receipt) == timing_digest and bindings(directory) == before and

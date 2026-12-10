@@ -304,7 +304,7 @@ def receipt(directory, copied, output, tool, fitted, binding_for, *, collect):
     vendor_root = model.parents[len(Path(signoff.ControllerFunctionalProof.ATOMS_REL).parts)-1]
     primitives = vendor_root/signoff.ControllerFunctionalProof.PRIMS_REL
     checkers = [tcl,Path(__file__),here/'wet_area_netlist.py',here/'wet_area_wave.py',
-                here/'wet_routes_signoff.py',here/'signoff.py']
+                here/'wet_routes_signoff.py',here/'signoff.py',here/'wet_audio_cdc_topology.py']
     record = directory.parent/'build-inputs.json'
     reviewed = reader_record(record.read_bytes(), checkers)
     need(binding_for(copied) == fitted, "different native AICA query inputs")

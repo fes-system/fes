@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from boards.de25nano.dreamcast import wet_area_netlist, wet_area_routes, wet_pvr_reset, wet_reset, wet_routes_signoff
+from boards.de25nano.dreamcast import wet_audio_cdc_topology as audio_cdc
 
 ROOT = Path(__file__).resolve().parents[1]
 BOARD = ROOT/'boards/de25nano/dreamcast'
@@ -38,6 +39,19 @@ class AreaFit(unittest.TestCase):
         for name, digest in wet_area_routes.TENSION_SOURCES.items():
             path = ROOT/'cores/fes-common/rtl/sh4'/name
             self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), digest)
+
+    def test_audio_guard_masks_depend_on_the_bound_physical_pins(self):
+        guards = ((audio_cdc.EQ, ('DATAD', 'DATAE'), 0xFF0000FFFF0000FF),
+                  (audio_cdc.TAKE, ('DATAC', 'DATAE'), 0x0F0FF0F00F0FF0F0),
+                  (audio_cdc.EQ, ('DATAC', 'DATAE'), 0xF0F00F0FF0F00F0F),
+                  (audio_cdc.TAKE, ('DATAB', 'DATAC'), 0x3C3C3C3C3C3C3C3C))
+        for lut, pins, mask in guards:
+            with self.subTest(lut=lut):
+                audio_cdc.verify_guard(lut, pins, mask)
+                with self.assertRaisesRegex(ValueError, 'truth table'):
+                    audio_cdc.verify_guard(lut, pins, mask ^ (1 << 43))
+                with self.assertRaisesRegex(ValueError, 'truth table'):
+                    audio_cdc.verify_guard(lut, ('DATAA', pins[1]), mask)
 
     def test_another_saved_record_cannot_use_the_historical_reader(self):
         record = {'recipe':'recipe', 'abi_definition':'abi', 'repository':'repo', 'revision':'old'}
