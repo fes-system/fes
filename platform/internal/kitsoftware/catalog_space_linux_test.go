@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"strings"
+	"syscall"
 	"testing"
 )
 
@@ -202,5 +203,86 @@ func TestCatalogFullPartitionNeverPrunesRollbackSnapshots(t *testing.T) {
 	}
 	if !got[op.ID] {
 		t.Error("the pending operation's own record was pruned")
+	}
+}
+
+func enospc() error { return &os.PathError{Op: "write", Path: "journal", Err: syscall.ENOSPC} }
+
+func TestCatalogJournalRecordPrunesAndRetriesOnENOSPC(t *testing.T) {
+	f := newCatalogFixture(t)
+	writeStaleTransitions(t, f.manager, 8)
+	f.set(21, "live catalog")
+	fails := 1
+	f.manager.beforeJournalWrite = func() error {
+		if fails > 0 {
+			fails--
+			return enospc()
+		}
+		return nil
+	}
+	op := f.operation("a", testCandidateID)
+	if err := f.manager.Apply(context.Background(), op, op.Previous); err != nil {
+		t.Fatalf("Apply after one ENOSPC on the journal write: %v", err)
+	}
+	if got := transitionIDs(t, f.manager); !got[op.ID] || len(got) > catalogTransitionRetention+1 {
+		t.Fatalf("journal write was not retried after pruning: %v", got)
+	}
+}
+
+func TestCatalogJournalRecordWithAnyRoomIsWrittenSoRecoveryWorks(t *testing.T) {
+	f := newCatalogFixture(t)
+	f.set(21, "live catalog")
+	op := f.operation("a", testCandidateID)
+	// Less than any old fixed threshold, but the record itself fits.
+	f.manager.freeBytes = func(string) (uint64, error) { return 4096, nil }
+	if err := f.manager.Apply(context.Background(), op, op.Previous); !errors.Is(err, ErrInsufficientSpace) {
+		t.Fatalf("Apply error = %v, want ErrInsufficientSpace", err)
+	}
+	if _, err := f.manager.read(op.ID); err != nil {
+		t.Fatalf("preparing record missing, recovery would block: %v", err)
+	}
+	f.recovering(op)
+	if err := f.manager.Recover(context.Background(), op, op.Previous); err != nil {
+		t.Fatalf("Recover after refused activation: %v", err)
+	}
+}
+
+func TestCatalogRecoverAfterJournalWriteRefusedRestoresNothing(t *testing.T) {
+	f := newCatalogFixture(t)
+	writeStaleTransitions(t, f.manager, 4)
+	f.set(21, "live catalog")
+	f.manager.beforeJournalWrite = func() error { return enospc() }
+	op := f.operation("a", testCandidateID)
+	before, err := f.repo.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = f.manager.Apply(context.Background(), op, op.Previous)
+	if !errors.Is(err, syscall.ENOSPC) {
+		t.Fatalf("Apply error = %v, want ENOSPC", err)
+	}
+	f.recovering(op)
+	if err := f.manager.Recover(context.Background(), op, op.Previous); err != nil {
+		t.Fatalf("Recover must restart the prior software without a journal: %v", err)
+	}
+	if len(f.helperCalls) != 0 || string(f.live()) != "live catalog" || f.restores != 0 {
+		t.Fatalf("catalog was touched: calls %v", f.helperCalls)
+	}
+	after, err := f.repo.Read()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Selected != before.Selected || after.Previous != before.Previous {
+		t.Fatal("slots changed")
+	}
+}
+
+func TestCatalogRecoverStillRequiresJournalWhenApplyDidNotRefuseIt(t *testing.T) {
+	f := newCatalogFixture(t)
+	f.set(21, "live catalog")
+	op := f.operation("a", testCandidateID)
+	f.recovering(op)
+	if err := f.manager.Recover(context.Background(), op, op.Previous); err == nil {
+		t.Fatal("Recover accepted an operation with no journal that Apply never refused")
 	}
 }

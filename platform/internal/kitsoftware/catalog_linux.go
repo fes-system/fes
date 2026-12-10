@@ -15,6 +15,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"sync"
 	"syscall"
 
 	"github.com/fes-system/fes/sources/software/appliance/software"
@@ -29,10 +30,6 @@ const catalogTransitionRetention = 3
 // with less than one copy plus this margin free is refused before it mutates
 // anything instead of failing halfway with ENOSPC.
 const catalogSpaceMargin = 64 << 20
-
-// catalogJournalMinimum is the free space needed to write the small operation
-// journal record that every Apply and Recover depends on.
-const catalogJournalMinimum = 1 << 20
 
 // ErrInsufficientSpace reports that the kit data partition cannot hold the
 // catalog copy an operation needs, even after retention pruning.
@@ -55,6 +52,13 @@ type CatalogTransitions struct {
 	// freeBytes reports the bytes available to unprivileged writers on the
 	// filesystem holding path. Nil uses statfs; tests inject a fake.
 	freeBytes func(string) (uint64, error)
+	// beforeJournalWrite is instance-local fault injection for journal writes.
+	beforeJournalWrite func() error
+	// refused records operations whose Apply failed before any journal record
+	// became durable. Nothing touches the catalog before that record exists, so
+	// Recover of such an operation in the same process has nothing to restore.
+	refusedMu sync.Mutex
+	refused   map[string]bool
 }
 
 type catalogDirectory struct {
@@ -319,6 +323,11 @@ func (image catalogImage) validate() error {
 func (m *CatalogTransitions) write(record catalogRecord, op Operation, phase string) error {
 	if err := m.check(op, phase); err != nil {
 		return err
+	}
+	if m.beforeJournalWrite != nil {
+		if err := m.beforeJournalWrite(); err != nil {
+			return err
+		}
 	}
 	data, err := json.Marshal(record)
 	if err != nil {
@@ -615,6 +624,37 @@ func (m *CatalogTransitions) ensureCopySpace(extra int64, what string) error {
 	return m.ensureFree(live+extra+catalogSpaceMargin, what)
 }
 
+// createJournalRecord writes an operation's first (preparing) record. Recovery
+// of a refused activation needs it, so it is attempted whenever any space
+// remains. Only when the write itself hits ENOSPC does it prune and retry once.
+// If no record can be made durable, nothing has touched the catalog, and the
+// operation is remembered so Recover can finish it without a journal.
+func (m *CatalogTransitions) createJournalRecord(record catalogRecord, op Operation) error {
+	err := m.write(record, op, "applying")
+	if errors.Is(err, syscall.ENOSPC) {
+		m.pruneBestEffort()
+		err = m.write(record, op, "applying")
+	}
+	if err == nil {
+		return nil
+	}
+	if _, readErr := m.read(op.ID); errors.Is(readErr, os.ErrNotExist) {
+		m.refusedMu.Lock()
+		if m.refused == nil {
+			m.refused = map[string]bool{}
+		}
+		m.refused[op.ID] = true
+		m.refusedMu.Unlock()
+	}
+	return err
+}
+
+func (m *CatalogTransitions) refusedBeforeJournal(id string) bool {
+	m.refusedMu.Lock()
+	defer m.refusedMu.Unlock()
+	return m.refused[id]
+}
+
 func (m *CatalogTransitions) pruneBestEffort() {
 	if err := m.prune(); err != nil {
 		log.Printf("software catalog transition retention: %v", err)
@@ -657,10 +697,7 @@ func (m *CatalogTransitions) Apply(ctx context.Context, op Operation, source str
 		}
 		record = catalogRecord{Version: 1, Sequence: sequence + 1, Request: op.Request, Previous: op.Previous, Source: source,
 			HostRoot: m.hostRoot, Directories: m.identities, Helper: m.helper, Phase: "preparing"}
-		if err := m.ensureFree(catalogJournalMinimum, "catalog journal record"); err != nil {
-			return err
-		}
-		if err := m.write(record, op, "applying"); err != nil {
+		if err := m.createJournalRecord(record, op); err != nil {
 			return err
 		}
 	} else if err != nil {
@@ -782,6 +819,11 @@ func (m *CatalogTransitions) Recover(ctx context.Context, op Operation, target s
 		return err
 	}
 	record, err := m.read(op.ID)
+	if errors.Is(err, os.ErrNotExist) && m.refusedBeforeJournal(op.ID) {
+		// Apply never made a journal record durable, and the checkpoint and any
+		// restore only follow that record. The live catalog was never touched.
+		return nil
+	}
 	if err != nil {
 		return fmt.Errorf("catalog recovery requires its operation journal: %w", err)
 	}
