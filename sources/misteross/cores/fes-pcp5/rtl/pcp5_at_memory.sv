@@ -126,15 +126,20 @@ module pcp5_at_memory #(
     logic ram_store_pending, ram_store_taken;
     logic [1:0][27:0] held_lines;
     logic detached_store;
-    logic [2:0] acked_pending;
-    logic [2:0][27:0] acked_line;
+    // Four stores in the write buffer, merging same-line stores: more than the P5's two,
+    // for DE25's dearer DDR writes.
+    localparam int WB_CAP = 4;
+    localparam bit WB_COMBINE = 1;
+    logic [WB_CAP:0] acked_pending;
+    logic [WB_CAP:0][27:0] acked_line;
     function automatic logic at_code(input logic [27:0] line);
         return line == held_lines[0] || line == held_lines[1];
     endfunction
     wire store_at_code = at_code(store_line);
-    assign code_store_hazard = (acked_pending[0] && at_code(acked_line[0])) ||
-                               (acked_pending[1] && at_code(acked_line[1])) ||
-                               (acked_pending[2] && at_code(acked_line[2]));
+    always_comb begin
+        code_store_hazard = 0;
+        for (int n = 0; n <= WB_CAP; n++) code_store_hazard |= acked_pending[n] && at_code(acked_line[n]);
+    end
     assign fetch_invalidate = translation_flush || (store_pulse && store_at_code) || code_store_hazard;
     wire [1:0][31:0] fetch_linear = {{pc[31:4]+28'd1,4'd0},{pc[31:4],4'd0}};
     logic pending_cpu, request_write, request_write_access, request_early_line, request_inline_store;
@@ -581,7 +586,7 @@ module pcp5_at_memory #(
     assign detached_store = grant_detached && ram_store_taken;
     wire grant_store_pair = grant_detached && request_store_pair;
     assign cpu_pair_done = (ram_early_done && request_pair) || (detached_store && request_store_pair);
-    pcp5_ram ram (
+    pcp5_ram #(.WB_CAP(WB_CAP),.WB_COMBINE(WB_COMBINE)) ram (
         .clk,.reset,.idle(cache_idle),
         .if_valid(fetch_request && if_cached && !hold),.if_line(fetch_line),.if_lookup_line(fetch_lookup_line),
         .if_ready(cache_if_ready),.if_data(cache_if_data),

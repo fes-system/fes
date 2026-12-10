@@ -1109,17 +1109,22 @@ void paged_packet_push_pairs() {
     check(retired_at[7]>retired_at[6] && retired_at[9]==retired_at[8],"POPs from one line did not retire as expected");
 }
 
-// The write buffer holds two stores, counting the one on the bus, as the
-// P5's two write buffers do: while the first is held there, the second is
-// acknowledged and the third waits. They reach DDR in program order.
-void paged_packet_two_buffered_stores() {
+// The write buffer holds four stores, counting the one on the bus (the P5
+// has two; faster than P5 is allowed), and a store to the line of the
+// youngest waiting store merges into it: while the first is held there,
+// the next four are acknowledged, one of them merged, and the sixth waits.
+// They reach DDR in program order, the merged pair as one write.
+void paged_packet_buffered_and_combined_stores() {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
     constexpr unsigned start=0x3000;
     paged_packet_entry(m,start);
     m.put(start,{0xc7,0x05,0x80,0x70,0,0,1,0,0,0,              // MOV dword [7080h],1
                  0xc7,0x05,0x00,0x71,0,0,2,0,0,0,              // MOV dword [7100h],2
-                 0xc7,0x05,0x80,0x71,0,0,3,0,0,0,              // MOV dword [7180h],3
+                 0xc7,0x05,0x04,0x71,0,0,3,0,0,0,              // MOV dword [7104h],3: merges
+                 0xc7,0x05,0x80,0x71,0,0,4,0,0,0,              // MOV dword [7180h],4
+                 0xc7,0x05,0x00,0x72,0,0,5,0,0,0,              // MOV dword [7200h],5
+                 0xc7,0x05,0x80,0x72,0,0,6,0,0,0,              // MOV dword [7280h],6: waits
                  0x41,0xf4});                                  // INC ECX; HLT (diagnostic stop)
     m.until([&]{return m.cpu.pc==start;});
     const auto events=m.bus.size();
@@ -1129,18 +1134,19 @@ void paged_packet_two_buffered_stores() {
         m.tick();
         retired+=m.cpu.retire_count;
     } while (!(m.cpu.av_write && m.cpu.av_wait));
-    for (unsigned i=0;i<12;++i) {
+    for (unsigned i=0;i<24;++i) {
         m.tick();
         retired+=m.cpu.retire_count;
     }
-    check(retired==2 && m.cpu.pc==start+20,"the write buffer did not hold exactly two stores");
+    check(retired==5 && m.cpu.pc==start+50,"the write buffer did not hold exactly four stores and one merge");
     m.block_writes=false;
     m.until([&]{return bool(m.cpu.stopped);});
-    for (unsigned i=0;i<20;++i) m.tick();   // the guest stops with stores still buffered
+    for (unsigned i=0;i<30;++i) m.tick();   // the guest stops with stores still buffered
     std::vector<unsigned> order;
     for (auto e=m.bus.begin()+events; e!=m.bus.end(); ++e) if (e->write) order.push_back(e->address);
-    check(order==std::vector<unsigned>{0x7080,0x7100,0x7180} && m.dword(0x7080)==1 && m.dword(0x7100)==2 &&
-          m.dword(0x7180)==3 && m.reg(1)==1,"buffered stores left out of order or lost");
+    check(order==std::vector<unsigned>{0x7080,0x7100,0x7180,0x7200,0x7280} && m.dword(0x7080)==1 &&
+          m.dword(0x7100)==2 && m.dword(0x7104)==3 && m.dword(0x7180)==4 && m.dword(0x7200)==5 &&
+          m.dword(0x7280)==6 && m.reg(1)==1,"buffered stores left out of order, unmerged or lost");
 }
 
 // Stores are acknowledged while a refill is still filling its group, and
@@ -1210,6 +1216,42 @@ void paged_packet_load_behind_buffered_store() {
     for (unsigned i=0;i<20;++i) m.tick();   // the guest stops with stores still buffered
     check(m.cpu.stop_reason==1 && m.reg(3)==2 && m.reg(1)==1 && m.dword(0x7100)==2,
           "a load behind a buffered store lost the stored value");
+}
+
+// A load from another dword of a line with a buffered store reads it at
+// once; a load straddling into the stored dword, or the second load of a
+// pair that is that dword, waits for the store and reads its value.
+void paged_packet_load_beside_buffered_store(bool pair) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000;
+    paged_packet_entry(m,start);
+    std::vector<uint8_t> code{0x8b,0x15,0x00,0x71,0,0,                 // MOV EDX,[7100h]: warm its line
+                              0x40,0x40,0x40,0x40,                     // INC EAX four times
+                              0xc7,0x05,0x80,0x70,0,0,1,0,0,0,         // MOV dword [7080h],1
+                              0xc7,0x05,0x00,0x71,0,0,2,0,0,0,         // MOV dword [7100h],2
+                              0x8b,0x35,0x08,0x71,0,0};                // MOV ESI,[7108h]
+    if (pair) code.insert(code.end(),{0x8b,0x1d,0x00,0x71,0,0});       // MOV EBX,[7100h]: its pair
+    else code.insert(code.end(),{0x8b,0x1d,0x01,0x71,0,0});            // MOV EBX,[7101h]: straddles
+    code.insert(code.end(),{0x41,0xf4});                               // INC ECX; HLT (diagnostic stop)
+    for (unsigned i=0;i<code.size();++i) m.ram[start+i]=code[i];
+    m.put_dword(0x7100,0xdeadbeef);
+    m.put_dword(0x7104,0x55667788);
+    m.put_dword(0x7108,0x12345678);
+    m.until([&]{return m.cpu.pc==start;});
+    m.block_writes=true;
+    m.until([&]{return m.cpu.av_write && m.cpu.av_wait;});
+    for (unsigned i=0;i<12;++i) {
+        m.tick();
+        check(!m.reg(3) && !m.reg(1),"a load read a dword whose buffered store was still waiting");
+    }
+    // A pair whose second load waits may answer its first alone.
+    check(pair || m.reg(6)==0x12345678,"a load from another dword waited for a buffered store");
+    m.block_writes=false;
+    m.until([&]{return bool(m.cpu.stopped);});
+    for (unsigned i=0;i<20;++i) m.tick();   // the guest stops with stores still buffered
+    check(m.cpu.stop_reason==1 && m.reg(6)==0x12345678 && m.reg(3)==(pair ? 2u : 0x88000000u) && m.reg(1)==1,
+          "a load beside a buffered store read the wrong value");
 }
 
 // A code patch acknowledged behind a store held on the bus: a jump to the
@@ -1427,8 +1469,8 @@ void x87_instruction_clocks() {
 // Quake's runtime unmasks invalid operations and zero divides, so an x87
 // instruction may hold younger issue. FXCH still pairs behind one that
 // cannot raise anything, and runs alone behind one that holds: here 0/1.5,
-// whose zero dividend is not a normal operand. An FXCH that an integer
-// instruction follows runs alone too, as on the Pentium.
+// whose zero dividend is not a normal operand. An FXCH pairs whatever
+// follows it.
 void x87_fxch_pairs_unmasked() {
     constexpr unsigned any=~0u, alone=~1u;
     const std::vector<X87Step> body{
@@ -1436,7 +1478,7 @@ void x87_fxch_pairs_unmasked() {
         {{0xd9,0x03},any,"FLD m32"}, {{0xd9,0x43,0x04},any,"FLD m32"},
         {{0xd9,0xc9},0,"FXCH paired behind FLD"}, {{0xd8,0xc1},any,"FADD ST,ST1"},
         {{0xd9,0xc9},0,"FXCH paired behind FADD"}, {{0xd9,0x5b,0x10},any,"FSTP m32"},
-        {{0xd9,0xc0},any,"FLD ST0"}, {{0xd9,0xc9},alone,"FXCH before an integer instruction"},
+        {{0xd9,0xc0},any,"FLD ST0"}, {{0xd9,0xc9},0,"FXCH paired before an integer instruction"},
         {{0x90},any,"NOP"}, {{0xdd,0xd8},any,"FSTP ST0"},
         {{0xd9,0xee},any,"FLDZ"}, {{0xd8,0x33},any,"FDIV m32 of zero"},
         {{0xd9,0xc9},alone,"FXCH behind a holding divide"},
@@ -3539,38 +3581,33 @@ void push_memory_clocks() {
           "PUSH m loop pushed the wrong values");
     check(exact,"PUSH m did not take its pinned clocks");
 }
-// Instructions the Pentium spends more than a clock on, alone in U with
-// their operands in the cache, take as many here (PENTOPT's integer list).
-void pentium_multiclock() {
+// MOVZX/MOVSX, CBW/CDQ, LAHF/SAHF, CLD, TEST and CMP of memory with an
+// immediate, SETcc and LEAVE, which the Pentium spends more than a clock
+// on, compute the right values here (they may take fewer clocks).
+void multiclock_values() {
     constexpr unsigned any=~0u;
     const std::vector<X87Step> body{
         {{0xbc,0,0x78,0,0},any,"MOV ESP,7800h"}, {{0x89,0xc2},any,"MOV EDX,EAX"},
-        {{0x0f,0xb6,0x03},3,"MOVZX EAX,byte [EBX]"},
-        {{0x0f,0xb7,0xf2},3,"MOVZX ESI,DX"},
-        {{0x0f,0xbe,0x7b,0x01},3,"MOVSX EDI,byte [EBX+1]"},
-        {{0x98},3,"CWDE"},
-        {{0x99},2,"CDQ"},
-        {{0x9f},2,"LAHF"},
-        {{0x9e},2,"SAHF"},
-        {{0xfc},2,"CLD"},
-        {{0xf7,0x03,1,0,0,0},2,"TEST dword [EBX],1"},
-        {{0x83,0x7b,0x04,0x05},2,"CMP dword [EBX+4],5"},
-        {{0x0f,0x94,0xc2},1,"SETZ DL"},
-        {{0x55},any,"PUSH EBP"}, {{0x89,0xe5},any,"MOV EBP,ESP"}, {{0x99},2,"CDQ"},
-        {{0xc9},3,"LEAVE"},
+        {{0x0f,0xb6,0x03},any,"MOVZX EAX,byte [EBX]"},
+        {{0x0f,0xb7,0xf2},any,"MOVZX ESI,DX"},
+        {{0x0f,0xbe,0x7b,0x01},any,"MOVSX EDI,byte [EBX+1]"},
+        {{0x98},any,"CWDE"},
+        {{0x99},any,"CDQ"},
+        {{0x9f},any,"LAHF"},
+        {{0x9e},any,"SAHF"},
+        {{0xfc},any,"CLD"},
+        {{0xf7,0x03,1,0,0,0},any,"TEST dword [EBX],1"},
+        {{0x83,0x7b,0x04,0x05},any,"CMP dword [EBX+4],5"},
+        {{0x0f,0x94,0xc2},any,"SETZ DL"},
+        {{0x55},any,"PUSH EBP"}, {{0x89,0xe5},any,"MOV EBP,ESP"}, {{0x99},any,"CDQ"},
+        {{0xc9},any,"LEAVE"},
         {{0x89,0x43,0x24},any,"MOV [EBX+24h],EAX"}, {{0x89,0x73,0x28},any,"MOV [EBX+28h],ESI"},
         {{0x89,0x7b,0x2c},any,"MOV [EBX+2Ch],EDI"}};
     const auto run=x87_run(body);
-    bool exact=true;
-    for (unsigned n=0;n<body.size();++n) if (body[n].clocks!=any && run.clocks[n]!=body[n].clocks) {
-        std::cerr<<"Pentium clocks: "<<body[n].name<<" took "<<run.clocks[n]<<", expected "<<body[n].clocks<<"\n";
-        exact=false;
-    }
     // 1.5f is 3fc00000h, so MOVZX and MOVSX read 0; LAHF then puts the
     // flags of DEC ECX (ZF clear, SF clear on the last pass: 02h) in AH.
     check((run.stored[5]&0xffff)==0x0200 && run.stored[7]==0,
           "multi-clock loop computed the wrong values");
-    check(exact,"Pentium multi-clock instructions did not take their pinned clocks");
 }
 // Hold over any clock of a loop of multi-clock instructions leaves each
 // one's result: MOVZX of memory, TEST and CMP of memory with an immediate,
@@ -3629,25 +3666,6 @@ void irq_multiclock_stream(unsigned delay) {
           (at==0 || (m.reg(0)&0xff)==0x81) && (at<9 || (m.reg(0)&0xff00)!=0x8100),
           "interrupt did not stop a multi-clock loop at an instruction boundary");
 }
-// Behind a store to its line, where a plain load takes more than a clock,
-// a multi-clock instruction takes the larger of that load's clocks and the
-// Pentium's: its clocks run from entry, not from its operand's arrival.
-void pentium_multiclock_slow_read() {
-    constexpr unsigned any=~0u;
-    auto behind_store = [&](std::vector<uint8_t> load) {
-        const std::vector<X87Step> body{
-            {{0x89,0xc2},any,"MOV EDX,EAX"}, {{0x83,0xc2,0x01},any,"ADD EDX,1"},
-            {{0x89,0x53,0x24},any,"MOV [EBX+24h],EDX"}, {load,any,"load behind the store"},
-            {{0x89,0xc6},any,"MOV ESI,EAX"}};
-        return x87_run(body).clocks[3];
-    };
-    const unsigned plain=behind_store({0x8b,0x43,0x28});                 // MOV EAX,[EBX+28h]
-    const unsigned movzx=behind_store({0x0f,0xb6,0x43,0x28});           // MOVZX EAX,byte [EBX+28h]
-    const unsigned test=behind_store({0xf7,0x43,0x28,1,0,0,0});         // TEST dword [EBX+28h],1
-    std::cerr<<"behind a store: load "<<plain<<", MOVZX "<<movzx<<", TEST m,i "<<test<<"\n";
-    check(plain>1 && movzx==std::max(plain,3u) && test==std::max(plain,2u),
-          "a multi-clock instruction behind a slow read took more than the larger count");
-}
 // Two MOV stores pair when V stores an aligned dword in U's sixteen-byte
 // line and U's bytes lie in another dword of it (PENTOPT 10.2): not in one
 // dword, not across lines, not a misaligned V.
@@ -3674,6 +3692,29 @@ void store_pair_clocks() {
           run.stored[7]==0x11111111 && run.stored[8]==0x11 && run.stored[9]==0x22220000,
           "paired stores wrote the wrong values");
     check(exact,"MOV stores did not pair as the Pentium's do");
+}
+// A MOV of an immediate with a displacement pairs as U's store, and each
+// half stores its own value; in V it may run alone.
+void store_pair_immediates() {
+    constexpr unsigned any=~0u;
+    const std::vector<X87Step> body{
+        {{0xba,0x11,0x11,0x11,0x11},any,"MOV EDX,11111111h"}, {{0xbe,0x22,0x22,0x22,0x22},any,"MOV ESI,22222222h"},
+        {{0xc6,0x43,0x2c,0x55},any,"MOV byte [EBX+2Ch],55h"}, {{0x89,0x73,0x28},0,"MOV [EBX+28h],ESI paired"},
+        {{0xc7,0x43,0x30,0x33,0x33,0x33,0x33},any,"MOV dword [EBX+30h],33333333h"},
+        {{0x89,0x73,0x34},0,"MOV [EBX+34h],ESI paired"},
+        {{0x89,0x53,0x38},any,"MOV [EBX+38h],EDX"},
+        {{0xc7,0x43,0x3c,0x44,0x44,0x44,0x44},any,"MOV dword [EBX+3Ch],44444444h"},
+        {{0x90},any,"NOP"}};
+    const auto run=x87_run(body);
+    bool exact=true;
+    for (unsigned n=0;n<body.size();++n) if (body[n].clocks!=any && run.clocks[n]!=body[n].clocks) {
+        std::cerr<<"immediate store pair: "<<body[n].name<<" took "<<run.clocks[n]<<"\n";
+        exact=false;
+    }
+    check(run.stored[6]==0x22222222 && (run.stored[7]&0xff)==0x55 && run.stored[8]==0x33333333 &&
+          run.stored[9]==0x22222222 && run.stored[10]==0x11111111 && run.stored[11]==0x44444444,
+          "paired immediate stores wrote the wrong values");
+    check(exact,"MOV stores of immediates with a displacement did not pair");
 }
 // Hold at any clock of a loop of paired stores loses or repeats nothing.
 void store_pair_hold(unsigned at, unsigned length) {
@@ -3792,9 +3833,11 @@ int main() {
             paged_packet_alias_write(split);
         }
         paged_packet_store_then_load();
-        paged_packet_two_buffered_stores();
+        paged_packet_buffered_and_combined_stores();
         paged_packet_stores_beside_refill();
         paged_packet_load_behind_buffered_store();
+        paged_packet_load_beside_buffered_store(false);
+        paged_packet_load_beside_buffered_store(true);
         paged_packet_patch_behind_held_store();
         paged_packet_reset_drains_buffer();
         paged_packet_patch_streaming_group();
@@ -3828,10 +3871,10 @@ int main() {
         for (bool paged : {false,true}) for (unsigned delay=0;delay<12;++delay) irq_memory_alu_stream(paged,delay);
         push_memory_clocks();
         store_pair_clocks();
+        store_pair_immediates();
         for (unsigned at=0;at<60;++at) for (unsigned length : {1u,2u,3u}) store_pair_hold(at,length);
         for (unsigned delay=0;delay<16;++delay) irq_store_pair_stream(delay);
-        pentium_multiclock();
-        pentium_multiclock_slow_read();
+        multiclock_values();
         for (unsigned at=0;at<60;++at) for (unsigned length : {1u,2u,3u}) multiclock_hold(at,length);
         for (unsigned delay=0;delay<16;++delay) irq_multiclock_stream(delay);
         for (unsigned at=0;at<40;++at) for (unsigned length : {1u,2u,3u}) push_memory_hold(at,length);

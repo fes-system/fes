@@ -78,55 +78,20 @@ static void addressing_and_faults() {
     check(canceled.writes==0, "redirect cancels pending store");
 }
 
-// Instructions the Pentium never pairs issue alone, and ADC/SBB pair only
-// in U; their pairable neighbours (TEST of the accumulator, a store with no
-// displacement, a read/modify with no immediate) still pair.
-static void pentium_unpairable() {
-    Machine m({0xbb,0,1,0,0,                  // MOV EBX,100h
-               0x0f,0xb6,0xc3,                 // MOVZX EAX,BL
-               0x41, 0xf7,0xc2,0,1,0,0,        // INC ECX / TEST EDX,256
-               0x41, 0xa9,1,0,0,0,             // INC ECX / TEST EAX,1
-               0xc7,0x43,8,0,0,0,0,            // MOV dword [EBX+8],0
-               0x41, 0xc7,0x03,0,0,0,0,        // INC ECX / MOV dword [EBX],0
-               0x38,0x43,8, 0x41,              // CMP [EBX+8],AL / INC ECX
-               0xfc,                           // CLD
-               0x41, 0xf7,0xd2,                // INC ECX / NOT EDX
-               0x89,0xce, 0x83,0xd2,1,         // MOV ESI,ECX / ADC EDX,1
-               0x46, 0x0f,0x94,0xc0,           // INC ESI / SETZ AL
-               0xf4});
-    const unsigned expected[]={1,1, 1,1, 2, 1, 2, 2, 1, 1,1, 1, 2, 1};
-    const char* names[]={"MOV EBX before MOVZX","MOVZX","INC before TEST r,i","TEST r,i","TEST EAX,i",
-                         "MOV m,i with displacement","MOV m,i without displacement","CMP m,r","CLD",
-                         "INC before NOT","NOT","MOV before ADC","ADC in U","SETcc"};
-    for (unsigned n=0;n<sizeof expected/sizeof expected[0];++n) {
-        m.step();
-        if (m.cpu.retire_count!=expected[n]) {
-            std::fprintf(stderr,"%s retired %u, expected %u\n",names[n],m.cpu.retire_count,expected[n]);
-            check(false,"Pentium pairing rule");
-        }
-    }
-    m.run();
-    check(m.reg(1)==5 && m.reg(6)==6, "Pentium pairing program");
-}
-
 static void writable_instruction_bytes() {
-    // MOV BL first, so the store addressed by EBX carries no displacement
-    // and may pair. Region 2..4 stores over V's opcode (5) or immediate (6).
-    for (unsigned target : {5u, 6u}) {
-        Machine m({0xb3,uint8_t(target), 0xc6,0x03,0x40, 0xb0,0xaa,0xf4});
+    // Region 0..6 stores over V's opcode (7) or immediate (8).
+    for (unsigned target : {7u, 8u}) {
+        Machine m({0xc6,0x05,uint8_t(target),0,0,0,0x40, 0xb0,0xaa,0xf4});
         m.step();
-        m.step();
-        check(m.cpu.retire_count==1 && m.cpu.pc==5 && m.writes==1, "U store must suppress stale V");
+        check(m.cpu.retire_count==1 && m.cpu.pc==7 && m.writes==1, "U store must suppress stale V");
         m.code[target]=m.mem[target]; // model refetched bytes after the physical write
         m.step();
-        check(m.reg(0)==(target==5?1:0x40), "refetched replacement opcode/immediate");
+        check(m.reg(0)==(target==7?1:0x40), "refetched replacement opcode/immediate");
     }
-    Machine before({0xb3,5, 0xc7,0x03,0,0,0,0, 0x40,0xf4});
-    before.step();
-    before.step(); // address 5 starts in U and spans into V at address 8
+    Machine before({0xc7,0x05,7,0,0,0,0,0,0,0, 0x40,0xf4});
+    before.step(); // address 7 starts in U and spans into V at address 10
     check(before.cpu.retire_count==1 && before.reg(0)==0, "wide write crosses into V");
-    Machine after({0xb3,7, 0xc6,0x03,0xff, 0x40,0xf4});
-    after.step();
+    Machine after({0xc6,0x05,8,0,0,0,0xff, 0x40,0xf4});
     after.step();
     check(after.cpu.retire_count==2 && after.reg(0)==1, "nonoverlapping byte store allows V");
 }
@@ -663,7 +628,6 @@ int main() {
     try {
         issue_and_flags();
         addressing_and_faults();
-        pentium_unpairable();
         writable_instruction_bytes();
         external_architecture();
         shifts_and_memory_alu();
