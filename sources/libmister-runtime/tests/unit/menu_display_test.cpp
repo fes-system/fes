@@ -34,7 +34,13 @@ public:
   if(op==18){if(index>=words.size()||arg){data=3;error=true;}else data=words[index];}
   if(op==19) words[9]=9;
   if(op==20) {
-   if(index==1){if(reject_suppress_index){data=2;error=true;}else if(arg>1){data=3;error=true;}else{suppress_presenter=arg!=0;data=0;}}
+   if(index==1){
+    if(reject_suppress_index){data=2;error=true;}
+    else if(arg==0){suppress_presenter=false;compact_index8=false;data=0;}
+    else if(arg==1){suppress_presenter=true;compact_index8=false;data=0;}
+    else if(arg==3&&support_compact_index8){suppress_presenter=true;compact_index8=true;data=0;}
+    else{data=3;error=true;}
+   }
    else if(index!=0){data=2;error=true;}
    else words[9]=(arg?3:9)|(words[9]&16);
   }
@@ -43,6 +49,8 @@ public:
   response=0xf5000000u|unsigned(toggle)*0x800000u|unsigned(error)*0x400000u|data;return {};
  }
  bool suppress_presenter=false;
+ bool compact_index8=false;
+ bool support_compact_index8=false;
  bool reject_suppress_index=false;
 };
 void TestAmbiguousSessionSubmitOnlyRealignsAndQuiesces()
@@ -101,12 +109,23 @@ void TestSessionPlaneReportsFormatAndPicture()
 }
 void TestPresenterSuppressedControl()
 {
- Endpoint e;TestClock clock;FesGp gp(e,clock);MenuDisplayDriver display(gp,clock);
- assert(display.SetPresenterSuppressed(true,1000).ok()&&e.suppress_presenter);
- assert(display.SetPresenterSuppressed(false,1000).ok()&&!e.suppress_presenter);
- assert((e.commands==std::vector<std::array<unsigned,3>>{{{20,1,1}},{{20,1,0}}}));
- e.reject_suppress_index=true;e.suppress_presenter=false;
- assert(!display.SetPresenterSuppressed(true,1000).ok()&&!gp.Poisoned()&&!e.suppress_presenter);
+ {
+  Endpoint e;TestClock clock;FesGp gp(e,clock);MenuDisplayDriver display(gp,clock);
+  assert(display.SetPresenterSuppressed(true,1000).ok()&&e.suppress_presenter&&!e.compact_index8);
+  assert(display.SetPresenterSuppressed(false,1000).ok()&&!e.suppress_presenter&&!e.compact_index8);
+  assert((e.commands==std::vector<std::array<unsigned,3>>{{{20,1,3}},{{20,1,1}},{{20,1,0}}}));
+  e.commands.clear();
+  e.reject_suppress_index=true;e.suppress_presenter=false;
+  assert(!display.SetPresenterSuppressed(true,1000).ok()&&!gp.Poisoned()&&!e.suppress_presenter);
+  assert((e.commands==std::vector<std::array<unsigned,3>>{{{20,1,3}}}));
+ }
+ {
+  Endpoint e;e.support_compact_index8=true;
+  TestClock clock;FesGp gp(e,clock);MenuDisplayDriver display(gp,clock);
+  assert(display.SetPresenterSuppressed(true,1000).ok()&&e.suppress_presenter&&e.compact_index8);
+  assert(display.SetPresenterSuppressed(false,1000).ok()&&!e.suppress_presenter&&!e.compact_index8);
+  assert((e.commands==std::vector<std::array<unsigned,3>>{{{20,1,3}},{{20,1,0}}}));
+ }
 }
 int main(){
  TestAmbiguousSessionSubmitOnlyRealignsAndQuiesces();

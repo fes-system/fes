@@ -19,6 +19,7 @@ namespace {
 using mister::CpuHdmiAction;
 using mister::CpuHdmiBackend;
 using mister::CpuHdmiBandHelper;
+using mister::CpuHdmiCaptureFormat;
 using mister::CpuHdmiCrtMode;
 using mister::CpuHdmiDeliveryMode;
 using mister::CpuHdmiMapping;
@@ -31,9 +32,10 @@ using mister::CpuHdmiWorker;
 using mister::Error;
 using mister::ErrorCode;
 using mister::MenuDisplayInfo;
-using mister::MenuDisplayInfo;
 
-constexpr std::uint32_t kCaptureMagic = 0x31435646u; // FVC1
+constexpr std::uint32_t kCaptureMagic = 0x31435646u;       // FVC1
+constexpr std::uint32_t kCaptureMagicRgb565 = 0x36355646u; // FV56
+constexpr std::uint32_t kCaptureMagicIndex8 = 0x31495646u; // FVI1
 constexpr unsigned kCaptureSlotWords = 2u * 1024u * 1024u / 4u;
 constexpr unsigned kCaptureTrailerWordOffset = (2u * 1024u * 1024u - 64u) / 4u;
 constexpr unsigned kScanoutSlotWords = 1280u * 720u;
@@ -179,12 +181,50 @@ struct FakeCaptureRig {
 		}
 	}
 
-	void CommitCapture(unsigned slot, std::uint32_t seq, unsigned w, unsigned h)
+	void SetFormatTrailer(unsigned slot, std::uint32_t token, std::uint32_t magic)
+	{
+		auto* trailer = capture_mem.data() + slot * kCaptureSlotWords + kCaptureTrailerWordOffset;
+		__atomic_store_n(&trailer[11], magic, __ATOMIC_RELEASE);
+		__atomic_store_n(&trailer[10], token, __ATOMIC_RELEASE);
+	}
+
+	void WriteIndex8Palette(unsigned slot, const std::uint32_t palette[256])
+	{
+		auto* pal = capture_mem.data() + slot * kCaptureSlotWords +
+			CpuHdmiScaler::kCapturePaletteWordOffset;
+		std::memcpy(pal, palette, 256u * sizeof(std::uint32_t));
+	}
+
+	void WriteIndex8Rows(unsigned slot, unsigned y0, unsigned y1, unsigned w,
+		const std::uint8_t* indices, unsigned src_stride_bytes)
+	{
+		auto* base = capture_mem.data() + slot * kCaptureSlotWords;
+		auto* dst_bytes = reinterpret_cast<std::uint8_t*>(base);
+		for (unsigned y = y0; y < y1; ++y) {
+			std::memcpy(dst_bytes + y * (CpuHdmiScaler::kCaptureIndex8StrideWords * 4u),
+				indices + y * src_stride_bytes, w);
+		}
+	}
+
+	void CommitCapture(unsigned slot, std::uint32_t seq, unsigned w, unsigned h,
+		std::uint32_t magic = kCaptureMagic)
 	{
 		auto* trailer = capture_mem.data() + slot * kCaptureSlotWords + kCaptureTrailerWordOffset;
 		trailer[1] = (h << 16) | w;
-		trailer[4] = kCaptureMagic;
+		trailer[4] = magic;
 		__atomic_store_n(&trailer[0], seq, __ATOMIC_RELEASE);
+	}
+
+	void PublishIndex8Capture(unsigned slot, std::uint32_t seq, unsigned w, unsigned h,
+		const std::uint32_t palette[256], const std::uint8_t* indices, unsigned src_stride_bytes)
+	{
+		std::lock_guard<std::mutex> lock(publish_mutex);
+		auto* trailer = capture_mem.data() + slot * kCaptureSlotWords + kCaptureTrailerWordOffset;
+		__atomic_store_n(&trailer[0], 0u, __ATOMIC_RELEASE);
+		WriteIndex8Palette(slot, palette);
+		SetFormatTrailer(slot, seq, kCaptureMagicIndex8);
+		WriteIndex8Rows(slot, 0u, h, w, indices, src_stride_bytes);
+		CommitCapture(slot, seq, w, h, kCaptureMagicIndex8);
 	}
 
 	void SetRasterBeacon(std::uint32_t frame, std::uint32_t raster_v)
@@ -1223,6 +1263,246 @@ void TestOverlayMemfdLifecycleAndDecoupledRefresh()
 		assert(rig.scanout_mem[i] == 0u);
 }
 
+void TestCompactCaptureFormatsIndex8AndRgb565BitExact()
+{
+	std::uint32_t palette[256]{};
+	for (unsigned i = 0; i < 256u; ++i) {
+		const std::uint32_t r = (i * 19u + 7u) & 0xFFu;
+		const std::uint32_t g = (i * 41u + 13u) & 0xFFu;
+		const std::uint32_t b = (i * 73u + 29u) & 0xFFu;
+		palette[i] = (r << 16) | (g << 8) | b;
+	}
+
+	struct Case { unsigned w, h; };
+	const Case cases[] = {
+		{320u, 200u},
+		{640u, 480u},
+		{720u, 400u},
+		{800u, 600u},
+		{1u, 1u},
+	};
+	const CpuHdmiScaleMode scales[] = {CpuHdmiScaleMode::nearest, CpuHdmiScaleMode::bilinear};
+	const CpuHdmiCrtMode crts[] = {CpuHdmiCrtMode::none, CpuHdmiCrtMode::crt_full};
+
+	std::vector<std::uint32_t> ov_pixels(
+		CpuHdmiScaler::kOutHeight * CpuHdmiScaler::kOutStrideWords, 0u);
+	for (unsigned oy = 0; oy < CpuHdmiScaler::kOutHeight; ++oy) {
+		if ((oy & 3u) == 0u) {
+			ov_pixels[oy * CpuHdmiScaler::kOutStrideWords + CpuHdmiScaler::kPictureLeft + (oy % 900u)] =
+				0x80102030u;
+		}
+	}
+	CpuHdmiOverlayView ov_view;
+	CpuHdmiScaler::AnalyzeOverlay(ov_pixels.data(), CpuHdmiScaler::kOutStrideWords, &ov_view);
+
+	CpuHdmiScaler ref_scaler;
+	CpuHdmiScaler idx_scaler;
+	CpuHdmiScaler rgb565_scaler;
+	CpuHdmiBandHelper helper;
+	assert(helper.Start(-1, false));
+
+	for (const auto& c : cases) {
+		std::vector<std::uint8_t> idx_slot(
+			c.h * CpuHdmiScaler::kCaptureIndex8StrideWords * 4u, 0u);
+		std::vector<std::uint16_t> rgb565_slot(
+			c.h * CpuHdmiScaler::kCaptureRgb565StrideWords * 2u, 0u);
+		std::vector<std::uint32_t> ref_from_idx(c.h * CpuHdmiScaler::kCaptureStrideWords, 0u);
+		std::vector<std::uint32_t> ref_from_565(c.h * CpuHdmiScaler::kCaptureStrideWords, 0u);
+
+		for (unsigned y = 0; y < c.h; ++y) {
+			for (unsigned x = 0; x < c.w; ++x) {
+				const std::uint8_t ix = static_cast<std::uint8_t>((x * 7u + y * 13u) & 0xFFu);
+				idx_slot[y * CpuHdmiScaler::kCaptureIndex8StrideWords * 4u + x] = ix;
+				ref_from_idx[y * CpuHdmiScaler::kCaptureStrideWords + x] = palette[ix];
+
+				const std::uint16_t r5 = static_cast<std::uint16_t>((x * 3u + y) & 0x1Fu);
+				const std::uint16_t g6 = static_cast<std::uint16_t>((x * 5u + y * 2u) & 0x3Fu);
+				const std::uint16_t b5 = static_cast<std::uint16_t>((x + y * 7u) & 0x1Fu);
+				rgb565_slot[y * CpuHdmiScaler::kCaptureRgb565StrideWords * 2u + x] =
+					static_cast<std::uint16_t>((r5 << 11) | (g6 << 5) | b5);
+				const std::uint32_t r8 = (r5 << 3) | (r5 >> 2);
+				const std::uint32_t g8 = (g6 << 2) | (g6 >> 4);
+				const std::uint32_t b8 = (b5 << 3) | (b5 >> 2);
+				ref_from_565[y * CpuHdmiScaler::kCaptureStrideWords + x] =
+					(r8 << 16) | (g8 << 8) | b8;
+			}
+		}
+
+		const auto* idx_words = reinterpret_cast<const std::uint32_t*>(idx_slot.data());
+		const auto* rgb565_words = reinterpret_cast<const std::uint32_t*>(rgb565_slot.data());
+		const CpuHdmiOverlayView* const overlays[] = {nullptr, &ov_view};
+		for (CpuHdmiScaleMode sm : scales) {
+			for (CpuHdmiCrtMode crt : crts) {
+				for (const CpuHdmiOverlayView* ov : overlays) {
+					std::vector<std::uint32_t> expected_idx(kScanoutSlotWords, 0u);
+					std::vector<std::uint32_t> got_idx(kScanoutSlotWords, 0u);
+					ref_scaler.ScaleFrame(ref_from_idx.data(), CpuHdmiScaler::kCaptureStrideWords,
+						c.w, c.h, sm, crt, expected_idx.data(), CpuHdmiScaler::kOutStrideWords, ov);
+					idx_scaler.ScaleFrame(idx_words, CpuHdmiScaler::kCaptureIndex8StrideWords,
+						c.w, c.h, sm, crt, got_idx.data(), CpuHdmiScaler::kOutStrideWords,
+						ov, CpuHdmiCaptureFormat::index8, palette);
+					assert(got_idx == expected_idx);
+
+					std::vector<std::uint32_t> expected_565(kScanoutSlotWords, 0u);
+					std::vector<std::uint32_t> got_565(kScanoutSlotWords, 0u);
+					ref_scaler.ScaleFrame(ref_from_565.data(), CpuHdmiScaler::kCaptureStrideWords,
+						c.w, c.h, sm, crt, expected_565.data(), CpuHdmiScaler::kOutStrideWords, ov);
+					rgb565_scaler.ScaleFrame(rgb565_words, CpuHdmiScaler::kCaptureRgb565StrideWords,
+						c.w, c.h, sm, crt, got_565.data(), CpuHdmiScaler::kOutStrideWords,
+						ov, CpuHdmiCaptureFormat::rgb565, nullptr);
+					assert(got_565 == expected_565);
+
+					if (crt == CpuHdmiCrtMode::crt_full && ov == &ov_view) {
+						std::vector<std::uint32_t> dual(kScanoutSlotWords, 0u);
+						helper.Dispatch(idx_words, CpuHdmiScaler::kCaptureIndex8StrideWords,
+							c.w, c.h, sm, crt, dual.data(), CpuHdmiScaler::kOutStrideWords,
+							0u, 360u, true, 0u, ov, CpuHdmiCaptureFormat::index8, palette);
+						idx_scaler.ScaleBandEx(idx_words, CpuHdmiScaler::kCaptureIndex8StrideWords,
+							c.w, c.h, sm, crt, dual.data(), CpuHdmiScaler::kOutStrideWords,
+							360u, 720u, true, 0u, ov, CpuHdmiCaptureFormat::index8, palette);
+						helper.Wait();
+						assert(dual == expected_idx);
+					}
+				}
+			}
+		}
+	}
+	helper.Stop();
+}
+
+void TestWorkerCompactIndex8FrameStripeAndBeam()
+{
+	std::uint32_t pal_a[256]{};
+	std::uint32_t pal_b[256]{};
+	for (unsigned i = 0; i < 256u; ++i) {
+		pal_a[i] = ((i * 5u) << 16) | ((i * 9u) << 8) | (i * 3u);
+		pal_b[i] = ((255u - i) << 16) | ((i * 7u) << 8) | ((i * 11u) & 0xFFu);
+	}
+	constexpr unsigned kW = 720u;
+	constexpr unsigned kH = 400u;
+	std::vector<std::uint8_t> idx_img(kW * kH, 0u);
+	for (unsigned y = 0; y < kH; ++y)
+		for (unsigned x = 0; x < kW; ++x)
+			idx_img[y * kW + x] = static_cast<std::uint8_t>((x + y * 3u) & 0xFFu);
+
+	// Reference BGRX output for (pal_a, idx_img) under nearest + none and bilinear + scanlines.
+	std::vector<std::uint32_t> bgrx_a(kH * CpuHdmiScaler::kCaptureStrideWords, 0u);
+	for (unsigned y = 0; y < kH; ++y)
+		for (unsigned x = 0; x < kW; ++x)
+			bgrx_a[y * CpuHdmiScaler::kCaptureStrideWords + x] = pal_a[idx_img[y * kW + x]];
+
+	CpuHdmiScaler ref;
+	std::vector<std::uint32_t> expected_near(kScanoutSlotWords, 0u);
+	ref.ScaleFrame(bgrx_a.data(), CpuHdmiScaler::kCaptureStrideWords, kW, kH,
+		CpuHdmiScaleMode::nearest, CpuHdmiCrtMode::none,
+		expected_near.data(), CpuHdmiScaler::kOutStrideWords);
+
+	// 1. Frame mode: FVI1 -> overlay_only_refresh on paused FVI1 -> FVC1 -> FVI1 (different palette).
+	{
+		FakeCaptureRig rig;
+		CpuHdmiWorker worker;
+		CpuHdmiRequest req;
+		req.action = CpuHdmiAction::start;
+		req.mode = CpuHdmiDeliveryMode::frame;
+		req.scale = CpuHdmiScaleMode::nearest;
+		req.crt = CpuHdmiCrtMode::none;
+		req.realtime = false;
+		req.poll_us = 25;
+		CpuHdmiStatus status;
+		assert(worker.Start(req, std::unique_ptr<CpuHdmiBackend>(new FakeCpuHdmiBackend(rig)), &status).ok());
+
+		rig.PublishIndex8Capture(0, 1, kW, kH, pal_a, idx_img.data(), kW);
+		for (int i = 0; i < 400 && worker.Status().frames_presented < 1; ++i)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		assert(worker.Status().frames_presented == 1);
+		const std::uint8_t front0 = rig.back_slot.load() ^ 1u;
+		for (std::size_t i = 0; i < kScanoutSlotWords; ++i)
+			assert(rig.scanout_mem[front0 * kScanoutSlotWords + i] == expected_near[i]);
+
+		// Trigger decoupled overlay refresh while paused on the FVI1 slot.
+		worker.SetOverlayVisible(true);
+		int ov_fd = -1;
+		assert(worker.DupOverlayFd(&ov_fd).ok());
+		void* ov_map = mmap(nullptr, CpuHdmiScaler::kOverlayViewBytes, PROT_READ | PROT_WRITE,
+			MAP_SHARED, ov_fd, 0);
+		close(ov_fd);
+		assert(ov_map != MAP_FAILED);
+		std::uint8_t ov_slot = 0;
+		assert(worker.OverlayBackSlot(&ov_slot).ok());
+		auto* ov_px = reinterpret_cast<std::uint32_t*>(
+			static_cast<std::uint8_t*>(ov_map) +
+			static_cast<std::size_t>(ov_slot) * CpuHdmiScaler::kOverlaySlotBytes);
+		std::memset(ov_px, 0, CpuHdmiScaler::kOverlaySlotBytes);
+		ov_px[0] = 0xFF123456u;
+		MenuDisplayInfo ov_info;
+		assert(worker.PublishOverlaySlot(ov_slot, &ov_info).ok());
+		for (int i = 0; i < 400 && rig.present_calls.load() < 2; ++i)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		assert(rig.present_calls.load() >= 2);
+		const std::uint8_t front1 = rig.back_slot.load() ^ 1u;
+		assert(rig.scanout_mem[front1 * kScanoutSlotWords] == 0xFF123456u);
+		assert(rig.scanout_mem[front1 * kScanoutSlotWords + CpuHdmiScaler::kPictureLeft + 5] ==
+			expected_near[CpuHdmiScaler::kPictureLeft + 5]);
+		worker.SetOverlayVisible(false);
+		(void)munmap(ov_map, CpuHdmiScaler::kOverlayViewBytes);
+
+		// Format transition FVI1 -> FVC1 -> FVI1 (pal_b) on subsequent frames.
+		rig.PublishCapture(1, 2, kW, kH, 0x00334455u);
+		for (int i = 0; i < 400 && worker.Status().last_source_sequence < 2; ++i)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		const std::uint8_t front2 = rig.back_slot.load() ^ 1u;
+		assert(rig.scanout_mem[front2 * kScanoutSlotWords + CpuHdmiScaler::kPictureLeft] == 0xFF334455u);
+
+		rig.PublishIndex8Capture(2, 3, kW, kH, pal_b, idx_img.data(), kW);
+		for (int i = 0; i < 400 && worker.Status().last_source_sequence < 3; ++i)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		const std::uint8_t front3 = rig.back_slot.load() ^ 1u;
+		assert(rig.scanout_mem[front3 * kScanoutSlotWords + CpuHdmiScaler::kPictureLeft] ==
+			(pal_b[idx_img[0]] | 0xFF000000u));
+		assert(worker.Stop().state == "stopped");
+	}
+
+	// 2. Stripe and Beam modes consuming FVI1 in-progress slots with TRAILER+5 format.
+	for (CpuHdmiDeliveryMode dmode : {CpuHdmiDeliveryMode::stripe, CpuHdmiDeliveryMode::beam}) {
+		FakeCaptureRig rig;
+		if (dmode == CpuHdmiDeliveryMode::beam) rig.SetRasterBeacon(1, 730);
+		CpuHdmiWorker worker;
+		CpuHdmiRequest req;
+		req.action = CpuHdmiAction::start;
+		req.mode = dmode;
+		req.stripes = 8;
+		req.scale = CpuHdmiScaleMode::nearest;
+		req.crt = CpuHdmiCrtMode::none;
+		req.realtime = false;
+		req.poll_us = 25;
+		CpuHdmiStatus status;
+		assert(worker.Start(req, std::unique_ptr<CpuHdmiBackend>(new FakeCpuHdmiBackend(rig)), &status).ok());
+
+		// Frame 1 committed FVI1 (beam mode also establishes active scanout slot).
+		rig.PublishIndex8Capture(0, 1, kW, kH, pal_a, idx_img.data(), kW);
+		rig.SetCaptureProgress(0, 1, true, kW, kH, kH);
+		for (int i = 0; i < 400 && worker.Status().frames_presented < 1; ++i)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		assert(worker.Status().frames_presented == 1);
+
+		// Frame 2 delivered via progressive FVI1 stripes (PALETTE + TRAILER+5 before lines).
+		rig.WriteIndex8Palette(1, pal_b);
+		rig.SetFormatTrailer(1, 2, kCaptureMagicIndex8);
+		rig.WriteIndex8Rows(1, 0u, kH / 2u, kW, idx_img.data(), kW);
+		rig.SetCaptureProgress(1, 2, true, kW, kH, kH / 2u);
+		if (dmode == CpuHdmiDeliveryMode::beam) rig.SetRasterBeacon(2, 730);
+		for (int i = 0; i < 400 && worker.Status().stripes_rendered < 12; ++i)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		rig.WriteIndex8Rows(1, kH / 2u, kH, kW, idx_img.data(), kW);
+		rig.SetCaptureProgress(1, 2, true, kW, kH, kH);
+		rig.CommitCapture(1, 2, kW, kH, kCaptureMagicIndex8);
+		for (int i = 0; i < 400 && worker.Status().frames_presented < 2; ++i)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		assert(worker.Status().frames_presented >= 2);
+		assert(worker.Stop().state == "stopped");
+	}
+}
+
 } // namespace
 
 int main()
@@ -1241,6 +1521,8 @@ int main()
 	TestLinuxBackendTogglesPresenterSuppression();
 	TestOverlayAlphaCompositeBitExactAndDualBand();
 	TestOverlayMemfdLifecycleAndDecoupledRefresh();
+	TestCompactCaptureFormatsIndex8AndRgb565BitExact();
+	TestWorkerCompactIndex8FrameStripeAndBeam();
 	std::puts("cpu_hdmi_test: passed");
 	return 0;
 }

@@ -46,7 +46,14 @@ struct CpuHdmiOverlayView {
 	std::array<std::uint8_t, 720> row_center_nonempty{};
 };
 
-// L1-line-buffered nearest/bilinear scaler from pc386 FVC1 BGRX8888 capture
+// Capture frame encodings emitted into DE25 native capture DDR slots.
+enum class CpuHdmiCaptureFormat : std::uint8_t {
+	bgrx8888 = 0, // FVC1: 32-bit BGRX pixels, 800-word row stride
+	rgb565 = 1,   // FV56: 16-bit packed RGB565 pixels, 400-word (1600-byte) row stride
+	index8 = 2,   // FVI1: 8-bit VGA DAC indices, 200-word (800-byte) stride + 1 KiB LUT
+};
+
+// L1-line-buffered nearest/bilinear scaler from pc386 FVC1/FV56/FVI1 capture
 // slots (up to 800x600) into centered 960x720 inside a 1280x720 BGRA8888 slot
 // with opaque alpha (0xFF), opaque-black sidebars, optional CRT effects, and
 // optional single-pass premultiplied-alpha UI overlay compositing.
@@ -55,6 +62,10 @@ public:
 	static constexpr unsigned kMaxSourceWidth = 800;
 	static constexpr unsigned kMaxSourceHeight = 600;
 	static constexpr unsigned kCaptureStrideWords = 800;
+	static constexpr unsigned kCaptureRgb565StrideWords = 400;
+	static constexpr unsigned kCaptureIndex8StrideWords = 200;
+	static constexpr std::size_t kCapturePaletteByteOffset = 0x1FF800u;
+	static constexpr std::size_t kCapturePaletteWordOffset = kCapturePaletteByteOffset / 4u;
 	static constexpr unsigned kOutWidth = 1280;
 	static constexpr unsigned kOutHeight = 720;
 	static constexpr unsigned kOutStrideWords = 1280;
@@ -93,6 +104,11 @@ public:
 		unsigned src_w, unsigned src_h, CpuHdmiScaleMode mode, CpuHdmiCrtMode crt,
 		std::uint32_t* dst, unsigned dst_stride_words,
 		const CpuHdmiOverlayView* overlay);
+	void ScaleFrame(const volatile std::uint32_t* src, unsigned src_stride_words,
+		unsigned src_w, unsigned src_h, CpuHdmiScaleMode mode, CpuHdmiCrtMode crt,
+		std::uint32_t* dst, unsigned dst_stride_words,
+		const CpuHdmiOverlayView* overlay,
+		CpuHdmiCaptureFormat format, const std::uint32_t* palette = nullptr);
 	void ScaleBand(const volatile std::uint32_t* src, unsigned src_stride_words,
 		unsigned src_w, unsigned src_h, CpuHdmiScaleMode mode,
 		std::uint32_t* dst, unsigned dst_stride_words,
@@ -106,7 +122,9 @@ public:
 		std::uint32_t* dst, unsigned dst_stride_words,
 		unsigned oy_begin, unsigned oy_end,
 		bool write_pillarboxes, std::uint32_t frame_token,
-		const CpuHdmiOverlayView* overlay = nullptr);
+		const CpuHdmiOverlayView* overlay = nullptr,
+		CpuHdmiCaptureFormat format = CpuHdmiCaptureFormat::bgrx8888,
+		const std::uint32_t* palette = nullptr);
 	static void SourceRowsForBand(unsigned src_h, CpuHdmiScaleMode mode,
 		unsigned oy_begin, unsigned oy_end, unsigned* sy_begin, unsigned* sy_end);
 	static void SourceRowsForBand(unsigned src_h, CpuHdmiScaleMode mode, CpuHdmiCrtMode crt,
@@ -116,11 +134,14 @@ private:
 	void EnsureLuts(unsigned src_w, unsigned src_h, CpuHdmiScaleMode mode, CpuHdmiCrtMode crt);
 	void ScaleHorizRow(const volatile std::uint32_t* src, unsigned src_stride_words,
 		unsigned sy, unsigned src_w, std::uint32_t* dst_h_row,
-		CpuHdmiScaleMode mode);
+		CpuHdmiScaleMode mode, CpuHdmiCaptureFormat format,
+		const std::uint32_t* palette);
 	const std::uint32_t* EnsureHorizRow(const volatile std::uint32_t* src,
 		unsigned src_stride_words, unsigned src_w, CpuHdmiScaleMode mode,
-		unsigned sy, unsigned h_slot_sy[2]);
+		unsigned sy, unsigned h_slot_sy[2], CpuHdmiCaptureFormat format,
+		const std::uint32_t* palette);
 
+	alignas(64) std::uint32_t compact_row_[kCaptureRgb565StrideWords]{};
 	alignas(64) std::uint32_t src_row_[kMaxSourceWidth];
 	alignas(64) std::uint32_t h_row_[2][kPictureWidth];
 	alignas(64) std::uint32_t masked_ring_[kMaskedRingRows][kPictureWidth];
@@ -143,6 +164,8 @@ private:
 	unsigned cached_frame_h_ = 0;
 	CpuHdmiScaleMode cached_frame_mode_ = CpuHdmiScaleMode::bilinear;
 	CpuHdmiCrtMode cached_frame_crt_ = CpuHdmiCrtMode::none;
+	CpuHdmiCaptureFormat cached_frame_format_ = CpuHdmiCaptureFormat::bgrx8888;
+	const std::uint32_t* cached_frame_palette_ = nullptr;
 	unsigned cached_next_oy_ = 0;
 	unsigned cached_h_slot_sy_[2] = {~0u, ~0u};
 	unsigned cached_next_r_ = 0;
@@ -180,7 +203,9 @@ public:
 		std::uint32_t* dst, unsigned dst_stride_words,
 		unsigned oy_begin, unsigned oy_end,
 		bool write_pillarboxes, std::uint32_t frame_token,
-		const CpuHdmiOverlayView* overlay = nullptr);
+		const CpuHdmiOverlayView* overlay = nullptr,
+		CpuHdmiCaptureFormat format = CpuHdmiCaptureFormat::bgrx8888,
+		const std::uint32_t* palette = nullptr);
 	void Wait();
 
 private:
@@ -198,6 +223,8 @@ private:
 		bool write_pillarboxes = true;
 		std::uint32_t frame_token = 0;
 		const CpuHdmiOverlayView* overlay = nullptr;
+		CpuHdmiCaptureFormat format = CpuHdmiCaptureFormat::bgrx8888;
+		const std::uint32_t* palette = nullptr;
 	};
 
 	void ThreadMain(int cpu, bool realtime);
