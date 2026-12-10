@@ -404,8 +404,9 @@ module pcp5_ram #(
             if (second_mask[lane]) store_data[8*lane+:8] = second_write[8*lane+:8];
     end
 
-    // The write buffer, as the P5's two: at most two stores, counting the
-    // one on the bus, leave in the order taken. Only acknowledged single-line
+    // The write buffer: at most WB_CAP stores, counting the one on the bus,
+    // leave in the order taken (the P5 has two; PCP5 may run faster). With
+    // WB_COMBINE a store to the youngest waiting store's line merges into it. Only acknowledged single-line
     // stores wait in it; any other store, and any refill, starts only when it
     // is empty, so no read passes a buffered write. Each store still changes
     // a resident line when the bus accepts it, so a load from a dword of a
