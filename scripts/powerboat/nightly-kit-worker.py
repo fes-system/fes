@@ -200,9 +200,12 @@ def accept(binding):
         requested_kits = req["hil"]["kits"]
         kits = concrete_kits(board, requested_kits)
         explicit_j8g = any(name in ("TRWU8J8G", "D25") for name in requested_kits)
-        automatic_de25_fallback = board == "de25-nano" and "DE25" in requested_kits and not explicit_j8g
-        skip_video_j8g = (automatic_de25_fallback and cell_needs_video(req) and
-                          not j8g_video_allowed())
+        automatic_de25 = board == "de25-nano" and "DE25" in requested_kits and not explicit_j8g
+        automatic_de25_video = automatic_de25 and cell_needs_video(req)
+        j8g_video_selected = automatic_de25_video and j8g_video_allowed()
+        explicit_cbl = any(name in ("TRWU8CBL", "CBL") for name in requested_kits)
+        skip_video_j8g = automatic_de25_video and not j8g_video_selected
+        skip_video_cbl = j8g_video_selected and not explicit_cbl
         kit_log(f"wait start: kits={', '.join(kits)} timeout={wait_seconds}s interval={poll_seconds}s")
         deadline = time.monotonic() + wait_seconds
         attempts = {}
@@ -210,8 +213,12 @@ def accept(binding):
         while True:
             poll_round += 1
             for kit in kits:
+                if kit == "CBL" and skip_video_cbl:
+                    kit_log("kit CBL skipped: DE25 video cells use J8G because the HDMI switch is on J8G "
+                            "(FES_NIGHTLY_ALLOW_J8G_VIDEO=1 or DE25_HDMI_SWITCH=J8G)")
+                    continue
                 if kit == "D25" and skip_video_j8g:
-                    kit_log("kit D25 skipped: DE25 video cells use CBL unless the HDMI switch is on J8G "
+                    kit_log("kit D25 skipped: DE25 video cells use CBL because J8G is not selected "
                             "(FES_NIGHTLY_ALLOW_J8G_VIDEO=1 or DE25_HDMI_SWITCH=J8G)")
                     continue
                 heading, free = kit_is_free(kit)

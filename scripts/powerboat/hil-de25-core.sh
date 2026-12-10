@@ -118,7 +118,7 @@ done
 N_PKGS=${#PKGS[@]}
 [ "$N_PKGS" -ge 1 ] || { echo NOTSTARTED > "$D/verdict"; echo "exact-head sealed package missing"; exit 3; }
 # Preflight the disk fixtures and prepare any generic package smoke before the claim.
-PC386_SMOKE="$FES_SOURCE/scripts/de25_pc386_smoke.py"
+PC386_SMOKE="$POLICY_DIR/../de25_pc386_smoke.py"; [ -f "$PC386_SMOKE" ] || PC386_SMOKE="$FES_SOURCE/scripts/de25_pc386_smoke.py"
 PC386_DRIVES=${FES_DE25_PC386_DRIVES:-/home/deano/fes-drives/pc386/by-name}
 NEEDS_CORE_SMOKE=0
 for i in "${!PKGS[@]}"; do
