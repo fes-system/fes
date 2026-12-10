@@ -517,7 +517,9 @@ module pcp5_ram #(
     logic [GROUP_BITS+0:0] scan_step;
     logic [D_INDEX_BITS-1:0] flush_step;
     logic [27:0] scan_group;
-    logic i_clean, flushed, any_modified;
+    // absorbed: a store completed in the cache while a scan was under way, perhaps
+    // in a set the scan had passed, so the scan cleans nothing when it ends.
+    logic i_clean, flushed, any_modified, absorbed;
     logic [27:0] i_clean_group;
     logic [WB_CAP-1:0] waiting;
     logic [WB_CAP-1:0][27:0] waiting_line;
@@ -668,7 +670,7 @@ module pcp5_ram #(
     always_ff @(posedge clk) begin
         if (reset || !WRITE_BACK) begin
             victim_head <= 0; victim_tail <= 0; victim_count <= 0;
-            i_clean <= 0; flushed <= 0; any_modified <= 0;
+            i_clean <= 0; flushed <= 0; any_modified <= 0; absorbed <= 0;
         end else begin
             if (d_victim_valid) begin
                 victim_lines[victim_tail] <= d_victim_line;
@@ -677,13 +679,15 @@ module pcp5_ram #(
             end
             victim_count <= victim_count + 4'(d_victim_valid) - 4'(state == SEND_VICTIM && !av_wait);
             if (state == SEND_VICTIM && !av_wait) victim_head <= victim_head + 1'b1;
-            if (wb_absorb) begin any_modified <= 1; i_clean <= 0; end
             // A group scan finishing leaves its group clean for the refill.
-            if (scan_end && !scan_all) begin i_clean <= 1; i_clean_group <= scan_group; end
+            if (scan_end && !scan_all && !absorbed) begin i_clean <= 1; i_clean_group <= scan_group; end
             // The flush ends when every set and way has been read.
-            if (scan_end && scan_all) begin flushed <= 1; any_modified <= 0; end
+            if (scan_end && scan_all && !absorbed) begin flushed <= 1; any_modified <= 0; end
+            if (scan_end) absorbed <= 0;
             if (!flush) flushed <= 0;
             else if (state == IDLE && !scan_active && !any_modified && !wb_absorb) flushed <= 1;
+            // (SEND_WRITE and SCAN exclude each other, so no scan ends as a store is absorbed.)
+            if (wb_absorb) begin any_modified <= 1; i_clean <= 0; flushed <= 0; absorbed <= scan_active; end
         end
 `ifndef SYNTHESIS
         assert (reset || !WRITE_BACK || !(d_victim_valid && victim_count == 4'(VICTIMS)));
