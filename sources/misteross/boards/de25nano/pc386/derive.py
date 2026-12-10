@@ -1045,8 +1045,8 @@ VGA_SCANOUT_EDITS = (
      b"            descriptor_pending <= 0; line_close_wait <= 0; line_abort_pending <= 0; capture_drops <= 0;\n"
      b"            frame_buffer <= 0; frame_width <= 0; frame_height <= 0; frame_sequence <= 0;\n"
      b"        end else begin\n"
-     b"            if (slot_index8 && ((dac_write && frame_open && capture_line != 10'd0) ||\n"
-     b"                                (capture_pixel && b_black && !sof_black))) begin\n"
+     b"            if (slot_index8 && ((dac_write && frame_open && !frame_end_pending) ||\n"
+     b"                                (capture_pixel && (b_black != sof_black)))) begin\n"
      b"                midframe_fallback <= 6'd63;\n"
      b"                frame_valid <= 0;\n"
      b"            end\n", 1),

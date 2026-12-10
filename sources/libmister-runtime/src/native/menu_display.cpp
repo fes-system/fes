@@ -77,16 +77,7 @@ Error MenuDisplayDriver::Configure(std::uint64_t deadline)
 Error MenuDisplayDriver::Enable(std::uint64_t deadline)
 {return Command(FesApplicationOpcodeMenuControl,0,FesApplicationMenuControlEnable,deadline);}
 Error MenuDisplayDriver::SetPresenterSuppressed(bool suppressed,std::uint64_t deadline)
-{
- if(!suppressed)return Command(FesApplicationOpcodeMenuControl,1,0,deadline);
- // Request compact INDEX8 (FVI1) capture first; fall back to FVC1 (arg=1) only on
- // pre-Milestone-2 bitstreams rejecting arg=3 with MENU_ERROR_INVALID_ARGUMENT (3).
- Error error=Command(FesApplicationOpcodeMenuControl,1,3,deadline);
- if(!error.ok()&&error.code==ErrorCode::io_failed&&
-    error.message=="FES GP command rejected with response 3")
-  return Command(FesApplicationOpcodeMenuControl,1,1,deadline);
- return error;
-}
+{return Command(FesApplicationOpcodeMenuControl,1,suppressed?3:0,deadline);}
 Error MenuDisplayDriver::Submit(std::uint8_t slot,std::uint32_t sequence,std::uint64_t deadline)
 {
  if(slot>=FesApplicationMenuSlotCount||!sequence)return Invalid("invalid menu slot or sequence");

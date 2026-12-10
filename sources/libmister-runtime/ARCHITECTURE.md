@@ -1742,8 +1742,7 @@ it falls back to the highest CPU in process affinity. Passing an explicit
 when a CRT preset is active. It opens the capture and scanout shared `mmap`
 views while closing both descriptors immediately, clears scanout pillarboxes
 once per slot when no overlay is active (`WritePillarboxesRow`), requests
-compact `FVI1` (`INDEX8`) capture via `MENU_CONTROL(index=1, arg=3)` with
-automatic `response 3` fallback to `FVC1` (`arg=1`) on older bitstreams, and
+compact `FVI1` (`INDEX8`) capture via `MENU_CONTROL(index=1, arg=3)`, and
 scales newest valid `FVC1` (`BGRX8888`, 3,200 B/row), `FV56` (`RGB565`, 1,600
 B/row), or `FVI1` (`INDEX8`, 800 B/row + 1 KiB `BGRX8888` palette at `+0x1FF800`
 and `TRAILER+5` early format word) slots (nearest or bilinear, optional CRT

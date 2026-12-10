@@ -514,8 +514,7 @@ fixtures. It uses injected hardware and is not native-board acceptance.
 
 Opt-in DE25 `fes.pc386` CPU HDMI presentation (`cpu-hdmi-start`,
 `cpu-hdmi-status`, `cpu-hdmi-stop`) requests compact `FVI1` (`INDEX8`) capture
-via `MENU_CONTROL(1, 3)` (falling back to `FVC1` on `response 3` from older
-bitstreams), maps the kernel owner's capture slots (`FVC1` `BGRX8888`, `FV56`
+via `MENU_CONTROL(1, 3)`, maps the kernel owner's capture slots (`FVC1` `BGRX8888`, `FV56`
 `RGB565`, and `FVI1` `INDEX8` with 1 KiB palette at `+0x1FF800`) read-only,
 scales frames directly into the allocated `de25-dma` session
 scanout slots (`PixelFormatPremultipliedRgba`), and stays active across Tenfoot

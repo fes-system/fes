@@ -1019,6 +1019,9 @@ int main(int argc, char** argv) {
     bool inject_midframe_dac_write = false;
     bool midframe_dac_pulsed = false;
     uint32_t dac_pulse_cyc = 0;
+    bool blank_on_next_commit = false;
+    bool inject_midframe_unblank = false;
+    bool midframe_unblank_done = false;
 
     auto tick = [&](uint64_t cyc) {
         dut.clk = 0;
@@ -1047,14 +1050,22 @@ int main(int argc, char** argv) {
             uint32_t word = off & 0x3ffffu;
             if (slot < 3) {
                 slots[slot].words[word] = dut.cap_writedata;
-                if (inject_midframe_dac_write && !midframe_dac_pulsed && word >= 200u && word < 0x3ff00u) {
+                if (inject_midframe_dac_write && !midframe_dac_pulsed && word >= 16u && word < 40u) {
                     dac_pulse_cyc = 1;
+                }
+                if (inject_midframe_unblank && !midframe_unblank_done && word >= 100u && word < 0x3ff00u) {
+                    dut.video_enable = 1;
+                    midframe_unblank_done = true;
                 }
                 if (word == 0x3fff8u && dut.cap_writedata != 0) {
                     slots[slot].dims = uint32_t(dut.cap_writedata >> 32);
                     slots[slot].commit_count++;
                     last_committed_slot = int(slot);
                     committed_frames++;
+                    if (blank_on_next_commit) {
+                        dut.video_enable = 0;
+                        blank_on_next_commit = false;
+                    }
                 } else if (word == 0x3fffau) {
                     slots[slot].sig_magic = uint32_t(dut.cap_writedata & 0xffffffffu);
                     slots[slot].sig_crc = uint32_t(dut.cap_writedata >> 32);
@@ -1136,7 +1147,7 @@ int main(int argc, char** argv) {
     }
     require(nonzero_px > 0, "all captured pixels were zero");
 
-    // 3. Inject mid-frame dac_write -> in-flight FVI1 aborts cleanly (frame_valid=0), and next commit is FVC1!
+    // 3. Inject scanline-0 dac_write -> in-flight FVI1 aborts cleanly (frame_valid=0), and next commit is FVC1!
     inject_midframe_dac_write = true;
     prev_commits = committed_frames;
     while (committed_frames == prev_commits && cyc < 900000) {
@@ -1153,11 +1164,11 @@ int main(int argc, char** argv) {
     }
     dut.dac_write = 0;
     inject_midframe_dac_write = false;
-    require(midframe_dac_pulsed, "mid-frame dac_write was not injected");
+    require(midframe_dac_pulsed, "line-0 dac_write was not injected");
     require(committed_frames == prev_commits + 1, "fallback FVC1 frame did not commit");
     SlotMem fallback = slots[last_committed_slot];
-    require(fallback.format_magic == kMagicFvc1, "mid-frame dac_write did not fall back to FVC1 FORMAT");
-    require(fallback.sig_magic == kMagicFvc1, "mid-frame dac_write did not fall back to FVC1 SIGNATURE");
+    require(fallback.format_magic == kMagicFvc1, "line-0 dac_write did not fall back to FVC1 FORMAT");
+    require(fallback.sig_magic == kMagicFvc1, "line-0 dac_write did not fall back to FVC1 SIGNATURE");
 
     // 4. After the 63-frame midframe_fallback cooldown expires, clean frames return to FVI1;
     //    setting compact_index8=0 reverts to FVC1.
@@ -1178,7 +1189,46 @@ int main(int argc, char** argv) {
     }
     require(slots[last_committed_slot].format_magic == kMagicFvc1, "compact_index8=0 did not revert to FVC1");
 
-    std::printf("PASS compact FVI1 palette %ux%u bit-exact + midframe FVC1 fallback + revert\n",
+    // 5. Re-enable compact_index8=1, blank at COMMIT so next frame opens with sof_black=1,
+    //    then unblank mid-frame (b_black=0 != sof_black): in-flight FVI1 aborts and next commit is non-black FVC1.
+    dut.compact_index8 = 1;
+    for (int f = 0; f < 2; ++f) {
+        prev_commits = committed_frames;
+        while (committed_frames == prev_commits && cyc < 3400000) tick(cyc++);
+        require(committed_frames == prev_commits + 1, "re-enable FVI1 frame did not commit");
+    }
+    require(slots[last_committed_slot].format_magic == kMagicFvi1, "re-enabled frame did not return to FVI1");
+
+    blank_on_next_commit = true;
+    prev_commits = committed_frames;
+    while (committed_frames == prev_commits && cyc < 3600000) tick(cyc++);
+    require(committed_frames == prev_commits + 1, "pre-blank frame did not commit");
+    // Now commit an all-black FVI1 frame so sof_black=1 across a full frame without false fallback.
+    prev_commits = committed_frames;
+    while (committed_frames == prev_commits && cyc < 3800000) tick(cyc++);
+    require(committed_frames == prev_commits + 1, "blank FVI1 frame did not commit");
+    require(slots[last_committed_slot].format_magic == kMagicFvi1, "blank frame did not stay FVI1");
+
+    inject_midframe_unblank = true;
+    prev_commits = committed_frames;
+    while (committed_frames == prev_commits && cyc < 4100000) tick(cyc++);
+    inject_midframe_unblank = false;
+    require(midframe_unblank_done, "mid-frame unblank was not injected");
+    require(committed_frames == prev_commits + 1, "unblank fallback FVC1 frame did not commit");
+    SlotMem unblank_fb = slots[last_committed_slot];
+    require(unblank_fb.format_magic == kMagicFvc1, "mid-frame unblank did not fall back to FVC1 FORMAT");
+    require(unblank_fb.sig_magic == kMagicFvc1, "mid-frame unblank did not fall back to FVC1 SIGNATURE");
+    uint32_t unblank_nz = 0;
+    for (uint32_t y = 0; y < height; ++y) {
+        for (uint32_t x = 0; x < width; ++x) {
+            uint64_t fvc_word = unblank_fb.words[y * 400u + (x >> 1)];
+            uint32_t fvc_px = uint32_t((fvc_word >> (32u * (x & 1u))) & 0xffffffffu);
+            if (fvc_px != 0) ++unblank_nz;
+        }
+    }
+    require(unblank_nz > 0, "post-unblank FVC1 frame had all-zero pixels");
+
+    std::printf("PASS compact FVI1 palette %ux%u bit-exact + line-0 dac / unblank fallback + revert\n",
                 width, height);
     return 0;
 }
