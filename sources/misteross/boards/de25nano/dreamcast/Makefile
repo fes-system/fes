@@ -18,7 +18,7 @@ JOBS := ../../../scripts/quartus_jobs.py
 SH4 := ../../../cores/fes-common/rtl/sh4
 RUNTIME := $(abspath ../../../../libmister-runtime)
 
-.PHONY: project fit fit-managed sim readback-images test-readback test-loader test-wram-clear test-gdrom-mailbox test-aica-boot-io test-aica-boot test-aica-mixer test-aica-wet test-aica-wet-arm test-aica-wave-service test-aica-sdram test-aica-mixer-sdram test-aica-i2s test-live-video test-frameburst gdrom-hps
+.PHONY: project fit fit-managed sim readback-images test-readback test-loader test-wram-clear test-gdrom-mailbox test-aica-boot-io test-aica-boot test-aica-arm-spsr test-aica-mixer test-aica-wet test-aica-wet-arm test-aica-wave-service test-aica-sdram test-aica-mixer-sdram test-aica-i2s test-live-video test-frameburst gdrom-hps
 project:
 	$(PYTHON) build.py project --output "$(BUILD)/project" --vendor-archive "$(VENDOR_ARCHIVE)"
 
@@ -106,7 +106,15 @@ test-aica-wet: test-aica-wet-arm
 	"$(BUILD)/aica-wet-memory/Vaica_dsp_memory_tb"
 
 
-test-aica-boot:
+test-aica-arm-spsr:
+	mkdir -p "$(BUILD)/aica-arm-spsr"
+	$(VERILATOR) $(VERILATOR_WAIVERS) --binary --timing --timescale 1ns/1ps --assert -Wall -j 2 \
+		-Wno-UNUSEDSIGNAL -Wno-WIDTHTRUNC -Wno-WIDTHEXPAND -Wno-BLKSEQ \
+		--top-module fes_aica_arm_spsr_tb --Mdir "$(BUILD)/aica-arm-spsr" \
+		"$(SH4)/fes_aica_arm_boot.sv" sim/fes_aica_arm_spsr_tb.sv
+	"$(BUILD)/aica-arm-spsr/Vfes_aica_arm_spsr_tb"
+
+test-aica-boot: test-aica-arm-spsr
 	mkdir -p "$(BUILD)/aica-boot"
 	$(VERILATOR) --cc --exe --build -j 2 -Wall --top-module fes_aica_boot \
 		--Mdir "$(BUILD)/aica-boot" -CFLAGS -UNDEBUG \
