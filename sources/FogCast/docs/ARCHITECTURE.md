@@ -5185,9 +5185,10 @@ maintenance guards) and `POST /api/v1/session/cpu-hdmi` (host API bound by
 captured target, package identity, generation, and `X-FogCast-Session-Id`),
 backed by Protocol 2 `cpu_hdmi_start`, `cpu_hdmi_status`, and `cpu_hdmi_stop`.
 Tenfoot exposes persistent Display & sound rows (`CPU HDMI · DE25 pc386`,
-`CPU HDMI CRT · DE25 pc386`, `CPU HDMI scale · DE25 pc386`), suppresses TV
-surround while CPU HDMI capture mode is active, and serializes surround and
-CPU HDMI teardown when switching between them or opening launcher focus.
+`CPU HDMI CRT · DE25 pc386`, `CPU HDMI scale · DE25 pc386`) and keeps CPU HDMI
+active across TV surround and focused launcher overlays, compositing the
+runtime menu window overlay directly on the CPU so surround and launcher focus
+transitions do not tear down or restart `CpuHdmi`.
 
 On Stop of a running library ZX81 package that requires
 `fes.media.zx81-tape-write` 1.0, FogCast captures a completed BASIC SAVE for the

@@ -514,9 +514,12 @@ fixtures. It uses injected hardware and is not native-board acceptance.
 
 Opt-in DE25 `fes.pc386` CPU HDMI presentation (`cpu-hdmi-start`,
 `cpu-hdmi-status`, `cpu-hdmi-stop`) maps the kernel owner's `FVC1` capture
-slots read-only and scales frames directly into the allocated `de25-dma` session
-scanout slots (`PixelFormatPremultipliedRgba`), reporting stage timings and
-frame counters without modifying existing `status` fields. When `--cpu N` is omitted (`cpu < 0`) and any CRT preset (`scanlines`,
+slots read-only, scales frames directly into the allocated `de25-dma` session
+scanout slots (`PixelFormatPremultipliedRgba`), and stays active across Tenfoot
+surround and focused launcher overlays by routing `ShareMenuWindow`,
+`BeginMenuFrame`, and `PresentMenuFrame` through an 8 MiB 2-slot `memfd` and
+compositing premultiplied `ARGB8888` overlay pixels directly on CPU, reporting
+stage timings and frame counters without modifying existing `status` fields. When `--cpu N` is omitted (`cpu < 0`) and any CRT preset (`scanlines`,
 `grille`, `shadow_mask`, or `crt_full`) is requested with at least two
 Cortex-A76 cores (`MIDR_EL1` `0x41`/`0xD0B`) in process affinity,
 `CpuHdmiWorker` pins its primary thread to the highest Cortex-A76 core and
