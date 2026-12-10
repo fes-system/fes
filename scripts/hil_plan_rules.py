@@ -78,7 +78,8 @@ RULES = [
     *[(path, 'full', 'de25-nano-linux') for path in (
         'scripts/de25_kernel_test.py', 'scripts/de25_kernel_platform.py',
         'scripts/de25_owner_image.py', 'scripts/de25_boot_contract.py',
-        'scripts/de25_first_boot.py',
+        'scripts/de25_first_boot.py', 'scripts/de25_pr_bl31_fix.py',
+        'scripts/de25_sdm_diagnostic.py',
     )],
     # This separate headless image needs a DE25 serial/SSH boot check. It is
     # never installed as a DE10 kit software bundle or native-integration image.
