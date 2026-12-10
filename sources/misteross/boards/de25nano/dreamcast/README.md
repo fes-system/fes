@@ -717,7 +717,9 @@ The managed `project`, `synth` and `build` actions also support
 `--wet-wip-profile de25-wet-wip-v1`. This selects the fixed 200 MHz SH-4 and
 100 MHz Holly combination with seed 4, native wet AICA and board wave SDRAM,
 the explicit MMU and instruction-cache RAM, the streaming and Gouraud samplers,
-and the stock AICA trace. Do not combine it with individual design selectors.
+and the stock AICA trace. Quartus synthesizes this profile for area and uses
+maximum placement effort with the high-performance fitter. Do not combine the
+profile with individual design selectors.
 The profile has its own build identity and does not change ordinary `--wip`.
 Only `build` can export a private WIP package. It runs the existing managed
 source, timing, async input, reset and HDMI reviews, plus fitted wet mixer

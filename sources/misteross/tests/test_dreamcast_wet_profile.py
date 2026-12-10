@@ -89,6 +89,7 @@ class DreamcastWetProfileTests(unittest.TestCase):
         self.assertEqual(baseline["source_inputs"], fixed["source_inputs"])
         self.assertEqual(baseline["parameters"] | {
             managed.WET_WIP_KEY: managed.WET_WIP_PROFILE,
+            "optimization_technique": "AREA",
             "dreamcast_hps_io_compatibility": managed.signoff.wet_hps_compat.POLICY,
             DREAMCAST_WET_REVIEW_ROLE_KEY: DREAMCAST_WET_REVIEW_ROLE_V1,
         }, fixed["parameters"])
@@ -104,7 +105,8 @@ class DreamcastWetProfileTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no fitted package admission"):
             managed.package_manifest(request, None, wip=True, live_video=True)
         self.assertTrue(managed.signoff.record_audio(fixed))
-        for key in (managed.WET_WIP_KEY, "seed", "sh4_mmu_cam_storage", "dreamcast_audio", "linux_dma"):
+        for key in (managed.WET_WIP_KEY, "seed", "optimization_technique", "sh4_mmu_cam_storage",
+                    "dreamcast_audio", "linux_dma"):
             changed = fixed | {"parameters": fixed["parameters"] | {key: "unexpected"}}
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, "unknown .*selection|unknown fixed"):
                 managed.signoff.record_audio(changed)

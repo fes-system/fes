@@ -23,6 +23,7 @@ POLICY = 'de25-dreamcast-sidecar-signoff-v11'
 RECIPE = 'boards/de25nano/dreamcast/managed.py'
 WET_WIP_KEY = 'dreamcast_wet_wip_profile'
 WET_WIP_PROFILE = 'de25-wet-wip-v1'
+WET_OPTIMIZATION_TECHNIQUE = 'AREA'
 WET_WIP_SEED = 4
 GUEST = 'dreamcast_guest|'
 CAL = GUEST + 'calibration|'
@@ -1078,6 +1079,7 @@ def record_wet_profile(record):
         return False
     selected = {
         WET_WIP_KEY: WET_WIP_PROFILE, 'seed': WET_WIP_SEED, 'cpu_clock_hz': 200_000_000,
+        'optimization_technique': WET_OPTIMIZATION_TECHNIQUE,
         'dreamcast_hps_io_compatibility': wet_hps_compat.POLICY,
         'holly_clock_hz': 100_000_000, 'dreamcast_aica_wet_dsp': 'experimental-g2-wet-v1',
         'dreamcast_aica_wave_service': 'experimental-open-dma-v1',

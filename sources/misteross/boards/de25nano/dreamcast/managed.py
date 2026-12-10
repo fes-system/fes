@@ -243,6 +243,7 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
         # The native PFG executable is additional Dreamcast evidence only.
         fields["tools"]["pfg_native"] = pfg_native_identity
         fields["parameters"][WET_WIP_KEY] = wet_wip_profile
+        fields["parameters"]["optimization_technique"] = signoff.WET_OPTIMIZATION_TECHNIQUE
         fields["parameters"]["dreamcast_hps_io_compatibility"] = signoff.wet_hps_compat.POLICY
         fields["parameters"][DREAMCAST_WET_REVIEW_ROLE_KEY] = DREAMCAST_WET_REVIEW_ROLE_V1
     return encode_build_record(with_identities(fields, root=ROOT, policy=DESIGN_V2))
@@ -947,6 +948,8 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
                                   "foreach dc_reset_chain {dreamcast_guest|fabric_reset dreamcast_guest|calibration_reset}")
     (local / "clocks.sdc").write_text(clocks)
     assignments.append(f'set_global_assignment -name OPTIMIZATION_MODE "{OPTIMIZATION_MODE}"')
+    if wet_wip_profile is not None:
+        assignments.append(f"set_global_assignment -name OPTIMIZATION_TECHNIQUE {signoff.WET_OPTIMIZATION_TECHNIQUE}")
     assignments.append(f"set_global_assignment -name FITTER_DENSITY_PACKING_EFFORT {FITTER_DENSITY_PACKING_EFFORT}")
     assignments.append("set_global_assignment -name SDC_FILE dreamcast/clocks.sdc")
     # Keep both calibration synchronizer stages intact. In a dense fit
