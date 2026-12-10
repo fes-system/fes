@@ -63,7 +63,7 @@ func TestCatalogPreflightDoesNotPruneWhenSpaceIsSufficient(t *testing.T) {
 	removed := 0
 	f.manager.removeAll = func(path string) error { removed++; return os.RemoveAll(path) }
 	f.set(21, "live catalog")
-	if err := f.manager.ensureCopySpace(0, catalogSpaceMargin, "catalog checkpoint"); err != nil {
+	if err := f.manager.ensureCheckpointSpace(); err != nil {
 		t.Fatal(err)
 	}
 	if removed != 0 || len(transitionIDs(t, f.manager)) != 6 {
@@ -287,16 +287,50 @@ func TestCatalogRecoverStillRequiresJournalWhenApplyDidNotRefuseIt(t *testing.T)
 	}
 }
 
-func TestCatalogRestoreOnlyNeedsItsTwoCopiesPlusSmallMargin(t *testing.T) {
+func TestCatalogRecoveryRestoreReclaimsSpaceButIsNeverRefused(t *testing.T) {
 	f := newCatalogFixture(t)
-	f.set(21, strings.Repeat("L", 1000))
-	// 1000 live + 1000 snapshot + 8 MiB restore margin fits; the 64 MiB
-	// checkpoint margin would have refused a recovery that can succeed.
-	f.manager.freeBytes = func(string) (uint64, error) { return uint64(2000 + catalogRestoreMargin), nil }
-	if err := f.manager.ensureCopySpace(1000, catalogRestoreMargin, "catalog recovery restore"); err != nil {
-		t.Fatalf("restore refused although both copies fit: %v", err)
+	f.set(21, "original catalog")
+	op := f.operation("a", testCandidateID)
+	if err := f.manager.Apply(context.Background(), op, op.Previous); err != nil {
+		t.Fatal(err)
 	}
-	if err := f.manager.ensureCopySpace(1000, catalogSpaceMargin, "catalog checkpoint"); !errors.Is(err, ErrInsufficientSpace) {
-		t.Fatalf("checkpoint margin not enforced: %v", err)
+	f.set(21, "catalog written by the failed candidate")
+	for i := 1; i <= 8; i++ {
+		writeRetentionRecord(t, f.manager, uint64(100+i), retentionID(i), retentionID(900), 21, "")
+	}
+	// Far too little room, but a restore is attempted anyway after pruning.
+	f.manager.freeBytes = func(string) (uint64, error) { return 4096, nil }
+	f.recovering(op)
+	if err := f.manager.Recover(context.Background(), op, op.Previous); err != nil {
+		t.Fatalf("recovery refused for space: %v", err)
+	}
+	if f.restores != 1 || string(f.live()) != "original catalog" {
+		t.Fatalf("catalog not restored: restores=%d live=%q", f.restores, f.live())
+	}
+	if got := transitionIDs(t, f.manager); len(got) > catalogTransitionRetention+1 {
+		t.Fatalf("restore did not reclaim stale transitions: %d remain", len(got))
+	}
+}
+
+func TestCatalogJournalWriteFailureLeavesNoUnpublishedDirectory(t *testing.T) {
+	f := newCatalogFixture(t)
+	writeStaleTransitions(t, f.manager, 8)
+	f.set(21, "live catalog")
+	// Fails after the operation directory exists, like a real ENOSPC in
+	// CreateTemp, Write or Sync.
+	f.manager.beforeJournalWrite = func() error { return enospc() }
+	op := f.operation("a", testCandidateID)
+	if err := f.manager.Apply(context.Background(), op, op.Previous); !errors.Is(err, syscall.ENOSPC) {
+		t.Fatalf("Apply error = %v, want ENOSPC", err)
+	}
+	if _, err := os.Lstat(f.manager.opRoot(op.ID)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("unpublished operation directory left behind: %v", err)
+	}
+	records, err := f.manager.records()
+	if err != nil {
+		t.Fatalf("journal unreadable after a failed journal write: %v", err)
+	}
+	if len(records) > catalogTransitionRetention {
+		t.Fatalf("retry could not prune with the journal intact: %d records", len(records))
 	}
 }

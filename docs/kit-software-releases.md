@@ -486,24 +486,26 @@ atomically moved outside the journal. A pruning error is logged and does not
 fail activation. Existing snapshots on a kit, including CBL, are first
 eligible for pruning after the next catalog transition, successful or not,
 with this supervisor installed. The retained catalogs are not automatically
-merged into a later catalog.
+merged into a later catalog. Offline helper commands require the host to be
+stopped and are not an online backup API.
 
 Every checkpoint is a full copy of the live catalog (about 178 MB on CBL), and
-the data partition is small. Before it copies a checkpoint or stages a restore,
-the supervisor checks the free space on that partition against the live catalog
-size plus a 64 MiB margin (a restore needs its two copies plus only 8 MiB, so
-recovery is not refused when it can still succeed). If it is short, it applies
-the retention above and checks again. If it is still short, the transition fails early with
-`insufficient space for catalog checkpoint: need N bytes free, have M after
-pruning old catalog transitions`, before the checkpoint, any restore, or any
-slot change. The small journal record is written first, so the normal recovery
-path restores nothing and keeps the running software. If even that record hits
-ENOSPC, the supervisor prunes and retries once; if it still cannot be written,
-nothing has touched the catalog, and recovery in the same process proceeds
-without a journal for that operation. Snapshots needed for rollback are never
-pruned to make room. A partition full of rollback evidence therefore refuses
-activation instead of discarding it. Offline helper commands require the host to be stopped and are
-not an online backup API.
+the data partition is small. Before it copies a checkpoint, the supervisor
+checks the free space on that partition against the live catalog size plus a
+64 MiB margin. If it is short, it applies the retention above and checks again.
+If it is still short, the transition fails early with `insufficient space for
+catalog checkpoint: need N bytes free, have M after pruning old catalog
+transitions`, before the checkpoint, any restore, or any slot change. The small
+journal record is written first, so the normal recovery path restores nothing
+and keeps the running software. If even that record hits ENOSPC, the
+supervisor removes the unpublished operation directory, prunes and retries
+once. If it still cannot be written, nothing has touched the catalog, and
+recovery in the same process proceeds without a journal for that operation.
+A restore (rollback or recovery) applies retention when its copies might not
+fit, but is never refused for space, because a refused recovery leaves the
+kit blocked. Snapshots needed for rollback are never pruned to make room. A
+partition full of rollback evidence therefore refuses a new activation instead
+of discarding them.
 
 The transition hook is part of the OS-owned supervisor. A userspace bundle alone
 cannot add it to an older image. Install and qualify an image containing the
