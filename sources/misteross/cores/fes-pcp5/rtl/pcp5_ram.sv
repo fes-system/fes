@@ -419,7 +419,7 @@ module pcp5_ram #(
     logic [$clog2(WB_CAP+1)-1:0] waiting_count;
     always_comb begin
         waiting_count = '0;
-        for (int n = 0; n < WB_CAP; n++) waiting_count += waiting[n];
+        for (int n = 0; n < WB_CAP; n++) waiting_count += $bits(waiting_count)'(waiting[n]);
     end
     function automatic logic [3:0] dwords_of(input logic [15:0] be);
         return {|be[15:12], |be[11:8], |be[7:4], |be[3:0]};
