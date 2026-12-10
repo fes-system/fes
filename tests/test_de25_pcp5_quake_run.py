@@ -50,7 +50,7 @@ class Fixture(unittest.TestCase):
             self.enterContext(mock.patch.object(run, name, value))
 
     def args(self, **changes):
-        values = dict(dry_run=False, evidence=self.tmp / "evidence", head=HEAD, sound_on=False, demo="demo1", keep_installed=False,
+        values = dict(dry_run=False, evidence=self.tmp / "evidence", head=HEAD, branch="claude/pcp5-kit-1way", sound_on=False, demo="demo1", keep_installed=False,
                       package=Path("/x/" + PACKAGE_ID + ".fcore"), package_sha256="p" * 64, drives=self.tmp,
                       restore_tool=ROOT / "scripts/de25_restore.py", fogcast_source=self.tmp / "FogCast",
                       **{name: default for name, (default, _, _) in run.WAITS.items()})
@@ -111,7 +111,7 @@ class Ledger(Fixture):
         session = self.session()
         self.assertEqual(self.execute(session), 0)
         claim, free = self.headings()[-2:]
-        self.assertIn("KIT D25 IN USE (de25-j8g) — owner Claude pcp5 session, branch claude/pcp5-kit, head " + HEAD, claim)
+        self.assertIn("KIT D25 IN USE (de25-j8g) — owner Claude pcp5 session, branch claude/pcp5-kit-1way, head " + HEAD, claim)
         for words in ("core-only diagnostic", "not issue #40 qualification", "no kit-software install",
                       "no image or boot-config change", "evidence " + str(self.tmp / "evidence")):
             self.assertIn(words, claim)
@@ -152,6 +152,7 @@ class Ledger(Fixture):
         self.assertLess(session.calls.index("final_stop"), session.calls.index("settle"))
         last = self.headings()[-1]
         self.assertIn("KIT D25 RESTORE_INCOMPLETE", last)
+        self.assertIn("branch claude/pcp5-kit-1way, head " + HEAD, last)
         self.assertIn("after_lease_free", last)
         self.assertIn("launch broke", last)
         self.assertEqual(sum("IN USE" in line for line in self.headings()), 1)
@@ -314,7 +315,10 @@ class Preflight(Fixture):
                 self.preflight(package)
         package = self.package()
         for reason, changes in (("digest", {"package_sha256": "0" * 64}), ("short head", {"head": HEAD[:12]}),
-                                ("demo wait", {"demo_wait": 5000}), ("boot wait", {"boot_wait": 0})):
+                                ("demo wait", {"demo_wait": 5000}), ("boot wait", {"boot_wait": 0}),
+                                ("empty branch", {"branch": ""}), ("branch with a space", {"branch": "claude/pcp5 kit"}),
+                                ("branch with a newline", {"branch": "claude/pcp5-kit\n## KIT D25 FREE"}),
+                                ("branch with ..", {"branch": "claude/../main"})):
             session = run.Session(self.args(dry_run=True, package=package, **{"package_sha256": run.sha256(package), **changes}))
             with self.subTest(reason), self.assertRaises(run.Abort), quiet():
                 session.preflight()
