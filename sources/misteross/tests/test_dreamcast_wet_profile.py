@@ -321,6 +321,7 @@ class DreamcastWetProfileTests(unittest.TestCase):
                 self.assertTrue(make_record.call_args.kwargs["mmu_cam_m20k"])
                 self.assertTrue(stage.call_args.kwargs["mmu_cam_m20k"])
                 self.assertIsNone(stage.call_args.kwargs["package_build_id"])
+                self.assertIs(scanout.generate.call_args.kwargs["wet_audio_ref"], True)
                 self.assertEqual(stage.call_args.kwargs["gapc_build_id"], managed.build_identity(record))
                 self.assertEqual(stage.call_args.kwargs["holly_gouraud_build_id"],
                                  managed.build_identity(record) if gouraud else None)

@@ -569,6 +569,13 @@ the clock/PLL, constraints and observed-domain RTL remain bound. This route
 does not fit, assemble, run timing signoff, or export a package. A fitted
 private diagnostic needs separate timing evidence and qualification.
 
+Managed GPJ1 staging uses the fixed HPS-first profile's video and audio PLL
+locations and routes the existing 50 MHz audio reference from `CLOCK1_50`.
+It verifies both generated clock connections and the matching reference
+constraint. This does not select wet AICA or change the 200/100 MHz machine
+clocks. The assembled HPS I/O hash must still match the running boot profile
+before considering a kit load.
+
 `make gapc-hps` builds the separate GPJ1 reader for Linux on the HPS.
 On an independently admitted fitted diagnostic image, `gapc-hps` emits raw CSV for up
 to 60 seconds with a 5 ms delay between polls. It takes the nonblocking
