@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -1188,16 +1189,84 @@ def producer_tests(paths):
     return {'families': sorted(families), 'modules': sorted(modules)}
 
 
+def widen_producer_tests(merged, other):
+    """Union of two producer selections; 'all' if either is 'all', None ignored."""
+    if merged == 'all' or other == 'all':
+        return 'all'
+    if merged is None:
+        return other
+    if other is None:
+        return merged
+    return {'families': sorted(set(merged['families']) | set(other['families'])),
+            'modules': sorted(set(merged['modules']) | set(other['modules']))}
+
+
+def skew_plan(merged, skew_paths, tested_head):
+    """Narrow a merged pull request's plan to what main's later changes touch.
+
+    The pull request's own CI already passed every lane in `merged` at
+    `tested_head`. Main then moved by `skew_paths` (main's changes since its
+    merge base with that head), and each of those changes ran its own push CI.
+    The merged result can only differ from what either run tested where both
+    reach the same lane, so a lane reruns when both plans select it, and a core
+    simulation when both select that core. No skew reruns nothing; nightly still
+    covers everything.
+    """
+    other = plan(skew_paths)
+    lanes = {lane: merged['lanes'][lane] and other['lanes'][lane] for lane in LANES}
+    cores = sorted(set(merged['cores']) & set(other['cores']))
+    if not lanes['fpga']:
+        cores = []
+    modes = dict(merged['test_modes'])
+    if not lanes['parent']:
+        modes['video'] = modes['media'] = False
+    if not lanes['host']:
+        modes['full_race'] = False
+    validate_test_modes(modes, lanes)
+    widened = {}
+    if 'producer_tests' in merged:
+        # Main's later changes can reach producer suites the merged pull
+        # request did not run; the rerun must cover both.
+        widened['producer_tests'] = widen_producer_tests(merged['producer_tests'],
+                                                         other.get('producer_tests'))
+    return {**merged, **widened, 'lanes': lanes,
+            'skipped': [lane for lane in LANES if not lanes[lane]],
+            'cores': cores, 'test_modes': modes,
+            'skew': {'tested_head': tested_head, 'paths': sorted(set(skew_paths))},
+            'reasons': merged['reasons'] + [
+                f'merged after passing CI at {tested_head}; rerunning only lanes and cores '
+                f'that main\'s {len(set(skew_paths))} later path(s) also reach']}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--base', required=True)
     parser.add_argument('--head', default='HEAD')
     parser.add_argument('--root', type=Path, default=Path.cwd())
     parser.add_argument('--output', type=Path)
+    parser.add_argument('--tested-head',
+                        help='pull request head whose CI passed before this push merged it')
+    parser.add_argument('--no-simulations', action='store_true',
+                        help='select no core simulations (pushes to main; nightly qualification gates production)')
     args = parser.parse_args()
     # A new branch's all-zero before SHA has no ancestor: run every lane.
-    result = plan(['<new-branch>'] if set(args.base) == {'0'} else
+    new_branch = set(args.base) == {'0'}
+    result = plan(['<new-branch>'] if new_branch else
                   changed_paths(args.root, args.base, args.head))
+    if args.tested_head and not new_branch:
+        # Main's changes since the tested head forked from it.
+        try:
+            result = skew_plan(result, changed_paths(args.root, args.tested_head, args.base),
+                               args.tested_head)
+        except Exception as error:  # narrowing is an optimisation; never fail the push
+            print(f'push runs its full plan: skew narrowing against tested head '
+                  f'{args.tested_head} failed: {error!r}', file=sys.stderr)
+    if args.no_simulations and result['cores']:
+        # Deano, 2026-12-10: core sims gate the pull request and production
+        # (nightly qualification needs each family's full suite), not main.
+        result = {**result, 'cores': [], 'reasons': result['reasons'] + [
+            'push to main: core simulations ran on the pull request; nightly covers '
+            + ', '.join(result['cores'])]}
     encoded = json.dumps(result, indent=2)
     if args.output:
         args.output.write_text(encoded + '\n')
