@@ -448,12 +448,21 @@ class ParentAffectedTests(unittest.TestCase):
         assigned = set().union(*policy.GROUPS.values())
         reviewed = lambda tests: {test for test in tests if test.split('.')[0] in assigned}
         self.assertLess(2 * len(reviewed(room['selected'])), len(reviewed(full['selected'])))
-        unassigned = set(full['selected']) - reviewed(full['selected'])
+        platform = lambda tests: {test for test in tests
+                                  if test.split('.')[0] in policy.PLATFORM_MODULES}
+        unassigned = set(full['selected']) - reviewed(full['selected']) - platform(full['selected'])
         self.assertLessEqual(unassigned, set(room['selected']))
         self.assertTrue(any('test_parent_affected.' in test for test in room['selected']))
         self.assertEqual(plan(['<new-branch>'])['selected'], full['selected'])
         receipt = plan(['tests/test_receipt.py'])
-        self.assertEqual(receipt['selected'], room['selected'])
+        # A Tenfoot-only room change keeps only the platform suites that
+        # compile TamaGo (the room reaches it); any other change keeps them all,
+        # as it does every unassigned module.
+        self.assertEqual({test.split('.')[0] for test in platform(room['selected'])},
+                         policy.TAMAGO_GO_MODULES)
+        self.assertEqual(platform(receipt['selected']), platform(full['selected']))
+        self.assertEqual(set(receipt['selected']) - platform(receipt['selected']),
+                         set(room['selected']) - platform(room['selected']))
         appliance = plan(['scripts/appliance.py'])
         self.assertTrue(any('test_appliance.' in test for test in appliance['selected']))
         self.assertFalse(any('test_core_build.' in test for test in appliance['selected']))
@@ -467,6 +476,64 @@ class ParentAffectedTests(unittest.TestCase):
         self.assertTrue(all(test.split('.')[0] in policy.DOCUMENTATION_MODULES for test in extra))
         self.assertEqual(sorted(mixed['selected'] + mixed['omitted']),
                          sorted(full['selected'] + full['omitted']))
+
+    def test_platform_suites_follow_tenfoot_only_changes(self):
+        everything = policy.PLATFORM_MODULES
+        host_only = 'sources/FogCast/internal/httpapi/server.go'
+        tamago = 'sources/FogCast/ui/tenfoot/app.go'
+        self.assertEqual(policy.platform_modules(None), everything)
+        self.assertEqual(policy.platform_modules([]), everything)
+        self.assertEqual(policy.platform_modules([host_only]), frozenset())
+        # Top-level guides do not widen a Tenfoot change; FogCast guides are
+        # documentation, not TamaGo inputs.
+        self.assertEqual(policy.platform_modules(
+            [host_only, 'docs/development.md', 'sources/FogCast/docs/ARCHITECTURE.md']), frozenset())
+        self.assertEqual(policy.platform_modules([tamago]), policy.TAMAGO_GO_MODULES)
+        self.assertLess(policy.TAMAGO_GO_MODULES, everything)
+        for other in ('scripts/build.py', 'platform/embedded/nano/launcher.md',
+                      'sources/misteross/cores/fes-zx81/rtl/top.v', 'sources/FogCastOther/x.go',
+                      'sources/libmister-runtime/src/runtime.cpp'):
+            with self.subTest(other=other):
+                self.assertEqual(policy.platform_modules([host_only, other]), everything)
+        available = ['test_nano_cold', 'test_nano_source_retirement', 'test_new_unassigned']
+        groups = policy.select_groups([host_only])
+        self.assertEqual(policy.selected_modules(groups, available, [host_only]),
+                         policy.selected_modules(groups, [], [host_only]) | {'test_new_unassigned'})
+        self.assertIn('test_nano_source_retirement',
+                      policy.selected_modules(policy.select_groups([tamago]), available, [tamago]))
+        self.assertNotIn('test_nano_cold',
+                         policy.selected_modules(policy.select_groups([tamago]), available, [tamago]))
+
+    def test_platform_suites_are_filtered_like_reviewed_groups(self):
+        suite = unittest.TestSuite([case('test_nano_cold', fail=True), case('test_new_unassigned')])
+        kept, selected, omitted = parent_tests.filter_suite(suite, modules={'test_policy'})
+        self.assertEqual(len(selected), 1)
+        self.assertIn('test_new_unassigned', selected[0])
+        self.assertIn('test_nano_cold', omitted[0])
+
+    def test_tenfoot_video_runs_publication_without_producer_evidence(self):
+        suite = unittest.TestSuite([
+            case('test_factory_video_parts', 'RealProducerEvidenceTests', fail=True),
+            case('test_factory_video_parts', 'STProducerEvidenceTests', fail=True),
+            case('test_factory_video_parts', 'VideoIndexTests'),
+            case('test_factory_video_publication', 'FactoryVideoPublicationTests')])
+        def plan(paths):
+            with patch.object(parent_tests.unittest.defaultTestLoader, 'discover', return_value=suite), \
+                    contextlib.redirect_stdout(io.StringIO()) as output:
+                parent_tests.main(['--plan-only', '--video', 'true', '--media', 'false',
+                                   '--paths-json', json.dumps(paths)])
+            return json.loads(output.getvalue())
+        tenfoot = plan(['sources/FogCast/catalog/store.go', 'docs/development.md'])
+        self.assertTrue(tenfoot['video'])
+        self.assertFalse(tenfoot['video_producer'])
+        self.assertFalse(any('ProducerEvidence' in test for test in tenfoot['selected']))
+        self.assertTrue(any('FactoryVideoPublicationTests' in test for test in tenfoot['selected']))
+        for producer in ('scripts/factory_video_parts.py', 'sources/misteross/scripts/video_parts.py',
+                         'sources/misteross/cores/fes-coleco/rtl/x.v', 'unknown-root/file'):
+            with self.subTest(producer=producer):
+                report = plan(['sources/FogCast/catalog/store.go', producer])
+                self.assertTrue(report['video_producer'])
+                self.assertTrue(any('RealProducerEvidenceTests' in test for test in report['selected']))
 
     def test_malformed_path_payload_is_rejected(self):
         for payload in ('null', '{}', '[1]', 'broken'):
