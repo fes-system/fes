@@ -14,6 +14,38 @@ RESTORE_MARKER = 'RESTORE_TOOL="$FES_SOURCE/scripts/de25_restore.py"'
 
 
 class De25CoreRestoreTests(unittest.TestCase):
+    def test_pc386_smoke_prefers_policy_checkout_then_falls_back_to_retained_source(self) -> None:
+        source = DRIVER.read_text()
+        selection = next(line for line in source.splitlines() if line.startswith("PC386_SMOKE="))
+        self.assertIn('python3 "$PC386_SMOKE" --preflight', source)
+
+        with tempfile.TemporaryDirectory(prefix="fes-de25-smoke-selection-") as temporary:
+            root = Path(temporary)
+            policy_dir = root / "policy/scripts/powerboat"
+            policy_dir.mkdir(parents=True)
+            policy_smoke = root / "policy/scripts/de25_pc386_smoke.py"
+            policy_smoke.write_text("# policy smoke adapter\n")
+            fes_source = root / "retained"
+            old_smoke = fes_source / "scripts/de25_pc386_smoke.py"
+            old_smoke.parent.mkdir(parents=True)
+            old_smoke.write_text("# retained smoke adapter\n")
+            script = (
+                'set -euo pipefail\nPOLICY_DIR="$1"\nFES_SOURCE="$2"\n'
+                + selection
+                + '\nprintf "%s\\n" "$PC386_SMOKE"\n'
+            )
+
+            def selected_smoke() -> Path:
+                result = subprocess.run(
+                    ["bash", "-c", script, "select-smoke", str(policy_dir), str(fes_source)],
+                    check=True, capture_output=True, text=True,
+                )
+                return Path(result.stdout.strip())
+
+            self.assertEqual(selected_smoke().resolve(), policy_smoke.resolve())
+            policy_smoke.unlink()
+            self.assertEqual(selected_smoke().resolve(), old_smoke.resolve())
+
     def test_exact_head_runner_rejects_measurement_before_preflight(self) -> None:
         for flag in ("FES_DE25_QUAKE_PAIR", "FES_DE25_QUAKE_CONSOLE_TIMING"):
             with self.subTest(flag=flag), tempfile.TemporaryDirectory() as temporary:
@@ -57,6 +89,8 @@ class De25CoreRestoreTests(unittest.TestCase):
                     'FES_SOURCE="$D/source"',
                     'ROOT="$D"',
                     'BASE="$D/baseline.json"',
+                    'KIT_ID=de25-j8g',
+                    'SERIAL=TRWU8J8G',
                     'PR=2246',
                     'HEAD=0123456789abcdef',
                     'PASS=1',
@@ -122,7 +156,7 @@ class De25CoreRestoreTests(unittest.TestCase):
         self.assertIn("KIT D25 RESTORE_INCOMPLETE", ledger)
         self.assertIn("DE25 restore verification failed", log)
         self.assertNotIn("capture", log)
-        self.assertNotIn("restore verified; J8G released FREE", log)
+        self.assertNotIn("restore verified; TRWU8J8G released FREE", log)
         self.assertEqual(verdict, "FAIL\n")
 
     def test_successful_verification_and_visible_menu_release_kit(self) -> None:
