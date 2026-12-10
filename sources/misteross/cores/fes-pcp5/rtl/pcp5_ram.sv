@@ -417,8 +417,8 @@ module pcp5_ram #(
         return {|be[15:12], |be[11:8], |be[7:4], |be[3:0]};
     endfunction
     // The dword at a load's offset, and the next one when it is misaligned.
-    function automatic logic [3:0] load_dwords(input logic [3:0] offset);
-        return (4'b0001 << offset[3:2]) | (offset[1:0] != 0 ? 4'b0010 << offset[3:2] : 4'b0000);
+    function automatic logic [3:0] load_dwords(input logic [3:0] at);
+        return (4'b0001 << at[3:2]) | (at[1:0] != 0 ? 4'b0010 << at[3:2] : 4'b0000);
     endfunction
     function automatic logic pending_at(input logic [27:0] line, input logic [3:0] dwords);
         return (state == SEND_WRITE && bus_line == line && |(dwords_of(bus_be) & dwords)) ||
