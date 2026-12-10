@@ -1427,6 +1427,25 @@ class PushSkewTests(unittest.TestCase):
         self.assertEqual(result['test_modes'], merged['test_modes'])
 
 
+    def test_producer_tests_widen_for_cores_main_changed_later(self):
+        shared = 'sources/misteross/cores/fes-common/rtl/fes_audio_i2s.v'
+        merged = plan([self.ZX81])
+        self.assertEqual(merged['producer_tests'], {'families': ['zx81'], 'modules': []})
+        # Main later changed another core: the fpga lane reruns, so c64's suites join zx81's.
+        result = skew_plan(merged, [self.C64], 'a' * 40)
+        self.assertTrue(result['lanes']['fpga'])
+        self.assertEqual(result['producer_tests'], {'families': ['c64', 'zx81'], 'modules': []})
+        # Main later changed shared RTL: every producer suite runs.
+        result = skew_plan(merged, [shared], 'a' * 40)
+        self.assertTrue(result['lanes']['fpga'])
+        self.assertEqual(result['producer_tests'], 'all')
+        # Main later changed nothing in the fpga lane: the merged selection stays.
+        result = skew_plan(merged, [self.TENFOOT], 'a' * 40)
+        self.assertEqual(result['producer_tests'], {'families': ['zx81'], 'modules': []})
+        # The merged pull request already ran every suite: stays 'all'.
+        result = skew_plan(plan([shared]), [self.C64], 'a' * 40)
+        self.assertEqual(result['producer_tests'], 'all')
+
     def test_skew_exception_falls_back_to_the_full_push_plan(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)

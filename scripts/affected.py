@@ -1189,6 +1189,18 @@ def producer_tests(paths):
     return {'families': sorted(families), 'modules': sorted(modules)}
 
 
+def widen_producer_tests(merged, other):
+    """Union of two producer selections; 'all' if either is 'all', None ignored."""
+    if merged == 'all' or other == 'all':
+        return 'all'
+    if merged is None:
+        return other
+    if other is None:
+        return merged
+    return {'families': sorted(set(merged['families']) | set(other['families'])),
+            'modules': sorted(set(merged['modules']) | set(other['modules']))}
+
+
 def skew_plan(merged, skew_paths, tested_head):
     """Narrow a merged pull request's plan to what main's later changes touch.
 
@@ -1211,7 +1223,13 @@ def skew_plan(merged, skew_paths, tested_head):
     if not lanes['host']:
         modes['full_race'] = False
     validate_test_modes(modes, lanes)
-    return {**merged, 'lanes': lanes,
+    widened = {}
+    if 'producer_tests' in merged:
+        # Main's later changes can reach producer suites the merged pull
+        # request did not run; the rerun must cover both.
+        widened['producer_tests'] = widen_producer_tests(merged['producer_tests'],
+                                                         other.get('producer_tests'))
+    return {**merged, **widened, 'lanes': lanes,
             'skipped': [lane for lane in LANES if not lanes[lane]],
             'cores': cores, 'test_modes': modes,
             'skew': {'tested_head': tested_head, 'paths': sorted(set(skew_paths))},
