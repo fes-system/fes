@@ -2,50 +2,7 @@
 
 ## Shared kits and Powerboat (READ FIRST)
 
-Outside agent sessions have ignored these rules. Obey them.
-
-1. MUST claim the kit before you touch it, and log the result when you
-   finish. There is no separate Powerboat host claim. Record owner, PR,
-   and start time in that kit's Powerboat status file:
-   `~/kit-status/kitA-STATUS.md`, `kitB-STATUS.md`, or
-   `de25-TRWU8J8G-STATUS.md` for Kit D25. That
-   log is the single source of truth. NEVER take a kit that is leased or
-   claimed by someone else. NEVER use a Slack reservation, and NEVER
-   require a person to be present.
-2. Kits A and B are both designated test kits. They are interchangeable.
-   DE25 changes use Kit D25 (`de25-j8g`, serial `TRWU8J8G`); never route
-   them to A/B or route DE10 work to D25.
-3. When a task installs a bundle, install that PR bundle on the kit's
-   running image. A core-only run that does not change the bundle does not
-   install one. Software goes before the image: before an image change,
-   activate a bundle the new image accepts (`fes-update` refuses an image
-   whose menu interfaces the selected bundle lacks). After use, restore the
-   designated baseline image and bundle the status file names, and log that
-   restore. Activating the baseline bundle does not change the booted image.
-   If the booted image is not the named baseline, first activate the
-   baseline bundle if the running image accepts it, then restore that image
-   and verify the boot; otherwise restore and verify the image, then
-   activate the baseline bundle. Verify the active bundle before logging the
-   kit restored. Confirm the kit is idle and lease-free before you release
-   it.
-4. MUST keep Kit B's `u-boot.txt` line `usb-storage.quirks=152d:0583:i`.
-5. Destructive actions need Deano's explicit OK: reimage, an image or
-   boot-config change, killing other people's processes, and closing PRs.
-6. These stay pre-approved: deleting old images (keep the running image
-   and the previous one), SD reburn, and bundle install-then-restore.
-   Never delete a factory or known-good rollback image. Before an SD
-   reburn, verify the device path is that kit's SD card.
-7. NEVER use broad `pkill` or `killall` patterns on Powerboat (for example
-   `pkill -f run.sh`). Kill only PIDs you started. Give your scripts
-   distinctive names.
-8. NEVER run interactive OAuth or browser logins on Powerboat. Its harness
-   `BROWSER` setting makes `xdg-open` loop and fork-bomb the host.
-
-Firmware, ROMs, media and software may be placed on either kit. Use the
-applicable kit lease and supported install, activation or media-delivery path;
-these rules do not require keeping those artifacts on a host or Powerboat.
-
-GPU jobs follow the [Shared GPUs](../AGENTS.md#shared-gpus) section.
+The checklist is [Shared kits and Powerboat](ops/shared-kits-and-powerboat.md). Kits of one type are equivalent: DE10 kits A and B, DE25 kits J8G and CBL. One job per kit. Never substitute across types.
 
 ## Development host protocol
 
@@ -107,18 +64,18 @@ automatically. This post-use bundle step is that explicit activation. It
 is not a file-swap restore, and it does not cancel another owner's pending
 activation. The stable supervisor owns the complete service group.
 
-DE25 follows the same claim, lock, exact-head HIL, restore and recovery rules
-as A/B, with its serial-bound ledger and independent restore baseline in
-[the DE25 kit HIL guide](de25-kit-hil.md). Claim both
-`~/kit-status/de25-TRWU8J8G-STATUS.lock` and
-`~/kit-status/de25-TRWU8J8G-STATUS.md.lock`, append the standard `KIT D25 IN USE`
-record, and hold the locks through restore verification. Capture only through
-`/dev/v4l/by-id/fes-ms2109-hil`; the raw MS2109 device is prohibited. Release
-the kit only after runtime idle, lease-free state, image and bundle identity,
-and the recorded restore diff all pass. On restore failure, use only J8G's
-serial-by-id console and the documented serial-checked reboot/reimage path;
-never touch TRWU8CBL or ttyUSB0/ttyUSB1. Keep the D25 promotion timer enabled
-only after the first MENU+ZX81 baseline promotion passes cleanly.
+Each DE25 kit follows the same claim, lock, exact-head HIL, restore and recovery rules
+as A/B, with its own serial-bound ledger and restore baseline in
+[the DE25 kit HIL guide](de25-kit-hil.md). Claim that kit's
+`~/kit-status/de25-<SERIAL>-STATUS.lock` and
+`~/kit-status/de25-<SERIAL>-STATUS.md.lock`, append the in-use record,
+and hold the locks through restore verification. HDMI capture uses the shared
+switch, normally routed to CBL, through `/dev/v4l/by-id/fes-ms2109-hil`. The
+raw MS2109 device is prohibited. Release the kit only after runtime idle,
+lease-free state, image and bundle identity, and the recorded restore diff
+all pass. On restore failure, use that kit's own serial-by-id console and the
+documented serial-checked reboot/reimage path. Keep the J8G promotion timer
+enabled only after the first MENU+ZX81 baseline promotion passes cleanly.
 
 Host, agent and runtime revisions may differ when their advertised contracts are
 supported. Diagnostics pin the active bundle and base-image digests; sealed

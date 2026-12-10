@@ -696,10 +696,12 @@ class GpuLeaseTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 2, result.stderr)
         help_text = self.run_tool(GPU_RUN, ['--help'])
         self.assertEqual(help_text.returncode, 0, help_text.stderr)
-        self.assertIn('GPU_LEASE_MAX_PER_OWNER=2', help_text.stdout)
+        self.assertIn('unset means unlimited', help_text.stdout)
+        self.assertIn('not a standing limit', help_text.stdout)
+        self.assertNotIn('GPU_LEASE_MAX_PER_OWNER=2', help_text.stdout)
         self.assertIn('not a per-job pin', help_text.stdout)
         self.assertIn('outside the eligible sets', help_text.stdout)
-        self.assertIn('--owner lander', help_text.stdout)
+        self.assertNotIn('--owner lander', help_text.stdout)
         self.assertEqual(self.run_tool(GPU_STATUS, ['--help']).returncode, 0)
 
     def test_queue_is_first_come_first_served(self):
@@ -1506,7 +1508,7 @@ class GpuLeaseTests(unittest.TestCase):
             _out, err = proc.communicate(timeout=10)
             self.assertEqual(proc.returncode, 0, err)
 
-    def test_lander_phase_yields_to_another_owner_when_a_gpu_frees(self):
+    def test_lander_phase_waits_in_fifo_with_other_owners(self):
         env = self.env(GPU_LEASE_IDS='0', GPU_LEASE_MAX_PER_OWNER='2')
         m = self.marker
         order = self.root / 'order'
@@ -1521,12 +1523,12 @@ class GpuLeaseTests(unittest.TestCase):
         self.wait_for(lambda: any(item['pid'] == harness.pid for item in self.status(env)['queue']))
         queue = self.status(env)['queue']
         by_pid = {item['pid']: item for item in queue}
-        # The lander phase asked first, but it waits in the yielding queue.
+        # Lander asked first and stays ahead. No owner yields.
         self.assertLess(by_pid[second.pid]['ticket'], by_pid[harness.pid]['ticket'])
-        self.assertEqual([item['pid'] for item in queue], [harness.pid, second.pid])
-        self.assertTrue(by_pid[second.pid]['yields'])
+        self.assertEqual([item['pid'] for item in queue], [second.pid, harness.pid])
+        self.assertNotIn('yields', by_pid[second.pid])
         self.assertNotIn('yields', by_pid[harness.pid])
-        self.assertIn('owner=lander yields gpus=1', self.status(env, json_output=False))
+        self.assertNotIn('yields', self.status(env, json_output=False))
         # No pre-emption: the running phase keeps its GPU until it releases.
         time.sleep(0.3)
         self.assertFalse(order.exists())
@@ -1537,7 +1539,7 @@ class GpuLeaseTests(unittest.TestCase):
         _out, err = second.communicate(timeout=10)
         self.assertEqual(second.returncode, 0, err)
         self.assertEqual(order.read_text().splitlines(),
-                         ['harness', 'ACQUIRE 1 -> GRANT 0', 'RELEASE -> OK'])
+                         ['ACQUIRE 1 -> GRANT 0', 'RELEASE -> OK', 'harness'])
         m('a-exit').touch()
         _out, err = first.communicate(timeout=10)
         self.assertEqual(first.returncode, 0, err)

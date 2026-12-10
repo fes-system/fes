@@ -49,7 +49,12 @@ def de25_producer(paths: list[str], labels: list[str] | None = None) -> str | No
 
 
 def selected_kits(target: str | None) -> tuple[str, ...]:
-    """D25 work is D25-only; untargeted existing HIL remains B/A."""
+    """DE25 work stays on a DE25 kit; DE10 work stays on a DE10 kit.
+
+    The returned names are the historical dispatcher ids. Any kit of that
+    type can run the job; runners still hard-code one board until they take
+    a kit argument.
+    """
     return ("D25",) if target == "D25" else ("B", "A")
 
 
@@ -57,7 +62,12 @@ def recovery_write_allowed(expected_serial: str, observed_serial: str,
                            expected_target: str, observed_target: str,
                           device: str, expected_media_identity: str,
                           device_serial: str) -> bool:
-    """Gate a card write on independent board and removable-device identity."""
+    """Gate a J8G card write on that board's serial and media identity.
+
+    CBL is a separate DE25 kit. This guard stays bound to J8G until the
+    runner takes a kit argument, and it must not write a card that identifies
+    as CBL.
+    """
     return (expected_serial == "TRWU8J8G" and observed_serial == expected_serial
             and expected_target == "de25-j8g" and observed_target == expected_target
             and bool(device) and device.startswith("/dev/disk/by-id/")

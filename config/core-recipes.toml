@@ -1804,7 +1804,7 @@ package_dir_env = "FES_PCXT_DOS_PACKAGE_DIR"
 package_selection_env = "FES_PCXT_DOS_PACKAGE_SELECTION"
 quartus_role = "FreeDOS SDRAM floppy package producer"
 hil_check = "scripts/pcxt_dos_hil_acceptance.py"
-hil_kits = ["B", "A"]
+hil_kits = ["DE10"]
 
 [recipes.quartus]
 version = "Version 17.0.2 Build 602 07/19/2017 SJ Lite Edition"

@@ -288,7 +288,7 @@ class RecipeRegistryTest(unittest.TestCase):
         self.assertEqual(recipe.producer_arguments, ())
         self.assertEqual(dict(recipe.producer_options), {})
         self.assertEqual(recipe.hil_check, "scripts/pcxt_dos_hil_acceptance.py")
-        self.assertEqual(recipe.hil_kits, ("B", "A"))
+        self.assertEqual(recipe.hil_kits, ("DE10",))
         self.assertEqual(recipe.quartus["seeds"], [1, 2, 3])
 
     def test_atari_st_registered_producer_has_bounded_selection(self):
@@ -705,6 +705,22 @@ class RecipeDataTest(unittest.TestCase):
         document["recipes"][0]["gpu_router"] = "CUDA"
         self.assertEqual(self.load_document(document)[document["recipes"][0]["core_id"]].gpu_router,
                          "CUDA")
+        document["recipes"][0]["gpu_router"] = "Metal"
+        document["recipes"][0]["pnr"]["backend"] = "Metal"
+        loaded = self.load_document(document)[document["recipes"][0]["core_id"]]
+        self.assertEqual(loaded.gpu_router, "Metal")
+        self.assertEqual(loaded.pnr["backend"], "Metal")
+        document["recipes"][0]["pnr"]["backend"] = "CPU"
+        with self.assertRaises(ValueError):
+            self.load_document(document)
+        document = self.document()
+        document["recipes"][0]["hil_check"] = "scripts/pcxt_dos_hil_acceptance.py"
+        document["recipes"][0]["hil_kits"] = ["DE25", "TRWU8CBL"]
+        self.assertEqual(self.load_document(document)[document["recipes"][0]["core_id"]].hil_kits,
+                         ("DE25", "TRWU8CBL"))
+        document["recipes"][0]["hil_kits"] = ["C"]
+        with self.assertRaises(ValueError):
+            self.load_document(document)
 
     def test_duplicate_identifiers_rejected(self):
         for field in ("core_id", "selection_filename", "package_dir_env",

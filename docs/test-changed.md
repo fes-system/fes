@@ -31,7 +31,7 @@ Make parallelism; values from 1 through 32 are accepted.
 | Runtime | Parent checks, runtime software suite and host protocol consumers (native test-only sources omit host) |
 | Shared contracts | All software lanes and their dependent consumers |
 | Parent-owned roots (`scripts/`, `tests/`, `image/`, `platform/`, `profiles/`, `containers/`) | Parent regressions and generated-consumer consistency; no component lanes or core simulations |
-| Bare-metal TamaGo (`platform/embedded/**`, `scripts/ci_tamago.sh`, `scripts/tamago_ci.py`) | Dedicated `tamago` CI lane (#2150, #2152, #2153, #2165): host `go vet` and `-race` tests, dual-board bare-metal cross-builds (QEMU `virt` and DE25-Nano), and QEMU regression suites (`probe`, `mapcheck`, `fabric`, `keyboard`, `display`, `packages`, `admission`, `network`, `tenfoot`, `storage`, `play`) |
+| Bare-metal TamaGo (`platform/embedded/**`, `scripts/ci_tamago.sh`, `scripts/tamago_ci.py`) | Dedicated `tamago` CI lane (#2150, #2152, #2153, #2165): host `go vet` and `-race` tests, dual-board bare-metal cross-builds (QEMU `virt` and DE25-Nano), and QEMU regression suites (`probe`, `mapcheck`, `fabric`, `keyboard`, `display`, `packages`, `admission`, `network`, `tenfoot`, `storage`, `play`). Source changes also need exact-head DE25 kit HIL; a flaky kit result is rerun, not waived. |
 | Known FPGA producer/package software | Parent checks and producer/package/functional-identity/search-policy tests; no RTL simulation |
 | FPGA core source | Parent checks, FPGA software tests and simulations for that family and its dependent consumers |
 | Unknown or root inputs | All software lanes |

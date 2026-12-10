@@ -13,6 +13,7 @@ from unittest.mock import patch
 
 SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 sys.path.insert(0, str(SCRIPTS))
+import nightly_qualification as nq
 spec = importlib.util.spec_from_file_location("nightly_kit_worker", SCRIPTS / "powerboat/nightly-kit-worker.py")
 worker = importlib.util.module_from_spec(spec)
 _IMPORT_HOME = tempfile.TemporaryDirectory()
@@ -114,8 +115,7 @@ class NightlyKitWorkerTest(unittest.TestCase):
         self.kit_status = self.home / "kit-status"
         self.kit_status.mkdir(exist_ok=True)
         self.ledger_paths = {}
-        for name in kits:
-            kit = "D25" if name == "TRWU8J8G" else name
+        for kit in worker.concrete_kits(board, kits):
             ledger = "de25-TRWU8J8G-STATUS.md" if kit == "D25" else f"kit{kit}-STATUS.md"
             path = self.kit_status / ledger
             path.write_text(f"## KIT {kit} CLAIMED by test\n")
@@ -348,6 +348,38 @@ class NightlyKitWorkerTest(unittest.TestCase):
         self.assertEqual(Path(env["FES_NIGHTLY_HIL_DE25_CORE"]).name, "hil-de25-core.sh")
         self.assertTrue(str(env["C_PKG"]).endswith(self.request["package_id"] + ".fcore"))
         self.assertIn("poll 1: kit D25: '## KIT D25 FREE'", stderr)
+
+    def test_hil_requirements_expand_to_the_kits_this_worker_drives(self):
+        de10 = nq.recipes.recipe_for("fes.pong")
+        de25 = nq.recipes.recipe_for("fes.menu", board="de25-nano")
+        de10_kits = nq.hil_requirements(de10)["kits"]
+        de25_kits = nq.hil_requirements(de25)["kits"]
+        self.assertEqual(de10_kits, ["DE10"])
+        self.assertEqual(de25_kits, ["DE25"])
+        self.assertEqual(worker.concrete_kits("de10-nano", ["A", "B"]), ["A", "B"])
+        self.assertEqual(worker.concrete_kits("de25-nano", ["TRWU8J8G"]), ["D25"])
+        with self.assertRaisesRegex(ValueError, "registered kit incompatible with board"):
+            worker.concrete_kits("de10-nano", de25_kits)
+        with self.assertRaisesRegex(ValueError, "registered kit incompatible with board"):
+            worker.concrete_kits("de25-nano", ["TRWU8CBL"])
+
+        self.configure(board="de10-nano", kits=de10_kits, core=de10.core_id)
+        self.set_status("B", "## KIT B FREE")
+        self.set_status("A", "## KIT A FREE")
+        raw, error, _, stderr = self.invoke()
+        self.assertIsNone(error)
+        self.assertEqual(json.loads(raw)["kit"], "B")
+        self.assertEqual(self.driver_calls, ["B"])
+        self.assertIn("wait start: kits=B, A ", stderr)
+
+        self.driver_calls.clear()
+        self.configure(board="de25-nano", kits=de25_kits, core=de25.core_id)
+        self.set_status("D25", "## KIT D25 FREE")
+        raw, error, _, stderr = self.invoke()
+        self.assertIsNone(error)
+        self.assertEqual(json.loads(raw)["kit"], "TRWU8J8G")
+        self.assertEqual(self.driver_calls, ["D25"])
+        self.assertIn("wait start: kits=D25 ", stderr)
 
 
 if __name__ == "__main__":
