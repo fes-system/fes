@@ -2,8 +2,13 @@
 //
 // The exact-head runner copies it to the kit and runs it only when the restored
 // MENU shows the Tenfoot "Room failed: Home" overlay, whose recovery is "B
-// reopens Home". It creates a uinput keyboard that can send only KEY_ESC, taps
-// that key once, and destroys the device. It takes no arguments.
+// reopens Home". It creates a uinput keyboard, taps KEY_ESC once, and destroys
+// the device. It takes no arguments.
+//
+// The MENU's automatic input discovery (nativeKindFromKeys) only opens a device
+// as a keyboard when it advertises KEY_A (30), KEY_Z (44) and KEY_ENTER (28).
+// The device advertises those three so the MENU opens it, but it never emits
+// them: the only events it writes are the KEY_ESC press and release.
 package main
 
 import (
@@ -24,7 +29,14 @@ const (
 	evSyn        = 0
 	evKey        = 1
 	keyEsc       = 1
+	keyEnter     = 28
+	keyA         = 30
+	keyZ         = 44
 )
+
+// advertisedKeys are the key capabilities the device reports. Only keyEsc is
+// ever emitted.
+var advertisedKeys = []uintptr{keyEsc, keyEnter, keyA, keyZ}
 
 func ioctl(f *os.File, req, arg uintptr) error {
 	if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), req, arg); e != 0 {
@@ -52,7 +64,11 @@ func run() error {
 		return err
 	}
 	defer f.Close()
-	for _, step := range [][2]uintptr{{uiSetEvbit, evKey}, {uiSetEvbit, evSyn}, {uiSetKeybit, keyEsc}} {
+	steps := [][2]uintptr{{uiSetEvbit, evKey}, {uiSetEvbit, evSyn}}
+	for _, key := range advertisedKeys {
+		steps = append(steps, [2]uintptr{uiSetKeybit, key})
+	}
+	for _, step := range steps {
 		if err := ioctl(f, step[0], step[1]); err != nil {
 			return err
 		}
