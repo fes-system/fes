@@ -71,8 +71,10 @@ DE25 constructs no Cyclone V manager, fixed DDR window, GP client or Linux I2C.
 A window machine's guest memory is instead a kernel-owner window
 (`De25HpsWindow` over `De25KernelWindowOwner`): the owner allocates and
 publishes the grant, ranges are shared maps of the window fd at an offset that
-end with a barrier and their unmap, and the window ends with `WINDOW_REVOKE`.
-The machine's configuration carries the owner's window profile child, and a
+end with a barrier and their unmap, and the window ends with `WINDOW_REVOKE`
+followed by `OWNER_WINDOW_REAP` (requiring the matching kernel owner ABI with
+no older-kernel fallback) so only the revoked window retires while live
+persistent HDMI scanout stays intact across PR hot-swaps. The machine's configuration carries the owner's window profile child, and a
 fault refuses its disk save.
 A running window machine keeps its session display until it stops: the owner's
 REAP retires a scanout allocation and retires the live window first, so closing
@@ -424,6 +426,25 @@ duplicate or different contracts refuse before image or PR-register effects.
 The opt-in kernel producer and image constructor bind this declaration to the
 actual embedded kernel configuration. Ordinary kernel receipts omit it; the
 existing full-load path remains available without a static declaration.
+
+For the two-tier persistent HDMI+PR shell (`de25-hdmi-pr-shell-v1`),
+`LinuxDe25FpgaManager::ProgramTwoTierSlot` (status observable via
+`TwoTierStatus()`) requires `hdmi_pr_shell_contract` == `de25-hdmi-pr-shell-v1`
+in `/usr/share/fes/kernel-modules.json`, emitted by `scripts/de25_kernel_platform.py`
+and `scripts/de25_owner_image.py` when static-expansion is built in. On cold
+entry or base change, it stages `fes-runtime-persona.rbf`, releases any prior
+full/partial configuration, loads the base with `De25OverlayProfile::persistent_hdmi_pr_base`
+(`fes,de25-linux-hdmi-pr-shell` plus empty `fes-expansion`), verifies the
+untouched frozen `De25PrControl(..., allow_core_personas=true)` identity, and
+applies the initial child persona. Subsequent cores sharing the same admitted
+`base_sha256` and `control_build_id` hot-swap `fes-runtime-persona` in place
+under `De25PrControl::Reconfigure` without releasing `fes-runtime` or tearing
+down live persistent HDMI scanout, while the kernel blocks both PR swap when an
+HPS DDR window is leased and new window acquisition throughout `PRE_APPLY`..`POST_APPLY`.
+Full-FPGA exceptions (such as `de25-linux-dreamcast-v1`) tear down child-then-base
+via `ReleaseConfiguration` once HDMI drains and reload cleanly through
+`Program`; production `NativeHardware` package/daemon dispatch remains separate
+and closed pending managed Kit D25 exact-artifact qualification.
 
 ## DE25 diagnostic register client
 

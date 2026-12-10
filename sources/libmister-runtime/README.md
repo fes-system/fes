@@ -174,9 +174,21 @@ maintenance lease. Every control access checks that lease, deadline and exact
 applied base/initial-persona overlays. The mapping closes before success or
 failure returns; failed unmap/close is never retried and poisons the programming
 context. Borrowed register injection exists only in test builds. No process-wide
-mapping escapes into a later base epoch. Physical clock/bridge qualification,
-qualified static package production and physical acceptance remain required;
-the normal factory build leaves static dispatch disabled.
+mapping escapes into a later base epoch. Physical clock/bridge qualification, qualified static package production and
+physical acceptance remain required; the normal factory build leaves static
+dispatch disabled.
+
+The same `LinuxDe25FpgaManager` also implements the two-tier persistent
+HDMI+PR shell entrypoint (`ProgramTwoTierSlot` / `TwoTierStatus`, with
+`De25OverlayProfile::persistent_hdmi_pr_base` emitting `fes,de25-linux-hdmi-pr-shell`
+and `fes-expansion`, `De25PrControl` `allow_core_personas=true`, and
+`De25KernelWindowOwner::Release` using `FES_DE25_DMA_OWNER_WINDOW_REAP` with no
+older-kernel fallback). It requires `hdmi_pr_shell_contract = "de25-hdmi-pr-shell-v1"`
+in the matched running-kernel receipt, hot-swaps core personas without tearing
+down live HDMI scanout when base/control identities match, and cleanly tears
+down via `ReleaseConfiguration`/`Program` for full-FPGA exceptions (e.g.
+Dreamcast). Production package/daemon admission remains closed pending managed
+Kit D25 qualification.
 Partial, failed or late programming poisons the context and retains the
 configuration. Software deadlines cannot abort an opaque configfs/SDM call.
 On DE25, TERM/INT request a normal server stop. Once socket workers have ended,
