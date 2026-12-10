@@ -1294,7 +1294,16 @@ func (f *regFile) Stat() (fs.FileInfo, error) {
 	if f.closed {
 		return nil, fs.ErrClosed
 	}
-	return f.info, nil
+	if !f.vol.writable {
+		return f.info, nil
+	}
+	f.vol.mu.RLock()
+	meta, err := f.vol.validateOpenInodeLocked(f.ino.ino, f.ino.generation, f.epoch)
+	f.vol.mu.RUnlock()
+	if err != nil {
+		return nil, &fs.PathError{Op: "stat", Path: f.path, Err: err}
+	}
+	return meta.fileInfo(f.info.Name()), nil
 }
 
 func (f *regFile) Close() error {
@@ -1307,23 +1316,28 @@ func (f *regFile) Read(p []byte) (int, error) {
 		return 0, fs.ErrClosed
 	}
 	f.vol.mu.RLock()
+	meta := f.ino
 	if f.vol.writable {
-		if _, err := f.vol.validateOpenInodeLocked(f.ino.ino, f.ino.generation, f.epoch); err != nil {
+		// Another handle may have truncated or grown the inode; read through
+		// its current size and extents, never the mapping cached at Open.
+		current, err := f.vol.validateOpenInodeLocked(f.ino.ino, f.ino.generation, f.epoch)
+		if err != nil {
 			f.vol.mu.RUnlock()
 			return 0, &fs.PathError{Op: "read", Path: f.path, Err: err}
 		}
+		meta = current
 	}
 	if len(p) == 0 {
 		f.vol.mu.RUnlock()
-		if uint64(f.offset) >= f.ino.size {
+		if uint64(f.offset) >= meta.size {
 			return 0, io.EOF
 		}
 		return 0, nil
 	}
-	n, err := f.vol.readInodeBytes(f.ino, uint64(f.offset), p)
+	n, err := f.vol.readInodeBytes(meta, uint64(f.offset), p)
 	f.vol.mu.RUnlock()
 	f.offset += int64(n)
-	if err == nil && uint64(f.offset) >= f.ino.size && n == 0 {
+	if err == nil && uint64(f.offset) >= meta.size && n == 0 {
 		return 0, io.EOF
 	}
 	return n, err
@@ -1337,24 +1351,29 @@ func (f *regFile) ReadAt(p []byte, off int64) (int, error) {
 		return 0, &fs.PathError{Op: "readat", Path: f.path, Err: fs.ErrInvalid}
 	}
 	f.vol.mu.RLock()
+	meta := f.ino
 	if f.vol.writable {
-		if _, err := f.vol.validateOpenInodeLocked(f.ino.ino, f.ino.generation, f.epoch); err != nil {
+		// Another handle may have truncated or grown the inode; read through
+		// its current size and extents, never the mapping cached at Open.
+		current, err := f.vol.validateOpenInodeLocked(f.ino.ino, f.ino.generation, f.epoch)
+		if err != nil {
 			f.vol.mu.RUnlock()
 			return 0, &fs.PathError{Op: "readat", Path: f.path, Err: err}
 		}
+		meta = current
 	}
 	if len(p) == 0 {
 		f.vol.mu.RUnlock()
-		if uint64(off) >= f.ino.size {
+		if uint64(off) >= meta.size {
 			return 0, io.EOF
 		}
 		return 0, nil
 	}
-	if uint64(off) >= f.ino.size {
+	if uint64(off) >= meta.size {
 		f.vol.mu.RUnlock()
 		return 0, io.EOF
 	}
-	n, err := f.vol.readInodeBytes(f.ino, uint64(off), p)
+	n, err := f.vol.readInodeBytes(meta, uint64(off), p)
 	f.vol.mu.RUnlock()
 	if err == nil && n < len(p) {
 		return n, io.EOF
@@ -1373,7 +1392,18 @@ func (f *regFile) Seek(offset int64, whence int) (int64, error) {
 	case io.SeekCurrent:
 		base = f.offset
 	case io.SeekEnd:
-		base = int64(f.ino.size)
+		f.vol.mu.RLock()
+		meta := f.ino
+		if f.vol.writable {
+			current, err := f.vol.validateOpenInodeLocked(f.ino.ino, f.ino.generation, f.epoch)
+			if err != nil {
+				f.vol.mu.RUnlock()
+				return 0, &fs.PathError{Op: "seek", Path: f.path, Err: err}
+			}
+			meta = current
+		}
+		f.vol.mu.RUnlock()
+		base = int64(meta.size)
 	default:
 		return 0, fs.ErrInvalid
 	}

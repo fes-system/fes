@@ -1154,3 +1154,59 @@ func TestExt4FreedInodesKeepInodeTableBlockSane(t *testing.T) {
 		})
 	}
 }
+
+// TestExt4ReadHandleFollowsTruncateByAnotherHandle opens a reader, truncates
+// the file through a writer and lets a new file take the freed blocks. The
+// reader must see the truncated file, never the new file's bytes.
+func TestExt4ReadHandleFollowsTruncateByAnotherHandle(t *testing.T) {
+	ctx := context.Background()
+	imgPath := filepath.Join(t.TempDir(), "reader.ext4")
+	if err := os.WriteFile(imgPath, makeExt4Image(t, "FESDATA3", 8, 4096, ""), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dev, err := block.OpenFile(imgPath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = dev.Close() })
+	vol, err := ext4.Mount(dev, ext4.Options{Writable: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := vol.CreateFile(ctx, "a", bytes.Repeat([]byte("A"), 3*4096)); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := vol.Open("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	writer, err := vol.OpenFile("a", os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Truncate(0); err != nil {
+		t.Fatal(err)
+	}
+	_ = writer.Close()
+	if err := vol.CreateFile(ctx, "b", bytes.Repeat([]byte("B"), 3*4096)); err != nil {
+		t.Fatal(err)
+	}
+
+	buf := make([]byte, 4096)
+	ra := reader.(io.ReaderAt)
+	if n, err := ra.ReadAt(buf, 0); n != 0 || !errors.Is(err, io.EOF) {
+		t.Fatalf("ReadAt after truncate n=%d err=%v (data %q), want 0, io.EOF", n, err, buf[:min(n, 8)])
+	}
+	if n, err := reader.Read(buf); n != 0 || !errors.Is(err, io.EOF) {
+		t.Fatalf("Read after truncate n=%d err=%v (data %q), want 0, io.EOF", n, err, buf[:min(n, 8)])
+	}
+	if end, err := reader.(io.Seeker).Seek(0, io.SeekEnd); err != nil || end != 0 {
+		t.Fatalf("Seek end after truncate = %d err=%v, want 0", end, err)
+	}
+	if info, err := reader.Stat(); err != nil || info.Size() != 0 {
+		t.Fatalf("Stat after truncate size=%v err=%v, want 0", info, err)
+	}
+	runE2fsck(t, imgPath)
+}
