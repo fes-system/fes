@@ -405,7 +405,7 @@ class Smoke:
         deadline = time.monotonic() + QUAKE_RECORD_TIMEOUT_SECONDS
         while True:
             try:
-                return benchmark.saved_logs(image, DISKS["bench"][0], core, game)
+                return benchmark.saved_logs(image, DISKS["bench"][0], core, game, kit=self.args.kit)
             except (subprocess.CalledProcessError, ValueError):
                 if time.monotonic() >= deadline:
                     raise
