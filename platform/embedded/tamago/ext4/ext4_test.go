@@ -1038,3 +1038,119 @@ func TestExt4UnwrittenExtentWriteAndE2fsck(t *testing.T) {
 	}
 	runE2fsck(t, imgPath)
 }
+
+// TestExt4FreedInodesKeepInodeTableBlockSane frees more than half of the
+// inodes in each inode-table block and keeps the rest. e2fsck treats a block
+// whose freed inodes carry EXTENTS_FL without a valid extent header as insane
+// and reports (and with -y clears) the surviving inodes as garbage.
+func TestExt4FreedInodesKeepInodeTableBlockSane(t *testing.T) {
+	ctx := context.Background()
+	e2fsck := findTool("e2fsck")
+	if e2fsck == "" {
+		t.Skip("e2fsck not installed")
+	}
+	cases := []struct {
+		name      string
+		sizeMB    int
+		blockSize int
+		populated bool
+	}{
+		{name: "1K-empty", sizeMB: 8, blockSize: 1024},
+		{name: "1K-populated", sizeMB: 8, blockSize: 1024, populated: true},
+		{name: "4K-empty", sizeMB: 16, blockSize: 4096},
+		{name: "4K-populated", sizeMB: 16, blockSize: 4096, populated: true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			src := ""
+			if tc.populated {
+				src = t.TempDir()
+				for i := 0; i < 20; i++ {
+					if err := os.WriteFile(filepath.Join(src, fmt.Sprintf("pre-%02d.txt", i)), []byte(fmt.Sprintf("pre-%d", i)), 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			imgPath := filepath.Join(t.TempDir(), "freed.ext4")
+			if err := os.WriteFile(imgPath, makeExt4Image(t, "FESDATA3", tc.sizeMB, tc.blockSize, src), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			dev, err := block.OpenFile(imgPath, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = dev.Close() })
+			vol, err := ext4.Mount(dev, ext4.Options{Writable: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			// 64 files span several inode-table blocks (16 inodes per 4 KiB
+			// block, 4 per 1 KiB block at 256-byte inodes). Keep every fourth
+			// file and a nested directory so 3/4 of each block is freed.
+			const n = 64
+			payload := func(i int) []byte { return bytes.Repeat([]byte(fmt.Sprintf("file-%02d|", i)), 300+i*37) }
+			if err := vol.MkdirAll(ctx, "scratch/keep/nested"); err != nil {
+				t.Fatal(err)
+			}
+			if err := vol.CreateFile(ctx, "scratch/keep/nested/kept.bin", payload(99)); err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; i < n; i++ {
+				if err := vol.CreateFile(ctx, fmt.Sprintf("scratch/f%02d.bin", i), payload(i)); err != nil {
+					t.Fatalf("CreateFile %d: %v", i, err)
+				}
+			}
+			for i := 0; i < n; i++ {
+				if i%4 == 0 {
+					continue
+				}
+				if err := vol.RemoveFile(ctx, fmt.Sprintf("scratch/f%02d.bin", i)); err != nil {
+					t.Fatalf("RemoveFile %d: %v", i, err)
+				}
+			}
+			for i := 0; i < 6; i++ {
+				dir := fmt.Sprintf("scratch/d%d", i)
+				if err := vol.MkdirAll(ctx, dir); err != nil {
+					t.Fatal(err)
+				}
+				if err := vol.RemoveDir(ctx, dir); err != nil {
+					t.Fatalf("RemoveDir %s: %v", dir, err)
+				}
+			}
+			if err := vol.Flush(); err != nil {
+				t.Fatal(err)
+			}
+
+			out, err := exec.Command(e2fsck, "-fn", imgPath).CombinedOutput()
+			if err != nil {
+				t.Fatalf("e2fsck -fn after freeing most of each inode-table block: %v\n%s", err, out)
+			}
+
+			for i := 0; i < n; i += 4 {
+				got, err := vol.ReadFile(fmt.Sprintf("scratch/f%02d.bin", i))
+				if err != nil || !bytes.Equal(got, payload(i)) {
+					t.Fatalf("surviving f%02d.bin len=%d err=%v", i, len(got), err)
+				}
+			}
+			if got, err := vol.ReadFile("scratch/keep/nested/kept.bin"); err != nil || !bytes.Equal(got, payload(99)) {
+				t.Fatalf("surviving nested kept.bin len=%d err=%v", len(got), err)
+			}
+
+			// A fresh read-only mount sees the same surviving and removed files.
+			ro, err := ext4.Mount(dev, ext4.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; i < n; i++ {
+				_, err := ro.ReadFile(fmt.Sprintf("scratch/f%02d.bin", i))
+				if i%4 == 0 && err != nil {
+					t.Fatalf("remount f%02d.bin: %v", i, err)
+				}
+				if i%4 != 0 && !errors.Is(err, fs.ErrNotExist) {
+					t.Fatalf("removed f%02d.bin after remount err = %v, want fs.ErrNotExist", i, err)
+				}
+			}
+		})
+	}
+}

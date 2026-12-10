@@ -290,6 +290,13 @@ func (v *Volume) destroyInodeLocked(meta inodeMeta) error {
 	}
 	binary.LittleEndian.PutUint32(raw[0x14:0x18], dtime)
 	clear(raw[0x28:0x64])
+	if binary.LittleEndian.Uint32(raw[0x20:0x24])&inodeFlagExtents != 0 {
+		// Leave an empty extent root, as the kernel does on delete. A freed
+		// inode with EXTENTS_FL and no header counts as insane in e2fsck's
+		// inode-table block check, which then flags live neighbours as garbage.
+		binary.LittleEndian.PutUint16(raw[0x28:0x2A], extentHeaderMagic)
+		binary.LittleEndian.PutUint16(raw[0x2C:0x2E], 4) // eh_max for the 60-byte i_block root
+	}
 	v.updateInodeChecksum(meta.ino, raw)
 	if err := v.writeDeviceBytes(off, raw); err != nil {
 		return err
