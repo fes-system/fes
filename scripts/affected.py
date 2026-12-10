@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import re
 import subprocess
+import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -1236,8 +1237,12 @@ def main():
                   changed_paths(args.root, args.base, args.head))
     if args.tested_head and not new_branch:
         # Main's changes since the tested head forked from it.
-        result = skew_plan(result, changed_paths(args.root, args.tested_head, args.base),
-                           args.tested_head)
+        try:
+            result = skew_plan(result, changed_paths(args.root, args.tested_head, args.base),
+                               args.tested_head)
+        except Exception as error:  # narrowing is an optimisation; never fail the push
+            print(f'push runs its full plan: skew narrowing against tested head '
+                  f'{args.tested_head} failed: {error!r}', file=sys.stderr)
     if args.no_simulations and result['cores']:
         # Deano, 2026-12-10: core sims gate the pull request and production
         # (nightly qualification needs each family's full suite), not main.

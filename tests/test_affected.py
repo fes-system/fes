@@ -1427,5 +1427,38 @@ class PushSkewTests(unittest.TestCase):
         self.assertEqual(result['test_modes'], merged['test_modes'])
 
 
+    def test_skew_exception_falls_back_to_the_full_push_plan(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            def git(*args):
+                return subprocess.check_output(['git', '-C', str(root), *args], text=True).strip()
+            git('init', '-q', '-b', 'main')
+            git('config', 'user.email', 'ci@example.invalid')
+            git('config', 'user.name', 'CI')
+            revisions = []
+            for name in ('a.txt', self.ZX81):
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(name + '\n')
+                git('add', name)
+                git('commit', '-q', '-m', name)
+                revisions.append(git('rev-parse', 'HEAD'))
+            base, head = revisions
+            script = Path(__file__).resolve().parents[1] / 'scripts' / 'affected.py'
+            def run(*extra):
+                return subprocess.run([sys.executable, str(script), '--root', str(root),
+                                       '--base', base, '--head', head, *extra],
+                                      text=True, capture_output=True)
+            full = run()
+            self.assertEqual(full.returncode, 0, full.stderr)
+            # An unknown tested head makes the skew diff raise.
+            narrowed = run('--tested-head', 'f' * 40)
+            self.assertEqual(narrowed.returncode, 0, narrowed.stderr)
+            self.assertEqual(json.loads(narrowed.stdout), json.loads(full.stdout))
+            self.assertTrue(any(json.loads(full.stdout)['lanes'].values()))
+            self.assertIn('push runs its full plan: skew narrowing against tested head', narrowed.stderr)
+            self.assertNotIn('push runs its full plan', full.stderr)
+
+
 if __name__ == '__main__':
     unittest.main()

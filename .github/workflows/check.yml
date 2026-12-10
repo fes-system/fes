@@ -15,6 +15,9 @@ on:
         value: ${{ jobs.integration.outputs.producers_sha }}
 permissions:
   contents: read
+  # push_tested_head.py reads the merged pull request and its integration check.
+  pull-requests: read
+  checks: read
 concurrency:
   group: fes-ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   # Only superseded pull-request runs are cancelled; main, merge-queue and

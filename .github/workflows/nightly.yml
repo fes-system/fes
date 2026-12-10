@@ -1,7 +1,7 @@
 name: FES nightly regression
 # Every core's full simulation suite (and every other lane) on main, nightly.
-# Pull requests and pushes to main run only smoke sims for affected cores; this
-# is the only scheduled run of the full suite.
+# Pull requests run smoke sims for affected cores and pushes to main run none;
+# this is the only scheduled run of the full suite.
 on:
   schedule:
     - cron: '17 1 * * *'
