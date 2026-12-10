@@ -18,10 +18,11 @@ import sys
 import unittest
 
 try:
-    from scripts import parent_affected, changed_paths
+    from scripts import parent_affected, changed_paths, test_policy
 except ImportError:
     import parent_affected
     import changed_paths
+    import test_policy
 
 # (module basename, class name) keys for suites omitted unless their inputs
 # changed or the run is full. Sibling classes in the same files stay routine.
@@ -31,6 +32,13 @@ VIDEO_CLASSES = frozenset({
     ('test_factory_video_parts', 'STProducerEvidenceTests'),
     ('test_factory_video_publication', 'FactoryVideoPublicationTests'),
     ('test_factory_video_publication', 'RasterFactoryVideoPublicationTests'),
+})
+# The video suites that build parts from misteross producer scripts. They read
+# no FogCast input, so a video run caused only by FogCast paths omits them.
+VIDEO_PRODUCER_CLASSES = frozenset({
+    ('test_factory_video_parts', 'RealProducerEvidenceTests'),
+    ('test_factory_video_parts', 'NativeProducerEvidenceTests'),
+    ('test_factory_video_parts', 'STProducerEvidenceTests'),
 })
 MEDIA_CLASSES = frozenset({
     ('test_media_image', 'ContainerImageTests'),
@@ -50,7 +58,8 @@ def parent_partitions(media):
     return ['software', 'media'] if media else ['software']
 
 
-def filter_suite(suite, video=True, media=True, modules=None, partition='all'):
+def filter_suite(suite, video=True, media=True, modules=None, partition='all',
+                 video_producer=True):
     """Return (filtered suite, selected ids, omitted ids) before any setUpClass."""
     if partition not in ('all', 'software', 'media'):
         raise ValueError('unknown parent partition')
@@ -59,8 +68,10 @@ def filter_suite(suite, video=True, media=True, modules=None, partition='all'):
         omitted_keys |= VIDEO_CLASSES
     if not media:
         omitted_keys |= MEDIA_CLASSES
+    if not video_producer:
+        omitted_keys |= VIDEO_PRODUCER_CLASSES
     selected_ids, omitted_ids = [], []
-    assigned = set().union(*parent_affected.GROUPS.values())
+    assigned = set().union(*parent_affected.GROUPS.values()) | parent_affected.PLATFORM_MODULES
 
     def walk(source):
         kept = unittest.TestSuite()
@@ -113,10 +124,13 @@ def main(argv=None):
     groups = None if args.full else parent_affected.select_groups(paths, video=video, media=media, root=root)
     modules = parent_affected.selected_modules(
         groups, [path.stem for path in (root / 'tests').glob('test_*.py')], paths)
+    video_producer = (args.full or not paths or
+                      any(test_policy.video_producer_input(path) for path in paths))
     selected, selected_ids, omitted_ids = filter_suite(
         suite, video=video, media=media, modules=modules if groups is not None else None,
-        partition=args.partition)
-    report = {'format': 1, 'video': video, 'media': media, 'partition': args.partition,
+        partition=args.partition, video_producer=video_producer)
+    report = {'format': 1, 'video': video, 'video_producer': video and video_producer,
+              'media': media, 'partition': args.partition,
               'selected': selected_ids, 'omitted': omitted_ids,
               'groups': sorted(groups) if groups is not None else 'all',
               'documentation_modules': sorted(parent_affected.DOCUMENTATION_MODULES)

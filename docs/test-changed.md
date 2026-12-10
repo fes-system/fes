@@ -157,6 +157,21 @@ The existing video/media modes can add their owning groups and still control
 extended classes. New unassigned test modules always run until reviewed and
 assigned. Import failures remain failures even when groups are filtered.
 
+`PLATFORM_MODULES` lists the bare-metal (nano, entry, embedded), DE25 board and
+core-producer suites. They read no Tenfoot input, so they run for every change
+except one whose paths are all under `sources/FogCast` (top-level guides aside).
+A guide does not count as a top-level guide when a platform suite reads it:
+everything under `docs/validation`, and every `docs/` path named in a
+`PLATFORM_MODULES` test source (found by scanning those sources, so the set
+follows the suites), keeps the platform suites. If a suite source cannot be
+read, every documentation path keeps them.
+Such a Tenfoot-only change keeps just `TAMAGO_GO_MODULES`, the suites that
+compile the TamaGo module, when one of its paths reaches TamaGo. Likewise a
+video run caused only by FogCast paths omits the Coleco/ST producer evidence
+classes, which build parts from misteross scripts alone, and keeps the
+publication suites that build a FogCast consumer. Nightly and `--full` runs keep
+everything.
+
 Documentation in a mixed change does not restore every group. The explicit
 `DOCUMENTATION_MODULES` set retains link, image-assembly, consistency,
 core-build and bundle tests that check repository guides. Update

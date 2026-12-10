@@ -36,13 +36,13 @@ def fixture_inputs(image):
             "pak0_sha256": digest(pak), "demo1_sha256": digest(pak[pos:pos + length])}
 
 
-def saved_logs(image, base_id, core, game):
+def saved_logs(image, base_id, core, game, kit="D25"):
     """Read the stopped game's ATA delta without altering it or the base."""
     namespace = digest("\0".join(("fes-media-data-v1", core, game, "0", base_id)).encode())
     directory = f"/media/fat/fogcast/core-data/media/{namespace}"
 
     def read(name):
-        return subprocess.check_output(["/home/deano/lander-hilq/kits/kssh", "D25", f"cat {directory}/{name}"],
+        return subprocess.check_output(["/home/deano/lander-hilq/kits/kssh", kit, f"cat {directory}/{name}"],
                                        timeout=25)
 
     record = read("record.bin")
