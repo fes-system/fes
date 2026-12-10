@@ -347,9 +347,13 @@ module pcp5_ram #(
     input logic [31:0] d_second_wdata,
     input logic [3:0] d_be,
     output logic d_ready, d_read_done,       // d_read_done: this clock returns registered read data
-    // The write holding register takes a single-line store on this edge,
-    // and still holds one the bus has not accepted.
+    // The write buffer takes a single-line store on this edge, and still
+    // holds one the bus has not accepted.
     output logic d_store_taken, store_pending,
+    // The lines of the acknowledged stores still in the write buffer: the
+    // one on the bus, if acknowledged, and those waiting behind it.
+    output logic [2:0] acked_pending,
+    output logic [2:0][27:0] acked_line,
     // The owner acknowledges this store itself when it is taken, so its
     // bus write completes no later request.
     input logic d_detach,
@@ -389,8 +393,29 @@ module pcp5_ram #(
     wire [159:0] shifted_write = {128'b0,d_wdata} << {offset[3:0],3'b000};
     wire [15:0] second_mask = d_store_pair ? 16'hf << d_early_second : 16'd0;
     wire [127:0] second_write = {96'b0,d_second_wdata} << {d_early_second,3'b000};
+    wire [15:0] store_be = second ? {12'b0,mask[19:16]} : mask[15:0] | second_mask;
+    logic [127:0] store_data;
+    always_comb begin
+        store_data = second ? {96'b0,shifted_write[159:128]} : shifted_write[127:0];
+        for (int lane=0; lane<16; lane++)
+            if (second_mask[lane]) store_data[8*lane+:8] = second_write[8*lane+:8];
+    end
 
-    assign idle = state == IDLE && !second && !data_response && caches_ready;
+    // The write buffer, as the P5's two: at most two stores, counting the
+    // one on the bus, leave in the order taken. Only acknowledged single-line
+    // stores wait in it; any other store, and any refill, starts only when it
+    // is empty, so no read passes a buffered write. Each store still changes
+    // a resident line when the bus accepts it, so a load from a line with a
+    // store pending waits for that store.
+    logic [1:0] waiting;
+    logic [1:0][27:0] waiting_line;
+    logic [1:0][15:0] waiting_be;
+    logic [1:0][127:0] waiting_data;
+    function automatic logic pending_at(input logic [27:0] line);
+        return (state == SEND_WRITE && bus_line == line) || (waiting[0] && waiting_line[0] == line) ||
+               (waiting[1] && waiting_line[1] == line);
+    endfunction
+    assign idle = state == IDLE && !waiting[0] && !second && !data_response && caches_ready;
     assign av_address = bus_line;
     assign av_read = state == SEND_READ && !reset;
     assign av_write = state == SEND_WRITE && !reset;
@@ -408,14 +433,13 @@ module pcp5_ram #(
     // L1. Split operands still assemble through the cache.
     wire return_refill = fill && read_data_port && refill_single && demanded;
     // Hits never use Avalon, so loads from resident lines go on while a
-    // refill of either cache is outstanding.
-    wire d_lookup_available = state != SEND_WRITE;
-    // A store waiting on the bus changes only its own line. A load from
-    // any other resident line need not wait for it.
-    wire beside_store = state == SEND_WRITE && !second;
-    wire read_hit = (d_lookup_available || (beside_store && d_line != bus_line)) &&
+    // refill of either cache is outstanding. A pending store changes only
+    // its own line. A load from any other resident line need not wait for
+    // it; a split store's second half holds every load.
+    wire split_store = state == SEND_WRITE && second;
+    wire read_hit = !split_store && !pending_at(d_line) &&
                     !data_response && d_valid && !d_write && d_hit;
-    wire early_hit = (d_lookup_available || (beside_store && d_early_line != bus_line)) && !second &&
+    wire early_hit = !pending_at(d_early_line) && !second &&
                      !data_response && d_early_read && !d_valid && d_early_match;
     // The placed scalar design's worst path traversed instruction alignment,
     // the effective address, cached data shift and x87 operand conversion
@@ -426,14 +450,26 @@ module pcp5_ram #(
     assign d_early_second_rdata = 32'(d_early_data >> {d_early_second,3'b0});
     assign d_ready = !reset && (data_response || (store_pulse && !bus_detached && (!split || second)));
     assign d_read_done = data_response;
-    assign d_store_taken = !reset && state == IDLE && caches_ready && !data_response && d_valid && d_write && !split && !second;
-    assign store_pending = state == SEND_WRITE;
+    // A store is taken straight onto the bus when nothing is pending; an
+    // acknowledged one also into a free waiting place, the store on the bus
+    // counting as one of the two. Registered state alone decides.
+    wire store_offered = !reset && caches_ready && !data_response && d_valid && d_write && !split && !second;
+    wire direct_store = state == IDLE && !waiting[0];
+    wire buffer_store = d_detach && (state == IDLE ? waiting[0] && !waiting[1] :
+                                     state == SEND_WRITE ? !waiting[0] : !waiting[1]);
+    assign d_store_taken = store_offered && (direct_store || buffer_store);
+    wire buffer_take = store_offered && !direct_store && buffer_store;
+    wire buffer_drain = state == IDLE && caches_ready && waiting[0];
+    assign store_pending = state == SEND_WRITE || waiting[0];
+    assign acked_pending = {waiting[1], waiting[0], state == SEND_WRITE && bus_detached};
+    assign acked_line = {waiting_line[1], waiting_line[0], bus_line};
 
     // The fetch window captures the accepted beat only for the current physical
     // request. An intervening invalidation still forces the usual refetch.
-    // Read both tag copies at the store's line from the clock it is taken
-    // until the bus accepts it. No refill can start in between.
-    wire [27:0] store_probe = state == SEND_WRITE ? bus_line : d_line;
+    // Read both tag copies at the store's line from the clock before it
+    // reaches the bus until the bus accepts it. No refill can start in
+    // between: a waiting store is probed on the clock it leaves.
+    wire [27:0] store_probe = state == SEND_WRITE ? bus_line : waiting[0] ? waiting_line[0] : d_line;
     wire icache_hit;
     wire [127:0] icache_data;
     wire fetch_beat = !reset && fill && !read_data_port;
@@ -503,14 +539,18 @@ module pcp5_ram #(
                     discard <= 0;
                     if (!caches_ready) begin
                         // A reset sweep owns both tag stores.
+                    end else if (waiting[0]) begin
+                        state <= SEND_WRITE;
+                        bus_detached <= 1;
+                        bus_line <= waiting_line[0];
+                        bus_be <= waiting_be[0];
+                        bus_wdata <= waiting_data[0];
                     end else if (!data_response && d_valid && d_write) begin
                         state <= SEND_WRITE;
                         bus_detached <= d_detach;
                         bus_line <= d_line;
-                        bus_be <= second ? {12'b0,mask[19:16]} : mask[15:0] | second_mask;
-                        bus_wdata <= second ? {96'b0,shifted_write[159:128]} : shifted_write[127:0];
-                        for (int lane=0; lane<16; lane++)
-                            if (second_mask[lane]) bus_wdata[8*lane+:8] <= second_write[8*lane+:8];
+                        bus_be <= store_be;
+                        bus_wdata <= store_data;
                     end else if (need_d_fill || need_i_fill) begin
                         state <= SEND_READ;
                         read_data_port <= need_d_fill;
@@ -534,5 +574,32 @@ module pcp5_ram #(
                 default: state <= IDLE;
             endcase
         end
+    end
+    // Waiting stores move up as the first leaves for the bus; a store taken
+    // on the same edge goes behind those that remain.
+    always_ff @(posedge clk) begin
+        if (reset) waiting <= 0;
+        else begin
+            if (buffer_drain) begin
+                waiting <= {1'b0, waiting[1]};
+                waiting_line[0] <= waiting_line[1];
+                waiting_be[0] <= waiting_be[1];
+                waiting_data[0] <= waiting_data[1];
+            end
+            if (buffer_take) begin
+                if (buffer_drain ? waiting[1] : waiting[0]) begin
+                    waiting[1] <= 1;
+                    waiting_line[1] <= d_line; waiting_be[1] <= store_be; waiting_data[1] <= store_data;
+                end else begin
+                    waiting[0] <= 1;
+                    waiting_line[0] <= d_line; waiting_be[0] <= store_be; waiting_data[0] <= store_data;
+                end
+            end
+        end
+`ifndef SYNTHESIS
+        assert (reset || !(waiting[1] && !waiting[0]));
+        // At most two stores, counting the one on the bus.
+        assert (reset || !(waiting[1] && state == SEND_WRITE));
+`endif
     end
 endmodule

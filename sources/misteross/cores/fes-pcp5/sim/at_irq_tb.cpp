@@ -29,6 +29,9 @@ struct Guest {
     bool free_bus=false;                        // no periodic waitrequest
     unsigned string_clocks=0;                   // clocks a fast REP MOVSD admission was open
     std::vector<std::array<unsigned,3>> vga;    // accepted VGA stores: word address, data, lanes
+    struct BusEvent { unsigned clock; bool write; unsigned address; };
+    std::vector<BusEvent> bus;                  // accepted DDR reads and writes, in order
+    unsigned last_beat=0;                       // clock of the latest refill's last beat
     uint8_t dma_data=0;
     Guest(std::initializer_list<uint8_t> program) {
         put(0xffff0, {0xea,0,0,0,0xf0});
@@ -58,6 +61,7 @@ struct Guest {
         if (cpu.av_rvalid) {
             for (unsigned i=0;i<4;i++) cpu.av_rdata[i]=beats.front()[i];
             beats.pop_front();
+            if (beats.empty()) last_beat=clocks;
         }
         cpu.eval();
         if (block_operand_read && cpu.av_read && cpu.av_address==operand_beat) {
@@ -77,6 +81,7 @@ struct Guest {
         if ((cpu.av_read || cpu.av_write) && !cpu.av_wait) {
             auto address=(cpu.av_address-0x3400000)<<4;
             check(address+16<=ram.size(),"guest memory out of range");
+            bus.push_back({clocks,bool(cpu.av_write),address});
             if (cpu.av_read) {
                 check(beats.empty(),"overlapping DDR reads");
                 check(cpu.av_burst==group_lines && address%group_bytes==0 && address+group_bytes<=ram.size(),"refill is not one aligned group");
@@ -1104,6 +1109,219 @@ void paged_packet_push_pairs() {
     check(retired_at[7]>retired_at[6] && retired_at[9]==retired_at[8],"POPs from one line did not retire as expected");
 }
 
+// The write buffer holds two stores, counting the one on the bus, as the
+// P5's two write buffers do: while the first is held there, the second is
+// acknowledged and the third waits. They reach DDR in program order.
+void paged_packet_two_buffered_stores() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000;
+    paged_packet_entry(m,start);
+    m.put(start,{0xc7,0x05,0x80,0x70,0,0,1,0,0,0,              // MOV dword [7080h],1
+                 0xc7,0x05,0x00,0x71,0,0,2,0,0,0,              // MOV dword [7100h],2
+                 0xc7,0x05,0x80,0x71,0,0,3,0,0,0,              // MOV dword [7180h],3
+                 0x41,0xf4});                                  // INC ECX; HLT (diagnostic stop)
+    m.until([&]{return m.cpu.pc==start;});
+    const auto events=m.bus.size();
+    m.block_writes=true;
+    unsigned retired=0;
+    do {
+        m.tick();
+        retired+=m.cpu.retire_count;
+    } while (!(m.cpu.av_write && m.cpu.av_wait));
+    for (unsigned i=0;i<12;++i) {
+        m.tick();
+        retired+=m.cpu.retire_count;
+    }
+    check(retired==2 && m.cpu.pc==start+20,"the write buffer did not hold exactly two stores");
+    m.block_writes=false;
+    m.until([&]{return bool(m.cpu.stopped);});
+    for (unsigned i=0;i<20;++i) m.tick();   // the guest stops with stores still buffered
+    std::vector<unsigned> order;
+    for (auto e=m.bus.begin()+events; e!=m.bus.end(); ++e) if (e->write) order.push_back(e->address);
+    check(order==std::vector<unsigned>{0x7080,0x7100,0x7180} && m.dword(0x7080)==1 && m.dword(0x7100)==2 &&
+          m.dword(0x7180)==3 && m.reg(1)==1,"buffered stores left out of order or lost");
+}
+
+// Stores are acknowledged while a refill is still filling its group, and
+// reach DDR after it. A load that misses afterwards reads DDR only after
+// them: no read passes a buffered write.
+void paged_packet_stores_beside_refill() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000;
+    paged_packet_entry(m,start);
+    m.put(start,{0x8b,0x1d,0x00,0x74,0,0,                     // MOV EBX,[7400h]: refills its group
+                 0x89,0x1d,0x80,0x70,0,0,                     // MOV [7080h],EBX
+                 0x89,0x1d,0x00,0x71,0,0,                     // MOV [7100h],EBX
+                 0x8b,0x0d,0x00,0x78,0,0,                     // MOV ECX,[7800h]: another group
+                 0x42,0xf4});                                 // INC EDX; HLT (diagnostic stop)
+    m.put_dword(0x7400,0x5eed1234);
+    m.put_dword(0x7800,0x0ddba11);
+    m.until([&]{return m.cpu.pc==start;});
+    m.free_bus=true;
+    const auto events=m.bus.size();
+    std::vector<unsigned> retired_at;
+    unsigned group_end=0;   // the last beat of the 7400h refill
+    const auto group_read=[&]{
+        return std::find_if(m.bus.begin()+events,m.bus.end(),[](const Guest::BusEvent& e){return e.address==0x7400;});
+    };
+    while (!m.cpu.stopped) {
+        m.tick();
+        for (unsigned n=0;n<m.cpu.retire_count;++n) retired_at.push_back(m.clocks);
+        if (!group_end && group_read()!=m.bus.end() && m.last_beat>group_read()->clock) group_end=m.last_beat;
+    }
+    for (unsigned i=0;i<20;++i) m.tick();   // the guest stops with stores still buffered
+    std::vector<std::pair<bool,unsigned>> order;
+    for (auto e=m.bus.begin()+events; e!=m.bus.end(); ++e)
+        if (e->address>=0x7000) order.push_back({e->write,e->address});   // leave out code fetches
+    check(order==std::vector<std::pair<bool,unsigned>>{{false,0x7400},{true,0x7080},{true,0x7100},{false,0x7800}},
+          "a read passed a buffered store or the stores passed the refill before them");
+    // Both stores retired while the 7400h group was still filling.
+    check(retired_at.size()==5 && group_end && retired_at[2]<group_end,
+          "stores waited for the refill before them to finish");
+    check(m.dword(0x7080)==0x5eed1234 && m.dword(0x7100)==0x5eed1234 && m.reg(1)==0x0ddba11 && m.reg(3)==0x5eed1234,
+          "stores beside a refill moved the wrong values");
+}
+
+// A load from a resident line waits for a store to that line even when the
+// store is still behind another in the write buffer.
+void paged_packet_load_behind_buffered_store() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000;
+    paged_packet_entry(m,start);
+    m.put(start,{0x8b,0x15,0x00,0x71,0,0,                     // MOV EDX,[7100h]: warm its line
+                 0x40,0x40,0x40,0x40,                         // INC EAX four times
+                 0xc7,0x05,0x80,0x70,0,0,1,0,0,0,             // MOV dword [7080h],1
+                 0xc7,0x05,0x00,0x71,0,0,2,0,0,0,             // MOV dword [7100h],2
+                 0x8b,0x1d,0x00,0x71,0,0,                     // MOV EBX,[7100h]
+                 0x41,0xf4});                                 // INC ECX; HLT (diagnostic stop)
+    m.put_dword(0x7100,0xdeadbeef);
+    m.until([&]{return m.cpu.pc==start;});
+    m.block_writes=true;
+    m.until([&]{return m.cpu.av_write && m.cpu.av_wait;});
+    for (unsigned i=0;i<12;++i) {
+        m.tick();
+        check(m.reg(2)==0xdeadbeef && !m.reg(3) && !m.reg(1),"a load read a line whose buffered store was still waiting");
+    }
+    m.block_writes=false;
+    m.until([&]{return bool(m.cpu.stopped);});
+    for (unsigned i=0;i<20;++i) m.tick();   // the guest stops with stores still buffered
+    check(m.cpu.stop_reason==1 && m.reg(3)==2 && m.reg(1)==1 && m.dword(0x7100)==2,
+          "a load behind a buffered store lost the stored value");
+}
+
+// A code patch acknowledged behind a store held on the bus: a jump to the
+// patched line must wait for it, as for a patch on the bus itself.
+void paged_packet_patch_behind_held_store() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned entry=0x3010, patcher=0x3014, first=0x3030, target=0x3800;
+    paged_packet_entry(m,entry);
+    m.put(entry,{0x85,0xdb,0x74,0x1c,                   // TEST EBX,EBX; JE first
+                 0xc7,0x05,0x80,0x70,0,0,0,0,0,0,       // MOV dword [7080h],0
+                 0xc6,0x05,0x00,0x68,0,0,0x41,          // MOV byte [6800h],41h: the alias of target
+                 0xe9,0xd6,0x07,0,0});                  // JMP target
+    m.put(first,{0xc6,0x05,0xf0,0x6f,0,0,0,             // MOV byte [6FF0h],0: translate the alias page
+                 0xe9,0xc4,0x07,0,0});                  // JMP target
+    m.put(target,{0x43,0x85,0xc9,0x75,0x05,             // INC EBX (patched to INC ECX); TEST ECX,ECX; JNE done
+                  0xe9,0x06,0xf8,0xff,0xff,             // JMP entry
+                  0xf4});                               // done: HLT (diagnostic stop)
+    m.until([&]{return m.cpu.pc==patcher;});
+    check((m.cpu.cr0&0x80000000u) && m.reg(3)==1 && !m.reg(1),"patch target did not run once before its patch");
+    for (unsigned i=0;i<12;++i) m.tick();   // the first pass's store leaves the buffer
+    const auto events=m.bus.size();
+    m.block_writes=true;
+    m.until([&]{return m.cpu.av_write && m.cpu.av_wait;});
+    for (unsigned i=0;i<12;++i) {
+        m.tick();
+        check(m.ram[target]==0x43 && m.reg(3)==1 && !m.reg(1),
+              "stale branch-target bytes executed while their patch waited behind a held store");
+    }
+    m.block_writes=false;
+    m.until([&]{return bool(m.cpu.stopped);});
+    for (unsigned i=0;i<20;++i) m.tick();   // the guest stops with stores still buffered
+    const auto patches=std::count_if(m.bus.begin()+events,m.bus.end(),
+                                     [&](const Guest::BusEvent& e){return e.write && e.address==target;});
+    check(m.cpu.pc==target+10 && m.cpu.stop_reason==1 && m.ram[target]==0x41 && patches==1 &&
+          m.reg(3)==1 && m.reg(1)==1,"patch behind a held store did not execute its new bytes exactly once");
+}
+
+// A warm reset waits for the write buffer: the memory unit resets only when
+// idle, so stores acknowledged before the reset still reach DDR.
+void paged_packet_reset_drains_buffer() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000;
+    paged_packet_entry(m,start);
+    m.put(start,{0xc7,0x05,0x80,0x70,0,0,1,0,0,0,              // MOV dword [7080h],1
+                 0xc7,0x05,0x00,0x71,0,0,2,0,0,0,              // MOV dword [7100h],2
+                 0xeb,0xfe});                                  // JMP $
+    m.until([&]{return m.cpu.pc==start;});
+    m.block_writes=true;
+    m.until([&]{return m.cpu.av_write && m.cpu.av_wait;});
+    for (unsigned i=0;i<12;++i) m.tick();
+    check(m.cpu.pc==start+20,"both stores were not acknowledged before the reset");
+    m.cpu.cpu_reset=1;
+    for (unsigned i=0;i<6;++i) m.tick();
+    m.block_writes=false;
+    for (unsigned i=0;i<20;++i) m.tick();
+    m.cpu.cpu_reset=0;
+    check(m.dword(0x7080)==1 && m.dword(0x7100)==2,"a warm reset discarded buffered stores");
+}
+
+// A store from the first line of a code group still streaming in, through
+// an alias, into a later line of that group: the patched line runs its new
+// bytes exactly once.
+void paged_packet_patch_streaming_group() {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned entry=0x3010, group=0x3800, patched=0x3830;
+    paged_packet_entry(m,entry);
+    m.put(entry,{0xe9,0xeb,0x07,0,0});                      // JMP 3800h: a cold group
+    m.put(group,{0xc6,0x05,0x30,0x68,0,0,0x41});            // MOV byte [6830h],41h: the alias of 3830h
+    for (unsigned a=group+7; a<patched; ++a) m.ram[a]=0x90; // NOP up to the patched line
+    m.put(patched,{0x43,0xf4});                             // INC EBX (patched to INC ECX); HLT
+    m.until([&]{return m.cpu.pc==entry;});
+    const auto ebx=m.reg(3), ecx=m.reg(1);
+    m.until([&]{return bool(m.cpu.stopped);});
+    for (unsigned i=0;i<20;++i) m.tick();
+    check(m.cpu.pc==patched+1 && m.cpu.stop_reason==1 && m.ram[patched]==0x41 && m.reg(1)==ecx+1 && m.reg(3)==ebx,
+          "a line of a streaming code group ran stale bytes after a store into it");
+}
+
+// ISA DMA meets a store waiting in the write buffer behind a held one: a
+// DMA read returns the stored byte, and a DMA write lands after the store.
+void paged_packet_dma_behind_buffered_store(bool dma_write) {
+    Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
+             0x66,0xea,0,1,0,0,8,0});
+    constexpr unsigned start=0x3000;
+    paged_packet_entry(m,start);
+    m.put(start,{0x8b,0x15,0x00,0x71,0,0,                     // MOV EDX,[7100h]: warm its line
+                 0xc7,0x05,0x80,0x70,0,0,1,0,0,0,             // MOV dword [7080h],1
+                 0xc7,0x05,0x00,0x71,0,0,0x22,0,0,0,          // MOV dword [7100h],22h
+                 0xeb,0xfe});                                 // JMP $
+    m.ram[0x7100]=0x11;
+    m.until([&]{return m.cpu.pc==start;});
+    m.until([&]{return m.cpu.pc==start+6;});
+    m.block_writes=true;
+    m.until([&]{return m.cpu.av_write && m.cpu.av_wait;});
+    for (unsigned i=0;i<12;++i) m.tick();
+    check(m.cpu.pc==start+26,"both stores were not acknowledged");
+    m.cpu.dma_addr=0x7100; m.cpu.dma_write=dma_write; m.cpu.dma_wdata=0x33; m.cpu.dma_valid=1;
+    for (unsigned i=0;i<12;++i) {
+        m.tick();
+        check(!m.dma_accepted,"DMA passed a store still in the write buffer");
+    }
+    m.block_writes=false;
+    m.until([&]{return m.dma_accepted;});
+    m.cpu.dma_valid=0;
+    for (unsigned i=0;i<20;++i) m.tick();
+    check(dma_write ? m.ram[0x7100]==0x33 && m.dword(0x7080)==1 : m.dma_data==0x22 && m.ram[0x7100]==0x22,
+          "DMA and a buffered store to the same byte left the wrong value");
+}
+
 // Flat paged protected mode for the string tests: identity pages except an
 // absent page 4, an IRQ gate that counts in EBX, and a #PF handler that maps
 // 4000h to 8000h. Selector 18h is a data segment based at 1000h.
@@ -1735,7 +1953,7 @@ void paged_packet_patch_branch_target(bool translated) {
                   0xf4});                               // done: HLT (diagnostic stop)
     m.until([&]{return m.cpu.pc==patcher;});
     check((m.cpu.cr0&0x80000000u) && m.reg(3)==1 && !m.reg(1),"patch target did not run once before its patch");
-    const auto writes=m.writes;
+    const auto events=m.bus.size();
     m.block_writes=true;
     m.until([&]{return m.cpu.av_write && m.cpu.av_wait;});
     for (unsigned i=0;i<12;++i) {
@@ -1745,7 +1963,10 @@ void paged_packet_patch_branch_target(bool translated) {
     }
     m.block_writes=false;
     m.until([&]{return bool(m.cpu.stopped);});
-    check(m.cpu.pc==target+10 && m.cpu.stop_reason==1 && m.ram[target]==0x41 && m.writes==writes+1 &&
+    // A store of the first pass may still be buffered at the patcher.
+    const auto patches=std::count_if(m.bus.begin()+events,m.bus.end(),
+                                     [&](const Guest::BusEvent& e){return e.write && e.address==target;});
+    check(m.cpu.pc==target+10 && m.cpu.stop_reason==1 && m.ram[target]==0x41 && patches==1 &&
           m.reg(3)==1 && m.reg(1)==1,"patched branch target did not execute its new bytes exactly once");
 }
 
@@ -1769,7 +1990,7 @@ void paged_packet_patch_crossing_target() {
     m.until([&]{return m.cpu.pc==patcher;});
     check((m.cpu.cr0&0x80000000u) && m.reg(3)==1 && m.reg(0)==0x11223344,
           "crossing patch target did not run once before its patch");
-    const auto writes=m.writes;
+    const auto events=m.bus.size();
     m.block_writes=true;
     m.until([&]{return m.cpu.av_write && m.cpu.av_wait;});
     for (unsigned i=0;i<12;++i) {
@@ -1779,7 +2000,10 @@ void paged_packet_patch_crossing_target() {
     }
     m.block_writes=false;
     m.until([&]{return bool(m.cpu.stopped);});
-    check(m.cpu.pc==target+16 && m.cpu.stop_reason==1 && m.ram[target+2]==0x41 && m.writes==writes+1 &&
+    // A store of the first pass may still be buffered at the patcher.
+    const auto patches=std::count_if(m.bus.begin()+events,m.bus.end(),
+                                     [&](const Guest::BusEvent& e){return e.write && e.address==((target+2)&~15u);});
+    check(m.cpu.pc==target+16 && m.cpu.stop_reason==1 && m.ram[target+2]==0x41 && patches==1 &&
           m.reg(3)==2 && m.reg(0)==0x11224144,"patched second line did not execute its new bytes exactly once");
 }
 
@@ -3348,6 +3572,14 @@ int main() {
             paged_packet_alias_write(split);
         }
         paged_packet_store_then_load();
+        paged_packet_two_buffered_stores();
+        paged_packet_stores_beside_refill();
+        paged_packet_load_behind_buffered_store();
+        paged_packet_patch_behind_held_store();
+        paged_packet_reset_drains_buffer();
+        paged_packet_patch_streaming_group();
+        paged_packet_dma_behind_buffered_store(false); paged_packet_dma_behind_buffered_store(true);
+        std::cout<<"PASS PCP5 write buffer: two stores, refills and loads behind them, code patches\n";
         paged_packet_load_chain();
         paged_packet_push_pairs();
         paged_packet_redirect_crossing();
