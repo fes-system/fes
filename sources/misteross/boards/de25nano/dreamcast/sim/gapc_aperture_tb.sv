@@ -71,7 +71,19 @@ module gapc_aperture_tb;
             default: ;
         endcase
     end
+    // This test checks the real GD-ROM selector, not histogram generation.
+    // Return the window sum in one known joined slot and zero elsewhere.
+    wire join_read;
+    wire [6:0] join_index;
+    logic join_valid;
+    logic [26:0] join_word;
+    always_ff @(posedge cpu_clk) begin
+        join_valid<=join_read && !cpu_reset;
+        if (join_read) join_word<=join_index==0 ? hist_cycles : 27'b0;
+    end
     fes_dreamcast_gap_cpu_transport dut(.cpu_profile(transported),
+        .join_published(hist_published),.join_cycles(hist_cycles),.join_sequence(hist_sequence),
+        .join_saturated(hist_saturated),
         .hist_overlap_admit(27'b0),.hist_overlap_ack(27'b0),.*);
 
     fes_dreamcast_gdrom_stock g0(
@@ -303,20 +315,27 @@ module gapc_aperture_tb;
         // nonmagic upper aliases on the opt-in board.
         for(int i=0;i<256;i++) begin
             legacy(32'(i),value);
-            if(!((i>=8'hb0 && i<=8'hcf) || i==32'h8c || i==32'h8d))
+            if(!(i inside {[32'hb0:32'hcf],32'h8c,32'h8d}))
                 legacy(32'h47435000+32'(i),value);
             legacy(32'hffffffff^32'(255-i),value);
         end
         frame(1);
-        repeat(88) @(negedge holly_clk);
+        repeat(350) @(negedge holly_clk);
         assert(!cpu_profile_bad && status==0 && reject_status==0);
         legacy(32'h90,value); // Populate and leave the underlying legacy profile selected.
-        slot(8'hb0,value); assert(value==32'h47415043) else $fatal(1,"diagnostic read was shadowed by the selected legacy profile");
+        slot(8'hb0,value); assert(value==32'h47504a31) else $fatal(1,"diagnostic read was shadowed by the selected legacy profile");
         legacy(32'hc3,value); assert(value==32'hab010000);
-        slot(8'hb0,value); assert(value==32'h47415043) else $fatal(1,"diagnostic read was shadowed by live boot history");
+        slot(8'hb0,value); assert(value==32'h47504a31) else $fatal(1,"diagnostic read was shadowed by live boot history");
         slot(8'hb1,value); assert(value==1);
         slot(8'hb3,value); assert(value==1);
         slot(8'hb6,value); assert(value*2==32'(samples));
+        slot(8'h8c,value); assert(value==0);
+        repeat(2) begin slot(8'h8d,value); assert(value==0); end
+        for(int i=0;i<96;i++) begin
+            slot(8'h8d,value);
+            assert(value==(i==0 ? 32'(samples) : 32'd0)) else $fatal(1,"joined aperture %0d",i);
+        end
+        slot(8'h8c,value); assert(value==98);
         // Select c3 as native boot history and leave the underlying legacy
         // index there with populated nonzero data. Then read every virtual
         // c0..cf through the real host aperture. A missing boot priority

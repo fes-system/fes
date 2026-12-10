@@ -201,7 +201,11 @@ GAPC_TEST_RTL := fes_dreamcast_gap_bridge.sv fes_dreamcast_gap_histogram.sv \
 GAPC_TEST_FLAGS := --binary --timing --assert --timescale 1ns/1ps -Wall -j 2
 
 test-gapc:
-	mkdir -p "$(BUILD)/gapc-packet" "$(BUILD)/gapc-aperture"
+	mkdir -p "$(BUILD)/gapc-packet" "$(BUILD)/gapc-aperture" "$(BUILD)/gapc-join"
+	$(VERILATOR) $(VERILATOR_WAIVERS) $(GAPC_TEST_FLAGS) --top-module gapc_join_tb \
+		-Wno-DECLFILENAME -Wno-PINCONNECTEMPTY --Mdir "$(BUILD)/gapc-join" \
+		sim/gapc_join_tb.sv gapc_roles.sv fes_dreamcast_gap_related.sv $(GAPC_TEST_RTL)
+	"$(BUILD)/gapc-join/Vgapc_join_tb"
 	$(VERILATOR) $(VERILATOR_WAIVERS) $(GAPC_TEST_FLAGS) --top-module gapc_packet_tb \
 		-Wno-DECLFILENAME --Mdir "$(BUILD)/gapc-packet" sim/gapc_packet_tb.sv gapc_roles.sv $(GAPC_TEST_RTL)
 	"$(BUILD)/gapc-packet/Vgapc_packet_tb"
@@ -222,6 +226,7 @@ test-gapc:
 	done
 	$(CXX) -std=c++17 -Wall -Wextra -Werror -UNDEBUG -I. sim/gapc_read_test.cpp -o "$(BUILD)/gapc-read-test"
 	"$(BUILD)/gapc-read-test"
+	$(PYTHON) -B -m unittest discover -s sim -p gapc_summary_test.py
 
 gapc-hps:
 	mkdir -p "$(BUILD)"

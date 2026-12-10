@@ -219,7 +219,7 @@ class DreamcastWetProfileTests(unittest.TestCase):
     def test_gapc_canonical_design_and_tool_identity(self):
         abi = managed.menu.ABI
         mmu = "cores/fes-common/rtl/sh4/" + build.MMU_CAM_RTL
-        paths = {managed.RECIPE, abi, mmu, *managed.GAPC_PORT_SOURCES}
+        paths = {managed.RECIPE, managed.GAPC_JOIN_RECIPE, abi, mmu, *managed.GAPC_PORT_SOURCES}
         closure = {name: sha256((managed.ROOT / name).read_bytes()).hexdigest() for name in paths}
         envelope = dict(format=2, toolchain="quartus", repository="https://github.com/DeanoC/fes",
                         revision="1"*40, source_path="sources/misteross",
@@ -243,6 +243,9 @@ class DreamcastWetProfileTests(unittest.TestCase):
             on = json.loads(raw)
             self.assertNotIn(managed.GAPC_RECORD_KEY, off["parameters"])
             self.assertEqual(on["parameters"][managed.GAPC_RECORD_KEY], build.GAPC_PROFILE)
+            derived_key = managed.GAPC_JOIN_ID_KEY
+            self.assertNotIn(derived_key, off["parameters"])
+            self.assertEqual(on["parameters"][derived_key], managed.gapc_join_digest(managed.gapc_join_inputs(closure)))
             self.assertEqual(on["identities"]["design"],
                              json.loads(select(gapc_diagnostic=True, synthesis_entrypoint_sha256="c"*64, gapc_av_pll_sha256="d"*64))["identities"]["design"])
             self.assertNotEqual(on["identities"]["design"], off["identities"]["design"])
@@ -255,6 +258,11 @@ class DreamcastWetProfileTests(unittest.TestCase):
                 select(gapc_diagnostic=True, synthesis_entrypoint_sha256="b"*64)
             with self.assertRaisesRegex(ValueError, "authenticated synthesis entrypoint"):
                 select(gapc_diagnostic=True)
+            recipe_digest = closure[managed.GAPC_JOIN_RECIPE]
+            closure[managed.GAPC_JOIN_RECIPE] = "f"*64
+            with self.assertRaisesRegex(ValueError, "join derivation is not bound"):
+                select(gapc_diagnostic=True, synthesis_entrypoint_sha256="b"*64, gapc_av_pll_sha256="d"*64)
+            closure[managed.GAPC_JOIN_RECIPE] = recipe_digest
             del closure[managed.GAPC_PORT_SOURCES[0]]
             with self.assertRaisesRegex(ValueError, "source closure is incomplete"):
                 select(gapc_diagnostic=True, synthesis_entrypoint_sha256="b"*64, gapc_av_pll_sha256="d"*64)
@@ -1221,6 +1229,14 @@ class DreamcastWetProfileTests(unittest.TestCase):
             for module in gapc_modules:
                 self.assertEqual(inputs["source_sha256"].get(module),
                                  sha256(files[module]).hexdigest() if selected else None)
+            ports = build.gapc_join_ports
+            expected = {name: pair[1] for name, pair in ports.PORTS.items()} if selected else None
+            self.assertEqual(inputs.get(ports.OUTPUT_KEY), expected)
+            for name, (stock_sha, derived, _) in ports.PORTS.items():
+                self.assertEqual(sha256(files[name]).hexdigest(), derived if selected else stock_sha)
+                if not selected:
+                    self.assertRaises(ValueError, ports.derive, name, files[name] + b"\n")
+            self.assertEqual(files[build.GDROM+".sv"], projects["service"][build.GDROM+".sv"])
         service, gapc = (projects[mode][build.SYSTEM + ".sv"] for mode in ("service", "gapc"))
         self.assertEqual(service.split(b");", 1)[0], gapc.split(b");", 1)[0])
         self.assertNotIn(b"fes_dreamcast_gap_related gapc", service)

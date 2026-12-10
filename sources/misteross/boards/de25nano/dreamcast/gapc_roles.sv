@@ -14,6 +14,71 @@ module gapc_cpu_roles (
     assign irq_take = !core_reset && take_interrupt && !nmi_ready;
     assign sleep_exit = !core_reset && asleep && take_interrupt;
 endmodule
+
+// Exclusive joined CPU slot. The physical phase is meaningful only on the
+// actual CPU-owned adapter offer or on the token captured at its grant.
+module gapc_wram_class (
+    input  logic [6:0] cpu_roles,
+    input  logic [5:0] cpu_wram, // decode/execute, seen first logical response, token, kind
+    input  logic [2:0] wram_phase,
+    input  logic [3:0] wram_tag,
+    output logic [4:0] bucket,
+    output logic bad
+);
+    wire [2:0] kind=cpu_wram[2:0];
+    wire is_read=kind inside {3'd1,3'd2};
+    wire is_write=kind inside {3'd3,3'd4};
+    assign bad = (wram_phase!=0 &&
+                  (wram_tag!=cpu_wram[3:0] || (!is_read && !is_write) ||
+                   wram_phase==5 || (is_read && wram_phase==3) ||
+                   (is_write && wram_phase==7))) ||
+                 (cpu_roles[2] && !(kind inside {3'd2,3'd3,3'd4}));
+    always_comb begin
+        if      (cpu_roles[6]) bucket=0; // retire
+        else if (cpu_roles[5]) bucket=1; // sleep
+        else if (cpu_roles[4]) bucket=2; // FP wait
+        else if (cpu_roles[3]) bucket=3; // SQ wait
+        else if (cpu_roles[2]) begin
+            case (kind)
+                2: case (wram_phase) // Operand read
+                    1: bucket=14;    // pregrant
+                    2: bucket=15;    // address
+                    4: bucket=16;    // accepted AR to first R
+                    6: bucket=17;    // physical R to first adapter word
+                    7: bucket=18;    // adapter word tail
+                    default: bucket=cpu_wram[4] ? 5'd19 : 5'd13;
+                endcase
+                3: case (wram_phase) // An actual dirty operand-cache victim
+                    1: bucket=21;
+                    2: bucket=22;
+                    3: bucket=23;
+                    4: bucket=24;
+                    6: bucket=25;
+                    default: bucket=20;
+                endcase
+                4: case (wram_phase) // Other operand writes
+                    1,2: bucket=27;
+                    3: bucket=28;
+                    4: bucket=29;
+                    6: bucket=30;
+                    default: bucket=26;
+                endcase
+                default: bucket=6;  // inconsistent owner rejects the window
+            endcase
+        end else if (cpu_roles[1]) bucket=4; // Selected PIO wait
+        else if (cpu_roles[0]) begin
+            if (kind!=1) bucket=5;          // No same owned WRAM I-fetch
+            else case (wram_phase)
+                1: bucket=8;
+                2: bucket=9;
+                4: bucket=10;
+                6: bucket=11;
+                7: bucket=12;
+                default: bucket=7;          // CPU/bridge, not physical AXI
+            endcase
+        end else bucket=cpu_wram[5] ? 5'd31 : 5'd6; // DECODE/EXECUTE or residual
+    end
+endmodule
 module gapc_pio_roles (
     input logic bridge_send, cpu_owner, bridge_sq,
     input logic g2_selected, g2_ready, pvr_selected, pvr_ready,

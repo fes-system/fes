@@ -94,6 +94,26 @@ GAPC_PORT_SOURCES = tuple(
 ) + tuple(BOARD + "dreamcast/" + name + ".sv" for name in (
     *dreamcast.GAPC_RTL, "fes_dreamcast_gdrom", "fes_dreamcast_vram_axi",
 ))
+GAPC_JOIN_RECIPE = BOARD + "dreamcast/gapc_join_ports.py"
+GAPC_JOIN_ID_KEY = "dreamcast_gapc_joined_rtl_sha256"
+
+
+def gapc_join_inputs(source_inputs):
+    """Bind the derivation recipe, its raw SDRAM/CPU inputs and exact outputs."""
+    gp = dreamcast.gapc_join_ports
+    if source_inputs.get(GAPC_JOIN_RECIPE) != hashlib.sha256(Path(gp.__file__).read_bytes()).hexdigest():
+        raise ValueError("GAPC join derivation is not bound to the source record")
+    outputs = {
+        Path(original).name: gp.expected_sha256(Path(original).name, source_inputs.get(original))
+        for original in GAPC_PORT_SOURCES if Path(original).name in gp.PORTS
+    }
+    if outputs.keys() != gp.PORTS.keys():
+        raise ValueError("GAPC join derivation source closure is incomplete")
+    return outputs
+
+
+def gapc_join_digest(outputs):
+    return hashlib.sha256(json.dumps(outputs, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 RESET_SDCS = (
     "dreamcast/ip/EMIF_Qsys/EMIF_Qsys_emif_ddr4a_0/altera_reset_controller_1925/synth/altera_reset_controller.sdc",
@@ -238,6 +258,7 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
         if not set(GAPC_PORT_SOURCES) <= closure.keys():
             raise ValueError("GAPC source closure is incomplete")
         fields["parameters"][GAPC_RECORD_KEY] = dreamcast.GAPC_PROFILE
+        fields["parameters"][GAPC_JOIN_ID_KEY] = gapc_join_digest(gapc_join_inputs(closure))
     if wet_wip_profile is not None:
         # The shared MENU builder validates its four standard tool identities.
         # The native PFG executable is additional Dreamcast evidence only.
@@ -1053,6 +1074,9 @@ def verify_gapc_synthesis_inputs(project, record, *, staged_qsf=None, previous_q
     source_inputs = fields["source_inputs"]
     if encode_build_record(fields) != record:
         raise ValueError("GAPC synthesis record is not canonical")
+    derived = gapc_join_inputs(source_inputs)
+    if parameters.get(GAPC_JOIN_ID_KEY) != gapc_join_digest(derived):
+        raise ValueError("GPJ1 derived inputs differ from the canonical synthesis identity")
 
     def blob(path):
         if not path.is_file() or path.is_symlink():
@@ -1075,6 +1099,7 @@ def verify_gapc_synthesis_inputs(project, record, *, staged_qsf=None, previous_q
     staged = board["source_sha256"]
     if (receipt.get("gapc_diagnostic") != dreamcast.GAPC_PROFILE or
             board.get("gapc_diagnostic") != dreamcast.GAPC_PROFILE or
+            board.get(dreamcast.gapc_join_ports.OUTPUT_KEY) != derived or
             receipt.get("gapc_build_id") != identity):
         raise ValueError("GAPC staging receipt is not bound to the synthesis identity")
     local_name = dreamcast.PROJECT + ".qsf"
@@ -1112,7 +1137,8 @@ def verify_gapc_synthesis_inputs(project, record, *, staged_qsf=None, previous_q
     for original in GAPC_PORT_SOURCES:
         name = Path(original).name
         actual = digest(blob(local / name))
-        if actual != source_inputs.get(original) or actual != staged.get(name):
+        expected = derived[name] if name in derived else source_inputs.get(original)
+        if actual != expected or actual != staged.get(name):
             raise ValueError("GAPC staged source differs from canonical input: " + original)
         assigned(local_qsf.decode(), "SYSTEMVERILOG_FILE", name, name)
         assigned(qsf.decode(), "SYSTEMVERILOG_FILE", "dreamcast/" + name, name)

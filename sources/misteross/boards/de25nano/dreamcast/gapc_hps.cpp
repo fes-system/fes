@@ -78,11 +78,15 @@ int main(int argc, char**) {
         if (io.read(DreamcastGdromHost::Id) != DreamcastGdromHost::id)
             throw std::runtime_error("the active FPGA does not expose the Dreamcast GD-ROM endpoint");
         gapc::verify_aperture(io);
-        std::printf("unix_ns,mailbox_epoch,ordinal,done_request,holly_ticks,sequence,lease");
+        std::printf("unix_ns,mailbox_epoch,ordinal,done_request,next_request,holly_ticks,sequence,lease,dropped");
         for (const char* group : {"owner_cpu_slots", "exclusive_cpu", "events"})
             for (unsigned i = 0; i < 8; ++i)
                 std::printf(",%s_%u", group, i);
-        std::puts(",wram_sq_admit_cpu_slots,wram_sq_ack_cpu_slots");
+        std::printf(",wram_sq_admit_cpu_slots,wram_sq_ack_cpu_slots");
+        for (unsigned band : {0,75,150})
+            for (const char* name : gapc::joined_names)
+                std::printf(",b%u_%s", band, name);
+        std::putchar('\n');
         gapc::LeaseCursor cursor;
         const auto end = Clock::now() + 60s;
         while (!stop && Clock::now() < end) {
@@ -92,12 +96,15 @@ int main(int argc, char**) {
                 const auto& r = *result;
                 if (cursor.accept(before, after, r)) {
                     const auto now = std::chrono::system_clock::now().time_since_epoch();
-                    std::printf("%lld,%u,%u,%u,%u,%u,%u",
+                    std::printf("%lld,%u,%u,%u,%u,%u,%u,%u,%u",
                                 static_cast<long long>(std::chrono::duration_cast<std::chrono::nanoseconds>(now).count()),
-                                before >> 16, r.ordinal, r.done_request, r.holly_ticks, r.sequence, r.lease);
+                                before >> 16, r.ordinal, r.done_request, r.done_request+1u,
+                                r.holly_ticks, r.sequence, r.lease, r.dropped);
                     for (const auto& words : {r.owner_cpu_slots, r.exclusive_cpu, r.events})
                         for (auto n : words) std::printf(",%u", n);
                     for (auto n : r.overlaps_cpu_slots) std::printf(",%u", n);
+                    for (const auto& band : r.joined_cpu)
+                        for (auto n : band) std::printf(",%u", n);
                     std::putchar('\n');
                 }
             }

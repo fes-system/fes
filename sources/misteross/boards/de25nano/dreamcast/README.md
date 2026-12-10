@@ -517,8 +517,38 @@ CHCR2 bits 0–15.
 
 ### Private GAPC gap attribution
 
+The `--gapc-diagnostic` source selection exposes the GPJ1 record. It measures
+writer DONE up to, but not including, the next applied `STARTRENDER`, for
+adjacent request IDs only. It counts both actual 200 MHz SH-4 edges per 100 MHz
+Holly tick. The joined CPU budget has 32 exclusive bins in each of 0–75,
+75–150 and 150+ ms. An incomplete, canceled, mismatched or overflowing
+interval is not reported as a complete record.
+
+The SH-4 distinguishes instruction fetch, operand read, dirty victim
+writeback and other stores using the held bus winner. The AXI observer
+captures that transaction's type and token at the actual CPU-owned WRAM
+grant. It holds them through the last logical reply and does not infer an
+owner from shared AXI traffic or a sampled PC. A stale token or inconsistent
+direction invalidates the interval. Within the exclusive CPU budget, the
+record separates pregrant and address service, accepted AR to first R,
+physical response to first logical word, the adapter's narrow tail and the
+remaining CPU-side tail. Writes distinguish AW/W service, B response and
+local completion. Time before or after a qualified adapter phase stays in
+the corresponding CPU/bridge bin. A first physical response can occur
+while the SH-4 is still in SEND.
+
+Retire, sleep, FP, SQ, PIO, instruction-fetch wait, decode/execute and
+residual slots close the rest of the same interval. The legacy AXI/SQ
+and IRQ counters are retained as independent observations. Do not add them
+to the exclusive budget or read the residual as guest polling time.
+
 GAPC is off by default. For standalone simulation, generate the board mailbox
 wrapper with `python3 build.py sim --board-gdrom --gapc-diagnostic --output DIR`.
+Use the four diagnostic CPU, bridge and AXI source overlays from that same
+output directory instead of compiling their stock copies. The generator and
+the managed synthesis verifier bind both the unchanged stock digests and the
+exact derived diagnostic bytes. The stock RTL, including the GD-ROM mailbox,
+retains its native signoff source pins.
 Compile the normal wrapper/board sources with the Verilog macro
 `FES_DC_GAPC_DIAGNOSTIC` and add these board files to the simulator source list:
 
@@ -539,8 +569,8 @@ the clock/PLL, constraints and observed-domain RTL remain bound. This route
 does not fit, assemble, run timing signoff, or export a package. A fitted
 private diagnostic needs separate timing evidence and qualification.
 
-`make gapc-hps` builds the separate diagnostic reader for Linux on the HPS.
-On a fitted diagnostic image, `gapc-hps` emits raw CSV for up
+`make gapc-hps` builds the separate GPJ1 reader for Linux on the HPS.
+On an independently admitted fitted diagnostic image, `gapc-hps` emits raw CSV for up
 to 60 seconds with a 5 ms delay between polls. It takes the nonblocking
 `/run/lock/fes-dreamcast-trace.lock` lock. Run exactly one cooperating
 reader and do not run frame/boot trace clients or swap the bitstream while
@@ -550,10 +580,23 @@ rejects revoked or changed tokens, checks the mailbox epoch and rejects
 repeated or older leases, even if an ordinal restarts. Logical resets revoke a pin
 without reusing its token within the loaded image.
 
-The tagged diagnostic page reserves 34 exact aliases on this image only.
+The tagged diagnostic page keeps its 34 exact aliases on this image only.
+Under a pin, tagged `0x8c` rewinds the stream and reports the previous read
+count. Repeated `0x8d` selections return the two overlap counts followed
+by all 96 joined bins. The mailbox source and address map are unchanged. The reader
+checks the GPJ1 identity, pin, interval length, all three band totals and
+their fold back into the coarse CPU counters before returning a record.
+Older GAPC readers and the GPJ1 reader reject each other's identity.
 C5 measures CPU-owned PIO SEND backpressure at the G2/PVR boundary, not
-DMA, read replies, or full instruction stall time. Synthetic packet tests
-do not establish the causes of the gap in a live game.
+DMA, read replies, or full instruction stall time.
+
+Save the raw capture from a single reader invocation, then run
+`python3 gapc_summary.py city-gpj1.csv` in this directory. The report ranks
+exclusive buckets by their share of counted time in each band and keeps
+mailbox epochs separate. Compare against an uninstrumented stock capture
+before drawing a throughput conclusion. Off-board tests validate the counter
+and its readout, not the native cause of the gap. This change does not add a
+fit or package route or change the native timing/acceptance gates.
 
 
 ### Cube frame profiling
