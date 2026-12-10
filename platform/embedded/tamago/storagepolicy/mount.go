@@ -3,13 +3,39 @@
 package storagepolicy
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"io/fs"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/fes-system/fes/platform/embedded/tamago/block"
 )
+
+// WritableMount is a secondary writable filesystem attached under a top-level
+// directory name (for example a writable ext4 partition mounted at "fesdata3").
+type WritableMount interface {
+	fs.FS
+	WriteFile(name string, data []byte) error
+	CreateFile(ctx context.Context, name string, data []byte) error
+	ReplaceFile(ctx context.Context, name string, data []byte) error
+	RemoveFile(ctx context.Context, name string) error
+	Mkdir(ctx context.Context, name string) error
+	MkdirAll(ctx context.Context, name string) error
+	RemoveDir(ctx context.Context, name string) error
+	Rename(ctx context.Context, oldName, newName string) error
+	Flush() error
+}
+
+func validateMountPrefix(prefix string) error {
+	if prefix == "" || prefix == "." || prefix == ".." || !fs.ValidPath(prefix) ||
+		strings.ContainsAny(prefix, "/\\") || prefix != strings.ToLower(prefix) {
+		return fmt.Errorf("storage policy: invalid mount prefix %q", prefix)
+	}
+	return nil
+}
 
 // AttachReadOnlyMount mounts sub read-only under a single top-level directory
 // name (for example "fesdata3"). All writes targeting prefix return ErrWriteProtected.
@@ -17,35 +43,72 @@ func (v *Volume) AttachReadOnlyMount(prefix string, sub fs.FS) error {
 	if v == nil || v.Volume == nil {
 		return fmt.Errorf("storage policy: missing checked volume")
 	}
-	if prefix == "" || prefix == "." || prefix == ".." || !fs.ValidPath(prefix) ||
-		strings.ContainsAny(prefix, "/\\") || prefix != strings.ToLower(prefix) || sub == nil {
+	if sub == nil || validateMountPrefix(prefix) != nil {
 		return fmt.Errorf("storage policy: invalid read-only mount %q", prefix)
 	}
 	v.mountMu.Lock()
 	defer v.mountMu.Unlock()
+	if _, exists := v.readOnlyMounts[prefix]; exists {
+		return fmt.Errorf("storage policy: mount %q already attached", prefix)
+	}
+	if _, exists := v.writableMounts[prefix]; exists {
+		return fmt.Errorf("storage policy: mount %q already attached", prefix)
+	}
 	if v.readOnlyMounts == nil {
 		v.readOnlyMounts = make(map[string]fs.FS)
-	}
-	if _, exists := v.readOnlyMounts[prefix]; exists {
-		return fmt.Errorf("storage policy: read-only mount %q already attached", prefix)
 	}
 	v.readOnlyMounts[prefix] = sub
 	return nil
 }
 
-func (v *Volume) copyReadOnlyMountsTo(dst *Volume) {
+// AttachWritableMount mounts sub read-write under a single top-level directory
+// name (for example "fesdata3"). Writes targeting prefix route to sub instead of FAT32.
+func (v *Volume) AttachWritableMount(prefix string, sub WritableMount) error {
+	if v == nil || v.Volume == nil {
+		return fmt.Errorf("storage policy: missing checked volume")
+	}
+	if sub == nil || validateMountPrefix(prefix) != nil {
+		return fmt.Errorf("storage policy: invalid writable mount %q", prefix)
+	}
+	if ro, ok := sub.(interface{ Writable() bool }); ok && !ro.Writable() {
+		return fmt.Errorf("%w: %s", block.ErrReadOnly, prefix)
+	}
+	v.mountMu.Lock()
+	defer v.mountMu.Unlock()
+	if _, exists := v.readOnlyMounts[prefix]; exists {
+		return fmt.Errorf("storage policy: mount %q already attached", prefix)
+	}
+	if _, exists := v.writableMounts[prefix]; exists {
+		return fmt.Errorf("storage policy: mount %q already attached", prefix)
+	}
+	if v.writableMounts == nil {
+		v.writableMounts = make(map[string]WritableMount)
+	}
+	v.writableMounts[prefix] = sub
+	return nil
+}
+
+func (v *Volume) copyMountsTo(dst *Volume) {
 	if v == nil || dst == nil {
 		return
 	}
 	v.mountMu.RLock()
 	defer v.mountMu.RUnlock()
-	if len(v.readOnlyMounts) == 0 {
+	if len(v.readOnlyMounts) == 0 && len(v.writableMounts) == 0 {
 		return
 	}
 	dst.mountMu.Lock()
-	dst.readOnlyMounts = make(map[string]fs.FS, len(v.readOnlyMounts))
-	for k, m := range v.readOnlyMounts {
-		dst.readOnlyMounts[k] = m
+	if len(v.readOnlyMounts) > 0 {
+		dst.readOnlyMounts = make(map[string]fs.FS, len(v.readOnlyMounts))
+		for k, m := range v.readOnlyMounts {
+			dst.readOnlyMounts[k] = m
+		}
+	}
+	if len(v.writableMounts) > 0 {
+		dst.writableMounts = make(map[string]WritableMount, len(v.writableMounts))
+		for k, m := range v.writableMounts {
+			dst.writableMounts[k] = m
+		}
 	}
 	dst.mountMu.Unlock()
 }
@@ -67,16 +130,40 @@ func (v *Volume) readOnlyMountPrefixes() []string {
 	return out
 }
 
+func (v *Volume) allMountPrefixes() []string {
+	if v == nil {
+		return nil
+	}
+	v.mountMu.RLock()
+	defer v.mountMu.RUnlock()
+	total := len(v.readOnlyMounts) + len(v.writableMounts)
+	if total == 0 {
+		return nil
+	}
+	out := make([]string, 0, total)
+	for k := range v.readOnlyMounts {
+		out = append(out, k)
+	}
+	for k := range v.writableMounts {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
 func (v *Volume) routeMount(name string) (fs.FS, string, string, bool) {
 	if v == nil {
 		return nil, "", "", false
 	}
 	v.mountMu.RLock()
 	defer v.mountMu.RUnlock()
-	if len(v.readOnlyMounts) == 0 {
+	if len(v.readOnlyMounts) == 0 && len(v.writableMounts) == 0 {
 		return nil, "", "", false
 	}
 	if sub, ok := v.readOnlyMounts[name]; ok {
+		return sub, ".", name, true
+	}
+	if sub, ok := v.writableMounts[name]; ok {
 		return sub, ".", name, true
 	}
 	prefix, rest, ok := strings.Cut(name, "/")
@@ -86,10 +173,56 @@ func (v *Volume) routeMount(name string) (fs.FS, string, string, bool) {
 	if sub, found := v.readOnlyMounts[prefix]; found {
 		return sub, rest, prefix, true
 	}
+	if sub, found := v.writableMounts[prefix]; found {
+		return sub, rest, prefix, true
+	}
 	return nil, "", "", false
 }
 
-// Open implements fs.FS, routing attached read-only mount prefixes before FAT32.
+func (v *Volume) routeWritableMount(name string) (WritableMount, string, string, bool) {
+	if v == nil {
+		return nil, "", "", false
+	}
+	v.mountMu.RLock()
+	defer v.mountMu.RUnlock()
+	if len(v.writableMounts) == 0 {
+		return nil, "", "", false
+	}
+	if sub, ok := v.writableMounts[name]; ok {
+		return sub, ".", name, true
+	}
+	prefix, rest, ok := strings.Cut(name, "/")
+	if !ok {
+		return nil, "", "", false
+	}
+	if sub, found := v.writableMounts[prefix]; found {
+		return sub, rest, prefix, true
+	}
+	return nil, "", "", false
+}
+
+func (v *Volume) hasWritableMountCollision(cleanLower, rawName string) bool {
+	v.mountMu.RLock()
+	defer v.mountMu.RUnlock()
+	if len(v.writableMounts) == 0 {
+		return false
+	}
+	for prefix := range v.writableMounts {
+		if cleanLower == prefix || strings.HasPrefix(cleanLower, prefix+"/") {
+			// Exact lowercase prefix matches route to the writable mount, unless
+			// caller used different casing (e.g. "FESDATA3/...") or targeted the mount point itself.
+			if rawName == prefix {
+				return true
+			}
+			if !strings.HasPrefix(rawName, prefix+"/") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Open implements fs.FS, routing attached mounts before FAT32.
 func (v *Volume) Open(name string) (fs.File, error) {
 	if v == nil || v.Volume == nil {
 		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrClosed}
@@ -121,7 +254,7 @@ func (v *Volume) Open(name string) (fs.File, error) {
 	return v.Volume.Open(name)
 }
 
-// Stat implements fs.StatFS across FAT32 and attached read-only mounts.
+// Stat implements fs.StatFS across FAT32 and attached mounts.
 func (v *Volume) Stat(name string) (fs.FileInfo, error) {
 	if v == nil || v.Volume == nil {
 		return nil, &fs.PathError{Op: "stat", Path: name, Err: fs.ErrClosed}
@@ -142,7 +275,7 @@ func (v *Volume) Stat(name string) (fs.FileInfo, error) {
 	return fs.Stat(v.Volume, name)
 }
 
-// ReadDir implements fs.ReadDirFS, merging read-only mount roots into ".".
+// ReadDir implements fs.ReadDirFS, merging attached mount roots into ".".
 func (v *Volume) ReadDir(name string) ([]fs.DirEntry, error) {
 	if v == nil || v.Volume == nil {
 		return nil, &fs.PathError{Op: "readdir", Path: name, Err: fs.ErrClosed}
@@ -160,7 +293,7 @@ func (v *Volume) ReadDir(name string) ([]fs.DirEntry, error) {
 	if name != "." {
 		return entries, nil
 	}
-	prefixes := v.readOnlyMountPrefixes()
+	prefixes := v.allMountPrefixes()
 	if len(prefixes) == 0 {
 		return entries, nil
 	}
@@ -180,7 +313,7 @@ func (v *Volume) ReadDir(name string) ([]fs.DirEntry, error) {
 	return merged, nil
 }
 
-// ReadFile implements fs.ReadFileFS across FAT32 and attached read-only mounts.
+// ReadFile implements fs.ReadFileFS across FAT32 and attached mounts.
 func (v *Volume) ReadFile(name string) ([]byte, error) {
 	if v == nil || v.Volume == nil {
 		return nil, &fs.PathError{Op: "readfile", Path: name, Err: fs.ErrClosed}

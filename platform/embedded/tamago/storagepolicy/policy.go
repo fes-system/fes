@@ -18,6 +18,7 @@ import (
 	"path"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/fes-system/fes/platform/embedded/tamago/block"
 	"github.com/fes-system/fes/platform/embedded/tamago/fat"
@@ -468,6 +469,7 @@ type Volume struct {
 	mbr, boot      []byte
 	mountMu        sync.RWMutex
 	readOnlyMounts map[string]fs.FS
+	writableMounts map[string]WritableMount
 }
 
 func Mount(ctx context.Context, media Device, p Plan) (*Volume, error) {
@@ -591,12 +593,35 @@ func (v *Volume) CardChanged(media Device) bool {
 	return media.Identity() != v.identity || media.SectorCount() != v.sectors
 }
 
-// Flush flushes pending block writes to the underlying storage device.
+// SetClock configures an optional UTC wall-clock source on the FAT32 root volume
+// and any attached writable mounts that support SetClock.
+func (v *Volume) SetClock(now func() time.Time) {
+	if v == nil || v.Volume == nil {
+		return
+	}
+	v.Volume.SetClock(now)
+	v.mountMu.RLock()
+	for _, m := range v.writableMounts {
+		if setter, ok := m.(interface{ SetClock(func() time.Time) }); ok {
+			setter.SetClock(now)
+		}
+	}
+	v.mountMu.RUnlock()
+}
+
+// Flush flushes pending block writes to the underlying storage device and any
+// attached writable mounts.
 func (v *Volume) Flush() error {
 	if v == nil || v.device == nil {
 		return fmt.Errorf("storage policy: missing device")
 	}
-	return v.device.Flush()
+	err := v.device.Flush()
+	v.mountMu.RLock()
+	for _, m := range v.writableMounts {
+		err = errors.Join(err, m.Flush())
+	}
+	v.mountMu.RUnlock()
+	return err
 }
 
 // Check rechecks boot metadata and protected recovery files without mutation.
@@ -675,7 +700,7 @@ func (v *Volume) Remount(ctx context.Context) (*Volume, error) {
 		!bytes.Equal(next.mbr, v.mbr) || !bytes.Equal(next.boot, v.boot) {
 		return nil, fmt.Errorf("storage policy: remounted boot metadata differs")
 	}
-	v.copyReadOnlyMountsTo(next)
+	v.copyMountsTo(next)
 	return next, nil
 }
 
@@ -688,7 +713,7 @@ func normalizePolicyPath(raw string) string {
 	return strings.ToLower(clean)
 }
 
-func (v *Volume) checkWritePath(name string, blockAncestors bool) error {
+func (v *Volume) checkWritePath(name string, blockAncestors, allowMountRoot bool) error {
 	if v == nil || v.Volume == nil {
 		return fmt.Errorf("storage policy: missing checked volume")
 	}
@@ -713,6 +738,9 @@ func (v *Volume) checkWritePath(name string, blockAncestors bool) error {
 			return err
 		}
 	}
+	if !allowMountRoot && v.hasWritableMountCollision(clean, name) {
+		return fmt.Errorf("%w: %s", ErrWriteProtected, name)
+	}
 	if v.mode != ModeAppliance || (len(v.appliance.WriteProtectedPaths) == 0 && len(v.appliance.ProtectedPrefixes) == 0) {
 		return nil
 	}
@@ -723,60 +751,98 @@ func (v *Volume) checkWritePath(name string, blockAncestors bool) error {
 }
 
 func (v *Volume) WriteFile(name string, data []byte) error {
-	if err := v.checkWritePath(name, false); err != nil {
+	if err := v.checkWritePath(name, false, false); err != nil {
 		return err
+	}
+	if sub, subPath, _, ok := v.routeWritableMount(name); ok {
+		return sub.WriteFile(subPath, data)
 	}
 	return v.Volume.WriteFile(name, data)
 }
 
 func (v *Volume) CreateFile(ctx context.Context, name string, data []byte) error {
-	if err := v.checkWritePath(name, false); err != nil {
+	if err := v.checkWritePath(name, false, false); err != nil {
 		return err
+	}
+	if sub, subPath, _, ok := v.routeWritableMount(name); ok {
+		return sub.CreateFile(ctx, subPath, data)
 	}
 	return v.Volume.CreateFile(ctx, name, data)
 }
 
 func (v *Volume) ReplaceFile(ctx context.Context, name string, data []byte) error {
-	if err := v.checkWritePath(name, false); err != nil {
+	if err := v.checkWritePath(name, false, false); err != nil {
 		return err
+	}
+	if sub, subPath, _, ok := v.routeWritableMount(name); ok {
+		return sub.ReplaceFile(ctx, subPath, data)
 	}
 	return v.Volume.ReplaceFile(ctx, name, data)
 }
 
 func (v *Volume) RemoveFile(ctx context.Context, name string) error {
-	if err := v.checkWritePath(name, false); err != nil {
+	if err := v.checkWritePath(name, false, false); err != nil {
 		return err
+	}
+	if sub, subPath, _, ok := v.routeWritableMount(name); ok {
+		return sub.RemoveFile(ctx, subPath)
 	}
 	return v.Volume.RemoveFile(ctx, name)
 }
 
 func (v *Volume) Mkdir(ctx context.Context, name string) error {
-	if err := v.checkWritePath(name, false); err != nil {
+	if err := v.checkWritePath(name, false, false); err != nil {
 		return err
+	}
+	if sub, subPath, _, ok := v.routeWritableMount(name); ok {
+		return sub.Mkdir(ctx, subPath)
 	}
 	return v.Volume.Mkdir(ctx, name)
 }
 
 func (v *Volume) MkdirAll(ctx context.Context, name string) error {
-	if err := v.checkWritePath(name, false); err != nil {
+	if err := v.checkWritePath(name, false, true); err != nil {
 		return err
+	}
+	if sub, subPath, prefix, ok := v.routeWritableMount(name); ok {
+		if subPath == "." {
+			return nil
+		}
+		if !strings.HasPrefix(name, prefix+"/") {
+			return fmt.Errorf("%w: %s", ErrWriteProtected, name)
+		}
+		return sub.MkdirAll(ctx, subPath)
+	}
+	if v.hasWritableMountCollision(normalizePolicyPath(name), name) {
+		return fmt.Errorf("%w: %s", ErrWriteProtected, name)
 	}
 	return v.Volume.MkdirAll(ctx, name)
 }
 
 func (v *Volume) RemoveDir(ctx context.Context, name string) error {
-	if err := v.checkWritePath(name, true); err != nil {
+	if err := v.checkWritePath(name, true, false); err != nil {
 		return err
+	}
+	if sub, subPath, _, ok := v.routeWritableMount(name); ok {
+		return sub.RemoveDir(ctx, subPath)
 	}
 	return v.Volume.RemoveDir(ctx, name)
 }
 
 func (v *Volume) Rename(ctx context.Context, oldName, newName string) error {
-	if err := v.checkWritePath(oldName, true); err != nil {
+	if err := v.checkWritePath(oldName, true, false); err != nil {
 		return err
 	}
-	if err := v.checkWritePath(newName, true); err != nil {
+	if err := v.checkWritePath(newName, true, false); err != nil {
 		return err
+	}
+	oldSubMount, oldSub, oldPrefix, oldOK := v.routeWritableMount(oldName)
+	_, newSub, newPrefix, newOK := v.routeWritableMount(newName)
+	if oldOK || newOK {
+		if oldOK != newOK || oldPrefix != newPrefix {
+			return &fs.PathError{Op: "rename", Path: oldName, Err: fs.ErrInvalid}
+		}
+		return oldSubMount.Rename(ctx, oldSub, newSub)
 	}
 	return v.Volume.Rename(ctx, oldName, newName)
 }

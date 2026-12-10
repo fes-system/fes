@@ -41,7 +41,7 @@ var expectedCompiledMenuProgram, expectedCompiledSpectrum48, expectedSharedCoreS
 var expectedDE25StandardCores, expectedHPSWindowBase, expectedHPSWindowSpan string
 var hpsWindowBase, hpsWindowSpan uint64
 var expectedTenfootSerial string
-var expectedWritableStoragePlan, expectedApplianceWritableStorage, expectedSDTransferClock string
+var expectedWritableStoragePlan, expectedApplianceWritableStorage, expectedFESData3Writable, expectedSDTransferClock string
 var expectedSDBusWidth, expectedSDMultiBlock, expectedSDCMD23, expectedSDADMA2 string
 var programWritableStorageSelected bool
 var programService *nativefabric.ProgramService
@@ -98,7 +98,14 @@ func main() {
 	if expectedApplianceWritableStorage != "" && expectedApplianceWritableStorage != "1" {
 		panic("invalid appliance writable storage selection")
 	}
+	if expectedFESData3Writable != "" && expectedFESData3Writable != "1" {
+		panic("invalid FESDATA3 writable storage selection")
+	}
 	applianceWritable := expectedApplianceWritableStorage == "1"
+	fesData3Writable := expectedFESData3Writable == "1"
+	if fesData3Writable && !applianceWritable {
+		panic("FESDATA3 writable storage requires appliance writable storage")
+	}
 	if expectedWritableStoragePlan != "" && applianceWritable {
 		panic("writable storage plan and appliance writable storage are mutually exclusive")
 	}
@@ -281,13 +288,19 @@ func main() {
 		if err == nil {
 			programWritableFS = writableVol
 			programWritableVol = writableVol
-			ext4Vol, ext4Err := ext4.MountPartitionByLabel(programBlockMetrics, "FESDATA3", ext4.Options{})
+			ext4Vol, ext4Err := ext4.MountPartitionByLabel(programBlockMetrics, "FESDATA3", ext4.Options{Writable: fesData3Writable})
 			if ext4Err == nil {
-				if attachErr := writableVol.AttachReadOnlyMount(nativefabric.FESData3MountPrefix, ext4Vol); attachErr != nil {
+				var attachErr error
+				if fesData3Writable {
+					attachErr = writableVol.AttachWritableMount(nativefabric.FESData3MountPrefix, ext4Vol)
+				} else {
+					attachErr = writableVol.AttachReadOnlyMount(nativefabric.FESData3MountPrefix, ext4Vol)
+				}
+				if attachErr != nil {
 					fmt.Printf("FES_NATIVE_FESDATA3_WARN err=%v\n", attachErr)
 				} else {
 					info := ext4Vol.Info()
-					fmt.Printf("FES_NATIVE_FESDATA3_MOUNTED label=%s block_size=%d blocks=%d\n", info.Label, info.BlockSize, info.BlockCount)
+					fmt.Printf("FES_NATIVE_FESDATA3_MOUNTED label=%s block_size=%d blocks=%d writable=%t\n", info.Label, info.BlockSize, info.BlockCount, fesData3Writable)
 				}
 			} else if !errors.Is(ext4Err, ext4.ErrPartitionNotFound) {
 				fmt.Printf("FES_NATIVE_FESDATA3_WARN err=%v\n", ext4Err)

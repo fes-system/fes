@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Package ext4 implements a read-only ext4 filesystem reader over fixed-sector
-// block.Device storage. It performs no journal replay and never writes to storage;
-// dirty filesystems (INCOMPAT_RECOVER) fail closed unless AllowDirtyJournal is set.
+// Package ext4 implements an ext4 filesystem reader and opt-in writer over
+// fixed-sector block.Device storage. Mounts are read-only by default; dirty
+// filesystems (INCOMPAT_RECOVER) fail closed on read-only mounts unless
+// AllowDirtyJournal is set, and are always rejected in writable mode.
 package ext4
 
 import (
@@ -32,15 +33,22 @@ var (
 	ErrPartitionNotFound = errors.New("ext4: partition not found")
 	// ErrSparseExtent indicates an unwritten or hole extent in a physical extent query.
 	ErrSparseExtent = errors.New("ext4: sparse or unwritten extent")
+	// ErrNoSpace indicates the ext4 volume has insufficient free blocks or inodes.
+	ErrNoSpace = errors.New("ext4: insufficient free space")
+	// ErrNotEmpty indicates a directory removal targeted a non-empty directory.
+	ErrNotEmpty = errors.New("ext4: directory not empty")
 )
 
 const (
 	superblockOffset = 1024
 	superblockSize   = 1024
-	ext4SuperMagic   = 0xEF53
+	ext4SuperMagic    = 0xEF53
+	ext4ErrorFS       = uint16(0x0002)
 	extentHeaderMagic = 0xF30A
 
 	rootInode = uint32(2)
+
+	compatSparseSuper2 = uint32(0x0200)
 
 	incompatFileType = uint32(0x0002)
 	incompatRecover  = uint32(0x0004)
@@ -58,8 +66,26 @@ const (
 		incompatCsumSeed |
 		incompatLargeDir
 
-	inodeFlagExtents = uint32(0x00080000)
-	inodeFlagInline  = uint32(0x10000000)
+	roCompatSparseSuper  = uint32(0x0001)
+	roCompatLargeFile    = uint32(0x0002)
+	roCompatHugeFile     = uint32(0x0008)
+	roCompatDirNlink     = uint32(0x0020)
+	roCompatExtraIsize   = uint32(0x0040)
+	roCompatMetadataCsum = uint32(0x0400)
+
+	supportedWriteRoCompatMask = roCompatSparseSuper |
+		roCompatLargeFile |
+		roCompatHugeFile |
+		roCompatDirNlink |
+		roCompatExtraIsize |
+		roCompatMetadataCsum
+
+	inodeFlagIndex    = uint32(0x00001000)
+	inodeFlagHugeFile = uint32(0x00040000)
+	inodeFlagExtents  = uint32(0x00080000)
+	inodeFlagInline   = uint32(0x10000000)
+
+	dirEntryTailSize = 12
 
 	modeTypeMask = uint16(0xF000)
 	modeDir      = uint16(0x4000)
@@ -82,9 +108,10 @@ const (
 	maxSymlinkBytes    = 4096
 )
 
-// Options configures read-only ext4 mounting behavior.
+// Options configures ext4 mounting behavior.
 type Options struct {
 	AllowDirtyJournal bool
+	Writable          bool
 }
 
 // Info describes mounted superblock identity and geometry.
@@ -109,11 +136,20 @@ type Extent struct {
 	SectorCount   uint64
 }
 
-// Volume is a mounted read-only ext4 filesystem implementing fs.FS, fs.StatFS,
-// fs.ReadDirFS, and fs.ReadFileFS.
+// Volume is a mounted ext4 filesystem implementing fs.FS, fs.StatFS,
+// fs.ReadDirFS, and fs.ReadFileFS. When mounted with Options{Writable: true},
+// it also supports file and directory mutations.
 type Volume struct {
 	dev            block.Device
 	partStartLBA   uint64
+	writable       bool
+	csumEnabled    bool
+	csumSeed       uint32
+	compat         uint32
+	sFirstIno      uint32
+	wantExtraIsize uint16
+	sb             []byte
+	clock          func() time.Time
 	info           Info
 	sectorsPerBlk  uint64
 	firstDataBlock uint32
@@ -124,13 +160,34 @@ type Volume struct {
 	groupCount     uint32
 	gdtBlock       uint64
 	revLevel       uint32
+	inodeEpoch     map[uint32]uint64
 
-	readMu sync.Mutex
+	mu    sync.RWMutex
+	devMu sync.Mutex
+}
+
+type readOnlyDevice struct {
+	dev block.Device
+}
+
+func (r readOnlyDevice) SectorCount() uint64 { return r.dev.SectorCount() }
+func (r readOnlyDevice) ReadSectors(lba uint64, dst []byte) error {
+	return r.dev.ReadSectors(lba, dst)
+}
+func (r readOnlyDevice) WriteSectors(uint64, []byte) error { return block.ErrReadOnly }
+func (r readOnlyDevice) Flush() error                    { return nil }
+
+// Mount mounts an ext4 filesystem directly on dev (read-only unless opts.Writable is set).
+func Mount(dev block.Device, opts Options) (*Volume, error) {
+	return mountAt(dev, 0, opts)
 }
 
 func mountAt(dev block.Device, partStartLBA uint64, opts Options) (*Volume, error) {
 	if dev == nil || dev.SectorCount() < 4 {
 		return nil, fmt.Errorf("%w: device too small for ext4 superblock", ErrCorrupt)
+	}
+	if !opts.Writable {
+		dev = readOnlyDevice{dev: dev}
 	}
 	sb := make([]byte, superblockSize)
 	if err := dev.ReadSectors(superblockOffset/block.SectorSize, sb); err != nil {
@@ -155,14 +212,51 @@ func parseAndInitVolume(dev block.Device, partStartLBA uint64, sb []byte, opts O
 	blockSize := uint32(1024) << logBlockSize
 	sectorsPerBlk := uint64(blockSize / block.SectorSize)
 
+	compat := binary.LittleEndian.Uint32(sb[0x5C:0x60])
 	incompat := binary.LittleEndian.Uint32(sb[0x60:0x64])
-	if incompat&incompatRecover != 0 && !opts.AllowDirtyJournal {
+	if incompat&incompatRecover != 0 && (opts.Writable || !opts.AllowDirtyJournal) {
 		return nil, ErrNeedsRecovery
 	}
 	if unsupported := incompat &^ supportedIncompatMask; unsupported != 0 {
 		return nil, fmt.Errorf("%w: incompat bits %#x", ErrUnsupportedFeature, unsupported)
 	}
 	roCompat := binary.LittleEndian.Uint32(sb[0x64:0x68])
+
+	var uuid [16]byte
+	copy(uuid[:], sb[0x68:0x78])
+	csumEnabled := roCompat&roCompatMetadataCsum != 0
+	var csumSeed uint32
+	if csumEnabled {
+		if incompat&incompatCsumSeed != 0 {
+			csumSeed = binary.LittleEndian.Uint32(sb[0x270:0x274])
+		} else {
+			csumSeed = crc32cRaw(^uint32(0), uuid[:])
+		}
+	}
+
+	if opts.Writable {
+		sState := binary.LittleEndian.Uint16(sb[0x3A:0x3C])
+		if sState&ext4ErrorFS != 0 {
+			return nil, fmt.Errorf("%w: filesystem marked with errors", ErrCorrupt)
+		}
+		if incompat&incompatFileType == 0 || incompat&incompatExtents == 0 {
+			return nil, fmt.Errorf("%w: writable ext4 requires filetype and extent features", ErrUnsupportedFeature)
+		}
+		if binary.LittleEndian.Uint32(sb[0x1C:0x20]) != logBlockSize {
+			return nil, fmt.Errorf("%w: cluster size mismatch", ErrUnsupportedFeature)
+		}
+		if unsupported := roCompat &^ supportedWriteRoCompatMask; unsupported != 0 {
+			return nil, fmt.Errorf("%w: ro_compat bits %#x", ErrUnsupportedFeature, unsupported)
+		}
+		if csumEnabled {
+			if sb[0x175] != 1 {
+				return nil, fmt.Errorf("%w: unsupported checksum type %d", ErrUnsupportedFeature, sb[0x175])
+			}
+			if superblockChecksum(sb) != binary.LittleEndian.Uint32(sb[0x3FC:0x400]) {
+				return nil, fmt.Errorf("%w: invalid superblock checksum", ErrCorrupt)
+			}
+		}
+	}
 
 	inodeCount := binary.LittleEndian.Uint32(sb[0x00:0x04])
 	blocksCount := uint64(binary.LittleEndian.Uint32(sb[0x04:0x08]))
@@ -185,11 +279,28 @@ func parseAndInitVolume(dev block.Device, partStartLBA uint64, sb []byte, opts O
 	}
 
 	inodeSize := uint32(128)
+	sFirstIno := uint32(11)
 	if revLevel >= 1 {
 		inodeSize = uint32(binary.LittleEndian.Uint16(sb[0x58:0x5A]))
+		if fi := binary.LittleEndian.Uint32(sb[0x54:0x58]); fi > 0 {
+			sFirstIno = fi
+		}
 	}
 	if inodeSize < 128 || inodeSize > blockSize || inodeSize&(inodeSize-1) != 0 {
 		return nil, fmt.Errorf("%w: invalid inode size %d", ErrCorrupt, inodeSize)
+	}
+	var wantExtraIsize uint16
+	if inodeSize > 128 {
+		wantExtraIsize = binary.LittleEndian.Uint16(sb[0x15E:0x160])
+		if wantExtraIsize == 0 {
+			wantExtraIsize = binary.LittleEndian.Uint16(sb[0x15C:0x15E])
+		}
+		if wantExtraIsize == 0 && inodeSize >= 160 {
+			wantExtraIsize = 32
+		}
+		if uint32(wantExtraIsize) > inodeSize-128 {
+			wantExtraIsize = uint16(inodeSize - 128)
+		}
 	}
 
 	descSize := uint32(32)
@@ -217,16 +328,22 @@ func parseAndInitVolume(dev block.Device, partStartLBA uint64, sb []byte, opts O
 		return nil, fmt.Errorf("%w: group descriptor table exceeds filesystem", ErrCorrupt)
 	}
 
-	var uuid [16]byte
-	copy(uuid[:], sb[0x68:0x78])
 	labelBytes := sb[0x78:0x88]
 	if nul := bytes.IndexByte(labelBytes, 0); nul >= 0 {
 		labelBytes = labelBytes[:nul]
 	}
 
+	sbCopy := append([]byte(nil), sb...)
 	return &Volume{
 		dev:            dev,
 		partStartLBA:   partStartLBA,
+		writable:       opts.Writable,
+		csumEnabled:    csumEnabled,
+		csumSeed:       csumSeed,
+		compat:         compat,
+		sFirstIno:      sFirstIno,
+		wantExtraIsize: wantExtraIsize,
+		sb:             sbCopy,
 		sectorsPerBlk:  sectorsPerBlk,
 		firstDataBlock: firstDataBlock,
 		blocksPerGroup: blocksPerGroup,
@@ -248,6 +365,28 @@ func parseAndInitVolume(dev block.Device, partStartLBA uint64, sb []byte, opts O
 	}, nil
 }
 
+// Writable reports whether this volume was mounted with Options{Writable: true}.
+func (v *Volume) Writable() bool {
+	return v != nil && v.writable
+}
+
+// SetClock configures an optional UTC wall-clock source for inode and superblock timestamps.
+func (v *Volume) SetClock(now func() time.Time) {
+	if v == nil {
+		return
+	}
+	v.mu.Lock()
+	v.clock = now
+	v.mu.Unlock()
+}
+
+func (v *Volume) currentTimeLocked() time.Time {
+	if v.clock != nil {
+		return v.clock().UTC()
+	}
+	return time.Now().UTC()
+}
+
 // Info returns the parsed superblock metadata for this volume.
 func (v *Volume) Info() Info {
 	if v == nil {
@@ -264,6 +403,8 @@ func (v *Volume) Open(name string) (fs.File, error) {
 	if v == nil {
 		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrClosed}
 	}
+	v.mu.RLock()
+	defer v.mu.RUnlock()
 	ino, meta, err := v.resolvePath(name)
 	if err != nil {
 		return nil, &fs.PathError{Op: "open", Path: name, Err: err}
@@ -284,10 +425,11 @@ func (v *Volume) Open(name string) (fs.File, error) {
 		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrInvalid}
 	}
 	return &regFile{
-		vol:  v,
-		path: name,
-		info: fi,
-		ino:  meta,
+		vol:   v,
+		path:  name,
+		info:  fi,
+		ino:   meta,
+		epoch: v.inodeEpoch[meta.ino],
 	}, nil
 }
 
@@ -299,6 +441,8 @@ func (v *Volume) Stat(name string) (fs.FileInfo, error) {
 	if v == nil {
 		return nil, &fs.PathError{Op: "stat", Path: name, Err: fs.ErrClosed}
 	}
+	v.mu.RLock()
+	defer v.mu.RUnlock()
 	_, meta, err := v.resolvePath(name)
 	if err != nil {
 		return nil, &fs.PathError{Op: "stat", Path: name, Err: err}
@@ -318,6 +462,8 @@ func (v *Volume) ReadDir(name string) ([]fs.DirEntry, error) {
 	if v == nil {
 		return nil, &fs.PathError{Op: "readdir", Path: name, Err: fs.ErrClosed}
 	}
+	v.mu.RLock()
+	defer v.mu.RUnlock()
 	ino, meta, err := v.resolvePath(name)
 	if err != nil {
 		return nil, &fs.PathError{Op: "readdir", Path: name, Err: err}
@@ -365,6 +511,8 @@ func (v *Volume) Extents(name string) ([]Extent, error) {
 	if v == nil {
 		return nil, &fs.PathError{Op: "extents", Path: name, Err: fs.ErrClosed}
 	}
+	v.mu.RLock()
+	defer v.mu.RUnlock()
 	_, meta, err := v.resolvePath(name)
 	if err != nil {
 		return nil, &fs.PathError{Op: "extents", Path: name, Err: err}
@@ -393,9 +541,9 @@ func (v *Volume) readDeviceBytes(byteOffset uint64, dst []byte) error {
 	totalSectors := (totalSpan + block.SectorSize - 1) / block.SectorSize
 
 	if sectorOffset == 0 && len(dst)%block.SectorSize == 0 && totalSectors <= maxTransferSectors {
-		v.readMu.Lock()
+		v.devMu.Lock()
 		err := v.dev.ReadSectors(startSector, dst)
-		v.readMu.Unlock()
+		v.devMu.Unlock()
 		return err
 	}
 
@@ -411,9 +559,9 @@ func (v *Volume) readDeviceBytes(byteOffset uint64, dst []byte) error {
 			chunkSectors = maxTransferSectors
 		}
 		buf := tmp[:chunkSectors*block.SectorSize]
-		v.readMu.Lock()
+		v.devMu.Lock()
 		err := v.dev.ReadSectors(curSector, buf)
-		v.readMu.Unlock()
+		v.devMu.Unlock()
 		if err != nil {
 			return err
 		}
@@ -441,13 +589,17 @@ func (v *Volume) readBlock(blk uint64, dst []byte) error {
 }
 
 type inodeMeta struct {
-	ino    uint32
-	mode   uint16
-	size   uint64
-	mtime  time.Time
-	flags  uint32
-	blocks uint64
-	iblock [60]byte
+	ino        uint32
+	mode       uint16
+	links      uint16
+	size       uint64
+	mtime      time.Time
+	flags      uint32
+	blocks     uint64
+	generation uint32
+	fileACL    uint64
+	iblock     [60]byte
+	raw        []byte
 }
 
 func (m inodeMeta) isDir() bool     { return m.mode&modeTypeMask == modeDir }
@@ -498,6 +650,7 @@ func (v *Volume) readInode(ino uint32) (inodeMeta, error) {
 	}
 
 	mode := binary.LittleEndian.Uint16(raw[0x00:0x02])
+	links := binary.LittleEndian.Uint16(raw[0x1A:0x1C])
 	sizeLo := uint64(binary.LittleEndian.Uint32(raw[0x04:0x08]))
 	sizeHi := uint64(binary.LittleEndian.Uint32(raw[0x6C:0x70]))
 	size := sizeLo
@@ -510,43 +663,61 @@ func (v *Volume) readInode(ino uint32) (inodeMeta, error) {
 	}
 	mtimeSec := int64(int32(binary.LittleEndian.Uint32(raw[0x10:0x14])))
 	blocks := uint64(binary.LittleEndian.Uint32(raw[0x1C:0x20]))
+	if v.info.RoCompat&roCompatHugeFile != 0 {
+		blocks |= uint64(binary.LittleEndian.Uint16(raw[0x74:0x76])) << 32
+	}
 	flags := binary.LittleEndian.Uint32(raw[0x20:0x24])
 	if flags&inodeFlagInline != 0 {
 		return inodeMeta{}, fmt.Errorf("%w: inline data flag unsupported", ErrUnsupportedFeature)
 	}
+	generation := binary.LittleEndian.Uint32(raw[0x64:0x68])
+	fileACL := uint64(binary.LittleEndian.Uint32(raw[0x68:0x6C]))
+	if v.info.Incompat&incompat64Bit != 0 {
+		fileACL |= uint64(binary.LittleEndian.Uint16(raw[0x76:0x78])) << 32
+	}
 
 	meta := inodeMeta{
-		ino:    ino,
-		mode:   mode,
-		size:   size,
-		mtime:  time.Unix(mtimeSec, 0).UTC(),
-		flags:  flags,
-		blocks: blocks,
+		ino:        ino,
+		mode:       mode,
+		links:      links,
+		size:       size,
+		mtime:      time.Unix(mtimeSec, 0).UTC(),
+		flags:      flags,
+		blocks:     blocks,
+		generation: generation,
+		fileACL:    fileACL,
+		raw:        raw,
 	}
 	copy(meta.iblock[:], raw[0x28:0x64])
 	return meta, nil
 }
 
 func (v *Volume) mapFileBlock(ino inodeMeta, logicalBlk uint64) (physBlk uint64, zeroed bool, err error) {
+	physBlk, zeroed, _, err = v.mapFileBlockDetail(ino, logicalBlk)
+	return physBlk, zeroed, err
+}
+
+func (v *Volume) mapFileBlockDetail(ino inodeMeta, logicalBlk uint64) (physBlk uint64, zeroed bool, unwritten bool, err error) {
 	if ino.flags&inodeFlagExtents != 0 {
 		return v.mapExtentBlock(ino.iblock[:], logicalBlk, maxExtentDepth)
 	}
-	return v.mapIndirectBlock(ino.iblock[:], logicalBlk)
+	physBlk, zeroed, err = v.mapIndirectBlock(ino.iblock[:], logicalBlk)
+	return physBlk, zeroed, false, err
 }
 
-func (v *Volume) mapExtentBlock(node []byte, logicalBlk uint64, depthLimit int) (uint64, bool, error) {
+func (v *Volume) mapExtentBlock(node []byte, logicalBlk uint64, depthLimit int) (uint64, bool, bool, error) {
 	if len(node) < 12 {
-		return 0, false, fmt.Errorf("%w: short extent header", ErrCorrupt)
+		return 0, false, false, fmt.Errorf("%w: short extent header", ErrCorrupt)
 	}
 	magic := binary.LittleEndian.Uint16(node[0:2])
 	entries := int(binary.LittleEndian.Uint16(node[2:4]))
 	maxEntries := int(binary.LittleEndian.Uint16(node[4:6]))
 	depth := int(binary.LittleEndian.Uint16(node[6:8]))
 	if magic != extentHeaderMagic || depth > depthLimit || entries > maxEntries || 12+maxEntries*12 > len(node) {
-		return 0, false, fmt.Errorf("%w: invalid extent header magic=%#x entries=%d max=%d depth=%d", ErrCorrupt, magic, entries, maxEntries, depth)
+		return 0, false, false, fmt.Errorf("%w: invalid extent header magic=%#x entries=%d max=%d depth=%d", ErrCorrupt, magic, entries, maxEntries, depth)
 	}
 	if entries == 0 {
-		return 0, true, nil
+		return 0, true, false, nil
 	}
 
 	if depth == 0 {
@@ -563,7 +734,7 @@ func (v *Volume) mapExtentBlock(node []byte, logicalBlk uint64, depthLimit int) 
 			}
 		}
 		if lo == 0 {
-			return 0, true, nil
+			return 0, true, false, nil
 		}
 		off := 12 + (lo-1)*12
 		eeBlock := uint64(binary.LittleEndian.Uint32(node[off : off+4]))
@@ -574,21 +745,21 @@ func (v *Volume) mapExtentBlock(node []byte, logicalBlk uint64, depthLimit int) 
 			length -= 32768
 		}
 		if length == 0 {
-			return 0, false, fmt.Errorf("%w: zero-length extent", ErrCorrupt)
+			return 0, false, false, fmt.Errorf("%w: zero-length extent", ErrCorrupt)
 		}
 		if logicalBlk >= eeBlock+length {
-			return 0, true, nil
-		}
-		if unwritten {
-			return 0, true, nil
+			return 0, true, false, nil
 		}
 		startHi := uint64(binary.LittleEndian.Uint16(node[off+6 : off+8]))
 		startLo := uint64(binary.LittleEndian.Uint32(node[off+8 : off+12]))
 		phys := (startHi << 32) | startLo
 		if phys == 0 || phys+length > v.info.BlockCount {
-			return 0, false, fmt.Errorf("%w: extent physical block %d+%d out of range", ErrCorrupt, phys, length)
+			return 0, false, false, fmt.Errorf("%w: extent physical block %d+%d out of range", ErrCorrupt, phys, length)
 		}
-		return phys + (logicalBlk - eeBlock), false, nil
+		if unwritten {
+			return phys + (logicalBlk - eeBlock), true, true, nil
+		}
+		return phys + (logicalBlk - eeBlock), false, false, nil
 	}
 
 	// Index node: binary search rightmost ei_block <= logicalBlk.
@@ -604,7 +775,7 @@ func (v *Volume) mapExtentBlock(node []byte, logicalBlk uint64, depthLimit int) 
 		}
 	}
 	if lo == 0 {
-		return 0, true, nil
+		return 0, true, false, nil
 	}
 	off := 12 + (lo-1)*12
 	leafLo := uint64(binary.LittleEndian.Uint32(node[off+4 : off+8]))
@@ -612,10 +783,10 @@ func (v *Volume) mapExtentBlock(node []byte, logicalBlk uint64, depthLimit int) 
 	childBlk := (leafHi << 32) | leafLo
 	childBuf := make([]byte, v.info.BlockSize)
 	if err := v.readBlock(childBlk, childBuf); err != nil {
-		return 0, false, err
+		return 0, false, false, err
 	}
 	if int(binary.LittleEndian.Uint16(childBuf[6:8])) != depth-1 {
-		return 0, false, fmt.Errorf("%w: unexpected extent child depth", ErrCorrupt)
+		return 0, false, false, fmt.Errorf("%w: unexpected extent child depth", ErrCorrupt)
 	}
 	return v.mapExtentBlock(childBuf, logicalBlk, depth-1)
 }
@@ -1100,7 +1271,9 @@ func (e *ext4DirEntry) Type() fs.FileMode {
 	}
 }
 func (e *ext4DirEntry) Info() (fs.FileInfo, error) {
+	e.vol.mu.RLock()
 	meta, err := e.vol.readInode(e.ino)
+	e.vol.mu.RUnlock()
 	if err != nil {
 		return nil, err
 	}
@@ -1112,6 +1285,7 @@ type regFile struct {
 	path   string
 	info   fs.FileInfo
 	ino    inodeMeta
+	epoch  uint64
 	offset int64
 	closed bool
 }
@@ -1120,7 +1294,16 @@ func (f *regFile) Stat() (fs.FileInfo, error) {
 	if f.closed {
 		return nil, fs.ErrClosed
 	}
-	return f.info, nil
+	if !f.vol.writable {
+		return f.info, nil
+	}
+	f.vol.mu.RLock()
+	meta, err := f.vol.validateOpenInodeLocked(f.ino.ino, f.ino.generation, f.epoch)
+	f.vol.mu.RUnlock()
+	if err != nil {
+		return nil, &fs.PathError{Op: "stat", Path: f.path, Err: err}
+	}
+	return meta.fileInfo(f.info.Name()), nil
 }
 
 func (f *regFile) Close() error {
@@ -1132,15 +1315,29 @@ func (f *regFile) Read(p []byte) (int, error) {
 	if f.closed {
 		return 0, fs.ErrClosed
 	}
+	f.vol.mu.RLock()
+	meta := f.ino
+	if f.vol.writable {
+		// Another handle may have truncated or grown the inode; read through
+		// its current size and extents, never the mapping cached at Open.
+		current, err := f.vol.validateOpenInodeLocked(f.ino.ino, f.ino.generation, f.epoch)
+		if err != nil {
+			f.vol.mu.RUnlock()
+			return 0, &fs.PathError{Op: "read", Path: f.path, Err: err}
+		}
+		meta = current
+	}
 	if len(p) == 0 {
-		if uint64(f.offset) >= f.ino.size {
+		f.vol.mu.RUnlock()
+		if uint64(f.offset) >= meta.size {
 			return 0, io.EOF
 		}
 		return 0, nil
 	}
-	n, err := f.vol.readInodeBytes(f.ino, uint64(f.offset), p)
+	n, err := f.vol.readInodeBytes(meta, uint64(f.offset), p)
+	f.vol.mu.RUnlock()
 	f.offset += int64(n)
-	if err == nil && uint64(f.offset) >= f.ino.size && n == 0 {
+	if err == nil && uint64(f.offset) >= meta.size && n == 0 {
 		return 0, io.EOF
 	}
 	return n, err
@@ -1153,16 +1350,31 @@ func (f *regFile) ReadAt(p []byte, off int64) (int, error) {
 	if off < 0 {
 		return 0, &fs.PathError{Op: "readat", Path: f.path, Err: fs.ErrInvalid}
 	}
+	f.vol.mu.RLock()
+	meta := f.ino
+	if f.vol.writable {
+		// Another handle may have truncated or grown the inode; read through
+		// its current size and extents, never the mapping cached at Open.
+		current, err := f.vol.validateOpenInodeLocked(f.ino.ino, f.ino.generation, f.epoch)
+		if err != nil {
+			f.vol.mu.RUnlock()
+			return 0, &fs.PathError{Op: "readat", Path: f.path, Err: err}
+		}
+		meta = current
+	}
 	if len(p) == 0 {
-		if uint64(off) >= f.ino.size {
+		f.vol.mu.RUnlock()
+		if uint64(off) >= meta.size {
 			return 0, io.EOF
 		}
 		return 0, nil
 	}
-	if uint64(off) >= f.ino.size {
+	if uint64(off) >= meta.size {
+		f.vol.mu.RUnlock()
 		return 0, io.EOF
 	}
-	n, err := f.vol.readInodeBytes(f.ino, uint64(off), p)
+	n, err := f.vol.readInodeBytes(meta, uint64(off), p)
+	f.vol.mu.RUnlock()
 	if err == nil && n < len(p) {
 		return n, io.EOF
 	}
@@ -1180,7 +1392,18 @@ func (f *regFile) Seek(offset int64, whence int) (int64, error) {
 	case io.SeekCurrent:
 		base = f.offset
 	case io.SeekEnd:
-		base = int64(f.ino.size)
+		f.vol.mu.RLock()
+		meta := f.ino
+		if f.vol.writable {
+			current, err := f.vol.validateOpenInodeLocked(f.ino.ino, f.ino.generation, f.epoch)
+			if err != nil {
+				f.vol.mu.RUnlock()
+				return 0, &fs.PathError{Op: "seek", Path: f.path, Err: err}
+			}
+			meta = current
+		}
+		f.vol.mu.RUnlock()
+		base = int64(meta.size)
 	default:
 		return 0, fs.ErrInvalid
 	}

@@ -27,9 +27,10 @@ type Partition struct {
 }
 
 type partitionDevice struct {
-	dev   block.Device
-	start uint64
-	count uint64
+	dev      block.Device
+	start    uint64
+	count    uint64
+	writable bool
 }
 
 func (p *partitionDevice) SectorCount() uint64 { return p.count }
@@ -44,18 +45,36 @@ func (p *partitionDevice) ReadSectors(lba uint64, dst []byte) error {
 	return p.dev.ReadSectors(p.start+lba, dst)
 }
 
-func (p *partitionDevice) WriteSectors(uint64, []byte) error { return block.ErrReadOnly }
-func (p *partitionDevice) Flush() error                    { return nil }
+func (p *partitionDevice) WriteSectors(lba uint64, src []byte) error {
+	if !p.writable {
+		return block.ErrReadOnly
+	}
+	if err := block.CheckRange(p.count, lba, len(src)); err != nil {
+		return err
+	}
+	if len(src) == 0 {
+		return nil
+	}
+	return p.dev.WriteSectors(p.start+lba, src)
+}
+
+func (p *partitionDevice) Flush() error {
+	if !p.writable {
+		return nil
+	}
+	return p.dev.Flush()
+}
 
 // FindPartitionByLabel scans a valid MBR partition table on dev for a Linux (0x83)
 // ext4 partition whose volume label matches label.
 func FindPartitionByLabel(dev block.Device, label string, opts Options) (Partition, error) {
+	opts.Writable = false
 	part, _, err := findPartitionAndMount(dev, label, opts)
 	return part, err
 }
 
 // MountPartitionByLabel finds a Linux (0x83) ext4 partition with volume label
-// matching label in dev's MBR and mounts it read-only.
+// matching label in dev's MBR and mounts it (read-only unless opts.Writable is set).
 func MountPartitionByLabel(dev block.Device, label string, opts Options) (*Volume, error) {
 	_, vol, err := findPartitionAndMount(dev, label, opts)
 	return vol, err
@@ -104,10 +123,10 @@ func findPartitionAndMount(dev block.Device, label string, opts Options) (Partit
 		if part.typ != mbrLinuxType || part.count < 4 {
 			continue
 		}
-		pdev := &partitionDevice{dev: dev, start: part.start, count: part.count}
+		pdev := &partitionDevice{dev: dev, start: part.start, count: part.count, writable: opts.Writable}
 		vol, err := mountAt(pdev, part.start, opts)
 		if err != nil {
-			if errors.Is(err, ErrNeedsRecovery) || errors.Is(err, ErrUnsupportedFeature) {
+			if errors.Is(err, ErrNeedsRecovery) || errors.Is(err, ErrUnsupportedFeature) || errors.Is(err, ErrCorrupt) {
 				// Keep peeking superblock label so caller gets the specific error only when
 				// this partition actually carries the target label.
 				if matchesLabel(pdev, label) {
