@@ -121,16 +121,20 @@ module pcp5_at_memory #(
     // written as it arrives, so the requested line, which follows the live
     // translation, is not compared here. An issued group owns its snapshot
     // until reply.
-    // An acknowledged store may still be in the write holding register.
-    // No instruction issues from a line it is about to change.
+    // An acknowledged store may still be in the write buffer. No
+    // instruction issues from a line one of them is about to change.
     logic ram_store_pending, ram_store_taken;
     logic [1:0][27:0] held_lines;
-    logic detached_pending, detached_store;
-    always_ff @(posedge clk)
-        if (reset || store_pulse) detached_pending <= 0;
-        else if (detached_store) detached_pending <= 1;
-    wire store_at_code = store_line == held_lines[0] || store_line == held_lines[1];
-    assign code_store_hazard = detached_pending && store_at_code;
+    logic detached_store;
+    logic [2:0] acked_pending;
+    logic [2:0][27:0] acked_line;
+    function automatic logic at_code(input logic [27:0] line);
+        return line == held_lines[0] || line == held_lines[1];
+    endfunction
+    wire store_at_code = at_code(store_line);
+    assign code_store_hazard = (acked_pending[0] && at_code(acked_line[0])) ||
+                               (acked_pending[1] && at_code(acked_line[1])) ||
+                               (acked_pending[2] && at_code(acked_line[2]));
     assign fetch_invalidate = translation_flush || (store_pulse && store_at_code) || code_store_hazard;
     wire [1:0][31:0] fetch_linear = {{pc[31:4]+28'd1,4'd0},{pc[31:4],4'd0}};
     logic pending_cpu, request_write, request_write_access, request_early_line, request_inline_store;
@@ -591,7 +595,7 @@ module pcp5_at_memory #(
         .d_wdata(grant_payload ? request_data : split ? {24'd0,byte_wdata} : wdata),
         .d_be(grant_payload ? request_be : split ? 4'd1 : enables),
         .d_ready(ram_ready),.d_read_done(ram_read_done),.d_store_taken(ram_store_taken),
-        .store_pending(ram_store_pending),.d_detach(grant_detached),.d_rdata(ram_rdata),
+        .store_pending(ram_store_pending),.acked_pending,.acked_line,.d_detach(grant_detached),.d_rdata(ram_rdata),
         .snoop(1'b0),.snoop_line(28'd0),.store_pulse,.store_line,
         .av_address(ram_line),.av_read,.av_write,.av_be,.av_burst,.av_wdata,.av_wait,.av_rvalid,.av_rdata
     );

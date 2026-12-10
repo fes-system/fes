@@ -78,20 +78,55 @@ static void addressing_and_faults() {
     check(canceled.writes==0, "redirect cancels pending store");
 }
 
-static void writable_instruction_bytes() {
-    // Region 0..6 stores over V's opcode (7) or immediate (8).
-    for (unsigned target : {7u, 8u}) {
-        Machine m({0xc6,0x05,uint8_t(target),0,0,0,0x40, 0xb0,0xaa,0xf4});
+// Instructions the Pentium never pairs issue alone, and ADC/SBB pair only
+// in U; their pairable neighbours (TEST of the accumulator, a store with no
+// displacement, a read/modify with no immediate) still pair.
+static void pentium_unpairable() {
+    Machine m({0xbb,0,1,0,0,                  // MOV EBX,100h
+               0x0f,0xb6,0xc3,                 // MOVZX EAX,BL
+               0x41, 0xf7,0xc2,0,1,0,0,        // INC ECX / TEST EDX,256
+               0x41, 0xa9,1,0,0,0,             // INC ECX / TEST EAX,1
+               0xc7,0x43,8,0,0,0,0,            // MOV dword [EBX+8],0
+               0x41, 0xc7,0x03,0,0,0,0,        // INC ECX / MOV dword [EBX],0
+               0x38,0x43,8, 0x41,              // CMP [EBX+8],AL / INC ECX
+               0xfc,                           // CLD
+               0x41, 0xf7,0xd2,                // INC ECX / NOT EDX
+               0x89,0xce, 0x83,0xd2,1,         // MOV ESI,ECX / ADC EDX,1
+               0x46, 0x0f,0x94,0xc0,           // INC ESI / SETZ AL
+               0xf4});
+    const unsigned expected[]={1,1, 1,1, 2, 1, 2, 2, 1, 1,1, 1, 2, 1};
+    const char* names[]={"MOV EBX before MOVZX","MOVZX","INC before TEST r,i","TEST r,i","TEST EAX,i",
+                         "MOV m,i with displacement","MOV m,i without displacement","CMP m,r","CLD",
+                         "INC before NOT","NOT","MOV before ADC","ADC in U","SETcc"};
+    for (unsigned n=0;n<sizeof expected/sizeof expected[0];++n) {
         m.step();
-        check(m.cpu.retire_count==1 && m.cpu.pc==7 && m.writes==1, "U store must suppress stale V");
+        if (m.cpu.retire_count!=expected[n]) {
+            std::fprintf(stderr,"%s retired %u, expected %u\n",names[n],m.cpu.retire_count,expected[n]);
+            check(false,"Pentium pairing rule");
+        }
+    }
+    m.run();
+    check(m.reg(1)==5 && m.reg(6)==6, "Pentium pairing program");
+}
+
+static void writable_instruction_bytes() {
+    // MOV BL first, so the store addressed by EBX carries no displacement
+    // and may pair. Region 2..4 stores over V's opcode (5) or immediate (6).
+    for (unsigned target : {5u, 6u}) {
+        Machine m({0xb3,uint8_t(target), 0xc6,0x03,0x40, 0xb0,0xaa,0xf4});
+        m.step();
+        m.step();
+        check(m.cpu.retire_count==1 && m.cpu.pc==5 && m.writes==1, "U store must suppress stale V");
         m.code[target]=m.mem[target]; // model refetched bytes after the physical write
         m.step();
-        check(m.reg(0)==(target==7?1:0x40), "refetched replacement opcode/immediate");
+        check(m.reg(0)==(target==5?1:0x40), "refetched replacement opcode/immediate");
     }
-    Machine before({0xc7,0x05,7,0,0,0,0,0,0,0, 0x40,0xf4});
-    before.step(); // address 7 starts in U and spans into V at address 10
+    Machine before({0xb3,5, 0xc7,0x03,0,0,0,0, 0x40,0xf4});
+    before.step();
+    before.step(); // address 5 starts in U and spans into V at address 8
     check(before.cpu.retire_count==1 && before.reg(0)==0, "wide write crosses into V");
-    Machine after({0xc6,0x05,8,0,0,0,0xff, 0x40,0xf4});
+    Machine after({0xb3,7, 0xc6,0x03,0xff, 0x40,0xf4});
+    after.step();
     after.step();
     check(after.cpu.retire_count==2 && after.reg(0)==1, "nonoverlapping byte store allows V");
 }
@@ -560,10 +595,75 @@ static void fault_ahead_of_refused_head() {
           "a stack limit fault was reported as the refused head behind it");
 }
 
+// PUSH m reads its operand, then stores it four bytes below ESP: alone in U,
+// a read and then a store, the store announced as the read completes. A
+// fault on either transfer leaves ESP and memory as they were, and a PUSH m
+// past the stack limit stops without a transfer.
+static void push_memory() {
+    const Bytes code{0xbc,0,2,0,0, 0xbb,0,1,0,0,           // mov esp,200h / mov ebx,100h
+                     0xff,0x33,                            // push dword [ebx]
+                     0xff,0x74,0x24,0x04,                  // push dword [esp+4]
+                     0xff,0x35,4,1,0,0,                    // push dword [104h]
+                     0x41, 0xff,0x73,0x08, 0x90, 0xf4};    // inc ecx / push dword [ebx+8] / nop
+    Machine m(code);
+    auto put = [&](uint32_t address, uint32_t value) { for (int i=0;i<4;++i) m.mem[address+i]=uint8_t(value>>(8*i)); };
+    auto word = [](Machine& at, unsigned address) { return uint32_t(at.mem[address]|at.mem[address+1]<<8|at.mem[address+2]<<16|at.mem[address+3]<<24); };
+    put(0x100,0x11223344); put(0x104,0x55667788); put(0x108,0x99aabbcc); put(0x200,0xa1b2c3d4);
+    m.step();
+    check(m.cpu.retire_count==2 && m.reg(4)==0x200 && m.reg(3)==0x100, "PUSH m fixture");
+    // Entry, the read, then the store, announced on the clock the read completes.
+    bool store_announced=false;
+    unsigned clocks=0;
+    for (; clocks<8; ++clocks) {
+        m.pair_write=false;
+        m.tick(16,true,false);
+        if (m.pair_write) {
+            check(m.pair_addr==0x1fc && !m.writes, "PUSH m announced its store");
+            store_announced=true;
+        }
+        if (m.cpu.retire_count) break;
+    }
+    check(m.cpu.retire_count==1 && m.cpu.retire_pc0==10 && store_announced && clocks==2 && m.reg(4)==0x1fc &&
+          word(m,0x1fc)==0x11223344 && m.writes==1, "PUSH m alone in U");
+    m.step();
+    check(m.cpu.retire_count==1 && m.cpu.retire_pc0==12 && m.reg(4)==0x1f8 && word(m,0x1f8)==0xa1b2c3d4,
+          "PUSH m addressed by ESP before its own decrement");
+    // A fault on the read leaves everything; so does one on the store.
+    m.step(16,true,true);
+    check(m.cpu.stop_reason==2 && m.cpu.pc==16 && m.reg(4)==0x1f8 && m.writes==2 && !m.cpu.retire_count,
+          "fault of the read of PUSH m");
+    m.resume(16);
+    bool read_done=false;
+    for (unsigned n=0; n<8 && !m.cpu.stopped; ++n) {
+        m.pair_write=false;
+        m.tick(16,true,read_done);
+        if (m.pair_write) read_done=true;
+    }
+    check(m.cpu.stopped && m.cpu.stop_reason==2 && m.cpu.pc==16 && m.reg(4)==0x1f8 && m.writes==2 &&
+          read_done && !m.cpu.retire_count, "fault of the store of PUSH m");
+    m.resume(16); m.step();
+    check(m.cpu.retire_count==1 && m.reg(4)==0x1f4 && word(m,0x1f4)==0x55667788 && m.writes==3, "retry of PUSH m");
+    // Neither an instruction before nor one after pairs with it.
+    m.step();
+    check(m.cpu.retire_count==1 && m.cpu.retire_pc0==22 && m.reg(1)==1, "INC paired with a PUSH m in V");
+    m.step();
+    check(m.cpu.retire_count==1 && m.cpu.retire_pc0==23 && word(m,0x1f0)==0x99aabbcc, "PUSH m paired in U");
+    m.run();
+    check(m.reg(4)==0x1f0 && m.writes==4, "PUSH m sequence");
+    // The stack limit stops a PUSH m before either transfer.
+    Machine wrap({0xbc,2,0,0,0, 0xbb,0,1,0,0, 0xff,0x33, 0xf4});
+    wrap.step();
+    unsigned accesses=0;
+    for (unsigned n=0; n<12 && !wrap.cpu.stopped; ++n) { wrap.tick(16,true,false); if (wrap.cpu.mem_valid) ++accesses; }
+    check(wrap.cpu.stopped && wrap.cpu.stop_reason==2 && wrap.cpu.pc==10 && wrap.reg(4)==2 && !wrap.writes && !accesses && !wrap.cpu.busy,
+          "stack limit of a PUSH m");
+}
+
 int main() {
     try {
         issue_and_flags();
         addressing_and_faults();
+        pentium_unpairable();
         writable_instruction_bytes();
         external_architecture();
         shifts_and_memory_alu();
@@ -573,6 +673,7 @@ int main() {
         load_pairs();
         stack_frame_and_indirect_control();
         fault_ahead_of_refused_head();
+        push_memory();
         for (bool overlap : {false,true}) {
             randomized_oracle(false,overlap);
             randomized_oracle(true,overlap);

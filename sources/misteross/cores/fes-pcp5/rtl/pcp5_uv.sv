@@ -89,6 +89,14 @@ module pcp5_uv #(
         logic writes_reg, memory_left, stack_access, rotate_right;
         // An ALU or INC/DEC memory destination: a read, then a write of the result.
         logic rmw;
+        // PUSH m: a read of the operand, then a store of it four bytes below ESP.
+        logic pushm;
+        // The Pentium pairs this in neither pipe (PENTOPT section 8 and its
+        // instruction list), so it issues alone here too.
+        logic np;
+        // Clocks the Pentium spends beyond the first, alone in U and with
+        // its operand in the cache.
+        logic [1:0] extra;
         logic [7:0] reads;
         logic [3:0] cc;
     } decoded_t;
@@ -117,10 +125,11 @@ module pcp5_uv #(
         logic [7:0] op, modrm, sib;
         logic [1:0] mode;
         logic [2:0] rm, extension;
-        logic has_modrm, dest_rm, read_dst, read_src, operand_prefix;
+        logic has_modrm, dest_rm, read_dst, read_src, operand_prefix, displacement_field;
         logic [3:0] immediate_bytes, pos, modrm_end;
         logic [127:0] tail;
         d = '0;
+        displacement_field = 0;
         // U accepts only unprefixed register shifts. D1 shifts by one;
         // C1 takes its count from the byte immediately after ModR/M.
         d.shift_count = bytes[4] ? 5'd1 : bytes[20:16];
@@ -233,6 +242,15 @@ module pcp5_uv #(
                         d.rmw = mode != 3;
                         d.writes_reg = mode == 3;
                         read_dst = 1;
+                    end else if (op[0] && extension == 6 && mode != 3) begin
+                        // PUSH m reads its operand at the ModR/M address and
+                        // stores it as a PUSH does: two clocks alone in U.
+                        d.supported = 1;
+                        d.pushm = 1;
+                        d.stack_access = 1;
+                        d.store = 1;
+                        has_modrm = 1;
+                        dest_rm = 1;
                     end else if (op[0] && extension == 4) begin
                         d.supported = 1;
                         d.op = JMP_INDIRECT;
@@ -399,6 +417,7 @@ module pcp5_uv #(
             has_sib = mode != 3 && rm == 4;
             displacement_byte = mode == 1;
             displacement_dword = mode == 2 || (mode == 0 && (rm == 5 || (has_sib && sib[2:0] == 5)));
+            displacement_field = mode != 3 && (displacement_byte || displacement_dword);
             // SIB and disp8 each add one byte. Disp32 adds four and is
             // mutually exclusive with disp8, so it is an independent bit.
             address_bytes = {displacement_dword, has_sib && displacement_byte, has_sib ^ displacement_byte};
@@ -449,6 +468,21 @@ module pcp5_uv #(
             d.len = d.len + immediate_bytes;
         end
         if (operand_prefix) d.len = d.len + 1'b1;
+        // Not pairable on the Pentium: these operations, an instruction with
+        // both a displacement and an immediate, and TEST with an immediate
+        // unless it tests the accumulator in a register.
+        d.np = (d.op inside {SAHF_OP, LAHF_OP, SET_DF, LEAVE_FRAME, RET_NEAR, JMP_INDIRECT, CALL_INDIRECT,
+                             MOV_ZX, MOV_SX, SETCC, NOT_OP, NEG_OP, SIGN_EXTEND}) ||
+               (d.immediate && displacement_field) ||
+               (d.op == TEST_OP && d.immediate && (d.memory || d.dst != 0));
+        // MOVZX/MOVSX, CBW/CWDE and LEAVE take three clocks; CWD/CDQ,
+        // LAHF/SAHF, CLD/STD, TEST m,i, and a compare of memory with an
+        // immediate that also has a displacement take two.
+        d.extra = (d.op inside {MOV_ZX, MOV_SX, LEAVE_FRAME} || (d.op == SIGN_EXTEND && d.dst != 2)) ? 2'd2 :
+                  (d.op inside {SAHF_OP, LAHF_OP, SET_DF} || (d.op == SIGN_EXTEND && d.dst == 2) ||
+                   (d.memory && d.immediate && !d.store && !d.rmw &&
+                    (d.op == TEST_OP || (displacement_field &&
+                     d.op inside {ADD, LOR, ADC, SBB, LAND, SUB, LXOR, CMP})))) ? 2'd1 : 2'd0;
         if (read_dst) d.reads |= mask(reg_id(d.dst, d.byte_size));
         if (read_src) d.reads |= mask(reg_id(d.src, d.byte_size || d.byte_src));
         if (d.base_used) d.reads |= mask(d.base);
@@ -641,6 +675,7 @@ module pcp5_uv #(
     result_t ru, rv;
     logic issue, pair_eligible, paired, memory_in_v, stack_limit, control, patches_v, hazard;
     logic stack_pair, stack_in_v, stack_issue, load_pair, one_line, dual, pop_pair, pop_dual, settled, push_pair, push_dual;
+    logic store_pair, store_dual;
     decoded_t ds;
     logic [4:0] v_available;
     logic [2:0] ud, vd, xud, xvd;
@@ -653,11 +688,26 @@ module pcp5_uv #(
     // A read-modify-write reads its operand, holds the result for one clock
     // while it announces the store, and then writes it: three clocks, as on
     // the Pentium. x_gap is the clock between, when it makes no request.
+    // PUSH m announces its store on the clock its read completes and writes
+    // the value read on the next: two clocks, as on the Pentium.
     logic x_gap, x_store;
     logic [31:0] x_rmw_value, x_rmw_flags;
-    wire x_wants = x_mem && !x_gap;
-    wire x_rmw_wait = xu.rmw && !x_store && !(x_wants && mem_ready && mem_fault);
-    wire x_read_back = x_live && xu.rmw && !x_gap && !x_store && x_mem && mem_ready && !mem_fault;
+    // An instruction the Pentium takes more clocks over runs for at least
+    // that many: x_extra counts its clocks from entry, whether or not its
+    // operand has arrived, and x_tail holds its result once it has.
+    logic x_tail;
+    logic [1:0] x_extra;
+    wire x_two_step = xu.rmw || xu.pushm;
+    wire x_wants = x_mem && !x_gap && !x_tail;
+    // A PUSH m that entered past the stack limit makes no request and faults.
+    wire x_rmw_wait = (x_two_step && !x_store || x_extra != 0) && !x_stack_limit && !(x_wants && mem_ready && mem_fault);
+    wire x_counting = x_live && x_extra != 0 && !x_stack_limit;
+    wire x_arrived = x_counting && (!x_wants || (mem_ready && !mem_fault));
+    wire [31:0] u_value = x_tail ? x_rmw_value : ru.value;
+    wire [31:0] u_flags = x_tail ? x_rmw_flags : ru.flags;
+    wire x_read_back = x_live && x_two_step && !x_gap && !x_store && x_mem && mem_ready && !mem_fault;
+    // From registers alone: a PUSH m in execute that has not yet stored.
+    wire x_push_read = x_valid && xu.pushm && !x_store;
     // A reply that answers only the first of two loads retires U. V stays
     // in execute as a packet of its own and asks for its operand.
     wire x_half = x_dual && x_mem && mem_ready && !mem_fault && !mem_pair_done;
@@ -713,14 +763,20 @@ module pcp5_uv #(
         // second four bytes below the first.
         push_pair = u.stack_access && v.stack_access && u.op == MOV && u.store && u.dst != 4 &&
                     ((v.op == MOV && v.store && v.dst != 4) || v.op == CALL_NEAR);
-        pair_eligible = pair_enable && v.supported && !u.rmw && !v.rmw &&
+        // Two MOV stores pair when V stores an aligned dword in U's line and
+        // U's bytes lie in another dword of it, so one line write takes
+        // both; the Pentium pairs them perfectly only in different dwords
+        // and banks (PENTOPT 10.2, 10.3).
+        store_pair = u.memory && v.memory && u.store && v.store && !u.stack_access && !v.stack_access &&
+                     u.op == MOV && v.op == MOV && !v.byte_size && !v.word_size;
+        pair_eligible = pair_enable && v.supported && !u.rmw && !v.rmw && !u.pushm && !v.pushm && !u.np && !v.np &&
                  (!(u.stack_access || v.stack_access) || stack_pair || pop_pair || push_pair) &&
                  !u.word_size &&
                  {1'b0,v.len} <= v_available &&
                  v.op != SHL && v.op != SHR && v.op != SAR && v.op != JMP_INDIRECT &&
-                 (!(u.memory && v.memory) || load_pair || pop_pair || push_pair) && u.op != JCC && u.op != JMP && u.op != JMP_INDIRECT &&
+                 (!(u.memory && v.memory) || load_pair || pop_pair || push_pair || store_pair) && u.op != JCC && u.op != JMP && u.op != JMP_INDIRECT &&
                  !(u.writes_reg && (v.reads[ud] || (v.writes_reg && ud == vd))) &&
-                 !((v.op == ADC || v.op == SBB) && u.op != MOV && u.op != LEA);
+                 v.op != ADC && v.op != SBB;
         // A V memory operand requires non-memory U, so U's code-store
         // overlap check cannot affect this choice.
         memory_in_v = pair_eligible && v.memory && !u.memory;
@@ -728,8 +784,10 @@ module pcp5_uv #(
         stack_issue = u.stack_access || stack_in_v;
         ds = u.stack_access ? u : v;
         // An address may not use a register the packet in execute has yet
-        // to write. Stack adjustments are already in the ESP shadow.
-        reads = (u.memory ? address_reads(u) : 8'd0) | (memory_in_v ? address_reads(v) : 8'd0);
+        // to write. Stack adjustments are already in the ESP shadow. A PUSH m
+        // also takes its store address from ESP.
+        reads = (u.memory ? address_reads(u) | (u.pushm ? 8'h10 : 8'd0) : 8'd0) |
+                (memory_in_v ? address_reads(v) : 8'd0);
         hazard = x_valid && !x_wrong && |(x_writes & reads);
         issue = !reset && !held && !advance_external && !stopped &&
                 {1'b0,u.len} <= insn_count && u.supported && !hazard &&
@@ -740,8 +798,11 @@ module pcp5_uv #(
         settled = !(x_valid && !x_wrong && |(x_writes & address_reads(v)));
         pop_dual = pair_eligible && pop_pair && u_addr[3:0] <= 8 && settled;
         push_dual = pair_eligible && push_pair && u_addr[3:0] >= 4 && settled && !patches_v;
-        dual = (pair_eligible && load_pair && one_line && settled) || pop_dual || push_dual;
-        paired = pair_eligible && !patches_v && (!(load_pair || pop_pair || push_pair) || dual);
+        store_dual = pair_eligible && store_pair && settled && v_addr[1:0] == 0 &&
+                     u_addr[31:4] == v_addr[31:4] && u_addr[3:2] != v_addr[3:2] &&
+                     (u.byte_size || (u.word_size ? u_addr[1:0] != 3 : u_addr[1:0] == 0));
+        dual = (pair_eligible && load_pair && one_line && settled) || pop_dual || push_dual || store_dual;
+        paired = pair_eligible && !patches_v && (!(load_pair || pop_pair || push_pair || store_pair) || dual);
         // A stack transfer is at ESP, four below it, or at EBP for LEAVE. Its
         // limit check and the ESP it leaves come from those registers
         // rather than from the address adder.
@@ -793,11 +854,11 @@ module pcp5_uv #(
         xvd = reg_id(xv.dst, xv.byte_size);
         xm = x_memory_in_v ? xv : xu;
         mem_valid = x_live && x_wants;
-        mem_write = mem_valid && (xm.store || x_store);
+        mem_write = mem_valid && ((xm.store && !xm.pushm) || x_store);
         mem_write_intent = mem_valid && xm.rmw && !x_store;
         mem_be = (xm.byte_size || xm.byte_src) ? 4'b0001 :
                  (xm.word_src || xm.word_size) ? 4'b0011 : 4'b1111;
-        mem_addr = x_addr;
+        mem_addr = xu.pushm && x_store ? x_esp : x_addr;
         mem_wdata = x_store ? x_rmw_value : (xu.op == CALL_NEAR || xu.op == CALL_INDIRECT) ? x_vpc :
                     xm.op == CALL_NEAR ? x_next : xm.immediate ? xm.imm :
                     read_reg(xm.src, xm.byte_size);
@@ -824,7 +885,7 @@ module pcp5_uv #(
         end else if (x_commit && x_stack_write) esp_we = 1;
         else if ((x_commit || (x_fault && x_memory_in_v)) && xu.writes_reg && xud == 4) begin
             esp_we = 1;
-            esp_data = ru.value;
+            esp_data = u_value;
         end else if (x_commit && x_paired && xv.writes_reg && xvd == 4) begin
             esp_we = 1;
             esp_data = rv.value;
@@ -841,15 +902,17 @@ module pcp5_uv #(
         // announced as any other, and the announcement is void if the
         // branch resolves against the prediction decode followed. Nothing
         // enters while a read-modify-write is in execute, and its store is
-        // announced from registers on the clock between read and write.
+        // announced from registers on the clock between read and write. A
+        // PUSH m announces its store as its read completes, at the ESP it
+        // leaves, which execute already holds.
         enter_announce = enter && !stack_limit && (u.memory || memory_in_v);
-        announce = enter_announce || (x_live && x_gap);
-        announce_held = x_gap;
+        announce = enter_announce || (x_live && x_gap) || (x_read_back && xu.pushm);
+        announce_held = x_gap || x_push_read;
         announce_void = mispredict;
-        announce_write = x_gap || dm.store;
-        announce_write_intent = !x_gap && u.rmw;
-        announce_addr = x_gap ? x_addr : u.memory ? u_addr : v_addr;
-        announce_be = x_gap ? mem_be : (dm.byte_size || dm.byte_src) ? 4'b0001 :
+        announce_write = announce_held || (dm.store && !dm.pushm);
+        announce_write_intent = !announce_held && u.rmw;
+        announce_addr = x_gap ? x_addr : x_push_read ? x_esp : u.memory ? u_addr : v_addr;
+        announce_be = x_gap ? mem_be : x_push_read ? 4'b1111 : (dm.byte_size || dm.byte_src) ? 4'b0001 :
                       (dm.word_src || dm.word_size) ? 4'b0011 : 4'b1111;
         announce_pair = enter_announce && dual;
         announce_second = push_pair ? u_addr[3:0] - 4'd4 : pop_pair ? u_addr[3:0] + 4'd4 : v_addr[3:0];
@@ -866,6 +929,8 @@ module pcp5_uv #(
             x_valid <= 0;
             x_gap <= 0;
             x_store <= 0;
+            x_tail <= 0;
+            x_extra <= 0;
             d_esp <= 0;
             for (int i = 0; i < 8; i++) gpr[i] <= 0;
         end else begin
@@ -874,12 +939,22 @@ module pcp5_uv #(
                 x_gap <= 0;
                 x_store <= 0;
             end else if (x_read_back) begin
-                x_gap <= 1;
-                x_rmw_value <= ru.value;
+                x_gap <= !xu.pushm;
+                x_store <= xu.pushm;
+                x_rmw_value <= xu.pushm ? mem_rdata : ru.value;
                 x_rmw_flags <= ru.flags;
             end else if (x_gap) begin
                 x_gap <= 0;
                 x_store <= 1;
+            end
+            if (enter) x_extra <= u.extra;
+            else if (!x_live) x_extra <= 0;
+            else if (x_counting) x_extra <= x_extra - 1'b1;
+            if (enter || !x_live) x_tail <= 0;
+            else if (x_arrived && !x_tail) begin
+                x_tail <= 1;
+                x_rmw_value <= ru.value;
+                x_rmw_flags <= ru.flags;
             end
             if (x_fault) begin
                 stopped <= 1;
@@ -907,11 +982,11 @@ module pcp5_uv #(
                 x_vpc <= x_next;
                 x_addr[3:0] <= x_second;
             end else if (x_done) begin
-                if (xu.writes_reg) gpr[xud] <= ru.value;
+                if (xu.writes_reg) gpr[xud] <= u_value;
                 // POP ESP uses the popped value already written by U.
                 if (x_paired && xv.writes_reg) gpr[xvd] <= rv.value;
                 if (x_stack_write) gpr[4] <= x_esp;
-                eflags <= (x_store ? x_rmw_flags : x_paired ? rv.flags : ru.flags) & ~32'h0001_0000;
+                eflags <= (x_store ? x_rmw_flags : x_paired ? rv.flags : u_flags) & ~32'h0001_0000;
                 retire_count <= x_paired ? 2 : 1;
                 retire_pc0 <= x_pc;
                 retire_pc1 <= x_vpc;
@@ -923,7 +998,7 @@ module pcp5_uv #(
                 xv <= v;
                 x_paired <= paired;
                 x_memory_in_v <= memory_in_v;
-                x_dual <= paired && (load_pair || pop_pair || push_pair);
+                x_dual <= paired && (load_pair || pop_pair || push_pair || store_pair);
                 x_second <= announce_second;
                 x_mem <= !stack_limit && (u.memory || memory_in_v);
                 x_stack_limit <= stack_limit;
@@ -1068,7 +1143,8 @@ module pcp5_u_length (
 
         primary_modrm = (arithmetic && !op[2]) || op[7:2] == 6'h22 ||
                         (op inside {8'h8d,8'hc6,8'hc7,8'hc1,8'hd1,8'h80,8'h81,8'h83,8'h84,8'h85}) ||
-                        (op[7:1] == 7'h7f && (second[5:4] == 0 || (op[0] && second[5:3] == 4))) || test_group;
+                        (op[7:1] == 7'h7f && (second[5:4] == 0 || (op[0] && (second[5:3] == 4 || second[5:3] == 6)))) ||
+                        test_group;
         extended_modrm = escaped && (second inside {8'hb6,8'hb7,8'hbe,8'hbf});
         primary_address = address_shape(second,third);
         extended_address = address_shape(third,fourth);
