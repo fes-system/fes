@@ -15,7 +15,7 @@ from scripts.affected import (changed_paths, plan, fpga_cores, BENCH_INPUTS, LAN
                                tamago_fogcast_input, tamago_fogcast_packages)
 
 
-from scripts.affected import native_compatibility_input
+from scripts.affected import native_compatibility_input, skew_plan
 
 
 def graph(paths):
@@ -1385,6 +1385,46 @@ class PullRequestNarrowingTests(unittest.TestCase):
     def test_unclassified_inputs_still_select_every_core(self):
         self.assertEqual(set(self.cores('cores/fes-common/generated/fes_application.vh')), set(CORES))
         self.assertEqual(set(plan(['<new-branch>'])['cores']), set(CORES))
+
+
+class PushSkewTests(unittest.TestCase):
+    """A merged pull request reruns only lanes main's later changes also reach."""
+    ZX81 = 'sources/misteross/cores/fes-zx81/rtl/fes_zx81_top.v'
+    C64 = 'sources/misteross/cores/fes-c64/rtl/c64_top.v'
+    TENFOOT = 'sources/FogCast/internal/httpapi/server.go'
+
+    def test_no_skew_reruns_nothing(self):
+        result = skew_plan(plan([self.ZX81, self.TENFOOT]), [], 'a' * 40)
+        self.assertFalse(any(result['lanes'].values()))
+        self.assertEqual(result['cores'], [])
+        self.assertEqual(result['skew'], {'tested_head': 'a' * 40, 'paths': []})
+
+    def test_disjoint_lanes_and_cores_are_not_rerun(self):
+        merged = plan([self.TENFOOT])
+        result = skew_plan(merged, [self.ZX81], 'a' * 40)
+        self.assertTrue(result['lanes']['parent'])
+        self.assertFalse(result['lanes']['host'])
+        self.assertFalse(result['lanes']['fpga'])
+        self.assertEqual(result['cores'], [])
+        self.assertFalse(result['test_modes']['full_race'])
+        # Two core changes share the fpga lane but not a simulation.
+        result = skew_plan(plan([self.ZX81]), [self.C64], 'a' * 40)
+        self.assertTrue(result['lanes']['fpga'])
+        self.assertEqual(result['cores'], [])
+
+    def test_shared_lanes_and_cores_rerun_with_the_merged_selection(self):
+        merged = plan([self.ZX81, self.TENFOOT])
+        result = skew_plan(merged, [self.ZX81.replace('top', 'video'), 'sources/FogCast/ui/tenfoot/app.go'], 'a' * 40)
+        self.assertEqual(result['lanes'], merged['lanes'] | {'tamago': False})
+        self.assertIn('zx81', result['cores'])
+        self.assertEqual(result['paths'], merged['paths'])
+
+    def test_unknown_skew_input_keeps_the_whole_merged_plan(self):
+        merged = plan([self.ZX81, self.TENFOOT])
+        result = skew_plan(merged, ['some-new-root/file'], 'a' * 40)
+        self.assertEqual(result['lanes'], merged['lanes'])
+        self.assertEqual(result['cores'], merged['cores'])
+        self.assertEqual(result['test_modes'], merged['test_modes'])
 
 
 if __name__ == '__main__':

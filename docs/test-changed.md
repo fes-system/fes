@@ -261,9 +261,11 @@ names it or it (or a `scripts` module it imports) names the core's directory.
 
 CI uses the same affected families, but runs independent
 components and simulation targets in separate jobs. Simulations run in two
-tiers (`scripts/ci_simulations.py`). Pull requests, the merge queue and pushes
-to `main` run the smoke tier; the nightly regression and manual runs run the
-full tier. Coleco's full tier has 24 jobs: seven unit/board scenarios in default
+tiers (`scripts/ci_simulations.py`). Pull requests and the merge queue run the
+smoke tier; the nightly regression and manual runs run the full tier. Pushes to
+`main` run no core simulations (`affected.py --no-simulations`): the pull
+request ran the changed core's smoke tier, and nightly qualification produces a
+core only after its full families pass. Coleco's full tier has 24 jobs: seven unit/board scenarios in default
 and registered OSS lanes (14 jobs), the CPU expansion probe, the diagnostic
 through the registered socket, the video-parts check and seven SGM cases. Its
 smoke tier runs 5 of those jobs: unit, unit-oss, board-graphics, diagnostic and
@@ -278,6 +280,12 @@ Verilator in both tiers; its board sources and `test_de25_x87*.py` regressions
 select that family without selecting existing core simulations.
 
 PRs run against their merge result; pushes to `main` validate the merged result.
+A push that merged a pull request reruns only what main's later changes could
+affect: `scripts/push_tested_head.py` proves the pull request's `integration`
+check passed on its final head and that merging that head into the previous
+`main` gives exactly the pushed tree, and `affected.py --tested-head` then keeps
+only the lanes and cores that both the pull request and main's changes since its
+fork select. When any proof step fails the push runs its full plan.
 Feature-branch pushes do not duplicate PR runs. Merge groups remain supported;
 nightly and manual runs cover the complete suite. The stable `integration`
 check requires every planned job to succeed, including compiler preparation.
