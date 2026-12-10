@@ -21,7 +21,34 @@ void check(bool value, const char *message) {
 }
 struct Guest {
     Vat_irq_probe cpu;
-    std::vector<uint8_t> ram = std::vector<uint8_t>(1<<20, 0);
+    // DDR as the bus sees it, and ram, memory as the program sees it: a
+    // write-back data cache's modified lines read in place of DDR, which
+    // they are not yet in, without disturbing the machine. Writes go to DDR.
+    std::vector<uint8_t> dram = std::vector<uint8_t>(1<<20, 0);
+    uint8_t program_byte(size_t a) {
+        cpu.peek_line=a>>4; cpu.eval();
+        return cpu.peek_hit ? uint8_t(cpu.peek_data[(a>>2)&3]>>(8*(a&3))) : dram[a];
+    }
+    struct ProgramByte {
+        Guest *g; size_t a;
+        operator uint8_t() const { return g->program_byte(a); }
+        ProgramByte &operator=(uint8_t v) { g->dram[a]=v; return *this; }
+    };
+    struct ProgramView {
+        Guest *g;
+        ProgramByte operator[](size_t a) const { return {g,a}; }
+        size_t size() const { return g->dram.size(); }
+        std::vector<uint8_t>::iterator begin() const { return g->dram.begin(); }   // for writes
+        operator std::vector<uint8_t>() const {
+            std::vector<uint8_t> copy(g->dram);
+            for (size_t a=0;a<copy.size();a+=16) {
+                g->cpu.peek_line=a>>4; g->cpu.eval();
+                if (g->cpu.peek_hit) for (size_t i=0;i<16;++i) copy[a+i]=g->program_byte(a+i);
+            }
+            return copy;
+        }
+    } ram{this};
+    std::vector<uint8_t> view() { return ram; }  // a snapshot of memory as the program sees it
     std::deque<std::array<unsigned,4>> beats;   // owed by the accepted burst, one a clock
     unsigned clocks=0, response_at=0, acks=0, pulses=0, writes=0, io_writes=0;
     bool previous_strobe=false, reading_operand=false;
@@ -43,10 +70,10 @@ struct Guest {
         cpu.reset=1; tick(); cpu.reset=0;
     }
     void put(unsigned address, std::initializer_list<uint8_t> bytes) {
-        std::copy(bytes.begin(),bytes.end(),ram.begin()+address);
+        std::copy(bytes.begin(),bytes.end(),dram.begin()+address);
     }
-    unsigned word(unsigned a) const { return ram[a] | unsigned(ram[a+1])<<8; }
-    unsigned dword(unsigned a) const { return word(a) | word(a+2)<<16; }
+    unsigned word(unsigned a) { return program_byte(a) | unsigned(program_byte(a+1))<<8; }
+    unsigned dword(unsigned a) { return word(a) | word(a+2)<<16; }
     void put_dword(unsigned a, unsigned value) {
         put(a,{uint8_t(value),uint8_t(value>>8),uint8_t(value>>16),uint8_t(value>>24)});
     }
@@ -80,22 +107,22 @@ struct Guest {
             vga.push_back({unsigned(cpu.mmio_addr),unsigned(cpu.mmio_wdata),unsigned(cpu.mmio_be)});
         if ((cpu.av_read || cpu.av_write) && !cpu.av_wait) {
             auto address=(cpu.av_address-0x3400000)<<4;
-            check(address+16<=ram.size(),"guest memory out of range");
+            check(address+16<=dram.size(),"guest memory out of range");
             bus.push_back({clocks,bool(cpu.av_write),address});
             if (cpu.av_read) {
                 check(beats.empty(),"overlapping DDR reads");
-                check(cpu.av_burst==group_lines && address%group_bytes==0 && address+group_bytes<=ram.size(),"refill is not one aligned group");
+                check(cpu.av_burst==group_lines && address%group_bytes==0 && address+group_bytes<=dram.size(),"refill is not one aligned group");
                 reading_operand=cpu.av_address==operand_beat;
                 response_at=clocks+(reading_operand ? 18 : 3);
                 for (unsigned n=0;n<cpu.av_burst;++n) {
                     beats.emplace_back();
-                    for (unsigned i=0;i<16;++i) beats.back()[i/4]|=unsigned(ram[address+16*n+i])<<(8*(i%4));
+                    for (unsigned i=0;i<16;++i) beats.back()[i/4]|=unsigned(dram[address+16*n+i])<<(8*(i%4));
                 }
             } else {
                 check(cpu.av_burst==1,"store is not one beat");
                 ++writes;
                 for (unsigned i=0;i<16;++i)
-                    if ((cpu.av_be>>i)&1) ram[address+i]=cpu.av_wdata[i/4]>>(8*(i%4));
+                    if ((cpu.av_be>>i)&1) dram[address+i]=cpu.av_wdata[i/4]>>(8*(i%4));
             }
         }
         cpu.clk=1; cpu.eval();
@@ -998,7 +1025,10 @@ void paged_packet_store_then_load() {
           m.reg(3)==0x12345678 && m.reg(1)==1,"store followed by its load lost the stored value");
 }
 
-// A store held on the bus delays a load from its own line only.
+// A store held on the bus delays a load from its own line only. The
+// stores here and below go to a group no load has refilled, so they reach
+// the bus with a write-back data cache too (it allocates no line on a
+// write miss).
 void paged_packet_load_beside_store() {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
@@ -1006,10 +1036,10 @@ void paged_packet_load_beside_store() {
     paged_packet_entry(m,start);
     m.put(start,{0x8b,0x15,0xc0,0x70,0,0,                     // MOV EDX,[70C0h]: warm the other line
                  0x40,0x40,0x40,0x40,                         // INC EAX four times
-                 0xc7,0x05,0x80,0x70,0,0,0x78,0x56,0x34,0x12, // MOV dword [7080h],12345678h
+                 0xc7,0x05,0x80,0x71,0,0,0x78,0x56,0x34,0x12, // MOV dword [7180h],12345678h
                  0x8b,0x1d,0xc4,0x70,0,0,                     // MOV EBX,[70C4h]
                  0x41,0xf4});                                 // INC ECX; HLT (diagnostic stop)
-    m.put_dword(0x7080,0xdeadbeef);
+    m.put_dword(0x7180,0xdeadbeef);
     m.put_dword(0x70c0,0x0badf00d);
     m.put_dword(0x70c4,0x600dcafe);
     m.until([&]{return m.cpu.pc==start;});
@@ -1017,13 +1047,13 @@ void paged_packet_load_beside_store() {
     m.block_writes=true;
     m.until([&]{return m.cpu.av_write && m.cpu.av_wait;});
     for (unsigned i=0;i<12;++i) m.tick();
-    check(m.cpu.av_write && m.ram[0x7080]==0xef && m.reg(3)==0x600dcafe && m.reg(2)==0x0badf00d,
+    check(m.cpu.av_write && m.ram[0x7180]==0xef && m.reg(3)==0x600dcafe && m.reg(2)==0x0badf00d,
           "a load from another resident line waited for a held store");
     // The guest may already have stopped with its store still on the bus.
     m.block_writes=false;
     m.until([&]{return bool(m.cpu.stopped);});
     for (unsigned i=0;i<8;++i) m.tick();
-    check(m.cpu.stop_reason==1 && m.writes==writes+1 && m.ram[0x7080]==0x78 && m.reg(1)==1,
+    check(m.cpu.stop_reason==1 && m.writes==writes+1 && m.ram[0x7180]==0x78 && m.reg(1)==1,
           "held store was lost behind the load that passed it");
 }
 
@@ -1037,7 +1067,7 @@ void paged_packet_split_load_behind_store() {
         paged_packet_entry(m,start);
         m.put(start,{0x8b,0x15,0xce,0x70,0,0,                     // MOV EDX,[70CEh]: an earlier split load
                      0x40,0x40,0x40,0x40,                         // INC EAX four times
-                     0xc7,0x05,0x80,0x70,0,0,0x78,0x56,0x34,0x12, // MOV dword [7080h],12345678h
+                     0xc7,0x05,0x80,0x71,0,0,0x78,0x56,0x34,0x12, // MOV dword [7180h],12345678h
                      0x8b,0x1d,0xde,0x70,0,0,                     // MOV EBX,[70DEh]: crosses a line
                      0x41,0xf4});                                 // INC ECX; HLT (diagnostic stop)
         for (unsigned i=0;i<0x40;++i) m.ram[0x70c0+i]=uint8_t(0xa0+3*i);
@@ -1048,7 +1078,7 @@ void paged_packet_split_load_behind_store() {
         m.block_writes=false;
         m.until([&]{return bool(m.cpu.stopped);});
         check(m.cpu.stop_reason==1 && m.reg(2)==m.dword(0x70ce) && m.reg(3)==m.dword(0x70de) &&
-              m.dword(0x7080)==0x12345678 && m.reg(1)==1,
+              m.dword(0x7180)==0x12345678 && m.reg(1)==1,
               "a store completing during a split load corrupted the load");
     }
 }
@@ -1689,9 +1719,10 @@ void model_movsd(std::vector<uint8_t>& ram, unsigned src, unsigned dst, unsigned
 }
 // Code, the remapped page and the string buffers. Descriptor and page-table
 // accessed bits and the stack differ by design.
-bool same_memory(const Guest& m, const std::vector<uint8_t>& expected) {
+bool same_memory(Guest& m, const std::vector<uint8_t>& expected) {
+    const std::vector<uint8_t> memory=m.ram;
     for (auto [low,high] : {std::pair{0x2000u,0x4000u},{0x8000u,0x9000u},{0x10000u,0x14000u},{0xa0000u,0xb0000u}})
-        if (!std::equal(m.ram.begin()+low,m.ram.begin()+high,expected.begin()+low)) return false;
+        if (!std::equal(memory.begin()+low,memory.begin()+high,expected.begin()+low)) return false;
     return true;
 }
 void fill_pattern(Guest& m, unsigned address, unsigned bytes) {
@@ -1713,7 +1744,7 @@ void string_move_throughput() {
     code.insert(code.end(),{0xf3,0xa5,0xf4});
     put_code(m,start,code);
     fill_pattern(m,string_src,4*count);
-    auto expected=m.ram;
+    std::vector<uint8_t> expected=m.ram;
     model_movsd(expected,string_src,string_dst,count);
     model_movsd(expected,string_src,string_dst+0x400,count);
     m.until([&]{return m.cpu.pc==measured;});
@@ -1752,7 +1783,7 @@ void string_move_case(unsigned src, unsigned dst, unsigned count) {
     put_code(m,start,code);
     fill_pattern(m,string_src,0x800);
     fill_pattern(m,string_dst,0x800);
-    auto expected=m.ram;
+    std::vector<uint8_t> expected=m.ram;
     model_movsd(expected,src,dst,count);
     model_movsd(expected,src,dst,count);
     do m.tick(); while (!m.cpu.stopped);
@@ -1800,7 +1831,7 @@ void string_move(StringMove kind) {
     put_code(m,start,code);
     fill_pattern(m,string_src,0x400);
     fill_pattern(m,string_dst,0x400);
-    auto expected=m.ram;
+    std::vector<uint8_t> expected=m.ram;
     if (forward) model_movsd(expected,src,es_base+dst,count);
     else for (unsigned n=0;n<count;++n)
         for (unsigned i=0;i<4;++i) expected[dst-4*n+i]=expected[src-4*n+i];
@@ -1834,7 +1865,7 @@ void string_move_interrupt() {
     code.insert(code.end(),{0xf3,0xa5,0xf4});
     put_code(m,start,code);
     fill_pattern(m,string_src,4*count);
-    auto expected=m.ram;
+    std::vector<uint8_t> expected=m.ram;
     model_movsd(expected,string_src,string_dst,count);
     m.until([&]{return bool(m.cpu.string_busy);});
     for (unsigned i=0;i<20;++i) m.tick();
@@ -1849,7 +1880,7 @@ void string_move_interrupt() {
     const unsigned left=m.reg(1);
     check(!retired && m.cpu.pc==rep && !m.cpu.string_busy && left==count-64 &&
           m.reg(6)==string_src+4*(count-left) && m.reg(7)==string_dst+4*(count-left) &&
-          std::equal(expected.begin()+string_dst,expected.begin()+string_dst+4*(count-left),m.ram.begin()+string_dst) &&
+          std::equal(expected.begin()+string_dst,expected.begin()+string_dst+4*(count-left),m.view().begin()+string_dst) &&
           m.dword(string_dst+4*(count-left))==0,
           "interrupt did not find a yielded REP MOVSD at its prefix with completed elements only");
     m.irq(rep,0);
@@ -1885,8 +1916,8 @@ void string_move_fault(bool store, bool split) {
     fill_pattern(m,string_src,4*count);
     fill_pattern(m,edge,16);
     fill_pattern(m,0x8000,0x40);
-    const auto initial=m.ram;
-    auto expected=m.ram;
+    const std::vector<uint8_t> initial=m.ram;
+    std::vector<uint8_t> expected=m.ram;
     // Linear 4000h is physical 8000h once mapped.
     for (unsigned n=0;n<count;++n)
         for (unsigned i=0;i<4;++i) {
@@ -1900,9 +1931,9 @@ void string_move_fault(bool store, bool split) {
           "REP MOVSD page fault pushed the wrong frame or linear address");
     check(m.reg(1)==count-done && m.reg(6)==src+4*done && m.reg(7)==dst+4*done,
           "REP MOVSD page fault did not leave completed elements only");
-    check(std::equal(expected.begin()+dst,expected.begin()+dst+4*done,m.ram.begin()+dst) &&
-          std::equal(initial.begin()+dst+4*done,initial.begin()+(store ? 0x4000 : dst+4*count),m.ram.begin()+dst+4*done) &&
-          std::equal(initial.begin()+0x8000,initial.begin()+0x8040,m.ram.begin()+0x8000),
+    check(std::equal(expected.begin()+dst,expected.begin()+dst+4*done,m.view().begin()+dst) &&
+          std::equal(initial.begin()+dst+4*done,initial.begin()+(store ? 0x4000 : dst+4*count),m.view().begin()+dst+4*done) &&
+          std::equal(initial.begin()+0x8000,initial.begin()+0x8040,m.view().begin()+0x8000),
           "REP MOVSD page fault lost a completed element or stored part of the faulting one");
     unsigned retired=0;
     do {
@@ -1957,7 +1988,7 @@ void string_move_over_code(bool late) {
     // The elements landing after the prefix are INC EDX; INC EDX; NOP...; HLT.
     m.put(string_src+(late ? 4*(count-2) : 0),{0x42,0x42,0x90,0x90,0x90,0x90,0x90,0xf4});
     put_code(m,start,code);
-    auto expected=m.ram;
+    std::vector<uint8_t> expected=m.ram;
     model_movsd(expected,string_src,dst,count);
     m.until([&]{return m.cpu.pc==rep;});
     const unsigned before=m.reg(2);
@@ -2931,7 +2962,7 @@ void protected_lods_irq_epilogue() {
           "IRQ LODSW lost the upper EAX or advanced ESI by the wrong width");
     m.until([&]{return m.cpu.pc==0x23eee && m.cpu.cs==0x40 && m.cpu.retire_count;});
     check(m.dword(0x27f82)==0xf00004f8 && m.word(0x27f78)==0x3202 && m.word(0x27f86)==5 &&
-          std::equal(m.ram.begin()+src,m.ram.begin()+src+50,m.ram.begin()+dst) &&
+          std::equal(m.view().begin()+src,m.view().begin()+src+50,m.view().begin()+dst) &&
           m.dword(0x2020)==0xede && m.dword(0x202c)==0 && m.dword(0x2034)==0xabcd0000 &&
           m.dword(0x2038)==0x22f8 && m.dword(0x2040)==0x232a && m.dword(0x2044)==0x109c,
           "IRQ epilogue lost its exact stores, 25-word copy, or outgoing task state");
