@@ -13,6 +13,8 @@ import argparse
 import json
 import os
 import re
+import time
+import urllib.error
 import urllib.request
 
 from scripts.ci_simulations import TARGETS
@@ -34,23 +36,45 @@ def family_results(jobs):
             for family, targets in TARGETS.items()}
 
 
-# GitHub answers 502 for 100-job pages of a rerun attempt that carries the
-# earlier attempt's jobs; 50 per page is served.
-PAGE_SIZE = 50
+# GitHub answers 502 for some page sizes of a rerun attempt that carries the
+# earlier attempt's jobs: 100 for one run, 50 for another, while smaller pages
+# of the same attempt are served. A 5xx steps down to the next smaller size,
+# and each size divides the one before it, so the jobs already read still end
+# on a page boundary. At the smallest size, 5xx and dropped connections are
+# retried with backoff before the fetch fails.
+PAGE_SIZES = (50, 25, 5)
+RETRY_DELAYS = (5, 15, 45, 120)
 
 
-def fetch_jobs(api, repository, run_id, attempt, token):
-    jobs, page = [], 1
+def fetch_jobs(api, repository, run_id, attempt, token, sleep=time.sleep):
+    jobs, sizes, retries = [], list(PAGE_SIZES), list(RETRY_DELAYS)
     while True:
+        size = sizes[0]
         request = urllib.request.Request(
-            f'{api}/repos/{repository}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page={PAGE_SIZE}&page={page}',
+            f'{api}/repos/{repository}/actions/runs/{run_id}/attempts/{attempt}/jobs'
+            f'?per_page={size}&page={len(jobs) // size + 1}',
             headers={'Authorization': 'Bearer ' + token, 'Accept': 'application/vnd.github+json'})
-        with urllib.request.urlopen(request, timeout=60) as response:
-            batch = json.load(response)['jobs']
+        try:
+            with urllib.request.urlopen(request, timeout=60) as response:
+                batch = json.load(response)['jobs']
+        except urllib.error.HTTPError as error:
+            if error.code < 500:
+                raise
+            if len(sizes) > 1:
+                sizes.pop(0)
+                continue
+            if not retries:
+                raise
+            sleep(retries.pop(0))
+            continue
+        except (urllib.error.URLError, TimeoutError):
+            if not retries:
+                raise
+            sleep(retries.pop(0))
+            continue
         jobs.extend(batch)
-        if len(batch) < PAGE_SIZE:
+        if len(batch) < size:
             return jobs
-        page += 1
 
 
 def main():
