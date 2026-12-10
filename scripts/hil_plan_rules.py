@@ -317,6 +317,8 @@ def classify_path(path):
             ('core:de25-zx81', ()),
         'sources/misteross/boards/de25nano/producers/build_zx81_static_package.py':
             ('core:de25-zx81', ()),
+        'sources/misteross/boards/de25nano/producers/build_hdmi_pr_shell_package.py':
+            ('core:de25-hdmi-pr-shell', ()),
         'sources/misteross/boards/de25nano/producers/export_static_persona.py':
             ('core:de25-zx81', ()),
         'sources/misteross/boards/de25nano/producers/review_audio_clocks.py':
@@ -340,6 +342,10 @@ def classify_path(path):
                       'fes_zx81_core.v', 'zx81_top.v', 'zx81_machine.sv',
                       'zx81_machine_clock.v'):
             local = ('core:de25-zx81', ())
+    if (local is None
+            and path.startswith('sources/misteross/boards/de25nano/hdmi_pr_shell/')
+            and not path.endswith('.md')):
+        local = ('core:de25-hdmi-pr-shell', ())
     if local is not None:
         component, consumers = local
         row = {'path': path, 'class': 'overlay', 'component': component,
