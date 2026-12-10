@@ -131,7 +131,7 @@ module pcp5_at_memory #(
     localparam int WB_CAP = 4;
     localparam bit WB_COMBINE = 1;
     // The data cache writes back, as the P5's; flush writes it back.
-    localparam bit WRITE_BACK /*verilator public*/ = 1;
+    localparam bit WRITE_BACK = 1;
     logic [WB_CAP:0] acked_pending;
     logic [WB_CAP:0][27:0] acked_line;
     function automatic logic at_code(input logic [27:0] line);
