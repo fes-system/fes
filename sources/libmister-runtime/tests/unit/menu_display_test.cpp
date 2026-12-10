@@ -121,7 +121,8 @@ void TestPresenterSuppressedControl()
  assert((e.commands==std::vector<std::array<unsigned,3>>{{{20,1,3}},{{20,1,7}},{{20,1,3}},{{20,1,0}}}));
  e.commands.clear();
  e.reject_crop_960=true;
- assert(!display.SetScanoutCrop(true,1000).ok()&&!gp.Poisoned()&&!e.crop_960);
+ const Error crop_err=display.SetScanoutCrop(true,1000);
+ assert(crop_err.code==ErrorCode::unsupported_interface&&!gp.Poisoned()&&!e.crop_960);
  assert((e.commands==std::vector<std::array<unsigned,3>>{{{20,1,7}}}));
  e.commands.clear();
  e.reject_crop_960=false;e.reject_compact_index8=true;e.suppress_presenter=false;e.compact_index8=false;
