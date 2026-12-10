@@ -1911,7 +1911,8 @@ struct owner_fixture {
 	struct notifier_block programmer;
 	bool programmer_registered;
 	unsigned int programs, removes, persona_programs;
-	bool wrong_identity;
+	bool wrong_identity, check_window_during_persona;
+	int window_during_persona_err;
 	struct fes_de25_dma_test_observer control_observer;
 };
 
@@ -2137,6 +2138,12 @@ static int owner_fixture_program(struct notifier_block *nb, unsigned long action
 		if (action != OF_OVERLAY_PRE_APPLY)
 			return NOTIFY_OK;
 		f->persona_programs++;
+		if (f->check_window_during_persona) {
+			struct file *w = fes_de25_owner_test_window_allocate(f->owner);
+			f->window_during_persona_err = IS_ERR(w) ? PTR_ERR(w) : 0;
+			if (!IS_ERR(w))
+				__fput_sync(w);
+		}
 		/* Partial programming preserves the static guard's register state. */
 		return notifier_from_errno(f->program_error);
 	}
@@ -3191,13 +3198,24 @@ static void owner_persistent_shell_blocks_hotswap_while_window_leased(struct kun
 	/* Active DDR window blocks PR hot-swap, even in persistent shell mode. */
 	KUNIT_EXPECT_EQ(test, of_overlay_remove(&f->persona_overlay), -EBUSY);
 
-	/* Releasing ONLY the DDR window permits PR hot-swap while HDMI stays open. */
+	/* Releasing ONLY the DDR window permits PR hot-swap while HDMI stays open,
+	 * and blocks new window acquisition while PRE_APPLY..POST_APPLY runs.
+	 */
 	KUNIT_EXPECT_EQ(test, window->f_op->unlocked_ioctl(window, FES_DE25_DMA_WINDOW_REVOKE, 0), 0L);
 	__fput_sync(window);
 	KUNIT_EXPECT_EQ(test, fes_de25_owner_test_ioctl(f->owner, FES_DE25_DMA_OWNER_WINDOW_REAP, 0), 0);
 	KUNIT_ASSERT_EQ(test, of_overlay_remove(&f->persona_overlay), 0);
+	f->check_window_during_persona = true;
+	f->window_during_persona_err = 0;
 	KUNIT_ASSERT_EQ(test, owner_fixture_persona(f), 0);
+	f->check_window_during_persona = false;
+	KUNIT_EXPECT_EQ(test, f->window_during_persona_err, -EBUSY);
 	KUNIT_EXPECT_EQ(test, f->persona_programs, 2U);
+	window = fes_de25_owner_test_window_allocate(f->owner);
+	KUNIT_ASSERT_FALSE(test, IS_ERR(window));
+	KUNIT_EXPECT_EQ(test, window->f_op->unlocked_ioctl(window, FES_DE25_DMA_WINDOW_REVOKE, 0), 0L);
+	__fput_sync(window);
+	KUNIT_EXPECT_EQ(test, fes_de25_owner_test_ioctl(f->owner, FES_DE25_DMA_OWNER_WINDOW_REAP, 0), 0);
 	transport_display(f->device->endpoint);
 	KUNIT_ASSERT_EQ(test, poll_file(f->file, &info), 0);
 	publish = publish_for(f->file);

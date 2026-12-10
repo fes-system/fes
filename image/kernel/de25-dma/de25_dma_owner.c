@@ -120,7 +120,7 @@ static int window_acquire(void *context)
 	int ret = 0;
 
 	mutex_lock(&owner->lock);
-	if (owner->window_leased)
+	if (owner->window_leased || owner->static_pending)
 		ret = -EBUSY;
 	else if (!owner->ready || !owner->window_ready)
 		ret = -ENODEV;
@@ -296,7 +296,7 @@ static int owner_idle(struct fes_de25_owner *owner)
 	mutex_lock(&owner->lock);
 	ret = !owner->ready ? -ENODEV :
 		(owner->active || owner->leased || owner->window_active ||
-		 owner->window_leased ? -EBUSY : 0);
+		 owner->window_leased || owner->static_pending ? -EBUSY : 0);
 	mutex_unlock(&owner->lock);
 	mutex_unlock(&owner->allocation_lock);
 	return ret;

@@ -187,7 +187,7 @@ static int owner_persistent_shell_notify(struct fes_de25_owner *owner,
 	case OF_OVERLAY_PRE_APPLY:
 		if (!owner->persistent_shell || !owner->ready || !owner->guard)
 			return -EIO;
-		if (owner->window_leased)
+		if (owner->window_leased || owner->static_pending)
 			return -EBUSY;
 		if (!static_persona_valid(nd->overlay))
 			return -EINVAL;
@@ -201,6 +201,9 @@ static int owner_persistent_shell_notify(struct fes_de25_owner *owner,
 	case OF_OVERLAY_PRE_REMOVE:
 		if (owner->window_leased)
 			return -EBUSY;
+		owner->static_pending = true;
+		break;
+	case OF_OVERLAY_POST_REMOVE:
 		owner->static_pending = false;
 		break;
 	}

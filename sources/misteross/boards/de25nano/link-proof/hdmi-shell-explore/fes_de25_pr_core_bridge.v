@@ -119,9 +119,12 @@ module fes_de25_pr_core_bridge #(
     wire [31:0] win_fault_word = {21'd0, fault_command, fault_outside, fault_no_grant, 5'd0,
                                   (fault_no_grant || fault_outside) ? 3'd1 : 3'd0};
 
-    // Block new slot requests when frozen, ungranted, or while output buffer is stalled
-    wire slot_blocked = pr_frozen_q || !grant_valid;
-    assign slot_win_waitrequest = slot_blocked || (cmd_valid_q && win_waitrequest);
+    wire [7:0]  eff_burst     = (slot_win_burstcount == 8'd0) ? 8'd1 : slot_win_burstcount;
+    wire [28:0] burst_end     = {1'b0, slot_win_address[27:4], 4'd0} + {17'd0, eff_burst, 4'd0};
+    wire        burst_in_span = (burst_end <= 29'h1000_0000);
+
+    // Block new slot requests when frozen, ungranted, or faulted
+    wire slot_blocked = pr_frozen_q || !grant_valid || fault_outside || fault_no_grant;
 
     assign win_address    = cmd_addr_q;
     assign win_burstcount = cmd_burst_q;
@@ -131,10 +134,13 @@ module fes_de25_pr_core_bridge #(
     assign win_byteenable = cmd_byteen_q;
 
     wire cmd_accepted = cmd_valid_q && !win_waitrequest;
-    wire slot_issuing = !slot_blocked && !(cmd_valid_q && win_waitrequest) && (slot_win_read ^ slot_win_write);
     wire [7:0] next_write_beats_left = (cmd_accepted && cmd_write_q) ?
         ((write_beats_left == 8'd0) ? (cmd_burst_q - 8'd1) : (write_beats_left - 8'd1)) :
         write_beats_left;
+    wire slot_new_cmd  = slot_win_read || (slot_win_write && (next_write_beats_left == 8'd0));
+    wire slot_outside  = !pr_frozen_q && grant_valid && !fault_outside && !fault_no_grant && slot_new_cmd && !burst_in_span;
+    assign slot_win_waitrequest = slot_blocked || slot_outside || (cmd_valid_q && win_waitrequest);
+    wire slot_issuing  = !slot_blocked && !slot_outside && !(cmd_valid_q && win_waitrequest) && (slot_win_read ^ slot_win_write);
     wire [15:0] read_inc  = (cmd_accepted && cmd_read_q) ? {8'd0, cmd_burst_q} : 16'd0;
     wire [15:0] read_dec  = win_readdatavalid ? 16'd1 : 16'd0;
     wire        first_write_beat = cmd_accepted && cmd_write_q && (write_beats_left == 8'd0);
@@ -207,7 +213,7 @@ module fes_de25_pr_core_bridge #(
                     cmd_valid_q  <= 1'b1;
                     cmd_addr_q   <= {base_lo[31:12] + {4'd0, slot_win_address[27:12]},
                                      slot_win_address[11:4], 4'd0};
-                    cmd_burst_q  <= (slot_win_burstcount == 8'd0) ? 8'd1 : slot_win_burstcount;
+                    cmd_burst_q  <= eff_burst;
                     cmd_read_q   <= slot_win_read;
                     cmd_write_q  <= slot_win_write;
                     cmd_wdata_q  <= slot_win_writedata;
@@ -222,9 +228,12 @@ module fes_de25_pr_core_bridge #(
             outstanding_writes <= outstanding_writes + write_inc - write_dec;
             write_beats_left   <= next_write_beats_left;
 
-            // Flag illegal slot DDR attempts while ungranted (never forwards to F2SDRAM)
+            // Flag illegal slot DDR attempts (ungranted or burst exceeding 256 MiB span; never forwards to F2SDRAM)
             if (!pr_frozen_q && !grant_valid && (slot_win_read || slot_win_write)) begin
                 fault_no_grant <= 1'b1;
+            end
+            if (slot_outside) begin
+                fault_outside <= 1'b1;
             end
 
             // computer Avalon-MM slave
