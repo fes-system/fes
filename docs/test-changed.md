@@ -251,7 +251,15 @@ SMS/SG-1000 simulations; Coleco's aggregate includes its OSS unit/board cases,
 the CPU-bus probe and registered diagnostic-through-socket test. It
 never invokes a synthesis, placement, Quartus, image-building or deployment target.
 
-CI uses the same producer-test list and affected families, but runs independent
+CI's `fpga-producer` job narrows the misteross producer suites per core
+(`scripts/fpga_producer_tests.py`). When every fpga-lane input is in a core's
+own directory, it runs the shared suites (those that name no core) plus the
+suites of every core that consumes the changed files, and any edited test
+module; shared RTL, producer scripts, fixtures and other inputs run every
+suite, and nightly always does. A suite belongs to a core when its file name
+names it or it (or a `scripts` module it imports) names the core's directory.
+
+CI uses the same affected families, but runs independent
 components and simulation targets in separate jobs. Simulations run in two
 tiers (`scripts/ci_simulations.py`). Pull requests, the merge queue and pushes
 to `main` run the smoke tier; the nightly regression and manual runs run the

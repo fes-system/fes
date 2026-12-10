@@ -32,6 +32,7 @@ jobs:
       test_modes: ${{ steps.plan.outputs.test_modes }}
       paths_artifact: ${{ steps.plan.outputs.paths_artifact }}
       parent_partitions: ${{ steps.plan.outputs.parent_partitions }}
+      producer_tests: ${{ steps.plan.outputs.producer_tests }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -65,6 +66,7 @@ jobs:
               output.write('simulations=' + json.dumps(simulation_matrix(plan['cores'], tier, full)) + '\n')
               output.write('sim_tier=' + tier + '\n')
               output.write('test_modes=' + json.dumps(plan['test_modes']) + '\n')
+              output.write('producer_tests=' + json.dumps(plan['producer_tests']) + '\n')
               output.write('parent_partitions=' + json.dumps(parent_partitions(plan['test_modes']['media'])) + '\n')
               output.write('paths_artifact=fes-ci-plan-' + os.environ['GITHUB_RUN_ID'] + '-' + os.environ['GITHUB_RUN_ATTEMPT'] + '\n')
           with open('/tmp/changed-paths.json', 'w') as output:
@@ -300,15 +302,11 @@ jobs:
       - name: PC/XT acceptance image dependencies
         run: sudo apt-get install -y binutils mtools
       - name: FPGA producer and package software tests
-        run: |
-          python3 - <<'PYCODE'
-          import subprocess, sys
-          from scripts.affected import FPGA_SOFTWARE_TESTS
-          for pattern in FPGA_SOFTWARE_TESTS:
-              subprocess.run([sys.executable, '-m', 'unittest', 'discover',
-                              '-s', 'tests', '-p', pattern, '-v'],
-                             cwd='sources/misteross', check=True)
-          PYCODE
+        # Shared suites always; core suites for the cores whose own inputs
+        # moved, or every suite for shared inputs and nightly.
+        env:
+          PRODUCER_TESTS: ${{ needs.plan.outputs.producer_tests }}
+        run: python3 scripts/fpga_producer_tests.py --selection "$PRODUCER_TESTS"
       - name: Install formal proof tools
         run: sudo apt-get update && sudo apt-get install -y yosys
       - name: Prove PC/XT audio clock crossing and mutation

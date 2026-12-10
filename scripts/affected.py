@@ -1018,7 +1018,7 @@ def documentation(path):
     return True
 
 
-def plan(paths):
+def plan(paths, producer=True):
     selected = set()
     cores = set()
     reasons = []
@@ -1146,12 +1146,46 @@ def plan(paths):
     if not lanes['host']:
         modes['full_race'] = False
     validate_test_modes(modes, lanes)
-    return {'lanes': lanes,
+    result = {'lanes': lanes,
             'skipped': [lane for lane in LANES if lane not in selected],
             'cores': sorted(cores), 'test_modes': modes,
             'paths': sorted(set(paths)), 'reasons': reasons,
             'always': ['planner tests', 'diff whitespace checks'],
             'not_run': ['FPGA synthesis/place-and-route', 'cold image builds', 'hardware acceptance']}
+    if producer:
+        result['producer_tests'] = producer_tests(paths) if lanes['fpga'] else None
+    return result
+
+
+MISTEROSS_TEST = re.compile(r'sources/misteross/tests/(test_\w+)\.py')
+
+
+def producer_tests(paths):
+    """The misteross producer suites a change needs, or 'all'.
+
+    A change confined to core-owned directories (path_owner) runs the shared
+    suites plus those of every core that consumes the changed files
+    (fpga_cores, before PR narrowing); an edited test module runs itself. Any
+    other input that selects the fpga lane, including shared RTL, producer
+    scripts, test fixtures, embedded and runtime inputs, runs every suite.
+    Nightly always runs every suite. scripts/fpga_producer_tests.py maps suites
+    to core families.
+    """
+    families, modules = set(), set()
+    for path in sorted(set(paths)):
+        if documentation(path) or not plan([path], producer=False)['lanes']['fpga']:
+            continue
+        test = MISTEROSS_TEST.fullmatch(path)
+        if test:
+            modules.add(test.group(1))
+            continue
+        if not path.startswith(MODULE_ROOTS['fpga'] + '/') or path_owner(path) is None:
+            return 'all'
+        consumers, _ = fpga_cores(path)
+        if not consumers or set(consumers) == set(CORES):
+            return 'all'
+        families.update(consumers)
+    return {'families': sorted(families), 'modules': sorted(modules)}
 
 
 def main():
