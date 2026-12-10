@@ -57,6 +57,8 @@ class De25CoreRestoreTests(unittest.TestCase):
                     'FES_SOURCE="$D/source"',
                     'ROOT="$D"',
                     'BASE="$D/baseline.json"',
+                    'KIT_ID=de25-j8g',
+                    'SERIAL=TRWU8J8G',
                     'PR=2246',
                     'HEAD=0123456789abcdef',
                     'PASS=1',
@@ -122,7 +124,7 @@ class De25CoreRestoreTests(unittest.TestCase):
         self.assertIn("KIT D25 RESTORE_INCOMPLETE", ledger)
         self.assertIn("DE25 restore verification failed", log)
         self.assertNotIn("capture", log)
-        self.assertNotIn("restore verified; J8G released FREE", log)
+        self.assertNotIn("restore verified; TRWU8J8G released FREE", log)
         self.assertEqual(verdict, "FAIL\n")
 
     def test_successful_verification_and_visible_menu_release_kit(self) -> None:

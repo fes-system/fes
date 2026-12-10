@@ -103,6 +103,34 @@ class Pc386SmokeTests(unittest.TestCase):
 
 
 class QuakeBenchmarkTests(unittest.TestCase):
+    def test_receipt_names_the_claimed_de25_kit(self):
+        for kit in (None, "CBL"):
+            with self.subTest(kit=kit), tempfile.TemporaryDirectory() as temporary:
+                out = Path(temporary)
+                package = out / ("a" * 64 + ".fcore")
+                package.write_bytes(b"mock package")
+                run = smoke.Smoke.__new__(smoke.Smoke)
+                run.package = package.stem
+                run.launched = False
+                run.run = Mock()
+                seen = {}
+
+                def make_run(args, receipt):
+                    seen["kit"] = args.kit
+                    run.args, run.receipt = args, receipt
+                    return run
+
+                argv = ["smoke", "--package", str(package), "--head", "head", "--slug", "fes.486dx",
+                        "--drives", str(out), "--api", "mock", "--fogcast", "mock", "--target-id", "mock",
+                        "--out", str(out), *(["--kit", kit] if kit else [])]
+                with patch.object(sys, "argv", argv), \
+                     patch.object(smoke, "package_contract", return_value=("486dx", False)), \
+                     patch.object(smoke, "Smoke", side_effect=make_run), \
+                     patch("builtins.print"):
+                    smoke.main()
+                self.assertEqual(seen["kit"], kit or "D25")
+                self.assertEqual(json.loads((out / "result.json").read_text())["kit"], kit or "D25")
+
     def test_completed_measurement_does_not_pass_hil(self):
         for model in ("486dx", "pcp5"):
             with self.subTest(model=model), tempfile.TemporaryDirectory() as temporary:

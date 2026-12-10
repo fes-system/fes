@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""DOS PC smoke and Quake benchmarks inside the managed Kit D25 claim."""
+"""DOS PC smoke and Quake benchmarks inside a managed DE25 kit claim (J8G as D25, or CBL)."""
 
 import argparse
 import hashlib
@@ -282,7 +282,7 @@ class Smoke:
         self.record(name, {"state": live["state"]})
 
     def readers(self, name):
-        reply = subprocess.run([self.args.kssh, "D25", READERS], text=True,
+        reply = subprocess.run([self.args.kssh, self.args.kit, READERS], text=True,
                                stdout=subprocess.PIPE, stderr=subprocess.PIPE, check=True, timeout=15)
         (self.args.out / f"{name}-readers.txt").write_text(reply.stdout)
         return reply.stdout
@@ -353,7 +353,7 @@ class Smoke:
         capture = self.start_capture(name + "_native") if native else None
         audio_out = self.args.out if name == "doom" else self.args.out / f"{name}-audio"
         audio_out.mkdir(exist_ok=True)
-        recorder = AudioRecorder(audio_out, "D25")
+        recorder = AudioRecorder(audio_out, self.args.kit)
         recorder.start()
         try:
             self.keys("up", "up", "up", "left", "left", "leftctrl", "leftctrl")
@@ -384,7 +384,7 @@ class Smoke:
         time.sleep(delay)
         audio_dir = self.args.out / prefix
         audio_dir.mkdir()
-        recorder = AudioRecorder(audio_dir, "D25")
+        recorder = AudioRecorder(audio_dir, self.args.kit)
         recorder.start()
         try:
             before = self.frame(f"{prefix}-demo-before")
@@ -588,6 +588,7 @@ def main():
     parser.add_argument("--video", default="/dev/v4l/by-id/fes-ms2109-hil")
     parser.add_argument("--recordings", type=Path)
     parser.add_argument("--kssh", default="/home/deano/lander-hilq/kits/kssh")
+    parser.add_argument("--kit", choices=("D25", "CBL"), default="D25", help="claimed DE25 kit")
     args = parser.parse_args()
     model, native = package_contract(args.package, args.head, args.slug)
     if args.console_timing and not args.quake_pair and model != "pcp5":
@@ -604,7 +605,7 @@ def main():
         parser.error("execution requires --api, --fogcast, --target-id and --out")
     if native and (not args.recordings or not args.recordings.is_dir()):
         parser.error("native capture requires this run's private FogCast recording directory")
-    receipt = {"kit": "D25", "head": args.head, "package_id": args.package.stem,
+    receipt = {"kit": args.kit, "head": args.head, "package_id": args.package.stem,
                "model": model, "checks": {}, "pass": False}
     if args.quake_pair or model == "pcp5":
         receipt["benchmark_mode"] = "sound_on_complete_runs" if model == "pcp5" and not args.quake_pair else "measurement"
@@ -623,7 +624,7 @@ def main():
         if native and smoke.launched:
             try:
                 reply = subprocess.run(
-                    [args.kssh, "D25", 'grep -E "/v1/session/recording|pc386-capture-v1|pc386 capture:|operation=capture" '
+                    [args.kssh, args.kit, 'grep -E "/v1/session/recording|pc386-capture-v1|pc386 capture:|operation=capture" '
                      '/run/fogcast/software/supervisor.log | tail -n 50'],
                     text=True, capture_output=True, timeout=15, check=True)
                 (args.out / "capture-failure-target.txt").write_text(reply.stdout)

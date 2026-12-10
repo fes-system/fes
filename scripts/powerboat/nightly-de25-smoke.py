@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Record software under the D25 claim and apply registered nightly checks."""
+"""Record software under the DE25 kit claim (J8G as D25, or CBL) and apply registered nightly checks."""
 import hashlib
 import json
 import os
@@ -9,11 +9,12 @@ import sys
 
 
 out = Path(os.environ["C_OUT"])
-if os.environ.get("C_KIT") != "D25":
-    raise SystemExit("DE25 nightly adapter requires C_KIT=D25")
+kit = os.environ.get("C_KIT")
+if kit not in ("D25", "CBL"):
+    raise SystemExit("DE25 nightly adapter requires C_KIT=D25 or CBL")
 
 # Match the DE10 receipt: capture both installed software and the binaries
-# currently running under the claim. The D25 runner has already installed and
+# currently running under the claim. The DE25 runner has already installed and
 # activated the exact-head software bundle before it starts package smoke.
 probe = r"""
 set -e
@@ -28,23 +29,23 @@ for name in fogcast-tenfoot mister-runtime; do
 done
 tr '\000' '\n' < "/proc/$(pidof mister-runtime)/cmdline" | tail -n 3
 """
-software = subprocess.run([Path.home() / "lander-hilq/kits/kssh", "D25", probe],
+software = subprocess.run([Path.home() / "lander-hilq/kits/kssh", kit, probe],
                           capture_output=True)
 if software.returncode:
     sys.stderr.buffer.write(software.stderr)
-    raise SystemExit("could not record software running under the D25 claim")
+    raise SystemExit("could not record software running under the DE25 kit claim")
 (out / "release-software.txt").write_bytes(software.stdout)
 
 if not os.environ.get("FES_NIGHTLY_CORE"):
     raise SystemExit("FES_NIGHTLY_CORE is required")
 if os.environ["FES_NIGHTLY_CORE"] == "fes.menu":
-    # D25 loads the candidate as a volatile package. The runner has already
+    # The DE25 runner loads the candidate as a volatile package. The runner has already
     # verified its archive, exact active package, HDMI transitions and Stop.
     package = Path(os.environ["C_PKG"])
     result = json.loads((out / "menu-result.json").read_bytes())
     if (result["verdict"], result["kit"], result["head"], result["core_id"],
             result["package_id"], result["package"]) != (
-            "PASS", "D25", os.environ["C_HEAD"], "fes.menu", package.stem, str(package)):
+            "PASS", kit, os.environ["C_HEAD"], "fes.menu", package.stem, str(package)):
         raise SystemExit("DE25 MENU lifecycle evidence does not match the candidate")
     with package.open("rb") as stream:
         archive_sha256 = hashlib.file_digest(stream, "sha256").hexdigest()

@@ -24,6 +24,8 @@ KIT_CAPTURE = {
             'loop': 'fes-ms2109-hil', 'service': 'fes-ms2109-fanout.service',
             'usb': ('534d', '2109', None), 'port': '3-6'},
 }
+# The DE25 kits share one manually switched HDMI capture.
+KIT_CAPTURE['CBL'] = KIT_CAPTURE['D25']
 
 
 def kit_capture(kit):

@@ -116,7 +116,8 @@ class NightlyKitWorkerTest(unittest.TestCase):
         self.kit_status.mkdir(exist_ok=True)
         self.ledger_paths = {}
         for kit in worker.concrete_kits(board, kits):
-            ledger = "de25-TRWU8J8G-STATUS.md" if kit == "D25" else f"kit{kit}-STATUS.md"
+            ledger = (f"de25-{worker.DE25_SERIALS[kit]}-STATUS.md" if kit in worker.DE25_SERIALS
+                      else f"kit{kit}-STATUS.md")
             path = self.kit_status / ledger
             path.write_text(f"## KIT {kit} CLAIMED by test\n")
             self.ledger_paths[kit] = path
@@ -165,11 +166,12 @@ class NightlyKitWorkerTest(unittest.TestCase):
             out.mkdir()
             result = {
                 "verdict": "PASS",
-                "kit": identity or ("D25" if self.request["board"] == "de25-nano" else evidence.name.split("-")[0]),
+                "kit": identity or evidence.name.split("-")[0],
                 "head": self.request["main"],
                 "package_id": self.request["package_id"],
             }
-            filename = "menu-result.json" if result["kit"] == "D25" and self.request["core"] == "fes.menu" else "result.json"
+            filename = ("menu-result.json" if result["kit"] in worker.DE25_SERIALS and self.request["core"] == "fes.menu"
+                        else "result.json")
             (out / filename).write_text(json.dumps(result))
         return returncode
 
@@ -358,10 +360,12 @@ class NightlyKitWorkerTest(unittest.TestCase):
         self.assertEqual(de25_kits, ["DE25"])
         self.assertEqual(worker.concrete_kits("de10-nano", ["A", "B"]), ["A", "B"])
         self.assertEqual(worker.concrete_kits("de25-nano", ["TRWU8J8G"]), ["D25"])
+        self.assertEqual(worker.concrete_kits("de25-nano", ["TRWU8CBL"]), ["CBL"])
+        self.assertEqual(worker.concrete_kits("de25-nano", de25_kits), ["CBL", "D25"])
         with self.assertRaisesRegex(ValueError, "registered kit incompatible with board"):
             worker.concrete_kits("de10-nano", de25_kits)
         with self.assertRaisesRegex(ValueError, "registered kit incompatible with board"):
-            worker.concrete_kits("de25-nano", ["TRWU8CBL"])
+            worker.concrete_kits("de25-nano", ["B"])
 
         self.configure(board="de10-nano", kits=de10_kits, core=de10.core_id)
         self.set_status("B", "## KIT B FREE")
@@ -379,7 +383,23 @@ class NightlyKitWorkerTest(unittest.TestCase):
         self.assertIsNone(error)
         self.assertEqual(json.loads(raw)["kit"], "TRWU8J8G")
         self.assertEqual(self.driver_calls, ["D25"])
-        self.assertIn("wait start: kits=D25 ", stderr)
+        self.assertIn("wait start: kits=CBL, D25 ", stderr)
+
+    def test_de25_type_runs_on_cbl_when_its_ledger_is_free(self):
+        de25 = nq.recipes.recipe_for("fes.menu", board="de25-nano")
+        self.configure(board="de25-nano", kits=nq.hil_requirements(de25)["kits"], core=de25.core_id)
+        path = self.ledger_paths["CBL"]
+        self.assertEqual(path.name, "de25-TRWU8CBL-STATUS.md")
+        # Both DE25 ledgers record the kit as "KIT D25" in their headings.
+        self.set_status("CBL", "## KIT D25 FREE (baseline verified) — de25-cbl")
+        raw, error, _, stderr = self.invoke()
+        self.assertIsNone(error)
+        self.assertEqual(json.loads(raw)["kit"], "TRWU8CBL")
+        self.assertEqual(self.driver_calls, ["CBL"])
+        env = self.driver_envs[0]
+        self.assertEqual(env["C_KIT"], "CBL")
+        self.assertEqual(Path(env["FES_NIGHTLY_HIL_DE25_CORE"]).name, "hil-de25-core.sh")
+        self.assertIn("poll 1: kit CBL: ", stderr)
 
 
 if __name__ == "__main__":
