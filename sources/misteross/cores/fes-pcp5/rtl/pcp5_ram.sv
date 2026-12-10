@@ -311,7 +311,7 @@ endmodule
 // VGA, page and RAM-top boundary is a group boundary, so no burst crosses one.
 module pcp5_ram #(
     // D_INDEX_BITS: log2 of the data cache's lines, over D_WAYS ways.
-    parameter int I_INDEX_BITS = 12, D_INDEX_BITS = 14, GROUP_BITS = 3, D_WAYS = 2
+    parameter int I_INDEX_BITS = 12, D_INDEX_BITS = 14, GROUP_BITS = 3, D_WAYS = 1
 ) (
     input logic clk, reset,
     output logic idle,
