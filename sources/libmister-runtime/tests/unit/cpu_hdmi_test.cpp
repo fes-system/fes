@@ -1741,6 +1741,53 @@ void TestActiveBoxCrop960BitExactAndWorkerTransitions()
 		}
 		assert(worker.Stop().state == "stopped");
 	}
+
+	// 3. Beam + crt_full worker path (exercises dual-helper chosen_b dispatch on A76) with crop_960=1.
+	{
+		std::vector<std::uint32_t> ref_crt_full(kScanoutSlotWords, 0u);
+		full_scaler.ScaleFrame(ref_idx_bgrx.data(), CpuHdmiScaler::kCaptureStrideWords, kW, kH,
+			CpuHdmiScaleMode::bilinear, CpuHdmiCrtMode::crt_full,
+			ref_crt_full.data(), CpuHdmiScaler::kOutStrideWords);
+
+		FakeCaptureRig rig;
+		rig.support_crop = true;
+		std::fill(rig.scanout_mem.begin(), rig.scanout_mem.end(), kSentinel);
+		rig.SetRasterBeacon(1, 730);
+		CpuHdmiWorker worker;
+		CpuHdmiRequest req;
+		req.action = CpuHdmiAction::start;
+		req.mode = CpuHdmiDeliveryMode::beam;
+		req.stripes = 8;
+		req.scale = CpuHdmiScaleMode::bilinear;
+		req.crt = CpuHdmiCrtMode::crt_full;
+		req.realtime = false;
+		req.poll_us = 25;
+		CpuHdmiStatus status;
+		assert(worker.Start(req, std::unique_ptr<CpuHdmiBackend>(new FakeCpuHdmiBackend(rig)), &status).ok());
+
+		rig.PublishIndex8Capture(0, 1, kW, kH, pal, raw_idx.data(), kW);
+		rig.SetCaptureProgress(0, 1, true, kW, kH, kH);
+		for (int i = 0; i < 400 && worker.Status().frames_presented < 1; ++i)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		assert(worker.Status().frames_presented == 1);
+
+		rig.PublishIndex8Capture(1, 2, kW, kH, pal, raw_idx.data(), kW);
+		rig.SetCaptureProgress(1, 2, true, kW, kH, kH);
+		for (int i = 0; i < 400 && worker.Status().last_source_sequence < 2; ++i)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		assert(worker.Status().last_source_sequence == 2);
+		assert(rig.crop_960.load() && rig.last_presented_crop.load());
+		const std::uint8_t front_crt = rig.back_slot.load() ^ 1u;
+		for (unsigned oy = 0; oy < CpuHdmiScaler::kPictureHeight; ++oy) {
+			for (unsigned ox = 0; ox < CpuHdmiScaler::kPictureWidth; ++ox) {
+				assert(rig.scanout_mem[front_crt * kScanoutSlotWords + oy * CpuHdmiScaler::kPictureWidth + ox] ==
+					ref_crt_full[oy * CpuHdmiScaler::kOutStrideWords + CpuHdmiScaler::kPictureLeft + ox]);
+			}
+		}
+		for (std::size_t i = kCropWords; i < kScanoutSlotWords; ++i)
+			assert(rig.scanout_mem[front_crt * kScanoutSlotWords + i] == kSentinel);
+		assert(worker.Stop().state == "stopped");
+	}
 }
 
 } // namespace

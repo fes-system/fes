@@ -2347,12 +2347,12 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 					helper.Dispatch(mapping.capture_slots[frame.slot_index],
 						cap_stride, frame.width, frame.height,
 						request.scale, request.crt, mapping.scanout_slots[target_slot],
-						CpuHdmiScaler::kOutStrideWords, st_b.oy_begin, st_b.oy_end, need_pillarboxes,
+						dst_stride, st_b.oy_begin, st_b.oy_end, need_pillarboxes,
 						frame.sequence, active_overlay, frame.format, active_palette);
 					scaler.ScaleBandEx(mapping.capture_slots[frame.slot_index],
 						cap_stride, frame.width, frame.height,
 						request.scale, request.crt, mapping.scanout_slots[target_slot],
-						CpuHdmiScaler::kOutStrideWords, st_a.oy_begin, st_a.oy_end, need_pillarboxes,
+						dst_stride, st_a.oy_begin, st_a.oy_end, need_pillarboxes,
 						frame.sequence, active_overlay, frame.format, active_palette);
 					helper.Wait();
 					WindowWriteFence();
