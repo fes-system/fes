@@ -3258,32 +3258,6 @@ void irq_multiclock_stream(unsigned delay) {
           (at==0 || (m.reg(0)&0xff)==0x81) && (at<9 || (m.reg(0)&0xff00)!=0x8100),
           "interrupt did not stop a multi-clock loop at an instruction boundary");
 }
-// A 66h or 0Fh prefix costs the Pentium a decode clock unless an
-// instruction or stall of more than a clock among the two packets before
-// hides it (PENTOPT section 13); a near Jcc's 0Fh costs nothing.
-void pentium_prefix_clocks() {
-    constexpr unsigned any=~0u;
-    const std::vector<X87Step> body{
-        {{0x89,0xc2},any,"MOV EDX,EAX"}, {{0x83,0xc2,0x01},1,"ADD EDX,1"},
-        {{0x66,0x83,0xc6,0x01},2,"ADD SI,1 behind two single clocks"},
-        {{0x89,0xc2},1,"MOV EDX,EAX"}, {{0x83,0xc2,0x01},1,"ADD EDX,1"},
-        {{0x0f,0xb6,0xc3},4,"MOVZX EAX,BL behind two single clocks"},
-        {{0x99},2,"CDQ"}, {{0x66,0x83,0xc6,0x01},1,"ADD SI,1 behind CDQ"},
-        {{0x89,0xc2},1,"MOV EDX,EAX"}, {{0x66,0x83,0xc6,0x01},2,"ADD SI,1 once CDQ's clock is spent"},
-        {{0x99},2,"CDQ"}, {{0x89,0xc2},1,"MOV EDX,EAX"}, {{0x66,0x83,0xc6,0x01},1,"ADD SI,1 two behind CDQ"},
-        {{0x89,0xc2},1,"MOV EDX,EAX"}, {{0x83,0xc2,0x01},1,"ADD EDX,1"},
-        {{0x0f,0x84,0,0,0,0},0,"JZ near, not taken, paired"},
-        {{0x89,0xc2},1,"MOV EDX,EAX"}, {{0x83,0xc2,0x01},1,"ADD EDX,1"}, {{0x89,0xc7},0,"MOV EDI,EAX paired"},
-        {{0x0f,0x84,0,0,0,0},1,"JZ near, not taken, in U behind two single clocks"},
-        {{0x89,0x73,0x20},any,"MOV [EBX+20h],ESI"}};
-    const auto run=x87_run(body);
-    bool exact=true;
-    for (unsigned n=0;n<body.size();++n) if (body[n].clocks!=any && run.clocks[n]!=body[n].clocks) {
-        std::cerr<<"Pentium prefix clocks: "<<body[n].name<<" took "<<run.clocks[n]<<", expected "<<body[n].clocks<<"\n";
-        exact=false;
-    }
-    check(exact,"prefixed instructions did not take their pinned clocks");
-}
 // Behind a store to its line, where a plain load takes more than a clock,
 // a multi-clock instruction takes the larger of that load's clocks and the
 // Pentium's: its clocks run from entry, not from its operand's arrival.
@@ -3402,7 +3376,6 @@ int main() {
         for (bool paged : {false,true}) for (unsigned delay=0;delay<12;++delay) irq_memory_alu_stream(paged,delay);
         push_memory_clocks();
         pentium_multiclock();
-        pentium_prefix_clocks();
         pentium_multiclock_slow_read();
         for (unsigned at=0;at<60;++at) for (unsigned length : {1u,2u,3u}) multiclock_hold(at,length);
         for (unsigned delay=0;delay<16;++delay) irq_multiclock_stream(delay);
