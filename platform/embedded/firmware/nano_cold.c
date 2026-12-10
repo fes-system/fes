@@ -18,28 +18,38 @@ static int sample(struct fes_nano_cold *s, struct fes_nano_cold_sample *v)
         s->io.read(s->io.context,FES_COLD_PCH_STATUS,&v->pch_status) ||
         s->io.read(s->io.context,FES_COLD_BOOT_CONFIG,&v->boot_config);
 }
-static int parked_with_workers(const struct fes_nano_cold_sample *v, unsigned core, uint32_t workers)
+static int parked(const struct fes_nano_cold_sample *v, unsigned core)
 {
-    if ((core!=0 && core!=2) || (workers & ~15U) || (workers & (1U<<core))) return 0;
-    const uint32_t allowed=(1U<<core)|workers, spares=15U^allowed, channel=1U<<(core+1);
-    const uint32_t worker_channels=(workers<<1) & FES_NANO_COLD_CPU_CHANNELS;
+    if (core!=0 && core!=2) return 0;
+    const uint32_t spares=15U^(1U<<core), channel=1U<<(core+1);
     /* SDM fresh entry parks non-boot CPUs. CPUINRESET is not a live bitmap:
      * the executing EL3 primary's bit can remain set. Require independent
      * boot selection, sole CPU power request/ack and untouched spare power
-     * controllers as well as their unreleased reset history. When opt-in
-     * worker CPUs have been authorized post-boot, tolerate state changes only
-     * for those explicitly recorded worker bits/channels while continuing to
-     * fail if any unauthorized spare CPU leaves reset. */
+     * controllers as well as their unreleased reset history. Zero PWRSTAT is
+     * a reset-default observation, not an invented universal power-off code.
+     * Actual MPIDR/EL checks are in the trusted SPL/BL31 adapters. */
+    if (((v->boot_config & FES_NANO_COLD_BOOT_CORE)>>10)!=core ||
+        (v->cpus & spares)!=spares || (v->release & 15U) ||
+        (v->pch_request & FES_NANO_COLD_CPU_CHANNELS)!=channel ||
+        (v->pch_status & FES_NANO_COLD_CPU_CHANNELS)!=channel) return 0;
+    for (unsigned i=0;i<4;i++) if (i!=core && v->power[i]) return 0;
+    return 1;
+}
+static int parked_with_workers(const struct fes_nano_cold_sample *v, unsigned core, uint32_t workers)
+{
+    if (!workers) return parked(v, core);
+    if ((core!=0 && core!=2) || (workers & ~15U) || (workers & (1U<<core))) return 0;
+    const uint32_t allowed=(1U<<core)|workers, spares=15U^allowed, channel=1U<<(core+1);
+    const uint32_t worker_channels=(workers<<1) & FES_NANO_COLD_CPU_CHANNELS;
+    /* When opt-in worker CPUs have been authorized post-boot, tolerate state
+     * changes only for those explicitly recorded worker bits/channels while
+     * continuing to fail if any unauthorized spare CPU leaves reset. */
     if (((v->boot_config & FES_NANO_COLD_BOOT_CORE)>>10)!=core ||
         (v->cpus & spares)!=spares || (v->release & (15U & ~workers)) ||
         ((v->pch_request & FES_NANO_COLD_CPU_CHANNELS) & ~worker_channels)!=channel ||
         ((v->pch_status & FES_NANO_COLD_CPU_CHANNELS) & ~worker_channels)!=channel) return 0;
     for (unsigned i=0;i<4;i++) if (!(allowed & (1U<<i)) && v->power[i]) return 0;
     return 1;
-}
-static int parked(const struct fes_nano_cold_sample *v, unsigned core)
-{
-    return parked_with_workers(v, core, 0U);
 }
 static int initial(const struct fes_nano_cold_sample *v, unsigned core)
 {
