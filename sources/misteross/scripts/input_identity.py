@@ -65,6 +65,10 @@ V2_PACKAGING_INPUTS = frozenset({
     # New finished-fit readers. Do not extend the required V1 wet inventory,
     # which would make already recorded layouts impossible to verify.
     'boards/de25nano/dreamcast/wet-pvr-folded.tcl',
+    'boards/de25nano/dreamcast/wet-area-routes.tcl',
+    'boards/de25nano/dreamcast/wet_area_routes.py',
+    'boards/de25nano/dreamcast/wet_area_netlist.py',
+    'boards/de25nano/dreamcast/wet_area_wave.py',
     'boards/de25nano/dreamcast/wet_pvr_folded_physical.py',
     'boards/de25nano/dreamcast/wet_pvr_folded_function.py',
     'boards/de25nano/dreamcast/wet_pvr_folded_startup.py',

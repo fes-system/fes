@@ -1,0 +1,55 @@
+"""Regression checks for the retimed AICA fit and the held SDRAM handshake."""
+import hashlib
+from pathlib import Path
+import shutil
+import subprocess
+from tempfile import TemporaryDirectory
+import unittest
+
+from boards.de25nano.dreamcast import wet_area_netlist, wet_pvr_reset, wet_reset, wet_routes_signoff
+
+ROOT = Path(__file__).resolve().parents[1]
+BOARD = ROOT/'boards/de25nano/dreamcast'
+
+
+class AreaFit(unittest.TestCase):
+    def test_decision_order_and_lut_pin_order(self):
+        b = wet_area_netlist.Decisions()
+        a,c = b.var('a'),b.var('c')
+        self.assertEqual(b.both(a,c),b.both(c,a))
+        self.assertEqual(b.table(0b1100,(a,c)),c)
+        self.assertEqual(b.table(0b1010,(a,c)),a)
+        self.assertNotEqual(b.select(a,c,0),b.select(a,c,1))
+        self.assertEqual(b.support(b.select(a,c,c)),{'c'})
+
+    def test_area_reader_requires_exact_fitted_payload(self):
+        for raw,expected in [(wet_routes_signoff.AREA_RBF,True),('0'*64,False)]:
+            fit = {'fit':{'artifacts':{'linux-boot.core.rbf':raw}}}
+            self.assertEqual(wet_routes_signoff.area_fit(fit),expected)
+        self.assertFalse(wet_routes_signoff.area_fit({}))
+
+    def test_clean_renderer_pair_is_the_compiled_source(self):
+        for name,expected in wet_pvr_reset.CLEAN_RENDERER.items():
+            src = ROOT/'cores/fes-common/rtl/holly'/(name+'.sv')
+            self.assertEqual(hashlib.sha256(src.read_bytes()).hexdigest(),expected)
+
+    def test_unqualified_reset_layout_rejects_extra_group_load(self):
+        p = wet_reset
+        edges = {(p.P,'in'):p.PEND_INPUTS,(p.PD,'in'):p.PEND_INPUTS,
+                 (p.PD,'out'):{p.P,p.PD,p.WAVE_REG+'group|sealed'}}
+        with self.assertRaisesRegex(ValueError,'unexpected destinations'):
+            p.verify_reset_cones(edges)
+        with self.assertRaisesRegex(ValueError,'different area-fit'):
+            p.verify_reset_cones(edges,area_pending=True)
+
+    @unittest.skipUnless(shutil.which('verilator') and shutil.which('c++'), 'Verilator and C++ required')
+    def test_stalled_reads_writes_and_reset_at_each_handshake_state(self):
+        tb = ROOT/'tests/fixtures/dreamcast_wave_handshake_tb.sv'
+        with TemporaryDirectory() as work:
+            subprocess.run(['verilator','--binary','--assert','--timing','--top-module','wave_handshake_tb',
+                            '--Mdir',work,'-j','2','-Wno-fatal',tb,BOARD/'fes_dreamcast_wave_service_bridge.sv'],
+                           check=True,capture_output=True,timeout=180)
+            for phase in (0,1):
+                proc = subprocess.run([Path(work)/'Vwave_handshake_tb',f'+phase={phase}'],
+                                      check=True,capture_output=True,text=True,timeout=20)
+                self.assertIn(f'PASS phase={phase} completed=110 reset_cases=85',proc.stdout)

@@ -238,6 +238,18 @@ diagnostic profile. The wet build record binds post-fit checker files and
 receipts without making those files inputs to the hardware BUILD_ID. Older
 records retain the identity policy they were built with.
 
+On the 6d area fit, Quartus retimes AICA frame route bit 0 of lane 1. Its
+package review checks the 16 × 9 register-transfer functions on a final
+Verilog export, including simultaneous MMIO writes and frame capture. It
+also verifies the two placed wave-request release registers, their shared
+first stage, and the packet and acknowledgement state transitions under
+backpressure and reset. The same native fit supplies the four-corner
+timing, the bulk FIFO live release, and the pending-reset consumers. The
+alternate layout is selected only for its authenticated RBF. To run the
+staged bridge regression at both clock alignments, use
+`python3 -m unittest discover -s tests -p test_dreamcast_area_proof.py`
+from `sources/misteross`.
+
 ## Live HDMI diagnostic
 
 Set `MANAGED_GDROM=1 MANAGED_LIVE_VIDEO=1` on `make fit-managed` to enable

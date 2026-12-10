@@ -197,6 +197,18 @@ def report_hashes(reports):
     return {name: sha(reports / name) for name in REPORTS}
 
 
+# This exception has a replayable register-transfer proof on this fitted
+# implementation. Any other bitstream follows the ordinary inventory rule.
+AREA_RBF = "bceee50bd996615323e2ab053f7fe365e38219d97400a4881f1ef920ff81db4e"
+
+
+def area_fit(fit):
+    match fit:
+        case {'fit': {'artifacts': {'linux-boot.core.rbf': digest}}}:
+            return digest == AREA_RBF
+    return False
+
+
 def collect(directory, project_copy, output, tool, bindings):
     """Query a dedicated copy authenticated by the parent's fitted bindings.
 
@@ -206,10 +218,13 @@ def collect(directory, project_copy, output, tool, bindings):
     directory, project_copy, output, tool = map(Path, (directory, project_copy, output, tool))
     project = project_copy / "combined/hps/project"
     native = directory / "combined/hps/project" / NATIVE_DRC
+    before = bindings(directory)
+    if area_fit(before):
+        from boards.de25nano.dreamcast import wet_area_routes
+        return wet_area_routes.receipt(directory,project_copy,output,tool,before,bindings,collect=True)
     output.mkdir()
     reports = output / "reports"
     need(directory.resolve() != project_copy.resolve(), "wet route query needs a distinct fitted copy")
-    before = bindings(directory)
     need(isinstance(before, dict) and bool(before) and bindings(project_copy) == before, "wet route project copy differs from fitted bindings")
     hashes = {"tool": sha(tool), "collector": sha(D / "wet-routes.tcl"), "verifier": sha(Path(__file__)), "native_drc": sha(native)}
     argv = command(tool, project, reports)
@@ -228,13 +243,16 @@ def collect(directory, project_copy, output, tool, bindings):
 
 def verify(directory, project_copy, output, tool, bindings):
     directory, project_copy, output, tool = map(Path, (directory, project_copy, output, tool))
+    fitted = bindings(directory)
+    if area_fit(fitted):
+        from boards.de25nano.dreamcast import wet_area_routes
+        return wet_area_routes.receipt(directory,project_copy,output,tool,fitted,bindings,collect=False)
     project = project_copy / "combined/hps/project"
     native = directory / "combined/hps/project" / NATIVE_DRC
     reports = output / "reports"
     path = output / "receipt.json"
     receipt_sha = sha(path)
     receipt = json.loads(path.read_bytes())
-    fitted = bindings(directory)
     need(isinstance(fitted, dict) and bool(fitted), "missing authenticated wet route fitted binding")
     actual = {"policy": POLICY, "bindings": fitted,
               "inputs": {"tool": sha(tool), "collector": sha(D / "wet-routes.tcl"), "verifier": sha(Path(__file__)), "native_drc": sha(native)},

@@ -158,7 +158,9 @@ AICA_PVR_VALID = TRACE_SCOPE + 'aica_trace|live_sample[112]'
 VRAM_DONE = PVR_CONSOLE + 'vram|state.DONE'
 AICA_SYSTEM_RVALID = TRACE_SCOPE + 'aica_trace|live_sample[107]'
 AICA_SYSTEM_RVALID_HOST = TRACE_SCOPE + 'host_other_readdata[11]'
-WET_PVR_CONNECTIONS = {(VRAM_DONE, AICA_SYSTEM_RVALID): '-from'}
+AREA_SNOOP_MUX = PVR_MACHINE + 'i2072~0_BLOCK_INPUT_MUX_PASSTHROUGH_X71_Y23_N0_I45_dff'
+WET_PVR_CONNECTIONS = {(VRAM_DONE, AICA_SYSTEM_RVALID): '-from',
+                       (AREA_SNOOP_MUX, PVR_MACHINE + 'renderer.snoop_armed'): '-from'}
 PVR_CONNECTIONS = {
     (PVR_MACHINE + 'c2dma|destination[11]~BLOCK_INPUT_MUX_PASSTHROUGH_X74_Y16_N0_I76_dff', PVR_ROW_BIT): '-from',
     (PVR_MACHINE + 'renderer.framebuffer|write_address[11]~BLOCK_INPUT_MUX_PASSTHROUGH_X74_Y16_N0_I9_dff',
@@ -916,7 +918,7 @@ def verify_fitted_connections(reports, endpoints, mux_grants, trace_buses=(), *,
                     all(PVR_MACHINE + 'renderer.select_' + client in grants for client in ('direct', 'writer')) and
                     PVR_CONSOLE + 'vram|captured_address[12]' in neighbors.get((sink, 'OUT'), set()),
                     'missing fitted burst address path or client grant')
-        elif source == PVR_SNOOP_MUX:
+        elif source in (PVR_SNOOP_MUX, AREA_SNOOP_MUX):
             grants = {p.partition('~')[0] for p in neighbors.get((source, 'IN'), ()) if pvr_mux_grant(p)}
             clients = {PVR_MACHINE + 'renderer.select_' + c for c in ('port', 'direct', 'writer', 'texture', 'scene')}
             require(grants == clients == mux_grants.get(source) and PVR_MUX_REGION + 'state[3]' in outputs,
@@ -1393,6 +1395,17 @@ def verify_wet(directory, output, tool, expected):
         proofs[role] = helper.verify(directory, copied, result, tool, wet_copy_bindings(directory, copied))
         require(proofs[role]['policy'] == helper.POLICY and a.sha(receipt) == expected[role],
                 'fixed wet proof policy or receipt changed: ' + role)
+    if wet_routes_signoff.area_fit(bindings(directory)):
+        from boards.de25nano.dreamcast import wet_wave_cdc as wave
+        handshake = proofs['mix-routes']['wave_handshake']
+        release = proofs['wave-cdc']['timed_arcs']['request']
+        pending = proofs['reset-roles']['area_pending_receivers']
+        require(release['source'] == wave.REQ_COPY and release['d'] == wave.REQ_STAGE0+'|d' and
+                wave.REQ_RELEASE+'~DUPLICATE' in handshake['state_and_level_replicas'] and
+                handshake['bulk_live_release'] == wave.BULK_LIVE_RELEASE+'~DUPLICATE' and
+                wet_reset.P in handshake['pending_reset_replicas'] and
+                wet_reset.WAVE_REG+'group|sealed~DUPLICATE' in pending,
+                'wave CDC, reset roles and fitted transition proof disagree')
     verify_wave_clear_join(proofs['reset-roles'], proofs['wave-cdc']['timed_arcs'])
     return proofs
 
