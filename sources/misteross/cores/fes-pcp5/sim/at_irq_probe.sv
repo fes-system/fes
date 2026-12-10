@@ -71,7 +71,7 @@ module at_irq_probe (
     );
     assign av_demand = cpu.memory.ram.demand_beat;
     pcp5_at_cpu cpu (
-        .clk,.reset,.cpu_reset,.hold,.pair_enable(1'b1),.a20m(1'b0),.intr(manual ? manual_intr : pic_intr),
+        .clk,.reset,.cpu_reset,.hold,.flush(1'b0),.pair_enable(1'b1),.a20m(1'b0),.intr(manual ? manual_intr : pic_intr),
         .idle(),.inta_req,.inta_ack,.inta_vector(manual ? 8'h08 : vector),.last_vector,.x87_irq13,
         .io_valid,.io_write,.io_port,.io_size,.io_wdata,.io_ready(io_done),.io_rdata,
         .dma_valid,.dma_write,.dma_addr,.dma_wdata,.dma_done,.dma_rdata,

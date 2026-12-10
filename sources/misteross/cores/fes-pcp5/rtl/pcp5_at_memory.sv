@@ -11,7 +11,7 @@ module pcp5_at_memory #(
     parameter bit FETCH_PIPELINE = 0
 `endif
 ) (
-    input logic clk, reset, hold, a20m,
+    input logic clk, reset, hold, flush, a20m,
     input logic paging, tlb_flush, fetch_user, data_user, write_protect, page_size_extensions,
     input logic [19:0] directory,
     input logic [4:0] fetch_required,
@@ -130,7 +130,7 @@ module pcp5_at_memory #(
     // for DE25's dearer DDR writes.
     localparam int WB_CAP = 4;
     localparam bit WB_COMBINE = 1;
-    // The data cache writes back, as the P5's; hold flushes it.
+    // The data cache writes back, as the P5's; flush writes it back.
     localparam bit WRITE_BACK = 1;
     logic [WB_CAP:0] acked_pending;
     logic [WB_CAP:0][27:0] acked_line;
@@ -589,7 +589,7 @@ module pcp5_at_memory #(
     wire grant_store_pair = grant_detached && request_store_pair;
     assign cpu_pair_done = (ram_early_done && request_pair) || (detached_store && request_store_pair);
     pcp5_ram #(.WB_CAP(WB_CAP),.WB_COMBINE(WB_COMBINE),.WRITE_BACK(WRITE_BACK)) ram (
-        .clk,.reset,.flush(hold),.idle(cache_idle),
+        .clk,.reset,.flush,.idle(cache_idle),
         .if_valid(fetch_request && if_cached && !hold),.if_line(fetch_line),.if_lookup_line(fetch_lookup_line),
         .if_ready(cache_if_ready),.if_data(cache_if_data),
         .if_beat_data(cache_if_beat_data),.if_beat_exact(cache_if_beat_exact),

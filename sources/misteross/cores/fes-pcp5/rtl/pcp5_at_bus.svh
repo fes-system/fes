@@ -17,7 +17,7 @@ assign cpu_shutdown = 1'b0;
 assign flush_done = flush_request && cpu_mem_idle && rom_idle;
 
 pcp5_at_cpu #(.EMS(EMS_PAGES != 0)) cpu (
-    .clk,.reset(p0_reset),.cpu_reset,.hold(exec_reset || flush_request),.pair_enable(1'b1),.a20m,.intr,
+    .clk,.reset(p0_reset),.cpu_reset,.hold(exec_reset || flush_request),.flush(flush_request),.pair_enable(1'b1),.a20m,.intr,
     .inta_req(cpu_inta_req),.inta_ack,.inta_vector(inta_result),.last_vector(cpu_vector),.x87_irq13,
     .idle(cpu_mem_idle),.pc(),.eip(cpu_eip),.cs(p5_cs),.eflags(p5_flags),.cr0(),.flat_active(),
     .debug_reg(3'd0),.debug_data(),.retire_count(p5_retired),.stopped(p5_stop),.stop_reason(p5_reason),
