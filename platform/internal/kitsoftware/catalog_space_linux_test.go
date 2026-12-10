@@ -63,7 +63,7 @@ func TestCatalogPreflightDoesNotPruneWhenSpaceIsSufficient(t *testing.T) {
 	removed := 0
 	f.manager.removeAll = func(path string) error { removed++; return os.RemoveAll(path) }
 	f.set(21, "live catalog")
-	if err := f.manager.ensureCopySpace(0, "catalog checkpoint"); err != nil {
+	if err := f.manager.ensureCopySpace(0, catalogSpaceMargin, "catalog checkpoint"); err != nil {
 		t.Fatal(err)
 	}
 	if removed != 0 || len(transitionIDs(t, f.manager)) != 6 {
@@ -284,5 +284,19 @@ func TestCatalogRecoverStillRequiresJournalWhenApplyDidNotRefuseIt(t *testing.T)
 	f.recovering(op)
 	if err := f.manager.Recover(context.Background(), op, op.Previous); err == nil {
 		t.Fatal("Recover accepted an operation with no journal that Apply never refused")
+	}
+}
+
+func TestCatalogRestoreOnlyNeedsItsTwoCopiesPlusSmallMargin(t *testing.T) {
+	f := newCatalogFixture(t)
+	f.set(21, strings.Repeat("L", 1000))
+	// 1000 live + 1000 snapshot + 8 MiB restore margin fits; the 64 MiB
+	// checkpoint margin would have refused a recovery that can succeed.
+	f.manager.freeBytes = func(string) (uint64, error) { return uint64(2000 + catalogRestoreMargin), nil }
+	if err := f.manager.ensureCopySpace(1000, catalogRestoreMargin, "catalog recovery restore"); err != nil {
+		t.Fatalf("restore refused although both copies fit: %v", err)
+	}
+	if err := f.manager.ensureCopySpace(1000, catalogSpaceMargin, "catalog checkpoint"); !errors.Is(err, ErrInsufficientSpace) {
+		t.Fatalf("checkpoint margin not enforced: %v", err)
 	}
 }

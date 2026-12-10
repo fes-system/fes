@@ -491,8 +491,9 @@ merged into a later catalog.
 Every checkpoint is a full copy of the live catalog (about 178 MB on CBL), and
 the data partition is small. Before it copies a checkpoint or stages a restore,
 the supervisor checks the free space on that partition against the live catalog
-size plus a 64 MiB margin. If it is short, it applies the retention above and
-checks again. If it is still short, the transition fails early with
+size plus a 64 MiB margin (a restore needs its two copies plus only 8 MiB, so
+recovery is not refused when it can still succeed). If it is short, it applies
+the retention above and checks again. If it is still short, the transition fails early with
 `insufficient space for catalog checkpoint: need N bytes free, have M after
 pruning old catalog transitions`, before the checkpoint, any restore, or any
 slot change. The small journal record is written first, so the normal recovery

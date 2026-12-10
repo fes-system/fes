@@ -31,6 +31,11 @@ const catalogTransitionRetention = 3
 // anything instead of failing halfway with ENOSPC.
 const catalogSpaceMargin = 64 << 20
 
+// catalogRestoreMargin is the smaller headroom for a restore. A restore returns
+// the kit to a known catalog, so it is refused only when its two copies (the
+// displaced live catalog and the staged snapshot) clearly cannot fit.
+const catalogRestoreMargin = 8 << 20
+
 // ErrInsufficientSpace reports that the kit data partition cannot hold the
 // catalog copy an operation needs, even after retention pruning.
 var ErrInsufficientSpace = errors.New("insufficient space")
@@ -614,14 +619,14 @@ func (m *CatalogTransitions) ensureFree(need int64, what string) error {
 	return fmt.Errorf("%w for %s: need %d bytes free, have %d after pruning old catalog transitions", ErrInsufficientSpace, what, need, avail)
 }
 
-// ensureCopySpace requires room for copies bytes of existing data in addition
-// to the live catalog size (which a retained copy or snapshot can duplicate).
-func (m *CatalogTransitions) ensureCopySpace(extra int64, what string) error {
+// ensureCopySpace requires room for the live catalog size (which a checkpoint
+// or retained copy duplicates) plus extra further bytes and the margin.
+func (m *CatalogTransitions) ensureCopySpace(extra, margin int64, what string) error {
 	live, err := m.liveCatalogSize()
 	if err != nil {
 		return err
 	}
-	return m.ensureFree(live+extra+catalogSpaceMargin, what)
+	return m.ensureFree(live+extra+margin, what)
 }
 
 // createJournalRecord writes an operation's first (preparing) record. Recovery
@@ -723,7 +728,7 @@ func (m *CatalogTransitions) Apply(ctx context.Context, op Operation, source str
 		// The checkpoint is a full copy of the live catalog: refuse before
 		// copying when it cannot fit. The preparing record is already durable,
 		// so Recover handles this failure like any interrupted preparation.
-		if err := m.ensureCopySpace(0, "catalog checkpoint"); err != nil {
+		if err := m.ensureCopySpace(0, catalogSpaceMargin, "catalog checkpoint"); err != nil {
 			return err
 		}
 		before, err := m.run(ctx, record.Helper, "checkpoint", "--database", m.database, "--snapshot", m.snapshot(op.ID))
@@ -790,7 +795,7 @@ func (m *CatalogTransitions) Apply(ctx context.Context, op Operation, source str
 			return err
 		}
 		// The restore retains the displaced live catalog and stages the snapshot.
-		if err := m.ensureCopySpace(target.Before.Size, "catalog rollback restore"); err != nil {
+		if err := m.ensureCopySpace(target.Before.Size, catalogRestoreMargin, "catalog rollback restore"); err != nil {
 			return err
 		}
 		if _, err := m.run(ctx, record.Helper, "restore", "--database", m.database, "--snapshot", m.snapshot(record.Target), "--retain", filepath.Join(m.opRoot(op.ID), "rollback-retain"), "--expected-current-schema", fmt.Sprint(record.Before.Schema)); err != nil {
@@ -860,7 +865,7 @@ func (m *CatalogTransitions) Recover(ctx context.Context, op Operation, target s
 		// The restore retains the displaced catalog and stages the snapshot.
 		// Fail before the journal moves to recovering if the copies cannot fit.
 		// A replay of an already started restore is not blocked by this check.
-		if err := m.ensureCopySpace(record.Before.Size, "catalog recovery restore"); err != nil {
+		if err := m.ensureCopySpace(record.Before.Size, catalogRestoreMargin, "catalog recovery restore"); err != nil {
 			return err
 		}
 		current, err := m.run(ctx, record.Helper, "inspect", "--database", m.database)
