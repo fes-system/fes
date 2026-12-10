@@ -21,6 +21,11 @@ QUARTUS_NEEDS_VENDOR = "de25"
 HERE = Path(__file__).resolve().parent
 LINK_PROOF = HERE.parent
 BOARD = LINK_PROOF.parent
+MISTEROSS = BOARD.parents[1]
+if str(MISTEROSS) not in sys.path:
+    sys.path.insert(0, str(MISTEROSS))
+# Installs the Quartus lease's launch guard for this process.
+from scripts.quartus_tools import quartus_lease  # noqa: E402
 ROOT = BOARD.parents[3]
 PROJECT = "golden_top"
 DEVICE = "A5EB013BB23BE4SCS"
@@ -1444,18 +1449,19 @@ def main() -> int:
             sp.add_argument("--placement", default="X2 Y5 X100 Y49")
             sp.add_argument("--routing", default="X1 Y4 X101 Y50")
     args = p.parse_args()
-    if args.cmd == "stage-a1":
-        cmd_stage_a1(args)
-    elif args.cmd == "stage-a2":
-        cmd_stage_a2(args)
-    elif args.cmd == "probe-expand":
-        cmd_probe_expand(args)
-    elif args.cmd == "stage-b1":
-        cmd_stage_b1(args)
-    elif args.cmd == "stage-b2":
-        cmd_stage_b2(args)
-    else:
-        cmd_package_b2(args)
+    with quartus_lease("pro", label=f"de25 hdmi-shell-explore {args.cmd}"):
+        if args.cmd == "stage-a1":
+            cmd_stage_a1(args)
+        elif args.cmd == "stage-a2":
+            cmd_stage_a2(args)
+        elif args.cmd == "probe-expand":
+            cmd_probe_expand(args)
+        elif args.cmd == "stage-b1":
+            cmd_stage_b1(args)
+        elif args.cmd == "stage-b2":
+            cmd_stage_b2(args)
+        else:
+            cmd_package_b2(args)
     return 0
 
 
