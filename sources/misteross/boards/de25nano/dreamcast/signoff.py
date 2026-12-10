@@ -2850,6 +2850,8 @@ def verify(directory, review):
     wet_endpoints = set()
     if wet:
         wet_endpoints.update((wet_reset.P, wet_reset.WR, wet_reset.F))
+        if wet_routes_signoff.area_fit(fit):
+            wet_endpoints.update(wet_proofs['mix-routes']['tension']['endpoints'])
         pvr_role = wet_proofs['pvr-reset']['role']
         if pvr_role is not None:
             wet_endpoints.add(pvr_role)

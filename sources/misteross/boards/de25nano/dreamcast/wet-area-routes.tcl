@@ -57,6 +57,28 @@ foreach_in_collection n [get_registers -nowarn "$svc*"] {
     if {[dict exists $native $name]} {error "duplicate reset FF"}
     dict set native $name $n
 }
+# These two TMC-20602 endpoints are outside the already-reviewed PVR and
+# reset inventories. Record their entire first-register cones and the worst
+# path in each direction without filtering its peer or launch clock.
+set machine {dreamcast_guest|console|machine|}
+set tension [dict create half_offset "${machine}renderer.texture_half_offset~_Duplicate_1" \
+                         g2_word [format {%sg2|write_word[2]} $machine]]
+set cones [open [file join $directory tension-cones.tsv] w]
+dict for {role name} $tension {
+    set hits {}
+    foreach_in_collection n [get_registers -nowarn $name] {
+        if {[get_node_info -name $n] eq $name} {lappend hits $n}
+    }
+    if {[llength $hits] != 1} {error "ambiguous tension endpoint $name"}
+    set n [lindex $hits 0]
+    dict set native $name $n
+    foreach {direction query} {in get_fanins out get_fanouts} {
+        foreach_in_collection peer [$query $n] {
+            puts $cones [join [list $role $direction [get_node_info -name $peer]] "\t"]
+        }
+    }
+}
+close $cones
 proc rows {f label kind mode paths cap} {
     set count [get_collection_size $paths]
     if {$count==0 || $count >= $cap} {error "empty or truncated $label $kind at $mode"}
@@ -70,11 +92,18 @@ proc rows {f label kind mode paths cap} {
 }
 set out [open [file join $directory native-paths.tsv] w]
 puts $out "corner\trole\tkind\tsource\tsink\tfrom_clock\tto_clock\tslack_ns"
+set tension_paths [open [file join $directory tension-paths.tsv] w]
 foreach_in_collection corner [get_available_operating_conditions] {
     set_operating_conditions $corner
     update_timing_netlist
     set mode [get_operating_conditions_info -display_name $corner]
     foreach kind {setup hold} {
+        dict for {role name} $tension {
+            foreach direction {-from -to} {
+                rows $tension_paths "$role/$direction" $kind $mode \
+                    [get_timing_paths -$kind $direction [dict get $native $name] -npaths 1] 2
+            }
+        }
         foreach {role src dst} {wet_frame wet_routes frame_routes frame_accept frame_routes accepted_routes accept_mix accepted_routes output_mix|controls} {
             rows $out $role $kind $mode [get_timing_paths -$kind -from $bank_nodes($src) -to $bank_nodes($dst) -npaths 1024 -nworst 1] 1024
         }
@@ -88,6 +117,7 @@ foreach_in_collection corner [get_available_operating_conditions] {
     }
 }
 close $out
+close $tension_paths
 delete_timing_netlist
 read_atom_netlist -type cmp
 set f [open [file join $directory native-ffs.tsv] w]

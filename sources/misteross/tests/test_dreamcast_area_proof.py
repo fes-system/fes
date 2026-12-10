@@ -5,8 +5,9 @@ import shutil
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
-from boards.de25nano.dreamcast import wet_area_netlist, wet_pvr_reset, wet_reset, wet_routes_signoff
+from boards.de25nano.dreamcast import wet_area_netlist, wet_area_routes, wet_pvr_reset, wet_reset, wet_routes_signoff
 
 ROOT = Path(__file__).resolve().parents[1]
 BOARD = ROOT/'boards/de25nano/dreamcast'
@@ -32,6 +33,18 @@ class AreaFit(unittest.TestCase):
         for name,expected in wet_pvr_reset.CLEAN_RENDERER.items():
             src = ROOT/'cores/fes-common/rtl/holly'/(name+'.sv')
             self.assertEqual(hashlib.sha256(src.read_bytes()).hexdigest(),expected)
+
+    def test_tension_register_sources_are_the_reviewed_rtl(self):
+        for name, digest in wet_area_routes.TENSION_SOURCES.items():
+            path = ROOT/'cores/fes-common/rtl/sh4'/name
+            self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), digest)
+
+    def test_another_saved_record_cannot_use_the_historical_reader(self):
+        record = {'recipe':'recipe', 'abi_definition':'abi', 'repository':'repo', 'revision':'old'}
+        with patch('boards.de25nano.package.export_core_package.verify_record_source_at_revision', return_value=record), \
+             patch('boards.de25nano.producers.build_menu_package.require_clean_source', return_value=('repo','new')), \
+             self.assertRaisesRegex(ValueError, 'unknown historical area-fit record'):
+            wet_area_routes.reader_record(b'unrelated build record', [])
 
     def test_unqualified_reset_layout_rejects_extra_group_load(self):
         p = wet_reset
