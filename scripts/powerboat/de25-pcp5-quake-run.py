@@ -74,7 +74,7 @@ TARGET, TARGET_ID = "de25", "e2a51a4f-bae2-4041-a4e4-51f6774d4e45"
 ADDRESS, MAC = "192.168.10.119", "02:69:84:5a:00:43"
 # Its own port: other kit sessions on this host run their private hosts on 19791.
 API = "127.0.0.1:19847"
-OWNER, BRANCH = "Claude pcp5 session", "claude/pcp5-kit"
+OWNER = "Claude pcp5 session"
 SCOPE = ("core-only diagnostic DOS Quake timedemo timing of a sealed fes.pcp5 package (not issue #40 "
          "qualification); package and pinned bench.img delivered through the private FogCast host; no "
          "kit-software install, no image or boot-config change, no QSPI/JIC/reimage; HDMI not "
@@ -274,8 +274,8 @@ def last_heading(text):
     return lines[-1] if lines else ""
 
 
-def claim_line(head, evidence, started):
-    return (f"## KIT D25 IN USE ({KIT_ID}) — owner {OWNER}, branch {BRANCH}, head {head}, scope {SCOPE}; "
+def claim_line(head, branch, evidence, started):
+    return (f"## KIT D25 IN USE ({KIT_ID}) — owner {OWNER}, branch {branch}, head {head}, scope {SCOPE}; "
             f"evidence {evidence}; started {started}.")
 
 
@@ -284,9 +284,9 @@ def free_line(baseline, boot, summary, evidence, released):
             f"{summary} {HDMI} restore=PASS; released {released}. Evidence {evidence}")
 
 
-def incomplete_line(head, reason, evidence, released):
+def incomplete_line(head, branch, reason, evidence, released):
     reason = " ".join(str(reason).split())[:600]
-    return (f"## KIT D25 RESTORE_INCOMPLETE ({KIT_ID}) — owner {OWNER}, branch {BRANCH}, head {head}: {reason}. "
+    return (f"## KIT D25 RESTORE_INCOMPLETE ({KIT_ID}) — owner {OWNER}, branch {branch}, head {head}: {reason}. "
             f"Claim kept; keep D25 out of dispatch. No reboot, reimage, serial or power action was attempted. "
             f"Evidence {evidence}; recorded {released}.")
 
@@ -432,6 +432,8 @@ class Session:
                            f"de25_nano, revision {args.head}")
         if not re.fullmatch(r"[0-9a-f]{40}", args.head):
             raise Abort("the full 40-hex head is required")
+        if not re.fullmatch(r"[A-Za-z0-9._/-]{1,100}", args.branch) or ".." in args.branch:
+            raise Abort("--branch must name the branch the head was built from")
         for name, (_, least, most) in WAITS.items():
             if not least <= getattr(args, name) <= most:
                 raise Abort(f"--{name.replace('_', '-')} must be {least}..{most} seconds")
@@ -545,7 +547,7 @@ class Session:
                 raise Abort(f"the J8G ledger is not FREE: {last[:200]}")
             if json.loads(BASELINE.read_text()) != self.baseline:
                 raise Abort("the baseline record changed between the preflight and the claim")
-        self.ledger(claim_line(self.args.head, self.out, now()))
+        self.ledger(claim_line(self.args.head, self.args.branch, self.out, now()))
         self.claimed = True
 
     # -- 3. The private host and the pre-state.
@@ -941,7 +943,7 @@ class Session:
             self.ledger(free_line(self.baseline, self.boot, summary, self.out, now()))
             code = 0 if measured else 1
         else:
-            self.ledger(incomplete_line(self.args.head, "; ".join(map(str, problems)) or "restore not verified",
+            self.ledger(incomplete_line(self.args.head, self.args.branch, "; ".join(map(str, problems)) or "restore not verified",
                                         self.out, now()))
             code = 1
         self.closed = True
@@ -970,7 +972,7 @@ class Session:
                 code = self.finish(failure)
             except BaseException as error:       # finish() itself broke: the ledger must still say so
                 if self.claimed and not self.closed:
-                    self.ledger(incomplete_line(self.args.head, f"the runner failed while closing: {error!r}; "
+                    self.ledger(incomplete_line(self.args.head, self.args.branch, f"the runner failed while closing: {error!r}; "
                                                 f"earlier: {failure}", self.out, now()))
                 code = 1
             finally:
@@ -991,6 +993,7 @@ def main(argv=None):
     parser.add_argument("--package", type=Path, required=True, help="the fes.pcp5 .fcore, named by its package ID")
     parser.add_argument("--package-sha256", required=True)
     parser.add_argument("--head", required=True, help="the 40-hex revision the package was built from")
+    parser.add_argument("--branch", required=True, help="the branch the head was built from, named in the ledger")
     parser.add_argument("--evidence", type=Path, required=True, help="a fresh directory for this session")
     parser.add_argument("--drives", type=Path, default=Path(os.environ.get("FES_DE25_PC386_DRIVES", DRIVES)),
                         help="the directory holding the pinned bench.img")
