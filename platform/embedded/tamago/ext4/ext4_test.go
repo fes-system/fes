@@ -4,6 +4,7 @@ package ext4_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -12,29 +13,50 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/fes-system/fes/platform/embedded/tamago/block"
 	"github.com/fes-system/fes/platform/embedded/tamago/ext4"
 )
 
-func findMke2fs(t *testing.T) string {
-	t.Helper()
-	if p, err := exec.LookPath("mke2fs"); err == nil {
+func findTool(name string) string {
+	if p, err := exec.LookPath(name); err == nil {
 		return p
 	}
-	for _, candidate := range []string{"/usr/sbin/mke2fs", "/sbin/mke2fs"} {
+	for _, candidate := range []string{"/usr/sbin/" + name, "/sbin/" + name} {
 		if _, err := os.Stat(candidate); err == nil {
 			return candidate
 		}
+	}
+	return ""
+}
+
+func findMke2fs(t *testing.T) string {
+	t.Helper()
+	if p := findTool("mke2fs"); p != "" {
+		return p
 	}
 	t.Skip("mke2fs not installed")
 	return ""
 }
 
-func makeExt4Image(t *testing.T, label string, sizeMB, blockSize int, srcDir string) []byte {
+func runE2fsck(t *testing.T, imgPath string) {
+	t.Helper()
+	e2fsck := findTool("e2fsck")
+	if e2fsck == "" {
+		return
+	}
+	out, err := exec.Command(e2fsck, "-fn", imgPath).CombinedOutput()
+	if err != nil {
+		t.Fatalf("e2fsck -fn %s failed: %v\n%s", imgPath, err, string(out))
+	}
+}
+
+func makeExt4Image(t *testing.T, label string, sizeMB, blockSize int, srcDir string, extraArgs ...string) []byte {
 	t.Helper()
 	mke2fs := findMke2fs(t)
 	imgPath := filepath.Join(t.TempDir(), label+".ext4")
@@ -48,10 +70,11 @@ func makeExt4Image(t *testing.T, label string, sizeMB, blockSize int, srcDir str
 	}
 	_ = f.Close()
 
-	args := []string{"-t", "ext4", "-F", "-m", "0", "-L", label, "-O", "^orphan_file"}
+	args := []string{"-t", "ext4", "-F", "-m", "0", "-L", label}
 	if blockSize > 0 {
 		args = append(args, "-b", fmt.Sprintf("%d", blockSize))
 	}
+	args = append(args, extraArgs...)
 	if srcDir != "" {
 		args = append(args, "-d", srcDir)
 	}
@@ -315,4 +338,566 @@ func TestExt4SymlinksDirtyJournalAndGuards(t *testing.T) {
 	if _, err := ext4.MountPartitionByLabel(disk, "FESDATA3", ext4.Options{AllowDirtyJournal: true}); !errors.Is(err, ext4.ErrUnsupportedFeature) {
 		t.Fatalf("unsupported incompat err = %v, want ErrUnsupportedFeature", err)
 	}
+}
+
+func writeRawPartFileAndCheck(t *testing.T, diskPath string, partStart uint64, partBytes int) {
+	t.Helper()
+	raw, err := os.ReadFile(diskPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := int(partStart) * block.SectorSize
+	partPath := filepath.Join(t.TempDir(), "p3-check.ext4")
+	if err := os.WriteFile(partPath, raw[start:start+partBytes], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runE2fsck(t, partPath)
+}
+
+func TestExt4ReadOnlyGuardsAndDirtyJournalWritable(t *testing.T) {
+	ctx := context.Background()
+	src := t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, "existing.txt"), []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p3Raw := makeExt4Image(t, "FESDATA3", 16, 4096, src)
+	p2Raw := makeExt4Image(t, "OTHER", 8, 1024, "")
+	disk, diskPath, p3Start := buildMBRDiskWithExt4(t, p2Raw, p3Raw)
+
+	roVol, err := ext4.MountPartitionByLabel(disk, "FESDATA3", ext4.Options{})
+	if err != nil {
+		t.Fatalf("MountPartitionByLabel read-only: %v", err)
+	}
+	if roVol.Writable() {
+		t.Fatal("expected Writable() == false on default mount")
+	}
+
+	for name, opErr := range map[string]error{
+		"CreateFile":  roVol.CreateFile(ctx, "new.txt", []byte("x")),
+		"WriteFile":   roVol.WriteFile("existing.txt", []byte("x")),
+		"ReplaceFile": roVol.ReplaceFile(ctx, "existing.txt", []byte("x")),
+		"RemoveFile":  roVol.RemoveFile(ctx, "existing.txt"),
+		"Remove":      roVol.Remove("existing.txt"),
+		"Mkdir":       roVol.Mkdir(ctx, "dir"),
+		"MkdirAll":    roVol.MkdirAll(ctx, "a/b"),
+		"RemoveDir":   roVol.RemoveDir(ctx, "lost+found"),
+		"Rename":      roVol.Rename(ctx, "existing.txt", "renamed.txt"),
+	} {
+		if !errors.Is(opErr, block.ErrReadOnly) {
+			t.Fatalf("%s on read-only mount = %v, want block.ErrReadOnly", name, opErr)
+		}
+	}
+	if _, err := roVol.Create("new.txt"); !errors.Is(err, block.ErrReadOnly) {
+		t.Fatalf("Create on read-only mount = %v, want block.ErrReadOnly", err)
+	}
+	if _, err := roVol.OpenFile("existing.txt", os.O_RDWR, 0); !errors.Is(err, block.ErrReadOnly) {
+		t.Fatalf("OpenFile O_RDWR on read-only mount = %v, want block.ErrReadOnly", err)
+	}
+	if err := roVol.Flush(); err != nil {
+		t.Fatalf("Flush on read-only mount = %v", err)
+	}
+	if err := roVol.Sync(); err != nil {
+		t.Fatalf("Sync on read-only mount = %v", err)
+	}
+
+	// Dirty journal (INCOMPAT_RECOVER = 0x0004) must fail closed in writable mode even with AllowDirtyJournal.
+	raw, err := os.ReadFile(diskPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sbOff := int(p3Start)*block.SectorSize + 1024
+	origSB := append([]byte(nil), raw[sbOff:sbOff+1024]...)
+	incompat := binary.LittleEndian.Uint32(origSB[0x60:0x64])
+	binary.LittleEndian.PutUint32(raw[sbOff+0x60:sbOff+0x64], incompat|0x0004)
+	if err := os.WriteFile(diskPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ext4.MountPartitionByLabel(disk, "FESDATA3", ext4.Options{Writable: true, AllowDirtyJournal: true}); !errors.Is(err, ext4.ErrNeedsRecovery) {
+		t.Fatalf("dirty journal writable err = %v, want ErrNeedsRecovery", err)
+	}
+
+	// Unsupported RO_COMPAT bit (BIGALLOC = 0x0200, QUOTA = 0x0100, READONLY = 0x1000) must reject in writable mode.
+	copy(raw[sbOff:sbOff+1024], origSB)
+	roCompat := binary.LittleEndian.Uint32(origSB[0x64:0x68])
+	for _, bit := range []uint32{0x0200, 0x0100, 0x1000, 0x0010} {
+		copy(raw[sbOff:sbOff+1024], origSB)
+		binary.LittleEndian.PutUint32(raw[sbOff+0x64:sbOff+0x68], roCompat|bit)
+		if err := os.WriteFile(diskPath, raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ext4.MountPartitionByLabel(disk, "FESDATA3", ext4.Options{}); err != nil {
+			t.Fatalf("read-only mount should tolerate ro_compat %#x: %v", bit, err)
+		}
+		if _, err := ext4.MountPartitionByLabel(disk, "FESDATA3", ext4.Options{Writable: true}); !errors.Is(err, ext4.ErrUnsupportedFeature) {
+			t.Fatalf("writable mount ro_compat %#x err = %v, want ErrUnsupportedFeature", bit, err)
+		}
+	}
+
+	// Corrupt superblock checksum in writable mode must fail closed.
+	copy(raw[sbOff:sbOff+1024], origSB)
+	raw[sbOff+0x3FC] ^= 0xFF
+	if err := os.WriteFile(diskPath, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ext4.MountPartitionByLabel(disk, "FESDATA3", ext4.Options{Writable: true}); !errors.Is(err, ext4.ErrCorrupt) {
+		t.Fatalf("corrupt sb checksum writable err = %v, want ErrCorrupt", err)
+	}
+}
+
+func TestExt4WriteOperationsAndE2fsck(t *testing.T) {
+	ctx := context.Background()
+	cases := []struct {
+		name      string
+		sizeMB    int
+		blockSize int
+		extraArgs []string
+	}{
+		{name: "4K-DE25-default", sizeMB: 32, blockSize: 4096},
+		{name: "4K-no-orphan", sizeMB: 16, blockSize: 4096, extraArgs: []string{"-O", "^orphan_file"}},
+		{name: "1K-csum-64bit", sizeMB: 8, blockSize: 1024},
+		{name: "4K-no-csum", sizeMB: 16, blockSize: 4096, extraArgs: []string{"-O", "^metadata_csum"}},
+		{name: "1K-32bit-no-csum", sizeMB: 8, blockSize: 1024, extraArgs: []string{"-O", "^64bit,^metadata_csum"}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			src := t.TempDir()
+			if err := os.MkdirAll(filepath.Join(src, "pre"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(src, "pre/seed.txt"), []byte("seed-content-1234567890"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			p3Raw := makeExt4Image(t, "FESDATA3", tc.sizeMB, tc.blockSize, src, tc.extraArgs...)
+			p2Raw := makeExt4Image(t, "OTHER", 4, 1024, "")
+			disk, diskPath, p3Start := buildMBRDiskWithExt4(t, p2Raw, p3Raw)
+
+			vol, err := ext4.MountPartitionByLabel(disk, "FESDATA3", ext4.Options{Writable: true})
+			if err != nil {
+				t.Fatalf("MountPartitionByLabel writable: %v", err)
+			}
+			if !vol.Writable() {
+				t.Fatal("expected Writable() == true")
+			}
+			fixedNow := time.Date(2026, 12, 10, 14, 0, 0, 0, time.UTC)
+			vol.SetClock(func() time.Time { return fixedNow })
+
+			// Mkdir / MkdirAll and error checks.
+			if err := vol.MkdirAll(ctx, "a/b/c"); err != nil {
+				t.Fatalf("MkdirAll: %v", err)
+			}
+			if err := vol.Mkdir(ctx, "a/b/c"); !errors.Is(err, fs.ErrExist) {
+				t.Fatalf("duplicate Mkdir err = %v, want fs.ErrExist", err)
+			}
+			if err := vol.MkdirAll(ctx, "a/b/c"); err != nil {
+				t.Fatalf("idempotent MkdirAll: %v", err)
+			}
+
+			// CreateFile / ReplaceFile / WriteFile.
+			payload1 := bytes.Repeat([]byte("EXT4-PAYLOAD-"), 600) // spans multiple blocks
+			if err := vol.CreateFile(ctx, "a/b/c/data.bin", payload1); err != nil {
+				t.Fatalf("CreateFile: %v", err)
+			}
+			if err := vol.CreateFile(ctx, "a/b/c/data.bin", []byte("dup")); !errors.Is(err, fs.ErrExist) {
+				t.Fatalf("duplicate CreateFile err = %v, want fs.ErrExist", err)
+			}
+			if err := vol.MkdirAll(ctx, "a/b/c/data.bin/sub"); !errors.Is(err, fs.ErrExist) {
+				t.Fatalf("MkdirAll through regular file err = %v, want fs.ErrExist", err)
+			}
+
+			// ReplaceFile: shrink then grow.
+			if err := vol.ReplaceFile(ctx, "a/b/c/data.bin", []byte("short")); err != nil {
+				t.Fatalf("ReplaceFile shrink: %v", err)
+			}
+			payload2 := bytes.Repeat([]byte("GROWN-"), 1500)
+			if err := vol.ReplaceFile(ctx, "a/b/c/data.bin", payload2); err != nil {
+				t.Fatalf("ReplaceFile grow: %v", err)
+			}
+			if err := vol.ReplaceFile(ctx, "a/b/c/new_via_replace.txt", []byte("created-by-replace")); err != nil {
+				t.Fatalf("ReplaceFile create: %v", err)
+			}
+
+			// WriteFile: create, overwrite, and shrink.
+			if err := vol.WriteFile("pre/seed.txt", []byte("overwritten-seed")); err != nil {
+				t.Fatalf("WriteFile overwrite: %v", err)
+			}
+			if err := vol.WriteFile("a/written.txt", []byte("written-new")); err != nil {
+				t.Fatalf("WriteFile create: %v", err)
+			}
+
+			// OpenFile / Create / Write / WriteAt / Seek / Truncate / Read / ReadAt / Sync / Close.
+			f, err := vol.Create("a/b/stream.bin")
+			if err != nil {
+				t.Fatalf("Create: %v", err)
+			}
+			if _, err := f.Write([]byte("0123456789")); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.WriteAt([]byte("ABCDEF"), 2050); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.Truncate(2054); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := f.Seek(0, io.SeekStart); err != nil {
+				t.Fatal(err)
+			}
+			gotStream, err := io.ReadAll(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(gotStream) != 2054 || string(gotStream[:10]) != "0123456789" || string(gotStream[2050:2054]) != "ABCD" {
+				t.Fatalf("unexpected stream content len=%d head=%q tail=%q", len(gotStream), gotStream[:10], gotStream[2050:])
+			}
+			if err := f.Sync(); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.Close(); err != nil {
+				t.Fatal(err)
+			}
+
+			// O_APPEND and O_EXCL checks.
+			if _, err := vol.OpenFile("a/b/stream.bin", os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o644); !errors.Is(err, fs.ErrExist) {
+				t.Fatalf("O_EXCL err = %v, want fs.ErrExist", err)
+			}
+			af, err := vol.OpenFile("a/b/stream.bin", os.O_RDWR|os.O_APPEND, 0o644)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := af.Write([]byte("-TAIL")); err != nil {
+				t.Fatal(err)
+			}
+			_ = af.Close()
+
+			// Rename within dir, across dirs (file & dir), and target overwrite.
+			if err := vol.Rename(ctx, "a/written.txt", "a/written-renamed.txt"); err != nil {
+				t.Fatalf("Rename same dir: %v", err)
+			}
+			if err := vol.Rename(ctx, "a/written-renamed.txt", "a/b/c/moved.txt"); err != nil {
+				t.Fatalf("Rename across dir: %v", err)
+			}
+			if err := vol.CreateFile(ctx, "a/b/c/victim.txt", []byte("old")); err != nil {
+				t.Fatal(err)
+			}
+			if err := vol.Rename(ctx, "a/b/c/moved.txt", "a/b/c/victim.txt"); err != nil {
+				t.Fatalf("Rename overwrite file: %v", err)
+			}
+			// Moving directory into its own subtree must fail.
+			if err := vol.Rename(ctx, "a/b", "a/b/c/loop"); !errors.Is(err, fs.ErrInvalid) {
+				t.Fatalf("Rename dir into self err = %v, want fs.ErrInvalid", err)
+			}
+			// Move directory across parents.
+			if err := vol.MkdirAll(ctx, "dest/empty_target"); err != nil {
+				t.Fatal(err)
+			}
+			if err := vol.Rename(ctx, "a/b/c", "dest/empty_target"); err != nil {
+				t.Fatalf("Rename dir over empty dir: %v", err)
+			}
+			if err := vol.Rename(ctx, "dest", "dest_moved"); err != nil {
+				t.Fatalf("Rename non-empty dir: %v", err)
+			}
+
+			// Remove / RemoveDir / RemoveFile checks.
+			if err := vol.RemoveDir(ctx, "dest_moved"); !errors.Is(err, ext4.ErrNotEmpty) {
+				t.Fatalf("RemoveDir non-empty err = %v, want ErrNotEmpty", err)
+			}
+			if err := vol.RemoveFile(ctx, "dest_moved/empty_target/victim.txt"); err != nil {
+				t.Fatalf("RemoveFile: %v", err)
+			}
+			if err := vol.Remove("a/b/stream.bin"); err != nil {
+				t.Fatalf("Remove: %v", err)
+			}
+			if err := vol.Mkdir(ctx, "rmdir_ok"); err != nil {
+				t.Fatal(err)
+			}
+			if err := vol.RemoveDir(ctx, "rmdir_ok"); err != nil {
+				t.Fatalf("RemoveDir empty: %v", err)
+			}
+			if err := vol.Flush(); err != nil {
+				t.Fatalf("Flush: %v", err)
+			}
+
+			// Verify e2fsck -fn passes with zero errors!
+			writeRawPartFileAndCheck(t, diskPath, p3Start, len(p3Raw))
+
+			// Remount read-only and verify persisted state.
+			ro, err := ext4.MountPartitionByLabel(disk, "FESDATA3", ext4.Options{})
+			if err != nil {
+				t.Fatalf("remount read-only: %v", err)
+			}
+			if got, err := ro.ReadFile("dest_moved/empty_target/data.bin"); err != nil || !bytes.Equal(got, payload2) {
+				t.Fatalf("remount data.bin mismatch: err=%v len=%d", err, len(got))
+			}
+			if got, err := ro.ReadFile("pre/seed.txt"); err != nil || string(got) != "overwritten-seed" {
+				t.Fatalf("remount seed.txt = %q err=%v", string(got), err)
+			}
+			if info, err := ro.Stat("pre/seed.txt"); err != nil || !info.ModTime().Equal(fixedNow) {
+				t.Fatalf("remount mtime = %v err=%v, want %v", info, err, fixedNow)
+			}
+			if _, err := ro.Stat("a/b/stream.bin"); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("removed stream.bin still exists: %v", err)
+			}
+		})
+	}
+}
+
+func TestExt4MultiBlockDirAndHTreeMutation(t *testing.T) {
+	ctx := context.Background()
+	src := t.TempDir()
+	htreeDir := filepath.Join(src, "htree")
+	if err := os.MkdirAll(htreeDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 320; i++ {
+		if err := os.WriteFile(filepath.Join(htreeDir, fmt.Sprintf("entry-long-name-%04d.bin", i)), []byte("v0"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	mke2fs := findMke2fs(t)
+	imgPath := filepath.Join(t.TempDir(), "htree.ext4")
+	f, err := os.OpenFile(imgPath, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(16 << 20); err != nil {
+		_ = f.Close()
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	if out, err := exec.Command(mke2fs, "-t", "ext4", "-F", "-m", "0", "-b", "4096", "-L", "FESDATA3", "-d", src, imgPath).CombinedOutput(); err != nil {
+		t.Fatalf("mke2fs failed: %v\n%s", err, string(out))
+	}
+	if e2fsck := findTool("e2fsck"); e2fsck != "" {
+		// Force real EXT4_INDEX_FL HTree directory layout on disk before mutation.
+		if out, err := exec.Command(e2fsck, "-fyD", imgPath).CombinedOutput(); err != nil {
+			t.Fatalf("e2fsck -fyD failed: %v\n%s", err, string(out))
+		}
+	}
+
+	p3Raw, err := os.ReadFile(imgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p2Raw := makeExt4Image(t, "OTHER", 4, 1024, "")
+	disk, diskPath, p3Start := buildMBRDiskWithExt4(t, p2Raw, p3Raw)
+
+	vol, err := ext4.MountPartitionByLabel(disk, "FESDATA3", ext4.Options{Writable: true})
+	if err != nil {
+		t.Fatalf("MountPartitionByLabel writable: %v", err)
+	}
+
+	// Mutate existing HTree directory: add enough entries to allocate a new dir block, remove, rename.
+	for i := 0; i < 60; i++ {
+		name := fmt.Sprintf("htree/added-entry-with-long-name-%03d.dat", i)
+		if err := vol.CreateFile(ctx, name, []byte(fmt.Sprintf("new-%d", i))); err != nil {
+			t.Fatalf("CreateFile %s: %v", name, err)
+		}
+	}
+	for i := 0; i < 40; i++ {
+		if err := vol.RemoveFile(ctx, fmt.Sprintf("htree/entry-long-name-%04d.bin", i)); err != nil {
+			t.Fatalf("RemoveFile %d: %v", i, err)
+		}
+	}
+	if err := vol.Rename(ctx, "htree/entry-long-name-0100.bin", "htree/renamed-item.bin"); err != nil {
+		t.Fatalf("Rename in HTree dir: %v", err)
+	}
+	if err := vol.Flush(); err != nil {
+		t.Fatal(err)
+	}
+
+	writeRawPartFileAndCheck(t, diskPath, p3Start, len(p3Raw))
+
+	ro, err := ext4.MountPartitionByLabel(disk, "FESDATA3", ext4.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := ro.ReadDir("htree")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 320 + 60 - 40 = 340 entries.
+	if len(entries) != 340 {
+		t.Fatalf("htree entry count = %d, want 340", len(entries))
+	}
+	if got, err := ro.ReadFile("htree/added-entry-with-long-name-059.dat"); err != nil || string(got) != "new-59" {
+		t.Fatalf("added entry read = %q err=%v", string(got), err)
+	}
+	if got, err := ro.ReadFile("htree/renamed-item.bin"); err != nil || string(got) != "v0" {
+		t.Fatalf("renamed entry read = %q err=%v", string(got), err)
+	}
+}
+
+func TestExt4ExtentTreeGrowthAndShrink(t *testing.T) {
+	p3Raw := makeExt4Image(t, "FESDATA3", 8, 1024, "")
+	p2Raw := makeExt4Image(t, "OTHER", 4, 1024, "")
+	disk, diskPath, p3Start := buildMBRDiskWithExt4(t, p2Raw, p3Raw)
+
+	vol, err := ext4.MountPartitionByLabel(disk, "FESDATA3", ext4.Options{Writable: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Interleave writes across two files 1 KiB at a time so each file gets ~100
+	// non-contiguous extents, forcing extent tree growth from depth 0 -> depth 1 -> depth 2
+	// (1K blocks hold eh_max = 84 entries per extent block).
+	fa, err := vol.Create("frag_a.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fb, err := vol.Create("frag_b.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const chunks = 100
+	expectedA := make([]byte, 0, chunks*1024)
+	for i := 0; i < chunks; i++ {
+		blkA := bytes.Repeat([]byte{byte('A' + (i % 26))}, 1024)
+		blkB := bytes.Repeat([]byte{byte('a' + (i % 26))}, 1024)
+		if _, err := fa.Write(blkA); err != nil {
+			t.Fatalf("fa.Write(%d): %v", i, err)
+		}
+		if _, err := fb.Write(blkB); err != nil {
+			t.Fatalf("fb.Write(%d): %v", i, err)
+		}
+		expectedA = append(expectedA, blkA...)
+	}
+	_ = fb.Close()
+
+	// Verify full readback and multi-extent collection before shrink.
+	gotA, err := vol.ReadFile("frag_a.bin")
+	if err != nil || !bytes.Equal(gotA, expectedA) {
+		t.Fatalf("frag_a readback mismatch: err=%v len=%d", err, len(gotA))
+	}
+	exts, err := vol.Extents("frag_a.bin")
+	if err != nil || len(exts) < 90 {
+		t.Fatalf("expected >= 90 fragmented extents, got %d (err=%v)", len(exts), err)
+	}
+
+	// Shrink frag_a.bin down to 1500 bytes (2 blocks, collapsing extent tree back to depth 0).
+	if err := fa.Truncate(1500); err != nil {
+		t.Fatalf("Truncate shrink: %v", err)
+	}
+	_ = fa.Close()
+
+	writeRawPartFileAndCheck(t, diskPath, p3Start, len(p3Raw))
+
+	ro, err := ext4.MountPartitionByLabel(disk, "FESDATA3", ext4.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotShrunk, err := ro.ReadFile("frag_a.bin")
+	if err != nil || !bytes.Equal(gotShrunk, expectedA[:1500]) {
+		t.Fatalf("shrunk frag_a mismatch: err=%v len=%d", err, len(gotShrunk))
+	}
+}
+
+func TestExt4MultiGroupAndFullDiskENOSPC(t *testing.T) {
+	ctx := context.Background()
+	// 12 MiB with 1K blocks creates 2 block groups (group 1 has INODE_UNINIT).
+	p3Raw := makeExt4Image(t, "FESDATA3", 12, 1024, "")
+	imgPath := filepath.Join(t.TempDir(), "raw-enospc.ext4")
+	if err := os.WriteFile(imgPath, p3Raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dev, err := block.OpenFile(imgPath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = dev.Close() })
+
+	vol, err := ext4.Mount(dev, ext4.Options{Writable: true})
+	if err != nil {
+		t.Fatalf("ext4.Mount writable: %v", err)
+	}
+
+	// Create symlink directly on image via mke2fs? Test basic file & dir writes across groups + ENOSPC.
+	seedData := []byte("keep-intact-on-enospc")
+	if err := vol.CreateFile(ctx, "keep.txt", seedData); err != nil {
+		t.Fatal(err)
+	}
+
+	// Allocate 512 KiB chunks until disk is nearly full.
+	chunk := bytes.Repeat([]byte("Z"), 512<<10)
+	var written []string
+	for i := 0; i < 32; i++ {
+		name := fmt.Sprintf("fill-%02d.bin", i)
+		err := vol.CreateFile(ctx, name, chunk)
+		if errors.Is(err, ext4.ErrNoSpace) {
+			break
+		}
+		if err != nil {
+			t.Fatalf("CreateFile(%s): %v", name, err)
+		}
+		written = append(written, name)
+	}
+	if len(written) == 0 {
+		t.Fatal("expected to write some chunks before ENOSPC")
+	}
+
+	// ReplaceFile on keep.txt with huge payload must fail with ErrNoSpace and leave keep.txt intact.
+	huge := bytes.Repeat([]byte("H"), 16<<20)
+	if err := vol.ReplaceFile(ctx, "keep.txt", huge); !errors.Is(err, ext4.ErrNoSpace) {
+		t.Fatalf("ReplaceFile huge err = %v, want ErrNoSpace", err)
+	}
+	if got, err := vol.ReadFile("keep.txt"); err != nil || !bytes.Equal(got, seedData) {
+		t.Fatalf("keep.txt corrupted after failed ReplaceFile: %q err=%v", string(got), err)
+	}
+
+	// Free one large file and verify space is immediately reusable across groups.
+	if err := vol.RemoveFile(ctx, written[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := vol.CreateFile(ctx, "reclaimed.bin", bytes.Repeat([]byte("R"), 256<<10)); err != nil {
+		t.Fatalf("CreateFile after reclaim: %v", err)
+	}
+	if err := vol.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	runE2fsck(t, imgPath)
+}
+
+func TestExt4SymlinkUnlinkAndRename(t *testing.T) {
+	ctx := context.Background()
+	src := t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, "target.txt"), []byte("target-bytes"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("target.txt", filepath.Join(src, "link.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(strings.Repeat("a/", 40)+"target.txt", filepath.Join(src, "slowlink.txt")); err != nil {
+		t.Fatal(err)
+	}
+	p3Raw := makeExt4Image(t, "FESDATA3", 8, 4096, src)
+	imgPath := filepath.Join(t.TempDir(), "sym.ext4")
+	if err := os.WriteFile(imgPath, p3Raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dev, err := block.OpenFile(imgPath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = dev.Close() })
+
+	vol, err := ext4.Mount(dev, ext4.Options{Writable: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := vol.Rename(ctx, "link.txt", "renamed_link.txt"); err != nil {
+		t.Fatalf("Rename symlink: %v", err)
+	}
+	if err := vol.RemoveFile(ctx, "renamed_link.txt"); err != nil {
+		t.Fatalf("RemoveFile symlink: %v", err)
+	}
+	if err := vol.RemoveFile(ctx, "slowlink.txt"); err != nil {
+		t.Fatalf("RemoveFile slow symlink: %v", err)
+	}
+	if got, err := vol.ReadFile("target.txt"); err != nil || string(got) != "target-bytes" {
+		t.Fatalf("target.txt altered: %q err=%v", string(got), err)
+	}
+	if err := vol.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	runE2fsck(t, imgPath)
 }
