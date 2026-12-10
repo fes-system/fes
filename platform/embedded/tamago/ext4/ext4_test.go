@@ -901,3 +901,140 @@ func TestExt4SymlinkUnlinkAndRename(t *testing.T) {
 	}
 	runE2fsck(t, imgPath)
 }
+
+func TestExt4OpenHandleRejectsRecycledInode(t *testing.T) {
+	ctx := context.Background()
+	p3Raw := makeExt4Image(t, "FESDATA3", 8, 4096, "")
+	imgPath := filepath.Join(t.TempDir(), "recycle.ext4")
+	if err := os.WriteFile(imgPath, p3Raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	dev, err := block.OpenFile(imgPath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = dev.Close() })
+
+	vol, err := ext4.Mount(dev, ext4.Options{Writable: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	fa, err := vol.Create("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fa.Write([]byte("aaa")); err != nil {
+		t.Fatal(err)
+	}
+	roA, err := vol.Open("a")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if err := vol.RemoveFile(ctx, "a"); err != nil {
+		t.Fatal(err)
+	}
+	// Stale handle before inode is reused must fail.
+	if _, err := fa.WriteAt([]byte("X"), 0); !errors.Is(err, fs.ErrClosed) {
+		t.Fatalf("stale WriteAt before reuse err = %v, want fs.ErrClosed", err)
+	}
+
+	// Create a new file that recycles the freed inode slot.
+	if err := vol.CreateFile(ctx, "b", []byte("bbb")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fa.WriteAt([]byte("X"), 0); !errors.Is(err, fs.ErrClosed) {
+		t.Fatalf("stale WriteAt after reuse err = %v, want fs.ErrClosed", err)
+	}
+	if _, err := fa.Write([]byte("Y")); !errors.Is(err, fs.ErrClosed) {
+		t.Fatalf("stale Write after reuse err = %v, want fs.ErrClosed", err)
+	}
+	if err := fa.Truncate(1); !errors.Is(err, fs.ErrClosed) {
+		t.Fatalf("stale Truncate after reuse err = %v, want fs.ErrClosed", err)
+	}
+	if _, err := fa.Read(make([]byte, 1)); !errors.Is(err, fs.ErrClosed) {
+		t.Fatalf("stale Read after reuse err = %v, want fs.ErrClosed", err)
+	}
+	if _, err := roA.Read(make([]byte, 1)); !errors.Is(err, fs.ErrClosed) {
+		t.Fatalf("stale regFile Read after reuse err = %v, want fs.ErrClosed", err)
+	}
+	_ = fa.Close()
+	_ = roA.Close()
+
+	gotB, err := vol.ReadFile("b")
+	if err != nil || string(gotB) != "bbb" {
+		t.Fatalf("b corrupted by stale handle: %q err=%v", string(gotB), err)
+	}
+	runE2fsck(t, imgPath)
+}
+
+func TestExt4UnwrittenExtentWriteAndE2fsck(t *testing.T) {
+	ctx := context.Background()
+	debugfs := findTool("debugfs")
+	if debugfs == "" {
+		t.Skip("debugfs not installed")
+	}
+
+	src := t.TempDir()
+	if err := os.WriteFile(filepath.Join(src, "prealloc.bin"), nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p3Raw := makeExt4Image(t, "FESDATA3", 8, 4096, src)
+	imgPath := filepath.Join(t.TempDir(), "unwritten.ext4")
+	if err := os.WriteFile(imgPath, p3Raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Preallocate a 4-block (16384-byte) file with an unwritten extent via debugfs fallocate.
+	if out, err := exec.Command(debugfs, "-w", "-R", "fallocate prealloc.bin 0 3", imgPath).CombinedOutput(); err != nil {
+		t.Skipf("debugfs fallocate unsupported: %v\n%s", err, string(out))
+	}
+	if out, err := exec.Command(debugfs, "-w", "-R", "set_inode_field prealloc.bin size 16384", imgPath).CombinedOutput(); err != nil {
+		t.Fatalf("debugfs set_inode_field failed: %v\n%s", err, string(out))
+	}
+	runE2fsck(t, imgPath)
+
+	dev, err := block.OpenFile(imgPath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = dev.Close() })
+
+	vol, err := ext4.Mount(dev, ext4.Options{Writable: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f, err := vol.OpenFile("prealloc.bin", os.O_RDWR, 0o644)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Write 1 byte in block 0 and 3 bytes in block 2 to split unwritten extents.
+	if _, err := f.WriteAt([]byte("X"), 0); err != nil {
+		t.Fatalf("WriteAt block 0: %v", err)
+	}
+	if _, err := f.WriteAt([]byte("Z99"), 2*4096+10); err != nil {
+		t.Fatalf("WriteAt block 2: %v", err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := vol.ReadFile("prealloc.bin")
+	if err != nil || len(got) != 16384 {
+		t.Fatalf("ReadFile len=%d err=%v", len(got), err)
+	}
+	if got[0] != 'X' || got[1] != 0 || string(got[2*4096+10:2*4096+13]) != "Z99" {
+		t.Fatalf("unexpected prealloc bytes after WriteAt")
+	}
+	if err := vol.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	runE2fsck(t, imgPath)
+
+	// Also verify shrinking and removing the split unwritten file leaves zero leaked blocks.
+	if err := vol.RemoveFile(ctx, "prealloc.bin"); err != nil {
+		t.Fatal(err)
+	}
+	runE2fsck(t, imgPath)
+}

@@ -294,7 +294,25 @@ func (v *Volume) destroyInodeLocked(meta inodeMeta) error {
 	if err := v.writeDeviceBytes(off, raw); err != nil {
 		return err
 	}
+	if v.inodeEpoch == nil {
+		v.inodeEpoch = make(map[uint32]uint64)
+	}
+	v.inodeEpoch[meta.ino]++
 	return v.freeInodeLocked(meta.ino, meta.isDir())
+}
+
+func (v *Volume) validateOpenInodeLocked(ino, gen uint32, epoch uint64) (inodeMeta, error) {
+	if v.inodeEpoch[ino] != epoch {
+		return inodeMeta{}, fs.ErrClosed
+	}
+	meta, err := v.readInode(ino)
+	if err != nil {
+		return inodeMeta{}, err
+	}
+	if meta.links == 0 || meta.generation != gen || !meta.isReg() {
+		return inodeMeta{}, fs.ErrClosed
+	}
+	return meta, nil
 }
 
 func (v *Volume) collectIndirectBlocksLocked(iblock []byte) ([]uint64, error) {
@@ -682,35 +700,44 @@ func (v *Volume) ensureFileBlocksLocked(meta *inodeMeta, startLblk, count uint64
 	}
 	physMap := make([]uint64, count)
 	var missingIdx []uint64
+	var extentUpdateIdx []uint64
 	for i := uint64(0); i < count; i++ {
-		phys, zeroed, err := v.mapFileBlock(*meta, startLblk+i)
+		phys, zeroed, unwritten, err := v.mapFileBlockDetail(*meta, startLblk+i)
 		if err != nil {
 			return nil, err
 		}
 		if !zeroed {
 			physMap[i] = phys
+		} else if unwritten {
+			physMap[i] = phys
+			extentUpdateIdx = append(extentUpdateIdx, i)
 		} else {
 			missingIdx = append(missingIdx, i)
+			extentUpdateIdx = append(extentUpdateIdx, i)
 		}
 	}
-	if len(missingIdx) == 0 {
+	if len(extentUpdateIdx) == 0 {
 		return physMap, nil
 	}
 
-	newBlks, err := v.allocBlocksLocked(uint64(len(missingIdx)))
-	if err != nil {
-		return nil, err
+	var newBlks []uint64
+	if len(missingIdx) > 0 {
+		var err error
+		newBlks, err = v.allocBlocksLocked(uint64(len(missingIdx)))
+		if err != nil {
+			return nil, err
+		}
+		for k, idx := range missingIdx {
+			physMap[idx] = newBlks[k]
+		}
 	}
 	runs, oldTree, err := v.collectExtentTreeLocked(*meta)
 	if err != nil {
 		_ = v.freeBlocksLocked(newBlks)
 		return nil, err
 	}
-	for k, idx := range missingIdx {
-		lblk := startLblk + idx
-		phys := newBlks[k]
-		physMap[idx] = phys
-		runs, _ = insertOrReplaceBlockExtent(runs, lblk, phys)
+	for _, idx := range extentUpdateIdx {
+		runs, _ = insertOrReplaceBlockExtent(runs, startLblk+idx, physMap[idx])
 	}
 	if err := v.applyExtentTreeLocked(meta, runs, oldTree); err != nil {
 		_ = v.freeBlocksLocked(newBlks)
@@ -1925,6 +1952,7 @@ type File struct {
 	vol      *Volume
 	path     string
 	ino      inodeMeta
+	epoch    uint64
 	offset   int64
 	readable bool
 	writable bool
@@ -1995,6 +2023,7 @@ func (v *Volume) OpenFile(name string, flag int, perm fs.FileMode) (*File, error
 			vol:      v,
 			path:     name,
 			ino:      meta,
+			epoch:    v.inodeEpoch[meta.ino],
 			readable: readable,
 			writable: writable,
 			append:   flag&os.O_APPEND != 0,
@@ -2020,6 +2049,7 @@ func (v *Volume) OpenFile(name string, flag int, perm fs.FileMode) (*File, error
 			vol:      v,
 			path:     name,
 			ino:      meta,
+			epoch:    v.inodeEpoch[meta.ino],
 			readable: true,
 			dir:      &dirFile{info: meta.fileInfo(baseName), entries: entries},
 		}, nil
@@ -2031,6 +2061,7 @@ func (v *Volume) OpenFile(name string, flag int, perm fs.FileMode) (*File, error
 		vol:      v,
 		path:     name,
 		ino:      meta,
+		epoch:    v.inodeEpoch[meta.ino],
 		readable: true,
 	}, nil
 }
@@ -2043,7 +2074,7 @@ func (f *File) Stat() (fs.FileInfo, error) {
 		return f.dir.Stat()
 	}
 	f.vol.mu.RLock()
-	meta, err := f.vol.readInode(f.ino.ino)
+	meta, err := f.vol.validateOpenInodeLocked(f.ino.ino, f.ino.generation, f.epoch)
 	f.vol.mu.RUnlock()
 	if err != nil {
 		return nil, err
@@ -2073,10 +2104,10 @@ func (f *File) Read(p []byte) (int, error) {
 		return 0, &fs.PathError{Op: "read", Path: f.path, Err: fs.ErrInvalid}
 	}
 	f.vol.mu.RLock()
-	meta, err := f.vol.readInode(f.ino.ino)
+	meta, err := f.vol.validateOpenInodeLocked(f.ino.ino, f.ino.generation, f.epoch)
 	if err != nil {
 		f.vol.mu.RUnlock()
-		return 0, err
+		return 0, &fs.PathError{Op: "read", Path: f.path, Err: err}
 	}
 	f.ino = meta
 	if len(p) == 0 {
@@ -2103,10 +2134,10 @@ func (f *File) ReadAt(p []byte, off int64) (int, error) {
 		return 0, &fs.PathError{Op: "readat", Path: f.path, Err: fs.ErrInvalid}
 	}
 	f.vol.mu.RLock()
-	meta, err := f.vol.readInode(f.ino.ino)
+	meta, err := f.vol.validateOpenInodeLocked(f.ino.ino, f.ino.generation, f.epoch)
 	if err != nil {
 		f.vol.mu.RUnlock()
-		return 0, err
+		return 0, &fs.PathError{Op: "readat", Path: f.path, Err: err}
 	}
 	f.ino = meta
 	if len(p) == 0 {
@@ -2140,7 +2171,7 @@ func (f *File) Write(p []byte) (int, error) {
 	if !f.vol.writable {
 		return 0, &fs.PathError{Op: "write", Path: f.path, Err: block.ErrReadOnly}
 	}
-	meta, err := f.vol.readInode(f.ino.ino)
+	meta, err := f.vol.validateOpenInodeLocked(f.ino.ino, f.ino.generation, f.epoch)
 	if err != nil {
 		return 0, &fs.PathError{Op: "write", Path: f.path, Err: err}
 	}
@@ -2170,7 +2201,7 @@ func (f *File) WriteAt(p []byte, off int64) (int, error) {
 	if !f.vol.writable {
 		return 0, &fs.PathError{Op: "writeat", Path: f.path, Err: block.ErrReadOnly}
 	}
-	meta, err := f.vol.readInode(f.ino.ino)
+	meta, err := f.vol.validateOpenInodeLocked(f.ino.ino, f.ino.generation, f.epoch)
 	if err != nil {
 		return 0, &fs.PathError{Op: "writeat", Path: f.path, Err: err}
 	}
@@ -2196,7 +2227,7 @@ func (f *File) Seek(offset int64, whence int) (int64, error) {
 		base = f.offset
 	case io.SeekEnd:
 		f.vol.mu.RLock()
-		meta, err := f.vol.readInode(f.ino.ino)
+		meta, err := f.vol.validateOpenInodeLocked(f.ino.ino, f.ino.generation, f.epoch)
 		f.vol.mu.RUnlock()
 		if err != nil {
 			return 0, err
@@ -2229,7 +2260,7 @@ func (f *File) Truncate(size int64) error {
 	if !f.vol.writable {
 		return &fs.PathError{Op: "truncate", Path: f.path, Err: block.ErrReadOnly}
 	}
-	meta, err := f.vol.readInode(f.ino.ino)
+	meta, err := f.vol.validateOpenInodeLocked(f.ino.ino, f.ino.generation, f.epoch)
 	if err != nil {
 		return &fs.PathError{Op: "truncate", Path: f.path, Err: err}
 	}

@@ -160,6 +160,7 @@ type Volume struct {
 	groupCount     uint32
 	gdtBlock       uint64
 	revLevel       uint32
+	inodeEpoch     map[uint32]uint64
 
 	mu    sync.RWMutex
 	devMu sync.Mutex
@@ -424,10 +425,11 @@ func (v *Volume) Open(name string) (fs.File, error) {
 		return nil, &fs.PathError{Op: "open", Path: name, Err: fs.ErrInvalid}
 	}
 	return &regFile{
-		vol:  v,
-		path: name,
-		info: fi,
-		ino:  meta,
+		vol:   v,
+		path:  name,
+		info:  fi,
+		ino:   meta,
+		epoch: v.inodeEpoch[meta.ino],
 	}, nil
 }
 
@@ -691,25 +693,31 @@ func (v *Volume) readInode(ino uint32) (inodeMeta, error) {
 }
 
 func (v *Volume) mapFileBlock(ino inodeMeta, logicalBlk uint64) (physBlk uint64, zeroed bool, err error) {
+	physBlk, zeroed, _, err = v.mapFileBlockDetail(ino, logicalBlk)
+	return physBlk, zeroed, err
+}
+
+func (v *Volume) mapFileBlockDetail(ino inodeMeta, logicalBlk uint64) (physBlk uint64, zeroed bool, unwritten bool, err error) {
 	if ino.flags&inodeFlagExtents != 0 {
 		return v.mapExtentBlock(ino.iblock[:], logicalBlk, maxExtentDepth)
 	}
-	return v.mapIndirectBlock(ino.iblock[:], logicalBlk)
+	physBlk, zeroed, err = v.mapIndirectBlock(ino.iblock[:], logicalBlk)
+	return physBlk, zeroed, false, err
 }
 
-func (v *Volume) mapExtentBlock(node []byte, logicalBlk uint64, depthLimit int) (uint64, bool, error) {
+func (v *Volume) mapExtentBlock(node []byte, logicalBlk uint64, depthLimit int) (uint64, bool, bool, error) {
 	if len(node) < 12 {
-		return 0, false, fmt.Errorf("%w: short extent header", ErrCorrupt)
+		return 0, false, false, fmt.Errorf("%w: short extent header", ErrCorrupt)
 	}
 	magic := binary.LittleEndian.Uint16(node[0:2])
 	entries := int(binary.LittleEndian.Uint16(node[2:4]))
 	maxEntries := int(binary.LittleEndian.Uint16(node[4:6]))
 	depth := int(binary.LittleEndian.Uint16(node[6:8]))
 	if magic != extentHeaderMagic || depth > depthLimit || entries > maxEntries || 12+maxEntries*12 > len(node) {
-		return 0, false, fmt.Errorf("%w: invalid extent header magic=%#x entries=%d max=%d depth=%d", ErrCorrupt, magic, entries, maxEntries, depth)
+		return 0, false, false, fmt.Errorf("%w: invalid extent header magic=%#x entries=%d max=%d depth=%d", ErrCorrupt, magic, entries, maxEntries, depth)
 	}
 	if entries == 0 {
-		return 0, true, nil
+		return 0, true, false, nil
 	}
 
 	if depth == 0 {
@@ -726,7 +734,7 @@ func (v *Volume) mapExtentBlock(node []byte, logicalBlk uint64, depthLimit int) 
 			}
 		}
 		if lo == 0 {
-			return 0, true, nil
+			return 0, true, false, nil
 		}
 		off := 12 + (lo-1)*12
 		eeBlock := uint64(binary.LittleEndian.Uint32(node[off : off+4]))
@@ -737,21 +745,21 @@ func (v *Volume) mapExtentBlock(node []byte, logicalBlk uint64, depthLimit int) 
 			length -= 32768
 		}
 		if length == 0 {
-			return 0, false, fmt.Errorf("%w: zero-length extent", ErrCorrupt)
+			return 0, false, false, fmt.Errorf("%w: zero-length extent", ErrCorrupt)
 		}
 		if logicalBlk >= eeBlock+length {
-			return 0, true, nil
-		}
-		if unwritten {
-			return 0, true, nil
+			return 0, true, false, nil
 		}
 		startHi := uint64(binary.LittleEndian.Uint16(node[off+6 : off+8]))
 		startLo := uint64(binary.LittleEndian.Uint32(node[off+8 : off+12]))
 		phys := (startHi << 32) | startLo
 		if phys == 0 || phys+length > v.info.BlockCount {
-			return 0, false, fmt.Errorf("%w: extent physical block %d+%d out of range", ErrCorrupt, phys, length)
+			return 0, false, false, fmt.Errorf("%w: extent physical block %d+%d out of range", ErrCorrupt, phys, length)
 		}
-		return phys + (logicalBlk - eeBlock), false, nil
+		if unwritten {
+			return phys + (logicalBlk - eeBlock), true, true, nil
+		}
+		return phys + (logicalBlk - eeBlock), false, false, nil
 	}
 
 	// Index node: binary search rightmost ei_block <= logicalBlk.
@@ -767,7 +775,7 @@ func (v *Volume) mapExtentBlock(node []byte, logicalBlk uint64, depthLimit int) 
 		}
 	}
 	if lo == 0 {
-		return 0, true, nil
+		return 0, true, false, nil
 	}
 	off := 12 + (lo-1)*12
 	leafLo := uint64(binary.LittleEndian.Uint32(node[off+4 : off+8]))
@@ -775,10 +783,10 @@ func (v *Volume) mapExtentBlock(node []byte, logicalBlk uint64, depthLimit int) 
 	childBlk := (leafHi << 32) | leafLo
 	childBuf := make([]byte, v.info.BlockSize)
 	if err := v.readBlock(childBlk, childBuf); err != nil {
-		return 0, false, err
+		return 0, false, false, err
 	}
 	if int(binary.LittleEndian.Uint16(childBuf[6:8])) != depth-1 {
-		return 0, false, fmt.Errorf("%w: unexpected extent child depth", ErrCorrupt)
+		return 0, false, false, fmt.Errorf("%w: unexpected extent child depth", ErrCorrupt)
 	}
 	return v.mapExtentBlock(childBuf, logicalBlk, depth-1)
 }
@@ -1277,6 +1285,7 @@ type regFile struct {
 	path   string
 	info   fs.FileInfo
 	ino    inodeMeta
+	epoch  uint64
 	offset int64
 	closed bool
 }
@@ -1297,13 +1306,20 @@ func (f *regFile) Read(p []byte) (int, error) {
 	if f.closed {
 		return 0, fs.ErrClosed
 	}
+	f.vol.mu.RLock()
+	if f.vol.writable {
+		if _, err := f.vol.validateOpenInodeLocked(f.ino.ino, f.ino.generation, f.epoch); err != nil {
+			f.vol.mu.RUnlock()
+			return 0, &fs.PathError{Op: "read", Path: f.path, Err: err}
+		}
+	}
 	if len(p) == 0 {
+		f.vol.mu.RUnlock()
 		if uint64(f.offset) >= f.ino.size {
 			return 0, io.EOF
 		}
 		return 0, nil
 	}
-	f.vol.mu.RLock()
 	n, err := f.vol.readInodeBytes(f.ino, uint64(f.offset), p)
 	f.vol.mu.RUnlock()
 	f.offset += int64(n)
@@ -1320,16 +1336,24 @@ func (f *regFile) ReadAt(p []byte, off int64) (int, error) {
 	if off < 0 {
 		return 0, &fs.PathError{Op: "readat", Path: f.path, Err: fs.ErrInvalid}
 	}
+	f.vol.mu.RLock()
+	if f.vol.writable {
+		if _, err := f.vol.validateOpenInodeLocked(f.ino.ino, f.ino.generation, f.epoch); err != nil {
+			f.vol.mu.RUnlock()
+			return 0, &fs.PathError{Op: "readat", Path: f.path, Err: err}
+		}
+	}
 	if len(p) == 0 {
+		f.vol.mu.RUnlock()
 		if uint64(off) >= f.ino.size {
 			return 0, io.EOF
 		}
 		return 0, nil
 	}
 	if uint64(off) >= f.ino.size {
+		f.vol.mu.RUnlock()
 		return 0, io.EOF
 	}
-	f.vol.mu.RLock()
 	n, err := f.vol.readInodeBytes(f.ino, uint64(off), p)
 	f.vol.mu.RUnlock()
 	if err == nil && n < len(p) {
