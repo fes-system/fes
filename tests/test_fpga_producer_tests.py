@@ -46,26 +46,35 @@ class RunnerTests(unittest.TestCase):
         files = {
             'test_zx81_openrom': '',
             'test_pll_dsp': '',
-            'test_reads_menu': "BOARD = ROOT / 'boards/de25nano/zx81'\n",
-            'test_imports_c64': 'from scripts import build_thing\n',
+            'test_menu_reads_zx81': "BOARD = ROOT / 'boards/de25nano/zx81'\n",
+            'test_apple2_imports_c64': 'from scripts import build_thing\n',
+            'test_machines_by_path': "BOARD = 'boards/de25nano/pcxt'\n",
             'test_kf8259_priority': '',
         }
         for name, text in files.items():
             (self.root / 'tests' / (name + '.py')).write_text(text)
 
     def chosen(self, selection):
-        return runner.plan(selection, self.root)[0]
+        return sorted(runner.plan(selection, self.root)[0])
 
     def test_shared_and_selected_family_suites_run(self):
+        shared = ['test_machines_by_path', 'test_pll_dsp']
         self.assertEqual(self.chosen({'families': ['zx81'], 'modules': []}),
-                         ['test_pll_dsp', 'test_reads_menu', 'test_zx81_openrom'])
+                         sorted(shared + ['test_menu_reads_zx81', 'test_zx81_openrom']))
         self.assertEqual(self.chosen({'families': ['c64'], 'modules': []}),
-                         ['test_imports_c64', 'test_pll_dsp'])
+                         sorted(['test_apple2_imports_c64'] + shared))
         self.assertEqual(self.chosen({'families': ['pc386'], 'modules': []}),
-                         ['test_kf8259_priority', 'test_pll_dsp'])
+                         sorted(['test_kf8259_priority'] + shared))
         self.assertEqual(self.chosen({'families': [], 'modules': ['test_zx81_openrom']}),
-                         ['test_pll_dsp', 'test_zx81_openrom'])
-        self.assertEqual(len(self.chosen('all')), 5)
+                         sorted(shared + ['test_zx81_openrom']))
+        self.assertEqual(len(self.chosen('all')), 6)
+
+    def test_suites_not_named_for_a_core_stay_shared(self):
+        # Markers in an unnamed multi-machine suite never make it core-specific.
+        self.assertEqual(runner.module_families(self.root / 'tests' / 'test_machines_by_path.py'), set())
+        for module in ('test_build_de25_machine_package', 'test_de25nano_machines'):
+            with self.subTest(module=module):
+                self.assertEqual(runner.module_families(runner.MISTEROSS / 'tests' / (module + '.py')), set())
 
     def test_selection_is_validated(self):
         self.assertEqual(runner.parse_selection('"all"'), 'all')

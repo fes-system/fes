@@ -4,8 +4,8 @@
 `affected.py` plans `producer_tests`: 'all', or the core families whose own
 directories changed plus any edited test modules. A suite belongs to a family
 when its file name names the core, or when it (or a script it imports from
-`scripts`) names that core's directory. A suite that names no core is shared
-and always runs, as does every suite of a selected family. Nightly and any
+`scripts`) names that core's directory. A suite whose name names no core is
+shared and always runs, as does every suite of a selected family. Nightly and any
 shared input run everything.
 """
 import argparse
@@ -39,6 +39,7 @@ NAME_TOKENS = {
 DIRECTORY_MARKERS = {
     **{name: families for name, families in CORE_DIRECTORIES.items() if name.startswith('fes-')},
     **{'de25nano/' + board: (family,) for board, family in DE25_BOARD_OWNERS.items()},
+    **{'de25nano.' + board: (family,) for board, family in DE25_BOARD_OWNERS.items()},
 }
 SCRIPT_IMPORT = re.compile(
     r'^\s*(?:from scripts import ([\w, ]+)|from scripts\.(\w+)[\w.]* import|import scripts\.(\w+))',
@@ -58,9 +59,18 @@ def text_families(text):
 
 
 def module_families(path):
-    """Core families a misteross test module exercises; empty means shared."""
+    """Core families a misteross test module exercises; empty means shared.
+
+    Only a suite whose file name names a core is core-specific. Directory
+    markers in it (or a `scripts` module it imports) only add families: a
+    multi-machine suite such as test_de25nano_machines can load boards by
+    constructed paths, so markers alone never prove a complete inventory.
+    """
+    families = name_families(path.stem)
+    if not families:
+        return set()
     text = path.read_text(errors='replace')
-    families = name_families(path.stem) | text_families(text)
+    families |= text_families(text)
     for groups in SCRIPT_IMPORT.findall(text):
         for name in (item.strip() for group in groups for item in group.split(',')):
             script = MISTEROSS / 'scripts' / (name + '.py')
