@@ -504,6 +504,37 @@ class ParentAffectedTests(unittest.TestCase):
         self.assertNotIn('test_nano_cold',
                          policy.selected_modules(policy.select_groups([tamago]), available, [tamago]))
 
+    def test_docs_read_by_platform_suites_keep_them(self):
+        everything = policy.PLATFORM_MODULES
+        references = policy.platform_doc_references()
+        self.assertIn('docs/validation', references)
+        self.assertIn('docs/de25-linux.md', references)
+        for path in ('docs/validation/2026-10-30-de25-physical-memory/README.md',
+                     'docs/validation/2026-11-27-de25-native-ethernet/tx04-uart.gz',
+                     'docs/validation', 'docs/de25-linux.md', 'docs/de25-kit-hil.md'):
+            with self.subTest(path=path):
+                self.assertEqual(policy.platform_modules([path]), everything)
+                self.assertEqual(policy.platform_modules(
+                    ['sources/FogCast/internal/httpapi/server.go', path]), everything)
+        # Plain prose guides still do not count.
+        for guide in ('docs/development.md', 'docs/ops/shared-gpus.md', 'AGENTS.md', 'README.md'):
+            with self.subTest(guide=guide):
+                self.assertEqual(policy.platform_modules([guide]), frozenset())
+        # An unreadable suite source fails closed: every doc keeps the platform suites.
+        with tempfile.TemporaryDirectory() as empty:
+            self.assertIsNone(policy.platform_doc_references(empty))
+        self.assertTrue(policy.platform_reads_doc('docs/development.md', None))
+
+    def test_docs_evidence_changes_select_platform_suites_end_to_end(self):
+        available = sorted(path.stem for path in (ROOT / 'tests').glob('test_*.py'))
+        for path in ('docs/validation/2026-10-30-de25-physical-memory/README.md', 'docs/de25-linux.md'):
+            with self.subTest(path=path):
+                selected = policy.selected_modules(policy.select_groups([path]), available, [path])
+                self.assertLessEqual(policy.PLATFORM_MODULES, selected)
+        guide = policy.selected_modules(policy.select_groups(['docs/development.md']), available,
+                                        ['docs/development.md'])
+        self.assertFalse(guide & policy.PLATFORM_MODULES)
+
     def test_platform_suites_are_filtered_like_reviewed_groups(self):
         suite = unittest.TestSuite([case('test_nano_cold', fail=True), case('test_new_unassigned')])
         kept, selected, omitted = parent_tests.filter_suite(suite, modules={'test_policy'})

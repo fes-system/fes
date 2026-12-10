@@ -4,7 +4,9 @@ Shared implementation, configuration and unknown inputs remain full-suite. This
 is an explicit integration boundary, not an inferred Python dependency graph.
 Unassigned new test modules always run until their ownership is reviewed.
 """
+import functools
 import os
+import re
 from pathlib import Path, PurePosixPath
 import subprocess
 
@@ -14,6 +16,9 @@ try:
 except ImportError:
     import host_affected
     from affected import documentation as affected_documentation, tamago_fogcast_input
+
+
+DOCS_PATH_LITERAL = re.compile(r'(?<![\w/.-])docs/[\w./-]*[\w/-]')
 
 
 def names(text):
@@ -118,15 +123,46 @@ def platform_modules(paths):
     """PLATFORM_MODULES a change needs: all, unless every path is Tenfoot's.
 
     Top-level guides do not count; their readers are DOCUMENTATION_MODULES.
+    Guides that platform suites read are not guides for this purpose: anything
+    under docs/validation, and any docs path a PLATFORM_MODULES source names.
     """
+    references = platform_doc_references() if paths and any(
+        documentation(path) for path in paths) else frozenset()
     if not paths or any(not under(path, 'sources/FogCast') and
                         not (documentation(path) and not under(path, 'platform') and
-                             not under(path, 'sources'))
+                             not under(path, 'sources') and
+                             not platform_reads_doc(path, references))
                         for path in paths):
         return PLATFORM_MODULES
     if any(not affected_documentation(path) and tamago_fogcast_input(path) for path in paths):
         return TAMAGO_GO_MODULES
     return frozenset()
+
+
+@functools.lru_cache(maxsize=None)
+def platform_doc_references(root=None):
+    """docs/ paths named by PLATFORM_MODULES sources, plus docs/validation.
+
+    Returns None when a suite source cannot be read, so callers fail closed.
+    """
+    root = Path(__file__).resolve().parents[1] if root is None else Path(root)
+    references = {'docs/validation'}
+    for module in PLATFORM_MODULES:
+        try:
+            text = (root / 'tests' / (module + '.py')).read_text(encoding='utf-8')
+        except (OSError, UnicodeDecodeError):
+            return None
+        references.update(match.rstrip('/') for match in DOCS_PATH_LITERAL.findall(text))
+    return frozenset(references)
+
+
+def platform_reads_doc(path, references):
+    """A documentation path that a platform suite reads (directly or as a directory)."""
+    if references is None:
+        return True
+    # A changed directory that contains a referenced doc also counts.
+    return any(under(path, ref) or under(ref, path) for ref in references)
+
 
 # Test modules may supply fixtures to another group. Keep their consumers too.
 # Other current cross-test imports stay within a group or in baseline policy.
