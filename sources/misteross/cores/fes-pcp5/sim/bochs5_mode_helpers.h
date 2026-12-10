@@ -642,6 +642,9 @@ void protected_stack_operand(Oracle &ref,Memory &bus,bool call,MemTransferFault 
             m.writes(step,step.writes.size(),bus); m.state(ref.get_state());
         }
     }
+    // What the program left in memory, then DDR after a flush, before Bochs
+    // runs past the point the RTL stopped at.
+    m.memory_matches(__func__,bus.ram.data(),Example{});
     if (stack_fault) {
         // The faulting stack cannot accept its own same-ring #PF frame. The
         // oracle reports the original fault before its nested delivery faults.
@@ -960,6 +963,7 @@ void run_user_rep_fault(Oracle &ref,Memory &bus) {
         m.state(after);
     }
     check(faults==1 && returns==1,"user REP missed architectural demand paging");
+    m.memory_matches(__func__,bus.ram.data(),Example{});   // what the program left in memory, before and after a flush
 }
 
 void run_inner_nm(Oracle &ref,Memory &bus,bool bad_ss) {
@@ -1009,6 +1013,7 @@ void run_inner_nm(Oracle &ref,Memory &bus,bool bad_ss) {
         m.state(after);
     }
     check(faults==1 && return_faults==unsigned(bad_ss) && returns==1 && (m.reg(REG_EAX)&65535)==0,"user FNINIT retry or FNSTSW result differs");
+    m.memory_matches(__func__,bus.ram.data(),Example{});   // what the program left in memory, before and after a flush
 }
 
 void user_task_gate(Oracle &ref,Memory &bus,unsigned scenario) {
@@ -1160,6 +1165,7 @@ void user_task_gate(Oracle &ref,Memory &bus,unsigned scenario) {
         }
     }
     check(entered==1 && gates==4 && returned==1 && faults==3 && back==1,"user task missed a checkpoint");
+    m.memory_matches(__func__,bus.ram.data(),Example{});   // what the program left in memory, before and after a flush
 }
 
 void protected_extension(Oracle &ref, Memory &bus, bool limit_fault) {

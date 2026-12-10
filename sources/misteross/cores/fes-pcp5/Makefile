@@ -46,10 +46,10 @@ $(OUT)/cache/Vpcp5_cached_exec: $(FP_SOURCES) $(RTL) rtl/pcp5_ram.sv rtl/pcp5_ca
 	$(VERILATOR) $(PCP5_RTL_FLAGS) --cc --exe --build -j $(JOBS) -O2 --top-module pcp5_cached_exec \
 	    --Mdir $(OUT)/cache $(FP_SOURCES) $(RTL) rtl/pcp5_ram.sv rtl/pcp5_cached_exec.sv $(abspath sim/cache_tb.cpp)
 
-$(OUT)/at/Vpcp5_at_memory: $(PAGING_RTL) rtl/pcp5_ram.sv rtl/pcp5_cached_exec.sv rtl/pcp5_at_memory.sv sim/at_memory_tb.cpp Makefile
+$(OUT)/at/Vpcp5_at_memory: $(PAGING_RTL) rtl/pcp5_ram.sv rtl/pcp5_cached_exec.sv rtl/pcp5_at_memory.sv sim/at_memory_peek.vlt sim/at_memory_tb.cpp Makefile
 	mkdir -p $(OUT)/at
 	$(VERILATOR) $(PCP5_RTL_FLAGS) --cc --exe --build -j $(JOBS) -O2 --top-module pcp5_at_memory \
-	    --Mdir $(OUT)/at $(filter %.sv,$^) $(abspath sim/at_memory_tb.cpp)
+	    --Mdir $(OUT)/at $(filter %.vlt,$^) $(filter %.sv,$^) $(abspath sim/at_memory_tb.cpp)
 
 at-fetch-timing: $(OUT)/at-fetch-timing/Vpcp5_at_memory
 	$<
