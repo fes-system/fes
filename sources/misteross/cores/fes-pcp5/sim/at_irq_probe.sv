@@ -7,8 +7,17 @@ module at_irq_probe (
     // peek: the newest copy of a line the program has stored to that a
     // write-back data cache has not yet written to DDR (peek_hit), else 0.
     input wire [27:0] peek_line,
+    // flush: write every modified line back; flushed: none is left outside DDR.
+    input wire flush,
+    output wire flushed,
     output logic peek_hit,
     output logic [127:0] peek_data,
+    // store_event: a CPU store completes, on the bus or (write-back) in its
+    // resident line, at physical line store_line; store_on_bus: one is on the bus.
+    output wire store_event, store_on_bus, write_back,
+    output wire [27:0] store_line,
+    output wire [15:0] store_be,
+    output wire [127:0] store_wdata,
     output wire inta_req, inta_ack, inta_strobe, pic_intr, x87_irq13,
     output wire [7:0] last_vector,
     output wire [7:0] pending_exception,
@@ -78,7 +87,7 @@ module at_irq_probe (
     );
     assign av_demand = cpu.memory.ram.demand_beat;
     pcp5_at_cpu cpu (
-        .clk,.reset,.cpu_reset,.hold,.flush(1'b0),.pair_enable(1'b1),.a20m(1'b0),.intr(manual ? manual_intr : pic_intr),
+        .clk,.reset,.cpu_reset,.hold,.flush,.pair_enable(1'b1),.a20m(1'b0),.intr(manual ? manual_intr : pic_intr),
         .idle(),.inta_req,.inta_ack,.inta_vector(manual ? 8'h08 : vector),.last_vector,.x87_irq13,
         .io_valid,.io_write,.io_port,.io_size,.io_wdata,.io_ready(io_done),.io_rdata,
         .dma_valid,.dma_write,.dma_addr,.dma_wdata,.dma_done,.dma_rdata,
@@ -103,6 +112,14 @@ module at_irq_probe (
     assign pending_exception=cpu.engine.scalar.processor_exception ? cpu.engine.scalar.int_vector : 8'd0;
     assign cr2=cpu.engine.scalar.cr2;
     assign tlb_flush=cpu.tlb_flush;
+    assign flushed=!cpu.memory.ram.WRITE_BACK || (cpu.memory.ram.flushed && cpu.memory.ram.victim_count==0 &&
+                                                 cpu.memory.ram.state==0);
+    assign write_back=cpu.memory.ram.WRITE_BACK;
+    assign store_event=cpu.memory.ram.store_pulse;
+    assign store_on_bus=cpu.memory.ram.store_write;
+    assign store_line=cpu.memory.ram.bus_line;
+    assign store_be=cpu.memory.ram.bus_be;
+    assign store_wdata=cpu.memory.ram.bus_wdata;
     // Write-through caches mark no line modified and hold no victims, so peek_hit stays 0.
     begin : write_back_peek
         localparam int SET_BITS = 13;           // the data cache's sets: 2^14 lines over two ways
