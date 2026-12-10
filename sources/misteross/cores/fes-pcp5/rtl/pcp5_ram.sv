@@ -417,7 +417,7 @@ module pcp5_ram #(
     logic [$clog2(WB_CAP+1)-1:0] waiting_count;
     always_comb begin
         waiting_count = '0;
-        for (int n = 0; n < WB_CAP; n++) waiting_count += waiting[n];
+        for (int n = 0; n < WB_CAP; n++) waiting_count += $bits(waiting_count)'(waiting[n]);
     end
     function automatic logic pending_at(input logic [27:0] line);
         logic at = state == SEND_WRITE && bus_line == line;
