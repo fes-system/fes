@@ -344,6 +344,22 @@ open(dest,'w').write(json.dumps(raw,indent=2,sort_keys=True)+'\n')
 if not serial or raw['target_id']!=os.environ['TARGET_ID']: raise SystemExit(os.environ['SERIAL']+' identity mismatch')
 PY
 python3 "$D/snapshot.py" "http://$API" "$KIT" "$D/out/baseline-before.json" || { fail "before snapshot identity/preflight failed"; echo NOTSTARTED > "$D/verdict"; exit 3; }
+# Check the kit against its recorded baseline before this job changes
+# anything. A stale record (for example a boot_id from before a power cycle or
+# card swap) otherwise shows up only after the package is installed, as a
+# RESTORE_INCOMPLETE that no restore can clear. These are the same before_*
+# checks de25_restore.py applies after the run.
+BEFORE_CHECK_TOOL="$FES_SOURCE/scripts/de25_restore.py"
+[ -f "$BEFORE_CHECK_TOOL" ] || BEFORE_CHECK_TOOL="$ROOT/wt/scripts/de25_restore.py"
+if ! python3 "$BEFORE_CHECK_TOOL" --baseline "$BASE" --before "$D/out/baseline-before.json" \
+    --after "$D/out/baseline-before.json" >"$D/out/baseline-before-verification.json" 2>"$D/logs/baseline-before-verification.log"; then
+  PRE_FAILED=$(jq -r '[(.checks // {}) | to_entries[] | select(.value != true) | .key | select(test("^(before_|native_state_matches_baseline|image_card_receipt)"))] | join(",")' "$D/out/baseline-before-verification.json" 2>/dev/null || true)
+  [ -n "$PRE_FAILED" ] || PRE_FAILED="verifier error: $(tail -n 1 "$D/logs/baseline-before-verification.log" 2>/dev/null | tr -d '\n' | cut -c1-200)"
+  fail "pre-mutation baseline check failed ($PRE_FAILED); no kit change made"
+  printf '\n## KIT D25 RESTORE_INCOMPLETE — %s; BASELINE_MISMATCH before any change: PR %s head %s found the kit off its recorded baseline %s (failed: %s). This job made no change to the kit. Check the kit, then rebase the record or recover the kit before dispatch. Evidence %s\n' "$KIT_ID" "$PR" "$HEAD" "$BASE" "$PRE_FAILED" "$D" >> "$STATUS"
+  CLAIMED=0
+  echo NOTSTARTED > "$D/verdict"; exit 3
+fi
 # Install and activate the exact-head managed software before either smoke.
 SOFTWARE_CLI=(go run ./cmd/fes-software --config "$SWAP_HOME/.config/fogcast/config.toml")
 SW_READY=0
@@ -517,14 +533,63 @@ capture_restored_menu(){
   return 1
 }
 
+restore_failed_checks(){ jq -r '[(.checks // {}) | to_entries[] | select(.value != true) | .key] | join(",")' "$1" 2>/dev/null || true; }
+# One snapshot right after activation can catch the kit still settling (lease
+# held, runtime not idle, bundle not yet active). Re-check only when every
+# failed check is one of those after-state checks; a reboot, image, native
+# state or record mismatch stays blocked at once.
+RESTORE_RECHECK_SECS=${HIL_DE25_RESTORE_RECHECK_SECS:-360}
+RESTORE_RECHECK_INTERVAL=${HIL_DE25_RESTORE_RECHECK_INTERVAL:-15}
+restore_settleable(){
+  local failed=$1 check
+  [ -n "$failed" ] || return 1
+  for check in ${failed//,/ }; do
+    case "$check" in after_ready|after_bundle|after_runtime_idle|after_lease_free) ;; *) return 1 ;; esac
+  done
+}
+restore_recheck(){
+  local failed start n=0 retried=0
+  failed=$(restore_failed_checks "$D/out/restore-verification.json")
+  restore_settleable "$failed" || return 1
+  start=$SECONDS
+  while [ $((SECONDS - start)) -lt "$RESTORE_RECHECK_SECS" ]; do
+    sleep "$RESTORE_RECHECK_INTERVAL"; n=$((n + 1))
+    # Halfway through, repeat this runner's own restore once: Stop, then
+    # reactivate the recorded baseline bundle.
+    if [ "$retried" = 0 ] && [ $((SECONDS - start)) -ge $((RESTORE_RECHECK_SECS / 2)) ]; then
+      retried=1
+      echo "restore re-check: repeating Stop and baseline activation once" | tee -a "$D/logs/driver.log"
+      curl --noproxy '*' -sS --max-time 30 -H 'Content-Type: application/json' -d '{"target":"de25"}' "http://$API/api/v1/session/stop" > "$D/out/stop-recheck.json" 2>/dev/null || true
+      (cd "$FES_SOURCE/sources/FogCast" && GOFLAGS=-mod=readonly timeout 300 "${SOFTWARE_CLI[@]}" --action activate --candidate "$BASE_SW" --requester "lander-hilq-$PR-restore-recheck") >"$D/out/software-restore-recheck.json" 2>"$D/logs/software-restore-recheck.log" || true
+    fi
+    python3 "$D/snapshot.py" "http://$API" "$KIT" "$D/out/baseline-after-recheck.json" >/dev/null 2>&1 || continue
+    if python3 "$RESTORE_TOOL" --baseline "$BASE" --before "$D/out/baseline-before.json" \
+        --after "$D/out/baseline-after-recheck.json" >"$D/out/restore-verification-recheck.json"; then
+      cp "$D/out/restore-verification.json" "$D/out/restore-verification-first.json"
+      cp "$D/out/baseline-after.json" "$D/out/baseline-after-first.json" 2>/dev/null || true
+      mv "$D/out/baseline-after-recheck.json" "$D/out/baseline-after.json"
+      mv "$D/out/restore-verification-recheck.json" "$D/out/restore-verification.json"
+      echo "restore verified on read-only re-check $n after $((SECONDS - start))s (first check failed: $failed)" | tee -a "$D/logs/driver.log"
+      return 0
+    fi
+    failed=$(restore_failed_checks "$D/out/restore-verification-recheck.json")
+    restore_settleable "$failed" || { cp "$D/out/restore-verification-recheck.json" "$D/out/restore-verification.json"; return 1; }
+  done
+  [ ! -s "$D/out/restore-verification-recheck.json" ] || cp "$D/out/restore-verification-recheck.json" "$D/out/restore-verification.json"
+  return 1
+}
+
 # Preserve the claim and the evidence if either restore check fails.
-if ! python3 "$RESTORE_TOOL" --baseline "$BASE" --before "$D/out/baseline-before.json" \
+VERIFIED=0
+if python3 "$RESTORE_TOOL" --baseline "$BASE" --before "$D/out/baseline-before.json" \
   --after "$D/out/baseline-after.json" > "$D/out/restore-verification.json"; then
-  fail "DE25 restore verification failed; ledger remains claimed for operator recovery"
-elif capture_restored_menu; then
-  RESTORE=1
+  VERIFIED=1
 else
-  fail "DE25 restored MENU not verified; ledger remains claimed for operator recovery"
+  fail "DE25 restore verification failed on first check ($(restore_failed_checks "$D/out/restore-verification.json")); re-checking"
+  if restore_recheck; then VERIFIED=1; else fail "DE25 restore verification failed; ledger remains claimed for operator recovery"; fi
+fi
+if [ "$VERIFIED" = 1 ]; then
+  if capture_restored_menu; then RESTORE=1; else fail "DE25 restored MENU not verified; ledger remains claimed for operator recovery"; fi
 fi
 if [ "$RESTORE" = 1 ]; then
   PKG_NAMES=$(for P in "${PKGS[@]}"; do basename "$P"; done | paste -sd, -)
@@ -533,7 +598,9 @@ if [ "$RESTORE" = 1 ]; then
   printf '\n## KIT D25 FREE (baseline verified) — %s; %s; released %s. Evidence %s\n' "$KIT_ID" "$SUM" "$(date -Is)" "$D" >> "$STATUS"
   echo "restore verified; $SERIAL released FREE (baseline verified)" | tee -a "$D/logs/driver.log"
 else
-  printf '\n## KIT D25 RESTORE_INCOMPLETE — PR %s head %s; exact-head runner could not verify restore. Keep %s out of dispatch. Evidence %s\n' "$PR" "$HEAD" "$SERIAL" "$D" >> "$STATUS"
+  RESTORE_FAILED=$(restore_failed_checks "$D/out/restore-verification.json")
+  [ "$VERIFIED" != 1 ] || RESTORE_FAILED="restored MENU not visible"
+  printf '\n## KIT D25 RESTORE_INCOMPLETE — PR %s head %s; exact-head runner could not verify restore (failed: %s). Keep %s out of dispatch. Evidence %s\n' "$PR" "$HEAD" "${RESTORE_FAILED:-no verification result}" "$SERIAL" "$D" >> "$STATUS"
 fi
 if [ "$RESTORE" = 1 ] && [ "$PASS" = 1 ]; then echo PASS > "$D/verdict"; exit 0; fi
 echo FAIL > "$D/verdict"; exit 1

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -201,6 +203,122 @@ class De25CoreRestoreTests(unittest.TestCase):
         self.assertNotIn("KIT D25 FREE (baseline verified)", ledger)
         self.assertNotIn("OCR", log)
         self.assertEqual(verdict, "FAIL\n")
+
+
+NATIVE = "boot_id=boot-1\nkernel=6.1\nmac=02:69:84:5a:00:43\nmounts\n"
+NATIVE_SHA = hashlib.sha256(NATIVE.encode()).hexdigest()
+BASELINE = {
+    "schema": 1, "kit_id": "de25-j8g", "serial": "TRWU8J8G", "target_id": "target", "image_sha256": "image",
+    "kit_sw": "bundle", "boot_id": "boot-1", "baseline_state_sha256": NATIVE_SHA,
+}
+PRECHECK_MARKER = "# Check the kit against its recorded baseline"
+
+
+def kit_state(*, lease: str = "free", boot_id: str = "boot-1", bundle: str = "bundle") -> dict:
+    return {
+        "kit": "de25-j8g", "serial": "TRWU8J8G", "target_id": "target", "boot_id": boot_id,
+        "host_health": {"target": {"artifacts": {"image_sha256": "image"}, "software": {"active_bundle": bundle}}},
+        "agent_health": {"ready": True}, "agent_status": {"state": "idle"}, "lease": {"state": lease},
+        "native_readonly": NATIVE, "native_sha256": NATIVE_SHA,
+    }
+
+
+class De25RestoreRecheckTests(unittest.TestCase):
+    """Run the real verifier against snapshot sequences a settling kit produces."""
+
+    def run_segment(self, segment: str, before: dict, afters: list[dict]) -> tuple[subprocess.CompletedProcess[str], str, str, str]:
+        with tempfile.TemporaryDirectory(prefix="fes-de25-recheck-") as temporary:
+            run_dir = Path(temporary)
+            for sub in ("out", "logs", "seq", "source/scripts", "source/sources/FogCast"):
+                (run_dir / sub).mkdir(parents=True)
+            shutil.copy(ROOT / "scripts/de25_restore.py", run_dir / "source/scripts/de25_restore.py")
+            (run_dir / "baseline.json").write_text(json.dumps(BASELINE))
+            (run_dir / "out/baseline-before.json").write_text(json.dumps(before))
+            if afters:
+                (run_dir / "out/baseline-after.json").write_text(json.dumps(afters[0]))
+            for index, state in enumerate(afters[1:]):
+                (run_dir / f"seq/{index:03d}.json").write_text(json.dumps(state))
+            # Each snapshot takes the next queued state; the last one repeats.
+            (run_dir / "snapshot.py").write_text(
+                "import pathlib, shutil, sys\n"
+                f"queue = sorted(pathlib.Path({str(run_dir / 'seq')!r}).glob('*.json'))\n"
+                "if not queue: sys.exit(1)\n"
+                "shutil.copy(queue[0], sys.argv[3])\n"
+                "if len(queue) > 1: queue[0].unlink()\n"
+            )
+            status = run_dir / "kit-status.md"
+            status.write_text("## KIT D25 IN USE (de25-j8g) — owner HILQ, PR 2246\n")
+            harness = "\n".join((
+                "set -euo pipefail",
+                f'D={run_dir}', f'STATUS={status}', f'FES_SOURCE={run_dir}/source', f'ROOT={run_dir}',
+                f'BASE={run_dir}/baseline.json', "PR=2246", "HEAD=0123456789abcdef", "API=127.0.0.1:1",
+                "BASE_SW=bundle", "SOFTWARE_CLI=(true)", "PASS=1", "RESTORE=0", "CLAIMED=1",
+                "PKGS=(/tmp/test.fcore)", "PKG_SHAS=(deadbeef)",
+                'fail() { printf "%s\\n" "$*" >> "$D/logs/driver.log"; }',
+                'curl() { echo curl >> "$D/logs/calls.log"; }',
+                'sleep() { :; }',
+                'timeout() { shift 3; "$@"; }',
+                'ffmpeg() { echo frame > "${@: -1}"; }',
+                'tesseract() { printf "Home\\n\\n= FES\\n"; }',
+                segment,
+                'echo "CLAIMED=$CLAIMED"',
+            ))
+            environment = dict(os.environ, HIL_DE25_RESTORE_RECHECK_SECS="4", HIL_DE25_RESTORE_RECHECK_INTERVAL="1")
+            result = subprocess.run(["bash", "-c", harness], capture_output=True, text=True, env=environment, timeout=60)
+            log = (run_dir / "logs/driver.log").read_text() if (run_dir / "logs/driver.log").exists() else ""
+            verdict = (run_dir / "verdict").read_text() if (run_dir / "verdict").exists() else ""
+            return result, status.read_text(), log, verdict
+
+    def epilogue(self) -> str:
+        source = DRIVER.read_text()
+        return source[source.index(RESTORE_MARKER):]
+
+    def precheck(self) -> str:
+        source = DRIVER.read_text()
+        start = source.index(PRECHECK_MARKER)
+        return source[start:source.index("\nfi\n", start) + 4]
+
+    def test_settling_lease_is_rechecked_and_released(self) -> None:
+        # The SA2 and ZX81 runs: the first snapshot still saw a held lease.
+        result, ledger, log, verdict = self.run_segment(
+            self.epilogue(), kit_state(), [kit_state(lease="held"), kit_state(lease="held"), kit_state()])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("KIT D25 FREE (baseline verified)", ledger)
+        self.assertNotIn("RESTORE_INCOMPLETE", ledger)
+        self.assertIn("restore verified on read-only re-check", log)
+        self.assertEqual(verdict, "PASS\n")
+
+    def test_lease_that_never_frees_stays_blocked_with_reason(self) -> None:
+        result, ledger, log, verdict = self.run_segment(
+            self.epilogue(), kit_state(), [kit_state(lease="held"), kit_state(lease="held")])
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("KIT D25 RESTORE_INCOMPLETE", ledger)
+        self.assertIn("failed: after_lease_free", ledger)
+        self.assertIn("repeating Stop and baseline activation once", log)
+        self.assertEqual(verdict, "FAIL\n")
+
+    def test_reboot_is_not_rechecked(self) -> None:
+        result, ledger, log, verdict = self.run_segment(
+            self.epilogue(), kit_state(), [kit_state(boot_id="boot-2"), kit_state()])
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("failed: after_boot_id", ledger)
+        self.assertNotIn("re-check ", log)
+        self.assertEqual(verdict, "FAIL\n")
+
+    def test_stale_record_refuses_before_any_change(self) -> None:
+        # The 2026-12-03 case: the record held a boot_id from before a cold boot.
+        result, ledger, log, verdict = self.run_segment(self.precheck(), kit_state(boot_id="boot-2"), [])
+        self.assertEqual(result.returncode, 3)
+        self.assertIn("BASELINE_MISMATCH before any change", ledger)
+        self.assertIn("failed: before_boot_id", ledger)
+        self.assertNotIn("FREE (baseline verified)", ledger)
+        self.assertEqual(verdict, "NOTSTARTED\n")
+
+    def test_matching_kit_passes_precheck(self) -> None:
+        result, ledger, log, verdict = self.run_segment(self.precheck(), kit_state(), [])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("CLAIMED=1", result.stdout)
+        self.assertNotIn("BASELINE_MISMATCH", ledger)
 
 
 if __name__ == "__main__":
