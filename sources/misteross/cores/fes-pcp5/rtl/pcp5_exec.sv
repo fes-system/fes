@@ -303,8 +303,7 @@ module pcp5_exec #(
     assign queue_unanswered = queue_head && fp_mem_valid && !mem_late_ready && head_class.load;
 
     // FXCH pairs in V behind FLD m32real, m64real or ST(i), real arithmetic
-    // and compares, FCHS and FABS, as on the Pentium, and only when an x87
-    // instruction follows it; otherwise it takes its own clock. The two leave the head
+    // and compares, FCHS and FABS, as on the Pentium. The two leave the head
     // together when the packet already holds the FXCH and both of its
     // registers will be full. An instruction that turns out to hold younger
     // issue runs alone, and fetch returns to its FXCH on the next clock.
@@ -319,13 +318,13 @@ module pcp5_exec #(
             default: return 0;
         endcase
     endfunction
-    wire [23:0] after_x87 = 24'(insn_bytes >> {fp_geometry.length,3'b000});
+    wire [15:0] after_x87 = 16'(insn_bytes >> {fp_geometry.length,3'b000});
     wire [2:0] fxch_index = after_x87[10:8];
     wire [2:0] fxch_other = entered_top + fxch_index;
     wire fold = !wide_operand_active && !fp_geometry.cw_prefix && !bounded_x87 && !eflags[16] &&
                 head_class.eligible && pairs_with_fxch(insn_bytes[7:0],insn_bytes[15:8]) &&
-                after_x87[7:0] == 8'hd9 && after_x87[15:11] == 5'b11001 && after_x87[23:19] == 5'b11011 &&
-                fcount >= {1'b0,fp_geometry.length} + 5'd3 &&
+                after_x87[7:0] == 8'hd9 && after_x87[15:11] == 5'b11001 &&
+                fcount >= {1'b0,fp_geometry.length} + 5'd2 &&
                 entered_valid[entered_top] && entered_valid[fxch_other];
     wire fold_leaving = fold && (fp_handshake || queue_enter);
     wire unit_issue = fp_handshake || issue_queued;
