@@ -1079,7 +1079,6 @@ def record_wet_profile(record):
         return False
     selected = {
         WET_WIP_KEY: WET_WIP_PROFILE, 'seed': WET_WIP_SEED, 'cpu_clock_hz': 200_000_000,
-        'optimization_technique': WET_OPTIMIZATION_TECHNIQUE,
         'dreamcast_hps_io_compatibility': wet_hps_compat.POLICY,
         'holly_clock_hz': 100_000_000, 'dreamcast_aica_wet_dsp': 'experimental-g2-wet-v1',
         'dreamcast_aica_wave_service': 'experimental-open-dma-v1',
@@ -1096,6 +1095,8 @@ def record_wet_profile(record):
         build.holly_gouraud.OUTPUT_KEY: build.holly_gouraud.SAMPLER_SHA256,
         'linux_dma': True,
     }
+    if 'optimization_technique' in p:
+        selected['optimization_technique'] = WET_OPTIMIZATION_TECHNIQUE
     require(all(type(p.get(key)) is type(value) and p.get(key) == value for key, value in selected.items()),
             'unknown fixed wet WIP profile inputs')
     return True
@@ -1144,7 +1145,7 @@ def require_wet_admission(record, timing, payload, *, wip, live_video):
     wet_hps_compat.verify_payload(seal.get('hps_io_compatibility'), encode_build_record(record), payload)
 
 
-def verify_audio_sources(project, source_inputs):
+def verify_audio_sources(project, source_inputs, *, wet_parameters=None):
     require(isinstance(source_inputs, dict), 'missing captured audio source map')
     compiled_sources = {name: source_inputs.get(src) for name, src in AICA_AUDIO_INPUTS.items()}
     for name, digest in compiled_sources.items():
@@ -1158,6 +1159,12 @@ def verify_audio_sources(project, source_inputs):
     assignments = re.findall(r'^[ \t]*set_global_assignment[ \t]+-name[ \t]+(\S+)[ \t]+'
                              r'(?:"([^"\n]+)"|([^ \t\n]+))(?=[ \t\n]|$)', qsf, re.M)
     assignments = [(kind, quoted or bare) for kind, quoted, bare in assignments]
+    if wet_parameters is not None:
+        # The first wet fits used the synthesis default. Bind each record to
+        # its own compiled QSF so a missing or added override fails review.
+        expected = [WET_OPTIMIZATION_TECHNIQUE] if 'optimization_technique' in wet_parameters else []
+        require([value for kind, value in assignments if kind == 'OPTIMIZATION_TECHNIQUE'] == expected,
+                'wet synthesis technique differs from the build record')
     require([value for kind, value in assignments if kind == 'TOP_LEVEL_ENTITY'] == ['golden_top'],
             'audio top-level entity changed')
     for compiled, kind in AICA_AUDIO_QSF.items():
@@ -1264,7 +1271,8 @@ def bindings(directory):
     if aica_sdram:
         binding['sdram_constraints_sha256'] = a.sha(project / 'dreamcast/aica-sdram.sdc')
     if aica_audio:
-        binding['audio_sources_sha256'] = verify_audio_sources(project, inputs)
+        binding['audio_sources_sha256'] = verify_audio_sources(
+            project, inputs, wet_parameters=record['parameters'] if wet else None)
     if wet:
         binding[WET_WIP_KEY] = WET_WIP_PROFILE
     return binding

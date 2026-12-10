@@ -424,7 +424,21 @@ class DreamcastSdramSignoffTests(unittest.TestCase):
             pin_rows = ''.join(f'set_location_assignment PIN_{pin} -to {port}\n'
                                f'set_instance_assignment -name IO_STANDARD "3.3-V LVCMOS" -to {port}\n'
                                for port, pin in signoff.audio.PINS.items())
-            qsf.write_text(assignments + pin_rows)
+            wet_area = {'optimization_technique': 'AREA'}
+            base_qsf = assignments + pin_rows
+            area_line = 'set_global_assignment -name OPTIMIZATION_TECHNIQUE AREA\n'
+            for parameters, suffix, matches in (({}, '', True), (wet_area, area_line, True),
+                                                (wet_area, '', False), ({}, area_line, False),
+                                                (wet_area, area_line * 2, False),
+                                                (wet_area, area_line.replace('AREA', 'SPEED'), False)):
+                with self.subTest(parameters=parameters, suffix=suffix):
+                    qsf.write_text(base_qsf + suffix)
+                    if matches:
+                        signoff.verify_audio_sources(project, captured, wet_parameters=parameters)
+                    else:
+                        with self.assertRaisesRegex(BuildError, 'synthesis technique differs'):
+                            signoff.verify_audio_sources(project, captured, wet_parameters=parameters)
+            qsf.write_text(base_qsf)
             # Other derived wrapper hashes are validated with real staged
             # files in the generator preflight. Use tiny bytes for tampering
             # controls without a dependency on the locked vendor archive.

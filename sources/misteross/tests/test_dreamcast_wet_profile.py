@@ -105,6 +105,9 @@ class DreamcastWetProfileTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no fitted package admission"):
             managed.package_manifest(request, None, wip=True, live_video=True)
         self.assertTrue(managed.signoff.record_audio(fixed))
+        original = dict(fixed["parameters"])
+        del original["optimization_technique"]
+        self.assertTrue(managed.signoff.record_audio(fixed | {"parameters": original}))
         for key in (managed.WET_WIP_KEY, "seed", "optimization_technique", "sh4_mmu_cam_storage",
                     "dreamcast_audio", "linux_dma"):
             changed = fixed | {"parameters": fixed["parameters"] | {key: "unexpected"}}
