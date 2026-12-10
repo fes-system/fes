@@ -126,8 +126,10 @@ module pcp5_at_memory #(
     logic ram_store_pending, ram_store_taken;
     logic [1:0][27:0] held_lines;
     logic detached_store;
-    localparam int WB_CAP = 2;
-    localparam bit WB_COMBINE = 0;
+    // Four stores in the write buffer, merging same-line stores: more than the P5's two,
+    // for DE25's dearer DDR writes.
+    localparam int WB_CAP = 4;
+    localparam bit WB_COMBINE = 1;
     logic [WB_CAP:0] acked_pending;
     logic [WB_CAP:0][27:0] acked_line;
     function automatic logic at_code(input logic [27:0] line);

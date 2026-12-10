@@ -1109,17 +1109,22 @@ void paged_packet_push_pairs() {
     check(retired_at[7]>retired_at[6] && retired_at[9]==retired_at[8],"POPs from one line did not retire as expected");
 }
 
-// The write buffer holds two stores, counting the one on the bus, as the
-// P5's two write buffers do: while the first is held there, the second is
-// acknowledged and the third waits. They reach DDR in program order.
-void paged_packet_two_buffered_stores() {
+// The write buffer holds four stores, counting the one on the bus (the P5
+// has two; faster than P5 is allowed), and a store to the line of the
+// youngest waiting store merges into it: while the first is held there,
+// the next four are acknowledged, one of them merged, and the sixth waits.
+// They reach DDR in program order, the merged pair as one write.
+void paged_packet_buffered_and_combined_stores() {
     Guest m({0x0f,0x01,0x16,0,2,0x0f,0x20,0xc0,0x0c,1,0x0f,0x22,0xc0,
              0x66,0xea,0,1,0,0,8,0});
     constexpr unsigned start=0x3000;
     paged_packet_entry(m,start);
     m.put(start,{0xc7,0x05,0x80,0x70,0,0,1,0,0,0,              // MOV dword [7080h],1
                  0xc7,0x05,0x00,0x71,0,0,2,0,0,0,              // MOV dword [7100h],2
-                 0xc7,0x05,0x80,0x71,0,0,3,0,0,0,              // MOV dword [7180h],3
+                 0xc7,0x05,0x04,0x71,0,0,3,0,0,0,              // MOV dword [7104h],3: merges
+                 0xc7,0x05,0x80,0x71,0,0,4,0,0,0,              // MOV dword [7180h],4
+                 0xc7,0x05,0x00,0x72,0,0,5,0,0,0,              // MOV dword [7200h],5
+                 0xc7,0x05,0x80,0x72,0,0,6,0,0,0,              // MOV dword [7280h],6: waits
                  0x41,0xf4});                                  // INC ECX; HLT (diagnostic stop)
     m.until([&]{return m.cpu.pc==start;});
     const auto events=m.bus.size();
@@ -1129,18 +1134,19 @@ void paged_packet_two_buffered_stores() {
         m.tick();
         retired+=m.cpu.retire_count;
     } while (!(m.cpu.av_write && m.cpu.av_wait));
-    for (unsigned i=0;i<12;++i) {
+    for (unsigned i=0;i<24;++i) {
         m.tick();
         retired+=m.cpu.retire_count;
     }
-    check(retired==2 && m.cpu.pc==start+20,"the write buffer did not hold exactly two stores");
+    check(retired==5 && m.cpu.pc==start+50,"the write buffer did not hold exactly four stores and one merge");
     m.block_writes=false;
     m.until([&]{return bool(m.cpu.stopped);});
-    for (unsigned i=0;i<20;++i) m.tick();   // the guest stops with stores still buffered
+    for (unsigned i=0;i<30;++i) m.tick();   // the guest stops with stores still buffered
     std::vector<unsigned> order;
     for (auto e=m.bus.begin()+events; e!=m.bus.end(); ++e) if (e->write) order.push_back(e->address);
-    check(order==std::vector<unsigned>{0x7080,0x7100,0x7180} && m.dword(0x7080)==1 && m.dword(0x7100)==2 &&
-          m.dword(0x7180)==3 && m.reg(1)==1,"buffered stores left out of order or lost");
+    check(order==std::vector<unsigned>{0x7080,0x7100,0x7180,0x7200,0x7280} && m.dword(0x7080)==1 &&
+          m.dword(0x7100)==2 && m.dword(0x7104)==3 && m.dword(0x7180)==4 && m.dword(0x7200)==5 &&
+          m.dword(0x7280)==6 && m.reg(1)==1,"buffered stores left out of order, unmerged or lost");
 }
 
 // Stores are acknowledged while a refill is still filling its group, and
@@ -3680,7 +3686,7 @@ int main() {
             paged_packet_alias_write(split);
         }
         paged_packet_store_then_load();
-        paged_packet_two_buffered_stores();
+        paged_packet_buffered_and_combined_stores();
         paged_packet_stores_beside_refill();
         paged_packet_load_behind_buffered_store();
         paged_packet_load_beside_buffered_store(false);
