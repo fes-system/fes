@@ -465,7 +465,8 @@ the runtime, agent and launcher are running.
 Only the main catalog is restored. Configuration, library settings, favorites,
 history, package files and media-cache remain current. Checkpoints and retained
 catalogs live beneath the software control directory's `catalog-transitions/`.
-After a successful catalog transition, the supervisor keeps the three newest
+After every catalog transition, successful or not (including a failed `Apply`
+or `Recover`), the supervisor keeps the three newest
 transitions by journal sequence, the pending operation and unreleased completion,
 and the bounded rollback/readability records for the current and previous
 selections. A record is associated with a selection by `Source`, the bundle
@@ -483,9 +484,22 @@ its supported schema directly. Other transition directories, including their
 `rollback-retain/` and `recovery-retain/` data, are retired only after being
 atomically moved outside the journal. A pruning error is logged and does not
 fail activation. Existing snapshots on a kit, including CBL, are first
-eligible for pruning after the next successful catalog transition with this
-supervisor installed. The retained catalogs are not automatically merged into
-a later catalog. Offline helper commands require the host to be stopped and are
+eligible for pruning after the next catalog transition, successful or not,
+with this supervisor installed. The retained catalogs are not automatically
+merged into a later catalog.
+
+Every checkpoint is a full copy of the live catalog (about 178 MB on CBL), and
+the data partition is small. Before it writes a journal record, copies a
+checkpoint, or stages a restore, the supervisor checks the free space on that
+partition against the live catalog size plus a 64 MiB margin. If it is short,
+it applies the retention above and checks again. If it is still short, the
+transition fails early with `insufficient space for catalog checkpoint: need N
+bytes free, have M after pruning old catalog transitions`, before the
+checkpoint, any restore, or any slot change. The journal record is already
+durable, so the normal recovery path restores nothing and keeps the running
+software. Snapshots needed for rollback are never pruned to make room. A
+partition that is full of rollback evidence therefore refuses activation
+instead of discarding it. Offline helper commands require the host to be stopped and are
 not an online backup API.
 
 The transition hook is part of the OS-owned supervisor. A userspace bundle alone

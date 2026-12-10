@@ -23,6 +23,21 @@ import (
 const catalogRecordLimit = 64 << 10
 const catalogTransitionRetention = 3
 
+// catalogSpaceMargin is the headroom kept free beyond the bytes a catalog copy
+// needs. The kit data partition is small (about 5.8 GB) and each checkpoint is
+// a full copy of the live catalog (about 178 MB), so an activation that starts
+// with less than one copy plus this margin free is refused before it mutates
+// anything instead of failing halfway with ENOSPC.
+const catalogSpaceMargin = 64 << 20
+
+// catalogJournalMinimum is the free space needed to write the small operation
+// journal record that every Apply and Recover depends on.
+const catalogJournalMinimum = 1 << 20
+
+// ErrInsufficientSpace reports that the kit data partition cannot hold the
+// catalog copy an operation needs, even after retention pruning.
+var ErrInsufficientSpace = errors.New("insufficient space")
+
 // CatalogTransitions uses the existing software worker lock. The caller must
 // positively verify hostRoot as persistent FESDATA3 storage before opening it,
 // and call Apply/Recover only after the controller has stopped the whole group.
@@ -37,6 +52,9 @@ type CatalogTransitions struct {
 	// command is instance-local injection for filesystem/journal tests.
 	command   func(context.Context, string, []string) (catalogImage, error)
 	removeAll func(string) error
+	// freeBytes reports the bytes available to unprivileged writers on the
+	// filesystem holding path. Nil uses statfs; tests inject a fake.
+	freeBytes func(string) (uint64, error)
 }
 
 type catalogDirectory struct {
@@ -533,6 +551,70 @@ func (m *CatalogTransitions) prune() error {
 	return nil
 }
 
+func catalogFreeBytes(path string) (uint64, error) {
+	var st syscall.Statfs_t
+	if err := syscall.Statfs(path, &st); err != nil {
+		return 0, err
+	}
+	return uint64(st.Bavail) * uint64(st.Bsize), nil
+}
+
+// liveCatalogSize is the size of the live catalog database plus its WAL, the
+// most a checkpoint or retained copy of it can occupy. Absent files count as 0.
+func (m *CatalogTransitions) liveCatalogSize() (int64, error) {
+	var total int64
+	for _, path := range []string{m.database, m.database + "-wal"} {
+		info, err := os.Lstat(path)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return 0, err
+		}
+		total += info.Size()
+	}
+	return total, nil
+}
+
+// ensureFree makes sure the journal filesystem has at least need bytes free.
+// When it is short it applies the normal retention pruning, which never
+// removes a snapshot needed for rollback, and checks again. If it is still
+// short it fails with ErrInsufficientSpace without touching any state.
+func (m *CatalogTransitions) ensureFree(need int64, what string) error {
+	free := m.freeBytes
+	if free == nil {
+		free = catalogFreeBytes
+	}
+	avail, err := free(m.root)
+	if err != nil {
+		return err
+	}
+	if need < 0 || uint64(need) <= avail {
+		return nil
+	}
+	if err := m.prune(); err != nil {
+		log.Printf("software catalog transition retention before %s: %v", what, err)
+	}
+	avail, err = free(m.root)
+	if err != nil {
+		return err
+	}
+	if uint64(need) <= avail {
+		return nil
+	}
+	return fmt.Errorf("%w for %s: need %d bytes free, have %d after pruning old catalog transitions", ErrInsufficientSpace, what, need, avail)
+}
+
+// ensureCopySpace requires room for copies bytes of existing data in addition
+// to the live catalog size (which a retained copy or snapshot can duplicate).
+func (m *CatalogTransitions) ensureCopySpace(extra int64, what string) error {
+	live, err := m.liveCatalogSize()
+	if err != nil {
+		return err
+	}
+	return m.ensureFree(live+extra+catalogSpaceMargin, what)
+}
+
 func (m *CatalogTransitions) pruneBestEffort() {
 	if err := m.prune(); err != nil {
 		log.Printf("software catalog transition retention: %v", err)
@@ -543,7 +625,15 @@ func (m *CatalogTransitions) pruneBestEffort() {
 // receives its prior snapshot only when the live schema is newer. Unknown
 // legacy targets are attempted with the protected live catalog; startup must
 // reject one that cannot reopen it, after which Recover restores this operation.
-func (m *CatalogTransitions) Apply(ctx context.Context, op Operation, source string) error {
+func (m *CatalogTransitions) Apply(ctx context.Context, op Operation, source string) (err error) {
+	// A failed activation still applies retention. Otherwise a full partition
+	// stays full: the success-only prune never runs and every later activation
+	// fails the same way.
+	defer func() {
+		if err != nil {
+			m.pruneBestEffort()
+		}
+	}()
 	if err := m.check(op, "applying"); err != nil {
 		return err
 	}
@@ -567,6 +657,9 @@ func (m *CatalogTransitions) Apply(ctx context.Context, op Operation, source str
 		}
 		record = catalogRecord{Version: 1, Sequence: sequence + 1, Request: op.Request, Previous: op.Previous, Source: source,
 			HostRoot: m.hostRoot, Directories: m.identities, Helper: m.helper, Phase: "preparing"}
+		if err := m.ensureFree(catalogJournalMinimum, "catalog journal record"); err != nil {
+			return err
+		}
 		if err := m.write(record, op, "applying"); err != nil {
 			return err
 		}
@@ -590,6 +683,12 @@ func (m *CatalogTransitions) Apply(ctx context.Context, op Operation, source str
 		// An interrupted checkpoint never authorizes candidate startup. The
 		// helper publishes exclusively; a preparation interrupted before its
 		// journal update is recovered without authorizing candidate startup.
+		// The checkpoint is a full copy of the live catalog: refuse before
+		// copying when it cannot fit. The preparing record is already durable,
+		// so Recover handles this failure like any interrupted preparation.
+		if err := m.ensureCopySpace(0, "catalog checkpoint"); err != nil {
+			return err
+		}
 		before, err := m.run(ctx, record.Helper, "checkpoint", "--database", m.database, "--snapshot", m.snapshot(op.ID))
 		if err != nil {
 			return err
@@ -653,6 +752,10 @@ func (m *CatalogTransitions) Apply(ctx context.Context, op Operation, source str
 		if err := m.check(op, "applying"); err != nil {
 			return err
 		}
+		// The restore retains the displaced live catalog and stages the snapshot.
+		if err := m.ensureCopySpace(target.Before.Size, "catalog rollback restore"); err != nil {
+			return err
+		}
 		if _, err := m.run(ctx, record.Helper, "restore", "--database", m.database, "--snapshot", m.snapshot(record.Target), "--retain", filepath.Join(m.opRoot(op.ID), "rollback-retain"), "--expected-current-schema", fmt.Sprint(record.Before.Schema)); err != nil {
 			return err
 		}
@@ -668,7 +771,13 @@ func (m *CatalogTransitions) Apply(ctx context.Context, op Operation, source str
 // Recover restores this operation's own pre-activation catalog, including when
 // the failed candidate was itself a return to an older baseline. The helper
 // retains the displaced catalog and rejects a replay after unrelated writes.
-func (m *CatalogTransitions) Recover(ctx context.Context, op Operation, target string) error {
+func (m *CatalogTransitions) Recover(ctx context.Context, op Operation, target string) (err error) {
+	// A failed recovery also applies retention, for the same reason as Apply.
+	defer func() {
+		if err != nil {
+			m.pruneBestEffort()
+		}
+	}()
 	if err := m.check(op, "recovering"); err != nil {
 		return err
 	}
@@ -706,6 +815,12 @@ func (m *CatalogTransitions) Recover(ctx context.Context, op Operation, target s
 		return nil
 	}
 	if record.Phase != "recovering" {
+		// The restore retains the displaced catalog and stages the snapshot.
+		// Fail before the journal moves to recovering if the copies cannot fit.
+		// A replay of an already started restore is not blocked by this check.
+		if err := m.ensureCopySpace(record.Before.Size, "catalog recovery restore"); err != nil {
+			return err
+		}
 		current, err := m.run(ctx, record.Helper, "inspect", "--database", m.database)
 		if err != nil {
 			return err
