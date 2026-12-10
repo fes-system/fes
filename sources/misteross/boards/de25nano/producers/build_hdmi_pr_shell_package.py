@@ -25,7 +25,7 @@ from boards.de25nano.package.export_core_package import (
 )
 from boards.de25nano.producers import build_menu_package as common
 from boards.de25nano.producers import build_zx81_package as zx81_pkg
-from scripts.fes_build_common import AuthenticatedTool, BuildError
+from scripts.fes_build_common import AuthenticatedTool, BuildError, _require_clean_source as require_clean_source
 from scripts.quartus_tools import quartus_lease
 from scripts.input_identity import with_identities
 
@@ -137,7 +137,9 @@ def control_build_id_for(build_id: str) -> str:
 
 
 def _require_clean_source(root, *, identity_version=2, pinned_inputs=(RECIPE, ABI)):
-    return common._require_clean_source(Path(root), identity_version=identity_version, pinned_inputs=pinned_inputs)
+    if tuple(pinned_inputs) != (RECIPE, ABI):
+        raise BuildError('DE25 HDMI+PR shell requires its pinned recipe and ABI inputs')
+    return require_clean_source(Path(root), identity_version=identity_version, pinned_inputs=pinned_inputs)
 
 
 def _authenticate_tools(root, *, cache_root=None):
