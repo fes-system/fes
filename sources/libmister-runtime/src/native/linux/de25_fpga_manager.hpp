@@ -16,7 +16,8 @@ namespace mister { namespace native {
 // A window machine's allocated profile also carries the window child, the
 // owner's sign that the bitstream has the fes.fabric.de25-hps-window block.
 enum class De25OverlayProfile {
-    firmware_only, allocated_scanout, allocated_scanout_window, static_expansion_base, static_expansion_persona
+    firmware_only, allocated_scanout, allocated_scanout_window,
+    static_expansion_base, static_expansion_persona, persistent_hdmi_pr_base
 };
 std::vector<unsigned char> De25ProgrammingOverlay(
     De25OverlayProfile = De25OverlayProfile::firmware_only);
@@ -27,6 +28,12 @@ class Mmio;
 struct De25StaticSelection {
     std::string base_sha256, persona_sha256, control_build_id;
     std::uint32_t persona_id = 0;
+};
+struct De25TwoTierStatus {
+    bool persistent_shell_active = false;
+    std::string base_sha256, control_build_id;
+    std::uint32_t persona_id = 0;
+    std::uint64_t hot_swap_count = 0;
 };
 
 #if defined(MISTER_RUNTIME_TESTING)
@@ -86,7 +93,17 @@ public:
     NativeResult ProgramStatic(const Artifact& base, const Artifact& persona,
                                const De25StaticSelection&, Mmio& startup_registers,
                                std::uint64_t absolute_deadline_ms);
+    NativeResult ProgramTwoTierSlot(const Artifact& base, const Artifact& persona,
+                                    const De25StaticSelection&, Mmio& startup_registers,
+                                    std::uint64_t absolute_deadline_ms);
 #endif
+    // Two-tier runtime path: keeps persistent HDMI+PR shell resident across PR
+    // slot hot-swaps, while allowing ReleaseConfiguration/Program to tear down
+    // cleanly for full-FPGA exceptions (e.g. Dreamcast).
+    NativeResult ProgramTwoTierSlot(const Artifact& base, const Artifact& persona,
+                                    const De25StaticSelection&,
+                                    std::uint64_t absolute_deadline_ms);
+    De25TwoTierStatus TwoTierStatus() const;
     NativeResult ReleaseConfiguration(std::uint64_t) override;
     Error ReleaseHpsDdrPorts(std::uint64_t) override;
     bool BootHpsDdrLayout() override { return false; }

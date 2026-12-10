@@ -1,7 +1,7 @@
 """Expand selected core families into independent, complete simulation jobs.
 
-Two tiers: pull requests, the merge queue and pushes to main run the "smoke"
-tier, where the slow families run a short boot/frames target instead of their
+Two tiers: pull requests and the merge queue run the "smoke" tier (pushes to
+main plan no simulations; see affected.py --no-simulations), where the slow families run a short boot/frames target instead of their
 full suite. Manual runs and the nightly regression run the "full" tier, so
 full sims (including the coleco -oss board twins) run nightly only.
 """

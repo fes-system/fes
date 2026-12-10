@@ -9,3 +9,5 @@ sources/misteross/cores/fes-pc386/sim/freedos-patches/*.patch -whitespace -text
 # Quartus writes these PLL IPs with trailing spaces; their reviewed digests
 # (model_clocks.py pll_ip_sha256) pin the exact bytes ip-deploy produced.
 sources/misteross/boards/de25nano/ramtest_managed/*.ip -whitespace
+# Locked Terasic TF-A unified diff preserves upstream tab-indented context lines.
+image/de25-nano/pr-isolation-fix/*.patch -whitespace

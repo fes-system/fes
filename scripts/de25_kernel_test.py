@@ -25,6 +25,9 @@ STATIC_CASES = frozenset((
     "owner_static_rejects_malformed_base_before_programming",
     "owner_static_rejects_invalid_persona_before_programming",
     "owner_static_failed_guard_never_admits_allocation",
+    "owner_persistent_shell_arms_guard_and_allows_live_hdmi_hotswap",
+    "owner_persistent_shell_blocks_hotswap_while_window_leased",
+    "owner_persistent_shell_tier2_transition_requires_hdmi_drain",
 ))
 DISABLED_CASE = "owner_static_disabled_refuses_base_before_programming"
 REQUIRED_CASES = frozenset((

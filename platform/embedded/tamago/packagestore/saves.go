@@ -14,6 +14,7 @@ import (
 
 	"github.com/fes-system/fes/platform/embedded/tamago/atapaged"
 	"github.com/fes-system/fes/platform/embedded/tamago/block"
+	"github.com/fes-system/fes/platform/embedded/tamago/ext4"
 	"github.com/fes-system/fes/platform/embedded/tamago/fat"
 )
 
@@ -302,7 +303,7 @@ func (s *Store) writeSaveFile(ctx context.Context, name string, data []byte) err
 		if observed := s.observe(); observed != nil {
 			return errors.Join(err, observed)
 		}
-		if !preferenceRefusal(err, block.ErrReadOnly, fat.ErrCapacity, fat.ErrNoSpace, fs.ErrPermission) {
+		if !preferenceRefusal(err, block.ErrReadOnly, fat.ErrCapacity, fat.ErrNoSpace, ext4.ErrNoSpace, fs.ErrPermission) {
 			return s.retire(err)
 		}
 		return err
@@ -311,7 +312,7 @@ func (s *Store) writeSaveFile(ctx context.Context, name string, data []byte) err
 	if observed := s.observe(); observed != nil {
 		return errors.Join(err, observed)
 	}
-	if err != nil && !preferenceRefusal(err, block.ErrReadOnly, fat.ErrCapacity, fat.ErrNoSpace, fs.ErrPermission) {
+	if err != nil && !preferenceRefusal(err, block.ErrReadOnly, fat.ErrCapacity, fat.ErrNoSpace, ext4.ErrNoSpace, fs.ErrPermission) {
 		return s.retire(err)
 	}
 	return err

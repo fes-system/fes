@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/fes-system/fes/platform/embedded/tamago/block"
+	"github.com/fes-system/fes/platform/embedded/tamago/ext4"
 	"github.com/fes-system/fes/platform/embedded/tamago/fat"
 	"github.com/fes-system/fes/sources/software/corecatalog"
 )
@@ -337,7 +338,7 @@ func (s *Store) StageInstall(ctx context.Context, request Request, checksums map
 }
 
 func safeInstallRefusal(err error) bool {
-	return !errors.Is(err, fat.ErrMutation) && (errors.Is(err, block.ErrReadOnly) || errors.Is(err, fat.ErrNoSpace) || errors.Is(err, fat.ErrCapacity) || errors.Is(err, fs.ErrPermission))
+	return !errors.Is(err, fat.ErrMutation) && (errors.Is(err, block.ErrReadOnly) || errors.Is(err, fat.ErrNoSpace) || errors.Is(err, ext4.ErrNoSpace) || errors.Is(err, fat.ErrCapacity) || errors.Is(err, fs.ErrPermission))
 }
 
 // Install serializes with retention and containment under the exact active SD
