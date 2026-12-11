@@ -182,7 +182,25 @@ class LicenceScanTest(unittest.TestCase):
             self.assertIn("non-commercial", " ".join(port_licenses.scan(tmp, "NES")["problems"]))
         with tempfile.TemporaryDirectory() as tmp:
             write_tree(tmp, port_files(**{"rtl/ppu.sv": GPL2_ONLY_HEADER}))
-            self.assertIn("GPL-2.0-only code is mixed with GPL-3.0 code", port_licenses.scan(tmp, "NES")["problems"])
+            self.assertIn("GPL-2.0-only code is mixed with GPL-3.0 code", " ".join(port_licenses.scan(tmp, "NES")["problems"]))
+        # No GPL-3.0 file of its own: the shell it links is GPL-3.0-or-later, so still refused.
+        record = {"files": [{"path": "rtl/a.v", "license": "GPL-2.0-only"}]}
+        self.assertTrue(port_licenses.gate(record))
+
+    def test_notice_groups_copyrights_by_licence_and_refuses_gated_or_oversized(self):
+        record = {"files": [
+            {"path": "a.v", "license": "MIT", "copyright": ["Copyright (c) 2020 A"]},
+            {"path": "b.v", "license": "MIT", "copyright": ["Copyright (c) 2020 A", "Copyright 2021 B"]},
+            {"path": "c.v", "license": "GPL-3.0-or-later", "copyright": []}], "problems": []}
+        text = port_licenses.notice(record, repo=FORK, commit="a" * 40, upstream_repo="https://github.com/x/y")
+        self.assertIn("MIT (2 files)\n  Copyright (c) 2020 A\n  Copyright 2021 B\n", text)
+        self.assertIn("GPL-3.0-or-later (1 file)\n", text)
+        with self.assertRaises(port_licenses.LicenceError):
+            port_licenses.notice(dict(record, problems=["x"]), repo=FORK, commit="a" * 40)
+        big = {"files": [{"path": f"f{i}.v", "license": "MIT", "copyright": [f"Copyright {i} " + "x" * 150]}
+                         for i in range(400)], "problems": []}
+        with self.assertRaisesRegex(port_licenses.LicenceError, "package limit"):
+            port_licenses.notice(big, repo=FORK, commit="a" * 40)
 
     def test_overrides_need_a_reason_and_a_compiled_file(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -262,6 +280,19 @@ class RegistryTest(unittest.TestCase):
             self.assertEqual(core_ownership.owned_paths(recipe), sorted(
                 "sources/misteross/" + p for p in (ports.PRODUCER_SCRIPT, ports.LOCK_PATH)))
 
+    def test_de25_seal_planner_leaves_ports_to_the_farm(self):
+        from scripts import de25_seal_plan
+        with tempfile.TemporaryDirectory() as tmp:
+            registry = self.registry(tmp, self.ROW)
+            loaded = recipes.load_recipes(board="de25-nano", ports_path=registry)
+            self.assertIn("mister.nes", loaded)
+            with mock.patch.object(de25_seal_plan, "load_recipes", return_value=loaded):
+                planned = de25_seal_plan.registered()
+            self.assertNotIn("mister.nes", planned)
+            self.assertIn("fes.menu", planned)
+            with self.assertRaisesRegex(de25_seal_plan.PlanError, "MiSTer port"):
+                de25_seal_plan.parse_selection("mister.nes", planned)
+
     def test_hand_written_recipe_cannot_take_a_mister_id(self):
         with tempfile.TemporaryDirectory() as tmp:
             registry = Path(tmp) / "core-recipes.toml"
@@ -317,6 +348,11 @@ class ProducerTest(unittest.TestCase):
             self.assertEqual((source.project, source.upstream_commit), ("NES", upstream))
             self.assertEqual(source.provenance()["license"], "BSD-3-Clause AND GPL-3.0-or-later AND MIT")
             self.assertFalse((source.tree / "sys").exists())
+            table = source.manifest_source()
+            self.assertEqual((table["license"], table["revision"], table["upstream_revision"]),
+                             ("(BSD-3-Clause AND GPL-3.0-or-later AND MIT) AND GPL-3.0-or-later", commit, upstream))
+            self.assertIn(f"Source: {FORK} at {commit}", table["notice"])
+            self.assertIn("shell (sys/, derived from Template_MiSTer): GPL-3.0-or-later", table["notice"])
             with self.assertRaises(self.producer.BuildError):
                 self.producer.prepare("mister.snes", FORK, commit, Path(tmp) / "work2", cache_root=Path(tmp) / "c")
 

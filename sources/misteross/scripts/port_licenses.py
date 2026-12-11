@@ -15,7 +15,8 @@ published:
   reason, for headers the scanner cannot read.
 
 Blocked: a compiled file with no licence, any non-commercial or
-no-redistribution terms, and GPL-2.0-only code mixed with GPL-3.0 code.
+no-redistribution terms, and GPL-2.0-only code, which cannot be combined with
+the GPL-3.0-or-later shell.
 `scan` writes fes/licenses.json; `check` fails when the committed record is
 stale or the gate refuses. No legal advice is implied: these are the
 conservative classes the plan agreed, and anything unusual goes to Deano.
@@ -37,6 +38,9 @@ ALLOWED = frozenset({
     "MIT", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Apache-2.0", "Unlicense", "CC0-1.0",
     "LicenseRef-public-domain",
 })
+# The FES DE25 MiSTer shell every port links against (its sys/ derives from
+# Template_MiSTer, GPL-3.0-or-later), so it counts in every port's gate.
+SHELL_LICENSE = "GPL-3.0-or-later"
 GPL3 = frozenset({"GPL-3.0-only", "GPL-3.0-or-later", "LGPL-3.0-only", "LGPL-3.0-or-later", "Apache-2.0"})
 # Root files that make a repository-wide licence statement.
 ROOT_LICENCE_FILES = ("LICENSE", "LICENSE.txt", "LICENSE.md", "COPYING", "COPYING.txt", "gpl.txt", "GPL.txt",
@@ -222,7 +226,7 @@ def scan(tree, project):
 def gate(record):
     """Why this record may not be published; empty when it may."""
     problems = []
-    ids = set()
+    ids = {SHELL_LICENSE}
     for entry in record["files"]:
         if entry.get("blocked"):
             problems.append(f"{entry['path']}: {entry['blocked']}")
@@ -236,7 +240,7 @@ def gate(record):
             problems.append(f"{entry['path']}: licence {', '.join(refused)} is not on the allowed list")
         ids |= found
     if "GPL-2.0-only" in ids and ids & GPL3:
-        problems.append("GPL-2.0-only code is mixed with GPL-3.0 code")
+        problems.append("GPL-2.0-only code is mixed with GPL-3.0 code (the port links the GPL-3.0-or-later shell)")
     return problems
 
 
@@ -248,8 +252,42 @@ def expression(record):
 
 def catalog_license(port_expression):
     """The catalog licence: the port's expression AND the shell's licence."""
-    return f"({port_expression}) AND GPL-3.0-or-later" if " " in port_expression \
-        else f"{port_expression} AND GPL-3.0-or-later"
+    return f"({port_expression}) AND {SHELL_LICENSE}" if " " in port_expression \
+        else f"{port_expression} AND {SHELL_LICENSE}"
+
+
+# The sealed package's [source] notice limit (corepackage.MaxSourceNotice).
+MAX_NOTICE = 48 << 10
+
+
+def notice(record, *, repo, commit, upstream_repo=None):
+    """The plain-text notice a sealed port package carries in its [source] table.
+
+    One section per licence (files counted, copyright lines deduplicated in
+    first-seen order), then the shell's licence. Licence texts themselves ship
+    with the kit software, by SPDX id. Refuses a gated record, and a notice
+    over the package limit rather than cutting it short.
+    """
+    if record.get("problems") or gate(record):
+        raise LicenceError("a gated licence record has no notice")
+    lines = [f"Source: {repo} at {commit}"]
+    if upstream_repo:
+        lines.append(f"Ported from: {upstream_repo}")
+    sections = {}
+    for entry in record["files"]:
+        section = sections.setdefault(entry["license"], {"files": 0, "copyright": {}})
+        section["files"] += 1
+        for line in entry.get("copyright", ()):
+            section["copyright"].setdefault(line, None)
+    for licence in sorted(sections):
+        section = sections[licence]
+        lines += ["", f"{licence} ({section['files']} file{'s' if section['files'] != 1 else ''})"]
+        lines += ["  " + line for line in section["copyright"]]
+    lines += ["", f"FES DE25 MiSTer shell (sys/, derived from Template_MiSTer): {SHELL_LICENSE}"]
+    text = "\n".join(lines) + "\n"
+    if len(text.encode()) > MAX_NOTICE:
+        raise LicenceError(f"licence notice is {len(text.encode())} bytes; the package limit is {MAX_NOTICE}")
+    return text
 
 
 def encode(record):
