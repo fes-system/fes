@@ -56,12 +56,24 @@ class PortSource:
     license_expression: str
     licenses_sha256: str
     metadata: dict
+    licence_record: dict
 
     def provenance(self):
         """What a build record and the sealed package say about the port's source."""
         return {'repo': self.repo, 'commit': self.commit, 'upstream_repo': self.upstream_repo,
                 'upstream_commit': self.upstream_commit, 'license': self.license_expression,
                 'licenses_sha256': self.licenses_sha256}
+
+    def manifest_source(self):
+        """The sealed manifest's [source] table: catalog licence, provenance and notice."""
+        try:
+            text = port_licenses.notice(self.licence_record, repo=self.repo, commit=self.commit,
+                                        upstream_repo=self.upstream_repo)
+        except port_licenses.LicenceError as error:
+            raise BuildError(f'{self.repo}@{self.commit}: {error}') from error
+        return {'license': port_licenses.catalog_license(self.license_expression), 'repository': self.repo,
+                'revision': self.commit, 'upstream_repository': self.upstream_repo,
+                'upstream_revision': self.upstream_commit, 'notice': text}
 
 
 def shell():
@@ -98,7 +110,8 @@ def prepare(port_core_id, port_repo, port_commit, workdir, *, cache_root=None):
     return PortSource(tree=tree, core_id=metadata['core_id'], project=metadata['project'], repo=port_repo,
                       commit=port_commit, upstream_repo=metadata['upstream_repo'], upstream_commit=upstream,
                       license_expression=record['expression'],
-                      licenses_sha256=hashlib.sha256(licences).hexdigest(), metadata=metadata)
+                      licenses_sha256=hashlib.sha256(licences).hexdigest(), metadata=metadata,
+                      licence_record=record)
 
 
 def _require_clean_source(root, *, identity_version=2, port_core_id=None, port_repo=None, port_commit=None):
