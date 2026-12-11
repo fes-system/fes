@@ -23,8 +23,11 @@ from boards.de25nano.package.export_core_package import (
     _is_read_only, _publish_no_replace, _snapshot_regular, _write_sealed,
     build_identity, encode_build_record, source_input_closure,
 )
+from boards.de25nano.pc386 import build as pc386_build
 from boards.de25nano.producers import build_menu_package as common
 from boards.de25nano.producers import build_zx81_package as zx81_pkg
+from boards.de25nano.zx81 import firmware as zx81_firmware
+from scripts import pc386_quartus
 from scripts.fes_build_common import AuthenticatedTool, BuildError, _require_clean_source as require_clean_source
 from scripts.quartus_tools import quartus_lease
 from scripts.input_identity import with_identities
@@ -146,6 +149,11 @@ def _authenticate_tools(root, *, cache_root=None):
     return common._authenticate_tools(root, cache_root=cache_root)
 
 
+def _repo_rel(path: str) -> str:
+    prefix = 'sources/misteross/'
+    return path[len(prefix):] if path.startswith(prefix) else path
+
+
 def source_roots_for(root: Path, personas: tuple[str, ...]) -> list[str]:
     """Return sorted closed source roots covering the shell and selected personas."""
     roots = {
@@ -153,6 +161,8 @@ def source_roots_for(root: Path, personas: tuple[str, ...]) -> list[str]:
         ABI,
         SHELL_DIR,
         EXPLORE_SCRIPT,
+        'boards/de25nano/build.py',
+        'boards/de25nano/quartus.lock',
         'boards/de25nano/link-proof/fpga/shell.v',
         'boards/de25nano/link-proof/fpga/fes_de25_pr_control_hw.tcl',
         'boards/de25nano/link-proof/generated/fes_de25_pr_control.vh',
@@ -167,19 +177,29 @@ def source_roots_for(root: Path, personas: tuple[str, ...]) -> list[str]:
     if 'zx81' in personas:
         roots.update(zx81_pkg.SOURCE_ROOTS)
         roots.update(('boards/de25nano/zx81', 'boards/de25nano/zx81-hps', 'cores/fes-zx81/openrom'))
+        roots.update(_repo_rel(path) for path in zx81_firmware.INPUTS)
     if '486sx' in personas:
         roots.update((
             'boards/de25nano/pc386',
             'cores/fes-pc386/rtl',
+            'cores/fes-pc386/vendor/opl2_fpga',
             'cores/fes-pc386/firmware',
+            'cores/fes-pc386/toolchain.lock',
+            'cores/fes-common/rtl/i386',
+            'cores/fes-common/vendor/kf8253',
+            'cores/fes-common/vendor/kf8259',
+            'cores/fes-common/rtl/fes_dma8237.sv',
             'cores/fes-common/rtl/fes_hps_ddr_guard.v',
             'cores/fes-common/generated/fes_application.vh',
             'scripts/pc386_quartus.py',
             'scripts/yosys_netlist.py',
             'scripts/fit_i386_device.py',
+            'scripts/build_pc386_firmware.py',
         ))
+        roots.update(pc386_quartus.MACHINE_SOURCES)
+        roots.update(_repo_rel(path) for path in pc386_build.SOURCES)
     for module in ('quartus_tools', 'fes_build_common', 'functional_execution',
-                   'source_closure', 'compiler_read_audit'):
+                   'source_closure', 'compiler_read_audit', 'build_pc386_firmware'):
         roots.update(common.script_imports(module, root))
     return sorted(roots)
 

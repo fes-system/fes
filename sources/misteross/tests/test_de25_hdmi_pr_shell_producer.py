@@ -79,6 +79,26 @@ class ProducerUnitTests(unittest.TestCase):
         decoded = json.loads(a)
         self.assertEqual(decoded['parameters']['contract'], producer.CONTRACT)
         self.assertEqual(decoded['parameters']['personas'], 'idle,zx81,486sx')
+        closure = set(decoded['source_inputs'])
+        from boards.de25nano.pc386 import build as pc386_build
+        from boards.de25nano.zx81 import firmware as zx81_firmware
+        from scripts import pc386_quartus
+        for src in pc386_quartus.MACHINE_SOURCES:
+            self.assertIn(src, closure)
+        for src in pc386_build.SOURCES:
+            rel = src[len('sources/misteross/'):] if src.startswith('sources/misteross/') else src
+            self.assertIn(rel, closure)
+        for src in zx81_firmware.INPUTS:
+            rel = src[len('sources/misteross/'):] if src.startswith('sources/misteross/') else src
+            self.assertIn(rel, closure)
+        for required in (
+            'cores/fes-common/rtl/i386/fes_i386_cpu.sv',
+            'cores/fes-pc386/toolchain.lock',
+            'scripts/build_pc386_firmware.py',
+            'boards/de25nano/link-proof/fpga/shell.v',
+            'boards/de25nano/quartus.lock',
+        ):
+            self.assertIn(required, closure)
         with self.assertRaises(BuildError):
             producer.create_build_record(MISTEROSS, repo, rev, identities, execution, placement='bad-region')
 
