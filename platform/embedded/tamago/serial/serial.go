@@ -14,6 +14,7 @@ func readRawStatus() (byte, bool, LineError) {
 	}
 	return byte(dr), true, DecodePL011DR(dr)
 }
+//go:nosplit
 func writeTXRaw(c byte) bool { return pl011WriteTX(c) }
 
 //go:nosplit

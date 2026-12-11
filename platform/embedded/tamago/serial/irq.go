@@ -140,7 +140,9 @@ func Printk(c byte) {
 		writeTXBlocking(c)
 		return
 	}
-	locked := txHWAcquire()
+	if !txHWAcquire() {
+		return
+	}
 	if !txSyncInLine.Load() && !txRing.emptyNoSplit() {
 		for i := 0; i < txRingSize; i++ {
 			b, ok := txRing.popNoSplit()
@@ -162,9 +164,7 @@ func Printk(c byte) {
 	} else {
 		txSyncInLine.Store(true)
 	}
-	if locked {
-		txHWRelease()
-	}
+	txHWRelease()
 }
 
 // DisableIRQ flushes any queued TX bytes, masks the console UART's interrupts
@@ -210,7 +210,13 @@ func DrainTX() int {
 	if !txHWAcquire() {
 		return 0
 	}
-	defer txHWRelease()
+	n := drainTXLocked()
+	txHWRelease()
+	return n
+}
+
+//go:nosplit
+func drainTXLocked() int {
 	if txSyncInLine.Load() {
 		if irqActive.Load() {
 			setTXIRQ(false)

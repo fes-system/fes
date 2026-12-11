@@ -99,13 +99,19 @@ func TestTXConsolePrintkAndDrainSerialization(t *testing.T) {
 		s.out.WriteByte(c)
 		s.outMu.Unlock()
 	}
-	acquire := func(s *simArbiter) {
-		for !s.hwLock.CompareAndSwap(0, 1) {
+	acquire := func(s *simArbiter, maxSpins int) bool {
+		for i := 0; i < maxSpins; i++ {
+			if s.hwLock.CompareAndSwap(0, 1) {
+				return true
+			}
 		}
+		return false
 	}
 	release := func(s *simArbiter) { s.hwLock.Store(0) }
-	printk := func(s *simArbiter, c byte) {
-		acquire(s)
+	printk := func(s *simArbiter, c byte, maxSpins int) bool {
+		if !acquire(s, maxSpins) {
+			return false
+		}
 		if !s.syncInLine.Load() && !s.ring.emptyNoSplit() {
 			for i := 0; i < txRingSize; i++ {
 				b, ok := s.ring.popNoSplit()
@@ -128,15 +134,18 @@ func TestTXConsolePrintkAndDrainSerialization(t *testing.T) {
 			s.syncInLine.Store(true)
 		}
 		release(s)
+		return true
 	}
-	drainMax := func(s *simArbiter, maxBytes int) {
-		acquire(s)
+	drainMax := func(s *simArbiter, maxBytes, maxSpins int) bool {
+		if !acquire(s, maxSpins) {
+			return false
+		}
 		defer release(s)
 		if s.syncInLine.Load() {
 			if s.irqActive.Load() {
 				s.txIRQOn.Store(false)
 			}
-			return
+			return true
 		}
 		for i := 0; i < maxBytes; i++ {
 			b, ok := s.ring.Peek()
@@ -149,6 +158,7 @@ func TestTXConsolePrintkAndDrainSerialization(t *testing.T) {
 		if s.irqActive.Load() {
 			s.txIRQOn.Store(!s.ring.emptyNoSplit())
 		}
+		return true
 	}
 
 	// Case 1: Sync Printk arriving mid-async-line drains the remaining async line before emitting sync bytes.
@@ -158,12 +168,15 @@ func TestTXConsolePrintkAndDrainSerialization(t *testing.T) {
 	if !s1.ring.WriteAtomic([]byte(asyncLine1)) {
 		t.Fatal("WriteAtomic failed")
 	}
-	drainMax(s1, 10) // FIFO full after 10 bytes
+	const spinCap = 100000
+	drainMax(s1, 10, spinCap) // FIFO full after 10 bytes
 	if !s1.txIRQOn.Load() {
 		t.Fatal("expected TX IRQ armed with remaining bytes")
 	}
 	for _, b := range []byte("FES_NATIVE_USB_HUB event=attach\n") {
-		printk(s1, b)
+		if !printk(s1, b, spinCap) {
+			t.Fatal("unexpected lock timeout in case 1")
+		}
 	}
 	want1 := asyncLine1 + "FES_NATIVE_USB_HUB event=attach\n"
 	if got1 := s1.out.String(); got1 != want1 {
@@ -175,7 +188,9 @@ func TestTXConsolePrintkAndDrainSerialization(t *testing.T) {
 	s2.irqActive.Store(true)
 	syncMsg := "FES_NATIVE_USB_HUB event=detach addr=2\n"
 	for i := 0; i < 15; i++ {
-		printk(s2, syncMsg[i])
+		if !printk(s2, syncMsg[i], spinCap) {
+			t.Fatal("unexpected lock timeout in case 2 prefix")
+		}
 	}
 	if !s2.syncInLine.Load() {
 		t.Fatal("expected syncInLine=true mid-line")
@@ -183,17 +198,19 @@ func TestTXConsolePrintkAndDrainSerialization(t *testing.T) {
 	if !s2.ring.WriteAtomic([]byte(asyncLine1)) {
 		t.Fatal("WriteAtomic failed")
 	}
-	drainMax(s2, txRingSize) // Must defer and turn off TX IRQ while syncInLine=true.
+	drainMax(s2, txRingSize, spinCap) // Must defer and turn off TX IRQ while syncInLine=true.
 	if s2.ring.Len() != len(asyncLine1) || s2.txIRQOn.Load() {
 		t.Fatalf("expected async line deferred without IRQ storm: len=%d irq=%t", s2.ring.Len(), s2.txIRQOn.Load())
 	}
 	for i := 15; i < len(syncMsg); i++ {
-		printk(s2, syncMsg[i])
+		if !printk(s2, syncMsg[i], spinCap) {
+			t.Fatal("unexpected lock timeout in case 2 suffix")
+		}
 	}
 	if !s2.txIRQOn.Load() {
 		t.Fatal("expected Printk('\\n') to re-arm TX IRQ for deferred async line")
 	}
-	drainMax(s2, txRingSize)
+	drainMax(s2, txRingSize, spinCap)
 	want2 := syncMsg + asyncLine1
 	if got2 := s2.out.String(); got2 != want2 {
 		t.Fatalf("case 2 interleaved output:\ngot:  %q\nwant: %q", got2, want2)
@@ -212,23 +229,44 @@ func TestTXConsolePrintkAndDrainSerialization(t *testing.T) {
 				s3.txIRQOn.Store(true)
 			}
 			s3.writeMu.Unlock()
-			drainMax(s3, 8)
+			drainMax(s3, 8, spinCap)
 		}
 	}()
 	go func() {
 		defer wg.Done()
 		for i := 0; i < 50; i++ {
 			for _, b := range []byte("FES_NATIVE_SYNC_OK\n") {
-				printk(s3, b)
+				printk(s3, b, spinCap)
 			}
 		}
 	}()
 	wg.Wait()
-	drainMax(s3, txRingSize)
+	drainMax(s3, txRingSize, spinCap)
 	for _, line := range strings.Split(strings.TrimSuffix(s3.out.String(), "\n"), "\n") {
 		if line != "FES_NATIVE_MENU_STATE {\"frames\":42}" && line != "FES_NATIVE_SYNC_OK" {
 			t.Fatalf("corrupted concurrent line: %q", line)
 		}
+	}
+
+	// Case 4: Lock acquisition failure leaves txRing, UART output, and irq state untouched.
+	s4 := &simArbiter{}
+	s4.irqActive.Store(true)
+	if !s4.ring.WriteAtomic([]byte(asyncLine1)) {
+		t.Fatal("WriteAtomic failed")
+	}
+	s4.hwLock.Store(1) // Simulate another context holding hwLock (e.g. between Peek and Consume).
+	if printk(s4, 'X', 4) {
+		t.Fatal("expected bounded printk to fail when hwLock is held")
+	}
+	if drainMax(s4, 1, 4) {
+		t.Fatal("expected bounded drainMax to fail when hwLock is held")
+	}
+	if s4.ring.Len() != len(asyncLine1) || s4.out.Len() != 0 || s4.syncInLine.Load() {
+		t.Fatalf("lock timeout touched protected state: len=%d out=%d sync=%t", s4.ring.Len(), s4.out.Len(), s4.syncInLine.Load())
+	}
+	s4.hwLock.Store(0)
+	if !drainMax(s4, txRingSize, spinCap) || s4.out.String() != asyncLine1 {
+		t.Fatalf("post-release drain mismatch: %q want %q", s4.out.String(), asyncLine1)
 	}
 }
 

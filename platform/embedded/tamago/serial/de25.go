@@ -29,9 +29,11 @@ func readRawStatus() (byte, bool, LineError) {
 	data, lsr := readReg(profileConsoleUARTBase)
 	return data, lsr&1 != 0, DecodeDWAPBLSR(uint32(lsr))
 }
-func enableHWIRQ()           { dwEnableRXIRQ(profileConsoleUARTBase) }
-func disableHWIRQ()          { dwDisableRXIRQ(profileConsoleUARTBase) }
-func clearHWIRQ()            { dwClearRXIRQ(profileConsoleUARTBase) }
+func enableHWIRQ()  { dwEnableRXIRQ(profileConsoleUARTBase) }
+func disableHWIRQ() { dwDisableRXIRQ(profileConsoleUARTBase) }
+func clearHWIRQ()   { dwClearRXIRQ(profileConsoleUARTBase) }
+
+//go:nosplit
 func writeTXRaw(c byte) bool { return dwWriteTX(profileConsoleUARTBase, c) }
 
 //go:nosplit
