@@ -1,0 +1,247 @@
+// Copyright 2026 FogCast contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "native/de25_mister_shell.hpp"
+
+namespace mister { namespace native {
+namespace {
+using namespace generated;
+
+constexpr std::uint32_t kOwned = FesMisterShellGpStrobeMask | FesMisterShellGpFileSelectMask |
+	FesMisterShellGpOsdSelectMask | FesMisterShellGpUserSelectMask | FesMisterShellGpDataMask;
+// The longest configuration string the driver reads, in bytes.
+constexpr std::size_t kConfigBytes = 4096;
+
+Error Deadline() { return {ErrorCode::io_failed, "deadline exceeded", "transport"}; }
+Error Unidentified() { return {ErrorCode::core_mismatch, "MiSTer shell core is not identified", "identity"}; }
+} // namespace
+
+Error De25MisterShellMmio::Read32(std::uint32_t offset, std::uint32_t* value)
+{
+	if (!value || (offset & 3u) || offset > FesMisterShellPictureOffset)
+		return {ErrorCode::io_failed, "outside MiSTer shell registers", "transport"};
+	__sync_synchronize();
+	Error error = physical_.Read32(De25MisterShellCpuBase + offset, value);
+	__sync_synchronize();
+	return error;
+}
+
+Error De25MisterShellMmio::Write32(std::uint32_t offset, std::uint32_t value)
+{
+	if (offset != FesMisterShellControlOffset && offset != FesMisterShellGpoOffset &&
+		offset != FesMisterShellFaultOffset)
+		return {ErrorCode::io_failed, "outside MiSTer shell write registers", "transport"};
+	__sync_synchronize();
+	Error error = physical_.Write32(De25MisterShellCpuBase + offset, value);
+	__sync_synchronize();
+	return error;
+}
+
+Error De25MisterShellSpi::Expired(std::uint64_t deadline) const
+{
+	return clock_.NowMs() >= deadline ? Deadline() : Error{};
+}
+
+Error De25MisterShellSpi::Identify(std::uint64_t deadline)
+{
+	std::uint32_t id = 0, version = 0, fault = 0;
+	Error error = mmio_.Read32(FesMisterShellIdOffset, &id);
+	if (error.ok()) error = mmio_.Read32(FesMisterShellVersionOffset, &version);
+	if (!error.ok()) return error;
+	if (id != FesMisterShellIdentity || (version >> 16) != FesMisterShellABIMajor ||
+		(version & 0xffffu) < FesMisterShellABIMinor)
+		return {ErrorCode::core_mismatch, "FPGA image is not a fes.mister-shell 1.0 endpoint", "identity"};
+	// A fresh image starts with nothing in flight and no recorded fault.
+	error = mmio_.Read32(FesMisterShellFaultOffset, &fault);
+	if (error.ok() && fault) error = mmio_.Write32(FesMisterShellFaultOffset, fault);
+	if (error.ok()) error = mmio_.Read32(FesMisterShellGpoOffset, &gpo_);
+	return error.ok() ? Expired(deadline) : error;
+}
+
+Error De25MisterShellSpi::WriteGpo(std::uint32_t value, std::uint64_t deadline)
+{
+	for (;;) {
+		std::uint32_t status = 0;
+		Error error = mmio_.Read32(FesMisterShellStatusOffset, &status);
+		if (!error.ok()) return error;
+		if (!(status & FesMisterShellStatusGpoBusy)) break;
+		error = Expired(deadline);
+		if (!error.ok()) return error;
+	}
+	Error error = mmio_.Write32(FesMisterShellGpoOffset, value);
+	if (error.ok()) gpo_ = value;
+	return error;
+}
+
+Error De25MisterShellSpi::SynchronizeCore(std::uint64_t deadline)
+{
+	// Main lowers gp_out[31] and reads the core magic before its first user
+	// I/O. GPI follows the core's gp_in once the word has crossed, so poll it.
+	const std::uint32_t low = gpo_ & ~FesMisterShellGpCoreIdStrobeMask;
+	Error error = WriteGpo(low, deadline);
+	std::uint32_t magic = 0;
+	while (error.ok()) {
+		error = mmio_.Read32(FesMisterShellGpiOffset, &magic);
+		if (!error.ok() || magic == FesMisterShellCoreMagic) break;
+		if (clock_.NowMs() >= deadline)
+			return {ErrorCode::core_mismatch, "expected the MiSTer core signature", "identity"};
+	}
+	if (!error.ok()) return error;
+	return WriteGpo(low | FesMisterShellGpCoreIdStrobeMask, deadline);
+}
+
+Error De25MisterShellSpi::Exchange(std::uint8_t target,
+	const std::vector<std::uint16_t>& request, std::vector<std::uint16_t>* output,
+	std::uint64_t deadline)
+{
+	if (request.empty()) return {ErrorCode::io_failed, "empty GP request", "transport"};
+	std::uint32_t select = 0;
+	if (target == kFileIoTarget) select = FesMisterShellGpFileSelectMask;
+	else if (target == kUserIoTarget) select = FesMisterShellGpUserSelectMask;
+	else return {ErrorCode::unsupported_protocol, "unknown GP target", "transport"};
+	const std::uint32_t original = gpo_;
+	const std::uint32_t selected = (original & ~kOwned) | select;
+	Error error = WriteGpo(selected, deadline);
+	std::vector<std::uint16_t> response;
+	if (output) response.reserve(request.size());
+	auto await_ack = [&](bool high, std::uint32_t* observed) -> Error {
+		for (;;) {
+			Error result = mmio_.Read32(FesMisterShellGpiOffset, observed);
+			if (!result.ok() || bool(*observed & FesMisterShellGpAckMask) == high) return result;
+			result = Expired(deadline);
+			if (!result.ok()) return result;
+		}
+	};
+	for (std::size_t index = 0; error.ok() && index < request.size(); ++index) {
+		const std::uint32_t low = selected | request[index];
+		error = WriteGpo(low | FesMisterShellGpStrobeMask, deadline);
+		std::uint32_t observed = 0;
+		if (error.ok()) error = await_ack(true, &observed);
+		if (error.ok() && output) response.push_back(static_cast<std::uint16_t>(observed));
+		if (error.ok()) error = WriteGpo(low, deadline);
+		if (error.ok()) error = await_ack(false, &observed);
+	}
+	// Deselect even after a failure, unless the shell itself is unreachable.
+	const Error deselect = WriteGpo(original & ~kOwned, deadline);
+	if (error.ok()) error = deselect;
+	if (!error.ok()) return error;
+	if (output) *output = std::move(response);
+	return {};
+}
+
+Error De25MisterShellSpi::SetRun(bool run, std::uint64_t deadline)
+{
+	Error error = Expired(deadline);
+	if (error.ok()) error = mmio_.Write32(FesMisterShellControlOffset, run ? FesMisterShellControlRun : 0);
+	std::uint32_t control = 0;
+	if (error.ok()) error = mmio_.Read32(FesMisterShellControlOffset, &control);
+	if (error.ok() && (control & FesMisterShellControlRun) != (run ? FesMisterShellControlRun : 0))
+		error = {ErrorCode::io_failed, "MiSTer shell RUN did not take", "transport"};
+	return error;
+}
+
+Error De25MisterShellSpi::WaitVideoReady(std::uint64_t deadline)
+{
+	for (;;) {
+		std::uint32_t status = 0;
+		Error error = mmio_.Read32(FesMisterShellStatusOffset, &status);
+		if (!error.ok()) return error;
+		if (status & FesMisterShellStatusFault)
+			return {ErrorCode::io_failed, "MiSTer shell reports a fault", "video"};
+		if (status & FesMisterShellStatusVideoReady) return {};
+		if (clock_.NowMs() >= deadline)
+			return {ErrorCode::io_failed, "MiSTer shell video did not become ready", "video"};
+	}
+}
+
+std::string MisterConfigString(const std::vector<std::uint16_t>& words)
+{
+	std::string config;
+	for (std::size_t index = 1; index < words.size(); ++index) {
+		const char byte = static_cast<char>(words[index] & 0xffu);
+		if (!byte) break;
+		config.push_back(byte);
+	}
+	return config;
+}
+
+std::string MisterCoreName(const std::string& config)
+{
+	return config.substr(0, config.find(';'));
+}
+
+void De25MisterShellCoreDriver::BeginSession()
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	shell_seen_ = identified_ = false;
+	config_.clear();
+}
+
+Error De25MisterShellCoreDriver::Status(bool reset, std::uint64_t deadline)
+{
+	// Upstream's 128-bit status; bit 0 is the core's reset.
+	return shell_.Exchange(kUserIoTarget, {0x1e, std::uint16_t(reset), 0, 0, 0, 0, 0, 0, 0},
+		nullptr, deadline);
+}
+
+Error De25MisterShellCoreDriver::WaitVideoReady(std::uint64_t deadline)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	return identified_ ? shell_.WaitVideoReady(deadline) : Unidentified();
+}
+
+CoreDriverResult De25MisterShellCoreDriver::Identify(const CoreDriverContext& context, std::uint64_t deadline)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	shell_seen_ = identified_ = false;
+	config_.clear();
+	if (!context.descriptor || context.descriptor->abi.id != FesMisterShellABIID)
+		return {{ErrorCode::unsupported_abi, "MiSTer shell driver selected for another contract", "compatibility"}, false, {}};
+	Error error = shell_.Identify(deadline);
+	if (!error.ok()) return {error, false, {}};
+	// The shell is proven: holding the core in reset is always safe now.
+	shell_seen_ = true;
+	error = shell_.SetRun(false, deadline);
+	if (error.ok()) error = shell_.SynchronizeCore(deadline);
+	std::vector<std::uint16_t> request(1 + kConfigBytes), response;
+	request[0] = 0x14;
+	if (error.ok()) error = shell_.Exchange(kUserIoTarget, request, &response, deadline);
+	if (!error.ok()) return {error, true, {}, true};
+	config_ = MisterConfigString(response);
+	if (MisterCoreName(config_).empty())
+		return {{ErrorCode::core_mismatch, "MiSTer core has no configuration string", "identity"}, true, {}, true};
+	error = Status(true, deadline);
+	identified_ = error.ok();
+	return {error, true, context.descriptor->core.id, true};
+}
+
+CoreDriverResult De25MisterShellCoreDriver::Quiesce(const CoreDriverContext&, std::uint64_t deadline)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	if (!shell_seen_) return {Unidentified(), false, {}};
+	return {shell_.SetRun(false, deadline), true, {}};
+}
+
+CoreDriverResult De25MisterShellCoreDriver::NeutralizeButtons(const CoreDriverContext& context, std::uint64_t deadline)
+{
+	return SetButtons(context, 0, deadline);
+}
+
+CoreDriverResult De25MisterShellCoreDriver::SetButtons(const CoreDriverContext&, std::uint16_t map, std::uint64_t deadline)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	if (!identified_) return {Unidentified(), false, {}};
+	return {shell_.Exchange(kUserIoTarget, {0x02, map}, nullptr, deadline), true, {}};
+}
+
+CoreDriverResult De25MisterShellCoreDriver::Start(const CoreDriverContext&, std::uint64_t deadline)
+{
+	std::lock_guard<std::mutex> lock(mutex_);
+	if (!identified_) return {Unidentified(), false, {}};
+	Error error = shell_.SetRun(true, deadline);
+	if (error.ok()) error = Status(false, deadline);
+	CoreDriverResult result{error, true, {}};
+	result.execution_may_have_run = true;
+	return result;
+}
+
+} } // namespace mister::native

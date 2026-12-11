@@ -30,6 +30,12 @@
 
 namespace mister { namespace native {
 namespace {
+// Images that own an allocated scanout: the menu, the Dreamcast, a standard
+// computer and a MiSTer core behind fes.mister-shell.
+bool AllocatedScanout(ProgrammingProfile profile) {
+    return profile == ProgrammingProfile::de25_linux_menu_v1 || profile == ProgrammingProfile::de25_linux_dreamcast_v1 ||
+           profile == ProgrammingProfile::de25_linux_computer_v1 || profile == ProgrammingProfile::de25_mister_shell_v1;
+}
 constexpr const char* kOverlay = "fes-runtime";
 constexpr const char* kFirmware = "fes-runtime-core.rbf";
 constexpr const char* kPersonaOverlay = "fes-runtime-persona";
@@ -564,7 +570,9 @@ public:
                     candidate.descriptor.payload.sha256 != digest) continue;
                 error = CheckCoreCompatibility(candidate.descriptor, NativePlatform::de25_nano);
                 if (error.ok()) error = candidate.descriptor.target.programming_profile == "de25-linux-menu-v1" ?
-                    CheckDe25MenuContract(candidate.descriptor) : CheckDe25StandardComputerContract(candidate.descriptor);
+                    CheckDe25MenuContract(candidate.descriptor) :
+                    candidate.descriptor.target.programming_profile == "de25-mister-shell-v1" ?
+                    CheckDe25MisterShellContract(candidate.descriptor) : CheckDe25StandardComputerContract(candidate.descriptor);
                 if (!error.ok()) continue;
                 selected = std::move(candidate); found = true; break;
             }
@@ -997,9 +1005,10 @@ public:
         if (profile != ProgrammingProfile::de25_hps_first_v1 &&
             profile != ProgrammingProfile::de25_linux_menu_v1 &&
             profile != ProgrammingProfile::de25_linux_dreamcast_v1 &&
-            profile != ProgrammingProfile::de25_linux_computer_v1)
+            profile != ProgrammingProfile::de25_linux_computer_v1 &&
+            profile != ProgrammingProfile::de25_mister_shell_v1)
             return {Failure("programming profile is not DE25 HPS-first"), false};
-        const auto normal = (profile == ProgrammingProfile::de25_linux_menu_v1 || profile == ProgrammingProfile::de25_linux_dreamcast_v1 || profile == ProgrammingProfile::de25_linux_computer_v1) ?
+        const auto normal = AllocatedScanout(profile) ?
             De25OverlayProfile::allocated_scanout : De25OverlayProfile::firmware_only;
         if (selected != normal && !((selected == De25OverlayProfile::static_expansion_base ||
                                      selected == De25OverlayProfile::persistent_hdmi_pr_base ||
@@ -1179,7 +1188,7 @@ LinuxDe25FpgaManager::LinuxDe25FpgaManager(Clock& c, int fd, const De25FpgaTestP
 LinuxDe25FpgaManager::~LinuxDe25FpgaManager() = default;
 NativeResult LinuxDe25FpgaManager::Program(const Artifact& a, ProgrammingProfile p, std::uint64_t d) {
     std::lock_guard<std::mutex> lock(impl_->mutex);
-    const auto selected = (p == ProgrammingProfile::de25_linux_menu_v1 || p == ProgrammingProfile::de25_linux_dreamcast_v1 || p == ProgrammingProfile::de25_linux_computer_v1) ?
+    const auto selected = AllocatedScanout(p) ?
         De25OverlayProfile::allocated_scanout : De25OverlayProfile::firmware_only;
     return impl_->Program(a, p, d, selected, "");
 }

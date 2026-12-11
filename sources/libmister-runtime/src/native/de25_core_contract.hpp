@@ -6,6 +6,7 @@
 #include "native/generated/fes_firmware_upload.hpp"
 #include "native/generated/fes_application.hpp"
 #include "native/generated/de25_nano_programming.hpp"
+#include "native/generated/fes_mister_shell.hpp"
 #include "native/features.hpp"
 #include <array>
 #include <string>
@@ -306,6 +307,32 @@ inline Error CheckDe25StandardComputerContract(const CoreDescriptor& descriptor)
 		return {ErrorCode::unsupported_abi, "DE25 standard profile requires a supported computer contract", "compatibility"};
 	if (firmware && (descriptor.rom.role != "firmware" || descriptor.rom.source_size > FesFirmwareUploadMaxBytes))
 		return {ErrorCode::unsupported_abi, "DE25 machine firmware differs from its upload endpoint", "compatibility"};
+	std::array<std::uint32_t,4> words{};
+	return De25BuildWords(descriptor.build.id, &words);
+}
+// A MiSTer core behind fes.mister-shell 1.x declares exactly the shell's
+// interfaces, all required, and a mister.<name> identity.
+inline Error CheckDe25MisterShellContract(const CoreDescriptor& descriptor)
+{
+	using namespace generated;
+	static const struct { const char* id; std::uint16_t major, minor; } shell[] = {
+		{"fes.audio.pcm-s16-stereo-48k", 1, 0}, {"fes.fabric.de25-scanout", 1, 3},
+		{"fes.fabric.video.display-plane", 1, 0}, {"fes.video.fixed-720p60", 1, 0},
+		{"fes.video.session-display", 1, 0}};
+	if (descriptor.format != 2 || descriptor.core.id.compare(0, 7, "mister.") != 0 ||
+		descriptor.core.id.size() == 7 || !descriptor.core.system.empty() ||
+		descriptor.abi.id != FesMisterShellABIID || descriptor.abi.major != FesMisterShellABIMajor ||
+		descriptor.abi.minor > FesMisterShellABIMinor)
+		return {ErrorCode::unsupported_abi, "DE25 MiSTer shell profile requires the fes.mister-shell contract", "compatibility"};
+	if (descriptor.interfaces.size() != sizeof shell / sizeof shell[0])
+		return {ErrorCode::unsupported_interface, "DE25 MiSTer shell interfaces differ", "compatibility"};
+	for (const auto& expected : shell) {
+		bool found = false;
+		for (const auto& interface : descriptor.interfaces)
+			found = found || (interface.id == expected.id && interface.required &&
+				interface.major == expected.major && interface.minor == expected.minor);
+		if (!found) return {ErrorCode::unsupported_interface, "DE25 MiSTer shell interfaces differ", "compatibility"};
+	}
 	std::array<std::uint32_t,4> words{};
 	return De25BuildWords(descriptor.build.id, &words);
 }

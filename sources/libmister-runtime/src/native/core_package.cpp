@@ -922,6 +922,8 @@ Error CheckCoreCompatibility(const CoreDescriptor& descriptor, NativePlatform pl
 	if (de25) {
   if (descriptor.target.programming_profile == "de25-linux-dreamcast-v1")
    return CheckDe25DreamcastContract(descriptor);
+  if (descriptor.target.programming_profile == "de25-mister-shell-v1")
+   return CheckDe25MisterShellContract(descriptor);
   if(descriptor.target.programming_profile=="de25-linux-computer-v1" ||
      descriptor.target.programming_profile=="de25-linux-static-computer-v1")
    return CheckDe25StandardComputerContract(descriptor);

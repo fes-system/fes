@@ -1,0 +1,83 @@
+// Copyright 2026 FogCast contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "native/core_driver.hpp"
+#include "native/generated/fes_mister_shell.hpp"
+#include "native/linux/mmio.hpp"
+#include "native/linux/spi.hpp"
+
+#include <cstdint>
+#include <mutex>
+#include <string>
+#include <vector>
+
+namespace mister { namespace native {
+
+constexpr std::uint32_t De25MisterShellCpuBase =
+	0x20000000u + generated::FesMisterShellPeripheralOffset;
+
+// fes.mister-shell 1.0's registers (packages/abi/fes_mister_shell.yaml), at
+// the board's computer offset. Offsets are relative to the endpoint; only its
+// read registers and its CONTROL, GPO and FAULT writes are legal.
+class De25MisterShellMmio final : public Mmio {
+public:
+	explicit De25MisterShellMmio(Mmio& physical) : physical_(physical) {}
+	Error Read32(std::uint32_t offset, std::uint32_t* value) override;
+	Error Write32(std::uint32_t offset, std::uint32_t value) override;
+private:
+	Mmio& physical_;
+};
+
+// Main's GP exchange over the shell's GPO/GPI registers. Each GPO word
+// crosses to the core whole; the shell refuses a write while the last one is
+// in flight, so every write first waits for GPO_BUSY to clear.
+class De25MisterShellSpi final : public Spi {
+public:
+	De25MisterShellSpi(Mmio& registers, Clock& clock) : mmio_(registers), clock_(clock) {}
+	Error SynchronizeCore(std::uint64_t absolute_deadline_ms) override;
+	Error Exchange(std::uint8_t target, const std::vector<std::uint16_t>& request,
+		std::vector<std::uint16_t>* response, std::uint64_t absolute_deadline_ms) override;
+	Error Identify(std::uint64_t absolute_deadline_ms);
+	Error SetRun(bool run, std::uint64_t absolute_deadline_ms);
+	Error WaitVideoReady(std::uint64_t absolute_deadline_ms);
+private:
+	Error WriteGpo(std::uint32_t, std::uint64_t deadline);
+	Error Expired(std::uint64_t deadline) const;
+	Mmio& mmio_;
+	Clock& clock_;
+	std::uint32_t gpo_ = 0;
+};
+
+// The first word of a configuration string read over user I/O 0x14 is the
+// command's own echo; each following word holds one byte. A string ends at
+// its first zero byte.
+std::string MisterConfigString(const std::vector<std::uint16_t>& words);
+// A configuration string's first field is the core's name.
+std::string MisterCoreName(const std::string& config);
+
+// The de25-mister-shell-v1 driver: any upstream-shaped MiSTer core behind
+// fes.mister-shell. Identify proves the shell, the core magic and a
+// configuration string; Start releases the core from reset; Quiesce holds it.
+// The caller serializes lifecycle and control calls.
+class De25MisterShellCoreDriver final : public CoreDriver {
+public:
+	explicit De25MisterShellCoreDriver(De25MisterShellSpi& shell) : shell_(shell) {}
+	void BeginSession() override;
+	Error WaitVideoReady(std::uint64_t deadline) override;
+	CoreDriverResult Identify(const CoreDriverContext&, std::uint64_t) override;
+	CoreDriverResult Quiesce(const CoreDriverContext&, std::uint64_t) override;
+	CoreDriverResult NeutralizeButtons(const CoreDriverContext&, std::uint64_t) override;
+	CoreDriverResult SetButtons(const CoreDriverContext&, std::uint16_t, std::uint64_t) override;
+	CoreDriverResult Start(const CoreDriverContext&, std::uint64_t) override;
+	const std::string& config() const { return config_; }
+private:
+	Error Status(bool reset, std::uint64_t deadline);
+	De25MisterShellSpi& shell_;
+	std::mutex mutex_;
+	bool shell_seen_ = false;
+	bool identified_ = false;
+	std::string config_;
+};
+
+} } // namespace mister::native
