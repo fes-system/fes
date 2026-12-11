@@ -71,8 +71,9 @@ int main(int argc, char** argv) {
     const std::string_view option = argc == 2 ? argv[1] : "";
     const bool check_lock = option == "--check-lock";
     const bool check_aperture = option == "--check-aperture";
-    if (argc != 1 && !check_lock && !check_aperture) {
-        std::fputs("usage: gapc-hps [--check-lock | --check-aperture] (default: 60 s capture)\n", stderr);
+    const bool health = option == "--health";
+    if (argc != 1 && !check_lock && !check_aperture && !health) {
+        std::fputs("usage: gapc-hps [--check-lock | --check-aperture | --health] (default: 60 s capture)\n", stderr);
         return 2;
     }
     try {
@@ -94,38 +95,62 @@ int main(int argc, char** argv) {
             std::puts("GPJ1 aperture OK");
             return 0;
         }
-        std::printf("unix_ns,mailbox_epoch,ordinal,done_request,next_request,holly_ticks,sequence,lease,dropped");
-        for (const char* group : {"owner_cpu_slots", "exclusive_cpu", "events"})
-            for (unsigned i = 0; i < 8; ++i)
-                std::printf(",%s_%u", group, i);
-        std::printf(",wram_sq_admit_cpu_slots,wram_sq_ack_cpu_slots");
-        for (unsigned band : {0,75,150})
-            for (const char* name : gapc::joined_names)
-                std::printf(",b%u_%s", band, name);
-        std::putchar('\n');
+        if (!health) {
+            std::printf("unix_ns,mailbox_epoch,ordinal,done_request,next_request,holly_ticks,sequence,lease,dropped");
+            for (const char* group : {"owner_cpu_slots", "exclusive_cpu", "events"})
+                for (unsigned i = 0; i < 8; ++i)
+                    std::printf(",%s_%u", group, i);
+            std::printf(",wram_sq_admit_cpu_slots,wram_sq_ack_cpu_slots");
+            for (unsigned band : {0,75,150})
+                for (const char* name : gapc::joined_names)
+                    std::printf(",b%u_%s", band, name);
+            std::putchar('\n');
+        }
+        auto drops = [&] {
+            // No outstanding pin here. b2 releases a pin only if one is held.
+            io.write(0x2c, 0x474350b2);
+            return io.read(0x30);
+        };
+        const auto initial_drops = health ? drops() : 0u;
+        std::uint32_t running=0, cursor_reject=0, accepted=0;
+        gapc::ReadMisses misses;
         gapc::LeaseCursor cursor;
-        const auto end = Clock::now() + 60s;
+        const auto end = Clock::now() + (health ? 5s : 60s);
         while (!stop && Clock::now() < end) {
             const auto before = io.read(DreamcastGdromHost::Status);
-            if (before & 1) if (auto result = gapc::poll_once(io)) {
-                const auto after = io.read(DreamcastGdromHost::Status);
-                const auto& r = *result;
-                if (cursor.accept(before, after, r)) {
-                    const auto now = std::chrono::system_clock::now().time_since_epoch();
-                    std::printf("%lld,%u,%u,%u,%u,%u,%u,%u,%u",
-                                static_cast<long long>(std::chrono::duration_cast<std::chrono::nanoseconds>(now).count()),
-                                before >> 16, r.ordinal, r.done_request, r.done_request+1u,
-                                r.holly_ticks, r.sequence, r.lease, r.dropped);
-                    for (const auto& words : {r.owner_cpu_slots, r.exclusive_cpu, r.events})
-                        for (auto n : words) std::printf(",%u", n);
-                    for (auto n : r.overlaps_cpu_slots) std::printf(",%u", n);
-                    for (const auto& band : r.joined_cpu)
-                        for (auto n : band) std::printf(",%u", n);
-                    std::putchar('\n');
+            if (before & 1) {
+                ++running;
+                if (auto result = gapc::poll_once(io, misses)) {
+                    const auto after = io.read(DreamcastGdromHost::Status);
+                    const auto& r = *result;
+                    if (!cursor.accept(before, after, r)) {
+                        ++cursor_reject;
+                    } else {
+                        ++accepted;
+                        if (!health) {
+                            const auto now = std::chrono::system_clock::now().time_since_epoch();
+                            std::printf("%lld,%u,%u,%u,%u,%u,%u,%u,%u",
+                                        static_cast<long long>(std::chrono::duration_cast<std::chrono::nanoseconds>(now).count()),
+                                        before >> 16, r.ordinal, r.done_request, r.done_request+1u,
+                                        r.holly_ticks, r.sequence, r.lease, r.dropped);
+                            for (const auto& words : {r.owner_cpu_slots, r.exclusive_cpu, r.events})
+                                for (auto n : words) std::printf(",%u", n);
+                            for (auto n : r.overlaps_cpu_slots) std::printf(",%u", n);
+                            for (const auto& band : r.joined_cpu)
+                                for (auto n : band) std::printf(",%u", n);
+                            std::putchar('\n');
+                        }
+                    }
                 }
             }
             // No retry loop while pinned and no catch-up polling bursts.
             std::this_thread::sleep_for(5ms);
+        }
+        if (health) {
+            std::printf("running_polls=%u no_publication=%u lost_pin=%u cursor_reject=%u "
+                        "accepted=%u transport_drops_before=%u transport_drops_after=%u\n",
+                        running, misses.no_publication, misses.lost_pin, cursor_reject, accepted, initial_drops, drops());
+            return accepted == 0 ? 1 : 0;
         }
     } catch (const std::exception& e) {
         std::fprintf(stderr, "gapc-hps: %s\n", e.what());

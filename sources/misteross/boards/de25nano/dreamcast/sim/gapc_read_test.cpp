@@ -32,8 +32,10 @@ struct Io {
 };
 int main() {
     Io x;
+    gapc::ReadMisses misses;
     x.valid();
-    auto r=gapc::poll_once(x);assert(r && r->holly_ticks==100 && x.releases==1 && x.ops==264);
+    auto r=gapc::poll_once(x,misses);assert(r && r->holly_ticks==100 && x.releases==1 && x.ops==264);
+    assert(misses.no_publication==0 && misses.lost_pin==0);
     gapc::LeaseCursor cursor;
     const auto running=0x10001u, changed_epoch=0x20001u;
     assert(cursor.accept(running,running,*r));
@@ -44,30 +46,33 @@ int main() {
     assert(!cursor.accept(running,running&~1u,after_reset));
     assert(cursor.accept(running,running,after_reset));
     assert(!cursor.accept(running,running,*r));
-    x.valid();x.words[0xb1]=0;assert(!gapc::poll_once(x) && x.ops==4 && !x.releases);
-    x.valid();x.words[0xb3]=99;assert(!gapc::poll_once(x) && x.releases==1);
+    x.valid();x.words[0xb1]=0;assert(!gapc::poll_once(x,misses) && x.ops==4 && !x.releases);
+    assert(misses.no_publication==1 && misses.lost_pin==0);
+    x.valid();x.words[0xb3]=99;assert(!gapc::poll_once(x,misses) && x.releases==1);
     x.valid();x.words[0xb3]=0;x.words[0xc0]=0;
-    assert(!gapc::poll_once(x) && x.releases==1 && x.ops==264);
+    assert(!gapc::poll_once(x,misses) && x.releases==1 && x.ops==264);
+    assert(misses.no_publication==1 && misses.lost_pin==2);
     for (unsigned index:{0xb9u,0xc0u,0xc8u,0xcdu,0x8cu,0xb6u,0x20u,0x60u}) {
         x.valid();x.words[index]=1000;
         bool rejected=false;
-        try {gapc::poll_once(x);} catch (const std::runtime_error&) {rejected=true;}
+        try {gapc::poll_once(x,misses);} catch (const std::runtime_error&) {rejected=true;}
         assert(rejected && x.releases==1);
     }
     // Same whole-gap total with a wrong CPU role or phase still rejects.
     for (unsigned moved : {0x21u,0x40u,0x60u}) {
         x.valid(); x.words[0x20]=199; x.words[moved]=1;
         bool rejected=false;
-        try {gapc::poll_once(x);} catch (const std::runtime_error&) {rejected=true;}
+        try {gapc::poll_once(x,misses);} catch (const std::runtime_error&) {rejected=true;}
         assert(rejected && x.releases==1);
     }
     x.valid();
     x.words[0xb6]=18'500'000;
     x.words[0xb9]=x.words[0xc0]=37'000'000;
     x.words[0x20]=x.words[0x40]=15'000'000; x.words[0x60]=7'000'000;
-    assert(gapc::poll_once(x) && x.releases==1);
+    assert(gapc::poll_once(x,misses) && x.releases==1);
     x.valid(); x.words[0xb0]=0x47415043;
     bool old_rejected=false;
-    try { gapc::poll_once(x); } catch (const std::runtime_error&) { old_rejected=true; }
+    try { gapc::poll_once(x,misses); } catch (const std::runtime_error&) { old_rejected=true; }
     assert(old_rejected && !x.releases);
+    assert(misses.no_publication==1 && misses.lost_pin==2);
 }

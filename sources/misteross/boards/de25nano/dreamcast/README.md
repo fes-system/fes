@@ -585,6 +585,13 @@ without accessing the FPGA. Once the diagnostic core is loaded,
 consuming a record. Run exactly one cooperating reader. Do not run frame/boot
 trace clients or swap the bitstream while collecting. The ordinary GD-ROM
 data service uses separate registers.
+
+If the CSV is empty, run `gapc-hps --health` during an actively rendering
+scene before repeating a long capture. The five-second probe consumes the
+records it reads and reports empty polls, lost pins, cursor rejections, valid
+records, and the fabric's drop counter before and after the probe. It does not
+report gap timing. Gaps canceled before the packet reaches transport are not
+included in the fabric drop counter.
 A published interval is single-use, even if its lease expires. The reader
 rejects revoked or changed tokens, checks the mailbox epoch and rejects
 repeated or older leases, even if an ordinal restarts. Logical resets revoke a pin

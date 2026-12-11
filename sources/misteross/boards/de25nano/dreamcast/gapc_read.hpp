@@ -27,6 +27,9 @@ struct Record {
     std::array<std::uint32_t, 2> overlaps_cpu_slots{};
     std::array<std::array<std::uint32_t, joined_names.size()>,3> joined_cpu{};
 };
+struct ReadMisses {
+    std::uint32_t no_publication=0, lost_pin=0;
+};
 // Leases are monotonic within the loaded image, including logical resets.
 class LeaseCursor {
 public:
@@ -56,7 +59,7 @@ template<class Mmio> void verify_aperture(Mmio& io) {
     if (io.read(0x30)!=0x47504a31)
         throw std::runtime_error("not the exact diagnostic aperture");
 }
-template<class Mmio> std::optional<Record> poll_once(Mmio& io) {
+template<class Mmio> std::optional<Record> poll_once(Mmio& io, ReadMisses& misses) {
     verify_aperture(io);
     auto read = [&](std::uint32_t i) {
         io.write(0x2c, 0x47435000 | i);
@@ -64,8 +67,10 @@ template<class Mmio> std::optional<Record> poll_once(Mmio& io) {
     };
     Record r{};
     r.lease=read(0xb1);
-    if (!r.lease)
+    if (!r.lease) {
+        ++misses.no_publication;
         return std::nullopt;
+    }
     bool released=false;
     try {
         r.ordinal=read(0xb4);
@@ -109,8 +114,10 @@ template<class Mmio> std::optional<Record> poll_once(Mmio& io) {
         released=true;
         // An expired or reset lease can make later words zero or stale.
         // Discard them before judging whether a complete record is malformed.
-        if (still_held!=r.lease)
+        if (still_held!=r.lease) {
+            ++misses.lost_pin;
             return std::nullopt;
+        }
         if (invalid_bins || !r.holly_ticks || r.holly_ticks>50'000'000 ||
             own!=2ull*r.holly_ticks || cpu!=own ||
             ((r.overlaps_cpu_slots[0]|r.overlaps_cpu_slots[1])&1) ||
