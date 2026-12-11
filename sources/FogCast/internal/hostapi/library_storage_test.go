@@ -17,8 +17,9 @@ import (
 )
 
 type stubDataPartitionExpander struct {
-	status hostclient.DataPartitionStatus
-	calls  int
+	status    hostclient.DataPartitionStatus
+	expandErr error
+	calls     int
 }
 
 func (s *stubDataPartitionExpander) InspectDataPartition(context.Context) (hostclient.DataPartitionStatus, error) {
@@ -27,6 +28,9 @@ func (s *stubDataPartitionExpander) InspectDataPartition(context.Context) (hostc
 
 func (s *stubDataPartitionExpander) ExpandDataPartition(context.Context) (hostclient.DataPartitionExpandResult, error) {
 	s.calls++
+	if s.expandErr != nil {
+		return hostclient.DataPartitionExpandResult{}, s.expandErr
+	}
 	action := s.status.Action
 	s.status.Action = "none"
 	s.status.CanExpand = false
@@ -118,6 +122,12 @@ func TestLibraryStorageAPI(t *testing.T) {
 	}
 	if expandRes.Action != "expand" || expandRes.Storage.DataPartition == nil || expandRes.Storage.DataPartition.CanExpand {
 		t.Fatalf("unexpected expand response: %+v", expandRes)
+	}
+	service.SetDataPartitionExpander(&stubDataPartitionExpander{
+		expandErr: fogcast.ErrDataPartitionExpandBlocked,
+	})
+	if w := call(http.MethodPost, "/api/v1/library/storage/expand"); w.Code != http.StatusConflict {
+		t.Fatalf("POST expand when blocked: %d %s", w.Code, w.Body.String())
 	}
 	restrictedService := &librarySourceConfigService{fakeService: fakeService{connection: fogcast.TargetConnection{TargetID: launcherID}}}
 	paired, err := hostapi.NewLauncherHandler(hostapi.New(restrictedService), hostapi.LauncherConfig{Token: launcherToken, TargetID: launcherID})

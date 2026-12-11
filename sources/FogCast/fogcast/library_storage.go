@@ -6,8 +6,16 @@ import (
 
 	"github.com/fes-system/fes/sources/software/catalog"
 	"github.com/fes-system/fes/sources/software/hostclient"
-	"github.com/fes-system/fes/sources/software/internal/appliancedata"
 	"github.com/fes-system/fes/sources/software/protocol"
+)
+
+var (
+	// ErrDataPartitionExpandBlocked indicates the platform expander refused
+	// mutation because an update gate or runtime precondition is active.
+	ErrDataPartitionExpandBlocked = errors.New("data partition expand blocked")
+	// ErrDataPartitionNothingToExpand indicates the data partition already fills
+	// the usable disk capacity.
+	ErrDataPartitionNothingToExpand = errors.New("data partition already fills disk")
 )
 
 type libraryStorageCatalog interface {
@@ -87,7 +95,7 @@ func (s *Service) ExpandDataPartition(ctx context.Context) (hostclient.DataParti
 
 	result, err := s.dataExpander.ExpandDataPartition(ctx)
 	if err != nil {
-		if errors.Is(err, appliancedata.ErrExpandBlocked) || errors.Is(err, appliancedata.ErrNothingToExpand) {
+		if errors.Is(err, ErrDataPartitionExpandBlocked) || errors.Is(err, ErrDataPartitionNothingToExpand) {
 			return hostclient.DataPartitionExpandResult{}, canonicalError(protocol.CodeBusy, err)
 		}
 		return hostclient.DataPartitionExpandResult{}, canonicalError(protocol.CodeInternal, safeContextError(err))

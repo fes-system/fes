@@ -861,6 +861,12 @@ func (k kitDataPartitionExpander) InspectDataPartition(context.Context) (hostcli
 func (k kitDataPartitionExpander) ExpandDataPartition(context.Context) (hostclient.DataPartitionExpandResult, error) {
 	res, err := appliancedata.ExpandDataPartition(appliancedata.ExpandConfig{})
 	if err != nil {
+		if errors.Is(err, appliancedata.ErrExpandBlocked) {
+			return hostclient.DataPartitionExpandResult{}, fmt.Errorf("%w: %v", fogcast.ErrDataPartitionExpandBlocked, err)
+		}
+		if errors.Is(err, appliancedata.ErrNothingToExpand) {
+			return hostclient.DataPartitionExpandResult{}, fmt.Errorf("%w: %v", fogcast.ErrDataPartitionNothingToExpand, err)
+		}
 		return hostclient.DataPartitionExpandResult{}, err
 	}
 	dp := dataPartitionStatusToClient(res.Status)
