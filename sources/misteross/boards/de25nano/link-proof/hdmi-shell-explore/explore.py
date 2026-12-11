@@ -1246,10 +1246,10 @@ def stage_pong_sources(project: Path, output: Path) -> str:
     qsf_lines = [
         'set_global_assignment -name SEARCH_PATH fes_pong',
         'set_global_assignment -name SYSTEMVERILOG_FILE fes_pong/pong_game.sv',
+        'set_global_assignment -name SYSTEMVERILOG_FILE fes_pong/fes_gp.v',
     ]
     for v in (
         "fes_video_720p.v",
-        "fes_gp.v",
         "fes_gp_crossing.v",
         "persona_pong_wrapper.v",
     ):
