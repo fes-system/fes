@@ -13,11 +13,12 @@ QUARTUS_JOBS := $(abspath ../../../../scripts/quartus_jobs.py)
 HOLLY_TESTS := tile fog mip_affine opaque framebuffer texture_cache texture texture_stream gouraud intensity ta_float sprite guard_band depth visibility visibility_pair bin sort region_batch region_line isp_reset mate_q mate_qfifo
 
 .PHONY: test $(addprefix test-,$(HOLLY_TESTS)) ta-replay-model frame-replay-model frame-walk-profile fit
-test: $(addprefix test-,$(HOLLY_TESTS)) test-fp32_depth
+test: $(addprefix test-,$(HOLLY_TESTS)) test-fp32_depth test-region_grid
 
 test-isp_reset: RTL += ../sh4/fes_dreamcast_pvr_display.sv
 
-test-sort test-region_batch: RTL += $(REGION_RTL)
+test-sort: RTL += $(REGION_RTL)
+test-region_batch: RTL := $(REGION_RTL)
 
 test-bin: RTL += fes_holly_bin.sv
 test-region_line: RTL += fes_holly_region_line.sv
@@ -30,6 +31,14 @@ $(addprefix test-,$(HOLLY_TESTS)): test-%:
 	$(VERILATOR) $(VERILATOR_WAIVERS) --binary --timing --timescale 1ns/1ps --assert -Wall --top-module fes_holly_$*_tb \
 		--Mdir "$(BUILD)/sim-$*" $(RTL) fes_holly_$*_tb.sv
 	"$(BUILD)/sim-$*/Vfes_holly_$*_tb"
+
+.PHONY: test-region_grid
+test-region_grid:
+	mkdir -p "$(BUILD)"
+	$(VERILATOR) $(VERILATOR_WAIVERS) --binary --timing --timescale 1ns/1ps --assert -Wall \
+		+define+FES_DE25_HOLLY_FP_DEPTH=1 --top-module fes_holly_region_batch_tb \
+		--Mdir "$(BUILD)/sim-region_grid" $(REGION_RTL) fes_holly_region_batch_tb.sv
+	"$(BUILD)/sim-region_grid/Vfes_holly_region_batch_tb"
 
 .PHONY: test-fp32_depth
 test-fp32_depth:

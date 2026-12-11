@@ -31,9 +31,9 @@ module fes_holly_region_batch_tb;
     localparam int OPAQUE=64, TRANS=96, PUNCH=112;
     localparam logic [22:0] CROSS=23'h7f0;
     localparam logic [5:0] VERT=6'd7, HEADER=6'd6, SORTZ=6'd18;
-    localparam logic [31:0] X0=32'h3f800000, Y0=32'h40000000, Z0=32'h3f800000,
-                            X1=32'h40e00000, Y1=32'h41000000, Y1_NEW=32'h41c00000,
-                            X2=32'h41300000, Y2=32'h41400000, COLOR=32'hff842173;
+    localparam logic [31:0] X0=32'h3f804000, Y0=32'h3b000000, Z0=32'h3f800000,
+                            X1=32'hbf80c000, Y1=32'h41000000, Y1_NEW=32'h41c00000,
+                            X2=32'h41300801, Y2=32'h3b000001, COLOR=32'hff842173;
     logic [22:0] used_block;
     logic [31:0] used_y1;
 
@@ -66,7 +66,30 @@ module fes_holly_region_batch_tb;
 
     logic [1:0] uv_half;
     wire regular_bilinear;
+    wire unused_shadow_lookup_en, unused_modifier_draw, unused_modifier_or, unused_shadow_receiver;
+    wire [4:0] unused_shadow_lookup_index;
+    wire unused_shadow_command_valid;
+    wire [1:0] unused_shadow_command;
+    wire unused_caption_begin_valid, unused_caption_anchor_second, unused_caption_point_vq;
+    wire unused_caption_vq_clamp_u, unused_caption_word_valid, unused_caption_constant, unused_caption_hazard;
+    wire [31:0] unused_caption_word_data;
+    wire [2:0] unused_caption_size_u, unused_caption_size_v;
+`ifdef FES_DE25_HOLLY_FP_DEPTH
+    wire [31:0] raw_x0;
+    wire unused_depth_background, unused_depth_clipped;
+`endif
     fes_holly_region #(.TAG_LANES(4)) dut (
+        .shadow_roster_valid(1'b1), .shadow_scope_count('0), .shadow_lookup_valid(1'b0),
+        .shadow_lookup_start('0), .shadow_lookup_end('0), .shadow_lookup_exclude(1'b0),
+        .shadow_command_ready(1'b1), .shadow_lookup_en(unused_shadow_lookup_en), .shadow_lookup_index(unused_shadow_lookup_index),
+        .modifier_draw(unused_modifier_draw), .modifier_or(unused_modifier_or), .shadow_receiver(unused_shadow_receiver), .shadow_command_valid(unused_shadow_command_valid), .shadow_command(unused_shadow_command),
+        .caption_enable(1'b0), .caption_allow_vq(1'b0), .caption_begin_ready(1'b1),
+        .caption_begin_valid(unused_caption_begin_valid), .caption_anchor_second(unused_caption_anchor_second), .caption_point_vq(unused_caption_point_vq), .caption_vq_clamp_u(unused_caption_vq_clamp_u),
+        .caption_word_valid(unused_caption_word_valid), .caption_constant(unused_caption_constant), .caption_hazard(unused_caption_hazard), .caption_word_data(unused_caption_word_data),
+        .caption_size_u(unused_caption_size_u), .caption_size_v(unused_caption_size_v),
+`ifdef FES_DE25_HOLLY_FP_DEPTH
+        .depth_read_address('0), .depth_read_data(raw_x0), .depth_background(unused_depth_background), .depth_clipped(unused_depth_clipped),
+`endif
         .regular_bilinear,
         .uv_half(uv_half),
         .clk,.reset,.start,.region_base(scene_region_base),.render_context(4'd0),
@@ -131,12 +154,22 @@ module fes_holly_region_batch_tb;
             assert (triangle[78+26+:26] == 26'(screen_fixed_wide(used_y1)))
                 else $fatal(1,"stale/incorrect vertex[1].y %x want %x, draws %0d/%0d",triangle[78+26+:26],
                     26'(screen_fixed_wide(used_y1)),vis_draws,resolve_draws);
+`ifdef FES_DE25_HOLLY_FP_DEPTH
+            // X0 is a tie rounding down, X1 a negative tie rounding up in
+            // magnitude. X2 and Y2 are one FP32 step above a tie and Y0 is
+            // exactly half of the first grid unit.
+            assert ({triangle[155:130],triangle[103:78],triangle[77:0]} ==
+                    {26'd64,26'd0,26'd180288,-26'sd16512,26'd16384})
+                else $fatal(1,"incorrect subpixel grid on draw: %h",triangle[155:0]);
+            assert (raw_x0 == X0) else $fatal(1,"depth setup received rounded vertex X");
+`else
             assert (triangle[25:0] == 26'(screen_fixed_wide(X0)) &&
                 triangle[51:26] == 26'(screen_fixed_wide(X1)) &&
                 triangle[77:52] == 26'(screen_fixed_wide(X2)) &&
                 triangle[103:78] == 26'(screen_fixed_wide(Y0)) &&
                 triangle[155:130] == 26'(screen_fixed_wide(Y2)))
                     else $fatal(1,"wrong XYZ assembly");
+`endif
             assert (triangle[251:156]=={depth_fixed(Z0),depth_fixed(Z0),depth_fixed(Z0)})
                 else $fatal(1,"wrong depth assembly");
             if (uv_case && !visibility) begin

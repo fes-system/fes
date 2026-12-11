@@ -11,7 +11,9 @@ greater-or-equal depth testing.
 
 The managed City Escape profile uses the Agilex 5 floating-point DSPs for
 depth. Triangle setup reads the original binary32 screen X, Y and reciprocal W
-from the TA parameter stream. Two lanes interpolate the reciprocal-depth
+from the TA parameter stream. The rasterizer rounds X and Y to the nearest
+1/256 pixel, with halfway values rounded to even. Depth setup uses the original
+vertex words independently of this rounding. Two lanes interpolate the reciprocal-depth
 plane at covered pixel centers. The tile stores one nonnegative binary32 word
 per pixel in its existing M20Ks. The visibility, punch-through, translucent
 and modifier passes compare that word directly. Fog and projected mip selection

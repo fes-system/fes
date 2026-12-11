@@ -82,6 +82,38 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     // X/Y, UV and depth arrive on different vertex fields. Share one
     // significand shift while retaining each conversion's rounding and range.
     wire [7:0] vertex_exponent = batch_vertex_data[30:23];
+`ifdef FES_DE25_HOLLY_FP_DEPTH
+    // X and Y enter the rasterizer on a 1/256-pixel grid. Depth setup
+    // receives the original three float vertices through its own input RAM.
+    wire [4:0] shift_bias = field_index == 3'd2 ? 5'd6 :
+                            field_index < 3'd2 ? 5'd22 : 5'd16;
+    wire [4:0] vertex_shift = shift_bias - vertex_exponent[4:0];
+    function automatic logic [33:0] shift_with_sticky(input logic [32:0] significand, input logic [4:0] amount);
+        logic [32:0] shifted;
+        logic sticky;
+        shifted = significand;
+        sticky = 1'b0;
+        for (int level = 0; level < 5; level++) begin
+            if (amount[level]) begin
+                sticky |= |(shifted & ((33'd1 << (1 << level)) - 33'd1));
+                shifted >>= 1 << level;
+            end
+        end
+        return {shifted, sticky};
+    endfunction
+    wire [32:0] vertex_twice;
+    wire discarded;
+    assign {vertex_twice,discarded} = shift_with_sticky({1'b1,batch_vertex_data[22:0],9'd0},vertex_shift);
+    wire round_up = vertex_twice[0] && (discarded || vertex_twice[1]);
+    // Exponent 118 starts at exactly half of one grid unit.
+    wire [25:0] grid_units = vertex_exponent < 8'd118 ? 26'd0 :
+                             vertex_exponent == 8'd118 ? 26'(|batch_vertex_data[22:0]) :
+                             vertex_twice[26:1] + 26'(round_up);
+    wire signed [31:0] grid_coordinate = $signed({grid_units,6'd0});
+    wire signed [31:0] screen_coordinate = vertex_exponent >= 8'd144 ?
+        (batch_vertex_data[31] ? 32'sh80000000 : 32'sh7fffffc0) :
+        (batch_vertex_data[31] ? -grid_coordinate : grid_coordinate);
+`else
     // Within each consumer's unclamped range the shift fits five bits.
     // At screen E=112 the old shift of 32 rounded the magnitude to one.
     wire [4:0] vertex_shift = (field_index == 3'd2 ? 5'd6 : 5'd16) - vertex_exponent[4:0];
@@ -91,6 +123,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     wire signed [31:0] screen_coordinate = vertex_exponent < 112 ? 32'sd0 :
         vertex_exponent >= 144 ? (batch_vertex_data[31] ? 32'sh80000000 : 32'sh7fffffff) :
         batch_vertex_data[31] ? -vertex_rounded : vertex_rounded;
+`endif
     wire [24:0] vertex_uv_magnitude = vertex_exponent < 113 ? 25'd0 :
         vertex_exponent > 136 ? 25'h100_0000 : vertex_twice[25:1];
     wire [31:0] vertex_depth = batch_vertex_data[31] || vertex_exponent < 103 ? 32'd0 :
@@ -236,7 +269,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     wire [77:0] bg_x = second ? {BG_RIGHT,BG_LEFT,BG_RIGHT} : {BG_LEFT,BG_RIGHT,BG_LEFT};
     wire [77:0] bg_y = second ? {BG_BOTTOM,BG_BOTTOM,26'd0} : {BG_BOTTOM,26'd0,26'd0};
     wire [15:0] bg_flat = {bg_colors[2][23:19],bg_colors[2][15:10],bg_colors[2][7:3]};
-    logic clip_ready, clip_valid, clip_last, clip_done, clip_unsupported;
+    logic clip_ready, clip_valid, clip_done, clip_unsupported;
     logic [2:0][25:0] clip_x, clip_y;
     logic [2:0][31:0] clip_q;
     wire clip_draw = MODIFIER_VOLUMES && state == MOD_CLIP_NEXT && clip_valid;
@@ -422,6 +455,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
         vertex_exponent >= 8'd135 || (batch_vertex_data[31] && |batch_vertex_data[30:0]) :
         vertex_exponent >= 8'd144;
     if (MODIFIER_VOLUMES) begin : modifier_clip
+        logic clip_last;
         always_ff @(posedge clk) begin
             if (reset || (state == MOD_HEADER && ready)) mod_clip_required <= 0;
             else if (mod_decode && ready && clip_field) mod_clip_required <= 1;
@@ -445,9 +479,9 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
 `endif
     end else begin : no_modifier_clip
         assign mod_clip_required = 0;
-        assign {clip_ready,clip_valid,clip_last,clip_done,clip_unsupported,clip_x,clip_y,clip_q} = '0;
+        assign {clip_ready,clip_valid,clip_done,clip_unsupported,clip_x,clip_y,clip_q} = '0;
     end
-    function automatic logic inside_modifier_record(input logic [22:0] addr, first);
+    function automatic logic inside_modifier_record(input logic [22:2] addr, first);
         logic [17:0] delta;
         logic [16:0] pairs;
         logic [5:0] remainder;
@@ -474,11 +508,11 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
     // this new body wait without touching the old raster or drain owner.
     logic caption_collect;
     logic [10:0] caption_pg_header,caption_pg_start,caption_pg_end;
-    wire [23:0] caption_end_bytes={1'b0,first_vertex}+((24'(skip)+24'd3)*24'd12-24'd4);
+    wire [23:11] caption_end_page = 13'(({1'b0,first_vertex} + ((24'(skip)+24'd3)*24'd12-24'd4)) >> 11);
     wire [10:0] caption_snoop_page=batch_snoop_line[17:7];
     wire caption_first_snoop=batch_snoop &&
         (caption_snoop_page==block_ptr[21:11] || caption_snoop_page==first_vertex[21:11] ||
-         caption_snoop_page==caption_end_bytes[21:11]);
+         caption_snoop_page==caption_end_page[21:11]);
     // Same physical lease as the linear-caption candidate. VQ selection
     // uses separate wrapping-U and clamped-U point policies. Both require
     // a point RGBA4444 32x32 clamped-V material and the same raw preflight.
@@ -491,8 +525,8 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
         !depth_only && !resolving && isp[25] && (skip==3 || skip==4) &&
         (caption_linear_material || caption_point_vq) &&
         !tile_x[5] && !tile_y[5] &&
-        batch_line_available && !caption_first_snoop && !caption_end_bytes[23] &&
-        caption_end_bytes[22]==block_ptr[22] && first_vertex[22]==block_ptr[22];
+        batch_line_available && !caption_first_snoop && !caption_end_page[23] &&
+        caption_end_page[22]==block_ptr[22] && first_vertex[22]==block_ptr[22];
     wire caption_start=caption_begin_valid && caption_begin_ready;
     wire sort_vertex_go=!caption_begin_valid || caption_begin_ready;
     assign caption_anchor_second=tri_index[0];
@@ -511,7 +545,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
         else if(caption_start) begin
             caption_collect<=1;
             caption_pg_header<=block_ptr[21:11]; caption_pg_start<=first_vertex[21:11];
-            caption_pg_end<=caption_end_bytes[21:11];
+            caption_pg_end<=caption_end_page[21:11];
         end else if(caption_hazard || (uv_vertex_write && vertex_index==2 && field_index==4))
             caption_collect<=0;
     end
@@ -740,7 +774,7 @@ module fes_holly_region #(parameter int TILES_X = 20, TILES_Y = 15, TAG_LANES = 
                         mod_scope_loaded <= 0;
                         state <= MOD_SCOPE;
                     end
-                end else if (!inside_modifier_record(mod_pointer_address,mod_scope_start)) state <= FAILED;
+                end else if (!inside_modifier_record(mod_pointer_address[22:2],mod_scope_start[22:2])) state <= FAILED;
                 else begin
                     mod_last_address <= mod_pointer_address;
                     mod_has_address <= 1;
