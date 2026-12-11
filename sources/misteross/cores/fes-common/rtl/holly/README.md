@@ -186,6 +186,10 @@ VQ ARGB1555 uses the same calculation. The 64-texel opaque RGB565
 path accepts centered direct and VQ coordinates with up to two bits of
 common shift, including one axis stored in Q13. The sampled UVs remain
 unchanged. Sorted 128-texel materials require unshifted Q14 coordinates.
+At D=1 the projected path also covers opaque 128×128 VQ RGB565 with
+narrow screen coordinates, Q14 UVs outside the original range and a
+centering shift of two or three bits. The voter applies the four-level
+bias before clamping. Other D=1 samples use the affine estimate.
 Opaque samples use the winning depth. Sorted samples use the fragment
 depth and share the covered even/even sample's selected mip across its
 2×2 quad. That choice includes the affine fallback when the projected

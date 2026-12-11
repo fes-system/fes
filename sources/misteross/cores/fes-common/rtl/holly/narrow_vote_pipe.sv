@@ -4,7 +4,7 @@ module narrow_vote_pipe #(parameter bit PREPARED_Q=0) (
     input logic [1:0] mate_parity,
     output logic in_ready, out_valid,
     input logic [31:0] q,
-    input logic [1:0] uv_adjust,
+    input logic signed [2:0] uv_adjust,
     input logic signed [17:0] u,v,
     input logic [71:0] coeff,
     input logic signed [3:0] exponent,
@@ -45,7 +45,11 @@ module narrow_vote_pipe #(parameter bit PREPARED_Q=0) (
     wire width_six = wide_enable && wide_cap==6;
     wire wide_cap_valid = wide_enable &&
                          (wide_cap==5 || wide_cap==6 || wide_cap==7 || wide_cap==8);
-    wire [1:0] issue_uv_adjust = (direct_five || width_six) ? 2'd0 : uv_adjust;
+    // A negative exponent is the net D=1 adjustment on a centered
+    // 128-wide VQ texture. Move it into the comparison threshold so
+    // neither numerator loses low bits before the squared comparison.
+    wire finer = uv_adjust[2];
+    wire [1:0] issue_uv_adjust = (direct_five || width_six || finer) ? 2'd0 : uv_adjust[1:0];
     wire [1:0] active_uv_adjust=front_x ? issue_uv_adjust : hold_uv_adjust;
     wire signed [28:0] before_n0=(29'($signed(front_coeff[35:24]))<<<10)-29'(gu);
     wire signed [28:0] before_n1=(29'($signed(front_coeff[23:12]))<<<10)-29'(gv);
@@ -204,10 +208,13 @@ module narrow_vote_pipe #(parameter bit PREPARED_Q=0) (
                 // and two binary orders. A common shift of the coordinates
                 // restores that many orders at the threshold instead of
                 // widening the stored numerators.
-                wide_origin_bias<=direct_five ? ~uv_adjust : width_six ? 2'd2-uv_adjust : 2'd0;
+                wide_origin_bias<=direct_five ? ~uv_adjust[1:0] :
+                                  width_six ? 2'd2-uv_adjust[1:0] :
+                                  finer ? 2'd0-uv_adjust[1:0] : 2'd0;
                 possible<=((PREPARED_Q || wide_enable) ? q[19] : q!=0) && !(|scaled_q[36:19]) &&
                           (wide_cap_valid ? affine<=wide_cap : affine<=7) &&
-                          (!width_six || (uv_adjust<=2 && !half_texture && mate_enable)) && axis_ok;
+                          (!finer || (wide_enable && wide_cap==7 && half_texture && mate_enable && uv_adjust[1])) &&
+                          (!width_six || (uv_adjust[1:0]<=2 && !half_texture && mate_enable)) && axis_ok;
                 hold_u<=u10;hold_v<=v10;hold_coeff<=coeff[35:0];
                 hold_scaled<=scaled_q[18:0];hold_half<=half_texture;
                 hold_en<=mate_enable;hold_side<=mate_parity[1];
@@ -289,6 +296,7 @@ module narrow_vote_pipe #(parameter bit PREPARED_Q=0) (
     always_ff @(posedge clk) if(!reset && advance && busy && slot_possible) begin
         logic [29:0] old_max;
         logic [4:0] old_shift;
+        assert(threshold<=8);
         old_max=hi>={1'b0,q_axis} ? hi : {1'b0,q_axis};
         old_shift=0;
         for(int i=14;i<30;i++) if(old_max[i]) old_shift=5'(i-13);

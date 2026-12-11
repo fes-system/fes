@@ -8,7 +8,7 @@ module fes_holly_mate_q_tb;
     logic signed [3:0] exponent=0;
     logic [3:0] affine=1;
     wire [3:0] result;
-    logic [1:0] uv_adjust=0;
+    logic signed [2:0] uv_adjust=0;
     logic wide_enable=0;
     logic [3:0] wide_cap=0;
     wire wide_exact,wide_retry;
@@ -95,6 +95,27 @@ module fes_holly_mate_q_tb;
         token(557056,0,0,1,2'b11,0,1);
         coeff={48'd0,12'd363,12'd0};
         token(557056,0,0,1,2'b11,1,1);
+        // D=1 moves the 128-wide footprint down by four levels. With
+        // two or three normalization bits the net exponent is -2 or -1.
+        // Probe both sides of sqrt(2) on each axis, then the 6/7 boundary.
+        uv_adjust=-3'sd2;
+        coeff={12'd1448,60'd0};
+        token(557056,0,0,1,2'b00,0,1);
+        coeff={12'd1449,60'd0};
+        token(557056,0,0,1,2'b00,1,1);
+        token(524800,0,0,1,2'b00,7,1);
+        coeff={12'd1448,60'd0};
+        token(524800,0,0,1,2'b00,6,1);
+        uv_adjust=-3'sd1;
+        coeff={48'd0,12'd724,12'd0};
+        token(557056,0,0,1,2'b11,0,1);
+        coeff={48'd0,12'd725,12'd0};
+        token(557056,0,0,1,2'b11,1,1);
+        // Shifts below two cannot represent the highest threshold.
+        affine=3;
+        uv_adjust=-3'sd3;
+        token(557056,0,0,1,2'b11,3,0);
+        uv_adjust=0;
         // Q is not representable after the 128-wide scale factor.
         affine=3;
         token(786432,0,0,1,2'b00,3,0);

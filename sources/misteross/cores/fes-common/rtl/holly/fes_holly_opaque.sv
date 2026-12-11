@@ -512,6 +512,10 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
         wire lod_small_normalized = lod_opaque_small && !incoming_modifier && road_geometry_ok &&
                                      !wide_coordinates && small_uv_out;
         wire lod_normalized = lod_road || lod_small_normalized;
+        // A D=1 footprint is four levels finer in the reference renderer.
+        // Keep the existing centered 128-wide VQ domain and apply this bias
+        // only if the coordinate shift brings it within the voter range.
+        wire lod_d1 = lod_small_normalized && mip_d_adjust==1;
         // Preserve the certified centered Q14 UV, positive Q24 and
         // narrow XY domain. Region's even-period UV rebase is unchanged.
         wire lod_vq64 = PROJECTED_VQ64_MIP && LOCAL_MIP && resolve && !sorted_translucent &&
@@ -586,7 +590,7 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
                 end
                 geom_winner<=lod_opaque_small || lod_opaque_large || lod_road || (lod_centered && resolve) || lod_vq64;
                 geom_requested<=lod_centered || lod_vq64 || ((lod_opaque_small || lod_opaque_large || lod_sorted_large || lod_road) &&
-                    regular_bilinear && mip_d_adjust==4 &&
+                    regular_bilinear && (mip_d_adjust==4 || lod_d1) &&
                     material[70:69]==2'b11 && !material[65] &&
                     material[64] && material[63] && material[62] &&
                     tri_uv_half==0 && (lod_road || (!wide_coordinates &&
@@ -603,6 +607,9 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
                 if (geom_centered) begin
                     if (uv_scale_unsupported) geom_requested<=0;
                     else geom_uv_shift<=common_uv_power[1:0];
+                end else if (active_bias==1 && !axis_shift[1] && !geom_uv_shift[1]) begin
+                    // p < 2 would require thresholds above eight.
+                    geom_requested<=0;
                 end else if (axis_shift>geom_uv_shift) geom_uv_shift<=axis_shift;
                 geom_uv_phase<=0;
             end
@@ -651,7 +658,10 @@ module fes_holly_opaque #(parameter bit TEXTURES = 0, parameter int TAG_LANES = 
             .project_quad({fragment_y[4:1],fragment_x[4:1]}),.geom_sorted,
             .geom_mate(geom_winner || geom_sorted), .geom_wait(geom_busy||(geom_launched&&!geom_voted)),
             .geom_enable(geom_vote),.geom_track(geom_winner ? winner_q_mode : geom_requested),.geom_clear(load_context),
-            .geom_small,.geom_coeff,.geom_exp,.geom_road,.geom_uv_shift,.geom_u_center,.geom_v_center,
+            .geom_small,.geom_coeff,.geom_exp,.geom_road,.geom_u_center,.geom_v_center,
+            // Signed p-4 for D=1 and p for D=4. In both cases the two
+            // low bits are the physical shift used for the centered UVs.
+            .geom_uv_shift($signed({active_bias==1,geom_uv_shift})),
             .material(active_material[62:0]), .packed_gouraud(active_material[64]),
             .vertex_colors(colors), .vertex_offsets(offsets), .half_offset,
             .shade_request_valid,.shade_request_ready,.shade_request_weights,

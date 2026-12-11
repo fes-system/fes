@@ -22,7 +22,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
 -    input logic signed [3:0] geom_exp,
 +    input logic signed [5:0] geom_exp,
 +    input logic geom_road,
-+    input logic [1:0] geom_uv_shift,
++    input logic signed [2:0] geom_uv_shift,
 +    input logic signed [17:0] geom_u_center,geom_v_center,
      input  logic [2:0][31:0] vertex_colors,
      input  logic [2:0][23:0] vertex_offsets,
@@ -173,7 +173,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
      wire full_fire=full_offer && early_ready;
      assign project_done=full_owned && fast_valid;
      assign project_level_raw=fast_raw;
-@@ -160,19 +242,46 @@
+@@ -160,19 +242,50 @@
          else if(full_fire) begin
              full_owned<=1;
              full_uv_q<=fixed_uv;
@@ -188,8 +188,8 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
 +    // Q13 axes already account for one bit of the common UV shift.
 +    // The projected vote adjusts its threshold for the full shift.
 +    // Texture addressing continues to use the original coordinates.
-+    wire [1:0] vote_shift_u=geom_uv_shift-2'((direct_project_format || vq64_project_format) && uv_half[0]);
-+    wire [1:0] vote_shift_v=geom_uv_shift-2'((direct_project_format || vq64_project_format) && uv_half[1]);
++    wire [1:0] vote_shift_u=geom_uv_shift[1:0]-2'((direct_project_format || vq64_project_format) && uv_half[0]);
++    wire [1:0] vote_shift_v=geom_uv_shift[1:0]-2'((direct_project_format || vq64_project_format) && uv_half[1]);
 +    wire signed [18:0] du_un = (19'(vote_u)-19'(geom_u_center))>>>vote_shift_u;
 +    wire signed [18:0] dv_un = (19'(vote_v)-19'(geom_v_center))>>>vote_shift_v;
 +    wire signed [17:0] du_v=du_un[17:0],dv_v=dv_un[17:0];
@@ -200,7 +200,11 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
 +        (early_fire || full_fire) && (direct_project_format || vq64_project_format) |->
 +            (geom_small==geom_sorted) &&
 +            (width_base==5 || (width_base==6 && geom_uv_shift<=2) || (geom_uv_shift==0 && uv_half==0)) &&
-+            geom_uv_shift>=2'(uv_half[0]) && geom_uv_shift>=2'(uv_half[1]));
++            !geom_uv_shift[2] && geom_uv_shift[1:0]>=2'(uv_half[0]) && geom_uv_shift[1:0]>=2'(uv_half[1]));
++    assert property (@(posedge clk) disable iff(reset)
++        (early_fire || full_fire) && geom_uv_shift[2] |->
++            geom_uv_shift[1] && geom_road && geom_small && !geom_sorted && geom_mate &&
++            width_base==7 && uv_half==0 && vq && texture_format==1);
 +`endif
      narrow_vote_pipe stream_votes(.clk,.reset(vote_reset),.in_valid(early_offer||full_offer),
 -        .in_ready(early_ready),.out_ready(full_owned ? project_take : fast_space),.half_texture(geom_small),.mate_enable(geom_mate),.mate_parity(qhead[20:19]),
@@ -227,7 +231,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
  `ifdef VERILATOR
      int unsigned cnt_early,cnt_late,cnt_serial,cnt_serial_block,cnt_late_block;
      int unsigned cnt_early_wait,cnt_qfull,cnt_fast_full,cnt_held_tail,cnt_context,peak_fast;
-@@ -295,6 +404,12 @@
+@@ -295,6 +408,12 @@
      vq_state_t vq_state;
      logic [22:0] vq_index_base, vq_index_byte;
      logic [21:0] direct_word_base;
@@ -240,7 +244,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
      logic [21:2] vq_book_address;
      logic [1:0] vq_lane;
      logic vq_quad, vq_pair, vq_pair_x;
-@@ -356,7 +471,10 @@
+@@ -356,7 +475,10 @@
      wire output_push = (sample_state == SHADE || bilinear_shade_valid) && output_ready;
      wire filter_accept = sample_state == WAIT_UV || (sample_state == SHADE && output_ready) ||
                           (sample_state == ROW_SUM && row_ready) || handoff_quad;
@@ -252,7 +256,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
      wire bilinear_can_step = (!mip_pending || !bilinear_valid[1]) &&
                               (!need_fast || fast_done) && !early_wait && !(geom_wait && bilinear_valid[1]);
      // Do not consume a registered tail while retaining that same tail.
-@@ -447,81 +565,12 @@
+@@ -447,81 +569,12 @@
      assign width_mask = (10'b1 << width_log) - 1'b1;
      assign height_mask = (10'b1 << height_log) - 1'b1;
      assign minor_mask = (10'b1 << minor_log) - 1'b1;
@@ -339,7 +343,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
      // Per-fragment setup advances as a unit under downstream pressure, with
      // separate registers for the coarse/fine normalization and DSP products.
      logic [6:0] setup_valid;
-@@ -538,9 +587,23 @@
+@@ -538,9 +591,23 @@
      logic [25:0] weight_pair, denominator;
      wire full_release = full_fire || (take_full && !full_owned);
      wire full_ready = divider_state == DIVIDER_IDLE || full_release;
@@ -366,7 +370,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
      assign color_valid = !reset && (point_mode ? point_buffered != 0 : output_pending);
      assign color = point_mode ? point_colors[point_read_slot] : filtered_color;
      always_ff @(posedge clk) begin
-@@ -566,7 +629,7 @@
+@@ -566,7 +633,7 @@
      end
      always_ff @(posedge clk) begin
          if (reset) setup_valid <= 0;
@@ -375,7 +379,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
  
          if (setup_advance) begin
              coarse_input <= weighted;
-@@ -651,9 +714,40 @@
+@@ -651,9 +718,40 @@
      assign point_issue = point_mode && point_request && cache_ready;
      // LOD is constant until this span's fragments have retired. Leave the
      // UV stages running until the first token would use the texture size.
@@ -418,7 +422,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
      assign stream_advance = point_mode ? point_advance :
                              bilinear_stream && (!bilinear_valid[4] || take_bilinear) && bilinear_can_step;
      assign stream_accept = stream_advance && !point_phase;
-@@ -719,8 +813,8 @@
+@@ -719,8 +817,8 @@
              point_request_read <= 0;
          end else begin
              if (point_enqueue) begin
@@ -429,7 +433,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
                  point_request_write <= !point_request_write;
              end
              if (point_issue)
-@@ -813,10 +907,15 @@
+@@ -813,10 +911,15 @@
          first_offsets[3] <= {first_right[1], first_lower[1], first_right[0], first_lower[0]};
      end
      wire filter_zero = bilinear_stream ? bilinear_zero[2] : take_full_zero;
@@ -449,7 +453,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
      wire [9:0] right_u = wrap_coord(sample_u + 15'sd1, fetch_um, fetch_w, clamp_u, flip_u);
      wire [9:0] lower_v = wrap_coord(sample_v + 15'sd1, fetch_vm, fetch_h, clamp_v, flip_v);
      wire [2:0] tap_count = bilinear && !quad_mode ? 3'd4 : 3'd1;
-@@ -839,6 +938,31 @@
+@@ -839,6 +942,31 @@
              default: return 17'h15556;
          endcase
      endfunction
@@ -481,7 +485,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
      wire [16:0] mip_offset = mipmapped ? mip_blocks(width_log) : 17'd0;
      wire single_texel = width_log == 0;
      wire [18:0] direct_mip_offset = single_texel ? 19'd3 : {mip_offset,2'b0};
-@@ -1211,7 +1335,10 @@
+@@ -1211,7 +1339,10 @@
          end else if (take_bilinear) begin
              address_valid <= 3'b010;
              request_count <= 1;
@@ -493,7 +497,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
              quad_offsets <= first_offsets;
              texel_index <= stream_index;
          end else if (advance_address) begin
-@@ -1223,7 +1350,7 @@
+@@ -1223,7 +1354,7 @@
                  // Morton block. Compare wrapped coordinates so flips,
                  // clamping and edges retain the same address semantics.
                  if (request_count == 0) begin
@@ -502,7 +506,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
                                   next_u[9:2] == right_u[9:2] && next_v[9:2] == lower_v[9:2];
                      quad_offsets[1] <= {right_u[1], next_v[1], right_u[0], next_v[0]};
                      quad_offsets[2] <= {next_u[1], lower_v[1], next_u[0], lower_v[0]};
-@@ -1231,8 +1358,9 @@
+@@ -1231,8 +1362,9 @@
                  end
                  request_count <= request_count + 1'b1;
              end
@@ -514,7 +518,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
          end
      end
  
-@@ -1303,15 +1431,44 @@
+@@ -1303,15 +1435,44 @@
      (* multstyle = "dsp" *) logic [50:0] newton_product;
      wire [25:0] missing = 26'd33554432 - (26'(seed_product >> 25) + 26'(|seed_product[24:0]));
      logic [25:0] reciprocal;
@@ -562,7 +566,7 @@ diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv
              r0 <= seeds[normalized[24:16]];
              norm0 <= normalized;
              seed_product <= norm0 * r0;
-@@ -1319,39 +1476,36 @@
+@@ -1319,39 +1480,36 @@
              newton_product <= r0_product * missing;
              r0_delta <= r0_product;
              reciprocal <= {1'b0, r0_delta} + 26'(newton_product >> 25);
