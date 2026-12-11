@@ -1,14 +1,14 @@
-module fes_holly_plod_qfifo (
+module fes_holly_plod_qfifo #(parameter int DATA_W=21) (
     input logic clk, reset, clear,
     input logic push,pop,
-    input logic [20:0] data,
+    input logic [DATA_W-1:0] data,
     output logic full,empty,
-    output logic [20:0] head
+    output logic [DATA_W-1:0] head
 );
-    (* ramstyle = "MLAB, no_rw_check" *) logic [20:0] qmem[16];
+    (* ramstyle = "MLAB, no_rw_check" *) logic [DATA_W-1:0] qmem[16];
     logic [3:0] rd,wr;
     logic [4:0] used;
-    logic [20:0] ram_head,bypass_data;
+    logic [DATA_W-1:0] ram_head,bypass_data;
     logic bypass;
     wire run=!(reset||clear);
     wire store=push&&run;

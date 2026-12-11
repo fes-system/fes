@@ -33,10 +33,15 @@ module fes_dreamcast_wram_clear_tb;
     wire allow_write = !cycle[1];
     /* verilator lint_off PINCONNECTEMPTY */
     wire unused_system_last;
+    wire framebuffer_read;
+    wire [1:0] framebuffer_read_beat;
+    always @(posedge clk) assert (!framebuffer_read)
+        else $fatal(1, "unexpected framebuffer prefetch %0d", framebuffer_read_beat);
     fes_dreamcast_vram_axi adapter (
         .sys_read_line(1'b0), .sys_r_last(unused_system_last),
         .clk, .reset(reset || memory_reset), .memory_ready(mem_ready),
-        .valid(1'b0), .write(1'b0), .framebuffer_write(1'b0), .framebuffer_pixels('0),
+        .valid(1'b0), .write(1'b0), .framebuffer_write(1'b0), .framebuffer_read, .framebuffer_read_beat,
+        .framebuffer_row_beat('0),
         .framebuffer_last_lane('0), .address('0), .mask('0), .wdata('0),
         .ready(), .fault, .rdata(loader_rdata), .read_line(), .region_snoop(), .region_snoop_line(),
         .sys_valid(1'b0), .sys_ram(1'b0), .sys_flash(1'b0), .sys_address('0), .sys_mask('0),

@@ -1,5 +1,5 @@
 // Collect little-endian TA parameters and assemble ISP parameter strips.
-module fes_holly_ta (
+module fes_holly_ta #(parameter bit MODIFIER_VOLUMES = 0) (
     input  logic clk, reset, new_list,
     input  logic valid, last,
     output logic ready, idle,
@@ -18,7 +18,10 @@ module fes_holly_ta (
     output logic [5:0] user_xmin, user_xmax,
     output logic [3:0] user_ymin, user_ymax,
     output logic [4:0] list_done,
-    output logic fault
+    output logic fault,
+    output logic modifier_header_valid, modifier_list_end,
+    output logic [31:0] modifier_header_isp,
+    output logic [1:0] modifier_header_clip
 );
     typedef enum logic [3:0] {RECEIVE, INTERPRET, CONVERT, VERTEX, EMIT, RETAIN,
         SPRITE_CONVERT, SPRITE_STORE, SPRITE_DIFF, SPRITE_PRODUCTS, SPRITE_WEIGHTS,
@@ -31,19 +34,16 @@ module fes_holly_ta (
     logic color_second, float_vertex_second;
     logic [3:0] strip_limit, next_strip_limit;
     logic opaque_mode, texture_mode, translucent_mode, finite_position;
-    logic signed [25:0] scaled_x, scaled_y;
+    logic [15:0] scaled_x, scaled_y;
     logic [8:0] vertex_intensity, offset_intensity;
     logic [31:0] face_color, decoded_argb, intensity_color;
     logic [31:0] face_offset, decoded_offset, intensity_offset;
     logic [19:0] user_clip_rect;
-    (* ramstyle = "M20K, no_rw_check" *) logic [6:0][31:0] vertices [8];
-    logic [6:0][31:0] vertex_q, sprite_d, sprite_payload, polygon_payload;
+    logic [6:0][31:0] vertex_q, sprite_payload, polygon_payload;
     logic [2:0] strip_base;
-    logic read_sprite_d;
-    assign vertex_word = read_sprite_d ? sprite_d[read_field] : vertex_q[read_field];
+    assign vertex_word = vertex_q[read_field];
 
     logic sprite_mode, sprite_never, sprite_second;
-    logic [6:0][31:0] sprite_first;
     logic [1:0] sprite_point;
     logic [31:0] vert_x, vert_y, vert_z, vert_uv;
     logic [3:0][25:0] sprite_x, sprite_y;
@@ -121,13 +121,13 @@ module fes_holly_ta (
     function automatic logic [31:0] plane_float(input logic [31:0] fixed_value,
                                                input logic is_negative, is_depth);
         logic [4:0] msb;
-        logic [22:0] fraction;
+        logic [31:0] normalized;
         msb = 0;
         for (int i = 0; i < 32; i++)
             if (fixed_value[i]) msb = 5'(i);
-        fraction = msb >= 23 ? 23'(fixed_value >> (msb - 5'd23))
-                             : 23'(fixed_value << (5'd23 - msb));
-        return fixed_value == 0 ? 32'd0 : {is_negative, ({3'b0,msb} + (is_depth ? 8'd103 : 8'd109)), fraction};
+        // Move the highest bit to 31. The next 23 bits are the old mantissa.
+        normalized = fixed_value << ~msb;
+        return fixed_value == 0 ? 32'd0 : {is_negative, ({3'b0,msb} + (is_depth ? 8'd103 : 8'd109)), normalized[30:8]};
     endfunction
 
     wire reset_packet = reset || new_list;
@@ -139,7 +139,16 @@ module fes_holly_ta (
     wire sprite_header = words[0][31:29] == 5;
     wire global_header = words[0][31:29] == 4 || sprite_header;
     wire modifier_mode = list inside {3'd1, 3'd3};
-    wire sprite_d_store = sprite_mode && !modifier_mode && sprite_point == 0;
+    wire [31:0] normalized_modifier_isp = {words[1][31:27],words[0][6],words[1][25:0]};
+    // At CONVERT, list reflects the accepted INTERPRET header and
+    // words still holds that packet, not a continuation or vertex B.
+    assign modifier_header_valid = !reset_packet && !fault && state == CONVERT &&
+                                   global_header && list == 3'd1;
+    assign modifier_header_isp = normalized_modifier_isp;
+    assign modifier_header_clip = words[0][17:16];
+    assign modifier_list_end = !reset_packet && !fault && state == INTERPRET &&
+                               !float_vertex_second && !color_second && !sprite_second &&
+                               words[0][31:29] == 0 && strip_size == 0 && list_open && list == 3'd1;
     assign polygon_payload = {decoded_offset, decoded_argb,
         uv16 ? {words[4][15:0],16'd0} : words[5],
         textured ? (uv16 ? {words[4][31:16],16'd0} : words[4]) : decoded_argb,
@@ -153,11 +162,35 @@ module fes_holly_ta (
     // row while writing the preceding vertex or final header word.
     wire [2:0] write_vertex = strip_base + (state == VERTEX ? strip_size[2:0] : 3'(sprite_point));
     wire [2:0] read_slot = strip_base + read_vertex;
+    // The first sprite/modifier packet outlives RECEIVE but cannot be a
+    // strip vertex. Place it in address 8 of the existing seven field RAMs.
+    // Prefetch on the second INTERPRET edge and through conversion. The
+    // final STORE already has that packet in vertex_q, so use its RAM read
+    // for the original ring prefetch before a possible immediate EMIT.
+    wire capture_first = !reset_packet && state == INTERPRET &&
+                         !float_vertex_second && !color_second && !sprite_second &&
+                         words[0][31:29] == 3'd7 && header && submit_mode &&
+                         (sprite_mode || modifier_mode) && words[0][28] &&
+                         !(split_float_vertex && !modifier_mode);
+    wire start_first_read = state == INTERPRET && !float_vertex_second && !color_second &&
+                            sprite_second && (!sprite_mode || !sprite_never);
+    wire final_sprite_store = state == SPRITE_STORE &&
+                              (sprite_point == 3 || (modifier_mode && sprite_point == 2));
+    wire read_first = !reset_packet && (start_first_read || state == SPRITE_CONVERT ||
+                                        (state == SPRITE_STORE && !final_sprite_store));
+    wire [3:0] read_row = read_first ? 4'd8 : {1'b0,read_slot};
+`ifdef VERILATOR
+    logic [6:0][31:0] old_first;
     always_ff @(posedge clk) begin
-        if (state == VERTEX || (state == SPRITE_STORE && !sprite_d_store))
-            vertices[write_vertex] <= state == VERTEX ? polygon_payload : sprite_payload;
-        vertex_q <= vertices[read_slot];
-        read_sprite_d <= sprite_mode && !modifier_mode && read_vertex == 0;
+        if (capture_first)
+            for (int k = 0; k < 7; k++) old_first[k] <= words[k+1];
+        if (!reset_packet && (state == SPRITE_CONVERT || state == SPRITE_STORE))
+            assert (vertex_q == old_first) else $fatal(1,"TA first-packet RAM age/ownership mismatch");
+        assert (!(read_first && capture_first));
+        if (strip_valid) assert (!read_first);
+    end
+`endif
+    always_ff @(posedge clk) begin
         if (reset_packet || (state == RETAIN && strip_end)) strip_base <= 0;
         else if (state == RETAIN) strip_base <= strip_base + (strip_size[2:0] - 3'd2);
     end
@@ -172,11 +205,13 @@ module fes_holly_ta (
                         words[1][28:27] <= 1 && !words[1][26] &&
                         ((words[0] & 32'h0700_007f) inside {32'h0, 32'h10, 32'h2, 32'h12, 32'h22}) &&
                         opaque_replace;
-    // Packed untextured ARGB with source-alpha/inverse-source-alpha blending.
-    assign translucent_mode = list == 2 && (words[0][7:0] inside {8'h00, 8'h02}) &&
+    // Single-volume packed untextured ARGB, with optional table fog.
+    // The shadow request is an independent OPB flag, not a vertex format.
+    // Keep the flag and TSP fog selection in the normal header data path.
+    assign translucent_mode = list == 2 && (words[0][6:0] inside {7'h00, 7'h02}) &&
                               (words[1][31:29] inside {3'd4, 3'd6}) &&
                               words[1][28:27] <= 1 && !words[1][26] &&
-                              (words[2] & 32'hfff0_0000) == 32'h9490_0000;
+                              (words[2] & 32'hff70_0000) == 32'h9410_0000;
     // Single-volume packed and intensity polygons with direct or VQ texture
     // data. The sampler uses the highest stored image of a mip chain.
     wire texture_object = (words[0][6:0] inside {7'h08, 7'h09, 7'h0a, 7'h0b,
@@ -200,11 +235,24 @@ module fes_holly_ta (
         assign intensity_color[lane*8+:8] = 8'(product >> 8);
         assign intensity_offset[lane*8+:8] = 8'(offset_product >> 8);
     end
-    function automatic logic [15:0] bin_coord(input logic signed [25:0] value);
-        if (value > 26'sd32767) return 16'h7fff;
-        if (value < -26'sd32768) return 16'h8000;
-        return value[15:0];
+    // Q4 binner position and the Q14 sprite-plane position use the same
+    // overflow rail. Keep the low guard bit only for the rounded Q14 result.
+    function automatic logic [41:0] ta_xy(input logic [31:0] bits);
+        logic [7:0] exponent;
+        logic [26:0] twice;
+        logic signed [25:0] q14;
+        logic signed [15:0] q4;
+        exponent = bits[30:23];
+        if (exponent < 112) return 42'd0;
+        if (exponent >= 138)
+            return bits[31] ? {26'sh2000000,16'h8000} : {26'sh1ffffff,16'h7fff};
+        twice = {1'b1,bits[22:0],3'b0} >> (8'd138 - exponent);
+        q14 = 26'((twice + 1'b1) >> 1);
+        q4 = $signed({1'b0,twice[25:11]});
+        return bits[31] ? {-q14,-q4} : {q14,q4};
     endfunction
+    wire [41:0] converted_x = ta_xy(vert_x);
+    wire [41:0] converted_y = ta_xy(vert_y);
 
     // TA supplies A.xyz, B.xyz, C.xyz, and D.xy in two 32-byte transfers.
     // Strip order D,C,A,B gives coverage of both halves on the A-C diagonal.
@@ -213,26 +261,54 @@ module fes_holly_ta (
         vert_uv = 0;
         if (state inside {SPRITE_CONVERT, SPRITE_STORE}) begin
             if (modifier_mode) case (sprite_point)
-                0: {vert_x, vert_y, vert_z} = {sprite_first[0], sprite_first[1], sprite_first[2]};
-                1: {vert_x, vert_y, vert_z} = {sprite_first[3], sprite_first[4], sprite_first[5]};
-                default: {vert_x, vert_y, vert_z} = {sprite_first[6], words[0], words[1]};
+                0: {vert_x, vert_y, vert_z} = {vertex_q[0], vertex_q[1], vertex_q[2]};
+                1: {vert_x, vert_y, vert_z} = {vertex_q[3], vertex_q[4], vertex_q[5]};
+                default: {vert_x, vert_y, vert_z} = {vertex_q[6], words[0], words[1]};
             endcase
             else case (sprite_point)
-                0: {vert_x, vert_y, vert_z} = {words[2], words[3], sprite_first[2]};
-                1: {vert_x, vert_y, vert_z, vert_uv} = {sprite_first[6], words[0], words[1], words[7]};
-                2: {vert_x, vert_y, vert_z, vert_uv} = {sprite_first[0], sprite_first[1], sprite_first[2], words[5]};
-                3: {vert_x, vert_y, vert_z, vert_uv} = {sprite_first[3], sprite_first[4], sprite_first[5], words[6]};
+                0: {vert_x, vert_y, vert_z} = {words[2], words[3], vertex_q[2]};
+                1: {vert_x, vert_y, vert_z, vert_uv} = {vertex_q[6], words[0], words[1], words[7]};
+                2: {vert_x, vert_y, vert_z, vert_uv} = {vertex_q[0], vertex_q[1], vertex_q[2], words[5]};
+                3: {vert_x, vert_y, vert_z, vert_uv} = {vertex_q[3], vertex_q[4], vertex_q[5], words[6]};
             endcase
         end
     end
     wire signed [54:0] cross_difference = 55'(previous_cross_product) - 55'(cross_product);
     wire signed [89:0] plane_numerator = 90'(plane_partial) + 90'(plane_product);
     wire [55:0] divide_shifted = {remainder, quotient[89]};
-    wire divide_bit = divide_shifted >= {1'b0,denominator};
-    wire [55:0] divide_remainder = divide_bit ? divide_shifted - {1'b0,denominator} : divide_shifted;
+    wire [56:0] divide_trial = {1'b0,divide_shifted} - {2'b0,denominator};
+    wire divide_bit = !divide_trial[56];
+    wire [55:0] divide_remainder = divide_bit ? divide_trial[55:0] : divide_shifted;
     wire [31:0] fourth_magnitude = (sprite_plane == PLANE_Z && negative_plane) ? 32'd0 :
                                    (|quotient[89:32] ? 32'hffff_ffff : quotient[31:0]);
     wire [31:0] fourth_attribute = plane_float(fourth_magnitude, negative_plane, sprite_plane == PLANE_Z);
+    // All four corners occupy the vertex ring. Patch D's selected plane word
+    // before EMIT, so the existing synchronous read also supplies corner D.
+    wire store_vertex = state == VERTEX || state == SPRITE_STORE;
+    wire patch_d = state == SPRITE_WRITE;
+    wire [2:0] store_slot = patch_d ? strip_base : write_vertex;
+    wire [3:0] write_row = capture_first ? 4'd8 : {1'b0,write_vertex};
+    wire [3:0] write_patch_row = capture_first ? 4'd8 : {1'b0,store_slot};
+    wire [6:0][31:0] write_payload = state == VERTEX ? polygon_payload : sprite_payload;
+    for (genvar n = 0; n < 7; ++n) begin : vertex_field
+        (* ramstyle = "M20K, no_rw_check" *) logic [31:0] field_words [16];
+        if (n >= 2 && n <= 4) begin : patchable
+            wire patch_field = patch_d && (n == 2 ? sprite_plane == PLANE_Z :
+                                           n == 3 ? sprite_plane == PLANE_U : sprite_plane == PLANE_V);
+            always_ff @(posedge clk) begin
+                if (store_vertex || patch_field || capture_first)
+                    field_words[write_patch_row] <= capture_first ? words[n+1] :
+                                                   patch_field ? fourth_attribute : write_payload[n];
+                vertex_q[n] <= field_words[read_row];
+            end
+        end else begin : fixed_field
+            always_ff @(posedge clk) begin
+                if (store_vertex || capture_first)
+                    field_words[write_row] <= capture_first ? words[n+1] : write_payload[n];
+                vertex_q[n] <= field_words[read_row];
+            end
+        end
+    end
     always_comb begin
         logic [31:0] depth, packed_uv;
         case (product_index)
@@ -261,8 +337,8 @@ module fes_holly_ta (
     always_ff @(posedge clk) begin
         case (state)
             SPRITE_CONVERT: begin
-                sprite_x[sprite_point] <= screen_fixed(vert_x);
-                sprite_y[sprite_point] <= screen_fixed(vert_y);
+                sprite_x[sprite_point] <= converted_x[41:16];
+                sprite_y[sprite_point] <= converted_y[41:16];
                 if (sprite_point != 0) sprite_z[sprite_point] <= depth_fixed(vert_z);
             end
             SPRITE_DIFF: begin
@@ -349,7 +425,7 @@ module fes_holly_ta (
                 sprite_never <= words[1][31:29] == 0;
                 user_clip_mode <= words[0][17:16];
                 {user_xmin, user_xmax, user_ymin, user_ymax} <= user_clip_rect;
-                isp <= modifier_mode ? words[1] : {words[1][31:26], words[0][3:0], words[1][21:0]};
+                isp <= modifier_mode ? (MODIFIER_VOLUMES ? normalized_modifier_isp : words[1]) : {words[1][31:26], words[0][3:0], words[1][21:0]};
                 tsp <= words[2];
                 tcw <= words[3];
                 intensity_mode <= words[0][5];
@@ -357,8 +433,8 @@ module fes_holly_ta (
                 face_color <= sprite_header ? words[4] : packet_colors[31:0];
                 float_color_mode <= words[0][4];
             end else begin
-                scaled_x <= scaled(vert_x, 4);
-                scaled_y <= scaled(vert_y, 4);
+                scaled_x <= converted_x[15:0];
+                scaled_y <= converted_y[15:0];
                 finite_position <= vert_x[30:23] != 8'hff && vert_y[30:23] != 8'hff &&
                                    vert_z[30:23] != 8'hff;
                 if (!split_float_vertex) begin
@@ -368,23 +444,15 @@ module fes_holly_ta (
                 end
             end
             VERTEX: begin
-                vx[strip_size[2:0]] <= bin_coord(scaled_x);
-                vy[strip_size[2:0]] <= bin_coord(scaled_y);
+                vx[strip_size[2:0]] <= scaled_x;
+                vy[strip_size[2:0]] <= scaled_y;
                 finite_vertex[strip_size[2:0]] <= finite_position;
             end
             SPRITE_STORE: begin
-                // Only corner D is subsequently patched by the sprite plane.
-                if (sprite_d_store) sprite_d <= sprite_payload;
-                vx[3'(sprite_point)] <= bin_coord(scaled_x);
-                vy[3'(sprite_point)] <= bin_coord(scaled_y);
+                vx[3'(sprite_point)] <= scaled_x;
+                vy[3'(sprite_point)] <= scaled_y;
                 finite_vertex[3'(sprite_point)] <= finite_position;
             end
-            SPRITE_WRITE: case (sprite_plane)
-                PLANE_Z: sprite_d[2] <= fourth_attribute;
-                PLANE_U: sprite_d[3] <= fourth_attribute;
-                PLANE_V: sprite_d[4] <= fourth_attribute;
-                default: ;
-            endcase
             RETAIN: begin
                 vx[0] <= vx[3'(strip_size-2)];
                 vx[1] <= vx[3'(strip_size-1)];
@@ -461,7 +529,6 @@ module fes_holly_ta (
                                 float_vertex_second <= 1;
                             end else if (!sprite_mode && !modifier_mode) state <= CONVERT;
                             else if (words[0][28]) begin
-                                for (int i = 0; i < 7; i++) sprite_first[i] <= words[i+1];
                                 sprite_second <= 1;
                             end else fault <= 1;
                         end else fault <= 1;

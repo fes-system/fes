@@ -34,7 +34,6 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
     logic wide;
     logic [2:0][31:0] vz;
     logic signed [26:0] dx [3], dy [3], ox [3], oy [3];
-    logic signed [26:0] area_x, area_y;
     (* multstyle = "dsp" *) logic signed [53:0] products_x [3], products_y [3];
     (* multstyle = "dsp" *) logic signed [53:0] area_a, area_b;
     typedef logic signed [54:0] setup_edge_t;
@@ -78,14 +77,50 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
     // Use all subpixel weight bits for triangles whose area fits the
     // interpolation interface. An inside edge is bounded by the area.
     logic large_area;
-    wire full_gradient = !wide && coefficient != 0;
     wire wider_weights = wide && (|area[46:41]);
-    wire [34:0] divided_area = wider_weights ? area[46:12] : area[40:6];
+    // On small narrow triangles even one of the removed origin bits can
+    // dominate the final Q24 depth. Use the existing full limiter width
+    // when all three signed origin weights fit, with the same divisor
+    // scale for the origin and both slopes. Attribute weights are unchanged.
+    wire [2:0] depth_origin_fits, oriented_origin_fits;
+    // The setup DSP and divider consume only the latched coefficient mode.
+    // The public area output keeps the live expression, including idle
+    // edges with a prior triangle's large_area latch.
+    wire precise_depth_live = !wide && !(|area[46:20]) && (&depth_origin_fits);
+    logic precise_depth;
+    function automatic logic origin_fits_after_orient(input edge_t raw, input logic reverse);
+        logic [12:0] high;
+        high = raw[46:34];
+        // Signed 35-bit bounds are asymmetric. Reversing excludes exactly
+        // -2^34 and includes +2^34, without building a 47-bit negator here.
+        origin_fits_after_orient = high == 13'h0000 ||
+            (high == 13'h1fff && (!reverse || (|raw[33:0]))) ||
+            (high == 13'h0001 && reverse && !(|raw[33:0]));
+    endfunction
+    // Raw -2^20 (low part zero) and +2^20 both normalize outside the
+    // original small-area guard. The most-negative 47-bit value fails too.
+    wire orient_area_fits = area[46] ? ((&area[45:20]) && (|area[19:0])) : !(|area[45:20]);
+    always_ff @(posedge clk)
+        if (state == ORIENT)
+            precise_depth <= !wide && orient_area_fits && (&oriented_origin_fits);
+`ifdef VERILATOR
+    assert property (@(posedge clk) disable iff (reset)
+        state inside {DEPTH_PRODUCTS, DEPTH_SUM, DIVIDE_LOAD, DIVIDE_PREFIX, DIVIDE, DIVIDE_SAVE} |->
+        precise_depth == precise_depth_live);
+`endif
+    wire full_gradient = !precise_depth && !wider_weights && coefficient != 0;
+    wire [34:0] coarse_area = wider_weights ? area[46:12] : area[40:6];
+    wire [34:0] divided_area = precise_depth ? area[34:0] : coarse_area;
+    wire [34:0] live_divided_area = precise_depth_live ? area[34:0] : coarse_area;
     wire prefix_fits = !(|quotient[81:69]) && quotient[68:34] < divided_area;
+    // A strict comparison on the high bits certifies that the complete
+    // 60-bit prefix is smaller than the divisor, independently of low bytes.
+    wire short_prefix_fits = !(|quotient[81:57]) &&
+                             quotient[56:30] < divided_area[34:8];
     always_ff @(posedge clk)
         if (state == DEPTH_PRODUCTS && coefficient == 0)
             large_area <= |area[46:35];
-    assign triangle_area = large_area ? divided_area : area[34:0];
+    assign triangle_area = large_area ? live_divided_area : area[34:0];
     assign tri_ready = state == IDLE && !reset;
     assign fragment_valid = state == WALK && (&covered) && !reset;
     assign advance = state == WALK && (!fragment_valid || fragment_ready);
@@ -171,14 +206,31 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
     wire endpoint_t bucket_end = endpoint_t'(bucket_origin) + endpoint_t'(bucket_span);
     wire endpoint_t low_bucket = bucket_span[16] ? bucket_end : endpoint_t'(bucket_origin);
     wire endpoint_t high_bucket = bucket_span[16] ? endpoint_t'(bucket_origin) : bucket_end;
-    logic [15:0] row_floor [32];
+    (* ramstyle = "no_rw_check" *) logic [15:0] row_floor [32];
     // A zero entry is the unlearned state. Clear the 32 words serially
     // during the first triangle's setup. A short setup safely bypasses it.
     logic [5:0] scrub;
-    wire [15:0] stored_floor = row_floor[fragment_y];
+    // A row-bound decision uses the previously registered current floor.
+    // Read the next floor on that decision edge whether the current row
+    // skips immediately or walks to its tail. No walker decision feeds
+    // the RAM address, and while walking only the current row can retire.
+    logic [15:0] stored_floor;
+    logic floor_known;
+    wire first_floor = state == DIVIDE_SAVE && coefficient == 2 && clip_rows;
+    wire next_floor = state == ROW_BOUNDS && row_available && !final_row;
+    wire read_floor = !reset && !discard_rows && visibility_rows && scrub[5] &&
+                      (first_floor || next_floor);
+    wire [4:0] floor_read_y = first_floor ? fragment_y : (fragment_y + 5'd1);
+    always_ff @(posedge clk) begin
+        if (read_floor) stored_floor <= row_floor[floor_read_y];
+        // A prefetch suppressed during the scrub is logically zero once
+        // the sweep completes. It cannot consume old tile contents.
+        if (reset || discard_rows || !visibility_rows || !scrub[5]) floor_known <= 0;
+        else if (read_floor) floor_known <= 1;
+    end
     wire [15:0] new_floor = low_bucket[17] || low_bucket < 18'sd3 ? 16'd0 :
                             low_bucket[16] ? 16'hfffd : low_bucket[15:0] - 16'd2;
-    wire skip_hidden_row = visibility_rows && scrub[5] && range_ok && stored_floor != 0 &&
+    wire skip_hidden_row = visibility_rows && scrub[5] && range_ok && floor_known && stored_floor != 0 &&
                            high_bucket < $signed({2'b00,stored_floor});
     logic learn_full_row;
     logic [15:0] pending_floor;
@@ -200,6 +252,15 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
                 row_floor[sweeping ? scrub[4:0] : fragment_y] <= sweeping ? 16'd0 : pending_floor;
         end
     end
+
+`ifdef VERILATOR
+    // Reads only occur in DIVIDE_SAVE or ROW_BOUNDS. Live writes retire
+    // in WALK, and a scrub write has priority over and suppresses reading.
+    assert property (@(posedge clk) read_floor |-> !(sweeping || retire_floor));
+    assert property (@(posedge clk) disable iff (reset || discard_rows)
+        state == ROW_BOUNDS && row_available && visibility_rows && scrub[5] |->
+        (floor_known ? stored_floor : 16'd0) == row_floor[fragment_y]);
+`endif
 
     wire empty_row = state == ROW_BOUNDS && row_available && (row_left >= row_end || skip_hidden_row);
     wire change_offset = state == ROW_BOUNDS && row_available && row_left < row_end && !skip_hidden_row && row_left[4:0] != offset_x;
@@ -285,12 +346,17 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
         // The narrow per-pixel slopes are sign-extended coordinate deltas.
         // Keep their low bits so the three oriented gradients still sum to
         // zero. The origin and wide-coordinate path keep their existing scale.
-        assign weight[i] = full_gradient ?
-                           (coefficient == 1 ? edge_dx[i][34:0] : edge_dy[i][34:0]) :
-                           scale_weight(coefficient == 0 ? edge_row[i][46:6] :
-                                        coefficient == 1 ? edge_dx[i][46:6] : edge_dy[i][46:6]);
+        assign depth_origin_fits[i] = edge_row[i][46:34] == {13{edge_row[i][34]}};
+        assign oriented_origin_fits[i] = origin_fits_after_orient(edge_row[i], area[46]);
+        wire edge_t setup_weight = coefficient == 0 ? edge_row[i] :
+                                    coefficient == 1 ? edge_dx[i] : edge_dy[i];
+        assign weight[i] = (precise_depth || full_gradient) ?
+                           setup_weight[34:0] : scale_weight(setup_weight[46:6]);
 
-        edge_t probe, edge_offset;
+        edge_t probe;
+        // A prefix of the 5-bit row X times a signed 27-bit edge delta
+        // fits in 32 bits. Preserve signed extension at the shared sum.
+        logic signed [31:0] edge_offset;
         logic signed [26:0] stride_narrow, row_delta_narrow;
         wire edge_t stride = edge_t'(stride_narrow);
         wire edge_t row_delta = edge_t'(row_delta_narrow);
@@ -308,8 +374,8 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
         assign move_left[i] = boundary[i] != 0 && !probe_delta[47];
         wire edge_t probe_step = probe + (move_right[i] ? stride : row_delta);
         wire edge_t row_offset_term = (direct_row_start && change_offset) ?
-                                     (row_left == 0 ? '0 : edge_dx[i]) : edge_offset;
-        wire edge_t walk_a = state == ROW_OFFSET ? edge_offset <<< 1 :
+                                     (row_left == 0 ? '0 : edge_dx[i]) : edge_t'(edge_offset);
+        wire edge_t walk_a = state == ROW_OFFSET ? edge_t'(edge_offset) <<< 1 :
                              step_y || start_row_value ? edge_row[i] : edge_value[i];
         wire edge_t walk_b = state == ROW_OFFSET ? (offset_bits[4] ? edge_dx[i] : '0) :
                        step_y ? edge_dy[i] : start_row_value ? row_offset_term :
@@ -333,16 +399,24 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
                 end else if (row_found) probe <= probe_step;
             end
             if (state == ORIENT) edge_offset <= 0;
-            else if (change_offset) edge_offset <= row_left == 0 ? '0 : edge_dx[i];
+            else if (change_offset) edge_offset <= row_left == 0 ? '0 : 32'(edge_dx[i]);
             else if (state == ROW_OFFSET)
-                edge_offset <= walked;
+                edge_offset <= 32'(walked);
         end
 `ifdef VERILATOR
         assert property (@(posedge clk) disable iff (reset)
-            state == ROW_START |-> edge_offset == edge_dx[i] * edge_t'(fragment_x));
+            state == ROW_START |-> edge_t'(edge_offset) == edge_dx[i] * edge_t'(fragment_x));
+        assert property (@(posedge clk) disable iff (reset)
+            state == ROW_OFFSET |-> walked[46:32] == {15{walked[31]}});
 `endif
 
+        // The two negations write the same register on disjoint
+        // edges. Put operand selection before the single negator.
+        wire orient_reverse = state == ORIENT && area[46];
+        wire signed [26:0] flip_dx_operand = orient_reverse ? edge_dx_narrow[i] : dy[i];
         always_ff @(posedge clk) begin
+            if (state == EDGE_COEFFICIENTS || orient_reverse)
+                edge_dx_narrow[i] <= -flip_dx_operand;
             if (state == EDGE_DELTA) begin
                 dx[i] <= 27'($signed(vx[NEXT])) - 27'($signed(vx[i]));
                 dy[i] <= 27'($signed(vy[NEXT])) - 27'($signed(vy[i]));
@@ -359,14 +433,12 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
                 // Row storage is idle until ORIENT and also carries the
                 // oriented origin to the first DEPTH_PRODUCTS edge.
                 edge_row[i] <= wide ? unscaled_origin[54:8] : edge_t'(unscaled_origin >>> 14);
-                edge_dx_narrow[i] <= -dy[i];
                 edge_dy_narrow[i] <= dx[i];
                 // Y grows down; top and left edges include pixels on the edge.
                 top_left[i] <= dy[i] < 0 || (dy[i] == 0 && dx[i] > 0);
             end
             if (state == ORIENT) begin
                 if (area[46]) begin
-                    edge_dx_narrow[i] <= 27'(-edge_dx[i]);
                     edge_dy_narrow[i] <= 27'(-edge_dy[i]);
                     top_left[i] <= !top_left[i];
                 end
@@ -379,13 +451,11 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
     end
 
     always_ff @(posedge clk) begin
-        if (state == EDGE_DELTA) begin
-            area_x <= 27'($signed(vx[2])) - 27'($signed(vx[0]));
-            area_y <= 27'($signed(vy[2])) - 27'($signed(vy[0]));
-        end
+        // Edge two is the reversed 0→2 delta. Swap the products to
+        // preserve the sign of their downstream subtraction.
         if (state == EDGE_PRODUCTS) begin
-            area_a <= dx[0] * area_y;
-            area_b <= dy[0] * area_x;
+            area_a <= dy[0] * dx[2];
+            area_b <= dx[0] * dy[2];
         end
         if (state == EDGE_COEFFICIENTS) begin
             setup_edge_t unscaled_area;
@@ -418,10 +488,18 @@ module fes_holly_triangle #(parameter bit VIS_PAIR = 0) (
         // 24 radix-four digits are zero. Seed their exact remainder and run
         // the same recurrence for the remaining bits. The full path covers
         // coefficients with a larger magnitude, including far-off origins.
-        if (state == DIVIDE_PREFIX && prefix_fits) begin
-            quotient <= {quotient[33:0],48'd0};
-            remainder <= quotient[68:34];
-            divide_step <= 16;
+        if (state == DIVIDE_PREFIX) begin
+            // Thirty leading zero digits can be removed with the tighter
+            // certificate. Keep all low remainder bits for the recurrence.
+            if (short_prefix_fits) begin
+                quotient <= {quotient[21:0],60'd0};
+                remainder <= quotient[56:22];
+                divide_step <= 10;
+            end else if (prefix_fits) begin
+                quotient <= {quotient[33:0],48'd0};
+                remainder <= quotient[68:34];
+                divide_step <= 16;
+            end
         end
         if (state == DIVIDE) begin
             quotient <= {quotient[79:0], quotient_digit};

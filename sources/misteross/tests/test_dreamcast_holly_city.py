@@ -1,0 +1,29 @@
+from hashlib import sha256
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from boards.de25nano.dreamcast import build, holly_city, holly_gouraud, holly_reciprocal
+
+
+class HollyCityTest(unittest.TestCase):
+    def test_exact_sampler_and_authored_inputs(self):
+        rtl = build.RTL / "holly"
+        stock = (rtl / build.HOLLY_SAMPLER_RTL).read_bytes()
+        prior = holly_gouraud.derive(holly_reciprocal.derive(stock))
+        self.assertEqual(sha256(holly_city.derive_sampler(prior)).hexdigest(), holly_city.SAMPLER_SHA256)
+        with TemporaryDirectory() as work:
+            directory = Path(work)
+            holly_city.stage_assets(directory, rtl)
+            files = {str(p.relative_to(directory)) for p in directory.rglob("*") if p.is_file()}
+            self.assertEqual(files, {*holly_city.RTL, *holly_city.IP_INPUTS, holly_city.VIEWPORT})
+            bad = (holly_city.HERE / holly_city.SAMPLER_PATCH).read_bytes() + b"\n"
+            (directory / holly_city.SAMPLER_PATCH).write_bytes(bad)
+            with patch.object(holly_city, "HERE", directory):
+                with self.assertRaisesRegex(ValueError, "City sampler patch"):
+                    holly_city.derive_sampler(prior)
+
+
+if __name__ == "__main__":
+    unittest.main()

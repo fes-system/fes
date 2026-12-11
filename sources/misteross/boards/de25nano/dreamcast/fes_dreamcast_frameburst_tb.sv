@@ -6,6 +6,20 @@ module fes_dreamcast_frameburst_tb;
     bit clk, reset, valid, fb, writing = 1, loader_valid;
     always #5 clk <= !clk;
     logic [31:0][15:0] pixels;
+    logic framebuffer_read;
+    logic [1:0] framebuffer_read_beat;
+    logic [127:0] framebuffer_row_beat;
+    logic [1:0] row_prefetches [32];
+    int prefetch_count;
+    // The queued row presents one synchronous eight-pixel read, not a
+    // combinational full-row bus. Retain the old row until final B.
+    always @(posedge clk) if (framebuffer_read) begin
+        assert (!reset && valid && fb && !ready && (!wvalid || wready));
+        assert (prefetch_count < $size(row_prefetches));
+        row_prefetches[prefetch_count] <= framebuffer_read_beat;
+        prefetch_count <= prefetch_count + 1;
+        framebuffer_row_beat <= pixels[{framebuffer_read_beat, 3'b000}+:8];
+    end
     logic [4:0] last_lane;
     logic [28:0] address;
     logic [3:0] mask = 0;
@@ -51,7 +65,8 @@ module fes_dreamcast_frameburst_tb;
         .sys_read_line, .sys_r_last,
         .region_snoop, .region_snoop_line,
         .clk, .reset, .memory_ready, .valid, .write(writing),
-        .framebuffer_write(fb), .framebuffer_pixels(pixels), .framebuffer_last_lane(last_lane), .address, .mask,
+        .framebuffer_write(fb), .framebuffer_read, .framebuffer_read_beat, .framebuffer_row_beat,
+        .framebuffer_last_lane(last_lane), .address, .mask,
         .wdata(data), .ready, .fault, .rdata(read_data), .read_line,
         .sys_valid, .sys_ram(!flash_select), .sys_flash(flash_select), .sys_address,
         .sys_mask, .sys_wdata, .sys_ready,
@@ -122,6 +137,8 @@ module fes_dreamcast_frameburst_tb;
     end
 
     task automatic row(input bit bank, input int first, last);
+        int start_read;
+        start_read = prefetch_count;
         address = 29'h05000000 + (bank ? 29'h400000 : 0) + 29'(first*2);
         last_lane = 5'(last);
         for (int x=first; x<=last; x++) pixels[x%32] = 16'hd000 + 16'(x);
@@ -129,6 +146,9 @@ module fes_dreamcast_frameburst_tb;
         fb = 1;
         do @(posedge clk); while (!ready);
         @(negedge clk);
+        assert (prefetch_count - start_read == last/8 - first/8 + 1);
+        for (int beat=first/8; beat<=last/8; beat++)
+            assert (row_prefetches[start_read + beat - first/8] == 2'(beat));
         valid = 0;
     endtask
 
@@ -208,6 +228,8 @@ module fes_dreamcast_frameburst_tb;
         end
         for (int beat=lo; beat<=hi; beat++) begin
             logic [31:0] expected;
+            logic [255:0] held_data;
+            held_data = wdata;
             expected = 0;
             for (int i=0; i<8; i++) begin
                 int x, lane;
@@ -218,8 +240,10 @@ module fes_dreamcast_frameburst_tb;
                     assert (wdata[lane*8+:16] == 16'hd000 + 16'(x));
                 end
             end
-            repeat (2) @(posedge clk);
-            assert (wvalid && wstrb == expected && wlast == (beat == hi));
+            repeat (2) begin
+                @(posedge clk);
+                assert (wvalid && wdata == held_data && wstrb == expected && wlast == (beat == hi));
+            end
             @(negedge clk); wready = 1;
             @(negedge clk); wready = 0;
         end
@@ -654,6 +678,33 @@ module fes_dreamcast_frameburst_tb;
         assert (fault);
         ram_read(24'h00013c, 1, read_beat[255:224]);
         $display("PASS streamed WRAM miss/hit, last address, deferred loader invalidation, reset drain, and single-word AXI error fallback");
+
+        // Drop a prefetched row while both channels are stalled. Holding
+        // valid low through reset matches the flushed row producer. The
+        // restarted row must independently fetch quarter one and finish.
+        @(negedge clk);
+        address = 29'h05000020;
+        last_lane = 5'd23;
+        pixels = {32{16'hbadd}};
+        valid = 1;
+        fb = 1;
+        writing = 1;
+        wait (awvalid && wvalid);
+        @(negedge clk);
+        assert (!awready && !wready && !ready && awaddr == 25'h40);
+        assert (prefetch_count == 14 && row_prefetches[13] == 2'd2);
+        reset = 1;
+        valid = 0;
+        fb = 0;
+        @(negedge clk);
+        assert (!framebuffer_read && !awvalid && !wvalid && !bready && !ready);
+        reset = 0;
+        fork
+            row(0,8,15);
+            burst(0,8,15,0);
+        join
+        assert (!fault && prefetch_count == 15);
+        $display("PASS framebuffer synchronous quarter reads, hold/backpressure, split B, and reset/refetch (%0d reads)", prefetch_count);
         $finish;
     end
     initial #100000 $fatal(1,"framebuffer burst timeout");

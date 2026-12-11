@@ -15,7 +15,7 @@ import xml.etree.ElementTree as ET
 import build as dreamcast
 
 from boards.de25nano.package.core_package import encode_manifest  # noqa: E402
-from boards.de25nano.dreamcast import audio, signoff  # noqa: E402
+from boards.de25nano.dreamcast import audio, holly_city, signoff  # noqa: E402
 from boards.de25nano.package.export_core_package import (  # noqa: E402
     build_identity, encode_build_record, export_package,
 )
@@ -124,8 +124,10 @@ HPS_READ_FIFO_SOURCE_HASHES = {
 def build_record(scanout, repository, revision, tools, execution, seed, gdrom=False, live_video=False,
                  wip=False, *, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False, synthesis_entrypoint_sha256=None, gapc_av_pll_sha256=None,
                  mmu_cam_m20k=False, icache_validity_tdp=False, holly_stream_reciprocal=False, holly_gouraud_reciprocal=False, gdrom_copy_publish_storage=False, aica_live_trace_ram=False,
-                 wet_wip_profile=None, pfg_native_identity=None):
+                 wet_wip_profile=None, pfg_native_identity=None, city_renderer=False):
     validate_wet_wip_profile(wet_wip_profile, seed, locals())
+    if city_renderer and wet_wip_profile is None:
+        raise ValueError("City Escape source record requires the wet profile")
     if (pfg_native_identity is not None and not isinstance(pfg_native_identity, str) or
             (wet_wip_profile is not None) != (pfg_native_identity is not None)):
         raise ValueError("only the fixed wet profile requires the native PFG identity")
@@ -161,7 +163,11 @@ def build_record(scanout, repository, revision, tools, execution, seed, gdrom=Fa
         source_roots.append("cores/fes-common/rtl/holly/" + dreamcast.HOLLY_RECIPROCAL_ROM)
     if holly_gouraud_reciprocal:
         source_roots.append("cores/fes-common/rtl/holly/" + dreamcast.HOLLY_GOURAUD_ROM)
+    if city_renderer:
+        source_roots.extend(holly_city.ROOTS)
     roots, closure = menu.captured_source_closure(ROOT, source_roots, captured, RECIPE, menu.REVIEW_INPUTS)
+    if city_renderer:
+        fields["parameters"].update(holly_city.record_fields(closure))
     fields.update(recipe=RECIPE, recipe_sha256=closure[RECIPE], source_roots=roots, source_inputs=closure)
     fields["parameters"].update(diagnostic="dreamcast-lpddr4-readback", cpu_clock_hz=200000000,
                                 holly_clock_hz=100000000, seed=seed, optimization_mode=OPTIMIZATION_MODE,
@@ -434,6 +440,12 @@ def verify_holly_reciprocal_inputs(project, fields, *, staged_qsf=None, previous
                 (gouraud.KEY in data) != gouraud_selected):
             raise ValueError("mismatched managed Dreamcast Holly Gouraud identity")
 
+    city_selected = holly_city.KEY in params
+    if city_selected and not gouraud_selected:
+        raise ValueError("City Escape sampler requires the exact Gouraud source")
+    if not city_selected and any(holly_city.KEY in data for data in (receipt, board)):
+        raise ValueError("unselected staged City Escape sources")
+    city_hashes = holly_city.verify_stage(project, fields, receipt) if city_selected else {}
     def read(path):
         if not path.is_file() or path.is_symlink():
             raise ValueError("missing or linked managed Dreamcast Holly reciprocal input: " + str(path))
@@ -458,7 +470,8 @@ def verify_holly_reciprocal_inputs(project, fields, *, staged_qsf=None, previous
         raise ValueError("managed Dreamcast Holly sampler differs from staged receipt")
     if selected:
         if (stock_sha != derive.STOCK_SHA256 or fields["parameters"].get(derived_key) != derive.SAMPLER_SHA256 or
-                sampler_sha != (gouraud.SAMPLER_SHA256 if gouraud_selected else derive.SAMPLER_SHA256)):
+                sampler_sha != (holly_city.SAMPLER_SHA256 if city_selected else
+                                gouraud.SAMPLER_SHA256 if gouraud_selected else derive.SAMPLER_SHA256)):
             raise ValueError("managed Dreamcast Holly reciprocal sampler differs from reviewed derivation")
         for name in derive.SOURCES:
             if sources.get(BOARD + "dreamcast/" + name) != hashlib.sha256(read(dreamcast.HERE / name)).hexdigest():
@@ -508,7 +521,7 @@ def verify_holly_reciprocal_inputs(project, fields, *, staged_qsf=None, previous
     gapc_native_qsf(initial_qsf, combined_qsf, previous=previous_qsf)
     return {f"dreamcast/{rtl}": sampler_sha, f"dreamcast/{rom}": rom_sha, rom: rom_sha,
             "staged_golden_top.qsf": initial_sha, f"dreamcast/{local_qsf_name}": local_sha,
-            **gouraud_hashes}
+            **gouraud_hashes, **city_hashes}
 
 
 def mmu_cam_qsf(local_qsf, shell_qsf, *, selected):
@@ -822,8 +835,10 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
             wip=False, *, native_aica=False, aica_sdram=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False, gapc_build_id=None,
             mmu_cam_m20k=False, icache_validity_tdp=False, icache_validity_build_id=None, holly_stream_reciprocal=False, holly_gouraud_reciprocal=False,
             holly_gouraud_build_id=None, gdrom_copy_publish_storage=False, gdrom_copy_publish_build_id=None,
-            aica_live_trace_ram=False, aica_live_trace_build_id=None, wet_wip_profile=None):
+            aica_live_trace_ram=False, aica_live_trace_build_id=None, wet_wip_profile=None, city_renderer=False):
     validate_wet_wip_profile(wet_wip_profile, seed, locals(), package=package_build_id is not None)
+    if city_renderer and (wet_wip_profile is None or package_build_id is not None):
+        raise ValueError("City Escape project generation uses the wet profile without a package ID")
     if aica_live_trace_ram and not (wip and gdrom and aica_audio and aica_wet_dsp and aica_wave_service and
                                     package_build_id is None):
         raise ValueError("AICA live trace RAM requires a private non-package wet wave project")
@@ -869,7 +884,8 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
                                        holly_gouraud_reciprocal=holly_gouraud_reciprocal,
                                        gdrom_copy_publish_storage=gdrom_copy_publish_storage,
                                        aica_live_trace_ram=aica_live_trace_ram,
-                                       **({"wet_audio_ref": True} if wet_wip_profile is not None else {}))
+                                       **({"wet_audio_ref": True} if wet_wip_profile is not None else {}),
+                                       **({"city_renderer": True} if city_renderer else {}))
     inputs = (staging / "inputs.json").read_bytes()
     build_id = (package_build_id or icache_validity_build_id or gapc_build_id or
                 holly_gouraud_build_id or gdrom_copy_publish_build_id or aica_live_trace_build_id or
@@ -992,6 +1008,10 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
         rom = dreamcast.HOLLY_GOURAUD_ROM
         shutil.copyfile(local / rom, project / rom)
 
+    if city_renderer:
+        rom = dreamcast.holly_city.VIEWPORT
+        shutil.copyfile(local / rom, project / rom)
+
     receipt_path = directory / "inputs.json"
     receipt = json.loads(receipt_path.read_text())
     receipt["scanout"]["compiled_top_sha256"] = hps.digest(top_path)
@@ -1007,6 +1027,10 @@ def prepare(scanout, output, archive, revision, seed, package_build_id=None, gdr
     if holly_gouraud_reciprocal:
         receipt["dreamcast"][dreamcast.holly_gouraud.KEY] = dreamcast.HOLLY_GOURAUD_POLICY
         receipt["dreamcast"][dreamcast.holly_gouraud.ROM_PATH_KEY] = dreamcast.HOLLY_GOURAUD_ROM
+    if city_renderer:
+        city = dreamcast.holly_city
+        receipt["dreamcast"][city.KEY] = city.POLICY
+        receipt["dreamcast"]["city_viewport_sha256"] = hps.digest(project / city.VIEWPORT)
     if mmu_cam_m20k:
         receipt["dreamcast"]["sh4_mmu_cam_storage"] = dreamcast.MMU_CAM_POLICY
     if icache_validity_tdp:
@@ -1214,6 +1238,9 @@ def verify_wet_wip_inputs(project, fields):
 def build(args, scanout, archive, output):
     wet_wip_profile = getattr(args, "wet_wip_profile", None)
     wet = wet_wip_profile is not None
+    city_renderer = getattr(args, "holly_city", False)
+    if city_renderer and (not wet or args.action != "synth" or args.package):
+        raise ValueError("City Escape compilation selects wet synthesis")
     if wet:
         validate_wet_wip_profile(wet_wip_profile, args.seed, vars(args), action=args.action, package=args.package)
     aica_live_trace_ram = getattr(args, "aica_live_trace_ram", False)
@@ -1268,7 +1295,7 @@ def build(args, scanout, archive, output):
                               icache_validity_tdp=icache_validity_tdp, holly_stream_reciprocal=args.holly_stream_reciprocal,
                               holly_gouraud_reciprocal=holly_gouraud_reciprocal, gdrom_copy_publish_storage=gdrom_copy_publish_storage,
                               aica_live_trace_ram=aica_live_trace_ram, wet_wip_profile=wet_wip_profile,
-                              pfg_native_identity=pfg_native_identity)
+                              pfg_native_identity=pfg_native_identity, city_renderer=city_renderer)
         record = build_record(*record_args, **record_options)
         with menu.controlled_environment(env):
             identity = build_identity(record)
@@ -1289,7 +1316,7 @@ def build(args, scanout, archive, output):
                 gdrom_copy_publish_build_id=identity if gdrom_copy_publish_storage else None,
                 aica_live_trace_ram=aica_live_trace_ram,
                 aica_live_trace_build_id=identity if aica_live_trace_ram else None,
-                wet_wip_profile=wet_wip_profile)
+                wet_wip_profile=wet_wip_profile, city_renderer=city_renderer)
             fields = json.loads(record)
             if wet_wip_profile is not None:
                 verify_wet_wip_inputs(local.parent, fields)
@@ -1345,6 +1372,7 @@ def build(args, scanout, archive, output):
                 raise ValueError("AICA live trace inputs changed during IP generation")
             if verify_holly_reciprocal_inputs(local.parent, fields, staged_qsf=staged_qsf) != holly_inputs:
                 raise ValueError("Holly reciprocal inputs changed during IP generation")
+            city_ip = holly_city.verify_generated_ip(local.parent) if city_renderer else {}
             if verify_gdrom_copy_publish_inputs(local.parent, fields, staged_qsf=staged_qsf) != copy_publish_inputs:
                 raise ValueError("GD-ROM copy-on-publish inputs changed during IP generation")
             if synthesis is not None:
@@ -1371,6 +1399,8 @@ def build(args, scanout, archive, output):
                 if verify_holly_reciprocal_inputs(local.parent, fields, staged_qsf=staged_qsf,
                                                  previous_qsf=previous_qsf) != holly_inputs:
                     raise ValueError("Holly reciprocal inputs changed during synthesis")
+                if city_renderer and holly_city.verify_generated_ip(local.parent) != city_ip:
+                    raise ValueError("City Escape floating-point IP changed during synthesis")
                 if track_qsf:
                     postsyn_qsf = qsf_path.read_bytes()
                 if icache_validity_tdp:
@@ -1400,6 +1430,8 @@ def build(args, scanout, archive, output):
                     **({WET_WIP_KEY: wet_wip_profile, "wet_wip_build_id": identity}
                        if wet_wip_profile is not None else {}),
                     **({"mmu_cam_input_sha256": mmu_cam_sha} if args.mmu_cam_m20k else {}),
+                    **({holly_city.KEY: holly_city.POLICY, "city_fp_generated_sha256": city_ip}
+                       if city_renderer else {}),
                     **({**dreamcast.icache_validity_record(icache_sha),
                         "icache_validity_input_sha256": icache_sha,
                         "icache_validity_build_id": identity,
@@ -1487,6 +1519,8 @@ def build(args, scanout, archive, output):
 
 def package_manifest(record, payload, *, wip, live_video, timing=None):
     fields = json.loads(record)
+    if holly_city.KEY in fields["parameters"]:
+        raise ValueError("City Escape synthesis records are not fitted package evidence")
     wet = signoff.record_wet_profile(fields)
     if wet:
         signoff.require_wet_admission(fields, timing, payload, wip=wip, live_video=live_video)
@@ -1550,8 +1584,12 @@ def parse_args(argv=None):
                         help="Select the exact live AICA trace RAM for a private wet wave project or synth")
     parser.add_argument("--wet-wip-profile", choices=(WET_WIP_PROFILE,),
                         help="Select the fixed wet WIP design and its fitted signoff for build")
+    parser.add_argument("--holly-city", action="store_true",
+                        help="Select the compact City Escape wet renderer project or synthesis")
     args = parser.parse_args(argv)
     wet = args.wet_wip_profile is not None
+    if args.holly_city and (not wet or args.action not in {"project", "synth"}):
+        parser.error("--holly-city selects a wet project or synthesis, not a package build")
     if wet:
         if (args.package or args.seed not in (None, WET_WIP_SEED) or
                 any(getattr(args, flag, False) for flag in (*WET_WIP_FLAGS, *WET_WIP_EXCLUDED))):
@@ -1622,7 +1660,8 @@ def main():
                 holly_gouraud_reciprocal=args.holly_gouraud_reciprocal,
                 gdrom_copy_publish_storage=args.gdrom_copy_publish,
                 aica_live_trace_ram=args.aica_live_trace_ram,
-                wet_wip_profile=args.wet_wip_profile)
+                wet_wip_profile=args.wet_wip_profile,
+                **({"city_renderer": True} if args.holly_city else {}))
 
 
 if __name__ == "__main__":

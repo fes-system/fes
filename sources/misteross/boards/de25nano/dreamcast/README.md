@@ -78,6 +78,15 @@ erase, and both VRAM aliases with byte strobes at the end of the 8 MiB window. C
 by channel-2 DMA, and use `BIOS_FRAMES` and `BIOS_FRAME_OUT` to record and verify
 framebuffer output.
 
+## Compact City Escape project
+
+Stage the compact renderer with `managed.py project --wet-wip-profile de25-wet-wip-v1 --holly-city`
+and the usual output directory and pinned vendor archive. The project selects the checked-in
+Holly sources, the exact City delta on the Gouraud sampler, the viewport ROM and two native
+floating-point IP inputs. Use the same options with `synth` from a clean commit to verify those
+inputs through Quartus IP generation and synthesis. Project and synthesis outputs are not kit
+packages. The compact fit needs its own native reset, audio and timing signoff before export.
+
 ## Opt-in AICA stereo audio
 
 The managed `project`, `synth` and `build` commands accept `--aica-audio` in the

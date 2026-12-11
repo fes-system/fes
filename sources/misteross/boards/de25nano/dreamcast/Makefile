@@ -264,13 +264,15 @@ test-loader: readback-images
 
 .PHONY: test-wram-stream
 test-wram-stream:
+	# This test disables the renderer and needs only the AXI region-line helper.
 	mkdir -p "$(BUILD)/wram-stream"
 	cp "$(SH4)/fes_sh4_fsca.hex" "$(BUILD)/wram-stream/"
 	@set -e; for stream in 0 1; do \
 		$(VERILATOR) $(VERILATOR_WAIVERS) --binary --timing --timescale 1ns/1ps --assert -Wall -j 2 \
 			--top-module fes_dreamcast_wram_stream_tb "-GSTREAM=1'b$$stream" \
-			-y "$(SH4)" -y "$(SH4)/../holly" --Mdir "$(BUILD)/wram-stream/$$stream" \
-			"$(SH4)/../holly/fes_holly_coords.sv" fes_dreamcast_flash.sv fes_dreamcast_vram_axi.sv fes_dreamcast_wram_stream_tb.sv; \
+			-y "$(SH4)" --Mdir "$(BUILD)/wram-stream/$$stream" \
+			"$(SH4)/fes_sh4_fp_dot.sv" "$(SH4)/../holly/fes_holly_coords.sv" \
+			"$(SH4)/../holly/fes_holly_region_line.sv" fes_dreamcast_flash.sv fes_dreamcast_vram_axi.sv fes_dreamcast_wram_stream_tb.sv; \
 		(cd "$(BUILD)/wram-stream" && ./$$stream/Vfes_dreamcast_wram_stream_tb); \
 	done
 

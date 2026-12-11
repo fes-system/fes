@@ -1,6 +1,10 @@
 module fes_holly_frame #(
     parameter int TILES_X = 20,
-    parameter int TILES_Y = 15
+    parameter int TILES_Y = 15,
+    parameter bit MODIFIER_VOLUMES = 0,
+    parameter bit CAPTION_ENABLE = 0,
+    parameter bit CAPTION_VQ_ENABLE = 0,
+    parameter bit DIRECT_PROJECTED_MIP = 0, PROJECTED_VQ64_MIP = 0
 ) (
     output logic perspective_dividing,
     input  logic clk, reset, ta_reset, isp_reset, list_init, start,
@@ -40,7 +44,7 @@ module fes_holly_frame #(
     output logic [8:0] frame_y,
     output logic [15:0] frame_color
 );
-    typedef enum logic [2:0] {COLLECT, REGIONS, CLEAR_TILE, POSITION, BOUNDS, ISSUE, FINISH} state_t;
+    typedef enum logic [2:0] {COLLECT, REGIONS, CLEAR_TILE, POSITION, BOUNDS, ISSUE, FINISH, CAPTION_WAIT} state_t;
     state_t state;
     logic start_pending, init_pending, reset_lists, frame_fault, list_queue_fault, ta_fault;
     logic bin_owner, scene_cancelled;
@@ -111,6 +115,20 @@ module fes_holly_frame #(
     logic [9:0] tag_address, span_first;
     logic [4:0] span_last_x;
     logic [3:0][27:0] tag_data;
+    logic modifier_header_valid, modifier_list_end, modifier_record_valid, bin_parameter_write;
+    logic [31:0] modifier_header_isp;
+    logic [1:0] modifier_header_clip;
+    logic [22:0] modifier_record_address;
+    logic shadow_roster_valid, shadow_lookup_en, shadow_lookup_valid, shadow_lookup_exclude;
+    logic [5:0] shadow_scope_count;
+    logic [4:0] shadow_lookup_index;
+    logic [22:0] shadow_lookup_start, shadow_lookup_end;
+    logic modifier_draw, modifier_or, shadow_receiver, shadow_command_valid, shadow_command_ready;
+    logic [1:0] shadow_command;
+    logic [8:0] shadow_scale, pending_shadow_scale, active_shadow_scale;
+    logic [2:0] bin_write_context;
+    logic bin_write_parameter;
+    wire shadow_frame = MODIFIER_VOLUMES && shadow_roster_valid && active_shadow_scale[8];
 
     assign continuation = reg_valid && reg_word == 7'h58 && reg_data[31];
     // The BIOS alternates parameter banks. Keep same-context submissions
@@ -133,6 +151,8 @@ module fes_holly_frame #(
     wire keep_submitted = submit_has_packets && pending.isp_base == submit_isp_base &&
                           pending.ol_base == submit_ol_base;
     wire start_deferred_clear = defer_list_clear && ta_valid && collect_words && !ta_reset;
+    wire fresh_submission = (reset_lists && init_pending && !keep_submitted) || start_deferred_clear;
+    wire continued_submission = reset_lists && continue_pending;
     assign decoder_valid = ta_valid && collect_words && !defer_list_clear;
     assign ta_ready = decoder_ready && collect_words && !defer_list_clear;
     assign fault = ta_fault || bin_fault || region_fault || frame_fault || list_queue_fault;
@@ -188,6 +208,8 @@ module fes_holly_frame #(
             scene_valid <= 0;
             bin_owner <= 0;
             scene_cancelled <= 0;
+            bin_write_context <= 0;
+            bin_write_parameter <= 0;
         end else if (!scene_valid) begin
             if (choose_bin || request_region) begin
                 scene_valid <= 1;
@@ -196,41 +218,212 @@ module fes_holly_frame #(
                 scene_address <= choose_bin ? bin_address : region_address;
                 scene_write <= choose_bin && bin_write;
                 scene_wdata <= bin_wdata;
+                if (choose_bin) begin
+                    bin_write_context <= submit_context;
+                    bin_write_parameter <= bin_parameter_write;
+                end
             end
         end else begin
             if ((ta_reset && bin_owner) || (isp_reset && !bin_owner)) scene_cancelled <= 1;
             if (scene_ready) scene_valid <= 0;
         end
     end
-    fes_holly_ta decoder (
+    fes_holly_ta #(.MODIFIER_VOLUMES(MODIFIER_VOLUMES)) decoder (
         .clk,.reset(reset || ta_reset),.new_list(reset_lists),.valid(decoder_valid),.last(ta_last),
         .ready(decoder_ready),.idle(ta_idle),.data(ta_data),.strip_valid,.strip_ready,
         .strip_size,.list,.textured,.shadow,.read_vertex,.read_field,.vertex_word,.isp,.tsp,.tcw,.vx,.vy,.finite_vertex,
+        .modifier_header_valid,.modifier_list_end,.modifier_header_isp,.modifier_header_clip,
         .user_clip_mode,.user_xmin,.user_xmax,.user_ymin,.user_ymax,.list_done,.fault(ta_fault)
     );
     fes_holly_bin binning (
         .clk,.reset(reset || ta_reset),.opb_external_write_pages,
-        .init((reset_lists && init_pending && !keep_submitted) || start_deferred_clear),
-        .continuation(reset_lists && continue_pending),
+        .init(fresh_submission),.continuation(continued_submission),
         .ol_base(pending.ol_base), .ol_limit(pending.ol_limit), .isp_base(pending.isp_base),
         .isp_limit(pending.isp_limit), .opb_init(pending.opb_init), .clip_x(pending.clip_x),
         .clip_y(pending.clip_y), .alloc(pending.alloc),.strip_valid,.strip_ready,.strip_size,.list,.textured,.shadow,
         .read_vertex,.read_field,.vertex_word,.isp,.tsp,.tcw,.vx,.vy,.finite_vertex,
         .user_clip_mode,.user_xmin,.user_xmax,.user_ymin,.user_ymax,.idle(bin_idle),.fault(bin_fault),
         .progress(parameter_progress),.itp,.next_opb,.valid(bin_valid),.write(bin_write),.address(bin_address),
-        .wdata(bin_wdata),.ready(scene_valid && scene_ready && bin_owner && !scene_cancelled),.rdata(scene_rdata)
+        .wdata(bin_wdata),.ready(scene_valid && scene_ready && bin_owner && !scene_cancelled),.rdata(scene_rdata),
+        .modifier_record_valid,.modifier_record_address,.parameter_write_port(bin_parameter_write)
     );
-    fes_holly_region #(.TILES_X(TILES_X), .TILES_Y(TILES_Y), .TAG_LANES(4)) regions (
+    function automatic logic [7:0] dependent_page_span(input logic [2:0] first, last);
+        for (int i=0;i<8;i++)
+            dependent_page_span[i] = (3'(i)>=first && 3'(i)<=last) || (3'(i)<=first && 3'(i)>=last);
+    endfunction
+    if (MODIFIER_VOLUMES) begin : modifiers
+        // OPB can grow in either direction and use the independently set
+        // overflow-block base. Bind the conservative programmed envelope.
+        wire [7:0] producer_pages = dependent_page_span(pending.isp_base[22:20],pending.isp_limit[22:20]) |
+            dependent_page_span(pending.ol_base[22:20],pending.ol_limit[22:20]) |
+            dependent_page_span(pending.opb_init[22:20],pending.ol_limit[22:20]);
+        // Even a long repeated-tile region array stays covered up to the
+        // next page. Wider unbounded lists are not this diagnostic gate.
+        wire [7:0] region_pages = (8'd1 << pending_region[22:20]) |
+            (pending_region[22:20]!=7 ? (8'd2 << pending_region[22:20]) : 8'd0);
+        fes_holly_modifier_roster roster (
+            .clk,.reset,.producer_reset(ta_reset),
+            .producer_context(reset_lists ? init_context : submit_context),.producer_fresh(fresh_submission),
+            .producer_continue(continued_submission),.producer_fault(ta_fault || bin_fault || list_queue_fault),
+            .producer_dep_pages(producer_pages),.external_write_pages(opb_external_write_pages),
+            .bin_write_valid(scene_valid && scene_ready && scene_write && bin_owner),.bin_write_context,
+            .bin_write_address(scene_address),.bin_write_parameter,
+            .modifier_header_valid,.modifier_list_end,.modifier_header_isp,.modifier_header_clip,
+            .modifier_record_valid,.modifier_record_address,
+            .render_start(frame_begin),.render_stop(isp_reset || raster_flush || raster_done),
+            .render_context(pending_render_context[2:0]),.render_dep_pages(region_pages),
+            .lookup_en(shadow_lookup_en),.lookup_index(shadow_lookup_index),.render_valid(shadow_roster_valid),
+            .render_scope_count(shadow_scope_count),.lookup_valid(shadow_lookup_valid),
+            .lookup_start(shadow_lookup_start),.lookup_end(shadow_lookup_end),.lookup_exclude(shadow_lookup_exclude)
+        );
+`ifdef VERILATOR
+        logic shadow_begin_log;
+        always_ff @(posedge clk) begin
+            shadow_begin_log <= frame_begin;
+            if (!reset && shadow_begin_log)
+                $display("Holly shadow begin roster=%0d scopes=%0d scale=%03x",shadow_roster_valid,shadow_scope_count,active_shadow_scale);
+        end
+`endif
+    end else begin : no_modifiers
+        assign shadow_roster_valid=0;
+        assign shadow_scope_count=0;
+        assign shadow_lookup_valid=0;
+        assign shadow_lookup_start=0;
+        assign shadow_lookup_end=0;
+        assign shadow_lookup_exclude=0;
+    end
+    // Guarded sorted-point captions. The unselected project retains stock RTL.
+    logic cap_probe_valid, cap_begin_ready, cap_anchor, cap_word_valid, cap_word_ready;
+    logic cap_constant, cap_hazard, cap_preflight, cap_selected, cap_in_raster, cap_saw_draw;
+    logic cap_probe_vq,cap_preflight_vq,cap_probe_vq_clamp_u,cap_preflight_vq_clamp_u;
+    logic cap_report_valid, cap_report_ok, cap_report_ready, cap_visit_idle;
+    logic cap_lookup_fire, cap_lookup_ready, cap_row_valid, cap_row_ready, cap_draw_busy;
+    logic [31:0] cap_word_data;
+    logic [2:0] cap_size_u, cap_size_v;
+    logic [4:0] cap_lookup_x, cap_lookup_y;
+    logic [9:0] cap_row_u, cap_row_v;
+    wire cap_enable=CAPTION_ENABLE && TILES_X==20 && TILES_Y==15 && !aborting;
+    wire cap_bound_linear=stored_material[65] &&
+        stored_material[70:66]==0 && stored_material[62:58]==5'b00011;
+    wire cap_bound_vq=CAPTION_VQ_ENABLE && !stored_material[65] &&
+        stored_material[70:66]==5'b01010 &&
+        stored_material[62:58]=={3'b000,cap_preflight_vq_clamp_u,1'b1} &&
+        stored_material[57:52]==6'b010010;
+    wire cap_bound_safe=cap_constant && sorted_translucent && !visibility && !resolve &&
+        !modifier_draw && !repeat_decoded && stored_material[63] &&
+        (cap_preflight_vq ? cap_bound_vq : cap_bound_linear);
+    wire cap_start=cap_probe_valid && cap_begin_ready;
+    wire cap_cancel=cap_preflight && (aborting || cap_hazard ||
+        (state==BOUNDS && (outside_tile || !cap_bound_safe)) || (state==CAPTION_WAIT && !cap_bound_safe));
+    wire issue_fire=state==ISSUE && tile_cmd_valid && tile_cmd_ready;
+    wire cap_commit=cap_selected && cap_preflight && !cap_cancel && state==ISSUE;
+    wire cap_finish=cap_in_raster && cap_saw_draw && !cap_draw_busy && !cap_row_valid;
+    assign cap_report_ready=state==CAPTION_WAIT && cap_preflight && !cap_cancel;
+
+    if (CAPTION_ENABLE) begin : caption_path
+    // State before ISSUE and a committed raster lease are distinct.
+    always_ff @(posedge clk) begin
+        if(reset || raster_flush || frame_begin) begin
+            cap_preflight<=0; cap_preflight_vq<=0; cap_preflight_vq_clamp_u<=0; cap_selected<=0; cap_in_raster<=0; cap_saw_draw<=0;
+        end else begin
+            if(cap_cancel) begin cap_preflight<=0; cap_selected<=0; end
+            if(cap_start) begin
+                cap_preflight<=1; cap_preflight_vq<=cap_probe_vq;
+                cap_preflight_vq_clamp_u<=cap_probe_vq_clamp_u; cap_selected<=0;
+            end
+            if(cap_report_valid && cap_report_ready) begin
+                cap_selected<=cap_report_ok;
+                if(!cap_report_ok) cap_preflight<=0;
+            end
+            if(issue_fire && cap_preflight) begin
+                cap_preflight<=0; cap_selected<=0;
+                if(cap_commit) begin cap_in_raster<=1; cap_saw_draw<=0; end
+            end
+            if(cap_in_raster && cap_draw_busy) cap_saw_draw<=1;
+            if(cap_finish) begin cap_in_raster<=0; cap_saw_draw<=0; end
+        end
+    end
+    wire [31:0] cap_add_a,cap_add_b,cap_mul_a,cap_mul_b;
+    wire [31:0] cap_add_result,cap_mul_result;
+    holly_caption_fp_agilex caption_fp (
+        .clk,.add_a(cap_add_a),.add_b(cap_add_b),.mul_a(cap_mul_a),.mul_b(cap_mul_b),
+        .add_result(cap_add_result),.mul_result(cap_mul_result)
+    );
+    holly_caption_visit #(.ENABLE_EXACT_VQ(CAPTION_VQ_ENABLE)) caption (
+        .clk,.reset(reset || raster_flush),.cancel_visit(cap_cancel),
+        .invalidate_all(frame_begin || (cap_in_raster && cap_hazard)),
+        .begin_valid(cap_probe_valid),.begin_eligible(1'b1),.begin_anchor_second(cap_anchor),
+        .begin_ready(cap_begin_ready),.word_valid(cap_word_valid && !cap_cancel),
+        .word_data(cap_word_data),.word_ready(cap_word_ready),.size_u(cap_size_u),.size_v(cap_size_v),
+        .tile_x(tile_x[4:0]),.tile_y(tile_y[4:0]),.ctx_policy(cap_probe_vq ? (cap_probe_vq_clamp_u ? 8'h03 : 8'h02) : 8'h01),
+        .report_valid(cap_report_valid),.report_ok(cap_report_ok),.report_ready(cap_report_ready),
+        .visit_done(cap_finish),.visit_idle(cap_visit_idle),
+        .lookup_valid(cap_lookup_fire),.lookup_x(cap_lookup_x),.lookup_y(cap_lookup_y),
+        .lookup_out_ready(cap_row_ready),.lookup_ready(cap_lookup_ready),
+        .lookup_out_valid(cap_row_valid),.lookup_u(cap_row_u),.lookup_v(cap_row_v),
+        .add_a(cap_add_a),.add_b(cap_add_b),.mul_a(cap_mul_a),.mul_b(cap_mul_b),
+        .add_result(cap_add_result),.mul_result(cap_mul_result)
+    );
+`ifdef VERILATOR
+    assert property (@(posedge clk) disable iff(reset || raster_flush)
+        cap_word_valid && !cap_cancel |-> cap_word_ready);
+    assert property (@(posedge clk) disable iff(reset || raster_flush)
+        cap_lookup_fire |-> cap_in_raster && cap_lookup_ready);
+    assert property (@(posedge clk) disable iff(reset || raster_flush)
+        cap_start |-> cap_visit_idle && !cap_in_raster && !cap_preflight);
+    assert property (@(posedge clk) disable iff(reset || raster_flush)
+        issue_fire && cap_commit |-> !cap_in_raster && cap_bound_safe);
+    integer probes,decisions,declines,commits,cap_fragments,cap_frame_wait,cap_region_wait;
+    always_ff @(posedge clk) begin
+        if(reset || frame_begin) begin
+            probes<=0; decisions<=0; declines<=0; commits<=0;
+            cap_fragments<=0; cap_frame_wait<=0; cap_region_wait<=0;
+        end else begin
+            if(cap_start) probes<=probes+1;
+            if(cap_report_valid && cap_report_ready && cap_report_ok) decisions<=decisions+1;
+            if(cap_cancel || (cap_report_valid && cap_report_ready && !cap_report_ok)) declines<=declines+1;
+            if(issue_fire && cap_commit) commits<=commits+1;
+            if(cap_lookup_fire) cap_fragments<=cap_fragments+1;
+            if(state==CAPTION_WAIT) cap_frame_wait<=cap_frame_wait+1;
+            if(cap_probe_valid && !cap_begin_ready) cap_region_wait<=cap_region_wait+1;
+            if(state==FINISH && !draining && !isp_reset)
+                $display("CAPTION_LIVE %0d %0d %0d %0d %0d %0d %0d",
+                    probes,decisions,declines,commits,cap_fragments,cap_frame_wait,cap_region_wait);
+        end
+    end
+`endif
+
+    end else begin : caption_off
+        assign {cap_preflight,cap_preflight_vq,cap_preflight_vq_clamp_u,cap_selected,cap_in_raster,cap_saw_draw}=0;
+        assign {cap_begin_ready,cap_word_ready,cap_report_valid,cap_report_ok,cap_visit_idle}=0;
+        assign {cap_lookup_ready,cap_row_valid,cap_row_u,cap_row_v}=0;
+`ifdef VERILATOR
+        always_ff @(posedge clk) if(!reset && state==FINISH && !draining && !isp_reset)
+            $display("CAPTION_LIVE 0 0 0 0 0 0 0");
+`endif
+    end
+
+    fes_holly_region #(.TILES_X(TILES_X), .TILES_Y(TILES_Y), .TAG_LANES(4), .MODIFIER_VOLUMES(MODIFIER_VOLUMES)) regions (
         .clk,.reset(reset || isp_reset),.start(frame_begin),.region_base(pending_region),.render_context(pending_render_context),
         .six_words(pending_six),.feed_presort(pending_feed_presort),.background_tag(pending_background_tag),.background_depth(pending_background_depth),.valid(region_valid),.address(region_address),.ready(external_region || local_region),
         .rdata(local_region ? cached_word : scene_rdata),
         .batch_line_available(region_line_available), .batch_snoop(region_snoop),
         .batch_snoop_line(region_snoop_line), .batch_allow_hit(!aborting && !bin_writing_line),
+        .shadow_roster_valid(shadow_frame),.shadow_scope_count,.shadow_lookup_en,.shadow_lookup_index,
+        .shadow_lookup_valid,.shadow_lookup_start,.shadow_lookup_end,.shadow_lookup_exclude,
+        .modifier_draw,.modifier_or,.shadow_receiver,.shadow_command_valid,.shadow_command,
+        .shadow_command_ready(shadow_command_ready && !bank_conflict && !aborting && state==REGIONS),
         .clear_argb,.clear_depth,.clear_tile,.draw,.write_tile,.done(region_done),.fault(region_fault),
         .accepted,.sorted_translucent,.punch_through,.fog_mode,.mip_d_adjust,.regular_bilinear,.raster_idle(tile_cmd_ready),.tag_read,.tag_address,.tag_data,.span_first,.span_last_x,.visibility,.resolve,.repeat_decoded,.primitive_tag,.tile_x,.tile_y,.triangle(stored),.texture_depth, .material(stored_material),.argb(stored_argb),.offset_rgb(stored_offset),
+        .caption_enable(cap_enable),.caption_allow_vq(CAPTION_VQ_ENABLE),.caption_begin_ready(cap_begin_ready),
+        .caption_begin_valid(cap_probe_valid),.caption_anchor_second(cap_anchor),.caption_point_vq(cap_probe_vq),
+        .caption_vq_clamp_u(cap_probe_vq_clamp_u),
+        .caption_word_valid(cap_word_valid),.caption_word_data(cap_word_data),
+        .caption_constant(cap_constant),.caption_hazard(cap_hazard),
+        .caption_size_u(cap_size_u),.caption_size_v(cap_size_v),
         .wide_coordinates(stored_wide),.uv_half(stored_uv_half),.u(stored_uv[107:54]),.v(stored_uv[53:0])
     );
-    assign accepted = (state == CLEAR_TILE && tile_cmd_ready) || (state == ISSUE && tile_cmd_ready && !bank_conflict) ||
+    assign accepted = (state == CLEAR_TILE && tile_cmd_ready) || issue_fire ||
                       (state == BOUNDS && outside_tile) || seal_tile;
 
     // Keep outlying coordinates in the supported tile-local guard band.
@@ -297,21 +490,31 @@ module fes_holly_frame #(
         end
     end
 
-    fes_holly_opaque #(.TEXTURES(1), .TAG_LANES(4)) raster (
+    fes_holly_opaque #(.TEXTURES(1), .TAG_LANES(4), .MODIFIER_VOLUMES(MODIFIER_VOLUMES),.DIRECT_PROJECTED_MIP(DIRECT_PROJECTED_MIP),.PROJECTED_VQ64_MIP(PROJECTED_VQ64_MIP)) raster (
         .perspective_dividing,
         .clk, .reset(reset || raster_flush), .dither(active_dither), .cmd_valid(tile_cmd_valid), .cmd_ready(tile_cmd_ready), .cmd_op(tile_cmd),
         .cmd_x(5'd0), .cmd_y(5'd0), .cmd_color(state == ISSUE ? stored[267:252] : 16'd0),
         .visibility, .resolve, .repeat_decoded, .sorted_translucent, .punch_through, .alpha_ref(active_alpha_ref),
+        .shadow_enable(shadow_frame),.modifier_draw,.modifier_or,.shadow_receiver,.shadow_scale(active_shadow_scale[7:0]),
+        .shadow_command_valid(shadow_command_valid && !bank_conflict && !aborting && state==REGIONS),
+        .shadow_command,.shadow_command_ready,
         .fog_mode, .mip_d_adjust, .regular_bilinear, .fog_rgb(active_fog_rgb), .fog_density(active_fog_density),
         .fog_table_wstrb, .fog_table_data, .fog_table_word,
         .tag_read, .tag_address, .tag_data, .span_first, .span_last_x, .primitive_tag, .clear_argb, .clear_depth, .cmd_depth_equal(stored[268]),
         .tri_x(tile_vertex_x), .tri_y(tile_vertex_y), .tri_depth(stored[251:156]), .wide_coordinates(tile_wide),
+        .road_geometry_ok(local_x[0]==28'($signed(tile_vertex_x[0])) && local_x[1]==28'($signed(tile_vertex_x[1])) &&
+                          local_x[2]==28'($signed(tile_vertex_x[2])) && local_y[0]==28'($signed(tile_vertex_y[0])) &&
+                          local_y[1]==28'($signed(tile_vertex_y[1])) && local_y[2]==28'($signed(tile_vertex_y[2]))),
         .tri_uv_half(stored_uv_half), .tri_u(stored_uv[107:54]), .tri_v(stored_uv[53:0]), .tri_argb(stored_argb), .tri_offset(stored_offset), .texture_depth, .material(stored_material),
         .texture_half_offset, .texture_invalidate, .texture_write, .texture_write_word, .texture_write_span,
         .texture_valid(cache_read_valid), .texture_ready(texture_ready && allow_texture), .texture_address, .texture_data,
         .draw_bank, .drain_bank, .drain_read, .drain_address(read_address),
         .pixel_valid(tile_pixel_valid), .pixel_ready(tile_pixel_ready),
-        .pixel_color(frame_color), .pixel_depth(unused_pixel_depth)
+        .pixel_color(frame_color), .pixel_depth(unused_pixel_depth),
+        .caption_commit(cap_commit),.caption_req_ready(cap_lookup_ready),
+        .caption_req_fire(cap_lookup_fire),.caption_req_x(cap_lookup_x),.caption_req_y(cap_lookup_y),
+        .caption_result_valid(cap_row_valid),.caption_result_u(cap_row_u),.caption_result_v(cap_row_v),
+        .caption_result_ready(cap_row_ready),.caption_draw_busy(cap_draw_busy)
     );
 
     always_ff @(posedge clk) begin
@@ -329,6 +532,7 @@ module fes_holly_frame #(
             background_tag <= 0;
             background_depth <= 0;
             alpha_ref <= 8'hff;
+            shadow_scale <= 0;
             fog_rgb <= 0;
             fog_density <= 0;
             frame_fault <= 0;
@@ -338,6 +542,7 @@ module fes_holly_frame #(
             if (reg_valid) case (reg_word)
                 7'h0b: region_base <= reg_data[22:0];
                 7'h12: dither <= reg_data[3] && reg_data[2:0] == 1;
+                7'h1d: shadow_scale <= reg_data[8:0];
                 7'h1f: six_words <= reg_data[21];
                 7'h22: background_depth <= fes_holly_coords::depth_fixed(reg_data);
                 7'h23: background_tag <= reg_data[26:0];
@@ -364,6 +569,7 @@ module fes_holly_frame #(
                 pending_feed_presort <= feed_presort;
                 pending_dither <= dither;
                 pending_alpha_ref <= alpha_ref;
+                pending_shadow_scale <= shadow_scale;
                 pending_fog_rgb <= fog_rgb;
                 pending_fog_density <= fog_density;
             end
@@ -404,6 +610,7 @@ module fes_holly_frame #(
                     active_context <= pending_render_context[2:0];
                     active_dither <= pending_dither;
                     active_alpha_ref <= pending_alpha_ref;
+                    active_shadow_scale <= pending_shadow_scale;
                     active_fog_rgb <= pending_fog_rgb;
                     active_fog_density <= pending_fog_density;
                     state <= REGIONS;
@@ -417,9 +624,12 @@ module fes_holly_frame #(
                 end
                 CLEAR_TILE: if (tile_cmd_ready) state <= REGIONS;
                 POSITION: state <= BOUNDS;
-                BOUNDS: if (outside_tile) state <= REGIONS;
-                        else state <= ISSUE;
-                ISSUE: if (tile_cmd_ready && !bank_conflict) state <= REGIONS;
+                BOUNDS: if(outside_tile) state<=REGIONS;
+                        else if(cap_preflight && !cap_cancel && cap_bound_safe) state<=CAPTION_WAIT;
+                        else state<=ISSUE;
+                CAPTION_WAIT: if(!cap_preflight || cap_cancel || (cap_report_valid && cap_report_ready))
+                    state<=ISSUE;
+                ISSUE: if(issue_fire) state<=REGIONS;
                 FINISH: if (!draining) begin
                     raster_done <= 1;
                     state <= COLLECT;

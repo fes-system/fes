@@ -30,6 +30,7 @@ module fes_dreamcast_wram_stream_tb #(parameter bit STREAM = 1);
         .sci_rxd(1'b1), .sci_sck(1'b1), .scif_rxd(1'b1), .scif_cts_n(1'b0), .scif_tick(1'b0),
         .gpio_in('1), .ddt_valid(1'b0), .ddt_kind('0), .ddt_command('0),
         .device_ready(1'b0), .device_rdata('0), .pvr_ready(1'b0), .holly_frame_ready(1'b0),
+        .framebuffer_read(1'b0), .framebuffer_read_beat('0),
         .pvr_mem_ready(1'b0), .pvr_mem_rdata('0), .texture_line('0),
         .pvr_region_line_available(1'b0), .pvr_region_snoop(1'b0), .pvr_region_snoop_line('0),
         .pvr_ta_progress(1'b0), .pvr_ta_next_opb('0), .pvr_ta_itp_current('0), .pvr_reference_tick(1'b0),
@@ -41,6 +42,10 @@ module fes_dreamcast_wram_stream_tb #(parameter bit STREAM = 1);
         .load_we(1'b0), .load_word_addr('0), .load_data('0)
     );
 
+    wire framebuffer_read;
+    wire [1:0] framebuffer_read_beat;
+    always @(posedge clk) assert (!framebuffer_read)
+        else $fatal(1, "unexpected framebuffer prefetch %0d", framebuffer_read_beat);
     fes_dreamcast_vram_axi adapter (
         .clk, .reset, .memory_ready(1'b1),
         .sys_valid(ext_mem_valid), .sys_ram(ext_work_ram), .sys_flash(1'b0),
@@ -51,7 +56,8 @@ module fes_dreamcast_wram_stream_tb #(parameter bit STREAM = 1);
         .axi_awaddr, .axi_awvalid, .axi_awready, .axi_wdata, .axi_wstrb, .axi_wvalid, .axi_wready, .axi_wlast,
         .axi_bvalid, .axi_bready, .axi_bresp, .fault(ram_fault),
         .valid(1'b0), .write(1'b0), .address('0), .mask('0), .wdata('0),
-        .framebuffer_write(1'b0), .framebuffer_pixels('0), .framebuffer_last_lane('0),
+        .framebuffer_write(1'b0), .framebuffer_read, .framebuffer_read_beat,
+        .framebuffer_row_beat('0), .framebuffer_last_lane('0),
         .loader_valid(1'b0), .loader_write(1'b0), .loader_word('0), .loader_mask('0), .loader_wdata('0),
         .wave_valid(1'b0), .wave_write(1'b0), .wave_word('0), .wave_mask('0), .wave_wdata('0)
     );

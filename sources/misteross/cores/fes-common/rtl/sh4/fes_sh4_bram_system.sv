@@ -124,7 +124,9 @@ module fes_sh4_bram_system #(
     output logic [3:0]  fault,
     output logic [31:0] fault_pc,
     output logic        framebuffer_write,
-    output logic [511:0] framebuffer_pixels,
+    input  logic        framebuffer_read,
+    input  logic [1:0]  framebuffer_read_beat,
+    output logic [127:0] framebuffer_row_beat,
     output logic [4:0] framebuffer_last_lane,
     output logic [5:0] trace_render,
     output logic [12:0] trace_ta,
@@ -729,7 +731,9 @@ module fes_sh4_bram_system #(
         assign trace_fb_register = {pvr_render_update, pvr_render_word, pvr_render_data[24:0]};
         assign trace_render = {frame_end, dividing, texture_valid && !texture_ready,
                                writer_valid && !writer_ready, holly_frame_done, frame_begin};
-        fes_holly_frame frame (
+        fes_holly_frame #(.MODIFIER_VOLUMES(1'b1), .CAPTION_ENABLE(1'b1),
+                          .CAPTION_VQ_ENABLE(1'b1), .DIRECT_PROJECTED_MIP(1'b1),
+                          .PROJECTED_VQ64_MIP(1'b1)) frame (
             .perspective_dividing(dividing),
             .clk, .reset, .ta_reset(pvr_soft_reset[0]), .isp_reset(pvr_soft_reset[1]),
             .row_pending(writer_valid),
@@ -760,11 +764,13 @@ module fes_sh4_bram_system #(
             .pixel_valid(holly_frame_valid && holly_frame_ready), .pixel_ready,
             .pixel_x(holly_frame_x), .pixel_y(holly_frame_y), .pixel_color(holly_frame_color),
             .write_valid(writer_valid), .write_ready(writer_ready), .write_address(writer_address),
-            .write_last_lane(framebuffer_last_lane), .write_pixels(framebuffer_pixels)
+            .write_last_lane(framebuffer_last_lane), .write_read(framebuffer_read),
+            .write_read_beat(framebuffer_read_beat), .write_beat(framebuffer_row_beat)
         );
     end else begin : external_renderer
-        wire unused_texture_line = &{1'b0, texture_line, pvr_region_line_available, pvr_region_snoop, pvr_region_snoop_line};
-        assign {framebuffer_write, framebuffer_last_lane, framebuffer_pixels} = 0;
+        wire unused_texture_line = &{1'b0, texture_line, pvr_region_line_available, pvr_region_snoop, pvr_region_snoop_line,
+                                     framebuffer_read, framebuffer_read_beat};
+        assign {framebuffer_write, framebuffer_last_lane, framebuffer_row_beat} = 0;
         assign trace_render = 0;
         assign trace_ta = 0;
         assign trace_fb_register = 0;

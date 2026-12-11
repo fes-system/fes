@@ -3,7 +3,9 @@
 module fes_dreamcast_vram_axi (
     input  logic clk, reset, memory_ready,
     input  logic valid, write, framebuffer_write,
-    input  logic [511:0] framebuffer_pixels,
+    output logic framebuffer_read,
+    output logic [1:0] framebuffer_read_beat,
+    input  logic [127:0] framebuffer_row_beat,
     input  logic [4:0] framebuffer_last_lane,
     input  logic [28:0] address,
     input  logic [3:0] mask,
@@ -63,8 +65,8 @@ module fes_dreamcast_vram_axi (
 
     // Each 32-pixel row spans up to 64 linear bytes. Physical VRAM interleaves
     // the two banks by 32-bit word: a beat carries eight pixels of this bank.
-    // Holly holds this request, including its payload, until the final B response.
-    wire [3:0][7:0][15:0] row_pixels = framebuffer_pixels;
+    // Holly retains the queued row slot until the final response retires.
+    // Beat indices are physical quarters in that slot, not burst-relative.
     logic [22:6] row_group;
     logic [4:0] first_lane, last_lane;
     wire [1:0] first_beat = first_lane[4:3], last_beat = last_lane[4:3];
@@ -73,9 +75,9 @@ module fes_dreamcast_vram_axi (
 
     // WSTRB protects the opposite bank and clipped pixels. Replicating the
     // payload into both bank lanes keeps the data path independent of bank.
-    function automatic logic [255:0] beat_data(input logic [1:0] index);
+    function automatic logic [255:0] beat_data(input logic [127:0] pixels);
         for (int i=0; i<4; i++)
-            beat_data[i*64+:64] = {2{{row_pixels[index][2*i+1], row_pixels[index][2*i]}}};
+            beat_data[i*64+:64] = {2{pixels[i*32+:32]}};
     endfunction
     function automatic logic [31:0] beat_mask(input logic [1:0] index);
         for (int i=0; i<4; i++) begin
@@ -107,6 +109,36 @@ module fes_dreamcast_vram_axi (
     // controls do not also drive the next AXI request's wide select tree.
     assign grant_wave = wave_request && ((!sys_valid && !valid) || !last_wave);
     assign grant_system = !grant_wave && sys_valid && (!valid || !last_system);
+    wire row_grant = valid && framebuffer_write && !grant_system && !grant_wave && !loader_valid;
+    // The enabled synchronous RAM read lands on the same edge that the
+    // bus consumes the already prefetched word. Never issue on W stalls.
+    wire [2:0] row_lookahead = {1'b0, send_beat} + 3'd2;
+    always_comb begin
+        framebuffer_read = 0;
+        framebuffer_read_beat = 0;
+        if (!reset) case (state)
+            IDLE: if (memory_ready && row_grant) begin
+                framebuffer_read = 1;
+                framebuffer_read_beat = address[5:4];
+            end
+            ROW_START: if (first_beat < last_beat) begin
+                framebuffer_read = 1;
+                framebuffer_read_beat = first_beat + 1'b1;
+            end
+            WRITE_BEAT: if (burst && w_pending && axi_wready &&
+                           row_lookahead <= {1'b0, last_beat}) begin
+                framebuffer_read = 1;
+                framebuffer_read_beat = row_lookahead[1:0];
+            end
+            // A split advances the linear address group, not the queued
+            // RAM slot. The next local AXI burst restarts at quarter zero.
+            WRITE_REPLY: if (axi_bvalid && burst && split_row) begin
+                framebuffer_read = 1;
+                framebuffer_read_beat = 2'd0;
+            end
+            default: ;
+        endcase
+    end
     assign word_address = loader_valid ? loader_word :
                           grant_wave ? {4'b0110, wave_word} : // 0x00c00000–0x00dfffff.
                           !grant_system ? {2'b0, vram_word} :
@@ -328,7 +360,7 @@ module fes_dreamcast_vram_axi (
                     wave_owner <= !loader_valid && grant_wave;
                     programming <= 0;
                     erasing <= 0;
-                    if (valid && framebuffer_write && !grant_system && !grant_wave && !loader_valid) begin
+                    if (row_grant) begin
                         row_group <= address[22:6];
                         first_lane <= address[5:1];
                         split_row <= framebuffer_last_lane < address[5:1];
@@ -383,7 +415,7 @@ module fes_dreamcast_vram_axi (
                     captured_address <= {2'b0, row_group[21:6], first_beat, 3'b0};
                     burst <= 1;
                     send_beat <= first_beat;
-                    axi_wdata <= beat_data(first_beat);
+                    axi_wdata <= beat_data(framebuffer_row_beat);
                     axi_wstrb <= beat_mask(first_beat);
                     aw_pending <= 1;
                     w_pending <= 1;
@@ -397,7 +429,7 @@ module fes_dreamcast_vram_axi (
                             w_pending <= 0;
                         else begin
                             send_beat <= send_beat + 1'b1;
-                            axi_wdata <= beat_data(send_beat + 1'b1);
+                            axi_wdata <= beat_data(framebuffer_row_beat);
                             axi_wstrb <= beat_mask(send_beat + 1'b1);
                         end
                     end

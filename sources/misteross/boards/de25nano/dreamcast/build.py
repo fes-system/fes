@@ -16,7 +16,7 @@ if str(MISTEROSS) not in sys.path:
     sys.path.insert(0, str(MISTEROSS))
 
 from scripts.quartus_tools import quartus_lease  # noqa: E402
-from boards.de25nano.dreamcast import aica_live_trace, audio, gdrom_copy_publish, holly_gouraud, holly_reciprocal  # noqa: E402
+from boards.de25nano.dreamcast import aica_live_trace, audio, gdrom_copy_publish, holly_city, holly_gouraud, holly_reciprocal  # noqa: E402
 
 RTL = MISTEROSS / "cores/fes-common/rtl"
 PROJECT = "de25nano_dreamcast"
@@ -177,8 +177,8 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     media = {"gdrom_" + name.removeprefix("host_"): spec
              for name, spec in gdrom.items() if name.startswith("host_")}
     exposed_core = {name: spec for name, spec in core.items() if name not in (
-        "trace_c2dma", "trace_render", "trace_ta", "trace_fb_register", "trace_video_events", "framebuffer_write", "framebuffer_pixels",
-        "framebuffer_last_lane", "texture_line", "pvr_region_line_available", "pvr_region_snoop", "pvr_region_snoop_line",
+        "trace_c2dma", "trace_render", "trace_ta", "trace_fb_register", "trace_video_events", "framebuffer_write",
+        "framebuffer_read", "framebuffer_read_beat", "framebuffer_row_beat", "framebuffer_last_lane", "texture_line", "pvr_region_line_available", "pvr_region_snoop", "pvr_region_snoop_line",
         "ext_mem_read_line", "ext_mem_r_last")}
     if board_gdrom:
         extras["scanout_latch"] = ("input", "")
@@ -191,8 +191,8 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     text += wire("trace_ta" if board_gdrom else "unused_trace_ta", core["trace_ta"])
     text += wire("trace_fb_register" if board_gdrom else "unused_trace_fb_register", core["trace_fb_register"])
     text += wire("trace_video_events" if board_gdrom else "unused_trace_video_events", core["trace_video_events"])
-    for name in ("framebuffer_write", "framebuffer_pixels", "framebuffer_last_lane", "texture_line",
-                 "pvr_region_snoop", "pvr_region_snoop_line"):
+    for name in ("framebuffer_write", "framebuffer_read", "framebuffer_read_beat", "framebuffer_row_beat",
+                 "framebuffer_last_lane", "texture_line", "pvr_region_snoop", "pvr_region_snoop_line"):
         text += wire(name, core[name])
     for name in sorted(OVERRIDE):
         text += wire("core_" + name, core[name])
@@ -576,8 +576,9 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
     text += instance(AXI, "vram", {
         "clk": "clk", "reset": "reset || memory_reset" if board_loader else "reset",
         "memory_ready": "memory_ready",
-        "framebuffer_write": "framebuffer_write", "framebuffer_pixels": "framebuffer_pixels",
-        "framebuffer_last_lane": "framebuffer_last_lane",
+        "framebuffer_write": "framebuffer_write", "framebuffer_last_lane": "framebuffer_last_lane",
+        "framebuffer_read": "framebuffer_read", "framebuffer_read_beat": "framebuffer_read_beat",
+        "framebuffer_row_beat": "framebuffer_row_beat",
         "valid": "core_pvr_mem_valid && select_vram", "write": "core_pvr_mem_write",
         "address": "core_pvr_mem_address", "mask": "core_pvr_mem_mask", "wdata": "core_pvr_mem_wdata",
         "sys_valid": "core_ext_mem_valid && select_system", "sys_ram": "select_ram",
@@ -850,7 +851,9 @@ def icache_validity_record(digest):
 def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=False, native_aica=False,
             aica_sdram=False, hps_boot=False, aica_audio=False, aica_wet_dsp=False, aica_wave_service=False, gapc_diagnostic=False,
             mmu_cam_m20k=False, icache_validity_tdp=False, holly_stream_reciprocal=False, holly_gouraud_reciprocal=False, gdrom_copy_publish_storage=False,
-            aica_live_trace_ram=False, wet_audio_ref=False):
+            aica_live_trace_ram=False, wet_audio_ref=False, city_renderer=False):
+    if city_renderer and not (managed and wet_audio_ref and holly_gouraud_reciprocal):
+        raise ValueError("City Escape requires the wet managed Gouraud profile")
     if aica_live_trace_ram and not (managed and board_gdrom and hps_boot and aica_audio and aica_wet_dsp and aica_wave_service):
         raise ValueError("AICA live trace RAM requires the private managed wet wave profile")
     if gdrom_copy_publish_storage and not (managed and board_gdrom and aica_wave_service):
@@ -963,7 +966,9 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
         target = directory / name
         if holly_stream_reciprocal and name == HOLLY_SAMPLER_RTL:
             sampler = holly_reciprocal.derive(source.read_bytes())
-            target.write_bytes(holly_gouraud.derive(sampler) if holly_gouraud_reciprocal else sampler)
+            if holly_gouraud_reciprocal:
+                sampler = holly_gouraud.derive(sampler)
+            target.write_bytes(holly_city.derive_sampler(sampler) if city_renderer else sampler)
         else:
             shutil.copyfile(source, target)
     if holly_stream_reciprocal:
@@ -976,6 +981,8 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
         if sha256(rom).hexdigest() != holly_gouraud.ROM_SHA256:
             raise ValueError("Holly Gouraud ROM differs from reviewed bytes")
         (directory / HOLLY_GOURAUD_ROM).write_bytes(rom)
+    if city_renderer:
+        holly_city.stage_assets(directory, RTL / "holly")
     pins = []
     for line in vendor_bytes["golden_top.qsf"].decode().splitlines():
         match = re.search(r" -to (\w+)(?:\[\d+\])?(?:\s|$)", line)
@@ -1011,6 +1018,9 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
         *(f'set_instance_assignment -name VIRTUAL_PIN ON -to {name}{"[*]" if width else ""}'
           for name, (_, width) in virtual.items()),
     ]
+    if city_renderer:
+        qsf.extend(f"set_global_assignment -name SYSTEMVERILOG_FILE {name}" for name in holly_city.RTL)
+        qsf.extend(f"set_global_assignment -name IP_FILE {name}" for name in holly_city.IP_INPUTS)
     (directory / (PROJECT + ".qsf")).write_text("\n".join(qsf) + "\n")
     (directory / (PROJECT + ".qpf")).write_text(f'PROJECT_REVISION = "{PROJECT}"\n')
     (directory / "inputs.json").write_text(json.dumps({
@@ -1021,6 +1031,7 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
            if icache_validity_tdp else {}),
         **({"holly_stream_reciprocal": HOLLY_RECIPROCAL_POLICY} if holly_stream_reciprocal else {}),
         **({holly_gouraud.KEY: HOLLY_GOURAUD_POLICY} if holly_gouraud_reciprocal else {}),
+        **({holly_city.KEY: holly_city.POLICY} if city_renderer else {}),
         **(aica_live_trace.record_fields() if aica_live_trace_ram else {}),
         **({gdrom_copy_publish.KEY: gdrom_copy_publish.POLICY} if gdrom_copy_publish_storage else {}),
         **({"gapc_diagnostic": GAPC_PROFILE} if gapc_diagnostic else {}),
@@ -1028,7 +1039,9 @@ def prepare(directory, archive, *, managed=False, board_gdrom=False, live_video=
                           for name in (*files, *rtl_files, "fes_sh4_fsca.hex", "clocks.sdc", "prepare-emif.tcl", "loader-jtag.tcl",
                                        "machine_pll.ip", PROJECT + ".qsf", *(("av_pll.ip",) if aica_audio else ()),
                                        *((HOLLY_RECIPROCAL_ROM,) if holly_stream_reciprocal else ()),
-                                       *((HOLLY_GOURAUD_ROM,) if holly_gouraud_reciprocal else ()))},
+                                       *((HOLLY_GOURAUD_ROM,) if holly_gouraud_reciprocal else ()),
+                                       *((*holly_city.RTL, *holly_city.IP_INPUTS, holly_city.VIEWPORT)
+                                         if city_renderer else ()))},
     }, indent=2) + "\n")
     return hps, physical, media
 

@@ -1,5 +1,5 @@
 // One 32x32 tile with unsigned reciprocal depth and optional ARGB accumulation.
-module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 1, parameter int TAG_LANES = 1, parameter bit VIS_PAIR = 0) (
+module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 1, parameter int TAG_LANES = 1, parameter bit VIS_PAIR = 0, parameter bit MODIFIER_VOLUMES = 0) (
     input  logic               clk, reset, dither,
     input  logic               cmd_valid,
     output logic               cmd_ready,
@@ -29,7 +29,12 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
     output logic               pixel_valid,
     input  logic               pixel_ready,
     output logic [15:0]        pixel_color,
-    output logic [31:0]        pixel_depth
+    output logic [31:0]        pixel_depth,
+    input logic modifier_fragment, modifier_or, shadow_seed, shadow_receiver,
+    input logic shadow_command_valid,
+    input logic [1:0] shadow_command,
+    input logic [7:0] shadow_scale,
+    output logic shadow_command_ready
 );
     localparam logic [1:0] CLEAR_TILE = 0, WRITE_FRAGMENT = 1, READ_PIXEL = 2;
     typedef enum logic [3:0] {IDLE, CLEAR, MULTIPLY, INTERPOLATE, DEPTH_TEST, READOUT,
@@ -57,14 +62,23 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
     // clock. A triangle visits each pixel once; triangle setup separates
     // successive visits by different polygons.
     logic fast_pending, fast_visibility, fast_carried_depth;
-    wire accept_carried_depth = BLENDING && carried_depth && fast_cmd && !visibility;
+    logic fast_modifier, modifier_union, seed_receiver, receiver_value;
+    logic shadow_busy, shadow_color_read, shadow_color_write;
+    logic [9:0] shadow_address;
+    logic [31:0] shadow_color;
+    wire incoming_modifier = MODIFIER_VOLUMES && modifier_fragment;
+    wire modifier_owns_tile = MODIFIER_VOLUMES &&
+                             (shadow_busy || shadow_command_valid || (cmd_valid && incoming_modifier));
+    wire accept_carried_depth = BLENDING && carried_depth && fast_cmd && !visibility && !incoming_modifier;
     wire legacy_depth_read = read_enable && !accept_carried_depth;
     wire fast_cmd = BLENDING && cmd_op == 3;
     wire fast_depth_pass = base_depth > pixel_depth ||
                            (depth_equal && base_depth == pixel_depth);
-    assign fast_resolve = fast_pending && !fast_visibility;
-    wire fast_write = fast_pending && fast_visibility && fast_depth_pass;
-    assign cmd_ready = !reset && ((state == IDLE && (!(fast_pending || fog_busy) || fast_cmd)) ||
+    assign fast_resolve = fast_pending && !fast_visibility && !(MODIFIER_VOLUMES && fast_modifier);
+    wire fast_write = fast_pending && fast_visibility && fast_depth_pass && !(MODIFIER_VOLUMES && fast_modifier);
+    assign shadow_command_ready = MODIFIER_VOLUMES && BLENDING && !reset && !shadow_busy &&
+                                  state == IDLE && !fast_pending && !fog_busy && !prefetch_return;
+    assign cmd_ready = !reset && !(MODIFIER_VOLUMES && (shadow_busy || (shadow_command_ready && shadow_command_valid))) && ((state == IDLE && (!(fast_pending || fog_busy) || fast_cmd)) ||
                                   (state == READOUT && pixel_ready && cmd_op == READ_PIXEL));
     assign accepted = cmd_valid && cmd_ready;
     assign read_enable = accepted &&
@@ -83,11 +97,15 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
         if (accepted) begin
             fast_visibility <= visibility;
             fast_carried_depth <= accept_carried_depth;
+            fast_modifier <= incoming_modifier;
+            modifier_union <= MODIFIER_VOLUMES && modifier_or;
+            seed_receiver <= MODIFIER_VOLUMES && shadow_seed;
+            receiver_value <= MODIFIER_VOLUMES && shadow_receiver;
         end
     end
 
     if (BLENDING) begin : alpha_blending
-        wire pair_accepted = VIS_PAIR && accepted && fast_cmd && visibility && cmd_visibility_pair;
+        wire pair_accepted = VIS_PAIR && accepted && fast_cmd && visibility && cmd_visibility_pair && !(MODIFIER_VOLUMES && modifier_fragment);
         logic fast_pair;
         logic [31:0] pair_depth, pair_old_depth;
         wire pair_write = VIS_PAIR && !reset && fast_pair &&
@@ -114,7 +132,9 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
         assign fog_fragment = fragment_fog_mode inside {2'd0, 2'd3};
         assign fog_resolve = fog_valid && fog_metadata[10];
         assign fog_done = fog_valid && !fog_metadata[10];
-        wire [9:0] color_address = fog_resolve ? fog_metadata[9:0] : address;
+        wire [9:0] color_address = shadow_color_write ? shadow_address : fog_resolve ? fog_metadata[9:0] : address;
+        wire color_write = write_enable || shadow_color_write;
+        wire [31:0] color_data = shadow_color_write ? shadow_color : write_color;
         // Resolve reads the visibility winner's stored reciprocal depth.
         // Keep its depth and owner intact while the fog pipe retires color.
         fes_holly_fog fog (
@@ -129,16 +149,16 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
         // Only the active bank participates in visibility, resolve and
         // blending. The other bank can stream completed colors independently.
         for (genvar bank = 0; bank < 2; ++bank) begin : colors
-            wire render_read = read_enable && draw_bank == 1'(bank);
+            wire render_read = (read_enable || shadow_color_read) && draw_bank == 1'(bank);
             wire output_read = drain_read && drain_bank == 1'(bank);
-            wire [9:0] color_read_address = output_read ? drain_address : command_address;
+            wire [9:0] color_read_address = output_read ? drain_address : shadow_color_read ? shadow_address : command_address;
             if (!VIS_PAIR) begin : scalar
                 (* ramstyle = "M20K, no_rw_check" *) logic [31:0] pixels [1024];
                 always_ff @(posedge clk) begin
                     if (render_read || output_read)
                         read_color[bank] <= pixels[color_read_address];
-                    if (write_enable && draw_bank == 1'(bank))
-                        pixels[color_address] <= write_color;
+                    if (color_write && draw_bank == 1'(bank))
+                        pixels[color_address] <= color_data;
                 end
             end else begin : paired
                 logic parity_q;
@@ -148,17 +168,149 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
                 assign read_color[bank] = color_q[parity_q];
                 for (genvar parity = 0; parity < 2; ++parity) begin : lane
                     (* ramstyle = "M20K, no_rw_check" *) logic [31:0] pixels [512];
-                    wire scalar_bank_write = write_enable && draw_bank == 1'(bank) && color_address[0] == 1'(parity);
+                    wire scalar_bank_write = color_write && draw_bank == 1'(bank) && color_address[0] == 1'(parity);
                     wire pair_bank_write = parity == 1 && pair_write && draw_bank == 1'(bank);
                     wire [8:0] bank_write_address = pair_bank_write ? address[9:1] : color_address[9:1];
                     always_ff @(posedge clk) begin
                         if ((render_read || output_read) && color_read_address[0] == 1'(parity))
                             color_q[parity] <= pixels[color_read_address[9:1]];
                         if (scalar_bank_write || pair_bank_write)
-                            pixels[bank_write_address] <= write_color;
+                            pixels[bank_write_address] <= color_data;
                     end
                 end
             end
+        end
+        if (MODIFIER_VOLUMES) begin : modifier_sidecar
+            localparam logic [2:0] INITIALIZE=0, RECEIVER=1, PARITY=2, UNION=3,
+                                    INCLUSION=4, EXCLUSION=5, APPLY=6;
+            typedef enum logic [2:0] {S_IDLE, S_SCAN, S_MASK, S_PAINT, S_FLUSH} scan_state_t;
+            scan_state_t scan_state;
+            logic [9:0] scan_address;
+            logic [1:0] scan_command;
+            logic [7:0] scan_scale;
+            logic bits_ready, bits_valid, bits_shade, scale_ready, scale_valid;
+            logic [9:0] bits_address, paint_address;
+            logic [31:0] paint_argb;
+            logic [2:0] bits_op;
+            logic bits_in, bits_hit;
+            logic [9:0] bits_in_address;
+            wire apply_scan = scan_command == 2;
+            // These masks overapproximate the two stencil planes, not the
+            // receiver plane. A tile clear initializes both actual planes.
+            logic [31:0] temporary_rows, accumulated_rows;
+            wire [4:0] scan_y = scan_address[9:5];
+            wire visit_row = temporary_rows[scan_y] || (apply_scan && accumulated_rows[scan_y]);
+            wire advance_scan = scan_state == S_SCAN && visit_row && bits_ready;
+            wire skip_row = scan_state == S_SCAN && !visit_row;
+            wire consume_mask = scan_state == S_MASK && bits_valid && (!bits_shade || scale_ready);
+            wire strict_modifier_hit = base_depth > pixel_depth;
+            wire mark_row = scan_state == S_IDLE && fast_pending && fast_modifier &&
+                            bits_ready && strict_modifier_hit;
+            wire drained_scan = scan_state == S_FLUSH ||
+                                (&scan_address && apply_scan &&
+                                 ((consume_mask && !bits_shade) || shadow_color_write));
+
+            // Only INSIDE changes A=0 to A=1. Exclusion never sets A.
+            // Retain conservative false positives from parity cancellation or
+            // exclusion until apply drains; do not track per-pixel counts.
+            always_ff @(posedge clk) begin
+                if (reset || (state == CLEAR && address == 0)) begin
+                    temporary_rows <= 0;
+                    accumulated_rows <= 0;
+                end else if (drained_scan) begin
+                    temporary_rows <= 0;
+                    if (apply_scan) accumulated_rows <= 0;
+                    else if (scan_command == 0)
+                        accumulated_rows <= accumulated_rows | temporary_rows;
+                end else if (mark_row) temporary_rows[address[9:5]] <= 1;
+            end
+
+            // A PT fragment is already alpha-qualified at opaque's issue;
+            // DEPTH_TEST independently qualifies the installed receiver.
+            wire seed_accepted = seed_receiver && (fast_resolve || (state == DEPTH_TEST && depth_pass));
+            assign shadow_busy = scan_state != S_IDLE;
+            assign shadow_address = scan_state == S_PAINT ? paint_address : scan_address;
+            assign shadow_color_read = !reset && advance_scan && apply_scan;
+            assign shadow_color_write = !reset && scan_state == S_PAINT && scale_valid;
+            assign shadow_color = paint_argb;
+            always_comb begin
+                bits_in=0;
+                bits_in_address=address;
+                bits_op=INITIALIZE;
+                bits_hit=1;
+                if (scan_state == S_SCAN) begin
+                    bits_in=visit_row;
+                    bits_in_address=scan_address;
+                    bits_op=apply_scan ? APPLY : scan_command == 0 ? INCLUSION : EXCLUSION;
+                end else if (state == CLEAR) begin
+                    bits_in=1;
+                end else if (fast_pending && fast_modifier) begin
+                    bits_in=1;
+                    bits_op=modifier_union ? UNION : PARITY;
+                    bits_hit=strict_modifier_hit;
+                end else if (seed_accepted) begin
+                    bits_in=1;
+                    bits_op=RECEIVER;
+                    bits_hit=receiver_value;
+                end
+            end
+            fes_holly_shadow_bits bits (
+                .clk,.reset,.in_valid(bits_in),.in_ready(bits_ready),.in_op(bits_op),
+                .in_address(bits_in_address),.in_hit(bits_hit),.out_valid(bits_valid),
+                .out_ready(consume_mask),.out_address(bits_address),.out_shade(bits_shade)
+            );
+            fes_holly_shadow_scale scale (
+                .clk,.reset,.in_valid(consume_mask && bits_shade),.in_ready(scale_ready),
+                .in_address(bits_address),.in_argb(read_color[draw_bank]),.in_scale(scan_scale),
+                .in_shade(1'b1),.out_valid(scale_valid),.out_ready(shadow_color_write),
+                .out_address(paint_address),.out_argb(paint_argb)
+            );
+            always_ff @(posedge clk) begin
+                if (reset) scan_state <= S_IDLE;
+                else case (scan_state)
+                    S_IDLE: if (shadow_command_valid && shadow_command_ready) begin
+                        scan_command <= shadow_command;
+                        scan_scale <= shadow_scale;
+                        scan_address <= 0;
+                        scan_state <= S_SCAN;
+                    end
+                    S_SCAN: if (skip_row) begin
+                        if (&scan_y) scan_state <= S_FLUSH;
+                        else scan_address <= {scan_y + 5'd1,5'd0};
+                    end else if (advance_scan) begin
+                        if (apply_scan) scan_state <= S_MASK;
+                        else if (&scan_address) scan_state <= S_FLUSH;
+                        else scan_address <= scan_address + 1'b1;
+                    end
+                    S_MASK: if (consume_mask) begin
+                        if (bits_shade) scan_state <= S_PAINT;
+                        else if (&scan_address) scan_state <= S_IDLE;
+                        else begin scan_address <= scan_address + 1'b1; scan_state <= S_SCAN; end
+                    end
+                    S_PAINT: if (shadow_color_write) begin
+                        if (&scan_address) scan_state <= S_IDLE;
+                        else begin scan_address <= scan_address + 1'b1; scan_state <= S_SCAN; end
+                    end
+                    S_FLUSH: scan_state <= S_IDLE;
+                    default: scan_state <= S_IDLE;
+                endcase
+            end
+`ifdef VERILATOR
+            assert property (@(posedge clk) disable iff (reset)
+                shadow_command_valid && shadow_command_ready |-> shadow_command <= 2);
+            assert property (@(posedge clk) disable iff (reset)
+                shadow_busy |-> !(write_enable || depth_write || pair_write));
+            assert property (@(posedge clk) disable iff (reset)
+                bits_in && scan_state == S_IDLE |-> bits_ready);
+            assert property (@(posedge clk) disable iff (reset)
+                shadow_busy && $past(shadow_busy) |-> $stable(draw_bank));
+            assert property (@(posedge clk) disable iff (reset)
+                skip_row |-> scan_address[4:0] == 0 && !bits_in && !shadow_color_read);
+            assert property (@(posedge clk) disable iff (reset)
+                mark_row |-> bits_in && bits_hit && (bits_op == PARITY || bits_op == UNION));
+`endif
+        end else begin : no_modifier_sidecar
+            assign {shadow_busy,shadow_color_read,shadow_color_write,shadow_address,shadow_color}=0;
         end
         wire [9:0] depth_read_address = prefetch_grant ? prefetch_address : command_address;
         wire depth_read_enable = legacy_depth_read || prefetch_grant;
@@ -195,16 +347,20 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
             else if (drain_read || pixel_ready) drain_pending <= drain_read;
         end
         assign pixel_valid = drain_pending && !reset;
-        assign prefetch_grant = prefetch_depth && !reset && !legacy_depth_read && !depth_write && !pair_write;
+        assign prefetch_grant = prefetch_depth && !reset && !modifier_owns_tile && !legacy_depth_read && !depth_write && !pair_write;
 `ifdef VERILATOR
         assert property (@(posedge clk) disable iff (reset)
-            prefetch_grant |-> !legacy_depth_read && !depth_write && !pair_write);
+            prefetch_grant |-> !legacy_depth_read && !depth_write && !pair_write && !modifier_owns_tile);
+        assert property (@(posedge clk) disable iff (reset)
+            MODIFIER_VOLUMES && shadow_command_valid && shadow_command_ready |-> !prefetch_grant && !prefetch_return);
+        assert property (@(posedge clk) disable iff (reset)
+            accepted && incoming_modifier |-> fast_cmd && !visibility && legacy_depth_read);
         assert property (@(posedge clk) disable iff (reset)
             accepted && carried_depth |-> fast_cmd && !visibility);
 `endif
 `ifdef VERILATOR
         assert property (@(posedge clk) disable iff (reset)
-            drain_read && draw_bank == drain_bank |-> !read_enable && !write_enable);
+            drain_read && draw_bank == drain_bank |-> !read_enable && !color_write && !shadow_color_read);
         assert property (@(posedge clk) disable iff (reset)
             fog_resolve |-> !depth_write);
 `endif
@@ -278,6 +434,7 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
             end
         end
     end else begin : opaque_only
+        assign {shadow_busy,shadow_color_read,shadow_color_write,shadow_address,shadow_color}=0;
         (* ramstyle = "M20K, no_rw_check" *) logic [WIDTH-1:0] tile [1024];
         logic [WIDTH-1:0] tile_read;
         always_ff @(posedge clk) begin
@@ -294,7 +451,9 @@ module fes_holly_tile #(parameter bit BLENDING = 0, parameter bit DEPTH_PLANE = 
         assign unused = &{1'b0, tag_read, tag_address, primitive_tag, cmd_blend, cmd_argb, cmd_visibility_pair, cmd_depth_pair,
                           dither, draw_bank, drain_bank, drain_read, drain_address, cmd_additive,
                           cmd_fog_mode, fog_table_wstrb, fog_rgb, fog_density, fog_table_data,
-                          fog_table_word, fast_resolve, fast_carried_depth, prefetch_depth, prefetch_address, legacy_depth_read};
+                          fog_table_word, fast_resolve, fast_carried_depth, prefetch_depth, prefetch_address, legacy_depth_read,
+                          modifier_owns_tile, modifier_union, seed_receiver, receiver_value,
+                          shadow_command, shadow_scale, shadow_color_read, shadow_color_write, shadow_address, shadow_color};
         assign pixel_color = tile_read[15:0];
         assign write_color = color;
         assign blend = 0;

@@ -23,7 +23,10 @@ module fes_holly_bin (
     output logic [22:0] address,
     output logic [31:0] wdata,
     input logic ready,
-    input logic [31:0] rdata
+    input logic [31:0] rdata,
+    output logic modifier_record_valid,
+    output logic [22:0] modifier_record_address,
+    output logic parameter_write_port
 );
     typedef enum logic [4:0] {IDLE, INIT_LIST, INIT_TILE, HEADER, VERTICES,
         SET_BOUNDS, MASK, WALK, LINK, APPEND, TERMINATE, ADVANCE, FINISH, FAILED, LOOKUP} state_t;
@@ -63,6 +66,12 @@ module fes_holly_bin (
     wire foreign_write = opb_external_write_pages[opb_page];
     wire safe_to_resume = trusted && !foreign_write;
     wire parameter_write = state == HEADER || state == VERTICES;
+    assign parameter_write_port = parameter_write;
+    // FINISH retires the real ISP record and any actual OPB operations.
+    // Even a strip with no binned tile reaches FINISH.
+    assign modifier_record_valid = !reset && !init && !continuation &&
+                                   state == FINISH && list == 3'd1 && strip_size == 4'd3;
+    assign modifier_record_address = strip_start[22:0];
     wire same_page = address[22:20] == opb_page;
     wire overlapping_block = sizes[20] ? next_opb > heads[0] : new_block < base_cursor;
     always_ff @(posedge clk) begin

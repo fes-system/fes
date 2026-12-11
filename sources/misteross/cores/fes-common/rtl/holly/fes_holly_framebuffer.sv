@@ -15,7 +15,9 @@ module fes_holly_framebuffer (
     input  logic write_ready,
     output logic [28:0] write_address,
     output logic [4:0] write_last_lane,
-    output logic [511:0] write_pixels
+    input  logic write_read,
+    input  logic [1:0] write_read_beat,
+    output logic [127:0] write_beat
 );
     localparam logic [6:0] START_RENDER = 7'h05, LINESTRIDE = 7'h13,
                            FRAME_BASE = 7'h18, CLIP_X = 7'h1a, CLIP_Y = 7'h1b;
@@ -33,7 +35,28 @@ module fes_holly_framebuffer (
     (* multstyle = "dsp" *) logic [17:0] row_words;
     logic [22:1] first_address;
     logic [4:0] lane, last_lane;
-    logic [31:0][15:0] pixels;
+    logic build_slot;
+    wire row_store = !reset && !isp_reset &&
+                     (state == FIRST_PIXEL || (state == COLLECT && pixel_valid));
+    wire [4:0] row_lane = state == FIRST_PIXEL ? first_address[5:1] : lane;
+    wire [15:0] row_color = state == FIRST_PIXEL ? first_color : pixel_color;
+    wire [2:0] store_address = {build_slot, row_lane[4:3]};
+    wire [2:0] read_address = {~build_slot, write_read_beat};
+    wire row_load = !reset && write_read && write_valid;
+
+    // The published row is always the opposite slot from the one being
+    // built. Each RAM stores one physical AXI pixel lane for each beat.
+    // Reads and writes never address the same slot, including on an edge
+    // that retires the held row and publishes the completed build.
+    for (genvar bank = 0; bank < 8; bank++) begin : row_lane_bank
+        (* ramstyle = "M20K, no_rw_check" *) logic [15:0] words [0:7];
+        always_ff @(posedge clk) begin
+            if (row_store && row_lane[2:0] == 3'(bank))
+                words[store_address] <= row_color;
+            if (row_load)
+                write_beat[16*bank+:16] <= words[read_address];
+        end
+    end
     wire row_end = (&pixel_x[4:0]) || pixel_x == active.x_max;
 
     assign frame_done = completed && !isp_reset;
@@ -50,6 +73,7 @@ module fes_holly_framebuffer (
             active <= '0;
             state <= EMPTY;
             write_valid <= 0;
+            build_slot <= 0;
             end_pending <= 0;
         end else begin
             if (write_valid && write_ready) write_valid <= 0;
@@ -91,13 +115,11 @@ module fes_holly_framebuffer (
                     state <= FIRST_PIXEL;
                 end
                 FIRST_PIXEL: begin
-                    pixels[first_address[5:1]] <= first_color;
                     lane <= first_address[5:1] + 1'b1;
                     last_lane <= first_address[5:1];
                     state <= single_pixel ? QUEUE_ROW : COLLECT;
                 end
                 COLLECT: if (pixel_valid) begin
-                    pixels[lane] <= pixel_color;
                     lane <= lane + 1'b1;
                     last_lane <= lane;
                     if (row_end) state <= QUEUE_ROW;
@@ -105,7 +127,7 @@ module fes_holly_framebuffer (
                 QUEUE_ROW: if (!write_valid || write_ready) begin
                     write_address <= {6'h0a, first_address, 1'b0};
                     write_last_lane <= last_lane;
-                    write_pixels <= pixels;
+                    build_slot <= ~build_slot;
                     write_valid <= 1;
                     state <= EMPTY;
                 end
@@ -115,6 +137,8 @@ module fes_holly_framebuffer (
     end
 `ifdef VERILATOR
     assert property (@(posedge clk) disable iff (reset)
-        write_valid && !write_ready |=> write_valid && $stable({write_address, write_last_lane, write_pixels}));
+        write_valid && !write_ready |=> write_valid && $stable({write_address, write_last_lane, build_slot}));
+    assert property (@(posedge clk) disable iff (reset)
+        write_read |-> write_valid);
 `endif
 endmodule

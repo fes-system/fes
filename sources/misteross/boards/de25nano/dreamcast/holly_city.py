@@ -1,0 +1,199 @@
+"""Source assembly for the compact City Escape renderer."""
+
+import re
+import shutil
+from hashlib import sha256
+from pathlib import Path
+
+from boards.de25nano.dreamcast.holly_gouraud import SAMPLER_SHA256 as GOURAUD_SHA256
+from boards.de25nano.scanout.shared_resets import checked_file
+
+
+HERE = Path(__file__).parent
+KEY = "holly_city_renderer"
+POLICY = "compact-city-escape-v1"
+SAMPLER_PATCH = "holly_city_sampler.patch"
+SAMPLER_PATCH_SHA256 = "380bf36cdebcf0aa5699d18cea6c774674b20c28e39b03b0f83b186f1e4e119a"
+SAMPLER_SHA256 = "a145ae5cd17f58c43a0642908de208984c5db81f9ac382c381ce1cc5f6b2396f"
+VIEWPORT = "holly-caption-viewport.hex"
+VIEWPORT_SHA256 = "1b47cee259e61ce7e22f3fa3b35c6e8419b089290a2cc6073ee0d64253e1006e"
+IP_INPUTS = {
+    "caption_ip/dsp_add.ip": "62353256a6c833842358767374bbe85edd8918d49c5819dac1518b5933f30c45",
+    "caption_ip/dsp_mul.ip": "c5f3831ef9b656d849e7530d462ab747b3416c8775bb79729656ffd3d7c13183",
+}
+# Quartus 26.3 native HDL and stable metadata. SOPCINFO has a generation date.
+GENERATED_IP = {
+    "caption_ip/dsp_add/agilex_native_floating_point_dsp_100/synth/dsp_add_agilex_native_floating_point_dsp_100_g564t5i.v":
+        "fbbe60a539f60285c2b36be6af83bcf05ea2e52646f8a7128cc62253c8fb6d52",
+    "caption_ip/dsp_add/dsp_add.cmp":
+        "7d9ac9843c1ba8ee68d3bfb3856403ce5e2e8f4ebfd6979022526025252768f8",
+    "caption_ip/dsp_add/dsp_add.qgsynthc":
+        "2145b549ad4adb07d97f94fdf5ab3ccad4d7bc146ca2b0655dc1cf8243e1f126",
+    "caption_ip/dsp_add/dsp_add.qip":
+        "b3336cc88bf8057f1d6c5b27e33c09407075937be526887164d218154b51c280",
+    "caption_ip/dsp_add/synth/dsp_add.v":
+        "8504250d7a7d118f23b82959585d615de1216c61c1f207e537dbce8f12ccf9ee",
+    "caption_ip/dsp_mul/agilex_native_floating_point_dsp_100/synth/dsp_mul_agilex_native_floating_point_dsp_100_yifiowy.v":
+        "9f9f18db2f5cbd7edc19e36738cf6e967cd0278e7f8d51b59faa1ba2bdca6ad5",
+    "caption_ip/dsp_mul/dsp_mul.cmp":
+        "494e01cef5afa99b9b0bc752b5645766678794f8aa73016b7b95a5e330c76096",
+    "caption_ip/dsp_mul/dsp_mul.qgsynthc":
+        "2215fecaa58e1c14a04a14464cb276c50cac7682bd5e5334e3612f52dc7d0b93",
+    "caption_ip/dsp_mul/dsp_mul.qip":
+        "e177b9b063f3266b5c2318b1a55107756ba368bad001907365f4803dbe14ed2d",
+    "caption_ip/dsp_mul/synth/dsp_mul.v":
+        "93500763cf6847909e4ba51868fd3385652cee39bb0955945dfc036cd1beaea7",
+}
+RTL = (
+    "fes_holly_gouraud_shared.sv",
+    "fes_holly_modifier_clip.sv",
+    "fes_holly_modifier_clip_memo.sv",
+    "fes_holly_modifier_roster.sv",
+    "fes_holly_shadow_bits.sv",
+    "fes_holly_shadow_scale.sv",
+    "holly_a5_fp32_binary_adapter.sv",
+    "holly_caption_axis_fill.sv",
+    "holly_caption_fill_owner.sv",
+    "holly_caption_fp_agilex.sv",
+    "holly_caption_integer_viewport.sv",
+    "holly_caption_lazy_coeff.sv",
+    "holly_caption_row_cache.sv",
+    "holly_caption_visit.sv",
+    "holly_dyadic_pixel_eval.sv",
+    "holly_fp32_point_index.sv",
+    "holly_fp32_repeat_index.sv",
+    "holly_point_recip_normal.sv",
+    "holly_point_scratch_geometry.sv",
+    "holly_separable_coeff_sched_hard.sv",
+)
+
+
+def _require_digest(data, expected, role):
+    if sha256(data).hexdigest() != expected:
+        raise ValueError(f"{role} differs from the reviewed City Escape input")
+
+
+def derive_sampler(gouraud):
+    """Apply the exact City delta to the already derived Gouraud sampler."""
+    _require_digest(gouraud, GOURAUD_SHA256, "Gouraud sampler")
+    patch = (HERE / SAMPLER_PATCH).read_bytes()
+    _require_digest(patch, SAMPLER_PATCH_SHA256, "City sampler patch")
+    source = gouraud.splitlines(keepends=True)
+    lines = patch.splitlines(keepends=True)
+    expected_header = [
+        b"diff --git a/fes_holly_texture.sv b/fes_holly_texture.sv\n",
+        b"--- a/fes_holly_texture.sv\n", b"+++ b/fes_holly_texture.sv\n",
+    ]
+    if lines[:3] != expected_header:
+        raise ValueError("unexpected City sampler path")
+    parser = re.compile(rb"@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@[^\n]*\n")
+    output = []
+    position = 0
+    i = 3
+    while i < len(lines):
+        match = parser.fullmatch(lines[i])
+        if match is None:
+            raise ValueError("invalid City sampler hunk header")
+        old, old_count, new, new_count = (int(value or b"1") for value in match.groups())
+        start = old - 1
+        if not position <= start <= len(source):
+            raise ValueError("unordered City sampler hunk")
+        output.extend(source[position:start])
+        if len(output) != new - 1:
+            raise ValueError("invalid City sampler output offset")
+        previous, revised = [], []
+        i += 1
+        while i < len(lines) and not lines[i].startswith(b"@@"):
+            prefix, payload = lines[i][:1], lines[i][1:]
+            if prefix not in (b" ", b"-", b"+"):
+                raise ValueError("invalid City sampler hunk line")
+            if prefix != b"+":
+                previous.append(payload)
+            if prefix != b"-":
+                revised.append(payload)
+            i += 1
+        position = start + old_count
+        if (len(previous) != old_count or len(revised) != new_count or
+                previous != source[start:position]):
+            raise ValueError("City sampler hunk does not match the reviewed input")
+        output.extend(revised)
+    output.extend(source[position:])
+    sampler = b"".join(output)
+    _require_digest(sampler, SAMPLER_SHA256, "compiled City sampler")
+    return sampler
+
+
+def stage_assets(directory, holly_rtl):
+    """Select authored RTL, ROM and Quartus IP recipes, never generated FP HDL."""
+    for name in RTL:
+        shutil.copyfile(holly_rtl / name, directory / name)
+    for name, digest in {VIEWPORT: VIEWPORT_SHA256, **IP_INPUTS}.items():
+        data = (HERE / name).read_bytes()
+        _require_digest(data, digest, name)
+        target = directory / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+
+BOARD = "boards/de25nano/dreamcast/"
+HOLLY = "cores/fes-common/rtl/holly/"
+SAMPLER_RTL = "fes_holly_texture.sv"
+OPT_INPUTS = {VIEWPORT: VIEWPORT_SHA256, **IP_INPUTS}
+COMPILED_SOURCES = {
+    **{name: HOLLY + name for name in (
+        *RTL, "fes_holly_bin.sv", "fes_holly_frame.sv", "fes_holly_framebuffer.sv",
+        "fes_holly_opaque.sv", "fes_holly_plod_qfifo.sv", "fes_holly_plod_setup.sv",
+        "fes_holly_region.sv", "fes_holly_ta.sv", "fes_holly_tile.sv",
+        "fes_holly_triangle.sv", "narrow_vote_pipe.sv",
+    )},
+    "fes_dreamcast_vram_axi.sv": BOARD + "fes_dreamcast_vram_axi.sv",
+    "fes_sh4_bram_system.sv": "cores/fes-common/rtl/sh4/fes_sh4_bram_system.sv",
+    **{name: BOARD + name for name in OPT_INPUTS},
+}
+ROOTS = (*COMPILED_SOURCES.values(), BOARD + SAMPLER_PATCH, BOARD + "holly_city.py")
+
+
+def record_fields(sources):
+    if (not set(ROOTS) <= sources.keys() or
+            sources.get(BOARD + SAMPLER_PATCH) != SAMPLER_PATCH_SHA256 or
+            any(sources.get(BOARD + name) != digest for name, digest in OPT_INPUTS.items())):
+        raise ValueError("City Escape source record is incomplete or changed")
+    return {KEY: POLICY, "holly_city_sampler_sha256": SAMPLER_SHA256}
+
+
+def verify_stage(project, fields, receipt):
+    local = project / "dreamcast"
+    board = receipt["board_inputs"]
+    parameters = fields["parameters"]
+    if any(data.get(KEY) != POLICY for data in (parameters, receipt, board)):
+        raise ValueError("mismatched City Escape source selection")
+    sources = fields["source_inputs"]
+    if any(parameters.get(key) != value for key, value in record_fields(sources).items()):
+        raise ValueError("mismatched City Escape source record")
+    source_hashes = {name: sources[path] for name, path in COMPILED_SOURCES.items()}
+    source_hashes[SAMPLER_RTL] = SAMPLER_SHA256
+    for name, digest in source_hashes.items():
+        if board["source_sha256"].get(name) != digest:
+            raise ValueError("City Escape staged digest changed: " + name)
+        _require_digest(checked_file(local, name).read_bytes(), digest, name)
+    _require_digest(checked_file(project, VIEWPORT).read_bytes(), VIEWPORT_SHA256, VIEWPORT)
+    if receipt.get("city_viewport_sha256") != VIEWPORT_SHA256:
+        raise ValueError("City Escape viewport copy is not bound to the project")
+    for root, target, prefix in ((local, "de25nano_dreamcast.qsf", ""),
+                                  (project, "golden_top.qsf", "dreamcast/")):
+        qsf = checked_file(root, target).read_text().splitlines()
+        for kind, names in (("SYSTEMVERILOG_FILE", RTL), ("IP_FILE", IP_INPUTS)):
+            for name in names:
+                expected = f"set_global_assignment -name {kind} {prefix}{name}"
+                if [line for line in qsf if name in line] != [expected]:
+                    raise ValueError("unexpected City Escape QSF assignment for " + name)
+        if any("caption_ip/" in line and "QIP_FILE" in line for line in qsf):
+            raise ValueError("City Escape QSF must select authored IP, not generated QIP")
+    return {**{f"dreamcast/{name}": sha for name, sha in source_hashes.items()},
+            VIEWPORT: VIEWPORT_SHA256}
+
+
+def verify_generated_ip(project):
+    local = project / "dreamcast"
+    for name, digest in GENERATED_IP.items():
+        _require_digest(checked_file(local, name).read_bytes(), digest, name)
+    return {f"dreamcast/{name}": digest for name, digest in GENERATED_IP.items()}
