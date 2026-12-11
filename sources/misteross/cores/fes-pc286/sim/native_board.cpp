@@ -293,7 +293,7 @@ public:
                 Frame(true);
                 Check(top.disk_idle && !disk_service && between_sectors && disk_writes == 128 && write_words == 512,
                       "expected a complete two-sector BIOS write");
-                Check(hma_writes == 4 && xms_writes == 2, "wrong HMA or XMS write count");
+                Check(hma_writes == 6 && xms_writes == 2, "wrong HMA or XMS write count");
                 Check(vga_beats > 32000 && keyboard_reads == 28 && keys.Finished() &&
                       !top.capture_drops && !top.scanout_underflows, "incomplete VGA or keyboard traffic");
                 Check(edges > 4 && !top.speaker && port_reads == 2 && port_writes == 2,

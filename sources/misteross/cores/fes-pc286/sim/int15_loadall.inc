@@ -75,6 +75,11 @@ int15_loadall:
     movw $XMS_STATE+0x36, %di
     call .Lxms_descriptor
     jc .Lxms_bad
+    /* FreeCOM swaps out a region containing the INT 15h stack.
+     * It can be read, but the destination must leave it intact. */
+    movw $XMS_STACK, %di
+    call .Lxms_disjoint
+    jc .Lxms_bad
     jmp .Lxms_move
 .Lxms_bad:
     popw %es
@@ -268,9 +273,6 @@ int15_loadall:
     xorb %dh, %dh
     movw XMS_LAST, %di
     call .Lxms_range
-    jc .Lxms_invalid
-    movw $XMS_STACK, %di
-    call .Lxms_disjoint
     jc .Lxms_invalid
     movw $XMS_TABLE, %di
 .Lxms_disjoint:

@@ -57,6 +57,34 @@ start:
     jnc fail
     cmpb $2, %ah
     jne fail
+    /* FreeCOM's swap includes the active stack. INT 15h pushes BP
+     * just below FLAGS, CS and IP. Reject writes to that word, then
+     * read it through the same BIOS service and check the copy. */
+    movw %ss, %ax
+    movw %ax, %dx
+    shlw $4, %ax
+    shrw $12, %dx
+    movw %sp, %cx
+    subw $8, %cx
+    addw %cx, %ax
+    adcw $0, %dx
+    movw $1, %cx
+    movw $1, %es:24(%si)
+    movw %ax, %es:26(%si)
+    movb %dl, %es:28(%si)
+    movw %ax, %es:18(%si)
+    movb %dl, %es:20(%si)
+    movw $0x5ca7, %bp
+    movb $0x87, %ah
+    int $0x15
+    jnc fail
+    cmpb $2, %ah
+    jne fail
+    movw $0x0417, %es:26(%si)
+    movb $0x10, %es:28(%si)
+    movb $0x87, %ah
+    int $0x15
+    jc fail
     movw $0xffff, %ax
     movw %ax, %es
     cmpw %bx, %es:0x423       /* A20 off, original BDA word. */
@@ -65,6 +93,8 @@ start:
     outb %al, $0x64
     movb $0xdf, %al
     outb %al, $0x60
+    cmpw $0x5ca7, %es:0x427
+    jne fail
     cmpw %bx, %es:0x425       /* A20 on, word returned from 110003h. */
     jne fail
     movb $0xd1, %al
