@@ -157,6 +157,22 @@ func (s *Service) GamesInGroup(ctx context.Context, groupKey string) ([]catalog.
 	return games, nil
 }
 
+// GameReleases lists one game's releases across systems (see
+// catalog.GameKey), each the preferred variant of its system group.
+func (s *Service) GameReleases(ctx context.Context, gameKey string) ([]catalog.Game, error) {
+	lister, ok := s.catalog.(interface {
+		GameReleases(context.Context, string, []string) ([]catalog.Game, error)
+	})
+	if !ok {
+		return []catalog.Game{}, nil
+	}
+	games, err := lister.GameReleases(ctx, gameKey, s.currentPreferredRegions())
+	if err != nil {
+		return nil, canonicalError(protocol.CodeInternal, safeContextError(err))
+	}
+	return games, nil
+}
+
 func (s *Service) SyncFacets(ctx context.Context) (int, error) {
 	if strings.TrimSpace(s.metadataRoot) == "" {
 		return 0, nil

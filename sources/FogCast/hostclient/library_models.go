@@ -33,7 +33,9 @@ type Game struct {
 	Collections  []string   `json:"collections,omitempty"`
 	Series       string     `json:"series,omitempty"`
 	VariantCount int        `json:"variant_count,omitempty"`
-	Variants     []Game     `json:"variants,omitempty"`
+	// GameKey names the game across systems; a ByGame window sets it.
+	GameKey  string `json:"game_key,omitempty"`
+	Variants []Game `json:"variants,omitempty"`
 	// Editions are the grouped siblings kept after preferLaunchable clears
 	// Variants. Rooms read them; they are not a second wire field.
 	Editions         []Game `json:"-"`
@@ -509,6 +511,8 @@ type GameWindowQuery struct {
 	FavoritesOnly bool
 	PlayedOnly    bool
 	Grouped       bool
+	// ByGame groups one row per game across systems (grouped=game).
+	ByGame bool
 }
 
 // GameWindowPage is one GET /api/v1/games/window response.
