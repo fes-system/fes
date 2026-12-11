@@ -33,7 +33,7 @@ func LoadProgramPreferences(ctx context.Context, store *packagestore.Store, pers
 	}
 	data, err := store.ReadPreferences(ctx)
 	if err != nil {
-		if !errors.Is(err, fs.ErrNotExist) || persistent {
+		if !errors.Is(err, fs.ErrNotExist) || (persistent && !store.AllowCreatePreferences()) {
 			return nil, err
 		}
 		// Missing optional settings cannot hide a simultaneously changed lease.

@@ -1,0 +1,877 @@
+// Copyright 2026 FogCast contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#include "de25_menu_operations.hpp"
+#include "de25_pr_endpoint.hpp"
+#include "native/artifacts.hpp"
+#include "native/core_package.hpp"
+#include "native/de25_hdmi_pr_shell.hpp"
+#include "native/de25_hdmi_pr_shell_session.hpp"
+#include "native/de25_hps_window.hpp"
+#include "native/fes_gp.hpp"
+#include "native/generated/fes_de25_hps_window.hpp"
+#include "native/generated/fes_de25_pr_control.hpp"
+#include "native/generated/fes_simple_computer.hpp"
+#include "native/linux/de25_fpga_manager.hpp"
+#include "native/linux/de25_menu.hpp"
+#include "native/linux/de25_pr_bridge_mmio.hpp"
+#include "native/linux/mmio.hpp"
+#include "native/sha256.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cassert>
+#include <cerrno>
+#include <cstdlib>
+#include <cstring>
+#include <fcntl.h>
+#include <fstream>
+#include <iostream>
+#include <iterator>
+#include <map>
+#include <string>
+#include <sys/file.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <vector>
+
+using namespace mister;
+using namespace mister::native;
+using namespace mister::native::generated;
+
+namespace {
+
+constexpr const char* kPof0Region = "0x01000000";
+constexpr const char* kPof0Hash = "2c0d6265ab235995cbb9707bf9eb4dcae012babe77e817919a5c71a7489d9096";
+constexpr const char* kRootQdbSha = "8ba0352cf923156331cb0fb452572fb4a50c9aec75ad82211aa4984d42c6536f";
+constexpr const char* kIfSha = "065439cd6a8ba612b0d71e14b5069b6d8238fce8b250b9f9a5cc05929322f015";
+constexpr const char* kCrSha = "b3c7fb4298eef9ea81ed983633dd4eb527fb55423d73d0d605f24129c774ccc6";
+
+std::string DomainSha(const char* domain, const std::string& payload)
+{
+	Sha256 h;
+	h.Update(domain, std::strlen(domain));
+	const char nul = '\0';
+	h.Update(&nul, 1);
+	h.Update(payload.data(), payload.size());
+	return Sha256Hex(h.Final());
+}
+
+void Put(const std::string& p, const std::string& s)
+{
+	std::ofstream f(p, std::ios::binary | std::ios::trunc);
+	f.write(s.data(), static_cast<std::streamsize>(s.size()));
+	assert(f.good());
+}
+
+std::string Get(const std::string& p)
+{
+	std::ifstream f(p, std::ios::binary);
+	return {(std::istreambuf_iterator<char>(f)), {}};
+}
+
+std::string ShaHex(const std::string& s)
+{
+	Sha256 h;
+	h.Update(s.data(), s.size());
+	return Sha256Hex(h.Final());
+}
+
+struct Time final : Clock {
+	mutable std::uint64_t now = 0;
+	std::uint64_t NowMs() const override { return now; }
+};
+
+struct BundlePersonaSpec {
+	std::string id;
+	std::string core_id;
+	std::string file;
+	std::uint32_t hardware_id = 0;
+	std::string bytes;
+};
+
+struct BundleDir {
+	std::string root;
+	std::string dir;
+	std::vector<BundlePersonaSpec> specs;
+	std::string shell_bytes = "rect83-hdmi-pr-shell-v1-payload";
+	bool include_idle = true;
+	bool zero_sta_rows = false;
+	bool missing_slack = false;
+	bool bad_sta = false;
+	bool bad_slack = false;
+	bool bad_pof0 = false;
+	bool bad_record_digest = false;
+	bool bad_build_id = false;
+	bool bad_control_build_id = false;
+	bool bad_package_id = false;
+	bool large_record = false;
+	mutable std::string last_build_id;
+	mutable std::string last_control_build_id;
+
+	BundleDir()
+	{
+		const char* tmp = std::getenv("TMPDIR");
+		std::string pattern = (tmp && *tmp ? tmp : "/tmp");
+		pattern += "/fes-pr-bundle-XXXXXX";
+		std::vector<char> buf(pattern.begin(), pattern.end());
+		buf.push_back('\0');
+		char* made = mkdtemp(buf.data());
+		assert(made);
+		root = made;
+		dir = root + "/bundle";
+		assert(!mkdir(dir.c_str(), 0755));
+		specs = {
+			{"idle", "fes.menu", "persona_idle.rbf", 0xc0030001u, "idle-persona-bytes"},
+			{"zx81", "fes.zx81", "persona_zx81.rbf", 0xc0030002u, "zx81-persona-bytes"},
+			{"486sx", "fes.pc386", "persona_486sx.rbf", 0xc0030003u, "486sx-persona-bytes"},
+		};
+	}
+
+	~BundleDir()
+	{
+		std::string cmd = "chmod -R u+rwX -- '" + root + "' && rm -rf -- '" + root + "'";
+		assert(!std::system(cmd.c_str()));
+	}
+
+	void Materialize() const
+	{
+		const std::string shell_sha = ShaHex(shell_bytes);
+		Put(dir + "/shell.core.rbf", shell_bytes);
+		assert(!chmod((dir + "/shell.core.rbf").c_str(), 0444));
+
+		std::string personas_csv;
+		for (const auto& s : specs) {
+			if (!include_idle && s.id == "idle") continue;
+			if (!personas_csv.empty()) personas_csv += ",";
+			personas_csv += s.id;
+		}
+		if (personas_csv.empty()) personas_csv = "zx81";
+
+		std::string design_src =
+			"\"boards/de25nano/producers/build_hdmi_pr_shell_package.py\":\"" + std::string(64, 'a') + "\"";
+		if (large_record) {
+			for (int i = 0; i < 800; ++i) {
+				char buf[64];
+				std::snprintf(buf, sizeof(buf), "cores/fes-common/pad_%04d.v", i);
+				design_src += ",\"" + std::string(buf) + "\":\"" + std::string(64, 'b') + "\"";
+			}
+		}
+		const std::string record_src =
+			design_src.substr(0, design_src.find(',') == std::string::npos ? design_src.size() : design_src.find(',')) +
+			",\"boards/de25nano/quartus.lock\":\"" + std::string(64, 'c') + "\"" +
+			(design_src.find(',') == std::string::npos ? "" : design_src.substr(design_src.find(',')));
+
+		const std::string design_params =
+			"{"
+			"\"clock_reset_sha256\":\"" + std::string(kCrSha) + "\","
+			"\"contract\":\"de25-hdmi-pr-shell-v1\","
+			"\"device\":\"A5EB013BB23BE4SCS\","
+			"\"hps_initialization\":\"HPS FIRST\","
+			"\"identity_policy\":\"design-v1\","
+			"\"interface_sha256\":\"" + std::string(kIfSha) + "\","
+			"\"personas\":\"" + personas_csv + "\","
+			"\"programming_profile\":\"de25-linux-computer-v1\""
+			"}";
+		const std::string record_params =
+			"{"
+			"\"clock_reset_sha256\":\"" + std::string(kCrSha) + "\","
+			"\"contract\":\"de25-hdmi-pr-shell-v1\","
+			"\"device\":\"A5EB013BB23BE4SCS\","
+			"\"execution_sha256\":\"" + std::string(64, 'd') + "\","
+			"\"hps_initialization\":\"HPS FIRST\","
+			"\"identity_policy\":\"design-v1\","
+			"\"interface_sha256\":\"" + std::string(kIfSha) + "\","
+			"\"personas\":\"" + personas_csv + "\","
+			"\"programming_profile\":\"de25-linux-computer-v1\","
+			"\"toolchain_pins\":\"{}\""
+			"}";
+
+		const std::string design_canon =
+			"{"
+			"\"abi_definition\":\"cores/fes-common/generated/fes_computer.vh\","
+			"\"abi_definition_sha256\":\"" + std::string(64, '1') + "\","
+			"\"dependencies\":{},"
+			"\"format\":2,"
+			"\"parameters\":" + design_params + ","
+			"\"recipe\":\"boards/de25nano/producers/build_hdmi_pr_shell_package.py\","
+			"\"recipe_sha256\":\"" + std::string(64, '2') + "\","
+			"\"source_inputs\":{" + design_src + "}"
+			"}";
+		const std::string design_digest = DomainSha("fes-design-v1", design_canon);
+		std::string orig_record =
+			"{"
+			"\"abi_definition\":\"cores/fes-common/generated/fes_computer.vh\","
+			"\"abi_definition_sha256\":\"" + std::string(64, '1') + "\","
+			"\"dependencies\":{},"
+			"\"format\":2,"
+			"\"parameters\":" + record_params + ","
+			"\"recipe\":\"boards/de25nano/producers/build_hdmi_pr_shell_package.py\","
+			"\"recipe_sha256\":\"" + std::string(64, '2') + "\","
+			"\"repository\":\"https://github.com/fes-system/fes\","
+			"\"revision\":\"" + std::string(40, '3') + "\","
+			"\"source_inputs\":{" + record_src + "},"
+			"\"tools\":{\"quartus\":\"26.3\"}"
+			"}";
+		std::string rec_digest = ShaHex(orig_record + "\n");
+		if (bad_record_digest) rec_digest[0] = (rec_digest[0] == '0' ? '1' : '0');
+		const std::string identities_json =
+			"{\"design\":\"" + design_digest + "\",\"record\":\"" + rec_digest + "\"}";
+		const std::string build_inputs =
+			"{"
+			"\"abi_definition\":\"cores/fes-common/generated/fes_computer.vh\","
+			"\"abi_definition_sha256\":\"" + std::string(64, '1') + "\","
+			"\"dependencies\":{},"
+			"\"format\":2,"
+			"\"identities\":" + identities_json + ","
+			"\"parameters\":" + record_params + ","
+			"\"recipe\":\"boards/de25nano/producers/build_hdmi_pr_shell_package.py\","
+			"\"recipe_sha256\":\"" + std::string(64, '2') + "\","
+			"\"repository\":\"https://github.com/fes-system/fes\","
+			"\"revision\":\"" + std::string(40, '3') + "\","
+			"\"source_inputs\":{" + record_src + "},"
+			"\"tools\":{\"quartus\":\"26.3\"}"
+			"}\n";
+		Put(dir + "/build-inputs.json", build_inputs);
+		assert(!chmod((dir + "/build-inputs.json").c_str(), 0444));
+
+		std::string build_id = design_digest.substr(0, 32);
+		if (bad_build_id) build_id[0] = (build_id[0] == '0' ? '1' : '0');
+		std::string ctrl_id = DomainSha("fes-de25-hdmi-pr-control-v1", build_id).substr(0, 32);
+		if (bad_control_build_id) ctrl_id[0] = (ctrl_id[0] == '0' ? '1' : '0');
+		last_build_id = build_id;
+		last_control_build_id = ctrl_id;
+
+		std::string personas_json = "[";
+		std::string revs_json =
+			"\"pr_base_b2\":{\"pof0\":{\"hash\":\"" + std::string(kPof0Hash) +
+			"\",\"region_id\":\"" + std::string(kPof0Region) +
+			"\"},\"sta_negative_rows\":0,\"sta_rows\":" + std::string(zero_sta_rows ? "0" : "19") +
+			",\"sta_worst_slack\":0.026,\"status\":\"pass\"}";
+		bool first = true;
+		for (const auto& s : specs) {
+			if (!include_idle && s.id == "idle") continue;
+			Put(dir + "/" + s.file, s.bytes);
+			assert(!chmod((dir + "/" + s.file).c_str(), 0444));
+			const std::string psha = ShaHex(s.bytes);
+			if (!first) personas_json += ",";
+			first = false;
+			personas_json +=
+				"{\"core_id\":\"" + s.core_id + "\","
+				"\"file\":\"" + s.file + "\","
+				"\"hardware_id\":" + std::to_string(s.hardware_id) + ","
+				"\"id\":\"" + s.id + "\","
+				"\"selection\":{"
+					"\"base_sha256\":\"" + shell_sha + "\","
+					"\"clock_reset_sha256\":\"" + std::string(kCrSha) + "\","
+					"\"control_build_id\":\"" + ctrl_id + "\","
+					"\"hardware_id\":" + std::to_string(s.hardware_id) + ","
+					"\"interface_sha256\":\"" + std::string(kIfSha) + "\","
+					"\"persona_sha256\":\"" + psha + "\","
+					"\"pof0_hash\":\"" + std::string(kPof0Hash) + "\","
+					"\"root_qdb_sha256\":\"" + std::string(kRootQdbSha) + "\""
+				"},"
+				"\"sha256\":\"" + psha + "\","
+				"\"size\":" + std::to_string(s.bytes.size()) + "}";
+			revs_json +=
+				",\"persona_" + s.id + "_b2\":{"
+				"\"integrity\":\"OK\","
+				"\"pof0\":{\"hash\":\"" + std::string(bad_pof0 && s.id == "zx81" ? std::string(64, '0') : std::string(kPof0Hash)) +
+				"\",\"region_id\":\"" + std::string(kPof0Region) + "\"},"
+				"\"root_partition_reused\":true,"
+				"\"sta_negative_rows\":" + std::string(bad_sta && s.id == "486sx" ? "1" : "0") + ","
+				"\"sta_rows\":19,";
+			if (!(missing_slack && s.id == "486sx")) {
+				revs_json += "\"sta_worst_slack\":" + std::string(bad_slack && s.id == "486sx" ? "-0.001" : (s.id == "486sx" ? "0.002" : "0.026")) + ",";
+			}
+			revs_json += "\"status\":\"pass\"}";
+		}
+		personas_json += "]";
+
+		const std::string manifest_head =
+			"{"
+			"\"build_id\":\"" + build_id + "\","
+			"\"clock_reset_sha256\":\"" + std::string(kCrSha) + "\","
+			"\"contract\":\"de25-hdmi-pr-shell-v1\","
+			"\"control_build_id\":\"" + ctrl_id + "\","
+			"\"csr_offsets\":{\"fes_pr_bridge_computer\":\"0x10300\",\"fes_pr_bridge_win_ctrl\":\"0x10400\",\"fes_pr_control\":\"0x10700\"},"
+			"\"device\":\"A5EB013BB23BE4SCS\","
+			"\"format\":1,"
+			"\"interface_sha256\":\"" + std::string(kIfSha) + "\","
+			"\"kind\":\"de25-hdmi-pr-shell-bundle\",";
+		const std::string manifest_tail =
+			"\"personas\":" + personas_json + ","
+			"\"pof0\":{\"hash\":\"" + std::string(kPof0Hash) + "\",\"region_id\":\"" + std::string(kPof0Region) + "\"},"
+			"\"programming_profile\":\"de25-linux-computer-v1\","
+			"\"root_qdb_sha256\":\"" + std::string(kRootQdbSha) + "\","
+			"\"shell\":{\"file\":\"shell.core.rbf\",\"sha256\":\"" + shell_sha + "\",\"size\":" + std::to_string(shell_bytes.size()) + "}"
+			"}";
+		std::string pkg_id = DomainSha("fes-hdmi-pr-shell-bundle-v1", manifest_head + manifest_tail);
+		if (bad_package_id) pkg_id[0] = (pkg_id[0] == '0' ? '1' : '0');
+		const std::string manifest = manifest_head + "\"package_id\":\"" + pkg_id + "\"," + manifest_tail + "\n";
+		Put(dir + "/manifest.json", manifest);
+		assert(!chmod((dir + "/manifest.json").c_str(), 0444));
+
+		const std::string signoff =
+			"{"
+			"\"contract\":\"de25-hdmi-pr-shell-v1\","
+			"\"format\":1,"
+			"\"package_timing_admission\":true,"
+			"\"pof0\":{\"hash\":\"" + std::string(kPof0Hash) + "\",\"region_id\":\"" + std::string(kPof0Region) + "\"},"
+			"\"revisions\":{" + revs_json + "}"
+			"}\n";
+		Put(dir + "/timing-signoff.json", signoff);
+		assert(!chmod((dir + "/timing-signoff.json").c_str(), 0444));
+	}
+};
+
+void BundleValidationTests()
+{
+	{
+		BundleDir b;
+		b.Materialize();
+		std::unique_ptr<De25HdmiPrShellBundle> bundle;
+		assert(OpenDe25HdmiPrShellBundle(b.dir, &bundle).ok());
+		assert(bundle != nullptr);
+		assert(bundle->build_id == b.last_build_id);
+		assert(bundle->control_build_id == b.last_control_build_id);
+		assert(bundle->Recheck().ok());
+		const auto* p_id = bundle->FindPersona("zx81");
+		const auto* p_core = bundle->FindPersona("fes.zx81");
+		assert(p_id != nullptr && p_id == p_core && p_id->hardware_id == 0xc0030002u);
+		std::array<std::uint32_t, 4> words{};
+		assert(bundle->ControlBuildWords(&words).ok());
+		const auto sel = bundle->SelectionFor(*p_id);
+		assert(sel.base_sha256 == bundle->shell_sha256 && sel.persona_sha256 == p_id->sha256);
+		assert(sel.control_build_id == b.last_control_build_id && sel.persona_id == 0xc0030002u);
+	}
+	{
+		BundleDir b;
+		b.Materialize();
+		assert(!chmod((b.dir + "/persona_zx81.rbf").c_str(), 0644));
+		std::unique_ptr<De25HdmiPrShellBundle> bundle;
+		const Error err = OpenDe25HdmiPrShellBundle(b.dir, &bundle);
+		assert(!err.ok() && !bundle);
+	}
+	{
+		BundleDir b;
+		b.Materialize();
+		Put(b.dir + "/rogue.bin", "unexpected");
+		assert(!chmod((b.dir + "/rogue.bin").c_str(), 0444));
+		std::unique_ptr<De25HdmiPrShellBundle> bundle;
+		assert(!OpenDe25HdmiPrShellBundle(b.dir, &bundle).ok());
+	}
+	{
+		BundleDir b;
+		b.Materialize();
+		assert(!symlink("/etc/passwd", (b.dir + "/link").c_str()));
+		std::unique_ptr<De25HdmiPrShellBundle> bundle;
+		assert(!OpenDe25HdmiPrShellBundle(b.dir, &bundle).ok());
+	}
+	{
+		BundleDir b;
+		b.include_idle = false;
+		b.Materialize();
+		std::unique_ptr<De25HdmiPrShellBundle> bundle;
+		assert(!OpenDe25HdmiPrShellBundle(b.dir, &bundle).ok());
+	}
+	{
+		BundleDir b;
+		b.zero_sta_rows = true;
+		b.Materialize();
+		std::unique_ptr<De25HdmiPrShellBundle> bundle;
+		assert(!OpenDe25HdmiPrShellBundle(b.dir, &bundle).ok());
+	}
+	{
+		BundleDir b;
+		b.missing_slack = true;
+		b.Materialize();
+		std::unique_ptr<De25HdmiPrShellBundle> bundle;
+		assert(!OpenDe25HdmiPrShellBundle(b.dir, &bundle).ok());
+	}
+	{
+		BundleDir b;
+		b.bad_sta = true;
+		b.Materialize();
+		std::unique_ptr<De25HdmiPrShellBundle> bundle;
+		assert(!OpenDe25HdmiPrShellBundle(b.dir, &bundle).ok());
+	}
+	{
+		BundleDir b;
+		b.bad_slack = true;
+		b.Materialize();
+		std::unique_ptr<De25HdmiPrShellBundle> bundle;
+		assert(!OpenDe25HdmiPrShellBundle(b.dir, &bundle).ok());
+	}
+	{
+		BundleDir b;
+		b.bad_record_digest = true;
+		b.Materialize();
+		std::unique_ptr<De25HdmiPrShellBundle> bundle;
+		assert(!OpenDe25HdmiPrShellBundle(b.dir, &bundle).ok());
+	}
+	{
+		BundleDir b;
+		b.bad_build_id = true;
+		b.Materialize();
+		std::unique_ptr<De25HdmiPrShellBundle> bundle;
+		assert(!OpenDe25HdmiPrShellBundle(b.dir, &bundle).ok());
+	}
+	{
+		BundleDir b;
+		b.bad_control_build_id = true;
+		b.Materialize();
+		std::unique_ptr<De25HdmiPrShellBundle> bundle;
+		assert(!OpenDe25HdmiPrShellBundle(b.dir, &bundle).ok());
+	}
+	{
+		BundleDir b;
+		b.bad_package_id = true;
+		b.Materialize();
+		std::unique_ptr<De25HdmiPrShellBundle> bundle;
+		assert(!OpenDe25HdmiPrShellBundle(b.dir, &bundle).ok());
+	}
+	{
+		BundleDir b;
+		b.large_record = true;
+		b.Materialize();
+		std::unique_ptr<De25HdmiPrShellBundle> bundle;
+		assert(OpenDe25HdmiPrShellBundle(b.dir, &bundle).ok());
+	}
+	{
+		BundleDir b;
+		b.bad_pof0 = true;
+		b.Materialize();
+		std::unique_ptr<De25HdmiPrShellBundle> bundle;
+		assert(!OpenDe25HdmiPrShellBundle(b.dir, &bundle).ok());
+	}
+	{
+		BundleDir b;
+		b.Materialize();
+		std::unique_ptr<De25HdmiPrShellBundle> bundle;
+		assert(OpenDe25HdmiPrShellBundle(b.dir, &bundle).ok());
+		assert(!chmod((b.dir + "/persona_zx81.rbf").c_str(), 0644));
+		Put(b.dir + "/persona_zx81.rbf", "tampered-zx81-bytes");
+		assert(!chmod((b.dir + "/persona_zx81.rbf").c_str(), 0444));
+		assert(!bundle->Recheck().ok());
+	}
+	std::cout << "bundle validation & tamper detection pass\n";
+}
+
+struct MockBridgePhysMmio final : Mmio {
+	std::uint32_t gpo = 0x80000000u; // Stale request toggle from previous persona.
+	std::uint32_t status = 0x7u;     // bit0=!pr_frozen_q, bit1=grant_valid, bit2=window_idle
+	bool ack = false;                // Fresh incoming persona resets GPI ACK to 0!
+	std::uint32_t capabilities = 0x0015u;
+	bool running = false;
+	std::vector<std::uint32_t> read_addrs, write_addrs;
+
+	Error Read32(std::uint32_t addr, std::uint32_t* val) override
+	{
+		read_addrs.push_back(addr);
+		if (addr < De25ComputerCpuBase || addr > De25ComputerCpuBase + 0x1cu)
+			return {ErrorCode::io_failed, "unexpected address", "test"};
+		const std::uint32_t off = addr - De25ComputerCpuBase;
+		if (off == 0x00u) {
+			*val = gpo;
+			return {};
+		}
+		if (off == 0x08u) {
+			*val = status;
+			return {};
+		}
+		if (off >= 0x10u) {
+			*val = 0xdeadbeefu;
+			return {};
+		}
+		// Compute GP GPI response from latched gpo.
+		const std::uint8_t opcode = static_cast<std::uint8_t>((gpo & FesSimpleComputerOpcodeMask) >> 24);
+		const std::uint8_t index = static_cast<std::uint8_t>((gpo & FesSimpleComputerIndexMask) >> 16);
+		const std::uint16_t arg = static_cast<std::uint16_t>(gpo & FesSimpleComputerArgumentMask);
+		std::uint16_t rsp = 0;
+		bool err = false;
+		if (opcode == FesSimpleComputerOpcodeIdentity) {
+			if (index == FesSimpleComputerIdentityMagic0Index) rsp = static_cast<std::uint16_t>(FesSimpleComputerIdentityMagic0);
+			else if (index == FesSimpleComputerIdentityMagic1Index) rsp = static_cast<std::uint16_t>(FesSimpleComputerIdentityMagic1);
+			else if (index == FesSimpleComputerIdentityCapabilitiesIndex) rsp = static_cast<std::uint16_t>(capabilities);
+			else err = true;
+		} else if (opcode == FesSimpleComputerOpcodeExecution && index == FesSimpleComputerControlIndex) {
+			if (arg == FesSimpleComputerExecutionHoldReset) running = false;
+			else if (arg == FesSimpleComputerExecutionRelease) running = true;
+			else err = true;
+		} else {
+			err = true;
+		}
+		*val = FesSimpleComputerSignature |
+			(ack ? FesSimpleComputerAckMask : 0u) |
+			(err ? FesSimpleComputerErrorMask : 0u) | rsp;
+		return {};
+	}
+
+	Error Write32(std::uint32_t addr, std::uint32_t val) override
+	{
+		write_addrs.push_back(addr);
+		if (addr != De25ComputerCpuBase)
+			return {ErrorCode::io_failed, "unexpected write address", "test"};
+		const bool req = (val & FesSimpleComputerRequestMask) != 0;
+		gpo = val;
+		ack = req;
+		return {};
+	}
+};
+
+void BridgeMmioAndGpTests()
+{
+	MockBridgePhysMmio phys;
+	De25PrBridgeMmio bridge(phys);
+	std::uint32_t dummy = 0;
+	// Allowlist enforcement.
+	assert(!bridge.Read32(0x01u, &dummy).ok());
+	assert(!bridge.Read32(0x0cu, &dummy).ok());
+	assert(!bridge.Read32(0x20u, &dummy).ok());
+	assert(!bridge.Write32(0x04u, 0u).ok());
+	assert(!bridge.Write32(0x08u, 0u).ok());
+	assert(phys.read_addrs.empty() && phys.write_addrs.empty());
+	assert(bridge.Read32(0x10u, &dummy).ok() && dummy == 0xdeadbeefu);
+
+	// Stale GPO (req=1) vs freshly reset persona (ack=0) succeeds via FesGpTransport::de25_pr_bridge.
+	Time clk;
+	FesGp gp(bridge, clk, FesGpTransport::de25_pr_bridge);
+	std::uint16_t rsp = 0;
+	assert(gp.Exchange(FesSimpleComputerOpcodeIdentity,
+		FesSimpleComputerIdentityMagic0Index, 0, clk.NowMs() + 50, &rsp).ok());
+	assert(rsp == FesSimpleComputerIdentityMagic0);
+
+	// Frozen PR slot status (bit 0 == 0) refuses exchange cleanly.
+	phys.status = 0x6u;
+	assert(!gp.Exchange(FesSimpleComputerOpcodeIdentity,
+		FesSimpleComputerIdentityMagic1Index, 0, clk.NowMs() + 50, &rsp).ok());
+	assert(gp.Poisoned());
+	std::cout << "De25PrBridgeMmio allowlist and FesGp(de25_pr_bridge) toggle pass\n";
+}
+
+struct SessionOps final : De25FpgaTestOperations {
+	De25FpgaTestPaths& paths;
+	Time& time;
+	mister_test::de25_pr::Endpoint& endpoint;
+	LinuxMmioTestOperations* startup = nullptr;
+	std::string expected_base, expected_persona, control_build_id;
+	std::uint32_t loaded_hw_persona = 0;
+
+	SessionOps(De25FpgaTestPaths& p, Time& t, mister_test::de25_pr::Endpoint& ep)
+		: paths(p), time(t), endpoint(ep) {}
+
+	LinuxMmioTestOperations* StartupRegisters() override { return startup; }
+	std::string Dir(const char* name = "fes-runtime") const { return paths.config + "/device-tree/overlays/" + name; }
+	std::string Name(int fd) const
+	{
+		struct stat opened{}, candidate{};
+		assert(!fstat(fd, &opened));
+		for (const char* name : {"fes-runtime", "fes-runtime-persona"}) {
+			if (!stat((Dir(name) + "/dtbo").c_str(), &candidate) &&
+				opened.st_dev == candidate.st_dev && opened.st_ino == candidate.st_ino) return name;
+		}
+		assert(false);
+		return {};
+	}
+	int Create(int parent, const char* name) override
+	{
+		if (mkdirat(parent, name, 0700)) return -1;
+		Put(Dir(name) + "/dtbo", "");
+		Put(Dir(name) + "/status", "unapplied\n");
+		return 0;
+	}
+	ssize_t Write(int fd, const unsigned char* p, std::size_t n) override
+	{
+		const auto name = Name(fd);
+		const char* file = name == "fes-runtime" ? "fes-runtime-core.rbf" : "fes-runtime-persona.rbf";
+		assert(Get(paths.firmware + "/" + file) == (name == "fes-runtime" ? expected_base : expected_persona));
+		return write(fd, p, n);
+	}
+	int Close(int fd) override
+	{
+		const auto name = Name(fd);
+		const int r = close(fd);
+		assert(!r);
+		Put(Dir(name.c_str()) + "/status", "applied\n");
+		Put(paths.state, "operating\n");
+		if (name == "fes-runtime") {
+			endpoint = mister_test::de25_pr::Endpoint{};
+			if (!control_build_id.empty()) {
+				endpoint.registers[FesDe25PrControlBuildId0Offset] = static_cast<std::uint32_t>(std::stoul(control_build_id.substr(0, 8), nullptr, 16));
+				endpoint.registers[FesDe25PrControlBuildId1Offset] = static_cast<std::uint32_t>(std::stoul(control_build_id.substr(8, 8), nullptr, 16));
+				endpoint.registers[FesDe25PrControlBuildId2Offset] = static_cast<std::uint32_t>(std::stoul(control_build_id.substr(16, 8), nullptr, 16));
+				endpoint.registers[FesDe25PrControlBuildId3Offset] = static_cast<std::uint32_t>(std::stoul(control_build_id.substr(24, 8), nullptr, 16));
+			}
+		} else {
+			endpoint.loaded_persona = loaded_hw_persona;
+		}
+		return 0;
+	}
+	int Remove(int parent, const char* name) override
+	{
+		unlink((Dir(name) + "/dtbo").c_str());
+		unlink((Dir(name) + "/status").c_str());
+		return unlinkat(parent, name, AT_REMOVEDIR);
+	}
+	ssize_t WriteSearch(int fd, const char* p, std::size_t n) override
+	{
+		if (n == 1) {
+			assert(p[0] == '\0');
+			return write(fd, "\n", 1);
+		}
+		const auto count = write(fd, p, n);
+		assert(write(fd, "\n", 1) == 1);
+		return count;
+	}
+};
+
+struct SessionMmioOps final : LinuxMmioTestOperations {
+	mister_test::de25_pr::Endpoint& endpoint;
+	explicit SessionMmioOps(mister_test::de25_pr::Endpoint& ep) : endpoint(ep) {}
+	std::size_t PageSize() const override { return 4096; }
+	int Open() override { return 7; }
+	int Close(int fd) override { assert(fd == 7); return 0; }
+	int Map(int fd, std::uint64_t page, std::size_t span, void** addr) override
+	{
+		assert(fd == 7 && page == 0x20010000u && span == 4096);
+		*addr = this;
+		return 0;
+	}
+	int Unmap(void* addr, std::size_t span) override
+	{
+		assert(addr == this && span == 4096);
+		return 0;
+	}
+	int Read32(void* addr, std::size_t offset, std::uint32_t* val) override
+	{
+		assert(addr == this && offset >= 0x700 && offset <= 0x73c);
+		return endpoint.Read32(offset - 0x700u, val).ok() ? 0 : -1;
+	}
+	int Write32(void* addr, std::size_t offset, std::uint32_t val) override
+	{
+		assert(addr == this && (offset == 0x70cu || offset == 0x710u));
+		return endpoint.Write32(offset - 0x700u, val).ok() ? 0 : -1;
+	}
+};
+
+struct StubScanout final : De25ShellScanout {
+	int binds = 0, activates = 0, configures = 0, enables = 0, submits = 0, polls = 0, revokes = 0;
+	bool fail_configure = false;
+	std::array<std::uint32_t, 4> expected_words{};
+	std::uint32_t last_seq = 0;
+
+	Error Bind(const std::array<std::uint32_t, 4>& words, std::uint64_t) override
+	{
+		expected_words = words;
+		++binds;
+		return {};
+	}
+	Error Activate(bool, bool) override { ++activates; return {}; }
+	Error Configure(std::uint64_t) override
+	{
+		++configures;
+		if (fail_configure) return {ErrorCode::io_failed, "injected scanout configure error", "menu"};
+		return {};
+	}
+	Error Enable(std::uint64_t) override { ++enables; return {}; }
+	Error Submit(std::uint8_t, std::uint32_t seq, std::uint64_t) override
+	{
+		++submits;
+		last_seq = seq;
+		return {};
+	}
+	Error PollScanout(std::uint64_t, MenuDisplayInfo* info) override
+	{
+		++polls;
+		*info = {};
+		info->configured = true;
+		info->enabled = true;
+		info->displayed_sequence = last_seq;
+		return {};
+	}
+	Error Revoke() override { ++revokes; return {}; }
+};
+
+struct StubWindowOps final : De25WindowOperations {
+	mister_test::de25_pr::Endpoint& endpoint;
+	De25WindowGrant grant;
+	bool fail_unless_frozen = true;
+	int allocates = 0, releases = 0, revokes = 0;
+	int next = 30;
+	explicit StubWindowOps(mister_test::de25_pr::Endpoint& ep, const std::array<std::uint32_t, 4>& words)
+		: endpoint(ep)
+	{
+		grant.generation = 9;
+		grant.version = FesDe25HpsWindowVersion;
+		grant.span = FesDe25HpsWindowSpan;
+		grant.status = FesDe25HpsWindowStatusGranted | FesDe25HpsWindowStatusDrained | FesDe25HpsWindowStatusHeld;
+		grant.build_id = words;
+	}
+	bool Available() override { return true; }
+	Error Allocate(int* w) override
+	{
+		// Verify fes_pr_control is FROZEN before WIN_CMD_GRANT executes in Open()!
+		if (fail_unless_frozen) {
+			assert((endpoint.registers[FesDe25PrControlStatusOffset] & FesDe25PrControlStatusFrozen) != 0);
+		}
+		++allocates;
+		*w = next++;
+		return {};
+	}
+	Error Info(int, De25WindowGrant* out) override { *out = grant; return {}; }
+	Error DuplicateForCapture(int, int* fd) override { *fd = 99; return {}; }
+	Error Grant(int, std::uint64_t, std::uint64_t, int* r) override { *r = next++; return {}; }
+	Error Map(int, std::size_t, void**) override { return {ErrorCode::io_failed, "unused", "test"}; }
+	void Unmap(void*, std::size_t) override {}
+	Error Revoke(int) override { ++revokes; return {}; }
+	Error Release(int) override
+	{
+		// Verify fes_pr_control is FROZEN when releasing the HPS window!
+		assert((endpoint.registers[FesDe25PrControlStatusOffset] & FesDe25PrControlStatusFrozen) != 0);
+		++releases;
+		return {};
+	}
+	void Close(int) override {}
+};
+
+void SessionLifecycleTests()
+{
+	BundleDir b;
+	b.Materialize();
+	std::unique_ptr<De25HdmiPrShellBundle> bundle;
+	assert(OpenDe25HdmiPrShellBundle(b.dir, &bundle).ok());
+	std::array<std::uint32_t, 4> build_words{};
+	assert(bundle->ControlBuildWords(&build_words).ok());
+
+	const char* tmp = std::getenv("TMPDIR");
+	std::string pattern = (tmp && *tmp ? tmp : "/tmp");
+	pattern += "/fes-pr-session-XXXXXX";
+	std::vector<char> buf(pattern.begin(), pattern.end());
+	buf.push_back('\0');
+	const std::string root = mkdtemp(buf.data());
+	De25FpgaTestPaths paths{
+		root + "/config", root + "/firmware", root + "/state", root + "/search",
+		root + "/lease", root + "/record", root + "/notes", root + "/lib-fw", {}
+	};
+	for (const auto& p : {paths.config, paths.config + "/device-tree", paths.config + "/device-tree/overlays",
+		paths.firmware, paths.default_firmware})
+		assert(!mkdir(p.c_str(), 0700));
+	Put(paths.state, "unknown\n");
+	Put(paths.search, "\n");
+	Put(paths.notes, "test kernel notes");
+	Put(paths.record,
+		"{\"classification\":\"de25-owner-candidate\",\"kernel\":\"6.12.11-fes-de25-owner\","
+		"\"programming_contract\":\"de25-hps-first-retained-v1\","
+		"\"kernel_notes_sha256\":\"" + ShaHex("test kernel notes") + "\","
+		"\"hdmi_pr_shell_contract\":\"de25-hdmi-pr-shell-v1\"}");
+	assert(!chmod(paths.record.c_str(), 0644));
+	int lease = open(paths.lease.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+	assert(lease >= 0 && !flock(lease, LOCK_EX | LOCK_NB));
+
+	Time clk;
+	mister_test::de25_pr::Endpoint endpoint;
+	SessionMmioOps mmio_ops(endpoint);
+	SessionOps ops(paths, clk, endpoint);
+	ops.startup = &mmio_ops;
+	ops.control_build_id = bundle->control_build_id;
+	ops.expected_base = b.shell_bytes;
+	ops.expected_persona = b.specs[0].bytes;
+	ops.loaded_hw_persona = b.specs[0].hardware_id;
+
+	mister_test::de25_menu::Operations menu_ops;
+	LinuxDe25Menu menu(clk, menu_ops);
+	LinuxDe25FpgaManager fpga(clk, lease, paths, ops, &menu);
+
+	// Also verify FreezeTwoTierSlot failure before Start().
+	assert(!fpga.FreezeTwoTierSlot(500).error.ok());
+
+	StubScanout scanout;
+	StubWindowOps win_ops(endpoint, build_words);
+	De25HpsWindow window(win_ops);
+	MockBridgePhysMmio phys_gp;
+	De25PrBridgeMmio bridge_gp(phys_gp);
+	FesGp gp(bridge_gp, clk, FesGpTransport::de25_pr_bridge);
+	De25HdmiPrShellSession session(clk, fpga, scanout, &window, &gp);
+
+	// 1. Start (loads shell + idle, enables continuous scanout).
+	assert(session.Start(*bundle, clk.NowMs() + 500).ok());
+	assert(session.Status().active && session.Status().scanout_active);
+	assert(session.Status().active_persona_id == 0xc0030001u && session.Status().hot_swap_count == 0);
+	assert(scanout.binds == 1 && scanout.enables == 1 && scanout.revokes == 0);
+
+	// Freeze idempotency check directly on FpgaManager.
+	assert(fpga.FreezeTwoTierSlot(clk.NowMs() + 500).error.ok());
+	assert(fpga.TwoTierStatus().slot_frozen);
+	assert(fpga.FreezeTwoTierSlot(clk.NowMs() + 500).error.ok());
+
+	// Frame submission on active scanout.
+	assert(session.SubmitScanoutFrame(0, 1, clk.NowMs() + 500).ok());
+	MenuDisplayInfo minfo;
+	assert(session.PollScanout(clk.NowMs() + 500, &minfo).ok() && minfo.displayed_sequence == 1);
+
+	// 2. SwitchPersona -> zx81 (no HPS DDR window, scanout stays live!).
+	ops.expected_persona = b.specs[1].bytes;
+	ops.loaded_hw_persona = b.specs[1].hardware_id;
+	phys_gp.capabilities = 0x0001u;
+	phys_gp.ack = false;
+	std::uint16_t caps = 0;
+	assert(session.SwitchPersona("zx81", false, clk.NowMs() + 500, &caps).ok());
+	assert(caps == 0x0001u && session.Status().core_running && !session.Status().window_open);
+	assert(session.Status().active_persona_id == 0xc0030002u && scanout.revokes == 0);
+	assert(phys_gp.running);
+
+	// 3. StopToIdle (holds core reset cleanly, restores idle, scanout stays live).
+	ops.expected_persona = b.specs[0].bytes;
+	ops.loaded_hw_persona = b.specs[0].hardware_id;
+	assert(session.StopToIdle(clk.NowMs() + 500).ok());
+	assert(!phys_gp.running && !session.Status().core_running && scanout.revokes == 0);
+
+	// 4. SwitchPersona -> 486sx (requires HPS DDR window; granted while FROZEN!).
+	ops.expected_persona = b.specs[2].bytes;
+	ops.loaded_hw_persona = b.specs[2].hardware_id;
+	phys_gp.capabilities = 0x0013u;
+	phys_gp.ack = false; // Simulate persona resetting GPI ACK while static GPO kept old bit!
+	assert(session.SwitchPersona("fes.pc386", true, clk.NowMs() + 500, &caps).ok());
+	assert(caps == 0x0013u && session.Status().window_open && window.IsOpen());
+	assert(win_ops.allocates == 1 && scanout.revokes == 0 && phys_gp.running);
+
+	// 5. StopToIdle (holds core reset, freezes PR slot, releases HPS DDR window, swaps to idle).
+	ops.expected_persona = b.specs[0].bytes;
+	ops.loaded_hw_persona = b.specs[0].hardware_id;
+	assert(session.StopToIdle(clk.NowMs() + 500).ok());
+	assert(!window.IsOpen() && !session.Status().window_open && win_ops.releases == 1);
+	assert(scanout.revokes == 0 && !phys_gp.running);
+
+	// 6. Shutdown (freezes slot, revokes persistent HDMI scanout, releases FPGA configuration).
+	assert(session.Shutdown(clk.NowMs() + 500).ok());
+	assert(!session.Status().active && scanout.revokes == 1 && !fpga.TwoTierStatus().persistent_shell_active);
+
+	// 7. Partial Start failure after Bind still revokes scanout on Shutdown.
+	{
+		StubScanout partial_scanout;
+		partial_scanout.fail_configure = true;
+		De25HdmiPrShellSession failed_session(clk, fpga, partial_scanout, &window, &gp);
+		assert(!failed_session.Start(*bundle, clk.NowMs() + 500).ok());
+		assert(failed_session.Status().poisoned && !failed_session.Status().scanout_active);
+		assert(partial_scanout.revokes == 0);
+		assert(failed_session.Shutdown(clk.NowMs() + 500).ok());
+		assert(partial_scanout.revokes == 1 && !fpga.TwoTierStatus().persistent_shell_active);
+	}
+
+	close(lease);
+	std::string cmd = "rm -rf -- '" + root + "'";
+	assert(!std::system(cmd.c_str()));
+	std::cout << "De25HdmiPrShellSession lifecycle & frozen window grant/release pass\n";
+}
+
+} // namespace
+
+int main()
+{
+	BundleValidationTests();
+	BridgeMmioAndGpTests();
+	SessionLifecycleTests();
+	std::cout << "de25_hdmi_pr_shell_test: passed\n";
+	return 0;
+}

@@ -52,6 +52,10 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 				a.cycleThemeLocked(1)
 			}
 		}
+	case "kit-name":
+		if cmd == CmdSelect {
+			a.openKitNameOSKLocked()
+		}
 	case "reduced-motion":
 		switch cmd {
 		case CmdLeft, CmdRight, CmdSelect:
@@ -312,7 +316,7 @@ func (a *App) clampSettingsIndexLocked() {
 }
 
 func (a *App) cycleThemeLocked(delta int) {
-	choices := []string{theme.NameDefault, theme.NamePaper, theme.NameArcade, theme.NameNight}
+	choices := []string{theme.NameDefault, theme.NamePaper, theme.NameArcade, theme.NameNight, theme.NameRetro}
 	seen := map[string]bool{}
 	for _, c := range choices {
 		seen[c] = true
@@ -448,7 +452,7 @@ func (a *App) toggleHomePrefLocked() {
 	}
 	a.homeRooms = !a.homeRooms
 	if a.homeRooms {
-		a.homeRoom = menuDisplayInstalledHome(a.gfxBackend, homePrefValue(true), a.homeRoom)
+		a.homeRoom = menuDisplayDefaultHome(a.gfxBackend, homePrefValue(true), a.homeRoom)
 	}
 	a.persistPrefsLocked("home")
 	a.status = "home: " + homePrefValue(a.homeRooms)

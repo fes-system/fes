@@ -331,7 +331,7 @@ func heroLine(dev gfx.Device, labels map[string]gpuTexture, used map[string]stru
 		weight = gfx.WeightBold
 	}
 	text = gfx.FitTextWeight(text, size, maxW, weight)
-	line, ok := roomText(labels, used, rooms.Op{Kind: rooms.OpText, Text: text, Size: size, Bold: bold})
+	line, ok := roomText(labels, used, rooms.Op{Kind: rooms.OpText, Text: text, Size: size, Face: weight})
 	if !ok {
 		return gfx.TextHeightWeight(size, weight)
 	}

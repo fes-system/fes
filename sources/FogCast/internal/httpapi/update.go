@@ -256,7 +256,7 @@ func guardUpdateAdmission(next http.Handler, token string, s *applianceupdate.Se
 		next.ServeHTTP(w, r.WithContext(ctx))
 	}))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if (r.Method == http.MethodPost && (r.URL.Path == "/v1/core-packages" || r.URL.Path == "/v1/core-packages/prune" || r.URL.Path == "/v1/kit/software/releases")) ||
+		if (r.Method == http.MethodPost && (r.URL.Path == "/v1/core-packages" || r.URL.Path == "/v1/core-packages/prune" || r.URL.Path == "/v1/kit/software/releases" || r.URL.Path == "/v1/session/hdmi-pr-shell")) ||
 			(r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, "/v1/core-selections/")) ||
 			(r.Method == http.MethodDelete && (strings.HasPrefix(r.URL.Path, "/v1/core-selections/") || strings.HasPrefix(r.URL.Path, "/v1/core-packages/"))) {
 			guarded.ServeHTTP(w, r)

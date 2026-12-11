@@ -594,3 +594,60 @@ func TestQueryGamesCustomCollectionRestrictsMembership(t *testing.T) {
 	_, err = service.QueryGames(ctx, catalog.Query{Collection: "not a slug"})
 	assertServiceErrorCode(t, err, protocol.CodeBadRequest)
 }
+
+func TestQueryRecentsByGameKeepsLatestReleasePerGame(t *testing.T) {
+	ctx := context.Background()
+	users, err := libraryuser.Open(filepath.Join(t.TempDir(), "user.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = users.Close() })
+	store, err := catalog.Open(filepath.Join(t.TempDir(), "catalog.sqlite3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	snes := catalog.Root{ID: "snes-main", System: protocol.SystemSNES, Path: "/games/snes"}
+	gb := catalog.Root{ID: "gb-main", System: protocol.SystemGameBoy, Path: "/games/gb"}
+	for root, items := range map[catalog.Root][]catalog.Candidate{
+		snes: {
+			{ID: "snes-tetris", Title: "Tetris (USA)", RelativePath: "tetris.sfc", System: snes.System},
+			{ID: "snes-alpha", Title: "Alpha", RelativePath: "alpha.sfc", System: snes.System},
+		},
+		gb: {{ID: "gb-tetris", Title: "Tetris (World)", RelativePath: "tetris.gb", System: gb.System}},
+	} {
+		session, err := store.BeginRootScan(ctx, root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range items {
+			item.Kind, item.State = catalog.SourceKindRaw, catalog.SourceStateAvailable
+			item.Fingerprint = catalog.Fingerprint{SourceSize: 3, ModifiedNS: 1}
+			if _, err := session.Observe(ctx, item); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := session.Complete(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, id := range []string{"snes-tetris", "snes-alpha", "gb-tetris"} {
+		if err := users.RecordPlay(ctx, id); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	service := newService(
+		Config{Libraries: []catalog.Root{snes, gb}, RequestTimeout: time.Second, UploadTimeout: 2 * time.Second},
+		Paths{Staging: "/private/staging"}, store, &fakeServiceScanner{}, &fakeServicePreparer{}, &fakeServiceClient{},
+		WithUserLibrary(users),
+	)
+	page, err := service.QueryGames(ctx, catalog.Query{Collection: "recents", ByGame: true, Limit: 10})
+	if err != nil || len(page.Games) != 2 || page.Games[0].ID != "gb-tetris" || page.Games[1].ID != "snes-alpha" {
+		t.Fatalf("by-game recents = %+v, %v", page.Games, err)
+	}
+	resume, err := service.QueryGames(ctx, catalog.Query{Collection: "continue", ByGame: true, Limit: 10})
+	if err != nil || len(resume.Games) != 1 || resume.Games[0].ID != "gb-tetris" {
+		t.Fatalf("by-game continue = %+v, %v", resume.Games, err)
+	}
+}

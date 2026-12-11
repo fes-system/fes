@@ -64,6 +64,8 @@ func (a *App) SetPreferenceStore(store PreferenceStore) error {
 	a.setCpuHdmiModeLocked(prefs.CpuHdmiMode, false)
 	a.setCpuHdmiCRTLocked(prefs.CpuHdmiCRT, false)
 	a.setCpuHdmiScaleLocked(prefs.CpuHdmiScale, false)
+	a.kitName = normalizeKitName(prefs.KitName)
+	a.publishKitNameLocked()
 	return nil
 }
 

@@ -369,7 +369,7 @@ func (a *App) leaveRoomLocked() {
 	// The release-scoped Home is the v1 root destination. Keep it on screen
 	// when Back is pressed; the broader picker is available when Home cannot
 	// open, or when Show all cores restores the full navigation routes.
-	if a.room != nil && a.room.ID() == installedCoresHomeID &&
+	if a.room != nil && builtinHomeRoom(a.room.ID()) &&
 		a.room.ReleaseOnly() && a.room.Err() == nil {
 		return
 	}
@@ -521,6 +521,8 @@ func (a *App) newRoomInstanceLocked(pack rooms.Pack, initialGameID string, initi
 		Released:               a.coreReleased,
 		CoreName:               a.coreInfo.Name,
 		CorePresentations:      a.coreInfo.Presented,
+		CoreIcon:               a.coreInfo.Icon,
+		KitName:                a.shownKitName,
 		Setup:                  a.roomSetupLocked(pack.ID),
 		InitialGameID:          initialGameID,
 		InitialCoreID:          coreID,

@@ -166,6 +166,61 @@ int CpuHdmiCommand(int argc, char** argv, mister::CpuHdmiAction action)
 	request += "}";
 	return SendSocketCommand(request, std::chrono::seconds(10));
 }
+
+bool ValidShellToken(const std::string& s)
+{
+	if (s.empty()) return false;
+	for (const unsigned char ch : s) {
+		if (ch < 0x20 || ch == '"' || ch == '\\') return false;
+	}
+	return true;
+}
+
+int HdmiPrShellCommand(int argc, char** argv, mister::HdmiPrShellAction action)
+{
+	if (action == mister::HdmiPrShellAction::status ||
+		action == mister::HdmiPrShellAction::stop_to_idle ||
+		action == mister::HdmiPrShellAction::shutdown) {
+		if (argc != 2) {
+			std::fputs("usage: mister-runtime hdmi-pr-shell-status | hdmi-pr-shell-stop-to-idle | hdmi-pr-shell-shutdown\n", stderr);
+			return 2;
+		}
+		const std::string op = action == mister::HdmiPrShellAction::status ? "hdmi_pr_shell_status"
+			: (action == mister::HdmiPrShellAction::stop_to_idle ? "hdmi_pr_shell_stop_to_idle" : "hdmi_pr_shell_shutdown");
+		return SendSocketCommand("{\"protocol\":2,\"operation\":\"" + op + "\"}",
+			std::chrono::seconds(30));
+	}
+	if (action == mister::HdmiPrShellAction::start) {
+		if (argc != 4 || std::string(argv[2]) != "--bundle" || !ValidShellToken(argv[3])) {
+			std::fputs("usage: mister-runtime hdmi-pr-shell-start --bundle DIR\n", stderr);
+			return 2;
+		}
+		return SendSocketCommand(
+			std::string("{\"protocol\":2,\"operation\":\"hdmi_pr_shell_start\",\"bundle_path\":\"") + argv[3] + "\"}",
+			std::chrono::seconds(30));
+	}
+	std::string persona;
+	bool hps_window = false;
+	for (int i = 2; i < argc; ++i) {
+		const std::string arg = argv[i];
+		if (arg == "--persona" && i + 1 < argc) {
+			persona = argv[++i];
+		} else if (arg == "--hps-window") {
+			hps_window = true;
+		} else {
+			std::fputs("usage: mister-runtime hdmi-pr-shell-switch --persona ID [--hps-window]\n", stderr);
+			return 2;
+		}
+	}
+	if (!ValidShellToken(persona)) {
+		std::fputs("usage: mister-runtime hdmi-pr-shell-switch --persona ID [--hps-window]\n", stderr);
+		return 2;
+	}
+	return SendSocketCommand(
+		"{\"protocol\":2,\"operation\":\"hdmi_pr_shell_switch\",\"persona\":\"" + persona +
+			"\",\"requires_hps_window\":" + (hps_window ? "true" : "false") + "}",
+		std::chrono::seconds(30));
+}
 }
 
 int main(int argc, char** argv)
@@ -175,6 +230,11 @@ int main(int argc, char** argv)
 	if (argc >= 2 && std::string(argv[1]) == "cpu-hdmi-start") return CpuHdmiCommand(argc, argv, mister::CpuHdmiAction::start);
 	if (argc >= 2 && std::string(argv[1]) == "cpu-hdmi-status") return CpuHdmiCommand(argc, argv, mister::CpuHdmiAction::status);
 	if (argc >= 2 && std::string(argv[1]) == "cpu-hdmi-stop") return CpuHdmiCommand(argc, argv, mister::CpuHdmiAction::stop);
+	if (argc >= 2 && std::string(argv[1]) == "hdmi-pr-shell-status") return HdmiPrShellCommand(argc, argv, mister::HdmiPrShellAction::status);
+	if (argc >= 2 && std::string(argv[1]) == "hdmi-pr-shell-start") return HdmiPrShellCommand(argc, argv, mister::HdmiPrShellAction::start);
+	if (argc >= 2 && std::string(argv[1]) == "hdmi-pr-shell-switch") return HdmiPrShellCommand(argc, argv, mister::HdmiPrShellAction::switch_persona);
+	if (argc >= 2 && std::string(argv[1]) == "hdmi-pr-shell-stop-to-idle") return HdmiPrShellCommand(argc, argv, mister::HdmiPrShellAction::stop_to_idle);
+	if (argc >= 2 && std::string(argv[1]) == "hdmi-pr-shell-shutdown") return HdmiPrShellCommand(argc, argv, mister::HdmiPrShellAction::shutdown);
 	mister::StderrLogSink log;
 	if (argc != 1 && (argc != 4 || std::string(argv[1]) != "--menu-package")) {
 		log.Write({"daemon_arguments", "", "", "failure",

@@ -117,7 +117,7 @@ VIDEO_FILES = frozenset({
     'scripts/recipes.py', 'scripts/bundle.py',
     'scripts/artifact_cache.py', 'scripts/inputs.py', 'scripts/build.py',
     'scripts/native_dev.py', 'scripts/environment.py',
-    'config/core-recipes.toml',
+    'config/core-recipes.toml', 'config/ports.toml', 'scripts/ports.py',
     'tests/test_factory_video_parts.py',
     'tests/test_factory_video_publication.py',
 })

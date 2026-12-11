@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -334,7 +335,10 @@ func TestWorkshopLaunchDoesNotOverwriteAChangedPackageSelection(t *testing.T) {
 }
 
 type roomHost struct {
-	mu       sync.Mutex
+	mu sync.Mutex
+	// noCovers answers every presentation read with 404, so rooms draw
+	// their own box art.
+	noCovers bool
 	launches []string
 	state    string
 	server   *httptest.Server
@@ -427,6 +431,57 @@ func newRoomHost(t *testing.T) *roomHost {
 				games = filtered
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"games": games, "core_entry_kind": kind})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/games/window":
+			// One row per game_key (or id), as grouped=game answers.
+			h.mu.Lock()
+			games := append([]hostclient.Game(nil), h.games...)
+			h.mu.Unlock()
+			seen := map[string]bool{}
+			rows := []hostclient.Game{}
+			for _, game := range games {
+				key := game.GameKey
+				if key == "" {
+					key = game.ID
+				}
+				if !seen[key] {
+					seen[key] = true
+					rows = append(rows, game)
+				}
+			}
+			offset, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+			limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+			total := len(rows)
+			offset = min(max(offset, 0), total)
+			if limit <= 0 || offset+limit > total {
+				limit = total - offset
+			}
+			_ = json.NewEncoder(w).Encode(hostclient.GameWindowPage{Games: rows[offset : offset+limit], Total: total, Offset: offset})
+		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/library/releases":
+			key := r.URL.Query().Get("game_key")
+			h.mu.Lock()
+			releases := []hostclient.Game{}
+			for _, game := range h.games {
+				if game.GameKey == key {
+					releases = append(releases, game)
+				}
+			}
+			h.mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{"releases": releases})
+		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/v1/games/"):
+			id := strings.TrimPrefix(r.URL.Path, "/api/v1/games/")
+			h.mu.Lock()
+			var found *hostclient.Game
+			for i := range h.games {
+				if h.games[i].ID == id {
+					found = &h.games[i]
+				}
+			}
+			h.mu.Unlock()
+			if found == nil {
+				http.NotFound(w, r)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(found)
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/platforms":
 			h.mu.Lock()
 			platforms := append([]hostclient.Platform(nil), h.platforms...)
@@ -464,6 +519,13 @@ func newRoomHost(t *testing.T) *roomHost {
 			_ = json.NewEncoder(w).Encode(body)
 		case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/v1/presentation/games/"):
 			id := strings.TrimPrefix(r.URL.Path, "/api/v1/presentation/games/")
+			h.mu.Lock()
+			noCovers := h.noCovers
+			h.mu.Unlock()
+			if noCovers {
+				http.NotFound(w, r)
+				return
+			}
 			_ = json.NewEncoder(w).Encode(hostclient.Presentation{GameID: id, State: "ready", Presentation: &hostclient.PresentationInfo{CoverArtworkID: handle}})
 		case r.Method == http.MethodGet && r.URL.Path == "/api/v1/presentation/artwork/"+handle:
 			w.Header().Set("Content-Type", "image/png")

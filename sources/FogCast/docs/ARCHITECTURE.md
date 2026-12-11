@@ -1536,6 +1536,22 @@ The `core_ids` catalog filter resolves installed entries through their
 candidates and grouped editions before selecting a representative; recents
 also applies it before the page limit.
 
+Each library row carries two grouping keys (catalog schema 30). `group_key`
+is per system: the regions and revisions of one release. `game_key` spans
+systems: the title with bracketed tags removed, case and accents folded, a
+trailing `, The` moved to the front and punctuation dropped, so Elite on the
+Spectrum and Elite on the C64 share one key. A row whose title leaves no key
+gets one unique to it. Year is not part of the key, because metadata fills
+year after the scan and the grouping would move under the player.
+`grouped=game` on `GET /api/v1/games` and `GET /api/v1/games/window` returns
+one row per `game_key` (with `game_key` set; `variant_count` counts every file
+of the game). `GET /api/v1/library/releases?game_key=` lists that game's
+releases: the preferred variant of each `group_key`, ordered by system, bare
+machine core entries left out. It is a paired library read like
+`GET /api/v1/games`. FPGA titles keep `system` `fpga` and carry `core_id`;
+the kit maps that core to its catalog `system` when it lists where a game can
+run.
+
 Local game IDs combine the system, a title slug capped at 48 ASCII characters,
 and a digest of the source identity. A separator at the truncation boundary is
 removed so the appended digest keeps the ID valid; existing valid IDs are
@@ -1955,8 +1971,12 @@ stack shows the temporary unreachable copy and retries with the presentation
 backoff, from 400 ms up to 8 s, until the host answers or the load is replaced.
 A host API error is not retried. An empty catalog stays the empty-library copy.
 The retry does not launch a title. On `menu-display`, a rooms home with no room
-selected by flag, saved preferences or `FOGCAST_HOME_ROOM` defaults to kit Home
-(`example.fes-cores`, titled Home). That room uses `destination_panel =
+selected by flag, saved preferences or `FOGCAST_HOME_ROOM` defaults to the
+GAMES / SYSTEMS Home (`example.home`, see `docs/rooms.md`), which draws
+everything itself (`destination_panel = "none"`); Back at its root keeps it
+open in the default scope, and a kit inventory change refreshes it in place
+(`builtinHomeRoom`). The earlier cover Home (`example.fes-cores`, titled
+Home) is still built in and selectable. That room uses `destination_panel =
 "hero"`: tenfoot draws the selected family's or recent title's identity,
 readiness, explanation and action in a large FES-owned panel
 (`ui/tenfoot/room_hero.go`, geometry `rooms.HeroPanel`), while the room draws
@@ -2018,7 +2038,24 @@ Source entry points are `ui/tenfoot/` and `cmd/fogcast-tenfoot`. UI draw
 helpers use `ui/gfx.Device` (begin/clear/present, RGBA8 textures,
 textured quads, fill rects, CGO-free `DrawText` / `DrawTextWeight` with
 embedded Go Regular and Go Bold, `DrawMask` for text coverage, and
-`DebugText` for the 8×8 HUD / FC2D opcode). Text is laid out as coverage
+`DebugText` for the 8×8 HUD / FC2D opcode). Two more embedded faces are
+`gfx.WeightPixel` (Press Start 2P) and `gfx.WeightTerminal` (VT323), both
+under the SIL Open Font License beside their TTFs in `ui/gfx/fonts/`. They
+draw without anti-aliasing (coverage rounds to ink or none) and fall back to
+Go Regular for runes they lack; at a whole multiple of `gfx.PixelGrid` every
+design pixel is a whole block of screen pixels. Rooms pick a face with
+`gfx.text`'s `face`, and themes name them for the title and body roles
+(`title_face`, `body_face`). The `retro` built-in theme uses them with a
+dithered gradient background (`image.gradient`), bevelled panels
+(`gfx.bevel`) and the stdlib `retro` module, which lays out on a 2× logical
+grid. The built-in `example.home` room is the GAMES / SYSTEMS Home drawn
+that way (games grouped across systems by `game_key`; Confirm on a game
+with several releases opens the nested `example.game-info` Play-on list). Its header
+routes publish the same destinations as the cover Home's: Settings (an
+`action` destination), plus Library (`library`) and Systems (`room`
+`example.computers`) unless `room.release_only`, and Get More (`room`
+`example.catalog`) with `room.has_catalog`. While `room.setup.unfinished`,
+its Finish setup banner publishes the `setup_resume` action. Text is laid out as coverage
 masks, one byte a pixel (`gfx.LayoutText`): each glyph is rasterized once per
 face and copied into a mask per string, and a mask draws in any colour with
 alpha `A·m/255`. Room text, labels and `DrawText` share that path. Window creation lives
@@ -2172,7 +2209,7 @@ is separate from the broader SDL smoke.
 | Software | `gfx.NewSoftware` (`ui/gfx/software.go`) | CGO-free RGBA8 rasterizer with portable Go and an optional ARM NEON alpha-fill kernel (no SDL). Nearest blit, `Snapshot` for golden pixels. Cover/screenshot/still downscale is Catmull–Rom at decode. |
 | FPGA | `gfx.NewFPGA` (`ui/gfx/fpga_device.go`) | Records the versioned FC2D command stream (`ui/gfx/fpga_protocol.md`) and rasters through Software. `BackendName` is `fpga`. `IsStub` is true until a programmed 2D core exists; this slice has no mailbox/RBF and is not HDMI FPGA UI. |
 | FPGA stub | `gfx.NewFPGAStub` (`ui/gfx/fpga.go`) | Thin Software wrapper without a command stream, kept as `fpga-stub`. `IsStub` is true. Does not talk to kit, runtime, or RBF. |
-| linuxfb | `gfx.OpenLinuxFB` / `gfx.NewLinuxFB` (`ui/gfx/linuxfb.go`) | Software rasterizer whose `Present` blits RGBA8 to a 32bpp Linux framebuffer (`/dev/fb0`) with destination stride and BGRX byte order. Used by `fogcast-tenfoot -gfx linuxfb`. Look tokens live in `ui/theme` and are consumed by the sofa `Clear` sites. Chrome uses typography roles `title_px` / `body_px` / `caption_px` / `status_px` through `Theme.TitlePx` and siblings; when a role is unset, `header_scale` / `label_scale` / `status_scale` still map to pixel size `8*scale`. Title and chrome header use Go Bold when `title_bold` / `header_bold` are set (built-ins default true); body, caption, and status stay Regular. `DebugText` stays the FPGA/debug path. |
+| linuxfb | `gfx.OpenLinuxFB` / `gfx.NewLinuxFB` (`ui/gfx/linuxfb.go`) | Software rasterizer whose `Present` blits RGBA8 to a 32bpp Linux framebuffer (`/dev/fb0`) with destination stride and BGRX byte order. Used by `fogcast-tenfoot -gfx linuxfb`. Look tokens live in `ui/theme` and are consumed by the sofa `Clear` sites. Chrome uses typography roles `title_px` / `body_px` / `caption_px` / `status_px` through `Theme.TitlePx` and siblings; when a role is unset, `header_scale` / `label_scale` / `status_scale` still map to pixel size `8*scale`. Title and chrome header use Go Bold when `title_bold` / `header_bold` are set (built-ins default true); body, caption, and status stay Regular. `title_face` (title and header) and `body_face` (body, caption, status) name a face instead, as the `retro` theme does with `pixel` and `terminal`. `DebugText` stays the FPGA/debug path. |
 | menu-display | `gfx.NewMenuDisplay` (`ui/gfx/menu_display.go`) | Software rasterizer that submits full 1280×720 frames on the runtime menu socket. `fogcast-tenfoot` settings dims only the backdrop outside its opaque panel, avoiding hidden alpha overdraw. `fogcast-tenfoot -gfx menu-display` uses `FrameCache`, rendered revisions and `SetChangeDriven(true)`: an unchanged rendered revision that has not failed or been dropped is skipped. Callers without revisions compare framebuffer bytes. Once a second after a successful present, that skip still reads menu status, and acknowledges the unchanged frame only while that status reports `live.enabled`, not `live.faulted`, not `live.quiesced` and a `live.scanout_frame` that is not `"mismatched"` (falling back to the sampled `live.displayed_sequence` against a runtime that publishes no verdict, and to the cached `displayed_sequence` against one that reports no `live`); otherwise it sends a complete frame. A new menu generation is submitted in full; the same generation presents nothing. The first frame is submitted because nothing has been queued yet. Status errors, scanout underflow, and present failures wait 250ms, doubling up to 5s. An unavailable menu uses that schedule but never waits longer than the 1s probe, so a Stop redraws within about a second. A generation mismatch does not start a new wait. The next present after a wait is submitted. The menu-display backend takes no kit lease and only talks to the runtime menu socket; the tenfoot app keeps its existing host session client and existing status reads (for example the kit-lease status read). The base-image supervisor starts `fogcast-tenfoot` on this socket. On this backend tenfoot submits one room launch overlay frame with
 phase and elapsed time. Dispatch waits until that frame has been presented,
 then pauses presents and dispatches the host session launch. A completed pause
@@ -2253,7 +2290,8 @@ mark `title_bold` (and chrome `header_bold`) true so grid headers and detail
 titles raster with embedded Go Bold; body/caption/status stay Regular unless
 the matching `*_bold` token is set. Incomplete files inherit those defaults.
 `fogcast-tenfoot` resolves its look with `theme.Resolve` (`-theme`, then
-`tenfoot.json` `theme`, then `FOGCAST_THEME`). There is no scripted theme VM
+`tenfoot.json` `theme`, then `FOGCAST_THEME`, else `retro`, the late-90s
+look; the warm cover-grid look stays in Settings as `default`). There is no scripted theme VM
 or font-family picker; derived colours stay in Go.
 
 Tenfoot is the sole interactive UI (`fogcast-api` `/` serves only a minimal
@@ -2393,7 +2431,17 @@ and launcher. Tenfoot writes `FogCast/tenfoot.json` and
 `recent:<game-id>` or `family:<family-id>` in
 `FogCast/rooms/example.fes-cores.state.json` and restores it when the title or
 family is still visible. A fresh visit chooses a recent title when available,
-otherwise the first Ready family or the first family. The directory is
+otherwise the first Ready family or the first family.
+
+The kit's name follows one path: Settings › About › Kit name (on-screen
+keyboard) writes `tenfoot.json` `kit_name`; tenfoot loads it with the other
+preferences, publishes it (or, when unset, `Kit ` and the last four hex digits
+of the `eth0` MAC) to an atomic value, and every room reads it through
+`rooms.Options.KitName` as `room.kit_name()`. `stdlib/families.lua`'s header
+draws it after the screen name, so Home and the setup screens show it.
+Factory reset deletes `tenfoot.json` and then writes `kit_name` back, because
+the name identifies the board rather than its setup. Off a kit's own display
+the name is empty and nothing is drawn. The directory is
 not a FESDATA3 bind mount. Tenfoot keeps the user config directory
 (`XDG_CONFIG_HOME`, otherwise `$HOME/.config`) when that directory is
 writable, when a missing path can be created because its nearest existing
@@ -3783,9 +3831,10 @@ as `room.core_presentations()`, and `stdlib/systems.lua` groups the rows by
 `family_id`. A core whose entry has no `presentation` (or a kit with no
 catalog store) gets no family row; Home still lists it from `kit.cores`, and
 `systems.row`/`systems.family` give rooms a bare row named by
-`room.core_name`. Family icons, marks and grounds are UI art in
-`stdlib/families.lua`, keyed by family id; a family without art draws its
-mark.
+`room.core_name`. A family's icon is its catalog icon (see above);
+`stdlib/families.lua` still holds embedded icons, marks and grounds keyed by
+family id until the official catalog publishes icons, and a family with
+neither draws its mark.
 
 A family tile summarizes its models and readiness. Its Open action enters the
 room the core's catalog `presentation.room` names (`example.core` for the
@@ -5186,12 +5235,22 @@ captured target, package identity, generation, and `X-FogCast-Session-Id`),
 backed by Protocol 2 `cpu_hdmi_start`, `cpu_hdmi_status`, and `cpu_hdmi_stop`.
 Tenfoot exposes persistent Display & sound rows (`CPU HDMI · DE25 pc386`,
 `CPU HDMI CRT · DE25 pc386`, `CPU HDMI scale · DE25 pc386`, defaulting to
-`"beam"`, `"none"`, and `"bilinear"`), auto-starts CPU HDMI on DE25 `pc386`
+`"beam"`, `"none"`, and `"bilinear"`, with mode cycling `"beam"` / `"stripe"` /
+`"frame"` and legacy `"off"` normalizing to `"beam"`), auto-starts CPU HDMI on DE25 `pc386`
 core load (`beam`, `bilinear`, `none`, `stripes=8`) with in-place
 reconfiguration on `cpu_hdmi_start`, and keeps CPU HDMI
 active across TV surround and focused launcher overlays, compositing the
 runtime menu window overlay directly on the CPU so surround and launcher focus
 transitions do not tear down or restart `CpuHdmi`.
+
+DE25 opt-in persistent HDMI+PR shell control (`de25-hdmi-pr-shell-v1`) is exposed
+across `GET`/`POST /v1/session/hdmi-pr-shell` on the target agent (with `POST`
+mutations guarded by the kit lease and update-maintenance locks) and
+`GET`/`POST /api/v1/session/hdmi-pr-shell` on the host API (explicitly excluded
+from the paired-kit LAN launcher allowlist), backed by Protocol 2
+`hdmi_pr_shell_status`, `hdmi_pr_shell_start`, `hdmi_pr_shell_switch`,
+`hdmi_pr_shell_stop_to_idle`, and `hdmi_pr_shell_shutdown` against
+`mister-runtime` from `StateIdle` without auto-enabling the shell by default.
 
 On Stop of a running library ZX81 package that requires
 `fes.media.zx81-tape-write` 1.0, FogCast captures a completed BASIC SAVE for the
@@ -5459,6 +5518,19 @@ in the background at startup: a kit host from its own inventory (matching by
 package id), a paired launcher from the target's packages and platform.
 The matching rule is `corecatalog.InstalledEntry`.
 
+Whenever it records an entry that names an `icon` blob, `catalogmanager` also
+downloads that blob with `RemoteClient.DownloadBlob` to `<core id>.icon`
+beside the entry, bounded by the caller's context and a 30-second timeout. A
+failed or stalled download is ignored and retried on the next record; a file
+that already matches is kept. `coreinfo.Store.Icon` returns the bytes only
+when their size and SHA-256 match the recorded entry. Tenfoot passes it as
+`rooms.Options.CoreIcon`: `room.core_presentations()` rows set `icon` to the
+blob digest, `image.core_icon(core_id, digest)` decodes the stored file (a
+handle per digest; a missing file is retried after 5 seconds), and
+`stdlib/families.lua` draws a family's first catalog icon, falling back to
+its embedded art and then its mark. TamaGo has no catalog client, so it has
+no icons and draws embedded art or marks.
+
 TamaGo has no catalog client. Its host stages the entries instead:
 `stage-installer --catalog-index --catalog-signature` verifies the official
 index and writes the matched entries of the offered cores
@@ -5615,6 +5687,14 @@ Each response returns the bounded game slice, total matching row count, and
 A–Z `letter_offsets` (bucketed purely by title without requiring SQLite in
 `ui/rooms`), allowing jump-bar and shelf navigation beyond 2,000 rows without
 changing the `tamago` build boundary.
+
+`library.window{by_game = true}` asks for `grouped=game`: one row per
+`game_key` across systems. `library.releases(game_key, fn)` follows the same
+path through `rooms.ReleaseServices`, `hostclient.Client.GameReleases` and
+`GET /api/v1/library/releases`. The `play_on` stdlib module pairs each
+release with the installed cores that run it (a core-package release's own
+`core_id`, else every core whose catalog `system` is the release's system)
+and remembers the core last picked per system in the room's store.
 
 ### Managed native pc386 recordings
 

@@ -1033,6 +1033,16 @@ class MachineFindingsTests(unittest.TestCase):
         self.assertEqual(pc386.MACHINE.spec(ROOT).record_parameters(ROOT)['signoff_findings_review_policy'],
                          mf.POLICY)
 
+    def test_presenter_removed_record_selects_reduced_bases_and_no_toggle_assignment(self):
+        removed = {'parameters': {'core_id': 'fes.pc386', 'presenter_removed': True}}
+        kept = {'parameters': {'core_id': 'fes.pc386'}}
+        self.assertEqual(TABLE.toggle_assignment(removed), ())
+        self.assertEqual(TABLE.toggle_assignment(kept), TABLE.TOGGLE_ASSIGNMENT)
+        selected = TABLE.select_bases(removed)
+        self.assertLess(len(selected), len(TABLE.BASES))
+        self.assertTrue(TABLE.PRESENTER_BASIS_NAMES.isdisjoint({entry['name'] for entry in selected}))
+        self.assertEqual(TABLE.select_bases(kept), TABLE.BASES)
+
 
 if __name__ == '__main__':
     unittest.main()

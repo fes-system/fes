@@ -2,6 +2,7 @@ package tenfoot
 
 import (
 	"fmt"
+	"github.com/fes-system/fes/sources/software/internal/testwait"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -92,6 +93,75 @@ func homeFamilySettled(s Snapshot) bool {
 		d.Availability != rooms.AvailChecking && d.Availability != ""
 }
 
+// openKitHomeSystems waits for the kit Home and switches it to SYSTEMS.
+func openKitHomeSystems(t *testing.T, app *App) {
+	t.Helper()
+	waitFor(t, app, "kit Home", func(s Snapshot) bool { return s.Room.Open && s.Room.ID == defaultHomeID && len(s.Room.Frame.Ops) > 0 })
+	waitFor(t, app, "SYSTEMS tab", func(s Snapshot) bool {
+		if roomTextHas(s, "Utilities") {
+			return true
+		}
+		app.HandleCommand(CmdFilterNext, time.Now())
+		return false
+	})
+}
+
+// focusSystemsTile walks the current SYSTEMS class, right along each row
+// then down, until the tile labelled label is focused and passes ok.
+func focusSystemsTile(t *testing.T, app *App, label string, ok func(Snapshot) bool) Snapshot {
+	t.Helper()
+	settle := func() Snapshot {
+		var s Snapshot
+		for i := 0; i < 40; i++ {
+			app.Tick(time.Now())
+			s = app.Snapshot()
+			if kitHomeSystemsSettled(s) {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		return s
+	}
+	deadline := time.Now().Add(testwait.Timeout)
+	for time.Now().Before(deadline) {
+		s := settle()
+		if s.Room.Destination.Label == label {
+			if kitHomeSystemsSettled(s) && ok(s) {
+				return s
+			}
+			time.Sleep(5 * time.Millisecond)
+			continue
+		}
+		before := s.Room.Destination.Label
+		app.HandleCommand(CmdRight, time.Now())
+		if settle().Room.Destination.Label == before {
+			// End of the row: down, then back to the row's first tile (Left
+			// past it reaches the class rail; Right returns).
+			app.HandleCommand(CmdDown, time.Now())
+			for i := 0; i < 8; i++ {
+				app.HandleCommand(CmdLeft, time.Now())
+				app.Tick(time.Now())
+				if app.Snapshot().Room.Destination.Kind != rooms.KindFamily {
+					app.HandleCommand(CmdRight, time.Now())
+					break
+				}
+			}
+			settle()
+		}
+	}
+	s := app.Snapshot()
+	t.Fatalf("SYSTEMS tile %q not reached: destination %+v", label, s.Room.Destination)
+	return s
+}
+
+// kitHomeSystemsSettled is homeFamilySettled for the GAMES / SYSTEMS Home on
+// its SYSTEMS tab.
+func kitHomeSystemsSettled(s Snapshot) bool {
+	d := s.Room.Destination
+	return s.Room.Open && s.Room.ID == defaultHomeID && d.Kind == rooms.KindFamily &&
+		d.Availability != rooms.AvailChecking && d.Availability != ""
+}
+
 // homeMachineEntry is a model's library row without media; homeTitleEntry
 // adds media, so it counts as one of the family's games.
 func homeMachineEntry(id, coreID string) hostclient.Game {
@@ -143,7 +213,7 @@ func homeHeroKickerRendered(t *testing.T, snap Snapshot) bool {
 	}
 	labels := map[string]gpuTexture{}
 	presentFrame(dev, snap, map[string]gpuTexture{}, labels, false)
-	key := roomTextKey(rooms.Op{Kind: rooms.OpText, Text: "COMPUTER", Size: heroKickerPx, Bold: true})
+	key := roomTextKey(rooms.Op{Kind: rooms.OpText, Text: "COMPUTER", Size: heroKickerPx, Face: gfx.WeightBold})
 	_, ok := labels[key]
 	return ok
 }

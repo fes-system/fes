@@ -17,7 +17,7 @@ const selectGames = `
 	       g.source_kind, g.source_state, l.online,
 	       g.source_size, g.modified_ns, g.zip_member, g.zip_size, g.zip_crc32, g.zip_entry_count,
 	       g.content_sha256, g.content_size, g.content_extension,
-	       g.canonical_title, g.region, g.revision, g.dump_flags, g.group_key,
+	       g.canonical_title, g.region, g.revision, g.dump_flags, g.group_key, g.game_key,
 	       g.first_seen_ns, g.genre, g.year, g.search_aliases, 1
 	FROM games AS g JOIN libraries AS l ON l.id = g.library_id
 	  AND (g.source_kind <> 'core_package' OR EXISTS (SELECT 1 FROM core_entries e WHERE e.game_id = g.game_id))`
@@ -32,7 +32,7 @@ const selectGameColumns = `g.game_id, g.title, g.library_id, g.relative_path, g.
 	       g.source_kind, g.source_state, l.online,
 	       g.source_size, g.modified_ns, g.zip_member, g.zip_size, g.zip_crc32, g.zip_entry_count,
 	       g.content_sha256, g.content_size, g.content_extension,
-	       g.canonical_title, g.region, g.revision, g.dump_flags, g.group_key,
+	       g.canonical_title, g.region, g.revision, g.dump_flags, g.group_key, g.game_key,
 	       g.first_seen_ns, g.genre, g.year, g.search_aliases`
 
 func (s *Store) Games(ctx context.Context) ([]Game, error) {
@@ -111,11 +111,11 @@ func (s *Store) QueryGames(ctx context.Context, query Query) (Page, error) {
 		builder.WriteString(selectGameColumns)
 		builder.WriteString(`, ranked.variant_count FROM (SELECT `)
 		builder.WriteString(selectGameColumns)
-		builder.WriteString(`, ROW_NUMBER() OVER (PARTITION BY g.group_key ORDER BY `)
+		builder.WriteString(`, ROW_NUMBER() OVER (PARTITION BY ` + groupColumn(normalized) + ` ORDER BY `)
 		builder.WriteString(rankSQL)
 		builder.WriteString(`, `)
 		builder.WriteString(dumpPenaltySQL("g.dump_flags"))
-		builder.WriteString(`, g.revision DESC, g.game_id) AS rn, COUNT(*) OVER (PARTITION BY g.group_key) AS variant_count`)
+		builder.WriteString(`, g.revision DESC, g.game_id) AS rn, COUNT(*) OVER (PARTITION BY ` + groupColumn(normalized) + `) AS variant_count`)
 		builder.WriteString(from)
 		builder.WriteString(`) AS ranked JOIN games AS g ON g.game_id = ranked.game_id JOIN libraries AS l ON l.id = g.library_id WHERE ranked.rn = 1`)
 		args = append(append([]any{}, rankArgs...), args...)
@@ -127,7 +127,7 @@ func (s *Store) QueryGames(ctx context.Context, query Query) (Page, error) {
 			builder.WriteString(cursorSQL)
 			args = append(args, cursorArgs...)
 		}
-		builder.WriteString(groupedOrderSQL(normalized.Sort))
+		builder.WriteString(groupedOrderSQL(normalized))
 	} else {
 		builder.WriteString(`SELECT `)
 		builder.WriteString(selectGameColumns)
@@ -152,11 +152,7 @@ func (s *Store) QueryGames(ctx context.Context, query Query) (Page, error) {
 	page := Page{Games: games}
 	if len(page.Games) > normalized.Limit {
 		page.Games = page.Games[:normalized.Limit]
-		if normalized.Grouped {
-			page.NextCursor = gameCursor(page.Games[len(page.Games)-1], normalized.Sort, true)
-		} else {
-			page.NextCursor = gameCursor(page.Games[len(page.Games)-1], normalized.Sort, false)
-		}
+		page.NextCursor = queryCursor(page.Games[len(page.Games)-1], normalized)
 	}
 	return page, nil
 }
@@ -260,16 +256,26 @@ func fileOrderSQL(sort Sort) string {
 	}
 }
 
-func groupedOrderSQL(sort Sort) string {
-	switch sort {
+// groupColumn is the column grouped queries collapse rows by: one release
+// per system (group_key) or one game across systems (game_key).
+func groupColumn(query Query) string {
+	if query.ByGame {
+		return "g.game_key"
+	}
+	return "g.group_key"
+}
+
+func groupedOrderSQL(query Query) string {
+	key := groupColumn(query)
+	switch query.Sort {
 	case SortPlatform:
-		return " ORDER BY g.system, lower(g.canonical_title), g.group_key"
+		return " ORDER BY g.system, lower(g.canonical_title), " + key
 	case SortYear:
-		return " ORDER BY CASE WHEN g.year = '' THEN 1 ELSE 0 END, g.year DESC, lower(g.canonical_title), g.group_key"
+		return " ORDER BY CASE WHEN g.year = '' THEN 1 ELSE 0 END, g.year DESC, lower(g.canonical_title), " + key
 	case SortAdded:
-		return " ORDER BY g.first_seen_ns DESC, g.group_key"
+		return " ORDER BY g.first_seen_ns DESC, " + key
 	default:
-		return " ORDER BY lower(g.canonical_title), g.group_key"
+		return " ORDER BY lower(g.canonical_title), " + key
 	}
 }
 
@@ -299,18 +305,19 @@ func groupedCursorSQL(query Query) (string, []any, error) {
 	if err != nil {
 		return "", nil, err
 	}
+	column := groupColumn(query)
 	switch query.Sort {
 	case SortPlatform:
-		return " AND (g.system > ? OR (g.system = ? AND (lower(g.canonical_title) > ? OR (lower(g.canonical_title) = ? AND g.group_key > ?))))",
+		return " AND (g.system > ? OR (g.system = ? AND (lower(g.canonical_title) > ? OR (lower(g.canonical_title) = ? AND " + column + " > ?))))",
 			[]any{key.platform, key.platform, key.title, key.title, key.id}, nil
 	case SortYear:
-		return " AND ((CASE WHEN g.year = '' THEN 1 ELSE 0 END) > (CASE WHEN ? = '' THEN 1 ELSE 0 END) OR ((CASE WHEN g.year = '' THEN 1 ELSE 0 END) = (CASE WHEN ? = '' THEN 1 ELSE 0 END) AND (g.year < ? OR (g.year = ? AND (lower(g.canonical_title) > ? OR (lower(g.canonical_title) = ? AND g.group_key > ?))))))",
+		return " AND ((CASE WHEN g.year = '' THEN 1 ELSE 0 END) > (CASE WHEN ? = '' THEN 1 ELSE 0 END) OR ((CASE WHEN g.year = '' THEN 1 ELSE 0 END) = (CASE WHEN ? = '' THEN 1 ELSE 0 END) AND (g.year < ? OR (g.year = ? AND (lower(g.canonical_title) > ? OR (lower(g.canonical_title) = ? AND " + column + " > ?))))))",
 			[]any{key.extra, key.extra, key.extra, key.extra, key.title, key.title, key.id}, nil
 	case SortAdded:
-		return " AND (g.first_seen_ns < ? OR (g.first_seen_ns = ? AND g.group_key > ?))",
+		return " AND (g.first_seen_ns < ? OR (g.first_seen_ns = ? AND " + column + " > ?))",
 			[]any{key.extra, key.extra, key.id}, nil
 	default:
-		return " AND (lower(g.canonical_title) > ? OR (lower(g.canonical_title) = ? AND g.group_key > ?))",
+		return " AND (lower(g.canonical_title) > ? OR (lower(g.canonical_title) = ? AND " + column + " > ?))",
 			[]any{key.title, key.title, key.id}, nil
 	}
 }
@@ -391,6 +398,31 @@ func (s *Store) GamesInGroup(ctx context.Context, groupKey string, limit int) ([
 	return s.queryGames(ctx, query+` LIMIT ?`, groupKey, limit)
 }
 
+// GameReleases lists one game's releases across systems: the preferred
+// variant of each group_key sharing gameKey, with the group's variant count.
+// Bare-machine core entries are not releases of a game and are left out.
+func (s *Store) GameReleases(ctx context.Context, gameKey string, preferredRegions []string) ([]Game, error) {
+	gameKey = strings.TrimSpace(gameKey)
+	if gameKey == "" {
+		return []Game{}, nil
+	}
+	rankSQL, rankArgs := regionCaseSQL(preferredRegions, "g.region")
+	query := `SELECT ` + selectGameColumns + `, ranked.variant_count FROM (SELECT g.game_id,
+		ROW_NUMBER() OVER (PARTITION BY g.group_key ORDER BY ` + rankSQL + `, ` + dumpPenaltySQL("g.dump_flags") + `, g.revision DESC, g.game_id) AS rn,
+		COUNT(*) OVER (PARTITION BY g.group_key) AS variant_count
+		FROM games AS g
+		WHERE g.game_key = ? AND NOT EXISTS (SELECT 1 FROM kit_host_entries k WHERE k.game_id = g.game_id)
+		AND ` + visibleGameSQL("g") + `
+		AND NOT EXISTS (SELECT 1 FROM core_entries e WHERE e.game_id = g.game_id AND COALESCE(e.media_id, '') = ''
+		  AND NOT EXISTS (SELECT 1 FROM remote_core_entries r WHERE r.game_id = e.game_id))
+	) AS ranked JOIN games AS g ON g.game_id = ranked.game_id JOIN libraries AS l ON l.id = g.library_id
+	WHERE ranked.rn = 1
+	ORDER BY g.system, lower(g.canonical_title), g.group_key
+	LIMIT ?`
+	args := append(append([]any{}, rankArgs...), gameKey, MaxVariantLimit)
+	return s.queryGames(ctx, query, args...)
+}
+
 func (s *Store) SetFacets(ctx context.Context, id, genre, year, aliases string) error {
 	if err := protocol.ValidateGameID(id); err != nil {
 		return err
@@ -466,7 +498,7 @@ func scanGame(row rowScanner) (Game, error) {
 		&game.Fingerprint.SourceSize, &game.Fingerprint.ModifiedNS, &game.Fingerprint.ZIPMember,
 		&game.Fingerprint.ZIPSize, &game.Fingerprint.ZIPCRC32, &game.Fingerprint.ZIPEntryCount,
 		&contentSHA256, &contentSize, &contentExtension,
-		&game.CanonicalTitle, &game.Region, &game.Revision, &game.DumpFlags, &game.GroupKey,
+		&game.CanonicalTitle, &game.Region, &game.Revision, &game.DumpFlags, &game.GroupKey, &game.GameKey,
 		&game.FirstSeenNS, &game.Genre, &game.Year, &game.SearchAliases, &game.VariantCount,
 	); err != nil {
 		return Game{}, err

@@ -40,6 +40,15 @@ func (r *Instance) installRoom() *lua.LTable {
 	t.RawSetString("height", lua.LNumber(r.opts.Height))
 	t.RawSetString("time", lua.LNumber(0))
 	t.RawSetString("reduced_motion", lua.LBool(r.opts.ReducedMotion))
+	// room.kit_name() is the kit's name, empty off a kit's own display.
+	t.RawSetString("kit_name", L.NewFunction(func(L *lua.LState) int {
+		name := ""
+		if r.opts.KitName != nil {
+			name = r.opts.KitName()
+		}
+		L.Push(lua.LString(name))
+		return 1
+	}))
 	// room.core_shown(core_id) follows coreShown: release-only rooms hide
 	// held-back cores except for the core this room was opened for.
 	t.RawSetString("core_shown", L.NewFunction(func(L *lua.LState) int {
@@ -49,7 +58,9 @@ func (r *Instance) installRoom() *lua.LTable {
 	// room.core_presentations() lists the installed cores whose catalog
 	// entry carries machine copy, in catalog order: id, label, family_id,
 	// family_label, mark, model, media, disk, cassette, hint, drive, room,
-	// maker, year, shelf and facts ({label, value} pairs). stdlib/systems.lua builds its rows
+	// maker, year, shelf, icon (the icon blob's digest when the entry names
+	// one; pass it to image.core_icon) and facts ({label, value} pairs).
+	// stdlib/systems.lua builds its rows
 	// from it.
 	t.RawSetString("core_presentations", L.NewFunction(r.luaCorePresentations))
 	// room.core_presentations_version() changes whenever
@@ -144,6 +155,27 @@ func (r *Instance) installRoom() *lua.LTable {
 	colors.RawSetString("header_bar", lua.LString(FormatHexColor(th.HeaderBar)))
 	colors.RawSetString("footer_bar", lua.LString(FormatHexColor(th.FooterBar)))
 	colors.RawSetString("cover_frame", lua.LString(FormatHexColor(th.CoverFrame)))
+	// The 2× pixel-grid look: gradient end, bevel edges, selection bar end,
+	// faces and class accents. A theme that sets none of them draws flat.
+	backgroundEnd := background
+	if th.BackgroundEnd.A != 0 && r.pack.Theme.Background == "" {
+		backgroundEnd = FormatHexColor(th.BackgroundEnd)
+	}
+	highlightEnd := FormatHexColor(th.Highlight)
+	if th.HighlightEnd.A != 0 {
+		highlightEnd = FormatHexColor(th.HighlightEnd)
+	}
+	colors.RawSetString("background_end", lua.LString(backgroundEnd))
+	colors.RawSetString("highlight_end", lua.LString(highlightEnd))
+	colors.RawSetString("bevel_light", lua.LString(FormatHexColor(th.BevelLight)))
+	colors.RawSetString("bevel_dark", lua.LString(FormatHexColor(th.BevelDark)))
+	colors.RawSetString("title_face", lua.LString(th.TitleWeight().String()))
+	colors.RawSetString("body_face", lua.LString(th.BodyWeight().String()))
+	classes := L.NewTable()
+	for name, c := range th.Classes {
+		classes.RawSetString(name, lua.LString(FormatHexColor(c)))
+	}
+	colors.RawSetString("classes", classes)
 	t.RawSetString("theme", colors)
 	r.roomTable = t
 	r.setHeroTable()
@@ -379,7 +411,8 @@ func (r *Instance) luaCorePresentations(L *lua.LState) int {
 			"id": c.CoreID, "label": c.Label, "family_id": c.FamilyID, "family_label": p.FamilyLabel,
 			"mark": p.Mark, "model": p.Model, "media": p.Media, "disk": p.Disk,
 			"cassette": p.Cassette, "hint": p.Hint, "drive": p.Drive, "room": p.Room,
-			"maker": p.Maker, "year": p.Year,
+			"maker": p.Maker, "year": p.Year, "system": c.System, "origin": string(c.Origin),
+			"core_class": string(c.CoreClass),
 		} {
 			if v != "" {
 				row.RawSetString(k, lua.LString(v))
@@ -387,6 +420,9 @@ func (r *Instance) luaCorePresentations(L *lua.LState) int {
 		}
 		if p.Shelf {
 			row.RawSetString("shelf", lua.LTrue)
+		}
+		if c.Icon != nil && r.opts.CoreIcon != nil {
+			row.RawSetString("icon", lua.LString(c.Icon.SHA256))
 		}
 		if len(p.Facts) != 0 {
 			facts := L.NewTable()

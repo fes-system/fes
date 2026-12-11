@@ -146,6 +146,12 @@ type Options struct {
 	// CorePresentations lists installed cores whose catalog entry carries a
 	// presentation block, in catalog order. Nil lists none.
 	CorePresentations func() []corecatalog.CoreV2
+	// CoreIcon returns the stored catalog icon of an installed core
+	// (image.core_icon). Nil has none.
+	CoreIcon func(coreID string) ([]byte, bool)
+	// KitName returns the kit's name for room.kit_name(); nil or empty when
+	// the launcher is not a kit's own display.
+	KitName func() string
 	// InitialGameID carries the selected library entry into a nested setup
 	// room. Direct room opens leave it empty and use saved room navigation.
 	InitialGameID string
@@ -251,30 +257,30 @@ type Instance struct {
 }
 
 type asyncResult struct {
-	cb           *lua.LFunction
-	err          error
-	libraryQuery bool
-	transient    bool
-	more         bool
-	games        []hostclient.Game
-	homeFamily   bool
-	cancelled    *atomic.Bool
-	gameTable    *lua.LTable
-	gameIndex    int
-	partialGame  *lua.LTable
-	partialList  *lua.LTable
-	variantIndex int
-	queryEpoch   uint64
-	variants     []hostclient.Game
-	windowPage   *GameWindowPage
-	platforms    []hostclient.Platform
-	collections  []hostclient.Collection
-	game         *hostclient.Game
-	imageKey     string
-	img          *image.RGBA
-	hardware     *hostclient.HardwareSnapshot
-	selection    *hostclient.CoreEntryExpansion
-	cores        []localcores.Core
+	cb             *lua.LFunction
+	err            error
+	libraryQuery   bool
+	transient      bool
+	more           bool
+	games          []hostclient.Game
+	homeFamily     bool
+	cancelled      *atomic.Bool
+	gameTable      *lua.LTable
+	gameIndex      int
+	partialGame    *lua.LTable
+	partialList    *lua.LTable
+	variantIndex   int
+	queryEpoch     uint64
+	variants       []hostclient.Game
+	windowPage     *GameWindowPage
+	platforms      []hostclient.Platform
+	collections    []hostclient.Collection
+	game           *hostclient.Game
+	imageKey       string
+	img            *image.RGBA
+	hardware       *hostclient.HardwareSnapshot
+	selection      *hostclient.CoreEntryExpansion
+	cores          []localcores.Core
 	catalogSnap    *CatalogSnapshot
 	catalogJob     *CatalogJobItem
 	catalogFolders *[]CatalogFolderMatch
@@ -283,7 +289,7 @@ type asyncResult struct {
 	savedSettings  *hostclient.LibrarySettings
 	scanStatus     *hostclient.LibraryScanStatus
 	hardwareRead   bool
-	hardwareSave bool
+	hardwareSave   bool
 	// api is the room API whose result this is, such as library.platforms,
 	// named in callback errors. library.query results carry libraryQuery.
 	api string

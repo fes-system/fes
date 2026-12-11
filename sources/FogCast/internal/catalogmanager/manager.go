@@ -455,6 +455,7 @@ func (m *Manager) EnqueueCore(sourceID string, entry corecatalog.CoreV2) (JobSna
 		if err := m.recordCoreInfo(sourceID, ins.PackageID, entry); err != nil {
 			return err
 		}
+		m.fetchCoreIcon(ctx, src, entry)
 		m.setJobPackageID(id, ins.PackageID)
 		_ = os.RemoveAll(tmpDir)
 		return nil
@@ -477,10 +478,11 @@ func (m *Manager) recordCoreInfo(sourceID, packageID string, entry corecatalog.C
 // RecordInstalledCores records the catalog entry of installed cores that
 // were not installed through this manager, such as factory cores or cores
 // installed before entries were kept. installed maps core id to package id.
+// ctx bounds the icon downloads that recording starts.
 // platform is the target's platform. For each core the first loaded index
 // with a matching entry wins (see corecatalog.InstalledEntry), but an entry recorded from
 // one source is only refreshed from that same source.
-func (m *Manager) RecordInstalledCores(installed map[string]string, platform string) error {
+func (m *Manager) RecordInstalledCores(ctx context.Context, installed map[string]string, platform string) error {
 	if m.coreInfo == nil || len(installed) == 0 {
 		return nil
 	}
@@ -501,17 +503,40 @@ func (m *Manager) RecordInstalledCores(installed map[string]string, platform str
 				continue
 			}
 			next := coreinfo.Entry{SourceID: st.Source.ID, PackageID: packageID, Core: entry}
-			if have && reflect.DeepEqual(existing, next) {
-				break
+			if !have || !reflect.DeepEqual(existing, next) {
+				if err := m.coreInfo.Put(next); err != nil {
+					errs = append(errs, err)
+					break
+				}
 			}
-			if err := m.coreInfo.Put(next); err != nil {
-				errs = append(errs, err)
-			}
+			m.fetchCoreIcon(ctx, st.Source, entry)
 			break
 		}
 	}
 	return errors.Join(errs...)
 }
+
+// fetchCoreIcon downloads the icon a recorded core's catalog entry names
+// into the core info store, where the launcher draws it on Home. An icon is
+// decoration: a failure leaves the core drawn by its mark, and the next
+// record of the core tries again. A file that already matches is kept.
+// Each download is bounded by coreIconTimeout as well as ctx, so a stalled
+// icon never holds up a catalog refresh or install job.
+func (m *Manager) fetchCoreIcon(ctx context.Context, src corecatalog.Source, entry corecatalog.CoreV2) {
+	if m.coreInfo == nil || entry.Icon == nil || ctx == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, coreIconTimeout)
+	defer cancel()
+	p, err := m.coreInfo.IconPath(entry.CoreID)
+	if err != nil {
+		return
+	}
+	_ = m.remote.DownloadBlob(ctx, src.ResolvedBaseURL(), entry.Icon.URL, entry.Icon.SHA256, entry.Icon.Size, p, nil)
+}
+
+// coreIconTimeout bounds one core icon download; icons are at most 4 MiB.
+const coreIconTimeout = 30 * time.Second
 
 func coreArtifactDigest(entry corecatalog.CoreV2) string {
 	if entry.Artifact.Kind == corecatalog.ArtifactMiSTerRBFRecipe {
@@ -591,6 +616,9 @@ func (m *Manager) EnqueueLocalRBF(platform string, rbf []byte) (JobSnapshot, err
 		}
 		if err := m.recordCoreInfo(sourceID, ins.PackageID, entry); err != nil {
 			return err
+		}
+		if src, ok := m.sourceByID(sourceID); ok {
+			m.fetchCoreIcon(ctx, src, entry)
 		}
 		m.setJobPackageID(id, ins.PackageID)
 		return nil

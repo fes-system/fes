@@ -100,6 +100,8 @@ type Options struct {
 	// AllCores lists cores outside the v1 release. It is also set by
 	// FOGCAST_TENFOOT_ALL_CORES or tenfoot.json all_cores.
 	AllCores bool
+	// KitName is the saved kit name (tenfoot.json kit_name).
+	KitName string
 	// ThemesDir overrides the installed theme pack directory.
 	ThemesDir string
 	// UpdateChannel selects stable, experimental, or nightly catalog feeds.
@@ -195,6 +197,11 @@ func (o Options) normalized() Options {
 	if strings.TrimSpace(o.Theme) == "" {
 		o.Theme = strings.TrimSpace(os.Getenv("FOGCAST_THEME"))
 	}
+	if strings.TrimSpace(o.Theme) == "" {
+		// The late-90s look is the default; the warm cover-grid look stays
+		// in Settings as "default".
+		o.Theme = theme.NameRetro
+	}
 	if envTruthy(os.Getenv("FOGCAST_DEBUG_HUD")) {
 		o.DebugHUD = true
 		o.DebugHUDSet = true
@@ -241,7 +248,7 @@ func (o Options) normalized() Options {
 	if o.HomeRoom == "" {
 		o.HomeRoom = strings.TrimSpace(os.Getenv("FOGCAST_HOME_ROOM"))
 	}
-	o.HomeRoom = menuDisplayInstalledHome(o.GFX, o.Home, o.HomeRoom)
+	o.HomeRoom = menuDisplayDefaultHome(o.GFX, o.Home, o.HomeRoom)
 	if envTruthy(os.Getenv("FOGCAST_TENFOOT_REDUCED_MOTION")) || envTruthy(os.Getenv("FOGCAST_REDUCED_MOTION")) {
 		o.ReducedMotion = true
 		o.ReducedMotionSet = true
@@ -260,16 +267,28 @@ func (o Options) normalized() Options {
 		o.CpuHdmiScale = "bilinear"
 	}
 	o.AllCores = o.AllCores || envTruthy(os.Getenv("FOGCAST_TENFOOT_ALL_CORES")) || prefsErr == nil && prefs.AllCores
+	if prefsErr == nil {
+		o.KitName = normalizeKitName(prefs.KitName)
+	}
 	return o
 }
 
 // installedCoresHomeID is the embedded Installed cores room.
 const installedCoresHomeID = "example.fes-cores"
 
-// menuDisplayInstalledHome returns Installed cores when a menu-display
-// rooms home has no selected room. A selected room, Library home, and
-// every other backend stay as given.
-func menuDisplayInstalledHome(gfxName, home, homeRoom string) string {
+// defaultHomeID is the GAMES / SYSTEMS Home a kit opens by default.
+const defaultHomeID = "example.home"
+
+// builtinHomeRoom reports a built-in Home room: the root that Back keeps
+// on screen and that a kit inventory change refreshes in place.
+func builtinHomeRoom(id string) bool {
+	return id == defaultHomeID || id == installedCoresHomeID
+}
+
+// menuDisplayDefaultHome returns the GAMES / SYSTEMS Home when a
+// menu-display rooms home has no selected room. A selected room, Library
+// home, and every other backend stay as given.
+func menuDisplayDefaultHome(gfxName, home, homeRoom string) string {
 	homeRoom = strings.TrimSpace(homeRoom)
 	if homeRoom != "" || home != "rooms" {
 		return homeRoom
@@ -278,7 +297,7 @@ func menuDisplayInstalledHome(gfxName, home, homeRoom string) string {
 	if err != nil || backend != gfx.BackendMenuDisplay {
 		return homeRoom
 	}
-	return installedCoresHomeID
+	return defaultHomeID
 }
 
 // loadRoomIndex discovers room packs for opts, merging the embedded
@@ -424,6 +443,7 @@ func configuredApp(opts Options) (*App, error) {
 			targetID = ""
 		}
 		app.SetKitDisplay(targetID)
+		app.SetKitName(opts.KitName)
 		if !opts.KitHost {
 			app.EnableKitLocal()
 		}

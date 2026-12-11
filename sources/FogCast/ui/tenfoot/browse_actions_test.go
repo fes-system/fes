@@ -347,7 +347,7 @@ func TestHomeHeroActionsRejectAChangedDestination(t *testing.T) {
 	}
 	labels := map[string]gpuTexture{}
 	presentFrame(dev, snap, map[string]gpuTexture{}, labels, false)
-	key := roomTextKey(rooms.Op{Kind: rooms.OpText, Text: staleBrowseActionStatus, Size: heroFooterPx, Bold: true})
+	key := roomTextKey(rooms.Op{Kind: rooms.OpText, Text: staleBrowseActionStatus, Size: heroFooterPx, Face: gfx.WeightBold})
 	if footer, ok := labels[key]; !ok || !labelHasInk(footer) {
 		t.Fatal("stale-action message was not drawn in the Home hero footer")
 	}

@@ -144,6 +144,48 @@ func main() {
 	}
 	verifyPixels(fbBuf, frame, image.Rect(0, 0, w, h))
 
+	// Exercise single-pass dual-target NEON RGBA->XRGB into uncached DMA + cached mirror.
+	mirrorBuf := make([]byte, stride*h)
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			frame.SetRGBA(x, y, color.RGBA{
+				R: byte(x + y*3),
+				G: byte(x*7 ^ y),
+				B: byte(255 - (x + y)),
+				A: byte(y),
+			})
+		}
+	}
+	if err := pool.ConvertRGBAToXRGBDual(
+		uintptr(unsafe.Pointer(&frame.Pix[0])), frame.Stride,
+		fbAddr, stride,
+		uintptr(unsafe.Pointer(&mirrorBuf[0])), stride,
+		w, h,
+	); err != nil {
+		panic(fmt.Sprintf("ConvertRGBAToXRGBDual full failed: %v", err))
+	}
+	verifyPixels(fbBuf, frame, image.Rect(0, 0, w, h))
+	verifyPixels(mirrorBuf, frame, image.Rect(0, 0, w, h))
+
+	// Odd-width / unaligned sub-rectangle for dual-target NEON + scalar tail.
+	odd := image.Rect(3, 7, 318, 215)
+	for y := odd.Min.Y; y < odd.Max.Y; y++ {
+		for x := odd.Min.X; x < odd.Max.X; x++ {
+			frame.SetRGBA(x, y, color.RGBA{R: byte(x * 11), G: byte(y * 13), B: byte(x ^ y ^ 0x55), A: 0x11})
+		}
+	}
+	oddOff := odd.Min.Y*frame.Stride + odd.Min.X*4
+	if err := pool.ConvertRGBAToXRGBDual(
+		uintptr(unsafe.Pointer(&frame.Pix[oddOff])), frame.Stride,
+		fbAddr+uintptr(odd.Min.Y*stride+odd.Min.X*4), stride,
+		uintptr(unsafe.Pointer(&mirrorBuf[odd.Min.Y*stride+odd.Min.X*4])), stride,
+		odd.Dx(), odd.Dy(),
+	); err != nil {
+		panic(fmt.Sprintf("ConvertRGBAToXRGBDual odd failed: %v", err))
+	}
+	verifyPixels(fbBuf, frame, image.Rect(0, 0, w, h))
+	verifyPixels(mirrorBuf, frame, image.Rect(0, 0, w, h))
+
 	// Run one explicit scanout Present through a warm second round so worker 2 also participates.
 	workers = pool.Workers()
 	var totalJobs uint64
