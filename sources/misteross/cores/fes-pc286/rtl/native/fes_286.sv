@@ -18,7 +18,7 @@ module fes_286 (
     output wire [15:0] wdata,
     output logic       halted, unsupported,
     output wire [7:0]  al,
-    output wire [15:0] cx,
+    output wire [15:0] cx, cs,
     output logic [15:0] ip, flags
 );
     localparam logic [3:0] CODE = 4'hd, IOR = 4'h9, IOW = 4'ha, HALT = 4'h4,
@@ -29,8 +29,10 @@ module fes_286 (
     typedef enum logic [3:0] {
         EU_IDLE, EU_DELAY, EU_IORW, EU_IN_STORE, EU_HALT, EU_REDIRECT, EU_DATA_START, EU_DATA_WAIT, EU_MULDIV_START, EU_MULDIV_WAIT, EU_SHIFT_START, EU_SHIFT_WAIT
     } eu_state_t;
-    typedef enum logic [4:0] {
-        MEM_STORE, MEM_GPR, MEM_SEG, MEM_MOVS_LOAD, MEM_MOVS_STORE, MEM_ALU_LOAD, MEM_ALU_STORE, MEM_MULDIV_LOAD, MEM_SHIFT_LOAD, MEM_SHIFT_STORE, MEM_PTR_OFFSET, MEM_PTR_SEG, MEM_LODS, MEM_STOS, MEM_CMPS_SRC, MEM_CMPS_DST,
+    typedef enum logic [5:0] {
+        MEM_STORE, MEM_GPR, MEM_SEG, MEM_MOVS_LOAD, MEM_MOVS_STORE, MEM_ALU_LOAD, MEM_ALU_STORE,
+        MEM_MULDIV_LOAD, MEM_SHIFT_LOAD, MEM_SHIFT_STORE, MEM_PTR_OFFSET, MEM_PTR_SEG,
+        MEM_LODS, MEM_STOS, MEM_CMPS_SRC, MEM_CMPS_DST, MEM_SCAS, MEM_NOT_LOAD,
         STACK_PUSH, STACK_POP_GPR, STACK_POP_SEG, STACK_POP_FLAGS, STACK_CALL, STACK_RET, STACK_RETF_IP, STACK_RETF_CS,
         INT_PUSH_FLAGS, INT_PUSH_CS, INT_PUSH_IP, INT_READ_IP, INT_READ_CS,
         IRET_READ_IP, IRET_READ_CS, IRET_READ_FLAGS
@@ -41,6 +43,7 @@ module fes_286 (
     logic [15:0] segment [0:3];
     assign al = gpr[AX][7:0];
     assign cx = gpr[CX];
+    assign cs = segment[CS];
     logic [15:0] branch_ip, branch_cs;
     logic [23:0] branch_base;
     mem_op_t mem_op;
@@ -160,19 +163,24 @@ module fes_286 (
     wire alu_accumulate = op == 8'ha8 || op == 8'ha9 || (!alu_group && op[2]);
     wire alu_mem_access = mode != 3 && !alu_accumulate;
     wire alu_test = op inside {8'h84, 8'h85, 8'ha8, 8'ha9};
-    wire alu_incdec = op[7:4] == 4'h4;
+    wire compact_incdec = op[7:4] == 4'h4;
+    wire grouped_incdec = op[7:1] == 7'h7f && reg_field < 2;
+    wire alu_incdec = compact_incdec || grouped_incdec;
     wire alu_dest_rm = alu_group || alu_test || !op[1];
-    wire [2:0] alu_dest = alu_incdec ? op[2:0] : alu_accumulate ? AX : alu_dest_rm ? rm : reg_field;
-    wire [2:0] alu_op = alu_incdec ? (op[3] ? 3'd5 : 3'd0) :
+    wire [2:0] alu_dest = compact_incdec ? op[2:0] : grouped_incdec ? rm :
+                         alu_accumulate ? AX : alu_dest_rm ? rm : reg_field;
+    wire [2:0] alu_op = alu_incdec ? ((compact_incdec ? op[3] : reg_field[0]) ? 3'd5 : 3'd0) :
                        alu_test ? 3'd4 : alu_group ? reg_field : op[5:3];
     wire [15:0] alu_immediate = alu_accumulate ? insn[23:8] :
                                  op == 8'h83 ? {{8{mov_imm[7]}}, mov_imm[7:0]} : mov_imm;
-    wire [15:0] direct_alu_lhs = reg_value(alu_dest, word_op || alu_incdec);
+    wire [15:0] direct_alu_lhs = reg_value(alu_dest, word_op || compact_incdec);
     wire [15:0] direct_alu_rhs = alu_incdec ? 16'd1 : (alu_accumulate || alu_group) ? alu_immediate :
                                   reg_value(alu_dest_rm ? reg_field : rm, word_op);
-    logic mem_alu_test;
+    logic mem_alu_test, mem_alu_preserve_carry;
     wire [4:0] effective_shift_count = op[7:4] == 4'hc ? mov_imm[4:0] :
                                       op[1] ? cx[4:0] : 5'd1;
+    wire loop_taken = op[1:0] == 2'd3 ? cx == 0 :
+                      cx != 1 && (op[1] || flags[ZF] == op[0]);
     logic condition;
     always_comb begin
         case (op[3:1])
@@ -187,13 +195,14 @@ module fes_286 (
         endcase
     end
     wire alu_from_mem = eu == EU_DATA_WAIT && mem_op == MEM_ALU_LOAD;
-    wire cmp_string = eu == EU_DATA_WAIT && mem_op == MEM_CMPS_DST;
+    wire cmp_string = eu == EU_DATA_WAIT && mem_op inside {MEM_CMPS_DST, MEM_SCAS};
+    wire [15:0] string_lhs = mem_op == MEM_SCAS ? gpr[AX] : string_value;
     wire [2:0] active_alu_op = cmp_string ? 3'd7 : alu_from_mem ? mem_alu_operation : alu_op;
     wire [15:0] alu_result;
     wire [5:0] alu_flags;
     fes_286_alu alu (
-        .operation(active_alu_op), .word_access(alu_from_mem || cmp_string ? mem_word : word_op || alu_incdec), .carry_in(flags[CF]),
-        .lhs(cmp_string ? string_value : alu_from_mem ? (mem_alu_dest_memory ? data_rdata : mem_alu_other) : direct_alu_lhs),
+        .operation(active_alu_op), .word_access(alu_from_mem || cmp_string ? mem_word : word_op || compact_incdec), .carry_in(flags[CF]),
+        .lhs(cmp_string ? string_lhs : alu_from_mem ? (mem_alu_dest_memory ? data_rdata : mem_alu_other) : direct_alu_lhs),
         .rhs(cmp_string ? data_rdata : alu_from_mem ? (mem_alu_dest_memory ? mem_alu_other : data_rdata) : direct_alu_rhs),
         .result(alu_result), .flags(alu_flags)
     );
@@ -346,6 +355,7 @@ module fes_286 (
             mem_wdata <= 0;
             mem_dest <= 0;
             mem_alu_operation <= 0;
+            mem_alu_preserve_carry <= 0;
             mem_alu_dest_memory <= 0;
             mem_alu_test <= 0;
             pending_shift_mask <= 0;
@@ -495,8 +505,14 @@ module fes_286 (
                             end
                         end
                         MEM_ALU_STORE: begin
-                            commit_alu_flags(pending_alu_flags);
+                            commit_masked(pending_alu_flags, {5'b11111, !mem_alu_preserve_carry});
                             finish_memory();
+                        end
+                        MEM_NOT_LOAD: begin
+                            mem_op <= MEM_STORE;
+                            mem_write <= 1;
+                            mem_wdata <= ~data_rdata;
+                            eu <= EU_DATA_START;
                         end
                         MEM_MULDIV_LOAD: begin
                             md_value <= data_rdata;
@@ -541,14 +557,17 @@ module fes_286 (
                             string_value <= data_rdata;
                             continue_memory(MEM_CMPS_DST, 0, mem_word, segment[ES], gpr[DI], 0);
                         end
-                        MEM_CMPS_DST: begin
+                        MEM_CMPS_DST, MEM_SCAS: begin
                             commit_alu_flags(alu_flags);
-                            gpr[SI] <= gpr[SI] + movs_step;
+                            if (mem_op == MEM_CMPS_DST) gpr[SI] <= gpr[SI] + movs_step;
                             gpr[DI] <= gpr[DI] + movs_step;
                             if (string_repeat != 0) gpr[CX] <= cx - 1'd1;
-                            if (string_repeat != 0 && cx != 1 && (alu_flags[3] == string_repeat[0]))
-                                continue_memory(MEM_CMPS_SRC, 0, mem_word, string_source, gpr[SI] + movs_step, 0);
-                            else finish_memory();
+                            if (string_repeat != 0 && cx != 1 && (alu_flags[3] == string_repeat[0])) begin
+                                if (mem_op == MEM_SCAS)
+                                    continue_memory(MEM_SCAS, 0, mem_word, segment[ES], gpr[DI] + movs_step, 0);
+                                else
+                                    continue_memory(MEM_CMPS_SRC, 0, mem_word, string_source, gpr[SI] + movs_step, 0);
+                            end else finish_memory();
                         end
                         STACK_PUSH: begin
                             gpr[SP] <= push_offset;
@@ -662,7 +681,7 @@ module fes_286 (
             // NOP, MOV and port setup below are the provisional execution
             // pipeline of this slice. No game-specific divisor or I/O delay.
             if (dispatch) begin
-                if (decoded[0].repeat_kind != 0 && !(op inside {8'ha4,8'ha5,8'ha6,8'ha7,8'haa,8'hab,8'hac,8'had}))
+                if (decoded[0].repeat_kind != 0 && !(op inside {8'ha4,8'ha5,8'ha6,8'ha7,8'haa,8'hab,8'hac,8'had,8'hae,8'haf}))
                     unsupported <= 1;
                 else casez (op)
                     8'h90: begin ip <= dispatch_ip + 16'd1; clocks_left <= 2; end
@@ -677,17 +696,13 @@ module fes_286 (
                         clocks_left <= 2;
                         eu <= EU_DELAY;
                     end
-                    8'he2: begin
-                        gpr[CX] <= cx - 1'd1;
-                        if (cx == 1) begin
-                            ip <= dispatch_ip + 16'd2;
-                            clocks_left <= 5;
-                        end else begin
-                            branch_ip <= next_ip + {{8{insn[15]}}, insn[15:8]};
-                            branch_base <= base;
-                            branch_cs <= segment[CS];
-                            clocks_left <= 4;
-                            eu <= EU_REDIRECT;
+                    8'he0, 8'he1, 8'he2, 8'he3: begin
+                        if (op[1:0] != 2'd3) gpr[CX] <= cx - 1'd1;
+                        if (loop_taken)
+                            redirect_to(next_ip + {{8{insn[15]}}, insn[15:8]}, segment[CS], base, 4);
+                        else begin
+                            ip <= next_ip;
+                            clocks_left <= op[1:0] == 2'd3 ? 2 : 5;
                         end
                     end
                     8'heb, 8'he9, 8'hea: begin
@@ -706,6 +721,7 @@ module fes_286 (
                     8'b00???00?, 8'b00???01?, 8'b00???10?, 8'h80, 8'h81, 8'h83, 8'h84, 8'h85, 8'ha8, 8'ha9: begin
                         if (alu_mem_access) begin
                             mem_alu_operation <= alu_op;
+                            mem_alu_preserve_carry <= 0;
                             mem_alu_test <= alu_test;
                             mem_alu_dest_memory <= alu_dest_rm;
                             mem_alu_other <= alu_dest_rm ? direct_alu_rhs : direct_alu_lhs;
@@ -716,7 +732,12 @@ module fes_286 (
                             ip <= next_ip;
                         end
                     end
-                    8'hf6, 8'hf7: if (reg_field == 4 || reg_field == 6) begin
+                    8'hf6, 8'hf7: if (reg_field == 2) begin
+                        if (mode == 3) begin
+                            write_reg(rm, word_op, ~reg_value(rm, word_op));
+                            ip <= next_ip;
+                        end else access_memory(MEM_NOT_LOAD, 0, word_op, ea_seg, ea_offset, 0, 0);
+                    end else if (reg_field == 4 || reg_field == 6) begin
                         md_divide <= reg_field == 6;
                         md_word <= word_op;
                         if (mode == 3) begin
@@ -755,7 +776,11 @@ module fes_286 (
                             ip <= next_ip;
                         end else access_memory(MEM_STORE, 1, word_op, ea_seg, ea_offset, mov_imm, 0);
                     end else unsupported <= 1;
-                    8'ha4, 8'ha5, 8'ha6, 8'ha7, 8'haa, 8'hab, 8'hac, 8'had: begin
+                    8'ha0, 8'ha1, 8'ha2, 8'ha3: begin
+                        if (op[1]) access_memory(MEM_STORE, 1, word_op, source_segment, insn[23:8], gpr[AX], 0);
+                        else access_memory(MEM_GPR, 0, word_op, source_segment, insn[23:8], 0, AX);
+                    end
+                    8'ha4, 8'ha5, 8'ha6, 8'ha7, 8'haa, 8'hab, 8'hac, 8'had, 8'hae, 8'haf: begin
                         if (decoded[0].repeat_kind != 0 && cx == 0) ip <= next_ip;
                         else begin
                             string_repeat <= decoded[0].repeat_kind;
@@ -764,6 +789,7 @@ module fes_286 (
                                 2: access_memory(MEM_MOVS_LOAD, 0, word_op, source_segment, gpr[SI], 0, 0);
                                 3: access_memory(MEM_CMPS_SRC, 0, word_op, source_segment, gpr[SI], 0, 0);
                                 5: access_memory(MEM_STOS, 1, word_op, segment[ES], gpr[DI], gpr[AX], 0);
+                                7: access_memory(MEM_SCAS, 0, word_op, segment[ES], gpr[DI], 0, 0);
                                 default: access_memory(MEM_LODS, 0, word_op, source_segment, gpr[SI], 0, 0);
                             endcase
                         end
@@ -806,9 +832,22 @@ module fes_286 (
                             redirect_to(next_ip + {{8{insn[15]}}, insn[15:8]}, segment[CS], base, 4);
                         else ip <= next_ip;
                     end
-                    8'hff: if (mode == 3 && reg_field == 4)
+                    8'hfe, 8'hff: if (grouped_incdec) begin
+                        if (mode == 3) begin
+                            write_reg(rm, word_op, alu_result);
+                            commit_masked(alu_flags, 6'b111110);
+                            ip <= next_ip;
+                        end else begin
+                            mem_alu_operation <= alu_op;
+                            mem_alu_preserve_carry <= 1;
+                            mem_alu_test <= 0;
+                            mem_alu_dest_memory <= 1;
+                            mem_alu_other <= 16'd1;
+                            access_memory(MEM_ALU_LOAD, 0, word_op, ea_seg, ea_offset, 0, 0);
+                        end
+                    end else if (word_op && mode == 3 && reg_field == 4)
                         redirect_to(gpr[rm], segment[CS], base, 1);
-                    else if (mode != 3 && ea_offset <= 16'hfffc && reg_field == 5) begin
+                    else if (word_op && mode != 3 && ea_offset <= 16'hfffc && reg_field == 5) begin
                         pointer_jump <= 1;
                         pointer_selector <= ea_seg;
                         pointer_next <= ea_offset + 16'd2;

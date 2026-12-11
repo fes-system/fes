@@ -484,10 +484,11 @@ open. `fes.pcxt-dos` adopted `design-v2` on 22 November 2026
 The [PC286 development core](../sources/misteross/cores/fes-pc286/README.md)
 has a first-party RTL timing slice that matches 79 Harris 286 cold-start
 captures and a separate SPK286 speaker control. In a diagnostic ROM and RAM
-fixture, the FreeDOS FAT12 loader loads `KERNEL.SYS` and its initial mover
-enters the relocated bootstrap. It does not reach the DOS prompt. Neither path is an installable
-package. The PC386 preset is unchanged. Full cycle accuracy and Ultima VI
-acceptance remain open.
+fixture, the FreeDOS FAT12 loader loads `KERNEL.SYS`. Its kernel unpacks
+itself, relocates to high conventional memory and starts initializing there.
+It does not reach the DOS prompt. Neither path is an installable package.
+The PC386 preset is unchanged. Full cycle accuracy and Ultima VI acceptance
+remain open.
 
 ## pc386 machine, phases M1 to M5
 

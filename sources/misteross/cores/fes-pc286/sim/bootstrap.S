@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: MIT */
 /* Test firmware only. The C++ fixture preloads the real boot sector and
- * installs these two vectors. Ports E0-E4 are a read-only diagnostic disk
- * endpoint, not an AT FDC or a BIOS replacement. */
+ * installs the vectors and BDA memory size. Ports E0-E6 are a read-only
+ * diagnostic disk endpoint, not an AT FDC or a BIOS replacement. */
 .code16
 .arch i286
 
@@ -49,6 +49,15 @@ disk:
     movw %sp, %bp
     andw $0xfffe, 6(%bp) /* clear CF in the interrupt return FLAGS */
     popw %bp
+    iret
+
+.org 0x300, 0xf4
+base_memory:
+    pushw %ds
+    movw $0x40, %ax
+    movw %ax, %ds
+    movw 0x13, %ax
+    popw %ds
     iret
 
 .org 0xfff0, 0xf4

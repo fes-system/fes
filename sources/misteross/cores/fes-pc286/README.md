@@ -35,7 +35,7 @@ To regenerate [the compact oracle](sim/reference/harris-12mhz.tsv), use
 directory. The script checks their SHA-256 digests and keeps the originating
 case numbers and hashes. CI runs offline from the checked-in table.
 
-## FreeDOS kernel handoff
+## FreeDOS kernel startup
 
 The native simulation runs the unmodified FAT12 boot sector from the
 [existing FreeDOS 1.4 XT floppy fixture](../fes-pcxt/firmware/hardware-dos.json).
@@ -46,18 +46,23 @@ sets up its disk parameters, searches the FAT filesystem through guest
 `KERNEL.SYS` with mtools and compares all 43,863 bytes in guest RAM.
 The loader issued 95 one-sector reads. The kernel's initial mover also
 executes, copies 43,829 bytes to an overlapping lower segment and jumps into
-the relocated bootstrap. The test checks those bytes independently.
+the relocated bootstrap. The test checks those bytes independently. The
+bootstrap then unpacks the kernel in place, calls `INT 12h` for the
+conventional memory size, and copies the unpacked image into high
+conventional memory. The test compares that copy outside the live stack
+and checks that the original kernel executes at `909F:95B5`.
 
-The ROM and harness supply two diagnostic BIOS vectors and a read-only
-byte-stream disk endpoint. Guest instructions move the returned data through
-the real local bus and restore flags with `IRET`. This is a loader and CPU
-check, not an AT FDC or BIOS model. The probe stops after the kernel mover hands off to the relocated bootstrap.
-It does not reach kernel initialization or a FreeDOS prompt.
+The ROM and harness supply diagnostic video, memory-size and floppy BIOS
+services. The floppy endpoint is a read-only byte stream. Guest instructions
+move the returned data through the real local bus and restore flags with
+`IRET`. This is a CPU startup check, not an AT FDC or BIOS model.
+It reaches kernel initialization, but not a DOS prompt.
 
 Directed tests cover odd memory words, a real-mode software-interrupt frame
-on an odd stack, the integer ALU, and unsigned MUL/DIV including the
-divide-error frame. These tests are functional coverage for new instructions,
-not silicon cycle signoff.
+on an odd stack, the integer ALU, unsigned MUL/DIV and divide error,
+repeated scans, count branches, NOT, absolute accumulator MOV, and grouped
+INC/DEC. These tests are functional coverage for new instructions, not
+silicon cycle signoff.
 
 ## SPK286 speaker control
 

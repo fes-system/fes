@@ -447,6 +447,118 @@ void MultiplyDivide(Vfes_286 &dut) {
     std::cout << "PC286 native: unsigned byte/word MUL/DIV and real-mode divide error PASS\n";
 }
 
+void ScanStrings(Vfes_286 &dut) {
+    Memory mem;
+    const uint8_t program[] = {
+        0xb8,0x10,0x00,             // MOV AX,10h
+        0x8e,0xc0,                  // MOV ES,AX
+        0xbe,0xa5,0x00,             // MOV SI,a5h
+        0xbf,0x00,0x00,             // MOV DI,0
+        0xb9,0x03,0x00,             // MOV CX,3
+        0xf2,0xae,                  // REPNE SCASB, stops on 2nd byte
+        0x74,0x01,0xf4,             // JZ over failure
+        0x89,0x3e,0x00,0x02,        // MOV [200h],DI
+        0x89,0x0e,0x02,0x02,        // MOV [202h],CX
+        0xfd,                       // STD
+        0xbf,0x04,0x00,             // MOV DI,4
+        0xb9,0x03,0x00,             // MOV CX,3
+        0x3e,0xf3,0xaf,             // DS prefix ignored, REPE SCASW stops on mismatch
+        0x72,0x01,0xf4,             // JB over failure (0010h < 3410h)
+        0x89,0x3e,0x04,0x02,        // MOV [204h],DI
+        0x89,0x34,                  // MOV [SI],SI (store SI, not previously updated by SCAS)
+        0xb9,0x00,0x00,             // MOV CX,0
+        0xf3,0xaf,                  // no access or flag change with CX=0
+        0x72,0x01,0xf4,             // JB over failure
+        0xf4,
+    };
+    std::copy(std::begin(program), std::end(program), mem.bytes.begin());
+    const uint8_t scan[] = {0x09,0x10,0x10,0x34,0x10,0x00};
+    std::copy(std::begin(scan), std::end(scan), mem.bytes.begin() + 0x100);
+    Begin(dut, true, 0, 0, 0);
+    for (unsigned i = 0; i < 2048 && !dut.halted && !dut.unsupported; ++i) mem.Step(dut);
+    Require(dut.halted && dut.ip == sizeof(program) && dut.cx == 0 && dut.al == 0x10,
+            "SCAS accumulator, zero count or scan flags");
+    const uint8_t result[] = {2,0,1,0,0,0};
+    Require(std::equal(std::begin(result), std::end(result), mem.bytes.begin() + 0x200) &&
+            mem.bytes[0xa5] == 0xa5 && mem.bytes[0xa6] == 0, "SCAS index or count");
+    const unsigned addrs[] = {0x100,0x101,0x104,0x102};
+    const unsigned lanes[] = {1,2,3,3};
+    unsigned reads = 0;
+    for (const auto &beat : mem.operands) {
+        if (beat.status != MemRead) continue;
+        Require(reads < 4 && beat.addr == addrs[reads] && beat.lanes == lanes[reads], "SCAS bus order");
+        ++reads;
+    }
+    Require(reads == 4, "SCAS memory read count");
+}
+
+void CountBranchesAndNot(Vfes_286 &dut) {
+    Memory mem;
+    const uint8_t program[] = {
+        0xb9,0x00,0x00,             // MOV CX,0
+        0x31,0xc0,                  // XOR AX,AX (ZF=1)
+        0xe3,0x01,0xf4,             // JCXZ taken without changing CX
+        0xe1,0x01,0xf4,             // LOOPE taken, CX wraps to ffffh
+        0xe0,0x20,                  // LOOPNE not taken (ZF=1), CX=fffeh
+        0xf6,0xd0,                  // NOT AL (AL=ffh, flags unchanged)
+        0x74,0x01,0xf4,             // JZ over failure
+        0xf7,0x16,0x01,0x01,        // NOT word [101h] (odd two-read, two-write RMW)
+        0x74,0x01,0xf4,             // JZ over failure
+        0xe3,0x12,                  // JCXZ not taken
+        0xb9,0x02,0x00,             // MOV CX,2
+        0x84,0xc0,                  // TEST AL,AL (ZF=0)
+        0xe0,0x01,0xf4,             // LOOPNE taken
+        0xe0,0x08,                  // not taken on exhaustion even though ZF=0
+        0xe3,0x01,0xf4,             // JCXZ taken
+        0xf4
+    };
+    std::copy(std::begin(program), std::end(program), mem.bytes.begin());
+    // Poison the forward edge of each branch that must fall through.
+    mem.bytes[45] = 0xf4;
+    mem.bytes[0x101] = 0x12;
+    mem.bytes[0x102] = 0x34;
+    Begin(dut, true, 0, 0, 0);
+    for (unsigned i = 0; i < 512 && !dut.halted && !dut.unsupported; ++i) mem.Step(dut);
+    Require(dut.halted && dut.ip == sizeof(program) && dut.cx == 0 && dut.al == 0xff &&
+            mem.bytes[0x100] == 0xcc && mem.bytes[0x101] == 0xed && mem.bytes[0x102] == 0xcb &&
+            mem.bytes[0x103] == 0xcc, "JCXZ, LOOPcc or flag-preserving NOT");
+    Require(mem.operands.size() == 4, "NOT odd word operand transfer count");
+    for (unsigned i = 0; i < 4; ++i)
+        Require(mem.operands[i].status == (i < 2 ? MemRead : MemWrite) &&
+                mem.operands[i].addr == 0x101 + (i & 1), "NOT odd word bus order");
+}
+
+void AbsoluteMovesAndIncDec(Vfes_286 &dut) {
+    Memory mem;
+    const uint8_t program[] = {
+        0xb8,0x10,0x00,             // MOV AX,10h
+        0x8e,0xc0,                  // MOV ES,AX
+        0xa0,0x81,0x00,             // MOV AL,[81h]
+        0x26,0xa2,0x85,0x00,        // MOV ES:[85h],AL
+        0x2e,0xa1,0x81,0x00,        // MOV AX,CS:[81h] (odd word)
+        0xa3,0x83,0x00,             // MOV [83h],AX (odd word)
+        0x3c,0x80,                  // CMP AL,80h (CF=1)
+        0xfe,0xc4,                  // INC AH (7fh -> 80h, OF=1)
+        0x70,0x01,0xf4,             // JO over failure
+        0x72,0x01,0xf4,             // JC over failure
+        0x26,0xfe,0x0e,0x85,0x00,   // DEC byte ES:[85h] (1 -> 0)
+        0x74,0x01,0xf4,             // JZ over failure
+        0xff,0x06,0x83,0x00,        // INC word [83h] (7f01h -> 7f02h)
+        0x72,0x01,0xf4,             // JC over failure (all three ops preserved CF)
+        0xa3,0x89,0x00,             // MOV [89h],AX (AH was changed independently)
+        0xf4
+    };
+    std::copy(std::begin(program), std::end(program), mem.bytes.begin());
+    mem.bytes[0x81] = 1;
+    mem.bytes[0x82] = 0x7f;
+    Begin(dut, true, 0, 0, 0);
+    for (unsigned i = 0; i < 512 && !dut.halted && !dut.unsupported; ++i) mem.Step(dut);
+    Require(dut.halted && dut.ip == sizeof(program) && mem.bytes[0x185] == 0 &&
+            mem.bytes[0x83] == 2 && mem.bytes[0x84] == 0x7f &&
+            mem.bytes[0x89] == 1 && mem.bytes[0x8a] == 0x80,
+            "accumulator absolute MOV or grouped INC/DEC");
+}
+
 void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
                       const std::string &rom_path, const std::string &kernel_path) {
     constexpr unsigned entry = 0x7c00, destination = 0x27a00, kernel_entry = 0x600;
@@ -471,9 +583,15 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
     std::copy(rom.begin(), rom.end(), mem.bytes.begin() + 0xff0000);
     // Test firmware comes with a minimal IVT populated by the harness. The
     // guest takes its normal INT and IRET paths from the original boot sector.
-    const std::array<uint8_t,4> video_vector {0, 1, 0, 0xf0}, floppy_vector {0, 2, 0, 0xf0};
-    std::copy(video_vector.begin(), video_vector.end(), mem.bytes.begin() + 0x40);
-    std::copy(floppy_vector.begin(), floppy_vector.end(), mem.bytes.begin() + 0x4c);
+    const auto vector = [&](unsigned number, uint8_t page) {
+        const uint8_t entry[] = {0, page, 0, 0xf0};
+        std::copy(std::begin(entry), std::end(entry), mem.bytes.begin() + 4 * number);
+    };
+    vector(0x10, 1);
+    vector(0x12, 3);
+    vector(0x13, 2);
+    mem.bytes[0x413] = 0x80; // BDA conventional memory in KiB, 0280h = 640.
+    mem.bytes[0x414] = 0x02;
     Begin(dut, false, 0, 0, 0);
     bool saw_disk = false, saw_copy = false, saw_fat = false, saw_service = false;
     bool first_read = false, reached_kernel = false, ran_mover = false;
@@ -548,6 +666,41 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
     std::cout << "PC286 native: FreeDOS VBR reached 0060:0000 with " << kernel.size()
               << " verified KERNEL.SYS bytes after " << disk.requests << " INT 13h reads\n";
     std::cout << "PC286 native: kernel mover ran and entered its relocated bootstrap\n";
+
+    const auto guest_pc = [&]() {
+        std::ostringstream s;
+        s << std::hex << dut.cs << ':' << dut.ip;
+        return s.str();
+    };
+    // The pinned kernel unpacks itself in place, asks BIOS for the amount
+    // of conventional memory, then copies the unpacked image high and
+    // enters it. Track committed CS:IP, not a speculative code fetch.
+    constexpr unsigned unpacked_cs = 0x267, high_cs = 0x909f, high_entry = 0x95b5;
+    constexpr unsigned mem_query = 0x300, verified_copy_bytes = 0xf500;
+    const std::string before_init = disk.console;
+    bool queried_memory = false, ran_high = false;
+    for (unsigned i = 0; i < 7'000'000; ++i) {
+        if (dut.halted || dut.unsupported || dut.cs == 0xcccc)
+            throw std::runtime_error("FreeDOS stopped during kernel unpack/startup at " + guest_pc());
+        if (dut.cs == 0xf000 && dut.ip == mem_query) {
+            Require(disk.console == before_init + "12", "unpacked kernel did not enter its memory-size query");
+            queried_memory = true;
+        }
+        if (!ran_high && dut.cs == high_cs && dut.ip == high_entry) {
+            // Exclude the live stack at the top of the moved image, where
+            // the guest pushed the target CS:IP for the far return.
+            const auto source = mem.bytes.begin() + 16 * unpacked_cs;
+            Require(queried_memory &&
+                    std::equal(source, source + verified_copy_bytes, mem.bytes.begin() + 16 * high_cs),
+                    "kernel did not relocate the unpacked image to the top of conventional memory");
+            ran_high = true;
+        }
+        if (ran_high && disk.console == before_init + "123") break;
+        mem.Step(dut);
+    }
+    Require(ran_high && disk.console == before_init + "123",
+            "FreeDOS did not run its unpacked kernel from high conventional memory at " + guest_pc());
+    std::cout << "PC286 native: FreeDOS unpacked and ran its kernel at 909f:95b5 after INT 12h\n";
 }
 
 void SegmentEndAndUnsupported(Vfes_286 &dut) {
@@ -588,6 +741,10 @@ int main(int argc, char **argv) {
         SoftwareInterrupt(dut);
         IntegerFlags(dut);
         MultiplyDivide(dut);
+        ScanStrings(dut);
+        CountBranchesAndNot(dut);
+        AbsoluteMovesAndIncDec(dut);
+        std::cout << "PC286 native: SCAS, count branches, NOT, absolute MOV and grouped INC/DEC PASS\n";
         FreeDosBootstrap(dut, argv[2], argv[3], argv[4]);
         dut.final();
         std::cout << "PC286 native: reset alias, READY waits, working loop, odd CS limit, odd data word and unsupported-op stop PASS\n";

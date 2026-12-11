@@ -47,17 +47,17 @@ module fes_286_decode (
         rm = body[10:8];
         disp = mode == 2 || (mode == 0 && rm == 6) ? 4'd2 : mode == 1 ? 4'd1 : 4'd0;
         casez (op)
-            8'hb?, 8'ha8, 8'he4, 8'he6, 8'he2, 8'heb, 8'hcd: body_size = op[7:3] == 5'b10111 ? 4'd3 : 4'd2;
-            8'ha9, 8'hc2, 8'hca, 8'he8, 8'he9: body_size = 3;
+            8'hb?, 8'ha8, 8'he4, 8'he6, 8'heb, 8'hcd: body_size = op[7:3] == 5'b10111 ? 4'd3 : 4'd2;
+            8'b101000??, 8'ha9, 8'hc2, 8'hca, 8'he8, 8'he9: body_size = 3;
             8'b00???00?, 8'b00???01?: body_size = 4'd2 + disp;
             8'b00???10?: body_size = op[0] ? 4'd3 : 4'd2;
             8'h80, 8'h83, 8'hc0, 8'hc1: body_size = 4'd3 + disp;
-            8'b0111????: body_size = 2;
+            8'b0111????, 8'b111000??: body_size = 2;
             8'h81: body_size = 4'd4 + disp;
             8'hea: body_size = 5;
             8'h84, 8'h85, 8'h86, 8'h87, 8'h88, 8'h89, 8'h8a, 8'h8b,
             8'h8c, 8'h8d, 8'h8e, 8'hc4, 8'hc5, 8'hd0, 8'hd1, 8'hd2, 8'hd3,
-            8'hf6, 8'hf7, 8'hff: body_size = 4'd2 + disp;
+            8'hf6, 8'hf7, 8'hfe, 8'hff: body_size = 4'd2 + disp;
             8'hc6, 8'hc7: body_size = 4'd3 + disp + 4'(op[0]);
             default: body_size = 1;
         endcase
