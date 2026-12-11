@@ -1562,6 +1562,112 @@ int main(int argc, char** argv) {
             self.assertEqual(res.returncode, 0, f'stdout={res.stdout}\nstderr={res.stderr}')
             self.assertIn('PASS fes_menu_video crop_960=1 active-box', res.stdout)
 
+    def test_de25_machine_pure_black_720p60_and_present_buffer_rotation(self):
+        """When drop_presenter=True (DE25 486SX), pc386_machine removes pc386_presenter, embeds PRESENTER_AFTER pure-black CEA-861 720p60 timing, and rotates 3-slot present_buffer behind frame_buffer."""
+        derive = load(PC386 / 'derive.py', 'pc386_derive')
+        machine_sv, _ = derive.retarget_machine(
+            (ROOT / 'cores/fes-pc386/rtl/pc386_machine.sv').read_bytes(), drop_presenter=True)
+        self.assertNotIn(b'pc386_presenter ', machine_sv)
+        self.assertIn(derive.PRESENTER_AFTER, machine_sv)
+        system_sv, _ = derive.retarget_system(
+            (ROOT / 'cores/fes-pc386/rtl/pc386_system.sv').read_bytes(), drop_presenter=True)
+        self.assertNotIn(b'pc386_presenter ', system_sv)
+        self.assertNotIn(b'pc386_snapshot #', system_sv)
+
+        harness_sv = (
+            "module machine_timing_check (\n"
+            "    input  wire        pixel_clk,\n"
+            "    input  wire        pixel_locked,\n"
+            "    input  wire  [1:0] frame_buffer,\n"
+            "    input  wire        suppress_presenter,\n"
+            "    output wire [27:0] presenter_video,\n"
+            "    output wire  [1:0] present_buffer,\n"
+            "    output wire [31:0] present_underflows,\n"
+            "    output wire [31:0] frames_shown\n"
+            ");\n"
+            "    assign present_waitrequest = 1'b0;\n"
+            "    assign present_readdatavalid = 1'b0;\n"
+            + derive.PRESENTER_AFTER.decode()
+            + "endmodule\n"
+        )
+
+        tb_cpp = r"""
+#include "Vmachine_timing_check.h"
+#include "verilated.h"
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+
+static void require(bool cond, const char* msg) {
+    if (!cond) {
+        std::fprintf(stderr, "FAIL machine_black_tb: %s\n", msg);
+        std::exit(1);
+    }
+}
+
+int main(int argc, char** argv) {
+    Verilated::commandArgs(argc, argv);
+    Vmachine_timing_check dut;
+    dut.pixel_clk = 0; dut.pixel_locked = 0;
+    dut.frame_buffer = 0; dut.suppress_presenter = 0;
+    dut.eval();
+
+    // Combinational 3-slot present_buffer rotation (0->2, 1->0, 2->1; default 1 for 3).
+    const uint8_t expected_slot[4] = {2u, 0u, 1u, 1u};
+    for (uint8_t fb = 0; fb < 4; ++fb) {
+        dut.frame_buffer = fb;
+        dut.eval();
+        require(dut.present_buffer == expected_slot[fb], "present_buffer rotation mismatch");
+        if (fb < 3u) require(dut.present_buffer != fb, "present_buffer collided with frame_buffer");
+    }
+
+    auto step_pixel = [&]() {
+        dut.pixel_clk = 0; dut.eval();
+        dut.pixel_clk = 1; dut.eval();
+    };
+    for (int i = 0; i < 4; ++i) step_pixel();
+    require(dut.presenter_video == 0x08000000u, "reset presenter_video must be pure black with ce=1");
+    dut.pixel_locked = 1;
+    // Two synchronization cycles release timing_reset.
+    step_pixel();
+    step_pixel();
+
+    uint64_t de_high = 0, hs_high = 0, vs_high = 0;
+    const uint64_t kFrames = 2u;
+    const uint64_t kTotalCycles = kFrames * 1650u * 750u;
+    for (uint64_t c = 0; c < kTotalCycles; ++c) {
+        step_pixel();
+        uint32_t v = dut.presenter_video;
+        require((v >> 27) == 1u, "pixel clock enable must remain 1");
+        require((v & 0x00FFFFFFu) == 0u, "non-black RGB emitted");
+        if ((v >> 24) & 1u) ++de_high;
+        if ((v >> 25) & 1u) ++hs_high;
+        if ((v >> 26) & 1u) ++vs_high;
+    }
+    require(de_high == kFrames * 1280u * 720u, "720p60 DE pixel count mismatch");
+    require(hs_high == kFrames * 750u * 40u, "720p60 HS cycle count mismatch");
+    require(vs_high == kFrames * 5u * 1650u, "720p60 VS cycle count mismatch");
+    require(dut.present_underflows == 0u && dut.frames_shown == 0u, "non-zero removed status");
+    std::puts("PASS pc386_machine pure-black 720p60 & 3-slot present_buffer");
+    return 0;
+}
+"""
+        with tempfile.TemporaryDirectory(prefix='de25-ll-black-') as tmp:
+            work = Path(tmp)
+            harness_path = work / 'machine_timing_check.sv'
+            harness_path.write_text(harness_sv)
+            cpp = work / 'machine_black_tb.cpp'
+            cpp.write_text(tb_cpp)
+            mdir = work / 'obj'
+            subprocess.run([
+                'verilator', '--cc', '--exe', '--build', '-O3', '-Wall',
+                '-Wno-UNUSEDSIGNAL', '-Wno-DECLFILENAME', '--top-module', 'machine_timing_check',
+                '--Mdir', str(mdir), str(harness_path), str(cpp),
+            ], check=True)
+            res = subprocess.run([str(mdir / 'Vmachine_timing_check')], check=False, capture_output=True, text=True)
+            self.assertEqual(res.returncode, 0, f'stdout={res.stdout}\nstderr={res.stderr}')
+            self.assertIn('PASS pc386_machine pure-black 720p60 & 3-slot present_buffer', res.stdout)
+
 
 if __name__ == '__main__':
     unittest.main()

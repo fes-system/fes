@@ -80,6 +80,17 @@ foreach {label source sink expected} {
     set_max_delay $machine_bundle_max_ns -from $launches -to $captures
     set_min_delay 0.000 -from $launches -to $captures
 }
+} else {
+    foreach pattern {
+        system|machine_presenter_*
+        system|pixel_counts_*
+        system|machine_pixel_reset_sync*
+    } {
+        if {[get_collection_size [get_registers -nowarn "${base}|${pattern}"]] != 0} {
+            error "DE25 pc386 presenter-removed model still contains ${pattern}"
+        }
+    }
+}
 # The two GP words. Each toggle bit leaves its launch register only into its
 # synchronizer (cut above); the receiver rebuilds that bit from the
 # synchronizer, so the held bundle is the other 31 bits. The reply word's
@@ -103,6 +114,17 @@ foreach {label source sink toggle launches_expected captures_minimum} {
     set_max_skew $machine_bundle_max_ns -from $launches -to $captures
     set_max_delay $machine_bundle_max_ns -from $launches -to $captures
     set_min_delay 0.000 -from $launches -to $captures
+}
+} else {
+    foreach pattern {
+        system|machine_presenter_*
+        system|pixel_counts_*
+        system|machine_pixel_reset_sync*
+    } {
+        if {[get_collection_size [get_registers -nowarn "${base}|${pattern}"]] != 0} {
+            error "DE25 pc386 presenter-removed model still contains ${pattern}"
+        }
+    }
 }
 
 # The window control block (fes_de25_hps_window_control). Machine to
@@ -156,11 +178,24 @@ foreach {label sources sinks launches_min launches_max captures_min captures_max
     set_max_delay $machine_bundle_max_ns -from $launches -to $captures
     set_min_delay 0.000 -from $launches -to $captures
 }
+} else {
+    foreach pattern {
+        system|machine_presenter_*
+        system|pixel_counts_*
+        system|machine_pixel_reset_sync*
+    } {
+        if {[get_collection_size [get_registers -nowarn "${base}|${pattern}"]] != 0} {
+            error "DE25 pc386 presenter-removed model still contains ${pattern}"
+        }
+    }
+}
 
 # pc386_system's own crossings between the machine and pixel clocks, in the
 # Yosys netlist's flattened names (system|machine_*: pc386_machine,
 # system|pixel_counts_*: the status counters' pc386_snapshot). Each is a
 # toggle or reset level into a synchronizer, or a bundle held behind one.
+set has_presenter [expr {[get_collection_size [get_registers -nowarn "${base}|system|machine_presenter_sequence_sync[0]"]] > 0}]
+if {$has_presenter} {
 # The machine reset into the pixel clock's reset synchronizer.
 set launches [get_registers "${base}|system|reset"]
 set first_d [get_pins -compatibility_mode -nocase "${base}|system|machine_pixel_reset_sync[0]|d"]
@@ -210,6 +245,17 @@ foreach {label sources sinks} {
     set_max_skew $bundle_max_ns -from $launches -to $captures
     set_max_delay $bundle_max_ns -from $launches -to $captures
     set_min_delay 0.000 -from $launches -to $captures
+}
+} else {
+    foreach pattern {
+        system|machine_presenter_*
+        system|pixel_counts_*
+        system|machine_pixel_reset_sync*
+    } {
+        if {[get_collection_size [get_registers -nowarn "${base}|${pattern}"]] != 0} {
+            error "DE25 pc386 presenter-removed model still contains ${pattern}"
+        }
+    }
 }
 
 # Coherent PCM: the sample is held in the machine clock until the audio clock

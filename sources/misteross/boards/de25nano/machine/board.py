@@ -441,7 +441,8 @@ def prepare(spec, archive, output, revision=None, model=None, *, package_build_i
     for name in audio:
         qsf += "set_global_assignment -name VERILOG_FILE fes_mailbox/" + Path(name).name + "\n"
     # A machine's own synthesis assignments, each on a node under its component.
-    for option, value, node in spec.ASSIGNMENTS:
+    board_assignments = spec.assignments(model) if hasattr(spec, "assignments") else spec.ASSIGNMENTS
+    for option, value, node in board_assignments:
         qsf += f'set_instance_assignment -name {option} {value} -to "{ENDPOINT}|{node}"\n'
     for pattern in ((r"set_location_assignment\s+PIN_V16\s+-to\s+CLOCK1_50\s*$",) +
                     ((r"set_location_assignment\s+PIN_\w+\s+-to\s+DRAM_CLK\s*$",
