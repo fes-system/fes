@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Build an explicit board image without executing it or opening devices."""
+import argparse
 import hashlib
 import base64
 import importlib.util
@@ -568,6 +569,82 @@ def appliance_writable_storage_option(program, enabled, writable_plan, profile, 
     return True
 
 
+def fesdata3_writable_option(program, enabled, appliance_writable):
+    if enabled is None:
+        enabled = False
+    if type(enabled) is not bool:
+        raise ValueError('--fesdata3-writable must be boolean')
+    if not enabled:
+        return False
+    if program != 'fpgaload' or appliance_writable is not True:
+        raise ValueError('--fesdata3-writable requires Nano fpgaload with --appliance-writable-storage')
+    return True
+
+
+def panic_reboot_option(program, enabled, selected, tenfoot):
+    if enabled is None:
+        enabled = False
+    if type(enabled) is not bool:
+        raise ValueError('--panic-reboot must be boolean')
+    if not enabled:
+        return False
+    if program != 'fpgaload' or selected is not True or tenfoot is not True:
+        raise ValueError('--panic-reboot requires Nano fpgaload with --selected-programs and --tenfoot-serial')
+    return True
+
+
+def apply_de25_parity_profile(args, profile):
+    """Expand --de25-parity-profile into a non-mutating Namespace of DE25 parity defaults."""
+    enabled = getattr(args, 'de25_parity_profile', False)
+    if enabled is None:
+        enabled = False
+    if type(enabled) is not bool:
+        raise ValueError('--de25-parity-profile must be boolean')
+    if not enabled:
+        return args, False
+    if args.program != 'fpgaload' or getattr(args, 'menu_project', None) is None or profile.get('sd_control') is None:
+        raise ValueError('--de25-parity-profile requires Nano fpgaload with --menu-project and owned SD')
+    if getattr(args, 'writable_storage_plan', None) is not None:
+        raise ValueError('--de25-parity-profile and --writable-storage-plan are mutually exclusive')
+    if getattr(args, 'ddr_read', False) or getattr(args, 'menu_present', False):
+        raise ValueError('--de25-parity-profile is incompatible with --ddr-read and --menu-present')
+    if any(getattr(args, k, None) is not None for k in ('spectrum48_build', 'spectrum48_package', 'spectrum48_rom', 'spectrum48_tape')):
+        raise ValueError('--de25-parity-profile is incompatible with Spectrum48 trial flags')
+    resolved = argparse.Namespace(**vars(args))
+    for field in (
+        'selected_programs',
+        'tenfoot_serial',
+        'computer_control',
+        'computer_reload',
+        'computer_storage_return',
+        'shared_core_shell',
+        'de25_standard_cores',
+        'appliance_writable_storage',
+        'fesdata3_writable',
+        'panic_reboot',
+        'sd_multi_block',
+        'sd_cmd23',
+    ):
+        setattr(resolved, field, True)
+    if getattr(resolved, 'sd_transfer_clock', 0) == 0:
+        resolved.sd_transfer_clock = 50000000
+    if getattr(resolved, 'sd_bus_width', 1) == 1:
+        resolved.sd_bus_width = 4
+    if getattr(resolved, 'watchdog_timeout', 0) == 0 and getattr(resolved, 'watchdog_clock_hz', 0) == 0:
+        # 20s is the largest integer timeout fitting DesignWare WDT's 2^31 cycles at 100 MHz.
+        resolved.watchdog_timeout = 20
+        resolved.watchdog_clock_hz = 100000000
+    if getattr(resolved, 'shared_usb_input', None) is None and getattr(resolved, 'usb_input', None) is None:
+        resolved.shared_usb_input = 'boot-keyboard' if getattr(resolved, 'c64_disk_swap', False) else 'multi'
+    if getattr(resolved, 'paired_ethernet', False):
+        resolved.network_dhcp = True
+    elif profile.get('network') is not None:
+        resolved.network_dhcp = True
+        resolved.network_allow_100m = True
+        resolved.network_recover_link_flap = True
+    return resolved, True
+
+
 def sd_transfer_clock_option(program, requested, plan, writable_plan=None):
     if type(requested) is not int or requested not in (0,25000000,50000000):
         raise ValueError('SD transfer clock must be 0, 25 MHz, or 50 MHz')
@@ -805,10 +882,12 @@ def build(args):
     if raw==(APP.parent/'nano/smmu-profile.json').read_bytes() and args.program!='probe':
         raise ValueError('the source-bound SMMU profile permits only the serial probe')
     start, size, entry, frequency, usb_frequency, net, display, fpga, uart_index = profile_constants(profile)
+    args, de25_parity_profile = apply_de25_parity_profile(args, profile)
     expected_package_id=package_option(args.program,args.package_id,profile)
     sd_write_plan=sd_write_option(args.program,getattr(args,'sd_write_plan',None),profile)
     writable_storage_plan=writable_storage_option(args.program,getattr(args,'writable_storage_plan',None),profile,getattr(args,'selected_programs',False),getattr(args,'tenfoot_serial',False))
     appliance_writable=appliance_writable_storage_option(args.program,getattr(args,'appliance_writable_storage',False),writable_storage_plan,profile,getattr(args,'selected_programs',False),getattr(args,'tenfoot_serial',False))
+    fesdata3_writable=fesdata3_writable_option(args.program,getattr(args,'fesdata3_writable',False),appliance_writable)
     writable_storage_effective=writable_storage_plan or ({'appliance': True} if appliance_writable else None)
     sd_transfer_clock=sd_transfer_clock_option(args.program,getattr(args,'sd_transfer_clock',0),sd_write_plan,writable_storage_effective)
     sd_bus_width,sd_multi_block,sd_cmd23=sd_transport_options(args.program,getattr(args,'sd_bus_width',1),getattr(args,'sd_multi_block',False),getattr(args,'sd_cmd23',False),profile)
@@ -852,6 +931,9 @@ def build(args):
     watchdog_timeout, watchdog_clock_hz = watchdog_option(
         args.program, selected_programs, tenfoot_serial,
         getattr(args, 'watchdog_timeout', 0), getattr(args, 'watchdog_clock_hz', 0),
+    )
+    panic_reboot = panic_reboot_option(
+        args.program, getattr(args, 'panic_reboot', False), selected_programs, tenfoot_serial,
     )
     paired_mac = launcher_ethernet.selection(args, raw, (APP.parent/'nano/sd-profile.json').read_bytes())
     if paired_mac:
@@ -1206,6 +1288,8 @@ def build(args):
     if sd_adma2:link_flags+=' -X main.expectedSDADMA2=1'
     if writable_storage_encoded:link_flags+=' -X main.expectedWritableStoragePlan='+writable_storage_encoded
     if appliance_writable:link_flags+=' -X main.expectedApplianceWritableStorage=1'
+    if fesdata3_writable:link_flags+=' -X main.expectedFESData3Writable=1'
+    if panic_reboot:link_flags+=' -X main.expectedPanicReboot=1'
     if sd_scratch_inspect:link_flags+=' -X main.expectedScratchInspect=1'
     if context is not None:link_flags+=' -X main.expectedBootContext='+base64.b64encode(hps.encode(context)).decode()
     if io_map is not None:link_flags+=' -X main.expectedHPSIO='+base64.b64encode(hps.encode(io_map)).decode()
@@ -1362,6 +1446,8 @@ def build(args):
         raise ValueError('writable storage plan changed or was not linked')
     if appliance_writable and b'1' not in data:
         raise ValueError('appliance writable storage setting was not linked')
+    if (fesdata3_writable or panic_reboot) and b'1' not in data:
+        raise ValueError('selected FESDATA3 writable storage or panic reboot setting was not linked')
     if (de25_standard_cores or agent_controllable) and b'1' not in data:
         raise ValueError('selected DE25 parity or controllable agent flag was not linked')
     if hps_window_base and (hps_window_base.encode() not in data or hps_window_span.encode() not in data):
@@ -1386,6 +1472,9 @@ def build(args):
               "agent_packages":agent_packages,
               "writable_storage_plan":writable_storage_plan,
               "appliance_writable_storage":appliance_writable,
+              "fesdata3_writable":fesdata3_writable,
+              "panic_reboot":panic_reboot,
+              **({"de25_parity_profile": True} if de25_parity_profile else {}),
               "sd_scratch_inspect":sd_scratch_inspect,
               "arm64_features":arm64_features,"cpu_feature_overlay":cpu_feature_overlay,
               "configuration_retained":configuration_retained,
