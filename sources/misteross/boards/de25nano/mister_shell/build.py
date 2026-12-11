@@ -63,7 +63,7 @@ LOCAL_FILES = ("fes_de25_mister_shell.v", "fes_mister_transport.v", "fes_mister_
                "sys/hps_io.sv", "sys/emu_ports.vh", "port.py", "build.py")
 SOURCES = {SHELL + name for name in LOCAL_FILES}
 # Files the shell writes into the project for the core's PLL; the board's QSF names them.
-IP_FILES = ("pll.ip",)
+IP_FILES = ("fes_mister_core_pll.ip",)
 # The device the IOPLL is generated for (the board's machine PLL is the same part).
 DEVICE_PART = "A5EB013BB23BE4SCS"
 # The component's own RTL; the board adds the session display and its plane.
@@ -80,6 +80,12 @@ PORT_FILES_MARKER = "# fes.mister-shell port files\n"
 # and needs its own review before the shell can apply it.
 SDC_ALLOWED = re.compile(r"^\s*(#.*)?$|^\s*derive_pll_clocks\s*$|^\s*derive_clock_uncertainty\s*$")
 BUILD_DATE = "000000"
+# The board's own GHRD already has a module `pll` (its system PLL). The core's
+# PLL is generated as this module, and the one line of the core that
+# instantiates `pll` names it instead: the only change the shell makes to a
+# port's own source.
+CORE_PLL_MODULE = "fes_mister_core_pll"
+PLL_INSTANCE = re.compile(rb"(?m)^([ \t]*)pll(\s+\w+\s*\()")
 
 
 def load(path, name):
@@ -125,6 +131,22 @@ def _port_files(tree):
     return files
 
 
+def rename_pll_instance(files):
+    """The port's files with its one `pll` instance naming the generated core PLL."""
+    renamed, result = [], {}
+    for name, (kind, data) in files.items():
+        if kind in ("VERILOG", "SYSTEM_VERILOG", "VERILOG_INCLUDE"):
+            data, count = PLL_INSTANCE.subn(rb"\1" + CORE_PLL_MODULE.encode() + rb"\2", data)
+            renamed += [name] * count
+        elif kind == "VHDL" and re.search(rb"(?im)^\s*\w+\s*:\s*(entity\s+\w+\.)?pll\b", data):
+            raise PortSpecError(name + ": fes.mister-shell 1.0 renames a Verilog pll instance only")
+        result[name] = (kind, data)
+    if len(renamed) != 1:
+        raise PortSpecError("fes.mister-shell 1.0 needs exactly one instance of module pll; found " +
+                            str(len(renamed)) + (" in " + ", ".join(renamed) if renamed else ""))
+    return result, renamed[0]
+
+
 def _check_constraints(tree):
     for path in port.core_constraints(tree):
         for number, line in enumerate(path.read_text(errors="replace").splitlines(), 1):
@@ -162,6 +184,7 @@ def port_spec(tree, core_id):
         raise PortSpecError(str(error)) from error
     if "build_id.v" in files or any(name.startswith("sys/") for name in files):
         raise PortSpecError("the shell writes build_id.v and sys/; a port carries neither")
+    files, renamed = rename_pll_instance(files)
     pll_files = {path.relative_to(tree).as_posix(): path.read_bytes()
                  for path in [tree / "rtl/pll.v", *sorted((tree / "rtl/pll").glob("*_0002.v"))]}
     request = pll_request(pll)
@@ -231,35 +254,52 @@ def ip_deploy(quartus):
     return tool
 
 
+IPXACT = {"i": "http://www.accellera.org/XMLSchema/IPXACT/1685-2014",
+          "a": "http://www.altera.com/XMLSchema/IPXact2014/extensions"}
+
+
 def ip_parameters(data):
     tree = ET.fromstring(data)
-    ns = {"i": "http://www.accellera.org/XMLSchema/IPXACT/1685-2014",
-          "a": "http://www.altera.com/XMLSchema/IPXact2014/extensions"}
-    return {item.get("parameterId"): item.findtext("i:value", namespaces=ns)
-            for item in tree.findall(".//a:altera_module_parameters/i:parameters/i:parameter", ns)}
+    return {item.get("parameterId"): item.findtext("i:value", namespaces=IPXACT)
+            for item in tree.findall(".//a:altera_module_parameters/i:parameters/i:parameter", IPXACT)}
+
+
+def ip_clock_rates(data):
+    """Each output clock interface's rate in Hz, as the IP implements it."""
+    tree = ET.fromstring(data)
+    rates = {}
+    for interface in tree.findall(".//i:busInterfaces/i:busInterface", IPXACT):
+        name = interface.findtext("i:name", namespaces=IPXACT)
+        for parameter in interface.findall("i:parameters/i:parameter", IPXACT):
+            if parameter.get("parameterId") == "clockRate" and name.startswith("outclk"):
+                rates[int(name[6:])] = int(parameter.findtext("i:value", namespaces=IPXACT))
+    return rates
 
 
 def generate_core_pll(spec, project, quartus):
     """Write the core's IOPLL (module pll) into the project; return what it achieved."""
-    target = project / "pll.ip"
+    target = project / (CORE_PLL_MODULE + ".ip")
     if target.exists():
         raise ValueError("the core PLL is generated once per project")
-    arguments = [str(ip_deploy(quartus)), "--component-name=altera_iopll", "--output-name=pll",
+    arguments = [str(ip_deploy(quartus)), "--component-name=altera_iopll", "--output-name=" + CORE_PLL_MODULE,
                  "--family=Agilex 5", "--part=" + DEVICE_PART, "--output-directory=" + str(project)]
     arguments += ["--component-parameter=" + key + "=" + value for key, value in sorted(spec.pll_request.items())]
     # The board calls this inside its Quartus lease.
     subprocess.run(arguments, cwd=project, check=True)
     if not target.is_file():
-        raise ValueError("ip-deploy wrote no pll.ip")
+        raise ValueError("ip-deploy wrote no " + target.name)
     parameters = ip_parameters(target.read_bytes())
     for key, value in spec.pll_request.items():
         if parameters.get(key) != value:
             raise ValueError(f"generated core PLL differs from its request: {key}={parameters.get(key)!r}")
+    rates = ip_clock_rates(target.read_bytes())
     achieved = []
     for output in spec.pll.outputs:
-        actual = parameters.get(f"gui_actual_output_clock_frequency{output.index}")
-        achieved.append({"index": output.index, "requested_mhz": output.frequency_mhz,
-                         "achieved_mhz": actual})
+        if output.index not in rates:
+            raise ValueError(f"generated core PLL has no output {output.index}")
+        requested = round(output.frequency_mhz * 1e6)
+        achieved.append({"index": output.index, "requested_hz": requested, "achieved_hz": rates[output.index],
+                         "error_ppm": round((rates[output.index] - requested) * 1e6 / requested, 1)})
     return {"sha256": sha(target.read_bytes()), "request": dict(spec.pll_request), "outputs": achieved}
 
 

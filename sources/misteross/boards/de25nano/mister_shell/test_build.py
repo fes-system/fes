@@ -55,7 +55,7 @@ def tree(directory, *, sdc="derive_pll_clocks\nderive_clock_uncertainty\n"):
         "rtl/cpu.vh": "`define CPU 1\n",
         "rtl/rom.mif": "DEPTH = 1;\n",
         "rtl/unused.txt": "notes\n",
-        "Core.sv": "module emu; endmodule\n",
+        "Core.sv": "module emu;\npll pll\n(\n\t.refclk(CLK_50M)\n);\nendmodule\n",
         "Core.sdc": sdc,
         "rtl/pll.v": PLL_WRAPPER,
         "rtl/pll/pll_0002.v": PLL_SETTINGS,
@@ -98,6 +98,19 @@ class PortSpecTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = tree(directory, sdc="set_false_path -to {emu|foo}\n")
             with self.assertRaisesRegex(build.PortSpecError, "need review"):
+                build.port_spec(root, "mister.core")
+
+    def test_names_the_generated_core_pll_in_place_of_pll(self):
+        with tempfile.TemporaryDirectory() as directory:
+            spec = build.port_spec(tree(directory), "mister.core")
+        self.assertIn(b"fes_mister_core_pll pll\n(", spec.port_files["Core.sv"][1])
+        self.assertEqual(spec.IP_FILES, ("fes_mister_core_pll.ip",))
+
+    def test_refuses_a_port_without_exactly_one_pll_instance(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = tree(directory)
+            (root / "rtl/core.sv").write_text("module core;\npll second (.refclk());\nendmodule\n")
+            with self.assertRaisesRegex(build.PortSpecError, "exactly one instance"):
                 build.port_spec(root, "mister.core")
 
     def test_refuses_a_core_id_outside_mister(self):
