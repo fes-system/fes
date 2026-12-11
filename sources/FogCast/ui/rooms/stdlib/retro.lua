@@ -19,7 +19,7 @@
 -- retro.cover_art() -> art               -- per-core class and mark (build on load)
 -- retro.cover(g, game, x, y, w, h, art)  -- cover image, else boxart
 -- retro.hit(g, id, x, y, w, h)           -- gfx.hit in logical pixels
--- retro.footer(g, legend)                -- the bottom legend bar
+-- retro.footer(g, legend [, right])      -- the bottom legend bar
 --
 -- Text sizes are logical: 8 is the pixel face's design size and the
 -- terminal face's half size, so both land on whole pixels at any scale.
@@ -224,12 +224,16 @@ function M.hit(g, id, x, y, w, h)
   gfx.hit(id, g.ox + x * g.scale, g.oy + y * g.scale, w * g.scale, h * g.scale)
 end
 
--- The bottom bar: a secondary rule over footer_bar with the button legend.
-function M.footer(g, legend)
+-- The bottom bar: a secondary rule over footer_bar with the button legend,
+-- and optional right-aligned text (Home puts the kit name there).
+function M.footer(g, legend, right)
   local th = theme()
   M.rect(g, 0, g.h - 17, g.w, 1, th.secondary)
   M.rect(g, 0, g.h - 16, g.w, 16, th.footer_bar)
   M.text(g, legend, 8, g.h - 15, { color = th.text })
+  if right and right ~= "" then
+    M.text(g, right, g.w - 8, g.h - 12, { title = true, color = th.bevel_light, align = "right" })
+  end
 end
 
 -- fit cuts str with "..." until it is at most width logical pixels wide in

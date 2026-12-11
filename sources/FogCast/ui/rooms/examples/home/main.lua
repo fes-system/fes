@@ -13,8 +13,12 @@
 -- and then by maker. A tile is published as a family, so Confirm opens its
 -- core screen.
 --
--- LB/RB switch tabs; the tab used last opens next time. Back leaves to the
--- launcher. GUIDE opens Settings as everywhere.
+-- LB/RB switch tabs; the tab used last opens next time. Up from the top
+-- row reaches the header routes: Settings, plus Library and Systems when
+-- all cores are shown, and Get More with a catalog. While setup is
+-- unfinished (room.setup.unfinished) a Finish setup banner takes the
+-- Continue slot. Back leaves to the launcher. GUIDE opens Settings as
+-- everywhere. The kit name is at the footer's right end.
 
 local retro = require "retro"
 local systems = require "systems"
@@ -39,11 +43,31 @@ local FILTERS = {
   { id = "arcade", label = "Arcade", class = "arcade" },
 }
 local CONTINUE_MAX = 6
+local SYSTEMS_ROOM = "example.computers"
+
+local MENU = { { id = "settings", label = "Settings" } }
+if not room.release_only then
+  MENU = {
+    { id = "library", label = "Library" },
+    { id = "systems", label = "Systems" },
+    { id = "settings", label = "Settings" },
+  }
+end
+if room.has_catalog then
+  table.insert(MENU, #MENU, { id = "catalog", label = "Get More" })
+end
+
+-- The Finish setup banner, while setup is unfinished.
+local banner = room.setup and room.setup.unfinished
 
 local saved = store.get("home", {}) or {}
 local tab = saved.tab == "SYSTEMS" and 2 or 1
 
--- GAMES state. area is "continue", "rail" or "shelf".
+-- Header routes focus, on either tab.
+local in_menu, menu_i = false, 1
+
+-- GAMES state. area is "continue" (the banner while setup is unfinished),
+-- "rail" or "shelf".
 local area = "shelf"
 local filter_i, shelf_i, continue_i = 1, 1, 1
 local page = { games = {}, total = 0, offset = 0, loading = true, err = nil }
@@ -138,7 +162,24 @@ local function publish_game(game)
   destination.set{ kind = "unresolved", label = game.title, status = status, explain = "Confirm to choose where it plays." }
 end
 
+local function publish_menu()
+  local item = MENU[menu_i]
+  if item.id == "library" then
+    destination.set{ kind = "library", label = "Library" }
+  elseif item.id == "systems" then
+    destination.set{ kind = "room", room_id = SYSTEMS_ROOM, label = "Systems" }
+  elseif item.id == "catalog" then
+    destination.set{ kind = "room", room_id = "example.catalog", label = "Get More" }
+  else
+    destination.set{ kind = "action", action = "settings", label = "Settings" }
+  end
+end
+
 local function publish()
+  if in_menu then
+    publish_menu()
+    return
+  end
   if tab == 2 then
     local t = shown[wall_i]
     if in_rail then
@@ -156,6 +197,10 @@ local function publish()
         explain = "Open to browse and play games.",
       }
     end
+    return
+  end
+  if area == "continue" and banner then
+    destination.set{ kind = "action", action = "setup_resume", label = "Finish setup", status = "Setup isn't finished" }
     return
   end
   if area == "continue" then
@@ -225,7 +270,7 @@ local function load_continue()
       end
     end
     continue_i = math.max(1, math.min(continue_i, #continue))
-    if area == "continue" and #continue == 0 then area = "shelf" end
+    if area == "continue" and #continue == 0 and not banner then area = "shelf" end
     publish()
   end)
 end
@@ -324,14 +369,25 @@ local function open_info(game)
   if game and game.id then rooms.open("example.game-info", { game_id = game.id }) end
 end
 
+local function move_menu(dx, dy)
+  if dy > 0 then in_menu = false return true end
+  menu_i = math.max(1, math.min(#MENU, menu_i + dx))
+  return true
+end
+
 local function move_games(dx, dy)
   if area == "continue" then
+    if dy < 0 then in_menu = true return true end
     if dy > 0 then area = "shelf" return true end
-    continue_i = math.max(1, math.min(#continue, continue_i + dx))
+    if not banner then continue_i = math.max(1, math.min(#continue, continue_i + dx)) end
     return true
   end
   if area == "rail" then
     if dx > 0 then area = "shelf" return true end
+    if dy < 0 and filter_i == 1 then
+      if banner or #continue > 0 then area = "continue" else in_menu = true end
+      return true
+    end
     local next_i = math.max(1, math.min(#FILTERS, filter_i + dy))
     if next_i ~= filter_i then
       filter_i, shelf_i = next_i, 1
@@ -358,7 +414,7 @@ local function move_games(dx, dy)
     return true
   end
   if dy < 0 and row == 0 then
-    if #continue > 0 then area = "continue" end
+    if banner or #continue > 0 then area = "continue" else in_menu = true end
     return true
   end
   local next_i = shelf_i + dx + dy * s.cols
@@ -410,6 +466,7 @@ end
 local function move_systems(dx, dy)
   if in_rail then
     if dx > 0 then in_rail = false return true end
+    if dy < 0 and class_i == 1 then in_menu = true return true end
     local next_i = math.max(1, math.min(#CLASSES, class_i + dy))
     if next_i ~= class_i then
       class_i = next_i
@@ -430,7 +487,12 @@ local function move_systems(dx, dy)
     if row[next_col] then wall_i = row[next_col] end
   elseif dy ~= 0 then
     local row = L.rows[it.row + dy]
-    if row then wall_i = row[math.min(#row, it.col + 1)] end
+    if row then
+      wall_i = row[math.min(#row, it.col + 1)]
+    elseif dy < 0 then
+      in_menu = true
+      return true
+    end
   end
   scroll_to_focus(g(), L)
   return true
@@ -451,11 +513,18 @@ function on_input(cmd)
   if cmd == "left" then dx = -1 elseif cmd == "right" then dx = 1
   elseif cmd == "up" then dy = -1 elseif cmd == "down" then dy = 1 end
   if dx ~= 0 or dy ~= 0 then
-    local handled = tab == 2 and move_systems(dx, dy) or move_games(dx, dy)
+    local handled
+    if in_menu then
+      handled = move_menu(dx, dy)
+    elseif tab == 2 then
+      handled = move_systems(dx, dy)
+    else
+      handled = move_games(dx, dy)
+    end
     publish()
     return handled
   end
-  if tab == 1 and cmd == "select" then
+  if tab == 1 and cmd == "select" and not in_menu then
     if area == "shelf" then
       open_info(page.games[shelf_i])
       return true
@@ -475,10 +544,15 @@ end
 local function focus_hit(id, activate)
   local kind, n = string.match(id or "", "^(%a+):(%d+)$")
   n = tonumber(n)
+  if kind ~= "menu" then in_menu = false end
   if kind == "tab" and TABS[n] then
     if not activate then return false end
     if n ~= tab then switch_tab(n - tab) end
     if tab == 1 then area = "rail" else in_rail = true end
+  elseif kind == "menu" and MENU[n] then
+    in_menu, menu_i = true, n
+  elseif kind == "banner" and banner then
+    area = "continue"
   elseif kind == "filter" and FILTERS[n] then
     area = "rail"
     if n ~= filter_i then filter_i, shelf_i = n, 1 load_page(0) end
@@ -521,7 +595,7 @@ local function header(grid)
   retro.rect(grid, 0, 0, grid.w, 20, t.header_bar)
   retro.rect(grid, 0, 20, grid.w, 1, t.secondary)
   retro.text(grid, "FES", 8, 6, { title = true, color = t.highlight })
-  local x = math.floor(grid.w / 2) - 70
+  local x = 52
   for i, name in ipairs(TABS) do
     local w = retro.measure(grid, name, 8, t.title_face) + 12
     if i == tab then
@@ -533,13 +607,38 @@ local function header(grid)
     hit(grid, "tab:" .. i, x - 6, 3, w, 14)
     x = x + w + 12
   end
-  local name = room.kit_name and room.kit_name() or ""
-  if name ~= "" then
-    retro.text(grid, name, grid.w - 8, 6, { title = true, color = t.bevel_light, align = "right" })
+  -- Routes, right-aligned.
+  local rx = grid.w - 8
+  for i = #MENU, 1, -1 do
+    local label = MENU[i].label
+    local w = retro.measure(grid, label, 8, t.body_face)
+    local x0 = rx - w
+    if in_menu and i == menu_i then
+      retro.select_bar(grid, x0 - 4, 3, w + 8, 14)
+      retro.text(grid, label, x0, 3, { color = t.on_accent })
+      retro.focus(grid, x0 - 4, 3, w + 8, 14)
+    else
+      retro.text(grid, label, x0, 3, { color = t.bevel_light })
+    end
+    hit(grid, "menu:" .. i, x0 - 4, 3, w + 8, 14)
+    rx = x0 - 16
   end
 end
 
+local function kit_name()
+  return room.kit_name and room.kit_name() or ""
+end
+
 local function draw_continue(grid)
+  if banner then
+    local w = grid.w - 16
+    retro.bevel(grid, 8, 26, w, 30, { fill = th().label_bar, inset = true })
+    retro.text(grid, "Setup isn't finished.", 14, 30, { color = th().text })
+    retro.text(grid, "Finish setup ▶", 8 + w - 6, 30, { color = th().highlight, align = "right" })
+    hit(grid, "banner:1", 8, 26, w, 30)
+    if area == "continue" and not in_menu then retro.focus(grid, 8, 26, w, 30) end
+    return
+  end
   if #continue == 0 then
     retro.text(grid, "Play something and it appears here.", 8, 30, { color = th().secondary })
     return
@@ -550,7 +649,7 @@ local function draw_continue(grid)
     retro.bevel(grid, x, 26, w, 30, { fill = th().label_bar, inset = true })
     retro.text(grid, c.title or "", x + 4, 30, { color = th().text, max_w = w - 8 })
     hit(grid, "continue:" .. i, x, 26, w, 30)
-    if area == "continue" and i == continue_i then retro.focus(grid, x, 26, w, 30) end
+    if area == "continue" and i == continue_i and not in_menu then retro.focus(grid, x, 26, w, 30) end
     x = x + w + 6
   end
 end
@@ -579,7 +678,7 @@ local function draw_games(grid)
     if i == filter_i then retro.select_bar(grid, 12, y - 2, 104, 16) end
     retro.text(grid, f.label, 18, y, { color = t.on_accent })
     hit(grid, "filter:" .. i, 12, y - 2, 104, 16)
-    if area == "rail" and i == filter_i then retro.focus(grid, 12, y - 2, 104, 16) end
+    if area == "rail" and i == filter_i and not in_menu then retro.focus(grid, 12, y - 2, 104, 16) end
   end
   local s = shelf_geom(grid)
   if page.loading and #page.games == 0 then
@@ -594,7 +693,7 @@ local function draw_games(grid)
     local x, y = s.x + col * (s.cw + s.gap), s.y + row * (s.ch + s.gap)
     retro.cover(grid, game, x, y, s.cw, s.ch, art)
     hit(grid, "cover:" .. i, x, y, s.cw, s.ch)
-    if area == "shelf" and i == shelf_i then retro.focus(grid, x, y, s.cw, s.ch) end
+    if area == "shelf" and i == shelf_i and not in_menu then retro.focus(grid, x, y, s.cw, s.ch) end
   end
   -- Info line: title, year, readiness word and one chip per system.
   local iy = grid.h - 46
@@ -617,7 +716,7 @@ local function draw_games(grid)
     end
   end
   local total = page.total > 0 and string.format("  %d-%d of %d", page.offset + 1, page.offset + #page.games, page.total) or ""
-  footer(grid, "A Play   Y Info   LB/RB Tab   B Back" .. total)
+  footer(grid, "A Play   Y Info   LB/RB Tab   B Back" .. total, kit_name())
 end
 
 local function draw_systems(grid)
@@ -628,7 +727,7 @@ local function draw_systems(grid)
     if i == class_i then retro.select_bar(grid, 12, y - 2, 104, 16) end
     retro.text(grid, c.label .. "  " .. class_count(c.id), 18, y, { color = t.on_accent })
     hit(grid, "class:" .. i, 12, y - 2, 104, 16)
-    if in_rail and i == class_i then retro.focus(grid, 12, y - 2, 104, 16) end
+    if in_rail and i == class_i and not in_menu then retro.focus(grid, 12, y - 2, 104, 16) end
   end
   local L = wall_layout(grid)
   if #shown == 0 then
@@ -668,7 +767,7 @@ local function draw_systems(grid)
         retro.text(grid, badge, x + tw - 4, y + 60, { face = "pixel", color = t.classes.handhelds, align = "right" })
       end
       hit(grid, "tile:" .. i, x, y, tw, TILE_H)
-      if not in_rail and i == wall_i then retro.focus(grid, x, y, tw, TILE_H) end
+      if not in_rail and i == wall_i and not in_menu then retro.focus(grid, x, y, tw, TILE_H) end
     end
   end
   if wall_top > 0 then
@@ -678,7 +777,7 @@ local function draw_systems(grid)
   if last and top + last.y + TILE_H - wall_top > bottom then
     retro.text(grid, "▼", grid.w - 14, bottom - 10, { face = "pixel", color = t.highlight })
   end
-  footer(grid, "A Open   Y Info   LB/RB Tab   B Back")
+  footer(grid, "A Open   Y Info   LB/RB Tab   B Back", kit_name())
 end
 
 function draw()

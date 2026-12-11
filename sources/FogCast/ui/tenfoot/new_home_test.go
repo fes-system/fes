@@ -1,10 +1,12 @@
 package tenfoot
 
 import (
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/ui/rooms"
 	"github.com/fes-system/fes/sources/software/ui/theme"
 )
 
@@ -154,4 +156,59 @@ func TestNewHomeEmptyClassShowsNoGames(t *testing.T) {
 	waitFor(t, app, "empty Handhelds shelf", func(s Snapshot) bool {
 		return roomTextHas(s, "No games here yet.") && !roomTextHas(s, "JETPAC")
 	})
+}
+
+func TestNewHomeHeaderRoutesReachSettings(t *testing.T) {
+	app, _ := startNewHome(t, 1280, 720)
+	waitFor(t, app, "games shelf", func(s Snapshot) bool { return roomTextHas(s, "Manic Miner") && roomTextHas(s, "Settings") })
+	// Up from the shelf reaches Continue, then the header routes.
+	app.HandleCommand(CmdUp, time.Now())
+	app.HandleCommand(CmdUp, time.Now())
+	snap := waitFor(t, app, "Settings route", func(s Snapshot) bool { return s.Room.Destination.LauncherAction == "settings" })
+	app.HandleCommand(CmdDown, time.Now())
+	waitFor(t, app, "back to Continue", func(s Snapshot) bool { return s.Room.Destination.Kicker == "Continue" })
+
+	// A pointer click on Settings opens it.
+	clickRoomHit(t, app, snap, "menu:1")
+	waitFor(t, app, "Settings open", func(s Snapshot) bool { return s.Settings.Open })
+}
+
+func TestNewHomeShowsFinishSetupAfterSkip(t *testing.T) {
+	dir := t.TempDir()
+	host := newRoomHost(t)
+	app := newTestApp(NewClient(host.server.URL, host.server.Client()), 1280, 720, 50)
+	app.SetPrefsPath(filepath.Join(dir, "tenfoot.json"))
+	app.SetRooms(rooms.NewIndex(rooms.Examples()), t.TempDir())
+	app.SetHomeRooms(true)
+	app.SetHomeRoom("example.home")
+	app.SetKitLocal(&fakeLocalCores{cores: homeFixtureCores()}, &fakePadFeed{})
+	app.SetFirstRun(true)
+	app.Start(t.Context())
+	t.Cleanup(app.Stop)
+
+	waitRoom(t, app, "example.welcome")
+	app.HandleCommand(CmdRight, time.Now())
+	waitFor(t, app, "Skip focused", func(s Snapshot) bool { return s.Room.Destination.LauncherAction == "setup_skip" })
+	app.HandleCommand(CmdSelect, time.Now())
+	waitFor(t, app, "new Home with the banner", func(s Snapshot) bool {
+		return s.Room.ID == "example.home" && roomTextHas(s, "Setup isn't finished.")
+	})
+	app.HandleCommand(CmdUp, time.Now())
+	waitFor(t, app, "banner focused", func(s Snapshot) bool { return s.Room.Destination.LauncherAction == "setup_resume" })
+	app.HandleCommand(CmdSelect, time.Now())
+	waitRoom(t, app, "example.setup-controllers")
+}
+
+func TestNewHomeAllCoresAddsLibraryAndSystems(t *testing.T) {
+	host := newRoomHost(t)
+	host.games = newHomeGames()
+	app := startHomeLoungeOn(t, host, t.TempDir(), &fakeLocalCores{cores: homeFixtureCores()}, 1280, 720, true)
+	app.mu.Lock()
+	app.openRoomLocked("example.home")
+	app.mu.Unlock()
+	snap := waitFor(t, app, "routes", func(s Snapshot) bool {
+		return s.Room.ID == "example.home" && roomTextHas(s, "Library") && roomTextHas(s, "Systems") && roomTextHas(s, "Settings")
+	})
+	clickRoomHit(t, app, snap, "menu:2")
+	waitRoom(t, app, "example.computers")
 }
