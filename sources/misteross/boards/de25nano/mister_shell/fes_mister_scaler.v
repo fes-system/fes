@@ -234,7 +234,7 @@ module fes_mister_scaler #(
                 end else if (v_next > top && v_next < top + pic_h) begin
                     if (sub_y == scale - 4'd1) begin
                         sub_y <= 4'd0;
-                        row_base <= row_base + src_w[ADDR_BITS-1:0];
+                        row_base <= row_base + {{(ADDR_BITS-12){1'b0}}, src_w};
                     end else sub_y <= sub_y + 4'd1;
                 end
             end
@@ -250,7 +250,7 @@ module fes_mister_scaler #(
             end else begin
                 acc <= acc + src_w;
             end
-            raddr <= row_base + col[ADDR_BITS-1:0];
+            raddr <= row_base + {{(ADDR_BITS-12){1'b0}}, col};
 
             pic_pipe <= {pic_pipe[1:0], in_rows && in_cols};
             de_pipe <= {de_pipe[1:0], h < H_ACTIVE && v < V_ACTIVE};
