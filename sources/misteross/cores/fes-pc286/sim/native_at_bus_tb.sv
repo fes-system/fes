@@ -16,6 +16,7 @@ module native_at_bus_tb;
     wire [7:0] inta_vector, debug_byte;
     wire [15:0] debug_port;
     wire debug_valid, speaker;
+    wire key_event_accept;
     localparam int DOS_SECTORS = 720, KERNEL_BYTES = 43863;
     logic dos;
     logic [7:0] ram [0:(1 << 20)-1];
@@ -57,7 +58,8 @@ module native_at_bus_tb;
         .dma_ack_done(1'b0), .dma_ack_rdata(8'd0), .device_irq(16'd0),
         .vga_done(1'b0), .vga_rdata(16'd0), .sound_rdata(8'd0),
         .debug_valid(debug_valid), .debug_port(debug_port), .debug_byte(debug_byte),
-        .key_event_valid(1'b0), .key_event_code(8'd0), .key_event_press(1'b0),
+        .key_event_valid(key_event_valid), .key_event_code(key_event_code), .key_event_press(key_event_press),
+        .key_event_accept(key_event_accept),
         .mouse_valid(1'b0), .mouse_dx(8'sd0), .mouse_dy(8'sd0), .mouse_buttons(2'd0),
         .base_kib(16'd640), .extended_kib(dos ? 16'd0 : 16'd3072), .above16m_64k(16'd0),
         .sb_base_high(8'd0), .sb_irq(8'd0), .sb_dma(8'd0), .ems_pages(8'd0),
@@ -81,16 +83,21 @@ module native_at_bus_tb;
     int unsigned disk_reads, pio_words;
     logic saw_reset_alias, speaker_last;
     logic vbr_checked, kernel_checked, dos_file_seen, dos_done;
-    int unsigned dos_prompt_reads, dos_timer_interrupts;
+    int unsigned dos_prompt_reads, dos_timer_interrupts, dos_keyboard_interrupts, kbc_reads;
     logic [23:0] prompt_tail;
     string console;
     localparam logic [31:0] DOS_PROMPT = 32'h413a5c3e; // A:\>
     localparam string DOS_FILE_TEXT = "FES PC/XT DOS boot\r\n";
-    localparam logic [15:0] TYPE_KEYS [15] = '{
-        16'h1454,16'h1559,16'h1950,16'h1245,16'h3920, // TYPE + space
-        16'h2146,16'h1245,16'h1f53,16'h2d58,16'h1454,16'h342e, // FESXT.
-        16'h1454,16'h2d58,16'h1454,16'h1c0d // TXT + Enter
+    localparam logic [7:0] TYPE_KEYS [15] = '{
+        8'h17, 8'h1c, 8'h13, 8'h08, 8'h2c, // type + space
+        8'h09, 8'h08, 8'h16, 8'h1b, 8'h17, 8'h37, // fesxt.
+        8'h17, 8'h1b, 8'h17, 8'h28 // txt + Enter
     };
+    localparam int KEY_EVENTS = 2 * $size(TYPE_KEYS);
+    int unsigned key_events_sent;
+    wire key_event_valid = dos && dos_prompt_reads != 0 && key_events_sent < KEY_EVENTS;
+    wire key_event_press = !key_events_sent[0];
+    wire [7:0] key_event_code = key_events_sent < KEY_EVENTS ? TYPE_KEYS[key_events_sent[4:1]] : 8'd0;
 
     always @(posedge clk) begin
         disk_rvalid <= !reset && disk_valid;
@@ -115,10 +122,14 @@ module native_at_bus_tb;
             dos_done <= 0;
             dos_prompt_reads <= 0;
             dos_timer_interrupts <= 0;
+            dos_keyboard_interrupts <= 0;
+            key_events_sent <= 0;
+            kbc_reads <= 0;
             prompt_tail <= 0;
             console <= "";
         end else begin
             fabric_clocks <= fabric_clocks + 1;
+            if (key_event_valid && key_event_accept) key_events_sent <= key_events_sent + 1;
             assert (!unsupported) else $fatal(1, "unsupported guest instruction at %04h:%04h",
                                               bus.cpu.cpu.cs, bus.cpu.cpu.ip);
             if (mem_valid) begin
@@ -133,9 +144,10 @@ module native_at_bus_tb;
                 if (!dos && irq_requests == 1)
                     assert (inta_vector == 8) else $fatal(1, "wrong vector on second INTA");
                 if (dos && irq_requests[0]) begin
-                    assert (inta_vector == 8 || inta_vector == 15)
+                    assert (inta_vector == 8 || inta_vector == 9 || inta_vector == 15)
                         else $fatal(1, "unexpected DOS interrupt vector %02h", inta_vector);
                     if (inta_vector == 8) dos_timer_interrupts <= dos_timer_interrupts + 1;
+                    if (inta_vector == 9) dos_keyboard_interrupts <= dos_keyboard_interrupts + 1;
                 end
             end
             if (at.cycle_access && at.cycle_inta) irq_cycles <= irq_cycles + 1;
@@ -171,6 +183,8 @@ module native_at_bus_tb;
                 pio_words <= pio_words + 1;
             end
             if (dos) begin
+                if (at.cycle_access && at.select_kbc && at.port == 16'h60 && !at.cycle_write)
+                    kbc_reads <= kbc_reads + 1;
                 if (!vbr_checked && bus.cpu.cpu.cs == 16'h0000 && bus.cpu.cpu.ip == 16'h7c00) begin
                     assert (disk_reads == 64 && pio_words == 256) else $fatal(1, "VBR entered before one ATA sector");
                     for (int i = 0; i < 512; i++)
@@ -199,11 +213,6 @@ module native_at_bus_tb;
                         if (dos_prompt_reads == 0) begin
                             assert (kernel_checked && ram[20'h41a] == 8'h1e && ram[20'h41c] == 8'h1e)
                                 else $fatal(1, "unexpected first DOS prompt state");
-                            for (int i = 0; i < 15; i++) begin
-                                ram[32'h41e + 2 * i] <= TYPE_KEYS[i][7:0];
-                                ram[32'h41f + 2 * i] <= TYPE_KEYS[i][15:8];
-                            end
-                            ram[20'h41c] <= 8'h3c;
                             dos_prompt_reads <= disk_reads;
                         end else begin
                             assert (disk_reads > dos_prompt_reads && dos_file_seen)
@@ -248,22 +257,24 @@ module native_at_bus_tb;
         repeat (8) @(negedge clk);
         reset = 0;
         if (dos) begin
-            for (int i = 0; i < 500_000_000 && !dos_done; i++) begin
+            for (int i = 0; i < 500_000_000 && !(dos_done && kbc_reads == KEY_EVENTS); i++) begin
                 @(negedge clk);
                 if (halted && !bus.cpu.cpu.flags[9]) break;
                 if (i != 0 && i % 25_000_000 == 0) begin
                     int tail_start;
                     tail_start = console.len() > 160 ? console.len() - 160 : 0;
-                    $display("PC286 AT FreeDOS: clock=%0d CS:IP=%04h:%04h disk beats=%0d IRQ0=%0d BDA ticks=%08h console tail=%s",
-                             i, bus.cpu.cpu.cs, bus.cpu.cpu.ip, disk_reads, dos_timer_interrupts,
+                    $display("PC286 AT FreeDOS: clock=%0d CS:IP=%04h:%04h disk beats=%0d IRQ0=%0d IRQ1=%0d BDA ticks=%08h console tail=%s",
+                             i, bus.cpu.cpu.cs, bus.cpu.cpu.ip, disk_reads, dos_timer_interrupts, dos_keyboard_interrupts,
                              {ram[20'h46f], ram[20'h46e], ram[20'h46d], ram[20'h46c]},
                              console.substr(tail_start, console.len() - 1));
                 end
             end
-            assert (dos_done && dos_timer_interrupts > 0 && irq_cycles == irq_requests)
+            assert (dos_done && dos_timer_interrupts > 0 && irq_cycles == irq_requests &&
+                    key_events_sent == KEY_EVENTS && dos_keyboard_interrupts == KEY_EVENTS && kbc_reads == KEY_EVENTS)
                 else $fatal(1, "AT FreeDOS stopped at %04h:%04h, disk beats=%0d, console=%s",
                             bus.cpu.cpu.cs, bus.cpu.cpu.ip, disk_reads, console);
-            $display("PC286 AT FreeDOS: TYPE FESXT.TXT read through ATA and returned to the prompt");
+            $display("PC286 AT FreeDOS: TYPE FESXT.TXT entered through the 8042 (%0d IRQ1s), read through ATA and returned to the prompt",
+                     dos_keyboard_interrupts);
             $finish;
         end else begin
             for (int i = 0; i < 300_000 && !(debug_count == 6 && halted); i++)

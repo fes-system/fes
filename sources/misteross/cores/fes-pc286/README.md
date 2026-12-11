@@ -93,10 +93,12 @@ and BIOS Data Area. It presents the pinned 360 KiB FreeDOS image as BIOS
 drive A. Its read-only INT 13h service converts the image's CHS requests to
 LBA and reads the requested sectors through the ATA RTL using 16-bit PIO.
 The bench checks the VBR and all 43,863 bytes of `KERNEL.SYS` as each
-starts executing. It queues `TYPE FESXT.TXT` at the FreeCOM prompt and
-checks the file contents, the additional ATA reads and the return to
-the prompt. The simulation maps the image directly into the ATA backing
-store and supplies input through the BIOS keyboard ring.
+starts executing. At the FreeCOM prompt it sends key presses and releases
+to the AT keyboard controller. The guest BIOS handles IRQ1, translates
+unshifted US keys and fills the BIOS keyboard ring. The bench checks all
+30 interrupts for `TYPE FESXT.TXT`, the file contents, the additional ATA
+reads and the return to the prompt. The simulation maps the image directly
+into the ATA backing store.
 
 ## FreeDOS and the diagnostic game fixture
 

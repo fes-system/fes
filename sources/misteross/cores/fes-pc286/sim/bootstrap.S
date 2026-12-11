@@ -221,7 +221,7 @@ equipment_list:
 
 .org 0x500, 0xf4
 keyboard:
-    /* A fixture-fed BIOS keyboard ring, not an 8042 or asynchronous IRQ. */
+    /* INT 16h reads the BIOS keyboard ring. */
     pushw %bp
     movw %sp, %bp
     pushw %bx
@@ -241,7 +241,16 @@ keyboard:
 .Lkeyboard_read:
     movw 0x1a, %bx
     cmpw 0x1c, %bx
+.ifdef PC286_ATA_DOS
+    jne .Lkeyboard_key_ready
+    sti
+    hlt
+    cli
+    jmp .Lkeyboard_read
+.Lkeyboard_key_ready:
+.else
     je .Lkeyboard_read
+.endif
     movw (%bx), %ax
     addw $2, %bx
     cmpw $0x3e, %bx
@@ -393,7 +402,11 @@ boot:
     movb $0x01, %al
     outb %al, $0x21
     outb %al, $0xa1
-    movb $0xfe, %al       /* Only IRQ0 is wired in this fixture. */
+.ifdef PC286_ATA_DOS
+    movb $0xfc, %al       /* PIT IRQ0 and keyboard IRQ1. */
+.else
+    movb $0xfe, %al       /* Only IRQ0 is wired in the C++ fixture. */
+.endif
     outb %al, $0x21
     movb $0xff, %al
     outb %al, $0xa1
@@ -518,6 +531,7 @@ ata_bios_init:
     movw $128, %cx
     rep stosw
     ata_vector 0x08, timer_irq
+    ata_vector 0x09, keyboard_irq
     ata_vector 0x0f, default_iret
     ata_vector 0x10, tty
     ata_vector 0x11, equipment_list
@@ -537,6 +551,10 @@ ata_bios_init:
     movw $0x3d4, 0x463
     movw $0x0058, 0x46c
     movw $0x000c, 0x46e
+    movb $0x60, %al
+    outb %al, $0x64
+    movb $0x65, %al       /* Translate to set 1, IRQ1 enabled, aux disabled. */
+    outb %al, $0x60
     movw $0x3f6, %dx
     movb $2, %al
     outb %al, %dx
@@ -609,6 +627,54 @@ ata_floppy_transfer:
     jmp .Ldisk_error
 
 .include "ata_pio_read.inc"
+
+keyboard_irq:
+    pushw %ax
+    pushw %bx
+    pushw %di
+    pushw %ds
+    movw $0x40, %ax
+    movw %ax, %ds
+    inb $0x60, %al
+    cmpb $(keyboard_chars_end - keyboard_chars), %al
+    jae .Lkeyboard_eoi
+    movb %al, %ah
+    xorw %bx, %bx
+    movb %al, %bl
+    movb %cs:(keyboard_chars - rom_start)(%bx), %al
+    testb %al, %al
+    jz .Lkeyboard_eoi
+    movw 0x1c, %bx
+    leaw 2(%bx), %di
+    cmpw $0x3e, %di
+    jb .Lkeyboard_slot
+    movw $0x1e, %di
+.Lkeyboard_slot:
+    cmpw 0x1a, %di
+    je .Lkeyboard_eoi
+    movw %ax, (%bx)
+    movw %di, 0x1c
+.Lkeyboard_eoi:
+    movb $0x20, %al
+    outb %al, $0x20
+    popw %ds
+    popw %di
+    popw %bx
+    popw %ax
+    iret
+
+/* BIOS ASCII for unshifted US set-1 make codes used at the DOS prompt. */
+keyboard_chars:
+    .byte 0, 27
+    .ascii "1234567890-="
+    .byte 8, 9
+    .ascii "qwertyuiop[]"
+    .byte 13, 0
+    .ascii "asdfghjkl;'`"
+    .byte 0, 92
+    .ascii "zxcvbnm,./"
+    .byte 0, '*', 0, ' '
+keyboard_chars_end:
 .endif
 
 .org 0xfff0, 0xf4
