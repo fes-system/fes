@@ -275,6 +275,10 @@ func (a *App) handleSettingsRowLocked(cmd Command, id string) {
 		if cmd == CmdSelect {
 			a.removeUnusedMediaLocked()
 		}
+	case "storage-expand":
+		if cmd == CmdSelect {
+			a.expandDataPartitionLocked()
+		}
 	case "bt-pair":
 		if cmd == CmdSelect {
 			a.toggleSettingsBluetoothPairingLocked()

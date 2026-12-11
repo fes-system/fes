@@ -2,8 +2,11 @@ package fogcast
 
 import (
 	"context"
+	"errors"
 
 	"github.com/fes-system/fes/sources/software/catalog"
+	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/appliancedata"
 	"github.com/fes-system/fes/sources/software/protocol"
 )
 
@@ -12,12 +15,28 @@ type libraryStorageCatalog interface {
 	RemoveUnusedMedia(context.Context) (catalog.UnusedMediaCleanup, error)
 }
 
+// DataPartitionExpander inspects and expands or creates the appliance data
+// partition (FESDATA3) on kit hosts.
+type DataPartitionExpander interface {
+	InspectDataPartition(context.Context) (hostclient.DataPartitionStatus, error)
+	ExpandDataPartition(context.Context) (hostclient.DataPartitionExpandResult, error)
+}
+
+// SetDataPartitionExpander configures optional data-partition inspection and
+// expansion on a kit host.
+func (s *Service) SetDataPartitionExpander(expander DataPartitionExpander) {
+	if s != nil {
+		s.dataExpander = expander
+	}
+}
+
 // LibraryStorage is the library's stored media and the space left on the
 // volume that holds the catalog. Disk figures are zero when unknown.
 type LibraryStorage struct {
 	catalog.MediaStorage
-	DiskFreeBytes  int64 `json:"disk_free_bytes"`
-	DiskTotalBytes int64 `json:"disk_total_bytes"`
+	DiskFreeBytes  int64                           `json:"disk_free_bytes"`
+	DiskTotalBytes int64                           `json:"disk_total_bytes"`
+	DataPartition  *hostclient.DataPartitionStatus `json:"data_partition,omitempty"`
 }
 
 // UnusedMediaCleanup is what a cleanup removed and the storage after it.
@@ -45,7 +64,54 @@ func (s *Service) LibraryStorage(ctx context.Context) (LibraryStorage, error) {
 	if err != nil {
 		return LibraryStorage{}, mapCoreMediaError(err)
 	}
-	return s.withDisk(media), nil
+	storage := s.withDisk(media)
+	if s.dataExpander != nil {
+		if dp, dpErr := s.dataExpander.InspectDataPartition(ctx); dpErr == nil && dp.Available {
+			storage.DataPartition = &dp
+		}
+	}
+	return storage, nil
+}
+
+// ExpandDataPartition expands or creates the appliance data partition under
+// lifecycle admission so it never races a game launch or session edit.
+func (s *Service) ExpandDataPartition(ctx context.Context) (hostclient.DataPartitionExpandResult, error) {
+	if s.dataExpander == nil {
+		return hostclient.DataPartitionExpandResult{}, canonicalError(protocol.CodeUnsupportedOperation, nil)
+	}
+	release, err := s.acquireLifecycle(ctx)
+	if err != nil {
+		return hostclient.DataPartitionExpandResult{}, err
+	}
+	defer release()
+
+	result, err := s.dataExpander.ExpandDataPartition(ctx)
+	if err != nil {
+		if errors.Is(err, appliancedata.ErrExpandBlocked) || errors.Is(err, appliancedata.ErrNothingToExpand) {
+			return hostclient.DataPartitionExpandResult{}, canonicalError(protocol.CodeBusy, err)
+		}
+		return hostclient.DataPartitionExpandResult{}, canonicalError(protocol.CodeInternal, safeContextError(err))
+	}
+
+	if store, ok := s.catalog.(libraryStorageCatalog); ok {
+		if media, merr := store.MediaStorage(ctx); merr == nil {
+			withDisk := s.withDisk(media)
+			result.Storage.MediaObjects = withDisk.MediaObjects
+			result.Storage.MediaBytes = withDisk.MediaBytes
+			result.Storage.UnusedObjects = withDisk.UnusedObjects
+			result.Storage.UnusedBytes = withDisk.UnusedBytes
+			result.Storage.CatalogBytes = withDisk.CatalogBytes
+			result.Storage.FreeBytes = withDisk.FreeBytes
+			result.Storage.DiskFreeBytes = withDisk.DiskFreeBytes
+			result.Storage.DiskTotalBytes = withDisk.DiskTotalBytes
+		}
+	}
+	if result.Storage.DataPartition == nil {
+		if dp, dpErr := s.dataExpander.InspectDataPartition(ctx); dpErr == nil && dp.Available {
+			result.Storage.DataPartition = &dp
+		}
+	}
+	return result, nil
 }
 
 // RemoveUnusedMedia deletes media no title uses. It holds lifecycle

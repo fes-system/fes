@@ -325,6 +325,9 @@ func main() {
 			} else if !errors.Is(ext4Err, ext4.ErrPartitionNotFound) {
 				fmt.Printf("FES_NATIVE_FESDATA3_WARN err=%v\n", ext4Err)
 			}
+			if fesData3Writable && (ext4Err == nil || errors.Is(ext4Err, ext4.ErrPartitionNotFound)) {
+				programStorageCtrl = newProgramStorageController(programBlockMetrics, writableVol, ext4Vol)
+			}
 		}
 	} else {
 		volume, err = fat.Mount(programBlockMetrics)

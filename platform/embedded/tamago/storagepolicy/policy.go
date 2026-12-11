@@ -624,6 +624,33 @@ func (v *Volume) Flush() error {
 	return err
 }
 
+// RefreshMBR re-reads the MBR on a ModeAppliance volume after an authorized
+// data-partition update (such as expanding or creating FESDATA3), verifying that
+// the card identity, FAT32 partition geometry, and boot sector are unchanged.
+func (v *Volume) RefreshMBR(ctx context.Context) error {
+	if v == nil || ctx == nil || v.device == nil || v.Volume == nil {
+		return fmt.Errorf("storage policy: missing checked volume")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if v.mode != ModeAppliance {
+		return fmt.Errorf("storage policy: MBR refresh only permitted in appliance mode")
+	}
+	if v.device.Identity() != v.identity || v.device.SectorCount() != v.sectors {
+		return fmt.Errorf("storage policy: card changed")
+	}
+	_, mbr, boot, first, count, err := partitionAppliance(v.device, v.sectors, v.appliance)
+	if err != nil {
+		return err
+	}
+	if first != v.partFirst || count != v.partCount || !bytes.Equal(boot, v.boot) || !bytes.Equal(mbr[:446], v.mbr[:446]) {
+		return fmt.Errorf("storage policy: FAT32 boot geometry changed during MBR refresh")
+	}
+	v.mbr = mbr
+	return nil
+}
+
 // Check rechecks boot metadata and protected recovery files without mutation.
 func (v *Volume) Check(ctx context.Context) error {
 	if v == nil || ctx == nil || v.device == nil || v.Volume == nil {

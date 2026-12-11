@@ -182,6 +182,10 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		serialPlatform.EnableBootSwitch()
 	}
 	var targetOpts nativefabric.TargetServiceOptions
+	if programStorageCtrl != nil {
+		programStorageCtrl.setRuntime(programService, lease)
+		targetOpts.StorageExpander = programStorageCtrl
+	}
 	if programWritableVol != nil {
 		bootSwitch := newProgramBootSwitcher(programWritableVol, lease, programService, initialBootCfg, initialBootSrc, initialBootErr)
 		targetOpts.BootSwitch = bootSwitch
@@ -219,6 +223,9 @@ func serveProgramTenfoot(loader *nativefabric.ProgramLoader, store *packagestore
 		}
 	}
 	nativeProgramBackend.SetStagedSourceError(startup.StagedError)
+	if programStorageCtrl != nil {
+		nativeProgramBackend.SetStorageHandler(programStorageCtrl)
+	}
 	if err := publishNetwork(); err != nil {
 		panic(err)
 	}

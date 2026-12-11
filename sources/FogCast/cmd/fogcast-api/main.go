@@ -21,6 +21,7 @@ import (
 	"github.com/fes-system/fes/sources/software/catalog"
 	"github.com/fes-system/fes/sources/software/fogcast"
 	"github.com/fes-system/fes/sources/software/host"
+	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/internal/appliancedata"
 	"github.com/fes-system/fes/sources/software/internal/hostapi"
 	"github.com/fes-system/fes/sources/software/internal/kithost"
@@ -616,6 +617,11 @@ func runWithComposer(ctx context.Context, args []string, stdout, stderr io.Write
 		fmt.Fprintln(stderr, "fogcast-api: service load failed")
 		return 1
 	}
+	if *kitMode {
+		if setter, ok := fogcastService.(interface{ SetDataPartitionExpander(fogcast.DataPartitionExpander) }); ok {
+			setter.SetDataPartitionExpander(kitDataPartitionExpander{indexPath: paths.Index})
+		}
+	}
 	closers = append(closers, runCloser{label: "service cleanup", close: fogcastService.Close})
 	watchCtx, watchCancel := context.WithCancel(ctx)
 	watchDone := make(chan struct{})
@@ -821,4 +827,49 @@ func normalizeListenAddress(address string) (string, error) {
 		return "", errors.New("listen address is not loopback")
 	}
 	return net.JoinHostPort(ip.String(), port), nil
+}
+
+type kitDataPartitionExpander struct {
+	indexPath string
+}
+
+func dataPartitionStatusToClient(st appliancedata.DataPartitionStatus) hostclient.DataPartitionStatus {
+	return hostclient.DataPartitionStatus{
+		Available:       st.Available,
+		Action:          st.Action,
+		CanExpand:       st.CanExpand,
+		BlockedReason:   st.BlockedReason,
+		Reason:          st.Reason,
+		PartitionIndex:  st.PartitionIndex,
+		CurrentBytes:    st.CurrentBytes,
+		TargetBytes:     st.TargetBytes,
+		DiskBytes:       st.DiskBytes,
+		ExpandableBytes: st.ExpandableBytes,
+		DiskFreeBytes:   st.DiskFreeBytes,
+		DiskTotalBytes:  st.DiskTotalBytes,
+	}
+}
+
+func (k kitDataPartitionExpander) InspectDataPartition(context.Context) (hostclient.DataPartitionStatus, error) {
+	st, err := appliancedata.InspectDataPartition(appliancedata.ExpandConfig{})
+	if err != nil {
+		return hostclient.DataPartitionStatus{}, err
+	}
+	return dataPartitionStatusToClient(st), nil
+}
+
+func (k kitDataPartitionExpander) ExpandDataPartition(context.Context) (hostclient.DataPartitionExpandResult, error) {
+	res, err := appliancedata.ExpandDataPartition(appliancedata.ExpandConfig{})
+	if err != nil {
+		return hostclient.DataPartitionExpandResult{}, err
+	}
+	dp := dataPartitionStatusToClient(res.Status)
+	rebootRequired := res.Action == "create" && !strings.HasPrefix(filepath.Clean(k.indexPath), appliancedata.DefaultMountPoint+string(filepath.Separator))
+	return hostclient.DataPartitionExpandResult{
+		Action:         res.Action,
+		RebootRequired: rebootRequired,
+		Storage: hostclient.LibraryStorage{
+			DataPartition: &dp,
+		},
+	}, nil
 }

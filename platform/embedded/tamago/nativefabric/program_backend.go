@@ -54,6 +54,7 @@ type ProgramBackend struct {
 	catalogBytes  int
 	stagedError   error
 	c64Disks      *ProgramC64DiskSet
+	storage       ProgramStorageHandler
 	pendingMu     sync.Mutex
 	pendingLaunch *pendingMenuLaunch
 }
@@ -177,6 +178,9 @@ func (b *ProgramBackend) RoundTrip(r *http.Request) (*http.Response, error) {
 		return response, err
 	}
 	if response, handled, err := b.stagedCatalogRequest(r); handled {
+		return response, err
+	}
+	if response, handled, err := b.storageRequest(r); handled {
 		return response, err
 	}
 	if r.Method == "GET" {

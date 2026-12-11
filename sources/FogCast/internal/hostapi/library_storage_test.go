@@ -12,8 +12,33 @@ import (
 
 	"github.com/fes-system/fes/sources/software/catalog"
 	"github.com/fes-system/fes/sources/software/fogcast"
+	"github.com/fes-system/fes/sources/software/hostclient"
 	"github.com/fes-system/fes/sources/software/internal/hostapi"
 )
+
+type stubDataPartitionExpander struct {
+	status hostclient.DataPartitionStatus
+	calls  int
+}
+
+func (s *stubDataPartitionExpander) InspectDataPartition(context.Context) (hostclient.DataPartitionStatus, error) {
+	return s.status, nil
+}
+
+func (s *stubDataPartitionExpander) ExpandDataPartition(context.Context) (hostclient.DataPartitionExpandResult, error) {
+	s.calls++
+	action := s.status.Action
+	s.status.Action = "none"
+	s.status.CanExpand = false
+	s.status.CurrentBytes = s.status.TargetBytes
+	s.status.ExpandableBytes = 0
+	return hostclient.DataPartitionExpandResult{
+		Action: action,
+		Storage: hostclient.LibraryStorage{
+			DataPartition: &s.status,
+		},
+	}, nil
+}
 
 // The storage routes run against the real catalog and are not served by the
 // paired-kit or library-source listeners.
@@ -63,13 +88,48 @@ func TestLibraryStorageAPI(t *testing.T) {
 	if result.DeletedObjects != 1 || result.Storage.MediaObjects != 1 || result.Storage.UnusedObjects != 0 {
 		t.Fatalf("cleanup: %+v", result)
 	}
+	// Without a DataPartitionExpander attached, POST expand returns 400 UNSUPPORTED_OPERATION.
+	if w := call(http.MethodPost, "/api/v1/library/storage/expand"); w.Code != http.StatusBadRequest {
+		t.Fatalf("POST expand without expander: %d %s", w.Code, w.Body.String())
+	}
+	service.SetDataPartitionExpander(&stubDataPartitionExpander{
+		status: hostclient.DataPartitionStatus{
+			Available:       true,
+			Action:          "expand",
+			CanExpand:       true,
+			PartitionIndex:  3,
+			CurrentBytes:    8 << 30,
+			TargetBytes:     64 << 30,
+			DiskBytes:       64 << 30,
+			ExpandableBytes: 56 << 30,
+		},
+	})
+	w = call(http.MethodGet, "/api/v1/library/storage")
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &usage) != nil {
+		t.Fatalf("GET with expander: %d %s", w.Code, w.Body.String())
+	}
+	if usage.DataPartition == nil || !usage.DataPartition.CanExpand || usage.DataPartition.Action != "expand" {
+		t.Fatalf("expected expandable DataPartition in GET, got %+v", usage.DataPartition)
+	}
+	w = call(http.MethodPost, "/api/v1/library/storage/expand")
+	var expandRes hostclient.DataPartitionExpandResult
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &expandRes) != nil {
+		t.Fatalf("POST expand: %d %s", w.Code, w.Body.String())
+	}
+	if expandRes.Action != "expand" || expandRes.Storage.DataPartition == nil || expandRes.Storage.DataPartition.CanExpand {
+		t.Fatalf("unexpected expand response: %+v", expandRes)
+	}
 	restrictedService := &librarySourceConfigService{fakeService: fakeService{connection: fogcast.TargetConnection{TargetID: launcherID}}}
 	paired, err := hostapi.NewLauncherHandler(hostapi.New(restrictedService), hostapi.LauncherConfig{Token: launcherToken, TargetID: launcherID})
 	if err != nil {
 		t.Fatal(err)
 	}
 	source := hostapi.NewLibrarySourceHandler(&cassetteSource{}, launcherToken)
-	for _, tc := range []struct{ method, path string }{{http.MethodGet, "/api/v1/library/storage"}, {http.MethodPost, "/api/v1/library/storage/unused-media/cleanup"}} {
+	for _, tc := range []struct{ method, path string }{
+		{http.MethodGet, "/api/v1/library/storage"},
+		{http.MethodPost, "/api/v1/library/storage/unused-media/cleanup"},
+		{http.MethodPost, "/api/v1/library/storage/expand"},
+	} {
 		for name, handler := range map[string]http.Handler{"paired": paired, "source": source} {
 			w := kitCall(handler, tc.method, tc.path, launcherToken, launcherID, "")
 			if w.Code != http.StatusNotFound && w.Code != http.StatusMethodNotAllowed {
