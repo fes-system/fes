@@ -174,7 +174,7 @@ python3 -m unittest -v boards.de25nano.pcp5.test_boot
 
 Executable fits default to the bring-up profile. Use `--clock performance`
 for the 111.904762 MHz target, `--clock c46`, `c47` or `c48` for the
-68.115942, 66.666667 or 65.277778 MHz rungs (c46 is the package clock), or
+68.115942, 66.666667 or 65.277778 MHz rungs (c47 is the package clock), or
 `--clock target100` for the 101.075269 MHz candidate. Every
 profile faster than bring-up selects the high-clock RTL (`PCP5_HIGH_CLOCK`:
 registered U/V decode and AT fetch translation) and the video mailboxes,
@@ -186,7 +186,7 @@ dual-clock M20K. Each
 profile's PLL keeps the VCO (M=188, N=3) and the audio divider (C1=255),
 and its generated reset parent is reviewed and pinned with
 `fit_shell.py --observe-clock-parent`. The fes.pcp5 package uses
-`clocks.PACKAGE_PROFILE` (c46); target100 is not a timing-closure claim. The bring-up profile
+`clocks.PACKAGE_PROFILE` (c47); target100 is not a timing-closure claim. The bring-up profile
 selects the 61.437908 MHz machine PLL in both the FPGA and the whole-board
 simulator. VGA needs two machine cycles for each 28.322 MHz dot, so its current
 minimum is 56.644 MHz. Both profiles retain the HDMI pixel clock and I²S master
