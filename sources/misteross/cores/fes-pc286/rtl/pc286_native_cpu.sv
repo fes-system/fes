@@ -30,14 +30,14 @@ module pc286_native_cpu #(
     );
     assign cpu_tick = enable && !reset;
     assign target_valid = !reset && phase == TC && !response_valid;
-    assign cycle_complete = cpu_tick && phase == TC && ready;
-
     always_ff @(posedge clk) begin
         if (reset) begin
             response_valid <= 0;
             response_data <= 0;
         end else begin
             if (response_arriving) response_data <= target_rdata;
+            // Wait for the core to consume READY. It holds the vector
+            // acknowledge for a second Tc even if the device replies early.
             if (cycle_complete) response_valid <= 0;
             else if (response_arriving) response_valid <= 1;
         end
@@ -50,7 +50,8 @@ module pc286_native_cpu #(
         .replay_cx(16'd0), .replay_flags(16'd0), .replay_al(8'd0),
         .ready(ready), .rdata(response_valid ? response_data : target_rdata),
         .phase(phase), .status(status), .address(address), .lanes(lanes),
-        .wdata(wdata), .halted(halted), .unsupported(unsupported),
+        .wdata(wdata), .cycle_complete(cycle_complete),
+        .halted(halted), .unsupported(unsupported),
         .al(), .cx(), .cs(), .ip(), .flags()
     );
     /* verilator lint_on PINCONNECTEMPTY */

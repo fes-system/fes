@@ -16,6 +16,7 @@ module fes_286 (
     output wire [23:0] address,
     output wire [1:0]  lanes,
     output wire [15:0] wdata,
+    output wire        cycle_complete,
     output logic       halted, unsupported,
     output wire [7:0]  al,
     output wire [15:0] cx, cs,
@@ -121,6 +122,7 @@ module fes_286 (
     logic stop_decode;
 
     wire accept, complete;
+    assign cycle_complete = complete;
     wire code_done = complete && status == CODE;
     wire io_done = complete && (status == IOR || status == IOW);
     wire io_split = io_done && io_word && io_port[0] && !io_second;

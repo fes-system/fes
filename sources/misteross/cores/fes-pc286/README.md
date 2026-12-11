@@ -36,8 +36,10 @@ The odd `CMP` replay covers cases that record both expected operand bytes.
 `sim-fes-pc286-native` also runs the native CPU's fabric-clock test. A 100 MHz
 fabric supplies a 12 MHz guest enable, and the CPU keeps its state between
 guest edges. The adapter holds an early device response until the next Tc
-sampling edge and extends Tc when READY is late. The test exercises early
-and coincident responses, split RAM words, port B, multiplication and shifts.
+sampling edge and extends Tc when READY is late. It holds an early interrupt
+vector until the CPU completes the second Tc of the vector acknowledge.
+The test exercises early and coincident responses, split RAM words, port B,
+multiplication and shifts.
 
 The same native target runs `sim-fes-pc286-at-bus` with the shared AT core
 on the 100 MHz fabric. The guest exercises 8042 and port A control of
