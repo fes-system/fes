@@ -131,14 +131,19 @@ foreach {label source sink minimum maximum} {
 # machine-clock edge in a million. The later stages stay timed.
 set audio_launch [get_registers "${base}|emu|*"]
 set audio_capture [get_registers [list "${base}|left_q[*]" "${base}|right_q[*]" "${base}|signed_q"]]
-if {[get_collection_size $audio_capture] != 33} {
+# A core whose audio is constant (Template drives zero) has no crossing:
+# synthesis removes the whole capture stage. Without these bounds a renamed
+# capture would be timed as an ordinary crossing, not cut.
+if {[get_collection_size $audio_capture] > 33} {
     error "DE25 MiSTer shell audio capture endpoints changed"
 }
-set_net_delay -max 10.000 -from $audio_launch -to $audio_capture
-set_data_delay 10.000 -from $audio_launch -to $audio_capture
-set_max_skew 10.000 -from $audio_launch -to $audio_capture
-set_max_delay 10.000 -from $audio_launch -to $audio_capture
-set_min_delay 0.000 -from $audio_launch -to $audio_capture
+if {[get_collection_size $audio_capture] > 0} {
+    set_net_delay -max 10.000 -from $audio_launch -to $audio_capture
+    set_data_delay 10.000 -from $audio_launch -to $audio_capture
+    set_max_skew 10.000 -from $audio_launch -to $audio_capture
+    set_max_delay 10.000 -from $audio_launch -to $audio_capture
+    set_min_delay 0.000 -from $audio_launch -to $audio_capture
+}
 
 # The peripheral reset asserts no machine-clock state here: the core's reset
 # is the RUN synchronizer above. The shared PCM and I2S constraints follow,

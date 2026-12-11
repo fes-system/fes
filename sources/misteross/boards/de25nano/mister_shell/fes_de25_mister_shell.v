@@ -154,12 +154,8 @@ module fes_de25_mister_shell #(
     // ---------------------------------------------------------------- audio
     // As sys_top samples AUDIO_L/R into its audio clock: a plain two-register
     // capture, then one signed mono sample for the board's PCM path.
-    // The capture stage is kept even when a core's audio is constant (Template
-    // drives zero), so the crossing the constraints name always exists.
-    (* preserve, dont_merge *) reg [15:0] left_q = 16'd0, right_q = 16'd0;
-    (* preserve, dont_merge *) reg signed_q = 1'b0;
-    reg [15:0] left_r = 16'd0, right_r = 16'd0;
-    reg signed_r = 1'b0;
+    reg [15:0] left_q = 16'd0, right_q = 16'd0, left_r = 16'd0, right_r = 16'd0;
+    reg signed_q = 1'b0, signed_r = 1'b0;
     // AUDIO_S = 0 means offset binary: flipping the top bit makes it signed.
     wire [15:0] left_v = {left_r[15] ^ !signed_r, left_r[14:0]};
     wire [15:0] right_v = {right_r[15] ^ !signed_r, right_r[14:0]};
