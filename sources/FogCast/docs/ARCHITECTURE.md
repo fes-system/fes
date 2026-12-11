@@ -5233,6 +5233,15 @@ active across TV surround and focused launcher overlays, compositing the
 runtime menu window overlay directly on the CPU so surround and launcher focus
 transitions do not tear down or restart `CpuHdmi`.
 
+DE25 opt-in persistent HDMI+PR shell control (`de25-hdmi-pr-shell-v1`) is exposed
+across `GET`/`POST /v1/session/hdmi-pr-shell` on the target agent (with `POST`
+mutations guarded by the kit lease and update-maintenance locks) and
+`GET`/`POST /api/v1/session/hdmi-pr-shell` on the host API (explicitly excluded
+from the paired-kit LAN launcher allowlist), backed by Protocol 2
+`hdmi_pr_shell_status`, `hdmi_pr_shell_start`, `hdmi_pr_shell_switch`,
+`hdmi_pr_shell_stop_to_idle`, and `hdmi_pr_shell_shutdown` against
+`mister-runtime` from `StateIdle` without auto-enabling the shell by default.
+
 On Stop of a running library ZX81 package that requires
 `fes.media.zx81-tape-write` 1.0, FogCast captures a completed BASIC SAVE for the
 captured game and package generation, imports its `.p` bytes into core media,

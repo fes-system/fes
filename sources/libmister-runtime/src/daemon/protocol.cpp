@@ -613,6 +613,45 @@ Error ParseCpuHdmi(const json::Value& root, CpuHdmiAction action, Request* parse
 	return {};
 }
 
+Error ParseHdmiPrShell(const json::Value& root, HdmiPrShellAction action, Request* parsed)
+{
+	Error error;
+	auto& req = parsed->hdmi_pr_shell;
+	req.action = action;
+	if (action == HdmiPrShellAction::start) {
+		const char* const fields[] = {"protocol", "operation", "bundle_path"};
+		const std::string* bundle = nullptr;
+		if (!HasOnly(root, fields, 3, &error) || !StringMember(root, "bundle_path", &bundle, &error))
+			return error;
+		if (!Path(*bundle))
+			return Invalid("hdmi_pr_shell_start requires a valid bundle_path");
+		req.bundle_path = *bundle;
+	} else if (action == HdmiPrShellAction::switch_persona) {
+		const char* const fields[] = {"protocol", "operation", "persona", "requires_hps_window"};
+		const std::string* persona = nullptr;
+		if (!HasOnly(root, fields, 4, &error) || !StringMember(root, "persona", &persona, &error))
+			return error;
+		if (persona->empty() || persona->size() > 128)
+			return Invalid("hdmi_pr_shell_switch requires a non-empty persona");
+		for (const unsigned char ch : *persona) {
+			const bool ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+				(ch >= '0' && ch <= '9') || ch == '.' || ch == '_' || ch == '-';
+			if (!ok) return Invalid("hdmi_pr_shell_switch persona contains invalid characters");
+		}
+		if (const auto* window = Find(root, "requires_hps_window")) {
+			if (window->type != json::Type::boolean)
+				return Invalid("hdmi_pr_shell requires_hps_window must be boolean");
+			req.requires_hps_window = window->boolean_value;
+		}
+		req.persona = *persona;
+	} else {
+		const char* const fields[] = {"protocol", "operation"};
+		if (!HasOnly(root, fields, 2, &error)) return error;
+	}
+	parsed->operation = Operation::hdmi_pr_shell;
+	return {};
+}
+
 Error ParseProtocol2Operation(const json::Value& root, const std::string& operation, Request* parsed)
 {
 	if (operation == "native_capture_start") return ParseNativeCapture(root, NativeCaptureAction::start, parsed);
@@ -622,6 +661,11 @@ Error ParseProtocol2Operation(const json::Value& root, const std::string& operat
 	if (operation == "cpu_hdmi_start") return ParseCpuHdmi(root, CpuHdmiAction::start, parsed);
 	if (operation == "cpu_hdmi_status") return ParseCpuHdmi(root, CpuHdmiAction::status, parsed);
 	if (operation == "cpu_hdmi_stop") return ParseCpuHdmi(root, CpuHdmiAction::stop, parsed);
+	if (operation == "hdmi_pr_shell_status") return ParseHdmiPrShell(root, HdmiPrShellAction::status, parsed);
+	if (operation == "hdmi_pr_shell_start") return ParseHdmiPrShell(root, HdmiPrShellAction::start, parsed);
+	if (operation == "hdmi_pr_shell_switch") return ParseHdmiPrShell(root, HdmiPrShellAction::switch_persona, parsed);
+	if (operation == "hdmi_pr_shell_stop_to_idle") return ParseHdmiPrShell(root, HdmiPrShellAction::stop_to_idle, parsed);
+	if (operation == "hdmi_pr_shell_shutdown") return ParseHdmiPrShell(root, HdmiPrShellAction::shutdown, parsed);
 	if (operation == "configure_menu")
 		return ParseConfigureMenu(root, parsed);
 	if (operation == "session_display")

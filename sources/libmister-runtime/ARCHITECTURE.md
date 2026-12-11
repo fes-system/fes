@@ -340,6 +340,19 @@ holds no raw file or MMIO descriptors and orchestrates:
    freezes the PR slot, revokes persistent HDMI scanout, and releases FPGA
    configuration (`ReleaseConfiguration`).
 
+`ProductionHardware` instantiates `De25PrBridgeMmio`, `FesGp(de25_pr_bridge)`,
+`LinuxDe25MenuShellScanout`, and `De25HdmiPrShellSession` on DE25 and exposes
+`GetHdmiPrShellStatus`, `StartHdmiPrShell`, `SwitchHdmiPrShellPersona`,
+`StopHdmiPrShellToIdle`, and `ShutdownHdmiPrShell` through `Runtime::HdmiPrShell`
+and the protocol-2 daemon operations (`hdmi_pr_shell_status`, `hdmi_pr_shell_start`,
+`hdmi_pr_shell_switch`, `hdmi_pr_shell_stop_to_idle`, `hdmi_pr_shell_shutdown`).
+Before `StartHdmiPrShell` programs the persistent shell,
+`NativeHardware::QuiesceIdleForPersistentShell` retires active DE25 MENU
+scanout/configuration while preserving the configured MENU identity so
+`Shutdown` and `Stop` restore idle MENU via `LoadIdle`. Any Tier-2 transition
+(`LoadCore`, `LoadContainedDevelopmentRBF`, `ConfigureMenuPackage`, `Stop`,
+`RecoverIdle`) tears down an active persistent shell automatically first.
+
 ## DE25 computer driver integration
 
 `De25ComputerCoreDriver` consumes the existing atomic client through the shared

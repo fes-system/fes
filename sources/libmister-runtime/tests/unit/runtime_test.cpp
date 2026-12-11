@@ -3084,6 +3084,80 @@ int main(int argc, char** argv)
 #if defined(__linux__)
 	TestCpuHdmiRuntimeLifecycle();
 #endif
+	{
+		Fixture f;
+		const std::string menu_id(64, 'a');
+		assert(f.runtime.Start("/tmp/menu", menu_id).ok());
+		assert(f.runtime.status().menu_display.available);
+		assert(f.hardware.idle_calls == 0 && f.hardware.menu_configure_calls == 1);
+
+		mister::HdmiPrShellRequest req;
+		mister::HdmiPrShellStatus shell;
+		assert(f.runtime.HdmiPrShell(req, &shell).ok());
+		assert(!shell.active);
+
+		req.action = mister::HdmiPrShellAction::start;
+		req.bundle_path = "/tmp/pr-shell";
+		assert(f.runtime.HdmiPrShell(req, &shell).ok());
+		assert(shell.active && shell.scanout_active && shell.active_persona == "idle");
+		assert(!f.runtime.status().menu_display.available);
+		// Starting twice refuses busy without mutating hardware.
+		assert(f.runtime.HdmiPrShell(req, &shell).code == ErrorCode::busy);
+		assert(f.hardware.hdmi_pr_shell_start_calls == 1);
+
+		// Idle display health check is suppressed while the persistent shell owns scanout.
+		f.hardware.check_idle_display_result = {ErrorCode::io_failed, "menu gone", "menu"};
+		assert(f.runtime.CheckIdleDisplayHealth().ok());
+		assert(f.hardware.check_idle_display_calls == 0);
+
+		req = {};
+		req.action = mister::HdmiPrShellAction::switch_persona;
+		req.persona = "zx81";
+		assert(f.runtime.HdmiPrShell(req, &shell).ok());
+		assert(shell.active_persona == "zx81" && shell.core_running && !shell.window_open);
+
+		req.action = mister::HdmiPrShellAction::switch_persona;
+		req.persona = "486sx";
+		req.requires_hps_window = true;
+		assert(f.runtime.HdmiPrShell(req, &shell).ok());
+		assert(shell.active_persona == "486sx" && shell.window_open && shell.hot_swap_count == 2);
+
+		req = {};
+		req.action = mister::HdmiPrShellAction::stop_to_idle;
+		assert(f.runtime.HdmiPrShell(req, &shell).ok());
+		assert(shell.active_persona == "idle" && !shell.window_open && !shell.core_running);
+
+		// Shutdown restores prior DE25 MENU via LoadIdle().
+		req.action = mister::HdmiPrShellAction::shutdown;
+		assert(f.runtime.HdmiPrShell(req, &shell).ok());
+		assert(!shell.active && f.hardware.hdmi_pr_shell_shutdown_calls == 1);
+		assert(f.hardware.idle_calls == 1);
+		assert(f.runtime.status().state == State::idle);
+		// Shutdown while inactive is idempotent.
+		assert(f.runtime.HdmiPrShell(req, &shell).ok());
+		assert(f.hardware.hdmi_pr_shell_shutdown_calls == 1);
+
+		// Tier-1 -> Tier-2 handoff: LoadCore automatically tears down active shell before loading.
+		req = {};
+		req.action = mister::HdmiPrShellAction::start;
+		req.bundle_path = "/tmp/pr-shell";
+		assert(f.runtime.HdmiPrShell(req, &shell).ok());
+		assert(f.runtime.LoadCore("/tmp/core", std::string(64, 'a')).ok());
+		assert(f.hardware.hdmi_pr_shell_shutdown_calls == 2);
+		assert(f.hardware.core_calls == 1);
+		assert(f.runtime.Stop().ok());
+
+		// Poisoned SwitchPersona transitions runtime to reboot_required.
+		assert(f.runtime.HdmiPrShell(req, &shell).ok());
+		f.hardware.hdmi_pr_shell_switch_result = {{ErrorCode::program_failed, "PR swap failed", "program"}, true, ""};
+		f.hardware.hdmi_pr_shell_switch_poisoned = true;
+		mister::HdmiPrShellRequest bad_sw;
+		bad_sw.action = mister::HdmiPrShellAction::switch_persona;
+		bad_sw.persona = "zx81";
+		assert(!f.runtime.HdmiPrShell(bad_sw, &shell).ok());
+		assert(shell.poisoned);
+		assert(f.runtime.status().state == State::reboot_required);
+	}
 	puts("runtime_test: all groups passed");
 	return 0;
 }
