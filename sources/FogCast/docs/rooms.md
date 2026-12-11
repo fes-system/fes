@@ -208,7 +208,8 @@ load), `room.reduced_motion` (boolean; the launcher reduced-motion
 preference), `room.core_shown(core_id)` (true for every ID when Show all cores
 is on; otherwise true for planned v1 and v2 cores and the nonempty core the
 room was opened for, and false for an empty or other held-back ID),
-`room.core_presentations()` (the installed cores whose saved catalog entry has
+`room.kit_name()` (the kit's name from Settings › About, empty when the
+launcher is not a kit's own display), `room.core_presentations()` (the installed cores whose saved catalog entry has
 a `presentation`, in its `order`: `id`, `label`, `family_id`, `family_label`,
 `mark`, `model`, `media`, `disk`, `cassette`, `hint`, `drive`, `room`, `shelf`,
 `icon` (the icon blob's digest when the entry names one) and `facts` as `{label, value}` rows; `stdlib/systems.lua` builds its families from

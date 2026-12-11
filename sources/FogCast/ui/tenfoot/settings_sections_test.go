@@ -70,7 +70,7 @@ func TestSettingsKitSectionsShowTheKitsOwnFacts(t *testing.T) {
 	}
 	focusSettingsRow(t, app, "versions", now)
 	snap = app.Snapshot()
-	if got := settingsLabels(snap); got != "Versions, Kit ID, Run setup again, Diagnostics, Factory reset" {
+	if got := settingsLabels(snap); got != "Versions, Kit name, Kit ID, Run setup again, Diagnostics, Factory reset" {
 		t.Fatalf("about = %q", got)
 	}
 	if got := settingsRowByID(t, app, "versions").Value; got != "Software 0123456789ab  ·  image fedcba987654" {
