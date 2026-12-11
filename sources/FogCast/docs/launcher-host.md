@@ -107,6 +107,9 @@ Allowed operations are:
   bearer and `X-FogCast-Target-ID` admission as `GET /api/v1/games`. It is
   not a mesh content read. The body is the combined library projection.
   A missing bearer is 401 and a token for another kit is 403.
+- `GET /api/v1/library/releases?game_key=` is a paired library read with
+  the same admission as `GET /api/v1/games`. It lists one game's releases
+  across systems for the `game_key` a `grouped=game` query returned.
 - `GET /api/v1/library/hardware` includes `expansion_selection` when this
   listener's service accepts the single-entry next-start write.
 - `POST /api/v1/library/core-entries` creates one library entry. The body

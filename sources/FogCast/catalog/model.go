@@ -54,6 +54,7 @@ type Content struct {
 type Game struct {
 	ID, Title, LibraryID, RelativePath, Reason            string
 	CanonicalTitle, Region, Revision, DumpFlags, GroupKey string
+	GameKey                                               string
 	Genre, Year, SearchAliases                            string
 	System                                                protocol.System
 	Kind                                                  SourceKind

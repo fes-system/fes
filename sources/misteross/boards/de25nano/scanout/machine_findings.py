@@ -257,8 +257,10 @@ def findings(directory, drc):
     bound = sources(record, table)
     sdc, qsf = directory / SDC, directory / QSF
     require(all(p.is_file() and not p.is_symlink() for p in (sdc, qsf)), 'missing/linked compiled SDC or QSF')
-    assignments(qsf.read_text(), table.TOGGLE_ASSIGNMENT)
-    entries = review(drc, sdc.read_text(), table.BASES)
+    toggle = table.toggle_assignment(record) if hasattr(table, 'toggle_assignment') else table.TOGGLE_ASSIGNMENT
+    selected_bases = table.select_bases(record) if hasattr(table, 'select_bases') else table.BASES
+    assignments(qsf.read_text(), toggle)
+    entries = review(drc, sdc.read_text(), selected_bases)
     digest = hashlib.sha256(sdc.read_bytes()).hexdigest()
     return [dict(entry, sdc_sha256=digest, sources_sha256=bound) for entry in entries]
 

@@ -116,6 +116,7 @@ func (b *nativeBackend) Now() time.Time { return time.Now() }
 func copyWordsEntry() uintptr
 func fill32Entry() uintptr
 func rgbaToXRGBEntry() uintptr
+func rgbaToXRGBDualEntry() uintptr
 
 func secondaryEntryAddr() uintptr
 func secondaryVectorsAddr() uintptr

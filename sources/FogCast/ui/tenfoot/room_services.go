@@ -78,6 +78,7 @@ type roomServices struct {
 
 var (
 	_ rooms.WindowedServices   = roomServices{}
+	_ rooms.ReleaseServices    = roomServices{}
 	_ rooms.FolderScanServices = roomServices{}
 )
 
@@ -103,6 +104,7 @@ func (s roomServices) QueryWindow(ctx context.Context, q rooms.GameWindowQuery) 
 		FavoritesOnly: q.FavoritesOnly,
 		PlayedOnly:    q.PlayedOnly,
 		Grouped:       true,
+		ByGame:        q.ByGame,
 	})
 	if err != nil {
 		return rooms.GameWindowPage{}, err
@@ -113,6 +115,13 @@ func (s roomServices) QueryWindow(ctx context.Context, q rooms.GameWindowQuery) 
 		Offset:        page.Offset,
 		LetterOffsets: page.LetterOffsets,
 	}, nil
+}
+
+func (s roomServices) GameReleases(ctx context.Context, gameKey string) ([]hostclient.Game, error) {
+	if !s.connected() {
+		return nil, errNoHostClient
+	}
+	return s.client.GameReleases(ctx, gameKey)
 }
 
 func (s roomServices) QueryGames(ctx context.Context, q hostclient.GameListQuery, max int) ([]hostclient.Game, bool, error) {

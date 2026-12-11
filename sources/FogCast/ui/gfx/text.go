@@ -41,7 +41,12 @@ var (
 )
 
 func uiTTFBytes(w Weight) []byte {
-	if NormalizeWeight(w) == WeightBold {
+	switch NormalizeWeight(w) {
+	case WeightPixel:
+		return pressStart2PTTF
+	case WeightTerminal:
+		return vt323TTF
+	case WeightBold:
 		if len(uiBoldTTF) > 0 {
 			return uiBoldTTF
 		}
@@ -86,6 +91,13 @@ func uiFaceLocked(sizePx int, w Weight) font.Face {
 	})
 	if err != nil {
 		return nil
+	}
+	if PixelGrid(w) > 0 {
+		fallback := uiFaceLocked(sizePx, WeightRegular)
+		if fallback == nil {
+			return nil
+		}
+		face = newPixelFace(face, fallback, parsed)
 	}
 	face = PromptFace(face, sizePx)
 	uiFaces[key] = face

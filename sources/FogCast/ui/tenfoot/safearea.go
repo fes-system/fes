@@ -121,7 +121,7 @@ type tenfootPrefs struct {
 	// Surround draws the TV surround around a running machine on kit HDMI.
 	// Unset is on.
 	Surround *bool `json:"surround,omitempty"`
-	// CpuHdmiMode selects the DE25 pc386 CPU HDMI path ("beam", "stripe", "frame", "off"; default "beam").
+	// CpuHdmiMode selects the DE25 pc386 CPU HDMI path ("beam", "stripe", "frame"; default "beam").
 	CpuHdmiMode string `json:"cpu_hdmi_mode,omitempty"`
 	// CpuHdmiCRT selects the DE25 CPU HDMI CRT shader preset.
 	CpuHdmiCRT string `json:"cpu_hdmi_crt,omitempty"`
@@ -129,6 +129,9 @@ type tenfootPrefs struct {
 	CpuHdmiScale string `json:"cpu_hdmi_scale,omitempty"`
 	// AllCores lists cores outside the v1 release, for development and HIL.
 	AllCores bool `json:"all_cores,omitempty"`
+	// KitName is the kit's own name, shown quietly in Home's header so
+	// several kits on one desk can be told apart. A factory reset keeps it.
+	KitName string `json:"kit_name,omitempty"`
 	// RoomsDir overrides the room pack directory.
 	RoomsDir string `json:"rooms_dir,omitempty"`
 	// Controllers holds kit pads' saved profiles, keyed by the GUID tenfoot

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include "native/de25_hdmi_pr_shell.hpp"
 #include "native/hardware.hpp"
 #include <memory>
 #include <functional>
@@ -23,18 +24,6 @@ std::vector<unsigned char> De25ProgrammingOverlay(
     De25OverlayProfile = De25OverlayProfile::firmware_only);
 using De25RecoveryGuard = std::function<Error(const CoreDescriptor&,std::uint64_t)>;
 class Mmio;
-// Supplied only after the base/persona descriptor and its source/root/interface
-// bindings have been admitted. This does not itself admit a composition.
-struct De25StaticSelection {
-    std::string base_sha256, persona_sha256, control_build_id;
-    std::uint32_t persona_id = 0;
-};
-struct De25TwoTierStatus {
-    bool persistent_shell_active = false;
-    std::string base_sha256, control_build_id;
-    std::uint32_t persona_id = 0;
-    std::uint64_t hot_swap_count = 0;
-};
 
 #if defined(MISTER_RUNTIME_TESTING)
 class LinuxMmioTestOperations;
@@ -96,14 +85,26 @@ public:
     NativeResult ProgramTwoTierSlot(const Artifact& base, const Artifact& persona,
                                     const De25StaticSelection&, Mmio& startup_registers,
                                     std::uint64_t absolute_deadline_ms);
+    NativeResult ProgramTwoTierSlot(const Artifact& base, const Artifact& persona,
+                                    const De25StaticSelection&,
+                                    const std::function<Error()>& before_resume,
+                                    Mmio& startup_registers,
+                                    std::uint64_t absolute_deadline_ms);
+    NativeResult FreezeTwoTierSlot(Mmio& startup_registers, std::uint64_t absolute_deadline_ms);
 #endif
     // Two-tier runtime path: keeps persistent HDMI+PR shell resident across PR
     // slot hot-swaps, while allowing ReleaseConfiguration/Program to tear down
     // cleanly for full-FPGA exceptions (e.g. Dreamcast).
+    bool SupportsPersistentHdmiPrShell() const override;
     NativeResult ProgramTwoTierSlot(const Artifact& base, const Artifact& persona,
                                     const De25StaticSelection&,
                                     std::uint64_t absolute_deadline_ms);
-    De25TwoTierStatus TwoTierStatus() const;
+    NativeResult ProgramTwoTierSlot(const Artifact& base, const Artifact& persona,
+                                    const De25StaticSelection&,
+                                    const std::function<Error()>& before_resume,
+                                    std::uint64_t absolute_deadline_ms) override;
+    NativeResult FreezeTwoTierSlot(std::uint64_t absolute_deadline_ms) override;
+    De25TwoTierStatus TwoTierStatus() const override;
     NativeResult ReleaseConfiguration(std::uint64_t) override;
     Error ReleaseHpsDdrPorts(std::uint64_t) override;
     bool BootHpsDdrLayout() override { return false; }

@@ -1,0 +1,38 @@
+# Reusable CI for a MiSTer port's fork (ADR 0011). A fork calls it from
+# .github/workflows/fes-port-ci.yml (written by make port-init) at a tag of
+# fes-system/fes, so changing this file never reruns every fork at once.
+# It checks fes/port.toml and that the committed fes/licenses.json equals a
+# fresh scan that passes the licence gate. No Quartus runs here; the farm
+# builds a port once its pin lands in config/ports.toml.
+name: FES port CI
+
+on:
+  workflow_call:
+    inputs:
+      fes_ref:
+        description: fes-system/fes ref whose port tools run; keep it equal to the tag the caller uses
+        type: string
+        default: port-workflows-v1
+
+permissions:
+  contents: read
+
+jobs:
+  port:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: FES port tools
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          repository: fes-system/fes
+          ref: ${{ inputs.fes_ref }}
+          path: .fes-tools
+          sparse-checkout: sources/misteross/scripts
+          persist-credentials: false
+      - name: Port metadata
+        run: python3 .fes-tools/sources/misteross/scripts/mister_port.py validate --tree .
+      - name: Licence gate
+        run: python3 .fes-tools/sources/misteross/scripts/port_licenses.py check --tree .

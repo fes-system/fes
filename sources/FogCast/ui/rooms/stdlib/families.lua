@@ -799,7 +799,8 @@ function M.chip(label, x, y, size)
 end
 
 -- The FES wordmark and a screen name, as Home's header draws them, from the
--- left edge m in a header hd.h high. Returns the wordmark's right edge.
+-- left edge m in a header hd.h high, then the kit's name (room.kit_name()),
+-- small and quiet, so several kits on one desk can be told apart.
 function M.header(m, hh, title)
   gfx.rect(0, hh - 2, room.width, 2, C.divider)
   local bar = math.floor(hh * 0.11)
@@ -811,8 +812,13 @@ function M.header(m, hh, title)
   M.text("FES", m + bar * 3 + 12, (hh - th) / 2, 28, true, C.text)
   local fx = m + bar * 3 + 12 + fw + 18
   gfx.rect(fx, hh * 0.3, 2, hh * 0.4, C.divider)
-  local _, rh = M.measure(title, 22)
+  local tw, rh = M.measure(title, 22)
   M.text(title, fx + 18, (hh - rh) / 2, 22, nil, C.text)
+  local kit = room.kit_name()
+  if kit ~= "" then
+    local _, kh = M.measure(kit, 16)
+    M.text(kit, fx + 18 + tw + 16, (hh - kh) / 2 + 2, 16, nil, C.secondary)
+  end
 end
 
 return M

@@ -208,9 +208,11 @@ load), `room.reduced_motion` (boolean; the launcher reduced-motion
 preference), `room.core_shown(core_id)` (true for every ID when Show all cores
 is on; otherwise true for planned v1 and v2 cores and the nonempty core the
 room was opened for, and false for an empty or other held-back ID),
-`room.core_presentations()` (the installed cores whose saved catalog entry has
+`room.kit_name()` (the kit's name from Settings › About, empty when the
+launcher is not a kit's own display), `room.core_presentations()` (the installed cores whose saved catalog entry has
 a `presentation`, in its `order`: `id`, `label`, `family_id`, `family_label`,
 `mark`, `model`, `media`, `disk`, `cassette`, `hint`, `drive`, `room`, `shelf`,
+`maker`, `year`, `system`, `origin`, `core_class`,
 `icon` (the icon blob's digest when the entry names one) and `facts` as `{label, value}` rows; `stdlib/systems.lua` builds its families from
 it), `room.core_name(core_id)` (the catalog label, else the core id), `room.setup` (first-run setup:
 `step` and `steps` for a setup room, 0 outside setup; `unfinished` after Skip
@@ -231,7 +233,13 @@ on host windows; a room that reads it can clear translucently so the machine
 stays visible, and must include it in any reused-picture key), `room.theme`
 (hex strings: `background`, `accent`, `highlight`,
 `flash`, `label`, `label_bar`, `status`, `header`, `header_bar`,
-`footer_bar`, `cover_frame`). A `hero` room also gets `room.hero`, with
+`footer_bar`, `cover_frame`; also `background_end` and `highlight_end`,
+the far ends of the background gradient and selection bar, which equal
+`background` and `highlight` in a flat theme; `bevel_light` and
+`bevel_dark`, the edges of raised panels; `title_face` and `body_face`, the
+face names for titles and body text; and `classes`, a table of accent
+colours by core class: `computers`, `consoles`, `handhelds`, `arcade`,
+`utilities`). A `hero` room also gets `room.hero`, with
 `header`, `card`, `text`, `art`, `shelf` and `footer` rectangles
 (`{x, y, w, h}`); FES draws over `text` and the footer band. It is
 recomputed before `on_resize`.
@@ -249,12 +257,13 @@ plane that is what lets the running machine show through.
 | `gfx.rect(x, y, w, h, color)` | filled rectangle |
 | `gfx.rects(list, color)` | one filled rectangle in `color` for each `x, y, w, h` in the flat `list` `{x1, y1, w1, h1, x2, ...}`: the ops of a `gfx.rect` call per rectangle, in one call |
 | `gfx.image(img, x, y[, w, h[, sx, sy, sw, sh]])` | blit an `image` handle (skipped until `img.ready`) |
-| `gfx.text(str, x, y[, {size=18, bold=false, color=, max_w=0, align="left"}])` | text in the embedded UI face; `align` is `left`, `center` or `right` (relative to `x`, or within `max_w` when set) |
-| `gfx.measure(str, size[, bold]) -> w, h` | text metrics |
+| `gfx.bevel(x, y, w, h, fill, light, dark[, edge=1])` | raised panel: `fill` inside, `edge`-wide `light` lines along the top and left and `dark` along the bottom and right; swap `light` and `dark` for a sunken panel. Five rect ops |
+| `gfx.text(str, x, y[, {size=18, bold=false, face=, color=, max_w=0, align="left"}])` | text in an embedded UI face; `face` is `regular`, `bold`, `pixel` or `terminal` (`bold = true` is `face = "bold"`); `align` is `left`, `center` or `right` (relative to `x`, or within `max_w` when set) |
+| `gfx.measure(str, size[, bold or face]) -> w, h` | text metrics |
 | `gfx.clip(x, y, w, h)` / `gfx.unclip()` | push/pop a clip rectangle (rects and images are cropped) |
 | `gfx.hit(id, x, y, w, h)` | register a pointer region; later regions win |
 | `gfx.blend("alpha"|"none")` | blend mode for following fills |
-| `gfx.paint(commands)` | record a whole frame in one call. Each command is `{"c", color}`, `{"r", x, y, w, h, color}`, `{"t", text, x, y, size, color, max_w, bold, align}`, `{"i", image, x, y, w, h}` or `{"h", id, x, y, w, h}` |
+| `gfx.paint(commands)` | record a whole frame in one call. Each command is `{"c", color}`, `{"r", x, y, w, h, color}`, `{"t", text, x, y, size, color, max_w, bold or face, align}`, `{"i", image, x, y, w, h}` or `{"h", id, x, y, w, h}` |
 | `gfx.extend(commands)` | append those commands to the frame already presented, after any drawing recorded earlier in this draw. A clear already recorded in this draw replaces the presented clear |
 | `gfx.reuse()` | keep the frame already presented and return true. Returns false until one has been presented. Call it before other drawing |
 | `gfx.segment(key, fn, ...)` | draw `fn(...)` as a run named `key`, or copy the run the presented frame drew under `key` without calling `fn`. Returns true when it copied |
@@ -295,6 +304,12 @@ the row's `icon` digest so a changed icon gets a fresh handle. A core whose icon
 is not stored yet gives a handle with `err` set, so draw its mark; asking again
 after a few seconds retries, so an icon that finishes downloading appears. Handles
 expose `ready`, `w`, `h`, `err`. Draw nothing until `ready`.
+`image.gradient(w, h, top, bottom[, levels=8]) -> img` builds a `w`×`h`
+vertical gradient synchronously: `levels` flat bands from `top` to `bottom`,
+each blended into the next with a 4×4 ordered dither rather than a smooth
+ramp. Build it at the logical size and let `gfx.image` scale it, so the dither
+lands on whole screen pixels. Gradients are shared between rooms (at most
+1280 on a side).
 While a room is open the launcher does not prefetch covers for the hidden
 library grid; grid cover decodes already started when the room opened finish.
 
@@ -303,6 +318,8 @@ library grid; grid cover decodes already started when the room opened finish.
 | call | callback |
 | --- | --- |
 | `library.query({platform, core_ids, collection, q, sort, genre, year, region, hide_prerelease, hide_hacks, limit, home_family}, fn(games, err, transient, more))` | `games` is an array of game tables. The query returns matching catalog rows, including titles that are not ready. `core_ids` restricts results to prepared core-package entries with those core IDs. `transient` identifies retryable network or temporary host errors; `more` says rows remain beyond the limit. `home_family` performs bounded machine-first and title reads; each row's `core_entry_kind` identifies its source. Its titles leave out disks made on a shelf, which are listed on that shelf instead. If machine entries exceed the budget, it returns an error with `more` true. The returned function cancels an outstanding query. |
+| `library.window({..., by_game}, fn(page, err, transient))` | `{games, total, offset, letter_offsets}` for one bounded slice (same filters as `query`, plus `offset`, `letter`, `favorites_only`, `played_only`). `by_game` returns one row per game across systems, each with `game_key`; a launcher without windowed queries answers with an error. |
+| `library.releases(game_key, fn(releases, err, transient))` | one game's releases across systems: the preferred edition per system, as game rows. A launcher that cannot group games answers with an error. |
 | `library.platforms(fn(platforms, err))` | `{id, label, game_count, online, launchable, tags}` |
 | `library.collections(fn(collections, err))` | `{id, name}` |
 | `library.game(id, fn(game, err))` | one game. A cached list row is returned immediately. When `variant_count` is greater than one and that row has no `variants`, the call loads the detail row so grouped editions are present. |
@@ -315,7 +332,7 @@ Home-family response conversion runs in batches; the callback still receives
 one complete result. Home and setup reduce its title counts across bounded
 updates, while machine readiness comes from `hardware.computers` independently.
 
-Game tables: `id, title, system, core_id, package_id, media_id, media_role, genre, year, region, state, series,
+Game tables: `id, title, system, game_key, core_id, package_id, media_id, media_role, genre, year, region, state, series,
 launchable, launch_block, favorite, play_count, last_played_at,
 played, completed, collections, variant_count, expansion_id, expansion_ready,
 slot_expansions, variants`. `core_id` is set for an installed core-package
@@ -633,6 +650,8 @@ directory separators inside the pack (`require "lib.paths"` →
 | --- | --- |
 | `systems` | Registered model labels and family navigation (`families`, `family_by_core`); package manifests determine admission |
 | `families` | Home and first-run setup's shared computer order and readiness (`list`, `load(on_change)`, `reload`, `settled`, `state`, `tile`, `games`, `details`, `publish`, `on_kit`) plus shared art, colours and header (`grounds`, `hash`, `ground`, `mark`, `plain_mark`, `chip`, `outline`) |
+| `play_on` | One game's Play-on list: `load(game_key, fn(rows, err))` pairs each release from `library.releases` with the installed cores that run it (rows `{game, core_id, system, label, model, origin, port, ready, word}`, FES native before ports); `default(rows)` is the row to pre-select (last core picked for the last system picked, else a Ready core remembered for another listed system, else the first Ready row); `pick(row)` remembers a pick in the room's store |
+| `retro` | The 2× pixel-grid drawing kit for the late-90s look. `grid()` is `{scale, w, h, ox, oy}`: a logical grid of at least 512×300 (640×360 at 1280×720, 512×300 at 1024×600) scaled by one integer. Every call takes that grid and logical coordinates: `rect`, `bevel(g, x, y, w, h[, {fill, light, dark, inset}])`, `text(g, str, x, y[, {size=8, face, title, color, max_w, align}])` (size 8 is the pixel face's design size and half the terminal face's, so both land on whole pixels; `title = true` uses `room.theme.title_face`, otherwise `body_face`), `measure`, `fit` (cut with "..." to a width), `wrap` (lines within a width; a word wider than it is cut), `background` (the theme's dithered gradient), `select_bar` (highlight to highlight_end), `focus` (2-px frame and a ▶ that blinks unless `room.reduced_motion`), `boxart(g, x, y, w, h, {title, mark, class})` (generated cover for a title without one: class-coloured dithered body, system mark band, title in the pixel face), `cover_art()` (core id → class and mark; build it on load and `on_resume`, not per frame), `cover(g, game, x, y, w, h, art)` (the game's cover image when loaded, else `boxart` in its core's class colour), `hit` (`gfx.hit` in logical pixels), `footer(g, legend)` (the bottom legend bar) |
 | `setup` | First-run setup chrome: `layout`, the header with its step tracker, `buttons`, `footer`, `wrap`, `text` |
 | `widgets.core_screen` | The core screen for one computer family: model, drives and games. Call the returned function; the family comes from `room.initial_core_id` |
 | `widgets.system_workbench` | Shared system workbench; call the returned function with an optional fixed `core_id` |
@@ -657,6 +676,8 @@ packs still use the same authoring, install, rollback and nested-room APIs.
 | id | purpose |
 | --- | --- |
 | `example.fes-cores` | **Home** (#1347): a Recently played row (the library's recents, hidden until something has been played) above one tile per computer family: Sinclair ZX81, ZX Spectrum, Atari ST, Commodore 64, PC/XT and PC 386, then every other family when Show all cores is on. The row shows as many tiles as fit at 140 wide, six at most, so the six default families are all on screen from 1024 wide; more families, or a narrower room, scroll the row. Family readiness comes from admitted host computers and the independent kit shelf; library titles supply game counts. Open goes to its core screen (`example.core`) for the ZX81, Spectrum, Atari ST, Commodore 64 and PC/XT families and to its workbench for the others, PC 386 included. The header has Settings; Show all cores adds Library and Systems. Up from the tiles reaches Recently played, then the hero's actions, then the header. Focus persists by family or title. After Skip setup a Get started banner with Finish setup (`setup_resume`) takes the Recently played slot until setup is finished. |
+| `example.home` | **GAMES / SYSTEMS Home** in the late-90s look (stdlib `retro`; selectable, not yet the default Home). `destination_panel = "none"`. GAMES: a Continue strip (recents), a filter rail (All, Favourites, Recent, Computers, Consoles, Handhelds, Arcade) and a cover shelf from `library.window{by_game = true}` with an info line (readiness word and one chip per system from stdlib `play_on`). A game with exactly one Ready release is published as that game, so Confirm plays it; any other is published unresolved and Confirm opens `example.game-info` on it. SYSTEMS: a class rail with counts and a wall of machine tiles (families from stdlib `families`, consoles and arcades outside one) grouped by maker under headings; the wall scrolls by rows to keep focus in view, Up and Down move between rows. Only tiles with a MiSTer port are badged (`PORT`, `+PORT` beside FES models). A tile is published as a family, so Confirm opens its core screen. LB/RB switch tabs; the last tab is stored and opens next time. The header's right end lists the routes: Settings, plus Library and Systems unless `room.release_only`, and Get More with `room.has_catalog`; Up from the top row reaches them. While `room.setup.unfinished`, a Finish setup banner (`setup_resume`) takes the Continue slot. The footer's right end shows the kit name (`room.kit_name`). |
+| `example.game-info` | Internal **Game info** opened by `example.home` with `rooms.open("example.game-info", {game_id = id})`; Back returns to Home. Cover, year, genre and series, and the Play-on list: each release paired with a core that runs it (stdlib `play_on`), FES native cores before ports, each with its `FES` or `PORT` badge and Ready word. The focused row is published as that game, so Confirm plays it; focusing a row remembers it as the pick. |
 | `example.computers` | **Systems**: prepared systems, models and editions. Confirm launches; Set up opens the selected model's setup. Add system stays available with an empty library. |
 | `example.core` | Internal **core screen** for one computer family ([design](../../../docs/ux/references/core-screens/README.md)): the computer and its fixed facts on the left, its drive and its games on the right. Model chooses the variant; a game row starts that exact entry; the drive row and its button choose media for next start, or change it in a running machine. The ZX81 family adds Expansions, which opens `example.hardware`. The Atari ST and PC/XT add Your disks, which opens that family's disk shelf; a PC/XT title with no disk shows the host's start disk (`start_disks`, the bundled FreeDOS disk) in drive A. Opened from Home for the ZX81, Spectrum, Atari ST, Commodore 64 and PC/XT families. |
 | `example.system` | Internal **System setup** template for registered families and their hardware variants, including PC/XT and PC 386. Next system changes family; Variant chooses the model. Entry, edition, media and expansion selections keep exact core/package identities. |

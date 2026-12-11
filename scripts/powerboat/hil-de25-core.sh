@@ -287,14 +287,10 @@ if ! /home/deano/lander-hilq/kits/kssh "$KIT" "test \"\$(cat /sys/class/net/eth0
 # Enable remote input: without it the host has no input bridge, so attach,
 # tap and event all fail and no typed key reaches the core (fes#2262).
 mkdir -p "$SWAP_HOME/.config/fogcast" "$SWAP_HOME/.local/share" "$SWAP_HOME/bin"
-# The disk-bearing pc386 smoke imports all of its own fixtures. A fresh
-# catalog keeps exact-head hosts independent of newer shared schemas.
-for core in "${CORE_IDS[@]}"; do
-  if [ "$core" != fes.pc386 ]; then
-    cp -a /home/deano/.local/share/fogcast "$SWAP_HOME/.local/share/"
-    break
-  fi
-done
+# Every smoke installs its own package and imports its own ROMs, disks and
+# fixtures, so the private host starts from an empty data folder. Copying the
+# shared host's library would tie an older head's host to whatever schema the
+# shared host has migrated to since, and that host then refuses to start.
 CHECKED_OUT_HEAD=$(git -C "$FES_SOURCE" rev-parse HEAD)
 [ "$CHECKED_OUT_HEAD" = "$HEAD" ] || { fail "private host source is not exact head ($CHECKED_OUT_HEAD)"; echo NOTSTARTED > "$D/verdict"; exit 3; }
 if ! (cd "$FES_SOURCE/sources/FogCast" && GOFLAGS='-mod=readonly -buildvcs=false' timeout 900 go build -buildvcs=false -o "$SWAP_HOME/bin/fogcast-api" ./cmd/fogcast-api && GOFLAGS='-mod=readonly -buildvcs=false' timeout 900 go build -buildvcs=false -o "$SWAP_HOME/bin/fogcast" ./cmd/fogcast) >"$D/logs/private-host-build.log" 2>&1; then

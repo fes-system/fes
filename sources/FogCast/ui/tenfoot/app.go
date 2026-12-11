@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/fes-system/fes/sources/software/corecatalog"
@@ -634,6 +635,10 @@ type App struct {
 	// kitDisplay is the kit's own menu display; kitID is its target ID.
 	kitDisplay bool
 	kitID      string
+	// kitName is the name Settings › About saves; empty shows kitDefaultName.
+	// kitShown is the name rooms read (room.kit_name) without a.mu.
+	kitName  string
+	kitShown atomic.Value
 }
 
 // SetTheme installs the sofa look. Zero Theme is Default.
