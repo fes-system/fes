@@ -13,7 +13,9 @@ import argparse
 from collections import Counter
 import csv
 import json
-from math import sqrt
+from math import exp, pi, sqrt
+import struct
+import wave
 from statistics import median
 
 CLOCK_HZ = 100_000_000
@@ -21,23 +23,54 @@ AUDIO_HZ = 12_000
 PAIRS = 2001
 
 
-def pitch(edges, hz):
-    """Integrate logic levels, then find the first strong autocorrelation peak."""
-    if len(edges) < 2 or (edges[-1][0] - edges[0][0]) * 25 < hz:
-        return None
-    start = now = edges[0][0]
+def duty_samples(edges, hz, start, end, rate):
+    """Integrate edge times in each sample rather than subsampling the carrier."""
+    if hz < rate:
+        raise ValueError('acquisition clock slower than sample rate')
+    now = start
     level = i = 0
-    data = []
-    for n in range(1, (edges[-1][0] - start) * AUDIO_HZ // hz + 1):
-        end = start + n * hz // AUDIO_HZ
+    for n in range(1, (end - start) * rate // hz + 1):
+        stop = start + n * hz // rate
         high, origin = 0, now
-        while i < len(edges) and edges[i][0] <= end:
+        while i < len(edges) and edges[i][0] <= stop:
             clock, value = edges[i]
             high += (clock - now) * level
             now, level = clock, value
             i += 1
-        data.append((high + (end - now) * level) / (end - origin))
-        now = end
+        yield (high + (stop - now) * level) / (stop - origin)
+        now = stop
+
+
+def render(path, report, edges):
+    """48 kHz listening copy. Preserve the time between measured notes."""
+    hz = report['clock_hz']
+    start = report['notes'][0]['reload_fabric_clock']
+    end = report['notes'][-1]['last_port_write_fabric_clock']
+    selected = [(t, v) for t, v in edges if start <= t <= end]
+    rate = 48_000
+    if hz < rate or (end - start) * rate // hz > (2**32 - 37) // 2:
+        raise ValueError('acquisition rate or duration outside the WAV range')
+    dc_decay = exp(-2 * pi * 60 / rate)
+    low_pass = 1 - exp(-2 * pi * 5000 / rate)
+    dc = low = 0.0
+    data = bytearray()
+    with open(path, 'xb') as out, wave.open(out, 'wb') as audio:
+        audio.setparams((1, 2, rate, 0, 'NONE', 'not compressed'))
+        for duty in duty_samples(selected, hz, start, end, rate):
+            dc = dc_decay * dc + (1 - dc_decay) * duty
+            low += low_pass * (duty - dc - low)
+            data += struct.pack('<h', round(25_000 * low))
+            if len(data) == 8192:
+                audio.writeframesraw(data)
+                data.clear()
+        audio.writeframes(data)
+
+
+def pitch(edges, hz):
+    """Integrate logic levels, then find the first strong autocorrelation peak."""
+    if len(edges) < 2 or (edges[-1][0] - edges[0][0]) * 25 < hz:
+        return None
+    data = list(duty_samples(edges, hz, edges[0][0], edges[-1][0], AUDIO_HZ))
 
     # Smooth the residual PIT carrier. Search 160–1500 Hz and interpolate
     # around a local peak to avoid quantising pitch to whole sample lags.
@@ -127,12 +160,14 @@ def measure(start, reads, writes, edges, hz):
     }
 
 
-def analyse(stream, hz=CLOCK_HZ):
+def analyse(stream, hz=CLOCK_HZ, speaker=None):
     if hz < 40_000:
         raise ValueError('acquisition clock too slow for PIT2')
     notes = []
     low = start = None
     for event, value, tick, clock in events(stream):
+        if speaker is not None and event == 'speaker':
+            speaker.append((clock, value))
         if start is not None:
             # Include a speaker transition sampled on the final OUT edge.
             if len(writes) == PAIRS and (clock > last or event != 'speaker'):
@@ -184,6 +219,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('trace')
     parser.add_argument('--clock-hz', type=int, default=CLOCK_HZ)
+    parser.add_argument('--wav', help='save a new 48 kHz WAV from the measured speaker signal')
     parser.add_argument('--reference')
     parser.add_argument('--reference-hz', type=int)
     args = parser.parse_args()
@@ -191,12 +227,15 @@ def main():
         parser.error('--reference-hz requires --reference')
     try:
         with open(args.trace, encoding='ascii', newline='') as stream:
-            result = analyse(stream, args.clock_hz)
+            speaker = [] if args.wav else None
+            result = analyse(stream, args.clock_hz, speaker)
         if args.reference:
             hz = CLOCK_HZ if args.reference_hz is None else args.reference_hz
             with open(args.reference, encoding='ascii', newline='') as stream:
                 result['reference'] = analyse(stream, hz)
             result['deltas'] = compare(result, result['reference'])
+        if args.wav and result['notes']:
+            render(args.wav, result, speaker)
     except (ValueError, csv.Error, OSError) as error:
         parser.error(str(error))
     print(json.dumps(result, indent=2))

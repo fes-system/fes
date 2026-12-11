@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: MIT
 
 import io
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import wave
 import unittest
 
 import lute_trace as lute
@@ -89,6 +92,28 @@ class TestTrace(unittest.TestCase):
         note, = self.analyse(rows)['notes']
         self.assertEqual(note['speaker_edges'], 2)
         self.assertIsNone(note['speaker_pitch_hz'])
+
+    def test_wav_preserves_spacing_and_uses_speaker_edges(self):
+        for silent in (False, True):
+            with self.subTest(silent=silent), TemporaryDirectory() as work:
+                rows = sample(silent=silent)
+                # Duplicate the input 250 ms later, with a quiet interval.
+                for row in rows.copy():
+                    tick, clock, event, value = row.split(',')
+                    rows.append(f'{int(tick)+3000000},{int(clock)+25000000},{event},{value}')
+                edges = []
+                report = lute.analyse(io.StringIO(HEADER + ''.join(rows)), speaker=edges)
+                output = Path(work) / 'test.wav'
+                lute.render(output, report, edges)
+                with wave.open(str(output), 'rb') as audio:
+                    self.assertEqual(audio.getparams()[:3], (1, 2, 48000))
+                    self.assertEqual(audio.getnframes(), 16802)
+                    self.assertEqual(any(audio.readframes(4800)), not silent)
+                    audio.setpos(9600)
+                    self.assertFalse(any(audio.readframes(2300)))
+                    self.assertEqual(any(audio.readframes(4890)), not silent)
+                with self.assertRaises(FileExistsError):
+                    lute.render(output, report, edges)
 
     def test_bad_windows(self):
         rows = sample(silent=True)

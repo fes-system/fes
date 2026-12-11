@@ -113,6 +113,31 @@ python3 cores/fes-pc286/sim/reference/extract.py --all-al "$CAPTURES" >build/har
 make sim-fes-pc286-native PC286_REFERENCE=build/harris-all-al.tsv
 ```
 
+### Wider cold-start timing check
+
+Use the same pinned inputs for an expanded check of the supported forms.
+This includes all immediate byte ports, all branch targets in the selected
+files, and the direct word DEC outlier. It reports each mismatch and exits
+with an error if any differ. It does not change the default regression set.
+
+```sh
+python3 cores/fes-pc286/sim/reference/extract.py --sweep "$CAPTURES" >build/harris-sweep.tsv
+make sim-fes-pc286-native PC286_REFERENCE=build/harris-sweep.tsv
+```
+
+On CPU revision `b0931392a`, 69,647 of 69,839 cases matched. The remaining
+192 cases first diverge by one idle clock. They comprise 116 IN (all at port
+00h), 60 OUT, six LOOP, five conditional jumps, four short jumps and one DEC.
+The comparison retains each difference. This check covers the selected
+unprefixed instruction forms in the pinned files, with no exception cases.
+It does not measure continuous execution or overall instruction coverage.
+
+JE 2512 and LOOP 3424 both branch to `FFFC`. Only two aligned words fit
+before the end of CS. The CPU now spends the missing third fetch slot
+idle before dispatch, as recorded on the Harris chip. The directed tests
+also check two and four READY waits. A fourth sequential fetch can overlap
+the branch, so only the part that keeps the bus busy delays the redirect.
+
 ## FreeDOS through the AT disk controller
 
 Run `make -C sources/misteross sim-fes-pc286-at-dos` for the
@@ -188,8 +213,14 @@ status bits are outside this subset.
 ```sh
 make -C sources/misteross sim-fes-pc286-at-game \
     PC286_GAME_DISK=/absolute/path/to/boot.img \
-    PC286_AT_KEYS=/absolute/path/to/keys.hid PC286_AT_CLOCKS=280000000
+    PC286_AT_KEYS=cores/fes-pc286/sim/ultima6-lute.hid PC286_AT_CLOCKS=276000000
 ```
+
+The [lute script](sim/ultima6-lute.hid) starts from the opening battle
+with the PC speaker enabled and AdLib music off. It sends F4 for Iolo,
+then U, Tab, Right and Enter to select his lute, followed by 6, 1, 6, 1.
+Different startup times or inventory layouts may need a different script.
+Omit `PC286_AT_KEYS` for live input only.
 
 The test types `cd \ultima6` and `game.exe` through the AT keyboard.
 Both the budget and the optional script use guest clocks from the
@@ -344,8 +375,15 @@ the simulation fabric's 100 MHz.
 
 ```sh
 python3 cores/fes-pc286/sim/lute_trace.py "$RUN/speaker.csv" \
+    --wav "$RUN/lute.wav" \
     --reference "$REFERENCE/speaker.csv" --reference-hz "$SAMPLE_HZ"
 ```
+
+Use `--wav` for an optional listening copy. It creates a new 48 kHz mono
+file from the speaker edges between the first reload and last disable.
+It preserves the original pauses, removes DC and filters the carrier.
+The pitch measurement uses the original digital trace. A silent speaker
+remains silent even when the game toggles port B.
 
 The CSV header is `guest_tick,fabric_clock,event,value`. Record cumulative
 CPU clocks, acquisition sample index, event and decimal value. Supply
