@@ -78,20 +78,20 @@ class BootTests(unittest.TestCase):
         self.assertEqual(pc.MODELS[dx], normal_define)
         self.assertEqual(clocks.DEFAULT_PROFILE, 'bringup')
 
-    def test_c45_keeps_the_vco_and_audio_with_the_high_clock_rtl(self):
+    def test_c46_keeps_the_vco_and_audio_with_the_high_clock_rtl(self):
         pc = boot.pc
         dx = boot.fit.MODEL
-        with clocks.select(pc, 'c45') as rung:
+        with clocks.select(pc, 'c46') as rung:
             self.assertEqual(pc.MODELS[dx], 'PCP5_HIGH_CLOCK')
-            self.assertEqual(rung['clock'], pc.VCO / 45)
-            self.assertEqual(rung['hz'], 69629630)
-            self.assertEqual(rung['pll_parameters']['gui_output_clock_frequency0'], '69.629630')
+            self.assertEqual(rung['clock'], pc.VCO / 46)
+            self.assertEqual(rung['hz'], 68115942)
+            self.assertEqual(rung['pll_parameters']['gui_output_clock_frequency0'], '68.115942')
             self.assertEqual(rung['pll_parameters']['gui_output_clock_frequency1'], '12.287582')
-            self.assertEqual(rung['parent_sha256'], clocks.C45['parent_sha256'])
-            data = (boot.HERE / clocks.C45['pll_ip']).read_bytes()
-            self.assertEqual(fit.sha(data), clocks.C45['pll_ip_sha256'])
+            self.assertEqual(rung['parent_sha256'], clocks.C46['parent_sha256'])
+            data = (boot.HERE / clocks.C46['pll_ip']).read_bytes()
+            self.assertEqual(fit.sha(data), clocks.C46['pll_ip_sha256'])
             base = (boot.HERE / clocks.BRINGUP['pll_ip']).read_bytes()
-            self.assertEqual(data, base.replace(b'>61.437908<', b'>69.629630<'))
+            self.assertEqual(data, base.replace(b'>61.437908<', b'>68.115942<'))
             time_bases = pc.guest_rates(dx)
             for name, rate in pc.sealer.GUEST_RATES.items():
                 ratio = Fraction(time_bases[name+'_N'], time_bases[name+'_D'])
@@ -103,7 +103,7 @@ class BootTests(unittest.TestCase):
         # period tightens the video bundles and needs the mailboxes.
         self.assertIn('min(10.0, (floor($machine_period * 1000.0) - 1.0) / 1000.0)',
                       (boot.HERE.parent / 'pc386/pc386-clocks.sdc').read_text())
-        expected = {'bringup': (None, False), 'c45': ('PCP5_HIGH_CLOCK', False),
+        expected = {'bringup': (None, False), 'c46': ('PCP5_HIGH_CLOCK', False),
                     'target100': ('PCP5_HIGH_CLOCK', True), 'performance': (None, False)}
         for name, gates in expected.items():
             with self.subTest(profile=name):

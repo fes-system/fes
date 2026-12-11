@@ -4,7 +4,7 @@
 The board is fit_boot.py's lean AT motherboard: the standard DE25 pc386 board
 (../pc386/build.py) with the 486DX's CPU and physical read cache replaced by
 the P5 (cores/fes-pcp5), EMS and the floppy controller stubbed (lean.py), at
-the package's machine clock (clocks.PACKAGE_PROFILE: C0 = 45, 69.629630 MHz,
+the package's machine clock (clocks.PACKAGE_PROFILE: C0 = 46, 68.115942 MHz,
 with the high-clock RTL). Everything else
 is pc386's: the HPS DDR window, presenter, firmware, response FIFO storage,
 SDC and synchronizer assignments, staged by the same derivations. The

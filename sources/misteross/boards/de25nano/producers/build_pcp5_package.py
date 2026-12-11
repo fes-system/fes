@@ -33,7 +33,7 @@ MACHINE = Machine(
     recipe=RECIPE, directory='pcp5', core_id='fes.pcp5', rom_id=None,
     name='FES pcp5', version='0.1.0',
     descriptions={'pcp5': 'DE25 Pentium-class PC: the P5 CPU (U/V integer pipes, x87, L1 caches and paging) on the '
-                          'lean pc386 AT motherboard (no EMS board or floppy controller) at a 69.63 MHz '
+                          'lean pc386 AT motherboard (no EMS board or floppy controller) at a 68.12 MHz '
                           'machine clock, the Bochs BIOS and LGPL VGABios, all memory in a window in HPS DDR. '
                           'Development only.'},
     interfaces=tuple((name, 1, 0) for name in INTERFACES if name != 'fes.media.pc-floppy') + (
