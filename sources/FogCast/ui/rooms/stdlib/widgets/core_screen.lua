@@ -24,13 +24,16 @@ if selected_core ~= "" and not systems.by_id[selected_core] then systems.add_bar
 
 local function spec() return systems.row(selected_core) end
 local function family() return systems.family(selected_core) end
+-- The family the view opened on. Its model row and title stay put when a
+-- model from another family (a port) is chosen.
+local opened = family()
 local function model_name(row) return row.model or row.mark or row.label or row.id end
 
 -- The model row: the family's models, then other installed cores of the
 -- same systems (a port of the machine from another family), native first.
 local variants_for, variants_list = nil, {}
 local function variants()
-  local fam = family()
+  local fam = opened
   if variants_for == fam then return variants_list end
   local out, seen, sys = {}, {}, {}
   for _, v in ipairs(fam.variants) do
@@ -58,7 +61,7 @@ local function variant_ids()
 end
 -- The family a model belongs to, for navigation memory: a port picked from
 -- the model row is remembered against the family the view was opened for.
-local home_family = family().id
+local home_family = opened.id
 
 -- The launcher shows a family's firmware card: once on its first opening,
 -- and again from the menu.
@@ -123,6 +126,8 @@ local library_more = false
 local menu, menu_i = nil, 1
 -- The About page's catalog entry for the selected core, once read.
 local about_entry, about_core, about_reading = nil, "", false
+-- The About page's first shown line and how many lines it has and shows.
+local about_top, about_rows, about_shown = 0, 0, 0
 -- The picture is kept in parts, each a list of paint rows with its
 -- controls: the header and model row, the machine panel, the drive, the
 -- games, and the footer with the menu. A part is rebuilt only when what it
@@ -551,7 +556,8 @@ local function choose_core(core_id)
   -- The library read asked for every model in the row, so the new model's
   -- games are already here.
   place(all_entries)
-  focus = keep
+  -- A model with no games has no list or drive to keep focus on.
+  if #games > 0 or not (keep == "game" or keep == "drive" or keep == "next_disk") then focus = keep end
   remember()
 end
 local function step_model(d)
@@ -663,7 +669,7 @@ local function menu_items()
   local known = selected_core ~= ""
   local out = {}
   out[#out + 1] = {id = "about", label = "About the " .. model_name(spec()), enabled = known, fn = function()
-    menu = "about"
+    menu, about_top = "about", 0
     if about_core ~= selected_core then about_entry, about_core = nil, selected_core end
     if not about_entry and not about_reading then
       about_reading = true
@@ -737,13 +743,13 @@ local function paint_opening()
   measure_grid()
   background()
   header()
-  text(string.upper(family().label), 8, 26, 16, T.highlight, W - 16, TITLE)
-  text("Opening the " .. family().label .. "…", 8, TOP_Y + 4, 8, T.text, W - 16, BODY)
+  text(string.upper(opened.label), 8, 26, 16, T.highlight, W - 16, TITLE)
+  text("Opening the " .. opened.label .. "…", 8, TOP_Y + 4, 8, T.text, W - 16, BODY)
   gfx.paint(opening.rows)
 end
 
 local function models()
-  local label = string.upper(family().label)
+  local label = string.upper(opened.label)
   local tw = text_width(label, 16, TITLE)
   text(label, 8, 26, 16, T.highlight, W - 16, TITLE)
   local list = variants()
@@ -1082,13 +1088,23 @@ local function menu_panel()
     end
     return
   end
+  -- One display row per wrapped line; Up and Down scroll them.
+  local rows = {}
   for _, l in ipairs(lines) do
-    local wl = wrap(l[2], w - 16 - label_w)
-    if yy + #wl * 14 > y + h - 4 then break end
-    text(l[1], x + 8, yy, 8, T.bevel_dark, label_w, BODY)
-    for i, s in ipairs(wl) do text(s, x + 8 + label_w, yy + (i - 1) * 14, 8, T.on_accent, w - 16 - label_w, BODY) end
-    yy = yy + #wl * 14
+    for i, part in ipairs(wrap(l[2], w - 16 - label_w)) do rows[#rows + 1] = {i == 1 and l[1] or "", part} end
   end
+  about_rows = #rows
+  about_shown = math.max(1, math.floor((y + h - 4 - yy) / 14))
+  if about_top > about_rows - about_shown then about_top = math.max(0, about_rows - about_shown) end
+  for n = 1, about_shown do
+    local r = rows[about_top + n]
+    if not r then break end
+    text(r[1], x + 8, yy, 8, T.bevel_dark, label_w, BODY)
+    text(r[2], x + 8 + label_w, yy, 8, T.on_accent, w - 16 - label_w, BODY)
+    yy = yy + 14
+  end
+  if about_top > 0 then text("▲", x + w - 14, y + 6, 8, T.highlight, 0, "pixel") end
+  if about_top + about_shown < about_rows then text("▼", x + w - 14, y + h - 12, 8, T.highlight, 0, "pixel") end
 end
 
 local function top_rows()
@@ -1332,10 +1348,15 @@ local function pointer(id)
   end
   return id, function() end
 end
+-- The entries are built here, not looked up among drawn controls, so a
+-- press that lands before the menu's first draw still answers.
 local function menu_activate()
-  local items = menu_items()
-  local it = items[menu_i]
-  if it then activate(it.id) end
+  local it = menu_items()[menu_i]
+  if not it then return end
+  if it.enabled then it.fn() end
+  if not menu then room.modal(false) end
+  rev = rev + 1
+  remember()
 end
 function on_hover(id)
   local target, apply = pointer(id)
@@ -1399,6 +1420,11 @@ local function top_stop()
   return has_control("model") and "model" or nil
 end
 local function menu_input(cmd)
+  if menu == "about" and (cmd == "up" or cmd == "down") then
+    local to = about_top + (cmd == "down" and 1 or -1)
+    if to >= 0 and to <= about_rows - about_shown then about_top, rev = to, rev + 1 end
+    return true
+  end
   if cmd == "details" then
     close_menu()
   elseif cmd == "back" then

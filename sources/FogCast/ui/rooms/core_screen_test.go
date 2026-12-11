@@ -10,7 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/fes-system/fes/sources/software/corecatalog"
 	"github.com/fes-system/fes/sources/software/hostclient"
+	"github.com/fes-system/fes/sources/software/internal/coreinfo/coreinfotest"
 )
 
 func loadCoreScreen(t *testing.T, svc Services, gameID, coreID string, opts Options) *Instance {
@@ -857,5 +859,86 @@ func TestCoreScreenServesACoreWithNoPresentation(t *testing.T) {
 	}
 	if err := r.Err(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// spectrumWithPort is the Spectrum family plus a MiSTer port of the 48K in
+// a family of its own: same system, another family.
+func spectrumWithPort() []corecatalog.CoreV2 {
+	var out []corecatalog.CoreV2
+	for _, c := range coreinfotest.Cores() {
+		if c.Presentation == nil {
+			continue
+		}
+		out = append(out, c)
+		if c.CoreID == "fes.spectrum" {
+			port := c
+			port.CoreID, port.FamilyID, port.Origin = "mister.spectrum", "mister-spectrum", corecatalog.OriginMiSTerPort
+			p := *c.Presentation
+			p.FamilyLabel, p.Model = "ZX Spectrum port", "48K"
+			p.Facts = nil
+			for i := 0; i < 12; i++ {
+				p.Facts = append(p.Facts, corecatalog.FactV2{Label: fmt.Sprintf("Fact %d", i), Value: fmt.Sprintf("Value %d of the port's long fact list", i)})
+			}
+			port.Presentation = &p
+			out = append(out, port)
+		}
+	}
+	return out
+}
+
+// A port of the machine from another family joins the model row after the
+// native models, tagged PRT. Choosing it keeps the row and its order, so
+// LB returns to the native models.
+func TestCoreScreenListsASameSystemPortAfterTheNativeModels(t *testing.T) {
+	port := preparedComputer("port-game", "Port Title", "mister.spectrum")
+	port.CoreEntryKind = "title"
+	games := append(spectrumGames(), port)
+	r := loadCoreScreen(t, &fakeServices{games: games}, "", "fes.spectrum", Options{CorePresentations: spectrumWithPort})
+	f := stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHasHit(f, "model:mister.spectrum") })
+	if !frameHas(f, "PRT") {
+		t.Fatalf("the port model is not tagged:\n%s", frameText(f))
+	}
+	for i := 0; i < 4; i++ {
+		r.Input("filter_next")
+	}
+	f = stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "Port Title") })
+	if !strings.Contains(frameText(f), "ZX SPECTRUM\n") || frameHas(f, "ZX SPECTRUM PORT") || frameHas(f, "Lunar Courier") {
+		t.Fatalf("choosing the port moved the view off its family:\n%s", frameText(f))
+	}
+	r.Input("filter_next")
+	r.Input("filter_prev")
+	stepUntil(t, r, func(f Frame) bool { return coreScreenSettled(f) && frameHas(f, "GAMES FOR THE PENTAGON") })
+	r.Input("select")
+	if acts := r.TakeActions(); len(acts) != 1 || acts[0].Kind != ActionHardwareSetup || acts[0].CoreID != "fes.pentagon" {
+		t.Fatalf("LB from the port did not return to the Pentagon: %+v", acts)
+	}
+}
+
+// About lists every fact and catalog field; Down scrolls to the ones the
+// panel cannot show at once.
+func TestCoreScreenAboutScrollsToItsLastLine(t *testing.T) {
+	port := preparedComputer("port-game", "Port Title", "mister.spectrum")
+	port.CoreEntryKind = "title"
+	r := loadCoreScreen(t, &fakeServices{games: []hostclient.Game{port}}, "", "mister.spectrum",
+		Options{Width: 1024, Height: 600, CorePresentations: spectrumWithPort})
+	stepUntil(t, r, coreScreenSettled)
+	r.TakeFirmwareInfo()
+	r.Input("details")
+	stepUntil(t, r, func(f Frame) bool { return frameHas(f, "About the 48K") })
+	r.Input("select")
+	f := stepUntil(t, r, func(f Frame) bool { return frameHas(f, "Origin") })
+	if frameHas(f, "Value 11 of the port's") {
+		t.Fatalf("the fixture fits without scrolling:\n%s", frameText(f))
+	}
+	for i := 0; i < 60; i++ {
+		r.Input("down")
+	}
+	f = stepUntil(t, r, func(f Frame) bool { return frameHas(f, "Fact 11") })
+	if frameHas(f, "Machine") {
+		t.Fatalf("scrolling to the end still shows the first line:\n%s", frameText(f))
+	}
+	if !frameHas(f, "MiSTer port") && !r.Modal() {
+		t.Fatal("About closed while scrolling")
 	}
 }
