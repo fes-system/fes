@@ -16,7 +16,14 @@ module at_irq_probe (
     input wire [7:0] dma_wdata,
     output wire operand_lock, operand_rmw_read, operand_store, bounded_fp_prepared, flat_packet_visible,
     output wire speculative_fp_candidate,
-    output wire staged_integer_decode, integer_decode_pending,
+    output wire integer_busy,
+    output wire high_clock,                 // built for the staged high-clock profile
+    output wire string_busy,                // a REP MOVSD admission in the fast engine
+    output wire mmio_valid, mmio_write,
+    output wire [17:0] mmio_addr,
+    output wire [31:0] mmio_wdata,
+    output wire [3:0] mmio_be,
+    input wire mmio_ready, mmio_rvalid,
     output wire dma_done,
     output wire [7:0] dma_rdata,
     input wire fixture_io,
@@ -28,6 +35,8 @@ module at_irq_probe (
     output wire av_read, av_write,
     output wire [27:0] av_address,
     output wire [15:0] av_be,
+    output wire [7:0] av_burst,
+    output wire [2:0] av_demand,            // the line of the group the requester asked for
     output wire [127:0] av_wdata,
     input wire av_wait, av_rvalid,
     input wire [127:0] av_rdata,
@@ -62,26 +71,27 @@ module at_irq_probe (
         .read_strobe(strobe && !inta && !write),.write_strobe(strobe && !inta && write),
         .inta_strobe,.a0(port[0]),.wdata(wdata[7:0]),.rdata(pic_data),.irq({2'd0,x87_irq13,11'd0,irq1,irq0}),.intr(pic_intr)
     );
+    assign av_demand = cpu.memory.ram.demand_beat;
     pcp5_at_cpu cpu (
         .clk,.reset,.cpu_reset,.hold,.pair_enable(1'b1),.a20m(1'b0),.intr(manual ? manual_intr : pic_intr),
         .idle(),.inta_req,.inta_ack,.inta_vector(manual ? 8'h08 : vector),.last_vector,.x87_irq13,
         .io_valid,.io_write,.io_port,.io_size,.io_wdata,.io_ready(io_done),.io_rdata,
         .dma_valid,.dma_write,.dma_addr,.dma_wdata,.dma_done,.dma_rdata,
-        .mmio_valid(),.mmio_write(),.mmio_addr(),.mmio_wdata(),.mmio_be(),
-        .mmio_ready(1'b0),.mmio_rvalid(1'b0),.mmio_rdata(32'd0),
-        .av_address,.av_read,.av_write,.av_be,.av_wdata,.av_wait,.av_rvalid,.av_rdata,
+        .mmio_valid,.mmio_write,.mmio_addr,.mmio_wdata,.mmio_be,
+        .mmio_ready,.mmio_rvalid,.mmio_rdata(32'd0),
+        .av_address,.av_read,.av_write,.av_be,.av_burst,.av_wdata,.av_wait,.av_rvalid,.av_rdata,
         .debug_reg,.debug_data,.pc,.eip(),.cr0,.eflags,.cs,.stopped,.flat_active,.stop_reason,.retire_count
     );
     assign bounded_fp_prepared=cpu.engine.fast.fp_prepared;
     assign flat_packet_visible=cpu.engine.front_visible;
     assign speculative_fp_candidate=cpu.engine.fast.fp_candidate;
+    assign integer_busy=cpu.engine.integer_busy;
 `ifdef PCP5_HIGH_CLOCK
-    assign staged_integer_decode=1'b1;
-    assign integer_decode_pending=cpu.engine.fast.integer_pipes.staged.valid;
+    assign high_clock=1'b1;
 `else
-    assign staged_integer_decode=1'b0;
-    assign integer_decode_pending=1'b0;
+    assign high_clock=1'b0;
 `endif
+    assign string_busy=cpu.engine.string_busy;
     assign operand_lock=cpu.mem_lock;
     assign operand_rmw_read=cpu.cpu_valid && !cpu.cpu_write && cpu.cpu_write_intent;
     assign operand_store=cpu.cpu_valid && cpu.cpu_write && cpu.cpu_ready;

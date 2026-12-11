@@ -559,14 +559,14 @@ void protected_far_call(Oracle &ref,Memory &bus,bool wide,FarCall kind) {
     put(0x34352,client);
     put(0x37022,wide ? Bytes{0x66,0xcb} : Bytes{0xcb});
     if (!aliased) { dword(ss_base+sp,0x00110901); dword(ss_base+sp+4,0xc4); }
+    // A 386 call gate with no parameters, at the caller's privilege, enters
+    // 0008:0800 directly; the RTL takes it (#38) and Bochs checks the frame.
     h.stop=0x800;
-    if (kind==FarCall::CallGate) {
-        h.stop=0x10001352-bios; h.unsupported=true;
-    } else if (stop_fault) {
+    if (stop_fault) {
         h.fault=kind==FarCall::StackLimit ? 12 : kind==FarCall::TypePriority ? 11 : 14;
         h.page_error=kind==FarCall::TypePriority ? 0xc4 : h.fault==14 ? 2 : 0;
         h.stop=0x10001352-bios; h.undelivered_write_bytes=second ? size : 0;
-    } else if (kind!=FarCall::Thunk && !aliased) {
+    } else if (kind!=FarCall::Thunk && kind!=FarCall::CallGate && !aliased) {
         h.delivered_vector=kind==FarCall::SourcePage || kind==FarCall::DescriptorWrite ? 14 :
                            kind==FarCall::NotPresent ? 11 : 13;
         h.handler_linear=bios+0x800;
@@ -1538,6 +1538,61 @@ void mode_controls(Oracle &ref,Memory &bus) {
     fault({}, {0x65,0x67,0xa0,0,0,1,0},13); // expand-down lower bound is exclusive
     fault({}, {0x65,0x66,0x67,0xa1,0xff,0xff,0xff,0xff},13); // end would wrap a 32-bit segment
     fault({0x39,0xc0}, {0x66,0x0f,0x84,0,0,0x10,0},13); // ZF is set by the last CMP
+    // Run a branch in a copy of the code segment, selector 0x50, whose limit
+    // lies just past it. The branch's target is target_from_limit bytes from
+    // that limit, so each prefix must move the next IP by exactly one byte.
+    // A target at the limit lands on the fill's HLT; one past it is #GP.
+    // below_zero aims one byte below offset zero instead.
+    auto limited=[&](Bytes setup, Bytes head, unsigned disp_bytes, long target_from_limit,
+                     unsigned vector, bool falls_through=false, bool below_zero=false) {
+        auto c=fault_start;
+        auto &t=c.transfer;
+        t.insert(t.end(),setup.begin(),setup.end());
+        const unsigned entry=c.transfer_at+t.size()+5;
+        t.insert(t.end(),{0xea,uint8_t(entry),uint8_t(entry>>8),0x50,0});
+        const unsigned next=entry+head.size()+disp_bytes, limit=(next+0x20)|15;
+        const long target=below_zero ? -1 : long(limit)+target_from_limit;
+        const uint32_t disp=uint32_t(target-long(next));
+        if (disp_bytes==1) check(target-long(next)>=-128 && target-long(next)<=127,"short branch test out of range");
+        t.insert(t.end(),head.begin(),head.end());
+        for (unsigned n=0;n<disp_bytes;++n) t.push_back(uint8_t(disp>>(8*n)));
+        c.initial_memory.push_back({0x2000,{0x57,0}}); // admit selector 0x50
+        c.initial_memory.push_back({gdt+0x50,{uint8_t(limit),uint8_t(limit>>8),uint8_t(bios),uint8_t(bios>>8),
+                                              uint8_t(bios>>16),0x9a,0,uint8_t(bios>>24)}});
+        c.forbid_stack_reads=false;
+        c.fault=vector;
+        c.stop=vector ? entry : falls_through ? next : unsigned(target);
+        run_helper(ref,bus,c);
+    };
+    const Bytes zero_flag={0x39,0xc0}, clear_zero={0x31,0xc0,0x40}; // CMP AX,AX; XOR AX,AX; INC AX
+    for (const Bytes &prefixes:{Bytes{},Bytes{0x66},Bytes{0x66,0x66}}) {
+        const bool wide=std::find(prefixes.begin(),prefixes.end(),0x66)!=prefixes.end();
+        Bytes je=prefixes; je.insert(je.end(),{0x0f,0x84});
+        const unsigned size=wide ? 4 : 2;
+        limited(zero_flag,je,size,0,0);
+        limited(zero_flag,je,size,1,13);
+        limited(clear_zero,je,size,1,0,true); // a branch not taken checks no target
+        limited(zero_flag,je,size,0,13,false,true); // below zero: 32 bits wrap high, 16 bits to FFFF
+    }
+    for (const Bytes &prefixes:{Bytes{},Bytes{0x66},Bytes{0x66,0x66}}) {
+        auto with=[&](uint8_t op) {Bytes b=prefixes; b.push_back(op); return b;};
+        const Bytes cx0={0xb9,0,0}, cx1={0xb9,1,0}, cx2={0xb9,2,0};
+        Bytes cx2_zero=cx2, cx2_clear=cx2;
+        cx2_zero.insert(cx2_zero.end(),zero_flag.begin(),zero_flag.end());
+        cx2_clear.insert(cx2_clear.end(),clear_zero.begin(),clear_zero.end());
+        // The count decides from CX before its decrement. Each taken case
+        // lands on the limit: the sequencer does not yet raise #GP at a
+        // LOOP whose target passes a protected code limit, as Bochs does.
+        limited(cx2,with(0xe2),1,0,0);           // LOOP: CX 2 counts to 1 and is taken
+        limited(cx0,with(0xe2),1,0,0);           // CX 0 counts to FFFF and is taken
+        limited(cx1,with(0xe2),1,1,0,true);      // CX 1 counts to 0 and falls through
+        limited(cx2_zero,with(0xe1),1,0,0);      // LOOPE taken with ZF set
+        limited(cx2_clear,with(0xe1),1,1,0,true);
+        limited(cx2_clear,with(0xe0),1,0,0);     // LOOPNE taken with ZF clear
+        limited(cx2_zero,with(0xe0),1,1,0,true);
+        limited(cx0,with(0xe3),1,0,0);           // JCXZ
+        limited(cx1,with(0xe3),1,1,0,true);
+    }
     auto monitor=fault_start;
     monitor.initial_memory.push_back({bios+0x2740,{0x86,0x6a,0x20,0}});
     monitor.initial_memory.push_back({0x3d50,{0x0c,0}});

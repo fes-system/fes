@@ -2,6 +2,13 @@
 #include "Vpcp5_cached_exec.h"
 #include "span_fixture.h"
 #include <array>
+#include <deque>
+#include <map>
+
+// One refill burst: the aligned group of cache lines the RAM unit reads.
+constexpr unsigned group_lines=8, group_bytes=16*group_lines;
+// Lines this far apart share a set of the direct-mapped data cache.
+constexpr uint32_t data_cache_bytes=256*1024;
 
 struct CachedMachine : GuestMemory {
     Vpcp5_cached_exec rtl;
@@ -9,8 +16,20 @@ struct CachedMachine : GuestMemory {
     unsigned reads=0, writes=0;
     std::vector<uint32_t> read_lines;
     // Separate from resettable measurement counters.
-    unsigned clock=0, return_at=0, read_delay=3;
-    std::array<uint32_t,4> reply{};
+    unsigned clock=0, read_delay=3;
+    // Beats owed by the accepted burst, one a clock from its first.
+    struct Beat { unsigned at; uint32_t line; std::array<uint32_t,4> data; };
+    std::deque<Beat> beats;
+    std::map<uint32_t,unsigned> returned;   // each line's latest response clock
+    // The clock on which the owed beat for this line returns, else zero.
+    unsigned return_at(uint32_t line) const {
+        for (const auto& beat : beats) if (beat.line==line) return beat.at;
+        return 0;
+    }
+    void respond() {
+        rtl.av_rvalid=!beats.empty() && beats.front().at==clock;
+        if (rtl.av_rvalid) for (unsigned i=0; i<4; ++i) rtl.av_rdata[i]=beats.front().data[i];
+    }
     explicit CachedMachine(bool paired = true) {
         rtl.pair_enable=paired;
         rtl.reset=1; step(); rtl.reset=0;
@@ -18,30 +37,31 @@ struct CachedMachine : GuestMemory {
     void step() {
         rtl.clk=0;
         rtl.av_wait=clock%7<2;
-        rtl.av_rvalid=clock==return_at && return_at!=0;
-        for (unsigned i=0; i<4; ++i) rtl.av_rdata[i]=reply[i];
+        respond();
         rtl.eval();
         bool pending_fp=rtl.fp_busy;
         if (!rtl.av_wait && (rtl.av_read || rtl.av_write)) {
             uint32_t a=rtl.av_address<<4;
             check(a <= mem.size()-16,"Avalon access out of bounds");
             if (rtl.av_read) {
-                check(return_at<=clock,"multiple outstanding reads");
-                for (unsigned i=0;i<4;++i) reply[i]=word(a+4*i);
-                return_at=clock+read_delay;
-                if (read_delay==0) {
-                    rtl.av_rvalid=1;
-                    for (unsigned i=0;i<4;++i) rtl.av_rdata[i]=reply[i];
-                    rtl.eval();
+                check(beats.empty(),"multiple outstanding reads");
+                check(rtl.av_burst==group_lines && a%group_bytes==0 && a+group_bytes<=mem.size(),"refill is not one aligned group");
+                for (unsigned n=0;n<rtl.av_burst;++n) {
+                    Beat beat{clock+read_delay+n,a+16*n,{}};
+                    for (unsigned i=0;i<4;++i) beat.data[i]=word(beat.line+4*i);
+                    beats.push_back(beat);
+                    read_lines.push_back(beat.line);
                 }
+                if (read_delay==0) { respond(); rtl.eval(); }
                 ++reads;
-                read_lines.push_back(a);
             } else {
+                check(rtl.av_burst==1,"store is not one beat");
                 for (unsigned i=0;i<16;++i) if (rtl.av_be&(1u<<i))
                     mem.at(a+i)=rtl.av_wdata[i/4] >> (8*(i%4));
                 ++writes;
             }
         }
+        if (rtl.av_rvalid) { returned[beats.front().line]=clock; beats.pop_front(); }
         rtl.clk=1; rtl.eval();
         if (rtl.retire_count && pending_fp && (mem.at(rtl.retire_pc0)&0xf8)!=0xd8 && mem.at(rtl.retire_pc0)!=0x9b)
             integer_during_fp+=rtl.retire_count;
@@ -93,7 +113,7 @@ static void resident_store() {
 static void conflicting_store_miss() {
     CachedMachine m;
     constexpr uint32_t resident=0x600;
-    constexpr uint32_t conflict=resident+16*1024;
+    constexpr uint32_t conflict=resident+data_cache_bytes;
     m.word(resident,0x01234567);
     m.bytes({0xa1}); m.imm(resident);         // cache the original dword
     m.bytes({0xc6,0x05}); m.imm(conflict); m.bytes({0xab});
@@ -120,8 +140,7 @@ static void retire_after_refill(unsigned read_delay) {
     for (unsigned i=0;i<500 && !m.rtl.stopped;i++) {
         const auto edge=m.clock;
         m.step();
-        if (!m.read_lines.empty() && m.read_lines.back()==line && edge==m.return_at)
-            response_clock=edge;
+        if (m.returned.count(line)) response_clock=m.returned[line];
         if (m.rtl.retire_count && m.rtl.retire_pc0==0) {
             check(response_clock && edge==response_clock+1,
                   "cold load did not retire one clock after its Avalon response");
@@ -133,30 +152,62 @@ static void retire_after_refill(unsigned read_delay) {
     check(std::count(m.read_lines.begin(),m.read_lines.end(),line)==1,"forwarded line was not cached");
 }
 
-static void dma_against_refill(bool on_response) {
+// DMA writes a line of the group being refilled, either the demanded line
+// or a neighbour the burst brings with it.
+static void dma_against_refill(bool on_response, uint32_t line) {
     CachedMachine m;
-    m.word(0x400,1);
+    m.word(line,1);
     m.bytes({0xa1}); m.imm(0x400);
-    m.bytes({0xa3}); m.imm(0x500);
+    m.bytes({0x8b,0x0d}); m.imm(line);
+    m.bytes({0x89,0x0d}); m.imm(0x500);
     m.bytes({0x0f,0x0b});
     bool snooped=false;
     for (unsigned i=0;i<500 && !m.rtl.stopped;i++) {
         // The stale snapshot must be dropped both before and on its return edge.
         m.rtl.snoop=0;
-        if (!snooped && (on_response ? m.return_at==m.clock : m.return_at>m.clock) && m.rtl.av_address==0x40) {
-            m.word(0x400,2); m.rtl.snoop=1; m.rtl.snoop_line=0x40; snooped=true;
+        const auto due=m.return_at(line);
+        if (!snooped && due && (on_response ? due==m.clock : due>m.clock)) {
+            m.word(line,2); m.rtl.snoop=1; m.rtl.snoop_line=line>>4; snooped=true;
         }
         m.step();
     }
     check(m.rtl.stopped && snooped && m.word(0x500)==2,"stale DMA line escaped invalidation");
-    check(std::count(m.read_lines.begin(),m.read_lines.end(),0x400)==2,"discarded data was not refetched");
+    check(std::count(m.read_lines.begin(),m.read_lines.end(),line)==2,"discarded data was not refetched");
+}
+
+// One burst fills the whole group. A store behind the demanded load waits
+// for the last beat, so no beat read before it replaces what it wrote.
+static void group_refill() {
+    CachedMachine m;
+    constexpr uint32_t group=0x400, last=group+group_bytes-16;
+    for (unsigned n=0;n<group_lines;++n) m.word(group+16*n,0x11111111*(n+1));
+    m.bytes({0xa1}); m.imm(group+0x20);
+    m.bytes({0xa3}); m.imm(last);
+    m.bytes({0x8b,0x0d}); m.imm(last);
+    m.bytes({0x89,0x0d}); m.imm(0x500);
+    m.bytes({0x8b,0x15}); m.imm(group+0x10);
+    m.bytes({0x89,0x15}); m.imm(0x504);
+    m.bytes({0x8b,0x15}); m.imm(last-0x10);
+    m.bytes({0x89,0x15}); m.imm(0x508);
+    m.bytes({0x0f,0x0b});
+    for (unsigned i=0;i<500 && !m.rtl.stopped;i++) m.step();
+    check(m.rtl.stopped && m.word(last)==0x33333333 && m.word(0x500)==0x33333333 && m.word(0x504)==0x22222222 &&
+          m.word(0x508)==0x11111111*(group_lines-1),
+          "burst returned the wrong beat or replaced a later store");
+    for (uint32_t line=group; line<group+group_bytes; line+=16)
+        check(std::count(m.read_lines.begin(),m.read_lines.end(),line)==1,"group line read more than once");
 }
 
 int main(int argc, char** argv) {
     try {
         split_and_self_modify();
-        dma_against_refill(false);
-        dma_against_refill(true);
+        dma_against_refill(false,0x400);
+        dma_against_refill(true,0x400);
+        dma_against_refill(false,0x420);
+        dma_against_refill(true,0x420);
+        dma_against_refill(false,0x400+group_bytes-32);
+        dma_against_refill(true,0x400+group_bytes-32);
+        group_refill();
         retire_after_refill(0);
         retire_after_refill(3);
         resident_store();

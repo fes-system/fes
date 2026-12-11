@@ -9,6 +9,7 @@ module pcp5_cached_exec (
     output logic [27:0] av_address,
     output logic av_read, av_write,
     output logic [15:0] av_be,
+    output logic [7:0] av_burst,            // beats of this read; one for a write
     output logic [127:0] av_wdata,
     input logic av_wait, av_rvalid,
     input logic [127:0] av_rdata,
@@ -20,43 +21,53 @@ module pcp5_cached_exec (
 );
     logic [127:0] if_data, window_bytes;
     logic [4:0] window_count;
-    logic [27:0] requested_line, store_line;
+    logic [27:0] requested_line, lookup_line, store_line;
     logic if_ready, if_valid, store_pulse;
     logic data_valid, data_write, data_ready;
     logic [31:0] data_addr, data_wdata, data_rdata;
     logic [3:0] data_be;
+    logic fp_owner;
+    // A completing store may have changed the bytes now offered to decode.
+    // Withhold them on that clock; the invalidated lines are fetched again.
+    wire [4:0] issue_count = store_pulse ? 5'd0 : window_count;
     pcp5_fetch_window fetch (
         .clk,.reset,.pc,.head(pc[31:4]),.ahead(pc[31:4]+28'd1),.head_valid(1'b1),.ahead_valid(1'b1),
-        .snoop,.snoop_line,.store_pulse,.store_line,.data_valid,.data_ready,
-        .if_valid,.requested_line,.if_ready,.if_data,
+        .snoop,.snoop_line,.store_pulse,.store_line,.data_valid(data_valid && fp_owner),.data_ready,
+        .target_valid(1'b0),.target(8'd0),
+        .if_valid,.requested_line,.lookup_line,.if_ready,.if_data,.if_early_data(if_data),.if_early_exact(1'b1),
 `ifdef PCP5_HIGH_CLOCK
         .scalar_fetch_low(5'd0),.scalar_meta_bytes(),
 `endif
-        .insn_bytes(window_bytes),.insn_count(window_count),.insn_tail(),.insn_extent(),
-        .insn_any(),.insn_full(),.insn_locked(),.insn_held_count()
+        .insn_bytes(window_bytes),.insn_count(window_count),.insn_window(),.insn_extent(),
+        .insn_any(),.insn_full(),.insn_locked(),.insn_held_count(),
+        .arriving_head(),.arriving_ahead(),.arriving_line(),.held_lines()
     );
     pcp5_exec exec (
-        .bounded_x87(1'b0),.fp_cr0(3'd0),.fp_cs(16'd0),.fp_ds(16'd0),.fp_ss(16'd0),
-        .fp_unavailable(),.fp_error_pending(),.fp_error_wait(),.bounded_offset(),.bounded_size(),.fp_mem_ss(),.fp_mem_valid(),
-        .clk,.reset,.pair_enable,.cancel_packet(1'b0),.scalar_active(1'b0),.scalar_read_a(3'd0),.scalar_read_b(3'd0),
+        .bounded_x87(1'b0),.string_admit(1'b0),.string_busy(),.string_partial(),.fp_cr0(3'd0),.fp_cs(16'd0),.fp_ds(16'd0),.fp_ss(16'd0),
+        .fp_unavailable(),.fp_error_pending(),.fp_error_wait(),.bounded_offset(),.bounded_size(),.fp_mem_ss(),.fp_mem_valid(),.mem_discard(),
+        .clk,.reset,.pair_enable,.integer_busy(),.fp_owner,.scalar_active(1'b0),.scalar_read_a(3'd0),.scalar_read_b(3'd0),
         .scalar_a(),.scalar_b(),.scalar_gpr_we(1'b0),.scalar_flags_we(1'b0),
         .scalar_gpr_addr(3'd0),.scalar_gpr_data(32'd0),.scalar_flags_data(32'd0),.redirect_valid(1'b0),.redirect_pc(32'd0),
-        .insn_bytes(window_bytes),.insn_count(window_count),.fp_decode_count(window_count),.packet_admit(1'b1),
+        .insn_bytes(window_bytes),.insn_count(issue_count),.fp_decode_count(issue_count),.packet_admit(1'b1),
         .registered_fp_geometry('0),.registered_u_length(4'd0),
-        .packet_start(),.packet_finish(),.fetch_required(),
-        .pc,.mem_valid(data_valid),.mem_write(data_write),.mem_addr(data_addr),.mem_wdata(data_wdata),
-        .mem_be(data_be),.mem_span(),.mem_ready(data_ready),.mem_fault(1'b0),.mem_rdata(data_rdata),
+        .packet_start(),.packet_finish(),.packet_pair(),.packet_fp(),.packet_fp_length(),.fetch_required(),.fetch_target_valid(),.fetch_target(),
+        .pc,.commit_pc(),.mem_valid(data_valid),.mem_write(data_write),.mem_write_intent(),.mem_addr(data_addr),.mem_wdata(data_wdata),
+        .mem_be(data_be),.mem_span(),.mem_announce(),.mem_announce_void(),.mem_announce_write(),.mem_announce_write_intent(),.mem_announce_addr(),.mem_announce_be(),
+        .mem_announce_pair(),.mem_announce_second(),.mem_second_wdata(),.mem_pair_done(1'b0),.mem_second_rdata(32'd0),
+        .mem_ready(data_ready),.mem_fault(1'b0),.mem_rdata(data_rdata),.mem_late_ready(data_ready),.mem_late_rdata(data_rdata),
         .stopped,.stop_reason,.retire_count,.retire_pc0,.retire_pc1,.eflags(),.debug_reg(3'd0),.debug_data(),
         .fp_busy,.wide_operand_active(),.fp_st0_valid(),.fp_st0(),.fp_status(),.fp_control()
     );
 
     pcp5_ram ram (
-        .clk,.reset,.idle(),.if_valid,.if_line(requested_line),.if_ready,.if_data,
+        .clk,.reset,.idle(),.if_valid,.if_line(requested_line),.if_lookup_line(lookup_line),.if_ready,.if_data,
+        .if_beat_data(),.if_beat_exact(),
         .d_valid(data_valid),.d_write(data_write),.d_addr(data_addr),.d_prefetch_line(data_addr[31:4]),.d_wdata(data_wdata),
-        .d_be(data_be),.d_ready(data_ready),.d_rdata(data_rdata),
-        .d_early_read(1'b0),.d_early_word(2'd0),
+        .d_be(data_be),.d_ready(data_ready),.d_read_done(),.d_store_taken(),.store_pending(),.acked_pending(),.acked_line(),.d_detach(1'b0),.d_rdata(data_rdata),
+        .d_early_read(1'b0),.d_early_line(28'd0),.d_early_offset(4'd0),.d_early_fast(1'b0),.d_early_done(),.d_early_rdata(),
+        .d_early_second(4'd0),.d_early_second_rdata(),.d_store_pair(1'b0),.d_second_wdata(32'd0),
         .snoop,.snoop_line,.store_pulse,.store_line,
-        .av_address,.av_read,.av_write,.av_be,.av_wdata,.av_wait,.av_rvalid,.av_rdata
+        .av_address,.av_read,.av_write,.av_be,.av_burst,.av_wdata,.av_wait,.av_rvalid,.av_rdata
     );
 endmodule
 
@@ -69,24 +80,46 @@ module pcp5_fetch_window (
     input logic head_valid, ahead_valid,
     input logic snoop, store_pulse, data_valid, data_ready,
     input logic [27:0] snoop_line, store_line,
+    // Decode will leave pc for this line of its page. With the head held,
+    // the lookup reads that line instead of the next sequential one, so it
+    // is answered on the clock pc arrives there.
+    input logic target_valid,
+    input logic [7:0] target,
     output logic if_valid,
     output logic [27:0] requested_line,
+    // The line the instruction cache reads on this clock. It is the
+    // requested line until that has been read, and otherwise the line that
+    // will be requested next, whose answer is then ready as it is asked for.
+    output logic [27:0] lookup_line,
     input logic if_ready,
     input logic [127:0] if_data,
+    // if_data as its source knows it before it knows which line is
+    // requested, and whether that is if_data. Only then is an arriving line
+    // offered on its own edge; the window takes it either way.
+    input logic [127:0] if_early_data,
+    input logic if_early_exact,
 `ifdef PCP5_HIGH_CLOCK
     input logic [4:0] scalar_fetch_low,
     output logic [71:0] scalar_meta_bytes,
 `endif
     output logic [127:0] insn_bytes,
     output logic [4:0] insn_count,
-    output logic [55:0] insn_tail,
+    // The bytes at pc as the lines stand now, held operand or not, and
+    // how many of them are fetched.
+    output logic [247:0] insn_window,
     output logic [5:0] insn_extent,
     output logic insn_any, insn_full, insn_locked,
-    output logic [4:0] insn_held_count
+    output logic [4:0] insn_held_count,
+    // The line the window takes on this edge: the one holding pc, or the one
+    // after it. The packet register can take it from here on the same edge.
+    output logic arriving_head, arriving_ahead,
+    output logic [127:0] arriving_line,
+    output logic [1:0][27:0] held_lines     // physical tags of both banks, valid or not
 );
     logic [127:0] line_buf [2];
     logic [27:0] line_tag [2];
     logic [1:0] line_valid;
+    assign held_lines = {line_tag[1],line_tag[0]};
     wire bank = pc[4];
     wire ahead_bank = !bank;
     wire have_head = head_valid && line_valid[bank] && line_tag[bank] == head && !(snoop && snoop_line == head);
@@ -94,8 +127,17 @@ module pcp5_fetch_window (
     wire fetch_bank = have_head ? ahead_bank : bank;
     assign requested_line = have_head ? ahead : head;
     assign if_valid = have_head ? ahead_valid && !have_ahead : head_valid;
+    // With both lines held, the next request is for the line after the ahead
+    // one, as pc enters that. With neither, the ahead line follows the head.
+    // A guess that is wrong, as at the end of a page, costs only the lookup.
+    logic [27:0] looked_line;
+    wire [27:0] after_ahead = {line_tag[!bank][27:8],line_tag[!bank][7:0] + 8'd1};
+    assign lookup_line = !have_head ? (looked_line == head ? ahead : head) :
+                         target_valid ? {head[27:8],target} :
+                         !have_ahead ? ahead : after_ahead;
+    always_ff @(posedge clk) looked_line <= lookup_line;
     wire [255:0] stream = {line_buf[!bank],line_buf[bank]};
-    wire [183:0] window = 184'(stream >> {pc[3:0],3'b000});
+    wire [247:0] window = 248'(stream >> {pc[3:0],3'b000});
     wire [5:0] window_extent = !have_head ? 6'd0 :
                                (have_ahead ? 6'd32 : 6'd16) - {2'b0,pc[3:0]};
     wire [4:0] window_count = window_extent >= 6'd16 ? 5'd16 : window_extent[4:0];
@@ -118,9 +160,16 @@ module pcp5_fetch_window (
     assign insn_full = window_full;
     assign insn_locked = locked;
     assign insn_held_count = locked_count;
-    // A held operand may use its old bytes but cannot seed lookahead.
-    assign insn_tail = window[183:128];
-    assign insn_extent = locked ? 6'd0 : window_extent;
+    assign insn_window = window;
+    assign insn_extent = window_extent;
+    // A store or snoop of the requested line drops it as it arrives, so it
+    // is offered to no one.
+    wire arriving_dropped = (snoop && requested_line == snoop_line) ||
+                            (store_pulse && requested_line == store_line);
+    wire arriving = if_valid && if_ready && !arriving_dropped && if_early_exact;
+    assign arriving_head = arriving && !have_head;
+    assign arriving_ahead = arriving && have_head;
+    assign arriving_line = if_early_data;
     always_ff @(posedge clk) begin
         if (reset) begin
             line_valid <= 0;
@@ -132,8 +181,8 @@ module pcp5_fetch_window (
                 line_buf[fetch_bank] <= if_data;
             end
             for (int n=0; n<2; n++) begin
-                if ((snoop && (line_tag[n] == snoop_line || (fetch_bank == 1'(n) && requested_line == snoop_line))) ||
-                    (store_pulse && (line_tag[n] == store_line || (fetch_bank == 1'(n) && requested_line == store_line))))
+                if ((snoop && line_tag[n] == snoop_line) || (store_pulse && line_tag[n] == store_line) ||
+                    (fetch_bank == 1'(n) && arriving_dropped))
                     line_valid[n] <= 0;
             end
             // Freeze the decoded instruction group across waits, even if
@@ -144,6 +193,9 @@ module pcp5_fetch_window (
                 locked <= 1;
             end else if (data_ready) locked <= 0;
         end
+`ifndef SYNTHESIS
+        assert (reset || !arriving || if_early_data == if_data);
+`endif
     end
 
 endmodule

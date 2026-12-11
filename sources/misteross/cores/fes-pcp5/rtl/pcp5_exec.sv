@@ -15,13 +15,18 @@ package pcp5_fp_geometry_pkg;
 endpackage
 
 module pcp5_exec #(
-    parameter bit REGISTERED_U_LENGTH = 0, REGISTERED_DECODE = 0, LATE_FP_ADMISSION = 0,
-    parameter bit REGISTERED_FP_GEOMETRY = 0
+    parameter bit REGISTERED_U_LENGTH = 0, LATE_FP_ADMISSION = 0,
+    parameter bit REGISTERED_FP_GEOMETRY = 0,
+    // The scalar owner redirects and writes registers only while
+    // scalar_active is high.
+    parameter bit SCALAR_HOLDS_ISSUE = 0
 ) (
     input logic clk, reset, pair_enable,
-    input logic cancel_packet,
     input logic [3:1] fp_cr0,
     input logic bounded_x87,
+    // DS:ESI and ES:EDI are plain offsets on the data port, and no interrupt
+    // shadow waits on the retirement of the head.
+    input logic string_admit,
     input logic [15:0] fp_cs, fp_ds, fp_ss,
     input logic redirect_valid,
     input logic [31:0] redirect_pc,
@@ -36,15 +41,45 @@ module pcp5_exec #(
     input logic packet_admit,
     input pcp5_fp_geometry_pkg::geometry_t registered_fp_geometry,
     input logic [3:0] registered_u_length,
-    output logic packet_start, packet_finish,
+    // packet_start claims the fetched head for an x87 operand. An integer
+    // packet owns a registered copy, so its transfer claims nothing.
+    // packet_pair: the finishing integer packet is two instructions.
+    // packet_fp: the head is an x87 instruction of packet_fp_length bytes.
+    output logic packet_start, packet_finish, packet_pair, packet_fp, integer_busy, fp_owner,
+    // string_busy: a REP MOVSD admission owns the data port and the three
+    // string registers. string_partial: the head at pc is a REP MOVSD that
+    // has moved elements and released the port without retiring.
+    output logic string_busy, string_partial,
+    output logic [3:0] packet_fp_length,
     output logic [4:0] fetch_required,
-    output logic [31:0] pc,
+    output logic fetch_target_valid,
+    output logic [7:0] fetch_target,
+    output logic [31:0] pc, commit_pc,
     output logic mem_valid, mem_write,
+    // A read-modify-write's read: write access is checked, and a fault is a write's.
+    output logic mem_write_intent,
     output logic [31:0] mem_addr, mem_wdata,
     output logic [3:0] mem_be,
     output logic [6:0] mem_span,
+    // The integer transfer that the mem_* handshake requests from the next clock.
+    output logic mem_announce, mem_announce_write, mem_announce_write_intent,
+    // The announced transfer is not to be captured: it will not be requested.
+    output logic mem_announce_void,
+    output logic [31:0] mem_announce_addr,
+    output logic [3:0] mem_announce_be,
+    // The announced load has a second at mem_announce_second of its line.
+    // mem_pair_done on the reply says mem_second_rdata answers it.
+    output logic mem_announce_pair,
+    output logic [3:0] mem_announce_second,
+    output logic [31:0] mem_second_wdata,
+    input logic mem_pair_done,
+    input logic [31:0] mem_second_rdata,
     input logic mem_ready, mem_fault,
     input logic [31:0] mem_rdata,
+    // The response without the same-clock answer to an announced load.
+    // x87 transfers are never announced and take this pair.
+    input logic mem_late_ready,
+    input logic [31:0] mem_late_rdata,
     output logic stopped,
     output logic [1:0] stop_reason, retire_count,
     output logic [31:0] retire_pc0, retire_pc1, eflags,
@@ -56,9 +91,12 @@ module pcp5_exec #(
     output logic [15:0] fp_status, fp_control,
     output logic [31:0] bounded_offset,
     output logic [6:0] bounded_size,
-    output logic fp_mem_ss, fp_mem_valid
+    output logic fp_mem_ss, fp_mem_valid,
+    // The reply to the present request is to be ignored, fault included.
+    output logic mem_discard
 );
     logic [2:0] fp_word;
+    logic movs_active, movs_fault, movs_finish;
     logic [7:0] fp_latched_opcode, fp_latched_modrm;
     pcp5_fp_format_pkg::format_t fp_latched_format, fp_selected_format;
     logic fp_latched_qword_store;
@@ -85,6 +123,34 @@ module pcp5_exec #(
     wire [55:0] fp_bytes = fp_geometry.cw_prefix ? insn_bytes[63:8] : insn_bytes[55:0];
     wire [7:0] opcode = wide_operand_active ? fp_latched_opcode : fp_bytes[7:0];
     wire [7:0] modrm = wide_operand_active ? fp_latched_modrm : fp_bytes[15:8];
+    // The issue queue: two instructions that have left the head and not
+    // yet issued. The older, in issue_*, has its operand and waits only for
+    // the unit. The younger, in operand_*, is fetching its memory operand,
+    // or has none. A store keeps the head until it is acknowledged. No
+    // instruction in the queue can raise anything but its own memory fault.
+    import pcp5_fp_format_pkg::queue_class_t;
+    logic operand_valid, operand_memory, operand_two, operand_beat, operand_done;
+    logic issue_valid, issue_memory;
+    // Each queued instruction may carry the FXCH paired behind it.
+    logic operand_fxch, issue_fxch;
+    logic [2:0] operand_fxch_index, issue_fxch_index;
+    logic [3:0] operand_length, issue_length;
+    logic [7:0] operand_opcode, operand_modrm, issue_opcode, issue_modrm;
+    pcp5_fp_format_pkg::format_t operand_format, issue_format;
+    logic [31:0] operand_pc, issue_pc, operand_address, operand_next, issue_address;
+    logic [15:0] operand_selector, issue_selector;
+    logic [63:0] operand_data, issue_data;
+    // The stack as the instruction at the head will find it, once the
+    // queue ahead of it has issued.
+    logic [2:0] queued_top, stack_top;
+    logic [7:0] queued_valid, stack_valid;
+    logic queue_open, issue_holds;
+    // With an exception unmasked, an instruction can issue and hold
+    // everything younger until it has retired. Whatever left the head
+    // behind it is discarded on the next clock and decoded again.
+    logic queue_flush, operand_dead;
+    wire queue_discard = queue_flush || operand_dead;
+    wire queue_busy = operand_valid || issue_valid;
     // 66 D9 control-word forms use the default format with or without the
     // prefix. Decode the live format without waiting for the byte-count check.
     wire [7:0] format_opcode = wide_operand_active ? fp_latched_opcode : insn_bytes[7:0];
@@ -94,7 +160,11 @@ module pcp5_exec #(
     wire [7:0] sib = fp_bytes[23:16];
     // Only a memory operand can reach the latched continuation state.
     wire is_wait = !wide_operand_active && fp_geometry.is_wait;
-    wire fp_candidate = !scalar_active && (wide_operand_active ||
+    // The integer execute stage drains before an x87 head reads the
+    // register file or takes the memory port.
+    logic uv_busy;
+    assign integer_busy = uv_busy || queue_busy;
+    wire fp_candidate = !scalar_active && !uv_busy && !movs_active && (wide_operand_active ||
                         (fp_geometry.present && fp_geometry.x87_opcode));
     // An already prepared or partially transferred operand still owns its
     // snapshot. An unclaimed packet may decode but may not prepare or issue.
@@ -124,7 +194,7 @@ module pcp5_exec #(
 `else
     wire [31:0] addr = displacement + address_base + address_index;
 `endif
-    logic uv_stopped, uv_mem_valid, uv_mem_write, uv_finish, supported, ready, fp_write;
+    logic uv_stopped, uv_mem_valid, uv_mem_write, uv_write_intent, uv_finish, uv_pair, supported, ready, fp_write;
     logic [31:0] uv_addr, uv_data, fp_data;
     logic [47:0] fp_upper_data;
     logic [3:0] uv_be, fp_be;
@@ -133,8 +203,8 @@ module pcp5_exec #(
     logic [31:0] fp_low, fp_middle;
     logic [191:0] fp_env_read;
     wire fp_final_word = fp_word == fp_extra_words;
-    wire [31:0] fp_operand_low = fp_word == 0 ? mem_rdata : fp_low;
-    wire [47:0] fp_operand_upper = fp_word == 2 ? {mem_rdata[15:0],fp_middle} : {16'd0,mem_rdata};
+    wire [31:0] fp_operand_low = fp_word == 0 ? mem_late_rdata : fp_low;
+    wire [47:0] fp_operand_upper = fp_word == 2 ? {mem_late_rdata[15:0],fp_middle} : {16'd0,mem_late_rdata};
     wire [31:0] fp_operand_address = wide_operand_active ? fp_latched_address : addr;
     wire fp_uses_ss = !no_base && (base == 4 || base == 5);
     wire [15:0] fp_operand_selector = wide_operand_active ? fp_latched_selector :
@@ -160,8 +230,8 @@ module pcp5_exec #(
     logic [4:0] uv_fetch_required;
     wire [4:0] fp_required = wide_operand_active ? {1'b0,fp_latched_length} : fp_geometry.required;
     assign fetch_required = fp_head ? fp_required : uv_fetch_required;
-    logic [31:0] uv_pc0;
-    logic fp_fault, fp_retired;
+    logic [31:0] uv_pc0, uv_commit_pc;
+    logic fp_fault, fp_retired, fp_unit_busy;
     logic [31:0] fp_retired_pc;
     wire complete_fp = fp_candidate && (wide_operand_active || fp_geometry.complete);
     wire fp_boundary = complete_fp && fp_admitted && !reset && !redirect_valid && !uv_stopped && !fp_fault;
@@ -170,42 +240,382 @@ module pcp5_exec #(
                             (is_wait ? fp_cr0[3] && fp_cr0[1] : fp_cr0[3] || fp_cr0[2]);
     wire fp_active = fp_boundary && !fp_unavailable;
     logic fp_waits_for_error;
-    assign fp_error_wait = fp_active && !fp_busy && fp_waits_for_error;
-    wire fp_request = fp_active && supported && ready;
+    assign fp_error_wait = fp_active && !queue_busy && !fp_unit_busy && fp_waits_for_error;
+
+    // The older queued instruction issues as soon as the unit will take it.
+    wire issue_queued = issue_valid && ready && !queue_flush;
+    wire issue_free = !issue_valid || issue_queued;
+    wire operand_request = operand_valid && operand_memory && !operand_done;
+    wire operand_reply = operand_request && mem_ready;
+    wire operand_last = !operand_two || operand_beat;
+    wire operand_fault = operand_reply && mem_fault && !queue_discard;
+    wire operand_arrived = operand_valid && !queue_discard &&
+                           (!operand_memory || operand_done || (operand_reply && !mem_fault && operand_last));
+    wire operand_advance = operand_arrived && issue_free;
+    wire operand_free = !operand_valid || operand_advance;
+    // An instruction leaves the head for the queue on the clock its
+    // predecessor's operand arrives, announcing its own transfer. It is
+    // checked against the stack the queue will leave. Behind an empty queue
+    // an instruction the unit can take requests its operand from the head
+    // as before, and issues there if that first clock answers; an operation
+    // on registers alone always does.
+    wire queue_class_t head_class = pcp5_fp_format_pkg::queue_class(insn_bytes[7:0],insn_bytes[15:8]);
+    wire [2:0] head_top = queue_busy ? queued_top : stack_top;
+    wire [7:0] head_valid = queue_busy ? queued_valid : stack_valid;
+    wire [2:0] head_index = head_top + insn_bytes[10:8];
+    wire [2:0] head_push = head_top - 3'd1;
+    wire [2:0] head_second = head_top + 3'd1;
+    wire head_stack_ok = (!head_class.need_st0 || head_valid[head_top]) &&
+                         (!head_class.need_sti || head_valid[head_index]) &&
+                         (!head_class.need_free || !head_valid[head_push]);
+    // A queued operand lies in one sixteen-byte line. Any other keeps
+    // the head until its last transfer.
+    wire head_inline = addr[3:0] <= (head_class.two_words ? 4'd8 : 4'd12);
+    wire queue_head = fp_active && !wide_operand_active && !fp_geometry.cw_prefix && !bounded_x87 &&
+                      queue_open && !queue_flush && !eflags[16] && head_class.eligible &&
+                      (!head_class.load || head_inline);
+    wire queue_behind = queue_head && queue_busy && head_stack_ok && operand_free;
+    wire queue_waiting = queue_head && !queue_busy && head_class.load && head_stack_ok && !ready;
+    // A load requested from the head and not answered on its first clock
+    // moves to the queue with the transfer it has announced.
+    logic queue_unanswered;
+    wire queue_enter = queue_behind || queue_waiting || queue_unanswered;
+    logic [2:0] entered_top;
+    logic [7:0] entered_valid;
+    always_comb begin
+        entered_top = head_top;
+        entered_valid = head_valid;
+        if (head_class.sets_sti) entered_valid[head_index] = 1;
+        if (head_class.push) begin
+            entered_valid[head_push] = 1;
+            entered_top = head_push;
+        end
+        if (head_class.pops != 0) entered_valid[head_top] = 0;
+        if (head_class.pops[1]) entered_valid[head_second] = 0;
+        entered_top = entered_top + {1'b0,head_class.pops};
+    end
+
+    wire fp_request = fp_active && !queue_busy && supported && ready;
     wire fp_wants_memory = fp_request && fp_be != 0;
     wire prepare_operand = bounded_x87 && !wide_operand_active && fp_wants_memory;
-    wire fp_mem_success = fp_mem_valid && mem_ready && !mem_fault;
+    wire fp_mem_success = fp_mem_valid && mem_late_ready && !mem_fault;
     wire fp_handshake = fp_request && (fp_be == 0 || (fp_mem_success && fp_final_word));
+    assign queue_unanswered = queue_head && fp_mem_valid && !mem_late_ready && head_class.load;
+
+    // FXCH pairs in V behind FLD m32real, m64real or ST(i), real arithmetic
+    // and compares, FCHS and FABS, as on the Pentium. The two leave the head
+    // together when the packet already holds the FXCH and both of its
+    // registers will be full. An instruction that turns out to hold younger
+    // issue runs alone, and fetch returns to its FXCH on the next clock.
+    function automatic logic pairs_with_fxch(input logic [7:0] op, rm_byte);
+        logic memory;
+        memory = rm_byte[7:6] != 3;
+        case (op)
+            8'hd8, 8'hdc: return 1;
+            8'hde: return !memory && rm_byte != 8'hd9;
+            8'hd9: return memory ? rm_byte[5:3] == 0 : rm_byte[7:3] == 5'b11000 || rm_byte inside {8'he0,8'he1};
+            8'hdd: return memory && rm_byte[5:3] == 0;
+            default: return 0;
+        endcase
+    endfunction
+    wire [15:0] after_x87 = 16'(insn_bytes >> {fp_geometry.length,3'b000});
+    wire [2:0] fxch_index = after_x87[10:8];
+    wire [2:0] fxch_other = entered_top + fxch_index;
+    wire fold = !wide_operand_active && !fp_geometry.cw_prefix && !bounded_x87 && !eflags[16] &&
+                head_class.eligible && pairs_with_fxch(insn_bytes[7:0],insn_bytes[15:8]) &&
+                after_x87[7:0] == 8'hd9 && after_x87[15:11] == 5'b11001 &&
+                fcount >= {1'b0,fp_geometry.length} + 5'd2 &&
+                entered_valid[entered_top] && entered_valid[fxch_other];
+    wire fold_leaving = fold && (fp_handshake || queue_enter);
+    wire unit_issue = fp_handshake || issue_queued;
+    wire unit_exchange = issue_valid ? issue_fxch : fold;
+    wire [31:0] exchange_ip = issue_valid ? issue_pc + 32'(issue_length) : pc + 32'(length);
+    logic fp_retired_two, unfold;
+    // The bytes the head leaves: a string admission's two, or the x87 instruction and its FXCH.
+    wire [4:0] head_step = movs_active ? 5'd2 : {1'b0,length} + (fold_leaving ? 5'd2 : 5'd0);
+    logic [31:0] unfold_pc;
     // DF E0 reads EAX on the existing base port (ModR/M r/m=0). The
     // x87 unit drains older status updates before accepting FNSTSW AX.
     wire store_ax = fp_request && opcode == 8'hdf && modrm == 8'he0;
-    assign stopped = uv_stopped || fp_fault || (fp_active && !supported && !fp_busy);
-    assign stop_reason = uv_stopped ? uv_reason : fp_fault ? 2'd2 : stopped ? 2'd1 : 2'd0;
+    assign stopped = uv_stopped || fp_fault || movs_fault ||
+                     (fp_active && !queue_busy && !supported && !fp_unit_busy);
+    assign stop_reason = uv_stopped ? uv_reason : fp_fault || movs_fault ? 2'd2 : stopped ? 2'd1 : 2'd0;
+
+    // REP MOVSD (F3 A5) with DF clear. Once the integer pipes have drained,
+    // one admission takes ESI, EDI and ECX into private copies and moves up
+    // to 64 dwords, each an announced load and then an announced store, so
+    // a resident in-line element costs two clocks. Elements are strictly
+    // sequential: a load is requested only after the previous store is
+    // acknowledged. Two elements whose source dwords share a line, and
+    // whose destination dwords share one, move as a pair of loads and then
+    // a pair of stores when the first store cannot reach the second load,
+    // so a resident pair also costs two clocks. A pair the memory answers
+    // singly continues as single elements.
+    // Every exit first writes the three registers back, one a
+    // clock, with completed elements only. The count reaching zero retires
+    // the instruction. A full admission with elements left releases the
+    // port with pc still at the prefix, so the head is admitted again
+    // unless an interrupt or a changed byte takes that boundary first. A
+    // memory fault stops there for the owner to deliver at this pc.
+    typedef enum logic [2:0] {MOVS_IDLE, MOVS_ENTER, MOVS_LOAD, MOVS_STORE,
+                              MOVS_SOURCE, MOVS_DEST, MOVS_COUNT} movs_state_t;
+    typedef enum logic [1:0] {MOVS_RETIRE, MOVS_YIELD, MOVS_STOP} movs_exit_t;
+    movs_state_t movs_state;
+    movs_exit_t movs_exit;
+    logic [31:0] movs_source, movs_dest, movs_left, movs_data, movs_second;
+    logic [5:0] movs_budget;
+    // The load in flight was announced as a pair, and the store in flight
+    // carries the pair that load returned.
+    logic movs_pair, movs_two;
+    // Page offsets are common to linear and physical addresses, so they
+    // alone show whether the first store could reach the second load.
+    function automatic logic movs_pairs(input logic [31:0] source, dest, left, input logic [5:0] budget);
+        logic [11:0] apart;
+        apart = dest[11:0] - source[11:0] - 12'd4;
+        return left >= 2 && budget != 0 && source[3:0] <= 8 && dest[3:0] <= 8 && apart >= 4 && apart <= 12'hffc;
+    endfunction
+    logic [31:0] string_source, string_dest, string_count;
+    wire movs_candidate = !scalar_active && !integer_busy && !wide_operand_active && string_admit &&
+                          fcount >= 2 && insn_bytes[15:0] == 16'ha5f3 && !eflags[10] && !eflags[8];
+    wire movs_start = !movs_active && movs_candidate && (!LATE_FP_ADMISSION || packet_admit) && !unfold &&
+                      !reset && !redirect_valid && !uv_stopped && !fp_fault && !movs_fault;
+    // Decode never sees a head this unit may take.
+    wire movs_head = movs_candidate || movs_active;
+    wire movs_mem_valid = movs_state == MOVS_LOAD || movs_state == MOVS_STORE;
+    wire movs_storing = movs_state == MOVS_STORE;
+    wire movs_moved = movs_mem_valid && mem_ready && !mem_fault;
+    wire movs_refused = movs_mem_valid && mem_ready && mem_fault;
+    // A pair of loads answered together, and a pair of stores taken together.
+    wire movs_loaded_two = movs_pair && mem_pair_done;
+    wire movs_stored_two = movs_two && mem_pair_done;
+    // The second of a pair of loads still to store, after its first alone.
+    wire movs_store_second = movs_two && !mem_pair_done;
+    wire [1:0] movs_step = movs_stored_two ? 2'd2 : 2'd1;
+    wire movs_more = movs_store_second ||
+                     (movs_left != 32'(movs_step) && movs_budget >= 6'(movs_step));
+    wire [31:0] movs_next_dest = movs_dest + (movs_stored_two ? 32'd8 : 32'd4);
+    // Each request is announced on the clock its predecessor completes,
+    // except the second store of a pair taken singly, which follows from
+    // its handshake. The next source address is already in movs_source
+    // during a store.
+    wire movs_announce = (movs_state == MOVS_ENTER && movs_left != 0) ||
+                         (movs_moved && (!movs_storing || (movs_more && !movs_store_second)));
+    wire movs_announce_write = movs_state == MOVS_LOAD;
+    wire movs_announce_pair = movs_state == MOVS_ENTER ? movs_pairs(movs_source,movs_dest,movs_left,movs_budget) :
+                              movs_storing ? movs_pairs(movs_source,movs_next_dest,movs_left - 32'(movs_step),
+                                                        movs_budget - 6'(movs_step)) :
+                              movs_loaded_two;
+    wire [3:0] movs_announce_second = (movs_announce_write ? movs_dest[3:0] : movs_source[3:0]) + 4'd4;
+    wire movs_write_back = movs_state inside {MOVS_SOURCE, MOVS_DEST, MOVS_COUNT};
+    wire [2:0] movs_write_reg = movs_state == MOVS_SOURCE ? 3'd6 : movs_state == MOVS_DEST ? 3'd7 : 3'd1;
+    wire [31:0] movs_write_data = movs_state == MOVS_SOURCE ? movs_source :
+                                  movs_state == MOVS_DEST ? movs_dest : movs_left;
+    assign movs_active = movs_state != MOVS_IDLE;
+    assign movs_finish = (movs_state == MOVS_ENTER && movs_left == 0) ||
+                         (movs_state == MOVS_COUNT && movs_exit == MOVS_RETIRE);
+    assign string_busy = movs_active;
+    always_ff @(posedge clk) begin
+        // The owner holds a reclaim off while an admission is open, so
+        // none is ever cut short with its registers unwritten.
+        if (reset || redirect_valid || scalar_active) begin
+            movs_state <= MOVS_IDLE;
+            movs_fault <= 0;
+            string_partial <= 0;
+        end else begin
+            // Any other instruction leaving this pc ends the partial move.
+            if (uv_finish || fp_handshake || queue_enter) string_partial <= 0;
+            case (movs_state)
+                MOVS_IDLE: if (movs_start) begin
+                    movs_state <= MOVS_ENTER;
+                    movs_source <= string_source;
+                    movs_dest <= string_dest;
+                    movs_left <= string_count;
+                    movs_budget <= '1;
+                    string_partial <= 0;
+                end
+                MOVS_ENTER: begin
+                    movs_state <= movs_left == 0 ? MOVS_IDLE : MOVS_LOAD;
+                    movs_pair <= movs_announce_pair;
+                    movs_two <= 0;
+                end
+                MOVS_LOAD: if (movs_moved) begin
+                    movs_data <= mem_rdata;
+                    movs_second <= mem_second_rdata;
+                    movs_two <= movs_loaded_two;
+                    movs_source <= movs_source + (movs_loaded_two ? 32'd8 : 32'd4);
+                    movs_state <= MOVS_STORE;
+                end else if (movs_refused) begin
+                    movs_exit <= MOVS_STOP;
+                    movs_fault <= 1;
+                    movs_state <= MOVS_SOURCE;
+                end
+                MOVS_STORE: if (movs_moved) begin
+                    movs_dest <= movs_next_dest;
+                    movs_left <= movs_left - 32'(movs_step);
+                    movs_budget <= movs_budget - 6'(movs_step);
+                    movs_exit <= movs_left == 32'(movs_step) ? MOVS_RETIRE : MOVS_YIELD;
+                    movs_data <= movs_second;
+                    movs_two <= 0;
+                    movs_pair <= movs_announce_pair;
+                    movs_state <= movs_store_second ? MOVS_STORE : movs_more ? MOVS_LOAD : MOVS_SOURCE;
+                end else if (movs_refused) begin
+                    // The loads of the elements not stored had already
+                    // advanced the source.
+                    movs_source <= movs_source - (movs_two ? 32'd8 : 32'd4);
+                    movs_exit <= MOVS_STOP;
+                    movs_fault <= 1;
+                    movs_state <= MOVS_SOURCE;
+                end
+                MOVS_SOURCE: movs_state <= MOVS_DEST;
+                MOVS_DEST: movs_state <= MOVS_COUNT;
+                MOVS_COUNT: begin
+                    movs_state <= MOVS_IDLE;
+                    if (movs_exit == MOVS_YIELD) string_partial <= 1;
+                end
+                default: movs_state <= MOVS_IDLE;
+            endcase
+        end
+    end
 
     assign fp_mem_valid = fp_wants_memory && (!bounded_x87 || wide_operand_active);
-    assign mem_valid = fp_head ? fp_mem_valid : uv_mem_valid;
-    assign mem_write = fp_head ? fp_write : uv_mem_write;
-    assign mem_addr = fp_head ? fp_beat_addr : uv_addr;
-    assign mem_wdata = !fp_head ? uv_data : fp_env ? fp_data :
+    // The integer pipes and the string unit are idle while the queue is
+    // occupied, and no other x87 instruction requests until it is empty.
+    assign mem_valid = movs_active ? movs_mem_valid : operand_request ? 1'b1 : fp_head ? fp_mem_valid : uv_mem_valid;
+    assign mem_write = movs_active ? movs_storing : operand_request ? 1'b0 : fp_head ? fp_write : uv_mem_write;
+    assign mem_write_intent = !movs_active && !operand_request && !fp_head && uv_write_intent;
+    assign mem_addr = movs_active ? (movs_storing ? movs_dest : movs_source) :
+                      operand_request ? (operand_beat ? operand_next : operand_address) :
+                      fp_head ? fp_beat_addr : uv_addr;
+    assign mem_wdata = movs_active ? movs_data :
+                       operand_request ? (operand_beat ? operand_data[63:32] : operand_data[31:0]) :
+                       !fp_head ? uv_data : fp_env ? fp_data :
                        fp_word == 2 ? {16'd0,fp_upper_data[47:32]} :
                        fp_word == 1 ? fp_upper_data[31:0] : fp_data;
     // A qword store preflights its two dwords together. FNSTENV writes
     // each field independently, as does the upper word of m80real.
-    assign mem_span = fp_head && fp_write && !fp_env && fp_extra_words != 0 && fp_word == 0 ?
+    assign mem_span = fp_mem_valid && fp_write && !fp_env && fp_extra_words != 0 && fp_word == 0 ?
                       7'd8 : 7'd0;
-    assign mem_be = fp_head ? fp_beat_be : uv_be;
-    assign packet_start = prepare_operand || (mem_valid && !mem_ready);
-    assign packet_finish = fp_head ? fp_handshake || (fp_mem_valid && mem_ready && mem_fault) : uv_finish;
-    assign retire_count = fp_retired ? 2'd1 : uv_count;
+    assign mem_be = movs_active || operand_request ? 4'hf : fp_head ? fp_beat_be : uv_be;
+    // The integer pipes are empty for the whole of a string admission, so
+    // registered state alone selects its announcements.
+    logic uv_announce, uv_announce_write, uv_announce_write_intent, uv_announce_held, uv_announce_pair, uv_announce_void;
+    logic [3:0] uv_announce_second;
+    logic [31:0] uv_second_data;
+    logic [31:0] uv_announce_addr;
+    logic [3:0] uv_announce_be;
+    // A queued transfer is announced as the instruction enters, and the
+    // second dword of a qword as the first completes. Registered state
+    // selects an address already held; an x87 opcode at the head, which the
+    // integer pipes never issue, selects its effective address.
+    wire operand_announce = operand_reply && !mem_fault && !operand_last && !queue_discard;
+    wire queue_announce = operand_announce || (queue_enter && head_class.load);
+    wire announce_held = movs_active || (operand_request && !operand_last);
+    wire [31:0] held_announce_addr = !movs_active ? operand_next : movs_announce_write ? movs_dest : movs_source;
+    // A store the integer pipes announce from execute may have an x87
+    // instruction at the head behind it.
+    wire x87_head = fp_geometry.present && fp_geometry.x87_opcode && !uv_announce_held;
+    assign mem_announce = movs_active ? movs_announce : queue_announce || uv_announce;
+    assign mem_announce_void = !movs_active && !queue_announce && uv_announce_void;
+    assign mem_announce_write = movs_active ? movs_announce_write :
+                                !announce_held && !x87_head && uv_announce_write;
+    assign mem_announce_write_intent = !movs_active && !announce_held && !x87_head && uv_announce_write_intent;
+    assign mem_announce_addr = announce_held ? held_announce_addr : x87_head ? addr : uv_announce_addr;
+    assign mem_announce_be = announce_held || x87_head ? 4'hf : uv_announce_be;
+    assign mem_announce_second = movs_active ? movs_announce_second : uv_announce_second;
+    assign mem_second_wdata = movs_active ? movs_second : uv_second_data;
+    assign mem_announce_pair = movs_active ? movs_announce && movs_announce_pair : uv_announce_pair;
+    // A queued instruction decodes from its own copy, not the fetched head.
+    assign fp_owner = fp_head && !operand_request && !queue_enter;
+    assign packet_start = prepare_operand || (fp_mem_valid && !mem_late_ready && !queue_unanswered);
+    // A string admission claims nothing: it holds no fetched byte, and its
+    // own stores may replace the head. Only its retirement moves the head.
+    assign packet_finish = movs_active ? movs_finish :
+                           fp_head ? fp_handshake || queue_enter || (fp_mem_valid && mem_late_ready && mem_fault) :
+                           uv_finish;
+    assign packet_pair = fp_head ? fold_leaving : !movs_active && uv_pair;
+    assign packet_fp = fp_head || movs_active;
+    assign packet_fp_length = movs_active ? 4'd2 : length;
+    assign retire_count = fp_retired ? (fp_retired_two ? 2'd2 : 2'd1) : uv_count;
     assign retire_pc0 = fp_retired ? fp_retired_pc : uv_pc0;
 
+    assign commit_pc = issue_valid ? issue_pc : operand_valid && !operand_dead ? operand_pc : uv_commit_pc;
+    // The reply to a discarded load is dropped, fault or not.
+    assign mem_discard = operand_request && queue_discard;
     always_ff @(posedge clk) begin
-        fp_retired <= fp_handshake;
-        if (fp_handshake) fp_retired_pc <= pc;
+        fp_retired <= fp_handshake || movs_finish || issue_queued;
+        fp_retired_two <= unit_issue && unit_exchange && !issue_holds;
+        unfold <= !reset && !redirect_valid && unit_issue && unit_exchange && issue_holds;
+        unfold_pc <= exchange_ip;
+        if (issue_queued) fp_retired_pc <= issue_pc;
+        else if (fp_handshake || movs_finish) fp_retired_pc <= pc;
+        queue_flush <= !reset && issue_queued && issue_holds;
+        if (reset || redirect_valid || scalar_active) begin
+            operand_valid <= 0;
+            issue_valid <= 0;
+            operand_dead <= 0;
+        end else if (queue_discard) begin
+            // A discarded request already made still takes its reply.
+            issue_valid <= 0;
+            if (operand_request && !operand_reply) operand_dead <= 1;
+            else begin
+                operand_valid <= 0;
+                operand_dead <= 0;
+            end
+        end else begin
+            if (issue_queued) issue_valid <= 0;
+            if (operand_advance) begin
+                operand_valid <= 0;
+                issue_valid <= 1;
+                issue_memory <= operand_memory;
+                issue_opcode <= operand_opcode;
+                issue_modrm <= operand_modrm;
+                issue_format <= operand_format;
+                issue_pc <= operand_pc;
+                issue_fxch <= operand_fxch;
+                issue_fxch_index <= operand_fxch_index;
+                issue_length <= operand_length;
+                issue_address <= operand_address;
+                issue_selector <= operand_selector;
+                // A load's last dword comes from the reply, or was held
+                // while the older instruction waited.
+                issue_data <= operand_done ? operand_data :
+                              {mem_rdata,operand_two ? operand_data[31:0] : mem_rdata};
+            end else if (operand_fault) begin
+                // Nothing younger has left the head. The owner restarts
+                // from this instruction once the older one has issued.
+                operand_valid <= 0;
+            end else if (operand_reply) begin
+                if (!operand_last) operand_beat <= 1;
+                else operand_done <= 1;
+                if (operand_beat) operand_data[63:32] <= mem_rdata;
+                else operand_data <= {mem_rdata,mem_rdata};
+            end
+            if (queue_enter) begin
+                operand_valid <= 1;
+                operand_memory <= head_class.load;
+                operand_two <= head_class.two_words;
+                operand_beat <= 0;
+                operand_done <= 0;
+                operand_opcode <= insn_bytes[7:0];
+                operand_modrm <= insn_bytes[15:8];
+                operand_format <= fp_geometry.memory_format;
+                operand_pc <= pc;
+                operand_fxch <= fold;
+                operand_fxch_index <= fxch_index;
+                operand_length <= length;
+                operand_address <= addr;
+                operand_next <= addr + 32'd4;
+                operand_selector <= fp_operand_selector;
+                queued_top <= entered_top;
+                queued_valid <= entered_valid;
+            end
+        end
         if (reset || redirect_valid) begin
             fp_fault <= 0;
             fp_word <= 0;
             fp_prepared <= 0;
+        end else if (operand_fault) begin
+            fp_fault <= 1;
         end else if (prepare_operand) begin
             fp_prepared <= 1;
             case (fp_operand_span)
@@ -214,17 +624,17 @@ module pcp5_exec #(
                 7'd28: fp_latched_span <= SPAN_ENV;
                 default: fp_latched_span <= SPAN_DWORD;
             endcase
-        end else if (fp_mem_valid && mem_ready && mem_fault) begin
+        end else if (fp_mem_valid && mem_late_ready && mem_fault) begin
             fp_fault <= 1;
             fp_word <= 0;
             fp_prepared <= 0;
         end else if (fp_mem_success) begin
             fp_prepared <= 0;
             fp_word <= fp_final_word ? 3'd0 : fp_word + 3'd1;
-            if (fp_word == 0 && !fp_final_word) fp_low <= mem_rdata;
-            if (fp_word == 1) fp_middle <= mem_rdata;
+            if (fp_word == 0 && !fp_final_word) fp_low <= mem_late_rdata;
+            if (fp_word == 1) fp_middle <= mem_late_rdata;
             if (fp_load_env && !fp_final_word)
-                fp_env_read[{fp_beat-3'd1,5'd0}+:32] <= mem_rdata;
+                fp_env_read[{fp_beat-3'd1,5'd0}+:32] <= mem_late_rdata;
         end
         if (prepare_operand || (!wide_operand_active && fp_mem_success && !fp_final_word)) begin
             fp_latched_opcode <= opcode;
@@ -240,37 +650,75 @@ module pcp5_exec #(
         end
     end
 
-    pcp5_uv #(.REGISTERED_U_LENGTH(REGISTERED_U_LENGTH), .REGISTERED_DECODE(REGISTERED_DECODE)) integer_pipes (
-        .clk, .reset, .pair_enable, .cancel_packet, .integer_owner(!scalar_active && !fp_head),
-        .scalar_gpr_we((scalar_gpr_we && (!REGISTERED_DECODE || scalar_active)) || store_ax),
-        .scalar_flags_we(scalar_flags_we && (!REGISTERED_DECODE || scalar_active)),
-        .scalar_gpr_addr(store_ax ? 3'd0 : scalar_gpr_addr),
-        .scalar_gpr_data(store_ax ? {base_value[31:16],fp_status} : scalar_gpr_data),
-        .scalar_flags_data, .redirect_valid, .advance_external(fp_handshake),
-        .redirect_pc(redirect_valid ? redirect_pc : pc + 32'(length)), .pc, .insn_bytes,
-        .insn_count(fp_head || scalar_active ? 5'd0 : insn_count), .registered_u_length,
-        .packet_finish(uv_finish), .fetch_required(uv_fetch_required), .mem_valid(uv_mem_valid), .mem_write(uv_mem_write),
+    pcp5_uv #(.REGISTERED_U_LENGTH(REGISTERED_U_LENGTH), .HELD_BY_OWNER(SCALAR_HOLDS_ISSUE)) integer_pipes (
+        .clk, .reset, .pair_enable, .busy(uv_busy),
+        .issue_hold(scalar_active || store_ax || movs_write_back || unfold),
+        .scalar_gpr_we(scalar_gpr_we || store_ax || movs_write_back), .scalar_flags_we,
+        .scalar_gpr_addr(movs_write_back ? movs_write_reg : store_ax ? 3'd0 : scalar_gpr_addr),
+        .scalar_gpr_data(movs_write_back ? movs_write_data :
+                         store_ax ? {base_value[31:16],fp_status} : scalar_gpr_data),
+        .scalar_flags_data, .redirect_valid,
+        // Entering the queue moves pc on. A fault on that operand puts it
+        // back, as does discarding what entered behind a holding issue.
+        .advance_external(fp_handshake || movs_finish || queue_enter || operand_fault || (queue_flush && queue_busy) || unfold),
+        .redirect_pc(redirect_valid ? redirect_pc : unfold ? unfold_pc : queue_flush && issue_valid ? issue_pc :
+                     queue_flush || operand_fault ? operand_pc :
+                     pc + 32'(head_step)), .pc, .commit_pc(uv_commit_pc), .insn_bytes,
+        .insn_count(fp_head || movs_head || scalar_active || queue_busy ? 5'd0 : insn_count), .registered_u_length,
+        .packet_finish(uv_finish), .packet_pair(uv_pair), .fetch_required(uv_fetch_required), .fetch_target_valid, .fetch_target, .mem_valid(uv_mem_valid), .mem_write(uv_mem_write),
+        .mem_write_intent(uv_write_intent),
         .mem_addr(uv_addr), .mem_wdata(uv_data), .mem_be(uv_be),
-        .mem_ready(mem_ready && !fp_head), .mem_fault, .mem_rdata, .stopped(uv_stopped),
+        .announce(uv_announce), .announce_write(uv_announce_write), .announce_write_intent(uv_announce_write_intent),
+        .announce_held(uv_announce_held), .announce_void(uv_announce_void),
+        .announce_addr(uv_announce_addr), .announce_be(uv_announce_be),
+        .announce_pair(uv_announce_pair), .announce_second(uv_announce_second), .mem_second_wdata(uv_second_data),
+        .mem_pair_done, .mem_second_rdata,
+        .mem_ready(mem_ready && !fp_head && !movs_active && !queue_busy), .mem_fault, .mem_rdata, .stopped(uv_stopped),
         .stop_reason(uv_reason), .retire_count(uv_count), .retire_pc0(uv_pc0), .retire_pc1,
         .scalar_read_a, .scalar_read_b, .scalar_a, .scalar_b,
         .debug_reg, .debug_data, .ea_base_reg(base), .ea_index_reg(sib[5:3]),
-        .ea_base_data(base_value), .ea_index_data(index_value), .eflags
+        .ea_base_data(base_value), .ea_index_data(index_value),
+        .string_source, .string_dest, .string_count, .eflags
     );
 
+    // The unit decodes the older queued instruction, from registers, or
+    // else the head. A queued load's operand is a registered copy of the
+    // reply, so the same-clock answer never reaches the unit.
+    assign fp_busy = fp_unit_busy || queue_busy;
     pcp5_fp #(.PREDECODED_FORMAT(REGISTERED_FP_GEOMETRY)) floats (
-        .clk, .reset, .opcode, .modrm, .format_opcode, .format_modrm,
-        .predecoded_format(fp_selected_format),.predecoded_qword_store(fp_selected_qword_store),
-        .mem_rdata(fp_operand_low), .mem_upper(fp_operand_upper), .issue(fp_handshake),
-        .register_issue(fp_request && !has_operand),
-        .env_read({fp_env_read,mem_rdata}),.env_index(fp_word),.instruction_offset(pc),.data_offset(fp_operand_address),
-        .code_selector(fp_cs),.data_selector(fp_operand_selector),
-        .supported, .ready, .busy(fp_busy), .mem_be(fp_be), .mem_extra_words(fp_extra_words), .mem_store(fp_write),
+        .clk, .reset, .opcode(issue_valid ? issue_opcode : opcode), .modrm(issue_valid ? issue_modrm : modrm),
+        .format_opcode(issue_valid ? issue_opcode : format_opcode),
+        .format_modrm(issue_valid ? issue_modrm : format_modrm),
+        .predecoded_format(issue_valid ? issue_format : fp_selected_format),
+        .predecoded_qword_store(!issue_valid && fp_selected_qword_store),
+        .mem_rdata(issue_valid ? issue_data[31:0] : fp_operand_low),
+        .mem_upper(issue_valid ? {16'd0,issue_data[63:32]} : fp_operand_upper),
+        .issue(fp_handshake || issue_queued),
+        .exchange(unit_exchange), .exchange_index(issue_valid ? issue_fxch_index : fxch_index), .exchange_ip,
+        .register_issue((fp_request && !has_operand) || (issue_queued && !issue_memory)),
+        .env_read({fp_env_read,mem_late_rdata}),.env_index(fp_word),
+        .instruction_offset(issue_valid ? issue_pc : pc),
+        .data_offset(issue_valid ? issue_address : fp_operand_address),
+        .code_selector(fp_cs),.data_selector(issue_valid ? issue_selector : fp_operand_selector),
+        .stack_top,.stack_valid,.queue_open,.issue_holds,
+        .supported, .ready, .busy(fp_unit_busy), .mem_be(fp_be), .mem_extra_words(fp_extra_words), .mem_store(fp_write),
         .error_pending(fp_error_pending),.waits_for_error(fp_waits_for_error),
         .mem_env(fp_env), .mem_load_env(fp_load_env), .operand_span(fp_operand_span),
         .mem_wdata(fp_data), .mem_upper_wdata(fp_upper_data), .status(fp_status), .control_word(fp_control),
         .st0(fp_st0), .st0_valid(fp_st0_valid)
     );
+`ifndef SYNTHESIS
+    // An x87 transfer is never answered by the same-clock load response.
+    always_ff @(posedge clk)
+        if (!reset && fp_mem_valid)
+            assert (mem_ready == mem_late_ready && (!mem_ready || mem_rdata == mem_late_rdata));
+    // The stack check at the head admits only what the unit supports, and
+    // nothing changes the masks or the stack under an occupied queue.
+    always_ff @(posedge clk) if (!reset) begin
+        assert (!issue_valid || queue_flush || (supported && queue_open));
+        assert (!queue_busy || (!uv_busy && !movs_active && !wide_operand_active));
+    end
+`endif
 endmodule
 
 // First four bytes of an x87 head, plus independently limited fetch and code

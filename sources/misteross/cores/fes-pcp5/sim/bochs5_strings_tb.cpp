@@ -1,6 +1,7 @@
 // String instructions under the Pentium oracle and the cached AT memory bus.
 #include "Vat_irq_probe.h"
 #include "i386_oracle.h"
+#include <deque>
 #include <algorithm>
 #include <array>
 #include <cstdio>
@@ -15,6 +16,8 @@ using namespace fes_i386;
 using Bytes=std::vector<uint8_t>;
 constexpr uint32_t bios=0xf0000, handler=0x800, es_base=0x30000;
 constexpr unsigned vector=8;
+// One refill burst: the aligned group of cache lines the RAM unit reads.
+constexpr unsigned group_lines=8, group_bytes=16*group_lines;
 
 void check(bool ok,const char *why) { if (!ok) throw std::runtime_error(why); }
 struct Port {
@@ -137,10 +140,14 @@ unsigned install(Memory &bus,const Example &x) {
 struct Machine {
     Vat_irq_probe cpu;
     Memory mem;
-    std::array<uint32_t,4> response{};
+    std::deque<std::array<uint32_t,4>> beats;   // owed by the accepted burst, one a clock
     std::vector<uint32_t> written, reads;
     unsigned now=0,reply=0,destination_bytes=0,held_acks=0;
     bool acked=false,pending_io=false;
+    // The operand store the CPU had acknowledged on the last clock, under
+    // that clock's bus wait, and the instruction it belonged to.
+    bool operand_stored=false;
+    uint32_t operand_store_pc=0;
     Port held_io{};
     std::vector<Port> cycles;
     explicit Machine(Memory &image) {
@@ -152,13 +159,17 @@ struct Machine {
     uint32_t reg(unsigned r) { cpu.debug_reg=r; cpu.eval(); return cpu.debug_data; }
     void tick(const Example &x,unsigned ip=0) {
         check(++now<12000,"MOVS fixture timeout");
-        cpu.clk=0; cpu.av_wait=now%9<5; cpu.av_rvalid=now==reply;
-        for (unsigned i=0;i<4;++i) cpu.av_rdata[i]=response[i];
+        cpu.clk=0; cpu.av_wait=now%9<5; cpu.av_rvalid=!beats.empty() && now>=reply;
+        if (cpu.av_rvalid) {
+            for (unsigned i=0;i<4;++i) cpu.av_rdata[i]=beats.front()[i];
+            beats.pop_front();
+        }
         // Keep INTA pending for multiple clocks before acknowledging once.
         cpu.manual_ack=cpu.inta_req && !acked && ++held_acks==5;
         cpu.fixture_io=x.io!=Example::None;
         cpu.fixture_rdata=device_input(cpu.device_port,2,mem.ports.size());
         cpu.eval();
+        operand_stored=cpu.operand_store; operand_store_pc=cpu.pc;
         if (cpu.device_access && cpu.fixture_io) {
             const unsigned n=cpu.device_word ? 2 : 1;
             unsigned value=cpu.device_write ? cpu.device_wdata : cpu.fixture_rdata;
@@ -188,20 +199,33 @@ struct Machine {
         if (cpu.inta_req && cpu.manual_ack) { acked=true; cpu.manual_intr=0; }
         if (!cpu.av_wait && (cpu.av_read || cpu.av_write)) {
             uint32_t base=(cpu.av_address-0x3400000)<<4;
-            check(base+16<=mem.ram.size(),"invalid physical bus address");
+            // Sequential fetch may run past the fixture's megabyte into extended
+            // memory the machine has and the fixture does not. Those lines
+            // read as zero; a store there is still an error.
+            const bool beyond=cpu.av_read && base>=mem.ram.size() && base<(16u<<20);
+            check(base+16<=mem.ram.size() || beyond,"invalid physical bus address");
             // Zero-count fixtures execute in F000 and use operands in the
             // conventional RAM segments between 1000 and 5000.
             if (!x.count && x.repeated())
                 check(base<0x10000 || base>=0x60000,"zero-count REP touched operand memory");
             if (cpu.av_read) {
-                reads.push_back(base);
-                check(now>=reply,"overlapping Avalon reads");
-                reply=now+5; response.fill(0);
+                // A refill reads its whole group. Only the line the CPU
+                // asked for counts as a read of operand memory.
+                check(beats.empty(),"overlapping Avalon reads");
+                check(cpu.av_burst==group_lines && base%group_bytes==0 && mem.ram.size()%group_bytes==0,"refill is not one aligned group");
+                reads.push_back(base+16*cpu.av_demand);
+                reply=now+5;
+                for (unsigned n=0;n<cpu.av_burst;++n) {
+                    beats.emplace_back();
+                    for (unsigned b=0;b<16 && !beyond;++b) beats.back()[b/4]|=uint32_t(mem.ram[base+16*n+b])<<((b%4)*8);
+                }
             }
-            for (unsigned b=0;b<16;++b) {
+            // writes() already counted an acknowledged store it found waiting here.
+            const bool counted=cpu.av_write && counted_early;
+            if (cpu.av_write) counted_early=false;
+            for (unsigned b=0;b<16 && !counted && cpu.av_write;++b) {
                 const unsigned a=base+b,shift=(b%4)*8;
-                if (cpu.av_read) response[b/4]|=uint32_t(mem.ram[a])<<shift;
-                else if (cpu.av_be & (1u<<b)) {
+                if (cpu.av_be & (1u<<b)) {
                     mem.ram[a]=cpu.av_wdata[b/4]>>shift;
                     written.push_back(a);
                     if (a>=es_base && a<es_base+65536) {
@@ -221,6 +245,7 @@ struct Machine {
         }
         cpu.clk=1; cpu.eval(); cpu.clk=0; cpu.eval();
     }
+    bool counted_early=false;
     void state(const State &s,uint32_t flag_mask=UINT32_MAX) {
         check(cpu.pc==s.seg[SEG_CS].base+s.eip && cpu.cs==s.seg[SEG_CS].selector &&
               !((cpu.eflags^s.eflags)&flag_mask) && cpu.cr0==s.cr0,"PC, CS, flags or CR0 differ");
@@ -233,6 +258,15 @@ struct Machine {
         for (size_t i=0;i<n;++i) {
             const auto &w=step.writes.at(i);
             for (unsigned j=0;j<w.length;++j) bytes.push_back(w.physical+j);
+        }
+        // A retired store may still be waiting for the bus. It belongs to this step.
+        if (cpu.av_write && !counted_early && bytes.size()>written.size()) {
+            const uint32_t base=(cpu.av_address-0x3400000)<<4;
+            for (unsigned b=0;b<16;++b) if (cpu.av_be & (1u<<b)) {
+                mem.ram[base+b]=cpu.av_wdata[b/4]>>((b%4)*8);
+                written.push_back(base+b);
+            }
+            counted_early=true;
         }
         check(bytes==written,"MOVS write addresses or order differ");
         for (auto a:written) check(mem.ram[a]==oracle_mem.ram[a],"MOVS written data differs");

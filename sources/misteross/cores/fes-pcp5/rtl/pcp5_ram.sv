@@ -1,34 +1,58 @@
 // SPDX-License-Identifier: MIT
-// One synchronous lookup and one fill port. Only validity needs clearing.
+// One synchronous lookup and one fill port. The valid bit lives beside the
+// tag, so a cache of any depth costs block RAM alone. Configuration clears
+// the tags; a later reset sweeps them only if a line was ever filled.
 // Keep the output invalid during a same-index read/write collision, including
 // on parts configured to return the old RAM contents on that clock.
 module pcp5_line_cache #(parameter int INDEX_BITS = 9, parameter bit UPDATE_STORES = 0) (
     input logic clk, reset,
-    input logic [27:0] prefetch, lookup,
-    output logic lookup_done, hit, prefetch_hit,
+    output logic ready,                     // clear while a reset sweep owns the tags
+    input logic [27:0] prefetch, lookup, early_line,
+    output logic lookup_done, hit, early_match,
     output logic [127:0] data,
     input logic fill,
     input logic [27:0] fill_line,
     input logic [127:0] fill_data,
-    input logic invalidate,
+    input logic invalidate,                 // never on the clock of a fill
     input logic [27:0] invalid_line,
+    // A store looks its own line up in a second copy of the tags, read
+    // at probe_line from the clock before cpu_store.
+    input logic [27:0] probe_line,
     input logic cpu_store,
     input logic [27:0] store_line,
     input logic [15:0] store_be,
     input logic [127:0] store_data
 );
     localparam int SETS = 1 << INDEX_BITS;
+    localparam int TAG = 28 - INDEX_BITS;
     (* ramstyle = "M20K" *) logic [127:0] lines [SETS];
-    (* ramstyle = "M20K" *) logic [27:INDEX_BITS] tags [SETS];
-    logic [SETS-1:0] valid;
+    (* ramstyle = "M20K" *) logic [TAG:0] tags [SETS];      // {valid, physical tag}
+    (* ramstyle = "M20K" *) logic [TAG:0] store_tags [SETS];
+    // Quartus stops a loop at 5,000 iterations, so clear the tags in blocks.
+    localparam int CLEAR_BLOCK = 1 << (INDEX_BITS > 10 ? 10 : INDEX_BITS);
+    initial for (int part=0; part<SETS/CLEAR_BLOCK; part++)
+        for (int n=0; n<CLEAR_BLOCK; n++) begin
+            tags[part*CLEAR_BLOCK+n] = '0; store_tags[part*CLEAR_BLOCK+n] = '0;
+        end
+    logic [TAG:0] probe_q;
+    logic [27:0] probe_line_q;
+    logic probe_collision;
     logic [27:0] request_q;
-    logic [27:INDEX_BITS] tag_q;
+    logic [TAG:0] tag_q;
     logic collision;
+    logic sweeping = 0, dirty = 0, drop_pending = 0;
+    logic [INDEX_BITS-1:0] sweep_index;
+    logic [27:0] drop_line;
+    assign ready = !sweeping;
     wire [INDEX_BITS-1:0] read_index = prefetch[INDEX_BITS-1:0];
-    // Only the data port looks up the store tag. With a completed lookup,
-    // a miss leaves the unrelated resident line at this index intact.
-    wire store_lookup = UPDATE_STORES && lookup == store_line && lookup_done;
-    wire update_store = cpu_store && store_lookup && hit;
+    // The data cache takes a store into its resident line; the instruction
+    // cache drops that line. A store to a line that is not resident leaves
+    // the line sharing its index alone. Only a probe that could not be read
+    // drops that line unseen.
+    wire probe_known = probe_line_q == store_line && !probe_collision;
+    wire probe_hit = probe_known && probe_q == {1'b1,store_line[27:INDEX_BITS]};
+    wire update_store = cpu_store && UPDATE_STORES && probe_hit;
+    wire kill = cpu_store && (!probe_known || (!UPDATE_STORES && probe_hit));
     wire [INDEX_BITS-1:0] write_index = fill ? fill_line[INDEX_BITS-1:0] : store_line[INDEX_BITS-1:0];
     // A write-through miss does not allocate. On a hit the physical store
     // updates the resident bytes, avoiding an otherwise compulsory refill.
@@ -37,48 +61,305 @@ module pcp5_line_cache #(parameter int INDEX_BITS = 9, parameter bit UPDATE_STOR
             if (fill || (update_store && store_be[lane]))
                 lines[write_index][8*lane+:8] <= fill ? fill_data[8*lane+:8] : store_data[8*lane+:8];
     end
+    // The tags have one write port. A fill or a store's own invalidation
+    // takes it first; an external invalidation waits one clock in drop_line,
+    // which masks every lookup of that line until it is written.
+    wire tag_busy = sweeping || fill || kill;
+    wire drop_now = !tag_busy && (drop_pending || invalidate);
+    wire [27:0] dropped = drop_pending ? drop_line : invalid_line;
+    wire tag_write = sweeping || fill || kill || drop_now;
+    wire [INDEX_BITS-1:0] tag_index = sweeping ? sweep_index : fill || kill ? write_index : dropped[INDEX_BITS-1:0];
+    // Two invalidations cannot both wait. Sweep rather than lose one.
+    wire drop_overflow = invalidate && drop_pending && tag_busy;
     always_ff @(posedge clk) begin
         tag_q <= tags[read_index];
         data <= lines[read_index];
         request_q <= prefetch;
-        collision <= (fill || update_store) && write_index == read_index;
-        if (fill) begin
-            tags[fill_line[INDEX_BITS-1:0]] <= fill_line[27:INDEX_BITS];
+        collision <= (tag_write && tag_index == read_index) || (update_store && write_index == read_index);
+        if (tag_write) begin
+            tags[tag_index] <= {fill && !sweeping, fill_line[27:INDEX_BITS]};
+            store_tags[tag_index] <= {fill && !sweeping, fill_line[27:INDEX_BITS]};
         end
-        if (reset) valid <= '0;
-        else begin
-            if (fill) valid[fill_line[INDEX_BITS-1:0]] <= 1;
-            if (invalidate) valid[invalid_line[INDEX_BITS-1:0]] <= 0;
-            if (cpu_store && !store_lookup) valid[store_line[INDEX_BITS-1:0]] <= 0;
+        probe_q <= store_tags[probe_line[INDEX_BITS-1:0]];
+        probe_line_q <= probe_line;
+        probe_collision <= tag_write && tag_index == probe_line[INDEX_BITS-1:0];
+        if (fill) dirty <= 1;
+        if (drop_now) begin
+            drop_pending <= drop_pending && invalidate;
+            drop_line <= invalid_line;
+        end else if (invalidate) begin
+            drop_pending <= 1;
+            drop_line <= invalid_line;
+        end
+        if ((reset && (dirty || fill)) || drop_overflow) begin
+            sweeping <= 1;
+            sweep_index <= 0;
+            drop_pending <= 0;
+        end else if (sweeping) begin
+            sweep_index <= sweep_index + 1'b1;
+            if (&sweep_index) begin
+                sweeping <= 0;
+                dirty <= 0;
+            end
+        end
+`ifndef SYNTHESIS
+        assert (reset || !(fill && kill));
+        assert (reset || !(fill && invalidate));
+`endif
+    end
+    wire dropping = (invalidate && invalid_line == request_q) || (drop_pending && drop_line == request_q);
+    // Both ports may use the registered data only for its exact physical line.
+    wire resident = tag_q == {1'b1,request_q[27:INDEX_BITS]} && !dropping;
+    assign lookup_done = !reset && !sweeping && request_q == lookup && !collision;
+    assign hit = lookup_done && resident;
+    // The synchronous read may predict a set. Validate its registered set,
+    // tag and snoop against the physical line of the admitted early load.
+    assign early_match = !reset && !sweeping && !collision &&
+                          request_q[INDEX_BITS-1:0] == early_line[INDEX_BITS-1:0] &&
+                          tag_q == {1'b1,early_line[27:INDEX_BITS]} &&
+                          !(invalidate && invalid_line == early_line) && !(drop_pending && drop_line == early_line);
+endmodule
+
+// The same lookup, fill and store ports over two ways of half as many sets.
+// Each way is its own tag, store-probe tag and data RAM, so a later second
+// read port can read both ways at a second set. Lookup reads both ways of
+// the predicted set; the way whose tag matches supplies data, for the
+// lookup line and, separately, for the early line. A refill writes each
+// beat into the way that already holds its line, else an invalid way, else
+// the less recently used one: the store-probe tags and the use bit of the
+// beat's set are read the clock before it (fill_probe_line) while a data
+// refill runs, since no store is taken until its last beat. Stores update
+// the way that holds their line; a store that could not be probed and every
+// invalidation clear both ways of the set.
+module pcp5_line_cache2 #(parameter int INDEX_BITS = 14) (
+    input logic clk, reset,
+    output logic ready,
+    input logic [27:0] prefetch, lookup, early_line,
+    output logic lookup_done, hit, early_match,
+    output logic [127:0] data, early_data,
+    input logic refilling,                  // a data refill owns the probe read
+    input logic took_lookup, took_early,    // the owner used this clock's hit or early match
+    input logic [27:0] fill_probe_line,     // the line of the next beat to fill
+    input logic fill,
+    input logic [27:0] fill_line,
+    input logic [127:0] fill_data,
+    input logic invalidate,
+    input logic [27:0] invalid_line,
+    input logic [27:0] probe_line,
+    input logic cpu_store,
+    input logic [27:0] store_line,
+    input logic [15:0] store_be,
+    input logic [127:0] store_data
+);
+    localparam int SET_BITS = INDEX_BITS - 1;
+    localparam int SETS = 1 << SET_BITS;
+    localparam int TAG = 28 - SET_BITS;
+    (* ramstyle = "M20K" *) logic [127:0] lines0 [SETS];
+    (* ramstyle = "M20K" *) logic [127:0] lines1 [SETS];
+    (* ramstyle = "M20K" *) logic [TAG:0] tags0 [SETS];
+    (* ramstyle = "M20K" *) logic [TAG:0] tags1 [SETS];
+    (* ramstyle = "M20K" *) logic [TAG:0] store_tags0 [SETS];
+    (* ramstyle = "M20K" *) logic [TAG:0] store_tags1 [SETS];
+    (* ramstyle = "M20K" *) logic [0:0] replace1 [SETS];   // the way a refill replaces: 1 when way 0 was used last
+    localparam int CLEAR_BLOCK = 1 << (SET_BITS > 10 ? 10 : SET_BITS);
+    initial for (int part=0; part<SETS/CLEAR_BLOCK; part++)
+        for (int n=0; n<CLEAR_BLOCK; n++) begin
+            tags0[part*CLEAR_BLOCK+n] = '0; tags1[part*CLEAR_BLOCK+n] = '0;
+            store_tags0[part*CLEAR_BLOCK+n] = '0; store_tags1[part*CLEAR_BLOCK+n] = '0;
+            replace1[part*CLEAR_BLOCK+n] = 1'b0;
+        end
+    function automatic logic [SET_BITS-1:0] set_of(input logic [27:0] line);
+        return line[SET_BITS-1:0];
+    endfunction
+    function automatic logic [TAG:0] valid_tag(input logic [27:0] line);
+        return {1'b1, line[27:SET_BITS]};
+    endfunction
+    logic [TAG:0] tag0_q, tag1_q, probe0_q, probe1_q;
+    logic [127:0] data0_q, data1_q;
+    logic replace1_q;
+    logic [27:0] probe_line_q, request_q;
+    logic probe_collision, collision;
+    logic sweeping = 0, dirty = 0, drop_pending = 0;
+    logic [SET_BITS-1:0] sweep_index;
+    logic [27:0] drop_line;
+    logic used_valid = 0, used_way, use_pending = 0, pending_way;
+    logic [SET_BITS-1:0] used_set, pending_set;
+    wire use_valid = used_valid || use_pending;
+    wire use_way = used_valid ? used_way : pending_way;
+    wire [SET_BITS-1:0] use_set = used_valid ? used_set : pending_set;
+    assign ready = !sweeping;
+    wire [SET_BITS-1:0] read_index = set_of(prefetch);
+    wire [27:0] probe_address = refilling ? fill_probe_line : probe_line;
+
+    // The store probe: both ways of the store's set, read the clock before.
+    wire probe_known = probe_line_q == store_line && !probe_collision;
+    wire probe_hit0 = probe_known && probe0_q == valid_tag(store_line);
+    wire probe_hit1 = probe_known && probe1_q == valid_tag(store_line);
+    wire update0 = cpu_store && probe_hit0;
+    wire update1 = cpu_store && probe_hit1;
+    wire kill = cpu_store && !probe_known;
+    wire [SET_BITS-1:0] store_set = set_of(store_line);
+
+    // A refill beat: its line's way if resident, else an invalid way, else
+    // the replacement bit. The probe was read at this beat's line.
+    wire fill_probed = probe_line_q == fill_line && !probe_collision;
+    wire fill_way1 = fill_probed ? (probe0_q == valid_tag(fill_line) ? 1'b0 :
+                                    probe1_q == valid_tag(fill_line) ? 1'b1 :
+                                    !probe0_q[TAG] ? 1'b0 : !probe1_q[TAG] ? 1'b1 : replace1_q) : 1'b0;
+    wire [SET_BITS-1:0] fill_set = set_of(fill_line);
+    wire fill0 = fill && !fill_way1;
+    wire fill1 = fill && fill_way1;
+    wire [SET_BITS-1:0] data_set = fill ? fill_set : store_set;
+    for (genvar lane=0; lane<16; lane++) begin : byte_write
+        always_ff @(posedge clk) begin
+            if (fill0 || (update0 && store_be[lane]))
+                lines0[data_set][8*lane+:8] <= fill ? fill_data[8*lane+:8] : store_data[8*lane+:8];
+            if (fill1 || (update1 && store_be[lane]))
+                lines1[data_set][8*lane+:8] <= fill ? fill_data[8*lane+:8] : store_data[8*lane+:8];
         end
     end
-    // Both ports may use the registered data only for its exact physical line.
-    wire resident = tag_q == request_q[27:INDEX_BITS] && valid[request_q[INDEX_BITS-1:0]] &&
-                    !(invalidate && invalid_line == request_q);
-    assign lookup_done = !reset && request_q == lookup && !collision;
-    assign hit = lookup_done && resident;
-    assign prefetch_hit = !reset && !collision && request_q == prefetch && resident;
+    // Each way has one tag write port. A fill writes its own way; a sweep,
+    // an unprobed store and an invalidation clear both. A beat whose probe
+    // was lost to a tag write fills way 0 and clears way 1, so its line is
+    // never held twice.
+    wire tag_busy = sweeping || fill || kill;
+    wire drop_now = !tag_busy && (drop_pending || invalidate);
+    wire [27:0] dropped = drop_pending ? drop_line : invalid_line;
+    wire clear_both = sweeping || kill || drop_now;
+    wire tag_write0 = clear_both || fill0;
+    wire tag_write1 = clear_both || fill1 || (fill && !fill_probed);
+    wire [SET_BITS-1:0] tag_set = sweeping ? sweep_index : fill ? fill_set : kill ? store_set : set_of(dropped);
+    wire [TAG:0] tag_value0 = fill0 && !sweeping ? valid_tag(fill_line) : '0;
+    wire [TAG:0] tag_value1 = fill1 && !sweeping ? valid_tag(fill_line) : '0;
+    // The use bit: a fill makes the other way the next to go. A hit's
+    // update, a clock later, waits in use_pending while fills hold the
+    // single write port; a newer hit replaces it.
+    wire use_write = fill || use_valid;
+    wire [SET_BITS-1:0] use_write_set = fill ? fill_set : use_set;
+    wire use_write_value = fill ? !fill_way1 : !use_way;
+    always_ff @(posedge clk) begin
+        if (use_write) replace1[use_write_set] <= use_write_value;
+        replace1_q <= replace1[set_of(probe_address)];
+    end
+    wire drop_overflow = invalidate && drop_pending && tag_busy;
+    always_ff @(posedge clk) begin
+        tag0_q <= tags0[read_index];
+        tag1_q <= tags1[read_index];
+        data0_q <= lines0[read_index];
+        data1_q <= lines1[read_index];
+        request_q <= prefetch;
+        collision <= ((tag_write0 || tag_write1) && tag_set == read_index) ||
+                     ((update0 || update1) && store_set == read_index);
+        if (tag_write0) begin tags0[tag_set] <= tag_value0; store_tags0[tag_set] <= tag_value0; end
+        if (tag_write1) begin tags1[tag_set] <= tag_value1; store_tags1[tag_set] <= tag_value1; end
+        probe0_q <= store_tags0[set_of(probe_address)];
+        probe1_q <= store_tags1[set_of(probe_address)];
+        probe_line_q <= probe_address;
+        probe_collision <= (tag_write0 || tag_write1) && tag_set == set_of(probe_address);
+        use_pending <= fill && use_valid;
+        if (used_valid) begin pending_set <= used_set; pending_way <= used_way; end
+        if (fill) dirty <= 1;
+        if (drop_now) begin
+            drop_pending <= drop_pending && invalidate;
+            drop_line <= invalid_line;
+        end else if (invalidate) begin
+            drop_pending <= 1;
+            drop_line <= invalid_line;
+        end
+        if ((reset && (dirty || fill)) || drop_overflow) begin
+            sweeping <= 1;
+            sweep_index <= 0;
+            drop_pending <= 0;
+        end else if (sweeping) begin
+            sweep_index <= sweep_index + 1'b1;
+            if (&sweep_index) begin
+                sweeping <= 0;
+                dirty <= 0;
+            end
+        end
+`ifndef SYNTHESIS
+        assert (reset || !(fill && kill));
+        assert (reset || !(fill && invalidate));
+        assert (reset || sweeping || !(tag0_q[TAG] && tag0_q == tag1_q));
+`endif
+    end
+    wire dropping = (invalidate && invalid_line == request_q) || (drop_pending && drop_line == request_q);
+    wire request_hit0 = tag0_q == valid_tag(request_q);
+    wire request_hit1 = tag1_q == valid_tag(request_q);
+    assign data = request_hit1 ? data1_q : data0_q;
+    assign lookup_done = !reset && !sweeping && request_q == lookup && !collision;
+    assign hit = lookup_done && (request_hit0 || request_hit1) && !dropping;
+    wire early_set = request_q[SET_BITS-1:0] == early_line[SET_BITS-1:0];
+    wire early_hit1 = tag1_q == valid_tag(early_line);
+    wire early_hit0 = tag0_q == valid_tag(early_line);
+    assign early_data = early_hit1 ? data1_q : data0_q;
+    assign early_match = !reset && !sweeping && !collision && early_set && (early_hit0 || early_hit1) &&
+                         !(invalidate && invalid_line == early_line) && !(drop_pending && drop_line == early_line);
+    // Remember which way served a hit the owner used; the use bit is
+    // written a clock later.
+    always_ff @(posedge clk) begin
+        used_valid <= !reset && !sweeping && ((took_lookup && hit) || (took_early && early_match));
+        used_set <= took_lookup ? set_of(request_q) : set_of(early_line);
+        used_way <= took_lookup ? request_hit1 : early_hit1;
+    end
 endmodule
 
 // Physical RAM transport. Both pages of a split data write must already be
 // admitted RAM. MMIO and translation faults are handled before this port.
 // The memory owner quiesces outstanding Avalon reads before resetting it.
+// A refill reads its whole aligned group of lines in one burst. Every ROM,
+// VGA, page and RAM-top boundary is a group boundary, so no burst crosses one.
 module pcp5_ram #(
-    parameter int I_INDEX_BITS = 9, D_INDEX_BITS = 10
+    // D_INDEX_BITS: log2 of the data cache's lines, over D_WAYS ways.
+    parameter int I_INDEX_BITS = 12, D_INDEX_BITS = 14, GROUP_BITS = 3, D_WAYS = 2,
+    // WB_CAP: stores the write buffer holds, counting the one on the bus. WB_COMBINE: a
+    // store to the youngest waiting store's line merges into it.
+    parameter int WB_CAP = 2, parameter bit WB_COMBINE = 0
 ) (
     input logic clk, reset,
     output logic idle,
     input logic if_valid,
-    input logic [27:0] if_line,
+    // if_lookup_line is the line read on this clock. An answer is given
+    // only for if_line, on the clock after that was the line read.
+    input logic [27:0] if_line, if_lookup_line,
     output logic if_ready,
     output logic [127:0] if_data,
+    // The answer as it is known before the line asked for is: a refill beat
+    // if one is here, else the line read. if_beat_exact: it is if_data.
+    output logic [127:0] if_beat_data,
+    output logic if_beat_exact,
     input logic d_valid, d_write,
     input logic [31:0] d_addr, d_wdata,
+    // The line read on this clock for a later one to use. The second half
+    // of a transfer that crosses a line reads its own line instead.
     input logic [27:0] d_prefetch_line,
-    input logic d_early_read,               // an admitted aligned dword at d_prefetch_line
-    input logic [1:0] d_early_word,
+    input logic d_early_read,               // an admitted in-line load at d_early_line
+    input logic [27:0] d_early_line,
+    input logic [3:0] d_early_offset,
+    // An early load from the integer pipes is answered on its own clock,
+    // straight from the line read; any other waits for d_ready.
+    input logic d_early_fast,
+    output logic d_early_done,
+    output logic [31:0] d_early_rdata,
+    // The same line read at a second offset, for a pair of loads.
+    input logic [3:0] d_early_second,
+    output logic [31:0] d_early_second_rdata,
+    // The single-line store taken on this edge carries a second dword,
+    // d_second_wdata at offset d_early_second of the same line.
+    input logic d_store_pair,
+    input logic [31:0] d_second_wdata,
     input logic [3:0] d_be,
-    output logic d_ready,
+    output logic d_ready, d_read_done,       // d_read_done: this clock returns registered read data
+    // The write buffer takes a single-line store on this edge, and still
+    // holds one the bus has not accepted.
+    output logic d_store_taken, store_pending,
+    // The lines of the acknowledged stores still in the write buffer: the
+    // one on the bus, if acknowledged, and those waiting behind it.
+    output logic [WB_CAP:0] acked_pending,
+    output logic [WB_CAP:0][27:0] acked_line,
+    // The owner acknowledges this store itself when it is taken, so its
+    // bus write completes no later request.
+    input logic d_detach,
     output logic [31:0] d_rdata,
     input logic snoop,
     input logic [27:0] snoop_line,
@@ -87,21 +368,25 @@ module pcp5_ram #(
     output logic [27:0] av_address,
     output logic av_read, av_write,
     output logic [15:0] av_be,
+    output logic [7:0] av_burst,
     output logic [127:0] av_wdata,
     input logic av_wait, av_rvalid,
     input logic [127:0] av_rdata
 );
-    typedef enum logic [2:0] {IDLE, SEND_READ, WAIT_DATA, SEND_WRITE, READ_DONE} state_t;
+    typedef enum logic [1:0] {IDLE, SEND_READ, WAIT_DATA, SEND_WRITE} state_t;
     state_t state;
     logic second, read_data_port, discard;
-    logic refill_single;
+    logic refill_single, data_response;
     logic [3:0] refill_offset;
     logic [31:0] low_part;
+    // bus_line is the store's line, or the line of the next refill beat.
     logic [27:0] bus_line;
+    logic [GROUP_BITS-1:0] demand_beat, beats_left;
     logic [15:0] bus_be;
     logic [127:0] bus_wdata;
-    logic d_hit, d_lookup_done, d_prefetch_hit, i_lookup_done;
-    logic [127:0] d_line_data;
+    logic d_hit, d_lookup_done, d_early_match, i_lookup_done, i_cache_ready, d_cache_ready;
+    wire caches_ready = i_cache_ready && d_cache_ready;
+    logic [127:0] d_line_data, d_early_data;
     wire [19:0] mask = {16'b0,d_be} << d_addr[3:0];
     wire split = |mask[19:16];
     wire [27:0] d_line = d_addr[31:4] + 28'(second);
@@ -109,85 +394,246 @@ module pcp5_ram #(
     wire [31:0] low_read = 32'(d_line_data >> {offset[3:0],3'b000});
     wire [31:0] high_read = d_line_data[31:0] << ((5'd16-offset)*8);
     wire [159:0] shifted_write = {128'b0,d_wdata} << {offset[3:0],3'b000};
+    wire [15:0] second_mask = d_store_pair ? 16'hf << d_early_second : 16'd0;
+    wire [127:0] second_write = {96'b0,d_second_wdata} << {d_early_second,3'b000};
+    wire [15:0] store_be = second ? {12'b0,mask[19:16]} : mask[15:0] | second_mask;
+    logic [127:0] store_data;
+    always_comb begin
+        store_data = second ? {96'b0,shifted_write[159:128]} : shifted_write[127:0];
+        for (int lane=0; lane<16; lane++)
+            if (second_mask[lane]) store_data[8*lane+:8] = second_write[8*lane+:8];
+    end
 
-    assign idle = state == IDLE && !second;
+    // The write buffer: at most WB_CAP stores, counting the one on the bus,
+    // leave in the order taken (the P5 has two; PCP5 may run faster). With
+    // WB_COMBINE a store to the youngest waiting store's line merges into it. Only acknowledged single-line
+    // stores wait in it; any other store, and any refill, starts only when it
+    // is empty, so no read passes a buffered write. Each store still changes
+    // a resident line when the bus accepts it, so a load from a dword of a
+    // line with a store pending to that dword waits for that store. The
+    // line's other dwords are current and may be read; a store landing on
+    // the index read makes that read collide and retry.
+    logic [WB_CAP-1:0] waiting;
+    logic [WB_CAP-1:0][27:0] waiting_line;
+    logic [WB_CAP-1:0][15:0] waiting_be;
+    logic [WB_CAP-1:0][127:0] waiting_data;
+    logic [$clog2(WB_CAP+1)-1:0] waiting_count;
+    always_comb begin
+        waiting_count = '0;
+        for (int n = 0; n < WB_CAP; n++) waiting_count += $bits(waiting_count)'(waiting[n]);
+    end
+    function automatic logic [3:0] dwords_of(input logic [15:0] be);
+        return {|be[15:12], |be[11:8], |be[7:4], |be[3:0]};
+    endfunction
+    // The dword at a load's offset, and the next one when it is misaligned.
+    function automatic logic [3:0] load_dwords(input logic [3:0] at);
+        return (4'b0001 << at[3:2]) | (at[1:0] != 0 ? 4'b0010 << at[3:2] : 4'b0000);
+    endfunction
+    function automatic logic pending_at(input logic [27:0] line, input logic [3:0] dwords);
+        logic at = state == SEND_WRITE && bus_line == line && |(dwords_of(bus_be) & dwords);
+        for (int n = 0; n < WB_CAP; n++) at |= waiting[n] && waiting_line[n] == line && |(dwords_of(waiting_be[n]) & dwords);
+        return at;
+    endfunction
+    assign idle = state == IDLE && !waiting[0] && !second && !data_response && caches_ready;
     assign av_address = bus_line;
     assign av_read = state == SEND_READ && !reset;
     assign av_write = state == SEND_WRITE && !reset;
     assign av_be = av_write ? bus_be : 16'hffff;
+    assign av_burst = state == SEND_READ ? 8'(1 << GROUP_BITS) : 8'd1;
     assign av_wdata = bus_wdata;
     assign store_pulse = av_write && !av_wait;
     assign store_line = bus_line;
     wire read_response = av_rvalid && (state == WAIT_DATA || (av_read && !av_wait));
-    wire fill = read_response && !discard && !(snoop && snoop_line == bus_line);
-    // A single-line operand can use the accepted beat on the same edge
-    // that fills L1. Split operands still assemble through the cache.
-    wire return_refill = fill && read_data_port && refill_single;
-    wire read_hit = state == IDLE && d_valid && !d_write && d_hit;
-    wire early_hit = idle && d_early_read && !d_valid && d_prefetch_hit;
+    // A snoop owns the tag write port on its clock, so the beat is dropped.
+    // A requester whose own beat is dropped asks again.
+    wire fill = read_response && !discard && !snoop;
+    wire demanded = bus_line[GROUP_BITS-1:0] == demand_beat;
+    // A single-line operand can use its beat on the same edge that fills
+    // L1. Split operands still assemble through the cache.
+    wire return_refill = fill && read_data_port && refill_single && demanded;
+    // Hits never use Avalon, so loads from resident lines go on while a
+    // refill of either cache is outstanding. A pending store changes only
+    // its own line. A load from any other resident line need not wait for
+    // it; a split store's second half holds every load.
+    wire split_store = state == SEND_WRITE && second;
+    wire [3:0] late_dwords = second ? 4'b0001 : load_dwords(d_addr[3:0]);
+    // A pair's second load is counted whether or not this one is a pair.
+    wire [3:0] early_dwords = load_dwords(d_early_offset) | load_dwords(d_early_second);
+    wire read_hit = !split_store && !pending_at(d_line, late_dwords) &&
+                    !data_response && d_valid && !d_write && d_hit;
+    wire early_hit = !pending_at(d_early_line, early_dwords) && !second &&
+                     !data_response && d_early_read && !d_valid && d_early_match;
     // The placed scalar design's worst path traversed instruction alignment,
     // the effective address, cached data shift and x87 operand conversion
     // inside one edge. A registered response ends the data path here.
-    assign d_ready = !reset && (state == READ_DONE || (store_pulse && (!split || second)));
+    logic bus_detached;
+    assign d_early_done = early_hit && d_early_fast;
+    assign d_early_rdata = 32'(d_early_data >> {d_early_offset,3'b0});
+    assign d_early_second_rdata = 32'(d_early_data >> {d_early_second,3'b0});
+    assign d_ready = !reset && (data_response || (store_pulse && !bus_detached && (!split || second)));
+    assign d_read_done = data_response;
+    // A store is taken straight onto the bus when nothing is pending; an
+    // acknowledged one also into a free waiting place, the store on the bus
+    // counting as one of the two. Registered state alone decides.
+    wire store_offered = !reset && caches_ready && !data_response && d_valid && d_write && !split && !second;
+    wire direct_store = state == IDLE && !waiting[0];
+    wire buffer_store = d_detach && (state == IDLE ? waiting[0] && 32'(waiting_count) < WB_CAP :
+                                     state == SEND_WRITE ? 32'(waiting_count) < WB_CAP - 1 : 32'(waiting_count) < WB_CAP);
+    wire buffer_drain = state == IDLE && caches_ready && waiting[0];
+    // The youngest waiting store, unless it leaves for the bus on this edge.
+    wire [$clog2(WB_CAP+1)-1:0] youngest = waiting_count - 1'b1;
+    wire merge_store = WB_COMBINE && d_detach && waiting_count != 0 && !(buffer_drain && waiting_count == 1) &&
+                       waiting_line[youngest] == d_line;
+    assign d_store_taken = store_offered && (direct_store || merge_store || buffer_store);
+    wire merge_take = store_offered && !direct_store && merge_store;
+    wire buffer_take = store_offered && !direct_store && !merge_store && buffer_store;
+    assign store_pending = state == SEND_WRITE || waiting[0];
+    assign acked_pending = {waiting, state == SEND_WRITE && bus_detached};
+    assign acked_line = {waiting_line, bus_line};
 
+    // The fetch window captures the accepted beat only for the current physical
+    // request. An intervening invalidation still forces the usual refetch.
+    // Read both tag copies at the store's line from the clock before it
+    // reaches the bus until the bus accepts it. No refill can start in
+    // between: a waiting store is probed on the clock it leaves.
+    wire [27:0] store_probe = state == SEND_WRITE ? bus_line : waiting[0] ? waiting_line[0] : d_line;
+    wire icache_hit;
+    wire [127:0] icache_data;
+    wire fetch_beat = !reset && fill && !read_data_port;
+    wire fetch_refill = fetch_beat && if_line == bus_line;
+    assign if_ready = icache_hit || fetch_refill;
+    assign if_data = fetch_refill ? av_rdata : icache_data;
+    assign if_beat_data = fetch_beat ? av_rdata : icache_data;
+    assign if_beat_exact = fetch_refill || !fetch_beat;
     pcp5_line_cache #(.INDEX_BITS(I_INDEX_BITS)) icache (
-        .clk,.reset,.prefetch(if_line),.lookup(if_line),.lookup_done(i_lookup_done),.hit(if_ready),.prefetch_hit(),.data(if_data),
+        .clk,.reset,.ready(i_cache_ready),.prefetch(if_lookup_line),.lookup(if_line),.early_line(28'd0),.lookup_done(i_lookup_done),.hit(icache_hit),.early_match(),.data(icache_data),
         .fill(fill && !read_data_port),.fill_line(bus_line),.fill_data(av_rdata),
-        .invalidate(snoop),.invalid_line(snoop_line),.cpu_store(store_pulse),.store_line,.store_be(16'd0),.store_data(128'd0)
+        .invalidate(snoop),.invalid_line(snoop_line),.probe_line(store_probe),.cpu_store(store_pulse),.store_line,
+        .store_be(16'd0),.store_data(128'd0)
     );
-    pcp5_line_cache #(.INDEX_BITS(D_INDEX_BITS),.UPDATE_STORES(1)) dcache (
-        .clk,.reset,.prefetch(d_prefetch_line + 28'(second)),.lookup(d_line),.lookup_done(d_lookup_done),
-        .hit(d_hit),.prefetch_hit(d_prefetch_hit),.data(d_line_data),
-        .fill(fill && read_data_port),.fill_line(bus_line),.fill_data(av_rdata),
-        .invalidate(snoop),.invalid_line(snoop_line),.cpu_store(store_pulse),.store_line,.store_be(bus_be),.store_data(bus_wdata)
-    );
+    if (D_WAYS == 1) begin : direct
+        pcp5_line_cache #(.INDEX_BITS(D_INDEX_BITS),.UPDATE_STORES(1)) dcache (
+            .clk,.reset,.ready(d_cache_ready),.prefetch(second ? d_line : d_prefetch_line),.lookup(d_line),
+            .early_line(d_early_line),.lookup_done(d_lookup_done),
+            .hit(d_hit),.early_match(d_early_match),.data(d_line_data),
+            .fill(fill && read_data_port),.fill_line(bus_line),.fill_data(av_rdata),
+            .invalidate(snoop),.invalid_line(snoop_line),.probe_line(store_probe),.cpu_store(store_pulse),.store_line,
+            .store_be(bus_be),.store_data(bus_wdata)
+        );
+        assign d_early_data = d_line_data;
+    end else begin : two_way
+        // The probe reads the set of the beat a data refill fills next: the
+        // line after this beat's when one arrives on this clock.
+        wire refilling = (state == SEND_READ || state == WAIT_DATA) && read_data_port;
+        wire [27:0] next_beat = {bus_line[27:GROUP_BITS], bus_line[GROUP_BITS-1:0] + GROUP_BITS'(read_response)};
+        pcp5_line_cache2 #(.INDEX_BITS(D_INDEX_BITS)) dcache (
+            .clk,.reset,.ready(d_cache_ready),.prefetch(second ? d_line : d_prefetch_line),.lookup(d_line),
+            .early_line(d_early_line),.lookup_done(d_lookup_done),
+            .hit(d_hit),.early_match(d_early_match),.data(d_line_data),.early_data(d_early_data),
+            .refilling,.fill_probe_line(next_beat),.took_lookup(read_hit),.took_early(early_hit),
+            .fill(fill && read_data_port),.fill_line(bus_line),.fill_data(av_rdata),
+            .invalidate(snoop),.invalid_line(snoop_line),.probe_line(store_probe),.cpu_store(store_pulse),.store_line,
+            .store_be(bus_be),.store_data(bus_wdata)
+        );
+    end
 
-    wire need_d_fill = d_valid && !d_write && d_lookup_done && !d_hit;
+    wire need_d_fill = !data_response && d_valid && !d_write && d_lookup_done && !d_hit;
     wire need_i_fill = if_valid && i_lookup_done && !if_ready;
     always_ff @(posedge clk) begin
         if (reset) begin
             state <= IDLE;
+            data_response <= 0;
             second <= 0;
             discard <= 0;
         end else begin
-            if (snoop && snoop_line == bus_line && state != IDLE) discard <= 1;
-            if (read_hit || store_pulse) begin
+            data_response <= (early_hit && !d_early_fast) || (read_hit && (!split || second)) || return_refill;
+            if (snoop && snoop_line[27:GROUP_BITS] == bus_line[27:GROUP_BITS] && state != IDLE) discard <= 1;
+            // A detached store is a single line and no longer the request on
+            // the port, so its bus write advances no half of the one that is.
+            if (read_hit || (store_pulse && !bus_detached)) begin
                 second <= split && !second;
                 if (read_hit) begin
                     if (!split || second) d_rdata <= second ? low_part | high_read : low_read;
                     else low_part <= low_read;
                 end
             end
-            // Return through the existing registered READ_DONE state. If
+            // Return through the registered data response. If
             // prefetch missed, no transaction starts until ordinary d_valid.
-            if (early_hit) d_rdata <= d_line_data[{d_early_word,5'd0} +: 32];
+            if (early_hit) d_rdata <= d_early_rdata;
             if (return_refill) d_rdata <= 32'(av_rdata >> {refill_offset,3'b000});
             case (state)
                 IDLE: begin
                     discard <= 0;
-                    if (d_valid && d_write) begin
+                    if (!caches_ready) begin
+                        // A reset sweep owns both tag stores.
+                    end else if (waiting[0]) begin
                         state <= SEND_WRITE;
+                        bus_detached <= 1;
+                        bus_line <= waiting_line[0];
+                        bus_be <= waiting_be[0];
+                        bus_wdata <= waiting_data[0];
+                    end else if (!data_response && d_valid && d_write) begin
+                        state <= SEND_WRITE;
+                        bus_detached <= d_detach;
                         bus_line <= d_line;
-                        bus_be <= second ? {12'b0,mask[19:16]} : mask[15:0];
-                        bus_wdata <= second ? {96'b0,shifted_write[159:128]} : shifted_write[127:0];
-                    end else if (early_hit || (read_hit && (!split || second))) begin
-                        state <= READ_DONE;
+                        bus_be <= store_be;
+                        bus_wdata <= store_data;
                     end else if (need_d_fill || need_i_fill) begin
                         state <= SEND_READ;
                         read_data_port <= need_d_fill;
                         refill_single <= !split;
                         refill_offset <= d_addr[3:0];
-                        bus_line <= need_d_fill ? d_line : if_line;
+                        bus_line <= {need_d_fill ? d_line[27:GROUP_BITS] : if_line[27:GROUP_BITS],GROUP_BITS'(0)};
+                        demand_beat <= need_d_fill ? d_line[GROUP_BITS-1:0] : if_line[GROUP_BITS-1:0];
+                        beats_left <= '1;
                     end
                 end
+                // No store is taken until the last beat has filled.
                 SEND_READ, WAIT_DATA: begin
-                    if (read_response) state <= return_refill ? READ_DONE : IDLE;
-                    else if (av_read && !av_wait) state <= WAIT_DATA;
+                    if (av_read && !av_wait) state <= WAIT_DATA;
+                    if (read_response) begin
+                        bus_line[GROUP_BITS-1:0] <= bus_line[GROUP_BITS-1:0] + 1'b1;
+                        beats_left <= beats_left - 1'b1;
+                        if (beats_left == 0) state <= IDLE;
+                    end
                 end
-                READ_DONE: state <= IDLE;
                 SEND_WRITE: if (!av_wait) state <= IDLE;
                 default: state <= IDLE;
             endcase
         end
+    end
+    // Waiting stores move up as the first leaves for the bus; a store taken
+    // on the same edge goes behind those that remain, or merges into the
+    // youngest of them.
+    always_ff @(posedge clk) begin
+        if (reset) waiting <= 0;
+        else begin
+            automatic logic [WB_CAP-1:0] w = waiting;
+            automatic logic [WB_CAP-1:0][27:0] wl = waiting_line;
+            automatic logic [WB_CAP-1:0][15:0] wb = waiting_be;
+            automatic logic [WB_CAP-1:0][127:0] wd = waiting_data;
+            automatic int c = int'(waiting_count);
+            if (buffer_drain) begin
+                for (int n = 0; n < WB_CAP - 1; n++) begin
+                    w[n] = w[n+1]; wl[n] = wl[n+1]; wb[n] = wb[n+1]; wd[n] = wd[n+1];
+                end
+                w[WB_CAP-1] = 0;
+                c = c - 1;
+            end
+            if (merge_take) begin
+                wb[c-1] = wb[c-1] | store_be;
+                for (int lane = 0; lane < 16; lane++)
+                    if (store_be[lane]) wd[c-1][8*lane+:8] = store_data[8*lane+:8];
+            end
+            if (buffer_take) begin
+                w[c] = 1; wl[c] = d_line; wb[c] = store_be; wd[c] = store_data;
+            end
+            waiting <= w; waiting_line <= wl; waiting_be <= wb; waiting_data <= wd;
+        end
+`ifndef SYNTHESIS
+        // Waiting stores are contiguous from 0 and, with the one on the bus, at most WB_CAP.
+        assert (reset || waiting == WB_CAP'((1 << waiting_count) - 1));
+        assert (reset || 32'(waiting_count) + (state == SEND_WRITE ? 1 : 0) <= WB_CAP);
+`endif
     end
 endmodule
