@@ -13,6 +13,7 @@ module fes_dreamcast_gap_related #(
     input logic wram_bad,sq_offer,sq_push,sq_bridge_ack,
     input logic [6:0] cpu_roles,
     input logic [3:0] cpu_detail,
+    input logic [1:0] cpu_data_wait,
     input logic [3:0] holly_events,
     input logic irq_take,vblank,other,sleep_exit,
     input logic select_trace,
@@ -53,6 +54,7 @@ module fes_dreamcast_gap_related #(
     wire [9:0] raw_wram_context=cpu_bus_edge ? wram_context : held_wram_context;
     logic [4:0] raw_join,prior_join;
     logic [3:0] prior_detail;
+    logic [1:0] prior_data_wait,aligned_data_wait;
     logic [5:0] aligned_join;
     logic [4:0] mismatch;
     logic raw_join_bad,prior_join_bad,aligned_join_bad;
@@ -77,10 +79,14 @@ module fes_dreamcast_gap_related #(
         aligned_extra<=reset ? '0 : prior_extra;
         prior_join<=reset ? '0 : raw_join;
         prior_detail<=cpu_detail;
+        prior_data_wait<=cpu_data_wait;
         // Use the original priority gate and the same edge as its winner.
         // Refine two bins inside the existing histogram, never count a slot twice.
         aligned_join<=reset ? '0 : prior_join==5'd2 ? {2'b10,prior_detail} :
                                    prior_join==5'd6 ? {2'b11,prior_detail} : {1'b0,prior_join};
+        // Only a slot that won the original core_data_wait_internal bin can
+        // contribute a child. The fourth bin accounts for the rest of the band.
+        aligned_data_wait<=!reset && prior_join==5'd6 && prior_detail==4'd6 ? prior_data_wait : 2'd3;
         prior_join_bad<=!reset && raw_join_bad;
         aligned_join_bad<=!reset && prior_join_bad;
         prior_axi_context<={raw_wram_context[9:7],raw_wram_context[5:0],
@@ -119,16 +125,23 @@ module fes_dreamcast_gap_related #(
         .end_gap(gap_end),.bucket,.release_record,.clear_status(1'b0),
         .read_word,.read_index(index),.counting,.published,.record_cycles(cycles),
         .record_saturated(saturated),.record_sequence(seq),.word_valid(valid),.word_count,.timed_out,.status());
-    logic join_published,join_saturated,join_valid,join_read;
-    logic [26:0] join_cycles,join_word;
-    logic [31:0] join_sequence;
+    logic join_published,join_saturated,join_valid,join_read,wait_published,wait_saturated,wait_valid;
+    logic [26:0] join_cycles,join_word,wait_cycles,wait_word;
+    logic [31:0] join_sequence,wait_sequence;
     logic [7:0] join_index;
+    wire read_wait=join_index[7:6]==2'd3; // appended after the three 64-word bands
     fes_dreamcast_gap_histogram #(.BUCKET_BITS(6),.BAND_CYCLES(JOIN_BAND_CYCLES),.MAX_CYCLES(MAX_CYCLES)) joined(
         .clk(cpu_clk),.reset,.cancel,.begin_gap(gap_begin),.end_gap(gap_end),.bucket(aligned_join),
-        .release_record,.clear_status(1'b0),.read_word(join_read),.read_index(join_index),
+        .release_record,.clear_status(1'b0),.read_word(join_read && !read_wait),.read_index(join_index),
         .counting(),.published(join_published),.record_cycles(join_cycles),
         .record_saturated(join_saturated),.record_sequence(join_sequence),
         .word_valid(join_valid),.word_count(join_word),.timed_out(),.status());
+    fes_dreamcast_gap_histogram #(.BUCKET_BITS(2),.BAND_CYCLES(JOIN_BAND_CYCLES),.MAX_CYCLES(MAX_CYCLES)) data_wait(
+        .clk(cpu_clk),.reset,.cancel,.begin_gap(gap_begin),.end_gap(gap_end),.bucket(aligned_data_wait),
+        .release_record,.clear_status(1'b0),.read_word(join_read && read_wait),.read_index(join_index[3:0]),
+        .counting(),.published(wait_published),.record_cycles(wait_cycles),
+        .record_saturated(wait_saturated),.record_sequence(wait_sequence),
+        .word_valid(wait_valid),.word_count(wait_word),.timed_out(),.status());
     logic [15:0][31:0] cpu_profile;
     logic cpu_profile_bad;
     fes_dreamcast_gap_cpu_profile profile(.cpu_clk,.cpu_reset(reset),.cpu_bus_edge,
@@ -187,7 +200,9 @@ module fes_dreamcast_gap_related #(
         .hist_cycles(cycles),.hist_word(word_count),.hist_valid(valid),.hist_saturated(saturated),
         .hist_overlap_admit(admit_overlap),.hist_overlap_ack(ack_overlap),
         .hist_sequence(seq),.hist_read(read_word),.hist_release(release_record),.hist_index(index),
-        .join_published,.join_cycles,.join_word,.join_valid,.join_saturated,.join_sequence,
+        .join_published(join_published && wait_published && join_sequence==wait_sequence),
+        .join_cycles,.join_word(wait_valid ? wait_word : join_word),.join_valid(join_valid || wait_valid),
+        .join_saturated(join_saturated || wait_saturated || wait_cycles!=join_cycles),.join_sequence,
         .join_read,.join_index,
         .cpu_profile,.cpu_profile_bad,.holly_clk,.holly_reset(reset),.pair_valid,
         .pair_done_request,.pair_next_request,.pair_ticks,.select_trace,

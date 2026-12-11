@@ -237,7 +237,7 @@ test-gapc-sh4:
 			-Wno-DECLFILENAME -Wno-PINCONNECTEMPTY --top-module gapc_sh4_detail_tb \
 			"-GONE_HOT_STAGE=1'b$$hot" --Mdir "$(BUILD)/gapc-sh4/obj-$$hot" \
 			-y "$(SH4)" "$(SH4)/fes_sh4_fp_dot.sv" gapc_roles.sv \
-			"$(BUILD)/gapc-sh4/fes_sh4.sv" sim/gapc_sh4_detail_tb.sv; \
+			"$(BUILD)/gapc-sh4/fes_sh4_dcache.sv" "$(BUILD)/gapc-sh4/fes_sh4.sv" sim/gapc_sh4_detail_tb.sv; \
 		(cd "$(BUILD)/gapc-sh4" && "./obj-$$hot/Vgapc_sh4_detail_tb"); \
 	done
 

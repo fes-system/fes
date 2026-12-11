@@ -5,11 +5,14 @@ struct Io {
     std::array<std::uint32_t,256> words{};
     std::array<std::uint32_t,gapc::joined_stream_words-2> joined{};
     std::array<std::uint32_t,2> overlaps{};
+    bool pinned=false;
+    std::uint32_t extension=0x44575431;
     unsigned index, releases=0, ops=0, cursor=0, stream_word=0, cursor_report=0;
     void write(std::uint32_t reg,std::uint32_t value) {
         assert(reg==0x2c && (value>>8)==0x474350);
         index=value&255;
-        if(index==0xb2) releases++;
+        if(index==0xb1) pinned=words[index]!=0;
+        if(index==0xb2) { releases++; pinned=false; }
         if(index==0x8c) { cursor_report=cursor; cursor=0; }
         if(index==0x8d) {
             stream_word=cursor<2 ? overlaps[cursor] : joined.at(cursor-2);
@@ -22,14 +25,17 @@ struct Io {
         ops++;
         if(index==0x8c) return cursor_report;
         if(index==0x8d) return stream_word;
+        if(index==0xb7 && !pinned) return extension;
         return words[index];
     }
     void valid() {
         words.fill(0); joined.fill(0); overlaps.fill(0); releases=ops=cursor=0;
+        pinned=false; extension=0x44575431;
         words[0xb0]=0x47504a32;
         words[0xb1]=words[0xb3]=1;
         words[0xb4]=words[0xb5]=words[0xb7]=1;
         words[0xb6]=100;words[0xb9]=200;words[0xc0]=200;joined[0]=200;
+        joined[192+3]=200;
         overlaps[0]=2;words[0xc8]=1;words[0xcc]=1;words[0xcd]=1;
     }
 };
@@ -164,7 +170,7 @@ int main() {
     Io x;
     gapc::ReadMisses misses;
     x.valid();
-    auto r=gapc::poll_once(x,misses);assert(r && r->holly_ticks==100 && x.releases==1 && x.ops==456);
+    auto r=gapc::poll_once(x,misses);assert(r && r->holly_ticks==100 && x.releases==1 && x.ops==482);
     assert(misses.no_publication==0 && misses.lost_pin==0);
     gapc::LeaseCursor cursor;
     const auto running=0x10001u, changed_epoch=0x20001u;
@@ -176,11 +182,11 @@ int main() {
     assert(!cursor.accept(running,running&~1u,after_reset));
     assert(cursor.accept(running,running,after_reset));
     assert(!cursor.accept(running,running,*r));
-    x.valid();x.words[0xb1]=0;assert(!gapc::poll_once(x,misses) && x.ops==4 && !x.releases);
+    x.valid();x.words[0xb1]=0;assert(!gapc::poll_once(x,misses) && x.ops==6 && !x.releases);
     assert(misses.no_publication==1 && misses.lost_pin==0);
     x.valid();x.words[0xb3]=99;assert(!gapc::poll_once(x,misses) && x.releases==1);
     x.valid();x.words[0xb3]=0;x.words[0xc0]=0;
-    assert(!gapc::poll_once(x,misses) && x.releases==1 && x.ops==456);
+    assert(!gapc::poll_once(x,misses) && x.releases==1 && x.ops==482);
     assert(misses.no_publication==1 && misses.lost_pin==2);
     for (unsigned index:{0xb9u,0xc0u,0xc8u,0xcdu,0xb6u}) {
         x.valid();x.words[index]=1000;
@@ -197,20 +203,34 @@ int main() {
     }
     x.valid();
     x.words[0xb6]=18'500'000;
-    x.words[0xb9]=37'000'000; x.words[0xc0]=36'999'987; x.words[0xc2]=10; x.words[0xc7]=3;
-    x.joined[0]=14'999'994; x.joined[32]=6;
-    x.joined[64]=14'999'996; x.joined[64+33]=4;
-    x.joined[128]=6'999'997; x.joined.back()=3;
+    x.words[0xb9]=37'000'000; x.words[0xc0]=36'999'972; x.words[0xc2]=10; x.words[0xc7]=18;
+    x.joined[0]=14'999'991; x.joined[32]=6; x.joined[54]=3;
+    x.joined[64]=14'999'991; x.joined[64+33]=4; x.joined[64+54]=5;
+    x.joined[128]=6'999'990; x.joined[128+63]=3; x.joined[128+54]=7;
+    const std::array<std::uint32_t,12> tail{2,1,0,14'999'997, 0,1,4,14'999'995, 3,0,4,6'999'993};
+    std::copy(tail.begin(),tail.end(),x.joined.begin()+192);
     r=gapc::poll_once(x,misses);
     assert(r && x.releases==1);
     assert(r->joined_cpu[0][gapc::joined_fp_wait]==6 && r->sh4_detail_cpu[0][0]==6);
     assert(r->joined_cpu[1][gapc::joined_fp_wait]==4 && r->sh4_detail_cpu[1][1]==4);
-    assert(r->joined_cpu[2][gapc::joined_other_cpu]==3 && r->sh4_detail_cpu[2].back()==3);
+    assert(r->joined_cpu[2][gapc::joined_other_cpu]==10 && r->sh4_detail_cpu[2].back()==3);
+    for (unsigned band=0; band<3; ++band)
+        assert(std::equal(r->data_wait_cpu[band].begin(),r->data_wait_cpu[band].end(),tail.begin()+4*band));
+    for (unsigned moved : {192u,196u,199u}) {
+        x.valid(); x.joined[195]--; x.joined[moved]++;
+        bool rejected=false;
+        try {gapc::poll_once(x,misses);} catch (const std::runtime_error&) {rejected=true;}
+        assert(rejected && x.releases==1); // same whole-gap total, wrong parent or band
+    }
     for (unsigned signature : {0x47415043u,0x47504a31u}) {
         x.valid(); x.words[0xb0]=signature;
         bool old_rejected=false;
         try { gapc::poll_once(x,misses); } catch (const std::runtime_error&) { old_rejected=true; }
         assert(old_rejected && !x.releases && x.ops==2);
     }
+    x.valid(); x.extension=0;
+    bool base_only_rejected=false;
+    try {gapc::poll_once(x,misses);} catch (const std::runtime_error&) {base_only_rejected=true;}
+    assert(base_only_rejected && !x.releases && x.ops==4);
     assert(misses.no_publication==1 && misses.lost_pin==2);
 }

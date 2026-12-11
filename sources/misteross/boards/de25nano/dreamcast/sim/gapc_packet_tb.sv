@@ -57,24 +57,40 @@ module gapc_packet_tb;
         prior_join<=cpu_reset ? 0 : raw_join;
         aligned_join<=cpu_reset ? 0 : prior_join;
     end
-    wire join_published,join_valid,join_saturated,join_read;
+    wire join_published,base_valid,wait_valid,join_saturated,join_read;
+    wire join_valid=base_valid || wait_valid;
     wire join_counting,join_timeout;
     wire [5:0] join_status;
-    wire [26:0] join_cycles,join_raw_word;
+    wire [26:0] join_cycles,join_raw_word,wait_word;
+    wire wait_counting,wait_published,wait_saturated,wait_timeout;
+    wire [26:0] wait_cycles;
+    wire [31:0] wait_sequence;
+    wire [5:0] wait_status;
     wire [31:0] join_sequence;
     wire [7:0] join_index;
     fes_dreamcast_gap_histogram #(.BUCKET_BITS(6),.BAND_CYCLES(BAND)) joined(
         .clk(cpu_clk),.reset(cpu_reset),.cancel(gap_cancel),
         .begin_gap(gap_begin),.end_gap(gap_end),.bucket(aligned_join),
-        .release_record(hist_release),.clear_status(1'b0),.read_word(join_read),.read_index(join_index),
+        .release_record(hist_release),.clear_status(1'b0),.read_word(join_read && join_index<192),.read_index(join_index),
         .counting(join_counting),.published(join_published),.record_cycles(join_cycles),
         .record_saturated(join_saturated),.record_sequence(join_sequence),
-        .word_valid(join_valid),.word_count(join_raw_word),.timed_out(join_timeout),.status(join_status));
+        .word_valid(base_valid),.word_count(join_raw_word),.timed_out(join_timeout),.status(join_status));
+    fes_dreamcast_gap_histogram #(.BUCKET_BITS(2),.BAND_CYCLES(BAND)) wait_bins(
+        .clk(cpu_clk),.reset(cpu_reset),.cancel(gap_cancel),
+        .begin_gap(gap_begin),.end_gap(gap_end),.bucket(aligned_join==54 ? 2'd1 : 2'd3),
+        .release_record(hist_release),.clear_status(1'b0),.read_word(join_read && join_index>=192),
+        .read_index(join_index[3:0]),.counting(wait_counting),.published(wait_published),
+        .record_cycles(wait_cycles),.record_saturated(wait_saturated),.record_sequence(wait_sequence),
+        .word_valid(wait_valid),.word_count(wait_word),.timed_out(wait_timeout),.status(wait_status));
+    assert property (@(posedge cpu_clk) disable iff(cpu_reset)
+        {wait_counting,wait_published,wait_saturated,wait_timeout,wait_cycles,wait_sequence,wait_status}==
+        {join_counting,join_published,join_saturated,join_timeout,join_cycles,join_sequence,join_status});
     assert property (@(posedge cpu_clk) disable iff(cpu_reset)
         join_counting==hist_counting && join_timeout==hist_timeout);
     bit select_trace;
     int bad_fixture;
-    wire [26:0] join_word=join_raw_word+27'(bad_fixture==4 && join_raw_word!=0);
+    wire [26:0] join_word=wait_valid ? wait_word+27'(bad_fixture==6 && wait_word!=0) :
+                                      join_raw_word+27'(bad_fixture==4 && join_raw_word!=0);
     bit [7:0] selected_index,trace_index;
     wire [31:0] trace_value;
     logic [15:0][31:0] transported;
@@ -105,7 +121,7 @@ module gapc_packet_tb;
 
     bit measuring;
     int samples, owners[8], profile_words[16];
-    int joined_words[192];
+    int joined_words[204];
     int total_slots,physical_edges;
     logic [31:0] old_first;
     function automatic int priority_class;
@@ -132,7 +148,10 @@ module gapc_packet_tb;
             foreach(joined_words[i]) joined_words[i]=0;
         end else if(!physical_edges[0] && accepted_start) measuring=0;
         if(measuring) begin
-            joined_words[64*(samples>=2*BAND ? 2 : samples>=BAND ? 1 : 0)+int'(raw_join)]++;
+            int band;
+            band=samples>=2*BAND ? 2 : samples>=BAND ? 1 : 0;
+            joined_words[64*band+int'(raw_join)]++;
+            joined_words[192+4*band+(raw_join==54 ? 1 : 3)]++;
             samples++;
             owners[raw_bucket]++;
             begin logic [2:0] slot; slot=3'(priority_class()); profile_words[{1'b0,slot}]++; end
@@ -207,7 +226,7 @@ module gapc_packet_tb;
             #1ps;
             assert(trace_value==32'(joined_words[i])) else $fatal(1,"joined band/bucket %0d",i);
         end
-        select_slot(8'h8c); #1ps; assert(trace_value==194);
+        select_slot(8'h8c); #1ps; assert(trace_value==206);
         select_slot(8'hb3);
         #1ps;
         assert(trace_value==lease);
@@ -273,7 +292,7 @@ module gapc_packet_tb;
         select_slot(8'hb1);
         select_slot(8'hb3); #1ps;
         assert(trace_value==0) else $fatal(1,"released publication offered again");
-        for(int i=1;i<=5;i++) begin
+        for(int i=1;i<=6;i++) begin
             bad_fixture=i;
             frame(0);
             repeat(PACKET_READY) @(negedge holly_clk);
@@ -307,7 +326,7 @@ module gapc_packet_tb;
         repeat(PACKET_READY) @(negedge holly_clk);
         check_packet(5);
         $display("PASS host snapshot bank overlap, %0d concurrent reads/writes",simultaneous);
-        $display("PASS true 200/100 windows, %0d exact CPU slots, three bands, pin expiry/reset and five rejected corrupt packets",total_slots);
+        $display("PASS true 200/100 windows, %0d exact CPU slots, three bands, pin expiry/reset and six rejected corrupt packets",total_slots);
         $finish;
     end
     initial begin

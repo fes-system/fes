@@ -11,11 +11,12 @@ STARTS = (0, 75, 150)
 BAND_SLOTS = 15_000_000
 CPU_SLOTS_PER_MS = 200_000
 DETAIL_GROUPS = {"fpu_wait": "fp_", "other_cpu": "core_"}
+WAIT_NAMES = {"wait_cache_return", "wait_refill_handoff", "wait_request_setup"}
 
 
-def detail_report(rows, names):
+def detail_report(rows, names, groups):
     result = {}
-    for parent, prefix in DETAIL_GROUPS.items():
+    for parent, prefix in groups.items():
         cols = [(name, counts) for name, counts in zip(names, zip(*rows)) if name.startswith(prefix)]
         totals = list(map(sum, zip(*(counts for _, counts in cols))))
         total = sum(totals)
@@ -43,8 +44,12 @@ def summarize(source):
     # capture must have all three complete, consistently named SH-4 bands.
     detail_names = [name[7:] for name in header if name.startswith("sh4_b0_")]
     detail_header = {name for name in header if name.startswith("sh4_b")}
+    wait_names = {name for name in detail_names if name.startswith("wait_")}
+    if wait_names and (wait_names != WAIT_NAMES or "core_data_wait_internal" not in detail_names):
+        raise ValueError("incomplete GPJ2 internal DATA_WAIT detail header")
+    groups = {**DETAIL_GROUPS, **({"core_data_wait_internal": "wait_"} if wait_names else {})}
     if detail_header and (
-        len(detail_names) != 32 or not {"fp_fsrra", "core_other"}.issubset(detail_names)
+        len(detail_names) != 32 + len(wait_names) or not {"fp_fsrra", "core_other"}.issubset(detail_names)
         or not DETAIL_GROUPS.keys() <= set(names)
         or any(sum(n.startswith(p) for n in detail_names) != 16 for p in DETAIL_GROUPS.values())
         or detail_header != {f"sh4_b{band}_{name}" for band in STARTS for name in detail_names}
@@ -72,8 +77,10 @@ def summarize(source):
             data.append(samples)
             if detail_names:
                 bins = [int(row[f"sh4_b{band}_{name}"]) for name in detail_names]
-                for parent, prefix in DETAIL_GROUPS.items():
-                    if min(bins) < 0 or sum(n for k, n in zip(detail_names, bins) if k.startswith(prefix)) != samples[names.index(parent)]:
+                parents = dict(zip(names, samples))
+                parents.update(zip(detail_names, bins))
+                for parent, prefix in groups.items():
+                    if min(bins) < 0 or sum(n for k, n in zip(detail_names, bins) if k.startswith(prefix)) != parents[parent]:
                         raise ValueError(f"GPJ2 SH-4 {parent} split mismatch at line {reader.line_num} band {band} ms")
                 detail.append(bins)
             remaining -= need
@@ -101,7 +108,7 @@ def summarize(source):
             }
             if detail_names:
                 bands[start]["sh4_detail"] = detail_report(
-                    [r[3][i] for r in rows if sum(r[2][i]) != 0], detail_names)
+                    [r[3][i] for r in rows if sum(r[2][i]) != 0], detail_names, groups)
         epochs[epoch] = {
             "records": len(rows),
             "median_writer_to_start_ms": median(r[0] for r in rows) / 100_000,
@@ -110,7 +117,7 @@ def summarize(source):
         }
         if detail_names:
             epochs[epoch]["sh4_detail_whole_gap"] = detail_report(
-                [[sum(col) for col in zip(*r[3])] for r in rows], detail_names)
+                [[sum(col) for col in zip(*r[3])] for r in rows], detail_names, groups)
     return {"scope": "Exclusive GPJ1 CPU slots. Do not add the independent legacy AXI/SQ marginals.",
             "mailbox_epochs": epochs}
 

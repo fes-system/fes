@@ -8,13 +8,17 @@ from gapc_summary import STARTS, summarize
 NAMES = ["retire", "operand_read_axi_first", "fpu_wait", "other_cpu", *[f"test{i}" for i in range(28)]]
 HEADER = ["mailbox_epoch", "lease", "done_request", "next_request", "holly_ticks", "dropped"]
 HEADER += [f"b{band}_{name}" for band in STARTS for name in NAMES]
-DETAIL = ["fp_fsrra", "core_other", *[f"{g}_test{i}" for g in ("fp", "core") for i in range(15)]]
+DETAIL = ["fp_fsrra", "core_other", "core_data_wait_internal",
+          *[f"fp_test{i}" for i in range(15)], *[f"core_test{i}" for i in range(14)]]
 DETAIL_HEADER = [f"sh4_b{band}_{name}" for band in STARTS for name in DETAIL]
+WAIT_HEADER = [f"sh4_b{band}_wait_{phase}" for band in STARTS for phase in ("cache_return", "refill_handoff", "request_setup")]
 
 
-def capture(*changes, detail=False, omit=None):
+def capture(*changes, detail=False, wait=False, omit=None):
     out = io.StringIO()
     header = HEADER + DETAIL_HEADER if detail else HEADER
+    if wait:
+        header += WAIT_HEADER
     header = [name for name in header if name != omit]
     writer = csv.DictWriter(out, header)
     writer.writeheader()
@@ -69,3 +73,23 @@ class GapcSummaryTest(unittest.TestCase):
             summarize(capture({}, detail=True, omit="sh4_b150_fp_fsrra"))
         with self.assertRaisesRegex(ValueError, "other_cpu split mismatch"):
             summarize(capture({"sh4_b75_core_other": 1}, detail=True))
+
+    def test_internal_wait_closes_in_each_band(self):
+        shares = dict(b0_operand_read_axi_first=13_000_000, b0_other_cpu=2_000_000,
+                      sh4_b0_core_data_wait_internal=2_000_000,
+                      sh4_b0_wait_cache_return=600_000, sh4_b0_wait_refill_handoff=1_000_000,
+                      sh4_b0_wait_request_setup=400_000, b150_retire=6_800_000, b150_other_cpu=200_000,
+                      sh4_b150_core_data_wait_internal=200_000, sh4_b150_wait_cache_return=200_000)
+        report = summarize(capture(shares, detail=True, wait=True))["mailbox_epochs"][7]
+        whole = report["sh4_detail_whole_gap"]["core_data_wait_internal"]
+        self.assertEqual(whole["median_ms"], 11)
+        self.assertEqual([(b["name"], b["median_ms"]) for b in whole["buckets"]],
+                         [("wait_refill_handoff", 5), ("wait_cache_return", 4), ("wait_request_setup", 2)])
+        self.assertEqual(report["bands_by_start_ms"][150]["sh4_detail"]["core_data_wait_internal"]["median_ms"], 1)
+        self.assertNotIn("core_data_wait_internal", summarize(capture({}, detail=True))["mailbox_epochs"][7]["sh4_detail_whole_gap"])
+        # Moving one real slot preserves the overall sum but breaks both parent bands.
+        with self.assertRaisesRegex(ValueError, "core_data_wait_internal split mismatch.*band 0"):
+            summarize(capture({**shares, "sh4_b0_wait_cache_return":599_999, "sh4_b75_wait_cache_return":1},
+                              detail=True, wait=True))
+        with self.assertRaisesRegex(ValueError, "detail header"):
+            summarize(capture({}, detail=True, wait=True, omit="sh4_b150_wait_refill_handoff"))

@@ -560,13 +560,22 @@ bins, without allowing either to override any other role:
   Data wait distinguishes an owned external operand bus, a queued operand
   request and neither. The internal bin is not a cache-hit counter.
 
+The DWT1 extension counts three phases of `core_data_wait_internal` on
+the same CPU edge as the parent. Each band has its own counters.
+
+| Phase | Clocks counted inside the internal wait |
+|---|---|
+| `wait_cache_return` | The selected operand-cache or instruction-cache array completion is ready for the CPU, outside a line-refill handoff. This includes a store completion or an uncached read returned through the operand cache. |
+| `wait_refill_handoff` | The operand cache has accepted word seven of an actual line refill. Count the following local DONE and, on a copy-back store miss, UPDATE. The final bus beat keeps its existing owner. |
+| `wait_request_setup` | The remaining local control clocks, including tag checks on hits and misses, victim-word preparation, local updates and UBC register service. `DATA_REQ` and an already queued or externally owned operand have their own original bins. |
+
 The legacy AXI/SQ and IRQ counters remain independent observations. Do not
 add them or the SH-4 detail to the 32-bin budget or read the residual as guest
 polling time.
 
 GAPC is off by default. For standalone simulation, generate the board mailbox
 wrapper with `python3 build.py sim --board-gdrom --gapc-diagnostic --output DIR`.
-Use the four diagnostic CPU, bridge and AXI source overlays from that same
+Use the five diagnostic CPU, operand cache, bridge and AXI source overlays from that same
 output directory instead of compiling their stock copies. The generator and
 the managed synthesis verifier bind both the unchanged stock digests and the
 exact derived diagnostic bytes. The stock RTL, including the GD-ROM mailbox,
@@ -603,7 +612,7 @@ On an independently admitted fitted diagnostic image, `gapc-hps` emits raw CSV f
 to 60 seconds with a 5 ms delay between polls. It takes the nonblocking
 `/run/fes-dreamcast-trace.lock` lock. `gapc-hps --check-lock` checks this lock
 without accessing the FPGA. Once the diagnostic core is loaded,
-`gapc-hps --check-aperture` checks the same lock and the GPJ2 identity without
+`gapc-hps --check-aperture` checks the same lock and the GPJ2 and DWT1 identities without
 consuming a record. Run exactly one cooperating reader. Do not run frame/boot
 trace clients or swap the bitstream while collecting. The ordinary GD-ROM
 data service uses separate registers.
@@ -675,6 +684,12 @@ leaves as `sh4_b{0,75,150}_*` columns. The mailbox source and address map
 are unchanged. The reader checks the GPJ2 identity, pin, interval length,
 all three band totals and their fold back into the coarse CPU counters.
 GPJ2 and older readers reject each other's aperture identity.
+While unpinned, tagged `0xb7` advertises `DWT1` (0x44575431). Under a pin
+it returns the original sequence. The first 194 stream words retain their
+GPJ2 layout. Words 194–205 append three groups of four in band order. Each
+group holds cache return, refill handoff, request setup and all other slots.
+The reader checks the first three against the independently counted internal
+wait in that band and all four against its duration before emitting the row.
 Without a pin, the same two adjunct selectors still contain health.
 Tagged `0x8c` rewinds the health stream and returns
 `0x4744` in the high halfword and the observer reset epoch in the low one.
@@ -699,8 +714,10 @@ Save the raw capture from a single reader invocation, then run
 `python3 gapc_summary.py city-gpj2.csv` in this directory. The report ranks
 exclusive buckets by their share of counted time in each band and keeps
 mailbox epochs separate. It checks the SH-4 splits against their parents
-and reports them by band and across the full gap. Historical GPJ1 CSVs
-remain readable without those splits. Compare against an uninstrumented stock capture
+and reports them by band and across the full gap. The `core_data_wait_internal`
+section reports each phase in milliseconds and as a fraction of that parent.
+Historical GPJ1 and GPJ2 CSVs retain only the detail measured by those captures.
+Compare against an uninstrumented stock capture
 before drawing a throughput conclusion. Off-board tests validate the counter
 and its readout, not the native cause of the gap.
 

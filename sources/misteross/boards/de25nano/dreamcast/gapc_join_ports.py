@@ -13,7 +13,7 @@ OUTPUT_KEY = "gapc_joined_rtl_sha256"
 PORTS = {
     "fes_sh4.sv": (
         "4f919b15cfdba8fc38521cfeed259b48fc80791f44d97c211fc74fc3749d988e",
-        "064b93e8b81a770517b3e371fc2da2bcd05b7f026792691420143c7fd452f946",
+        "f47124a3c4198dc12d2568412035994c19bd1d12fe707b782fcb01628d57c1ce",
         (
             ((
                 b'    output logic [6:0] trace_gapk_cpu_base,\n'
@@ -23,6 +23,7 @@ PORTS = {
                 b'    output logic [6:0] trace_gapk_cpu_base,\n'
                 b'    output logic [6:0] trace_gapk_cpu_wram,\n'
                 b'    output logic [3:0] trace_gapk_cpu_detail,\n'
+                b'    output logic [1:0] trace_gapk_data_wait,\n'
                 b'    output logic trace_gapk_irq_take, trace_gapk_sleep_exit,\n'
                 b'`endif\n'
             )),
@@ -91,14 +92,47 @@ PORTS = {
                 b"        default: gap_core_state=15;\n"
                 b'    endcase\n'
                 b'    assign trace_gapk_cpu_detail=trace_gapk_cpu_base[4] ? gap_fp_instruction : gap_core_state;\n'
+                b'    // The joined observer qualifies this phase with the original internal DATA_WAIT winner.\n'
+                b'    logic gap_refill_handoff;\n'
+                b"    assign trace_gapk_data_wait = !data_wait_ubc && !data_wait_ic_array && gap_refill_handoff ? 2'd1 :\n"
+                b"                                 !data_wait_ubc && data_reply_valid ? 2'd0 : 2'd2;\n"
                 b'\n'
+                b'`endif\n'
+            )),
+            ((b'        .complete(data_complete), .rdata(data_read_word),\n'), (
+                b'`ifdef FES_DC_GAPC_DIAGNOSTIC\n'
+                b'        .trace_gapk_refill_handoff(gap_refill_handoff),\n'
+                b'`endif\n'
+                b'        .complete(data_complete), .rdata(data_read_word),\n'
+            )),
+        ),
+    ),
+    "fes_sh4_dcache.sv": (
+        "e063f93aca04fd09308b782d712126f2c865d4e7d93e19f8a419cd069be07ce1",
+        "0cd62e2555ffd2b1b702749409149aa4c124c6656d9def6595db6e4207a5b6e0",
+        (
+            ((b'    output logic        complete,\n'), (
+                b'`ifdef FES_DC_GAPC_DIAGNOSTIC\n'
+                b'    output logic        trace_gapk_refill_handoff,\n'
+                b'`endif\n'
+                b'    output logic        complete,\n'
+            )),
+            ((b"    assign last_refill = refill && line_word == 3'd7;\n"), (
+                b"    assign last_refill = refill && line_word == 3'd7;\n"
+                b'`ifdef FES_DC_GAPC_DIAGNOSTIC\n'
+                b'    // The accepted last word belongs to the bus. Tag only the following\n'
+                b'    // local UPDATE (copy-back store miss) and DONE until the CPU consumes it.\n'
+                b'    always_ff @(posedge clk) begin\n'
+                b"        if (reset || invalidate_all || complete) trace_gapk_refill_handoff <= 1'b0;\n"
+                b"        else if (last_refill) trace_gapk_refill_handoff <= 1'b1;\n"
+                b'    end\n'
                 b'`endif\n'
             )),
         ),
     ),
     "fes_sh4_bram_system.sv": (
         "05eaaf0ef7b69d0249b60d96573b75779745526c9e0e90fb95f6120069e0a306",
-        "da5583909e7c0daa36a9fbc9e40b2a0714b6adfac723365494b7ad93f7e2cecc",
+        "e57a7eaf59aaab4bb3f77f9280510f1ddfdbc43b67ea6b6d6574ffa968dce194",
         (
             ((
                 b'    output logic [6:0] trace_gapk_cpu_roles,\n'
@@ -107,6 +141,7 @@ PORTS = {
                 b'    output logic [6:0] trace_gapk_cpu_roles,\n'
                 b'    output logic [6:0] trace_gapk_cpu_wram,\n'
                 b'    output logic [3:0] trace_gapk_cpu_detail,\n'
+                b'    output logic [1:0] trace_gapk_data_wait,\n'
                 b'    output logic [1:0] trace_gapk_irq_sources,trace_gapk_w1c,\n'
             )),
             ((
@@ -115,7 +150,7 @@ PORTS = {
                 b"        .trace_gapk_holly_irq_sources(use_holly_irq ? {trace_gapk_vblank,trace_gapk_other} : 2'b0),\n"
             ), (
                 b'`ifdef FES_DC_GAPC_DIAGNOSTIC\n'
-                b'        .trace_gapk_cpu_base,.trace_gapk_cpu_wram,.trace_gapk_cpu_detail,\n'
+                b'        .trace_gapk_cpu_base,.trace_gapk_cpu_wram,.trace_gapk_cpu_detail,.trace_gapk_data_wait,\n'
                 b'        .trace_gapk_irq_take,.trace_gapk_sleep_exit,.trace_gapk_bus_phase,\n'
                 b"        .trace_gapk_holly_irq_sources(use_holly_irq ? {trace_gapk_vblank,trace_gapk_other} : 2'b0),\n"
             )),
@@ -129,7 +164,7 @@ PORTS = {
     ),
     "fes_sh7091.sv": (
         "682f1159003a8b6bdb5aac33e74c4b47f8f35202e89b89025b03e6eb3aa605f7",
-        "29a115c7ad3631b4aec0eb130326154c08646ae1d45f9eec0070a76b8b1bc5ad",
+        "c7503ab47101bd7f8e2ebe2661ff44c228ffa35d0d3454529c5a3c3a4a05acb6",
         (
             ((
                 b'    output logic [6:0] trace_gapk_cpu_base,\n'
@@ -138,6 +173,7 @@ PORTS = {
                 b'    output logic [6:0] trace_gapk_cpu_base,\n'
                 b'    output logic [6:0] trace_gapk_cpu_wram,\n'
                 b'    output logic [3:0] trace_gapk_cpu_detail,\n'
+                b'    output logic [1:0] trace_gapk_data_wait,\n'
                 b'    output logic trace_gapk_bus_phase,trace_gapk_irq_take,trace_gapk_sleep_exit,\n'
             )),
             ((
@@ -146,7 +182,7 @@ PORTS = {
                 b'`endif\n'
             ), (
                 b'`ifdef FES_DC_GAPC_DIAGNOSTIC\n'
-                b'        .trace_gapk_cpu_base,.trace_gapk_cpu_wram,.trace_gapk_cpu_detail,\n'
+                b'        .trace_gapk_cpu_base,.trace_gapk_cpu_wram,.trace_gapk_cpu_detail,.trace_gapk_data_wait,\n'
                 b'        .trace_gapk_irq_take,.trace_gapk_sleep_exit,\n'
                 b'`endif\n'
             )),

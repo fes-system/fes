@@ -134,6 +134,9 @@ int main(int argc, char** argv) {
             for (unsigned band : gapc::band_starts)
                 for (const char* name : gapc::sh4_detail_names)
                     std::printf(",sh4_b%u_%s", band, name);
+            for (unsigned band : gapc::band_starts)
+                for (const char* name : gapc::data_wait_names)
+                    std::printf(",sh4_b%u_%s", band, name);
             std::putchar('\n');
         }
         auto drops = [&] {
@@ -170,6 +173,8 @@ int main(int argc, char** argv) {
                             for (const auto& band : r.joined_cpu)
                                 for (auto n : band) std::printf(",%u", n);
                             for (const auto& band : r.sh4_detail_cpu)
+                                for (auto n : band) std::printf(",%u", n);
+                            for (const auto& band : r.data_wait_cpu)
                                 for (auto n : band) std::printf(",%u", n);
                             std::putchar('\n');
                         }

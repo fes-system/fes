@@ -58,12 +58,12 @@ ICACHE_VALIDITY_RTL_SHA256 = "6b31b45a61db98ec28d86ed1394a1934435de1cc3df41caea7
 GDROM_SNAPSHOT_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DE25_GDROM_SNAPSHOT_M20K=1"
 GDROM_SNAPSHOT_STORAGE = "de25-explicit-18x32-m20k-v1"
 GAPC_MACRO = "set_global_assignment -name VERILOG_MACRO FES_DC_GAPC_DIAGNOSTIC=1"
-GAPC_PROFILE = "gapc-joined-sh4-axi-v3"
+GAPC_PROFILE = "gapc-joined-sh4-axi-v4"
 GAPC_RTL = ("gapc_roles", "fes_dreamcast_gap_related", "fes_dreamcast_gap_bridge",
             "fes_dreamcast_gap_histogram", "fes_dreamcast_gap_cpu_profile", "fes_dreamcast_gap_cpu_transport")
 GAPC_MACHINE = ("trace_ext_cpu_owner", "trace_gapk_offer", "trace_gapk_push",
                 "trace_gapk_ack", "trace_gapk_abort", "trace_gapk_cpu_roles", "trace_gapk_cpu_wram",
-                "trace_gapk_cpu_detail", "trace_gapk_irq_sources",
+                "trace_gapk_cpu_detail", "trace_gapk_data_wait", "trace_gapk_irq_sources",
                 "trace_gapk_irq_take", "trace_gapk_sleep_exit", "trace_gapk_bus_phase", "trace_gapk_w1c")
 GAPC_MAILBOX = ("diag_trace_value", "diag_holly_tick", "diag_select_trace", "diag_selected_index", "diag_trace_index")
 SDRAM_RTL = ("fes_sdram.v", "fes_sdram_de25.v")
@@ -579,6 +579,7 @@ def prepare_system(directory, rtc_power_on_seconds=0, *, board_loader=False, boa
         .wram_bad(trace_wram_events[6]),.sq_offer(trace_gapk_offer),.sq_push(trace_gapk_push),
         .sq_bridge_ack(trace_gapk_ack),
         .cpu_roles(trace_gapk_cpu_roles),.cpu_detail(trace_gapk_cpu_detail),
+        .cpu_data_wait(trace_gapk_data_wait),
         .holly_events({trace_gapk_w1c,trace_video_events[3:2]}),
         .irq_take(trace_gapk_irq_take),
         .vblank(trace_gapk_irq_sources[1]),.other(trace_gapk_irq_sources[0]),

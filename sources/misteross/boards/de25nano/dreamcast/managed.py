@@ -88,7 +88,7 @@ GAPC_NATIVE_IP = (
 # These compiled files own its sampled ports or serve its tagged MMIO page.
 GAPC_PORT_SOURCES = tuple(
     "cores/fes-common/rtl/sh4/" + name + ".sv" for name in (
-        "fes_sh4", "fes_sh4_bram_system", "fes_sh7091", "fes_sh7091_bus",
+        "fes_sh4", "fes_sh4_dcache", "fes_sh4_bram_system", "fes_sh7091", "fes_sh7091_bus",
         "fes_sh7091_intc", "fes_dreamcast_root_bus",
     )
 ) + tuple(BOARD + "dreamcast/" + name + ".sv" for name in (

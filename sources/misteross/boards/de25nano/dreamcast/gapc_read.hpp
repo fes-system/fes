@@ -30,7 +30,12 @@ inline constexpr std::array<const char*,32> sh4_detail_names{
     "core_sq_internal", "core_exception_debug", "core_data_wait_queued", "core_other",
 };
 inline constexpr unsigned joined_band_words=joined_names.size()+sh4_detail_names.size();
-inline constexpr unsigned joined_stream_words=2+band_starts.size()*joined_band_words;
+inline constexpr unsigned core_data_wait_internal=16+6;
+inline constexpr std::array<const char*,3> data_wait_names{
+    "wait_cache_return", "wait_refill_handoff", "wait_request_setup",
+};
+inline constexpr unsigned data_wait_band_words=data_wait_names.size()+1; // fourth word is the complement
+inline constexpr unsigned joined_stream_words=2+band_starts.size()*(joined_band_words+data_wait_band_words);
 struct Record {
     std::uint32_t ordinal, done_request, holly_ticks, sequence, lease, dropped;
     std::array<std::uint32_t, 8> owner_cpu_slots{}; // each two slots represent one Holly edge
@@ -39,6 +44,7 @@ struct Record {
     std::array<std::uint32_t, 2> overlaps_cpu_slots{};
     std::array<std::array<std::uint32_t, joined_names.size()>,band_starts.size()> joined_cpu{};
     std::array<std::array<std::uint32_t, sh4_detail_names.size()>,band_starts.size()> sh4_detail_cpu{};
+    std::array<std::array<std::uint32_t, data_wait_names.size()>,band_starts.size()> data_wait_cpu{};
 };
 struct ReadMisses {
     std::uint32_t no_publication=0, lost_pin=0;
@@ -201,6 +207,9 @@ template<class Mmio> void verify_aperture(Mmio& io) {
     io.write(0x2c, 0x474350b0);
     if (io.read(0x30)!=0x47504a32)
         throw std::runtime_error("not the GPJ2 SH-4 detail aperture");
+    io.write(0x2c, 0x474350b7); // unpinned capability, before acquiring the record
+    if (io.read(0x30)!=0x44575431)
+        throw std::runtime_error("GPJ2 internal DATA_WAIT capture requires the unpinned DWT1 extension");
 }
 template<class Mmio> std::optional<Record> poll_once(Mmio& io, ReadMisses& misses) {
     verify_aperture(io);
@@ -267,6 +276,18 @@ template<class Mmio> std::optional<Record> poll_once(Mmio& io, ReadMisses& misse
         }
         for (unsigned i=0;i<folded.size();++i)
             invalid_bins|=folded[i]!=r.exclusive_cpu[i];
+        remaining=2ull*r.holly_ticks;
+        for (unsigned band=0; band<band_starts.size(); ++band) {
+            std::uint64_t internal=0;
+            for (auto& slots : r.data_wait_cpu[band]) {
+                slots=read(0x8d);
+                internal+=slots;
+            }
+            const auto need=band==2 ? remaining : std::min<std::uint64_t>(remaining,band_slots);
+            const auto complement=read(0x8d);
+            invalid_bins|=internal!=r.sh4_detail_cpu[band][core_data_wait_internal] || internal+complement!=need;
+            remaining-=need;
+        }
         invalid_bins|=read(0x8c)!=joined_stream_words;
         const auto still_held = read(0xb3);
         r.dropped=read(0xb2);
