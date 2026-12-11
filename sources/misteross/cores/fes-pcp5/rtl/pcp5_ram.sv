@@ -173,24 +173,21 @@ module pcp5_line_cache2 #(parameter int INDEX_BITS = 14, parameter bit WRITE_BAC
     localparam int TAG = 28 - SET_BITS;
     (* ramstyle = "M20K" *) logic [127:0] lines0 [SETS];
     (* ramstyle = "M20K" *) logic [127:0] lines1 [SETS];
-    (* ramstyle = "M20K" *) logic [TAG:0] tags0 [SETS];
-    (* ramstyle = "M20K" *) logic [TAG:0] tags1 [SETS];
-    (* ramstyle = "M20K" *) logic [TAG:0] store_tags0 [SETS];
-    (* ramstyle = "M20K" *) logic [TAG:0] store_tags1 [SETS];
+    // Each tag word is {modified, valid, physical tag}: tags* read with the
+    // lookup, store_tags* with the probe. The modified bit rides in the tag
+    // RAM's spare width (an M20K is at most 2K x 10, so a separate 8K x 1
+    // array would take four blocks of its own).
+    (* ramstyle = "M20K" *) logic [TAG+1:0] tags0 [SETS];
+    (* ramstyle = "M20K" *) logic [TAG+1:0] tags1 [SETS];
+    (* ramstyle = "M20K" *) logic [TAG+1:0] store_tags0 [SETS];
+    (* ramstyle = "M20K" *) logic [TAG+1:0] store_tags1 [SETS];
     (* ramstyle = "M20K" *) logic [0:0] replace1 [SETS];   // the way a refill replaces: 1 when way 0 was used last
-    // Modified bits: one copy read with the probe, one with the lookup.
-    (* ramstyle = "M20K" *) logic [0:0] mod_p0 [SETS];
-    (* ramstyle = "M20K" *) logic [0:0] mod_p1 [SETS];
-    (* ramstyle = "M20K" *) logic [0:0] mod_l0 [SETS];
-    (* ramstyle = "M20K" *) logic [0:0] mod_l1 [SETS];
     localparam int CLEAR_BLOCK = 1 << (SET_BITS > 10 ? 10 : SET_BITS);
     initial for (int part=0; part<SETS/CLEAR_BLOCK; part++)
         for (int n=0; n<CLEAR_BLOCK; n++) begin
             tags0[part*CLEAR_BLOCK+n] = '0; tags1[part*CLEAR_BLOCK+n] = '0;
             store_tags0[part*CLEAR_BLOCK+n] = '0; store_tags1[part*CLEAR_BLOCK+n] = '0;
             replace1[part*CLEAR_BLOCK+n] = 1'b0;
-            mod_p0[part*CLEAR_BLOCK+n] = 1'b0; mod_p1[part*CLEAR_BLOCK+n] = 1'b0;
-            mod_l0[part*CLEAR_BLOCK+n] = 1'b0; mod_l1[part*CLEAR_BLOCK+n] = 1'b0;
         end
     function automatic logic [SET_BITS-1:0] set_of(input logic [27:0] line);
         return line[SET_BITS-1:0];
@@ -296,17 +293,26 @@ module pcp5_line_cache2 #(parameter int INDEX_BITS = 14, parameter bit WRITE_BAC
     wire [SET_BITS-1:0] mod_set1 = tag_write1 ? tag_set : clean1 ? clean_set : store_set;
     wire mod_value0 = !tag_write0 && mark0;
     wire mod_value1 = !tag_write1 && mark1;
+    // A mark or clean rewrites its set's tag word. A mark's tag is the
+    // store's line, which the probe found in that way. A clean's is the tag
+    // the scan read, unless a tag write to that set on the scan's clock
+    // (which the read did not see) replaced it.
+    logic tag_wrote0_q, tag_wrote1_q;
+    logic [SET_BITS-1:0] tag_set_q;
+    logic [TAG:0] tag_value0_q, tag_value1_q;
+    wire [TAG:0] clean_tag0 = tag_wrote0_q && tag_set_q == clean_set ? tag_value0_q : tag0_q;
+    wire [TAG:0] clean_tag1 = tag_wrote1_q && tag_set_q == clean_set ? tag_value1_q : tag1_q;
+    wire [TAG+1:0] tag_word0 = tag_write0 ? {1'b0, tag_value0} : {mod_value0, clean0 ? clean_tag0 : valid_tag(store_line)};
+    wire [TAG+1:0] tag_word1 = tag_write1 ? {1'b0, tag_value1} : {mod_value1, clean1 ? clean_tag1 : valid_tag(store_line)};
+    wire tag_word_write0 = tag_write0 || mod_write0;
+    wire tag_word_write1 = tag_write1 || mod_write1;
     assign victim_valid = WRITE_BACK && (victim_fill_q || clean0 || clean1);
     assign victim_line = victim_fill_q ? victim_fill_line_q : scan_hit1 ? {tag1_q[TAG-1:0], clean_set} :
                                                                           {tag0_q[TAG-1:0], clean_set};
     assign victim_data = (victim_fill_q ? victim_way_q : scan_hit1) ? data1_q : data0_q;
     always_ff @(posedge clk) begin
-        if (mod_write0) begin mod_p0[mod_set0] <= mod_value0; mod_l0[mod_set0] <= mod_value0; end
-        if (mod_write1) begin mod_p1[mod_set1] <= mod_value1; mod_l1[mod_set1] <= mod_value1; end
-        modp0_q <= mod_p0[set_of(probe_address)];
-        modp1_q <= mod_p1[set_of(probe_address)];
-        modl0_q <= mod_l0[read_index];
-        modl1_q <= mod_l1[read_index];
+        tag_wrote0_q <= tag_write0; tag_wrote1_q <= tag_write1; tag_set_q <= tag_set;
+        tag_value0_q <= tag_value0; tag_value1_q <= tag_value1;
         scan_q <= WRITE_BACK && scan && !reset;
         scan_all_q <= scan_all; scan_way_q <= scan_way; scan_line_q <= scan_line;
         victim_fill_q <= WRITE_BACK && fill && steal_victim && !reset;
@@ -314,18 +320,18 @@ module pcp5_line_cache2 #(parameter int INDEX_BITS = 14, parameter bit WRITE_BAC
         victim_fill_line_q <= {(fill_way1 ? probe1_q[TAG-1:0] : probe0_q[TAG-1:0]), fill_set};
     end
     always_ff @(posedge clk) begin
-        tag0_q <= tags0[read_index];
-        tag1_q <= tags1[read_index];
+        {modl0_q, tag0_q} <= tags0[read_index];
+        {modl1_q, tag1_q} <= tags1[read_index];
         data0_q <= lines0[read_index];
         data1_q <= lines1[read_index];
         request_q <= prefetch;
         collision <= ((tag_write0 || tag_write1) && tag_set == read_index) ||
                      ((update0 || update1) && store_set == read_index) ||
                      (WRITE_BACK && (steal_victim || scan || ((clean0 || clean1) && clean_set == read_index)));
-        if (tag_write0) begin tags0[tag_set] <= tag_value0; store_tags0[tag_set] <= tag_value0; end
-        if (tag_write1) begin tags1[tag_set] <= tag_value1; store_tags1[tag_set] <= tag_value1; end
-        probe0_q <= store_tags0[set_of(probe_address)];
-        probe1_q <= store_tags1[set_of(probe_address)];
+        if (tag_word_write0) begin tags0[mod_set0] <= tag_word0; store_tags0[mod_set0] <= tag_word0; end
+        if (tag_word_write1) begin tags1[mod_set1] <= tag_word1; store_tags1[mod_set1] <= tag_word1; end
+        {modp0_q, probe0_q} <= store_tags0[set_of(probe_address)];
+        {modp1_q, probe1_q} <= store_tags1[set_of(probe_address)];
         probe_line_q <= probe_address;
         probe_collision <= ((tag_write0 || tag_write1) && tag_set == set_of(probe_address)) ||
                            (mod_write0 && mod_set0 == set_of(probe_address)) ||

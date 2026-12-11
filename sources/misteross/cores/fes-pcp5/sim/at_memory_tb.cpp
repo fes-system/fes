@@ -28,15 +28,15 @@ struct Machine {
     uint8_t program_byte(uint32_t a) {
         const auto& r=*rtl.rootp;
         const uint32_t line=a>>4, set=line&8191;
-        const uint16_t tag=uint16_t(0x8000|(line>>13));
+        const uint32_t modified_tag=0x18000|(line>>13);  // {modified, valid, tag}
         const uint32_t *found=nullptr;
         for (unsigned n=0;n<r.pcp5_at_memory__DOT__ram__DOT__victim_count;++n)
             if (r.pcp5_at_memory__DOT__ram__DOT__victim_lines[(r.pcp5_at_memory__DOT__ram__DOT__victim_head+n)&7]==line)
                 found=r.pcp5_at_memory__DOT__ram__DOT__victim_datas[(r.pcp5_at_memory__DOT__ram__DOT__victim_head+n)&7].data();
         if (r.pcp5_at_memory__DOT__ram__DOT__d_victim_valid && r.pcp5_at_memory__DOT__ram__DOT__d_victim_line==line) found=r.pcp5_at_memory__DOT__ram__DOT__d_victim_data.data();
-        if (r.pcp5_at_memory__DOT__ram__DOT__two_way__DOT__dcache__DOT__tags0[set]==tag && r.pcp5_at_memory__DOT__ram__DOT__two_way__DOT__dcache__DOT__mod_p0[set])
+        if (r.pcp5_at_memory__DOT__ram__DOT__two_way__DOT__dcache__DOT__tags0[set]==modified_tag)
             found=r.pcp5_at_memory__DOT__ram__DOT__two_way__DOT__dcache__DOT__lines0[set].data();
-        if (r.pcp5_at_memory__DOT__ram__DOT__two_way__DOT__dcache__DOT__tags1[set]==tag && r.pcp5_at_memory__DOT__ram__DOT__two_way__DOT__dcache__DOT__mod_p1[set])
+        if (r.pcp5_at_memory__DOT__ram__DOT__two_way__DOT__dcache__DOT__tags1[set]==modified_tag)
             found=r.pcp5_at_memory__DOT__ram__DOT__two_way__DOT__dcache__DOT__lines1[set].data();
         return found ? uint8_t(found[(a>>2)&3]>>(8*(a&3))) : dram[a];
     }
