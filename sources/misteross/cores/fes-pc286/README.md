@@ -109,7 +109,11 @@ make -C sources/misteross sim-fes-pc286-game PC286_GAME_DISK=/absolute/path/to/g
 ```
 
 The guest enters the game from FreeCOM. The BIOS disk and keyboard paths
-are still diagnostic. VGA I/O and memory use the existing FES VGA RTL and
+are still diagnostic. The fixed-disk image opens for reading and guest
+writes update its in-memory copy, which lets the game create a character
+for the session. The floppy stays write protected. The BIOS test checks a
+fixed-disk sector write and readback and the rejected floppy write.
+VGA I/O and memory use the existing FES VGA RTL and
 DDR model. The VGA BIOS is built from the pinned LGPL source for the 286,
 without VBE or PCI, and does not change the PC386 firmware. The PIT and
 port B use the existing AT RTL behind the ISA sequencer. The timer drives

@@ -489,9 +489,9 @@ itself, relocates to high conventional memory and reaches the `A:\>`
 prompt. FreeCOM accepts `TYPE FESXT.TXT` through the fixture's BIOS
 keyboard ring and reads the file from the floppy image. Neither path is an
 installable package. The AT fixture also boots through native PIT/PIC IRQ0
-delivery. An opt-in private simulation launches Ultima VI from a read-only
-FAT16 image and renders the introductory title after timer calibration and
-asset decompression. The AT fixture's 8042 A20 and BIOS memory services
+delivery. An opt-in private simulation launches Ultima VI from an in-memory
+copy of a FAT16 image. The guest renders the title and main menu after timer
+calibration and asset decompression. The AT fixture's 8042 A20 and BIOS memory services
 let FreeDOS load a 286 XMS driver and run DOS in the HMA. Playable gameplay
 and lute timing are unverified.
 The PC386 preset is unchanged.

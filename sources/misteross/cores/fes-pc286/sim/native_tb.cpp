@@ -263,6 +263,7 @@ struct DiagnosticDevices {
     unsigned request_function = 0, request_count = 0, valid = 0;
     unsigned lba = 0, cursor = 0, transfer_size = 0, requests = 0;
     unsigned fixed_cylinders = 0, fixed_heads = 0, fixed_spt = 0, fixed_requests = 0;
+    unsigned fixed_writes = 0;
     unsigned cmos_index = 0xff;
     std::array<std::pair<unsigned,uint8_t>,8> cmos {{
         {0x00,0x00},{0x02,0x00},{0x04,0x12},{0x07,0x26},
@@ -276,6 +277,7 @@ struct DiagnosticDevices {
     }
 
     void AttachFixedDisk(const std::string &path) {
+        // Guest writes stay in this simulation's private copy.
         std::ifstream input(path, std::ios::binary);
         Require(input.good(), "cannot open private fixed disk image");
         fixed_image.assign(std::istreambuf_iterator<char>(input), {});
@@ -313,6 +315,10 @@ struct DiagnosticDevices {
         } else if (port == 0xe6) {
             request_function = value;
             valid |= 0x20;
+        } else if (port == 0xe4) {
+            Require(request_function == 3 && chs[3] == 0x80 && cursor < transfer_size,
+                    "write without a pending fixed disk byte");
+            fixed_image[lba * SectorSize + cursor++] = uint8_t(value);
         } else {
             if (port < 0xe0 || port > 0xe3) {
                 std::ostringstream error;
@@ -327,19 +333,23 @@ struct DiagnosticDevices {
             const unsigned heads = fixed ? fixed_heads : Heads;
             const unsigned spt = fixed ? fixed_spt : SectorsPerTrack;
             const auto &media = fixed ? fixed_image : image;
-            Require(valid == 0x3f && request_function == 2 && request_count > 0 && request_count <= 127 &&
+            const bool reading = request_function == 2;
+            Require(valid == 0x3f && (reading || (request_function == 3 && fixed)) &&
+                    request_count > 0 && request_count <= 127 &&
                     chs[2] < heads && (chs[3] == 0 || fixed) && cursor == transfer_size,
-                    "invalid or overlapping diagnostic disk read request");
+                    "invalid or overlapping diagnostic disk request");
             const unsigned sector = chs[1] & 63;
             const unsigned track = chs[0] | ((chs[1] & 0xc0) << 2);
             Require(sector && sector <= spt, "invalid disk sector");
             lba = (track * heads + chs[2]) * spt + sector - 1;
-            Require(lba + request_count <= media.size() / SectorSize, "disk read exceeded its image");
+            Require(lba + request_count <= media.size() / SectorSize, "disk transfer exceeded its image");
             cursor = 0;
             transfer_size = request_count * SectorSize;
             valid = 0;
-            ++requests;
-            if (fixed) ++fixed_requests;
+            if (reading) {
+                ++requests;
+                if (fixed) ++fixed_requests;
+            } else ++fixed_writes;
         }
     }
 
@@ -359,7 +369,7 @@ struct DiagnosticDevices {
             error << "unexpected diagnostic port read " << std::hex << port << 'h';
             throw std::runtime_error(error.str());
         }
-        Require(cursor < transfer_size, "read without a pending disk byte");
+        Require(request_function == 2 && cursor < transfer_size, "read without a pending disk byte");
         return (chs[3] == 0x80 ? fixed_image : image)[lba * SectorSize + cursor++];
     }
 };
@@ -1393,6 +1403,49 @@ struct GuestKey {
     uint16_t value;
 };
 
+void DiagnosticDiskWrite(Vfes_286 &dut, const std::vector<uint8_t> &rom) {
+    Memory mem;
+    DiagnosticDevices disk;
+    mem.devices = &disk;
+    mem.record_operands = false;
+    disk.fixed_heads = disk.fixed_cylinders = 1;
+    disk.fixed_spt = 2;
+    disk.fixed_image.resize(1024);
+    disk.image.resize(512);
+
+    const uint8_t caller[] {
+        0xbc,0x00,0x10,             // MOV SP,1000h
+        0xb9,0x02,0x00,             // Cylinder 0, sector 2
+        0xba,0x80,0x00,             // Head 0, fixed disk
+        0xbb,0x00,0x08,             // ES:BX points to 0800h
+        0xb8,0x01,0x03,0xcd,0x13,   // Write one sector
+        0x73,0x01,0xf4,
+        0xbb,0x00,0x0a,             // Read it back into 0a00h
+        0xb8,0x01,0x02,0xcd,0x13,
+        0x73,0x01,0xf4,
+        0x31,0xd2,                  // Switch to the floppy
+        0xb8,0x01,0x03,0xcd,0x13,
+        0x72,0x01,0xf4,             // Floppy write must fail
+        0xf4,
+    };
+    std::copy(std::begin(caller), std::end(caller), mem.bytes.begin());
+    std::copy(rom.begin(), rom.end(), mem.bytes.begin() + 0xf0000);
+    const uint8_t vector[] {0,2,0,0xf0};
+    std::copy(std::begin(vector), std::end(vector), mem.bytes.begin() + 0x13 * 4);
+    mem.bytes[0x475] = 1;
+    for (unsigned i = 0; i < 512; ++i) mem.bytes[0x800 + i] = uint8_t(i ^ (i >> 8));
+
+    Begin(dut, true, 0, 0, 0);
+    for (unsigned i = 0; i < 40'000 && !dut.halted && !dut.unsupported; ++i) mem.Step(dut);
+    Require(dut.halted && dut.ip == sizeof(caller) && (dut.flags & 1) &&
+            disk.fixed_writes == 1 && disk.fixed_requests == 1 && disk.cursor == 512 &&
+            std::equal(mem.bytes.begin() + 0x800, mem.bytes.begin() + 0xa00, disk.fixed_image.begin() + 512) &&
+            std::equal(mem.bytes.begin() + 0x800, mem.bytes.begin() + 0xa00, mem.bytes.begin() + 0xa00) &&
+            std::all_of(disk.image.begin(), disk.image.end(), [](uint8_t byte) { return byte == 0; }),
+            "diagnostic disk write readback or floppy write protection");
+    std::cout << "PC286 native: fixed disk write/readback and floppy write protection PASS\n";
+}
+
 std::vector<GuestKey> ReadGuestKeys(const char *path, unsigned game_clocks) {
     std::vector<GuestKey> keys;
     if (!path) return keys;
@@ -1437,6 +1490,7 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
     std::ifstream rom_file(rom_path, std::ios::binary);
     const std::vector<uint8_t> rom(std::istreambuf_iterator<char>(rom_file), {});
     Require(rom.size() == 0x10000, "cannot read PC286 diagnostic ROM: " + rom_path);
+    DiagnosticDiskWrite(dut, rom);
 #ifdef FES_PC286_VGA
     if (vga_path) NativeExtendedMemoryControl(dut, rom);
 #endif
@@ -1708,7 +1762,8 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
                 std::cerr << "PC286 private probe +" << i << " clocks, PC=" << guest_pc()
                           << ", video mode=" << std::hex << unsigned(mem.bytes[0x449]) << std::dec
                           << ", frames=" << vga.FrameCount() << ", VGA memory=" << vga.memory_requests
-                          << ", fixed reads=" << disk.fixed_requests << ", speaker edges=" << audio.speaker_edges
+                          << ", fixed reads=" << disk.fixed_requests << ", fixed writes=" << disk.fixed_writes
+                          << ", speaker edges=" << audio.speaker_edges
                           << ", IRQ vectors=" << audio.interrupts << ", spurious IRQ7=" << audio.spurious << '\n';
                 vga.Capture(frame_path);
             }
@@ -1735,7 +1790,7 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
     std::ostringstream error;
     error << "private game probe stopped at " << guest_pc() << ", commands queued=" << stage
           << ", scripted keys queued=" << next_key << '/' << game_keys.size()
-          << ", fixed reads=" << disk.fixed_requests << ", bytes=";
+          << ", fixed reads=" << disk.fixed_requests << ", fixed writes=" << disk.fixed_writes << ", bytes=";
     const unsigned address = 16u * dut.cs + dut.ip;
     for (unsigned a = address - std::min(address, 32u); a < address + 16; ++a) {
         if (a == address) error << "| ";

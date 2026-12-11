@@ -82,10 +82,15 @@ disk:
     cmpb $0x15, %ah
     je .Ldisk_type
     cmpb $3, %ah
-    je .Ldisk_read_only
+    jne .Ldisk_is_read
+    testb %dl, %dl
+    jz .Ldisk_read_only
+    jmp .Ldisk_transfer
+.Ldisk_is_read:
     cmpb $2, %ah
     jne .Ldisk_absent
-    /* Record read function, count and CHS before changing registers. */
+.Ldisk_transfer:
+    /* Record the function, count and CHS before changing registers. */
     pushw %bp
     movw %sp, %bp
     pushw %ax
@@ -110,11 +115,14 @@ disk:
     xorw %cx, %cx
     movb -2(%bp), %ch
     shlw $1, %cx   /* AL sectors * 512 bytes, bounded by the endpoint. */
+    cmpb $3, -1(%bp)
+    je .Ldisk_write_bytes
 1:
     inb $0xe4, %al
     movb %al, (%di)
     incw %di
     loop 1b
+.Ldisk_done:
     popw %ds
     popw %di
     popw %cx
@@ -122,6 +130,12 @@ disk:
     popw %bp
     xorb %ah, %ah
     jmp .Ldisk_success
+.Ldisk_write_bytes:
+    movb (%di), %al
+    outb %al, $0xe4
+    incw %di
+    loop .Ldisk_write_bytes
+    jmp .Ldisk_done
 .Ldisk_reset:
     xorw %ax, %ax
     jmp .Ldisk_success
