@@ -28,7 +28,9 @@ import (
 	"github.com/fes-system/fes/platform/embedded/tamago/input"
 	"github.com/fes-system/fes/platform/embedded/tamago/modelbackend"
 	"github.com/fes-system/fes/platform/embedded/tamago/ota"
+	"github.com/fes-system/fes/platform/embedded/tamago/psci"
 	"github.com/fes-system/fes/platform/embedded/tamago/runtimeadmission"
+	"github.com/fes-system/fes/platform/embedded/tamago/scanout"
 	"github.com/fes-system/fes/platform/embedded/tamago/serial"
 )
 
@@ -563,6 +565,19 @@ func run() (result error) {
 	screen, err := board.OpenDisplay(width, height, frameMemory)
 	if err != nil {
 		return err
+	}
+	if workerPool, poolErr := board.OpenWorkerPool(4); poolErr != nil {
+		if !errors.Is(poolErr, psci.ErrUnsupported) {
+			fmt.Printf("FES_SMP_WORKERS WARN err=%v\n", poolErr)
+		}
+	} else {
+		defer func() {
+			_ = workerPool.Shutdown()
+		}()
+		if bc, ok := screen.(interface{ SetBandConverter(scanout.RGBABandConverter) }); ok {
+			bc.SetBandConverter(workerPool)
+		}
+		fmt.Printf("FES_SMP_WORKERS online=%d a76=%d\n", workerPool.OnlineCount(), len(workerPool.CortexA76Workers()))
 	}
 	app := tenfoot.NewApp(client, width, height, 400)
 	if err := app.SetPreferenceStore(preferenceStore{volume}); err != nil {
