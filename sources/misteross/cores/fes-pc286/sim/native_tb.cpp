@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstdlib>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -1210,17 +1211,51 @@ void NativeSpeakerControl(Vfes_286 &dut) {
     Begin(dut, true, 0, 0, 0);
     for (unsigned i = 0; i < 250'000 && !dut.halted && !dut.unsupported; ++i) mem.Step(dut);
     Require(dut.halted && dut.ip == sizeof(program) && (dut.al & 3) == 3 &&
-            audio.requests == 5 && audio.port_writes == 1 && audio.speaker_edges > 3,
+            audio.requests == 5 && audio.port_reads == 1 && audio.port_writes == 1 && audio.speaker_edges > 3,
             "native I/O did not drive the AT PIT and speaker");
     std::cout << "PC286 native: PIT and speaker drive through native READY waits PASS\n";
 }
 #endif
 
+struct GuestKey {
+    unsigned clock;
+    uint16_t value;
+};
+
+std::vector<GuestKey> ReadGuestKeys(const char *path, unsigned game_clocks) {
+    std::vector<GuestKey> keys;
+    if (!path) return keys;
+    std::ifstream input(path);
+    Require(input.good(), "cannot open private game key script");
+    std::string line;
+    unsigned number = 0;
+    while (std::getline(input, line)) {
+        ++number;
+        std::istringstream row(line);
+        row >> std::ws;
+        if (row.eof() || row.peek() == '#') continue;
+        unsigned clock, value;
+        const auto location = "game key script line " + std::to_string(number);
+        Require(bool(row >> std::dec >> clock >> std::hex >> value) && clock < game_clocks &&
+                value > 0 && value <= 0xffff && (keys.empty() || clock >= keys.back().clock),
+                "invalid clock or BIOS key at " + location);
+        row >> std::ws;
+        Require(row.eof() || row.peek() == '#', "unexpected input at " + location);
+        keys.push_back({clock, uint16_t(value)});
+    }
+    Require(input.eof(), "could not read private game key script");
+    return keys;
+}
+
 void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
                       const std::string &rom_path, const std::string &kernel_path,
                       const char *fixed_path, const char *vga_path, const char *frame_path,
-                      const char *speaker_path, unsigned game_clocks) {
+                      const char *speaker_path, unsigned game_clocks, const std::vector<GuestKey> &game_keys) {
     constexpr unsigned entry = 0x7c00, destination = 0x27a00, kernel_entry = 0x600;
+    const char *requested_program = fixed_path ? std::getenv("PC286_GAME_PROGRAM") : nullptr;
+    const std::string program = requested_program && *requested_program ? requested_program : "ULTIMA6";
+    Require(program.size() <= 12 && program.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.") == std::string::npos,
+            "PC286_GAME_PROGRAM must be a DOS program name in uppercase");
     std::ifstream disk_file(path, std::ios::binary);
     DiagnosticDevices disk;
     disk.image.assign(std::istreambuf_iterator<char>(disk_file), {});
@@ -1447,6 +1482,7 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
 #endif
 
     if (!fixed_path) return;
+    const std::string launch_command = program + '\r';
     const auto queue_line = [&](std::string_view command) {
         constexpr std::string_view symbols = "1234567890QWERTYUIOPASDFGHJKLZXCVBNM :\\.\r";
         constexpr uint8_t scans[] = {
@@ -1461,7 +1497,7 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
         }
     };
     Require(disk.fixed_requests > 0, "FreeDOS did not read the fixed disk during boot");
-    const std::string_view commands[] = {"C:\r","CD \\ULTIMA6\r","ULTIMA6\r"};
+    const std::string_view commands[] = {"C:\r","CD \\ULTIMA6\r",launch_command};
     const std::string_view prompts[] = {"C:\\>","C:\\ULTIMA6>"};
     unsigned stage = 0;
     size_t cursor = disk.console.size();
@@ -1469,6 +1505,7 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
     std::array<uint32_t,32> recent_pc{};
     unsigned pcs = 0;
     uint32_t previous_pc = 0xffffffff;
+    size_t next_key = 0;
     try {
         for (unsigned i = 0; i < game_clocks; ++i) {
             if (dut.unsupported || dut.cs == 0xcccc) break;
@@ -1481,11 +1518,19 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
                 cursor = disk.console.size();
                 queue_line(commands[stage++]);
             }
+            while (next_key < game_keys.size() && game_keys[next_key].clock == i) {
+                Require(stage == 3, "game input is scheduled before the launch command");
+                const auto key = game_keys[next_key++].value;
+                mem.QueueBiosKey(key);
+                std::cerr << "PC286 private probe +" << i << " clocks, BIOS key="
+                          << std::hex << key << std::dec << ", PC=" << guest_pc() << '\n';
+            }
 #ifdef FES_PC286_VGA
             if (i && i % 4'000'000 == 0) {
                 std::cerr << "PC286 private probe +" << i << " clocks, PC=" << guest_pc()
                           << ", video mode=" << std::hex << unsigned(mem.bytes[0x449]) << std::dec
-                          << ", frames=" << vga.FrameCount() << ", speaker edges=" << audio.speaker_edges
+                          << ", frames=" << vga.FrameCount() << ", VGA memory=" << vga.memory_requests
+                          << ", fixed reads=" << disk.fixed_requests << ", speaker edges=" << audio.speaker_edges
                           << ", IRQ vectors=" << audio.interrupts << ", spurious IRQ7=" << audio.spurious << '\n';
                 vga.Capture(frame_path);
             }
@@ -1502,7 +1547,8 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
     std::cerr << disk.vga_debug;
     if (frame_path) vga.Capture(frame_path);
     if (speaker_path) audio.Save(speaker_path);
-    std::cerr << "PIT/port B I/O=" << audio.requests << ", port 61h writes=" << audio.port_writes
+    std::cerr << "PIT/port B I/O=" << audio.requests << ", port 61h reads=" << audio.port_reads
+              << ", port 61h writes=" << audio.port_writes
               << ", speaker edges=" << audio.speaker_edges << ", INTR vectors=" << audio.interrupts
               << ", spurious IRQ7=" << audio.spurious << ", last INTR vector=" << std::hex
               << audio.last_vector << "h\n" << std::dec;
@@ -1510,6 +1556,7 @@ void FreeDosBootstrap(Vfes_286 &dut, const std::string &path,
     std::cerr << disk.console << '\n';
     std::ostringstream error;
     error << "private game probe stopped at " << guest_pc() << ", commands queued=" << stage
+          << ", scripted keys queued=" << next_key << '/' << game_keys.size()
           << ", fixed reads=" << disk.fixed_requests << ", bytes=";
     const unsigned address = 16u * dut.cs + dut.ip;
     for (unsigned a = address - std::min(address, 32u); a < address + 16; ++a) {
@@ -1553,7 +1600,7 @@ void SegmentEndAndUnsupported(Vfes_286 &dut) {
 int main(int argc, char **argv) {
     std::cout << std::unitbuf;
 #ifdef FES_PC286_VGA
-    const bool game = argc == 10;
+    const bool game = argc == 10 || argc == 11;
     const bool at_boot = argc == 6;
 #else
     const bool game = false;
@@ -1561,10 +1608,12 @@ int main(int argc, char **argv) {
 #endif
     if (argc != 5 && !game && !at_boot) {
         std::cerr << "usage: Vfes_286 capture-table freedos-floppy bootstrap-rom extracted-kernel"
-                     " [vga-rom | private-fixed-disk vga-rom frame-output.ppm speaker.csv guest-clocks]\n";
+                     " [vga-rom | private-fixed-disk vga-rom frame-output.ppm speaker.csv guest-clocks [key-script]]\n";
         return 2;
     }
     try {
+        const unsigned game_clocks = game ? unsigned(std::stoul(argv[9])) : 0;
+        const auto game_keys = ReadGuestKeys(game && argc == 11 ? argv[10] : nullptr, game_clocks);
         Vfes_286 dut;
         Replay(dut, argv[1]);
         WaitStates(dut);
@@ -1597,7 +1646,7 @@ int main(int argc, char **argv) {
         FreeDosBootstrap(dut, argv[2], argv[3], argv[4], game ? argv[5] : nullptr,
                          game ? argv[6] : at_boot ? argv[5] : nullptr,
                          game ? argv[7] : nullptr, game ? argv[8] : nullptr,
-                         game ? unsigned(std::stoul(argv[9])) : 0);
+                         game_clocks, game_keys);
         dut.final();
         std::cout << "PC286 native: reset alias, READY waits, working loop, odd CS limit, odd data word and unsupported-op stop PASS\n";
     } catch (const std::exception &error) {

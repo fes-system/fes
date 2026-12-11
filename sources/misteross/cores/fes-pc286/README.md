@@ -113,10 +113,15 @@ IRQ0 delivery, guest timer interrupt dispatch and the same FreeCOM file read.
 
 The private run is a bounded diagnostic, not a passing title or gameplay
 test. It reports the guest stop and writes the last captured raster and a
-timestamped port `61h` and speaker trace under `build/sim/fes-pc286-game/`
-in misteross. `PC286_GAME_CLOCKS` sets the number of guest clocks after the
-FreeDOS prompt test. A VGA raster by itself does not show that the game
-produced a meaningful picture.
+timestamped trace of port `61h` reads, writes and speaker edges under
+`build/sim/fes-pc286-game/` in misteross. `PC286_GAME_CLOCKS` sets the number of guest clocks after the
+FreeDOS prompt test. To drive the guest keyboard, set `PC286_GAME_KEYS` to a
+local script with a decimal guest clock and a hexadecimal BIOS key word on
+each line, in clock order. For example, `90000000 011b` queues Esc at the same
+clock used in the progress log. The probe records the clock and guest PC of
+each injection. The BIOS keyboard ring supplies the keys to guest software.
+`PC286_GAME_PROGRAM` defaults to `ULTIMA6`. Use `GAME.EXE` to test the
+play executable directly against an existing save on the private image.
 
 ## SPK286 speaker control
 

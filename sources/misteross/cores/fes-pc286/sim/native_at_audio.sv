@@ -12,7 +12,7 @@ module native_at_audio (
     input wire [15:0] io_wdata,
     output wire io_busy, io_done,
     output wire [15:0] io_rdata,
-    output wire write_port_b, speaker, intr,
+    output wire access_port_b, write_port_b, speaker, intr,
     output wire [7:0] port_b_data, vector_data
 );
     wire [15:0] port, cycle_wdata;
@@ -28,8 +28,9 @@ module native_at_audio (
                             (select_pic1 || select_pic2) ? vector_data : 8'hff;
     logic pit_clock;
     assign io_rdata = rdata[15:0];
-    assign write_port_b = select_b && write && access;
-    assign port_b_data = cycle_wdata[7:0];
+    assign access_port_b = select_b && access;
+    assign write_port_b = access_port_b && write;
+    assign port_b_data = write ? cycle_wdata[7:0] : sysctl_data;
     assign speaker = enabled && pit_out2;
 
     /* verilator lint_off PINCONNECTEMPTY */

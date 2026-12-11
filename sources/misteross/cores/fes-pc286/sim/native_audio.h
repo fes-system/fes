@@ -71,29 +71,42 @@ public:
         std::ofstream out(path);
         out << "guest_tick,fabric_clock,event,value\n";
         for (const Event &e : events)
-            out << e.guest_tick << ',' << e.fabric_clock << ',' << (e.port ? "port61" : "speaker")
+            out << e.guest_tick << ',' << e.fabric_clock << ',' << EventName(e.kind)
                 << ',' << unsigned(e.value) << '\n';
         if (!out) throw std::runtime_error("cannot save 286 speaker trace");
     }
 
-    uint64_t requests = 0, port_writes = 0, speaker_edges = 0, interrupts = 0;
+    uint64_t requests = 0, port_reads = 0, port_writes = 0, speaker_edges = 0, interrupts = 0;
     unsigned last_vector = 0;
     uint64_t spurious = 0;
 
 private:
+    enum class Kind { PortRead, PortWrite, Speaker };
+    static const char *EventName(Kind kind) {
+        switch (kind) {
+        case Kind::PortRead: return "port61_read";
+        case Kind::PortWrite: return "port61_write";
+        case Kind::Speaker: return "speaker";
+        }
+        throw std::logic_error("invalid speaker event");
+    }
+
     struct Event {
         unsigned guest_tick;
         uint64_t fabric_clock;
-        bool port;
+        Kind kind;
         uint8_t value;
     };
 
     void Clock(unsigned tick) {
         top.io_valid = pending && !issued && !top.io_busy;
         top.eval();
-        if (!top.reset && top.write_port_b) {
-            events.push_back({tick, fabric_cycles, true, top.port_b_data});
-            ++port_writes;
+        if (!top.reset && top.access_port_b) {
+            const auto kind = top.write_port_b ? Kind::PortWrite : Kind::PortRead;
+            // The sequencer samples the bus on the edge below. Use the same
+            // clock as a speaker transition caused by that edge.
+            events.push_back({tick, fabric_cycles + 1, kind, top.port_b_data});
+            ++(top.write_port_b ? port_writes : port_reads);
         }
         issued |= top.io_valid;
         const auto speaker_before = top.speaker;
@@ -103,7 +116,7 @@ private:
         top.eval();
         ++fabric_cycles;
         if (!top.reset && top.speaker != speaker_before) {
-            events.push_back({tick, fabric_cycles, false, top.speaker});
+            events.push_back({tick, fabric_cycles, Kind::Speaker, top.speaker});
             ++speaker_edges;
         }
         if (pending && top.io_done) {
