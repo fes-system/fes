@@ -452,6 +452,11 @@ public:
 		return hardware_.PollMenuScanout(info);
 	}
 
+	Error SetScanoutCrop(bool crop_960) override
+	{
+		return hardware_.SetCpuHdmiScanoutCrop(crop_960);
+	}
+
 private:
 	Hardware& hardware_;
 #if defined(__linux__)
@@ -1064,6 +1069,13 @@ void CpuHdmiScaler::CompositeOverlayOverBlack(const CpuHdmiOverlayView* overlay,
 	}
 }
 
+void CpuHdmiScaler::FillCroppedBlack(std::uint32_t* dst)
+{
+	if (!dst) return;
+	const std::size_t count = static_cast<std::size_t>(kPictureWidth) * kPictureHeight;
+	for (std::size_t i = 0; i < count; ++i) dst[i] = kOpaqueAlphaMask;
+}
+
 void CpuHdmiScaler::ScaleFrame(const volatile std::uint32_t* src, unsigned src_stride_words,
 	unsigned src_w, unsigned src_h, CpuHdmiScaleMode mode,
 	std::uint32_t* dst, unsigned dst_stride_words)
@@ -1126,6 +1138,8 @@ void CpuHdmiScaler::ScaleBandEx(const volatile std::uint32_t* src, unsigned src_
 	const unsigned clamped_end = std::min(oy_end, kPictureHeight);
 	if (oy_begin >= clamped_end) return;
 
+	const unsigned dst_x_offset = (dst_stride_words == kPictureWidth) ? 0u : kPictureLeft;
+	const bool do_pillarboxes = write_pillarboxes && (dst_x_offset != 0u);
 	const unsigned w = std::max(1u, std::min(src_w, kMaxSourceWidth));
 	const unsigned h = std::max(1u, std::min(src_h, kMaxSourceHeight));
 	EnsureLuts(w, h, mode, crt);
@@ -1188,9 +1202,9 @@ void CpuHdmiScaler::ScaleBandEx(const volatile std::uint32_t* src, unsigned src_
 			const unsigned r3 = std::min(kPictureHeight - 1u, oy + 2u);
 			const unsigned r4 = std::min(kPictureHeight - 1u, oy + 4u);
 			std::uint32_t* dst_row = dst + static_cast<std::size_t>(oy) * dst_stride_words;
-			if (write_pillarboxes) WritePillarboxesRow(dst_row, oy, overlay);
+			if (do_pillarboxes) WritePillarboxesRow(dst_row, oy, overlay);
 			const bool has_ov = overlay && overlay->pixels && overlay->row_center_nonempty[oy];
-			std::uint32_t* active_dst = has_ov ? out_row_scratch_ : (dst_row + kPictureLeft);
+			std::uint32_t* active_dst = has_ov ? out_row_scratch_ : (dst_row + dst_x_offset);
 			AddBloomAndStoreRow(
 				masked_ring_[oy % kMaskedRingRows],
 				bloom_h_ring_[r0 % kBloomRingRows], bloom_h_ring_[r1 % kBloomRingRows],
@@ -1200,7 +1214,7 @@ void CpuHdmiScaler::ScaleBandEx(const volatile std::uint32_t* src, unsigned src_
 				const std::uint32_t* ov_row =
 					overlay->pixels + static_cast<std::size_t>(oy) * overlay->stride_words;
 				CompositeOverlayRowAndStore(out_row_scratch_, ov_row + kPictureLeft,
-					dst_row + kPictureLeft, kPictureWidth);
+					dst_row + dst_x_offset, kPictureWidth);
 			}
 		}
 	} else {
@@ -1213,9 +1227,9 @@ void CpuHdmiScaler::ScaleBandEx(const volatile std::uint32_t* src, unsigned src_
 			const std::uint32_t* h1 = single_row ? h0
 				: EnsureHorizRow(src, src_stride_words, w, mode, y1, h_slot_sy, format, palette);
 			std::uint32_t* dst_row = dst + static_cast<std::size_t>(oy) * dst_stride_words;
-			if (write_pillarboxes) WritePillarboxesRow(dst_row, oy, overlay);
+			if (do_pillarboxes) WritePillarboxesRow(dst_row, oy, overlay);
 			const bool has_ov = overlay && overlay->pixels && overlay->row_center_nonempty[oy];
-			std::uint32_t* active_dst = has_ov ? out_row_scratch_ : (dst_row + kPictureLeft);
+			std::uint32_t* active_dst = has_ov ? out_row_scratch_ : (dst_row + dst_x_offset);
 			if (crt == CpuHdmiCrtMode::none) {
 				VertStoreNoneRow(h0, h1, single_row ? 0u : yw, active_dst);
 			} else {
@@ -1226,7 +1240,7 @@ void CpuHdmiScaler::ScaleBandEx(const volatile std::uint32_t* src, unsigned src_
 				const std::uint32_t* ov_row =
 					overlay->pixels + static_cast<std::size_t>(oy) * overlay->stride_words;
 				CompositeOverlayRowAndStore(out_row_scratch_, ov_row + kPictureLeft,
-					dst_row + kPictureLeft, kPictureWidth);
+					dst_row + dst_x_offset, kPictureWidth);
 			}
 		}
 	}
@@ -1884,6 +1898,9 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 	std::uint64_t prev_displayed_ns = 0;
 	bool has_active_slot = false;
 	std::uint8_t active_slot = 0;
+	bool crop_supported = true;
+	bool crop_armed = false;
+	bool active_slot_cropped = false;
 	bool has_margin_sample = false;
 	std::int32_t min_beam_margin = 0;
 	bool has_poll_underflow_base = false;
@@ -1891,6 +1908,27 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 	std::uint64_t beam_frames_since_poll = 0;
 	std::uint64_t last_scanout_poll_ns = 0;
 	std::string failure_message;
+
+	auto ensure_crop_armed = [&](bool want_crop, bool* use_crop_out) -> Error {
+		bool target_crop = want_crop && crop_supported;
+		if (target_crop != crop_armed) {
+			const Error crop_err = backend_->SetScanoutCrop(target_crop);
+			if (!crop_err.ok()) {
+				if (target_crop &&
+					(crop_err.code == ErrorCode::unsupported_interface ||
+					 crop_err.code == ErrorCode::invalid_request)) {
+					crop_supported = false;
+					target_crop = false;
+				} else {
+					return crop_err;
+				}
+			} else {
+				crop_armed = target_crop;
+			}
+		}
+		*use_crop_out = target_crop;
+		return {};
+	};
 
 	const std::uint32_t spin_sleep_us = std::min<std::uint32_t>(request.poll_us, 50u);
 	std::uint64_t wait_start = NowNs();
@@ -1960,6 +1998,12 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 				frame.write_line = frame.height;
 				overlay_only_refresh = true;
 			} else if (active_overlay != nullptr || has_active_slot) {
+				bool use_crop = false;
+				const Error crop_err = ensure_crop_armed(active_overlay == nullptr, &use_crop);
+				if (!crop_err.ok()) {
+					failure_message = crop_err.message;
+					break;
+				}
 				std::uint8_t black_slot = 0;
 				const Error slot_err = backend_->BackSlot(&black_slot);
 				if (!slot_err.ok()) {
@@ -1970,9 +2014,13 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 					failure_message = "invalid scanout back slot";
 					break;
 				}
-				CpuHdmiScaler::CompositeOverlayOverBlack(active_overlay,
-					mapping.scanout_slots[black_slot], CpuHdmiScaler::kOutStrideWords,
-					0u, CpuHdmiScaler::kPictureHeight);
+				if (use_crop) {
+					CpuHdmiScaler::FillCroppedBlack(mapping.scanout_slots[black_slot]);
+				} else {
+					CpuHdmiScaler::CompositeOverlayOverBlack(active_overlay,
+						mapping.scanout_slots[black_slot], CpuHdmiScaler::kOutStrideWords,
+						0u, CpuHdmiScaler::kPictureHeight);
+				}
 				WindowWriteFence();
 				if (stop_requested_.load(std::memory_order_acquire)) break;
 				MenuDisplayInfo info;
@@ -1983,8 +2031,9 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 				}
 				active_slot = black_slot;
 				has_active_slot = true;
+				active_slot_cropped = use_crop;
 				last_scanout_poll_ns = NowNs();
-				slot_pillarbox_version[black_slot] = pillarbox_version;
+				slot_pillarbox_version[black_slot] = use_crop ? 0 : pillarbox_version;
 				last_rendered_overlay_gen = overlay_gen_seen;
 				if (active_overlay != nullptr) {
 					std::lock_guard<std::mutex> ov_lock(overlay_mutex_);
@@ -2001,9 +2050,18 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 		}
 		const std::uint64_t cap_seen_ns = NowNs();
 
-		// Probe raster beacon on first beam frame if needed.
+		bool use_crop = false;
+		const Error crop_err = ensure_crop_armed(active_overlay == nullptr, &use_crop);
+		if (!crop_err.ok()) {
+			failure_message = crop_err.message;
+			break;
+		}
+
+		// Probe raster beacon on first beam frame if needed; force double-buffered
+		// Present whenever transitioning between packed 960x720 and full 1280x720.
 		const bool use_beam_direct =
-			(request.mode == CpuHdmiDeliveryMode::beam) && has_active_slot && raster.active;
+			(request.mode == CpuHdmiDeliveryMode::beam) && has_active_slot && raster.active &&
+			(use_crop == active_slot_cropped);
 
 		std::uint8_t target_slot = 0;
 		if (use_beam_direct) {
@@ -2020,7 +2078,10 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 			}
 		}
 
-		const bool need_pillarboxes = (slot_pillarbox_version[target_slot] != pillarbox_version);
+		const unsigned dst_stride =
+			use_crop ? CpuHdmiScaler::kPictureWidth : CpuHdmiScaler::kOutStrideWords;
+		const bool need_pillarboxes =
+			!use_crop && (slot_pillarbox_version[target_slot] != pillarbox_version);
 		const unsigned cap_stride = CaptureStrideWordsForFormat(frame.format);
 		if (frame.format == CpuHdmiCaptureFormat::index8) {
 			if (overlay_only_refresh) {
@@ -2041,19 +2102,19 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 				helper.Dispatch(mapping.capture_slots[frame.slot_index],
 					cap_stride, frame.width, frame.height,
 					request.scale, request.crt, mapping.scanout_slots[target_slot],
-					CpuHdmiScaler::kOutStrideWords, oy_begin, mid, need_pillarboxes, 0,
+					dst_stride, oy_begin, mid, need_pillarboxes, 0,
 					active_overlay, frame.format, active_palette);
 				scaler.ScaleBandEx(mapping.capture_slots[frame.slot_index],
 					cap_stride, frame.width, frame.height,
 					request.scale, request.crt, mapping.scanout_slots[target_slot],
-					CpuHdmiScaler::kOutStrideWords, mid, oy_end, need_pillarboxes, 0,
+					dst_stride, mid, oy_end, need_pillarboxes, 0,
 					active_overlay, frame.format, active_palette);
 				helper.Wait();
 			} else {
 				scaler.ScaleBandEx(mapping.capture_slots[frame.slot_index],
 					cap_stride, frame.width, frame.height,
 					request.scale, request.crt, mapping.scanout_slots[target_slot],
-					CpuHdmiScaler::kOutStrideWords, oy_begin, oy_end, need_pillarboxes,
+					dst_stride, oy_begin, oy_end, need_pillarboxes,
 					frame.sequence, active_overlay, frame.format, active_palette);
 			}
 			WindowWriteFence();
@@ -2088,7 +2149,10 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 				break;
 			}
 
-			slot_pillarbox_version[target_slot] = pillarbox_version;
+			active_slot = target_slot;
+			has_active_slot = true;
+			active_slot_cropped = use_crop;
+			slot_pillarbox_version[target_slot] = use_crop ? 0 : pillarbox_version;
 			last_rendered_overlay_gen = overlay_gen_seen;
 			last_frame = frame;
 			last_frame.in_progress = false;
@@ -2283,12 +2347,12 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 					helper.Dispatch(mapping.capture_slots[frame.slot_index],
 						cap_stride, frame.width, frame.height,
 						request.scale, request.crt, mapping.scanout_slots[target_slot],
-						CpuHdmiScaler::kOutStrideWords, st_b.oy_begin, st_b.oy_end, need_pillarboxes,
+						dst_stride, st_b.oy_begin, st_b.oy_end, need_pillarboxes,
 						frame.sequence, active_overlay, frame.format, active_palette);
 					scaler.ScaleBandEx(mapping.capture_slots[frame.slot_index],
 						cap_stride, frame.width, frame.height,
 						request.scale, request.crt, mapping.scanout_slots[target_slot],
-						CpuHdmiScaler::kOutStrideWords, st_a.oy_begin, st_a.oy_end, need_pillarboxes,
+						dst_stride, st_a.oy_begin, st_a.oy_end, need_pillarboxes,
 						frame.sequence, active_overlay, frame.format, active_palette);
 					helper.Wait();
 					WindowWriteFence();
@@ -2440,6 +2504,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 			}
 			active_slot = target_slot;
 			has_active_slot = true;
+			active_slot_cropped = use_crop;
 			last_scanout_poll_ns = after_present_ns;
 			if (request.mode == CpuHdmiDeliveryMode::beam && !has_poll_underflow_base) {
 				MenuDisplayInfo init_poll;
@@ -2449,7 +2514,7 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 				}
 			}
 
-			slot_pillarbox_version[target_slot] = pillarbox_version;
+			slot_pillarbox_version[target_slot] = use_crop ? 0 : pillarbox_version;
 			last_rendered_overlay_gen = overlay_gen_seen;
 			last_frame = frame;
 			last_frame.in_progress = false;
@@ -2496,7 +2561,8 @@ void CpuHdmiWorker::Run(CpuHdmiRequest request, CpuHdmiMapping mapping,
 			status_.last_displayed_sequence = info.displayed_sequence;
 			wait_start = after_present_ns;
 		} else {
-			slot_pillarbox_version[target_slot] = pillarbox_version;
+			active_slot_cropped = use_crop;
+			slot_pillarbox_version[target_slot] = use_crop ? 0 : pillarbox_version;
 			last_rendered_overlay_gen = overlay_gen_seen;
 			last_frame = frame;
 			last_frame.in_progress = false;

@@ -230,6 +230,7 @@ public:
  Error PresentMenuSlotPaced(std::uint8_t slot,std::uint32_t poll_us,MenuDisplayInfo* info) override {return hardware_->PresentMenuSlotPaced(slot,poll_us,info);}
  Error PollMenuScanout(MenuDisplayInfo* info) override {return hardware_->PollMenuScanout(info);}
  Error SetCpuHdmiPresenterSuppressed(bool suppressed) override {return hardware_->SetCpuHdmiPresenterSuppressed(suppressed);}
+ Error SetCpuHdmiScanoutCrop(bool crop_960) override {return hardware_->SetCpuHdmiScanoutCrop(crop_960);}
 	Error FlushSave() override { return hardware_->FlushSave(); }
 	Error FlushFaultSave() override { return hardware_->FlushFaultSave(); }
 	bool HasPersistentCartridge() const override { return hardware_->HasPersistentCartridge(); }

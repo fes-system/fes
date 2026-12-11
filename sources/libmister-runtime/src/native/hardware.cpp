@@ -3518,6 +3518,12 @@ Error NativeHardware::SetCpuHdmiPresenterSuppressed(bool suppressed)
  if(!menu_status_.session||!menu_display_)return {};
  return menu_display_->SetPresenterSuppressed(suppressed,Deadline(clock_,timeouts_.core_io_ms));
 }
+Error NativeHardware::SetCpuHdmiScanoutCrop(bool crop_960)
+{
+ if(!menu_status_.session||!menu_display_)
+  return {ErrorCode::unsupported_interface,"CPU HDMI scanout crop unsupported","menu"};
+ return menu_display_->SetScanoutCrop(crop_960,Deadline(clock_,timeouts_.core_io_ms));
+}
 Error NativeHardware::PresentMenuSlotInternal(std::uint8_t slot,const MenuDraw& draw,std::uint32_t poll_us,bool paced_scanout,MenuDisplayInfo* output)
 {
  if(!output||!menu_status_.available||menu_unsafe_||!menu_display_||!menu_window_)

@@ -207,12 +207,14 @@ module fes_de25_pc386_standard #(
         display_index == MENU_CONTROL_CPU_HDMI_INDEX;
     (* preserve, noprune, dont_merge *) reg cpu_hdmi_owns_scanout = 1'b0;
     (* preserve, noprune, dont_merge *) reg cpu_hdmi_compact_index8 = 1'b0;
+    (* preserve, noprune, dont_merge *) reg cpu_hdmi_crop_960 = 1'b0;
     reg cpu_hdmi_resp_valid = 1'b0, cpu_hdmi_resp_error = 1'b0;
     reg [15:0] cpu_hdmi_resp_data = 16'd0;
     always @(posedge machine_clk or negedge machine_reset_n) begin
         if (!machine_reset_n) begin
             cpu_hdmi_owns_scanout <= 1'b0;
             cpu_hdmi_compact_index8 <= 1'b0;
+            cpu_hdmi_crop_960 <= 1'b0;
             cpu_hdmi_resp_valid <= 1'b0;
             cpu_hdmi_resp_error <= 1'b0;
             cpu_hdmi_resp_data <= 16'd0;
@@ -222,6 +224,7 @@ module fes_de25_pc386_standard #(
                  display_index == 8'd0 && display_argument == MENU_CONTROL_QUIESCE_ARG)) begin
                 cpu_hdmi_owns_scanout <= 1'b0;
                 cpu_hdmi_compact_index8 <= 1'b0;
+                cpu_hdmi_crop_960 <= 1'b0;
             end
             if (!display_request) begin
                 cpu_hdmi_resp_valid <= 1'b0;
@@ -230,15 +233,18 @@ module fes_de25_pc386_standard #(
                 if (display_argument == 16'd0) begin
                     cpu_hdmi_owns_scanout <= 1'b0;
                     cpu_hdmi_compact_index8 <= 1'b0;
+                    cpu_hdmi_crop_960 <= 1'b0;
                     cpu_hdmi_resp_error <= 1'b0;
                     cpu_hdmi_resp_data <= 16'd0;
-                end else if (display_argument == 16'd1 || display_argument == 16'd3) begin
+                end else if (display_argument == 16'd1 || display_argument == 16'd3 ||
+                             display_argument == 16'd5 || display_argument == 16'd7) begin
                     if (display_quiesced) begin
                         cpu_hdmi_resp_error <= 1'b1;
                         cpu_hdmi_resp_data <= MENU_ERROR_INVALID_STATE;
                     end else begin
                         cpu_hdmi_owns_scanout <= 1'b1;
-                        cpu_hdmi_compact_index8 <= (display_argument == 16'd3);
+                        cpu_hdmi_compact_index8 <= display_argument[1];
+                        cpu_hdmi_crop_960 <= display_argument[2];
                         cpu_hdmi_resp_error <= 1'b0;
                         cpu_hdmi_resp_data <= 16'd0;
                     end
@@ -254,14 +260,19 @@ module fes_de25_pc386_standard #(
     wire display_mux_response_error = cpu_hdmi_ctrl_req ? cpu_hdmi_resp_error : response_error;
     wire [15:0] display_mux_response_data = cpu_hdmi_ctrl_req ? cpu_hdmi_resp_data : response_data;
     (* preserve, noprune, async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] cpu_hdmi_owns_sync = 2'b00;
+    (* preserve, noprune, async_reg = "true", altera_attribute = "-name SYNCHRONIZER_IDENTIFICATION FORCED_IF_ASYNCHRONOUS" *) reg [1:0] cpu_hdmi_crop_sync = 2'b00;
     (* preserve, noprune *) reg suppress_presenter_pixel = 1'b0;
+    (* preserve, noprune *) reg crop_960_pixel = 1'b0;
     always @(posedge pixel_clk) begin
         // Keep stage 0 reset-free (matching hdmi_vsync_sync / hdmi_line16_sync) so Quartus recognizes a pure 2-FF synchronizer.
         cpu_hdmi_owns_sync <= {cpu_hdmi_owns_sync[0], cpu_hdmi_owns_scanout};
+        cpu_hdmi_crop_sync <= {cpu_hdmi_crop_sync[0], cpu_hdmi_crop_960};
         if (!pixel_reset_n) begin
             suppress_presenter_pixel <= 1'b0;
+            crop_960_pixel <= 1'b0;
         end else begin
             suppress_presenter_pixel <= cpu_hdmi_owns_sync[1] && ui_active;
+            crop_960_pixel <= cpu_hdmi_crop_sync[1] && cpu_hdmi_owns_sync[1];
         end
     end
     /* verilator lint_off PINCONNECTEMPTY */
@@ -358,7 +369,7 @@ module fes_de25_pc386_standard #(
         .COMPLETE_FRAME_ACK(1'b0)) display (
         .clk_sys(machine_clk), .pixel_clk(pixel_clk), .reset_n(pixel_reset_n), .exec_reset(exec_reset),
         .clock_fault(display_clock_fault), .display_ready(video_ready), .stream_ready(stream_ready),
-        .machine(machine_video), .request(display_forward_request), .opcode(display_opcode),
+        .machine(machine_video), .crop_960(crop_960_pixel), .request(display_forward_request), .opcode(display_opcode),
         .index(display_index), .argument(display_argument), .response_valid(response_valid),
         .response_error(response_error), .response_data(response_data), .quiesced_sys(display_quiesced),
         .video(video), .ui_active(ui_active), .locked(), .faulted(display_faulted),

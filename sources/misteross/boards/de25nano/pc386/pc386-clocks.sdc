@@ -35,6 +35,8 @@ foreach {label source expected head second} {
         {hdmi_line16_sync[0]} {hdmi_line16_sync[1]}
     cpu_hdmi_owns {cpu_hdmi_owns_scanout} 1
         {cpu_hdmi_owns_sync[0]} {cpu_hdmi_owns_sync[1]}
+    cpu_hdmi_crop {cpu_hdmi_crop_960} 1
+        {cpu_hdmi_crop_sync[0]} {cpu_hdmi_crop_sync[1]}
 } {
     set launches [get_registers "${base}|${source}"]
     set first_d [get_pins -compatibility_mode -nocase "${base}|${head}|d"]

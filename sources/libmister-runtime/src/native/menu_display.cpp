@@ -78,6 +78,15 @@ Error MenuDisplayDriver::Enable(std::uint64_t deadline)
 {return Command(FesApplicationOpcodeMenuControl,0,FesApplicationMenuControlEnable,deadline);}
 Error MenuDisplayDriver::SetPresenterSuppressed(bool suppressed,std::uint64_t deadline)
 {return Command(FesApplicationOpcodeMenuControl,1,suppressed?3:0,deadline);}
+Error MenuDisplayDriver::SetScanoutCrop(bool crop_960,std::uint64_t deadline)
+{
+ Error error=Command(FesApplicationOpcodeMenuControl,1,crop_960?7:3,deadline);
+ if(crop_960&&error.code==ErrorCode::io_failed&&
+  error.message=="FES GP command rejected with response 3") {
+  return {ErrorCode::unsupported_interface,error.message,"menu"};
+ }
+ return error;
+}
 Error MenuDisplayDriver::Submit(std::uint8_t slot,std::uint32_t sequence,std::uint64_t deadline)
 {
  if(slot>=FesApplicationMenuSlotCount||!sequence)return Invalid("invalid menu slot or sequence");

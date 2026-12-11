@@ -27,7 +27,7 @@ module fes_menu_video #(
     input wire window_base_valid,
     input wire [10:0] raster_h,
     input wire [9:0] raster_v,
-    input wire submit_valid, submit_slot,
+    input wire submit_valid, submit_slot, crop_960,
     input wire [31:0] submit_sequence,
     output wire submit_ready,
     output reg [31:0] displayed_sequence = 32'd0,
@@ -67,8 +67,11 @@ module fes_menu_video #(
     reg pending = 1'b0;
     reg armed = 1'b0;
     reg pending_slot = 1'b0;
+    reg pending_crop = 1'b0;
     reg [31:0] pending_sequence = 32'd0;
     reg fetch_slot = 1'b0;
+    reg fetch_crop = 1'b0;
+    reg current_crop = 1'b0;
     reg [31:0] fetch_sequence = 32'd0;
     wire presentable = !CHECK_PRESENTATION || presentation_ready;
     wire running = enable && !quiesce && !rst && memory_errors == 2'b00;
@@ -78,16 +81,19 @@ module fes_menu_video #(
     wire pixel_valid;
     wire [31:0] pixel_bgrx;
     wire [19:0] pixel_index;
+    wire active_de = de && (!current_crop || (h >= 11'd160 && h < 11'd1120));
+    wire pillarbox_de = de && current_crop && (h < 11'd160 || h >= 11'd1120);
     wire reader_enable = running && state != DRAIN;
     wire pixel_matches = state == DISPLAY && pixel_valid && pixel_index == raster_index;
-    // Blank intervals discard only missed pixels; future-row pixels stay queued.
+    // Blank and pillarbox intervals discard only missed pixels; future-row pixels stay queued.
     wire pixel_ready = state == DISPLAY &&
-        (de ? pixel_index <= raster_index : pixel_index < raster_index);
+        (active_de ? pixel_index <= raster_index : pixel_index < raster_index);
     assign de = h < 11'd1280 && v < 10'd720;
     assign hs = h >= 11'd1390 && h < 11'd1430;
     assign vs = v >= 10'd725 && v < 10'd730;
-    assign rgb = de && running && pixel_matches ? pixel_bgrx[23:0] : 24'd0;
-    assign alpha = de && running && pixel_matches ? pixel_bgrx[31:24] : 8'd0;
+    assign rgb = active_de && running && pixel_matches ? pixel_bgrx[23:0] : 24'd0;
+    assign alpha = pillarbox_de && running ? 8'hff :
+        (active_de && running && pixel_matches ? pixel_bgrx[31:24] : 8'd0);
     assign quiesced = (!enable || quiesce) && reader_idle && state == DRAIN;
     assign submit_ready = running && !pending && (state == DISPLAY || state == DRAIN);
 
@@ -131,7 +137,7 @@ module fes_menu_video #(
             first_fault_state <= 32'd0;
             first_fault_occupancy <= 32'd0;
             first_fault_gaps <= 32'd0;
-        end else if (!first_fault_state[31] && de && armed && running && !pixel_matches) begin
+        end else if (!first_fault_state[31] && active_de && armed && running && !pixel_matches) begin
             first_fault_state <= {1'b1, h, v, state, pixel_valid,
                 diagnostic_index_relation, reader_read, reader_waitrequest,
                 reader_readdatavalid, reader_response};
@@ -147,7 +153,7 @@ module fes_menu_video #(
         .CHECK_RESPONSE(CHECK_RESPONSE), .READ_AHEAD(READ_AHEAD),
         .FIFO_ADDR_BITS(FIFO_ADDR_BITS),
         .RESET_ABORTS_TRAFFIC(RESET_ABORTS_TRAFFIC), .DMA_GUARD_BASE(DMA_GUARD_BASE)) reader (
-        .clk(clk), .rst(rst), .enable(reader_enable), .slot(fetch_slot),
+        .clk(clk), .rst(rst), .enable(reader_enable), .slot(fetch_slot), .crop_960(fetch_crop),
         .window_base(TEST_PATTERN ? 32'h00001000 : window_base),
         .window_base_valid(TEST_PATTERN ? 1'b1 : window_base_valid),
         .start(state == START && running), .pixel_ready(pixel_ready),
@@ -172,11 +178,12 @@ module fes_menu_video #(
             end else internal_h <= internal_h + 11'd1;
         end
         if (frame_end) raster_index <= 20'd0;
-        else if (de) raster_index <= raster_index + 20'd1;
+        else if (active_de) raster_index <= raster_index + 20'd1;
 
         if (submit_valid && submit_ready) begin
             pending <= 1'b1;
             pending_slot <= submit_slot;
+            pending_crop <= crop_960;
             pending_sequence <= submit_sequence;
         end
         if (running) begin
@@ -186,6 +193,8 @@ module fes_menu_video #(
                     armed <= 1'b1;
                     fetch_slot <= pending ? pending_slot :
                         (submit_valid && submit_ready ? submit_slot : current_slot);
+                    fetch_crop <= pending ? pending_crop :
+                        (submit_valid && submit_ready ? crop_960 : current_crop);
                     fetch_sequence <= pending ? pending_sequence :
                         (submit_valid && submit_ready ? submit_sequence : displayed_sequence);
                     state <= START;
@@ -195,6 +204,7 @@ module fes_menu_video #(
                     if (pixel_valid && pixel_index == 20'd0) begin
                         state <= DISPLAY;
                         current_slot <= fetch_slot;
+                        current_crop <= fetch_crop;
                         current_sequence <= fetch_sequence;
                         frame_complete <= presentable;
                         if (!COMPLETE_FRAME_ACK && presentable) begin
@@ -205,11 +215,11 @@ module fes_menu_video #(
                     end else state <= DRAIN;
                 end
                 DISPLAY: begin
-                    if (de && (!pixel_matches || !presentable)) frame_complete <= 1'b0;
+                    if (active_de && (!pixel_matches || !presentable)) frame_complete <= 1'b0;
                     if (blank_start) begin
                         state <= DRAIN;
-                        // Include the final pixel in the completion decision.
-                        if (COMPLETE_FRAME_ACK && frame_complete && pixel_matches && presentable) begin
+                        // Include the final pixel in the completion decision (or active-box end when cropped).
+                        if (COMPLETE_FRAME_ACK && frame_complete && (current_crop || pixel_matches) && presentable) begin
                             displayed_sequence <= fetch_sequence;
                             frame_presented <= 1'b1;
                             // A new submission received during this frame
@@ -223,9 +233,11 @@ module fes_menu_video #(
         end else begin
             state <= DRAIN;
             pending <= 1'b0;
+            pending_crop <= 1'b0;
+            current_crop <= 1'b0;
             armed <= 1'b0;
         end
-        if (de && armed && running && !pixel_matches && underflows != 32'hffffffff)
+        if (active_de && armed && running && !pixel_matches && underflows != 32'hffffffff)
             underflows <= underflows + 32'd1;
         if (rst && !PRESERVE_RASTER_ON_RESET) begin
             internal_h <= 11'd0;
@@ -239,6 +251,9 @@ module fes_menu_video #(
             underflows <= 32'd0;
             armed <= 1'b0;
             current_slot <= 1'b0;
+            current_crop <= 1'b0;
+            fetch_crop <= 1'b0;
+            pending_crop <= 1'b0;
             current_sequence <= 32'd0;
         end
     end

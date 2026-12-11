@@ -237,6 +237,12 @@ struct FakeCaptureRig {
 
 	std::atomic<std::uint32_t> poll_underflows{0};
 	std::atomic<unsigned> poll_calls{0};
+	bool support_crop = false;
+	std::atomic<bool> crop_960{false};
+	std::atomic<bool> last_presented_crop{false};
+	std::atomic<unsigned> crop_calls{0};
+	std::mutex crop_mutex;
+	std::vector<bool> crop_history;
 };
 
 class FakeCpuHdmiBackend final : public CpuHdmiBackend {
@@ -280,6 +286,7 @@ public:
 		std::this_thread::sleep_for(std::chrono::milliseconds(1));
 		const std::uint32_t seq = rig_.displayed_sequence.fetch_add(1) + 1u;
 		rig_.back_slot.store(slot ^ 1u);
+		rig_.last_presented_crop.store(rig_.crop_960.load());
 		rig_.present_calls.fetch_add(1);
 		*info = {};
 		info->enabled = true;
@@ -299,6 +306,19 @@ public:
 		info->configured = true;
 		info->displayed_sequence = rig_.displayed_sequence.load();
 		info->underflows = rig_.poll_underflows.load();
+		return {};
+	}
+
+	Error SetScanoutCrop(bool crop_960) override
+	{
+		if (!rig_.support_crop)
+			return {ErrorCode::unsupported_interface, "crop unsupported in mock", "menu"};
+		rig_.crop_960.store(crop_960);
+		rig_.crop_calls.fetch_add(1);
+		{
+			std::lock_guard<std::mutex> lock(rig_.crop_mutex);
+			rig_.crop_history.push_back(crop_960);
+		}
 		return {};
 	}
 
@@ -1008,11 +1028,19 @@ void TestLinuxBackendTogglesPresenterSuppression()
 			current = suppressed;
 			return {};
 		}
+		mister::Error SetCpuHdmiScanoutCrop(bool crop_960) override
+		{
+			crop_history.push_back(crop_960);
+			current_crop = crop_960;
+			return {};
+		}
 		int cap_fd = -1;
 		int scan_fd = -1;
 		bool fail_suppress_after_claim = false;
 		bool current = false;
+		bool current_crop = false;
 		std::vector<bool> history;
+		std::vector<bool> crop_history;
 	};
 
 	FakeLinuxHardware hw;
@@ -1021,6 +1049,9 @@ void TestLinuxBackendTogglesPresenterSuppression()
 	assert(backend->Open(&map).ok());
 	assert(hw.current);
 	assert((hw.history == std::vector<bool>{true}));
+	assert(backend->SetScanoutCrop(true).ok() && hw.current_crop);
+	assert(backend->SetScanoutCrop(false).ok() && !hw.current_crop);
+	assert((hw.crop_history == std::vector<bool>{true, false}));
 	backend->Close();
 	assert(!hw.current);
 	assert((hw.history == std::vector<bool>{true, false}));
@@ -1503,6 +1534,262 @@ void TestWorkerCompactIndex8FrameStripeAndBeam()
 	}
 }
 
+void TestActiveBoxCrop960BitExactAndWorkerTransitions()
+{
+	// 1. Packed 960-stride ScaleFrame / ScaleBandEx / Dual-band matches [160, 1120) slice of 1280-stride bit-for-bit.
+	constexpr unsigned kW = 720u;
+	constexpr unsigned kH = 400u;
+	constexpr unsigned kCropWords = CpuHdmiScaler::kPictureWidth * CpuHdmiScaler::kPictureHeight;
+	constexpr std::uint32_t kSentinel = 0xA5A55A5Au;
+
+	std::vector<std::uint32_t> src_bgrx(kH * CpuHdmiScaler::kCaptureStrideWords, 0u);
+	std::vector<std::uint32_t> src_565(kH * CpuHdmiScaler::kCaptureRgb565StrideWords, 0u);
+	std::vector<std::uint8_t> raw_idx(kH * kW, 0u);
+	std::vector<std::uint32_t> src_idx_padded(kH * CpuHdmiScaler::kCaptureIndex8StrideWords, 0u);
+	std::uint32_t pal[256]{};
+	for (unsigned i = 0; i < 256u; ++i)
+		pal[i] = ((255u - i) << 16) | (((i * 7u) & 0xFFu) << 8) | ((i * 13u) & 0xFFu);
+
+	for (unsigned y = 0; y < kH; ++y) {
+		for (unsigned x = 0; x < kW; ++x) {
+			const std::uint32_t r = (x * 5u + y * 9u) & 0xFFu;
+			const std::uint32_t g = (x * 11u + y * 3u) & 0xFFu;
+			const std::uint32_t b = (x * 17u + y * 7u) & 0xFFu;
+			src_bgrx[y * CpuHdmiScaler::kCaptureStrideWords + x] = (r << 16) | (g << 8) | b;
+			const std::uint16_t p565 = static_cast<std::uint16_t>(
+				((r >> 3) << 11) | ((g >> 2) << 5) | (b >> 3));
+			auto* dst565 = reinterpret_cast<std::uint16_t*>(
+				src_565.data() + y * CpuHdmiScaler::kCaptureRgb565StrideWords);
+			dst565[x] = p565;
+			const std::uint8_t idx = static_cast<std::uint8_t>((x * 3u + y * 7u) & 0xFFu);
+			raw_idx[y * kW + x] = idx;
+			auto* dst_idx = reinterpret_cast<std::uint8_t*>(
+				src_idx_padded.data() + y * CpuHdmiScaler::kCaptureIndex8StrideWords);
+			dst_idx[x] = idx;
+		}
+	}
+
+	CpuHdmiScaler full_scaler, crop_scaler, band_scaler;
+	for (CpuHdmiCaptureFormat fmt : {CpuHdmiCaptureFormat::bgrx8888, CpuHdmiCaptureFormat::rgb565, CpuHdmiCaptureFormat::index8}) {
+		const std::uint32_t* src_ptr = (fmt == CpuHdmiCaptureFormat::bgrx8888) ? src_bgrx.data()
+			: ((fmt == CpuHdmiCaptureFormat::rgb565) ? src_565.data() : src_idx_padded.data());
+		const unsigned src_stride = (fmt == CpuHdmiCaptureFormat::bgrx8888) ? CpuHdmiScaler::kCaptureStrideWords
+			: ((fmt == CpuHdmiCaptureFormat::rgb565) ? CpuHdmiScaler::kCaptureRgb565StrideWords
+				: CpuHdmiScaler::kCaptureIndex8StrideWords);
+		const std::uint32_t* pal_ptr = (fmt == CpuHdmiCaptureFormat::index8) ? pal : nullptr;
+		for (CpuHdmiScaleMode mode : {CpuHdmiScaleMode::nearest, CpuHdmiScaleMode::bilinear}) {
+			for (CpuHdmiCrtMode crt : {CpuHdmiCrtMode::none, CpuHdmiCrtMode::scanlines,
+					CpuHdmiCrtMode::grille, CpuHdmiCrtMode::shadow_mask, CpuHdmiCrtMode::crt_full}) {
+				std::vector<std::uint32_t> full_out(kScanoutSlotWords, kSentinel);
+				std::vector<std::uint32_t> crop_out(kScanoutSlotWords, kSentinel);
+				std::vector<std::uint32_t> band_out(kScanoutSlotWords, kSentinel);
+				full_scaler.ScaleFrame(src_ptr, src_stride, kW, kH, mode, crt,
+					full_out.data(), CpuHdmiScaler::kOutStrideWords, nullptr, fmt, pal_ptr);
+				crop_scaler.ScaleFrame(src_ptr, src_stride, kW, kH, mode, crt,
+					crop_out.data(), CpuHdmiScaler::kPictureWidth, nullptr, fmt, pal_ptr);
+				band_scaler.ScaleBandEx(src_ptr, src_stride, kW, kH, mode, crt,
+					band_out.data(), CpuHdmiScaler::kPictureWidth, 0u, 360u, false, 1u, nullptr, fmt, pal_ptr);
+				band_scaler.ScaleBandEx(src_ptr, src_stride, kW, kH, mode, crt,
+					band_out.data(), CpuHdmiScaler::kPictureWidth, 360u, 720u, false, 1u, nullptr, fmt, pal_ptr);
+				for (unsigned oy = 0; oy < CpuHdmiScaler::kPictureHeight; ++oy) {
+					for (unsigned ox = 0; ox < CpuHdmiScaler::kPictureWidth; ++ox) {
+						const std::uint32_t exp = full_out[oy * CpuHdmiScaler::kOutStrideWords + CpuHdmiScaler::kPictureLeft + ox];
+						assert(crop_out[oy * CpuHdmiScaler::kPictureWidth + ox] == exp);
+						assert(band_out[oy * CpuHdmiScaler::kPictureWidth + ox] == exp);
+					}
+				}
+				for (std::size_t i = kCropWords; i < kScanoutSlotWords; ++i) {
+					assert(crop_out[i] == kSentinel);
+					assert(band_out[i] == kSentinel);
+				}
+			}
+		}
+	}
+
+	// Dual-band helper test for packed 960 stride on bilinear crt_full.
+	{
+		std::vector<std::uint32_t> full_out(kScanoutSlotWords, 0u);
+		std::vector<std::uint32_t> dual_out(kScanoutSlotWords, kSentinel);
+		full_scaler.ScaleFrame(src_bgrx.data(), CpuHdmiScaler::kCaptureStrideWords, kW, kH,
+			CpuHdmiScaleMode::bilinear, CpuHdmiCrtMode::crt_full,
+			full_out.data(), CpuHdmiScaler::kOutStrideWords);
+		CpuHdmiBandHelper helper;
+		assert(helper.Start(-1, false));
+		helper.Dispatch(src_bgrx.data(), CpuHdmiScaler::kCaptureStrideWords, kW, kH,
+			CpuHdmiScaleMode::bilinear, CpuHdmiCrtMode::crt_full,
+			dual_out.data(), CpuHdmiScaler::kPictureWidth, 0u, 360u, false, 0u, nullptr,
+			CpuHdmiCaptureFormat::bgrx8888, nullptr);
+		crop_scaler.ScaleBandEx(src_bgrx.data(), CpuHdmiScaler::kCaptureStrideWords, kW, kH,
+			CpuHdmiScaleMode::bilinear, CpuHdmiCrtMode::crt_full,
+			dual_out.data(), CpuHdmiScaler::kPictureWidth, 360u, 720u, false, 0u, nullptr,
+			CpuHdmiCaptureFormat::bgrx8888, nullptr);
+		helper.Wait();
+		helper.Stop();
+		for (unsigned oy = 0; oy < CpuHdmiScaler::kPictureHeight; ++oy) {
+			for (unsigned ox = 0; ox < CpuHdmiScaler::kPictureWidth; ++ox) {
+				assert(dual_out[oy * CpuHdmiScaler::kPictureWidth + ox] ==
+					full_out[oy * CpuHdmiScaler::kOutStrideWords + CpuHdmiScaler::kPictureLeft + ox]);
+			}
+		}
+		for (std::size_t i = kCropWords; i < kScanoutSlotWords; ++i)
+			assert(dual_out[i] == kSentinel);
+	}
+
+	// 2. Worker crop_960 lifecycle & atomic overlay transitions across frame, stripe, and beam modes.
+	std::vector<std::uint32_t> ref_idx_bgrx(kH * CpuHdmiScaler::kCaptureStrideWords, 0u);
+	for (unsigned y = 0; y < kH; ++y)
+		for (unsigned x = 0; x < kW; ++x)
+			ref_idx_bgrx[y * CpuHdmiScaler::kCaptureStrideWords + x] = pal[raw_idx[y * kW + x]];
+	std::vector<std::uint32_t> ref_crop_near(kScanoutSlotWords, 0u);
+	full_scaler.ScaleFrame(ref_idx_bgrx.data(), CpuHdmiScaler::kCaptureStrideWords, kW, kH,
+		CpuHdmiScaleMode::nearest, CpuHdmiCrtMode::none,
+		ref_crop_near.data(), CpuHdmiScaler::kOutStrideWords);
+
+	for (CpuHdmiDeliveryMode dmode : {CpuHdmiDeliveryMode::frame, CpuHdmiDeliveryMode::stripe, CpuHdmiDeliveryMode::beam}) {
+		FakeCaptureRig rig;
+		rig.support_crop = true;
+		std::fill(rig.scanout_mem.begin(), rig.scanout_mem.end(), kSentinel);
+		if (dmode == CpuHdmiDeliveryMode::beam) rig.SetRasterBeacon(1, 730);
+
+		CpuHdmiWorker worker;
+		CpuHdmiRequest req;
+		req.action = CpuHdmiAction::start;
+		req.mode = dmode;
+		req.stripes = 8;
+		req.scale = CpuHdmiScaleMode::nearest;
+		req.crt = CpuHdmiCrtMode::none;
+		req.realtime = false;
+		req.poll_us = 25;
+		CpuHdmiStatus status;
+		assert(worker.Start(req, std::unique_ptr<CpuHdmiBackend>(new FakeCpuHdmiBackend(rig)), &status).ok());
+
+		// Frame 1 (no overlay): arms crop_960=true, writes packed 960x720, leaves sentinel region untouched.
+		rig.PublishIndex8Capture(0, 1, kW, kH, pal, raw_idx.data(), kW);
+		rig.SetCaptureProgress(0, 1, true, kW, kH, kH);
+		for (int i = 0; i < 400 && worker.Status().frames_presented < 1; ++i)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		assert(worker.Status().frames_presented == 1);
+		assert(rig.crop_960.load() && rig.last_presented_crop.load());
+		const std::uint8_t front1 = rig.back_slot.load() ^ 1u;
+		for (unsigned oy = 0; oy < CpuHdmiScaler::kPictureHeight; ++oy) {
+			for (unsigned ox = 0; ox < CpuHdmiScaler::kPictureWidth; ++ox) {
+				assert(rig.scanout_mem[front1 * kScanoutSlotWords + oy * CpuHdmiScaler::kPictureWidth + ox] ==
+					ref_crop_near[oy * CpuHdmiScaler::kOutStrideWords + CpuHdmiScaler::kPictureLeft + ox]);
+			}
+		}
+		for (std::size_t i = kCropWords; i < kScanoutSlotWords; ++i)
+			assert(rig.scanout_mem[front1 * kScanoutSlotWords + i] == kSentinel);
+
+		// Open Tenfoot overlay: must force double-buffered Present and switch to crop_960=false + full 1280x720.
+		const unsigned presents_before_ov = rig.present_calls.load();
+		worker.SetOverlayVisible(true);
+		int ov_fd = -1;
+		assert(worker.DupOverlayFd(&ov_fd).ok());
+		void* ov_map = mmap(nullptr, CpuHdmiScaler::kOverlayViewBytes, PROT_READ | PROT_WRITE,
+			MAP_SHARED, ov_fd, 0);
+		close(ov_fd);
+		assert(ov_map != MAP_FAILED);
+		std::uint8_t ov_slot = 0;
+		assert(worker.OverlayBackSlot(&ov_slot).ok());
+		auto* ov_px = reinterpret_cast<std::uint32_t*>(
+			static_cast<std::uint8_t*>(ov_map) +
+			static_cast<std::size_t>(ov_slot) * CpuHdmiScaler::kOverlaySlotBytes);
+		std::memset(ov_px, 0, CpuHdmiScaler::kOverlaySlotBytes);
+		ov_px[10] = 0xFFABCDEFu; // left pillarbox
+		MenuDisplayInfo ov_info;
+		assert(worker.PublishOverlaySlot(ov_slot, &ov_info).ok());
+		for (int i = 0; i < 400 && rig.present_calls.load() <= presents_before_ov; ++i)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		assert(rig.present_calls.load() > presents_before_ov);
+		assert(!rig.crop_960.load() && !rig.last_presented_crop.load());
+		const std::uint8_t front_ov = rig.back_slot.load() ^ 1u;
+		assert(front_ov != front1);
+		assert(rig.scanout_mem[front_ov * kScanoutSlotWords + 10] == 0xFFABCDEFu);
+		assert(rig.scanout_mem[front_ov * kScanoutSlotWords + 11] == 0xFF000000u);
+		assert(rig.scanout_mem[front_ov * kScanoutSlotWords + CpuHdmiScaler::kPictureLeft + 5] ==
+			ref_crop_near[CpuHdmiScaler::kPictureLeft + 5]);
+
+		// Dismiss overlay: must force double-buffered Present and return to crop_960=true + packed 960x720.
+		const unsigned presents_before_dismiss = rig.present_calls.load();
+		const std::uint8_t next_back = front_ov ^ 1u;
+		std::fill(rig.scanout_mem.begin() + next_back * kScanoutSlotWords,
+			rig.scanout_mem.begin() + (next_back + 1u) * kScanoutSlotWords, kSentinel);
+		worker.SetOverlayVisible(false);
+		(void)munmap(ov_map, CpuHdmiScaler::kOverlayViewBytes);
+		// Also test beam-direct vs next frame cleanly: first trigger dismiss refresh, then next frame.
+		for (int i = 0; i < 400 && rig.present_calls.load() <= presents_before_dismiss; ++i)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		assert(rig.present_calls.load() > presents_before_dismiss);
+		assert(rig.crop_960.load() && rig.last_presented_crop.load());
+		const std::uint8_t front_back = rig.back_slot.load() ^ 1u;
+		assert(front_back != front_ov);
+		for (std::size_t i = kCropWords; i < kScanoutSlotWords; ++i)
+			assert(rig.scanout_mem[front_back * kScanoutSlotWords + i] == kSentinel);
+
+		// Frame 2 with no overlay change: in beam mode, must stay beam-direct (0 additional Present calls).
+		const unsigned presents_before_f2 = rig.present_calls.load();
+		rig.PublishIndex8Capture(1, 2, kW, kH, pal, raw_idx.data(), kW);
+		rig.SetCaptureProgress(1, 2, true, kW, kH, kH);
+		for (int i = 0; i < 400 && worker.Status().last_source_sequence < 2; ++i)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		assert(worker.Status().last_source_sequence == 2);
+		assert(rig.crop_960.load());
+		if (dmode == CpuHdmiDeliveryMode::beam) {
+			assert(rig.present_calls.load() == presents_before_f2);
+		} else {
+			assert(rig.present_calls.load() > presents_before_f2);
+		}
+		assert(worker.Stop().state == "stopped");
+	}
+
+	// 3. Beam + crt_full worker path (exercises dual-helper chosen_b dispatch on A76) with crop_960=1.
+	{
+		std::vector<std::uint32_t> ref_crt_full(kScanoutSlotWords, 0u);
+		full_scaler.ScaleFrame(ref_idx_bgrx.data(), CpuHdmiScaler::kCaptureStrideWords, kW, kH,
+			CpuHdmiScaleMode::bilinear, CpuHdmiCrtMode::crt_full,
+			ref_crt_full.data(), CpuHdmiScaler::kOutStrideWords);
+
+		FakeCaptureRig rig;
+		rig.support_crop = true;
+		std::fill(rig.scanout_mem.begin(), rig.scanout_mem.end(), kSentinel);
+		rig.SetRasterBeacon(1, 730);
+		CpuHdmiWorker worker;
+		CpuHdmiRequest req;
+		req.action = CpuHdmiAction::start;
+		req.mode = CpuHdmiDeliveryMode::beam;
+		req.stripes = 8;
+		req.scale = CpuHdmiScaleMode::bilinear;
+		req.crt = CpuHdmiCrtMode::crt_full;
+		req.realtime = false;
+		req.poll_us = 25;
+		CpuHdmiStatus status;
+		assert(worker.Start(req, std::unique_ptr<CpuHdmiBackend>(new FakeCpuHdmiBackend(rig)), &status).ok());
+
+		rig.PublishIndex8Capture(0, 1, kW, kH, pal, raw_idx.data(), kW);
+		rig.SetCaptureProgress(0, 1, true, kW, kH, kH);
+		for (int i = 0; i < 400 && worker.Status().frames_presented < 1; ++i)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		assert(worker.Status().frames_presented == 1);
+
+		rig.PublishIndex8Capture(1, 2, kW, kH, pal, raw_idx.data(), kW);
+		rig.SetCaptureProgress(1, 2, true, kW, kH, kH);
+		for (int i = 0; i < 400 && worker.Status().last_source_sequence < 2; ++i)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		assert(worker.Status().last_source_sequence == 2);
+		assert(rig.crop_960.load() && rig.last_presented_crop.load());
+		const std::uint8_t front_crt = rig.back_slot.load() ^ 1u;
+		for (unsigned oy = 0; oy < CpuHdmiScaler::kPictureHeight; ++oy) {
+			for (unsigned ox = 0; ox < CpuHdmiScaler::kPictureWidth; ++ox) {
+				assert(rig.scanout_mem[front_crt * kScanoutSlotWords + oy * CpuHdmiScaler::kPictureWidth + ox] ==
+					ref_crt_full[oy * CpuHdmiScaler::kOutStrideWords + CpuHdmiScaler::kPictureLeft + ox]);
+			}
+		}
+		for (std::size_t i = kCropWords; i < kScanoutSlotWords; ++i)
+			assert(rig.scanout_mem[front_crt * kScanoutSlotWords + i] == kSentinel);
+		assert(worker.Stop().state == "stopped");
+	}
+}
+
 } // namespace
 
 int main()
@@ -1523,6 +1810,7 @@ int main()
 	TestOverlayMemfdLifecycleAndDecoupledRefresh();
 	TestCompactCaptureFormatsIndex8AndRgb565BitExact();
 	TestWorkerCompactIndex8FrameStripeAndBeam();
+	TestActiveBoxCrop960BitExactAndWorkerTransitions();
 	std::puts("cpu_hdmi_test: passed");
 	return 0;
 }
